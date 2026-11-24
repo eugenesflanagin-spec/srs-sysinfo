@@ -219,7 +219,7 @@ const srs_item sec_stubs[] = {
     { "hives", "windows", "Registry hives", B_WINONLY, 0, "none", NULL, 0, "os" },
     { "hot-keys", "hardware", "Hotkeys", B_LINUX, 0, "internal: GUI accelerators", NULL, 0, "siv" },
     { "hw-status", "hardware", "Hardware status", B_LINUX, 0, "/sys/class/hwmon; /proc/modules", NULL, 0, "sensors" },
-    { "hypervisor", "hardware", "Virtualization and hypervisor", B_LINUX, 0, "/proc/cpuinfo flags, /dev/kvm, iommu", NULL, 0, "cpu" },
+    { "hypervisor", "hardware", "Virtualization and hypervisor", B_LINUX, 0, "/proc/cpuinfo flags, /dev/kvm, iommu; CPUID 0x40000000, /sys/class/dmi/id, /.flatpak-info, $SNAP", NULL, 0, "cpu" },
     { "image-exe", "tuning", "SIV image (EXE)", B_LINUX, 0, "readelf -S /proc/self/exe", NULL, 0, "siv" },
     { "image-sys", "tuning", "SIV image (SYS driver)", B_WINONLY, 0, "none (no kernel driver needed); nearest /sys/module", NULL, 0, "siv" },
     { "image-tree", "tuning", "Image tree", B_LINUX, 0, "readelf -d; /proc/self/maps", NULL, 0, "siv" },

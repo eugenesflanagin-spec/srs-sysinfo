@@ -12,6 +12,7 @@
  * /dev/port, /dev/tpm*, i2c devices or SMN registers. */
 #define _GNU_SOURCE
 #include "sec.h"
+#include "runenv.h"
 #include "mem_timings.h"
 
 #include <ctype.h>
@@ -1144,6 +1145,10 @@ static void s_overview(srs_out *o)
             }
         }
         dir_free(e, ne);
+    }
+    for (i = 0; i < 2; i++) {   /* in a virtual machine or a sandbox: say so first (the Hypervisor item has the list) */
+        const char *nt = srs_runenv_notice(i);
+        if (nt) { so_b(o, C_ORANGE, nt); so_t(o, C_ORANGE, " (Processors > Hypervisor)"); so_par(o); }
     }
     {
         char d[64];

@@ -216,7 +216,7 @@ highlight	hardware	Highlight setup	LINUX	siv	no	SRSDEF.ini	colour highlight setu
 hives	windows	Registry hives	WINONLY	os	no	none	registry hive list
 hot-keys	hardware	Hotkeys	LINUX	siv	no	internal: GUI accelerators	hotkey profiles
 hw-status	hardware	Hardware status	LINUX	sensors	no	/sys/class/hwmon; /proc/modules	hardware monitor status (HWMSTS)
-hypervisor	hardware	Virtualization and hypervisor	LINUX	cpu	no	/proc/cpuinfo flags, /dev/kvm, iommu	SVM/VT support and hypervisor info
+hypervisor	hardware	Virtualization and hypervisor	LINUX	cpu	no	/proc/cpuinfo flags, /dev/kvm, iommu; CPUID 0x40000000, /sys/class/dmi/id, /.flatpak-info, $SNAP	SVM/VT support and hypervisor info
 image-exe	tuning	SIV image (EXE)	LINUX	siv	no	readelf -S /proc/self/exe	executable sections
 image-sys	tuning	SIV image (SYS driver)	WINONLY	siv	no	none (no kernel driver needed); nearest /sys/module	SIV kernel driver image
 image-tree	tuning	Image tree	LINUX	siv	no	readelf -d; /proc/self/maps	module dependency tree

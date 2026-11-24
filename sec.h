@@ -94,6 +94,7 @@ void so_check(srs_out *o, int on);                     /* SIV "[=]" / "[_]" (GUI
 void so_siv_header(srs_out *o, const char *what);        /* "srs-gui - <what> on \\HOST - <OS> <kernel>" + blank */
 void so_board_footer(srs_out *o);                        /* blank + "<board vendor> <board> BIOS <ver> <date>" */
 const char *sys_os_name(void);                           /* "CachyOS Linux 7.3.0-rc7-..." */
+const char *sys_os_release(void);                        /* the PC's os-release file: /etc/os-release, or the host's copy inside Flatpak / Snap */
 const char *sys_board(void);                             /* "ASUSTeK ... TUF GAMING X870-PRO WIFI7 BIOS 1805 09/18/2026" */
 const char *sys_cpu_name(void);                          /* /proc/cpuinfo model name */
 

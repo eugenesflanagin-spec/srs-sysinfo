@@ -296,11 +296,11 @@ static void s_windows(srs_out *o)
     int i;
 
     uname(&u);
-    kv_file("/etc/os-release", "PRETTY_NAME", name, sizeof name);
-    kv_file("/etc/os-release", "VERSION_ID", ver, sizeof ver);
-    kv_file("/etc/os-release", "ID", id, sizeof id);
-    kv_file("/etc/os-release", "ID_LIKE", like, sizeof like);
-    kv_file("/etc/os-release", "BUILD_ID", build, sizeof build);
+    kv_file(sys_os_release(), "PRETTY_NAME", name, sizeof name);
+    kv_file(sys_os_release(), "VERSION_ID", ver, sizeof ver);
+    kv_file(sys_os_release(), "ID", id, sizeof id);
+    kv_file(sys_os_release(), "ID_LIKE", like, sizeof like);
+    kv_file(sys_os_release(), "BUILD_ID", build, sizeof build);
     gethostname(host, sizeof host);
     so_tabs(o, tabs, 1);
     so_par(o);
@@ -1981,11 +1981,11 @@ static void s_esu_sts(srs_out *o)
     int n, i;
     so_siv_header(o, "Support / Update Status");
     so_tabs(o, tabs, 1);
-    kv_file("/etc/os-release", "PRETTY_NAME", b, sizeof b);
+    kv_file(sys_os_release(), "PRETTY_NAME", b, sizeof b);
     so_kv(o, "Distribution", C_BLACK, b);
-    so_kv(o, "Support end", C_VALUE, kv_file("/etc/os-release", "SUPPORT_END", b, sizeof b) ? b : "none (rolling release)");
-    if (kv_file("/etc/os-release", "HOME_URL", b, sizeof b)) so_kv(o, "Home", C_PURPLE, b);
-    if (kv_file("/etc/os-release", "SUPPORT_URL", b, sizeof b)) so_kv(o, "Support", C_PURPLE, b);
+    so_kv(o, "Support end", C_VALUE, kv_file(sys_os_release(), "SUPPORT_END", b, sizeof b) ? b : "none (rolling release)");
+    if (kv_file(sys_os_release(), "HOME_URL", b, sizeof b)) so_kv(o, "Home", C_PURPLE, b);
+    if (kv_file(sys_os_release(), "SUPPORT_URL", b, sizeof b)) so_kv(o, "Support", C_PURPLE, b);
     so_par(o);
     so_b(o, C_VALUE, "Repository databases (last sync)");
     so_par(o);
@@ -2163,9 +2163,9 @@ static void s_product_ids(srs_out *o)
     so_tabs(o, tabs, 1);
     if (rd_str("/etc/machine-id", b, sizeof b)) { snprintf(m, sizeof m, "%.8s-XXXXXXXX-XXXXXXXX-XXXXXXXX (masked)", b); so_kv(o, "Machine ID", C_PURPLE, m); }
     if (rd_str("/proc/sys/kernel/random/boot_id", b, sizeof b)) so_kv(o, "Boot ID", C_PURPLE, b);
-    if (kv_file("/etc/os-release", "ID", b, sizeof b)) so_kv(o, "OS ID", C_VALUE, b);
-    if (kv_file("/etc/os-release", "BUILD_ID", b, sizeof b)) so_kv(o, "Build ID", C_VALUE, b);
-    if (kv_file("/etc/os-release", "IMAGE_ID", b, sizeof b)) so_kv(o, "Image ID", C_VALUE, b);
+    if (kv_file(sys_os_release(), "ID", b, sizeof b)) so_kv(o, "OS ID", C_VALUE, b);
+    if (kv_file(sys_os_release(), "BUILD_ID", b, sizeof b)) so_kv(o, "Build ID", C_VALUE, b);
+    if (kv_file(sys_os_release(), "IMAGE_ID", b, sizeof b)) so_kv(o, "Image ID", C_VALUE, b);
     rd_str("/sys/class/dmi/id/sys_vendor", b, sizeof b);   so_kv(o, "System Vendor", C_VALUE, b);
     rd_str("/sys/class/dmi/id/product_name", b, sizeof b); so_kv(o, "Product Name", C_VALUE, b);
     rd_str("/sys/class/dmi/id/product_sku", b, sizeof b);  so_kv(o, "Product SKU", C_VALUE, b);
