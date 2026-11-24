@@ -4,6 +4,61 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
+## Unreleased
+
+**SRS says when it runs in a virtual machine or a sandbox**, and what that limits; and two sandboxed
+ways to install it are prepared: a **Flatpak bundle** on each release and a **snap** recipe.
+
+### Added
+
+- **Virtual machine / sandbox notice.** SRS works out once, read-only, where it is running and says
+  it in plain words:
+  - the **Overview** has a line above "Is my PC OK?" - "Running in a virtual machine (QEMU / KVM):
+    some readings show the virtual hardware or nothing", "Running inside a Flatpak sandbox: parts of
+    this PC are hidden from SRS" - with a **What is limited** button;
+  - the **classic main window** starts with the same sentence;
+  - **Processor > Hypervisor** has a new part, **Where SRS is running**: Virtual machine yes / no and
+    its name, how SRS knows, Sandbox yes / no, and the list of what is limited (virtual machine:
+    sensors, SMART, memory modules and timings, processor clocks and voltages, graphics details and
+    GPU tests, power, benchmarks; sandbox: processes, Run as root and the root-only data, start-up
+    options, helper programs, operating system pages, files);
+  - **saved reports** (`-save`, Save Report) carry the sentence right under their first line.
+  - A virtual machine is recognised by the processor's hypervisor flag, by the hypervisor's CPUID
+    signature (x86) and by the machine's name in DMI, and named: QEMU / KVM, VMware, VirtualBox,
+    Microsoft Hyper-V (also as Windows Subsystem for Linux 2), Xen, Parallels, bhyve and the common
+    cloud machines. A Flatpak by
+    `/.flatpak-info`; a snap by `SNAP` with SRS's own file inside it. On a real PC with a normal
+    install only two lines appear in the Hypervisor item (Virtual machine: no, Sandbox: no).
+  - Checked on made-up machines (`tests/runenv-test.sh`, 58 checks) and in a real Flatpak sandbox.
+    **Not tried in a real virtual machine or a real snap yet** - please report what you see there.
+- **Flatpak.** A manifest (`packaging/flatpak/`, GNOME 51 runtime, no extra modules) and
+  `packaging/build-flatpak.sh`; the release workflow builds `srs-sysinfo-VER-x86_64.flatpak` and adds
+  it to the GitHub release. The sandbox's permissions and their reasons are in the manifest; what
+  the sandbox hides is in the user guide (3.7). SRS is not on Flathub; `packaging/flatpak/SUBMIT.md`
+  says what stands in the way.
+- **Snap.** `snap/snapcraft.yaml` (core24, strict confinement, the gnome extension; interfaces
+  hardware-observe, system-observe, mount-observe, network-observe, network, home, opengl, x11,
+  wayland, desktop). The workflow builds it and uploads it to the Snap Store only when the store
+  login secret is set. **Written without snapcraft at hand: not built or run yet.** The owner's
+  steps are in `packaging/snap/SETUP.md`.
+
+### Changed
+
+- Inside a Flatpak or a strict snap: **Run as root** explains why it cannot work there instead of
+  failing; the badge reads **Limited (sandbox)** and the Run as root button is hidden; **Refresh
+  root data at boot** and **Start with the desktop** are greyed out with the reason; the Overview's
+  drive health and free disk space lines say they cannot be checked in a sandbox.
+- Inside a Flatpak the distribution's name is the PC's (from `/run/host/os-release`), not the
+  runtime's ("GNOME 51 (Flatpak runtime)"); inside a snap from the host's copy under
+  `/var/lib/snapd/hostfs` (untested).
+
+### Notes
+
+- Outside a virtual machine and a sandbox nothing changes except the two new lines in the
+  Hypervisor item.
+- The four new workflow jobs (`flatpak`, `flatpak-release`, `snap`, `snap-publish`) have not run
+  on GitHub yet.
+
 ## 2.7.0 - 2026-11-24
 
 **Text size** for all of SRS (Ctrl + Plus / Minus / 0, Ctrl + mouse wheel), and **more stress loads in Stress & Burnin**, after s-tui's

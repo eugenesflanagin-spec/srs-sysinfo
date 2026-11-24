@@ -22,6 +22,16 @@ SRS is an independent project, not affiliated with SIV or its author (see [READM
 | Mesa lavapipe (<https://www.mesa3d.org>) | the software Vulkan renderer the GPU tests run on, so they never touch a real GPU (test only, not shipped) | MIT |
 | hwdata (`pci.ids`, `usb.ids`, `pnp.ids`) | device names (not part of SRS) | GPL-2.0-or-later / BSD-3-Clause |
 
+## Virtual machine and sandbox notice
+
+| What | Used for | Licence |
+|---|---|---|
+| systemd-detect-virt (<https://systemd.io>, `src/basic/virt.c`) | read as the reference for which signs identify a virtual machine: its lists of CPUID signatures (leaf 0x40000000: `KVMKVMKVM`, `VMwareVMware`, `Microsoft Hv`, `XenVMMXenVMM`, `TCGTCGTCGTCG` ...) and of DMI names, the Amazon "metal" exception, `/sys/hypervisor/type` and the WSL kernel name. `runenv.c` has its own table and code; the names and signatures are the hypervisors' own published facts | LGPL-2.1-or-later |
+| Flatpak (<https://flatpak.org>) and its documentation | `/.flatpak-info` as the sign of a Flatpak sandbox, `/run/host/os-release`; the manifest format | LGPL-2.1-or-later |
+| snapd / Snapcraft documentation (<https://snapcraft.io/docs>) | the `SNAP` variables, `meta/snap.yaml`, the interfaces in `snap/snapcraft.yaml` | GPL-3.0 (snapd) |
+| GNOME runtime (org.gnome.Platform, <https://gitlab.gnome.org/GNOME/gnome-build-meta>) | what the Flatpak runs on: GTK 3, SQLite, hwdata and the rest; fetched by Flatpak from Flathub, not shipped in the bundle | various free licences |
+| flatpak-builder-lint (<https://github.com/flathub-infra/flatpak-builder-lint>) | checking the manifest (development only) | MIT |
+
 ## The Big Top: GPU view, Performance tab and tray meters (2.5)
 
 The Big Top window, the `gpu-top` / `big-top` command, the Performance tab and the tray meters are

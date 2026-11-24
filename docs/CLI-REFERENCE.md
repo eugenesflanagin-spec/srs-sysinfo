@@ -24,6 +24,12 @@ So `srs-gui -save` and `sysreport-search -save` do the same thing.
 > `bench`, `ipi`, `latency`, `pi`, `crypto`, `prime`, `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`, `gpu-tune`, `cuda-toolkit`, `gpu-top` (also `big-top`), `ir` and `update-lists`.
 
 > **zsh users:** quote anything with square brackets: `sysreport-search '-save=[cpuid]'`.
+
+> **In a virtual machine or a sandbox** every `-save` report says so right under its first line, for
+> example `Running in a virtual machine (QEMU / KVM): some readings show the virtual hardware or
+> nothing - see what is limited (item [hypervisor])`. `sysreport-search '-save=[hypervisor]'` prints
+> the details. On a real PC with a normal install the line is not there. See
+> [User Guide 6.16](USER-GUIDE.md#616-in-a-virtual-machine-or-a-sandbox).
 > Without quotes zsh treats `[...]` as a file pattern and says "no matches found".
 
 ## Quick list

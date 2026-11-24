@@ -6,6 +6,9 @@ the AppImage, and the checksums. GitHub builds them for you when you push a vers
 (see `.github/workflows/release.yml`). You can run the same build on your own
 PC with `build-all.sh`.
 
+The same run also builds a **Flatpak bundle** and a **snap** (see [App stores](#app-stores-flatpak-and-snap)
+below). They are extras: the release does not wait for them, and `build-all.sh` does not build them.
+
 Every package is built in a fresh Docker container of its distro, then
 installed with that distro's own package manager in a second fresh container
 and checked by `test.sh` (programs start, version is right, user guide is
@@ -37,6 +40,9 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
    `-linux-x86_64.tar.gz`, the `-x86_64.AppImage` and its `.AppImage.zsync`,
    `SRS-User-Guide.pdf` and `SHA256SUMS` (10 files).
    The release is only created if every build and every install test passed.
+   A few minutes later the `flatpak-release` job adds two more files, `-x86_64.flatpak` and its
+   `.flatpak.sha256` (12 files then; `SHA256SUMS` lists only the first 9). If the `flatpak` job
+   failed, the release is complete without them and the run shows red.
 8. **Update the AUR package** as before (`~/aur/srs-sysinfo`: new `pkgver`,
    `updpkgsums`, `makepkg --printsrcinfo > .SRCINFO`, push). The workflow does
    not touch the AUR.
@@ -102,6 +108,10 @@ packaging/test-appimage.sh -s shots/ out/appimage/srs-sysinfo-1.2.0-x86_64.AppIm
 | `appimage/AppRun` | The AppImage's start script (GUI, or the command-line programs by name) |
 | `appimage/*.metainfo.xml` | AppStream metadata (name, description, screenshots) for software centres |
 | `appimage/SUBMIT.md` | Ready-made text for listing the AppImage in AppImageHub and AM |
+| `build-flatpak.sh` | The Flatpak bundle and its `.sha256`, from the manifest in `flatpak/` (flatpak-builder, no Docker) |
+| `flatpak/*.yml`, `flatpak/flathub.json` | The Flatpak manifest (permissions with their reasons) and the "x86-64 only" note for Flathub |
+| `flatpak/SUBMIT.md` | Where SRS stands with Flathub, the permissions, what is limited in the sandbox |
+| `snap/SETUP.md` | The owner's one-time steps for the Snap Store (the recipe itself is `snap/snapcraft.yaml` in the top folder) |
 | `release-info.sh` | Reads the version, checks the tag, prints the release notes |
 | `lib-version.sh` | Writes the version into the Debian changelog, spec and man pages |
 | `build-all.sh` | Runs all of the above on your PC |
@@ -187,6 +197,47 @@ at boot** stays greyed out there (its tooltip says why).
 **Listing it in catalogs** (AppImageHub, AM) is done by hand once per project:
 see `appimage/SUBMIT.md`.
 
+## App stores: Flatpak and Snap
+
+**In plain words.** Two more ways to install SRS, both *sandboxed*, so both show less than the
+packages above (no Run as root, no process list of the whole PC; SRS says so on its Overview).
+Four jobs at the end of the workflow handle them. They never hold back the release.
+
+| Job | When | What it does |
+|---|---|---|
+| `flatpak` | every run | `build-flatpak.sh`: builds the manifest from this run's source tarball, starts `sysreport-search --version` inside the sandbox, checks the files, makes `srs-sysinfo-VER-x86_64.flatpak` |
+| `flatpak-release` | version tags, after `release` | `gh release upload`: adds the bundle and its `.sha256` to the GitHub release |
+| `snap` | every run | `snapcore/action-build`: builds `snap/snapcraft.yaml` with snapcraft; the `.snap` is the run's `snap` artifact |
+| `snap-publish` | version tags, after `release` | uploads the snap to the Snap Store **only if** the secret `SNAPCRAFT_STORE_CREDENTIALS` exists; otherwise prints a notice and ends green |
+
+**The Flatpak on your own PC** (needs `flatpak` and `flatpak-builder`; the GNOME runtime and SDK,
+about 1 GB, are installed for your user from Flathub the first time):
+
+```sh
+git archive --format=tar.gz --prefix=srs-sysinfo-2.7.0/ -o /tmp/srs-sysinfo-2.7.0.tar.gz HEAD
+packaging/build-flatpak.sh /tmp/srs-sysinfo-2.7.0.tar.gz out/flatpak
+flatpak install --user out/flatpak/srs-sysinfo-2.7.0-x86_64.flatpak
+flatpak run io.github.eugenesflanagin_spec.srs_sysinfo
+```
+
+The manifest in the repository names the last *released* tarball (address and sha256), which is
+what Flathub would build. `build-flatpak.sh` builds a copy whose source is the tarball you give
+it; a tag cannot contain the sha256 of its own tarball. After a release, update `url:` and
+`sha256:` in `flatpak/io.github.eugenesflanagin_spec.srs_sysinfo.yml` to the new tag
+(`curl -sL <url> | sha256sum`), or leave it: only a direct `flatpak-builder` call uses them.
+
+**Flathub and the Snap Store are not set up.** Both need the owner's own account and decisions:
+
+- Flathub: read `flatpak/SUBMIT.md` first. Flathub does not accept manifests written with AI help
+  (this one was), the app id does not pass Flathub's check as it is, and Flathub may decline
+  system utilities. The file lists the honest options, including not going to Flathub.
+- Snap Store: `snap/SETUP.md` (account, `snapcraft register`, the login secret, the forum request
+  for the interfaces). The snap recipe has **not been built or run yet**; the first workflow run
+  is its first test.
+
+**The workflow's four store jobs have not run yet either.** They were checked for YAML syntax
+only. Try them with "Run workflow" on a branch before the next tag.
+
 ## Troubleshooting
 
 - **"tag v1.2.0 does not match SRS_VERSION"**: the tag and `srs.h` disagree.
@@ -212,5 +263,15 @@ see `appimage/SUBMIT.md`.
 - **The AppImage test fails**: `appimage-test.log` shows which check failed (`FAIL:`)
   and the GUI's messages. Run one image with a screenshot:
   `packaging/test-appimage.sh -s shots/ path/to.AppImage VER debian:12`.
+- **The `flatpak` job fails in "Install flatpak"**: a package name changed on the runner's Ubuntu
+  (`flatpak`, `flatpak-builder`, `appstream-compose`). **In the build**: read `build.log` in the
+  run's `flatpak` artifact. "bwrap: ... Permission denied" means the runner forbids user
+  namespaces; the `sysctl` line in that job is there for this.
+- **The `snap` job fails**: read the snapcraft log in the job. The recipe is untested; likely
+  places are the `stage-packages` names and the `gnome` extension.
+- **The `snap-publish` job fails with a login error**: the store login in the secret has expired;
+  make a new one (`snap/SETUP.md`, step 3).
+- **The release has no `.flatpak`**: the `flatpak` job failed or is still running. "Re-run failed
+  jobs" builds and attaches it; the rest of the release is not touched.
 - **Docker permission errors on your PC**: your user must be in the `docker`
   group, or the Docker service is not running (`systemctl start docker`).

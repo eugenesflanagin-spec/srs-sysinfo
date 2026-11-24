@@ -411,6 +411,28 @@ parts of a new release. **Run as root** works from the AppImage too (the helper 
 to a private folder first, because the administrator account cannot look inside a running
 AppImage). The boot-time refresh (**Refresh root data at boot**) needs the distribution package.
 
+**Flatpak** (sandboxed; from the version after 2.7.0 each release also has a `.flatpak` file):
+
+    flatpak install --user ./srs-sysinfo-2.7.0-x86_64.flatpak
+    flatpak run io.github.eugenesflanagin_spec.srs_sysinfo
+
+**Snap:** prepared (`snap/snapcraft.yaml`, built by the release workflow), not in the Snap Store
+yet and not tried on a real system yet. SRS is not on Flathub either; see
+[packaging/flatpak/SUBMIT.md](packaging/flatpak/SUBMIT.md) and
+[packaging/snap/SETUP.md](packaging/snap/SETUP.md) for where that stands.
+
+**A sandbox shows less.** Inside the Flatpak or the snap, **Run as root** is not possible (SMART
+drive health, memory SPD, DMI serial numbers, MSRs, ACPI tables and the kernel log cannot be
+collected there), The Big Top
+sees only SRS's own processes, and the system's helper programs are missing. For everything, use
+the package for your distribution or the AppImage. SRS says so itself: the Overview shows
+"Running inside a Flatpak sandbox" with a **What is limited** button
+([user guide 3.7, 3.8, 6.16](docs/USER-GUIDE.md#37-any-distribution---flatpak)).
+
+**Virtual machines.** In a virtual machine SRS names it on the Overview ("Running in a virtual
+machine (QEMU / KVM)") and in saved reports, and Processor > Hypervisor lists which readings a
+virtual machine cannot give (sensors, SMART, memory modules, GPU details, power).
+
 ## Build
 
     make native                 # srs-gui + sysreport-search for this machine
@@ -448,6 +470,7 @@ window page has two entries with the same Alt+letter.
 | `gpu_vk.c`, `bench_gpu_spv.inc`, `shaders/gpu/` | the Vulkan layer of the GPU Benchmarks (loader opened with dlopen, own copy of the few Vulkan types it needs); the GLSL compute shaders and their pre-compiled SPIR-V (`shaders/gpu/build.sh`, `make gpu-shaders`) |
 | `bench_gpuburn.c`, `gpu_backend.c`, `gpuburn_vk.c`, `gpuburn_rt.c`, `gpuburn_cl.c`, `gpu_kernels.h` | GPU Burnin and the compute back ends: Vulkan, ROCm / HIP and CUDA (`gpuburn_rt.c`), OpenCL, each loaded with dlopen; GPU sensors from hwmon |
 | `bench_gpucompare.c` | GPU Compute comparison: Vulkan vs HIP vs CUDA vs OpenCL on the same GPU |
+| `runenv.c` | where SRS is running: in a virtual machine (hypervisor flag, CPUID signature, DMI name) and / or a Flatpak or Snap sandbox, with the plain-words notice and the lists of what is limited |
 | `kmsg_watch.c` | `gpu-burn --watch-kernel`: reads the kernel log for GPU resets during a run (read only; the pattern table for amdgpu, NVIDIA Xid, i915 / xe) |
 | `gpu_tune.c` | GPU Tuning, the read-only part: the card's OverDrive settings from `/sys`, two read requests to Tux Burner's service socket, LACT's state and saved values; `gpu-tune status` and the GPU Tuning tab |
 | `tests/gpu-burn-json-test.sh`, `tests/kmsg_fixtures/` | `gpu-burn --json` / `--watch-kernel` on lavapipe, the fake GPU runtime and made-up kernel log lines (no GPU) |
