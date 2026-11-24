@@ -14,7 +14,7 @@
  * NOT used; and in the GUI tests (their private bus, SRS_TEST_PRIVATE_BUS, or SRS_TEST_ALIGN_DUMP) without a test
  * root nothing real is read at all: not the card, not the service, not LACT's file.
  *
- * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-2.0-or-later. */
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef GPU_TUNE_H
 #define GPU_TUNE_H
 

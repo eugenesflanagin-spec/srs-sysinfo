@@ -2,7 +2,7 @@
  * (see perf_tray.h). Each meter is its own StatusNotifierItem (perf_sni.c) whose picture is drawn
  * with Cairo at 22, 32 and 64 px from the latest perf_data snapshot.
  *
- * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-2.0-or-later. */
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "perf_tray.h"
 #include "perf_sni.h"
 

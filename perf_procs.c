@@ -1,6 +1,6 @@
 /* perf_procs.c - process actions of the Performance tab (see perf_procs.h).
  *
- * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-2.0-or-later. */
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE                /* sched_setaffinity, cpu_set_t */
 #endif

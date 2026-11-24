@@ -1,7 +1,7 @@
 /* gpu_top_gui.h - SRS "GPU Top" window: live GPU activity, memory, processes, sensors and gpu_metrics
  * per graphics card, with an SMI table of every card (the AMD layout follows amdgpu_top's GUI).
  *
- * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-2.0-or-later. */
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_GPU_TOP_GUI_H
 #define SRS_GPU_TOP_GUI_H
 

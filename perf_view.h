@@ -2,7 +2,7 @@
  * (Summary, Performance, Processes, Startup Apps, Users, Services) drawn with Cairo LED-segment
  * meters and glowing history graphs.
  *
- * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-2.0-or-later. */
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_PERF_VIEW_H
 #define SRS_PERF_VIEW_H
 

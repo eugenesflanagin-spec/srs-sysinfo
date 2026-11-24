@@ -10,7 +10,7 @@
  * systemctl asynchronously after a confirmation (polkit asks for the password for system units).
  * Test hooks: SRS_TEST_SYSTEMCTL / SRS_TEST_LOGINCTL replace the two programs.
  *
- * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-2.0-or-later. */
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef _DEFAULT_SOURCE
 #define _DEFAULT_SOURCE
 #endif

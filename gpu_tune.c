@@ -5,7 +5,7 @@
  * Written from the description of Tux Burner's protocol (one JSON object per line on a Unix socket); no Tux Burner
  * code is used here. Tux Burner is a separate program (GPL-3.0-or-later); SRS only talks to it.
  *
- * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-2.0-or-later. */
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "gpu_tune.h"
 #include "bench.h"

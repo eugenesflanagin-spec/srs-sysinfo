@@ -1,7 +1,7 @@
 /* perf_admin.h - the Startup Apps, Users and Services pages of the GPU Top window's Performance tab,
  * and the Run New Task dialog.
  *
- * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-2.0-or-later. */
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_PERF_ADMIN_H
 #define SRS_PERF_ADMIN_H
 

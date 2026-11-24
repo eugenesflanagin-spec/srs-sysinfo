@@ -9,7 +9,7 @@
  * Only one process records at a time: the one holding the lock file next to the database. The
  * other one shows the same history read from the database.
  *
- * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-2.0-or-later. */
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef _DEFAULT_SOURCE
 #define _DEFAULT_SOURCE
 #endif
@@ -55,8 +55,8 @@ static const char *const g_disclaimer =
     "reporting).\n\n"
     "<b>Do not use SRS for billing, for safety decisions, or as proof of energy use.</b> Always check your electricity "
     "bill and your supplier.\n\n"
-    "SRS is free software provided \"as is\", without any warranty (GNU General Public License v2.0 or later, "
-    "sections 11-12). Eugene Flanagin and the SRS contributors are not responsible for any errors, losses, costs or "
+    "SRS is free software provided \"as is\", without any warranty (GNU General Public License v3.0 or later, "
+    "sections 15-16). Eugene Flanagin and the SRS contributors are not responsible for any errors, losses, costs or "
     "damage that come from using these estimates.\n\n"
     "Price and emissions data: U.S. EIA, NREL, Eurostat, Ofgem, Ember and others (see the Price tab). These "
     "organisations are not responsible for SRS's use or changes of their data.";

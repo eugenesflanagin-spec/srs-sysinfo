@@ -15,7 +15,7 @@ pkgrel=1
 pkgdesc="Linux system information viewer inspired by SIV64X (independent, not affiliated with SIV): GTK3 GUI, 558 report items, user guide, CPU and GPU burn-in, benchmarks"
 arch=('x86_64')
 url="https://github.com/eugenesflanagin-spec/srs-sysinfo"
-license=('GPL-2.0-or-later')
+license=('GPL-3.0-or-later')
 depends=('bash' 'gtk3' 'glib2' 'glibc' 'pango' 'cairo' 'sqlite' 'hicolor-icon-theme' 'hwdata' 'systemd')
 optdepends=(
   'libayatana-appindicator: system tray icon (like the SIV Icon Tray)'

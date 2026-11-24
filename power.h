@@ -5,7 +5,7 @@
  * always) writes one row per minute to ~/.local/share/srs/power.db. Settings: ~/.config/srs/power.ini.
  * Overrides for tests: SRS_POWER_DB and SRS_POWER_INI (file paths).
  *
- * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-2.0-or-later. */
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_POWER_H
 #define SRS_POWER_H
 

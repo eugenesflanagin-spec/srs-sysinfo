@@ -5,7 +5,7 @@
  * with tests (tests/gpu-burn-json-test.sh, tests/kmsg_fixtures). Kernel wording changes between versions: a driver error
  * line that is not in the table is kept and shown ("other"), never silently dropped.
  *
- * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-2.0-or-later. */
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "kmsg_watch.h"
 

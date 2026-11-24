@@ -7,7 +7,7 @@
  * Read-only: /dev/kmsg is opened for reading, at its end (only lines that appear after the start count). Nothing is
  * ever written to it. Tests set SRS_TEST_KMSG=<file>: that text file is read instead, from its start, and followed.
  *
- * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-2.0-or-later. */
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef KMSG_WATCH_H
 #define KMSG_WATCH_H
 

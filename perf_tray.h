@@ -12,7 +12,7 @@
  * SRS_TEST_TRAY_PNG_DIR=/abs/dir writes every redrawn icon as <dir>/<meter>-<size>.png;
  * SRS_TEST_TRAY_LOG=1 prints "SRS-TEST: tray ..." lines to stderr.
  *
- * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-2.0-or-later. */
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_PERF_TRAY_H
 #define SRS_PERF_TRAY_H
 

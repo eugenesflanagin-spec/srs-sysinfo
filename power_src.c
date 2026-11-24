@@ -7,7 +7,7 @@
  * A graphics card whose PCI device is runtime-suspended (power/runtime_status = "suspended", e.g. a hybrid
  * laptop's idle dGPU) is never read: reading its sensors could wake it. It counts as n/a until it is active.
  *
- * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-2.0-or-later. */
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef _DEFAULT_SOURCE
 #define _DEFAULT_SOURCE
 #endif

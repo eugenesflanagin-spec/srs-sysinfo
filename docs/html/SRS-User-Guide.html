@@ -1597,7 +1597,7 @@ figures use grid averages. Alarms can be late, missed or wrong.
 <strong>Do not use SRS for billing, for safety decisions, or as proof of
 energy use.</strong> Always check your electricity bill and your
 supplier. SRS is free software provided "as is", without any warranty
-(GPL v2.0 or later, sections 11-12); Eugene Flanagin and the SRS
+(GPL v3.0 or later, sections 15-16); Eugene Flanagin and the SRS
 contributors are not responsible for any errors, losses, costs or damage
 that come from using these estimates.</p>
 </blockquote>
@@ -2953,15 +2953,21 @@ by hand.)</p>
 the program and version, build, the data files in use (hwdata
 <code>pci.ids</code>, <code>usb.ids</code>, <code>pnp.ids</code> with
 their dates) and where settings live. Then who made SRS ("Created by
-Eugene Flanagin"), its licence ("Licensed under" GPL-2.0-or-later) and
+Eugene Flanagin"), its licence ("Licensed under" GPL-3.0-or-later) and
 its home page (<a
 href="https://github.com/eugenesflanagin-spec/srs-sysinfo">https://github.com/eugenesflanagin-spec/srs-sysinfo</a>),
 and last the statement of origin, credit and disclaimer. In the main
 window: <strong>Menu -&gt; About SRS</strong>, or the first tab of the
-<strong>Tools</strong> page. <strong>Help</strong> shows help text and
-the command-line qualifiers. Their buttons: Linux, DNS Names, Lookup
-(data files), USB Dev, About, Help; the Lookup panel adds Signature, SRS
-DLLs and ID Lookup. Reference: <a
+<strong>Tools</strong> page. The licence in plain words: SRS is free
+software; you may use, study, change and share it under the GNU General
+Public License version 3 or any later version (GPL-3.0-or-later), and it
+comes without any warranty. That is the licence from SRS 3.0 on; SRS 2.7
+and earlier releases were GPL-2.0-or-later. The full text is in the file
+<code>LICENSE</code>; the credits for the work of others are in
+<code>CREDITS.md</code>. <strong>Help</strong> shows help text and the
+command-line qualifiers. Their buttons: Linux, DNS Names, Lookup (data
+files), USB Dev, About, Help; the Lookup panel adds Signature, SRS DLLs
+and ID Lookup. Reference: <a
 href="#sections-srs-items">srs-items.md</a>.</p>
 <h3 id="user-guide--710-every-other-item">7.10 Every other item</h3>
 <p>Every other item opens in a window with <strong>OK, Copy, Refresh,
@@ -34424,7 +34430,7 @@ header) or the file date.</td>
 </tr>
 <tr>
 <td>Created by / Licensed under / Home page</td>
-<td>The author (Eugene Flanagin), the licence (GPL-2.0-or-later) and the
+<td>The author (Eugene Flanagin), the licence (GPL-3.0-or-later) and the
 GitHub page.</td>
 <td>Who made it and where to get it.</td>
 </tr>
@@ -36575,7 +36581,8 @@ runs the network items or Ping.</p>
 <pre><code>sysreport-search 2.7.0 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
 Inspired by SIV64X (System Information Viewer) by Ray Hinchliffe, RH Software (rh-software.com),
 built to improve on it; free for the Linux and open-source community.
-Independent project, not affiliated with SIV or its author. GPL-2.0-or-later.
+Independent project, not affiliated with SIV or its author.
+SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later).
 Home page: https://github.com/eugenesflanagin-spec/srs-sysinfo</code></pre>
 <p>The part in brackets describes how your copy was built.</p>
 <h3 id="cli-reference----list"><code>--list</code></h3>
@@ -37311,7 +37318,7 @@ Never run them on a PC you are not allowed to load.</p>
 <p><strong>Use at your own risk (2.3.1).</strong> These commands push
 the CPU, GPU, memory, drives and power supply to their limits; SRS comes
 without any warranty, and its authors are not responsible for any damage
-(see the licence, GNU GPL v2). The question
+(see the licence, GNU GPL v3). The question
 (<code>Start now (and agree)? [y/N]</code>), every load command's
 <code>--help</code> and <code>burn</code> print that notice.
 <strong><code>--yes</code> counts as agreeing to it</strong> (so do
@@ -37323,7 +37330,7 @@ speed with the CPU&#39;s crypto instructions and in plain C, 1.0 s per measureme
 Each test runs on one CPU thread (light load).
 
 Close other programs for accurate results.
-Use at your own risk: SRS comes without any warranty, and its authors are not responsible for any damage (see the licence, GNU GPL v2).
+Use at your own risk: SRS comes without any warranty, and its authors are not responsible for any damage (see the licence, GNU GPL v3).
 Start now (and agree)? [y/N] n
 crypto: not started</code></pre>
 <h3 id="cli-reference--burn---cpu-burnin-from-the-command-line"><code>burn</code> - CPU
@@ -39925,6 +39932,13 @@ href="#sections-machine">machine</a>.</em></li>
 <li><strong>GPIO (General Purpose Input/Output)</strong> - Simple on/off
 signal pins that chips use for LEDs, buttons, resets and enables.
 <em>See: <a href="#sections-buses-1">buses-1</a>.</em></li>
+<li><strong>GPL (GNU General Public License)</strong> - the
+free-software licence of SRS: you may use, study, change and share the
+program, changed versions that are passed on must stay under the same
+licence, and there is no warranty. SRS 3.0 and newer are
+"GPL-3.0-or-later" (version 3 or any later version); SRS 2.7 and earlier
+releases were GPL-2.0-or-later. <em>See: <a href="#user-guide">User
+Guide</a>, About.</em></li>
 <li><strong>GPT</strong> - GUID Partition Table: the modern partition
 table format, with type GUIDs, PARTUUIDs and names for each partition.
 <em>See: <a href="#sections-storage">storage</a>.</em></li>

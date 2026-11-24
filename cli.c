@@ -351,7 +351,7 @@ static void on_int(int s) { (void)s; g_int = 1; }
 /* burn [--threads N | --cpus 0,2,5] [--seconds S] [--mode same|swap] [--limit C] [--cool S] [--cycles N] */
 /* 2.3.1: the short "use at your own risk" notice of every load test (the GUI asks once, with I Agree / I Disagree) */
 static const char g_risk[] = "Use at your own risk: SRS comes without any warranty, and its authors are not responsible for any damage "
-                             "(see the licence, GNU GPL v2).";
+                             "(see the licence, GNU GPL v3).";
 static const char g_risk_yes[] = "--yes starts without asking; using it counts as agreeing to that.";
 static void help_risk(void) { puts(g_risk); puts(g_risk_yes); }
 /* 2.4: stop limits 50..100 C as before; 101..110 only with --accept-high-limit (the GUI asks once, Yes / No) */
@@ -2610,7 +2610,7 @@ int srs_cli_main(int argc, char **argv)
     }
 #endif
     if (!strcmp(cmd, "-h") || !strcmp(cmd, "--help")) { fputs(USAGE, stdout); fputs("\n", stdout); fputs(HELP, stdout); return 0; }
-    if (!strcmp(cmd, "--version")) { printf("sysreport-search %s (%s)\nInspired by SIV64X (System Information Viewer) by Ray Hinchliffe, RH Software (rh-software.com),\nbuilt to improve on it; free for the Linux and open-source community.\nIndependent project, not affiliated with SIV or its author. GPL-2.0-or-later.\nHome page: https://github.com/eugenesflanagin-spec/srs-sysinfo\n", SRS_VERSION, plat_build_info()); return 0; }
+    if (!strcmp(cmd, "--version")) { printf("sysreport-search %s (%s)\nInspired by SIV64X (System Information Viewer) by Ray Hinchliffe, RH Software (rh-software.com),\nbuilt to improve on it; free for the Linux and open-source community.\nIndependent project, not affiliated with SIV or its author.\nSRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later).\nHome page: https://github.com/eugenesflanagin-spec/srs-sysinfo\n", SRS_VERSION, plat_build_info()); return 0; }
     if (strcmp(cmd, "id") && strcmp(cmd, "find") && strcmp(cmd, "devices")) {
         char m[200];
         snprintf(m, sizeof m, "argument cmd: invalid choice: '%s' (choose from 'id', 'find', 'devices')", cmd);

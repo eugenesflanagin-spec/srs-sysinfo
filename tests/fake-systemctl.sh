@@ -2,7 +2,7 @@
 # fake-systemctl.sh - stands in for systemctl in the tests (SRS_TEST_SYSTEMCTL / SRS_TEST_LOGINCTL):
 # logs its arguments to $FAKE_SYSTEMCTL_LOG and answers from small state files in $FAKE_SYSTEMCTL_DIR.
 # It never touches the real system.
-# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-2.0-or-later.
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 log=${FAKE_SYSTEMCTL_LOG:-/dev/null}
 dir=${FAKE_SYSTEMCTL_DIR:-/nonexistent}
 echo "$(basename "$0") $*" >> "$log"

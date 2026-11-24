@@ -7,7 +7,7 @@
  * start time still matches (no PID reuse). Other users' processes go through pkexec (polkit asks for
  * the password). Tests: SRS_TEST_PKEXEC=/path/to/fake replaces pkexec.
  *
- * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-2.0-or-later. */
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_PERF_PROCS_H
 #define SRS_PERF_PROCS_H
 

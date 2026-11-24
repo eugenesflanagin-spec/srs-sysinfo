@@ -4,7 +4,7 @@
  * prints the second snapshot (rates and percentages come from the difference). --live N samples
  * the real system N times one second apart and prints the last one.
  *
- * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-2.0-or-later. */
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "../perf_data.h"
 
 #include <stdio.h>

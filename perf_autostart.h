@@ -16,7 +16,7 @@
  * Tests: SRS_TEST_SYSTEMCTL=/path/to/fake replaces systemctl; SRS_TEST_AUTOSTART_NO_ETC=1 leaves
  * /etc/xdg/autostart out unless it is listed in XDG_CONFIG_DIRS.
  *
- * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-2.0-or-later. */
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_PERF_AUTOSTART_H
 #define SRS_PERF_AUTOSTART_H
 

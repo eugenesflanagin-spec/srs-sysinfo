@@ -2,7 +2,7 @@ Name:           srs-sysinfo
 Version:        1.1.0
 Release:        1%{?dist}
 Summary:        Linux system information viewer inspired by SIV64X
-License:        GPL-2.0-or-later
+License:        GPL-3.0-or-later
 URL:            https://github.com/eugenesflanagin-spec/srs-sysinfo
 Source0:        %{url}/archive/refs/tags/v%{version}.tar.gz#/%{name}-%{version}.tar.gz
 Source1:        srs-gui.1

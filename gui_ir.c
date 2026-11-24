@@ -1,6 +1,6 @@
 /* gui_ir.c - the IR Blaster tab's Remotes view (srs-gui main window, USB & PCI devices page).
  *
- * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-2.0-or-later. The behaviour and wording follow
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. The behaviour and wording follow
  * the author's IR Remote app (MIT); the dongle protocol is elksmart-comm's (ir.c, 0BSD, Přemysl Eric Janouch).
  *
  * The dongle (ELK Smart / OCRUSTAR, 045c:0132 / 0184 / 0195 / 0134) is looked for in sysfs every 2 s, so plugging it

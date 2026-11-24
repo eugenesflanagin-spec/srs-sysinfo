@@ -4,7 +4,7 @@
 <component type="desktop-application">
   <id>io.github.eugenesflanagin_spec.srs_sysinfo</id>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>GPL-2.0-or-later</project_license>
+  <project_license>GPL-3.0-or-later</project_license>
   <name>SRS System Information</name>
   <summary>Show what is inside your PC and whether it is healthy</summary>
   <developer id="io.github.eugenesflanagin_spec">

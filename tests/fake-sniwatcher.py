@@ -8,7 +8,7 @@
 #   fake-sniwatcher.py OUTDIR SECONDS
 # Writes OUTDIR/watcher.json and prints "ok ..." / "FAIL ..." lines.
 #
-# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-2.0-or-later.
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 import json, os, sys, time
 import gi
 gi.require_version('Gio', '2.0')

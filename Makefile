@@ -209,6 +209,10 @@ guide:
 check-guide:
 	python3 docs/gen_guide_map.py --check
 
+# no file of SRS names the old licence (of the 2.x releases) as SRS's licence; LICENSE, the packages, About and --version name GPL-3.0-or-later
+check-licence:
+	python3 tools/check-licence-strings.py
+
 # every menu and window page of the GUI: no two entries with the same Alt+letter
 check-mnemonics:
 	python3 tools/check-mnemonics.py
@@ -220,4 +224,4 @@ headers: win64 win32
 clean:
 	rm -rf $(DIST)
 
-.PHONY: test-power test-bench test-asan gpu-shaders cuda-ptx guide check-guide check-mnemonics native install-system all cli-x86_64 cli-i686 cli-aarch64 gui win64 win32 data install headers clean
+.PHONY: test-power test-bench test-asan gpu-shaders cuda-ptx guide check-guide check-licence check-mnemonics native install-system all cli-x86_64 cli-i686 cli-aarch64 gui win64 win32 data install headers clean

@@ -5,7 +5,7 @@
  * Use with SRS_TEST_TRAY_FEED=sine (synthetic machine) and a private session bus (dbus-run-session).
  * The hooks print "SRS-TEST: hook <name>" so the test sees what a click did.
  *
- * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-2.0-or-later. */
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "../perf_tray.h"
 
 #include <stdio.h>

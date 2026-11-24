@@ -112,7 +112,7 @@ which name-database files it uses.
 | PCI Device Names / USB Device Names / PnP / Monitor Names | Path of each name database, then its date and version (from the file header) or the file date. | Old files mean new devices show as "unknown". |
 | Settings | Path of the settings file SRSDEF.ini. | Where your choices are kept. |
 | Live data | The kinds of source SRS reads. | Reminds you some data needs the root helper. |
-| Created by / Licensed under / Home page | The author (Eugene Flanagin), the licence (GPL-2.0-or-later) and the GitHub page. | Who made it and where to get it. |
+| Created by / Licensed under / Home page | The author (Eugene Flanagin), the licence (GPL-3.0-or-later) and the GitHub page. | Who made it and where to get it. |
 | Why SRS / Credit / Disclaimer | Origin, credit to SIV's author and use-at-your-own-risk note. | Credit information. |
 
 **Healthy / typical values.** On the author's PC: `V2.6.0`, built with gcc 16.2.1 and glibc,

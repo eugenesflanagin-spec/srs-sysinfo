@@ -1,6 +1,6 @@
 /* ir.c - IR Blaster: ELK Smart / OCRUSTAR USB infrared dongles (045c:0132 / 0184 / 0195 / 0134).
  *
- * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-2.0-or-later.
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
  * The codes file, the wording and the behaviour follow IR Remote (Copyright (C) 2026 Eugene Flanagin, MIT).
  *
  * The device protocol below ("elksmart-comm protocol") is a port of elksmart-comm.c from usb-drivers

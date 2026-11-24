@@ -8,7 +8,7 @@
  * gpu_top.h with GRBM performance counters off. /proc/<pid>/io of other users' processes is root-only:
  * those rows say so (rd < 0) and the file is not tried again for that process.
  *
- * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-2.0-or-later. */
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef _DEFAULT_SOURCE
 #define _DEFAULT_SOURCE
 #endif

@@ -4,8 +4,8 @@ I wanted a Linux version of SIV (System Information Viewer) for myself, so I bui
 improve on it along the way. SRS is free and open source for the Linux and open-source community.
 (SRS is an independent project, not affiliated with SIV or its author.)
 
-SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Public License v2.0 or
-later (GPL-2.0-or-later).
+SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Public License v3.0 or
+later (GPL-3.0-or-later).
 
 > **Use at your own risk.** SRS's stress tests and benchmarks push the processor, the graphics card,
 > the memory, the drives and the power supply to their limits. That can bring out faults and cause
@@ -429,7 +429,7 @@ CUDA toolkit (Arch `cuda`, Debian / Ubuntu `libnvrtc12`) is optional: only its r
 fallback, and SRS can install it later from Options; not recommended with ZLUDA. For 2.4: the ryzen_smu
 driver (AUR `ryzen_smu-dkms-git`) for the AMD live memory timings, `acpi_call` (Arch `acpi_call-dkms`) for
 ACPI method evaluation, and curl or wget for Update hardware lists. The CUDA kernels are pre-compiled
-into `gpu_kernels_ptx.inc` (`make cuda-ptx` remakes it; needs clang with the NVPTX target, no NVIDIA toolkit). `make check-mnemonics` checks that no menu or
+into `gpu_kernels_ptx.inc` (`make cuda-ptx` remakes it; needs clang with the NVPTX target, no NVIDIA toolkit). `make check-licence` checks that no file of SRS still names the licence of the 2.x releases as SRS's licence and that the packages, About and `--version` name GPL-3.0-or-later. `make check-mnemonics` checks that no menu or
 window page has two entries with the same Alt+letter.
 
 ## Source map
@@ -486,7 +486,11 @@ window page has two entries with the same Alt+letter.
 
 ## Licence
 
-SRS is free software under the **GNU General Public License v2.0 or later** ([LICENSE](LICENSE)).
+SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Public License v3.0 or
+later (GPL-3.0-or-later); the full text is in [LICENSE](LICENSE). SRS 3.0 and newer carry this licence.
+SRS 2.7 and earlier releases were published under GPL-2.0-or-later and stay under it. The change was made
+because SRS 3.0 brings in the GPU tuning of Tux Burner, which is GPL-3.0-or-later.
+
 Device names come from the hwdata project's `pci.ids` / `usb.ids` / `pnp.ids`, which are not
 part of SRS; Update hardware lists (2.4) downloads newer copies from the PCI ID Repository
 (pci-ids.ucw.cz), the Linux USB ID list (linux-usb.org) and hwdata.

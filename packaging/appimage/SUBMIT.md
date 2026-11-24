@@ -56,7 +56,7 @@ devices and the operating system, with an overview of temperatures, drive health
 hardware errors.
 
 - Repository and releases: https://github.com/eugenesflanagin-spec/srs-sysinfo
-- Licence: GPL-2.0-or-later
+- Licence: GPL-3.0-or-later
 - The AppImage is built on Ubuntu 22.04 with linuxdeploy and linuxdeploy-plugin-gtk,
   contains AppStream metadata, and carries update information for AppImageUpdate
   (gh-releases-zsync).
@@ -193,7 +193,7 @@ processor, memory, motherboard and BIOS, graphics, storage, network, sensors, US
 devices and the operating system, with an overview of temperatures, drive health and
 hardware errors, plus a command-line report search.
 
-- Upstream: https://github.com/eugenesflanagin-spec/srs-sysinfo (GPL-2.0-or-later)
+- Upstream: https://github.com/eugenesflanagin-spec/srs-sysinfo (GPL-3.0-or-later)
 - Downloads the x86_64 AppImage from the newest GitHub release
 - The AppImage carries update information (gh-releases-zsync), so the updater can use
   appimageupdatetool

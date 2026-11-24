@@ -230,7 +230,7 @@ static void s_about(srs_out *o)
     so_kv(o, "Live data", C_VALUE, "sysfs, procfs, CPUID, hwmon, systemd-hwdb; root-only data from the srs-root helper's cache");
     so_par(o);
     so_kv(o, "Created by", C_GREEN, "Eugene Flanagin");
-    so_kv(o, "Licensed under", C_GREEN, "GNU General Public License v2.0 or later (GPL-2.0-or-later)");
+    so_kv(o, "Licensed under", C_GREEN, "GNU General Public License v3.0 or later (GPL-3.0-or-later)");
     so_kv(o, "Home page", C_TEAL, "https://github.com/eugenesflanagin-spec/srs-sysinfo");
     so_par(o);
     so_kv(o, "Why SRS", C_GREEN, "I wanted a Linux version of SIV (System Information Viewer) for myself, so I built one and set out to improve on it along the way.");

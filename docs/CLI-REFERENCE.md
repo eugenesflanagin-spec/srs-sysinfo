@@ -209,7 +209,8 @@ runs the network items or Ping.
 sysreport-search 2.7.0 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
 Inspired by SIV64X (System Information Viewer) by Ray Hinchliffe, RH Software (rh-software.com),
 built to improve on it; free for the Linux and open-source community.
-Independent project, not affiliated with SIV or its author. GPL-2.0-or-later.
+Independent project, not affiliated with SIV or its author.
+SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later).
 Home page: https://github.com/eugenesflanagin-spec/srs-sysinfo
 ```
 
@@ -586,7 +587,7 @@ stop. Never run them on a PC you are not allowed to load.
 
 **Use at your own risk (2.3.1).** These commands push the CPU, GPU, memory, drives and power supply to
 their limits; SRS comes without any warranty, and its authors are not responsible for any damage (see
-the licence, GNU GPL v2). The question (`Start now (and agree)? [y/N]`), every load command's
+the licence, GNU GPL v3). The question (`Start now (and agree)? [y/N]`), every load command's
 `--help` and `burn` print that notice. **`--yes` counts as agreeing to it** (so do answering `y` and
 starting `burn`). The window asks once with I Agree / I Disagree.
 
@@ -597,7 +598,7 @@ speed with the CPU's crypto instructions and in plain C, 1.0 s per measurement: 
 Each test runs on one CPU thread (light load).
 
 Close other programs for accurate results.
-Use at your own risk: SRS comes without any warranty, and its authors are not responsible for any damage (see the licence, GNU GPL v2).
+Use at your own risk: SRS comes without any warranty, and its authors are not responsible for any damage (see the licence, GNU GPL v3).
 Start now (and agree)? [y/N] n
 crypto: not started
 ```

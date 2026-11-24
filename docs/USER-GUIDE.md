@@ -797,7 +797,7 @@ With **Options -> Refresh root data at boot** the badge says Full access from th
 > or not match your plan. CO₂ figures use grid averages. Alarms can be late, missed or wrong.
 > **Do not use SRS for billing, for safety decisions, or as proof of energy use.** Always check
 > your electricity bill and your supplier. SRS is free software provided "as is", without any
-> warranty (GPL v2.0 or later, sections 11-12); Eugene Flanagin and the SRS contributors are not
+> warranty (GPL v3.0 or later, sections 15-16); Eugene Flanagin and the SRS contributors are not
 > responsible for any errors, losses, costs or damage that come from using these estimates.
 
 SRS shows this note in full the first time you open the page (press **I understand**), then as a
@@ -1600,9 +1600,13 @@ Device ID Lookup. (USB IDs open on the PCI bus; switch the lookup to USB by hand
 
 **About** (the item **About SRS**) shows the program and version, build, the data files in use
 (hwdata `pci.ids`, `usb.ids`, `pnp.ids` with their dates) and where settings live. Then who made SRS
-("Created by Eugene Flanagin"), its licence ("Licensed under" GPL-2.0-or-later) and its home page
+("Created by Eugene Flanagin"), its licence ("Licensed under" GPL-3.0-or-later) and its home page
 (<https://github.com/eugenesflanagin-spec/srs-sysinfo>), and last the statement of origin, credit
 and disclaimer. In the main window: **Menu -> About SRS**, or the first tab of the **Tools** page.
+The licence in plain words: SRS is free software; you may use, study, change and share it under the GNU
+General Public License version 3 or any later version (GPL-3.0-or-later), and it comes without any
+warranty. That is the licence from SRS 3.0 on; SRS 2.7 and earlier releases were GPL-2.0-or-later.
+The full text is in the file `LICENSE`; the credits for the work of others are in `CREDITS.md`.
 **Help** shows help text and the command-line qualifiers.
 Their buttons: Linux, DNS Names, Lookup (data files), USB Dev, About, Help; the Lookup panel adds
 Signature, SRS DLLs and ID Lookup.

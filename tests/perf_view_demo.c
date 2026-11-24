@@ -2,7 +2,7 @@
  * smoke tests under xvfb (tests/perf-view-test.sh). SRS_PERF_PAGE / SRS_PERF_RES pick the page;
  * SRS_PERF_DEMO_SECONDS closes the window after that many seconds (default: stay open).
  *
- * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-2.0-or-later. */
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "../perf_view.h"
 
 #include <stdlib.h>

@@ -1,6 +1,7 @@
 # Credits
 
-SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Public License v2.0 or later (GPL-2.0-or-later).
+SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later).
+(SRS 2.7 and earlier releases were GPL-2.0-or-later and stay under it; SRS 3.0 and newer are GPL-3.0-or-later.)
 
 SIV - System Information Viewer - is the work of Ray Hinchliffe, RH Software (<https://rh-software.com>).
 SRS is an independent project, not affiliated with SIV or its author (see [README.md](README.md)).
@@ -128,7 +129,9 @@ The benchmarks are SRS's own code, written from published sources.
 ## Licence texts of the third-party parts
 
 The parts of SRS that follow or port other projects keep those projects' notices. The rest of SRS is
-GPL-2.0-or-later (see LICENSE).
+GPL-3.0-or-later (see LICENSE). The Cache & Memory engine is by the same author and came from
+Linux System Audit (LSA) as GPL-2.0-or-later code; inside SRS it is used under its "or later" option, as
+GPL-3.0-or-later.
 
 ### MIT licence - amdgpu_top and libdrm_amdgpu_sys (The Big Top's GPU view, `gpu_top*.c`, `gpu_top*.h`, `gpu_top_metrics.inc`)
 
