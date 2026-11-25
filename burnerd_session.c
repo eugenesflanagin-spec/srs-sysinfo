@@ -312,7 +312,10 @@ static void heartbeat_now(void)
 {
     S.last_hb_ms = mono_ms();
     S.hb_boot_ms = boot_ms();
-    if (S.hb_boot_ms - S.saved_hb_boot_ms >= BS_HB_SAVE_MS) session_save(0);
+    if (S.hb_boot_ms - S.saved_hb_boot_ms >= BS_HB_SAVE_MS) {
+        S.saved_hb_boot_ms = S.hb_boot_ms;   /* tried now: a disk that refuses it is not tried (and logged) every 5 s */
+        session_save(0);
+    }
 }
 
 static void session_drop_file(void)

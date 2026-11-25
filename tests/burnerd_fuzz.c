@@ -250,6 +250,7 @@ int main(int argc, char **argv)
         static const char *const tokens[] = { "\"", "\\", "\\u", "{", "}", "[", ",", ":", "true", "null", "-0.5e9", "\"wake\":", "\"pci\":", "\n", "\xff", "\\ud800",
                                               "-150", "1001", "\"override_lact\":true,", "\"past_suggested_cap\":true,", "\"above_factory_power\":true,", "0x1002", "-0",
                                               "\"session\":\"0123456789abcdef0123456789abcdef\",", "\"restore\":\"start\"", "\"since_boot_s\":", "WEDGED=",
+                                              "\"accept_no_return\":true,", "\"accept_no_return\":false,",
                                               "SUBSYSTEM=drm", "/drm/card0", "@", "\0", "ACTION=remove", "/0000:03:00.0" };
         unsigned j = rnext() % (unsigned)ns;
         size_t n = lens[j], k, edits = 1 + rnext() % 6;

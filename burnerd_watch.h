@@ -3,10 +3,10 @@
  * Where the service learns of a GPU reset: the kernel's own device events (uevents), received on a netlink socket
  * (NETLINK_KOBJECT_UEVENT, the kernel's group). In Linux 7.4 amdgpu has the DRM core send a "change" event for the
  * card (drm_dev_wedged_event) after these recoveries: a reset of one ring (per-queue reset), a soft reset of one IP
- * block, a full reset (amdgpu_device_gpu_recover: MODE1 / MODE2 / BACO), and the resets of user queues (amdgpu_userq)
+ * block, a full reset (amdgpu_device_gpu_recover), and the resets of user queues (amdgpu_userq)
  * and of compute queues (kfd). WEDGED=none = recovered; WEDGED=<method> = the card still needs recovery. A card that
- * disappears sends "remove". NOT every hang sends one: a job timeout that the driver's "soft recovery" settles (the
- * hung job's fence is signalled, nothing is reset) sends none, and neither does a recovery that FAILED. So the watch
+ * disappears sends "remove". NOT every hang sends one: a job timeout that the driver's "soft recovery" settles
+ * (nothing is reset) sends none, and neither does a recovery that FAILED. So the watch
  * is one source of the quiet wait, not the sole reset detector: the automatic return always waits the quiet time after
  * the client was declared gone and after the service started too (burnerd_session.c), and the search runner of a later
  * phase reads the kernel log itself. Why the uevent and not the kernel log here: reading /dev/kmsg needs the device inside the unit

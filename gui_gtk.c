@@ -1682,17 +1682,28 @@ static void acpi_eval_dialog(void)
             if (!(copy = root_helper_copy(helper))) { for (i = 4; argv[i]; i++) g_free(argv[i]); gtk_label_set_text(GTK_LABEL(out), "Could not copy srs-root out of the AppImage."); continue; }
             argv[1] = copy;
         }
-        gtk_widget_set_sensitive(d, FALSE);   /* the password prompt may take a while: the main loop keeps turning (the GPU tuning
-                                                 session's heartbeat), and this dialog cannot be used twice meanwhile */
-        if (srs_spawn_pumped(argv, G_SPAWN_SEARCH_PATH, &so, &se, &st, NULL)) {
-            char res[1200];
-            snprintf(res, sizeof res, "%s%s", so && *so ? so : "", se && *se ? se : "");
-            g_strstrip(res);
-            gtk_label_set_text(GTK_LABEL(out), *res ? res : (st ? "cancelled or failed" : "(no result)"));
-        } else gtk_label_set_text(GTK_LABEL(out), "pkexec could not be started");
-        gtk_widget_set_sensitive(d, TRUE);
-        for (i = 4; argv[i]; i++) g_free(argv[i]);
-        if (copy) { char *dir = g_path_get_dirname(copy); g_unlink(copy); g_rmdir(dir); g_free(dir); g_free(copy); }
+        {   /* the password prompt may take a while: the main loop keeps turning (the GPU tuning session's heartbeat). Meanwhile
+               this dialog cannot be used or closed; if the main window goes (the dialog is destroyed with it), nothing of
+               it is touched afterwards */
+            GtkWidget *alive = d;
+            gulong del = g_signal_connect(d, "delete-event", G_CALLBACK(gtk_true), NULL);
+            gboolean ran;
+            g_object_add_weak_pointer(G_OBJECT(d), (gpointer *)&alive);
+            gtk_widget_set_sensitive(d, FALSE);
+            ran = srs_spawn_pumped(argv, G_SPAWN_SEARCH_PATH, &so, &se, &st, NULL);
+            for (i = 4; argv[i]; i++) g_free(argv[i]);
+            if (copy) { char *dir = g_path_get_dirname(copy); g_unlink(copy); g_rmdir(dir); g_free(dir); g_free(copy); }
+            if (!alive) { g_free(so); g_free(se); return; }
+            g_object_remove_weak_pointer(G_OBJECT(d), (gpointer *)&alive);
+            g_signal_handler_disconnect(d, del);
+            gtk_widget_set_sensitive(d, TRUE);
+            if (ran) {
+                char res[1200];
+                snprintf(res, sizeof res, "%s%s", so && *so ? so : "", se && *se ? se : "");
+                g_strstrip(res);
+                gtk_label_set_text(GTK_LABEL(out), *res ? res : (st ? "cancelled or failed" : "(no result)"));
+            } else gtk_label_set_text(GTK_LABEL(out), "pkexec could not be started");
+        }
         g_free(so); g_free(se);
     }
     gtk_widget_destroy(d);
@@ -5081,7 +5092,13 @@ static void on_option(GtkCheckMenuItem *mi, gpointer d)
 {
     int on = gtk_check_menu_item_get_active(mi);
     if (GPOINTER_TO_INT(d) == OPT_BOOTROOT) {
-        if (!bootroot_set(on)) {
+        GtkCheckMenuItem *alive = mi;   /* the main loop turns during the password prompt: the menu may be gone afterwards */
+        int set;
+        g_object_add_weak_pointer(G_OBJECT(mi), (gpointer *)&alive);
+        set = bootroot_set(on);
+        if (!alive) return;
+        g_object_remove_weak_pointer(G_OBJECT(mi), (gpointer *)&alive);
+        if (!set) {
             /* cancelled or failed: put the tick back without re-running this */
             g_signal_handlers_block_by_func(mi, on_option, d);
             gtk_check_menu_item_set_active(mi, bootroot_on());
