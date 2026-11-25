@@ -1138,6 +1138,7 @@ SRS will not change what LACT has saved.
 | "SRS's GPU service (srs-burnerd) is not on this system." | This copy of SRS has no GPU service: the AppImage, or a copy built without `make install-system`. Reading works without it. The packages for Arch, Debian / Ubuntu and Fedora / openSUSE have it |
 | "SRS's GPU service is installed but not set up." | Installing SRS never switches the service on. Run the command shown, `pkexec /usr/lib/srs/srs-burnerd --setup` (one administrator password): it lets you ask the service and switches it on; `--remove` switches it off again. It then only reads: **changes stay locked** until you accept the GPU tuning agreement with `--setup --accept-agreement=1` (the command shows the agreement first) |
 | "changes are locked: the GPU tuning agreement has not been accepted ..." | The service reads but changes nothing. Read the agreement (`/usr/lib/srs/srs-burnerd --agreement`); to accept it: `pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1`. GPU tuning is at your own risk (see Background) |
+| "... "override_lact" (test anyway) is switched off for this service ..." | LACT runs, and the administrator has not allowed test changes while it does. Stop LACT, or allow them: `pkexec /usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1 --i-accept-the-risk` (a strong warning first) |
 | "changes are locked: ... limits file ..." | `/etc/srs-burner/limits.conf` is not root's alone, is a link, or holds something the service does not know: it then changes nothing, on purpose. Put the defaults back with `pkexec /usr/lib/srs/srs-burnerd --set-limit voltage-floor=default` (and `sclk-ceiling=default`) |
 | "The GPU service's socket is there, but nobody answers." | The service stopped. `sudo systemctl restart srs-burnerd.socket` starts it again |
 | "SRS's GPU service answered: "this user ... is not allowed ..."" | The service serves only the users it was set up for. Run the set-up command shown while logged in as this user |
@@ -1173,7 +1174,7 @@ driver ranges `-200 .. 0 mV`, `-500 .. +1000 MHz`, `212 .. 374 W` (factory setti
 | Power limit and its range, live readings | the card's hwmon folder: `power1_cap`, `power1_cap_min` / `_max` / `_default`, `temp*_input`, `power1_average`, `freq1_input`, `in0_input`, `fan1_input` |
 | The card's name | `/usr/share/libdrm/amdgpu.ids`, else `pci.ids` |
 | SRS's GPU service | its socket `/run/srs-burnerd.sock`, asked two read questions: `status` and `gpu_capabilities` (installed = `/usr/lib/srs/srs-burnerd` or `/usr/local/lib/srs/srs-burnerd` is there) |
-| LACT | running = the file `/run/lactd.sock` exists and a `lact` process is alive; saved values from `/etc/lact/config.yaml` |
+| LACT | running = the file `/run/lactd.sock` exists (3.0: the socket alone); saved values from `/etc/lact/config.yaml` |
 
 Nothing is written anywhere by this page or `burner status` / `burner plan`. The window sends the GPU service only
 those two read questions. The service itself is the one part of SRS that changes a card (3.0 phase 3): the card's

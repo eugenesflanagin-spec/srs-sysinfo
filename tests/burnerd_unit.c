@@ -115,9 +115,23 @@ static void plan_tests(void)
     plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -50, w.has_sclk = 1, w.sclk_off_mhz = 200, w.has_mclk = 1, w.mclk_max_mhz = 1400, w.has_power = 1, w.power_w = 250), 0,
          "m 1 1400|s 200|vo -50|c|250000000", NULL);
     plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -50), 1, NULL, "lact-running");
-    plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -50, w.override_lact = 1), 1, "vo -50|c", NULL);
+    plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -50, w.override_lact = 1), 1, NULL, "lact-running");   /* not allowed by root */
     plan(&g, &L, W(w.reset = 1), 1, NULL, "lact-running");
-    plan(&g, &L, W(w.reset = 1, w.override_lact = 1), 1, "r|c|304000000", NULL);
+    {
+        bp_limits LA = L;
+        LA.allow_lact_override = 1;
+        plan(&g, &LA, W(w.has_vo = 1, w.vo_mv = -50, w.override_lact = 1), 1, "vo -50|c", NULL);
+        plan(&g, &LA, W(w.reset = 1, w.override_lact = 1), 1, "r|c|304000000", NULL);
+        plan(&g, &LA, W(w.has_vo = 1, w.vo_mv = -50), 1, NULL, "lact-running");
+    }
+    /* the file shows the STAGED table: a value it shows is staged and committed again, never skipped */
+    plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -100, w.has_sclk = 1, w.sclk_off_mhz = 300, w.has_mclk = 1, w.mclk_max_mhz = 1375), 0, "m 1 1375|s 300|vo -100|c", NULL);
+    /* the power limit above factory: a whole percent of factory (SMU 14) */
+    checks++;
+    if (!bp_power_ok(330, 328, 304, 374) || !bp_power_ok(374, 373, 304, 374) || bp_power_ok(330, 331, 304, 374) || bp_power_ok(330, 320, 304, 374) ||
+        !bp_power_ok(250, 250, 304, 374) || bp_power_ok(250, 249, 304, 374) || bp_power_ok(305, 303, 304, 374)) {
+        printf("  FAIL  bp_power_ok\n"); fails++;
+    }
     plan(&g, &L, W(w.reset = 1, w.has_vo = 1), 0, NULL, "bad-request");
     plan(&g, &L, W(w.override_lact = 1), 0, NULL, "bad-request");
     g.cap_default_w = BC_NONE;
@@ -135,13 +149,19 @@ static void plan_tests(void)
     /* the limits file */
     checks++;
     if (bp_limits_parse("# c\n\nvoltage_floor_mv = -130\nsclk_ceiling_mhz=300\n", &L2, why, sizeof why) || L2.floor_mv != -130 || L2.ceiling_mhz != 300 ||
-        L2.suggested_cap_mhz != 300 || strcmp(L2.floor_source, "file")) { printf("  FAIL  limits file: %s\n", why); fails++; }
+        L2.suggested_cap_mhz != 300 || strcmp(L2.floor_source, "file") || L2.allow_lact_override) { printf("  FAIL  limits file: %s\n", why); fails++; }
+    checks++;
+    {
+        bp_limits L3;
+        if (bp_limits_parse("allow_lact_override = 1\n", &L3, why, sizeof why) || !L3.allow_lact_override) { printf("  FAIL  allow_lact_override = 1: %s\n", why); fails++; }
+    }
     plan(&g, &L2, W(w.has_vo = 1, w.vo_mv = -125), 0, "vo -125|c", NULL);
     plan(&g, &L2, W(w.has_sclk = 1, w.sclk_off_mhz = 301, w.past_suggested_cap = 1), 0, NULL, "above-ceiling");
     {
         static const char *const badf[] = { "voltage_floor_mv = -501\n", "voltage_floor_mv = 1\n", "voltage_floor_mv = -130mV\n", "voltage_floor_mv = \n",
             "sclk_ceiling_mhz = 5001\n", "sclk_ceiling_mhz = -1\n", "power_limit_w = 400\n", "voltage_floor_mv -130\n",
-            "voltage_floor_mv = -130\nvoltage_floor_mv = -120\n", "voltage_floor_mv = 0x10\n", NULL };
+            "voltage_floor_mv = -130\nvoltage_floor_mv = -120\n", "voltage_floor_mv = 0x10\n", "allow_lact_override = 2\n",
+            "allow_lact_override = yes\n", "allow_lact_override = 1\nallow_lact_override = 1\n", NULL };
         int i;
         for (i = 0; badf[i]; i++) {
             checks++;
@@ -151,14 +171,21 @@ static void plan_tests(void)
     /* putting earlier values back: never outside the limits */
     card9070(&g);
     bp_make(&g, &L, W(w.has_vo = 1, w.vo_mv = -100, w.has_power = 1, w.power_w = 250), 0, &p, &(const char *){ NULL }, why, sizeof why);
-    checks++;
-    if (bp_restore(&g, &g, &L, &p, &back, sk, sizeof sk) || back.n != 1 || strcmp(back.w[0].text, "374000000") || !strstr(sk, "voltage offset")) {
-        printf("  FAIL  restore with -121 mV before (below the floor): %d writes, skipped '%s'\n", back.n, sk); fails++;
-    }
-    g.vo_mv = -50;
-    checks++;
-    if (bp_restore(&g, &g, &L, &p, &back, sk, sizeof sk) || back.n != 3 || strcmp(back.w[0].text, "vo -50") || strcmp(back.w[1].text, "c") || sk[0]) {
-        printf("  FAIL  restore with -50 mV before: %d writes, skipped '%s'\n", back.n, sk); fails++;
+    {
+        bc_card now = g;
+        now.vo_mv = -100; now.cap_w = 250; now.cap_uw = 250000000;   /* as the plan left it */
+        checks++;
+        if (bp_restore(&now, &g, &L, &p, &back, sk, sizeof sk) || back.n != 1 || strcmp(back.w[0].text, "374000000") || !strstr(sk, "voltage offset")) {
+            printf("  FAIL  restore with -121 mV before (below the floor): %d writes, skipped '%s'\n", back.n, sk); fails++;
+        }
+        g.vo_mv = -50;
+        checks++;
+        if (bp_restore(&now, &g, &L, &p, &back, sk, sizeof sk) || back.n != 3 || strcmp(back.w[0].text, "vo -50") || strcmp(back.w[1].text, "c") || sk[0]) {
+            printf("  FAIL  restore with -50 mV before: %d writes, skipped '%s'\n", back.n, sk); fails++;
+        }
+        checks++;   /* the power limit reads as before (the write did not change it): not written again */
+        now.cap_w = 374;
+        if (bp_restore(&now, &g, &L, &p, &back, sk, sizeof sk) || back.n != 2) { printf("  FAIL  restore with an untouched power limit: %d writes\n", back.n); fails++; }
     }
 #undef W
 }

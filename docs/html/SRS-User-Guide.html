@@ -5226,15 +5226,19 @@ check that fails refuses the whole change, and nothing is written):</p>
 <ol type="1">
 <li>The agreement is accepted, and its limits file (if there is one) can
 be trusted.</li>
-<li>Tux Burner's service is not running at the same time (two GPU
-services must not change one card).</li>
+<li>Tux Burner's service and CoreCtrl's helper are not running at the
+same time (two programs must not change one card).</li>
 <li><strong>The right card:</strong> the service finds the card itself
-by its PCI address and compares its four PCI ids with the ones the
-request names. A request can never name a file, a command or a
-limit.</li>
-<li><strong>LACT:</strong> while LACT runs, a change is refused unless
-it is asked as a test ("Test anyway"); LACT puts its own values back at
-its next apply.</li>
+by its PCI address, holds its folder open and compares its four PCI ids
+with the ones the request names - once at the start and again right
+before the change takes effect. It checks before every single write that
+the card is not going to sleep. A request can never name a file, a
+command or a limit.</li>
+<li><strong>LACT:</strong> while LACT runs, a change is refused. A
+change asked as a test ("Test anyway"; LACT puts its own values back at
+its next apply) goes ahead only if the administrator allowed such tests:
+<code>pkexec /usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1 --i-accept-the-risk</code>
+(off by default).</li>
 <li><strong>The driver's own range</strong> for the value. If the driver
 does not report a range, the change is refused.</li>
 <li><strong>The floor:</strong> no voltage offset below -110 mV, and
@@ -5250,14 +5254,26 @@ direction.</li>
 commands in a fixed order - memory clock, core clock offset, voltage
 offset, commit, power limit last (on some cards a commit resets the
 power limit, so the service checks it after the commit and writes it
-back). A value the card already has is not written again. Then it
-<strong>reads every value back</strong>. If one does not read as
-written, the change fails ("another program may be changing this card")
-and the earlier values are put back - but never a value outside SRS's
-limits. Example: my card ran at -121 mV set by LACT, which is below
-SRS's -110 mV floor; if a change failed, SRS would not write -121 mV
-back, and it says so. <strong>Back to factory settings</strong> uses the
-driver's own reset and then the factory power limit.</p>
+back). The driver first <em>stages</em> the three OverDrive values and
+only the commit puts them on the card - and the driver's file shows the
+staged values, not what the card runs. So the service stages and commits
+every value you ask for, and trusts the driver's answer to the commit.
+If the driver refuses a value or the commit, <strong>nothing reached the
+card</strong>; the service puts the staged values back to what they were
+(without committing), so its values do not wait in the driver for
+somebody else's commit, and tells you if that did not work. Then it
+<strong>reads every value back</strong> (above the factory power limit
+the driver keeps whole percent of it, so 330 W on a 304 W card reads 328
+W; that counts as taken). If one does not read as written, the change
+fails ("another program may be changing this card") and the earlier
+values are put back - but never a value outside SRS's limits. Example:
+my card ran at -121 mV set by LACT, which is below SRS's -110 mV floor;
+if a change failed, SRS would not write -121 mV back, and it says so.
+<strong>Back to factory settings</strong> uses the driver's own reset
+(which also resets the card's OverDrive fan settings) and then the
+factory power limit; it is never undone - if part of it fails, the
+answer says what the card shows. If the service is stopped in the middle
+of a change, it finishes that change first.</p>
 <p><em>Options</em> (administrator):</p>
 <table>
 <thead>
@@ -5289,6 +5305,12 @@ nothing changes without <code>--i-accept-the-risk</code></td>
 <td><code>... --set-limit voltage-floor=default</code> (or
 <code>sclk-ceiling=default</code>)</td>
 <td>Puts a limit back</td>
+</tr>
+<tr>
+<td><code>pkexec /usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1</code></td>
+<td>Allows "Test anyway" while LACT runs (off by default). A strong
+warning, and nothing changes without
+<code>--i-accept-the-risk</code></td>
 </tr>
 <tr>
 <td><code>/usr/lib/srs/srs-burnerd --limits</code> /
@@ -33346,6 +33368,14 @@ shows the agreement first)</td>
 GPU tuning is at your own risk (see Background)</td>
 </tr>
 <tr>
+<td>"... "override_lact" (test anyway) is switched off for this service
+..."</td>
+<td>LACT runs, and the administrator has not allowed test changes while
+it does. Stop LACT, or allow them:
+<code>pkexec /usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1 --i-accept-the-risk</code>
+(a strong warning first)</td>
+</tr>
+<tr>
 <td>"changes are locked: ... limits file ..."</td>
 <td><code>/etc/srs-burner/limits.conf</code> is not root's alone, is a
 link, or holds something the service does not know: it then changes
@@ -33469,9 +33499,8 @@ questions: <code>status</code> and <code>gpu_capabilities</code>
 </tr>
 <tr>
 <td>LACT</td>
-<td>running = the file <code>/run/lactd.sock</code> exists and a
-<code>lact</code> process is alive; saved values from
-<code>/etc/lact/config.yaml</code></td>
+<td>running = the file <code>/run/lactd.sock</code> exists (3.0: the
+socket alone); saved values from <code>/etc/lact/config.yaml</code></td>
 </tr>
 </tbody>
 </table>
@@ -39414,11 +39443,9 @@ file (a limits file stays)</td>
 <tr>
 <td><code>--set-limit NAME=VALUE</code></td>
 <td>Move a limit in <code>/etc/srs-burner/limits.conf</code>:
-<code>voltage-floor=MV</code> (-500 .. 0, default -110) or
-<code>sclk-ceiling=MHZ</code> (0 .. 5000, default 1000), or
-<code>NAME=default</code>. Needs root. Stricter: done at once. Past the
-default: a strong warning, and nothing changes without
-<code>--i-accept-the-risk</code>. No power-limit setting exists</td>
+<code>voltage-floor=MV</code> (-500 .. 0, default -110),
+<code>sclk-ceiling=MHZ</code> (0 .. 5000, default 1000) or
+`allow-lact-override=0</td>
 </tr>
 <tr>
 <td><code>--agreement</code>, <code>--limits</code></td>
@@ -39527,20 +39554,31 @@ power limit)</td>
 <code>subsystem_vendor_id</code> and <code>subsystem_device_id</code>
 (as <code>gpu_capabilities</code> gives them, for example
 <code>"vendor_id":"0x1002"</code>) and may carry
-<code>"override_lact": true</code>. Numbers are plain whole numbers; the
-flags are <code>true</code> or <code>false</code>. A change is refused,
-and nothing written, unless every check passes: agreement accepted and
-limits file usable; Tux Burner's service not running; the card and its
-ids; LACT not running (or <code>override_lact</code>); the driver's
-range; floor and no overvolt; ceiling, and
-<code>past_suggested_cap</code> above +500 MHz; power never above the
-card's maximum, and <code>above_factory_power</code> above its factory
-limit. The writes follow the order memory clock, core clock, voltage,
-commit, power limit; a value the card already has is not written; every
-value is read back, and a mismatch puts the earlier values back (never
-one outside the limits). The answer lists <code>writes</code> (each with
-its <code>result</code>), <code>before</code>, <code>after</code> and
-<code>changed</code>.</p>
+<code>"override_lact": true</code> (honoured only when the administrator
+set <code>allow-lact-override=1</code>). Numbers are plain whole
+numbers; the flags are <code>true</code> or <code>false</code>. A change
+is refused, and nothing written, unless every check passes: agreement
+accepted and limits file usable; Tux Burner's service (socket) and
+CoreCtrl's helper (process) not running; the card and its ids (read
+through its held-open folder, again before the commit); not asleep
+(checked before every write); LACT not running (its socket; or
+<code>override_lact</code>, when allowed); the driver's range; floor and
+no overvolt; ceiling, and <code>past_suggested_cap</code> above +500
+MHz; power never above the card's maximum, and
+<code>above_factory_power</code> above its factory limit. The writes
+follow the order memory clock, core clock, voltage, commit, power limit.
+The driver stages the first three and its file shows the staged table,
+so every named value is staged and committed, and the commit's answer
+counts; a refused stage or commit leaves the card as it was, and the
+staged values are set back (staging only). An equal power limit is not
+written. Every value is read back (a power limit above factory may read
+one percent step lower: SMU 14 keeps whole percent); a failure after the
+commit puts the earlier values back (never one outside the limits).
+<code>gpu_reset_defaults</code> is never undone. One change at a time
+(another waits up to 5 s, then <code>busy</code>); at SIGTERM a running
+change is finished first. The answer lists <code>writes</code> (each
+with its <code>result</code>), <code>before</code>, <code>after</code>
+and <code>changed</code>.</p>
 <p>A refusal is
 <code>{"ok":false,"error":"&lt;a sentence&gt;","code":"..."}</code> with
 the codes <code>not-set-up</code>, <code>not-allowed</code>,
@@ -39548,12 +39586,13 @@ the codes <code>not-set-up</code>, <code>not-allowed</code>,
 <code>no-card</code>, <code>too-long</code>, <code>busy</code>, and for
 changes <code>no-agreement</code>, <code>bad-limits</code>,
 <code>other-service</code>, <code>wrong-card</code>, <code>asleep</code>
-(a sleeping card is not woken to be changed),
-<code>not-supported</code>, <code>lact-running</code>,
-<code>no-range</code>, <code>out-of-range</code>,
-<code>below-floor</code>, <code>overvolt</code>,
-<code>above-ceiling</code>, <code>needs-confirmation</code>,
-<code>write-failed</code>, <code>read-back</code>.</p>
+(a sleeping card is not woken to be changed, also when it starts to
+sleep during a change), <code>not-supported</code>,
+<code>lact-running</code>, <code>no-range</code>,
+<code>out-of-range</code>, <code>below-floor</code>,
+<code>overvolt</code>, <code>above-ceiling</code>,
+<code>needs-confirmation</code>, <code>write-failed</code>,
+<code>read-back</code>.</p>
 <p>Exit codes: 0 done; 1 it could not be done (also a limit past its
 default without <code>--i-accept-the-risk</code>); 2 a wrong option, or
 not run as root.</p>
@@ -40954,10 +40993,11 @@ it runs and what it has saved for the card; SRS never changes its
 settings. <em>See: <a href="#sections-graphics">graphics</a>, <a
 href="#sections-tools--gpu-tuning">tools</a>.</em></li>
 <li><strong>LACT gate</strong> - SRS's GPU service's rule: while LACT
-runs, it changes nothing on the card unless the request says "test
-anyway" (<code>override_lact</code>). LACT puts its own values back at
-its next apply. <em>See: <a
-href="#sections-tools--gpu-tuning">tools</a>, <a
+runs (its socket is there), it changes nothing on the card. A request
+that says "test anyway" (<code>override_lact</code>) goes ahead only
+when the administrator allowed it (<code>allow_lact_override = 1</code>,
+off by default). LACT puts its own values back at its next apply.
+<em>See: <a href="#sections-tools--gpu-tuning">tools</a>, <a
 href="#user-guide--923-gpu-tuning-read-only">User Guide
 9.23</a>.</em></li>
 <li><strong>LAN (local area network)</strong> - the devices in your home
@@ -41575,11 +41615,12 @@ Tuning tab reads RDNA 3 and RDNA 4 cards. <em>See: <a
 href="#sections-graphics">graphics</a>, <a
 href="#sections-tools--gpu-tuning">tools</a>.</em></li>
 <li><strong>Read-back</strong> - reading a value again right after
-writing it, to see that the card took it. SRS's GPU service reads every
-value back; if one differs, the change fails ("another program may be
-changing this card") and the earlier values are put back - never one
-outside its limits. <em>See: <a
-href="#sections-tools--gpu-tuning">tools</a>, <a
+writing it, to see that the card took it. For amdgpu's OverDrive values
+the file shows the <em>staged</em> table, so the commit's own answer is
+what really says the card took them. SRS's GPU service reads every value
+back; if one differs, the change fails ("another program may be changing
+this card") and the earlier values are put back - never one outside its
+limits. <em>See: <a href="#sections-tools--gpu-tuning">tools</a>, <a
 href="#user-guide--923-gpu-tuning-read-only">User Guide
 9.23</a>.</em></li>
 <li><strong>Regex</strong> - regular expression, a text search pattern
@@ -41845,6 +41886,15 @@ name. <em>See: <a href="#sections-network">network</a>.</em></li>
 it as hex plus letters P (present), E (enabled), S (shown), F
 (functioning). <em>See: <a
 href="#sections-machine">machine</a>.</em></li>
+<li><strong>Staged (OverDrive value)</strong> - a value the amdgpu
+driver has taken into its table but not yet sent to the card.
+<code>pp_od_clk_voltage</code> shows staged values; only the commit
+(<code>c</code>) makes the card run them. SRS's GPU service stages and
+commits every value it is asked for, and after a failed commit sets the
+staged ones back. <em>See: <a
+href="#sections-tools--gpu-tuning">tools</a>, <a
+href="#user-guide--923-gpu-tuning-read-only">User Guide
+9.23</a>.</em></li>
 <li><strong>Standing charge</strong> - what an electricity supplier
 charges per day whatever you use. <em>See: <a
 href="#user-guide--611-power--cost">User Guide 6.11</a>.</em></li>

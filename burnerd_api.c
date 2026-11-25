@@ -251,7 +251,8 @@ static void a_capabilities(bd_buf *o, bd_ctx *ctx, const bc_card *cards, int n, 
             jstr(o, gt.limits.floor_source);
             putf(o, ",\"suggested_floor_mv\":%d,\"sclk_ceiling_mhz\":%d,\"sclk_ceiling_source\":", gt.limits.suggested_floor_mv, gt.limits.ceiling_mhz);
             jstr(o, gt.limits.ceiling_source);
-            putf(o, ",\"sclk_suggested_cap_mhz\":%d,\"power_ceiling\":\"the card's maximum (power1_cap_max)\"}", gt.limits.suggested_cap_mhz);
+            putf(o, ",\"sclk_suggested_cap_mhz\":%d,\"power_ceiling\":\"the card's maximum (power1_cap_max)\",\"allow_lact_override\":%s}",
+                 gt.limits.suggested_cap_mhz, gt.limits.allow_lact_override ? "true" : "false");
         } else if (amd && od) {   /* never a guess: a limits file that cannot be trusted shows no limits at all */
             puts_(o, "null,\"limits_error\":");
             jstr(o, gt.limits_why);

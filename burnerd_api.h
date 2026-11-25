@@ -59,5 +59,9 @@ void bd_jint(bd_buf *o, const char *k, int v);
 int bd_writes_allowed(const bd_gates *g, const char **code, char *why, size_t n);
 /* burnerd_write.c: one write request (rq->method is a BDM_APPLY_* or BDM_RESET_DEFAULTS) */
 void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o);
+/* how long the running change has taken so far (ms; 0 = none runs): the watchdog stops when a writer is stuck */
+long long bd_write_busy_ms(void);
+/* at shutdown: wait up to ms for a running change to end, then keep every new one out. 0 = none runs now */
+int bd_write_quiesce(int ms);
 
 #endif

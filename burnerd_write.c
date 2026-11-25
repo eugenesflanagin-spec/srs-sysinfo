@@ -1,27 +1,36 @@
 /* burnerd_write.c - srs-burnerd's write path (SRS 3.0 phase 3): the only code in SRS that writes to a graphics card.
  *
- * One request at a time (one lock for the whole service, held from the first check to the last read-back):
+ * One request at a time (one lock for the whole service, held from the first check to the last read-back; a second
+ * writer waits at most a few seconds and is then told the service is busy):
  *   1. the gates: the agreement in the settings file, a trusted limits file (read again under the lock);
- *   2. no other GPU service: Tux Burner's service (tux-burnerd) running = refused;
+ *   2. no other GPU tool: Tux Burner's service (its socket) or CoreCtrl's helper (its process) running = refused;
  *   3. the card: found by its PCI address among the cards the service itself finds under /sys/class/drm (never a path
- *      from the request), then the request's four PCI ids compared with the card's own (design 2.9, card identity);
+ *      from the request). Its device folder (the /sys/devices/... folder the link points to) and its hwmon folder are
+ *      then opened ONCE and held: every later read and write goes through them (openat, no link followed), so a path
+ *      is never resolved again. The PCI address and the four ids are compared through that folder, and again right
+ *      before the commit; the sleep state is checked before every write ("suspended", "suspending", "resuming");
  *   4. every check of burner_plan.c (driver range, floor, no overvolt, ceiling, suggested cap, factory power limit,
- *      LACT gate) and its write order;
- *   5. the writes: the card's pp_od_clk_voltage and hwmon power1_cap only, opened without following a link, written
- *      as the kernel's own commands; after a commit the power limit is read again and, if the commit reset it, the
- *      earlier value is written back (SMU 14 does that); a failed write-back is an error, never ignored;
- *   6. the read-back: every value the plan set must read as set. A mismatch (or a failed write) is an error, and the
- *      earlier values are put back: only values inside the limits (a value below the floor that was on the card
- *      before, for example one set by LACT, is NOT written again; the answer says so).
+ *      LACT gate with the administrator's allow_lact_override) and its write order;
+ *   5. the writes: pp_od_clk_voltage and power1_cap only, as the kernel's own commands. amdgpu STAGES "m", "s" and
+ *      "vo" in its table, and the file shows that staged table; only the commit "c" (or "r") reaches the card, so the
+ *      commit's own answer is the authority. If a staging write or the commit fails, nothing reached the card: the
+ *      service stages the values the file showed before back (staging only, no commit), so its own values do not
+ *      wait in the driver for somebody else's commit, and says if that did not work;
+ *   6. after a commit: the power limit is read again and, if the commit changed it (SMU 14 can), the earlier value is
+ *      written back - through the planner's checks; a failed write-back is an error, never ignored;
+ *   7. the read-back: every value must read as written (the power limit above the factory limit within the driver's
+ *      one-percent step). A failure after the commit puts the earlier values back - only values inside the limits
+ *      (a value below the floor that was on the card before, for example one set by LACT, is NOT written again).
+ *      "Back to factory settings" is never undone: its failure says what state is known.
  * The answer lists every write, the values before and after, and why something was left as it is.
  *
  * Based on Tux Burner's service (tux-burnerd, from PenguinBurner's daemon; its gpu/amdgpu.rs): the OverDrive write,
  * the commit and the power-limit check after a commit, the read-back of the voltage offset, ported to C for SRS. Tux
  * Burner is Copyright (C) 2026 Eugene Flanagin, a fork of PenguinBurner by jpietek; both GPL-3.0-or-later. Changes
- * from it: one lock around the whole request; the card named by PCI address and ids; all values read back (not only
- * the voltage); a mismatch puts the earlier values back; a power limit the commit reset and that cannot be written
- * back is an error (Tux Burner only logged it); several values in one commit in the design's order; writes are
- * locked until the agreement is accepted.
+ * from it: one lock around the whole request; the card named by PCI address and ids, held open; all values read back
+ * (not only the voltage); a failed stage or commit is undone in the staged table; a later failure puts the earlier
+ * values back; a power limit the commit reset and that cannot be written back is an error (Tux Burner only logged
+ * it); several values in one commit in the design's order; writes are locked until the agreement is accepted.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
@@ -36,10 +45,41 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
+
+#define BD_LOCK_WAIT_MS 5000        /* a second writer waits this long for the first */
 
 /* one writer at a time (design 2.9) */
 static pthread_mutex_t write_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t busy_lock = PTHREAD_MUTEX_INITIALIZER;
+static long long busy_since;        /* when the running change began (monotonic ms), 0 = none */
+
+static long long mono_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+long long bd_write_busy_ms(void)
+{
+    long long b;
+    pthread_mutex_lock(&busy_lock);
+    b = busy_since ? mono_ms() - busy_since : 0;
+    pthread_mutex_unlock(&busy_lock);
+    return b;
+}
+
+int bd_write_quiesce(int ms)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_sec += ms / 1000;
+    ts.tv_nsec += (long)(ms % 1000) * 1000000L;
+    if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+    return pthread_mutex_timedlock(&write_lock, &ts) ? -1 : 0;   /* kept locked: no change starts any more */
+}
 
 typedef struct {
     bd_buf *o;
@@ -48,26 +88,41 @@ typedef struct {
     size_t dn;
 } wr_log;
 
-static void wpath(const bd_ctx *ctx, const bc_card *g, int file, char *p, size_t n)
+typedef struct {
+    const bd_ctx *ctx;
+    bc_dirs d;
+    bc_card card;                   /* name, driver, vendor word, hwmon name, ids as found first */
+} wr_card;
+
+/* the card read again through its open folders; 0 = read */
+static int reread(const wr_card *w, bc_card *out)
 {
-    if (file == BPF_OD) snprintf(p, n, "%s/sys/class/drm/%s/device/pp_od_clk_voltage", ctx->root, g->card);
-    else snprintf(p, n, "%s/sys/class/drm/%s/device/hwmon/%s/power1_cap", ctx->root, g->card, g->hwmon);
+    *out = w->card;
+    return bc_read_dirs(&w->d, out);
 }
 
-/* one write of the kernel's own command text; 0 = the kernel took it, else errno */
-static int write_one(const bd_ctx *ctx, const bc_card *g, int file, const char *text, wr_log *L)
+/* is it still the card the request named (address and ids, read through the open folder)? */
+static int same_card(const wr_card *w, const bd_request *rq)
 {
-    char p[600];
-    int fd, err = 0;
+    bc_card c = w->card;
+    if (bc_read_dirs(&w->d, &c)) return 0;
+    return !strcmp(c.pci, rq->pci) && c.vendor_id == rq->vendor_id && c.device_id == rq->device_id && c.sub_vendor == rq->sub_vendor &&
+           c.sub_device == rq->sub_device;
+}
+
+/* one write of the kernel's own command text; 0 = the kernel took it, else errno (EHOSTDOWN: the card went to sleep) */
+static int write_one(const wr_card *w, int file, const char *text, wr_log *L)
+{
+    int fd, err = 0, dir = file == BPF_OD ? w->d.dev : w->d.hw;
     size_t l = strlen(text);
-    ssize_t w;
-    wpath(ctx, g, file, p, sizeof p);
-    if (file == BPF_POWER && !g->hwmon[0]) err = ENOENT;
-    else if ((fd = open(p, O_WRONLY | O_CLOEXEC | O_NOCTTY | O_NOFOLLOW)) < 0) err = errno;
+    ssize_t r;
+    if (dir < 0) err = ENOENT;
+    else if (bc_dirs_asleep(&w->d)) err = EHOSTDOWN;   /* checked right before every write: never wake it, never race it */
+    else if ((fd = openat(dir, file == BPF_OD ? "pp_od_clk_voltage" : "power1_cap", O_WRONLY | O_CLOEXEC | O_NOCTTY | O_NOFOLLOW)) < 0) err = errno;
     else {
-        w = write(fd, text, l);
-        if (w < 0) err = errno;
-        else if ((size_t)w != l) err = EIO;
+        r = write(fd, text, l);
+        if (r < 0) err = errno;
+        else if ((size_t)r != l) err = EIO;
         if (close(fd) && !err) err = errno;
     }
     bd_puts(L->o, L->first ? "" : ",");
@@ -77,21 +132,11 @@ static int write_one(const bd_ctx *ctx, const bc_card *g, int file, const char *
     bd_puts(L->o, ",\"text\":");
     bd_jstr(L->o, text);
     bd_puts(L->o, ",\"result\":");
-    bd_jstr(L->o, err ? strerror(err) : "ok");
+    bd_jstr(L->o, err == EHOSTDOWN ? "not written: the card is going to sleep" : err ? strerror(err) : "ok");
     bd_puts(L->o, "}");
     if (L->dn < sizeof L->done)
         L->dn += (size_t)snprintf(L->done + L->dn, sizeof L->done - L->dn, "%s%s%s", L->dn ? ", " : "", text, err ? " (refused)" : "");
     return err;
-}
-
-/* the card again, freshly read; 0 = found. Never with wake: a card the kernel has powered down is not read (that would
-   wake it, and every other sleeping card with it); the planner then refuses a change to it */
-static int reread(const bd_ctx *ctx, const char *pci, bc_card *out)
-{
-    bc_card cards[BC_MAXGPU];
-    int n = bc_cards(ctx->root, cards, BC_MAXGPU, 0), i;
-    for (i = 0; i < n; i++) if (!strcmp(cards[i].pci, pci)) { *out = cards[i]; return 0; }
-    return -1;
 }
 
 static void values(bd_buf *o, const char *key, const bc_card *g)
@@ -102,6 +147,12 @@ static void values(bd_buf *o, const char *key, const bc_card *g)
     bd_jint(o, "mclk_max_mhz", g->mclk_max_mhz); bd_puts(o, ",");
     bd_jint(o, "power_limit_w", g->cap_w);
     bd_puts(o, "}");
+}
+
+static void values_text(const bc_card *g, char *b, size_t n)
+{
+    snprintf(b, n, "voltage offset %d mV, core clock offset %d MHz, memory clock %d MHz, power limit %d W",
+             g->vo_mv, g->sclk_off_mhz, g->mclk_max_mhz, g->cap_w);
 }
 
 /* what the card reads that the plan did not ask for ("" = all as planned) */
@@ -115,32 +166,55 @@ static void mismatch(const bp_plan *p, const bc_card *g, char *m, size_t n)
     CHK(p->want_mclk, g->mclk_max_mhz, "memory clock", "MHz");
     CHK(p->want_sclk, g->sclk_off_mhz, "core clock offset", "MHz");
     CHK(p->want_vo, g->vo_mv, "voltage offset", "mV");
-    CHK(p->want_power_w, g->cap_w, "power limit", "W");
+    if (!bp_power_ok(p->want_power_w, g->cap_w, g->cap_default_w, g->cap_max_w)) CHK(p->want_power_w, g->cap_w, "power limit", "W");
 #undef CHK
 }
 
-/* the plan's writes in order; after the commit the power limit is checked (and written back if the commit reset it
-   and the plan does not set it itself). 0 = all written; else a sentence in why */
-static int run_plan(const bd_ctx *ctx, const bc_card *g, const bp_plan *p, wr_log *L, char *why, size_t n)
+static int is_commit(const bp_write *w) { return w->file == BPF_OD && (!strcmp(w->text, "c") || !strcmp(w->text, "r")); }
+
+/* the plan's writes in order. *committed = a commit ("c" or "r") went through. After the commit the power limit is
+   checked and, if the commit changed it and the plan does not set it, written back through the planner's checks.
+   0 = all written; else a sentence in why */
+static int run_plan(const wr_card *w, const bd_request *rq, const bc_card *g, const bp_limits *L, const bp_plan *p, wr_log *Lg,
+                    int *committed, int *staged, char *why, size_t n)
 {
     int i, err, sets_power = 0;
+    *committed = 0;
+    if (staged) *staged = 0;
     for (i = 0; i < p->n; i++) if (p->w[i].file == BPF_POWER) sets_power = 1;
     for (i = 0; i < p->n; i++) {
-        if ((err = write_one(ctx, g, p->w[i].file, p->w[i].text, L))) {
-            snprintf(why, n, "the driver refused \"%s\" (%s)", p->w[i].text, strerror(err));
+        if (is_commit(&p->w[i]) && rq && !same_card(w, rq)) {   /* the identity once more, right before it counts */
+            snprintf(why, n, "the card at PCI %s no longer reads as the card the request names; nothing was committed", rq->pci);
             return -1;
         }
-        if (p->w[i].file == BPF_OD && !strcmp(p->w[i].text, "c") && !sets_power && g->cap_uw >= 0) {
+        if ((err = write_one(w, p->w[i].file, p->w[i].text, Lg))) {
+            if (err == EHOSTDOWN) snprintf(why, n, "the card is going to sleep (powered down by the kernel); \"%s\" was not written", p->w[i].text);
+            else snprintf(why, n, "the driver refused \"%s\" (%s)", p->w[i].text, strerror(err));
+            return -1;
+        }
+        if (is_commit(&p->w[i]) || p->w[i].file == BPF_POWER) *committed = 1;   /* a power limit takes effect at once */
+        else if (p->w[i].file == BPF_OD && staged) *staged = i + 1;
+        if (!strcmp(p->w[i].text, "c") && !sets_power && g->cap_w != BC_NONE) {
             bc_card now;
-            if (reread(ctx, g->pci, &now)) { snprintf(why, n, "the card disappeared after the commit"); return -1; }
-            if (now.cap_uw != g->cap_uw) {   /* SMU 14: a commit can put the power limit back to its default */
-                char t[32];
-                snprintf(t, sizeof t, "%lld", g->cap_uw);
-                if ((err = write_one(ctx, g, BPF_POWER, t, L))) {
+            if (reread(w, &now)) { snprintf(why, n, "the card cannot be read after the commit"); return -1; }
+            if (now.cap_w != g->cap_w) {   /* SMU 14: a commit can put the power limit back to its default */
+                bp_want pw;
+                bp_plan pp;
+                const char *code;
+                char m[400];
+                memset(&pw, 0, sizeof pw);
+                pw.has_power = 1; pw.power_w = g->cap_w;
+                pw.rewrite = pw.override_lact = pw.past_suggested_cap = pw.above_factory_power = 1;   /* the service's own follow-up */
+                if (bp_make(&now, L, &pw, 0, &pp, &code, m, sizeof m) || pp.n != 1) {
+                    snprintf(why, n, "the commit changed the power limit from %d W to %d W, and %d W cannot be written back (%s)", g->cap_w, now.cap_w, g->cap_w, m);
+                    return -1;
+                }
+                if (g->cap_uw >= 0 && (g->cap_uw + 500000) / 1000000 == g->cap_w) snprintf(pp.w[0].text, sizeof pp.w[0].text, "%lld", g->cap_uw);
+                if ((err = write_one(w, BPF_POWER, pp.w[0].text, Lg))) {
                     snprintf(why, n, "the commit changed the power limit and writing it back failed (%s)", strerror(err));
                     return -1;
                 }
-                if (reread(ctx, g->pci, &now) || now.cap_uw != g->cap_uw) {
+                if (reread(w, &now) || !bp_power_ok(g->cap_w, now.cap_w, now.cap_default_w, now.cap_max_w)) {
                     snprintf(why, n, "the commit changed the power limit and it does not read back as before (%d W)", g->cap_w);
                     return -1;
                 }
@@ -150,22 +224,66 @@ static int run_plan(const bd_ctx *ctx, const bc_card *g, const bp_plan *p, wr_lo
     return 0;
 }
 
+/* nothing was committed: the staged table goes back to what the file showed before (staging only, no commit), so
+   SRS's values do not wait in the driver for the next commit by any program. Returns 0 = done; else why it failed */
+static int stage_back(const wr_card *w, const bc_card *before, const bp_plan *p, int staged, wr_log *Lg, char *why, size_t n)
+{
+    int i, err;
+    why[0] = 0;
+    for (i = 0; i < staged && i < p->n; i++) {
+        char t[40];
+        const char *x = p->w[i].text;
+        if (p->w[i].file != BPF_OD) continue;
+        if (!strncmp(x, "m 1 ", 4) && before->mclk_max_mhz != BC_NONE) snprintf(t, sizeof t, "m 1 %d", before->mclk_max_mhz);
+        else if (!strncmp(x, "s ", 2) && before->sclk_off_mhz != BC_NONE) snprintf(t, sizeof t, "s %d", before->sclk_off_mhz);
+        else if (!strncmp(x, "vo ", 3) && before->vo_mv != BC_NONE) snprintf(t, sizeof t, "vo %d", before->vo_mv);
+        else { snprintf(why, n, "the earlier value for \"%s\" is not known", x); return -1; }
+        if ((err = write_one(w, BPF_OD, t, Lg))) { snprintf(why, n, "staging \"%s\" back failed (%s)", t, err == EHOSTDOWN ? "the card is going to sleep" : strerror(err)); return -1; }
+    }
+    return 0;
+}
+
+static int lock_writer(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_sec += BD_LOCK_WAIT_MS / 1000;
+    if (pthread_mutex_timedlock(&write_lock, &ts)) return -1;
+    pthread_mutex_lock(&busy_lock);
+    busy_since = mono_ms();
+    pthread_mutex_unlock(&busy_lock);
+    return 0;
+}
+
+static void unlock_writer(void)
+{
+    pthread_mutex_lock(&busy_lock);
+    busy_since = 0;
+    pthread_mutex_unlock(&busy_lock);
+    pthread_mutex_unlock(&write_lock);
+}
+
 void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
 {
     bd_gates gt;
-    bc_card before, after;
+    bc_card cards[BC_MAXGPU], before, after;
     bp_plan plan;
+    wr_card W;
+    bp_want want = rq->want;
     const char *code = NULL;
-    char msg[1200], why[600], p[400];
+    char msg[1400], why[600], p[400];
     struct stat sb;
     wr_log L;
-    int lact, failed = 0;
+    int lact, failed = 0, committed = 0, staged = 0, n, i, found = 0;
     o->n = 0;
     o->full = 0;
     memset(&L, 0, sizeof L);
+    memset(&W, 0, sizeof W);
+    W.d.dev = W.d.hw = -1;
+    W.ctx = ctx;
     L.o = o;
     L.first = 1;
-    pthread_mutex_lock(&write_lock);
+    if (lock_writer()) { bd_error(o, "busy", "another change to a graphics card is still in progress; try again in a moment"); return; }
     memset(&gt, 0, sizeof gt);
     bp_limits_default(&gt.limits);
     gt.limits_ok = 1;
@@ -177,12 +295,20 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                                      "stop it first: sudo systemctl disable --now tux-burnerd.service");
         goto out;
     }
-    if (reread(ctx, rq->pci, &before)) {
+    if (bc_corectrl_running(ctx->root)) {
+        bd_error(o, "other-service", "CoreCtrl's helper is running. Two programs must not change the same card's settings; quit CoreCtrl "
+                                     "(and stop its helper) first");
+        goto out;
+    }
+    /* the card: found among the service's own list (never woken), then held open */
+    n = bc_cards(ctx->root, cards, BC_MAXGPU, 0);
+    for (i = 0; i < n; i++) if (!strcmp(cards[i].pci, rq->pci)) { W.card = cards[i]; found = 1; break; }
+    if (!found || bc_open_dirs(ctx->root, &W.card, &W.d) || reread(&W, &before)) {
         snprintf(msg, sizeof msg, "no graphics card at PCI %s", rq->pci);
         bd_error(o, "no-card", msg);
         goto out;
     }
-    if (before.vendor_id != rq->vendor_id || before.device_id != rq->device_id || before.sub_vendor != rq->sub_vendor ||
+    if (strcmp(before.pci, rq->pci) || before.vendor_id != rq->vendor_id || before.device_id != rq->device_id || before.sub_vendor != rq->sub_vendor ||
         before.sub_device != rq->sub_device) {
         snprintf(msg, sizeof msg, "the card at PCI %s is not the one the request names: it is %04x:%04x (subsystem %04x:%04x), the request "
                                   "names %04x:%04x (subsystem %04x:%04x). Nothing was changed; ask gpu_capabilities again",
@@ -192,48 +318,61 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         goto out;
     }
     lact = bc_lact_running(ctx->root);
-    if (bp_make(&before, &gt.limits, &rq->want, lact, &plan, &code, msg, sizeof msg)) { bd_error(o, code, msg); goto out; }
+    if (bp_make(&before, &gt.limits, &want, lact, &plan, &code, msg, sizeof msg)) { bd_error(o, code, msg); goto out; }
 
     bd_puts(o, "{\"ok\":true,\"result\":{\"pci\":");
     bd_jstr(o, before.pci);
     bd_puts(o, ",\"card\":");
     bd_jstr(o, before.card);
     bd_putf(o, ",\"method\":\"%s\",\"lact_running\":%s,\"override_lact\":%s,\"writes\":[", bd_method_name(rq->method),
-            lact ? "true" : "false", rq->want.override_lact ? "true" : "false");
-    if (run_plan(ctx, &before, &plan, &L, why, sizeof why)) failed = 2;
+            lact ? "true" : "false", want.override_lact ? "true" : "false");
+    if (run_plan(&W, rq, &before, &gt.limits, &plan, &L, &committed, &staged, why, sizeof why)) failed = 2;
     bd_puts(o, "]");
-    if (reread(ctx, rq->pci, &after)) {
+    if (reread(&W, &after)) {
         if (!failed) { failed = 1; snprintf(why, sizeof why, "the card cannot be read after the change"); }
         after = before;
-    }
-    else if (!failed) {
+    } else if (!failed) {
         mismatch(&plan, &after, why, sizeof why);
         if (why[0]) failed = 1;
     }
-    if (failed) {   /* the earlier values back, inside the limits only */
+    if (failed) {
+        char rwhy[300] = "", left[300] = "", state[300], skipped[400] = "";
         bp_plan back;
-        char skipped[400], rwhy[300] = "", left[300];
         bc_card fin;
         wr_log R;
         bd_buf tmp = { 0 };
+        size_t l;
         memset(&R, 0, sizeof R);
         R.o = &tmp;
         R.first = 1;
-        bp_restore(&after, &before, &gt.limits, &plan, &back, skipped, sizeof skipped);
-        if (back.n && run_plan(ctx, &after, &back, &R, rwhy, sizeof rwhy) == 0) { /* put back */ }
-        if (reread(ctx, rq->pci, &fin)) fin = after;
-        mismatch(&back, &fin, left, sizeof left);
-        {
-            size_t l = (size_t)snprintf(msg, sizeof msg, "the card did not take the change: %s. Another program may be changing this card.", why);
+        back.n = 0;
 #define ADD(...) do { if (l < sizeof msg) l += (size_t)snprintf(msg + l, sizeof msg - l, __VA_ARGS__); } while (0)
+        if (!committed && !want.reset) {   /* nothing reached the card: only the staged table is set back */
+            int sb_rc = stage_back(&W, &before, &plan, staged, &R, rwhy, sizeof rwhy);
+            l = (size_t)snprintf(msg, sizeof msg, "the change did not reach the card: %s. Nothing was committed, so the card runs what it ran before.", why);
+            if (!staged) { /* nothing was staged either */ }
+            else if (!sb_rc) ADD(" The values SRS had staged in the driver were set back to the ones it showed before (staged, not committed).");
+            else ADD(" Setting the staged values back did not work (%s): a value SRS staged may still wait in the driver and would take effect "
+                     "at the next commit by any program (LACT, or SRS's \"back to factory settings\").", rwhy);
+        } else if (want.reset) {   /* back to factory is never undone: say what is known */
+            if (reread(&W, &fin)) fin = after;
+            values_text(&fin, state, sizeof state);
+            l = (size_t)snprintf(msg, sizeof msg, "back to factory settings did not fully work: %s. It is not undone. The card's file now shows: %s%s.",
+                                 why, state, committed ? "" : " (the reset was not committed; these may be staged values)");
+        } else {   /* committed, then something failed: the earlier values back, inside the limits only */
+            bp_restore(&after, &before, &gt.limits, &plan, &back, skipped, sizeof skipped);
+            if (back.n) { int c2, s2; run_plan(&W, NULL, &after, &gt.limits, &back, &R, &c2, &s2, rwhy, sizeof rwhy); }
+            if (reread(&W, &fin)) fin = after;
+            mismatch(&back, &fin, left, sizeof left);
+            l = (size_t)snprintf(msg, sizeof msg, "the card did not take the whole change: %s. Another program may be changing this card.", why);
             if (back.n && !rwhy[0] && !left[0]) ADD(" The earlier values were put back.");
             else if (back.n) ADD(" Putting the earlier values back did not fully work: %s%s%s.", rwhy, rwhy[0] && left[0] ? "; " : "", left);
             if (skipped[0]) ADD(" Not put back, because SRS never writes a value outside its limits: %s.", skipped);
-#undef ADD
         }
+#undef ADD
         bd_buf_free(&tmp);
         bd_error(o, failed == 2 ? "write-failed" : "read-back", msg);
-        snprintf(ctx->log, sizeof ctx->log, "user %u: %s on %s (PCI %s) FAILED: %s; writes: %s; put back: %s", ctx->uid,
+        snprintf(ctx->log, sizeof ctx->log, "user %u: %s on %s (PCI %s) FAILED: %s; writes: %s; set back: %s", ctx->uid,
                  bd_method_name(rq->method), before.card, before.pci, why, L.dn ? L.done : "none", R.dn ? R.done : "none");
         goto out;
     }
@@ -246,5 +385,6 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         snprintf(ctx->log, sizeof ctx->log, "user %u: %s on %s (PCI %s)%s: %s; read back as written", ctx->uid, bd_method_name(rq->method),
                  before.card, before.pci, lact ? " while LACT runs (override_lact)" : "", L.done);
 out:
-    pthread_mutex_unlock(&write_lock);
+    bc_close_dirs(&W.d);
+    unlock_writer();
 }

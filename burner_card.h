@@ -46,11 +46,25 @@ typedef struct {
 int bc_cards(const char *root, bc_card *out, int max, int wake);
 /* only the live readings of one card again (its sensors); nothing if it is asleep and wake is not set */
 void bc_live(const char *root, bc_card *c, int wake);
-/* LACT's service: its socket file is there and a process named lact / lactd* is alive */
+/* LACT's service: its socket file /run/lactd.sock is there (3.0: the socket alone, no process name needed) */
 int bc_lact_running(const char *root);
+/* CoreCtrl's root helper: a process named corectrl_helper* (CoreCtrl has no socket file; it talks over D-Bus) */
+int bc_corectrl_running(const char *root);
 /* the OverDrive table text -> the fields of c (exposed for the parser tests) */
 void bc_od_parse(bc_card *c, const char *text);
 /* is s a PCI address in the kernel's form, such as 0000:03:00.0 (hex digits, lower or upper case) */
 int bc_pci_ok(const char *s);
+
+/* srs-burnerd's writer: the card's device folder (the /sys/devices/... folder that /sys/class/drm/cardN/device points
+   to, resolved ONCE) and its hwmon folder, held open (O_PATH), so every later read and write goes through them
+   (openat, no link followed) and never re-resolves a path. -1 = not open */
+typedef struct { int dev, hw; } bc_dirs;
+int  bc_open_dirs(const char *root, const bc_card *c, bc_dirs *d);   /* 0 = open */
+void bc_close_dirs(bc_dirs *d);
+/* the card read again through the open folders: its ids and PCI address, its sleep state and, when awake, the
+   OverDrive table and the power limit (c->card, c->driver, c->vendor and c->hwmon are kept). 0 = read */
+int  bc_read_dirs(const bc_dirs *d, bc_card *c);
+/* powered down, or on the way down or up ("suspended", "suspending", "resuming") */
+int  bc_dirs_asleep(const bc_dirs *d);
 
 #endif

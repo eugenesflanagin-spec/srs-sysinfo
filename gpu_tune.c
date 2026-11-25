@@ -396,6 +396,7 @@ static void svc_read(gtune_status *st, int wake)
             js_text(js_key(lim, "voltage_floor_source"), u->svc_floor_source, sizeof u->svc_floor_source);
             js_text(js_key(lim, "sclk_ceiling_source"), u->svc_ceiling_source, sizeof u->svc_ceiling_source);
             js_text(js_key(e, "limits_error"), u->svc_limits_error, sizeof u->svc_limits_error);
+            u->svc_allow_lact = js_true(js_key(lim, "allow_lact_override"));
             break;
         }
     }
@@ -1018,6 +1019,7 @@ int gtune_plan(FILE *f, int json, const char *pci, const bp_want *w, int wake)
         if (u->svc_suggest_floor_mv != GTN_NONE) L.suggested_floor_mv = u->svc_suggest_floor_mv;
         snprintf(L.floor_source, sizeof L.floor_source, "%s", u->svc_floor_source[0] ? u->svc_floor_source : "default");
         snprintf(L.ceiling_source, sizeof L.ceiling_source, "%s", u->svc_ceiling_source[0] ? u->svc_ceiling_source : "default");
+        L.allow_lact_override = u->svc_allow_lact;
         lim_from = "SRS's GPU service";
     } else if (st->svc.state == GSD_RUNNING && u->svc && u->svc_limits_error[0]) {
         locked = 1;
@@ -1038,6 +1040,10 @@ int gtune_plan(FILE *f, int json, const char *pci, const bp_want *w, int wake)
             code = "other-service";
             snprintf(msg, sizeof msg, "Tux Burner's service (tux-burnerd) is running too; the service refuses every change while it runs. "
                                       "Stop it first: sudo systemctl disable --now tux-burnerd.service");
+        } else if (!rc && bc_corectrl_running(t_root())) {
+            rc = -1;
+            code = "other-service";
+            snprintf(msg, sizeof msg, "CoreCtrl's helper is running; the service refuses every change while it runs. Quit CoreCtrl first");
         }
     }
     if (!rc && locked) { rc = -1; code = "bad-limits"; snprintf(msg, sizeof msg, "the service refuses every change: %s", why); }

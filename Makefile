@@ -179,7 +179,7 @@ $(DIST)/test/burnerd-fuzz-replay: tests/burnerd_fuzz.c $(BURNERDLIB) $(BURNERDHD
 # recorded answers of tux-burnerd (tests/burnerd_conformance/tux-burnerd.json) here, live with make test-conformance.
 $(DIST)/test/fake-sysfs.so: tests/fake_sysfs.c
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) -O1 -g -shared -fPIC -D_GNU_SOURCE -o $@ tests/fake_sysfs.c -ldl -pthread
+	$(CC) $(WFLAGS) -O1 -g -shared -fPIC -o $@ tests/fake_sysfs.c -ldl -pthread
 test-burnerd: $(DIST)/test/srs-burnerd-test $(DIST)/test/burnerd-unit $(DIST)/test/burnerd-fuzz-replay $(DIST)/test/fake-sysfs.so $(NATIVE)/srs-burnerd $(NATIVE)/sysreport-search
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burnerd-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burnerd-fuzz-replay --mutate 20000 tests/burnerd_corpus/*

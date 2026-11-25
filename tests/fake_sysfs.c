@@ -5,21 +5,29 @@
  *   LD_PRELOAD=fake-sysfs.so FAKE_SYSFS_ROOT=/scratch/root FAKE_SYSFS_LOG=/scratch/writes.log  some-service
  *
  * Plain files cannot be a card: "vo -100" then "c" written to a plain file leaves it reading "c". This library
- * catches open() / write() / close() of
- *   ROOT/.../pp_od_clk_voltage   the OverDrive table: "vo N", "s N" (RDNA 4 offset), "s 0|1 N" (RDNA 3), "m 0|1 N" are
- *                                staged after the kernel's own range check (EINVAL outside OD_RANGE, as amdgpu does);
- *                                "c" rewrites the file with the staged values; "r" stages the factory table (the file
- *                                pp_od_clk_voltage.factory next to it, else offsets 0); anything else is EINVAL
- *   ROOT/.../hwmon/hwmonN/power1_cap   microwatts inside power1_cap_min .. power1_cap_max (else EINVAL), stored
+ * catches open() / openat() (also relative to an open folder, as srs-burnerd's writer uses it) / write() / close() of
+ *   ROOT/.../pp_od_clk_voltage   the OverDrive table, as amdgpu's SMU 14 code does it (smu_v14_0_2_ppt.c, Linux 7.4):
+ *                                "vo N", "s N" (RDNA 4 offset), "s 0|1 N" (RDNA 3), "m 0|1 N" are checked against
+ *                                OD_RANGE (EINVAL outside) and STAGED - and the file shows the staged table at once,
+ *                                as the driver prints its staged table; "c" commits it (the committed table is kept
+ *                                next to it as pp_od_clk_voltage.committed, for the tests); "r" stages the factory
+ *                                table (pp_od_clk_voltage.factory, else offsets 0) and commits at once (the driver
+ *                                falls through to the commit), and also drops a power limit above the factory one;
+ *                                anything else is EINVAL
+ *   ROOT/.../hwmon/hwmonN/power1_cap   microwatts; the driver keeps whole watts (it divides by 1000000) inside
+ *                                power1_cap_min .. _max (EINVAL outside); above power1_cap_default SMU 14 keeps a
+ *                                whole percent of it: factory * (100 + floor(W * 100 / factory) - 100) / 100 watts
  * and writes one line per write to FAKE_SYSFS_LOG: "PATH-UNDER-ROOT<TAB>TEXT<TAB>ok|EINVAL|...". Any other write-open
  * under ROOT/sys is refused (EACCES, like a read-only kernel file) and logged as DENIED. A write-open of a REAL /sys,
  * /proc/sys or /dev path (anything but /dev/null) is refused and logged as BLOCKED: a safety net, the tests fail on it.
  *
  * Injected faults, FAKE_SYSFS_FAULT (a comma list): commit-resets-cap (a commit puts power1_cap back to
- * power1_cap_default, as SMU 14 can), ignore-vo / ignore-sclk / ignore-mclk (a commit leaves that value as it was:
- * the driver "did not take it"), ignore-cap (a power1_cap write is accepted and not stored), reject-commit (a commit
- * fails with EINVAL), reject-cap (power1_cap writes fail with EIO). FAKE_SYSFS_DELAY_MS slows every write down (for
- * the one-writer-at-a-time test).
+ * power1_cap_default, as SMU 14 can), reject-commit (a commit, or "r", fails with EINVAL: nothing is committed, the
+ * staged table stays), reject-vo / reject-sclk / reject-mclk (staging that value fails with EINVAL even inside the
+ * range, as for an OverDrive feature the card does not offer), ignore-cap (a power1_cap write is accepted and not
+ * stored), reject-cap (power1_cap writes fail with EIO), suspend-after-N (after N writes the card's
+ * power/runtime_status says "suspended"), change-id-after-N (after N writes the card's device id reads 0x7551: another
+ * card at the same address). FAKE_SYSFS_DELAY_MS slows every write down (one-writer and SIGTERM tests).
  *
  * Test code only (built by make test-burnerd into DIST/test); never installed, never shipped.
  *
@@ -55,8 +63,6 @@ static __thread int inside;          /* our own file work goes straight to libc 
 
 #define MAXT 64
 static struct { int fd, kind; char path[512]; } tracked[MAXT];   /* kind 1 = OD table, 2 = power1_cap */
-/* the staged OverDrive values per table file (one card is enough for these tests; up to 4) */
-static struct { char path[512]; int used, have[6]; long v[6]; } stage[4];
 enum { S_VO, S_SOFF, S_SMIN, S_SMAX, S_MMIN, S_MMAX };
 
 static void init(void)
@@ -135,6 +141,18 @@ static int spit(const char *p, const char *text)
     return ok ? 0 : -1;
 }
 
+static int spit_create(const char *p, const char *text)
+{
+    int fd, ok;
+    inside++;
+    fd = r_open(p, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    inside--;
+    if (fd < 0) return -1;
+    ok = r_write(fd, text, strlen(text)) == (ssize_t)strlen(text);
+    r_close(fd);
+    return ok ? 0 : -1;
+}
+
 static long num_in(const char *s) { while (*s == ' ' || *s == '\t') s++; return strtol(s, NULL, 10); }
 
 /* the table's current values and ranges */
@@ -192,24 +210,53 @@ static char *rewrite_table(const char *t, const long *v, const int *have)
     return out;
 }
 
-static int stage_slot(const char *path)
-{
-    int i, fr = -1;
-    for (i = 0; i < 4; i++) {
-        if (stage[i].used && !strcmp(stage[i].path, path)) return i;
-        if (!stage[i].used && fr < 0) fr = i;
-    }
-    if (fr < 0) fr = 0;
-    memset(&stage[fr], 0, sizeof stage[fr]);
-    stage[fr].used = 1;
-    snprintf(stage[fr].path, sizeof stage[fr].path, "%s", path);
-    return fr;
-}
-
 static void sibling(const char *path, const char *name, char *out, size_t n)
 {
     const char *sl = strrchr(path, '/');
     snprintf(out, n, "%.*s/%s", (int)(sl ? sl - path : 0), path, name);
+}
+
+/* the first hwmon folder's file NAME next to the OverDrive table at odpath ("" = none) */
+static void hwmon_file(const char *odpath, const char *name, char *out, size_t n)
+{
+    char probe[700];
+    int k;
+    struct stat sb;
+    const char *dev_end = strrchr(odpath, '/');
+    out[0] = 0;
+    for (k = 0; k < 64; k++) {
+        snprintf(probe, sizeof probe, "%.*s/hwmon/hwmon%d", (int)(dev_end - odpath), odpath, k);
+        if (!stat(probe, &sb)) { snprintf(out, n, "%s/%s", probe, name); return; }
+    }
+}
+
+static void commit_table(const char *path)
+{
+    char cp[600], *t;
+    sibling(path, "pp_od_clk_voltage.committed", cp, sizeof cp);
+    if ((t = slurp(path))) { spit_create(cp, t); free(t); }
+}
+
+/* the committed copy exists from the first write on: the table as it was when the test began */
+static void committed_init(const char *path)
+{
+    char cp[600];
+    struct stat sb;
+    sibling(path, "pp_od_clk_voltage.committed", cp, sizeof cp);
+    if (stat(cp, &sb)) commit_table(path);
+}
+
+static int stage(const char *path, const char *t, int slot, long v)
+{
+    long vals[6] = { 0 };
+    int have[6] = { 0 };
+    char *nt;
+    have[slot] = 1;
+    vals[slot] = v;
+    if (!(nt = rewrite_table(t, vals, have))) return EIO;
+    spit(path, nt);
+    free(nt);
+    return 0;
 }
 
 /* one write to the OverDrive table: 0 or an errno */
@@ -217,123 +264,111 @@ static int od_write(const char *path, const char *buf, size_t len)
 {
     char cmd[128], *t;
     table x;
-    int k, st, i;
+    int rc = 0, i;
     long a, b;
     if (!len || len > 127) return EINVAL;
     memcpy(cmd, buf, len);
     cmd[len] = 0;
     if (cmd[len - 1] == '\n') cmd[len - 1] = 0;
+    committed_init(path);
     if (!(t = slurp(path))) return EIO;
     parse_table(t, &x);
-    st = stage_slot(path);
     if (!strcmp(cmd, "c")) {
-        long v[6];
-        int have[6];
-        char *nt, cap[600], dflt[600], *d;
-        if (fault("reject-commit")) { free(t); return EINVAL; }
-        for (i = 0; i < 6; i++) { have[i] = stage[st].have[i]; v[i] = stage[st].v[i]; }
-        if (fault("ignore-vo")) have[S_VO] = 0;
-        if (fault("ignore-sclk")) have[S_SOFF] = have[S_SMAX] = 0;
-        if (fault("ignore-mclk")) have[S_MMAX] = 0;
-        nt = rewrite_table(t, v, have);
-        if (nt) { spit(path, nt); free(nt); }
-        memset(stage[st].have, 0, sizeof stage[st].have);
-        if (fault("commit-resets-cap")) {   /* SMU 14: the power limit back at its default */
-            char hw[600];
-            const char *dev_end = strrchr(path, '/');
-            snprintf(hw, sizeof hw, "%.*s/hwmon", (int)(dev_end - path), path);
-            {   /* the first hwmon folder */
-                char probe[700];
-                for (k = 0; k < 64; k++) {
-                    struct stat sb;
-                    snprintf(probe, sizeof probe, "%s/hwmon%d/power1_cap", hw, k);
-                    if (!stat(probe, &sb)) break;
-                }
-                if (k < 64) {
-                    snprintf(cap, sizeof cap, "%s/hwmon%d/power1_cap", hw, k);
-                    snprintf(dflt, sizeof dflt, "%s/hwmon%d/power1_cap_default", hw, k);
-                    if ((d = slurp(dflt))) { spit(cap, d); free(d); }
-                }
+        if (fault("reject-commit")) rc = EINVAL;
+        else {
+            commit_table(path);
+            if (fault("commit-resets-cap")) {   /* SMU 14: the power limit back at its default */
+                char cap[700], dflt[700], *d;
+                hwmon_file(path, "power1_cap", cap, sizeof cap);
+                hwmon_file(path, "power1_cap_default", dflt, sizeof dflt);
+                if (cap[0] && (d = slurp(dflt))) { spit(cap, d); free(d); }
             }
         }
-        free(t);
-        return 0;
-    }
-    if (!strcmp(cmd, "r")) {
+    } else if (!strcmp(cmd, "r")) {   /* the factory table, staged, then committed at once (fallthrough in the driver) */
         char fp[600], *f;
         table fx;
+        long v[6] = { 0 };
+        int have[6] = { 0 };
         sibling(path, "pp_od_clk_voltage.factory", fp, sizeof fp);
         if ((f = slurp(fp))) {
             parse_table(f, &fx);
-            for (i = 0; i < 6; i++) if (fx.have[i]) { stage[st].have[i] = 1; stage[st].v[i] = fx.v[i]; }
+            for (i = 0; i < 6; i++) if (fx.have[i]) { have[i] = 1; v[i] = fx.v[i]; }
             free(f);
         } else {
-            if (x.have[S_VO]) { stage[st].have[S_VO] = 1; stage[st].v[S_VO] = 0; }
-            if (x.have[S_SOFF]) { stage[st].have[S_SOFF] = 1; stage[st].v[S_SOFF] = 0; }
+            if (x.have[S_VO]) { have[S_VO] = 1; v[S_VO] = 0; }
+            if (x.have[S_SOFF]) { have[S_SOFF] = 1; v[S_SOFF] = 0; }
         }
-        free(t);
-        return 0;
-    }
-    if (!strncmp(cmd, "vo ", 3) || !strncmp(cmd, "vo\t", 3)) {
+        {
+            char *nt = rewrite_table(t, v, have);
+            if (nt) { spit(path, nt); free(nt); }
+        }
+        if (fault("reject-commit")) rc = EINVAL;
+        else {
+            char cap[700], dflt[700], *c, *d;
+            commit_table(path);
+            /* the boot table's power percentage is 0: a limit above the factory one falls back to it */
+            hwmon_file(path, "power1_cap", cap, sizeof cap);
+            hwmon_file(path, "power1_cap_default", dflt, sizeof dflt);
+            if (cap[0] && (c = slurp(cap)) && (d = slurp(dflt))) {
+                if (strtoll(c, NULL, 10) > strtoll(d, NULL, 10)) spit(cap, d);
+                free(c); free(d);
+            }
+        }
+    } else if (!strncmp(cmd, "vo ", 3)) {
         a = strtol(cmd + 3, NULL, 10);
-        if (!x.rvo || a < x.r_vo[0] || a > x.r_vo[1]) { free(t); return EINVAL; }
-        stage[st].have[S_VO] = 1; stage[st].v[S_VO] = a;
-        free(t);
-        return 0;
-    }
-    if (cmd[0] == 's' && cmd[1] == ' ') {
+        if (!x.rvo || a < x.r_vo[0] || a > x.r_vo[1] || fault("reject-vo")) rc = EINVAL;
+        else rc = stage(path, t, S_VO, a);
+    } else if (cmd[0] == 's' && cmd[1] == ' ') {
         char *e;
         a = strtol(cmd + 2, &e, 10);
         while (*e == ' ') e++;
-        if (*e) {   /* "s L N": RDNA 3 */
+        if (fault("reject-sclk")) rc = EINVAL;
+        else if (*e) {   /* "s L N": RDNA 3 */
             b = strtol(e, NULL, 10);
-            if (!x.rdna3 || !x.rsclk || (a != 0 && a != 1) || b < x.r_sclk[0] || b > x.r_sclk[1]) { free(t); return EINVAL; }
-            stage[st].have[a ? S_SMAX : S_SMIN] = 1; stage[st].v[a ? S_SMAX : S_SMIN] = b;
-        } else {
-            if (!x.rsoff || a < x.r_soff[0] || a > x.r_soff[1]) { free(t); return EINVAL; }
-            stage[st].have[S_SOFF] = 1; stage[st].v[S_SOFF] = a;
-        }
-        free(t);
-        return 0;
-    }
-    if (cmd[0] == 'm' && cmd[1] == ' ') {
+            if (!x.rdna3 || !x.rsclk || (a != 0 && a != 1) || b < x.r_sclk[0] || b > x.r_sclk[1]) rc = EINVAL;
+            else rc = stage(path, t, a ? S_SMAX : S_SMIN, b);
+        } else if (!x.rsoff || a < x.r_soff[0] || a > x.r_soff[1]) rc = EINVAL;
+        else rc = stage(path, t, S_SOFF, a);
+    } else if (cmd[0] == 'm' && cmd[1] == ' ') {
         char *e;
         a = strtol(cmd + 2, &e, 10);
         b = strtol(e, NULL, 10);
-        if (!x.rmclk || (a != 0 && a != 1) || b < x.r_mclk[0] || b > x.r_mclk[1]) { free(t); return EINVAL; }
-        stage[st].have[a ? S_MMAX : S_MMIN] = 1; stage[st].v[a ? S_MMAX : S_MMIN] = b;
-        free(t);
-        return 0;
-    }
+        if (!x.rmclk || (a != 0 && a != 1) || b < x.r_mclk[0] || b > x.r_mclk[1] || fault("reject-mclk")) rc = EINVAL;
+        else rc = stage(path, t, a ? S_MMAX : S_MMIN, b);
+    } else rc = EINVAL;
     free(t);
-    return EINVAL;
+    return rc;
 }
 
 static int cap_write(const char *path, const char *buf, size_t len)
 {
-    char txt[64], mn[600], mx[600], *a, *b, *e;
-    long long v, lo, hi;
+    char txt[64], mn[600], mx[600], df[600], *a, *b, *c, *e;
+    long long v, w, lo, hi, def;
     int rc = 0;
     if (!len || len >= sizeof txt) return EINVAL;
     memcpy(txt, buf, len);
     txt[len] = 0;
     v = strtoll(txt, &e, 10);
-    if (e == txt || (*e && *e != '\n')) return EINVAL;
+    if (e == txt || (*e && *e != '\n') || v < 0) return EINVAL;
     if (fault("reject-cap")) return EIO;
+    w = v / 1000000;   /* amdgpu_hwmon_set_power_cap: microwatts to whole watts */
     sibling(path, "power1_cap_min", mn, sizeof mn);
     sibling(path, "power1_cap_max", mx, sizeof mx);
-    a = slurp(mn); b = slurp(mx);
+    sibling(path, "power1_cap_default", df, sizeof df);
+    a = slurp(mn); b = slurp(mx); c = slurp(df);
     if (!a || !b) rc = EINVAL;
     else {
-        lo = strtoll(a, NULL, 10); hi = strtoll(b, NULL, 10);
-        if (v < lo || v > hi) rc = EINVAL;
+        lo = strtoll(a, NULL, 10) / 1000000; hi = strtoll(b, NULL, 10) / 1000000;
+        def = c ? strtoll(c, NULL, 10) / 1000000 : 0;
+        if (w < lo || w > hi) rc = EINVAL;
         else if (!fault("ignore-cap")) {
             char o[40];
-            snprintf(o, sizeof o, "%lld\n", v);
+            if (def > 0 && w > def) w = def * (100 + (w * 100 / def - 100)) / 100;   /* smu_v14_0_2_set/get_ppt_limit */
+            snprintf(o, sizeof o, "%lld\n", w * 1000000);
             spit(path, o);
         }
     }
-    free(a); free(b);
+    free(a); free(b); free(c);
     return rc;
 }
 
@@ -343,14 +378,26 @@ static int is_real_guarded(const char *p)
 }
 
 /* 0 = not ours (go on to libc); else the fd to hand back (>= 0) or -1 with errno */
-static int hook_open(const char *path, int flags, int *handled)
+static int hook_open(int dirfd, const char *rpath, int flags, int *handled)
 {
     const char *r = root();
-    const char *base;
+    const char *base, *path = rpath;
+    char full[1024];
     int i, fd;
     *handled = 0;
-    if (inside || !path || (flags & O_ACCMODE) == O_RDONLY) return 0;
-    if (path[0] != '/') return 0;
+    if (inside || !rpath || (flags & O_ACCMODE) == O_RDONLY) return 0;
+    if (rpath[0] != '/') {   /* relative to an open folder (openat), or to the current folder */
+        char lk2[64], dir[900];
+        ssize_t l;
+        if (dirfd == AT_FDCWD) { if (!getcwd(dir, sizeof dir)) return 0; }
+        else {
+            snprintf(lk2, sizeof lk2, "/proc/self/fd/%d", dirfd);
+            if ((l = readlink(lk2, dir, sizeof dir - 1)) <= 0) return 0;
+            dir[l] = 0;
+        }
+        snprintf(full, sizeof full, "%s/%s", dir, rpath);
+        path = full;
+    }
     if (r && !strncmp(path, r, strlen(r)) && path[strlen(r)] == '/') {
         const char *rel = path + strlen(r);
         if (strncmp(rel, "/sys/", 5)) return 0;   /* the scratch folder's own files (sockets, logs): not a card */
@@ -384,14 +431,18 @@ static int hook_open(const char *path, int flags, int *handled)
     int h, fd; mode_t mode = 0; \
     init(); \
     if (flags & (O_CREAT | O_TMPFILE)) { va_list ap; va_start(ap, flags); mode = (mode_t)va_arg(ap, int); va_end(ap); } \
-    fd = hook_open(path, flags, &h); \
+    fd = hook_open(DIRFD, path, flags, &h); \
     if (h) return fd; \
     return realfn(__VA_ARGS__, flags, mode)
 
+#define DIRFD AT_FDCWD
 int open(const char *path, int flags, ...) { OPEN_BODY(r_open, path); }
 int open64(const char *path, int flags, ...) { OPEN_BODY(r_open64, path); }
+#undef DIRFD
+#define DIRFD dirfd
 int openat(int dirfd, const char *path, int flags, ...) { OPEN_BODY(r_openat, dirfd, path); }
 int openat64(int dirfd, const char *path, int flags, ...) { OPEN_BODY(r_openat64, dirfd, path); }
+#undef DIRFD
 int __open_2(const char *path, int flags);
 int __open_2(const char *path, int flags) { return open(path, flags); }
 int __open64_2(const char *path, int flags);
@@ -420,6 +471,20 @@ ssize_t write(int fd, const void *buf, size_t n)
     }
     rc = tracked[k].kind == 1 ? od_write(path, buf, n) : cap_write(path, buf, n);
     logline(path, buf, n, rc ? strerror(rc) : "ok");
+    {   /* suspend-after-N: the card goes to sleep after N writes */
+        static int count;
+        const char *f = getenv("FAKE_SYSFS_FAULT"), *at = f ? strstr(f, "suspend-after-") : NULL;
+        const char *ch = f ? strstr(f, "change-id-after-") : NULL;
+        count++;
+        if ((at && count == atoi(at + 14)) || (ch && count == atoi(ch + 16))) {
+            char dev[600], rs[700];
+            snprintf(dev, sizeof dev, "%s", path);
+            if (tracked[k].kind == 2) { int up; for (up = 0; up < 3; up++) { char *sl = strrchr(dev, '/'); if (sl) *sl = 0; } }
+            else { char *sl = strrchr(dev, '/'); if (sl) *sl = 0; }
+            if (at && count == atoi(at + 14)) { snprintf(rs, sizeof rs, "%s/power/runtime_status", dev); spit(rs, "suspended\n"); }
+            else { snprintf(rs, sizeof rs, "%s/device", dev); spit(rs, "0x7551\n"); }   /* another card at the same place */
+        }
+    }
     pthread_mutex_unlock(&lk);
     if (rc) { errno = rc; return -1; }
     return (ssize_t)n;

@@ -41,6 +41,19 @@
    },
    "writes": []
   },
+  "LACT running: override true, not allowed": {
+   "class": "ok",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-100"
+   },
+   "writes": [
+    "vo -100",
+    "c"
+   ]
+  },
   "LACT running: power": {
    "class": "lact-running",
    "final": {
@@ -100,7 +113,7 @@
    "class": "ok",
    "final": {
     "mclk_max_mhz": "1375",
-    "power1_cap": "374000000",
+    "power1_cap": "373000000",
     "sclk_offset_mhz": "300",
     "voltage_offset_mv": "-100"
    },
@@ -299,7 +312,7 @@
    ]
   },
   "power 300 W, no power1_cap_max": {
-   "class": "other: write \"300000000\" to <path> failed: Invalid argument (os error 22) (the driver rejected the value: outside OD_RANGE?)",
+   "class": "write-failed",
    "final": {
     "mclk_max_mhz": "1375",
     "power1_cap": "374000000",
@@ -314,7 +327,7 @@
    "class": "ok",
    "final": {
     "mclk_max_mhz": "1375",
-    "power1_cap": "330000000",
+    "power1_cap": "328000000",
     "sclk_offset_mhz": "300",
     "voltage_offset_mv": "-50"
    },
@@ -326,7 +339,7 @@
    "class": "ok",
    "final": {
     "mclk_max_mhz": "1375",
-    "power1_cap": "330000000",
+    "power1_cap": "328000000",
     "sclk_offset_mhz": "300",
     "voltage_offset_mv": "-50"
    },
@@ -344,21 +357,8 @@
    },
    "writes": []
   },
-  "the driver does not take the core clock": {
-   "class": "ok",
-   "final": {
-    "mclk_max_mhz": "1375",
-    "power1_cap": "374000000",
-    "sclk_offset_mhz": "300",
-    "voltage_offset_mv": "-50"
-   },
-   "writes": [
-    "s 200",
-    "c"
-   ]
-  },
-  "the driver does not take the voltage": {
-   "class": "read-back",
+  "the driver refuses the commit": {
+   "class": "write-failed",
    "final": {
     "mclk_max_mhz": "1375",
     "power1_cap": "374000000",
@@ -368,6 +368,18 @@
    "writes": [
     "vo -100",
     "c"
+   ]
+  },
+  "the driver refuses the core clock": {
+   "class": "write-failed",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": [
+    "s 200"
    ]
   },
   "voltage +10 mV on a card that allows +50": {
@@ -426,7 +438,7 @@
    },
    "writes": []
   },
-  "voltage -50 mV (the value it has)": {
+  "voltage -50 mV (the value the file shows)": {
    "class": "ok",
    "final": {
     "mclk_max_mhz": "1375",

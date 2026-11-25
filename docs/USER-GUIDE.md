@@ -3027,11 +3027,15 @@ the set-up command too; `--remove --user NAME` takes one user off the list.
 nothing is written):
 
 1. The agreement is accepted, and its limits file (if there is one) can be trusted.
-2. Tux Burner's service is not running at the same time (two GPU services must not change one card).
-3. **The right card:** the service finds the card itself by its PCI address and compares its four PCI ids with
-   the ones the request names. A request can never name a file, a command or a limit.
-4. **LACT:** while LACT runs, a change is refused unless it is asked as a test ("Test anyway"); LACT puts its
-   own values back at its next apply.
+2. Tux Burner's service and CoreCtrl's helper are not running at the same time (two programs must not change one
+   card).
+3. **The right card:** the service finds the card itself by its PCI address, holds its folder open and compares its
+   four PCI ids with the ones the request names - once at the start and again right before the change takes
+   effect. It checks before every single write that the card is not going to sleep. A request can never name a
+   file, a command or a limit.
+4. **LACT:** while LACT runs, a change is refused. A change asked as a test ("Test anyway"; LACT puts its own
+   values back at its next apply) goes ahead only if the administrator allowed such tests:
+   `pkexec /usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1 --i-accept-the-risk` (off by default).
 5. **The driver's own range** for the value. If the driver does not report a range, the change is refused.
 6. **The floor:** no voltage offset below -110 mV, and never a positive one (no overvolt).
 7. **The ceiling:** no core clock offset above +1000 MHz; above +500 MHz only when you confirmed it.
@@ -3040,12 +3044,19 @@ nothing is written):
 
 *How it writes.* One change at a time; the kernel's own commands in a fixed order - memory clock, core clock
 offset, voltage offset, commit, power limit last (on some cards a commit resets the power limit, so the service
-checks it after the commit and writes it back). A value the card already has is not written again. Then it
-**reads every value back**. If one does not read as written, the change fails ("another program may be
+checks it after the commit and writes it back). The driver first *stages* the three OverDrive values and only the
+commit puts them on the card - and the driver's file shows the staged values, not what the card runs. So the
+service stages and commits every value you ask for, and trusts the driver's answer to the commit. If the driver
+refuses a value or the commit, **nothing reached the card**; the service puts the staged values back to what they
+were (without committing), so its values do not wait in the driver for somebody else's commit, and tells you if
+that did not work. Then it **reads every value back** (above the factory power limit the driver keeps whole
+percent of it, so 330 W on a 304 W card reads 328 W; that counts as taken). If one does not read as written, the change fails ("another program may be
 changing this card") and the earlier values are put back - but never a value outside SRS's limits. Example: my
 card ran at -121 mV set by LACT, which is below SRS's -110 mV floor; if a change failed, SRS would not write
--121 mV back, and it says so. **Back to factory settings** uses the driver's own reset and then the factory power
-limit.
+-121 mV back, and it says so. **Back to factory settings** uses the driver's own reset (which also resets the
+card's OverDrive fan settings) and then the factory power limit; it is never undone - if part of it fails, the
+answer says what the card shows. If the service is stopped in the middle of a change, it finishes that change
+first.
 
 *Options* (administrator):
 
@@ -3056,6 +3067,7 @@ limit.
 | `pkexec /usr/lib/srs/srs-burnerd --set-limit voltage-floor=MV` | Moves the floor (-500 .. 0 mV). Past -110 mV: a strong warning, and nothing changes without `--i-accept-the-risk` |
 | `pkexec /usr/lib/srs/srs-burnerd --set-limit sclk-ceiling=MHZ` | Moves the ceiling (0 .. 5000 MHz). Past +1000 MHz: the same |
 | `... --set-limit voltage-floor=default` (or `sclk-ceiling=default`) | Puts a limit back |
+| `pkexec /usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1` | Allows "Test anyway" while LACT runs (off by default). A strong warning, and nothing changes without `--i-accept-the-risk` |
 | `/usr/lib/srs/srs-burnerd --limits` / `--agreement` | Shows the limits in force / the agreement |
 | `pkexec /usr/lib/srs/srs-burnerd --remove` | Switches the service off and removes its list of users |
 

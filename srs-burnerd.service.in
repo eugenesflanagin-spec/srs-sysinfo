@@ -38,6 +38,8 @@ RestrictAddressFamilies=AF_UNIX
 # points) writable, and the kernel's tunables under /proc read-only as ProtectKernelTunables= would make them.
 ReadOnlyPaths=/sys /proc/sys /proc/sysrq-trigger -/proc/irq -/proc/acpi -/proc/fs -/proc/bus
 ReadWritePaths=/sys/devices
+# ... but not the CPU, memory, virtual and platform devices under it: only the PCI tree (where GPUs are) stays writable
+ReadOnlyPaths=-/sys/devices/system -/sys/devices/virtual -/sys/devices/platform -/sys/devices/software -/sys/devices/tracepoint
 # its state folder (/var/lib/srs-burnerd, root's only), for the tuning session of a later 3.0 build
 StateDirectory=srs-burnerd
 StateDirectoryMode=0700

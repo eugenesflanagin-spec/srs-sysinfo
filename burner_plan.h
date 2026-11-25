@@ -14,11 +14,16 @@
  *   - the memory clock inside the driver's range (its top is the ceiling);
  *   - the power limit never above the card's own maximum (power1_cap_max) and, above the factory limit
  *     (power1_cap_default), the request must carry "above_factory_power": true;
- *   - the LACT gate: while LACT runs, a change is refused unless the request carries "override_lact": true;
+ *   - the LACT gate: while LACT runs, a change is refused unless the request carries "override_lact": true AND root
+ *     allowed that ("allow_lact_override = 1" in the limits file; off by default);
  *   - only what is clearly handled: an AMD card with the newer OverDrive table; RDNA 3's highest-clock value, the
  *     older table, a sleeping card (it is not woken to be changed) and a missing range are refused.
  * The write order (design 2.9, from Tux Burner's plan.py): memory clock, core clock, voltage, commit, power limit
  * last (a commit can reset the power limit on SMU 14). "Back to factory settings": r, c, then the factory power limit.
+ *
+ * Every OverDrive value a request names is staged and committed, even when the card's file already shows it: amdgpu
+ * shows the STAGED table in pp_od_clk_voltage (smu_v14_0_2_ppt.c), not the committed one, so "the file shows it"
+ * does not mean "the card runs it". Only the power limit, which reads the firmware's value, is left alone when equal.
  *
  * Based on Tux Burner (Copyright (C) 2026 Eugene Flanagin, a fork of PenguinBurner by jpietek; both
  * GPL-3.0-or-later): the range check, floor, overvolt refusal and clock ceiling of tux-burnerd's amdgpu.rs and
@@ -47,6 +52,7 @@
 typedef struct {
     int floor_mv, ceiling_mhz, suggested_cap_mhz, suggested_floor_mv;
     char floor_source[12], ceiling_source[12];   /* "default" or "file" */
+    int allow_lact_override;        /* "override_lact": true is honoured only when root set allow_lact_override = 1 */
 } bp_limits;
 
 /* what a request asks for. has_x = 0: that value is left alone */
@@ -78,7 +84,7 @@ typedef struct {
 } bp_plan;
 
 void bp_limits_default(bp_limits *L);
-/* the limits file's text (lines "voltage_floor_mv = N", "sclk_ceiling_mhz = N", # comments). 0 = ok; -1 = a line
+/* the limits file's text (lines "voltage_floor_mv = N", "sclk_ceiling_mhz = N", "allow_lact_override = 0|1", # comments). 0 = ok; -1 = a line
    that is not one of these, or a value out of bounds: why says which, and the service then refuses every write */
 int bp_limits_parse(const char *text, bp_limits *L, char *why, size_t n);
 /* the plan for card g. 0 = allowed (p->n may be 0: nothing to change); -1 = refused: *code (a short word) and msg
@@ -90,5 +96,9 @@ int bp_make(const bc_card *g, const bp_limits *L, const bp_want *w, int lact_run
    value that is outside the limits is NOT written; skipped names it ("" = none) */
 int bp_restore(const bc_card *now, const bc_card *before, const bp_limits *L, const bp_plan *p, bp_plan *r,
                char *skipped, size_t n);
+/* does a power limit that reads got W after want W was written count as taken? Up to the factory limit the driver
+   keeps whole watts (exact); above it SMU 14 keeps a whole percent of the factory limit, so it reads up to one percent
+   step (plus a watt of rounding) LESS - never more, never above the card's maximum (smu_v14_0_2_set_ppt_limit) */
+int bp_power_ok(int want, int got, int default_w, int max_w);
 
 #endif

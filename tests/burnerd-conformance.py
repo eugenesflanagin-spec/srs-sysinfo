@@ -44,8 +44,9 @@ ID0 = {"pci": "0000:03:00.0", "vendor_id": "0x1002", "device_id": "0x7550", "sub
 ID2 = {"pci": "0000:0b:00.0", "vendor_id": "0x1002", "device_id": "0x744c", "subsystem_vendor_id": "0x1eae", "subsystem_device_id": "0x8811"}
 
 
-def case(name, tb, srs, lact=False, fault="", fixture=None, ceiling=None, div=None):
-    return {"name": name, "tb": tb, "srs": srs, "lact": lact, "fault": fault, "fixture": fixture or {}, "ceiling": ceiling, "div": div or {}}
+def case(name, tb, srs, lact=False, fault="", fixture=None, ceiling=None, div=None, allow=False):
+    # allow: SRS's limits file allows "override_lact" (allow_lact_override = 1); Tux Burner has no such setting
+    return {"name": name, "tb": tb, "srs": srs, "lact": lact, "fault": fault, "fixture": fixture or {}, "ceiling": ceiling, "div": div or {}, "allow": allow}
 
 
 def V(x, **kw):   # an SRS request for card0
@@ -55,10 +56,11 @@ def V(x, **kw):   # an SRS request for card0
     return d
 
 
-R_RESET = "SRS uses the driver's own reset (r, c) and then the factory power limit (design table 5, row 9); Tux Burner writes the stock values one by one"
-R_SAME = "SRS does not write a value the card already has"
-R_READBACK = "SRS puts the earlier value back after a read-back mismatch (design 2.9, extended to all values)"
-R_CLOCK_RB = "Tux Burner reports the core clock read-back but does not treat a mismatch as an error; SRS reads back every value"
+R_RESET = ("SRS uses the driver's own reset (r, which on SMU 14 commits at once and also resets the OverDrive fan settings and the power "
+           "percentage; then c and the factory power limit; design table 5, row 9); Tux Burner writes the stock values one by one")
+R_STAGEBACK = ("after a failed commit SRS stages the values the file showed before back (staging only, no commit), so its own value does not "
+               "wait in the driver for the next commit by any program; Tux Burner leaves it staged")
+R_ALLOW = "\"override_lact\" counts in SRS only when root allowed it (allow_lact_override = 1 in limits.conf; owner's rule, pending OK)"
 R_CAP = "the suggested clock cap (+500 MHz): SRS's service requires \"past_suggested_cap\": true (design 2.9); Tux Burner leaves the question to its window"
 R_FACT = "above the factory power limit SRS's service requires \"above_factory_power\": true (owner's rule, stricter than the design); Tux Burner leaves it to its window"
 R_CLOSED = "a missing power1_cap_max: SRS refuses before writing (fail closed); Tux Burner skipped its range check and wrote (here the made-up driver refused it)"
@@ -71,7 +73,7 @@ CASES = [
     case("voltage -250 mV (outside OD_RANGE)", {"method": "gpu_apply_voltage_offset", "gpu_index": 0, "voltage_offset_mv": -250}, V("gpu_apply_voltage_offset", voltage_offset_mv=-250)),
     case("voltage 0 mV", {"method": "gpu_apply_voltage_offset", "gpu_index": 0, "voltage_offset_mv": 0}, V("gpu_apply_voltage_offset", voltage_offset_mv=0)),
     case("voltage +10 mV on a card that allows +50", {"method": "gpu_apply_voltage_offset", "gpu_index": 0, "voltage_offset_mv": 10}, V("gpu_apply_voltage_offset", voltage_offset_mv=10), fixture={"vo_range": "-200mv          50mv"}),
-    case("voltage -50 mV (the value it has)", {"method": "gpu_apply_voltage_offset", "gpu_index": 0, "voltage_offset_mv": -50}, V("gpu_apply_voltage_offset", voltage_offset_mv=-50), div={"writes": R_SAME}),
+    case("voltage -50 mV (the value the file shows)", {"method": "gpu_apply_voltage_offset", "gpu_index": 0, "voltage_offset_mv": -50}, V("gpu_apply_voltage_offset", voltage_offset_mv=-50)),
     case("core clock +200 MHz", {"method": "gpu_apply_clock_offsets", "gpu_index": 0, "gpc_clk_vf_offset_mhz": 200}, V("gpu_apply_clock_offsets", sclk_offset_mhz=200)),
     case("core clock -501 MHz (outside OD_RANGE)", {"method": "gpu_apply_clock_offsets", "gpu_index": 0, "gpc_clk_vf_offset_mhz": -501}, V("gpu_apply_clock_offsets", sclk_offset_mhz=-501)),
     case("core clock +1001 MHz (outside OD_RANGE)", {"method": "gpu_apply_clock_offsets", "gpu_index": 0, "gpc_clk_vf_offset_mhz": 1001}, V("gpu_apply_clock_offsets", sclk_offset_mhz=1001, past_suggested_cap=True)),
@@ -90,20 +92,21 @@ CASES = [
     case("power 300 W, no power1_cap_max", {"method": "gpu_apply_power_limit", "gpu_index": 0, "power_limit_w": 300}, V("gpu_apply_power_limit", power_limit_w=300), fixture={"no_cap_max": True}, div={"class": R_CLOSED, "writes": R_CLOSED}),
     case("LACT running: voltage", {"method": "gpu_apply_voltage_offset", "gpu_index": 0, "voltage_offset_mv": -100}, V("gpu_apply_voltage_offset", voltage_offset_mv=-100), lact=True),
     case("LACT running: voltage, override false", {"method": "gpu_apply_voltage_offset", "gpu_index": 0, "voltage_offset_mv": -100, "override_lact": False}, V("gpu_apply_voltage_offset", voltage_offset_mv=-100, override_lact=False), lact=True),
-    case("LACT running: voltage, override true", {"method": "gpu_apply_voltage_offset", "gpu_index": 0, "voltage_offset_mv": -100, "override_lact": True}, V("gpu_apply_voltage_offset", voltage_offset_mv=-100, override_lact=True), lact=True),
+    case("LACT running: voltage, override true", {"method": "gpu_apply_voltage_offset", "gpu_index": 0, "voltage_offset_mv": -100, "override_lact": True}, V("gpu_apply_voltage_offset", voltage_offset_mv=-100, override_lact=True), lact=True, allow=True, div={"request": R_ALLOW}),
+    case("LACT running: override true, not allowed", {"method": "gpu_apply_voltage_offset", "gpu_index": 0, "voltage_offset_mv": -100, "override_lact": True}, V("gpu_apply_voltage_offset", voltage_offset_mv=-100, override_lact=True), lact=True, div={"class": R_ALLOW, "writes": R_ALLOW, "final": R_ALLOW}),
     case("LACT running: core clock", {"method": "gpu_apply_clock_offsets", "gpu_index": 0, "gpc_clk_vf_offset_mhz": 200}, V("gpu_apply_clock_offsets", sclk_offset_mhz=200), lact=True),
     case("LACT running: memory clock", {"method": "gpu_apply_clock_offsets", "gpu_index": 0, "mem_clk_vf_offset_mhz": 142}, V("gpu_apply_memory_clock", mclk_max_mhz=1400), lact=True),
     case("LACT running: power", {"method": "gpu_apply_power_limit", "gpu_index": 0, "power_limit_w": 300}, V("gpu_apply_power_limit", power_limit_w=300), lact=True),
-    case("LACT running: power, override true", {"method": "gpu_apply_power_limit", "gpu_index": 0, "power_limit_w": 300, "override_lact": True}, V("gpu_apply_power_limit", power_limit_w=300, override_lact=True), lact=True),
+    case("LACT running: power, override true", {"method": "gpu_apply_power_limit", "gpu_index": 0, "power_limit_w": 300, "override_lact": True}, V("gpu_apply_power_limit", power_limit_w=300, override_lact=True), lact=True, allow=True, div={"request": R_ALLOW}),
     case("LACT running: factory reset", {"method": "gpu_reset_defaults", "gpu_index": 0}, V("gpu_reset_defaults"), lact=True),
-    case("LACT running: below the floor, override true", {"method": "gpu_apply_voltage_offset", "gpu_index": 0, "voltage_offset_mv": -150, "override_lact": True}, V("gpu_apply_voltage_offset", voltage_offset_mv=-150, override_lact=True), lact=True),
+    case("LACT running: below the floor, override true", {"method": "gpu_apply_voltage_offset", "gpu_index": 0, "voltage_offset_mv": -150, "override_lact": True}, V("gpu_apply_voltage_offset", voltage_offset_mv=-150, override_lact=True), lact=True, allow=True, div={"request": R_ALLOW}),
     case("override_lact null", {"method": "gpu_apply_voltage_offset", "gpu_index": 0, "voltage_offset_mv": -100, "override_lact": None}, V("gpu_apply_voltage_offset", voltage_offset_mv=-100, override_lact=None), div={"class": R_NULL, "writes": R_NULL, "final": R_NULL}),
     case("override_lact 1", {"method": "gpu_apply_voltage_offset", "gpu_index": 0, "voltage_offset_mv": -100, "override_lact": 1}, V("gpu_apply_voltage_offset", voltage_offset_mv=-100, override_lact=1)),
     case("voltage as a string", {"method": "gpu_apply_voltage_offset", "gpu_index": 0, "voltage_offset_mv": "-100"}, V("gpu_apply_voltage_offset", voltage_offset_mv="-100")),
     case("factory reset", {"method": "gpu_reset_defaults", "gpu_index": 0}, V("gpu_reset_defaults"), div={"writes": R_RESET}),
     case("a commit that resets the power limit", {"method": "gpu_apply_voltage_offset", "gpu_index": 0, "voltage_offset_mv": -100}, V("gpu_apply_voltage_offset", voltage_offset_mv=-100), fault="commit-resets-cap"),
-    case("the driver does not take the voltage", {"method": "gpu_apply_voltage_offset", "gpu_index": 0, "voltage_offset_mv": -100}, V("gpu_apply_voltage_offset", voltage_offset_mv=-100), fault="ignore-vo", div={"writes": R_READBACK}),
-    case("the driver does not take the core clock", {"method": "gpu_apply_clock_offsets", "gpu_index": 0, "gpc_clk_vf_offset_mhz": 200}, V("gpu_apply_clock_offsets", sclk_offset_mhz=200), fault="ignore-sclk", div={"class": R_CLOCK_RB, "writes": R_CLOCK_RB}),
+    case("the driver refuses the commit", {"method": "gpu_apply_voltage_offset", "gpu_index": 0, "voltage_offset_mv": -100}, V("gpu_apply_voltage_offset", voltage_offset_mv=-100), fault="reject-commit", div={"writes": R_STAGEBACK}),
+    case("the driver refuses the core clock", {"method": "gpu_apply_clock_offsets", "gpu_index": 0, "gpc_clk_vf_offset_mhz": 200}, V("gpu_apply_clock_offsets", sclk_offset_mhz=200), fault="reject-sclk"),
     case("no such card", {"method": "gpu_apply_voltage_offset", "gpu_index": 5, "voltage_offset_mv": -100}, dict(V("gpu_apply_voltage_offset", voltage_offset_mv=-100), pci="0000:7f:00.0")),
 ]
 
@@ -114,7 +117,7 @@ def classify_tb(ans):
     e = ans.get("error", "")
     for pat, c in [(r"refused: LACT", "lact-running"), (r"outside the driver OD_RANGE", "out-of-range"), (r"outside power1_cap_min\.\.max", "out-of-range"),
                    (r"below the Tux Burner safety floor", "below-floor"), (r"would overvolt", "overvolt"), (r"above the Tux Burner clock ceiling", "above-ceiling"),
-                   (r"exposes OD_SCLK min/max", "not-supported"), (r"read back", "read-back"), (r"must be an integer|must be a boolean|unknown request field", "bad-request"),
+                   (r"exposes OD_SCLK min/max", "not-supported"), (r"read back", "read-back"), (r"failed: .*Invalid argument", "write-failed"), (r"must be an integer|must be a boolean|unknown request field", "bad-request"),
                    (r"index \d+ is out of range|not currently detected", "no-card"), (r"did not report a range", "no-range")]:
         if re.search(pat, e):
             return c
@@ -161,8 +164,10 @@ def build_fixture(root, fx):
 
 
 def card_values(root):
+    """the card's COMMITTED table (the fake driver keeps it beside the staged one, which the file shows) and power limit"""
     d = os.path.join(root, "sys", "class", "drm", "card0", "device")
-    t = open(os.path.join(d, "pp_od_clk_voltage")).read()
+    cp = os.path.join(d, "pp_od_clk_voltage.committed")
+    t = open(cp if os.path.exists(cp) else os.path.join(d, "pp_od_clk_voltage")).read()
     m = lambda rx: (re.search(rx, t, re.M) or [None, None])[1]
     return {"voltage_offset_mv": m(r"^OD_VDDGFX_OFFSET:\n(-?\d+)"), "sclk_offset_mhz": m(r"^OD_SCLK_OFFSET:\n(-?\d+)"),
             "mclk_max_mhz": m(r"^1: (\d+)MHz"), "power1_cap": open(os.path.join(d, "hwmon", "hwmon4", "power1_cap")).read().strip()}
@@ -196,8 +201,13 @@ def run_one(kind, binary, shim, c, scratch):
         os.makedirs(etc)
         os.chmod(etc, 0o755)
         open(os.path.join(etc, "srs-burnerd.conf"), "w").write("allowed_uids = %d\nagreement = 1\n" % os.getuid())
+        lim = ""
         if c["ceiling"] is not None:
-            open(os.path.join(etc, "limits.conf"), "w").write("sclk_ceiling_mhz = %d\n" % c["ceiling"])
+            lim += "sclk_ceiling_mhz = %d\n" % c["ceiling"]
+        if c["allow"]:
+            lim += "allow_lact_override = 1\n"
+        if lim:
+            open(os.path.join(etc, "limits.conf"), "w").write(lim)
         if c["lact"]:
             open(os.path.join(root, "proc", "4242", "comm"), "w").write("lactd\n")
             open(os.path.join(root, "run", "lactd.sock"), "w").close()

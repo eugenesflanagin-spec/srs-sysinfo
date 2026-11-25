@@ -59,18 +59,26 @@ In this order; the first one that fails refuses the whole request and nothing is
 .IP 1. 4
 The agreement is accepted and the limits file (if there is one) can be trusted.
 .IP 2. 4
-Tux Burner's service is not running (two GPU services must not change one card).
+No other GPU tool: Tux Burner's service (its socket) or CoreCtrl's helper (its process) running = refused.
 .IP 3. 4
-The card: the service finds it itself under /sys/class/drm by the request's PCI address and compares its
-four PCI ids (vendor, device, subsystem vendor, subsystem device) with the request's. A request can never
-carry a path, a command or a limit. A card the kernel has powered down is not woken: a change to it is refused
+The card: the service finds it itself under /sys/class/drm by the request's PCI address, opens its device
+folder (the /sys/devices/... folder the link points to) and its hwmon folder once and holds them: every later
+read and write goes through them, no path is resolved again. It compares the PCI address and the four PCI ids
+(vendor, device, subsystem vendor, subsystem device) with the request's through that folder, and again right
+before the commit; it checks the sleep state before every single write. A request can never carry a path, a
+command or a limit. A card the kernel has powered down is not woken: a change to it is refused
 (code
 .BR asleep ).
 .IP 4. 4
 .B LACT:
-while LACT's service runs, a change is refused unless the request says
+while LACT's service runs (its socket
+.I /run/lactd.sock
+is there), a change is refused. A request that says
 .B """override_lact"": true
-(a test only: LACT puts its own values back at its next apply).
+(a test only: LACT puts its own values back at its next apply) goes ahead only when the administrator allowed
+that with
+.BR "\-\-set\-limit allow\-lact\-override=1" ;
+it is not allowed by default.
 .IP 5. 4
 .B The driver's own range
 (OD_RANGE in pp_od_clk_voltage; power1_cap_min .. power1_cap_max for the power limit). A range the driver
@@ -102,13 +110,33 @@ voltage offset
 .RB ( "vo MV" ),
 commit
 .RB ( c ),
-power limit last (a commit can reset it on some cards). A value the card already has is not written again.
-After the commit it reads the power limit again and writes the earlier one back if the commit changed it.
-Then it reads every value back. If one does not read as written, the request fails (code
+power limit last (a commit can reset it on some cards). The amdgpu driver
+.B stages
+the first three in its table, and the file shows that staged table, not what the card runs; only the commit
+reaches the card. So every value a request names is staged and committed (even one the file already shows),
+and the commit's own answer is what counts. If a staging write or the commit is refused, nothing reached the
+card: the service stages the values the file showed before back (staging only, no commit) so its own values do
+not wait in the driver for the next commit by any program, and says if that did not work (a value it staged may
+then still wait there). A power limit equal to the one the card has is not written again.
+After the commit it reads the power limit again and writes the earlier one back, through the same checks, if
+the commit changed it. Then it reads every value back; a power limit above the factory limit counts as taken
+when it reads up to one percent step lower (SMU 14 keeps it in whole percent of the factory limit). If one does
+not read as written, the request fails (code
 .BR read-back ;
 "another program may be changing this card") and the earlier values are put back \(em but never a value
 outside the limits: a card that was at, say, \-121 mV set by LACT (below the \-110 mV floor) is not put back
 to \-121 mV by SRS, and the answer says so.
+.B Back to factory settings
+(the driver's
+.BR r ,
+which commits at once and also resets the OverDrive fan settings and the power percentage, then
+.BR c " and the factory power limit)"
+is never undone: if part of it fails, the answer says what the card's file shows.
+.PP
+One change at a time: a second change waits up to 5 seconds and is then refused (code
+.BR busy ).
+A change that hangs in the kernel for 20 seconds stops the service from feeding the systemd watchdog, so systemd
+restarts it. At SIGTERM a running change is finished first (up to 15 seconds), never cut off half-way.
 .SH REQUESTS
 One JSON object per line each way, at most 65536 bytes per request line. Every answer has
 .BR """ok""" ;
@@ -198,11 +226,13 @@ Switch the service off
 and delete its settings file (a limits file stays).
 .TP
 .BI \-\-set\-limit " NAME" = VALUE
-Move one of the two limits:
+Move one of the limits:
 .BI voltage-floor= MV
-(the deepest undervolt it writes; \-500 .. 0, default \-110) or
+(the deepest undervolt it writes; \-500 .. 0, default \-110),
 .BI sclk-ceiling= MHZ
-(the highest core clock offset it writes; 0 .. 5000, default 1000), or
+(the highest core clock offset it writes; 0 .. 5000, default 1000) or
+.B allow-lact-override=0|1
+(whether "test anyway" while LACT runs is honoured; default 0), or
 .IB NAME =default
 to put it back. There is no power-limit setting: the power limit is never above the card's own maximum.
 Must run as root (pkexec: the administrator password is the proof that a person asked). Making a limit
@@ -260,8 +290,8 @@ the program (a fixed, root-owned path; never in a home folder or an AppImage)
 .TQ
 .I /usr/lib/systemd/system/srs-burnerd.service
 the systemd units (not enabled by the package). The service runs with no capabilities at all, no network,
-a read-only file system except the card's device files under /sys/devices (the kernel's other files under
-/sys and its tunables under /proc stay read-only), no access to home folders, a system-call filter, and
+a read-only file system except the PCI device tree under /sys/devices, where the cards are (the system, virtual
+and platform devices, the kernel's other files under /sys and its tunables under /proc stay read-only), no access to home folders, a system-call filter, and
 its own state folder
 .I /var/lib/srs-burnerd
 (not used yet).
@@ -279,7 +309,9 @@ the limits file, written by
 .BR \-\-set\-limit :
 .BI "voltage_floor_mv = " MV
 and/or
-.BI "sclk_ceiling_mhz = " MHZ .
+.BI "sclk_ceiling_mhz = " MHZ
+and/or
+.BR "allow_lact_override = 1" .
 Missing: the defaults. It must pass the same checks as the settings file; a file that is not root's alone,
 a link, an unknown name or a value out of bounds locks every change (code
 .BR bad-limits ).
@@ -301,7 +333,8 @@ first to delete the settings, or delete the folder by hand.
 SRS's tests use a separate test build
 .RB ( "make test-burnerd" ,
 compiled with \-DSRS_BURNERD_TEST, never packaged), on a made-up /sys with a made-up amdgpu driver that
-records every write. Only that build reads the test switches (SRS_TESTING=1, SRS_TEST_SYSFS_ROOT,
+records every write and behaves like the kernel's (a staged table, the commit, whole-percent power limits above
+factory, injected failures). Only that build reads the test switches (SRS_TESTING=1, SRS_TEST_SYSFS_ROOT,
 SRS_BURNERD_SOCKET, SRS_BURNERD_CONFIG, SRS_BURNERD_SYSTEMCTL), and it refuses to run without them. This
 program ignores all of them. A conformance run compares it with Tux Burner's service on the same requests.
 .SH SEE ALSO

@@ -44,5 +44,9 @@ typedef struct {
    hold any bytes; len must not count the newline */
 int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t errn);
 const char *bd_method_name(int method);
+/* the settings file's text (changed in place): "allowed_uids = 1000, 1001" (at most max users) and, once accepted,
+   "agreement = V". Returns how many users (0 = nobody), or -1 when the file must not be trusted (why says why; file
+   names it). *agreement = V, or 0 */
+int bd_parse_settings(char *buf, unsigned *uids, int max, int *agreement, const char *file, char *why, size_t n);
 
 #endif

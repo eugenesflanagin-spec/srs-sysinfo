@@ -11,6 +11,7 @@
 #include "burnerd_req.h"
 #include "burner_card.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -300,3 +301,56 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
     }
     return 0;
 }
+
+/* ------------------------------------------------------------------ the settings file (moved from srs_burnerd.c so the fuzz target reaches it) */
+/* the settings file: "allowed_uids = 1000, 1001" and, once accepted, "agreement = V". *agreement = V or 0 */
+int bd_parse_settings(char *buf, unsigned *uids, int max, int *agreement, const char *file, char *why, size_t n)
+{
+    char *line, *save = NULL;
+    int count = 0, seen_uids = 0;
+    *agreement = 0;
+    for (line = strtok_r(buf, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        char *p = line, *e, *v;
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p || *p == '#') continue;
+        e = p + strcspn(p, " \t=");
+        v = e + strspn(e, " \t");
+        if (*v == '=' && (size_t)(e - p) == 9 && !strncmp(p, "agreement", 9)) {
+            unsigned long a;
+            char *ae;
+            v++;
+            v += strspn(v, " \t");
+            errno = 0;
+            a = strtoul(v, &ae, 10);
+            ae += strspn(ae, " \t");
+            if (*agreement || errno || ae == v || *v < '1' || *v > '9' || (*ae && *ae != '#') || a > 1000000UL) {
+                snprintf(why, n, "the line agreement in %s must appear once and be a version number", file);
+                return -1;
+            }
+            *agreement = (int)a;
+            continue;
+        }
+        if (*v != '=' || (size_t)(e - p) != 12 || strncmp(p, "allowed_uids", 12) || seen_uids++) {
+            snprintf(why, n, "the settings file %s has a line srs-burnerd does not know", file);
+            return -1;
+        }
+        for (v++; ; ) {
+            unsigned long u;
+            v += strspn(v, " \t,");
+            if (!*v || *v == '#') break;
+            if (*v < '0' || *v > '9') { snprintf(why, n, "allowed_uids in %s must be user numbers", file); return -1; }
+            errno = 0;
+            u = strtoul(v, &e, 10);
+            if (errno || u > 2147483647UL || (*e && *e != ',' && *e != ' ' && *e != '\t' && *e != '#')) {
+                snprintf(why, n, "allowed_uids in %s must be user numbers", file);
+                return -1;
+            }
+            if (count >= max) { snprintf(why, n, "allowed_uids in %s lists more than %d users", file, max); return -1; }
+            uids[count++] = (unsigned)u;
+            v = e;
+        }
+    }
+    if (!count) snprintf(why, n, "srs-burnerd is not set up for any user (the list of allowed users is empty)");
+    return count;
+}
+

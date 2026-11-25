@@ -1477,7 +1477,7 @@ tuning agreement is accepted**. Full details: `man 8 srs-burnerd`.
 | `--accept-agreement=1` | With `--setup`: accept the GPU tuning agreement (version 1, the one this build shows; another number is refused): writes `agreement = 1` into the settings file and unlocks changes |
 | `--user NAME` | With `--setup`: the user to allow (default: the one who ran pkexec or sudo). With `--remove`: take only that user off the list |
 | `--remove` | Switch the service off (`systemctl disable --now srs-burnerd.socket`, `systemctl stop srs-burnerd.service`) and delete its settings file (a limits file stays) |
-| `--set-limit NAME=VALUE` | Move a limit in `/etc/srs-burner/limits.conf`: `voltage-floor=MV` (-500 .. 0, default -110) or `sclk-ceiling=MHZ` (0 .. 5000, default 1000), or `NAME=default`. Needs root. Stricter: done at once. Past the default: a strong warning, and nothing changes without `--i-accept-the-risk`. No power-limit setting exists |
+| `--set-limit NAME=VALUE` | Move a limit in `/etc/srs-burner/limits.conf`: `voltage-floor=MV` (-500 .. 0, default -110), `sclk-ceiling=MHZ` (0 .. 5000, default 1000) or `allow-lact-override=0|1` (whether "test anyway" while LACT runs is honoured; default 0), or `NAME=default`. Needs root. Stricter: done at once. Past the default: a strong warning, and nothing changes without `--i-accept-the-risk`. No power-limit setting exists |
 | `--agreement`, `--limits` | Print the agreement; print the limits in force and where they come from |
 | `--paths` | Print the socket, settings and limits files and system folder it uses, and whether it is a release or a test build |
 | `--version`, `--help` | Version (with the protocol and agreement version); short help |
@@ -1508,17 +1508,24 @@ unknown field or method is refused by name):
 
 Every change request names its card with `pci`, `vendor_id`, `device_id`, `subsystem_vendor_id` and
 `subsystem_device_id` (as `gpu_capabilities` gives them, for example `"vendor_id":"0x1002"`) and may carry
-`"override_lact": true`. Numbers are plain whole numbers; the flags are `true` or `false`. A change is refused,
-and nothing written, unless every check passes: agreement accepted and limits file usable; Tux Burner's service not
-running; the card and its ids; LACT not running (or `override_lact`); the driver's range; floor and no overvolt;
+`"override_lact": true` (honoured only when the administrator set `allow-lact-override=1`). Numbers are plain whole
+numbers; the flags are `true` or `false`. A change is refused, and nothing written, unless every check passes:
+agreement accepted and limits file usable; Tux Burner's service (socket) and CoreCtrl's helper (process) not
+running; the card and its ids (read through its held-open folder, again before the commit); not asleep (checked
+before every write); LACT not running (its socket; or `override_lact`, when allowed); the driver's range; floor and no overvolt;
 ceiling, and `past_suggested_cap` above +500 MHz; power never above the card's maximum, and `above_factory_power`
-above its factory limit. The writes follow the order memory clock, core clock, voltage, commit, power limit; a value
-the card already has is not written; every value is read back, and a mismatch puts the earlier values back (never
-one outside the limits). The answer lists `writes` (each with its `result`), `before`, `after` and `changed`.
+above its factory limit. The writes follow the order memory clock, core clock, voltage, commit, power limit. The
+driver stages the first three and its file shows the staged table, so every named value is staged and committed, and
+the commit's answer counts; a refused stage or commit leaves the card as it was, and the staged values are set back
+(staging only). An equal power limit is not written. Every value is read back (a power limit above factory may read
+one percent step lower: SMU 14 keeps whole percent); a failure after the commit puts the earlier values back (never
+one outside the limits). `gpu_reset_defaults` is never undone. One change at a time (another waits up to 5 s, then
+`busy`); at SIGTERM a running change is finished first. The answer lists `writes` (each with its `result`), `before`, `after` and `changed`.
 
 A refusal is `{"ok":false,"error":"<a sentence>","code":"..."}` with the codes `not-set-up`, `not-allowed`,
 `bad-settings`, `bad-request`, `no-card`, `too-long`, `busy`, and for changes `no-agreement`, `bad-limits`,
-`other-service`, `wrong-card`, `asleep` (a sleeping card is not woken to be changed), `not-supported`, `lact-running`, `no-range`, `out-of-range`, `below-floor`,
+`other-service`, `wrong-card`, `asleep` (a sleeping card is not woken to be changed, also when it starts to sleep
+during a change), `not-supported`, `lact-running`, `no-range`, `out-of-range`, `below-floor`,
 `overvolt`, `above-ceiling`, `needs-confirmation`, `write-failed`, `read-back`.
 
 Exit codes: 0 done; 1 it could not be done (also a limit past its default without `--i-accept-the-risk`); 2 a wrong

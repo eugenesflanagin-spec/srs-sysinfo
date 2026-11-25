@@ -77,6 +77,8 @@
 #define BD_MAX_CONN 8               /* connections served at the same time */
 #define BD_MAX_PER_UID 4            /* ... of them by one user */
 #define BD_STUCK_MS 10000           /* an answer that takes longer than this counts as stuck (watchdog) */
+#define BD_WRITE_STUCK_MS 20000     /* a change that takes longer than this counts as stuck (watchdog) */
+#define BD_STOP_WAIT_MS 15000       /* at SIGTERM a running change may finish for this long */
 #define BD_LOG_EVERY_MS 10000       /* at most one refusal line per user in this time */
 #define BD_IDLE_MS 10000            /* a connection that sends nothing for this long is closed */
 #define BD_SEND_MS 5000
@@ -188,57 +190,6 @@ static int dir_ok(char *why, size_t n)
 static pthread_mutex_t cfg_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct { int valid, count, agreement; dev_t dev; ino_t ino; struct timespec mtim, ctim; off_t size; unsigned uids[BD_MAX_UIDS]; char why[300]; } cfg;
 
-/* the settings file: "allowed_uids = 1000, 1001" and, once accepted, "agreement = V". *agreement = V or 0 */
-static int parse_allowed(char *buf, unsigned *uids, int max, int *agreement, char *why, size_t n)
-{
-    char *line, *save = NULL;
-    int count = 0, seen_uids = 0;
-    *agreement = 0;
-    for (line = strtok_r(buf, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
-        char *p = line, *e, *v;
-        while (*p == ' ' || *p == '\t') p++;
-        if (!*p || *p == '#') continue;
-        e = p + strcspn(p, " \t=");
-        v = e + strspn(e, " \t");
-        if (*v == '=' && (size_t)(e - p) == 9 && !strncmp(p, "agreement", 9)) {
-            unsigned long a;
-            char *ae;
-            v++;
-            v += strspn(v, " \t");
-            errno = 0;
-            a = strtoul(v, &ae, 10);
-            ae += strspn(ae, " \t");
-            if (*agreement || errno || ae == v || *v < '1' || *v > '9' || (*ae && *ae != '#') || a > 1000000UL) {
-                snprintf(why, n, "the line agreement in %s must appear once and be a version number", P.config);
-                return -1;
-            }
-            *agreement = (int)a;
-            continue;
-        }
-        if (*v != '=' || (size_t)(e - p) != 12 || strncmp(p, "allowed_uids", 12) || seen_uids++) {
-            snprintf(why, n, "the settings file %s has a line srs-burnerd does not know", P.config);
-            return -1;
-        }
-        for (v++; ; ) {
-            unsigned long u;
-            v += strspn(v, " \t,");
-            if (!*v || *v == '#') break;
-            if (*v < '0' || *v > '9') { snprintf(why, n, "allowed_uids in %s must be user numbers", P.config); return -1; }
-            errno = 0;
-            u = strtoul(v, &e, 10);
-            if (errno || u > 2147483647UL || (*e && *e != ',' && *e != ' ' && *e != '\t' && *e != '#')) {
-                snprintf(why, n, "allowed_uids in %s must be user numbers", P.config);
-                return -1;
-            }
-            if (count >= max) { snprintf(why, n, "allowed_uids in %s lists more than %d users", P.config, max); return -1; }
-            uids[count++] = (unsigned)u;
-            v = e;
-        }
-    }
-    if (!count) snprintf(why, n, "srs-burnerd is not set up for any user (the list of allowed users is empty)");
-    return count;
-}
-
 /* the users in the settings file. Returns how many (0 = nobody), or -1 when the file must not be trusted. The file is
    opened first (never through a symbolic link) and then checked by its handle, so it cannot be swapped in between */
 static int load_allowed(unsigned *uids, int max, int *agreement, char *why, size_t n)
@@ -284,7 +235,7 @@ static int load_allowed(unsigned *uids, int max, int *agreement, char *why, size
     close(fd);
     if (got >= sizeof buf - 1) { snprintf(why, n, "the settings file %s is too long", P.config); return -1; }
     buf[got] = 0;
-    count = parse_allowed(buf, uids, max, &agr, why, n);
+    count = bd_parse_settings(buf, uids, max, &agr, P.config, why, n);
     if (count < 0) agr = 0;
     *agreement = agr;
     pthread_mutex_lock(&cfg_lock);
@@ -655,6 +606,8 @@ static int making_progress(long long now)
     }
     ok = !(stuck && stuck == active && now - last_progress > BD_STUCK_MS);
     pthread_mutex_unlock(&conn_lock);
+    /* a change that hangs in a sysfs write holds the one write lock: then too systemd shall restart the service */
+    if (bd_write_busy_ms() > BD_WRITE_STUCK_MS) ok = 0;
     return ok;
 }
 
@@ -725,6 +678,8 @@ static int serve(void)
     }
     sd_notify_("STOPPING=1");
     close(lfd);
+    /* a change that runs now is finished (or set back) first: it is never cut off half-way by the exit */
+    if (bd_write_quiesce(BD_STOP_WAIT_MS)) logf_("a change to a graphics card did not end within %d s; stopping anyway", BD_STOP_WAIT_MS / 1000);
     if (own) {   /* remove our socket file, if it is still the one we made */
         struct stat st;
         if (!lstat(P.socket, &st) && S_ISSOCK(st.st_mode) && st.st_dev == dev && st.st_ino == ino) unlink(P.socket);
@@ -942,6 +897,8 @@ static int do_limits(void)
     printf("  sclk-ceiling        %+d MHz   (%s) the highest core clock offset it writes\n", L.ceiling_mhz, L.ceiling_source);
     printf("  suggested cap       %+d MHz   (fixed) above it a change needs a typed confirmation\n", L.suggested_cap_mhz);
     printf("  suggested floor     %d mV      (fixed) the deepest undervolt a search suggests\n", L.suggested_floor_mv);
+    printf("  allow-lact-override %d         (%s) whether \"test anyway\" while LACT runs is honoured\n", L.allow_lact_override,
+           L.allow_lact_override ? "file" : "default");
     printf("  power limit         never above the card's own maximum (power1_cap_max); above the factory limit a\n"
            "                      change needs a typed confirmation. There is no setting for it.\n");
     printf("Defaults: voltage-floor %d mV, sclk-ceiling %+d MHz. Every value must also lie in the card's own driver range.\n",
@@ -956,24 +913,29 @@ static int do_set_limit(const char *spec, int risk)
     bp_limits L;
     char why[300], body[1024], *e;
     const char *eq = strchr(spec, '=');
-    int floor_mv, ceil_mhz, is_floor, dflt, loosen;
+    int floor_mv, ceil_mhz, allow, is_floor, is_lact, dflt, loosen;
     long v = 0;
     size_t l;
-    if (!eq) { fprintf(stderr, "srs-burnerd: --set-limit needs NAME=VALUE: voltage-floor=MV or sclk-ceiling=MHZ (or NAME=default)\n"); return 2; }
+    const char *nm;
+    if (!eq) { fprintf(stderr, "srs-burnerd: --set-limit needs NAME=VALUE: voltage-floor=MV, sclk-ceiling=MHZ or allow-lact-override=0|1 (or NAME=default)\n"); return 2; }
+    is_lact = (size_t)(eq - spec) == 19 && !strncmp(spec, "allow-lact-override", 19);
     if ((size_t)(eq - spec) == 13 && !strncmp(spec, "voltage-floor", 13)) is_floor = 1;
     else if ((size_t)(eq - spec) == 12 && !strncmp(spec, "sclk-ceiling", 12)) is_floor = 0;
+    else if (is_lact) is_floor = 0;
     else {
-        fprintf(stderr, "srs-burnerd: unknown limit '%.*s'. There are two: voltage-floor (mV) and sclk-ceiling (MHz). "
-                        "The power limit has no setting: it is never above the card's own maximum.\n", (int)(eq - spec), spec);
+        fprintf(stderr, "srs-burnerd: unknown limit '%.*s'. There are three: voltage-floor (mV), sclk-ceiling (MHz) and "
+                        "allow-lact-override (0 or 1). The power limit has no setting: it is never above the card's own maximum.\n", (int)(eq - spec), spec);
         return 2;
     }
+    nm = is_floor ? "voltage-floor" : is_lact ? "allow-lact-override" : "sclk-ceiling";
     dflt = !strcmp(eq + 1, "default");
     if (!dflt) {
         errno = 0;
         v = strtol(eq + 1, &e, 10);
-        if (errno || e == eq + 1 || *e) { fprintf(stderr, "srs-burnerd: %s needs a whole number or 'default'\n", is_floor ? "voltage-floor" : "sclk-ceiling"); return 2; }
+        if (errno || e == eq + 1 || *e) { fprintf(stderr, "srs-burnerd: %s needs a whole number or 'default'\n", nm); return 2; }
         if (is_floor && (v > 0 || v < BP_LOWEST_FLOOR_MV)) { fprintf(stderr, "srs-burnerd: voltage-floor must be %d .. 0 mV\n", BP_LOWEST_FLOOR_MV); return 2; }
-        if (!is_floor && (v < 0 || v > BP_HIGHEST_CEILING_MHZ)) { fprintf(stderr, "srs-burnerd: sclk-ceiling must be 0 .. %d MHz\n", BP_HIGHEST_CEILING_MHZ); return 2; }
+        if (is_lact && v != 0 && v != 1) { fprintf(stderr, "srs-burnerd: allow-lact-override must be 0 or 1\n"); return 2; }
+        if (!is_floor && !is_lact && (v < 0 || v > BP_HIGHEST_CEILING_MHZ)) { fprintf(stderr, "srs-burnerd: sclk-ceiling must be 0 .. %d MHz\n", BP_HIGHEST_CEILING_MHZ); return 2; }
     }
     if (load_limits(&L, why, sizeof why)) {
         fprintf(stderr, "srs-burnerd: %s. It is replaced; the other limit goes back to its default.\n", why);
@@ -981,11 +943,18 @@ static int do_set_limit(const char *spec, int risk)
     }
     floor_mv = L.floor_mv;
     ceil_mhz = L.ceiling_mhz;
+    allow = L.allow_lact_override;
     if (is_floor) floor_mv = dflt ? BP_DEFAULT_FLOOR_MV : (int)v;
+    else if (is_lact) allow = dflt ? 0 : (int)v;
     else ceil_mhz = dflt ? BP_DEFAULT_CEILING_MHZ : (int)v;
-    loosen = is_floor ? floor_mv < BP_DEFAULT_FLOOR_MV : ceil_mhz > BP_DEFAULT_CEILING_MHZ;
+    loosen = is_floor ? floor_mv < BP_DEFAULT_FLOOR_MV : is_lact ? allow == 1 : ceil_mhz > BP_DEFAULT_CEILING_MHZ;
     if (loosen) {
-        if (is_floor)
+        if (is_lact)
+            printf("ALLOW \"TEST ANYWAY\" WHILE LACT RUNS?  (default: not allowed)\n"
+                   "With this, a request that says \"override_lact\": true may change a card while LACT controls it. LACT puts its\n"
+                   "own values back at its next apply; until then the card runs values LACT does not know about, and the two\n"
+                   "programs can fight over the card. The screen can freeze, the PC can restart, unsaved work can be lost.\n");
+        else if (is_floor)
             printf("MOVE THE UNDERVOLT FLOOR TO %d mV?  (default %d mV)\n"
                    "You are removing a safety limit. With too little voltage the card becomes unstable: the screen can freeze,\n"
                    "programs and games can crash, the PC can restart, unsaved work can be lost and results can be silently\n"
@@ -998,13 +967,13 @@ static int do_set_limit(const char *spec, int risk)
                    ceil_mhz, BP_DEFAULT_CEILING_MHZ);
         printf("Values beyond what the card is rated for can damage it. Warranty: running the card outside its factory\n"
                "settings may not be covered. This is your decision and your responsibility.\n"
-               "To undo: pkexec %s --set-limit %s=default\n", BD_PROGRAM, is_floor ? "voltage-floor" : "sclk-ceiling");
+               "To undo: pkexec %s --set-limit %s=default\n", BD_PROGRAM, nm);
         if (!risk) {
             fprintf(stderr, "srs-burnerd: not changed. To confirm, run it again with --i-accept-the-risk\n");
             return 1;
         }
     }
-    if (floor_mv == BP_DEFAULT_FLOOR_MV && ceil_mhz == BP_DEFAULT_CEILING_MHZ) {
+    if (floor_mv == BP_DEFAULT_FLOOR_MV && ceil_mhz == BP_DEFAULT_CEILING_MHZ && !allow) {
         if (unlink(P.limits) && errno != ENOENT) { fprintf(stderr, "srs-burnerd: cannot remove %s: %s\n", P.limits, strerror(errno)); return 1; }
         printf("srs-burnerd's limits are back at their defaults (voltage-floor %d mV, sclk-ceiling %+d MHz).\n", floor_mv, ceil_mhz);
         return 0;
@@ -1016,9 +985,10 @@ static int do_set_limit(const char *spec, int risk)
         BP_DEFAULT_FLOOR_MV, BP_DEFAULT_CEILING_MHZ);
     if (floor_mv != BP_DEFAULT_FLOOR_MV) l += (size_t)snprintf(body + l, sizeof body - l, "voltage_floor_mv = %d\n", floor_mv);
     if (ceil_mhz != BP_DEFAULT_CEILING_MHZ) l += (size_t)snprintf(body + l, sizeof body - l, "sclk_ceiling_mhz = %d\n", ceil_mhz);
+    if (allow) l += (size_t)snprintf(body + l, sizeof body - l, "allow_lact_override = 1\n");
     if (write_atomic(P.limits, body, l)) return 1;
-    printf("srs-burnerd's limits: voltage-floor %d mV, sclk-ceiling %+d MHz (%s). The service uses them from its next request.\n",
-           floor_mv, ceil_mhz, P.limits);
+    printf("srs-burnerd's limits: voltage-floor %d mV, sclk-ceiling %+d MHz, allow-lact-override %d (%s). The service uses them from its next request.\n",
+           floor_mv, ceil_mhz, allow, P.limits);
     return 0;
 }
 
@@ -1042,7 +1012,8 @@ static void usage(FILE *f)
         "                     accept the GPU tuning agreement (V = %d, the version this build shows): unlocks changes\n"
         "  --remove           switch the service off and remove its settings (--user NAME: only that user)\n"
         "  --set-limit NAME=VALUE\n"
-        "                     voltage-floor=MV (default %d), sclk-ceiling=MHZ (default %d), or NAME=default; as root.\n"
+        "                     voltage-floor=MV (default %d), sclk-ceiling=MHZ (default %d), allow-lact-override=0|1\n"
+        "                     (default 0), or NAME=default; as root.\n"
         "      --i-accept-the-risk   needed to move a limit past its default (a strong warning is shown)\n"
         "  --agreement        print the GPU tuning agreement\n"
         "  --limits           print the limits in force\n"

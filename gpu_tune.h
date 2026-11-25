@@ -61,6 +61,7 @@ typedef struct {
     int svc_ceiling_mhz, svc_suggest_cap_mhz;         /* the highest core clock offset it will write; the suggested cap */
     char svc_floor_source[24], svc_ceiling_source[24];
     char svc_limits_error[200];     /* the service's limits file cannot be used ("" = fine) */
+    int svc_allow_lact;             /* the administrator allows "test anyway" while LACT runs (allow_lact_override) */
     /* LACT's saved values for this card: the active profile, else the base section */
     int lact_have;
     int lact_vo, lact_sclk, lact_mclk_max, lact_cap_w;

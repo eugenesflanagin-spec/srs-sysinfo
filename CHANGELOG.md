@@ -124,6 +124,31 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     recorded answers; `make test-conformance TUX_BURNERD=...` runs it against a live `tux-burnerd`.
   - Credits: the write path is based on Tux Burner's service (`amdgpu.rs`, `gpu/mod.rs`) and its plan
     (`plan.py`), ported to C with the changes listed in CREDITS.md.
+  - **Review fixes (phase 3), from the kernel's own code** (`smu_v14_0_2_ppt.c`, `amdgpu_pm.c`, Linux 7.4):
+    - amdgpu **stages** `m` / `s` / `vo` and its file shows the staged table, so a read-back cannot see whether a value
+      reached the card; only the commit's answer can. The service now stages and commits every value it is asked for
+      (it no longer skips one the file already shows), and a refused stage or commit means **nothing reached the card**:
+      it then stages the earlier values back (no commit), so its values do not wait for the next commit by LACT or
+      anyone, and says so if that fails.
+    - Above the factory power limit SMU 14 keeps the limit in **whole percent** of it (330 W on a 304 W card reads
+      328 W): that now counts as taken instead of a read-back error.
+    - A failed **back to factory settings** is never undone (it used to write the tuned values back); the answer says
+      what the card shows.
+    - The card's device folder and hwmon folder are **opened once and held**; every read and write goes through them
+      (no path resolved again), the ids are compared again right before the commit, and the sleep state before every
+      write (`suspending` / `resuming` count as asleep).
+    - A second change waits at most 5 s (`busy`); a change stuck in the kernel for 20 s stops the watchdog (systemd
+      restarts the service); at SIGTERM a running change is finished first. The power limit written back after a
+      commit goes through the planner's checks.
+    - **LACT:** detected by its socket alone (before: socket and a process name), and **"test anyway" while LACT runs
+      is honoured only when the administrator allowed it** (`srs-burnerd --set-limit allow-lact-override=1
+      --i-accept-the-risk`; off by default). CoreCtrl's helper running also refuses every change.
+    - The unit keeps `/sys/devices/system`, `virtual`, `platform`, `software` and `tracepoint` read-only too.
+    - Tests: the made-up driver now behaves like the kernel's (staged table shown, the commit, `r` commits at once,
+      whole-percent power limits, refused stages, sleep and another card mid-change); new tests for a stage failing
+      mid-plan, a failed reset, SIGTERM mid-change, the ids changing before the commit. The fuzz target also reads
+      every input as the limits file and the settings file. Conformance against Tux Burner: 41 requests, 29 the same,
+      12 declared differences.
 
 ## 2.7.0 - 2026-11-24
 

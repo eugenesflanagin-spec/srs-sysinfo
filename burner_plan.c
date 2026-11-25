@@ -43,7 +43,7 @@ int bp_limits_parse(const char *text, bp_limits *L, char *why, size_t n)
 {
     char line[200];
     const char *p = text;
-    int seen_floor = 0, seen_ceil = 0, no = 0;
+    int seen_floor = 0, seen_ceil = 0, seen_lact = 0, no = 0;
     bp_limits_default(L);
     if (n) why[0] = 0;
     while (*p) {
@@ -76,6 +76,12 @@ int bp_limits_parse(const char *text, bp_limits *L, char *why, size_t n)
             }
             L->ceiling_mhz = (int)x;
             snprintf(L->ceiling_source, sizeof L->ceiling_source, "file");
+        } else if (!strcmp(k, "allow_lact_override")) {
+            if (seen_lact++ || !whole(v, &x) || (x != 0 && x != 1)) {
+                snprintf(why, n, "allow_lact_override in the limits file must appear once and be 0 or 1");
+                return -1;
+            }
+            L->allow_lact_override = (int)x;
         } else {
             char shown[44];
             size_t i;
@@ -129,11 +135,16 @@ int bp_make(const bc_card *g, const bp_limits *L, const bp_want *w, int lact_run
     if (g->od == BC_OD_UNREADABLE) REFUSE("not-supported", "the card's OverDrive table cannot be read");
     if (g->od != BC_OD_OFFSETS)
         REFUSE("not-supported", "this card has no OverDrive table SRS can change (OverDrive may be switched off in the driver: amdgpu.ppfeaturemask)");
-    /* the LACT gate (Tux Burner phase 6): before any value is looked at */
+    /* the LACT gate (Tux Burner phase 6): before any value is looked at. The override counts only when root allowed it */
     if (lact_running && !w->override_lact)
         REFUSE("lact-running", "LACT is running and controls this card's voltage, clock and power settings, so SRS leaves them alone. "
                "To try it anyway (a test only: LACT puts its own values back at its next apply), send the request again with "
-               "\"override_lact\": true (the window asks \"Test anyway\"; the command line: --override-lact)");
+               "\"override_lact\": true (the window asks \"Test anyway\"; the command line: --override-lact)%s",
+               L->allow_lact_override ? "" : "; that answer must first be allowed by the administrator: pkexec /usr/lib/srs/srs-burnerd "
+                                             "--set-limit allow-lact-override=1 --i-accept-the-risk");
+    if (lact_running && !L->allow_lact_override)
+        REFUSE("lact-running", "LACT is running and controls this card's settings. \"override_lact\" (test anyway) is switched off for this "
+               "service: the administrator allows it with pkexec /usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1 --i-accept-the-risk");
 
     if (w->reset) {
         /* the driver's own factory table, then the factory power limit last (a commit can reset it anyway) */
@@ -200,14 +211,26 @@ int bp_make(const bc_card *g, const bp_limits *L, const bp_want *w, int lact_run
                    "\"above_factory_power\": true", w->power_w, g->cap_default_w);
     }
 
-    /* the writes; a value the card already has is not written again */
-    if (w->has_mclk && (w->rewrite || w->mclk_max_mhz != g->mclk_max_mhz)) { add(p, BPF_OD, "m 1 %lld", w->mclk_max_mhz, 0, 1); od_writes++; p->want_mclk = w->mclk_max_mhz; }
-    if (w->has_sclk && (w->rewrite || w->sclk_off_mhz != g->sclk_off_mhz)) { add(p, BPF_OD, "s %lld", w->sclk_off_mhz, 0, 1); od_writes++; p->want_sclk = w->sclk_off_mhz; }
-    if (w->has_vo && (w->rewrite || w->vo_mv != g->vo_mv)) { add(p, BPF_OD, "vo %lld", w->vo_mv, 0, 1); od_writes++; p->want_vo = w->vo_mv; }
+    /* the writes. Every OverDrive value asked for is staged and committed: the file shows the driver's STAGED table,
+       so a value it shows may never have been committed. Only an equal power limit (the firmware's own value) is skipped */
+    if (w->has_mclk) { add(p, BPF_OD, "m 1 %lld", w->mclk_max_mhz, 0, 1); od_writes++; p->want_mclk = w->mclk_max_mhz; }
+    if (w->has_sclk) { add(p, BPF_OD, "s %lld", w->sclk_off_mhz, 0, 1); od_writes++; p->want_sclk = w->sclk_off_mhz; }
+    if (w->has_vo) { add(p, BPF_OD, "vo %lld", w->vo_mv, 0, 1); od_writes++; p->want_vo = w->vo_mv; }
     if (od_writes) { add(p, BPF_OD, "c", 0, 0, 0); p->commit = 1; }
     if (w->has_power && (w->rewrite || w->power_w != g->cap_w)) { add(p, BPF_POWER, "%lld", (long long)w->power_w * 1000000LL, 0, 1); p->want_power_w = w->power_w; }
-    if (!p->n) snprintf(p->note, sizeof p->note, "the card already has these values; nothing is written");
+    if (!p->n) snprintf(p->note, sizeof p->note, "the card already has this power limit; nothing is written");
+    else if (p->want_power_w != BC_NONE && g->cap_default_w != BC_NONE && p->want_power_w > g->cap_default_w)
+        snprintf(p->note, sizeof p->note, "above the factory limit the driver keeps the power limit in whole percent of it, so it may read "
+                                          "up to %d W less", (g->cap_default_w + 99) / 100 + 1);
     return 0;
+}
+
+int bp_power_ok(int want, int got, int default_w, int max_w)
+{
+    if (got == BC_NONE || want == BC_NONE) return 0;
+    if (got == want) return 1;
+    if (default_w == BC_NONE || want <= default_w || got > want || (max_w != BC_NONE && got > max_w)) return 0;
+    return want - got <= (default_w + 99) / 100 + 1 && got >= default_w;
 }
 
 int bp_restore(const bc_card *now, const bc_card *before, const bp_limits *L, const bp_plan *p, bp_plan *r,
@@ -241,7 +264,7 @@ int bp_restore(const bc_card *now, const bc_card *before, const bp_limits *L, co
                  before->vo_mv <= 0) { w.has_vo = 1; w.vo_mv = before->vo_mv; }
         else SKIP("voltage offset (its earlier value is outside the limits, for example below the undervolt floor)");
     }
-    if (p->want_power_w != BC_NONE) {
+    if (p->want_power_w != BC_NONE && now->cap_w != before->cap_w) {   /* (the power limit reads the firmware: equal = untouched) */
         if (before->cap_w == BC_NONE) SKIP("power limit (not known before)");
         else if (now->cap_min_w != BC_NONE && now->cap_max_w != BC_NONE && before->cap_w >= now->cap_min_w && before->cap_w <= now->cap_max_w) {
             w.has_power = 1; w.power_w = before->cap_w;

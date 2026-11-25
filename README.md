@@ -359,8 +359,9 @@ Before every change the service checks, by itself: the card (PCI address and ids
 change is refused unless it is asked as a test); the **driver's own range**; the **undervolt floor −110 mV** and
 no overvolt; the **core clock ceiling +1000 MHz** and, past **+500 MHz**, that you confirmed it; the **power limit
 never above the card's own maximum** and, above the factory limit, that you confirmed it. It writes in a fixed
-order, reads every value back and puts the earlier values back if the card did not take a change (never a value
-outside its limits). The limits change only with `pkexec /usr/lib/srs/srs-burnerd --set-limit ...` (a strong
+order (every OverDrive value staged and committed; the driver's answer to the commit counts), reads every value
+back and puts the earlier values back if the card did not take a change (never a value outside its limits). While
+LACT runs it changes nothing, unless an administrator allowed "test anyway" (`--set-limit allow-lact-override=1`). The limits change only with `pkexec /usr/lib/srs/srs-burnerd --set-limit ...` (a strong
 warning and `--i-accept-the-risk` to move one past its default). Only the users set up this way may ask it (with
 nobody set up, nobody gets in, not even root). Without the service the GPU Tuning tab reads the card by itself,
 as before. Details: `man 8 srs-burnerd` and the User Guide's GPU Tuning chapter. **Tested only on made-up cards**

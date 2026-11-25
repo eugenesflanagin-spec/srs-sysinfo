@@ -1,0 +1,4 @@
+# l
+voltage_floor_mv = -130
+sclk_ceiling_mhz = 300
+allow_lact_override = 1

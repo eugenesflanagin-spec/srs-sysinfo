@@ -6,7 +6,7 @@
  *   make test-burnerd             the same function, built with gcc -DBD_FUZZ_REPLAY: every seed file once, then
  *                                 --mutate N mutations of them (a fixed random seed), under ASan + UBSan
  *
- * Each input is used three ways: as a request line (bd_parse); as files of a made-up card plus a request answered by
+ * Each input is used five ways (also as the limits file and the settings file the service reads): as a request line (bd_parse); as files of a made-up card plus a request answered by
  * bd_answer on a made-up /sys in a scratch folder (never the real /sys); and as an OverDrive table text. For the second,
  * the input is split at NUL bytes: REQUEST \0 OVERDRIVE-TABLE \0 UEVENT \0 HWMON-VALUE; the parts go into card1's
  * pp_od_clk_voltage, uevent and hwmon files (power1_cap, temp1_input, freq1_input), next to a valid card0 whose files
@@ -22,6 +22,7 @@
 #include "burner_card.h"
 #include "burnerd_api.h"
 #include "burnerd_req.h"
+#include "burner_plan.h"
 
 #include <ftw.h>
 #include <stdint.h>
@@ -142,6 +143,19 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         memset(&c, 0, sizeof c);
         bc_od_parse(&c, text);
         if (c.od < BC_OD_UNREADABLE || c.od > BC_OD_OLDER) abort();
+        {   /* the same bytes as the limits file and as the settings file (both are read by the root service) */
+            bp_limits L;
+            unsigned uids[16];
+            int agr = -1, k;
+            if (!bp_limits_parse(text, &L, err, sizeof err)) {
+                if (L.floor_mv > 0 || L.floor_mv < BP_LOWEST_FLOOR_MV || L.ceiling_mhz < 0 || L.ceiling_mhz > BP_HIGHEST_CEILING_MHZ ||
+                    (L.allow_lact_override != 0 && L.allow_lact_override != 1) || L.suggested_cap_mhz > L.ceiling_mhz) abort();
+            } else if (!err[0]) abort();
+            memcpy(text, data, size);
+            text[size] = 0;
+            k = bd_parse_settings(text, uids, 16, &agr, "fuzz.conf", err, sizeof err);
+            if (k > 16 || agr < 0 || (k < 0 && !err[0])) abort();
+        }
         free(text);
     }
     return 0;

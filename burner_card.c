@@ -190,11 +190,15 @@ static int card_cmp(const void *a, const void *b) { return atoi((const char *)a 
 
 static void devdir(const char *root, const char *card, char *out, size_t n) { snprintf(out, n, "%s/sys/class/drm/%s/device", root, card); }
 
+/* "suspended", and the two moments on the way there or back: reading or writing then would wake it or race the
+   kernel's own power-down */
+static int status_asleep(const char *line) { return !strcmp(line, "suspended") || !strcmp(line, "suspending") || !strcmp(line, "resuming"); }
+
 static int is_asleep(const char *dev)
 {
     char p[460], line[64];
     snprintf(p, sizeof p, "%s/power/runtime_status", dev);
-    return bc_line(p, line, sizeof line) && !strcmp(line, "suspended");
+    return bc_line(p, line, sizeof line) && status_asleep(line);
 }
 
 int bc_cards(const char *root, bc_card *out, int max, int wake)
@@ -268,8 +272,9 @@ void bc_live(const char *root, bc_card *c, int wake)
     read_live(c, dir);
 }
 
-/* ------------------------------------------------------------------ LACT: is its service running */
-static int lact_process(const char *root)
+/* ------------------------------------------------------------------ LACT, CoreCtrl: is their service running */
+/* a process whose name starts with prefix (names are given by any program, so this only ever makes SRS MORE careful) */
+static int process_named(const char *root, const char *prefix)
 {
     char dir[300], p[400], comm[32];
     DIR *d;
@@ -280,16 +285,127 @@ static int lact_process(const char *root)
     while (!hit && (e = readdir(d))) {
         if (!isdigit((unsigned char)e->d_name[0])) continue;
         snprintf(p, sizeof p, "%s/%.40s/comm", dir, e->d_name);
-        if (bc_line(p, comm, sizeof comm) && (!strcmp(comm, "lact") || !strncmp(comm, "lactd", 5))) hit = 1;
+        if (bc_line(p, comm, sizeof comm) && !strncmp(comm, prefix, strlen(prefix))) hit = 1;
     }
     closedir(d);
     return hit;
 }
 
+/* 3.0 phase 3 review: LACT's socket alone decides (it sits in /run, where only root can make it). Before, the socket
+   AND a process named lact* were needed, so a process that was not found opened the gate */
 int bc_lact_running(const char *root)
 {
     char p[400];
     struct stat sb;
     snprintf(p, sizeof p, "%s/run/lactd.sock", root);
-    return !stat(p, &sb) && lact_process(root);
+    return !stat(p, &sb);
+}
+
+int bc_corectrl_running(const char *root) { return process_named(root, "corectrl_helper"); }
+
+/* ------------------------------------------------------------------ one card through open folders (the writer) */
+static char *at_slurp(int dirfd, const char *name, size_t max)
+{
+    int fd = openat(dirfd, name, O_RDONLY | O_CLOEXEC | O_NOCTTY | O_NONBLOCK | O_NOFOLLOW);
+    char *b;
+    size_t n = 0;
+    ssize_t r;
+    if (fd < 0) return NULL;
+    if (!(b = malloc(max + 1))) { close(fd); return NULL; }
+    while (n < max && (r = read(fd, b + n, max - n)) > 0) n += (size_t)r;
+    close(fd);
+    b[n] = 0;
+    return b;
+}
+
+static int at_long(int dirfd, const char *name, long long *v)
+{
+    char *b = at_slurp(dirfd, name, 63), *e;
+    int ok = 0;
+    if (!b) return 0;
+    errno = 0;
+    *v = strtoll(b, &e, 0);
+    ok = !errno && e != b;
+    free(b);
+    return ok;
+}
+
+int bc_open_dirs(const char *root, const bc_card *c, bc_dirs *d)
+{
+    char p[400];
+    int hw;
+    d->dev = d->hw = -1;
+    snprintf(p, sizeof p, "%s/sys/class/drm/%s/device", root, c->card);
+    if ((d->dev = open(p, O_PATH | O_DIRECTORY | O_CLOEXEC)) < 0) return -1;   /* the link to /sys/devices/... is followed once */
+    if (c->hwmon[0]) {
+        if ((hw = openat(d->dev, "hwmon", O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) >= 0) {
+            d->hw = openat(hw, c->hwmon, O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            close(hw);
+        }
+        if (d->hw < 0) { bc_close_dirs(d); return -1; }
+    }
+    return 0;
+}
+
+void bc_close_dirs(bc_dirs *d)
+{
+    if (d->dev >= 0) close(d->dev);
+    if (d->hw >= 0) close(d->hw);
+    d->dev = d->hw = -1;
+}
+
+int bc_dirs_asleep(const bc_dirs *d)
+{
+    char *b = at_slurp(d->dev, "power/runtime_status", 63);
+    int a;
+    if (!b) return 0;
+    b[strcspn(b, "\n")] = 0;
+    a = status_asleep(b);
+    free(b);
+    return a;
+}
+
+static int at_w(int dirfd, const char *name)
+{
+    long long v, w;
+    if (dirfd < 0 || !at_long(dirfd, name, &v) || v < 0 || v > 4000000000000LL) return BC_NONE;
+    w = (v + 500000) / 1000000;
+    return w <= 1000000 ? (int)w : BC_NONE;
+}
+
+int bc_read_dirs(const bc_dirs *d, bc_card *c)
+{
+    char *ue, *od;
+    long long v;
+    if (d->dev < 0) return -1;
+    c->vendor_id = c->device_id = c->sub_vendor = c->sub_device = 0;
+    c->pci[0] = 0;
+    if (at_long(d->dev, "vendor", &v)) c->vendor_id = (unsigned)v; else return -1;
+    if (at_long(d->dev, "device", &v)) c->device_id = (unsigned)v;
+    if (at_long(d->dev, "subsystem_vendor", &v)) c->sub_vendor = (unsigned)v;
+    if (at_long(d->dev, "subsystem_device", &v)) c->sub_device = (unsigned)v;
+    if ((ue = at_slurp(d->dev, "uevent", 2048))) {
+        char *l = ue;
+        while (l && *l) {
+            char *nl = strchr(l, '\n');
+            if (nl) *nl = 0;
+            if (!strncmp(l, "PCI_SLOT_NAME=", 14) && bc_pci_ok(l + 14)) snprintf(c->pci, sizeof c->pci, "%s", l + 14);
+            l = nl ? nl + 1 : NULL;
+        }
+        free(ue);
+    }
+    c->asleep = bc_dirs_asleep(d);
+    c->vo_mv = c->sclk_off_mhz = c->mclk_max_mhz = c->sclk_max_mhz = BC_NONE;
+    c->r_vo[0] = c->r_vo[1] = c->r_sclk[0] = c->r_sclk[1] = c->r_mclk[0] = c->r_mclk[1] = c->r_sclk_abs[0] = c->r_sclk_abs[1] = BC_NONE;
+    c->od = BC_OD_NONE;
+    c->cap_w = c->cap_min_w = c->cap_max_w = c->cap_default_w = BC_NONE;
+    c->cap_uw = -1;
+    if (c->asleep) return 0;
+    if ((od = at_slurp(d->dev, "pp_od_clk_voltage", 16384))) { bc_od_parse(c, od); free(od); }
+    c->cap_w = at_w(d->hw, "power1_cap");
+    c->cap_min_w = at_w(d->hw, "power1_cap_min");
+    c->cap_max_w = at_w(d->hw, "power1_cap_max");
+    c->cap_default_w = at_w(d->hw, "power1_cap_default");
+    if (c->cap_w != BC_NONE && at_long(d->hw, "power1_cap", &v)) c->cap_uw = v;
+    return 0;
 }
