@@ -71,8 +71,8 @@ check() {
 package() {
   cd "$pkgname-$pkgver"
   make CC=gcc DESTDIR="$pkgdir" SYSPREFIX=/usr install-system
-  # srs-burnerd (the GPU service, read-only in 3.0 development builds) and its units are installed, NOT enabled:
-  # only "pkexec /usr/lib/srs/srs-burnerd --setup" switches it on
+  # srs-burnerd (the GPU service) and its units are installed, NOT enabled: only "pkexec /usr/lib/srs/srs-burnerd
+  # --setup" switches it on, and its changes stay locked until --setup --accept-agreement=1
   install -Dm644 packaging/man/srs-burnerd.8 "$pkgdir/usr/share/man/man8/srs-burnerd.8"
   # the MIT and 0BSD notices of the third-party parts are in CREDITS.md
   install -Dm644 CREDITS.md "$pkgdir/usr/share/licenses/$pkgname/CREDITS.md"

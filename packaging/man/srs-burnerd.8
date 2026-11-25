@@ -2,58 +2,163 @@
 .\" srs-burnerd.8 - SRS Burner's GPU service.
 .\" SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 .SH NAME
-srs-burnerd \- SRS Burner's GPU service (read-only in this version)
+srs-burnerd \- SRS Burner's GPU service: reads graphics card settings and, inside strict limits, changes them
 .SH SYNOPSIS
 .B /usr/lib/srs/srs-burnerd
 .br
 .B pkexec /usr/lib/srs/srs-burnerd \-\-setup
 .RB [ \-\-user
 .IR NAME ]
+.RB [ \-\-accept\-agreement=\fIV\fR ]
 .br
 .B pkexec /usr/lib/srs/srs-burnerd \-\-remove
 .RB [ \-\-user
 .IR NAME ]
 .br
+.B pkexec /usr/lib/srs/srs-burnerd \-\-set\-limit
+.IB NAME = VALUE
+.RB [ \-\-i\-accept\-the\-risk ]
+.br
 .B /usr/lib/srs/srs-burnerd
-.BR \-\-paths " | " \-\-version " | " \-\-help
+.BR \-\-agreement " | " \-\-limits " | " \-\-paths " | " \-\-version " | " \-\-help
 .SH DESCRIPTION
 .B srs-burnerd
 is the GPU service of SRS (srs-sysinfo). In plain words: a small program that runs as root in the
-background and answers questions from the SRS window
+background and answers the SRS window
 .RB ( srs-gui )
 and the command line
-.RB ( "sysreport-search gpu-tune" )
-about the graphics cards. From a later SRS 3.0 build on it will be the only part of SRS that ever changes a
-graphics card's settings (voltage offset, clock offsets, memory clock, power limit), and every safety limit
-will be checked inside it.
+.RB ( "sysreport-search burner" )
+about the graphics cards. It is the
+.B only
+part of SRS that ever changes a graphics card's settings, and every safety limit is checked inside it,
+so no other program can skip them.
 .PP
-.B This version only reads.
-It knows three questions and nothing that writes:
+.B WARNING. GPU tuning is at your own risk.
+Changing a card's voltage, clocks or power limit can freeze the screen, crash programs and games, restart
+the PC, lose unsaved work and give wrong results without an error message. A raised power limit, or any
+setting that makes the card draw more power or run hotter, can overheat or permanently damage the
+graphics card, its power cables and connectors, and the power supply. The card's maker may refuse
+warranty for damage caused by running it outside its factory settings. SRS comes with no warranty of any
+kind (GNU GPL version 3, sections 15 and 16); you alone are responsible for what happens. Switching the PC
+fully off and on returns the card to factory settings unless a start-up profile or another program (such
+as LACT) applies its own.
+.PP
+.B Changes stay locked
+until an administrator accepts the GPU tuning agreement for the service:
+.BR "pkexec /usr/lib/srs/srs-burnerd \-\-setup \-\-accept\-agreement=1" .
+Until then every change request is refused (code
+.BR no-agreement )
+and the service only reads. A set-up made by an earlier, read-only SRS 3.0 build has no agreement line, so
+it gets no write access without this step.
+.PP
+In this build it changes AMD cards (amdgpu driver, RDNA 4 fully; RDNA 3 voltage offset, memory clock and
+power limit): the voltage offset (undervolt), the core clock offset, the highest memory clock and the power
+limit, and it can put a card back to factory settings. NVIDIA and Intel cards are only read.
+.SH WHAT IT CHECKS BEFORE EVERY CHANGE
+In this order; the first one that fails refuses the whole request and nothing is written:
+.IP 1. 4
+The agreement is accepted and the limits file (if there is one) can be trusted.
+.IP 2. 4
+Tux Burner's service is not running (two GPU services must not change one card).
+.IP 3. 4
+The card: the service finds it itself under /sys/class/drm by the request's PCI address and compares its
+four PCI ids (vendor, device, subsystem vendor, subsystem device) with the request's. A request can never
+carry a path, a command or a limit.
+.IP 4. 4
+.B LACT:
+while LACT's service runs, a change is refused unless the request says
+.B """override_lact"": true
+(a test only: LACT puts its own values back at its next apply).
+.IP 5. 4
+.B The driver's own range
+(OD_RANGE in pp_od_clk_voltage; power1_cap_min .. power1_cap_max for the power limit). A range the driver
+does not report is a refusal, never "no limit".
+.IP 6. 4
+.B The undervolt floor:
+by default no voltage offset below
+.B \-110 mV
+is written. No positive voltage offset (overvolt) is ever written.
+.IP 7. 4
+.B The core clock ceiling:
+by default no core clock offset above
+.BR "+1000 MHz" .
+Above the suggested cap
+.RB ( "+500 MHz" )
+the request must say that the user confirmed it:
+.BR """past_suggested_cap"": true .
+.IP 8. 4
+.B The power limit
+is never above the card's own maximum (power1_cap_max); there is no setting that allows more. Above the
+card's factory limit (power1_cap_default) the request must say that the user confirmed it:
+.BR """above_factory_power"": true .
+.PP
+Then it writes, one request at a time (one lock for the whole request), in this order: memory clock
+.RB ( "m 1 MHZ" ),
+core clock offset
+.RB ( "s MHZ" ),
+voltage offset
+.RB ( "vo MV" ),
+commit
+.RB ( c ),
+power limit last (a commit can reset it on some cards). A value the card already has is not written again.
+After the commit it reads the power limit again and writes the earlier one back if the commit changed it.
+Then it reads every value back. If one does not read as written, the request fails (code
+.BR read-back ;
+"another program may be changing this card") and the earlier values are put back \(em but never a value
+outside the limits: a card that was at, say, \-121 mV set by LACT (below the \-110 mV floor) is not put back
+to \-121 mV by SRS, and the answer says so.
+.SH REQUESTS
+One JSON object per line each way, at most 65536 bytes per request line. Every answer has
+.BR """ok""" ;
+a refusal has
+.B """error"""
+(a plain sentence to show) and
+.B """code""" .
+Read requests:
 .TP
 .B status
-its version, protocol version (1.0), the abilities it has
-.RB ( srs-burnerd-v1 ", " gpu-capabilities-v1 ", " gpu-telemetry-v1 ;
-no tuning ability yet) and the word
-.BR read-only .
+version, protocol (1.1), abilities
+.RB ( srs-burnerd-v1 ", " gpu-capabilities-v1 ", " gpu-telemetry-v1 ", " amd-tuning-v1 ", "
+.BR amd-lact-gate-v1 ", " amd-sclk-ceiling-v1 ", " amd-limits-file-v1 ", " gpu-reset-defaults-v1 ),
+.B """mode"""
+.RB ( tuning " or " read-only ),
+the agreement version and whether it is accepted, and
+.B """writes_locked"""
+(why changes are locked, or null).
 .TP
 .B gpu_capabilities
-for every graphics card (or the one named by
-.BR """pci""" ):
-its identity (PCI address and ids), the amdgpu OverDrive values now on the card, the driver's own ranges
-(OD_RANGE, the power-limit range and the factory power limit), whether LACT is running, and, for AMD
-cards with an OverDrive table, SRS Burner's limits: undervolt floor \-150 mV, deepest suggested undervolt
-\-110 mV, core clock ceiling +1000 MHz, suggested clock cap +500 MHz (the defaults; a limits file comes
-in a later build).
+per card: identity, OverDrive values and ranges, power limit range and factory value, what it can change
+.RB ( """can_change""" ),
+LACT running, and the limits in force with where each comes from (or none, with the reason, when the limits
+file cannot be used).
 .TP
 .B gpu_telemetry
-live readings: edge and hotspot temperature, power draw, core clock, core voltage, fan speed.
+live readings: temperatures, power draw, clock, core voltage, fan speed.
 .PP
-A card the kernel has powered down to save energy is not read (reading it would wake it) unless the
-request says
-.BR """wake"":true" .
+Change requests (each names its card with
+.BR pci ", " vendor_id ", " device_id ", " subsystem_vendor_id ", " subsystem_device_id
+as gpu_capabilities gives them, and may carry
+.BR override_lact ):
+.BR gpu_apply_voltage_offset " (" voltage_offset_mv ),
+.BR gpu_apply_clock_offsets " (" sclk_offset_mhz ", " past_suggested_cap ),
+.BR gpu_apply_memory_clock " (" mclk_max_mhz ),
+.BR gpu_apply_power_limit " (" power_limit_w ", " above_factory_power ),
+.B gpu_apply_settings
+(any of the four values, written together in the order above), and
+.B gpu_reset_defaults
+(back to factory: the driver's own reset
+.BR "r" ", " "c" ,
+then the factory power limit). Numbers must be plain whole numbers; the three flags must be true or false.
+An answer lists every write, the values before and after, and whether anything changed.
 .PP
-Installing SRS never switches the service on. Nothing happens until an administrator runs
-.BR \-\-setup .
+Requests are read strictly: one flat object, only the fields the method knows, no field twice, nothing
+after the object. An unknown field or method is refused by name (so a typo can never be read as "not
+given"). Not in this build (unknown methods): fan curve, tuning sessions with automatic return, the reset
+watch, profiles and the start-up profile, NVIDIA changes.
+.PP
+At most 8 connections are served at once, at most 4 of one user; a connection with no request for 10
+seconds is closed. If every connection being served hangs in one answer for 10 seconds, the service stops
+feeding the systemd watchdog, so systemd restarts it.
 .SH OPTIONS
 .TP
 .B \-\-setup
@@ -61,10 +166,22 @@ Allow a user to ask the service and switch it on: writes the user's number into
 .I /etc/srs-burner/srs-burnerd.conf
 and runs
 .BR "systemctl enable \-\-now srs-burnerd.socket" .
-Must run as root; the usual way is
+Without
+.B \-\-accept\-agreement
+it prints the GPU tuning agreement and leaves changes locked. Must run as root; the usual way is
 .BR "pkexec /usr/lib/srs/srs-burnerd \-\-setup" ,
-which allows the user who typed it. Running it again for another user adds that user.
-If Tux Burner's service is running too, it says so.
+which allows the user who typed it. Running it again for another user adds that user; an accepted agreement
+is kept. If Tux Burner's service is running too, it says so.
+.TP
+.BI \-\-accept\-agreement= V
+With
+.BR \-\-setup :
+accept the GPU tuning agreement, version
+.I V
+(this build shows version 1; another number is refused). Writes the line
+.B agreement = 1
+into the settings file, which unlocks changes for the users on the list. Read it first with
+.BR \-\-agreement .
 .TP
 .BI \-\-user " NAME"
 With
@@ -76,14 +193,38 @@ take only this user off the list; the service stays on for the others.
 .B \-\-remove
 Switch the service off
 .RB ( "systemctl disable \-\-now srs-burnerd.socket" ", " "systemctl stop srs-burnerd.service" )
-and delete its settings file.
+and delete its settings file (a limits file stays).
+.TP
+.BI \-\-set\-limit " NAME" = VALUE
+Move one of the two limits:
+.BI voltage-floor= MV
+(the deepest undervolt it writes; \-500 .. 0, default \-110) or
+.BI sclk-ceiling= MHZ
+(the highest core clock offset it writes; 0 .. 5000, default 1000), or
+.IB NAME =default
+to put it back. There is no power-limit setting: the power limit is never above the card's own maximum.
+Must run as root (pkexec: the administrator password is the proof that a person asked). Making a limit
+stricter needs nothing more. Moving it past its default shows a strong warning and needs
+.BR \-\-i\-accept\-the\-risk ;
+without it nothing is changed. The running service uses the new limits from its next request.
+.TP
+.B \-\-i\-accept\-the\-risk
+With
+.BR \-\-set\-limit :
+confirm a limit past its default. SRS's window asks for the typed confirmation first.
+.TP
+.B \-\-agreement
+Print the GPU tuning agreement.
+.TP
+.B \-\-limits
+Print the limits in force and where each comes from (needs no root).
 .TP
 .B \-\-paths
-Print the socket, the settings file and the system folder this program uses, and whether it is a
-release or a test build.
+Print the socket, the settings and limits files and the system folder this program uses, and whether it
+is a release or a test build.
 .TP
 .B \-\-version
-Print the version.
+Print the version, the protocol and the agreement version.
 .TP
 .BR \-h ", " \-\-help
 Print a short help.
@@ -106,23 +247,8 @@ A refused caller takes no connection place; refusals are logged at most once per
 with a count of the ones not logged. A refused caller gets one answer
 with a code
 .RB ( not-set-up ", " not-allowed ", " bad-settings )
-and the sentence to show, which names the fix.
-.SH PROTOCOL
-One JSON object per line each way, at most 65536 bytes per request line. Every answer has
-.BR """ok""" ;
-a refusal has
-.B """error"""
-(a plain sentence) and usually
-.BR """code""" .
-Requests are read strictly: one flat object, only the fields the method knows
-.RB ( pci ", " wake ),
-no field twice, nothing after the object. An unknown field or method is refused by name. Every method
-that would change a card (for example
-.BR gpu_apply_voltage_offset )
-is an unknown method in this version. At most 8 connections are served at once, at most 4 of one user; a
-connection with no request for 10 seconds is closed (empty lines do not count). If every connection being
-served hangs in one answer for 10 seconds, the service stops feeding the systemd watchdog, so systemd
-restarts it.
+and the sentence to show, which names the fix. Every change that was made is logged with the user's number,
+the card and the writes.
 .SH FILES
 .TP
 .I /usr/lib/srs/srs-burnerd
@@ -131,35 +257,55 @@ the program (a fixed, root-owned path; never in a home folder or an AppImage)
 .I /usr/lib/systemd/system/srs-burnerd.socket
 .TQ
 .I /usr/lib/systemd/system/srs-burnerd.service
-the systemd units (not enabled by the package). The service runs with no capabilities, no network, a
-read-only file system, no access to home folders and a system-call filter.
+the systemd units (not enabled by the package). The service runs with no capabilities at all, no network,
+a read-only file system except the card's device files under /sys/devices (the kernel's other files under
+/sys and its tunables under /proc stay read-only), no access to home folders, a system-call filter, and
+its own state folder
+.I /var/lib/srs-burnerd
+(not used yet).
 .TP
 .I /etc/srs-burner/srs-burnerd.conf
-the settings file: one line
-.BI "allowed_uids = " "1000[, 1001 ...]" ,
-written by
+the settings file:
+.BI "allowed_uids = " "1000[, 1001 ...]"
+and, once the agreement is accepted,
+.BR "agreement = 1" .
+Written by
 .BR \-\-setup .
+.TP
+.I /etc/srs-burner/limits.conf
+the limits file, written by
+.BR \-\-set\-limit :
+.BI "voltage_floor_mv = " MV
+and/or
+.BI "sclk_ceiling_mhz = " MHZ .
+Missing: the defaults. It must pass the same checks as the settings file; a file that is not root's alone,
+a link, an unknown name or a value out of bounds locks every change (code
+.BR bad-limits ).
 .TP
 .I /run/srs-burnerd.sock
 the socket.
 .SH REMOVING SRS
 Removing the package switches the service off (Arch: the package's remove hook; Debian / Ubuntu: its prerm;
-Fedora / openSUSE: %systemd_preun). The list of allowed users,
-.IR /etc/srs-burner/srs-burnerd.conf ,
-is not a package file and stays; run
+Fedora / openSUSE: %systemd_preun). The settings and limits files in
+.I /etc/srs-burner
+are not package files and stay; run
 .B srs-burnerd \-\-remove
-first to delete it, or delete the folder by hand.
+first to delete the settings, or delete the folder by hand.
 .SH EXIT STATUS
-0 done; 1 it could not be done (the message says why); 2 a wrong option, or not run as root.
+0 done; 1 it could not be done (the message says why; also a limit past its default without
+.BR \-\-i\-accept\-the\-risk );
+2 a wrong option, or not run as root.
 .SH TESTS
 SRS's tests use a separate test build
 .RB ( "make test-burnerd" ,
-compiled with \-DSRS_BURNERD_TEST, never packaged). Only that build reads the test switches
-(SRS_TESTING=1, SRS_TEST_SYSFS_ROOT, SRS_BURNERD_SOCKET, SRS_BURNERD_CONFIG, SRS_BURNERD_SYSTEMCTL),
-and it refuses to run without them. This program ignores all of them.
+compiled with \-DSRS_BURNERD_TEST, never packaged), on a made-up /sys with a made-up amdgpu driver that
+records every write. Only that build reads the test switches (SRS_TESTING=1, SRS_TEST_SYSFS_ROOT,
+SRS_BURNERD_SOCKET, SRS_BURNERD_CONFIG, SRS_BURNERD_SYSTEMCTL), and it refuses to run without them. This
+program ignores all of them. A conformance run compares it with Tux Burner's service on the same requests.
 .SH SEE ALSO
 .BR srs-gui (1),
-.BR sysreport-search (1),
+.BR sysreport-search (1)
+.RB ( "burner status" ", " "burner plan" ),
 .BR srs-root (1),
 .BR systemctl (1),
 .BR pkexec (1)
@@ -169,5 +315,6 @@ The SRS User Guide, chapter "GPU Tuning", in
 .SH COPYRIGHT
 SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 Based on Tux Burner's service (Copyright (C) 2026 Eugene Flanagin, a fork of PenguinBurner by jpietek;
-both GPL-3.0-or-later): its socket rules, request rules and answer shape, ported to C for SRS, with the
-changes listed in CREDITS.md.
+both GPL-3.0-or-later): its socket rules, request rules and answer shape, its amdgpu write path (range
+check, floor, overvolt refusal, clock ceiling, commit and power-limit check, read-back), its LACT gate and
+its write order, ported to C for SRS, with the changes listed in CREDITS.md.

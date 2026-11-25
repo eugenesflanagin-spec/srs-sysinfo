@@ -32,14 +32,14 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     the release notes of 1.x / 2.x) and notes about third-party work are allowed, each with its reason in the
     script; `--self-test` puts known mistakes into copies of the files and checks that each is reported. The
     release workflow and the package builds run it.
-- **SRS's own GPU service, `srs-burnerd` (read-only for now).** SRS 3.0 gets its own GPU tuning, called
+- **SRS's own GPU service, `srs-burnerd`.** SRS 3.0 gets its own GPU tuning, called
   **SRS Burner**, and this is its first piece: a small service that runs as root in the background and that the
-  window and the command line ask about the graphics cards. Later 3.0 builds will make it the only part of SRS
-  that ever changes a card's settings, with every safety limit checked inside it. **In this build it only reads**
-  and has no way at all to change anything.
+  window and the command line ask about the graphics cards. It is the only part of SRS that ever changes a card's
+  settings, with every safety limit checked inside it. It first came as a read-only service; how it changes
+  settings is the next point.
   - **What you see:** GPU Tuning (and `sysreport-search gpu-tune status`) has a **GPU Service** line: not
     installed, installed but not set up, running (read-only), or why it does not serve you. With the service
-    running, the **Limits** part also shows SRS Burner's limits: lowest allowed voltage offset −150 mV, deepest
+    running, the **Limits** part also shows SRS Burner's limits: lowest allowed voltage offset −110 mV, deepest
     suggested −110 mV, highest core clock offset +1000 MHz, suggested cap +500 MHz (the defaults). Without the
     service the tab shows the card's own values exactly as in 2.6 / 2.7.
   - **Tux Burner is no longer asked.** The tab used to read Tux Burner's service; it now asks only SRS's own.
@@ -70,6 +70,59 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   - Credits: `srs-burnerd`'s socket rules, request rules and answer shape are based on Tux Burner's service
     (from PenguinBurner's daemon by jpietek; GPL-3.0-or-later), ported to C with the changes listed in CREDITS.md.
   - Not yet tested on a real system as a running systemd service: the first real start is a check for the owner.
+- **`srs-burnerd` can change AMD card settings (3.0 phase 3) - at your own risk.** The service now changes an AMD
+  card's voltage offset (undervolt), core clock offset, highest memory clock and power limit, and puts a card back to
+  factory settings. **The window and the command line get their controls in the next build**; in this build only the
+  service's own requests change a card, and `sysreport-search burner plan` shows what it would write.
+  **Warning:** changing a card's voltage, clocks or power limit can freeze the screen, crash programs, restart the PC,
+  lose unsaved work and give silently wrong results. A raised power limit can overheat or **permanently damage the
+  graphics card, its power cables and connectors, and the power supply**, and may void the warranty. SRS comes
+  with no warranty; you alone are responsible for what you change. Switching the PC fully off and on returns the card
+  to factory settings.
+  - **Changes stay locked until you accept the GPU tuning agreement:** `pkexec /usr/lib/srs/srs-burnerd --setup
+    --accept-agreement=1` (read it with `srs-burnerd --agreement`; `--setup` without the flag shows it and keeps
+    changes locked). A service set up with an earlier 3.0 build only reads until then.
+  - **What the service checks before every change** (design table 2.9; the first that fails refuses the whole
+    request and nothing is written): the card named by PCI address **and** its four PCI ids; **LACT** running =
+    refused unless the request says "test anyway" (`override_lact`); the **driver's own range** (a range the driver
+    does not report is a refusal); the **undervolt floor −110 mV** (owner's rule) and **no positive voltage offset**;
+    the **core clock ceiling +1000 MHz**, and above the **suggested cap +500 MHz** the request must say the user
+    confirmed it; the **memory clock** inside the driver's range; the **power limit never above the card's own
+    maximum** (there is no setting for more) and above the **factory limit** only when the user confirmed it; Tux
+    Burner's service not running at the same time.
+  - **How it writes:** one request at a time; memory clock, core clock, voltage, commit, power limit last (the
+    kernel's own commands); a value the card already has is not written again; after a commit the power limit is
+    checked and written back if the commit reset it. **Every value is read back.** If one does not read as written,
+    the change fails ("another program may be changing this card") and the earlier values are put back - but never
+    a value outside SRS's limits: for example LACT's −121 mV on the owner's card, below the −110 mV floor, is not
+    written by SRS, and the answer says so.
+  - **Limits:** `/etc/srs-burner/limits.conf`, changed only with `pkexec /usr/lib/srs/srs-burnerd --set-limit
+    voltage-floor=MV` or `sclk-ceiling=MHZ` (or `=default`). Moving a limit past its default shows a strong warning
+    and needs `--i-accept-the-risk`; no request over the socket can change a limit. A limits file that cannot be
+    trusted locks every change. `srs-burnerd --limits` shows them.
+  - **New requests** (protocol 1.1): `gpu_apply_voltage_offset`, `gpu_apply_clock_offsets`, `gpu_apply_memory_clock`,
+    `gpu_apply_power_limit`, `gpu_apply_settings` (several values in one commit), `gpu_reset_defaults`. `status`
+    says whether changes are allowed (`mode`: `tuning` / `read-only`, `writes_locked` with the reason);
+    `gpu_capabilities` lists what can be changed per card.
+  - **`sysreport-search burner`** is the new name of `gpu-tune` (both work): `burner status` as before, and the new
+    **`burner plan`** shows the writes the service would make for given values, by the service's own checks, with
+    the damage warnings; it changes nothing. The GPU Tuning tab says whether the service's changes are locked.
+  - **Service hardening for writes:** still **no capabilities**; `/sys` read-only except its device tree, the
+    kernel's tunables under `/proc` read-only, a state folder `/var/lib/srs-burnerd` (`StateDirectory=`);
+    `systemd-analyze security`: 1.1, "OK". A refused caller's request is read away before the socket is closed.
+  - Not supported yet (refused): RDNA 3's highest core clock, older OverDrive tables, NVIDIA and Intel cards; the
+    tuning session with automatic return, the reset watch, profiles, the fan curve (later 3.0 phases).
+  - **Tested** only on made-up cards (a made-up amdgpu driver that behaves like the kernel's and records every
+    write), never on a real GPU; the first real write is the owner's check (design 6.4). Please report what you see
+    on other cards.
+  - For developers: `burner_plan.c` (the checks and the write order, shared by the service and `burner plan`),
+    `burnerd_write.c` (the write path). `make test-burnerd` also runs `tests/burnerd-write-test.sh` (every service
+    row of design table 2.9 has a test that tries to break it), the planner's unit tests, the fuzz replay with the
+    write requests, and a **conformance run** against Tux Burner's service (`tests/burnerd-conformance.py`: 40
+    requests, 30 the same in result, writes and final values, 10 differences declared with their reason) on its
+    recorded answers; `make test-conformance TUX_BURNERD=...` runs it against a live `tux-burnerd`.
+  - Credits: the write path is based on Tux Burner's service (`amdgpu.rs`, `gpu/mod.rs`) and its plan
+    (`plan.py`), ported to C with the changes listed in CREDITS.md.
 
 ## 2.7.0 - 2026-11-24
 

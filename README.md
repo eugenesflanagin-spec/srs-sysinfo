@@ -48,7 +48,7 @@ and a few more), so `sysreport-search --list` shows **560** in all.
 | `sysreport-search` | CLI: `-save` reports in SIV's text format, device-ID lookup, report search, burner, benchmarks |
 | `srs-root` | optional helper (one `pkexec` prompt) that caches root-only data: dmidecode, SPD, SMART, ACPI tables, MSRs, PCI config space, and (2.4) the AMD memory controller registers, the VBIOS image, GPIO pins, RAPL power, EBDA and UEFI tables |
 | `srs-sysreport` | writes a full text report folder (`~/sysreports/...`) that `srs-gui`'s Find searches |
-| `srs-burnerd` | (3.0, in `/usr/lib/srs`) SRS Burner's GPU service: a small root service the GPU Tuning tab asks about the cards; **read-only in this version**, never switched on by installing SRS (see below) |
+| `srs-burnerd` | (3.0, in `/usr/lib/srs`) SRS Burner's GPU service: a small root service the GPU Tuning tab asks about the cards and the **only** part of SRS that changes a card's settings (AMD; inside strict limits; at your own risk); never switched on by installing SRS, changes locked until you accept its agreement (see below) |
 
 ## Using it
 
@@ -215,8 +215,9 @@ and a few more), so `sysreport-search --list` shows **560** in all.
     the driver's ranges, live readings, and whether **LACT** is installed and running, with LACT's saved
     values. AMD RDNA 4 and RDNA 3 cards are read from the kernel's files with no other program. Since 3.0 the
     tab also shows the state and limits of SRS's own GPU service `srs-burnerd` (2.6 / 2.7 asked Tux Burner's
-    service instead). **This version only shows**: no button changes anything and SRS never writes to a
-    graphics card; changing settings comes in a later 3.0 build, through `srs-burnerd`.
+    service instead). **The tab only shows**: no button changes anything and the window never writes to a
+    graphics card. From 3.0 phase 3 the GPU service `srs-burnerd` can change AMD settings; the tab's controls
+    come in the next 3.0 build. `sysreport-search burner plan` shows what the service would write.
   - **NVIDIA CUDA toolkit (optional)** - SRS explains what it is for, asks once before the first
     CUDA run when its runtime compiler (NVRTC) is missing (Install / Not now / Don't ask again),
     and offers it any time under **Options -> NVIDIA CUDA toolkit for GPU tests...** or
@@ -336,21 +337,36 @@ and disk priority, and hands the files to you. SRS itself still runs as your use
 disable it. By hand: `sudo systemctl enable --now srs-root@$USER.service` (or `disable`).
 
 **SRS's GPU service (`srs-burnerd`, 3.0 development builds).** SRS 3.0 brings its own GPU tuning, **SRS Burner**.
-Its root part is a small service, `srs-burnerd`, that the GPU Tuning tab and `sysreport-search gpu-tune` ask
-about the cards. In later 3.0 builds it will be the only part of SRS that ever changes a graphics card's
-settings, and it will hold every safety limit. **In this build it only reads**: its version, the cards'
-settings and ranges, live readings, and SRS Burner's limits (lowest voltage offset −150 mV, deepest suggested
-−110 mV, highest core clock offset +1000 MHz, suggested cap +500 MHz). Installing SRS never switches it on.
-To use it (one administrator password):
+Its root part is a small service, `srs-burnerd`, that the GPU Tuning tab and `sysreport-search burner` ask
+about the cards. It is the only part of SRS that ever changes a graphics card's settings, and it holds every
+safety limit: from 3.0 phase 3 it changes an AMD card's **voltage offset, core clock offset, memory clock and
+power limit** and can put it back to factory settings (the window's and command line's controls come in the
+next build). Installing SRS never switches it on. To use it (one administrator password each):
 
-    pkexec /usr/lib/srs/srs-burnerd --setup        lets you ask it and switches it on
-    pkexec /usr/lib/srs/srs-burnerd --remove       switches it off again
+    pkexec /usr/lib/srs/srs-burnerd --setup                       lets you ask it (reading only) and switches it on
+    pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1  accepts the GPU tuning agreement: unlocks changes
+    pkexec /usr/lib/srs/srs-burnerd --remove                      switches it off again
 
-Only the users set up this way may ask it (with nobody set up, nobody gets in, not even root). Without the
-service the GPU Tuning tab reads the card by itself, as before. Details: `man 8 srs-burnerd` and the User
-Guide's GPU Tuning chapter. Tested so far only as its test build on made-up `/sys` files and a scratch socket
-(and read once, read-only, on one RX 9070 XT through `gpu-tune status`); it has not yet run as a real systemd
-service, so the first real start may show bugs - please report what you see.
+> **GPU tuning is at your own risk.** Changing a card's voltage, clocks or power limit can freeze the screen,
+> crash programs and games, restart the PC, lose unsaved work and give wrong results without an error. A raised
+> power limit, or anything that makes the card draw more power or run hotter, can **overheat or permanently damage
+> the graphics card, its power cables and connectors, and the power supply**. The card's maker may refuse warranty
+> for damage from running outside factory settings. SRS comes with no warranty (GPL v3, sections 15 and 16); you
+> alone are responsible. Switching the PC fully off and on returns the card to factory settings (unless a start-up
+> profile or another program such as LACT applies its own). Read the whole agreement: `srs-burnerd --agreement`.
+
+Before every change the service checks, by itself: the card (PCI address and ids); **LACT** (while it runs, a
+change is refused unless it is asked as a test); the **driver's own range**; the **undervolt floor −110 mV** and
+no overvolt; the **core clock ceiling +1000 MHz** and, past **+500 MHz**, that you confirmed it; the **power limit
+never above the card's own maximum** and, above the factory limit, that you confirmed it. It writes in a fixed
+order, reads every value back and puts the earlier values back if the card did not take a change (never a value
+outside its limits). The limits change only with `pkexec /usr/lib/srs/srs-burnerd --set-limit ...` (a strong
+warning and `--i-accept-the-risk` to move one past its default). Only the users set up this way may ask it (with
+nobody set up, nobody gets in, not even root). Without the service the GPU Tuning tab reads the card by itself,
+as before. Details: `man 8 srs-burnerd` and the User Guide's GPU Tuning chapter. **Tested only on made-up cards**
+(a stand-in for the amdgpu driver that records every write) and against Tux Burner's service on the same requests;
+it has not yet run as a real systemd service or written to a real card, so the first real use may show bugs -
+please report what you see, and which card it was.
 
 ## Command line
 
@@ -371,7 +387,9 @@ service, so the first real start may show bugs - please report what you see.
     srs-gui gpu [--device N] [--seconds S] [--only TESTS] [--list] [--yes]
     srs-gui gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--limit C] [--accept-high-limit] [--yes]
                      [--json] [--json-live] [--watch-kernel]   for programs: JSON result, exit codes 0 / 10-15, GPU resets in the kernel log
-    srs-gui gpu-tune status [--json] [--pci ADDR | --all] [--wake]   GPU Tuning, read-only: what the card is set to, SRS's GPU service, LACT
+    srs-gui burner status [--json] [--pci ADDR | --all] [--wake]   GPU Tuning, read-only: what the card is set to, SRS's GPU service, LACT
+    srs-gui burner plan [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--factory] ...
+                     what SRS's GPU service would write, by its own checks; changes nothing (gpu-tune = burner)
     srs-gui gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]
     srs-gui cuda-toolkit [--check|--install|--ask-again|--never-ask]   the optional NVIDIA CUDA toolkit
     srs-gui update-lists [--list] [--yes]   newest pci.ids / usb.ids / pnp.ids into ~/.local/share/srs/lists
@@ -407,8 +425,9 @@ your home folder only (never `/etc`; removed entries go to a restorable trash, U
 restart), starts and stops services and disconnects sessions. Its GPU tabs only read, and so does
 **GPU Tuning** (2.6): it reads the card's files in `/sys`, sends SRS's GPU service `srs-burnerd` two read
 requests (`status`, `gpu_capabilities`) and reads LACT's settings file; it never contacts LACT's service and
-never writes to a graphics card. `srs-burnerd` itself (3.0) only reads in this version and has no request that
-writes. **IR Blaster**
+never writes to a graphics card (nor does `burner plan`). `srs-burnerd` itself (3.0) is the one part of SRS that
+changes a card's settings: only AMD cards, only inside the driver's range and its own limits, only after the GPU
+tuning agreement is accepted, never while LACT runs unless asked as a test. **IR Blaster**
 (2.5) sends infrared only when you press Send or Learn (the command line asks first); it writes only
 IR Remote's codes file, keeping a one-time `.before-srs` copy.
 
@@ -468,9 +487,10 @@ window page has two entries with the same Alt+letter.
 | `bench_gpuburn.c`, `gpu_backend.c`, `gpuburn_vk.c`, `gpuburn_rt.c`, `gpuburn_cl.c`, `gpu_kernels.h` | GPU Burnin and the compute back ends: Vulkan, ROCm / HIP and CUDA (`gpuburn_rt.c`), OpenCL, each loaded with dlopen; GPU sensors from hwmon |
 | `bench_gpucompare.c` | GPU Compute comparison: Vulkan vs HIP vs CUDA vs OpenCL on the same GPU |
 | `kmsg_watch.c` | `gpu-burn --watch-kernel`: reads the kernel log for GPU resets during a run (read only; the pattern table for amdgpu, NVIDIA Xid, i915 / xe) |
-| `gpu_tune.c` | GPU Tuning, the read-only part: the card's OverDrive settings from `/sys` (through `burner_card.c`), two read requests to srs-burnerd's socket, LACT's state and saved values; `gpu-tune status` and the GPU Tuning tab |
+| `gpu_tune.c` | GPU Tuning, the window's and command line's part (it never writes): the card's OverDrive settings from `/sys` (through `burner_card.c`), two read requests to srs-burnerd's socket, LACT's state and saved values; `burner status`, `burner plan` and the GPU Tuning tab |
 | `burner_card.c` | the OverDrive / hwmon / LACT reader shared by the window and srs-burnerd (3.0); never reads a card the kernel has powered down unless asked to wake it |
-| `srs_burnerd.c`, `burnerd_api.c`, `burnerd_req.c`, `srs-burnerd.socket`, `srs-burnerd.service.in` | srs-burnerd, SRS Burner's GPU service (3.0, read-only): socket server and allowed users, the three read answers, the strict request reader; its systemd units |
+| `srs_burnerd.c`, `burnerd_api.c`, `burnerd_req.c`, `burnerd_write.c`, `srs-burnerd.socket`, `srs-burnerd.service.in` | srs-burnerd, SRS Burner's GPU service (3.0): socket server and allowed users, the agreement and limits files, `--set-limit`, the read answers, the strict request reader, the write path (one writer, identity check, write order, read-back, putting values back); its systemd units |
+| `burner_plan.c` | the checks and the write order of a change (driver range, floor, ceiling, suggested cap, factory power limit, LACT gate), shared by srs-burnerd and `burner plan` (3.0) |
 | `tests/burnerd-test.sh`, `tests/burnerd_unit.c`, `tests/burnerd_fuzz.c`, `tests/burnerd_corpus/`, `tests/burnerd-client.py` | `make test-burnerd`: srs-burnerd's test build on a made-up `/sys` and a scratch socket as the normal user (refusals, setup / remove with a stand-in systemctl, socket activation, notify), the release build ignoring every test switch, the request reader's checks, a fuzz replay under ASan + UBSan; `make fuzz-burnerd` runs libFuzzer |
 | `tests/gpu-burn-json-test.sh`, `tests/kmsg_fixtures/` | `gpu-burn --json` / `--watch-kernel` on lavapipe, the fake GPU runtime and made-up kernel log lines (no GPU) |
 | `tests/gpu-tune-test.sh`, `tests/fake-srs-burnerd.py` | GPU Tuning against a made-up `/sys`, srs-burnerd's test build and a fake service for the odd answers (no GPU, no real service, nothing written), Xvfb GUI check; `make test-asan` runs its command-line part under AddressSanitizer + UBSan |

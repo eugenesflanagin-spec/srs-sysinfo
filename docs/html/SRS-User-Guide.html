@@ -131,9 +131,10 @@ with a USB infrared dongle.</li>
 graphics card (a GPU view modelled on amdgpu_top).</li>
 <li><strong>GPU Tuning</strong> (2.6, read-only) - what your graphics
 card is set to right now (undervolt, overclock, power limit), its
-limits, and whether SRS's own GPU service (3.0) and LACT are there. It
-only shows; changing settings comes in a later version (<a
-href="#user-guide--923-gpu-tuning-read-only">9.23</a>).</li>
+limits, and whether SRS's own GPU service (3.0) and LACT are there. The
+tab only shows; from 3.0 SRS's GPU service can change AMD settings (at
+your own risk, after you accept its agreement) and the tab's controls
+follow (<a href="#user-guide--923-gpu-tuning-read-only">9.23</a>).</li>
 </ul>
 <p>Its main window puts everything in one place: an
 <strong>Overview</strong> that answers "Is my PC OK?", and one page per
@@ -169,8 +170,11 @@ before it ends, stops or turns off anything. The Big Top's GPU tabs only
 read, and so does the GPU Tuning tab (2.6, <a
 href="#user-guide--923-gpu-tuning-read-only">9.23</a>): it never writes to a
 graphics card. SRS 3.0 adds a small root service for GPU tuning,
-<code>srs-burnerd</code>; in this development build it only reads too,
-and installing SRS never switches it on.</p>
+<code>srs-burnerd</code>: <strong>the one part of SRS that changes
+hardware settings</strong> - an AMD card's voltage offset, clocks and
+power limit, only inside the driver's range and its own limits, and only
+after you accept its "at your own risk" agreement. Installing SRS never
+switches it on.</p>
 <h2 id="user-guide--2-who-it-is-for">2. Who it is for</h2>
 <ul>
 <li><strong>Beginners</strong> who want to know what hardware they have
@@ -3131,8 +3135,11 @@ has never seen a real GPU reset. NVIDIA, Intel, older AMD cards and
 laptops with two cards are untested.</li>
 <li>SRS's GPU service <code>srs-burnerd</code> (3.0 development builds,
 <a href="#user-guide--923-gpu-tuning-read-only">9.23</a>): tested only as its test
-build, on made-up system files with its socket in a scratch folder, as a
-normal user. It has not yet run as a real system service.</li>
+build, on made-up system files and a made-up amdgpu driver that records
+every write, with its socket in a scratch folder, as a normal user, and
+against Tux Burner's service on the same requests. It has not yet run as
+a real system service and has <strong>never written to a real graphics
+card</strong>.</li>
 </ul>
 <p><strong>Things to know about the GPU tests:</strong></p>
 <ul>
@@ -4995,18 +5002,37 @@ off, how much speed is added, the top memory speed and the most watts it
 may draw - together with the limits, with <strong>SRS's own GPU
 service</strong> (<code>srs-burnerd</code>, new in 3.0) and with
 <strong>LACT</strong>, the program many people use to set these values.
-New in 2.6. <strong>It only shows. Nothing on this page changes the
-card, and SRS's window never writes to a graphics card.</strong> In SRS
-3.0 this page grows into <strong>SRS Burner</strong>, SRS's own GPU
-tuning: the controls for trying a setting and for searching for a safe
-undervolt or overclock come in a later 3.0 build, and they will work
-only through the GPU service.</p>
+New in 2.6. <strong>The page only shows. Nothing on it changes the card,
+and SRS's window never writes to a graphics card.</strong> In SRS 3.0
+this page grows into <strong>SRS Burner</strong>, SRS's own GPU tuning.
+Its GPU service can already change an AMD card's settings (3.0 phase 3,
+see below); the page's own controls - trying a setting, going back,
+searching for a safe undervolt or overclock - come in the next 3.0
+builds, and they work only through the GPU service.</p>
+<blockquote>
+<p><strong>GPU tuning is at your own risk.</strong> Changing a card's
+voltage, clocks or power limit can freeze the screen, crash programs and
+games, restart the PC and lose unsaved work; results of calculations can
+be wrong without any error message. A raised power limit, or any setting
+that makes the card draw more power or run hotter, can <strong>overheat
+or permanently damage the graphics card, its power cables and
+connectors, and the power supply</strong>. The maker of your card may
+refuse warranty for damage caused by running it outside its factory
+settings. SRS is free software with <strong>no warranty</strong> (GNU
+GPL version 3, sections 15 and 16): you decide, and you alone are
+responsible for what happens. <strong>To undo:</strong> "back to factory
+settings" (below), or switch the PC fully off and on - the card then
+starts at factory settings, unless another program such as LACT applies
+its own.</p>
+</blockquote>
 <p>Open: <strong>Benchmarks &amp; Stress -&gt; GPU Tuning</strong> (the
 tab right after Stress &amp; Burnin), Menu -&gt; Benchmarks &amp; Stress
 -&gt; <strong>GPU Tuning (Read-Only)...</strong>, or
 <code>srs-gui --gui-open=gputune</code>. Command line:
-<code>sysreport-search gpu-tune status</code> (<a
-href="#cli-reference--gpu-tune---gpu-tuning-read-only-26">CLI
+<code>sysreport-search burner status</code>
+(<code>gpu-tune status</code> is the same) and
+<code>sysreport-search burner plan</code> (<a
+href="#cli-reference--burner---srs-burner-gpu-tuning">CLI
 reference</a>).</p>
 <p><strong>The words first.</strong></p>
 <table>
@@ -5037,7 +5063,8 @@ heat, less power, less fan noise; too much makes it unstable</td>
 </tr>
 <tr>
 <td><strong>Power limit</strong></td>
-<td>The most watts the card may draw</td>
+<td>The most watts the card may draw. The <strong>factory power
+limit</strong> is the one it comes with</td>
 </tr>
 <tr>
 <td><strong>OverDrive</strong></td>
@@ -5046,20 +5073,26 @@ heat, less power, less fan noise; too much makes it unstable</td>
 </tr>
 <tr>
 <td><strong>SRS Burner</strong></td>
-<td>SRS 3.0's own GPU tuning: this page and, later, its controls and
-searches</td>
+<td>SRS 3.0's own GPU tuning: this page, its GPU service and, later, its
+controls and searches</td>
 </tr>
 <tr>
 <td><strong>GPU service (<code>srs-burnerd</code>)</strong></td>
 <td>SRS Burner's small helper that runs as root in the background. The
-page asks it about the cards. In later builds it will be the only part
-of SRS that writes to a card, and it holds the safety limits. <strong>In
-this build it only reads</strong></td>
+page asks it about the cards. It is the only part of SRS that writes to
+a card, and it holds the safety limits</td>
+</tr>
+<tr>
+<td><strong>Agreement</strong></td>
+<td>The "GPU tuning is at your own risk" text above. The service changes
+nothing until it has been accepted for it</td>
 </tr>
 <tr>
 <td><strong>Floor / ceiling</strong></td>
-<td>The deepest undervolt (-150 mV) and the highest clock offset (+1000
-MHz) the service will ever write</td>
+<td>The deepest undervolt (<strong>-110 mV</strong>) and the highest
+clock offset (+1000 MHz) the service will ever write. Past <strong>+500
+MHz</strong> (the <em>suggested cap</em>) a change also needs your typed
+confirmation</td>
 </tr>
 <tr>
 <td><strong>LACT</strong></td>
@@ -5072,9 +5105,9 @@ curves</td>
 PC:</p>
 <ol type="1">
 <li><strong>The card</strong>, and one line each for the <strong>GPU
-Service</strong> (not installed? not set up? running? does it serve
-you?) and <strong>LACT</strong> (running? which profile is
-active?).</li>
+Service</strong> (not installed? not set up? running? are its changes
+allowed or locked? does it serve you?) and <strong>LACT</strong>
+(running? which profile is active?).</li>
 <li><strong>Now On The Card</strong> - voltage offset, core clock
 offset, highest memory clock and power limit as they are at this moment,
 and, when LACT runs, whether these are LACT's saved values.</li>
@@ -5083,12 +5116,12 @@ clock, voltage, fan, as they were when the page was read (press
 <strong>Refresh</strong> or F5 to read again; the page does not refresh
 by itself).</li>
 <li><strong>Limits</strong> - with the GPU service running: the deepest
-undervolt it will write (its <em>floor</em>, -150 mV), the deepest a
+undervolt it will write (its <em>floor</em>, -110 mV), the deepest a
 search will suggest (-110 mV), the highest clock offset it will write
-(its <em>ceiling</em>, +1000 MHz) and the point past which SRS will ask
-first (+500 MHz). Always: the ranges the card's driver accepts. The
-driver's range is <strong>not</strong> a safe range: a card can freeze
-far inside it.</li>
+(its <em>ceiling</em>, +1000 MHz) and the point past which a change
+needs your confirmation (+500 MHz). Always: the ranges the card's driver
+accepts. The driver's range is <strong>not</strong> a safe range: a card
+can freeze far inside it.</li>
 <li><strong>LACT's Saved Values</strong> for this card, with anything
 the card is not at marked in orange.</li>
 <li><strong>Changing Settings</strong> - what is missing before a
@@ -5108,12 +5141,15 @@ explains every line.</p>
 <tr>
 <td>AMD, RDNA 4 (RX 9000) with OverDrive switched on</td>
 <td>Everything, read straight from the kernel's files - no other program
-needed; the limits too when the GPU service runs</td>
+needed; the limits too when the GPU service runs. The service can change
+all four values</td>
 </tr>
 <tr>
 <td>AMD, RDNA 3 (RX 7000) with OverDrive switched on</td>
 <td>The same, except that these cards have no core clock offset: the
-page shows their highest core clock instead</td>
+page shows their highest core clock instead. The service changes their
+voltage offset, memory clock and power limit; their highest core clock
+is refused for now</td>
 </tr>
 <tr>
 <td>AMD, older generations</td>
@@ -5137,7 +5173,7 @@ support in the GPU service comes later</td>
 <tr>
 <td>A second card that is asleep</td>
 <td>Named, not read: neither SRS nor its service wakes a card just to
-look at it (<code>gpu-tune status --wake</code> does)</td>
+look at it (<code>burner status --wake</code> does)</td>
 </tr>
 </tbody>
 </table>
@@ -5155,10 +5191,9 @@ step.</strong></p>
 <p><em>In plain words.</em> Changing a graphics card's voltage or clocks
 needs root. SRS keeps its window and command line as your normal user,
 and gives that one job to a small, separate service: the window asks,
-the service checks and (later) writes. That way every safety limit lives
-in one place that no other program can skip.</p>
-<p><em>Setting it up</em> (optional; in this build it only adds the
-limits to the page):</p>
+the service checks and writes. That way every safety limit lives in one
+place that no other program can skip.</p>
+<p><em>Setting it up</em> (optional):</p>
 <ol type="1">
 <li>Install SRS from a package (Arch, Debian / Ubuntu, Fedora /
 openSUSE). The package puts the service on the disk but <strong>switches
@@ -5166,56 +5201,167 @@ nothing on</strong>.</li>
 <li>In a terminal, as yourself:
 <code>pkexec /usr/lib/srs/srs-burnerd --setup</code>. Enter the
 administrator password once. This writes you onto the service's list of
-allowed users and switches the service on.</li>
+allowed users, switches the service on and <strong>shows the
+agreement</strong>. The service now reads; its <strong>changes stay
+locked</strong>.</li>
+<li>Only if you want SRS to be able to change settings: read the
+agreement (<code>/usr/lib/srs/srs-burnerd --agreement</code>), then
+accept it:
+<code>pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1</code>.
+A service set up with an earlier 3.0 build stays read-only until you do
+this.</li>
 <li>Press <strong>Refresh</strong> on the GPU Tuning tab: the
-<strong>GPU Service</strong> line says <em>running (read-only in this
-version)</em>, and <strong>Limits</strong> shows the floor and
-ceiling.</li>
+<strong>GPU Service</strong> line says <em>running (changes allowed,
+inside its limits)</em> or <em>running (changes locked: ...)</em>, and
+<strong>Limits</strong> shows the floor and ceiling.</li>
 </ol>
 <p>To switch it off again:
 <code>pkexec /usr/lib/srs/srs-burnerd --remove</code>. To let another
 user in, that user runs the set-up command too;
 <code>--remove --user NAME</code> takes one user off the list.</p>
-<p><em>What it can and cannot do in this build.</em> It answers three
-questions - "what are you?", "what can these cards do?", "what do their
-sensors read?" - and nothing else. It has no request that changes a
-card. It answers only the users on its list (in
+<p><em>What it does before every change</em> (in this order; the first
+check that fails refuses the whole change, and nothing is written):</p>
+<ol type="1">
+<li>The agreement is accepted, and its limits file (if there is one) can
+be trusted.</li>
+<li>Tux Burner's service is not running at the same time (two GPU
+services must not change one card).</li>
+<li><strong>The right card:</strong> the service finds the card itself
+by its PCI address and compares its four PCI ids with the ones the
+request names. A request can never name a file, a command or a
+limit.</li>
+<li><strong>LACT:</strong> while LACT runs, a change is refused unless
+it is asked as a test ("Test anyway"); LACT puts its own values back at
+its next apply.</li>
+<li><strong>The driver's own range</strong> for the value. If the driver
+does not report a range, the change is refused.</li>
+<li><strong>The floor:</strong> no voltage offset below -110 mV, and
+never a positive one (no overvolt).</li>
+<li><strong>The ceiling:</strong> no core clock offset above +1000 MHz;
+above +500 MHz only when you confirmed it.</li>
+<li><strong>The power limit:</strong> never above the card's own maximum
+- there is no setting for more. Above the factory power limit only when
+you confirmed it (you type the number). Lowering it is the safe
+direction.</li>
+</ol>
+<p><em>How it writes.</em> One change at a time; the kernel's own
+commands in a fixed order - memory clock, core clock offset, voltage
+offset, commit, power limit last (on some cards a commit resets the
+power limit, so the service checks it after the commit and writes it
+back). A value the card already has is not written again. Then it
+<strong>reads every value back</strong>. If one does not read as
+written, the change fails ("another program may be changing this card")
+and the earlier values are put back - but never a value outside SRS's
+limits. Example: my card ran at -121 mV set by LACT, which is below
+SRS's -110 mV floor; if a change failed, SRS would not write -121 mV
+back, and it says so. <strong>Back to factory settings</strong> uses the
+driver's own reset and then the factory power limit.</p>
+<p><em>Options</em> (administrator):</p>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pkexec /usr/lib/srs/srs-burnerd --setup [--user NAME]</code></td>
+<td>Lets a user ask the service, switches it on; changes stay
+locked</td>
+</tr>
+<tr>
+<td><code>pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1</code></td>
+<td>Accepts the agreement (version 1): unlocks changes</td>
+</tr>
+<tr>
+<td><code>pkexec /usr/lib/srs/srs-burnerd --set-limit voltage-floor=MV</code></td>
+<td>Moves the floor (-500 .. 0 mV). Past -110 mV: a strong warning, and
+nothing changes without <code>--i-accept-the-risk</code></td>
+</tr>
+<tr>
+<td><code>pkexec /usr/lib/srs/srs-burnerd --set-limit sclk-ceiling=MHZ</code></td>
+<td>Moves the ceiling (0 .. 5000 MHz). Past +1000 MHz: the same</td>
+</tr>
+<tr>
+<td><code>... --set-limit voltage-floor=default</code> (or
+<code>sclk-ceiling=default</code>)</td>
+<td>Puts a limit back</td>
+</tr>
+<tr>
+<td><code>/usr/lib/srs/srs-burnerd --limits</code> /
+<code>--agreement</code></td>
+<td>Shows the limits in force / the agreement</td>
+</tr>
+<tr>
+<td><code>pkexec /usr/lib/srs/srs-burnerd --remove</code></td>
+<td>Switches the service off and removes its list of users</td>
+</tr>
+</tbody>
+</table>
+<p><em>Trying it from the command line without changing anything:</em>
+<code>sysreport-search burner plan --voltage-offset -100</code> (or
+<code>--sclk-offset</code>, <code>--mclk</code>,
+<code>--power-limit</code>, <code>--factory</code>) prints exactly what
+the service would write, in its order and by its checks, with the
+warnings - and writes nothing. Applying a change from the window or the
+command line comes in the next 3.0 build, with a warning for every
+power-limit and voltage change and a typed confirmation past the
+limits.</p>
+<p><em>What it cannot do yet:</em> change RDNA 3's highest core clock,
+older AMD tables, NVIDIA or Intel cards; the fan curve; tuning sessions
+that put the card back by themselves after a crash; the reset watch;
+profiles and a start-up profile. These come in later 3.0 builds.</p>
+<p><em>Who may ask.</em> It answers only the users on its list (in
 <code>/etc/srs-burner/srs-burnerd.conf</code>); with nobody on the list
 it answers nobody, not even root. It looks at the list again before
 every answer, so taking a user off works at once. Removing the SRS
 package switches the service off; the list stays in
 <code>/etc/srs-burner/</code> until you delete it. It never wakes a card
-the kernel has powered down. It runs with no special rights beyond being
-root, no network and a read-only view of the disk. Full details:
-<code>man 8 srs-burnerd</code>.</p>
+the kernel has powered down just to look at it. It runs with <strong>no
+special rights</strong> beyond being root (no capabilities), no network,
+and a read-only view of the disk except the card's device files. Full
+details: <code>man 8 srs-burnerd</code>.</p>
 <p><em>If something is wrong,</em> the <strong>Changing
 Settings</strong> part says what, in plain words (not set up, not
-allowed, the service is from another SRS version and needs a restart,
-...); the <a href="#sections-tools--gpu-tuning">Section Reference</a>
-lists every message with what to do.</p>
+allowed, changes locked, the service is from another SRS version and
+needs a restart, ...); the <a
+href="#sections-tools--gpu-tuning">Section Reference</a> lists every
+message with what to do.</p>
 <p><em>Tux Burner.</em> SRS 2.6 and 2.7 asked Tux Burner's service here.
 SRS 3.0 brings its own instead (SRS Burner replaces Tux Burner), so the
 page no longer asks Tux Burner at all. If Tux Burner's service is still
-running, <code>srs-burnerd --setup</code> mentions it.</p>
+running, <code>srs-burnerd --setup</code> mentions it and the service
+refuses every change until it is stopped.</p>
 <p><strong>What SRS does and does not do here.</strong></p>
 <ul>
 <li>The window <strong>reads</strong> the kernel's files, asks the GPU
 service two read questions ("what is your status?" and "what can these
-cards do?") and reads LACT's settings file.</li>
-<li>It <strong>never</strong> writes to the card, never contacts LACT's
-service and never edits LACT's file. The service itself, in this build,
-has no request that writes.</li>
+cards do?") and reads LACT's settings file. <code>burner plan</code>
+does the same.</li>
+<li>The window <strong>never</strong> writes to the card, never contacts
+LACT's service and never edits LACT's file. Only the service writes, and
+only as described above.</li>
 <li>A value it cannot know is left empty ("not available", "kept by
 SRS's GPU service"), not guessed.</li>
 </ul>
-<p><strong>Tested on one real card only.</strong> I built and tested
-this page with made-up system files, a test build of the GPU service and
-a stand-in for odd answers. On my own card (Radeon RX 9070 XT, with
-LACT) <code>gpu-tune status</code> was read and showed the same settings
-as LACT. The GPU service has not yet run as a real system service on any
-PC. Other AMD generations, NVIDIA, Intel and laptops with two graphics
-cards may show something odd; if you see it, please open an issue with
-what the page showed.</p>
+<p><strong>Glossary for this page:</strong> <em>agreement</em>,
+<em>ceiling</em>, <em>factory power limit</em>, <em>floor</em>, <em>LACT
+gate</em>, <em>limits file</em>, <em>read-back</em>, <em>write
+order</em>, <em>srs-burnerd</em> - see the <a
+href="#glossary">Glossary</a>.</p>
+<p><strong>Tested on made-up cards and one real card read-only.</strong>
+I built and tested this page and the service with made-up system files,
+a made-up amdgpu driver that behaves like the real one and records every
+write, a test build of the GPU service, Tux Burner's service as a
+reference, and a stand-in for odd answers. On my own card (Radeon RX
+9070 XT, with LACT) <code>gpu-tune status</code> was read and showed the
+same settings as LACT. The GPU service has not yet run as a real system
+service on any PC and <strong>has never written to a real card</strong>:
+the first real change is a check I still have to do. Other AMD
+generations, NVIDIA, Intel and laptops with two graphics cards may show
+something odd or have bugs; if you see it, please open an issue with
+what the page showed and which card it was.</p>
 <h2 id="user-guide--10-options">10. Options</h2>
 <p><strong>Menu -&gt; Options</strong> (in the main window's menu, the
 classic Menu and the tray's SRS Menu). All are saved in
@@ -33013,17 +33159,20 @@ service</strong> (<code>srs-burnerd</code>) is set up, and whether
 is running. <strong>It only shows.</strong> Nothing on this page changes
 the card, and SRS's window never writes to a graphics card. (New in 2.6.
 In 3.0 this page grows into <strong>SRS Burner</strong>, SRS's own GPU
-tuning; in this development build its service is there but only reads,
-and the controls for trying and searching settings come in a later
-build.)</p>
+tuning. In this development build its service, <code>srs-burnerd</code>,
+can already change an AMD card's settings - inside strict limits, after
+you accept its agreement - but the page's controls for trying and
+searching settings come in the next build;
+<code>sysreport-search burner plan</code> shows what the service would
+write.)</p>
 <p>Open it: <strong>Benchmarks &amp; Stress -&gt; GPU Tuning</strong>
 (the tab right after Stress &amp; Burnin), Menu -&gt; Benchmarks &amp;
 Stress -&gt; <strong>GPU Tuning (Read-Only)...</strong>,
 <code>srs-gui --gui-open=gputune</code>, or on the command line
-<code>sysreport-search gpu-tune status</code>. The page is read once
-when it opens; press <strong>Refresh</strong> (F5) to read it again. It
-does not refresh by itself, so that it never keeps a graphics card
-awake.</p>
+<code>sysreport-search burner status</code> (or
+<code>gpu-tune status</code>). The page is read once when it opens;
+press <strong>Refresh</strong> (F5) to read it again. It does not
+refresh by itself, so that it never keeps a graphics card awake.</p>
 <p><strong>What you see.</strong> One block per graphics card, headed by
 the card's name.</p>
 <table>
@@ -33043,9 +33192,11 @@ and its driver</td>
 <td><strong>GPU Service</strong></td>
 <td>SRS's GPU service (<code>srs-burnerd</code>): <em>not installed</em>
 / <em>installed, not set up (or not running)</em> / <em>srs-burnerd
-2.99.0 running (read-only in this version)</em> / <em>running, but it
-does not serve this user</em> / <em>running, but not set up for any
-user</em> / a version this SRS cannot use</td>
+2.99.0 running (changes allowed, inside its limits)</em> / <em>...
+(changes locked: the agreement is not accepted)</em> / <em>... (changes
+locked: its limits file cannot be used)</em> / <em>running, but it does
+not serve this user</em> / <em>running, but not set up for any user</em>
+/ a version this SRS cannot use</td>
 </tr>
 <tr>
 <td><strong>LACT</strong></td>
@@ -33054,8 +33205,9 @@ profile's name</td>
 </tr>
 <tr>
 <td><strong>Settings Back End</strong></td>
-<td><em>SRS's GPU service (srs-burnerd), AMD OverDrive, read-only</em>
-when the service knows this AMD card. Missing otherwise</td>
+<td><em>SRS's GPU service (srs-burnerd), AMD OverDrive</em> when the
+service knows this AMD card (with <em>, changes locked</em> while its
+changes are locked). Missing otherwise</td>
 </tr>
 </tbody>
 </table>
@@ -33116,9 +33268,11 @@ not report them).</p>
 <tr>
 <td><strong>Lowest Allowed Voltage Offset</strong></td>
 <td>SRS Burner's <em>floor</em>: the deepest undervolt its service will
-ever write (default -150 mV). Shown when the GPU service runs and serves
-you; without it the line says "kept by SRS's GPU service (not known
-without it)" - SRS does not guess it</td>
+ever write (default -110 mV; an administrator can move it with
+<code>srs-burnerd --set-limit</code>, past the default only with a
+strong warning). Shown when the GPU service runs and serves you; without
+it the line says "kept by SRS's GPU service (not known without it)" -
+SRS does not guess it</td>
 </tr>
 <tr>
 <td><strong>Deepest Suggested Voltage Offset</strong></td>
@@ -33133,7 +33287,8 @@ write (default +1000 MHz)</td>
 </tr>
 <tr>
 <td><strong>Suggested Core Clock Offset Cap</strong></td>
-<td>Past this (default +500 MHz) SRS will ask before it goes on</td>
+<td>Past this (default +500 MHz) a change needs your typed confirmation;
+the service refuses a request that does not say you gave it</td>
 </tr>
 <tr>
 <td><strong>Driver Range, Voltage Offset / Core Clock Offset / Memory
@@ -33173,9 +33328,27 @@ packages for Arch, Debian / Ubuntu and Fedora / openSUSE have it</td>
 <td>"SRS's GPU service is installed but not set up."</td>
 <td>Installing SRS never switches the service on. Run the command shown,
 <code>pkexec /usr/lib/srs/srs-burnerd --setup</code> (one administrator
-password): it lets you ask the service and switches it on.
-<code>--remove</code> switches it off again. In this version the service
-only reads, so this only adds the limits to the page</td>
+password): it lets you ask the service and switches it on;
+<code>--remove</code> switches it off again. It then only reads:
+<strong>changes stay locked</strong> until you accept the GPU tuning
+agreement with <code>--setup --accept-agreement=1</code> (the command
+shows the agreement first)</td>
+</tr>
+<tr>
+<td>"changes are locked: the GPU tuning agreement has not been accepted
+..."</td>
+<td>The service reads but changes nothing. Read the agreement
+(<code>/usr/lib/srs/srs-burnerd --agreement</code>); to accept it:
+<code>pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1</code>.
+GPU tuning is at your own risk (see Background)</td>
+</tr>
+<tr>
+<td>"changes are locked: ... limits file ..."</td>
+<td><code>/etc/srs-burner/limits.conf</code> is not root's alone, is a
+link, or holds something the service does not know: it then changes
+nothing, on purpose. Put the defaults back with
+<code>pkexec /usr/lib/srs/srs-burnerd --set-limit voltage-floor=default</code>
+(and <code>sclk-ceiling=default</code>)</td>
 </tr>
 <tr>
 <td>"The GPU service's socket is there, but nobody answers."</td>
@@ -33228,8 +33401,8 @@ points instead of offsets. Not supported yet</td>
 <td>"This card is asleep ..."</td>
 <td>A second graphics card that the kernel powered down to save energy.
 Neither SRS nor its service wakes it just to read it;
-<code>sysreport-search gpu-tune status --wake</code> reads it
-anyway</td>
+<code>sysreport-search burner status --wake</code> reads it anyway. (A
+change wakes it: the service reads a card before it changes it)</td>
 </tr>
 </tbody>
 </table>
@@ -33247,9 +33420,12 @@ driver ranges <code>-200 .. 0 mV</code>, <code>-500 .. +1000 MHz</code>,
 runs: another program changed the card after LACT applied its profile,
 or LACT has not applied yet. Switching the profile in LACT, or a reboot,
 puts LACT's values back.</li>
-<li><strong>A voltage offset below the floor (-150 mV)</strong>, or a
-clock offset near the top of the driver range: far past what is usually
-stable. Expect screen freezes and program crashes under load.</li>
+<li><strong>A voltage offset below the floor (-110 mV)</strong>, for
+example set by LACT, or a clock offset near the top of the driver range:
+past what SRS will write. SRS's service does not write such a value (not
+even to put it back after a failed change) unless an administrator moved
+the floor. Far past it, expect screen freezes and program crashes under
+load.</li>
 <li><strong>Every setting "not available"</strong> on an AMD card: the
 driver shows no OverDrive table (see the table above).</li>
 </ul>
@@ -33295,10 +33471,15 @@ questions: <code>status</code> and <code>gpu_capabilities</code>
 </tr>
 </tbody>
 </table>
-<p>Nothing is written anywhere. The window sends the GPU service only
-those two read questions, and the service itself has, in this version,
-no request at all that changes something. SRS never contacts LACT's
-service and never edits LACT's settings file.</p>
+<p>Nothing is written anywhere by this page or
+<code>burner status</code> / <code>burner plan</code>. The window sends
+the GPU service only those two read questions. The service itself is the
+one part of SRS that changes a card (3.0 phase 3): the card's
+<code>pp_od_clk_voltage</code> and <code>power1_cap</code> only, after
+its checks (agreement, card identity, LACT, driver range, floor,
+ceiling, power never above the card's maximum), in a fixed order, with
+every value read back - see <code>man 8 srs-burnerd</code>. SRS never
+contacts LACT's service and never edits LACT's settings file.</p>
 <p><strong>Background.</strong> A graphics chip is shipped with more
 voltage than most samples need, so that every chip of the series works.
 Taking some of it away (<em>undervolting</em>) makes the card cooler,
@@ -33309,19 +33490,26 @@ safe amount differs from card to card, which is why it has to be tested,
 not copied. On Linux the amdgpu driver exposes these settings as one
 text file (the OverDrive table); <strong>LACT</strong> is the usual
 program for setting them every day. SRS 3.0 brings its own tuning,
-<strong>SRS Burner</strong>: the window will plan and show, and only its
-small root service <code>srs-burnerd</code> will write to the card,
-behind safety limits it checks itself (the floor and ceiling above).
-SRS's own <a href="#sections-tools--gpu-burnin">GPU Burnin</a> will be the test that
-judges a setting. Earlier versions (2.6, 2.7) asked Tux Burner's service
-instead; SRS Burner replaces it.</p>
+<strong>SRS Burner</strong>: the window plans and shows, and only its
+small root service <code>srs-burnerd</code> writes to the card, behind
+safety limits it checks itself (the floor and ceiling above, the card's
+own power maximum). <strong>GPU tuning is at your own risk</strong>: a
+wrong setting can freeze the screen, crash programs, restart the PC and
+give silently wrong results, and a raised power limit can overheat or
+permanently damage the card, its power cables and connectors, and the
+power supply; the card's maker may refuse warranty. Switching the PC
+fully off and on returns the card to factory settings. SRS's own <a
+href="#sections-tools--gpu-burnin">GPU Burnin</a> will be the test that judges a
+setting. Earlier versions (2.6, 2.7) asked Tux Burner's service instead;
+SRS Burner replaces it.</p>
 <p>Tested on one real card only: this page was built and tested with
-made-up system files, a test build of the GPU service and a fake
-service; on the author's Radeon RX 9070 XT (with LACT) its status was
-read and showed the same settings as LACT. The GPU service itself has
-not yet run as a real system service. Other AMD generations, NVIDIA,
-Intel and laptops with two graphics cards may show something odd; please
-report it.</p>
+made-up system files, a test build of the GPU service (on a made-up
+amdgpu driver that records every write) and a fake service; on the
+author's Radeon RX 9070 XT (with LACT) its status was read and showed
+the same settings as LACT. The GPU service itself has not yet run as a
+real system service and has never written to a real card. Other AMD
+generations, NVIDIA, Intel and laptops with two graphics cards may show
+something odd; please report it.</p>
 <hr />
 <h2 id="sections-tools--gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl">GPU Compute: Vulkan
 vs HIP vs CUDA vs OpenCL</h2>
@@ -36500,9 +36688,9 @@ every command, including <code>-save</code>, <code>--list</code>,
 <code>prime</code>, <code>cachemem</code>, <code>storage</code>,
 <code>os-latency</code>, <code>compute</code>, <code>work</code>,
 <code>net</code>, <code>gpu</code>, <code>gpu-burn</code>,
-<code>gpu-compare</code>, <code>gpu-tune</code>,
-<code>cuda-toolkit</code>, <code>gpu-top</code> (also
-<code>big-top</code>), <code>ir</code> and
+<code>gpu-compare</code>, <code>gpu-tune</code> (also
+<code>burner</code>), <code>cuda-toolkit</code>, <code>gpu-top</code>
+(also <code>big-top</code>), <code>ir</code> and
 <code>update-lists</code>.</p>
 </blockquote>
 <blockquote>
@@ -36536,7 +36724,8 @@ sysreport-search net [--local] [--internet] [--seconds S] [--streams N] [--sampl
 sysreport-search gpu [--device N] [--seconds S] [--only fp32,fp16,fp64,int32,read,write,copy,upload,download,latency] [--mem-mib M] [--list] [--yes]
 sysreport-search gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64] [--limit C] [--accept-high-limit] [--list] [--yes] [--json] [--json-live] [--watch-kernel]
 sysreport-search gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]
-sysreport-search gpu-tune status [--json] [--pci ADDR | --all] [--wake]
+sysreport-search burner status [--json] [--pci ADDR | --all] [--wake]          (gpu-tune = burner)
+sysreport-search burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--factory] [--override-lact] [--past-suggested-cap] [--above-factory-power] [--wake] [--json]
 sysreport-search cuda-toolkit [--check|--install|--ask-again|--never-ask]
 sysreport-search update-lists [--list] [--yes]
 sysreport-search ir [--status|--list|--send REMOTE BUTTON|--send-code HEX|--learn [--save REMOTE BUTTON]|--probe|--reset|--export FILE|--import FILE] [--repeat N] [--dry-run] [--yes]
@@ -36547,7 +36736,9 @@ srs-gui --power-recorder
 srs-root [--user NAME]
 srs-root --acpi-eval METHOD [ARG...]
 srs-root -h | --help
-/usr/lib/srs/srs-burnerd --setup [--user NAME] | --remove [--user NAME] | --paths | --version | --help   (3.0; as root: pkexec)
+/usr/lib/srs/srs-burnerd --setup [--user NAME] [--accept-agreement=1] | --remove [--user NAME]   (3.0; as root: pkexec)
+/usr/lib/srs/srs-burnerd --set-limit voltage-floor=MV|sclk-ceiling=MHZ|NAME=default [--i-accept-the-risk]   (as root: pkexec)
+/usr/lib/srs/srs-burnerd --agreement | --limits | --paths | --version | --help
 srs-sysreport</code></pre>
 <hr />
 <h2 id="cli-reference--information-commands-safe-read-only">Information commands (safe,
@@ -36556,7 +36747,7 @@ read-only)</h2>
 <p>Prints the usage text: every command, <code>-save</code>,
 <code>--list</code>, <code>guide</code>, the load commands and the
 <code>srs-gui</code> start options. Exit code 0.</p>
-<pre><code>usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cuda-toolkit,gpu-top,big-top,ir,update-lists} ...
+<pre><code>usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists} ...
 
 SIV-style search for the native system report (srs-sysreport).
 
@@ -36579,8 +36770,9 @@ System information items (SIV syntax; quote the argument in zsh/fish, [..] is a 
         --print only shows the section and the command that would run
 
 Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only when you ask):
-  burn [--threads N | --cpus 0,2,5] [--seconds S] [--mode same|swap] [--load NAME] [--limit C] [--accept-high-limit] [--cool S] [--cycles N] [--memory N [--memory-mb MB]] [--sync N] [--disk N [--disk-mb MB]] [--disk-dir DIR]
-        CPU burn-in with a temperature limit (default 10 s, limit 90 C)
+  burn [--threads N | --cpus 0,2,5] [--seconds S] [--mode same|swap] [--load whetstone|matmul|sha256|sqrt] [--limit C]
+       [--accept-high-limit] [--cool S] [--cycles N] [--memory N [--memory-mb MB]] [--sync N] [--disk N [--disk-mb MB]] [--disk-dir DIR]
+        CPU burn-in with a temperature limit (default 10 s, limit 90 C); optional memory, sync and disk-write loads
   bench {ac,as,dd,dw,ec,ep,lc,lp,pc,pp} [--seconds S] [--yes]
         Dhrystone / Whetstone in a SIV benchmark mode (S = 0.1..60 s per measurement);
         asks first, --yes starts at once
@@ -36644,11 +36836,14 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         GPU Compute comparison: the same tests (matrix multiply with the own kernel and the vendor
         library, multiply-add, copy, upload / download, launch time) through every installed back end
         on the same GPU, side by side: fastest marked, % of Vulkan; asks first, --yes starts at once
-  gpu-tune status [--json] [--pci ADDR | --all] [--wake]
-        GPU Tuning, read-only: what the graphics card is set to right now (voltage offset, clock offset,
-        memory clock, power limit), the driver&#39;s ranges, the limits and state of SRS&#39;s GPU service
-        (srs-burnerd), LACT&#39;s state and saved values. It only reads (the kernel&#39;s files, two read requests to
-        srs-burnerd); it never changes a setting. In this version srs-burnerd only reads too
+  burner status [--json] [--pci ADDR | --all] [--wake]      (gpu-tune status is the same command)
+        SRS Burner (GPU Tuning), read-only: what the graphics card is set to right now (voltage offset, clock
+        offset, memory clock, power limit), the driver&#39;s ranges, the limits and state of SRS&#39;s GPU service
+        (srs-burnerd), LACT&#39;s state and saved values. It only reads; it never changes a setting
+  burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--factory]
+              [--override-lact] [--past-suggested-cap] [--above-factory-power] [--wake] [--json]
+        what SRS&#39;s GPU service would write for these values, in its own order and by its own checks
+        (driver range, undervolt floor, clock ceiling, factory power limit, LACT); changes nothing
   cuda-toolkit [--check|--install|--ask-again|--never-ask]
         the optional NVIDIA CUDA toolkit (its runtime compiler, NVRTC): whether it is installed, what it
         is for, the install command for this distribution; --install runs that command after you type
@@ -37133,30 +37328,35 @@ GRBM), <code>libdrm.so.2</code> (<code>--drm-info</code>) and
 <code>--json</code>, a <code>--device</code> that does not exist, or
 <code>--device N</code> on a sleeping card without
 <code>--wake</code>.</p>
-<h3 id="cli-reference--gpu-tune---gpu-tuning-read-only-26"><code>gpu-tune</code> - GPU
-Tuning (read-only, 2.6)</h3>
-<pre><code>sysreport-search gpu-tune status [--json] [--pci ADDR | --all] [--wake]</code></pre>
+<h3 id="cli-reference--burner---srs-burner-gpu-tuning"><code>burner</code> - SRS Burner
+(GPU Tuning)</h3>
+<pre><code>sysreport-search burner status [--json] [--pci ADDR | --all] [--wake]
+sysreport-search burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W]
+                             [--factory] [--override-lact] [--past-suggested-cap] [--above-factory-power] [--wake] [--json]</code></pre>
+<p><code>burner</code> is the 3.0 name; <code>gpu-tune</code> is the
+same command and keeps working.</p>
+<h4 id="cli-reference--burner-status"><code>burner status</code></h4>
 <p>Shows what a graphics card is <strong>set to right now</strong> -
 voltage offset, core clock offset, highest memory clock, power limit -
 the driver's own ranges, the live readings, the state of <strong>SRS's
 GPU service</strong> <code>srs-burnerd</code> (3.0; with the limits it
-reports), and whether <strong>LACT</strong> runs, with LACT's saved
-values for the card and whether the card is at them. The same text as
-the <strong>GPU Tuning</strong> tab (<a
-href="#sections-tools--gpu-tuning">tools.md</a> explains every
-line).</p>
+reports and whether its changes are locked), and whether
+<strong>LACT</strong> runs, with LACT's saved values for the card and
+whether the card is at them. The same text as the <strong>GPU
+Tuning</strong> tab (<a href="#sections-tools--gpu-tuning">tools.md</a>
+explains every line).</p>
 <p><strong>It only reads</strong>, and it does not ask before it starts,
 because it loads nothing and changes nothing: it reads the kernel's
 files under <code>/sys</code>, sends two read requests to srs-burnerd's
 socket (<code>status</code> and <code>gpu_capabilities</code> - SRS's
 window and command line have no code that sends anything else) and reads
 LACT's settings file. It never changes a clock, a voltage, a power limit
-or a fan and never contacts LACT's service. <code>status</code> is the
-only <code>gpu-tune</code> command in this version; the commands that
-will change a setting through srs-burnerd (<code>apply</code>,
-<code>auto-uv</code>, <code>restore</code> ...) answer "not in this
-version" and exit with 2. (2.6 and 2.7 asked Tux Burner's service here;
-3.0 no longer does.)</p>
+or a fan and never contacts LACT's service. The commands that will
+change a setting through srs-burnerd (<code>apply</code>,
+<code>agree</code>, <code>auto-uv</code>, <code>restore</code> ...) come
+in the next 3.0 build; in this one they answer "not in this build" and
+exit with 2. (2.6 and 2.7 asked Tux Burner's service here; 3.0 no longer
+does.)</p>
 <table>
 <thead>
 <tr>
@@ -37198,15 +37398,15 @@ class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--c
 <span id="cli-reference--cb16-4"><a href="#cli-reference--cb16-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;live&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">27</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">31</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">33</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">63</span><span class="fu">,</span><span class="dt">&quot;vddgfx_mv&quot;</span><span class="fu">:</span><span class="dv">700</span><span class="fu">,</span><span class="dt">&quot;fan_rpm&quot;</span><span class="fu">:</span><span class="dv">589</span><span class="fu">},</span></span>
 <span id="cli-reference--cb16-5"><a href="#cli-reference--cb16-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;ranges&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_offset_mv&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">-200</span><span class="ot">,</span><span class="dv">0</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;sclk_offset_mhz&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">-500</span><span class="ot">,</span><span class="dv">1000</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;sclk_mhz&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;mclk_mhz&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">97</span><span class="ot">,</span><span class="dv">1500</span><span class="ot">]</span><span class="fu">,</span></span>
 <span id="cli-reference--cb16-6"><a href="#cli-reference--cb16-6" aria-hidden="true" tabindex="-1"></a>           <span class="dt">&quot;power_cap_w&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">212</span><span class="ot">,</span><span class="dv">374</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;power_cap_default_w&quot;</span><span class="fu">:</span><span class="dv">304</span><span class="fu">},</span></span>
-<span id="cli-reference--cb16-7"><a href="#cli-reference--cb16-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;limits&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-150</span><span class="fu">,</span><span class="dt">&quot;voltage_floor_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;suggest_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span></span>
+<span id="cli-reference--cb16-7"><a href="#cli-reference--cb16-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;limits&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;voltage_floor_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;suggest_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span></span>
 <span id="cli-reference--cb16-8"><a href="#cli-reference--cb16-8" aria-hidden="true" tabindex="-1"></a>           <span class="dt">&quot;sclk_ceiling_mhz&quot;</span><span class="fu">:</span><span class="dv">1000</span><span class="fu">,</span><span class="dt">&quot;sclk_ceiling_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;sclk_suggested_cap_mhz&quot;</span><span class="fu">:</span><span class="dv">500</span><span class="fu">},</span></span>
 <span id="cli-reference--cb16-9"><a href="#cli-reference--cb16-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;service&quot;</span><span class="fu">:{</span><span class="dt">&quot;installed&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;program&quot;</span><span class="fu">:</span><span class="st">&quot;/usr/lib/srs/srs-burnerd&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;running&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;2.99.0&quot;</span><span class="fu">,</span><span class="dt">&quot;build&quot;</span><span class="fu">:</span><span class="st">&quot;2.99.0&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-10"><a href="#cli-reference--cb16-10" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;mode&quot;</span><span class="fu">:</span><span class="st">&quot;read-only&quot;</span><span class="fu">,</span><span class="dt">&quot;protocol&quot;</span><span class="fu">:</span><span class="st">&quot;1.0&quot;</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;test_build&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;serves_this_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-11"><a href="#cli-reference--cb16-11" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;missing_capabilities&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="st">&quot;amd-tuning-v1&quot;</span><span class="ot">,</span><span class="st">&quot;amd-lact-gate-v1&quot;</span><span class="ot">,</span><span class="st">&quot;amd-sclk-ceiling-v1&quot;</span><span class="ot">,</span><span class="st">&quot;gpu-reset-events-v1&quot;</span><span class="ot">,</span><span class="st">&quot;tuning-session-v1&quot;</span><span class="ot">]</span><span class="fu">},</span></span>
+<span id="cli-reference--cb16-10"><a href="#cli-reference--cb16-10" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;mode&quot;</span><span class="fu">:</span><span class="st">&quot;read-only&quot;</span><span class="fu">,</span><span class="dt">&quot;protocol&quot;</span><span class="fu">:</span><span class="st">&quot;1.1&quot;</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;test_build&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;serves_this_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span></span>
+<span id="cli-reference--cb16-11"><a href="#cli-reference--cb16-11" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;missing_capabilities&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="st">&quot;gpu-reset-events-v1&quot;</span><span class="ot">,</span><span class="st">&quot;tuning-session-v1&quot;</span><span class="ot">]</span><span class="fu">},</span></span>
 <span id="cli-reference--cb16-12"><a href="#cli-reference--cb16-12" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;lact&quot;</span><span class="fu">:{</span><span class="dt">&quot;running&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;active_profile&quot;</span><span class="fu">:</span><span class="st">&quot;123&quot;</span><span class="fu">,</span></span>
 <span id="cli-reference--cb16-13"><a href="#cli-reference--cb16-13" aria-hidden="true" tabindex="-1"></a>         <span class="dt">&quot;active_values&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_offset_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;sclk_offset_mhz&quot;</span><span class="fu">:</span><span class="dv">300</span><span class="fu">,</span><span class="dt">&quot;mclk_max_mhz&quot;</span><span class="fu">:</span><span class="dv">1375</span><span class="fu">,</span><span class="dt">&quot;power_cap_w&quot;</span><span class="fu">:</span><span class="dv">374</span><span class="fu">},</span></span>
 <span id="cli-reference--cb16-14"><a href="#cli-reference--cb16-14" aria-hidden="true" tabindex="-1"></a>         <span class="dt">&quot;matches_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;config_sha256&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">},</span></span>
-<span id="cli-reference--cb16-15"><a href="#cli-reference--cb16-15" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;can_write&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;why_not&quot;</span><span class="fu">:</span><span class="st">&quot;this version of SRS&#39;s GPU service only reads (not yet: ...)&quot;</span><span class="fu">}</span></span></code></pre></div>
+<span id="cli-reference--cb16-15"><a href="#cli-reference--cb16-15" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;can_write&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;why_not&quot;</span><span class="fu">:</span><span class="st">&quot;SRS&#39;s GPU service has changes locked: changes are locked: the GPU tuning agreement has not been accepted ...&quot;</span><span class="fu">}</span></span></code></pre></div>
 <table>
 <thead>
 <tr>
@@ -37240,12 +37440,22 @@ card, else <code>null</code></td>
 <td><code>limits.*</code></td>
 <td>SRS Burner's limits as the GPU service reports them: the deepest
 voltage offset it will write (<code>voltage_floor_mv</code>, default
--150) and the deepest a search suggests (<code>suggest_floor_mv</code>,
--110), the highest core clock offset it will write
-(<code>sclk_ceiling_mhz</code>, +1000) and the point past which SRS asks
-first (<code>sclk_suggested_cap_mhz</code>, +500); <code>*_source</code>
-= <code>default</code>. All <code>null</code> without the service, and
-for cards that are not AMD</td>
+<strong>-110</strong>, the owner's rule) and the deepest a search
+suggests (<code>suggest_floor_mv</code>, -110), the highest core clock
+offset it will write (<code>sclk_ceiling_mhz</code>, +1000) and the
+point past which a change needs a confirmation
+(<code>sclk_suggested_cap_mhz</code>, +500); <code>*_source</code> =
+<code>default</code>, or <code>file</code> when set in
+<code>/etc/srs-burner/limits.conf</code>. All <code>null</code> without
+the service, when its limits file cannot be used, and for cards that are
+not AMD</td>
+</tr>
+<tr>
+<td><code>service.mode</code></td>
+<td><code>tuning</code> (the service may change settings) or
+<code>read-only</code> (changes locked: no agreement accepted, or a
+limits file that cannot be used; or a service without the write
+path)</td>
 </tr>
 <tr>
 <td><code>service.state</code></td>
@@ -37270,8 +37480,8 @@ not safe, so it lets nobody in)</td>
 </tr>
 <tr>
 <td><code>service.missing_capabilities</code></td>
-<td>Abilities that changing settings will need and this service does not
-have yet (all of them in this version: it only reads)</td>
+<td>Abilities later 3.0 builds will use that this service does not have
+yet (in this build: the reset watch and the tuning session)</td>
 </tr>
 <tr>
 <td><code>lact.active_values</code></td>
@@ -37291,9 +37501,10 @@ whether it changed)</td>
 </tr>
 <tr>
 <td><code>can_write</code>, <code>why_not</code></td>
-<td>Always <code>false</code> in this version; <code>why_not</code>
-names the first thing missing (the service, its set-up, this card), else
-that the service only reads</td>
+<td>Always <code>false</code> in this build (the window and command line
+get their controls in the next one); <code>why_not</code> names the
+first thing missing (the service, its set-up, the agreement, this
+card)</td>
 </tr>
 </tbody>
 </table>
@@ -37301,17 +37512,109 @@ that the service only reads</td>
 <code>service</code>; <code>now.mclk_offset_mhz</code> and
 <code>ranges.mclk_offset_mhz</code> (NVIDIA through Tux Burner) are
 gone; <code>limits</code> gained <code>sclk_ceiling_source</code> and
-<code>sclk_suggested_cap_mhz</code>.</p>
+<code>sclk_suggested_cap_mhz</code>; the floor default is -110 mV;
+protocol 1.1.</p>
+<h4
+id="cli-reference--burner-plan---what-srss-gpu-service-would-write-30"><code>burner plan</code>
+- what SRS's GPU service would write (3.0)</h4>
+<p>Shows the writes <code>srs-burnerd</code> would make for the values
+you name, <strong>in the service's own order</strong> (memory clock,
+core clock offset, voltage offset, commit, power limit last) and
+<strong>by the service's own checks</strong> - the same code
+(<code>burner_plan.c</code>) runs inside the service, and a test checks
+that the service then writes exactly this list. <strong>Nothing is
+written</strong>; nothing is sent to the service but the two read
+requests of <code>status</code>. If a check would refuse, it says which
+one and why; above the factory power limit and for an undervolt it shows
+the damage warnings.</p>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--voltage-offset MV</code></td>
+<td>The voltage offset in mV (0 or less; below 0 = an undervolt). Never
+below the floor (-110 mV by default), never above 0</td>
+</tr>
+<tr>
+<td><code>--sclk-offset MHZ</code></td>
+<td>The core clock offset (RDNA 4). Never above the ceiling (+1000 MHz);
+above +500 MHz only with <code>--past-suggested-cap</code></td>
+</tr>
+<tr>
+<td><code>--mclk MHZ</code></td>
+<td>The highest memory clock, inside the driver's range</td>
+</tr>
+<tr>
+<td><code>--power-limit W</code></td>
+<td>The power limit in watts, inside the card's range (never above its
+maximum); above the factory limit only with
+<code>--above-factory-power</code></td>
+</tr>
+<tr>
+<td><code>--factory</code></td>
+<td>Back to factory settings (the driver's own reset <code>r</code>,
+<code>c</code>, then the factory power limit); takes no values</td>
+</tr>
+<tr>
+<td><code>--override-lact</code></td>
+<td>As a request that says "test anyway" while LACT runs (without it,
+LACT running = refused)</td>
+</tr>
+<tr>
+<td><code>--past-suggested-cap</code>,
+<code>--above-factory-power</code></td>
+<td>As a request whose user confirmed a clock offset past +500 MHz / a
+power limit above factory</td>
+</tr>
+<tr>
+<td><code>--pci ADDR</code>, <code>--wake</code></td>
+<td>The card (default: the first with tuning controls); also read a
+sleeping card</td>
+</tr>
+<tr>
+<td><code>--json</code></td>
+<td><code>{"nothing_written":true,"card":...,"pci":...,"lact_running":...,"service":...,"limits":{...,"from":...},"refused":null or {"code","error"},"writes":[{"file","text"}],"note":...}</code></td>
+</tr>
+</tbody>
+</table>
+<p>The limits come from the running service; without it from
+<code>/etc/srs-burner/limits.conf</code>; without that the defaults -
+the line <strong>Limits</strong> says which. While the service runs but
+has changes locked (no agreement), the plan says so and exits with
+1.</p>
+<p>Exit code 0: the service would write this (or nothing needs writing);
+1: it would refuse; 2: a wrong option, no value, or no such card.</p>
+<pre><code>$ sysreport-search burner plan --voltage-offset -100 --power-limit 330 --above-factory-power
+...
+The service would write, in this order (the kernel&#39;s own commands):
+  echo &#39;vo -100&#39; &gt; /sys/class/drm/card0/device/pp_od_clk_voltage
+  echo &#39;c&#39; &gt; /sys/class/drm/card0/device/pp_od_clk_voltage
+  echo &#39;330000000&#39; &gt; /sys/class/drm/card0/device/hwmon/hwmon4/power1_cap</code></pre>
+<p><strong>Applying</strong> a change from the command line
+(<code>burner apply</code>, with the same warnings and typed
+confirmations as the window) comes in the next 3.0 build. Until then
+only the service's own requests change a card; their protocol is in
+<code>man 8 srs-burnerd</code>.</p>
 <p>Examples:</p>
-<pre><code>$ sysreport-search gpu-tune status
-$ sysreport-search gpu-tune status --all
-$ sysreport-search gpu-tune status --pci 0000:03:00.0 --json</code></pre>
-<p>Built and tested with made-up files, srs-burnerd's test build and a
-fake service. On the author's real card (Radeon RX 9070 XT, with LACT)
+<pre><code>$ sysreport-search burner status
+$ sysreport-search burner status --all
+$ sysreport-search gpu-tune status --pci 0000:03:00.0 --json
+$ sysreport-search burner plan --factory
+$ sysreport-search burner plan --sclk-offset 650 --past-suggested-cap --json</code></pre>
+<p>Built and tested with made-up files, srs-burnerd's test build on a
+made-up amdgpu driver that records every write, and a fake service. On
+the author's real card (Radeon RX 9070 XT, with LACT)
 <code>gpu-tune status</code> was read and showed the same settings as
-LACT. srs-burnerd has not yet run as a real system service; other AMD
-generations, NVIDIA, Intel and laptops with two cards may show something
-odd.</p>
+LACT. srs-burnerd has not yet run as a real system service and has never
+written to a real card; other AMD generations, NVIDIA, Intel and laptops
+with two cards may show something odd.</p>
+<p>The service itself, its options and its requests: see the section
+<code>srs-burnerd</code> below.</p>
 <h3 id="cli-reference--ir---ir-blaster-learn-and-send-infrared-codes"><code>ir</code> -
 IR Blaster: learn and send infrared codes</h3>
 <pre><code>sysreport-search ir [--status | --list | --send REMOTE BUTTON [--repeat N] | --send-code HEX [--nec] [--frequency HZ] [--repeat N] |
@@ -38280,19 +38583,19 @@ anything else gives 14. A process killed by a signal it cannot catch has
 no exit code of its own: treat that as a crash of the test.</p>
 <p>The result object (one line; shown wrapped here, with example
 values):</p>
-<div class="sourceCode" id="cli-reference--cb44"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb44-1"><a href="#cli-reference--cb44-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;tool&quot;</span><span class="fu">:</span><span class="st">&quot;srs gpu-burn&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;2.6.0&quot;</span><span class="fu">,</span><span class="dt">&quot;result&quot;</span><span class="fu">:</span><span class="st">&quot;fail&quot;</span><span class="fu">,</span><span class="dt">&quot;exit&quot;</span><span class="fu">:</span><span class="dv">14</span><span class="fu">,</span></span>
-<span id="cli-reference--cb44-2"><a href="#cli-reference--cb44-2" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reason&quot;</span><span class="fu">:</span><span class="st">&quot;kernel log: the GPU stopped answering, ring timeout (gfx_0.0.0, in kwin_wayland), then GPU reset (MODE1, video memory wiped)&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb44-3"><a href="#cli-reference--cb44-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;end&quot;</span><span class="fu">:</span><span class="st">&quot;completed&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;vulkan&quot;</span><span class="fu">,</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb44-4"><a href="#cli-reference--cb44-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;seconds&quot;</span><span class="fu">:</span><span class="fl">61.3</span><span class="fu">,</span><span class="dt">&quot;planned_seconds&quot;</span><span class="fu">:</span><span class="dv">60</span><span class="fu">,</span><span class="dt">&quot;precision&quot;</span><span class="fu">:</span><span class="st">&quot;fp32&quot;</span><span class="fu">,</span><span class="dt">&quot;limit_c&quot;</span><span class="fu">:</span><span class="dv">100</span><span class="fu">,</span></span>
-<span id="cli-reference--cb44-5"><a href="#cli-reference--cb44-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span></span>
-<span id="cli-reference--cb44-6"><a href="#cli-reference--cb44-6" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span></span>
-<span id="cli-reference--cb44-7"><a href="#cli-reference--cb44-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;devices&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;done&quot;</span><span class="fu">,</span><span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span><span class="dt">&quot;matrix&quot;</span><span class="fu">:</span><span class="dv">4096</span><span class="fu">,</span></span>
-<span id="cli-reference--cb44-8"><a href="#cli-reference--cb44-8" aria-hidden="true" tabindex="-1"></a>             <span class="dt">&quot;temperature_limit_active&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span><span class="dt">&quot;note&quot;</span><span class="fu">:</span><span class="st">&quot;&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cli-reference--cb44-9"><a href="#cli-reference--cb44-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_watch&quot;</span><span class="fu">:</span><span class="st">&quot;on&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb44-10"><a href="#cli-reference--cb44-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.1</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;ring-timeout&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;gfx_0.0.0&quot;</span><span class="fu">,</span><span class="dt">&quot;process&quot;</span><span class="fu">:</span><span class="st">&quot;kwin_wayland&quot;</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">,</span></span>
-<span id="cli-reference--cb44-11"><a href="#cli-reference--cb44-11" aria-hidden="true" tabindex="-1"></a>                  <span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.9</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;gpu-reset&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;MODE1&quot;</span><span class="fu">,</span><span class="dt">&quot;vram_lost&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cli-reference--cb44-12"><a href="#cli-reference--cb44-12" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events_other_cards&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_other&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cli-reference--cb45"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb45-1"><a href="#cli-reference--cb45-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;tool&quot;</span><span class="fu">:</span><span class="st">&quot;srs gpu-burn&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;2.6.0&quot;</span><span class="fu">,</span><span class="dt">&quot;result&quot;</span><span class="fu">:</span><span class="st">&quot;fail&quot;</span><span class="fu">,</span><span class="dt">&quot;exit&quot;</span><span class="fu">:</span><span class="dv">14</span><span class="fu">,</span></span>
+<span id="cli-reference--cb45-2"><a href="#cli-reference--cb45-2" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reason&quot;</span><span class="fu">:</span><span class="st">&quot;kernel log: the GPU stopped answering, ring timeout (gfx_0.0.0, in kwin_wayland), then GPU reset (MODE1, video memory wiped)&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb45-3"><a href="#cli-reference--cb45-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;end&quot;</span><span class="fu">:</span><span class="st">&quot;completed&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;vulkan&quot;</span><span class="fu">,</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb45-4"><a href="#cli-reference--cb45-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;seconds&quot;</span><span class="fu">:</span><span class="fl">61.3</span><span class="fu">,</span><span class="dt">&quot;planned_seconds&quot;</span><span class="fu">:</span><span class="dv">60</span><span class="fu">,</span><span class="dt">&quot;precision&quot;</span><span class="fu">:</span><span class="st">&quot;fp32&quot;</span><span class="fu">,</span><span class="dt">&quot;limit_c&quot;</span><span class="fu">:</span><span class="dv">100</span><span class="fu">,</span></span>
+<span id="cli-reference--cb45-5"><a href="#cli-reference--cb45-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span></span>
+<span id="cli-reference--cb45-6"><a href="#cli-reference--cb45-6" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span></span>
+<span id="cli-reference--cb45-7"><a href="#cli-reference--cb45-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;devices&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;done&quot;</span><span class="fu">,</span><span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span><span class="dt">&quot;matrix&quot;</span><span class="fu">:</span><span class="dv">4096</span><span class="fu">,</span></span>
+<span id="cli-reference--cb45-8"><a href="#cli-reference--cb45-8" aria-hidden="true" tabindex="-1"></a>             <span class="dt">&quot;temperature_limit_active&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span><span class="dt">&quot;note&quot;</span><span class="fu">:</span><span class="st">&quot;&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cli-reference--cb45-9"><a href="#cli-reference--cb45-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_watch&quot;</span><span class="fu">:</span><span class="st">&quot;on&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb45-10"><a href="#cli-reference--cb45-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.1</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;ring-timeout&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;gfx_0.0.0&quot;</span><span class="fu">,</span><span class="dt">&quot;process&quot;</span><span class="fu">:</span><span class="st">&quot;kwin_wayland&quot;</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">,</span></span>
+<span id="cli-reference--cb45-11"><a href="#cli-reference--cb45-11" aria-hidden="true" tabindex="-1"></a>                  <span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.9</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;gpu-reset&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;MODE1&quot;</span><span class="fu">,</span><span class="dt">&quot;vram_lost&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cli-reference--cb45-12"><a href="#cli-reference--cb45-12" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events_other_cards&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_other&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">}</span></span></code></pre></div>
 <table>
 <thead>
 <tr>
@@ -39044,16 +39347,28 @@ the SMART collection.</li>
 <code>sudo systemctl enable --now srs-root@$USER.service</code> /
 <code>disable</code>.</p>
 <h2
-id="cli-reference--srs-burnerd---srs-burners-gpu-service-30-read-only"><code>srs-burnerd</code>
-- SRS Burner's GPU service (3.0, read-only)</h2>
-<pre><code>pkexec /usr/lib/srs/srs-burnerd --setup [--user NAME]
+id="cli-reference--srs-burnerd---srs-burners-gpu-service-30"><code>srs-burnerd</code> -
+SRS Burner's GPU service (3.0)</h2>
+<pre><code>pkexec /usr/lib/srs/srs-burnerd --setup [--user NAME] [--accept-agreement=1]
 pkexec /usr/lib/srs/srs-burnerd --remove [--user NAME]
-/usr/lib/srs/srs-burnerd --paths | --version | --help</code></pre>
+pkexec /usr/lib/srs/srs-burnerd --set-limit voltage-floor=MV | sclk-ceiling=MHZ | NAME=default [--i-accept-the-risk]
+/usr/lib/srs/srs-burnerd --agreement | --limits | --paths | --version | --help</code></pre>
 <p>A small service that runs as root in the background and that the GPU
-Tuning tab and <code>gpu-tune status</code> ask about the cards.
-<strong>This version only reads</strong> - it has no request that
-changes a card - and installing SRS never switches it on. Full details:
+Tuning tab and <code>burner status</code> ask about the cards. It is the
+<strong>only</strong> part of SRS that changes a graphics card's
+settings: from 3.0 phase 3 an AMD card's voltage offset, core clock
+offset, highest memory clock and power limit, and back to factory
+settings - inside the driver's range and its own limits. Installing SRS
+never switches it on, and <strong>its changes stay locked until the GPU
+tuning agreement is accepted</strong>. Full details:
 <code>man 8 srs-burnerd</code>.</p>
+<blockquote>
+<p><strong>At your own risk.</strong> A change can freeze the screen,
+crash programs, restart the PC, lose unsaved work and give silently
+wrong results. A raised power limit can overheat or permanently damage
+the card, its power cables and connectors, and the power supply, and may
+void the warranty. SRS has no warranty; you are responsible.</p>
+</blockquote>
 <table>
 <thead>
 <tr>
@@ -39068,7 +39383,16 @@ changes a card - and installing SRS never switches it on. Full details:
 (<code>/etc/srs-burner/srs-burnerd.conf</code>,
 <code>allowed_uids</code>) and switch it on
 (<code>systemctl enable --now srs-burnerd.socket</code>). Needs root:
-<code>pkexec</code> puts the user who typed it on the list</td>
+<code>pkexec</code> puts the user who typed it on the list. Without
+<code>--accept-agreement</code> it prints the agreement and leaves
+changes locked</td>
+</tr>
+<tr>
+<td><code>--accept-agreement=1</code></td>
+<td>With <code>--setup</code>: accept the GPU tuning agreement (version
+1, the one this build shows; another number is refused): writes
+<code>agreement = 1</code> into the settings file and unlocks
+changes</td>
 </tr>
 <tr>
 <td><code>--user NAME</code></td>
@@ -39081,16 +39405,30 @@ the list</td>
 <td>Switch the service off
 (<code>systemctl disable --now srs-burnerd.socket</code>,
 <code>systemctl stop srs-burnerd.service</code>) and delete its settings
-file</td>
+file (a limits file stays)</td>
+</tr>
+<tr>
+<td><code>--set-limit NAME=VALUE</code></td>
+<td>Move a limit in <code>/etc/srs-burner/limits.conf</code>:
+<code>voltage-floor=MV</code> (-500 .. 0, default -110) or
+<code>sclk-ceiling=MHZ</code> (0 .. 5000, default 1000), or
+<code>NAME=default</code>. Needs root. Stricter: done at once. Past the
+default: a strong warning, and nothing changes without
+<code>--i-accept-the-risk</code>. No power-limit setting exists</td>
+</tr>
+<tr>
+<td><code>--agreement</code>, <code>--limits</code></td>
+<td>Print the agreement; print the limits in force and where they come
+from</td>
 </tr>
 <tr>
 <td><code>--paths</code></td>
-<td>Print the socket, settings file and system folder it uses, and
-whether it is a release or a test build</td>
+<td>Print the socket, settings and limits files and system folder it
+uses, and whether it is a release or a test build</td>
 </tr>
 <tr>
 <td><code>--version</code>, <code>--help</code></td>
-<td>Version; short help</td>
+<td>Version (with the protocol and agreement version); short help</td>
 </tr>
 </tbody>
 </table>
@@ -39103,7 +39441,8 @@ file only root can change (in a folder that is root's alone):
 user listed, root may ask too. The list is checked at the door and again
 before every answer. At most 8 connections at once, 4 per user; 10 s
 without a request closes one (empty lines do not count). Refusals are
-logged at most once per user every 10 s.</p>
+logged at most once per user every 10 s; every change is logged with the
+user, the card and the writes.</p>
 <p><strong>What it answers</strong> (one JSON object per line on
 <code>/run/srs-burnerd.sock</code>, at most 64 KB per request; an
 unknown field or method is refused by name):</p>
@@ -39118,20 +39457,29 @@ unknown field or method is refused by name):</p>
 <tr>
 <td><code>{"method":"status"}</code></td>
 <td><code>service</code>, <code>version</code>, <code>build</code>,
-<code>protocol_major</code> 1, <code>protocol_minor</code>,
+<code>protocol_major</code> 1, <code>protocol_minor</code> 1,
 <code>capabilities</code> (<code>srs-burnerd-v1</code>,
-<code>gpu-capabilities-v1</code>, <code>gpu-telemetry-v1</code>),
-<code>mode</code> <code>read-only</code></td>
+<code>gpu-capabilities-v1</code>, <code>gpu-telemetry-v1</code>,
+<code>amd-tuning-v1</code>, <code>amd-lact-gate-v1</code>,
+<code>amd-sclk-ceiling-v1</code>, <code>amd-limits-file-v1</code>,
+<code>gpu-reset-defaults-v1</code>), <code>mode</code>
+(<code>tuning</code> / <code>read-only</code>),
+<code>agreement_version</code>, <code>agreement_accepted</code>,
+<code>writes_locked</code> (<code>null</code>, or <code>code</code> and
+<code>why</code>)</td>
 </tr>
 <tr>
 <td><code>{"method":"gpu_capabilities"}</code> (optional
 <code>"pci":"0000:03:00.0"</code>, <code>"wake":true</code>)</td>
 <td><code>gpu_count</code>, <code>lact_running</code>, and per card:
-identity (PCI address and ids), <code>overdrive</code>, the values now
-on the card with the driver's ranges, the power limit with its range and
-factory value, and for AMD cards with an OverDrive table the
-<code>limits</code> (floor -150, suggested -110, ceiling +1000,
-suggested cap +500)</td>
+identity (PCI address and ids), <code>overdrive</code>,
+<code>tuning</code> (<code>writable</code> / <code>read-only</code>),
+<code>can_change</code>, the values now on the card with the driver's
+ranges, the power limit with its range and factory value, and for AMD
+cards with an OverDrive table the <code>limits</code> (floor -110,
+suggested -110, ceiling +1000, suggested cap +500, or the limits file's
+values; <code>null</code> with <code>limits_error</code> when that file
+cannot be used)</td>
 </tr>
 <tr>
 <td><code>{"method":"gpu_telemetry"}</code> (optional <code>pci</code>,
@@ -39139,23 +39487,83 @@ suggested cap +500)</td>
 <td>per card: edge and hotspot temperature, power draw, core clock, core
 voltage, fan speed</td>
 </tr>
+<tr>
+<td><code>gpu_apply_voltage_offset</code>
+(<code>voltage_offset_mv</code>)</td>
+<td>change the voltage offset</td>
+</tr>
+<tr>
+<td><code>gpu_apply_clock_offsets</code> (<code>sclk_offset_mhz</code>,
+<code>past_suggested_cap</code>)</td>
+<td>change the core clock offset (RDNA 4)</td>
+</tr>
+<tr>
+<td><code>gpu_apply_memory_clock</code> (<code>mclk_max_mhz</code>)</td>
+<td>change the highest memory clock</td>
+</tr>
+<tr>
+<td><code>gpu_apply_power_limit</code> (<code>power_limit_w</code>,
+<code>above_factory_power</code>)</td>
+<td>change the power limit</td>
+</tr>
+<tr>
+<td><code>gpu_apply_settings</code> (any of the four, and the
+flags)</td>
+<td>change several at once, in one commit</td>
+</tr>
+<tr>
+<td><code>gpu_reset_defaults</code></td>
+<td>back to factory settings (<code>r</code>, <code>c</code>, factory
+power limit)</td>
+</tr>
 </tbody>
 </table>
+<p>Every change request names its card with <code>pci</code>,
+<code>vendor_id</code>, <code>device_id</code>,
+<code>subsystem_vendor_id</code> and <code>subsystem_device_id</code>
+(as <code>gpu_capabilities</code> gives them, for example
+<code>"vendor_id":"0x1002"</code>) and may carry
+<code>"override_lact": true</code>. Numbers are plain whole numbers; the
+flags are <code>true</code> or <code>false</code>. A change is refused,
+and nothing written, unless every check passes: agreement accepted and
+limits file usable; Tux Burner's service not running; the card and its
+ids; LACT not running (or <code>override_lact</code>); the driver's
+range; floor and no overvolt; ceiling, and
+<code>past_suggested_cap</code> above +500 MHz; power never above the
+card's maximum, and <code>above_factory_power</code> above its factory
+limit. The writes follow the order memory clock, core clock, voltage,
+commit, power limit; a value the card already has is not written; every
+value is read back, and a mismatch puts the earlier values back (never
+one outside the limits). The answer lists <code>writes</code> (each with
+its <code>result</code>), <code>before</code>, <code>after</code> and
+<code>changed</code>.</p>
 <p>A refusal is
 <code>{"ok":false,"error":"&lt;a sentence&gt;","code":"..."}</code> with
 the codes <code>not-set-up</code>, <code>not-allowed</code>,
 <code>bad-settings</code>, <code>bad-request</code>,
-<code>no-card</code>, <code>too-long</code>, <code>busy</code>.</p>
-<p>Exit codes: 0 done; 1 it could not be done; 2 a wrong option, or not
-run as root.</p>
+<code>no-card</code>, <code>too-long</code>, <code>busy</code>, and for
+changes <code>no-agreement</code>, <code>bad-limits</code>,
+<code>other-service</code>, <code>wrong-card</code>,
+<code>not-supported</code>, <code>lact-running</code>,
+<code>no-range</code>, <code>out-of-range</code>,
+<code>below-floor</code>, <code>overvolt</code>,
+<code>above-ceiling</code>, <code>needs-confirmation</code>,
+<code>write-failed</code>, <code>read-back</code>.</p>
+<p>Exit codes: 0 done; 1 it could not be done (also a limit past its
+default without <code>--i-accept-the-risk</code>); 2 a wrong option, or
+not run as root.</p>
 <p>For developers: <code>make test-burnerd</code> runs its tests on its
 test build (compiled with <code>-DSRS_BURNERD_TEST</code>, never
 packaged), which alone reads <code>SRS_TESTING=1</code>,
 <code>SRS_TEST_SYSFS_ROOT</code>, <code>SRS_BURNERD_SOCKET</code>,
 <code>SRS_BURNERD_CONFIG</code>, <code>SRS_BURNERD_SYSTEMCTL</code> and
-<code>SRS_BURNERD_TEST_IDLE_MS</code>, and refuses to run without them.
+<code>SRS_BURNERD_TEST_IDLE_MS</code>, and refuses to run without them;
+the write tests run it on a made-up amdgpu driver
+(<code>tests/fake_sysfs.c</code>) that records every write, and compare
+it with Tux Burner's service on the same requests
+(<code>make test-conformance TUX_BURNERD=...</code> against a live one).
 <code>make fuzz-burnerd [FUZZ_SECONDS=60]</code> fuzzes the request
-reader with libFuzzer.</p>
+reader and the write path with libFuzzer.</p>
 <h2 id="cli-reference--srs-sysreport"><code>srs-sysreport</code></h2>
 <pre><code>srs-sysreport</code></pre>
 <p>No options. Writes
@@ -39428,6 +39836,17 @@ href="#sections-machine">machine</a>.</em></li>
 way to compute pi that doubles the number of correct digits at every
 step; the method SuperPi uses. <em>See: <a
 href="#sections-tools">tools</a>.</em></li>
+<li><strong>Agreement (GPU tuning)</strong> - the "GPU tuning is at your
+own risk" text: what can go wrong (freezes, crashes, restarts, lost
+work, silently wrong results; a raised power limit can damage the card,
+its cables and connectors, and the power supply), the warranty, whose
+responsibility it is, how to undo. SRS's GPU service changes nothing
+until an administrator accepts it with
+<code>srs-burnerd --setup --accept-agreement=1</code>; the version
+number is stored in its settings file, and a new text asks again.
+<em>See: <a href="#sections-tools--gpu-tuning">tools</a>, <a
+href="#user-guide--923-gpu-tuning-read-only">User Guide
+9.23</a>.</em></li>
 <li><strong>AIO</strong> - All-In-One liquid cooler: a sealed pump,
 radiator and fans in one unit. <em>See: <a
 href="#sections-tools">tools</a>.</em></li>
@@ -39612,6 +40031,13 @@ href="#sections-linux-os">linux-os</a>.</em></li>
 <li><strong>Bulk-Only Transport (BOT)</strong> - the older, simpler USB
 mass-storage protocol (interface 08/06/50); slower than UAS. <em>See: <a
 href="#sections-buses-2">buses-2</a>.</em></li>
+<li><strong>burner plan</strong> - the command
+<code>sysreport-search burner plan</code>: shows what SRS's GPU service
+would write for the values you name, in its own order and by its own
+checks, with the damage warnings. It changes nothing. <em>See: <a
+href="#sections-tools--gpu-tuning">tools</a>, <a
+href="#user-guide--923-gpu-tuning-read-only">User Guide
+9.23</a>.</em></li>
 </ul>
 <h2 id="glossary--c">C</h2>
 <ul>
@@ -39624,6 +40050,14 @@ second a remote's infrared light flashes while a burst is "on" - usually
 Each saved IR code keeps its frequency. <em>See: <a
 href="#sections-buses-1">buses-1</a>, <a
 href="#user-guide--615-ir-blaster">User Guide 6.15</a>.</em></li>
+<li><strong>Ceiling (clock ceiling)</strong> - the highest core clock
+offset SRS's GPU service will write (+1000 MHz by default;
+<code>srs-burnerd --set-limit sclk-ceiling=...</code> moves it, past the
+default only with a strong warning). Past the <em>suggested cap</em>
+(+500 MHz) a change also needs your typed confirmation. <em>See: <a
+href="#sections-tools--gpu-tuning">tools</a>, <a
+href="#user-guide--923-gpu-tuning-read-only">User Guide
+9.23</a>.</em></li>
 <li><strong>CLBlast</strong> - a free, tuned matrix-maths library for
 OpenCL; the "vendor library" SRS uses on OpenCL when it is installed.
 <em>See: <a href="#sections-tools">tools</a>.</em></li>
@@ -40040,6 +40474,13 @@ step. <em>See: <a href="#sections-tools">tools</a>.</em></li>
 </ul>
 <h2 id="glossary--f">F</h2>
 <ul>
+<li><strong>Factory power limit</strong> - the power limit the card
+comes with (<code>power1_cap_default</code>). SRS's GPU service writes a
+power limit above it only when the request says you confirmed it, and
+never above the card's own maximum (<code>power1_cap_max</code>).
+<em>See: <a href="#sections-tools--gpu-tuning">tools</a>, <a
+href="#user-guide--923-gpu-tuning-read-only">User Guide
+9.23</a>.</em></li>
 <li><strong>FADT (Fixed ACPI Description Table)</strong> - Fixed ACPI
 Description Table (signature FACP); points to the other key tables and
 lists fixed power-management hardware. <em>See: <a
@@ -40095,10 +40536,12 @@ meaningless. <em>See: <a
 href="#sections-sensors">sensors</a>.</em></li>
 <li><strong>Floor (voltage floor)</strong> - the lowest value a program
 will write. SRS's GPU service (<code>srs-burnerd</code>) has a floor for
-the GPU voltage offset (-150 mV by default): a deeper undervolt is
-refused. Its opposite for the clock offset is the <em>ceiling</em>
-(+1000 MHz). <em>See: <a href="#sections-tools--gpu-tuning">tools</a>,
-<a href="#user-guide--923-gpu-tuning-read-only">User Guide
+the GPU voltage offset (-110 mV by default;
+<code>srs-burnerd --set-limit voltage-floor=...</code> moves it, past
+the default only with a strong warning): a deeper undervolt is refused.
+Its opposite for the clock offset is the <em>ceiling</em> (+1000 MHz).
+<em>See: <a href="#sections-tools--gpu-tuning">tools</a>, <a
+href="#user-guide--923-gpu-tuning-read-only">User Guide
 9.23</a>.</em></li>
 <li><strong>fontconfig</strong> - the Linux library that finds fonts and
 picks one for each character. <em>See: <a
@@ -40201,8 +40644,10 @@ href="#user-guide--923-gpu-tuning-read-only">User Guide
 that shows what a graphics card is set to right now: voltage offset,
 clock offset, memory clock, power limit, the limits, and whether SRS's
 GPU service and LACT are there. Read-only in 2.6; in 3.0 it grows into
-SRS Burner. <em>See: <a href="#sections-tools--gpu-tuning">tools</a>,
-<a href="#user-guide--923-gpu-tuning-read-only">User Guide
+SRS Burner (its service changes settings from 3.0 phase 3, the tab's
+controls follow). <em>See: <a
+href="#sections-tools--gpu-tuning">tools</a>, <a
+href="#user-guide--923-gpu-tuning-read-only">User Guide
 9.23</a>.</em></li>
 <li><strong>gpu_metrics</strong> - a table the amdgpu driver offers in
 <code>/sys/class/drm/cardN/device/gpu_metrics</code>: temperatures,
@@ -40503,6 +40948,13 @@ undervolting, power limits and fan control; its service is
 it runs and what it has saved for the card; SRS never changes its
 settings. <em>See: <a href="#sections-graphics">graphics</a>, <a
 href="#sections-tools--gpu-tuning">tools</a>.</em></li>
+<li><strong>LACT gate</strong> - SRS's GPU service's rule: while LACT
+runs, it changes nothing on the card unless the request says "test
+anyway" (<code>override_lact</code>). LACT puts its own values back at
+its next apply. <em>See: <a
+href="#sections-tools--gpu-tuning">tools</a>, <a
+href="#user-guide--923-gpu-tuning-read-only">User Guide
+9.23</a>.</em></li>
 <li><strong>LAN (local area network)</strong> - the devices in your home
 or office connected to the same router or switch. <em>See: <a
 href="#sections-network">network</a>.</em></li>
@@ -40532,6 +40984,15 @@ later. <em>See: <a href="#user-guide--615-ir-blaster">User Guide
 <li><strong>LFC (low framerate compensation)</strong> - A VRR trick that
 shows frames twice when the frame rate falls below the monitor's VRR
 minimum. <em>See: <a href="#sections-graphics">graphics</a>.</em></li>
+<li><strong>Limits file (srs-burnerd)</strong> -
+<code>/etc/srs-burner/limits.conf</code>: the undervolt floor and the
+clock ceiling, if an administrator moved them with
+<code>srs-burnerd --set-limit</code>. Missing = the defaults (-110 mV,
++1000 MHz). A file that is not root's alone, or holds something unknown,
+makes the service refuse every change. <em>See: <a
+href="#sections-tools--gpu-tuning">tools</a>, <a
+href="#user-guide--923-gpu-tuning-read-only">User Guide
+9.23</a>.</em></li>
 <li><strong>Lineup</strong> - a saved arrangement of the main window's
 tabs: which items each page shows as tabs, in what order, and the tab
 bar shape. Basic, Enthusiast and Expert are built in; you can save your
@@ -41108,6 +41569,14 @@ series: RDNA 2 = RX 6000, RDNA 3 = RX 7000, RDNA 4 = RX 9000. The GPU
 Tuning tab reads RDNA 3 and RDNA 4 cards. <em>See: <a
 href="#sections-graphics">graphics</a>, <a
 href="#sections-tools--gpu-tuning">tools</a>.</em></li>
+<li><strong>Read-back</strong> - reading a value again right after
+writing it, to see that the card took it. SRS's GPU service reads every
+value back; if one differs, the change fails ("another program may be
+changing this card") and the earlier values are put back - never one
+outside its limits. <em>See: <a
+href="#sections-tools--gpu-tuning">tools</a>, <a
+href="#user-guide--923-gpu-tuning-read-only">User Guide
+9.23</a>.</em></li>
 <li><strong>Regex</strong> - regular expression, a text search pattern
 (for example <code>^</code> = start of line, <code>.</code> = any
 character). <em>See: <a href="#sections-tools">tools</a>.</em></li>
@@ -41347,9 +41816,10 @@ href="#user-guide--923-gpu-tuning-read-only">User Guide
 as root and listens on the local socket
 <code>/run/srs-burnerd.sock</code>. It answers only the users set up
 with <code>pkexec /usr/lib/srs/srs-burnerd --setup</code> (nobody, while
-none is). In later 3.0 builds it is the only part of SRS that writes to
-a graphics card; in this build it only reads. Installing SRS never
-switches it on. <em>See: <a
+none is). It is the only part of SRS that writes to a graphics card
+(AMD, from 3.0 phase 3), and only after the GPU tuning agreement is
+accepted, inside the driver's range and its own limits. Installing SRS
+never switches it on. <em>See: <a
 href="#sections-tools--gpu-tuning">tools</a>, <a
 href="#user-guide--923-gpu-tuning-read-only">User Guide
 9.23</a>.</em></li>
@@ -41749,6 +42219,13 @@ href="#sections-buses-2">buses-2</a>.</em></li>
 highest value and starting again from zero, like an odometer; SRS
 unwraps the CPU energy counter. <em>See: <a
 href="#user-guide--611-power--cost">User Guide 6.11</a>.</em></li>
+<li><strong>Write order</strong> - the fixed order in which SRS's GPU
+service writes a change: memory clock, core clock offset, voltage
+offset, commit (<code>c</code>), power limit last, because a commit can
+reset the power limit on some cards. <em>See: <a
+href="#sections-tools--gpu-tuning">tools</a>, <a
+href="#user-guide--923-gpu-tuning-read-only">User Guide
+9.23</a>.</em></li>
 <li><strong>Write-back cache</strong> - A drive feature that confirms a
 write once it is in the drive's own fast memory. <em>See: <a
 href="#sections-storage">storage</a>.</em></li>

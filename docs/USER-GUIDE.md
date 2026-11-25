@@ -73,8 +73,9 @@ It also has tools:
 - **The Big Top** (2.5) - a live window for the whole PC (a task manager: processes, startup apps,
   users, services) and for each graphics card (a GPU view modelled on amdgpu_top).
 - **GPU Tuning** (2.6, read-only) - what your graphics card is set to right now (undervolt, overclock, power
-  limit), its limits, and whether SRS's own GPU service (3.0) and LACT are there. It only shows; changing
-  settings comes in a later version ([9.23](#923-gpu-tuning-read-only)).
+  limit), its limits, and whether SRS's own GPU service (3.0) and LACT are there. The tab only shows; from 3.0
+  SRS's GPU service can change AMD settings (at your own risk, after you accept its agreement) and the tab's
+  controls follow ([9.23](#923-gpu-tuning-read-only)).
 
 Its main window puts everything in one place: an **Overview** that answers "Is my PC OK?", and
 one page per topic (processor, memory, sensors ...). For SIV users, the **classic view** looks and
@@ -97,8 +98,10 @@ Performance tab ([6.14](#614-the-performance-tab-a-task-manager)): ending, pausi
 a program, turning startup apps off and on (never deleting anything for good), starting and
 stopping services, and disconnecting a session - each only when you click, and each asks first before it ends, stops or turns off anything.
 The Big Top's GPU tabs only read, and so does the GPU Tuning tab (2.6, [9.23](#923-gpu-tuning-read-only)):
-it never writes to a graphics card. SRS 3.0 adds a small root service for GPU tuning, `srs-burnerd`; in this
-development build it only reads too, and installing SRS never switches it on.
+it never writes to a graphics card. SRS 3.0 adds a small root service for GPU tuning, `srs-burnerd`: **the one
+part of SRS that changes hardware settings** - an AMD card's voltage offset, clocks and power limit, only inside
+the driver's range and its own limits, and only after you accept its "at your own risk" agreement. Installing
+SRS never switches it on.
 
 ## 2. Who it is for
 
@@ -1730,8 +1733,9 @@ what was tried; in short, not tried on real hardware so far:
   --watch-kernel` passed one run; the watch has never seen a real GPU reset. NVIDIA,
   Intel, older AMD cards and laptops with two cards are untested.
 - SRS's GPU service `srs-burnerd` (3.0 development builds, [9.23](#923-gpu-tuning-read-only)): tested only as
-  its test build, on made-up system files with its socket in a scratch folder, as a normal user. It has not
-  yet run as a real system service.
+  its test build, on made-up system files and a made-up amdgpu driver that records every write, with its socket
+  in a scratch folder, as a normal user, and against Tux Burner's service on the same requests. It has not yet
+  run as a real system service and has **never written to a real graphics card**.
 
 **Things to know about the GPU tests:**
 
@@ -2923,14 +2927,25 @@ present and on). If you are not sure what a method does, do not run it.
 **In plain words:** a page that shows what your graphics card is **set to right now** - how much voltage is
 taken off, how much speed is added, the top memory speed and the most watts it may draw - together with
 the limits, with **SRS's own GPU service** (`srs-burnerd`, new in 3.0) and with **LACT**, the program many
-people use to set these values. New in 2.6. **It only shows. Nothing on this page changes the card, and SRS's
+people use to set these values. New in 2.6. **The page only shows. Nothing on it changes the card, and SRS's
 window never writes to a graphics card.** In SRS 3.0 this page grows into **SRS Burner**, SRS's own GPU
-tuning: the controls for trying a setting and for searching for a safe undervolt or overclock come in a later
-3.0 build, and they will work only through the GPU service.
+tuning. Its GPU service can already change an AMD card's settings (3.0 phase 3, see below); the page's own
+controls - trying a setting, going back, searching for a safe undervolt or overclock - come in the next 3.0
+builds, and they work only through the GPU service.
+
+> **GPU tuning is at your own risk.** Changing a card's voltage, clocks or power limit can freeze the screen,
+> crash programs and games, restart the PC and lose unsaved work; results of calculations can be wrong without
+> any error message. A raised power limit, or any setting that makes the card draw more power or run hotter, can
+> **overheat or permanently damage the graphics card, its power cables and connectors, and the power supply**.
+> The maker of your card may refuse warranty for damage caused by running it outside its factory settings. SRS
+> is free software with **no warranty** (GNU GPL version 3, sections 15 and 16): you decide, and you alone are
+> responsible for what happens. **To undo:** "back to factory settings" (below), or switch the PC fully off and
+> on - the card then starts at factory settings, unless another program such as LACT applies its own.
 
 Open: **Benchmarks & Stress -> GPU Tuning** (the tab right after Stress & Burnin), Menu -> Benchmarks &
 Stress -> **GPU Tuning (Read-Only)...**, or `srs-gui --gui-open=gputune`. Command line:
-`sysreport-search gpu-tune status` ([CLI reference](CLI-REFERENCE.md#gpu-tune---gpu-tuning-read-only-26)).
+`sysreport-search burner status` (`gpu-tune status` is the same) and `sysreport-search burner plan`
+([CLI reference](CLI-REFERENCE.md#burner---srs-burner-gpu-tuning)).
 
 **The words first.**
 
@@ -2940,25 +2955,26 @@ Stress -> **GPU Tuning (Read-Only)...**, or `srs-gui --gui-open=gputune`. Comman
 | **Voltage offset** | How many millivolts are taken off, at every speed at once. `-110 mV` = 0.110 V less |
 | **Overclock** | Letting the GPU run faster than the factory setting |
 | **Core clock offset** | How many MHz are added to the GPU's top speed |
-| **Power limit** | The most watts the card may draw |
+| **Power limit** | The most watts the card may draw. The **factory power limit** is the one it comes with |
 | **OverDrive** | The AMD driver's switch-board for these settings (one text file in `/sys`) |
-| **SRS Burner** | SRS 3.0's own GPU tuning: this page and, later, its controls and searches |
-| **GPU service (`srs-burnerd`)** | SRS Burner's small helper that runs as root in the background. The page asks it about the cards. In later builds it will be the only part of SRS that writes to a card, and it holds the safety limits. **In this build it only reads** |
-| **Floor / ceiling** | The deepest undervolt (-150 mV) and the highest clock offset (+1000 MHz) the service will ever write |
+| **SRS Burner** | SRS 3.0's own GPU tuning: this page, its GPU service and, later, its controls and searches |
+| **GPU service (`srs-burnerd`)** | SRS Burner's small helper that runs as root in the background. The page asks it about the cards. It is the only part of SRS that writes to a card, and it holds the safety limits |
+| **Agreement** | The "GPU tuning is at your own risk" text above. The service changes nothing until it has been accepted for it |
+| **Floor / ceiling** | The deepest undervolt (**-110 mV**) and the highest clock offset (+1000 MHz) the service will ever write. Past **+500 MHz** (the *suggested cap*) a change also needs your typed confirmation |
 | **LACT** | The usual Linux program for everyday GPU settings and fan curves |
 
 **What the page shows,** for every graphics card in the PC:
 
-1. **The card**, and one line each for the **GPU Service** (not installed? not set up? running? does it serve
-   you?) and **LACT** (running? which profile is active?).
+1. **The card**, and one line each for the **GPU Service** (not installed? not set up? running? are its changes
+   allowed or locked? does it serve you?) and **LACT** (running? which profile is active?).
 2. **Now On The Card** - voltage offset, core clock offset, highest memory clock and power limit as they are
    at this moment, and, when LACT runs, whether these are LACT's saved values.
 3. **Readings Right Now** - temperature, power draw, clock, voltage, fan, as they were when the page was read
    (press **Refresh** or F5 to read again; the page does not refresh by itself).
-4. **Limits** - with the GPU service running: the deepest undervolt it will write (its *floor*, -150 mV), the
+4. **Limits** - with the GPU service running: the deepest undervolt it will write (its *floor*, -110 mV), the
    deepest a search will suggest (-110 mV), the highest clock offset it will write (its *ceiling*, +1000 MHz)
-   and the point past which SRS will ask first (+500 MHz). Always: the ranges the card's driver accepts. The
-   driver's range is **not** a safe range: a card can freeze far inside it.
+   and the point past which a change needs your confirmation (+500 MHz). Always: the ranges the card's driver
+   accepts. The driver's range is **not** a safe range: a card can freeze far inside it.
 5. **LACT's Saved Values** for this card, with anything the card is not at marked in orange.
 6. **Changing Settings** - what is missing before a setting could be changed, in plain words.
 
@@ -2968,13 +2984,13 @@ The [Section Reference](SECTIONS/tools.md#gpu-tuning) explains every line.
 
 | Card | What you get |
 |---|---|
-| AMD, RDNA 4 (RX 9000) with OverDrive switched on | Everything, read straight from the kernel's files - no other program needed; the limits too when the GPU service runs |
-| AMD, RDNA 3 (RX 7000) with OverDrive switched on | The same, except that these cards have no core clock offset: the page shows their highest core clock instead |
+| AMD, RDNA 4 (RX 9000) with OverDrive switched on | Everything, read straight from the kernel's files - no other program needed; the limits too when the GPU service runs. The service can change all four values |
+| AMD, RDNA 3 (RX 7000) with OverDrive switched on | The same, except that these cards have no core clock offset: the page shows their highest core clock instead. The service changes their voltage offset, memory clock and power limit; their highest core clock is refused for now |
 | AMD, older generations | The card is named and marked "not supported yet" (these cards use a different table) |
 | AMD with OverDrive switched off | "No OverDrive controls": the driver shows a tuning table only with the kernel option `amdgpu.ppfeaturemask` |
 | NVIDIA | A note: SRS cannot read NVIDIA tuning values by itself; NVIDIA support in the GPU service comes later |
 | Intel and others | A read-only "not supported yet" note |
-| A second card that is asleep | Named, not read: neither SRS nor its service wakes a card just to look at it (`gpu-tune status --wake` does) |
+| A second card that is asleep | Named, not read: neither SRS nor its service wakes a card just to look at it (`burner status --wake` does) |
 
 **Without the GPU service** the page works as it did in 2.6 and 2.7: reading needs no other program. It
 says whether the service is missing (the AppImage has none) or installed but not set up, and gives the one
@@ -2988,48 +3004,104 @@ after LACT applied its profile; switching the profile in LACT, or a reboot, puts
 
 *In plain words.* Changing a graphics card's voltage or clocks needs root. SRS keeps its window and command
 line as your normal user, and gives that one job to a small, separate service: the window asks, the service
-checks and (later) writes. That way every safety limit lives in one place that no other program can skip.
+checks and writes. That way every safety limit lives in one place that no other program can skip.
 
-*Setting it up* (optional; in this build it only adds the limits to the page):
+*Setting it up* (optional):
 
 1. Install SRS from a package (Arch, Debian / Ubuntu, Fedora / openSUSE). The package puts the service on the
    disk but **switches nothing on**.
 2. In a terminal, as yourself: `pkexec /usr/lib/srs/srs-burnerd --setup`. Enter the administrator password
-   once. This writes you onto the service's list of allowed users and switches the service on.
-3. Press **Refresh** on the GPU Tuning tab: the **GPU Service** line says *running (read-only in this
-   version)*, and **Limits** shows the floor and ceiling.
+   once. This writes you onto the service's list of allowed users, switches the service on and **shows the
+   agreement**. The service now reads; its **changes stay locked**.
+3. Only if you want SRS to be able to change settings: read the agreement (`/usr/lib/srs/srs-burnerd
+   --agreement`), then accept it: `pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1`. A service set
+   up with an earlier 3.0 build stays read-only until you do this.
+4. Press **Refresh** on the GPU Tuning tab: the **GPU Service** line says *running (changes allowed, inside its
+   limits)* or *running (changes locked: ...)*, and **Limits** shows the floor and ceiling.
 
 To switch it off again: `pkexec /usr/lib/srs/srs-burnerd --remove`. To let another user in, that user runs
 the set-up command too; `--remove --user NAME` takes one user off the list.
 
-*What it can and cannot do in this build.* It answers three questions - "what are you?", "what can these
-cards do?", "what do their sensors read?" - and nothing else. It has no request that changes a card. It
-answers only the users on its list (in `/etc/srs-burner/srs-burnerd.conf`); with nobody on the list it answers
-nobody, not even root. It looks at the list again before every answer, so taking a user off works at once.
-Removing the SRS package switches the service off; the list stays in `/etc/srs-burner/` until you delete it. It never wakes a card the kernel has powered down. It runs with no special rights
-beyond being root, no network and a read-only view of the disk. Full details: `man 8 srs-burnerd`.
+*What it does before every change* (in this order; the first check that fails refuses the whole change, and
+nothing is written):
+
+1. The agreement is accepted, and its limits file (if there is one) can be trusted.
+2. Tux Burner's service is not running at the same time (two GPU services must not change one card).
+3. **The right card:** the service finds the card itself by its PCI address and compares its four PCI ids with
+   the ones the request names. A request can never name a file, a command or a limit.
+4. **LACT:** while LACT runs, a change is refused unless it is asked as a test ("Test anyway"); LACT puts its
+   own values back at its next apply.
+5. **The driver's own range** for the value. If the driver does not report a range, the change is refused.
+6. **The floor:** no voltage offset below -110 mV, and never a positive one (no overvolt).
+7. **The ceiling:** no core clock offset above +1000 MHz; above +500 MHz only when you confirmed it.
+8. **The power limit:** never above the card's own maximum - there is no setting for more. Above the factory
+   power limit only when you confirmed it (you type the number). Lowering it is the safe direction.
+
+*How it writes.* One change at a time; the kernel's own commands in a fixed order - memory clock, core clock
+offset, voltage offset, commit, power limit last (on some cards a commit resets the power limit, so the service
+checks it after the commit and writes it back). A value the card already has is not written again. Then it
+**reads every value back**. If one does not read as written, the change fails ("another program may be
+changing this card") and the earlier values are put back - but never a value outside SRS's limits. Example: my
+card ran at -121 mV set by LACT, which is below SRS's -110 mV floor; if a change failed, SRS would not write
+-121 mV back, and it says so. **Back to factory settings** uses the driver's own reset and then the factory power
+limit.
+
+*Options* (administrator):
+
+| Command | What it does |
+|---|---|
+| `pkexec /usr/lib/srs/srs-burnerd --setup [--user NAME]` | Lets a user ask the service, switches it on; changes stay locked |
+| `pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1` | Accepts the agreement (version 1): unlocks changes |
+| `pkexec /usr/lib/srs/srs-burnerd --set-limit voltage-floor=MV` | Moves the floor (-500 .. 0 mV). Past -110 mV: a strong warning, and nothing changes without `--i-accept-the-risk` |
+| `pkexec /usr/lib/srs/srs-burnerd --set-limit sclk-ceiling=MHZ` | Moves the ceiling (0 .. 5000 MHz). Past +1000 MHz: the same |
+| `... --set-limit voltage-floor=default` (or `sclk-ceiling=default`) | Puts a limit back |
+| `/usr/lib/srs/srs-burnerd --limits` / `--agreement` | Shows the limits in force / the agreement |
+| `pkexec /usr/lib/srs/srs-burnerd --remove` | Switches the service off and removes its list of users |
+
+*Trying it from the command line without changing anything:* `sysreport-search burner plan --voltage-offset -100`
+(or `--sclk-offset`, `--mclk`, `--power-limit`, `--factory`) prints exactly what the service would write, in its
+order and by its checks, with the warnings - and writes nothing. Applying a change from the window or the
+command line comes in the next 3.0 build, with a warning for every power-limit and voltage change and a typed
+confirmation past the limits.
+
+*What it cannot do yet:* change RDNA 3's highest core clock, older AMD tables, NVIDIA or Intel cards; the fan
+curve; tuning sessions that put the card back by themselves after a crash; the reset watch; profiles and a
+start-up profile. These come in later 3.0 builds.
+
+*Who may ask.* It answers only the users on its list (in `/etc/srs-burner/srs-burnerd.conf`); with nobody on the
+list it answers nobody, not even root. It looks at the list again before every answer, so taking a user off works
+at once. Removing the SRS package switches the service off; the list stays in `/etc/srs-burner/` until you delete
+it. It never wakes a card the kernel has powered down just to look at it. It runs with **no special rights** beyond
+being root (no capabilities), no network, and a read-only view of the disk except the card's device files. Full
+details: `man 8 srs-burnerd`.
 
 *If something is wrong,* the **Changing Settings** part says what, in plain words (not set up, not allowed,
-the service is from another SRS version and needs a restart, ...); the
+changes locked, the service is from another SRS version and needs a restart, ...); the
 [Section Reference](SECTIONS/tools.md#gpu-tuning) lists every message with what to do.
 
 *Tux Burner.* SRS 2.6 and 2.7 asked Tux Burner's service here. SRS 3.0 brings its own instead (SRS Burner
 replaces Tux Burner), so the page no longer asks Tux Burner at all. If Tux Burner's service is still
-running, `srs-burnerd --setup` mentions it.
+running, `srs-burnerd --setup` mentions it and the service refuses every change until it is stopped.
 
 **What SRS does and does not do here.**
 
 - The window **reads** the kernel's files, asks the GPU service two read questions ("what is your status?"
-  and "what can these cards do?") and reads LACT's settings file.
-- It **never** writes to the card, never contacts LACT's service and never edits LACT's file. The service
-  itself, in this build, has no request that writes.
+  and "what can these cards do?") and reads LACT's settings file. `burner plan` does the same.
+- The window **never** writes to the card, never contacts LACT's service and never edits LACT's file. Only the
+  service writes, and only as described above.
 - A value it cannot know is left empty ("not available", "kept by SRS's GPU service"), not guessed.
 
-**Tested on one real card only.** I built and tested this page with made-up system files, a test build of
-the GPU service and a stand-in for odd answers. On my own card (Radeon RX 9070 XT, with LACT) `gpu-tune
-status` was read and showed the same settings as LACT. The GPU service has not yet run as a real system
-service on any PC. Other AMD generations, NVIDIA, Intel and laptops with two graphics cards may show
-something odd; if you see it, please open an issue with what the page showed.
+**Glossary for this page:** *agreement*, *ceiling*, *factory power limit*, *floor*, *LACT gate*, *limits file*,
+*read-back*, *write order*, *srs-burnerd* - see the [Glossary](GLOSSARY.md).
+
+**Tested on made-up cards and one real card read-only.** I built and tested this page and the service with
+made-up system files, a made-up amdgpu driver that behaves like the real one and records every write, a test
+build of the GPU service, Tux Burner's service as a reference, and a stand-in for odd answers. On my own card
+(Radeon RX 9070 XT, with LACT) `gpu-tune status` was read and showed the same settings as LACT. The GPU service
+has not yet run as a real system service on any PC and **has never written to a real card**: the first real
+change is a check I still have to do. Other AMD generations, NVIDIA, Intel and laptops with two graphics cards
+may show something odd or have bugs; if you see it, please open an issue with what the page showed and which
+card it was.
 
 ## 10. Options
 

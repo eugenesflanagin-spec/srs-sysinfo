@@ -171,7 +171,12 @@ def read_text(rel):
         if not shutil.which("pdftotext"):
             return None
         r = subprocess.run(["pdftotext", "-layout", str(p), "-"], capture_output=True)
-        return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
+        if r.returncode:
+            return None
+        # a page break is layout, not text: drop the page footers and form feeds, so a sentence that runs onto the
+        # next page reads as one (3.0: the --version example in the CLI reference broke at a page end)
+        t = r.stdout.decode("utf-8", "replace").replace("\f", "")
+        return re.sub(r"(?m)^[ \t]*SRS User Guide \u00b7 page \d+[ \t]*\n", "", t)
     try:
         data = p.read_bytes()
     except OSError:
