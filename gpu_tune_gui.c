@@ -1,0 +1,1130 @@
+/* gpu_tune_gui.c - the SRS Burner (GPU Tuning) tab's "Try a setting" page (see gpu_tune_gui.h; design 4.2 - 4.5).
+ *
+ * Rules this page keeps (design 4.3 / 4.4 and the owner's phase 4 rules):
+ *   - until this user accepted the one-time agreement, the page shows only the status, the badge and Unlock GPU tuning...
+ *   - a row starts as "no change"; a value is staged only when the user moves its control. A card that runs a value
+ *     outside SRS's limits (LACT's -121 mV below the -110 mV floor, for example) shows it as it is and stages nothing;
+ *   - the sliders end at the limits: the undervolt floor, the clock ceiling, the driver's memory range, and for the
+ *     power limit the card's own maximum (power1_cap_max) - there is nothing above it, and nothing suggests more power;
+ *   - nothing is sent before Apply: Show what would change asks the service's two read questions only, Cancel in any
+ *     dialog sends nothing, and every dialog's default button is Cancel (Enter cancels);
+ *   - every change shows its warning (burner_warn.c) each time, never "do not show again"; past a rated limit the user
+ *     types the new number, below the suggested floor a box must be ticked, while LACT runs "Test anyway" is ticked
+ *     each time (and only when the administrator allows it);
+ *   - the service's refusals are shown in plain words (bw_refusal_words) with the service's own sentence under them.
+ * The request itself goes from a worker thread (the service may wait for another change first), so the window stays
+ * responsive; the page is kept until that thread is done.
+ *
+ * Tests (tests/burner-try-test.sh): SRS_TEST_BURNER_SCRIPT=FILE drives the page and its dialogs line by line and
+ * SRS_TEST_BURNER_LOG=FILE gets what they show (texts, buttons, the default button, staged values); it works only with
+ * SRS_TESTING=1, a made-up /sys (SRS_TEST_SYSFS_ROOT) and a test socket (SRS_BURNERD_SOCKET), never on the real system.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#define _GNU_SOURCE
+#include "gpu_tune_gui.h"
+#include "burner_agree.h"
+#include "burner_warn.h"
+#include "gpu_tune.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { R_VO, R_SCLK, R_MCLK, R_POWER, R_N };
+
+typedef struct {
+    const char *key, *title, *plain, *unit;
+    int sign;
+    GtkWidget *titlel, *plainl, *lo_l, *hi_l, *scale, *spin, *now, *newl, *note;
+    GtkAdjustment *adj;
+    int ok, lo, hi, nowv, staged, val;
+} brow;
+
+typedef struct {
+    GtkWidget *page, *card, *svc, *lact, *badge, *badge_lbl, *locked, *tune, *why, *pending, *msg, *agreed;
+    GtkWidget *b_unlock, *b_show, *b_cancel, *b_apply, *b_start, *b_factory, *b_lact;
+    GtkWidget *lim[7];
+    brow row[R_N];
+    gtune_status *st;
+    char pci[16];
+    int idx, setting, busy, dead, last_mod;
+    void (*changed)(int modified, gpointer data);
+    gpointer data;
+} bgui;
+
+static GtkWidget *g_dlg;      /* the dialog that is open now (tests read it) */
+
+static void refresh(bgui *G);
+static void on_apply(GtkButton *b, gpointer d);
+
+/* ------------------------------------------------------------------ small helpers */
+static GtkWidget *lbl(const char *text, float x, int wrap)
+{
+    GtkWidget *l = gtk_label_new(text);
+    gtk_label_set_xalign(GTK_LABEL(l), x);
+    if (wrap) { gtk_label_set_line_wrap(GTK_LABEL(l), TRUE); gtk_label_set_max_width_chars(GTK_LABEL(l), 100); }
+    return l;
+}
+
+/* a wrapped label of a dialog: 84 characters wide, so the dialog is as wide as its text and only as tall as needed */
+static GtkWidget *dlbl(const char *text)
+{
+    GtkWidget *l = lbl(text, 0, 1);
+    gtk_label_set_width_chars(GTK_LABEL(l), 84);
+    gtk_label_set_max_width_chars(GTK_LABEL(l), 84);
+    return l;
+}
+
+static void cls(GtkWidget *w, const char *c, int on)
+{
+    GtkStyleContext *sc = gtk_widget_get_style_context(w);
+    if (on) gtk_style_context_add_class(sc, c); else gtk_style_context_remove_class(sc, c);
+}
+
+static GtkWidget *btn(const char *label, const char *target, const char *tip, GCallback cb, bgui *G)
+{
+    GtkWidget *b = gtk_button_new_with_mnemonic(label);
+    g_object_set_data(G_OBJECT(b), "target", (gpointer)target);   /* the tab's test dump names buttons by this */
+    gtk_widget_set_tooltip_text(b, tip);
+    g_signal_connect(b, "clicked", cb, G);
+    return b;
+}
+
+static void fmt(char *b, size_t n, int v, const char *unit, int sign)
+{
+    if (v == GTN_NONE) snprintf(b, n, "not available");
+    else snprintf(b, n, sign && v ? "%+d %s" : "%d %s", v, unit);
+}
+
+static GtkWindow *top(bgui *G)
+{
+    GtkWidget *t = gtk_widget_get_toplevel(G->page);
+    return GTK_IS_WINDOW(t) ? GTK_WINDOW(t) : NULL;
+}
+
+static void css_once(void)
+{
+    static int done;
+    GtkCssProvider *c;
+    if (done) return;
+    done = 1;
+    c = gtk_css_provider_new();
+    gtk_css_provider_load_from_data(c,
+        ".burner-badge { background-color: #c2560c; color: #ffffff; padding: 6px 12px; border-radius: 4px; font-weight: bold; }"
+        ".burner-badge label { color: #ffffff; }"
+        ".burner-stock { background-color: alpha(@theme_fg_color, 0.06); padding: 6px 12px; border-radius: 4px; }"
+        ".burner-orange { color: #d9730d; }"
+        ".burner-section { font-weight: bold; }"
+        ".burner-staged { font-weight: bold; color: #d9730d; }", -1, NULL);
+    gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(c), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+    g_object_unref(c);
+}
+
+/* ------------------------------------------------------------------ dialogs */
+/* a dialog whose default (and focused) button is Cancel: Enter cancels; Escape too */
+static GtkWidget *dlg_new(bgui *G, const char *title, const char *ok, GtkWidget **okb)
+{
+    GtkWidget *d = gtk_dialog_new_with_buttons(title, top(G), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, NULL, NULL);
+    GtkWidget *c;
+    if (ok) {
+        c = gtk_dialog_add_button(GTK_DIALOG(d), "_Cancel", GTK_RESPONSE_CANCEL);
+        *okb = gtk_dialog_add_button(GTK_DIALOG(d), ok, GTK_RESPONSE_OK);
+        cls(*okb, "destructive-action", 1);
+    } else c = gtk_dialog_add_button(GTK_DIALOG(d), "_Close", GTK_RESPONSE_CANCEL);
+    gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_CANCEL);
+    gtk_widget_set_can_default(c, TRUE);
+    gtk_widget_grab_default(c);
+    gtk_window_set_default_size(GTK_WINDOW(d), 760, -1);
+    g_object_set_data(G_OBJECT(d), "cancel", c);
+    return d;
+}
+
+static int dlg_run(GtkWidget *d)
+{
+    int r;
+    GtkWidget *c = g_object_get_data(G_OBJECT(d), "cancel");
+    gtk_widget_show_all(d);
+    if (c) gtk_widget_grab_focus(c);
+    g_dlg = d;
+    r = gtk_dialog_run(GTK_DIALOG(d));
+    g_dlg = NULL;
+    gtk_widget_destroy(d);
+    return r;
+}
+
+/* a block of text: "\n\n" starts a paragraph, a line "- ..." is a point */
+static void add_text(GtkWidget *box, const char *text, int margin)
+{
+    char *t = g_strdup(text), *line, *sv = NULL;
+    for (line = strtok_r(t, "\n", &sv); line; line = strtok_r(NULL, "\n", &sv)) {
+        GtkWidget *l;
+        if (!strncmp(line, "- ", 2)) {
+            char *p = g_strdup_printf("• %s", line + 2);
+            l = dlbl(p);
+            g_free(p);
+            gtk_widget_set_margin_start(l, margin + 14);
+        } else { l = dlbl(line); gtk_widget_set_margin_start(l, margin); gtk_widget_set_margin_top(l, 4); }
+        gtk_box_pack_start(GTK_BOX(box), l, FALSE, FALSE, 1);
+    }
+    g_free(t);
+}
+
+/* the dialog's text box; scroll: in a scrolled window (several warnings at once), else the dialog grows with its text */
+static GtkWidget *dlg_box_s(GtkWidget *d, int scroll)
+{
+    GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(d)), *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_container_set_border_width(GTK_CONTAINER(box), 14);
+    if (scroll) {
+        GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL);
+        gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+        gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sw), 600);
+        gtk_container_add(GTK_CONTAINER(sw), box);
+        gtk_box_pack_start(GTK_BOX(area), sw, TRUE, TRUE, 0);
+    } else gtk_box_pack_start(GTK_BOX(area), box, TRUE, TRUE, 0);
+    return box;
+}
+static GtkWidget *dlg_box(GtkWidget *d) { return dlg_box_s(d, 0); }
+
+static void heading(GtkWidget *box, const char *text, int orange, int big)
+{
+    GtkWidget *l = dlbl(NULL);
+    char *mk = g_markup_printf_escaped(big ? "<big><b>%s</b></big>" : "<b>%s</b>", text);
+    gtk_label_set_markup(GTK_LABEL(l), mk);
+    g_free(mk);
+    if (orange) cls(l, "burner-orange", 1);
+    gtk_widget_set_margin_top(l, 8);
+    gtk_box_pack_start(GTK_BOX(box), l, FALSE, FALSE, 2);
+}
+
+/* the confirmation dialog of a change: every item's warning; the OK button only when every typed number matches, every
+   box is ticked and, while LACT runs, "Test anyway" is ticked (and allowed). 1 = confirmed, *override = Test anyway */
+typedef struct { GtkWidget *ok; GPtrArray *need; const bw_list *l; GtkWidget *lact; } confirm_t;
+
+static void confirm_check(GtkWidget *w, gpointer d)
+{
+    confirm_t *c = d;
+    guint i;
+    int good = !c->l->lact_running || (c->l->lact_allowed && c->lact && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(c->lact)));
+    (void)w;
+    for (i = 0; i < c->need->len; i++) {
+        GtkWidget *x = g_ptr_array_index(c->need, i);
+        if (GTK_IS_ENTRY(x)) { if (!bw_typed_ok(g_object_get_data(G_OBJECT(x), "item"), gtk_entry_get_text(GTK_ENTRY(x)))) good = 0; }
+        else if (!gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(x))) good = 0;
+    }
+    gtk_widget_set_sensitive(c->ok, good);
+}
+
+static int confirm(bgui *G, const char *title, const bw_list *l, const char *lead, int *override)
+{
+    GtkWidget *ok = NULL, *d, *box;
+    confirm_t c;
+    char *lab;
+    int i, r;
+    lab = g_strdup_printf("_%s", l->apply);
+    d = dlg_new(G, title, lab, &ok);
+    g_free(lab);
+    box = dlg_box_s(d, l->n >= 2);
+    memset(&c, 0, sizeof c);
+    c.ok = ok;
+    c.l = l;
+    c.need = g_ptr_array_new();
+    if (lead && *lead) add_text(box, lead, 0);
+    for (i = 0; i < l->n; i++) {
+        const bw_item *it = &l->it[i];
+        heading(box, it->title, it->danger, 1);
+        if (it->sub[0]) gtk_box_pack_start(GTK_BOX(box), dlbl(it->sub), FALSE, FALSE, 0);
+        add_text(box, it->body, 0);
+        if (it->foot[0]) { GtkWidget *f = dlbl(it->foot); cls(f, "dim-label", 1); gtk_widget_set_margin_top(f, 4); gtk_box_pack_start(GTK_BOX(box), f, FALSE, FALSE, 0); }
+        if (it->tick[0]) {
+            GtkWidget *t = gtk_check_button_new_with_label(it->tick);
+            g_signal_connect(t, "toggled", G_CALLBACK(confirm_check), &c);
+            g_ptr_array_add(c.need, t);
+            gtk_box_pack_start(GTK_BOX(box), t, FALSE, FALSE, 4);
+        }
+        if (it->typed[0]) {
+            GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8), *e = gtk_entry_new(), *q = lbl(it->typed_ask, 0, 1);
+            cls(q, "burner-orange", 1);
+            gtk_entry_set_width_chars(GTK_ENTRY(e), 8);
+            gtk_entry_set_activates_default(GTK_ENTRY(e), TRUE);   /* Enter = the default = Cancel */
+            g_object_set_data(G_OBJECT(e), "item", (gpointer)it);
+            g_signal_connect(e, "changed", G_CALLBACK(confirm_check), &c);
+            g_ptr_array_add(c.need, e);
+            gtk_box_pack_start(GTK_BOX(row), q, FALSE, FALSE, 0);
+            gtk_box_pack_start(GTK_BOX(row), e, FALSE, FALSE, 0);
+            gtk_widget_set_margin_top(row, 6);
+            gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+        }
+    }
+    if (l->lact_running) {
+        heading(box, "LACT is running", 1, 0);
+        add_text(box, l->lact, 0);
+        if (l->lact_allowed) {
+            c.lact = gtk_check_button_new_with_mnemonic("_Test anyway (this change only; LACT puts its own values back)");
+            g_signal_connect(c.lact, "toggled", G_CALLBACK(confirm_check), &c);
+            gtk_box_pack_start(GTK_BOX(box), c.lact, FALSE, FALSE, 4);
+        }
+    }
+    confirm_check(NULL, &c);
+    r = dlg_run(d);
+    if (override) *override = 0;
+    g_ptr_array_free(c.need, TRUE);
+    /* (the widgets are gone; c.lact's state was read by confirm_check into the OK button's sensitivity) */
+    if (r == GTK_RESPONSE_OK && override) *override = l->lact_running;
+    return r == GTK_RESPONSE_OK;
+}
+
+static void info(bgui *G, const char *title, const char *head, const char *text, const char *small, int orange)
+{
+    GtkWidget *d = dlg_new(G, title, NULL, NULL), *box = dlg_box(d);
+    heading(box, head, orange, 1);
+    if (text && *text) add_text(box, text, 0);
+    if (small && *small) {
+        GtkWidget *l = dlbl(small);
+        cls(l, "dim-label", 1);
+        gtk_widget_set_margin_top(l, 8);
+        gtk_label_set_selectable(GTK_LABEL(l), TRUE);
+        gtk_box_pack_start(GTK_BOX(box), l, FALSE, FALSE, 0);
+    }
+    dlg_run(d);
+}
+
+/* ------------------------------------------------------------------ the agreement (Unlock GPU tuning...) */
+typedef struct { GtkWidget *ok, *tick, *entry; } unlock_t;
+static void unlock_check(GtkWidget *w, gpointer d)
+{
+    unlock_t *u = d;
+    (void)w;
+    gtk_widget_set_sensitive(u->ok, gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(u->tick)) &&
+                                    !strcmp(gtk_entry_get_text(GTK_ENTRY(u->entry)), BURNER_AGREEMENT_WORDS));
+}
+
+static void on_unlock(GtkButton *b, gpointer d)
+{
+    bgui *G = d;
+    GtkWidget *ok = NULL, *dl = dlg_new(G, "Unlock GPU tuning", "_Unlock GPU tuning", &ok), *box = dlg_box(dl), *row;
+    unlock_t u;
+    const char *head, *t;
+    int i;
+    (void)b;
+    heading(box, BURNER_AGREEMENT_TITLE, 1, 1);
+    for (i = 0; (t = gtune_agreement_par(i, &head)); i++) {
+        GtkWidget *l = dlbl(NULL);
+        char *mk = head[0] ? g_markup_printf_escaped("<b>%s</b> %s", head, t) : g_markup_printf_escaped("%s", t);
+        gtk_label_set_markup(GTK_LABEL(l), mk);
+        g_free(mk);
+        gtk_widget_set_margin_top(l, 6);
+        gtk_box_pack_start(GTK_BOX(box), l, FALSE, FALSE, 0);
+    }
+    u.ok = ok;
+    u.tick = gtk_check_button_new_with_mnemonic("I have _read this and I accept the risk.");
+    u.entry = gtk_entry_new();
+    gtk_entry_set_width_chars(GTK_ENTRY(u.entry), 12);
+    gtk_entry_set_activates_default(GTK_ENTRY(u.entry), TRUE);
+    gtk_widget_set_margin_top(u.tick, 10);
+    gtk_box_pack_start(GTK_BOX(box), u.tick, FALSE, FALSE, 0);
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    gtk_box_pack_start(GTK_BOX(row), lbl("Type " BURNER_AGREEMENT_WORDS " to unlock:", 0, 0), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), u.entry, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 4);
+    g_signal_connect(u.tick, "toggled", G_CALLBACK(unlock_check), &u);
+    g_signal_connect(u.entry, "changed", G_CALLBACK(unlock_check), &u);
+    unlock_check(NULL, &u);
+    if (dlg_run(dl) == GTK_RESPONSE_OK) {
+        if (gtune_agreement_set()) info(G, "Unlock GPU tuning", "The agreement could not be saved", "SRS could not write its settings file (SRSDEF.ini). GPU tuning stays locked.", NULL, 1);
+    }
+    refresh(G);
+}
+
+/* ------------------------------------------------------------------ the change: a worker thread, then the answer */
+typedef struct {
+    bgui *G;
+    gtune_status *st;
+    int idx, lact;
+    bp_want w;
+    gtune_result r;
+    int rc;
+    char out[2000];
+} job;
+
+static gboolean job_done(gpointer p)
+{
+    job *j = p;
+    bgui *G = j->G;
+    char a[200];
+    if (G->dead) { g_free(j->st); g_free(j); g_free(G->st); g_free(G); return G_SOURCE_REMOVE; }
+    G->busy = 0;
+    gtk_label_set_text(GTK_LABEL(G->msg), "");
+    if (j->lact) {
+        info(G, "Go back to LACT's settings", j->rc ? "LACT's command did not work" : "LACT applied its settings again", j->out, NULL, j->rc != 0);
+    } else if (!j->rc) {
+        int *v = j->r.after;
+        char p[4][40];
+        fmt(p[0], sizeof p[0], v[GTV_VO], "mV", 1);
+        fmt(p[1], sizeof p[1], v[GTV_SCLK], "MHz", 1);
+        fmt(p[2], sizeof p[2], v[GTV_MCLK], "MHz", 0);
+        fmt(p[3], sizeof p[3], v[GTV_POWER], "W", 0);
+        {
+            char *t = g_strdup_printf("The card reads now: voltage offset %s, core clock offset %s, memory clock %s, power limit %s.\n\n"
+                                      "To undo: \"Go back to how it was\" or \"Go back to factory settings\".", p[0], p[1], p[2], p[3]);
+            info(G, "Done", j->w.reset ? "Back at factory settings" : j->r.changed ? "The change was made" : "Nothing needed changing", t,
+                 j->r.note[0] ? j->r.note : NULL, 0);
+            g_free(t);
+        }
+        snprintf(a, sizeof a, "Last change: done.");
+        gtk_label_set_text(GTK_LABEL(G->msg), a);
+    } else {
+        char *t = g_strdup_printf("%s", j->r.words[0] ? j->r.words : "The GPU service did not make the change.");
+        char *s = j->r.error[0] ? g_strdup_printf("The service said: %s%s", j->r.error, j->r.code[0] ? "" : "") : NULL;
+        info(G, "The change was not made", j->r.unknown ? "Not known whether the card changed" : j->rc == 2 ? "Nothing was sent" :
+             "The GPU service did not make the change", t, s, 1);
+        snprintf(a, sizeof a, "Last change: not made (%s).", j->r.code);
+        gtk_label_set_text(GTK_LABEL(G->msg), a);
+        g_free(t);
+        g_free(s);
+    }
+    g_free(j->st);
+    g_free(j);
+    refresh(G);
+    return G_SOURCE_REMOVE;
+}
+
+static gpointer job_run(gpointer p)
+{
+    job *j = p;
+    if (j->lact) j->rc = gtune_lact_reapply(j->st, j->out, sizeof j->out);
+    else j->rc = gtune_send(j->st, j->idx, &j->w, &j->r);
+    g_idle_add(job_done, j);
+    return NULL;
+}
+
+static void start_job(bgui *G, const bp_want *w, int lact)
+{
+    job *j = g_new0(job, 1);
+    GThread *t;
+    j->G = G;
+    j->st = g_malloc(sizeof *G->st);
+    memcpy(j->st, G->st, sizeof *G->st);
+    j->idx = G->idx;
+    j->lact = lact;
+    if (w) j->w = *w;
+    G->busy = 1;
+    gtk_label_set_text(GTK_LABEL(G->msg), lact ? "Running LACT's command..." : "Sending the change to SRS's GPU service...");
+    gtk_widget_set_sensitive(G->tune, FALSE);
+    t = g_thread_new("srs-burner-change", job_run, j);
+    g_thread_unref(t);
+}
+
+/* ------------------------------------------------------------------ the rows */
+static void want_from_rows(bgui *G, bp_want *w)
+{
+    memset(w, 0, sizeof *w);
+    if (G->row[R_VO].staged) { w->has_vo = 1; w->vo_mv = G->row[R_VO].val; }
+    if (G->row[R_SCLK].staged) { w->has_sclk = 1; w->sclk_off_mhz = G->row[R_SCLK].val; }
+    if (G->row[R_MCLK].staged) { w->has_mclk = 1; w->mclk_max_mhz = G->row[R_MCLK].val; }
+    if (G->row[R_POWER].staged) { w->has_power = 1; w->power_w = G->row[R_POWER].val; }
+}
+
+static void pending_update(bgui *G)
+{
+    int i, n = 0;
+    char b[120];
+    for (i = 0; i < R_N; i++) n += G->row[i].staged;
+    if (n) snprintf(b, sizeof b, "* %d change%s not applied", n, n == 1 ? "" : "s");
+    else snprintf(b, sizeof b, "No change staged.");
+    gtk_label_set_text(GTK_LABEL(G->pending), b);
+    cls(G->pending, "burner-staged", n > 0);
+    gtk_widget_set_sensitive(G->b_cancel, n > 0);
+    gtk_widget_set_sensitive(G->b_apply, n > 0);
+}
+
+static void row_changed(GtkAdjustment *a, gpointer d)
+{
+    brow *r = d;
+    bgui *G = g_object_get_data(G_OBJECT(a), "bgui");
+    char b[80], v[40];
+    if (!G || G->setting) return;
+    r->val = (int)(gtk_adjustment_get_value(a) + (gtk_adjustment_get_value(a) < 0 ? -0.5 : 0.5));
+    r->staged = r->val != r->nowv;
+    fmt(v, sizeof v, r->val, r->unit, r->sign);
+    snprintf(b, sizeof b, r->staged ? "new %s *" : "", v);
+    gtk_label_set_text(GTK_LABEL(r->newl), b);
+    cls(r->newl, "burner-staged", r->staged);
+    pending_update(G);
+}
+
+static void row_new(bgui *G, GtkWidget *grid, int y, brow *r)
+{
+    GtkWidget *mid = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    char *mk = g_markup_printf_escaped("<b>%s</b>", r->title);
+    r->titlel = lbl(NULL, 0, 0);
+    gtk_label_set_markup(GTK_LABEL(r->titlel), mk);
+    g_free(mk);
+    r->plainl = lbl(r->plain, 0, 1);
+    cls(r->plainl, "dim-label", 1);
+    r->adj = gtk_adjustment_new(0, 0, 1, 1, 10, 0);
+    r->scale = gtk_scale_new(GTK_ORIENTATION_HORIZONTAL, r->adj);
+    gtk_scale_set_draw_value(GTK_SCALE(r->scale), FALSE);
+    gtk_widget_set_hexpand(r->scale, TRUE);
+    gtk_widget_set_size_request(r->scale, 260, -1);
+    r->spin = gtk_spin_button_new(r->adj, 1, 0);
+    gtk_spin_button_set_numeric(GTK_SPIN_BUTTON(r->spin), TRUE);
+    gtk_entry_set_width_chars(GTK_ENTRY(r->spin), 6);
+    r->lo_l = lbl("", 1, 0);
+    r->hi_l = lbl("", 0, 0);
+    r->now = lbl("", 0, 0);
+    r->newl = lbl("", 0, 0);
+    r->note = lbl("", 0, 1);
+    cls(r->note, "burner-orange", 1);
+    gtk_box_pack_start(GTK_BOX(mid), r->lo_l, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(mid), r->scale, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(mid), r->hi_l, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(mid), r->spin, FALSE, FALSE, 6);
+    gtk_grid_attach(GTK_GRID(grid), r->titlel, 0, y, 3, 1);
+    gtk_grid_attach(GTK_GRID(grid), r->plainl, 0, y + 1, 3, 1);
+    gtk_grid_attach(GTK_GRID(grid), mid, 0, y + 2, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), r->now, 1, y + 2, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), r->newl, 2, y + 2, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), r->note, 0, y + 3, 3, 1);
+    gtk_widget_set_margin_top(r->titlel, 8);
+    g_object_set_data(G_OBJECT(r->adj), "bgui", G);
+    g_signal_connect(r->adj, "value-changed", G_CALLBACK(row_changed), r);
+}
+
+/* fill a row: its range (the limits), the card's value now, no change staged */
+static void row_set(bgui *G, brow *r, int ok, int lo, int hi, int nowv, const char *why, const char *tip)
+{
+    char a[80], b[200];
+    G->setting = 1;
+    r->ok = ok && lo != GTN_NONE && hi != GTN_NONE && lo < hi;
+    r->lo = lo;
+    r->hi = hi;
+    r->nowv = nowv;
+    r->staged = 0;
+    gtk_scale_clear_marks(GTK_SCALE(r->scale));
+    if (r->ok) {
+        int v = nowv == GTN_NONE ? lo : nowv < lo ? lo : nowv > hi ? hi : nowv;
+        gtk_adjustment_configure(r->adj, v, lo, hi, 1, r->unit[0] == 'W' ? 5 : 10, 0);
+        r->val = v;
+        snprintf(a, sizeof a, r->sign && lo ? "%+d" : "%d", lo);
+        gtk_label_set_text(GTK_LABEL(r->lo_l), a);
+        snprintf(a, sizeof a, r->sign && hi ? "%+d %s" : "%d %s", hi, r->unit);
+        gtk_label_set_text(GTK_LABEL(r->hi_l), a);
+    } else {
+        gtk_adjustment_configure(r->adj, 0, 0, 1, 1, 1, 0);
+        gtk_label_set_text(GTK_LABEL(r->lo_l), "");
+        gtk_label_set_text(GTK_LABEL(r->hi_l), "");
+    }
+    fmt(a, sizeof a, nowv, r->unit, r->sign);
+    if (r->ok && nowv != GTN_NONE && (nowv < lo || nowv > hi)) snprintf(b, sizeof b, "now %s (outside SRS's limits)", a);
+    else snprintf(b, sizeof b, "now %s", a);
+    gtk_label_set_text(GTK_LABEL(r->now), b);
+    gtk_label_set_text(GTK_LABEL(r->newl), "");
+    cls(r->newl, "burner-staged", 0);
+    gtk_label_set_text(GTK_LABEL(r->note), why ? why : "");
+    gtk_widget_set_visible(r->note, why && *why);
+    gtk_widget_set_sensitive(r->scale, r->ok);
+    gtk_widget_set_sensitive(r->spin, r->ok);
+    gtk_widget_set_tooltip_text(r->scale, tip);
+    gtk_widget_set_tooltip_text(r->spin, tip);
+    G->setting = 0;
+}
+
+static void rows_fill(bgui *G)
+{
+    const gtune_gpu *g = G->idx >= 0 ? &G->st->gpu[G->idx] : NULL;
+    int floor = g && g->svc_floor_mv != GTN_NONE ? g->svc_floor_mv : BP_DEFAULT_FLOOR_MV;
+    int ceil = g && g->svc_ceiling_mhz != GTN_NONE ? g->svc_ceiling_mhz : BP_DEFAULT_CEILING_MHZ;
+    int cap = g && g->svc_suggest_cap_mhz != GTN_NONE ? g->svc_suggest_cap_mhz : BP_SUGGESTED_CAP_MHZ;
+    char why[300], tip[400];
+    if (!g || g->od != 1) {
+        int i;
+        for (i = 0; i < R_N; i++) row_set(G, &G->row[i], 0, GTN_NONE, GTN_NONE, GTN_NONE, NULL, NULL);
+        return;
+    }
+    {   /* voltage: from the floor (or the driver's lowest, if higher) to 0 - never a positive offset */
+        int lo = g->r_vo[0] == GTN_NONE ? GTN_NONE : g->r_vo[0] > floor ? g->r_vo[0] : floor;
+        snprintf(tip, sizeof tip, "The voltage offset: 0 = factory, %+d mV = SRS's undervolt floor (the deepest the GPU service writes). "
+                 "No positive offset: SRS never raises the voltage.", floor);
+        why[0] = 0;
+        if (g->vo_mv != GTN_NONE && g->vo_mv < floor)
+            snprintf(why, sizeof why, "The card runs %+d mV, below SRS's floor (%+d mV), set by another program. SRS stages nothing here until you "
+                     "move the control; while that value is in the card's table, the service refuses voltage, clock and memory changes "
+                     "that leave it there (a power-limit change still works).", g->vo_mv, floor);
+        row_set(G, &G->row[R_VO], g->r_vo[0] != GTN_NONE && g->vo_mv != GTN_NONE, lo, 0, g->vo_mv, why[0] ? why : NULL, tip);
+    }
+    if (g->sclk_off_mhz == GTN_NONE && g->sclk_max_mhz != GTN_NONE)
+        row_set(G, &G->row[R_SCLK], 0, GTN_NONE, GTN_NONE, GTN_NONE, "This card (RDNA 3) has a highest core clock instead of a core clock "
+                "offset; SRS does not change it yet.", NULL);
+    else {
+        int hi = g->r_sclk[1] == GTN_NONE ? GTN_NONE : g->r_sclk[1] < ceil ? g->r_sclk[1] : ceil;
+        snprintf(tip, sizeof tip, "The core clock offset. Past %+d MHz (the suggested cap) Apply asks you to type the number; %+d MHz is SRS's "
+                 "ceiling (the highest the GPU service writes).", cap, ceil);
+        row_set(G, &G->row[R_SCLK], g->r_sclk[0] != GTN_NONE, g->r_sclk[0], hi, g->sclk_off_mhz, NULL, tip);
+        if (G->row[R_SCLK].ok && cap < hi) {
+            char m[40];
+            snprintf(m, sizeof m, "%+d suggested", cap);
+            gtk_scale_add_mark(GTK_SCALE(G->row[R_SCLK].scale), cap, GTK_POS_BOTTOM, m);
+        }
+    }
+    {
+        int lo = g->r_mclk[0] == GTN_NONE ? GTN_NONE : g->mclk_min_mhz != GTN_NONE && g->mclk_min_mhz > g->r_mclk[0] ? g->mclk_min_mhz : g->r_mclk[0];
+        snprintf(tip, sizeof tip, "The highest memory clock, inside the driver's range (and not below the card's lowest memory clock). Too fast "
+                 "often shows no error: the memory gets slower.");
+        row_set(G, &G->row[R_MCLK], g->mclk_max_mhz != GTN_NONE, lo, g->r_mclk[1], g->mclk_max_mhz, NULL, tip);
+    }
+    {
+        snprintf(tip, sizeof tip, "The power limit, from the card's lowest to its own maximum (%d W): the card's firmware allows no more, and "
+                 "SRS offers no way past it. Above the factory limit (%d W) Apply asks you to type the number.", g->cap_max_w, g->cap_default_w);
+        row_set(G, &G->row[R_POWER], g->cap_w != GTN_NONE && g->cap_max_w != GTN_NONE && g->cap_min_w != GTN_NONE, g->cap_min_w,
+                g->cap_max_w, g->cap_w, NULL, tip);
+        if (G->row[R_POWER].ok && g->cap_default_w != GTN_NONE && g->cap_default_w > g->cap_min_w && g->cap_default_w < g->cap_max_w)
+            gtk_scale_add_mark(GTK_SCALE(G->row[R_POWER].scale), g->cap_default_w, GTK_POS_BOTTOM, "F (factory)");
+    }
+}
+
+/* ------------------------------------------------------------------ refresh */
+static void refresh(bgui *G)
+{
+    gtune_status *st = g_new0(gtune_status, 1);
+    const gtune_gpu *g;
+    char b[700], why[400], date[40];
+    int mod, can, agreed, i, have_start, sv[GTV_N];
+    gtune_read(st, 0);
+    g_free(G->st);
+    G->st = st;
+    G->idx = G->pci[0] ? gtune_find_pci(st, G->pci) : -1;
+    if (G->idx < 0) G->idx = gtune_pick(st);
+    if (G->idx >= 0) snprintf(G->pci, sizeof G->pci, "%s", st->gpu[G->idx].pci);
+    g = G->idx >= 0 ? &st->gpu[G->idx] : NULL;
+    if (g) snprintf(b, sizeof b, "%s  (%s, PCI %s)", g->name, g->card, g->pci);
+    else snprintf(b, sizeof b, "%s", st->testmode ? "Test mode: the real graphics card is not read" : "No graphics card found");
+    gtk_label_set_text(GTK_LABEL(G->card), b);
+    /* the badge: from the card, whoever set it; it cannot be hidden */
+    mod = gtune_badge(st, G->idx, b, sizeof b);
+    {
+        char t[760];
+        if (mod > 0) snprintf(t, sizeof t, "MODIFIED FROM STOCK: %s", b);
+        else if (mod == 0) snprintf(t, sizeof t, "Factory settings (voltage offset 0, core clock offset 0, factory power limit)");
+        else snprintf(t, sizeof t, "Factory settings or not: %s", b);
+        gtk_label_set_text(GTK_LABEL(G->badge_lbl), t);
+        cls(G->badge, "burner-badge", mod > 0);
+        cls(G->badge, "burner-stock", mod <= 0);
+    }
+    switch (st->svc.state) {
+    case GSD_RUNNING: snprintf(b, sizeof b, "GPU service: srs-burnerd %s, %s", st->svc.version, !strcmp(st->svc.mode, "tuning") ? "changes allowed" : "changes locked"); break;
+    case GSD_ABSENT: snprintf(b, sizeof b, "GPU service: %s", st->svc.installed ? "installed, not set up" : "not installed"); break;
+    case GSD_DENIED: snprintf(b, sizeof b, "GPU service: does not serve this user"); break;
+    case GSD_UNCHECKED: snprintf(b, sizeof b, "GPU service: not asked (test mode)"); break;
+    default: snprintf(b, sizeof b, "GPU service: not usable now"); break;
+    }
+    gtk_label_set_text(GTK_LABEL(G->svc), b);
+    if (st->lact.running) snprintf(b, sizeof b, "LACT: running%s%s%s", st->lact.has_profile ? ", profile \"" : "", st->lact.has_profile ? st->lact.profile : "",
+                                   st->lact.has_profile ? "\"" : "");
+    else snprintf(b, sizeof b, "LACT: not running");
+    gtk_label_set_text(GTK_LABEL(G->lact), b);
+    cls(G->lact, "burner-orange", st->lact.running);
+
+    agreed = gtune_agreement_get(date, sizeof date);
+    gtk_widget_set_visible(G->locked, !agreed);
+    gtk_widget_set_visible(G->tune, agreed);
+    if (agreed) {
+        snprintf(b, sizeof b, "GPU tuning unlocked%s%s (at your own risk). To lock it again: sysreport-search burner agree --withdraw", date[0] ? " on " : "", date);
+        gtk_label_set_text(GTK_LABEL(G->agreed), b);
+    }
+    can = gtune_can_write(st, G->idx, why, sizeof why);
+    if (can) gtk_label_set_text(GTK_LABEL(G->why), "");
+    else {
+        const char *w = !strcmp(st->svc.locked_code, "no-agreement") ? bw_refusal_words("no-agreement") : g && g->asleep ? bw_refusal_words("asleep") : "";
+        snprintf(b, sizeof b, "Nothing can be changed now: %s.%s%s", why, w[0] ? " " : "", w);
+        gtk_label_set_text(GTK_LABEL(G->why), b);
+    }
+    gtk_widget_set_visible(G->why, !can);
+    rows_fill(G);
+    for (i = 0; i < R_N; i++) if (!can) { gtk_widget_set_sensitive(G->row[i].scale, FALSE); gtk_widget_set_sensitive(G->row[i].spin, FALSE); }
+    pending_update(G);
+    gtk_widget_set_sensitive(G->b_show, g != NULL && g->od == 1);
+    gtk_widget_set_sensitive(G->b_factory, can);
+    have_start = g && gtune_start_get(g, sv);
+    gtk_widget_set_sensitive(G->b_start, can && have_start);
+    gtk_widget_set_visible(G->b_lact, st->lact.running);
+    gtk_widget_set_sensitive(G->tune, !G->busy);
+    /* the limits box */
+    if (g && g->od == 1) {
+        int floor = g->svc_floor_mv, sfl = g->svc_suggest_floor_mv, ceil = g->svc_ceiling_mhz, cap = g->svc_suggest_cap_mhz;
+        char x[200];
+        snprintf(x, sizeof x, floor != GTN_NONE ? "Lowest voltage offset (floor): %+d mV" : "Lowest voltage offset (floor): kept by the GPU service", floor);
+        gtk_label_set_text(GTK_LABEL(G->lim[0]), x);
+        snprintf(x, sizeof x, sfl != GTN_NONE ? "Suggested results: no deeper than %+d mV" : "Suggested results: -", sfl);
+        gtk_label_set_text(GTK_LABEL(G->lim[1]), x);
+        snprintf(x, sizeof x, cap != GTN_NONE ? "Clock, suggested cap: %+d MHz (past it: type the number)" : "Clock, suggested cap: -", cap);
+        gtk_label_set_text(GTK_LABEL(G->lim[2]), x);
+        snprintf(x, sizeof x, ceil != GTN_NONE ? "Clock, highest (ceiling): %+d MHz" : "Clock, highest (ceiling): -", ceil);
+        gtk_label_set_text(GTK_LABEL(G->lim[3]), x);
+        snprintf(x, sizeof x, g->cap_default_w != GTN_NONE ? "Power, factory: %d W (above it: type the number)" : "Power, factory: not reported", g->cap_default_w);
+        gtk_label_set_text(GTK_LABEL(G->lim[4]), x);
+        snprintf(x, sizeof x, g->cap_max_w != GTN_NONE ? "Power, highest: %d W (the card's firmware allows no more)" : "Power, highest: not reported", g->cap_max_w);
+        gtk_label_set_text(GTK_LABEL(G->lim[5]), x);
+    }
+    if (mod != G->last_mod && G->changed) G->changed(mod, G->data);
+    G->last_mod = mod;
+}
+
+/* ------------------------------------------------------------------ buttons */
+static void on_cancel_changes(GtkButton *b, gpointer d) { (void)b; rows_fill(d); pending_update(d); }
+
+static void on_show(GtkButton *b, gpointer d)
+{
+    bgui *G = d;
+    bp_want w;
+    FILE *f;
+    char *t = NULL;
+    size_t l = 0;
+    GtkWidget *dl, *box, *v, *sw;
+    (void)b;
+    want_from_rows(G, &w);
+    dl = dlg_new(G, "Show what would change", NULL, NULL);
+    box = dlg_box(dl);
+    if (!w.has_vo && !w.has_sclk && !w.has_mclk && !w.has_power) {
+        heading(box, "Nothing would change", 0, 1);
+        add_text(box, "No setting is staged: every row is at the card's present value. Move a control to stage a change.", 0);
+        dlg_run(dl);
+        return;
+    }
+    heading(box, "What SRS's GPU service would do (nothing is written now)", 0, 1);
+    if ((f = open_memstream(&t, &l))) { gtune_plan(f, 0, G->pci, &w, 0); fclose(f); }
+    v = gtk_text_view_new();
+    gtk_text_view_set_editable(GTK_TEXT_VIEW(v), FALSE);
+    gtk_text_view_set_monospace(GTK_TEXT_VIEW(v), TRUE);
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(v), GTK_WRAP_WORD_CHAR);
+    {   /* without the report's first line (it names the program and the computer) */
+        const char *body = t ? strstr(t, "\n\n") : NULL;
+        gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(v)), body ? body + 2 : t ? t : "", -1);
+    }
+    free(t);
+    sw = gtk_scrolled_window_new(NULL, NULL);
+    gtk_widget_set_size_request(sw, 720, 380);
+    gtk_container_add(GTK_CONTAINER(sw), v);
+    gtk_box_pack_start(GTK_BOX(box), sw, TRUE, TRUE, 4);
+    dlg_run(dl);
+}
+
+/* Apply...: the service's own checks first (a change it would refuse is not sent), then the warnings */
+static void apply_want(bgui *G, bp_want *w, const char *title, const char *lead)
+{
+    bw_list l;
+    char code[32], msg[1400];
+    int ov = 0;
+    const gtune_gpu *g = &G->st->gpu[G->idx];
+    if (!w->has_vo && !w->has_sclk && !w->has_mclk && !w->has_power && !w->reset) return;
+    if (w->reset) bw_factory(g, G->st->lact.running, &l);
+    else if (!bw_build(g, w, G->st->lact.running, &l)) return;
+    w->past_suggested_cap = l.past_cap;
+    w->above_factory_power = l.above_factory;
+    w->override_lact = G->st->lact.running && G->st->gpu[G->idx].svc_allow_lact;   /* (only if confirmed below) */
+    if (gtune_plan_check(G->st, G->idx, w, code, sizeof code, msg, sizeof msg) == 1 && strcmp(code, "lact-running")) {
+        char *s = g_strdup_printf("The service said: %s", msg);
+        info(G, title, "The GPU service would refuse this change, so nothing was sent", bw_refusal_words(code), s, 1);
+        g_free(s);
+        return;
+    }
+    if (!confirm(G, title, &l, lead, &ov)) return;   /* Cancel: nothing is sent */
+    w->override_lact = ov;
+    start_job(G, w, 0);
+}
+
+static void on_apply(GtkButton *b, gpointer d)
+{
+    bgui *G = d;
+    bp_want w;
+    (void)b;
+    if (G->busy || G->idx < 0) return;
+    want_from_rows(G, &w);
+    apply_want(G, &w, "Apply", NULL);
+}
+
+static void on_factory(GtkButton *b, gpointer d)
+{
+    bgui *G = d;
+    bp_want w;
+    (void)b;
+    if (G->busy || G->idx < 0) return;
+    memset(&w, 0, sizeof w);
+    w.reset = 1;
+    apply_want(G, &w, "Go back to factory settings", NULL);
+}
+
+static void on_start(GtkButton *b, gpointer d)
+{
+    bgui *G = d;
+    const gtune_gpu *g;
+    int v[GTV_N], floor;
+    char skipped[400] = "", lead[700];
+    bp_want w;
+    (void)b;
+    if (G->busy || G->idx < 0) return;
+    g = &G->st->gpu[G->idx];
+    if (!gtune_start_get(g, v)) {
+        info(G, "Go back to how it was", "Nothing to go back to", "SRS has not changed this card since the PC started.", NULL, 0);
+        return;
+    }
+    floor = g->svc_floor_mv != GTN_NONE ? g->svc_floor_mv : BP_DEFAULT_FLOOR_MV;
+    memset(&w, 0, sizeof w);
+    if (v[GTV_VO] != GTN_NONE && v[GTV_VO] != g->vo_mv) {
+        if (v[GTV_VO] < floor) snprintf(skipped, sizeof skipped, "The voltage offset was %+d mV, which is below SRS's floor (%+d mV): SRS cannot write "
+                                        "it back. Use \"Go back to LACT's settings\" (if LACT set it) or \"Go back to factory settings\". ", v[GTV_VO], floor);
+        else { w.has_vo = 1; w.vo_mv = v[GTV_VO]; }
+    }
+    if (v[GTV_SCLK] != GTN_NONE && v[GTV_SCLK] != g->sclk_off_mhz) { w.has_sclk = 1; w.sclk_off_mhz = v[GTV_SCLK]; }
+    if (v[GTV_MCLK] != GTN_NONE && v[GTV_MCLK] != g->mclk_max_mhz) { w.has_mclk = 1; w.mclk_max_mhz = v[GTV_MCLK]; }
+    if (v[GTV_POWER] != GTN_NONE && v[GTV_POWER] != g->cap_w) { w.has_power = 1; w.power_w = v[GTV_POWER]; }
+    if (!w.has_vo && !w.has_sclk && !w.has_mclk && !w.has_power) {
+        info(G, "Go back to how it was", skipped[0] ? "This cannot be written back" : "The card is at how it was", skipped[0] ? skipped :
+             "The card already shows the values it had before SRS's first change since the PC started.", NULL, skipped[0] != 0);
+        return;
+    }
+    snprintf(lead, sizeof lead, "Going back to the values the card had right before SRS's first change since the PC started. %s", skipped);
+    apply_want(G, &w, "Go back to how it was", lead);
+}
+
+static void on_lact(GtkButton *b, gpointer d)
+{
+    bgui *G = d;
+    GtkWidget *ok = NULL, *dl, *box;
+    char t[600];
+    (void)b;
+    if (G->busy || !G->st->lact.running) return;
+    dl = dlg_new(G, "Go back to LACT's settings", "_Go back to LACT's settings", &ok);
+    box = dlg_box(dl);
+    heading(box, "Go back to LACT's settings?", 0, 1);
+    snprintf(t, sizeof t, "SRS runs LACT's own command as you (lact cli profile set %s), so that LACT applies its profile again. SRS does "
+             "not change LACT's file and does not restart LACT's service.", G->st->lact.has_profile ? G->st->lact.profile : "default");
+    add_text(box, t, 0);
+    if (dlg_run(dl) == GTK_RESPONSE_OK) start_job(G, NULL, 1);
+}
+
+/* ------------------------------------------------------------------ tests: a script drives the page and its dialogs */
+static FILE *g_tlog;
+static char **g_tscript;
+static int g_tline;
+
+static void tdump_w(GtkWidget *w, gpointer d)
+{
+    FILE *f = d;
+    if (!gtk_widget_get_visible(w)) return;
+    if (GTK_IS_CHECK_BUTTON(w)) {
+        fprintf(f, "  tick: %s [%s]%s\n", gtk_button_get_label(GTK_BUTTON(w)), gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w)) ? "x" : " ",
+                gtk_widget_get_sensitive(w) ? "" : " (greyed)");
+        return;
+    }
+    if (GTK_IS_BUTTON(w)) {
+        fprintf(f, "  button: %s%s\n", gtk_button_get_label(GTK_BUTTON(w)) ? gtk_button_get_label(GTK_BUTTON(w)) : "?", gtk_widget_get_sensitive(w) ? "" : " (greyed)");
+        return;
+    }
+    if (GTK_IS_ENTRY(w)) { fprintf(f, "  entry: '%s'\n", gtk_entry_get_text(GTK_ENTRY(w))); return; }
+    if (GTK_IS_TEXT_VIEW(w)) {
+        GtkTextIter a, e;
+        GtkTextBuffer *b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(w));
+        char *t;
+        gtk_text_buffer_get_bounds(b, &a, &e);
+        t = gtk_text_buffer_get_text(b, &a, &e, FALSE);
+        fprintf(f, "  textview: %s\n", t);
+        g_free(t);
+        return;
+    }
+    if (GTK_IS_LABEL(w)) {
+        const char *t = gtk_label_get_text(GTK_LABEL(w));
+        if (t && *t) fprintf(f, "  text: %s\n", t);
+        return;
+    }
+    if (GTK_IS_CONTAINER(w)) gtk_container_forall(GTK_CONTAINER(w), tdump_w, d);
+}
+
+static const char *wlabel(GtkWidget *w) { return w && GTK_IS_BUTTON(w) && gtk_button_get_label(GTK_BUTTON(w)) ? gtk_button_get_label(GTK_BUTTON(w)) : "(none)"; }
+
+static void tdump_dialog(void)
+{
+    GtkWidget *def, *foc;
+    if (!g_dlg) { fprintf(g_tlog, "dialog: none\n"); return; }
+    def = gtk_window_get_default_widget(GTK_WINDOW(g_dlg));
+    foc = gtk_window_get_focus(GTK_WINDOW(g_dlg));
+    fprintf(g_tlog, "dialog: %s\n  default: %s\n  focus: %s\n", gtk_window_get_title(GTK_WINDOW(g_dlg)), wlabel(def), wlabel(foc));
+    gtk_container_forall(GTK_CONTAINER(g_dlg), tdump_w, g_tlog);
+    fprintf(g_tlog, "end dialog\n");
+}
+
+static void tdump_page(bgui *G)
+{
+    static const char *const names[R_N] = { "voltage", "clock", "memory", "power" };
+    int i;
+    fprintf(g_tlog, "page:\n  agreement: %d\n  card: %s\n  badge: %s [%s]\n  %s\n  %s\n  locked: %d\n  unlock-button: %d\n  tune: %d\n  why: %s\n  pending: %s\n  msg: %s\n",
+            gtune_agreement_get(NULL, 0), gtk_label_get_text(GTK_LABEL(G->card)), gtk_label_get_text(GTK_LABEL(G->badge_lbl)),
+            gtk_style_context_has_class(gtk_widget_get_style_context(G->badge), "burner-badge") ? "orange" : "normal",
+            gtk_label_get_text(GTK_LABEL(G->svc)), gtk_label_get_text(GTK_LABEL(G->lact)), gtk_widget_get_visible(G->locked),
+            gtk_widget_get_visible(G->b_unlock), gtk_widget_get_visible(G->tune), gtk_widget_get_visible(G->why) ? gtk_label_get_text(GTK_LABEL(G->why)) : "",
+            gtk_label_get_text(GTK_LABEL(G->pending)), gtk_label_get_text(GTK_LABEL(G->msg)));
+    for (i = 0; i < R_N; i++) {
+        brow *r = &G->row[i];
+        fprintf(g_tlog, "  row %s: ok=%d sensitive=%d range=%d..%d %s staged=%d value=%d note=%s\n", names[i], r->ok, gtk_widget_get_sensitive(r->spin),
+                r->lo, r->hi, gtk_label_get_text(GTK_LABEL(r->now)), r->staged, r->val, gtk_label_get_text(GTK_LABEL(r->note)));
+    }
+    fprintf(g_tlog, "  buttons: show=%d cancel=%d apply=%d start=%d factory=%d lact=%s\n", gtk_widget_get_sensitive(G->b_show),
+            gtk_widget_get_sensitive(G->b_cancel), gtk_widget_get_sensitive(G->b_apply), gtk_widget_get_sensitive(G->b_start),
+            gtk_widget_get_sensitive(G->b_factory), gtk_widget_get_visible(G->b_lact) ? "shown" : "hidden");
+    for (i = 0; i < 6; i++) fprintf(g_tlog, "  limit: %s\n", gtk_label_get_text(GTK_LABEL(G->lim[i])));
+    fprintf(g_tlog, "end page\n");
+}
+
+static void nth(GtkWidget *w, gpointer d)
+{
+    void **a = d;   /* a[0] type check fn, a[1] index left (int*), a[2] result */
+    if (a[2] || !gtk_widget_get_visible(w)) return;
+    if (((gboolean (*)(GtkWidget *))a[0])(w)) { if ((*(int *)a[1])-- == 0) { a[2] = w; return; } }
+    if (GTK_IS_CONTAINER(w)) gtk_container_forall(GTK_CONTAINER(w), nth, d);
+}
+static gboolean is_entry(GtkWidget *w) { return GTK_IS_ENTRY(w) && !GTK_IS_SPIN_BUTTON(w); }
+static gboolean is_tick(GtkWidget *w) { return GTK_IS_CHECK_BUTTON(w); }
+static gboolean is_button(GtkWidget *w) { return GTK_IS_BUTTON(w) && !GTK_IS_CHECK_BUTTON(w); }
+static GtkWidget *find_nth(GtkWidget *top_, gboolean (*fn)(GtkWidget *), int n)
+{
+    void *a[3];
+    a[0] = (void *)fn;
+    a[1] = &n;
+    a[2] = NULL;
+    gtk_container_forall(GTK_CONTAINER(top_), nth, a);
+    return a[2];
+}
+
+static gboolean idle_click(gpointer b) { gtk_button_clicked(GTK_BUTTON(b)); return G_SOURCE_REMOVE; }
+
+/* a screenshot drawn by GTK itself (not read back from the X server, so nothing half-drawn): the dialog that is open,
+   else the main window; "shot-page" draws the whole Try a setting page, also the part scrolled out of view */
+static void shot(GtkWidget *w, const char *path)
+{
+    int wd = gtk_widget_get_allocated_width(w), ht = gtk_widget_get_allocated_height(w);
+    cairo_surface_t *cs;
+    cairo_t *cr;
+    if (wd <= 1 || ht <= 1) { fprintf(g_tlog, "shot: nothing to draw\n"); return; }
+    cs = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, wd, ht);
+    cr = cairo_create(cs);
+    gtk_widget_draw(w, cr);
+    cairo_destroy(cr);
+    if (cairo_surface_write_to_png(cs, path) == CAIRO_STATUS_SUCCESS) fprintf(g_tlog, "shot: %s\n", path);
+    else fprintf(g_tlog, "shot: failed\n");
+    cairo_surface_destroy(cs);
+}
+
+static gboolean script_tick(gpointer d)
+{
+    bgui *G = d;
+    char *l, cmd[32] = "", a1[200] = "", a2[200] = "";
+    if (!g_tscript || G->dead) return G_SOURCE_REMOVE;
+    if (G->busy || !gtk_widget_get_mapped(G->page)) return G_SOURCE_CONTINUE;
+    if (!(l = g_tscript[g_tline])) { fprintf(g_tlog, "script: end\n"); fflush(g_tlog); exit(0); }
+    g_tline++;
+    if (!*l || *l == '#') return G_SOURCE_CONTINUE;
+    sscanf(l, "%31s %199s %199[^\n]", cmd, a1, a2);
+    fprintf(g_tlog, "> %s\n", l);
+    if (!strcmp(cmd, "dump")) tdump_page(G);
+    else if (!strcmp(cmd, "dialog")) tdump_dialog();
+    else if (!strcmp(cmd, "refresh")) refresh(G);
+    else if (!strcmp(cmd, "set")) {
+        static const char *const names[R_N] = { "voltage", "clock", "memory", "power" };
+        int i;
+        for (i = 0; i < R_N; i++) if (!strcmp(a1, names[i])) gtk_spin_button_set_value(GTK_SPIN_BUTTON(G->row[i].spin), atof(a2));
+    } else if (!strcmp(cmd, "click")) {
+        GtkWidget *b = !strcmp(a1, "unlock") ? G->b_unlock : !strcmp(a1, "show") ? G->b_show : !strcmp(a1, "cancel") ? G->b_cancel :
+                       !strcmp(a1, "apply") ? G->b_apply : !strcmp(a1, "start") ? G->b_start : !strcmp(a1, "factory") ? G->b_factory :
+                       !strcmp(a1, "lact") ? G->b_lact : NULL;
+        if (!b) fprintf(g_tlog, "click: no button %s\n", a1);
+        else if (!gtk_widget_is_sensitive(b) || !gtk_widget_get_visible(b)) fprintf(g_tlog, "click: %s is greyed or hidden\n", a1);
+        else g_idle_add(idle_click, b);   /* from its own source: the dialog it opens runs while this script goes on */
+    } else if (!strcmp(cmd, "dialog-type") || !strcmp(cmd, "dialog-tick")) {
+        GtkWidget *w = g_dlg ? find_nth(g_dlg, !strcmp(cmd, "dialog-type") ? is_entry : is_tick, atoi(a1)) : NULL;
+        if (!w) fprintf(g_tlog, "%s: nothing to %s\n", cmd, cmd + 7);
+        else if (GTK_IS_ENTRY(w)) gtk_entry_set_text(GTK_ENTRY(w), a2);
+        else gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w), !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w)));
+    } else if (!strcmp(cmd, "dialog-press")) {   /* a button by the start of its label (underscores ignored) */
+        int i;
+        GtkWidget *w = NULL;
+        for (i = 0; g_dlg && (w = find_nth(g_dlg, is_button, i)); i++) {
+            char *t = g_strdup(gtk_button_get_label(GTK_BUTTON(w)) ? gtk_button_get_label(GTK_BUTTON(w)) : ""), *p, *q;
+            int hit;
+            for (p = q = t; *p; p++) if (*p != '_') *q++ = *p;
+            *q = 0;
+            hit = !strncmp(t, l + strlen("dialog-press "), strlen(l + strlen("dialog-press ")));
+            g_free(t);
+            if (hit) break;
+        }
+        if (!w) fprintf(g_tlog, "dialog-press: no such button\n");
+        else if (!gtk_widget_is_sensitive(w)) fprintf(g_tlog, "dialog-press: the button is greyed\n");
+        else gtk_button_clicked(GTK_BUTTON(w));
+    } else if (!strcmp(cmd, "dialog-enter")) {   /* Enter: the default button */
+        if (g_dlg) gtk_window_activate_default(GTK_WINDOW(g_dlg));
+    } else if (!strcmp(cmd, "shot")) shot(g_dlg ? g_dlg : gtk_widget_get_toplevel(G->page), a1);
+    else if (!strcmp(cmd, "shot-page")) shot(gtk_bin_get_child(GTK_BIN(gtk_bin_get_child(GTK_BIN(G->page)))), a1);
+    else if (!strcmp(cmd, "quit")) { fprintf(g_tlog, "script: quit\n"); fflush(g_tlog); exit(0); }
+    else fprintf(g_tlog, "script: unknown command %s\n", cmd);
+    fflush(g_tlog);
+    return G_SOURCE_CONTINUE;
+}
+
+static void script_start(bgui *G)
+{
+    const char *s = getenv("SRS_TEST_BURNER_SCRIPT"), *lg = getenv("SRS_TEST_BURNER_LOG"), *t = getenv("SRS_TESTING");
+    char *txt = NULL;
+    /* only in a test: never with the real /sys or the real service socket */
+    if (!s || !lg || !t || strcmp(t, "1") || !getenv("SRS_TEST_SYSFS_ROOT") || !getenv("SRS_BURNERD_SOCKET")) return;
+    if (!g_file_get_contents(s, &txt, NULL, NULL) || !(g_tlog = fopen(lg, "w"))) { g_free(txt); return; }
+    g_tscript = g_strsplit(txt, "\n", -1);
+    g_free(txt);
+    g_timeout_add(300, script_tick, G);
+}
+
+/* ------------------------------------------------------------------ the page */
+static void on_destroy(GtkWidget *w, gpointer d)
+{
+    bgui *G = d;
+    (void)w;
+    G->dead = 1;
+    if (!G->busy) { g_free(G->st); g_free(G); }   /* else job_done frees it */
+}
+
+void gtune_tool_refresh(GtkWidget *page)
+{
+    bgui *G = page ? g_object_get_data(G_OBJECT(page), "bgui") : NULL;
+    if (G && !G->busy) refresh(G);
+}
+
+GtkWidget *gtune_tool_new(void (*changed)(int modified, gpointer data), gpointer data)
+{
+    bgui *G = g_new0(bgui, 1);
+    GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL), *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6), *h, *grid, *fr, *lb;
+    int i;
+    static brow proto[R_N] = {
+        { .key = "voltage", .title = "Lower the voltage (voltage offset)", .plain = "Less heat and power; too low makes the card unstable.", .unit = "mV", .sign = 1 },
+        { .key = "clock", .title = "Raise the clock (core clock offset)", .plain = "More speed; too high freezes or crashes.", .unit = "MHz", .sign = 1 },
+        { .key = "memory", .title = "Video memory speed (memory clock)", .plain = "Faster memory; too fast gets SLOWER, not faster.", .unit = "MHz", .sign = 0 },
+        { .key = "power", .title = "Power limit", .plain = "How much power the card may draw. Above factory: risk to the card, its cables and the power supply.", .unit = "W", .sign = 0 },
+    };
+    css_once();
+    G->changed = changed;
+    G->data = data;
+    G->last_mod = -2;
+    G->idx = -1;
+    gtk_container_set_border_width(GTK_CONTAINER(v), 12);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_container_add(GTK_CONTAINER(sw), v);
+    G->page = sw;
+    g_object_set_data(G_OBJECT(sw), "bgui", G);
+
+    /* the card, the service, LACT */
+    h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 18);
+    G->card = lbl("", 0, 0);
+    cls(G->card, "burner-section", 1);
+    G->svc = lbl("", 0, 0);
+    G->lact = lbl("", 0, 0);
+    gtk_box_pack_start(GTK_BOX(h), G->card, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(h), G->svc, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(h), G->lact, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(v), h, FALSE, FALSE, 0);
+    /* the badge: an orange bar whenever the card's values differ from the driver's defaults; it cannot be hidden */
+    G->badge = gtk_event_box_new();
+    G->badge_lbl = lbl("", 0, 1);
+    gtk_widget_set_tooltip_text(G->badge, "Read from the card itself (voltage offset, core clock offset, power limit against the driver's "
+                                          "defaults), whoever set them: SRS, LACT or another program. It cannot be switched off.");
+    gtk_container_add(GTK_CONTAINER(G->badge), G->badge_lbl);
+    gtk_box_pack_start(GTK_BOX(v), G->badge, FALSE, FALSE, 4);
+
+    /* MNEMONIC-MENU: benchmarks-page (the SRS Burner tab's Try a setting page shares the window with the tab bar and the launchers:
+       only S is free, so the other buttons have no Alt+letter) */
+    /* locked: the agreement first */
+    G->locked = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    lb = lbl("GPU tuning is locked. Changing a graphics card's voltage, clocks or power limit can freeze the PC, lose work and, above "
+             "all with a raised power limit, overheat or damage the card, its power cables and the power supply. Read the agreement and "
+             "accept it once to unlock the controls (the Report beside this page works without it).", 0, 1);
+    gtk_box_pack_start(GTK_BOX(G->locked), lb, FALSE, FALSE, 0);
+    G->b_unlock = btn("Unlock GPU tuning...", "!burner-unlock", "Show the GPU tuning agreement (at your own risk). Unlocking needs a tick "
+                      "and typing " BURNER_AGREEMENT_WORDS "; Cancel is the default.", G_CALLBACK(on_unlock), G);
+    gtk_widget_set_halign(G->b_unlock, GTK_ALIGN_START);
+    gtk_box_pack_start(GTK_BOX(G->locked), G->b_unlock, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(v), G->locked, FALSE, FALSE, 0);
+
+    /* unlocked: the settings */
+    G->tune = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+    G->why = lbl("", 0, 1);
+    cls(G->why, "burner-orange", 1);
+    gtk_box_pack_start(GTK_BOX(G->tune), G->why, FALSE, FALSE, 0);
+    h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 18);
+    fr = gtk_frame_new("Settings  (nothing changes until you press Apply)");
+    grid = gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 14);
+    gtk_container_set_border_width(GTK_CONTAINER(grid), 10);
+    for (i = 0; i < R_N; i++) { G->row[i] = proto[i]; row_new(G, grid, i * 4, &G->row[i]); }
+    lb = lbl("Exact clock floor / ceiling: greyed - needs a patched kernel (see the guide). Memory fast timings: greyed - not possible on "
+             "Linux (no driver support).", 0, 1);
+    cls(lb, "dim-label", 1);
+    gtk_widget_set_margin_top(lb, 10);
+    gtk_grid_attach(GTK_GRID(grid), lb, 0, R_N * 4, 3, 1);
+    gtk_container_add(GTK_CONTAINER(fr), grid);
+    gtk_box_pack_start(GTK_BOX(h), fr, TRUE, TRUE, 0);
+    fr = gtk_frame_new("Limits");
+    grid = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_container_set_border_width(GTK_CONTAINER(grid), 10);
+    for (i = 0; i < 6; i++) {
+        G->lim[i] = lbl("", 0, 1);
+        gtk_label_set_width_chars(GTK_LABEL(G->lim[i]), 30);
+        gtk_label_set_max_width_chars(GTK_LABEL(G->lim[i]), 30);
+        gtk_box_pack_start(GTK_BOX(grid), G->lim[i], FALSE, FALSE, 0);
+    }
+    G->lim[6] = lbl("Changing a limit needs the administrator password and a strong warning: pkexec /usr/lib/srs/srs-burnerd --set-limit "
+                    "(see the guide).", 0, 1);
+    cls(G->lim[6], "dim-label", 1);
+    gtk_label_set_width_chars(GTK_LABEL(G->lim[6]), 30);
+    gtk_label_set_max_width_chars(GTK_LABEL(G->lim[6]), 30);
+    gtk_box_pack_start(GTK_BOX(grid), G->lim[6], FALSE, FALSE, 6);
+    gtk_container_add(GTK_CONTAINER(fr), grid);
+    gtk_box_pack_start(GTK_BOX(h), fr, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(G->tune), h, FALSE, FALSE, 0);
+
+    h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    G->pending = lbl("", 0, 0);
+    G->b_show = btn("_Show what would change", "!burner-show", "What SRS's GPU service would write for the staged values, in its order and by "
+                    "its checks. Nothing is written and nothing is sent but two read questions.", G_CALLBACK(on_show), G);
+    G->b_cancel = btn("Cancel changes", "!burner-cancel", "Put every row back to the card's present value. Nothing is sent.", G_CALLBACK(on_cancel_changes), G);
+    G->b_apply = btn("Apply...", "!burner-apply", "Show the warning for every staged change; the change is sent to SRS's GPU service only after "
+                     "you confirm it (Cancel is the default).", G_CALLBACK(on_apply), G);
+    gtk_box_pack_start(GTK_BOX(h), G->pending, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(h), G->b_show, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(h), G->b_cancel, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(h), G->b_apply, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(G->tune), h, FALSE, FALSE, 4);
+    h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    G->b_start = btn("Go back to how it was...", "!burner-start", "The values the card had right before SRS's first change since the PC "
+                     "started (with the same warnings). A value outside SRS's limits cannot be written back.", G_CALLBACK(on_start), G);
+    G->b_factory = btn("Go back to factory settings...", "!burner-factory", "The driver's own reset, then the factory power limit. Asks "
+                       "first (Cancel is the default).", G_CALLBACK(on_factory), G);
+    G->b_lact = btn("Go back to LACT's settings...", "!burner-lact", "Runs LACT's own command as you, so that LACT applies its profile "
+                    "again. Only while LACT runs; SRS never edits LACT's file.", G_CALLBACK(on_lact), G);
+    gtk_widget_set_no_show_all(G->b_lact, TRUE);
+    gtk_box_pack_start(GTK_BOX(h), G->b_start, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(h), G->b_factory, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(h), G->b_lact, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(G->tune), h, FALSE, FALSE, 0);
+    /* MNEMONIC-END */
+    G->msg = lbl("", 0, 1);
+    gtk_box_pack_start(GTK_BOX(G->tune), G->msg, FALSE, FALSE, 0);
+    G->agreed = lbl("", 0, 1);
+    cls(G->agreed, "dim-label", 1);
+    gtk_box_pack_start(GTK_BOX(G->tune), G->agreed, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(v), G->tune, FALSE, FALSE, 0);
+    g_signal_connect(sw, "destroy", G_CALLBACK(on_destroy), G);
+    gtk_widget_show_all(sw);
+    /* what refresh() shows or hides stays so when the tab shows its page with gtk_widget_show_all */
+    gtk_widget_set_no_show_all(G->locked, TRUE);
+    gtk_widget_set_no_show_all(G->tune, TRUE);
+    gtk_widget_set_no_show_all(G->why, TRUE);
+    for (i = 0; i < R_N; i++) gtk_widget_set_no_show_all(G->row[i].note, TRUE);
+    refresh(G);
+    script_start(G);
+    return sw;
+}

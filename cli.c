@@ -1552,14 +1552,372 @@ static int cmd_burner_plan(int argc, char **argv)
     return gtune_plan(stdout, json, pci, &w, wake);
 }
 
+#include "burner_agree.h"
+#include "burner_warn.h"
+
+/* ---- 3.0 phase 4: burner agree / apply / restore. The command line never writes to a card itself: it shows the same
+   warnings as the window (burner_warn.c), asks on the terminal, and sends ONE request to srs-burnerd (gtune_send).
+   Scripts pass --yes and, past a rated limit, --confirm VALUE (the number the window makes the user type); without a
+   terminal and without those, nothing is sent. The user's one-time agreement must exist first (burner agree). */
+
+/* a line typed on the terminal (stdin), without its newline; 0 = none (no terminal, or end of input) */
+static int burner_ask(const char *prompt, char *out, size_t n)
+{
+    if (!isatty(0)) return 0;
+    fputs(prompt, stdout);
+    fflush(stdout);
+    if (!fgets(out, (int)n, stdin)) return 0;
+    out[strcspn(out, "\r\n")] = 0;
+    return 1;
+}
+
+static void burner_print_agreement(void)
+{
+    const char *head, *t;
+    char b[1600];
+    int i;
+    printf("%s  (SRS Burner agreement, version %d)\n\n", BURNER_AGREEMENT_TITLE, BURNER_AGREEMENT_VERSION);
+    for (i = 0; (t = gtune_agreement_par(i, &head)); i++) {
+        bw_list l;
+        memset(&l, 0, sizeof l);
+        l.n = 1;
+        snprintf(l.it[0].title, sizeof l.it[0].title, "%s", head[0] ? head : "");
+        snprintf(l.it[0].body, sizeof l.it[0].body, "%s", t);
+        bw_text(&l, b, sizeof b, 100);
+        fputs(head[0] ? b : b + strspn(b, " \n"), stdout);
+    }
+}
+
+/* burner agree [--show | --withdraw] */
+static int cmd_burner_agree(int argc, char **argv)
+{
+    static const char usage[] =
+        "usage: sysreport-search burner agree [--show | --withdraw]\n"
+        "  (none)      show the GPU tuning agreement and accept it: type " BURNER_AGREEMENT_WORDS " (needs a terminal)\n"
+        "  --show      only show it, and whether you have accepted it\n"
+        "  --withdraw  take your acceptance back: SRS's window and command line offer no tuning controls again\n"
+        "Accepting is stored for you (SRSDEF.ini \"GPU Tuning Agreement\"); the window's Unlock GPU tuning... does the same.\n"
+        "SRS's GPU service also needs the administrator's acceptance once: pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1\n"
+        "Exit codes: 0 accepted (or shown), 1 not accepted (other words typed), 2 no terminal or a wrong option.";
+    char date[40], line[80];
+    int show = 0, withdraw = 0, i, v;
+    for (i = 3; i < argc; i++) {
+        if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { puts(usage); return 0; }
+        else if (!strcmp(argv[i], "--show")) show = 1;
+        else if (!strcmp(argv[i], "--withdraw")) withdraw = 1;
+        else { fprintf(stderr, "burner agree: unknown option '%s'\n%s\n", argv[i], usage); return 2; }
+    }
+    if (show && withdraw) return usage_error("burner agree: --show and --withdraw do not go together");
+    v = gtune_agreement_get(date, sizeof date);
+    if (withdraw) {
+        if (gtune_agreement_withdraw()) { fprintf(stderr, "burner agree: SRSDEF.ini could not be written\n"); return 2; }
+        puts("Your acceptance of the GPU tuning agreement is withdrawn: SRS offers no tuning controls until you accept it again.");
+        return 0;
+    }
+    burner_print_agreement();
+    if (show) {
+        printf("\nYou have %s this agreement%s%s.\n", v ? "accepted" : "NOT accepted", v && date[0] ? " on " : "", v ? date : "");
+        return 0;
+    }
+    if (v) { printf("\nYou accepted this agreement%s%s. Nothing to do (--withdraw takes it back).\n", date[0] ? " on " : "", date); return 0; }
+    if (!isatty(0)) {
+        fprintf(stderr, "\nburner agree: not accepted - this needs a terminal, where you type " BURNER_AGREEMENT_WORDS ". Run\n"
+                        "  sysreport-search burner agree\nin a terminal, or press Unlock GPU tuning... on the SRS Burner tab.\n");
+        return 2;
+    }
+    if (!burner_ask("\nType " BURNER_AGREEMENT_WORDS " to accept (anything else: not accepted): ", line, sizeof line) || strcmp(line, BURNER_AGREEMENT_WORDS)) {
+        puts("Not accepted. Nothing was changed.");
+        return 1;
+    }
+    if (gtune_agreement_set()) { fprintf(stderr, "burner agree: SRSDEF.ini could not be written; not accepted\n"); return 2; }
+    puts("Accepted. SRS's window and command line now offer GPU tuning (each change still shows its warning first).");
+    return 0;
+}
+
+static void burner_values(const int v[GTV_N], char *b, size_t n)
+{
+    char p[4][40];
+    snprintf(p[0], sizeof p[0], v[GTV_VO] == GTN_NONE ? "-" : "%+d mV", v[GTV_VO]);
+    snprintf(p[1], sizeof p[1], v[GTV_SCLK] == GTN_NONE ? "-" : "%+d MHz", v[GTV_SCLK]);
+    snprintf(p[2], sizeof p[2], v[GTV_MCLK] == GTN_NONE ? "-" : "%d MHz", v[GTV_MCLK]);
+    snprintf(p[3], sizeof p[3], v[GTV_POWER] == GTN_NONE ? "-" : "%d W", v[GTV_POWER]);
+    snprintf(b, n, "voltage offset %s, core clock offset %s, memory clock %s, power limit %s", p[0], p[1], p[2], p[3]);
+}
+
+/* the common part of apply / restore: warnings, LACT, typed confirmations, the last question, the request, the answer.
+   confirm[]: the values given with --confirm. Returns the command's exit code */
+static int burner_change(gtune_status *st, int idx, bp_want *w, int yes, char confirm[][24], int nconfirm, const char *cmd, const char *what)
+{
+    const gtune_gpu *g = &st->gpu[idx];
+    bw_list l;
+    gtune_result r;
+    char *txt, why[400], line[80], vals[300];
+    int i, k, n, rc;
+    if (gtune_agreement_get(NULL, 0) != BURNER_AGREEMENT_VERSION) {
+        fprintf(stderr, "burner %s: you have not accepted the GPU tuning agreement yet. Read it and accept it first:\n"
+                        "  sysreport-search burner agree\nNothing was sent.\n", cmd);
+        return 2;
+    }
+    if (!gtune_can_write(st, idx, why, sizeof why)) { fprintf(stderr, "burner %s: nothing can be changed now: %s\nNothing was sent.\n", cmd, why); return 2; }
+    if (!w->reset) {   /* values the card already shows are left out (the window's rows start as "no change" too) */
+        if (w->has_vo && w->vo_mv == g->vo_mv) w->has_vo = 0;
+        if (w->has_sclk && w->sclk_off_mhz == g->sclk_off_mhz) w->has_sclk = 0;
+        if (w->has_mclk && w->mclk_max_mhz == g->mclk_max_mhz) w->has_mclk = 0;
+        if (w->has_power && w->power_w == g->cap_w) w->has_power = 0;
+        if (!w->has_vo && !w->has_sclk && !w->has_mclk && !w->has_power) { printf("Nothing to change: the card shows these values already.\n"); return 0; }
+    }
+    n = w->reset ? bw_factory(g, st->lact.running, &l) : bw_build(g, w, st->lact.running, &l);
+    w->past_suggested_cap = l.past_cap;
+    w->above_factory_power = l.above_factory;
+    if (st->lact.running) {   /* LACT runs: a test only, asked for every change (--override-lact), and only if root allows it */
+        if (!w->override_lact) {
+            fprintf(stderr, "burner %s: LACT is running and controls this card. A change while it runs is a test only (LACT puts its own values\n"
+                            "back at its next apply) and needs --override-lact. Nothing was sent.\n", cmd);
+            return 2;
+        }
+        if (!l.lact_allowed) {
+            fprintf(stderr, "burner %s: %s\nNothing was sent.\n", cmd, l.lact);
+            return 2;
+        }
+    }
+    /* first what the service would do, by its own checks: a change it would refuse is not sent */
+    {
+        FILE *mf;
+        char *mb = NULL;
+        size_t ml = 0;
+        bp_want pw = *w;
+        if ((mf = open_memstream(&mb, &ml))) {
+            int prc = gtune_plan(mf, 0, g->pci, &pw, 0);
+            fclose(mf);
+            if (prc == 1) {
+                fputs(mb, stdout);
+                free(mb);
+                printf("\nThe GPU service would refuse this change, so nothing was sent. Nothing was changed.\n");
+                return 1;
+            }
+            free(mb);
+        }
+    }
+    if (!(txt = malloc(32768))) return 2;
+    bw_text(&l, txt, 32768, 100);
+    printf("%s on %s (PCI %s):\n\n%s", what, g->name, g->pci, txt);
+    free(txt);
+    (void)n;
+    for (i = 0; i < l.n; i++) {
+        const bw_item *it = &l.it[i];
+        const char *need = it->typed[0] ? it->typed : NULL;
+        char tickv[24] = "";
+        if (!need && it->tick[0]) {   /* a tick box in the window: here the value is typed */
+            snprintf(tickv, sizeof tickv, "%d", w->vo_mv);
+            need = tickv;
+        }
+        if (!need) continue;
+        for (k = 0; k < nconfirm; k++) {
+            bw_item t = *it;
+            snprintf(t.typed, sizeof t.typed, "%s", need);
+            if (bw_typed_ok(&t, confirm[k])) break;
+        }
+        if (k < nconfirm) continue;
+        if (!isatty(0)) {
+            fprintf(stderr, "\n%s: this needs --confirm %s (the number the window makes you type). Nothing was sent.\n", it->title, need);
+            return 2;
+        }
+        if (it->typed_ask[0]) snprintf(why, sizeof why, "\n%s ", it->typed_ask);
+        else snprintf(why, sizeof why, "\n%s. Type %s to confirm (anything else cancels): ", it->tick, need);
+        {
+            bw_item t = *it;
+            snprintf(t.typed, sizeof t.typed, "%s", need);
+            if (!burner_ask(why, line, sizeof line) || !bw_typed_ok(&t, line)) { puts("Cancelled. Nothing was sent."); return 2; }
+        }
+    }
+    if (!yes) {
+        if (!isatty(0)) { fprintf(stderr, "\nburner %s: not sent - run it in a terminal to be asked, or pass --yes. Nothing was changed.\n", cmd); return 2; }
+        if (!burner_ask("\nSend this change to SRS's GPU service now? Type yes (anything else cancels): ", line, sizeof line) || strcmp(line, "yes")) {
+            puts("Cancelled. Nothing was sent.");
+            return 2;
+        }
+    }
+    rc = gtune_send(st, idx, w, &r);
+    if (rc == 0) {
+        burner_values(r.after, vals, sizeof vals);
+        printf("\nDone%s. The card reads: %s.\n", r.changed ? "" : " (nothing needed writing)", vals);
+        if (r.note[0]) printf("The service notes: %s\n", r.note);
+        printf("To undo: sysreport-search burner restore start (how it was) or restore stock (factory settings).\n");
+        return 0;
+    }
+    printf("\n%s%s\n", r.unknown ? "NOT KNOWN whether the card changed: " : rc == 2 ? "Not sent: " : "The GPU service did not make the change: ",
+           r.words[0] ? r.words : r.code);
+    if (r.error[0]) printf("The service said: %s\n", r.error);
+    return rc == 2 ? 2 : 1;
+}
+
+/* the options of apply / restore */
+typedef struct { char pci[16]; int yes, override_lact, wake, nconfirm; char confirm[8][24]; } burner_opts;
+static int burner_opt(int argc, char **argv, int *i, burner_opts *o, const char *cmd)
+{
+    const char *a = argv[*i];
+    if (!strcmp(a, "--yes") || !strcmp(a, "-y")) o->yes = 1;
+    else if (!strcmp(a, "--override-lact")) o->override_lact = 1;
+    else if (!strcmp(a, "--wake")) o->wake = 1;
+    else if (!strcmp(a, "--pci") || !strcmp(a, "--confirm")) {
+        if (*i + 1 >= argc) { fprintf(stderr, "burner %s: %s needs a value\n", cmd, a); return -1; }
+        if (!strcmp(a, "--pci")) {
+            if (!pci_addr_ok(argv[++*i], o->pci, sizeof o->pci)) { fprintf(stderr, "burner %s: --pci needs a PCI address such as 0000:03:00.0\n", cmd); return -1; }
+        } else {
+            if (o->nconfirm >= 8) { fprintf(stderr, "burner %s: too many --confirm\n", cmd); return -1; }
+            snprintf(o->confirm[o->nconfirm++], sizeof o->confirm[0], "%s", argv[++*i]);
+        }
+    } else return 0;
+    return 1;
+}
+
+static gtune_status *burner_card(const burner_opts *o, int *idx, const char *cmd)
+{
+    gtune_status *st = calloc(1, sizeof *st);
+    if (!st) return NULL;
+    gtune_read(st, o->wake);
+    *idx = o->pci[0] ? gtune_find_pci(st, o->pci) : gtune_pick(st);
+    if (*idx < 0) {
+        fprintf(stderr, "burner %s: %s\n", cmd, o->pci[0] ? "no graphics card at that PCI address (see burner status --all)" :
+                        st->testmode ? "test mode without a made-up /sys: nothing real is changed" : "no graphics card found");
+        free(st);
+        return NULL;
+    }
+    return st;
+}
+
+/* burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--override-lact]
+   [--confirm VALUE]... [--yes] */
+static int cmd_burner_apply(int argc, char **argv)
+{
+    static const char usage[] =
+        "usage: sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ]\n"
+        "                                     [--power-limit W] [--override-lact] [--confirm VALUE]... [--yes] [--wake]\n"
+        "  --voltage-offset MV  the voltage offset (0 or less: an undervolt; never below the service's floor)\n"
+        "  --sclk-offset MHZ    the core clock offset (RDNA 4)\n"
+        "  --mclk MHZ           the highest memory clock\n"
+        "  --power-limit W      the power limit in watts (never above the card's own maximum)\n"
+        "  --override-lact      while LACT runs: \"test anyway\" (only if the administrator allows it; LACT puts its own\n"
+        "                       values back at its next apply)\n"
+        "  --confirm VALUE      the typed confirmation past a rated limit: the new power limit when it is above the\n"
+        "                       factory limit, the new clock offset above the suggested cap (+500 MHz), the voltage\n"
+        "                       offset below your suggested floor. Without a terminal it is required; on a terminal\n"
+        "                       SRS asks you to type it\n"
+        "  --yes                do not ask the last question (\"send this change?\")\n"
+        "  --pci ADDR           the card (default: the first card with tuning controls)\n"
+        "It shows the same warning for every change as the window (what can be damaged, warranty, your responsibility,\n"
+        "how to undo), checks the change the way SRS's GPU service will (a change it would refuse is not sent), asks,\n"
+        "and then sends ONE request to srs-burnerd, which checks everything again and writes. SRS itself never writes\n"
+        "to the card. Your one-time agreement must exist first: sysreport-search burner agree.\n"
+        "Exit codes: 0 done (or nothing to change), 1 the service refused or the change failed (the reason in plain\n"
+        "words), 2 nothing was sent (a wrong option, no agreement, no terminal, cancelled, no GPU service).";
+    burner_opts o;
+    bp_want w;
+    gtune_status *st;
+    int i, idx, rc, r;
+    memset(&o, 0, sizeof o);
+    memset(&w, 0, sizeof w);
+    for (i = 3; i < argc; i++) {
+        const char *a = argv[i];
+        if (!strcmp(a, "--help") || !strcmp(a, "-h")) { puts(usage); return 0; }
+        if ((r = burner_opt(argc, argv, &i, &o, "apply")) < 0) return 2;
+        if (r) continue;
+        if (i + 1 >= argc && (!strcmp(a, "--voltage-offset") || !strcmp(a, "--sclk-offset") || !strcmp(a, "--mclk") || !strcmp(a, "--power-limit"))) {
+            fprintf(stderr, "burner apply: %s needs a value\n", a); return 2;
+        } else if (!strcmp(a, "--voltage-offset")) { if (!plan_int(a, argv[++i], -2000, 2000, &w.vo_mv)) return 2; w.has_vo = 1; }
+        else if (!strcmp(a, "--sclk-offset")) { if (!plan_int(a, argv[++i], -10000, 10000, &w.sclk_off_mhz)) return 2; w.has_sclk = 1; }
+        else if (!strcmp(a, "--mclk")) { if (!plan_int(a, argv[++i], 1, 100000, &w.mclk_max_mhz)) return 2; w.has_mclk = 1; }
+        else if (!strcmp(a, "--power-limit")) { if (!plan_int(a, argv[++i], 1, 100000, &w.power_w)) return 2; w.has_power = 1; }
+        else { fprintf(stderr, "burner apply: unknown option '%s'\n%s\n", a, usage); return 2; }
+    }
+    if (!w.has_vo && !w.has_sclk && !w.has_mclk && !w.has_power) { fprintf(stderr, "burner apply: name a value to change\n%s\n", usage); return 2; }
+    w.override_lact = o.override_lact;
+    if (!(st = burner_card(&o, &idx, "apply"))) return 2;
+    rc = burner_change(st, idx, &w, o.yes, o.confirm, o.nconfirm, "apply", "Apply");
+    free(st);
+    return rc;
+}
+
+/* burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm VALUE]... [--yes] */
+static int cmd_burner_restore(int argc, char **argv)
+{
+    static const char usage[] =
+        "usage: sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm VALUE]... [--yes]\n"
+        "  start   Go back to how it was: the card's values right before SRS's first change since the PC started\n"
+        "          (the same warnings and confirmations as apply; a value outside SRS's limits cannot be written back)\n"
+        "  stock   Go back to factory settings (also: factory): the driver's own reset, then the factory power limit\n"
+        "  lact    Go back to LACT's settings: runs LACT's own command as you (lact cli profile set NAME); only while\n"
+        "          LACT runs. SRS never edits LACT's file and never restarts its service\n"
+        "  --override-lact, --confirm VALUE, --yes, --pci ADDR: as for burner apply\n"
+        "Exit codes: 0 done (or nothing to do), 1 refused or failed, 2 nothing was sent.";
+    burner_opts o;
+    bp_want w;
+    gtune_status *st;
+    const char *mode;
+    char line[80];
+    int i, idx, rc, r;
+    memset(&o, 0, sizeof o);
+    memset(&w, 0, sizeof w);
+    if (argc < 4 || !strcmp(argv[3], "--help") || !strcmp(argv[3], "-h")) { puts(usage); return argc < 4 ? 2 : 0; }
+    mode = argv[3];
+    if (strcmp(mode, "start") && strcmp(mode, "stock") && strcmp(mode, "factory") && strcmp(mode, "lact")) {
+        fprintf(stderr, "burner restore: start, stock or lact, not '%s'\n%s\n", mode, usage);
+        return 2;
+    }
+    for (i = 4; i < argc; i++) {
+        if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { puts(usage); return 0; }
+        if ((r = burner_opt(argc, argv, &i, &o, "restore")) < 0) return 2;
+        if (!r) { fprintf(stderr, "burner restore: unknown option '%s'\n%s\n", argv[i], usage); return 2; }
+    }
+    if (!(st = burner_card(&o, &idx, "restore"))) return 2;
+    w.override_lact = o.override_lact;
+    if (!strcmp(mode, "lact")) {
+        char out[2000];
+        if (!st->lact.running) { fprintf(stderr, "burner restore lact: LACT is not running; nothing to go back to. (restore stock goes back to factory settings.)\n"); free(st); return 2; }
+        printf("Go back to LACT's settings: SRS runs LACT's own command as you, so that LACT applies its profile \"%s\" again.\n"
+               "SRS does not change LACT's file and does not restart LACT's service.\n", st->lact.has_profile ? st->lact.profile : "default");
+        if (!o.yes && (!burner_ask("Type yes to go ahead (anything else cancels): ", line, sizeof line) || strcmp(line, "yes"))) {
+            if (!isatty(0)) fprintf(stderr, "burner restore lact: not run - run it in a terminal to be asked, or pass --yes\n");
+            else puts("Cancelled. Nothing was run.");
+            free(st);
+            return 2;
+        }
+        rc = gtune_lact_reapply(st, out, sizeof out);
+        printf("%s%s\n", rc ? "LACT's command did not work: " : "Done: ", out);
+        free(st);
+        return rc ? 1 : 0;
+    }
+    if (!strcmp(mode, "start")) {
+        int v[GTV_N];
+        if (!gtune_start_get(&st->gpu[idx], v)) {
+            printf("SRS has not changed this card since the PC started, so there is no \"how it was\" to go back to.\n");
+            free(st);
+            return 0;
+        }
+        if (v[GTV_VO] != GTN_NONE) { w.has_vo = 1; w.vo_mv = v[GTV_VO]; }
+        if (v[GTV_SCLK] != GTN_NONE) { w.has_sclk = 1; w.sclk_off_mhz = v[GTV_SCLK]; }
+        if (v[GTV_MCLK] != GTN_NONE) { w.has_mclk = 1; w.mclk_max_mhz = v[GTV_MCLK]; }
+        if (v[GTV_POWER] != GTN_NONE) { w.has_power = 1; w.power_w = v[GTV_POWER]; }
+        rc = burner_change(st, idx, &w, o.yes, o.confirm, o.nconfirm, "restore start", "Go back to how it was");
+    } else {
+        w.reset = 1;
+        rc = burner_change(st, idx, &w, o.yes, o.confirm, o.nconfirm, "restore stock", "Go back to factory settings");
+    }
+    free(st);
+    return rc;
+}
+
 /* burner status / gpu-tune status [--json] [--pci ADDR | --all] [--wake]: what a graphics card is set to, the limits, SRS's
-   GPU service (srs-burnerd), LACT. Read-only. "burner plan" shows what the service would write; the commands that
-   change a setting (through srs-burnerd) come in the next 3.0 build. */
+   GPU service (srs-burnerd), LACT. Read-only. "burner plan" shows what the service would write; "burner apply / restore"
+   change a setting, through srs-burnerd only, after the warnings (3.0 phase 4). */
 static int cmd_gpu_tune(int argc, char **argv)
 {
     static const char usage[] =
         "usage: sysreport-search burner status [--json] [--pci ADDR | --all] [--wake]     (gpu-tune is the same command)\n"
-        "       sysreport-search burner plan ...   (what SRS's GPU service would write; see burner plan --help)\n"
+        "       sysreport-search burner plan ...     (what SRS's GPU service would write, changes nothing; plan --help)\n"
+        "       sysreport-search burner agree        (the one-time GPU tuning agreement; agree --help)\n"
+        "       sysreport-search burner apply ...    (try a setting, through SRS's GPU service; apply --help)\n"
+        "       sysreport-search burner restore start|stock|lact   (go back; restore --help)\n"
         "  status        what the graphics card is set to right now (voltage offset, clock offset, memory clock,\n"
         "                power limit), the limits, and the state of SRS's GPU service (srs-burnerd) and LACT\n"
         "  --json        the same as one JSON object (with --all: a list of them)\n"
@@ -1568,10 +1926,10 @@ static int cmd_gpu_tune(int argc, char **argv)
         "  --wake        also read a card that is asleep (powered down to save energy); reading wakes it\n"
         "burner status only reads: the kernel's files under /sys, two read requests to SRS's GPU service\n"
         "srs-burnerd (status and gpu_capabilities) and LACT's settings file. It never changes a clock, a voltage,\n"
-        "a power limit or a fan, and it never changes LACT's settings. Changing settings goes through srs-burnerd\n"
-        "only (see man 8 srs-burnerd); the window's and command line's controls come in the next SRS 3.0 build.\n"
+        "a power limit or a fan, and it never changes LACT's settings. Changes are made with burner apply / restore\n"
+        "(or the SRS Burner tab), which ask first and go through srs-burnerd only (see man 8 srs-burnerd).\n"
         "Exit codes: 0 shown, 1 no graphics card found, 2 a wrong option.";
-    static const char *const later[] = { "apply", "agree", "auto-uv", "auto-oc", "efficiency", "profiles", "profile", "restore", "export-lact", NULL };
+    static const char *const later[] = { "auto-uv", "auto-oc", "efficiency", "profiles", "profile", "export-lact", NULL };
     gtune_status *st;
     srs_out o;
     char pci[16] = "";
@@ -1579,11 +1937,14 @@ static int cmd_gpu_tune(int argc, char **argv)
     if (argc < 3 || !strcmp(argv[2], "--help") || !strcmp(argv[2], "-h")) { puts(usage); return argc < 3 ? 2 : 0; }
     for (i = 0; later[i]; i++)
         if (!strcmp(argv[2], later[i])) {
-            fprintf(stderr, "burner: '%s' is not in this build of SRS. 'burner status' and 'burner plan' are, and they change nothing.\n"
-                            "        Changing GPU settings from the command line comes in the next SRS 3.0 build, through srs-burnerd.\n", argv[2]);
+            fprintf(stderr, "burner: '%s' is not in this build of SRS. 'burner status', 'plan', 'agree', 'apply' and 'restore' are;\n"
+                            "        searches and profiles come in later SRS 3.0 builds.\n", argv[2]);
             return 2;
         }
     if (!strcmp(argv[2], "plan")) return cmd_burner_plan(argc, argv);
+    if (!strcmp(argv[2], "agree")) return cmd_burner_agree(argc, argv);
+    if (!strcmp(argv[2], "apply")) return cmd_burner_apply(argc, argv);
+    if (!strcmp(argv[2], "restore")) return cmd_burner_restore(argc, argv);
     if (strcmp(argv[2], "status")) { fprintf(stderr, "burner: unknown command '%s'\n%s\n", argv[2], usage); return 2; }
     for (i = 3; i < argc; i++) {
         const char *a = argv[i];

@@ -27,10 +27,10 @@ SECS      := sec_core.c sec_stubs.c sec_cpu.c sec_machine.c mem_timings.c lists.
              sec_os.c sec_gpu.c sec_bus.c sec_tools.c sec_siv.c burner.c bench.c bench_pi.c bench_crypto.c \
              bench_prime.c bench_cachemem.c bench_storage.c bench_os.c bench_compute.c bench_work.c bench_net.c \
              bench_gpu.c bench_gpuburn.c bench_gpucompare.c gpu_vk.c gpu_backend.c gpuburn_vk.c gpuburn_rt.c gpuburn_cl.c cuda_toolkit.c guide.c cpu_clock.c \
-             gpu_top.c gpu_top_amd.c gpu_top_nvml.c ir.c kmsg_watch.c gpu_tune.c burner_card.c burner_plan.c
+             gpu_top.c gpu_top_amd.c gpu_top_nvml.c ir.c kmsg_watch.c gpu_tune.c burner_card.c burner_plan.c burner_warn.c
 SECHDRS   := sec.h cpu_clock.h burner.h bench.h bench_cachemem.h bench_os.h bench_compute.h bench_work.h bench_net.h \
              bench_gpu.h bench_gpuburn.h bench_gpucompare.h gpu_vk.h gpu_backend.h gpu_kernels.h gpu_kernels_ptx.inc cuda_toolkit.h bench_gpu_spv.inc sec_default_save.inc guide_map.inc \
-             gpu_top.h gpu_top_int.h gpu_top_metrics.inc ir.h kmsg_watch.h gpu_tune.h burner_card.h burner_plan.h
+             gpu_top.h gpu_top_int.h gpu_top_metrics.inc ir.h kmsg_watch.h gpu_tune.h burner_card.h burner_plan.h burner_warn.h burner_agree.h
 # -ldl on the Linux link lines: the benchmarks load optional libraries (zlib, zstd, lz4, xz, libcurl) at
 # run time with dlopen, and so do the GPU benchmarks (libvulkan, ROCm/HIP, CUDA, OpenCL, hipBLAS, cuBLAS, CLBlast);
 # glibc 2.34+ has dlopen in libc, older glibc needs libdl. The GPU shaders are pre-compiled into
@@ -99,8 +99,8 @@ GTKLIBS  := $(shell pkg-config --libs gtk+-3.0 sqlite3)
 POWER    := power.c power_src.c power_model.c power_db.c power_rates.c
 POWERHDR := power.h power_src.h power_model.h power_db.h power_rates.h power_rates_data.inc
 # the GTK GUI's own extra sources (main window: sortable tables, tab lineups, startup manager)
-GUIX     := tblsort.c gui_ir.c gpu_top_gui.c perf_data.c perf_view.c perf_admin.c perf_tray.c perf_sni.c perf_autostart.c perf_procs.c
-GUIXHDRS := tblsort.h gui_tabs.inc gui_ir.h gpu_top_gui.h perf_data.h perf_view.h perf_admin.h perf_tray.h perf_sni.h perf_autostart.h perf_procs.h
+GUIX     := tblsort.c gui_ir.c gpu_top_gui.c gpu_tune_gui.c perf_data.c perf_view.c perf_admin.c perf_tray.c perf_sni.c perf_autostart.c perf_procs.c
+GUIXHDRS := tblsort.h gui_tabs.inc gui_ir.h gpu_top_gui.h gpu_tune_gui.h perf_data.h perf_view.h perf_admin.h perf_tray.h perf_sni.h perf_autostart.h perf_procs.h
 $(DIST)/linux-x86_64/srs-gui: gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDRS) $(SECHDRS) $(GUIXHDRS) $(POWERHDR)
 	@mkdir -p $(@D)
 	$(CC) $(BASE) $(LINUX) -Wno-deprecated-declarations -DSRS_NO_MAIN $(GTKFLAGS) -s -o $@ gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(GTKLIBS) -lm -ldl
@@ -151,7 +151,7 @@ $(NATIVE)/srs-gui: gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDR
 # home folder), with srs-burnerd.socket and srs-burnerd.service; nothing switches them on but "srs-burnerd --setup".
 BURNERD    := srs_burnerd.c burnerd_api.c burnerd_req.c burnerd_write.c burner_card.c burner_plan.c
 BURNERDLIB := burnerd_api.c burnerd_req.c burnerd_write.c burner_card.c burner_plan.c
-BURNERDHDR := burnerd_api.h burnerd_req.h burner_card.h burner_plan.h srs.h
+BURNERDHDR := burner_agree.h burnerd_api.h burnerd_req.h burner_card.h burner_plan.h srs.h
 BD_HARDEN  := -fstack-protector-strong -fstack-clash-protection -fPIE
 BD_LDHARD  := -pie -Wl,-z,relro,-z,now
 burnerd: $(NATIVE)/srs-burnerd
@@ -213,20 +213,27 @@ fuzz-burnerd: tests/burnerd_fuzz.c $(BURNERDLIB) $(BURNERDHDR)
 BENCHTESTS := tests/bench-test.sh tests/bench-os-test.sh tests/bench-compute-test.sh tests/bench-work-test.sh tests/bench-net-test.sh \
               tests/bench-gpu-test.sh tests/gpu-stub-test.sh tests/gpu-burn-json-test.sh tests/gpucompare-child-test.sh tests/cuda-toolkit-test.sh \
               tests/mem-timings-test.sh tests/pm-cpu-test.sh tests/lists-test.sh tests/root-pages-test.sh tests/srs-root-args-test.sh \
-              tests/gpu-top-test.sh tests/gpu-tune-test.sh tests/autostart-test.sh tests/perf-tray-test.sh tests/perf-view-test.sh tests/ir-test.sh tests/all-threads-only-test.sh tests/bench-lock-test.sh
+              tests/gpu-top-test.sh tests/gpu-tune-test.sh tests/burner-try-test.sh tests/autostart-test.sh tests/perf-tray-test.sh tests/perf-view-test.sh tests/ir-test.sh tests/all-threads-only-test.sh tests/bench-lock-test.sh
 # no test may reach the real GPU service socket (GPU Tuning reads srs-burnerd's): every test gets a socket path that does
 # not exist; tests/gpu-tune-test.sh names its own service (srs-burnerd's test build, or a fake one)
 NO_BD_SOCKET := /nonexistent/srs-test-no-srs-burnerd.sock
-test-bench: $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test
-	@for t in $(BENCHTESTS); do echo "== $$t"; SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) BURNERD_TEST_BIN=$(DIST)/test/srs-burnerd-test ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 $$t $(NATIVE)/sysreport-search || exit 1; done
+test-bench: $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
+	@for t in $(BENCHTESTS); do echo "== $$t"; SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) BURNERD_TEST_BIN=$(DIST)/test/srs-burnerd-test FAKE_SYSFS_SO=$(DIST)/test/fake-sysfs.so ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 $$t $(NATIVE)/sysreport-search || exit 1; done
 
 # the tests that read text from outside (a service's answers, settings files) once more under AddressSanitizer and
 # UBSan: a command-line build only, made-up data only (2.6.0: a read after free() did not show in the normal build)
-ASANTESTS := tests/gpu-tune-test.sh
+ASANTESTS := tests/gpu-tune-test.sh tests/burner-try-test.sh
 test-asan: $(CORE) plat_posix.c $(SECS) $(HDRS) $(SECHDRS) $(DIST)/test/srs-burnerd-test
 	@mkdir -p $(DIST)/asan
 	$(CC) $(WFLAGS) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer $(LINUX) $(CPPFLAGS) -o $(DIST)/asan/sysreport-search $(CORE) plat_posix.c $(SECS) -lm -ldl
 	@for t in $(ASANTESTS); do echo "== $$t (ASan + UBSan)"; ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) BURNERD_TEST_BIN=$(DIST)/test/srs-burnerd-test $$t $(DIST)/asan/sysreport-search || exit 1; done
+
+# SRS Burner's Try a setting (3.0 phase 4): "burner agree / apply / restore" and the SRS Burner tab's page and every
+# dialog under Xvfb, against a stand-in service that records every request and against srs-burnerd's TEST build on the
+# made-up driver (tests/burner-try-test.sh: private runtime folder, private bus, no portal; never the real /sys or
+# service). SRS_SHOT_DIR=docs/images also saves the guide's screenshots (from the made-up card only).
+test-burner-try: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) BURNERD_TEST_BIN=$(DIST)/test/srs-burnerd-test FAKE_SYSFS_SO=$(DIST)/test/fake-sysfs.so ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 tests/burner-try-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui
 
 install-system: native
 	install -Dm755 $(NATIVE)/srs-gui $(DESTDIR)$(SYSPREFIX)/bin/srs-gui
@@ -291,4 +298,4 @@ headers: win64 win32
 clean:
 	rm -rf $(DIST)
 
-.PHONY: burnerd test-burnerd test-conformance fuzz-burnerd test-power test-bench test-asan gpu-shaders cuda-ptx guide check-guide check-licence check-mnemonics native install-system all cli-x86_64 cli-i686 cli-aarch64 gui win64 win32 data install headers clean
+.PHONY: burnerd test-burnerd test-burner-try test-conformance fuzz-burnerd test-power test-bench test-asan gpu-shaders cuda-ptx guide check-guide check-licence check-mnemonics native install-system all cli-x86_64 cli-i686 cli-aarch64 gui win64 win32 data install headers clean

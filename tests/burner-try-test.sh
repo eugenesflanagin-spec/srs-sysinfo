@@ -1,0 +1,575 @@
+#!/usr/bin/env bash
+. "$(dirname "$0")/private-bus.sh"   # a private D-Bus session bus, never the desktop's
+# tests/burner-try-test.sh - SRS Burner "Try a setting" (SRS 3.0 phase 4): the one-time agreement, "burner agree /
+# apply / restore" on the command line, and the SRS Burner tab's page and every dialog under Xvfb - on a made-up card
+# and a stand-in for SRS's GPU service that RECORDS every request (tests/fake-srs-burnerd.py, mode tuning).
+#
+#   tests/burner-try-test.sh SYSREPORT-SEARCH [SRS-GUI]
+#   BURNERD_TEST_BIN=dist/test/srs-burnerd-test FAKE_SYSFS_SO=dist/test/fake-sysfs.so   also the end-to-end runs with
+#                                                     srs-burnerd's TEST build on the made-up card (writes recorded by the
+#                                                     preloaded made-up driver); skipped without them
+#   SRS_SHOT_DIR=docs/images                          also save the screenshots for the guide (from the made-up card only)
+#
+# What it proves: nothing is sent before Apply (every Cancel, Show what would change and the default button send nothing);
+# the default button of every dialog is Cancel (Enter cancels); a typed number is needed above the factory power limit
+# and above the suggested clock cap, and the request then carries the flag; the power slider ends at the card's own
+# maximum; the service's refusals are shown in plain words (foreign-value, LACT running, asleep, agreement missing, out
+# of range); the badge follows the card; the go-back buttons send what they say.
+#
+# SAFETY: no GPU, no real service, no LACT. A made-up /sys, /proc and /run (SRS_TEST_SYSFS_ROOT) with a made-up card
+# (PCI 0000:0c:00.0, ids 1002:7550 / 1234:5678, named "Made-Up Radeon RX Test"); the service is the stand-in or the TEST
+# build on a socket in this test's scratch folder (SRS_TESTING=1); LACT's command is a stand-in script
+# (SRS_TEST_LACT_CLI). Throw-away HOME and XDG folders; a private runtime folder (mode 700; the test stops if it would
+# be the real /run/user/UID); a private D-Bus bus; no portal (GTK_USE_PORTAL=0, GIO_USE_VFS=local), no Wayland.
+# Helper processes are ended by their own PID only.
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+set -u
+BIN=${1:-}
+GUI=${2:-}
+[ -x "$BIN" ] || { echo "usage: $0 SYSREPORT-SEARCH [SRS-GUI]"; exit 2; }
+BIN=$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")
+[ -z "$GUI" ] && [ -x "$(dirname "$BIN")/srs-gui" ] && GUI=$(dirname "$BIN")/srs-gui
+[ -n "$GUI" ] && GUI=$(cd "$(dirname "$GUI")" && pwd)/$(basename "$GUI")
+BD=${BURNERD_TEST_BIN:-}; SHIM=${FAKE_SYSFS_SO:-}
+[ -n "$BD" ] && BD=$(cd "$(dirname "$BD")" && pwd)/$(basename "$BD")
+[ -n "$SHIM" ] && SHIM=$(cd "$(dirname "$SHIM")" && pwd)/$(basename "$SHIM")
+HERE=$(cd "$(dirname "$0")" && pwd)
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/srsb.XXXXXX") || exit 2
+[ ${#TMP} -le 60 ] || { rm -rf "$TMP"; TMP=$(mktemp -d /tmp/srsb.XXXXXX) || exit 2; }   # a socket path must stay short
+chmod 700 "$TMP"
+DPID= XPID=
+cleanup() {
+    [ -n "$DPID" ] && kill "$DPID" 2>/dev/null
+    [ -n "$XPID" ] && kill "$XPID" 2>/dev/null
+    rm -rf "$TMP"
+}
+trap cleanup EXIT
+export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
+export XDG_RUNTIME_DIR=$TMP/runtime GTK_USE_PORTAL=0 GIO_USE_VFS=local
+unset WAYLAND_DISPLAY
+mkdir -p "$HOME" "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/srs"
+chmod 700 "$XDG_RUNTIME_DIR"
+[ "$XDG_RUNTIME_DIR" = "/run/user/$(id -u)" ] && { echo "ABORT: the runtime folder would be the real one"; exit 2; }
+fail=0
+ok()  { printf '  ok    %s\n' "$*"; }
+bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
+has() { grep -qF -- "$2" "$1" && ok "$3" || { bad "$3 (no '$2')"; sed 's/^/        /' "$1" | head -50; }; }
+hasnt() { grep -qF -- "$2" "$1" && bad "$3 (found '$2')" || ok "$3"; }
+
+# ---------------------------------------------------------------- the made-up machine
+R=$TMP/root
+D0=$R/sys/class/drm/card0/device
+H0=$D0/hwmon/hwmon3
+SOCK=$TMP/bd.sock
+LOG=$TMP/requests.log
+PCI=0000:0c:00.0
+fixture() {   # fixture VO SCLK MCLK POWER_W   the made-up card (RDNA 4 table; power 212 .. 374 W, factory 304 W)
+    rm -rf "$R"
+    mkdir -p "$D0/power" "$H0" "$R/proc/77" "$R/run" "$R/usr/share/libdrm" "$R/etc"
+    printf '0x1002\n' >"$D0/vendor"; printf '0x7550\n' >"$D0/device"; printf '0x1234\n' >"$D0/subsystem_vendor"; printf '0x5678\n' >"$D0/subsystem_device"
+    printf '0xc0\n' >"$D0/revision"; printf 'DRIVER=amdgpu\nPCI_SLOT_NAME=%s\n' "$PCI" >"$D0/uevent"; printf 'active\n' >"$D0/power/runtime_status"
+    printf 'OD_SCLK_OFFSET:\n%sMhz\nOD_MCLK:\n0: 97Mhz\n1: %sMHz\nOD_RANGE:\nSCLK_OFFSET:    -500Mhz       1000Mhz\nMCLK:      97Mhz       1500Mhz\nVDDGFX_OFFSET:    -200mv          0mv\nOD_VDDGFX_OFFSET:\n%smV\n' "$2" "$3" "$1" >"$D0/pp_od_clk_voltage"
+    printf 'OD_SCLK_OFFSET:\n0Mhz\nOD_MCLK:\n0: 97Mhz\n1: 1258MHz\nOD_VDDGFX_OFFSET:\n0mV\n' >"$D0/pp_od_clk_voltage.factory"
+    printf 'amdgpu\n' >"$H0/name"
+    printf '%s000000\n' "$4" >"$H0/power1_cap"; printf '212000000\n' >"$H0/power1_cap_min"; printf '374000000\n' >"$H0/power1_cap_max"; printf '304000000\n' >"$H0/power1_cap_default"
+    printf 'edge\n' >"$H0/temp1_label"; printf '41000\n' >"$H0/temp1_input"; printf '58000000\n' >"$H0/power1_average"; printf '812\n' >"$H0/in0_input"
+    printf 'bash\n' >"$R/proc/77/comm"
+    printf '# List of AMDGPU IDs\n1.0.0\n7550,\tC0,\tMade-Up Radeon RX Test\n' >"$R/usr/share/libdrm/amdgpu.ids"
+    mkdir -p "$R/proc/sys/kernel/random"; printf 'made-up-boot-id-1\n' >"$R/proc/sys/kernel/random/boot_id"
+}
+lact_on() {   # LACT "running" (its socket file and a process), with a saved profile "123" for this card
+    mkdir -p "$R/proc/4242" "$R/etc/lact"; printf 'lactd\n' >"$R/proc/4242/comm"; : >"$R/run/lactd.sock"
+    printf 'version: 5\ndaemon:\n  log_level: info\ngpus:\n  1002:7550-1234:5678-%s:\n    power_cap: 304.0\nprofiles:\n  %s:\n    gpus:\n      1002:7550-1234:5678-%s:\n        power_cap: 374.0\n        voltage_offset: -121\ncurrent_profile: %s\n' "$PCI" "'123'" "$PCI" "'123'" >"$R/etc/lact/config.yaml"
+}
+lact_off() { rm -rf "$R/proc/4242" "$R/run/lactd.sock" "$R/etc/lact"; }
+export SRS_TEST_SYSFS_ROOT=$R SRS_TESTING=1 SRS_BURNERD_SOCKET=$SOCK FAKE_ROOT=$R FAKE_PCI=$PCI
+export SRS_TEST_LACT_CLI=$TMP/fake-lact
+printf '#!/bin/sh\necho "fake lact: $*" >>"%s/lact-run.log"\necho "profile applied"\n' "$TMP" >"$SRS_TEST_LACT_CLI"; chmod +x "$SRS_TEST_LACT_CLI"
+svc_stop() { [ -n "$DPID" ] && { kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; }; DPID=; rm -f "$SOCK"; }
+fake() {   # fake MODE [ENV=V...]: the recording stand-in for SRS's GPU service
+    svc_stop
+    : >"$LOG"; rm -f "$LOG.refuse"
+    env "${@:2}" python3 -I "$HERE/fake-srs-burnerd.py" "$SOCK" "$LOG" "$1" >"$TMP/daemon.out" 2>&1 &
+    DPID=$!
+    for i in $(seq 1 50); do grep -q ready "$TMP/daemon.out" 2>/dev/null && return 0; sleep 0.1; done
+    bad "the stand-in service did not start"; cat "$TMP/daemon.out"; return 1
+}
+changes() { grep -cE '"method":"gpu_(apply|reset)' "$LOG"; }    # change requests the service got
+last_change() { grep -E '"method":"gpu_(apply|reset)' "$LOG" | tail -1; }
+nothing_sent() { [ "$(changes)" = 0 ] && ok "$1: nothing was sent to the service" || { bad "$1: a change was sent"; grep -E 'gpu_(apply|reset)' "$LOG"; }; }
+sent() {   # sent PYTHON-EXPR WHAT: the last change request, as JSON d (eval of this test's own expression, never of the request)
+    local l; l=$(last_change)
+    if [ -n "$l" ] && python3 -I -c 'import json,sys
+d = json.loads(sys.argv[1]); sys.exit(0 if eval(sys.argv[2]) else 1)' "$l" "$1"; then ok "$2"; else bad "$2 (last request: ${l:-none})"; fi
+}
+refuse_next() { printf '%s\t%s\n' "$1" "$2" >>"$LOG.refuse"; }
+agree_file() { printf '[SRSDEF]\nTheme=Light\nGPU Tuning Agreement=1, 2026-11-25\n[Tabs]\nLineup=Expert\n' >| "$XDG_CONFIG_HOME/srs/SRSDEF.ini"; }
+no_agree_file() { printf '[SRSDEF]\nTheme=Light\n[Tabs]\nLineup=Expert\n' >| "$XDG_CONFIG_HOME/srs/SRSDEF.ini"; }
+S() { "$BIN" burner "$@"; }
+# tty INPUT ARGS...: run the command on a pseudo-terminal, typing INPUT (lines), output in $TMP/tty.out; returns its exit code
+tty() {
+    python3 -I - "$BIN" "$@" >"$TMP/tty.out" 2>&1 <<'EOF'
+import os, pty, sys, time
+binp, typed, args = sys.argv[1], sys.argv[2], sys.argv[3:]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(binp, [binp, "burner"] + args)
+out = b""
+time.sleep(0.6)
+for line in typed.split("|"):
+    if line:
+        os.write(fd, line.encode() + b"\n")
+        time.sleep(0.3)
+while True:
+    try:
+        b = os.read(fd, 4096)
+    except OSError:
+        break
+    if not b:
+        break
+    out += b
+sys.stdout.write(out.decode("utf-8", "replace"))
+sys.exit(os.waitpid(pid, 0)[1] >> 8)
+EOF
+}
+
+fixture -60 0 1250 304
+fake tuning || exit 1
+
+echo "== the agreement (burner agree), per user"
+no_agree_file
+S apply --voltage-offset -80 --yes >"$TMP/a0" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "burner agree" "$TMP/a0" && ok "apply without the agreement: exit 2, says how to agree" || { bad "apply without agreement: exit $rc"; cat "$TMP/a0"; }
+nothing_sent "apply without the agreement"
+S agree </dev/null >"$TMP/a1" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "needs a terminal" "$TMP/a1" && grep -q "permanently damage" "$TMP/a1" && grep -q "Warranty" "$TMP/a1" && ok "agree without a terminal: shows the text (damage, warranty), refuses (exit 2)" || { bad "agree, no terminal: exit $rc"; cat "$TMP/a1"; }
+tty "i accept" agree; rc=$?
+[ $rc = 1 ] && grep -q "Not accepted" "$TMP/tty.out" && ok "agree, other words typed (i accept): not accepted (exit 1)" || { bad "agree wrong words: exit $rc"; cat "$TMP/tty.out"; }
+grep -q "GPU Tuning Agreement" "$XDG_CONFIG_HOME/srs/SRSDEF.ini" && bad "the agreement was stored" || ok "nothing stored"
+tty "I ACCEPT" agree; rc=$?
+[ $rc = 0 ] && grep -q "^GPU Tuning Agreement=1, 20" "$XDG_CONFIG_HOME/srs/SRSDEF.ini" && grep -q "^Theme=Light" "$XDG_CONFIG_HOME/srs/SRSDEF.ini" && ok "agree, I ACCEPT typed: stored in SRSDEF.ini (version 1, the date), the other settings kept" || { bad "agree: exit $rc"; cat "$TMP/tty.out"; cat "$XDG_CONFIG_HOME/srs/SRSDEF.ini"; }
+S agree --show >"$TMP/a2" 2>&1 && grep -q "You have accepted" "$TMP/a2" && ok "agree --show: accepted" || bad "agree --show"
+S status --json >"$TMP/st.json" 2>&1
+python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["agreement_accepted"] is True and d["modified_from_stock"] is True and d["badge"].startswith("voltage -60 mV") and d["can_write"] is True else 1)' "$TMP/st.json" && ok "status --json: agreement_accepted, modified_from_stock, the badge's words, can_write" || { bad "status json"; head -c 800 "$TMP/st.json"; }
+S status >"$TMP/st.txt" 2>&1
+grep -q "MODIFIED FROM STOCK: voltage -60 mV" "$TMP/st.txt" && ok "burner status: the badge line" || bad "status badge: $(grep -i modified "$TMP/st.txt")"
+nothing_sent "agree and status"
+
+echo "== burner apply: warnings, typed numbers, nothing without a yes"
+S apply --voltage-offset -80 </dev/null >"$TMP/b1" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "Lower the GPU voltage by 80 mV?" "$TMP/b1" && grep -q "Warranty" "$TMP/b1" && grep -q "your decision and your responsibility" "$TMP/b1" && grep -q "To undo" "$TMP/b1" && grep -q "pass --yes" "$TMP/b1" \
+    && ok "apply without a terminal or --yes: the warning (what can go wrong, damage, warranty, responsibility, undo), not sent (exit 2)" || { bad "apply no yes: exit $rc"; cat "$TMP/b1"; }
+nothing_sent "apply without --yes"
+tty "no" apply --voltage-offset -80; rc=$?
+[ $rc = 2 ] && grep -q "Cancelled. Nothing was sent." "$TMP/tty.out" && ok "apply on a terminal, answered no: cancelled (exit 2)" || { bad "apply, no: exit $rc"; cat "$TMP/tty.out"; }
+nothing_sent "apply answered no"
+tty "yes" apply --voltage-offset -80; rc=$?
+[ $rc = 0 ] && grep -q "Done" "$TMP/tty.out" && ok "apply on a terminal, answered yes: done (exit 0)" || { bad "apply yes: exit $rc"; cat "$TMP/tty.out"; }
+sent 'd["method"] == "gpu_apply_settings" and d["voltage_offset_mv"] == -80 and d["pci"] == "'$PCI'" and d["vendor_id"] == "0x1002" and d["device_id"] == "0x7550" and d["subsystem_vendor_id"] == "0x1234" and d["subsystem_device_id"] == "0x5678" and "above_factory_power" not in d and "override_lact" not in d' \
+     "the request: gpu_apply_settings, the card by PCI address and its four ids, the voltage only, no flags"
+[ -f "$XDG_STATE_HOME/srs/burner-start-0000_0c_00_0.txt" ] && grep -q "voltage_offset_mv = -60" "$XDG_STATE_HOME/srs/burner-start-0000_0c_00_0.txt" && ok "\"how it was\" noted before the first change (-60 mV)" || bad "start values not noted"
+n0=$(changes)
+S apply --power-limit 350 --yes </dev/null >"$TMP/b2" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "Raise the power limit to 350 W?" "$TMP/b2" && grep -q "8-pin" "$TMP/b2" && grep -q "needs --confirm 350" "$TMP/b2" && ok "power above factory, --yes but no --confirm: the cable ratings, needs --confirm 350 (exit 2)" || { bad "power no confirm: exit $rc"; cat "$TMP/b2"; }
+S apply --power-limit 350 --yes --confirm 349 </dev/null >"$TMP/b2" 2>&1; rc=$?
+[ $rc = 2 ] && [ "$(changes)" = "$n0" ] && ok "--confirm 349 for 350 W: not sent" || bad "wrong --confirm: exit $rc"
+S apply --power-limit 350 --yes --confirm 350 >"$TMP/b3" 2>&1; rc=$?
+[ $rc = 0 ] && ok "power 350 W with --confirm 350: done" || { bad "power 350: exit $rc"; cat "$TMP/b3"; }
+sent 'd["power_limit_w"] == 350 and d["above_factory_power"] is True' "the request carries above_factory_power"
+S apply --power-limit 340 --yes </dev/null >"$TMP/b4" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "Lower the power limit to 340 W?" "$TMP/b4" && grep -q "It stays above the factory power" "$TMP/b4" && ok "lowering 350 -> 340 W, still above factory: still needs the typed number" || { bad "lower above factory: exit $rc"; cat "$TMP/b4"; }
+n0=$(changes)
+S apply --power-limit 400 --yes --confirm 400 >"$TMP/b5" 2>&1; rc=$?
+[ $rc = 1 ] && [ "$(changes)" = "$n0" ] && grep -q "374 W" "$TMP/b5" && grep -q "nothing was sent" "$TMP/b5" && ok "400 W (above the card's maximum 374 W): refused before sending (exit 1)" || { bad "400 W: exit $rc"; cat "$TMP/b5"; }
+S apply --sclk-offset 650 --yes </dev/null >"$TMP/b6" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "+650 MHz is above the suggested limit (+500 MHz)" "$TMP/b6" && grep -q "needs --confirm 650" "$TMP/b6" && ok "clock +650 MHz: needs --confirm 650" || { bad "clock 650: exit $rc"; cat "$TMP/b6"; }
+S apply --sclk-offset 650 --yes --confirm +650 >"$TMP/b7" 2>&1; rc=$?
+[ $rc = 0 ] && ok "clock +650 with --confirm +650: done" || { bad "clock 650 confirmed: exit $rc"; cat "$TMP/b7"; }
+sent 'd["sclk_offset_mhz"] == 650 and d["past_suggested_cap"] is True' "the request carries past_suggested_cap"
+S apply --voltage-offset -150 --yes >"$TMP/b8" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "floor" "$TMP/b8" && ok "-150 mV (below the -110 mV floor): refused before sending" || { bad "below floor: exit $rc"; cat "$TMP/b8"; }
+
+echo "== the service's refusals, in plain words"
+for c in "foreign-value|the commit would also send voltage offset -121 mV|another value in that" \
+         "asleep|the card is asleep|The card is asleep (powered down" \
+         "out-of-range|memory clock 1600 MHz is outside the driver's range|outside what the card's driver accepts" \
+         "no-agreement|changes are locked: accept with --accept-agreement=1|has not been accepted for the service itself" \
+         "lact-running|LACT is running and controls|LACT is running and controls this card, so the GPU service left"; do
+    code=${c%%|*}; rest=${c#*|}; svc=${rest%%|*}; words=${rest#*|}
+    refuse_next "$code" "$svc"
+    S apply --voltage-offset -90 --yes >"$TMP/r-$code" 2>&1; rc=$?
+    [ $rc = 1 ] && grep -qF "$words" "$TMP/r-$code" && grep -qF "The service said: $svc" "$TMP/r-$code" && ok "$code: plain words and the service's own sentence (exit 1)" || { bad "$code: exit $rc"; cat "$TMP/r-$code"; }
+done
+
+echo "== burner restore"
+S restore start --yes --confirm 350 >"$TMP/c1" 2>&1; rc=$?
+[ $rc = 0 ] && ok "restore start: done" || { bad "restore start: exit $rc"; cat "$TMP/c1"; }
+sent 'd["voltage_offset_mv"] == -60 and d["sclk_offset_mhz"] == 0 and d["power_limit_w"] == 304' "restore start sends the values from before the first change (-60 mV, +0 MHz, 304 W)"
+S restore stock </dev/null >"$TMP/c2" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "Go back to factory settings?" "$TMP/c2" && ok "restore stock without --yes: asks, not sent" || { bad "restore stock no yes: exit $rc"; cat "$TMP/c2"; }
+S restore stock --yes >"$TMP/c3" 2>&1; rc=$?
+[ $rc = 0 ] && ok "restore stock --yes: done" || { bad "restore stock: exit $rc"; cat "$TMP/c3"; }
+sent 'd["method"] == "gpu_reset_defaults" and set(d) == {"method", "pci", "vendor_id", "device_id", "subsystem_vendor_id", "subsystem_device_id"}' "restore stock sends gpu_reset_defaults with the card's identity only"
+S restore lact --yes >"$TMP/c4" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "LACT is not running" "$TMP/c4" && ok "restore lact without LACT: exit 2" || { bad "restore lact no LACT: exit $rc"; cat "$TMP/c4"; }
+lact_on
+S restore lact --yes >"$TMP/c5" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "fake lact: cli profile set 123" "$TMP/lact-run.log" && ok "restore lact: LACT's own command (the stand-in) with its active profile: cli profile set 123" || { bad "restore lact: exit $rc"; cat "$TMP/c5"; }
+S apply --voltage-offset -90 --yes >"$TMP/c6" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "needs --override-lact" "$TMP/c6" && ok "apply while LACT runs, no --override-lact: not sent" || { bad "apply with LACT: exit $rc"; cat "$TMP/c6"; }
+lact_off
+env -u SRS_TEST_LACT_CLI "$BIN" burner restore lact --yes >"$TMP/c7" 2>&1
+[ ! -s "$TMP/lact-run2.log" ] && ok "in a test without SRS_TEST_LACT_CLI the real LACT is never run" || bad "real lact run"
+fake locked || exit 1
+S apply --voltage-offset -90 --yes >"$TMP/c8" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "changes locked" "$TMP/c8" && ok "a service with changes locked (no agreement there): not sent, says so" || { bad "locked: exit $rc"; cat "$TMP/c8"; }
+svc_stop
+S apply --voltage-offset -90 --yes >"$TMP/c9" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "not set up or not running\|not installed" "$TMP/c9" && ok "no service: not sent (exit 2), says why" || { bad "no service: exit $rc"; cat "$TMP/c9"; }
+
+# ---------------------------------------------------------------- the end-to-end run: srs-burnerd's TEST build on the made-up driver
+if [ -n "$BD" ] && [ -x "$BD" ] && [ -n "$SHIM" ] && [ -f "$SHIM" ]; then
+    echo "== burner apply through srs-burnerd's test build (made-up driver, writes recorded)"
+    fixture -60 0 1250 304
+    mkdir -p "$TMP/etc"; CONF=$TMP/etc/srs-burnerd.conf
+    printf 'allowed_uids = %s\nagreement = 1\n' "$(id -u)" >"$CONF"; chmod 644 "$CONF"
+    WLOG=$TMP/writes.log; : >"$WLOG"
+    rm -f "$SOCK"
+    ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 SRS_BURNERD_CONFIG=$CONF LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$R" FAKE_SYSFS_LOG="$WLOG" "$BD" >"$TMP/burnerd.log" 2>&1 & DPID=$!
+    for i in $(seq 1 100); do [ -S "$SOCK" ] && break; sleep 0.05; done
+    S apply --voltage-offset -80 --yes >"$TMP/e1" 2>&1; rc=$?
+    [ $rc = 0 ] && [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "vo -80|c" ] && ok "apply -80 mV: the service wrote vo -80, then c" || { bad "e2e apply: exit $rc, writes $(cut -f2 "$WLOG" | paste -sd'|')"; cat "$TMP/e1"; }
+    : >"$WLOG"
+    S apply --power-limit 330 --yes --confirm 330 >"$TMP/e2" 2>&1; rc=$?
+    [ $rc = 0 ] && grep -q "power1_cap" "$WLOG" && ok "power 330 W confirmed: written by the service (above_factory_power accepted)" || { bad "e2e power: exit $rc"; cat "$TMP/e2"; cat "$WLOG"; }
+    fixture -121 300 1375 374      # the owner's card shape: LACT's -121 mV below SRS's floor stays in the table
+    : >"$WLOG"
+    S apply --sclk-offset 250 --yes >"$TMP/e3" 2>&1; rc=$?
+    [ $rc = 1 ] && grep -q "outside SRS's limits\|foreign" "$TMP/e3" && ! grep -q 'ok$' "$WLOG" && ok "a clock change with -121 mV in the table: refused (foreign-value), nothing written" || { bad "e2e foreign: exit $rc"; cat "$TMP/e3"; cat "$WLOG"; }
+    grep -q "BLOCKED" "$WLOG" && bad "a real /sys path was opened for writing" || ok "no real /sys path was opened for writing"
+    svc_stop
+else echo "  skip  the end-to-end run (BURNERD_TEST_BIN and FAKE_SYSFS_SO not given)"; fi
+
+# ---------------------------------------------------------------- the SRS Burner tab under Xvfb
+if [ -n "$GUI" ] && [ -x "$GUI" ] && command -v Xvfb >/dev/null; then
+    echo "== GUI: the SRS Burner tab's Try a setting page (Xvfb, private bus)"
+    case "${DBUS_SESSION_BUS_ADDRESS:-}" in *"$TMP"*|*nonexistent*|unix:path=/tmp/dbus-*|unix:abstract=*) ok "the session bus is a private one" ;; *) echo "  note  bus address: ${DBUS_SESSION_BUS_ADDRESS:-unset}" ;; esac
+    d=:$((80 + RANDOM % 9))
+    Xvfb "$d" -screen 0 1600x1200x24 -nolisten tcp >"$TMP/xvfb.log" 2>&1 & XPID=$!
+    sleep 1
+    SHOTS=$TMP/shots; mkdir -p "$SHOTS"
+    gui() {   # gui TAG: run the page with $TMP/script-TAG, its log in $TMP/gui-TAG.log
+        env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_BURNER_SCRIPT="$TMP/script-$1" SRS_TEST_BURNER_LOG="$TMP/gui-$1.log" \
+            timeout 120 "$GUI" --gui-new --gui-open=gputune >"$TMP/gui-$1.out" 2>&1
+        grep -q "script: end\|script: quit" "$TMP/gui-$1.log" 2>/dev/null || { bad "$1: the script did not finish"; tail -20 "$TMP/gui-$1.out"; tail -20 "$TMP/gui-$1.log"; }
+    }
+    sect() { awk -v n="$2" '/^> /{k++} k==n' "$1"; }   # the output of the script's n-th command
+    # every dialog the scripts opened: the default button is Cancel (or Close)
+    defaults_cancel() {
+        local bad_d; bad_d=$(grep -A1 '^dialog: ' "$1" | grep '  default:' | grep -v -e '_Cancel' -e '_Close')
+        [ -z "$bad_d" ] && ok "$2: every dialog's default button is Cancel / Close ($(grep -c '^dialog: [^n]' "$1") dialogs)" || bad "$2: a dialog with another default: $bad_d"
+    }
+
+    fixture -60 0 1250 304
+    fake tuning || exit 1
+    no_agree_file
+    cat >"$TMP/script-unlock" <<EOF
+dump
+shot $SHOTS/burner-locked.png
+click unlock
+dialog
+shot $SHOTS/burner-agreement.png
+dialog-enter
+dump
+click unlock
+dialog-tick 0
+dialog-type 0 i accept
+dialog
+dialog-type 0 I ACCEPT
+dialog
+dialog-press Unlock GPU tuning
+dump
+quit
+EOF
+    gui unlock
+    L=$TMP/gui-unlock.log
+    sect "$L" 1 >"$TMP/u1"
+    has "$TMP/u1" "locked: 1" "locked before the agreement"
+    has "$TMP/u1" "tune: 0" "no setting rows before the agreement"
+    has "$TMP/u1" "badge: MODIFIED FROM STOCK: voltage -60 mV [orange]" "the badge shows before the agreement too (orange)"
+    sect "$L" 4 >"$TMP/u2"
+    has "$TMP/u2" "dialog: Unlock GPU tuning" "Unlock GPU tuning... opens the agreement"
+    has "$TMP/u2" "default: _Cancel" "its default button is Cancel"
+    has "$TMP/u2" "focus: _Cancel" "and Cancel has the focus"
+    has "$TMP/u2" "button: _Unlock GPU tuning (greyed)" "Unlock is greyed at first"
+    has "$TMP/u2" "permanently damage the graphics card" "the agreement names damage"
+    has "$TMP/u2" "Warranty." "warranty"
+    has "$TMP/u2" "you alone are responsible" "responsibility"
+    has "$TMP/u2" "Go back to factory settings" "how to undo"
+    sect "$L" 7 >"$TMP/u3"
+    has "$TMP/u3" "locked: 1" "Enter = Cancel: still locked"
+    has "$TMP/u3" "agreement: 0" "and nothing stored"
+    sect "$L" 11 >"$TMP/u4"
+    has "$TMP/u4" "button: _Unlock GPU tuning (greyed)" "ticked, but the wrong words typed: Unlock still greyed"
+    sect "$L" 13 >"$TMP/u5"
+    grep -q "button: _Unlock GPU tuning$" "$TMP/u5" && ok "ticked and I ACCEPT typed: Unlock can be pressed" || { bad "Unlock not enabled"; cat "$TMP/u5"; }
+    sect "$L" 15 >"$TMP/u6"
+    has "$TMP/u6" "tune: 1" "unlocked: the setting rows are shown"
+    grep -q "^GPU Tuning Agreement=1, 20" "$XDG_CONFIG_HOME/srs/SRSDEF.ini" && ok "the agreement is stored for this user" || bad "agreement not stored"
+    defaults_cancel "$L" "unlock"
+    nothing_sent "the whole unlock run"
+
+    agree_file
+    cat >"$TMP/script-try" <<EOF
+dump
+click show
+dialog
+dialog-enter
+set voltage -80
+dump
+shot-page $SHOTS/burner-try.png
+click show
+dialog
+dialog-press Close
+click apply
+dialog
+shot $SHOTS/burner-warning-voltage.png
+dialog-enter
+click apply
+dialog-press Cancel
+click apply
+dialog-press Apply -80 mV
+dialog
+dialog-press Close
+dump
+set power 350
+click apply
+dialog
+dialog-type 0 351
+dialog
+dialog-type 0 350
+dialog
+shot $SHOTS/burner-warning-power.png
+dialog-press Apply 350 W
+dialog-press Close
+set clock 650
+click apply
+dialog
+dialog-type 0 650
+dialog-press Apply +650 MHz
+dialog-press Close
+dump
+quit
+EOF
+    rm -rf "$XDG_STATE_HOME/srs"
+    : >"$LOG"
+    gui try
+    L=$TMP/gui-try.log
+    sect "$L" 1 >"$TMP/t1"
+    has "$TMP/t1" "row voltage: ok=1 sensitive=1 range=-110..0 now -60 mV staged=0" "voltage row: from the floor (-110 mV) to 0, now -60 mV, nothing staged"
+    has "$TMP/t1" "row power: ok=1 sensitive=1 range=212..374 now 304 W staged=0" "power row: ends at the card's own maximum (374 W)"
+    has "$TMP/t1" "row clock: ok=1 sensitive=1 range=-500..1000" "clock row: up to the ceiling (+1000 MHz)"
+    has "$TMP/t1" "pending: No change staged." "nothing staged at first"
+    has "$TMP/t1" "apply=0" "Apply is greyed with nothing staged"
+    sect "$L" 3 >"$TMP/t2"
+    has "$TMP/t2" "Nothing would change" "Show what would change with nothing staged: nothing would change"
+    sect "$L" 6 >"$TMP/t3"
+    has "$TMP/t3" "row voltage: ok=1 sensitive=1 range=-110..0 now -60 mV staged=1 value=-80" "moving the voltage stages -80 mV"
+    has "$TMP/t3" "pending: * 1 change not applied" "1 change not applied"
+    sect "$L" 9 >"$TMP/t4"
+    has "$TMP/t4" "nothing is written now" "Show what would change: the service's plan, nothing written"
+    has "$TMP/t4" "vo -80" "with the write it would make"
+    sect "$L" 12 >"$TMP/t5"
+    has "$TMP/t5" "dialog: Apply" "Apply... opens the warning"
+    has "$TMP/t5" "Lower the GPU voltage by 80 mV?" "its question"
+    has "$TMP/t5" "results can be silently wrong" "what can go wrong"
+    has "$TMP/t5" "damage of the graphics card or its power cables" "damage"
+    has "$TMP/t5" "Warranty:" "warranty"
+    has "$TMP/t5" "your decision and your responsibility" "responsibility"
+    has "$TMP/t5" "hold the power button" "how to undo"
+    has "$TMP/t5" "This value has not been checked on your card." "not checked"
+    has "$TMP/t5" "default: _Cancel" "default button: Cancel"
+    has "$TMP/t5" "button: _Apply -80 mV" "the Apply button names the value"
+    # three changes were confirmed (voltage, power, clock); the Enter and the Cancel before them sent nothing
+    python3 -I - "$L" "$LOG" <<'EOF' && ok "Enter and Cancel in the warning sent nothing; only the confirmed Apply did" || { bad "a change was sent before Apply was confirmed"; }
+import json, sys
+reqs = [json.loads(l) for l in open(sys.argv[2]) if l.strip()]
+ch = [r for r in reqs if r["method"].startswith("gpu_apply") or r["method"] == "gpu_reset_defaults"]
+sys.exit(0 if len(ch) == 3 and ch[0].get("voltage_offset_mv") == -80 and set(ch[0]) == {"method", "pci", "vendor_id", "device_id", "subsystem_vendor_id", "subsystem_device_id", "voltage_offset_mv"} else 1)
+EOF
+    sect "$L" 19 >"$TMP/t6"
+    has "$TMP/t6" "The change was made" "the answer: the change was made"
+    has "$TMP/t6" "voltage offset -80 mV" "with what the card reads now"
+    sect "$L" 21 >"$TMP/t7"
+    has "$TMP/t7" "now -80 mV staged=0" "after Apply the card is read again: now -80 mV, nothing staged"
+    sect "$L" 24 >"$TMP/t8"
+    has "$TMP/t8" "Raise the power limit to 350 W?" "power: the question"
+    has "$TMP/t8" "(factory 304 W; this is 15 % above factory)" "how far above factory"
+    has "$TMP/t8" "8-pin (6+2) cable is rated for 150 W, the slot for 75 W, a 12V-2x6 cable for 600 W" "the cable ratings"
+    has "$TMP/t8" "power cables and connectors, and the power supply" "the damage named"
+    has "$TMP/t8" "Type 350 to confirm" "the typed number is asked"
+    has "$TMP/t8" "button: _Apply 350 W (greyed)" "Apply greyed until it is typed"
+    sect "$L" 26 >"$TMP/t9"
+    has "$TMP/t9" "button: _Apply 350 W (greyed)" "351 typed: still greyed"
+    sect "$L" 28 >"$TMP/t10"
+    grep -q "button: _Apply 350 W$" "$TMP/t10" && ok "350 typed: Apply can be pressed" || { bad "350 typed"; cat "$TMP/t10"; }
+    has "$TMP/t10" "default: _Cancel" "still Cancel is the default"
+    python3 -I - "$LOG" <<'EOF' && ok "the power request carries above_factory_power, the clock one past_suggested_cap" || bad "flags missing: $(grep gpu_apply "$LOG")"
+import json, sys
+ch = [json.loads(l) for l in open(sys.argv[1]) if '"gpu_apply' in l]
+sys.exit(0 if ch[1].get("power_limit_w") == 350 and ch[1].get("above_factory_power") is True and ch[2].get("sclk_offset_mhz") == 650 and ch[2].get("past_suggested_cap") is True else 1)
+EOF
+    sect "$L" 34 >"$TMP/t11"
+    has "$TMP/t11" "+650 MHz is above the suggested limit (+500 MHz)." "clock past the suggested cap: its own warning"
+    has "$TMP/t11" "Type 650 to confirm" "and the typed number"
+    sect "$L" 38 >"$TMP/t12"
+    has "$TMP/t12" "badge: MODIFIED FROM STOCK: voltage -80 mV, clock +650 MHz, power 350 W (factory 304 W) [orange]" "the badge follows the card"
+    defaults_cancel "$L" "try"
+
+    # refusals in plain words; go back; factory
+    cat >"$TMP/script-refuse" <<EOF
+set voltage -90
+click apply
+dialog-press Apply -90 mV
+dialog
+dialog-press Close
+set voltage -90
+click apply
+dialog-press Apply -90 mV
+dialog
+shot $SHOTS/burner-refused.png
+dialog-press Close
+set voltage -90
+click apply
+dialog-press Apply -90 mV
+dialog
+dialog-press Close
+set voltage -90
+click apply
+dialog-press Apply -90 mV
+dialog
+dialog-press Close
+click start
+dialog
+dialog-press Apply
+dialog-press Close
+dump
+click factory
+dialog
+dialog-enter
+click factory
+dialog-press Go back to factory settings
+dialog-press Close
+dump
+quit
+EOF
+    : >"$LOG"
+    refuse_next out-of-range "voltage offset -90 mV is outside the driver's range for this card"
+    refuse_next foreign-value "SRS did not commit: voltage offset -121 mV is below SRS's floor"
+    refuse_next asleep "the card is asleep"
+    refuse_next no-agreement "changes are locked: the agreement is not accepted"
+    gui refuse
+    L=$TMP/gui-refuse.log
+    sect "$L" 4 >"$TMP/f1"; has "$TMP/f1" "outside what the card's driver accepts" "out-of-range: in plain words"; has "$TMP/f1" "The service said: voltage offset -90 mV is outside" "with the service's sentence"
+    sect "$L" 9 >"$TMP/f2"; has "$TMP/f2" "another value in that table is outside SRS's limits" "foreign-value: in plain words"; has "$TMP/f2" "for example an undervolt below SRS's floor" "names LACT's undervolt as the usual cause"
+    sect "$L" 15 >"$TMP/f3"; has "$TMP/f3" "The card is asleep (powered down by the kernel" "asleep: in plain words"
+    sect "$L" 20 >"$TMP/f4"; has "$TMP/f4" "has not been accepted for the service itself" "no-agreement: in plain words"; has "$TMP/f4" "--accept-agreement=1" "with the command that fixes it"
+    sect "$L" 23 >"$TMP/f5"; has "$TMP/f5" "dialog: Go back to how it was" "Go back to how it was: the warning dialog"
+    sect "$L" 26 >"$TMP/f6"; has "$TMP/f6" "now -60 mV" "back at how it was (-60 mV)"
+    sect "$L" 28 >"$TMP/f7"; has "$TMP/f7" "Go back to factory settings?" "factory: asks first"; has "$TMP/f7" "default: _Cancel" "default Cancel"
+    sect "$L" 33 >"$TMP/f8"; has "$TMP/f8" "badge: Factory settings" "after factory settings the badge says so, in the normal colour"; has "$TMP/f8" "[normal]" "(not orange)"
+    python3 -I - "$LOG" <<'EOF' && ok "factory: Enter sent nothing, the confirmed one sent gpu_reset_defaults" || bad "factory requests: $(grep -E 'gpu_(apply|reset)' "$LOG")"
+import json, sys
+ch = [json.loads(l) for l in open(sys.argv[1]) if '"gpu_apply' in l or '"gpu_reset' in l]
+sys.exit(0 if [c["method"] for c in ch].count("gpu_reset_defaults") == 1 and ch[-1]["method"] == "gpu_reset_defaults" else 1)
+EOF
+    defaults_cancel "$L" "refuse"
+
+    # the owner's card shape with LACT: -121 mV (below the floor), 374 W (the card's maximum), LACT running
+    fixture -121 300 1375 374
+    lact_on
+    fake tuning || exit 1
+    cat >"$TMP/script-lact" <<EOF
+dump
+shot $SHOTS/burner-lact-window.png
+shot-page $SHOTS/burner-lact.png
+click show
+dialog
+dialog-press Close
+set power 300
+click apply
+dialog
+dialog-press Cancel
+click lact
+dialog
+dialog-press Go back to LACT
+dialog
+dialog-press Close
+quit
+EOF
+    gui lact
+    L=$TMP/gui-lact.log
+    sect "$L" 1 >"$TMP/l1"
+    has "$TMP/l1" "row voltage: ok=1 sensitive=1 range=-110..0 now -121 mV (outside SRS's limits) staged=0" "-121 mV: shown as it is, outside SRS's limits, nothing staged"
+    has "$TMP/l1" "below SRS's floor (-110 mV), set by another program" "with the reason"
+    has "$TMP/l1" "row power: ok=1 sensitive=1 range=212..374 now 374 W staged=0" "374 W: the slider's top, nothing above it"
+    has "$TMP/l1" "LACT: running, profile \"123\"" "LACT's line"
+    has "$TMP/l1" "(set by LACT)" "the badge says LACT set it"
+    has "$TMP/l1" "lact=shown" "Go back to LACT's settings is shown while LACT runs"
+    sect "$L" 5 >"$TMP/l2"; has "$TMP/l2" "Nothing would change" "Show what would change for the current values: nothing (4-OWNER step 2)"
+    sect "$L" 9 >"$TMP/l3"
+    has "$TMP/l3" "Lower the power limit to 300 W?" "lowering the power limit: the short question"
+    has "$TMP/l3" "This direction is safe" "says it is the safe direction"
+    has "$TMP/l3" "LACT is running" "and the LACT paragraph"
+    has "$TMP/l3" "switched off for this service" "\"Test anyway\" not allowed by the administrator: said so"
+    has "$TMP/l3" "button: _Apply 300 W (greyed)" "so Apply cannot be pressed"
+    sect "$L" 12 >"$TMP/l4"; has "$TMP/l4" "Go back to LACT's settings?" "LACT: asks first"; has "$TMP/l4" "default: _Cancel" "default Cancel"
+    sect "$L" 14 >"$TMP/l5"; has "$TMP/l5" "LACT applied its settings again" "LACT's command ran"
+    grep -q "fake lact: cli profile set 123" "$TMP/lact-run.log" && ok "the stand-in LACT command got: cli profile set 123" || bad "lact stand-in not run"
+    nothing_sent "the LACT run"
+    defaults_cancel "$L" "lact"
+    fake tuning FAKE_ALLOW_LACT=1 || exit 1
+    cat >"$TMP/script-lact2" <<EOF
+set power 300
+click apply
+dialog-tick 0
+dialog
+dialog-press Apply 300 W
+dialog-press Close
+quit
+EOF
+    gui lact2
+    sect "$TMP/gui-lact2.log" 4 >"$TMP/l6"
+    has "$TMP/l6" "tick: _Test anyway (this change only; LACT puts its own values back) [x]" "allowed: Test anyway, ticked by hand"
+    sent 'd["power_limit_w"] == 300 and d["override_lact"] is True and "above_factory_power" not in d' "the request carries override_lact (and no above_factory_power: 300 W is below factory)"
+    lact_off
+
+    # a service with changes locked, and a sleeping card: the page says why, in plain words
+    fixture -60 0 1250 304
+    fake locked || exit 1
+    printf 'dump\nquit\n' >"$TMP/script-locked"
+    gui locked
+    has "$TMP/gui-locked.log" "has not been accepted for the service itself" "a locked service: the page says why (no-agreement), in plain words"
+    has "$TMP/gui-locked.log" "apply=0" "and nothing can be applied"
+    fake tuning || exit 1
+    printf 'suspended\n' >"$D0/power/runtime_status"
+    gui locked
+    has "$TMP/gui-locked.log" "The card is asleep (powered down" "a sleeping card: said in plain words"
+    svc_stop
+
+    # the tab itself: the stack (Try a setting first), the report, the orange dot
+    printf 'active\n' >"$D0/power/runtime_status"
+    fake tuning || exit 1
+    env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_TAB_DUMP="$TMP/tab.txt" timeout 60 "$GUI" --gui-new --gui-open=gputune >"$TMP/tab.out" 2>&1
+    has "$TMP/tab.txt" "tab=SRS Burner (GPU Tuning)" "the tab is called SRS Burner (GPU Tuning)"
+    has "$TMP/tab.txt" "after=Stress & Burnin" "right after Stress & Burnin"
+    has "$TMP/tab.txt" "!burner-apply" "its buttons include Apply..."
+    has "$TMP/tab.txt" "MODIFIED FROM STOCK" "the report has the badge line too"
+    svc_stop
+    kill "$XPID" 2>/dev/null; XPID=
+    if [ -n "${SRS_SHOT_DIR:-}" ]; then cp "$SHOTS"/*.png "$SRS_SHOT_DIR"/ && ok "screenshots copied to $SRS_SHOT_DIR ($(command ls "$SHOTS" | wc -l))"; fi
+else echo "  skip  GUI part (pass SRS-GUI; needs Xvfb)"; fi
+
+[ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
+exit $fail

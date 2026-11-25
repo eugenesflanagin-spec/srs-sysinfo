@@ -19,7 +19,7 @@
 #define BD_MAX_ANSWER (256 * 1024)
 /* the version of the GPU tuning agreement this build shows and requires (design 4.3). The settings file must hold
    "agreement = <this>" (written only by srs-burnerd --setup --accept-agreement=<this>) or every write is refused */
-#define BD_AGREEMENT_VERSION 1
+#define BD_AGREEMENT_VERSION 1      /* = BURNER_AGREEMENT_VERSION (burner_agree.h, checked in srs_burnerd.c): the one text the window, the CLI and the service show */
 
 typedef struct {
     char *b;

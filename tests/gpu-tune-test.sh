@@ -251,7 +251,8 @@ if real; then
     grep -Eq "Lowest Allowed Voltage Offset +-110 mV \(the GPU service's floor, its default\)" "$TMP/s3" && ok "the voltage floor from the service" || bad "floor line"
     grep -Eq "Deepest Suggested Voltage Offset +-110 mV" "$TMP/s3" && ok "the suggested floor from the service" || bad "suggested floor"
     grep -Eq "Highest Allowed Core Clock Offset +\+1000 MHz" "$TMP/s3" && grep -Eq "Suggested Core Clock Offset Cap +\+500 MHz" "$TMP/s3" && ok "the clock ceiling and suggested cap" || bad "clock limits"
-    has "$TMP/s3" "come in the next SRS 3.0 builds, through this service" "says the controls come later"
+    has "$TMP/s3" "not accepted yet: Unlock GPU tuning... on the SRS Burner tab, or sysreport-search burner agree" "says how this user unlocks the controls (3.0 phase 4)"
+    has "$TMP/s3" "MODIFIED FROM STOCK: voltage -110 mV, clock +300 MHz, power 374 W (factory 304 W)" "the Modified From Stock line (design 4.5)"
     has "$TMP/s3" "--accept-agreement=1" "says how changes are unlocked"
     hasnt "$TMP/s3" "The GPU service is from SRS" "same SRS version: no version warning"
     T status --json >"$TMP/s3.json" 2>&1
@@ -342,7 +343,7 @@ rm -f "$R/etc/lact/config.yaml"
 
 echo "== the [gpu-tuning] item (what the tab shows)"
 "$BIN" '-save=[gpu-tuning]=STDOUT' >"$TMP/item" 2>&1
-has "$TMP/item" "GPU Tuning (read-only" "the item renders"
+has "$TMP/item" "SRS Burner (GPU Tuning) - status" "the item renders"
 has "$TMP/item" "Made-Up Radeon RX Test" "with the AMD card"
 has "$TMP/item" "NVIDIA cards have no settings SRS can read by itself" "and every other card"
 "$BIN" --list 2>/dev/null | grep -q "^gpu-tuning" && ok "listed by --list" || bad "not in --list"
@@ -353,11 +354,11 @@ T status --bogus >"$TMP/u1" 2>&1;        [ $? = 2 ] && ok "unknown option: exit 
 T status --pci 0000:7f:00.0 >"$TMP/u2" 2>&1; [ $? = 2 ] && grep -q "no graphics card at" "$TMP/u2" && ok "--pci with no such card: exit 2" || bad "--pci no such card"
 T status --pci nonsense >"$TMP/u3" 2>&1;  [ $? = 2 ] && ok "--pci with a wrong address: exit 2" || bad "--pci wrong address"
 T status --all --pci 0000:03:00.0 >"$TMP/u4" 2>&1; [ $? = 2 ] && ok "--all with --pci: exit 2" || bad "--all + --pci"
-for sub in apply agree auto-uv auto-oc efficiency restore profiles export-lact; do
+for sub in auto-uv auto-oc efficiency profiles export-lact; do
     T $sub --yes >"$TMP/u5" 2>&1; rc=$?
     [ $rc = 2 ] && grep -q "not in this build" "$TMP/u5" || { bad "gpu-tune $sub: exit $rc"; continue; }
 done
-ok "apply, agree, auto-uv, auto-oc, efficiency, restore, profiles, export-lact: not in this build, exit 2, nothing run"
+ok "auto-uv, auto-oc, efficiency, profiles, export-lact: not in this build, exit 2, nothing run (agree, apply, restore: tests/burner-try-test.sh)"
 T plan --yes >"$TMP/u5" 2>&1; [ $? = 2 ] && grep -q "unknown option '--yes'" "$TMP/u5" && ok "plan --yes: there is nothing to say yes to (exit 2)" || bad "plan --yes"
 T plan >"$TMP/u5" 2>&1; [ $? = 2 ] && grep -q "name a value" "$TMP/u5" && ok "plan without a value: exit 2" || bad "plan without a value"
 T plan --factory --voltage-offset -50 >"$TMP/u5" 2>&1; [ $? = 2 ] && ok "plan --factory with a value: exit 2" || bad "plan --factory with a value"
@@ -448,13 +449,13 @@ if [ -n "$GUI" ] && [ -x "$GUI" ] && command -v Xvfb >/dev/null; then
         gui $th $([ $th = dark ] && echo 1 || echo 0)
         if [ ! -s "$TMP/gui-$th.txt" ]; then bad "$th: the tab did not open"; tail -5 "$TMP/gui-$th.log"; continue; fi
         has "$TMP/gui-$th.txt" "page=Benchmarks & Stress" "$th: it is on the Benchmarks & Stress page"
-        has "$TMP/gui-$th.txt" "tab=GPU Tuning" "$th: the tab is called GPU Tuning"
+        has "$TMP/gui-$th.txt" "tab=SRS Burner (GPU Tuning)" "$th: the tab is called SRS Burner (GPU Tuning)"
         has "$TMP/gui-$th.txt" "after=Stress & Burnin" "$th: placed right after Stress & Burnin"
         has "$TMP/gui-$th.txt" "Made-Up Radeon RX Test" "$th: shows the card"
         has "$TMP/gui-$th.txt" "$svc_words" "$th: shows the GPU service's state"
         has "$TMP/gui-$th.txt" "the GPU service's floor" "$th: shows the service's limits"
         has "$TMP/gui-$th.txt" "LACT is running and owns this card's settings" "$th: the LACT line"
-        has "$TMP/gui-$th.txt" "buttons=!resetview,!refresh,!copy,!guide,!pop" "$th: the only buttons are Reset view, Refresh, Copy, Guide, Open in window (none changes anything)"
+        has "$TMP/gui-$th.txt" "buttons=?,?,!resetview,!refresh,!copy,!guide,!pop,!burner-unlock,!burner-show,!burner-cancel,!burner-apply,!burner-start,!burner-factory,!burner-lact" "$th: the report's buttons (Reset view, Refresh, Copy, Guide, Open in window) and Try a setting's (each sends nothing without the agreement and a confirmed dialog: tests/burner-try-test.sh)"
     done
     svc_stop
     printf '[SRSDEF]\nTheme=Light\n[Tabs]\nLineup=Basic\n' >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"   # the smallest lineup: the tab is there too

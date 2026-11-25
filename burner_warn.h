@@ -1,0 +1,56 @@
+/* burner_warn.h - SRS Burner's words before and after a change (design 4.4): the per-change warnings with their typed
+ * confirmations and tick boxes, and the service's refusals in plain words. One text for the window's dialogs and the
+ * command line's prompts, so both say the same.
+ *
+ * "Rated limit" (design 4.4): power = the card's factory power limit (power1_cap_default); clock = the suggested cap
+ * (+500 MHz); voltage = the undervolt floor. Past a rated limit the user types the new number. Above the factory power
+ * limit that is asked EVERY time the new value is above factory, also when it lowers a value that was higher still,
+ * because the service refuses such a request without "above_factory_power" (design 7.z item 4). The power limit is never
+ * offered above the card's own maximum (power1_cap_max): the window's slider ends there, and the service refuses more.
+ *
+ * No I/O, no GTK: the warnings are built from the card's values (gpu_tune.h) and a bp_want.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#ifndef BURNER_WARN_H
+#define BURNER_WARN_H
+
+#include "gpu_tune.h"
+
+#define BW_MAX 5
+
+typedef struct {
+    char key[12];                   /* "voltage", "clock", "memory", "power", "factory" */
+    char title[200];                /* the question: "Lower the GPU voltage by 120 mV?" */
+    char sub[240];                  /* "(voltage offset -120 mV; now -110 mV)" */
+    char body[3000];                /* paragraphs, "\n\n" between them; a line that starts with "- " is a point */
+    char typed[16];                 /* what the user must type to confirm ("" = nothing) */
+    char typed_ask[240];            /* "This is above the factory limit. Type 374 to confirm:" */
+    char tick[240];                 /* a box the user must tick ("" = none) */
+    char foot[200];                 /* a last line ("This value has not been checked on your card.") */
+    int danger;                     /* shown in orange: above a rated limit, or more power */
+} bw_item;
+
+typedef struct {
+    int n;
+    bw_item it[BW_MAX];
+    int lact_running;               /* LACT runs: the LACT paragraph and "Test anyway" */
+    int lact_allowed;               /* the administrator allows "Test anyway" (allow_lact_override); else nothing can go */
+    char lact[700];                 /* that paragraph */
+    char apply[80];                 /* the confirm button: "Apply -120 mV", "Apply 374 W", "Apply 3 changes" */
+    int past_cap, above_factory;    /* the request must carry these flags once the user typed the numbers */
+} bw_list;
+
+/* the warnings for what w changes on card g (values equal to the card's present value are left out; w is not
+   changed). Returns how many changes there are (0 = nothing to change) */
+int  bw_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_list *out);
+/* "Go back to factory settings?": one item, no typed confirmation (design 5, row 9: level A) */
+int  bw_factory(const gtune_gpu *g, int lact_running, bw_list *out);
+/* the warnings as plain text for a terminal (the CLI), wrapped at width */
+void bw_text(const bw_list *l, char *b, size_t n, int width);
+/* does what the user typed match item it (spaces around it ignored; "+650" = "650" for a clock offset)? */
+int  bw_typed_ok(const bw_item *it, const char *typed);
+/* a refusal or failure code of the service (or SRS's own: no-service, no-agreement-user, timeout) in plain words, with
+   what to do; never NULL ("" for an unknown code: then the service's own sentence stands alone) */
+const char *bw_refusal_words(const char *code);
+
+#endif

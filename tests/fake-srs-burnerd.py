@@ -18,9 +18,19 @@ to LOG, and answers with made-up data. It touches no GPU and no real service. MO
     garbage   answers with a line that is not JSON
     hostile   one AMD card; the version, mode and refusal words hold a quote, a backslash, a control character and
               bytes that are not UTF-8 (written to the socket as raw bytes): whatever SRS prints must still be valid JSON
+    tuning    (3.0 phase 4) a service with changes allowed that RECORDS every request and plays the card: a change
+              request (gpu_apply_settings, gpu_reset_defaults) is checked as strictly as srs-burnerd reads it (known
+              fields only, the four PCI ids as "0x...." strings, whole numbers, true/false flags), then the made-up
+              card's files under FAKE_ROOT are changed as the driver would show them, and the answer has "before" and
+              "after". It refuses like the real service: above the factory power limit without "above_factory_power",
+              above +500 MHz without "past_suggested_cap", while FAKE_ROOT/run/lactd.sock exists without
+              "override_lact" (lact-running). LOG.refuse (one "CODE<TAB>sentence" per line) makes the next change
+              requests refused with that code, one line each - for the refusals the window must explain.
+              FAKE_PCI (default 0000:03:00.0) and FAKE_ALLOW_LACT=1 (allow_lact_override) shape the card.
+    locked    like tuning, but its changes are locked (no-agreement): every change is refused with that code
 
-Any request other than "status" and "gpu_capabilities" is logged and refused: the test then fails, because SRS may
-only ever send those two. Prints "ready" when it listens; ends on SIGTERM.
+In every mode but tuning and locked, any request other than "status" and "gpu_capabilities" is logged and refused: the
+test then fails, because SRS may only ever send those two there. Prints "ready" when it listens; ends on SIGTERM.
 
 SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 """
@@ -32,7 +42,7 @@ import sys
 import threading
 
 CAPS = ["srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1"]
-LIMITS = {"voltage_floor_mv": -150, "voltage_floor_source": "default", "suggested_floor_mv": -110,
+LIMITS = {"voltage_floor_mv": -110, "voltage_floor_source": "default", "suggested_floor_mv": -110,
           "sclk_ceiling_mhz": 1000, "sclk_ceiling_source": "default", "sclk_suggested_cap_mhz": 500}
 AMD = {"index": 0, "card": "card0", "pci": "0000:03:00.0", "vendor": "amd", "asleep": False, "overdrive": "offsets",
        "tuning": "read-only", "limits": LIMITS}
@@ -40,9 +50,132 @@ NVIDIA = {"index": 0, "card": "card0", "pci": "0000:01:00.0", "vendor": "nvidia"
           "tuning": "read-only", "limits": None}
 
 
+TUNE_CAPS = CAPS + ["amd-tuning-v1", "amd-lact-gate-v1", "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1"]
+ID_FIELDS = {"pci", "vendor_id", "device_id", "subsystem_vendor_id", "subsystem_device_id"}
+WRITE_FIELDS = {
+    "gpu_apply_settings": ID_FIELDS | {"voltage_offset_mv", "sclk_offset_mhz", "mclk_max_mhz", "power_limit_w", "override_lact",
+                                       "past_suggested_cap", "above_factory_power"},
+    "gpu_reset_defaults": ID_FIELDS | {"override_lact"},
+}
+
+
+class Card:
+    """the made-up card's two files under FAKE_ROOT (card0), read and changed the way the driver shows them"""
+
+    def __init__(self, root):
+        self.od = os.path.join(root, "sys/class/drm/card0/device/pp_od_clk_voltage")
+        hw = os.path.join(root, "sys/class/drm/card0/device/hwmon")
+        self.hw = os.path.join(hw, sorted(os.listdir(hw))[0]) if os.path.isdir(hw) else ""
+        self.root = root
+
+    def _cap(self, name):
+        with open(os.path.join(self.hw, name), encoding="utf-8") as f:
+            return int(f.read().strip()) // 1000000
+
+    def values(self):
+        with open(self.od, encoding="utf-8") as f:
+            lines = f.read().split("\n")
+        v = {"voltage_offset_mv": None, "sclk_offset_mhz": None, "mclk_max_mhz": None, "power_limit_w": self._cap("power1_cap")}
+        for i, ln in enumerate(lines):
+            if ln == "OD_VDDGFX_OFFSET:":
+                v["voltage_offset_mv"] = int(lines[i + 1].lower().replace("mv", ""))
+            elif ln == "OD_SCLK_OFFSET:":
+                v["sclk_offset_mhz"] = int(lines[i + 1].lower().replace("mhz", ""))
+            elif ln.startswith("1: ") and v["mclk_max_mhz"] is None:
+                v["mclk_max_mhz"] = int(ln[3:].lower().replace("mhz", ""))
+        return v
+
+    def set(self, key, val):
+        if key == "power_limit_w":
+            with open(os.path.join(self.hw, "power1_cap"), "w", encoding="utf-8") as f:
+                f.write("%d\n" % (val * 1000000))
+            return
+        with open(self.od, encoding="utf-8") as f:
+            lines = f.read().split("\n")
+        for i, ln in enumerate(lines):
+            if key == "voltage_offset_mv" and ln == "OD_VDDGFX_OFFSET:":
+                lines[i + 1] = "%dmV" % val
+            elif key == "sclk_offset_mhz" and ln == "OD_SCLK_OFFSET:":
+                lines[i + 1] = "%dMhz" % val
+            elif key == "mclk_max_mhz" and ln.startswith("1: "):
+                lines[i] = "1: %dMHz" % val
+                break
+        with open(self.od, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines))
+
+    def lact(self):
+        return os.path.exists(os.path.join(self.root, "run/lactd.sock"))
+
+
+def change(req, card, log, mode, allow_lact):
+    """one change request in tuning / locked mode: the answer the real service would give (made up)"""
+    method = req.get("method")
+    fields = WRITE_FIELDS.get(method)
+    if fields is None:
+        return {"ok": False, "error": f"REFUSED by the fake service: {method}", "code": "bad-request"}
+    for k in req:
+        if k != "method" and k not in fields:
+            return {"ok": False, "error": f"unknown field {k}", "code": "bad-request"}
+    for k in ID_FIELDS:
+        if k not in req or not isinstance(req[k], str) or (k != "pci" and not req[k].startswith("0x")):
+            return {"ok": False, "error": f"the field {k} is missing or not a string", "code": "bad-request"}
+    for k in ("voltage_offset_mv", "sclk_offset_mhz", "mclk_max_mhz", "power_limit_w"):
+        if k in req and (not isinstance(req[k], int) or isinstance(req[k], bool)):
+            return {"ok": False, "error": f"the field {k} must be a whole number", "code": "bad-request"}
+    for k in ("override_lact", "past_suggested_cap", "above_factory_power"):
+        if k in req and not isinstance(req[k], bool):
+            return {"ok": False, "error": f"the field {k} must be true or false", "code": "bad-request"}
+    if req["pci"] != os.environ.get("FAKE_PCI", "0000:03:00.0"):
+        return {"ok": False, "error": "no graphics card at PCI " + req["pci"], "code": "no-card"}
+    if mode == "locked":
+        return {"ok": False, "code": "no-agreement", "error": "changes are locked: the GPU tuning agreement has not been accepted for "
+                "this service. To accept it: pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1"}
+    refuse = log + ".refuse"
+    if os.path.exists(refuse):
+        with open(refuse, encoding="utf-8") as f:
+            todo = [x for x in f.read().split("\n") if x]
+        if todo:
+            with open(refuse, "w", encoding="utf-8") as f:
+                f.write("\n".join(todo[1:]) + ("\n" if todo[1:] else ""))
+            code, _, msg = todo[0].partition("\t")
+            return {"ok": False, "code": code, "error": msg}
+    if card.lact() and not req.get("override_lact"):
+        return {"ok": False, "code": "lact-running", "error": "LACT is running and controls this card's voltage, clock and power settings"}
+    if card.lact() and not allow_lact:
+        return {"ok": False, "code": "lact-running", "error": "\"override_lact\" (test anyway) is switched off for this service"}
+    factory = card._cap("power1_cap_default")
+    if "power_limit_w" in req:
+        if req["power_limit_w"] > card._cap("power1_cap_max") or req["power_limit_w"] < card._cap("power1_cap_min"):
+            return {"ok": False, "code": "out-of-range", "error": "power limit %d W is outside the driver's range" % req["power_limit_w"]}
+        if req["power_limit_w"] > factory and not req.get("above_factory_power"):
+            return {"ok": False, "code": "needs-confirmation", "error": "above the factory power limit without above_factory_power"}
+    if req.get("sclk_offset_mhz", 0) > 500 and not req.get("past_suggested_cap"):
+        return {"ok": False, "code": "needs-confirmation", "error": "above the suggested cap without past_suggested_cap"}
+    if req.get("voltage_offset_mv", 0) < -110:
+        return {"ok": False, "code": "below-floor", "error": "below the floor"}
+    before = card.values()
+    if method == "gpu_reset_defaults":
+        for k, v in (("voltage_offset_mv", 0), ("sclk_offset_mhz", 0), ("mclk_max_mhz", 1258), ("power_limit_w", factory)):
+            card.set(k, v)
+    else:
+        for k in ("mclk_max_mhz", "sclk_offset_mhz", "voltage_offset_mv", "power_limit_w"):
+            if k in req:
+                card.set(k, req[k])
+    after = card.values()
+    return {"ok": True, "result": {"pci": req["pci"], "card": "card0", "method": method, "lact_running": card.lact(),
+                                   "override_lact": bool(req.get("override_lact")), "writes": [], "before": before, "after": after,
+                                   "changed": before != after, "also_committed": {}, "note": ""}}
+
+
 def main():
     path, log, mode = sys.argv[1], sys.argv[2], sys.argv[3]
     cards = {"nvidia": [NVIDIA], "nocard": []}.get(mode, [AMD])
+    tuning = mode in ("tuning", "locked")
+    allow_lact = os.environ.get("FAKE_ALLOW_LACT") == "1"
+    card = Card(os.environ["FAKE_ROOT"]) if tuning else None
+    if tuning:
+        cards = [dict(AMD, pci=os.environ.get("FAKE_PCI", "0000:03:00.0"), tuning="writable",
+                      limits=dict(LIMITS, allow_lact_override=allow_lact))]
     lock = threading.Lock()
 
     def note(line):
@@ -60,10 +193,17 @@ def main():
             return {"ok": True, "result": {
                 "service": "something-else" if mode == "foreign" else "srs-burnerd",
                 "version": "2.99.0@CUT@" if mode == "hostile" else "2.98.0" if mode == "otherver" else "2.99.0", "build": "2.99.0",
-                "protocol_major": 2 if mode == "old" else 1, "protocol_minor": 0, "capabilities": CAPS,
-                "mode": "@HOSTILE@" if mode == "hostile" else "read-only", "session": None, "profile": None}}
+                "protocol_major": 2 if mode == "old" else 1, "protocol_minor": 1 if tuning else 0,
+                "capabilities": TUNE_CAPS if tuning else CAPS,
+                "mode": "@HOSTILE@" if mode == "hostile" else "tuning" if mode == "tuning" else "read-only",
+                "writes_locked": {"code": "no-agreement", "why": "changes are locked: the GPU tuning agreement has not been accepted for "
+                                  "this service"} if mode == "locked" else None,
+                "session": None, "profile": None}}
         if method == "gpu_capabilities":
             return {"ok": True, "result": {"gpu_count": len(cards), "lact_running": False, "gpus": cards}}
+        if tuning:
+            with lock:
+                return change(req, card, log, mode, allow_lact)
         return {"ok": False, "error": f"REFUSED by the fake service: {method}", "code": "bad-request"}
 
     def serve(conn):

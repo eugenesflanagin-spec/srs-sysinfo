@@ -1,0 +1,277 @@
+/* burner_warn.c - SRS Burner's per-change warnings and its refusals in plain words (see burner_warn.h; design 4.4).
+ * Every warning has the four parts the owner asked for: what can be damaged, warranty, whose responsibility, how to undo.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#include "burner_warn.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define UNDO "To undo: \"Go back to how it was\" or \"Go back to factory settings\" on this tab, or sysreport-search burner " \
+             "restore start / restore stock, or switch the PC fully off and on (the card then starts at factory settings, " \
+             "unless another program such as LACT applies its own)."
+#define WARRANTY "Warranty: running the card outside its factory settings is at your own risk; the maker of your card may " \
+                 "refuse warranty for damage caused by it."
+#define YOURS "This is your decision and your responsibility. SRS is free software with no warranty (GNU GPL version 3, " \
+              "sections 15 and 16)."
+
+static int lim(int v, int dflt) { return v == GTN_NONE ? dflt : v; }
+
+static bw_item *next(bw_list *l)
+{
+    bw_item *it;
+    if (l->n >= BW_MAX) return NULL;
+    it = &l->it[l->n++];
+    memset(it, 0, sizeof *it);
+    return it;
+}
+
+static void lact_part(const gtune_gpu *g, int lact_running, bw_list *l)
+{
+    l->lact_running = lact_running;
+    l->lact_allowed = g->svc_allow_lact;
+    if (!lact_running) return;
+    if (g->svc_allow_lact)
+        snprintf(l->lact, sizeof l->lact, "LACT is running and controls this card. This is a test only: LACT puts its own values back "
+                 "at its next apply. Tick \"Test anyway\" to go ahead. It counts for this one change and is never remembered.");
+    else
+        snprintf(l->lact, sizeof l->lact, "LACT is running and controls this card, so SRS's GPU service refuses every change while it "
+                 "runs. A test while LACT runs (\"Test anyway\") is switched off for this service. The administrator can allow it "
+                 "(strong warning, password): pkexec /usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1 "
+                 "--i-accept-the-risk. Or quit LACT's service first.");
+}
+
+int bw_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_list *l)
+{
+    bw_item *it;
+    char single[60] = "";
+    int sfloor = lim(g->svc_suggest_floor_mv, BP_SUGGESTED_FLOOR_MV);
+    int cap = lim(g->svc_suggest_cap_mhz, BP_SUGGESTED_CAP_MHZ);
+    memset(l, 0, sizeof *l);
+
+    if (w->has_mclk && w->mclk_max_mhz != g->mclk_max_mhz && (it = next(l))) {
+        snprintf(it->key, sizeof it->key, "memory");
+        snprintf(it->title, sizeof it->title, "Set the video memory speed to %d MHz?", w->mclk_max_mhz);
+        if (g->mclk_max_mhz != GTN_NONE) snprintf(it->sub, sizeof it->sub, "(highest memory clock %d MHz; now %d MHz)", w->mclk_max_mhz, g->mclk_max_mhz);
+        else snprintf(it->sub, sizeof it->sub, "(highest memory clock %d MHz)", w->mclk_max_mhz);
+        snprintf(it->body, sizeof it->body,
+                 "- What can go wrong: video memory that runs too fast often shows no error at all - it gets SLOWER, because it "
+                 "re-sends data it got wrong. It can also show wrong colours or dots on the screen (artefacts), crash programs "
+                 "and games, freeze the screen or restart the PC, and unsaved work can be lost.\n"
+                 "- Damage: a faster memory clock makes the card draw more power and run hotter, which can overheat or damage "
+                 "the graphics card.\n- %s\n- %s\n- %s", WARRANTY, YOURS, UNDO);
+        snprintf(it->foot, sizeof it->foot, "This value has not been checked on your card.");
+        snprintf(single, sizeof single, "%d MHz", w->mclk_max_mhz);
+    }
+    if (w->has_sclk && w->sclk_off_mhz != g->sclk_off_mhz && (it = next(l))) {
+        snprintf(it->key, sizeof it->key, "clock");
+        if (w->sclk_off_mhz > cap) {
+            snprintf(it->title, sizeof it->title, "%+d MHz is above the suggested limit (%+d MHz).", w->sclk_off_mhz, cap);
+            snprintf(it->typed, sizeof it->typed, "%d", w->sclk_off_mhz);
+            snprintf(it->typed_ask, sizeof it->typed_ask, "This is above the suggested limit. Type %d to confirm:", w->sclk_off_mhz);
+            it->danger = 1;
+            l->past_cap = 1;
+        } else snprintf(it->title, sizeof it->title, "Change the core clock offset to %+d MHz?", w->sclk_off_mhz);
+        if (g->sclk_off_mhz != GTN_NONE) snprintf(it->sub, sizeof it->sub, "(core clock offset %+d MHz; now %+d MHz)", w->sclk_off_mhz, g->sclk_off_mhz);
+        snprintf(it->body, sizeof it->body,
+                 "%s- What can go wrong: a higher clock can make the card unstable. The screen can freeze, programs and games can "
+                 "crash, the PC can restart, unsaved work can be lost, and results can be silently wrong.\n"
+                 "- Damage: a faster clock makes the card draw more power and run hotter, which can lead to overheating or "
+                 "damage of the graphics card or its power cables.\n- %s\n- %s\n- %s",
+                 w->sclk_off_mhz > cap ? "Clock offsets this high have frozen and reset cards in testing.\n\n" : "", WARRANTY, YOURS, UNDO);
+        snprintf(it->foot, sizeof it->foot, "This value has not been checked on your card.");
+        snprintf(single, sizeof single, "%+d MHz", w->sclk_off_mhz);
+    }
+    if (w->has_vo && w->vo_mv != g->vo_mv && (it = next(l))) {
+        snprintf(it->key, sizeof it->key, "voltage");
+        if (w->vo_mv < 0) snprintf(it->title, sizeof it->title, "Lower the GPU voltage by %d mV?", -w->vo_mv);
+        else snprintf(it->title, sizeof it->title, "Put the GPU voltage back to its factory level (offset %d mV)?", w->vo_mv);
+        if (g->vo_mv != GTN_NONE) snprintf(it->sub, sizeof it->sub, "(voltage offset %+d mV; now %+d mV)", w->vo_mv, g->vo_mv);
+        snprintf(it->body, sizeof it->body,
+                 "- What can go wrong: with too little voltage the card becomes unstable. The screen can freeze, programs and "
+                 "games can crash, the PC can restart, unsaved work can be lost, and results can be silently wrong. If the "
+                 "card's power limit is what holds it back, a lower voltage also lets it clock higher, which changes its heat "
+                 "and power draw.\n"
+                 "- Damage: changing the voltage can lead to overheating or damage of the graphics card or its power cables: a "
+                 "card that clocks higher at the same power limit runs its power stages and cables just as hard, for longer. An "
+                 "undervolt by itself rarely harms hardware, but crashes and hard resets are not free of risk for your data and "
+                 "your system either.\n- %s\n- %s\n"
+                 "- To undo: \"Go back to how it was\" or \"Go back to factory settings\". If the screen freezes and does not come "
+                 "back, hold the power button; the card starts at factory settings. SRS does not apply an unchecked value at "
+                 "start-up.", WARRANTY, YOURS);
+        if (w->vo_mv < sfloor) {
+            snprintf(it->tick, sizeof it->tick, "I know this is below my suggested floor (%+d mV), deeper than SRS suggests", sfloor);
+            it->danger = 1;
+        }
+        snprintf(it->foot, sizeof it->foot, "This value has not been checked on your card.");
+        snprintf(single, sizeof single, "%+d mV", w->vo_mv);
+    }
+    if (w->has_power && w->power_w != g->cap_w && (it = next(l))) {
+        int fac = g->cap_default_w, raise = g->cap_w == GTN_NONE || w->power_w > g->cap_w, above = fac == GTN_NONE || w->power_w > fac;
+        snprintf(it->key, sizeof it->key, "power");
+        if (raise) snprintf(it->title, sizeof it->title, "Raise the power limit to %d W?", w->power_w);
+        else snprintf(it->title, sizeof it->title, "Lower the power limit to %d W?", w->power_w);
+        if (fac != GTN_NONE && w->power_w > fac)
+            snprintf(it->sub, sizeof it->sub, "(factory %d W; this is %d %% above factory)", fac, (int)((w->power_w - fac) * 100.0 / fac + 0.5));
+        else if (fac != GTN_NONE) snprintf(it->sub, sizeof it->sub, "(factory %d W; now %d W)", fac, g->cap_w);
+        if (raise)
+            snprintf(it->body, sizeof it->body,
+                     "The card will be allowed to draw more power and will run hotter.\n"
+                     "- This can overheat or damage the graphics card, its power cables and connectors, and the power supply. A "
+                     "PCIe 8-pin (6+2) cable is rated for 150 W, the slot for 75 W, a 12V-2x6 cable for 600 W: a card with two "
+                     "8-pin plugs has 2 x 150 + 75 = 375 W in all. Count the cables on your card. Each plug should have its own "
+                     "cable from the power supply, fully pushed in.\n"
+                     "- Warranty: damage from running above the factory limit may not be covered.\n"
+                     "- This is your decision and your responsibility. SRS cannot know what your cables, power supply and "
+                     "cooling can take.\n"
+                     "- To undo: \"Go back to factory settings\" on this tab, or sysreport-search burner restore stock, or switch "
+                     "the PC fully off and on.\n\n"
+                     "The card's firmware allows no more than %d W; SRS offers no way past that.", g->cap_max_w);
+        else
+            snprintf(it->body, sizeof it->body,
+                     "The card will be slower and cooler. This direction is safe.%s\n\n"
+                     "To undo: \"Go back to how it was\" or \"Go back to factory settings\" on this tab, or sysreport-search "
+                     "burner restore stock.",
+                     above && fac != GTN_NONE ? " It stays above the factory power limit, though: everything said about a raised "
+                                                "power limit (heat, cables, connectors, power supply, warranty, your responsibility) "
+                                                "still applies." : "");
+        if (above) {
+            snprintf(it->typed, sizeof it->typed, "%d", w->power_w);
+            snprintf(it->typed_ask, sizeof it->typed_ask, "This is above the factory limit. Type %d to confirm:", w->power_w);
+            it->danger = 1;
+            l->above_factory = 1;
+        }
+        snprintf(single, sizeof single, "%d W", w->power_w);
+    }
+    lact_part(g, lact_running, l);
+    if (l->n == 1) snprintf(l->apply, sizeof l->apply, "Apply %s", single);
+    else if (l->n > 1) snprintf(l->apply, sizeof l->apply, "Apply %d changes", l->n);
+    return l->n;
+}
+
+int bw_factory(const gtune_gpu *g, int lact_running, bw_list *l)
+{
+    bw_item *it;
+    char p[80];
+    memset(l, 0, sizeof *l);
+    it = next(l);
+    snprintf(it->key, sizeof it->key, "factory");
+    snprintf(it->title, sizeof it->title, "Go back to factory settings?");
+    if (g->cap_default_w != GTN_NONE) snprintf(p, sizeof p, "the factory power limit (%d W)", g->cap_default_w);
+    else snprintf(p, sizeof p, "the power limit as it is (the driver does not report its factory value)");
+    snprintf(it->body, sizeof it->body,
+             "SRS's GPU service asks the card's driver to put the voltage offset, the core clock offset, the memory clock and the "
+             "card's own fan settings back to the driver's defaults, and then sets %s.\n\n"
+             "This direction is safe. It is never undone by SRS. If LACT or another program set the card's values, it may "
+             "put its own back at its next apply.", p);
+    lact_part(g, lact_running, l);
+    snprintf(l->apply, sizeof l->apply, "Go back to factory settings");
+    return 1;
+}
+
+/* ------------------------------------------------------------------ text for a terminal */
+static size_t wrap(char *b, size_t n, size_t o, const char *text, int width, const char *indent)
+{
+    const char *p = text;
+    int col = 0;
+    while (*p && o < n) {
+        size_t w = strcspn(p, " \n");
+        if (col && col + 1 + (int)w > width) { o += (size_t)snprintf(b + o, n - o, "\n%s", indent); col = (int)strlen(indent); }
+        else if (col) { o += (size_t)snprintf(b + o, n - o, " "); col++; }
+        else { o += (size_t)snprintf(b + o, n - o, "%s", indent); col = (int)strlen(indent); }
+        if (o < n) o += (size_t)snprintf(b + o, n - o, "%.*s", (int)w, p);
+        col += (int)w;
+        p += w;
+        if (*p == '\n') { if (o < n) o += (size_t)snprintf(b + o, n - o, "\n"); col = 0; p++; }
+        while (*p == ' ') p++;
+    }
+    if (col && o < n) o += (size_t)snprintf(b + o, n - o, "\n");
+    return o < n ? o : n;
+}
+
+void bw_text(const bw_list *l, char *b, size_t n, int width)
+{
+    size_t o = 0;
+    int i;
+    if (!n) return;
+    b[0] = 0;
+    for (i = 0; i < l->n && o < n; i++) {
+        const bw_item *it = &l->it[i];
+        char line[600];
+        snprintf(line, sizeof line, "%s%s %s", it->danger ? "!! " : "", it->title, it->sub);
+        o = wrap(b, n, o, line, width, "");
+        if (o < n) o += (size_t)snprintf(b + o, n - o, "\n");
+        o = wrap(b, n, o, it->body, width, "  ");
+        if (it->tick[0] && o < n) { o += (size_t)snprintf(b + o, n - o, "\n"); snprintf(line, sizeof line, "[needs: %s]", it->tick); o = wrap(b, n, o, line, width, "  "); }
+        if (it->foot[0] && o < n) { o += (size_t)snprintf(b + o, n - o, "\n"); o = wrap(b, n, o, it->foot, width, "  "); }
+        if (o < n) o += (size_t)snprintf(b + o, n - o, "\n");
+    }
+    if (l->lact[0] && o < n) { o = wrap(b, n, o, l->lact, width, ""); if (o < n) o += (size_t)snprintf(b + o, n - o, "\n"); }
+}
+
+int bw_typed_ok(const bw_item *it, const char *typed)
+{
+    char t[64];
+    size_t a = 0, e;
+    if (!it->typed[0]) return 1;
+    if (!typed) return 0;
+    while (typed[a] == ' ' || typed[a] == '\t') a++;
+    e = strlen(typed);
+    while (e > a && (typed[e - 1] == ' ' || typed[e - 1] == '\t' || typed[e - 1] == '\n' || typed[e - 1] == '\r')) e--;
+    if (e - a >= sizeof t) return 0;
+    memcpy(t, typed + a, e - a);
+    t[e - a] = 0;
+    if (!strcmp(t, it->typed)) return 1;
+    return !strcmp(it->key, "clock") && t[0] == '+' && !strcmp(t + 1, it->typed);
+}
+
+/* ------------------------------------------------------------------ refusals in plain words */
+static const struct { const char *code, *words; } refusals[] = {
+    { "no-agreement", "The GPU service's changes are locked: the GPU tuning agreement has not been accepted for the service itself. "
+                      "An administrator unlocks it once (password): pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1" },
+    { "no-agreement-user", "You have not accepted the GPU tuning agreement yet. Press \"Unlock GPU tuning...\" on the SRS Burner tab, "
+                           "or run sysreport-search burner agree in a terminal." },
+    { "lact-running", "LACT is running and controls this card, so the GPU service left the card alone. Quit LACT's service first, or "
+                      "- if the administrator allows tests while LACT runs - tick \"Test anyway\" (LACT puts its own values back at "
+                      "its next apply)." },
+    { "foreign-value", "The GPU service did not commit. A commit sends the driver's whole table to the card, and another value in that "
+                       "table is outside SRS's limits (or another program changed the table while SRS was writing). Usually it is a "
+                       "value another program such as LACT set - for example an undervolt below SRS's floor. Include that value, inside "
+                       "the limits, in the same change, or use \"Go back to factory settings\". A power-limit change alone still works." },
+    { "asleep", "The card is asleep (powered down by the kernel to save energy). The GPU service does not wake a card to change it. "
+                "Use the card (start a program on it) and try again." },
+    { "out-of-range", "The value is outside what the card's driver accepts for this card." },
+    { "no-range", "The card's driver does not report a range for this value, so the GPU service does not change it." },
+    { "below-floor", "The voltage offset is below SRS's undervolt floor. Moving the floor needs the administrator password and a strong "
+                     "warning (srs-burnerd --set-limit voltage-floor=MV --i-accept-the-risk)." },
+    { "overvolt", "SRS never raises the voltage above the factory level (no positive voltage offset)." },
+    { "above-ceiling", "The core clock offset is above SRS's clock ceiling. Moving the ceiling needs the administrator password and a "
+                       "strong warning (srs-burnerd --set-limit sclk-ceiling=MHZ --i-accept-the-risk)." },
+    { "needs-confirmation", "The change goes past a rated limit and was not confirmed (the new number was not typed)." },
+    { "other-service", "Another GPU tuning program (Tux Burner's service or CoreCtrl's helper) is running. Two programs must not change "
+                       "the same card; stop the other one first." },
+    { "busy", "Another change to a graphics card is still in progress. Try again in a moment." },
+    { "wrong-card", "The card at that address is not the one SRS asked about (another card?). Nothing was changed; press Refresh." },
+    { "no-card", "The GPU service does not find this card." },
+    { "not-supported", "The GPU service cannot change this card, or this value on this card, yet." },
+    { "bad-limits", "The GPU service's limits file cannot be used, so it refuses every change until an administrator fixes it." },
+    { "read-back", "The card did not take the whole change (another program may be changing this card). See the service's words for "
+                   "what was put back." },
+    { "write-failed", "The card's driver refused a value. See the service's words for what the card runs now." },
+    { "not-allowed", "The GPU service does not serve this user. Set it up for you once (password): pkexec /usr/lib/srs/srs-burnerd --setup" },
+    { "not-set-up", "The GPU service is not set up for any user yet: pkexec /usr/lib/srs/srs-burnerd --setup" },
+    { "bad-settings", "The GPU service's settings file is not safe, so it lets nobody in." },
+    { "bad-request", "The GPU service did not understand the request (is it from another SRS version?)." },
+    { "no-service", "SRS's GPU service (srs-burnerd) is not running or not set up, so nothing can be changed." },
+    { "timeout", "The GPU service did not answer in time. SRS cannot say whether the card changed: press Refresh and look at the "
+                 "values before you try again." },
+};
+
+const char *bw_refusal_words(const char *code)
+{
+    size_t i;
+    for (i = 0; code && i < sizeof refusals / sizeof refusals[0]; i++) if (!strcmp(refusals[i].code, code)) return refusals[i].words;
+    return "";
+}

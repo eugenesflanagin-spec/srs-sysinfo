@@ -28,6 +28,7 @@
 #include "bench_gpucompare.h"
 #include "power.h"
 #include "gpu_top_gui.h"
+#include "gpu_tune_gui.h"
 #include "gui_ir.h"
 #include "ir.h"
 #include "perf_tray.h"
@@ -180,6 +181,8 @@ typedef struct swin {
     GtkWidget *tablbl, *tabtxt;
     int absent;     /* IR Blaster tab: no dongle plugged in, the tab is greyed */
     guint hot_id;   /* Stress & Burnin: the pending "over 100 °C?" check (2.4) */
+    GtkWidget *tool;   /* 3.0: the SRS Burner tab's Try a setting page (gpu_tune_gui.c) */
+    int modded;        /* 3.0: the card is "Modified from stock": an orange dot on the tab's label */
 } swin;
 
 static GPtrArray *g_wins;
@@ -1345,7 +1348,7 @@ static void build_menu(GtkWidget *menu)
         { "_Cache & Memory...", "cachemem" }, { "St_orage Benchmark...", "storagebench" }, { "OS La_tency...", "oslatency" },
         { "CPU Co_mpute...", "compute" }, { "_Everyday Work...", "work" },
         { "Net_work Benchmark...", "netbench" }, { "_GPU Benchmark...", "gpubench" },
-        { "GPU Comp_arison (Vulkan, HIP, CUDA, OpenCL)...", "gpucompare" }, { "GPU Tu_ning (Read-Only)...", "gputune" }, { NULL, NULL } };
+        { "GPU Comp_arison (Vulkan, HIP, CUDA, OpenCL)...", "gpucompare" }, { "SRS Burner (GPU Tu_ning)...", "gputune" }, { NULL, NULL } };
     /* MNEMONIC-END */
     /* MNEMONIC-MENU: classic-menu */
     static const struct { const char *group, *label; } groups[] = {
@@ -4755,7 +4758,7 @@ static void do_target(swin *w, const char *t)
     if (!strcmp(t, "!close")) gtk_widget_destroy(w->win);
     else if (!strcmp(t, "!copy")) copy_all(w);
     else if (!strcmp(t, "!guide")) open_guide(w);
-    else if (!strcmp(t, "!refresh")) { if (w->kind == W_SECTION) render(w); }
+    else if (!strcmp(t, "!refresh")) { if (w->kind == W_SECTION) render(w); if (w->tool) gtune_tool_refresh(w->tool); }
     else if (!strcmp(t, "!menu")) popup_menu(w->win);
     else if (!strcmp(t, "!main")) { if (g_main) gtk_window_present(GTK_WINDOW(g_main->win)); }
     else if (!strcmp(t, "!zero")) { if (sensors_zero) sensors_zero(); render(w); }
@@ -7149,6 +7152,17 @@ static void ir_tab_state(int state, gpointer d)
     if (was != t->absent && t->page && gtk_widget_get_parent(t->page)) strip_rebuild(t->cat);
 }
 
+/* the SRS Burner tab: its card was read again (after a change, Refresh): the report too, and the orange dot on the label */
+static void gtune_tab_changed(int modified, gpointer d)
+{
+    swin *t = d;
+    int was = t->modded;
+    t->modded = modified > 0;
+    if (!t->page || !gtk_widget_get_parent(t->page)) return;   /* still being built: tab_label_new comes after */
+    if (t->rendered) render(t);
+    if (was != t->modded && t->tablbl) tab_label_new(t);
+}
+
 /* temp: opened from the item list, search, Details or a lookup (not kept); pos -1 = at the end */
 static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
 {
@@ -7255,6 +7269,19 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
             gtk_box_pack_start(GTK_BOX(bar), ss, FALSE, FALSE, 0);
             gtk_box_reorder_child(GTK_BOX(bar), ss, 1);
             gtk_box_pack_start(GTK_BOX(page), st, TRUE, TRUE, 0);
+        } else if (!strcmp(id, "gpu-tuning")) {   /* 3.0: SRS Burner: Try a setting (shown first) and the read-only report */
+            GtkWidget *st = gtk_stack_new(), *ss = gtk_stack_switcher_new();
+            gtk_stack_set_homogeneous(GTK_STACK(st), FALSE);
+            t->tool = gtune_tool_new(gtune_tab_changed, t);
+            gtk_stack_add_titled(GTK_STACK(st), t->tool, "tune", "Try a setting");
+            gtk_stack_add_titled(GTK_STACK(st), sw, "report", "Report");
+            gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(ss), GTK_STACK(st));
+            gtk_widget_set_tooltip_text(ss, "Try a setting (where the tab opens): the \"Modified from stock\" badge, the agreement, one row per "
+                                            "setting, Apply with a warning for every change, and the go-back buttons. Report: the SRS Burner "
+                                            "item as text, read-only (what Copy and Save Report give).");
+            gtk_box_pack_start(GTK_BOX(bar), ss, FALSE, FALSE, 0);
+            gtk_box_reorder_child(GTK_BOX(bar), ss, 1);
+            gtk_box_pack_start(GTK_BOX(page), st, TRUE, TRUE, 0);
         } else if (!strcmp(id, "startup")) {   /* Startup: the report (read-only, shown first) and the manager (switches, Undo, Add) */
             GtkWidget *st = gtk_stack_new(), *ss = gtk_stack_switcher_new();
             gtk_stack_set_homogeneous(GTK_STACK(st), FALSE);
@@ -7282,6 +7309,7 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
     gtk_widget_show_all(page);
     i = gtk_notebook_insert_page(nb, page, NULL, pos);
     tab_label_new(t);
+    if (t->tool) render(t);   /* SRS Burner opens on Try a setting: its report (Copy, the badge line) is drawn at once */
     gtk_notebook_set_tab_reorderable(nb, page, TRUE);
     if (select) gtk_notebook_set_current_page(nb, i);
     return t;
@@ -7751,10 +7779,10 @@ static GtkWidget *build_cat_page(int cat)
                 "CLBlast), the fastest marked and each as a percentage of Vulkan.",
                 "Full GPU load for about 20 seconds per back end. Asks first. Back ends that are not installed say so.",
                 "GPU Com_parison...", "gpucompare", "Open the GPU Compute comparison window. Nothing runs until you press Run and confirm."));
-            grid_add3(fb, launcher("GPU Tuning", "Shows what the graphics card is set to right now: voltage offset, clock offset, memory clock "
-                "and power limit, the driver's ranges and limits, and the state of SRS's GPU service and LACT.",
-                "Only reads; changes nothing on the card. Changing settings comes in a later version, through SRS's GPU service.",
-                "GPU Tun_ing...", "gputune", "Open the GPU Tuning tab. It only shows; nothing is changed."));
+            grid_add3(fb, launcher("SRS Burner (GPU Tuning)", "What the graphics card is set to right now (voltage offset, clock offset, memory "
+                "clock, power limit) with an orange \"Modified from stock\" badge, and, once you accept the agreement, Try a setting.",
+                "At your own risk: every change shows its warning first and goes through SRS's GPU service. Nothing changes until you press Apply.",
+                "GPU Tun_ing...", "gputune", "Open the SRS Burner (GPU Tuning) tab. Nothing is changed by opening it."));
             grid_add3(fb, launcher("SRS Pi", "Works out pi to 128 thousand up to 32 million digits and checks every digit. "
                 "A classic single-thread test; a wrong digit points to an unstable overclock.",
                 "One thread by default. 1 million digits takes a few seconds.", "S_RS Pi...", "pi", "Open the SRS Pi window. Nothing runs until you press Run and confirm."));

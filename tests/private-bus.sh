@@ -8,11 +8,23 @@
 # 2.6.0: the same for the GPU service socket the GPU Tuning tab reads (3.0: SRS's own srs-burnerd): a test that does not
 # name its own service gets a path that does not exist. (SRS also refuses the real socket whenever SRS_TEST_PRIVATE_BUS
 # is set.)
+# 3.0: the private bus gets a PRIVATE runtime folder too (mode 700, removed afterwards). The bus daemon starts the
+# services it activates (gvfs, portals, at-spi) with ITS environment, which is fixed before the test sets its own
+# folders: with the real /run/user/UID a service activated there could mount or unmount FUSE file systems in the real
+# runtime folder (gvfs, the document portal). So the bus starts with a scratch XDG_RUNTIME_DIR, no gvfs FUSE, no
+# portal, no accessibility bus.
 export SRS_BURNERD_SOCKET=${SRS_BURNERD_SOCKET:-/nonexistent/srs-test-no-srs-burnerd.sock}
 if [ -z "${SRS_TEST_PRIVATE_BUS:-}" ]; then
     export SRS_TEST_PRIVATE_BUS=1
+    export GTK_USE_PORTAL=0 GIO_USE_VFS=local GVFS_DISABLE_FUSE=1 NO_AT_BRIDGE=1 GTK_A11Y=none
     if command -v dbus-run-session >/dev/null; then
-        exec env -u DBUS_SESSION_BUS_ADDRESS dbus-run-session -- bash "$0" "$@"
+        srs_bus_rt=$(mktemp -d "${TMPDIR:-/tmp}/srs-bus-rt.XXXXXX") || exit 2
+        chmod 700 "$srs_bus_rt"
+        [ "$srs_bus_rt" = "/run/user/$(id -u)" ] && { echo "ABORT: the private runtime folder would be the real one"; exit 2; }
+        env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="$srs_bus_rt" dbus-run-session -- bash "$0" "$@"
+        srs_bus_rc=$?
+        rm -rf "$srs_bus_rt"
+        exit $srs_bus_rc
     fi
     export DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/srs-test-no-session-bus
 fi

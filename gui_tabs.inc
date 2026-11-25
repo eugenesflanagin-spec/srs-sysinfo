@@ -711,7 +711,11 @@ static void strip_rebuild(int cat)
         if (!t) continue;
         item_title(t->id, title, sizeof title);
         b = gtk_toggle_button_new();
-        mk = g_markup_printf_escaped(t->temp ? "<i>%s</i>" : "%s", title);
+        {   /* 3.0: SRS Burner, the card modified from stock: an orange dot */
+            char *e = g_markup_escape_text(title, -1);
+            mk = g_strdup_printf(t->temp ? "%s<i>%s</i>" : "%s%s", t->modded ? "<span foreground=\"#d9730d\">\u25CF</span> " : "", e);
+            g_free(e);
+        }
         lab = gtk_label_new(NULL);
         gtk_label_set_markup(GTK_LABEL(lab), mk);
         g_free(mk);
@@ -982,12 +986,17 @@ static GtkWidget *tab_label_new(swin *t)
     char title[200], s[400], *mk;
     item_title(t->id, title, sizeof title);
     t->tabtxt = gtk_label_new(NULL);
-    mk = g_markup_printf_escaped(t->temp ? "<i>%s</i>" : "%s", title);
+    {   /* 3.0: SRS Burner, the card modified from stock: an orange dot */
+            char *e = g_markup_escape_text(title, -1);
+            mk = g_strdup_printf(t->temp ? "%s<i>%s</i>" : "%s%s", t->modded ? "<span foreground=\"#d9730d\">\u25CF</span> " : "", e);
+            g_free(e);
+        }
     gtk_label_set_markup(GTK_LABEL(t->tabtxt), mk);
     g_free(mk);
     gtk_box_pack_start(GTK_BOX(tl), t->tabtxt, FALSE, FALSE, 0);
     tab_dim(t);
-    snprintf(s, sizeof s, "%s  [%s]%s%s\nRight-click: Keep, Replace with..., Move, Close. Drag to move.", title, t->id,
+    snprintf(s, sizeof s, "%s  [%s]%s%s%s\nRight-click: Keep, Replace with..., Move, Close. Drag to move.", title, t->id,
+             t->modded ? "\nThe orange dot: the graphics card is modified from stock (its values differ from the driver's defaults)" : "",
              t->absent ? "\nNo IR blaster plugged in (greyed until one is)" : "",
              t->temp ? "\nTemporary tab: not kept when SRS closes (right-click > Keep this tab)" : "");
     gtk_widget_set_tooltip_text(eb, s);

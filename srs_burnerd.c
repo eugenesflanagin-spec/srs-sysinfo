@@ -46,6 +46,8 @@
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
+#define BURNER_AGREE_TEXT
+#include "burner_agree.h"
 #include "burnerd_api.h"
 #include "burnerd_req.h"
 #include "srs.h"
@@ -57,6 +59,7 @@
 #include <pwd.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -766,33 +769,39 @@ static int write_config(const unsigned *uids, int n, int agreement)
     return write_atomic(P.config, body, l);
 }
 
-/* the agreement (design 4.3), shown by --agreement and by --setup; the window shows the same text */
+/* the agreement (design 4.3), shown by --agreement and by --setup; the window and "burner agree" show the same text
+   (burner_agree.h), here wrapped at 112 columns */
+static void print_wrapped(FILE *f, const char *head, const char *text)
+{
+    char line[200];
+    size_t l = 0;
+    const char *p;
+    int part;
+    for (part = 0; part < 2; part++) {
+        for (p = part ? text : head; p && *p;) {
+            size_t w = strcspn(p, " ");
+            if (l && l + 1 + w > 112) { fprintf(f, "%.*s\n", (int)l, line); l = 0; }
+            if (l < sizeof line - 1) line[l++] = ' ';
+            if (l == 1) l = 0;   /* no space at the start of a line */
+            if (w > sizeof line - 1 - l) w = sizeof line - 1 - l;
+            memcpy(line + l, p, w);
+            l += w;
+            p += w;
+            while (*p == ' ') p++;
+        }
+    }
+    if (l) fprintf(f, "%.*s\n", (int)l, line);
+}
+
+_Static_assert(BD_AGREEMENT_VERSION == BURNER_AGREEMENT_VERSION, "the service and the window must show and require the same agreement");
+
 static void print_agreement(FILE *f)
 {
-    fprintf(f,
-        "GPU TUNING IS AT YOUR OWN RISK  (SRS Burner agreement, version %d)\n"
-        "\n"
-        "These controls change how your graphics card runs: its voltage, its clock speeds, its fans and how much\n"
-        "power it may draw.\n"
-        "\n"
-        "What can go wrong. The screen can freeze, programs and games can crash, the PC can restart, and unsaved\n"
-        "work can be lost. Results of calculations can be wrong without any error message. A raised power limit, or\n"
-        "any setting that makes the card draw more power or run hotter, can overheat or permanently damage the\n"
-        "graphics card, its power cables and connectors, and the power supply.\n"
-        "\n"
-        "Warranty. The maker of your card may refuse warranty for damage caused by running it outside its\n"
-        "factory settings.\n"
-        "\n"
-        "Your responsibility. SRS is free software and comes with no warranty of any kind (GNU General Public\n"
-        "License version 3, sections 15 and 16). You decide to use these controls, and you alone are responsible for\n"
-        "what happens.\n"
-        "\n"
-        "How to undo. Nothing changes until you apply a change. \"Go back to factory settings\" always takes the card\n"
-        "back. Switching the PC fully off and on returns the card to factory settings, unless you chose a start-up\n"
-        "profile or another program (such as LACT) applies its own.\n"
-        "\n"
-        "Accepting it here unlocks changes through SRS's GPU service (srs-burnerd) for the users on its list.\n",
-        BD_AGREEMENT_VERSION);
+    int i;
+    fprintf(f, "GPU TUNING IS AT YOUR OWN RISK  (SRS Burner agreement, version %d)\n\n", BD_AGREEMENT_VERSION);
+    for (i = 0; burner_agreement[i].text; i++) { print_wrapped(f, burner_agreement[i].head, burner_agreement[i].text); fputc('\n', f); }
+    fprintf(f, "Accepting it here unlocks changes through SRS's GPU service (srs-burnerd) for the users on its list. Each user\n"
+               "accepts it once more in the window (Unlock GPU tuning...) or with: sysreport-search burner agree\n");
 }
 
 /* the user to allow: --user NAME, else the one who asked through pkexec or sudo */
