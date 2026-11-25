@@ -3233,14 +3233,18 @@ out. <strong>SRS Burner changes nothing</strong> inside a sandbox: its
 tab shows the card's values and the line <em>GPU service: out of reach
 inside the Flatpak sandbox</em>; Try a setting and Find a safe undervolt
 say <em>Nothing can be changed now: SRS runs inside the Flatpak sandbox
-...</em> and their buttons stay greyed; on the command line
+...</em> and their buttons stay greyed. If you have not accepted the GPU
+tuning agreement (a Flatpak keeps its own settings, so at first you have
+not), the page does not offer it: <strong>Unlock GPU tuning...</strong>
+is greyed and the page says why instead. On the command line
 <code>burner apply</code>, <code>restore</code> and <code>search</code>
-send nothing (exit 2). The reason: every change goes through SRS's GPU
-service, a root service outside the sandbox, and a sandbox can neither
-use it nor ask for the administrator password to set it up.</p>
+send nothing and say why, before any agreement question (exit 2). The
+reason: every change goes through SRS's GPU service, a root service
+outside the sandbox, and a sandbox can neither use it nor ask for the
+administrator password to set it up.</p>
 <p><strong>Tested on made-up machines only.</strong> The notice was
 checked with made-up processor, DMI and sandbox files in the tests (67
-checks, plus 18 for SRS Burner in a made-up Flatpak and virtual
+checks, plus 27 for SRS Burner in a made-up Flatpak and virtual
 machine). Its first, 2.7-based version was also seen in one real Flatpak
 sandbox. <strong>Not tried:</strong> a real virtual machine, a real
 snap, and the 3.0 development build as a Flatpak. If SRS names your
@@ -39096,10 +39100,14 @@ false and <code>why_not</code> says why; <code>burner apply</code> /
 and <code>burner search undervolt</code> (also <code>--plan</code>)
 answers
 <code>not started - SRS runs inside the Flatpak sandbox ...</code>, all
-with exit 2 and nothing sent. <strong>In a virtual machine</strong>
-nothing is blocked (a graphics card passed through to it is a real
-card); <code>burner status</code> adds a <code>Virtual Machine</code>
-line on what that means. Not tried with a real passed-through card.</p>
+with exit 2 and nothing sent - and before any agreement question (a
+Flatpak keeps its own settings, so a first-time user there has not
+accepted it; SRS does not ask for it for something that cannot work).
+SRS does not contact the service at all inside a sandbox. <strong>In a
+virtual machine</strong> nothing is blocked (a graphics card passed
+through to it is a real card); <code>burner status</code> adds a
+<code>Virtual Machine</code> line on what that means. Not tried with a
+real passed-through card.</p>
 <table>
 <thead>
 <tr>

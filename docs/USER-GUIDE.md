@@ -1654,12 +1654,15 @@ the badge reads **Limited (sandbox)**, and **Refresh root data at boot** and **S
 desktop** are greyed out. **SRS Burner changes nothing** inside a sandbox: its tab shows the card's
 values and the line *GPU service: out of reach inside the Flatpak sandbox*; Try a setting and Find a
 safe undervolt say *Nothing can be changed now: SRS runs inside the Flatpak sandbox ...* and their
-buttons stay greyed; on the command line `burner apply`, `restore` and `search` send nothing (exit 2).
+buttons stay greyed. If you have not accepted the GPU tuning agreement (a Flatpak keeps its own
+settings, so at first you have not), the page does not offer it: **Unlock GPU tuning...** is greyed
+and the page says why instead. On the command line `burner apply`, `restore` and `search` send
+nothing and say why, before any agreement question (exit 2).
 The reason: every change goes through SRS's GPU service, a root service outside the sandbox, and a
 sandbox can neither use it nor ask for the administrator password to set it up.
 
 **Tested on made-up machines only.** The notice was checked with made-up processor, DMI and sandbox
-files in the tests (67 checks, plus 18 for SRS Burner in a made-up Flatpak and virtual machine). Its
+files in the tests (67 checks, plus 27 for SRS Burner in a made-up Flatpak and virtual machine). Its
 first, 2.7-based version was also seen in one real Flatpak sandbox. **Not tried:** a real virtual
 machine, a real snap, and the 3.0 development build as a Flatpak. If SRS names your machine wrongly,
 please open an issue with the Hypervisor item (`sysreport-search '-save=[hypervisor]'`).

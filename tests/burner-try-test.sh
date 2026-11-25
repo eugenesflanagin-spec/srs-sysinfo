@@ -277,6 +277,20 @@ SRS_TEST_RUNENV_ROOT=$RE SRS_TEST_STEP_CMD=/nonexistent/srs-test-no-step S searc
 [ $rc = 2 ] && grep -q "not started - SRS runs inside the Flatpak sandbox" "$TMP/sb4" && [ "$(changes)" = "$n0" ] && [ "$(grep -c '"method":"tuning_session_begin"' "$LOG")" = "$(cat "$TMP/sb.n")" ] \
     && ok "Flatpak: burner search (Find a safe undervolt) does not start, says why, begins no session (exit 2)" || { bad "Flatpak search: exit $rc"; cat "$TMP/sb4"; }
 [ "$(wc -l <"$LOG")" = "$nreq" ] && ok "Flatpak: the GPU service was not even asked (no request at all)" || { bad "Flatpak: requests reached the service"; tail -n +$((nreq + 1)) "$LOG" | head -5; }
+# a first-time sandbox user has no agreement (the Flatpak keeps its own settings): the sandbox reason comes first, and
+# no damage agreement is offered for something that cannot work there
+cp "$XDG_CONFIG_HOME/srs/SRSDEF.ini" "$TMP/srsdef.keep"; no_agree_file
+SRS_TEST_RUNENV_ROOT=$RE S apply --voltage-offset -80 --yes </dev/null >"$TMP/sb5" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "SRS runs inside the Flatpak sandbox" "$TMP/sb5" && ! grep -q "burner agree" "$TMP/sb5" \
+    && ok "Flatpak, no agreement, no terminal: the sandbox reason, not \"accept the agreement\" (exit 2)" || { bad "Flatpak no agreement: exit $rc"; cat "$TMP/sb5"; }
+SRS_TEST_RUNENV_ROOT=$RE tty "I ACCEPT" apply --voltage-offset -80; rc=$?
+[ $rc = 2 ] && grep -q "SRS runs inside the Flatpak sandbox" "$TMP/tty.out" && ! grep -qi "at your own risk" "$TMP/tty.out" && ! grep -q "GPU Tuning Agreement" "$XDG_CONFIG_HOME/srs/SRSDEF.ini" \
+    && ok "Flatpak, no agreement, on a terminal: the agreement is not shown or stored, the sandbox reason is (exit 2)" || { bad "Flatpak no agreement tty: exit $rc"; cat "$TMP/tty.out"; }
+SRS_TEST_RUNENV_ROOT=$RE SRS_TEST_STEP_CMD=/nonexistent/srs-test-no-step S search undervolt --plan </dev/null >"$TMP/sb6" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "not started - SRS runs inside the Flatpak sandbox" "$TMP/sb6" && ! grep -q "agreement" "$TMP/sb6" \
+    && ok "Flatpak, no agreement: burner search names the sandbox, not the agreement (exit 2)" || { bad "Flatpak search no agreement: exit $rc"; cat "$TMP/sb6"; }
+[ "$(changes)" = "$n0" ] && [ "$(wc -l <"$LOG")" = "$nreq" ] && ok "Flatpak, no agreement: nothing sent, the service not asked" || bad "Flatpak no agreement: something reached the service"
+cp "$TMP/srsdef.keep" "$XDG_CONFIG_HOME/srs/SRSDEF.ini"
 SRS_TEST_RUNENV_ROOT=$RV S apply --voltage-offset -80 --yes </dev/null >"$TMP/vm1" 2>&1; rc=$?
 [ $rc = 0 ] && [ "$(changes)" = $((n0 + 1)) ] && ok "virtual machine: not refused (a card passed through to it is a real card), sent (exit 0)" || { bad "VM apply: exit $rc"; cat "$TMP/vm1"; }
 SRS_TEST_RUNENV_ROOT=$RV S status </dev/null >"$TMP/vm2" 2>&1
@@ -919,6 +933,17 @@ EOF
     grep -q "script: end\|script: quit" "$L" && ok "Flatpak: the window ran its script to the end (no crash)" || bad "Flatpak: the window did not finish"
     nothing_sent "Flatpak: the page"
     [ ! -s "$LOG" ] && ok "Flatpak: the page did not even ask the GPU service" || { bad "Flatpak: the page asked the service"; head -5 "$LOG"; }
+    # ... and for a first-time sandbox user (no agreement): the locked view says why, Unlock GPU tuning is greyed
+    no_agree_file
+    printf 'dump\nclick unlock\ndialog\nquit\n' >"$TMP/script-sandbox0"
+    SRS_TEST_RUNENV_ROOT=$RE gui sandbox0
+    L=$TMP/gui-sandbox0.log
+    has "$L" "locked-text: Nothing can be changed here: SRS runs inside the Flatpak sandbox" "Flatpak, no agreement: the locked view says why nothing can be changed"
+    has "$L" "unlock-sensitive: 0" "Flatpak, no agreement: Unlock GPU tuning... is greyed"
+    has "$L" "click: unlock is greyed or hidden" "Flatpak, no agreement: the agreement cannot be opened"
+    hasnt "$L" "dialog: Unlock GPU tuning" "Flatpak, no agreement: no agreement dialog"
+    [ ! -s "$LOG" ] && ok "Flatpak, no agreement: the page did not ask the GPU service" || { bad "Flatpak no agreement: the page asked the service"; head -5 "$LOG"; }
+    agree_file
 
     # the tab itself: the stack (Try a setting first), the report, the orange dot
     printf 'active\n' >"$D0/power/runtime_status"

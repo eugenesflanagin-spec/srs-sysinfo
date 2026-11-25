@@ -50,6 +50,7 @@ typedef struct {
 typedef struct {
     GtkWidget *page, *card, *svc, *lact, *badge, *badge_lbl, *locked, *tune, *why, *pending, *msg, *agreed;
     GtkWidget *b_unlock, *b_show, *b_cancel, *b_apply, *b_start, *b_factory, *b_lact, *lact_why;
+    GtkWidget *locked_lbl;     /* the locked view's text (inside a sandbox: why nothing can be changed, Unlock greyed) */
     GtkWidget *lim[7];
     GtkWidget *sessl, *lactl;  /* 3.0 phase 5: the tuning session / reset watch / last return line; LACT's file changed (red) */
     brow row[R_N];
@@ -807,6 +808,13 @@ static void refresh(bgui *G)
     cls(G->lact, "burner-orange", st->lact.running);
 
     agreed = gtune_agreement_get(date, sizeof date);
+    if (srs_runenv_get()->sandbox) {   /* the VM / sandbox notice: no agreement to offer for something that cannot work here */
+        gtune_can_write(st, G->idx, why, sizeof why);
+        snprintf(b, sizeof b, "Nothing can be changed here: %s. The Report beside this page shows the card's values.", why);
+        gtk_label_set_text(GTK_LABEL(G->locked_lbl), b);
+        gtk_widget_set_sensitive(G->b_unlock, FALSE);
+        gtk_widget_set_tooltip_text(G->b_unlock, "Not available inside the sandbox: SRS Burner cannot change anything here");
+    }
     gtk_widget_set_visible(G->locked, !agreed);
     gtk_widget_set_visible(G->tune, agreed);
     if (agreed) {
@@ -1186,6 +1194,7 @@ static void tdump_page(bgui *G)
             gtk_widget_get_sensitive(G->b_cancel), gtk_widget_get_sensitive(G->b_apply), gtk_widget_get_sensitive(G->b_start),
             gtk_widget_get_sensitive(G->b_factory), !gtk_widget_get_visible(G->b_lact) ? "hidden" : gtk_widget_get_sensitive(G->b_lact) ? "shown" : "shown (greyed)");
     if (gtk_widget_get_visible(G->lact_why)) fprintf(g_tlog, "  lact-why: %s\n", gtk_label_get_text(GTK_LABEL(G->lact_why)));
+    fprintf(g_tlog, "  locked-text: %s\n  unlock-sensitive: %d\n", gtk_label_get_text(GTK_LABEL(G->locked_lbl)), gtk_widget_get_sensitive(G->b_unlock));
     fprintf(g_tlog, "  session: %s\n", G->S.open ? "open" : "none");
     if (gtk_widget_get_visible(G->sessl)) fprintf(g_tlog, "  session-line: %s\n", gtk_label_get_text(GTK_LABEL(G->sessl)));
     if (gtk_widget_get_visible(G->lactl)) fprintf(g_tlog, "  lact-changed: %s\n", gtk_label_get_text(GTK_LABEL(G->lactl)));
@@ -1324,6 +1333,9 @@ static void script_start(bgui *G)
     g_timeout_add(300, script_tick, G);
 }
 
+#define LOCKED_TEXT "GPU tuning is locked. Changing a graphics card's voltage, clocks or power limit can freeze the PC, lose work and, above " \
+                    "all with a raised power limit, overheat or damage the card, its power cables and the power supply. Read the agreement and " \
+                    "accept it once to unlock the controls (the Report beside this page works without it)."
 /* ------------------------------------------------------------------ the page */
 static void on_destroy(GtkWidget *w, gpointer d)
 {
@@ -1404,9 +1416,7 @@ GtkWidget *gtune_tool_new(void (*changed)(int modified, gpointer data), gpointer
        only S is free, so the other buttons have no Alt+letter) */
     /* locked: the agreement first */
     G->locked = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
-    lb = lbl("GPU tuning is locked. Changing a graphics card's voltage, clocks or power limit can freeze the PC, lose work and, above "
-             "all with a raised power limit, overheat or damage the card, its power cables and the power supply. Read the agreement and "
-             "accept it once to unlock the controls (the Report beside this page works without it).", 0, 1);
+    lb = G->locked_lbl = lbl(LOCKED_TEXT, 0, 1);
     gtk_box_pack_start(GTK_BOX(G->locked), lb, FALSE, FALSE, 0);
     G->b_unlock = btn("Unlock GPU tuning...", "!burner-unlock", "Show the GPU tuning agreement (at your own risk). Unlocking needs a tick "
                       "and typing " BURNER_AGREEMENT_WORDS "; Cancel is the default.", G_CALLBACK(on_unlock), G);

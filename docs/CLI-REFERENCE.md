@@ -553,7 +553,9 @@ root service outside the sandbox, and neither package contains it. `burner statu
 `GPU Service: not used inside the Flatpak sandbox ...` (no set-up command, it cannot work from there), `can_write` is
 false and `why_not` says why; `burner apply` / `restore` answer `nothing can be changed now: SRS runs inside the
 Flatpak sandbox ...` and `burner search undervolt` (also `--plan`) answers `not started - SRS runs inside the Flatpak
-sandbox ...`, all with exit 2 and nothing sent. **In a virtual machine** nothing is blocked (a graphics card passed
+sandbox ...`, all with exit 2 and nothing sent - and before any agreement question (a Flatpak keeps its own settings,
+so a first-time user there has not accepted it; SRS does not ask for it for something that cannot work). SRS does not
+contact the service at all inside a sandbox. **In a virtual machine** nothing is blocked (a graphics card passed
 through to it is a real card); `burner status` adds a `Virtual Machine` line on what that means. Not tried with a
 real passed-through card.
 

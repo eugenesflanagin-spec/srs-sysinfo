@@ -1494,6 +1494,7 @@ static int cmd_gpu_burn(int argc, char **argv)
 }
 
 #include "gpu_tune.h"
+#include "runenv.h"
 
 #include <errno.h>
 
@@ -1661,6 +1662,10 @@ static int burner_change(gtune_status *st, int idx, bp_want *w, int yes, char co
     gtune_result r;
     char *txt, why[400], line[80], vals[300];
     int i, k, n, rc;
+    if (srs_runenv_get()->sandbox && !gtune_can_write(st, idx, why, sizeof why)) {   /* first: no agreement asked for what cannot work */
+        fprintf(stderr, "burner %s: nothing can be changed now: %s\nNothing was sent.\n", cmd, why);
+        return 2;
+    }
     if (gtune_agreement_get(NULL, 0) != BURNER_AGREEMENT_VERSION) {   /* design 4.3: asked here on a terminal, else refused */
         if (!isatty(0)) {
             fprintf(stderr, "burner %s: you have not accepted the GPU tuning agreement yet. Read it and accept it first (on a terminal):\n"

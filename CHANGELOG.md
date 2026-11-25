@@ -639,14 +639,17 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     root service outside the sandbox; SRS does not use it from inside a Flatpak or a strict snap (and neither
     package contains it). The SRS Burner tab still shows the card's values; Try a setting and Find a safe
     undervolt say why nothing can be changed ("SRS runs inside the Flatpak sandbox ...") and their buttons stay
-    greyed; `burner apply`, `burner restore` and `burner search` refuse before anything is sent (exit 2);
+    greyed; for a first-time user (the Flatpak keeps its own settings, so no agreement yet) the locked view says
+    the same and **Unlock GPU tuning...** is greyed: no damage agreement is offered for something that cannot work
+    there; `burner apply`, `burner restore` and `burner search` give the sandbox reason first (before asking for
+    the agreement) and refuse before anything is sent (exit 2); SRS does not even contact the service there;
     `burner status` names the service as "not used inside the Flatpak sandbox" and suggests no set-up command
     (it cannot work from there). **In a virtual machine** SRS Burner is not blocked (a graphics card passed
     through to the virtual machine is a real card); `burner status` adds one line on what a virtual machine
     means for it. Not tried with a passed-through card.
   - Tests: `tests/runenv-test.sh` (67 checks on made-up machines, now also the SRS Burner lines of the lists);
     `tests/burner-try-test.sh` checks SRS Burner in a made-up Flatpak and a made-up virtual machine, on the
-    command line and on the page (18 new checks). The 2.7-based version of the notice was also seen in a real
+    command line and on the page (27 new checks). The 2.7-based version of the notice was also seen in a real
     Flatpak sandbox; **the 3.0 development build was not built or run as a Flatpak or a snap, and none of it
     was tried in a real virtual machine** - please report what you see there.
 - **Flatpak and snap packaging (prepared, not in any store).** A Flatpak manifest (`packaging/flatpak/`, GNOME 51

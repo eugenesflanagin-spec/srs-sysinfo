@@ -10,6 +10,7 @@
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "gpu_tune_run.h"
+#include "runenv.h"
 #include "burner_agree.h"
 #include "gpu_tune.h"
 #include "kmsg_watch.h"
@@ -1291,6 +1292,12 @@ int gtr_search(const gtr_opts *o)
         if (l <= 0) return refuse("SRS could not find its own program file (/proc/self/exe)");
         x->self[l] = 0;
         if (strstr(x->self, " (deleted)")) return refuse("SRS was updated while it was running; start it again");
+    }
+    if (srs_runenv_get()->sandbox) {   /* the VM / sandbox notice: said first, before the agreement (gtune_can_write says it again) */
+        snprintf(why, sizeof why, "SRS runs inside the %s sandbox, and every change goes through SRS's GPU service (srs-burnerd), a root "
+                 "service outside the sandbox that SRS cannot use from in here. To change settings, use the SRS package for your distribution",
+                 srs_runenv_get()->sb_name);
+        return refuse(why);
     }
     if (gtune_agreement_get(NULL, 0) != BURNER_AGREEMENT_VERSION) return refuse("you have not accepted the GPU tuning agreement yet (sysreport-search burner agree)");
     if (o->plan_only) {   /* the plan changes nothing: no folder, no lock, no marker converted - and it also works while a search runs */

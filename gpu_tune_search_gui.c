@@ -26,6 +26,7 @@
 #include "burner_search.h"
 #include "gpu_tune.h"
 #include "gpu_tune_run.h"
+#include "runenv.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -191,7 +192,8 @@ static void refresh(sgui *S)
     } else { gtk_widget_set_visible(S->crash, FALSE); gtk_widget_set_visible(S->b_forget, FALSE); }
     why[0] = 0;
     if (!S->following) {
-        if (!gtune_agreement_get(NULL, 0)) snprintf(why, sizeof why, "Accept the GPU tuning agreement first (Try a setting: Unlock GPU tuning...).");
+        if (g && srs_runenv_get()->sandbox && !gtune_can_write(st, S->idx, why, sizeof why)) { /* inside a sandbox: why says it, before the agreement */ }
+        else if (!gtune_agreement_get(NULL, 0)) snprintf(why, sizeof why, "Accept the GPU tuning agreement first (Try a setting: Unlock GPU tuning...).");
         else if (g && !gtune_can_write(st, S->idx, why, sizeof why)) { /* why says it */ }
         else if (g && strcmp(g->svc_auto_return, "yes"))
             snprintf(why, sizeof why, "No automatic return for this card now (%s): a search needs it, so it does not start. Go back to factory "
