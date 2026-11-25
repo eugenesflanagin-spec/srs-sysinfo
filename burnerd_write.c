@@ -383,7 +383,7 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     struct stat sb;
     wr_log L;
     bp_carry carry[BP_MAX_CARRY];
-    int lact, failed = 0, committed = 0, staged = 0, nc = 0, rc, n, i, found = 0;
+    int lact, failed = 0, committed = 0, staged = 0, nc = 0, rc, n, i, found = 0, after_read = 1;
     o->n = 0;
     o->full = 0;
     memset(&L, 0, sizeof L);
@@ -441,6 +441,7 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     if (reread(&W, &after)) {
         if (!failed) { failed = 1; snprintf(why, sizeof why, "the card cannot be read after the change"); }
         after = before;
+        after_read = 0;   /* (after holds the values from before: never reported as read) */
     } else if (!failed) {
         mismatch(&plan, &after, why, sizeof why);
         if (why[0]) failed = 1;
@@ -462,7 +463,7 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
             char m[400];
             int pb;
             l = (size_t)snprintf(msg, sizeof msg, "the power limit was not set: %s.", why);
-            if (after.cap_w == BC_NONE)
+            if (!after_read || after.cap_w == BC_NONE)
                 ADD(" The power limit cannot be read again, so SRS cannot say what the card runs now (it was %d W before).", before.cap_w);
             else if (after.cap_w == before.cap_w && (after.cap_uw < 0 || before.cap_uw < 0 || after.cap_uw == before.cap_uw))
                 ADD(" The power limit still reads %d W, as before: the card runs what it ran before.", before.cap_w);

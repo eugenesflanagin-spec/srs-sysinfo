@@ -394,6 +394,10 @@ fixture; start FAKE_SYSFS_FAULT=reject-cap || exit 1
 w gpu_apply_power_limit '"power_limit_w":250'
 js "$TMP/a.json" "d['ok'] is False and d['code'] == 'write-failed' and 'still reads 374 W, as before' in d['error']" && [ "$(writes)" = "250000000" ] && [ "$(cap)" = 374000000 ] \
     && ok "a power limit alone, refused (the limit did not move): read again, it still reads 374 W, nothing written back, and the answer says so" || { bad "power alone refused"; cat "$TMP/a.json"; cat "$LOG"; }
+fixture; start FAKE_SYSFS_FAULT=reject-cap,suspend-after-1 || exit 1
+w gpu_apply_power_limit '"power_limit_w":250'
+js "$TMP/a.json" "d['ok'] is False and 'cannot be read again, so SRS cannot say what the card runs now (it was 374 W before)' in d['error'] and 'runs what it ran before' not in d['error']" && [ "$(writes)" = "250000000" ] \
+    && ok "... and when the card cannot be read after the refusal (it went to sleep): the answer says so, never 'runs what it ran before', nothing written back" || { bad "power refused, unreadable"; cat "$TMP/a.json"; cat "$LOG"; }
 fixture; start FAKE_SYSFS_FAULT=cap-moves-then-fails-once || exit 1
 w gpu_apply_power_limit '"power_limit_w":250'
 js "$TMP/a.json" "d['ok'] is False and d['code'] == 'write-failed' and 'moved the power limit anyway: it read 304 W afterwards (it was 374 W)' in d['error'] and 'wrote the earlier 374 W back, and it reads 373 W again' in d['error']" \

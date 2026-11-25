@@ -83,7 +83,8 @@ typedef struct {
     int state[BC_FAN_FILES];        /* 0 = no such file, 1 = read (text), -1 = there but unreadable (or too long) */
     char text[BC_FAN_FILES][BC_FAN_TEXT];
 } bc_fan;
-/* every fan file, read through the card's held-open folder (no link followed) */
+/* every fan file, read through the card's held-open folder (no link followed); a card that is not awake is not read
+   (every file then counts as unreadable) */
 void bc_read_fan(const bc_dirs *d, bc_fan *f);
 
 #endif

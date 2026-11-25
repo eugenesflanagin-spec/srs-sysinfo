@@ -426,7 +426,7 @@ void bc_read_fan(const bc_dirs *d, bc_fan *f)
 {
     int od = -1, fc = -1, k, dir_state = 0;
     memset(f, 0, sizeof *f);
-    if (d->dev < 0) dir_state = -1;
+    if (d->dev < 0 || bc_dirs_asleep(d)) dir_state = -1;   /* never read a card that is not awake: unknown */
     else if ((od = openat(d->dev, "gpu_od", O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) < 0) dir_state = errno == ENOENT ? 0 : -1;
     else if ((fc = openat(od, "fan_ctrl", O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) < 0) dir_state = errno == ENOENT ? 0 : -1;
     else dir_state = 1;
