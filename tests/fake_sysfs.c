@@ -21,6 +21,11 @@
  *                                power1_cap_min .. _max (EINVAL outside); above the firmware's message limit
  *                                (MsgLimits.Power, not shown in sysfs; this fake takes power1_cap_default for it)
  *                                SMU 14 keeps a whole percent of THAT limit: M * (100 + floor(W * 100 / M) - 100) / 100
+ *   ROOT/.../gpu_od/fan_ctrl/NAME the OverDrive fan settings (fan_curve, fan_minimum_pwm, ...), part of the same
+ *                                driver table: plain files that show the STAGED values (as amdgpu does); "c" in
+ *                                pp_od_clk_voltage commits them too (copied to NAME.committed next to them), and "r"
+ *                                stages NAME.factory (when there is one) and commits it. Nothing may write them but
+ *                                FAKE_SYSFS_FOREIGN (below); a service write-open is DENIED like any other file
  * and writes one line per write to FAKE_SYSFS_LOG: "PATH-UNDER-ROOT<TAB>TEXT<TAB>ok|EINVAL|...". Any other write-open
  * under ROOT/sys is refused (EACCES, like a read-only kernel file) and logged as DENIED. A write-open of a REAL /sys,
  * /proc/sys or /dev path (anything but /dev/null) is refused and logged as BLOCKED: a safety net, the tests fail on it.
@@ -31,10 +36,15 @@
  * range, as for an OverDrive feature the card does not offer), ignore-cap (a power1_cap write is accepted and not
  * stored), reject-cap (power1_cap writes fail with EIO), suspend-after-N (after N writes the card's
  * power/runtime_status says "suspended"), change-id-after-N (after N writes the card's device id reads 0x7551: another
- * card at the same address). FAKE_SYSFS_DELAY_MS slows every write down (one-writer and SIGTERM tests).
+ * card at the same address), cap-moves-then-fails (a power1_cap write first sets the limit to power1_cap_default -
+ * this fake's stand-in for the firmware's message limit - and then fails with EIO, as smu_v14_0_2_set_ppt_limit can:
+ * it sets the message limit before the step that fails), cap-moves-then-fails-once (only the first power1_cap write
+ * does that; later ones work). FAKE_SYSFS_DELAY_MS slows every write down (one-writer and SIGTERM tests).
  * FAKE_SYSFS_FOREIGN="N:COMMAND" is another program staging COMMAND (such as "vo -150" or "m 0 1450") in the card's
  * OverDrive table after the service's N-th write (0 = before its first), through the same driver rules; it is logged
- * with the result "foreign ok" (or "foreign EINVAL": amdgpu may still have assigned it, see "m" above).
+ * with the result "foreign ok" (or "foreign EINVAL": amdgpu may still have assigned it, see "m" above). A COMMAND
+ * "fan NAME VALUE" stages a fan setting instead: the value line of gpu_od/fan_ctrl/NAME becomes VALUE (for fan_curve
+ * "fan fan_curve P T S" sets point P to T C and S %), nothing committed.
  *
  * Test code only (built by make test-burnerd into DIST/test); never installed, never shipped.
  *
@@ -237,20 +247,100 @@ static void hwmon_file(const char *odpath, const char *name, char *out, size_t n
     }
 }
 
+static const char *const fan_names[] = { "fan_curve", "acoustic_limit_rpm_threshold", "acoustic_target_rpm_threshold",
+                                         "fan_minimum_pwm", "fan_target_temperature", "fan_zero_rpm_enable",
+                                         "fan_zero_rpm_stop_temperature" };
+#define NFAN (sizeof fan_names / sizeof fan_names[0])
+
+/* the card's fan file NAME (+ suffix) next to the OverDrive table at odpath */
+static void fan_file(const char *odpath, const char *name, const char *suffix, char *out, size_t n)
+{
+    char dir[600];
+    sibling(odpath, "gpu_od/fan_ctrl", dir, sizeof dir);
+    snprintf(out, n, "%s/%s%s", dir, name, suffix);
+}
+
+/* the fan settings: factory = 1 stages NAME.factory (r: the boot table, staged whether or not its commit works);
+   factory = 0 commits every fan file (NAME.committed) */
+static void fan_commit(const char *path, int factory)
+{
+    size_t k;
+    for (k = 0; k < NFAN; k++) {
+        char fp[700], cp[700], fa[700], *t;
+        fan_file(path, fan_names[k], "", fp, sizeof fp);
+        if (factory) {
+            fan_file(path, fan_names[k], ".factory", fa, sizeof fa);
+            if ((t = slurp(fa))) { spit(fp, t); free(t); }
+            continue;
+        }
+        fan_file(path, fan_names[k], ".committed", cp, sizeof cp);
+        if ((t = slurp(fp))) { spit_create(cp, t); free(t); }
+    }
+}
+
 static void commit_table(const char *path)
 {
     char cp[600], *t;
     sibling(path, "pp_od_clk_voltage.committed", cp, sizeof cp);
     if ((t = slurp(path))) { spit_create(cp, t); free(t); }
+    fan_commit(path, 0);
 }
 
-/* the committed copy exists from the first write on: the table as it was when the test began */
+/* "fan NAME VALUE": another program stages a fan setting (the value line(s) after the heading, up to OD_RANGE) */
+static int fan_stage(const char *odpath, const char *cmd)
+{
+    char name[64], fp[700], *t, *out, *nl;
+    const char *v;
+    size_t o = 0;
+    int sp, pt = -1;
+    if (sscanf(cmd, "fan %63s %n", name, &sp) != 1) return EINVAL;
+    v = cmd + sp;
+    fan_file(odpath, name, "", fp, sizeof fp);
+    if (!(t = slurp(fp))) return ENOENT;
+    if (!(out = malloc(strlen(t) + strlen(v) + 64))) { free(t); return EIO; }
+    if (!strcmp(name, "fan_curve")) {   /* "P T S" -> "P: TC S%" in place of line P */
+        int p, tc, sc;
+        char *line = t, *q;
+        if (sscanf(v, "%d %d %d", &p, &tc, &sc) != 3) { free(t); free(out); return EINVAL; }
+        pt = p;
+        while (line && *line) {
+            q = strchr(line, '\n');
+            if (q) *q = 0;
+            if (atoi(line) == pt && line[0] >= '0' && line[0] <= '9' && strchr(line, ':')) o += (size_t)sprintf(out + o, "%d: %dC %d%%\n", p, tc, sc);
+            else o += (size_t)sprintf(out + o, "%s\n", line);
+            line = q ? q + 1 : NULL;
+        }
+    } else {   /* the heading, then VALUE in place of the old value line */
+        nl = strchr(t, '\n');
+        if (!nl) { free(t); free(out); return EINVAL; }
+        *nl = 0;
+        o += (size_t)sprintf(out + o, "%s\n%s\n", t, v);
+        nl = strchr(nl + 1, '\n');
+        if (nl) o += (size_t)sprintf(out + o, "%s", nl + 1);
+    }
+    out[o] = 0;
+    spit(fp, out);
+    free(t);
+    free(out);
+    return 0;
+}
+
+/* the committed copy exists from the first write on: the table as it was when the test began (a fan file's
+   committed copy only when the test did not make one) */
 static void committed_init(const char *path)
 {
-    char cp[600];
+    char cp[600], *t;
     struct stat sb;
+    size_t k;
     sibling(path, "pp_od_clk_voltage.committed", cp, sizeof cp);
-    if (stat(cp, &sb)) commit_table(path);
+    if (!stat(cp, &sb)) return;
+    if ((t = slurp(path))) { spit_create(cp, t); free(t); }
+    for (k = 0; k < NFAN; k++) {
+        char fp[700], fc[700];
+        fan_file(path, fan_names[k], "", fp, sizeof fp);
+        fan_file(path, fan_names[k], ".committed", fc, sizeof fc);
+        if (stat(fc, &sb) && (t = slurp(fp))) { spit_create(fc, t); free(t); }
+    }
 }
 
 static int stage(const char *path, const char *t, int slot, long v)
@@ -309,6 +399,7 @@ static int od_write(const char *path, const char *buf, size_t len)
             char *nt = rewrite_table(t, v, have);
             if (nt) { spit(path, nt); free(nt); }
         }
+        fan_commit(path, 1);   /* the factory fan settings, staged with the rest of the boot table */
         if (fault("reject-commit")) rc = EINVAL;
         else {
             char cap[700], dflt[700], *c, *d;
@@ -356,6 +447,7 @@ static int cap_write(const char *path, const char *buf, size_t len)
     char txt[64], mn[600], mx[600], df[600], *a, *b, *c, *e;
     long long v, w, lo, hi, def;
     int rc = 0;
+    static int moved_once;
     if (!len || len >= sizeof txt) return EINVAL;
     memcpy(txt, buf, len);
     txt[len] = 0;
@@ -372,7 +464,11 @@ static int cap_write(const char *path, const char *buf, size_t len)
         lo = strtoll(a, NULL, 10) / 1000000; hi = strtoll(b, NULL, 10) / 1000000;
         def = c ? strtoll(c, NULL, 10) / 1000000 : 0;
         if (w < lo || w > hi) rc = EINVAL;
-        else if (!fault("ignore-cap")) {
+        else if (fault("cap-moves-then-fails") || (fault("cap-moves-then-fails-once") && !moved_once++)) {
+            /* the driver sets the firmware's message limit first, then the step after it fails */
+            if (c) spit(path, c);
+            rc = EIO;
+        } else if (!fault("ignore-cap")) {
             char o[40];
             if (def > 0 && w > def) w = def * (100 + (w * 100 / def - 100)) / 100;   /* smu_v14_0_2_set/get_ppt_limit */
             snprintf(o, sizeof o, "%lld\n", w * 1000000);
@@ -479,6 +575,14 @@ static void foreign(const char *path, int kind, int done)
     used = 1;
     snprintf(od, sizeof od, "%s", path);
     if (kind == 2) { int up; for (up = 0; up < 3; up++) { char *sl = strrchr(od, '/'); if (sl) *sl = 0; } snprintf(od + strlen(od), sizeof od - strlen(od), "/pp_od_clk_voltage"); }
+    if (!strncmp(c + 1, "fan ", 4)) {
+        char fp[700], nm[64] = "";
+        rc = fan_stage(od, c + 1);
+        sscanf(c + 1, "fan %63s", nm);
+        fan_file(od, nm, "", fp, sizeof fp);
+        logline(fp, c + 1, strlen(c + 1), rc ? "foreign EINVAL" : "foreign ok");
+        return;
+    }
     rc = od_write(od, c + 1, strlen(c + 1));
     logline(od, c + 1, strlen(c + 1), rc ? "foreign EINVAL" : "foreign ok");
 }

@@ -416,3 +416,35 @@ int bc_read_dirs(const bc_dirs *d, bc_card *c)
     if (c->cap_w != BC_NONE && at_long(d->hw, "power1_cap", &v)) c->cap_uw = v;
     return 0;
 }
+
+/* ------------------------------------------------------------------ the OverDrive fan settings (read only) */
+const char *const bc_fan_names[BC_FAN_FILES] = { "fan_curve", "acoustic_limit_rpm_threshold", "acoustic_target_rpm_threshold",
+                                                 "fan_minimum_pwm", "fan_target_temperature", "fan_zero_rpm_enable",
+                                                 "fan_zero_rpm_stop_temperature" };
+
+void bc_read_fan(const bc_dirs *d, bc_fan *f)
+{
+    int od = -1, fc = -1, k, dir_state = 0;
+    memset(f, 0, sizeof *f);
+    if (d->dev < 0) dir_state = -1;
+    else if ((od = openat(d->dev, "gpu_od", O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) < 0) dir_state = errno == ENOENT ? 0 : -1;
+    else if ((fc = openat(od, "fan_ctrl", O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) < 0) dir_state = errno == ENOENT ? 0 : -1;
+    else dir_state = 1;
+    for (k = 0; k < BC_FAN_FILES; k++) {
+        int fd;
+        size_t n = 0;
+        ssize_t r = 0;
+        if (dir_state <= 0) { f->state[k] = dir_state; continue; }
+        if ((fd = openat(fc, bc_fan_names[k], O_RDONLY | O_CLOEXEC | O_NOCTTY | O_NONBLOCK | O_NOFOLLOW)) < 0) {
+            f->state[k] = errno == ENOENT ? 0 : -1;
+            continue;
+        }
+        while (n < BC_FAN_TEXT && (r = read(fd, f->text[k] + n, BC_FAN_TEXT - n)) > 0) n += (size_t)r;
+        close(fd);
+        if (r < 0 || n >= BC_FAN_TEXT) { f->state[k] = -1; f->text[k][0] = 0; continue; }   /* a read error, or too long to compare */
+        f->text[k][n] = 0;
+        f->state[k] = 1;
+    }
+    if (fc >= 0) close(fc);
+    if (od >= 0) close(od);
+}

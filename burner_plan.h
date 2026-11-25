@@ -35,7 +35,10 @@
  * such a value sits in the table (the owner's card: LACT's -121 mV, below the -110 mV floor), every OverDrive change
  * that does not set it is refused; a power limit alone needs no commit and still works. The memory clock's lowest
  * value ("0:") is read too: amdgpu assigns a highest memory clock BEFORE it refuses one below the lowest, so the
- * refused value would stay in its staged table; the planner refuses it first.
+ * refused value would stay in its staged table; the planner refuses it first. The OverDrive fan settings
+ * (gpu_od/fan_ctrl) are in the same table and the commit sends them too; SRS never sets them and has no limits for
+ * them yet, so the service only makes sure they did not change between the start of its plan and its commit
+ * (bp_fan_changed: another program staged a fan value meanwhile = "foreign-value").
  *
  * Based on Tux Burner (Copyright (C) 2026 Eugene Flanagin, a fork of PenguinBurner by jpietek; both
  * GPL-3.0-or-later): the range check, floor, overvolt refusal and clock ceiling of tux-burnerd's amdgpu.rs and
@@ -125,6 +128,11 @@ int bp_restore(const bc_card *now, const bc_card *before, const bp_limits *L, co
    outside: why lists each with its reason. staged = 1 (right before the commit): p's own values must show in t as
    staged, else another program changed the table: -1 too, why says which */
 int bp_carried(const bc_card *t, const bp_limits *L, const bp_plan *p, int staged, int *nc, bp_carry *out, char *why, size_t n);
+/* the OverDrive fan settings (gpu_od/fan_ctrl, raw text) at the start of a plan (was) and right before a commit
+   (now). A commit sends them to the card too, and SRS never sets them, so any difference means another program
+   staged a fan value meanwhile: returns how many files differ (one that appeared, vanished or cannot be read now
+   counts: fail closed) and why names each with its old and new value ("" and 0 = unchanged) */
+int bp_fan_changed(const bc_fan *was, const bc_fan *now, char *why, size_t n);
 /* the carried values as plain text: "memory clock (lowest) 1375 MHz, voltage offset -50 mV" ("" = none) */
 void bp_carry_text(const bp_carry *c, int nc, char *b, size_t n);
 /* does a power limit that reads got W after want W was written count as taken? Up to the firmware's message limit

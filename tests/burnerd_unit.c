@@ -418,6 +418,46 @@ int main(void)
         checks++;
         if (c.mclk_min_mhz != 97 || c.sclk_min_mhz != 500 || c.sclk_max_mhz != 2900) { printf("  FAIL  RDNA 3 lowest clocks: %d %d\n", c.mclk_min_mhz, c.sclk_min_mhz); fails++; }
     }
+    {   /* the OverDrive fan settings: any change between the start of a plan and its commit is named (fail closed) */
+        static bc_fan a, b;
+        char why[600];
+        int k;
+        memset(&a, 0, sizeof a);
+        a.state[3] = 1;
+        snprintf(a.text[3], sizeof a.text[3], "FAN_MINIMUM_PWM:\n25\nOD_RANGE:\nMINIMUM_PWM: 0 100\n");
+        a.state[0] = 1;
+        snprintf(a.text[0], sizeof a.text[0], "OD_FAN_CURVE:\n0: 40C 20%%\n1: 50C 35%%\nOD_RANGE:\nFAN_CURVE(hotspot temp): 25C 110C\n");
+        b = a;
+        checks++;
+        if (bp_fan_changed(&a, &b, why, sizeof why) || why[0]) { printf("  FAIL  unchanged fan settings counted as changed: %s\n", why); fails++; }
+        snprintf(b.text[3], sizeof b.text[3], "FAN_MINIMUM_PWM:\n40\nOD_RANGE:\nMINIMUM_PWM: 0 100\n");
+        checks++;
+        if (bp_fan_changed(&a, &b, why, sizeof why) != 1 || !strstr(why, "fan_minimum_pwm (was 25, now 40)")) { printf("  FAIL  a changed minimum PWM: %s\n", why); fails++; }
+        b = a;
+        snprintf(b.text[0], sizeof b.text[0], "OD_FAN_CURVE:\n0: 40C 20%%\n1: 55C 35%%\nOD_RANGE:\nFAN_CURVE(hotspot temp): 25C 110C\n");
+        checks++;
+        if (bp_fan_changed(&a, &b, why, sizeof why) != 1 || !strstr(why, "fan_curve (was 0: 40C 20%, 1: 50C 35%, now 0: 40C 20%, 1: 55C 35%)")) { printf("  FAIL  a changed fan curve: %s\n", why); fails++; }
+        b = a;
+        b.state[3] = -1; b.text[3][0] = 0;
+        b.state[5] = 1; snprintf(b.text[5], sizeof b.text[5], "FAN_ZERO_RPM_ENABLE:\n1\n");
+        b.state[0] = 0; b.text[0][0] = 0;
+        checks++;
+        if (bp_fan_changed(&a, &b, why, sizeof why) != 3 || !strstr(why, "fan_minimum_pwm (cannot be read") || !strstr(why, "fan_zero_rpm_enable (appeared")
+            || !strstr(why, "fan_curve (gone")) { printf("  FAIL  unreadable / appeared / gone fan files: %s\n", why); fails++; }
+        a.state[3] = b.state[3] = -1;
+        a.text[3][0] = b.text[3][0] = 0;
+        b.state[5] = 0; b.text[5][0] = 0; b.state[0] = 1; snprintf(b.text[0], sizeof b.text[0], "%s", a.text[0]);
+        checks++;
+        if (bp_fan_changed(&a, &b, why, sizeof why) != 1) { printf("  FAIL  a fan file unreadable at both reads must still refuse: %s\n", why); fails++; }
+        memset(&a, 0, sizeof a);
+        memset(&b, 0, sizeof b);
+        checks++;
+        if (bp_fan_changed(&a, &b, why, sizeof why)) { printf("  FAIL  a card without fan settings: %s\n", why); fails++; }
+        for (k = 0; k < BC_FAN_FILES; k++) { a.state[k] = b.state[k] = 1; memset(a.text[k], 'x', BC_FAN_TEXT - 1); memset(b.text[k], 'x', BC_FAN_TEXT - 1); }
+        b.text[6][BC_FAN_TEXT - 2] = 'y';
+        checks++;
+        if (bp_fan_changed(&a, &b, why, sizeof why) != 1 || strlen(why) >= sizeof why) { printf("  FAIL  long fan text: %s\n", why); fails++; }
+    }
     od("", BC_OD_NONE, N, N, N, N);
     od("OD_VDDGFX_OFFSET:\n99999999999999999999mV\n", BC_OD_NONE, N, N, N, N);
     od("garbage\n\n\n:::\nOD_\n", BC_OD_NONE, N, N, N, N);

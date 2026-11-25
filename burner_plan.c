@@ -379,3 +379,49 @@ int bp_restore(const bc_card *now, const bc_card *before, const bp_limits *L, co
             snprintf(r->w[i].text, sizeof r->w[i].text, "%lld", before->cap_uw);
     return 0;
 }
+
+/* the value lines of a fan file (between its heading and OD_RANGE), on one line: "0: 25C 15%, 1: 45C 30%" */
+static void fan_value(const char *t, char *b, size_t n)
+{
+    size_t o = 0;
+    int first = 1;
+    if (n) b[0] = 0;
+    t += strcspn(t, "\n");                       /* the heading ("FAN_MINIMUM_PWM:") */
+    while (*t == '\n') t++;
+    while (*t && strncmp(t, "OD_RANGE", 8) && o + 1 < n) {
+        size_t l = strcspn(t, "\n"), i;
+        if (l) {
+            if (!first && o + 2 < n) { b[o++] = ','; b[o++] = ' '; }
+            for (i = 0; i < l && o + 1 < n; i++) b[o++] = t[i] >= 0x20 && t[i] < 0x7f ? t[i] : '?';
+            first = 0;
+        }
+        t += l;
+        while (*t == '\n') t++;
+    }
+    if (n) b[o < n ? o : n - 1] = 0;
+}
+
+int bp_fan_changed(const bc_fan *was, const bc_fan *now, char *why, size_t n)
+{
+    size_t o = 0;
+    int k, bad = 0;
+    if (n) why[0] = 0;
+    for (k = 0; k < BC_FAN_FILES; k++) {
+        char a[120], b[120], one[300];
+        if (was->state[k] == 1 && now->state[k] == 1 && !strcmp(was->text[k], now->text[k])) continue;
+        if (was->state[k] == 0 && now->state[k] == 0) continue;
+        bad++;
+        if (now->state[k] == -1) snprintf(one, sizeof one, "%s (cannot be read, so SRS cannot tell whether it changed)", bc_fan_names[k]);
+        else if (was->state[k] == -1) snprintf(one, sizeof one, "%s (it could not be read at the start)", bc_fan_names[k]);
+        else if (now->state[k] == 0) snprintf(one, sizeof one, "%s (gone since the start)", bc_fan_names[k]);
+        else if (was->state[k] == 0) snprintf(one, sizeof one, "%s (appeared since the start)", bc_fan_names[k]);
+        else {
+            fan_value(was->text[k], a, sizeof a);
+            fan_value(now->text[k], b, sizeof b);
+            if (strcmp(a, b)) snprintf(one, sizeof one, "%s (was %s, now %s)", bc_fan_names[k], a, b);
+            else snprintf(one, sizeof one, "%s (its text changed)", bc_fan_names[k]);
+        }
+        if (o < n) o += (size_t)snprintf(why + o, n - o, "%s%s", o ? "; " : "", one);
+    }
+    return bad;
+}
