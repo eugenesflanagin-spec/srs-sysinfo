@@ -84,11 +84,12 @@ static int write_one(const bd_ctx *ctx, const bc_card *g, int file, const char *
     return err;
 }
 
-/* the card again, freshly read (woken if needed); 0 = found */
+/* the card again, freshly read; 0 = found. Never with wake: a card the kernel has powered down is not read (that would
+   wake it, and every other sleeping card with it); the planner then refuses a change to it */
 static int reread(const bd_ctx *ctx, const char *pci, bc_card *out)
 {
     bc_card cards[BC_MAXGPU];
-    int n = bc_cards(ctx->root, cards, BC_MAXGPU, 1), i;
+    int n = bc_cards(ctx->root, cards, BC_MAXGPU, 0), i;
     for (i = 0; i < n; i++) if (!strcmp(cards[i].pci, pci)) { *out = cards[i]; return 0; }
     return -1;
 }

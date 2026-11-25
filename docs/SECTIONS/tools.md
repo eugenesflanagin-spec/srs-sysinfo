@@ -1147,7 +1147,7 @@ SRS will not change what LACT has saved.
 | "This card has no OverDrive controls SRS can use here." | An AMD card whose driver shows no tuning table: OverDrive is switched on with the kernel option `amdgpu.ppfeaturemask` |
 | "This card uses the older OverDrive table ..." | An older AMD card (before RDNA 3) that lists clock and voltage points instead of offsets. Not supported yet |
 | "NVIDIA cards have no settings SRS can read by itself." | NVIDIA support in SRS's GPU service comes in a later version |
-| "This card is asleep ..." | A second graphics card that the kernel powered down to save energy. Neither SRS nor its service wakes it just to read it; `sysreport-search burner status --wake` reads it anyway. (A change wakes it: the service reads a card before it changes it) |
+| "This card is asleep ..." | A second graphics card that the kernel powered down to save energy. Neither SRS nor its service wakes it just to read it; `sysreport-search burner status --wake` reads it anyway. The service does not wake it to change it either: a change to a sleeping card is refused |
 
 **Healthy / typical values.** On a card nobody has tuned: voltage offset `0 mV`, core clock offset `0 MHz`,
 power limit = the factory setting. An example of a tuned card, the one SRS's tests are modelled on (a Radeon

@@ -296,8 +296,7 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
         }
         if (rq->method == BDM_APPLY_SETTINGS && !rq->want.has_vo && !rq->want.has_sclk && !rq->want.has_mclk && !rq->want.has_power)
             FAIL("gpu_apply_settings needs at least one of voltage_offset_mv, sclk_offset_mhz, mclk_max_mhz, power_limit_w");
-        rq->want.reset = rq->method == BDM_RESET_DEFAULTS;
-        rq->wake = 1;   /* a change wakes the card anyway; it must be read first */
+        rq->want.reset = rq->method == BDM_RESET_DEFAULTS;   /* a change never wakes a sleeping card: it is refused */
     }
     return 0;
 }

@@ -1518,7 +1518,7 @@ one outside the limits). The answer lists `writes` (each with its `result`), `be
 
 A refusal is `{"ok":false,"error":"<a sentence>","code":"..."}` with the codes `not-set-up`, `not-allowed`,
 `bad-settings`, `bad-request`, `no-card`, `too-long`, `busy`, and for changes `no-agreement`, `bad-limits`,
-`other-service`, `wrong-card`, `not-supported`, `lact-running`, `no-range`, `out-of-range`, `below-floor`,
+`other-service`, `wrong-card`, `asleep` (a sleeping card is not woken to be changed), `not-supported`, `lact-running`, `no-range`, `out-of-range`, `below-floor`,
 `overvolt`, `above-ceiling`, `needs-confirmation`, `write-failed`, `read-back`.
 
 Exit codes: 0 done; 1 it could not be done (also a limit past its default without `--i-accept-the-risk`); 2 a wrong

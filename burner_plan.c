@@ -121,7 +121,9 @@ int bp_make(const bc_card *g, const bp_limits *L, const bp_want *w, int lact_run
     if (strcmp(g->vendor, "amd") || strcmp(g->driver, "amdgpu"))
         REFUSE("not-supported", "SRS changes settings only on AMD cards with the amdgpu driver in this version; this card is %s (driver %s)",
                g->vendor, g->driver[0] ? g->driver : "none");
-    if (g->asleep) REFUSE("not-supported", "the card is asleep (powered down by the kernel) and was not read");
+    if (g->asleep)
+        REFUSE("asleep", "the card is asleep (powered down by the kernel to save energy). SRS does not wake a card to change it; "
+               "use the card (or read it with --wake) and try again");
     if (g->od == BC_OD_OLDER)
         REFUSE("not-supported", "this card has the older OverDrive table (clock and voltage points); SRS does not change it yet");
     if (g->od == BC_OD_UNREADABLE) REFUSE("not-supported", "the card's OverDrive table cannot be read");

@@ -103,8 +103,8 @@ void gtune_read(gtune_status *st, int wake);
 /* the card shown by default: the first one with tuning controls, else the first; -1 = no graphics card */
 int  gtune_pick(const gtune_status *st);
 int  gtune_find_pci(const gtune_status *st, const char *pci);
-/* could a setting be changed from here? Always 0 in this version (srs-burnerd only reads yet); why says the first
-   thing missing, so the steps still to take are named */
+/* could a setting be changed from here? Always 0 in this build (the window's and command line's controls come in 3.0
+   phase 4, even though srs-burnerd can already change AMD settings); why says the first thing missing */
 int  gtune_can_write(const gtune_status *st, int idx, char *why, size_t n);
 /* the page / "gpu-tune status" text: one card (idx) or every card (idx < 0) */
 void gtune_render(srs_out *o, const gtune_status *st, int idx);

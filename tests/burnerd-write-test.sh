@@ -377,6 +377,13 @@ sys.exit(0 if ok else 1)' "$w1" && [ "$(grep -c '"ok":true' "$TMP/par")" = 3 ] \
     && ok "three requests at the same moment (writes slowed to 40 ms): each one's writes in one piece, never mixed ($w1)" || { bad "interleaved writes: $w1"; cat "$TMP/par"; }
 start || exit 1
 
+echo "== a sleeping card is never woken to be changed"
+fixture; printf 'suspended\n' >"$DRM/card2/device/power/runtime_status"
+ask "{\"method\":\"gpu_apply_voltage_offset\",$ID2,\"voltage_offset_mv\":-100}" >"$TMP/a.json"
+refused asleep "does not wake" "a change to a card the kernel powered down: refused (asleep), nothing written"
+w gpu_apply_voltage_offset '"voltage_offset_mv":-100'; wrote "vo -100|c" "a change to the awake card beside it goes through (the sleeping one is not read)"
+fixture
+
 echo "== another GPU service"
 fixture; : >"$R/run/tux-burnerd.sock"
 w gpu_apply_voltage_offset '"voltage_offset_mv":-100'; refused other-service "tux-burnerd" "Tux Burner's service running: every change refused (two services must not write one card)"
@@ -403,6 +410,9 @@ if [ -n "$CLI" ]; then
     SRS_BURNERD_SOCKET=$SOCK "$CLI" burner plan --pci 0000:03:00.0 --voltage-offset -100 >"$TMP/plan.txt" 2>&1; rc=$?
     w gpu_apply_voltage_offset '"voltage_offset_mv":-100'
     [ $rc = 1 ] && grep -q "LACT is running" "$TMP/plan.txt" && js "$TMP/a.json" "d['code'] == 'lact-running'" && ok "LACT running: the plan says the service would refuse (exit 1), and the service does" || { bad "plan with LACT: exit $rc"; cat "$TMP/plan.txt"; }
+    fixture; : >"$R/run/tux-burnerd.sock"
+    SRS_BURNERD_SOCKET=$SOCK "$CLI" burner plan --pci 0000:03:00.0 --voltage-offset -100 --json >"$TMP/plan.json" 2>&1; rc=$?
+    [ $rc = 1 ] && js "$TMP/plan.json" "d['refused']['code'] == 'other-service'" && ok "Tux Burner's service running: the plan says other-service (exit 1), as the service would" || { bad "plan with tux-burnerd: exit $rc"; cat "$TMP/plan.json"; }
     fixture
 fi
 

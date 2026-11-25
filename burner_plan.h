@@ -16,7 +16,7 @@
  *     (power1_cap_default), the request must carry "above_factory_power": true;
  *   - the LACT gate: while LACT runs, a change is refused unless the request carries "override_lact": true;
  *   - only what is clearly handled: an AMD card with the newer OverDrive table; RDNA 3's highest-clock value, the
- *     older table, a sleeping card and a missing range are refused.
+ *     older table, a sleeping card (it is not woken to be changed) and a missing range are refused.
  * The write order (design 2.9, from Tux Burner's plan.py): memory clock, core clock, voltage, commit, power limit
  * last (a commit can reset the power limit on SMU 14). "Back to factory settings": r, c, then the factory power limit.
  *

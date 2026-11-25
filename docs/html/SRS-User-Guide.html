@@ -3571,8 +3571,8 @@ there.</p>
 many processors and graphics cards are already at or near their own
 maximum (often 89-110 °C): the chip then slows itself down, and with
 poor cooling, worn thermal paste or an overclock a fault becomes more
-likely. The chip's own protection stays on; SRS never changes clocks,
-voltages or fans.</li>
+likely. The chip's own protection stays on; the burn-in never changes
+clocks, voltages or fans.</li>
 <li><strong>Yes, I accept the risk</strong> is remembered for both
 limits (<code>Accepted High Temperature Limits=1</code> in
 <code>SRSDEF.ini</code>). <strong>No</strong> (the default) puts both
@@ -4455,10 +4455,10 @@ GPU works at full load and that an unstable GPU overclock or undervolt
 can crash the PC or the display driver under that load. The work is cut
 into pieces of about 25 ms, one at a time, so the desktop stays usable;
 a GPU that stops answering ends the run cleanly with the results so far;
-Stop ends it at once. SRS never changes clocks, voltages or fans, and
-keeps Vulkan overlays such as MangoHud out of the run. Vulkan is loaded
-when needed: without it the window says "not available" and the rest of
-SRS works as before. The result is saved to
+Stop ends it at once. The benchmark never changes clocks, voltages or
+fans, and keeps Vulkan overlays such as MangoHud out of the run. Vulkan
+is loaded when needed: without it the window says "not available" and
+the rest of SRS works as before. The result is saved to
 <code>~/.cache/srs/bench-gpu.txt</code> and added to the <a
 href="#user-guide--910-benchmark-history">Benchmark History</a>. Tested on a
 software GPU only - see the note at the start of this chapter.</p>
@@ -4582,11 +4582,13 @@ and the others go on; the verdict (PASS / FAIL) comes from the cards
 that ran, with a note saying how many could not start (if none could
 start, the run says that); a bigger matrix that does not fit in a small
 card's memory just keeps the size that worked.</p>
-<p><strong>SRS never changes clocks, voltages or fans</strong> - it only
-reads them. GPU Burnin does not start while Stress &amp; Burnin or
-another benchmark runs, and Stress &amp; Burnin does not start until it
-has finished (its status line says "not started" and why). The result is
-saved to <code>~/.cache/srs/bench-gpuburn.txt</code> and added to the <a
+<p><strong>GPU Burnin never changes clocks, voltages or fans</strong> -
+it only reads them (only SRS's GPU service changes GPU settings, <a
+href="#user-guide--923-gpu-tuning-read-only">9.23</a>). GPU Burnin does not start
+while Stress &amp; Burnin or another benchmark runs, and Stress &amp;
+Burnin does not start until it has finished (its status line says "not
+started" and why). The result is saved to
+<code>~/.cache/srs/bench-gpuburn.txt</code> and added to the <a
 href="#user-guide--910-benchmark-history">Benchmark History</a>. The idea of
 comparing every result with the first one comes from gpu-burn by Ville
 Timonen; the code is SRS's own. Tested on the author's real card with
@@ -5318,10 +5320,11 @@ it answers nobody, not even root. It looks at the list again before
 every answer, so taking a user off works at once. Removing the SRS
 package switches the service off; the list stays in
 <code>/etc/srs-burner/</code> until you delete it. It never wakes a card
-the kernel has powered down just to look at it. It runs with <strong>no
-special rights</strong> beyond being root (no capabilities), no network,
-and a read-only view of the disk except the card's device files. Full
-details: <code>man 8 srs-burnerd</code>.</p>
+the kernel has powered down - not to look at it, and not to change it (a
+change to a sleeping card is refused). It runs with <strong>no special
+rights</strong> beyond being root (no capabilities), no network, and a
+read-only view of the disk except the card's device files. Full details:
+<code>man 8 srs-burnerd</code>.</p>
 <p><em>If something is wrong,</em> the <strong>Changing
 Settings</strong> part says what, in plain words (not set up, not
 allowed, changes locked, the service is from another SRS version and
@@ -33401,8 +33404,9 @@ points instead of offsets. Not supported yet</td>
 <td>"This card is asleep ..."</td>
 <td>A second graphics card that the kernel powered down to save energy.
 Neither SRS nor its service wakes it just to read it;
-<code>sysreport-search burner status --wake</code> reads it anyway. (A
-change wakes it: the service reads a card before it changes it)</td>
+<code>sysreport-search burner status --wake</code> reads it anyway. The
+service does not wake it to change it either: a change to a sleeping
+card is refused</td>
 </tr>
 </tbody>
 </table>
@@ -39543,7 +39547,8 @@ the codes <code>not-set-up</code>, <code>not-allowed</code>,
 <code>bad-settings</code>, <code>bad-request</code>,
 <code>no-card</code>, <code>too-long</code>, <code>busy</code>, and for
 changes <code>no-agreement</code>, <code>bad-limits</code>,
-<code>other-service</code>, <code>wrong-card</code>,
+<code>other-service</code>, <code>wrong-card</code>, <code>asleep</code>
+(a sleeping card is not woken to be changed),
 <code>not-supported</code>, <code>lact-running</code>,
 <code>no-range</code>, <code>out-of-range</code>,
 <code>below-floor</code>, <code>overvolt</code>,

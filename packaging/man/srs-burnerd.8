@@ -63,7 +63,9 @@ Tux Burner's service is not running (two GPU services must not change one card).
 .IP 3. 4
 The card: the service finds it itself under /sys/class/drm by the request's PCI address and compares its
 four PCI ids (vendor, device, subsystem vendor, subsystem device) with the request's. A request can never
-carry a path, a command or a limit.
+carry a path, a command or a limit. A card the kernel has powered down is not woken: a change to it is refused
+(code
+.BR asleep ).
 .IP 4. 4
 .B LACT:
 while LACT's service runs, a change is refused unless the request says

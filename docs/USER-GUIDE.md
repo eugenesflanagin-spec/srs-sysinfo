@@ -1957,8 +1957,8 @@ want the test to keep going there.
 - The first time you set either limit above 100, SRS asks once: **Stop limits over 100 °C: at your own
   risk**. Above 100 °C many processors and graphics cards are already at or near their own maximum
   (often 89-110 °C): the chip then slows itself down, and with poor cooling, worn thermal paste or an
-  overclock a fault becomes more likely. The chip's own protection stays on; SRS never changes clocks,
-  voltages or fans.
+  overclock a fault becomes more likely. The chip's own protection stays on; the burn-in never changes
+  clocks, voltages or fans.
 - **Yes, I accept the risk** is remembered for both limits (`Accepted High Temperature Limits=1` in
   `SRSDEF.ini`). **No** (the default) puts both limits back to 100.
 - A limit over 100 in `SRSDEF.ini` without that yes is read as 100.
@@ -2554,7 +2554,7 @@ card; run [GPU Burnin](#918-gpu-burnin) to check.
 and says that the GPU works at full load and that an unstable GPU overclock or undervolt can crash
 the PC or the display driver under that load. The work is cut into pieces of about 25 ms, one at a
 time, so the desktop stays usable; a GPU that stops answering ends the run cleanly with the results
-so far; Stop ends it at once. SRS never changes clocks, voltages or fans, and keeps Vulkan overlays
+so far; Stop ends it at once. The benchmark never changes clocks, voltages or fans, and keeps Vulkan overlays
 such as MangoHud out of the run. Vulkan is loaded when needed: without it the window says "not
 available" and the rest of SRS works as before. The result is saved to
 `~/.cache/srs/bench-gpu.txt` and added to the [Benchmark History](#910-benchmark-history). Tested
@@ -2647,7 +2647,8 @@ it cannot do FP64) is marked **COULD NOT START** in the table and the others go 
 could start, the run says that); a bigger matrix that does not fit in a small card's
 memory just keeps the size that worked.
 
-**SRS never changes clocks, voltages or fans** - it only reads them. GPU Burnin does not start
+**GPU Burnin never changes clocks, voltages or fans** - it only reads them (only SRS's GPU service changes GPU
+settings, [9.23](#923-gpu-tuning-read-only)). GPU Burnin does not start
 while Stress & Burnin or another benchmark runs, and Stress & Burnin does not start until it has finished (its status line says "not started" and why).
 The result is saved to `~/.cache/srs/bench-gpuburn.txt` and added to the
 [Benchmark History](#910-benchmark-history). The idea of comparing every result with the first
@@ -3071,7 +3072,8 @@ start-up profile. These come in later 3.0 builds.
 *Who may ask.* It answers only the users on its list (in `/etc/srs-burner/srs-burnerd.conf`); with nobody on the
 list it answers nobody, not even root. It looks at the list again before every answer, so taking a user off works
 at once. Removing the SRS package switches the service off; the list stays in `/etc/srs-burner/` until you delete
-it. It never wakes a card the kernel has powered down just to look at it. It runs with **no special rights** beyond
+it. It never wakes a card the kernel has powered down - not to look at it, and not to change it (a change to a
+sleeping card is refused). It runs with **no special rights** beyond
 being root (no capabilities), no network, and a read-only view of the disk except the card's device files. Full
 details: `man 8 srs-burnerd`.
 

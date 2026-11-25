@@ -53,7 +53,7 @@ static void wreq(const char *line, const char *want_err, int method)
     checks++;
     if (want_err) {
         if (!rc || !strstr(err, want_err)) { printf("  FAIL  %s -> %s (wanted '%s')\n", line, rc ? err : "accepted", want_err); fails++; }
-    } else if (rc || rq.method != method || !rq.has_pci || !rq.wake) {
+    } else if (rc || rq.method != method || !rq.has_pci || rq.wake) {
         printf("  FAIL  %s -> %s\n", line, rc ? err : "wrong method"); fails++;
     }
 }
@@ -126,7 +126,7 @@ static void plan_tests(void)
     g.cap_default_w = 304; g.cap_max_w = BC_NONE;
     plan(&g, &L, W(w.has_power = 1, w.power_w = 250), 0, NULL, "no-range");          /* Tux Burner skipped the check */
     card9070(&g);
-    g.asleep = 1; plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -50), 0, NULL, "not-supported"); g.asleep = 0;
+    g.asleep = 1; plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -50), 0, NULL, "asleep"); g.asleep = 0;
     g.od = BC_OD_OLDER; plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -50), 0, NULL, "not-supported"); g.od = BC_OD_OFFSETS;
     r3 = g; r3.sclk_off_mhz = BC_NONE; r3.r_sclk[0] = r3.r_sclk[1] = BC_NONE; r3.sclk_max_mhz = 2900; r3.r_sclk_abs[0] = 500; r3.r_sclk_abs[1] = 5000;
     plan(&r3, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 100), 0, NULL, "not-supported");
@@ -248,7 +248,7 @@ int main(void)
         if (bd_parse("{\"method\":\"gpu_apply_settings\"," ID ",\"voltage_offset_mv\":-50,\"sclk_offset_mhz\":200,\"mclk_max_mhz\":1300,\"power_limit_w\":280}",
                      strlen("{\"method\":\"gpu_apply_settings\"," ID ",\"voltage_offset_mv\":-50,\"sclk_offset_mhz\":200,\"mclk_max_mhz\":1300,\"power_limit_w\":280}"), &rq, err, sizeof err) ||
             !rq.want.has_vo || rq.want.vo_mv != -50 || rq.want.sclk_off_mhz != 200 || rq.want.mclk_max_mhz != 1300 || rq.want.power_w != 280 ||
-            rq.vendor_id != 0x1002 || rq.device_id != 0x7550 || rq.sub_vendor != 0x1eae || rq.sub_device != 0x8811 || !rq.wake || rq.want.override_lact) {
+            rq.vendor_id != 0x1002 || rq.device_id != 0x7550 || rq.sub_vendor != 0x1eae || rq.sub_device != 0x8811 || rq.wake || rq.want.override_lact) {
             printf("  FAIL  gpu_apply_settings values: %s\n", err); fails++;
         }
     }

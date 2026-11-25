@@ -1030,6 +1030,16 @@ int gtune_plan(FILE *f, int json, const char *pci, const bp_want *w, int wake)
     }
     lact = bc_lact_running(t_root());
     rc = bp_make(g, &L, w, lact, &p, &code, msg, sizeof msg);
+    {   /* the service's other refusal that does not depend on the values: another GPU service (burnerd_write.c) */
+        struct stat sb;
+        char tp[300];
+        if (!rc && !stat(t_path(tp, sizeof tp, "/run/tux-burnerd.sock"), &sb)) {
+            rc = -1;
+            code = "other-service";
+            snprintf(msg, sizeof msg, "Tux Burner's service (tux-burnerd) is running too; the service refuses every change while it runs. "
+                                      "Stop it first: sudo systemctl disable --now tux-burnerd.service");
+        }
+    }
     if (!rc && locked) { rc = -1; code = "bad-limits"; snprintf(msg, sizeof msg, "the service refuses every change: %s", why); }
     if (!rc && st->svc.state == GSD_RUNNING && strcmp(st->svc.mode, "tuning")) {
         rc = -1;

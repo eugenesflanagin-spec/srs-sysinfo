@@ -110,7 +110,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   - **Service hardening for writes:** still **no capabilities**; `/sys` read-only except its device tree, the
     kernel's tunables under `/proc` read-only, a state folder `/var/lib/srs-burnerd` (`StateDirectory=`);
     `systemd-analyze security`: 1.1, "OK". A refused caller's request is read away before the socket is closed.
-  - Not supported yet (refused): RDNA 3's highest core clock, older OverDrive tables, NVIDIA and Intel cards; the
+  - Not supported yet (refused): RDNA 3's highest core clock, older OverDrive tables, NVIDIA and Intel cards, a card
+    the kernel has powered down (it is not woken to be changed, and no other sleeping card is read); the
     tuning session with automatic return, the reset watch, profiles, the fan curve (later 3.0 phases).
   - **Tested** only on made-up cards (a made-up amdgpu driver that behaves like the kernel's and records every
     write), never on a real GPU; the first real write is the owner's check (design 6.4). Please report what you see

@@ -100,7 +100,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     if (size > BD_MAX_LINE + 16) return 0;
     if (!bd_parse((const char *)data, size, &rq, err, sizeof err)) {
         if (rq.method < BDM_STATUS || rq.method > BDM_RESET_DEFAULTS) abort();
-        if (BDM_IS_WRITE(rq.method) && (!rq.has_pci || !rq.wake)) abort();   /* a write always names its card */
+        if (BDM_IS_WRITE(rq.method) && (!rq.has_pci || rq.wake)) abort();   /* a write names its card and never wakes one */
         if (rq.has_pci && !bc_pci_ok(rq.pci)) abort();
     } else if (!err[0]) abort();   /* a refusal always says why */
     if (!root[0]) make_root();
