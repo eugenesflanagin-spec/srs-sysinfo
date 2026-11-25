@@ -3050,7 +3050,12 @@ nothing is written):
    LACT's -121 mV, below the -110 mV floor - SRS refuses every voltage, clock or memory-clock change that does not
    set that value too. Set the voltage offset inside the limits in the same change, or use back to factory
    settings. **Power-limit changes still work** (they need no commit). A successful answer lists the other values
-   that went along. (The card's OverDrive fan settings are part of the same table; this build does not read them.)
+   that went along. **The card's OverDrive fan settings** (fan curve, minimum fan speed, zero RPM and the others) are
+   part of the same table and go to the card with every commit too. SRS never changes them, so it reads them at the
+   start of a change and again right before the commit; if another program changed one in between (or one cannot be
+   read), SRS does not commit and names the setting with its old and new value. A fan setting another program
+   changed *before* the change started cannot be told apart from the one the card runs (the driver only shows the
+   staged values), so it would go along: close fan tools while you change a card's settings.
 
 *How it writes.* One change at a time; the kernel's own commands in a fixed order - memory clock, core clock
 offset, voltage offset, commit, power limit last (on some cards a commit resets the power limit, so the service
@@ -3059,7 +3064,12 @@ commit puts them on the card - and the driver's file shows the staged values, no
 service stages and commits every value you ask for, and trusts the driver's answer to the commit. If the driver
 refuses a value or the commit, **nothing reached the card**; the service puts the staged values back to what they
 were (without committing; also a refused one - the driver can keep part of a refused memory clock), so its values do not wait in the driver for somebody else's commit, and tells you if
-that did not work. Then it **reads every value back** (above the factory power limit the driver keeps whole
+that did not work. It puts back exactly what the driver held before, even LACT's -121 mV on my card (below the
+floor): that is only staged, never committed, so nothing new reaches the card. Only SRS's own values are put back;
+if another program changed one of them in the meantime, putting it back replaces that program's value too, and the
+answer says so. If the driver refuses a **power limit**, SRS reads the power limit again - the driver sets the
+card's own firmware limit before the step that can fail, so it may have moved - and if it moved, SRS writes the
+earlier value back and tells you what the card reads now. Then it **reads every value back** (above the factory power limit the driver keeps whole
 percent of the firmware's own limit, which it does not show - often the factory limit - so 330 W on a 304 W card can
 read 328 W; up to one such step lower counts as taken, never more than asked). If one does not read as written, the change fails ("another program may be
 changing this card") and the earlier values are put back - but never a value outside SRS's limits. Example: my

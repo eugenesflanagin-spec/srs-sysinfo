@@ -159,7 +159,7 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
       LACT's -121 mV, below the -110 mV floor - SRS refuses every voltage, clock or memory-clock change that does not
       set that value too; **power-limit changes still work** (no commit). A successful answer lists the other values
       the commit sent along (`also_committed`, and in its note); `burner plan` shows them. The OverDrive fan
-      settings belong to the same table and are committed too; this build does not read them.
+      settings belong to the same table and are committed too (they are checked since the follow-ups below).
     - **A refused memory clock can stay in the driver.** amdgpu assigns a highest memory clock before it refuses one
       below the lowest (the owner's card: lowest and highest both 1375 MHz), so a refused `m 1 N` changed the staged
       table while the answer said nothing was staged. The planner now reads the lowest memory clock (`OD_MCLK` `0:`)
@@ -171,11 +171,38 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
       left the ACPI, PNP and PMU folders writable), only the cards' own device folders are writable
       (`ReadWritePaths=-/sys/class/drm/card0/device` .. `card15`, resolved by systemd at the start to the card's
       PCI folder); systemd does not expand patterns such as `pci*`. `systemd-analyze security`: still 1.1, "OK".
+      (Narrowed again in the follow-ups below.)
     - **Power limit above the factory limit:** the driver's step is 1 % of the firmware's own message limit
       (`MsgLimits`, not shown in sysfs), not of the factory limit; the read-back now accepts at most one such step
       lower (at most 1 % of the value read, plus a watt), never higher than asked, never above the card's maximum.
     - Tests: the made-up driver assigns a memory clock before refusing it, as the kernel does, and can play another
       program staging a value mid-change (`FAKE_SYSFS_FOREIGN`); new tests for each of these.
+  - **Follow-ups (phase 3, after the Fable re-check):**
+    - **The fan settings go along with every commit.** amdgpu's `c` also sends the card's OverDrive fan settings
+      (`gpu_od/fan_ctrl`: fan curve, acoustic limits, minimum fan speed, target temperature, zero RPM), which SRS
+      never read. SRS still never sets them, but the service now reads them at the start of a change and again right
+      before every commit (afresh after `r`, which commits the factory ones); if one changed in between - another
+      program staged a fan value - or cannot be read, nothing is committed (`foreign-value`, each file named with its
+      old and new value) and SRS's own lines are staged back. A fan value staged before the change started cannot be
+      told from the one the card runs (the driver shows only its staged table).
+    - **A refused power limit is read again.** amdgpu sets the firmware's own limit before the step that can fail,
+      so a refused power-limit write can still move the limit. The service now reads it again, writes the earlier
+      value back (through the same checks) if it moved, and says what the card reads; it no longer says "the card
+      runs what it ran before" without that read.
+    - **The stage-back message is accurate.** Setting SRS's staged lines back also replaces a value another program
+      staged on one of those lines meanwhile; the answer now says so (it used to say the other program's value was
+      left as it is). Values on other lines and the fan settings are left alone.
+    - **Staging back below the floor is approved** (owner, 2026-11-25): a failed stage or commit stages back exactly
+      what the driver held before, also a value outside SRS's limits such as LACT's -121 mV - only staged, never
+      committed.
+    - **The unit's writable part is narrower again:** instead of the cards' whole PCI folders (with `config`,
+      `remove`, `reset`, `rom`), only `.../device/pp_od_clk_voltage` and `.../device/hwmon` of card0 .. card15 are
+      writable (the whole hwmon folder, also its fan files, because the `hwmonN` number cannot be named; the service
+      writes only `power1_cap` there). Checked with `systemd-analyze verify` and a throwaway user unit that reads its
+      own mount table.
+    - Tests: the made-up driver has fan settings (staged, committed, factory), another program staging one
+      (`FAKE_SYSFS_FOREIGN="N:fan NAME VALUE"`), and a power limit that moves before failing
+      (`cap-moves-then-fails`, `-once`); unit tests for the fan comparison.
 
 ## 2.7.0 - 2026-11-24
 

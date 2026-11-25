@@ -5264,8 +5264,16 @@ voltage, clock or memory-clock change that does not set that value too.
 Set the voltage offset inside the limits in the same change, or use back
 to factory settings. <strong>Power-limit changes still work</strong>
 (they need no commit). A successful answer lists the other values that
-went along. (The card's OverDrive fan settings are part of the same
-table; this build does not read them.)</li>
+went along. <strong>The card's OverDrive fan settings</strong> (fan
+curve, minimum fan speed, zero RPM and the others) are part of the same
+table and go to the card with every commit too. SRS never changes them,
+so it reads them at the start of a change and again right before the
+commit; if another program changed one in between (or one cannot be
+read), SRS does not commit and names the setting with its old and new
+value. A fan setting another program changed <em>before</em> the change
+started cannot be told apart from the one the card runs (the driver only
+shows the staged values), so it would go along: close fan tools while
+you change a card's settings.</li>
 </ol>
 <p><em>How it writes.</em> One change at a time; the kernel's own
 commands in a fixed order - memory clock, core clock offset, voltage
@@ -5279,21 +5287,29 @@ If the driver refuses a value or the commit, <strong>nothing reached the
 card</strong>; the service puts the staged values back to what they were
 (without committing; also a refused one - the driver can keep part of a
 refused memory clock), so its values do not wait in the driver for
-somebody else's commit, and tells you if that did not work. Then it
-<strong>reads every value back</strong> (above the factory power limit
-the driver keeps whole percent of the firmware's own limit, which it
-does not show - often the factory limit - so 330 W on a 304 W card can
-read 328 W; up to one such step lower counts as taken, never more than
-asked). If one does not read as written, the change fails ("another
-program may be changing this card") and the earlier values are put back
-- but never a value outside SRS's limits. Example: my card ran at -121
-mV set by LACT, which is below SRS's -110 mV floor; if a change failed,
-SRS would not write -121 mV back, and it says so. <strong>Back to
-factory settings</strong> uses the driver's own reset (which also resets
-the card's OverDrive fan settings) and then the factory power limit; it
-is never undone - if part of it fails, the answer says what the card
-shows. If the service is stopped in the middle of a change, it finishes
-that change first.</p>
+somebody else's commit, and tells you if that did not work. It puts back
+exactly what the driver held before, even LACT's -121 mV on my card
+(below the floor): that is only staged, never committed, so nothing new
+reaches the card. Only SRS's own values are put back; if another program
+changed one of them in the meantime, putting it back replaces that
+program's value too, and the answer says so. If the driver refuses a
+<strong>power limit</strong>, SRS reads the power limit again - the
+driver sets the card's own firmware limit before the step that can fail,
+so it may have moved - and if it moved, SRS writes the earlier value
+back and tells you what the card reads now. Then it <strong>reads every
+value back</strong> (above the factory power limit the driver keeps
+whole percent of the firmware's own limit, which it does not show -
+often the factory limit - so 330 W on a 304 W card can read 328 W; up to
+one such step lower counts as taken, never more than asked). If one does
+not read as written, the change fails ("another program may be changing
+this card") and the earlier values are put back - but never a value
+outside SRS's limits. Example: my card ran at -121 mV set by LACT, which
+is below SRS's -110 mV floor; if a change failed, SRS would not write
+-121 mV back, and it says so. <strong>Back to factory settings</strong>
+uses the driver's own reset (which also resets the card's OverDrive fan
+settings) and then the factory power limit; it is never undone - if part
+of it fails, the answer says what the card shows. If the service is
+stopped in the middle of a change, it finishes that change first.</p>
 <p><em>Options</em> (administrator):</p>
 <table>
 <thead>
@@ -33461,6 +33477,22 @@ offset of -110 mV or higher), or use back to factory settings. A power
 limit alone still works (it needs no commit)</td>
 </tr>
 <tr>
+<td>"... the card's OverDrive fan settings differ from the start of this
+change ..." (<code>foreign-value</code>)</td>
+<td>Another program (a fan tool, LACT's fan control) changed one of the
+card's fan settings while SRS was writing; the driver's commit would
+have sent it to the card, so SRS did not commit and put its own values
+back. The answer names the setting with its old and new value. Close the
+fan tool and try again. A fan setting that cannot be read is refused the
+same way</td>
+</tr>
+<tr>
+<td>"The driver had moved the power limit anyway ..."</td>
+<td>The driver refused the new power limit but had already set the
+card's own firmware limit on the way. SRS read it again, wrote the
+earlier power limit back and says what the card reads now</td>
+</tr>
+<tr>
 <td>"... below the card's lowest memory clock ..."</td>
 <td>The highest memory clock asked for is below the card's lowest one
 (the <code>0:</code> line under <code>OD_MCLK</code>). The driver would
@@ -39611,19 +39643,34 @@ the commit). So while a value outside SRS's limits sits in the card's
 table - for example LACT's -121 mV, below the -110 mV floor - every
 voltage, clock or memory-clock change that does not set that value is
 refused; a power limit alone (no commit) still works. The OverDrive fan
-settings (<code>gpu_od/fan_ctrl</code>) are part of the same table and
-are committed too; this build does not read them. The writes follow the
-order memory clock, core clock, voltage, commit, power limit. The driver
-stages the first three and its file shows the staged table, so every
-named value is staged and committed, and the commit's answer counts; a
-refused stage or commit leaves the card as it was, and the staged lines
-are set back (staging only; a refused line too, since the driver assigns
-a memory clock before refusing it). An equal power limit is not written.
-Every value is read back (a power limit above factory may read up to one
-step lower: SMU 14 keeps it in whole percent of the firmware's own
-message limit, which the driver does not show, so the step is at most 1
-% of the value read, plus a watt); a failure after the commit puts the
-earlier values back (never one outside the limits).
+settings (<code>gpu_od/fan_ctrl</code>: <code>fan_curve</code>,
+<code>fan_minimum_pwm</code>, the acoustic limits, the target
+temperature, zero RPM) are part of the same table and the commit sends
+them too; SRS never sets them, so it reads them at the start of a change
+and again right before every commit (afresh after <code>r</code>) and
+does not commit if one changed or cannot be read
+(<code>foreign-value</code>, each file named with its old and new
+value). A fan value staged before the change started cannot be told from
+the committed one (the driver shows only its staged table). The writes
+follow the order memory clock, core clock, voltage, commit, power limit.
+The driver stages the first three and its file shows the staged table,
+so every named value is staged and committed, and the commit's answer
+counts; a refused stage or commit leaves the card as it was, and the
+staged lines are set back (staging only; a refused line too, since the
+driver assigns a memory clock before refusing it; exactly what the file
+showed before, also a value below the floor such as LACT's -121 mV,
+which is only staged, never committed - approved 2026-11-25). Only SRS's
+own lines are set back: a value another program staged on one of them
+meanwhile is replaced too (the answer says so), the other lines and the
+fan settings are left alone. A refused power limit is read again, since
+amdgpu sets the firmware's own limit before the step that can fail: if
+it moved, the earlier value is written back (through the same checks)
+and the answer says what the card reads. An equal power limit is not
+written. Every value is read back (a power limit above factory may read
+up to one step lower: SMU 14 keeps it in whole percent of the firmware's
+own message limit, which the driver does not show, so the step is at
+most 1 % of the value read, plus a watt); a failure after the commit
+puts the earlier values back (never one outside the limits).
 <code>gpu_reset_defaults</code> is never undone. One change at a time
 (another waits up to 5 s, then <code>busy</code>); at SIGTERM a running
 change is finished first. The answer lists <code>writes</code> (each

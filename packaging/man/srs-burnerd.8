@@ -1,4 +1,4 @@
-.TH SRS-BURNERD 8 "2026-11-24" "srs-sysinfo 2.99.0" "System Administration"
+.TH SRS-BURNERD 8 "2026-11-25" "srs-sysinfo 2.99.0" "System Administration"
 .\" srs-burnerd.8 - SRS Burner's GPU service.
 .\" SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 .SH NAME
@@ -126,8 +126,23 @@ limits in the same request, or use back to factory settings.
 .B Power-limit changes still work
 (they need no commit). A successful answer lists the other values the commit sent along
 .RB ( also_committed ,
-and in its note). The OverDrive fan settings (gpu_od/fan_ctrl) are part of the same table and are committed too;
-this version does not read them.
+and in its note).
+.B The OverDrive fan settings
+(the files in gpu_od/fan_ctrl: fan_curve, acoustic_limit_rpm_threshold, acoustic_target_rpm_threshold,
+fan_minimum_pwm, fan_target_temperature, fan_zero_rpm_enable, fan_zero_rpm_stop_temperature, those the card has)
+are part of the same table, and the commit sends them too. SRS never sets them and has no limits for them yet, so
+it reads them at the start of a change and again right before every commit (after
+.B r
+afresh, because
+.B r
+puts the factory ones in place and commits them). If one differs \(em another program staged a fan value
+meanwhile \(em or cannot be read, nothing is committed (code
+.BR foreign-value ,
+each file named with its old and new value) and SRS's own lines are staged back. A fan value another program
+staged
+.B before
+the change started cannot be told from the one the card runs (the driver shows only its staged table), so the
+commit sends it along; close fan tools (LACT's fan control, for example) while changing a card's settings.
 .PP
 Then it writes, one request at a time (one lock for the whole request), in this order: memory clock
 .RB ( "m 1 MHZ" ),
@@ -145,7 +160,17 @@ and the commit's own answer is what counts. If a staging write or the commit is 
 card: the service stages the values the file showed before back (staging only, no commit) so its own values do
 not wait in the driver for the next commit by any program, and says if that did not work (a value it staged may
 then still wait there). A refused line is set back too (the driver assigns a memory clock before it refuses
-one); the file, which shows the staged table, decides what is written back and whether that worked. A power limit equal to the one the card has is not written again.
+one); the file, which shows the staged table, decides what is written back and whether that worked. Only the
+lines SRS staged are set back; if another program staged a value on one of them meanwhile, setting it back
+replaces that value too, and the answer says so; the other lines and the fan settings are left as they are.
+Setting back stages exactly what the file showed before, also a value outside SRS's limits (for example LACT's
+\-121 mV, below the \-110 mV floor): it is only staged, never committed, and it is what the driver held before
+the change (approved by the owner on 2026-11-25).
+If the driver refuses a power limit (it needs no commit), the service reads the power limit again: amdgpu sets
+the firmware's own limit before the step that can fail, so the limit may have moved anyway. If it moved, the
+earlier value is written back (through the same checks; it is the card's own earlier value, inside its range)
+and the answer says what the card reads now; it says "the card runs what it ran before" only when the power
+limit reads as before. A power limit equal to the one the card has is not written again.
 After the commit it reads the power limit again and writes the earlier one back, through the same checks, if
 the commit changed it. Then it reads every value back; a power limit above the factory limit counts as taken
 when it reads up to one step lower and never higher (SMU 14 keeps it in whole percent of the firmware's own
@@ -320,11 +345,16 @@ the program (a fixed, root-owned path; never in a home folder or an AppImage)
 .TQ
 .I /usr/lib/systemd/system/srs-burnerd.service
 the systemd units (not enabled by the package). The service runs with no capabilities at all, no network,
-a read-only file system except the graphics cards' own device folders: systemd resolves
-/sys/class/drm/card0/device .. card15/device once at the start to each card's folder in the PCI tree (its hwmon
-folder is inside); the rest of /sys \(em the other PCI devices, the CPU, memory, ACPI, PNP, PMU, platform and
-virtual folders \(em and the kernel's tunables under /proc stay read-only (a card added later is writable only
-after the service starts again), no access to home folders, a system-call filter, and
+a read-only file system except, for card0 .. card15, the card's
+.I pp_od_clk_voltage
+and its
+.I hwmon
+folder (systemd resolves /sys/class/drm/cardN/device once at the start to the card's folder in the PCI tree; the
+whole hwmon folder is writable, also its fan files, because the hwmonN number cannot be named in advance; the
+service writes only power1_cap there). The rest of the card's folder (config, remove, reset, rom, gpu_od), the
+rest of /sys \(em the other PCI devices, the CPU, memory, ACPI, PNP, PMU, platform and virtual folders \(em and
+the kernel's tunables under /proc stay read-only (a card added later is writable only after the service starts
+again), no access to home folders, a system-call filter, and
 its own state folder
 .I /var/lib/srs-burnerd
 (not used yet).
@@ -366,7 +396,7 @@ first to delete the settings, or delete the folder by hand.
 SRS's tests use a separate test build
 .RB ( "make test-burnerd" ,
 compiled with \-DSRS_BURNERD_TEST, never packaged), on a made-up /sys with a made-up amdgpu driver that
-records every write and behaves like the kernel's (a staged table, the commit, whole-percent power limits above
+records every write and behaves like the kernel's (a staged table with its fan settings, the commit, whole-percent power limits above
 factory, injected failures). Only that build reads the test switches (SRS_TESTING=1, SRS_TEST_SYSFS_ROOT,
 SRS_BURNERD_SOCKET, SRS_BURNERD_CONFIG, SRS_BURNERD_SYSTEMCTL), and it refuses to run without them. This
 program ignores all of them. A conformance run compares it with Tux Burner's service on the same requests.

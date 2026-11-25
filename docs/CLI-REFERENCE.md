@@ -1519,10 +1519,19 @@ driver's table inside the same limits, because the commit (`c`) sends the driver
 (code `foreign-value`, also checked again right before the commit). So while a value outside SRS's limits sits in the
 card's table - for example LACT's -121 mV, below the -110 mV floor - every voltage, clock or memory-clock change that
 does not set that value is refused; a power limit alone (no commit) still works. The OverDrive fan settings
-(`gpu_od/fan_ctrl`) are part of the same table and are committed too; this build does not read them. The writes follow the order memory clock, core clock, voltage, commit, power limit. The
+(`gpu_od/fan_ctrl`: `fan_curve`, `fan_minimum_pwm`, the acoustic limits, the target temperature, zero RPM) are part
+of the same table and the commit sends them too; SRS never sets them, so it reads them at the start of a change and
+again right before every commit (afresh after `r`) and does not commit if one changed or cannot be read
+(`foreign-value`, each file named with its old and new value). A fan value staged before the change started cannot
+be told from the committed one (the driver shows only its staged table). The writes follow the order memory clock, core clock, voltage, commit, power limit. The
 driver stages the first three and its file shows the staged table, so every named value is staged and committed, and
 the commit's answer counts; a refused stage or commit leaves the card as it was, and the staged lines are set back
-(staging only; a refused line too, since the driver assigns a memory clock before refusing it). An equal power limit
+(staging only; a refused line too, since the driver assigns a memory clock before refusing it; exactly what the file
+showed before, also a value below the floor such as LACT's -121 mV, which is only staged, never committed - approved
+2026-11-25). Only SRS's own lines are set back: a value another program staged on one of them meanwhile is replaced
+too (the answer says so), the other lines and the fan settings are left alone. A refused power limit is read again,
+since amdgpu sets the firmware's own limit before the step that can fail: if it moved, the earlier value is written
+back (through the same checks) and the answer says what the card reads. An equal power limit
 is not written. Every value is read back (a power limit above factory may read up to one step lower: SMU 14 keeps it
 in whole percent of the firmware's own message limit, which the driver does not show, so the step is at most 1 % of
 the value read, plus a watt); a failure after the commit puts the earlier values back (never
