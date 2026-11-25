@@ -423,6 +423,219 @@ rebuild with <code>make native</code>.</p>
 <p>The optional Windows images (<code>SRS64X.exe</code>,
 <code>SRS32X.exe</code>) contain only the device-ID lookup and report
 search features, not the full system viewer.</p>
+<h3 id="user-guide--37-any-distribution---flatpak">3.7 Any distribution -
+Flatpak</h3>
+<p><strong>In plain words:</strong> a Flatpak is SRS in a sandbox. It
+installs on any distribution that has Flatpak, but the sandbox hides
+parts of the PC, so <strong>SRS shows less than the package for your
+distribution or the AppImage</strong>. Pick it when you want a sandboxed
+install, not when you want everything.</p>
+<p>From 3.0.0 on, releases have
+<code>srs-sysinfo-&lt;version&gt;-x86_64.flatpak</code> (2.7.0 has none,
+and there was no 2.7.1; put the release's version in place of
+<code>&lt;version&gt;</code>):</p>
+<pre><code>flatpak install --user ./srs-sysinfo-&lt;version&gt;-x86_64.flatpak
+flatpak run io.github.eugenesflanagin_spec.srs_sysinfo
+flatpak run --command=sysreport-search io.github.eugenesflanagin_spec.srs_sysinfo --version</code></pre>
+<p>The first install fetches the GNOME runtime from Flathub (several
+hundred MB, shared with other GNOME apps). SRS is <strong>not on
+Flathub</strong>; a <code>.flatpak</code> file does not update by
+itself, so for a new version download and install the new file.</p>
+<p>What the sandbox lets SRS reach, and why:</p>
+<table>
+<thead>
+<tr>
+<th>It may</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Open a window (Wayland, or X11)</td>
+<td>The program's window</td>
+</tr>
+<tr>
+<td>See every device node (<code>--device=all</code>)</td>
+<td>Graphics cards, USB devices, the IR Blaster's dongles</td>
+</tr>
+<tr>
+<td>Read all of <code>/sys</code></td>
+<td>BIOS and DMI tables, driver settings, IOMMU groups (Flatpak shows
+only part of <code>/sys</code> by itself)</td>
+</tr>
+<tr>
+<td>Use the PC's network</td>
+<td>Without it the Network pages are empty; also the Network Benchmark
+and Update hardware lists, when you start them</td>
+</tr>
+<tr>
+<td>Read and write your home folder</td>
+<td>Saving reports, <code>~/sysreports</code>, the Storage benchmark's
+test folder</td>
+</tr>
+<tr>
+<td>Send desktop notifications</td>
+<td>Notices from Power &amp; Cost and long tests</td>
+</tr>
+</tbody>
+</table>
+<p><strong>What is limited in the Flatpak</strong> (SRS says so itself,
+see <a href="#user-guide--616-in-a-virtual-machine-or-a-sandbox">6.16</a>):</p>
+<table>
+<thead>
+<tr>
+<th>Limited</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Run as root (srs-root)</strong>: SMART drive health, memory
+SPD, DMI serial numbers, MSRs, ACPI table copies and the kernel log
+cannot be <em>collected</em></td>
+<td>A sandbox has no administrator prompt (<code>pkexec</code>). If a
+normal install of SRS (package or AppImage) collected them before, the
+Flatpak shows that copy from <code>~/.cache/srs/root</code>, as old as
+it is</td>
+</tr>
+<tr>
+<td><strong>The Big Top and the Performance tab</strong> show only SRS's
+own processes</td>
+<td>The sandbox cannot see the PC's other programs</td>
+</tr>
+<tr>
+<td><strong>Refresh root data at boot</strong>, <strong>Start with the
+desktop</strong>, the <strong>tray icon</strong></td>
+<td>Cannot be set up from inside a sandbox (the two options are greyed
+out)</td>
+</tr>
+<tr>
+<td>The Overview's <strong>Free disk space</strong> line, and
+<strong>Drive health</strong> unless an older copy of the root data
+exists</td>
+<td>They need the real system disk and root data</td>
+</tr>
+<tr>
+<td><strong>Devices</strong>, <strong>Device properties</strong> and
+similar lists</td>
+<td>They come from the <code>udevadm</code> program, which is not in the
+sandbox. The PCI, USB, sensor, drive and graphics pages are
+complete</td>
+</tr>
+<tr>
+<td>Rows that call the system's helper programs (<code>sensors</code>,
+<code>smartctl</code>, <code>dmidecode</code>, <code>lsusb</code>,
+<code>iw</code>, <code>nmcli</code>, <code>vulkaninfo</code>,
+<code>clinfo</code>, <code>inxi</code>), and the full system report</td>
+<td>Those programs are not in the sandbox</td>
+</tr>
+<tr>
+<td><strong>Operating system</strong> pages: installed packages,
+services, startup programs, users and groups</td>
+<td>They describe the sandbox. The distribution's name and the kernel
+are the PC's</td>
+</tr>
+<tr>
+<td>Saving outside the home folder, testing other drives</td>
+<td>Allow a folder with
+<code>flatpak override --user --filesystem=/path io.github.eugenesflanagin_spec.srs_sysinfo</code></td>
+</tr>
+<tr>
+<td>GPU tests with ROCm / HIP, CUDA or OpenCL</td>
+<td>Only the runtime's graphics drivers are there: Vulkan is expected to
+work (not tried yet)</td>
+</tr>
+<tr>
+<td><strong>SRS Burner (GPU Tuning)</strong>: Try a setting and Find a
+safe undervolt change nothing</td>
+<td>Every change goes through SRS's GPU service
+(<code>srs-burnerd</code>), a root service that runs outside the sandbox
+and is not in the Flatpak. The tab still shows the card's values and
+says why nothing can be changed; its buttons stay greyed</td>
+</tr>
+</tbody>
+</table>
+<p>Not limited (compared item by item with a normal run on one PC, with
+the 2.7-based code; the 3.0 development build has not been built or run
+as a Flatpak yet): processor, memory amounts, sensors and temperatures,
+PCI and USB devices, drives and volumes, graphics, network adapters.</p>
+<p>Your settings live in
+<code>~/.var/app/io.github.eugenesflanagin_spec.srs_sysinfo/config/srs</code>
+instead of <code>~/.config/srs</code>, so the Flatpak and a normal
+install keep separate settings. The root-data cache is the same
+<code>~/.cache/srs/root</code> in your home folder for both.</p>
+<p>Not tried yet in the Flatpak: opening the user guide with F1 (it goes
+through the desktop's "open file" portal and may open the guide's start
+instead of the section), the GPU tests, and Stress &amp; Burnin. They
+are expected to work, with Vulkan as the only GPU back end.</p>
+<h3 id="user-guide--38-ubuntu-and-others---snap">3.8 Ubuntu and others - Snap</h3>
+<p><strong>In plain words:</strong> a snap is the same idea as a
+Flatpak, from Ubuntu's maker. SRS's snap is <em>strictly confined</em>
+(sandboxed), so it too <strong>shows less than the package or the
+AppImage</strong>.</p>
+<p><strong>Status: prepared, not published yet.</strong> The recipe
+(<code>snap/snapcraft.yaml</code>) is in the source and the release
+workflow builds it, but the snap has not been built or tried on a real
+system yet and is not in the Snap Store. When it is:</p>
+<pre><code>sudo snap install srs-sysinfo
+sudo snap connect srs-sysinfo:hardware-observe
+sudo snap connect srs-sysinfo:system-observe
+sudo snap connect srs-sysinfo:mount-observe
+sudo snap connect srs-sysinfo:network-observe
+srs-sysinfo                              # the window
+srs-sysinfo.sysreport-search --version   # the command line</code></pre>
+<p>The four <code>snap connect</code> lines switch on the read-only
+permissions SRS needs to see the hardware. Until the Snap Store allows
+them to connect by themselves, most pages stay empty without them.</p>
+<table>
+<thead>
+<tr>
+<th>Permission (interface)</th>
+<th>What SRS reads through it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>hardware-observe</code></td>
+<td>Processor, memory, PCI, USB, sensors, DMI</td>
+</tr>
+<tr>
+<td><code>system-observe</code></td>
+<td>Load, memory, the process list, the PC's own distribution name</td>
+</tr>
+<tr>
+<td><code>mount-observe</code></td>
+<td>Mounted file systems and free space</td>
+</tr>
+<tr>
+<td><code>network-observe</code></td>
+<td>Network adapters, addresses, routes</td>
+</tr>
+<tr>
+<td><code>network</code></td>
+<td>Network Benchmark and Update hardware lists, when you start
+them</td>
+</tr>
+<tr>
+<td><code>home</code></td>
+<td>Saving reports and the Storage benchmark's folder (not hidden
+folders)</td>
+</tr>
+<tr>
+<td><code>opengl</code>, <code>x11</code>, <code>wayland</code>,
+<code>desktop</code></td>
+<td>The graphics card and the window</td>
+</tr>
+</tbody>
+</table>
+<p><strong>What is limited in the snap</strong> (expected, not measured
+yet): Run as root and everything behind it (SMART, SPD, DMI serial
+numbers, MSRs, ACPI tables, kernel log); Refresh root data at boot and
+Start with the desktop; rows that call the system's helper programs; the
+operating system pages about packages and services; files outside the
+home folder; GPU tests with ROCm / HIP, CUDA or OpenCL; SRS Burner's
+changes (Try a setting, Find a safe undervolt: the GPU service is not in
+the snap, and the tab says so).</p>
 <h2 id="user-guide--4-first-launch">4. First launch</h2>
 <p>Open your application menu. SRS installs four entries (category
 System / Monitor):</p>
@@ -996,6 +1209,11 @@ page and tab with the full readings. The checks repeat every 3 seconds
 (drive data every 30 seconds); <strong>F5</strong> reads everything
 again now. They only read what SRS already shows, and change
 nothing.</p>
+<p><strong>In a virtual machine or a sandbox</strong> a line above the
+checks says so ("Running in a virtual machine (QEMU / KVM)", "Running
+inside a Flatpak sandbox") with a <strong>What is limited</strong>
+button; see <a href="#user-guide--616-in-a-virtual-machine-or-a-sandbox">6.16</a>.
+On a real PC with a normal install there is no such line.</p>
 <p>Below the checks, <strong>At a glance</strong> has a card for the
 processor, graphics, memory, storage, operating system and motherboard,
 with the numbers people look for (model, cores, speed now, memory in
@@ -2845,6 +3063,197 @@ infrared. SRS talks to the dongle through the kernel's own USB interface
 (0BSD), the codes file and the udev rule from IR Remote (see
 <code>CREDITS.md</code>). Every field of the report is described in the
 <a href="#sections-buses-1--ir-blaster">Section Reference</a>.</p>
+<h3 id="user-guide--616-in-a-virtual-machine-or-a-sandbox">6.16 In a virtual machine
+or a sandbox</h3>
+<p><strong>In plain words.</strong> SRS shows what the <em>machine it
+runs on</em> tells it. In a <strong>virtual machine</strong> that
+machine is made up by another program, so many readings are the made-up
+hardware or missing. In a <strong>sandbox</strong> (Flatpak, Snap) SRS
+sits behind a fence and cannot see all of the PC. Both look like "SRS is
+broken" unless you know, so SRS says it in four places:</p>
+<table>
+<thead>
+<tr>
+<th>Where</th>
+<th>What you see</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Overview</strong> (new main window)</td>
+<td>A line above "Is my PC OK?", for example <em>Running in a virtual
+machine (QEMU / KVM): some readings show the virtual hardware or
+nothing</em>, with a <strong>What is limited</strong> button. A second
+line for a sandbox.</td>
+</tr>
+<tr>
+<td><strong>Classic main window</strong></td>
+<td>The same sentence as the first line, in orange.</td>
+</tr>
+<tr>
+<td><strong>Processor -&gt; Hypervisor</strong></td>
+<td><strong>Where SRS is running</strong>: <em>Virtual machine yes /
+no</em>, <em>Sandbox yes / no</em>, how SRS knows, and the list of what
+is limited. The button above opens this.</td>
+</tr>
+<tr>
+<td><strong>Saved reports</strong> (<code>-save</code>, Save
+Report)</td>
+<td>The sentence right under the report's first line, so whoever reads
+the report knows.</td>
+</tr>
+</tbody>
+</table>
+<p>On a real PC with a normal install nothing is added except two lines
+in the Hypervisor item: <em>Virtual machine: no</em> and <em>Sandbox:
+no</em>.</p>
+<p><strong>How SRS knows it is a virtual machine.</strong> Three signs;
+any one is enough, together they give the name:</p>
+<table>
+<thead>
+<tr>
+<th>Sign</th>
+<th>Where from</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The processor's <strong>hypervisor flag</strong></td>
+<td><code>/proc/cpuinfo</code> (real processors never set it)</td>
+<td><code>hypervisor</code> among the flags</td>
+</tr>
+<tr>
+<td>The hypervisor's <strong>signature</strong></td>
+<td>The processor's CPUID instruction, leaf 0x40000000 (x86 only, and
+only read when the flag is set)</td>
+<td><code>KVMKVMKVM</code>, <code>VMwareVMware</code>,
+<code>Microsoft Hv</code>, <code>XenVMMXenVMM</code>,
+<code>TCGTCGTCGTCG</code>, <code>bhyve bhyve</code></td>
+</tr>
+<tr>
+<td>The <strong>machine's name</strong></td>
+<td><code>/sys/class/dmi/id/sys_vendor</code> and
+<code>product_name</code></td>
+<td><code>QEMU Standard PC (Q35 + ICH9, 2009)</code>,
+<code>VMware, Inc. VMware Virtual Platform</code>,
+<code>innotek GmbH VirtualBox</code>,
+<code>Microsoft Corporation Virtual Machine</code></td>
+</tr>
+</tbody>
+</table>
+<p>Names SRS gives: QEMU / KVM; QEMU, emulated processor; KVM; VMware;
+VirtualBox; Microsoft Hyper-V; Windows Subsystem for Linux 2; Xen;
+Parallels; bhyve; Bochs; ACRN; Apple Virtualization; and the cloud
+machines Amazon EC2, Google Compute Engine, Alibaba Cloud ECS,
+DigitalOcean, OpenStack and Hetzner Cloud (as "Amazon EC2 on KVM"). A
+hypervisor SRS does not know is "unknown kind" with its signature. A
+maker that also sells real PCs is only matched together with the product
+name (a Microsoft Surface is not a virtual machine, and neither is a
+rented Amazon "metal" machine). The machine's own name wins over the
+signature: VirtualBox and QEMU can show KVM's or Hyper-V's signature to
+help the guest system. Xen's control domain (dom0) runs on the Xen
+hypervisor but owns the real hardware, so it counts as the real PC: no
+notice, and the Hypervisor item says so.</p>
+<p><strong>How SRS knows it is in a sandbox.</strong> Flatpak: the file
+<code>/.flatpak-info</code> exists. Snap: <code>SNAP</code> and
+<code>SNAP_NAME</code> are set <em>and</em> SRS's own program file is
+inside that folder (so a program merely started from a snap's terminal
+is not mistaken for one). A snap with classic confinement is named but
+counts as not sandboxed.</p>
+<p><strong>What is limited in a virtual machine.</strong></p>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>What happens</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Sensors and temperatures</strong></td>
+<td>Usually none. The Overview cannot judge temperatures.</td>
+</tr>
+<tr>
+<td><strong>Stress &amp; Burnin</strong></td>
+<td>Without a temperature reading the temperature limit cannot stop a
+run. The load is real and heats the host PC.</td>
+</tr>
+<tr>
+<td><strong>Drive health (SMART)</strong></td>
+<td>Virtual drives have none; names and sizes are the virtual ones.</td>
+</tr>
+<tr>
+<td><strong>Memory</strong></td>
+<td>No modules, SPD or memory timings: only the amount the virtual
+machine was given.</td>
+</tr>
+<tr>
+<td><strong>Processor</strong></td>
+<td>Name, cores and features are what the virtual machine passes on;
+clocks, voltages and power are not readable.</td>
+</tr>
+<tr>
+<td><strong>Machine, motherboard, BIOS</strong></td>
+<td>The virtual machine's own names.</td>
+</tr>
+<tr>
+<td><strong>Graphics</strong></td>
+<td>An emulated or virtual card has no clocks, temperatures or tuning.
+GPU Benchmark and GPU Burnin then test that card or a software renderer.
+A card <em>passed through</em> to the virtual machine reads
+normally.</td>
+</tr>
+<tr>
+<td><strong>SRS Burner (GPU Tuning)</strong></td>
+<td>An emulated or virtual card has nothing to change. A card passed
+through to the virtual machine is changed like on a real PC, by SRS's
+GPU service installed <em>inside</em> the virtual machine (not tested).
+SRS does not block it; <code>burner status</code> adds one line about
+it.</td>
+</tr>
+<tr>
+<td><strong>Power &amp; Cost</strong></td>
+<td>No power counters, so rough estimates only.</td>
+</tr>
+<tr>
+<td><strong>Benchmarks</strong></td>
+<td>Results also depend on what the host and its other virtual machines
+are doing.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>What is limited in a sandbox:</strong> see <a
+href="#user-guide--37-any-distribution---flatpak">3.7 Flatpak</a> and <a
+href="#user-guide--38-ubuntu-and-others---snap">3.8 Snap</a>. Inside one,
+<strong>Run as root</strong> explains why it cannot work, the badge
+reads <strong>Limited (sandbox)</strong>, and <strong>Refresh root data
+at boot</strong> and <strong>Start with the desktop</strong> are greyed
+out. <strong>SRS Burner changes nothing</strong> inside a sandbox: its
+tab shows the card's values and the line <em>GPU service: out of reach
+inside the Flatpak sandbox</em>; Try a setting and Find a safe undervolt
+say <em>Nothing can be changed now: SRS runs inside the Flatpak sandbox
+...</em> and their buttons stay greyed; on the command line
+<code>burner apply</code>, <code>restore</code> and <code>search</code>
+send nothing (exit 2). The reason: every change goes through SRS's GPU
+service, a root service outside the sandbox, and a sandbox can neither
+use it nor ask for the administrator password to set it up.</p>
+<p><strong>Tested on made-up machines only.</strong> The notice was
+checked with made-up processor, DMI and sandbox files in the tests (67
+checks, plus 18 for SRS Burner in a made-up Flatpak and virtual
+machine). Its first, 2.7-based version was also seen in one real Flatpak
+sandbox. <strong>Not tried:</strong> a real virtual machine, a real
+snap, and the 3.0 development build as a Flatpak. If SRS names your
+machine wrongly, please open an issue with the Hypervisor item
+(<code>sysreport-search '-save=[hypervisor]'</code>).</p>
+<p><strong>Options.</strong> None: the notice cannot be switched off, it
+costs nothing (a few small files and one processor instruction, read
+once at start) and it changes nothing on the PC.</p>
+<p><strong>Not detected:</strong> containers (Docker, Podman, distrobox,
+systemd-nspawn). SRS runs in them but does not say so. Windows Subsystem
+for Linux 2 is a Hyper-V virtual machine and is named as that.</p>
+<p><a href="#sections-processors--hypervisor">Section
+Reference</a>.</p>
 <h2 id="user-guide--7-the-panels-and-their-buttons">7. The panels and their
 buttons</h2>
 <p>In the classic view (<a
@@ -5694,6 +6103,18 @@ look at it (<code>burner status --wake</code> does)</td>
 2.6 and 2.7: reading needs no other program. It says whether the service
 is missing (the AppImage has none) or installed but not set up, and
 gives the one command that sets it up.</p>
+<p><strong>Inside a Flatpak or a snap</strong> (see <a
+href="#user-guide--616-in-a-virtual-machine-or-a-sandbox">6.16</a>) the page only
+shows: the line reads <em>GPU service: out of reach inside the Flatpak
+sandbox</em>, and <em>Nothing can be changed now: SRS runs inside the
+Flatpak sandbox ...</em> says why. The GPU service is a root service
+outside the sandbox, the Flatpak and the snap do not contain it, and a
+sandbox cannot ask for the administrator password to set it up, so no
+set-up command is offered. For Try a setting and Find a safe undervolt,
+install the SRS package for your distribution. <strong>In a virtual
+machine</strong> the page works as on a real PC: an emulated card has
+nothing to change, a card passed through to the virtual machine is a
+real card (not tested).</p>
 <p><strong>With LACT running</strong> an orange line says so: LACT owns
 the card's settings, and SRS will never change what LACT has saved. If
 the page says the card is <em>not</em> at LACT's saved values, something
@@ -7637,6 +8058,14 @@ temperature of Intel CPUs (they report it) and of AMD desktop Ryzen
 (laptops, Threadripper, older models) and graphics cards that publish no
 limit are judged against a general limit; the tooltip says which. The
 checks are a quick guide, not a diagnosis.</li>
+<li><strong>Virtual machines and sandboxes.</strong> In a virtual
+machine many readings are the virtual hardware or missing; in the
+Flatpak or the snap parts of the PC are hidden and Run as root is not
+possible. SRS says so on the Overview and lists it under Processor -&gt;
+Hypervisor (<a href="#user-guide--616-in-a-virtual-machine-or-a-sandbox">6.16</a>).
+Containers are not detected. The notice has been checked on made-up
+machines and in a real Flatpak, not yet in a real virtual machine or
+snap.</li>
 <li><strong>Linux sources, not Windows ones.</strong> Values come from
 the Linux kernel and standard tools, so wording and some figures differ
 from SIV on Windows for the same PC.</li>
@@ -7772,6 +8201,22 @@ only the items you need:
 <td>Run <strong>Menu -&gt; Run as root (srs-root)...</strong> once (or
 press <strong>Needs root data...</strong>). The drive health line turns
 green or red after that.</td>
+</tr>
+<tr>
+<td>The Overview says "Running in a virtual machine" or "Running inside
+a ... sandbox"</td>
+<td>That is information, not an error: press <strong>What is
+limited</strong> (<a
+href="#user-guide--616-in-a-virtual-machine-or-a-sandbox">6.16</a>). In a sandbox,
+use the package for your distribution or the AppImage to see
+everything.</td>
+</tr>
+<tr>
+<td>Flatpak or snap: pages are empty, Run as root is missing</td>
+<td>The sandbox hides them (<a
+href="#user-guide--37-any-distribution---flatpak">3.7</a>, <a
+href="#user-guide--38-ubuntu-and-others---snap">3.8</a>). Snap: run the four
+<code>snap connect</code> lines first.</td>
 </tr>
 <tr>
 <td>A line on the Overview is grey ("Unknown")</td>
@@ -7954,6 +8399,12 @@ another OpenCL driver (for example ROCm's) may have it.</td>
 <li><strong>Arch:</strong> <code>sudo pacman -R srs-sysinfo</code></li>
 <li><strong>AppImage:</strong> delete the <code>.AppImage</code>
 file.</li>
+<li><strong>Flatpak:</strong>
+<code>flatpak uninstall --delete-data io.github.eugenesflanagin_spec.srs_sysinfo</code>
+(<code>--delete-data</code> also removes its settings in
+<code>~/.var/app/</code>).</li>
+<li><strong>Snap:</strong>
+<code>sudo snap remove srs-sysinfo</code></li>
 <li><strong>Generic tarball:</strong> remove the files you copied (the
 tarball's file list), for example from <code>/usr/local/bin</code> and
 <code>/usr/local/share</code>, and any unit you placed in
@@ -12440,7 +12891,8 @@ lines, which are ticked.</p>
 <li>AVX or AVX2 missing on a CPU that should have it: inside a VM with a
 basic CPU model, or the OS has disabled the AVX state (OSXSAVE
 unticked).</li>
-<li>HVM ticked: you are running under a hypervisor.</li>
+<li>HVM ticked: you are running under a hypervisor. The Hypervisor item
+names it and lists what is limited.</li>
 <li>SVM/VMX present but virtualization tools fail: it is turned off in
 the BIOS (CPUID still shows it).</li>
 </ul>
@@ -12474,8 +12926,36 @@ virtualization and its page tables.</li>
 <code>disabled / none</code>.</li>
 <li><strong>kvm_amd nested</strong> - 1 if VMs inside VMs are allowed
 (AMD only).</li>
+</ul>
+<p>Then <strong>Where SRS is running</strong> (new in 3.0; there was no
+2.7.1):</p>
+<ul>
+<li><strong>Virtual machine</strong> -
+<code>no: this is the real PC</code>, or <code>yes:</code> and its name
+(QEMU / KVM, VMware, VirtualBox, Microsoft Hyper-V, Xen, Parallels,
+Amazon EC2 on KVM ...), with <strong>how SRS knows</strong> (the
+processor's hypervisor flag, the CPUID signature such as
+<code>KVMKVMKVM</code>, the machine's name in DMI) and the
+<strong>machine name</strong>.</li>
+<li><strong>Sandbox</strong> -
+<code>no: not inside Flatpak or Snap</code>, or
+<code>yes: Flatpak (app id)</code> / <code>yes: Snap (name)</code>. A
+snap with classic confinement is named and counts as no.</li>
+<li>In a virtual machine: <strong>What is limited in a virtual
+machine</strong> - sensors, SMART, memory modules, processor clocks and
+voltages, graphics, SRS Burner (only a passed-through card can be
+tuned), power, benchmarks.</li>
+<li>In a sandbox: <strong>What is limited inside the Flatpak / Snap
+sandbox</strong> - processes, Run as root and the root-only data,
+start-up options, helper programs, operating system pages, files, GPU
+back ends, and SRS Burner (it shows the card's values but changes
+nothing: its root service is outside the sandbox).</li>
 <li>Board/BIOS line.</li>
 </ul>
+<p>The same finding is the banner on the Overview, the first line of the
+classic main window and the second line of a saved report. See <a
+href="#user-guide--616-in-a-virtual-machine-or-a-sandbox">User Guide
+6.16</a>.</p>
 <p><strong>Healthy / typical values.</strong> On the author's PC: SLAT,
 AMD-V, RVI and AVIC ticked; SEV and HVM not; /dev/kvm present; 36 IOMMU
 groups; nested 1. That is a fully working KVM host.</p>
@@ -37869,6 +38349,19 @@ every command, including <code>-save</code>, <code>--list</code>,
 <code>sysreport-search '-save=[cpuid]'</code>. Without quotes zsh treats
 <code>[...]</code> as a file pattern and says "no matches found".</p>
 </blockquote>
+<blockquote>
+<p><strong>In a virtual machine or a sandbox</strong> every
+<code>-save</code> report says so right under its first line, for
+example
+<code>Running in a virtual machine (QEMU / KVM): some readings show the virtual hardware or nothing - see what is limited (item [hypervisor])</code>.
+<code>sysreport-search '-save=[hypervisor]'</code> prints the details.
+On a real PC with a normal install the line is not there. Inside a
+Flatpak or a snap, <code>burner apply</code>,
+<code>burner restore</code> and <code>burner search</code> change
+nothing (see <code>burner</code> below). See <a
+href="#user-guide--616-in-a-virtual-machine-or-a-sandbox">User Guide
+6.16</a>.</p>
+</blockquote>
 <h2 id="cli-reference--quick-list">Quick list</h2>
 <pre><code>sysreport-search -h | --help
 sysreport-search --version
@@ -38591,6 +39084,22 @@ answer "not in this build" (exit 2) until then. (<code>auto-uv</code> is
 now <code>burner search undervolt</code>; the old name still answers
 "not in this build".) (2.6 and 2.7 asked Tux Burner's service here; 3.0
 no longer does.)</p>
+<p><strong>Inside a Flatpak or a strict snap</strong> (the sandbox
+notice, User Guide 6.16) SRS does not use its GPU service: it is a root
+service outside the sandbox, and neither package contains it.
+<code>burner status</code> still reads the card and says
+<code>GPU Service: not used inside the Flatpak sandbox ...</code> (no
+set-up command, it cannot work from there), <code>can_write</code> is
+false and <code>why_not</code> says why; <code>burner apply</code> /
+<code>restore</code> answer
+<code>nothing can be changed now: SRS runs inside the Flatpak sandbox ...</code>
+and <code>burner search undervolt</code> (also <code>--plan</code>)
+answers
+<code>not started - SRS runs inside the Flatpak sandbox ...</code>, all
+with exit 2 and nothing sent. <strong>In a virtual machine</strong>
+nothing is blocked (a graphics card passed through to it is a real
+card); <code>burner status</code> adds a <code>Virtual Machine</code>
+line on what that means. Not tried with a real passed-through card.</p>
 <table>
 <thead>
 <tr>
@@ -42585,6 +43094,11 @@ href="#sections-buses-1">buses-1</a>.</em></li>
 <li><strong>Fixture</strong> - a saved data dump used to test a program
 without the real hardware. <em>See: <a
 href="#sections-srs-items">srs-items</a>.</em></li>
+<li><strong>Flatpak</strong> - a way to package a program with what it
+needs, so it runs on any distribution inside a sandbox. SRS's Flatpak
+shows less than the normal package. <em>See: <a
+href="#user-guide--37-any-distribution---flatpak">User Guide
+3.7</a>.</em></li>
 <li><strong>Floating input</strong> - A sensor pin with nothing
 connected. Its voltage drifts with leakage and noise, so the reading is
 meaningless. <em>See: <a
@@ -43835,6 +44349,11 @@ href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 <li><strong>Samba</strong> - the Linux implementation of Windows file
 and printer sharing (SMB). <em>See: <a
 href="#sections-network">network</a>.</em></li>
+<li><strong>Sandbox</strong> - a fence around a program: it sees only
+the parts of the PC it was allowed to. Flatpak and strict snaps are
+sandboxes; SRS says when it runs in one. <em>See: <a
+href="#user-guide--616-in-a-virtual-machine-or-a-sandbox">User Guide
+6.16</a>.</em></li>
 <li><strong>SATA</strong> - Serial ATA: the cable and protocol for most
 2.5-inch and 3.5-inch drives. <em>See: <a
 href="#sections-storage">storage</a>.</em></li>
@@ -43950,6 +44469,10 @@ Unit; a small processor inside a Ryzen CPU that controls boost, voltage
 and power limits. <em>See: <a href="#sections-graphics">graphics</a>,
 <a href="#sections-processors">processors</a>, <a
 href="#sections-srs-items">srs-items</a>.</em></li>
+<li><strong>Snap</strong> - Canonical's package format: one file with
+the program and what it needs, usually sandboxed ("strict"). <em>See: <a
+href="#user-guide--38-ubuntu-and-others---snap">User Guide
+3.8</a>.</em></li>
 <li><strong>Socket</strong> - a program's handle for one network
 conversation or local channel. <em>See: <a
 href="#sections-network">network</a>.</em></li>
@@ -44386,6 +44909,12 @@ href="#sections-buses-1">buses-1</a>.</em></li>
 <li><strong>Vendor library (GPU)</strong> - the GPU maker's own tuned
 maths library: hipBLAS (AMD ROCm), cuBLAS (NVIDIA CUDA) or CLBlast
 (OpenCL). <em>See: <a href="#sections-tools">tools</a>.</em></li>
+<li><strong>Virtual machine (VM)</strong> - a pretend computer run by a
+program (the hypervisor) on a real one. Its hardware is made up, so SRS
+shows the made-up parts and says so. <em>See: <a
+href="#sections-processors--hypervisor">processors</a>, <a
+href="#user-guide--616-in-a-virtual-machine-or-a-sandbox">User Guide
+6.16</a>.</em></li>
 <li><strong>VID</strong> - Voltage Identification; the voltage the CPU
 requests from the regulator. <em>See: <a
 href="#sections-processors">processors</a>.</em></li>

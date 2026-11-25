@@ -6,6 +6,7 @@
 #define _GNU_SOURCE   /* strcasestr */
 #endif
 #include "sec.h"
+#include "runenv.h"
 #include "srs.h"
 
 #include <ctype.h>
@@ -408,12 +409,28 @@ void so_check(srs_out *o, int on)
     else o->text(o, C_DEF, 0, 0, on ? "[=]" : "[_]");
 }
 
+/* The os-release file that describes this PC. Inside a Flatpak sandbox /etc/os-release is the runtime's
+   ("GNOME 51 (Flatpak runtime)") and Flatpak puts the PC's own at /run/host/os-release; inside a strict snap
+   /etc is the base snap's ("Ubuntu Core 24") and the PC's is under /var/lib/snapd/hostfs (readable with the
+   system-observe interface). Outside a sandbox those files do not exist and nothing changes. */
+const char *sys_os_release(void)
+{
+    static const char *f;
+    if (f) return f;
+    if (!access("/.flatpak-info", F_OK) && !access("/run/host/os-release", R_OK)) return f = "/run/host/os-release";
+    if (srs_runenv_get()->sandbox == SRS_SB_SNAP) {
+        if (!access("/var/lib/snapd/hostfs/etc/os-release", R_OK)) return f = "/var/lib/snapd/hostfs/etc/os-release";
+        if (!access("/var/lib/snapd/hostfs/usr/lib/os-release", R_OK)) return f = "/var/lib/snapd/hostfs/usr/lib/os-release";
+    }
+    return f = access("/etc/os-release", R_OK) ? "/usr/lib/os-release" : "/etc/os-release";
+}
+
 const char *sys_os_name(void)
 {
     static char b[256];
     char name[128] = "Linux", rel[128] = "", *txt, *p;
     if (*b) return b;
-    if (rd_all("/etc/os-release", &txt) >= 0) {
+    if (rd_all(sys_os_release(), &txt) >= 0) {
         for (p = strtok(txt, "\n"); p; p = strtok(NULL, "\n"))
             if (!strncmp(p, "PRETTY_NAME=", 12)) { snprintf(name, sizeof name, "%s", p + 12 + (p[12] == '"')); name[strcspn(name, "\"")] = 0; }
         free(txt);
@@ -758,6 +775,11 @@ int srs_save(const char *items, const char *file)
     strftime(tbuf, sizeof tbuf, "%Y-%m-%d %H:%M:%S", localtime(&now));
     fprintf(f, "srs-gui - System Report Search V%s %s %s  [%s]%s\n\n", SRS_VERSION, host, tbuf, items ? items : "default",
             srs_redact ? "  (identifiers redacted)" : "");
+    for (i = 0; i < 2; i++) {   /* a report from a virtual machine or a sandbox says so before anything else */
+        const char *nt = srs_runenv_notice(i);
+        if (nt) fprintf(f, "%s%s\n", nt, " (item [hypervisor])");
+    }
+    if (srs_runenv_notice(0) || srs_runenv_notice(1)) fputc('\n', f);
     if (items && *items) {
         const char *p = items;
         if (!strcasecmp(items, "[all]")) {

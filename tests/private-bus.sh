@@ -15,7 +15,11 @@
 # service started there would get the real HOME and Wayland display). So the bus starts with a scratch
 # XDG_RUNTIME_DIR and HOME, no DISPLAY / WAYLAND_DISPLAY, and with a configuration that activates no service at all
 # (a test run showed the document portal mounting itself in the scratch runtime folder); the test gets its own HOME and
-# display back.
+# display back. The test keeps the scratch runtime folder (it is not handed back), the folder is removed only when
+# nothing is mounted inside it any more (never rm -rf through a live FUSE mount), and a test refuses to run on the
+# private bus with the real runtime folder (the VM / sandbox notice branch, first written for 2.7.1, which was not
+# released: the same story - a document portal on a private bus took the REAL /run/user/UID/doc away when the test
+# ended). Never start "flatpak run" from such a test.
 export SRS_BURNERD_SOCKET=${SRS_BURNERD_SOCKET:-/nonexistent/srs-test-no-srs-burnerd.sock}
 if [ -z "${SRS_TEST_PRIVATE_BUS:-}" ]; then
     export SRS_TEST_PRIVATE_BUS=1
@@ -51,8 +55,25 @@ SRSBUSEOF
             XDG_CONFIG_HOME="$srs_bus_rt/home/.config" XDG_DATA_HOME="$srs_bus_rt/home/.local/share" XDG_CACHE_HOME="$srs_bus_rt/home/.cache" \
             dbus-run-session --config-file="$srs_bus_rt/bus.conf" -- env "${srs_unset[@]}" "${srs_set[@]}" bash "$0" "$@"
         srs_bus_rc=$?
-        rm -rf "$srs_bus_rt"
+        if grep -qF " $srs_bus_rt/" /proc/self/mountinfo 2>/dev/null; then
+            echo "private-bus.sh: something is still mounted under $srs_bus_rt - left in place" >&2
+        else rm -rf "$srs_bus_rt"; fi
         exit $srs_bus_rc
     fi
+    # no dbus-run-session: no bus at all, and a scratch runtime folder all the same
+    srs_bus_rt=$(mktemp -d "${TMPDIR:-/tmp}/srs-bus-rt.XXXXXX") || exit 2
+    chmod 700 "$srs_bus_rt"
+    export XDG_RUNTIME_DIR=$srs_bus_rt
+    srs_bus_cleanup() {
+        if grep -qF " $srs_bus_rt/" /proc/self/mountinfo 2>/dev/null; then
+            echo "private-bus.sh: something is still mounted under $srs_bus_rt - left in place" >&2
+        else rm -rf "$srs_bus_rt"; fi
+    }
+    trap srs_bus_cleanup EXIT
     export DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/srs-test-no-session-bus
+fi
+# on the private bus: the real runtime folder must not be in use (also when a caller set SRS_TEST_PRIVATE_BUS itself)
+if [ "${XDG_RUNTIME_DIR:-}" = "/run/user/$(id -u)" ] || [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+    echo "private-bus.sh: XDG_RUNTIME_DIR is '${XDG_RUNTIME_DIR:-}' - refusing to run a test on a private bus with the real (or no) runtime folder" >&2
+    exit 2
 fi

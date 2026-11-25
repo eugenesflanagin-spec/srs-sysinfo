@@ -756,7 +756,7 @@ protections in the `AMD_IBRS`, `AMD_STIBP`, `AMD_SSBD` lines, which are ticked.
 **Unusual values and what they suggest.**
 - AVX or AVX2 missing on a CPU that should have it: inside a VM with a basic CPU model, or the OS has
   disabled the AVX state (OSXSAVE unticked).
-- HVM ticked: you are running under a hypervisor.
+- HVM ticked: you are running under a hypervisor. The Hypervisor item names it and lists what is limited.
 - SVM/VMX present but virtualization tools fail: it is turned off in the BIOS (CPUID still shows it).
 
 **Where Linux gets it.** The CPUID instruction (leaves 1, 6, 7, 80000001, 80000007, 80000008,
@@ -781,7 +781,23 @@ Then:
 - **/dev/kvm** - `present (KVM available)` or `absent`.
 - **IOMMU** - number of IOMMU groups, or `disabled / none`.
 - **kvm_amd nested** - 1 if VMs inside VMs are allowed (AMD only).
+
+Then **Where SRS is running** (new in 3.0; there was no 2.7.1):
+- **Virtual machine** - `no: this is the real PC`, or `yes:` and its name (QEMU / KVM, VMware, VirtualBox,
+  Microsoft Hyper-V, Xen, Parallels, Amazon EC2 on KVM ...), with **how SRS knows** (the processor's
+  hypervisor flag, the CPUID signature such as `KVMKVMKVM`, the machine's name in DMI) and the **machine name**.
+- **Sandbox** - `no: not inside Flatpak or Snap`, or `yes: Flatpak (app id)` / `yes: Snap (name)`. A snap
+  with classic confinement is named and counts as no.
+- In a virtual machine: **What is limited in a virtual machine** - sensors, SMART, memory modules,
+  processor clocks and voltages, graphics, SRS Burner (only a passed-through card can be tuned), power,
+  benchmarks.
+- In a sandbox: **What is limited inside the Flatpak / Snap sandbox** - processes, Run as root and the
+  root-only data, start-up options, helper programs, operating system pages, files, GPU back ends, and
+  SRS Burner (it shows the card's values but changes nothing: its root service is outside the sandbox).
 - Board/BIOS line.
+
+The same finding is the banner on the Overview, the first line of the classic main window and the
+second line of a saved report. See [User Guide 6.16](../USER-GUIDE.md#616-in-a-virtual-machine-or-a-sandbox).
 
 **Healthy / typical values.** On the author's PC: SLAT, AMD-V, RVI and AVIC ticked; SEV and HVM not;
 /dev/kvm present; 36 IOMMU groups; nested 1. That is a fully working KVM host.

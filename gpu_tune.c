@@ -15,6 +15,7 @@
 #include "burner_warn.h"
 #include "tjson.h"
 #include "gpu_tune_run.h"
+#include "runenv.h"
 #include "srs.h"
 
 #include <ctype.h>
@@ -217,6 +218,12 @@ static void svc_read(gtune_status *st, int wake)
     if (!(env && *env) && (t_root()[0] || getenv("SRS_TEST_PRIVATE_BUS") || getenv("SRS_TEST_ALIGN_DUMP"))) {
         sv->state = GSD_UNCHECKED;
         snprintf(sv->msg, sizeof sv->msg, "test mode: no socket named (SRS_TESTING=1 with SRS_BURNERD_SOCKET), the real service is not asked");
+        return;
+    }
+    if (srs_runenv_get()->sandbox) {   /* Flatpak / strict Snap: the service is outside, SRS does not even try (a snap's
+                                          AppArmor profile would log every try as a denial); gtune_can_write says why */
+        sv->state = GSD_ABSENT;
+        snprintf(sv->msg, sizeof sv->msg, "not asked: SRS runs inside the %s sandbox", srs_runenv_get()->sb_name);
         return;
     }
     snprintf(sv->socket, sizeof sv->socket, "%s", env && *env ? env : BD_SOCKET);
@@ -594,6 +601,13 @@ int gtune_can_write(const gtune_status *st, int idx, char *why, size_t n)
     char m[240];
     why[0] = 0;
     if (!g) snprintf(why, n, "no graphics card found");
+    /* inside a Flatpak or strict Snap sandbox SRS never asks its GPU service for a change: srs-burnerd runs outside, as
+       root, and a sandbox can neither reach it nor ask for the administrator password to set it up (the VM / sandbox
+       notice). Reading the card's values works. */
+    else if (srs_runenv_get()->sandbox)
+        snprintf(why, n, "SRS runs inside the %s sandbox, and every change goes through SRS's GPU service (srs-burnerd), a root service "
+                         "outside the sandbox that SRS cannot use from in here. To change settings, use the SRS package for your distribution",
+                 srs_runenv_get()->sb_name);
     else if (g->asleep) snprintf(why, n, "the card is asleep (powered down by the kernel)");
     else if (sv->state == GSD_ABSENT && !sv->installed) snprintf(why, n, "SRS's GPU service (srs-burnerd) is not installed");
     else if (sv->state == GSD_ABSENT || sv->state == GSD_DOWN) snprintf(why, n, "SRS's GPU service (srs-burnerd) is not set up or not running");
@@ -658,7 +672,9 @@ static void render_programs(srs_out *o, const gtune_status *st)
     const gtune_svc *sv = &st->svc;
     const gtune_lact *L = &st->lact;
     char b[400];
-    switch (sv->state) {
+    if (srs_runenv_get()->sandbox) snprintf(b, sizeof b, "not used inside the %s sandbox (it runs outside, as root, and comes only with "
+                                                         "SRS's distribution packages)", srs_runenv_get()->sb_name);
+    else switch (sv->state) {
     case GSD_RUNNING: snprintf(b, sizeof b, "srs-burnerd %s running (%s%s)", sv->version[0] ? sv->version : "(version not given)",
                                mode_words(sv), sv->test_build ? ", TEST BUILD" : ""); break;
     case GSD_ABSENT: snprintf(b, sizeof b, "%s", sv->installed ? "installed, not set up (or not running)" : "not installed"); break;
@@ -670,7 +686,7 @@ static void render_programs(srs_out *o, const gtune_status *st)
     case GSD_UNCHECKED: snprintf(b, sizeof b, "not asked (test mode)"); break;
     default: snprintf(b, sizeof b, "it gave no usable answer"); break;
     }
-    so_kv(o, "GPU Service", sv->state == GSD_RUNNING ? C_GREEN : sv->state == GSD_ABSENT && !sv->installed ? C_GRAY : C_ORANGE, b);
+    so_kv(o, "GPU Service", srs_runenv_get()->sandbox ? C_ORANGE : sv->state == GSD_RUNNING ? C_GREEN : sv->state == GSD_ABSENT && !sv->installed ? C_GRAY : C_ORANGE, b);
     if (L->running && L->has_profile) snprintf(b, sizeof b, "running, active profile \"%s\"%s", L->profile, L->auto_switch ? " (LACT switches profiles by itself)" : "");
     else if (L->running) snprintf(b, sizeof b, "running%s", L->config_read ? ", no profile selected (its base settings apply)" : "");
     else snprintf(b, sizeof b, "%s", L->config_read ? "not running (settings file found)" : "not running");
@@ -871,6 +887,10 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
         /* no date: this report is saved and shared (only the window and "burner agree --show" say when) */
         if (agreed) so_kv(o, "  Your Agreement", C_VALUE, "accepted (GPU tuning at your own risk)");
         else so_kv(o, "  Your Agreement", C_ORANGE, "not accepted yet: Unlock GPU tuning... on the SRS Burner tab, or sysreport-search burner agree");
+        if (srs_runenv_get()->vm)   /* the VM / sandbox notice: only a card passed through to the virtual machine is a real one */
+            so_kvf(o, "  Virtual Machine", C_ORANGE, "SRS runs in a virtual machine (%s): an emulated or virtual graphics card has nothing to "
+                   "change; a card passed through to the virtual machine is changed like on a real PC, by SRS's GPU service installed in the "
+                   "virtual machine (not tested)", srs_runenv_get()->vm_name);
         if (sv->state == GSD_RUNNING && g->svc && od_or_amd(g)) render_session(o, st, idx);
         if (od_or_amd(g)) {   /* 3.0 phase 6: a search that runs, and a step of an earlier search that never finished */
             int pid, v, ended;
@@ -902,7 +922,15 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
                    "restart LACT's service (SRS does neither by itself).");
         so_par(o);
     }
-    if (sv->state == GSD_ABSENT && !sv->installed) {
+    if (srs_runenv_get()->sandbox) {   /* Flatpak / strict Snap: no set-up advice, it cannot work from here */
+        snprintf(b, sizeof b, "SRS runs inside the %s sandbox. SRS Burner shows this card's values here, but it cannot change them: every "
+                              "change goes through SRS's GPU service (srs-burnerd), a root service that runs outside the sandbox and comes "
+                              "only with SRS's distribution packages (Arch, Debian / Ubuntu, Fedora / openSUSE). A sandbox cannot use it and "
+                              "cannot ask for the administrator password to set it up, so Try a setting and Find a safe undervolt are not "
+                              "available here. For them, install the SRS package for your distribution.", srs_runenv_get()->sb_name);
+        so_t(o, C_ORANGE, b);
+        so_par(o);
+    } else if (sv->state == GSD_ABSENT && !sv->installed) {
         so_t(o, C_DEF, "SRS's GPU service (srs-burnerd) is not on this system. It comes with SRS's distribution packages (Arch, "
                        "Debian / Ubuntu, Fedora / openSUSE) and with make install-system; the AppImage does not have it yet. "
                        "Reading works without it.");

@@ -30,6 +30,7 @@
 #include "burner_warn.h"
 #include "gpu_tune.h"
 #include "gpu_tune_run.h"
+#include "runenv.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -790,7 +791,8 @@ static void refresh(bgui *G)
         cls(G->badge, "burner-badge", mod > 0);
         cls(G->badge, "burner-stock", mod <= 0);
     }
-    switch (st->svc.state) {
+    if (srs_runenv_get()->sandbox) snprintf(b, sizeof b, "GPU service: out of reach inside the %s sandbox", srs_runenv_get()->sb_name);
+    else switch (st->svc.state) {
     case GSD_RUNNING: snprintf(b, sizeof b, "GPU service: srs-burnerd %s, %s", st->svc.version, !strcmp(st->svc.mode, "tuning") ? "changes allowed" : "changes locked"); break;
     case GSD_ABSENT: snprintf(b, sizeof b, "GPU service: %s", st->svc.installed ? "installed, not set up" : "not installed"); break;
     case GSD_DENIED: snprintf(b, sizeof b, "GPU service: does not serve this user"); break;

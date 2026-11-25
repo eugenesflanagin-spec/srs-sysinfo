@@ -26,6 +26,13 @@ So `srs-gui -save` and `sysreport-search -save` do the same thing.
 > **zsh users:** quote anything with square brackets: `sysreport-search '-save=[cpuid]'`.
 > Without quotes zsh treats `[...]` as a file pattern and says "no matches found".
 
+> **In a virtual machine or a sandbox** every `-save` report says so right under its first line, for
+> example `Running in a virtual machine (QEMU / KVM): some readings show the virtual hardware or
+> nothing - see what is limited (item [hypervisor])`. `sysreport-search '-save=[hypervisor]'` prints
+> the details. On a real PC with a normal install the line is not there. Inside a Flatpak or a snap,
+> `burner apply`, `burner restore` and `burner search` change nothing (see `burner` below). See
+> [User Guide 6.16](USER-GUIDE.md#616-in-a-virtual-machine-or-a-sandbox).
+
 ## Quick list
 
 ```
@@ -540,6 +547,15 @@ The commands that change a setting are `burner apply`, `burner restore` and `bur
 other searches (`auto-oc`, `efficiency`) and profiles come in later 3.0 builds and answer "not in this build" (exit
 2) until then. (`auto-uv` is now `burner search undervolt`; the old name still answers "not in this build".)
 (2.6 and 2.7 asked Tux Burner's service here; 3.0 no longer does.)
+
+**Inside a Flatpak or a strict snap** (the sandbox notice, User Guide 6.16) SRS does not use its GPU service: it is a
+root service outside the sandbox, and neither package contains it. `burner status` still reads the card and says
+`GPU Service: not used inside the Flatpak sandbox ...` (no set-up command, it cannot work from there), `can_write` is
+false and `why_not` says why; `burner apply` / `restore` answer `nothing can be changed now: SRS runs inside the
+Flatpak sandbox ...` and `burner search undervolt` (also `--plan`) answers `not started - SRS runs inside the Flatpak
+sandbox ...`, all with exit 2 and nothing sent. **In a virtual machine** nothing is blocked (a graphics card passed
+through to it is a real card); `burner status` adds a `Virtual Machine` line on what that means. Not tried with a
+real passed-through card.
 
 | Option | Meaning |
 |---|---|

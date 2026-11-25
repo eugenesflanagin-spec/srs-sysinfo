@@ -36,6 +36,7 @@
 #include "tblsort.h"
 #include "perf_view.h"
 #include "cuda_toolkit.h"
+#include "runenv.h"
 
 #include <dlfcn.h>
 #include <signal.h>
@@ -1502,6 +1503,19 @@ static void run_root(void)
     int appimage = g_getenv("APPIMAGE") != NULL;
     GtkWidget *m;
     GPid pid;
+    if (srs_runenv_no_root()) {   /* Flatpak / strict Snap: no pkexec inside, and root there would see the sandbox, not the PC */
+        const srs_runenv *e = srs_runenv_get();
+        m = gtk_message_dialog_new(g_main ? GTK_WINDOW(g_main->win) : NULL, GTK_DIALOG_MODAL, GTK_MESSAGE_INFO, GTK_BUTTONS_OK,
+                                   "Run as root is not available inside the %s sandbox.\n\n"
+                                   "A sandboxed program cannot ask for the administrator password, so SRS cannot collect the "
+                                   "root-only data here: drive health (SMART), memory stick details (SPD), serial numbers and "
+                                   "BIOS tables (DMI), ACPI tables, CPU registers (MSRs) and the kernel log.\n\n"
+                                   "Everything else works. For the root-only data, install the SRS package for your "
+                                   "distribution or use the AppImage (see the user guide, chapter 3).", e->sb_name);
+        gtk_dialog_run(GTK_DIALOG(m));
+        gtk_widget_destroy(m);
+        return;
+    }
     if (l > 0) { exe[l] = 0; if (strrchr(exe, '/')) *strrchr(exe, '/') = 0; }
     snprintf(helper, sizeof helper, "%s/srs-root", exe);
     if (access(helper, X_OK)) snprintf(helper, sizeof helper, "%s/.local/bin/srs-root", g_get_home_dir());
@@ -5587,6 +5601,11 @@ static void build_options(GtkWidget *menu)
                 gtk_widget_set_tooltip_text(it, "Needs the SRS package for your distribution: the boot-time service cannot "
                                                 "be installed from the AppImage. Run as root works.");
         }
+        if ((opts[i].id == OPT_BOOTROOT || opts[i].id == OPT_AUTOSTART) && srs_runenv_no_root()) {
+            gtk_widget_set_sensitive(it, FALSE);
+            gtk_widget_set_tooltip_text(it, "Not available inside the Flatpak / Snap sandbox: SRS cannot install a start-up entry "
+                                            "or a boot-time service from there. Use the SRS package for your distribution.");
+        }
         g_signal_connect(it, "toggled", G_CALLBACK(on_option), GINT_TO_POINTER(opts[i].id));
         gtk_menu_shell_append(GTK_MENU_SHELL(menu), it);
     }
@@ -6434,6 +6453,21 @@ static void fact_set(fact *f, const char *capt, const char *val, const char *tip
     f->level = -1;
 }
 
+/* the distribution's name from the PC's os-release (inside Flatpak / Snap: the host's copy, not the runtime's); g_free it */
+static char *os_pretty_name(void)
+{
+    char *txt = NULL, *pn = NULL, **l;
+    int i;
+    if (g_file_get_contents(sys_os_release(), &txt, NULL, NULL)) {
+        l = g_strsplit(txt, "\n", -1);
+        for (i = 0; l[i] && !pn; i++)
+            if (g_str_has_prefix(l[i], "PRETTY_NAME=")) pn = g_shell_unquote(l[i] + 12, NULL);
+        g_strfreev(l);
+        g_free(txt);
+    }
+    return pn ? pn : g_get_os_info(G_OS_INFO_KEY_PRETTY_NAME);
+}
+
 /* The key facts of a category in plain words: the page's summary tiles and the Overview cards. */
 static int facts_for(int cat, fact *f, int max)
 {
@@ -6624,7 +6658,7 @@ static int facts_for(int cat, fact *f, int max)
     case CAT_OS: {
         cap *c = cap_get("windows", 60000);
         struct utsname u;
-        char *pn = g_get_os_info(G_OS_INFO_KEY_PRETTY_NAME), a[60], s2[60];
+        char *pn = os_pretty_name(), a[60], s2[60];
         F("Distribution", pn, "The Linux distribution (/etc/os-release)");
         g_free(pn);
         if (!uname(&u)) { F("Kernel", u.release, "The running Linux kernel"); F("Architecture", u.machine, NULL); }
@@ -6695,7 +6729,8 @@ static void checks_collect(check *c)
     smart_sum(&m);
     c[2].name = "Drive health (SMART)"; c[2].item = "smart";
     if (!m.total || m.passed + m.failed == 0) {
-        snprintf(c[2].text, sizeof c[2].text, "Not checked yet. Use Menu > Run as root once to read the drives' self-checks.");
+        if (srs_runenv_no_root()) snprintf(c[2].text, sizeof c[2].text, "Cannot be checked inside the %s sandbox: reading the drives' self-checks needs root.", srs_runenv_get()->sb_name);
+        else snprintf(c[2].text, sizeof c[2].text, "Not checked yet. Use Menu > Run as root once to read the drives' self-checks.");
     } else if (m.failed) {
         c[2].level = LV_BAD;
         snprintf(c[2].text, sizeof c[2].text, "%d drive%s report%s FAILED - back up the data on %s now.", m.failed, m.failed > 1 ? "s" : "",
@@ -6742,7 +6777,8 @@ static void checks_collect(check *c)
         c[5].level = v.used >= 0.97 ? LV_BAD : v.used >= 0.90 ? LV_WARN : LV_OK;
         snprintf(c[5].text, sizeof c[5].text, "%s free on the system disk (%.0f %% used)%s", v.free, v.used * 100,
                  v.used >= 0.90 ? " - running low; updates may fail when it is full." : "");
-    } else snprintf(c[5].text, sizeof c[5].text, "Could not read the system disk");
+    } else if (srs_runenv_get()->sandbox) snprintf(c[5].text, sizeof c[5].text, "Cannot be checked inside the %s sandbox: the system disk is hidden from SRS.", srs_runenv_get()->sb_name);
+    else snprintf(c[5].text, sizeof c[5].text, "Could not read the system disk");
     snprintf(c[5].tip, sizeof c[5].tip, "The file system mounted at /. Low from 90 %% used, critical from 97 %%.");
 
     c[6].name = "Memory in use"; c[6].item = "memory";
@@ -7501,7 +7537,7 @@ static void ov_update(void)
     gtk_label_set_text(GTK_LABEL(g_home->ov_vsub), s);
 
     fmt_uptime(up, sizeof up);
-    pn = g_get_os_info(G_OS_INFO_KEY_PRETTY_NAME);
+    pn = os_pretty_name();
     {
         const char *bd = sys_board(), *bios = strstr(bd, " BIOS ");
         snprintf(s, sizeof s, "%.*s   ·   %s   ·   up %s", (int)(bios ? (size_t)(bios - bd) : strlen(bd)), bd, pn ? pn : "Linux", up);
@@ -7546,6 +7582,34 @@ static GtkWidget *build_overview(void)
     g_home->ov_sub = label_cls("", "dim-label", 0);
     gtk_label_set_ellipsize(GTK_LABEL(g_home->ov_sub), PANGO_ELLIPSIZE_END);
     gtk_box_pack_start(GTK_BOX(vb), g_home->ov_sub, FALSE, FALSE, 0);
+
+    /* in a virtual machine or a Flatpak / Snap sandbox: one line each that says so, before the health check
+       (which then has less to judge); the button opens the Hypervisor item with the list of what is limited */
+    for (i = 0; i < 2; i++) {
+        const char *nt = srs_runenv_notice(i);
+        GtkWidget *bx, *l, *b;
+        char txt[300];
+        if (!nt) continue;
+        snprintf(txt, sizeof txt, "%s", nt);
+        if (strstr(txt, " - see what is limited")) *strstr(txt, " - see what is limited") = 0;   /* the button says it */
+        bx = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+        gtk_style_context_add_class(gtk_widget_get_style_context(bx), "srs-health");
+        gtk_widget_set_name(bx, i ? "srs-sandbox-notice" : "srs-vm-notice");
+        gtk_box_pack_start(GTK_BOX(bx), gtk_image_new_from_icon_name(icon_pick("dialog-information-symbolic|dialog-warning-symbolic"), GTK_ICON_SIZE_LARGE_TOOLBAR), FALSE, FALSE, 0);
+        l = label_cls(txt, "srs-val", 0);
+        gtk_label_set_line_wrap(GTK_LABEL(l), TRUE);
+        gtk_widget_set_margin_top(l, 6);
+        gtk_widget_set_margin_bottom(l, 4);
+        gtk_box_pack_start(GTK_BOX(bx), l, TRUE, TRUE, 0);
+        b = gtk_button_new_with_label("What is limited");
+        gtk_widget_set_valign(b, GTK_ALIGN_CENTER);
+        gtk_widget_set_tooltip_text(b, i ? "Open the Hypervisor item: what a sandbox hides from SRS, and how to get everything"
+                                         : "Open the Hypervisor item: which readings a virtual machine cannot give");
+        g_object_set_data(G_OBJECT(b), "item", (gpointer)"hypervisor");
+        g_signal_connect(b, "clicked", G_CALLBACK(on_check_btn), NULL);
+        gtk_box_pack_start(GTK_BOX(bx), b, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(vb), bx, FALSE, FALSE, 0);
+    }
 
     /* "Is my PC OK?" */
     t = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
@@ -8119,8 +8183,15 @@ static void badge_update(void)
                                   "details (SPD), serial numbers and BIOS tables (DMI), ACPI tables, CPU registers (MSRs) and the "
                                   "kernel log.\nRun as root collects them once with one password prompt, read-only (srs-root); "
                                   "Options > Refresh root data at boot does it at every start.");
+    if (!full && srs_runenv_no_root()) {   /* Flatpak / strict Snap: there is no Run as root to offer */
+        gtk_label_set_text(GTK_LABEL(g_home->badge_lbl), "Limited (sandbox)");
+        snprintf(tip, sizeof tip, "SRS runs inside the %s sandbox as your user. The data only root can read - drive health (SMART), "
+                                  "memory stick details (SPD), serial numbers and BIOS tables (DMI), ACPI tables, CPU registers "
+                                  "(MSRs) and the kernel log - cannot be collected here: a sandbox has no administrator prompt.\n"
+                                  "The SRS package for your distribution and the AppImage can (Run as root).", srs_runenv_get()->sb_name);
+    }
     gtk_widget_set_tooltip_text(g_home->badge, tip);
-    gtk_widget_set_visible(g_home->badge_root, !full);
+    gtk_widget_set_visible(g_home->badge_root, !full && !srs_runenv_no_root());
 }
 
 /* ---- refresh, keys, lifetime ---- */

@@ -492,6 +492,36 @@ parts of a new release. **Run as root** works from the AppImage too (the helper 
 to a private folder first, because the administrator account cannot look inside a running
 AppImage). The boot-time refresh (**Refresh root data at boot**) needs the distribution package.
 
+**Flatpak** (sandboxed; from **3.0.0** on, releases also have a `.flatpak` file - 2.7.0 has none, and
+there was no 2.7.1; put the release's version in place of `<version>`):
+
+    flatpak install --user ./srs-sysinfo-<version>-x86_64.flatpak
+    flatpak run io.github.eugenesflanagin_spec.srs_sysinfo
+
+**Snap:** prepared (`snap/snapcraft.yaml`, built by the release workflow), not in the Snap Store
+yet and not tried on a real system yet. SRS is not on Flathub either; see
+[packaging/flatpak/SUBMIT.md](packaging/flatpak/SUBMIT.md) and
+[packaging/snap/SETUP.md](packaging/snap/SETUP.md) for where that stands.
+
+**A sandbox shows less.** Inside the Flatpak or the snap, **Run as root** is not possible (SMART
+drive health, memory SPD, DMI serial numbers, MSRs, ACPI tables and the kernel log cannot be
+collected there), The Big Top
+sees only SRS's own processes, the system's helper programs are missing, and **SRS Burner (GPU
+Tuning) changes nothing**: Try a setting and Find a safe undervolt need SRS's GPU service
+`srs-burnerd`, a root service that only the distribution packages have and that a sandbox cannot
+use. For everything, use the package for your distribution (the AppImage has everything except
+SRS Burner's service). SRS says so itself: the Overview shows
+"Running inside a Flatpak sandbox" with a **What is limited** button
+([user guide 3.7, 3.8, 6.16](docs/USER-GUIDE.md#37-any-distribution---flatpak)).
+
+**Virtual machines.** In a virtual machine SRS names it on the Overview ("Running in a virtual
+machine (QEMU / KVM)") and in saved reports, and Processor > Hypervisor lists which readings a
+virtual machine cannot give (sensors, SMART, memory modules, GPU details, power). SRS Burner is not
+blocked there: an emulated card has nothing to tune, a card passed through to the virtual machine
+is a real one (not tested). **Not tried yet:** the 3.0 development build as a Flatpak or a snap, and
+SRS in a real virtual machine; the notice was checked on made-up machines in the tests (and the
+2.7-based version of it in one real Flatpak sandbox).
+
 ## Build
 
     make native                 # srs-gui + sysreport-search for this machine
@@ -529,6 +559,7 @@ window page has two entries with the same Alt+letter.
 | `gpu_vk.c`, `bench_gpu_spv.inc`, `shaders/gpu/` | the Vulkan layer of the GPU Benchmarks (loader opened with dlopen, own copy of the few Vulkan types it needs); the GLSL compute shaders and their pre-compiled SPIR-V (`shaders/gpu/build.sh`, `make gpu-shaders`) |
 | `bench_gpuburn.c`, `gpu_backend.c`, `gpuburn_vk.c`, `gpuburn_rt.c`, `gpuburn_cl.c`, `gpu_kernels.h` | GPU Burnin and the compute back ends: Vulkan, ROCm / HIP and CUDA (`gpuburn_rt.c`), OpenCL, each loaded with dlopen; GPU sensors from hwmon |
 | `bench_gpucompare.c` | GPU Compute comparison: Vulkan vs HIP vs CUDA vs OpenCL on the same GPU |
+| `runenv.c` | where SRS is running: in a virtual machine (hypervisor flag, CPUID signature, DMI name) and / or a Flatpak or Snap sandbox, with the plain-words notice and the lists of what is limited |
 | `kmsg_watch.c` | `gpu-burn --watch-kernel`: reads the kernel log for GPU resets during a run (read only; the pattern table for amdgpu, NVIDIA Xid, i915 / xe) |
 | `gpu_tune.c` | SRS Burner (GPU Tuning), the window's and command line's part (it never writes to a card): the card's OverDrive settings from `/sys` (through `burner_card.c`), two read requests to srs-burnerd's socket and the one change request (`gtune_send`, after the confirmed warnings), the window's tuning session (`gtune_session_*`, 3.0) and `gpu_reset_events`, the user's agreement, the "Modified from stock" badge, "how it was" (from the service), LACT's state, saved values and the LACT fingerprint; `burner status / plan / agree / apply / restore / events` |
 | `gpu_tune_gui.c`, `burner_warn.c`, `burner_agree.h` | the SRS Burner tab's Try a setting page (3.0: staged rows, Show what would change, Apply with its dialogs, the go-back buttons, the badge); the per-change warnings and the refusals in plain words (shared with the CLI); the agreement text (shared with srs-burnerd) |

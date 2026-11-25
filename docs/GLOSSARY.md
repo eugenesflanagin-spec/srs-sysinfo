@@ -223,6 +223,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 - **firewalld zone** - a named set of firewall rules; each network interface belongs to one zone. *See: [network](SECTIONS/network.md).*
 - **FireWire (IEEE 1394)** - An older high-speed bus used for camcorders and pro audio. *See: [buses-1](SECTIONS/buses-1.md).*
 - **Fixture** - a saved data dump used to test a program without the real hardware. *See: [srs-items](SECTIONS/srs-items.md).*
+- **Flatpak** - a way to package a program with what it needs, so it runs on any distribution inside a sandbox. SRS's Flatpak shows less than the normal package. *See: [User Guide 3.7](USER-GUIDE.md#37-any-distribution---flatpak).*
 - **Floating input** - A sensor pin with nothing connected. Its voltage drifts with leakage and noise, so the reading is meaningless. *See: [sensors](SECTIONS/sensors.md).*
 - **Floor (voltage floor)** - the lowest value a program will write. SRS's GPU service (`srs-burnerd`) has a floor for the GPU voltage offset (-110 mV by default; `srs-burnerd --set-limit voltage-floor=...` moves it, past the default only with a strong warning): a deeper undervolt is refused. Its opposite for the clock offset is the *ceiling* (+1000 MHz). *See: [tools](SECTIONS/tools.md#srs-burner-gpu-tuning), [User Guide 9.23](USER-GUIDE.md#923-srs-burner-gpu-tuning).*
 - **fontconfig** - the Linux library that finds fonts and picks one for each character. *See: [linux-os](SECTIONS/linux-os.md).*
@@ -563,6 +564,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 - **SAE (Simultaneous Authentication of Equals)** - the WPA3 password handshake, safer than WPA2's. *See: [network](SECTIONS/network.md).*
 - **Safety margin** - how far a search's suggestion stays back from the deepest value that passed (20 mV toward factory by default), because a value right at the edge may fail in another program or on a warmer day. *See: [tools](SECTIONS/tools.md#srs-burner-gpu-tuning), [User Guide 9.23](USER-GUIDE.md#923-srs-burner-gpu-tuning).*
 - **Samba** - the Linux implementation of Windows file and printer sharing (SMB). *See: [network](SECTIONS/network.md).*
+- **Sandbox** - a fence around a program: it sees only the parts of the PC it was allowed to. Flatpak and strict snaps are sandboxes; SRS says when it runs in one. *See: [User Guide 6.16](USER-GUIDE.md#616-in-a-virtual-machine-or-a-sandbox).*
 - **SATA** - Serial ATA: the cable and protocol for most 2.5-inch and 3.5-inch drives. *See: [storage](SECTIONS/storage.md).*
 - **sched_ext** - a Linux feature that lets a CPU scheduler be loaded as a BPF program while the system runs. *See: [linux-os](SECTIONS/linux-os.md), [srs-items](SECTIONS/srs-items.md).*
 - **SCI** - System Control Interrupt; ACPI's shared interrupt line, usually IRQ 9. *See: [machine](SECTIONS/machine.md).*
@@ -593,6 +595,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 - **SMT** - Simultaneous Multi-Threading (Intel: Hyper-Threading); one physical core runs two threads, shown as two CPUs. *See: [processors](SECTIONS/processors.md), [srs-items](SECTIONS/srs-items.md), [tools](SECTIONS/tools.md).*
 - **SMT sibling** - the other logical CPU that shares the same physical core. *See: [tools](SECTIONS/tools.md).*
 - **SMU (System Management Unit)** - System Management Unit; a small processor inside a Ryzen CPU that controls boost, voltage and power limits. *See: [graphics](SECTIONS/graphics.md), [processors](SECTIONS/processors.md), [srs-items](SECTIONS/srs-items.md).*
+- **Snap** - Canonical's package format: one file with the program and what it needs, usually sandboxed ("strict"). *See: [User Guide 3.8](USER-GUIDE.md#38-ubuntu-and-others---snap).*
 - **Socket** - a program's handle for one network conversation or local channel. *See: [network](SECTIONS/network.md).*
 - **soname** - the version number in a shared library's file name (the 6 in `libc.so.6`); it changes only when compatibility breaks. *See: [linux-os](SECTIONS/linux-os.md).*
 - **SPD (Serial Presence Detect)** - Serial Presence Detect; the data on each memory stick describing its size, speeds, timings and profiles. *See: [buses-1](SECTIONS/buses-1.md), [machine](SECTIONS/machine.md), [srs-items](SECTIONS/srs-items.md).*
@@ -700,6 +703,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 - **vDSO** - a small piece of kernel code mapped into every program so that reading the clock does not need a real system call. *See: [tools](SECTIONS/tools.md).*
 - **Vendor ID** - The 16-bit number that names a chip maker, e.g. 1022 AMD, 1002 AMD/ATI, 10EC Realtek. *See: [buses-1](SECTIONS/buses-1.md).*
 - **Vendor library (GPU)** - the GPU maker's own tuned maths library: hipBLAS (AMD ROCm), cuBLAS (NVIDIA CUDA) or CLBlast (OpenCL). *See: [tools](SECTIONS/tools.md).*
+- **Virtual machine (VM)** - a pretend computer run by a program (the hypervisor) on a real one. Its hardware is made up, so SRS shows the made-up parts and says so. *See: [processors](SECTIONS/processors.md#hypervisor), [User Guide 6.16](USER-GUIDE.md#616-in-a-virtual-machine-or-a-sandbox).*
 - **VID** - Voltage Identification; the voltage the CPU requests from the regulator. *See: [processors](SECTIONS/processors.md).*
 - **VID / PID (Vendor ID / Product ID)** - the two 16-bit numbers that identify a USB device's maker and model, written VVVV:PPPP. *See: [buses-2](SECTIONS/buses-2.md).*
 - **VID:PID** - USB vendor ID and product ID, which identify a USB chip or device model. *See: [storage](SECTIONS/storage.md).*

@@ -3,8 +3,8 @@
 
 SRS is GPL-3.0-or-later from 3.0 on (releases up to 2.7 stay GPL-2.0-or-later). This script fails when one
 of SRS's own files still names version 2 of the GPL as SRS's licence, when one of the places that must
-name the new licence (LICENSE, the packages, the metainfo, About, --version) does not, and when a notice
-of somebody else's work (amdgpu_top, elksmart-comm, LSA) has gone missing.
+name the new licence (LICENSE, the packages incl. the snap and the Flatpak, the metainfo, About, --version)
+does not, and when a notice of somebody else's work (amdgpu_top, elksmart-comm, LSA) has gone missing.
 
 What may still say "GPL-2...":
   * history: CHANGELOG.md from the first 2.x heading down, and the release notes of the 1.x / 2.x releases;
@@ -118,6 +118,11 @@ REQUIRED = [
     ("packaging/man/srs-root.1", MAN_SEC, "COPYRIGHT section"),
     ("packaging/man/srs-sysreport.1", MAN_SEC, "COPYRIGHT section"),
     ("packaging/INSTALL.txt.in", r"\(GPL-3\.0-or-later\)", "licence line of the tarball's INSTALL.txt"),
+    # the store packaging (3.0, from the VM / sandbox notice branch): the snap's own licence field, and the Flatpak
+    # puts the licence text where Flathub wants it (its metainfo is the AppImage's one above)
+    ("snap/snapcraft.yaml", r"^license: GPL-3\.0-or-later$", "license: of the snap"),
+    ("packaging/flatpak/io.github.eugenesflanagin_spec.srs_sysinfo.yml",
+     r'install -Dm644 LICENSE "\$\{FLATPAK_DEST\}/share/licenses/\$\{FLATPAK_ID\}/LICENSE"', "licence text in the Flatpak"),
     ("docs/CLI-REFERENCE.md", SPDX, "--version example"),
     ("docs/USER-GUIDE.md", SPDX, "About section"),
     # notices of other people's work: they stay as they are
@@ -276,6 +281,14 @@ MUTATIONS = [
     ("amdgpu_top credit removed from gpu_top_amd.c", "gpu_top_amd.c", _replace("MIT licence, Copyright (c) 2023 Umio Yasuno", "GPL-3.0-or-later"), "missing"),
     ("LSA notice relicensed in bench_cachemem.c", "bench_cachemem.c", _replace("GPL-2.0-or-later project", "GPL-3.0-or-later project"), "missing"),
     ("About text without the licence", "sec_siv.c", _replace("(GPL-3.0-or-later)", ""), "missing"),
+    ("old snap licence", "snap/snapcraft.yaml", _replace("license: GPL-3.0-or-later", "license: GPL-2.0-or-later"), "stale"),
+    ("snap licence changed to another one", "snap/snapcraft.yaml", _replace("license: GPL-3.0-or-later", "license: MIT"), "missing"),
+    ("GPL v2 named in the Flatpak manifest", "packaging/flatpak/io.github.eugenesflanagin_spec.srs_sysinfo.yml",
+     _append("# SRS is licensed under GPL-2.0-or-later"), "stale"),
+    ("Flatpak without the licence text", "packaging/flatpak/io.github.eugenesflanagin_spec.srs_sysinfo.yml",
+     _replace("install -Dm644 LICENSE", "install -Dm644 README.md"), "missing"),
+    ("old licence in the store workflow", ".github/workflows/release.yml", _append("# snap licence: GPLv2 or later"), "stale"),
+    ("old SRS header line in runenv.c", "runenv.c", _replace("Licensed under GPL-3.0-or-later", "Licensed under GPL-2.0-or-later"), "stale"),
 ]
 
 

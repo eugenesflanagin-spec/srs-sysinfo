@@ -7,6 +7,7 @@
  * cpuidle, /sys/devices/system/node, k10temp/zenergy hwmon, /sys/kernel/ryzen_smu_drv (read). */
 #define _GNU_SOURCE
 #include "sec.h"
+#include "runenv.h"
 #include <sys/stat.h>
 #include "bench.h"
 
@@ -1724,6 +1725,23 @@ static void s_group(srs_out *o)
     }
 }
 
+/* one "what is limited" entry: "  - text", folded at about 100 characters (the panel does not wrap lines) */
+static void limit_line(srs_out *o, const char *t)
+{
+    const char *p = t;
+    int first = 1;
+    while (*p) {
+        size_t n = strlen(p), cut = n;
+        if (n > 100) { for (cut = 100; cut > 40 && p[cut] != ' '; cut--) ; if (p[cut] != ' ') cut = n; }
+        so_t(o, C_VALUE, first ? "  - " : "    ");
+        so_f(o, C_VALUE, "%.*s", (int)cut, p);
+        so_par(o);
+        p += cut;
+        while (*p == ' ') p++;
+        first = 0;
+    }
+}
+
 static void s_hypervisor(srs_out *o)
 {
     static const int tabs[] = { 140 };
@@ -1747,6 +1765,37 @@ static void s_hypervisor(srs_out *o)
     if ((groups = dir_list("/sys/kernel/iommu_groups", &e)) > 0) { snprintf(b, sizeof b, "%d IOMMU groups", groups); dir_free(e, groups); }
     so_kv(o, "IOMMU", C_BLACK, *b ? b : "disabled / none");
     if (rd_str("/sys/module/kvm_amd/parameters/nested", b, sizeof b)) so_kv(o, "kvm_amd nested", C_BLACK, b);
+    {   /* where SRS itself runs: a virtual machine and / or a Flatpak or Snap sandbox, named, with what that limits */
+        const srs_runenv *e = srs_runenv_get();
+        const char *const *l;
+        int i;
+        so_par(o);
+        so_b(o, C_LABEL, "Where SRS is running"); so_par(o);
+        if (e->vm) {
+            so_kvf(o, "Virtual machine", C_ORANGE, "yes: %s", e->vm_name);
+            so_kvf(o, "  how SRS knows", C_GRAY, "%s%s%s%s%s%s%s", e->vm_flag ? "the processor's hypervisor flag" : "",
+                   e->vm_flag && *e->vm_cpuid ? "; " : "", *e->vm_cpuid ? "CPUID signature \"" : "", e->vm_cpuid, *e->vm_cpuid ? "\"" : "",
+                   (e->vm_flag || *e->vm_cpuid) && *e->vm_dmi ? "; " : "", *e->vm_dmi ? "the machine's name (DMI)" : "");
+            if (*e->vm_dmi) so_kv(o, "  machine name", C_GRAY, e->vm_dmi);
+        } else if (e->xen_dom0)
+            so_kv(o, "Virtual machine", C_BLACK, "no: this is the real PC, as Xen's control domain (dom0); it has the real hardware");
+        else
+            so_kv(o, "Virtual machine", C_BLACK, "no: this is the real PC (no hypervisor flag, no virtual machine name in DMI)");
+        if (e->sandbox) so_kvf(o, "Sandbox", C_ORANGE, "yes: %s%s%s%s", e->sb_name, *e->sb_app ? " (" : "", e->sb_app, *e->sb_app ? ")" : "");
+        else if (e->snap_classic) so_kvf(o, "Sandbox", C_BLACK, "no: a snap with classic confinement (%s), which is not sandboxed", e->sb_app);
+        else so_kv(o, "Sandbox", C_BLACK, "no: not inside Flatpak or Snap");
+        if (e->vm) {
+            so_par(o);
+            so_b(o, C_LABEL, "What is limited in a virtual machine"); so_par(o);
+            for (l = srs_runenv_vm_limits(), i = 0; l[i]; i++) limit_line(o, l[i]);
+        }
+        if ((l = srs_runenv_sandbox_limits())) {
+            so_par(o);
+            snprintf(b, sizeof b, "What is limited inside the %s sandbox", e->sb_name);
+            so_b(o, C_LABEL, b); so_par(o);
+            for (i = 0; l[i]; i++) limit_line(o, l[i]);
+        }
+    }
     so_board_footer(o);
 }
 
@@ -1866,7 +1915,7 @@ const srs_item sec_cpu[] = {
     { "numa", "hardware", "NUMA", B_LINUX, 0, "/sys/devices/system/node", s_numa, 0, "cpu" },
     { "nodes", "hardware", "Nodes", B_LINUX, 0, "/sys/devices/system/node", s_numa, 0, "cpu" },
     { "group", "hardware", "CPU Groups", B_LINUX, 0, "/sys/devices/system/cpu online/possible/isolated", s_group, 0, "cpu" },
-    { "hypervisor", "hardware", "Hypervisor", B_LINUX, 0, "/proc/cpuinfo flags, /dev/kvm, iommu", s_hypervisor, 0, "cpu" },
+    { "hypervisor", "hardware", "Hypervisor", B_LINUX, 0, "/proc/cpuinfo flags, /dev/kvm, iommu; CPUID 0x40000000, /sys/class/dmi/id, /.flatpak-info, $SNAP", s_hypervisor, 0, "cpu" },
     { "power-states", "hardware", "CPU power states", B_LINUX, 0, "amd_pstate / acpi_cppc, cpuidle, /sys/power", s_power_states, 0, "cpu" },
     { "numa-speeds", "hardware", "NUMA memory speed", B_LINUX, 0, "/sys/devices/system/node + last Latency run", s_numa_speeds, 0, "cpu" },
     { "cpu-export", "hardware", "CPU Export", B_LINUX, 0, "cpufreq", s_cpu_export, 0, "cpu" },

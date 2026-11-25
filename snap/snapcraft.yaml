@@ -1,0 +1,140 @@
+# Snap package of SRS System Information for the Snap Store.
+#
+# Built by the release workflow on every version tag (snapcore/action-build) and, once the
+# store login is set up (packaging/snap/SETUP.md), uploaded to the Snap Store by the same run.
+# Build it yourself on Ubuntu:   sudo snap install snapcraft --classic && snapcraft
+# (run in the repository folder; the result is srs-sysinfo_VERSION_amd64.snap). Try it:
+#   sudo snap install --dangerous ./srs-sysinfo_*_amd64.snap
+#   sudo snap connect srs-sysinfo:hardware-observe     (and the other three, see "plugs" below)
+#
+# NOT YET BUILT OR RUN ANYWHERE: this file was written and syntax-checked on a PC without
+# snapcraft. The first real build is the workflow's; expect to adjust it (see SETUP.md).
+# (Written for 2.7.1, which was not released; it came into the 3.0 line instead.)
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+
+name: srs-sysinfo
+title: SRS System Information
+summary: Show what is inside your PC and whether it is healthy
+description: |
+  SRS is a system information viewer for Linux. It shows the processor, memory, motherboard
+  and BIOS, graphics and audio, drives, network, sensors, USB and PCI devices and the operating
+  system, in plain words first and with every detail one click away.
+
+  The Overview answers "Is my PC OK?": temperatures judged against each sensor's own limit,
+  hardware errors, free disk space and memory in use, each with a status light.
+
+  Also included: stress tests and benchmarks (used at your own risk, SRS asks first), a live
+  task manager, device ID lookup for PCI and USB devices, reports saved as text, a command-line
+  report search (srs-sysinfo.sysreport-search) and a built-in user guide.
+
+  **This snap is strictly confined, so it shows less than the packages for Debian, Ubuntu,
+  Fedora, openSUSE and Arch or the AppImage** from the project's releases page: "Run as root"
+  (drive health / SMART, memory SPD, DMI serial numbers, MSRs, ACPI tables, kernel log) is not
+  possible in a strict snap, and helper programs of the system are not inside it. SRS Burner's
+  GPU tuning (Try a setting, Find a safe undervolt) needs SRS's root service, which only the
+  distribution packages have: in the snap it shows the graphics card's values and changes
+  nothing. SRS says so on its Overview page and lists what is limited under Processor >
+  Hypervisor.
+
+  After installing, connect the read-only interfaces SRS needs to see the hardware:
+
+      sudo snap connect srs-sysinfo:hardware-observe
+      sudo snap connect srs-sysinfo:system-observe
+      sudo snap connect srs-sysinfo:mount-observe
+      sudo snap connect srs-sysinfo:network-observe
+
+  SRS is inspired by SIV (System Information Viewer) by Ray Hinchliffe, RH Software. It is an
+  independent project, not affiliated with SIV or its author, and contains no SIV code or data.
+license: GPL-3.0-or-later
+website: https://github.com/eugenesflanagin-spec/srs-sysinfo
+source-code: https://github.com/eugenesflanagin-spec/srs-sysinfo
+issues: https://github.com/eugenesflanagin-spec/srs-sysinfo/issues
+icon: srs.png
+
+base: core24            # Ubuntu 24.04 userland
+# SET AT THE 3.0 RELEASE: "devel" on the 3.0 development line (2.99.x), so the store takes it for
+# the edge and beta channels only; "stable" when 3.0.0 is tagged
+grade: devel
+adopt-info: srs         # the version comes from srs.h (see override-pull below): 2.99.x now, 3.0.0 at the release
+platforms:
+  amd64:
+
+# strict: the snap only reaches what the interfaces below allow. "classic" would make it
+# behave like a normal package (Run as root with pkexec, the system's helper programs, every
+# drive), but classic snaps need a manual review and approval by the Snap Store team and do
+# not install on every distribution; see packaging/snap/SETUP.md before changing this.
+confinement: strict
+
+# What SRS may reach (the "plugs" of the two apps below), each with its reason. All are read-only
+# ("observe") except network and home.
+#   hardware-observe  /sys and /proc hardware files, udev: processor, memory, PCI, USB, sensors (hwmon), DMI
+#   system-observe    /proc of the whole system: load, memory, the process list of the Performance tab,
+#                     and the PC's own os-release
+#   mount-observe     mounted file systems and their free space (Volumes, the Overview's free disk space check)
+#   network-observe   network adapters, addresses, routes, link speed (the Network pages)
+#   network           the Network Benchmark and Tools > Update hardware lists, only when you start them
+#   home              Save Report / Save All Items and the Storage benchmark's test folder, in your home
+#                     folder (no hidden folders)
+#   opengl            the GPU pages, GPU Benchmark and GPU Burnin (/dev/dri and the graphics drivers)
+#   x11, wayland, desktop   the window, fonts and themes
+# The first four are NOT connected automatically after an install from the store until the store has
+# granted auto-connection (SETUP.md, step 5); until then the user connects them by hand (the commands
+# are in the description above). network, home (on desktop systems), opengl, x11, wayland and desktop
+# connect by themselves.
+
+# hwdata's pci.ids / usb.ids at the path SRS looks for them
+layout:
+  /usr/share/hwdata:
+    bind: $SNAP/usr/share/hwdata
+
+apps:
+  srs-sysinfo:
+    command: usr/bin/srs-gui
+    extensions: [gnome]   # GTK 3 runtime, themes, fonts; plugs desktop, desktop-legacy, gsettings, opengl, wayland, x11
+    desktop: usr/share/applications/srs-gui.desktop
+    common-id: io.github.eugenesflanagin_spec.srs_sysinfo
+    plugs: [hardware-observe, system-observe, mount-observe, network-observe, network, home, opengl, x11, wayland, desktop]
+  # the command line: srs-sysinfo.sysreport-search --help
+  sysreport-search:
+    command: usr/bin/sysreport-search
+    plugs: [hardware-observe, system-observe, mount-observe, network-observe, network, home, opengl]
+
+parts:
+  srs:
+    plugin: nil           # the Makefile's packaging targets are called by hand: plain "make" would also cross-build for Windows
+    source: .
+    build-packages:
+      - build-essential
+      - pkg-config
+      - libgtk-3-dev
+      - libsqlite3-dev
+    stage-packages:
+      - libsqlite3-0                  # Power & Cost history
+      - hwdata                        # pci.ids, usb.ids, pnp.ids (device names)
+      - libayatana-appindicator3-1    # the optional tray icon (loaded at run time)
+      - libcurl4t64                   # the Network Benchmark's internet test (loaded at run time)
+      - libvulkan1                    # the GPU benchmarks (loaded at run time)
+      - zlib1g
+      - libzstd1
+      - liblz4-1
+      - liblzma5                      # Everyday Work's compression rows (loaded at run time)
+    override-pull: |
+      craftctl default
+      craftctl set version="$(packaging/release-info.sh version)"
+    override-build: |
+      make native -j"${CRAFT_PARALLEL_BUILD_COUNT}"
+      make install-system DESTDIR="${CRAFT_PART_INSTALL}" SYSPREFIX=/usr
+      install -Dm644 packaging/appimage/io.github.eugenesflanagin_spec.srs_sysinfo.metainfo.xml \
+        "${CRAFT_PART_INSTALL}/usr/share/metainfo/io.github.eugenesflanagin_spec.srs_sysinfo.metainfo.xml"
+      # not usable in a strict snap: the boot-time service, SRS's GPU service srs-burnerd (a root
+      # service; its units are in lib/systemd too) and the extra menu entries
+      rm -r "${CRAFT_PART_INSTALL}/usr/lib/systemd" "${CRAFT_PART_INSTALL}/usr/lib/srs"
+      rm "${CRAFT_PART_INSTALL}/usr/share/applications/srs-burnin.desktop" \
+         "${CRAFT_PART_INSTALL}/usr/share/applications/srs-benchmark.desktop" \
+         "${CRAFT_PART_INSTALL}/usr/share/applications/srs-sysreport.desktop" \
+         "${CRAFT_PART_INSTALL}/usr/share/applications/srs-user-guide.desktop"
+      # snapd wants the snap's own command name in Exec= and a path to the icon
+      sed -i -e 's|^Exec=srs-gui|Exec=srs-sysinfo|' \
+             -e 's|^Icon=srs$|Icon=${SNAP}/usr/share/icons/hicolor/256x256/apps/srs.png|' \
+        "${CRAFT_PART_INSTALL}/usr/share/applications/srs-gui.desktop"

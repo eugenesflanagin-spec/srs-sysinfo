@@ -611,6 +611,72 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     `SRS_TESTING=1`): `SRS_TEST_STEP_CMD`, `SRS_TEST_STEP_NO_PCI`, `SRS_TEST_SEARCH_QUIET_MS`,
     `SRS_TEST_SEARCH_GRACE_S`, `SRS_TEST_STEP_STUCK_S`, `SRS_TEST_GONE_BEFORE`, `SRS_TEST_STEP_NOPIPE`, `SRS_TEST_CARD_UNREADABLE`. Based on Tux Burner's AMD Auto-UV ladder (`auto_uv/amd_sweep.py`), rewritten in C
     (see CREDITS).
+- **SRS says when it runs in a virtual machine or a sandbox, and what that limits.** (First written for a
+  2.7.1 that was not released; it came into 3.0 instead, with its review fixes.) SRS works out once, read-only,
+  where it is running and says it in plain words:
+  - the **Overview** has a line above "Is my PC OK?" - "Running in a virtual machine (QEMU / KVM): some readings
+    show the virtual hardware or nothing", "Running inside a Flatpak sandbox: parts of this PC are hidden from
+    SRS" - with a **What is limited** button; the **classic main window** starts with the same sentence, and
+    **saved reports** (`-save`, Save Report) carry it right under their first line;
+  - **Processor > Hypervisor** has a new part, **Where SRS is running**: Virtual machine yes / no and its name,
+    how SRS knows, Sandbox yes / no, and the list of what is limited (virtual machine: sensors, SMART, memory
+    modules and timings, processor clocks and voltages, graphics and GPU tests, SRS Burner, power, benchmarks;
+    sandbox: processes, Run as root and the root-only data, start-up options, helper programs, operating system
+    pages, files, SRS Burner);
+  - a virtual machine is recognised by the processor's hypervisor flag, the hypervisor's CPUID signature (x86)
+    and the machine's name in DMI, and named: QEMU / KVM, VMware, VirtualBox, Microsoft Hyper-V (also as Windows
+    Subsystem for Linux 2), Xen, Parallels, bhyve and the common cloud machines. Xen's control domain (dom0)
+    counts as the real PC. A Flatpak is recognised by `/.flatpak-info`, a snap by `SNAP` with SRS's own file
+    inside it. On a real PC with a normal install only two lines appear in the Hypervisor item (Virtual
+    machine: no, Sandbox: no).
+  - Inside a Flatpak or a strict snap: **Run as root** explains why it cannot work there instead of failing; the
+    badge reads **Limited (sandbox)** and the Run as root button is hidden; **Refresh root data at boot** and
+    **Start with the desktop** are greyed out with the reason; the Overview's drive health and free disk space
+    lines say they cannot be checked in a sandbox; the distribution's name is the PC's (from
+    `/run/host/os-release` in a Flatpak, from the host's copy under `/var/lib/snapd/hostfs` in a snap -
+    untested), not the runtime's.
+  - **SRS Burner inside a sandbox changes nothing.** Every change goes through SRS's GPU service `srs-burnerd`, a
+    root service outside the sandbox; SRS does not use it from inside a Flatpak or a strict snap (and neither
+    package contains it). The SRS Burner tab still shows the card's values; Try a setting and Find a safe
+    undervolt say why nothing can be changed ("SRS runs inside the Flatpak sandbox ...") and their buttons stay
+    greyed; `burner apply`, `burner restore` and `burner search` refuse before anything is sent (exit 2);
+    `burner status` names the service as "not used inside the Flatpak sandbox" and suggests no set-up command
+    (it cannot work from there). **In a virtual machine** SRS Burner is not blocked (a graphics card passed
+    through to the virtual machine is a real card); `burner status` adds one line on what a virtual machine
+    means for it. Not tried with a passed-through card.
+  - Tests: `tests/runenv-test.sh` (67 checks on made-up machines, now also the SRS Burner lines of the lists);
+    `tests/burner-try-test.sh` checks SRS Burner in a made-up Flatpak and a made-up virtual machine, on the
+    command line and on the page (18 new checks). The 2.7-based version of the notice was also seen in a real
+    Flatpak sandbox; **the 3.0 development build was not built or run as a Flatpak or a snap, and none of it
+    was tried in a real virtual machine** - please report what you see there.
+- **Flatpak and snap packaging (prepared, not in any store).** A Flatpak manifest (`packaging/flatpak/`, GNOME 51
+  runtime, no extra modules) and `packaging/build-flatpak.sh`; the release workflow builds
+  `srs-sysinfo-VER-x86_64.flatpak` and adds it to the GitHub release. The sandbox's permissions and their reasons
+  are in the manifest; what the sandbox hides is in the user guide (3.7). SRS is not on Flathub;
+  `packaging/flatpak/SUBMIT.md` says what stands in the way (among others: Flathub does not take manifests
+  written with AI help). A snap recipe, `snap/snapcraft.yaml` (core24, strict confinement, the gnome extension;
+  interfaces hardware-observe, system-observe, mount-observe, network-observe, network, home, opengl, x11,
+  wayland, desktop; licence GPL-3.0-or-later; grade `devel` until 3.0.0). The workflow builds the snap; it
+  uploads it to the Snap Store only for a version tag, only when the repository variable `SNAP_PUBLISH` is
+  `true`, and only after a person approved the run (environment `snap-store`), and then **always to the edge
+  channel** (the `SNAP_CHANNEL` variable of the first draft is gone), never to stable by itself. The owner's
+  steps are in `packaging/snap/SETUP.md`. Both leave out SRS's GPU service and its units. **Not built or run
+  yet:** the four new workflow jobs (`flatpak`, `flatpak-release`, `snap`, `snap-publish`) have not run on
+  GitHub, the snap was written without snapcraft at hand, and the Flatpak manifest's source is a placeholder
+  (the `v3.0.0` tag and a sum of zeros) that is set at the 3.0 release. `make check-licence` now also checks the
+  snap's `license:` line (GPL-3.0-or-later; the first draft still named the old licence) and that the Flatpak installs
+  the licence text, and its self-test tries six more mistakes in these files.
+- **Tests that start the GUI could break Flatpak on the PC they ran on** (found while making the Flatpak). A
+  document portal started on a test's private D-Bus session with the real `XDG_RUNTIME_DIR` mounted over
+  `/run/user/UID/doc` and took the real mount away when the test ended (Flatpak apps then failed to start until
+  `xdg-document-portal` was restarted). 3.0's `tests/private-bus.sh` already gives the bus a scratch runtime
+  folder and a configuration that starts no service; now it also removes that folder only when nothing is mounted
+  inside it any more, gives a scratch runtime folder without `dbus-run-session` too, and refuses to run a test on
+  the private bus with the real runtime folder. `tests/perf-tray-test.sh` and `packaging/test-appimage.sh` use a
+  throw-away runtime, config, cache and data folder and switch portals and gvfs off.
+- `packaging/build-flatpak.sh` never empties an output folder it did not make (it refuses `/`, the home folder,
+  the repository, and a non-empty folder without its marker file), fails when `srs-burnerd` is in the app, and also
+  swaps in a quoted `sha256:` (the placeholder is quoted: 64 unquoted zeros are a number in YAML).
 
 ## 2.7.0 - 2026-11-24
 

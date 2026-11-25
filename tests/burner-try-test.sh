@@ -252,6 +252,39 @@ for c in "foreign-value|the commit would also send voltage offset -121 mV|anothe
     [ $rc = 1 ] && grep -qF "$words" "$TMP/r-$code" && grep -qF "The service said: $svc" "$TMP/r-$code" && ok "$code: plain words and the service's own sentence (exit 1)" || { bad "$code: exit $rc"; cat "$TMP/r-$code"; }
 done
 
+echo "== inside a sandbox or a virtual machine (the VM / sandbox notice; made-up roots, SRS_TEST_RUNENV_ROOT)"
+# a made-up Flatpak sandbox (/.flatpak-info) and a made-up QEMU / KVM machine (hypervisor flag, CPUID signature, DMI name);
+# nothing of the real system decides (runenv.c reads only these folders with SRS_TESTING=1)
+RE=$TMP/runenv-flatpak RV=$TMP/runenv-vm
+rm -rf "$RE" "$RV"; mkdir -p "$RE" "$RV/proc" "$RV/sys/class/dmi/id"
+printf '[Application]\nname=io.github.eugenesflanagin_spec.srs_sysinfo\n' >"$RE/.flatpak-info"; : >"$RE/environ"
+printf 'processor\t: 0\nflags\t\t: fpu sse sse2 hypervisor svm\n' >"$RV/proc/cpuinfo"; printf 'KVMKVMKVM\n' >"$RV/cpuid-hv"; : >"$RV/environ"
+printf 'QEMU\n' >"$RV/sys/class/dmi/id/sys_vendor"; printf 'Standard PC (Q35 + ICH9, 2009)\n' >"$RV/sys/class/dmi/id/product_name"
+n0=$(changes) nreq=$(wc -l <"$LOG")
+SRS_TEST_RUNENV_ROOT=$RE S apply --voltage-offset -80 --yes </dev/null >"$TMP/sb1" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "SRS runs inside the Flatpak sandbox" "$TMP/sb1" && grep -q "Nothing was sent" "$TMP/sb1" && [ "$(changes)" = "$n0" ] \
+    && ok "Flatpak: burner apply refuses before sending, with the reason (exit 2)" || { bad "Flatpak apply: exit $rc"; cat "$TMP/sb1"; }
+SRS_TEST_RUNENV_ROOT=$RE S status </dev/null >"$TMP/sb2" 2>&1
+has "$TMP/sb2" "not used inside the Flatpak sandbox" "Flatpak: burner status says the GPU service is not used inside the sandbox"
+has "$TMP/sb2" "Try a setting and Find a safe undervolt are not available here" "Flatpak: ... and that Try a setting and Find a safe undervolt are not available"
+hasnt "$TMP/sb2" "--setup" "Flatpak: no set-up command is suggested (it cannot work from a sandbox)"
+has "$TMP/sb2" "MODIFIED FROM STOCK" "Flatpak: the card's values are still read (the badge)"
+SRS_TEST_RUNENV_ROOT=$RE S status --json </dev/null >"$TMP/sb3.json" 2>/dev/null
+python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["can_write"] is False and "Flatpak sandbox" in d["why_not"] else 1)' "$TMP/sb3.json" \
+    && ok "Flatpak: status --json: can_write false, why_not names the sandbox" || { bad "Flatpak json"; head -c 600 "$TMP/sb3.json"; }
+grep -c '"method":"tuning_session_begin"' "$LOG" >"$TMP/sb.n"
+SRS_TEST_RUNENV_ROOT=$RE SRS_TEST_STEP_CMD=/nonexistent/srs-test-no-step S search undervolt --plan </dev/null >"$TMP/sb4" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "not started - SRS runs inside the Flatpak sandbox" "$TMP/sb4" && [ "$(changes)" = "$n0" ] && [ "$(grep -c '"method":"tuning_session_begin"' "$LOG")" = "$(cat "$TMP/sb.n")" ] \
+    && ok "Flatpak: burner search (Find a safe undervolt) does not start, says why, begins no session (exit 2)" || { bad "Flatpak search: exit $rc"; cat "$TMP/sb4"; }
+[ "$(wc -l <"$LOG")" = "$nreq" ] && ok "Flatpak: the GPU service was not even asked (no request at all)" || { bad "Flatpak: requests reached the service"; tail -n +$((nreq + 1)) "$LOG" | head -5; }
+SRS_TEST_RUNENV_ROOT=$RV S apply --voltage-offset -80 --yes </dev/null >"$TMP/vm1" 2>&1; rc=$?
+[ $rc = 0 ] && [ "$(changes)" = $((n0 + 1)) ] && ok "virtual machine: not refused (a card passed through to it is a real card), sent (exit 0)" || { bad "VM apply: exit $rc"; cat "$TMP/vm1"; }
+SRS_TEST_RUNENV_ROOT=$RV S status </dev/null >"$TMP/vm2" 2>&1
+has "$TMP/vm2" "SRS runs in a virtual machine (QEMU / KVM): an emulated or virtual graphics card has nothing to" "virtual machine: burner status says what a virtual machine means for SRS Burner"
+S status </dev/null >"$TMP/vm3" 2>&1
+if grep -qw hypervisor /proc/cpuinfo; then ok "(this PC is itself a virtual machine: the no-VM line check is skipped)"
+else hasnt "$TMP/vm3" "SRS runs in a virtual machine" "on a real PC (no made-up root): no virtual machine line"; fi
+
 echo "== burner restore"
 S restore start --yes >"$TMP/c1" 2>&1; rc=$?
 [ $rc = 0 ] && ok "restore start: done" || { bad "restore start: exit $rc"; cat "$TMP/c1"; }
@@ -870,6 +903,22 @@ EOF
         grep -q BLOCKED "$WLOG" && bad "a real /sys path was opened for writing" || ok "no real /sys path was opened for writing"
         svc_stop
     else echo "  skip  the killed-window run (BURNERD_TEST_BIN and FAKE_SYSFS_SO not given)"; fi
+
+    # inside a made-up Flatpak sandbox (the VM / sandbox notice): the page shows the card, says why nothing can be changed,
+    # names the GPU service as out of reach, and sends nothing
+    fake tuning || exit 1
+    agree_file
+    printf 'dump\nset voltage -90\nclick apply\ndialog\ndump\nquit\n' >"$TMP/script-sandbox"
+    SRS_TEST_RUNENV_ROOT=$RE gui sandbox
+    L=$TMP/gui-sandbox.log
+    sect "$L" 1 >"$TMP/sbx1"
+    has "$TMP/sbx1" "card: " "Flatpak: the page shows the card"
+    has "$TMP/sbx1" "why: Nothing can be changed now: SRS runs inside the Flatpak sandbox" "Flatpak: the page says why nothing can be changed"
+    has "$TMP/sbx1" "GPU service: out of reach inside the Flatpak sandbox" "Flatpak: the service line says it is out of reach"
+    has "$TMP/sbx1" "apply=0" "Flatpak: Apply... is greyed"
+    grep -q "script: end\|script: quit" "$L" && ok "Flatpak: the window ran its script to the end (no crash)" || bad "Flatpak: the window did not finish"
+    nothing_sent "Flatpak: the page"
+    [ ! -s "$LOG" ] && ok "Flatpak: the page did not even ask the GPU service" || { bad "Flatpak: the page asked the service"; head -5 "$LOG"; }
 
     # the tab itself: the stack (Try a setting first), the report, the orange dot
     printf 'active\n' >"$D0/power/runtime_status"

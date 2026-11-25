@@ -1,0 +1,98 @@
+# Flatpak manifest for SRS System Information.
+#
+# What it is used for today: the release workflow builds it from the tag's own source with
+# packaging/build-flatpak.sh and attaches the .flatpak bundle to the GitHub release.
+# Flathub: it is written the way Flathub wants a manifest (release tarball with url + sha256,
+# x-checker-data for automatic update pull requests), but READ SUBMIT.md FIRST: Flathub does
+# not accept manifests written with AI help, and this one was. It also names two things that
+# must be decided before any submission (the app id, and whether Flathub takes this kind of app).
+#
+# Build and try it on your PC (nothing is installed system-wide):
+#   flatpak-builder --user --force-clean --install-deps-from=flathub --repo=repo build-dir \
+#       packaging/flatpak/io.github.eugenesflanagin_spec.srs_sysinfo.yml
+#   flatpak-builder --run build-dir packaging/flatpak/io.github.eugenesflanagin_spec.srs_sysinfo.yml srs-gui
+# Check it with Flathub's linter (SUBMIT.md has the build flags the "repo" check needs):
+#   flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest packaging/flatpak/io.github.eugenesflanagin_spec.srs_sysinfo.yml
+#   flatpak run --command=flatpak-builder-lint org.flatpak.Builder repo repo
+
+app-id: io.github.eugenesflanagin_spec.srs_sysinfo   # the same as <id> in the metainfo file
+runtime: org.gnome.Platform                          # brings GTK 3, SQLite, hwdata (pci.ids / usb.ids), curl, zlib, zstd, lz4, xz, Vulkan
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: srs-gui
+
+# Flatpak only shows a menu entry and an icon that are named after the app id.
+rename-desktop-file: srs-gui.desktop
+rename-icon: srs
+
+# What SRS may reach from inside the sandbox, each with its reason. Inside the Flatpak SRS only
+# reads; none of these is used to change anything on the PC. SRS Burner's GPU tuning (3.0), the
+# one part of SRS that changes hardware settings, works only through SRS's root service
+# srs-burnerd, which this Flatpak does not contain and cannot reach: here it shows the card's
+# values and changes nothing. What the sandbox still hides is listed in SUBMIT.md and in the
+# user guide (chapter 3, "Flatpak").
+finish-args:
+  # The window: Wayland, or X11 when the desktop has no Wayland; ipc is X11's shared memory.
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # Every device node, read as the desktop user: the GPUs (/dev/dri: the GPU pages, GPU
+  # Benchmark, GPU Burnin), USB devices (/dev/bus/usb: the IR Blaster's dongles), and "is it
+  # there" checks (/dev/kvm, /dev/cpu, /dev/nvme*). --device=dri alone would leave the USB and
+  # device pages empty. No device can be opened that the user could not open outside.
+  - --device=all
+  # All of /sys, read-only. Flatpak shows /sys/block, bus, class, dev and devices by itself;
+  # this adds /sys/firmware (DMI, ACPI and EFI tables: the machine, BIOS and memory pages),
+  # /sys/kernel (IOMMU groups, security settings), /sys/module (driver versions and settings),
+  # /sys/fs (file system details) and /sys/power (sleep states).
+  - --filesystem=/sys:ro
+  # The host's network: without it the sandbox has its own empty network and the Network
+  # pages show no adapters. Also used, only when you start them: the Network Benchmark and
+  # Tools > Update hardware lists.
+  - --share=network
+  # Your home folder: Save Report, Save All Items, the full system report (~/sysreports) and
+  # the folder the Storage benchmark tests are chosen with SRS's own file window, which only
+  # sees what the sandbox may reach. Other drives: flatpak override --user --filesystem=/path
+  - --filesystem=home
+  # Desktop notifications (Power & Cost price alerts, a finished long test).
+  - --talk-name=org.freedesktop.Notifications
+
+modules:
+  - name: srs-sysinfo
+    buildsystem: simple
+    build-commands:
+      # the packaging targets of the Makefile ("make" alone would also cross-build for Windows)
+      - make native -j"${FLATPAK_BUILDER_N_JOBS}"
+      - make install-system DESTDIR= SYSPREFIX="${FLATPAK_DEST}"
+      # the AppStream file, with the menu entry and icon under the names Flatpak gives them (rename-* above)
+      - install -Dm644 packaging/appimage/io.github.eugenesflanagin_spec.srs_sysinfo.metainfo.xml
+        "${FLATPAK_DEST}/share/metainfo/io.github.eugenesflanagin_spec.srs_sysinfo.metainfo.xml"
+      - sed -i -e 's|<launchable type="desktop-id">srs-gui.desktop</launchable>|<launchable type="desktop-id">io.github.eugenesflanagin_spec.srs_sysinfo.desktop</launchable>|'
+        -e 's|<icon type="stock">srs</icon>|<icon type="stock">io.github.eugenesflanagin_spec.srs_sysinfo</icon>|'
+        "${FLATPAK_DEST}/share/metainfo/io.github.eugenesflanagin_spec.srs_sysinfo.metainfo.xml"
+      - grep -q 'desktop-id">io.github.eugenesflanagin_spec.srs_sysinfo.desktop<' "${FLATPAK_DEST}/share/metainfo/io.github.eugenesflanagin_spec.srs_sysinfo.metainfo.xml"
+      # Flathub wants each module's licence under share/licenses/<app id>
+      - install -Dm644 LICENSE "${FLATPAK_DEST}/share/licenses/${FLATPAK_ID}/LICENSE"
+      # not usable in a sandbox: the boot-time service, SRS's GPU service srs-burnerd (a root
+      # service; its units are in lib/systemd too), and the extra menu entries (Flatpak exports
+      # only entries named after the app id; the main one has them as actions)
+      - rm -r "${FLATPAK_DEST}/lib/systemd" "${FLATPAK_DEST}/lib/srs"
+      - rm "${FLATPAK_DEST}/share/applications/srs-burnin.desktop" "${FLATPAK_DEST}/share/applications/srs-benchmark.desktop"
+        "${FLATPAK_DEST}/share/applications/srs-sysreport.desktop" "${FLATPAK_DEST}/share/applications/srs-user-guide.desktop"
+    sources:
+      # SET AT THE 3.0 RELEASE: the url names the 3.0.0 tag, which does not exist yet, and the
+      # sha256 is a placeholder (64 zeros) until that tarball exists: curl -sL <url> | sha256sum.
+      # A direct flatpak-builder call fails until then; the release bundle is not affected
+      # (packaging/build-flatpak.sh puts the tag's own source tarball and its sum in here).
+      - type: archive
+        url: https://github.com/eugenesflanagin-spec/srs-sysinfo/archive/refs/tags/v3.0.0.tar.gz
+        sha256: '0000000000000000000000000000000000000000000000000000000000000000'   # quoted: unquoted zeros are a number in YAML
+        # Only Flathub reads this (flatpak-external-data-checker): when GitHub has a newer release,
+        # it opens a pull request in the app's Flathub repository with the new url and sha256.
+        # That is how an app on Flathub follows new releases by itself.
+        x-checker-data:
+          type: json
+          url: https://api.github.com/repos/eugenesflanagin-spec/srs-sysinfo/releases/latest
+          version-query: .tag_name | sub("^v"; "")
+          url-query: '"https://github.com/eugenesflanagin-spec/srs-sysinfo/archive/refs/tags/" + .tag_name + ".tar.gz"'
+          timestamp-query: .published_at

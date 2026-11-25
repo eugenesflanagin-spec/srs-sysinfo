@@ -132,6 +132,13 @@ module and
 .BR "srs-root \-\-acpi\-eval" ,
 and logs every call to ~/.cache/srs/root/acpi\-calls.txt. \fBIt runs BIOS code and can change
 hardware state\fR; it stays off until you accept a warning once.
+.PP
+\fBIn a virtual machine or a sandbox\fR (3.0) SRS says so: a line on the Overview with a \fBWhat is
+limited\fR button, the first line of the classic main window and of a saved report, and the item
+Processor \(-> Hypervisor (\fBWhere SRS is running\fR, with the lists of what is limited). Inside a
+Flatpak or a strict snap, Run as root, Refresh root data at boot and Start with the desktop are not
+available, and SRS Burner (GPU Tuning) shows the card's values but changes nothing: its GPU service
+\fBsrs\-burnerd\fR(8) is a root service outside the sandbox. Tested on made-up machines only.
 .SH OPTIONS
 .TP
 .BI \-\-gui\-open= PANEL
