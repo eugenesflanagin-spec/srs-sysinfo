@@ -345,7 +345,7 @@ and disk priority, and hands the files to you. SRS itself still runs as your use
 disable it. By hand: `sudo systemctl enable --now srs-root@$USER.service` (or `disable`).
 
 **SRS's GPU service (`srs-burnerd`, 3.0 development builds).** SRS 3.0 brings its own GPU tuning, **SRS Burner**.
-Its root part is a small service, `srs-burnerd`, that the GPU Tuning tab and `sysreport-search burner` ask
+Its root part is a small service, `srs-burnerd`, that the SRS Burner (GPU Tuning) tab and `sysreport-search burner` ask
 about the cards. It is the only part of SRS that ever changes a graphics card's settings, and it holds every
 safety limit: from 3.0 phase 3 it changes an AMD card's **voltage offset, core clock offset, memory clock and
 power limit** and can put it back to factory settings. The SRS Burner tab's **Try a setting** page and

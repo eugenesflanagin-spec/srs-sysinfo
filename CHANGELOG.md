@@ -217,7 +217,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     warranty, your responsibility, how to undo), Try a setting shows only the card, the badge and **Unlock GPU
     tuning...**. Unlocking needs a tick **and** typing `I ACCEPT`; Cancel is the default. Stored in your SRSDEF.ini
     (`GPU Tuning Agreement = 1, DATE`); on the command line `sysreport-search burner agree` (on a terminal; without
-    one it refuses and says how), `--show`, `--withdraw`. The administrator's acceptance for the service
+    one it refuses and says how), `--show`, `--withdraw`; `burner apply` / `restore` on a terminal show it and ask
+    for I ACCEPT first. The administrator's acceptance for the service
     (`srs-burnerd --setup --accept-agreement=1`) is still needed as well; it is the same text (one source for both).
   - **One row per setting, staged:** voltage offset, core clock offset, highest memory clock, power limit, each with a
     plain line, a slider with its range at both ends, a number box, "now" and "new". **Nothing changes until you
@@ -241,7 +242,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     only offered when the administrator allows it (`allow-lact-override`); otherwise Apply stays greyed and the text
     says why.
   - **Before anything is sent, the service's own checks run** (as `burner plan`): a change it would refuse is not
-    sent, and the reason is shown in plain words.
+    sent, and the reason is shown in plain words - on a card where LACT left -121 mV in the table, every voltage,
+    clock or memory change that leaves it there is refused this way, before a request is made.
   - **Refusals in plain words, with the service's own sentence under them:** another value in the card's table
     outside SRS's limits (`foreign-value`, usually LACT's undervolt below the floor - include it in the change, or
     go back to factory settings; a power-limit change alone still works), LACT running, a sleeping card (never
@@ -249,8 +251,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     driver's range, and the others (busy, another tuning program, wrong card, no answer in 30 s: "not known whether
     the card changed").
   - **Three ways back:** **Go back to how it was** (the card's values right before SRS's first change since the PC
-    started, kept per card in your state folder; a value outside SRS's limits is not written back and the dialog
-    says so), **Go back to factory settings...** (the driver's own reset, then the factory power limit), and **Go
+    started, kept per card in your state folder and taken back if the service refused that first change; a value
+    outside SRS's limits is not written back and the dialog says so), **Go back to factory settings...** (the driver's own reset, then the factory power limit), and **Go
     back to LACT's settings...** (only while LACT runs: LACT's own command `lact cli profile set NAME`, run as you;
     SRS never edits LACT's file or restarts its service).
   - **"Modified from stock" badge:** an orange bar on the page and an orange dot on the tab whenever the card's

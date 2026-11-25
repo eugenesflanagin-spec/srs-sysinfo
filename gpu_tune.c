@@ -1418,6 +1418,13 @@ int gtune_start_note(const gtune_gpu *g)
     return 0;
 }
 
+static void start_forget(const gtune_gpu *g)
+{
+    char path[1100];
+    start_path(g, path, sizeof path);
+    unlink(path);
+}
+
 /* ------------------------------------------------------------------ a change, through srs-burnerd */
 static void res_values(const char *v, int out[GTV_N])
 {
@@ -1439,7 +1446,7 @@ int gtune_send(const gtune_status *st, int idx, const bp_want *w, gtune_result *
     const gtune_gpu *g = idx >= 0 && idx < st->ngpu ? &st->gpu[idx] : NULL;
     char req[700], *line = NULL, why[400];
     size_t l;
-    int rc, i;
+    int rc, i, noted = 0;
     memset(r, 0, sizeof *r);
     for (i = 0; i < GTV_N; i++) r->before[i] = r->after[i] = GTN_NONE;
     if (!g) { res_code(r, "no-card", "no graphics card"); return 2; }
@@ -1471,9 +1478,13 @@ int gtune_send(const gtune_status *st, int idx, const bp_want *w, gtune_result *
     ADD("}\n");
 #undef ADD
     if (l >= sizeof req) { res_code(r, "bad-request", "the request would be too long"); return 2; }
-    gtune_start_note(g);   /* "how it was", before the first change since the PC started (a factory reset too) */
+    {   /* "how it was", before the first change since the PC started (a factory reset too). A note made for THIS request
+           is taken back below if the service refuses it: SRS then changed nothing, and the note would be stale */
+        int had[GTV_N];
+        noted = !gtune_start_get(g, had) && !gtune_start_note(g);
+    }
     rc = bd_send(st->svc.socket, req, BD_WRITE_WAIT_MS, &line);
-    if (rc == -1 || rc == -2) { res_code(r, "no-service", "SRS's GPU service does not answer the connection"); return 2; }
+    if (rc == -1 || rc == -2) { if (noted) start_forget(g); res_code(r, "no-service", "SRS's GPU service does not answer the connection"); return 2; }
     r->sent = 1;
     if (rc) {
         r->unknown = 1;
@@ -1485,6 +1496,8 @@ int gtune_send(const gtune_status *st, int idx, const bp_want *w, gtune_result *
         js_text(js_key(line, "code"), code, sizeof code);
         js_text(js_key(line, "error"), err, sizeof err);
         res_code(r, code[0] ? code : "unknown", err[0] ? err : "an answer SRS does not understand");
+        /* refused before writing (a failed write may have changed something: then the note stays) */
+        if (noted && strcmp(r->code, "read-back") && strcmp(r->code, "write-failed")) start_forget(g);
         free(line);
         return 1;
     }

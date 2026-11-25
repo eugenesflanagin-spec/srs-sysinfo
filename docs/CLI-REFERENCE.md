@@ -609,8 +609,9 @@ The service would write, in this order (the kernel's own commands):
 #### `burner agree` - the one-time GPU tuning agreement (3.0)
 
 Shows "GPU tuning is at your own risk" (what can go wrong, warranty, your responsibility, how to undo) and, on a
-terminal, asks you to type **I ACCEPT**. Until you have, `apply` and `restore` send nothing, and the window's Try a
-setting page shows only Unlock GPU tuning... (which does the same). It is stored for you in SRSDEF.ini
+terminal, asks you to type **I ACCEPT**. Until you have, `apply` and `restore` send nothing (on a terminal they
+show the agreement and ask for **I ACCEPT** first), and the window's Try a setting page shows only Unlock GPU
+tuning... (which does the same). It is stored for you in SRSDEF.ini
 (`GPU Tuning Agreement = 1, DATE`); a new text gets a new version and asks again. Without a terminal it refuses and
 says how (exit 2): an agreement is never given by a script.
 
@@ -1447,7 +1448,7 @@ or one of these tool names:
 | `netbench` | Network Benchmark (`network` alone is the Network page's item) |
 | `gpubench` | GPU Benchmark |
 | `gpucompare` | GPU Compute: Vulkan vs HIP vs CUDA vs OpenCL |
-| `gputune` | The GPU Tuning tab (read-only) on Benchmarks & Stress (2.6); the item name `gpu-tuning` does the same |
+| `gputune` | The SRS Burner (GPU Tuning) tab on Benchmarks & Stress (2.6; 3.0: Try a setting and its report); the item name `gpu-tuning` does the same |
 | `cudatoolkit` | The **Options -> NVIDIA CUDA toolkit for GPU tests...** window |
 | `lists` | Update hardware lists (asks first) (2.4) |
 | `acpieval` | ACPI method evaluation (the one-time warning first, if not accepted yet) (2.4) |
@@ -1571,7 +1572,7 @@ pkexec /usr/lib/srs/srs-burnerd --set-limit voltage-floor=MV | sclk-ceiling=MHZ 
 /usr/lib/srs/srs-burnerd --agreement | --limits | --paths | --version | --help
 ```
 
-A small service that runs as root in the background and that the GPU Tuning tab and `burner status` ask about
+A small service that runs as root in the background and that the SRS Burner (GPU Tuning) tab and `burner status` ask about
 the cards. It is the **only** part of SRS that changes a graphics card's settings: from 3.0 phase 3 an AMD card's
 voltage offset, core clock offset, highest memory clock and power limit, and back to factory settings - inside the
 driver's range and its own limits. Installing SRS never switches it on, and **its changes stay locked until the GPU
@@ -1687,8 +1688,8 @@ Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DD
 | Code | Meaning |
 |---|---|
 | 0 | Success; `find` found matches; `burn` passed |
-| 1 | `find` found no matches; lookup or benchmark failed; `burn` failed; `gpu-top` found no GPU or could not open one; `gpu-tune status` found no graphics card |
-| 2 | Usage error (missing or unknown argument, bad value); `find` found no report folder; `burn` had nothing to run; a benchmark was not started (answered No, or no terminal and no `--yes`) |
+| 1 | `find` found no matches; lookup or benchmark failed; `burn` failed; `gpu-top` found no GPU or could not open one; `gpu-tune status` found no graphics card; `burner plan` would be refused; `burner apply` / `restore`: the GPU service refused or the change failed (or would be refused, so nothing was sent); `burner agree`: other words typed |
+| 2 | Usage error (missing or unknown argument, bad value); `find` found no report folder; `burn` had nothing to run; a benchmark was not started (answered No, or no terminal and no `--yes`); `burner apply` / `restore` sent nothing (no agreement, no terminal and no `--yes` / `--confirm`, cancelled, no GPU service); `burner agree` without a terminal |
 | 130 | `burn` stopped with Ctrl+C |
 | 10-15 | `gpu-burn --json` only: 10 stopped, 11 FAIL (compute errors), 12 could not start, 13 ended early, 14 a GPU reset in the kernel log (`--watch-kernel`), 15 the temperature limit - see [`gpu-burn`](#gpu-burn---gpu-burnin) |
 
@@ -1715,7 +1716,9 @@ Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DD
 | `SRS_SPD_DIR` | Memory Timings: read the modules' SPD from `<dir>/<device>/eeprom` instead of `/sys/bus/i2c/drivers/spd5118` (for tests) |
 | `XDG_DATA_HOME` | Update hardware lists keeps its copies in `$XDG_DATA_HOME/srs/lists` (default `~/.local/share/srs/lists`) |
 | `SRS_GPU_SOFTWARE_ONLY=1` | GPU Benchmarks: refuse every Vulkan device that is not a software renderer such as lavapipe (for tests) |
-| `SRS_BURNERD_SOCKET` | GPU Tuning, only together with `SRS_TESTING=1`: the path of SRS's GPU service socket instead of `/run/srs-burnerd.sock` (for tests: srs-burnerd's test build, a fake service, or a path that does not exist). 3.0: replaces `SRS_TUX_BURNER_SOCKET` |
+| `SRS_BURNERD_SOCKET` | SRS Burner (GPU Tuning), only together with `SRS_TESTING=1`: the path of SRS's GPU service socket instead of `/run/srs-burnerd.sock` (for tests: srs-burnerd's test build, a fake service, or a path that does not exist). 3.0: replaces `SRS_TUX_BURNER_SOCKET` |
+| `SRS_TEST_BURNER_SCRIPT`, `SRS_TEST_BURNER_LOG` | Tests only (3.0): the SRS Burner tab's Try a setting page runs the test script line by line (stage values, press buttons, type into and answer its dialogs, screenshots) and writes what the page and every dialog show (texts, buttons, the default button) to the log. Honoured only together with `SRS_TESTING=1`, `SRS_TEST_SYSFS_ROOT` and `SRS_BURNERD_SOCKET`, so never against the real card or service |
+| `SRS_TEST_LACT_CLI` | Tests only (3.0), with `SRS_TESTING=1`: "Go back to LACT's settings" runs this stand-in instead of LACT's `lact`. In any test mode the real LACT is never run |
 | `SRS_TEST_SYSFS_ROOT` | GPU Tuning and GPU Burnin's sensors: a folder put in front of `/sys`, `/proc`, `/run`, `/etc` and `/usr` (for tests: a made-up graphics card). With it set and no `SRS_BURNERD_SOCKET`, the real service socket is not used. srs-burnerd's release build ignores it |
 | `SRS_TEST_KMSG`, `SRS_TEST_KWATCH_TAIL_S` | `gpu-burn --watch-kernel`: read this text file instead of `/dev/kmsg`, and watch this many seconds after the load instead of 5 (for tests) |
 | `SUDO_USER`, `PKEXEC_UID` | Used to find whose root-data cache to use when run as root |

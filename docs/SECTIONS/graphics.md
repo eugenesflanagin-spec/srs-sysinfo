@@ -836,6 +836,7 @@ If `drm_info` is not installed, SRS says so and shows only the EDID ranges (`?` 
 | Board vendor | Company that built the card, with subsystem vendor:device IDs. | Tells XFX from Sapphire, PowerColor and others; BIOS updates come from them. |
 | Architecture | Generation, graphics core (GC) version and `gfx` target. | See [GPU generations](#gpu-generations). |
 | Kernel driver | Driver and DRM card name. | |
+| Modified from stock | (3.0, AMD cards with an OverDrive table) "MODIFIED FROM STOCK: ..." in orange when the card's voltage offset, core clock offset or power limit differs from the driver's defaults - whoever set them; "no - factory settings" otherwise. The same line as SRS Burner's badge ([tools](tools.md#srs-burner-gpu-tuning)). | A saved report then says whether the card was tuned when it was written. |
 | VRAM | Total, used (and percent), and memory chip maker. | Running out of VRAM causes stutter. |
 | CPU-visible VRAM | How much VRAM the CPU can reach directly. "(Resizable BAR active)" when it is all of it. | See Background. |
 | GTT | Graphics translation table: system RAM the GPU may map; total and used. | Overflow space when VRAM is full. |

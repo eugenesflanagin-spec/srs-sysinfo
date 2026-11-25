@@ -337,7 +337,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 
 ## L
 
-- **LACT** - A Linux tool for GPU overclocking, undervolting, power limits and fan control; its service is `lactd` and its settings are in `/etc/lact/config.yaml`. SRS's GPU Tuning tab shows whether it runs and what it has saved for the card; SRS never changes its settings. *See: [graphics](SECTIONS/graphics.md), [tools](SECTIONS/tools.md#srs-burner-gpu-tuning).*
+- **LACT** - A Linux tool for GPU overclocking, undervolting, power limits and fan control; its service is `lactd` and its settings are in `/etc/lact/config.yaml`. SRS's SRS Burner (GPU Tuning) tab shows whether it runs and what it has saved for the card; SRS never changes its settings. *See: [graphics](SECTIONS/graphics.md), [tools](SECTIONS/tools.md#srs-burner-gpu-tuning).*
 - **LACT gate** - SRS's GPU service's rule: while LACT runs (its socket is there), it changes nothing on the card. A request that says "test anyway" (`override_lact`) goes ahead only when the administrator allowed it (`allow_lact_override = 1`, off by default). LACT puts its own values back at its next apply. *See: [tools](SECTIONS/tools.md#srs-burner-gpu-tuning), [User Guide 9.23](USER-GUIDE.md#923-srs-burner-gpu-tuning).*
 - **LAN (local area network)** - the devices in your home or office connected to the same router or switch. *See: [network](SECTIONS/network.md).*
 - **Lane (PCIe)** - One pair of signal wires in each direction. A link has 1, 2, 4, 8 or 16 lanes. *See: [buses-1](SECTIONS/buses-1.md).*
@@ -447,7 +447,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 - **OUI (Organizationally Unique Identifier)** - the first three bytes of a MAC address, identifying the maker. *See: [network](SECTIONS/network.md).*
 - **Overclock (GPU)** - letting a graphics chip run faster than the factory setting. Too much makes it compute wrongly or stop answering. *See: [tools](SECTIONS/tools.md#srs-burner-gpu-tuning), [User Guide 9.23](USER-GUIDE.md#923-srs-burner-gpu-tuning).*
 - **Overcommit** - the kernel promising programs more memory than it really has, betting they will not all use it at once. *See: [linux-os](SECTIONS/linux-os.md).*
-- **OverDrive** - AMD's name for user clock, voltage and power tuning. On Linux it appears as the text file `pp_od_clk_voltage`, which the GPU Tuning tab reads. *See: [graphics](SECTIONS/graphics.md), [tools](SECTIONS/tools.md#srs-burner-gpu-tuning).*
+- **OverDrive** - AMD's name for user clock, voltage and power tuning. On Linux it appears as the text file `pp_od_clk_voltage`, which the SRS Burner (GPU Tuning) tab reads. *See: [graphics](SECTIONS/graphics.md), [tools](SECTIONS/tools.md#srs-burner-gpu-tuning).*
 
 ## P
 
@@ -523,7 +523,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 - **Rated limit** - the point past which SRS Burner asks you to type the new number: for the power limit the card's factory power limit, for the core clock the suggested cap (+500 MHz), for the voltage the undervolt floor. *See: [tools](SECTIONS/tools.md#srs-burner-gpu-tuning), [User Guide 9.23](USER-GUIDE.md#923-srs-burner-gpu-tuning).*
 - **Raw value** - A SMART attribute's actual counter (sectors, hours, degrees); its format is up to the maker. *See: [storage](SECTIONS/storage.md).*
 - **Ray tracing** - drawing a picture by following rays of light from the eye into a scene, with shadows and reflections. *See: [tools](SECTIONS/tools.md).*
-- **RDNA** - AMD's graphics chip design since the RX 5000 series: RDNA 2 = RX 6000, RDNA 3 = RX 7000, RDNA 4 = RX 9000. The GPU Tuning tab reads RDNA 3 and RDNA 4 cards. *See: [graphics](SECTIONS/graphics.md), [tools](SECTIONS/tools.md#srs-burner-gpu-tuning).*
+- **RDNA** - AMD's graphics chip design since the RX 5000 series: RDNA 2 = RX 6000, RDNA 3 = RX 7000, RDNA 4 = RX 9000. The SRS Burner (GPU Tuning) tab reads RDNA 3 and RDNA 4 cards. *See: [graphics](SECTIONS/graphics.md), [tools](SECTIONS/tools.md#srs-burner-gpu-tuning).*
 - **Read-back** - reading a value again right after writing it, to see that the card took it. For amdgpu's OverDrive values the file shows the *staged* table, so the commit's own answer is what really says the card took them. SRS's GPU service reads every value back; if one differs, the change fails ("another program may be changing this card") and the earlier values are put back - never one outside its limits. *See: [tools](SECTIONS/tools.md#srs-burner-gpu-tuning), [User Guide 9.23](USER-GUIDE.md#923-srs-burner-gpu-tuning).*
 - **Regex** - regular expression, a text search pattern (for example `^` = start of line, `.` = any character). *See: [tools](SECTIONS/tools.md).*
 - **Register-blocked matrix multiply** - a way of writing a matrix multiply in which each GPU thread works out several results at once from numbers kept in its own registers, so the arithmetic units are kept busy instead of waiting for memory. GPU Burnin uses it since 2.4. *See: [tools](SECTIONS/tools.md).*

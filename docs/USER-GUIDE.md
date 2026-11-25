@@ -3036,7 +3036,14 @@ status`, `burner agree`, `burner apply`, `burner restore` and `burner plan` (`gp
 | Power limit lowered | *Lower the power limit to 250 W?* - "slower and cooler; this direction is safe" | Only if it stays above factory |
 | While LACT runs | *LACT is running and controls this card. This is a test only: LACT puts its own values back at its next apply.* and a **Test anyway** box, ticked each time, never remembered - offered only when the administrator allows it; otherwise Apply stays grey and the text says how it is allowed | - |
 
-**When the service says no** (shown in plain words; the service's code in brackets):
+![The warning past the suggested clock cap: the typed number again](images/burner-warning-clock.png)
+
+**When the service says no** (shown in plain words; the service's code in brackets). SRS runs the service's own
+checks before it sends anything, so most refusals come before a request is even sent:
+
+![Refused before sending: a clock change while LACT's -121 mV sits in the card's table](images/burner-presend.png)
+
+
 
 | What you see | What it means, and what to do |
 |---|---|
@@ -3128,7 +3135,7 @@ checks and writes. That way every safety limit lives in one place that no other 
 3. Only if you want SRS to be able to change settings: read the agreement (`/usr/lib/srs/srs-burnerd
    --agreement`), then accept it: `pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1`. A service set
    up with an earlier 3.0 build stays read-only until you do this.
-4. Press **Refresh** on the GPU Tuning tab: the **GPU Service** line says *running (changes allowed, inside its
+4. Press **Refresh** on the SRS Burner (GPU Tuning) tab: the **GPU Service** line says *running (changes allowed, inside its
    limits)* or *running (changes locked: ...)*, and **Limits** shows the floor and ceiling.
 
 To switch it off again: `pkexec /usr/lib/srs/srs-burnerd --remove`. To let another user in, that user runs
@@ -3627,7 +3634,7 @@ Environment variables:
 | `SRS_DOC_DIR=folder` | Where the Guide button, F1 and `guide` look for `SRS-User-Guide.pdf` and `html/` (default `/usr/share/doc/srs-sysinfo`, then beside the program). |
 | `GTK_THEME` | Remembered for "Follow desktop"; the Theme option drives SRS's own look. |
 | `SRS_GPUBURN_SIMPLE=1` | GPU Burnin uses the older, simpler matrix multiply instead of the 2.4 one (for comparing) ([9.18](#918-gpu-burnin)). |
-| `SRS_BURNERD_SOCKET=path` | With `SRS_TESTING=1` only: GPU Tuning asks SRS's GPU service at this socket instead of `/run/srs-burnerd.sock` (tests) ([9.23](#923-srs-burner-gpu-tuning)). (3.0: replaces `SRS_TUX_BURNER_SOCKET`.) |
+| `SRS_BURNERD_SOCKET=path` | With `SRS_TESTING=1` only: SRS Burner (GPU Tuning) asks SRS's GPU service at this socket instead of `/run/srs-burnerd.sock` (tests) ([9.23](#923-srs-burner-gpu-tuning)). (3.0: replaces `SRS_TUX_BURNER_SOCKET`.) |
 | `SRS_GPU_WAVE=32` | GPU Compute comparison: ROCm / HIP and OpenCL (ROCm) build SRS's FP32 kernels for 32 threads per wave (AMD's default) instead of 64 (for comparing with older versions). |
 | `SRS_CL_XFER=plain` | GPU Compute comparison: OpenCL (Rusticl) uploads and downloads with the plain read / write calls, as before 2.6 (for comparing). |
 | `SRS_CL_TIMING=events` | GPU Compute comparison: OpenCL (Rusticl) is timed by the driver's event times, as before 2.6 (for comparing); `host` times any OpenCL driver on the host. |

@@ -90,7 +90,7 @@ make CC=gcc DESTDIR=$A SYSPREFIX=/usr install-system >/dev/null
 # menu entries of the separate launchers (the AppImage has one entry, with actions)
 rm -rf $A/usr/lib/systemd
 # nor SRS's GPU service: a root service cannot run from the AppImage's user-writable mount (design 2.11; a later
-# build copies it to a root-owned place at set-up). The GPU Tuning tab then says the service is not on this system.
+# build copies it to a root-owned place at set-up). The SRS Burner (GPU Tuning) tab then says the service is not on this system.
 rm -f $A/usr/lib/srs/srs-burnerd; rmdir $A/usr/lib/srs 2>/dev/null || true
 rm -f $A/usr/share/applications/srs-{burnin,benchmark,sysreport,user-guide}.desktop
 # ID databases (see IDS above)

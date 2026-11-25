@@ -1662,10 +1662,20 @@ static int burner_change(gtune_status *st, int idx, bp_want *w, int yes, char co
     gtune_result r;
     char *txt, why[400], line[80], vals[300];
     int i, k, n, rc;
-    if (gtune_agreement_get(NULL, 0) != BURNER_AGREEMENT_VERSION) {
-        fprintf(stderr, "burner %s: you have not accepted the GPU tuning agreement yet. Read it and accept it first:\n"
-                        "  sysreport-search burner agree\nNothing was sent.\n", cmd);
-        return 2;
+    if (gtune_agreement_get(NULL, 0) != BURNER_AGREEMENT_VERSION) {   /* design 4.3: asked here on a terminal, else refused */
+        if (!isatty(0)) {
+            fprintf(stderr, "burner %s: you have not accepted the GPU tuning agreement yet. Read it and accept it first (on a terminal):\n"
+                            "  sysreport-search burner agree\nNothing was sent.\n", cmd);
+            return 2;
+        }
+        burner_print_agreement();
+        if (!burner_ask("\nType " BURNER_AGREEMENT_WORDS " to accept it and go on (anything else: nothing is sent): ", line, sizeof line) ||
+            strcmp(line, BURNER_AGREEMENT_WORDS)) {
+            puts("Not accepted. Nothing was sent.");
+            return 2;
+        }
+        if (gtune_agreement_set()) { fprintf(stderr, "burner %s: SRSDEF.ini could not be written; nothing was sent\n", cmd); return 2; }
+        puts("Accepted.\n");
     }
     if (!gtune_can_write(st, idx, why, sizeof why)) { fprintf(stderr, "burner %s: nothing can be changed now: %s\nNothing was sent.\n", cmd, why); return 2; }
     if (!w->reset) {   /* values the card already shows are left out (the window's rows start as "no change" too) */
@@ -1821,7 +1831,8 @@ static int cmd_burner_apply(int argc, char **argv)
         "It shows the same warning for every change as the window (what can be damaged, warranty, your responsibility,\n"
         "how to undo), checks the change the way SRS's GPU service will (a change it would refuse is not sent), asks,\n"
         "and then sends ONE request to srs-burnerd, which checks everything again and writes. SRS itself never writes\n"
-        "to the card. Your one-time agreement must exist first: sysreport-search burner agree.\n"
+        "to the card. Your one-time agreement comes first: on a terminal it is shown and you type I ACCEPT; without\n"
+        "one, accept it before with: sysreport-search burner agree.\n"
         "Exit codes: 0 done (or nothing to change), 1 the service refused or the change failed (the reason in plain\n"
         "words), 2 nothing was sent (a wrong option, no agreement, no terminal, cancelled, no GPU service).";
     burner_opts o;

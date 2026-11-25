@@ -236,8 +236,8 @@ static const struct { const char *code, *words; } refusals[] = {
     { "lact-running", "LACT is running and controls this card, so the GPU service left the card alone. Quit LACT's service first, or "
                       "- if the administrator allows tests while LACT runs - tick \"Test anyway\" (LACT puts its own values back at "
                       "its next apply)." },
-    { "foreign-value", "The GPU service did not commit. A commit sends the driver's whole table to the card, and another value in that "
-                       "table is outside SRS's limits (or another program changed the table while SRS was writing). Usually it is a "
+    { "foreign-value", "A commit sends the driver's whole table to the card, and another value in that table is outside SRS's limits "
+                       "(or another program changed the table while SRS was writing), so the GPU service does not commit. Usually it is a "
                        "value another program such as LACT set - for example an undervolt below SRS's floor. Include that value, inside "
                        "the limits, in the same change, or use \"Go back to factory settings\". A power-limit change alone still works." },
     { "asleep", "The card is asleep (powered down by the kernel to save energy). The GPU service does not wake a card to change it. "

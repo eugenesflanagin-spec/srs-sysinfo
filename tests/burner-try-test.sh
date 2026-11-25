@@ -158,6 +158,18 @@ S status >"$TMP/st.txt" 2>&1
 grep -q "MODIFIED FROM STOCK: voltage -60 mV" "$TMP/st.txt" && ok "burner status: the badge line" || bad "status badge: $(grep -i modified "$TMP/st.txt")"
 nothing_sent "agree and status"
 
+echo "== apply asks for the agreement on a terminal (design 4.3); a refused first change leaves no \"how it was\""
+cp "$XDG_CONFIG_HOME/srs/SRSDEF.ini" "$TMP/srsdef.keep"; no_agree_file
+tty "nope" apply --voltage-offset -70; rc=$?
+[ $rc = 2 ] && grep -q "GPU TUNING IS AT YOUR OWN RISK\|GPU tuning is at your own risk" "$TMP/tty.out" && grep -q "Not accepted. Nothing was sent." "$TMP/tty.out" && ok "apply on a terminal without the agreement: shows it; other words typed = nothing sent" || { bad "inline agreement, wrong words: exit $rc"; cat "$TMP/tty.out"; }
+nothing_sent "the refused inline agreement"
+cp "$TMP/srsdef.keep" "$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+rm -rf "$XDG_STATE_HOME/srs"
+refuse_next out-of-range "voltage offset -70 mV is outside the driver's range for this card"
+S apply --voltage-offset -70 --yes >"$TMP/n1" 2>&1; rc=$?
+[ $rc = 1 ] && [ ! -e "$XDG_STATE_HOME/srs/burner-start-0000_0c_00_0.txt" ] && ok "the service refused the first change: no \"how it was\" is left behind (SRS changed nothing)" || { bad "stale start note: exit $rc"; command ls -la "$XDG_STATE_HOME/srs" 2>&1; }
+: >"$LOG"
+
 echo "== burner apply: warnings, typed numbers, nothing without a yes"
 S apply --voltage-offset -80 </dev/null >"$TMP/b1" 2>&1; rc=$?
 [ $rc = 2 ] && grep -q "Lower the GPU voltage by 80 mV?" "$TMP/b1" && grep -q "Warranty" "$TMP/b1" && grep -q "your decision and your responsibility" "$TMP/b1" && grep -q "To undo" "$TMP/b1" && grep -q "pass --yes" "$TMP/b1" \
@@ -250,6 +262,12 @@ if [ -n "$BD" ] && [ -x "$BD" ] && [ -n "$SHIM" ] && [ -f "$SHIM" ]; then
     : >"$WLOG"
     S apply --power-limit 330 --yes --confirm 330 >"$TMP/e2" 2>&1; rc=$?
     [ $rc = 0 ] && grep -q "power1_cap" "$WLOG" && ok "power 330 W confirmed: written by the service (above_factory_power accepted)" || { bad "e2e power: exit $rc"; cat "$TMP/e2"; cat "$WLOG"; }
+    : >"$WLOG"
+    S apply --sclk-offset 650 --yes --confirm 650 >"$TMP/e2b" 2>&1; rc=$?
+    [ $rc = 0 ] && [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "s 650|c" ] && ok "clock +650 MHz confirmed: past_suggested_cap accepted by the service, it wrote s 650, c" || { bad "e2e clock: exit $rc, writes $(cut -f2 "$WLOG" | paste -sd'|')"; cat "$TMP/e2b"; }
+    : >"$WLOG"
+    S restore stock --yes >"$TMP/e2c" 2>&1; rc=$?
+    [ $rc = 0 ] && cut -f2 "$WLOG" | paste -sd'|' | grep -q '^r|c|304000000$' && ok "restore stock: gpu_reset_defaults accepted, the service wrote r, c, then the factory power limit" || { bad "e2e restore stock: exit $rc, writes $(cut -f2 "$WLOG" | paste -sd'|')"; cat "$TMP/e2c"; }
     fixture -121 300 1375 374      # the owner's card shape: LACT's -121 mV below SRS's floor stays in the table
     : >"$WLOG"
     S apply --sclk-offset 250 --yes >"$TMP/e3" 2>&1; rc=$?
@@ -261,7 +279,7 @@ else echo "  skip  the end-to-end run (BURNERD_TEST_BIN and FAKE_SYSFS_SO not gi
 # ---------------------------------------------------------------- the SRS Burner tab under Xvfb
 if [ -n "$GUI" ] && [ -x "$GUI" ] && command -v Xvfb >/dev/null; then
     echo "== GUI: the SRS Burner tab's Try a setting page (Xvfb, private bus)"
-    case "${DBUS_SESSION_BUS_ADDRESS:-}" in *"$TMP"*|*nonexistent*|unix:path=/tmp/dbus-*|unix:abstract=*) ok "the session bus is a private one" ;; *) echo "  note  bus address: ${DBUS_SESSION_BUS_ADDRESS:-unset}" ;; esac
+    case "${DBUS_SESSION_BUS_ADDRESS:-}" in *"$TMP"*|*nonexistent*|*/srs-bus-rt.*|unix:path=/tmp/dbus-*|unix:abstract=*) ok "the session bus is a private one" ;; *) echo "  note  bus address: ${DBUS_SESSION_BUS_ADDRESS:-unset}" ;; esac
     d=:$((80 + RANDOM % 9))
     Xvfb "$d" -screen 0 1600x1200x24 -nolisten tcp >"$TMP/xvfb.log" 2>&1 & XPID=$!
     sleep 1
@@ -365,6 +383,7 @@ set clock 650
 click apply
 dialog
 dialog-type 0 650
+shot $SHOTS/burner-warning-clock.png
 dialog-press Apply +650 MHz
 dialog-press Close
 dump
@@ -433,7 +452,7 @@ EOF
     sect "$L" 35 >"$TMP/t11"
     has "$TMP/t11" "+650 MHz is above the suggested limit (+500 MHz)." "clock past the suggested cap: its own warning"
     has "$TMP/t11" "Type 650 to confirm" "and the typed number"
-    sect "$L" 39 >"$TMP/t12"
+    sect "$L" 40 >"$TMP/t12"
     has "$TMP/t12" "badge: MODIFIED FROM STOCK: voltage -80 mV, clock +650 MHz, power 350 W (factory 304 W) [orange]" "the badge follows the card"
     defaults_cancel "$L" "try"
 
@@ -462,11 +481,13 @@ dialog
 dialog-press Close
 click start
 dialog
+shot $SHOTS/burner-start.png
 dialog-press Apply
 dialog-press Close
 dump
 click factory
 dialog
+shot $SHOTS/burner-factory.png
 dialog-enter
 click factory
 dialog-press Go back to factory settings
@@ -486,9 +507,9 @@ EOF
     sect "$L" 15 >"$TMP/f3"; has "$TMP/f3" "The card is asleep (powered down by the kernel" "asleep: in plain words"
     sect "$L" 20 >"$TMP/f4"; has "$TMP/f4" "has not been accepted for the service itself" "no-agreement: in plain words"; has "$TMP/f4" "--accept-agreement=1" "with the command that fixes it"
     sect "$L" 23 >"$TMP/f5"; has "$TMP/f5" "dialog: Go back to how it was" "Go back to how it was: the warning dialog"
-    sect "$L" 26 >"$TMP/f6"; has "$TMP/f6" "now -60 mV" "back at how it was (-60 mV)"
-    sect "$L" 28 >"$TMP/f7"; has "$TMP/f7" "Go back to factory settings?" "factory: asks first"; has "$TMP/f7" "default: _Cancel" "default Cancel"
-    sect "$L" 33 >"$TMP/f8"; has "$TMP/f8" "badge: Factory settings" "after factory settings the badge says so, in the normal colour"; has "$TMP/f8" "[normal]" "(not orange)"
+    sect "$L" 27 >"$TMP/f6"; has "$TMP/f6" "now -60 mV" "back at how it was (-60 mV)"
+    sect "$L" 29 >"$TMP/f7"; has "$TMP/f7" "Go back to factory settings?" "factory: asks first"; has "$TMP/f7" "default: _Cancel" "default Cancel"
+    sect "$L" 35 >"$TMP/f8"; has "$TMP/f8" "badge: Factory settings" "after factory settings the badge says so, in the normal colour"; has "$TMP/f8" "[normal]" "(not orange)"
     python3 -I - "$LOG" <<'EOF' && ok "factory: Enter sent nothing, the confirmed one sent gpu_reset_defaults" || bad "factory requests: $(grep -E 'gpu_(apply|reset)' "$LOG")"
 import json, sys
 ch = [json.loads(l) for l in open(sys.argv[1]) if '"gpu_apply' in l or '"gpu_reset' in l]
@@ -559,6 +580,27 @@ EOF
     sent 'd["power_limit_w"] == 300 and d["override_lact"] is True and "above_factory_power" not in d' "the request carries override_lact (and no above_factory_power: 300 W is below factory)"
     lact_off
 
+    # the owner's card without LACT: a clock change with -121 mV in the table is refused by the service's own checks
+    # BEFORE anything is sent (the window runs them first), and said in plain words
+    fixture -121 300 1375 374
+    fake tuning || exit 1
+    cat >"$TMP/script-presend" <<EOF
+set clock 250
+click apply
+dialog
+shot $SHOTS/burner-presend.png
+dialog-enter
+dump
+quit
+EOF
+    gui presend
+    sect "$TMP/gui-presend.log" 3 >"$TMP/p1"
+    has "$TMP/p1" "The GPU service would refuse this change, so nothing was sent" "-121 mV in the table, a clock change: refused before sending"
+    has "$TMP/p1" "another value in that table is outside SRS's limits" "in plain words (foreign-value)"
+    has "$TMP/p1" "The service said:" "with the service's own sentence"
+    has "$TMP/p1" "default: _Close" "its default button is Close"
+    nothing_sent "the refused clock change"
+
     # a service with changes locked, and a sleeping card: the page says why, in plain words
     fixture -60 0 1250 304
     fake locked || exit 1
@@ -582,6 +624,18 @@ EOF
     has "$TMP/tab.txt" "MODIFIED FROM STOCK" "the report has the badge line too"
     svc_stop
     kill "$XPID" 2>/dev/null; XPID=
+    # the screenshots: all there, drawn, from the made-up card, and no real computer name in them
+    n=0; for f in burner-locked burner-agreement burner-try burner-warning-voltage burner-warning-power burner-warning-clock burner-refused \
+                 burner-factory burner-start burner-lact burner-lact-window burner-presend; do
+        [ -s "$SHOTS/$f.png" ] && n=$((n + 1)) || bad "screenshot $f.png missing or empty"
+    done
+    [ $n = 12 ] && ok "12 screenshots drawn"
+    if command -v tesseract >/dev/null; then
+        tesseract "$SHOTS/burner-try.png" - 2>/dev/null | grep -q "Made-Up Radeon RX Test" && ok "the page screenshot shows the made-up card" || bad "the page screenshot does not show the made-up card"
+        hn=$(hostname 2>/dev/null || cat /proc/sys/kernel/hostname)
+        leak=$(for f in "$SHOTS"/*.png; do tesseract "$f" - 2>/dev/null | grep -qiw -- "$hn" && basename "$f"; done)
+        [ -z "$leak" ] && ok "no screenshot shows this computer's name (OCR)" || bad "the computer's name is in: $leak"
+    else echo "  skip  OCR of the screenshots (no tesseract)"; fi
     if [ -n "${SRS_SHOT_DIR:-}" ]; then cp "$SHOTS"/*.png "$SRS_SHOT_DIR"/ && ok "screenshots copied to $SRS_SHOT_DIR ($(command ls "$SHOTS" | wc -l))"; fi
 else echo "  skip  GUI part (pass SRS-GUI; needs Xvfb)"; fi
 

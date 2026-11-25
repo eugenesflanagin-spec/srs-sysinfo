@@ -426,7 +426,7 @@ uninstalled
 # ---------------------------------------------------------------- the tab, under Xvfb
 if [ -n "$GUI" ] && [ -x "$GUI" ] && command -v Xvfb >/dev/null; then
     echo "== GUI: the GPU Tuning tab (Xvfb, private bus)"
-    case "${DBUS_SESSION_BUS_ADDRESS:-}" in *"$TMP"*|*nonexistent*|unix:path=/tmp/dbus-*|unix:abstract=*) ok "the session bus is a private one" ;; *) echo "  note  bus address: ${DBUS_SESSION_BUS_ADDRESS:-unset}" ;; esac
+    case "${DBUS_SESSION_BUS_ADDRESS:-}" in *"$TMP"*|*nonexistent*|*/srs-bus-rt.*|unix:path=/tmp/dbus-*|unix:abstract=*) ok "the session bus is a private one" ;; *) echo "  note  bus address: ${DBUS_SESSION_BUS_ADDRESS:-unset}" ;; esac
     mkdir -p "$XDG_CONFIG_HOME/srs"
     lact_on; lact_cfg "current_profile: '123'"
     if real; then svc_words="srs-burnerd 2.99.0 running (changes locked: the agreement is not accepted, TEST BUILD)"; else fake amd || exit 1; svc_words="srs-burnerd 2.99.0 running (read-only)"; fi
