@@ -1078,7 +1078,7 @@ static void vals_json(FILE *f, const char *key, const int v[GTV_N])
     fputc('}', f);
 }
 
-/* the result record (with a suggestion; the profiles of a later version import it), then the run record (history). Returns
+/* the result record (with a suggestion; SRS's profiles import it: burner profile import-result), then the run record (history). Returns
    GTR_REC_FAILED and / or GTR_RES_FAILED (3.0 triple check: a record that could not be written is said, never named as
    written; x->io_why says why) */
 #define GTR_REC_FAILED 1
@@ -1094,7 +1094,7 @@ static int write_records(gtr_ctx *x, const char *started, const char *ending, co
     const gtune_gpu *g = &x->st->gpu[x->idx];
     now_iso(fin, sizeof fin);
     if (have_sug && (f = jb_open(&j))) {
-        /* the result record: what the profiles of a later version import (format srs-burner-result 1) */
+        /* the result record: what SRS's profiles import (format srs-burner-result 1; burner_profile.c bpf_from_result) */
         fprintf(f, "{\"format\":\"srs-burner-result\",\"format_version\":1");
         j_s(f, "kind", x->a->id); j_s(f, "run", x->run); j_s(f, "created", fin); j_s(f, "srs_version", SRS_VERSION);
         fprintf(f, ",\"card\":{\"pci\":\"%s\",\"vendor_id\":\"0x%04x\",\"device_id\":\"0x%04x\",\"subsystem_vendor_id\":\"0x%04x\",\"subsystem_device_id\":\"0x%04x\"",
@@ -1785,7 +1785,14 @@ int gtr_search(const gtr_opts *o)
                                                                      sval(b2, sizeof b2, x->start_v[GTV_VO]), x->a->unit); }
         /* 3.0 triple check: a record path only when the record was written */
         if (!(wr & GTR_REC_FAILED)) printf("Run record: %s\n", x->recp);
-        if (have_sug && !(wr & GTR_RES_FAILED)) printf("Result kept: %s\n(SRS's profiles, in a later version, offer it to save, name and apply.)\n", x->resp);
+        if (have_sug && !(wr & GTR_RES_FAILED)) {
+            const char *b = strrchr(x->resp, '/');
+            char run[200];
+            snprintf(run, sizeof run, "%s", b ? b + 1 : x->resp);
+            if (strlen(run) > 5 && !strcmp(run + strlen(run) - 5, ".json")) run[strlen(run) - 5] = 0;
+            printf("Result kept: %s\n(Save it as a profile: sysreport-search burner profile import-result %s - or Import a search result... on the\n"
+                   "Profiles page. A profile can then be applied, used at start-up when checked, or saved for LACT.)\n", x->resp, run);
+        }
     }
     if (x->ev) fclose(x->ev);
     if (x->txt_fd >= 0) close(x->txt_fd);

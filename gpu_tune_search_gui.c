@@ -318,9 +318,11 @@ static void on_event(sgui *S, const bs_event *e)
         }
         S->trial_kept = 0;
         if (e->have_suggestion)
-            snprintf(t, sizeof t, "Suggested: %s (%s). Deepest value that passed: %s.\nSRS keeps this result for its profiles (a later version saves, "
-                     "names and applies them). To use it now: Try a setting, voltage offset %s, Apply.", sv(v, sizeof v, e->suggestion),
-                     e->checked ? "checked by the final check" : "NOT checked", sv(v2, sizeof v2, e->last_good), sv(v, sizeof v, e->suggestion));
+            snprintf(t, sizeof t, "Suggested: %s (%s). Deepest value that passed: %s.\nSRS keeps this result: on the Profiles page, Import a search "
+                     "result... saves it as a profile (only this value), which you can apply, use at start-up%s or save for LACT. To try it now: Try a "
+                     "setting, voltage offset %s, Apply.", sv(v, sizeof v, e->suggestion),
+                     e->checked ? "checked by the final check" : "NOT checked", sv(v2, sizeof v2, e->last_good),
+                     e->checked ? "" : " (only when checked)", sv(v, sizeof v, e->suggestion));
         else if (e->have_partial)
             snprintf(t, sizeof t, "No suggestion - the search did not finish. Partial suggestion: %s - PARTIAL, not checked by the final check "
                      "(deepest value that passed: %s). Use it only with care; a whole search (or a final check) is safer.",

@@ -102,6 +102,17 @@ int  bpf_tux_power(const char *text);
    older ~/.config/PenguinBurner/auto-uv-profiles. i = 0, 1; NULL after the last */
 const char *bpf_tux_dir(int i, char *b, size_t n);
 
+/* every NAME.json in a Tux Burner folder (sorted by file name): ok = 1 an AMD profile SRS can import (p: not yet bound
+   to the card's four ids), else why says why it is skipped. Returns how many items; -1 = the folder cannot be read
+   (errno). Nothing in the folder is changed */
+typedef struct { char file[256]; int ok; char why[300]; bpf_profile p; } bpf_tux_item;
+int  bpf_tux_scan(const char *dir, bpf_tux_item *out, int max);
+/* a name for p that no saved profile and none of batch[0..nb) has ("NAME", "NAME 2" .. "NAME 9"): 0 = p->name set;
+   1 = imported before (a saved profile has the same origin file; *had = its name); -1 = no free name */
+int  bpf_unique_name(bpf_profile *p, const bpf_profile *batch, int nb, char *had, size_t hn);
+/* the warning shown before a profile is used at start-up (paragraphs split by an empty line; the first is the title) */
+const char *bpf_startup_warning(void);
+
 /* LACT's settings file (YAML written by LACT): the names under its top-level "profiles:" (names[][64], at most max;
    returns how many) and the "gpus:" key of the card at pci (gpu_key "", when LACT has none). -1 = the text does not
    look like LACT's file */

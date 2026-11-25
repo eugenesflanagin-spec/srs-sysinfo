@@ -99,7 +99,7 @@ GTKLIBS  := $(shell pkg-config --libs gtk+-3.0 sqlite3)
 POWER    := power.c power_src.c power_model.c power_db.c power_rates.c
 POWERHDR := power.h power_src.h power_model.h power_db.h power_rates.h power_rates_data.inc
 # the GTK GUI's own extra sources (main window: sortable tables, tab lineups, startup manager)
-GUIX     := tblsort.c gui_ir.c gpu_top_gui.c gpu_tune_gui.c gpu_tune_search_gui.c perf_data.c perf_view.c perf_admin.c perf_tray.c perf_sni.c perf_autostart.c perf_procs.c
+GUIX     := tblsort.c gui_ir.c gpu_top_gui.c gpu_tune_gui.c gpu_tune_search_gui.c gpu_tune_profile_gui.c perf_data.c perf_view.c perf_admin.c perf_tray.c perf_sni.c perf_autostart.c perf_procs.c
 GUIXHDRS := tblsort.h gui_tabs.inc gui_ir.h gpu_top_gui.h gpu_tune_gui.h perf_data.h perf_view.h perf_admin.h perf_tray.h perf_sni.h perf_autostart.h perf_procs.h
 $(DIST)/linux-x86_64/srs-gui: gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDRS) $(SECHDRS) $(GUIXHDRS) $(POWERHDR)
 	@mkdir -p $(@D)
@@ -259,13 +259,16 @@ test-search: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(D
 # SRS Burner's profiles and the start-up profile (3.0): the readers and writers alone (tests/burner_profile_unit.c, ASan +
 # UBSan), then "burner profile ..." and "burner startup ..." against srs-burnerd's TEST build on the made-up card
 # (tests/burner-profile-test.sh: once per boot, LACT running or set to start, an unclean shutdown, an apply that never
-# ended, another card, service restarts; made-up LACT and Tux Burner files). Never the real /sys, service, LACT or Tux Burner.
+# ended, another card, service restarts; made-up LACT and Tux Burner files), then the Profiles page under Xvfb on a private
+# bus (tests/burner-profile-gui-test.sh; SRS_SHOT_DIR=docs/images saves the guide's screenshots). Never the real /sys,
+# service, LACT or Tux Burner.
 $(DIST)/test/burner-profile-unit: tests/burner_profile_unit.c burner_profile.c tjson.c burner_profile.h tjson.h $(BURNERDLIB) $(BURNERDHDR)
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/burner_profile_unit.c burner_profile.c tjson.c $(BURNERDLIB)
 test-profiles: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIST)/test/burner-profile-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burner-profile-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burner-profile-test.sh $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burner-profile-gui-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 
 install-system: native
 	install -Dm755 $(NATIVE)/srs-gui $(DESTDIR)$(SYSPREFIX)/bin/srs-gui

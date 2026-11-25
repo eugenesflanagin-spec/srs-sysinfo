@@ -7339,6 +7339,7 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
             t->tool = gtune_tool_new(gtune_tab_changed, t);
             gtk_stack_add_titled(GTK_STACK(st), t->tool, "tune", "Try a setting");
             gtk_stack_add_titled(GTK_STACK(st), gtune_search_new(t->tool), "search", "Find a safe undervolt");   /* 3.0 phase 6 */
+            gtk_stack_add_titled(GTK_STACK(st), gtune_profiles_new(t->tool), "profiles", "Profiles");   /* 3.0: profiles, Save for LACT, start-up */
             gtk_stack_add_titled(GTK_STACK(st), sw, "report", "Report");
             gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(ss), GTK_STACK(st));
             gtk_widget_set_tooltip_text(ss, "Try a setting (where the tab opens): the \"Modified from stock\" badge, the agreement, one row per "

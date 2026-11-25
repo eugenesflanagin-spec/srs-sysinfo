@@ -663,19 +663,22 @@ int bpf_lact_fragment(const bpf_profile *p, const char *lact_name, const char *g
     bpf_values_text(p, vals, sizeof vals);
     l = (size_t)snprintf(out, n,
         "# A LACT profile made by SRS (SRS Burner, \"Save for LACT\") on %s.\n"
-        "# SRS profile \"%s\" for the card at PCI %s: %s.\n"
-        "# %s\n"
+        "# SRS profile \"%s\", card at PCI %s:\n"
+        "#   %s\n"
+        "# Checked: %s\n"
         "#\n"
-        "# SRS did NOT change LACT's settings file and did not restart LACT. To use these values in LACT, add the\n"
-        "# profile below to LACT's settings (/etc/lact/config.yaml, under \"profiles:\") yourself, as the administrator,\n"
-        "# after keeping a copy of that file; then choose the profile \"%s\" in LACT. Only the values named here are\n"
-        "# set; everything else stays as LACT has it. These are values SRS's limits allow, but they can still make the\n"
-        "# card unstable or let it run hotter: at your own risk (the warnings of SRS Burner apply).\n"
+        "# SRS did NOT change LACT's settings file and did not restart LACT. To use these values:\n"
+        "#   1. keep a copy of /etc/lact/config.yaml;\n"
+        "#   2. as the administrator, add the profile below to it, under \"profiles:\";\n"
+        "#   3. choose the profile \"%s\" in LACT.\n"
+        "# Only the values named here are set; everything else stays as LACT has it. SRS's limits\n"
+        "# allow these values, but they can still make the card unstable or let it run hotter:\n"
+        "# at your own risk (the warnings of SRS Burner apply).\n"
         "profiles:\n"
         "  %s:\n"
         "    gpus:\n"
         "      %s:\n",
-        when, p->name, p->pci, vals, p->checked ? p->checked_by : "Not checked by SRS's final check.", lact_name, lact_name, gpu_key);
+        when, p->name, p->pci, vals, p->checked ? p->checked_by : "no (not checked by SRS's final check)", lact_name, lact_name, gpu_key);
     if (l >= n) return -1;
     if (p->v[BPV_POWER] != BPF_NONE) l += (size_t)snprintf(out + l, n - l, "        power_cap: %d.0\n", p->v[BPV_POWER]);
     if (l < n && p->v[BPV_MCLK] != BPF_NONE) l += (size_t)snprintf(out + l, n - l, "        max_memory_clock: %d\n", p->v[BPV_MCLK]);
@@ -742,4 +745,85 @@ int bpf_autostart_write(const char *exe, int delay_s, char *why, size_t n)
     if (!lstat(p, &st) && !S_ISREG(st.st_mode)) { W("%s is there but not a plain file", p); return -1; }
     if (bpf_write_file(p, body, 0)) { W("%s cannot be written (%s)", p, strerror(errno)); return -1; }
     return 0;
+}
+
+/* ------------------------------------------------------------------ importing from Tux Burner, shared by the CLI and the window */
+static int cmp_item(const void *a, const void *b) { return strcmp(((const bpf_tux_item *)a)->file, ((const bpf_tux_item *)b)->file); }
+
+int bpf_tux_scan(const char *dir, bpf_tux_item *out, int max)
+{
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    int k = 0;
+    if (!d) return -1;
+    while ((e = readdir(d)) && k < max) {
+        char path[1200], *t;
+        size_t l = strlen(e->d_name);
+        bpf_tux_item *it = &out[k];
+        if (l < 6 || e->d_name[0] == '.' || strcmp(e->d_name + l - 5, ".json") || l >= sizeof it->file) continue;
+        memset(it, 0, sizeof *it);
+        snprintf(it->file, sizeof it->file, "%s", e->d_name);
+        snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+        if (!(t = bpf_slurp(path, BPF_MAX_FILE, NULL))) { snprintf(it->why, sizeof it->why, "cannot be read"); k++; continue; }
+        it->ok = bpf_from_tux(t, &it->p, it->why, sizeof it->why) == 0;
+        free(t);
+        if (it->ok) snprintf(it->p.origin, sizeof it->p.origin, "%s", path);
+        k++;
+    }
+    closedir(d);
+    qsort(out, (size_t)k, sizeof *out, cmp_item);
+    return k;
+}
+
+int bpf_unique_name(bpf_profile *p, const bpf_profile *batch, int nb, char *had, size_t hn)
+{
+    char base[BPF_NAME_MAX + 1], w[200];
+    bpf_profile q;
+    int s, j;
+    if (had && hn) had[0] = 0;
+    snprintf(base, sizeof base, "%.44s", p->name);
+    for (s = 1; s < 10; s++) {
+        int clash = 0;
+        if (s > 1) snprintf(p->name, sizeof p->name, "%s %d", base, s);
+        if (!bpf_load(p->name, &q, w, sizeof w)) {
+            if (p->origin[0] && !strcmp(q.origin, p->origin)) { if (had && hn) snprintf(had, hn, "%s", q.name); return 1; }
+            clash = 1;
+        }
+        for (j = 0; j < nb; j++) {
+            char a[BPF_NAME_MAX + 8], b[BPF_NAME_MAX + 8];
+            bpf_slug(batch[j].name, a, sizeof a);
+            bpf_slug(p->name, b, sizeof b);
+            if (!strcmp(a, b)) clash = 1;
+        }
+        if (!clash) return 0;
+    }
+    return -1;
+}
+
+const char *bpf_startup_warning(void)
+{
+    return "Use a profile at start-up - read this first\n"
+           "\n"
+           "SRS's GPU service will apply this profile to your graphics card after every start of the PC: once, after you have "
+           "logged in and the desktop is up (SRS asks for it from your desktop session), not while the PC starts.\n"
+           "\n"
+           "What can go wrong: if these values are not stable on your card, the screen can freeze, programs and games can "
+           "crash, the PC can restart, unsaved work can be lost, and results can be silently wrong - and that again after "
+           "the next start. A card that runs outside its factory settings can run hotter, and changing its voltage can lead to "
+           "overheating or damage of the graphics card or its power cables.\n"
+           "\n"
+           "Warranty: the maker of your card may refuse warranty for damage caused by settings outside its factory values. "
+           "This is your decision and your responsibility.\n"
+           "\n"
+           "What protects you: only a checked profile (it passed SRS's final check) can be chosen, and none past a rated limit "
+           "(no power limit above factory, no clock offset above the suggested cap, no undervolt deeper than -110 mV). It is "
+           "skipped while LACT runs or is set to start. It is TURNED OFF by itself if the PC went down without shutting down "
+           "after SRS had changed the card, if an earlier start-up apply never finished, or if it fails or is refused; then "
+           "nothing is applied until you turn it on again.\n"
+           "\n"
+           "How to undo: sysreport-search burner startup off, or Stop using at start-up on the Profiles page. If the PC froze "
+           "or restarted by itself, the start-up profile is turned off by itself at the next start. If it misbehaves right "
+           "after login without freezing: turn it off from a text console (Ctrl+Alt+F3, log in, run sysreport-search burner "
+           "startup off) or remove ~/.config/autostart/srs-burner-startup.desktop. The card always starts at its factory "
+           "settings (or LACT's) until the profile is applied, a short while after login.";
 }

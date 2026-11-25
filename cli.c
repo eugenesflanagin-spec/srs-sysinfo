@@ -2203,6 +2203,7 @@ static int cmd_burner_history(int argc, char **argv)
 }
 
 #include "burner_profile.h"
+#include <ctype.h>
 #include <dirent.h>
 #include <limits.h>
 
@@ -2689,54 +2690,34 @@ static int prof_tux(int argc, char **argv, int yes)
            "makes an SRS profile of each AMD one. An imported profile is NOT \"checked\" (SRS did not check it), so it can be\n"
            "applied with every warning but cannot be a start-up profile; its power limit is not taken over.\n\n");
     for (k = 0; k < nd; k++) {
-        DIR *d = opendir(dirs[k]);
-        struct dirent *e;
-        if (!d) { if (dir_opt || k == 0) printf("  %s: %s\n", dirs[k], errno == ENOENT ? "no such folder" : strerror(errno)); continue; }
+        bpf_tux_item *it = calloc(BPF_MAX, sizeof *it);
+        int m, q;
+        if (!it) break;
+        if ((m = bpf_tux_scan(dirs[k], it, BPF_MAX)) < 0) {
+            if (dir_opt || k == 0) printf("  %s: %s\n", dirs[k], errno == ENOENT ? "no such folder" : strerror(errno));
+            free(it);
+            continue;
+        }
         printf("  Folder %s:\n", dirs[k]);
-        while ((e = readdir(d))) {
-            char path[1200], *t;
-            size_t l = strlen(e->d_name);
-            bpf_profile p;
-            int r, g, j;
-            if (l < 6 || e->d_name[0] == '.' || strcmp(e->d_name + l - 5, ".json")) continue;
-            snprintf(path, sizeof path, "%s/%s", dirs[k], e->d_name);
-            if (!(t = bpf_slurp(path, BPF_MAX_FILE, NULL))) { printf("    %s: cannot be read - skipped\n", e->d_name); continue; }
-            r = bpf_from_tux(t, &p, why, sizeof why);
-            free(t);
-            if (r) { printf("    %s: %s - skipped\n", e->d_name, why); continue; }
-            snprintf(p.origin, sizeof p.origin, "%s", path);
+        for (q = 0; q < m && ni < BPF_MAX; q++) {
+            bpf_profile p = it[q].p;
+            char had[BPF_NAME_MAX + 1];
+            int g, u;
+            if (!it[q].ok) { printf("    %s: %s - skipped\n", it[q].file, it[q].why); continue; }
             if (!p.pci[0] || (g = gtune_find_pci(st, p.pci)) < 0 || st->gpu[g].od != 1) {
-                printf("    %s: its card (PCI %s) is not in this PC as a card SRS can tune - skipped\n", e->d_name, p.pci[0] ? p.pci : "not named");
+                printf("    %s: its card (PCI %s) is not in this PC as a card SRS can tune - skipped\n", it[q].file, p.pci[0] ? p.pci : "not named");
                 continue;
             }
             prof_bind(&p, &st->gpu[g]);
-            {   /* a name that is new (also among the ones of this import) */
-                char base[BPF_NAME_MAX + 1], w2[200];
-                bpf_profile q;
-                int s;
-                snprintf(base, sizeof base, "%.44s", p.name);
-                for (s = 1; s < 10; s++) {
-                    int clash = 0;
-                    if (s > 1) snprintf(p.name, sizeof p.name, "%s %d", base, s);
-                    if (!bpf_load(p.name, &q, w2, sizeof w2)) {
-                        if (!strcmp(q.origin, p.origin)) { clash = 2; }
-                        else clash = 1;
-                    }
-                    for (j = 0; j < ni; j++) { char a[64], b[64]; bpf_slug(in[j].name, a, sizeof a); bpf_slug(p.name, b, sizeof b); if (!strcmp(a, b)) clash = 1; }
-                    if (clash == 2) { s = 99; break; }
-                    if (!clash) break;
-                }
-                if (s == 99) { printf("    %s: imported before (as \"%s\") - skipped\n", e->d_name, p.name); continue; }
-                if (s >= 10) { printf("    %s: no free name - skipped\n", e->d_name); continue; }
-            }
-            if (ni >= BPF_MAX) break;
+            if ((u = bpf_unique_name(&p, in, ni, had, sizeof had)) == 1) { printf("    %s: imported before (as \"%s\") - skipped\n", it[q].file, had); continue; }
+            if (u < 0) { printf("    %s: no free name - skipped\n", it[q].file); continue; }
             bpf_values_text(&p, vals, sizeof vals);
-            printf("    %s -> profile \"%s\": %s; tier %s; card %s%s%s\n", e->d_name, p.name, vals, bpf_tier_label(p.tier), p.pci, p.note[0] ? "\n      " : "", p.note);
+            printf("    %s -> profile \"%s\": %s; tier %s; card %s%s%s\n", it[q].file, p.name, vals, bpf_tier_label(p.tier), p.pci, p.note[0] ? "\n      " : "", p.note);
             if (p.v[BPV_VO] != BPF_NONE && st->gpu[g].svc_floor_mv != GTN_NONE && p.v[BPV_VO] < st->gpu[g].svc_floor_mv)
                 printf("      Note: %+d mV is below SRS's undervolt floor (%+d mV): SRS's GPU service will refuse to apply it.\n", p.v[BPV_VO], st->gpu[g].svc_floor_mv);
             in[ni++] = p;
         }
-        closedir(d);
+        free(it);
     }
     {   /* Tux Burner's own limits are not taken over: shown only */
         char *f;
@@ -2821,29 +2802,6 @@ static int cmd_burner_profile(int argc, char **argv)
 
 /* ---- 3.0: burner startup on NAME / off / status / run: the start-up profile, kept and guarded by srs-burnerd
    (burnerd_boot.c); SRS's part is the choice (with its warning), the autostart entry, and asking after login */
-static const char *const startup_warning =
-    "USE A PROFILE AT START-UP - READ THIS FIRST\n"
-    "\n"
-    "SRS's GPU service will apply this profile to your graphics card after every start of the PC: once, after you have\n"
-    "logged in and the desktop is up (SRS asks for it from your desktop session), not while the PC starts.\n"
-    "\n"
-    "What can go wrong: if these values are not stable on your card, the screen can freeze, programs and games can\n"
-    "crash, the PC can restart, unsaved work can be lost, and results can be silently wrong - and that again after\n"
-    "the next start. A card that runs outside its factory settings can run hotter and its parts can wear or be\n"
-    "damaged. Warranty: the maker of your card may refuse warranty for damage caused by settings outside its factory\n"
-    "values. This is your decision and your responsibility.\n"
-    "\n"
-    "What protects you: only a checked profile (it passed SRS's final check) can be chosen, and none past a rated limit\n"
-    "(no power limit above factory, no clock offset above the suggested cap, no undervolt deeper than -110 mV). It is\n"
-    "skipped while LACT runs or is set to start. It is TURNED OFF by itself if the PC went down without shutting down\n"
-    "after SRS had changed the card, if an earlier start-up apply never finished, or if it fails or is refused; then\n"
-    "nothing is applied until you turn it on again.\n"
-    "\n"
-    "How to undo: sysreport-search burner startup off (or Stop using at start-up on the Profiles page). If the PC\n"
-    "misbehaves right after login: log in again after switching the PC fully off and on - the start-up profile is\n"
-    "then already turned off - or remove ~/.config/autostart/srs-burner-startup.desktop. Switching the PC fully off\n"
-    "and on always starts the card at its factory settings (or LACT's) until the profile is applied.\n";
-
 static int startup_status(void)
 {
     gtune_status *st = prof_status();
@@ -2993,7 +2951,17 @@ static int cmd_burner_startup(int argc, char **argv)
             }
         }
         bpf_values_text(&p, vals, sizeof vals);
-        fputs(startup_warning, stdout);
+        {   /* the same text as the window's (burner_profile.c), wrapped for the terminal */
+            const char *w = bpf_startup_warning();
+            int col = 0, first = 1;
+            for (; *w; w++) {
+                if (*w == '\n') { putchar('\n'); col = 0; if (first) first = 0; continue; }
+                if (*w == ' ' && col > 100) { putchar('\n'); col = 0; continue; }
+                putchar(first ? (char)toupper((unsigned char)*w) : *w);
+                col++;
+            }
+            putchar('\n');
+        }
         printf("\nProfile \"%s\" for %s (PCI %s): %s\nChecked: %s\n", p.name, st->gpu[idx].name, p.pci, vals, p.checked_by);
         if (!yes) {
             if (!isatty(0)) { fprintf(stderr, "\nburner startup on: not done - run it in a terminal to be asked, or pass --yes. Nothing was sent.\n"); free(st); return 2; }

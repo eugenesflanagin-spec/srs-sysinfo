@@ -1128,6 +1128,7 @@ static FILE *g_tlog;
 static char **g_tscript;
 static int g_tline;
 static int g_tclick;   /* a click the script queued has not run yet: the next command waits for it */
+static int g_twait_profile, g_tstaged;   /* "wait-profile": the script waits until the Profiles page staged a profile here */
 
 static void tdump_w(GtkWidget *w, gpointer d)
 {
@@ -1251,6 +1252,8 @@ static gboolean script_tick(gpointer d)
     char *l, cmd[32] = "", a1[200] = "", a2[200] = "";
     if (!g_tscript || G->dead) return G_SOURCE_REMOVE;
     if (G->busy || g_tclick || !gtk_widget_get_mapped(G->page)) return G_SOURCE_CONTINUE;
+    if (g_twait_profile && !g_tstaged) return G_SOURCE_CONTINUE;
+    g_twait_profile = 0;
     if (!(l = g_tscript[g_tline])) { fprintf(g_tlog, "script: end\n"); fflush(g_tlog); exit(0); }
     g_tline++;
     if (!*l || *l == '#') return G_SOURCE_CONTINUE;
@@ -1310,6 +1313,7 @@ static gboolean script_tick(gpointer d)
     } else if (!strcmp(cmd, "shot")) shot(g_dlg ? g_dlg : gtk_widget_get_toplevel(G->page), a1);
     else if (!strcmp(cmd, "shot-page")) shot(gtk_bin_get_child(GTK_BIN(gtk_bin_get_child(GTK_BIN(G->page)))), a1);
     else if (!strcmp(cmd, "quit")) { fprintf(g_tlog, "script: quit\n"); fflush(g_tlog); exit(0); }
+    else if (!strcmp(cmd, "wait-profile")) g_twait_profile = 1;   /* the next line runs after the Profiles page staged a profile here */
     else if (!strcmp(cmd, "hold")) {   /* the script ends here, the window stays (its session's heartbeat goes on): the test kills it */
         fprintf(g_tlog, "script: holding\n");
         fflush(g_tlog);
@@ -1356,6 +1360,42 @@ int gtune_tool_end_session(GtkWidget *page)
     session_keep(G);
     refresh(G);
     return 1;
+}
+
+static gboolean idle_apply(gpointer d) { bgui *G = d; if (!G->dead && !G->busy) on_apply(NULL, G); return G_SOURCE_REMOVE; }
+
+int gtune_tool_stage(GtkWidget *page, const char *pci, const int v[4], int open_apply, char *why, size_t n)
+{
+    bgui *G = page ? g_object_get_data(G_OBJECT(page), "bgui") : NULL;
+    static const char *const words[R_N] = { "voltage offset", "core clock offset", "memory clock", "power limit" };
+    char w[400];
+    int i;
+    if (!G || G->dead) { snprintf(why, n, "the Try a setting page is not there"); return -1; }
+    if (G->busy) { snprintf(why, n, "a change on Try a setting is still running: wait until it is done"); return -1; }
+    if (!G->st || G->idx < 0 || strcmp(G->pci, pci)) { snprintf(why, n, "Try a setting does not show this profile's card (PCI %s)", pci); return -1; }
+    if (gtune_agreement_get(NULL, 0) != BURNER_AGREEMENT_VERSION) { snprintf(why, n, "accept the GPU tuning agreement first (Unlock GPU tuning... on Try a setting)"); return -1; }
+    if (!gtune_can_write(G->st, G->idx, w, sizeof w)) { snprintf(why, n, "nothing can be changed now: %s", w); return -1; }
+    for (i = 0; i < R_N; i++) {   /* first: every value must fit its row exactly (a slider would quietly clamp it) */
+        const brow *r = &G->row[i];
+        if (v[i] == GTN_NONE) continue;
+        if (!r->ok) { snprintf(why, n, "the %s cannot be changed on this card", words[i]); return -1; }
+        if (v[i] < r->lo || v[i] > r->hi) { snprintf(why, n, "the profile's %s (%d) is outside what Try a setting allows here (%d to %d): the limits or the card changed", words[i], v[i], r->lo, r->hi); return -1; }
+    }
+    rows_fill(G);   /* every staged change of the page is dropped first: only the profile's values go */
+    for (i = 0; i < R_N; i++) {
+        brow *r = &G->row[i];
+        if (v[i] == GTN_NONE) continue;
+        G->setting = 1;
+        gtk_adjustment_set_value(r->adj, v[i]);
+        G->setting = 0;
+        r->pin = 1;
+        if (r->inc) { G->setting = 1; gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(r->inc), TRUE); G->setting = 0; }
+        row_update(G, r);
+    }
+    pending_update(G);
+    g_tstaged = 1;
+    if (open_apply) g_idle_add(idle_apply, G);   /* the page's own Apply...: its warning dialog, nothing sent before Apply in it */
+    return 0;
 }
 
 void gtune_tool_refresh(GtkWidget *page)
