@@ -720,6 +720,7 @@ GtkWidget *gtune_search_new(GtkWidget *tool)
     S->b_forget = gtk_button_new_with_label("Forget this step...");
     gtk_widget_set_tooltip_text(S->b_forget, "Lets the next search test that value again. It was not proven safe; asks first (Cancel is the default).");
     gtk_widget_set_halign(S->b_forget, GTK_ALIGN_START);
+    g_object_set_data(G_OBJECT(S->b_forget), "target", (gpointer)"!search-forget");   /* the tab's test dump names buttons by this */
     g_signal_connect(S->b_forget, "clicked", G_CALLBACK(on_forget), S);
     gtk_box_pack_start(GTK_BOX(v), S->b_forget, FALSE, FALSE, 0);
     /* the warning, always on the page (and again in the dialog before the start) */
@@ -762,12 +763,15 @@ GtkWidget *gtune_search_new(GtkWidget *tool)
     gtk_box_pack_start(GTK_BOX(v), S->why, FALSE, FALSE, 0);
     h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     S->saved = gtk_check_button_new_with_label("I have saved my work and closed other programs");
+    g_object_set_data(G_OBJECT(S->saved), "target", (gpointer)"!search-saved");   /* the tab's test dump names buttons by this */
     g_signal_connect(S->saved, "toggled", G_CALLBACK(on_saved), S);
     S->b_start = gtk_button_new_with_label("Start the search...");
     gtk_widget_set_tooltip_text(S->b_start, "Shows the warning once more; the search starts only when you confirm it (Cancel is the default).");
+    g_object_set_data(G_OBJECT(S->b_start), "target", (gpointer)"!search-start");   /* the tab's test dump names buttons by this */
     g_signal_connect(S->b_start, "clicked", G_CALLBACK(on_start), S);
     S->b_stop = gtk_button_new_with_label("Stop");
     gtk_widget_set_tooltip_text(S->b_stop, "The search ends its step, waits until the reset watches are quiet and puts the card back. No suggestion.");
+    g_object_set_data(G_OBJECT(S->b_stop), "target", (gpointer)"!search-stop");   /* the tab's test dump names buttons by this */
     g_signal_connect(S->b_stop, "clicked", G_CALLBACK(on_stop), S);
     gtk_widget_set_sensitive(S->b_stop, FALSE);
     gtk_box_pack_start(GTK_BOX(h), S->saved, FALSE, FALSE, 0);
@@ -786,6 +790,7 @@ GtkWidget *gtune_search_new(GtkWidget *tool)
     gtk_box_pack_start(GTK_BOX(grid), s2, TRUE, TRUE, 0);
     h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     S->b_hist = gtk_button_new_with_label("Refresh");
+    g_object_set_data(G_OBJECT(S->b_hist), "target", (gpointer)"!search-history");   /* the tab's test dump names buttons by this */
     g_signal_connect(S->b_hist, "clicked", G_CALLBACK(on_hist), S);
     gtk_box_pack_start(GTK_BOX(h), S->b_hist, FALSE, FALSE, 0);
     l = lbl("Run records, event logs and messages: ~/.local/state/srs/burner-runs. Results: ~/.local/share/srs/burner-results "
