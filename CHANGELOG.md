@@ -72,8 +72,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   - Not yet tested on a real system as a running systemd service: the first real start is a check for the owner.
 - **`srs-burnerd` can change AMD card settings (3.0 phase 3) - at your own risk.** The service now changes an AMD
   card's voltage offset (undervolt), core clock offset, highest memory clock and power limit, and puts a card back to
-  factory settings. **The window and the command line get their controls in the next build**; in this build only the
-  service's own requests change a card, and `sysreport-search burner plan` shows what it would write.
+  factory settings. (The window's and the command line's controls came in phase 4, the next point; `sysreport-search
+  burner plan` shows what the service would write.)
   **Warning:** changing a card's voltage, clocks or power limit can freeze the screen, crash programs, restart the PC,
   lose unsaved work and give silently wrong results. A raised power limit can overheat or **permanently damage the
   graphics card, its power cables and connectors, and the power supply**, and may void the warranty. SRS comes
@@ -203,6 +203,81 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     - Tests: the made-up driver has fan settings (staged, committed, factory), another program staging one
       (`FAKE_SYSFS_FOREIGN="N:fan NAME VALUE"`), and a power limit that moves before failing
       (`cap-moves-then-fails`, `-once`); unit tests for the fan comparison.
+
+- **Try a setting: the window and the command line change GPU settings (3.0 phase 4) - at your own risk.** The
+  GPU Tuning tab is now **SRS Burner (GPU Tuning)**, a tool tab with two views: **Try a setting** (where it opens) and
+  the **Report** (the read-only text of 2.6 - 3.0, what Copy and Save Report give). **SRS's window and command line
+  still never write to a graphics card themselves:** a change is one request to SRS's GPU service `srs-burnerd`,
+  which checks it again against every limit, and it is sent only after you confirmed its warning.
+  **Warning:** changing a card's voltage, clocks or power limit can freeze the screen, crash programs, restart the PC,
+  lose unsaved work and give silently wrong results. A raised power limit can overheat or **permanently damage the
+  graphics card, its power cables and connectors, and the power supply**, and may void the warranty. SRS comes with
+  no warranty; you alone are responsible for what you change.
+  - **The one-time agreement, per user.** Until you accept "GPU tuning is at your own risk" (what can go wrong,
+    warranty, your responsibility, how to undo), Try a setting shows only the card, the badge and **Unlock GPU
+    tuning...**. Unlocking needs a tick **and** typing `I ACCEPT`; Cancel is the default. Stored in your SRSDEF.ini
+    (`GPU Tuning Agreement = 1, DATE`); on the command line `sysreport-search burner agree` (on a terminal; without
+    one it refuses and says how), `--show`, `--withdraw`. The administrator's acceptance for the service
+    (`srs-burnerd --setup --accept-agreement=1`) is still needed as well; it is the same text (one source for both).
+  - **One row per setting, staged:** voltage offset, core clock offset, highest memory clock, power limit, each with a
+    plain line, a slider with its range at both ends, a number box, "now" and "new". **Nothing changes until you
+    press Apply.** A row starts as "no change"; the sliders end at the **limits**: the undervolt floor (−110 mV), the
+    clock ceiling (+1000 MHz, the suggested +500 MHz marked), the driver's memory range, and for the power limit the
+    **card's own maximum** - there is nothing above it, and SRS never suggests more power (F marks the factory
+    limit). A card that runs a value outside SRS's limits (LACT's −121 mV on the owner's card) shows it as it is,
+    stages nothing, and offers **Stage −110 mV (nearest allowed)**. Exact clock floor / ceiling (needs a patched
+    kernel) and memory fast timings (no Linux driver support) are shown greyed, with the reason.
+  - **Show what would change** shows the service's own plan for the staged values (its order, its checks, the
+    values the commit sends along) and writes nothing; with nothing staged it says so. **Cancel changes** puts every
+    row back.
+  - **Apply... shows a warning for every change, every time** (never "do not show again"; the default button is
+    Cancel, so Enter cancels): what can go wrong, what can be damaged, warranty, your responsibility, how to undo.
+    **Power limit above the factory limit:** the cable ratings (PCIe 8-pin 150 W, slot 75 W, 12V-2x6 600 W; two
+    8-pin plugs = 375 W in all), how far above factory, and you **type the new number** - every time the new value
+    is above factory, also when it lowers one that was higher still. **Clock above +500 MHz:** its own warning and the
+    typed number. **Below your suggested floor** (only if an administrator moved the floor deeper): a tick box.
+    **Lowering the power limit** at or below factory: a short question ("this direction is safe"). **While LACT
+    runs:** "This is a test only: LACT puts its own values back" and a **Test anyway** tick, asked every time and
+    only offered when the administrator allows it (`allow-lact-override`); otherwise Apply stays greyed and the text
+    says why.
+  - **Before anything is sent, the service's own checks run** (as `burner plan`): a change it would refuse is not
+    sent, and the reason is shown in plain words.
+  - **Refusals in plain words, with the service's own sentence under them:** another value in the card's table
+    outside SRS's limits (`foreign-value`, usually LACT's undervolt below the floor - include it in the change, or
+    go back to factory settings; a power-limit change alone still works), LACT running, a sleeping card (never
+    woken), the agreement not accepted for the service (with the command that fixes it), a value outside the
+    driver's range, and the others (busy, another tuning program, wrong card, no answer in 30 s: "not known whether
+    the card changed").
+  - **Three ways back:** **Go back to how it was** (the card's values right before SRS's first change since the PC
+    started, kept per card in your state folder; a value outside SRS's limits is not written back and the dialog
+    says so), **Go back to factory settings...** (the driver's own reset, then the factory power limit), and **Go
+    back to LACT's settings...** (only while LACT runs: LACT's own command `lact cli profile set NAME`, run as you;
+    SRS never edits LACT's file or restarts its service).
+  - **"Modified from stock" badge:** an orange bar on the page and an orange dot on the tab whenever the card's
+    voltage offset, core clock offset or power limit differs from the driver's defaults - whoever set them (SRS,
+    LACT, another program; "(set by LACT)" when LACT's saved values are on the card). Read from the card itself, so
+    it is right after a crash, and it cannot be switched off. At factory values it reads "Factory settings" in the
+    normal colour. The same line is at the top of `burner status` (JSON: `modified_from_stock`, `badge`) and in the
+    GPU Information item of saved reports. (The factory memory clock is not known to SRS, so it is not judged.)
+  - **Command line:** `sysreport-search burner apply [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ]
+    [--power-limit W] [--override-lact] [--confirm VALUE]... [--yes]` and `burner restore start|stock|lact`. They
+    print the same warnings, check the change the service's way first, and ask on the terminal; scripts pass `--yes`
+    and, past a rated limit, `--confirm VALUE` (the same number the window makes you type). Without a terminal and
+    without those, nothing is sent (exit code 2); a refusal is exit code 1, in plain words.
+  - Menu -> Benchmarks & Stress -> **SRS Burner (GPU Tuning)...** (was GPU Tuning (Read-Only)...); `--gui-open=gputune`
+    and `gpu-tune ...` still work.
+  - **Tested** only on a made-up card, with a stand-in service that records every request and with `srs-burnerd`'s
+    test build on the made-up driver; never on a real GPU. The owner's read-only look at the real card is next
+    (design 6.1, 4-OWNER). Please report what you see on other cards.
+  - For developers: `gpu_tune_gui.c` (the page), `burner_warn.c` (the warnings and the refusal words, shared by the
+    window and the CLI), `burner_agree.h` (the agreement text, shared with `srs-burnerd`); `gpu_tune.c` gains
+    `gtune_send` (the only place a change request is built), the agreement, the badge, "how it was" and the LACT
+    command. New test `tests/burner-try-test.sh` (`make test-burner-try`): the CLI on a pseudo-terminal, every dialog
+    of the page under Xvfb driven by a test script (`SRS_TEST_BURNER_SCRIPT`, honoured only with `SRS_TESTING=1`, a
+    made-up /sys and a test socket), the default button of every dialog checked, nothing sent before Apply, the
+    flags each confirmation adds, and an end-to-end run through `srs-burnerd`'s test build. `tests/private-bus.sh`
+    now gives the private D-Bus bus its own runtime folder too (the bus starts the services it activates with its
+    own environment), with no gvfs FUSE, portal or accessibility bus.
 
 ## 2.7.0 - 2026-11-24
 

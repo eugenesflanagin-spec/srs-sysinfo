@@ -72,10 +72,10 @@ It also has tools:
 - **IR Blaster** (2.5) - learn and send TV-remote codes with a USB infrared dongle.
 - **The Big Top** (2.5) - a live window for the whole PC (a task manager: processes, startup apps,
   users, services) and for each graphics card (a GPU view modelled on amdgpu_top).
-- **GPU Tuning** (2.6, read-only) - what your graphics card is set to right now (undervolt, overclock, power
-  limit), its limits, and whether SRS's own GPU service (3.0) and LACT are there. The tab only shows; from 3.0
-  SRS's GPU service can change AMD settings (at your own risk, after you accept its agreement) and the tab's
-  controls follow ([9.23](#923-gpu-tuning-read-only)).
+- **SRS Burner (GPU Tuning)** (2.6 read-only, 3.0 Try a setting) - what your graphics card is set to right now
+  (undervolt, overclock, power limit), its limits, an orange "Modified from stock" badge, and whether SRS's own GPU
+  service (3.0) and LACT are there. From 3.0 you can **try a setting** - at your own risk, after a one-time
+  agreement and a warning for every change - through SRS's GPU service ([9.23](#923-srs-burner-gpu-tuning)).
 
 Its main window puts everything in one place: an **Overview** that answers "Is my PC OK?", and
 one page per topic (processor, memory, sensors ...). For SIV users, the **classic view** looks and
@@ -97,11 +97,12 @@ you type, only after a one-time warning; and, since 2.5, the task manager pages 
 Performance tab ([6.14](#614-the-performance-tab-a-task-manager)): ending, pausing or re-prioritising
 a program, turning startup apps off and on (never deleting anything for good), starting and
 stopping services, and disconnecting a session - each only when you click, and each asks first before it ends, stops or turns off anything.
-The Big Top's GPU tabs only read, and so does the GPU Tuning tab (2.6, [9.23](#923-gpu-tuning-read-only)):
-it never writes to a graphics card. SRS 3.0 adds a small root service for GPU tuning, `srs-burnerd`: **the one
-part of SRS that changes hardware settings** - an AMD card's voltage offset, clocks and power limit, only inside
-the driver's range and its own limits, and only after you accept its "at your own risk" agreement. Installing
-SRS never switches it on.
+The Big Top's GPU tabs only read. SRS's window never writes to a graphics card itself. SRS 3.0 adds a small root
+service for GPU tuning, `srs-burnerd`: **the one part of SRS that changes hardware settings** - an AMD card's
+voltage offset, clocks and power limit, only inside the driver's range and its own limits, and only after the
+"at your own risk" agreement is accepted. The SRS Burner tab's **Try a setting** page and `burner apply` ask it for
+a change only after you confirmed the warning for that change ([9.23](#923-srs-burner-gpu-tuning)). Installing
+SRS never switches the service on.
 
 ## 2. Who it is for
 
@@ -146,7 +147,7 @@ similar names):
 | Package | What it adds |
 |---|---|
 | `libayatana-appindicator` | System tray icon |
-| `polkit` | The password prompt for `srs-root`, and for setting up SRS's GPU service `srs-burnerd` ([9.23](#923-gpu-tuning-read-only)) |
+| `polkit` | The password prompt for `srs-root`, and for setting up SRS's GPU service `srs-burnerd` ([9.23](#923-srs-burner-gpu-tuning)) |
 | `dmidecode` | Memory stick, board and BIOS details, serials (via srs-root) |
 | `smartmontools`, `nvme-cli` | Drive health (SMART) (via srs-root) |
 | `i2c-tools` | Memory SPD decode (via srs-root), and the opt-in DIMM PMIC voltages of Memory Timings ([6.12](#612-memory-timings)) |
@@ -177,7 +178,7 @@ sudo cp -r usr/bin usr/share /usr/local/     # install for all users
 
 The optional boot-time unit (see [5.3](#53-refresh-root-data-at-boot)) expects `/usr/bin/srs-root`.
 `INSTALL.txt` in the tarball shows how to point it at `/usr/local/bin` instead, and how to put SRS's GPU
-service (`srs-burnerd`, [9.23](#923-gpu-tuning-read-only)) in a root-owned place if you want it.
+service (`srs-burnerd`, [9.23](#923-srs-burner-gpu-tuning)) in a root-owned place if you want it.
 
 Run-time needs: glibc 2.38+, GTK 3, GLib, Pango, Cairo, and **hwdata** (the PCI / USB name lists in
 `/usr/share/hwdata`). Debian/Ubuntu: `sudo apt install hwdata libgtk-3-0`.
@@ -553,8 +554,8 @@ Right-click the text for Copy, Select All, the guide link and the Classic Menu. 
 heading in a table to sort it ([6.8](#68-sortable-tables)); right-click a tab for Keep, Replace
 with..., Move and Close ([6.7](#67-arranging-the-tabs-and-lineups)).
 
-The **Benchmarks & Stress** page has one tab per tool (2.3.1): Stress & Burnin (CPU and GPU), (2.6) the
-read-only **GPU Tuning** tab ([9.23](#923-gpu-tuning-read-only)), CPU
+The **Benchmarks & Stress** page has one tab per tool (2.3.1): Stress & Burnin (CPU and GPU), (2.6, 3.0) the
+**SRS Burner (GPU Tuning)** tab ([9.23](#923-srs-burner-gpu-tuning)), CPU
 Benchmarks, Cache & Memory, Storage, OS latency, CPU compute, Everyday work, Network, GPU Benchmark,
 GPU Compare, SRS Pi, Crypto, Prime Sieve, IPI delay and Memory latency, each with its controls and
 live results, and compact sections at the top that jump to them ([9](#9-tools)); nothing runs until you press **Run** or
@@ -1726,16 +1727,18 @@ what was tried; in short, not tried on real hardware so far:
   `045c:0132` (plain protocol), and one TV: status, Test, Send, Repeat and Learn worked. The
   `045c:0184`, `045c:0195` and `045c:0134` models and the compressed (Huffman) protocol were checked
   against elksmart-comm's packets only, never on a real dongle.
-- GPU Tuning (2.6, [9.23](#923-gpu-tuning-read-only)) and `gpu-burn --json` / `--watch-kernel`
+- SRS Burner (GPU Tuning) (2.6, [9.23](#923-srs-burner-gpu-tuning)) and `gpu-burn --json` / `--watch-kernel`
   ([9.18](#918-gpu-burnin)): built and tested on made-up system files, a stand-in for the GPU service,
   a software renderer, a fake GPU runtime and made-up kernel log lines. On a real card
   (Radeon RX 9070 XT) `gpu-tune status` was read and matched what LACT shows, and `gpu-burn --json
   --watch-kernel` passed one run; the watch has never seen a real GPU reset. NVIDIA,
   Intel, older AMD cards and laptops with two cards are untested.
-- SRS's GPU service `srs-burnerd` (3.0 development builds, [9.23](#923-gpu-tuning-read-only)): tested only as
+- SRS's GPU service `srs-burnerd` (3.0 development builds, [9.23](#923-srs-burner-gpu-tuning)): tested only as
   its test build, on made-up system files and a made-up amdgpu driver that records every write, with its socket
   in a scratch folder, as a normal user, and against Tux Burner's service on the same requests. It has not yet
-  run as a real system service and has **never written to a real graphics card**.
+  run as a real system service and has **never written to a real graphics card**. The same goes for SRS Burner's
+  **Try a setting** page and `burner agree / apply / restore` (3.0 phase 4): tested on a made-up card, against a
+  stand-in service that records every request and the service's test build, never on a real card.
 
 **Things to know about the GPU tests:**
 
@@ -2648,7 +2651,7 @@ could start, the run says that); a bigger matrix that does not fit in a small ca
 memory just keeps the size that worked.
 
 **GPU Burnin never changes clocks, voltages or fans** - it only reads them (only SRS's GPU service changes GPU
-settings, [9.23](#923-gpu-tuning-read-only)). GPU Burnin does not start
+settings, [9.23](#923-srs-burner-gpu-tuning)). GPU Burnin does not start
 while Stress & Burnin or another benchmark runs, and Stress & Burnin does not start until it has finished (its status line says "not started" and why).
 The result is saved to `~/.cache/srs/bench-gpuburn.txt` and added to the
 [Benchmark History](#910-benchmark-history). The idea of comparing every result with the first
@@ -2923,16 +2926,20 @@ root password for every call.
 A safe first try is a status method such as a device's `_STA` (it only reports whether the device is
 present and on). If you are not sure what a method does, do not run it.
 
-### 9.23 GPU Tuning (read-only)
+### 9.23 SRS Burner (GPU Tuning)
 
-**In plain words:** a page that shows what your graphics card is **set to right now** - how much voltage is
-taken off, how much speed is added, the top memory speed and the most watts it may draw - together with
-the limits, with **SRS's own GPU service** (`srs-burnerd`, new in 3.0) and with **LACT**, the program many
-people use to set these values. New in 2.6. **The page only shows. Nothing on it changes the card, and SRS's
-window never writes to a graphics card.** In SRS 3.0 this page grows into **SRS Burner**, SRS's own GPU
-tuning. Its GPU service can already change an AMD card's settings (3.0 phase 3, see below); the page's own
-controls - trying a setting, going back, searching for a safe undervolt or overclock - come in the next 3.0
-builds, and they work only through the GPU service.
+**In plain words:** one tab for your graphics card's **tuning settings** - how much voltage is taken off, how much
+speed is added, the top memory speed and the most watts it may draw. It has two views:
+
+- **Try a setting** (where the tab opens; new in 3.0): change one or more of these settings and go back again -
+  **at your own risk**, after a one-time agreement, with a warning for every change. Nothing changes until you press
+  **Apply** and confirm.
+- **Report**: what the card is set to right now, with its limits, SRS's own GPU service (`srs-burnerd`) and
+  **LACT**, the program many people use for these settings. It only shows (new in 2.6).
+
+**SRS's window never writes to a graphics card itself.** A change goes to SRS's small GPU service, which checks it
+again against every safety limit and only then writes it. An orange **MODIFIED FROM STOCK** bar tells you whenever
+the card is not at its factory settings - whoever changed it.
 
 > **GPU tuning is at your own risk.** Changing a card's voltage, clocks or power limit can freeze the screen,
 > crash programs and games, restart the PC and lose unsaved work; results of calculations can be wrong without
@@ -2940,12 +2947,13 @@ builds, and they work only through the GPU service.
 > **overheat or permanently damage the graphics card, its power cables and connectors, and the power supply**.
 > The maker of your card may refuse warranty for damage caused by running it outside its factory settings. SRS
 > is free software with **no warranty** (GNU GPL version 3, sections 15 and 16): you decide, and you alone are
-> responsible for what happens. **To undo:** "back to factory settings" (below), or switch the PC fully off and
-> on - the card then starts at factory settings, unless another program such as LACT applies its own.
+> responsible for what happens. **To undo:** *Go back to how it was* or *Go back to factory settings* on the
+> tab, or switch the PC fully off and on - the card then starts at factory settings, unless another program such
+> as LACT applies its own.
 
-Open: **Benchmarks & Stress -> GPU Tuning** (the tab right after Stress & Burnin), Menu -> Benchmarks &
-Stress -> **GPU Tuning (Read-Only)...**, or `srs-gui --gui-open=gputune`. Command line:
-`sysreport-search burner status` (`gpu-tune status` is the same) and `sysreport-search burner plan`
+Open: **Benchmarks & Stress -> SRS Burner (GPU Tuning)** (the tab right after Stress & Burnin), Menu -> Benchmarks &
+Stress -> **SRS Burner (GPU Tuning)...**, or `srs-gui --gui-open=gputune`. Command line: `sysreport-search burner
+status`, `burner agree`, `burner apply`, `burner restore` and `burner plan` (`gpu-tune` is the same command)
 ([CLI reference](CLI-REFERENCE.md#burner---srs-burner-gpu-tuning)).
 
 **The words first.**
@@ -2958,16 +2966,118 @@ Stress -> **GPU Tuning (Read-Only)...**, or `srs-gui --gui-open=gputune`. Comman
 | **Core clock offset** | How many MHz are added to the GPU's top speed |
 | **Power limit** | The most watts the card may draw. The **factory power limit** is the one it comes with |
 | **OverDrive** | The AMD driver's switch-board for these settings (one text file in `/sys`) |
-| **SRS Burner** | SRS 3.0's own GPU tuning: this page, its GPU service and, later, its controls and searches |
-| **GPU service (`srs-burnerd`)** | SRS Burner's small helper that runs as root in the background. The page asks it about the cards. It is the only part of SRS that writes to a card, and it holds the safety limits |
-| **Agreement** | The "GPU tuning is at your own risk" text above. The service changes nothing until it has been accepted for it |
-| **Floor / ceiling** | The deepest undervolt (**-110 mV**) and the highest clock offset (+1000 MHz) the service will ever write. Past **+500 MHz** (the *suggested cap*) a change also needs your typed confirmation |
+| **SRS Burner** | SRS 3.0's own GPU tuning: this tab, its GPU service and, later, its searches and profiles |
+| **GPU service (`srs-burnerd`)** | SRS Burner's small helper that runs as root in the background. The tab asks it about the cards and sends it your changes. It is the only part of SRS that writes to a card, and it holds the safety limits |
+| **Agreement** | The "GPU tuning is at your own risk" text. You accept it once for yourself (Unlock GPU tuning...), and an administrator accepts it once for the service |
+| **Staged change** | A value you set on a row but did not apply yet. Nothing is written until Apply |
+| **Rated limit** | Power: the factory power limit. Clock: the suggested cap (+500 MHz). Voltage: the undervolt floor. Past one, you type the new number to confirm |
+| **Floor / ceiling** | The deepest undervolt (**-110 mV**) and the highest clock offset (+1000 MHz) the service will ever write |
+| **Modified from stock** | The orange bar: the card's voltage offset, clock offset or power limit is not at the driver's default |
 | **LACT** | The usual Linux program for everyday GPU settings and fan curves |
 
-**What the page shows,** for every graphics card in the PC:
+**Try a setting, step by step.**
 
-1. **The card**, and one line each for the **GPU Service** (not installed? not set up? running? are its changes
-   allowed or locked? does it serve you?) and **LACT** (running? which profile is active?).
+1. **Unlock (once).** Until you accept the agreement, the page shows the card, the badge and **Unlock GPU
+   tuning...**. That button shows the agreement: what can go wrong, warranty, your responsibility, how to undo.
+   Tick *I have read this and I accept the risk* **and** type `I ACCEPT`; only then can you press **Unlock GPU
+   tuning**. **Cancel** is the default (Enter cancels). On the command line: `sysreport-search burner agree`.
+
+   ![The agreement (Cancel is the default; Unlock stays grey until the box is ticked and I ACCEPT is typed)](images/burner-agreement.png)
+
+2. **Stage a change.** Each setting has a row: what it does in one line, a slider with its range printed at both
+   ends, a number box, the value **now** and the **new** one (orange, with a star). Move a slider or type a number.
+   The sliders stop at SRS's limits: the voltage at the floor (-110 mV) and 0 (no positive offset), the clock at the
+   ceiling (+1000 MHz, the suggested +500 MHz marked), the memory clock inside the driver's range, and **the power
+   limit at the card's own maximum** - there is nothing above it, and SRS never suggests more power (*F* marks
+   the factory limit). The line under the rows counts what is staged.
+
+   ![Try a setting on a made-up card: -80 mV staged, nothing applied yet](images/burner-try.png)
+
+3. **Look first (optional).** **Show what would change** shows exactly what SRS's GPU service would write for
+   the staged values, in its order and by its checks - or why it would refuse. It writes nothing. With nothing
+   staged it says *Nothing would change*. **Cancel changes** puts every row back.
+4. **Apply...** First SRS runs the service's own checks; a change the service would refuse is not sent, and you
+   see why in plain words. Then comes **one dialog with a warning for every change**, each time (there is no "do
+   not show again"):
+   - what can go wrong (freezes, crashes, restarts, lost work, silently wrong results),
+   - what can be damaged (the card, its power cables and connectors, the power supply),
+   - warranty, and that it is your decision and your responsibility,
+   - how to undo.
+
+   ![The power-limit warning: the cable ratings, and the new number typed before Apply can be pressed](images/burner-warning-power.png)
+
+5. **Type the number when asked.** Above a rated limit the dialog asks you to type the new value, and **Apply**
+   stays grey until it matches: a **power limit above the factory limit** (every time, also when you lower a
+   value that is still above factory), a **clock offset above +500 MHz**. **Cancel is the default** in every
+   dialog, so Enter never applies anything.
+6. **The answer.** After you press **Apply** the change goes to the GPU service, which checks it again, writes it
+   and reads every value back. SRS shows what the card reads now, or - if the service said no - why, in plain
+   words, with the service's own sentence under it. The page then reads the card again.
+
+   ![A refusal, in plain words (here: LACT's undervolt below SRS's floor sits in the card's table)](images/burner-refused.png)
+
+**The three ways back.**
+
+| Button | What it does |
+|---|---|
+| **Go back to how it was...** | Puts back the values the card had right before SRS's first change since the PC started (SRS notes them then, per card). The same warnings as Apply. A value outside SRS's limits - for example LACT's -121 mV below the -110 mV floor - cannot be written back; the dialog says so and puts the others back |
+| **Go back to factory settings...** | The driver's own reset (voltage, clock, memory clock and the card's own fan settings), then the factory power limit. Asks first; never undone by SRS |
+| **Go back to LACT's settings...** | Only while LACT runs. SRS runs LACT's own command as you (`lact cli profile set NAME`), so LACT applies its profile again. SRS never edits LACT's file and never restarts its service |
+
+**The warnings, in short.**
+
+| Change | What you see | Typed? |
+|---|---|---|
+| Voltage offset (any change) | *Lower the GPU voltage by 120 mV?* - instability, damage through higher clocks at the same power, warranty, responsibility, how to undo (hold the power button if the screen freezes), "not checked on your card" | No. Below *your* suggested floor (only if an administrator moved the floor deeper): a box to tick |
+| Core clock offset up to +500 MHz | *Change the core clock offset to +300 MHz?* - the same four parts | No |
+| Core clock offset above +500 MHz | *+650 MHz is above the suggested limit (+500 MHz).* - "offsets this high have frozen and reset cards in testing" | **Yes**, the number |
+| Memory clock | *Set the video memory speed to 1400 MHz?* - too fast often gets slower, not faster; artefacts | No |
+| Power limit raised | *Raise the power limit to 374 W?* (factory 304 W, how far above it) - the cable ratings: PCIe 8-pin (6+2) 150 W, slot 75 W, 12V-2x6 600 W (two 8-pin plugs = 375 W in all; count the cables on your card, one cable per plug, fully pushed in), warranty, responsibility, undo; "the card's firmware allows no more than ... W" | **Yes** whenever the new value is above factory |
+| Power limit lowered | *Lower the power limit to 250 W?* - "slower and cooler; this direction is safe" | Only if it stays above factory |
+| While LACT runs | *LACT is running and controls this card. This is a test only: LACT puts its own values back at its next apply.* and a **Test anyway** box, ticked each time, never remembered - offered only when the administrator allows it; otherwise Apply stays grey and the text says how it is allowed | - |
+
+**When the service says no** (shown in plain words; the service's code in brackets):
+
+| What you see | What it means, and what to do |
+|---|---|
+| *Another value in the card's table is outside SRS's limits* (`foreign-value`) | The driver's commit sends its whole table to the card. A value you did not set - usually LACT's undervolt below SRS's floor - would go along, so SRS committed nothing. Include that value, inside the limits, in the same change (the row offers *Stage -110 mV (nearest allowed)*), or go back to factory settings. A power-limit change alone still works |
+| *LACT is running and controls this card* (`lact-running`) | Quit LACT's service first, or - if the administrator allows tests while LACT runs - tick *Test anyway* |
+| *The card is asleep* (`asleep`) | The kernel powered it down to save energy; SRS never wakes a card to change it. Use the card (start a program on it) and try again |
+| *The GPU service's changes are locked* (`no-agreement`) | The administrator has not accepted the agreement for the service: `pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1` |
+| *Outside what the card's driver accepts* (`out-of-range`) | The value is outside the driver's own range for this card |
+| *Below SRS's undervolt floor* / *above SRS's clock ceiling* (`below-floor`, `above-ceiling`) | Moving a limit needs the administrator password and a strong warning (below) |
+| *Another GPU tuning program is running* (`other-service`) | Tux Burner's service or CoreCtrl's helper; two programs must not change one card |
+| *Another change is still in progress* (`busy`) | Try again in a moment |
+| *Not known whether the card changed* (`timeout`) | The service gave no answer in 30 s. Press Refresh and look at the values before you try again |
+
+**The "Modified from stock" badge.** An orange bar at the top of Try a setting and an orange dot on the tab, as
+long as the card's voltage offset, core clock offset or power limit differs from the driver's defaults - whoever
+set it (SRS, LACT, another program); *(set by LACT)* when LACT's saved values are on the card. SRS reads it from the
+card itself, so it is right even after a crash, and **no option hides it**. At factory values it reads *Factory
+settings* in the normal colour. The same line is at the top of `burner status`, in the Report and in the GPU
+Information item of saved reports. (The factory memory clock is not shown by the driver, so it is not judged.)
+
+**On a card tuned with LACT** (an example: an RX 9070 XT at -121 mV, +300 MHz, 374 W): the badge says *MODIFIED
+FROM STOCK ... (set by LACT)*, **Go back to LACT's settings** appears, and the voltage row says the card runs
+-121 mV, **outside SRS's limits** (below the -110 mV floor), set by another program. SRS stages nothing there by
+itself; *Show what would change* shows nothing. While that -121 mV sits in the card's table, the service refuses
+every voltage, clock or memory change that leaves it there - use *Stage -110 mV (nearest allowed)* to include the
+voltage in your change - and power-limit changes still work. The power slider already sits at its top (374 W, the
+card's maximum): there is no more.
+
+![A card tuned with LACT: -121 mV is outside SRS's limits, the power limit at the card's maximum](images/burner-lact.png)
+
+**From the command line.** `sysreport-search burner apply --voltage-offset -80` prints the same warning, checks
+the change the service's way first, and asks on the terminal (type `yes`). Past a rated limit it asks you to type
+the number; scripts pass `--yes` and `--confirm VALUE` (for example `--power-limit 330 --confirm 330 --yes`).
+Without a terminal and without those, nothing is sent. `burner restore start | stock | lact` are the three ways
+back. Your agreement first: `burner agree`. Details: [CLI reference](CLI-REFERENCE.md#burner---srs-burner-gpu-tuning).
+
+**The Report view** shows, for every graphics card in the PC:
+
+1. **The card**, **Modified From Stock** (the badge line), and one line each for the **GPU Service** (not
+   installed? not set up? running? are its changes allowed or locked? does it serve you?) and **LACT** (running?
+   which profile is active?).
 2. **Now On The Card** - voltage offset, core clock offset, highest memory clock and power limit as they are
    at this moment, and, when LACT runs, whether these are LACT's saved values.
 3. **Readings Right Now** - temperature, power draw, clock, voltage, fan, as they were when the page was read
@@ -2977,9 +3087,10 @@ Stress -> **GPU Tuning (Read-Only)...**, or `srs-gui --gui-open=gputune`. Comman
    and the point past which a change needs your confirmation (+500 MHz). Always: the ranges the card's driver
    accepts. The driver's range is **not** a safe range: a card can freeze far inside it.
 5. **LACT's Saved Values** for this card, with anything the card is not at marked in orange.
-6. **Changing Settings** - what is missing before a setting could be changed, in plain words.
+6. **Changing Settings** - whether the GPU service can change this card now, whether you accepted the agreement,
+   and what is missing, in plain words.
 
-The [Section Reference](SECTIONS/tools.md#gpu-tuning) explains every line.
+The [Section Reference](SECTIONS/tools.md#srs-burner-gpu-tuning) explains every line.
 
 **What works with which card.**
 
@@ -3092,11 +3203,9 @@ first.
 | `/usr/lib/srs/srs-burnerd --limits` / `--agreement` | Shows the limits in force / the agreement |
 | `pkexec /usr/lib/srs/srs-burnerd --remove` | Switches the service off and removes its list of users |
 
-*Trying it from the command line without changing anything:* `sysreport-search burner plan --voltage-offset -100`
-(or `--sclk-offset`, `--mclk`, `--power-limit`, `--factory`) prints exactly what the service would write, in its
-order and by its checks, with the warnings - and writes nothing. Applying a change from the window or the
-command line comes in the next 3.0 build, with a warning for every power-limit and voltage change and a typed
-confirmation past the limits.
+*Seeing a plan without changing anything:* `sysreport-search burner plan --voltage-offset -100` (or `--sclk-offset`,
+`--mclk`, `--power-limit`, `--factory`) prints exactly what the service would write, in its order and by its
+checks, with the warnings - and writes nothing. It is what *Show what would change* shows.
 
 *What it cannot do yet:* change RDNA 3's highest core clock, older AMD tables, NVIDIA or Intel cards; the fan
 curve; tuning sessions that put the card back by themselves after a crash; the reset watch; profiles and a
@@ -3112,7 +3221,7 @@ details: `man 8 srs-burnerd`.
 
 *If something is wrong,* the **Changing Settings** part says what, in plain words (not set up, not allowed,
 changes locked, the service is from another SRS version and needs a restart, ...); the
-[Section Reference](SECTIONS/tools.md#gpu-tuning) lists every message with what to do.
+[Section Reference](SECTIONS/tools.md#srs-burner-gpu-tuning) lists every message with what to do.
 
 *Tux Burner.* SRS 2.6 and 2.7 asked Tux Burner's service here. SRS 3.0 brings its own instead (SRS Burner
 replaces Tux Burner), so the page no longer asks Tux Burner at all. If Tux Burner's service is still
@@ -3121,13 +3230,31 @@ running, `srs-burnerd --setup` mentions it and the service refuses every change 
 **What SRS does and does not do here.**
 
 - The window **reads** the kernel's files, asks the GPU service two read questions ("what is your status?"
-  and "what can these cards do?") and reads LACT's settings file. `burner plan` does the same.
-- The window **never** writes to the card, never contacts LACT's service and never edits LACT's file. Only the
-  service writes, and only as described above.
+  and "what can these cards do?") and reads LACT's settings file. `burner plan` and *Show what would change* do
+  the same.
+- The window **never writes to the card itself.** A change is **one request** to the GPU service, sent only after
+  you accepted the agreement and confirmed the warning for that change; the service checks everything again.
+- SRS never contacts LACT's service and never edits LACT's file; *Go back to LACT's settings* runs LACT's own
+  command as you.
+- SRS writes two small files of its own in your home folder: your agreement (`~/.config/srs/SRSDEF.ini`) and *how
+  it was* (`~/.local/state/srs/burner-start-<PCI>.txt`, per card, valid until the PC restarts).
 - A value it cannot know is left empty ("not available", "kept by SRS's GPU service"), not guessed.
 
-**Glossary for this page:** *agreement*, *ceiling*, *factory power limit*, *floor*, *LACT gate*, *limits file*,
-*read-back*, *write order*, *srs-burnerd* - see the [Glossary](GLOSSARY.md).
+**Options** (everything else is decided by the service and its administrator):
+
+| Where | What |
+|---|---|
+| Unlock GPU tuning... / `burner agree` | Accept the agreement for yourself; `burner agree --withdraw` takes it back |
+| `pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1` | The administrator's acceptance for the service |
+| `pkexec /usr/lib/srs/srs-burnerd --set-limit ...` | Move the floor or the ceiling, or allow *Test anyway* while LACT runs (a strong warning first) |
+
+**Not in this build yet:** the searches (*Find a safe undervolt*, *overclock*, *best VRAM speed*), profiles and a
+start-up profile, the fan curve, the tuning session that puts the card back by itself after a crash, NVIDIA
+changes. They come in later 3.0 builds.
+
+**Glossary for this page:** *agreement*, *badge (modified from stock)*, *ceiling*, *factory power limit*, *floor*,
+*how it was*, *LACT gate*, *limits file*, *rated limit*, *read-back*, *staged change*, *typed confirmation*,
+*write order*, *srs-burnerd* - see the [Glossary](GLOSSARY.md).
 
 **Tested on made-up cards and one real card read-only.** I built and tested this page and the service with
 made-up system files, a made-up amdgpu driver that behaves like the real one and records every write, a test
@@ -3500,7 +3627,7 @@ Environment variables:
 | `SRS_DOC_DIR=folder` | Where the Guide button, F1 and `guide` look for `SRS-User-Guide.pdf` and `html/` (default `/usr/share/doc/srs-sysinfo`, then beside the program). |
 | `GTK_THEME` | Remembered for "Follow desktop"; the Theme option drives SRS's own look. |
 | `SRS_GPUBURN_SIMPLE=1` | GPU Burnin uses the older, simpler matrix multiply instead of the 2.4 one (for comparing) ([9.18](#918-gpu-burnin)). |
-| `SRS_BURNERD_SOCKET=path` | With `SRS_TESTING=1` only: GPU Tuning asks SRS's GPU service at this socket instead of `/run/srs-burnerd.sock` (tests) ([9.23](#923-gpu-tuning-read-only)). (3.0: replaces `SRS_TUX_BURNER_SOCKET`.) |
+| `SRS_BURNERD_SOCKET=path` | With `SRS_TESTING=1` only: GPU Tuning asks SRS's GPU service at this socket instead of `/run/srs-burnerd.sock` (tests) ([9.23](#923-srs-burner-gpu-tuning)). (3.0: replaces `SRS_TUX_BURNER_SOCKET`.) |
 | `SRS_GPU_WAVE=32` | GPU Compute comparison: ROCm / HIP and OpenCL (ROCm) build SRS's FP32 kernels for 32 threads per wave (AMD's default) instead of 64 (for comparing with older versions). |
 | `SRS_CL_XFER=plain` | GPU Compute comparison: OpenCL (Rusticl) uploads and downloads with the plain read / write calls, as before 2.6 (for comparing). |
 | `SRS_CL_TIMING=events` | GPU Compute comparison: OpenCL (Rusticl) is timed by the driver's event times, as before 2.6 (for comparing); `host` times any OpenCL driver on the host. |

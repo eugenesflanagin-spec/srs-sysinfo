@@ -32,6 +32,12 @@ about the graphics cards. It is the
 .B only
 part of SRS that ever changes a graphics card's settings, and every safety limit is checked inside it,
 so no other program can skip them.
+The window's Try a setting page and
+.B "sysreport-search burner apply"
+/
+.B restore
+(SRS 3.0 phase 4) send it one change request after the user accepted the agreement for themselves and confirmed
+the warning for that change; the service checks every value again, whatever a client says.
 .PP
 .B WARNING. GPU tuning is at your own risk.
 Changing a card's voltage, clocks or power limit can freeze the screen, crash programs and games, restart
@@ -408,7 +414,7 @@ program ignores all of them. A conformance run compares it with Tux Burner's ser
 .BR systemctl (1),
 .BR pkexec (1)
 .PP
-The SRS User Guide, chapter "GPU Tuning", in
+The SRS User Guide, chapter "SRS Burner (GPU Tuning)", in
 .IR /usr/share/doc/srs-sysinfo/SRS-User-Guide.pdf .
 .SH COPYRIGHT
 SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.

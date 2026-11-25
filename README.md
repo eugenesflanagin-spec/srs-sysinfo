@@ -39,7 +39,7 @@ Every one of SIV64X 5.87's **538 report items** has a counterpart in SRS
 as "not present" on a typical PC (Itanium, Xeon PIRs, RAID cards, IPMI, ...) and **38**
 Windows-only items, most of which show their Linux equivalent instead (services -> systemd,
 drivers -> kernel modules, registry find -> `/etc` and `~/.config`, WER -> coredumpctl, ...).
-SRS adds 22 items of its own (its benchmarks and their history, Stress & Burnin, GPU Tuning, Find, ID Lookup, IR Blaster
+SRS adds 22 items of its own (its benchmarks and their history, Stress & Burnin, SRS Burner (GPU Tuning), Find, ID Lookup, IR Blaster
 and a few more), so `sysreport-search --list` shows **560** in all.
 
 | Program | What |
@@ -48,7 +48,7 @@ and a few more), so `sysreport-search --list` shows **560** in all.
 | `sysreport-search` | CLI: `-save` reports in SIV's text format, device-ID lookup, report search, burner, benchmarks |
 | `srs-root` | optional helper (one `pkexec` prompt) that caches root-only data: dmidecode, SPD, SMART, ACPI tables, MSRs, PCI config space, and (2.4) the AMD memory controller registers, the VBIOS image, GPIO pins, RAPL power, EBDA and UEFI tables |
 | `srs-sysreport` | writes a full text report folder (`~/sysreports/...`) that `srs-gui`'s Find searches |
-| `srs-burnerd` | (3.0, in `/usr/lib/srs`) SRS Burner's GPU service: a small root service the GPU Tuning tab asks about the cards and the **only** part of SRS that changes a card's settings (AMD; inside strict limits; at your own risk); never switched on by installing SRS, changes locked until you accept its agreement (see below) |
+| `srs-burnerd` | (3.0, in `/usr/lib/srs`) SRS Burner's GPU service: a small root service the SRS Burner tab asks about the cards and the **only** part of SRS that changes a card's settings (AMD; inside strict limits; at your own risk); never switched on by installing SRS, changes locked until you accept its agreement (see below) |
 
 ## Using it
 
@@ -210,14 +210,20 @@ and a few more), so `sysreport-search --list` shows **560** in all.
     multiply on HIP and OpenCL (ROCm) stayed near 60%, and ZLUDA's multiply-add near 40%. Other GPUs not
     measured. GPU Burnin
     is unchanged.
-  - **GPU Tuning (read-only)** (2.6, Benchmarks & Stress page; `sysreport-search gpu-tune status`) - what each
-    graphics card is set to right now (voltage offset, core clock offset, highest memory clock, power limit),
-    the driver's ranges, live readings, and whether **LACT** is installed and running, with LACT's saved
-    values. AMD RDNA 4 and RDNA 3 cards are read from the kernel's files with no other program. Since 3.0 the
-    tab also shows the state and limits of SRS's own GPU service `srs-burnerd` (2.6 / 2.7 asked Tux Burner's
-    service instead). **The tab only shows**: no button changes anything and the window never writes to a
-    graphics card. From 3.0 phase 3 the GPU service `srs-burnerd` can change AMD settings; the tab's controls
-    come in the next 3.0 build. `sysreport-search burner plan` shows what the service would write.
+  - **SRS Burner (GPU Tuning)** (2.6 read-only, 3.0 tool tab; Benchmarks & Stress page; `sysreport-search burner
+    status`) - what each graphics card is set to right now (voltage offset, core clock offset, highest memory clock,
+    power limit), the driver's ranges, live readings, **LACT**'s state and saved values, the state and limits of
+    SRS's own GPU service `srs-burnerd`, and an orange **"Modified from stock"** badge whenever the card is not at
+    its driver's defaults, whoever set it. AMD RDNA 4 and RDNA 3 cards are read from the kernel's files with no other
+    program. **New in 3.0: Try a setting** - after a one-time agreement (GPU tuning is at your own risk), one staged
+    row per setting, **Show what would change**, and **Apply...** with a warning for every change (what can be
+    damaged, warranty, your responsibility, how to undo), the typed number above the factory power limit and above
+    the suggested clock cap, and three ways back (how it was, factory settings, LACT's settings). The sliders stop
+    at SRS's limits; the power limit never goes past the card's own maximum. **The window and the command line never
+    write to a card themselves:** the change goes to `srs-burnerd`, which checks it again. Command line:
+    `burner agree`, `burner apply`, `burner restore start|stock|lact`, `burner plan` (shows, changes nothing).
+    **At your own risk:** a raised power limit can overheat or damage the card, its power cables and connectors and
+    the power supply; warranty may not cover it; SRS has no warranty. Tested only on made-up cards so far.
   - **NVIDIA CUDA toolkit (optional)** - SRS explains what it is for, asks once before the first
     CUDA run when its runtime compiler (NVRTC) is missing (Install / Not now / Don't ask again),
     and offers it any time under **Options -> NVIDIA CUDA toolkit for GPU tests...** or
@@ -247,7 +253,9 @@ and a few more), so `sysreport-search --list` shows **560** in all.
     stand-in for Tux Burner's service, lavapipe, a fake GPU runtime and made-up kernel log lines; on the real
     card, `gpu-tune status` was read once and `gpu-burn --json --watch-kernel` passed one run on the RX 9070 XT,
     but the watch has never seen a real GPU reset; the status matched what LACT shows, and a real Tux Burner
-    service was not asked. The 2.6 GPU Compute comparison speed-ups were measured on that one RX 9070 XT (one
+    service was not asked. SRS Burner's **Try a setting** (3.0) - the agreement, the warnings, Apply,
+    the go-back buttons, `burner apply / restore` - was tested only on a made-up card, against a stand-in service
+    and `srs-burnerd`'s test build; it has **never changed a real card** yet, so other cards may show bugs. The 2.6 GPU Compute comparison speed-ups were measured on that one RX 9070 XT (one
     10 s run before and one after, numbers above and in EVIDENCE.md); other GPUs were not measured. GPU Burnin ends by itself on a
     driver error, a GPU that stops answering, a piece of work that takes far too long, or a
     temperature at the limit (default 100 °C); it never changes clocks, voltages or fans.
@@ -340,8 +348,10 @@ disable it. By hand: `sudo systemctl enable --now srs-root@$USER.service` (or `d
 Its root part is a small service, `srs-burnerd`, that the GPU Tuning tab and `sysreport-search burner` ask
 about the cards. It is the only part of SRS that ever changes a graphics card's settings, and it holds every
 safety limit: from 3.0 phase 3 it changes an AMD card's **voltage offset, core clock offset, memory clock and
-power limit** and can put it back to factory settings (the window's and command line's controls come in the
-next build). Installing SRS never switches it on. To use it (one administrator password each):
+power limit** and can put it back to factory settings. The SRS Burner tab's **Try a setting** page and
+`sysreport-search burner apply / restore` (3.0 phase 4) ask it for a change after a warning for every change; each
+user accepts the agreement once more for themselves (Unlock GPU tuning... or `burner agree`). Installing SRS never
+switches it on. To use it (one administrator password each):
 
     pkexec /usr/lib/srs/srs-burnerd --setup                       lets you ask it (reading only) and switches it on
     pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1  accepts the GPU tuning agreement: unlocks changes
@@ -366,8 +376,8 @@ order (every OverDrive value staged and committed; the driver's answer to the co
 back and puts the earlier values back if the card did not take a change (never a value outside its limits). While
 LACT runs it changes nothing, unless an administrator allowed "test anyway" (`--set-limit allow-lact-override=1`). The limits change only with `pkexec /usr/lib/srs/srs-burnerd --set-limit ...` (a strong
 warning and `--i-accept-the-risk` to move one past its default). Only the users set up this way may ask it (with
-nobody set up, nobody gets in, not even root). Without the service the GPU Tuning tab reads the card by itself,
-as before. Details: `man 8 srs-burnerd` and the User Guide's GPU Tuning chapter. **Tested only on made-up cards**
+nobody set up, nobody gets in, not even root). Without the service the SRS Burner tab reads the card by itself,
+as before. Details: `man 8 srs-burnerd` and the User Guide's SRS Burner chapter. **Tested only on made-up cards**
 (a stand-in for the amdgpu driver that records every write) and against Tux Burner's service on the same requests;
 it has not yet run as a real systemd service or written to a real card, so the first real use may show bugs -
 please report what you see, and which card it was.
@@ -391,9 +401,13 @@ please report what you see, and which card it was.
     srs-gui gpu [--device N] [--seconds S] [--only TESTS] [--list] [--yes]
     srs-gui gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--limit C] [--accept-high-limit] [--yes]
                      [--json] [--json-live] [--watch-kernel]   for programs: JSON result, exit codes 0 / 10-15, GPU resets in the kernel log
-    srs-gui burner status [--json] [--pci ADDR | --all] [--wake]   GPU Tuning, read-only: what the card is set to, SRS's GPU service, LACT
+    srs-gui burner status [--json] [--pci ADDR | --all] [--wake]   SRS Burner, read-only: what the card is set to, "Modified from stock", SRS's GPU service, LACT
     srs-gui burner plan [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--factory] ...
                      what SRS's GPU service would write, by its own checks; changes nothing (gpu-tune = burner)
+    srs-gui burner agree [--show | --withdraw]   the one-time GPU tuning agreement (type I ACCEPT on a terminal)
+    srs-gui burner apply [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--confirm VALUE]... [--yes]
+                     try a setting through srs-burnerd: a warning for every change, the typed number past a rated limit
+    srs-gui burner restore start|stock|lact [--yes]   go back to how it was / factory settings / LACT's settings
     srs-gui gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]
     srs-gui cuda-toolkit [--check|--install|--ask-again|--never-ask]   the optional NVIDIA CUDA toolkit
     srs-gui update-lists [--list] [--yes]   newest pci.ids / usb.ids / pnp.ids into ~/.local/share/srs/lists
@@ -426,12 +440,14 @@ tab can also change things, only when you click and always after asking first fo
 stops or turns off: it ends, pauses or re-prioritises processes (never PID 1 or kernel threads, never a
 reused PID; another user's process only through a polkit password), turns startup apps on and off in
 your home folder only (never `/etc`; removed entries go to a restorable trash, Undo survives a
-restart), starts and stops services and disconnects sessions. Its GPU tabs only read, and so does
-**GPU Tuning** (2.6): it reads the card's files in `/sys`, sends SRS's GPU service `srs-burnerd` two read
-requests (`status`, `gpu_capabilities`) and reads LACT's settings file; it never contacts LACT's service and
-never writes to a graphics card (nor does `burner plan`). `srs-burnerd` itself (3.0) is the one part of SRS that
-changes a card's settings: only AMD cards, only inside the driver's range and its own limits, only after the GPU
-tuning agreement is accepted, never while LACT runs unless asked as a test. **IR Blaster**
+restart), starts and stops services and disconnects sessions. Its GPU tabs only read. **SRS Burner (GPU
+Tuning)** reads the card's files in `/sys`, asks SRS's GPU service `srs-burnerd` two read questions (`status`,
+`gpu_capabilities`) and reads LACT's settings file; it never contacts LACT's service and never writes to a graphics
+card itself (nor does `burner plan`). Its **Try a setting** page and `burner apply / restore` (3.0) send one change
+request to `srs-burnerd` only after your one-time agreement and the confirmed warning for that change (Cancel is
+the default everywhere); "Go back to LACT's settings" runs LACT's own command as you. `srs-burnerd` itself is the one
+part of SRS that changes a card's settings: only AMD cards, only inside the driver's range and its own limits, only
+after the administrator accepted the agreement for it, never while LACT runs unless asked as a test. **IR Blaster**
 (2.5) sends infrared only when you press Send or Learn (the command line asks first); it writes only
 IR Remote's codes file, keeping a one-time `.before-srs` copy.
 
@@ -491,13 +507,15 @@ window page has two entries with the same Alt+letter.
 | `bench_gpuburn.c`, `gpu_backend.c`, `gpuburn_vk.c`, `gpuburn_rt.c`, `gpuburn_cl.c`, `gpu_kernels.h` | GPU Burnin and the compute back ends: Vulkan, ROCm / HIP and CUDA (`gpuburn_rt.c`), OpenCL, each loaded with dlopen; GPU sensors from hwmon |
 | `bench_gpucompare.c` | GPU Compute comparison: Vulkan vs HIP vs CUDA vs OpenCL on the same GPU |
 | `kmsg_watch.c` | `gpu-burn --watch-kernel`: reads the kernel log for GPU resets during a run (read only; the pattern table for amdgpu, NVIDIA Xid, i915 / xe) |
-| `gpu_tune.c` | GPU Tuning, the window's and command line's part (it never writes): the card's OverDrive settings from `/sys` (through `burner_card.c`), two read requests to srs-burnerd's socket, LACT's state and saved values; `burner status`, `burner plan` and the GPU Tuning tab |
+| `gpu_tune.c` | SRS Burner (GPU Tuning), the window's and command line's part (it never writes to a card): the card's OverDrive settings from `/sys` (through `burner_card.c`), two read requests to srs-burnerd's socket and the one change request (`gtune_send`, after the confirmed warnings), the user's agreement, the "Modified from stock" badge, "how it was", LACT's state and saved values; `burner status / plan / agree / apply / restore` |
+| `gpu_tune_gui.c`, `burner_warn.c`, `burner_agree.h` | the SRS Burner tab's Try a setting page (3.0 phase 4: staged rows, Show what would change, Apply with its dialogs, the go-back buttons, the badge); the per-change warnings and the refusals in plain words (shared with the CLI); the agreement text (shared with srs-burnerd) |
 | `burner_card.c` | the OverDrive / hwmon / LACT reader shared by the window and srs-burnerd (3.0); never reads a card the kernel has powered down unless asked to wake it |
 | `srs_burnerd.c`, `burnerd_api.c`, `burnerd_req.c`, `burnerd_write.c`, `srs-burnerd.socket`, `srs-burnerd.service.in` | srs-burnerd, SRS Burner's GPU service (3.0): socket server and allowed users, the agreement and limits files, `--set-limit`, the read answers, the strict request reader, the write path (one writer, identity check, write order, read-back, putting values back); its systemd units |
 | `burner_plan.c` | the checks and the write order of a change (driver range, floor, ceiling, suggested cap, factory power limit, LACT gate), shared by srs-burnerd and `burner plan` (3.0) |
 | `tests/burnerd-test.sh`, `tests/burnerd_unit.c`, `tests/burnerd_fuzz.c`, `tests/burnerd_corpus/`, `tests/burnerd-client.py` | `make test-burnerd`: srs-burnerd's test build on a made-up `/sys` and a scratch socket as the normal user (refusals, setup / remove with a stand-in systemctl, socket activation, notify), the release build ignoring every test switch, the request reader's checks, a fuzz replay under ASan + UBSan; `make fuzz-burnerd` runs libFuzzer |
 | `tests/gpu-burn-json-test.sh`, `tests/kmsg_fixtures/` | `gpu-burn --json` / `--watch-kernel` on lavapipe, the fake GPU runtime and made-up kernel log lines (no GPU) |
 | `tests/gpu-tune-test.sh`, `tests/fake-srs-burnerd.py` | GPU Tuning against a made-up `/sys`, srs-burnerd's test build and a fake service for the odd answers (no GPU, no real service, nothing written), Xvfb GUI check; `make test-asan` runs its command-line part under AddressSanitizer + UBSan |
+| `tests/burner-try-test.sh` | `make test-burner-try`: Try a setting - `burner agree / apply / restore` on a pseudo-terminal and the SRS Burner tab with every dialog under Xvfb (private runtime folder and bus), against a stand-in service that records every request and srs-burnerd's test build on the made-up driver: nothing sent before Apply, Cancel the default everywhere, the typed numbers, the refusals in plain words |
 | `tests/gpucompare-child-test.sh` | the GPU Compute comparison's own process on lavapipe under Xvfb: a crash made on purpose, a normal run, Stop, a back end that crashes while starting, a decimal-comma language |
 | `cpu_clock.c` | the measured base clock (BCLK / eCLK) behind the CPU speed lines (2.6) |
 | `srs-root.sh`, `srs-root@.service`, `tests/srs-root-args-test.sh` | the root helper and its boot unit; the test checks its argument and root checks, a dry run and the hand-over step as a normal user on throw-away folders (never as root, never a real collection) |
