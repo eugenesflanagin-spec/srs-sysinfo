@@ -8,7 +8,9 @@
  *      from the request). Its device folder (the /sys/devices/... folder the link points to) and its hwmon folder are
  *      then opened ONCE and held: every later read and write goes through them (openat, no link followed), so a path
  *      is never resolved again. The PCI address and the four ids are compared through that folder, and again right
- *      before the commit; the sleep state is checked before every write ("suspended", "suspending", "resuming");
+ *      before the commit; the sleep state is checked before every write ("suspended", "suspending", "resuming"), and
+ *      so is the reset watch: a GPU reset the kernel reports for the card during the change (or while SRS sets
+ *      something back) stops every further write to it (phase 5);
  *   4. every check of burner_plan.c (driver range, floor, no overvolt, ceiling, suggested cap, factory power limit,
  *      LACT gate with the administrator's allow_lact_override) and its write order;
  *   5. the writes: pp_od_clk_voltage and power1_cap only, as the kernel's own commands. amdgpu STAGES "m", "s" and
@@ -89,14 +91,23 @@ long long bd_write_busy_ms(void)
     return b;
 }
 
+/* the write lock within ms, on the monotonic clock (pthread_mutex_timedlock waits on the wall clock, which can jump:
+   a clock set back would make a writer wait far longer, one set forward would give up at once). 0 = held */
+static int lock_within(int ms)
+{
+    long long end = mono_ms() + ms;
+    for (;;) {
+        struct timespec nap = { 0, 5 * 1000000L };
+        int r = pthread_mutex_trylock(&write_lock);
+        if (!r) return 0;
+        if (r != EBUSY || mono_ms() >= end) return -1;
+        nanosleep(&nap, NULL);
+    }
+}
+
 int bd_write_quiesce(int ms)
 {
-    struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    ts.tv_sec += ms / 1000;
-    ts.tv_nsec += (long)(ms % 1000) * 1000000L;
-    if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
-    return pthread_mutex_timedlock(&write_lock, &ts) ? -1 : 0;   /* kept locked: no change starts any more */
+    return lock_within(ms);   /* kept locked: no change starts any more */
 }
 
 typedef struct {
@@ -130,7 +141,9 @@ static int same_card(const wr_card *w, const bd_request *rq)
 }
 
 /* one write of the kernel's own command text; 0 = the kernel took it, else errno (EHOSTDOWN: the card is asleep, going
-   to sleep, or its power state cannot be read). *reached (may be NULL) = the text was handed to the driver */
+   to sleep, or its power state cannot be read; ECANCELED: the kernel reported a GPU reset of this card a moment ago -
+   during this change - so nothing more is written to it until the quiet wait is over). *reached (may be NULL) = the
+   text was handed to the driver */
 static int write_one(const wr_card *w, int file, const char *text, wr_log *L, int *reached)
 {
     int fd, err = 0, dir = file == BPF_OD ? w->d.dev : w->d.hw;
@@ -139,6 +152,7 @@ static int write_one(const wr_card *w, int file, const char *text, wr_log *L, in
     if (reached) *reached = 0;
     if (dir < 0) err = ENOENT;
     else if (bc_dirs_asleep(&w->d)) err = EHOSTDOWN;   /* checked right before every write: never wake it, never race it */
+    else if (rw_quiet_left_ms(w->card.pci) > 0) err = ECANCELED;   /* a reset reported during the change (or the set-back) */
     else if ((fd = openat(dir, file == BPF_OD ? "pp_od_clk_voltage" : "power1_cap", O_WRONLY | O_CLOEXEC | O_NOCTTY | O_NOFOLLOW)) < 0) err = errno;
     else {
         if (reached) *reached = 1;
@@ -157,7 +171,8 @@ static int write_one(const wr_card *w, int file, const char *text, wr_log *L, in
     bd_puts(L->o, ",\"text\":");
     bd_jstr(L->o, text);
     bd_puts(L->o, ",\"result\":");
-    bd_jstr(L->o, err == EHOSTDOWN ? "not written: the card is asleep or going to sleep (or its power state cannot be read)" : err ? strerror(err) : "ok");
+    bd_jstr(L->o, err == EHOSTDOWN ? "not written: the card is asleep or going to sleep (or its power state cannot be read)" :
+                  err == ECANCELED ? "not written: the kernel reported a GPU reset of this card during the change" : err ? strerror(err) : "ok");
     bd_puts(L->o, "}");
     if (L->dn < sizeof L->done)
         L->dn += (size_t)snprintf(L->done + L->dn, sizeof L->done - L->dn, "%s%s%s", L->dn ? ", " : "", text, err ? " (refused)" : "");
@@ -214,7 +229,10 @@ static int power_back(const wr_card *w, const bp_limits *L, const bc_card *was, 
     if (bp_make(now, L, &pw, 0, &pp, &code, m, n)) return 1;
     if (pp.n != 1) { snprintf(m, n, "the planner made no single power-limit write"); return 1; }
     if (was->cap_uw >= 0 && (was->cap_uw + 500000) / 1000000 == was->cap_w) snprintf(pp.w[0].text, sizeof pp.w[0].text, "%lld", was->cap_uw);
-    if ((err = write_one(w, BPF_POWER, pp.w[0].text, Lg, NULL))) { snprintf(m, n, "%s", strerror(err)); return 2; }
+    if ((err = write_one(w, BPF_POWER, pp.w[0].text, Lg, NULL))) {
+        snprintf(m, n, "%s", err == ECANCELED ? "the kernel reported a GPU reset of this card meanwhile, so nothing more is written to it" : strerror(err));
+        return 2;
+    }
     if (reread(w, now)) { now->cap_w = BC_NONE; return 3; }
     return bp_power_ok(was->cap_w, now->cap_w, now->cap_default_w, now->cap_max_w) ? 0 : 3;
 }
@@ -271,6 +289,7 @@ static int run_plan(const wr_card *w, const bd_request *rq, const bc_card *g, co
         if (err) {
             if (staged && reached && p->w[i].file == BPF_OD && !is_commit(&p->w[i])) *staged = i + 1;   /* it may have changed the table anyway */
             if (err == EHOSTDOWN) snprintf(why, n, "the card is going to sleep (powered down by the kernel), or its power state cannot be read; \"%s\" was not written", p->w[i].text);
+            else if (err == ECANCELED) snprintf(why, n, "the kernel reported a GPU reset of this card during the change; \"%s\" and what follows were not written", p->w[i].text);
             else snprintf(why, n, "the driver refused \"%s\" (%s)", p->w[i].text, strerror(err));
             RET(-1);
         }
@@ -339,6 +358,7 @@ static int stage_back(const wr_card *w, const bc_card *before, const bp_plan *p,
             }
             if (pass == 0) {
                 if ((err = write_one(w, BPF_OD, x, Lg, NULL)) == EHOSTDOWN) { snprintf(why, n, "staging \"%s\" back failed (the card is going to sleep)", x); return -1; }
+                if (err == ECANCELED) { snprintf(why, n, "staging \"%s\" back was not done: the kernel reported a GPU reset of this card meanwhile", x); return -1; }
             } else if (o < n)
                 o += (size_t)snprintf(why + o, n - o, "%s%s", o ? "; " : "", rd ? "the table cannot be read again" : x);
             if (pass == 1 && rd) break;
@@ -355,12 +375,7 @@ static int stage_back(const wr_card *w, const bc_card *before, const bp_plan *p,
 
 int bd_write_lock(int ms)
 {
-    struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    ts.tv_sec += ms / 1000;
-    ts.tv_nsec += (long)(ms % 1000) * 1000000L;
-    if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
-    if (pthread_mutex_timedlock(&write_lock, &ts)) return -1;
+    if (lock_within(ms)) return -1;
     pthread_mutex_lock(&busy_lock);
     busy_since = mono_ms();
     pthread_mutex_unlock(&busy_lock);
@@ -445,6 +460,13 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     }
     lact = bc_lact_running(ctx->root);
     if (bp_make(&before, &gt.limits, &want, lact, &plan, &code, msg, sizeof msg)) { bd_error(o, code, msg); goto out; }
+    /* the automatic return notes on disk that it begins writing (its one attempt), only now that every check passed */
+    if (plan.n && ctx->before_writes && ctx->before_writes(ctx->before_arg)) {
+        bd_error(o, "state-unwritable", "the GPU service could not note in its state folder that it is about to write (a full or read-only "
+                                         "disk?), so it writes nothing: a restart in the middle could otherwise write a second time");
+        goto out;
+    }
+    if (plan.n) ctx->writes_started = 1;
 
     bd_puts(o, "{\"ok\":true,\"result\":{\"pci\":");
     bd_jstr(o, before.pci);

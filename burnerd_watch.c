@@ -30,7 +30,7 @@ static pthread_mutex_t lk = PTHREAD_MUTEX_INITIALIZER;
 static rw_event ring[RW_MAXEV];
 static int nring;
 static rw_info info = { 0, "", "", 0, 0, 0, RW_QUIET_MS };
-static int sock_fd = -1, feed_fd = -1, running;
+static int sock_fd = -1, feed_fd = -1, running;   /* (feed_fd stays -1 outside the test build) */
 static volatile int stop_now;
 static pthread_t th;
 
@@ -173,6 +173,7 @@ static void *watch_main(void *arg)
     (void)arg;
     while (!stop_now) {
         struct pollfd pf = { sock_fd, POLLIN, 0 };
+#ifdef SRS_BURNERD_TEST
         if (feed_fd >= 0) {   /* the test build: a text file, followed */
             ssize_t r;
             struct timespec nap = { 0, 50 * 1000000L };
@@ -197,6 +198,10 @@ static void *watch_main(void *arg)
             nanosleep(&nap, NULL);
             continue;
         }
+#else
+        (void)feed;
+        (void)have;
+#endif
         if (poll(&pf, 1, 250) <= 0) continue;
         for (;;) {
             struct sockaddr_nl sa;
@@ -229,12 +234,18 @@ int rw_start(const char *test_feed, int quiet_ms, char *why, size_t n)
     if (running) return 0;
     info.quiet_ms = quiet_ms > 0 ? quiet_ms : RW_QUIET_MS;
     if (test_feed) {
+#ifndef SRS_BURNERD_TEST
+        snprintf(why, n, "a feed of made-up device events exists only in srs-burnerd's test build");
+        snprintf(info.why, sizeof info.why, "%s", why);
+        return -1;
+#else
         if ((feed_fd = open(test_feed, O_RDONLY | O_CLOEXEC | O_NONBLOCK)) < 0) {
             snprintf(why, n, "the test feed %s cannot be read (%s)", test_feed, strerror(errno));
             snprintf(info.why, sizeof info.why, "%s", why);
             return -1;
         }
         snprintf(info.source, sizeof info.source, "a test feed of kernel device events (the test build)");
+#endif
     } else {
         struct sockaddr_nl sa;
         int sz = 1024 * 1024;

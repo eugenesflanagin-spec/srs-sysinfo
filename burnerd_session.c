@@ -35,8 +35,16 @@ typedef struct {
     unsigned uid;
     char pci[16], card[16];
     unsigned vid, did, svid, sdid;
-    bs_values start;
+    bs_values start;                /* what the driver's table showed when the session began (the table sysfs shows is the
+                                       STAGED one: design 7.v item 12a) */
     long long begun_ms, last_hb_ms, gone_ms;
+    long long hb_boot_ms, saved_hb_boot_ms;   /* the last heartbeat on CLOCK_BOOTTIME (kept on disk, at most BS_HB_SAVE_MS old) */
+    int override_lact;              /* begun while LACT ran, with "test anyway" that root allows: the return uses it too */
+    int no_return;                  /* begun although the return could not run then (the user typed the confirmation) */
+    char no_return_why[400];
+    long long due_since_ms, next_try_ms;   /* RETURN_DUE: when the return first fell due; not before next_try_ms */
+    int tries;                      /* returns refused for a passing reason (nothing written), so far */
+    char wait_code[32], wait_why[600];     /* the last such reason */
     char why_return[120];           /* why the return is made: "no heartbeat for 20 s", "its client asked" */
 } bs_session;
 
@@ -44,8 +52,9 @@ static struct {
     char root[200], dir[240], boot[64];
     long owner;
     int hb_ms, quiet_ms, test, disk;   /* disk: the state folder can be used */
+    long long stale_ms, giveup_ms;
     void (*gates)(bd_gates *g);
-} C = { "", "", "", 0, BS_HEARTBEAT_TIMEOUT_MS, RW_QUIET_MS, 0, 0, NULL };
+} C = { "", "", "", 0, BS_HEARTBEAT_TIMEOUT_MS, RW_QUIET_MS, 0, 0, BS_STALE_MS, BS_GIVE_UP_MS, NULL };
 
 static pthread_mutex_t slk = PTHREAD_MUTEX_INITIALIZER;
 static bs_session S;
@@ -63,6 +72,13 @@ static long long mono_ms(void)
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+static long long boot_ms(void)   /* CLOCK_BOOTTIME: goes on while the PC sleeps, and while the service is stopped */
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_BOOTTIME, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 static void slog(int prio, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void slog(int prio, const char *fmt, ...)
 {
@@ -72,6 +88,17 @@ static void slog(int prio, const char *fmt, ...)
     vfprintf(stderr, fmt, ap);
     fputc('\n', stderr);
     va_end(ap);
+}
+
+static long long left_s(long long ms) { return ms > 0 ? (ms + 999) / 1000 : 0; }
+/* a time in plain words: "1 h", "10 min", "3 s" (whole units, rounded up) */
+static const char *dur(long long ms, char *b, size_t n)
+{
+    if (ms < 0) ms = 0;
+    if (ms >= 3600000 && ms % 3600000 == 0) snprintf(b, n, "%lld h", ms / 3600000);
+    else if (ms >= 60000) snprintf(b, n, "%lld min", (ms + 59999) / 60000);
+    else snprintf(b, n, "%lld s", (ms + 999) / 1000);
+    return b;
 }
 
 static void vtext(const bs_values *v, char *b, size_t n)
@@ -161,19 +188,25 @@ static int get_file(const char *path, char *buf, size_t n, char *why, size_t wn)
 
 typedef struct {
     char boot[64], token[BD_TOKEN_LEN + 1], pci[16], card[16];
-    long uid;
+    unsigned uid;                   /* a user id (uid_t: up to 4294967294) */
+    int have_uid;
     unsigned vid, did, svid, sdid;
     int have_ids;
     int returning;                  /* the session's record says: the automatic return had begun ("returning = 1") */
+    long long hb_boot_ms;           /* heartbeat_boottime_ms: the last heartbeat, CLOCK_BOOTTIME */
+    int have_hb;
+    int override_lact, no_return;
     bs_values v;
 } rec;
+
+/* "1" -> 1 for the record's yes-lines; anything else refused */
+static int yes_line(const char *val, int *out) { if (strcmp(val, "1")) return -1; *out = 1; return 0; }
 
 /* the record's text -> r. 0 = every line known and well formed; -1 = not (why) */
 static int rec_parse(char *buf, rec *r, char *why, size_t wn)
 {
     char *line, *save = NULL;
     memset(r, 0, sizeof *r);
-    r->uid = -1;
     r->v.vo = r->v.sclk = r->v.mclk = r->v.cap_w = BC_NONE;
     for (line = strtok_r(buf, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
         char k[24], val[80], *e;
@@ -181,9 +214,27 @@ static int rec_parse(char *buf, rec *r, char *why, size_t wn)
         if (line[0] == '#' || !line[0]) continue;
         if (sscanf(line, "%23s = %79s", k, val) != 2) { snprintf(why, wn, "a line is not \"name = value\""); return -1; }
         if (!strcmp(k, "boot")) snprintf(r->boot, sizeof r->boot, "%s", val);
-        else if (!strcmp(k, "returning")) {
-            if (strcmp(val, "1")) { snprintf(why, wn, "the line returning is not 1"); return -1; }
-            r->returning = 1;
+        else if (!strcmp(k, "returning") || !strcmp(k, "override_lact") || !strcmp(k, "no_return")) {
+            if (yes_line(val, k[0] == 'r' ? &r->returning : k[0] == 'o' ? &r->override_lact : &r->no_return)) {
+                snprintf(why, wn, "the line %.23s is not 1", k);
+                return -1;
+            }
+        } else if (!strcmp(k, "uid")) {   /* unsigned: a user id may be above 2^31 (and long is 32 bits on i686) */
+            unsigned long long u;
+            if (val[0] < '0' || val[0] > '9') { snprintf(why, wn, "the user id is not a whole number"); return -1; }
+            errno = 0;
+            u = strtoull(val, &e, 10);
+            if (errno || *e || u >= 4294967295ULL) { snprintf(why, wn, "the user id is not valid"); return -1; }
+            r->uid = (unsigned)u;
+            r->have_uid = 1;
+        } else if (!strcmp(k, "heartbeat_boottime_ms")) {
+            long long b;
+            if (val[0] < '0' || val[0] > '9') { snprintf(why, wn, "the time of the last heartbeat is not a whole number"); return -1; }
+            errno = 0;
+            b = strtoll(val, &e, 10);
+            if (errno || *e || b < 0) { snprintf(why, wn, "the time of the last heartbeat is not valid"); return -1; }
+            r->hb_boot_ms = b;
+            r->have_hb = 1;
         }
         else if (!strcmp(k, "token")) {
             if (strlen(val) != BD_TOKEN_LEN || strspn(val, "0123456789abcdef") != BD_TOKEN_LEN) { snprintf(why, wn, "the session name is not valid"); return -1; }
@@ -198,26 +249,25 @@ static int rec_parse(char *buf, rec *r, char *why, size_t wn)
             if (sscanf(val, "%4x:%4x:%4x:%4x", &r->vid, &r->did, &r->svid, &r->sdid) != 4) { snprintf(why, wn, "the card's ids are not valid"); return -1; }
             r->have_ids = 1;
         } else {
-            int *dst = !strcmp(k, "uid") ? NULL : !strcmp(k, "voltage_offset_mv") ? &r->v.vo : !strcmp(k, "sclk_offset_mhz") ? &r->v.sclk :
+            int *dst = !strcmp(k, "voltage_offset_mv") ? &r->v.vo : !strcmp(k, "sclk_offset_mhz") ? &r->v.sclk :
                        !strcmp(k, "mclk_max_mhz") ? &r->v.mclk : !strcmp(k, "power_limit_w") ? &r->v.cap_w : (int *)-1;
             if (dst == (int *)-1) { snprintf(why, wn, "the line %.23s is not known", k); return -1; }
             errno = 0;
             x = strtol(val, &e, 10);
-            if (errno || *e || e == val || x < -100000 || x > 2147483647L) { snprintf(why, wn, "the value of %.23s is not a whole number", k); return -1; }
-            if (dst) *dst = (int)x;
-            else r->uid = x;
+            if (errno || *e || e == val || x < -100000 || x > 100000) { snprintf(why, wn, "the value of %.23s is not a whole number", k); return -1; }
+            *dst = (int)x;
         }
     }
     if (!r->boot[0] || !r->pci[0] || !r->have_ids) { snprintf(why, wn, "the boot, the card or its ids are missing"); return -1; }
     return 0;
 }
 
-static size_t rec_text(char *b, size_t n, const char *head, const char *token, long uid, const char *pci, const char *card,
+static size_t rec_text(char *b, size_t n, const char *head, const char *token, unsigned uid, const char *pci, const char *card,
                        unsigned vid, unsigned did, unsigned svid, unsigned sdid, const bs_values *v)
 {
     size_t l = (size_t)snprintf(b, n, "# %s\n# Written by srs-burnerd; root's only. A new boot makes it stale. See man 8 srs-burnerd.\nboot = %s\n", head, C.boot);
 #define ADD(...) do { if (l < n) l += (size_t)snprintf(b + l, n - l, __VA_ARGS__); } while (0)
-    if (token) ADD("token = %s\nuid = %ld\n", token, uid);
+    if (token) ADD("token = %s\nuid = %u\n", token, uid);
     ADD("pci = %s\n", pci);
     if (card && card[0]) ADD("card = %s\n", card);
     ADD("ids = %04x:%04x:%04x:%04x\n", vid & 0xffff, did & 0xffff, svid & 0xffff, sdid & 0xffff);
@@ -229,20 +279,40 @@ static size_t rec_text(char *b, size_t n, const char *head, const char *token, l
     return l;
 }
 
-/* the session's record (slk held). returning = 1: written (and synced) right BEFORE the automatic return writes anything,
-   so a service that dies during the return (a write that hangs, the watchdog) does not try it again after its restart:
-   one attempt (bs_load) */
-static void session_save(int returning)
+/* the session's record (slk held). returning = 1: written (and synced) right BEFORE the automatic return writes anything
+   (bd_write calls back once every check passed), so a service that dies during the return (a write that hangs, the
+   watchdog) does not try it again after its restart: one attempt (bs_load). 0 = written, or nothing is kept on disk
+   (then a restart forgets the session: it cannot write twice either); -1 = it could not be written (logged) */
+static int session_save(int returning)
 {
-    char path[300], body[1200];
+    char path[300], body[1400];
     size_t l;
-    if (!C.disk || !C.boot[0]) return;
+    if (!C.disk || !C.boot[0]) return 0;
     file_name(path, sizeof path, "session", NULL);
-    l = rec_text(body, sizeof body, "srs-burnerd tuning session: the card's values when the session began (its automatic return)",
-                 S.token, (long)S.uid, S.pci, S.card, S.vid, S.did, S.svid, S.sdid, &S.start);
-    if (returning && l < sizeof body) l += (size_t)snprintf(body + l, sizeof body - l, "returning = 1\n");
-    if (l >= sizeof body || put_file(path, body, l)) slog(3, "the tuning session could not be written to %s (%s): a restart of the service "
-                                                          "would forget it", path, strerror(errno));
+    l = rec_text(body, sizeof body, "srs-burnerd tuning session: what the driver's table showed when the session began (its automatic return)",
+                 S.token, S.uid, S.pci, S.card, S.vid, S.did, S.svid, S.sdid, &S.start);
+#define ADD(...) do { if (l < sizeof body) l += (size_t)snprintf(body + l, sizeof body - l, __VA_ARGS__); } while (0)
+    ADD("heartbeat_boottime_ms = %lld\n", S.hb_boot_ms);
+    if (S.override_lact) ADD("override_lact = 1\n");
+    if (S.no_return) ADD("no_return = 1\n");
+    if (returning) ADD("returning = 1\n");
+#undef ADD
+    if (l >= sizeof body || put_file(path, body, l)) {
+        slog(3, "the tuning session could not be written to %s (%s)%s", path, strerror(errno),
+             returning ? ": the automatic return does not write without that note (a restart could write twice); it tries again later"
+                       : ": a restart of the service would forget it");
+        return -1;
+    }
+    S.saved_hb_boot_ms = S.hb_boot_ms;
+    return 0;
+}
+
+/* a heartbeat (or a change naming the session) came (slk held): noted, and on disk at most every BS_HB_SAVE_MS */
+static void heartbeat_now(void)
+{
+    S.last_hb_ms = mono_ms();
+    S.hb_boot_ms = boot_ms();
+    if (S.hb_boot_ms - S.saved_hb_boot_ms >= BS_HB_SAVE_MS) session_save(0);
 }
 
 static void session_drop_file(void)
@@ -266,6 +336,8 @@ void bs_configure(const bs_conf *c)
     C.hb_ms = c->heartbeat_ms > 0 ? c->heartbeat_ms : BS_HEARTBEAT_TIMEOUT_MS;
     C.quiet_ms = c->quiet_ms > 0 ? c->quiet_ms : RW_QUIET_MS;
     C.test = c->test_build;
+    C.stale_ms = c->stale_ms > 0 ? c->stale_ms : BS_STALE_MS;
+    C.giveup_ms = c->giveup_ms > 0 ? c->giveup_ms : BS_GIVE_UP_MS;
     C.gates = c->gates;
     C.boot[0] = 0;
     snprintf(p, sizeof p, "%s/proc/sys/kernel/random/boot_id", C.root);
@@ -296,7 +368,7 @@ void bs_load(void)
     file_name(path, sizeof path, "session", NULL);
     g = get_file(path, buf, sizeof buf, why, sizeof why);
     if (!g) return;
-    if (g < 0 || rec_parse(buf, &r, why, sizeof why) || !r.token[0] || r.uid < 0) {
+    if (g < 0 || rec_parse(buf, &r, why, sizeof why) || !r.token[0] || !r.have_uid) {
         slog(3, "the tuning session record %s cannot be used (%s); it is removed. If a session was open, its start values are NOT put back "
                 "automatically: check the card (burner status)", path, g < 0 ? why : why[0] ? why : "no session name or user");
         drop_file(path);
@@ -305,6 +377,19 @@ void bs_load(void)
     if (!C.boot[0] || strcmp(r.boot, C.boot)) {
         slog(5, "a tuning session record of an earlier boot was dropped: the PC has restarted since, so the card started at its factory "
                 "or LACT values");
+        drop_file(path);
+        return;
+    }
+    if (!r.returning && (!r.have_hb || boot_ms() - r.hb_boot_ms > C.stale_ms || boot_ms() < r.hb_boot_ms)) {
+        /* the service was stopped (systemctl stop, a crash it did not come back from) and starts again much later: its
+           client is long gone and the card may have been changed since by anybody. Putting values back now, without
+           anybody watching, is not what the session promised: dropped, said loudly */
+        char st[200];
+        vtext(&r.v, st, sizeof st);
+        char du[24];
+        slog(3, "TUNING SESSION OF USER ID %u ON THE CARD AT PCI %s: its record is %s, so srs-burnerd was stopped for longer than %s "
+                "while it was open. It is dropped: the start values (%s) are NOT put back automatically. Check the card (burner status)",
+             r.uid, r.pci, r.have_hb ? "older than that" : "without the time of its last heartbeat", dur(C.stale_ms, du, sizeof du), st);
         drop_file(path);
         return;
     }
@@ -321,7 +406,7 @@ void bs_load(void)
                  "(a write that hung, or a restart). It does not try again; check the card", st);
         last.mono_ms = mono_ms();
         pthread_mutex_unlock(&slk);
-        slog(3, "TUNING SESSION OF USER ID %ld ON THE CARD AT PCI %s: srs-burnerd stopped while it was putting the start values (%s) back; "
+        slog(3, "TUNING SESSION OF USER ID %u ON THE CARD AT PCI %s: srs-burnerd stopped while it was putting the start values (%s) back; "
                 "it does not try again. Check the card (burner status)", r.uid, r.pci, st);
         drop_file(path);
         return;
@@ -330,14 +415,18 @@ void bs_load(void)
     memset(&S, 0, sizeof S);
     S.state = BS_ACTIVE;
     snprintf(S.token, sizeof S.token, "%s", r.token);
-    S.uid = (unsigned)r.uid;
+    S.uid = r.uid;
     snprintf(S.pci, sizeof S.pci, "%s", r.pci);
     snprintf(S.card, sizeof S.card, "%s", r.card);
     S.vid = r.vid; S.did = r.did; S.svid = r.svid; S.sdid = r.sdid;
     S.start = r.v;
+    S.override_lact = r.override_lact;
+    S.no_return = r.no_return;
+    if (S.no_return) snprintf(S.no_return_why, sizeof S.no_return_why, "begun without an automatic return (the user confirmed it)");
     S.begun_ms = S.last_hb_ms = mono_ms();
+    S.hb_boot_ms = S.saved_hb_boot_ms = r.hb_boot_ms;   /* not refreshed here: only a heartbeat of its client moves it */
     pthread_mutex_unlock(&slk);
-    slog(4, "a tuning session of user id %ld on the card at PCI %s was open when srs-burnerd stopped. It goes on: if its client does not "
+    slog(4, "a tuning session of user id %u on the card at PCI %s was open when srs-burnerd stopped. It goes on: if its client does not "
             "answer within %d s, the start values are put back after the quiet wait", r.uid, r.pci, C.hb_ms / 1000);
 }
 
@@ -416,16 +505,31 @@ void bs_forget_start(const bc_card *g)
 }
 
 /* ------------------------------------------------------------------ the gate for changes */
-static long long left_s(long long ms) { return ms > 0 ? (ms + 999) / 1000 : 0; }
+
+/* when the return is due next (monotonic ms; slk held) */
+static long long due_at(long long now)
+{
+    long long due = S.state == BS_ORPHANED ? S.gone_ms + C.quiet_ms : S.state == BS_RETURN_DUE && S.next_try_ms > now ? S.next_try_ms : now;
+    long long q = rw_quiet_left_ms(S.pci);
+    if (svc_start_ms + C.quiet_ms > due) due = svc_start_ms + C.quiet_ms;
+    if (now + q > due) due = now + q;
+    return due;
+}
 
 static void returning_words(char *msg, size_t n)   /* (slk held) */
 {
-    long long now = mono_ms(), due = S.state == BS_ORPHANED ? S.gone_ms + C.quiet_ms : now, q = rw_quiet_left_ms(S.pci);
-    if (svc_start_ms + C.quiet_ms > due) due = svc_start_ms + C.quiet_ms;
-    if (now + q > due) due = now + q;
+    long long now = mono_ms(), due = due_at(now);
+    char du[24];
     if (S.state == BS_RETURNING) snprintf(msg, n, "the GPU service is putting the start values of the tuning session on the card at PCI %s back now (%s)", S.pci, S.why_return);
+    else if (S.tries)
+        snprintf(msg, n, "the tuning session on the card at PCI %s is being given up (%s), but its start values could not be put back yet: %s. "
+                         "Nothing was written; the GPU service tries again after the next quiet wait (in about %lld s), for at most %s "
+                         "more. Nothing else is written to that card until then", S.pci, S.why_return, S.wait_why, left_s(due - now),
+                 dur(S.due_since_ms + C.giveup_ms - now, du, sizeof du));
     else snprintf(msg, n, "the tuning session on the card at PCI %s is being given up (%s): the GPU service puts its start values back after the quiet "
-                          "wait, in about %lld s. Nothing else is written to that card until then", S.pci, S.why_return, left_s(due - now));
+                          "wait, in about %lld s (later if it cannot write then: while LACT runs, the card sleeps or the GPU was just reset, "
+                          "for at most %s). Nothing else is written to that card until then", S.pci, S.why_return, left_s(due - now),
+                 dur(C.giveup_ms, du, sizeof du));
 }
 
 int bs_write_gate(const bd_ctx *ctx, const bd_request *rq, const char **code, char *msg, size_t n)
@@ -445,7 +549,7 @@ int bs_write_gate(const bd_ctx *ctx, const bd_request *rq, const char **code, ch
         if (ctx->uid != S.uid && ctx->uid != 0) { *code = "not-yours"; snprintf(msg, n, "this tuning session belongs to another user"); rc = -1; }
         else if (S.state != BS_ACTIVE) { *code = "session-returning"; returning_words(msg, n); rc = -1; }
         else if (strcmp(rq->pci, S.pci)) { *code = "wrong-card"; snprintf(msg, n, "this tuning session is for the card at PCI %s, not %s", S.pci, rq->pci); rc = -1; }
-        else S.last_hb_ms = mono_ms();   /* a change that names the session counts as its heartbeat */
+        else heartbeat_now();   /* a change that names the session counts as its heartbeat */
     } else if (rq->has_session || !strcmp(rq->pci, S.pci)) {
         if (S.state != BS_ACTIVE && !strcmp(rq->pci, S.pci)) { *code = "session-returning"; returning_words(msg, n); }
         else {
@@ -490,8 +594,67 @@ static void ans_fields(const char *a, int *ok, char *code, size_t cn, char *msg,
     }
 }
 
-/* one attempt to put s's start values back on its card, as the service's own change through every check (no "test
-   anyway"). The result goes into `last` (slk NOT held here). attended: its client asked for it (tuning_session_end) */
+/* the reasons a return can be refused that pass by themselves, with nothing planned or written: such a refusal is not
+   the return's one attempt; it waits for the next quiet wait and tries again (at most C.giveup_ms) */
+static const char *passing(const char *code)   /* the code as a lasting string, or NULL = not a passing reason */
+{
+    static const char *const w[] = { "busy", "reset-wait", "asleep", "lact-running", "other-service", "no-agreement", "bad-limits",
+                                     "state-unwritable" };
+    size_t i;
+    for (i = 0; code && i < sizeof w / sizeof w[0]; i++) if (!strcmp(code, w[i])) return w[i];
+    return NULL;
+}
+
+/* bd_write calls this right before the return's first write, after every check passed (slk NOT held there): the
+   record says "returning = 1" from now on. Non-zero = it could not be noted: nothing is written */
+static int mark_returning(void *arg)
+{
+    const char *token = arg;
+    int rc = -1;
+    pthread_mutex_lock(&slk);
+    if (S.state == BS_RETURNING && !strcmp(S.token, token)) rc = session_save(1);
+    pthread_mutex_unlock(&slk);
+    return rc;
+}
+
+/* would the automatic return of start values v on card g pass the planner's checks now? Each value alone (as the
+   return names only the values that differ), the two typed confirmations implied, "test anyway" only as the session
+   has it. Values SRS cannot change on this card at all (no range, the older table) cannot differ by SRS's doing and
+   are not counted. 0 = every value could be put back; -1 = not: why lists each, *code the first refusal's code */
+static int return_check(const bc_card *g, const bs_values *v, const bp_limits *L, int lact, int override, char *why, size_t n, const char **code)
+{
+    static const char *const what[4] = { "the memory clock", "the core clock offset", "the voltage offset", "the power limit" };
+    const int val[4] = { v->mclk, v->sclk, v->vo, v->cap_w };
+    size_t o = 0;
+    int k, bad = 0;
+    why[0] = 0;
+    *code = NULL;
+    for (k = 0; k < 4; k++) {
+        bp_want w;
+        bp_plan p;
+        const char *c = NULL;
+        char m[700];
+        if (val[k] == BC_NONE) continue;
+        memset(&w, 0, sizeof w);
+        if (k == 0) { w.has_mclk = 1; w.mclk_max_mhz = val[k]; }
+        else if (k == 1) { w.has_sclk = 1; w.sclk_off_mhz = val[k]; }
+        else if (k == 2) { w.has_vo = 1; w.vo_mv = val[k]; }
+        else { w.has_power = 1; w.power_w = val[k]; w.rewrite = 1; }
+        w.past_suggested_cap = w.above_factory_power = 1;
+        w.override_lact = override;
+        if (!bp_make(g, L, &w, lact, &p, &c, m, sizeof m)) continue;
+        if (!strcmp(c, "no-range") || !strcmp(c, "not-supported")) continue;
+        if (!*code) *code = c;
+        bad = 1;
+        if (!strcmp(c, "lact-running")) { snprintf(why, n, "LACT is running (%s)", m); return -1; }   /* the same for every value */
+        if (o < n) o += (size_t)snprintf(why + o, n - o, "%s%s: %s", o ? "; " : "", what[k], m);
+    }
+    return bad ? -1 : 0;
+}
+
+/* one try to put s's start values back on its card, as the service's own change through every check ("test anyway"
+   only when the session was begun with it). 0 = done (or nothing to do); -1 = refused or failed: the one attempt is
+   spent (*code_out); 1 = refused for a passing reason with nothing written (*code_out): tried again later */
 static int do_return(const bs_session *s, char *out, size_t on, const char **code_out)
 {
     bc_card cards[BC_MAXGPU], *g = NULL;
@@ -499,7 +662,7 @@ static int do_return(const bs_session *s, char *out, size_t on, const char **cod
     bd_ctx ctx;
     bd_buf o = { 0 };
     bs_values now;
-    char vt[200], st[200], code[32] = "", msg[1300];
+    char vt[200], st[200], code[32] = "", msg[1300], tok[BD_TOKEN_LEN + 1];
     int n, i, ok = 0, diff = 0;
     static const char *const left = " The card was left as it is";
     *code_out = NULL;
@@ -508,15 +671,16 @@ static int do_return(const bs_session *s, char *out, size_t on, const char **cod
     vtext(&s->start, st, sizeof st);
 #define FAILR(c, ...) do { char _m[700]; snprintf(_m, sizeof _m, __VA_ARGS__); snprintf(out, on, "the start values (%s) were NOT put back: %s.%s", st, _m, left); \
                            *code_out = c; return -1; } while (0)
+#define WAITR(c, ...) do { snprintf(out, on, __VA_ARGS__); *code_out = c; return 1; } while (0)
     if (!g) FAILR("no-card", "the card at PCI %s is not found any more", s->pci);
     if (g->vendor_id != s->vid || g->device_id != s->did || g->sub_vendor != s->svid || g->sub_device != s->sdid)
         FAILR("wrong-card", "the card at PCI %s is not the card the session began on", s->pci);
-    if (g->asleep) FAILR("asleep", "the card is asleep (powered down by the kernel), and the GPU service does not wake a card to change it");
-    if (strcmp(g->vendor, "amd") || g->od != BC_OD_OFFSETS) FAILR("not-supported", "the card's OverDrive table cannot be read now");
+    if (g->asleep) WAITR("asleep", "the card is asleep (powered down by the kernel), and the GPU service does not wake a card to change it");
+    if (strcmp(g->vendor, "amd") || g->od != BC_OD_OFFSETS) WAITR("table-unreadable", "the card's OverDrive table cannot be read now");
     values_of(g, &now);
     memset(&rq, 0, sizeof rq);
 #define D(start, cur, has, field, what) do { if ((start) != BC_NONE) { \
-        if ((cur) == BC_NONE) FAILR("read-back", "its %s cannot be read now", what); \
+        if ((cur) == BC_NONE) WAITR("read-back-now", "its %s cannot be read now", what); \
         if ((start) != (cur)) { rq.want.has = 1; rq.want.field = (start); diff = 1; } } } while (0)
     D(s->start.mclk, now.mclk, has_mclk, mclk_max_mhz, "memory clock");
     D(s->start.sclk, now.sclk, has_sclk, sclk_off_mhz, "core clock offset");
@@ -529,20 +693,29 @@ static int do_return(const bs_session *s, char *out, size_t on, const char **cod
     rq.has_pci = 1;
     rq.vendor_id = s->vid; rq.device_id = s->did; rq.sub_vendor = s->svid; rq.sub_device = s->sdid;
     /* values the card had at the start: the two typed confirmations are implied (the service's own follow-up, design 7.z
-       item 5); "test anyway" (override_lact) never is - nobody is there to confirm it */
+       item 5); "test anyway" (override_lact) only when the session itself was begun with it (and root allows it:
+       the planner checks that again) - nobody is there to confirm it now (design 7.v item 2) */
     rq.want.past_suggested_cap = rq.want.above_factory_power = 1;
-    rq.want.override_lact = 0;
+    rq.want.override_lact = s->override_lact;
     memset(&ctx, 0, sizeof ctx);
     ctx.root = C.root;
     ctx.test_build = C.test;
     ctx.uid = 0;
     ctx.internal = 1;
     ctx.gates = C.gates;
+    snprintf(tok, sizeof tok, "%s", s->token);
+    ctx.before_writes = mark_returning;
+    ctx.before_arg = tok;
     bd_write(&ctx, &rq, &o);
     ans_fields(o.b, &ok, code, sizeof code, msg, sizeof msg);
     bd_buf_free(&o);
     if (ctx.log[0]) slog(ok ? 5 : 3, "%s", ctx.log);
     vtext(&now, vt, sizeof vt);
+    if (!ok && !ctx.writes_started && passing(code)) {   /* refused before anything was written, for a reason that passes */
+        snprintf(out, on, "%s", msg);
+        *code_out = passing(code);
+        return 1;
+    }
     if (!ok) {
         snprintf(out, on, "the start values (%s) were NOT put back: the GPU service's own checks refused it, or it failed (%s): %s. Nothing more is "
                           "tried (the card read %s before the attempt)", st, code[0] ? code : "?", msg, vt);
@@ -551,6 +724,39 @@ static int do_return(const bs_session *s, char *out, size_t on, const char **cod
     }
     snprintf(out, on, "the start values were put back: %s (the card read %s before)", st, vt);
     return 0;
+#undef FAILR
+#undef WAITR
+}
+
+/* a try was refused for a passing reason (nothing written; slk NOT held): the session waits for the next quiet wait and
+   tries again - unless it has waited C.giveup_ms since the return first fell due: then the attempt is spent (FAILED,
+   said loudly). 1 = it waits; 0 = given up (the caller finishes it with the text in out) */
+static int wait_again(const bs_session *s, const char *code, const char *why, char *out, size_t on)
+{
+    long long now = mono_ms();
+    int same, waits = 0;
+    char st[200], du[24];
+    vtext(&s->start, st, sizeof st);
+    pthread_mutex_lock(&slk);
+    if (S.state == BS_RETURNING && !strcmp(S.token, s->token)) {
+        if (!S.due_since_ms) S.due_since_ms = now;
+        if (now - S.due_since_ms < C.giveup_ms) {
+            same = !strcmp(S.wait_code, code);
+            S.state = BS_RETURN_DUE;
+            S.next_try_ms = now + C.quiet_ms;
+            S.tries++;
+            snprintf(S.wait_code, sizeof S.wait_code, "%s", code);
+            snprintf(S.wait_why, sizeof S.wait_why, "%s", why);
+            waits = 1;
+            if (!same)   /* once per reason, not every quiet wait */
+                slog(4, "tuning session of user id %u on the card at PCI %s: the start values (%s) cannot be put back now (%s: %s). Nothing was "
+                        "written; srs-burnerd tries again after each quiet wait, for at most %s", S.uid, S.pci, st, code, why, dur(C.giveup_ms, du, sizeof du));
+        }
+    }
+    pthread_mutex_unlock(&slk);
+    if (!waits) snprintf(out, on, "the start values (%s) were NOT put back: for %s the GPU service could not write them (last: %s). It "
+                                  "does not try any more. The card was left as it is", st, dur(C.giveup_ms, du, sizeof du), why);
+    return waits;
 }
 
 /* the return has ended: forget the session, keep its outcome (slk NOT held) */
@@ -586,15 +792,20 @@ static void *session_main(void *arg)
             slog(4, "the client of the tuning session on the card at PCI %s (user id %u) stopped answering (no heartbeat for %d s): the start "
                     "values are put back after the quiet wait", S.pci, S.uid, C.hb_ms / 1000);
         }
-        if ((S.state == BS_ORPHANED && now >= S.gone_ms + C.quiet_ms) || S.state == BS_RETURN_DUE)
+        if ((S.state == BS_ORPHANED && now >= S.gone_ms + C.quiet_ms) || (S.state == BS_RETURN_DUE && now >= S.next_try_ms))
             due = now >= svc_start_ms + C.quiet_ms && rw_quiet_left_ms(S.pci) <= 0;
-        if (due) { S.state = BS_RETURNING; copy = S; session_save(1); }
+        if (due) {   /* ("returning = 1" goes to disk only when the writes begin: mark_returning) */
+            if (!S.due_since_ms) S.due_since_ms = now;
+            S.state = BS_RETURNING;
+            copy = S;
+        }
         pthread_mutex_unlock(&slk);
         if (due) {
-            char text[1500];
+            char text[1500], fin[1800];
             const char *code;
             int rc = do_return(&copy, text, sizeof text, &code);
-            finish(&copy, rc == 0, text);
+            if (rc != 1) finish(&copy, rc == 0, text);
+            else if (!wait_again(&copy, code, text, fin, sizeof fin)) finish(&copy, 0, fin);
         }
         nanosleep(&nap, NULL);
     }
@@ -638,9 +849,10 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
 {
     bd_gates gt;
     bc_card cards[BC_MAXGPU], *g = NULL;
-    const char *code;
-    char msg[700], st[200];
-    int n, i, tok;
+    bs_values sv;
+    const char *code, *rcode;
+    char msg[2600], st[200], rwhy[1200], du[24];
+    int n, i, tok, lact, override, rc;
     memset(&gt, 0, sizeof gt);
     bp_limits_default(&gt.limits);
     gt.limits_ok = 1;
@@ -668,6 +880,30 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         bd_error(o, "not-supported", "a tuning session needs an AMD card whose OverDrive table SRS can read (RDNA 3 / RDNA 4, amdgpu)");
         goto out;
     }
+    /* the dry run (design 7.v item 3, Fable review 2026-11-25): would the automatic return of these start values pass the
+       planner's checks? A session that promises a return that cannot happen is not begun - unless the user typed that
+       this session has no automatic return (accept_no_return). While LACT runs, a change needs "test anyway" anyway:
+       the session is begun with it only when root allows it, and the return then uses it too (design 7.v item 2) */
+    lact = bc_lact_running(ctx->root);
+    override = lact && rq->want.override_lact && gt.limits.allow_lact_override;
+    values_of(g, &sv);
+    rc = return_check(g, &sv, &gt.limits, lact, override, rwhy, sizeof rwhy, &rcode);
+    if (rc && rcode && !strcmp(rcode, "lact-running")) {
+        snprintf(msg, sizeof msg, "no tuning session was begun: %s. A change of this card needs \"test anyway\" now, and so would its automatic "
+                                  "return: begin the session with \"override_lact\": true%s", rwhy,
+                 gt.limits.allow_lact_override ? "" : " (the administrator must allow that first: pkexec /usr/lib/srs/srs-burnerd --set-limit "
+                                                      "allow-lact-override=1 --i-accept-the-risk)");
+        bd_error(o, "lact-running", msg);
+        goto out;
+    }
+    if (rc && !rq->accept_no_return) {
+        vtext(&sv, st, sizeof st);
+        snprintf(msg, sizeof msg, "no tuning session was begun (nothing was changed): if this window or program stopped answering, the GPU service "
+                                  "could NOT put back what the driver's table shows now (%s), because its own checks would refuse it. To go on "
+                                  "without an automatic return, the user must confirm it (typed): \"accept_no_return\": true. Why: %s", st, rwhy);
+        bd_error(o, "no-auto-return", msg);
+        goto out;
+    }
     memset(&S, 0, sizeof S);
     new_token(S.token, &tok);
     if (!tok) { memset(&S, 0, sizeof S); bd_error(o, "busy", "the service could not make a session name (no random numbers); try again"); goto out; }
@@ -676,8 +912,12 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     snprintf(S.pci, sizeof S.pci, "%s", g->pci);
     snprintf(S.card, sizeof S.card, "%s", g->card);
     S.vid = g->vendor_id; S.did = g->device_id; S.svid = g->sub_vendor; S.sdid = g->sub_device;
-    values_of(g, &S.start);
+    S.start = sv;
+    S.override_lact = override;
+    S.no_return = rc != 0;
+    if (rc) snprintf(S.no_return_why, sizeof S.no_return_why, "%s", rwhy);
     S.begun_ms = S.last_hb_ms = mono_ms();
+    S.hb_boot_ms = boot_ms();
     session_save(0);
     vtext(&S.start, st, sizeof st);
     bd_puts(o, "{\"ok\":true,\"result\":{\"session\":");
@@ -687,14 +927,28 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     bd_puts(o, ",\"card\":");
     bd_jstr(o, S.card);
     vjson(o, "start", &S.start);
-    bd_putf(o, ",\"heartbeat_every_s\":%d,\"heartbeat_timeout_s\":%d,\"quiet_wait_s\":%d,\"lact_running\":%s,\"kept_on_disk\":%s,\"note\":",
-            BS_HEARTBEAT_EVERY_MS / 1000, C.hb_ms / 1000, C.quiet_ms / 1000, bc_lact_running(ctx->root) ? "true" : "false", C.disk && C.boot[0] ? "true" : "false");
-    snprintf(msg, sizeof msg, "while this session is open, only requests that name it may change this card. If no heartbeat comes for %d s, the "
-                              "GPU service gives the session up and, after the quiet wait (%d s, and %d s after a GPU reset), puts the start values "
-                              "back (%s) - through all its checks, never while LACT runs", C.hb_ms / 1000, C.quiet_ms / 1000, C.quiet_ms / 1000, st);
+    bd_putf(o, ",\"heartbeat_every_s\":%d,\"heartbeat_timeout_s\":%d,\"quiet_wait_s\":%d,\"lact_running\":%s,\"override_lact\":%s,"
+               "\"kept_on_disk\":%s,\"auto_return\":%s,\"auto_return_why\":",
+            BS_HEARTBEAT_EVERY_MS / 1000, C.hb_ms / 1000, C.quiet_ms / 1000, lact ? "true" : "false", override ? "true" : "false",
+            C.disk && C.boot[0] ? "true" : "false", S.no_return ? "false" : "true");
+    if (S.no_return) bd_jstr(o, S.no_return_why);
+    else bd_puts(o, "null");
+    bd_puts(o, ",\"note\":");
+    if (S.no_return)
+        snprintf(msg, sizeof msg, "while this session is open, only requests that name it may change this card. This session has NO automatic "
+                                  "return (the user confirmed it): if its client stops answering, the GPU service tries to put back what the "
+                                  "driver's table showed at the start (%s), but its checks refuse that now (%s)", st, S.no_return_why);
+    else
+        snprintf(msg, sizeof msg, "while this session is open, only requests that name it may change this card. If no heartbeat comes for %d s, the "
+                                  "GPU service gives the session up and, after the quiet wait (%d s, and %d s after a GPU reset), puts back what the "
+                                  "driver's table showed at the start (%s) - through all its checks%s. If it cannot write then (LACT runs, the card "
+                                  "sleeps, a GPU reset), it tries again after each quiet wait, for at most %s",
+                 C.hb_ms / 1000, C.quiet_ms / 1000, C.quiet_ms / 1000, st, override ? ", with \"test anyway\" as this session was begun with it"
+                 : ", never while LACT runs", dur(C.giveup_ms, du, sizeof du));
     bd_jstr(o, msg);
     bd_puts(o, "}}\n");
-    snprintf(ctx->log, sizeof ctx->log, "user %u: tuning session begun on %s (PCI %s); start values: %s", ctx->uid, S.card, S.pci, st);
+    snprintf(ctx->log, sizeof ctx->log, "user %u: tuning session begun on %s (PCI %s)%s%s; start values (the driver's table): %s", ctx->uid, S.card, S.pci,
+             override ? " with \"test anyway\" (LACT runs)" : "", S.no_return ? ", WITHOUT an automatic return (confirmed)" : "", st);
 out:
     pthread_mutex_unlock(&slk);
     bd_write_unlock();
@@ -719,7 +973,7 @@ static void a_heartbeat(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
 {
     pthread_mutex_lock(&slk);
     if (!mine(ctx, rq, o)) {
-        S.last_hb_ms = mono_ms();
+        heartbeat_now();
         bd_putf(o, "{\"ok\":true,\"result\":{\"state\":\"open\",\"pci\":");
         bd_jstr(o, S.pci);
         bd_putf(o, ",\"heartbeat_timeout_s\":%d}}\n", C.hb_ms / 1000);
@@ -764,11 +1018,27 @@ static void a_end(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         pthread_mutex_unlock(&slk);
         return;
     }
-    S.state = BS_RETURNING;
+    S.state = BS_RETURNING;   /* ("returning = 1" goes to disk only when the writes begin: mark_returning) */
+    S.due_since_ms = now;
     copy = S;
-    session_save(1);
     pthread_mutex_unlock(&slk);
     rc = do_return(&copy, text, sizeof text, &code);
+    if (rc == 1) {   /* refused for a passing reason, nothing written: the service tries again after the quiet wait */
+        char fin[1800], du[24];
+        if (wait_again(&copy, code, text, fin, sizeof fin)) {
+            bd_puts(o, "{\"ok\":true,\"result\":{\"restore\":\"start\",\"pending\":true,\"pci\":");
+            bd_jstr(o, copy.pci);
+            bd_putf(o, ",\"in_s\":%lld,\"note\":", left_s(C.quiet_ms));
+            snprintf(fin, sizeof fin, "the start values cannot be put back right now (%s: %s); nothing was written. The GPU service tries again by "
+                                      "itself after the quiet wait, for at most %s. Ask status for the outcome", code, text, dur(C.giveup_ms, du, sizeof du));
+            bd_jstr(o, fin);
+            bd_puts(o, "}}\n");
+            return;
+        }
+        finish(&copy, 0, fin);
+        bd_error(o, code ? code : "return-failed", fin);
+        return;
+    }
     finish(&copy, rc == 0, text);
     if (rc) { bd_error(o, code ? code : "return-failed", text); return; }
     bd_puts(o, "{\"ok\":true,\"result\":{\"restore\":\"start\",\"pending\":false,\"pci\":");
@@ -794,9 +1064,7 @@ void bs_status_json(bd_buf *o, unsigned uid)
     if (S.state == BS_NONE) bd_puts(o, ",\"session\":null");
     else {
         static const char *const words[] = { "none", "open", "given-up", "return-due", "returning" };
-        long long due = S.state == BS_ORPHANED ? S.gone_ms + C.quiet_ms : now, q = rw_quiet_left_ms(S.pci);
-        if (svc_start_ms + C.quiet_ms > due) due = svc_start_ms + C.quiet_ms;
-        if (now + q > due) due = now + q;
+        long long due = due_at(now);
         bd_puts(o, ",\"session\":{\"state\":");
         bd_jstr(o, words[S.state]);
         bd_puts(o, ",\"pci\":");
@@ -808,6 +1076,15 @@ void bs_status_json(bd_buf *o, unsigned uid)
                 C.hb_ms / 1000, C.quiet_ms / 1000);
         if (S.state == BS_ACTIVE) bd_puts(o, ",\"return_in_s\":null");
         else bd_putf(o, ",\"return_in_s\":%lld", left_s(due - now));
+        bd_putf(o, ",\"override_lact\":%s,\"auto_return\":%s,\"auto_return_why\":", S.override_lact ? "true" : "false", S.no_return ? "false" : "true");
+        if (S.no_return) bd_jstr(o, S.no_return_why);
+        else bd_puts(o, "null");
+        bd_putf(o, ",\"return_tries\":%d,\"return_waits_for\":", S.tries);
+        if (S.tries && S.state != BS_ACTIVE) bd_jstr(o, S.wait_why);
+        else bd_puts(o, "null");
+        bd_putf(o, ",\"return_gives_up_in_s\":");
+        if (S.state == BS_ACTIVE || !S.due_since_ms) bd_puts(o, "null");
+        else bd_putf(o, "%lld", left_s(S.due_since_ms + C.giveup_ms - now));
         vjson(o, "start", &S.start);
         bd_puts(o, "}");
     }
@@ -825,6 +1102,28 @@ void bs_status_json(bd_buf *o, unsigned uid)
 void bs_card_json(bd_buf *o, const bc_card *g, unsigned uid)
 {
     int k;
+    /* would a tuning session begun now have its automatic return (the same dry run as tuning_session_begin)? "yes";
+       "test-anyway" = only when begun with "test anyway" (LACT runs, root allows it); "no" (why says why); null = this
+       card has no tuning session at all */
+    if (!strcmp(g->vendor, "amd") && !strcmp(g->driver, "amdgpu") && g->od == BC_OD_OFFSETS && !g->asleep) {
+        bd_gates gt;
+        bs_values v;
+        const char *c1, *c2;
+        char w1[1200], w2[1200];
+        int lact = bc_lact_running(C.root), r1, r2 = -1;
+        memset(&gt, 0, sizeof gt);
+        bp_limits_default(&gt.limits);
+        gt.limits_ok = 1;
+        if (C.gates) C.gates(&gt);
+        values_of(g, &v);
+        r1 = return_check(g, &v, &gt.limits, lact, 0, w1, sizeof w1, &c1);
+        if (r1 && lact && gt.limits.allow_lact_override) r2 = return_check(g, &v, &gt.limits, lact, 1, w2, sizeof w2, &c2);
+        bd_putf(o, ",\"auto_return\":\"%s\",\"auto_return_why\":", !r1 ? "yes" : !r2 ? "test-anyway" : "no");
+        if (!r1) bd_puts(o, "null");
+        else if (!r2 || !(lact && gt.limits.allow_lact_override)) bd_jstr(o, w1);   /* LACT's reason, or the only one */
+        else bd_jstr(o, w2);                                                        /* refused even with "test anyway" */
+        (void)c1; (void)c2;
+    } else bd_puts(o, ",\"auto_return\":null,\"auto_return_why\":null");
     pthread_mutex_lock(&slk);
     k = g->pci[0] ? start_find(g) : -1;
     if (k < 0) bd_puts(o, ",\"start_values\":null");

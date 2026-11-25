@@ -22,14 +22,30 @@
  *         kernel reported for the card - the service reads the card and, where it differs from the start values,
  *         writes them back. ONE attempt, as an ordinary change through every check of the planner: the driver's
  *         ranges, the floor, no overvolt, the clock ceiling, the card's power maximum, every other value the commit
- *         sends along (foreign-value), a sleeping card is not woken, and the LACT gate WITHOUT "test anyway" (nobody
- *         is there to confirm it). Only the two typed confirmations are implied: these are values the card had at the
- *         start (design 7.z item 5). If it cannot - or if the card is gone, another card, asleep or unreadable - it
- *         says so loudly (an error line in the service's log, "last_return" in status, the window and burner status)
- *         and leaves the card alone.
+ *         sends along (foreign-value), a sleeping card is not woken, and the LACT gate: "test anyway" only when the
+ *         session itself was begun with it (LACT ran then, and root allows it; design 7.v item 2). Only the two typed
+ *         confirmations are implied: these are values the card had at the start (design 7.z item 5). A refusal for a
+ *         reason that passes - with nothing planned or written: busy, a GPU reset a moment ago, the card asleep, LACT
+ *         running, another GPU tool, the agreement or the limits file not usable, the state folder not writable - is
+ *         NOT that attempt: the session waits for the next quiet wait and tries again, for at most BS_GIVE_UP_MS
+ *         (1 h; then FAILED, said loudly). The attempt is spent only when the writes begin (bd_write calls back:
+ *         "returning = 1" is written to disk first, and if that cannot be written nothing is written to the card).
+ *         If it cannot - or if the card is gone or another card - it says so loudly (an error line in the service's
+ *         log, "last_return" in status, the window and burner status) and leaves the card alone.
  *
- * Test build only: SRS_BURNERD_TEST_HEARTBEAT_MS and SRS_BURNERD_TEST_QUIET_MS shorten the two waits, and the state
- * folder is the test's own (SRS_BURNERD_STATE).
+ * The start values are what the driver's table showed when the session began (amdgpu's pp_od_clk_voltage shows its
+ * STAGED table; design 7.v item 12a). tuning_session_begin first checks that the automatic return of exactly those
+ * values could pass the planner (a dry run of each value): if not (outside the limits in force, a value in the table
+ * that a commit would carry, LACT without "test anyway"), no session is begun - unless the request says the user typed
+ * that this session has NO automatic return ("accept_no_return"); gpu_capabilities shows the same check per card
+ * ("auto_return"), so the window can say so before any change.
+ *
+ * A session record is dropped at the service's start (no return, an error line) when its last heartbeat is more than
+ * BS_STALE_MS (10 min, CLOCK_BOOTTIME: the time the service was stopped counts) old: a service stopped with a session
+ * open does not put values back hours later.
+ *
+ * Test build only: SRS_BURNERD_TEST_HEARTBEAT_MS, SRS_BURNERD_TEST_QUIET_MS, SRS_BURNERD_TEST_STALE_MS and
+ * SRS_BURNERD_TEST_GIVE_UP_MS shorten the waits, and the state folder is the test's own (SRS_BURNERD_STATE).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef BURNERD_SESSION_H
@@ -42,12 +58,16 @@
 
 #define BS_HEARTBEAT_EVERY_MS 5000      /* the client sends one this often */
 #define BS_HEARTBEAT_TIMEOUT_MS 20000   /* none for this long = the client is gone */
+#define BS_GIVE_UP_MS (60 * 60 * 1000LL)   /* a return refused for passing reasons is tried again this long, then FAILED */
+#define BS_STALE_MS (10 * 60 * 1000LL)     /* a session record whose last heartbeat is older is dropped at the start */
+#define BS_HB_SAVE_MS 60000             /* the last heartbeat's time goes to disk at most this often */
 
 typedef struct {
     const char *root;               /* in front of /proc (the boot's id) and /sys ("" = the real system) */
     const char *state_dir;          /* the service's state folder; NULL or "" = nothing is kept on disk */
     long owner_uid;                 /* who must own that folder and its files (root; the test build: the test's user) */
     int heartbeat_ms, quiet_ms;     /* 0 = the defaults */
+    long long stale_ms, giveup_ms;  /* 0 = the defaults */
     int test_build;
     void (*gates)(bd_gates *g);     /* the service's gates (agreement, limits), for the automatic return */
 } bs_conf;

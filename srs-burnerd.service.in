@@ -39,6 +39,9 @@ IPAddressDeny=any
 # CAP_SYSLOG capability. The kernel delivers these events to the private network namespace of PrivateNetwork=yes too
 # (namespaces owned by the first user namespace get them; lib/kobject_uevent.c) [OWNER check: "events_seen" in
 # "sysreport-search burner status --json" grows when a USB stick is plugged in while the service runs].
+# TRIPWIRE: never add PrivateUsers= to this unit. It would put the service in a user namespace of its own, and the
+# kernel sends uevents only to network namespaces owned by the first user namespace: the reset watch would hear
+# nothing (events_seen stays 0), with no error anywhere.
 RestrictAddressFamilies=AF_UNIX AF_NETLINK
 # Writes need the cards' own files under /sys, so ProtectKernelTunables= (which makes all of /sys read-only) is NOT
 # set. Instead all of /sys is read-only, and only what srs-burnerd writes is writable, per card number 0 .. 15:

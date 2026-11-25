@@ -117,8 +117,9 @@ caps() { ask '{"method":"gpu_capabilities","pci":"0000:03:00.0"}' >"$TMP/c.json"
 reset_ev() { printf 'change@/devices/pci0000:00/0000:00:01.1/0000:01:00.0/0000:02:00.0/%s/drm/card0|ACTION=change|DEVPATH=/devices/pci0000:00/0000:00:01.1/0000:01:00.0/0000:02:00.0/%s/drm/card0|SUBSYSTEM=drm|WEDGED=%s|PID=4242|TASK=kwin_wayland|SEQNUM=%s\n' \
     "${1:-0000:03:00.0}" "${1:-0000:03:00.0}" "${2:-none}" "$RANDOM" >>"$UEV"; }
 hold() {   # hold SECONDS LINE...   a client that begins a session, sends LINEs and heartbeats (HPID); its answers in $TMP/h.out
+          # (HOLD_BEGIN: more fields for its tuning_session_begin, such as "override_lact":true)
     : >"$TMP/h.out"
-    $CL hold "$SOCK" "$TMP/h.out" "$1" "{\"method\":\"tuning_session_begin\",$ID0}" "${@:2}" &
+    $CL hold "$SOCK" "$TMP/h.out" "$1" "{\"method\":\"tuning_session_begin\",$ID0${HOLD_BEGIN:+,$HOLD_BEGIN}}" "${@:2}" &
     HPID=$!
     for i in $(seq 1 100); do grep -q HOLDING "$TMP/h.out" 2>/dev/null && return 0; sleep 0.05; done
     bad "the session's client did not get going"; cat "$TMP/h.out"
@@ -128,6 +129,12 @@ waitfor() {   # waitfor SECONDS EXPR   ask status until EXPR holds (python over 
     local end=$(( $(date +%s) + $1 ))
     while [ "$(date +%s)" -le "$end" ]; do status; js "$TMP/s.json" "$2" && return 0; sleep 0.2; done
     return 1
+}
+waits_again() {   # waits_again WHAT CODE   the return was refused for a passing reason (CODE): the session waits (return-due), nothing written
+    local m=$1
+    if waitfor 8 'd["result"]["session"] is not None and d["result"]["session"]["state"] == "return-due" and d["result"]["session"]["return_tries"] >= 1 and d["result"]["session"]["return_waits_for"] and d["result"]["session"]["return_gives_up_in_s"] > 0' &&
+       [ -z "$(since)" ] && grep -q "<4>srs-burnerd: tuning session of user id $ME on the card at PCI 0000:03:00.0: the start values .* cannot be put back now ($2:" "$TMP/daemon.log"; then ok "$m"
+    else bad "$m (writes after the mark: $(since))"; head -c 1500 "$TMP/s.json"; echo; tail -3 "$TMP/daemon.log"; fi
 }
 after_return() {   # after_return WHAT   the session is over and its outcome refused: the card was not written
     local m=$1
@@ -145,9 +152,9 @@ echo "== a tuning session: begin, one at a time, only its client may change the 
 status
 jsok "$TMP/s.json" 'd["result"]["session"] is None and d["result"]["last_return"] is None and d["result"]["reset_watch"]["listening"] is True and "test feed" in d["result"]["reset_watch"]["source"] and d["result"]["reset_watch"]["quiet_wait_s"] == 1' "status: no session; the reset watch listens (the test feed, not netlink)"
 begin
-jsok "$TMP/b.json" 'd["ok"] is True and len(d["result"]["session"]) == 32 and d["result"]["start"] == {"voltage_offset_mv": -100, "sclk_offset_mhz": 300, "mclk_max_mhz": 1375, "power_limit_w": 290} and d["result"]["heartbeat_every_s"] == 5 and d["result"]["kept_on_disk"] is True' "tuning_session_begin: a 32-digit name, the start values, kept on disk"
+jsok "$TMP/b.json" 'd["ok"] is True and len(d["result"]["session"]) == 32 and d["result"]["start"] == {"voltage_offset_mv": -100, "sclk_offset_mhz": 300, "mclk_max_mhz": 1375, "power_limit_w": 290} and d["result"]["heartbeat_every_s"] == 5 and d["result"]["kept_on_disk"] is True and d["result"]["auto_return"] is True and d["result"]["override_lact"] is False and "driver" in d["result"]["note"]' "tuning_session_begin: a 32-digit name, the start values (what the driver's table showed), kept on disk, with its automatic return"
 [ "$(nwrites)" = 0 ] && ok "beginning a session writes nothing to the card" || bad "a session begin wrote"
-[ "$(stat -c %a "$STATE/session" 2>/dev/null)" = 600 ] && grep -q "^token = $TOK$" "$STATE/session" && grep -q "^boot = $BOOT$" "$STATE/session" && ok "the session record: root's only (0600), with the boot's id" || { bad "session record"; ls -l "$STATE"; }
+[ "$(stat -c %a "$STATE/session" 2>/dev/null)" = 600 ] && grep -q "^token = $TOK$" "$STATE/session" && grep -q "^boot = $BOOT$" "$STATE/session" && grep -q "^heartbeat_boottime_ms = [0-9]" "$STATE/session" && ok "the session record: root's only (0600), with the boot's id and the time of the last heartbeat (CLOCK_BOOTTIME)" || { bad "session record"; ls -l "$STATE"; }
 ask "{\"method\":\"tuning_session_begin\",$ID0}" >"$TMP/a.json"
 jsok "$TMP/a.json" 'd["ok"] is False and d["code"] == "session-active"' "a second session: refused (one at a time)"
 w gpu_apply_power_limit '"power_limit_w":300'
@@ -251,19 +258,38 @@ w gpu_apply_settings '"voltage_offset_mv":-100'
 hold 0 "{\"method\":\"gpu_apply_settings\",$ID0,\"sclk_offset_mhz\":100,\"session\":\"@TOKEN@\"}"
 mkdir -p "$R/proc/4242"; printf 'lactd\n' >"$R/proc/4242/comm"; : >"$R/run/lactd.sock"
 mark; kill_client
-after_return "LACT started during the session: the return is refused (no \"test anyway\" without a person), nothing written"
-grep -q "lact-running" "$TMP/s.json" && [ "$(sclk)" = "100Mhz" ] && ok "... the outcome names LACT; the card keeps +100 MHz" || bad "LACT outcome"
+waits_again "LACT started during the session: the return is refused (no \"test anyway\": the session was not begun with it), nothing written, NOT the one attempt: it waits" lact-running
+w gpu_apply_power_limit '"power_limit_w":300'
+jsok "$TMP/a.json" 'd["ok"] is False and d["code"] == "session-returning" and "could not be put back yet" in d["error"] and "tries again" in d["error"]' "... meanwhile the card stays held, and the refusal says why and that it tries again"
+rm -f "$R/run/lactd.sock"
+waitfor 8 'd["result"]["session"] is None' && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(since)" = "s 300|c" ] && [ "$(sclk)" = "300Mhz" ] \
+    && ok "LACT stopped: after the next quiet wait the start values come back (s 300, c)" || { bad "return after LACT stopped: $(since)"; cat "$TMP/s.json"; }
+: >"$R/run/lactd.sock"
+w gpu_apply_settings '"sclk_offset_mhz":300'
+ask "{\"method\":\"tuning_session_begin\",$ID0}" >"$TMP/a.json"
+jsok "$TMP/a.json" 'd["ok"] is False and d["code"] == "lact-running" and "override_lact" in d["error"]' "while LACT runs, a session without \"test anyway\" is not begun (every change would need it, and so would the return)"
+ask "{\"method\":\"tuning_session_begin\",$ID0,\"override_lact\":true}" >"$TMP/a.json"
+jsok "$TMP/a.json" 'd["ok"] is False and d["code"] == "lact-running" and "allow-lact-override=1" in d["error"]' "... nor with it while root does not allow \"test anyway\""
+caps; jsok "$TMP/c.json" 'd["result"]["gpus"][0]["auto_return"] == "no" and "LACT" in d["result"]["gpus"][0]["auto_return_why"]' "gpu_capabilities: auto_return \"no\" while LACT runs and root does not allow \"test anyway\""
 printf 'allow_lact_override = 1\n' >| "$LIM"; chmod 644 "$LIM"
-hold 0
+caps; jsok "$TMP/c.json" 'd["result"]["gpus"][0]["auto_return"] == "test-anyway"' "... \"test-anyway\" once root allows it"
+HOLD_BEGIN='"override_lact":true' hold 0
+grep -q '"override_lact":true' "$TMP/h.out" && ok "a session begun with \"test anyway\" while LACT runs (root allows it)" || { bad "override session"; cat "$TMP/h.out"; }
 mark; kill_client
 waitfor 10 'd["result"]["session"] is None' >/dev/null
 js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True and "already had the start values" in d["result"]["last_return"]["message"]' && [ -z "$(since)" ] && ok "a session that changed nothing: nothing to put back, nothing written (also while LACT runs)" || { bad "unchanged session"; cat "$TMP/s.json"; }
+HOLD_BEGIN='"override_lact":true' hold 0 "{\"method\":\"gpu_apply_settings\",$ID0,\"sclk_offset_mhz\":150,\"override_lact\":true,\"session\":\"@TOKEN@\"}"
+mark; kill_client
+waitfor 10 'd["result"]["session"] is None' >/dev/null
+js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(since)" = "s 300|c" ] && ok "begun with \"test anyway\": its return uses it too while LACT runs (design 7.v item 2, decided 2026-11-25)" || { bad "override return: $(since)"; cat "$TMP/s.json"; }
 rm -f "$R/run/lactd.sock" "$LIM"
 hold 0 "{\"method\":\"gpu_apply_settings\",$ID0,\"sclk_offset_mhz\":300,\"session\":\"@TOKEN@\"}" "{\"method\":\"gpu_apply_settings\",$ID0,\"sclk_offset_mhz\":200,\"session\":\"@TOKEN@\"}"
 printf 'suspended\n' >"$D0/power/runtime_status"
 mark; kill_client
-after_return "the card is asleep at the return: it is not woken, nothing written"
+waits_again "the card is asleep at the return: it is not woken, nothing written, and it waits (not the one attempt)" asleep
 printf 'active\n' >"$D0/power/runtime_status"
+waitfor 8 'd["result"]["session"] is None' && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(sclk)" = "300Mhz" ] \
+    && ok "... the card woke up: the start values come back after the next quiet wait ($(since))" || { bad "return after waking: $(since)"; cat "$TMP/s.json"; }
 w gpu_apply_settings '"sclk_offset_mhz":300'
 # another program stages -150 mV in the driver's table during the session, on a line the return sets: the return stages
 # its start value over it (-100 mV) and commits only values inside the limits; the card ends at its start values
@@ -287,6 +313,63 @@ after_return "another card at the same address at the return: nothing written"
 printf '0x7550\n' >"$D0/device"
 grep -q "<3>" "$TMP/daemon.log" && ok "every refused return is an error line (<3>) in the service's log" || bad "no error lines"
 
+echo "== the begin's dry run: no session whose automatic return could not happen (unless the user typed that it has none)"
+stop; fixture; start $FAST || exit 1
+sleep 1.6
+printf 'voltage_floor_mv = -90\n' >| "$LIM"; chmod 644 "$LIM"   # the card's -100 mV is below this floor
+caps; jsok "$TMP/c.json" 'd["result"]["gpus"][0]["auto_return"] == "no" and "the voltage offset" in d["result"]["gpus"][0]["auto_return_why"] and "below" in d["result"]["gpus"][0]["auto_return_why"]' "gpu_capabilities: auto_return \"no\" (the start voltage offset is below the floor now), with the reason"
+ask "{\"method\":\"tuning_session_begin\",$ID0}" >"$TMP/a.json"
+jsok "$TMP/a.json" 'd["ok"] is False and d["code"] == "no-auto-return" and "-100 mV" in d["error"] and "accept_no_return" in d["error"]' "tuning_session_begin: refused (no-auto-return), it names what could not be put back"
+[ ! -e "$STATE/session" ] && [ "$(nwrites)" = 0 ] && ok "... no session, nothing written" || bad "no-auto-return began something"
+ask "{\"method\":\"tuning_session_begin\",$ID0,\"accept_no_return\":true}" >"$TMP/b.json"
+TOK=$(jget "$TMP/b.json" 'd["result"]["session"]')
+jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["auto_return"] is False and "below" in d["result"]["auto_return_why"] and "NO automatic return" in d["result"]["note"]' "with accept_no_return (the user typed it): begun, flagged \"no automatic return\""
+grep -q "^no_return = 1$" "$STATE/session" && ok "... the flag is kept in the record" || bad "no_return not in the record"
+status; jsok "$TMP/s.json" 'd["result"]["session"]["auto_return"] is False and d["result"]["session"]["auto_return_why"]' "status shows the session has no automatic return, and why"
+ask "{\"method\":\"tuning_session_end\",\"session\":\"$TOK\",\"restore\":\"keep\"}" >/dev/null
+rm -f "$LIM"
+# the owner's card: LACT left -121 mV in the table, below the -110 mV floor. A commit would carry it, so no OverDrive value
+# could be put back; the power limit (no commit) still could
+sed -i 's/^-100mV$/-121mV/' "$D0/pp_od_clk_voltage"
+caps; jsok "$TMP/c.json" 'd["result"]["gpus"][0]["auto_return"] == "no" and all(x in d["result"]["gpus"][0]["auto_return_why"] for x in ("the voltage offset", "the core clock offset", "the memory clock")) and "the power limit" not in d["result"]["gpus"][0]["auto_return_why"]' "a value below the floor in the driver's table (LACT's -121 mV): voltage, core clock and memory clock could not be put back, the power limit could"
+sed -i 's/^-121mV$/-100mV/' "$D0/pp_od_clk_voltage"
+caps; jsok "$TMP/c.json" 'd["result"]["gpus"][0]["auto_return"] == "yes" and d["result"]["gpus"][0]["auto_return_why"] is None' "inside every limit: auto_return \"yes\""
+
+echo "== a return that keeps waiting gives up after its bound (1 h; 3 s here) and says so"
+stop; fixture; start $FAST SRS_BURNERD_TEST_GIVE_UP_MS=3000 || exit 1
+sleep 1.6
+hold 0 "{\"method\":\"gpu_apply_settings\",$ID0,\"sclk_offset_mhz\":200,\"session\":\"@TOKEN@\"}"
+mkdir -p "$R/proc/4242"; printf 'lactd\n' >"$R/proc/4242/comm"; : >"$R/run/lactd.sock"
+mark; kill_client
+waitfor 15 'd["result"]["session"] is None and d["result"]["last_return"] is not None' >/dev/null
+js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is False and "does not try any more" in d["result"]["last_return"]["message"] and "for 3 s" in d["result"]["last_return"]["message"]' && [ -z "$(since)" ] \
+    && grep -q "<3>srs-burnerd: TUNING SESSION OF USER ID $ME ON THE CARD AT PCI 0000:03:00.0: the start values .* were NOT put back: for 3 s" "$TMP/daemon.log" \
+    && ok "LACT never stopped: after the bound the return gives up - FAILED, an error line, nothing written" || { bad "give up: $(since)"; cat "$TMP/s.json"; }
+rm -f "$R/run/lactd.sock"
+
+echo "== the note \"returning = 1\" cannot be written: nothing is written to the card, the return waits"
+stop; fixture; start $FAST || exit 1
+sleep 1.6
+hold 0 "{\"method\":\"gpu_apply_settings\",$ID0,\"power_limit_w\":250,\"session\":\"@TOKEN@\"}"
+chmod 500 "$STATE"
+mark; kill_client
+waits_again "the state folder is not writable: the return does not write without its note (a restart could write twice), and waits" state-unwritable
+grep -q "<3>srs-burnerd: the tuning session could not be written to .*the automatic return does not write without that note" "$TMP/daemon.log" && ok "... an error line says why" || bad "no error line for the note"
+chmod 700 "$STATE"
+waitfor 8 'd["result"]["session"] is None' && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(since)" = "290000000" ] \
+    && ok "... writable again: 290 W comes back after the next quiet wait" || { bad "return after the folder: $(since)"; cat "$TMP/s.json"; }
+
+echo "== a GPU reset reported DURING a change stops its writes, and the set-back's too"
+stop; fixture; start $FAST FAKE_SYSFS_DELAY_MS=700 || exit 1
+sleep 1.6
+mark
+( sleep 0.3; reset_ev ) &
+w gpu_apply_settings '"sclk_offset_mhz":200,"voltage_offset_mv":-80'
+wait $! 2>/dev/null
+jsok "$TMP/a.json" 'd["ok"] is False and "GPU reset" in d["error"] and "were not written" in d["error"] and "Nothing was committed" in d["error"]' "the reset came after the first write: the rest is not written, nothing committed, and the answer says why"
+[ "$(since)" = "s 200" ] && ok "... only the write before the reset happened (s 200); the set-back waits too (not written into a resetting card)" || bad "writes during a reset: $(since)"
+sleep 1.6
+
 echo "== tuning_session_end with restore start"
 stop; fixture; start $FAST || exit 1
 sleep 1.6   # (a return waits the quiet time after the service's start: no reset history before it)
@@ -305,6 +388,13 @@ jsok "$TMP/a.json" 'd["ok"] is True and d["result"]["pending"] is True and d["re
 waitfor 5 'd["result"]["session"] is None and d["result"]["last_return"]["ok"] is True' && [ "$(since)" = "290000000" ] && ok "... and after it, 290 W again" || { bad "pending return"; cat "$TMP/s.json"; }
 ask "{\"method\":\"tuning_session_end\",\"session\":\"$TOK\",\"restore\":\"keep\"}" >"$TMP/a.json"
 jsok "$TMP/a.json" 'd["ok"] is False and d["code"] == "no-session" and "has ended" in d["error"]' "the ended session's name: no-session, with how it ended"
+begin
+w gpu_apply_settings "\"power_limit_w\":280,\"session\":\"$TOK\""
+mkdir -p "$R/proc/4242"; printf 'lactd\n' >"$R/proc/4242/comm"; : >"$R/run/lactd.sock"; mark
+ask "{\"method\":\"tuning_session_end\",\"session\":\"$TOK\",\"restore\":\"start\"}" >"$TMP/a.json"
+jsok "$TMP/a.json" 'd["ok"] is True and d["result"]["pending"] is True and "cannot be put back right now" in d["result"]["note"] and "lact-running" in d["result"]["note"]' "end, start while LACT runs (begun before it started): pending - not the one attempt; the service tries again by itself"
+rm -f "$R/run/lactd.sock"
+waitfor 6 'd["result"]["session"] is None and d["result"]["last_return"]["ok"] is True' && [ "$(since)" = "290000000" ] && ok "... LACT stopped: 290 W again" || { bad "pending end after LACT: $(since)"; cat "$TMP/s.json"; }
 # above the factory limit SMU 14 keeps a whole percent of the firmware's limit: 374 W reads 373 W, and writing 373 W back
 # reads 370 W. The return writes the start value and accepts one such step lower, as every change does (design 7.z 13)
 printf '373000000\n' >"$H0/power1_cap"   # (as LACT left it: 374 W asked, 373 W kept)
@@ -346,6 +436,26 @@ jsok "$TMP/s.json" 'd["result"]["session"] is None and d["result"]["last_return"
 [ -z "$(since)" ] && [ ! -e "$STATE/session" ] && grep -q "of an earlier boot was dropped" "$TMP/daemon.log" && ok "... nothing written, the record removed, the log says why" || bad "earlier boot: $(since)"
 caps; jsok "$TMP/c.json" 'd["result"]["gpus"][0]["start_values"] is None' "\"how it was\" of the earlier boot is stale too"
 printf '%s\n' "$BOOT" >"$R/proc/sys/kernel/random/boot_id"
+# a service stopped (systemctl stop) with a session open, started again much later (10 min; 2 s here): dropped, not returned
+stop; start $FAST SRS_BURNERD_TEST_STALE_MS=2000 || exit 1
+begin
+w gpu_apply_settings "\"power_limit_w\":250,\"session\":\"$TOK\""
+stop; sleep 2.5; mark
+start $FAST SRS_BURNERD_TEST_STALE_MS=2000 || exit 1
+sleep 3
+status
+jsok "$TMP/s.json" 'd["result"]["session"] is None and d["result"]["last_return"] is None' "a session record whose last heartbeat is older than the limit: dropped, no return attempted"
+[ -z "$(since)" ] && [ ! -e "$STATE/session" ] && grep -q "<3>srs-burnerd: TUNING SESSION OF USER ID $ME ON THE CARD AT PCI 0000:03:00.0: its record is older than that, so srs-burnerd was stopped for longer than 2 s" "$TMP/daemon.log" \
+    && ok "... nothing written, the record removed, an error line says the start values are NOT put back" || bad "stale record: $(since)"
+w gpu_apply_power_limit '"power_limit_w":250'
+# a user id above 2^31 (uid_t is unsigned) in a record written a moment ago: taken up, and returned
+stop
+UP=$(awk '{printf "%d", $1 * 1000}' /proc/uptime)   # CLOCK_BOOTTIME in ms, as the service writes it
+printf 'boot = %s\ntoken = 0123456789abcdef0123456789abcdef\nuid = 4294967294\npci = 0000:03:00.0\nids = 1002:7550:1eae:8811\npower_limit_w = 290\nheartbeat_boottime_ms = %s\n' "$BOOT" "$UP" >"$STATE/session"; chmod 600 "$STATE/session"
+mark
+start $FAST || exit 1
+waitfor 8 'd["result"]["session"] is None and d["result"]["last_return"] is not None' && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(since)" = "290000000" ] \
+    && grep -q "<4>srs-burnerd: a tuning session of user id 4294967294 on the card" "$TMP/daemon.log" && ok "a user id above 2^31 in the record is read as it is (4294967294), the session taken up and returned" || { bad "big uid: $(since)"; grep "4294967294\|cannot be used" "$TMP/daemon.log"; }
 stop
 printf 'boot = %s\ntoken = 0123\nuid = 1\npci = 0000:03:00.0\nids = 1002:7550:1eae:8811\n' "$BOOT" >"$STATE/session"; chmod 600 "$STATE/session"
 start $FAST || exit 1
@@ -422,6 +532,7 @@ echo "== safety"
 cat "$LOG" >>"$TMP/all-writes.log" 2>/dev/null
 grep -q BLOCKED "$TMP/all-writes.log" && bad "a write to a REAL /sys, /proc/sys or /dev path was attempted" || ok "no write ever went to a real /sys, /proc/sys or /dev path"
 grep -q "netlink" "$TMP/daemon.log" && grep -q "cannot be received" "$TMP/daemon.log" && bad "the test build tried the kernel's netlink socket" || ok "the test build never opened the kernel's netlink socket"
+grep -q '^PrivateUsers' "$HERE/../srs-burnerd.service.in" && bad "the unit has PrivateUsers= (uevents would never reach the service)" || ok "the unit has no PrivateUsers= (the uevents reach the service's network namespace)"
 "$BIN" --paths | grep -qx "state     $STATE" && SRS_BURNERD_STATE=/var/lib/srs-burnerd "$BIN" --paths | grep -qx "state     (none: kept in memory only)" \
     && ok "the test build uses only the test's state folder, never the real one (/var/lib/srs-burnerd is refused)" || bad "state folder of the test build"
 stop

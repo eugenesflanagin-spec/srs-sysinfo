@@ -45,6 +45,12 @@ typedef struct {
     int internal;                   /* the service's own change (the automatic return of a tuning session, phase 5): it
                                        passes the session's gate; every other check applies */
     char log[700];                  /* out: one line for the service's log after a write ("" = nothing to log) */
+    /* the automatic return (phase 5): called under the write lock after every check passed, right before the first
+       write of a plan that writes something; non-zero = refused ("state-unwritable"), nothing is written. The session
+       notes "returning" on disk there, so the one attempt is spent only when writes really begin */
+    int (*before_writes)(void *arg);
+    void *before_arg;
+    int writes_started;             /* out: the first write of the plan was begun (a refusal before it changed nothing) */
 } bd_ctx;
 
 void bd_buf_free(bd_buf *o);

@@ -102,6 +102,7 @@ typedef struct {
     int test;                       /* the test build, run by a test (SRS_TESTING=1) */
     int idle_ms;
     int heartbeat_ms, quiet_ms;     /* the tuning session's waits (the test build may shorten them; 0 = the defaults) */
+    long long stale_ms, giveup_ms;  /* ... and how old a session record may be at the start, how long a return is retried */
     long owner_uid;                 /* who must own the settings file and its folder: root (tests: see paths_init) */
     long peer_uid;                  /* tests only: the caller's user id as the service shall see it; -1 = the real one */
 } bd_paths;
@@ -175,12 +176,15 @@ static int paths_init(char *why, size_t n)
         {   /* phase 5: the state folder and the kernel's device events of the test, and shorter waits */
             const char *stv = getenv("SRS_BURNERD_STATE"), *ue = getenv("SRS_BURNERD_TEST_UEVENTS");
             const char *hb = getenv("SRS_BURNERD_TEST_HEARTBEAT_MS"), *qm = getenv("SRS_BURNERD_TEST_QUIET_MS");
+            const char *sm = getenv("SRS_BURNERD_TEST_STALE_MS"), *gm = getenv("SRS_BURNERD_TEST_GIVE_UP_MS");
             P.state[0] = 0;   /* no state folder unless the test names its own: never the real one */
             if (stv && stv[0] == '/' && strlen(stv) < sizeof P.state && strncmp(stv, BD_STATE, strlen(BD_STATE))) snprintf(P.state, sizeof P.state, "%s", stv);
             if (ue && ue[0] == '/' && strlen(ue) < sizeof P.uevents) snprintf(P.uevents, sizeof P.uevents, "%s", ue);
             else snprintf(P.uevents, sizeof P.uevents, "/nonexistent/srs-burnerd-test-uevents");   /* the test build never opens netlink */
             if (hb && atoi(hb) >= 100 && atoi(hb) <= 120000) P.heartbeat_ms = atoi(hb);
             if (qm && atoi(qm) >= 100 && atoi(qm) <= 120000) P.quiet_ms = atoi(qm);
+            if (sm && atoi(sm) >= 100 && atoi(sm) <= 3600000) P.stale_ms = atoi(sm);
+            if (gm && atoi(gm) >= 100 && atoi(gm) <= 3600000) P.giveup_ms = atoi(gm);
         }
         /* the test runs as a normal user, so the settings file belongs to it, not to root: by default that user
            stands in for root. SRS_BURNERD_TEST_OWNER_UID names another owner (to test "not owned by root");
@@ -684,6 +688,8 @@ static int serve(void)
         bc.owner_uid = P.owner_uid;
         bc.heartbeat_ms = P.heartbeat_ms;
         bc.quiet_ms = P.quiet_ms;
+        bc.stale_ms = P.stale_ms;
+        bc.giveup_ms = P.giveup_ms;
         bc.test_build = P.test;
         bc.gates = svc_gates;
         if (rw_start(P.test ? P.uevents : NULL, P.quiet_ms, why, sizeof why))
