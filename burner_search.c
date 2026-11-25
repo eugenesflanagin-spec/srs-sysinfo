@@ -10,6 +10,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 const bs_axis bs_axes[BS_AX_N] = {
     /* id, title, key, what, unit, sign, dir, step def/min/max, margin def/min/max, neutral, judge */
@@ -142,6 +143,9 @@ const char *bs_failure_words(const char *f)
         { "service-restarted", "SRS's GPU service restarted (no verdict)" },
         { "service-gone", "SRS's GPU service stopped running (no verdict)" },
         { "stuck", "the test did not end even after SIGKILL (stuck in the graphics driver)" },
+        { "card-unreadable", "SRS could not read the card's folder (no verdict)" },
+        { "session-unconfirmed", "SRS could not confirm the card stayed on the value in the search's session (no verdict)" },
+        { "files-unwritable", "a file of the search could not be written (no verdict)" },
     };
     size_t i;
     for (i = 0; f && i < sizeof t / sizeof t[0]; i++) if (!strcmp(f, t[i].k)) return t[i].w;
@@ -200,6 +204,8 @@ void bs_judge(const bs_step_in *in, bs_step_out *o)
     /* a test that does not end even after SIGKILL is stuck in the graphics driver: this card hung (3.0 phase 6 review 3:
        judged before the endings without a verdict below, so another card's reset at the same time cannot hide it) */
     if (in->stuck) { out_set(o, BSV_FAIL, "stuck", "the test did not end even after SIGKILL: it is stuck in the graphics driver (the GPU hung)", NULL); return; }
+    /* SRS could not read the card's folder (not a card that disappeared: an error such as no file descriptor left) */
+    if (in->card_unknown) { out_set(o, BSV_NOVERDICT, "card-unreadable", "SRS could not read the card's folder under /sys during the step, so it cannot tell whether the card stayed there", NULL); return; }
     /* the runner ended the test itself for these: its signal or its deadline is not this card's crash or hang */
     if (in->svc_gone) { out_set(o, BSV_NOVERDICT, "service-gone", "SRS's GPU service stopped running during the step; nothing can put the card back until it runs again", NULL); return; }
     if (in->svc_restarted) { out_set(o, BSV_NOVERDICT, "service-restarted", "SRS's GPU service restarted during the step, so its reset watch missed what came before", NULL); return; }
@@ -222,7 +228,13 @@ void bs_judge(const bs_step_in *in, bs_step_out *o)
     }
     if (ex == 12) { out_set(o, BSV_NOVERDICT, "not-started", "the test could not start: %s", reason[0] ? reason : "(no details)"); return; }
     if (ex == 0) {
-        if ((j && !strcmp(res, "pass")) || (in->pause && !j)) { o->verdict = BSV_PASS; return; }
+        if ((j && !strcmp(res, "pass")) || (in->pause && !j)) {
+            /* 3.0 triple check: a pass only when the runner confirmed after the test that the search's session was still
+               open and the card on the tested value */
+            if (in->unconfirmed) { out_set(o, BSV_NOVERDICT, "session-unconfirmed", "the test passed, but %s, so SRS cannot be sure the card ran the tested value the whole time", in->unconfirmed); return; }
+            o->verdict = BSV_PASS;
+            return;
+        }
         out_set(o, BSV_NOVERDICT, "setup-error", "the test ended without a result that says it passed", NULL);
         return;
     }
@@ -231,6 +243,47 @@ void bs_judge(const bs_step_in *in, bs_step_out *o)
         snprintf(b, sizeof b, "%d", ex);
         out_set(o, BSV_NOVERDICT, "setup-error", ex == 2 ? "the test did not accept its options (exit 2)" : "the test ended with exit code %s", b);
     }
+}
+
+int bs_svc_restarted(long last_resets, long last_seen, const char *last_id, long resets, long seen, const char *id)
+{
+    if (last_resets < 0) return 0;   /* no earlier read: the baseline */
+    if (resets < last_resets) return 1;
+    if (seen >= 0 && last_seen >= 0 && seen < last_seen) return 1;
+    return last_id && id && last_id[0] && id[0] && strcmp(last_id, id) != 0;
+}
+
+int bs_reset_events(const char *answer, const char *pci, double since_boot_s, int *mine, int *others, int *kept)
+{
+    const char *ev, *e;
+    int i;
+    *mine = *others = *kept = 0;
+    if (!answer || !tj_true(tj_key(answer, "ok")) || !(ev = tj_key(tj_key(answer, "result"), "events"))) return -1;
+    for (i = 0; (e = tj_at(ev, i)); i++) {
+        char kind[24] = "", p2[20] = "";
+        double b = 0;
+        const char *bv = tj_key(e, "boot_s");
+        (*kept)++;
+        if (bv) tj_decimal(tj_ws(bv), &b);
+        if (b < since_boot_s) continue;   /* before the window (the request takes whole seconds: the rest of that second) */
+        tj_text(tj_key(e, "kind"), kind, sizeof kind);
+        tj_text(tj_key(e, "pci"), p2, sizeof p2);
+        if (!p2[0] || !strcmp(kind, "events-lost") || (pci && !strcasecmp(p2, pci))) (*mine)++;   /* no card named: every card's */
+        else (*others)++;
+    }
+    return 0;
+}
+
+void bs_svc_pin(long seen, int bad, int m, int o, int kept, int kept_max, int one_gpu, int *mine, int *others, int *unclear, int *pinned)
+{
+    *mine = *others = *unclear = *pinned = 0;
+    if (seen <= 0) return;
+    if (!bad && m) { *mine = m; return; }
+    if (bad || kept >= kept_max || o < seen) {
+        if (one_gpu) { *mine = (int)seen; *pinned = 1; } else *unclear = (int)seen;
+        return;
+    }
+    *others = o;
 }
 
 int bs_suggest(const bs_cfg *c, const bs_bounds *b, int have_good, int last_good, int *out, char *why, size_t n)

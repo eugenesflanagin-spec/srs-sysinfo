@@ -1222,14 +1222,8 @@ static int gpuburn_kernel_verdict(void *ud, int rc, const char *pci, char *msg, 
     x->kev = (int)kw_count_card(x->k, pci);   /* uncapped: another card's flood of lines cannot hide this card's */
     kw_summary(x->k, pci, x->ksum, sizeof x->ksum);
     if (x->kev) {
-        const kw_event *ev;
-        int i, ne = kw_events(x->k, &ev);
         fprintf(stderr, "gpu-burn: FAIL - %s\n", x->ksum);
-        for (i = 0; i < ne; i++) if (kw_event_for(&ev[i], pci)) fprintf(stderr, "  %5.1f s  %s\n", ev[i].t_s, ev[i].text);
-        if (!kw_kept_card(x->k, pci) && kw_first_card(x->k, pci)) {   /* all pushed out by newer lines: its first one (review 3) */
-            const kw_event *f = kw_first_card(x->k, pci);
-            fprintf(stderr, "  %5.1f s  %s\n  (%d kernel-log lines for this card in all; older lines no longer kept)\n", f->t_s, f->text, x->kev);
-        }
+        kw_print_card(stderr, x->k, pci);   /* (kmsg_watch.c: unit-tested) */
         snprintf(msg, n, "%s", x->ksum);
         return 1;
     }
@@ -2025,7 +2019,7 @@ static int cmd_burner_search(int argc, char **argv)
         "usage: sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N]\n"
         "                                     [--margin MV] [--final-check S] [--final-load S] [--final-pause S]\n"
         "                                     [--backend B] [--limit C] [--override-lact] [--confirm to=MV]\n"
-        "                                     [--plan] [--yes] [--events]\n"
+        "                                     [--without-service-watch] [--plan] [--yes] [--events]\n"
         "       sysreport-search burner search stop\n"
         "       sysreport-search burner search forget-crash [--pci ADDR] [--yes]\n"
         "\n"
@@ -2043,18 +2037,22 @@ static int cmd_burner_search(int argc, char **argv)
         "  --margin MV     the suggestion is this much shallower than the deepest value that passed, 10 to 50\n"
         "                  (default 20 mV); a suggestion is never deeper than -110 mV and never above 0 mV\n"
         "  --final-check S the final check at the suggestion: S seconds of load (default 600; 0 = none, the result\n"
-        "                  is then \"not checked\"), in --final-load S (default 60) / --final-pause S (default 15) cycles\n"
+        "                  is then \"not checked\"), in --final-load S (default 60) / --final-pause S (default 15) cycles;\n"
+        "                  at most 7200 s and at most 60 load cycles (make each load longer for more)\n"
         "  --backend B     GPU Burnin's back end: vulkan (default), hip, cuda or opencl\n"
-        "  --limit C       stop at this GPU temperature, 50 to 100 (default 95 C; a temperature stop ends the search\n"
-        "                  without a verdict)\n"
+        "  --limit C       stop at this GPU temperature, 50 to 100 (default 95 C; the hotspot / junction when the card\n"
+        "                  has that sensor, else the edge; a temperature stop ends the search without a verdict)\n"
         "  --override-lact while LACT runs: test anyway (only when the administrator allows it)\n"
+        "  --without-service-watch  search although SRS's GPU service's reset watch does not listen (LESS SAFE: the\n"
+        "                  service cannot wait for quiet after a GPU reset; without it the search does not start)\n"
         "  --plan          show the values and limits, change nothing\n"
         "  --yes           start without the last question (the warning is still printed)\n"
         "  --events        one JSON line per event on standard output instead of text (the window's event stream)\n"
         "  stop            ask the running search to stop: it ends its step at once and its tuning session puts the\n"
         "                  card back on its start values (SRS's GPU service waits for quiet first after a GPU reset)\n"
-        "  forget-crash    forget a step that never finished in an earlier search (the PC locked up or restarted, or\n"
-        "                  the search was killed). Until then every search of that card stops one step above it\n"
+        "  forget-crash    forget a step that never finished in an earlier search (the PC locked up or restarted, the\n"
+        "                  search was killed, or it ended without the card confirmed back on its start values). Until\n"
+        "                  then every search of that card stops one step above it\n"
         "One search at a time. Your one-time agreement must exist (burner agree). The search does not start on a card\n"
         "whose values SRS's GPU service could not put back by itself (burner status says why), and never changes\n"
         "the power limit, the clocks or the fans.\n"
@@ -2135,6 +2133,7 @@ static int cmd_burner_search(int argc, char **argv)
         else if (!strcmp(a, "--confirm")) { if (strncmp(v, "to=", 3) || confirm[0]) { fprintf(stderr, "burner search: --confirm to=MV (once), the last value typed again\n"); return 2; } snprintf(confirm, sizeof confirm, "%s", v + 3); }
         else if (!strcmp(a, "--run-id")) { snprintf(o.run_id, sizeof o.run_id, "%s", v); }
         else if (!strcmp(a, "--override-lact")) o.override_lact = 1;
+        else if (!strcmp(a, "--without-service-watch")) o.without_watch = 1;
         else if (!strcmp(a, "--plan")) o.plan_only = 1;
         else if (!strcmp(a, "--yes") || !strcmp(a, "-y")) yes = 1;
         else if (!strcmp(a, "--events")) o.events = 1;

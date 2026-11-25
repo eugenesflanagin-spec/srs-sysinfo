@@ -177,8 +177,8 @@ static void refresh(sgui *S)
     gtk_label_set_text(GTK_LABEL(S->card), t);
     if (g && gtr_crash_get(g->pci, BS_AX_VOLTAGE, &cv, when, sizeof when, &ended)) {
         if (cv == BS_UNKNOWN)
-            snprintf(t, sizeof t, "The last search did not finish, at a value SRS cannot read (its note is damaged). The PC locked up or restarted, "
-                     "or the search was killed. No search starts until you forget it. That value was NOT proven safe.");
+            snprintf(t, sizeof t, "The last search did not finish, at a value SRS cannot read (its note is damaged). SRS cannot tell how that "
+                     "search ended. No search starts until you forget it. That value was NOT proven safe.");
         else if (ended != GTR_ENDED_LOCKUP)   /* it ended, but the card was not confirmed off that value (3.0 phase 6 review 3) */
             snprintf(t, sizeof t, "The last search ended while the card was on %+d mV (that step began %s). %s The next search stops one step "
                      "above it. That value was NOT proven safe.", cv, when, gtr_ended_words(ended));
@@ -323,7 +323,11 @@ static void on_event(sgui *S, const bs_event *e)
             snprintf(t, sizeof t, "No suggestion - the search did not finish. Partial suggestion: %s - PARTIAL, not checked by the final check "
                      "(deepest value that passed: %s). Use it only with care; a whole search (or a final check) is safer.",
                      sv(v, sizeof v, e->partial), sv(v2, sizeof v2, e->last_good));
-        else snprintf(t, sizeof t, "No suggestion. %s", e->text);
+        else {   /* the runner's summary begins "no suggestion: ..." (3.0 triple check: not "No suggestion. no suggestion: ...") */
+            const char *w = e->text;
+            if (!strncmp(w, "no suggestion: ", 15)) w += 15;
+            snprintf(t, sizeof t, "No suggestion: %s", w);
+        }
         gtk_label_set_text(GTK_LABEL(S->result), t);
         if (e->returned) {
             gtk_label_set_text(GTK_LABEL(S->status), "The search has ended. The card is back on the values it had when the search began.");
@@ -389,9 +393,22 @@ static gboolean follow_tick(gpointer d)
         }
         g_free(txt);
         g_child.pid = 0;
-        if (!S->off) { not_started(S, NULL); follow_stop(S); return G_SOURCE_REMOVE; }
+        /* 3.0 triple check: "did not start" only when the runner said so (exit code 2) - not after a search that ran but
+           whose event log this window could not read */
+        if (!S->off && WIFEXITED(g_child.status) && WEXITSTATUS(g_child.status) == 2) { not_started(S, NULL); follow_stop(S); return G_SOURCE_REMOVE; }
+        if (!S->off) {
+            char t[600];
+            snprintf(t, sizeof t, "The search has ended (exit code %d), but this window could not read its event log (%s). Its run record and "
+                     "burner history say what it did; check the card (Report, or sysreport-search burner status).",
+                     WIFEXITED(g_child.status) ? WEXITSTATUS(g_child.status) : -1, S->evp);
+            gtk_label_set_text(GTK_LABEL(S->status), t);
+            cls(S->status, "burner-orange", 1);
+            follow_stop(S);
+            return G_SOURCE_REMOVE;
+        }
     }
-    if (!gtr_running(&pid, NULL, 0)) {
+    if (g_child.pid && !g_child.done) S->gone_polls = 0;   /* its own runner still runs: it is not gone (3.0 triple check) */
+    else if (!gtr_running(&pid, NULL, 0)) {
         if (++S->gone_polls > 4) {
             gtk_label_set_text(GTK_LABEL(S->status), "The search ended without its last line (it was killed?). SRS's GPU service puts the start "
                                "values back by itself after its quiet wait; the next search stops above the step that was running.");
@@ -558,10 +575,20 @@ static void on_start(GtkButton *b, gpointer d)
         g_free(exe);
         return;
     }
-    S->trial_kept = S->tool ? gtune_tool_end_session(S->tool) : 0;   /* one tuning session at a time: Try a setting's ends with "keep" */
     localtime_r(&now, &tm);
     snprintf(run, sizeof run, "undervolt-%04d%02d%02d-%02d%02d%02d-w%d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, (int)getpid() % 100000);
     snprintf(g_child.start_txt, sizeof g_child.start_txt, "%s/%s.start.txt", gtr_runs_dir(dir, sizeof dir), run);
+    {   /* 3.0 triple check: the folder of the search's files must take a file - before Try a setting's session is ended */
+        int fd = open(g_child.start_txt, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (fd < 0) {
+            snprintf(why, sizeof why, "SRS cannot write in %s (%s), where the search keeps its event log and records", dir, strerror(errno));
+            not_started(S, why);
+            g_free(exe);
+            return;
+        }
+        close(fd);
+    }
+    S->trial_kept = S->tool ? gtune_tool_end_session(S->tool) : 0;   /* one tuning session at a time: Try a setting's ends with "keep" */
     argv[n++] = exe; argv[n++] = "burner"; argv[n++] = "search"; argv[n++] = "undervolt"; argv[n++] = "--yes"; argv[n++] = "--run-id"; argv[n++] = run;
     argv[n++] = "--pci"; argv[n++] = S->pci;
     snprintf(a[0], sizeof a[0], "%d", c.start); argv[n++] = "--start"; argv[n++] = a[0];
@@ -855,7 +882,8 @@ GtkWidget *gtune_search_new(GtkWidget *tool)
     g_object_set_data(G_OBJECT(S->b_start), "target", (gpointer)"!search-start");   /* the tab's test dump names buttons by this */
     g_signal_connect(S->b_start, "clicked", G_CALLBACK(on_start), S);
     S->b_stop = gtk_button_new_with_label("Stop");
-    gtk_widget_set_tooltip_text(S->b_stop, "The search ends its step, waits until the reset watches are quiet and puts the card back. No suggestion.");
+    gtk_widget_set_tooltip_text(S->b_stop, "Ends the step at once. The search's tuning session puts the card back on its start values (after a GPU "
+                                           "reset, SRS's GPU service waits for quiet first). No final check; at most a partial suggestion.");
     g_object_set_data(G_OBJECT(S->b_stop), "target", (gpointer)"!search-stop");   /* the tab's test dump names buttons by this */
     g_signal_connect(S->b_stop, "clicked", G_CALLBACK(on_stop), S);
     gtk_widget_set_sensitive(S->b_stop, FALSE);

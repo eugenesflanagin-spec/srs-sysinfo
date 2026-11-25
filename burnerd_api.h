@@ -51,6 +51,10 @@ typedef struct {
     int (*before_writes)(void *arg);
     void *before_arg;
     int writes_started;             /* out: the first write of the plan was begun (a refusal before it changed nothing) */
+    int writes_reached;             /* out: a write of the plan reached the driver (3.0 triple check: writes begun, but none
+                                       reached it - a GPU reset or sleep right before the first one - changed nothing) */
+    int unreached_err;              /* out: the errno that stopped the first write before the driver (ECANCELED a GPU reset,
+                                       EHOSTDOWN asleep), 0 = none */
 } bd_ctx;
 
 void bd_buf_free(bd_buf *o);

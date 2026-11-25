@@ -49,7 +49,8 @@ int bc_cards(const char *root, bc_card *out, int max, int wake);
 void bc_live(const char *root, bc_card *c, int wake);
 /* LACT's service: its socket file /run/lactd.sock is there (3.0: the socket alone, no process name needed) */
 int bc_lact_running(const char *root);
-/* CoreCtrl's root helper: a process named corectrl_helper* (CoreCtrl has no socket file; it talks over D-Bus) */
+/* CoreCtrl's root helper: a process named corectrl_helper* (CoreCtrl has no socket file; it talks over D-Bus). 1 = runs,
+   0 = not, -1 = the process list (/proc) cannot be read (3.0 triple check: the callers refuse then) */
 int bc_corectrl_running(const char *root);
 /* the OverDrive table text -> the fields of c (exposed for the parser tests) */
 void bc_od_parse(bc_card *c, const char *text);

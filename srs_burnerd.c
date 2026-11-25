@@ -103,6 +103,7 @@ typedef struct {
     int idle_ms;
     int heartbeat_ms, quiet_ms;     /* the tuning session's waits (the test build may shorten them; 0 = the defaults) */
     long long stale_ms, giveup_ms;  /* ... and how old a session record may be at the start, how long a return is retried */
+    int return_pause_ms;            /* (the test build: SRS_BURNERD_TEST_RETURN_PAUSE_MS) */
     long owner_uid;                 /* who must own the settings file and its folder: root (tests: see paths_init) */
     long peer_uid;                  /* tests only: the caller's user id as the service shall see it; -1 = the real one */
 } bd_paths;
@@ -185,6 +186,10 @@ static int paths_init(char *why, size_t n)
             if (qm && atoi(qm) >= 100 && atoi(qm) <= 120000) P.quiet_ms = atoi(qm);
             if (sm && atoi(sm) >= 100 && atoi(sm) <= 3600000) P.stale_ms = atoi(sm);
             if (gm && atoi(gm) >= 100 && atoi(gm) <= 3600000) P.giveup_ms = atoi(gm);
+            {
+                const char *rp = getenv("SRS_BURNERD_TEST_RETURN_PAUSE_MS");
+                if (rp && atoi(rp) >= 1 && atoi(rp) <= 30000) P.return_pause_ms = atoi(rp);
+            }
         }
         /* the test runs as a normal user, so the settings file belongs to it, not to root: by default that user
            stands in for root. SRS_BURNERD_TEST_OWNER_UID names another owner (to test "not owned by root");
@@ -690,6 +695,7 @@ static int serve(void)
         bc.quiet_ms = P.quiet_ms;
         bc.stale_ms = P.stale_ms;
         bc.giveup_ms = P.giveup_ms;
+        bc.test_return_pause_ms = P.return_pause_ms;
         bc.test_build = P.test;
         bc.gates = svc_gates;
         if (rw_start(P.test ? P.uevents : NULL, P.quiet_ms, why, sizeof why))

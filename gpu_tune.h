@@ -109,6 +109,7 @@ typedef struct {
     char sess_auto_why[400], sess_wait_why[600];   /* why it has none; what the return waits for (tries > 0) */
     int ret_have, ret_ok, ret_ago_s;
     char ret_pci[16], ret_msg[1600];
+    char ret_sid[24];               /* the public id of the session that return was of ("" = an older service: none) */
     int rw_listening, rw_quiet_s;
     long rw_seen, rw_resets, rw_lost;
     char rw_source[120], rw_why[200];
@@ -214,17 +215,24 @@ int  gtune_events(FILE *f, int json, const char *pci);
    "no-auto-return") */
 typedef struct {
     int open;
+    int answered;                   /* the last heartbeat was answered "open" by the service (3.0 triple check: a step
+                                       passes only after such an answer; a slow, absent or refused answer leaves it 0) */
     int no_return;                  /* begun without an automatic return (accept_no_return): the window says so plainly */
     int pending, pending_s;         /* end with restore: the service answered that it puts the start values back by itself after
                                        its quiet wait (a reset a moment ago, or it has just started), in about pending_s seconds */
     char token[40], pci[16], code[32], msg[1700], no_return_why[600];
+    char sid[24];                   /* the session's public id (begin's "id"; never secret, "" = an older service) */
+    int kept;                       /* begin: the service noted the session on its disk (kept_on_disk), so a restart of the
+                                       service still knows it and its automatic return (0: it would be forgotten) */
 } gtune_session;
 int  gtune_session_begin(const gtune_status *st, int idx, gtune_session *s, int override_lact, int accept_no_return);
 int  gtune_session_heartbeat(const gtune_status *st, gtune_session *s);
 int  gtune_session_end(const gtune_status *st, gtune_session *s, int restore_start);
-/* after an end whose return is pending (s->pending): wait at most wait_s for the service's return on the card at pci.
-   1 = the start values are back (msg: the service's words), 0 = the return FAILED (msg says why), -1 = not over in time */
-int  gtune_session_outcome(const gtune_status *st, const char *pci, int wait_s, char *msg, size_t n);
+/* after an end whose return is pending (s->pending), or a session the service ended itself: wait at most wait_s for the
+   service's return of the session sid ("" = any) on the card at pci. 1 = the start values are back (msg: the service's
+   words), 0 = the return FAILED (msg says why), -1 = not over in time, or the service shows no outcome of it (it
+   restarted, or another session's return replaced it: SRS cannot say; 3.0 triple check) */
+int  gtune_session_outcome(const gtune_status *st, const char *pci, const char *sid, int wait_s, char *msg, size_t n);
 /* the LACT fingerprint: before a change, a copy of LACT's settings file (only when it differs from the last copy of this
    boot) under ~/.local/share/srs/lact-backups. 0 = kept (or no LACT file), -1 = could not be written */
 int  gtune_lact_backup(void);

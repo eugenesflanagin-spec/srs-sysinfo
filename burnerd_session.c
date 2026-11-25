@@ -47,19 +47,23 @@ typedef struct {
     int postponed;                  /* the return fell due but waited for quiet (a reset, or the service had just started) */
     char wait_code[32], wait_why[600];     /* the last such reason */
     char why_return[120];           /* why the return is made: "no heartbeat for 20 s", "its client asked" */
+    char pub[BS_PUB_LEN + 1];       /* a public id of this session (not secret, unlike the token): in "last_return", so a
+                                       client can tell its own return's outcome from another session's (3.0 triple check) */
+    long long due_since_boot_ms;    /* due_since_ms on CLOCK_BOOTTIME, kept on disk (0 = not due yet) */
 } bs_session;
 
 static struct {
     char root[200], dir[240], boot[64];
     long owner;
     int hb_ms, quiet_ms, test, disk;   /* disk: the state folder can be used */
+    int pause_ms;                      /* (the test build: SRS_BURNERD_TEST_RETURN_PAUSE_MS) */
     long long stale_ms, giveup_ms;
     void (*gates)(bd_gates *g);
-} C = { "", "", "", 0, BS_HEARTBEAT_TIMEOUT_MS, RW_QUIET_MS, 0, 0, BS_STALE_MS, BS_GIVE_UP_MS, NULL };
+} C = { "", "", "", 0, BS_HEARTBEAT_TIMEOUT_MS, RW_QUIET_MS, 0, 0, 0, BS_STALE_MS, BS_GIVE_UP_MS, NULL };
 
 static pthread_mutex_t slk = PTHREAD_MUTEX_INITIALIZER;
 static bs_session S;
-static struct { int have, ok; char pci[16], token[BD_TOKEN_LEN + 1], msg[1500]; long long mono_ms; } last;
+static struct { int have, ok; char pci[16], token[BD_TOKEN_LEN + 1], pub[BS_PUB_LEN + 1], msg[1500]; long long mono_ms; } last;
 static long long svc_start_ms;
 static struct { int used; char pci[16]; unsigned vid, did, svid, sdid; bs_values v; } starts[BC_MAXGPU];
 static pthread_t th;
@@ -197,6 +201,9 @@ typedef struct {
     long long hb_boot_ms;           /* heartbeat_boottime_ms: the last heartbeat, CLOCK_BOOTTIME */
     int have_hb;
     int override_lact, no_return;
+    int given_up;                   /* the session had been given up (its client gone) when this was written: its return was due */
+    long long due_boot_ms;          /* due_since_boottime_ms: when its return first fell due (CLOCK_BOOTTIME), 0 = not yet */
+    char pub[BS_PUB_LEN + 1];       /* id: its public id ("" = a record of an older service) */
     bs_values v;
 } rec;
 
@@ -215,8 +222,8 @@ static int rec_parse(char *buf, rec *r, char *why, size_t wn)
         if (line[0] == '#' || !line[0]) continue;
         if (sscanf(line, "%23s = %79s", k, val) != 2) { snprintf(why, wn, "a line is not \"name = value\""); return -1; }
         if (!strcmp(k, "boot")) snprintf(r->boot, sizeof r->boot, "%s", val);
-        else if (!strcmp(k, "returning") || !strcmp(k, "override_lact") || !strcmp(k, "no_return")) {
-            if (yes_line(val, k[0] == 'r' ? &r->returning : k[0] == 'o' ? &r->override_lact : &r->no_return)) {
+        else if (!strcmp(k, "returning") || !strcmp(k, "override_lact") || !strcmp(k, "no_return") || !strcmp(k, "given_up")) {
+            if (yes_line(val, k[0] == 'r' ? &r->returning : k[0] == 'o' ? &r->override_lact : k[0] == 'g' ? &r->given_up : &r->no_return)) {
                 snprintf(why, wn, "the line %.23s is not 1", k);
                 return -1;
             }
@@ -228,6 +235,16 @@ static int rec_parse(char *buf, rec *r, char *why, size_t wn)
             if (errno || *e || u >= 4294967295ULL) { snprintf(why, wn, "the user id is not valid"); return -1; }
             r->uid = (unsigned)u;
             r->have_uid = 1;
+        } else if (!strcmp(k, "id")) {   /* (3.0 triple check; an older record has none) */
+            if (strlen(val) != BS_PUB_LEN || strspn(val, "0123456789abcdef") != BS_PUB_LEN) { snprintf(why, wn, "the session's id is not valid"); return -1; }
+            snprintf(r->pub, sizeof r->pub, "%s", val);
+        } else if (!strcmp(k, "due_since_boottime_ms")) {
+            long long b;
+            if (val[0] < '0' || val[0] > '9') { snprintf(why, wn, "the time the return fell due is not a whole number"); return -1; }
+            errno = 0;
+            b = strtoll(val, &e, 10);
+            if (errno || *e || b < 0) { snprintf(why, wn, "the time the return fell due is not valid"); return -1; }
+            r->due_boot_ms = b;
         } else if (!strcmp(k, "heartbeat_boottime_ms")) {
             long long b;
             if (val[0] < '0' || val[0] > '9') { snprintf(why, wn, "the time of the last heartbeat is not a whole number"); return -1; }
@@ -294,6 +311,11 @@ static int session_save(int returning)
                  S.token, S.uid, S.pci, S.card, S.vid, S.did, S.svid, S.sdid, &S.start);
 #define ADD(...) do { if (l < sizeof body) l += (size_t)snprintf(body + l, sizeof body - l, __VA_ARGS__); } while (0)
     ADD("heartbeat_boottime_ms = %lld\n", S.hb_boot_ms);
+    if (S.pub[0]) ADD("id = %s\n", S.pub);
+    /* 3.0 triple check: a session that was given up keeps that (and when its return first fell due) across a restart:
+       it is not revived as open, and its bound of BS_GIVE_UP_MS does not start again */
+    if (S.state != BS_ACTIVE) ADD("given_up = 1\n");
+    if (S.state != BS_ACTIVE && S.due_since_boot_ms > 0) ADD("due_since_boottime_ms = %lld\n", S.due_since_boot_ms);
     if (S.override_lact) ADD("override_lact = 1\n");
     if (S.no_return) ADD("no_return = 1\n");
     if (returning) ADD("returning = 1\n");
@@ -340,6 +362,7 @@ void bs_configure(const bs_conf *c)
     C.hb_ms = c->heartbeat_ms > 0 ? c->heartbeat_ms : BS_HEARTBEAT_TIMEOUT_MS;
     C.quiet_ms = c->quiet_ms > 0 ? c->quiet_ms : RW_QUIET_MS;
     C.test = c->test_build;
+    C.pause_ms = c->test_build ? c->test_return_pause_ms : 0;
     C.stale_ms = c->stale_ms > 0 ? c->stale_ms : BS_STALE_MS;
     C.giveup_ms = c->giveup_ms > 0 ? c->giveup_ms : BS_GIVE_UP_MS;
     C.gates = c->gates;
@@ -384,6 +407,54 @@ void bs_load(void)
         drop_file(path);
         return;
     }
+    if (!r.returning && r.given_up) {
+        /* 3.0 triple check: a session that had been given up (its client gone) when the service stopped: its return was
+           already due, so it is NOT revived as open, and its bound runs on from when the return first fell due (or, before
+           that, from its last heartbeat): within the bound, the return is made after the quiet wait; past it, it is given up */
+        long long now_b = boot_ms(), from = r.due_boot_ms ? r.due_boot_ms : r.hb_boot_ms;
+        char st[200], du[24];
+        vtext(&r.v, st, sizeof st);
+        if (!r.have_hb || now_b < from || now_b - from >= C.giveup_ms) {
+            pthread_mutex_lock(&slk);
+            memset(&last, 0, sizeof last);
+            last.have = 1;
+            snprintf(last.pci, sizeof last.pci, "%s", r.pci);
+            snprintf(last.token, sizeof last.token, "%s", r.token);
+            snprintf(last.pub, sizeof last.pub, "%s", r.pub);
+            snprintf(last.msg, sizeof last.msg, "the start values (%s) were NOT put back: the session had been given up, and its return waited "
+                     "longer than %s (srs-burnerd was stopped meanwhile). It does not try any more; check the card", st, dur(C.giveup_ms, du, sizeof du));
+            last.mono_ms = mono_ms();
+            pthread_mutex_unlock(&slk);
+            slog(3, "TUNING SESSION OF USER ID %u ON THE CARD AT PCI %s: it had been given up, and its return waited longer than %s (srs-burnerd "
+                    "was stopped meanwhile). The start values (%s) are NOT put back automatically. Check the card (burner status)", r.uid, r.pci,
+                 dur(C.giveup_ms, du, sizeof du), st);
+            drop_file(path);
+            return;
+        }
+        pthread_mutex_lock(&slk);
+        memset(&S, 0, sizeof S);
+        S.state = BS_RETURN_DUE;
+        snprintf(S.token, sizeof S.token, "%s", r.token);
+        snprintf(S.pub, sizeof S.pub, "%s", r.pub);
+        S.uid = r.uid;
+        snprintf(S.pci, sizeof S.pci, "%s", r.pci);
+        snprintf(S.card, sizeof S.card, "%s", r.card);
+        S.vid = r.vid; S.did = r.did; S.svid = r.svid; S.sdid = r.sdid;
+        S.start = r.v;
+        S.override_lact = r.override_lact;
+        S.no_return = r.no_return;
+        if (S.no_return) snprintf(S.no_return_why, sizeof S.no_return_why, "begun without an automatic return (the user confirmed it)");
+        S.begun_ms = S.last_hb_ms = S.gone_ms = S.next_try_ms = mono_ms();
+        S.hb_boot_ms = S.saved_hb_boot_ms = r.hb_boot_ms;
+        S.due_since_boot_ms = from;
+        S.due_since_ms = mono_ms() - (now_b - from);
+        if (!S.due_since_ms) S.due_since_ms = 1;
+        snprintf(S.why_return, sizeof S.why_return, "its client had stopped answering before srs-burnerd restarted");
+        pthread_mutex_unlock(&slk);
+        slog(4, "a tuning session of user id %u on the card at PCI %s had been given up when srs-burnerd stopped: its start values are put back "
+                "after the quiet wait (it gives up %s after its return first fell due)", r.uid, r.pci, dur(C.giveup_ms, du, sizeof du));
+        return;
+    }
     if (!r.returning && (!r.have_hb || boot_ms() - r.hb_boot_ms > C.stale_ms || boot_ms() < r.hb_boot_ms)) {
         /* the service was stopped (systemctl stop, a crash it did not come back from) and starts again much later: its
            client is long gone and the card may have been changed since by anybody. Putting values back now, without
@@ -406,6 +477,7 @@ void bs_load(void)
         last.ok = 0;
         snprintf(last.pci, sizeof last.pci, "%s", r.pci);
         snprintf(last.token, sizeof last.token, "%s", r.token);
+        snprintf(last.pub, sizeof last.pub, "%s", r.pub);
         snprintf(last.msg, sizeof last.msg, "the start values (%s) were NOT put back for sure: srs-burnerd stopped while it was putting them back "
                  "(a write that hung, or a restart). It does not try again; check the card", st);
         last.mono_ms = mono_ms();
@@ -419,6 +491,7 @@ void bs_load(void)
     memset(&S, 0, sizeof S);
     S.state = BS_ACTIVE;
     snprintf(S.token, sizeof S.token, "%s", r.token);
+    snprintf(S.pub, sizeof S.pub, "%s", r.pub);
     S.uid = r.uid;
     snprintf(S.pci, sizeof S.pci, "%s", r.pci);
     snprintf(S.card, sizeof S.card, "%s", r.card);
@@ -508,6 +581,16 @@ void bs_forget_start(const bc_card *g)
     pthread_mutex_unlock(&slk);
 }
 
+/* the return falls due now (slk held): noted once, on both clocks, and kept on disk with the session (3.0 triple check:
+   a restart does not start its bound again) */
+static void due_now(long long now)
+{
+    if (S.due_since_ms) return;
+    S.due_since_ms = now ? now : 1;
+    S.due_since_boot_ms = boot_ms();
+    session_save(0);
+}
+
 /* ------------------------------------------------------------------ the gate for changes */
 
 /* when the return is due next (monotonic ms; slk held) */
@@ -568,6 +651,16 @@ int bs_write_gate(const bd_ctx *ctx, const bd_request *rq, const char **code, ch
     return rc;
 }
 
+/* a change that named the open session has ended (bd_write, at its end): it counts as a heartbeat again (3.0 triple check:
+   a write that took long - it waits up to 30 s for another change - does not leave its own session without one) */
+void bs_write_seen(const bd_ctx *ctx, const bd_request *rq)
+{
+    if (ctx->internal || !rq->has_session) return;
+    pthread_mutex_lock(&slk);
+    if (S.state == BS_ACTIVE && !strcmp(rq->session, S.token) && (ctx->uid == S.uid || ctx->uid == 0) && !strcmp(rq->pci, S.pci)) heartbeat_now();
+    pthread_mutex_unlock(&slk);
+}
+
 /* ------------------------------------------------------------------ the return */
 /* the fields of one of this service's own answers (bd_write's): ok, code, error (JSON escapes undone) */
 static void ans_fields(const char *a, int *ok, char *code, size_t cn, char *msg, size_t mn)
@@ -618,6 +711,10 @@ static int mark_returning(void *arg)
     pthread_mutex_lock(&slk);
     if (S.state == BS_RETURNING && !strcmp(S.token, token)) rc = session_save(1);
     pthread_mutex_unlock(&slk);
+    if (!rc && C.test && C.pause_ms > 0) {   /* (the test build only: a moment between the note and the first write) */
+        struct timespec ts = { C.pause_ms / 1000, (long)(C.pause_ms % 1000) * 1000000L };
+        nanosleep(&ts, NULL);
+    }
     return rc;
 }
 
@@ -658,8 +755,11 @@ static int return_check(const bc_card *g, const bs_values *v, const bp_limits *L
 
 /* one try to put s's start values back on its card, as the service's own change through every check ("test anyway"
    only when the session was begun with it). 0 = done (or nothing to do); -1 = refused or failed: the one attempt is
-   spent (*code_out); 1 = refused for a passing reason with nothing written (*code_out): tried again later */
-static int do_return(const bs_session *s, char *out, size_t on, const char **code_out)
+   spent (*code_out); 1 = refused for a passing reason with nothing written (*code_out): tried again later. *unspent = 1
+   when the writes had begun (the record says "returning = 1") but none reached the driver (a GPU reset or the card going
+   to sleep in the moment between the checks and the first write; 3.0 triple check): the record must be written again
+   without it before the attempt counts as not spent */
+static int do_return(const bs_session *s, char *out, size_t on, const char **code_out, int *unspent)
 {
     bc_card cards[BC_MAXGPU], *g = NULL;
     bd_request rq;
@@ -670,6 +770,7 @@ static int do_return(const bs_session *s, char *out, size_t on, const char **cod
     int n, i, ok = 0, diff = 0;
     static const char *const left = " The card was left as it is";
     *code_out = NULL;
+    *unspent = 0;
     n = bc_cards(C.root, cards, BC_MAXGPU, 0);   /* never woken */
     for (i = 0; i < n; i++) if (!strcmp(cards[i].pci, s->pci)) g = &cards[i];
     vtext(&s->start, st, sizeof st);
@@ -720,6 +821,15 @@ static int do_return(const bs_session *s, char *out, size_t on, const char **cod
         *code_out = passing(code);
         return 1;
     }
+    /* 3.0 triple check: the writes had begun, but the first one never reached the driver - the kernel reported a GPU
+       reset of this card, or the card went to sleep, in the moment between the checks and that write. Nothing changed
+       on the card: a passing reason too (the record is written again without "returning = 1" first) */
+    if (!ok && ctx.writes_started && !ctx.writes_reached && (ctx.unreached_err == ECANCELED || ctx.unreached_err == EHOSTDOWN)) {
+        snprintf(out, on, "%s", msg);
+        *code_out = ctx.unreached_err == ECANCELED ? "reset-wait" : "asleep";
+        *unspent = 1;
+        return 1;
+    }
     if (!ok) {
         snprintf(out, on, "the start values (%s) were NOT put back: the GPU service's own checks refused it, or it failed (%s): %s. Nothing more is "
                           "tried (the card read %s before the attempt)", st, code[0] ? code : "?", msg, vt);
@@ -735,18 +845,22 @@ static int do_return(const bs_session *s, char *out, size_t on, const char **cod
 /* a try was refused for a passing reason (nothing written; slk NOT held): the session waits for the next quiet wait and
    tries again - unless it has waited C.giveup_ms since the return first fell due: then the attempt is spent (FAILED,
    said loudly). 1 = it waits; 0 = given up (the caller finishes it with the text in out) */
-static int wait_again(const bs_session *s, const char *code, const char *why, char *out, size_t on)
+static int wait_again(const bs_session *s, const char *code, const char *why, int unspend, char *out, size_t on)
 {
     long long now = mono_ms();
-    int same, waits = 0;
+    int same, waits = 0, saved = 1;
     char st[200], du[24];
     vtext(&s->start, st, sizeof st);
     pthread_mutex_lock(&slk);
     if (S.state == BS_RETURNING && !strcmp(S.token, s->token)) {
-        if (!S.due_since_ms) S.due_since_ms = now;
+        due_now(now);
         if (now - S.due_since_ms < C.giveup_ms) {
             same = !strcmp(S.wait_code, code);
             S.state = BS_RETURN_DUE;
+            /* the record again, without "returning = 1" (3.0 triple check: when the writes had begun but none reached the
+               driver, the one attempt is not spent - only once the record says so; if it cannot, the attempt stays spent) */
+            saved = !session_save(0) || !unspend;
+            if (saved) {
             S.next_try_ms = now + C.quiet_ms;
             S.tries++;
             snprintf(S.wait_code, sizeof S.wait_code, "%s", code);
@@ -755,11 +869,15 @@ static int wait_again(const bs_session *s, const char *code, const char *why, ch
             if (!same)   /* once per reason, not every quiet wait */
                 slog(4, "tuning session of user id %u on the card at PCI %s: the start values (%s) cannot be put back now (%s: %s). Nothing was "
                         "written; srs-burnerd tries again after each quiet wait, for at most %s", S.uid, S.pci, st, code, why, dur(C.giveup_ms, du, sizeof du));
+            } else S.state = BS_RETURNING;
         }
     }
     pthread_mutex_unlock(&slk);
-    if (!waits) snprintf(out, on, "the start values (%s) were NOT put back: for %s the GPU service could not write them (last: %s). It "
-                                  "does not try any more. The card was left as it is", st, dur(C.giveup_ms, du, sizeof du), why);
+    if (!waits && !saved)
+        snprintf(out, on, "the start values (%s) were NOT put back: nothing reached the driver (%s), but the GPU service could not note in its "
+                          "state folder that its one attempt is not spent, so it does not try again. The card was left as it is", st, why);
+    else if (!waits) snprintf(out, on, "the start values (%s) were NOT put back: for %s the GPU service could not write them (last: %s). It "
+                                       "does not try any more. The card was left as it is", st, dur(C.giveup_ms, du, sizeof du), why);
     return waits;
 }
 
@@ -772,6 +890,7 @@ static void finish(const bs_session *s, int ok, const char *text)
     last.ok = ok;
     snprintf(last.pci, sizeof last.pci, "%s", s->pci);
     snprintf(last.token, sizeof last.token, "%s", s->token);
+    snprintf(last.pub, sizeof last.pub, "%s", s->pub);
     snprintf(last.msg, sizeof last.msg, "%s (%s)", text, s->why_return);
     last.mono_ms = mono_ms();
     if (!strcmp(S.token, s->token)) { memset(&S, 0, sizeof S); session_drop_file(); }
@@ -793,6 +912,7 @@ static void *session_main(void *arg)
             S.state = BS_ORPHANED;
             S.gone_ms = now;
             snprintf(S.why_return, sizeof S.why_return, "its client sent no heartbeat for %d s", C.hb_ms / 1000);
+            session_save(0);   /* given up: kept so on disk (3.0 triple check: a restart does not revive it as open) */
             slog(4, "the client of the tuning session on the card at PCI %s (user id %u) stopped answering (no heartbeat for %d s): the start "
                     "values are put back after the quiet wait", S.pci, S.uid, C.hb_ms / 1000);
         }
@@ -800,15 +920,17 @@ static void *session_main(void *arg)
             due = now >= svc_start_ms + C.quiet_ms && rw_quiet_left_ms(S.pci) <= 0;
             /* the bound of the return starts when it first falls due, also when it is only postponed (3.0 phase 6 review
                3: a card reset more often than every quiet wait would otherwise keep it waiting for ever) */
-            if (!S.due_since_ms) S.due_since_ms = now;
-            if (!due && !S.postponed) {   /* once: postponed, nothing written */
+            due_now(now);
+            if (!due && !S.postponed) {   /* once per postponement: postponed, nothing written */
                 char du[24];
                 S.postponed = 1;
                 slog(4, "tuning session of user id %u on the card at PCI %s: its return is due but postponed - %s. Nothing is written "
                         "until there was quiet for %d s; it gives up after %s", S.uid, S.pci,
-                     now < svc_start_ms + C.quiet_ms ? "srs-burnerd has just started" : "the kernel keeps reporting GPU resets of this card",
+                     now < svc_start_ms + C.quiet_ms ? "srs-burnerd has just started"
+                                                     : "the kernel keeps reporting GPU resets of this card (or lost device events)",
                      C.quiet_ms / 1000, dur(C.giveup_ms, du, sizeof du));
             }
+            if (due) S.postponed = 0;   /* it is tried now: no longer postponed (3.0 triple check) */
             if (!due && now - S.due_since_ms >= C.giveup_ms) {   /* never quiet for the whole bound: given up, nothing written */
                 giveup = 1;
                 S.state = BS_RETURNING;
@@ -824,16 +946,16 @@ static void *session_main(void *arg)
             char st[200], du[24], text[700];
             vtext(&copy.start, st, sizeof st);
             snprintf(text, sizeof text, "the start values (%s) were NOT put back: for %s the GPU service never had the %d s of quiet it waits for "
-                     "before it writes (the kernel kept reporting GPU resets of this card). Nothing was written; it does not try any more. "
-                     "The card was left as it is", st, dur(C.giveup_ms, du, sizeof du), C.quiet_ms / 1000);
+                     "before it writes (the kernel kept reporting GPU resets of this card, or lost device events). Nothing was written; it does "
+                     "not try any more. The card was left as it is", st, dur(C.giveup_ms, du, sizeof du), C.quiet_ms / 1000);
             finish(&copy, 0, text);
         }
         if (due) {
             char text[1500], fin[1800];
             const char *code;
-            int rc = do_return(&copy, text, sizeof text, &code);
+            int unspent = 0, rc = do_return(&copy, text, sizeof text, &code, &unspent);
             if (rc != 1) finish(&copy, rc == 0, text);
-            else if (!wait_again(&copy, code, text, fin, sizeof fin)) finish(&copy, 0, fin);
+            else if (!wait_again(&copy, code, text, unspent, fin, sizeof fin)) finish(&copy, 0, fin);
         }
         nanosleep(&nap, NULL);
     }
@@ -858,20 +980,21 @@ void bs_stop_thread(void)
 }
 
 /* ------------------------------------------------------------------ the three requests */
-static void new_token(char *t, int *ok)
+static void new_hex(char *t, size_t bytes, int *ok)   /* bytes random bytes as 2 * bytes hex digits (t holds them and a 0) */
 {
     unsigned char r[BD_TOKEN_LEN / 2];
-    size_t got = 0;
-    int i;
+    size_t got = 0, i;
     *ok = 0;
-    while (got < sizeof r) {
-        ssize_t k = getrandom(r + got, sizeof r - got, 0);
+    if (bytes > sizeof r) return;
+    while (got < bytes) {
+        ssize_t k = getrandom(r + got, bytes - got, 0);
         if (k < 0) { if (errno == EINTR) continue; return; }
         got += (size_t)k;
     }
-    for (i = 0; i < (int)sizeof r; i++) snprintf(t + 2 * i, 3, "%02x", r[i]);
+    for (i = 0; i < bytes; i++) snprintf(t + 2 * i, 3, "%02x", r[i]);
     *ok = 1;
 }
+static void new_token(char *t, int *ok) { new_hex(t, BD_TOKEN_LEN / 2, ok); }
 
 static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
 {
@@ -880,7 +1003,7 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     bs_values sv;
     const char *code, *rcode;
     char msg[2600], st[200], rwhy[1200], du[24];
-    int n, i, tok, lact, override, rc;
+    int n, i, tok, lact, override, rc, kept;
     memset(&gt, 0, sizeof gt);
     bp_limits_default(&gt.limits);
     gt.limits_ok = 1;
@@ -934,6 +1057,7 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     }
     memset(&S, 0, sizeof S);
     new_token(S.token, &tok);
+    if (tok) new_hex(S.pub, BS_PUB_LEN / 2, &tok);   /* its public id (3.0 triple check) */
     if (!tok) { memset(&S, 0, sizeof S); bd_error(o, "busy", "the service could not make a session name (no random numbers); try again"); goto out; }
     S.state = BS_ACTIVE;
     S.uid = ctx->uid;
@@ -946,10 +1070,13 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     if (rc) snprintf(S.no_return_why, sizeof S.no_return_why, "%s", rwhy);
     S.begun_ms = S.last_hb_ms = mono_ms();
     S.hb_boot_ms = boot_ms();
-    session_save(0);
+    /* kept_on_disk: the record was really written (3.0 triple check: not only "a state folder exists") */
+    kept = C.disk && C.boot[0] && !session_save(0);
     vtext(&S.start, st, sizeof st);
     bd_puts(o, "{\"ok\":true,\"result\":{\"session\":");
     bd_jstr(o, S.token);
+    bd_puts(o, ",\"id\":");
+    bd_jstr(o, S.pub);
     bd_puts(o, ",\"pci\":");
     bd_jstr(o, S.pci);
     bd_puts(o, ",\"card\":");
@@ -958,7 +1085,7 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     bd_putf(o, ",\"heartbeat_every_s\":%d,\"heartbeat_timeout_s\":%d,\"quiet_wait_s\":%d,\"lact_running\":%s,\"override_lact\":%s,"
                "\"kept_on_disk\":%s,\"auto_return\":%s,\"auto_return_why\":",
             BS_HEARTBEAT_EVERY_MS / 1000, C.hb_ms / 1000, C.quiet_ms / 1000, lact ? "true" : "false", override ? "true" : "false",
-            C.disk && C.boot[0] ? "true" : "false", S.no_return ? "false" : "true");
+            kept ? "true" : "false", S.no_return ? "false" : "true");
     if (S.no_return) bd_jstr(o, S.no_return_why);
     else bd_puts(o, "null");
     bd_puts(o, ",\"note\":");
@@ -1015,7 +1142,7 @@ static void a_end(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     char text[1500];
     const char *code;
     long long now = mono_ms(), wait;
-    int rc;
+    int rc, unspent = 0;
     pthread_mutex_lock(&slk);
     if (mine(ctx, rq, o)) { pthread_mutex_unlock(&slk); return; }
     if (rq->restore == BD_RESTORE_KEEP) {
@@ -1034,28 +1161,34 @@ static void a_end(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     wait = rw_quiet_left_ms(S.pci);
     if (svc_start_ms + C.quiet_ms - now > wait) wait = svc_start_ms + C.quiet_ms - now;
     if (wait > 0) {   /* a reset was reported a moment ago (or the service has just started): the return waits for quiet */
+        char du[24];
         S.state = BS_RETURN_DUE;
         S.gone_ms = now;
-        S.due_since_ms = now;   /* its bound starts now (3.0 phase 6 review 3) */
         S.postponed = 1;
+        due_now(now);   /* its bound starts now (3.0 phase 6 review 3), kept on disk (3.0 triple check) */
+        slog(4, "tuning session of user id %u on the card at PCI %s: its client asked for the start values, but the return is postponed - %s. "
+                "Nothing is written until there was quiet for %d s; it gives up after %s", S.uid, S.pci,
+             svc_start_ms + C.quiet_ms > now ? "srs-burnerd has just started" : "the kernel reported a GPU reset of this card (or lost device events) a moment ago",
+             C.quiet_ms / 1000, dur(C.giveup_ms, du, sizeof du));
         bd_puts(o, "{\"ok\":true,\"result\":{\"restore\":\"start\",\"pending\":true,\"pci\":");
         bd_jstr(o, S.pci);
         bd_putf(o, ",\"in_s\":%lld,\"note\":", left_s(wait));
-        snprintf(text, sizeof text, "the kernel reported a GPU reset of this card a moment ago (or the service has just started): the GPU service puts the "
-                                    "start values back by itself after the quiet wait, in about %lld s. Ask status for the outcome", left_s(wait));
+        snprintf(text, sizeof text, "the kernel reported a GPU reset of this card or lost device events a moment ago (or the service has just started): "
+                                    "the GPU service puts the start values back by itself after the quiet wait, in about %lld s. Ask status for the outcome",
+                 left_s(wait));
         bd_jstr(o, text);
         bd_puts(o, "}}\n");
         pthread_mutex_unlock(&slk);
         return;
     }
     S.state = BS_RETURNING;   /* ("returning = 1" goes to disk only when the writes begin: mark_returning) */
-    S.due_since_ms = now;
+    due_now(now);
     copy = S;
     pthread_mutex_unlock(&slk);
-    rc = do_return(&copy, text, sizeof text, &code);
+    rc = do_return(&copy, text, sizeof text, &code, &unspent);
     if (rc == 1) {   /* refused for a passing reason, nothing written: the service tries again after the quiet wait */
         char fin[1800], du[24];
-        if (wait_again(&copy, code, text, fin, sizeof fin)) {
+        if (wait_again(&copy, code, text, unspent, fin, sizeof fin)) {
             bd_puts(o, "{\"ok\":true,\"result\":{\"restore\":\"start\",\"pending\":true,\"pci\":");
             bd_jstr(o, copy.pci);
             bd_putf(o, ",\"in_s\":%lld,\"note\":", left_s(C.quiet_ms));
@@ -1113,7 +1246,8 @@ void bs_status_json(bd_buf *o, unsigned uid)
         if (S.tries && S.state != BS_ACTIVE) bd_jstr(o, S.wait_why);
         else if (S.postponed && S.state != BS_ACTIVE) {   /* (3.0 phase 6 review 3) */
             char w[200];
-            snprintf(w, sizeof w, "%d s without a GPU reset of this card (nothing is written before that)", C.quiet_ms / 1000);
+            snprintf(w, sizeof w, "%d s without a GPU reset of this card or a lost device event, and %d s after the service started (nothing is "
+                                  "written before that)", C.quiet_ms / 1000, C.quiet_ms / 1000);
             bd_jstr(o, w);
         } else bd_puts(o, "null");
         bd_putf(o, ",\"return_gives_up_in_s\":");
@@ -1128,6 +1262,7 @@ void bs_status_json(bd_buf *o, unsigned uid)
         bd_jstr(o, last.pci);
         bd_putf(o, ",\"ago_s\":%lld,\"message\":", (now - last.mono_ms) / 1000);
         bd_jstr(o, last.msg);
+        if (last.pub[0]) { bd_puts(o, ",\"session_id\":"); bd_jstr(o, last.pub); }   /* (3.0 triple check: never the token) */
         bd_puts(o, "}");
     }
     pthread_mutex_unlock(&slk);

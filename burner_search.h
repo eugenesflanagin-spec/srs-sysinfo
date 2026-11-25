@@ -112,6 +112,10 @@ typedef struct {
     int kmsg_events;                /* the runner's own kernel-log events for this card during the step */
     int stopped;                    /* the user stopped the search */
     int session_lost;               /* SRS's GPU service ended the search's tuning session (it then returns by itself) */
+    int card_unknown;               /* SRS could not read the card's folder under /sys (not ENOENT: no file descriptor left,
+                                       ...), so it cannot tell whether the card stayed: no verdict (3.0 triple check) */
+    const char *unconfirmed;        /* NULL, or why the runner could not confirm after the test that the session was still
+                                       open and the card on the tested value: a pass then has no verdict (3.0 triple check) */
     const char *json;               /* the step test's last JSON line (gpu-burn --json), NULL = none */
 } bs_step_in;
 typedef struct {
@@ -119,7 +123,8 @@ typedef struct {
     const char *failure;            /* a short word ("" = passed): compute-errors, kernel-reset, service-reset, no-answer,
                                        device-lost, runtime-error, timeout, crash, card-gone, temperature-limit, stopped,
                                        not-started, setup-error, session-ended, refused, apply-failed, other-card-reset,
-                                       unknown-card-reset, service-restarted, service-gone, stuck */
+                                       unknown-card-reset, service-restarted, service-gone, stuck, card-unreadable,
+                                       session-unconfirmed, files-unwritable */
     char detail[300];               /* plain words */
     long errors, iterations;
     double seconds, gflops;         /* the step test's own numbers (-1 = not given) */
@@ -128,6 +133,20 @@ typedef struct {
 void bs_judge(const bs_step_in *in, bs_step_out *out);
 /* the label of a failure word, for tables ("wrong results", "GPU reset", ...) */
 const char *bs_failure_words(const char *failure);
+
+/* SRS's GPU service's reset watch, read twice (3.0 triple check: these decisions of the runner, unit-tested). Did the
+   service restart between the two reads? Another start id (when both reads have one), or a reset count or an event
+   count (seen; -1 = not given) lower than the earlier one. 1 = it restarted */
+int bs_svc_restarted(long last_resets, long last_seen, const char *last_id, long resets, long seen, const char *id);
+/* the events of one gpu_reset_events answer (srs-burnerd's JSON line) from since_boot_s on (seconds since the PC
+   started; an event before it is not counted): *mine = this card's (pci), those that name no card and lost events,
+   *others = another card's, *kept = every event the answer holds. 0 = read; -1 = not an answer SRS understands */
+int bs_reset_events(const char *answer, const char *pci, double since_boot_s, int *mine, int *others, int *kept);
+/* which card `seen` new resets were about: bad = the events could not be asked; m, o, kept as bs_reset_events gave them.
+   A reset of this card: *mine. When SRS cannot tell (bad, the service's list of its last kept_max is full, or fewer
+   events of another card came back than were counted) and none is this card's: *unclear - unless the PC has one
+   graphics card only (one_gpu): then they are this card's (*mine, *pinned = 1). Else only another card's: *others */
+void bs_svc_pin(long seen, int bad, int m, int o, int kept, int kept_max, int one_gpu, int *mine, int *others, int *unclear, int *pinned);
 
 /* the suggestion from the deepest value that passed (have_good = 0: none passed). 1 = *out is the suggestion (the
    margin stepped back, never past the suggested floor or the neutral value); 0 = none (why says why) */

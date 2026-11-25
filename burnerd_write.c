@@ -116,6 +116,8 @@ typedef struct {
     char done[400];                 /* the writes, for the log line */
     size_t dn;
     int power_failed;               /* a power1_cap write reached the driver and failed: the limit may have moved anyway */
+    int reached;                    /* a write reached the driver (it was opened and written to) */
+    int unreached_err;              /* the first write stopped before the driver: its errno (ECANCELED, EHOSTDOWN, ...) */
 } wr_log;
 
 typedef struct {
@@ -156,6 +158,7 @@ static int write_one(const wr_card *w, int file, const char *text, wr_log *L, in
     else if ((fd = openat(dir, file == BPF_OD ? "pp_od_clk_voltage" : "power1_cap", O_WRONLY | O_CLOEXEC | O_NOCTTY | O_NOFOLLOW)) < 0) err = errno;
     else {
         if (reached) *reached = 1;
+        L->reached = 1;
         r = write(fd, text, l);
         if (r < 0) err = errno;
         else if ((size_t)r != l) err = EIO;
@@ -164,6 +167,7 @@ static int write_one(const wr_card *w, int file, const char *text, wr_log *L, in
            above it: a failure there leaves the limit moved */
         if (err && file == BPF_POWER) L->power_failed = 1;
     }
+    if (err && !L->reached && !L->unreached_err && !(reached && *reached)) L->unreached_err = err;   /* (3.0 triple check) */
     bd_puts(L->o, L->first ? "" : ",");
     L->first = 0;
     bd_puts(L->o, "{\"file\":");
@@ -402,7 +406,7 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     struct stat sb;
     wr_log L;
     bp_carry carry[BP_MAX_CARRY];
-    int lact, failed = 0, committed = 0, staged = 0, nc = 0, rc, n, i, found = 0, after_read = 1, noted = 0;
+    int lact, failed = 0, committed = 0, staged = 0, nc = 0, rc, n, i, found = 0, after_read = 1, noted = 0, gated = 0;
     o->n = 0;
     o->full = 0;
     memset(&L, 0, sizeof L);
@@ -419,6 +423,7 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     if (!bd_writes_allowed(&gt, &code, msg, sizeof msg)) { bd_error(o, code, msg); goto out; }
     /* the tuning session (phase 5): only a request that names the open session may change its card */
     if (bs_write_gate(ctx, rq, &code, msg, sizeof msg)) { bd_error(o, code, msg); goto out; }
+    gated = 1;
     /* the quiet wait: nothing is written to a card for 15 s after the kernel reported a reset of it (design 4.6) */
     {
         long long q = rw_quiet_left_ms(rq->pci);
@@ -436,9 +441,11 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                                      "stop it first: sudo systemctl disable --now tux-burnerd.service");
         goto out;
     }
-    if (bc_corectrl_running(ctx->root)) {
-        bd_error(o, "other-service", "CoreCtrl's helper is running. Two programs must not change the same card's settings; quit CoreCtrl "
-                                     "(and stop its helper) first");
+    if ((rc = bc_corectrl_running(ctx->root))) {
+        if (rc < 0) bd_error(o, "other-service", "the GPU service cannot read the list of running programs (/proc), so it cannot tell whether "
+                                                 "CoreCtrl's helper runs; nothing was changed");
+        else bd_error(o, "other-service", "CoreCtrl's helper is running. Two programs must not change the same card's settings; quit CoreCtrl "
+                                          "(and stop its helper) first");
         goto out;
     }
     /* the card: found among the service's own list (never woken), then held open */
@@ -477,6 +484,8 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     /* "how it was" (phase 5): the card's values right before SRS's first change since the PC started */
     if (plan.n) noted = bs_note_start(&before) == 1;
     rc = run_plan(&W, rq, &before, &gt.limits, &plan, &L, &committed, &staged, &nc, carry, why, sizeof why);
+    ctx->writes_reached = L.reached;
+    ctx->unreached_err = L.unreached_err;
     if (rc) failed = rc == -3 ? 3 : 2;
     /* nothing of this first change reached the card (refused before the commit, or by the driver while staging): the
        note is taken back, so a later first change does not go back to it (design 7.w item 15) */
@@ -581,6 +590,7 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         snprintf(ctx->log, sizeof ctx->log, "user %u: %s on %s (PCI %s)%s: %s; read back as written", ctx->uid, bd_method_name(rq->method),
                  before.card, before.pci, lact ? " while LACT runs (override_lact)" : "", L.done);
 out:
+    if (gated) bs_write_seen(ctx, rq);   /* the end of a change that named the session: a heartbeat too (3.0 triple check) */
     bc_close_dirs(&W.d);
     bd_write_unlock();
 }

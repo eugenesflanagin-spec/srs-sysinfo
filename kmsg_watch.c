@@ -73,17 +73,23 @@ static const struct { const char *kind, *a, *b; } kw_rows[] = {
     { "gpu-reset",      "Engine reset",                  NULL },          /* xe */
 };
 
-/* "0000:03:00.0" anywhere in the line (NVIDIA writes "PCI:0000:01:00", with no function number) */
-static void find_pci(const char *s, char *out, size_t n)
+/* "0000:03:00.0" anywhere in the line (NVIDIA writes "PCI:0000:01:00", with no function number). The domain is 4 to 8
+   hex digits, taken whole from where its digits begin (3.0 triple check: "10000:03:00.0" is not "0000:03:00.0") */
+static void find_pci(const char *line, char *out, size_t n)
 {
+    const char *s;
     out[0] = 0;
-    for (; *s; s++) {
-        int i, ok = 1;
-        static const char shape[] = "hhhh:hh:hh";
-        for (i = 0; shape[i] && ok; i++) ok = shape[i] == 'h' ? isxdigit((unsigned char)s[i]) != 0 : s[i] == ':';
+    for (s = line; *s; s++) {
+        int i, d = 0, ok = 1;
+        const char *b;
+        if (s > line && isxdigit((unsigned char)s[-1])) continue;   /* not the start of a run of hex digits */
+        while (d < 9 && isxdigit((unsigned char)s[d])) d++;
+        if (d < 4 || d > 8 || s[d] != ':') continue;
+        b = s + d;   /* ":hh:hh" */
+        for (i = 0; i < 6 && ok; i++) ok = i == 0 || i == 3 ? b[i] == ':' : isxdigit((unsigned char)b[i]) != 0;
         if (!ok) continue;
-        if (s[10] == '.' && s[11] >= '0' && s[11] <= '7' && !isxdigit((unsigned char)s[12])) i = 12;
-        else if (!isxdigit((unsigned char)s[10]) && s[10] != '.') i = 10;
+        if (b[6] == '.' && b[7] >= '0' && b[7] <= '7' && !isxdigit((unsigned char)b[8])) i = d + 8;
+        else if (!isxdigit((unsigned char)b[6]) && b[6] != '.') i = d + 6;
         else continue;
         if ((size_t)i >= n) return;
         memcpy(out, s, (size_t)i);
@@ -196,10 +202,15 @@ static void take_line(kw *k, const char *raw)
         }
         return;
     }
-    if (has(m, "VRAM is lost")) {   /* part of the reset that is already listed: mark it, no line of its own */
+    if (has(m, "VRAM is lost")) {   /* part of the reset that is already listed: mark it, no line of its own (but counted) */
         int i;
         for (i = k->nev - 1; i >= 0; i--)
-            if (!strncmp(k->ev[i].kind, "gpu-reset", 9) && (!pci[0] || !k->ev[i].pci[0] || !strcmp(pci, k->ev[i].pci))) { k->ev[i].vram_lost = 1; return; }
+            if (!strncmp(k->ev[i].kind, "gpu-reset", 9) && (!pci[0] || !k->ev[i].pci[0] || !strcmp(pci, k->ev[i].pci))) {
+                kw_event *f;
+                k->ev[i].vram_lost = 1;
+                if ((f = count(k, k->ev[i].pci))) *f = k->ev[i];
+                return;
+            }
     }
     if (!strcmp(kind, "gpu-reset")) {   /* one reset is several lines (begin, MODE1 reset, GPU mode1 reset): one event */
         int i;
@@ -210,6 +221,9 @@ static void take_line(kw *k, const char *raw)
             if (!strcmp(r->kind, "gpu-reset-done")) break;   /* that reset is over: this is a new one */
             if (strcmp(r->kind, "gpu-reset")) continue;
             if (!r->detail[0]) snprintf(r->detail, sizeof r->detail, "%s", detail);
+            /* 3.0 triple check: one event, but the line is counted - a second reset within 10 s is not lost, and a quiet
+               wait that counts this card's lines ends 15 s after the LAST one */
+            { kw_event *f = count(k, r->pci); if (f) *f = *r; }
             return;
         }
     }
@@ -241,6 +255,10 @@ kw *kw_open(char *why, size_t wn)
     kw *k = calloc(1, sizeof *k);
     if (why && wn) why[0] = 0;
     if (!k) { if (why) snprintf(why, wn, "out of memory"); return NULL; }
+    {   /* 3.0 triple check: the made-up kernel log only in a test (SRS_TESTING=1), as every other seam */
+        const char *ts = getenv("SRS_TESTING");
+        if (!ts || strcmp(ts, "1")) t = NULL;
+    }
     if (t && *t) {   /* tests: a text file, read from its start (seeking to the end would see nothing) and followed */
         k->fd = open(t, O_RDONLY | O_CLOEXEC);
     } else {
@@ -384,6 +402,20 @@ void kw_summary(const kw *k, const char *pci, char *out, size_t n)
                      l ? ")" : "", c, c == 1 ? "" : "s");
         } else snprintf(out, n, "%ld kernel-log line%s for this card (older lines no longer kept)", c, c == 1 ? "" : "s");
     }
+}
+
+int kw_print_card(FILE *f, const kw *k, const char *pci)
+{
+    const kw_event *ev, *fe;
+    int i, ne = kw_events(k, &ev), n = 0;
+    long c = kw_count_card(k, pci);
+    if (!k || c <= 0) return 0;
+    for (i = 0; i < ne; i++) if (kw_event_for(&ev[i], pci)) { fprintf(f, "  %5.1f s  %s\n", ev[i].t_s, ev[i].text); n++; }
+    if (!kw_kept_card(k, pci) && (fe = kw_first_card(k, pci))) {   /* all pushed out by newer lines: its first one (review 3) */
+        fprintf(f, "  %5.1f s  %s\n  (%ld kernel-log line%s for this card in all; older lines no longer kept)\n", fe->t_s, fe->text, c, c == 1 ? "" : "s");
+        n++;
+    }
+    return n;
 }
 
 void kw_close(kw *k)

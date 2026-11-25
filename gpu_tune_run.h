@@ -27,6 +27,12 @@
  *      so the search ends within about 30 s (no verdict: nothing can put the card back then, which is said plainly);
  *   8. a step test that does not end even after SIGKILL (stuck in the graphics driver): a failure ("stuck").
  * Not used: the system journal (needs a group the user may not be in, and a library), debugfs (root only).
+ * A pass counts only when, after the step test ended, a heartbeat of the session is answered "open", the service's
+ * reset watch was read and the card reads the tested value (3.0 triple check: else no verdict, session-unconfirmed).
+ * No value is ever sent without the session: once the service has ended it, nothing more is sent. A search does not
+ * start when the service's reset watch does not listen (unless without_watch), when the service could not keep the
+ * session on its disk, or when one of its folders cannot take a file; a file that cannot be written during the
+ * search ends it without a verdict (files-unwritable).
  *
  * After a failure nothing is written until both reset watches were quiet for 15 s; then the card is stepped back to
  * the last value that passed (through the session), the final check runs at the suggestion, and the session ends with
@@ -51,7 +57,8 @@
  * arguments, and SRS_BURNER_STEP=VALUE in its environment), SRS_TEST_STEP_NO_PCI=1 leaves --pci out (lavapipe has no
  * PCI address), SRS_TEST_SEARCH_QUIET_MS and SRS_TEST_SEARCH_GRACE_S shorten the quiet wait and the grace,
  * SRS_TEST_STEP_STUCK_S=N takes a step test the runner killed with SIGKILL for stuck in the driver for N s,
- * SRS_TEST_GONE_BEFORE=V makes the card count as gone just before the step at V. In a test the
+ * SRS_TEST_GONE_BEFORE=V makes the card count as gone just before the step at V, SRS_TEST_CARD_UNREADABLE=V as unreadable
+ * from the step at V on, SRS_TEST_STEP_NOPIPE=1 as if no pipe for the step test could be made. In a test the
  * real step test runs only with SRS_GPU_SOFTWARE_ONLY=1 and SRS_TEST_KMSG set (a software renderer and a made-up
  * kernel log), and the runner reads the kernel log only from SRS_TEST_KMSG.
  *
@@ -72,6 +79,8 @@ typedef struct {
     int deep_ok;                    /* the user typed the last value of a search past the suggested floor */
     int events;                     /* JSON event lines on standard output instead of plain text */
     int plan_only;                  /* show what the search would do; change nothing */
+    int without_watch;              /* --without-service-watch: search although SRS's GPU service's reset watch does not
+                                       listen (less safe, said plainly; the window never offers it; 3.0 triple check) */
     char run_id[64];                /* "" = made from the date (the window names its run so it can follow it) */
 } gtr_opts;
 

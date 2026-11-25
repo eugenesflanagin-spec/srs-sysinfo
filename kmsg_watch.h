@@ -5,13 +5,15 @@
  * was hit may be the desktop (the window manager), not the test. The kernel log is where that is written.
  *
  * Read-only: /dev/kmsg is opened for reading, at its end (only lines that appear after the start count). Nothing is
- * ever written to it. Tests set SRS_TEST_KMSG=<file>: that text file is read instead, from its start, and followed.
+ * ever written to it. Tests set SRS_TEST_KMSG=<file> with SRS_TESTING=1: that text file is read instead, from its start, and
+ * followed.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef KMSG_WATCH_H
 #define KMSG_WATCH_H
 
 #include <stddef.h>
+#include <stdio.h>
 
 #define KW_MAXEV 32               /* the events kept for showing (the newest; older ones are dropped) */
 #define KW_MAXOTHER 8
@@ -39,8 +41,9 @@ int kw_events(const kw *k, const kw_event **ev);
 int kw_others(const kw *k, const char *const **lines);
 /* 1 when the event is about this card, or cannot be told apart from it (a line with no address, or pci is "") */
 int kw_event_for(const kw_event *e, const char *pci);
-/* how many events since the watch began were about this card (or named no card, or a card past the KW_MAXCARDS
-   counted ones): never capped, so a flood of another card's lines cannot hide this card's (3.0 phase 6 review).
+/* how many reset lines since the watch began were about this card (or named no card, or a card past the KW_MAXCARDS
+   counted ones; a line that belongs to a reset already listed counts too): never capped, so a flood of another card's
+   lines cannot hide this card's (3.0 phase 6 review).
    pci "" or NULL = every event. kw_count_all: every event of every card */
 long kw_count_card(const kw *k, const char *pci);
 long kw_count_all(const kw *k);
@@ -52,6 +55,9 @@ int kw_kept_card(const kw *k, const char *pci);
 /* a short plain-English summary of the events of one card, for the result's reason ("" = none: never when this card
    had an event - when its kept events were pushed out, its first one and the count are named) */
 void kw_summary(const kw *k, const char *pci, char *out, size_t n);
+/* the kept lines of this card, one per line ("  12.3 s  TEXT"); when all of them were pushed out by newer lines, its
+   first one and how many lines it had in all ("older lines no longer kept"). Returns the lines printed */
+int kw_print_card(FILE *f, const kw *k, const char *pci);
 void kw_close(kw *k);
 
 /* one kernel line -> its kind (NULL = not a GPU reset line). Pure; the pattern table lives here. */

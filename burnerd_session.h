@@ -61,6 +61,7 @@
 #define BS_GIVE_UP_MS (60 * 60 * 1000LL)   /* a return refused for passing reasons is tried again this long, then FAILED */
 #define BS_STALE_MS (10 * 60 * 1000LL)     /* a session record whose last heartbeat is older is dropped at the start */
 #define BS_HB_SAVE_MS 60000             /* the last heartbeat's time goes to disk at most this often */
+#define BS_PUB_LEN 16                   /* a session's public id: 16 hex digits (3.0 triple check; never the secret token) */
 
 typedef struct {
     const char *root;               /* in front of /proc (the boot's id) and /sys ("" = the real system) */
@@ -69,6 +70,9 @@ typedef struct {
     int heartbeat_ms, quiet_ms;     /* 0 = the defaults */
     long long stale_ms, giveup_ms;  /* 0 = the defaults */
     int test_build;
+    int test_return_pause_ms;       /* the test build only (SRS_BURNERD_TEST_RETURN_PAUSE_MS): the automatic return waits this
+                                       long after it noted "returning = 1" and before its first write (3.0 triple check: a GPU
+                                       reset in that moment is tried there); 0 = none */
     void (*gates)(bd_gates *g);     /* the service's gates (agreement, limits), for the automatic return */
 } bs_conf;
 
@@ -95,6 +99,8 @@ void bs_card_json(bd_buf *o, const bc_card *g, unsigned uid);
    request naming a session that is not open, or is being given up, is refused). A request naming the open session
    counts as its heartbeat. 0 = yes; -1 = refused (*code, msg) */
 int  bs_write_gate(const bd_ctx *ctx, const bd_request *rq, const char **code, char *msg, size_t n);
+/* a change that named the open session has ended: a heartbeat of that session (3.0 triple check) */
+void bs_write_seen(const bd_ctx *ctx, const bd_request *rq);
 /* bd_write, right before the first write of a change: note "how it was" for this card unless it is known for this
    boot. 1 = noted now (bs_forget_start takes it back if nothing reached the card), 0 = known already */
 int  bs_note_start(const bc_card *before);

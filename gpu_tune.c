@@ -286,6 +286,8 @@ static void svc_read(gtune_status *st, int wake)
             js_text(js_key(lr, "pci"), sv->ret_pci, sizeof sv->ret_pci);
             js_num(js_key(lr, "ago_s"), &sv->ret_ago_s);
             js_text(js_key(lr, "message"), sv->ret_msg, sizeof sv->ret_msg);
+            js_text(js_key(lr, "session_id"), sv->ret_sid, sizeof sv->ret_sid);   /* (an older service: none) */
+            if (strspn(sv->ret_sid, "0123456789abcdef") != strlen(sv->ret_sid)) sv->ret_sid[0] = 0;
         }
         if (rw && *js_ws(rw) == '{') {
             js_text(js_key(rw, "source"), sv->rw_source, sizeof sv->rw_source);
@@ -1173,9 +1175,12 @@ int gtune_plan(FILE *f, int json, const char *pci, const bp_want *w, int wake)
             snprintf(msg, sizeof msg, "Tux Burner's service (tux-burnerd) is running too; the service refuses every change while it runs. "
                                       "Stop it first: sudo systemctl disable --now tux-burnerd.service");
         } else if (!rc && bc_corectrl_running(t_root())) {
+            int cc = bc_corectrl_running(t_root());
             rc = -1;
             code = "other-service";
-            snprintf(msg, sizeof msg, "CoreCtrl's helper is running; the service refuses every change while it runs. Quit CoreCtrl first");
+            if (cc < 0) snprintf(msg, sizeof msg, "the list of running programs (/proc) cannot be read, so SRS cannot tell whether CoreCtrl's helper "
+                                                  "runs; the service refuses every change then");
+            else snprintf(msg, sizeof msg, "CoreCtrl's helper is running; the service refuses every change while it runs. Quit CoreCtrl first");
         }
     }
     if (!rc && locked) { rc = -1; code = "bad-limits"; snprintf(msg, sizeof msg, "the service refuses every change: %s", why); }
@@ -1734,9 +1739,13 @@ int gtune_session_begin(const gtune_status *st, int idx, gtune_session *s, int o
              accept_no_return ? ",\"accept_no_return\":true" : "");
     if ((rc = sess_ask(st, s, req, BD_WRITE_WAIT_MS, &line))) return rc;
     js_text(js_key(js_key(line, "result"), "session"), s->token, sizeof s->token);
+    js_text(js_key(js_key(line, "result"), "id"), s->sid, sizeof s->sid);   /* the public id (an older service: none) */
+    if (strspn(s->sid, "0123456789abcdef") != strlen(s->sid)) s->sid[0] = 0;
     {
         const char *ar = js_key(js_key(line, "result"), "auto_return");
+        const char *kd = js_key(js_key(line, "result"), "kept_on_disk");
         s->no_return = ar && !js_true(ar);
+        s->kept = !kd || js_true(kd);   /* the service could note the session in its state folder (a restart keeps it) */
         if (s->no_return) js_text(js_key(js_key(line, "result"), "auto_return_why"), s->no_return_why, sizeof s->no_return_why);
     }
     free(line);
@@ -1756,9 +1765,15 @@ int gtune_session_heartbeat(const gtune_status *st, gtune_session *s)
 {
     char req[200], *line;
     int rc;
+    s->answered = 0;
     if (!s->open) return 1;
     snprintf(req, sizeof req, "{\"method\":\"tuning_session_heartbeat\",\"session\":\"%s\"}\n", s->token);
     rc = sess_ask(st, s, req, BD_WAIT_MS * 3, &line);
+    if (!rc && line) {   /* answered: the session is open (its state word, when the service gives one, says so too) */
+        char state[16] = "";
+        js_text(js_key(js_key(line, "result"), "state"), state, sizeof state);
+        s->answered = !state[0] || !strcmp(state, "open");
+    }
     free(line);
     if (rc == 1 && (!strcmp(s->code, "no-session") || !strcmp(s->code, "session-returning") || !strcmp(s->code, "not-yours"))) { s->open = 0; return 1; }
     return 0;   /* a slow or absent answer is not taken as the end: the service decides (it gives the session up itself) */
@@ -1928,30 +1943,17 @@ int gtune_svc_watch(const gtune_status *st, gtune_svc_count *c)
 int gtune_svc_events_since(const gtune_status *st, const char *pci, double since_boot_s, int *mine, int *others, int *kept)
 {
     char req[120], *line = NULL;
-    const char *ev, *e;
     int i, s0 = since_boot_s > 0 ? (int)since_boot_s : 0;
     *mine = *others = *kept = 0;
     if (st->svc.state != GSD_RUNNING || !st->svc.socket[0]) return -1;
     snprintf(req, sizeof req, "{\"method\":\"gpu_reset_events\",\"since_boot_s\":%d}\n", s0);
-    if (bd_send(st->svc.socket, req, BD_WAIT_MS * 3, &line) || !js_true(js_key(line, "ok"))) { free(line); return -1; }
-    ev = js_key(js_key(line, "result"), "events");
-    for (i = 0; (e = js_at(ev, i)); i++) {
-        char kind[24] = "", p2[20] = "";
-        double b = 0;
-        const char *bv = js_key(e, "boot_s");
-        (*kept)++;
-        if (bv) t_num(js_ws(bv), &b);
-        if (b < since_boot_s) continue;   /* the request takes whole seconds: the rest of that second is not this window's */
-        js_text(js_key(e, "kind"), kind, sizeof kind);
-        js_text(js_key(e, "pci"), p2, sizeof p2);
-        if (!p2[0] || !strcmp(kind, "events-lost") || !strcasecmp(p2, pci)) (*mine)++;   /* no card named: it counts for every card */
-        else (*others)++;
-    }
+    if (bd_send(st->svc.socket, req, BD_WAIT_MS * 3, &line)) { free(line); return -1; }
+    i = bs_reset_events(line, pci, since_boot_s, mine, others, kept);   /* (burner_search.c: unit-tested) */
     free(line);
-    return 0;
+    return i;
 }
 
-int gtune_session_outcome(const gtune_status *st, const char *pci, int wait_s, char *msg, size_t n)
+int gtune_session_outcome(const gtune_status *st, const char *pci, const char *sid, int wait_s, char *msg, size_t n)
 {
     gtune_status *t = calloc(1, sizeof *t);
     long long end = now_ms() + (long long)wait_s * 1000;
@@ -1963,8 +1965,14 @@ int gtune_session_outcome(const gtune_status *st, const char *pci, int wait_s, c
         t->testmode = st->testmode;
         svc_read(t, 0);
         if (t->svc.state == GSD_RUNNING && (!t->svc.sess_have || strcmp(t->svc.sess_pci, pci))) {
-            if (t->svc.ret_have && !strcmp(t->svc.ret_pci, pci)) { rc = t->svc.ret_ok ? 1 : 0; snprintf(msg, n, "%s", t->svc.ret_msg); }
-            else rc = 1;
+            /* the outcome of THIS session's return: the card's last return, and (when both sides name it) the same session
+               id. None (the service restarted and forgot it), or another session's: SRS cannot say (3.0 triple check:
+               before, no outcome at all counted as a return that worked) */
+            if (t->svc.ret_have && !strcmp(t->svc.ret_pci, pci) && (!sid || !sid[0] || !t->svc.ret_sid[0] || !strcmp(sid, t->svc.ret_sid))) {
+                rc = t->svc.ret_ok ? 1 : 0;
+                snprintf(msg, n, "%s", t->svc.ret_msg);
+            } else snprintf(msg, n, "SRS's GPU service shows no outcome of this session's return (it may have restarted since, or another "
+                                     "session's return replaced it), so SRS cannot say whether the start values are back");
             break;
         }
         if (now_ms() >= end) { snprintf(msg, n, "SRS's GPU service has not finished putting the card back yet"); break; }

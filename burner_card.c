@@ -196,15 +196,20 @@ static int card_cmp(const void *a, const void *b) { return atoi((const char *)a 
 
 static void devdir(const char *root, const char *card, char *out, size_t n) { snprintf(out, n, "%s/sys/class/drm/%s/device", root, card); }
 
-/* "suspended", and the two moments on the way there or back: reading or writing then would wake it or race the
-   kernel's own power-down */
-static int status_asleep(const char *line) { return !strcmp(line, "suspended") || !strcmp(line, "suspending") || !strcmp(line, "resuming"); }
-
+/* the reader's "asleep" (reading the card then would wake it, or race the kernel's own power-down). 3.0 triple check: it
+   fails closed like the writer (bc_dirs_asleep) - only "active", and "unsupported" (no runtime power management: it
+   cannot sleep), count as awake; "suspended", "suspending", "resuming", "error", any other word and a file that cannot
+   be read count as asleep. A device without the file at all (ENOENT) has no runtime power management: awake */
 static int is_asleep(const char *dev)
 {
-    char p[460], line[64];
+    char p[460], *b;
+    int err = 0, a;
     snprintf(p, sizeof p, "%s/power/runtime_status", dev);
-    return bc_line(p, line, sizeof line) && status_asleep(line);
+    if (!(b = bc_slurp(p, 63, &err))) return err != ENOENT;
+    b[strcspn(b, "\n")] = 0;
+    a = strcmp(b, "active") && strcmp(b, "unsupported");
+    free(b);
+    return a;
 }
 
 int bc_cards(const char *root, bc_card *out, int max, int wake)
@@ -279,7 +284,8 @@ void bc_live(const char *root, bc_card *c, int wake)
 }
 
 /* ------------------------------------------------------------------ LACT, CoreCtrl: is their service running */
-/* a process whose name starts with prefix (names are given by any program, so this only ever makes SRS MORE careful) */
+/* a process whose name starts with prefix (names are given by any program, so this only ever makes SRS MORE careful).
+   1 = there is one; 0 = none; -1 = the process list cannot be read (3.0 triple check: fails closed - the caller refuses) */
 static int process_named(const char *root, const char *prefix)
 {
     char dir[300], p[400], comm[32];
@@ -287,7 +293,7 @@ static int process_named(const char *root, const char *prefix)
     struct dirent *e;
     int hit = 0;
     snprintf(dir, sizeof dir, "%s/proc", root);
-    if (!(d = opendir(dir))) return 0;
+    if (!(d = opendir(dir))) return -1;
     while (!hit && (e = readdir(d))) {
         if (!isdigit((unsigned char)e->d_name[0])) continue;
         snprintf(p, sizeof p, "%s/%.40s/comm", dir, e->d_name);
