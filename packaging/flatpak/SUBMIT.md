@@ -92,6 +92,14 @@ warnings**. A dash is allowed in the last part of a Flatpak id, and only there.
   rewritten to match.
 - **`flathub.json`** in this folder: `only-arches: x86_64` (SRS's GUI is built for x86-64 only).
 
+**Bump at release.** Two things in the packaging still name 2.7.0 on purpose and are updated when
+the next version is released (planned with the 3.0 merge):
+
+| Where | What to change at the release |
+|---|---|
+| `io.github.eugenesflanagin_spec.srs_sysinfo.yml`, `sources:` | `url:` to the new tag's tarball and `sha256:` to its sum (`curl -sL <url> \| sha256sum`). Until then a direct `flatpak-builder` call builds 2.7.0, which has no sandbox notice; the release bundle is not affected (`build-flatpak.sh` swaps in the tag's own source) |
+| `snap/snapcraft.yaml`, `license:` | stays `GPL-2.0-or-later` while SRS is; change it together with `LICENSE` and the metainfo's `<project_license>` if the licence changes |
+
 ## 4. Permissions (finish-args) and why
 
 Flathub reviews permissions separately and wants each one explained. SRS only reads.
@@ -147,7 +155,7 @@ SRS says all this itself: the Overview shows "Running inside a Flatpak sandbox",
 **The bundle (works now).** From the release page:
 
 ```sh
-flatpak install --user ./srs-sysinfo-2.7.0-x86_64.flatpak
+flatpak install --user ./srs-sysinfo-<version>-x86_64.flatpak
 flatpak run io.github.eugenesflanagin_spec.srs_sysinfo
 flatpak run --command=sysreport-search io.github.eugenesflanagin_spec.srs_sysinfo --version
 ```

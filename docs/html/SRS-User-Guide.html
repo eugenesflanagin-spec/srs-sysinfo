@@ -416,10 +416,11 @@ installs on any distribution that has Flatpak, but the sandbox hides
 parts of the PC, so <strong>SRS shows less than the package for your
 distribution or the AppImage</strong>. Pick it when you want a sandboxed
 install, not when you want everything.</p>
-<p>Each release has
-<code>srs-sysinfo-&lt;version&gt;-x86_64.flatpak</code> (from the
-version after 2.7.0 on):</p>
-<pre><code>flatpak install --user ./srs-sysinfo-2.7.0-x86_64.flatpak
+<p>Releases after 2.7.0 have
+<code>srs-sysinfo-&lt;version&gt;-x86_64.flatpak</code> (2.7.0 itself
+has none; put the release's version in place of
+<code>&lt;version&gt;</code>):</p>
+<pre><code>flatpak install --user ./srs-sysinfo-&lt;version&gt;-x86_64.flatpak
 flatpak run io.github.eugenesflanagin_spec.srs_sysinfo
 flatpak run --command=sysreport-search io.github.eugenesflanagin_spec.srs_sysinfo --version</code></pre>
 <p>The first install fetches the GNOME runtime from Flathub (several
@@ -3126,7 +3127,9 @@ maker that also sells real PCs is only matched together with the product
 name (a Microsoft Surface is not a virtual machine, and neither is a
 rented Amazon "metal" machine). The machine's own name wins over the
 signature: VirtualBox and QEMU can show KVM's or Hyper-V's signature to
-help the guest system.</p>
+help the guest system. Xen's control domain (dom0) runs on the Xen
+hypervisor but owns the real hardware, so it counts as the real PC: no
+notice, and the Hypervisor item says so.</p>
 <p><strong>How SRS knows it is in a sandbox.</strong> Flatpak: the file
 <code>/.flatpak-info</code> exists. Snap: <code>SNAP</code> and
 <code>SNAP_NAME</code> are set <em>and</em> SRS's own program file is

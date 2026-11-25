@@ -245,10 +245,11 @@ Flatpak, but the sandbox hides parts of the PC, so **SRS shows less than the pac
 distribution or the AppImage**. Pick it when you want a sandboxed install, not when you want
 everything.
 
-Each release has `srs-sysinfo-<version>-x86_64.flatpak` (from the version after 2.7.0 on):
+Releases after 2.7.0 have `srs-sysinfo-<version>-x86_64.flatpak` (2.7.0 itself has none; put the
+release's version in place of `<version>`):
 
 ```
-flatpak install --user ./srs-sysinfo-2.7.0-x86_64.flatpak
+flatpak install --user ./srs-sysinfo-<version>-x86_64.flatpak
 flatpak run io.github.eugenesflanagin_spec.srs_sysinfo
 flatpak run --command=sysreport-search io.github.eugenesflanagin_spec.srs_sysinfo --version
 ```
@@ -1615,7 +1616,8 @@ Hetzner Cloud (as "Amazon EC2 on KVM"). A hypervisor SRS does not know is "unkno
 signature. A maker that also sells real PCs is only matched together with the product name (a
 Microsoft Surface is not a virtual machine, and neither is a rented Amazon "metal" machine).
 The machine's own name wins over the signature: VirtualBox and QEMU can show KVM's or Hyper-V's
-signature to help the guest system.
+signature to help the guest system. Xen's control domain (dom0) runs on the Xen hypervisor but owns
+the real hardware, so it counts as the real PC: no notice, and the Hypervisor item says so.
 
 **How SRS knows it is in a sandbox.** Flatpak: the file `/.flatpak-info` exists. Snap: `SNAP` and
 `SNAP_NAME` are set *and* SRS's own program file is inside that folder (so a program merely started

@@ -208,15 +208,15 @@ Four jobs at the end of the workflow handle them. They never hold back the relea
 | `flatpak` | every run | `build-flatpak.sh`: builds the manifest from this run's source tarball, starts `sysreport-search --version` inside the sandbox, checks the files, makes `srs-sysinfo-VER-x86_64.flatpak` |
 | `flatpak-release` | version tags, after `release` | `gh release upload`: adds the bundle and its `.sha256` to the GitHub release |
 | `snap` | every run | `snapcore/action-build`: builds `snap/snapcraft.yaml` with snapcraft; the `.snap` is the run's `snap` artifact |
-| `snap-publish` | version tags, after `release` | uploads the snap to the Snap Store **only if** the secret `SNAPCRAFT_STORE_CREDENTIALS` exists; otherwise prints a notice and ends green |
+| `snap-publish` | version tags, after `release`, **only** with the repository variable `SNAP_PUBLISH` = `true` and after a person approved the run (environment `snap-store`) | uploads the snap to the Snap Store's **edge** channel; stable is a manual `snapcraft release`. Otherwise the job is skipped |
 
 **The Flatpak on your own PC** (needs `flatpak` and `flatpak-builder`; the GNOME runtime and SDK,
 about 1 GB, are installed for your user from Flathub the first time):
 
 ```sh
 git archive --format=tar.gz --prefix=srs-sysinfo-2.7.0/ -o /tmp/srs-sysinfo-2.7.0.tar.gz HEAD
-packaging/build-flatpak.sh /tmp/srs-sysinfo-2.7.0.tar.gz out/flatpak
-flatpak install --user out/flatpak/srs-sysinfo-2.7.0-x86_64.flatpak
+packaging/build-flatpak.sh /tmp/srs-sysinfo-2.7.0.tar.gz out/flatpak     # out/flatpak: new, empty, or from an earlier run
+flatpak install --user out/flatpak/srs-sysinfo-2.7.0-x86_64.flatpak      # the version is the tarball's
 flatpak run io.github.eugenesflanagin_spec.srs_sysinfo
 ```
 
@@ -231,8 +231,8 @@ it; a tag cannot contain the sha256 of its own tarball. After a release, update 
 - Flathub: read `flatpak/SUBMIT.md` first. Flathub does not accept manifests written with AI help
   (this one was), the app id does not pass Flathub's check as it is, and Flathub may decline
   system utilities. The file lists the honest options, including not going to Flathub.
-- Snap Store: `snap/SETUP.md` (account, `snapcraft register`, the login secret, the forum request
-  for the interfaces). The snap recipe has **not been built or run yet**; the first workflow run
+- Snap Store: `snap/SETUP.md` (account, `snapcraft register`, the `snap-store` environment with a
+  required reviewer and the login secret in it, the forum request for the interfaces). The snap recipe has **not been built or run yet**; the first workflow run
   is its first test.
 
 **The workflow's four store jobs have not run yet either.** They were checked for YAML syntax
@@ -269,8 +269,12 @@ only. Try them with "Run workflow" on a branch before the next tag.
   namespaces; the `sysctl` line in that job is there for this.
 - **The `snap` job fails**: read the snapcraft log in the job. The recipe is untested; likely
   places are the `stage-packages` names and the `gnome` extension.
-- **The `snap-publish` job fails with a login error**: the store login in the secret has expired;
-  make a new one (`snap/SETUP.md`, step 3).
+- **The `snap-publish` job waits ("Review pending")**: that is the approval; open the run and
+  approve it. **It fails with a login error**: the store login in the environment secret has
+  expired or the secret is missing in the `snap-store` environment (`snap/SETUP.md`, steps 3, 4).
+- **A test that starts the GUI stops with "refusing to run ... real runtime dir"**: it was started
+  with `SRS_TEST_PRIVATE_BUS` already set but without a private `XDG_RUNTIME_DIR`. Start it plainly;
+  `tests/private-bus.sh` makes both.
 - **The release has no `.flatpak`**: the `flatpak` job failed or is still running. "Re-run failed
   jobs" builds and attaches it; the rest of the release is not touched.
 - **Docker permission errors on your PC**: your user must be in the `docker`

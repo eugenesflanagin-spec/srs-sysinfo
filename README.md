@@ -411,9 +411,10 @@ parts of a new release. **Run as root** works from the AppImage too (the helper 
 to a private folder first, because the administrator account cannot look inside a running
 AppImage). The boot-time refresh (**Refresh root data at boot**) needs the distribution package.
 
-**Flatpak** (sandboxed; from the version after 2.7.0 each release also has a `.flatpak` file):
+**Flatpak** (sandboxed; releases **after 2.7.0** also have a `.flatpak` file - 2.7.0 itself has none;
+put the release's version in place of `<version>`):
 
-    flatpak install --user ./srs-sysinfo-2.7.0-x86_64.flatpak
+    flatpak install --user ./srs-sysinfo-<version>-x86_64.flatpak
     flatpak run io.github.eugenesflanagin_spec.srs_sysinfo
 
 **Snap:** prepared (`snap/snapcraft.yaml`, built by the release workflow), not in the Snap Store

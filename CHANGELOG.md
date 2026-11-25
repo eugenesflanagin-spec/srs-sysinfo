@@ -29,7 +29,8 @@ ways to install it are prepared: a **Flatpak bundle** on each release and a **sn
     cloud machines. A Flatpak by
     `/.flatpak-info`; a snap by `SNAP` with SRS's own file inside it. On a real PC with a normal
     install only two lines appear in the Hypervisor item (Virtual machine: no, Sandbox: no).
-  - Checked on made-up machines (`tests/runenv-test.sh`, 58 checks) and in a real Flatpak sandbox.
+    Xen's control domain (dom0) counts as the real PC.
+  - Checked on made-up machines (`tests/runenv-test.sh`, 64 checks) and in a real Flatpak sandbox.
     **Not tried in a real virtual machine or a real snap yet** - please report what you see there.
 - **Flatpak.** A manifest (`packaging/flatpak/`, GNOME 51 runtime, no extra modules) and
   `packaging/build-flatpak.sh`; the release workflow builds `srs-sysinfo-VER-x86_64.flatpak` and adds
@@ -38,8 +39,9 @@ ways to install it are prepared: a **Flatpak bundle** on each release and a **sn
   says what stands in the way.
 - **Snap.** `snap/snapcraft.yaml` (core24, strict confinement, the gnome extension; interfaces
   hardware-observe, system-observe, mount-observe, network-observe, network, home, opengl, x11,
-  wayland, desktop). The workflow builds it and uploads it to the Snap Store only when the store
-  login secret is set. **Written without snapcraft at hand: not built or run yet.** The owner's
+  wayland, desktop). The workflow builds it. It uploads it to the Snap Store only when the
+  repository variable `SNAP_PUBLISH` is `true` and a person approved the run (environment
+  `snap-store`), and then to the edge channel, never to stable by itself. **Written without snapcraft at hand: not built or run yet.** The owner's
   steps are in `packaging/snap/SETUP.md`.
 
 ### Changed
@@ -51,6 +53,18 @@ ways to install it are prepared: a **Flatpak bundle** on each release and a **sn
 - Inside a Flatpak the distribution's name is the PC's (from `/run/host/os-release`), not the
   runtime's ("GNOME 51 (Flatpak runtime)"); inside a snap from the host's copy under
   `/var/lib/snapd/hostfs` (untested).
+
+### Fixed
+
+- **Tests that start the GUI could break Flatpak on the PC they ran on.** They used a private D-Bus
+  session but the real `XDG_RUNTIME_DIR`; a document portal started there mounted over
+  `/run/user/UID/doc` and took the real mount away when the test ended (Flatpak apps then failed to
+  start until `xdg-document-portal` was restarted). `tests/private-bus.sh`, `tests/perf-tray-test.sh`
+  and `packaging/test-appimage.sh` now use a throw-away runtime, config, cache and data folder, switch
+  portals and gvfs off (`GTK_USE_PORTAL=0`, `GIO_USE_VFS=local`), and refuse to run on a private bus
+  with the real runtime folder.
+- `packaging/build-flatpak.sh` no longer empties an output folder it did not make (it refuses `/`,
+  the home folder, the repository, and a non-empty folder without its marker file).
 
 ### Notes
 
