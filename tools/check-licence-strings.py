@@ -40,8 +40,8 @@ STALE = [
     r"version\s+2\s+of\s+the\s+(?:GNU|License)",
     r"Version\s+2,\s+June\s+1991",
     # GPL v2's warranty sections (v3: 15 and 16)
-    r"GPL[^.\n]{0,60}sections?\s+11\s*(?:-|and)\s*12",
-    r"General\s+Public\s+License[^.]{0,60}sections?\s+11\s*(?:-|and)\s*12",
+    r"GPL[\s\S]{0,80}?sections?\s+11\s*(?:-|and)\s*12",
+    r"General\s+Public\s+License[\s\S]{0,80}?sections?\s+11\s*(?:-|and)\s*12",
 ]
 STALE_RE = re.compile("|".join("(?:%s)" % p for p in STALE), re.I)
 
@@ -74,11 +74,10 @@ ALLOW = [
     ("gui.c", r"hwdata pci\.ids", "licence of hwdata's pci.ids / usb.ids, shown in the Windows About text"),
     ("lists.c", r"pci\.ids|usb\.ids|hwdata", "licence of the downloadable hardware lists"),
     ("packaging/debian/copyright", r"\bLSA\b|Linux System Audit", "provenance of the LSA engine"),
-    ("docs/*", r"hwdata|pci\.ids|usb\.ids|pnp\.ids|s-tui|stress\b|memtest86\+|ryzen_smu|Linux System Audit|\bLSA\b", "third-party / LSA licence note in the guide"),
 ]
 # generated guide files have their own line breaks: look at the text around the match, not at its line
 GENERATED = ["docs/html/*", "docs/*.pdf"]
-WINDOW = 160
+WINDOW = 120
 
 # --- places that must name the new licence: (file, pattern, what it is) ---
 SPDX = r"GPL-3\.0-or-later"
