@@ -15,6 +15,7 @@
 #define _GNU_SOURCE
 #include "srs.h"
 #include "sec.h"
+#include "gpu_tune.h"
 #include "lists.h"
 
 #include <ctype.h>
@@ -634,6 +635,12 @@ static void s_gpu_info_body(srs_out *o, const gpu_t *g)
     gfx_target(g, t, sizeof t);
     if (ip_ver(g, "GC", &ma, &mi, &rv)) so_kvf(o, "Architecture", C_TEAL, "%s  GC %d.%d.%d  %s", gc_family(ma, mi), ma, mi, rv, t);
     so_kvf(o, "Kernel driver", C_ORANGE, "%s  (%s)", g->driver, g->card);
+    {   /* 3.0: SRS Burner's "Modified from stock" line (design 4.5), from the card's own values, whoever set them */
+        char bd[300];
+        int m = gtune_badge_pci(g->slot, bd, sizeof bd);
+        if (m > 0) so_kvf(o, "Modified from stock", C_ORANGE, "MODIFIED FROM STOCK: %s", bd);
+        else if (m == 0) so_kv(o, "Modified from stock", C_VALUE, "no - factory settings (voltage, core clock offset, power limit)");
+    }
     if (gd_long(g, "mem_info_vram_total", &v)) {
         char a[32], c[32];
         gd_long(g, "mem_info_vram_used", &v2);

@@ -25,6 +25,8 @@
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 set -u
+# inside the private bus (private-bus.sh): the bus and everything it starts must have a scratch runtime folder
+if command -v dbus-run-session >/dev/null && [ "${XDG_RUNTIME_DIR:-}" = "/run/user/$(id -u)" ]; then echo "ABORT: the private bus has the real runtime folder"; exit 2; fi
 BIN=${1:-}
 GUI=${2:-}
 [ -x "$BIN" ] || { echo "usage: $0 SYSREPORT-SEARCH [SRS-GUI]"; exit 2; }
@@ -206,6 +208,11 @@ echo "== burner restore"
 S restore start --yes --confirm 350 >"$TMP/c1" 2>&1; rc=$?
 [ $rc = 0 ] && ok "restore start: done" || { bad "restore start: exit $rc"; cat "$TMP/c1"; }
 sent 'd["voltage_offset_mv"] == -60 and d["sclk_offset_mhz"] == 0 and d["power_limit_w"] == 304' "restore start sends the values from before the first change (-60 mV, +0 MHz, 304 W)"
+# "how it was" with another program's -121 mV (below SRS's floor): not written back, the rest is
+printf 'boot = made-up-boot-id-1\ncard = %s 1002:7550 1234:5678\nvoltage_offset_mv = -121\nsclk_offset_mhz = 300\npower_limit_w = 304\n' "$PCI" >| "$XDG_STATE_HOME/srs/burner-start-0000_0c_00_0.txt"
+S restore start --yes >"$TMP/c1b" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "below SRS's floor (-110 mV): SRS cannot write it back" "$TMP/c1b" && ok "restore start with -121 mV noted: says it cannot write it back, puts the rest back" || { bad "restore start -121: exit $rc"; cat "$TMP/c1b"; }
+sent '"voltage_offset_mv" not in d and d.get("sclk_offset_mhz") == 300' "and the request has the clock, not the -121 mV"
 S restore stock </dev/null >"$TMP/c2" 2>&1; rc=$?
 [ $rc = 2 ] && grep -q "Go back to factory settings?" "$TMP/c2" && ok "restore stock without --yes: asks, not sent" || { bad "restore stock no yes: exit $rc"; cat "$TMP/c2"; }
 S restore stock --yes >"$TMP/c3" 2>&1; rc=$?
@@ -343,6 +350,7 @@ dialog-press Apply -80 mV
 dialog
 dialog-press Close
 dump
+report
 set power 350
 click apply
 dialog
@@ -403,16 +411,18 @@ EOF
     has "$TMP/t6" "voltage offset -80 mV" "with what the card reads now"
     sect "$L" 21 >"$TMP/t7"
     has "$TMP/t7" "now -80 mV staged=0" "after Apply the card is read again: now -80 mV, nothing staged"
-    sect "$L" 24 >"$TMP/t8"
+    sect "$L" 22 >"$TMP/t7b"
+    has "$TMP/t7b" "report: Modified From Stock	MODIFIED FROM STOCK: voltage -80 mV" "and the report beside the page is drawn again (-60 -> -80 mV, the badge did not flip)"
+    sect "$L" 25 >"$TMP/t8"
     has "$TMP/t8" "Raise the power limit to 350 W?" "power: the question"
     has "$TMP/t8" "(factory 304 W; this is 15 % above factory)" "how far above factory"
     has "$TMP/t8" "8-pin (6+2) cable is rated for 150 W, the slot for 75 W, a 12V-2x6 cable for 600 W" "the cable ratings"
     has "$TMP/t8" "power cables and connectors, and the power supply" "the damage named"
     has "$TMP/t8" "Type 350 to confirm" "the typed number is asked"
     has "$TMP/t8" "button: _Apply 350 W (greyed)" "Apply greyed until it is typed"
-    sect "$L" 26 >"$TMP/t9"
+    sect "$L" 27 >"$TMP/t9"
     has "$TMP/t9" "button: _Apply 350 W (greyed)" "351 typed: still greyed"
-    sect "$L" 28 >"$TMP/t10"
+    sect "$L" 29 >"$TMP/t10"
     grep -q "button: _Apply 350 W$" "$TMP/t10" && ok "350 typed: Apply can be pressed" || { bad "350 typed"; cat "$TMP/t10"; }
     has "$TMP/t10" "default: _Cancel" "still Cancel is the default"
     python3 -I - "$LOG" <<'EOF' && ok "the power request carries above_factory_power, the clock one past_suggested_cap" || bad "flags missing: $(grep gpu_apply "$LOG")"
@@ -420,10 +430,10 @@ import json, sys
 ch = [json.loads(l) for l in open(sys.argv[1]) if '"gpu_apply' in l]
 sys.exit(0 if ch[1].get("power_limit_w") == 350 and ch[1].get("above_factory_power") is True and ch[2].get("sclk_offset_mhz") == 650 and ch[2].get("past_suggested_cap") is True else 1)
 EOF
-    sect "$L" 34 >"$TMP/t11"
+    sect "$L" 35 >"$TMP/t11"
     has "$TMP/t11" "+650 MHz is above the suggested limit (+500 MHz)." "clock past the suggested cap: its own warning"
     has "$TMP/t11" "Type 650 to confirm" "and the typed number"
-    sect "$L" 38 >"$TMP/t12"
+    sect "$L" 39 >"$TMP/t12"
     has "$TMP/t12" "badge: MODIFIED FROM STOCK: voltage -80 mV, clock +650 MHz, power 350 W (factory 304 W) [orange]" "the badge follows the card"
     defaults_cancel "$L" "try"
 
@@ -506,6 +516,8 @@ dialog
 dialog-press Go back to LACT
 dialog
 dialog-press Close
+click fix-voltage
+dump
 quit
 EOF
     gui lact
@@ -527,6 +539,8 @@ EOF
     sect "$L" 12 >"$TMP/l4"; has "$TMP/l4" "Go back to LACT's settings?" "LACT: asks first"; has "$TMP/l4" "default: _Cancel" "default Cancel"
     sect "$L" 14 >"$TMP/l5"; has "$TMP/l5" "LACT applied its settings again" "LACT's command ran"
     grep -q "fake lact: cli profile set 123" "$TMP/lact-run.log" && ok "the stand-in LACT command got: cli profile set 123" || bad "lact stand-in not run"
+    sect "$L" 17 >"$TMP/l7"
+    has "$TMP/l7" "row voltage: ok=1 sensitive=1 range=-110..0 now -121 mV (outside SRS's limits) staged=1 value=-110" "-121 mV on the card: \"Stage -110 mV (nearest allowed)\" stages the floor"
     nothing_sent "the LACT run"
     defaults_cancel "$L" "lact"
     fake tuning FAKE_ALLOW_LACT=1 || exit 1

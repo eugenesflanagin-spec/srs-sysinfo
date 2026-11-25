@@ -1322,7 +1322,7 @@ static void on_menu_tool(GtkMenuItem *mi, gpointer data)
     else if (!strcmp(t, "acpieval")) acpi_eval_dialog();
     else if (!strcmp(t, "lists")) lists_update_dialog();
     else if (!strcmp(t, "gputop")) gpu_top_window_open(g_main ? GTK_WINDOW(g_main->win) : NULL);
-    else if (!strcmp(t, "gputune")) open_item("gpu-tuning");   /* 2.6.0: GPU Tuning (read-only) */
+    else if (!strcmp(t, "gputune")) open_item("gpu-tuning");   /* 2.6.0: GPU Tuning; 3.0: SRS Burner (GPU Tuning) */
     else if (!strcmp(t, "traysettings")) perf_tray_settings_dialog(g_main ? GTK_WINDOW(g_main->win) : NULL);
     else if (!strcmp(t, "home")) home_open(0);
     else if (!strcmp(t, "classic")) open_main(0);
@@ -7309,7 +7309,7 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
     gtk_widget_show_all(page);
     i = gtk_notebook_insert_page(nb, page, NULL, pos);
     tab_label_new(t);
-    if (t->tool) render(t);   /* SRS Burner opens on Try a setting: its report (Copy, the badge line) is drawn at once */
+    if (t->tool) { render(t); t->rendered = 1; }   /* SRS Burner opens on Try a setting: its report (Copy, the badge line) is drawn at once */
     gtk_notebook_set_tab_reorderable(nb, page, TRUE);
     if (select) gtk_notebook_set_current_page(nb, i);
     return t;
@@ -8584,7 +8584,7 @@ int main(int argc, char **argv)
             else if (!strcmp(t, "loadterms")) g_idle_add(terms_open_idle, NULL);                  /* Options > Load test terms */
             else if (!strcmp(t, "power-cost") && g_home) home_go(CAT_POWER);
             else if (!strcmp(t, "gputop")) gpu_top_window_open(g_main ? GTK_WINDOW(g_main->win) : NULL);
-            else if (!strcmp(t, "gputune")) open_item("gpu-tuning");   /* --gui-open=gputune: the GPU Tuning tab */
+            else if (!strcmp(t, "gputune")) open_item("gpu-tuning");   /* --gui-open=gputune: the SRS Burner (GPU Tuning) tab */
             else if (!strcmp(t, "traysettings")) perf_tray_settings_dialog(g_main ? GTK_WINDOW(g_main->win) : NULL);
             else open_item(t);
         }

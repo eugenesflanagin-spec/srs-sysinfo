@@ -455,7 +455,7 @@ if [ -n "$GUI" ] && [ -x "$GUI" ] && command -v Xvfb >/dev/null; then
         has "$TMP/gui-$th.txt" "$svc_words" "$th: shows the GPU service's state"
         has "$TMP/gui-$th.txt" "the GPU service's floor" "$th: shows the service's limits"
         has "$TMP/gui-$th.txt" "LACT is running and owns this card's settings" "$th: the LACT line"
-        has "$TMP/gui-$th.txt" "buttons=?,?,!resetview,!refresh,!copy,!guide,!pop,!burner-unlock,!burner-show,!burner-cancel,!burner-apply,!burner-start,!burner-factory,!burner-lact" "$th: the report's buttons (Reset view, Refresh, Copy, Guide, Open in window) and Try a setting's (each sends nothing without the agreement and a confirmed dialog: tests/burner-try-test.sh)"
+        has "$TMP/gui-$th.txt" "buttons=?,?,!resetview,!refresh,!copy,!guide,!pop,!burner-unlock,!burner-fix,!burner-fix,!burner-fix,!burner-fix,!burner-show,!burner-cancel,!burner-apply,!burner-start,!burner-factory,!burner-lact" "$th: the report's buttons (Reset view, Refresh, Copy, Guide, Open in window) and Try a setting's (each sends nothing without the agreement and a confirmed dialog: tests/burner-try-test.sh)"
     done
     svc_stop
     printf '[SRSDEF]\nTheme=Light\n[Tabs]\nLineup=Basic\n' >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"   # the smallest lineup: the tab is there too

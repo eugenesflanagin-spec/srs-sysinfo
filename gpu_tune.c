@@ -1,6 +1,8 @@
-/* gpu_tune.c - GPU Tuning (SRS Burner), the window's and command line's side, which never writes (see gpu_tune.h): the card's settings from /sys (through
- * burner_card.c), SRS's GPU service srs-burnerd through its socket (two read requests, nothing else), LACT's state and
- * saved values, and the text / JSON of "sysreport-search gpu-tune status" and the GPU Tuning tab.
+/* gpu_tune.c - GPU Tuning (SRS Burner), the window's and command line's side, which never writes to a card itself (see
+ * gpu_tune.h): the card's settings from /sys (through burner_card.c), SRS's GPU service srs-burnerd through its socket
+ * (its two read questions, and from 3.0 phase 4 the one change request of gtune_send, sent only after the user
+ * confirmed the warnings), LACT's state and saved values, the user's agreement, the "Modified from stock" badge, and the
+ * text / JSON of "sysreport-search burner status" and the SRS Burner (GPU Tuning) tab.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
@@ -1315,10 +1317,25 @@ int gtune_badge(const gtune_status *st, int idx, char *b, size_t n)
         mod = 1;
     }
     if (mod && st->lact.running && g->lact_matches == 1) ADD(" (set by LACT)");
-    else if (mod && st->lact.running) ADD(" (LACT is running; these are not its saved values)");
+    else if (mod && st->lact.running && g->lact_matches == 0) ADD(" (LACT is running; these are not its saved values)");
     if (!mod) snprintf(b, n, "Factory settings");
 #undef ADD
     return mod;
+}
+
+int gtune_badge_pci(const char *pci, char *b, size_t n)
+{
+    gtune_status *st;
+    int idx, m;
+    if (n) b[0] = 0;
+    if (!pci || !*pci || (!t_root()[0] && (getenv("SRS_TEST_PRIVATE_BUS") || getenv("SRS_TEST_ALIGN_DUMP")))) return -1;
+    if (!(st = calloc(1, sizeof *st))) return -1;
+    cards_read(st, 0);   /* the card's own files and LACT's file only: the GPU service is not asked */
+    lact_read(st);
+    idx = gtune_find_pci(st, pci);
+    m = idx < 0 ? -1 : gtune_badge(st, idx, b, n);
+    free(st);
+    return m;
 }
 
 /* ------------------------------------------------------------------ "how it was" (per boot, per card) */
@@ -1454,7 +1471,7 @@ int gtune_send(const gtune_status *st, int idx, const bp_want *w, gtune_result *
     ADD("}\n");
 #undef ADD
     if (l >= sizeof req) { res_code(r, "bad-request", "the request would be too long"); return 2; }
-    if (!w->reset) gtune_start_note(g);   /* "how it was", before the first change since the PC started */
+    gtune_start_note(g);   /* "how it was", before the first change since the PC started (a factory reset too) */
     rc = bd_send(st->svc.socket, req, BD_WRITE_WAIT_MS, &line);
     if (rc == -1 || rc == -2) { res_code(r, "no-service", "SRS's GPU service does not answer the connection"); return 2; }
     r->sent = 1;

@@ -141,6 +141,9 @@ const char *gtune_agreement_par(int i, const char **head);
    and, when known, who set it), 0 = factory settings, -1 = not known (no OverDrive table, asleep). The factory memory
    clock is not known (the driver does not show it), so only voltage, core clock offset and power limit are judged */
 int  gtune_badge(const gtune_status *st, int idx, char *b, size_t n);
+/* the same for the card at PCI address pci, from the card's own files and LACT's file only (the GPU section of a saved
+   report: SRS's GPU service is not asked) */
+int  gtune_badge_pci(const char *pci, char *b, size_t n);
 
 /* the values a change is about: [0] voltage offset mV, [1] core clock offset MHz, [2] highest memory clock MHz, [3] power
    limit W (GTN_NONE = not known) */

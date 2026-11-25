@@ -114,7 +114,16 @@ static const char *HELP =
     "  burner status [--json] [--pci ADDR | --all] [--wake]      (gpu-tune status is the same command)\n"
     "        SRS Burner (GPU Tuning), read-only: what the graphics card is set to right now (voltage offset, clock\n"
     "        offset, memory clock, power limit), the driver's ranges, the limits and state of SRS's GPU service\n"
-    "        (srs-burnerd), LACT's state and saved values. It only reads; it never changes a setting\n"
+    "        (srs-burnerd), LACT's state and saved values, and \"Modified from stock\". It only reads\n"
+    "  burner agree [--show | --withdraw]\n"
+    "        the one-time GPU tuning agreement (at your own risk: damage, warranty, your responsibility); type\n"
+    "        I ACCEPT on a terminal. Until then SRS offers no tuning control\n"
+    "  burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W]\n"
+    "               [--override-lact] [--confirm VALUE]... [--yes]\n"
+    "        try a setting through SRS's GPU service (srs-burnerd): a warning for every change, the typed number\n"
+    "        past a rated limit (power above factory, clock above +500 MHz), then one request to the service\n"
+    "  burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm VALUE]... [--yes]\n"
+    "        go back to how it was / to factory settings / to LACT's settings (LACT's own command, as you)\n"
     "  burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--factory]\n"
     "              [--override-lact] [--past-suggested-cap] [--above-factory-power] [--wake] [--json]\n"
     "        what SRS's GPU service would write for these values, in its own order and by its own checks\n"
@@ -1664,7 +1673,11 @@ static int burner_change(gtune_status *st, int idx, bp_want *w, int yes, char co
         if (w->has_sclk && w->sclk_off_mhz == g->sclk_off_mhz) w->has_sclk = 0;
         if (w->has_mclk && w->mclk_max_mhz == g->mclk_max_mhz) w->has_mclk = 0;
         if (w->has_power && w->power_w == g->cap_w) w->has_power = 0;
-        if (!w->has_vo && !w->has_sclk && !w->has_mclk && !w->has_power) { printf("Nothing to change: the card shows these values already.\n"); return 0; }
+        if (!w->has_vo && !w->has_sclk && !w->has_mclk && !w->has_power) {
+            printf("Nothing to change: the card's file already shows these values. (It shows the driver's staged values; if another\n"
+                   "program staged them without committing, restore stock puts the card back to factory settings.)\n");
+            return 0;
+        }
     }
     n = w->reset ? bw_factory(g, st->lact.running, &l) : bw_build(g, w, st->lact.running, &l);
     w->past_suggested_cap = l.past_cap;
@@ -1894,7 +1907,14 @@ static int cmd_burner_restore(int argc, char **argv)
             free(st);
             return 0;
         }
-        if (v[GTV_VO] != GTN_NONE) { w.has_vo = 1; w.vo_mv = v[GTV_VO]; }
+        {   /* a voltage below SRS's floor (another program's, such as LACT's -121 mV) cannot be written back: the rest is */
+            const gtune_gpu *g = &st->gpu[idx];
+            int floor = g->svc_floor_mv != GTN_NONE ? g->svc_floor_mv : BP_DEFAULT_FLOOR_MV;
+            if (v[GTV_VO] != GTN_NONE && v[GTV_VO] < floor)
+                printf("The voltage offset was %+d mV, below SRS's floor (%+d mV): SRS cannot write it back. Use restore lact (if LACT set it)\n"
+                       "or restore stock. The other values are put back.\n\n", v[GTV_VO], floor);
+            else if (v[GTV_VO] != GTN_NONE) { w.has_vo = 1; w.vo_mv = v[GTV_VO]; }
+        }
         if (v[GTV_SCLK] != GTN_NONE) { w.has_sclk = 1; w.sclk_off_mhz = v[GTV_SCLK]; }
         if (v[GTV_MCLK] != GTN_NONE) { w.has_mclk = 1; w.mclk_max_mhz = v[GTV_MCLK]; }
         if (v[GTV_POWER] != GTN_NONE) { w.has_power = 1; w.power_w = v[GTV_POWER]; }
