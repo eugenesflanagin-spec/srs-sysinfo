@@ -3,7 +3,7 @@
 # manifest packaging/flatpak/io.github.eugenesflanagin_spec.srs_sysinfo.yml.
 #   build-flatpak.sh SOURCE_TARBALL OUTDIR
 #     SOURCE_TARBALL  srs-sysinfo-VER.tar.gz from `git archive --prefix=srs-sysinfo-VER/`
-#     OUTDIR          gets the .flatpak bundle, its .sha256, the manifest that was built
+#     OUTDIR          a new or empty folder (or one an earlier run of this script made); gets the .flatpak bundle, its .sha256, the manifest that was built
 #                     (manifest.yml), contents.txt (every file in the app) and build.log
 # Used the same way by .github/workflows/release.yml and on your own PC.
 #
@@ -27,7 +27,20 @@ OUT=${2:?output dir}
 VER=$(basename "$TARBALL" .tar.gz); VER=${VER#srs-sysinfo-}
 [[ $VER =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "cannot get the version from $TARBALL" >&2; exit 1; }
 command -v flatpak >/dev/null && command -v flatpak-builder >/dev/null || { echo "flatpak and flatpak-builder are needed" >&2; exit 1; }
-rm -rf "$OUT"; mkdir -p "$OUT"; OUT=$(readlink -f "$OUT")
+# OUTDIR is emptied first. To be safe about what gets deleted: never /, the home folder or the repository itself;
+# an existing folder is only emptied when it is empty already or carries this script's marker from an earlier run.
+MARK=.srs-flatpak-out
+OUT=$(readlink -m "$OUT")
+case "$OUT" in ""|/|"$(readlink -m "$HOME")"|"$(readlink -m "$PKG/..")"|"$PKG")
+  echo "refusing to use '$OUT' as the output folder" >&2; exit 1 ;; esac
+if [ -e "$OUT" ]; then
+  [ -d "$OUT" ] && [ ! -L "$2" ] || { echo "'$OUT' is not a plain folder" >&2; exit 1; }
+  if [ -n "$(ls -A "$OUT")" ] && [ ! -e "$OUT/$MARK" ]; then
+    echo "'$OUT' has files in it and was not made by this script (no $MARK): choose an empty or new folder" >&2; exit 1
+  fi
+  rm -rf "$OUT"
+fi
+mkdir -p "$OUT"; : > "$OUT/$MARK"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/srs-flatpak.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 JOBS=${SRS_FLATPAK_JOBS:-$(nproc)}
