@@ -1606,7 +1606,7 @@ static int cmd_burner_agree(int argc, char **argv)
         "  --show      only show it, and whether you have accepted it\n"
         "  --withdraw  take your acceptance back: SRS's window and command line offer no tuning controls again\n"
         "Accepting is stored for you (SRSDEF.ini \"GPU Tuning Agreement\"); the window's Unlock GPU tuning... does the same.\n"
-        "SRS's GPU service also needs the administrator's acceptance once: pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1\n"
+        "SRS's GPU service also needs the administrator's acceptance once: pkexec /usr/lib/srs/srs-burnerd --setup " BURNER_ACCEPT_OPT "\n"
         "Exit codes: 0 accepted (or shown), 1 not accepted (other words typed), 2 no terminal or a wrong option.";
     char date[40], line[80];
     int show = 0, withdraw = 0, i, v;

@@ -3,6 +3,7 @@
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "burner_warn.h"
+#include "burner_agree.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -242,7 +243,7 @@ int bw_typed_ok(const bw_item *it, const char *typed)
 /* ------------------------------------------------------------------ refusals in plain words */
 static const struct { const char *code, *words; } refusals[] = {
     { "no-agreement", "The GPU service's changes are locked: the GPU tuning agreement has not been accepted for the service itself. "
-                      "An administrator unlocks it once (password): pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1" },
+                      "An administrator unlocks it once (password): pkexec /usr/lib/srs/srs-burnerd --setup " BURNER_ACCEPT_OPT },
     { "no-agreement-user", "You have not accepted the GPU tuning agreement yet. Press \"Unlock GPU tuning...\" on the SRS Burner tab, "
                            "or run sysreport-search burner agree in a terminal." },
     { "lact-running", "LACT is running and controls this card, so the GPU service left the card alone. Quit LACT's service first, or "

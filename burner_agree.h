@@ -18,6 +18,10 @@
 #include <stddef.h>
 
 #define BURNER_AGREEMENT_VERSION 1
+/* the administrator's option, built from the version above (now "--accept-agreement=1"), for every text that names it */
+#define BURNER_STR_(x) #x
+#define BURNER_STR(x) BURNER_STR_(x)
+#define BURNER_ACCEPT_OPT "--accept-agreement=" BURNER_STR(BURNER_AGREEMENT_VERSION)
 #define BURNER_AGREEMENT_TITLE "GPU tuning is at your own risk"
 #define BURNER_AGREEMENT_WORDS "I ACCEPT"      /* what the user types to unlock (design 4.3, owner's answer 13) */
 

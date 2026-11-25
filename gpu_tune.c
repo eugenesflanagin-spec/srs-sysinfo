@@ -865,7 +865,7 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
         so_par(o);
         snprintf(b, sizeof b, "  pkexec %s --setup", sv->program);
         so_m(o, C_VALUE, b); so_par(o);
-        so_note(o, "Changes stay locked until the GPU tuning agreement is accepted (it is shown first): add --accept-agreement=1 to that "
+        so_note(o, "Changes stay locked until the GPU tuning agreement is accepted (it is shown first): add " BURNER_ACCEPT_OPT " to that "
                    "command. Reading works without the service.");
     } else if (sv->state == GSD_DOWN) {
         so_t(o, C_ORANGE, "The GPU service's socket is there, but nobody answers. To start it again:");
