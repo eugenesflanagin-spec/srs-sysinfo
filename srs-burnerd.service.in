@@ -34,16 +34,21 @@ PrivateNetwork=yes
 IPAddressDeny=any
 RestrictAddressFamilies=AF_UNIX
 # Writes need the cards' own files under /sys, so ProtectKernelTunables= (which makes all of /sys read-only) is NOT
-# set. Instead all of /sys is read-only, and only the graphics cards' own device folders are writable: systemd resolves
-# each link /sys/class/drm/cardN/device once, when the service starts, to the card's folder in the PCI tree (its hwmon
-# folder, with power1_cap, is inside it); a card number with no card is skipped ("-"). Everything else under /sys stays
-# read-only: the other PCI devices, and the CPU, memory, ACPI (LNXSYSTM), PNP, PMU, IOMMU, platform and virtual
-# folders. (A card number that belongs to a firmware framebuffer, not a PCI card, makes that one platform folder
-# writable too; srs-burnerd writes only to AMD PCI cards.) A card that appears after the start is not writable until
-# the service starts again. systemd does not expand patterns such as pci* in these settings, hence the list.
+# set. Instead all of /sys is read-only, and only what srs-burnerd writes is writable, per card number 0 .. 15:
+# the card's OverDrive table file .../device/pp_od_clk_voltage, and its hwmon folder .../device/hwmon (power1_cap
+# is in hwmon/hwmonN, whose number changes between boots and which systemd cannot name with a pattern, so the WHOLE
+# hwmon folder is writable: also its fan (pwm1, pwm1_enable, fan1_target) and other files; srs-burnerd writes only
+# power1_cap). systemd resolves the link /sys/class/drm/cardN/device once, when the service starts, to the card's
+# folder in the PCI tree and binds those two paths writable; a card number with no card (or no such file or folder)
+# is skipped ("-"). Everything else stays read-only: the rest of the card's PCI folder (config, remove, reset, rom,
+# power, gpu_od with the OverDrive fan settings, which srs-burnerd only reads), the other PCI devices, and the CPU,
+# memory, ACPI (LNXSYSTM), PNP, PMU, IOMMU, platform and virtual folders. (A card number that belongs to a firmware
+# framebuffer, not a PCI card, normally has neither; srs-burnerd writes only to AMD PCI cards.) A card that appears
+# after the start is not writable until the service starts again. systemd does not expand patterns such as pci*
+# in these settings, hence the list.
 # The kernel's tunables under /proc are read-only as ProtectKernelTunables= would make them.
 ReadOnlyPaths=/sys /proc/sys /proc/sysrq-trigger -/proc/irq -/proc/acpi -/proc/fs -/proc/bus
-ReadWritePaths=-/sys/class/drm/card0/device -/sys/class/drm/card1/device -/sys/class/drm/card2/device -/sys/class/drm/card3/device -/sys/class/drm/card4/device -/sys/class/drm/card5/device -/sys/class/drm/card6/device -/sys/class/drm/card7/device -/sys/class/drm/card8/device -/sys/class/drm/card9/device -/sys/class/drm/card10/device -/sys/class/drm/card11/device -/sys/class/drm/card12/device -/sys/class/drm/card13/device -/sys/class/drm/card14/device -/sys/class/drm/card15/device
+ReadWritePaths=-/sys/class/drm/card0/device/pp_od_clk_voltage -/sys/class/drm/card0/device/hwmon -/sys/class/drm/card1/device/pp_od_clk_voltage -/sys/class/drm/card1/device/hwmon -/sys/class/drm/card2/device/pp_od_clk_voltage -/sys/class/drm/card2/device/hwmon -/sys/class/drm/card3/device/pp_od_clk_voltage -/sys/class/drm/card3/device/hwmon -/sys/class/drm/card4/device/pp_od_clk_voltage -/sys/class/drm/card4/device/hwmon -/sys/class/drm/card5/device/pp_od_clk_voltage -/sys/class/drm/card5/device/hwmon -/sys/class/drm/card6/device/pp_od_clk_voltage -/sys/class/drm/card6/device/hwmon -/sys/class/drm/card7/device/pp_od_clk_voltage -/sys/class/drm/card7/device/hwmon -/sys/class/drm/card8/device/pp_od_clk_voltage -/sys/class/drm/card8/device/hwmon -/sys/class/drm/card9/device/pp_od_clk_voltage -/sys/class/drm/card9/device/hwmon -/sys/class/drm/card10/device/pp_od_clk_voltage -/sys/class/drm/card10/device/hwmon -/sys/class/drm/card11/device/pp_od_clk_voltage -/sys/class/drm/card11/device/hwmon -/sys/class/drm/card12/device/pp_od_clk_voltage -/sys/class/drm/card12/device/hwmon -/sys/class/drm/card13/device/pp_od_clk_voltage -/sys/class/drm/card13/device/hwmon -/sys/class/drm/card14/device/pp_od_clk_voltage -/sys/class/drm/card14/device/hwmon -/sys/class/drm/card15/device/pp_od_clk_voltage -/sys/class/drm/card15/device/hwmon
 # its state folder (/var/lib/srs-burnerd, root's only), for the tuning session of a later 3.0 build
 StateDirectory=srs-burnerd
 StateDirectoryMode=0700
