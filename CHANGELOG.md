@@ -316,7 +316,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     confirm it). If it cannot - LACT runs, a start value is outside the limits in force now, another program staged
     a value outside them, the card is asleep, gone or another card - **it says so loudly** (an error line in the
     service's log, "Last Automatic Return: FAILED, CHECK THE CARD" in `burner status` and on the page) **and leaves
-    the card alone**. Above the factory power limit the card keeps whole percent of its firmware limit, so a start
+    the card alone**. If the service itself stops during the return (a write that hangs, the watchdog), it does not
+    try again after its restart: it reports the return as failed. Above the factory power limit the card keeps whole percent of its firmware limit, so a start
     value there may come back one step (about 1 %) lower, as for every change.
   - **The reset watch.** The service listens for the kernel's own device events for graphics cards: after amdgpu
     has reset a card it sends a "WEDGED" event (a ring reset, a soft reset or a full MODE1 / MODE2 reset), and a

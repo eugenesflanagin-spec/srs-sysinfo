@@ -165,6 +165,28 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
                 bd_answer(&c2, b, sizeof b - 1, &o);
                 bd_buf_free(&o);
             }
+            if (plen[0] >= 32 && memmem(part[0], plen[0], "0123456789abcdef0123456789abcdef", 32)) {
+                /* an input that names the placeholder session: its own session is opened first, and the placeholder becomes
+                   its real name (so the paths of an open session - heartbeat, end, a change that names it, the return -
+                   are fuzzed too) */
+                static const char b[] = "{\"method\":\"tuning_session_begin\",\"pci\":\"0000:03:00.0\",\"vendor_id\":\"0x1002\",\"device_id\":\"0x7550\","
+                                        "\"subsystem_vendor_id\":\"0x1eae\",\"subsystem_device_id\":\"0x8811\"}";
+                static const char ph[] = "0123456789abcdef0123456789abcdef";
+                bd_ctx c2 = ctx;
+                char *tok, *line = malloc(plen[0] + 1), *q;
+                c2.gates = fuzz_gates;
+                bd_answer(&c2, b, sizeof b - 1, &o);
+                if (!line) abort();
+                memcpy(line, part[0], plen[0]);
+                line[plen[0]] = 0;
+                if (o.b && (tok = strstr(o.b, "\"session\":\"")) && strlen(tok) > 12 + 32) {
+                    tok += 12;
+                    for (q = line; (q = memmem(q, plen[0] - (size_t)(q - line), ph, 32)); q += 32) memcpy(q, tok, 32);
+                }
+                bd_buf_free(&o);
+                bd_answer(&ctx, line, plen[0], &o);
+                free(line);
+            } else
             bd_answer(&ctx, part[0], plen[0], &o);
         }
     }

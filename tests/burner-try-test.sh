@@ -829,7 +829,10 @@ EOF
         : >"$WLOG"
         printf 'set voltage -90\nclick apply\ndialog\ndialog-press Apply -90 mV\ndialog-press Close\nquit\n' >"$TMP/script-keep"
         gui keep
-        sleep 4
+        S status --json >"$TMP/k4.json" 2>/dev/null
+        python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["session"] is None else 1)' "$TMP/k4.json" \
+            && ok "right after the window ended normally its session is closed (ended with keep, not given up)" || { bad "session still open after a normal end"; head -c 600 "$TMP/k4.json"; }
+        sleep 10   # longer than the heartbeat time + quiet wait: a wrongful return would have come by now
         [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "vo -90|c" ] && ok "a window that ends normally: its session ends with keep, the card stays at -90 mV" || bad "normal end: $(cut -f2 "$WLOG" | paste -sd'|')"
         # a reset reported by the kernel: the page says changes wait (the service again, with the real 15 s quiet wait)
         svc_stop; : >"$TMP/uevents"

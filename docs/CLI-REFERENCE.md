@@ -516,7 +516,8 @@ settings" otherwise). The same text as the **Report** of the SRS Burner (GPU Tun
 
 **It only reads**, and it does not ask before it starts, because it loads nothing and changes nothing: it
 reads the kernel's files under `/sys`, sends two read requests to srs-burnerd's socket (`status` and
-`gpu_capabilities` - SRS's window and command line have no code that sends anything else) and reads LACT's
+`gpu_capabilities` - nothing else; only `apply` / `restore` send a change, and only the window opens a tuning
+session) and reads LACT's
 settings file. It never changes a clock, a voltage, a power limit or a fan and never contacts LACT's service.
 The commands that change a setting are `burner apply` and `burner restore` (below); the searches (`auto-uv`,
 `auto-oc`, `efficiency`) and profiles come in later 3.0 builds and answer "not in this build" (exit 2) until then.

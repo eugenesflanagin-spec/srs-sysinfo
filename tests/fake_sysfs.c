@@ -599,7 +599,7 @@ ssize_t write(int fd, const void *buf, size_t n)
     snprintf(path, sizeof path, "%s", tracked[k].path);
     {
         const char *d = getenv("FAKE_SYSFS_DELAY_MS");
-        if (d && atoi(d) > 0) { struct timespec ts = { 0, (long)atoi(d) * 1000000L }; nanosleep(&ts, NULL); }
+        if (d && atoi(d) > 0) { struct timespec ts = { atoi(d) / 1000, (long)(atoi(d) % 1000) * 1000000L }; nanosleep(&ts, NULL); }
     }
     if (!writes_done) foreign(path, tracked[k].kind, 0);
     rc = tracked[k].kind == 1 ? od_write(path, buf, n) : cap_write(path, buf, n);

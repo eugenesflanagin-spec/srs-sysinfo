@@ -228,7 +228,9 @@ typed confirmations are implied: these are values the card had at the start. If 
 fails, the service writes an error line to its log (priority 3, "TUNING SESSION OF USER ID ... the start values
 (...) were NOT put back: ..."), keeps the outcome in
 .BR """last_return""" ,
-and leaves the card alone. Above the factory power limit SMU 14 cards keep whole percent of the firmware's limit,
+and leaves the card alone. Right before the return writes, the session's record is marked: if the service dies
+during the return (a write that hangs, the watchdog), it does not try again after its restart; it logs an error and
+reports the return as failed. Above the factory power limit SMU 14 cards keep whole percent of the firmware's limit,
 so a start power limit there may come back one step (about 1 %) lower, as with every change.
 .PP
 .B "How it was"

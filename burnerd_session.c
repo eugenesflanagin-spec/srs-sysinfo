@@ -164,6 +164,7 @@ typedef struct {
     long uid;
     unsigned vid, did, svid, sdid;
     int have_ids;
+    int returning;                  /* the session's record says: the automatic return had begun ("returning = 1") */
     bs_values v;
 } rec;
 
@@ -180,6 +181,10 @@ static int rec_parse(char *buf, rec *r, char *why, size_t wn)
         if (line[0] == '#' || !line[0]) continue;
         if (sscanf(line, "%23s = %79s", k, val) != 2) { snprintf(why, wn, "a line is not \"name = value\""); return -1; }
         if (!strcmp(k, "boot")) snprintf(r->boot, sizeof r->boot, "%s", val);
+        else if (!strcmp(k, "returning")) {
+            if (strcmp(val, "1")) { snprintf(why, wn, "the line returning is not 1"); return -1; }
+            r->returning = 1;
+        }
         else if (!strcmp(k, "token")) {
             if (strlen(val) != BD_TOKEN_LEN || strspn(val, "0123456789abcdef") != BD_TOKEN_LEN) { snprintf(why, wn, "the session name is not valid"); return -1; }
             snprintf(r->token, sizeof r->token, "%s", val);
@@ -224,7 +229,10 @@ static size_t rec_text(char *b, size_t n, const char *head, const char *token, l
     return l;
 }
 
-static void session_save(void)   /* (slk held) */
+/* the session's record (slk held). returning = 1: written (and synced) right BEFORE the automatic return writes anything,
+   so a service that dies during the return (a write that hangs, the watchdog) does not try it again after its restart:
+   one attempt (bs_load) */
+static void session_save(int returning)
 {
     char path[300], body[1200];
     size_t l;
@@ -232,6 +240,7 @@ static void session_save(void)   /* (slk held) */
     file_name(path, sizeof path, "session", NULL);
     l = rec_text(body, sizeof body, "srs-burnerd tuning session: the card's values when the session began (its automatic return)",
                  S.token, (long)S.uid, S.pci, S.card, S.vid, S.did, S.svid, S.sdid, &S.start);
+    if (returning && l < sizeof body) l += (size_t)snprintf(body + l, sizeof body - l, "returning = 1\n");
     if (l >= sizeof body || put_file(path, body, l)) slog(3, "the tuning session could not be written to %s (%s): a restart of the service "
                                                           "would forget it", path, strerror(errno));
 }
@@ -296,6 +305,24 @@ void bs_load(void)
     if (!C.boot[0] || strcmp(r.boot, C.boot)) {
         slog(5, "a tuning session record of an earlier boot was dropped: the PC has restarted since, so the card started at its factory "
                 "or LACT values");
+        drop_file(path);
+        return;
+    }
+    if (r.returning) {   /* the service stopped DURING the automatic return: one attempt only, never a second one */
+        char st[200];
+        vtext(&r.v, st, sizeof st);
+        pthread_mutex_lock(&slk);
+        memset(&last, 0, sizeof last);
+        last.have = 1;
+        last.ok = 0;
+        snprintf(last.pci, sizeof last.pci, "%s", r.pci);
+        snprintf(last.token, sizeof last.token, "%s", r.token);
+        snprintf(last.msg, sizeof last.msg, "the start values (%s) were NOT put back for sure: srs-burnerd stopped while it was putting them back "
+                 "(a write that hung, or a restart). It does not try again; check the card", st);
+        last.mono_ms = mono_ms();
+        pthread_mutex_unlock(&slk);
+        slog(3, "TUNING SESSION OF USER ID %ld ON THE CARD AT PCI %s: srs-burnerd stopped while it was putting the start values (%s) back; "
+                "it does not try again. Check the card (burner status)", r.uid, r.pci, st);
         drop_file(path);
         return;
     }
@@ -561,7 +588,7 @@ static void *session_main(void *arg)
         }
         if ((S.state == BS_ORPHANED && now >= S.gone_ms + C.quiet_ms) || S.state == BS_RETURN_DUE)
             due = now >= svc_start_ms + C.quiet_ms && rw_quiet_left_ms(S.pci) <= 0;
-        if (due) { S.state = BS_RETURNING; copy = S; }
+        if (due) { S.state = BS_RETURNING; copy = S; session_save(1); }
         pthread_mutex_unlock(&slk);
         if (due) {
             char text[1500];
@@ -651,7 +678,7 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     S.vid = g->vendor_id; S.did = g->device_id; S.svid = g->sub_vendor; S.sdid = g->sub_device;
     values_of(g, &S.start);
     S.begun_ms = S.last_hb_ms = mono_ms();
-    session_save();
+    session_save(0);
     vtext(&S.start, st, sizeof st);
     bd_puts(o, "{\"ok\":true,\"result\":{\"session\":");
     bd_jstr(o, S.token);
@@ -739,6 +766,7 @@ static void a_end(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     }
     S.state = BS_RETURNING;
     copy = S;
+    session_save(1);
     pthread_mutex_unlock(&slk);
     rc = do_return(&copy, text, sizeof text, &code);
     finish(&copy, rc == 0, text);

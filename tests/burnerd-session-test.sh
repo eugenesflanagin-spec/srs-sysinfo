@@ -355,6 +355,23 @@ printf 'boot = %s\ntoken = 0123456789abcdef0123456789abcdef\nuid = %s\npci = 000
 start $FAST || exit 1
 status; jsok "$TMP/s.json" 'd["result"]["session"] is None' "a session record others may read is not trusted (0644)"
 
+echo "== the service dies DURING the automatic return (a write that hangs; the watchdog): after its restart it does not try again"
+stop; fixture; start $FAST FAKE_SYSFS_DELAY_MS=2500 || exit 1
+sleep 1.6
+hold 0 "{\"method\":\"gpu_apply_settings\",$ID0,\"power_limit_w\":250,\"session\":\"@TOKEN@\"}"
+kill_client
+for i in $(seq 1 100); do grep -q "^returning = 1" "$STATE/session" 2>/dev/null && break; sleep 0.1; done
+grep -q "^returning = 1" "$STATE/session" && ok "right before the return writes, the record says so (returning = 1)" || { bad "no returning mark"; ls -la "$STATE"; cat "$TMP/h.out"; tail -8 "$TMP/daemon.log"; }
+sleep 0.5
+kill -9 "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; DPID=   # in the middle of the slow write
+mark
+start $FAST || exit 1
+sleep 5
+status
+jsok "$TMP/s.json" 'd["result"]["session"] is None and d["result"]["last_return"]["ok"] is False and "stopped while it was putting them back" in d["result"]["last_return"]["message"]' "after the restart: no session, last_return FAILED (the service stopped during the return)"
+[ -z "$(since)" ] && [ ! -e "$STATE/session" ] && grep -q "<3>srs-burnerd: TUNING SESSION OF USER ID $ME ON THE CARD AT PCI 0000:03:00.0: srs-burnerd stopped while" "$TMP/daemon.log" \
+    && ok "... nothing written again (one attempt), the record removed, an error line in the log" || bad "a second attempt after the restart: $(since)"
+
 echo "== \"how it was\": noted before SRS's first change of this boot, kept on disk, taken back when nothing reached the card"
 stop; fixture; rm -f "$STATE"/start-*; start $FAST || exit 1
 caps; jsok "$TMP/c.json" 'd["result"]["gpus"][0]["start_values"] is None' "nothing changed since the PC started: no \"how it was\""
@@ -388,9 +405,9 @@ jsok "$TMP/a.json" 'd["ok"] is False and d["code"] == "reset-wait"' "... still r
 sleep 2
 w gpu_apply_power_limit '"power_limit_w":300'
 jsok "$TMP/a.json" 'd["ok"] is True' "... and made 16 s after it"
-hold 4 "{\"method\":\"gpu_apply_settings\",$ID0,\"voltage_offset_mv\":-60,\"session\":\"@TOKEN@\"}"
+hold 2 "{\"method\":\"gpu_apply_settings\",$ID0,\"voltage_offset_mv\":-60,\"session\":\"@TOKEN@\"}"
 sleep 24
-status; jsok "$TMP/s.json" 'd["result"]["session"]["state"] == "open"' "a client that sends a heartbeat every 4 s keeps its session open past the 20 s (24 s)"
+status; jsok "$TMP/s.json" 'd["result"]["session"]["state"] == "open"' "a client that sends a heartbeat every 2 s keeps its session open past the 20 s (24 s)"
 kill_client
 mark
 sleep 15

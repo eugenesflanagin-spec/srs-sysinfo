@@ -38101,12 +38101,13 @@ every line).</p>
 <p><strong>It only reads</strong>, and it does not ask before it starts,
 because it loads nothing and changes nothing: it reads the kernel's
 files under <code>/sys</code>, sends two read requests to srs-burnerd's
-socket (<code>status</code> and <code>gpu_capabilities</code> - SRS's
-window and command line have no code that sends anything else) and reads
-LACT's settings file. It never changes a clock, a voltage, a power limit
-or a fan and never contacts LACT's service. The commands that change a
-setting are <code>burner apply</code> and <code>burner restore</code>
-(below); the searches (<code>auto-uv</code>, <code>auto-oc</code>,
+socket (<code>status</code> and <code>gpu_capabilities</code> - nothing
+else; only <code>apply</code> / <code>restore</code> send a change, and
+only the window opens a tuning session) and reads LACT's settings file.
+It never changes a clock, a voltage, a power limit or a fan and never
+contacts LACT's service. The commands that change a setting are
+<code>burner apply</code> and <code>burner restore</code> (below); the
+searches (<code>auto-uv</code>, <code>auto-oc</code>,
 <code>efficiency</code>) and profiles come in later 3.0 builds and
 answer "not in this build" (exit 2) until then. (2.6 and 2.7 asked Tux
 Burner's service here; 3.0 no longer does.)</p>
