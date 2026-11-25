@@ -246,18 +246,19 @@ jsok "$TMP/s2b.json" 'd["service"]["state"] == "not-running"' "a plain file wher
 echo "== the service runs (srs-burnerd's test build on the made-up /sys)"
 if real; then
     T status >"$TMP/s3" 2>&1
-    grep -Eq "GPU Service +srs-burnerd 2\.99\.0 running \(read-only in this version, TEST BUILD\)" "$TMP/s3" && ok "version, read-only, test build" || bad "service line: $(grep 'GPU Service' "$TMP/s3" | head -1)"
-    grep -Eq "Settings Back End +SRS's GPU service \(srs-burnerd\), AMD OverDrive, read-only" "$TMP/s3" && ok "back end: SRS's GPU service" || bad "back end line"
-    grep -Eq "Lowest Allowed Voltage Offset +-150 mV \(the GPU service's floor, its default\)" "$TMP/s3" && ok "the voltage floor from the service" || bad "floor line"
+    grep -Eq "GPU Service +srs-burnerd 2\.99\.0 running \(changes locked: the agreement is not accepted, TEST BUILD\)" "$TMP/s3" && ok "version, changes locked (no agreement), test build" || bad "service line: $(grep 'GPU Service' "$TMP/s3" | head -1)"
+    grep -Eq "Settings Back End +SRS's GPU service \(srs-burnerd\), AMD OverDrive, changes locked" "$TMP/s3" && ok "back end: SRS's GPU service" || bad "back end line"
+    grep -Eq "Lowest Allowed Voltage Offset +-110 mV \(the GPU service's floor, its default\)" "$TMP/s3" && ok "the voltage floor from the service" || bad "floor line"
     grep -Eq "Deepest Suggested Voltage Offset +-110 mV" "$TMP/s3" && ok "the suggested floor from the service" || bad "suggested floor"
     grep -Eq "Highest Allowed Core Clock Offset +\+1000 MHz" "$TMP/s3" && grep -Eq "Suggested Core Clock Offset Cap +\+500 MHz" "$TMP/s3" && ok "the clock ceiling and suggested cap" || bad "clock limits"
-    has "$TMP/s3" "come in a later version of SRS, through this service" "says the controls come later"
+    has "$TMP/s3" "come in the next SRS 3.0 builds, through this service" "says the controls come later"
+    has "$TMP/s3" "--accept-agreement=1" "says how changes are unlocked"
     hasnt "$TMP/s3" "The GPU service is from SRS" "same SRS version: no version warning"
     T status --json >"$TMP/s3.json" 2>&1
-    jsok "$TMP/s3.json" 'd["service"]["state"] == "running" and d["service"]["version"] == "2.99.0" and d["service"]["protocol"] == "1.0" and d["service"]["mode"] == "read-only" and d["service"]["test_build"] is True and d["service"]["serves_this_card"] is True' "JSON: running, version, protocol, read-only"
-    jsok "$TMP/s3.json" 'd["service"]["missing_capabilities"] == ["amd-tuning-v1", "amd-lact-gate-v1", "amd-sclk-ceiling-v1", "gpu-reset-events-v1", "tuning-session-v1"]' "JSON: every tuning ability is missing (it only reads)"
-    jsok "$TMP/s3.json" 'd["limits"] == {"voltage_floor_mv": -150, "voltage_floor_source": "default", "suggest_floor_mv": -110, "sclk_ceiling_mhz": 1000, "sclk_ceiling_source": "default", "sclk_suggested_cap_mhz": 500} and d["gpu"]["backend"] == "srs-burnerd-amd"' "JSON: the limits from the service"
-    jsok "$TMP/s3.json" 'd["can_write"] is False and "only reads" in d["why_not"]' "JSON: can_write false: the service only reads"
+    jsok "$TMP/s3.json" 'd["service"]["state"] == "running" and d["service"]["version"] == "2.99.0" and d["service"]["protocol"] == "1.1" and d["service"]["mode"] == "read-only" and d["service"]["test_build"] is True and d["service"]["serves_this_card"] is True' "JSON: running, version, protocol, read-only"
+    jsok "$TMP/s3.json" 'd["service"]["missing_capabilities"] == ["gpu-reset-events-v1", "tuning-session-v1"]' "JSON: the AMD tuning abilities are there; the reset watch and the session (phase 5) are not"
+    jsok "$TMP/s3.json" 'd["limits"] == {"voltage_floor_mv": -110, "voltage_floor_source": "default", "suggest_floor_mv": -110, "sclk_ceiling_mhz": 1000, "sclk_ceiling_source": "default", "sclk_suggested_cap_mhz": 500} and d["gpu"]["backend"] == "srs-burnerd-amd"' "JSON: the limits from the service"
+    jsok "$TMP/s3.json" 'd["can_write"] is False and "changes locked" in d["why_not"] and "agreement" in d["why_not"]' "JSON: can_write false: the service has changes locked (no agreement)"
     T status --pci 0000:01:00.0 --json >"$TMP/nv.json" 2>&1
     jsok "$TMP/nv.json" 'd["service"]["serves_this_card"] is True and d["service"]["missing_capabilities"] == ["gpu-reset-events-v1", "tuning-session-v1"] and d["limits"]["voltage_floor_mv"] is None and d["gpu"]["backend"] is None' "an NVIDIA card: listed by the service, no AMD limits, no AMD-only abilities"
     allow 4242
@@ -352,11 +353,18 @@ T status --bogus >"$TMP/u1" 2>&1;        [ $? = 2 ] && ok "unknown option: exit 
 T status --pci 0000:7f:00.0 >"$TMP/u2" 2>&1; [ $? = 2 ] && grep -q "no graphics card at" "$TMP/u2" && ok "--pci with no such card: exit 2" || bad "--pci no such card"
 T status --pci nonsense >"$TMP/u3" 2>&1;  [ $? = 2 ] && ok "--pci with a wrong address: exit 2" || bad "--pci wrong address"
 T status --all --pci 0000:03:00.0 >"$TMP/u4" 2>&1; [ $? = 2 ] && ok "--all with --pci: exit 2" || bad "--all + --pci"
-for sub in apply auto-uv auto-oc efficiency restore plan profiles export-lact; do
+for sub in apply agree auto-uv auto-oc efficiency restore profiles export-lact; do
     T $sub --yes >"$TMP/u5" 2>&1; rc=$?
-    [ $rc = 2 ] && grep -q "not in this version" "$TMP/u5" || { bad "gpu-tune $sub: exit $rc"; continue; }
+    [ $rc = 2 ] && grep -q "not in this build" "$TMP/u5" || { bad "gpu-tune $sub: exit $rc"; continue; }
 done
-ok "apply, auto-uv, auto-oc, efficiency, restore, plan, profiles, export-lact: not in this version, exit 2, nothing run"
+ok "apply, agree, auto-uv, auto-oc, efficiency, restore, profiles, export-lact: not in this build, exit 2, nothing run"
+T plan --yes >"$TMP/u5" 2>&1; [ $? = 2 ] && grep -q "unknown option '--yes'" "$TMP/u5" && ok "plan --yes: there is nothing to say yes to (exit 2)" || bad "plan --yes"
+T plan >"$TMP/u5" 2>&1; [ $? = 2 ] && grep -q "name a value" "$TMP/u5" && ok "plan without a value: exit 2" || bad "plan without a value"
+T plan --factory --voltage-offset -50 >"$TMP/u5" 2>&1; [ $? = 2 ] && ok "plan --factory with a value: exit 2" || bad "plan --factory with a value"
+T plan --voltage-offset 1e2 >"$TMP/u5" 2>&1; [ $? = 2 ] && grep -q "whole number" "$TMP/u5" && ok "plan --voltage-offset 1e2: not a whole number (exit 2)" || bad "plan 1e2"
+T plan --voltage-offset -60 >"$TMP/u5" 2>&1; rc=$?
+{ [ $rc = 0 ] || [ $rc = 1 ]; } && grep -q "NOTHING IS WRITTEN" "$TMP/u5" && grep -q "changes nothing" "$TMP/u5" && ok "plan --voltage-offset -60: shown (exit $rc), says nothing is written" || { bad "plan: exit $rc"; cat "$TMP/u5"; }
+"$BIN" burner status >"$TMP/u5b" 2>&1 && T status >"$TMP/u5c" 2>&1 && diff -q "$TMP/u5b" "$TMP/u5c" >/dev/null && ok "burner status = gpu-tune status" || bad "burner status differs from gpu-tune status"
 T --help >"$TMP/u6" 2>&1;                [ $? = 0 ] && grep -q "never changes" "$TMP/u6" && grep -q "srs-burnerd" "$TMP/u6" && ok "--help" || bad "--help"
 E=$TMP/empty; mkdir -p "$E/sys/class/drm"
 SRS_TEST_SYSFS_ROOT=$E T status >"$TMP/u7" 2>&1; [ $? = 1 ] && grep -q "no graphics card found" "$TMP/u7" && ok "no graphics card: exit 1, says so" || bad "no graphics card"
@@ -420,7 +428,7 @@ if [ -n "$GUI" ] && [ -x "$GUI" ] && command -v Xvfb >/dev/null; then
     case "${DBUS_SESSION_BUS_ADDRESS:-}" in *"$TMP"*|*nonexistent*|unix:path=/tmp/dbus-*|unix:abstract=*) ok "the session bus is a private one" ;; *) echo "  note  bus address: ${DBUS_SESSION_BUS_ADDRESS:-unset}" ;; esac
     mkdir -p "$XDG_CONFIG_HOME/srs"
     lact_on; lact_cfg "current_profile: '123'"
-    if real; then svc_words="srs-burnerd 2.99.0 running (read-only in this version, TEST BUILD)"; else fake amd || exit 1; svc_words="srs-burnerd 2.99.0 running (read-only in this version)"; fi
+    if real; then svc_words="srs-burnerd 2.99.0 running (changes locked: the agreement is not accepted, TEST BUILD)"; else fake amd || exit 1; svc_words="srs-burnerd 2.99.0 running (read-only)"; fi
     d=:$((70 + RANDOM % 9))
     Xvfb "$d" -screen 0 1500x1100x24 -nolisten tcp >"$TMP/xvfb.log" 2>&1 & XPID=$!
     sleep 1

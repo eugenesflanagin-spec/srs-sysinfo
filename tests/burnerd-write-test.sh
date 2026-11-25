@@ -1,0 +1,419 @@
+#!/usr/bin/env bash
+# tests/burnerd-write-test.sh - srs-burnerd's write path (SRS 3.0 phase 3): every check of design table 2.9 that lives
+# in the service, each with a test that tries to break it, on a made-up amdgpu (tests/fake_sysfs.c) that records
+# every write. Also the agreement gate, the limits file, --set-limit, and "burner plan" = the service's own plan.
+#
+#   tests/burnerd-write-test.sh SRS-BURNERD-TEST-BUILD FAKE-SYSFS.SO [SYSREPORT-SEARCH] [SRS-BURNERD-RELEASE-BUILD]
+#
+# SAFETY: runs as the normal user. The service is its TEST build (-DSRS_BURNERD_TEST, SRS_TESTING=1) on a made-up
+# /sys, /proc and /run in a scratch folder, with FAKE-SYSFS.SO preloaded: the two card files behave like the amdgpu
+# driver and every write is logged; a write-open of a REAL /sys, /proc/sys or /dev path is refused and logged as
+# BLOCKED, and the test fails if one ever shows up. Nothing real is read for a decision or written. Helper processes
+# are ended by their own PID only.
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+set -u
+BIN=${1:-}; SHIM=${2:-}; CLI=${3:-}; REL=${4:-}
+[ -x "$BIN" ] && [ -f "$SHIM" ] || { echo "usage: $0 SRS-BURNERD-TEST-BUILD FAKE-SYSFS.SO [SYSREPORT-SEARCH] [RELEASE-BUILD]"; exit 2; }
+abs() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
+BIN=$(abs "$BIN"); SHIM=$(abs "$SHIM")
+[ -n "$CLI" ] && CLI=$(abs "$CLI")
+[ -n "$REL" ] && REL=$(abs "$REL")
+HERE=$(cd "$(dirname "$0")" && pwd)
+CL="python3 -I $HERE/burnerd-client.py"
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/srsw.XXXXXX") || exit 2
+[ ${#TMP} -le 60 ] || { rm -rf "$TMP"; TMP=$(mktemp -d /tmp/srsw.XXXXXX) || exit 2; }
+chmod 700 "$TMP"
+DPID=
+cleanup() { [ -n "$DPID" ] && kill "$DPID" 2>/dev/null; rm -rf "$TMP"; }
+trap cleanup EXIT
+fail=0 rows=
+ok()  { printf '  ok    %s\n' "$*"; }
+bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
+row() { rows="$rows $1"; }   # a table 2.9 row this section tries to break
+# js FILE EXPR: a Python expression over d (the answer); the expressions are this test's own text (eval of trusted
+# test code, never of the service's answer)
+js() { python3 -I -c 'import json,sys
+d = json.loads(open(sys.argv[1], "rb").read().decode("utf-8", "strict").split("\n")[0])
+sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2" 2>/dev/null; }
+jsok() { js "$1" "$2" && ok "$3" || { bad "$3 ($2)"; head -c 1500 "$1"; echo; }; }
+
+R=$TMP/root
+DRM=$R/sys/class/drm
+D0=$DRM/card0/device
+H0=$D0/hwmon/hwmon4
+LOG=$TMP/writes.log
+# the owner's card, read once (read-only) from the real /sys for the shape: OD_RANGE after OD_MCLK, the voltage offset
+# last, LACT's -121 mV on it (below SRS's -110 mV floor), the power limit at the card's maximum
+OD_REAL='OD_SCLK_OFFSET:
+300Mhz
+OD_MCLK:
+0: 1375Mhz
+1: 1375MHz
+OD_RANGE:
+SCLK_OFFSET:    -500Mhz       1000Mhz
+MCLK:      97Mhz       1500Mhz
+VDDGFX_OFFSET:    -200mv          0mv
+OD_VDDGFX_OFFSET:
+-121mV
+'
+OD_FACTORY='OD_SCLK_OFFSET:
+0Mhz
+OD_MCLK:
+0: 97Mhz
+1: 1258MHz
+OD_VDDGFX_OFFSET:
+0mV
+'
+mkcard() {   # mkcard N VENDOR DEVICE DRIVER PCI
+    local d=$DRM/card$1/device
+    mkdir -p "$d/power"
+    printf '%s\n' "$2" >"$d/vendor"; printf '%s\n' "$3" >"$d/device"; printf '0x1eae\n' >"$d/subsystem_vendor"; printf '0x8811\n' >"$d/subsystem_device"
+    printf '0xc0\n' >"$d/revision"; printf 'DRIVER=%s\nPCI_SLOT_NAME=%s\n' "$4" "$5" >"$d/uevent"; printf 'active\n' >"$d/power/runtime_status"
+}
+fixture() {   # fixture [VO]   the card as the owner's, optionally with another voltage offset
+    rm -rf "$R"
+    mkcard 0 0x1002 0x7550 amdgpu 0000:03:00.0
+    printf '%s' "$OD_REAL" | sed "s/^-121mV$/${1:--121}mV/" >"$D0/pp_od_clk_voltage"
+    printf '%s' "$OD_FACTORY" >"$D0/pp_od_clk_voltage.factory"
+    mkdir -p "$H0"
+    printf '374000000\n' >"$H0/power1_cap"; printf '212000000\n' >"$H0/power1_cap_min"; printf '374000000\n' >"$H0/power1_cap_max"; printf '304000000\n' >"$H0/power1_cap_default"
+    printf 'edge\n' >"$H0/temp1_label"; printf '30000\n' >"$H0/temp1_input"
+    mkcard 1 0x10de 0x2684 nvidia 0000:01:00.0
+    mkcard 2 0x1002 0x744c amdgpu 0000:0b:00.0      # RDNA 3
+    printf 'OD_SCLK:\n0: 500Mhz\n1: 2900Mhz\nOD_MCLK:\n0: 97Mhz\n1: 1249MHz\nOD_VDDGFX_OFFSET:\n0mV\nOD_RANGE:\nSCLK:     500Mhz       5000Mhz\nMCLK:     97Mhz       1500Mhz\nVDDGFX_OFFSET:    -450mv          0mv\n' >"$DRM/card2/device/pp_od_clk_voltage"
+    mkdir -p "$DRM/card2/device/hwmon/hwmon7"
+    mkdir -p "$R/proc/4242" "$R/run"
+    [ -f "$LOG" ] && cat "$LOG" >>"$TMP/all-writes.log"
+    : >"$LOG"
+}
+od() { cat "$D0/pp_od_clk_voltage"; }
+vo() { sed -n '/^OD_VDDGFX_OFFSET:/{n;p}' "$D0/pp_od_clk_voltage"; }
+cap() { cat "$H0/power1_cap"; }
+writes() { cut -f2 "$LOG" | paste -sd'|'; }          # the texts written, in order: "vo -100|c"
+nwrites() { grep -c . "$LOG"; }
+lact_on()  { printf 'lactd\n' >"$R/proc/4242/comm"; : >"$R/run/lactd.sock"; }
+
+SOCK=$TMP/run/srs-burnerd.sock
+CONF=$TMP/etc/srs-burner/srs-burnerd.conf
+LIM=$TMP/etc/srs-burner/limits.conf
+mkdir -p "$TMP/run" "$TMP/etc/srs-burner"; chmod 755 "$TMP/etc/srs-burner"
+export SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK SRS_BURNERD_CONFIG=$CONF
+export SRS_BURNERD_SYSTEMCTL=$HERE/fake-systemctl.sh FAKE_SYSTEMCTL_LOG=$TMP/systemctl.log FAKE_SYSTEMCTL_DIR=$TMP/nonexistent
+ME=$(id -u)
+conf() { printf 'allowed_uids = %s\n%s' "$ME" "${1:+$1
+}" >| "$CONF"; chmod 644 "$CONF"; }
+start() {   # start [ENV=VALUE...]   the test build with the made-up driver preloaded
+    stop
+    env "$@" LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$R" FAKE_SYSFS_LOG="$LOG" "$BIN" >"$TMP/daemon.log" 2>&1 &
+    DPID=$!
+    for i in $(seq 1 100); do grep -q "srs-burnerd: ready" "$TMP/daemon.log" 2>/dev/null && [ -S "$SOCK" ] && return 0; sleep 0.05; done
+    bad "the service did not start"; cat "$TMP/daemon.log"; return 1
+}
+stop() { [ -n "$DPID" ] && { kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; }; DPID=; }
+ask() { $CL ask "$SOCK" "$@"; }
+ID0='"pci":"0000:03:00.0","vendor_id":"0x1002","device_id":"0x7550","subsystem_vendor_id":"0x1eae","subsystem_device_id":"0x8811"'
+ID2='"pci":"0000:0b:00.0","vendor_id":"0x1002","device_id":"0x744c","subsystem_vendor_id":"0x1eae","subsystem_device_id":"0x8811"'
+w() { ask "{\"method\":\"$1\",$ID0${2:+,$2}}" >"$TMP/a.json"; }   # w METHOD 'FIELDS'   one write request for card0
+refused() {   # refused CODE TEXT-IN-ERROR WHAT   the last answer is that refusal and nothing was written
+    if js "$TMP/a.json" "d['ok'] is False and d.get('code') == '$1' and '''$2''' in d['error']" && [ "$(nwrites)" = 0 ]; then ok "$3"
+    else bad "$3"; head -c 1200 "$TMP/a.json"; echo; cat "$LOG"; fi
+}
+wrote() {   # wrote 'TEXTS' WHAT   the last answer is ok and exactly these writes happened, in this order
+    if js "$TMP/a.json" "d['ok'] is True" && [ "$(writes)" = "$1" ]; then ok "$2"
+    else bad "$2 (writes: $(writes); wanted: $1)"; head -c 1200 "$TMP/a.json"; echo; fi
+}
+
+fixture
+conf "agreement = 1"
+start || exit 1
+
+echo "== the agreement: changes are locked until it is accepted (phase 2 set-ups get no write access)"
+conf ""
+ask '{"method":"status"}' >"$TMP/s.json"
+jsok "$TMP/s.json" 'd["result"]["mode"] == "read-only" and d["result"]["writes_locked"]["code"] == "no-agreement" and d["result"]["agreement_accepted"] is False and d["result"]["agreement_version"] == 1' "a phase-2 settings file (no agreement line): status says read-only, locked: no-agreement"
+for m in gpu_apply_voltage_offset gpu_apply_clock_offsets gpu_apply_memory_clock gpu_apply_power_limit gpu_apply_settings gpu_reset_defaults; do
+    case $m in
+        gpu_apply_voltage_offset) f='"voltage_offset_mv":-100' ;; gpu_apply_clock_offsets) f='"sclk_offset_mhz":100' ;;
+        gpu_apply_memory_clock) f='"mclk_max_mhz":1400' ;; gpu_apply_power_limit) f='"power_limit_w":300' ;;
+        gpu_apply_settings) f='"voltage_offset_mv":-100' ;; *) f= ;;
+    esac
+    w $m "$f"; js "$TMP/a.json" "d['ok'] is False and d['code'] == 'no-agreement' and '--accept-agreement=1' in d['error']" || { bad "$m without the agreement"; cat "$TMP/a.json"; }
+done
+[ "$(nwrites)" = 0 ] && ok "all six write requests refused without the agreement (no-agreement, with the command), nothing written" || bad "a write without the agreement"
+conf "agreement = 2"
+w gpu_apply_voltage_offset '"voltage_offset_mv":-100'
+refused no-agreement "version 2" "an agreement line of another version (2): refused, names both versions"
+printf 'allowed_uids = %s\nagreement = 1\nagreement = 1\n' "$ME" >| "$CONF"
+ask '{"method":"status"}' >"$TMP/s.json"
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "bad-settings"' "the agreement line twice: the settings file is not trusted (everybody refused)"
+printf 'allowed_uids = %s\nagreement = 01\n' "$ME" >| "$CONF"
+ask '{"method":"status"}' >"$TMP/s.json"
+jsok "$TMP/s.json" 'd["ok"] is False and d["code"] == "bad-settings"' "agreement = 01: not a version number, not trusted"
+conf "agreement = 1"
+ask '{"method":"status"}' >"$TMP/s.json"
+jsok "$TMP/s.json" 'd["result"]["mode"] == "tuning" and d["result"]["writes_locked"] is None and d["result"]["agreement_accepted"] is True' "agreement = 1: status says tuning, nothing locked"
+jsok "$TMP/s.json" 'all(c in d["result"]["capabilities"] for c in ["amd-tuning-v1", "amd-lact-gate-v1", "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1"])' "status lists the phase 3 abilities"
+stop
+"$BIN" --setup --user "$(id -un)" --accept-agreement=2 >"$TMP/su" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "version 1, not 2" "$TMP/su" && ok "--setup --accept-agreement=2: refused (this build shows version 1)" || { bad "--accept-agreement=2: exit $rc"; cat "$TMP/su"; }
+conf ""
+"$BIN" --setup --user "$(id -un)" >"$TMP/su" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "CHANGES STAY LOCKED" "$TMP/su" && grep -q "GPU TUNING IS AT YOUR OWN RISK" "$TMP/su" && grep -q "warranty" "$TMP/su" && ! grep -q '^agreement' "$CONF" \
+    && ok "--setup without the flag: shows the agreement (risk, warranty), writes no agreement line" || { bad "--setup without the flag: exit $rc"; cat "$TMP/su"; cat "$CONF"; }
+"$BIN" --setup --user "$(id -un)" --accept-agreement=1 >"$TMP/su" 2>&1; rc=$?
+[ $rc = 0 ] && grep -qx "agreement = 1" "$CONF" && grep -q "is accepted" "$TMP/su" && ok "--setup --accept-agreement=1: the line agreement = 1 is written" || { bad "--accept-agreement=1: exit $rc"; cat "$TMP/su"; }
+"$BIN" --setup --user "$(id -un)" >/dev/null 2>&1
+grep -qx "agreement = 1" "$CONF" && ok "a later --setup without the flag keeps the accepted agreement" || bad "agreement lost by --setup"
+"$BIN" --agreement | grep -q "permanently damage" && ok "--agreement prints the text (power damage named)" || bad "--agreement"
+"$BIN" --accept-agreement=1 >/dev/null 2>&1; rc=$?
+[ $rc = 2 ] && ok "--accept-agreement without --setup: refused (usage)" || bad "--accept-agreement alone: exit $rc"
+conf "agreement = 1"
+
+echo "== the limits file and --set-limit (no socket request can change a limit)"
+start || exit 1
+ask '{"method":"gpu_capabilities","pci":"0000:03:00.0"}' >"$TMP/c.json"
+jsok "$TMP/c.json" 'd["result"]["gpus"][0]["limits"]["voltage_floor_mv"] == -110 and d["result"]["gpus"][0]["limits"]["voltage_floor_source"] == "default" and d["result"]["gpus"][0]["limits"]["sclk_ceiling_mhz"] == 1000 and d["result"]["gpus"][0]["limits"]["suggested_floor_mv"] == -110 and d["result"]["gpus"][0]["limits"]["sclk_suggested_cap_mhz"] == 500' "defaults: floor -110 mV (owner's rule), ceiling +1000 MHz, suggested -110 mV / +500 MHz"
+row 16
+jsok "$TMP/c.json" 'd["result"]["gpus"][0]["tuning"] == "writable" and d["result"]["gpus"][0]["can_change"] == ["voltage_offset", "sclk_offset", "mclk_max", "power_limit", "factory_reset"]' "the RDNA 4 card: writable, all four values and the factory reset"
+"$BIN" --set-limit voltage-floor=-130 >"$TMP/sl" 2>&1; rc=$?
+[ $rc = 1 ] && [ ! -e "$LIM" ] && grep -q "removing a safety limit" "$TMP/sl" && grep -q -i "warranty" "$TMP/sl" && ok "--set-limit voltage-floor=-130 without --i-accept-the-risk: warning shown, not changed" || { bad "floor -130 without risk: exit $rc"; cat "$TMP/sl"; }
+"$BIN" --set-limit voltage-floor=-130 --i-accept-the-risk >"$TMP/sl" 2>&1; rc=$?
+[ $rc = 0 ] && grep -qx "voltage_floor_mv = -130" "$LIM" && [ "$(stat -c %a "$LIM")" = 644 ] && ok "with --i-accept-the-risk: limits.conf voltage_floor_mv = -130 (mode 644)" || { bad "floor -130 with risk: exit $rc"; cat "$TMP/sl"; }
+"$BIN" --set-limit sclk-ceiling=300 >"$TMP/sl" 2>&1; rc=$?
+[ $rc = 0 ] && grep -qx "sclk_ceiling_mhz = 300" "$LIM" && grep -qx "voltage_floor_mv = -130" "$LIM" && ok "a stricter limit (ceiling +300) needs no risk flag, the other is kept" || { bad "ceiling 300: exit $rc"; cat "$TMP/sl"; }
+"$BIN" --set-limit power-limit=400 >"$TMP/sl" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "power limit has no setting" "$TMP/sl" && ok "--set-limit power-limit=...: there is no such limit (never above the card's maximum)" || bad "power limit setting: exit $rc"
+"$BIN" --set-limit voltage-floor=-600 --i-accept-the-risk >/dev/null 2>&1; [ $? = 2 ] && ok "voltage-floor=-600: out of bounds (-500 .. 0)" || bad "floor -600"
+"$BIN" --set-limit voltage-floor=10 >/dev/null 2>&1; [ $? = 2 ] && ok "voltage-floor=+10: refused (a floor above 0 would allow an overvolt)" || bad "floor +10"
+"$BIN" --limits >"$TMP/li"; grep -q "voltage-floor *-130 mV *(file)" "$TMP/li" && grep -q "sclk-ceiling *+300 MHz *(file)" "$TMP/li" && ok "--limits shows both, from the file" || { bad "--limits"; cat "$TMP/li"; }
+ask '{"method":"gpu_capabilities","pci":"0000:03:00.0"}' >"$TMP/c.json"
+jsok "$TMP/c.json" 'd["result"]["gpus"][0]["limits"]["voltage_floor_mv"] == -130 and d["result"]["gpus"][0]["limits"]["voltage_floor_source"] == "file" and d["result"]["gpus"][0]["limits"]["sclk_ceiling_mhz"] == 300 and d["result"]["gpus"][0]["limits"]["sclk_suggested_cap_mhz"] == 300' "the running service uses the new file at once (the suggested cap follows a lower ceiling)"
+for req in '{"method":"set_amd_vddgfx_floor","floor_mv":-200,"accept_risk":true}' '{"method":"set_amd_sclk_ceiling","ceiling_mhz":2000,"accept_risk":true}' '{"method":"set_limit","voltage-floor":-200}'; do
+    ask "$req" >"$TMP/a.json"; js "$TMP/a.json" "d['ok'] is False and d['error'].startswith('unknown method')" || bad "a socket request changed a limit: $req"
+done
+grep -qx "voltage_floor_mv = -130" "$LIM" && ok "Tux Burner's set_amd_vddgfx_floor / set_amd_sclk_ceiling (and any other) are unknown methods: no socket request moves a limit" || bad "limits changed by a request"
+chmod 664 "$LIM"
+w gpu_apply_voltage_offset '"voltage_offset_mv":-100'
+refused bad-limits "writable by root only" "a limits file others may change: every write refused (bad-limits)"
+ask '{"method":"gpu_capabilities","pci":"0000:03:00.0"}' >"$TMP/c.json"
+jsok "$TMP/c.json" 'd["result"]["gpus"][0]["limits"] is None and "root" in d["result"]["gpus"][0]["limits_error"]' "... and gpu_capabilities shows no limits (never a guess), with the reason"
+chmod 644 "$LIM"
+printf 'voltage_floor_mv = -130\npower_limit_w = 500\n' >| "$LIM"
+w gpu_apply_voltage_offset '"voltage_offset_mv":-100'
+refused bad-limits "does not know" "a limits file with an unknown name: every write refused"
+printf 'voltage_floor_mv = -130mV\n' >| "$LIM"
+w gpu_apply_voltage_offset '"voltage_offset_mv":-100'
+refused bad-limits "whole number" "a limits file value with a unit: every write refused (Tux Burner fell back to the default)"
+printf 'sclk_ceiling_mhz = 9000\n' >| "$LIM"
+w gpu_apply_voltage_offset '"voltage_offset_mv":-100'
+refused bad-limits "0 to 5000" "a ceiling out of bounds: every write refused"
+mv "$LIM" "$LIM.x"; ln -s "$LIM.x" "$LIM"
+w gpu_apply_voltage_offset '"voltage_offset_mv":-100'
+refused bad-limits "symbolic link" "a limits file that is a symbolic link: every write refused"
+rm -f "$LIM" "$LIM.x"
+"$BIN" --set-limit voltage-floor=default >/dev/null 2>&1 && [ ! -e "$LIM" ] && ok "--set-limit voltage-floor=default with no other change: the file is removed (defaults)" || bad "set-limit default"
+if [ -n "$REL" ] && [ "$(id -u)" != 0 ]; then
+    "$REL" --set-limit voltage-floor=-90 >"$TMP/r" 2>&1; rc=$?
+    [ $rc = 2 ] && grep -q "must run as root" "$TMP/r" && ok "the release build's --set-limit as a normal user: refused before anything" || bad "release --set-limit: exit $rc"
+fi
+
+echo "== row: inside the driver's own range (OD_RANGE, power1_cap_min / _max)"; row 1
+w gpu_apply_voltage_offset '"voltage_offset_mv":-250';   refused out-of-range "(-200 .. +0 mV)" "voltage offset -250 mV (range -200 .. 0): refused"
+w gpu_apply_clock_offsets '"sclk_offset_mhz":1001,"past_suggested_cap":true'; refused out-of-range "-500 .. +1000" "core clock +1001 MHz (range -500 .. +1000): refused"
+w gpu_apply_clock_offsets '"sclk_offset_mhz":-501';     refused out-of-range "-500" "core clock -501 MHz: refused"
+w gpu_apply_memory_clock '"mclk_max_mhz":96';           refused out-of-range "97 .. 1500" "memory clock 96 MHz: refused"
+w gpu_apply_power_limit '"power_limit_w":211';          refused out-of-range "212 .. 374" "power limit 211 W (range 212 .. 374): refused"
+w gpu_apply_power_limit '"power_limit_w":375,"above_factory_power":true'; refused out-of-range "allows no more" "power limit 375 W, one above the card's maximum, even confirmed: refused"
+w gpu_apply_settings '"voltage_offset_mv":-50,"power_limit_w":400,"above_factory_power":true'; refused out-of-range "374" "several values, one out of range: the whole request refused, nothing written"
+mv "$H0/power1_cap_max" "$H0/x"; w gpu_apply_power_limit '"power_limit_w":300'; refused no-range "power1_cap_max" "no power1_cap_max: refused (fail closed; Tux Burner skipped the check)"; mv "$H0/x" "$H0/power1_cap_max"
+mv "$H0/power1_cap_default" "$H0/x"; w gpu_apply_power_limit '"power_limit_w":300'; refused no-range "power1_cap_default" "no factory power limit: refused (cannot tell above / below factory)"; mv "$H0/x" "$H0/power1_cap_default"
+sed -i '/^VDDGFX_OFFSET:/d' "$D0/pp_od_clk_voltage"; w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; refused no-range "voltage offset range" "no VDDGFX range in OD_RANGE: refused"; fixture
+fixture -100
+
+echo "== row: the undervolt floor (default -110 mV; the limits file can move it)"; row 2
+w gpu_apply_voltage_offset '"voltage_offset_mv":-111'; refused below-floor "-110 mV, the default" "-111 mV: below the -110 mV floor, refused, with the command to move the floor"
+w gpu_apply_voltage_offset '"voltage_offset_mv":-200'; refused below-floor "--i-accept-the-risk" "-200 mV (inside the driver's range): refused by the floor"
+w gpu_apply_voltage_offset '"voltage_offset_mv":-111,"override_lact":true'; refused below-floor "floor" "override_lact does not open the floor"
+w gpu_apply_voltage_offset '"voltage_offset_mv":-110'; wrote "vo -110|c" "-110 mV exactly: written (vo -110, c)"
+[ "$(vo)" = "-110mV" ] && ok "... and the card reads -110 mV" || bad "card reads $(vo)"
+printf 'voltage_floor_mv = -130\n' >| "$LIM"; chmod 644 "$LIM"; : >"$LOG"
+w gpu_apply_voltage_offset '"voltage_offset_mv":-125'; wrote "vo -125|c" "limits file floor -130: -125 mV written"
+: >"$LOG"; w gpu_apply_voltage_offset '"voltage_offset_mv":-131'; refused below-floor "set in /etc/srs-burner/limits.conf" "-131 mV: refused, the floor named as set in the limits file"
+printf 'voltage_floor_mv = -90\n' >| "$LIM"
+w gpu_apply_voltage_offset '"voltage_offset_mv":-100'; refused below-floor "-90" "a stricter floor (-90): -100 mV refused"
+rm -f "$LIM"; fixture
+
+echo "== row: no positive voltage offset (not changeable)"; row 3
+sed -i 's/^VDDGFX_OFFSET:.*/VDDGFX_OFFSET:    -200mv          50mv/' "$D0/pp_od_clk_voltage"
+w gpu_apply_voltage_offset '"voltage_offset_mv":10'; refused overvolt "overvolt" "+10 mV on a card whose driver would allow +50: refused (overvolt)"
+printf 'voltage_floor_mv = 0\n' >| "$LIM"; chmod 644 "$LIM"
+w gpu_apply_voltage_offset '"voltage_offset_mv":1'; refused overvolt "overvolt" "+1 mV with the floor at 0: still refused"
+rm -f "$LIM"; fixture
+
+echo "== row: the core clock ceiling (default +1000 MHz) and the suggested cap (+500 MHz)"; row 4; row 15
+w gpu_apply_clock_offsets '"sclk_offset_mhz":501'; refused needs-confirmation "past_suggested_cap" "+501 MHz without \"past_suggested_cap\": refused (a client that forgot to ask)"
+w gpu_apply_clock_offsets '"sclk_offset_mhz":501,"past_suggested_cap":false'; refused needs-confirmation "suggested" "past_suggested_cap false: refused"
+w gpu_apply_clock_offsets '"sclk_offset_mhz":501,"past_suggested_cap":null'; refused bad-request "true or false" "past_suggested_cap null: a request error, not \"no\" silently"
+w gpu_apply_clock_offsets '"sclk_offset_mhz":500'; wrote "s 500|c" "+500 MHz (the suggested cap itself): written without the flag"
+: >"$LOG"; w gpu_apply_clock_offsets '"sclk_offset_mhz":1000,"past_suggested_cap":true'; wrote "s 1000|c" "+1000 MHz with the flag: written (the ceiling itself)"
+fixture
+printf 'sclk_ceiling_mhz = 300\n' >| "$LIM"; chmod 644 "$LIM"
+w gpu_apply_clock_offsets '"sclk_offset_mhz":350,"past_suggested_cap":true'; refused above-ceiling "+300 MHz" "limits file ceiling +300: +350 MHz refused even with the confirmation"
+w gpu_apply_clock_offsets '"sclk_offset_mhz":-200'; wrote "s -200|c" "a negative offset is never limited by the ceiling: -200 MHz written"
+rm -f "$LIM"; fixture
+w gpu_apply_clock_offsets '"sclk_offset_mhz":"300"'; refused bad-request "whole number" "the clock as a string: refused"
+w gpu_apply_clock_offsets '"sclk_offset_mhz":3e2'; refused bad-request "whole number" "the clock as 3e2: refused"
+w gpu_apply_clock_offsets '"sclk_offset_mhz":300.0'; refused bad-request "whole number" "the clock as 300.0: refused"
+w gpu_apply_clock_offsets '"gpc_clk_vf_offset_mhz":300'; refused bad-request "unknown request field" "Tux Burner's gpc_clk_vf_offset_mhz: unknown here"
+ask "{\"method\":\"gpu_apply_clock_offsets\",$ID2,\"sclk_offset_mhz\":100}" >"$TMP/a.json"; refused not-supported "RDNA 3" "an RDNA 3 card (highest clock, no offset): refused, not guessed"
+
+echo "== row: the memory clock inside the driver's range; its top is the ceiling"; row 5
+w gpu_apply_memory_clock '"mclk_max_mhz":1501'; refused out-of-range "97 .. 1500" "1501 MHz (driver maximum 1500): refused"
+w gpu_apply_memory_clock '"mclk_max_mhz":1500'; wrote "m 1 1500|c" "1500 MHz (the driver's maximum): written as m 1 1500, c"
+grep -q "^1: 1500MHz" "$D0/pp_od_clk_voltage" && ok "... and the card reads 1500 MHz" || bad "mclk not read back"
+fixture
+
+echo "== row: the LACT gate (LACT forced on in the made-up /proc and /run)"; row 6
+lact_on
+for spec in 'gpu_apply_voltage_offset|"voltage_offset_mv":-100' 'gpu_apply_clock_offsets|"sclk_offset_mhz":100' 'gpu_apply_memory_clock|"mclk_max_mhz":1400' \
+            'gpu_apply_power_limit|"power_limit_w":300' 'gpu_apply_settings|"voltage_offset_mv":-100,"power_limit_w":300' 'gpu_reset_defaults|'; do
+    m=${spec%%|*}; f=${spec#*|}
+    for sfx in "" '"override_lact":false'; do
+        w $m "${f}${f:+${sfx:+,}}${sfx}"
+        js "$TMP/a.json" "d['ok'] is False and d['code'] == 'lact-running' and '\"override_lact\": true' in d['error'] and 'Test anyway' in d['error']" || { bad "$m ($sfx) not refused by the LACT gate"; cat "$TMP/a.json"; }
+    done
+done
+[ "$(nwrites)" = 0 ] && ok "LACT running: all six write requests refused without the override (absent or false), nothing written" || { bad "a write while LACT runs"; cat "$LOG"; }
+w gpu_apply_voltage_offset '"voltage_offset_mv":-100,"override_lact":null'; refused bad-request "true or false" "override_lact null: a request error (not read as false or true)"
+w gpu_apply_voltage_offset '"voltage_offset_mv":-100,"override_lact":1'; refused bad-request "true or false" "override_lact 1: a request error"
+w gpu_apply_voltage_offset '"voltage_offset_mv":-150,"override_lact":true'; refused below-floor "floor" "override_lact true still meets the floor"
+w gpu_apply_voltage_offset '"voltage_offset_mv":-100,"override_lact":true'; wrote "vo -100|c" "override_lact true: the test write goes through (vo -100, c)"
+js "$TMP/a.json" "d['result']['lact_running'] is True and d['result']['override_lact'] is True" && ok "... and the answer says it was written while LACT runs" || bad "answer lacks lact_running"
+grep -q "while LACT runs (override_lact)" "$TMP/daemon.log" && ok "... and the service's log says so" || bad "no log line for the override"
+ask "{\"method\":\"gpu_apply_fan_curve\",$ID0,\"override_lact\":true}" >"$TMP/a.json"
+js "$TMP/a.json" "d['ok'] is False and d['error'].startswith('unknown method')" && ok "a fan-curve write (refused while LACT runs even with an override): not in this build at all" || bad "fan curve"
+fixture
+
+echo "== row: the card's identity (PCI address AND ids, compared before writing)"; row 7
+ask "{\"method\":\"gpu_apply_voltage_offset\",\"pci\":\"0000:03:00.0\",\"vendor_id\":\"0x1002\",\"device_id\":\"0x7551\",\"subsystem_vendor_id\":\"0x1eae\",\"subsystem_device_id\":\"0x8811\",\"voltage_offset_mv\":-100}" >"$TMP/a.json"
+refused wrong-card "7551" "the right PCI address, another device id: refused (wrong-card)"
+ask "{\"method\":\"gpu_apply_voltage_offset\",\"pci\":\"0000:03:00.0\",\"vendor_id\":\"0x1002\",\"device_id\":\"0x7550\",\"subsystem_vendor_id\":\"0x1eae\",\"subsystem_device_id\":\"0x8812\",\"voltage_offset_mv\":-100}" >"$TMP/a.json"
+refused wrong-card "8812" "another board (subsystem id): refused"
+ask "{\"method\":\"gpu_apply_voltage_offset\",\"pci\":\"0000:0b:00.0\",\"vendor_id\":\"0x1002\",\"device_id\":\"0x7550\",\"subsystem_vendor_id\":\"0x1eae\",\"subsystem_device_id\":\"0x8811\",\"voltage_offset_mv\":-100}" >"$TMP/a.json"
+refused wrong-card "744c" "card0's ids sent to another card's address: refused"
+ask "{\"method\":\"gpu_apply_voltage_offset\",\"pci\":\"0000:7f:00.0\",\"vendor_id\":\"0x1002\",\"device_id\":\"0x7550\",\"subsystem_vendor_id\":\"0x1eae\",\"subsystem_device_id\":\"0x8811\",\"voltage_offset_mv\":-100}" >"$TMP/a.json"
+refused no-card "0000:7f:00.0" "an address with no card: refused (no-card)"
+ask '{"method":"gpu_apply_voltage_offset","pci":"0000:03:00.0","vendor_id":"0x1002","device_id":"0x7550","subsystem_vendor_id":"0x1eae","voltage_offset_mv":-100}' >"$TMP/a.json"
+refused bad-request "subsystem_device_id is required" "one id missing: refused by name"
+ask '{"method":"gpu_apply_voltage_offset","gpu_index":0,"voltage_offset_mv":-100}' >"$TMP/a.json"
+refused bad-request "unknown request field: gpu_index" "Tux Burner's gpu_index: unknown (a card is named by address and ids)"
+ask "{\"method\":\"gpu_apply_voltage_offset\",\"pci\":\"0000:01:00.0\",\"vendor_id\":\"0x10de\",\"device_id\":\"0x2684\",\"subsystem_vendor_id\":\"0x1eae\",\"subsystem_device_id\":\"0x8811\",\"voltage_offset_mv\":-100}" >"$TMP/a.json"
+refused not-supported "only on AMD cards" "the NVIDIA card, correctly named: refused (not handled in this build)"
+ask "{\"method\":\"gpu_apply_voltage_offset\",$ID0,\"voltage_offset_mv\":-100,\"path\":\"/sys/kernel/x\"}" >"$TMP/a.json"
+refused bad-request "unknown request field: path" "a request cannot carry a path"
+
+echo "== row: read back after every write; a mismatch is an error and the earlier values are put back"; row 8
+fixture -50; start FAKE_SYSFS_FAULT=ignore-vo || exit 1
+w gpu_apply_voltage_offset '"voltage_offset_mv":-100'
+js "$TMP/a.json" "d['ok'] is False and d['code'] == 'read-back' and 'voltage offset reads -50 mV (written: -100 mV)' in d['error'] and 'were put back' in d['error']" && [ "$(writes)" = "vo -100|c|vo -50|c" ] \
+    && ok "the driver does not take -100 mV: error (reads -50, written -100), and -50 mV is written back (vo -100, c, vo -50, c)" || { bad "read-back mismatch"; cat "$TMP/a.json"; cat "$LOG"; }
+grep -q "FAILED" "$TMP/daemon.log" && ok "... and the service's log has the failure" || bad "no FAILED log line"
+fixture; : >"$LOG"
+w gpu_apply_voltage_offset '"voltage_offset_mv":-100'
+js "$TMP/a.json" "d['ok'] is False and 'Not put back, because SRS never writes a value outside its limits' in d['error'] and 'below the undervolt floor' in d['error']" && [ "$(writes)" = "vo -100|c" ] && [ "$(vo)" = "-121mV" ] \
+    && ok "the card was at LACT's -121 mV (below SRS's floor): the mismatch is reported and -121 mV is NOT written by SRS" || { bad "restore below the floor"; cat "$TMP/a.json"; cat "$LOG"; }
+fixture; start FAKE_SYSFS_FAULT=ignore-cap || exit 1
+w gpu_apply_power_limit '"power_limit_w":250'
+js "$TMP/a.json" "d['ok'] is False and d['code'] == 'read-back' and 'power limit reads 374 W (written: 250 W)' in d['error']" && [ "$(writes)" = "250000000|374000000" ] \
+    && ok "a power limit the driver does not keep: error, and 374 W written back" || { bad "power read-back"; cat "$TMP/a.json"; cat "$LOG"; }
+fixture -50; start FAKE_SYSFS_FAULT=reject-commit || exit 1
+w gpu_apply_voltage_offset '"voltage_offset_mv":-100'
+js "$TMP/a.json" "d['ok'] is False and d['code'] == 'write-failed' and 'the driver refused \"c\"' in d['error']" && [ "$(vo)" = "-50mV" ] \
+    && ok "the driver refuses the commit: write-failed, the card still reads -50 mV" || { bad "rejected commit"; cat "$TMP/a.json"; cat "$LOG"; }
+fixture; start FAKE_SYSFS_FAULT=commit-resets-cap || exit 1
+w gpu_apply_voltage_offset '"voltage_offset_mv":-100'
+wrote "vo -100|c|374000000" "a commit that resets the power limit (SMU 14): the service writes 374 W back after the commit"
+[ "$(cap)" = 374000000 ] && ok "... and the card reads 374 W again" || bad "cap reads $(cap)"
+fixture; start FAKE_SYSFS_FAULT=commit-resets-cap,reject-cap || exit 1
+w gpu_apply_voltage_offset '"voltage_offset_mv":-100'
+js "$TMP/a.json" "d['ok'] is False and 'writing it back failed' in d['error']" && ok "... and when that write-back fails: an error, never ignored (Tux Burner only logged it)" || { bad "failed cap write-back"; cat "$TMP/a.json"; }
+fixture; start || exit 1
+
+echo "== row: the write order (memory clock, core clock, voltage, commit, power limit last)"; row 9
+w gpu_apply_settings '"power_limit_w":330,"voltage_offset_mv":-50,"sclk_offset_mhz":200,"mclk_max_mhz":1400,"above_factory_power":true'
+wrote "m 1 1400|s 200|vo -50|c|330000000" "four values in one request, given in another order: m 1 1400, s 200, vo -50, c, then 330 W"
+js "$TMP/a.json" "d['result']['after'] == {'voltage_offset_mv': -50, 'sclk_offset_mhz': 200, 'mclk_max_mhz': 1400, 'power_limit_w': 330} and d['result']['before']['voltage_offset_mv'] == -121" && ok "... all four read back; the answer has before and after" || { bad "before/after"; cat "$TMP/a.json"; }
+: >"$LOG"; w gpu_apply_settings '"voltage_offset_mv":-50,"sclk_offset_mhz":200'
+js "$TMP/a.json" "d['ok'] is True and d['result']['changed'] is False" && [ "$(nwrites)" = 0 ] && ok "values the card already has: nothing written (changed: false)" || { bad "unchanged values written"; cat "$LOG"; }
+: >"$LOG"; w gpu_apply_power_limit '"power_limit_w":304'
+wrote "304000000" "a power limit alone: one write, no commit"
+fixture; w gpu_reset_defaults
+wrote "r|c|304000000" "back to factory: r, c, then the factory power limit (304 W)"
+js "$TMP/a.json" "d['result']['after']['voltage_offset_mv'] == 0 and d['result']['after']['sclk_offset_mhz'] == 0 and d['result']['after']['power_limit_w'] == 304" && ok "... and the card reads 0 mV, +0 MHz, 304 W" || { bad "reset read-back"; cat "$TMP/a.json"; }
+ask "{\"method\":\"gpu_apply_voltage_offset\",$ID2,\"voltage_offset_mv\":-100}" >"$TMP/a.json"
+js "$TMP/a.json" "d['ok'] is True" && grep -q "card2/device/pp_od_clk_voltage"$'\t'"vo -100"$'\t'"ok" "$LOG" && ok "the RDNA 3 card: its voltage offset can be changed (its own range -450 .. 0, the same floor)" || { bad "RDNA 3 voltage"; cat "$TMP/a.json"; }
+ask "{\"method\":\"gpu_apply_power_limit\",$ID2,\"power_limit_w\":200}" >"$TMP/a.json"
+js "$TMP/a.json" "d['ok'] is False and d['code'] == 'no-range'" && ok "... its power limit (no power1_cap files) is refused" || { bad "RDNA 3 power"; cat "$TMP/a.json"; }
+
+echo "== row: factory power limit: above it the request must say the user confirmed it"
+fixture
+w gpu_apply_power_limit '"power_limit_w":305'; refused needs-confirmation "above_factory_power" "305 W (factory 304) without the confirmation: refused, the damage named"
+js "$TMP/a.json" "'power cables and connectors' in d['error'] and 'power supply' in d['error']" && ok "... the refusal names the cables, connectors and power supply" || bad "power refusal text"
+w gpu_apply_power_limit '"power_limit_w":305,"above_factory_power":true'; wrote "305000000" "with the confirmation: written"
+: >"$LOG"; w gpu_apply_power_limit '"power_limit_w":250'; wrote "250000000" "lowering (250 W, below factory): no confirmation needed"
+
+echo "== row: one writer at a time"; row 10
+fixture; start FAKE_SYSFS_DELAY_MS=40 || exit 1
+A="{\"method\":\"gpu_apply_settings\",$ID0,\"mclk_max_mhz\":1400,\"sclk_offset_mhz\":100,\"voltage_offset_mv\":-60}"
+B="{\"method\":\"gpu_apply_settings\",$ID0,\"mclk_max_mhz\":1300,\"sclk_offset_mhz\":200,\"voltage_offset_mv\":-70}"
+$CL par "$SOCK" "$A" "$B" "$A" >"$TMP/par"
+w1=$(writes)
+python3 -I -c 'import sys
+seq = sys.argv[1].split("|")
+groups = [seq[i:i + 4] for i in range(0, len(seq), 4)]
+ok = len(seq) % 4 == 0 and len(seq) >= 8 and all(g[3] == "c" and g[0].startswith("m 1 ") and g[1].startswith("s ") and g[2].startswith("vo ") for g in groups)
+sys.exit(0 if ok else 1)' "$w1" && [ "$(grep -c '"ok":true' "$TMP/par")" = 3 ] \
+    && ok "three requests at the same moment (writes slowed to 40 ms): each one's writes in one piece, never mixed ($w1)" || { bad "interleaved writes: $w1"; cat "$TMP/par"; }
+start || exit 1
+
+echo "== another GPU service"
+fixture; : >"$R/run/tux-burnerd.sock"
+w gpu_apply_voltage_offset '"voltage_offset_mv":-100'; refused other-service "tux-burnerd" "Tux Burner's service running: every change refused (two services must not write one card)"
+fixture
+
+echo "== rows of later phases: not claimed by this build"
+for m in tuning_session_begin tuning_session_heartbeat tuning_session_end gpu_reset_events apply_profile stop_profile set_boot_profile clear_boot_profile gpu_apply_zero_rpm; do
+    ask "{\"method\":\"$m\"}" >"$TMP/a.json"; js "$TMP/a.json" "d['ok'] is False and d['error'].startswith('unknown method')" || bad "$m is not refused"
+done
+ask '{"method":"status"}' >"$TMP/s.json"
+js "$TMP/s.json" 'not any(c in d["result"]["capabilities"] for c in ["tuning-session-v1", "gpu-reset-events-v1", "boot-profile-v1", "fan-curve-v1", "nvidia-tuning-v1"])' \
+    && ok "session, reset watch, quiet wait, start-up replay, profiles, fan curve: their methods are unknown and their abilities not listed (phases 5 - 10)" || bad "a later ability is claimed"
+
+if [ -n "$CLI" ]; then
+    echo "== burner plan (command line) shows exactly what the service writes, and writes nothing"
+    fixture; : >"$LOG"
+    FP=$(cd "$R" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum)
+    SRS_BURNERD_SOCKET=$SOCK "$CLI" burner plan --pci 0000:03:00.0 --mclk 1400 --sclk-offset 650 --past-suggested-cap --voltage-offset -60 --power-limit 330 --above-factory-power --json >"$TMP/plan.json" 2>"$TMP/plan.err"; rc=$?
+    [ $rc = 0 ] && [ "$(nwrites)" = 0 ] && [ "$FP" = "$(cd "$R" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum)" ] && ok "burner plan: exit 0, the made-up card byte for byte as before" || { bad "burner plan: exit $rc"; cat "$TMP/plan.err"; }
+    PW=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print("|".join(w["text"] for w in d["writes"]))' "$TMP/plan.json" 2>/dev/null)
+    w gpu_apply_settings '"mclk_max_mhz":1400,"sclk_offset_mhz":650,"past_suggested_cap":true,"voltage_offset_mv":-60,"power_limit_w":330,"above_factory_power":true'
+    [ -n "$PW" ] && [ "$PW" = "$(writes)" ] && ok "the same values sent to the service: it writes exactly the plan ($PW)" || bad "plan ($PW) is not what the service wrote ($(writes))"
+    fixture; lact_on
+    SRS_BURNERD_SOCKET=$SOCK "$CLI" burner plan --pci 0000:03:00.0 --voltage-offset -100 >"$TMP/plan.txt" 2>&1; rc=$?
+    w gpu_apply_voltage_offset '"voltage_offset_mv":-100'
+    [ $rc = 1 ] && grep -q "LACT is running" "$TMP/plan.txt" && js "$TMP/a.json" "d['code'] == 'lact-running'" && ok "LACT running: the plan says the service would refuse (exit 1), and the service does" || { bad "plan with LACT: exit $rc"; cat "$TMP/plan.txt"; }
+    fixture
+fi
+
+echo "== safety net"
+fixture -50; start || exit 1
+w gpu_apply_voltage_offset '"voltage_offset_mv":-60'
+cat "$LOG" >>"$TMP/all-writes.log"
+grep -q . "$TMP/all-writes.log" && ! grep -q -e BLOCKED -e DENIED "$TMP/all-writes.log" && ok "no write was ever tried on a real /sys, /proc/sys or /dev path, nor on another file of the made-up card" || { bad "a BLOCKED / DENIED write"; grep -h -e BLOCKED -e DENIED "$TMP/all-writes.log"; }
+stop
+
+rows=$(echo $rows | tr ' ' '\n' | sort -n | uniq | paste -sd' ')
+echo "table 2.9 rows (service) tried here: $rows"
+[ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
+exit $fail

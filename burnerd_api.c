@@ -4,7 +4,7 @@
  * same ("ok", "result", "error", protocol_major, a list of capability words), ported to C for SRS. Tux Burner is
  * Copyright (C) 2026 Eugene Flanagin, a fork of PenguinBurner by jpietek; both GPL-3.0-or-later. Changes from it:
  * cards named by PCI address (not an index), all cards in one answer, the limits reported by the service, a "code"
- * on refusals, a sleeping card is not read.
+ * on refusals, a sleeping card is not read, the writes locked until the agreement is accepted (status says why).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "burnerd_api.h"
@@ -17,8 +17,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* what this service can do. No tuning word (amd-tuning-v1 ...) until the write path exists (design phase 3) */
-static const char *const caps[] = { "srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1" };
+/* what this service can do (the same words as Tux Burner where the behaviour is the same). Not yet: the tuning
+   session, the reset watch, profiles, the fan curve, NVIDIA (later phases of 3.0) */
+static const char *const caps[] = { "srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1",
+                                    "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1" };
 
 /* ------------------------------------------------------------------ the answer buffer */
 static void put(bd_buf *o, const char *s, size_t l)
@@ -40,17 +42,30 @@ static void put(bd_buf *o, const char *s, size_t l)
 }
 
 static void puts_(bd_buf *o, const char *s) { put(o, s, strlen(s)); }
+void bd_puts(bd_buf *o, const char *s) { put(o, s, strlen(s)); }
+
+static void vputf(bd_buf *o, const char *fmt, va_list ap)
+{
+    char t[256];
+    int l = vsnprintf(t, sizeof t, fmt, ap);
+    if (l > 0) put(o, t, (size_t)l < sizeof t ? (size_t)l : sizeof t - 1);
+}
 
 static void putf(bd_buf *o, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void putf(bd_buf *o, const char *fmt, ...)
 {
-    char t[256];
     va_list ap;
-    int l;
     va_start(ap, fmt);
-    l = vsnprintf(t, sizeof t, fmt, ap);
+    vputf(o, fmt, ap);
     va_end(ap);
-    if (l > 0) put(o, t, (size_t)l < sizeof t ? (size_t)l : sizeof t - 1);
+}
+
+void bd_putf(bd_buf *o, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vputf(o, fmt, ap);
+    va_end(ap);
 }
 
 /* a JSON string: quotes, backslashes and control characters escaped; bytes that are not ASCII become "?" (every
@@ -68,10 +83,47 @@ static void jstr(bd_buf *o, const char *s)
     put(o, "\"", 1);
 }
 
+void bd_jstr(bd_buf *o, const char *s) { jstr(o, s); }
+
 static void jint(bd_buf *o, const char *k, int v)
 {
     if (v == BC_NONE) putf(o, "\"%s\":null", k);
     else putf(o, "\"%s\":%d", k, v);
+}
+
+void bd_jint(bd_buf *o, const char *k, int v) { jint(o, k, v); }
+
+int bd_writes_allowed(const bd_gates *g, const char **code, char *why, size_t n)
+{
+    if (g->agreement != BD_AGREEMENT_VERSION) {
+        *code = "no-agreement";
+        if (!g->agreement)
+            snprintf(why, n, "changes are locked: the GPU tuning agreement has not been accepted for this service. Read it "
+                             "(/usr/lib/srs/srs-burnerd --agreement), then: pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=%d",
+                     BD_AGREEMENT_VERSION);
+        else
+            snprintf(why, n, "changes are locked: the settings file holds agreement version %d, this srs-burnerd shows version %d. "
+                             "Read it (/usr/lib/srs/srs-burnerd --agreement), then: pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=%d",
+                     g->agreement, BD_AGREEMENT_VERSION, BD_AGREEMENT_VERSION);
+        return 0;
+    }
+    if (!g->limits_ok) {
+        *code = "bad-limits";
+        snprintf(why, n, "changes are locked: %s. Fix it or put the defaults back: pkexec /usr/lib/srs/srs-burnerd --set-limit voltage-floor=default",
+                 g->limits_why[0] ? g->limits_why : "the limits file cannot be read");
+        return 0;
+    }
+    *code = NULL;
+    if (n) why[0] = 0;
+    return 1;
+}
+
+static void get_gates(bd_ctx *ctx, bd_gates *g)
+{
+    memset(g, 0, sizeof *g);
+    bp_limits_default(&g->limits);
+    g->limits_ok = 1;
+    if (ctx->gates) ctx->gates(g);
 }
 
 static void jpair(bd_buf *o, const char *k, const int r[2])
@@ -99,17 +151,28 @@ void bd_error(bd_buf *o, const char *code, const char *msg)
 }
 
 /* ------------------------------------------------------------------ the three answers */
-static void a_status(bd_buf *o, int test_build)
+static void a_status(bd_buf *o, bd_ctx *ctx)
 {
     size_t i;
+    bd_gates g;
+    const char *code;
+    char why[400];
+    int can;
+    get_gates(ctx, &g);
+    can = bd_writes_allowed(&g, &code, why, sizeof why);
     puts_(o, "{\"ok\":true,\"result\":{\"service\":\"srs-burnerd\",\"version\":");
     jstr(o, SRS_VERSION);
     puts_(o, ",\"build\":");
     jstr(o, SRS_VERSION);
     putf(o, ",\"protocol_major\":%d,\"protocol_minor\":%d,\"capabilities\":[", BD_PROTOCOL_MAJOR, BD_PROTOCOL_MINOR);
     for (i = 0; i < sizeof caps / sizeof caps[0]; i++) { if (i) puts_(o, ","); jstr(o, caps[i]); }
-    puts_(o, "],\"mode\":\"read-only\",\"session\":null,\"profile\":null");
-    if (test_build) puts_(o, ",\"test_build\":true");
+    puts_(o, "],\"mode\":");
+    jstr(o, can ? "tuning" : "read-only");
+    putf(o, ",\"agreement_version\":%d,\"agreement_accepted\":%s,\"writes_locked\":", BD_AGREEMENT_VERSION, g.agreement == BD_AGREEMENT_VERSION ? "true" : "false");
+    if (can) puts_(o, "null");
+    else { puts_(o, "{\"code\":"); jstr(o, code); puts_(o, ",\"why\":"); jstr(o, why); puts_(o, "}"); }
+    puts_(o, ",\"session\":null,\"profile\":null");
+    if (ctx->test_build) puts_(o, ",\"test_build\":true");
     puts_(o, "}}\n");
 }
 
@@ -129,9 +192,29 @@ static void card_head(bd_buf *o, const bc_card *g, int i)
     putf(o, ",\"asleep\":%s", g->asleep ? "true" : "false");
 }
 
-static void a_capabilities(bd_buf *o, const char *root, const bc_card *cards, int n, const bd_request *rq)
+/* what the service would change on this card (the planner's own checks, with no value given) */
+static void can_change(bd_buf *o, const bc_card *g)
 {
-    int i, first = 1, shown = 0;
+    int first = 1, ok = !strcmp(g->vendor, "amd") && !strcmp(g->driver, "amdgpu") && !g->asleep && g->od == BC_OD_OFFSETS;
+    puts_(o, ",\"can_change\":[");
+#define ITEM(cond, w) do { if (ok && (cond)) { putf(o, "%s\"%s\"", first ? "" : ",", w); first = 0; } } while (0)
+    ITEM(g->vo_mv != BC_NONE && g->r_vo[0] != BC_NONE && g->r_vo[1] != BC_NONE, "voltage_offset");
+    ITEM(g->sclk_off_mhz != BC_NONE && g->r_sclk[0] != BC_NONE && g->r_sclk[1] != BC_NONE, "sclk_offset");
+    ITEM(g->mclk_max_mhz != BC_NONE && g->r_mclk[0] != BC_NONE && g->r_mclk[1] != BC_NONE, "mclk_max");
+    ITEM(g->cap_w != BC_NONE && g->cap_min_w != BC_NONE && g->cap_max_w != BC_NONE && g->cap_default_w != BC_NONE, "power_limit");
+    ITEM(1, "factory_reset");
+#undef ITEM
+    puts_(o, "]");
+}
+
+static void a_capabilities(bd_buf *o, bd_ctx *ctx, const bc_card *cards, int n, const bd_request *rq)
+{
+    const char *root = ctx->root, *code;
+    int i, first = 1, shown = 0, can;
+    bd_gates gt;
+    char why[400];
+    get_gates(ctx, &gt);
+    can = bd_writes_allowed(&gt, &code, why, sizeof why);
     puts_(o, "{\"ok\":true,\"result\":{");
     putf(o, "\"gpu_count\":%d,\"lact_running\":%s,\"gpus\":[", n, bc_lact_running(root) ? "true" : "false");
     for (i = 0; i < n; i++) {
@@ -148,7 +231,10 @@ static void a_capabilities(bd_buf *o, const char *root, const bc_card *cards, in
         if (g->driver[0]) jstr(o, g->driver); else puts_(o, "null");
         puts_(o, ",\"overdrive\":");
         jstr(o, g->asleep ? "not-read" : od_word(g->od));
-        puts_(o, ",\"tuning\":\"read-only\",\"voltage_offset\":{");
+        puts_(o, ",\"tuning\":");
+        jstr(o, amd && od && can ? "writable" : "read-only");
+        can_change(o, g);
+        puts_(o, ",\"voltage_offset\":{");
         jint(o, "current_mv", g->vo_mv); puts_(o, ","); jpair(o, "range_mv", g->r_vo);
         puts_(o, "},\"sclk_offset\":{");
         jint(o, "current_mhz", g->sclk_off_mhz); puts_(o, ","); jpair(o, "range_mhz", g->r_sclk);
@@ -160,11 +246,16 @@ static void a_capabilities(bd_buf *o, const char *root, const bc_card *cards, in
         r_cap[0] = g->cap_min_w; r_cap[1] = g->cap_max_w;
         jint(o, "current_w", g->cap_w); puts_(o, ","); jpair(o, "range_w", r_cap); puts_(o, ","); jint(o, "default_w", g->cap_default_w);
         puts_(o, "},\"limits\":");
-        if (amd && od)   /* the limits are AMD OverDrive rules; for other cards there are none yet */
-            putf(o, "{\"voltage_floor_mv\":%d,\"voltage_floor_source\":\"default\",\"suggested_floor_mv\":%d,"
-                    "\"sclk_ceiling_mhz\":%d,\"sclk_ceiling_source\":\"default\",\"sclk_suggested_cap_mhz\":%d}",
-                 BD_VOLTAGE_FLOOR_MV, BD_SUGGESTED_FLOOR_MV, BD_SCLK_CEILING_MHZ, BD_SCLK_SUGGESTED_CAP_MHZ);
-        else puts_(o, "null");
+        if (amd && od && gt.limits_ok) {   /* the limits are AMD OverDrive rules; for other cards there are none yet */
+            putf(o, "{\"voltage_floor_mv\":%d,\"voltage_floor_source\":", gt.limits.floor_mv);
+            jstr(o, gt.limits.floor_source);
+            putf(o, ",\"suggested_floor_mv\":%d,\"sclk_ceiling_mhz\":%d,\"sclk_ceiling_source\":", gt.limits.suggested_floor_mv, gt.limits.ceiling_mhz);
+            jstr(o, gt.limits.ceiling_source);
+            putf(o, ",\"sclk_suggested_cap_mhz\":%d,\"power_ceiling\":\"the card's maximum (power1_cap_max)\"}", gt.limits.suggested_cap_mhz);
+        } else if (amd && od) {   /* never a guess: a limits file that cannot be trusted shows no limits at all */
+            puts_(o, "null,\"limits_error\":");
+            jstr(o, gt.limits_why);
+        } else puts_(o, "null");
         puts_(o, "}");
     }
     puts_(o, "]}}\n");
@@ -203,18 +294,20 @@ static void a_telemetry(bd_buf *o, const bc_card *cards, int n, const bd_request
     }
 }
 
-void bd_answer(const char *root, int test_build, const char *line, size_t len, bd_buf *o)
+void bd_answer(bd_ctx *ctx, const char *line, size_t len, bd_buf *o)
 {
     bd_request rq;
     char err[200];
     o->n = 0;
     o->full = 0;
+    ctx->log[0] = 0;
     if (bd_parse(line, len, &rq, err, sizeof err)) { bd_error(o, "bad-request", err); return; }
-    if (rq.method == BDM_STATUS) a_status(o, test_build);
+    if (rq.method == BDM_STATUS) a_status(o, ctx);
+    else if (BDM_IS_WRITE(rq.method)) bd_write(ctx, &rq, o);
     else {
         bc_card cards[BC_MAXGPU];
-        int n = bc_cards(root, cards, BC_MAXGPU, rq.wake);
-        if (rq.method == BDM_GPU_CAPABILITIES) a_capabilities(o, root, cards, n, &rq);
+        int n = bc_cards(ctx->root, cards, BC_MAXGPU, rq.wake);
+        if (rq.method == BDM_GPU_CAPABILITIES) a_capabilities(o, ctx, cards, n, &rq);
         else a_telemetry(o, cards, n, &rq);
     }
     if (o->full) bd_error(o, "too-long", "the answer would be too long");

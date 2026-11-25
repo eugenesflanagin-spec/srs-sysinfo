@@ -1,0 +1,260 @@
+/* burner_plan.c - SRS Burner: the checks and the write order for a change of an AMD card's settings (see
+ * burner_plan.h). Pure: no I/O, no globals.
+ *
+ * Based on Tux Burner (Copyright (C) 2026 Eugene Flanagin, a fork of PenguinBurner by jpietek; both
+ * GPL-3.0-or-later): tux-burnerd's check_range / floor / overvolt / clock ceiling and LACT gate, and the write order
+ * of drivers/amdgpu/plan.py, ported to C; the changes are listed in burner_plan.h.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#include "burner_plan.h"
+
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define SET_LIMIT_CMD "pkexec /usr/lib/srs/srs-burnerd --set-limit"
+
+void bp_limits_default(bp_limits *L)
+{
+    memset(L, 0, sizeof *L);
+    L->floor_mv = BP_DEFAULT_FLOOR_MV;
+    L->ceiling_mhz = BP_DEFAULT_CEILING_MHZ;
+    L->suggested_cap_mhz = BP_SUGGESTED_CAP_MHZ;
+    L->suggested_floor_mv = BP_SUGGESTED_FLOOR_MV;
+    snprintf(L->floor_source, sizeof L->floor_source, "default");
+    snprintf(L->ceiling_source, sizeof L->ceiling_source, "default");
+}
+
+/* one whole number (an optional sign, digits, nothing else but blanks around it) */
+static int whole(const char *s, long *v)
+{
+    char *e;
+    while (*s == ' ' || *s == '\t') s++;
+    if (!*s || (*s != '-' && *s != '+' && (*s < '0' || *s > '9'))) return 0;
+    errno = 0;
+    *v = strtol(s, &e, 10);
+    if (errno || e == s || (e == s + 1 && (*s == '-' || *s == '+'))) return 0;
+    while (*e == ' ' || *e == '\t' || *e == '\r') e++;
+    return !*e;
+}
+
+int bp_limits_parse(const char *text, bp_limits *L, char *why, size_t n)
+{
+    char line[200];
+    const char *p = text;
+    int seen_floor = 0, seen_ceil = 0, no = 0;
+    bp_limits_default(L);
+    if (n) why[0] = 0;
+    while (*p) {
+        size_t l = strcspn(p, "\n");
+        char *k, *eq, *v, *e;
+        long x;
+        no++;
+        if (l >= sizeof line) { snprintf(why, n, "line %d of the limits file is too long", no); return -1; }
+        memcpy(line, p, l);
+        line[l] = 0;
+        p += l + (p[l] == '\n');
+        k = line;
+        while (*k == ' ' || *k == '\t') k++;
+        if (!*k || *k == '#' || *k == '\r') continue;
+        if (!(eq = strchr(k, '='))) { snprintf(why, n, "line %d of the limits file is not \"name = value\"", no); return -1; }
+        *eq = 0;
+        v = eq + 1;
+        for (e = eq; e > k && (e[-1] == ' ' || e[-1] == '\t'); e--) e[-1] = 0;
+        if (!strcmp(k, "voltage_floor_mv")) {
+            if (seen_floor++ || !whole(v, &x) || x > 0 || x < BP_LOWEST_FLOOR_MV) {
+                snprintf(why, n, "voltage_floor_mv in the limits file must appear once and be a whole number of mV from %d to 0", BP_LOWEST_FLOOR_MV);
+                return -1;
+            }
+            L->floor_mv = (int)x;
+            snprintf(L->floor_source, sizeof L->floor_source, "file");
+        } else if (!strcmp(k, "sclk_ceiling_mhz")) {
+            if (seen_ceil++ || !whole(v, &x) || x < 0 || x > BP_HIGHEST_CEILING_MHZ) {
+                snprintf(why, n, "sclk_ceiling_mhz in the limits file must appear once and be a whole number of MHz from 0 to %d", BP_HIGHEST_CEILING_MHZ);
+                return -1;
+            }
+            L->ceiling_mhz = (int)x;
+            snprintf(L->ceiling_source, sizeof L->ceiling_source, "file");
+        } else {
+            char shown[44];
+            size_t i;
+            for (i = 0; k[i] && i < 40; i++) shown[i] = k[i] >= 0x20 && k[i] < 0x7f ? k[i] : '?';
+            shown[i] = 0;
+            snprintf(why, n, "the limits file has a name srs-burnerd does not know (%s)", shown);
+            return -1;
+        }
+    }
+    /* the suggested cap is never above the ceiling */
+    if (L->suggested_cap_mhz > L->ceiling_mhz) L->suggested_cap_mhz = L->ceiling_mhz;
+    return 0;
+}
+
+static void add(bp_plan *p, int file, const char *fmt, long long v1, long long v2, int nargs)
+{
+    if (p->n >= BP_MAX_WRITES) return;
+    p->w[p->n].file = file;
+    if (nargs == 0) snprintf(p->w[p->n].text, sizeof p->w[p->n].text, "%s", fmt);
+    else if (nargs == 1) snprintf(p->w[p->n].text, sizeof p->w[p->n].text, fmt, v1);
+    else snprintf(p->w[p->n].text, sizeof p->w[p->n].text, fmt, v1, v2);
+    p->n++;
+}
+
+#define REFUSE(c, ...) do { *code = (c); snprintf(msg, n, __VA_ARGS__); return -1; } while (0)
+#define HAVE(r) ((r)[0] != BC_NONE && (r)[1] != BC_NONE)
+
+static const char *src_word(const char *s) { return !strcmp(s, "file") ? "set in /etc/srs-burner/limits.conf" : "the default"; }
+
+int bp_make(const bc_card *g, const bp_limits *L, const bp_want *w, int lact_running, bp_plan *p,
+            const char **code, char *msg, size_t n)
+{
+    int od_writes = 0;
+    memset(p, 0, sizeof *p);
+    p->want_vo = p->want_sclk = p->want_mclk = p->want_power_w = BC_NONE;
+    *code = NULL;
+    if (n) msg[0] = 0;
+    if (!w->reset && !w->has_vo && !w->has_sclk && !w->has_mclk && !w->has_power)
+        REFUSE("bad-request", "the request names no value to change");
+    if (w->reset && (w->has_vo || w->has_sclk || w->has_mclk || w->has_power))
+        REFUSE("bad-request", "back to factory settings takes no values");
+    /* only what is clearly handled */
+    if (strcmp(g->vendor, "amd") || strcmp(g->driver, "amdgpu"))
+        REFUSE("not-supported", "SRS changes settings only on AMD cards with the amdgpu driver in this version; this card is %s (driver %s)",
+               g->vendor, g->driver[0] ? g->driver : "none");
+    if (g->asleep) REFUSE("not-supported", "the card is asleep (powered down by the kernel) and was not read");
+    if (g->od == BC_OD_OLDER)
+        REFUSE("not-supported", "this card has the older OverDrive table (clock and voltage points); SRS does not change it yet");
+    if (g->od == BC_OD_UNREADABLE) REFUSE("not-supported", "the card's OverDrive table cannot be read");
+    if (g->od != BC_OD_OFFSETS)
+        REFUSE("not-supported", "this card has no OverDrive table SRS can change (OverDrive may be switched off in the driver: amdgpu.ppfeaturemask)");
+    /* the LACT gate (Tux Burner phase 6): before any value is looked at */
+    if (lact_running && !w->override_lact)
+        REFUSE("lact-running", "LACT is running and controls this card's voltage, clock and power settings, so SRS leaves them alone. "
+               "To try it anyway (a test only: LACT puts its own values back at its next apply), send the request again with "
+               "\"override_lact\": true (the window asks \"Test anyway\"; the command line: --override-lact)");
+
+    if (w->reset) {
+        /* the driver's own factory table, then the factory power limit last (a commit can reset it anyway) */
+        add(p, BPF_OD, "r", 0, 0, 0);
+        add(p, BPF_OD, "c", 0, 0, 0);
+        p->commit = 1;
+        if (g->vo_mv != BC_NONE) p->want_vo = 0;
+        if (g->sclk_off_mhz != BC_NONE && HAVE(g->r_sclk)) p->want_sclk = 0;
+        if (g->cap_default_w != BC_NONE && g->cap_w != BC_NONE && g->cap_min_w != BC_NONE && g->cap_max_w != BC_NONE &&
+            g->cap_default_w >= g->cap_min_w && g->cap_default_w <= g->cap_max_w) {
+            add(p, BPF_POWER, "%lld", (long long)g->cap_default_w * 1000000LL, 0, 1);
+            p->want_power_w = g->cap_default_w;
+        } else snprintf(p->note, sizeof p->note, "the power limit was left as it is: the driver does not report its factory value");
+        return 0;
+    }
+
+    /* the checks, in the write order: memory clock, core clock, voltage, power */
+    if (w->has_mclk) {
+        if (g->mclk_max_mhz == BC_NONE || !HAVE(g->r_mclk))
+            REFUSE("no-range", "the driver does not report a memory clock range for this card, so SRS does not change it");
+        if (w->mclk_max_mhz < g->r_mclk[0] || w->mclk_max_mhz > g->r_mclk[1])
+            REFUSE("out-of-range", "memory clock %d MHz is outside the driver's range for this card (%d .. %d MHz)", w->mclk_max_mhz, g->r_mclk[0], g->r_mclk[1]);
+    }
+    if (w->has_sclk) {
+        if (!HAVE(g->r_sclk) || g->sclk_off_mhz == BC_NONE) {
+            if (g->sclk_max_mhz != BC_NONE)
+                REFUSE("not-supported", "this card (RDNA 3) has a highest core clock instead of a core clock offset; SRS does not change it yet");
+            REFUSE("no-range", "the driver does not report a core clock offset range for this card, so SRS does not change it");
+        }
+        if (w->sclk_off_mhz < g->r_sclk[0] || w->sclk_off_mhz > g->r_sclk[1])
+            REFUSE("out-of-range", "core clock offset %+d MHz is outside the driver's range for this card (%+d .. %+d MHz)", w->sclk_off_mhz, g->r_sclk[0], g->r_sclk[1]);
+        if (w->sclk_off_mhz > L->ceiling_mhz)
+            REFUSE("above-ceiling", "core clock offset %+d MHz is above SRS's clock ceiling (%+d MHz, %s). Higher offsets freeze and reset cards. "
+                   "Moving the ceiling needs the administrator password and a strong warning: %s sclk-ceiling=MHZ --i-accept-the-risk",
+                   w->sclk_off_mhz, L->ceiling_mhz, src_word(L->ceiling_source), SET_LIMIT_CMD);
+        if (w->sclk_off_mhz > L->suggested_cap_mhz && !w->past_suggested_cap)
+            REFUSE("needs-confirmation", "core clock offset %+d MHz is above the suggested limit (%+d MHz); offsets this high have frozen and "
+                   "reset cards in testing. The request must say that the user confirmed it (typed the number): \"past_suggested_cap\": true",
+                   w->sclk_off_mhz, L->suggested_cap_mhz);
+    }
+    if (w->has_vo) {
+        if (g->vo_mv == BC_NONE || !HAVE(g->r_vo))
+            REFUSE("no-range", "the driver does not report a voltage offset range for this card, so SRS does not change it");
+        if (w->vo_mv < g->r_vo[0] || w->vo_mv > g->r_vo[1])
+            REFUSE("out-of-range", "voltage offset %+d mV is outside the driver's range for this card (%+d .. %+d mV)", w->vo_mv, g->r_vo[0], g->r_vo[1]);
+        if (w->vo_mv < L->floor_mv)
+            REFUSE("below-floor", "voltage offset %d mV is below SRS's undervolt floor (%d mV, %s). Deeper undervolts make the card unstable: "
+                   "the screen can freeze and the PC can reset. Moving the floor needs the administrator password and a strong warning: "
+                   "%s voltage-floor=MV --i-accept-the-risk", w->vo_mv, L->floor_mv, src_word(L->floor_source), SET_LIMIT_CMD);
+        if (w->vo_mv > 0)
+            REFUSE("overvolt", "voltage offset %+d mV would raise the voltage (overvolt); SRS only lowers it (0 mV or less)", w->vo_mv);
+    }
+    if (w->has_power) {
+        if (g->cap_w == BC_NONE || g->cap_min_w == BC_NONE || g->cap_max_w == BC_NONE)
+            REFUSE("no-range", "the driver does not report the power limit and its range (power1_cap_min / power1_cap_max) for this card, so SRS does not change it");
+        if (w->power_w < g->cap_min_w || w->power_w > g->cap_max_w)
+            REFUSE("out-of-range", "power limit %d W is outside the card's range (%d .. %d W); the card's firmware allows no more and SRS offers no way past it",
+                   w->power_w, g->cap_min_w, g->cap_max_w);
+        if (g->cap_default_w == BC_NONE)
+            REFUSE("no-range", "the driver does not report the card's factory power limit (power1_cap_default), so SRS cannot tell whether %d W is above it and does not change it", w->power_w);
+        if (w->power_w > g->cap_default_w && !w->above_factory_power)
+            REFUSE("needs-confirmation", "power limit %d W is above the factory limit (%d W). This can overheat or damage the graphics card, its power "
+                   "cables and connectors, and the power supply. The request must say that the user confirmed it (typed the number): "
+                   "\"above_factory_power\": true", w->power_w, g->cap_default_w);
+    }
+
+    /* the writes; a value the card already has is not written again */
+    if (w->has_mclk && (w->rewrite || w->mclk_max_mhz != g->mclk_max_mhz)) { add(p, BPF_OD, "m 1 %lld", w->mclk_max_mhz, 0, 1); od_writes++; p->want_mclk = w->mclk_max_mhz; }
+    if (w->has_sclk && (w->rewrite || w->sclk_off_mhz != g->sclk_off_mhz)) { add(p, BPF_OD, "s %lld", w->sclk_off_mhz, 0, 1); od_writes++; p->want_sclk = w->sclk_off_mhz; }
+    if (w->has_vo && (w->rewrite || w->vo_mv != g->vo_mv)) { add(p, BPF_OD, "vo %lld", w->vo_mv, 0, 1); od_writes++; p->want_vo = w->vo_mv; }
+    if (od_writes) { add(p, BPF_OD, "c", 0, 0, 0); p->commit = 1; }
+    if (w->has_power && (w->rewrite || w->power_w != g->cap_w)) { add(p, BPF_POWER, "%lld", (long long)w->power_w * 1000000LL, 0, 1); p->want_power_w = w->power_w; }
+    if (!p->n) snprintf(p->note, sizeof p->note, "the card already has these values; nothing is written");
+    return 0;
+}
+
+int bp_restore(const bc_card *now, const bc_card *before, const bp_limits *L, const bp_plan *p, bp_plan *r,
+               char *skipped, size_t n)
+{
+    bp_want w;
+    const char *code;
+    char msg[400];
+    size_t o = 0;
+    int i;
+    memset(&w, 0, sizeof w);
+    memset(r, 0, sizeof *r);
+    r->want_vo = r->want_sclk = r->want_mclk = r->want_power_w = BC_NONE;
+    if (n) skipped[0] = 0;
+    w.override_lact = w.past_suggested_cap = w.above_factory_power = w.rewrite = 1;   /* the service's own follow-up */
+#define SKIP(what) do { if (o < n) o += (size_t)snprintf(skipped + o, n - o, "%s%s", o ? ", " : "", what); } while (0)
+    if (p->want_mclk != BC_NONE) {
+        if (before->mclk_max_mhz == BC_NONE) SKIP("memory clock (not known before)");
+        else if (HAVE(now->r_mclk) && before->mclk_max_mhz >= now->r_mclk[0] && before->mclk_max_mhz <= now->r_mclk[1]) { w.has_mclk = 1; w.mclk_max_mhz = before->mclk_max_mhz; }
+        else SKIP("memory clock (its earlier value is outside the driver's range)");
+    }
+    if (p->want_sclk != BC_NONE) {
+        if (before->sclk_off_mhz == BC_NONE) SKIP("core clock offset (not known before)");
+        else if (HAVE(now->r_sclk) && before->sclk_off_mhz >= now->r_sclk[0] && before->sclk_off_mhz <= now->r_sclk[1] &&
+                 before->sclk_off_mhz <= L->ceiling_mhz) { w.has_sclk = 1; w.sclk_off_mhz = before->sclk_off_mhz; }
+        else SKIP("core clock offset (its earlier value is outside the limits)");
+    }
+    if (p->want_vo != BC_NONE) {
+        if (before->vo_mv == BC_NONE) SKIP("voltage offset (not known before)");
+        else if (HAVE(now->r_vo) && before->vo_mv >= now->r_vo[0] && before->vo_mv <= now->r_vo[1] && before->vo_mv >= L->floor_mv &&
+                 before->vo_mv <= 0) { w.has_vo = 1; w.vo_mv = before->vo_mv; }
+        else SKIP("voltage offset (its earlier value is outside the limits, for example below the undervolt floor)");
+    }
+    if (p->want_power_w != BC_NONE) {
+        if (before->cap_w == BC_NONE) SKIP("power limit (not known before)");
+        else if (now->cap_min_w != BC_NONE && now->cap_max_w != BC_NONE && before->cap_w >= now->cap_min_w && before->cap_w <= now->cap_max_w) {
+            w.has_power = 1; w.power_w = before->cap_w;
+        } else SKIP("power limit (its earlier value is outside the card's range)");
+    }
+#undef SKIP
+    if (!w.has_mclk && !w.has_sclk && !w.has_vo && !w.has_power) return 0;
+    if (bp_make(now, L, &w, 0, r, &code, msg, sizeof msg)) {
+        if (o < n) snprintf(skipped + o, n - o, "%sall (%s)", o ? ", " : "", msg);
+        r->n = 0;
+        return -1;
+    }
+    /* the power limit exactly as it was (it need not be whole watts) */
+    for (i = 0; i < r->n; i++)
+        if (r->w[i].file == BPF_POWER && before->cap_uw >= 0 && (before->cap_uw + 500000) / 1000000 == before->cap_w)
+            snprintf(r->w[i].text, sizeof r->w[i].text, "%lld", before->cap_uw);
+    return 0;
+}

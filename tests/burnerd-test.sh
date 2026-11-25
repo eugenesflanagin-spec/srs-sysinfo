@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# tests/burnerd-test.sh - srs-burnerd, SRS Burner's GPU service (3.0, read-only): its socket, its allowed users, its
-# three read requests, its refusals, --setup / --remove, and the systemd hand-over (socket activation, notify).
+# tests/burnerd-test.sh - srs-burnerd, SRS Burner's GPU service (3.0): its socket, its allowed users, its three read
+# requests, its refusals, --setup / --remove, and the systemd hand-over (socket activation, notify). Here the settings
+# file has no agreement line, so the service only reads; its write path has its own test (tests/burnerd-write-test.sh).
 #
 #   tests/burnerd-test.sh SRS-BURNERD-TEST-BUILD [SRS-BURNERD-RELEASE-BUILD]     (make test-burnerd passes both)
 #
@@ -85,7 +86,7 @@ allow() { mkdir -p "$(dirname "$CONF")"; printf '# test\nallowed_uids = %s\n' "$
 
 echo "== the release build ignores every test switch"
 if [ -n "$REL" ] && [ -x "$REL" ]; then
-    "$REL" --version | grep -q "read-only" && ! "$REL" --version | grep -q TEST && ok "--version: a release build, read-only" || bad "release --version"
+    "$REL" --version | grep -q "agreement version 1" && ! "$REL" --version | grep -q TEST && ok "--version: a release build, agreement version 1" || bad "release --version"
     "$REL" --paths >"$TMP/rp" 2>&1
     grep -q "^socket    /run/srs-burnerd.sock$" "$TMP/rp" && grep -q "^settings  /etc/srs-burner/srs-burnerd.conf$" "$TMP/rp" && grep -q "^system    the real /sys$" "$TMP/rp" && grep -q "^build     release$" "$TMP/rp" \
         && ok "with SRS_TESTING=1 and every test variable set, it still names the real socket, settings file and /sys" || { bad "release --paths"; cat "$TMP/rp"; }
@@ -119,7 +120,7 @@ SRS_BURNERD_SOCKET=/run/srs-burnerd.sock "$BIN" >"$TMP/t4" 2>&1; rc=$?
 
 echo "== --setup and --remove (a stand-in for systemctl)"
 "$BIN" --setup --user "$(id -un)" >"$TMP/su" 2>&1; rc=$?
-[ $rc = 0 ] && grep -q "set up for user $(id -un)" "$TMP/su" && grep -q "only reads" "$TMP/su" && ok "--setup: exit 0, says it only reads" || { bad "--setup: exit $rc"; cat "$TMP/su"; }
+[ $rc = 0 ] && grep -q "set up for user $(id -un)" "$TMP/su" && grep -q "CHANGES STAY LOCKED" "$TMP/su" && ok "--setup: exit 0, says changes stay locked (no agreement accepted)" || { bad "--setup: exit $rc"; cat "$TMP/su"; }
 grep -Eq "^allowed_uids = $ME$" "$CONF" && ok "the settings file lists this user ($ME)" || { bad "settings file"; cat "$CONF"; }
 [ "$(stat -c %a "$CONF")" = 644 ] && ok "the settings file is mode 644" || bad "settings file mode $(stat -c %a "$CONF")"
 grep -qx "fake-systemctl.sh enable --now -- srs-burnerd.socket" "$SCLOG" && ok "it switched on srs-burnerd.socket (enable --now)" || { bad "systemctl call"; cat "$SCLOG"; }
@@ -149,12 +150,13 @@ allow "$ME"
 start || exit 1
 [ "$(stat -c %a "$SOCK")" = 666 ] && ok "the socket is mode 666 (the gate is the caller's user id)" || bad "socket mode $(stat -c %a "$SOCK")"
 ask '{"method":"status"}' >"$TMP/st.json"
-jsok "$TMP/st.json" 'd["ok"] is True and d["result"]["service"] == "srs-burnerd" and d["result"]["protocol_major"] == 1 and d["result"]["mode"] == "read-only" and d["result"]["test_build"] is True' "status: srs-burnerd, protocol 1, read-only, test build"
-jsok "$TMP/st.json" 'd["result"]["capabilities"] == ["srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1"]' "status: only the three read abilities, no tuning ability"
+jsok "$TMP/st.json" 'd["ok"] is True and d["result"]["service"] == "srs-burnerd" and d["result"]["protocol_major"] == 1 and d["result"]["protocol_minor"] == 1 and d["result"]["mode"] == "read-only" and d["result"]["test_build"] is True' "status: srs-burnerd, protocol 1.1, read-only (no agreement), test build"
+jsok "$TMP/st.json" 'd["result"]["capabilities"] == ["srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1", "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1"]' "status: the read abilities and the AMD tuning abilities of phase 3"
+jsok "$TMP/st.json" 'd["result"]["writes_locked"]["code"] == "no-agreement"' "status: changes locked, no agreement"
 jsok "$TMP/st.json" 'd["result"]["session"] is None and d["result"]["profile"] is None and d["result"]["version"] == d["result"]["build"]' "status: no session, no profile"
 ask '{"method":"gpu_capabilities"}' >"$TMP/c.json"
 jsok "$TMP/c.json" 'd["ok"] and d["result"]["gpu_count"] == 3 and [g["card"] for g in d["result"]["gpus"]] == ["card0", "card1", "card2"] and d["result"]["lact_running"] is False' "gpu_capabilities: three cards (the framebuffer is not one), LACT not running"
-jsok "$TMP/c.json" 'd["result"]["gpus"][0] == {"index": 0, "card": "card0", "pci": "0000:03:00.0", "vendor": "amd", "asleep": False, "vendor_id": "0x1002", "device_id": "0x7550", "subsystem_vendor_id": "0x1eae", "subsystem_device_id": "0x8811", "revision": "0xc0", "driver": "amdgpu", "overdrive": "offsets", "tuning": "read-only", "voltage_offset": {"current_mv": -110, "range_mv": [-200, 0]}, "sclk_offset": {"current_mhz": 300, "range_mhz": [-500, 1000]}, "sclk_max": {"current_mhz": None, "range_mhz": None}, "mclk_max": {"current_mhz": 1375, "range_mhz": [97, 1500]}, "power_limit": {"current_w": 374, "range_w": [212, 374], "default_w": 304}, "limits": {"voltage_floor_mv": -150, "voltage_floor_source": "default", "suggested_floor_mv": -110, "sclk_ceiling_mhz": 1000, "sclk_ceiling_source": "default", "sclk_suggested_cap_mhz": 500}}' "gpu_capabilities: the AMD card, its ranges and the default limits (-150 / -110 mV, +1000 / +500 MHz)"
+jsok "$TMP/c.json" 'd["result"]["gpus"][0] == {"index": 0, "card": "card0", "pci": "0000:03:00.0", "vendor": "amd", "asleep": False, "vendor_id": "0x1002", "device_id": "0x7550", "subsystem_vendor_id": "0x1eae", "subsystem_device_id": "0x8811", "revision": "0xc0", "driver": "amdgpu", "overdrive": "offsets", "tuning": "read-only", "can_change": ["voltage_offset", "sclk_offset", "mclk_max", "power_limit", "factory_reset"], "voltage_offset": {"current_mv": -110, "range_mv": [-200, 0]}, "sclk_offset": {"current_mhz": 300, "range_mhz": [-500, 1000]}, "sclk_max": {"current_mhz": None, "range_mhz": None}, "mclk_max": {"current_mhz": 1375, "range_mhz": [97, 1500]}, "power_limit": {"current_w": 374, "range_w": [212, 374], "default_w": 304}, "limits": {"voltage_floor_mv": -110, "voltage_floor_source": "default", "suggested_floor_mv": -110, "sclk_ceiling_mhz": 1000, "sclk_ceiling_source": "default", "sclk_suggested_cap_mhz": 500, "power_ceiling": "the card'"'"'s maximum (power1_cap_max)"}}' "gpu_capabilities: the AMD card, its ranges and the default limits (-110 / -110 mV, +1000 / +500 MHz, power never above the card's maximum)"
 jsok "$TMP/c.json" 'd["result"]["gpus"][1]["vendor"] == "nvidia" and d["result"]["gpus"][1]["limits"] is None and d["result"]["gpus"][1]["overdrive"] == "none"' "the NVIDIA card: listed, no limits (none for NVIDIA yet)"
 jsok "$TMP/c.json" 'd["result"]["gpus"][2]["asleep"] is True and d["result"]["gpus"][2]["overdrive"] == "not-read" and d["result"]["gpus"][2]["voltage_offset"]["current_mv"] is None' "a sleeping card is not read (that would wake it)"
 ask '{"method":"gpu_capabilities","pci":"0000:0B:00.0","wake":true}' >"$TMP/c2.json"
@@ -176,13 +178,19 @@ ask '{"method":"status"}' '{"method":"gpu_telemetry"}' '{"method":"status"}' >"$
 [ "$(grep -c '"ok":true' "$TMP/many")" = 3 ] && ok "three requests on one connection, three answers" || { bad "several requests"; cat "$TMP/many"; }
 
 echo "== refusals: what is asked"
-for w in gpu_apply_voltage_offset gpu_apply_clock_offsets gpu_apply_power_limit gpu_apply_memory_clock gpu_apply_fan_curve gpu_apply_zero_rpm \
-         gpu_reset_defaults apply_profile stop_profile set_boot_profile clear_boot_profile tuning_session_begin tuning_session_heartbeat tuning_session_end \
+for w in gpu_apply_fan_curve gpu_apply_zero_rpm apply_profile stop_profile set_boot_profile clear_boot_profile tuning_session_begin tuning_session_heartbeat tuning_session_end \
          gpu_apply_vf_offsets gpu_apply_locked_core_clock set_amd_vddgfx_floor set_amd_sclk_ceiling apply_runtime_spec; do
     ask "{\"method\":\"$w\",\"gpu_index\":0}" >"$TMP/w.json"
     js "$TMP/w.json" 'd["ok"] is False and d["code"] == "bad-request" and d["error"].startswith("unknown method")' || { bad "$w was not refused as an unknown method"; cat "$TMP/w.json"; }
 done
-ok "every write method of the design (19) is an unknown method"
+ok "every write method of the design not in phase 3 (14) is an unknown method"
+ID='"pci":"0000:03:00.0","vendor_id":"0x1002","device_id":"0x7550","subsystem_vendor_id":"0x1eae","subsystem_device_id":"0x8811"'
+for w in 'gpu_apply_voltage_offset|"voltage_offset_mv":-100' 'gpu_apply_clock_offsets|"sclk_offset_mhz":100' 'gpu_apply_memory_clock|"mclk_max_mhz":1400' \
+         'gpu_apply_power_limit|"power_limit_w":300' 'gpu_apply_settings|"voltage_offset_mv":-100' 'gpu_reset_defaults|"override_lact":true'; do
+    ask "{\"method\":\"${w%%|*}\",$ID,${w#*|}}" >"$TMP/w.json"
+    js "$TMP/w.json" 'd["ok"] is False and d["code"] == "no-agreement"' || { bad "${w%%|*} was not refused (no agreement)"; cat "$TMP/w.json"; }
+done
+ok "the six write requests of phase 3: refused while the agreement is not accepted (no-agreement)"
 ask '{"method":"status","argv":"--x"}' >"$TMP/u.json"
 jsok "$TMP/u.json" 'd["ok"] is False and d["error"] == "unknown request field: argv"' "an unknown field: refused, named"
 ask '{"method":"gpu_capabilities","gpu_index":0}' >"$TMP/u2.json"
@@ -300,7 +308,7 @@ for i in $(seq 1 50); do grep -q ready "$TMP/notify.out" 2>/dev/null && break; s
 AS=$TMP/run/activated.sock
 DPID=$(NOTIFY_SOCKET=$NS WATCHDOG_USEC=400000 $CL activate "$AS" -- "$BIN" 2>"$TMP/activated.log")
 for i in $(seq 1 60); do grep -q WATCHDOG "$TMP/notify.log" 2>/dev/null && break; sleep 0.05; done
-grep -q "^READY=1|STATUS=read-only" "$TMP/notify.log" && ok "it tells systemd READY=1" || { bad "no READY=1"; cat "$TMP/notify.log" 2>/dev/null; }
+grep -q "^READY=1|STATUS=serving" "$TMP/notify.log" && ok "it tells systemd READY=1" || { bad "no READY=1"; cat "$TMP/notify.log" 2>/dev/null; }
 grep -q "^WATCHDOG=1" "$TMP/notify.log" && ok "and pings the watchdog" || bad "no WATCHDOG=1"
 $CL ask "$AS" '{"method":"status"}' | grep -q '"ok":true' && ok "it serves on the socket systemd handed over" || bad "no answer on the handed-over socket"
 [ ! -e "$SOCK" ] && ok "and makes no socket of its own" || bad "it made its own socket too"

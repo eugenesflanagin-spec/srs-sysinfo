@@ -27,10 +27,10 @@ SECS      := sec_core.c sec_stubs.c sec_cpu.c sec_machine.c mem_timings.c lists.
              sec_os.c sec_gpu.c sec_bus.c sec_tools.c sec_siv.c burner.c bench.c bench_pi.c bench_crypto.c \
              bench_prime.c bench_cachemem.c bench_storage.c bench_os.c bench_compute.c bench_work.c bench_net.c \
              bench_gpu.c bench_gpuburn.c bench_gpucompare.c gpu_vk.c gpu_backend.c gpuburn_vk.c gpuburn_rt.c gpuburn_cl.c cuda_toolkit.c guide.c cpu_clock.c \
-             gpu_top.c gpu_top_amd.c gpu_top_nvml.c ir.c kmsg_watch.c gpu_tune.c burner_card.c
+             gpu_top.c gpu_top_amd.c gpu_top_nvml.c ir.c kmsg_watch.c gpu_tune.c burner_card.c burner_plan.c
 SECHDRS   := sec.h cpu_clock.h burner.h bench.h bench_cachemem.h bench_os.h bench_compute.h bench_work.h bench_net.h \
              bench_gpu.h bench_gpuburn.h bench_gpucompare.h gpu_vk.h gpu_backend.h gpu_kernels.h gpu_kernels_ptx.inc cuda_toolkit.h bench_gpu_spv.inc sec_default_save.inc guide_map.inc \
-             gpu_top.h gpu_top_int.h gpu_top_metrics.inc ir.h kmsg_watch.h gpu_tune.h burner_card.h
+             gpu_top.h gpu_top_int.h gpu_top_metrics.inc ir.h kmsg_watch.h gpu_tune.h burner_card.h burner_plan.h
 # -ldl on the Linux link lines: the benchmarks load optional libraries (zlib, zstd, lz4, xz, libcurl) at
 # run time with dlopen, and so do the GPU benchmarks (libvulkan, ROCm/HIP, CUDA, OpenCL, hipBLAS, cuBLAS, CLBlast);
 # glibc 2.34+ has dlopen in libc, older glibc needs libdl. The GPU shaders are pre-compiled into
@@ -145,13 +145,13 @@ $(NATIVE)/srs-gui: gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDR
 	@mkdir -p $(@D)
 	$(CC) $(BASE) $(LINUX) -Wno-deprecated-declarations -DSRS_NO_MAIN $(GTKFLAGS) $(CPPFLAGS) $(LDFLAGS) -o $@ gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(GTKLIBS) -lm -ldl
 
-# srs-burnerd, SRS Burner's GPU service (3.0; read-only in this version): a small program of its own, NOT linked with the
+# srs-burnerd, SRS Burner's GPU service (3.0; it changes AMD settings from phase 3 on): a small program of its own, NOT linked with the
 # report engine (SECS) or GLib. Hardened like a root service (design 2.7): stack protector, PIE, full RELRO, FORTIFY;
 # a packager's CFLAGS / CPPFLAGS / LDFLAGS are added. Installed by install-system to SYSPREFIX/lib/srs (never to a
 # home folder), with srs-burnerd.socket and srs-burnerd.service; nothing switches them on but "srs-burnerd --setup".
-BURNERD    := srs_burnerd.c burnerd_api.c burnerd_req.c burner_card.c
-BURNERDLIB := burnerd_api.c burnerd_req.c burner_card.c
-BURNERDHDR := burnerd_api.h burnerd_req.h burner_card.h srs.h
+BURNERD    := srs_burnerd.c burnerd_api.c burnerd_req.c burnerd_write.c burner_card.c burner_plan.c
+BURNERDLIB := burnerd_api.c burnerd_req.c burnerd_write.c burner_card.c burner_plan.c
+BURNERDHDR := burnerd_api.h burnerd_req.h burner_card.h burner_plan.h srs.h
 BD_HARDEN  := -fstack-protector-strong -fstack-clash-protection -fPIE
 BD_LDHARD  := -pie -Wl,-z,relro,-z,now
 burnerd: $(NATIVE)/srs-burnerd
@@ -173,10 +173,27 @@ $(DIST)/test/burnerd-unit: tests/burnerd_unit.c $(BURNERDLIB) $(BURNERDHDR)
 $(DIST)/test/burnerd-fuzz-replay: tests/burnerd_fuzz.c $(BURNERDLIB) $(BURNERDHDR)
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -DBD_FUZZ_REPLAY -o $@ tests/burnerd_fuzz.c $(BURNERDLIB)
-test-burnerd: $(DIST)/test/srs-burnerd-test $(DIST)/test/burnerd-unit $(DIST)/test/burnerd-fuzz-replay $(NATIVE)/srs-burnerd
+# the write path (3.0 phase 3): a made-up amdgpu (tests/fake_sysfs.c, preloaded) that records every write; each check
+# of design table 2.9 that lives in the service is tried there, and "burner plan" is compared with what the service
+# writes. The conformance run compares srs-burnerd with Tux Burner's service on the same requests: against the
+# recorded answers of tux-burnerd (tests/burnerd_conformance/tux-burnerd.json) here, live with make test-conformance.
+$(DIST)/test/fake-sysfs.so: tests/fake_sysfs.c
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) -O1 -g -shared -fPIC -D_GNU_SOURCE -o $@ tests/fake_sysfs.c -ldl -pthread
+test-burnerd: $(DIST)/test/srs-burnerd-test $(DIST)/test/burnerd-unit $(DIST)/test/burnerd-fuzz-replay $(DIST)/test/fake-sysfs.so $(NATIVE)/srs-burnerd $(NATIVE)/sysreport-search
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burnerd-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burnerd-fuzz-replay --mutate 20000 tests/burnerd_corpus/*
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-test.sh $(DIST)/test/srs-burnerd-test $(NATIVE)/srs-burnerd
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-write-test.sh $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(NATIVE)/sysreport-search $(NATIVE)/srs-burnerd
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 python3 -I tests/burnerd-conformance.py --srs $(DIST)/test/srs-burnerd-test --shim $(DIST)/test/fake-sysfs.so --golden tests/burnerd_conformance/tux-burnerd.json
+
+# the same conformance run against a live Tux Burner service built from its phase 6 branch (TUX_BURNERD=path of a
+# tux-burnerd binary, e.g. built with cargo build in Tux Burner's work/burnerd); it also refreshes nothing on disk
+# unless RECORD=1 (then the recorded answers in tests/burnerd_conformance are written again)
+TUX_BURNERD ?=
+test-conformance: $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
+	@[ -x "$(TUX_BURNERD)" ] || { echo "set TUX_BURNERD to a tux-burnerd binary"; exit 2; }
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 python3 -I tests/burnerd-conformance.py --srs $(DIST)/test/srs-burnerd-test --shim $(DIST)/test/fake-sysfs.so --golden tests/burnerd_conformance/tux-burnerd.json --tux $(TUX_BURNERD) $(if $(RECORD),--record,)
 
 # fuzz srs-burnerd's request reader and the OverDrive table reader with libFuzzer (needs clang): one thread, FUZZ_SECONDS
 # (default 60). It works on a copy of the seeds in DIST and reads no real /sys (the answers are made on a root that does
@@ -274,4 +291,4 @@ headers: win64 win32
 clean:
 	rm -rf $(DIST)
 
-.PHONY: burnerd test-burnerd fuzz-burnerd test-power test-bench test-asan gpu-shaders cuda-ptx guide check-guide check-licence check-mnemonics native install-system all cli-x86_64 cli-i686 cli-aarch64 gui win64 win32 data install headers clean
+.PHONY: burnerd test-burnerd test-conformance fuzz-burnerd test-power test-bench test-asan gpu-shaders cuda-ptx guide check-guide check-licence check-mnemonics native install-system all cli-x86_64 cli-i686 cli-aarch64 gui win64 win32 data install headers clean

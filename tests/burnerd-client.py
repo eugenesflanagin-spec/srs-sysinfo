@@ -13,6 +13,8 @@
     burnerd-client.py notify PATH OUT           a stand-in for systemd's notify socket: every message goes to OUT
     burnerd-client.py activate SOCKET -- CMD... listen on SOCKET and start CMD with it as fd 3 (LISTEN_PID /
                                                 LISTEN_FDS), as systemd's socket activation does
+    burnerd-client.py par SOCKET LINE...        send each line on its OWN connection, all at the same moment (one
+                                                thread each); print the answers in the order of the lines
 
 It talks only to the socket paths it is given (the test's scratch folder). It never touches a GPU or a real service.
 
@@ -95,8 +97,11 @@ def main():
         counts = {}
         for _ in range(int(sys.argv[3])):
             s = conn(sys.argv[2])
-            try:
+            try:   # the service may answer at the door and hang up before the request is sent: read its answer anyway
                 s.sendall(b'{"method":"status"}\n')
+            except OSError:
+                pass
+            try:
                 ans, _ = readline(s, b"")
             except OSError:
                 ans = None
@@ -160,6 +165,26 @@ def main():
             os.execve(cmd[0], cmd, env)
         srv.close()
         print(pid, flush=True)
+    elif mode == "par":
+        import threading
+        lines = sys.argv[3:]
+        out = [None] * len(lines)
+        socks = [conn(sys.argv[2]) for _ in lines]
+        go = threading.Barrier(len(lines))
+
+        def one(i):
+            go.wait()
+            socks[i].sendall(lines[i].encode() + b"\n")
+            ans, _ = readline(socks[i], b"")
+            out[i] = ans.decode("utf-8", "replace") if ans is not None else "CLOSED"
+
+        th = [threading.Thread(target=one, args=(i,)) for i in range(len(lines))]
+        for t in th:
+            t.start()
+        for t in th:
+            t.join()
+        for a in out:
+            print(a)
     else:
         sys.exit("unknown mode " + mode)
 

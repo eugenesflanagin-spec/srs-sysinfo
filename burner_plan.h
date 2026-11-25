@@ -1,0 +1,94 @@
+/* burner_plan.h - SRS Burner: the checks and the write order for a change of an AMD card's settings, as one pure
+ * function (no I/O, no globals, no allocation).
+ *
+ * Shared by srs-burnerd (srs_burnerd.c / burnerd_write.c), which checks every request with it and then performs
+ * exactly the writes it lists, and by "sysreport-search burner plan", which shows the same list and changes nothing.
+ * So the plan the command line shows IS the service's plan (a test compares the two).
+ *
+ * The checks of design table 2.9 that belong to the service and can be decided from the card's own files:
+ *   - the value lies inside the driver's own range (OD_RANGE; power1_cap_min .. power1_cap_max), and a range that is
+ *     not reported is a refusal, never "no limit";
+ *   - the undervolt floor (default -110 mV, owner's rule; the limits file can move it) and no positive voltage offset;
+ *   - the core clock ceiling (default +1000 MHz) and, above the suggested cap (+500 MHz), the request must carry
+ *     "past_suggested_cap": true (the window or command line asked the user);
+ *   - the memory clock inside the driver's range (its top is the ceiling);
+ *   - the power limit never above the card's own maximum (power1_cap_max) and, above the factory limit
+ *     (power1_cap_default), the request must carry "above_factory_power": true;
+ *   - the LACT gate: while LACT runs, a change is refused unless the request carries "override_lact": true;
+ *   - only what is clearly handled: an AMD card with the newer OverDrive table; RDNA 3's highest-clock value, the
+ *     older table, a sleeping card and a missing range are refused.
+ * The write order (design 2.9, from Tux Burner's plan.py): memory clock, core clock, voltage, commit, power limit
+ * last (a commit can reset the power limit on SMU 14). "Back to factory settings": r, c, then the factory power limit.
+ *
+ * Based on Tux Burner (Copyright (C) 2026 Eugene Flanagin, a fork of PenguinBurner by jpietek; both
+ * GPL-3.0-or-later): the range check, floor, overvolt refusal and clock ceiling of tux-burnerd's amdgpu.rs and
+ * gpu/mod.rs, the LACT gate of its phase 6, and the write order of drivers/amdgpu/plan.py, ported to C. Changes from
+ * it: one pure function for all checks; a missing power range is a refusal (Tux Burner skipped the check); the
+ * suggested clock cap and the factory power limit need a flag in the request; the floor default is -110 mV (Tux
+ * Burner: -150 mV); limits come only from the root-owned limits file (no environment variables); a value equal to
+ * the card's present value is not written again; "back to factory" uses the driver's own reset (r).
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#ifndef BURNER_PLAN_H
+#define BURNER_PLAN_H
+
+#include "burner_card.h"
+
+#include <stddef.h>
+
+#define BP_DEFAULT_FLOOR_MV (-110)      /* owner's rule: never lower by default */
+#define BP_DEFAULT_CEILING_MHZ 1000
+#define BP_SUGGESTED_CAP_MHZ 500        /* above it a core clock write needs "past_suggested_cap": true */
+#define BP_SUGGESTED_FLOOR_MV (-110)    /* advice for search results (the runner), reported by the service */
+#define BP_LOWEST_FLOOR_MV (-500)       /* the limits file can never move the floor below this */
+#define BP_HIGHEST_CEILING_MHZ 5000     /* ... nor the ceiling above this */
+#define BP_MAX_WRITES 8
+
+typedef struct {
+    int floor_mv, ceiling_mhz, suggested_cap_mhz, suggested_floor_mv;
+    char floor_source[12], ceiling_source[12];   /* "default" or "file" */
+} bp_limits;
+
+/* what a request asks for. has_x = 0: that value is left alone */
+typedef struct {
+    int has_vo, vo_mv;
+    int has_sclk, sclk_off_mhz;
+    int has_mclk, mclk_max_mhz;
+    int has_power, power_w;
+    int reset;                      /* back to factory settings (no value may be given with it) */
+    int override_lact, past_suggested_cap, above_factory_power;
+    int rewrite;                    /* internal (bp_restore): write a value even when the card reads it already */
+} bp_want;
+
+enum { BPF_OD,                      /* the card's pp_od_clk_voltage */
+       BPF_POWER };                 /* the card's hwmon power1_cap */
+
+typedef struct {
+    int file;                       /* BPF_* */
+    char text[40];                  /* written as it is, without a newline (as Tux Burner does) */
+} bp_write;
+
+typedef struct {
+    int n;
+    bp_write w[BP_MAX_WRITES];
+    int commit;                     /* the plan commits the OverDrive table (its power limit is then checked again) */
+    /* what the card must read afterwards (BC_NONE = not checked) */
+    int want_vo, want_sclk, want_mclk, want_power_w;
+    char note[200];                 /* a plain remark for the answer, "" = none */
+} bp_plan;
+
+void bp_limits_default(bp_limits *L);
+/* the limits file's text (lines "voltage_floor_mv = N", "sclk_ceiling_mhz = N", # comments). 0 = ok; -1 = a line
+   that is not one of these, or a value out of bounds: why says which, and the service then refuses every write */
+int bp_limits_parse(const char *text, bp_limits *L, char *why, size_t n);
+/* the plan for card g. 0 = allowed (p->n may be 0: nothing to change); -1 = refused: *code (a short word) and msg
+   (a plain sentence for the user). lact_running: LACT's service is running */
+int bp_make(const bc_card *g, const bp_limits *L, const bp_want *w, int lact_running, bp_plan *p,
+            const char **code, char *msg, size_t n);
+/* the plan that puts the card back to the values in before for the fields that p changes, under the same limits but
+   without the LACT gate and the two confirmation flags (it is the service's own follow-up, design 4.6). A previous
+   value that is outside the limits is NOT written; skipped names it ("" = none) */
+int bp_restore(const bc_card *now, const bc_card *before, const bp_limits *L, const bp_plan *p, bp_plan *r,
+               char *skipped, size_t n);
+
+#endif

@@ -19,7 +19,7 @@
 #endif
 
 static const char *USAGE =
-    "usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,cuda-toolkit,gpu-top,big-top,ir,update-lists} ...\n";
+    "usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists} ...\n";
 
 static const char *HELP =
     "SIV-style search for the native system report (srs-sysreport).\n"
@@ -111,11 +111,14 @@ static const char *HELP =
     "        GPU Compute comparison: the same tests (matrix multiply with the own kernel and the vendor\n"
     "        library, multiply-add, copy, upload / download, launch time) through every installed back end\n"
     "        on the same GPU, side by side: fastest marked, % of Vulkan; asks first, --yes starts at once\n"
-    "  gpu-tune status [--json] [--pci ADDR | --all] [--wake]\n"
-    "        GPU Tuning, read-only: what the graphics card is set to right now (voltage offset, clock offset,\n"
-    "        memory clock, power limit), the driver's ranges, the limits and state of SRS's GPU service\n"
-    "        (srs-burnerd), LACT's state and saved values. It only reads (the kernel's files, two read requests to\n"
-    "        srs-burnerd); it never changes a setting. In this version srs-burnerd only reads too\n"
+    "  burner status [--json] [--pci ADDR | --all] [--wake]      (gpu-tune status is the same command)\n"
+    "        SRS Burner (GPU Tuning), read-only: what the graphics card is set to right now (voltage offset, clock\n"
+    "        offset, memory clock, power limit), the driver's ranges, the limits and state of SRS's GPU service\n"
+    "        (srs-burnerd), LACT's state and saved values. It only reads; it never changes a setting\n"
+    "  burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--factory]\n"
+    "              [--override-lact] [--past-suggested-cap] [--above-factory-power] [--wake] [--json]\n"
+    "        what SRS's GPU service would write for these values, in its own order and by its own checks\n"
+    "        (driver range, undervolt floor, clock ceiling, factory power limit, LACT); changes nothing\n"
     "  cuda-toolkit [--check|--install|--ask-again|--never-ask]\n"
     "        the optional NVIDIA CUDA toolkit (its runtime compiler, NVRTC): whether it is installed, what it\n"
     "        is for, the install command for this distribution; --install runs that command after you type\n"
@@ -1486,24 +1489,89 @@ static int cmd_gpu_burn(int argc, char **argv)
 
 #include "gpu_tune.h"
 
-/* gpu-tune status [--json] [--pci ADDR | --all] [--wake]: what a graphics card is set to, the limits, SRS's GPU service
-   (srs-burnerd), LACT. Read-only. The commands that change a setting (through srs-burnerd) are not in this version. */
+#include <errno.h>
+
+/* a whole number for a plan option (an optional sign, digits, nothing else) */
+static int plan_int(const char *opt, const char *s, long lo, long hi, int *out)
+{
+    char *e;
+    long v;
+    errno = 0;
+    v = strtol(s, &e, 10);
+    if (errno || e == s || *e || v < lo || v > hi) { fprintf(stderr, "burner plan: %s needs a whole number from %ld to %ld (got '%s')\n", opt, lo, hi, s); return 0; }
+    *out = (int)v;
+    return 1;
+}
+
+/* burner plan ...: what SRS's GPU service would write for these values (gtune_plan, burner_plan.c). Changes nothing. */
+static int cmd_burner_plan(int argc, char **argv)
+{
+    static const char usage[] =
+        "usage: sysreport-search burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ]\n"
+        "                                    [--power-limit W] [--factory] [--override-lact] [--past-suggested-cap]\n"
+        "                                    [--above-factory-power] [--wake] [--json]\n"
+        "  --voltage-offset MV   the voltage offset (0 or less: an undervolt), as amdgpu's OverDrive takes it\n"
+        "  --sclk-offset MHZ     the core clock offset (RDNA 4)\n"
+        "  --mclk MHZ            the highest memory clock\n"
+        "  --power-limit W       the power limit in watts\n"
+        "  --factory             back to factory settings (no value with it)\n"
+        "  --override-lact       as a request that says \"test anyway\" while LACT runs\n"
+        "  --past-suggested-cap  as a request whose user confirmed a clock offset above the suggested cap (+500 MHz)\n"
+        "  --above-factory-power as a request whose user confirmed a power limit above the factory limit\n"
+        "  --pci ADDR            the card (default: the first card with tuning controls); --wake also reads a sleeping card\n"
+        "  --json                the plan as JSON\n"
+        "It shows the writes SRS's GPU service (srs-burnerd) would make, in the service's own order (memory clock,\n"
+        "core clock, voltage, commit, power limit last) and by the service's own checks, with the limits the service\n"
+        "reports. NOTHING IS WRITTEN and nothing is sent to the service but two read requests.\n"
+        "Exit codes: 0 the service would write this (or nothing needs writing), 1 it would refuse, 2 a wrong option or no card.";
+    bp_want w;
+    char pci[16] = "";
+    int i, json = 0, wake = 0;
+    memset(&w, 0, sizeof w);
+    for (i = 3; i < argc; i++) {
+        const char *a = argv[i];
+        if (!strcmp(a, "--help") || !strcmp(a, "-h")) { puts(usage); return 0; }
+        else if (!strcmp(a, "--json") || !strcmp(a, "-J")) json = 1;
+        else if (!strcmp(a, "--wake")) wake = 1;
+        else if (!strcmp(a, "--factory")) w.reset = 1;
+        else if (!strcmp(a, "--override-lact")) w.override_lact = 1;
+        else if (!strcmp(a, "--past-suggested-cap")) w.past_suggested_cap = 1;
+        else if (!strcmp(a, "--above-factory-power")) w.above_factory_power = 1;
+        else if (i + 1 >= argc && (!strcmp(a, "--pci") || !strcmp(a, "--voltage-offset") || !strcmp(a, "--sclk-offset") || !strcmp(a, "--mclk") || !strcmp(a, "--power-limit"))) {
+            fprintf(stderr, "burner plan: %s needs a value\n", a); return 2;
+        } else if (!strcmp(a, "--pci")) {
+            if (!pci_addr_ok(argv[++i], pci, sizeof pci)) { fprintf(stderr, "burner plan: --pci needs a PCI address such as 0000:03:00.0 (got '%s')\n", argv[i]); return 2; }
+        } else if (!strcmp(a, "--voltage-offset")) { if (!plan_int(a, argv[++i], -2000, 2000, &w.vo_mv)) return 2; w.has_vo = 1; }
+        else if (!strcmp(a, "--sclk-offset")) { if (!plan_int(a, argv[++i], -10000, 10000, &w.sclk_off_mhz)) return 2; w.has_sclk = 1; }
+        else if (!strcmp(a, "--mclk")) { if (!plan_int(a, argv[++i], 1, 100000, &w.mclk_max_mhz)) return 2; w.has_mclk = 1; }
+        else if (!strcmp(a, "--power-limit")) { if (!plan_int(a, argv[++i], 1, 100000, &w.power_w)) return 2; w.has_power = 1; }
+        else { fprintf(stderr, "burner plan: unknown option '%s'\n%s\n", a, usage); return 2; }
+    }
+    if (!w.reset && !w.has_vo && !w.has_sclk && !w.has_mclk && !w.has_power) { fprintf(stderr, "burner plan: name a value to plan (or --factory)\n%s\n", usage); return 2; }
+    if (w.reset && (w.has_vo || w.has_sclk || w.has_mclk || w.has_power)) return usage_error("burner plan: --factory takes no values");
+    return gtune_plan(stdout, json, pci, &w, wake);
+}
+
+/* burner status / gpu-tune status [--json] [--pci ADDR | --all] [--wake]: what a graphics card is set to, the limits, SRS's
+   GPU service (srs-burnerd), LACT. Read-only. "burner plan" shows what the service would write; the commands that
+   change a setting (through srs-burnerd) come in the next 3.0 build. */
 static int cmd_gpu_tune(int argc, char **argv)
 {
     static const char usage[] =
-        "usage: sysreport-search gpu-tune status [--json] [--pci ADDR | --all] [--wake]\n"
+        "usage: sysreport-search burner status [--json] [--pci ADDR | --all] [--wake]     (gpu-tune is the same command)\n"
+        "       sysreport-search burner plan ...   (what SRS's GPU service would write; see burner plan --help)\n"
         "  status        what the graphics card is set to right now (voltage offset, clock offset, memory clock,\n"
         "                power limit), the limits, and the state of SRS's GPU service (srs-burnerd) and LACT\n"
         "  --json        the same as one JSON object (with --all: a list of them)\n"
         "  --pci ADDR    the card at this PCI address (as in 0000:03:00.0); default: the first card with tuning controls\n"
         "  --all         every graphics card\n"
         "  --wake        also read a card that is asleep (powered down to save energy); reading wakes it\n"
-        "gpu-tune status only reads: the kernel's files under /sys, two read requests to SRS's GPU service\n"
+        "burner status only reads: the kernel's files under /sys, two read requests to SRS's GPU service\n"
         "srs-burnerd (status and gpu_capabilities) and LACT's settings file. It never changes a clock, a voltage,\n"
-        "a power limit or a fan, and it never changes LACT's settings. Changing settings will go through\n"
-        "srs-burnerd in a later version of SRS (see man 8 srs-burnerd); in this version it only reads too.\n"
+        "a power limit or a fan, and it never changes LACT's settings. Changing settings goes through srs-burnerd\n"
+        "only (see man 8 srs-burnerd); the window's and command line's controls come in the next SRS 3.0 build.\n"
         "Exit codes: 0 shown, 1 no graphics card found, 2 a wrong option.";
-    static const char *const later[] = { "plan", "apply", "auto-uv", "auto-oc", "efficiency", "profiles", "profile", "restore", "export-lact", NULL };
+    static const char *const later[] = { "apply", "agree", "auto-uv", "auto-oc", "efficiency", "profiles", "profile", "restore", "export-lact", NULL };
     gtune_status *st;
     srs_out o;
     char pci[16] = "";
@@ -1511,11 +1579,12 @@ static int cmd_gpu_tune(int argc, char **argv)
     if (argc < 3 || !strcmp(argv[2], "--help") || !strcmp(argv[2], "-h")) { puts(usage); return argc < 3 ? 2 : 0; }
     for (i = 0; later[i]; i++)
         if (!strcmp(argv[2], later[i])) {
-            fprintf(stderr, "gpu-tune: '%s' is not in this version of SRS. Only 'gpu-tune status' is, and it changes nothing.\n"
-                            "          Changing GPU settings comes in a later version of SRS, through its GPU service srs-burnerd.\n", argv[2]);
+            fprintf(stderr, "burner: '%s' is not in this build of SRS. 'burner status' and 'burner plan' are, and they change nothing.\n"
+                            "        Changing GPU settings from the command line comes in the next SRS 3.0 build, through srs-burnerd.\n", argv[2]);
             return 2;
         }
-    if (strcmp(argv[2], "status")) { fprintf(stderr, "gpu-tune: unknown command '%s'\n%s\n", argv[2], usage); return 2; }
+    if (!strcmp(argv[2], "plan")) return cmd_burner_plan(argc, argv);
+    if (strcmp(argv[2], "status")) { fprintf(stderr, "burner: unknown command '%s'\n%s\n", argv[2], usage); return 2; }
     for (i = 3; i < argc; i++) {
         const char *a = argv[i];
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) { puts(usage); return 0; }
@@ -2577,7 +2646,7 @@ int srs_cli_main(int argc, char **argv)
     if (!strcmp(cmd, "gpu")) return cmd_gpu(argc, argv);
     if (!strcmp(cmd, "gpu-burn")) return cmd_gpu_burn(argc, argv);
     if (!strcmp(cmd, "gpu-compare")) return cmd_gpu_compare(argc, argv);
-    if (!strcmp(cmd, "gpu-tune")) return cmd_gpu_tune(argc, argv);
+    if (!strcmp(cmd, "gpu-tune") || !strcmp(cmd, "burner")) return cmd_gpu_tune(argc, argv);
     if (!strcmp(cmd, "cuda-toolkit")) return cmd_cuda_toolkit(argc, argv);
     if (!strcmp(cmd, "gpu-top") || !strcmp(cmd, "big-top")) return cmd_gpu_top(argc, argv);   /* big-top: the window's name since 2.5 */
     if (!strcmp(cmd, "ir")) return cmd_ir(argc, argv);

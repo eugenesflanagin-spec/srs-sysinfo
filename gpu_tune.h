@@ -3,7 +3,9 @@
  *
  * Read-only. The window and the command line never write to a graphics card, and from SRS 3.0 on they never will:
  * changing a setting is the job of srs-burnerd, SRS's own root service (srs_burnerd.c), which holds the safety
- * limits. In this version srs-burnerd only reads too. This file reads:
+ * limits. From 3.0 phase 3 on srs-burnerd can change AMD settings; the window and command line get their controls
+ * in phase 4 ("burner plan" already shows what the service would write, through the service's own planner). This
+ * file reads:
  *   - the kernel's files under /sys (the amdgpu OverDrive table, hwmon), through burner_card.c,
  *   - srs-burnerd's socket, with exactly two read requests ("status" and "gpu_capabilities"); there is no function
  *     here that could send anything else,
@@ -22,6 +24,7 @@
 #define GPU_TUNE_H
 
 #include "sec.h"
+#include "burner_plan.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -57,6 +60,7 @@ typedef struct {
     int svc_floor_mv, svc_suggest_floor_mv;           /* the lowest voltage offset it will write; the deepest it suggests */
     int svc_ceiling_mhz, svc_suggest_cap_mhz;         /* the highest core clock offset it will write; the suggested cap */
     char svc_floor_source[24], svc_ceiling_source[24];
+    char svc_limits_error[200];     /* the service's limits file cannot be used ("" = fine) */
     /* LACT's saved values for this card: the active profile, else the base section */
     int lact_have;
     int lact_vo, lact_sclk, lact_mclk_max, lact_cap_w;
@@ -69,7 +73,8 @@ typedef struct {
     int state;                      /* GSD_* */
     char socket[108], msg[400];     /* msg: the service's own words when it refused, or why it could not be asked */
     char code[32];                  /* its refusal code: not-set-up, not-allowed, bad-settings */
-    char version[32], build[32], mode[24];
+    char version[32], build[32], mode[24];   /* mode: "tuning" (changes allowed) or "read-only" (locked) */
+    char locked_code[32], locked[400];       /* why changes are locked ("" = they are not) */
     int proto_major, proto_minor;
     int test_build;                 /* the service is srs-burnerd's test build (tests only) */
     char missing[200];              /* abilities tuning will need that this service does not have yet, "" = none */
@@ -107,5 +112,10 @@ void gtune_render(srs_out *o, const gtune_status *st, int idx);
 void gtune_json(FILE *f, const gtune_status *st, int idx);
 /* the [gpu-tuning] item (Benchmarks & Stress > GPU Tuning) */
 void gtune_section(srs_out *o);
+/* "burner plan": what SRS's GPU service would write for these values on the card at pci ("" = the default card), in
+   the service's own order, by the service's own checks (burner_plan.c), with the limits the service reports (else its
+   limits file, else the defaults). Nothing is written, nothing is sent to the service but the two read requests.
+   Returns 0 the service would write it (or nothing needs writing), 1 it would refuse, 2 no such card */
+int  gtune_plan(FILE *f, int json, const char *pci, const bp_want *w, int wake);
 
 #endif

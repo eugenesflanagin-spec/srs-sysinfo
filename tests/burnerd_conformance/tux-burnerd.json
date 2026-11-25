@@ -1,0 +1,466 @@
+{
+ "about": "tux-burnerd's answers to tests/burnerd-conformance.py's cases (Tux Burner phase 6, branch agent/daemon-lact-gate-ceiling, 27138a8), on the made-up card with tests/fake_sysfs.c. Written by make test-conformance RECORD=1.",
+ "cases": {
+  "LACT running: below the floor, override true": {
+   "class": "below-floor",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": []
+  },
+  "LACT running: core clock": {
+   "class": "lact-running",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": []
+  },
+  "LACT running: factory reset": {
+   "class": "lact-running",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": []
+  },
+  "LACT running: memory clock": {
+   "class": "lact-running",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": []
+  },
+  "LACT running: power": {
+   "class": "lact-running",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": []
+  },
+  "LACT running: power, override true": {
+   "class": "ok",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "300000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": [
+    "300000000"
+   ]
+  },
+  "LACT running: voltage": {
+   "class": "lact-running",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": []
+  },
+  "LACT running: voltage, override false": {
+   "class": "lact-running",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": []
+  },
+  "LACT running: voltage, override true": {
+   "class": "ok",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-100"
+   },
+   "writes": [
+    "vo -100",
+    "c"
+   ]
+  },
+  "a commit that resets the power limit": {
+   "class": "ok",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-100"
+   },
+   "writes": [
+    "vo -100",
+    "c",
+    "374000000"
+   ]
+  },
+  "core clock +1001 MHz (outside OD_RANGE)": {
+   "class": "out-of-range",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": []
+  },
+  "core clock +200 MHz": {
+   "class": "ok",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "200",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": [
+    "s 200",
+    "c"
+   ]
+  },
+  "core clock +350 MHz, ceiling +300": {
+   "class": "above-ceiling",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": []
+  },
+  "core clock +600 MHz, confirmed": {
+   "class": "ok",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "600",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": [
+    "s 600",
+    "c"
+   ]
+  },
+  "core clock +600 MHz, not confirmed": {
+   "class": "ok",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "600",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": [
+    "s 600",
+    "c"
+   ]
+  },
+  "core clock -200 MHz, ceiling +300": {
+   "class": "ok",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "-200",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": [
+    "s -200",
+    "c"
+   ]
+  },
+  "core clock -501 MHz (outside OD_RANGE)": {
+   "class": "out-of-range",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": []
+  },
+  "core clock on RDNA 3 (no offset)": {
+   "class": "not-supported",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": []
+  },
+  "factory reset": {
+   "class": "ok",
+   "final": {
+    "mclk_max_mhz": "1258",
+    "power1_cap": "304000000",
+    "sclk_offset_mhz": "0",
+    "voltage_offset_mv": "0"
+   },
+   "writes": [
+    "s 0",
+    "c",
+    "m 1 1258",
+    "c",
+    "304000000",
+    "vo 0",
+    "c"
+   ]
+  },
+  "memory clock 1400 MHz": {
+   "class": "ok",
+   "final": {
+    "mclk_max_mhz": "1400",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": [
+    "m 1 1400",
+    "c"
+   ]
+  },
+  "memory clock 1501 MHz (outside OD_RANGE)": {
+   "class": "out-of-range",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": []
+  },
+  "no such card": {
+   "class": "no-card",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": []
+  },
+  "override_lact 1": {
+   "class": "bad-request",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": []
+  },
+  "override_lact null": {
+   "class": "ok",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-100"
+   },
+   "writes": [
+    "vo -100",
+    "c"
+   ]
+  },
+  "power 211 W (below the card's minimum)": {
+   "class": "out-of-range",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": []
+  },
+  "power 300 W": {
+   "class": "ok",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "300000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": [
+    "300000000"
+   ]
+  },
+  "power 300 W, no power1_cap_max": {
+   "class": "other: write \"300000000\" to <path> failed: Invalid argument (os error 22) (the driver rejected the value: outside OD_RANGE?)",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": [
+    "300000000"
+   ]
+  },
+  "power 330 W (above factory), confirmed": {
+   "class": "ok",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "330000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": [
+    "330000000"
+   ]
+  },
+  "power 330 W (above factory), not confirmed": {
+   "class": "ok",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "330000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": [
+    "330000000"
+   ]
+  },
+  "power 375 W (above the card's maximum)": {
+   "class": "out-of-range",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": []
+  },
+  "the driver does not take the core clock": {
+   "class": "ok",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": [
+    "s 200",
+    "c"
+   ]
+  },
+  "the driver does not take the voltage": {
+   "class": "read-back",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": [
+    "vo -100",
+    "c"
+   ]
+  },
+  "voltage +10 mV on a card that allows +50": {
+   "class": "overvolt",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": []
+  },
+  "voltage -100 mV": {
+   "class": "ok",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-100"
+   },
+   "writes": [
+    "vo -100",
+    "c"
+   ]
+  },
+  "voltage -110 mV (the floor itself)": {
+   "class": "ok",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-110"
+   },
+   "writes": [
+    "vo -110",
+    "c"
+   ]
+  },
+  "voltage -111 mV (below the floor)": {
+   "class": "below-floor",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": []
+  },
+  "voltage -250 mV (outside OD_RANGE)": {
+   "class": "out-of-range",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": []
+  },
+  "voltage -50 mV (the value it has)": {
+   "class": "ok",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": [
+    "vo -50",
+    "c"
+   ]
+  },
+  "voltage 0 mV": {
+   "class": "ok",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "0"
+   },
+   "writes": [
+    "vo 0",
+    "c"
+   ]
+  },
+  "voltage as a string": {
+   "class": "bad-request",
+   "final": {
+    "mclk_max_mhz": "1375",
+    "power1_cap": "374000000",
+    "sclk_offset_mhz": "300",
+    "voltage_offset_mv": "-50"
+   },
+   "writes": []
+  }
+ }
+}

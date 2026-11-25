@@ -1,5 +1,6 @@
-/* tests/burnerd_fuzz.c - fuzz target for srs-burnerd's request reader, its whole answer path and the OverDrive table
- * reader (design 2.7: "a fuzz target for the request parser and for the OverDrive table parser").
+/* tests/burnerd_fuzz.c - fuzz target for srs-burnerd's request reader, its whole answer path (the six write requests
+ * included: they go through the planner and the writer into the made-up card's files) and the OverDrive table reader
+ * (design 2.7: "a fuzz target for the request parser and for the OverDrive table parser").
  *
  *   make fuzz-burnerd             libFuzzer (clang -fsanitize=fuzzer,address,undefined), FUZZ_SECONDS, one thread
  *   make test-burnerd             the same function, built with gcc -DBD_FUZZ_REPLAY: every seed file once, then
@@ -8,7 +9,11 @@
  * Each input is used three ways: as a request line (bd_parse); as files of a made-up card plus a request answered by
  * bd_answer on a made-up /sys in a scratch folder (never the real /sys); and as an OverDrive table text. For the second,
  * the input is split at NUL bytes: REQUEST \0 OVERDRIVE-TABLE \0 UEVENT \0 HWMON-VALUE; the parts go into card1's
- * pp_od_clk_voltage, uevent and hwmon files (power1_cap, temp1_input, freq1_input), next to a fixed, valid card0.
+ * pp_od_clk_voltage, uevent and hwmon files (power1_cap, temp1_input, freq1_input), next to a valid card0 whose files
+ * are put back before every input (a write request may change them). The gates say "agreement accepted, default
+ * limits", so a write request that names card0 correctly is written into these scratch files (plain files: the
+ * writer's text lands at the start of the file). The root is checked to be a scratch folder before every input: an
+ * empty root would mean the real /sys, and the target aborts instead.
  * The answer must always be one line of JSON that starts with {"ok": and has no raw control character; anything else
  * aborts.
  *
@@ -55,8 +60,6 @@ static void make_root(void)
         "sys/class/drm/card0/device/power", "sys/class/drm/card0/device/hwmon", "sys/class/drm/card0/device/hwmon/hwmon0",
         "sys/class/drm/card1", "sys/class/drm/card1/device", "sys/class/drm/card1/device/power", "sys/class/drm/card1/device/hwmon",
         "sys/class/drm/card1/device/hwmon/hwmon1", "proc", "run", NULL };
-    static const char od[] = "OD_SCLK_OFFSET:\n300Mhz\nOD_MCLK:\n0: 676Mhz\n1: 1375MHz\nOD_VDDGFX_OFFSET:\n-110mV\nOD_RANGE:\n"
-                             "SCLK_OFFSET: -500Mhz 1000Mhz\nMCLK: 97Mhz 1500Mhz\nVDDGFX_OFFSET: -200mv 0mv\n";
     static const char ue[] = "DRIVER=amdgpu\nPCI_SLOT_NAME=0000:03:00.0\n";
     const char *t = getenv("TMPDIR");
     int i;
@@ -66,16 +69,25 @@ static void make_root(void)
     for (i = 0; dirs[i]; i++) mk(dirs[i]);
     put_file("sys/class/drm/card0/device/vendor", "0x1002\n", 7);
     put_file("sys/class/drm/card0/device/device", "0x7550\n", 7);
+    put_file("sys/class/drm/card0/device/subsystem_vendor", "0x1eae\n", 7);
+    put_file("sys/class/drm/card0/device/subsystem_device", "0x8811\n", 7);
     put_file("sys/class/drm/card0/device/uevent", ue, sizeof ue - 1);
     put_file("sys/class/drm/card0/device/power/runtime_status", "active\n", 7);
-    put_file("sys/class/drm/card0/device/pp_od_clk_voltage", od, sizeof od - 1);
-    put_file("sys/class/drm/card0/device/hwmon/hwmon0/power1_cap", "374000000\n", 10);
+    put_file("sys/class/drm/card0/device/hwmon/hwmon0/power1_cap_min", "212000000\n", 10);
+    put_file("sys/class/drm/card0/device/hwmon/hwmon0/power1_cap_max", "374000000\n", 10);
+    put_file("sys/class/drm/card0/device/hwmon/hwmon0/power1_cap_default", "304000000\n", 10);
     put_file("sys/class/drm/card0/device/hwmon/hwmon0/temp1_label", "edge\n", 5);
     put_file("sys/class/drm/card0/device/hwmon/hwmon0/temp1_input", "27000\n", 6);
     put_file("sys/class/drm/card1/device/vendor", "0x1002\n", 7);
     put_file("sys/class/drm/card1/device/power/runtime_status", "active\n", 7);
     put_file("sys/class/drm/card1/device/hwmon/hwmon1/temp1_label", "junction\n", 9);
 }
+
+static const char od0[] = "OD_SCLK_OFFSET:\n300Mhz\nOD_MCLK:\n0: 676Mhz\n1: 1375MHz\nOD_VDDGFX_OFFSET:\n-110mV\nOD_RANGE:\n"
+                          "SCLK_OFFSET: -500Mhz 1000Mhz\nMCLK: 97Mhz 1500Mhz\nVDDGFX_OFFSET: -200mv 0mv\n";
+
+/* the gates for the fuzz run: the agreement accepted, the default limits (so write requests reach the writer) */
+static void fuzz_gates(bd_gates *g) { g->agreement = BD_AGREEMENT_VERSION; }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
@@ -87,10 +99,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     size_t i;
     if (size > BD_MAX_LINE + 16) return 0;
     if (!bd_parse((const char *)data, size, &rq, err, sizeof err)) {
-        if (rq.method < BDM_STATUS || rq.method > BDM_GPU_TELEMETRY) abort();
+        if (rq.method < BDM_STATUS || rq.method > BDM_RESET_DEFAULTS) abort();
+        if (BDM_IS_WRITE(rq.method) && (!rq.has_pci || !rq.wake)) abort();   /* a write always names its card */
         if (rq.has_pci && !bc_pci_ok(rq.pci)) abort();
     } else if (!err[0]) abort();   /* a refusal always says why */
     if (!root[0]) make_root();
+    if (!root[0] || root[0] != '/' || !strcmp(root, "/") || !strstr(root, "srs-burnerd-fuzz.")) abort();   /* never the real /sys */
+    put_file("sys/class/drm/card0/device/pp_od_clk_voltage", od0, sizeof od0 - 1);
+    put_file("sys/class/drm/card0/device/hwmon/hwmon0/power1_cap", "374000000\n", 10);
     {   /* REQUEST \0 OVERDRIVE \0 UEVENT \0 HWMON: the card1 files, then the request answered on that made-up /sys */
         const char *part[4] = { "", "", "", "" };
         size_t plen[4] = { 0, 0, 0, 0 }, at = 0;
@@ -108,7 +124,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         put_file("sys/class/drm/card1/device/hwmon/hwmon1/power1_cap", part[3], plen[3]);
         put_file("sys/class/drm/card1/device/hwmon/hwmon1/temp1_input", part[3], plen[3]);
         put_file("sys/class/drm/card1/device/hwmon/hwmon1/freq1_input", part[3], plen[3]);
-        bd_answer(root, 0, part[0], plen[0], &o);
+        {
+            bd_ctx ctx;
+            memset(&ctx, 0, sizeof ctx);
+            ctx.root = root;
+            ctx.uid = 1000;
+            ctx.gates = (data[0] & 1) || size < 2 ? fuzz_gates : NULL;   /* sometimes locked: the refusal path too */
+            bd_answer(&ctx, part[0], plen[0], &o);
+        }
     }
     if (!o.b || o.n < 8 || strncmp(o.b, "{\"ok\":", 6) || o.b[o.n - 1] != '\n') abort();
     for (i = 0; i + 1 < o.n; i++) if ((unsigned char)o.b[i] < 0x20 || (unsigned char)o.b[i] >= 0x7f) abort();
@@ -147,7 +170,8 @@ int main(int argc, char **argv)
     if (!ns) { fprintf(stderr, "usage: burnerd-fuzz-replay [--mutate N] SEED-FILE...\n"); return 2; }
     for (i = 0; i < mutate; i++) {
         static unsigned char buf[8192];
-        static const char *const tokens[] = { "\"", "\\", "\\u", "{", "}", "[", ",", ":", "true", "null", "-0.5e9", "\"wake\":", "\"pci\":", "\n", "\xff", "\\ud800" };
+        static const char *const tokens[] = { "\"", "\\", "\\u", "{", "}", "[", ",", ":", "true", "null", "-0.5e9", "\"wake\":", "\"pci\":", "\n", "\xff", "\\ud800",
+                                              "-150", "1001", "\"override_lact\":true,", "\"past_suggested_cap\":true,", "\"above_factory_power\":true,", "0x1002", "-0" };
         unsigned j = rnext() % (unsigned)ns;
         size_t n = lens[j], k, edits = 1 + rnext() % 6;
         memcpy(buf, seeds[j], n);

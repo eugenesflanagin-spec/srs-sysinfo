@@ -1,4 +1,4 @@
-/* gpu_tune.c - GPU Tuning (SRS Burner), the read-only side (see gpu_tune.h): the card's settings from /sys (through
+/* gpu_tune.c - GPU Tuning (SRS Burner), the window's and command line's side, which never writes (see gpu_tune.h): the card's settings from /sys (through
  * burner_card.c), SRS's GPU service srs-burnerd through its socket (two read requests, nothing else), LACT's state and
  * saved values, and the text / JSON of "sysreport-search gpu-tune status" and the GPU Tuning tab.
  *
@@ -7,6 +7,7 @@
 #include "gpu_tune.h"
 #include "bench.h"
 #include "burner_card.h"
+#include "burner_plan.h"
 #include "srs.h"
 
 #include <ctype.h>
@@ -346,6 +347,11 @@ static void svc_read(gtune_status *st, int wake)
     js_text(js_key(res, "version"), sv->version, sizeof sv->version);
     js_text(js_key(res, "build"), sv->build, sizeof sv->build);
     js_text(js_key(res, "mode"), sv->mode, sizeof sv->mode);
+    {
+        const char *wl = js_key(res, "writes_locked");
+        js_text(js_key(wl, "code"), sv->locked_code, sizeof sv->locked_code);
+        js_text(js_key(wl, "why"), sv->locked, sizeof sv->locked);
+    }
     js_num(js_key(res, "protocol_major"), &sv->proto_major);
     js_num(js_key(res, "protocol_minor"), &sv->proto_minor);
     sv->test_build = js_true(js_key(res, "test_build"));
@@ -389,6 +395,7 @@ static void svc_read(gtune_status *st, int wake)
             js_num(js_key(lim, "sclk_suggested_cap_mhz"), &u->svc_suggest_cap_mhz);
             js_text(js_key(lim, "voltage_floor_source"), u->svc_floor_source, sizeof u->svc_floor_source);
             js_text(js_key(lim, "sclk_ceiling_source"), u->svc_ceiling_source, sizeof u->svc_ceiling_source);
+            js_text(js_key(e, "limits_error"), u->svc_limits_error, sizeof u->svc_limits_error);
             break;
         }
     }
@@ -630,12 +637,26 @@ int gtune_can_write(const gtune_status *st, int idx, char *why, size_t n)
     else if (sv->state == GSD_OLD) snprintf(why, n, "SRS's GPU service is a version this SRS cannot use: %s", sv->msg);
     else if (sv->state != GSD_RUNNING) snprintf(why, n, "%s", sv->msg[0] ? sv->msg : "SRS's GPU service could not be asked");
     else if (!g->svc) snprintf(why, n, "SRS's GPU service has no controls for this card");
-    else {
+    else if (missing_for(sv, g, 0)) {   /* a service without the write path (SRS 3.0 phase 2) */
         missing_words(sv, g, m, sizeof m);
-        if (m[0]) snprintf(why, n, "this version of SRS's GPU service only reads (not yet: %s)", m);
-        else snprintf(why, n, "this version of SRS has no controls that change a setting yet");
+        snprintf(why, n, "this version of SRS's GPU service only reads (not yet: %s)", m);
+    } else if (strcmp(sv->mode, "tuning")) snprintf(why, n, "SRS's GPU service has changes locked: %s", sv->locked[0] ? sv->locked : "it gave no reason");
+    else snprintf(why, n, "SRS's GPU service can change this card, but this window and command line get their controls in the next "
+                          "SRS 3.0 build (sysreport-search burner plan shows what the service would write)");
+    return 0;   /* phase 3 of SRS 3.0: nothing here changes a card, whatever a service says it can do */
+}
+
+/* the service's mode in words */
+static const char *mode_words(const gtune_svc *sv)
+{
+    if (!strcmp(sv->mode, "tuning")) return "changes allowed, inside its limits";
+    if (!strcmp(sv->mode, "read-only")) {
+        if (strstr(sv->missing, "amd-tuning-v1")) return "read-only";
+        if (!strcmp(sv->locked_code, "no-agreement")) return "changes locked: the agreement is not accepted";
+        if (!strcmp(sv->locked_code, "bad-limits")) return "changes locked: its limits file cannot be used";
+        return "changes locked";
     }
-    return 0;   /* phase 2 of SRS 3.0: nothing here can change a card, whatever a service says it can do */
+    return sv->mode[0] ? sv->mode : "mode not given";
 }
 
 /* ------------------------------------------------------------------ text (the tab and "gpu-tune status") */
@@ -664,8 +685,7 @@ static void render_programs(srs_out *o, const gtune_status *st)
     char b[400];
     switch (sv->state) {
     case GSD_RUNNING: snprintf(b, sizeof b, "srs-burnerd %s running (%s%s)", sv->version[0] ? sv->version : "(version not given)",
-                               !strcmp(sv->mode, "read-only") ? "read-only in this version" : sv->mode[0] ? sv->mode : "mode not given",
-                               sv->test_build ? ", TEST BUILD" : ""); break;
+                               mode_words(sv), sv->test_build ? ", TEST BUILD" : ""); break;
     case GSD_ABSENT: snprintf(b, sizeof b, "%s", sv->installed ? "installed, not set up (or not running)" : "not installed"); break;
     case GSD_DOWN: snprintf(b, sizeof b, "set up, but it does not answer (not running)"); break;
     case GSD_DENIED: snprintf(b, sizeof b, "%s", !strcmp(sv->code, "not-set-up") ? "running, but not set up for any user" :
@@ -693,7 +713,9 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
     so_head(o, g->name);
     so_kvf(o, "Card", C_VALUE, "%s, PCI %s, driver %s", g->card, g->pci[0] ? g->pci : "-", g->driver[0] ? g->driver : "none");
     render_programs(o, st);
-    if (g->svc && g->od == 1) so_kv(o, "Settings Back End", C_VALUE, "SRS's GPU service (srs-burnerd), AMD OverDrive, read-only");
+    if (g->svc && g->od == 1)
+        so_kvf(o, "Settings Back End", C_VALUE, "SRS's GPU service (srs-burnerd), AMD OverDrive%s", !strcmp(sv->mode, "tuning") ? "" :
+               strstr(sv->missing, "amd-tuning-v1") ? ", read-only" : ", changes locked");
     so_par(o);
 
     if (g->asleep) {
@@ -793,7 +815,8 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
 
     so_b(o, C_VALUE, "Changing Settings"); so_par(o);
     so_note(o, "This page only shows. SRS's window and command line never write to a graphics card. Only SRS's own GPU service "
-               "(srs-burnerd) will, in a later version, and in this version it only reads too.");
+               "(srs-burnerd) does, inside its limits; this page gets its controls in the next SRS 3.0 build. "
+               "\"sysreport-search burner plan\" already shows what the service would write, and changes nothing.");
     if (sv->state == GSD_ABSENT && !sv->installed) {
         so_t(o, C_DEF, "SRS's GPU service (srs-burnerd) is not on this system. It comes with SRS's distribution packages (Arch, "
                        "Debian / Ubuntu, Fedora / openSUSE) and with make install-system; the AppImage does not have it yet. "
@@ -805,7 +828,8 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
         so_par(o);
         snprintf(b, sizeof b, "  pkexec %s --setup", sv->program);
         so_m(o, C_VALUE, b); so_par(o);
-        so_note(o, "In this version the service only reads, so setting it up adds only its limits to this page. Reading works without it.");
+        so_note(o, "Changes stay locked until the GPU tuning agreement is accepted (it is shown first): add --accept-agreement=1 to that "
+                   "command. Reading works without the service.");
     } else if (sv->state == GSD_DOWN) {
         so_t(o, C_ORANGE, "The GPU service's socket is there, but nobody answers. To start it again:");
         so_par(o);
@@ -831,8 +855,9 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
             so_t(o, C_ORANGE, b); so_par(o);
         }
         if (!g->svc) so_note(o, "SRS's GPU service has no controls for this card.");
-        so_note(o, "Controls for trying a setting, searching for a safe undervolt or overclock and saving profiles come in a later "
-                   "version of SRS, through this service.");
+        if (strcmp(sv->mode, "tuning") && sv->locked[0]) { so_t(o, C_ORANGE, sv->locked); so_par(o); }
+        so_note(o, "Controls for trying a setting, going back, searching for a safe undervolt or overclock and saving profiles come "
+                   "in the next SRS 3.0 builds, through this service.");
     }
     so_par(o);
 }
@@ -957,4 +982,136 @@ void gtune_json(FILE *f, const gtune_status *st, int idx)
     fputc('[', f);
     for (i = 0; i < st->ngpu; i++) { if (!first) fputc(',', f); first = 0; json_card(f, st, i); }
     fputs("]\n", f);
+}
+
+/* ------------------------------------------------------------------ "burner plan": what the service would write */
+static void plan_val(char *b, size_t n, int v, const char *unit, int sign) { val(b, n, v, unit, sign); }
+
+int gtune_plan(FILE *f, int json, const char *pci, const bp_want *w, int wake)
+{
+    gtune_status *st = calloc(1, sizeof *st);
+    bc_card cards[BC_MAXGPU], *g = NULL;
+    bp_limits L;
+    bp_plan p;
+    const char *code = NULL, *lim_from = "the defaults (the service was not asked and has no limits file)";
+    char msg[1200], why[300], path[300], lpath[300], *txt, b1[40], b2[40];
+    int n, i, idx, lact, rc, locked = 0;
+    const gtune_gpu *u;
+    if (!st) return 2;
+    gtune_read(st, wake);
+    idx = pci && pci[0] ? gtune_find_pci(st, pci) : gtune_pick(st);
+    if (idx < 0) {
+        fprintf(stderr, "burner plan: %s\n", pci && pci[0] ? "no graphics card at that PCI address (see gpu-tune status --all)" : "no graphics card found");
+        free(st);
+        return 2;
+    }
+    u = &st->gpu[idx];
+    n = bc_cards(t_root(), cards, BC_MAXGPU, wake);
+    for (i = 0; i < n; i++) if (!strcmp(cards[i].pci, u->pci)) g = &cards[i];
+    if (!g) { fprintf(stderr, "burner plan: the card at PCI %s could not be read again\n", u->pci); free(st); return 2; }
+    /* the limits: the service's own (the truth while it runs), else its file, else the defaults */
+    bp_limits_default(&L);
+    if (st->svc.state == GSD_RUNNING && u->svc && u->svc_floor_mv != GTN_NONE && u->svc_ceiling_mhz != GTN_NONE) {
+        L.floor_mv = u->svc_floor_mv;
+        L.ceiling_mhz = u->svc_ceiling_mhz;
+        if (u->svc_suggest_cap_mhz != GTN_NONE) L.suggested_cap_mhz = u->svc_suggest_cap_mhz;
+        if (u->svc_suggest_floor_mv != GTN_NONE) L.suggested_floor_mv = u->svc_suggest_floor_mv;
+        snprintf(L.floor_source, sizeof L.floor_source, "%s", u->svc_floor_source[0] ? u->svc_floor_source : "default");
+        snprintf(L.ceiling_source, sizeof L.ceiling_source, "%s", u->svc_ceiling_source[0] ? u->svc_ceiling_source : "default");
+        lim_from = "SRS's GPU service";
+    } else if (st->svc.state == GSD_RUNNING && u->svc && u->svc_limits_error[0]) {
+        locked = 1;
+        snprintf(why, sizeof why, "%s", u->svc_limits_error);
+        lim_from = "none: the service's limits file cannot be used";
+    } else if ((txt = t_slurp(t_path(lpath, sizeof lpath, "/etc/srs-burner/limits.conf"), 8192, NULL, NULL))) {
+        if (bp_limits_parse(txt, &L, why, sizeof why)) { locked = 1; lim_from = "none: /etc/srs-burner/limits.conf cannot be used"; }
+        else lim_from = "/etc/srs-burner/limits.conf (the service was not asked)";
+        free(txt);
+    }
+    lact = bc_lact_running(t_root());
+    rc = bp_make(g, &L, w, lact, &p, &code, msg, sizeof msg);
+    if (!rc && locked) { rc = -1; code = "bad-limits"; snprintf(msg, sizeof msg, "the service refuses every change: %s", why); }
+    if (!rc && st->svc.state == GSD_RUNNING && strcmp(st->svc.mode, "tuning")) {
+        rc = -1;
+        code = st->svc.locked_code[0] ? st->svc.locked_code : "locked";
+        snprintf(msg, sizeof msg, "the checks pass, but the service refuses every change now: %s", st->svc.locked[0] ? st->svc.locked : "changes are locked");
+    }
+    if (json) {
+        fputs("{\"nothing_written\":true,", f);
+        j_kstr(f, "card", g->card); fputc(',', f);
+        j_kstr(f, "pci", g->pci); fputc(',', f);
+        fprintf(f, "\"lact_running\":%s,\"service\":", lact ? "true" : "false");
+        j_str(f, st->svc.state == GSD_RUNNING ? (strcmp(st->svc.mode, "tuning") ? "running, changes locked" : "running, changes allowed") : "not asked or not running");
+        fputs(",\"limits\":{", f);
+        fprintf(f, "\"voltage_floor_mv\":%d,\"sclk_ceiling_mhz\":%d,\"sclk_suggested_cap_mhz\":%d,\"suggested_floor_mv\":%d,", L.floor_mv, L.ceiling_mhz, L.suggested_cap_mhz, L.suggested_floor_mv);
+        j_kstr(f, "from", lim_from);
+        fputs("},\"refused\":", f);
+        if (rc) { fputs("{", f); j_kstr(f, "code", code); fputc(',', f); j_kstr(f, "error", msg); fputs("}", f); }
+        else fputs("null", f);
+        fputs(",\"writes\":[", f);
+        for (i = 0; !rc && i < p.n; i++) {
+            if (p.w[i].file == BPF_OD) snprintf(path, sizeof path, "/sys/class/drm/%s/device/pp_od_clk_voltage", g->card);
+            else snprintf(path, sizeof path, "/sys/class/drm/%s/device/hwmon/%s/power1_cap", g->card, g->hwmon);
+            fprintf(f, "%s{", i ? "," : "");
+            j_kstr(f, "file", path); fputc(',', f);
+            j_kstr(f, "text", p.w[i].text);
+            fputs("}", f);
+        }
+        fputs("],", f);
+        j_kstr(f, "note", rc ? "" : p.note);
+        fputs("}\n", f);
+    } else {
+        srs_out o;
+        so_text_init(&o, f);
+        so_siv_header(&o, "SRS Burner plan - NOTHING IS WRITTEN (this only shows what SRS's GPU service would do)");
+        so_kvf(&o, "Card", C_VALUE, "%s, %s, PCI %s", u->name, g->card, g->pci);
+        so_kv(&o, "GPU Service", C_VALUE, st->svc.state == GSD_RUNNING ? (strcmp(st->svc.mode, "tuning") ? "running, changes locked" : "running, changes allowed")
+                                                                       : "not asked or not running (the plan uses the same checks the service uses)");
+        so_kv(&o, "LACT", lact ? C_ORANGE : C_VALUE, lact ? "running: the service refuses a change unless --override-lact (a test only)" : "not running");
+        so_kvf(&o, "Limits", C_VALUE, "voltage floor %d mV (%s), core clock ceiling %+d MHz (%s), suggested cap %+d MHz; from %s",
+               L.floor_mv, L.floor_source, L.ceiling_mhz, L.ceiling_source, L.suggested_cap_mhz, lim_from);
+        if (g->cap_max_w != BC_NONE)
+            so_kvf(&o, "Power Ceiling", C_VALUE, "never above the card's own maximum, %d W%s", g->cap_max_w,
+                   g->cap_default_w != BC_NONE ? "" : " (the factory limit is not reported)");
+        if (w->reset) so_kv(&o, "Asked", C_VALUE, "back to factory settings");
+        if (w->has_mclk) { plan_val(b1, sizeof b1, w->mclk_max_mhz, "MHz", 0); plan_val(b2, sizeof b2, g->mclk_max_mhz, "MHz", 0); so_kvf(&o, "Memory Clock", C_VALUE, "%s (now %s)", b1, b2); }
+        if (w->has_sclk) { plan_val(b1, sizeof b1, w->sclk_off_mhz, "MHz", 1); plan_val(b2, sizeof b2, g->sclk_off_mhz, "MHz", 1); so_kvf(&o, "Core Clock Offset", C_VALUE, "%s (now %s)", b1, b2); }
+        if (w->has_vo) { plan_val(b1, sizeof b1, w->vo_mv, "mV", 1); plan_val(b2, sizeof b2, g->vo_mv, "mV", 1); so_kvf(&o, "Voltage Offset", C_VALUE, "%s (now %s)", b1, b2); }
+        if (w->has_power) { plan_val(b1, sizeof b1, w->power_w, "W", 0); plan_val(b2, sizeof b2, g->cap_w, "W", 0); so_kvf(&o, "Power Limit", C_VALUE, "%s (now %s, factory %d W)", b1, b2, g->cap_default_w); }
+        so_par(&o);
+        if (rc) {
+            so_t(&o, C_ORANGE, "The service would REFUSE this:");
+            so_par(&o);
+            so_t(&o, C_DEF, msg);
+            so_par(&o);
+        } else if (!p.n) {
+            so_t(&o, C_DEF, p.note[0] ? p.note : "nothing to write");
+            so_par(&o);
+        } else {
+            so_t(&o, C_DEF, "The service would write, in this order (the kernel's own commands):");
+            so_par(&o);
+            for (i = 0; i < p.n; i++) {
+                if (p.w[i].file == BPF_OD) snprintf(path, sizeof path, "/sys/class/drm/%s/device/pp_od_clk_voltage", g->card);
+                else snprintf(path, sizeof path, "/sys/class/drm/%s/device/hwmon/%s/power1_cap", g->card, g->hwmon);
+                snprintf(msg, sizeof msg, "  echo '%s' > %s", p.w[i].text, path);
+                so_m(&o, C_VALUE, msg); so_par(&o);
+            }
+            so_t(&o, C_DEF, "Then it reads every value back. If a value does not read as written, it puts the earlier values back "
+                            "(never one outside its limits) and says so. If the commit resets the power limit, it writes the earlier one back.");
+            so_par(&o);
+            if (p.note[0]) { so_note(&o, p.note); so_par(&o); }
+        }
+        if (w->has_power && g->cap_default_w != BC_NONE && w->power_w > g->cap_default_w) {
+            so_t(&o, C_ORANGE, "Above the factory power limit: this can overheat or damage the graphics card, its power cables and connectors, "
+                               "and the power supply. A PCIe 8-pin cable is rated for 150 W, the slot for 75 W. Warranty may not cover it. "
+                               "This is your decision and your responsibility.");
+            so_par(&o);
+        }
+        if (w->has_vo && w->vo_mv < 0)
+            so_note(&o, "A lower voltage can make the card unstable: the screen can freeze, programs can crash, the PC can restart and results can be silently wrong."), so_par(&o);
+        so_note(&o, "This command changes nothing. Applying a change from the window or the command line comes in the next SRS 3.0 build; "
+                    "until then only the GPU service's own requests change a card (see man 8 srs-burnerd).");
+    }
+    free(st);
+    return rc ? 1 : 0;
 }

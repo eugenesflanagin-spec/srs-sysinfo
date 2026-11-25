@@ -1,10 +1,11 @@
-/* tests/burnerd_unit.c - srs-burnerd's request reader and the shared OverDrive table reader, case by case
- * (make test-burnerd). No socket, no files: only the two parsers.
+/* tests/burnerd_unit.c - srs-burnerd's request reader, the shared OverDrive table reader and the planner
+ * (burner_plan.c: the checks and the write order), case by case (make test-burnerd). No socket, no files.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "burner_card.h"
 #include "burnerd_api.h"
 #include "burnerd_req.h"
+#include "burner_plan.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,6 +41,126 @@ static void od(const char *text, int want_od, int vo, int sclk_off, int mclk, in
         printf("  FAIL  OverDrive table %.30s...: od %d vo %d sclk_off %d mclk %d sclk_max %d\n", text, c.od, c.vo_mv, c.sclk_off_mhz, c.mclk_max_mhz, c.sclk_max_mhz);
         fails++;
     }
+}
+
+#define ID "\"pci\":\"0000:03:00.0\",\"vendor_id\":\"0x1002\",\"device_id\":\"0x7550\",\"subsystem_vendor_id\":\"0x1eae\",\"subsystem_device_id\":\"0x8811\""
+
+static void wreq(const char *line, const char *want_err, int method)
+{
+    bd_request rq;
+    char err[300];
+    int rc = bd_parse(line, strlen(line), &rq, err, sizeof err);
+    checks++;
+    if (want_err) {
+        if (!rc || !strstr(err, want_err)) { printf("  FAIL  %s -> %s (wanted '%s')\n", line, rc ? err : "accepted", want_err); fails++; }
+    } else if (rc || rq.method != method || !rq.has_pci || !rq.wake) {
+        printf("  FAIL  %s -> %s\n", line, rc ? err : "wrong method"); fails++;
+    }
+}
+
+/* the owner's card, as read from the driver: offsets 300 MHz / -121 mV, memory 1375, power 374 of 212 .. 374 (304) */
+static void card9070(bc_card *g)
+{
+    memset(g, 0, sizeof *g);
+    snprintf(g->card, sizeof g->card, "card0"); snprintf(g->pci, sizeof g->pci, "0000:03:00.0"); snprintf(g->driver, sizeof g->driver, "amdgpu");
+    snprintf(g->hwmon, sizeof g->hwmon, "hwmon4");
+    g->vendor = "amd"; g->vendor_id = 0x1002; g->device_id = 0x7550; g->od = BC_OD_OFFSETS;
+    g->vo_mv = -121; g->sclk_off_mhz = 300; g->mclk_max_mhz = 1375; g->sclk_max_mhz = BC_NONE;
+    g->r_vo[0] = -200; g->r_vo[1] = 0; g->r_sclk[0] = -500; g->r_sclk[1] = 1000; g->r_mclk[0] = 97; g->r_mclk[1] = 1500;
+    g->r_sclk_abs[0] = g->r_sclk_abs[1] = BC_NONE;
+    g->cap_w = 374; g->cap_min_w = 212; g->cap_max_w = 374; g->cap_default_w = 304; g->cap_uw = 374000000;
+}
+
+/* plan(card, want, lact, "m 1 1400|s 200|c" or NULL, refusal code or NULL) */
+static void plan(const bc_card *g, const bp_limits *L, const bp_want *w, int lact, const char *writes, const char *code)
+{
+    bp_plan p;
+    const char *c = NULL;
+    char msg[600], got[400] = "";
+    size_t o = 0;
+    int i, rc = bp_make(g, L, w, lact, &p, &c, msg, sizeof msg);
+    checks++;
+    for (i = 0; i < (rc ? 0 : p.n); i++) o += (size_t)snprintf(got + o, sizeof got - o, "%s%s", i ? "|" : "", p.w[i].text);
+    if (code ? (!rc || !c || strcmp(c, code) || !msg[0]) : (rc || strcmp(got, writes))) {
+        printf("  FAIL  plan: wanted %s, got %s%s %s\n", code ? code : writes, rc ? "refused " : "", rc ? (c ? c : "?") : got, rc ? msg : "");
+        fails++;
+    }
+}
+
+static void plan_tests(void)
+{
+    bc_card g, r3, nv;
+    bp_limits L, L2;
+    bp_want w;
+    bp_plan p, back;
+    char why[300], sk[300];
+    card9070(&g);
+    bp_limits_default(&L);
+    checks++;
+    if (L.floor_mv != -110 || L.ceiling_mhz != 1000 || L.suggested_cap_mhz != 500 || L.suggested_floor_mv != -110) { printf("  FAIL  default limits\n"); fails++; }
+#define W(...) (memset(&w, 0, sizeof w), (void)(__VA_ARGS__), &w)
+    plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -100), 0, "vo -100|c", NULL);
+    plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -111), 0, NULL, "below-floor");
+    plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -121), 0, NULL, "below-floor");          /* LACT's own value: still below SRS's floor */
+    plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -201), 0, NULL, "out-of-range");         /* the range is checked first */
+    plan(&g, &L, W(w.has_vo = 1, w.vo_mv = 5), 0, NULL, "out-of-range");
+    plan(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 501), 0, NULL, "needs-confirmation");
+    plan(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 501, w.past_suggested_cap = 1), 0, "s 501|c", NULL);
+    plan(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 1001, w.past_suggested_cap = 1), 0, NULL, "out-of-range");
+    plan(&g, &L, W(w.has_power = 1, w.power_w = 305), 0, NULL, "needs-confirmation");
+    plan(&g, &L, W(w.has_power = 1, w.power_w = 305, w.above_factory_power = 1), 0, "305000000", NULL);
+    plan(&g, &L, W(w.has_power = 1, w.power_w = 375, w.above_factory_power = 1), 0, NULL, "out-of-range");
+    plan(&g, &L, W(w.has_power = 1, w.power_w = 374), 0, NULL, "needs-confirmation");   /* above factory: confirmed or refused, even unchanged */
+    plan(&g, &L, W(w.has_power = 1, w.power_w = 374, w.above_factory_power = 1), 0, "", NULL);   /* the value it has: nothing written */
+    plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -50, w.has_sclk = 1, w.sclk_off_mhz = 200, w.has_mclk = 1, w.mclk_max_mhz = 1400, w.has_power = 1, w.power_w = 250), 0,
+         "m 1 1400|s 200|vo -50|c|250000000", NULL);
+    plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -50), 1, NULL, "lact-running");
+    plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -50, w.override_lact = 1), 1, "vo -50|c", NULL);
+    plan(&g, &L, W(w.reset = 1), 1, NULL, "lact-running");
+    plan(&g, &L, W(w.reset = 1, w.override_lact = 1), 1, "r|c|304000000", NULL);
+    plan(&g, &L, W(w.reset = 1, w.has_vo = 1), 0, NULL, "bad-request");
+    plan(&g, &L, W(w.override_lact = 1), 0, NULL, "bad-request");
+    g.cap_default_w = BC_NONE;
+    plan(&g, &L, W(w.has_power = 1, w.power_w = 250), 0, NULL, "no-range");
+    plan(&g, &L, W(w.reset = 1), 0, "r|c", NULL);                                   /* no factory power: left as it is */
+    g.cap_default_w = 304; g.cap_max_w = BC_NONE;
+    plan(&g, &L, W(w.has_power = 1, w.power_w = 250), 0, NULL, "no-range");          /* Tux Burner skipped the check */
+    card9070(&g);
+    g.asleep = 1; plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -50), 0, NULL, "not-supported"); g.asleep = 0;
+    g.od = BC_OD_OLDER; plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -50), 0, NULL, "not-supported"); g.od = BC_OD_OFFSETS;
+    r3 = g; r3.sclk_off_mhz = BC_NONE; r3.r_sclk[0] = r3.r_sclk[1] = BC_NONE; r3.sclk_max_mhz = 2900; r3.r_sclk_abs[0] = 500; r3.r_sclk_abs[1] = 5000;
+    plan(&r3, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 100), 0, NULL, "not-supported");
+    nv = g; nv.vendor = "nvidia"; snprintf(nv.driver, sizeof nv.driver, "nvidia");
+    plan(&nv, &L, W(w.has_power = 1, w.power_w = 250), 0, NULL, "not-supported");
+    /* the limits file */
+    checks++;
+    if (bp_limits_parse("# c\n\nvoltage_floor_mv = -130\nsclk_ceiling_mhz=300\n", &L2, why, sizeof why) || L2.floor_mv != -130 || L2.ceiling_mhz != 300 ||
+        L2.suggested_cap_mhz != 300 || strcmp(L2.floor_source, "file")) { printf("  FAIL  limits file: %s\n", why); fails++; }
+    plan(&g, &L2, W(w.has_vo = 1, w.vo_mv = -125), 0, "vo -125|c", NULL);
+    plan(&g, &L2, W(w.has_sclk = 1, w.sclk_off_mhz = 301, w.past_suggested_cap = 1), 0, NULL, "above-ceiling");
+    {
+        static const char *const badf[] = { "voltage_floor_mv = -501\n", "voltage_floor_mv = 1\n", "voltage_floor_mv = -130mV\n", "voltage_floor_mv = \n",
+            "sclk_ceiling_mhz = 5001\n", "sclk_ceiling_mhz = -1\n", "power_limit_w = 400\n", "voltage_floor_mv -130\n",
+            "voltage_floor_mv = -130\nvoltage_floor_mv = -120\n", "voltage_floor_mv = 0x10\n", NULL };
+        int i;
+        for (i = 0; badf[i]; i++) {
+            checks++;
+            if (!bp_limits_parse(badf[i], &L2, why, sizeof why) || !why[0]) { printf("  FAIL  limits file accepted: %s", badf[i]); fails++; }
+        }
+    }
+    /* putting earlier values back: never outside the limits */
+    card9070(&g);
+    bp_make(&g, &L, W(w.has_vo = 1, w.vo_mv = -100, w.has_power = 1, w.power_w = 250), 0, &p, &(const char *){ NULL }, why, sizeof why);
+    checks++;
+    if (bp_restore(&g, &g, &L, &p, &back, sk, sizeof sk) || back.n != 1 || strcmp(back.w[0].text, "374000000") || !strstr(sk, "voltage offset")) {
+        printf("  FAIL  restore with -121 mV before (below the floor): %d writes, skipped '%s'\n", back.n, sk); fails++;
+    }
+    g.vo_mv = -50;
+    checks++;
+    if (bp_restore(&g, &g, &L, &p, &back, sk, sizeof sk) || back.n != 3 || strcmp(back.w[0].text, "vo -50") || strcmp(back.w[1].text, "c") || sk[0]) {
+        printf("  FAIL  restore with -50 mV before: %d writes, skipped '%s'\n", back.n, sk); fails++;
+    }
+#undef W
 }
 
 int main(void)
@@ -85,10 +206,9 @@ int main(void)
     req("{\"method\":\"gpu_capabilities\",\"wake\":1}", "true or false", 0, NULL, 0);
     req("{\"method\":\"gpu_capabilities\",\"wake\":\"true\"}", "true or false", 0, NULL, 0);
     req("{\"method\":\"gpu_capabilities\",\"wake\":01}", "not valid JSON", 0, NULL, 0);
-    /* every write method of design 2.10 is unknown here */
+    /* every write method of design 2.10 that phase 3 does not build is unknown here */
     {
-        static const char *const writes[] = { "gpu_apply_voltage_offset", "gpu_apply_clock_offsets", "gpu_apply_power_limit",
-            "gpu_apply_memory_clock", "gpu_apply_fan_curve", "gpu_apply_zero_rpm", "gpu_reset_defaults", "apply_profile", "stop_profile",
+        static const char *const writes[] = { "gpu_apply_fan_curve", "gpu_apply_zero_rpm", "apply_profile", "stop_profile",
             "set_boot_profile", "clear_boot_profile", "tuning_session_begin", "tuning_session_heartbeat", "tuning_session_end",
             "gpu_apply_vf_offsets", "gpu_apply_locked_core_clock", "set_amd_vddgfx_floor", "set_amd_sclk_ceiling", "apply_runtime_spec",
             "gpu_reset_events", "gpu_vf_snapshot", "client_identity", NULL };
@@ -99,6 +219,41 @@ int main(void)
             req(line, "unknown method", 0, NULL, 0);
         }
     }
+    /* the write requests (phase 3) */
+    wreq("{\"method\":\"gpu_apply_voltage_offset\"," ID ",\"voltage_offset_mv\":-100}", NULL, BDM_APPLY_VOLTAGE);
+    wreq("{\"method\":\"gpu_apply_voltage_offset\"," ID ",\"voltage_offset_mv\":-0}", NULL, BDM_APPLY_VOLTAGE);
+    wreq("{\"method\":\"gpu_apply_clock_offsets\"," ID ",\"sclk_offset_mhz\":650,\"past_suggested_cap\":true,\"override_lact\":false}", NULL, BDM_APPLY_CLOCK);
+    wreq("{\"method\":\"gpu_apply_memory_clock\"," ID ",\"mclk_max_mhz\":1400}", NULL, BDM_APPLY_MEMORY);
+    wreq("{\"method\":\"gpu_apply_power_limit\"," ID ",\"power_limit_w\":330,\"above_factory_power\":true}", NULL, BDM_APPLY_POWER);
+    wreq("{\"method\":\"gpu_apply_settings\"," ID ",\"power_limit_w\":300}", NULL, BDM_APPLY_SETTINGS);
+    wreq("{\"method\":\"gpu_reset_defaults\"," ID "}", NULL, BDM_RESET_DEFAULTS);
+    wreq("{\"method\":\"gpu_apply_settings\"," ID "}", "needs at least one", 0);
+    wreq("{\"method\":\"gpu_apply_voltage_offset\"," ID "}", "voltage_offset_mv is required", 0);
+    wreq("{\"method\":\"gpu_apply_voltage_offset\",\"pci\":\"0000:03:00.0\",\"voltage_offset_mv\":-100}", "vendor_id is required", 0);
+    wreq("{\"method\":\"gpu_apply_voltage_offset\"," ID ",\"voltage_offset_mv\":-100.0}", "whole number", 0);
+    wreq("{\"method\":\"gpu_apply_voltage_offset\"," ID ",\"voltage_offset_mv\":-1e2}", "whole number", 0);
+    wreq("{\"method\":\"gpu_apply_voltage_offset\"," ID ",\"voltage_offset_mv\":\"-100\"}", "whole number", 0);
+    wreq("{\"method\":\"gpu_apply_voltage_offset\"," ID ",\"voltage_offset_mv\":-2001}", "whole number", 0);
+    wreq("{\"method\":\"gpu_apply_voltage_offset\"," ID ",\"voltage_offset_mv\":99999999999999999999}", "whole number", 0);
+    wreq("{\"method\":\"gpu_apply_voltage_offset\"," ID ",\"voltage_offset_mv\":null}", "whole number", 0);
+    wreq("{\"method\":\"gpu_apply_voltage_offset\"," ID ",\"voltage_offset_mv\":-100,\"override_lact\":null}", "true or false", 0);
+    wreq("{\"method\":\"gpu_apply_voltage_offset\"," ID ",\"voltage_offset_mv\":-100,\"past_suggested_cap\":true}", "unknown request field", 0);
+    wreq("{\"method\":\"gpu_apply_voltage_offset\"," ID ",\"voltage_offset_mv\":-100,\"floor_mv\":-200}", "unknown request field", 0);
+    wreq("{\"method\":\"gpu_apply_power_limit\"," ID ",\"power_limit_w\":0}", "whole number", 0);
+    wreq("{\"method\":\"gpu_reset_defaults\"," ID ",\"voltage_offset_mv\":0}", "unknown request field", 0);
+    wreq("{\"method\":\"gpu_apply_voltage_offset\",\"pci\":\"0000:03:00.0\",\"vendor_id\":\"1002\",\"device_id\":\"0x7550\",\"subsystem_vendor_id\":\"0x1eae\",\"subsystem_device_id\":\"0x8811\",\"voltage_offset_mv\":-100}", "PCI id", 0);
+    wreq("{\"method\":\"gpu_apply_voltage_offset\",\"pci\":\"0000:03:00.0\",\"vendor_id\":\"0x10022\",\"device_id\":\"0x7550\",\"subsystem_vendor_id\":\"0x1eae\",\"subsystem_device_id\":\"0x8811\",\"voltage_offset_mv\":-100}", "PCI id", 0);
+    {
+        checks++;
+        if (bd_parse("{\"method\":\"gpu_apply_settings\"," ID ",\"voltage_offset_mv\":-50,\"sclk_offset_mhz\":200,\"mclk_max_mhz\":1300,\"power_limit_w\":280}",
+                     strlen("{\"method\":\"gpu_apply_settings\"," ID ",\"voltage_offset_mv\":-50,\"sclk_offset_mhz\":200,\"mclk_max_mhz\":1300,\"power_limit_w\":280}"), &rq, err, sizeof err) ||
+            !rq.want.has_vo || rq.want.vo_mv != -50 || rq.want.sclk_off_mhz != 200 || rq.want.mclk_max_mhz != 1300 || rq.want.power_w != 280 ||
+            rq.vendor_id != 0x1002 || rq.device_id != 0x7550 || rq.sub_vendor != 0x1eae || rq.sub_device != 0x8811 || !rq.wake || rq.want.override_lact) {
+            printf("  FAIL  gpu_apply_settings values: %s\n", err); fails++;
+        }
+    }
+    plan_tests();
+
     /* sizes and odd bytes */
     memset(big, ' ', sizeof big);
     memcpy(big, "{\"method\":\"status\"}", 19);

@@ -1,23 +1,25 @@
 /* burnerd_api.h - srs-burnerd's answers: a request line in, one answer line out (JSON, ending in a newline).
  *
- * This version answers three READ requests (status, gpu_capabilities, gpu_telemetry). It reads the card's files
- * under ROOT/sys and LACT's socket file and process name, and nothing else; there is no code here that writes.
+ * Three READ requests (status, gpu_capabilities, gpu_telemetry) read the card's files under ROOT/sys and LACT's
+ * socket file and process name. From 3.0 phase 3 on six WRITE requests change an AMD card (burnerd_write.c): every
+ * check of burner_plan.c, the agreement and the limits file (the gates, given by the service), one writer at a time,
+ * the design's write order, a read-back of every value, the earlier values put back on a mismatch.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef BURNERD_API_H
 #define BURNERD_API_H
 
+#include "burner_plan.h"
+#include "burnerd_req.h"
+
 #include <stddef.h>
 
 #define BD_PROTOCOL_MAJOR 1
-#define BD_PROTOCOL_MINOR 0
+#define BD_PROTOCOL_MINOR 1         /* 1.1: the six write requests (3.0 phase 3) */
 #define BD_MAX_ANSWER (256 * 1024)
-
-/* the limits of design 2.9, as the service reports them (phase 2: the defaults; a limits file comes later) */
-#define BD_VOLTAGE_FLOOR_MV (-150)
-#define BD_SUGGESTED_FLOOR_MV (-110)
-#define BD_SCLK_CEILING_MHZ 1000
-#define BD_SCLK_SUGGESTED_CAP_MHZ 500
+/* the version of the GPU tuning agreement this build shows and requires (design 4.3). The settings file must hold
+   "agreement = <this>" (written only by srs-burnerd --setup --accept-agreement=<this>) or every write is refused */
+#define BD_AGREEMENT_VERSION 1
 
 typedef struct {
     char *b;
@@ -25,10 +27,37 @@ typedef struct {
     int full;                       /* the answer outgrew BD_MAX_ANSWER: it is replaced by an error */
 } bd_buf;
 
+/* what decides whether writes are allowed at all; filled by the service for every request (and again, under the
+   write lock, for every write) */
+typedef struct {
+    int agreement;                  /* the version in the settings file; 0 = none */
+    int limits_ok;                  /* the limits file is absent (defaults) or present, trusted and valid */
+    char limits_why[300];           /* why not */
+    bp_limits limits;               /* valid when limits_ok */
+} bd_gates;
+
+typedef struct {
+    const char *root;               /* in front of /sys, /proc, /run ("" = the real system) */
+    int test_build;
+    unsigned uid;                   /* who asks (for the log line) */
+    void (*gates)(bd_gates *g);     /* NULL = no agreement, default limits: every write is refused */
+    char log[700];                  /* out: one line for the service's log after a write ("" = nothing to log) */
+} bd_ctx;
+
 void bd_buf_free(bd_buf *o);
 /* an error answer: {"ok":false,"error":...,"code":...} (code may be NULL) */
 void bd_error(bd_buf *o, const char *code, const char *msg);
-/* the answer to one request line (len without the newline). root = "" on a real system */
-void bd_answer(const char *root, int test_build, const char *line, size_t len, bd_buf *o);
+/* the answer to one request line (len without the newline) */
+void bd_answer(bd_ctx *ctx, const char *line, size_t len, bd_buf *o);
+
+/* the answer-building helpers, shared with burnerd_write.c */
+void bd_puts(bd_buf *o, const char *s);
+void bd_putf(bd_buf *o, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+void bd_jstr(bd_buf *o, const char *s);
+void bd_jint(bd_buf *o, const char *k, int v);
+/* is writing allowed (agreement + limits)? 1 = yes; otherwise code / why say why not */
+int bd_writes_allowed(const bd_gates *g, const char **code, char *why, size_t n);
+/* burnerd_write.c: one write request (rq->method is a BDM_APPLY_* or BDM_RESET_DEFAULTS) */
+void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o);
 
 #endif

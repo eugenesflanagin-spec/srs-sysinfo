@@ -3,13 +3,16 @@
  * Based on Tux Burner's service (tux-burnerd, from PenguinBurner's daemon): its request rules (unknown request fields
  * are refused, "request method is required"), ported to C for SRS. Tux Burner is Copyright (C) 2026 Eugene Flanagin,
  * a fork of PenguinBurner by jpietek; both GPL-3.0-or-later. Changes from it: one flat object only (no nested values),
- * a field may not appear twice, nothing may follow the object, a NUL byte or U+0000 is refused, read methods only.
+ * a field may not appear twice, nothing may follow the object, a NUL byte or U+0000 is refused; a write names its card
+ * by PCI address and all four PCI ids (not an index); numbers must be plain whole numbers; "override_lact" and the
+ * two confirmations must be true or false (null is not "false"); there are no requests that change a limit.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "burnerd_req.h"
 #include "burner_card.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define BD_MAX_FIELDS 16
@@ -20,7 +23,8 @@ enum { JV_STR, JV_TRUE, JV_FALSE, JV_NULL, JV_NUM };
 typedef struct {
     char key[64];
     int type;
-    char str[BD_MAX_STR];
+    char str[BD_MAX_STR];           /* a string's value; a number's own text (JV_NUM) */
+    int whole;                      /* JV_NUM: a plain whole number (no fraction, no exponent) */
 } bd_field;
 
 typedef struct {
@@ -89,21 +93,24 @@ static int lit(bd_cur *c, const char *w)
     return 1;
 }
 
-/* a JSON number (its whole grammar); the value itself is not needed by any method of this version */
-static int num(bd_cur *c)
+/* a JSON number (its whole grammar). *whole = it has no fraction and no exponent */
+static int num(bd_cur *c, int *whole)
 {
     int digits = 0;
+    *whole = 1;
     if (c->p < c->end && *c->p == '-') c->p++;
     if (c->p < c->end && *c->p == '0') { c->p++; digits = 1; }
     else while (c->p < c->end && *c->p >= '0' && *c->p <= '9') { c->p++; if (++digits > 40) return 0; }
     if (!digits) return 0;
     if (c->p < c->end && *c->p == '.') {
+        *whole = 0;
         c->p++;
         digits = 0;
         while (c->p < c->end && *c->p >= '0' && *c->p <= '9') { c->p++; if (++digits > 40) return 0; }
         if (!digits) return 0;
     }
     if (c->p < c->end && (*c->p == 'e' || *c->p == 'E')) {
+        *whole = 0;
         c->p++;
         if (c->p < c->end && (*c->p == '+' || *c->p == '-')) c->p++;
         digits = 0;
@@ -122,11 +129,47 @@ static void shown(const char *s, char *out, size_t n)
     out[o] = 0;
 }
 
-static const struct { int id; const char *name; const char *fields[3]; } methods[] = {
-    { BDM_STATUS, "status", { NULL } },
-    { BDM_GPU_CAPABILITIES, "gpu_capabilities", { "pci", "wake", NULL } },
-    { BDM_GPU_TELEMETRY, "gpu_telemetry", { "pci", "wake", NULL } },
+#define ID_FIELDS "pci", "vendor_id", "device_id", "subsystem_vendor_id", "subsystem_device_id"
+static const struct { int id; const char *name; const char *fields[14]; const char *needs; } methods[] = {
+    { BDM_STATUS, "status", { NULL }, NULL },
+    { BDM_GPU_CAPABILITIES, "gpu_capabilities", { "pci", "wake", NULL }, NULL },
+    { BDM_GPU_TELEMETRY, "gpu_telemetry", { "pci", "wake", NULL }, NULL },
+    { BDM_APPLY_VOLTAGE, "gpu_apply_voltage_offset", { ID_FIELDS, "voltage_offset_mv", "override_lact", NULL }, "voltage_offset_mv" },
+    { BDM_APPLY_CLOCK, "gpu_apply_clock_offsets", { ID_FIELDS, "sclk_offset_mhz", "override_lact", "past_suggested_cap", NULL }, "sclk_offset_mhz" },
+    { BDM_APPLY_MEMORY, "gpu_apply_memory_clock", { ID_FIELDS, "mclk_max_mhz", "override_lact", NULL }, "mclk_max_mhz" },
+    { BDM_APPLY_POWER, "gpu_apply_power_limit", { ID_FIELDS, "power_limit_w", "override_lact", "above_factory_power", NULL }, "power_limit_w" },
+    { BDM_APPLY_SETTINGS, "gpu_apply_settings", { ID_FIELDS, "voltage_offset_mv", "sclk_offset_mhz", "mclk_max_mhz", "power_limit_w",
+                                                   "override_lact", "past_suggested_cap", "above_factory_power", NULL }, NULL },
+    { BDM_RESET_DEFAULTS, "gpu_reset_defaults", { ID_FIELDS, "override_lact", NULL }, NULL },
 };
+
+/* "0x1002": 0x and exactly four hex digits, as gpu_capabilities gives the ids */
+static int pci_id(const char *s, unsigned *v)
+{
+    unsigned x = 0;
+    int i;
+    if (s[0] != '0' || (s[1] != 'x' && s[1] != 'X') || strlen(s) != 6) return 0;
+    for (i = 2; i < 6; i++) {
+        int h = hexval((unsigned char)s[i]);
+        if (h < 0) return 0;
+        x = x * 16 + (unsigned)h;
+    }
+    *v = x;
+    return 1;
+}
+
+/* a plain whole number within lo .. hi */
+static int int_field(const bd_field *x, long lo, long hi, int *out)
+{
+    char *e;
+    long v;
+    if (x->type != JV_NUM || !x->whole) return 0;
+    if ((x->str[0] == '-' && x->str[1] == '0' && x->str[2]) || (x->str[0] == '0' && x->str[1])) return 0;   /* -0x, 0x: not JSON anyway */
+    v = strtol(x->str, &e, 10);
+    if (*e || v < lo || v > hi) return 0;
+    *out = (int)v;
+    return 1;
+}
 
 const char *bd_method_name(int method)
 {
@@ -179,8 +222,13 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
         else if (lit(&c, "false")) x->type = JV_FALSE;
         else if (lit(&c, "null")) x->type = JV_NULL;
         else if (*c.p == '{' || *c.p == '[') { shown(x->key, w, sizeof w); FAIL("the field %s holds a list or an object; this service accepts only plain values", w); }
-        else if (num(&c)) x->type = JV_NUM;
-        else FAIL("the request is not valid JSON (a value was expected)");
+        else {
+            const unsigned char *at = c.p;
+            if (!num(&c, &x->whole)) FAIL("the request is not valid JSON (a value was expected)");
+            x->type = JV_NUM;
+            if ((size_t)(c.p - at) >= sizeof x->str) x->whole = 0;   /* 255 digits: not a value any field takes */
+            else { memcpy(x->str, at, (size_t)(c.p - at)); x->str[c.p - at] = 0; }
+        }
         nf++;
         ws(&c);
         if (c.p < c.end && *c.p == ',') { c.p++; ws(&c); continue; }
@@ -195,7 +243,8 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
     for (k = 0; k < sizeof methods / sizeof methods[0]; k++) if (!strcmp(methods[k].name, f[i].str)) m = (int)k;
     if (m < 0) {
         shown(f[i].str, w, sizeof w);
-        FAIL("unknown method: %s (this srs-burnerd only reads; it knows status, gpu_capabilities and gpu_telemetry, and nothing that changes a card)", w);
+        FAIL("unknown method: %s (this srs-burnerd knows status, gpu_capabilities, gpu_telemetry, gpu_apply_voltage_offset, "
+             "gpu_apply_clock_offsets, gpu_apply_memory_clock, gpu_apply_power_limit, gpu_apply_settings and gpu_reset_defaults)", w);
     }
     rq->method = methods[m].id;
     for (i = 0; i < nf; i++) {
@@ -212,7 +261,43 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
         } else if (!strcmp(x->key, "wake")) {
             if (x->type != JV_TRUE && x->type != JV_FALSE) FAIL("the field wake must be true or false");
             rq->wake = x->type == JV_TRUE;
+        } else if (!strcmp(x->key, "override_lact") || !strcmp(x->key, "past_suggested_cap") || !strcmp(x->key, "above_factory_power")) {
+            int *flag = x->key[0] == 'o' ? &rq->want.override_lact : x->key[0] == 'p' ? &rq->want.past_suggested_cap : &rq->want.above_factory_power;
+            if (x->type != JV_TRUE && x->type != JV_FALSE) FAIL("the field %s must be true or false", x->key);
+            *flag = x->type == JV_TRUE;
+        } else if (!strcmp(x->key, "voltage_offset_mv")) {
+            if (!int_field(x, -2000, 2000, &rq->want.vo_mv)) FAIL("the field voltage_offset_mv must be a whole number of mV (-2000 .. 2000)");
+            rq->want.has_vo = 1;
+        } else if (!strcmp(x->key, "sclk_offset_mhz")) {
+            if (!int_field(x, -10000, 10000, &rq->want.sclk_off_mhz)) FAIL("the field sclk_offset_mhz must be a whole number of MHz (-10000 .. 10000)");
+            rq->want.has_sclk = 1;
+        } else if (!strcmp(x->key, "mclk_max_mhz")) {
+            if (!int_field(x, 1, 100000, &rq->want.mclk_max_mhz)) FAIL("the field mclk_max_mhz must be a whole number of MHz (1 .. 100000)");
+            rq->want.has_mclk = 1;
+        } else if (!strcmp(x->key, "power_limit_w")) {
+            if (!int_field(x, 1, 100000, &rq->want.power_w)) FAIL("the field power_limit_w must be a whole number of watts (1 .. 100000)");
+            rq->want.has_power = 1;
+        } else {   /* the four ids */
+            unsigned *id = !strcmp(x->key, "vendor_id") ? &rq->vendor_id : !strcmp(x->key, "device_id") ? &rq->device_id :
+                           !strcmp(x->key, "subsystem_vendor_id") ? &rq->sub_vendor : &rq->sub_device;
+            if (x->type != JV_STR || !pci_id(x->str, id)) FAIL("the field %s must be a PCI id such as \"0x1002\"", x->key);
         }
+    }
+    if (BDM_IS_WRITE(rq->method)) {
+        static const char *const ids[] = { "pci", "vendor_id", "device_id", "subsystem_vendor_id", "subsystem_device_id" };
+        size_t q;
+        for (q = 0; q < sizeof ids / sizeof ids[0]; q++) {
+            for (i = 0; i < nf; i++) if (!strcmp(f[i].key, ids[q])) break;
+            if (i == nf) FAIL("the field %s is required: a change names its card by PCI address and all four PCI ids (as gpu_capabilities gives them)", ids[q]);
+        }
+        if (methods[m].needs) {
+            for (i = 0; i < nf; i++) if (!strcmp(f[i].key, methods[m].needs)) break;
+            if (i == nf) FAIL("the field %s is required", methods[m].needs);
+        }
+        if (rq->method == BDM_APPLY_SETTINGS && !rq->want.has_vo && !rq->want.has_sclk && !rq->want.has_mclk && !rq->want.has_power)
+            FAIL("gpu_apply_settings needs at least one of voltage_offset_mv, sclk_offset_mhz, mclk_max_mhz, power_limit_w");
+        rq->want.reset = rq->method == BDM_RESET_DEFAULTS;
+        rq->wake = 1;   /* a change wakes the card anyway; it must be read first */
     }
     return 0;
 }

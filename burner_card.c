@@ -127,16 +127,22 @@ static int uw_to_w(const char *path)
     return w <= 1000000 ? (int)w : BC_NONE;
 }
 
-/* the card's hwmon folder ("" = none) */
-static void hwmon_dir(const char *dev, char *dir, size_t n)
+/* the card's hwmon folder ("" = none); name (may be NULL) gets its last part, such as hwmon4 */
+static void hwmon_dir(const char *dev, char *dir, size_t n, char *name, size_t nn)
 {
     char p[460];
     DIR *d;
     struct dirent *e;
     dir[0] = 0;
+    if (name) name[0] = 0;
     snprintf(p, sizeof p, "%s/hwmon", dev);
     if (!(d = opendir(p))) return;
-    while ((e = readdir(d))) if (!strncmp(e->d_name, "hwmon", 5)) { snprintf(dir, n, "%s/%.60s", p, e->d_name); break; }
+    while ((e = readdir(d)))
+        if (!strncmp(e->d_name, "hwmon", 5) && strlen(e->d_name) < 20 && !strchr(e->d_name, '/')) {
+            snprintf(dir, n, "%s/%.60s", p, e->d_name);
+            if (name) snprintf(name, nn, "%s", e->d_name);
+            break;
+        }
     closedir(d);
 }
 
@@ -167,10 +173,14 @@ static void read_live(bc_card *g, const char *hw)
 static void hwmon_read(bc_card *g, const char *dev)
 {
     char dir[520], p[600];
-    hwmon_dir(dev, dir, sizeof dir);
+    hwmon_dir(dev, dir, sizeof dir, g->hwmon, sizeof g->hwmon);
     read_live(g, dir);
     if (!dir[0]) return;
     snprintf(p, sizeof p, "%s/power1_cap", dir);         g->cap_w = uw_to_w(p);
+    {
+        long long v;
+        if (g->cap_w != BC_NONE && bc_long(p, &v)) g->cap_uw = v;
+    }
     snprintf(p, sizeof p, "%s/power1_cap_min", dir);     g->cap_min_w = uw_to_w(p);
     snprintf(p, sizeof p, "%s/power1_cap_max", dir);     g->cap_max_w = uw_to_w(p);
     snprintf(p, sizeof p, "%s/power1_cap_default", dir); g->cap_default_w = uw_to_w(p);
@@ -236,6 +246,7 @@ int bc_cards(const char *root, bc_card *out, int max, int wake)
         g->sclk_max_mhz = g->r_sclk_abs[0] = g->r_sclk_abs[1] = BC_NONE;
         g->r_vo[0] = g->r_vo[1] = g->r_sclk[0] = g->r_sclk[1] = g->r_mclk[0] = g->r_mclk[1] = BC_NONE;
         g->edge_c = g->junction_c = g->power_w = g->clock_mhz = g->vddgfx_mv = g->fan_rpm = -1;
+        g->cap_uw = -1;
         g->asleep = !wake && is_asleep(dev);
         got++;
         if (g->asleep) continue;   /* reading its sensors or its OverDrive table would wake it */
@@ -253,7 +264,7 @@ void bc_live(const char *root, bc_card *c, int wake)
     devdir(root, c->card, dev, sizeof dev);
     c->asleep = !wake && is_asleep(dev);
     if (c->asleep) { c->edge_c = c->junction_c = c->power_w = c->clock_mhz = c->vddgfx_mv = c->fan_rpm = -1; return; }
-    hwmon_dir(dev, dir, sizeof dir);
+    hwmon_dir(dev, dir, sizeof dir, NULL, 0);
     read_live(c, dir);
 }
 
