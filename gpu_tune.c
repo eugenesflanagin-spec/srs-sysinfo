@@ -1575,6 +1575,11 @@ int gtune_lact_can_reapply(const gtune_status *st, char *why, size_t n)
 {
     if (n) why[0] = 0;
     if (!st->lact.running) { snprintf(why, n, "LACT is not running, so there are no LACT settings to go back to"); return 0; }
+    if (!st->lact.config_read) {
+        snprintf(why, n, "SRS could not read LACT's settings file, so it does not know which profile is in force, and it does not "
+                         "guess one. Use LACT's own window to apply its settings again");
+        return 0;
+    }
     if (!st->lact.has_profile || !st->lact.profile[0]) {
         snprintf(why, n, "LACT has no profile selected (its base settings apply), so SRS has no profile name to give LACT's command, "
                          "and it does not guess one. Use LACT's own window to apply its settings again");

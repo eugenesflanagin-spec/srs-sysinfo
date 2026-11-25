@@ -192,7 +192,7 @@ sent 'd["method"] == "gpu_apply_settings" and d["voltage_offset_mv"] == -80 and 
 # the card's file shows the driver's STAGED table: a value it shows already is sent (and committed) all the same
 n0=$(changes)
 S apply --voltage-offset -80 --yes >"$TMP/b1b" 2>&1; rc=$?
-[ $rc = 0 ] && [ "$(changes)" = $((n0 + 1)) ] && grep -q "sent and" "$TMP/b1b" && ok "apply of the value the card's file shows (-80 mV): sent again, and the warning says why (exit 0)" || { bad "apply of the shown value: exit $rc"; cat "$TMP/b1b"; }
+[ $rc = 0 ] && [ "$(changes)" = $((n0 + 1)) ] && grep -q "sent and" "$TMP/b1b" && grep -q "^Done\. The card reads" "$TMP/b1b" && ok "apply of the value the card's file shows (-80 mV): sent again, the warning says why, the answer says done (exit 0)" || { bad "apply of the shown value: exit $rc"; cat "$TMP/b1b"; }
 sent 'd["voltage_offset_mv"] == -80 and "power_limit_w" not in d' "the request names -80 mV again"
 n0=$(changes)
 S apply --power-limit 350 --yes </dev/null >"$TMP/b2" 2>&1; rc=$?
@@ -308,7 +308,7 @@ if [ -n "$BD" ] && [ -x "$BD" ] && [ -n "$SHIM" ] && [ -f "$SHIM" ]; then
     [ $rc = 0 ] && [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "vo -80|c" ] && ok "apply -80 mV: the service wrote vo -80, then c" || { bad "e2e apply: exit $rc, writes $(cut -f2 "$WLOG" | paste -sd'|')"; cat "$TMP/e1"; }
     : >"$WLOG"
     S apply --voltage-offset -80 --yes >"$TMP/e1b" 2>&1; rc=$?
-    [ $rc = 0 ] && [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "vo -80|c" ] && ok "apply -80 mV again (the file shows it): staged and committed again, vo -80, c" || { bad "e2e apply again: exit $rc, writes $(cut -f2 "$WLOG" | paste -sd'|')"; cat "$TMP/e1b"; }
+    [ $rc = 0 ] && [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "vo -80|c" ] && grep -q "^Done\. The card reads" "$TMP/e1b" && ok "apply -80 mV again (the file shows it): staged and committed again, vo -80, c; the answer says done" || { bad "e2e apply again: exit $rc, writes $(cut -f2 "$WLOG" | paste -sd'|')"; cat "$TMP/e1b"; }
     : >"$WLOG"
     S apply --power-limit 330 --yes --confirm power=330 >"$TMP/e2" 2>&1; rc=$?
     [ $rc = 0 ] && grep -q "power1_cap" "$WLOG" && ok "power 330 W confirmed: written by the service (above_factory_power accepted)" || { bad "e2e power: exit $rc"; cat "$TMP/e2"; cat "$WLOG"; }
@@ -524,6 +524,7 @@ dump
 click apply
 dialog
 dialog-press Apply -80 mV
+dialog
 dialog-press Close
 click include-clock
 click apply
@@ -546,13 +547,15 @@ EOF
     has "$TMP/g2" "it is sent and committed again" "says why it is sent again"
     sent 'd["voltage_offset_mv"] == -80 and set(d) == {"method", "pci", "vendor_id", "device_id", "subsystem_vendor_id", "subsystem_device_id", "voltage_offset_mv"}' \
          "the window's request names the shown value (-80 mV) and nothing else"
-    sect "$L" 9 >"$TMP/g3"
+    sect "$L" 6 >"$TMP/g2b"
+    has "$TMP/g2b" "The change was made" "the answer: the change was made (the service staged and committed it)"
+    sect "$L" 10 >"$TMP/g3"
     has "$TMP/g3" "+650 MHz is above the suggested limit (+500 MHz)." "the shown +650 MHz: still past the suggested cap"
     has "$TMP/g3" "Type 650 to confirm" "so the number is typed again"
     has "$TMP/g3" "button: _Apply +650 MHz (greyed)" "and Apply is greyed until it is"
-    sect "$L" 11 >"$TMP/g4"
+    sect "$L" 12 >"$TMP/g4"
     has "$TMP/g4" "row clock: ok=1 sensitive=1 range=-500..1000 now +650 MHz staged=1 value=650 include=x" "Enter cancelled: still staged, nothing sent"
-    sect "$L" 13 >"$TMP/g5"
+    sect "$L" 14 >"$TMP/g5"
     has "$TMP/g5" "row clock: ok=1 sensitive=1 range=-500..1000 now +650 MHz staged=0 value=650 include=-" "unticked: no change for the row"
     [ "$(changes)" = 1 ] && ok "only the confirmed Apply sent a request" || bad "again: $(changes) change requests"
     defaults_cancel "$L" "again"
@@ -640,6 +643,8 @@ dialog
 dialog-press Close
 click fix-voltage
 dump
+click include-voltage
+dump
 quit
 EOF
     gui lact
@@ -662,7 +667,9 @@ EOF
     sect "$L" 14 >"$TMP/l5"; has "$TMP/l5" "LACT applied its settings again" "LACT's command ran"
     grep -qxF "fake lact: [cli] [profile] [set] [--] [123]" "$TMP/lact-run.log" && ok "the stand-in LACT command got: cli profile set -- 123" || bad "lact stand-in not run"
     sect "$L" 17 >"$TMP/l7"
-    has "$TMP/l7" "row voltage: ok=1 sensitive=1 range=-110..0 now -121 mV (outside SRS's limits) staged=1 value=-110" "-121 mV on the card: \"Stage -110 mV (nearest allowed)\" stages the floor"
+    has "$TMP/l7" "row voltage: ok=1 sensitive=1 range=-110..0 now -121 mV (outside SRS's limits) staged=1 value=-110 include=x" "-121 mV on the card: \"Stage -110 mV (nearest allowed)\" stages the floor"
+    sect "$L" 19 >"$TMP/l7b"
+    has "$TMP/l7b" "row voltage: ok=1 sensitive=1 range=-110..0 now -121 mV (outside SRS's limits) staged=0 value=-110 include=-" "unticking Apply this value there: no change for the row again"
     nothing_sent "the LACT run"
     defaults_cancel "$L" "lact"
     lact_on "'123'" null

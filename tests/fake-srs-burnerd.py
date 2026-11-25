@@ -162,9 +162,13 @@ def change(req, card, log, mode, allow_lact):
             if k in req:
                 card.set(k, req[k])
     after = card.values()
+    # as srs-burnerd: "changed" = something was written. Every named OverDrive value is staged and committed (also one
+    # the card's file shows); only a power limit equal to the card's is not written
+    wrote = method == "gpu_reset_defaults" or any(k in req for k in ("mclk_max_mhz", "sclk_offset_mhz", "voltage_offset_mv")) or \
+        ("power_limit_w" in req and req["power_limit_w"] != before["power_limit_w"])
     return {"ok": True, "result": {"pci": req["pci"], "card": "card0", "method": method, "lact_running": card.lact(),
                                    "override_lact": bool(req.get("override_lact")), "writes": [], "before": before, "after": after,
-                                   "changed": before != after, "also_committed": {}, "note": ""}}
+                                   "changed": wrote, "also_committed": {}, "note": ""}}
 
 
 def main():

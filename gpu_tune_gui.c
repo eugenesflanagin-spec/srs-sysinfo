@@ -454,13 +454,20 @@ static void pending_update(bgui *G)
     gtk_widget_set_sensitive(G->b_apply, n > 0);
 }
 
-/* a row's staged state from its control and its "Apply this value" box: staged when the value differs from the card's,
-   or when the box was ticked by hand (then also at the value the card's file shows) */
+/* where a row's control rests with nothing staged: the card's value, or the nearest allowed one when the card runs a
+   value outside SRS's limits */
+static int row_rest(const brow *r)
+{
+    return r->nowv == GTN_NONE ? r->lo : r->nowv < r->lo ? r->lo : r->nowv > r->hi ? r->hi : r->nowv;
+}
+
+/* a row's staged state from its control and its "Apply this value" box: staged when the control left its resting place,
+   or when the box was ticked by hand (then also at the value the card's file shows, or at the nearest allowed one) */
 static void row_update(bgui *G, brow *r)
 {
     char b[80], v[40];
     r->val = (int)(gtk_adjustment_get_value(r->adj) + (gtk_adjustment_get_value(r->adj) < 0 ? -0.5 : 0.5));
-    r->staged = r->ok && (r->val != r->nowv || r->pin);
+    r->staged = r->ok && (r->val != row_rest(r) || r->pin);
     fmt(v, sizeof v, r->val, r->unit, r->sign);
     if (!r->staged) b[0] = 0;
     else if (r->val == r->nowv) snprintf(b, sizeof b, "new %s (sent again) *", v);
@@ -493,10 +500,9 @@ static void on_inc(GtkToggleButton *t, gpointer d)
     if (!G || G->setting) return;
     if (gtk_toggle_button_get_active(t)) r->pin = 1;
     else {
-        int v = r->nowv == GTN_NONE ? r->lo : r->nowv < r->lo ? r->lo : r->nowv > r->hi ? r->hi : r->nowv;
         r->pin = 0;
         G->setting = 1;
-        gtk_adjustment_set_value(r->adj, v);
+        gtk_adjustment_set_value(r->adj, row_rest(r));
         G->setting = 0;
     }
     row_update(G, r);
