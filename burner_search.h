@@ -141,6 +141,8 @@ typedef struct {
     int verdict;                    /* BSV_*, -1 = none */
     char failure[24], detail[300], text[300];
     int suggestion, have_suggestion, checked, last_good, have_good;
+    int returned;                   /* search_end: the card is confirmed back on its start values (1), not confirmed (0) */
+    int start_value, end_value;     /* search_end: what the card read at the start and at the end (BS_NONE = not known) */
     char run[64], card[16];
 } bs_event;
 /* one line -> e. 1 = an event SRS knows; 0 = not one (broken, too long, unknown) */

@@ -59,12 +59,13 @@ static int mkdirs(const char *path, mode_t mode)
     return mkdir(p, mode) && errno != EEXIST ? -1 : 0;
 }
 
+static int g_nomkdir;   /* read-only callers (status, history, the plan): the folders are not made */
 static const char *base_dir(char *b, size_t n, const char *env, const char *dflt, const char *sub)
 {
     const char *x = getenv(env), *h = getenv("HOME");
     if (x && *x == '/') snprintf(b, n, "%s/srs%s%s", x, sub[0] ? "/" : "", sub);
     else snprintf(b, n, "%s/%s/srs%s%s", h && *h ? h : ".", dflt, sub[0] ? "/" : "", sub);
-    mkdirs(b, 0700);
+    if (!g_nomkdir) mkdirs(b, 0700);
     return b;
 }
 static const char *state_dir(char *b, size_t n) { return base_dir(b, n, "XDG_STATE_HOME", ".local/state", ""); }
@@ -142,10 +143,13 @@ int gtr_running(int *pid, char *run, size_t rn)
 {
     char p[500], *t;
     struct flock fl;
-    int fd;
+    int fd, keep = g_nomkdir;
     if (pid) *pid = 0;
     if (rn) run[0] = 0;
-    if ((fd = open(lock_path(p, sizeof p), O_RDONLY | O_CLOEXEC | O_NOFOLLOW)) < 0) return 0;
+    g_nomkdir = 1;
+    lock_path(p, sizeof p);
+    g_nomkdir = keep;
+    if ((fd = open(p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)) < 0) return 0;
     /* an open file description lock (F_OFD_*): closing this second descriptor cannot drop the lock of a search that
        runs in this same process (a classic fcntl lock would be dropped by any close of the file) */
     memset(&fl, 0, sizeof fl);
@@ -223,11 +227,14 @@ static int note_read(const char *path, int axis, int *value, char *when, size_t 
 int gtr_crash_get(const char *pci, int axis, int *value, char *when, size_t wn)
 {
     char p[500];
+    int rc = 0, keep = g_nomkdir;
     if (!pci || !*pci || axis < 0 || axis >= BS_AX_N) return 0;
-    if (note_read(crash_path(pci, axis, p, sizeof p), axis, value, when, wn)) return 1;
+    g_nomkdir = 1;   /* only reads */
+    if (note_read(crash_path(pci, axis, p, sizeof p), axis, value, when, wn)) rc = 1;
     /* a marker that no running search holds is a step that never finished, too */
-    if (!gtr_running(NULL, NULL, 0) && note_read(marker_path(pci, p, sizeof p), axis, value, when, wn)) return 1;
-    return 0;
+    else if (!gtr_running(NULL, NULL, 0) && note_read(marker_path(pci, p, sizeof p), axis, value, when, wn)) rc = 1;
+    g_nomkdir = keep;
+    return rc;
 }
 
 int gtr_crash_forget(const char *pci, int axis)
@@ -299,6 +306,7 @@ typedef struct {
     int cur;                         /* the value this search last set (BS_NONE = none yet) */
     char self[600];
     int grace_s, quiet_ms;
+    int returned;                    /* at the end: the session's return worked and the card reads its start values */
 } gtr_ctx;
 
 /* one event: the log always, standard output with --events */
@@ -650,7 +658,7 @@ static void write_records(gtr_ctx *x, const char *started, const char *ending, c
         j_i(f, "first_fail", first_fail);
         j_s(f, "ending", ending); j_s(f, "failure", failure);
         j_i(f, "suggestion", have_sug ? sug : BS_NONE);
-        fprintf(f, ",\"checked\":%s", checked ? "true" : "false");
+        fprintf(f, ",\"checked\":%s,\"card_returned\":%s", checked ? "true" : "false", x->returned ? "true" : "false");
         j_s(f, "final_check", final_result);
         j_s(f, "summary", summary);
         j_s(f, "kernel_watch", x->k ? "on (/dev/kmsg)" : x->kwhy);
@@ -708,7 +716,7 @@ int gtr_search(const gtr_opts *o)
     gtr_ctx *x = &X;
     const gtune_gpu *g;
     char why[1200], code[32], msg[1600], started[40], d[400], when[40], q[1400];
-    int lockfd, i, have_good = 0, last_good = BS_NONE, first_fail = BS_NONE, have_sug = 0, sug = BS_NONE, checked = 0, end_v[GTV_N], rc;
+    int end_ok = 0, returned = 0, lockfd, i, have_good = 0, last_good = BS_NONE, first_fail = BS_NONE, have_sug = 0, sug = BS_NONE, checked = 0, end_v[GTV_N], rc;
     const char *ending = "completed", *failure = "";
     char final_result[200] = "none", summary[600];
     struct sigaction sa;
@@ -783,7 +791,8 @@ int gtr_search(const gtr_opts *o)
     x->b.floor = g->svc_floor_mv != GTN_NONE ? g->svc_floor_mv : BP_DEFAULT_FLOOR_MV;
     x->b.suggest_floor = g->svc_suggest_floor_mv != GTN_NONE ? g->svc_suggest_floor_mv : BP_SUGGESTED_FLOOR_MV;
     x->b.now = g->vo_mv;
-    marker_to_note(x->pci, o->c.axis);   /* a marker no search holds (we hold the lock): a step that never finished */
+    if (!o->plan_only) marker_to_note(x->pci, o->c.axis);   /* a marker no search holds (we hold the lock): a step that never finished
+                                                              (the plan only reads it, through gtr_crash_get) */
     x->b.crash = BS_NONE;
     if (gtr_crash_get(x->pci, o->c.axis, &i, when, sizeof when)) x->b.crash = i;
     if (bs_check(&x->c, &x->b, o->deep_ok, why, sizeof why)) { close(lockfd); free(x->st); return refuse(why); }
@@ -964,13 +973,15 @@ int gtr_search(const gtr_opts *o)
     /* ---- the end: the session's start values back */
     if (x->S.open && !x->sess_lost) {
         int er = gtune_session_end(x->st, &x->S, 1), oc = 1;
+        end_ok = 0;
         char om[1600] = "";
         if (!er && x->S.pending) {   /* a reset a moment ago, or the service has just started: it returns by itself after its quiet wait */
             say(x, "SRS's GPU service puts the start values back by itself after its quiet wait (about %d s); waiting for it",
                 x->S.pending_s > 0 ? x->S.pending_s : BS_QUIET_S);
             oc = gtune_session_outcome(x->st, x->pci, (x->S.pending_s > 0 ? x->S.pending_s : BS_QUIET_S) + 60, om, sizeof om);
         }
-        emit(x, "session_end", ",\"ok\":%s,\"pending\":%s,\"text\":%s", !er && oc == 1 ? "true" : "false", x->S.pending ? "true" : "false",
+        end_ok = !er && oc == 1;
+        emit(x, "session_end", ",\"ok\":%s,\"pending\":%s,\"text\":%s", end_ok ? "true" : "false", x->S.pending ? "true" : "false",
              jq(q, sizeof q, er ? x->S.msg : om));
         if (er) say(x, "SRS's GPU service did not confirm the return to the start values (%s): it returns by itself after its quiet wait", x->S.msg);
         else if (oc == 0) say(x, "SRS's GPU service could NOT put the start values back: %s. Check the card (burner status)", om);
@@ -986,6 +997,10 @@ int gtr_search(const gtr_opts *o)
             free(now);
         }
     }
+    /* is the card back on its start values? The session's return said so, and the card reads them (each value known) */
+    returned = end_ok && end_v[GTV_VO] != GTN_NONE && end_v[GTV_VO] == x->start_v[GTV_VO] &&
+               (x->start_v[GTV_SCLK] == GTN_NONE || end_v[GTV_SCLK] == x->start_v[GTV_SCLK]) &&
+               (x->start_v[GTV_MCLK] == GTN_NONE || end_v[GTV_MCLK] == x->start_v[GTV_MCLK]);
     if (!have_sug) snprintf(summary, sizeof summary, "no suggestion: %s", why);
     if (have_sug) {
         char b2[100] = "";
@@ -993,12 +1008,18 @@ int gtr_search(const gtr_opts *o)
         snprintf(summary, sizeof summary, "suggested %+d %s (%s); %s; %s", sug, x->a->unit, checked ? "checked" : "not checked", b2,
                  !strcmp(ending, "failure") ? "ended at the first failure" : !strcmp(ending, "limit") ? "ended at a limit of SRS's GPU service" : "every value passed");
     }
+    x->returned = returned;
+    if (!returned) {
+        size_t l = strlen(summary);
+        snprintf(summary + l, sizeof summary - l, "; the card is NOT confirmed back on its start values: check it (burner status)%s",
+                 x->sess_lost || !end_ok ? " - SRS's GPU service puts them back by itself after its quiet wait if it can" : "");
+    }
     write_records(x, started, ending, failure, have_good, last_good, first_fail, have_sug, sug, checked, final_result, summary, end_v);
     {
         char o1[40], o2[40], o3[40], o4[40];
-        emit(x, "search_end", ",\"ending\":\"%s\",\"failure\":\"%s\"%s%s,\"checked\":%s,\"text\":%s%s%s", ending, failure,
+        emit(x, "search_end", ",\"ending\":\"%s\",\"failure\":\"%s\"%s%s,\"checked\":%s,\"returned\":%s,\"text\":%s%s%s", ending, failure,
              oi(o1, sizeof o1, "last_good", have_good ? last_good : BS_NONE), oi(o2, sizeof o2, "suggestion", have_sug ? sug : BS_NONE),
-             checked ? "true" : "false", jq(q, sizeof q, summary), oi(o3, sizeof o3, "start_value", x->start_v[GTV_VO] == GTN_NONE ? BS_NONE : x->start_v[GTV_VO]),
+             checked ? "true" : "false", returned ? "true" : "false", jq(q, sizeof q, summary), oi(o3, sizeof o3, "start_value", x->start_v[GTV_VO] == GTN_NONE ? BS_NONE : x->start_v[GTV_VO]),
              oi(o4, sizeof o4, "end_value", end_v[GTV_VO] == GTN_NONE ? BS_NONE : end_v[GTV_VO]));
     }
     if (!o->events) {
@@ -1014,7 +1035,7 @@ int gtr_search(const gtr_opts *o)
     kw_close(x->k);
     free(x->st);
     close(lockfd);
-    return have_sug ? 0 : 1;
+    return have_sug && returned ? 0 : 1;
 }
 
 /* ------------------------------------------------------------------ history */
@@ -1026,7 +1047,10 @@ int gtr_history_list(bs_record *out, int max)
     DIR *dd;
     struct dirent *de;
     int n = 0;
-    if (!(dd = opendir(gtr_runs_dir(d, sizeof d)))) return 0;
+    g_nomkdir = 1;
+    gtr_runs_dir(d, sizeof d);
+    g_nomkdir = 0;
+    if (!(dd = opendir(d))) return 0;
     while (n < max && (de = readdir(dd))) {
         size_t l = strlen(de->d_name);
         char *t;

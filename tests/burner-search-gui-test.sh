@@ -165,6 +165,7 @@ has "$TMP/r6" "77 C" "the table shows the hottest temperature"
 grep -q "plot points: [1-9]" "$TMP/r6" && ok "the plot has points" || bad "no plot points: $(grep 'plot points' "$TMP/r6")"
 has "$TMP/r6" "history first: suggested -30 mV (checked)" "the history shows the run"
 has "$TMP/r6" "start: on, stop: greyed" "after the end: Start again, Stop greyed"
+has "$TMP/r6" "status: The search has ended. The card is back on the values it had when the search began." "the page says the card is back (the search confirmed it)"
 [ "$(vo)" = "0mV" ] && ! grep -q power1_cap "$LOG" && ! grep -q BLOCKED "$LOG" && ok "the card is back at 0 mV; the power limit was never written; no real file touched" || bad "after the window's search: $(vo), $(grep -c power1_cap "$LOG") power writes"
 [ "$(cut -f2 "$LOG" | grep '^vo' | paste -sd' ')" = "vo -30 vo -40 vo -50 vo -60 vo -50 vo -30 vo 0" ] && ok "through SRS's GPU service: each step, back to -50, the suggestion, then the start value" || bad "writes: $(cut -f2 "$LOG" | paste -sd' ')"
 

@@ -6098,7 +6098,9 @@ prints one JSON line per event (the lines the window reads);
 <code>burner search stop</code> stops a running search;
 <code>burner search forget-crash</code> forgets a step that never
 finished; <code>burner history</code> lists the searches. Exit codes: 0
-a suggestion, 1 none, 2 not started.</p>
+a suggestion, 1 none (or the card is not confirmed back on its start
+values: the page and the summary then say so in orange - check the
+card), 2 not started.</p>
 <p><em>Files:</em> every search keeps its run record, its event log and
 GPU Burnin's messages in <code>~/.local/state/srs/burner-runs/</code>,
 and a result that was found in
@@ -39136,10 +39138,12 @@ proven safe)</td>
 </tbody>
 </table>
 <p>Exit codes: <strong>0</strong> a suggestion was found (checked or
-not), <strong>1</strong> the search ended without one,
-<strong>2</strong> it did not start (nothing was changed: a wrong
-option, no agreement, cancelled, another search running, no automatic
-return for the card, LACT, no service). One search at a time.</p>
+not) and the card reads its start values again, <strong>1</strong> the
+search ended without one or the card is not confirmed back on its start
+values (the summary says so), <strong>2</strong> it did not start
+(nothing was changed: a wrong option, no agreement, cancelled, another
+search running, no automatic return for the card, LACT, no service). One
+search at a time.</p>
 <p>The event lines (<code>--events</code>, and always in
 <code>~/.local/state/srs/burner-runs/RUN.jsonl</code>):
 <code>search_start</code> (values, card, limits, kernel_watch),
@@ -39150,8 +39154,8 @@ power_w), <code>quiet_wait</code>, <code>step_back</code>,
 <code>final_check</code>, <code>final_result</code>, <code>note</code>
 (text), <code>session_end</code>, <code>search_end</code> (ending
 completed / failure / limit / no-verdict, failure, last_good,
-suggestion, checked, text, start_value, end_value). Every line has
-<code>event</code>, <code>t_s</code> (seconds since the start) and
+suggestion, checked, returned, text, start_value, end_value). Every line
+has <code>event</code>, <code>t_s</code> (seconds since the start) and
 <code>run</code>. Failure words: compute-errors, kernel-reset,
 service-reset, no-answer, device-lost, runtime-error, timeout, crash,
 card-gone, temperature-limit, stopped, not-started, setup-error,

@@ -240,7 +240,7 @@ int bs_event_parse(const char *line, bs_event *e)
     char k[24] = "", vd[16] = "";
     size_t i;
     memset(e, 0, sizeof *e);
-    e->value = e->hot_c = e->power_w = e->clock_mhz = e->suggestion = e->last_good = BS_NONE;
+    e->value = e->hot_c = e->power_w = e->clock_mhz = e->suggestion = e->last_good = e->start_value = e->end_value = BS_NONE;
     e->verdict = -1;
     e->gflops = e->step_t_s = -1;
     if (!line || strlen(line) > 16384 || *tj_ws(line) != '{' || !tj_skip(line, 0)) return 0;
@@ -266,6 +266,9 @@ int bs_event_parse(const char *line, bs_event *e)
     if (tj_num(tj_key(line, "suggestion"), &e->suggestion)) e->have_suggestion = 1; else e->suggestion = BS_NONE;
     if (tj_num(tj_key(line, "last_good"), &e->last_good)) e->have_good = 1; else e->last_good = BS_NONE;
     e->checked = tj_true(tj_key(line, "checked"));
+    e->returned = tj_true(tj_key(line, "returned"));
+    e->start_value = num_or(tj_key(line, "start_value"), BS_NONE);
+    e->end_value = num_or(tj_key(line, "end_value"), BS_NONE);
     tj_text(tj_key(line, "run"), e->run, sizeof e->run);
     tj_text(tj_key(line, "card"), e->card, sizeof e->card);
     return 1;

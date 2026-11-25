@@ -3436,7 +3436,8 @@ voltage-floor=...`, with its strong warning) **and** you type the last value aga
 changes nothing. `burner search undervolt` prints the same warning and asks you to type yes (`--yes` for scripts);
 `--events` prints one JSON line per event (the lines the window reads); `burner search stop` stops a running search;
 `burner search forget-crash` forgets a step that never finished; `burner history` lists the searches.
-Exit codes: 0 a suggestion, 1 none, 2 not started.
+Exit codes: 0 a suggestion, 1 none (or the card is not confirmed back on its start values: the page and the summary
+then say so in orange - check the card), 2 not started.
 
 *Files:* every search keeps its run record, its event log and GPU Burnin's messages in
 `~/.local/state/srs/burner-runs/`, and a result that was found in `~/.local/share/srs/burner-results/` (the card,

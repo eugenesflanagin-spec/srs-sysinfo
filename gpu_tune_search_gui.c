@@ -186,6 +186,14 @@ static void refresh(sgui *S)
         gtk_label_set_text(GTK_LABEL(S->why), why);
         gtk_widget_set_visible(S->why, why[0] != 0);
     }
+    if (g && g->r_vo[0] != GTN_NONE && !S->following) {   /* the Last value never offers more than the service and the driver allow */
+        int deep = g->svc_floor_mv != GTN_NONE ? g->svc_floor_mv : -110, sfl = g->svc_suggest_floor_mv != GTN_NONE ? g->svc_suggest_floor_mv : -110;
+        if (g->r_vo[0] > deep) deep = g->r_vo[0];
+        if (sfl > deep) deep = sfl;
+        if (deep > 0) deep = 0;
+        gtk_spin_button_set_range(GTK_SPIN_BUTTON(S->o_to), deep, 0);
+        gtk_spin_button_set_range(GTK_SPIN_BUTTON(S->o_start), deep, 0);
+    }
     nums_update(S);
     if (why[0]) gtk_widget_set_sensitive(S->b_start, FALSE);
 }
@@ -262,7 +270,16 @@ static void on_event(sgui *S, const bs_event *e)
                      e->checked ? "checked by the final check" : "NOT checked", sv(v2, sizeof v2, e->last_good), sv(v, sizeof v, e->suggestion));
         else snprintf(t, sizeof t, "No suggestion. %s", e->text);
         gtk_label_set_text(GTK_LABEL(S->result), t);
-        gtk_label_set_text(GTK_LABEL(S->status), "The search has ended. The card is back on the values it had when the search began.");
+        if (e->returned) {
+            gtk_label_set_text(GTK_LABEL(S->status), "The search has ended. The card is back on the values it had when the search began.");
+            cls(S->status, "burner-orange", 0);
+        } else {
+            snprintf(t, sizeof t, "The search has ended, but the card is NOT confirmed back on the values it had when it began (it reads %s, it "
+                     "had %s). Check it (Report, or sysreport-search burner status); SRS's GPU service puts them back by itself after its quiet "
+                     "wait if it can.", e->end_value == BS_NONE ? "nothing - is the card gone?" : sv(v, sizeof v, e->end_value), sv(v2, sizeof v2, e->start_value));
+            gtk_label_set_text(GTK_LABEL(S->status), t);
+            cls(S->status, "burner-orange", 1);
+        }
         break;
     case BSE_NOTE:
         if (strstr(e->text, "kernel log cannot be read") || strstr(e->text, "Warning")) { gtk_label_set_text(GTK_LABEL(S->why), e->text); gtk_widget_set_visible(S->why, TRUE); }

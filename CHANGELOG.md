@@ -449,7 +449,10 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     [--margin MV] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact]
     [--confirm to=MV] [--plan] [--yes] [--events]`, `burner search stop`, `burner search forget-crash`,
     `burner history [--json]`. `--plan` shows the values and limits and changes nothing; `--events` prints one JSON
-    line per event (the same lines the window reads). Exit codes: 0 a suggestion, 1 none, 2 not started.
+    line per event (the same lines the window reads). Exit codes: 0 a suggestion, 1 none (or the card is not
+    confirmed back on its start values), 2 not started. The end says whether the card reads its start values again;
+    if not (the card disappeared, the return failed or is still pending), the page says so in orange, the summary and
+    the run record (`card_returned`) say so, and the exit code is 1.
   - **Files:** `~/.local/state/srs/burner-runs/RUN.json` (the run record: every step), `RUN.jsonl` (the event
     log), `RUN.log` (GPU Burnin's messages); `~/.local/share/srs/burner-results/RUN.json` - **the result record**
     (format `srs-burner-result` 1: the card's identity, the value, checked or not and how) that SRS's profiles

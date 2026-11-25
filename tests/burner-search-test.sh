@@ -119,7 +119,9 @@ expect() {
     if [ -n "$back" ]; then
         writes | grep -q "vo $back|c" && ok "  ... stepped back to the last good value ($back mV) through the service" || bad "  ... no step back to $back mV: $(writes)"
     fi
-    if [ -z "$nocard" ]; then [ "$(vo)" = "0mV" ] && ok "  ... the card ends on its start value (0 mV)" || bad "  ... the card reads $(vo) at the end"; fi
+    if [ -z "$nocard" ]; then
+        [ "$(vo)" = "0mV" ] && js "$REC" 'd["card_returned"] is True' && ok "  ... the card ends on its start value (0 mV), and the record says so" || bad "  ... the card reads $(vo) at the end"
+    fi
     ! grep -q 'power1_cap' "$LOG" && ! grep -q BLOCKED "$LOG" && ok "  ... the power limit was never written; no real file touched" || bad "  ... power or BLOCKED write: $(grep -E 'power1_cap|BLOCKED' "$LOG" | head -2)"
 }
 
@@ -160,7 +162,8 @@ done
 echo "== the card disappears during a step"
 fixture; start
 search "-60 gone\n"
-expect "the card is gone from /sys: card-gone; -30 mV suggested but not checked (no card to check)" 0 failure card-gone -30 False "" nocard
+expect "the card is gone from /sys: card-gone; -30 mV suggested but not checked (no card to check)" 1 failure card-gone -30 False "" nocard
+js "$REC" 'd["card_returned"] is False and "NOT confirmed back on its start values" in d["summary"]' && grep -q "NOT confirmed back" "$TMP/out.$N" && ok "  ... and it says plainly that the card is NOT confirmed back (exit 1)" || bad "  ... gone: returned/summary"
 js "$REC" 'd["final_check"] == "none" and d["card_at_end"]["voltage_offset_mv"] is None' && ok "  ... no final check, and no card to read at the end" || bad "  ... gone: $(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["final_check"], d["card_at_end"])' "$REC")"
 [ -f "$TMP/step.pids" ] && while read -r p; do kill -9 "$p" 2>/dev/null; done <"$TMP/step.pids"; : >| "$TMP/step.pids"
 
@@ -273,7 +276,7 @@ r=[e for e in L if e["event"]=="step_result"]; assert [e["verdict"] for e in r]=
 assert any(e["event"]=="sample" and e["gflops"]>0 and e["hot_c"]==74 for e in L)
 assert any(e["event"]=="quiet_wait" for e in L) and any(e["event"]=="step_back" and e["value"]==-40 and e["ok"] for e in L)
 assert any(e["event"]=="final_check" and e["value"]==-20 for e in L) and any(e["event"]=="session_end" and e["ok"] for e in L)
-e=L[-1]; assert e["ending"]=="failure" and e["last_good"]==-40 and e["suggestion"]==-20 and e["checked"] is True and e["end_value"]==0, e
+e=L[-1]; assert e["ending"]=="failure" and e["last_good"]==-40 and e["suggestion"]==-20 and e["checked"] is True and e["end_value"]==0 and e["returned"] is True, e
 ' "$TMP/ev.out" && ok "--events: one JSON line per event (start, samples, results, quiet wait, step back, final check, end)" || { bad "event stream"; head -c 2000 "$TMP/ev.out"; tail -3 "$TMP/ev.err"; }
 cmp -s "$TMP/ev.out" "$RUNS/ev1.jsonl" && ok "  ... the run's event log holds the same lines (the window follows it)" || bad "  ... event log differs"
 "$SRS" burner history --json >"$TMP/h.json" && js "$TMP/h.json" 'd[0]["run"] == "ev1" and d[0]["suggestion"] == -20 and d[0]["checked"] is True and len(d) >= 20' && ok "burner history --json: newest first, every run" || { bad "history json"; head -c 600 "$TMP/h.json"; }

@@ -152,6 +152,8 @@ int main(void)
               e.power_w == BS_NONE && !strcmp(e.run, "u1"), "a step_result line: every field");
         CHECK(bs_event_parse("{\"event\":\"search_end\",\"t_s\":9,\"run\":\"u1\",\"ending\":\"failure\",\"last_good\":0,\"suggestion\":-20,\"checked\":true}", &e) &&
               e.kind == BSE_END && e.have_good && e.last_good == 0 && e.have_suggestion && e.suggestion == -20 && e.checked, "search_end: a last good value of 0 is a value");
+        CHECK(bs_event_parse("{\"event\":\"search_end\",\"t_s\":9,\"run\":\"u1\",\"returned\":false,\"start_value\":0}", &e) && !e.returned &&
+              e.start_value == 0 && e.end_value == BS_NONE, "search_end: not returned, the end value not known");
         CHECK(bs_event_parse("{\"event\":\"search_end\",\"t_s\":9,\"run\":\"u1\",\"ending\":\"no-verdict\",\"checked\":false}", &e) && !e.have_suggestion && !e.have_good,
               "search_end without a suggestion");
         CHECK(!bs_event_parse("{\"event\":\"nonsense\"}", &e) && !bs_event_parse("{\"event\":\"sample\"", &e) && !bs_event_parse("[1,2]", &e) && !bs_event_parse("", &e),

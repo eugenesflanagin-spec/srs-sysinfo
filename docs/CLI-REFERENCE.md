@@ -809,7 +809,8 @@ is kept per card in `~/.local/state/srs/burner-crash-*.json` and every later sea
 | `stop` | Ask the running search to stop (SIGTERM): it ends its step, waits for quiet, puts the card back |
 | `forget-crash` | Forget a step that never finished (it warns: that value was not proven safe) |
 
-Exit codes: **0** a suggestion was found (checked or not), **1** the search ended without one, **2** it did not start
+Exit codes: **0** a suggestion was found (checked or not) and the card reads its start values again, **1** the search
+ended without one or the card is not confirmed back on its start values (the summary says so), **2** it did not start
 (nothing was changed: a wrong option, no agreement, cancelled, another search running, no automatic return for the
 card, LACT, no service). One search at a time.
 
@@ -817,7 +818,7 @@ The event lines (`--events`, and always in `~/.local/state/srs/burner-runs/RUN.j
 card, limits, kernel_watch), `step_start`, `sample` (step_t_s, gflops, errors, hot_c, power_w, clock_mhz), `step_result`
 (verdict pass / fail / none / limit, failure, detail, seconds, gflops, errors, hot_c, power_w), `quiet_wait`, `step_back`,
 `final_check`, `final_result`, `note` (text), `session_end`, `search_end` (ending completed / failure / limit /
-no-verdict, failure, last_good, suggestion, checked, text, start_value, end_value). Every line has `event`, `t_s`
+no-verdict, failure, last_good, suggestion, checked, returned, text, start_value, end_value). Every line has `event`, `t_s`
 (seconds since the start) and `run`. Failure words: compute-errors, kernel-reset, service-reset, no-answer,
 device-lost, runtime-error, timeout, crash, card-gone, temperature-limit, stopped, not-started, setup-error,
 session-ended, refused, apply-failed.
