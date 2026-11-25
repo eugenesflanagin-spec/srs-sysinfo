@@ -47,7 +47,7 @@ typedef struct {
 
 typedef struct {
     GtkWidget *page, *card, *svc, *lact, *badge, *badge_lbl, *locked, *tune, *why, *pending, *msg, *agreed;
-    GtkWidget *b_unlock, *b_show, *b_cancel, *b_apply, *b_start, *b_factory, *b_lact;
+    GtkWidget *b_unlock, *b_show, *b_cancel, *b_apply, *b_start, *b_factory, *b_lact, *lact_why;
     GtkWidget *lim[7];
     brow row[R_N];
     gtune_status *st;
@@ -744,6 +744,17 @@ static void refresh(bgui *G)
     have_start = g && gtune_start_get(g, sv);
     gtk_widget_set_sensitive(G->b_start, can && have_start);
     gtk_widget_set_visible(G->b_lact, st->lact.running);
+    {   /* greyed, with the reason beside it, when LACT names no profile in force: SRS never guesses one */
+        char lw[400];
+        int lok = gtune_lact_can_reapply(st, lw, sizeof lw);
+        gtk_widget_set_sensitive(G->b_lact, lok);
+        if (!lok && st->lact.running) {
+            char *t = g_strdup_printf("Go back to LACT's settings is greyed: %s.", lw);
+            gtk_label_set_text(GTK_LABEL(G->lact_why), t);
+            g_free(t);
+        }
+        gtk_widget_set_visible(G->lact_why, !lok && st->lact.running);
+    }
     gtk_widget_set_sensitive(G->tune, !G->busy);
     /* the limits box */
     if (g && g->od == 1) {
@@ -895,12 +906,12 @@ static void on_lact(GtkButton *b, gpointer d)
     GtkWidget *ok = NULL, *dl, *box;
     char t[600];
     (void)b;
-    if (G->busy || !G->st->lact.running) return;
+    if (G->busy || !gtune_lact_can_reapply(G->st, t, sizeof t)) return;
     dl = dlg_new(G, "Go back to LACT's settings", "_Go back to LACT's settings", &ok);
     box = dlg_box(dl);
     heading(box, "Go back to LACT's settings?", 0, 1);
-    snprintf(t, sizeof t, "SRS runs LACT's own command as you (lact cli profile set %s), so that LACT applies its profile again. SRS does "
-             "not change LACT's file and does not restart LACT's service.", G->st->lact.has_profile ? G->st->lact.profile : "default");
+    snprintf(t, sizeof t, "SRS runs LACT's own command as you (lact cli profile set -- %s), so that LACT applies its profile \"%s\" again. "
+             "SRS does not change LACT's file and does not restart LACT's service.", G->st->lact.profile, G->st->lact.profile);
     add_text(box, t, 0);
     if (dlg_run(G, dl) == GTK_RESPONSE_OK) start_job(G, NULL, 1);
 }
@@ -973,7 +984,8 @@ static void tdump_page(bgui *G)
     }
     fprintf(g_tlog, "  buttons: show=%d cancel=%d apply=%d start=%d factory=%d lact=%s\n", gtk_widget_get_sensitive(G->b_show),
             gtk_widget_get_sensitive(G->b_cancel), gtk_widget_get_sensitive(G->b_apply), gtk_widget_get_sensitive(G->b_start),
-            gtk_widget_get_sensitive(G->b_factory), gtk_widget_get_visible(G->b_lact) ? "shown" : "hidden");
+            gtk_widget_get_sensitive(G->b_factory), !gtk_widget_get_visible(G->b_lact) ? "hidden" : gtk_widget_get_sensitive(G->b_lact) ? "shown" : "shown (greyed)");
+    if (gtk_widget_get_visible(G->lact_why)) fprintf(g_tlog, "  lact-why: %s\n", gtk_label_get_text(GTK_LABEL(G->lact_why)));
     for (i = 0; i < 6; i++) fprintf(g_tlog, "  limit: %s\n", gtk_label_get_text(GTK_LABEL(G->lim[i])));
     fprintf(g_tlog, "end page\n");
 }
@@ -1230,6 +1242,9 @@ GtkWidget *gtune_tool_new(void (*changed)(int modified, gpointer data), gpointer
     gtk_box_pack_start(GTK_BOX(h), G->b_lact, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(G->tune), h, FALSE, FALSE, 0);
     /* MNEMONIC-END */
+    G->lact_why = lbl("", 0, 1);
+    cls(G->lact_why, "dim-label", 1);
+    gtk_box_pack_start(GTK_BOX(G->tune), G->lact_why, FALSE, FALSE, 0);
     G->msg = lbl("", 0, 1);
     gtk_box_pack_start(GTK_BOX(G->tune), G->msg, FALSE, FALSE, 0);
     G->agreed = lbl("", 0, 1);
@@ -1242,6 +1257,7 @@ GtkWidget *gtune_tool_new(void (*changed)(int modified, gpointer data), gpointer
     gtk_widget_set_no_show_all(G->locked, TRUE);
     gtk_widget_set_no_show_all(G->tune, TRUE);
     gtk_widget_set_no_show_all(G->why, TRUE);
+    gtk_widget_set_no_show_all(G->lact_why, TRUE);
     for (i = 0; i < R_N; i++) { gtk_widget_set_no_show_all(G->row[i].note, TRUE); gtk_widget_set_no_show_all(G->row[i].fix, TRUE); }
     refresh(G);
     script_start(G);

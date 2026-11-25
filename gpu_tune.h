@@ -23,7 +23,8 @@
  * SRS_TESTING=1. In a test with no socket named,
  * the real socket is NOT used; and in the GUI tests (their private bus, SRS_TEST_PRIVATE_BUS, or SRS_TEST_ALIGN_DUMP)
  * without a test root nothing real is read at all: not the card, not the service, not LACT's file. In any test mode
- * LACT's command is never run: only a stand-in named by SRS_TEST_LACT_CLI (with SRS_TESTING=1).
+ * LACT's command is never run: only a stand-in named lact found first on PATH, and never a program installed on the
+ * system (anything under /usr, /bin, /sbin, /lib*, /opt, /snap, /var/lib/flatpak, /nix, or the same file as /usr/bin/lact).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef GPU_TUNE_H
@@ -178,9 +179,13 @@ int  gtune_start_get(const gtune_gpu *g, int v[GTV_N]);
 /* note the card's present values as "how it was", unless they are already noted for this boot (0 ok, -1 not written) */
 int  gtune_start_note(const gtune_gpu *g);
 
-/* "Go back to LACT's settings": LACT's own command, as this user (lact cli profile set NAME; LACT applies its saved
-   profile again). Never LACT's file, never its service. In a test only SRS_TEST_LACT_CLI (with SRS_TESTING=1) is run,
-   never the real LACT. Returns 0 ok; -1 not run or failed, out says why (and what LACT printed) */
+/* can "Go back to LACT's settings" run? Only while LACT runs AND its settings file names the profile in force
+   (current_profile): SRS never guesses a profile name. 1 = yes; 0 = no, why says so in plain words */
+int  gtune_lact_can_reapply(const gtune_status *st, char *why, size_t n);
+/* "Go back to LACT's settings": LACT's own command, as this user (lact cli profile set -- NAME; LACT applies its saved
+   profile again; "--" keeps a name that starts with "-" a name). Never LACT's file, never its service. In a test only a
+   stand-in named lact first on PATH is run, never a program installed on the system. Returns 0 ok; -1 not run or
+   failed, out says why (and what LACT printed) */
 int  gtune_lact_reapply(const gtune_status *st, char *out, size_t n);
 
 #endif

@@ -19,6 +19,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -1535,19 +1536,66 @@ int gtune_plan_check(const gtune_status *st, int idx, const bp_want *w, char *co
 }
 
 /* ------------------------------------------------------------------ "Go back to LACT's settings" */
+/* in a test: the first "lact" on PATH, but only a stand-in - never a program installed on the system (the real LACT is
+   /usr/bin/lact on many PCs; it is never run by a test, not even for --help). 1 = found (path in p) */
+static int lact_test_standin(char *p, size_t n, char *why, size_t wn)
+{
+    static const char *const sys[] = { "/usr/", "/bin/", "/sbin/", "/lib", "/opt/", "/snap/", "/var/lib/flatpak/", "/nix/", NULL };
+    static const char *const real[] = { "/usr/bin/lact", "/usr/local/bin/lact", NULL };
+    const char *path = getenv("PATH"), *a, *e;
+    for (a = path; a && *a; a = *e ? e + 1 : e) {
+        char cand[PATH_MAX], rp[PATH_MAX];
+        struct stat sc, sr;
+        size_t k;
+        e = strchr(a, ':');
+        if (!e) e = a + strlen(a);
+        if (a[0] != '/' || (size_t)(e - a) + 6 >= sizeof cand) continue;   /* only absolute folders */
+        snprintf(cand, sizeof cand, "%.*s/lact", (int)(e - a), a);
+        if (access(cand, X_OK) || !realpath(cand, rp) || stat(rp, &sc)) continue;
+        for (k = 0; sys[k]; k++)
+            if (!strncmp(rp, sys[k], strlen(sys[k]))) {
+                snprintf(why, wn, "test mode: the first lact on PATH (%s) is a program installed on the system; the real LACT is never "
+                         "run in a test (put a stand-in named lact first on PATH)", rp);
+                return 0;
+            }
+        for (k = 0; real[k]; k++)
+            if (!stat(real[k], &sr) && sr.st_dev == sc.st_dev && sr.st_ino == sc.st_ino) {
+                snprintf(why, wn, "test mode: %s is LACT's own program; the real LACT is never run in a test", cand);
+                return 0;
+            }
+        snprintf(p, n, "%s", rp);
+        return 1;
+    }
+    snprintf(why, wn, "test mode: no stand-in named lact on PATH; the real LACT is never run in a test");
+    return 0;
+}
+
+int gtune_lact_can_reapply(const gtune_status *st, char *why, size_t n)
+{
+    if (n) why[0] = 0;
+    if (!st->lact.running) { snprintf(why, n, "LACT is not running, so there are no LACT settings to go back to"); return 0; }
+    if (!st->lact.has_profile || !st->lact.profile[0]) {
+        snprintf(why, n, "LACT has no profile selected (its base settings apply), so SRS has no profile name to give LACT's command, "
+                         "and it does not guess one. Use LACT's own window to apply its settings again");
+        return 0;
+    }
+    return 1;
+}
+
 int gtune_lact_reapply(const gtune_status *st, char *out, size_t n)
 {
-    const char *testing = getenv("SRS_TESTING"), *fake = testing && !strcmp(testing, "1") ? getenv("SRS_TEST_LACT_CLI") : NULL;
-    const char *prog = NULL, *profile = st->lact.has_profile ? st->lact.profile : "default";
+    const char *testing = getenv("SRS_TESTING");
+    const char *prog = NULL, *profile = st->lact.profile;
+    char standin[PATH_MAX];
     int pfd[2], status = 0;
     pid_t pid;
     size_t o = 0;
     long long end;
     if (n) out[0] = 0;
-    if (!st->lact.running) { snprintf(out, n, "LACT is not running, so there are no LACT settings to go back to"); return -1; }
+    if (!gtune_lact_can_reapply(st, out, n)) return -1;   /* never a guessed profile name */
     if (t_root()[0] || getenv("SRS_TEST_PRIVATE_BUS") || getenv("SRS_TEST_ALIGN_DUMP") || (testing && !strcmp(testing, "1"))) {
-        if (!fake || fake[0] != '/') { snprintf(out, n, "test mode: the real LACT is never run (SRS_TEST_LACT_CLI names a stand-in)"); return -1; }
-        prog = fake;
+        if (!lact_test_standin(standin, sizeof standin, out, n)) return -1;
+        prog = standin;
     } else {
         static const char *const where[] = { "/usr/bin/lact", "/usr/local/bin/lact" };
         size_t k;
@@ -1561,11 +1609,11 @@ int gtune_lact_reapply(const gtune_status *st, char *out, size_t n)
         if (nul >= 0) dup2(nul, 0);
         dup2(pfd[1], 1);
         dup2(pfd[1], 2);
-        execl(prog, prog, "cli", "profile", "set", profile, (char *)NULL);
+        execl(prog, prog, "cli", "profile", "set", "--", profile, (char *)NULL);   /* "--": a name that starts with "-" stays a name */
         _exit(127);
     }
     close(pfd[1]);
-    o = (size_t)snprintf(out, n, "%s cli profile set %s: ", prog, profile);
+    o = (size_t)snprintf(out, n, "%s cli profile set -- %s: ", prog, profile);
     end = now_ms() + 30000;
     for (;;) {
         struct pollfd pf = { pfd[0], POLLIN, 0 };

@@ -1867,8 +1867,9 @@ static int cmd_burner_restore(int argc, char **argv)
         "  start   Go back to how it was: the card's values right before SRS's first change since the PC started\n"
         "          (the same warnings and confirmations as apply; a value outside SRS's limits cannot be written back)\n"
         "  stock   Go back to factory settings (also: factory): the driver's own reset, then the factory power limit\n"
-        "  lact    Go back to LACT's settings: runs LACT's own command as you (lact cli profile set NAME); only while\n"
-        "          LACT runs. SRS never edits LACT's file and never restarts its service\n"
+        "  lact    Go back to LACT's settings: runs LACT's own command as you (lact cli profile set -- NAME, NAME = the\n"
+        "          profile LACT's file names as in force); only while LACT runs and names one (SRS never guesses a name).\n"
+        "          SRS never edits LACT's file and never restarts its service\n"
         "  --override-lact, --confirm VALUE, --yes, --pci ADDR: as for burner apply\n"
         "Exit codes: 0 done (or nothing to do), 1 refused or failed, 2 nothing was sent.";
     burner_opts o;
@@ -1894,9 +1895,15 @@ static int cmd_burner_restore(int argc, char **argv)
     w.override_lact = o.override_lact;
     if (!strcmp(mode, "lact")) {
         char out[2000];
-        if (!st->lact.running) { fprintf(stderr, "burner restore lact: LACT is not running; nothing to go back to. (restore stock goes back to factory settings.)\n"); free(st); return 2; }
-        printf("Go back to LACT's settings: SRS runs LACT's own command as you, so that LACT applies its profile \"%s\" again.\n"
-               "SRS does not change LACT's file and does not restart LACT's service.\n", st->lact.has_profile ? st->lact.profile : "default");
+        char why[400];
+        if (!gtune_lact_can_reapply(st, why, sizeof why)) {
+            fprintf(stderr, "burner restore lact: %s. Nothing was run.%s\n", why,
+                    st->lact.running ? "" : " (restore stock goes back to factory settings.)");
+            free(st);
+            return 2;
+        }
+        printf("Go back to LACT's settings: SRS runs LACT's own command as you (lact cli profile set -- %s), so that LACT applies\n"
+               "its profile \"%s\" again. SRS does not change LACT's file and does not restart LACT's service.\n", st->lact.profile, st->lact.profile);
         if (!o.yes && (!burner_ask("Type yes to go ahead (anything else cancels): ", line, sizeof line) || strcmp(line, "yes"))) {
             if (!isatty(0)) fprintf(stderr, "burner restore lact: not run - run it in a terminal to be asked, or pass --yes\n");
             else puts("Cancelled. Nothing was run.");

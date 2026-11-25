@@ -18,8 +18,8 @@
 #
 # SAFETY: no GPU, no real service, no LACT. A made-up /sys, /proc and /run (SRS_TEST_SYSFS_ROOT) with a made-up card
 # (PCI 0000:0c:00.0, ids 1002:7550 / 1234:5678, named "Made-Up Radeon RX Test"); the service is the stand-in or the TEST
-# build on a socket in this test's scratch folder (SRS_TESTING=1); LACT's command is a stand-in script
-# (SRS_TEST_LACT_CLI). Throw-away HOME and XDG folders; a private runtime folder (mode 700; the test stops if it would
+# build on a socket in this test's scratch folder (SRS_TESTING=1); LACT's command is a stand-in script named lact first
+# on PATH (SRS runs no lact that is installed on the system in a test; /usr/bin/lact is never run). Throw-away HOME and XDG folders; a private runtime folder (mode 700; the test stops if it would
 # be the real /run/user/UID); a private D-Bus bus; no portal (GTK_USE_PORTAL=0, GIO_USE_VFS=local), no Wayland.
 # Helper processes are ended by their own PID only.
 #
@@ -80,14 +80,19 @@ fixture() {   # fixture VO SCLK MCLK POWER_W   the made-up card (RDNA 4 table; p
     printf '# List of AMDGPU IDs\n1.0.0\n7550,\tC0,\tMade-Up Radeon RX Test\n' >"$R/usr/share/libdrm/amdgpu.ids"
     mkdir -p "$R/proc/sys/kernel/random"; printf 'made-up-boot-id-1\n' >"$R/proc/sys/kernel/random/boot_id"
 }
-lact_on() {   # LACT "running" (its socket file and a process), with a saved profile "123" for this card
+lact_on() {   # lact_on [PROFILE]: LACT "running" (its socket file and a process), its saved profile PROFILE (default '123', in force)
+    local pf=${1:-"'123'"} cur=${2-}
+    [ $# -lt 2 ] && cur=$pf
     mkdir -p "$R/proc/4242" "$R/etc/lact"; printf 'lactd\n' >"$R/proc/4242/comm"; : >"$R/run/lactd.sock"
-    printf 'version: 5\ndaemon:\n  log_level: info\ngpus:\n  1002:7550-1234:5678-%s:\n    power_cap: 304.0\nprofiles:\n  %s:\n    gpus:\n      1002:7550-1234:5678-%s:\n        power_cap: 374.0\n        voltage_offset: -121\ncurrent_profile: %s\n' "$PCI" "'123'" "$PCI" "'123'" >"$R/etc/lact/config.yaml"
+    printf 'version: 5\ndaemon:\n  log_level: info\ngpus:\n  1002:7550-1234:5678-%s:\n    power_cap: 304.0\nprofiles:\n  %s:\n    gpus:\n      1002:7550-1234:5678-%s:\n        power_cap: 374.0\n        voltage_offset: -121\ncurrent_profile: %s\n' "$PCI" "$pf" "$PCI" "$cur" >"$R/etc/lact/config.yaml"
 }
 lact_off() { rm -rf "$R/proc/4242" "$R/run/lactd.sock" "$R/etc/lact"; }
 export SRS_TEST_SYSFS_ROOT=$R SRS_TESTING=1 SRS_BURNERD_SOCKET=$SOCK FAKE_ROOT=$R FAKE_PCI=$PCI
-export SRS_TEST_LACT_CLI=$TMP/fake-lact
-printf '#!/bin/sh\necho "fake lact: $*" >>"%s/lact-run.log"\necho "profile applied"\n' "$TMP" >"$SRS_TEST_LACT_CLI"; chmod +x "$SRS_TEST_LACT_CLI"
+# LACT's command: a stand-in named lact, first on PATH; it records its arguments one by one, in brackets
+mkdir -p "$TMP/bin"
+printf '#!/bin/sh\n{ printf "fake lact:"; for a in "$@"; do printf " [%%s]" "$a"; done; echo; } >>"%s/lact-run.log"\necho "profile applied"\n' "$TMP" >"$TMP/bin/lact"; chmod +x "$TMP/bin/lact"
+export PATH=$TMP/bin:$PATH
+: >"$TMP/lact-run.log"
 svc_stop() { [ -n "$DPID" ] && { kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; }; DPID=; rm -f "$SOCK"; }
 fake() {   # fake MODE [ENV=V...]: the recording stand-in for SRS's GPU service
     svc_stop
@@ -245,12 +250,27 @@ S restore lact --yes >"$TMP/c4" 2>&1; rc=$?
 [ $rc = 2 ] && grep -q "LACT is not running" "$TMP/c4" && ok "restore lact without LACT: exit 2" || { bad "restore lact no LACT: exit $rc"; cat "$TMP/c4"; }
 lact_on
 S restore lact --yes >"$TMP/c5" 2>&1; rc=$?
-[ $rc = 0 ] && grep -q "fake lact: cli profile set 123" "$TMP/lact-run.log" && ok "restore lact: LACT's own command (the stand-in) with its active profile: cli profile set 123" || { bad "restore lact: exit $rc"; cat "$TMP/c5"; }
+[ $rc = 0 ] && grep -qxF "fake lact: [cli] [profile] [set] [--] [123]" "$TMP/lact-run.log" && ok "restore lact: LACT's own command (the stand-in on PATH) with its active profile, after --: cli profile set -- 123" || { bad "restore lact: exit $rc"; cat "$TMP/c5" "$TMP/lact-run.log"; }
+lact_on "'-x'"
+S restore lact --yes >"$TMP/c5b" 2>&1; rc=$?
+[ $rc = 0 ] && grep -qxF "fake lact: [cli] [profile] [set] [--] [-x]" "$TMP/lact-run.log" && ok "a profile named -x: passed after --, so it stays a name" || { bad "restore lact -x: exit $rc"; cat "$TMP/c5b" "$TMP/lact-run.log"; }
+lact_on "'123'" null
+cp "$TMP/lact-run.log" "$TMP/lact-run.keep"
+S restore lact --yes >"$TMP/c5c" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "LACT has no profile selected" "$TMP/c5c" && grep -q "does not guess one" "$TMP/c5c" && cmp -s "$TMP/lact-run.log" "$TMP/lact-run.keep" && ok "LACT with no profile in force (current_profile: null): refused, says why, LACT's command not run (no \"default\" guessed)" || { bad "restore lact, no profile: exit $rc"; cat "$TMP/c5c" "$TMP/lact-run.log"; }
+lact_on
 S apply --voltage-offset -90 --yes >"$TMP/c6" 2>&1; rc=$?
 [ $rc = 2 ] && grep -q "needs --override-lact" "$TMP/c6" && ok "apply while LACT runs, no --override-lact: not sent" || { bad "apply with LACT: exit $rc"; cat "$TMP/c6"; }
 lact_off
-env -u SRS_TEST_LACT_CLI "$BIN" burner restore lact --yes >"$TMP/c7" 2>&1
-[ ! -s "$TMP/lact-run2.log" ] && ok "in a test without SRS_TEST_LACT_CLI the real LACT is never run" || bad "real lact run"
+# a test never runs a lact installed on the system: here "lact" first on PATH is a link to /usr/bin/true (harmless if it ran)
+lact_on
+mkdir -p "$TMP/sysbin"; ln -sf /usr/bin/true "$TMP/sysbin/lact"
+cp "$TMP/lact-run.log" "$TMP/lact-run.keep"
+env PATH="$TMP/sysbin:/usr/bin:/bin" "$BIN" burner restore lact --yes >"$TMP/c7" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "is a program installed on the system" "$TMP/c7" && ok "in a test, a lact that is a program installed on the system is never run (here a link to /usr/bin/true)" || { bad "system lact in a test: exit $rc"; cat "$TMP/c7"; }
+env PATH="$TMP/nolact" "$BIN" burner restore lact --yes >"$TMP/c7b" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "no stand-in named lact on PATH" "$TMP/c7b" && cmp -s "$TMP/lact-run.log" "$TMP/lact-run.keep" && ok "no stand-in on PATH: nothing run, says so" || { bad "no stand-in: exit $rc"; cat "$TMP/c7b"; }
+lact_off
 fake locked || exit 1
 S apply --voltage-offset -90 --yes >"$TMP/c8" 2>&1; rc=$?
 [ $rc = 2 ] && grep -q "changes locked" "$TMP/c8" && ok "a service with changes locked (no agreement there): not sent, says so" || { bad "locked: exit $rc"; cat "$TMP/c8"; }
@@ -617,11 +637,20 @@ EOF
     has "$TMP/l3" "button: _Apply 300 W (greyed)" "so Apply cannot be pressed"
     sect "$L" 12 >"$TMP/l4"; has "$TMP/l4" "Go back to LACT's settings?" "LACT: asks first"; has "$TMP/l4" "default: _Cancel" "default Cancel"
     sect "$L" 14 >"$TMP/l5"; has "$TMP/l5" "LACT applied its settings again" "LACT's command ran"
-    grep -q "fake lact: cli profile set 123" "$TMP/lact-run.log" && ok "the stand-in LACT command got: cli profile set 123" || bad "lact stand-in not run"
+    grep -qxF "fake lact: [cli] [profile] [set] [--] [123]" "$TMP/lact-run.log" && ok "the stand-in LACT command got: cli profile set -- 123" || bad "lact stand-in not run"
     sect "$L" 17 >"$TMP/l7"
     has "$TMP/l7" "row voltage: ok=1 sensitive=1 range=-110..0 now -121 mV (outside SRS's limits) staged=1 value=-110" "-121 mV on the card: \"Stage -110 mV (nearest allowed)\" stages the floor"
     nothing_sent "the LACT run"
     defaults_cancel "$L" "lact"
+    lact_on "'123'" null
+    printf 'dump\nclick lact\nquit\n' >"$TMP/script-lactnp"
+    cp "$TMP/lact-run.log" "$TMP/lact-run.keep"
+    gui lactnp
+    has "$TMP/gui-lactnp.log" "lact=shown (greyed)" "LACT with no profile in force: Go back to LACT's settings is greyed"
+    has "$TMP/gui-lactnp.log" "lact-why: Go back to LACT's settings is greyed: LACT has no profile selected" "with the reason beside it"
+    has "$TMP/gui-lactnp.log" "click: lact is greyed or hidden" "and it cannot be pressed"
+    cmp -s "$TMP/lact-run.log" "$TMP/lact-run.keep" && ok "LACT's command was not run" || bad "lact run without a profile"
+    lact_on
     fake tuning FAKE_ALLOW_LACT=1 || exit 1
     cat >"$TMP/script-lact2" <<EOF
 set power 300
