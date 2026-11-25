@@ -880,7 +880,7 @@ EOF
     has "$TMP/tab.txt" "!burner-apply" "its buttons include Apply..."
     has "$TMP/tab.txt" "MODIFIED FROM STOCK" "the report has the badge line too"
     svc_stop
-    kill "$XPID" 2>/dev/null; XPID=
+    kill "$XPID" 2>/dev/null; wait "$XPID" 2>/dev/null; XPID=   # (waited for: 3.0 triple check)
     # the screenshots: all there, drawn, from the made-up card, and no real computer name in them
     n=0; for f in burner-locked burner-agreement burner-try burner-warning-voltage burner-warning-power burner-warning-clock burner-refused \
                  burner-factory burner-start burner-lact burner-lact-window burner-presend ${BD:+burner-session}; do

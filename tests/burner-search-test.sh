@@ -554,13 +554,17 @@ js "$REC" 'd["steps"][0]["verdict"] != "pass" and d["steps"][0]["failure"] in ("
 grep -q "the search sent no change after that" "$TMP/out.stall1" && ok "  ... it says the service ended the session and that the search sent nothing after it" || { bad "  ... stall wording"; tail -8 "$TMP/out.stall1"; }
 fixture; SVCQ=6000 start
 printf -- '-50 svcreset\n' >| "$TMP/plan"
-SRS_TEST_SEARCH_QUIET_MS=100 runner stall2 --seconds 1 --final-check 0
+SRS_TEST_SEARCH_QUIET_MS=100 runner stall2 --seconds 1 --final-check 2 --final-load 1
 waitfor "$RUNS/stall2.jsonl" '"event":"step_result".*"value":-50' 300 && sleep 0.6   # in the step back's retries: the service still waits 6 s
 kill -STOP "$RPID"; sleep 16; kill -CONT "$RPID"   # the session is given up (8 s) and returned (after the 6 s wait): it no longer exists
 wait "$RPID"; RC=$?; RPID=
-[ "$(vos)" = "vo -30 vo -40 vo -50 vo 0" ] && [ "$(vo)" = "0mV" ] && js "$REC" 'd["failure"] == "service-reset" and d["card_returned"] is True' &&
-    ok "stalled in the step back's reset-wait retries: no change was sent without the session after its return (vo ... -50, vo 0, nothing after)" || { bad "stall in the retries: exit $RC, $(vos), $(vo)"; recf "$REC"; tail -6 "$TMP/out.stall2"; }
+[ "$(vos)" = "vo -30 vo -40 vo -50 vo 0" ] && [ "$(vo)" = "0mV" ] && js "$REC" 'd["failure"] == "service-reset" and d["card_returned"] is True and d["suggestion"] is None and d["partial_suggestion"] == -20' && [ "$RC" = 1 ] &&
+    ok "stalled in the step back's reset-wait retries: no change was sent without the session after its return (vo ... -50, vo 0, nothing after); the final check could not run, so only a partial suggestion (-20 mV), exit 1" || { bad "stall in the retries: exit $RC, $(vos), $(vo)"; recf "$REC"; tail -6 "$TMP/out.stall2"; }
 start   # (the normal quiet wait again)
+fixture; start
+search "-30 drift\n" --to -30 --final-check 0
+js "$REC" 'd["steps"][0]["verdict"] == "none" and d["steps"][0]["failure"] == "session-unconfirmed" and "not the tested -30 mV" in d["steps"][0]["detail"] and d["suggestion"] is None' && [ "$RC" = 1 ] &&
+    ok "the card read 0 mV after a step that passed at -30 mV: no pass (session-unconfirmed), nothing suggested" || { bad "drift: exit $RC"; recf "$REC"; }
 
 echo "== the service's reset watch does not listen: no search, unless --without-service-watch (M2)"
 fixture; SRS_BURNERD_TEST_UEVENTS=/nonexistent/srs-test-uevents start

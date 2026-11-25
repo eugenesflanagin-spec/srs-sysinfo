@@ -282,7 +282,7 @@ has "$TMP/c5" "crash: The last search ended while the card was on -70 mV (that s
 grep -q "locked up" "$TMP/c5" && bad "... it still claims a lock-up" || ok "... and does not claim a lock-up"
 rm -f "$XDG_STATE_HOME/srs/burner-crash-undervolt-0000-0c-00.0.json"
 
-kill "$XPID" 2>/dev/null; XPID=
+kill "$XPID" 2>/dev/null; wait "$XPID" 2>/dev/null; XPID=   # (waited for: 3.0 triple check)
 n=0; for f in burner-search burner-search-warning burner-search-running burner-search-result burner-search-crash; do [ -s "$SHOTS/$f.png" ] && n=$((n + 1)) || bad "screenshot $f.png missing"; done
 [ $n = 5 ] && ok "5 screenshots drawn"
 if command -v tesseract >/dev/null; then

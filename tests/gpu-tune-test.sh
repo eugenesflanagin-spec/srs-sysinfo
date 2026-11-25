@@ -483,7 +483,7 @@ if [ -n "$GUI" ] && [ -x "$GUI" ] && command -v Xvfb >/dev/null; then
     svc_stop
     only_reads "the GUI"
     [ "$(lact_off; rm -f "$R/etc/lact/config.yaml"; fingerprint)" = "$FP0" ] && ok "the GUI wrote nothing into the made-up tree" || bad "the GUI changed the made-up tree"
-    kill "$XPID" 2>/dev/null; XPID=
+    kill "$XPID" 2>/dev/null; wait "$XPID" 2>/dev/null; XPID=   # (waited for: 3.0 triple check)
 else echo "  skip  GUI part (pass SRS-GUI as the second argument; needs Xvfb)"; fi
 
 [ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"

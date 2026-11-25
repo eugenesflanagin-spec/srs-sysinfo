@@ -36,7 +36,8 @@ run() {
     while [ "$1" != -- ]; do extra+=("$1"); shift; done
     shift
     n=$((n + 1))
-    case " $* " in *" --watch-kernel "*) case " ${extra[*]} " in *" SRS_TEST_KMSG="*) ;; *) bad "$tag: --watch-kernel without SRS_TEST_KMSG (the test would read the real kernel log)"; RC=-1; OUT=; ERR=/dev/null; return ;; esac ;; esac
+    # (3.0 triple check: the made-up log is read only with SRS_TESTING=1 - without it gpu-burn would read the real one)
+    case " $* " in *" --watch-kernel "*) case " ${extra[*]} " in *" SRS_TEST_KMSG="*" SRS_TESTING=1 "*|*" SRS_TESTING=1 "*" SRS_TEST_KMSG="*) ;; *) bad "$tag: --watch-kernel without SRS_TESTING=1 and SRS_TEST_KMSG (the test would read the real kernel log)"; RC=-1; OUT=; ERR=/dev/null; return ;; esac ;; esac
     ERR=$TMP/err.$n
     OUT=$(env "${BASE[@]}" "${extra[@]}" LD_DEBUG=libs LD_DEBUG_OUTPUT="$TMP/ld.$n" timeout 120 nice -n 15 "$BIN" gpu-burn "$@" 2>"$ERR")
     RC=$?
@@ -165,7 +166,7 @@ assert "event" not in L[-1]' "$OUT" 2>"$TMP/py.err" && ok "one sample line about
     want 14 "lines written during the run are seen (exit 14), with their time" 'd["exit"] == 14 and 1.0 < d["kernel_events"][0]["t_s"] < 3.5'
     cp "$FIX/clean.txt" "$TMP/kmsg.tail"
     (sleep 3.2; cat "$FIX/amdgpu-ring-timeout.txt" >>"$TMP/kmsg.tail") &
-    run ktail SRS_TEST_KWATCH_TAIL_S=4 SRS_TEST_KMSG=$TMP/kmsg.tail -- --backend vulkan --seconds 1 --yes --json --watch-kernel
+    run ktail SRS_TESTING=1 SRS_TEST_KWATCH_TAIL_S=4 SRS_TEST_KMSG=$TMP/kmsg.tail -- --backend vulkan --seconds 1 --yes --json --watch-kernel
     wait
     want 14 "a reset in the seconds after the load ended still fails the run" 'd["exit"] == 14 and d["kernel_events"][0]["t_s"] > d["seconds"]'
 

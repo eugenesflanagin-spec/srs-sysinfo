@@ -35,6 +35,8 @@
 #   toolline             passes, then a line that merely contains "tool" and "fail"
 #   domain               a ring timeout of the card 10000:03:00.0 (a 5-digit PCI domain) into the made-up kernel log, passes
 #   rostate / roruns     makes the user's state folder / the runs folder read-only (chmod 500), then passes
+#   drift                the made-up card's voltage offset changes to 0 mV behind the search's back (staged and
+#                        committed table), then passes: the pass cannot be confirmed
 # FAKE_STEP_PIDS gets this stand-in's process id (the test ends a "hang" or "gone" one itself).
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
@@ -121,6 +123,11 @@ case "$act" in
     domain)
         sample 0.5
         printf '3,9002,9000000000,-;amdgpu 10000:03:00.0: [drm] *ERROR* ring gfx_0.0.0 timeout, signaled seq=1, emitted seq=3\n' >>"$SRS_TEST_KMSG"
+        run_load; result pass 0 completed 0 ""; exit 0 ;;
+    drift)
+        for f in "$FAKE_SYSFS_ROOT"/sys/class/drm/card0/device/pp_od_clk_voltage "$FAKE_SYSFS_ROOT"/sys/class/drm/card0/device/pp_od_clk_voltage.committed; do
+            [ -f "$f" ] && sed -i '/^OD_VDDGFX_OFFSET:/{n;s/.*/0mV/}' "$f"
+        done
         run_load; result pass 0 completed 0 ""; exit 0 ;;
     rostate) chmod 500 "$XDG_STATE_HOME/srs"; run_load; result pass 0 completed 0 ""; exit 0 ;;
     roruns) chmod 500 "$XDG_STATE_HOME/srs/burner-runs"; run_load; result pass 0 completed 0 ""; exit 0 ;;
