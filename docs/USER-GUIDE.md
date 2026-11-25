@@ -2991,6 +2991,14 @@ status`, `burner agree`, `burner apply`, `burner restore` and `burner plan` (`gp
    limit at the card's own maximum** - there is nothing above it, and SRS never suggests more power (*F* marks
    the factory limit). The line under the rows counts what is staged.
 
+   **Apply this value** (voltage, clock and memory rows): moving a control ticks it. Tick it **without** moving the
+   control to send the value the row shows. Why: the card's file shows the driver's *staged* values, and another
+   program may have staged one without committing it, so "the file shows it" does not always mean "the card runs
+   it". With the box ticked, Apply sends that value and the service commits it. Untick it for "no change" on that
+   row. Every value that goes with Apply gets its warning and, past a rated limit, its typed number - also one the
+   card already shows. The power-limit row has no such box: the power limit is the firmware's own value, and an
+   unchanged one is never sent.
+
    ![Try a setting on a made-up card: -80 mV staged, nothing applied yet](images/burner-try.png)
 
 3. **Look first (optional).** **Show what would change** shows exactly what SRS's GPU service would write for
@@ -3020,9 +3028,12 @@ status`, `burner agree`, `burner apply`, `burner restore` and `burner plan` (`gp
 
 | Button | What it does |
 |---|---|
-| **Go back to how it was...** | Puts back the values the card had right before SRS's first change since the PC started (SRS notes them then, per card). The same warnings as Apply. A value outside SRS's limits - for example LACT's -121 mV below the -110 mV floor - cannot be written back; the dialog says so and puts the others back |
+| **Go back to how it was...** | Puts back the values the card had right before SRS's first change since the PC started (SRS notes them then, per card). Greyed until SRS has made a change: before that there is nothing to go back to. It sends every noted value, also one the card's file already shows (only an unchanged power limit is left out), with the same warnings as Apply. A value outside SRS's limits - for example LACT's -121 mV below the -110 mV floor - cannot be written back; the dialog says so and puts the others back |
 | **Go back to factory settings...** | The driver's own reset (voltage, clock, memory clock and the card's own fan settings), then the factory power limit. Asks first; never undone by SRS |
-| **Go back to LACT's settings...** | Only while LACT runs. SRS runs LACT's own command as you (`lact cli profile set NAME`), so LACT applies its profile again. SRS never edits LACT's file and never restarts its service |
+| **Go back to LACT's settings...** | Only while LACT runs. SRS runs LACT's own command as you (`lact cli profile set -- NAME`, NAME = the profile LACT's file names as in force), so LACT applies its profile again. When LACT's file names no profile (its base settings apply), the button is greyed and the reason is shown beside it: SRS never guesses a profile name. SRS never edits LACT's file and never restarts its service |
+
+While LACT runs, the GPU service refuses **Go back to how it was** and **Go back to factory settings** like any other
+change, unless the administrator allowed tests while LACT runs (then you tick *Test anyway*).
 
 **The warnings, in short.**
 
@@ -3050,7 +3061,7 @@ checks before it sends anything, so most refusals come before a request is even 
 | *Another value in the card's table is outside SRS's limits* (`foreign-value`) | The driver's commit sends its whole table to the card. A value you did not set - usually LACT's undervolt below SRS's floor - would go along, so SRS committed nothing. Include that value, inside the limits, in the same change (the row offers *Stage -110 mV (nearest allowed)*), or go back to factory settings. A power-limit change alone still works |
 | *LACT is running and controls this card* (`lact-running`) | Quit LACT's service first, or - if the administrator allows tests while LACT runs - tick *Test anyway* |
 | *The card is asleep* (`asleep`) | The kernel powered it down to save energy; SRS never wakes a card to change it. Use the card (start a program on it) and try again |
-| *The GPU service's changes are locked* (`no-agreement`) | The administrator has not accepted the agreement for the service: `pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1` |
+| *The GPU service's changes are locked* (`no-agreement`) | The administrator has not accepted the agreement for the service: `pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1` (1 = the agreement's version) |
 | *Outside what the card's driver accepts* (`out-of-range`) | The value is outside the driver's own range for this card |
 | *Below SRS's undervolt floor* / *above SRS's clock ceiling* (`below-floor`, `above-ceiling`) | Moving a limit needs the administrator password and a strong warning (below) |
 | *Another GPU tuning program is running* (`other-service`) | Tux Burner's service or CoreCtrl's helper; two programs must not change one card |
@@ -3076,8 +3087,10 @@ card's maximum): there is no more.
 
 **From the command line.** `sysreport-search burner apply --voltage-offset -80` prints the same warning, checks
 the change the service's way first, and asks on the terminal (type `yes`). Past a rated limit it asks you to type
-the number; scripts pass `--yes` and `--confirm VALUE` (for example `--power-limit 330 --confirm 330 --yes`).
-Without a terminal and without those, nothing is sent. `burner restore start | stock | lact` are the three ways
+the number; scripts pass `--yes` and one `--confirm WHAT=VALUE` per item that needs it (for example
+`--power-limit 330 --confirm power=330 --yes`, `--sclk-offset 650 --confirm clock=650`): each number confirms only its
+own item. Without a terminal and without those, nothing is sent (exit code 2, also when the service would refuse the
+change). Every value you name is sent, also one the card already shows; only an unchanged power limit is left out. `burner restore start | stock | lact` are the three ways
 back. Your agreement first: `burner agree`. Details: [CLI reference](CLI-REFERENCE.md#burner---srs-burner-gpu-tuning).
 
 **The Report view** shows, for every graphics card in the PC:

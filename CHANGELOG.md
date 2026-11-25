@@ -214,15 +214,22 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   graphics card, its power cables and connectors, and the power supply**, and may void the warranty. SRS comes with
   no warranty; you alone are responsible for what you change.
   - **The one-time agreement, per user.** Until you accept "GPU tuning is at your own risk" (what can go wrong,
-    warranty, your responsibility, how to undo), Try a setting shows only the card, the badge and **Unlock GPU
+    warranty, your responsibility, how to undo - in plain words what the go-back buttons can and cannot do: "how it
+    was" exists only after SRS's first change and never puts back a value outside SRS's limits, and the service
+    refuses both while LACT runs unless the administrator allowed it), Try a setting shows only the card, the badge and **Unlock GPU
     tuning...**. Unlocking needs a tick **and** typing `I ACCEPT`; Cancel is the default. Stored in your SRSDEF.ini
     (`GPU Tuning Agreement = 1, DATE`); on the command line `sysreport-search burner agree` (on a terminal; without
     one it refuses and says how), `--show`, `--withdraw`; `burner apply` / `restore` on a terminal show it and ask
     for I ACCEPT first. The administrator's acceptance for the service
     (`srs-burnerd --setup --accept-agreement=1`) is still needed as well; it is the same text (one source for both).
+    The text is version 1 and frozen from here on: any later change of its words gets a new version, asked again.
   - **One row per setting, staged:** voltage offset, core clock offset, highest memory clock, power limit, each with a
     plain line, a slider with its range at both ends, a number box, "now" and "new". **Nothing changes until you
-    press Apply.** A row starts as "no change"; the sliders end at the **limits**: the undervolt floor (−110 mV), the
+    press Apply.** A row starts as "no change"; moving its control stages a value, and its **Apply this value** box
+    stages the value it shows (the card's file shows the driver's *staged* values, so one may never have been
+    committed; with the box ticked Apply sends and commits it). **Every value that goes with Apply is sent**, with its
+    warning and, past a rated limit, its typed number, also one the card already shows; only an unchanged power limit
+    (the firmware's own value) is left out. The sliders end at the **limits**: the undervolt floor (−110 mV), the
     clock ceiling (+1000 MHz, the suggested +500 MHz marked), the driver's memory range, and for the power limit the
     **card's own maximum** - there is nothing above it, and SRS never suggests more power (F marks the factory
     limit). A card that runs a value outside SRS's limits (LACT's −121 mV on the owner's card) shows it as it is,
@@ -251,10 +258,12 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     driver's range, and the others (busy, another tuning program, wrong card, no answer in 30 s: "not known whether
     the card changed").
   - **Three ways back:** **Go back to how it was** (the card's values right before SRS's first change since the PC
-    started, kept per card in your state folder and taken back if the service refused that first change; a value
-    outside SRS's limits is not written back and the dialog says so), **Go back to factory settings...** (the driver's own reset, then the factory power limit), and **Go
-    back to LACT's settings...** (only while LACT runs: LACT's own command `lact cli profile set NAME`, run as you;
-    SRS never edits LACT's file or restarts its service).
+    started, kept per card in your state folder and taken back if the service refused that first change; every noted
+    value is sent; a value outside SRS's limits is not written back and the dialog says so), **Go back to factory
+    settings...** (the driver's own reset, then the factory power limit), and **Go back to LACT's settings...** (only
+    while LACT runs and its file names the profile in force: LACT's own command `lact cli profile set -- NAME`, run as
+    you; with no profile named the button is greyed with the reason beside it - SRS never guesses a name; SRS never
+    edits LACT's file or restarts its service).
   - **"Modified from stock" badge:** an orange bar on the page and an orange dot on the tab whenever the card's
     voltage offset, core clock offset or power limit differs from the driver's defaults - whoever set them (SRS,
     LACT, another program; "(set by LACT)" when LACT's saved values are on the card). Read from the card itself, so
@@ -262,14 +271,19 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     normal colour. The same line is at the top of `burner status` (JSON: `modified_from_stock`, `badge`) and in the
     GPU Information item of saved reports. (The factory memory clock is not known to SRS, so it is not judged.)
   - **Command line:** `sysreport-search burner apply [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ]
-    [--power-limit W] [--override-lact] [--confirm VALUE]... [--yes]` and `burner restore start|stock|lact`. They
+    [--power-limit W] [--override-lact] [--confirm WHAT=VALUE]... [--yes]` and `burner restore start|stock|lact`. They
     print the same warnings, check the change the service's way first, and ask on the terminal; scripts pass `--yes`
-    and, past a rated limit, `--confirm VALUE` (the same number the window makes you type). Without a terminal and
-    without those, nothing is sent (exit code 2); a refusal is exit code 1, in plain words.
+    and, past a rated limit, one `--confirm WHAT=VALUE` per item (`power=350`, `clock=650`, `voltage=-120`: the same
+    number the window makes you type, and it confirms only its own item). Every value named is sent, also one the
+    card shows; only an unchanged power limit is left out. Without a terminal and without those, or when the service
+    would refuse the change, nothing is sent (exit code 2); a refusal by the service is exit code 1, in plain words.
+    Saved reports say "Your Agreement: accepted" without the date.
   - Menu -> Benchmarks & Stress -> **SRS Burner (GPU Tuning)...** (was GPU Tuning (Read-Only)...); `--gui-open=gputune`
     and `gpu-tune ...` still work.
   - **Tested** only on a made-up card, with a stand-in service that records every request and with `srs-burnerd`'s
-    test build on the made-up driver; never on a real GPU. The owner's read-only look at the real card is next
+    test build on the made-up driver, and with a stand-in for LACT's command (named `lact`, first on PATH; in a test
+    SRS refuses any `lact` installed on the system); never on a real GPU, and `lact cli profile set -- NAME` not yet
+    against a real LACT. The owner's read-only look at the real card is next
     (design 6.1, 4-OWNER). Please report what you see on other cards.
   - For developers: `gpu_tune_gui.c` (the page), `burner_warn.c` (the warnings and the refusal words, shared by the
     window and the CLI), `burner_agree.h` (the agreement text, shared with `srs-burnerd`); `gpu_tune.c` gains

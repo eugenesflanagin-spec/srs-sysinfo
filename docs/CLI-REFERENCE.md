@@ -57,8 +57,8 @@ sysreport-search gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [
 sysreport-search burner status [--json] [--pci ADDR | --all] [--wake]          (gpu-tune = burner)
 sysreport-search burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--factory] [--override-lact] [--past-suggested-cap] [--above-factory-power] [--wake] [--json]
 sysreport-search burner agree [--show | --withdraw]                               (3.0)
-sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--override-lact] [--confirm VALUE]... [--yes] [--wake]
-sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm VALUE]... [--yes]
+sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--override-lact] [--confirm WHAT=VALUE]... [--yes] [--wake]
+sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]
 sysreport-search cuda-toolkit [--check|--install|--ask-again|--never-ask]
 sysreport-search update-lists [--list] [--yes]
 sysreport-search ir [--status|--list|--send REMOTE BUTTON|--send-code HEX|--learn [--save REMOTE BUTTON]|--probe|--reset|--export FILE|--import FILE] [--repeat N] [--dry-run] [--yes]
@@ -182,10 +182,10 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         the one-time GPU tuning agreement (at your own risk: damage, warranty, your responsibility); type
         I ACCEPT on a terminal. Until then SRS offers no tuning control
   burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W]
-               [--override-lact] [--confirm VALUE]... [--yes]
+               [--override-lact] [--confirm WHAT=VALUE]... [--yes]
         try a setting through SRS's GPU service (srs-burnerd): a warning for every change, the typed number
         past a rated limit (power above factory, clock above +500 MHz), then one request to the service
-  burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm VALUE]... [--yes]
+  burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]
         go back to how it was / to factory settings / to LACT's settings (LACT's own command, as you)
   burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--factory]
               [--override-lact] [--past-suggested-cap] [--above-factory-power] [--wake] [--json]
@@ -483,8 +483,8 @@ sysreport-search burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset M
                              [--factory] [--override-lact] [--past-suggested-cap] [--above-factory-power] [--wake] [--json]
 sysreport-search burner agree [--show | --withdraw]
 sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W]
-                              [--override-lact] [--confirm VALUE]... [--yes] [--wake]
-sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm VALUE]... [--yes]
+                              [--override-lact] [--confirm WHAT=VALUE]... [--yes] [--wake]
+sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]
 ```
 
 `burner` is the 3.0 name; `gpu-tune` is the same command and keeps working.
@@ -494,8 +494,10 @@ sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] 
 > results without an error. A raised power limit, or anything that makes the card draw more power or run hotter, can
 > **overheat or permanently damage the graphics card, its power cables and connectors, and the power supply**. The
 > card's maker may refuse warranty for damage from running outside factory settings. SRS comes with no warranty
-> (GPL v3, sections 15 and 16): you decide, and you alone are responsible. **To undo:** `burner restore start` or
-> `burner restore stock`, or switch the PC fully off and on.
+> (GPL v3, sections 15 and 16): you decide, and you alone are responsible. **To undo:** `burner restore stock`
+> (factory settings), `burner restore start` (how it was: only after SRS's first change, and never a value outside
+> SRS's limits), or switch the PC fully off and on. While LACT runs, the GPU service refuses both restores unless the
+> administrator allowed tests while LACT runs.
 
 #### `burner status`
 
@@ -628,14 +630,19 @@ terminal or a wrong option.
 
 Changes the values you name **through SRS's GPU service**, after the same warnings as the window:
 
-1. Values the card already shows are left out (the window's rows start as "no change" too).
+1. **Every value you name is sent**, also one the card's file already shows: that file shows the driver's
+   *staged* table, which may never have been committed, and the service stages and commits every value a request
+   names. Only a power limit equal to the card's (the firmware's own value) is left out; with nothing else named,
+   SRS says *Nothing to change* (exit 0).
 2. The service's own checks run first (as `burner plan`): a change it would refuse is **not sent**; the reason is
-   printed and the exit code is 1.
+   printed and the exit code is 2 (nothing was sent).
 3. **The warning for every change:** what can go wrong, what can be damaged, warranty, your responsibility, how to
    undo. A raised power limit names the cable ratings (PCIe 8-pin 150 W, slot 75 W, 12V-2x6 600 W).
-4. **Past a rated limit you type the new number** (on a terminal SRS asks; scripts pass `--confirm VALUE`): a power
-   limit **above the factory limit** (every time the new value is above factory, also when it lowers a higher one),
-   a clock offset **above the suggested cap** (+500 MHz; `+650` or `650`), a voltage offset below your suggested floor.
+4. **Past a rated limit you type the new number** (on a terminal SRS asks; scripts pass `--confirm WHAT=VALUE`,
+   one per item): a power limit **above the factory limit** (`power=W`; every time the new value is above factory,
+   also when it lowers a higher one or equals the card's value next to another change), a clock offset **above the
+   suggested cap** (`clock=MHZ`, +500 MHz; `clock=+650` or `clock=650`), a voltage offset below your suggested floor
+   (`voltage=MV`). Each number confirms only its own item.
 5. **While LACT runs** a change is a test only (LACT puts its own values back at its next apply): it needs
    `--override-lact`, and works only when the administrator allowed it.
 6. The last question ("Send this change to SRS's GPU service now? Type yes"); `--yes` skips it. Without a terminal
@@ -651,16 +658,16 @@ Changes the values you name **through SRS's GPU service**, after the same warnin
 | `--mclk MHZ` | The highest memory clock, inside the driver's range and not below the card's lowest |
 | `--power-limit W` | The power limit in watts. **Never above the card's own maximum** (SRS offers no way past it); above the factory limit the number is typed |
 | `--override-lact` | While LACT runs: "test anyway" (only if the administrator allows it) |
-| `--confirm VALUE` | The typed confirmation, as many as needed (`--confirm 350 --confirm 650`) |
+| `--confirm WHAT=VALUE` | The typed confirmation for one item, as many as needed (`--confirm power=350 --confirm clock=650`). WHAT is `power`, `clock` or `voltage`; a bare number, another WHAT or two for one item is a wrong option (exit 2) |
 | `--yes` | Do not ask the last question |
 | `--pci ADDR`, `--wake` | The card; also read a sleeping one (the service still refuses to change a sleeping card) |
 
 Before the first change since the PC started, SRS notes the card's values as **how it was** (in your state folder,
 `~/.local/state/srs/burner-start-<PCI>.txt`, per card and boot), for `burner restore start`.
 
-**Exit codes:** 0 done (or nothing to change); 1 the service refused or the change failed (or would be refused, so
-nothing was sent); 2 nothing was sent (a wrong option, no agreement, no terminal and no `--yes` / `--confirm`,
-cancelled, no GPU service).
+**Exit codes:** 0 done (or nothing to change); 1 the service refused or the change failed; 2 nothing was sent (a
+wrong option, no agreement, no terminal and no `--yes` / `--confirm`, cancelled, no GPU service, or the service
+would refuse the change: SRS checks first).
 
 **The refusals, in plain words** (the service's code in brackets): another value in the card's table is outside
 SRS's limits, usually LACT's undervolt below the floor - set that value inside the limits in the same change, or go
@@ -674,17 +681,17 @@ changed**, look at `burner status` before trying again (`timeout`).
 
 ```
 $ sysreport-search burner apply --voltage-offset -80
-$ sysreport-search burner apply --power-limit 330 --confirm 330 --yes
-$ sysreport-search burner apply --sclk-offset 650 --confirm 650 --yes
+$ sysreport-search burner apply --power-limit 330 --confirm power=330 --yes
+$ sysreport-search burner apply --sclk-offset 650 --confirm clock=650 --yes
 ```
 
 #### `burner restore` - go back (3.0)
 
 | Command | What it does |
 |---|---|
-| `burner restore start` | **Go back to how it was**: the values the card had right before SRS's first change since the PC started, with the same warnings and confirmations as `apply` (a power limit above factory is typed again). A value outside SRS's limits - such as LACT's -121 mV below the -110 mV floor - is not written back; SRS says so and puts the others back |
+| `burner restore start` | **Go back to how it was**: the values the card had right before SRS's first change since the PC started, with the same warnings and confirmations as `apply` (a power limit above factory is typed again). Every noted value is sent, also one the card's file already shows (only an unchanged power limit is left out); before SRS's first change there is nothing to go back to (exit 0, it says so). A value outside SRS's limits - such as LACT's -121 mV below the -110 mV floor - is not written back; SRS says so and puts the others back |
 | `burner restore stock` (or `factory`) | **Go back to factory settings**: the driver's own reset, then the factory power limit (a short question; `--yes` skips it) |
-| `burner restore lact` | **Go back to LACT's settings**: only while LACT runs. SRS runs LACT's own command as you, `lact cli profile set NAME` (NAME = LACT's active profile), from `/usr/bin` or `/usr/local/bin`. SRS never edits LACT's file and never restarts its service |
+| `burner restore lact` | **Go back to LACT's settings**: only while LACT runs. SRS runs LACT's own command as you, `lact cli profile set -- NAME` (NAME = the profile LACT's file names as in force; with none named, SRS refuses and runs nothing - it never guesses a name), from `/usr/bin` or `/usr/local/bin`. SRS never edits LACT's file and never restarts its service |
 
 Exit codes as for `apply`.
 
@@ -1688,8 +1695,8 @@ Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DD
 | Code | Meaning |
 |---|---|
 | 0 | Success; `find` found matches; `burn` passed |
-| 1 | `find` found no matches; lookup or benchmark failed; `burn` failed; `gpu-top` found no GPU or could not open one; `gpu-tune status` found no graphics card; `burner plan` would be refused; `burner apply` / `restore`: the GPU service refused or the change failed (or would be refused, so nothing was sent); `burner agree`: other words typed |
-| 2 | Usage error (missing or unknown argument, bad value); `find` found no report folder; `burn` had nothing to run; a benchmark was not started (answered No, or no terminal and no `--yes`); `burner apply` / `restore` sent nothing (no agreement, no terminal and no `--yes` / `--confirm`, cancelled, no GPU service); `burner agree` without a terminal |
+| 1 | `find` found no matches; lookup or benchmark failed; `burn` failed; `gpu-top` found no GPU or could not open one; `gpu-tune status` found no graphics card; `burner plan` would be refused; `burner apply` / `restore`: the GPU service refused or the change failed; `burner agree`: other words typed |
+| 2 | Usage error (missing or unknown argument, bad value); `find` found no report folder; `burn` had nothing to run; a benchmark was not started (answered No, or no terminal and no `--yes`); `burner apply` / `restore` sent nothing (no agreement, no terminal and no `--yes` / `--confirm`, cancelled, no GPU service, the service would refuse it, LACT names no profile for `restore lact`); `burner agree` without a terminal |
 | 130 | `burn` stopped with Ctrl+C |
 | 10-15 | `gpu-burn --json` only: 10 stopped, 11 FAIL (compute errors), 12 could not start, 13 ended early, 14 a GPU reset in the kernel log (`--watch-kernel`), 15 the temperature limit - see [`gpu-burn`](#gpu-burn---gpu-burnin) |
 
@@ -1718,7 +1725,7 @@ Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DD
 | `SRS_GPU_SOFTWARE_ONLY=1` | GPU Benchmarks: refuse every Vulkan device that is not a software renderer such as lavapipe (for tests) |
 | `SRS_BURNERD_SOCKET` | SRS Burner (GPU Tuning), only together with `SRS_TESTING=1`: the path of SRS's GPU service socket instead of `/run/srs-burnerd.sock` (for tests: srs-burnerd's test build, a fake service, or a path that does not exist). 3.0: replaces `SRS_TUX_BURNER_SOCKET` |
 | `SRS_TEST_BURNER_SCRIPT`, `SRS_TEST_BURNER_LOG` | Tests only (3.0): the SRS Burner tab's Try a setting page runs the test script line by line (stage values, press buttons, type into and answer its dialogs, screenshots) and writes what the page and every dialog show (texts, buttons, the default button) to the log. Honoured only together with `SRS_TESTING=1`, `SRS_TEST_SYSFS_ROOT` and `SRS_BURNERD_SOCKET`, so never against the real card or service |
-| `SRS_TEST_LACT_CLI` | Tests only (3.0), with `SRS_TESTING=1`: "Go back to LACT's settings" runs this stand-in instead of LACT's `lact`. In any test mode the real LACT is never run |
+| `PATH` (tests) | In any test mode (3.0; `SRS_TESTING=1`, a made-up `/sys`, or the GUI tests' private bus), "Go back to LACT's settings" runs only a stand-in named `lact` found first on `PATH`, never a program installed on the system (under `/usr`, `/bin`, `/sbin`, `/lib*`, `/opt`, `/snap`, `/var/lib/flatpak`, `/nix`, or the same file as `/usr/bin/lact`): the real LACT is never run |
 | `SRS_TEST_SYSFS_ROOT` | GPU Tuning and GPU Burnin's sensors: a folder put in front of `/sys`, `/proc`, `/run`, `/etc` and `/usr` (for tests: a made-up graphics card). With it set and no `SRS_BURNERD_SOCKET`, the real service socket is not used. srs-burnerd's release build ignores it |
 | `SRS_TEST_KMSG`, `SRS_TEST_KWATCH_TAIL_S` | `gpu-burn --watch-kernel`: read this text file instead of `/dev/kmsg`, and watch this many seconds after the load instead of 5 (for tests) |
 | `SUDO_USER`, `PKEXEC_UID` | Used to find whose root-data cache to use when run as root |

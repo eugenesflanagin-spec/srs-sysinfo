@@ -1132,7 +1132,7 @@ values right now". When LACT runs, an orange line reminds you that **LACT owns t
 SRS will not change what LACT has saved.
 
 **Changing Settings** - whether something can be changed now, in plain words: **The GPU Service** (*can change this
-card, inside its limits*, or why not), **Your Agreement** (*accepted on DATE*, or how to accept it: Unlock GPU
+card, inside its limits*, or why not), **Your Agreement** (*accepted* - without the date, as the report may be saved and shared - or how to accept it: Unlock GPU
 tuning... on the Try a setting page, or `sysreport-search burner agree`), and what to do about anything missing:
 
 | What the page says | What it means, and what to do |

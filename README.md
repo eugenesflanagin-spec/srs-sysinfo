@@ -405,7 +405,7 @@ please report what you see, and which card it was.
     srs-gui burner plan [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--factory] ...
                      what SRS's GPU service would write, by its own checks; changes nothing (gpu-tune = burner)
     srs-gui burner agree [--show | --withdraw]   the one-time GPU tuning agreement (type I ACCEPT on a terminal)
-    srs-gui burner apply [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--confirm VALUE]... [--yes]
+    srs-gui burner apply [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--confirm WHAT=VALUE]... [--yes]
                      try a setting through srs-burnerd: a warning for every change, the typed number past a rated limit
     srs-gui burner restore start|stock|lact [--yes]   go back to how it was / factory settings / LACT's settings
     srs-gui gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]
