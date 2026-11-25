@@ -1079,10 +1079,11 @@ the [Benchmark History](#benchmark-history).
 
 **In plain words.** This page shows what your graphics card is **set to right now**: how much voltage is
 taken off (the *undervolt*), how much speed is added (the *overclock*), the top memory speed and the most
-watts the card may draw. It also shows the limits, and whether the two programs that can change these
-settings - **Tux Burner** and **LACT** - are there. **It only shows.** Nothing on this page changes the
-card, and SRS itself never writes to a graphics card. (New in 2.6. It is the first part of GPU tuning in
-SRS; the controls for trying and searching settings come in a later version.)
+watts the card may draw. It also shows the limits, whether **SRS's own GPU service** (`srs-burnerd`) is set
+up, and whether **LACT** (another program that can change these settings) is running. **It only shows.**
+Nothing on this page changes the card, and SRS's window never writes to a graphics card. (New in 2.6. In 3.0
+this page grows into **SRS Burner**, SRS's own GPU tuning; in this development build its service is there but
+only reads, and the controls for trying and searching settings come in a later build.)
 
 Open it: **Benchmarks & Stress -> GPU Tuning** (the tab right after Stress & Burnin), Menu -> Benchmarks &
 Stress -> **GPU Tuning (Read-Only)...**, `srs-gui --gui-open=gputune`, or on the command line
@@ -1094,9 +1095,9 @@ again. It does not refresh by itself, so that it never keeps a graphics card awa
 | Line | Meaning |
 |---|---|
 | **Card** | The kernel's name for the card (`card0`), its PCI address and its driver |
-| **Tux Burner** | Not installed / installed but its service is not running / version and "running" with what it is doing (idle, a profile is active, a search is running) / the service does not serve this user / a version this SRS cannot use |
+| **GPU Service** | SRS's GPU service (`srs-burnerd`): *not installed* / *installed, not set up (or not running)* / *srs-burnerd 2.99.0 running (read-only in this version)* / *running, but it does not serve this user* / *running, but not set up for any user* / a version this SRS cannot use |
 | **LACT** | Running or not; when it runs and a profile is selected, the profile's name |
-| **Settings Back End** | Which part of Tux Burner serves this card: *Tux Burner AMD (OverDrive)* or *Tux Burner NVIDIA*. The line is missing when Tux Burner's service does not know the card |
+| **Settings Back End** | *SRS's GPU service (srs-burnerd), AMD OverDrive, read-only* when the service knows this AMD card. Missing otherwise |
 
 **Now On The Card**
 
@@ -1105,7 +1106,7 @@ again. It does not refresh by itself, so that it never keeps a graphics card awa
 | **Voltage Offset** | Millivolts taken off the GPU's core voltage at every speed. `-110 mV` = 0.110 V less than the factory set. `0 mV` = factory voltage |
 | **Core Clock Offset** | MHz added to (or taken off) the GPU's top speed. `+300 MHz` = an overclock of 300 MHz (RDNA 4 cards) |
 | **Core Clock (Highest)** | RDNA 3 cards have no offset: their table gives the highest core clock in MHz instead |
-| **Memory Clock (Highest)** | The top speed of the video memory in MHz (AMD). NVIDIA cards show a **Memory Clock Offset** instead |
+| **Memory Clock (Highest)** | The top speed of the video memory in MHz (AMD) |
 | **Power Limit** | The most watts the card is allowed to draw |
 | **Set By** | Shown when LACT runs: either "LACT profile "name" (the card is at LACT's saved values)", or in orange that the card is **not** at LACT's saved values right now |
 
@@ -1116,7 +1117,10 @@ moment the page was read (from the card's sensors; missing lines mean the card d
 
 | Line | Meaning |
 |---|---|
-| **Lowest Allowed Voltage Offset** | Tux Burner's *floor*: the deepest undervolt its service will write (-150 mV unless you changed it in Tux Burner). Without Tux Burner's service this line says "kept by Tux Burner (not known without its service)" - SRS does not guess it |
+| **Lowest Allowed Voltage Offset** | SRS Burner's *floor*: the deepest undervolt its service will ever write (default -150 mV). Shown when the GPU service runs and serves you; without it the line says "kept by SRS's GPU service (not known without it)" - SRS does not guess it |
+| **Deepest Suggested Voltage Offset** | The deepest undervolt a search will ever *suggest* (default -110 mV). Deeper values may still be tried by hand later, with a warning |
+| **Highest Allowed Core Clock Offset** | The *ceiling*: the highest clock offset the service will ever write (default +1000 MHz) |
+| **Suggested Core Clock Offset Cap** | Past this (default +500 MHz) SRS will ask before it goes on |
 | **Driver Range, Voltage Offset / Core Clock Offset / Memory Clock / Power Limit** | The lowest and highest value the card's driver itself accepts, and for the power limit the factory setting. **This is what the driver accepts, not what is safe**: a card can hang far inside this range |
 
 **LACT's Saved Values** - shown when LACT's settings file has values for this card: the voltage offset, core
@@ -1129,16 +1133,17 @@ SRS will not change what LACT has saved.
 
 | What the page says | What it means, and what to do |
 |---|---|
-| "Changing GPU settings needs Tux Burner, a separate free program that holds the safety limits. Reading works without it." | Tux Burner is not installed. On Arch Linux install the package `tux-burner` from the AUR; elsewhere see its page (the link is on the tab) |
-| "Tux Burner's service is not running." | Tux Burner is installed, its root service is not. Install the service from Tux Burner's window (one password prompt) or run `sudo tux-burner-cli --install-systemd-service`. SRS does not install it for you |
-| "Tux Burner's service answered: "daemon client uid is not allowed"." | The service serves only the user it was installed for. Install it again while logged in as the user who runs SRS |
-| "This Tux Burner cannot be used by this SRS" | The service speaks another protocol version. Install versions of SRS and Tux Burner that belong together |
-| "Searches from SRS need a newer Tux Burner for: ..." | The service is fine for reading, but lacks safety features the coming search functions will require |
+| "SRS's GPU service (srs-burnerd) is not on this system." | This copy of SRS has no GPU service: the AppImage, or a copy built without `make install-system`. Reading works without it. The packages for Arch, Debian / Ubuntu and Fedora / openSUSE have it |
+| "SRS's GPU service is installed but not set up." | Installing SRS never switches the service on. Run the command shown, `pkexec /usr/lib/srs/srs-burnerd --setup` (one administrator password): it lets you ask the service and switches it on. `--remove` switches it off again. In this version the service only reads, so this only adds the limits to the page |
+| "The GPU service's socket is there, but nobody answers." | The service stopped. `sudo systemctl restart srs-burnerd.socket` starts it again |
+| "SRS's GPU service answered: "this user ... is not allowed ..."" | The service serves only the users it was set up for. Run the set-up command shown while logged in as this user |
+| "... not set up for any user ..." / "... settings file is not safe ..." | Nobody is on the service's list, or its settings file (`/etc/srs-burner/srs-burnerd.conf`) is not owned by root alone: the service then lets **nobody** in, on purpose. Run the set-up command again |
+| "This GPU service cannot be used by this SRS" | The service speaks another protocol version, or something else sits on its socket. The window and the service come in the same package; after an update restart the service: `sudo systemctl restart srs-burnerd.service` |
+| "The GPU service is from SRS ...; this window is SRS ..." | SRS was updated but the running service is the old one. Restart it as shown |
 | "This card has no OverDrive controls SRS can use here." | An AMD card whose driver shows no tuning table: OverDrive is switched on with the kernel option `amdgpu.ppfeaturemask` |
 | "This card uses the older OverDrive table ..." | An older AMD card (before RDNA 3) that lists clock and voltage points instead of offsets. Not supported yet |
-| "NVIDIA cards have no settings SRS can read by itself." | With Tux Burner's service running, its NVIDIA back end reports them here |
-| "This card is asleep ..." | A second graphics card that the kernel powered down to save energy. SRS does not wake it just to read it |
-| "A graphics card in this PC is asleep, so Tux Burner's service was not asked about the cards" | The service numbers the cards its own way, so asking about any card could wake the sleeping one. `sysreport-search gpu-tune status --wake` asks anyway |
+| "NVIDIA cards have no settings SRS can read by itself." | NVIDIA support in SRS's GPU service comes in a later version |
+| "This card is asleep ..." | A second graphics card that the kernel powered down to save energy. Neither SRS nor its service wakes it just to read it; `sysreport-search gpu-tune status --wake` reads it anyway |
 
 **Healthy / typical values.** On a card nobody has tuned: voltage offset `0 mV`, core clock offset `0 MHz`,
 power limit = the factory setting. An example of a tuned card, the one SRS's tests are modelled on (a Radeon
@@ -1148,9 +1153,9 @@ driver ranges `-200 .. 0 mV`, `-500 .. +1000 MHz`, `212 .. 374 W` (factory setti
 **Unusual values and what they suggest.**
 
 - **The card is not at LACT's saved values** while LACT runs: another program changed the card after LACT
-  applied its profile (for example a test in Tux Burner), or LACT has not applied yet. Switching the profile in
-  LACT, or a reboot, puts LACT's values back.
-- **A voltage offset below Tux Burner's floor**, or a clock offset near the top of the driver range: far past
+  applied its profile, or LACT has not applied yet. Switching the profile in LACT, or a reboot, puts LACT's
+  values back.
+- **A voltage offset below the floor (-150 mV)**, or a clock offset near the top of the driver range: far past
   what is usually stable. Expect screen freezes and program crashes under load.
 - **Every setting "not available"** on an AMD card: the driver shows no OverDrive table (see the table above).
 
@@ -1161,26 +1166,28 @@ driver ranges `-200 .. 0 mV`, `-500 .. +1000 MHz`, `212 .. 374 W` (factory setti
 | Voltage offset, clock offset, memory clock, driver ranges | `/sys/class/drm/cardN/device/pp_od_clk_voltage` (amdgpu's OverDrive table) |
 | Power limit and its range, live readings | the card's hwmon folder: `power1_cap`, `power1_cap_min` / `_max` / `_default`, `temp*_input`, `power1_average`, `freq1_input`, `in0_input`, `fan1_input` |
 | The card's name | `/usr/share/libdrm/amdgpu.ids`, else `pci.ids` |
-| Tux Burner | `tburn-cli` on PATH; its service socket `/run/tux-burnerd.sock`, asked two read questions: `status` and `gpu_capabilities` |
+| SRS's GPU service | its socket `/run/srs-burnerd.sock`, asked two read questions: `status` and `gpu_capabilities` (installed = `/usr/lib/srs/srs-burnerd` or `/usr/local/lib/srs/srs-burnerd` is there) |
 | LACT | running = the file `/run/lactd.sock` exists and a `lact` process is alive; saved values from `/etc/lact/config.yaml` |
 
-Nothing is written anywhere. SRS has no code that sends Tux Burner's service a request that changes
-something, it never contacts LACT's service, and it never edits LACT's settings file.
+Nothing is written anywhere. The window sends the GPU service only those two read questions, and the service
+itself has, in this version, no request at all that changes something. SRS never contacts LACT's service and
+never edits LACT's settings file.
 
 **Background.** A graphics chip is shipped with more voltage than most samples need, so that every chip of
 the series works. Taking some of it away (*undervolting*) makes the card cooler, quieter and thriftier at
 the same speed - until it is too little, and the chip starts to compute wrongly or stops answering.
 *Overclocking* raises the top speed and fails the same way. The safe amount differs from card to card,
 which is why it has to be tested, not copied. On Linux the amdgpu driver exposes these settings as one text
-file (the OverDrive table); **LACT** is the usual program for setting them every day, and **Tux Burner** can
-search for the limits of a card step by step, behind safety limits of its own. Tux Burner's root service is
-the only part that writes to the card. SRS shows the result here and brings its own
-[GPU Burnin](#gpu-burnin) as the test that judges a setting.
+file (the OverDrive table); **LACT** is the usual program for setting them every day. SRS 3.0 brings its own
+tuning, **SRS Burner**: the window will plan and show, and only its small root service `srs-burnerd` will
+write to the card, behind safety limits it checks itself (the floor and ceiling above). SRS's own
+[GPU Burnin](#gpu-burnin) will be the test that judges a setting. Earlier versions (2.6, 2.7) asked Tux
+Burner's service instead; SRS Burner replaces it.
 
-Tested on one real card only: this page was built and tested with made-up system files and a fake
-Tux Burner service; on the author's Radeon RX 9070 XT (with LACT) its status was read and showed the same
-settings as LACT, and a real Tux Burner service was not asked. Other AMD generations, NVIDIA, Intel and laptops with two graphics cards may show
-something odd; please report it.
+Tested on one real card only: this page was built and tested with made-up system files, a test build of the
+GPU service and a fake service; on the author's Radeon RX 9070 XT (with LACT) its status was read and showed
+the same settings as LACT. The GPU service itself has not yet run as a real system service. Other AMD
+generations, NVIDIA, Intel and laptops with two graphics cards may show something odd; please report it.
 
 ---
 ## GPU Compute: Vulkan vs HIP vs CUDA vs OpenCL  

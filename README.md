@@ -48,6 +48,7 @@ and a few more), so `sysreport-search --list` shows **560** in all.
 | `sysreport-search` | CLI: `-save` reports in SIV's text format, device-ID lookup, report search, burner, benchmarks |
 | `srs-root` | optional helper (one `pkexec` prompt) that caches root-only data: dmidecode, SPD, SMART, ACPI tables, MSRs, PCI config space, and (2.4) the AMD memory controller registers, the VBIOS image, GPIO pins, RAPL power, EBDA and UEFI tables |
 | `srs-sysreport` | writes a full text report folder (`~/sysreports/...`) that `srs-gui`'s Find searches |
+| `srs-burnerd` | (3.0, in `/usr/lib/srs`) SRS Burner's GPU service: a small root service the GPU Tuning tab asks about the cards; **read-only in this version**, never switched on by installing SRS (see below) |
 
 ## Using it
 
@@ -211,11 +212,11 @@ and a few more), so `sysreport-search --list` shows **560** in all.
     is unchanged.
   - **GPU Tuning (read-only)** (2.6, Benchmarks & Stress page; `sysreport-search gpu-tune status`) - what each
     graphics card is set to right now (voltage offset, core clock offset, highest memory clock, power limit),
-    the driver's ranges, live readings, and whether **Tux Burner** (a separate program that changes GPU
-    settings and holds the safety limits) and **LACT** are installed and running, with LACT's saved values.
-    AMD RDNA 4 and RDNA 3 cards are read from the kernel's files with no other program; NVIDIA through Tux
-    Burner's service. **This version only shows**: no button changes anything and SRS never writes to a
-    graphics card; changing settings comes later, through Tux Burner.
+    the driver's ranges, live readings, and whether **LACT** is installed and running, with LACT's saved
+    values. AMD RDNA 4 and RDNA 3 cards are read from the kernel's files with no other program. Since 3.0 the
+    tab also shows the state and limits of SRS's own GPU service `srs-burnerd` (2.6 / 2.7 asked Tux Burner's
+    service instead). **This version only shows**: no button changes anything and SRS never writes to a
+    graphics card; changing settings comes in a later 3.0 build, through `srs-burnerd`.
   - **NVIDIA CUDA toolkit (optional)** - SRS explains what it is for, asks once before the first
     CUDA run when its runtime compiler (NVRTC) is missing (Install / Not now / Don't ask again),
     and offers it any time under **Options -> NVIDIA CUDA toolkit for GPU tests...** or
@@ -334,6 +335,23 @@ which runs the same read-only `srs-root` collector as root once at every boot, a
 and disk priority, and hands the files to you. SRS itself still runs as your user. Untick to
 disable it. By hand: `sudo systemctl enable --now srs-root@$USER.service` (or `disable`).
 
+**SRS's GPU service (`srs-burnerd`, 3.0 development builds).** SRS 3.0 brings its own GPU tuning, **SRS Burner**.
+Its root part is a small service, `srs-burnerd`, that the GPU Tuning tab and `sysreport-search gpu-tune` ask
+about the cards. In later 3.0 builds it will be the only part of SRS that ever changes a graphics card's
+settings, and it will hold every safety limit. **In this build it only reads**: its version, the cards'
+settings and ranges, live readings, and SRS Burner's limits (lowest voltage offset −150 mV, deepest suggested
+−110 mV, highest core clock offset +1000 MHz, suggested cap +500 MHz). Installing SRS never switches it on.
+To use it (one administrator password):
+
+    pkexec /usr/lib/srs/srs-burnerd --setup        lets you ask it and switches it on
+    pkexec /usr/lib/srs/srs-burnerd --remove       switches it off again
+
+Only the users set up this way may ask it (with nobody set up, nobody gets in, not even root). Without the
+service the GPU Tuning tab reads the card by itself, as before. Details: `man 8 srs-burnerd` and the User
+Guide's GPU Tuning chapter. Tested so far only as its test build on made-up `/sys` files and a scratch socket
+(and read once, read-only, on one RX 9070 XT through `gpu-tune status`); it has not yet run as a real systemd
+service, so the first real start may show bugs - please report what you see.
+
 ## Command line
 
     srs-gui -save                          SIV's default item set to the console
@@ -353,7 +371,7 @@ disable it. By hand: `sudo systemctl enable --now srs-root@$USER.service` (or `d
     srs-gui gpu [--device N] [--seconds S] [--only TESTS] [--list] [--yes]
     srs-gui gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--limit C] [--accept-high-limit] [--yes]
                      [--json] [--json-live] [--watch-kernel]   for programs: JSON result, exit codes 0 / 10-15, GPU resets in the kernel log
-    srs-gui gpu-tune status [--json] [--pci ADDR | --all] [--wake]   GPU Tuning, read-only: what the card is set to, Tux Burner, LACT
+    srs-gui gpu-tune status [--json] [--pci ADDR | --all] [--wake]   GPU Tuning, read-only: what the card is set to, SRS's GPU service, LACT
     srs-gui gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]
     srs-gui cuda-toolkit [--check|--install|--ask-again|--never-ask]   the optional NVIDIA CUDA toolkit
     srs-gui update-lists [--list] [--yes]   newest pci.ids / usb.ids / pnp.ids into ~/.local/share/srs/lists
@@ -387,9 +405,10 @@ stops or turns off: it ends, pauses or re-prioritises processes (never PID 1 or 
 reused PID; another user's process only through a polkit password), turns startup apps on and off in
 your home folder only (never `/etc`; removed entries go to a restorable trash, Undo survives a
 restart), starts and stops services and disconnects sessions. Its GPU tabs only read, and so does
-**GPU Tuning** (2.6): it reads the card's files in `/sys`, sends Tux Burner's service two read requests
-(`status`, `gpu_capabilities`) and reads LACT's settings file; it never contacts LACT's service and
-never writes to a graphics card. **IR Blaster**
+**GPU Tuning** (2.6): it reads the card's files in `/sys`, sends SRS's GPU service `srs-burnerd` two read
+requests (`status`, `gpu_capabilities`) and reads LACT's settings file; it never contacts LACT's service and
+never writes to a graphics card. `srs-burnerd` itself (3.0) only reads in this version and has no request that
+writes. **IR Blaster**
 (2.5) sends infrared only when you press Send or Learn (the command line asks first); it writes only
 IR Remote's codes file, keeping a one-time `.before-srs` copy.
 
@@ -449,9 +468,12 @@ window page has two entries with the same Alt+letter.
 | `bench_gpuburn.c`, `gpu_backend.c`, `gpuburn_vk.c`, `gpuburn_rt.c`, `gpuburn_cl.c`, `gpu_kernels.h` | GPU Burnin and the compute back ends: Vulkan, ROCm / HIP and CUDA (`gpuburn_rt.c`), OpenCL, each loaded with dlopen; GPU sensors from hwmon |
 | `bench_gpucompare.c` | GPU Compute comparison: Vulkan vs HIP vs CUDA vs OpenCL on the same GPU |
 | `kmsg_watch.c` | `gpu-burn --watch-kernel`: reads the kernel log for GPU resets during a run (read only; the pattern table for amdgpu, NVIDIA Xid, i915 / xe) |
-| `gpu_tune.c` | GPU Tuning, the read-only part: the card's OverDrive settings from `/sys`, two read requests to Tux Burner's service socket, LACT's state and saved values; `gpu-tune status` and the GPU Tuning tab |
+| `gpu_tune.c` | GPU Tuning, the read-only part: the card's OverDrive settings from `/sys` (through `burner_card.c`), two read requests to srs-burnerd's socket, LACT's state and saved values; `gpu-tune status` and the GPU Tuning tab |
+| `burner_card.c` | the OverDrive / hwmon / LACT reader shared by the window and srs-burnerd (3.0); never reads a card the kernel has powered down unless asked to wake it |
+| `srs_burnerd.c`, `burnerd_api.c`, `burnerd_req.c`, `srs-burnerd.socket`, `srs-burnerd.service.in` | srs-burnerd, SRS Burner's GPU service (3.0, read-only): socket server and allowed users, the three read answers, the strict request reader; its systemd units |
+| `tests/burnerd-test.sh`, `tests/burnerd_unit.c`, `tests/burnerd_fuzz.c`, `tests/burnerd_corpus/`, `tests/burnerd-client.py` | `make test-burnerd`: srs-burnerd's test build on a made-up `/sys` and a scratch socket as the normal user (refusals, setup / remove with a stand-in systemctl, socket activation, notify), the release build ignoring every test switch, the request reader's checks, a fuzz replay under ASan + UBSan; `make fuzz-burnerd` runs libFuzzer |
 | `tests/gpu-burn-json-test.sh`, `tests/kmsg_fixtures/` | `gpu-burn --json` / `--watch-kernel` on lavapipe, the fake GPU runtime and made-up kernel log lines (no GPU) |
-| `tests/gpu-tune-test.sh`, `tests/fake-tux-burnerd.py` | GPU Tuning against a made-up `/sys` and a fake Tux Burner service (no GPU, no real service, nothing written), Xvfb GUI check; `make test-asan` runs its command-line part under AddressSanitizer + UBSan |
+| `tests/gpu-tune-test.sh`, `tests/fake-srs-burnerd.py` | GPU Tuning against a made-up `/sys`, srs-burnerd's test build and a fake service for the odd answers (no GPU, no real service, nothing written), Xvfb GUI check; `make test-asan` runs its command-line part under AddressSanitizer + UBSan |
 | `tests/gpucompare-child-test.sh` | the GPU Compute comparison's own process on lavapipe under Xvfb: a crash made on purpose, a normal run, Stop, a back end that crashes while starting, a decimal-comma language |
 | `cpu_clock.c` | the measured base clock (BCLK / eCLK) behind the CPU speed lines (2.6) |
 | `srs-root.sh`, `srs-root@.service`, `tests/srs-root-args-test.sh` | the root helper and its boot unit; the test checks its argument and root checks, a dry run and the hand-over step as a normal user on throw-away folders (never as root, never a real collection) |
@@ -532,10 +554,11 @@ elksmart-comm by Přemysl Eric Janouch (0BSD, <https://git.janouch.name/p/usb-dr
 file, wording and udev rule follow IR Remote (MIT, the same author as SRS). Details:
 [CREDITS.md](CREDITS.md).
 
-GPU Tuning (2.6) is SRS's own C code; it ships and copies nothing from the programs it reads. It talks to
-**Tux Burner** (<https://github.com/eugenesflanagin-spec/tux-burner>, GPL-3.0-or-later, the author's own
-fork of PenguinBurner by jpietek) through two read requests to its service, and reads the settings file of
-**LACT** by Ilya Zlobintsev (MIT, <https://github.com/ilya-zlobintsev/LACT>). `gpu-burn --watch-kernel`
+GPU Tuning (2.6) and SRS's GPU service `srs-burnerd` (3.0) are SRS's own C code; they ship and copy nothing
+from the programs they read. `srs-burnerd`'s socket rules and answer shape follow the service of **Tux Burner**
+(<https://github.com/eugenesflanagin-spec/tux-burner>, GPL-3.0-or-later, the author's own fork of PenguinBurner
+by jpietek); the code is new C. GPU Tuning reads the settings file of **LACT** by Ilya Zlobintsev (MIT,
+<https://github.com/ilya-zlobintsev/LACT>). `gpu-burn --watch-kernel`
 looks for the amdgpu driver's reset messages and NVIDIA's documented Xid lines. Details:
 [CREDITS.md](CREDITS.md).
 

@@ -131,8 +131,8 @@ with a USB infrared dongle.</li>
 graphics card (a GPU view modelled on amdgpu_top).</li>
 <li><strong>GPU Tuning</strong> (2.6, read-only) - what your graphics
 card is set to right now (undervolt, overclock, power limit), its
-limits, and whether Tux Burner and LACT are installed. It only shows;
-changing settings comes in a later version (<a
+limits, and whether SRS's own GPU service (3.0) and LACT are there. It
+only shows; changing settings comes in a later version (<a
 href="#user-guide--923-gpu-tuning-read-only">9.23</a>).</li>
 </ul>
 <p>Its main window puts everything in one place: an
@@ -168,7 +168,9 @@ disconnecting a session - each only when you click, and each asks first
 before it ends, stops or turns off anything. The Big Top's GPU tabs only
 read, and so does the GPU Tuning tab (2.6, <a
 href="#user-guide--923-gpu-tuning-read-only">9.23</a>): it never writes to a
-graphics card.</p>
+graphics card. SRS 3.0 adds a small root service for GPU tuning,
+<code>srs-burnerd</code>; in this development build it only reads too,
+and installing SRS never switches it on.</p>
 <h2 id="user-guide--2-who-it-is-for">2. Who it is for</h2>
 <ul>
 <li><strong>Beginners</strong> who want to know what hardware they have
@@ -216,7 +218,9 @@ other distributions use similar names):</p>
 </tr>
 <tr>
 <td><code>polkit</code></td>
-<td>The password prompt for <code>srs-root</code></td>
+<td>The password prompt for <code>srs-root</code>, and for setting up
+SRS's GPU service <code>srs-burnerd</code> (<a
+href="#user-guide--923-gpu-tuning-read-only">9.23</a>)</td>
 </tr>
 <tr>
 <td><code>dmidecode</code></td>
@@ -311,7 +315,10 @@ sudo cp -r usr/bin usr/share /usr/local/     # install for all users</code></pre
 <p>The optional boot-time unit (see <a
 href="#user-guide--53-refresh-root-data-at-boot">5.3</a>) expects
 <code>/usr/bin/srs-root</code>. <code>INSTALL.txt</code> in the tarball
-shows how to point it at <code>/usr/local/bin</code> instead.</p>
+shows how to point it at <code>/usr/local/bin</code> instead, and how to
+put SRS's GPU service (<code>srs-burnerd</code>, <a
+href="#user-guide--923-gpu-tuning-read-only">9.23</a>) in a root-owned place if you
+want it.</p>
 <p>Run-time needs: glibc 2.38+, GTK 3, GLib, Pango, Cairo, and
 <strong>hwdata</strong> (the PCI / USB name lists in
 <code>/usr/share/hwdata</code>). Debian/Ubuntu:
@@ -3116,13 +3123,16 @@ dongle.</li>
 <li>GPU Tuning (2.6, <a href="#user-guide--923-gpu-tuning-read-only">9.23</a>) and
 <code>gpu-burn --json</code> / <code>--watch-kernel</code> (<a
 href="#user-guide--918-gpu-burnin">9.18</a>): built and tested on made-up system
-files, a stand-in for Tux Burner's service, a software renderer, a fake
-GPU runtime and made-up kernel log lines. On a real card (Radeon RX 9070
-XT) <code>gpu-tune status</code> was read and matched what LACT shows,
-and <code>gpu-burn --json --watch-kernel</code> passed one run; the
-watch has never seen a real GPU reset, and a real Tux Burner service was
-not asked. NVIDIA, Intel, older AMD cards and laptops with two cards are
-untested.</li>
+files, a stand-in for the GPU service, a software renderer, a fake GPU
+runtime and made-up kernel log lines. On a real card (Radeon RX 9070 XT)
+<code>gpu-tune status</code> was read and matched what LACT shows, and
+<code>gpu-burn --json --watch-kernel</code> passed one run; the watch
+has never seen a real GPU reset. NVIDIA, Intel, older AMD cards and
+laptops with two cards are untested.</li>
+<li>SRS's GPU service <code>srs-burnerd</code> (3.0 development builds,
+<a href="#user-guide--923-gpu-tuning-read-only">9.23</a>): tested only as its test
+build, on made-up system files with its socket in a scratch folder, as a
+normal user. It has not yet run as a real system service.</li>
 </ul>
 <p><strong>Things to know about the GPU tests:</strong></p>
 <ul>
@@ -4982,13 +4992,15 @@ on). If you are not sure what a method does, do not run it.</p>
 <p><strong>In plain words:</strong> a page that shows what your graphics
 card is <strong>set to right now</strong> - how much voltage is taken
 off, how much speed is added, the top memory speed and the most watts it
-may draw - together with the limits and with the two programs that can
-change those settings, <strong>Tux Burner</strong> and
-<strong>LACT</strong>. New in 2.6. <strong>It only shows. Nothing on
-this page changes the card, and SRS itself never writes to a graphics
-card.</strong> It is the first part of GPU tuning in SRS: the controls
-for trying a setting and for searching for a safe undervolt or overclock
-come in a later version.</p>
+may draw - together with the limits, with <strong>SRS's own GPU
+service</strong> (<code>srs-burnerd</code>, new in 3.0) and with
+<strong>LACT</strong>, the program many people use to set these values.
+New in 2.6. <strong>It only shows. Nothing on this page changes the
+card, and SRS's window never writes to a graphics card.</strong> In SRS
+3.0 this page grows into <strong>SRS Burner</strong>, SRS's own GPU
+tuning: the controls for trying a setting and for searching for a safe
+undervolt or overclock come in a later 3.0 build, and they will work
+only through the GPU service.</p>
 <p>Open: <strong>Benchmarks &amp; Stress -&gt; GPU Tuning</strong> (the
 tab right after Stress &amp; Burnin), Menu -&gt; Benchmarks &amp; Stress
 -&gt; <strong>GPU Tuning (Read-Only)...</strong>, or
@@ -5033,10 +5045,21 @@ heat, less power, less fan noise; too much makes it unstable</td>
 <code>/sys</code>)</td>
 </tr>
 <tr>
-<td><strong>Tux Burner</strong></td>
-<td>A separate free program for GPU tuning. Its small root service is
-the only thing that writes to the card, and it holds the safety
-limits</td>
+<td><strong>SRS Burner</strong></td>
+<td>SRS 3.0's own GPU tuning: this page and, later, its controls and
+searches</td>
+</tr>
+<tr>
+<td><strong>GPU service (<code>srs-burnerd</code>)</strong></td>
+<td>SRS Burner's small helper that runs as root in the background. The
+page asks it about the cards. In later builds it will be the only part
+of SRS that writes to a card, and it holds the safety limits. <strong>In
+this build it only reads</strong></td>
+</tr>
+<tr>
+<td><strong>Floor / ceiling</strong></td>
+<td>The deepest undervolt (-150 mV) and the highest clock offset (+1000
+MHz) the service will ever write</td>
 </tr>
 <tr>
 <td><strong>LACT</strong></td>
@@ -5048,9 +5071,10 @@ curves</td>
 <p><strong>What the page shows,</strong> for every graphics card in the
 PC:</p>
 <ol type="1">
-<li><strong>The card</strong>, and one line each for <strong>Tux
-Burner</strong> (installed? its service running? which version?) and
-<strong>LACT</strong> (running? which profile is active?).</li>
+<li><strong>The card</strong>, and one line each for the <strong>GPU
+Service</strong> (not installed? not set up? running? does it serve
+you?) and <strong>LACT</strong> (running? which profile is
+active?).</li>
 <li><strong>Now On The Card</strong> - voltage offset, core clock
 offset, highest memory clock and power limit as they are at this moment,
 and, when LACT runs, whether these are LACT's saved values.</li>
@@ -5058,10 +5082,13 @@ and, when LACT runs, whether these are LACT's saved values.</li>
 clock, voltage, fan, as they were when the page was read (press
 <strong>Refresh</strong> or F5 to read again; the page does not refresh
 by itself).</li>
-<li><strong>Limits</strong> - the deepest undervolt Tux Burner's service
-will write (its <em>floor</em>), and the ranges the card's driver
-accepts. The driver's range is <strong>not</strong> a safe range: a card
-can freeze far inside it.</li>
+<li><strong>Limits</strong> - with the GPU service running: the deepest
+undervolt it will write (its <em>floor</em>, -150 mV), the deepest a
+search will suggest (-110 mV), the highest clock offset it will write
+(its <em>ceiling</em>, +1000 MHz) and the point past which SRS will ask
+first (+500 MHz). Always: the ranges the card's driver accepts. The
+driver's range is <strong>not</strong> a safe range: a card can freeze
+far inside it.</li>
 <li><strong>LACT's Saved Values</strong> for this card, with anything
 the card is not at marked in orange.</li>
 <li><strong>Changing Settings</strong> - what is missing before a
@@ -5081,7 +5108,7 @@ explains every line.</p>
 <tr>
 <td>AMD, RDNA 4 (RX 9000) with OverDrive switched on</td>
 <td>Everything, read straight from the kernel's files - no other program
-needed</td>
+needed; the limits too when the GPU service runs</td>
 </tr>
 <tr>
 <td>AMD, RDNA 3 (RX 7000) with OverDrive switched on</td>
@@ -5100,8 +5127,8 @@ the kernel option <code>amdgpu.ppfeaturemask</code></td>
 </tr>
 <tr>
 <td>NVIDIA</td>
-<td>The values Tux Burner's NVIDIA back end reports, when Tux Burner's
-service runs; otherwise a note</td>
+<td>A note: SRS cannot read NVIDIA tuning values by itself; NVIDIA
+support in the GPU service comes later</td>
 </tr>
 <tr>
 <td>Intel and others</td>
@@ -5109,43 +5136,83 @@ service runs; otherwise a note</td>
 </tr>
 <tr>
 <td>A second card that is asleep</td>
-<td>Named, not read: SRS does not wake a card just to look at it. While
-it sleeps, Tux Burner's service is not asked about any card either (the
-question could wake it)</td>
+<td>Named, not read: neither SRS nor its service wakes a card just to
+look at it (<code>gpu-tune status --wake</code> does)</td>
 </tr>
 </tbody>
 </table>
-<p><strong>Without Tux Burner</strong> the page still works: reading
-needs no other program. It then says "Changing GPU settings needs Tux
-Burner, a separate free program that holds the safety limits. Reading
-works without it." and how to get it (Arch Linux: the package
-<code>tux-burner</code> from the AUR). If Tux Burner is installed but
-its service is not, the page gives the one command that installs the
-service; SRS does not install it for you.</p>
+<p><strong>Without the GPU service</strong> the page works as it did in
+2.6 and 2.7: reading needs no other program. It says whether the service
+is missing (the AppImage has none) or installed but not set up, and
+gives the one command that sets it up.</p>
 <p><strong>With LACT running</strong> an orange line says so: LACT owns
 the card's settings, and SRS will never change what LACT has saved. If
 the page says the card is <em>not</em> at LACT's saved values, something
 else changed the card after LACT applied its profile; switching the
 profile in LACT, or a reboot, puts LACT's values back.</p>
+<p><strong>SRS's GPU service (<code>srs-burnerd</code>), step by
+step.</strong></p>
+<p><em>In plain words.</em> Changing a graphics card's voltage or clocks
+needs root. SRS keeps its window and command line as your normal user,
+and gives that one job to a small, separate service: the window asks,
+the service checks and (later) writes. That way every safety limit lives
+in one place that no other program can skip.</p>
+<p><em>Setting it up</em> (optional; in this build it only adds the
+limits to the page):</p>
+<ol type="1">
+<li>Install SRS from a package (Arch, Debian / Ubuntu, Fedora /
+openSUSE). The package puts the service on the disk but <strong>switches
+nothing on</strong>.</li>
+<li>In a terminal, as yourself:
+<code>pkexec /usr/lib/srs/srs-burnerd --setup</code>. Enter the
+administrator password once. This writes you onto the service's list of
+allowed users and switches the service on.</li>
+<li>Press <strong>Refresh</strong> on the GPU Tuning tab: the
+<strong>GPU Service</strong> line says <em>running (read-only in this
+version)</em>, and <strong>Limits</strong> shows the floor and
+ceiling.</li>
+</ol>
+<p>To switch it off again:
+<code>pkexec /usr/lib/srs/srs-burnerd --remove</code>. To let another
+user in, that user runs the set-up command too;
+<code>--remove --user NAME</code> takes one user off the list.</p>
+<p><em>What it can and cannot do in this build.</em> It answers three
+questions - "what are you?", "what can these cards do?", "what do their
+sensors read?" - and nothing else. It has no request that changes a
+card. It answers only the users on its list (in
+<code>/etc/srs-burner/srs-burnerd.conf</code>); with nobody on the list
+it answers nobody, not even root. It never wakes a card the kernel has
+powered down. It runs with no special rights beyond being root, no
+network and a read-only view of the disk. Full details:
+<code>man 8 srs-burnerd</code>.</p>
+<p><em>If something is wrong,</em> the <strong>Changing
+Settings</strong> part says what, in plain words (not set up, not
+allowed, the service is from another SRS version and needs a restart,
+...); the <a href="#sections-tools--gpu-tuning">Section Reference</a>
+lists every message with what to do.</p>
+<p><em>Tux Burner.</em> SRS 2.6 and 2.7 asked Tux Burner's service here.
+SRS 3.0 brings its own instead (SRS Burner replaces Tux Burner), so the
+page no longer asks Tux Burner at all. If Tux Burner's service is still
+running, <code>srs-burnerd --setup</code> mentions it.</p>
 <p><strong>What SRS does and does not do here.</strong></p>
 <ul>
-<li>It <strong>reads</strong> the kernel's files, asks Tux Burner's
-service two read questions ("what is your status?" and "what can this
-card do?") and reads LACT's settings file.</li>
-<li>It <strong>never</strong> writes to the card, never sends Tux
-Burner's service a request that changes something, never contacts LACT's
-service, never edits LACT's file, and never runs Tux Burner's command
-line tool.</li>
-<li>A value it cannot know is left empty ("not available", "kept by Tux
-Burner"), not guessed.</li>
+<li>The window <strong>reads</strong> the kernel's files, asks the GPU
+service two read questions ("what is your status?" and "what can these
+cards do?") and reads LACT's settings file.</li>
+<li>It <strong>never</strong> writes to the card, never contacts LACT's
+service and never edits LACT's file. The service itself, in this build,
+has no request that writes.</li>
+<li>A value it cannot know is left empty ("not available", "kept by
+SRS's GPU service"), not guessed.</li>
 </ul>
 <p><strong>Tested on one real card only.</strong> I built and tested
-this page with made-up system files and a stand-in for Tux Burner's
-service. On my own card (Radeon RX 9070 XT, with LACT)
-<code>gpu-tune status</code> was read and showed the same settings as
-LACT; a real Tux Burner service was not asked. Other AMD generations,
-NVIDIA, Intel and laptops with two graphics cards may show something
-odd; if you see it, please open an issue with what the page showed.</p>
+this page with made-up system files, a test build of the GPU service and
+a stand-in for odd answers. On my own card (Radeon RX 9070 XT, with
+LACT) <code>gpu-tune status</code> was read and showed the same settings
+as LACT. The GPU service has not yet run as a real system service on any
+PC. Other AMD generations, NVIDIA, Intel and laptops with two graphics
+cards may show something odd; if you see it, please open an issue with
+what the page showed.</p>
 <h2 id="user-guide--10-options">10. Options</h2>
 <p><strong>Menu -&gt; Options</strong> (in the main window's menu, the
 classic Menu and the tray's SRS Menu). All are saved in
@@ -6374,10 +6441,11 @@ look.</td>
 2.4 one (for comparing) (<a href="#user-guide--918-gpu-burnin">9.18</a>).</td>
 </tr>
 <tr>
-<td><code>SRS_TUX_BURNER_SOCKET=path</code></td>
-<td>GPU Tuning asks Tux Burner's service at this socket instead of
-<code>/run/tux-burnerd.sock</code> (tests) (<a
-href="#user-guide--923-gpu-tuning-read-only">9.23</a>).</td>
+<td><code>SRS_BURNERD_SOCKET=path</code></td>
+<td>GPU Tuning asks SRS's GPU service at this socket instead of
+<code>/run/srs-burnerd.sock</code> (tests) (<a
+href="#user-guide--923-gpu-tuning-read-only">9.23</a>). (3.0: replaces
+<code>SRS_TUX_BURNER_SOCKET</code>.)</td>
 </tr>
 <tr>
 <td><code>SRS_GPU_WAVE=32</code></td>
@@ -32936,13 +33004,15 @@ href="#sections-tools--benchmark-history">Benchmark History</a>.</p>
 card is <strong>set to right now</strong>: how much voltage is taken off
 (the <em>undervolt</em>), how much speed is added (the
 <em>overclock</em>), the top memory speed and the most watts the card
-may draw. It also shows the limits, and whether the two programs that
-can change these settings - <strong>Tux Burner</strong> and
-<strong>LACT</strong> - are there. <strong>It only shows.</strong>
-Nothing on this page changes the card, and SRS itself never writes to a
-graphics card. (New in 2.6. It is the first part of GPU tuning in SRS;
-the controls for trying and searching settings come in a later
-version.)</p>
+may draw. It also shows the limits, whether <strong>SRS's own GPU
+service</strong> (<code>srs-burnerd</code>) is set up, and whether
+<strong>LACT</strong> (another program that can change these settings)
+is running. <strong>It only shows.</strong> Nothing on this page changes
+the card, and SRS's window never writes to a graphics card. (New in 2.6.
+In 3.0 this page grows into <strong>SRS Burner</strong>, SRS's own GPU
+tuning; in this development build its service is there but only reads,
+and the controls for trying and searching settings come in a later
+build.)</p>
 <p>Open it: <strong>Benchmarks &amp; Stress -&gt; GPU Tuning</strong>
 (the tab right after Stress &amp; Burnin), Menu -&gt; Benchmarks &amp;
 Stress -&gt; <strong>GPU Tuning (Read-Only)...</strong>,
@@ -32967,11 +33037,12 @@ the card's name.</p>
 and its driver</td>
 </tr>
 <tr>
-<td><strong>Tux Burner</strong></td>
-<td>Not installed / installed but its service is not running / version
-and "running" with what it is doing (idle, a profile is active, a search
-is running) / the service does not serve this user / a version this SRS
-cannot use</td>
+<td><strong>GPU Service</strong></td>
+<td>SRS's GPU service (<code>srs-burnerd</code>): <em>not installed</em>
+/ <em>installed, not set up (or not running)</em> / <em>srs-burnerd
+2.99.0 running (read-only in this version)</em> / <em>running, but it
+does not serve this user</em> / <em>running, but not set up for any
+user</em> / a version this SRS cannot use</td>
 </tr>
 <tr>
 <td><strong>LACT</strong></td>
@@ -32980,9 +33051,8 @@ profile's name</td>
 </tr>
 <tr>
 <td><strong>Settings Back End</strong></td>
-<td>Which part of Tux Burner serves this card: <em>Tux Burner AMD
-(OverDrive)</em> or <em>Tux Burner NVIDIA</em>. The line is missing when
-Tux Burner's service does not know the card</td>
+<td><em>SRS's GPU service (srs-burnerd), AMD OverDrive, read-only</em>
+when the service knows this AMD card. Missing otherwise</td>
 </tr>
 </tbody>
 </table>
@@ -33013,8 +33083,7 @@ clock in MHz instead</td>
 </tr>
 <tr>
 <td><strong>Memory Clock (Highest)</strong></td>
-<td>The top speed of the video memory in MHz (AMD). NVIDIA cards show a
-<strong>Memory Clock Offset</strong> instead</td>
+<td>The top speed of the video memory in MHz (AMD)</td>
 </tr>
 <tr>
 <td><strong>Power Limit</strong></td>
@@ -33043,10 +33112,25 @@ not report them).</p>
 <tbody>
 <tr>
 <td><strong>Lowest Allowed Voltage Offset</strong></td>
-<td>Tux Burner's <em>floor</em>: the deepest undervolt its service will
-write (-150 mV unless you changed it in Tux Burner). Without Tux
-Burner's service this line says "kept by Tux Burner (not known without
-its service)" - SRS does not guess it</td>
+<td>SRS Burner's <em>floor</em>: the deepest undervolt its service will
+ever write (default -150 mV). Shown when the GPU service runs and serves
+you; without it the line says "kept by SRS's GPU service (not known
+without it)" - SRS does not guess it</td>
+</tr>
+<tr>
+<td><strong>Deepest Suggested Voltage Offset</strong></td>
+<td>The deepest undervolt a search will ever <em>suggest</em> (default
+-110 mV). Deeper values may still be tried by hand later, with a
+warning</td>
+</tr>
+<tr>
+<td><strong>Highest Allowed Core Clock Offset</strong></td>
+<td>The <em>ceiling</em>: the highest clock offset the service will ever
+write (default +1000 MHz)</td>
+</tr>
+<tr>
+<td><strong>Suggested Core Clock Offset Cap</strong></td>
+<td>Past this (default +500 MHz) SRS will ask before it goes on</td>
 </tr>
 <tr>
 <td><strong>Driver Range, Voltage Offset / Core Clock Offset / Memory
@@ -33077,34 +33161,50 @@ something, in plain words:</p>
 </thead>
 <tbody>
 <tr>
-<td>"Changing GPU settings needs Tux Burner, a separate free program
-that holds the safety limits. Reading works without it."</td>
-<td>Tux Burner is not installed. On Arch Linux install the package
-<code>tux-burner</code> from the AUR; elsewhere see its page (the link
-is on the tab)</td>
+<td>"SRS's GPU service (srs-burnerd) is not on this system."</td>
+<td>This copy of SRS has no GPU service: the AppImage, or a copy built
+without <code>make install-system</code>. Reading works without it. The
+packages for Arch, Debian / Ubuntu and Fedora / openSUSE have it</td>
 </tr>
 <tr>
-<td>"Tux Burner's service is not running."</td>
-<td>Tux Burner is installed, its root service is not. Install the
-service from Tux Burner's window (one password prompt) or run
-<code>sudo tux-burner-cli --install-systemd-service</code>. SRS does not
-install it for you</td>
+<td>"SRS's GPU service is installed but not set up."</td>
+<td>Installing SRS never switches the service on. Run the command shown,
+<code>pkexec /usr/lib/srs/srs-burnerd --setup</code> (one administrator
+password): it lets you ask the service and switches it on.
+<code>--remove</code> switches it off again. In this version the service
+only reads, so this only adds the limits to the page</td>
 </tr>
 <tr>
-<td>"Tux Burner's service answered: "daemon client uid is not
-allowed"."</td>
-<td>The service serves only the user it was installed for. Install it
-again while logged in as the user who runs SRS</td>
+<td>"The GPU service's socket is there, but nobody answers."</td>
+<td>The service stopped.
+<code>sudo systemctl restart srs-burnerd.socket</code> starts it
+again</td>
 </tr>
 <tr>
-<td>"This Tux Burner cannot be used by this SRS"</td>
-<td>The service speaks another protocol version. Install versions of SRS
-and Tux Burner that belong together</td>
+<td>"SRS's GPU service answered: "this user ... is not allowed
+...""</td>
+<td>The service serves only the users it was set up for. Run the set-up
+command shown while logged in as this user</td>
 </tr>
 <tr>
-<td>"Searches from SRS need a newer Tux Burner for: ..."</td>
-<td>The service is fine for reading, but lacks safety features the
-coming search functions will require</td>
+<td>"... not set up for any user ..." / "... settings file is not safe
+..."</td>
+<td>Nobody is on the service's list, or its settings file
+(<code>/etc/srs-burner/srs-burnerd.conf</code>) is not owned by root
+alone: the service then lets <strong>nobody</strong> in, on purpose. Run
+the set-up command again</td>
+</tr>
+<tr>
+<td>"This GPU service cannot be used by this SRS"</td>
+<td>The service speaks another protocol version, or something else sits
+on its socket. The window and the service come in the same package;
+after an update restart the service:
+<code>sudo systemctl restart srs-burnerd.service</code></td>
+</tr>
+<tr>
+<td>"The GPU service is from SRS ...; this window is SRS ..."</td>
+<td>SRS was updated but the running service is the old one. Restart it
+as shown</td>
 </tr>
 <tr>
 <td>"This card has no OverDrive controls SRS can use here."</td>
@@ -33119,20 +33219,14 @@ points instead of offsets. Not supported yet</td>
 </tr>
 <tr>
 <td>"NVIDIA cards have no settings SRS can read by itself."</td>
-<td>With Tux Burner's service running, its NVIDIA back end reports them
-here</td>
+<td>NVIDIA support in SRS's GPU service comes in a later version</td>
 </tr>
 <tr>
 <td>"This card is asleep ..."</td>
 <td>A second graphics card that the kernel powered down to save energy.
-SRS does not wake it just to read it</td>
-</tr>
-<tr>
-<td>"A graphics card in this PC is asleep, so Tux Burner's service was
-not asked about the cards"</td>
-<td>The service numbers the cards its own way, so asking about any card
-could wake the sleeping one.
-<code>sysreport-search gpu-tune status --wake</code> asks anyway</td>
+Neither SRS nor its service wakes it just to read it;
+<code>sysreport-search gpu-tune status --wake</code> reads it
+anyway</td>
 </tr>
 </tbody>
 </table>
@@ -33147,11 +33241,10 @@ driver ranges <code>-200 .. 0 mV</code>, <code>-500 .. +1000 MHz</code>,
 <p><strong>Unusual values and what they suggest.</strong></p>
 <ul>
 <li><strong>The card is not at LACT's saved values</strong> while LACT
-runs: another program changed the card after LACT applied its profile
-(for example a test in Tux Burner), or LACT has not applied yet.
-Switching the profile in LACT, or a reboot, puts LACT's values
-back.</li>
-<li><strong>A voltage offset below Tux Burner's floor</strong>, or a
+runs: another program changed the card after LACT applied its profile,
+or LACT has not applied yet. Switching the profile in LACT, or a reboot,
+puts LACT's values back.</li>
+<li><strong>A voltage offset below the floor (-150 mV)</strong>, or a
 clock offset near the top of the driver range: far past what is usually
 stable. Expect screen freezes and program crashes under load.</li>
 <li><strong>Every setting "not available"</strong> on an AMD card: the
@@ -33185,10 +33278,11 @@ OverDrive table)</td>
 <code>pci.ids</code></td>
 </tr>
 <tr>
-<td>Tux Burner</td>
-<td><code>tburn-cli</code> on PATH; its service socket
-<code>/run/tux-burnerd.sock</code>, asked two read questions:
-<code>status</code> and <code>gpu_capabilities</code></td>
+<td>SRS's GPU service</td>
+<td>its socket <code>/run/srs-burnerd.sock</code>, asked two read
+questions: <code>status</code> and <code>gpu_capabilities</code>
+(installed = <code>/usr/lib/srs/srs-burnerd</code> or
+<code>/usr/local/lib/srs/srs-burnerd</code> is there)</td>
 </tr>
 <tr>
 <td>LACT</td>
@@ -33198,9 +33292,10 @@ OverDrive table)</td>
 </tr>
 </tbody>
 </table>
-<p>Nothing is written anywhere. SRS has no code that sends Tux Burner's
-service a request that changes something, it never contacts LACT's
-service, and it never edits LACT's settings file.</p>
+<p>Nothing is written anywhere. The window sends the GPU service only
+those two read questions, and the service itself has, in this version,
+no request at all that changes something. SRS never contacts LACT's
+service and never edits LACT's settings file.</p>
 <p><strong>Background.</strong> A graphics chip is shipped with more
 voltage than most samples need, so that every chip of the series works.
 Taking some of it away (<em>undervolting</em>) makes the card cooler,
@@ -33210,17 +33305,20 @@ the chip starts to compute wrongly or stops answering.
 safe amount differs from card to card, which is why it has to be tested,
 not copied. On Linux the amdgpu driver exposes these settings as one
 text file (the OverDrive table); <strong>LACT</strong> is the usual
-program for setting them every day, and <strong>Tux Burner</strong> can
-search for the limits of a card step by step, behind safety limits of
-its own. Tux Burner's root service is the only part that writes to the
-card. SRS shows the result here and brings its own <a
-href="#sections-tools--gpu-burnin">GPU Burnin</a> as the test that judges a setting.</p>
+program for setting them every day. SRS 3.0 brings its own tuning,
+<strong>SRS Burner</strong>: the window will plan and show, and only its
+small root service <code>srs-burnerd</code> will write to the card,
+behind safety limits it checks itself (the floor and ceiling above).
+SRS's own <a href="#sections-tools--gpu-burnin">GPU Burnin</a> will be the test that
+judges a setting. Earlier versions (2.6, 2.7) asked Tux Burner's service
+instead; SRS Burner replaces it.</p>
 <p>Tested on one real card only: this page was built and tested with
-made-up system files and a fake Tux Burner service; on the author's
-Radeon RX 9070 XT (with LACT) its status was read and showed the same
-settings as LACT, and a real Tux Burner service was not asked. Other AMD
-generations, NVIDIA, Intel and laptops with two graphics cards may show
-something odd; please report it.</p>
+made-up system files, a test build of the GPU service and a fake
+service; on the author's Radeon RX 9070 XT (with LACT) its status was
+read and showed the same settings as LACT. The GPU service itself has
+not yet run as a real system service. Other AMD generations, NVIDIA,
+Intel and laptops with two graphics cards may show something odd; please
+report it.</p>
 <hr />
 <h2 id="sections-tools--gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl">GPU Compute: Vulkan
 vs HIP vs CUDA vs OpenCL</h2>
@@ -36446,6 +36544,7 @@ srs-gui --power-recorder
 srs-root [--user NAME]
 srs-root --acpi-eval METHOD [ARG...]
 srs-root -h | --help
+/usr/lib/srs/srs-burnerd --setup [--user NAME] | --remove [--user NAME] | --paths | --version | --help   (3.0; as root: pkexec)
 srs-sysreport</code></pre>
 <hr />
 <h2 id="cli-reference--information-commands-safe-read-only">Information commands (safe,
@@ -36544,9 +36643,9 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         on the same GPU, side by side: fastest marked, % of Vulkan; asks first, --yes starts at once
   gpu-tune status [--json] [--pci ADDR | --all] [--wake]
         GPU Tuning, read-only: what the graphics card is set to right now (voltage offset, clock offset,
-        memory clock, power limit), the driver&#39;s ranges, Tux Burner&#39;s limits and state, LACT&#39;s state and saved
-        values. It only reads (the kernel&#39;s files, two read requests to Tux Burner&#39;s service); it never
-        changes a setting. Changing GPU settings needs Tux Burner, a separate program
+        memory clock, power limit), the driver&#39;s ranges, the limits and state of SRS&#39;s GPU service
+        (srs-burnerd), LACT&#39;s state and saved values. It only reads (the kernel&#39;s files, two read requests to
+        srs-burnerd); it never changes a setting. In this version srs-burnerd only reads too
   cuda-toolkit [--check|--install|--ask-again|--never-ask]
         the optional NVIDIA CUDA toolkit (its runtime compiler, NVRTC): whether it is installed, what it
         is for, the install command for this distribution; --install runs that command after you type
@@ -37036,24 +37135,25 @@ Tuning (read-only, 2.6)</h3>
 <pre><code>sysreport-search gpu-tune status [--json] [--pci ADDR | --all] [--wake]</code></pre>
 <p>Shows what a graphics card is <strong>set to right now</strong> -
 voltage offset, core clock offset, highest memory clock, power limit -
-the driver's own ranges, the live readings, whether <strong>Tux
-Burner</strong> is installed and its service runs (with the voltage
-floor the service reports), and whether <strong>LACT</strong> runs, with
-LACT's saved values for the card and whether the card is at them. The
-same text as the <strong>GPU Tuning</strong> tab (<a
+the driver's own ranges, the live readings, the state of <strong>SRS's
+GPU service</strong> <code>srs-burnerd</code> (3.0; with the limits it
+reports), and whether <strong>LACT</strong> runs, with LACT's saved
+values for the card and whether the card is at them. The same text as
+the <strong>GPU Tuning</strong> tab (<a
 href="#sections-tools--gpu-tuning">tools.md</a> explains every
 line).</p>
 <p><strong>It only reads</strong>, and it does not ask before it starts,
 because it loads nothing and changes nothing: it reads the kernel's
-files under <code>/sys</code>, sends two read requests to Tux Burner's
-service socket (<code>status</code> and <code>gpu_capabilities</code> -
-SRS has no code that sends anything else) and reads LACT's settings
-file. It never changes a clock, a voltage, a power limit or a fan, never
-contacts LACT's service and never runs Tux Burner's command line tool.
-<code>status</code> is the only <code>gpu-tune</code> command in this
-version; the commands that will change a setting through Tux Burner
-(<code>apply</code>, <code>auto-uv</code>, <code>restore</code> ...)
-answer "not in this version" and exit with 2.</p>
+files under <code>/sys</code>, sends two read requests to srs-burnerd's
+socket (<code>status</code> and <code>gpu_capabilities</code> - SRS's
+window and command line have no code that sends anything else) and reads
+LACT's settings file. It never changes a clock, a voltage, a power limit
+or a fan and never contacts LACT's service. <code>status</code> is the
+only <code>gpu-tune</code> command in this version; the commands that
+will change a setting through srs-burnerd (<code>apply</code>,
+<code>auto-uv</code>, <code>restore</code> ...) answer "not in this
+version" and exit with 2. (2.6 and 2.7 asked Tux Burner's service here;
+3.0 no longer does.)</p>
 <table>
 <thead>
 <tr>
@@ -37079,10 +37179,8 @@ Default: the first card with tuning controls, else the first card</td>
 <tr>
 <td><code>--wake</code></td>
 <td>Also read a card that is asleep (a second card the kernel powered
-down to save energy). Reading wakes it; without <code>--wake</code> such
-a card is only named, and Tux Burner's service is not asked about any
-card (it numbers the cards its own way, so the question could wake the
-sleeping one)</td>
+down to save energy), and ask the GPU service to read it too. Reading
+wakes it; without <code>--wake</code> such a card is only named</td>
 </tr>
 </tbody>
 </table>
@@ -37092,19 +37190,20 @@ sleeping one)</td>
 values):</p>
 <div class="sourceCode" id="cli-reference--cb16"><pre
 class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb16-1"><a href="#cli-reference--cb16-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;gpu&quot;</span><span class="fu">:{</span><span class="dt">&quot;name&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;driver&quot;</span><span class="fu">:</span><span class="st">&quot;amdgpu&quot;</span><span class="fu">,</span><span class="dt">&quot;card&quot;</span><span class="fu">:</span><span class="st">&quot;card0&quot;</span><span class="fu">,</span><span class="dt">&quot;vendor&quot;</span><span class="fu">:</span><span class="st">&quot;amd&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-2"><a href="#cli-reference--cb16-2" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;asleep&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;overdrive&quot;</span><span class="fu">:</span><span class="st">&quot;offsets&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;tux-burner-amd&quot;</span><span class="fu">},</span></span>
-<span id="cli-reference--cb16-3"><a href="#cli-reference--cb16-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;now&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_offset_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;sclk_offset_mhz&quot;</span><span class="fu">:</span><span class="dv">300</span><span class="fu">,</span><span class="dt">&quot;sclk_max_mhz&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;mclk_max_mhz&quot;</span><span class="fu">:</span><span class="dv">1375</span><span class="fu">,</span><span class="dt">&quot;mclk_offset_mhz&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;power_cap_w&quot;</span><span class="fu">:</span><span class="dv">374</span><span class="fu">},</span></span>
+<span id="cli-reference--cb16-2"><a href="#cli-reference--cb16-2" aria-hidden="true" tabindex="-1"></a>        <span class="dt">&quot;asleep&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;overdrive&quot;</span><span class="fu">:</span><span class="st">&quot;offsets&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;srs-burnerd-amd&quot;</span><span class="fu">},</span></span>
+<span id="cli-reference--cb16-3"><a href="#cli-reference--cb16-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;now&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_offset_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;sclk_offset_mhz&quot;</span><span class="fu">:</span><span class="dv">300</span><span class="fu">,</span><span class="dt">&quot;sclk_max_mhz&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;mclk_max_mhz&quot;</span><span class="fu">:</span><span class="dv">1375</span><span class="fu">,</span><span class="dt">&quot;power_cap_w&quot;</span><span class="fu">:</span><span class="dv">374</span><span class="fu">},</span></span>
 <span id="cli-reference--cb16-4"><a href="#cli-reference--cb16-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;live&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">27</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">31</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">33</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">63</span><span class="fu">,</span><span class="dt">&quot;vddgfx_mv&quot;</span><span class="fu">:</span><span class="dv">700</span><span class="fu">,</span><span class="dt">&quot;fan_rpm&quot;</span><span class="fu">:</span><span class="dv">589</span><span class="fu">},</span></span>
-<span id="cli-reference--cb16-5"><a href="#cli-reference--cb16-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;ranges&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_offset_mv&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">-200</span><span class="ot">,</span><span class="dv">0</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;sclk_offset_mhz&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">-500</span><span class="ot">,</span><span class="dv">1000</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;sclk_mhz&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;mclk_mhz&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">97</span><span class="ot">,</span><span class="dv">1500</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;mclk_offset_mhz&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span></span>
+<span id="cli-reference--cb16-5"><a href="#cli-reference--cb16-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;ranges&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_offset_mv&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">-200</span><span class="ot">,</span><span class="dv">0</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;sclk_offset_mhz&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">-500</span><span class="ot">,</span><span class="dv">1000</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;sclk_mhz&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;mclk_mhz&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">97</span><span class="ot">,</span><span class="dv">1500</span><span class="ot">]</span><span class="fu">,</span></span>
 <span id="cli-reference--cb16-6"><a href="#cli-reference--cb16-6" aria-hidden="true" tabindex="-1"></a>           <span class="dt">&quot;power_cap_w&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="dv">212</span><span class="ot">,</span><span class="dv">374</span><span class="ot">]</span><span class="fu">,</span><span class="dt">&quot;power_cap_default_w&quot;</span><span class="fu">:</span><span class="dv">304</span><span class="fu">},</span></span>
-<span id="cli-reference--cb16-7"><a href="#cli-reference--cb16-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;limits&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-150</span><span class="fu">,</span><span class="dt">&quot;voltage_floor_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;suggest_floor_mv&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;sclk_ceiling_mhz&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">},</span></span>
-<span id="cli-reference--cb16-8"><a href="#cli-reference--cb16-8" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;tux_burner&quot;</span><span class="fu">:{</span><span class="dt">&quot;installed&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;cli&quot;</span><span class="fu">:</span><span class="st">&quot;/usr/bin/tburn-cli&quot;</span><span class="fu">,</span><span class="dt">&quot;daemon&quot;</span><span class="fu">:</span><span class="st">&quot;running&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;0.99.0&quot;</span><span class="fu">,</span><span class="dt">&quot;build&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-9"><a href="#cli-reference--cb16-9" aria-hidden="true" tabindex="-1"></a>               <span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;idle&quot;</span><span class="fu">,</span><span class="dt">&quot;protocol&quot;</span><span class="fu">:</span><span class="st">&quot;2.0&quot;</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;serves_this_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-10"><a href="#cli-reference--cb16-10" aria-hidden="true" tabindex="-1"></a>               <span class="dt">&quot;missing_capabilities&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="st">&quot;amd-lact-gate-v1&quot;</span><span class="ot">,</span><span class="st">&quot;amd-sclk-ceiling-v1&quot;</span><span class="ot">,</span><span class="st">&quot;gpu-reset-events-v1&quot;</span><span class="ot">,</span><span class="st">&quot;tuning-session-v1&quot;</span><span class="ot">]</span><span class="fu">},</span></span>
-<span id="cli-reference--cb16-11"><a href="#cli-reference--cb16-11" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;lact&quot;</span><span class="fu">:{</span><span class="dt">&quot;running&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;active_profile&quot;</span><span class="fu">:</span><span class="st">&quot;123&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-12"><a href="#cli-reference--cb16-12" aria-hidden="true" tabindex="-1"></a>         <span class="dt">&quot;active_values&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_offset_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;sclk_offset_mhz&quot;</span><span class="fu">:</span><span class="dv">300</span><span class="fu">,</span><span class="dt">&quot;mclk_max_mhz&quot;</span><span class="fu">:</span><span class="dv">1375</span><span class="fu">,</span><span class="dt">&quot;power_cap_w&quot;</span><span class="fu">:</span><span class="dv">374</span><span class="fu">},</span></span>
-<span id="cli-reference--cb16-13"><a href="#cli-reference--cb16-13" aria-hidden="true" tabindex="-1"></a>         <span class="dt">&quot;matches_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;config_sha256&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">},</span></span>
-<span id="cli-reference--cb16-14"><a href="#cli-reference--cb16-14" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;can_write&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;why_not&quot;</span><span class="fu">:</span><span class="st">&quot;needs a newer Tux Burner for: ...&quot;</span><span class="fu">}</span></span></code></pre></div>
+<span id="cli-reference--cb16-7"><a href="#cli-reference--cb16-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;limits&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-150</span><span class="fu">,</span><span class="dt">&quot;voltage_floor_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;suggest_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span></span>
+<span id="cli-reference--cb16-8"><a href="#cli-reference--cb16-8" aria-hidden="true" tabindex="-1"></a>           <span class="dt">&quot;sclk_ceiling_mhz&quot;</span><span class="fu">:</span><span class="dv">1000</span><span class="fu">,</span><span class="dt">&quot;sclk_ceiling_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;sclk_suggested_cap_mhz&quot;</span><span class="fu">:</span><span class="dv">500</span><span class="fu">},</span></span>
+<span id="cli-reference--cb16-9"><a href="#cli-reference--cb16-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;service&quot;</span><span class="fu">:{</span><span class="dt">&quot;installed&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;program&quot;</span><span class="fu">:</span><span class="st">&quot;/usr/lib/srs/srs-burnerd&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;running&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;2.99.0&quot;</span><span class="fu">,</span><span class="dt">&quot;build&quot;</span><span class="fu">:</span><span class="st">&quot;2.99.0&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb16-10"><a href="#cli-reference--cb16-10" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;mode&quot;</span><span class="fu">:</span><span class="st">&quot;read-only&quot;</span><span class="fu">,</span><span class="dt">&quot;protocol&quot;</span><span class="fu">:</span><span class="st">&quot;1.0&quot;</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;test_build&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;serves_this_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span></span>
+<span id="cli-reference--cb16-11"><a href="#cli-reference--cb16-11" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;missing_capabilities&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="st">&quot;amd-tuning-v1&quot;</span><span class="ot">,</span><span class="st">&quot;amd-lact-gate-v1&quot;</span><span class="ot">,</span><span class="st">&quot;amd-sclk-ceiling-v1&quot;</span><span class="ot">,</span><span class="st">&quot;gpu-reset-events-v1&quot;</span><span class="ot">,</span><span class="st">&quot;tuning-session-v1&quot;</span><span class="ot">]</span><span class="fu">},</span></span>
+<span id="cli-reference--cb16-12"><a href="#cli-reference--cb16-12" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;lact&quot;</span><span class="fu">:{</span><span class="dt">&quot;running&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;active_profile&quot;</span><span class="fu">:</span><span class="st">&quot;123&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb16-13"><a href="#cli-reference--cb16-13" aria-hidden="true" tabindex="-1"></a>         <span class="dt">&quot;active_values&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_offset_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;sclk_offset_mhz&quot;</span><span class="fu">:</span><span class="dv">300</span><span class="fu">,</span><span class="dt">&quot;mclk_max_mhz&quot;</span><span class="fu">:</span><span class="dv">1375</span><span class="fu">,</span><span class="dt">&quot;power_cap_w&quot;</span><span class="fu">:</span><span class="dv">374</span><span class="fu">},</span></span>
+<span id="cli-reference--cb16-14"><a href="#cli-reference--cb16-14" aria-hidden="true" tabindex="-1"></a>         <span class="dt">&quot;matches_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;config_sha256&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">},</span></span>
+<span id="cli-reference--cb16-15"><a href="#cli-reference--cb16-15" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;can_write&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;why_not&quot;</span><span class="fu">:</span><span class="st">&quot;this version of SRS&#39;s GPU service only reads (not yet: ...)&quot;</span><span class="fu">}</span></span></code></pre></div>
 <table>
 <thead>
 <tr>
@@ -37127,39 +37226,49 @@ no <code>sclk_offset_mhz</code>)</td>
 </tr>
 <tr>
 <td><code>gpu.backend</code></td>
-<td><code>tux-burner-amd</code> / <code>tux-burner-nvidia</code> when
-Tux Burner's service knows the card, else <code>null</code></td>
+<td><code>srs-burnerd-amd</code> when SRS's GPU service knows this AMD
+card, else <code>null</code></td>
 </tr>
 <tr>
 <td><code>now</code>, <code>ranges</code></td>
-<td>From the kernel's files; for a card with no table of its own
-(NVIDIA) from Tux Burner's service. <code>null</code> = not
-available</td>
+<td>From the kernel's files. <code>null</code> = not available</td>
 </tr>
 <tr>
-<td><code>limits.voltage_floor_mv</code></td>
-<td>The deepest undervolt Tux Burner's service will write, as the
-service reports it; <code>null</code> without the service</td>
+<td><code>limits.*</code></td>
+<td>SRS Burner's limits as the GPU service reports them: the deepest
+voltage offset it will write (<code>voltage_floor_mv</code>, default
+-150) and the deepest a search suggests (<code>suggest_floor_mv</code>,
+-110), the highest core clock offset it will write
+(<code>sclk_ceiling_mhz</code>, +1000) and the point past which SRS asks
+first (<code>sclk_suggested_cap_mhz</code>, +500); <code>*_source</code>
+= <code>default</code>. All <code>null</code> without the service, and
+for cards that are not AMD</td>
 </tr>
 <tr>
-<td><code>limits.suggest_floor_mv</code>,
-<code>limits.sclk_ceiling_mhz</code></td>
-<td>Always <code>null</code> in this version: Tux Burner does not report
-them yet, and SRS does not guess</td>
-</tr>
-<tr>
-<td><code>tux_burner.daemon</code></td>
+<td><code>service.state</code></td>
 <td><code>running</code>, <code>not-running</code> (no socket),
 <code>not-answering</code> (a socket nobody answers),
-<code>not-allowed</code> (the service does not serve this user),
-<code>no-answer</code> (too slow, or not understood),
-<code>unusable-version</code> (another protocol),
-<code>not-checked</code> (tests)</td>
+<code>not-allowed</code> (the service does not serve this user, or is
+not set up for anybody; see <code>code</code>), <code>no-answer</code>
+(too slow, or not understood), <code>unusable-version</code> (another
+protocol, or not srs-burnerd), <code>not-checked</code> (tests)</td>
 </tr>
 <tr>
-<td><code>tux_burner.missing_capabilities</code></td>
-<td>Abilities the coming search functions will require that this service
-does not have</td>
+<td><code>service.code</code></td>
+<td>The service's refusal code: <code>not-allowed</code>,
+<code>not-set-up</code>, <code>bad-settings</code> (its settings file is
+not safe, so it lets nobody in)</td>
+</tr>
+<tr>
+<td><code>service.installed</code>, <code>service.program</code></td>
+<td>Whether the service's program is on this system
+(<code>/usr/lib/srs/srs-burnerd</code> or
+<code>/usr/local/lib/srs/srs-burnerd</code>)</td>
+</tr>
+<tr>
+<td><code>service.missing_capabilities</code></td>
+<td>Abilities that changing settings will need and this service does not
+have yet (all of them in this version: it only reads)</td>
 </tr>
 <tr>
 <td><code>lact.active_values</code></td>
@@ -37179,21 +37288,27 @@ whether it changed)</td>
 </tr>
 <tr>
 <td><code>can_write</code>, <code>why_not</code></td>
-<td>Whether everything a change would need is in place (Tux Burner's
-tool, its service, this card, the abilities), and if not, the first
-thing missing. This version has no command that changes anything</td>
+<td>Always <code>false</code> in this version; <code>why_not</code>
+names the first thing missing (the service, its set-up, this card), else
+that the service only reads</td>
 </tr>
 </tbody>
 </table>
+<p>3.0 changes to this JSON: <code>tux_burner</code> became
+<code>service</code>; <code>now.mclk_offset_mhz</code> and
+<code>ranges.mclk_offset_mhz</code> (NVIDIA through Tux Burner) are
+gone; <code>limits</code> gained <code>sclk_ceiling_source</code> and
+<code>sclk_suggested_cap_mhz</code>.</p>
 <p>Examples:</p>
 <pre><code>$ sysreport-search gpu-tune status
 $ sysreport-search gpu-tune status --all
 $ sysreport-search gpu-tune status --pci 0000:03:00.0 --json</code></pre>
-<p>Built and tested with made-up files and a fake service. On the
-author's real card (Radeon RX 9070 XT, with LACT)
+<p>Built and tested with made-up files, srs-burnerd's test build and a
+fake service. On the author's real card (Radeon RX 9070 XT, with LACT)
 <code>gpu-tune status</code> was read and showed the same settings as
-LACT. Not tried with a real Tux Burner service; other AMD generations,
-NVIDIA, Intel and laptops with two cards may show something odd.</p>
+LACT. srs-burnerd has not yet run as a real system service; other AMD
+generations, NVIDIA, Intel and laptops with two cards may show something
+odd.</p>
 <h3 id="cli-reference--ir---ir-blaster-learn-and-send-infrared-codes"><code>ir</code> -
 IR Blaster: learn and send infrared codes</h3>
 <pre><code>sysreport-search ir [--status | --list | --send REMOTE BUTTON [--repeat N] | --send-code HEX [--nec] [--frequency HZ] [--repeat N] |
@@ -38925,6 +39040,115 @@ the SMART collection.</li>
 <code>srs-root --user NAME</code> once per boot (Nice 19, idle I/O).
 <code>sudo systemctl enable --now srs-root@$USER.service</code> /
 <code>disable</code>.</p>
+<h2
+id="cli-reference--srs-burnerd---srs-burners-gpu-service-30-read-only"><code>srs-burnerd</code>
+- SRS Burner's GPU service (3.0, read-only)</h2>
+<pre><code>pkexec /usr/lib/srs/srs-burnerd --setup [--user NAME]
+pkexec /usr/lib/srs/srs-burnerd --remove [--user NAME]
+/usr/lib/srs/srs-burnerd --paths | --version | --help</code></pre>
+<p>A small service that runs as root in the background and that the GPU
+Tuning tab and <code>gpu-tune status</code> ask about the cards.
+<strong>This version only reads</strong> - it has no request that
+changes a card - and installing SRS never switches it on. Full details:
+<code>man 8 srs-burnerd</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--setup</code></td>
+<td>Put a user on the service's list
+(<code>/etc/srs-burner/srs-burnerd.conf</code>,
+<code>allowed_uids</code>) and switch it on
+(<code>systemctl enable --now srs-burnerd.socket</code>). Needs root:
+<code>pkexec</code> puts the user who typed it on the list</td>
+</tr>
+<tr>
+<td><code>--user NAME</code></td>
+<td>With <code>--setup</code>: the user to allow (default: the one who
+ran pkexec or sudo). With <code>--remove</code>: take only that user off
+the list</td>
+</tr>
+<tr>
+<td><code>--remove</code></td>
+<td>Switch the service off
+(<code>systemctl disable --now srs-burnerd.socket</code>,
+<code>systemctl stop srs-burnerd.service</code>) and delete its settings
+file</td>
+</tr>
+<tr>
+<td><code>--paths</code></td>
+<td>Print the socket, settings file and system folder it uses, and
+whether it is a release or a test build</td>
+</tr>
+<tr>
+<td><code>--version</code>, <code>--help</code></td>
+<td>Version; short help</td>
+</tr>
+</tbody>
+</table>
+<p>Without an option it serves: systemd starts it through
+<code>srs-burnerd.socket</code> on the first request.</p>
+<p><strong>Who may ask:</strong> only the users on the list. No settings
+file, an empty list, or a settings file that is not a plain root-owned
+file only root can change: <strong>everybody</strong> is refused, root
+included. With at least one user listed, root may ask too.</p>
+<p><strong>What it answers</strong> (one JSON object per line on
+<code>/run/srs-burnerd.sock</code>, at most 64 KB per request; an
+unknown field or method is refused by name):</p>
+<table>
+<thead>
+<tr>
+<th>Request</th>
+<th>Answer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>{"method":"status"}</code></td>
+<td><code>service</code>, <code>version</code>, <code>build</code>,
+<code>protocol_major</code> 1, <code>protocol_minor</code>,
+<code>capabilities</code> (<code>srs-burnerd-v1</code>,
+<code>gpu-capabilities-v1</code>, <code>gpu-telemetry-v1</code>),
+<code>mode</code> <code>read-only</code></td>
+</tr>
+<tr>
+<td><code>{"method":"gpu_capabilities"}</code> (optional
+<code>"pci":"0000:03:00.0"</code>, <code>"wake":true</code>)</td>
+<td><code>gpu_count</code>, <code>lact_running</code>, and per card:
+identity (PCI address and ids), <code>overdrive</code>, the values now
+on the card with the driver's ranges, the power limit with its range and
+factory value, and for AMD cards with an OverDrive table the
+<code>limits</code> (floor -150, suggested -110, ceiling +1000,
+suggested cap +500)</td>
+</tr>
+<tr>
+<td><code>{"method":"gpu_telemetry"}</code> (optional <code>pci</code>,
+<code>wake</code>)</td>
+<td>per card: edge and hotspot temperature, power draw, core clock, core
+voltage, fan speed</td>
+</tr>
+</tbody>
+</table>
+<p>A refusal is
+<code>{"ok":false,"error":"&lt;a sentence&gt;","code":"..."}</code> with
+the codes <code>not-set-up</code>, <code>not-allowed</code>,
+<code>bad-settings</code>, <code>bad-request</code>,
+<code>no-card</code>, <code>too-long</code>, <code>busy</code>.</p>
+<p>Exit codes: 0 done; 1 it could not be done; 2 a wrong option, or not
+run as root.</p>
+<p>For developers: <code>make test-burnerd</code> runs its tests on its
+test build (compiled with <code>-DSRS_BURNERD_TEST</code>, never
+packaged), which alone reads <code>SRS_TESTING=1</code>,
+<code>SRS_TEST_SYSFS_ROOT</code>, <code>SRS_BURNERD_SOCKET</code>,
+<code>SRS_BURNERD_CONFIG</code>, <code>SRS_BURNERD_SYSTEMCTL</code> and
+<code>SRS_BURNERD_TEST_IDLE_MS</code>, and refuses to run without them.
+<code>make fuzz-burnerd [FUZZ_SECONDS=60]</code> fuzzes the request
+reader with libFuzzer.</p>
 <h2 id="cli-reference--srs-sysreport"><code>srs-sysreport</code></h2>
 <pre><code>srs-sysreport</code></pre>
 <p>No options. Writes
@@ -39101,18 +39325,19 @@ Default: host on Rusticl, events elsewhere</td>
 renderer such as lavapipe (for tests)</td>
 </tr>
 <tr>
-<td><code>SRS_TUX_BURNER_SOCKET</code></td>
-<td>GPU Tuning: the path of Tux Burner's service socket instead of
-<code>/run/tux-burnerd.sock</code> (for tests: a fake service, or a path
-that does not exist)</td>
+<td><code>SRS_BURNERD_SOCKET</code></td>
+<td>GPU Tuning: the path of SRS's GPU service socket instead of
+<code>/run/srs-burnerd.sock</code> (for tests: srs-burnerd's test build,
+a fake service, or a path that does not exist). 3.0: replaces
+<code>SRS_TUX_BURNER_SOCKET</code></td>
 </tr>
 <tr>
 <td><code>SRS_TEST_SYSFS_ROOT</code></td>
 <td>GPU Tuning and GPU Burnin's sensors: a folder put in front of
 <code>/sys</code>, <code>/proc</code>, <code>/run</code>,
 <code>/etc</code> and <code>/usr</code> (for tests: a made-up graphics
-card). With it set and no <code>SRS_TUX_BURNER_SOCKET</code>, the real
-service socket is not used</td>
+card). With it set and no <code>SRS_BURNERD_SOCKET</code>, the real
+service socket is not used. srs-burnerd's release build ignores it</td>
 </tr>
 <tr>
 <td><code>SRS_TEST_KMSG</code>, <code>SRS_TEST_KWATCH_TAIL_S</code></td>
@@ -39205,6 +39430,16 @@ href="#sections-sensors">sensors</a>.</em></li>
 kernel's sound driver layer. It talks to the sound chips and gives each
 card numbered devices such as <code>hw:1,0</code>. <em>See: <a
 href="#sections-graphics">graphics</a>.</em></li>
+<li><strong>Allowed users (srs-burnerd)</strong> - the list of user
+numbers SRS's GPU service answers, in
+<code>/etc/srs-burner/srs-burnerd.conf</code>
+(<code>allowed_uids</code>). <code>srs-burnerd --setup</code> adds you;
+an empty or missing list means nobody is answered, not even root. The
+service checks who is asking with the kernel's own word for it
+(SO_PEERCRED), not with anything the caller says. <em>See: <a
+href="#sections-tools--gpu-tuning">tools</a>, <a
+href="#user-guide--923-gpu-tuning-read-only">User Guide
+9.23</a>.</em></li>
 <li><strong>Alt+letter (underlined letter)</strong> - in a menu or
 window, the underlined letter of an entry: press Alt and that letter to
 pick it. Every entry of a menu has its own. <em>See: <a
@@ -39851,10 +40086,11 @@ connected. Its voltage drifts with leakage and noise, so the reading is
 meaningless. <em>See: <a
 href="#sections-sensors">sensors</a>.</em></li>
 <li><strong>Floor (voltage floor)</strong> - the lowest value a program
-will write. Tux Burner's service has a floor for the GPU voltage offset
-(-150 mV unless changed there): a deeper undervolt is refused. <em>See:
-<a href="#sections-tools--gpu-tuning">tools</a>, <a
-href="#user-guide--923-gpu-tuning-read-only">User Guide
+will write. SRS's GPU service (<code>srs-burnerd</code>) has a floor for
+the GPU voltage offset (-150 mV by default): a deeper undervolt is
+refused. Its opposite for the clock offset is the <em>ceiling</em>
+(+1000 MHz). <em>See: <a href="#sections-tools--gpu-tuning">tools</a>,
+<a href="#user-guide--923-gpu-tuning-read-only">User Guide
 9.23</a>.</em></li>
 <li><strong>fontconfig</strong> - the Linux library that finds fonts and
 picks one for each character. <em>See: <a
@@ -39948,12 +40184,17 @@ were using the GPU can crash or freeze for a few seconds. A sign that
 the card is not stable as set up. <em>See: <a
 href="#cli-reference--gpu-burn---gpu-burnin">CLI reference</a>, <a
 href="#user-guide--918-gpu-burnin">User Guide 9.18</a>.</em></li>
-<li><strong>GPU Tuning</strong> - SRS's tab (Benchmarks &amp; Stress)
-that shows what a graphics card is set to right now: voltage offset,
-clock offset, memory clock, power limit, the limits, and whether Tux
-Burner and LACT are there. Read-only in 2.6. <em>See: <a
+<li><strong>GPU service (srs-burnerd)</strong> - see
+<em>srs-burnerd</em>. <em>See: <a
 href="#sections-tools--gpu-tuning">tools</a>, <a
 href="#user-guide--923-gpu-tuning-read-only">User Guide
+9.23</a>.</em></li>
+<li><strong>GPU Tuning</strong> - SRS's tab (Benchmarks &amp; Stress)
+that shows what a graphics card is set to right now: voltage offset,
+clock offset, memory clock, power limit, the limits, and whether SRS's
+GPU service and LACT are there. Read-only in 2.6; in 3.0 it grows into
+SRS Burner. <em>See: <a href="#sections-tools--gpu-tuning">tools</a>,
+<a href="#user-guide--923-gpu-tuning-read-only">User Guide
 9.23</a>.</em></li>
 <li><strong>gpu_metrics</strong> - a table the amdgpu driver offers in
 <code>/sys/class/drm/cardN/device/gpu_metrics</code>: temperatures,
@@ -41087,6 +41328,23 @@ SPIR-V. <em>See: <a href="#sections-tools">tools</a>.</em></li>
 <li><strong>SQLite</strong> - a small database kept in one file; SRS
 keeps the Power &amp; Cost history in one. <em>See: <a
 href="#user-guide--611-power--cost">User Guide 6.11</a>.</em></li>
+<li><strong>SRS Burner</strong> - SRS 3.0's own GPU tuning: the GPU
+Tuning tab, its coming controls and searches, and its root service
+<code>srs-burnerd</code>. It replaces Tux Burner. ("Stress &amp; Burnin"
+is a different thing: SRS's stress tests.) <em>See: <a
+href="#sections-tools--gpu-tuning">tools</a>, <a
+href="#user-guide--923-gpu-tuning-read-only">User Guide
+9.23</a>.</em></li>
+<li><strong>srs-burnerd</strong> - SRS Burner's small service that runs
+as root and listens on the local socket
+<code>/run/srs-burnerd.sock</code>. It answers only the users set up
+with <code>pkexec /usr/lib/srs/srs-burnerd --setup</code> (nobody, while
+none is). In later 3.0 builds it is the only part of SRS that writes to
+a graphics card; in this build it only reads. Installing SRS never
+switches it on. <em>See: <a
+href="#sections-tools--gpu-tuning">tools</a>, <a
+href="#user-guide--923-gpu-tuning-read-only">User Guide
+9.23</a>.</em></li>
 <li><strong>srs-root</strong> - the SRS root helper, started from Menu
 &gt; Run as root; it saves root-only data (such as real resource
 addresses) for SRS to read. <em>See: <a
@@ -41186,8 +41444,9 @@ condition since boot (unsigned module, hardware error, warning); it
 clears only on reboot. <em>See: <a
 href="#sections-linux-os">linux-os</a>.</em></li>
 <li><strong>tburn-cli</strong> - Tux Burner's command line tool (also
-installed as <code>tux-burner-cli</code>). SRS only checks whether it is
-there. <em>See: <a href="#sections-tools--gpu-tuning">tools</a>, <a
+installed as <code>tux-burner-cli</code>). SRS 2.6 / 2.7 checked whether
+it was there; 3.0 no longer does. <em>See: <a
+href="#sections-tools--gpu-tuning">tools</a>, <a
 href="#user-guide--923-gpu-tuning-read-only">User Guide
 9.23</a>.</em></li>
 <li><strong>TBW</strong> - Terabytes written: the amount of data an SSD
@@ -41282,17 +41541,18 @@ href="#sections-tools">tools</a>.</em></li>
 (<code>ttyS0</code>, <code>ttyUSB0</code>, <code>pts/0</code>). <em>See:
 <a href="#sections-buses-1">buses-1</a>.</em></li>
 <li><strong>Tux Burner</strong> - a separate free program for GPU tuning
-(undervolt, overclock, power limit, searching for a card's limits). Its
-root service is the only part that writes to the card, and it holds the
-safety limits. SRS's GPU Tuning tab reads its state; SRS does not
-include it. <em>See: <a href="#sections-tools--gpu-tuning">tools</a>,
-<a href="#user-guide--923-gpu-tuning-read-only">User Guide
+(undervolt, overclock, power limit, searching for a card's limits), a
+fork of PenguinBurner. SRS 2.6 / 2.7's GPU Tuning tab read its state;
+SRS 3.0 brings its own tuning instead (<em>SRS Burner</em>), built on
+Tux Burner's safety rules, and no longer asks it. <em>See: <a
+href="#sections-tools--gpu-tuning">tools</a>, <a
+href="#user-guide--923-gpu-tuning-read-only">User Guide
 9.23</a>.</em></li>
 <li><strong>tux-burnerd</strong> - Tux Burner's small service that runs
 as root and listens on the local socket
-<code>/run/tux-burnerd.sock</code>. SRS sends it two read questions
-(<code>status</code>, <code>gpu_capabilities</code>) and nothing else.
-<em>See: <a href="#sections-tools--gpu-tuning">tools</a>, <a
+<code>/run/tux-burnerd.sock</code>. SRS 2.6 / 2.7 sent it two read
+questions; SRS 3.0's own service <code>srs-burnerd</code> follows its
+design. <em>See: <a href="#sections-tools--gpu-tuning">tools</a>, <a
 href="#user-guide--923-gpu-tuning-read-only">User Guide
 9.23</a>.</em></li>
 </ul>

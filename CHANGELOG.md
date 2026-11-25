@@ -32,6 +32,37 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     the release notes of 1.x / 2.x) and notes about third-party work are allowed, each with its reason in the
     script; `--self-test` puts known mistakes into copies of the files and checks that each is reported. The
     release workflow and the package builds run it.
+- **SRS's own GPU service, `srs-burnerd` (read-only for now).** SRS 3.0 gets its own GPU tuning, called
+  **SRS Burner**, and this is its first piece: a small service that runs as root in the background and that the
+  window and the command line ask about the graphics cards. Later 3.0 builds will make it the only part of SRS
+  that ever changes a card's settings, with every safety limit checked inside it. **In this build it only reads**
+  and has no way at all to change anything.
+  - **What you see:** GPU Tuning (and `sysreport-search gpu-tune status`) has a **GPU Service** line: not
+    installed, installed but not set up, running (read-only), or why it does not serve you. With the service
+    running, the **Limits** part also shows SRS Burner's limits: lowest allowed voltage offset −150 mV, deepest
+    suggested −110 mV, highest core clock offset +1000 MHz, suggested cap +500 MHz (the defaults). Without the
+    service the tab shows the card's own values exactly as in 2.6 / 2.7.
+  - **Tux Burner is no longer asked.** The tab used to read Tux Burner's service; it now asks only SRS's own.
+    The JSON of `gpu-tune status --json` has a `service` part instead of `tux_burner`, and the `limits` part gains
+    `sclk_ceiling_mhz`, `sclk_ceiling_source` and `sclk_suggested_cap_mhz`. NVIDIA values that came through Tux
+    Burner are not shown any more (NVIDIA support in SRS's service comes later).
+  - **Installing SRS never switches the service on.** The packages (Arch, Debian / Ubuntu, Fedora / openSUSE)
+    install `/usr/lib/srs/srs-burnerd`, `srs-burnerd.socket` and `srs-burnerd.service` but enable nothing.
+    `pkexec /usr/lib/srs/srs-burnerd --setup` (one administrator password) lets you ask it and switches it on;
+    `--remove` switches it off again. The AppImage does not contain it yet.
+  - **Who may ask:** only the users listed by `--setup` (in `/etc/srs-burner/srs-burnerd.conf`). With nobody
+    listed, nobody gets in, not even root. The service checks the caller's user id itself.
+  - **Safety of the service itself:** strict request reading (an unknown field or method is refused by name),
+    at most 64 KB per request, 8 connections, 10 s idle time; it never wakes a card the kernel has powered down;
+    the systemd unit gives it no capabilities, no network and a read-only file system (`systemd-analyze security`:
+    0.9, "safe"). New man page `srs-burnerd(8)`.
+  - For developers: `burner_card.c` is the card reader shared by the window and the service. `make test-burnerd`
+    runs the service's tests (its test build on a made-up /sys and a scratch socket, the refusals, the release
+    build ignoring every test switch, the request reader's checks, a fuzz replay under ASan + UBSan);
+    `make fuzz-burnerd` fuzzes the request reader and the OverDrive table reader with libFuzzer. The test build
+    (`-DSRS_BURNERD_TEST`) works only with `SRS_TESTING=1` and is never packaged. `SRS_TUX_BURNER_SOCKET` is gone;
+    tests name `SRS_BURNERD_SOCKET`.
+  - Not yet tested on a real system as a running systemd service: the first real start is a check for the owner.
 
 ## 2.7.0 - 2026-11-24
 

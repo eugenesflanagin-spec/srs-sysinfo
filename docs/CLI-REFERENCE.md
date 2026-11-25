@@ -65,6 +65,7 @@ srs-gui --power-recorder
 srs-root [--user NAME]
 srs-root --acpi-eval METHOD [ARG...]
 srs-root -h | --help
+/usr/lib/srs/srs-burnerd --setup [--user NAME] | --remove [--user NAME] | --paths | --version | --help   (3.0; as root: pkexec)
 srs-sysreport
 ```
 
@@ -168,9 +169,9 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         on the same GPU, side by side: fastest marked, % of Vulkan; asks first, --yes starts at once
   gpu-tune status [--json] [--pci ADDR | --all] [--wake]
         GPU Tuning, read-only: what the graphics card is set to right now (voltage offset, clock offset,
-        memory clock, power limit), the driver's ranges, Tux Burner's limits and state, LACT's state and saved
-        values. It only reads (the kernel's files, two read requests to Tux Burner's service); it never
-        changes a setting. Changing GPU settings needs Tux Burner, a separate program
+        memory clock, power limit), the driver's ranges, the limits and state of SRS's GPU service
+        (srs-burnerd), LACT's state and saved values. It only reads (the kernel's files, two read requests to
+        srs-burnerd); it never changes a setting. In this version srs-burnerd only reads too
   cuda-toolkit [--check|--install|--ask-again|--never-ask]
         the optional NVIDIA CUDA toolkit (its runtime compiler, NVRTC): whether it is installed, what it
         is for, the install command for this distribution; --install runs that command after you type
@@ -462,25 +463,25 @@ sysreport-search gpu-tune status [--json] [--pci ADDR | --all] [--wake]
 ```
 
 Shows what a graphics card is **set to right now** - voltage offset, core clock offset, highest memory
-clock, power limit - the driver's own ranges, the live readings, whether **Tux Burner** is installed and
-its service runs (with the voltage floor the service reports), and whether **LACT** runs, with LACT's saved
-values for the card and whether the card is at them. The same text as the **GPU Tuning** tab
+clock, power limit - the driver's own ranges, the live readings, the state of **SRS's GPU service**
+`srs-burnerd` (3.0; with the limits it reports), and whether **LACT** runs, with LACT's saved values for the
+card and whether the card is at them. The same text as the **GPU Tuning** tab
 ([tools.md](SECTIONS/tools.md#gpu-tuning) explains every line).
 
 **It only reads**, and it does not ask before it starts, because it loads nothing and changes nothing: it
-reads the kernel's files under `/sys`, sends two read requests to Tux Burner's service socket (`status` and
-`gpu_capabilities` - SRS has no code that sends anything else) and reads LACT's settings file. It never
-changes a clock, a voltage, a power limit or a fan, never contacts LACT's service and never runs Tux
-Burner's command line tool. `status` is the only `gpu-tune` command in this version; the commands that will
-change a setting through Tux Burner (`apply`, `auto-uv`, `restore` ...) answer "not in this version" and
-exit with 2.
+reads the kernel's files under `/sys`, sends two read requests to srs-burnerd's socket (`status` and
+`gpu_capabilities` - SRS's window and command line have no code that sends anything else) and reads LACT's
+settings file. It never changes a clock, a voltage, a power limit or a fan and never contacts LACT's service.
+`status` is the only `gpu-tune` command in this version; the commands that will change a setting through
+srs-burnerd (`apply`, `auto-uv`, `restore` ...) answer "not in this version" and exit with 2. (2.6 and 2.7
+asked Tux Burner's service here; 3.0 no longer does.)
 
 | Option | Meaning |
 |---|---|
 | `--json` (`-J`) | One JSON object for the card (with `--all`: a list of them) |
 | `--pci ADDR` | The card at this PCI address, as in `0000:03:00.0`. Default: the first card with tuning controls, else the first card |
 | `--all` | Every graphics card |
-| `--wake` | Also read a card that is asleep (a second card the kernel powered down to save energy). Reading wakes it; without `--wake` such a card is only named, and Tux Burner's service is not asked about any card (it numbers the cards its own way, so the question could wake the sleeping one) |
+| `--wake` | Also read a card that is asleep (a second card the kernel powered down to save energy), and ask the GPU service to read it too. Reading wakes it; without `--wake` such a card is only named |
 
 Exit code 0: shown; 1: no graphics card found; 2: a wrong option, or `--pci` names no card.
 
@@ -488,35 +489,40 @@ The JSON object (one line; shown wrapped here, with example values):
 
 ```json
 {"gpu":{"name":"<GPU name>","pci":"0000:03:00.0","driver":"amdgpu","card":"card0","vendor":"amd",
-        "asleep":false,"overdrive":"offsets","backend":"tux-burner-amd"},
- "now":{"voltage_offset_mv":-110,"sclk_offset_mhz":300,"sclk_max_mhz":null,"mclk_max_mhz":1375,"mclk_offset_mhz":null,"power_cap_w":374},
+        "asleep":false,"overdrive":"offsets","backend":"srs-burnerd-amd"},
+ "now":{"voltage_offset_mv":-110,"sclk_offset_mhz":300,"sclk_max_mhz":null,"mclk_max_mhz":1375,"power_cap_w":374},
  "live":{"edge_c":27,"junction_c":31,"power_w":33,"clock_mhz":63,"vddgfx_mv":700,"fan_rpm":589},
- "ranges":{"voltage_offset_mv":[-200,0],"sclk_offset_mhz":[-500,1000],"sclk_mhz":null,"mclk_mhz":[97,1500],"mclk_offset_mhz":null,
+ "ranges":{"voltage_offset_mv":[-200,0],"sclk_offset_mhz":[-500,1000],"sclk_mhz":null,"mclk_mhz":[97,1500],
            "power_cap_w":[212,374],"power_cap_default_w":304},
- "limits":{"voltage_floor_mv":-150,"voltage_floor_source":"default","suggest_floor_mv":null,"sclk_ceiling_mhz":null},
- "tux_burner":{"installed":true,"cli":"/usr/bin/tburn-cli","daemon":"running","version":"0.99.0","build":"...",
-               "state":"idle","protocol":"2.0","message":null,"serves_this_card":true,
-               "missing_capabilities":["amd-lact-gate-v1","amd-sclk-ceiling-v1","gpu-reset-events-v1","tuning-session-v1"]},
+ "limits":{"voltage_floor_mv":-150,"voltage_floor_source":"default","suggest_floor_mv":-110,
+           "sclk_ceiling_mhz":1000,"sclk_ceiling_source":"default","sclk_suggested_cap_mhz":500},
+ "service":{"installed":true,"program":"/usr/lib/srs/srs-burnerd","state":"running","version":"2.99.0","build":"2.99.0",
+            "mode":"read-only","protocol":"1.0","message":null,"code":null,"test_build":false,"serves_this_card":true,
+            "missing_capabilities":["amd-tuning-v1","amd-lact-gate-v1","amd-sclk-ceiling-v1","gpu-reset-events-v1","tuning-session-v1"]},
  "lact":{"running":true,"active_profile":"123",
          "active_values":{"voltage_offset_mv":-110,"sclk_offset_mhz":300,"mclk_max_mhz":1375,"power_cap_w":374},
          "matches_card":true,"config_sha256":"..."},
- "can_write":false,"why_not":"needs a newer Tux Burner for: ..."}
+ "can_write":false,"why_not":"this version of SRS's GPU service only reads (not yet: ...)"}
 ```
 
 | Field | Meaning |
 |---|---|
 | `gpu.overdrive` | `offsets` (a table SRS reads: a voltage offset, with a clock offset on RDNA 4 or the highest core clock on RDNA 3), `older-table` (clock and voltage points: not supported yet), `not-readable`, `none` |
 | `now.sclk_max_mhz`, `ranges.sclk_mhz` | RDNA 3 only: the highest core clock and its range (these cards have no `sclk_offset_mhz`) |
-| `gpu.backend` | `tux-burner-amd` / `tux-burner-nvidia` when Tux Burner's service knows the card, else `null` |
-| `now`, `ranges` | From the kernel's files; for a card with no table of its own (NVIDIA) from Tux Burner's service. `null` = not available |
-| `limits.voltage_floor_mv` | The deepest undervolt Tux Burner's service will write, as the service reports it; `null` without the service |
-| `limits.suggest_floor_mv`, `limits.sclk_ceiling_mhz` | Always `null` in this version: Tux Burner does not report them yet, and SRS does not guess |
-| `tux_burner.daemon` | `running`, `not-running` (no socket), `not-answering` (a socket nobody answers), `not-allowed` (the service does not serve this user), `no-answer` (too slow, or not understood), `unusable-version` (another protocol), `not-checked` (tests) |
-| `tux_burner.missing_capabilities` | Abilities the coming search functions will require that this service does not have |
+| `gpu.backend` | `srs-burnerd-amd` when SRS's GPU service knows this AMD card, else `null` |
+| `now`, `ranges` | From the kernel's files. `null` = not available |
+| `limits.*` | SRS Burner's limits as the GPU service reports them: the deepest voltage offset it will write (`voltage_floor_mv`, default -150) and the deepest a search suggests (`suggest_floor_mv`, -110), the highest core clock offset it will write (`sclk_ceiling_mhz`, +1000) and the point past which SRS asks first (`sclk_suggested_cap_mhz`, +500); `*_source` = `default`. All `null` without the service, and for cards that are not AMD |
+| `service.state` | `running`, `not-running` (no socket), `not-answering` (a socket nobody answers), `not-allowed` (the service does not serve this user, or is not set up for anybody; see `code`), `no-answer` (too slow, or not understood), `unusable-version` (another protocol, or not srs-burnerd), `not-checked` (tests) |
+| `service.code` | The service's refusal code: `not-allowed`, `not-set-up`, `bad-settings` (its settings file is not safe, so it lets nobody in) |
+| `service.installed`, `service.program` | Whether the service's program is on this system (`/usr/lib/srs/srs-burnerd` or `/usr/local/lib/srs/srs-burnerd`) |
+| `service.missing_capabilities` | Abilities that changing settings will need and this service does not have yet (all of them in this version: it only reads) |
 | `lact.active_values` | LACT's saved values for this card: of the active profile, else of its base settings; `null` when the selected profile has nothing for the card |
 | `lact.matches_card` | `true` the card is at those values, `false` it is not, `null` nothing to compare |
 | `lact.config_sha256` | A fingerprint of LACT's settings file as it is now (to see later whether it changed) |
-| `can_write`, `why_not` | Whether everything a change would need is in place (Tux Burner's tool, its service, this card, the abilities), and if not, the first thing missing. This version has no command that changes anything |
+| `can_write`, `why_not` | Always `false` in this version; `why_not` names the first thing missing (the service, its set-up, this card), else that the service only reads |
+
+3.0 changes to this JSON: `tux_burner` became `service`; `now.mclk_offset_mhz` and `ranges.mclk_offset_mhz` (NVIDIA
+through Tux Burner) are gone; `limits` gained `sclk_ceiling_source` and `sclk_suggested_cap_mhz`.
 
 Examples:
 
@@ -526,9 +532,10 @@ $ sysreport-search gpu-tune status --all
 $ sysreport-search gpu-tune status --pci 0000:03:00.0 --json
 ```
 
-Built and tested with made-up files and a fake service. On the author's real card (Radeon RX 9070 XT, with LACT)
-`gpu-tune status` was read and showed the same settings as LACT. Not tried with a real Tux Burner service;
-other AMD generations, NVIDIA, Intel and laptops with two cards may show something odd.
+Built and tested with made-up files, srs-burnerd's test build and a fake service. On the author's real card
+(Radeon RX 9070 XT, with LACT) `gpu-tune status` was read and showed the same settings as LACT. srs-burnerd
+has not yet run as a real system service; other AMD generations, NVIDIA, Intel and laptops with two cards may
+show something odd.
 
 ### `ir` - IR Blaster: learn and send infrared codes
 
@@ -1385,6 +1392,51 @@ state**; the window asks once before it allows it (User Guide 9.22).
 Boot unit: `srs-root@NAME.service` runs `srs-root --user NAME` once per boot (Nice 19, idle I/O).
 `sudo systemctl enable --now srs-root@$USER.service` / `disable`.
 
+## `srs-burnerd` - SRS Burner's GPU service (3.0, read-only)
+
+```
+pkexec /usr/lib/srs/srs-burnerd --setup [--user NAME]
+pkexec /usr/lib/srs/srs-burnerd --remove [--user NAME]
+/usr/lib/srs/srs-burnerd --paths | --version | --help
+```
+
+A small service that runs as root in the background and that the GPU Tuning tab and `gpu-tune status` ask
+about the cards. **This version only reads** - it has no request that changes a card - and installing SRS
+never switches it on. Full details: `man 8 srs-burnerd`.
+
+| Option | Meaning |
+|---|---|
+| `--setup` | Put a user on the service's list (`/etc/srs-burner/srs-burnerd.conf`, `allowed_uids`) and switch it on (`systemctl enable --now srs-burnerd.socket`). Needs root: `pkexec` puts the user who typed it on the list |
+| `--user NAME` | With `--setup`: the user to allow (default: the one who ran pkexec or sudo). With `--remove`: take only that user off the list |
+| `--remove` | Switch the service off (`systemctl disable --now srs-burnerd.socket`, `systemctl stop srs-burnerd.service`) and delete its settings file |
+| `--paths` | Print the socket, settings file and system folder it uses, and whether it is a release or a test build |
+| `--version`, `--help` | Version; short help |
+
+Without an option it serves: systemd starts it through `srs-burnerd.socket` on the first request.
+
+**Who may ask:** only the users on the list. No settings file, an empty list, or a settings file that is not
+a plain root-owned file only root can change: **everybody** is refused, root included. With at least one user
+listed, root may ask too.
+
+**What it answers** (one JSON object per line on `/run/srs-burnerd.sock`, at most 64 KB per request; an
+unknown field or method is refused by name):
+
+| Request | Answer |
+|---|---|
+| `{"method":"status"}` | `service`, `version`, `build`, `protocol_major` 1, `protocol_minor`, `capabilities` (`srs-burnerd-v1`, `gpu-capabilities-v1`, `gpu-telemetry-v1`), `mode` `read-only` |
+| `{"method":"gpu_capabilities"}` (optional `"pci":"0000:03:00.0"`, `"wake":true`) | `gpu_count`, `lact_running`, and per card: identity (PCI address and ids), `overdrive`, the values now on the card with the driver's ranges, the power limit with its range and factory value, and for AMD cards with an OverDrive table the `limits` (floor -150, suggested -110, ceiling +1000, suggested cap +500) |
+| `{"method":"gpu_telemetry"}` (optional `pci`, `wake`) | per card: edge and hotspot temperature, power draw, core clock, core voltage, fan speed |
+
+A refusal is `{"ok":false,"error":"<a sentence>","code":"..."}` with the codes `not-set-up`, `not-allowed`,
+`bad-settings`, `bad-request`, `no-card`, `too-long`, `busy`.
+
+Exit codes: 0 done; 1 it could not be done; 2 a wrong option, or not run as root.
+
+For developers: `make test-burnerd` runs its tests on its test build (compiled with `-DSRS_BURNERD_TEST`,
+never packaged), which alone reads `SRS_TESTING=1`, `SRS_TEST_SYSFS_ROOT`, `SRS_BURNERD_SOCKET`,
+`SRS_BURNERD_CONFIG`, `SRS_BURNERD_SYSTEMCTL` and `SRS_BURNERD_TEST_IDLE_MS`, and refuses to run without them.
+`make fuzz-burnerd [FUZZ_SECONDS=60]` fuzzes the request reader with libFuzzer.
+
 ## `srs-sysreport`
 
 ```
@@ -1433,7 +1485,7 @@ Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DD
 | `SRS_SPD_DIR` | Memory Timings: read the modules' SPD from `<dir>/<device>/eeprom` instead of `/sys/bus/i2c/drivers/spd5118` (for tests) |
 | `XDG_DATA_HOME` | Update hardware lists keeps its copies in `$XDG_DATA_HOME/srs/lists` (default `~/.local/share/srs/lists`) |
 | `SRS_GPU_SOFTWARE_ONLY=1` | GPU Benchmarks: refuse every Vulkan device that is not a software renderer such as lavapipe (for tests) |
-| `SRS_TUX_BURNER_SOCKET` | GPU Tuning: the path of Tux Burner's service socket instead of `/run/tux-burnerd.sock` (for tests: a fake service, or a path that does not exist) |
-| `SRS_TEST_SYSFS_ROOT` | GPU Tuning and GPU Burnin's sensors: a folder put in front of `/sys`, `/proc`, `/run`, `/etc` and `/usr` (for tests: a made-up graphics card). With it set and no `SRS_TUX_BURNER_SOCKET`, the real service socket is not used |
+| `SRS_BURNERD_SOCKET` | GPU Tuning: the path of SRS's GPU service socket instead of `/run/srs-burnerd.sock` (for tests: srs-burnerd's test build, a fake service, or a path that does not exist). 3.0: replaces `SRS_TUX_BURNER_SOCKET` |
+| `SRS_TEST_SYSFS_ROOT` | GPU Tuning and GPU Burnin's sensors: a folder put in front of `/sys`, `/proc`, `/run`, `/etc` and `/usr` (for tests: a made-up graphics card). With it set and no `SRS_BURNERD_SOCKET`, the real service socket is not used. srs-burnerd's release build ignores it |
 | `SRS_TEST_KMSG`, `SRS_TEST_KWATCH_TAIL_S` | `gpu-burn --watch-kernel`: read this text file instead of `/dev/kmsg`, and watch this many seconds after the load instead of 5 (for tests) |
 | `SUDO_USER`, `PKEXEC_UID` | Used to find whose root-data cache to use when run as root |

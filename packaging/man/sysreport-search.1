@@ -84,7 +84,7 @@ GPU Burnin: repeated matrix multiplications at full GPU load through Vulkan, ROC
 GPU Compute comparison: the same tests (matrix multiply FP32 / FP16 / FP64 with SRS's own kernel and the vendor library, multiply\-add, copy, upload, download, launch round trip) through every installed back end on the same GPU, side by side; fastest marked, percent of Vulkan; "CUDA (ZLUDA)" and one column per OpenCL driver. CUDA uses SRS's built-in kernels (PTX), so the NVIDIA runtime compiler (NVRTC) is not needed; an OpenCL driver without FP64 shows its FP64 rows as "not available". Since 2.6 the FP32 own kernels on ROCm / HIP and OpenCL (ROCm) are built for 64\-wide waves like the Vulkan driver's shaders (\fBSRS_GPU_WAVE=32\fR: AMD's default), OpenCL (Rusticl) is timed on the host on a queue without profiling (\fBSRS_CL_TIMING=events\fR: the driver's event times) and uploads and downloads with a GPU copy from a system\-memory buffer (\fBSRS_CL_XFER=plain\fR: the plain read / write calls), and the launch round trip is waited for without sleeping; a "how it ran" line under the table says what applied. Asks first unless \fB\-\-yes\fR.
 .TP
 \fBgpu\-tune status\fR [\fB\-\-json\fR] [\fB\-\-pci\fR \fIADDR\fR | \fB\-\-all\fR] [\fB\-\-wake\fR]
-GPU Tuning, read\-only (2.6): what a graphics card is set to right now (voltage offset, core clock offset, highest memory clock, power limit), the driver's ranges, live readings, whether Tux Burner (a separate program that changes GPU settings) is installed and its service runs, with the voltage floor the service reports, and whether LACT runs, with LACT's saved values for the card. It only reads: the amdgpu OverDrive table and hwmon files under /sys, two read requests (status, gpu_capabilities) to Tux Burner's service socket /run/tux\-burnerd.sock, and /etc/lact/config.yaml. It never changes a clock, a voltage, a power limit or a fan, never contacts LACT's service, and has no command that changes a setting in this version. \fB\-\-json\fR prints one JSON object (with \fB\-\-all\fR a list); \fB\-\-pci\fR picks a card (default: the first with tuning controls); \fB\-\-all\fR shows every card; \fB\-\-wake\fR also reads a card that is asleep (reading wakes it). Exit code 0 shown, 1 no graphics card found, 2 a wrong option.
+GPU Tuning, read\-only (2.6): what a graphics card is set to right now (voltage offset, core clock offset, highest memory clock, power limit), the driver's ranges, live readings, the state of SRS's GPU service \fBsrs\-burnerd\fR(8) (3.0; installed, set up, running, whether it serves this user) with the limits it reports (voltage floor, suggested floor, clock ceiling, suggested cap), and whether LACT runs, with LACT's saved values for the card. It only reads: the amdgpu OverDrive table and hwmon files under /sys, two read requests (status, gpu_capabilities) to srs\-burnerd's socket /run/srs\-burnerd.sock, and /etc/lact/config.yaml. Tux Burner's service is no longer asked (2.6 / 2.7 did). It never changes a clock, a voltage, a power limit or a fan, never contacts LACT's service, and has no command that changes a setting in this version. \fB\-\-json\fR prints one JSON object (with \fB\-\-all\fR a list); \fB\-\-pci\fR picks a card (default: the first with tuning controls); \fB\-\-all\fR shows every card; \fB\-\-wake\fR also reads a card that is asleep (reading wakes it). Exit code 0 shown, 1 no graphics card found, 2 a wrong option.
 .TP
 \fBcuda\-toolkit\fR [\fB\-\-check\fR|\fB\-\-install\fR|\fB\-\-ask\-again\fR|\fB\-\-never\-ask\fR]
 The optional NVIDIA CUDA toolkit (NVIDIA's developer tools; SRS can use its runtime compiler, NVRTC, as a fallback): what it is for, whether NVRTC and a CUDA library (NVIDIA's or ZLUDA) are installed, and the install command for this distribution (Arch: pacman \-S \-\-needed cuda; Debian/Ubuntu: apt\-get install libnvrtc12 or libnvrtc11.2; Fedora, openSUSE: instructions). \fB\-\-install\fR checks first (package database lock, network, sudo/pkexec), needs a terminal and runs the command with sudo only after a typed \fByes\fR (twice with ZLUDA, where installing it is not recommended). \fB\-\-never\-ask\fR / \fB\-\-ask\-again\fR: whether the GUI asks about it (and gpu\-burn / gpu\-compare print a note). Nothing is ever installed without \fB\-\-install\fR.
@@ -116,8 +116,8 @@ when set to events, \fBgpu\-compare\fR times OpenCL kernels by the driver's even
 .B SRS_CL_XFER
 when set to plain, \fBgpu\-compare\fR uploads and downloads on OpenCL (Rusticl) with the plain read / write calls instead of a GPU copy from a system\-memory buffer (for comparing).
 .TP
-.B SRS_TUX_BURNER_SOCKET
-the path of Tux Burner's service socket for \fBgpu\-tune\fR instead of /run/tux\-burnerd.sock (for tests).
+.B SRS_BURNERD_SOCKET
+the path of SRS's GPU service socket for \fBgpu\-tune\fR instead of /run/srs\-burnerd.sock (for tests; 3.0, replaces SRS_TUX_BURNER_SOCKET).
 .SH FILES
 .TP
 .I /usr/share/doc/srs-sysinfo/
@@ -127,4 +127,5 @@ SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Pub
 SRS comes without any warranty.
 .SH SEE ALSO
 .BR srs-gui (1),
-.BR srs-sysreport (1)
+.BR srs-sysreport (1),
+.BR srs-burnerd (8)
