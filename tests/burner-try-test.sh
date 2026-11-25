@@ -183,6 +183,11 @@ tty "yes" apply --voltage-offset -80; rc=$?
 sent 'd["method"] == "gpu_apply_settings" and d["voltage_offset_mv"] == -80 and d["pci"] == "'$PCI'" and d["vendor_id"] == "0x1002" and d["device_id"] == "0x7550" and d["subsystem_vendor_id"] == "0x1234" and d["subsystem_device_id"] == "0x5678" and "above_factory_power" not in d and "override_lact" not in d' \
      "the request: gpu_apply_settings, the card by PCI address and its four ids, the voltage only, no flags"
 [ -f "$XDG_STATE_HOME/srs/burner-start-0000_0c_00_0.txt" ] && grep -q "voltage_offset_mv = -60" "$XDG_STATE_HOME/srs/burner-start-0000_0c_00_0.txt" && ok "\"how it was\" noted before the first change (-60 mV)" || bad "start values not noted"
+# the card's file shows the driver's STAGED table: a value it shows already is sent (and committed) all the same
+n0=$(changes)
+S apply --voltage-offset -80 --yes >"$TMP/b1b" 2>&1; rc=$?
+[ $rc = 0 ] && [ "$(changes)" = $((n0 + 1)) ] && grep -q "sent and" "$TMP/b1b" && ok "apply of the value the card's file shows (-80 mV): sent again, and the warning says why (exit 0)" || { bad "apply of the shown value: exit $rc"; cat "$TMP/b1b"; }
+sent 'd["voltage_offset_mv"] == -80 and "power_limit_w" not in d' "the request names -80 mV again"
 n0=$(changes)
 S apply --power-limit 350 --yes </dev/null >"$TMP/b2" 2>&1; rc=$?
 [ $rc = 2 ] && grep -q "Raise the power limit to 350 W?" "$TMP/b2" && grep -q "8-pin" "$TMP/b2" && grep -q "needs --confirm 350" "$TMP/b2" && ok "power above factory, --yes but no --confirm: the cable ratings, needs --confirm 350 (exit 2)" || { bad "power no confirm: exit $rc"; cat "$TMP/b2"; }
@@ -191,6 +196,12 @@ S apply --power-limit 350 --yes --confirm 349 </dev/null >"$TMP/b2" 2>&1; rc=$?
 S apply --power-limit 350 --yes --confirm 350 >"$TMP/b3" 2>&1; rc=$?
 [ $rc = 0 ] && ok "power 350 W with --confirm 350: done" || { bad "power 350: exit $rc"; cat "$TMP/b3"; }
 sent 'd["power_limit_w"] == 350 and d["above_factory_power"] is True' "the request carries above_factory_power"
+n0=$(changes)
+S apply --power-limit 350 --yes </dev/null >"$TMP/b3b" 2>&1; rc=$?
+[ $rc = 0 ] && [ "$(changes)" = "$n0" ] && grep -q "Nothing to change: the card already has this power limit" "$TMP/b3b" && ok "the power limit the card has (350 W) alone: nothing to change, nothing sent (exit 0)" || { bad "equal power alone: exit $rc"; cat "$TMP/b3b"; }
+S apply --voltage-offset -80 --power-limit 350 --yes </dev/null >"$TMP/b3c" 2>&1; rc=$?
+[ $rc = 0 ] && [ "$(changes)" = $((n0 + 1)) ] && ok "the shown voltage with the power limit the card has (350 W, above factory): sent, no typed number needed (exit 0)" || { bad "shown voltage + equal power: exit $rc"; cat "$TMP/b3c"; }
+sent 'd["voltage_offset_mv"] == -80 and "power_limit_w" not in d and "above_factory_power" not in d' "and only the voltage goes in the request (an equal power limit is the one value left out)"
 S apply --power-limit 340 --yes </dev/null >"$TMP/b4" 2>&1; rc=$?
 [ $rc = 2 ] && grep -q "Lower the power limit to 340 W?" "$TMP/b4" && grep -q "It stays above the factory power" "$TMP/b4" && ok "lowering 350 -> 340 W, still above factory: still needs the typed number" || { bad "lower above factory: exit $rc"; cat "$TMP/b4"; }
 n0=$(changes)
@@ -259,6 +270,9 @@ if [ -n "$BD" ] && [ -x "$BD" ] && [ -n "$SHIM" ] && [ -f "$SHIM" ]; then
     for i in $(seq 1 100); do [ -S "$SOCK" ] && break; sleep 0.05; done
     S apply --voltage-offset -80 --yes >"$TMP/e1" 2>&1; rc=$?
     [ $rc = 0 ] && [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "vo -80|c" ] && ok "apply -80 mV: the service wrote vo -80, then c" || { bad "e2e apply: exit $rc, writes $(cut -f2 "$WLOG" | paste -sd'|')"; cat "$TMP/e1"; }
+    : >"$WLOG"
+    S apply --voltage-offset -80 --yes >"$TMP/e1b" 2>&1; rc=$?
+    [ $rc = 0 ] && [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "vo -80|c" ] && ok "apply -80 mV again (the file shows it): staged and committed again, vo -80, c" || { bad "e2e apply again: exit $rc, writes $(cut -f2 "$WLOG" | paste -sd'|')"; cat "$TMP/e1b"; }
     : >"$WLOG"
     S apply --power-limit 330 --yes --confirm 330 >"$TMP/e2" 2>&1; rc=$?
     [ $rc = 0 ] && grep -q "power1_cap" "$WLOG" && ok "power 330 W confirmed: written by the service (above_factory_power accepted)" || { bad "e2e power: exit $rc"; cat "$TMP/e2"; cat "$WLOG"; }
@@ -455,6 +469,47 @@ EOF
     sect "$L" 40 >"$TMP/t12"
     has "$TMP/t12" "badge: MODIFIED FROM STOCK: voltage -80 mV, clock +650 MHz, power 350 W (factory 304 W) [orange]" "the badge follows the card"
     defaults_cancel "$L" "try"
+
+    # "Apply this value": a row stages the value the card's file shows (it may be staged by another program and never
+    # committed), the request carries it, and the flags are worked out for it too (+650 MHz needs the typed number)
+    cat >"$TMP/script-again" <<EOF
+click include-voltage
+dump
+click apply
+dialog
+dialog-press Apply -80 mV
+dialog-press Close
+click include-clock
+click apply
+dialog
+dialog-enter
+dump
+click include-clock
+dump
+quit
+EOF
+    : >"$LOG"
+    gui again
+    L=$TMP/gui-again.log
+    sect "$L" 2 >"$TMP/g1"
+    has "$TMP/g1" "row voltage: ok=1 sensitive=1 range=-110..0 now -80 mV staged=1 value=-80 include=x" "Apply this value at the card's value (-80 mV): staged"
+    has "$TMP/g1" "row power: ok=1 sensitive=1 range=212..374 now 350 W staged=0 value=350 include=none" "the power row has no such box (an equal power limit is never sent)"
+    has "$TMP/g1" "pending: * 1 change not applied" "1 change not applied"
+    sect "$L" 4 >"$TMP/g2"
+    has "$TMP/g2" "Lower the GPU voltage by 80 mV?" "the warning for the shown value"
+    has "$TMP/g2" "it is sent and committed again" "says why it is sent again"
+    sent 'd["voltage_offset_mv"] == -80 and set(d) == {"method", "pci", "vendor_id", "device_id", "subsystem_vendor_id", "subsystem_device_id", "voltage_offset_mv"}' \
+         "the window's request names the shown value (-80 mV) and nothing else"
+    sect "$L" 9 >"$TMP/g3"
+    has "$TMP/g3" "+650 MHz is above the suggested limit (+500 MHz)." "the shown +650 MHz: still past the suggested cap"
+    has "$TMP/g3" "Type 650 to confirm" "so the number is typed again"
+    has "$TMP/g3" "button: _Apply +650 MHz (greyed)" "and Apply is greyed until it is"
+    sect "$L" 11 >"$TMP/g4"
+    has "$TMP/g4" "row clock: ok=1 sensitive=1 range=-500..1000 now +650 MHz staged=1 value=650 include=x" "Enter cancelled: still staged, nothing sent"
+    sect "$L" 13 >"$TMP/g5"
+    has "$TMP/g5" "row clock: ok=1 sensitive=1 range=-500..1000 now +650 MHz staged=0 value=650 include=-" "unticked: no change for the row"
+    [ "$(changes)" = 1 ] && ok "only the confirmed Apply sent a request" || bad "again: $(changes) change requests"
+    defaults_cancel "$L" "again"
 
     # refusals in plain words; go back; factory
     cat >"$TMP/script-refuse" <<EOF

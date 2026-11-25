@@ -2,8 +2,12 @@
  *
  * Rules this page keeps (design 4.3 / 4.4 and the owner's phase 4 rules):
  *   - until this user accepted the one-time agreement, the page shows only the status, the badge and Unlock GPU tuning...
- *   - a row starts as "no change"; a value is staged only when the user moves its control. A card that runs a value
- *     outside SRS's limits (LACT's -121 mV below the -110 mV floor, for example) shows it as it is and stages nothing;
+ *   - a row starts as "no change"; a value is staged when the user moves its control, or ticks the row's "Apply this
+ *     value" box to stage the value it shows (the card's file shows the driver's STAGED table, so a value it shows may
+ *     never have been committed: Apply then sends and commits it). Every staged OverDrive value is sent, also one equal
+ *     to what the file shows; only a power limit equal to the card's is left out (it has no "Apply this value" box). A
+ *     card that runs a value outside SRS's limits (LACT's -121 mV below the -110 mV floor, for example) shows it as it is
+ *     and stages nothing;
  *   - the sliders end at the limits: the undervolt floor, the clock ceiling, the driver's memory range, and for the
  *     power limit the card's own maximum (power1_cap_max) - there is nothing above it, and nothing suggests more power;
  *   - nothing is sent before Apply: Show what would change asks the service's two read questions only, Cancel in any
@@ -35,9 +39,10 @@ enum { R_VO, R_SCLK, R_MCLK, R_POWER, R_N };
 typedef struct {
     const char *key, *title, *plain, *unit;
     int sign;
-    GtkWidget *titlel, *plainl, *lo_l, *hi_l, *scale, *spin, *now, *newl, *note, *fix;
+    GtkWidget *titlel, *plainl, *lo_l, *hi_l, *scale, *spin, *now, *newl, *note, *fix, *inc;
     GtkAdjustment *adj;
     int ok, lo, hi, nowv, staged, val;
+    int pin;                  /* "Apply this value" ticked by hand: staged even at the value the card's file shows */
 } brow;
 
 typedef struct {
@@ -449,19 +454,52 @@ static void pending_update(bgui *G)
     gtk_widget_set_sensitive(G->b_apply, n > 0);
 }
 
+/* a row's staged state from its control and its "Apply this value" box: staged when the value differs from the card's,
+   or when the box was ticked by hand (then also at the value the card's file shows) */
+static void row_update(bgui *G, brow *r)
+{
+    char b[80], v[40];
+    r->val = (int)(gtk_adjustment_get_value(r->adj) + (gtk_adjustment_get_value(r->adj) < 0 ? -0.5 : 0.5));
+    r->staged = r->ok && (r->val != r->nowv || r->pin);
+    fmt(v, sizeof v, r->val, r->unit, r->sign);
+    if (!r->staged) b[0] = 0;
+    else if (r->val == r->nowv) snprintf(b, sizeof b, "new %s (sent again) *", v);
+    else snprintf(b, sizeof b, "new %s *", v);
+    gtk_label_set_text(GTK_LABEL(r->newl), b);
+    cls(r->newl, "burner-staged", r->staged);
+    if (r->inc) {
+        int was = G->setting;
+        G->setting = 1;
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(r->inc), r->staged);
+        G->setting = was;
+    }
+    pending_update(G);
+}
+
 static void row_changed(GtkAdjustment *a, gpointer d)
 {
     brow *r = d;
     bgui *G = g_object_get_data(G_OBJECT(a), "bgui");
-    char b[80], v[40];
     if (!G || G->setting) return;
-    r->val = (int)(gtk_adjustment_get_value(a) + (gtk_adjustment_get_value(a) < 0 ? -0.5 : 0.5));
-    r->staged = r->val != r->nowv;
-    fmt(v, sizeof v, r->val, r->unit, r->sign);
-    snprintf(b, sizeof b, r->staged ? "new %s *" : "", v);
-    gtk_label_set_text(GTK_LABEL(r->newl), b);
-    cls(r->newl, "burner-staged", r->staged);
-    pending_update(G);
+    row_update(G, r);
+}
+
+/* "Apply this value": ticked = this row's value goes with Apply, also the value the card's file shows already (it may be
+   staged by another program and never committed); unticked = no change for this row (the control goes back) */
+static void on_inc(GtkToggleButton *t, gpointer d)
+{
+    brow *r = d;
+    bgui *G = g_object_get_data(G_OBJECT(r->adj), "bgui");
+    if (!G || G->setting) return;
+    if (gtk_toggle_button_get_active(t)) r->pin = 1;
+    else {
+        int v = r->nowv == GTN_NONE ? r->lo : r->nowv < r->lo ? r->lo : r->nowv > r->hi ? r->hi : r->nowv;
+        r->pin = 0;
+        G->setting = 1;
+        gtk_adjustment_set_value(r->adj, v);
+        G->setting = 0;
+    }
+    row_update(G, r);
 }
 
 /* the card runs a value outside SRS's limits: stage the nearest allowed one (the control already shows it, so moving it
@@ -469,9 +507,14 @@ static void row_changed(GtkAdjustment *a, gpointer d)
 static void on_fix(GtkButton *b, gpointer d)
 {
     brow *r = d;
-    gtk_adjustment_set_value(r->adj, r->nowv < r->lo ? r->lo : r->hi);
-    row_changed(r->adj, r);
+    bgui *G = g_object_get_data(G_OBJECT(r->adj), "bgui");
     (void)b;
+    if (!G) return;
+    G->setting = 1;
+    gtk_adjustment_set_value(r->adj, r->nowv < r->lo ? r->lo : r->hi);
+    G->setting = 0;
+    r->pin = 1;
+    row_update(G, r);
 }
 
 static void row_new(bgui *G, GtkWidget *grid, int y, brow *r)
@@ -506,6 +549,16 @@ static void row_new(bgui *G, GtkWidget *grid, int y, brow *r)
     gtk_box_pack_start(GTK_BOX(mid), r->scale, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(mid), r->hi_l, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(mid), r->spin, FALSE, FALSE, 6);
+    if (strcmp(r->key, "power")) {   /* the power limit is the firmware's own value: an equal one is never sent */
+        r->inc = gtk_check_button_new_with_label("Apply this value");
+        g_object_set_data(G_OBJECT(r->inc), "target", (gpointer)"!burner-include");
+        gtk_widget_set_tooltip_text(r->inc, "Ticked: Apply sends this row's value (moving the control ticks it). Tick it without moving "
+                                            "the control to send the value shown: the card's file shows the driver's STAGED values, "
+                                            "which another program may have staged without committing, so Apply then commits it. "
+                                            "Untick: no change for this row (the control goes back to the card's value).");
+        g_signal_connect(r->inc, "toggled", G_CALLBACK(on_inc), r);
+        gtk_box_pack_start(GTK_BOX(mid), r->inc, FALSE, FALSE, 0);
+    }
     gtk_grid_attach(GTK_GRID(grid), r->titlel, 0, y, 3, 1);
     gtk_grid_attach(GTK_GRID(grid), r->plainl, 0, y + 1, 3, 1);
     gtk_grid_attach(GTK_GRID(grid), mid, 0, y + 2, 1, 1);
@@ -528,6 +581,7 @@ static void row_set(bgui *G, brow *r, int ok, int lo, int hi, int nowv, const ch
     r->hi = hi;
     r->nowv = nowv;
     r->staged = 0;
+    r->pin = 0;
     gtk_scale_clear_marks(GTK_SCALE(r->scale));
     if (r->ok) {
         int v = nowv == GTN_NONE ? lo : nowv < lo ? lo : nowv > hi ? hi : nowv;
@@ -561,6 +615,7 @@ static void row_set(bgui *G, brow *r, int ok, int lo, int hi, int nowv, const ch
     } else gtk_widget_set_visible(r->fix, FALSE);
     gtk_widget_set_sensitive(r->scale, r->ok);
     gtk_widget_set_sensitive(r->spin, r->ok);
+    if (r->inc) { gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(r->inc), FALSE); gtk_widget_set_sensitive(r->inc, r->ok); }
     gtk_widget_set_tooltip_text(r->scale, tip);
     gtk_widget_set_tooltip_text(r->spin, tip);
     G->setting = 0;
@@ -677,7 +732,12 @@ static void refresh(bgui *G)
     }
     gtk_widget_set_visible(G->why, !can);
     rows_fill(G);
-    for (i = 0; i < R_N; i++) if (!can) { gtk_widget_set_sensitive(G->row[i].scale, FALSE); gtk_widget_set_sensitive(G->row[i].spin, FALSE); }
+    for (i = 0; i < R_N; i++)
+        if (!can) {
+            gtk_widget_set_sensitive(G->row[i].scale, FALSE);
+            gtk_widget_set_sensitive(G->row[i].spin, FALSE);
+            if (G->row[i].inc) gtk_widget_set_sensitive(G->row[i].inc, FALSE);
+        }
     pending_update(G);
     gtk_widget_set_sensitive(G->b_show, g != NULL && g->od == 1);
     gtk_widget_set_sensitive(G->b_factory, can);
@@ -723,7 +783,8 @@ static void on_show(GtkButton *b, gpointer d)
     box = dlg_box(dl);
     if (!w.has_vo && !w.has_sclk && !w.has_mclk && !w.has_power) {
         heading(box, "Nothing would change", 0, 1);
-        add_text(box, "No setting is staged: every row is at the card's present value. Move a control to stage a change.", 0);
+        add_text(box, "No setting is staged. Move a control to stage a change, or tick \"Apply this value\" on a row to send the value "
+                      "it shows (the card's file shows the driver's staged values, which may not be committed yet).", 0);
         dlg_run(G, dl);
         return;
     }
@@ -752,6 +813,7 @@ static void apply_want(bgui *G, bp_want *w, const char *title, const char *lead)
     char code[32], msg[1400];
     int ov = 0;
     const gtune_gpu *g = &G->st->gpu[G->idx];
+    if (!w->reset) bw_drop_equal_power(g, w);   /* every named OverDrive value is sent; only an equal power limit is not */
     if (!w->has_vo && !w->has_sclk && !w->has_mclk && !w->has_power && !w->reset) return;
     if (w->reset) bw_factory(g, G->st->lact.running, &l);
     else if (!bw_build(g, w, G->st->lact.running, &l)) return;
@@ -806,17 +868,21 @@ static void on_start(GtkButton *b, gpointer d)
     }
     floor = g->svc_floor_mv != GTN_NONE ? g->svc_floor_mv : BP_DEFAULT_FLOOR_MV;
     memset(&w, 0, sizeof w);
-    if (v[GTV_VO] != GTN_NONE && v[GTV_VO] != g->vo_mv) {
+    /* every noted OverDrive value is sent, also one the card's file shows already (the file shows the driver's STAGED table);
+       only a power limit the card has is left out */
+    if (v[GTV_VO] != GTN_NONE) {
         if (v[GTV_VO] < floor) snprintf(skipped, sizeof skipped, "The voltage offset was %+d mV, which is below SRS's floor (%+d mV): SRS cannot write "
                                         "it back. Use \"Go back to LACT's settings\" (if LACT set it) or \"Go back to factory settings\". ", v[GTV_VO], floor);
         else { w.has_vo = 1; w.vo_mv = v[GTV_VO]; }
     }
-    if (v[GTV_SCLK] != GTN_NONE && v[GTV_SCLK] != g->sclk_off_mhz) { w.has_sclk = 1; w.sclk_off_mhz = v[GTV_SCLK]; }
-    if (v[GTV_MCLK] != GTN_NONE && v[GTV_MCLK] != g->mclk_max_mhz) { w.has_mclk = 1; w.mclk_max_mhz = v[GTV_MCLK]; }
-    if (v[GTV_POWER] != GTN_NONE && v[GTV_POWER] != g->cap_w) { w.has_power = 1; w.power_w = v[GTV_POWER]; }
+    if (v[GTV_SCLK] != GTN_NONE) { w.has_sclk = 1; w.sclk_off_mhz = v[GTV_SCLK]; }
+    if (v[GTV_MCLK] != GTN_NONE) { w.has_mclk = 1; w.mclk_max_mhz = v[GTV_MCLK]; }
+    if (v[GTV_POWER] != GTN_NONE) { w.has_power = 1; w.power_w = v[GTV_POWER]; }
+    bw_drop_equal_power(g, &w);
     if (!w.has_vo && !w.has_sclk && !w.has_mclk && !w.has_power) {
         info(G, "Go back to how it was", skipped[0] ? "This cannot be written back" : "The card is at how it was", skipped[0] ? skipped :
-             "The card already shows the values it had before SRS's first change since the PC started.", NULL, skipped[0] != 0);
+             "The card already has the power limit it had before SRS's first change since the PC started, and no other value was noted.",
+             NULL, skipped[0] != 0);
         return;
     }
     snprintf(lead, sizeof lead, "Going back to the values the card had right before SRS's first change since the PC started. %s", skipped);
@@ -901,8 +967,9 @@ static void tdump_page(bgui *G)
             gtk_label_get_text(GTK_LABEL(G->pending)), gtk_label_get_text(GTK_LABEL(G->msg)));
     for (i = 0; i < R_N; i++) {
         brow *r = &G->row[i];
-        fprintf(g_tlog, "  row %s: ok=%d sensitive=%d range=%d..%d %s staged=%d value=%d note=%s\n", names[i], r->ok, gtk_widget_get_sensitive(r->spin),
-                r->lo, r->hi, gtk_label_get_text(GTK_LABEL(r->now)), r->staged, r->val, gtk_label_get_text(GTK_LABEL(r->note)));
+        fprintf(g_tlog, "  row %s: ok=%d sensitive=%d range=%d..%d %s staged=%d value=%d include=%s note=%s\n", names[i], r->ok, gtk_widget_get_sensitive(r->spin),
+                r->lo, r->hi, gtk_label_get_text(GTK_LABEL(r->now)), r->staged, r->val,
+                !r->inc ? "none" : gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(r->inc)) ? "x" : "-", gtk_label_get_text(GTK_LABEL(r->note)));
     }
     fprintf(g_tlog, "  buttons: show=%d cancel=%d apply=%d start=%d factory=%d lact=%s\n", gtk_widget_get_sensitive(G->b_show),
             gtk_widget_get_sensitive(G->b_cancel), gtk_widget_get_sensitive(G->b_apply), gtk_widget_get_sensitive(G->b_start),
@@ -984,7 +1051,9 @@ static gboolean script_tick(gpointer d)
     } else if (!strcmp(cmd, "click")) {
         GtkWidget *b = !strcmp(a1, "unlock") ? G->b_unlock : !strcmp(a1, "show") ? G->b_show : !strcmp(a1, "cancel") ? G->b_cancel :
                        !strcmp(a1, "apply") ? G->b_apply : !strcmp(a1, "start") ? G->b_start : !strcmp(a1, "factory") ? G->b_factory :
-                       !strcmp(a1, "lact") ? G->b_lact : !strcmp(a1, "fix-voltage") ? G->row[R_VO].fix : NULL;
+                       !strcmp(a1, "lact") ? G->b_lact : !strcmp(a1, "fix-voltage") ? G->row[R_VO].fix :
+                       !strcmp(a1, "include-voltage") ? G->row[R_VO].inc : !strcmp(a1, "include-clock") ? G->row[R_SCLK].inc :
+                       !strcmp(a1, "include-memory") ? G->row[R_MCLK].inc : NULL;
         if (!b) fprintf(g_tlog, "click: no button %s\n", a1);
         else if (!gtk_widget_is_sensitive(b) || !gtk_widget_get_visible(b)) fprintf(g_tlog, "click: %s is greyed or hidden\n", a1);
         else g_idle_add(idle_click, b);   /* from its own source: the dialog it opens runs while this script goes on */

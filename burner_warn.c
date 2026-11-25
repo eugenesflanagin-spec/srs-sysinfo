@@ -17,7 +17,16 @@
 #define YOURS "This is your decision and your responsibility. SRS is free software with no warranty (GNU GPL version 3, " \
               "sections 15 and 16)."
 
+/* the sub-line of a value the card's file already shows: it is sent anyway (bw_build) */
+#define AGAIN "the card's file shows it already, but that is the driver's STAGED value, perhaps never committed: it is sent and " \
+              "committed again"
+
 static int lim(int v, int dflt) { return v == GTN_NONE ? dflt : v; }
+
+void bw_drop_equal_power(const gtune_gpu *g, bp_want *w)
+{
+    if (w->has_power && g->cap_w != GTN_NONE && w->power_w == g->cap_w) w->has_power = 0;
+}
 
 static bw_item *next(bw_list *l)
 {
@@ -51,10 +60,11 @@ int bw_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_list *l)
     int cap = lim(g->svc_suggest_cap_mhz, BP_SUGGESTED_CAP_MHZ);
     memset(l, 0, sizeof *l);
 
-    if (w->has_mclk && w->mclk_max_mhz != g->mclk_max_mhz && (it = next(l))) {
+    if (w->has_mclk && (it = next(l))) {
         snprintf(it->key, sizeof it->key, "memory");
         snprintf(it->title, sizeof it->title, "Set the video memory speed to %d MHz?", w->mclk_max_mhz);
-        if (g->mclk_max_mhz != GTN_NONE) snprintf(it->sub, sizeof it->sub, "(highest memory clock %d MHz; now %d MHz)", w->mclk_max_mhz, g->mclk_max_mhz);
+        if (g->mclk_max_mhz == w->mclk_max_mhz) snprintf(it->sub, sizeof it->sub, "(highest memory clock %d MHz; %s)", w->mclk_max_mhz, AGAIN);
+        else if (g->mclk_max_mhz != GTN_NONE) snprintf(it->sub, sizeof it->sub, "(highest memory clock %d MHz; now %d MHz)", w->mclk_max_mhz, g->mclk_max_mhz);
         else snprintf(it->sub, sizeof it->sub, "(highest memory clock %d MHz)", w->mclk_max_mhz);
         snprintf(it->body, sizeof it->body,
                  "- What can go wrong: video memory that runs too fast often shows no error at all - it gets SLOWER, because it "
@@ -65,7 +75,7 @@ int bw_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_list *l)
         snprintf(it->foot, sizeof it->foot, "This value has not been checked on your card.");
         snprintf(single, sizeof single, "%d MHz", w->mclk_max_mhz);
     }
-    if (w->has_sclk && w->sclk_off_mhz != g->sclk_off_mhz && (it = next(l))) {
+    if (w->has_sclk && (it = next(l))) {
         snprintf(it->key, sizeof it->key, "clock");
         if (w->sclk_off_mhz > cap) {
             snprintf(it->title, sizeof it->title, "%+d MHz is above the suggested limit (%+d MHz).", w->sclk_off_mhz, cap);
@@ -74,7 +84,8 @@ int bw_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_list *l)
             it->danger = 1;
             l->past_cap = 1;
         } else snprintf(it->title, sizeof it->title, "Change the core clock offset to %+d MHz?", w->sclk_off_mhz);
-        if (g->sclk_off_mhz != GTN_NONE) snprintf(it->sub, sizeof it->sub, "(core clock offset %+d MHz; now %+d MHz)", w->sclk_off_mhz, g->sclk_off_mhz);
+        if (g->sclk_off_mhz == w->sclk_off_mhz) snprintf(it->sub, sizeof it->sub, "(core clock offset %+d MHz; %s)", w->sclk_off_mhz, AGAIN);
+        else if (g->sclk_off_mhz != GTN_NONE) snprintf(it->sub, sizeof it->sub, "(core clock offset %+d MHz; now %+d MHz)", w->sclk_off_mhz, g->sclk_off_mhz);
         snprintf(it->body, sizeof it->body,
                  "%s- What can go wrong: a higher clock can make the card unstable. The screen can freeze, programs and games can "
                  "crash, the PC can restart, unsaved work can be lost, and results can be silently wrong.\n"
@@ -84,11 +95,12 @@ int bw_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_list *l)
         snprintf(it->foot, sizeof it->foot, "This value has not been checked on your card.");
         snprintf(single, sizeof single, "%+d MHz", w->sclk_off_mhz);
     }
-    if (w->has_vo && w->vo_mv != g->vo_mv && (it = next(l))) {
+    if (w->has_vo && (it = next(l))) {
         snprintf(it->key, sizeof it->key, "voltage");
         if (w->vo_mv < 0) snprintf(it->title, sizeof it->title, "Lower the GPU voltage by %d mV?", -w->vo_mv);
         else snprintf(it->title, sizeof it->title, "Put the GPU voltage back to its factory level (offset %d mV)?", w->vo_mv);
-        if (g->vo_mv != GTN_NONE) snprintf(it->sub, sizeof it->sub, "(voltage offset %+d mV; now %+d mV)", w->vo_mv, g->vo_mv);
+        if (g->vo_mv == w->vo_mv) snprintf(it->sub, sizeof it->sub, "(voltage offset %+d mV; %s)", w->vo_mv, AGAIN);
+        else if (g->vo_mv != GTN_NONE) snprintf(it->sub, sizeof it->sub, "(voltage offset %+d mV; now %+d mV)", w->vo_mv, g->vo_mv);
         snprintf(it->body, sizeof it->body,
                  "- What can go wrong: with too little voltage the card becomes unstable. The screen can freeze, programs and "
                  "games can crash, the PC can restart, unsaved work can be lost, and results can be silently wrong. If the "
@@ -108,7 +120,7 @@ int bw_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_list *l)
         snprintf(it->foot, sizeof it->foot, "This value has not been checked on your card.");
         snprintf(single, sizeof single, "%+d mV", w->vo_mv);
     }
-    if (w->has_power && w->power_w != g->cap_w && (it = next(l))) {
+    if (w->has_power && (it = next(l))) {
         int fac = g->cap_default_w, raise = g->cap_w == GTN_NONE || w->power_w > g->cap_w, above = fac == GTN_NONE || w->power_w > fac;
         snprintf(it->key, sizeof it->key, "power");
         if (raise) snprintf(it->title, sizeof it->title, "Raise the power limit to %d W?", w->power_w);

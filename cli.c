@@ -1678,14 +1678,11 @@ static int burner_change(gtune_status *st, int idx, bp_want *w, int yes, char co
         puts("Accepted.\n");
     }
     if (!gtune_can_write(st, idx, why, sizeof why)) { fprintf(stderr, "burner %s: nothing can be changed now: %s\nNothing was sent.\n", cmd, why); return 2; }
-    if (!w->reset) {   /* values the card already shows are left out (the window's rows start as "no change" too) */
-        if (w->has_vo && w->vo_mv == g->vo_mv) w->has_vo = 0;
-        if (w->has_sclk && w->sclk_off_mhz == g->sclk_off_mhz) w->has_sclk = 0;
-        if (w->has_mclk && w->mclk_max_mhz == g->mclk_max_mhz) w->has_mclk = 0;
-        if (w->has_power && w->power_w == g->cap_w) w->has_power = 0;
+    if (!w->reset) {   /* every named OverDrive value is sent, also one the card's file shows already: the file shows the
+                          driver's STAGED table, which may never have been committed. Only an equal power limit is left out */
+        bw_drop_equal_power(g, w);
         if (!w->has_vo && !w->has_sclk && !w->has_mclk && !w->has_power) {
-            printf("Nothing to change: the card's file already shows these values. (It shows the driver's staged values; if another\n"
-                   "program staged them without committing, restore stock puts the card back to factory settings.)\n");
+            printf("Nothing to change: the card already has this power limit (read from the card's firmware).\n");
             return 0;
         }
     }

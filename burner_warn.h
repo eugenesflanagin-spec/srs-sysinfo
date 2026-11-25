@@ -40,9 +40,15 @@ typedef struct {
     int past_cap, above_factory;    /* the request must carry these flags once the user typed the numbers */
 } bw_list;
 
-/* the warnings for what w changes on card g (values equal to the card's present value are left out; w is not
-   changed). Returns how many changes there are (0 = nothing to change) */
+/* the warnings for EVERY value w names on card g, also one the card's file shows already: pp_od_clk_voltage shows the
+   driver's STAGED table (smu_v14_0_2_ppt.c), so a value it shows may never have been committed, and the service stages
+   and commits every value a request names (burner_plan.c). So the typed confirmations and the request's flags
+   (past_cap, above_factory) are worked out for every named value. w is not changed. Returns how many there are
+   (0 = w names nothing). Call bw_drop_equal_power first: the request may leave out a power limit the card has */
 int  bw_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_list *out);
+/* leave out a power limit equal to the card's present one (power1_cap is the firmware's own value, not a staged one;
+   the service would write nothing for it). The only value a client may leave out */
+void bw_drop_equal_power(const gtune_gpu *g, bp_want *w);
 /* "Go back to factory settings?": one item, no typed confirmation (design 5, row 9: level A) */
 int  bw_factory(const gtune_gpu *g, int lact_running, bw_list *out);
 /* the warnings as plain text for a terminal (the CLI), wrapped at width */
