@@ -60,7 +60,7 @@ sysreport-search burner agree [--show | --withdraw]                             
 sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--override-lact] [--confirm WHAT=VALUE]... [--yes] [--wake]
 sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]
 sysreport-search burner events [--pci ADDR] [--json]                               (3.0)
-sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--confirm to=MV] [--plan] [--yes] [--events]   (3.0)
+sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--confirm to=MV] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
 sysreport-search burner search stop | forget-crash [--pci ADDR] [--yes]           (3.0)
 sysreport-search burner history [--json]                                           (3.0)
 sysreport-search cuda-toolkit [--check|--install|--ask-again|--never-ask]
@@ -416,7 +416,7 @@ Searches every section file (`*.txt`, `lshw.html`) of a folder made by `srs-sysr
 
 ```
 $ sysreport-search find 'RX 9070' --max 3 --color never
-Searching /home/user/sysreports/sysreport-20261017-050453 for "RX 9070"
+Searching /home/you/sysreports/sysreport-20261017-050453 for "RX 9070"
 
 == devices.txt - 1 Match
      30: 0000:03:00.0   1002:7550:1EAE:8811:C0     1002:7550            Advanced Micro Devices, Inc. Navi 48 ...
@@ -502,7 +502,8 @@ sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] 
 sysreport-search burner events [--pci ADDR] [--json]
 sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV]
                                          [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C]
-                                         [--override-lact] [--confirm to=MV] [--plan] [--yes] [--events]
+                                         [--override-lact] [--confirm to=MV] [--without-service-watch]
+                                         [--plan] [--yes] [--events]
 sysreport-search burner search stop
 sysreport-search burner search forget-crash [--pci ADDR] [--yes]
 sysreport-search burner history [--json]
@@ -532,11 +533,12 @@ settings" otherwise). The same text as the **Report** of the SRS Burner (GPU Tun
 
 **It only reads**, and it does not ask before it starts, because it loads nothing and changes nothing: it
 reads the kernel's files under `/sys`, sends two read requests to srs-burnerd's socket (`status` and
-`gpu_capabilities` - nothing else; only `apply` / `restore` send a change, and only the window opens a tuning
-session) and reads LACT's
+`gpu_capabilities` - nothing else; only `apply` / `restore` and a search send a change, and only the window and a
+search open a tuning session) and reads LACT's
 settings file. It never changes a clock, a voltage, a power limit or a fan and never contacts LACT's service.
-The commands that change a setting are `burner apply` and `burner restore` (below); the searches (`auto-uv`,
-`auto-oc`, `efficiency`) and profiles come in later 3.0 builds and answer "not in this build" (exit 2) until then.
+The commands that change a setting are `burner apply`, `burner restore` and `burner search undervolt` (below). The
+other searches (`auto-oc`, `efficiency`) and profiles come in later 3.0 builds and answer "not in this build" (exit
+2) until then. (`auto-uv` is now `burner search undervolt`; the old name still answers "not in this build".)
 (2.6 and 2.7 asked Tux Burner's service here; 3.0 no longer does.)
 
 | Option | Meaning |
@@ -579,7 +581,7 @@ The JSON object (one line; shown wrapped here, with example values):
 | `now.sclk_max_mhz`, `ranges.sclk_mhz` | RDNA 3 only: the highest core clock and its range (these cards have no `sclk_offset_mhz`) |
 | `gpu.backend` | `srs-burnerd-amd` when SRS's GPU service knows this AMD card, else `null` |
 | `now`, `ranges` | From the kernel's files. `null` = not available |
-| `limits.*` | SRS Burner's limits as the GPU service reports them: the deepest voltage offset it will write (`voltage_floor_mv`, default **-110**, the owner's rule) and the deepest a search suggests (`suggest_floor_mv`, -110), the highest core clock offset it will write (`sclk_ceiling_mhz`, +1000) and the point past which a change needs a confirmation (`sclk_suggested_cap_mhz`, +500); `*_source` = `default`, or `file` when set in `/etc/srs-burner/limits.conf`. All `null` without the service, when its limits file cannot be used, and for cards that are not AMD |
+| `limits.*` | SRS Burner's limits as the GPU service reports them: the deepest voltage offset it will write (`voltage_floor_mv`, default **-110**, SRS's rule) and the deepest a search suggests (`suggest_floor_mv`, -110), the highest core clock offset it will write (`sclk_ceiling_mhz`, +1000) and the point past which a change needs a confirmation (`sclk_suggested_cap_mhz`, +500); `*_source` = `default`, or `file` when set in `/etc/srs-burner/limits.conf`. All `null` without the service, when its limits file cannot be used, and for cards that are not AMD |
 | `service.mode` | `tuning` (the service may change settings) or `read-only` (changes locked: no agreement accepted, or a limits file that cannot be used; or a service without the write path) |
 | `service.state` | `running`, `not-running` (no socket), `not-answering` (a socket nobody answers), `not-allowed` (the service does not serve this user, or is not set up for anybody; see `code`), `no-answer` (too slow, or not understood), `unusable-version` (another protocol, or not srs-burnerd), `not-checked` (tests) |
 | `service.code` | The service's refusal code: `not-allowed`, `not-set-up`, `bad-settings` (its settings file is not safe, so it lets nobody in) |
@@ -588,18 +590,18 @@ The JSON object (one line; shown wrapped here, with example values):
 | `lact.active_values` | LACT's saved values for this card: of the active profile, else of its base settings; `null` when the selected profile has nothing for the card |
 | `lact.matches_card` | `true` the card is at those values, `false` it is not, `null` nothing to compare |
 | `lact.config_sha256` | A fingerprint of LACT's settings file as it is now (to see later whether it changed) |
-| `lact.changed_since_srs_change`, `lact.backup` | (phase 5, the LACT fingerprint) `true` when LACT's file differs from the copy SRS kept at its last change of this boot; `backup` names that copy (`~/.local/share/srs/lact-backups/config-DATE.yaml`, the home folder as `~`) |
-| `how_it_was` | (phase 5) The card's values right before SRS's first change since the PC started, as SRS's GPU service keeps them (`voltage_offset_mv`, `sclk_offset_mhz`, `mclk_max_mhz`, `power_cap_w`), or `null` |
-| `session` | (phase 5) The card's open tuning session: `state` (`open`, `given-up`, `return-due`, `returning`), `yours` (this user's), `owner_uid`, `age_s`, `return_in_s`, `auto_return` (`false`: begun without an automatic return, the user typed NO RETURN), `override_lact` (begun with "test anyway": its return uses it too), `return_tries` and `return_waits_for` (the return was refused for a reason that passes - asleep, LACT, a reset - and waits: tried again after each quiet wait, at most 1 hour), `return_postponed` (3.0 review: the return fell due but waits for 15 s without a GPU reset of this card; the 1 hour counts from the first postponement, so a card reset more often than that is given up after 1 hour: the return then FAILS, nothing is written, the card is left as it is); `null` = none |
-| `auto_return`, `auto_return_why` | (phase 5) Could SRS's GPU service put a tuning session's start values back on this card now, through all its checks? `yes`; `test-anyway` (only for a session begun with "test anyway": LACT runs and the administrator allows it); `no`, with the reason (for example LACT's undervolt below SRS's floor in the card's table: a commit would carry it). The window asks you to type NO RETURN before the first change then; `null` = not known |
-| `last_return` | (phase 5) The last automatic return on this card: `ok`, `ago_s`, `message` (when it failed: why, and that the card was left as it was); `null` = none since the service started |
-| `reset_watch` | (phase 5) The service's reset watch: `listening`, `source`, `why_not`, `events_seen` (device events of any kind: shows that they arrive), `resets`, `events_lost`, `writes_wait_s` (how long changes to this card still wait after a reset) |
+| `lact.changed_since_srs_change`, `lact.backup` | (the LACT fingerprint) `true` when LACT's file differs from the copy SRS kept at its last change of this boot; `backup` names that copy (`~/.local/share/srs/lact-backups/config-DATE.yaml`, the home folder as `~`) |
+| `how_it_was` | The card's values right before SRS's first change since the PC started, as SRS's GPU service keeps them (`voltage_offset_mv`, `sclk_offset_mhz`, `mclk_max_mhz`, `power_cap_w`), or `null` |
+| `session` | The card's open tuning session: `state` (`open`, `given-up`, `return-due`, `returning`), `yours` (this user's), `owner_uid`, `age_s`, `return_in_s`, `auto_return` (`false`: begun without an automatic return, the user typed NO RETURN), `override_lact` (begun with "test anyway": its return uses it too), `return_tries` and `return_waits_for` (the return was refused for a reason that passes - asleep, LACT, a reset - and waits: tried again after each quiet wait, at most 1 hour), `return_postponed` (the return fell due but waits for 15 s without a GPU reset of this card; the 1 hour counts from the first postponement, so a card reset more often than that is given up after 1 hour: the return then FAILS, nothing is written, the card is left as it is); `null` = none |
+| `auto_return`, `auto_return_why` | Could SRS's GPU service put a tuning session's start values back on this card now, through all its checks? `yes`; `test-anyway` (only for a session begun with "test anyway": LACT runs and the administrator allows it); `no`, with the reason (for example LACT's undervolt below SRS's floor in the card's table: a commit would carry it). The window asks you to type NO RETURN before the first change then; `null` = not known |
+| `last_return` | The last automatic return on this card: `ok`, `ago_s`, `message` (when it failed: why, and that the card was left as it was); `null` = none since the service started. A search counts a return as its own only when the service names the same session (`session_id`); when the service shows none (it restarted since), the search does not take the return for done |
+| `reset_watch` | The service's reset watch: `listening`, `source`, `why_not`, `events_seen` (device events of any kind: shows that they arrive), `resets`, `events_lost`, `writes_wait_s` (how long changes to this card still wait after a reset) |
 | `can_write`, `why_not` | `true` when SRS's GPU service may change this card (running, set up for you, its agreement accepted, the card served and awake); `why_not` names the first thing missing (the service, its set-up, its agreement, this card). Your own agreement is `agreement_accepted` |
 | `modified_from_stock`, `badge` | The "Modified from stock" badge (3.0): `true` when the card's voltage offset, core clock offset or power limit differs from the driver's defaults, `false` at factory settings, `null` when not known (asleep, no OverDrive table); `badge` names what differs and, when LACT's saved values are on the card, "(set by LACT)". The factory memory clock is not known, so it is not judged |
 | `agreement_accepted` | Whether this user accepted the GPU tuning agreement (`burner agree`, or Unlock GPU tuning... in the window) |
 
 3.0 changes to this JSON: `how_it_was`, `session`, `last_return`, `reset_watch`, `lact.changed_since_srs_change` and
-`lact.backup` are new (phase 5; protocol 1.2); `modified_from_stock`, `badge` and `agreement_accepted` are new (phase 4); `tux_burner` became `service`; `now.mclk_offset_mhz` and `ranges.mclk_offset_mhz` (NVIDIA
+`lact.backup` are new (protocol 1.2); `modified_from_stock`, `badge` and `agreement_accepted` are new; `tux_burner` became `service`; `now.mclk_offset_mhz` and `ranges.mclk_offset_mhz` (NVIDIA
 through Tux Burner) are gone; `limits` gained `sclk_ceiling_source` and `sclk_suggested_cap_mhz`; the floor default
 is -110 mV; protocol 1.1.
 
@@ -695,7 +697,7 @@ Changes the values you name **through SRS's GPU service**, after the same warnin
 | `--pci ADDR`, `--wake` | The card; also read a sleeping one (the service still refuses to change a sleeping card) |
 
 Before the first change since the PC started, **SRS's GPU service** notes the card's values as **how it was**
-(phase 5; until then a file in your state folder, which is not used any more), for `burner restore start`. Before
+(earlier 3.0 builds kept a file in your state folder, which is not used any more), for `burner restore start`. Before
 every change SRS keeps a copy of LACT's settings file, if there is one (`~/.local/share/srs/lact-backups/`, only when
 it differs from the last copy: the *LACT fingerprint*; `burner status` shows a red line when the file changed after
 SRS's last change). A command opens **no tuning session** (it is not there afterwards to keep one open): while an SRS
@@ -781,8 +783,9 @@ event (polled every 2 s; which card a reset was about comes from `gpu_reset_even
 card, a reset SRS cannot pin on a card counts as this card's); no result within the planned seconds + 35 s (a hang: the test is ended); a test that does not end even
 after SIGKILL (`stuck`: stuck in the graphics driver - a failure even when another card's reset came at the same
 time); a crash of the test; the card disappearing from `/sys` (also between two steps: then the value set last is
-the one that failed). Exit 0 counts only with a JSON result that says pass. **No verdict** (the search ends,
-nothing suggested): the temperature limit (exit 15; GPU Burnin compares the hotspot (junction) temperature when the
+the one that failed). Exit 0 counts only with a JSON result that says pass. **No verdict** (the search ends and
+nothing is marked bad; nothing is suggested, except a labelled *partial suggestion* after Stop or the temperature
+limit, see below): the temperature limit (exit 15; GPU Burnin compares the hotspot (junction) temperature when the
 card has that sensor, else the edge), stopped (10), could not start (12), a wrong option (2) or another code, the
 service ending the session, a reset of **another** card (`other-card-reset`) or one SRS cannot pin on this card
 on a PC with two or more graphics cards (no answer from `gpu_reset_events`, the service's list of its last 64 was
@@ -790,14 +793,27 @@ full, or it gave back fewer events than it had counted: `unknown-card-reset`), t
 `start_id` changed, or its reset or event count went down: `service-restarted`) or no longer answering the
 connection (`service-gone`: noticed within about 15 s, then the step test gets up to 15 s to end, so the search ends
 within about 30 s; it tries the session's end once more, and if the service still does not answer it says that
-nothing can put the card back until the service runs again; a restart of the PC gives factory values). After Stop or the temperature limit the end may give a **partial suggestion**
+nothing can put the card back until the service runs again; a restart of the PC gives factory values, or LACT's if LACT applies its own at start-up). After Stop or the temperature limit the end may give a **partial suggestion**
 (`partial_suggestion`: the deepest value that passed + the margin, never deeper than −110 mV), labelled partial and
 not checked by the final check; it is never the `suggestion`, no result record is written for it, and the exit
 code stays 1. This also holds when Stop (or the temperature limit) comes after the steps - in the quiet wait after a
-failure, the step back or the final check - before the final check that was asked for has passed. The **final
+failure, the step back or the final check - before the final check that was asked for has passed. With
+`--final-check 0` there is no final check to wait for: Stop after the failing step still gives the suggestion,
+marked "not checked" (exit 0 when the card is back on its start values).
+
+**A pass is confirmed** (new in 3.0): a step (or a load of the final check) passes only when, after its test ended,
+the service answered a heartbeat of the search's session with "open", the service's reset watch was read, and the
+card reads the tested value. Otherwise the step has no verdict (`session-unconfirmed`): the runner may have been
+stopped for a while (Ctrl+Z, heavy swapping) and the service may have given the session up and put the start values
+back in the middle of the step. The search never sends a change without its session: once the service has ended it
+(`session-ended`), nothing more is sent, and the end says whether the service's own return put the start values
+back - if it cannot say, it says that nothing else will put them back. SRS could not read the card's folder under
+`/sys` (an error such as no file descriptor left, not "the folder is gone"): no verdict (`card-unreadable`). A file of
+the search that cannot be written during the search (the marker before a step, the event log, the run record) ends
+it without a verdict (`files-unwritable`) and nothing is suggested, not even a partial suggestion. The **final
 check** ends the suggestion's chances the same way a step would: a failure (or a test stuck after SIGKILL) withdraws
 it; a reset SRS cannot pin on this card (`unknown-card-reset`) or a restart of the service (`service-restarted`)
-during a load or a pause withdraws it too (owner's decision: no result record, exit 1, said plainly); only another
+during a load or a pause withdraws it too (no result record, exit 1, said plainly); only another
 card's reset (`other-card-reset`) keeps it, as "not checked". A value the service refuses because of a limit (`below-floor`, `out-of-range`, `above-ceiling`) ends the
 search like its last value. `/dev/kmsg` is readable by a normal user only with `kernel.dmesg_restrict = 0`; otherwise
 the search says so at the start.
@@ -829,11 +845,12 @@ no search starts until it is forgotten. The run record is written when the sessi
 | `--to MV` | The last value (default: the service's floor, never past −110 mV). Past −110 mV only with `--confirm to=MV` (the same number) and only as deep as the service's floor |
 | `--seconds N` | GPU Burnin's load per step, 1 to 3600 (default 60) |
 | `--margin MV` | The suggestion's margin, 10 to 50 (default 20) |
-| `--final-check S` | The final check's seconds of load at the suggestion (default 600; 0 = none, "not checked") |
-| `--final-load S` / `--final-pause S` | Its cycles (default 60 / 15) |
+| `--final-check S` | The final check's seconds of load at the suggestion (default 600; 0 = none, "not checked"). At most 7200 s and at most 60 load cycles: when it would need more, make each load longer (`--final-load`) |
+| `--final-load S` / `--final-pause S` | Its cycles (default 60 / 15; load 1 to 3600 s, pause 0 to 600 s) |
 | `--backend B` | GPU Burnin's back end: vulkan (default), hip, cuda, opencl |
-| `--limit C` | The temperature limit, 50 to 100 °C (default 95) |
+| `--limit C` | The temperature limit, 50 to 100 °C (default 95): the hotspot (junction) when the card has that sensor, else the edge |
 | `--override-lact` | While LACT runs: test anyway (only when the administrator allows it) |
+| `--without-service-watch` | Search although SRS's GPU service's reset watch does not listen (`burner events` shows it). **Less safe**: the service cannot wait for quiet after a GPU reset before it writes or puts the card back, and the search sees resets only in the kernel log and the test's own checks; it says so at the start. Without this option such a search does not start (exit 2). The window never offers it |
 | `--plan` | Show the values and limits; change nothing (no file or folder is made; it also works while a search runs) |
 | `--yes` | No last question (the warning is still printed); without a terminal it is required |
 | `--events` | One JSON line per event on standard output (the window's event stream; see below). The warning is printed on standard error |
@@ -844,7 +861,11 @@ Exit codes: **0** a suggestion was found (checked or not) and the card reads its
 ended without one (or with only a partial one) or the card is not confirmed back on its start values (the summary says
 so), **2** it did not start
 (nothing was changed: a wrong option, no agreement, cancelled, another search running, no automatic return for the
-card, LACT, no service). One search at a time.
+card, LACT, no service; new in 3.0: the service's reset watch does not listen (see `--without-service-watch`), the
+service could not note the search's session in its state folder (`kept_on_disk` false: a restart of the service would
+forget it), or a folder of the search's files cannot take a file - the state folder `~/.local/state/srs`, its
+`burner-runs`, or `~/.local/share/srs/burner-results` - which is tried before the session opens). One search at a
+time.
 
 The event lines (`--events`, and always in `~/.local/state/srs/burner-runs/RUN.jsonl`): `search_start` (values,
 card, limits, kernel_watch), `step_start`, `sample` (step_t_s, gflops, errors, hot_c, power_w, clock_mhz), `step_result`
@@ -855,12 +876,14 @@ partial_suggestion, checked, returned, service_gone, text, start_value, end_valu
 it changed nothing). `step_back` has `ok` and, when it failed, `detail`. Every line has `event`, `t_s`
 (seconds since the start) and `run`. Failure words: compute-errors, kernel-reset, service-reset, no-answer,
 device-lost, runtime-error, timeout, crash, card-gone, temperature-limit, stopped, not-started, setup-error,
-session-ended, refused, apply-failed, other-card-reset, unknown-card-reset, service-restarted, service-gone, stuck.
+session-ended, refused, apply-failed, other-card-reset, unknown-card-reset, service-restarted, service-gone, stuck,
+session-unconfirmed, card-unreadable, files-unwritable.
 
 Files: the run record `~/.local/state/srs/burner-runs/RUN.json` (format `srs-burner-run` 1: plan, every step, the
 card at the start and the end), `RUN.log` (GPU Burnin's messages), and with a suggestion the **result record**
 `~/.local/share/srs/burner-results/RUN.json` (format `srs-burner-result` 1: the card's PCI address and ids, `values`,
-`checked`, `checked_by`) that SRS's profiles (a later 3.0 phase) import.
+`checked`, `checked_by`) that SRS's profiles (a later version) import. A record that could not be written is said
+("Warning: the run record ... could not be written"), and its path is then not printed.
 
 ```
 $ sysreport-search burner search undervolt --plan
@@ -876,7 +899,7 @@ Nothing was changed.
 $ sysreport-search burner search undervolt
 ... (the plan, the warning, then: Type yes to start the search) ...
 Step 1 of 12: 0 mV, 60 s of GPU Burnin ...
-  passed: passed (65 s)
+  passed (65 s)
 ...
 Step 7 of 12: -60 mV, 60 s of GPU Burnin ...
   FAILED: wrong results - 7 wrong results (65 s)
@@ -1476,8 +1499,11 @@ the test runs **and for 5 seconds after the load ends**, because the moment the 
 for hangs. It knows these lines: amdgpu's `ring ... timeout`, `GPU reset begin` / `succeeded`, `MODE1 reset`,
 `VRAM is lost`, `device lost from bus`, `Failed to initialize parser`; NVIDIA's `NVRM: Xid` reports; and, best
 effort, i915's `GPU HANG` / `Resetting` and xe's `Engine reset`. A line that names another card's PCI address
-is not counted. A line that names no card (older kernels) cannot be ruled out and is counted. Without `--json`
-a reset is said on standard error ("FAIL - kernel log: ...") and the exit code is 1.
+is not counted. A line that names no card (older kernels) cannot be ruled out and is counted. Each card's lines
+are counted without a cap (3.0), so a flood of another card's lines cannot hide this card's. SRS keeps only the
+newest lines; when all of this card's lines were pushed out by newer ones, the reason still names this card's first
+line (kept apart) and how many there were: "... - N kernel-log lines for this card (older lines no longer kept)".
+Without `--json` a reset is said on standard error ("FAIL - kernel log: ...") and the exit code is 1.
 
 When the kernel log cannot be read (many distributions set `kernel.dmesg_restrict=1`), the run says so -
 "Kernel log not readable ...: only the test's own result is checked." - and the JSON has
@@ -1787,7 +1813,7 @@ pkexec /usr/lib/srs/srs-burnerd --set-limit voltage-floor=MV | sclk-ceiling=MHZ 
 ```
 
 A small service that runs as root in the background and that the SRS Burner (GPU Tuning) tab and `burner status` ask about
-the cards. It is the **only** part of SRS that changes a graphics card's settings: from 3.0 phase 3 an AMD card's
+the cards. It is the **only** part of SRS that changes a graphics card's settings: from 3.0 an AMD card's
 voltage offset, core clock offset, highest memory clock and power limit, and back to factory settings - inside the
 driver's range and its own limits. Installing SRS never switches it on, and **its changes stay locked until the GPU
 tuning agreement is accepted**. Full details: `man 8 srs-burnerd`.
@@ -1821,7 +1847,7 @@ unknown field or method is refused by name):
 
 | Request | Answer |
 |---|---|
-| `{"method":"status"}` | `service`, `version`, `build`, `protocol_major` 1, `protocol_minor` 2, `capabilities` (`srs-burnerd-v1`, `gpu-capabilities-v1`, `gpu-telemetry-v1`, `amd-tuning-v1`, `amd-lact-gate-v1`, `amd-sclk-ceiling-v1`, `amd-limits-file-v1`, `gpu-reset-defaults-v1`), `mode` (`tuning` / `read-only`), `agreement_version`, `agreement_accepted`, `writes_locked` (`null`, or `code` and `why`); (phase 5) `session`, `last_return`, `reset_watch` (`source`, `listening`, `why_not`, `events_seen`, `resets`, `events_lost`, `quiet_wait_s`, `writes_wait_s`, and - 3.0 review, an added field, protocol 1.2 unchanged - `start_id`: a new random id each time the service starts, so a client sees a restart even when the counts were 0 before and after; an older service has none) |
+| `{"method":"status"}` | `service`, `version`, `build`, `protocol_major` 1, `protocol_minor` 2, `capabilities` (`srs-burnerd-v1`, `gpu-capabilities-v1`, `gpu-telemetry-v1`, `amd-tuning-v1`, `amd-lact-gate-v1`, `amd-sclk-ceiling-v1`, `amd-limits-file-v1`, `gpu-reset-defaults-v1`), `mode` (`tuning` / `read-only`), `agreement_version`, `agreement_accepted`, `writes_locked` (`null`, or `code` and `why`); `session`, `last_return`, `reset_watch` (`source`, `listening`, `why_not`, `events_seen`, `resets`, `events_lost`, `quiet_wait_s`, `writes_wait_s`, and - an added field, protocol 1.2 unchanged - `start_id`: a new random id each time the service starts, so a client sees a restart even when the counts were 0 before and after; an older service has none). Added in the same way (new in 3.0): `last_return` has `session_id`, the public id of the session that return was of (16 hex digits; `tuning_session_begin` answers it as `id`; it is never the secret session name), so a client can tell its own return's outcome from another session's |
 | `{"method":"gpu_capabilities"}` (optional `"pci":"0000:03:00.0"`, `"wake":true`) | `gpu_count`, `lact_running`, and per card: identity (PCI address and ids), `overdrive`, `tuning` (`writable` / `read-only`), `can_change`, the values now on the card with the driver's ranges, the power limit with its range and factory value, and for AMD cards with an OverDrive table the `limits` (floor -110, suggested -110, ceiling +1000, suggested cap +500, or the limits file's values; `null` with `limits_error` when that file cannot be used) |
 | `{"method":"gpu_telemetry"}` (optional `pci`, `wake`) | per card: edge and hotspot temperature, power draw, core clock, core voltage, fan speed |
 | `gpu_apply_voltage_offset` (`voltage_offset_mv`) | change the voltage offset |

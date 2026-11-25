@@ -232,7 +232,7 @@ and a few more), so `sysreport-search --list` shows **560** in all.
     a crash of the test, the card disappearing) ends it, the card steps back to the last value that passed, the
     suggestion (that value + 20 mV, never deeper than −110 mV) gets a 10-minute final check, and the card ends on
     the values it had when the search began. A live table, a plot, the result and a history; a step that never
-    finished (a lock-up, also in the wait after a failure) is remembered and the next search stops above it. **An undervolt search can crash the PC
+    finished (a lock-up, also in the wait after a failure) is remembered and the next search stops one step above it. **An undervolt search can crash the PC
     or the graphics driver: save your work first.** It never touches the power limit, the clocks or the fans.
     **At your own risk:** a raised power limit can overheat or damage the card, its power cables and connectors and
     the power supply; warranty may not cover it; SRS has no warranty. Tested only on made-up cards so far.
@@ -362,17 +362,17 @@ disable it. By hand: `sudo systemctl enable --now srs-root@$USER.service` (or `d
 **SRS's GPU service (`srs-burnerd`, 3.0 development builds).** SRS 3.0 brings its own GPU tuning, **SRS Burner**.
 Its root part is a small service, `srs-burnerd`, that the SRS Burner (GPU Tuning) tab and `sysreport-search burner` ask
 about the cards. It is the only part of SRS that ever changes a graphics card's settings, and it holds every
-safety limit: from 3.0 phase 3 it changes an AMD card's **voltage offset, core clock offset, memory clock and
+safety limit: from 3.0 it changes an AMD card's **voltage offset, core clock offset, memory clock and
 power limit** and can put it back to factory settings. The SRS Burner tab's **Try a setting** page and
-`sysreport-search burner apply / restore` (3.0 phase 4) ask it for a change after a warning for every change; each
-user accepts the agreement once more for themselves (Unlock GPU tuning... or `burner agree`). From 3.0 phase 5 it
+`sysreport-search burner apply / restore` (3.0) ask it for a change after a warning for every change; each
+user accepts the agreement once more for themselves (Unlock GPU tuning... or `burner agree`). It also
 holds the window's **tuning session**: it notes what the driver's table showed before the window's first change and,
 if the window stops answering for 20 s, puts it back by itself after a 15 s quiet wait (one attempt, through every
 check below; a reason that passes - the card asleep, LACT running, a GPU reset - only delays it, for at most 1 hour;
 if it cannot, an error in its log and "Last Automatic Return: FAILED" in `burner status`, and the card is left
 alone). When its checks would refuse that return already, the window says so before the first change and asks you
 to type NO RETURN. It watches the kernel's own "card was reset" messages and changes nothing on a card for 15 s after a reset
-(`burner events` lists them). From 3.0 phase 6 **Find a safe undervolt** (`burner search undervolt`) uses it too: one
+(`burner events` lists them). **Find a safe undervolt** (`burner search undervolt`) uses it too: one
 tuning session for the whole search, every step a change through all its checks, the start values back at the end
 (or by the service itself if the search dies). Installing SRS never switches it on. To use it (one administrator password each):
 
@@ -530,10 +530,10 @@ window page has two entries with the same Alt+letter.
 | `bench_gpuburn.c`, `gpu_backend.c`, `gpuburn_vk.c`, `gpuburn_rt.c`, `gpuburn_cl.c`, `gpu_kernels.h` | GPU Burnin and the compute back ends: Vulkan, ROCm / HIP and CUDA (`gpuburn_rt.c`), OpenCL, each loaded with dlopen; GPU sensors from hwmon |
 | `bench_gpucompare.c` | GPU Compute comparison: Vulkan vs HIP vs CUDA vs OpenCL on the same GPU |
 | `kmsg_watch.c` | `gpu-burn --watch-kernel`: reads the kernel log for GPU resets during a run (read only; the pattern table for amdgpu, NVIDIA Xid, i915 / xe) |
-| `gpu_tune.c` | SRS Burner (GPU Tuning), the window's and command line's part (it never writes to a card): the card's OverDrive settings from `/sys` (through `burner_card.c`), two read requests to srs-burnerd's socket and the one change request (`gtune_send`, after the confirmed warnings), the window's tuning session (`gtune_session_*`, 3.0 phase 5) and `gpu_reset_events`, the user's agreement, the "Modified from stock" badge, "how it was" (from the service), LACT's state, saved values and the LACT fingerprint; `burner status / plan / agree / apply / restore / events` |
-| `gpu_tune_gui.c`, `burner_warn.c`, `burner_agree.h` | the SRS Burner tab's Try a setting page (3.0 phase 4: staged rows, Show what would change, Apply with its dialogs, the go-back buttons, the badge); the per-change warnings and the refusals in plain words (shared with the CLI); the agreement text (shared with srs-burnerd) |
+| `gpu_tune.c` | SRS Burner (GPU Tuning), the window's and command line's part (it never writes to a card): the card's OverDrive settings from `/sys` (through `burner_card.c`), two read requests to srs-burnerd's socket and the one change request (`gtune_send`, after the confirmed warnings), the window's tuning session (`gtune_session_*`, 3.0) and `gpu_reset_events`, the user's agreement, the "Modified from stock" badge, "how it was" (from the service), LACT's state, saved values and the LACT fingerprint; `burner status / plan / agree / apply / restore / events` |
+| `gpu_tune_gui.c`, `burner_warn.c`, `burner_agree.h` | the SRS Burner tab's Try a setting page (3.0: staged rows, Show what would change, Apply with its dialogs, the go-back buttons, the badge); the per-change warnings and the refusals in plain words (shared with the CLI); the agreement text (shared with srs-burnerd) |
 | `burner_card.c` | the OverDrive / hwmon / LACT reader shared by the window and srs-burnerd (3.0); never reads a card the kernel has powered down unless asked to wake it |
-| `srs_burnerd.c`, `burnerd_api.c`, `burnerd_req.c`, `burnerd_write.c`, `burnerd_session.c`, `burnerd_watch.c`, `srs-burnerd.socket`, `srs-burnerd.service.in` | srs-burnerd, SRS Burner's GPU service (3.0): socket server and allowed users, the agreement and limits files, `--set-limit`, the read answers, the strict request reader, the write path (one writer, identity check, write order, read-back, putting values back), the tuning session with its automatic return and "how it was" (phase 5), the reset watch (the kernel's device events); its systemd units |
+| `srs_burnerd.c`, `burnerd_api.c`, `burnerd_req.c`, `burnerd_write.c`, `burnerd_session.c`, `burnerd_watch.c`, `srs-burnerd.socket`, `srs-burnerd.service.in` | srs-burnerd, SRS Burner's GPU service (3.0): socket server and allowed users, the agreement and limits files, `--set-limit`, the read answers, the strict request reader, the write path (one writer, identity check, write order, read-back, putting values back), the tuning session with its automatic return and "how it was", the reset watch (the kernel's device events); its systemd units |
 | `burner_plan.c` | the checks and the write order of a change (driver range, floor, ceiling, suggested cap, factory power limit, LACT gate), shared by srs-burnerd and `burner plan` (3.0) |
 | `tests/burnerd-test.sh`, `tests/burnerd_unit.c`, `tests/burnerd_fuzz.c`, `tests/burnerd_corpus/`, `tests/burnerd-client.py` | `make test-burnerd`: srs-burnerd's test build on a made-up `/sys` and a scratch socket as the normal user (refusals, setup / remove with a stand-in systemctl, socket activation, notify), the release build ignoring every test switch, the request reader's checks, a fuzz replay under ASan + UBSan; `make fuzz-burnerd` runs libFuzzer |
 | `tests/gpu-burn-json-test.sh`, `tests/kmsg_fixtures/` | `gpu-burn --json` / `--watch-kernel` on lavapipe, the fake GPU runtime and made-up kernel log lines (no GPU) |
@@ -622,7 +622,9 @@ file, wording and udev rule follow IR Remote (MIT, the same author as SRS). Deta
 GPU Tuning (2.6) is SRS's own C code; it ships and copies nothing from the programs it reads. SRS's GPU
 service `srs-burnerd` (3.0) is **based on** the service of **Tux Burner**
 (<https://github.com/eugenesflanagin-spec/tux-burner>, GPL-3.0-or-later, the author's own fork of PenguinBurner
-by jpietek): its socket rules, request rules and answer shape are ported to C, with the changes listed in CREDITS. GPU Tuning reads the settings file of **LACT** by Ilya Zlobintsev (MIT,
+by jpietek): its socket rules, request rules and answer shape are ported to C, with the changes listed in CREDITS. SRS Burner's **Find a safe undervolt** (3.0) is **based on** Tux Burner's
+Auto-UV ladder (`auto_uv/amd_sweep.py`, `run_ladder`), rewritten in C. Tux Burner is Copyright (C) 2026 Eugene
+Flanagin, a fork of PenguinBurner by jpietek, GPL-3.0-or-later. GPU Tuning reads the settings file of **LACT** by Ilya Zlobintsev (MIT,
 <https://github.com/ilya-zlobintsev/LACT>). `gpu-burn --watch-kernel`
 looks for the amdgpu driver's reset messages and NVIDIA's documented Xid lines. Details:
 [CREDITS.md](CREDITS.md).

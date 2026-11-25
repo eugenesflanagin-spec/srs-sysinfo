@@ -137,7 +137,7 @@ hardware state\fR; it stays off until you accept a warning once.
 .BI \-\-gui\-open= PANEL
 Open the named items or tools at start: in the main window an item opens on its page, in the
 classic view as its own panel. For example
-.BR sensors ", " processors ", " burnin ", " stress ", " bench ", " ipi ", " latency ", " pi ", " crypto ", " prime ", " cachemem ", " storagebench ", " oslatency ", " compute ", " work ", " netbench ", " gpubench ", " gpuburn ", " gpucompare ", " gputune " (the SRS Burner (GPU Tuning) tab: Try a setting and its report), " cudatoolkit ", " lists ", " acpieval ", " idlookup ", " find ", " gputop " (The Big Top), " traysettings " (Task Manager Settings).
+.BR sensors ", " processors ", " burnin ", " stress ", " bench ", " ipi ", " latency ", " pi ", " crypto ", " prime ", " cachemem ", " storagebench ", " oslatency ", " compute ", " work ", " netbench ", " gpubench ", " gpuburn ", " gpucompare ", " gputune " (the SRS Burner (GPU Tuning) tab: Try a setting, Find a safe undervolt and its report), " cudatoolkit ", " lists ", " acpieval ", " idlookup ", " find ", " gputop " (The Big Top), " traysettings " (Task Manager Settings).
 .TP
 .B \-\-gui\-tray
 start in the system tray.
@@ -245,6 +245,15 @@ changed the file.
 .I ~/.config/autostart/.srs-trash/, ~/.local/state/srs/autostart-undo.log
 entries removed in Startup Apps (Restore Removed brings them back) and its Undo history (the last 50
 changes); the first change to an autostart file of yours keeps \fIname\fR.desktop.srs\-bak once.
+.TP
+.I ~/.local/state/srs/burner\-runs/, ~/.local/state/srs/burner\-step\-*.json, burner\-crash\-undervolt\-*.json, burner\-search.lock
+SRS Burner's Find a safe undervolt page (3.0): each search's run record (RUN.json), event log (RUN.jsonl)
+and GPU Burnin's messages (RUN.log); the marker written before every step and the note of a step that never
+finished (Forget this step... removes it); the lock that allows one search at a time. The search can crash the PC
+or the graphics driver: see \fBsysreport\-search\fR(1), burner search undervolt.
+.TP
+.I ~/.local/share/srs/burner\-results/
+The result records of searches that found a suggestion (the card, the value, whether and how it was checked).
 .TP
 .I ~/.cache/srs/empty-items.txt
 items that had nothing to show on this PC at the last check (made only by Options > Check now or

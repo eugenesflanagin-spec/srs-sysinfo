@@ -36,7 +36,7 @@ The window's Try a setting page and
 .B "sysreport-search burner apply"
 /
 .B restore
-(SRS 3.0 phase 4) send it one change request after the user accepted the agreement for themselves and confirmed
+(SRS 3.0) send it one change request after the user accepted the agreement for themselves and confirmed
 the warning for that change; the service checks every value again, whatever a client says.
 .PP
 .B WARNING. GPU tuning is at your own risk.
@@ -65,7 +65,8 @@ In this order; the first one that fails refuses the whole request and nothing is
 .IP 1. 4
 The agreement is accepted and the limits file (if there is one) can be trusted.
 .IP 2. 4
-No other GPU tool: Tux Burner's service (its socket) or CoreCtrl's helper (its process) running = refused.
+No other GPU tool: Tux Burner's service (its socket) or CoreCtrl's helper (its process) running = refused; so is a
+change when the list of running programs (/proc) cannot be read (it could not tell whether CoreCtrl's helper runs).
 .IP 3. 4
 The card: the service finds it itself under /sys/class/drm by the request's PCI address, opens its device
 folder (the /sys/devices/... folder the link points to) and its hwmon folder once and holds them: every later
@@ -171,7 +172,7 @@ lines SRS staged are set back; if another program staged a value on one of them 
 replaces that value too, and the answer says so; the other lines and the fan settings are left as they are.
 Setting back stages exactly what the file showed before, also a value outside SRS's limits (for example LACT's
 \-121 mV, below the \-110 mV floor): it is only staged, never committed, and it is what the driver held before
-the change (approved by the owner on 2026-11-25).
+the change.
 If the driver refuses a power limit (it needs no commit), the service reads the power limit again: amdgpu sets
 the firmware's own limit before the step that can fail, so the limit may have moved anyway. If it moved, the
 earlier value is written back (through the same checks; it is the card's own earlier value, inside its range)
@@ -199,15 +200,22 @@ One change at a time: a second change waits up to 5 seconds and is then refused 
 A change that hangs in the kernel for 20 seconds stops the service from feeding the systemd watchdog, so systemd
 restarts it. At SIGTERM a running change is finished first (up to 15 seconds), never cut off half-way.
 .SH TUNING SESSIONS AND THE AUTOMATIC RETURN
-A program that changes a card for a while (SRS's window from its first Apply, the search of a later phase) first
+A program that changes a card for a while (SRS's window from its first Apply, a search from its start) first
 begins a
 .B tuning session
 for that card. The service notes what the driver's table shows at that moment (the session's
 .BR "start values" ;
 amdgpu's pp_od_clk_voltage shows its staged table) and gives the program a name for the session (32 random hex
-digits). One session at a time. While it is open, only
-requests that name it may change that card; a change that names it counts as a heartbeat, and the program sends a
-heartbeat every 5 seconds.
+digits) and a public id
+.RB ( id ,
+16 hex digits; it is not secret and is no part of the name: the outcome of the session's return names it as
+.BR session_id ).
+One session at a time. While it is open, only
+requests that name it may change that card; a change that names it counts as a heartbeat (when it arrives and again
+when it has been made), and the program sends a heartbeat every 5 seconds. The answer's
+.B kept_on_disk
+says whether the session's record was really written to the state folder; when it was not, a restart of the service
+would forget the session (SRS's searches do not start then).
 .PP
 Before a session begins, the service checks that the automatic return of exactly those start values would pass
 its checks (each value alone). If not \(em a start value outside the limits in force, or a value in the driver's
@@ -251,10 +259,13 @@ writable
 \(em is not that attempt: the session waits for the next quiet wait and tries again, for at most
 .BR "1 hour" ,
 counted from when the return first fell due \(em also when it only waited for quiet because the kernel kept
-reporting resets of that card (a card reset more often than every 15 seconds; logged once, priority 4,
+reporting resets of that card or lost device events, or the service had just started (logged once per postponement,
+priority 4, also when the program asked for the start values right after a reset;
 .B status
 shows
-.BR """return_postponed""" ):
+.B """return_postponed"""
+while it waits so, and
+.BR """return_waits_for""" ):
 after that hour the return gives up with nothing written;
 meanwhile the card stays held
 .RB ( session-returning )
@@ -267,7 +278,12 @@ in the table, the card gone or another card, the hour over), or fails, the servi
 and leaves the card alone. The attempt is spent only when its writes begin: right before them the session's record
 is marked
 .RB ( "returning = 1" ,
-synced); if that cannot be written, nothing is written to the card. So if the service dies during the return (a
+synced); if that cannot be written, nothing is written to the card. When the writes had begun but the first one never
+reached the driver (the kernel reported a GPU reset of that card, or the card went to sleep, in the moment between the
+checks and that write), nothing changed on the card: the record is written again without
+.B "returning = 1"
+and the return waits for the next quiet wait as for any passing reason; if that record cannot be written, the
+attempt stays spent. So if the service dies during the return (a
 write that hangs, the watchdog), it does not try again after its restart; it logs an error and reports the return as
 failed. Above the factory power limit SMU 14 cards keep whole percent of the firmware's limit,
 so a start power limit there may come back one step (about 1 %) lower, as with every change.
@@ -283,14 +299,17 @@ and send them as an ordinary change. A new boot, or another card at the same add
 .PP
 The open session and "how it was" are kept in the state folder with the boot's id, written whole and renamed into
 place: after a restart of the service (the watchdog, an update) the session goes on (its program has 20 seconds to
-answer); a record of an earlier boot is dropped, because the PC has restarted and the card started at its factory
+answer). A session that had already been given up stays given up after the restart (its record says so, with when
+its return first fell due): it is not opened again, its name no longer works, and its hour runs on from then \(em a
+restart does not start the hour again; past the hour it is given up with an error line and nothing written. A record
+of an earlier boot is dropped, because the PC has restarted and the card started at its factory
 or LACT values; and a record whose last heartbeat is more than
 .B 10 minutes
 old (CLOCK_BOOTTIME, kept in the record at most a minute behind) is dropped with an error line instead of being put
 back: a service stopped with a session open (systemctl stop) does not change the card hours later. A record that is
 not root's alone, or not well formed, is removed with an error line and never trusted.
 .SH SEARCHES
-SRS's searches (3.0 phase 6: \fBsysreport\-search burner search undervolt\fR and the window's Find a safe undervolt
+SRS's searches (3.0: \fBsysreport\-search burner search undervolt\fR and the window's Find a safe undervolt
 page, see \fBsysreport\-search\fR(1)) are ordinary clients: one tuning session for the whole search, every step an
 ordinary change request naming the session, through every check above, and
 .B tuning_session_end
@@ -418,7 +437,11 @@ Tuning session requests:
 .B tuning_session_begin
 (the card's
 .BR pci " and four ids, optional " override_lact " and " accept_no_return ;
-the answer has the session's name, its start values, the heartbeat time, the quiet wait and
+the answer has the session's name, its public id
+.RB ( id ),
+its start values, the heartbeat time, the quiet wait,
+.B kept_on_disk
+and
 .BR auto_return ),
 .B tuning_session_heartbeat
 .RB ( session )

@@ -1737,8 +1737,11 @@ what was tried; in short, not tried on real hardware so far:
   its test build, on made-up system files and a made-up amdgpu driver that records every write, with its socket
   in a scratch folder, as a normal user, and against Tux Burner's service on the same requests. It has not yet
   run as a real system service and has **never written to a real graphics card**. The same goes for SRS Burner's
-  **Try a setting** page and `burner agree / apply / restore` (3.0 phase 4): tested on a made-up card, against a
+  **Try a setting** page and `burner agree / apply / restore` (3.0): tested on a made-up card, against a
   stand-in service that records every request and the service's test build, never on a real card.
+- SRS Burner's **Find a safe undervolt** (`burner search undervolt`, 3.0): tested only on a made-up card, with a
+  stand-in for GPU Burnin and one short run of the real GPU Burnin on a software renderer; it has **never searched
+  a real graphics card**.
 
 **Things to know about the GPU tests:**
 
@@ -2986,7 +2989,7 @@ status`, `burner agree`, `burner apply`, `burner restore`, `burner plan`, `burne
 | **Step** | One value of a search and its stress test (60 s of GPU Burnin by default) |
 | **Safety margin** | How far the suggestion stays back from the deepest value that passed (20 mV) |
 | **Final check** | A longer test of the suggestion (10 minutes of load in on / off cycles) before it counts as *checked* |
-| **Step that never finished** | A step during which the PC locked up or restarted. SRS remembers it, and the next search stops above it |
+| **Step that never finished** | A step during which the PC locked up or restarted, or after which the card was not confirmed back on its start values. SRS remembers it, and the next search stops one step above it |
 
 **Try a setting, step by step.**
 
@@ -3037,7 +3040,7 @@ status`, `burner agree`, `burner apply`, `burner restore`, `burner plan`, `burne
 
    ![A refusal, in plain words (here: LACT's undervolt below SRS's floor sits in the card's table)](images/burner-refused.png)
 
-**If the window closes unexpectedly: the tuning session** (new in 3.0 phase 5).
+**If the window closes unexpectedly: the tuning session** (new in 3.0).
 
 *In plain words.* A setting that goes too far can freeze the desktop or crash SRS's window. Then nobody is left to
 put the card back - so SRS's GPU service does it. Before your first change, the window tells the service "I am
@@ -3328,7 +3331,7 @@ changes locked, the service is from another SRS version and needs a restart, ...
 replaces Tux Burner), so the page no longer asks Tux Burner at all. If Tux Burner's service is still
 running, `srs-burnerd --setup` mentions it and the service refuses every change until it is stopped.
 
-**Find a safe undervolt** (new in 3.0 phase 6).
+**Find a safe undervolt** (new in 3.0).
 
 *In plain words:* every graphics chip is a little different. Many run happily with less voltage than the factory
 gives them - cooler, quieter, often faster at the same power limit. How much less, only a test on **your** card can
@@ -3344,13 +3347,16 @@ safety margin and suggests that.
 > resets are not free of risk for your data and your system. Running outside factory settings is at your own risk;
 > no test proves that a value is stable in every program or game.
 
-![The Find a safe undervolt page: the card, what the search will do (filled in with the numbers), the warning, Options, the tick and Start](images/burner-search.png)
+![The Find a safe undervolt page: the card, what the search will do (filled in with the numbers) and the start of the warning](images/burner-search.png)
+
+(The pictures use short test numbers on a made-up card.)
 
 *Step by step.*
 
 1. Open **Find a safe undervolt** beside *Try a setting*. The page names the card and fills in the numbers: which
    values it will try (by default 0, −10, −20 ... −110 mV: 12 steps), how long each step runs (60 s of GPU Burnin),
-   the safety margin (20 mV), the final check (10 minutes) and the longest the whole search can take.
+   the safety margin (20 mV), the final check (10 minutes) and the most minutes of full load (the whole search
+   takes somewhat longer: pauses and waits come on top).
 2. Read the warning. Under **Options** you can change the seconds per step, the final check's minutes (0 = none:
    the result then says *not checked*) and the first and last value. The page never offers a value past
    **−110 mV**.
@@ -3389,33 +3395,55 @@ The search changes **only the voltage offset**: never the power limit (it never 
 | The search itself | The test did not finish in time (the planned seconds + 35 s: it hung, and is ended); the test did not end even when it was killed (*stuck* in the graphics driver: the GPU hung); the test program crashed; the card disappeared from the system (during a step, or between two steps); a GPU reset or ring timeout for this card in the kernel log (its own reader) |
 | SRS's GPU service | A GPU reset the kernel reported for **this** card, or a lost kernel event (it could have been this card's). On a PC with **one** graphics card, a reset SRS cannot pin on a card is this card's |
 
-*No verdict* (the search ends, nothing is suggested, nothing is marked bad): the temperature limit (95 °C by
+*No verdict* (the search ends and nothing is marked bad; nothing is suggested, except a labelled *partial
+suggestion* after Stop or the temperature limit, see below): the temperature limit (95 °C by
 default, measured at the card's **hotspot (junction)** when the card has that sensor, else at its edge: that is a
 cooling limit, not a sign of a bad value), **Stop**, a test that could not start or did not run as asked, the GPU
 service ending the session, **a GPU reset of another card** (a second graphics card's trouble says nothing about
 this card) or, on a PC with two or more graphics cards, one SRS cannot pin on this card (the service's list of recent
 resets was full, it gave back fewer resets than it had counted, or it did not answer), and the GPU service restarting
-or stopping during the step.
+or stopping during the step. If the card reports no temperature at all, the page says so: the limit then cannot stop
+a step, so watch the card yourself.
+
+*A pass is checked once more* (new in 3.0). A value counts as passed only when, after its test ended, the GPU
+service still answers that the search's session is open, its reset watch could be read, and the card still reads
+that value. Otherwise the step has no verdict: for example, the PC was so busy (or the search was paused with
+Ctrl+Z) that the service gave the session up and put the card back in the middle of the step. The search never
+sends a value without its session, so nothing reaches the card once the service has given the session up; at the
+end it says whether the service's own return put the card back, and if it cannot tell, that nothing else will. Two
+more endings have no verdict: SRS could not read the card's folder (not "the card is gone"), or a file of the search
+could not be written during it (the marker before a step, the event log, the run record) - then nothing is
+suggested at all, not even a partial suggestion.
+
+*When the search does not start* (nothing is changed). Besides the usual reasons (no agreement, another search, LACT,
+no automatic return for the card): the GPU service's reset watch does not listen (`burner events` shows it; on the
+command line `--without-service-watch` searches anyway, *less safely*, and says so - the page never offers that),
+the service could not note the search's session on its disk (a restart of the service would forget it), or the
+search's own folders (`~/.local/state/srs`, its `burner-runs`, `~/.local/share/srs/burner-results`) cannot take a
+file. The page then says *The search did not start* and why.
 
 *A partial suggestion.* After **Stop** or the temperature limit, the result may show a **partial suggestion**: the
 deepest value that passed plus the 20 mV margin (never deeper than −110 mV), labelled *partial - not checked by the
 final check*. That is so also when you press Stop after the steps - in the wait after a failure or during the final
 check - before the final check has passed. It is not the search's suggestion: the search did not finish, so no value was proven to be the
-limit, and SRS's profiles do not take it. Use it only with care; a whole search is safer.
+limit, and SRS's profiles do not take it. Use it only with care; a whole search is safer. If you set the final
+check to 0, there is no final check to wait for: Stop after the failing step still gives the suggestion, marked *not
+checked*.
 
 *When SRS's GPU service stops running* during a search (it crashed or was stopped), the search notices within about
 15 s, gives GPU Burnin up to 15 s more to end, and so ends within about 30 s. It asks the service to put the card back
 once more; if the service still does not answer, it says so plainly: **nothing can put the card back until the
 service runs again**. Start the service again,
 then press *Go back to how it was...* on *Try a setting* (or `sysreport-search burner restore start`). Or restart
-the PC: the card then starts on its factory values. *A limit* (the GPU service refused the value because of the floor or
+the PC: the card then starts on its factory values (or LACT's, if LACT applies its own at start-up). *A limit* (the GPU service refused the value because of the floor or
 the driver's range) ends the search like reaching its last value: the suggestion comes from the values that passed.
 
 *The kernel log.* GPU Burnin and the search read `/dev/kmsg`. A normal user may read it only when the system allows
 it (`kernel.dmesg_restrict = 0`; some distributions set it to 1). Otherwise the search says so at the start, and
 GPU resets are seen through the GPU service's reset watch and the test's own checks.
 
-*After a failure.* Nothing is written until both reset watches were quiet for 15 s. Then the card goes back to the
+*After a failure.* Nothing is written until both reset watches were quiet for 15 s (SRS waits at most 5 minutes;
+the GPU service never writes inside its own 15 s quiet wait). Then the card goes back to the
 **last value that passed**; the **suggestion** is that value plus the **20 mV** margin (toward factory), never
 deeper than **−110 mV** and never above 0 mV; the **final check** runs the suggestion for 10 minutes of load in 60 s
 load / 15 s pause cycles (the moment a card goes from load to idle is a known moment for hangs). Only after the final
@@ -3432,7 +3460,7 @@ the search's end put the start values back. So if the PC locks up or restarts du
 a failure - the note is still there: the page shows in red *The last search did not finish: the step at −70 mV was
 running* and every later search **stops one step above it**. If the search itself ended but the card was not
 confirmed back on its start values (you pressed Stop while the GPU service was not running, or the card disappeared),
-the note says that instead (*The last search ended while the card was on −70 mV ... The search was stopped ...*). If SRS cannot read the note (the file is damaged), it
+the note says that instead (*The last search ended while the card was on −70 mV ... The search was stopped ...*). If SRS cannot read the note (the file is damaged, or holds a value no search writes), it
 says *at a value SRS cannot read*, and **no search starts until you forget it**. **Forget this step...** removes the
 note - only if you know the lock-up had another cause: that value was **not** proven safe. While a search runs, it
 removes nothing. While a search runs, its
@@ -3486,9 +3514,10 @@ the value, whether and how it was checked). The marker and the note of a step th
   you accepted the agreement and confirmed the warning for that change; the service checks everything again.
 - SRS never contacts LACT's service and never edits LACT's file; *Go back to LACT's settings* runs LACT's own
   command as you.
-- SRS writes small files of its own in your home folder: your agreement (`~/.config/srs/SRSDEF.ini`) and, before a
-  change, a copy of LACT's settings file (`~/.local/share/srs/lact-backups/`, only when it differs from the last
-  copy). *How it was* and the tuning session are kept by the GPU service (`/var/lib/srs-burnerd`); the file
+- SRS writes small files of its own in your home folder: your agreement (`~/.config/srs/SRSDEF.ini`), before a
+  change a copy of LACT's settings file (`~/.local/share/srs/lact-backups/`, only when it differs from the last
+  copy), and for *Find a safe undervolt* its run records, the marker and the lock in `~/.local/state/srs/` and its
+  result records in `~/.local/share/srs/burner-results/`. *How it was* and the tuning session are kept by the GPU service (`/var/lib/srs-burnerd`); the file
   `~/.local/state/srs/burner-start-*.txt` of earlier 3.0 builds is not used any more.
 - A value it cannot know is left empty ("not available", "kept by SRS's GPU service"), not guessed.
 
@@ -3503,11 +3532,11 @@ the value, whether and how it was checked). The marker and the note of a step th
 **Not in this build yet:** the other searches (*Find a safe overclock*, *Find best VRAM speed*, *Find best
 efficiency*), profiles and a start-up profile, the fan curve, NVIDIA changes. They come in later 3.0 builds.
 
-**Glossary for this page:** *agreement*, *axis runner*, *badge (modified from stock)*, *ceiling*, *factory power
-limit*, *final check*, *floor*, *hotspot temperature*, *how it was*, *LACT gate*, *LACT fingerprint*, *limits file*, *marker*, *partial suggestion*, *quiet wait*,
-*rated limit*, *read-back*, *reset watch*, *safety margin*, *search*, *staged change*, *step that never finished*,
-*suggested floor*, *tuning session*, *typed confirmation*, *write order*, *srs-burnerd* - see the
-[Glossary](GLOSSARY.md).
+**Glossary for this page:** *agreement*, *badge (modified from stock)*, *ceiling*, *factory power limit*, *final
+check*, *floor*, *hotspot temperature*, *how it was*, *LACT gate*, *LACT fingerprint*, *limits file*, *marker*, *no
+verdict*, *partial suggestion*, *quiet wait*, *rated limit*, *read-back*, *reset watch*, *run record / result
+record*, *safety margin*, *search*, *staged change*, *start values*, *step*, *step that never finished*, *suggested
+floor*, *tuning session*, *typed confirmation*, *write order*, *srs-burnerd* - see the [Glossary](GLOSSARY.md).
 
 **Tested on made-up cards and one real card read-only.** I built and tested this page and the service with
 made-up system files, a made-up amdgpu driver that behaves like the real one and records every write, a test
@@ -3803,6 +3832,10 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 | `~/.config/autostart/<name>.desktop.srs-bak` | The original of an autostart file of yours, kept once the first time Startup Apps changed it. |
 | `~/.config/irremote/remotes.json`, `remotes.json.before-srs` | IR Blaster's codes, shared with the IR Remote app, and the one-time copy of that file from before SRS first changed it ([6.15](#615-ir-blaster)) (2.5). |
 | `~/.local/state/srs/autostart-undo.log` | Startup Apps' Undo history (the last 50 changes; it survives a restart). |
+| `~/.local/state/srs/burner-runs/` | **Find a safe undervolt** (3.0, [9.23](#923-srs-burner-gpu-tuning)): each search's run record (`RUN.json`, every step), its event log (`RUN.jsonl`) and GPU Burnin's messages (`RUN.log`). `burner history` lists them. |
+| `~/.local/state/srs/burner-step-*.json`, `~/.local/state/srs/burner-crash-undervolt-*.json` | The marker written before every step of a search, and the note of a step that never finished (one per card). **Forget this step...** / `burner search forget-crash` removes the note. |
+| `~/.local/state/srs/burner-search.lock` | The lock that lets only one search run at a time. |
+| `~/.local/share/srs/burner-results/` | The result records of searches that found a suggestion (the card, the value, whether and how it was checked). |
 | `~/.config/plasma-workspace/env/disabled/`, `~/.config/autostart-scripts/disabled/` | Plasma login scripts and autostart scripts turned off in Startup Apps (moved, never deleted). |
 | `~/.config/srs/lineups/*.srslineup` | Your own tab lineups ([6.7](#67-arranging-the-tabs-and-lineups)), the same format as Export lineup. |
 | `~/.cache/srs/empty-items.txt` | The items that had nothing to show on this PC at the last check (hidden from the tabs and lists). Made only by Options -> **Check now** or **Check daily** ([10](#10-options)); delete it to show those items again. |
@@ -4056,7 +4089,7 @@ post. Or save only the items you need: `sysreport-search '-save=[processors][sen
 - **Before uninstalling**, if you enabled "Refresh root data at boot":
   `sudo systemctl disable srs-root@$USER.service`
 - **Your data** (optional):
-  `rm -r ~/.config/srs ~/.cache/srs ~/sysreports` and
+  `rm -r ~/.config/srs ~/.cache/srs ~/.local/state/srs ~/.local/share/srs ~/sysreports` and
   `rm -f ~/.config/autostart/srs-gui.desktop`
 
 ## 20. FAQ

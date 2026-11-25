@@ -69,10 +69,10 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     tests name `SRS_BURNERD_SOCKET`.
   - Credits: `srs-burnerd`'s socket rules, request rules and answer shape are based on Tux Burner's service
     (from PenguinBurner's daemon by jpietek; GPL-3.0-or-later), ported to C with the changes listed in CREDITS.md.
-  - Not yet tested on a real system as a running systemd service: the first real start is a check for the owner.
-- **`srs-burnerd` can change AMD card settings (3.0 phase 3) - at your own risk.** The service now changes an AMD
+  - Not yet tested on a real system as a running systemd service: the first real start is still to be checked.
+- **`srs-burnerd` can change AMD card settings (3.0) - at your own risk.** The service now changes an AMD
   card's voltage offset (undervolt), core clock offset, highest memory clock and power limit, and puts a card back to
-  factory settings. (The window's and the command line's controls came in phase 4, the next point; `sysreport-search
+  factory settings. (The window's and the command line's controls are the next point; `sysreport-search
   burner plan` shows what the service would write.)
   **Warning:** changing a card's voltage, clocks or power limit can freeze the screen, crash programs, restart the PC,
   lose unsaved work and give silently wrong results. A raised power limit can overheat or **permanently damage the
@@ -85,7 +85,7 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   - **What the service checks before every change** (design table 2.9; the first that fails refuses the whole
     request and nothing is written): the card named by PCI address **and** its four PCI ids; **LACT** running =
     refused unless the request says "test anyway" (`override_lact`); the **driver's own range** (a range the driver
-    does not report is a refusal); the **undervolt floor −110 mV** (owner's rule) and **no positive voltage offset**;
+    does not report is a refusal); the **undervolt floor −110 mV** (SRS's rule) and **no positive voltage offset**;
     the **core clock ceiling +1000 MHz**, and above the **suggested cap +500 MHz** the request must say the user
     confirmed it; the **memory clock** inside the driver's range; the **power limit never above the card's own
     maximum** (there is no setting for more) and above the **factory limit** only when the user confirmed it; Tux
@@ -94,7 +94,7 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     kernel's own commands); a value the card already has is not written again; after a commit the power limit is
     checked and written back if the commit reset it. **Every value is read back.** If one does not read as written,
     the change fails ("another program may be changing this card") and the earlier values are put back - but never
-    a value outside SRS's limits: for example LACT's −121 mV on the owner's card, below the −110 mV floor, is not
+    a value outside SRS's limits: for example LACT's −121 mV on the developer's card, below the −110 mV floor, is not
     written by SRS, and the answer says so.
   - **Limits:** `/etc/srs-burner/limits.conf`, changed only with `pkexec /usr/lib/srs/srs-burnerd --set-limit
     voltage-floor=MV` or `sclk-ceiling=MHZ` (or `=default`). Moving a limit past its default shows a strong warning
@@ -112,9 +112,10 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     `systemd-analyze security`: 1.1, "OK". A refused caller's request is read away before the socket is closed.
   - Not supported yet (refused): RDNA 3's highest core clock, older OverDrive tables, NVIDIA and Intel cards, a card
     the kernel has powered down (it is not woken to be changed, and no other sleeping card is read); the
-    tuning session with automatic return, the reset watch, profiles, the fan curve (later 3.0 phases).
+    tuning session with automatic return and the reset watch (they came later in 3.0, see below), profiles and the
+    fan curve (later 3.0 builds).
   - **Tested** only on made-up cards (a made-up amdgpu driver that behaves like the kernel's and records every
-    write), never on a real GPU; the first real write is the owner's check (design 6.4). Please report what you see
+    write), never on a real GPU; the first real write is still to be checked. Please report what you see
     on other cards.
   - For developers: `burner_plan.c` (the checks and the write order, shared by the service and `burner plan`),
     `burnerd_write.c` (the write path). `make test-burnerd` also runs `tests/burnerd-write-test.sh` (every service
@@ -124,7 +125,7 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     recorded answers; `make test-conformance TUX_BURNERD=...` runs it against a live `tux-burnerd`.
   - Credits: the write path is based on Tux Burner's service (`amdgpu.rs`, `gpu/mod.rs`) and its plan
     (`plan.py`), ported to C with the changes listed in CREDITS.md.
-  - **Review fixes (phase 3), from the kernel's own code** (`smu_v14_0_2_ppt.c`, `amdgpu_pm.c`, Linux 7.4):
+  - **Review fixes, from the kernel's own code** (`smu_v14_0_2_ppt.c`, `amdgpu_pm.c`, Linux 7.4):
     - amdgpu **stages** `m` / `s` / `vo` and its file shows the staged table, so a read-back cannot see whether a value
       reached the card; only the commit's answer can. The service now stages and commits every value it is asked for
       (it no longer skips one the file already shows), and a refused stage or commit means **nothing reached the card**:
@@ -149,19 +150,19 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
       mid-plan, a failed reset, SIGTERM mid-change, the ids changing before the commit. The fuzz target also reads
       every input as the limits file and the settings file. Conformance against Tux Burner: 41 requests, 29 the same,
       12 declared differences.
-  - **Re-check fixes (phase 3, second Fable review), again from the kernel's code:**
+  - **Re-check fixes (second review), again from the kernel's code:**
     - **The commit sends the driver's whole table.** amdgpu's `c` sends every staged value, not only the ones SRS
       wrote. So the service now checks every OTHER value the table shows (voltage offset, core clock offset, highest
       and lowest memory clock, on RDNA 3 the lowest and highest core clock) against the same limits, when it plans
       and again right before its commit, and refuses (`foreign-value`, the value named) rather than commit one
       outside them; if another program staged one meanwhile, nothing is committed and SRS's own lines are staged
-      back. **What this means:** while a value outside SRS's limits sits in a card's table - on the owner's card,
+      back. **What this means:** while a value outside SRS's limits sits in a card's table - on the developer's card,
       LACT's -121 mV, below the -110 mV floor - SRS refuses every voltage, clock or memory-clock change that does not
       set that value too; **power-limit changes still work** (no commit). A successful answer lists the other values
       the commit sent along (`also_committed`, and in its note); `burner plan` shows them. The OverDrive fan
       settings belong to the same table and are committed too (they are checked since the follow-ups below).
     - **A refused memory clock can stay in the driver.** amdgpu assigns a highest memory clock before it refuses one
-      below the lowest (the owner's card: lowest and highest both 1375 MHz), so a refused `m 1 N` changed the staged
+      below the lowest (the developer's card: lowest and highest both 1375 MHz), so a refused `m 1 N` changed the staged
       table while the answer said nothing was staged. The planner now reads the lowest memory clock (`OD_MCLK` `0:`)
       and refuses a highest one below it before writing; after any refused staging write that line is set back too,
       and the file (the staged table) decides what is set back and whether that worked.
@@ -177,7 +178,7 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
       lower (at most 1 % of the value read, plus a watt), never higher than asked, never above the card's maximum.
     - Tests: the made-up driver assigns a memory clock before refusing it, as the kernel does, and can play another
       program staging a value mid-change (`FAKE_SYSFS_FOREIGN`); new tests for each of these.
-  - **Follow-ups (phase 3, after the Fable re-check):**
+  - **Follow-ups (after the re-check):**
     - **The fan settings go along with every commit.** amdgpu's `c` also sends the card's OverDrive fan settings
       (`gpu_od/fan_ctrl`: fan curve, acoustic limits, minimum fan speed, target temperature, zero RPM), which SRS
       never read. SRS still never sets them, but the service now reads them at the start of a change and again right
@@ -192,7 +193,7 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     - **The stage-back message is accurate.** Setting SRS's staged lines back also replaces a value another program
       staged on one of those lines meanwhile; the answer now says so (it used to say the other program's value was
       left as it is). Values on other lines and the fan settings are left alone.
-    - **Staging back below the floor is approved** (owner, 2026-11-25): a failed stage or commit stages back exactly
+    - **Staging back below the floor is approved** (2026-11-25): a failed stage or commit stages back exactly
       what the driver held before, also a value outside SRS's limits such as LACT's -121 mV - only staged, never
       committed.
     - **The unit's writable part is narrower again:** instead of the cards' whole PCI folders (with `config`,
@@ -204,7 +205,7 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
       (`FAKE_SYSFS_FOREIGN="N:fan NAME VALUE"`), and a power limit that moves before failing
       (`cap-moves-then-fails`, `-once`); unit tests for the fan comparison.
 
-- **Try a setting: the window and the command line change GPU settings (3.0 phase 4) - at your own risk.** The
+- **Try a setting: the window and the command line change GPU settings (3.0) - at your own risk.** The
   GPU Tuning tab is now **SRS Burner (GPU Tuning)**, a tool tab with two views: **Try a setting** (where it opens) and
   the **Report** (the read-only text of 2.6 - 3.0, what Copy and Save Report give). **SRS's window and command line
   still never write to a graphics card themselves:** a change is one request to SRS's GPU service `srs-burnerd`,
@@ -232,7 +233,7 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     (the firmware's own value) is left out. The sliders end at the **limits**: the undervolt floor (−110 mV), the
     clock ceiling (+1000 MHz, the suggested +500 MHz marked), the driver's memory range, and for the power limit the
     **card's own maximum** - there is nothing above it, and SRS never suggests more power (F marks the factory
-    limit). A card that runs a value outside SRS's limits (LACT's −121 mV on the owner's card) shows it as it is,
+    limit). A card that runs a value outside SRS's limits (LACT's −121 mV on the developer's card) shows it as it is,
     stages nothing, and offers **Stage −110 mV (nearest allowed)**. Exact clock floor / ceiling (needs a patched
     kernel) and memory fast timings (no Linux driver support) are shown greyed, with the reason.
   - **Show what would change** shows the service's own plan for the staged values (its order, its checks, the
@@ -258,7 +259,7 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     driver's range, and the others (busy, another tuning program, wrong card, no answer in 30 s: "not known whether
     the card changed").
   - **Three ways back:** **Go back to how it was** (the card's values right before SRS's first change since the PC
-    started, kept by SRS's GPU service since phase 5 - the next point - and taken back if that first change never reached the card; every noted
+    started, kept by SRS's GPU service - see the next point - and taken back if that first change never reached the card; every noted
     value is sent; a value outside SRS's limits is not written back and the dialog says so), **Go back to factory
     settings...** (the driver's own reset, then the factory power limit), and **Go back to LACT's settings...** (only
     while LACT runs and its file names the profile in force: LACT's own command `lact cli profile set -- NAME`, run as
@@ -283,8 +284,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   - **Tested** only on a made-up card, with a stand-in service that records every request and with `srs-burnerd`'s
     test build on the made-up driver, and with a stand-in for LACT's command (named `lact`, first on PATH; in a test
     SRS refuses any `lact` installed on the system); never on a real GPU, and `lact cli profile set -- NAME` not yet
-    against a real LACT. The owner's read-only look at the real card is next
-    (design 6.1, 4-OWNER). Please report what you see on other cards.
+    against a real LACT. A read-only look at a real card is next.
+    Please report what you see on other cards.
   - For developers: `gpu_tune_gui.c` (the page), `burner_warn.c` (the warnings and the refusal words, shared by the
     window and the CLI), `burner_agree.h` (the agreement text, shared with `srs-burnerd`); `gpu_tune.c` gains
     `gtune_send` (the only place a change request is built), the agreement, the badge, "how it was" and the LACT
@@ -296,8 +297,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     configuration that activates no service at all (a test run had shown a portal back end, a secret service and
     the document portal started on a test's bus with the real home or display; they were ended, nothing of the
     user's was changed).
-- **A crashed window puts the card back by itself: tuning sessions, automatic return and the reset watch (3.0
-  phase 5).** If SRS's window dies in the middle of tuning - a crash, a freeze, a kill - the card no longer stays on
+- **A crashed window puts the card back by itself: tuning sessions, automatic return and the reset watch
+  (3.0).** If SRS's window dies in the middle of tuning - a crash, a freeze, a kill - the card no longer stays on
   the last value it tried. SRS's GPU service notices, waits until the card is quiet, and puts back what the driver's
   table showed when the window began changing it - or, when its own checks would refuse that, says so before the
   first change and asks you to type NO RETURN.
@@ -353,7 +354,7 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     the PC started, noted by the service right before a change that passed every check, and taken back when nothing
     of that change reached the card. The window and `burner restore start` read it from the service
     (`burner status --json`: `how_it_was`). The file in your state folder (`~/.local/state/srs/burner-start-*.txt`,
-    phase 4) is not used any more; you may delete it.
+    from earlier 3.0 builds) is not used any more; you may delete it.
   - **Kept over a restart of the service:** the open session and "how it was" are kept in `/var/lib/srs-burnerd`
     (root's only) with the boot's id. A session goes on after a restart (its window has 20 s to answer, else it is put
     back); a record of an earlier boot is dropped (the PC restarted, so the card started at its factory or LACT values),
@@ -377,15 +378,15 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     `kill -9` (also the window, under Xvfb), made-up kernel device events (the test build reads them from a file and
     never opens the kernel's socket), the real 20 s and 15 s waits, every refused return checked to write nothing.
     Not yet seen on a real PC: that the kernel's events reach the service inside its sandbox, and the first real
-    automatic return (owner checks, design 6.4). Please report what you see.
+    automatic return (still to be checked). Please report what you see.
   - For developers: `burnerd_session.c` (sessions, the return, "how it was", the records), `burnerd_watch.c` (the
     reset watch); `tests/burnerd-session-test.sh` (part of `make test-burnerd`, about 2 minutes); the fuzz target
     also reads its input as a kernel device event; the test build's switches `SRS_BURNERD_STATE`,
     `SRS_BURNERD_TEST_UEVENTS`, `SRS_BURNERD_TEST_HEARTBEAT_MS`, `SRS_BURNERD_TEST_QUIET_MS`,
     `SRS_BURNERD_TEST_STALE_MS`, `SRS_BURNERD_TEST_GIVE_UP_MS` (all compiled out of a release build, the feed of
-    made-up device events included; `make test-burnerd` checks the release binary). Tux Burner's plan for its
-    phase 7 (11-23 design items T4 / T5) was built here, in SRS only.
-  - **Review fixes (phase 5, Fable review 2026-11-25):** a passing refusal no longer used up the one return attempt
+    made-up device events included; `make test-burnerd` checks the release binary). Tux Burner's plan for a later
+    version (11-23 design items T4 / T5) was built here, in SRS only.
+  - **Review fixes (2026-11-25):** a passing refusal no longer used up the one return attempt
     (it ended FAILED forever when the service was busy, the GPU had just been reset or the card slept); the begin's
     dry run and NO RETURN above (before, the page promised a return unconditionally); the record's "returning" note is
     checked before anything is written; a user id above 2^31 in a record is read correctly (also on 32-bit
@@ -399,9 +400,9 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     `systemctl`: the password prompts of **Refresh root data at boot** and **ACPI method evaluation** now keep the loop
     turning, and `systemctl --user` calls (Startup Apps, the power recorder) are cut off after 10 s. Not checked yet:
     report sections that run their tools from the main loop (a section that took 20 s while a session is open would
-    still give it up; owner check).
+    still give it up; still to be checked).
 
-- **Find a safe undervolt (3.0 phase 6) - at your own risk: this search CAN CRASH THE PC OR THE GRAPHICS DRIVER.
+- **Find a safe undervolt (3.0) - at your own risk: this search CAN CRASH THE PC OR THE GRAPHICS DRIVER.
   Save your work first.** SRS lowers the card's voltage offset step by step and loads the card with GPU Burnin at
   every step, until a step fails; then it suggests the deepest value that passed plus a safety margin. A new page of
   the SRS Burner tab (**Find a safe undervolt**, beside Try a setting) and a new command,
@@ -420,11 +421,15 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   - **What fails a step** (every source a normal user can read): wrong results (GPU Burnin exit 11, or wrong
     results counted with exit 0); the GPU stopped answering, device lost or a runtime error (exit 13); a GPU reset or
     ring timeout in the kernel log, seen by GPU Burnin itself (exit 14) **or by the search's own reader of the kernel
-    log**; a reset reported by **SRS's GPU service's reset watch**; the test **hung** (no result within the planned
-    seconds + 35 s: it is ended); the test **crashed**; the **card disappeared** from `/sys`. Exit 0 counts as a pass
-    only with a JSON result that says so. *Without a verdict* (the search ends, nothing is suggested): the
-    temperature limit (95 °C by default: a cooling limit, not a stability verdict), Stop, a test that could not
-    start or did not run as asked, the service ending the session. *The kernel log* (`/dev/kmsg`) is readable by a
+    log**; a reset of **this card** (or a lost event) reported by SRS's GPU service's reset watch (on a PC with one
+    graphics card, a reset SRS cannot pin on a card counts as this card's); the test **hung** (no result within the
+    planned seconds + 35 s: it is ended); the test did not end even after SIGKILL (**stuck** in the graphics
+    driver); the test **crashed**; the **card disappeared** from `/sys` (during a step, or between two steps). Exit 0
+    counts as a pass only with a JSON result that says so. *Without a verdict* (the search ends and nothing is marked
+    bad; nothing is suggested, except - after Stop or the temperature limit - at most a labelled partial suggestion):
+    the temperature limit (95 °C by default: a cooling limit, not a stability verdict), Stop, a test that could not
+    start or did not run as asked, the service ending the session, another card's reset, a reset SRS cannot pin on
+    this card (two or more cards), the service restarting or stopping. *The kernel log* (`/dev/kmsg`) is readable by a
     normal user only when `kernel.dmesg_restrict = 0`; otherwise the search says so plainly and relies on the
     service's reset watch and the test's own checks.
   - **The floor stays where it is.** A search never goes past −110 mV by default. Deeper only when the administrator
@@ -434,12 +439,12 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     up or restarts (or the search is killed) during a step, the next search shows "The last search did not finish:
     the step at −70 mV was running" and **stops one step above it** until you forget it (**Forget this step...** /
     `burner search forget-crash`, which warns that the value was not proven safe). If SRS itself dies, SRS's GPU
-    service puts the start values back by itself (phase 5).
+    service puts the start values back by itself (see the tuning session above).
   - **One search at a time**, and none on a card whose values the service could not put back by itself (for
     example while LACT's −121 mV is in the driver's table), none while LACT runs unless the administrator allows
     "test anyway" (command line: `--override-lact`), none without your one-time agreement.
-  - **The page:** the numbers filled in (values, seconds, margin, final check, the longest it can take), the
-    warning (it can crash the PC or the driver; save your work first; full load; damage; warranty; your decision;
+  - **The page:** the numbers filled in (values, seconds, margin, final check, the most minutes of full load - the
+    whole search takes somewhat longer), the warning (it can crash the PC or the driver; save your work first; full load; damage; warranty; your decision;
     how it is undone), Options (seconds per step, final check minutes, first and last value), Start only after
     "I have saved my work" is ticked and the warning confirmed (Cancel is the default), Stop, a live table (value,
     result, seconds, hottest, power, speed), a plot (value and speed over time), the result, the history. The
@@ -449,18 +454,19 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     [--margin MV] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact]
     [--confirm to=MV] [--plan] [--yes] [--events]`, `burner search stop`, `burner search forget-crash`,
     `burner history [--json]`. `--plan` shows the values and limits and changes nothing; `--events` prints one JSON
-    line per event (the same lines the window reads). Exit codes: 0 a suggestion, 1 none (or the card is not
-    confirmed back on its start values), 2 not started. The end says whether the card reads its start values again;
-    if not (the card disappeared, the return failed or is still pending), the page says so in orange, the summary and
+    line per event (the same lines the window reads). Exit codes: 0 a suggestion, 1 none (or only a partial one,
+    or the card is not confirmed back on its start values), 2 not started. The end says whether the card reads its
+    start values again; if not (the card disappeared, the return failed or is still pending), the page says so in orange, the summary and
     the run record (`card_returned`) say so, and the exit code is 1.
   - **Files:** `~/.local/state/srs/burner-runs/RUN.json` (the run record: every step), `RUN.jsonl` (the event
     log), `RUN.log` (GPU Burnin's messages); `~/.local/share/srs/burner-results/RUN.json` - **the result record**
     (format `srs-burner-result` 1: the card's identity, the value, checked or not and how) that SRS's profiles
-    (phase 7) will import; until then SRS keeps it, and you can use the value with Try a setting.
+    (a later version) will import; until then SRS keeps it, and you can use the value with Try a setting.
   - **Tested** only on a made-up card with `srs-burnerd`'s test build: a scripted stand-in for GPU Burnin ended every
     step every way listed above, and each search gave the expected suggestion; one whole search with the real GPU
     Burnin on lavapipe (Mesa's CPU renderer, 3 steps of 2 s); the page under Xvfb on a private bus. **Not yet run on
-    a real graphics card** (owner check 6-OWNER: a short search, 0 to −60 mV with 30 s steps, then a full one).
+    a real graphics card** (the first real search is still to come: a short one, 0 to −60 mV with 30 s steps, then a
+    full one).
   - **Review fixes (second review, before release).**
     - *A lock-up right after a failure is remembered too.* The marker now stays until the card is confirmed off the
       value: the step passed, the step back worked, or the start values are confirmed back. Before, it was removed as
@@ -468,19 +474,20 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
       when the session opens and after every step ("not finished"), so the history shows such a search as well.
     - *Another card cannot hide this card's trouble.* The search's own reader of the kernel log counts each card's
       lines without a cap (before, it went blind after 32 lines of any card); GPU Burnin's `--watch-kernel` too.
-    - *Another card's reset no longer fails a step* (owner's default): SRS asks the GPU service which card a reset was
+    - *Another card's reset no longer fails a step*: SRS asks the GPU service which card a reset was
       about. This card's reset, or a lost event, fails the step; another card's, or one SRS cannot pin on this card,
       gives it no verdict. A service that restarted during a step gives no verdict. One slow answer
       of the service no longer switches its reset watch off for the whole step, and a step says when the watch could
       not be read.
-    - *When SRS's GPU service stops running*, the search ends within about 15 s and says plainly that nothing can put
-      the card back until the service runs again (a restart of the PC gives factory values). Before, it promised a
-      return that could not happen.
+    - *When SRS's GPU service stops running*, the search ends within about 30 s (15 s to notice, up to 15 s for the
+      step test) and says plainly that nothing can put the card back until the service runs again (a restart of the PC
+      gives factory values, or LACT's if LACT applies its own at start-up). Before, it promised a return that could
+      not happen.
     - *Stop is prompt and honest.* Stop and Ctrl+C no longer turn a request to the service into a false "no answer"
       (a failed change, a skipped step back, a false "NOT confirmed back"). Stop ends the step at once, with no quiet
       wait, step back or final check of its own: the session's return puts the start values back (the service waits
       for quiet first after a reset). The guide, the CLI reference and the man page now say so.
-    - *A partial suggestion after Stop or the temperature limit* (owner's default): the deepest value that passed
+    - *A partial suggestion after Stop or the temperature limit*: the deepest value that passed
       plus the margin, never deeper than −110 mV, labelled "partial - not checked by the final check". It is not the
       suggestion: no result record, exit code 1. The 95 °C limit stays; messages and the guide say that GPU Burnin
       compares the **hotspot (junction)** temperature when the card has that sensor.
@@ -503,7 +510,7 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
       the page test follows a failed step back, a 30000-byte line and a search that did not start; the unit test
       the new judge words and event fields.
   - **Review fixes (third review, before release).**
-    - *The final check and the steps judge alike* (owner's decision 2026-11-25): a GPU reset SRS cannot pin on this
+    - *The final check and the steps judge alike*: a GPU reset SRS cannot pin on this
       card, or a restart of SRS's GPU service, during the final check now **withdraws** the suggestion (no result
       record, exit 1, said plainly); only another card's reset keeps it, as "not checked". The pause between two
       loads is judged by the same rules, in the same order, as a step.
@@ -519,14 +526,14 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
       note reads "the search was stopped" or "ended" instead of "the PC locked up".
     - *Stop after the steps gives only a partial suggestion.* Stop (or the temperature limit) in the wait after a
       failure, the step back or the final check, before the final check passed: a partial suggestion, labelled, no
-      result record, exit 1 (as decision (d) says). Before, it gave a full suggestion with exit 0.
+      result record, exit 1. Before, it gave a full suggestion with exit 0.
     - *On a PC with one graphics card,* a reset SRS cannot pin on a card counts as this card's (a failure).
     - *The kernel log never gives a blank reason:* when this card's lines were pushed out by another card's, GPU
       Burnin names this card's first line (kept apart) and how many there were ("older lines no longer kept").
     - *A return the kernel keeps postponing is bounded.* SRS's GPU service counts its 1 hour from the first time the
       return fell due, also when it only waited for quiet; a card reset more often than every 15 s is given up after
       1 hour (an error line, nothing written); `burner status` shows the postponed return. `burner status` shows a
-      given-up session (and "none open") again: since a phase 6 change it showed a Tuning Session line only while one
+      given-up session (and "none open") again: since an earlier 3.0 build it showed a Tuning Session line only while one
       was open.
     - Smaller: forget-crash takes the search lock first and removes nothing while a search runs; the lock file's
       process id is cleared when a search ends (so `burner search stop` never signals an old id); a note with a
@@ -541,6 +548,57 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
       gone between two steps (test switch `SRS_TEST_GONE_BEFORE`), Stop while the service is gone; the session test a
       return postponed by resets that never stop; the unit test the stuck input, the pause and the kernel-log
       summary after a flood.
+  - **Fixes after the last check before release.**
+    - *The search never sends a value without its tuning session.* Before, when SRS's GPU service had ended the
+      session while the search waited to set a value (it was stalled for more than 35 s), the next try went out
+      without the session and the card could end on that value with nothing to put it back. Now nothing more is sent
+      once the session has ended; the end says whether the service's own return put the card back, and if it cannot
+      tell, that nothing else will. "SRS's GPU service puts them back by itself" is said only while the service still
+      holds a session for the card.
+    - *A pass is confirmed.* A step (or a load of the final check) passes only when, after its test ended, the service
+      answers a heartbeat of the session with "open", its reset watch was read and the card reads the tested value;
+      otherwise the step has no verdict (`session-unconfirmed`). Before, a search stalled past the session's timeout
+      could count a step as passed although the card had been put back in the middle of it.
+    - *The service's reset watch must listen.* A search does not start when it does not (or cannot be read);
+      `--without-service-watch` searches anyway, less safely, and says so at the start. The page never offers it.
+    - *The search's files must be writable.* The state folder, the runs folder and the results folder are tried
+      before the session opens (no search when one cannot take a file); a marker, event log or run record that cannot
+      be written during the search ends it without a verdict (`files-unwritable`, nothing suggested), and a record path
+      is printed only when the record was written. The page says "did not start" only when the search really did
+      not start, and says so before it ends a Try a setting session when the runs folder cannot be written.
+    - SRS's GPU service: `kept_on_disk` now says whether the session's record was really written (a search does not
+      start when it was not); a return whose first write never reached the driver (a GPU reset or sleep right before
+      it) is not counted as its one attempt; a session that was given up stays given up across a restart of the
+      service, and its hour runs on (before, it opened again, or was dropped after 10 minutes with a wrong reason);
+      the last return names the session it was of (`session_id`, a public id; never the secret name), so a search no
+      longer takes another session's return, or none at all, for its own; the postponement names lost events and the
+      service's own start too, clears once the return is tried, and is logged also when the program asked for the
+      start values right after a reset; a long change counts as a heartbeat when it ends; the list of running
+      programs and a card's power state now fail closed when they cannot be read.
+    - Smaller: a folder of the card that cannot be read (no file descriptor left) gives no verdict
+      (`card-unreadable`) instead of "the card disappeared"; a helper the step test leaves behind can no longer keep
+      the search in the step (its process group is ended, its output read for at most 1 s more); a result line
+      without its newline counts, a later line that merely contains "tool" does not; a PCI address with a 5-digit
+      domain is read whole (`10000:03:00.0` is not `0000:03:00.0`); standard input, output and error are opened on
+      /dev/null when they are closed; Stop just before a value is sent stops it; `burner search stop` signals only the
+      process that holds the lock; the made-up kernel log of the tests is read only with `SRS_TESTING=1`; a second
+      GPU reset within 10 s is counted (the quiet wait follows the last one); a strerror after a failed write names
+      the right reason; the Stop button's tooltip says what Stop does; the page no longer prints "No suggestion"
+      twice; "passed (65 s)" instead of "passed: passed (65 s)".
+    - Tests: the runner stalled past the session's timeout in a step and in the step back's retries; the watch that
+      does not listen and `--without-service-watch`; `kept_on_disk` false; read-only folders before and during a
+      search; an unreadable card folder; a helper left behind (in the group, and in a session of its own), a last line
+      without newline, a stray "tool" line, another PCI domain; no new process, no pipe; SIGINT, SIGHUP, Stop with a
+      test that ignores SIGTERM; standard output closed; five searches at once; a reset, a restart of the service and
+      Stop in the final check's pause, a restart during one of its loads; the service gone and back before the last
+      try. The session test: the public id and `session_id`, `kept_on_disk` false, a given-up session across a restart
+      (within and past its hour), a reset between the return's note and its first write, the postponement cleared and
+      logged, the fail-closed readers. The unit test: the confirmed pass, the unreadable card, the reset watch's
+      decisions (moved into `burner_search.c`), the 5-digit domain, the merged reset lines and GPU Burnin's print of
+      this card's lines (moved into `kmsg_watch.c`). The page's test sees the portals again (it read the 15-character
+      process names) and tries a runs folder that cannot be written. `make test-asan` skips the lavapipe chain
+      (`SRS_TEST_SKIP_LAVAPIPE=1`), so the two targets run it once. New test switches: `SRS_TEST_STEP_NOPIPE`,
+      `SRS_TEST_CARD_UNREADABLE` (runner), `SRS_BURNERD_TEST_RETURN_PAUSE_MS` (the service's test build).
   - For developers: `gpu_tune_run.c` (the runner), `burner_search.c` (the pure part: axes, plan, judge,
     suggestion, event lines, records; a memory-clock or core-clock axis is one more row of its axis table plus its
     own judge), `tjson.c` (the JSON reader, moved out of `gpu_tune.c`), `gpu_tune_search_gui.c` (the page);
@@ -548,7 +606,7 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     `tests/burner-search-gui-test.sh`); the search test is also run under ASan (`make test-asan`); the fuzz target
     also reads its input as a step result, an event line and a run record. Test switches (only with
     `SRS_TESTING=1`): `SRS_TEST_STEP_CMD`, `SRS_TEST_STEP_NO_PCI`, `SRS_TEST_SEARCH_QUIET_MS`,
-    `SRS_TEST_SEARCH_GRACE_S`, `SRS_TEST_STEP_STUCK_S`, `SRS_TEST_GONE_BEFORE`. Based on Tux Burner's AMD Auto-UV ladder (`auto_uv/amd_sweep.py`), rewritten in C
+    `SRS_TEST_SEARCH_GRACE_S`, `SRS_TEST_STEP_STUCK_S`, `SRS_TEST_GONE_BEFORE`, `SRS_TEST_STEP_NOPIPE`, `SRS_TEST_CARD_UNREADABLE`. Based on Tux Burner's AMD Auto-UV ladder (`auto_uv/amd_sweep.py`), rewritten in C
     (see CREDITS).
 
 ## 2.7.0 - 2026-11-24

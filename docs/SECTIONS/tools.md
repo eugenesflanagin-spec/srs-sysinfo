@@ -1085,7 +1085,7 @@ up, whether **LACT** (another program that can change these settings) is running
 own GPU tuning: its **Try a setting** page, beside this report, changes a card's settings through SRS's GPU service
 `srs-burnerd` after a one-time agreement and a warning for every change - see the
 [User Guide, 9.23](../USER-GUIDE.md#923-srs-burner-gpu-tuning). SRS's window never writes to a graphics card itself.
-Its **Find a safe undervolt** page (3.0 phase 6; `sysreport-search burner search undervolt`) tests one voltage offset
+Its **Find a safe undervolt** page (3.0; `sysreport-search burner search undervolt`) tests one voltage offset
 after another with GPU Burnin through that service and suggests the deepest value that passed plus a 20 mV margin -
 it can crash the PC or the graphics driver, so save your work first. The report does not show searches; `burner
 history` lists them.)
@@ -1138,7 +1138,7 @@ SRS will not change what LACT has saved.
 **Changing Settings** - whether something can be changed now, in plain words: **The GPU Service** (*can change this
 card, inside its limits*, or why not), **Your Agreement** (*accepted* - without the date, as the report may be saved and shared - or how to accept it: Unlock GPU
 tuning... on the Try a setting page, or `sysreport-search burner agree`), and what to do about anything missing.
-With the GPU service running (3.0 phase 5) more lines, as the service reports them (and, from 3.0 phase 6, the two search lines):
+With the GPU service running (3.0) more lines, as the service reports them (and the two search lines):
 
 | Line | Meaning |
 |---|---|
@@ -1212,7 +1212,7 @@ driver ranges `-200 .. 0 mV`, `-500 .. +1000 MHz`, `212 .. 374 W` (factory setti
 
 Nothing is written anywhere by this report or `burner status` / `burner plan`: they send the GPU service only those
 two read questions. A change goes only from the Try a setting page or `burner apply / restore`, after your agreement
-and the confirmed warning, as one request to the service. The service itself is the one part of SRS that changes a card (3.0 phase 3): the card's
+and the confirmed warning, as one request to the service. The service itself is the one part of SRS that changes a card (3.0): the card's
 `pp_od_clk_voltage` and `power1_cap` only, after its checks (agreement, card identity, LACT, driver range, floor,
 ceiling, power never above the card's maximum), in a fixed order, with every value read back - see
 `man 8 srs-burnerd`. SRS never contacts LACT's service and never edits LACT's settings file.
