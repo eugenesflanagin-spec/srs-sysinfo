@@ -19,8 +19,8 @@
 #define BD_MAX_LINE 65536           /* the longest request line, without its newline */
 
 /* the methods of this version. Four only read; six change an AMD card (design 2.10, phase 3); three hold a tuning
-   session (phase 5). Every other method of the design (fan curve, profiles, ...) is an unknown method here and is
-   refused like any other unknown name */
+   session (phase 5); three keep the start-up profile (3.0 profiles). Every other method of the design (fan curve, ...)
+   is an unknown method here and is refused like any other unknown name */
 enum { BDM_NONE, BDM_STATUS, BDM_GPU_CAPABILITIES, BDM_GPU_TELEMETRY,
        BDM_RESET_EVENTS,            /* gpu_reset_events           [pci] [since_boot_s]: the reset watch's events (phase 5) */
        BDM_APPLY_VOLTAGE,           /* gpu_apply_voltage_offset   voltage_offset_mv */
@@ -32,9 +32,15 @@ enum { BDM_NONE, BDM_STATUS, BDM_GPU_CAPABILITIES, BDM_GPU_TELEMETRY,
        BDM_SESSION_BEGIN,           /* tuning_session_begin       the card (pci + ids) [override_lact] [accept_no_return]: its start
                                                                  values are remembered */
        BDM_SESSION_HEARTBEAT,       /* tuning_session_heartbeat   session: "the client is still there" */
-       BDM_SESSION_END };           /* tuning_session_end         session, restore "start" | "keep" */
+       BDM_SESSION_END,             /* tuning_session_end         session, restore "start" | "keep" */
+       /* the start-up profile (3.0; burnerd_boot.c): kept by the service, applied only when its user's desktop session asks */
+       BDM_BOOT_SET,                /* set_boot_profile           the card (pci + ids), name, any of the four values */
+       BDM_BOOT_CLEAR,              /* clear_boot_profile         (no fields): no start-up profile any more */
+       BDM_BOOT_APPLY };            /* apply_boot_profile         (no fields): apply it now, once per boot, through every guard */
 #define BDM_IS_WRITE(m) ((m) >= BDM_APPLY_VOLTAGE && (m) <= BDM_RESET_DEFAULTS)
 #define BDM_IS_SESSION(m) ((m) >= BDM_SESSION_BEGIN && (m) <= BDM_SESSION_END)
+#define BDM_IS_BOOT(m) ((m) >= BDM_BOOT_SET && (m) <= BDM_BOOT_APPLY)
+#define BD_BOOT_NAME_MAX 48         /* a start-up profile's name: 1 to 48 of letters, digits, space and - _ . + ( ) */
 #define BD_TOKEN_LEN 32             /* a session's name: 32 lower-case hex digits, made by the service (getrandom) */
 
 typedef struct {
@@ -51,6 +57,8 @@ typedef struct {
     int accept_no_return;           /* tuning_session_begin: the user confirmed (typed) that this session may have no
                                        automatic return (its start values could not be put back through the checks) */
     long since_boot_s;              /* gpu_reset_events: only events since this many seconds after the PC started (0 = all) */
+    int has_name;                   /* set_boot_profile: "name", the profile's name (shown only; never a file name) */
+    char name[BD_BOOT_NAME_MAX + 1];
 } bd_request;
 enum { BD_RESTORE_NONE, BD_RESTORE_START, BD_RESTORE_KEEP };
 

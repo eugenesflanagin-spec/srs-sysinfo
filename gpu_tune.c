@@ -306,6 +306,31 @@ static void svc_read(gtune_status *st, int wake)
             js_num(js_key(rw, "quiet_wait_s"), &sv->rw_quiet_s);
         }
     }
+    {   /* 3.0: the start-up profile and the unclean-shutdown note */
+        const char *bp = js_key(res, "boot_profile"), *us = js_key(res, "unclean_shutdown");
+        for (i = 0; i < GTV_N; i++) sv->boot_v[i] = GTN_NONE;
+        if (bp && *js_ws(bp) == '{') {
+            const char *v = js_key(bp, "values");
+            char st_[8] = "", id[16];
+            unsigned *ids[4] = { &sv->boot_vid, &sv->boot_did, &sv->boot_svid, &sv->boot_sdid };
+            static const char *const ik[4] = { "vendor_id", "device_id", "subsystem_vendor_id", "subsystem_device_id" };
+            sv->boot_have = 1;
+            js_text(js_key(bp, "name"), sv->boot_name, sizeof sv->boot_name);
+            js_text(js_key(bp, "pci"), sv->boot_pci, sizeof sv->boot_pci);
+            js_text(js_key(bp, "state"), st_, sizeof st_);
+            sv->boot_on = !strcmp(st_, "on");
+            sv->boot_yours = js_true(js_key(bp, "yours"));
+            sv->boot_done = js_true(js_key(bp, "done_this_boot"));
+            js_text(js_key(bp, "why_off"), sv->boot_why, sizeof sv->boot_why);
+            js_text(js_key(bp, "last"), sv->boot_last, sizeof sv->boot_last);
+            for (k = 0; k < 4; k++) { id[0] = 0; js_text(js_key(bp, ik[k]), id, sizeof id); *ids[k] = (unsigned)strtoul(id, NULL, 16); }
+            js_num(js_key(v, "voltage_offset_mv"), &sv->boot_v[GTV_VO]);
+            js_num(js_key(v, "sclk_offset_mhz"), &sv->boot_v[GTV_SCLK]);
+            js_num(js_key(v, "mclk_max_mhz"), &sv->boot_v[GTV_MCLK]);
+            js_num(js_key(v, "power_limit_w"), &sv->boot_v[GTV_POWER]);
+        }
+        if (us && *js_ws(us) == '{') { sv->unclean = 1; js_text(js_key(us, "boot"), sv->unclean_boot, sizeof sv->unclean_boot); }
+    }
     caps = js_key(res, "capabilities");
     for (k = 0; k < sizeof svc_needs / sizeof svc_needs[0]; k++)
         if (!js_has(caps, svc_needs[k].cap)) {
@@ -1672,6 +1697,90 @@ int gtune_send(const gtune_status *st, int idx, const bp_want *w, const char *se
     r->ok = 1;
     free(line);
     return 0;
+}
+
+/* ------------------------------------------------------------------ 3.0: the start-up profile */
+static int boot_ask(const gtune_status *st, const char *req, int wait_ms, gtune_boot_answer *a, int need_agreement)
+{
+    char *line = NULL, why[400];
+    int rc;
+    memset(a, 0, sizeof *a);
+    if (need_agreement && gtune_agreement_get(NULL, 0) != BURNER_AGREEMENT_VERSION) {
+        snprintf(a->code, sizeof a->code, "no-agreement-user");
+        snprintf(a->msg, sizeof a->msg, "you have not accepted the GPU tuning agreement (sysreport-search burner agree)");
+        return 2;
+    }
+    if (st->svc.state != GSD_RUNNING || !st->svc.socket[0]) {
+        gtune_can_write(st, gtune_pick(st), why, sizeof why);
+        snprintf(a->code, sizeof a->code, "no-service");
+        snprintf(a->msg, sizeof a->msg, "%s", why[0] ? why : "SRS's GPU service is not running");
+        return 2;
+    }
+    rc = bd_send(st->svc.socket, req, wait_ms, &line);
+    if (rc == -1 || rc == -2) { snprintf(a->code, sizeof a->code, "no-service"); snprintf(a->msg, sizeof a->msg, "SRS's GPU service does not answer the connection"); return 2; }
+    if (rc) { snprintf(a->code, sizeof a->code, "timeout"); snprintf(a->msg, sizeof a->msg, "SRS's GPU service gave no whole answer in time: SRS cannot say what happened"); return 1; }
+    if (!js_true(js_key(line, "ok"))) {
+        js_text(js_key(line, "code"), a->code, sizeof a->code);
+        js_text(js_key(line, "error"), a->msg, sizeof a->msg);
+        if (!a->msg[0]) snprintf(a->msg, sizeof a->msg, "an answer SRS does not understand");
+        free(line);
+        return 1;
+    }
+    {
+        const char *res = js_key(line, "result");
+        js_text(js_key(res, "outcome"), a->outcome, sizeof a->outcome);
+        js_text(js_key(res, "code"), a->code, sizeof a->code);
+        js_text(js_key(res, "message"), a->msg, sizeof a->msg);
+        if (!strcmp(a->outcome, "skipped") || !strcmp(a->outcome, "off") || !strcmp(a->outcome, "failed")) {
+            const char *w = js_key(res, "write");
+            char err[900] = "";
+            js_text(js_key(w, "error"), err, sizeof err);
+            if (err[0]) { size_t l = strlen(a->msg); snprintf(a->msg + l, sizeof a->msg - l, " - the GPU service said: %s", err); }
+        }
+    }
+    free(line);
+    return 0;
+}
+
+int gtune_boot_set(const gtune_status *st, int idx, const char *name, const int v[GTV_N], gtune_boot_answer *a)
+{
+    const gtune_gpu *g = idx >= 0 && idx < st->ngpu ? &st->gpu[idx] : NULL;
+    char req[800];
+    size_t l;
+    memset(a, 0, sizeof *a);
+    if (!g || !name || strpbrk(name, "\"\\\n")) { snprintf(a->code, sizeof a->code, "bad-request"); snprintf(a->msg, sizeof a->msg, "no card or no name"); return 2; }
+    l = (size_t)snprintf(req, sizeof req, "{\"method\":\"set_boot_profile\",\"pci\":\"%s\",\"vendor_id\":\"0x%04x\",\"device_id\":\"0x%04x\","
+                         "\"subsystem_vendor_id\":\"0x%04x\",\"subsystem_device_id\":\"0x%04x\",\"name\":\"%s\"",
+                         g->pci, g->vendor_id & 0xffff, g->device_id & 0xffff, g->sub_vendor & 0xffff, g->sub_device & 0xffff, name);
+#define ADD(...) do { if (l < sizeof req) l += (size_t)snprintf(req + l, sizeof req - l, __VA_ARGS__); } while (0)
+    if (v[GTV_VO] != GTN_NONE) ADD(",\"voltage_offset_mv\":%d", v[GTV_VO]);
+    if (v[GTV_SCLK] != GTN_NONE) ADD(",\"sclk_offset_mhz\":%d", v[GTV_SCLK]);
+    if (v[GTV_MCLK] != GTN_NONE) ADD(",\"mclk_max_mhz\":%d", v[GTV_MCLK]);
+    if (v[GTV_POWER] != GTN_NONE) ADD(",\"power_limit_w\":%d", v[GTV_POWER]);
+    ADD("}\n");
+#undef ADD
+    if (l >= sizeof req) { snprintf(a->code, sizeof a->code, "bad-request"); snprintf(a->msg, sizeof a->msg, "the request would be too long"); return 2; }
+    return boot_ask(st, req, BD_WAIT_MS * 4, a, 1);
+}
+
+int gtune_boot_clear(const gtune_status *st, gtune_boot_answer *a)
+{
+    return boot_ask(st, "{\"method\":\"clear_boot_profile\"}\n", BD_WAIT_MS * 4, a, 0);   /* turning it off never needs the agreement */
+}
+
+int gtune_boot_apply(const gtune_status *st, gtune_boot_answer *a)
+{
+    gtune_lact_backup();   /* the LACT fingerprint, as before every change */
+    return boot_ask(st, "{\"method\":\"apply_boot_profile\"}\n", BD_WRITE_WAIT_MS, a, 1);
+}
+
+char *gtune_sys_file(const char *path, size_t max, size_t *len, int *err)
+{
+    char p[400];
+    if (err) *err = 0;
+    if (len) *len = 0;
+    if (!t_root()[0] && (getenv("SRS_TEST_PRIVATE_BUS") || getenv("SRS_TEST_ALIGN_DUMP"))) { if (err) *err = ENOENT; return NULL; }
+    return t_slurp(t_path(p, sizeof p, "%s", path), max, len, err);
 }
 
 /* ------------------------------------------------------------------ "burner events" (3.0 phase 5) */

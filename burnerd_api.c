@@ -8,6 +8,7 @@
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "burnerd_api.h"
+#include "burnerd_boot.h"
 #include "burner_card.h"
 #include "burnerd_req.h"
 #include "burnerd_session.h"
@@ -23,11 +24,11 @@
 #include <time.h>
 #include <unistd.h>
 
-/* what this service can do (the same words as Tux Burner where the behaviour is the same). Not yet: profiles, the
-   start-up profile, the fan curve, NVIDIA (later phases of 3.0) */
+/* what this service can do (the same words as Tux Burner where the behaviour is the same). Not yet: the fan curve,
+   NVIDIA (later phases of 3.0). The profiles themselves are the user's files; the service keeps only the start-up one */
 static const char *const caps[] = { "srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1",
                                     "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1",
-                                    "gpu-reset-events-v1", "start-values-v1" };
+                                    "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1" };
 
 /* ------------------------------------------------------------------ the answer buffer */
 static void put(bd_buf *o, const char *s, size_t l)
@@ -218,6 +219,7 @@ static void a_status(bd_buf *o, bd_ctx *ctx)
     if (can) puts_(o, "null");
     else { puts_(o, "{\"code\":"); jstr(o, code); puts_(o, ",\"why\":"); jstr(o, why); puts_(o, "}"); }
     bs_status_json(o, ctx->uid);
+    bb_status_json(o, ctx->uid);
     reset_watch_json(o, NULL);
     puts_(o, ",\"profile\":null");
     if (ctx->test_build) puts_(o, ",\"test_build\":true");
@@ -387,6 +389,7 @@ void bd_answer(bd_ctx *ctx, const char *line, size_t len, bd_buf *o)
     else if (rq.method == BDM_RESET_EVENTS) a_reset_events(o, &rq);
     else if (BDM_IS_WRITE(rq.method)) bd_write(ctx, &rq, o);
     else if (BDM_IS_SESSION(rq.method)) bs_answer(ctx, &rq, o);
+    else if (BDM_IS_BOOT(rq.method)) bb_answer(ctx, &rq, o);
     else {
         bc_card cards[BC_MAXGPU];
         int n = bc_cards(ctx->root, cards, BC_MAXGPU, rq.wake);

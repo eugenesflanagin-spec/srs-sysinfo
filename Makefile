@@ -27,10 +27,10 @@ SECS      := sec_core.c sec_stubs.c sec_cpu.c sec_machine.c mem_timings.c lists.
              sec_os.c sec_gpu.c sec_bus.c sec_tools.c sec_siv.c burner.c bench.c bench_pi.c bench_crypto.c \
              bench_prime.c bench_cachemem.c bench_storage.c bench_os.c bench_compute.c bench_work.c bench_net.c \
              bench_gpu.c bench_gpuburn.c bench_gpucompare.c gpu_vk.c gpu_backend.c gpuburn_vk.c gpuburn_rt.c gpuburn_cl.c cuda_toolkit.c guide.c cpu_clock.c \
-             gpu_top.c gpu_top_amd.c gpu_top_nvml.c ir.c kmsg_watch.c gpu_tune.c burner_card.c burner_plan.c burner_warn.c tjson.c burner_search.c gpu_tune_run.c runenv.c
+             gpu_top.c gpu_top_amd.c gpu_top_nvml.c ir.c kmsg_watch.c gpu_tune.c burner_card.c burner_plan.c burner_warn.c tjson.c burner_search.c gpu_tune_run.c runenv.c burner_profile.c
 SECHDRS   := sec.h cpu_clock.h burner.h bench.h bench_cachemem.h bench_os.h bench_compute.h bench_work.h bench_net.h \
              bench_gpu.h bench_gpuburn.h bench_gpucompare.h gpu_vk.h gpu_backend.h gpu_kernels.h gpu_kernels_ptx.inc cuda_toolkit.h bench_gpu_spv.inc sec_default_save.inc guide_map.inc \
-             gpu_top.h gpu_top_int.h gpu_top_metrics.inc ir.h kmsg_watch.h gpu_tune.h burner_card.h burner_plan.h burner_warn.h burner_agree.h tjson.h burner_search.h gpu_tune_run.h runenv.h
+             gpu_top.h gpu_top_int.h gpu_top_metrics.inc ir.h kmsg_watch.h gpu_tune.h burner_card.h burner_plan.h burner_warn.h burner_agree.h tjson.h burner_search.h gpu_tune_run.h runenv.h burner_profile.h
 # -ldl on the Linux link lines: the benchmarks load optional libraries (zlib, zstd, lz4, xz, libcurl) at
 # run time with dlopen, and so do the GPU benchmarks (libvulkan, ROCm/HIP, CUDA, OpenCL, hipBLAS, cuBLAS, CLBlast);
 # glibc 2.34+ has dlopen in libc, older glibc needs libdl. The GPU shaders are pre-compiled into
@@ -149,9 +149,9 @@ $(NATIVE)/srs-gui: gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDR
 # report engine (SECS) or GLib. Hardened like a root service (design 2.7): stack protector, PIE, full RELRO, FORTIFY;
 # a packager's CFLAGS / CPPFLAGS / LDFLAGS are added. Installed by install-system to SYSPREFIX/lib/srs (never to a
 # home folder), with srs-burnerd.socket and srs-burnerd.service; nothing switches them on but "srs-burnerd --setup".
-BURNERD    := srs_burnerd.c burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_watch.c burner_card.c burner_plan.c
-BURNERDLIB := burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_watch.c burner_card.c burner_plan.c
-BURNERDHDR := burner_agree.h burnerd_api.h burnerd_req.h burnerd_session.h burnerd_watch.h burner_card.h burner_plan.h srs.h
+BURNERD    := srs_burnerd.c burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_boot.c burnerd_watch.c burner_card.c burner_plan.c
+BURNERDLIB := burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_boot.c burnerd_watch.c burner_card.c burner_plan.c
+BURNERDHDR := burner_agree.h burnerd_api.h burnerd_req.h burnerd_session.h burnerd_boot.h burnerd_watch.h burner_card.h burner_plan.h srs.h
 BD_HARDEN  := -fstack-protector-strong -fstack-clash-protection -fPIE
 BD_LDHARD  := -pie -Wl,-z,relro,-z,now
 burnerd: $(NATIVE)/srs-burnerd
@@ -171,8 +171,8 @@ $(DIST)/test/burnerd-unit: tests/burnerd_unit.c $(BURNERDLIB) $(BURNERDHDR)
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/burnerd_unit.c $(BURNERDLIB)
 # (3.0 phase 6: the search runner's readers too, burner_search.c over tjson.c: they read other programs' text)
-SEARCHLIB  := burner_search.c tjson.c
-SEARCHHDR  := burner_search.h tjson.h
+SEARCHLIB  := burner_search.c tjson.c burner_profile.c
+SEARCHHDR  := burner_search.h tjson.h burner_profile.h
 $(DIST)/test/burnerd-fuzz-replay: tests/burnerd_fuzz.c $(BURNERDLIB) $(BURNERDHDR) $(SEARCHLIB) $(SEARCHHDR)
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -DBD_FUZZ_REPLAY -o $@ tests/burnerd_fuzz.c $(BURNERDLIB) $(SEARCHLIB)
@@ -255,6 +255,17 @@ test-search: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(D
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burner-search-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burner-search-test.sh $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burner-search-gui-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
+
+# SRS Burner's profiles and the start-up profile (3.0): the readers and writers alone (tests/burner_profile_unit.c, ASan +
+# UBSan), then "burner profile ..." and "burner startup ..." against srs-burnerd's TEST build on the made-up card
+# (tests/burner-profile-test.sh: once per boot, LACT running or set to start, an unclean shutdown, an apply that never
+# ended, another card, service restarts; made-up LACT and Tux Burner files). Never the real /sys, service, LACT or Tux Burner.
+$(DIST)/test/burner-profile-unit: tests/burner_profile_unit.c burner_profile.c tjson.c burner_profile.h tjson.h $(BURNERDLIB) $(BURNERDHDR)
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/burner_profile_unit.c burner_profile.c tjson.c $(BURNERDLIB)
+test-profiles: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIST)/test/burner-profile-unit
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burner-profile-unit
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burner-profile-test.sh $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 
 install-system: native
 	install -Dm755 $(NATIVE)/srs-gui $(DESTDIR)$(SYSPREFIX)/bin/srs-gui

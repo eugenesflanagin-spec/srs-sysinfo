@@ -54,6 +54,7 @@
 #include "burnerd_api.h"
 #include "burnerd_req.h"
 #include "burnerd_session.h"
+#include "burnerd_boot.h"
 #include "burnerd_watch.h"
 #include "srs.h"
 
@@ -703,12 +704,13 @@ static int serve(void)
                             "automatic return, but a GPU reset is not seen\n", why);
         bs_configure(&bc);
         bs_load();
+        bb_load();   /* the start-up profile and its guards (3.0): an unclean end of the last boot, an apply that never ended */
         if (bs_start_thread()) fprintf(stderr, "<3>srs-burnerd: the tuning session's thread did not start: a silent client's card is NOT put back\n");
     }
     logf_("SRS %s, GPU tuning service (changes locked until the agreement is accepted); listening on %s%s%s%s", SRS_VERSION, own ? P.socket : "the socket from systemd",
           P.test ? " (TEST BUILD, made-up /sys at " : "", P.test ? P.root : "", P.test ? ")" : "");
     if (P.test) logf_("ready");
-    sd_notify_("READY=1\nSTATUS=serving: 4 read, 6 write and 3 session requests (AMD), limits from " BD_CONFDIR "/" BD_LIMITS_NAME);
+    sd_notify_("READY=1\nSTATUS=serving: 4 read, 6 write, 3 session and 3 start-up profile requests (AMD), limits from " BD_CONFDIR "/" BD_LIMITS_NAME);
     while (!stop_now) {
         struct pollfd pf = { lfd, POLLIN, 0 };
         struct timespec ts, *tp = NULL;
@@ -735,6 +737,7 @@ static int serve(void)
     rw_stop();
     /* a change that runs now is finished (or set back) first: it is never cut off half-way by the exit */
     if (bd_write_quiesce(BD_STOP_WAIT_MS)) logf_("a change to a graphics card did not end within %d s; stopping anyway", BD_STOP_WAIT_MS / 1000);
+    else bb_clean_stop();   /* a clean stop (systemd stops the service at shutdown): the next boot's start-up profile may apply */
     if (own) {   /* remove our socket file, if it is still the one we made */
         struct stat st;
         if (!lstat(P.socket, &st) && S_ISSOCK(st.st_mode) && st.st_dev == dev && st.st_ino == ino) unlink(P.socket);
@@ -919,6 +922,29 @@ static int do_setup(const char *name, int accept)
     return 0;
 }
 
+/* --remove: the start-up profile goes with its user (uid = (unsigned)-1: whoever's; then also the "tuned" note) */
+static void boot_record_drop(unsigned uid)
+{
+    char p[300], b[2048], want[40];
+    int fd;
+    ssize_t r;
+    if (!P.state[0]) return;
+    snprintf(p, sizeof p, "%s/boot-profile", P.state);
+    if (uid != (unsigned)-1) {
+        if ((fd = open(p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)) < 0) return;
+        r = read(fd, b, sizeof b - 1);
+        close(fd);
+        b[r > 0 ? r : 0] = 0;
+        snprintf(want, sizeof want, "\nuid = %u\n", uid);
+        if (!strstr(b, want)) return;
+    }
+    if (!access(p, F_OK)) {
+        if (unlink(p)) fprintf(stderr, "srs-burnerd: cannot remove %s: %s\n", p, strerror(errno));
+        else printf("The start-up profile the service kept%s is removed.\n", uid != (unsigned)-1 ? " for that user" : "");
+    }
+    if (uid == (unsigned)-1) { snprintf(p, sizeof p, "%s/tuned", P.state); unlink(p); }
+}
+
 static int do_remove(const char *name)
 {
     unsigned uids[BD_MAX_UIDS];
@@ -932,6 +958,7 @@ static int do_remove(const char *name)
         for (i = 0; i < n; i++) if (uids[i] != (unsigned)uid) uids[k++] = uids[i];
         if (n > 0 && k > 0) {
             if (write_config(uids, k, agr == BD_AGREEMENT_VERSION ? agr : 0)) return 1;
+            boot_record_drop((unsigned)uid);
             printf("User %s may no longer use srs-burnerd; the service stays on for the other users.\n", nm);
             return 0;
         }
@@ -940,7 +967,8 @@ static int do_remove(const char *name)
     if (run_systemctl(sc_stop)) fprintf(stderr, "srs-burnerd: systemctl stop srs-burnerd.service failed\n");
     if (unlink(P.config) && errno != ENOENT) { fprintf(stderr, "srs-burnerd: cannot remove %s: %s\n", P.config, strerror(errno)); return 1; }
     rmdir(P.confdir);   /* only when empty: a limits file stays (it is the administrator's own choice) */
-    printf("SRS's GPU service (srs-burnerd) is switched off and its settings are removed.\n");
+    boot_record_drop((unsigned)-1);
+    printf("SRS's GPU service (srs-burnerd) is switched off and its settings are removed (a start-up profile too).\n");
     return 0;
 }
 

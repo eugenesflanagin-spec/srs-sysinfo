@@ -1,0 +1,1 @@
+{"method":"apply_boot_profile"}

@@ -191,6 +191,31 @@ static int get_file(const char *path, char *buf, size_t n, char *why, size_t wn)
     return 1;
 }
 
+/* the state folder for the start-up profile (burnerd_boot.c, 3.0): the same rules as the session's own records */
+const char *bs_boot_id(void) { return C.boot; }
+int  bs_state_disk(void) { return C.disk && C.boot[0]; }
+const char *bs_state_root(void) { return C.root; }
+long bs_state_owner(void) { return C.owner; }
+int  bs_state_put(const char *name, const char *body)
+{
+    char path[300];
+    if (!bs_state_disk()) return -1;
+    file_name(path, sizeof path, name, NULL);
+    return put_file(path, body, strlen(body));
+}
+int  bs_state_get(const char *name, char *buf, size_t n, char *why, size_t wn)
+{
+    char path[300];
+    file_name(path, sizeof path, name, NULL);
+    return get_file(path, buf, n, why, wn);
+}
+void bs_state_drop(const char *name)
+{
+    char path[300];
+    file_name(path, sizeof path, name, NULL);
+    drop_file(path);
+}
+
 typedef struct {
     char boot[64], token[BD_TOKEN_LEN + 1], pci[16], card[16];
     unsigned uid;                   /* a user id (uid_t: up to 4294967294) */

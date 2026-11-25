@@ -1,0 +1,14 @@
+version: 5
+daemon:
+  log_level: info
+gpus:
+  1002:7550-1EAE:8811-0000:03:00.0:
+    power_cap: 304.0
+profiles:
+  Game:
+    gpus:
+      1002:7550-1EAE:8811-0000:03:00.0:
+        voltage_offset: -121
+  "quoted:name":
+    gpus: {}
+current_profile: Game

@@ -113,6 +113,14 @@ typedef struct {
     int rw_listening, rw_quiet_s;
     long rw_seen, rw_resets, rw_lost;
     char rw_source[120], rw_why[200];
+    /* 3.0: the start-up profile the service keeps (status "boot_profile"), and whether this start of the service found
+       that the PC went down without shutting down after SRS had changed a card ("unclean_shutdown") */
+    int boot_have, boot_on, boot_yours, boot_done;
+    char boot_name[64], boot_pci[16], boot_why[400], boot_last[400];
+    unsigned boot_vid, boot_did, boot_svid, boot_sdid;
+    int boot_v[GTV_N];
+    int unclean;
+    char unclean_boot[64];
 } gtune_svc;
 
 typedef struct {
@@ -250,6 +258,22 @@ int  gtune_svc_watch(const gtune_status *st, gtune_svc_count *c);
    that many come back, older ones of the window may be gone). 0 = read; -1 = the service could not be asked */
 #define GTUNE_SVC_EVENTS_KEPT 64    /* srs-burnerd keeps its last 64 reset events (burnerd_watch.h RW_MAXEV) */
 int  gtune_svc_events_since(const gtune_status *st, const char *pci, double since_boot_s, int *mine, int *others, int *kept);
+
+/* ------------------------------------------------------------------ 3.0: the start-up profile (burnerd_boot.c) */
+/* the answer of a start-up profile request: outcome = the service's word (set, cleared, none, applied, skipped,
+   lact-skipped, already, off, failed), code = its refusal code or the reason of a skip, msg = its words */
+typedef struct { char outcome[24], code[40], msg[1600]; } gtune_boot_answer;
+/* keep this profile as the start-up profile of card idx (v[GTV_*], GTN_NONE = not set; name is shown only). The caller
+   checked that the profile passed SRS's final check and showed its warning; the user's agreement must exist.
+   0 = kept; 1 = refused (a->code, a->msg); 2 = not sent */
+int  gtune_boot_set(const gtune_status *st, int idx, const char *name, const int v[GTV_N], gtune_boot_answer *a);
+int  gtune_boot_clear(const gtune_status *st, gtune_boot_answer *a);
+/* ask the service to apply the start-up profile now (once per boot, through every guard): 0 = answered (a->outcome
+   says what happened), 1 = refused, 2 = not sent */
+int  gtune_boot_apply(const gtune_status *st, gtune_boot_answer *a);
+/* a file under the made-up root of a test (else the real one), read only: LACT's settings file, Tux Burner's limits
+   files. NULL = none (*err = errno; ENOENT also in a GUI test without a made-up /sys: nothing real is read) */
+char *gtune_sys_file(const char *path, size_t max, size_t *len, int *err);
 
 /* can "Go back to LACT's settings" run? Only while LACT runs AND its settings file names the profile in force
    (current_profile): SRS never guesses a profile name. 1 = yes; 0 = no, why says so in plain words */

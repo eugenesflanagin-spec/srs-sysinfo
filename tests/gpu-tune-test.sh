@@ -257,7 +257,7 @@ if real; then
     has "$TMP/s3" "--accept-agreement=1" "says how changes are unlocked"
     hasnt "$TMP/s3" "The GPU service is from SRS" "same SRS version: no version warning"
     T status --json >"$TMP/s3.json" 2>&1
-    jsok "$TMP/s3.json" 'd["service"]["state"] == "running" and d["service"]["version"] == "2.99.0" and d["service"]["protocol"] == "1.2" and d["service"]["mode"] == "read-only" and d["service"]["test_build"] is True and d["service"]["serves_this_card"] is True' "JSON: running, version, protocol, read-only"
+    jsok "$TMP/s3.json" 'd["service"]["state"] == "running" and d["service"]["version"] == "2.99.0" and d["service"]["protocol"] == "1.3" and d["service"]["mode"] == "read-only" and d["service"]["test_build"] is True and d["service"]["serves_this_card"] is True' "JSON: running, version, protocol, read-only"
     jsok "$TMP/s3.json" 'd["service"]["missing_capabilities"] == []' "JSON: every ability is there (the AMD tuning of phase 3, the reset watch and the session of phase 5)"
     jsok "$TMP/s3.json" 'd["how_it_was"] is None and d["session"] is None and d["last_return"] is None and d["reset_watch"]["listening"] is False and d["reset_watch"]["why_not"]' "JSON: no \"how it was\" yet, no session, no return; the test build without a feed of kernel events says its reset watch is off, and why"
     jsok "$TMP/s3.json" 'd["limits"] == {"voltage_floor_mv": -110, "voltage_floor_source": "default", "suggest_floor_mv": -110, "sclk_ceiling_mhz": 1000, "sclk_ceiling_source": "default", "sclk_suggested_cap_mhz": 500} and d["gpu"]["backend"] == "srs-burnerd-amd"' "JSON: the limits from the service"
@@ -356,11 +356,12 @@ T status --bogus >"$TMP/u1" 2>&1;        [ $? = 2 ] && ok "unknown option: exit 
 T status --pci 0000:7f:00.0 >"$TMP/u2" 2>&1; [ $? = 2 ] && grep -q "no graphics card at" "$TMP/u2" && ok "--pci with no such card: exit 2" || bad "--pci no such card"
 T status --pci nonsense >"$TMP/u3" 2>&1;  [ $? = 2 ] && ok "--pci with a wrong address: exit 2" || bad "--pci wrong address"
 T status --all --pci 0000:03:00.0 >"$TMP/u4" 2>&1; [ $? = 2 ] && ok "--all with --pci: exit 2" || bad "--all + --pci"
-for sub in auto-uv auto-oc efficiency profiles export-lact; do
+for sub in auto-uv auto-oc efficiency export-lact; do
     T $sub --yes >"$TMP/u5" 2>&1; rc=$?
     [ $rc = 2 ] && grep -q "not in this build" "$TMP/u5" || { bad "gpu-tune $sub: exit $rc"; continue; }
 done
-ok "auto-uv, auto-oc, efficiency, profiles, export-lact: not in this build, exit 2, nothing run (agree, apply, restore: tests/burner-try-test.sh)"
+ok "auto-uv, auto-oc, efficiency, export-lact: not in this build, exit 2, nothing run (agree, apply, restore: tests/burner-try-test.sh; profiles: tests/burner-profile-test.sh)"
+T export-lact >"$TMP/u6" 2>&1; grep -q "burner profile save-for-lact" "$TMP/u6" && ok "export-lact names its replacement (burner profile save-for-lact)" || bad "export-lact hint"
 T plan --yes >"$TMP/u5" 2>&1; [ $? = 2 ] && grep -q "unknown option '--yes'" "$TMP/u5" && ok "plan --yes: there is nothing to say yes to (exit 2)" || bad "plan --yes"
 T plan >"$TMP/u5" 2>&1; [ $? = 2 ] && grep -q "name a value" "$TMP/u5" && ok "plan without a value: exit 2" || bad "plan without a value"
 T plan --factory --voltage-offset -50 >"$TMP/u5" 2>&1; [ $? = 2 ] && ok "plan --factory with a value: exit 2" || bad "plan --factory with a value"

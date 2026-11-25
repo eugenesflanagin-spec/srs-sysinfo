@@ -1,0 +1,1 @@
+{"method":"set_boot_profile","pci":"0000:03:00.0","vendor_id":"0x1002","device_id":"0x7550","subsystem_vendor_id":"0x1eae","subsystem_device_id":"0x8811","name":"uv 1124","voltage_offset_mv":-90}

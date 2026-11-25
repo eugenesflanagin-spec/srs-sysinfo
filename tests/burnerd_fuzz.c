@@ -31,6 +31,8 @@
 #include "burnerd_watch.h"
 #include "burner_plan.h"
 #include "burner_search.h"
+#include "burnerd_boot.h"
+#include "burner_profile.h"
 
 #include <ftw.h>
 #include <stdint.h>
@@ -112,7 +114,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     size_t i;
     if (size > BD_MAX_LINE + 16) return 0;
     if (!bd_parse((const char *)data, size, &rq, err, sizeof err)) {
-        if (rq.method < BDM_STATUS || rq.method > BDM_SESSION_END) abort();
+        if (rq.method < BDM_STATUS || rq.method > BDM_BOOT_APPLY) abort();
         if (BDM_IS_WRITE(rq.method) && (!rq.has_pci || rq.wake)) abort();   /* a write names its card and never wakes one */
         if (rq.has_pci && !bc_pci_ok(rq.pci)) abort();
         if ((rq.method == BDM_SESSION_HEARTBEAT || rq.method == BDM_SESSION_END) && (!rq.has_session || strlen(rq.session) != BD_TOKEN_LEN)) abort();
@@ -146,6 +148,33 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         if (out.verdict == BSV_PASS && (in.exit_code != 0 || out.failure[0])) abort();   /* a pass needs exit 0 and a JSON "pass" */
         if (bs_event_parse(t, &ev) && (ev.kind <= BSE_UNKNOWN || ev.kind > BSE_SESSION_END)) abort();
         bs_record_parse(t, &rec);
+        {   /* 3.0 profiles: the readers of the user's profile files, a search result, a Tux Burner profile, LACT's
+               settings file (names only), the service's start-up profile record */
+            bpf_profile p;
+            char w[300], names[16][64], key[160], *fmt = malloc(8192);
+            int k, nn;
+            if (!fmt) abort();
+            if (!bpf_parse(t, &p, w, sizeof w)) {
+                if (!bpf_name_ok(p.name, w, sizeof w) || !bpf_count(&p)) abort();
+                for (k = 0; k < BPV_N; k++) if (p.v[k] != BPF_NONE && (p.v[k] < -10000 || p.v[k] > 100000)) abort();
+                if (bpf_format(&p, fmt, 8192) == 0) {   /* what is written is read back the same */
+                    bpf_profile q;
+                    if (bpf_parse(fmt, &q, w, sizeof w) || strcmp(q.name, p.name) || memcmp(q.v, p.v, sizeof q.v) || q.tier != p.tier || q.checked != p.checked) abort();
+                }
+                if (!bpf_lact_fragment(&p, "srs-fuzz", "1002:7550-1EAE:8811-0000:03:00.0", "now", fmt, 8192) && !strstr(fmt, "profiles:\n  srs-fuzz:\n")) abort();
+            }
+            if (!bpf_from_result(t, NULL, &p, w, sizeof w)) {
+                if (bpf_count(&p) != 1 || (p.v[BPV_VO] != BPF_NONE && (p.v[BPV_VO] > 0 || p.v[BPV_VO] < -110)) || (p.checked && !p.checked_by[0])) abort();
+                if (p.v[BPV_POWER] != BPF_NONE && p.v[BPV_VO] != BPF_NONE) abort();
+            }
+            if (!bpf_from_tux(t, &p, w, sizeof w) && (p.checked || p.v[BPV_POWER] != BPF_NONE || p.v[BPV_VO] == BPF_NONE)) abort();   /* never checked, never a power value */
+            bpf_tux_power(t);
+            nn = bpf_lact_scan(t, "0000:03:00.0", names, 16, key, sizeof key);
+            if (nn > 16 || strlen(key) >= sizeof key) abort();
+            for (k = 0; k < nn; k++) if (strlen(names[k]) >= 64) abort();
+            bb_record_ok(t, w, sizeof w);
+            free(fmt);
+        }
         free(t);
     }
     if (!root[0]) {
@@ -277,7 +306,9 @@ int main(int argc, char **argv)
                                               "\"accept_no_return\":true,", "\"accept_no_return\":false,",
                                               "SUBSYSTEM=drm", "/drm/card0", "@", "\0", "ACTION=remove", "/0000:03:00.0",
                                               "\"event\":\"step_result\",", "\"verdict\":\"pass\",", "\"tool\":\"srs gpu-burn\",", "\"result\":\"pass\",",
-                                              "\"errors\":", "\"max\":{", "\"format\":\"srs-burner-run\"," };
+                                              "\"errors\":", "\"max\":{", "\"format\":\"srs-burner-run\",",
+                                              "\"format\":\"srs-burner-profile\",", "\"format\":\"srs-burner-result\",", "\"amd\":{", "\"name\":\"x\",",
+                                              "profiles:\n", "  ", "\nuid = 0\n", "applying = ", "state = on", "\"tier\":\"balanced\"," };
         unsigned j = rnext() % (unsigned)ns;
         size_t n = lens[j], k, edits = 1 + rnext() % 6;
         memcpy(buf, seeds[j], n);

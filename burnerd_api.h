@@ -16,7 +16,8 @@
 #include <stddef.h>
 
 #define BD_PROTOCOL_MAJOR 1
-#define BD_PROTOCOL_MINOR 2         /* 1.1: the six write requests (3.0 phase 3); 1.2: the tuning session and the reset watch (phase 5) */
+#define BD_PROTOCOL_MINOR 3         /* 1.1: the six write requests (3.0 phase 3); 1.2: the tuning session and the reset watch (phase 5);
+                                       1.3: the start-up profile (set_boot_profile, clear_boot_profile, apply_boot_profile) */
 #define BD_MAX_ANSWER (256 * 1024)
 /* the version of the GPU tuning agreement this build shows and requires (design 4.3). The settings file must hold
    "agreement = <this>" (written only by srs-burnerd --setup --accept-agreement=<this>) or every write is refused */

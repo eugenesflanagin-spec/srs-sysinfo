@@ -1,0 +1,15 @@
+# srs-burnerd
+uid = 1000
+pci = 0000:03:00.0
+ids = 1002 7550 1eae 8811
+name = uv 1124
+vo = -90
+sclk = -
+mclk = -
+power = 250
+state = on
+why = -
+done_boot = 0123abcd-0000-4000-8000-000000000001
+applying = -
+last = -
+set_at = 1764000000

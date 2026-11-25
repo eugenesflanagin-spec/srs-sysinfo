@@ -154,10 +154,10 @@ allow "$ME"
 start || exit 1
 [ "$(stat -c %a "$SOCK")" = 666 ] && ok "the socket is mode 666 (the gate is the caller's user id)" || bad "socket mode $(stat -c %a "$SOCK")"
 ask '{"method":"status"}' >"$TMP/st.json"
-jsok "$TMP/st.json" 'd["ok"] is True and d["result"]["service"] == "srs-burnerd" and d["result"]["protocol_major"] == 1 and d["result"]["protocol_minor"] == 2 and d["result"]["mode"] == "read-only" and d["result"]["test_build"] is True' "status: srs-burnerd, protocol 1.2, read-only (no agreement), test build"
-jsok "$TMP/st.json" 'd["result"]["capabilities"] == ["srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1", "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1", "gpu-reset-events-v1", "start-values-v1"]' "status: the read abilities, the AMD tuning abilities of phase 3 and the session and reset watch of phase 5"
+jsok "$TMP/st.json" 'd["ok"] is True and d["result"]["service"] == "srs-burnerd" and d["result"]["protocol_major"] == 1 and d["result"]["protocol_minor"] == 3 and d["result"]["mode"] == "read-only" and d["result"]["test_build"] is True' "status: srs-burnerd, protocol 1.3, read-only (no agreement), test build"
+jsok "$TMP/st.json" 'd["result"]["capabilities"] == ["srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1", "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1", "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1"]' "status: the read abilities, the AMD tuning abilities, the session and reset watch, the start-up profile"
 jsok "$TMP/st.json" 'd["result"]["writes_locked"]["code"] == "no-agreement"' "status: changes locked, no agreement"
-jsok "$TMP/st.json" 'd["result"]["session"] is None and d["result"]["profile"] is None and d["result"]["version"] == d["result"]["build"]' "status: no session, no profile"
+jsok "$TMP/st.json" 'd["result"]["session"] is None and d["result"]["profile"] is None and d["result"]["boot_profile"] is None and d["result"]["unclean_shutdown"] is None and d["result"]["version"] == d["result"]["build"]' "status: no session, no profile, no start-up profile, no unclean shutdown seen"
 ask '{"method":"gpu_capabilities"}' >"$TMP/c.json"
 jsok "$TMP/c.json" 'd["ok"] and d["result"]["gpu_count"] == 3 and [g["card"] for g in d["result"]["gpus"]] == ["card0", "card1", "card2"] and d["result"]["lact_running"] is False' "gpu_capabilities: three cards (the framebuffer is not one), LACT not running"
 jsok "$TMP/c.json" 'd["result"]["gpus"][0] == {"index": 0, "card": "card0", "pci": "0000:03:00.0", "vendor": "amd", "asleep": False, "vendor_id": "0x1002", "device_id": "0x7550", "subsystem_vendor_id": "0x1eae", "subsystem_device_id": "0x8811", "revision": "0xc0", "driver": "amdgpu", "overdrive": "offsets", "tuning": "read-only", "can_change": ["voltage_offset", "sclk_offset", "mclk_max", "power_limit", "factory_reset"], "voltage_offset": {"current_mv": -110, "range_mv": [-200, 0]}, "sclk_offset": {"current_mhz": 300, "range_mhz": [-500, 1000]}, "sclk_max": {"current_mhz": None, "range_mhz": None}, "mclk_max": {"current_mhz": 1375, "range_mhz": [97, 1500]}, "power_limit": {"current_w": 374, "range_w": [212, 374], "default_w": 304}, "limits": {"voltage_floor_mv": -110, "voltage_floor_source": "default", "suggested_floor_mv": -110, "sclk_ceiling_mhz": 1000, "sclk_ceiling_source": "default", "sclk_suggested_cap_mhz": 500, "power_ceiling": "the card'"'"'s maximum (power1_cap_max)", "allow_lact_override": False}, "auto_return": "yes", "auto_return_why": None, "start_values": None, "session": "none", "reset_wait_s": 0}' "gpu_capabilities: the AMD card, its ranges and the default limits (-110 / -110 mV, +1000 / +500 MHz, power never above the card's maximum)"
@@ -182,12 +182,12 @@ ask '{"method":"status"}' '{"method":"gpu_telemetry"}' '{"method":"status"}' >"$
 [ "$(grep -c '"ok":true' "$TMP/many")" = 3 ] && ok "three requests on one connection, three answers" || { bad "several requests"; cat "$TMP/many"; }
 
 echo "== refusals: what is asked"
-for w in gpu_apply_fan_curve gpu_apply_zero_rpm apply_profile stop_profile set_boot_profile clear_boot_profile gpu_restore_start \
+for w in gpu_apply_fan_curve gpu_apply_zero_rpm apply_profile stop_profile replay_boot_profile gpu_restore_start \
          gpu_apply_vf_offsets gpu_apply_locked_core_clock set_amd_vddgfx_floor set_amd_sclk_ceiling apply_runtime_spec; do
     ask "{\"method\":\"$w\",\"gpu_index\":0}" >"$TMP/w.json"
     js "$TMP/w.json" 'd["ok"] is False and d["code"] == "bad-request" and d["error"].startswith("unknown method")' || { bad "$w was not refused as an unknown method"; cat "$TMP/w.json"; }
 done
-ok "every write method of the design not in phases 3 and 5 (12) is an unknown method"
+ok "every write method of the design not built yet (12) is an unknown method (set_boot_profile / clear_boot_profile are built: tests/burner-profile-test.sh)"
 ID='"pci":"0000:03:00.0","vendor_id":"0x1002","device_id":"0x7550","subsystem_vendor_id":"0x1eae","subsystem_device_id":"0x8811"'
 for w in 'gpu_apply_voltage_offset|"voltage_offset_mv":-100' 'gpu_apply_clock_offsets|"sclk_offset_mhz":100' 'gpu_apply_memory_clock|"mclk_max_mhz":1400' \
          'gpu_apply_power_limit|"power_limit_w":300' 'gpu_apply_settings|"voltage_offset_mv":-100' 'gpu_reset_defaults|"override_lact":true'; do

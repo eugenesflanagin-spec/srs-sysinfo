@@ -52,6 +52,7 @@
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "burnerd_api.h"
+#include "burnerd_boot.h"
 #include "burner_card.h"
 #include "burner_plan.h"
 #include "burnerd_req.h"
@@ -474,6 +475,7 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         goto out;
     }
     if (plan.n) ctx->writes_started = 1;
+    if (plan.n) bb_note_tuned();   /* the start-up profile's guard: SRS changes a card in this boot (noted before the first write) */
 
     bd_puts(o, "{\"ok\":true,\"result\":{\"pci\":");
     bd_jstr(o, before.pci);

@@ -106,4 +106,16 @@ void bs_write_seen(const bd_ctx *ctx, const bd_request *rq);
 int  bs_note_start(const bc_card *before);
 void bs_forget_start(const bc_card *card);
 
+/* the state folder, for the start-up profile's records (burnerd_boot.c): this boot's id ("" = not known), whether the
+   folder can be used (and the boot's id is known), the root in front of /proc /sys /run /etc, who owns the folder;
+   a record NAME in it: put (whole, synced, 0600; -1 = not written), get (1 = read into buf, 0 = none, -1 = there but
+   not to be trusted: why), drop */
+const char *bs_boot_id(void);
+int  bs_state_disk(void);
+const char *bs_state_root(void);
+long bs_state_owner(void);
+int  bs_state_put(const char *name, const char *body);
+int  bs_state_get(const char *name, char *buf, size_t n, char *why, size_t wn);
+void bs_state_drop(const char *name);
+
 #endif
