@@ -105,7 +105,7 @@ typedef struct {
     /* 3.0 phase 5: the open tuning session (one at a time), the last automatic return, the reset watch */
     int sess_have, sess_yours, sess_owner, sess_age_s, sess_timeout_s, sess_quiet_s, sess_return_in_s;
     char sess_state[16], sess_pci[16];   /* "open", "given-up", "return-due", "returning" */
-    int sess_auto_return, sess_override, sess_tries, sess_gives_up_s;   /* begun without an automatic return: auto_return 0 */
+    int sess_auto_return, sess_override, sess_tries, sess_gives_up_s, sess_postponed;   /* begun without an automatic return: auto_return 0 */
     char sess_auto_why[400], sess_wait_why[600];   /* why it has none; what the return waits for (tries > 0) */
     int ret_have, ret_ok, ret_ago_s;
     char ret_pci[16], ret_msg[1600];
@@ -229,10 +229,13 @@ int  gtune_session_outcome(const gtune_status *st, const char *pci, int wait_s, 
    boot) under ~/.local/share/srs/lact-backups. 0 = kept (or no LACT file), -1 = could not be written */
 int  gtune_lact_backup(void);
 
-/* the reset watch of SRS's GPU service now, for a search (3.0 phase 6; one status request): *resets = the resets it
-   has seen since it started plus its lost events (they count as resets of every card), *listening (may be NULL) =
-   it hears the kernel's device events. 0 = read; -1 = the service could not be asked (*resets = -1) */
-int  gtune_svc_watch(const gtune_status *st, long *resets, int *listening);
+/* the reset watch of SRS's GPU service now, for a search (3.0 phase 6; one status request): resets = the resets it
+   has seen since it started plus its lost events (they count as resets of every card); seen = every device event it
+   received (-1 = not given); start_id = a new id at every start of the service ("" = an older service without it):
+   another id, or a count that went down, means the service restarted (3.0 phase 6 review 3); listening = it hears the
+   kernel's device events. 0 = read; -1 = the service could not be asked (resets = -1) */
+typedef struct { long resets, seen; char start_id[40]; int listening; } gtune_svc_count;
+int  gtune_svc_watch(const gtune_status *st, gtune_svc_count *c);
 /* which card the service's resets since since_boot_s (seconds since the PC started, CLOCK_BOOTTIME) were about (one
    gpu_reset_events request, every card): *mine = this card's plus those that name no card (events lost count for
    every card), *others = another card's, *kept = how many events the service gave back (it keeps its last 64: when

@@ -1,13 +1,17 @@
 /* tests/burner_search_unit.c - the deciding part of SRS Burner's searches (burner_search.c, 3.0 phase 6), alone: the
  * plan and its limits (the service's floor, the suggested floor, the typed confirmation, a step that never finished),
  * the judge of every way a step test can end, the suggestion and its margin, the event lines and the run records.
- * Pure functions: no files, no service, no GPU.
+ * Pure functions: no service, no GPU. Also the kernel-log reader's summary (kmsg_watch.c, used by gpu-burn --watch-kernel
+ * and the search) on one made-up log file in a throw-away folder (SRS_TEST_KMSG).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "burner_search.h"
+#include "kmsg_watch.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static int fails;
 #define CHECK(c, what) do { if (c) printf("  ok    %s\n", what); else { printf("  FAIL  %s (line %d)\n", what, __LINE__); fails++; } } while (0)
@@ -153,6 +157,23 @@ int main(void)
         bs_judge(&in, &o);
         CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "service-gone") && strstr(o.detail, "nothing can put the card back"),
               "the service stopped running: no verdict, and it says nothing can put the card back");
+        /* 3.0 phase 6 review 3: a test stuck after SIGKILL is a failure, before every ending without a verdict */
+        memset(&in, 0, sizeof in); in.exit_code = -1; in.stuck = 1; in.timed_out = 1; in.svc_other = 1; in.svc_unclear = 1; in.svc_restarted = 1; in.svc_gone = 1; in.stopped = 1;
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_FAIL && !strcmp(o.failure, "stuck") && strstr(o.detail, "SIGKILL"), "a test stuck after SIGKILL: a failure, even beside another card's reset, a restart, a gone service or Stop");
+        in.card_gone = 1;
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_FAIL && !strcmp(o.failure, "card-gone"), "... the more exact finding (the card gone) first");
+        /* the final check's pause: the same rules; nothing found = it passes */
+        memset(&in, 0, sizeof in); in.pause = 1;
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_PASS, "a pause with no finding passes");
+        in.svc_other = 1;
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "other-card-reset"), "a pause with another card's reset: no verdict (as a step)");
+        in.svc_resets = 1;
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_FAIL && !strcmp(o.failure, "service-reset"), "a pause with this card's reset: a failure (as a step)");
         memset(&in, 0, sizeof in); in.exit_code = 15;
         in.json = "{\"tool\":\"srs gpu-burn\",\"result\":\"ended-early\",\"exit\":15,\"end\":\"temperature-limit\",\"reason\":\"the GPU's hotspot (junction) temperature reached 95 C (limit 95 C)\"}";
         bs_judge(&in, &o);
@@ -218,6 +239,41 @@ int main(void)
             if (strstr(t, "Save your work")) save = 1;
         }
         CHECK(crash && save && i >= 5, "the warning: it can crash the PC or the driver; save your work first");
+    }
+    puts("== the kernel log: this card's line pushed out by another card's flood (3.0 phase 6 review 3)");
+    {
+        char dir[] = "/tmp/srs-kw-XXXXXX", path[64], why[200], sum[400];
+        FILE *f;
+        kw *k;
+        int i;
+        if (!mkdtemp(dir)) { CHECK(0, "a throw-away folder"); return 1; }
+        snprintf(path, sizeof path, "%s/kmsg", dir);
+        if (!(f = fopen(path, "w"))) { CHECK(0, "the made-up log"); return 1; }
+        fprintf(f, "3,9001,9000000000,-;amdgpu 0000:03:00.0: [drm] *ERROR* ring gfx_0.0.0 timeout, signaled seq=1, emitted seq=3\n");
+        for (i = 0; i < 40; i++)
+            fprintf(f, "3,%d,9000000000,-;amdgpu 0000:0c:00.0: [drm] *ERROR* ring sdma0 timeout, signaled seq=1, emitted seq=3\n", 9002 + i);
+        fclose(f);
+        setenv("SRS_TEST_KMSG", path, 1);
+        k = kw_open(why, sizeof why);
+        CHECK(k != NULL, "the made-up kernel log opens");
+        if (k) {
+            const kw_event *fe;
+            kw_poll(k);
+            kw_summary(k, "0000:03:00.0", sum, sizeof sum);
+            CHECK(kw_count_card(k, "0000:03:00.0") == 1 && kw_kept_card(k, "0000:03:00.0") == 0, "one line of this card, counted; 40 of another card pushed it out of the kept ones");
+            CHECK(sum[0] && strstr(sum, "ring timeout") && strstr(sum, "gfx_0.0.0") && strstr(sum, "1 kernel-log line for this card (older lines no longer kept)"),
+                  "the reason is not blank: this card's first event (kept apart) and the count");
+            fe = kw_first_card(k, "0000:03:00.0");
+            CHECK(fe && strstr(fe->text, "0000:03:00.0"), "its first event is kept apart");
+            kw_summary(k, "0000:0c:00.0", sum, sizeof sum);
+            CHECK(strstr(sum, "sdma0") && !strstr(sum, "no longer kept"), "the other card's kept events give its summary as before");
+            kw_summary(k, "0000:05:00.0", sum, sizeof sum);
+            CHECK(!sum[0], "a card with no event: no reason");
+            kw_close(k);
+        }
+        unlink(path);
+        rmdir(dir);
+        unsetenv("SRS_TEST_KMSG");
     }
     printf(fails ? "burner_search_unit: %d FAILED\n" : "burner_search_unit: all ok\n", fails);
     return fails != 0;

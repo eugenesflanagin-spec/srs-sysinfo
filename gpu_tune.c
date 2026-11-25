@@ -276,6 +276,7 @@ static void svc_read(gtune_status *st, int wake)
             sv->sess_override = js_true(js_key(ss, "override_lact"));
             js_num(js_key(ss, "return_tries"), &sv->sess_tries);
             if (sv->sess_tries == GTN_NONE) sv->sess_tries = 0;
+            sv->sess_postponed = js_true(js_key(ss, "return_postponed"));
             js_text(js_key(ss, "return_waits_for"), sv->sess_wait_why, sizeof sv->sess_wait_why);
             js_num(js_key(ss, "return_gives_up_in_s"), &sv->sess_gives_up_s);
         }
@@ -708,6 +709,10 @@ static void render_session(srs_out *o, const gtune_status *st, int idx)
                    !strcmp(g->svc_session, "yours") ? "this user's" : "another user's", sv->sess_age_s == GTN_NONE ? 0 : sv->sess_age_s,
                    sv->sess_timeout_s == GTN_NONE ? 20 : sv->sess_timeout_s, sv->sess_quiet_s == GTN_NONE ? 15 : sv->sess_quiet_s,
                    sv->sess_override ? " (with \"test anyway\": LACT runs)" : "");
+        else if (!strcmp(g->svc_session, "returning") && sv->sess_tries == 0 && sv->sess_postponed && sv->sess_wait_why[0])
+            so_kvf(o, "  Tuning Session", C_ORANGE, "given up (its window or search stopped answering); its return is postponed: it waits for %s. "
+                                                    "It gives up in %d s at most if that quiet never comes (the card is then left as it is)",
+                   sv->sess_wait_why, sv->sess_gives_up_s == GTN_NONE ? 0 : sv->sess_gives_up_s);
         else if (!strcmp(g->svc_session, "returning") && sv->sess_tries > 0)
             so_kvf(o, "  Tuning Session", C_ORANGE, "given up (its window or search stopped answering); its start values could not be put back yet "
                                                     "(%s). Nothing was written; the GPU service tries again after each quiet wait, for %d s more at most",
@@ -867,13 +872,19 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
         else so_kv(o, "  Your Agreement", C_ORANGE, "not accepted yet: Unlock GPU tuning... on the SRS Burner tab, or sysreport-search burner agree");
         if (sv->state == GSD_RUNNING && g->svc && od_or_amd(g)) render_session(o, st, idx);
         if (od_or_amd(g)) {   /* 3.0 phase 6: a search that runs, and a step of an earlier search that never finished */
-            int pid, v;
+            int pid, v, ended;
             char run[64], when[40];
             if (gtr_running(&pid, run, sizeof run)) so_kvf(o, "  Search", C_ORANGE, "running (%s, process %d): the card is held until it ends", run, pid);
-            if (gtr_crash_get(g->pci, BS_AX_VOLTAGE, &v, when, sizeof when)) {
+            if (gtr_crash_get(g->pci, BS_AX_VOLTAGE, &v, when, sizeof when, &ended)) {
                 if (v == BS_UNKNOWN)
                     so_kv(o, "  Last Search", C_RED, "did not finish, at a value SRS cannot read (its note is damaged); no search starts until it is "
                           "forgotten (burner search forget-crash)");
+                else if (ended == GTR_ENDED_STOPPED)
+                    so_kvf(o, "  Last Search", C_RED, "was stopped while the card was on %+d mV (began %s), and the card was not confirmed back on its "
+                           "start values; the next search stops above it (burner search forget-crash forgets it)", v, when);
+                else if (ended == GTR_ENDED_UNCONFIRMED)
+                    so_kvf(o, "  Last Search", C_RED, "ended while the card was on %+d mV (began %s), and the card was not confirmed back on its start "
+                           "values; the next search stops above it (burner search forget-crash forgets it)", v, when);
                 else
                     so_kvf(o, "  Last Search", C_RED, "did not finish: the step at %+d mV was running (began %s); the next search stops above it "
                            "(burner search forget-crash forgets it)", v, when);
@@ -1063,6 +1074,7 @@ static void json_card(FILE *f, const gtune_status *st, int idx)
         j_int(f, "return_in_s", sv->sess_return_in_s);
         fprintf(f, ",\"auto_return\":%s,\"override_lact\":%s,", sv->sess_auto_return ? "true" : "false", sv->sess_override ? "true" : "false");
         j_int(f, "return_tries", sv->sess_tries); fputc(',', f);
+        fprintf(f, "\"return_postponed\":%s,", sv->sess_postponed ? "true" : "false");
         j_kstr(f, "return_waits_for", sv->sess_wait_why);
         fputc('}', f);
     } else fputs("null", f);
@@ -1892,24 +1904,26 @@ int gtune_lact_reapply(const gtune_status *st, char *out, size_t n)
 }
 
 /* ------------------------------------------------------------------ the reset watch, for a search (3.0 phase 6) */
-int gtune_svc_watch(const gtune_status *st, long *resets, int *listening)
+int gtune_svc_watch(const gtune_status *st, gtune_svc_count *c)
 {
     char *line = NULL;
     const char *rw;
-    int x, l = 0;
-    *resets = -1;
-    if (listening) *listening = 0;
+    int x;
+    memset(c, 0, sizeof *c);
+    c->resets = c->seen = -1;
     if (st->svc.state != GSD_RUNNING || !st->svc.socket[0] || bd_ask(st->svc.socket, BDQ_STATUS, 0, &line) || !js_true(js_key(line, "ok"))) {
         free(line);
         return -1;
     }
     rw = js_key(js_key(line, "result"), "reset_watch");
-    if (js_num(js_key(rw, "resets"), &x) && x >= 0) *resets = x;
-    if (js_num(js_key(rw, "events_lost"), &x) && x >= 0 && *resets >= 0) *resets += x;   /* lost events count as resets of every card */
-    l = js_true(js_key(rw, "listening"));
-    if (listening) *listening = l;
+    if (js_num(js_key(rw, "resets"), &x) && x >= 0) c->resets = x;
+    if (js_num(js_key(rw, "events_lost"), &x) && x >= 0 && c->resets >= 0) c->resets += x;   /* lost events count as resets of every card */
+    if (js_num(js_key(rw, "events_seen"), &x) && x >= 0) c->seen = x;
+    js_text(js_key(rw, "start_id"), c->start_id, sizeof c->start_id);   /* (an older service: none) */
+    if (strspn(c->start_id, "0123456789abcdef") != strlen(c->start_id)) c->start_id[0] = 0;
+    c->listening = js_true(js_key(rw, "listening"));
     free(line);
-    return *resets >= 0 ? 0 : -1;
+    return c->resets >= 0 ? 0 : -1;
 }
 
 int gtune_svc_events_since(const gtune_status *st, const char *pci, double since_boot_s, int *mine, int *others, int *kept)

@@ -260,6 +260,13 @@ sect "$TMP/gui-crash.log" 7 >"$TMP/c3"
 has "$TMP/c3" "crash: The last search did not finish" "Enter = Cancel: the note stays"
 sect "$TMP/gui-crash.log" 10 >"$TMP/c4"
 grep -q "^crash: $" "$TMP/c4" && grep -q "Values: 0 mV to -110 mV" "$TMP/c4" && ok "Forget it: the note is gone, the full range again" || { bad "after Forget"; cat "$TMP/c4"; }
+printf '{"format":"srs-burner-crash","axis":"undervolt","card":"%s","value":-70,"started":"2026-11-25T09:00:00-0500","ended":"stopped"}\n' "$PCI" >| "$XDG_STATE_HOME/srs/burner-crash-undervolt-0000-0c-00.0.json"
+printf 'show\ndump\nquit\n' >"$TMP/script-crash2"
+gui crash2
+sect "$TMP/gui-crash2.log" 2 >"$TMP/c5"
+has "$TMP/c5" "crash: The last search ended while the card was on -70 mV (that step began 2026-11-25T09:00:00-0500). The search was stopped while the card was on that value" "a search that was stopped with the card not confirmed back: the note says so (not 'the PC locked up')"
+grep -q "locked up" "$TMP/c5" && bad "... it still claims a lock-up" || ok "... and does not claim a lock-up"
+rm -f "$XDG_STATE_HOME/srs/burner-crash-undervolt-0000-0c-00.0.json"
 
 kill "$XPID" 2>/dev/null; XPID=
 n=0; for f in burner-search burner-search-warning burner-search-running burner-search-result burner-search-crash; do [ -s "$SHOTS/$f.png" ] && n=$((n + 1)) || bad "screenshot $f.png missing"; done

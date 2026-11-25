@@ -21,6 +21,10 @@
 #   floor N              writes voltage_floor_mv = N into the service's limits file (FAKE_LIMITS), then passes
 #   once                 passes the first time it runs at this value, then fails with wrong results (exit 11): a
 #                        value that passed during the search and fails its final check
+#   later ACTION [N]     passes the first time it runs at this value; every later run (the final check) does ACTION
+#                        (svcother N, svcreset or kmsg) instead
+#   floorfail N          writes voltage_floor_mv = N into the service's limits file, then fails with wrong results
+#                        (exit 11): the step back to the last good value is refused (below the floor)
 # FAKE_STEP_PIDS gets this stand-in's process id (the test ends a "hang" or "gone" one itself).
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
@@ -40,6 +44,10 @@ act=pass n=0 end=
 if [ -n "${FAKE_STEP_PLAN:-}" ] && [ -f "$FAKE_STEP_PLAN" ]; then
     line=$(grep -v '^#' "$FAKE_STEP_PLAN" | awk -v v="$v" '$1 == v { $1 = ""; sub(/^ /, ""); print; exit }')
     [ -n "$line" ] && read -r act n end <<<"$line"
+fi
+if [ "$act" = later ]; then   # later ACTION [N]: pass the first time, then ACTION
+    f=$(dirname "$FAKE_STEP_PLAN")/later.$v
+    if [ -e "$f" ]; then act=$n n=${end:-1}; else : >"$f"; act=pass; fi
 fi
 sample() { printf '{"event":"sample","t_s":%s,"planned_seconds":%s,"iterations":%s,"errors":0,"gflops":123.4,"edge_c":61,"junction_c":74,"power_w":250,"clock_mhz":2900}\n' "$1" "$secs" "$((10 * ${1%.*} + 1))"; }
 result() {   # result RESULT EXIT END ERRORS REASON
@@ -92,5 +100,6 @@ case "$act" in
         if [ -e "$f" ]; then run_load; result fail 11 compute-errors 5 "5 wrong results"; exit 11; fi
         : >"$f"; run_load; result pass 0 completed 0 ""; exit 0 ;;
     floor) printf 'voltage_floor_mv = %s\n' "$n" >|"$FAKE_LIMITS"; run_load; result pass 0 completed 0 ""; exit 0 ;;
+    floorfail) printf 'voltage_floor_mv = %s\n' "$n" >|"$FAKE_LIMITS"; run_load; result fail 11 compute-errors 7 "7 wrong results"; exit 11 ;;
     *) echo "fake-step: unknown action $act" >&2; exit 99 ;;
 esac

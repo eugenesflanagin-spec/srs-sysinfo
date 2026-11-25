@@ -39,7 +39,7 @@ void bs_cfg_default(bs_cfg *c, int axis)
 }
 
 /* is a past b in the direction of the search (deeper for the undervolt) */
-static int past(const bs_axis *a, int x, int b) { return (long long)(x - b) * a->dir > 0; }
+static int past(const bs_axis *a, int x, int b) { return ((long long)x - b) * a->dir > 0; }
 static int shallower(const bs_axis *a, int x, int b) { return past(a, b, x) ? x : b; }   /* the less deep of the two */
 
 int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
@@ -140,6 +140,7 @@ const char *bs_failure_words(const char *f)
         { "unknown-card-reset", "a GPU reset SRS could not pin on this card (no verdict)" },
         { "service-restarted", "SRS's GPU service restarted (no verdict)" },
         { "service-gone", "SRS's GPU service stopped running (no verdict)" },
+        { "stuck", "the test did not end even after SIGKILL (stuck in the graphics driver)" },
     };
     size_t i;
     for (i = 0; f && i < sizeof t / sizeof t[0]; i++) if (!strcmp(f, t[i].k)) return t[i].w;
@@ -195,6 +196,9 @@ void bs_judge(const bs_step_in *in, bs_step_out *o)
         else out_set(o, BSV_FAIL, "runtime-error", "the test ended early with an error: %s", reason[0] ? reason : "(no details)");
         return;
     }
+    /* a test that does not end even after SIGKILL is stuck in the graphics driver: this card hung (3.0 phase 6 review 3:
+       judged before the endings without a verdict below, so another card's reset at the same time cannot hide it) */
+    if (in->stuck) { out_set(o, BSV_FAIL, "stuck", "the test did not end even after SIGKILL: it is stuck in the graphics driver (the GPU hung)", NULL); return; }
     /* the runner ended the test itself for these: its signal or its deadline is not this card's crash or hang */
     if (in->svc_gone) { out_set(o, BSV_NOVERDICT, "service-gone", "SRS's GPU service stopped running during the step; nothing can put the card back until it runs again", NULL); return; }
     if (in->svc_restarted) { out_set(o, BSV_NOVERDICT, "service-restarted", "SRS's GPU service restarted during the step, so its reset watch missed what came before", NULL); return; }
@@ -217,7 +221,7 @@ void bs_judge(const bs_step_in *in, bs_step_out *o)
     }
     if (ex == 12) { out_set(o, BSV_NOVERDICT, "not-started", "the test could not start: %s", reason[0] ? reason : "(no details)"); return; }
     if (ex == 0) {
-        if (j && !strcmp(res, "pass")) { o->verdict = BSV_PASS; return; }
+        if ((j && !strcmp(res, "pass")) || (in->pause && !j)) { o->verdict = BSV_PASS; return; }
         out_set(o, BSV_NOVERDICT, "setup-error", "the test ended without a result that says it passed", NULL);
         return;
     }

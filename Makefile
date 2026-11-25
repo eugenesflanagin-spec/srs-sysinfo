@@ -246,9 +246,9 @@ test-burner-try: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 # failure type, refusals, the marker, Stop, the records, the event stream) and ONE chain with the real GPU Burnin on
 # lavapipe (3 steps of 2 s, 2 threads, nice 19), then the window's page under Xvfb on a private bus
 # (tests/burner-search-gui-test.sh; SRS_SHOT_DIR=docs/images saves the guide's screenshots). Never the real /sys or service.
-$(DIST)/test/burner-search-unit: tests/burner_search_unit.c $(SEARCHLIB) $(SEARCHHDR)
+$(DIST)/test/burner-search-unit: tests/burner_search_unit.c $(SEARCHLIB) $(SEARCHHDR) kmsg_watch.c kmsg_watch.h
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) -D_DEFAULT_SOURCE -I. -o $@ tests/burner_search_unit.c $(SEARCHLIB)
+	$(CC) $(WFLAGS) $(TESTSAN) -D_DEFAULT_SOURCE -I. -o $@ tests/burner_search_unit.c $(SEARCHLIB) kmsg_watch.c
 test-search: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIST)/test/burner-search-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burner-search-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burner-search-test.sh $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so

@@ -44,7 +44,13 @@ int kw_event_for(const kw_event *e, const char *pci);
    pci "" or NULL = every event. kw_count_all: every event of every card */
 long kw_count_card(const kw *k, const char *pci);
 long kw_count_all(const kw *k);
-/* a short plain-English summary of the events of one card, for the result's reason ("" = none) */
+/* the first event of this card since the watch began (kept apart, so newer lines of other cards cannot push it out;
+   one that named no card counts for every card), NULL = none. kw_kept_card: how many of the kept events are this
+   card's (fewer than kw_count_card when older ones were pushed out) */
+const kw_event *kw_first_card(const kw *k, const char *pci);
+int kw_kept_card(const kw *k, const char *pci);
+/* a short plain-English summary of the events of one card, for the result's reason ("" = none: never when this card
+   had an event - when its kept events were pushed out, its first one and the count are named) */
 void kw_summary(const kw *k, const char *pci, char *out, size_t n);
 void kw_close(kw *k);
 

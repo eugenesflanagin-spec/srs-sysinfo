@@ -19,10 +19,13 @@
  *      only when kernel.dmesg_restrict = 0; otherwise the search says so plainly and 1 (exit 14) and 5 are not available;
  *   6. SRS's GPU service's reset watch (the kernel's WEDGED device events, srs-burnerd), every 2 s: a new reset of this
  *      card or a lost event (gpu_reset_events says which card). Only another card's reset, or one SRS cannot pin on a
- *      card, gives the step no verdict (design 7.s (c)); a count lower than before (the service restarted) too. It
- *      is also the source of the quiet wait;
+ *      card, gives the step no verdict (design 7.s (c)) - on a PC with one graphics card a reset SRS cannot pin is this
+ *      card's; a restart of the service (another start id, or a count lower than before) gives no verdict too. It is
+ *      also the source of the quiet wait;
  *   7. the service ending the search's tuning session (no verdict: it then returns to the start values by itself), or
- *      no longer answering at all for about 15 s (no verdict: nothing can put the card back then, which is said plainly).
+ *      no longer answering at all: noticed within about 15 s (3 heartbeats), then the step test gets up to 15 s to end,
+ *      so the search ends within about 30 s (no verdict: nothing can put the card back then, which is said plainly);
+ *   8. a step test that does not end even after SIGKILL (stuck in the graphics driver): a failure ("stuck").
  * Not used: the system journal (needs a group the user may not be in, and a library), debugfs (root only).
  *
  * After a failure nothing is written until both reset watches were quiet for 15 s; then the card is stepped back to
@@ -47,7 +50,8 @@
  * Tests: with SRS_TESTING=1 only, SRS_TEST_STEP_CMD=PROGRAM runs a stand-in instead of the step test (it gets the same
  * arguments, and SRS_BURNER_STEP=VALUE in its environment), SRS_TEST_STEP_NO_PCI=1 leaves --pci out (lavapipe has no
  * PCI address), SRS_TEST_SEARCH_QUIET_MS and SRS_TEST_SEARCH_GRACE_S shorten the quiet wait and the grace,
- * SRS_TEST_STEP_STUCK_S=N takes a step test the runner killed with SIGKILL for stuck in the driver for N s. In a test the
+ * SRS_TEST_STEP_STUCK_S=N takes a step test the runner killed with SIGKILL for stuck in the driver for N s,
+ * SRS_TEST_GONE_BEFORE=V makes the card count as gone just before the step at V. In a test the
  * real step test runs only with SRS_GPU_SOFTWARE_ONLY=1 and SRS_TEST_KMSG set (a software renderer and a made-up
  * kernel log), and the runner reads the kernel log only from SRS_TEST_KMSG.
  *
@@ -81,9 +85,16 @@ int  gtr_running(int *pid, char *run, size_t rn);
 /* ask the running search to stop (it ends its step at once; its session puts the start values back). 0 = asked; -1 = none runs */
 int  gtr_stop(void);
 /* a step that never finished in an earlier search of this card: 1 = there is one (*value, when it began; *value =
-   BS_UNKNOWN when its note cannot be read). forget: the marker only under the search lock (never a running search's) */
-int  gtr_crash_get(const char *pci, int axis, int *value, char *when, size_t wn);
-int  gtr_crash_forget(const char *pci, int axis);   /* 0 = forgotten (or there was none) */
+   BS_UNKNOWN when its note cannot be read or names a value outside +-2000; *ended, may be NULL: GTR_ENDED_*, how that
+   search ended). forget: takes the search lock first and removes the note and the marker only while it holds it (never
+   while a search runs), and clears the lock file's text */
+enum { GTR_ENDED_LOCKUP,            /* it never finished: the PC locked up or restarted, or the search was killed */
+       GTR_ENDED_STOPPED,           /* the search was stopped, and the card was not confirmed back on its start values */
+       GTR_ENDED_UNCONFIRMED };     /* the search ended, but the card was not confirmed back (the service gone, the card gone) */
+int  gtr_crash_get(const char *pci, int axis, int *value, char *when, size_t wn, int *ended);
+/* one plain sentence: how a step that never finished ended (GTR_ENDED_*) */
+const char *gtr_ended_words(int ended);
+int  gtr_crash_forget(const char *pci, int axis);   /* 0 = forgotten (or there was none); -2 = a search runs (nothing removed); -1 = failed */
 /* the folders (made when missing, mode 0700) */
 const char *gtr_runs_dir(char *b, size_t n);
 const char *gtr_results_dir(char *b, size_t n);

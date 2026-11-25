@@ -117,7 +117,7 @@ static void nums_update(sgui *S)
     b.floor = g->svc_floor_mv != GTN_NONE ? g->svc_floor_mv : -110;
     b.suggest_floor = g->svc_suggest_floor_mv != GTN_NONE ? g->svc_suggest_floor_mv : -110;
     if (b.suggest_floor < -110) b.suggest_floor = -110;   /* as the runner: a suggestion is never deeper than -110 mV */
-    b.crash = gtr_crash_get(S->pci, BS_AX_VOLTAGE, &cv, NULL, 0) ? cv : BS_NONE;
+    b.crash = gtr_crash_get(S->pci, BS_AX_VOLTAGE, &cv, NULL, 0, NULL) ? cv : BS_NONE;
     b.now = g->vo_mv;
     ok = !bs_check(&c, &b, 0, why, sizeof why);
     n = ok ? bs_plan(&c, vals, BS_MAX_STEPS) : 0;
@@ -164,7 +164,7 @@ static void refresh(sgui *S)
     gtune_status *st = g_new0(gtune_status, 1);
     const gtune_gpu *g;
     char t[900], why[400], when[40];
-    int cv;
+    int cv, ended;
     gtune_read(st, 0);
     g_free(S->st);
     S->st = st;
@@ -175,13 +175,16 @@ static void refresh(sgui *S)
     if (g) { char v[24]; snprintf(t, sizeof t, "%s  (%s, PCI %s)  -  voltage offset now %s", g->name, g->card, g->pci, sv(v, sizeof v, g->vo_mv)); }
     else snprintf(t, sizeof t, "%s", st->testmode ? "Test mode: the real graphics card is not read" : "No graphics card found");
     gtk_label_set_text(GTK_LABEL(S->card), t);
-    if (g && gtr_crash_get(g->pci, BS_AX_VOLTAGE, &cv, when, sizeof when)) {
+    if (g && gtr_crash_get(g->pci, BS_AX_VOLTAGE, &cv, when, sizeof when, &ended)) {
         if (cv == BS_UNKNOWN)
             snprintf(t, sizeof t, "The last search did not finish, at a value SRS cannot read (its note is damaged). The PC locked up or restarted, "
                      "or the search was killed. No search starts until you forget it. That value was NOT proven safe.");
+        else if (ended != GTR_ENDED_LOCKUP)   /* it ended, but the card was not confirmed off that value (3.0 phase 6 review 3) */
+            snprintf(t, sizeof t, "The last search ended while the card was on %+d mV (that step began %s). %s The next search stops one step "
+                     "above it. That value was NOT proven safe.", cv, when, gtr_ended_words(ended));
         else
-            snprintf(t, sizeof t, "The last search did not finish: the step at %+d mV was running (it began %s). The PC locked up or restarted, or the "
-                     "search was killed. The next search stops one step above it. That value was NOT proven safe.", cv, when);
+            snprintf(t, sizeof t, "The last search did not finish: the step at %+d mV was running (it began %s). %s The next search stops one step "
+                     "above it. That value was NOT proven safe.", cv, when, gtr_ended_words(ended));
         gtk_label_set_text(GTK_LABEL(S->crash), t);
         gtk_widget_set_visible(S->crash, TRUE);
         gtk_widget_set_visible(S->b_forget, TRUE);
@@ -597,7 +600,8 @@ static void on_forget(GtkButton *b, gpointer d)
     dpar(box, "That value was not proven safe.", "Forgetting it lets the next search test it again, and it can crash the PC or the graphics "
          "driver again. Keep it unless you know the lock-up had another cause.", 1);
     if (dlg_run(S, dl) != GTK_RESPONSE_OK) return;
-    gtr_crash_forget(S->pci, BS_AX_VOLTAGE);
+    if (gtr_crash_forget(S->pci, BS_AX_VOLTAGE) == -2)   /* a search runs: nothing is removed while it holds the lock */
+        gtk_label_set_text(GTK_LABEL(S->status), "A search is running: nothing was forgotten. Stop it first.");
     refresh(S);
 }
 static void on_hist(GtkButton *b, gpointer d) { (void)b; hist_fill(d); }

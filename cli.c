@@ -1226,6 +1226,10 @@ static int gpuburn_kernel_verdict(void *ud, int rc, const char *pci, char *msg, 
         int i, ne = kw_events(x->k, &ev);
         fprintf(stderr, "gpu-burn: FAIL - %s\n", x->ksum);
         for (i = 0; i < ne; i++) if (kw_event_for(&ev[i], pci)) fprintf(stderr, "  %5.1f s  %s\n", ev[i].t_s, ev[i].text);
+        if (!kw_kept_card(x->k, pci) && kw_first_card(x->k, pci)) {   /* all pushed out by newer lines: its first one (review 3) */
+            const kw_event *f = kw_first_card(x->k, pci);
+            fprintf(stderr, "  %5.1f s  %s\n  (%d kernel-log lines for this card in all; older lines no longer kept)\n", f->t_s, f->text, x->kev);
+        }
         snprintf(msg, n, "%s", x->ksum);
         return 1;
     }
@@ -2075,7 +2079,7 @@ static int cmd_burner_search(int argc, char **argv)
     if (!strcmp(argv[3], "forget-crash")) {
         gtune_status *st;
         burner_opts bo;
-        int idx, v, r;
+        int idx, v, r, ended;
         char when[40];
         memset(&bo, 0, sizeof bo);
         for (i = 4; i < argc; i++) {
@@ -2085,20 +2089,22 @@ static int cmd_burner_search(int argc, char **argv)
         if (!(st = burner_card(&bo, &idx, "search forget-crash"))) return 2;
         snprintf(pci, sizeof pci, "%s", st->gpu[idx].pci);
         free(st);
-        if (!gtr_crash_get(pci, BS_AX_VOLTAGE, &v, when, sizeof when)) { printf("No unfinished step is noted for the card at PCI %s.\n", pci); return 0; }
+        if (!gtr_crash_get(pci, BS_AX_VOLTAGE, &v, when, sizeof when, &ended)) { printf("No unfinished step is noted for the card at PCI %s.\n", pci); return 0; }
         if (v == BS_UNKNOWN)
             printf("A step of an earlier search never finished on the card at PCI %s, at a value SRS cannot read (its note is damaged).\n"
                    "No search of that card starts until it is forgotten. The value was NOT proven safe: forgetting it lets the next search\n"
                    "test every value again, which can crash the PC again.\n", pci);
         else
-            printf("A step at %+d mV never finished on the card at PCI %s (it began %s). The PC locked up or restarted while it ran, or the\n"
-                   "search was killed. It was NOT proven safe: forgetting it lets the next search test it again, which can crash the PC again.\n", v, pci, when);
+            printf("A step at %+d mV never finished on the card at PCI %s (it began %s).\n%s\n"
+                   "It was NOT proven safe: forgetting it lets the next search test it again, which can crash the PC again.\n", v, pci, when,
+                   gtr_ended_words(ended));
         if (!bo.yes && (!burner_ask("Type yes to forget it (anything else keeps it): ", line, sizeof line) || strcmp(line, "yes"))) {
             if (!isatty(0)) fprintf(stderr, "burner search forget-crash: kept - run it in a terminal to be asked, or pass --yes\n");
             else puts("Kept.");
             return 2;
         }
-        if (gtr_crash_forget(pci, BS_AX_VOLTAGE)) { fprintf(stderr, "burner search forget-crash: the note could not be removed\n"); return 1; }
+        if ((r = gtr_crash_forget(pci, BS_AX_VOLTAGE)) == -2) { fprintf(stderr, "burner search forget-crash: a search is running; nothing was removed (stop it first: burner search stop)\n"); return 1; }
+        if (r) { fprintf(stderr, "burner search forget-crash: the note could not be removed\n"); return 1; }
         printf("Forgotten.\n");
         return 0;
     }

@@ -99,6 +99,9 @@ typedef struct {
     int exit_code;                  /* the step test's exit code, -1 = none (it was ended by a signal or never ran) */
     int signal;                     /* > 0: ended by this signal (a crash, or the runner's kill after the deadline) */
     int timed_out;                  /* the runner ended it after its deadline (planned seconds + grace) */
+    int stuck;                      /* it did not end even after SIGKILL (stuck in the graphics driver): a failure */
+    int pause;                      /* not a test run: the final check's pause between two loads (exit_code 0, no json);
+                                       judged by the same rules, and a pause with no finding passes */
     int card_gone;                  /* the card was gone from /sys during or after the step */
     int svc_resets;                 /* new resets SRS's GPU service saw for this card during the step (kernel device
                                        events; its lost events and resets it could not pin on a card count here too) */
@@ -116,7 +119,7 @@ typedef struct {
     const char *failure;            /* a short word ("" = passed): compute-errors, kernel-reset, service-reset, no-answer,
                                        device-lost, runtime-error, timeout, crash, card-gone, temperature-limit, stopped,
                                        not-started, setup-error, session-ended, refused, apply-failed, other-card-reset,
-                                       unknown-card-reset, service-restarted, service-gone */
+                                       unknown-card-reset, service-restarted, service-gone, stuck */
     char detail[300];               /* plain words */
     long errors, iterations;
     double seconds, gflops;         /* the step test's own numbers (-1 = not given) */

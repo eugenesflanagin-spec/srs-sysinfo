@@ -28,7 +28,9 @@ struct kw {
     kw_event ev[KW_MAXEV];       /* the newest events (the oldest is dropped when it is full) */
     long total, noaddr;          /* every event taken; those that name no card (they count for every card) */
     int ncard;
-    struct { char pci[16]; long n; } card[KW_MAXCARDS];   /* the events of each card, never capped */
+    struct { char pci[16]; long n; kw_event first; } card[KW_MAXCARDS];   /* the events of each card, never capped, and its
+                                                                            first one (kept when newer lines push it out) */
+    kw_event first_noaddr;       /* the first event that named no card (noaddr > 0) */
     char other[KW_MAXOTHER][200];
     const char *otherp[KW_MAXOTHER];
 };
@@ -148,23 +150,27 @@ static const char *msg_of(const char *l)
     return p;
 }
 
-/* the uncapped counters: one more event of this card (pci "" = it names none) */
-static void count(kw *k, const char *pci)
+/* the uncapped counters: one more event of this card (pci "" = it names none). Returns where its first event is kept
+   when this is the first one (filled in by the caller), else NULL */
+static kw_event *count(kw *k, const char *pci)
 {
     int i;
     k->total++;
-    if (!pci[0]) { k->noaddr++; return; }
-    for (i = 0; i < k->ncard; i++) if (!strcmp(k->card[i].pci, pci)) { k->card[i].n++; return; }
-    if (k->ncard >= KW_MAXCARDS) { k->noaddr++; return; }   /* more cards than counted one by one: it counts for every card */
+    if (!pci[0] || k->ncard >= KW_MAXCARDS) {   /* none named, or more cards than counted one by one: it counts for every card */
+        for (i = 0; pci[0] && i < k->ncard; i++) if (!strcmp(k->card[i].pci, pci)) { k->card[i].n++; return NULL; }
+        return k->noaddr++ ? NULL : &k->first_noaddr;
+    }
+    for (i = 0; i < k->ncard; i++) if (!strcmp(k->card[i].pci, pci)) { k->card[i].n++; return NULL; }
     snprintf(k->card[k->ncard].pci, sizeof k->card[0].pci, "%s", pci);
-    k->card[k->ncard++].n = 1;
+    k->card[k->ncard].n = 1;
+    return &k->card[k->ncard++].first;
 }
 
 static void take_line(kw *k, const char *raw)
 {
     const char *m = msg_of(raw), *kind, *p;
     char pci[16], detail[48];
-    kw_event *e, *last = k->nev ? &k->ev[k->nev - 1] : NULL;
+    kw_event *e, *first, *last = k->nev ? &k->ev[k->nev - 1] : NULL;
     /* the driver names the program it blames on its own line, right after the ring timeout */
     if (last && !last->process[0] && !strcmp(last->kind, "ring-timeout") && strstr(m, "amdgpu") &&
         ((p = has(m, "process ")) || (p = has(m, "Process "))) && has(m, " pid ")) {
@@ -173,6 +179,12 @@ static void take_line(kw *k, const char *raw)
         if (!strncasecmp(p, "information: process ", 21)) p += 21;
         while (*p && *p != ' ' && n + 1 < sizeof last->process) last->process[n++] = *p++;
         last->process[n] = 0;
+        {   /* ... and on that card's first event when this was it */
+            int i;
+            kw_event *f = !last->pci[0] ? &k->first_noaddr : NULL;
+            for (i = 0; !f && i < k->ncard; i++) if (!strcmp(k->card[i].pci, last->pci)) f = &k->card[i].first;
+            if (f && f->t_s == last->t_s && !strcmp(f->kind, last->kind) && !f->process[0]) snprintf(f->process, sizeof f->process, "%s", last->process);
+        }
         return;
     }
     kind = kw_classify(m, pci, sizeof pci, detail, sizeof detail);
@@ -204,7 +216,7 @@ static void take_line(kw *k, const char *raw)
     /* a line that names no card (a program's lost context after a reset) belongs to the card of the event just before it */
     if (!pci[0] && last && last->pci[0] && kw_now() - k->t0 - last->t_s <= 10) snprintf(pci, sizeof pci, "%s", last->pci);
     if (k->nev >= KW_MAXEV) { memmove(k->ev, k->ev + 1, sizeof k->ev[0] * (KW_MAXEV - 1)); k->nev--; }   /* keep the newest */
-    count(k, pci);
+    first = count(k, pci);
     e = &k->ev[k->nev++];
     memset(e, 0, sizeof *e);
     e->t_s = kw_now() - k->t0;
@@ -220,6 +232,7 @@ static void take_line(kw *k, const char *raw)
         e->process[n] = 0;
         if (!strcmp(e->process, "<unknown>")) e->process[0] = 0;
     }
+    if (first) *first = *e;   /* this card's first event, kept apart from the newest ones */
 }
 
 kw *kw_open(char *why, size_t wn)
@@ -305,6 +318,24 @@ long kw_count_card(const kw *k, const char *pci)
 
 long kw_count_all(const kw *k) { return k ? k->total : 0; }
 
+const kw_event *kw_first_card(const kw *k, const char *pci)
+{
+    int i;
+    const kw_event *f = NULL;
+    if (!k) return NULL;
+    for (i = 0; pci && pci[0] && i < k->ncard; i++) if (pci_match(k->card[i].pci, pci)) { f = &k->card[i].first; break; }
+    if (!f && k->noaddr) f = &k->first_noaddr;   /* (one that named no card counts for every card) */
+    if (!f && (!pci || !pci[0]) && k->ncard) f = &k->card[0].first;
+    return f;
+}
+
+int kw_kept_card(const kw *k, const char *pci)
+{
+    int j, n = 0;
+    for (j = 0; k && j < k->nev; j++) if (kw_event_for(&k->ev[j], pci)) n++;
+    return n;
+}
+
 void kw_summary(const kw *k, const char *pci, char *out, size_t n)
 {
     static const struct { const char *kind, *words; } w[] = {
@@ -335,6 +366,23 @@ void kw_summary(const kw *k, const char *pci, char *out, size_t n)
         }
         first = 0;
         if (o >= n) break;
+    }
+    /* this card's events were all pushed out by newer lines (another card's flood): never a blank reason (3.0 phase 6
+       review 3) - its first event, kept apart, and how many there were */
+    if (!out[0] && kw_count_card(k, pci) > 0) {
+        const kw_event *f = kw_first_card(k, pci);
+        long c = kw_count_card(k, pci);
+        const char *fw = NULL;
+        for (i = 0; f && i < sizeof w / sizeof w[0]; i++) if (!strcmp(f->kind, w[i].kind)) fw = w[i].words;
+        if (fw) {
+            char in[160] = "";
+            size_t l = 0;
+            if (f->detail[0]) l += (size_t)snprintf(in + l, sizeof in - l, "%s", f->detail);
+            if (f->process[0]) l += (size_t)snprintf(in + l, sizeof in - l, "%sin %s", l ? ", " : "", f->process);
+            if (f->vram_lost) l += (size_t)snprintf(in + l, sizeof in - l, "%svideo memory wiped", l ? ", " : "");
+            snprintf(out, n, "kernel log: %s%s%s%s - %ld kernel-log line%s for this card (older lines no longer kept)", fw, l ? " (" : "", in,
+                     l ? ")" : "", c, c == 1 ? "" : "s");
+        } else snprintf(out, n, "%ld kernel-log line%s for this card (older lines no longer kept)", c, c == 1 ? "" : "s");
     }
 }
 
