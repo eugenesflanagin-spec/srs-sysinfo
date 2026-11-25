@@ -626,8 +626,10 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   - a virtual machine is recognised by the processor's hypervisor flag, the hypervisor's CPUID signature (x86)
     and the machine's name in DMI, and named: QEMU / KVM, VMware, VirtualBox, Microsoft Hyper-V (also as Windows
     Subsystem for Linux 2), Xen, Parallels, bhyve and the common cloud machines. Xen's control domain (dom0)
-    counts as the real PC. A Flatpak is recognised by `/.flatpak-info`, a snap by `SNAP` with SRS's own file
-    inside it. On a real PC with a normal install only two lines appear in the Hypervisor item (Virtual
+    counts as the real PC. The machine's maker is matched as a whole word (a maker called "Xenia Systems" is not
+    Xen) and a model name only when it is exactly a virtual machine's ("KVM", "KVM Virtual Machine", "VMware..."; a
+    "KVM Switch Pro" is a real PC). A Flatpak is recognised by `/.flatpak-info`, a snap by `SNAP` with SRS's own file
+    inside it and the snap's own `meta/snap.yaml`. On a real PC with a normal install only two lines appear in the Hypervisor item (Virtual
     machine: no, Sandbox: no).
   - Inside a Flatpak or a strict snap: **Run as root** explains why it cannot work there instead of failing; the
     badge reads **Limited (sandbox)** and the Run as root button is hidden; **Refresh root data at boot** and
@@ -641,8 +643,9 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     undervolt say why nothing can be changed ("SRS runs inside the Flatpak sandbox ...") and their buttons stay
     greyed; for a first-time user (the Flatpak keeps its own settings, so no agreement yet) the locked view says
     the same and **Unlock GPU tuning...** is greyed: no damage agreement is offered for something that cannot work
-    there; `burner apply`, `burner restore` and `burner search` give the sandbox reason first (before asking for
-    the agreement) and refuse before anything is sent (exit 2); SRS does not even contact the service there;
+    there; `burner apply`, `burner restore` (all three: `start`, `stock` and `lact` - LACT's command is not run either)
+    and `burner search` give the sandbox reason first (before asking for the agreement) and refuse before anything
+    is sent (exit 2); SRS does not even contact the service there;
     `burner status` names the service as "not used inside the Flatpak sandbox" and suggests no set-up command
     (it cannot work from there). **In a virtual machine** SRS Burner is not blocked (a graphics card passed
     through to the virtual machine is a real card); `burner status` adds one line on what a virtual machine
@@ -661,9 +664,13 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   interfaces hardware-observe, system-observe, mount-observe, network-observe, network, home, opengl, x11,
   wayland, desktop; licence GPL-3.0-or-later; grade `devel` until 3.0.0). The workflow builds the snap; it
   uploads it to the Snap Store only for a version tag, only when the repository variable `SNAP_PUBLISH` is
-  `true`, and only after a person approved the run (environment `snap-store`), and then **always to the edge
-  channel** (the `SNAP_CHANNEL` variable of the first draft is gone), never to stable by itself. The owner's
-  steps are in `packaging/snap/SETUP.md`. Both leave out SRS's GPU service and its units. **Not built or run
+  `true`, and only after a person approved the run (environment `snap-store`, which must exist with its required
+  reviewer BEFORE the variable is set: GitHub would otherwise create it without one; `packaging/snap/SETUP.md`),
+  and then **always to the edge channel** (the `SNAP_CHANNEL` variable of the first draft is gone), never to stable by itself. The owner's
+  steps are in `packaging/snap/SETUP.md`. Both leave out SRS's GPU service and its units, and the workflow checks
+  it for both (`build-flatpak.sh` for the Flatpak; the snap job lists the snap with `unsquashfs -l` and fails when
+  it holds `srs-burnerd` or `lib/systemd`). A manual run ("Run workflow") on a tag makes no release and uploads
+  nothing: the release, Flatpak-release and snap upload jobs run only for a pushed tag. **Not built or run
   yet:** the four new workflow jobs (`flatpak`, `flatpak-release`, `snap`, `snap-publish`) have not run on
   GitHub, the snap was written without snapcraft at hand, and the Flatpak manifest's source is a placeholder
   (the `v3.0.0` tag and a sum of zeros) that is set at the 3.0 release. `make check-licence` now also checks the

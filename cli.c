@@ -1919,6 +1919,14 @@ static int cmd_burner_restore(int argc, char **argv)
         if (!r) { fprintf(stderr, "burner restore: unknown option '%s'\n%s\n", argv[i], usage); return 2; }
     }
     if (!(st = burner_card(&o, &idx, "restore"))) return 2;
+    {   /* inside a sandbox: the sandbox reason first, for every mode (start, stock and lact; exit 2, nothing sent or run) */
+        char why[400];
+        if (srs_runenv_get()->sandbox && !gtune_can_write(st, idx, why, sizeof why)) {
+            fprintf(stderr, "burner restore %s: nothing can be changed now: %s\nNothing was sent.\n", mode, why);
+            free(st);
+            return 2;
+        }
+    }
     w.override_lact = o.override_lact;
     if (!strcmp(mode, "lact")) {
         char out[2000];

@@ -104,7 +104,13 @@ In the browser, in the repository:
    name `SNAP_PUBLISH`, value `true`. This is the switch; delete it (or set it to anything else)
    to stop uploads again.
 
-Or from a terminal, after the environment exists (steps 1 to 3 need the browser or `gh api`):
+**Order matters: make the `snap-store` environment with its required reviewer (steps 1 and 2)
+BEFORE you set `SNAP_PUBLISH` to `true` (step 5).** If a job names an environment that does not
+exist, GitHub quietly creates it - with no reviewers - and the upload would then run without
+anybody approving it. Check under **Settings -> Environments -> snap-store** that "Required
+reviewers" lists you before you set the variable.
+
+Or from a terminal, after the environment exists **with its required reviewer** (steps 1 to 3 need the browser or `gh api`):
 
 ```sh
 gh secret set SNAPCRAFT_STORE_CREDENTIALS --env snap-store --repo eugenesflanagin-spec/srs-sysinfo
@@ -208,3 +214,7 @@ it has not been tested on a real snap install. Correct that list in `runenv.c` a
   `snap connect`. For sensitive ones the store has to grant it per snap.
 - **Channel** - a release track: *stable* (what `snap install` gives), *candidate*, *beta*, *edge*.
 - **Ubuntu One** - the account used to sign in to the Snap Store.
+
+---
+
+SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.

@@ -291,6 +291,17 @@ SRS_TEST_RUNENV_ROOT=$RE SRS_TEST_STEP_CMD=/nonexistent/srs-test-no-step S searc
     && ok "Flatpak, no agreement: burner search names the sandbox, not the agreement (exit 2)" || { bad "Flatpak search no agreement: exit $rc"; cat "$TMP/sb6"; }
 [ "$(changes)" = "$n0" ] && [ "$(wc -l <"$LOG")" = "$nreq" ] && ok "Flatpak, no agreement: nothing sent, the service not asked" || bad "Flatpak no agreement: something reached the service"
 cp "$TMP/srsdef.keep" "$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+# burner restore start|stock|lact in a sandbox: the sandbox reason, exit 2, nothing sent and LACT's command not run (also
+# while LACT "runs", so restore lact cannot get past the gate either)
+lact_on; cp "$TMP/lact-run.log" "$TMP/lact-run.sb"
+for m in start stock lact; do
+    SRS_TEST_RUNENV_ROOT=$RE S restore $m --yes </dev/null >"$TMP/sbr-$m" 2>&1; rc=$?
+    [ $rc = 2 ] && grep -q "SRS runs inside the Flatpak sandbox" "$TMP/sbr-$m" && grep -q "Nothing was sent" "$TMP/sbr-$m" && ! grep -q "has not changed this card" "$TMP/sbr-$m" \
+        && ok "Flatpak: burner restore $m gives the sandbox reason (exit 2)" || { bad "Flatpak restore $m: exit $rc"; cat "$TMP/sbr-$m"; }
+done
+cmp -s "$TMP/lact-run.log" "$TMP/lact-run.sb" && ok "Flatpak: restore lact did not run LACT's command" || { bad "Flatpak: restore lact ran LACT's command"; cat "$TMP/lact-run.log"; }
+lact_off
+[ "$(changes)" = "$n0" ] && [ "$(wc -l <"$LOG")" = "$nreq" ] && ok "Flatpak: restore sent nothing, the service not asked" || bad "Flatpak restore: something reached the service"
 SRS_TEST_RUNENV_ROOT=$RV S apply --voltage-offset -80 --yes </dev/null >"$TMP/vm1" 2>&1; rc=$?
 [ $rc = 0 ] && [ "$(changes)" = $((n0 + 1)) ] && ok "virtual machine: not refused (a card passed through to it is a real card), sent (exit 0)" || { bad "VM apply: exit $rc"; cat "$TMP/vm1"; }
 SRS_TEST_RUNENV_ROOT=$RV S status </dev/null >"$TMP/vm2" 2>&1

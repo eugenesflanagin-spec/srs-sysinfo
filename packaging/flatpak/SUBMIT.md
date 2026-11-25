@@ -220,3 +220,7 @@ These are Flathub's own steps, listed so you know what is coming. The texts are 
 - **Portal** - a desktop service that does one thing for a sandboxed program after asking the
   user, for example "pick a file to save to".
 - **App id** - the program's unique name in reverse web-address form.
+
+---
+
+SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.

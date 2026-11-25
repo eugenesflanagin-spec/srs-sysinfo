@@ -28,6 +28,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <ctype.h>
 #include <unistd.h>
 #include <pthread.h>
 #include "runenv.h"
@@ -38,7 +39,9 @@
 #endif
 
 /* the made-up "/" of a test: only with SRS_TESTING=1 beside it, so a stray SRS_TEST_RUNENV_ROOT in somebody's
-   environment cannot make SRS report a made-up machine */
+   environment cannot make SRS report a made-up machine. SRS_TEST_RUNENV_ROOT is a TEST SWITCH (tests/runenv-test.sh,
+   tests/burner-try-test.sh), listed with the other test switches in docs/CLI-REFERENCE.md; without SRS_TESTING=1 it
+   is ignored on purpose (no behaviour depends on it then) */
 static const char *test_root(void)
 {
     const char *r = getenv("SRS_TEST_RUNENV_ROOT"), *t = getenv("SRS_TESTING");
@@ -198,19 +201,23 @@ static const char *dmi_name(const char *vendor, const char *product, int *cloud)
         { "Hetzner", "vServer", "Hetzner Cloud", 1 },
         { NULL, NULL, NULL, 0 } };
     int i;
-    size_t pl = strlen(product);
+    size_t pl = strlen(product), vl;
     *cloud = 0;
     /* Amazon also rents real machines: their product name ends in ".metal" (or has ".metal-") and they are no VM */
     if (!strncasecmp(vendor, "Amazon EC2", 10) && ((pl >= 6 && !strcmp(product + pl - 6, ".metal")) || strstr(product, ".metal-"))) return NULL;
     for (i = 0; t[i].vendor; i++) {
-        if (strncasecmp(vendor, t[i].vendor, strlen(t[i].vendor))) continue;
+        /* the vendor's name as a whole word: "Xen" names Xen, "Xenia Systems" does not */
+        vl = strlen(t[i].vendor);
+        if (strncasecmp(vendor, t[i].vendor, vl) || isalnum((unsigned char)vendor[vl])) continue;
         if (t[i].product && !strcasestr(product, t[i].product)) continue;
         *cloud = t[i].cloud;
         return t[i].name;
     }
-    /* some firmwares put the virtual machine's name only in the product */
-    if (!strncmp(product, "KVM", 3)) return "KVM";
-    if (!strncasecmp(product, "VMware", 6) || !strncmp(product, "VMW", 3)) return "VMware";
+    /* some firmwares put the virtual machine's name only in the product: only the exact names they use ("KVM",
+       "KVM Virtual Machine", "VMware Virtual Platform", "VMware20,1"), so a real product such as "KVM Switch Pro" or
+       a "VMW..." model number does not count */
+    if (!strcmp(product, "KVM") || !strncmp(product, "KVM Virtual Machine", 19)) return "KVM";
+    if (!strncasecmp(product, "VMware", 6) && !isalpha((unsigned char)product[6])) return "VMware";
     if (!strcasecmp(product, "VirtualBox")) return "VirtualBox";
     if (!strncasecmp(product, "Standard PC (", 13)) return "QEMU";
     return NULL;
@@ -282,6 +289,7 @@ static void detect_sandbox(srs_runenv *e)
     snprintf(e->sb_name, sizeof e->sb_name, "Snap");
     snprintf(e->sb_app, sizeof e->sb_app, "%s", name);
     snprintf(path, sizeof path, "%s/meta/snap.yaml", snap);
+    if (!exists(path)) return;   /* every snap has its meta/snap.yaml: without it this is no snap (a made-up $SNAP) */
     file_key(path, "confinement", ':', conf, sizeof conf);
     if (!strcmp(conf, "classic")) { e->snap_classic = 1; return; }   /* a snap, but not confined */
     e->sandbox = SRS_SB_SNAP;

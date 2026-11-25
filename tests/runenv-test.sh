@@ -109,6 +109,14 @@ vm dmi-only    'QEMU'                       0 ""             "QEMU"             
 vm flag-only   'unknown kind'               1 ""             "Dell Inc."             "OptiPlex 7090"
 vm unknown-sig 'unknown kind, signature "NewHyperNew1"' 1 "NewHyperNew1" "Acme"      "Box"
 has 'how SRS knows +the processor.s hypervisor flag; CPUID signature "NewHyperNew1"$' && ok "unknown-sig: no DMI sign claimed" || bad "how: $(grep 'how SRS knows' <<<"$OUT")"
+# DMI names matched as whole words / exact product names (no hypervisor flag, no signature: DMI alone decides)
+real xenia     0 ""             "Xenia Systems"         "Desktop"
+real kvm-switch 0 ""            "Acme"                  "KVM Switch Pro"
+real vmw-model 0 ""             "Acme"                  "VMW1200 Workstation"
+real vmwarex   0 ""             "Acme"                  "VMwareless Box"
+vm kvm-product 'KVM'                        0 ""             "Acme"                  "KVM"
+vm vmware-product 'VMware'                  0 ""             "Acme"                  "VMware7,1"
+vm xen-vendor  'Xen'                        0 ""             "Xen"                   "HVM domU"
 machine wsl2 1 "Microsoft Hv" "" ""; mkdir -p "$R/proc/sys/kernel"; echo 6.6.87.2-microsoft-standard-WSL2 > "$R/proc/sys/kernel/osrelease"
 page hypervisor
 has '^Virtual machine +yes: Windows Subsystem for Linux 2, on Microsoft Hyper-V$' && ok "wsl2: named from the kernel's release name" || bad "wsl2: $(grep '^Virtual machine' <<<"$OUT")"
@@ -171,6 +179,10 @@ snap snap-leaked strict /usr/bin/sysreport-search
 has '^Sandbox +no: not inside Flatpak or Snap$' && ok "SNAP variables but the program is outside \$SNAP (started from a snap's terminal): no sandbox" || bad "$(grep '^Sandbox' <<<"$OUT")"
 snap snap-prefix strict /snap/srs-sysinfo/x11/usr/bin/sysreport-search
 has '^Sandbox +no: not inside Flatpak or Snap$' && ok "a path that only starts like \$SNAP does not count" || bad "$(grep '^Sandbox' <<<"$OUT")"
+machine snap-no-meta 0 "" "ASUS" "System Product Name"; mkdir -p "$R/snap/srs-sysinfo/x1/usr/bin"
+printf 'SNAP=/snap/srs-sysinfo/x1\nSNAP_NAME=srs-sysinfo\n' > "$R/environ"; echo /snap/srs-sysinfo/x1/usr/bin/sysreport-search > "$R/exe"
+page hypervisor
+has '^Sandbox +no: not inside Flatpak or Snap$' && ok "SNAP variables and the program inside \$SNAP, but no \$SNAP/meta/snap.yaml: no sandbox" || bad "snap without meta: $(grep '^Sandbox' <<<"$OUT")"
 
 echo "== both: Flatpak inside a virtual machine"
 machine both 1 "KVMKVMKVM" "QEMU" "Standard PC (Q35 + ICH9, 2009)"

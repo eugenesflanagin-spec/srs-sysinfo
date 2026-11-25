@@ -11,6 +11,8 @@
 # (packaging/build-all.sh runs them all). Each package is built inside a fresh
 # Docker container of its distro and then installed into another fresh one.
 # See packaging/README.md for the whole release routine.
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 
 name: Release packages
 
@@ -241,7 +243,7 @@ jobs:
   # 8. Create the GitHub release. Only for tag pushes, and only after every
   #    build and install test above has passed.
   release:
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [prepare, assemble]
     runs-on: ubuntu-latest
     permissions:
@@ -315,7 +317,7 @@ jobs:
   # 10. Attach the Flatpak bundle (and its .sha256) to the GitHub release. Only for tag pushes, after
   #     the release exists. SHA256SUMS of the release does not list it; its own .sha256 file does.
   flatpak-release:
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [flatpak, release]
     runs-on: ubuntu-latest
     permissions:
@@ -355,6 +357,17 @@ jobs:
         run: |
           ls -l "$SNAP_FILE"
           case "$(basename "$SNAP_FILE")" in "srs-sysinfo_${VER}_amd64.snap") ;; *) echo "::error::expected srs-sysinfo_${VER}_amd64.snap"; exit 1 ;; esac
+      - name: Check that SRS's GPU service and the boot-time unit are not in the snap
+        env:
+          SNAP_FILE: ${{ steps.build.outputs.snap }}
+        run: |
+          # like packaging/build-flatpak.sh for the Flatpak: srs-burnerd is a root service, a strict snap cannot run it
+          command -v unsquashfs >/dev/null || { sudo apt-get update -qq; sudo apt-get install -y -q --no-install-recommends squashfs-tools; }
+          unsquashfs -l "$SNAP_FILE" > snap-contents.txt || { echo "::error::unsquashfs could not list $SNAP_FILE"; exit 1; }
+          echo "files in the snap: $(wc -l < snap-contents.txt)"
+          if grep -E 'srs-burnerd|/lib/systemd(/|$)' snap-contents.txt; then
+            echo "::error::the snap holds srs-burnerd or lib/systemd (listed above)"; exit 1
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: snap
@@ -369,7 +382,7 @@ jobs:
   #     hand (snapcraft release). On the 3.0 development line the snap's grade is "devel" as well.
   #     The store login is an environment secret and is given to the upload step alone.
   snap-publish:
-    if: github.ref_type == 'tag' && vars.SNAP_PUBLISH == 'true'
+    if: github.event_name == 'push' && github.ref_type == 'tag' && vars.SNAP_PUBLISH == 'true'
     needs: [snap, release]
     runs-on: ubuntu-latest
     environment: snap-store

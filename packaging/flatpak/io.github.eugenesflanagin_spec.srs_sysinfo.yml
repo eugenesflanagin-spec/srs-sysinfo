@@ -1,5 +1,7 @@
 # Flatpak manifest for SRS System Information.
 #
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+#
 # What it is used for today: the release workflow builds it from the tag's own source with
 # packaging/build-flatpak.sh and attaches the .flatpak bundle to the GitHub release.
 # Flathub: it is written the way Flathub wants a manifest (release tarball with url + sha256,
