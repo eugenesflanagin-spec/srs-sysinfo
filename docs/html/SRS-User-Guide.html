@@ -7961,7 +7961,12 @@ tarball's file list), for example from <code>/usr/local/bin</code> and
 <li><strong>Before uninstalling</strong>, if you enabled "Refresh root
 data at boot":
 <code>sudo systemctl disable srs-root@$USER.service</code></li>
-<li><strong>Your data</strong> (optional):
+<li><strong>Your data</strong> (optional). Look before you delete:
+<code>~/.local/share/srs/lact-backups/</code> holds the copies of LACT's
+settings file that SRS kept before its changes,
+<code>~/.local/share/srs/power.db</code> is the Power &amp; Cost
+history, and <code>~/.local/state/srs</code> holds the search's records.
+Copy anything you want to keep, then:
 <code>rm -r ~/.config/srs ~/.cache/srs ~/.local/state/srs ~/.local/share/srs ~/sysreports</code>
 and <code>rm -f ~/.config/autostart/srs-gui.desktop</code></li>
 </ul>

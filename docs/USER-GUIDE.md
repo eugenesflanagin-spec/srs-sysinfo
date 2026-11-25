@@ -4089,7 +4089,10 @@ post. Or save only the items you need: `sysreport-search '-save=[processors][sen
   `/usr/local/bin` and `/usr/local/share`, and any unit you placed in `/etc/systemd/system`.
 - **Before uninstalling**, if you enabled "Refresh root data at boot":
   `sudo systemctl disable srs-root@$USER.service`
-- **Your data** (optional):
+- **Your data** (optional). Look before you delete: `~/.local/share/srs/lact-backups/` holds the
+  copies of LACT's settings file that SRS kept before its changes, `~/.local/share/srs/power.db` is
+  the Power & Cost history, and `~/.local/state/srs` holds the search's records. Copy anything you
+  want to keep, then:
   `rm -r ~/.config/srs ~/.cache/srs ~/.local/state/srs ~/.local/share/srs ~/sysreports` and
   `rm -f ~/.config/autostart/srs-gui.desktop`
 
