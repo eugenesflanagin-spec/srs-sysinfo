@@ -1,0 +1,614 @@
+/* srs_burnerd.c - srs-burnerd, SRS Burner's GPU service (SRS 3.0, design 2.4 - 2.7). THIS VERSION ONLY READS.
+ *
+ * A small root service: it answers SRS's window and command line on a local socket (one JSON object per line each
+ * way) and is, from a later 3.0 build on, the only part of SRS that will ever change a graphics card's settings. In
+ * this build it knows three read requests (status, gpu_capabilities, gpu_telemetry) and nothing that writes.
+ *
+ *   srs-burnerd                     serve (started by systemd through srs-burnerd.socket)
+ *   srs-burnerd --setup [--user N]  allow a user and switch the service on (root: pkexec srs-burnerd --setup)
+ *   srs-burnerd --remove [--user N] switch it off again and remove its settings (or only take one user off the list)
+ *   srs-burnerd --paths | --version | --help
+ *
+ * Who may connect: the socket is mode 0666 and the real gate is the caller's user id from the kernel (SO_PEERCRED),
+ * checked against "allowed_uids" in /etc/srs-burner/srs-burnerd.conf. No file, or an empty list = EVERYBODY is
+ * refused (fail closed), root included. With at least one user listed, root is allowed too. The settings file must be
+ * a plain file owned by root that nobody else can change; otherwise everybody is refused as well.
+ *
+ * Test switches (a fake /sys, a socket and settings file in a scratch folder, a stand-in for systemctl, a short idle
+ * time) exist ONLY in the test build (make test-burnerd compiles with -DSRS_BURNERD_TEST, which no package ships) and
+ * work there only with SRS_TESTING=1; the test build refuses to run at all without them. A normal build ignores every
+ * one of those variables (design 2.7: "test switches are ignored on real hardware").
+ *
+ * The socket server's rules follow Tux Burner's service (a world-connectable socket gated by the peer's user id, an
+ * empty list fails closed, a bounded request line); the code is new C written for SRS. Tux Burner is Copyright (C)
+ * 2026 Eugene Flanagin, GPL-3.0-or-later, a fork of PenguinBurner by jpietek. Changes from it: written in C; the
+ * allowed users are a settings file, not an environment variable; root is refused too while the list is empty; the
+ * request line is at most 64 KB; the socket is made by systemd (srs-burnerd.socket).
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#define _GNU_SOURCE
+#include "burnerd_api.h"
+#include "burnerd_req.h"
+#include "srs.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <pwd.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#define BD_SOCKET "/run/srs-burnerd.sock"
+#define BD_CONFDIR "/etc/srs-burner"
+#define BD_CONFIG BD_CONFDIR "/srs-burnerd.conf"
+#define BD_PROGRAM "/usr/lib/srs/srs-burnerd"
+#define BD_TB_SOCKET "/run/tux-burnerd.sock"
+#define BD_MAX_CONN 8               /* connections served at the same time */
+#define BD_IDLE_MS 10000            /* a connection that sends nothing for this long is closed */
+#define BD_SEND_MS 5000
+#define BD_MAX_UIDS 16
+static const char *const systemctl_paths[] = { "/usr/bin/systemctl", "/bin/systemctl" };
+
+typedef struct {
+    char root[200];                 /* in front of /sys, /proc, /run/lactd.sock: "" = the real system */
+    char socket[108], config[220], confdir[220], tb_socket[300], systemctl[220];
+    int test;                       /* the test build, run by a test (SRS_TESTING=1) */
+    int idle_ms;
+} bd_paths;
+
+extern char **environ;
+static bd_paths P;
+static volatile sig_atomic_t stop_now;
+static pthread_mutex_t conn_lock = PTHREAD_MUTEX_INITIALIZER;
+static int conn_count;
+
+static void logf_(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void logf_(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    fputs("srs-burnerd: ", stderr);
+    vfprintf(stderr, fmt, ap);
+    fputc('\n', stderr);
+    va_end(ap);
+}
+
+#ifdef SRS_BURNERD_TEST
+#define TEST_BUILD 1
+#else
+#define TEST_BUILD 0
+#endif
+
+/* ------------------------------------------------------------------ paths (and the test build's switches) */
+static int paths_init(char *why, size_t n)
+{
+    size_t k;
+    memset(&P, 0, sizeof P);
+    snprintf(P.socket, sizeof P.socket, "%s", BD_SOCKET);
+    snprintf(P.config, sizeof P.config, "%s", BD_CONFIG);
+    snprintf(P.confdir, sizeof P.confdir, "%s", BD_CONFDIR);
+    snprintf(P.tb_socket, sizeof P.tb_socket, "%s", BD_TB_SOCKET);
+    for (k = 0; k < sizeof systemctl_paths / sizeof systemctl_paths[0]; k++)
+        if (!access(systemctl_paths[k], X_OK)) { snprintf(P.systemctl, sizeof P.systemctl, "%s", systemctl_paths[k]); break; }
+    P.idle_ms = BD_IDLE_MS;
+    why[0] = 0;
+    (void)n;
+#ifdef SRS_BURNERD_TEST
+    {
+        const char *t = getenv("SRS_TESTING"), *root = getenv("SRS_TEST_SYSFS_ROOT"), *sock = getenv("SRS_BURNERD_SOCKET");
+        const char *conf = getenv("SRS_BURNERD_CONFIG"), *sc = getenv("SRS_BURNERD_SYSTEMCTL"), *idle = getenv("SRS_BURNERD_TEST_IDLE_MS");
+        char *slash;
+        if (!t || strcmp(t, "1") || !root || root[0] != '/' || strlen(root) >= sizeof P.root || !strcmp(root, "/") ||
+            !sock || sock[0] != '/' || strlen(sock) >= sizeof P.socket || !conf || conf[0] != '/' || strlen(conf) >= sizeof P.config) {
+            snprintf(why, n, "this is srs-burnerd's TEST build: it runs only inside SRS's tests, with SRS_TESTING=1, "
+                             "SRS_TEST_SYSFS_ROOT (a made-up /sys), SRS_BURNERD_SOCKET and SRS_BURNERD_CONFIG all set");
+            return -1;
+        }
+        if (!strcmp(sock, BD_SOCKET) || !strcmp(conf, BD_CONFIG)) { snprintf(why, n, "the test build never uses the real socket or settings file"); return -1; }
+        P.test = 1;
+        snprintf(P.root, sizeof P.root, "%s", root);
+        snprintf(P.socket, sizeof P.socket, "%s", sock);
+        snprintf(P.config, sizeof P.config, "%s", conf);
+        snprintf(P.confdir, sizeof P.confdir, "%s", conf);
+        if ((slash = strrchr(P.confdir, '/')) && slash != P.confdir) *slash = 0;
+        snprintf(P.tb_socket, sizeof P.tb_socket, "%s%s", P.root, BD_TB_SOCKET);
+        P.systemctl[0] = 0;   /* never the real systemctl from the test build */
+        if (sc && sc[0] == '/' && strlen(sc) < sizeof P.systemctl) snprintf(P.systemctl, sizeof P.systemctl, "%s", sc);
+        if (idle && atoi(idle) >= 50 && atoi(idle) <= 60000) P.idle_ms = atoi(idle);
+    }
+#endif
+    return 0;
+}
+
+/* ------------------------------------------------------------------ the allowed users */
+/* the users in the settings file. Returns how many (0 = nobody), or -1 when the file must not be trusted. */
+static int load_allowed(unsigned *uids, int max, char *why, size_t n)
+{
+    struct stat st;
+    char buf[16385], *line, *save = NULL;
+    int fd, count = 0;
+    ssize_t r;
+    size_t got = 0;
+    why[0] = 0;
+    if (lstat(P.config, &st)) {
+        if (errno == ENOENT) { snprintf(why, n, "srs-burnerd is not set up for any user yet"); return 0; }
+        snprintf(why, n, "the settings file %s cannot be read (%s)", P.config, strerror(errno));
+        return -1;
+    }
+    if (!S_ISREG(st.st_mode)) { snprintf(why, n, "the settings file %s is not a plain file", P.config); return -1; }
+    if (st.st_uid != (P.test ? geteuid() : 0) || (st.st_mode & 022)) {
+        snprintf(why, n, "the settings file %s must belong to root and be writable by root only", P.config);
+        return -1;
+    }
+    if ((fd = open(P.config, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NOCTTY)) < 0) {
+        snprintf(why, n, "the settings file %s cannot be read (%s)", P.config, strerror(errno));
+        return -1;
+    }
+    while (got < sizeof buf - 1 && (r = read(fd, buf + got, sizeof buf - 1 - got)) > 0) got += (size_t)r;
+    close(fd);
+    if (got >= sizeof buf - 1) { snprintf(why, n, "the settings file %s is too long", P.config); return -1; }
+    buf[got] = 0;
+    for (line = strtok_r(buf, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        char *p = line, *e, *v;
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p || *p == '#') continue;
+        e = p + strcspn(p, " \t=");
+        v = e + strspn(e, " \t");
+        if (*v != '=' || (size_t)(e - p) != 12 || strncmp(p, "allowed_uids", 12)) {
+            snprintf(why, n, "the settings file %s has a line srs-burnerd does not know", P.config);
+            return -1;
+        }
+        for (v++; ; ) {
+            unsigned long u;
+            v += strspn(v, " \t,");
+            if (!*v || *v == '#') break;
+            if (*v < '0' || *v > '9') { snprintf(why, n, "allowed_uids in %s must be user numbers", P.config); return -1; }
+            errno = 0;
+            u = strtoul(v, &e, 10);
+            if (errno || u > 2147483647UL || (*e && *e != ',' && *e != ' ' && *e != '\t' && *e != '#')) {
+                snprintf(why, n, "allowed_uids in %s must be user numbers", P.config);
+                return -1;
+            }
+            if (count >= max) { snprintf(why, n, "allowed_uids in %s lists more than %d users", P.config, max); return -1; }
+            uids[count++] = (unsigned)u;
+            v = e;
+        }
+    }
+    if (!count) snprintf(why, n, "srs-burnerd is not set up for any user (the list of allowed users is empty)");
+    return count;
+}
+
+/* 1 = this user may use the service. code/msg: the refusal */
+static int uid_allowed(unsigned uid, const char **code, char *msg, size_t n)
+{
+    unsigned uids[BD_MAX_UIDS];
+    char why[300];
+    int c = load_allowed(uids, BD_MAX_UIDS, why, sizeof why), i;
+    if (c > 0) {
+        if (uid == 0) return 1;
+        for (i = 0; i < c; i++) if (uids[i] == uid) return 1;
+        *code = "not-allowed";
+        snprintf(msg, n, "this user (user id %u) is not allowed to use srs-burnerd. To allow it, run as this user: "
+                         "pkexec %s --setup", uid, BD_PROGRAM);
+        return 0;
+    }
+    *code = c == 0 ? "not-set-up" : "bad-settings";
+    snprintf(msg, n, "%s, so nobody is allowed in. Set it up: pkexec %s --setup", why, BD_PROGRAM);
+    return 0;
+}
+
+/* ------------------------------------------------------------------ systemd: socket activation and notifications */
+static void sd_notify_(const char *msg)
+{
+    const char *e = getenv("NOTIFY_SOCKET");
+    struct sockaddr_un a;
+    socklen_t al;
+    size_t l;
+    int fd;
+    if (!e || (e[0] != '/' && e[0] != '@') || (l = strlen(e)) >= sizeof a.sun_path) return;
+    memset(&a, 0, sizeof a);
+    a.sun_family = AF_UNIX;
+    memcpy(a.sun_path, e, l);
+    if (e[0] == '@') a.sun_path[0] = 0;   /* the abstract name space */
+    al = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + l);
+    if ((fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0)) < 0) return;
+    if (sendto(fd, msg, strlen(msg), MSG_NOSIGNAL, (struct sockaddr *)&a, al) < 0) logf_("could not tell systemd \"%s\": %s", msg, strerror(errno));
+    close(fd);
+}
+
+/* the socket systemd made for us (srs-burnerd.socket), or -1 */
+static int activated_fd(void)
+{
+    const char *pid = getenv("LISTEN_PID"), *fds = getenv("LISTEN_FDS");
+    struct stat st;
+    int fd = 3, yes = 0;
+    socklen_t l = sizeof yes;
+    if (!pid || !fds || atol(pid) != (long)getpid()) return -1;
+    unsetenv("LISTEN_PID"); unsetenv("LISTEN_FDS"); unsetenv("LISTEN_FDNAMES");
+    if (strcmp(fds, "1")) { logf_("systemd handed over %s sockets; srs-burnerd expects exactly one", fds); return -2; }
+    if (fstat(fd, &st) || !S_ISSOCK(st.st_mode) || getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, &yes, &l) || !yes) {
+        logf_("the socket systemd handed over is not a listening socket");
+        return -2;
+    }
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    return fd;
+}
+
+static int bind_own(dev_t *dev, ino_t *ino)
+{
+    struct sockaddr_un a;
+    struct stat st;
+    mode_t old;
+    int fd;
+    if (!lstat(P.socket, &st)) {
+        if (!S_ISSOCK(st.st_mode)) { logf_("%s is there and is not a socket; it is left alone", P.socket); return -1; }
+        unlink(P.socket);   /* a socket left behind by an earlier run */
+    }
+    if ((fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0)) < 0) return -1;
+    memset(&a, 0, sizeof a);
+    a.sun_family = AF_UNIX;
+    snprintf(a.sun_path, sizeof a.sun_path, "%s", P.socket);
+    old = umask(0111);   /* the socket file gets 0666: the real gate is the caller's user id */
+    if (bind(fd, (struct sockaddr *)&a, sizeof a)) { umask(old); logf_("cannot listen on %s: %s", P.socket, strerror(errno)); close(fd); return -1; }
+    umask(old);
+    if (listen(fd, 16)) { close(fd); return -1; }
+    if (!lstat(P.socket, &st)) { *dev = st.st_dev; *ino = st.st_ino; }
+    return fd;
+}
+
+/* ------------------------------------------------------------------ one connection */
+static long long now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static int send_all(int fd, const char *b, size_t n)
+{
+    long long end = now_ms() + BD_SEND_MS;
+    while (n) {
+        ssize_t w = send(fd, b, n, MSG_NOSIGNAL | MSG_DONTWAIT);
+        struct pollfd pf = { fd, POLLOUT, 0 };
+        int left;
+        if (w > 0) { b += w; n -= (size_t)w; continue; }
+        if (w < 0 && errno != EAGAIN && errno != EINTR) return -1;
+        if ((left = (int)(end - now_ms())) <= 0 || poll(&pf, 1, left) <= 0) return -1;
+    }
+    return 0;
+}
+
+static void send_error(int fd, const char *code, const char *msg)
+{
+    bd_buf o = { 0 };
+    bd_error(&o, code, msg);
+    if (o.b) send_all(fd, o.b, o.n);
+    bd_buf_free(&o);
+}
+
+static void *conn_main(void *arg)
+{
+    int fd = (int)(long)arg;
+    struct ucred cr;
+    socklen_t cl = sizeof cr;
+    const char *code = NULL;
+    char msg[400], *buf = NULL;
+    size_t have = 0;
+    long long idle_end;
+    bd_buf o = { 0 };
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cr, &cl) || cl != sizeof cr) {
+        send_error(fd, "not-allowed", "srs-burnerd could not tell which user is asking, so it does not answer");
+        goto out;
+    }
+    if (!uid_allowed((unsigned)cr.uid, &code, msg, sizeof msg)) {
+        logf_("refused a connection of user id %u (%s)", (unsigned)cr.uid, code);
+        send_error(fd, code, msg);
+        goto out;
+    }
+    if (!(buf = malloc(BD_MAX_LINE + 2))) goto out;
+    idle_end = now_ms() + P.idle_ms;
+    for (;;) {
+        char *nl;
+        struct pollfd pf = { fd, POLLIN, 0 };
+        ssize_t r;
+        int left;
+        while ((nl = memchr(buf, '\n', have))) {
+            size_t len = (size_t)(nl - buf);
+            if (len && len <= BD_MAX_LINE) {
+                bd_answer(P.root, P.test, buf, len, &o);
+                if (!o.b || send_all(fd, o.b, o.n)) goto out;
+            } else if (len > BD_MAX_LINE) {
+                send_error(fd, "too-long", "the request line is longer than 65536 bytes");
+                goto out;
+            }
+            memmove(buf, nl + 1, have - len - 1);
+            have -= len + 1;
+            idle_end = now_ms() + P.idle_ms;
+        }
+        if (have > BD_MAX_LINE) {   /* 64 KB and still no end of line: refused; the rest cannot be read in step */
+            send_error(fd, "too-long", "the request line is longer than 65536 bytes");
+            goto out;
+        }
+        if ((left = (int)(idle_end - now_ms())) <= 0) goto out;
+        if ((r = poll(&pf, 1, left)) < 0 && errno == EINTR) continue;
+        if (r <= 0) goto out;
+        r = recv(fd, buf + have, BD_MAX_LINE + 1 - have, MSG_DONTWAIT);
+        if (r == 0) goto out;
+        if (r < 0) { if (errno == EAGAIN || errno == EINTR) continue; goto out; }
+        have += (size_t)r;
+    }
+out:
+    bd_buf_free(&o);
+    free(buf);
+    close(fd);
+    pthread_mutex_lock(&conn_lock);
+    conn_count--;
+    pthread_mutex_unlock(&conn_lock);
+    return NULL;
+}
+
+static void on_signal(int s) { (void)s; stop_now = 1; }
+
+static int serve(void)
+{
+    struct sigaction sa;
+    sigset_t block, old;
+    pthread_attr_t at;
+    dev_t dev = 0;
+    ino_t ino = 0;
+    const char *wd = getenv("WATCHDOG_USEC"), *wp = getenv("WATCHDOG_PID");
+    long long wd_ms = 0, next_wd = 0;
+    int lfd = activated_fd(), own = 0;
+    if (lfd == -2) return 1;
+    if (lfd < 0) { if ((lfd = bind_own(&dev, &ino)) < 0) return 1; own = 1; }
+    if (wd && (!wp || atol(wp) == (long)getpid())) wd_ms = atoll(wd) / 2000;   /* ping at half the watchdog time */
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = on_signal;   /* no SA_RESTART: poll() below returns so the loop sees stop_now */
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGINT, &sa, NULL);
+    signal(SIGPIPE, SIG_IGN);
+    sigemptyset(&block);
+    sigaddset(&block, SIGTERM);
+    sigaddset(&block, SIGINT);
+    sigaddset(&block, SIGHUP);
+    pthread_attr_init(&at);
+    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&at, 256 * 1024);
+    logf_("SRS %s, read-only; listening on %s%s%s%s", SRS_VERSION, own ? P.socket : "the socket from systemd",
+          P.test ? " (TEST BUILD, made-up /sys at " : "", P.test ? P.root : "", P.test ? ")" : "");
+    if (P.test) logf_("ready");
+    sd_notify_("READY=1\nSTATUS=read-only: status, gpu_capabilities, gpu_telemetry");
+    while (!stop_now) {
+        struct pollfd pf = { lfd, POLLIN, 0 };
+        int t = -1, c, busy;
+        if (wd_ms > 0) {
+            long long now = now_ms();
+            if (now >= next_wd) { sd_notify_("WATCHDOG=1"); next_wd = now + wd_ms; }
+            t = (int)(next_wd - now);
+        }
+        if (poll(&pf, 1, t) <= 0) continue;
+        if ((c = accept4(lfd, NULL, NULL, SOCK_CLOEXEC)) < 0) continue;
+        pthread_mutex_lock(&conn_lock);
+        busy = conn_count >= BD_MAX_CONN;
+        if (!busy) conn_count++;
+        pthread_mutex_unlock(&conn_lock);
+        if (busy) {
+            static const char line[] = "{\"ok\":false,\"error\":\"srs-burnerd is busy (too many connections); try again in a moment\",\"code\":\"busy\"}\n";
+            if (send(c, line, sizeof line - 1, MSG_NOSIGNAL | MSG_DONTWAIT) < 0) { /* the caller gave up already */ }
+            close(c);
+            continue;
+        }
+        {
+            pthread_t th;
+            int rc;
+            pthread_sigmask(SIG_BLOCK, &block, &old);   /* signals go to this thread only */
+            rc = pthread_create(&th, &at, conn_main, (void *)(long)c);
+            pthread_sigmask(SIG_SETMASK, &old, NULL);
+            if (rc) {
+                close(c);
+                pthread_mutex_lock(&conn_lock);
+                conn_count--;
+                pthread_mutex_unlock(&conn_lock);
+            }
+        }
+    }
+    sd_notify_("STOPPING=1");
+    if (own) {   /* remove our socket file, if it is still the one we made */
+        struct stat st;
+        if (!lstat(P.socket, &st) && S_ISSOCK(st.st_mode) && st.st_dev == dev && st.st_ino == ino) unlink(P.socket);
+    }
+    close(lfd);
+    logf_("stopped");
+    return 0;
+}
+
+/* ------------------------------------------------------------------ --setup / --remove */
+/* systemctl ARGS... (a fixed path, a clean environment, stdin from /dev/null); 0 = it said yes */
+static int run_systemctl(const char *const *args)
+{
+    char *argv[8];
+    char *envp[] = { "PATH=/usr/bin:/bin", "LC_ALL=C", NULL };
+    int n = 0, st;
+    pid_t pid;
+    if (!P.systemctl[0]) { fprintf(stderr, "srs-burnerd: systemctl was not found\n"); return -1; }
+    argv[n++] = P.systemctl;
+    while (*args && n < 7) argv[n++] = (char *)*args++;
+    argv[n] = NULL;
+    fflush(NULL);
+    if ((pid = fork()) < 0) return -1;
+    if (!pid) {
+        int dn = open("/dev/null", O_RDONLY | O_CLOEXEC);
+        if (dn >= 0) dup2(dn, 0);
+        execve(P.systemctl, argv, P.test ? environ : envp);   /* the test's stand-in needs its log path */
+        _exit(127);
+    }
+    while (waitpid(pid, &st, 0) < 0) if (errno != EINTR) return -1;
+    return WIFEXITED(st) && !WEXITSTATUS(st) ? 0 : -1;
+}
+
+static int write_config(const unsigned *uids, int n)
+{
+    char tmp[260], body[2048];
+    size_t l;
+    int fd, i;
+    struct stat st;
+    if (stat(P.confdir, &st)) {
+        if (mkdir(P.confdir, 0755)) { fprintf(stderr, "srs-burnerd: cannot make %s: %s\n", P.confdir, strerror(errno)); return -1; }
+    } else if (!S_ISDIR(st.st_mode)) { fprintf(stderr, "srs-burnerd: %s is not a folder\n", P.confdir); return -1; }
+    l = (size_t)snprintf(body, sizeof body,
+        "# srs-burnerd settings (SRS Burner, the GPU service of SRS). Written by \"srs-burnerd --setup\";\n"
+        "# change it with srs-burnerd --setup / --remove. See man 8 srs-burnerd.\n"
+        "# allowed_uids: the users (user numbers) who may use the service. Root may too, while at least one\n"
+        "# user is listed. An empty list lets nobody in.\n"
+        "allowed_uids =");
+    for (i = 0; i < n && l < sizeof body - 16; i++) l += (size_t)snprintf(body + l, sizeof body - l, "%s %u", i ? "," : "", uids[i]);
+    l += (size_t)snprintf(body + l, sizeof body - l, "\n");
+    snprintf(tmp, sizeof tmp, "%s/.srs-burnerd.conf.XXXXXX", P.confdir);
+    if ((fd = mkostemp(tmp, O_CLOEXEC)) < 0) { fprintf(stderr, "srs-burnerd: cannot write in %s: %s\n", P.confdir, strerror(errno)); return -1; }
+    if (fchmod(fd, 0644) || write(fd, body, l) != (ssize_t)l || fsync(fd)) {
+        fprintf(stderr, "srs-burnerd: cannot write %s: %s\n", tmp, strerror(errno));
+        close(fd); unlink(tmp);
+        return -1;
+    }
+    close(fd);
+    if (rename(tmp, P.config)) { fprintf(stderr, "srs-burnerd: cannot write %s: %s\n", P.config, strerror(errno)); unlink(tmp); return -1; }
+    if ((fd = open(P.confdir, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) >= 0) { fsync(fd); close(fd); }
+    return 0;
+}
+
+/* the user to allow: --user NAME, else the one who asked through pkexec or sudo */
+static int setup_user(const char *name, uid_t *uid, char *nm, size_t n)
+{
+    const char *env = getenv("PKEXEC_UID") ? getenv("PKEXEC_UID") : getenv("SUDO_UID");
+    struct passwd *pw = NULL;
+    if (name) pw = getpwnam(name);
+    else if (env && *env) pw = getpwuid((uid_t)strtoul(env, NULL, 10));
+    if (!name && !(env && *env)) { fprintf(stderr, "srs-burnerd: say which user may use the service: --user NAME\n"); return -1; }
+    if (!pw) { fprintf(stderr, "srs-burnerd: there is no user %s\n", name ? name : env); return -1; }
+    if (!pw->pw_uid) { fprintf(stderr, "srs-burnerd: root is allowed anyway; name the desktop user with --user NAME\n"); return -1; }
+    *uid = pw->pw_uid;
+    snprintf(nm, n, "%s", pw->pw_name);
+    return 0;
+}
+
+static const char *const sc_on[] = { "enable", "--now", "--", "srs-burnerd.socket", NULL };
+static const char *const sc_off[] = { "disable", "--now", "--", "srs-burnerd.socket", NULL };
+static const char *const sc_stop[] = { "stop", "--", "srs-burnerd.service", NULL };
+
+static int do_setup(const char *name)
+{
+    unsigned uids[BD_MAX_UIDS];
+    char why[300], nm[64];
+    uid_t uid;
+    struct stat st;
+    int n, i, have = 0;
+    if (setup_user(name, &uid, nm, sizeof nm)) return 2;
+    n = load_allowed(uids, BD_MAX_UIDS, why, sizeof why);
+    if (n < 0) { fprintf(stderr, "srs-burnerd: %s. It is replaced with a new one.\n", why); n = 0; }
+    for (i = 0; i < n; i++) if (uids[i] == (unsigned)uid) have = 1;
+    if (!have) {
+        if (n >= BD_MAX_UIDS) { fprintf(stderr, "srs-burnerd: the list already has %d users; remove one first\n", BD_MAX_UIDS); return 1; }
+        uids[n++] = (unsigned)uid;
+    }
+    if (write_config(uids, n)) return 1;
+    if (!stat(P.tb_socket, &st))
+        printf("Note: Tux Burner's service is running too (%s). Two GPU services must not change the same card; "
+               "this srs-burnerd only reads, so there is no clash yet.\n", P.tb_socket);
+    if (run_systemctl(sc_on)) {
+        fprintf(stderr, "srs-burnerd: the user is allowed (%s), but the service could not be switched on: "
+                        "systemctl enable --now srs-burnerd.socket failed\n", P.config);
+        return 1;
+    }
+    printf("SRS's GPU service (srs-burnerd) is set up for user %s (user id %u).\n"
+           "In this version of SRS it only reads the graphics card's settings and changes nothing.\n"
+           "To switch it off again: pkexec %s --remove\n", nm, (unsigned)uid, BD_PROGRAM);
+    return 0;
+}
+
+static int do_remove(const char *name)
+{
+    unsigned uids[BD_MAX_UIDS];
+    char why[300], nm[64];
+    uid_t uid;
+    int n, i, k = 0;
+    if (name) {   /* take one user off the list; the last one switches the service off */
+        if (setup_user(name, &uid, nm, sizeof nm)) return 2;
+        n = load_allowed(uids, BD_MAX_UIDS, why, sizeof why);
+        for (i = 0; i < n; i++) if (uids[i] != (unsigned)uid) uids[k++] = uids[i];
+        if (n > 0 && k > 0) {
+            if (write_config(uids, k)) return 1;
+            printf("User %s may no longer use srs-burnerd; the service stays on for the other users.\n", nm);
+            return 0;
+        }
+    }
+    if (run_systemctl(sc_off)) fprintf(stderr, "srs-burnerd: systemctl disable --now srs-burnerd.socket failed\n");
+    if (run_systemctl(sc_stop)) fprintf(stderr, "srs-burnerd: systemctl stop srs-burnerd.service failed\n");
+    if (unlink(P.config) && errno != ENOENT) { fprintf(stderr, "srs-burnerd: cannot remove %s: %s\n", P.config, strerror(errno)); return 1; }
+    rmdir(P.confdir);   /* only when empty */
+    printf("SRS's GPU service (srs-burnerd) is switched off and its settings are removed.\n");
+    return 0;
+}
+
+/* ------------------------------------------------------------------ main */
+static void usage(FILE *f)
+{
+    fprintf(f,
+        "usage: srs-burnerd [--setup [--user NAME] | --remove [--user NAME] | --paths | --version | --help]\n"
+        "\n"
+        "srs-burnerd is SRS Burner's GPU service: a small root service that SRS's window and command line ask over\n"
+        "the socket %s. In this version it only READS (status, the cards' settings and ranges, live readings);\n"
+        "it changes nothing on any graphics card.\n"
+        "\n"
+        "  (no option)        serve; systemd starts it through srs-burnerd.socket\n"
+        "  --setup            allow a user and switch the service on (as root: pkexec %s --setup)\n"
+        "      --user NAME    the user to allow (default: the user who ran pkexec or sudo)\n"
+        "  --remove           switch the service off and remove its settings (--user NAME: only that user)\n"
+        "  --paths            print the socket and settings file this program uses\n"
+        "  --version          print the version\n"
+        "\n"
+        "Installing SRS never switches the service on. See man 8 srs-burnerd.\n", BD_SOCKET, BD_PROGRAM);
+}
+
+int main(int argc, char **argv)
+{
+    char why[300];
+    const char *user = NULL;
+    int i, setup = 0, rem = 0, paths = 0;
+    for (i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { usage(stdout); return 0; }
+        else if (!strcmp(argv[i], "--version")) { printf("srs-burnerd (SRS) %s%s, protocol %d.%d, read-only\n", SRS_VERSION, TEST_BUILD ? " TEST BUILD" : "", BD_PROTOCOL_MAJOR, BD_PROTOCOL_MINOR); return 0; }
+        else if (!strcmp(argv[i], "--setup")) setup = 1;
+        else if (!strcmp(argv[i], "--remove")) rem = 1;
+        else if (!strcmp(argv[i], "--paths")) paths = 1;
+        else if (!strcmp(argv[i], "--user") && i + 1 < argc) user = argv[++i];
+        else { fprintf(stderr, "srs-burnerd: unknown option '%s'\n", argv[i]); usage(stderr); return 2; }
+    }
+    if (setup + rem + paths > 1 || (user && !setup && !rem)) { usage(stderr); return 2; }
+    if (paths_init(why, sizeof why)) { fprintf(stderr, "srs-burnerd: %s\n", why); return 2; }
+    if (paths) {
+        printf("socket    %s\nsettings  %s\nsystem    %s\nsystemctl %s\nbuild     %s\n", P.socket, P.config,
+               P.root[0] ? P.root : "the real /sys", P.systemctl[0] ? P.systemctl : "(not found)", P.test ? "TEST" : "release");
+        return 0;
+    }
+    /* root first, before anything is read or touched (the test build, run by a test, is the one exception) */
+    if (!P.test && geteuid() != 0) {
+        fprintf(stderr, "srs-burnerd: this must run as root: %s\n",
+                setup ? "pkexec " BD_PROGRAM " --setup" : rem ? "pkexec " BD_PROGRAM " --remove" : "systemd starts it (srs-burnerd.socket)");
+        return 2;
+    }
+    umask(022);
+    if (setup) return do_setup(user);
+    if (rem) return do_remove(user);
+    return serve();
+}

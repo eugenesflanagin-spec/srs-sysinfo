@@ -28,6 +28,7 @@ override_dh_auto_test:
 override_dh_auto_clean:
 	$(MAKE) clean
 
-# srs-root@.service is a per-user template, enabled from the GUI (Options menu)
+# srs-root@.service is a per-user template, enabled from the GUI (Options menu); srs-burnerd.socket / .service
+# (SRS's GPU service) are switched on only by "pkexec /usr/lib/srs/srs-burnerd --setup": nothing is enabled or started
 override_dh_installsystemd:
 	dh_installsystemd --no-enable --no-start

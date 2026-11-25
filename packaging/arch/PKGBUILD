@@ -21,7 +21,7 @@ license=('GPL-3.0-or-later' 'MIT' '0BSD' 'CC-BY-4.0')
 depends=('bash' 'gtk3' 'glib2' 'glibc' 'pango' 'cairo' 'sqlite' 'hicolor-icon-theme' 'hwdata' 'systemd')
 optdepends=(
   'libayatana-appindicator: system tray icon (like the SIV Icon Tray)'
-  'polkit: srs-root helper for root-only data (one pkexec prompt)'
+  'polkit: srs-root helper for root-only data, and setting up the GPU service srs-burnerd (one pkexec prompt each)'
   'dmidecode: SMBIOS details and serials (via srs-root)'
   'i2c-tools: DIMM SPD decode with decode-dimms, and the opt-in DIMM PMIC voltages (via srs-root)'
   'ryzen_smu-dkms-git: AMD live memory timings, clocks and SoC voltages (Memory Timings; AUR)'
@@ -70,6 +70,9 @@ check() {
 package() {
   cd "$pkgname-$pkgver"
   make CC=gcc DESTDIR="$pkgdir" SYSPREFIX=/usr install-system
+  # srs-burnerd (the GPU service, read-only in 3.0 development builds) and its units are installed, NOT enabled:
+  # only "pkexec /usr/lib/srs/srs-burnerd --setup" switches it on
+  install -Dm644 packaging/man/srs-burnerd.8 "$pkgdir/usr/share/man/man8/srs-burnerd.8"
   # the MIT and 0BSD notices of the third-party parts are in CREDITS.md
   install -Dm644 CREDITS.md "$pkgdir/usr/share/licenses/$pkgname/CREDITS.md"
 }

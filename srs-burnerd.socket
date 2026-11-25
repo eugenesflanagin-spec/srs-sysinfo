@@ -1,0 +1,15 @@
+# srs-burnerd.socket - the socket of SRS Burner's GPU service (srs-burnerd). Installing SRS does NOT switch it on;
+# "pkexec /usr/lib/srs/srs-burnerd --setup" does (it also writes the list of allowed users). See man 8 srs-burnerd.
+# The socket is mode 0666 on purpose: the service itself checks the caller's user id against that list.
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+[Unit]
+Description=SRS Burner GPU service socket (srs-burnerd)
+Documentation=man:srs-burnerd(8)
+
+[Socket]
+ListenStream=/run/srs-burnerd.sock
+SocketMode=0666
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

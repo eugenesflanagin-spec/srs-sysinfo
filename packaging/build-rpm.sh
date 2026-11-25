@@ -19,13 +19,13 @@ fi
 
 T=/root/rpmbuild
 mkdir -p $T/SOURCES $T/SPECS
-cp /in/srs-sysinfo-$VER.tar.gz /pkg/man/*.1 $T/SOURCES/
+cp /in/srs-sysinfo-$VER.tar.gz /pkg/man/*.1 /pkg/man/*.8 $T/SOURCES/
 cp /pkg/rpm/srs-sysinfo.spec $T/SPECS/
 SPEC=$T/SPECS/srs-sysinfo.spec
 # version + date come from the source (CHANGELOG.md heading)
 DATE=$(release_date "$VER" <(tar xzOf /in/srs-sysinfo-$VER.tar.gz srs-sysinfo-$VER/CHANGELOG.md))
 stamp_spec "$SPEC" "$VER" "$DATE"
-stamp_man "$VER" "$DATE" $T/SOURCES/*.1
+stamp_man "$VER" "$DATE" $T/SOURCES/*.1 $T/SOURCES/*.8
 DEF=(--define "_topdir $T"); [ -n "$DIST" ] && DEF+=(--define "dist $DIST")
 echo "Version: $(rpmspec -q --srpm --qf '%{version}-%{release}' "${DEF[@]}" $SPEC)  _defaultdocdir = $(rpm --eval %_defaultdocdir)"
 

@@ -14,6 +14,8 @@ Files (laid out like /usr):
   usr/bin/srs-root           helper that collects root-only data (run as root: pkexec srs-root, or sudo srs-root)
   usr/bin/srs-sysreport      full text/HTML system report script
   usr/lib/systemd/system/srs-root@.service   optional "refresh root data at boot" unit
+  usr/lib/srs/srs-burnerd    SRS's GPU service (read-only in this version; see "GPU service" below)
+  usr/lib/systemd/system/srs-burnerd.socket, srs-burnerd.service   its units (not switched on)
   usr/share/...              menu entries, icon, docs and user guide, licence
 
 Needed at run time
@@ -43,6 +45,15 @@ Install system-wide (recommended: /usr/local)
     sed 's|/usr/bin/srs-root|/usr/local/bin/srs-root|' usr/lib/systemd/system/srs-root@.service \
       | sudo tee /etc/systemd/system/srs-root@.service >/dev/null
     sudo systemctl daemon-reload
+
+  GPU service (srs-burnerd, optional; in this version it only reads). Its program must sit in a
+  root-owned place and its unit names that path:
+    sudo install -Dm755 usr/lib/srs/srs-burnerd /usr/local/lib/srs/srs-burnerd
+    sudo install -Dm644 usr/lib/systemd/system/srs-burnerd.socket /etc/systemd/system/srs-burnerd.socket
+    sed 's|/usr/lib/srs/srs-burnerd|/usr/local/lib/srs/srs-burnerd|' usr/lib/systemd/system/srs-burnerd.service \
+      | sudo tee /etc/systemd/system/srs-burnerd.service >/dev/null
+    sudo systemctl daemon-reload
+    pkexec /usr/local/lib/srs/srs-burnerd --setup      (switches it on for you; --remove switches it off)
 
 Uninstall: remove the same files from /usr/local (see the file list in this tarball).
 

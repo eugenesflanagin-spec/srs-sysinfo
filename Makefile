@@ -27,10 +27,10 @@ SECS      := sec_core.c sec_stubs.c sec_cpu.c sec_machine.c mem_timings.c lists.
              sec_os.c sec_gpu.c sec_bus.c sec_tools.c sec_siv.c burner.c bench.c bench_pi.c bench_crypto.c \
              bench_prime.c bench_cachemem.c bench_storage.c bench_os.c bench_compute.c bench_work.c bench_net.c \
              bench_gpu.c bench_gpuburn.c bench_gpucompare.c gpu_vk.c gpu_backend.c gpuburn_vk.c gpuburn_rt.c gpuburn_cl.c cuda_toolkit.c guide.c cpu_clock.c \
-             gpu_top.c gpu_top_amd.c gpu_top_nvml.c ir.c kmsg_watch.c gpu_tune.c
+             gpu_top.c gpu_top_amd.c gpu_top_nvml.c ir.c kmsg_watch.c gpu_tune.c burner_card.c
 SECHDRS   := sec.h cpu_clock.h burner.h bench.h bench_cachemem.h bench_os.h bench_compute.h bench_work.h bench_net.h \
              bench_gpu.h bench_gpuburn.h bench_gpucompare.h gpu_vk.h gpu_backend.h gpu_kernels.h gpu_kernels_ptx.inc cuda_toolkit.h bench_gpu_spv.inc sec_default_save.inc guide_map.inc \
-             gpu_top.h gpu_top_int.h gpu_top_metrics.inc ir.h kmsg_watch.h gpu_tune.h
+             gpu_top.h gpu_top_int.h gpu_top_metrics.inc ir.h kmsg_watch.h gpu_tune.h burner_card.h
 # -ldl on the Linux link lines: the benchmarks load optional libraries (zlib, zstd, lz4, xz, libcurl) at
 # run time with dlopen, and so do the GPU benchmarks (libvulkan, ROCm/HIP, CUDA, OpenCL, hipBLAS, cuBLAS, CLBlast);
 # glibc 2.34+ has dlopen in libc, older glibc needs libdl. The GPU shaders are pre-compiled into
@@ -135,7 +135,7 @@ install: cli-x86_64 gui win64 win32 data
 # --- distribution packages (AUR): native build with the distro's CFLAGS/LDFLAGS, no cross tools ---
 NATIVE := $(DIST)/native
 SYSPREFIX ?= /usr
-native: $(NATIVE)/srs-gui $(NATIVE)/sysreport-search
+native: $(NATIVE)/srs-gui $(NATIVE)/sysreport-search $(NATIVE)/srs-burnerd
 
 $(NATIVE)/sysreport-search: $(CORE) plat_posix.c $(SECS) $(HDRS) $(SECHDRS)
 	@mkdir -p $(@D)
@@ -145,6 +145,50 @@ $(NATIVE)/srs-gui: gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDR
 	@mkdir -p $(@D)
 	$(CC) $(BASE) $(LINUX) -Wno-deprecated-declarations -DSRS_NO_MAIN $(GTKFLAGS) $(CPPFLAGS) $(LDFLAGS) -o $@ gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(GTKLIBS) -lm -ldl
 
+# srs-burnerd, SRS Burner's GPU service (3.0; read-only in this version): a small program of its own, NOT linked with the
+# report engine (SECS) or GLib. Hardened like a root service (design 2.7): stack protector, PIE, full RELRO, FORTIFY;
+# a packager's CFLAGS / CPPFLAGS / LDFLAGS are added. Installed by install-system to SYSPREFIX/lib/srs (never to a
+# home folder), with srs-burnerd.socket and srs-burnerd.service; nothing switches them on but "srs-burnerd --setup".
+BURNERD    := srs_burnerd.c burnerd_api.c burnerd_req.c burner_card.c
+BURNERDLIB := burnerd_api.c burnerd_req.c burner_card.c
+BURNERDHDR := burnerd_api.h burnerd_req.h burner_card.h srs.h
+BD_HARDEN  := -fstack-protector-strong -fstack-clash-protection -fPIE
+BD_LDHARD  := -pie -Wl,-z,relro,-z,now
+burnerd: $(NATIVE)/srs-burnerd
+$(NATIVE)/srs-burnerd: $(BURNERD) $(BURNERDHDR)
+	@mkdir -p $(@D)
+	$(CC) $(BASE) $(LINUX) $(BD_HARDEN) $(CPPFLAGS) $(LDFLAGS) $(BD_LDHARD) -o $@ $(BURNERD)
+
+# srs-burnerd's tests: its TEST build (-DSRS_BURNERD_TEST: the test switches exist only there, and work only with
+# SRS_TESTING=1) on a made-up /sys with its socket and settings file in a scratch folder, run as the normal user; the
+# release build is checked to ignore those switches. Never root, never the real socket, never the real systemctl.
+# Plus the request reader's own checks and a replay of the fuzz seeds (and of mutations of them) under ASan + UBSan.
+TESTSAN := -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer
+$(DIST)/test/srs-burnerd-test: $(BURNERD) $(BURNERDHDR)
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -DSRS_BURNERD_TEST -o $@ $(BURNERD)
+$(DIST)/test/burnerd-unit: tests/burnerd_unit.c $(BURNERDLIB) $(BURNERDHDR)
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/burnerd_unit.c $(BURNERDLIB)
+$(DIST)/test/burnerd-fuzz-replay: tests/burnerd_fuzz.c $(BURNERDLIB) $(BURNERDHDR)
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -DBD_FUZZ_REPLAY -o $@ tests/burnerd_fuzz.c $(BURNERDLIB)
+test-burnerd: $(DIST)/test/srs-burnerd-test $(DIST)/test/burnerd-unit $(DIST)/test/burnerd-fuzz-replay $(NATIVE)/srs-burnerd
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burnerd-unit
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burnerd-fuzz-replay --mutate 20000 tests/burnerd_corpus/*
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-test.sh $(DIST)/test/srs-burnerd-test $(NATIVE)/srs-burnerd
+
+# fuzz srs-burnerd's request reader and the OverDrive table reader with libFuzzer (needs clang): one thread, FUZZ_SECONDS
+# (default 60). It works on a copy of the seeds in DIST and reads no real /sys (the answers are made on a root that does
+# not exist). A crash leaves its input in $(DIST)/fuzz.
+CLANG ?= /usr/bin/clang
+FUZZ_SECONDS ?= 60
+fuzz-burnerd: tests/burnerd_fuzz.c $(BURNERDLIB) $(BURNERDHDR)
+	@mkdir -p $(DIST)/fuzz/corpus
+	$(CLANG) -std=c11 -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined -D_DEFAULT_SOURCE -I. -o $(DIST)/fuzz/burnerd-fuzz tests/burnerd_fuzz.c $(BURNERDLIB)
+	cp -n tests/burnerd_corpus/* $(DIST)/fuzz/corpus/
+	cd $(DIST)/fuzz && ./burnerd-fuzz -max_total_time=$(FUZZ_SECONDS) -jobs=1 -workers=1 -max_len=70000 -rss_limit_mb=1024 corpus
+
 # correctness tests of the benchmarks: short runs on a few threads, results in a throw-away HOME.
 # Not part of the package builds' check (they time real work); run by hand before a release.
 # 2.4: also the pages fed by made-up data (Memory Timings, the root-cache pages), Update hardware lists from file://
@@ -153,25 +197,30 @@ BENCHTESTS := tests/bench-test.sh tests/bench-os-test.sh tests/bench-compute-tes
               tests/bench-gpu-test.sh tests/gpu-stub-test.sh tests/gpu-burn-json-test.sh tests/gpucompare-child-test.sh tests/cuda-toolkit-test.sh \
               tests/mem-timings-test.sh tests/pm-cpu-test.sh tests/lists-test.sh tests/root-pages-test.sh tests/srs-root-args-test.sh \
               tests/gpu-top-test.sh tests/gpu-tune-test.sh tests/autostart-test.sh tests/perf-tray-test.sh tests/perf-view-test.sh tests/ir-test.sh tests/all-threads-only-test.sh tests/bench-lock-test.sh
-# no test may reach Tux Burner's real service socket (GPU Tuning reads it): every test gets a socket path that does
-# not exist; tests/gpu-tune-test.sh names its own fake service
-NO_TB_SOCKET := /nonexistent/srs-test-no-tux-burner.sock
-test-bench: $(NATIVE)/sysreport-search
-	@for t in $(BENCHTESTS); do echo "== $$t"; SRS_TUX_BURNER_SOCKET=$(NO_TB_SOCKET) $$t $(NATIVE)/sysreport-search || exit 1; done
+# no test may reach the real GPU service socket (GPU Tuning reads srs-burnerd's): every test gets a socket path that does
+# not exist; tests/gpu-tune-test.sh names its own service (srs-burnerd's test build, or a fake one)
+NO_BD_SOCKET := /nonexistent/srs-test-no-srs-burnerd.sock
+test-bench: $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test
+	@for t in $(BENCHTESTS); do echo "== $$t"; SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) BURNERD_TEST_BIN=$(DIST)/test/srs-burnerd-test ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 $$t $(NATIVE)/sysreport-search || exit 1; done
 
 # the tests that read text from outside (a service's answers, settings files) once more under AddressSanitizer and
 # UBSan: a command-line build only, made-up data only (2.6.0: a read after free() did not show in the normal build)
 ASANTESTS := tests/gpu-tune-test.sh
-test-asan: $(CORE) plat_posix.c $(SECS) $(HDRS) $(SECHDRS)
+test-asan: $(CORE) plat_posix.c $(SECS) $(HDRS) $(SECHDRS) $(DIST)/test/srs-burnerd-test
 	@mkdir -p $(DIST)/asan
 	$(CC) $(WFLAGS) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer $(LINUX) $(CPPFLAGS) -o $(DIST)/asan/sysreport-search $(CORE) plat_posix.c $(SECS) -lm -ldl
-	@for t in $(ASANTESTS); do echo "== $$t (ASan + UBSan)"; ASAN_OPTIONS=abort_on_error=1:detect_leaks=0 SRS_TUX_BURNER_SOCKET=$(NO_TB_SOCKET) $$t $(DIST)/asan/sysreport-search || exit 1; done
+	@for t in $(ASANTESTS); do echo "== $$t (ASan + UBSan)"; ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) BURNERD_TEST_BIN=$(DIST)/test/srs-burnerd-test $$t $(DIST)/asan/sysreport-search || exit 1; done
 
 install-system: native
 	install -Dm755 $(NATIVE)/srs-gui $(DESTDIR)$(SYSPREFIX)/bin/srs-gui
 	install -Dm755 $(NATIVE)/sysreport-search $(DESTDIR)$(SYSPREFIX)/bin/sysreport-search
 	install -Dm755 srs-root.sh $(DESTDIR)$(SYSPREFIX)/bin/srs-root
 	install -Dm644 srs-root@.service $(DESTDIR)$(SYSPREFIX)/lib/systemd/system/srs-root@.service
+	install -Dm755 $(NATIVE)/srs-burnerd $(DESTDIR)$(SYSPREFIX)/lib/srs/srs-burnerd
+	install -Dm644 srs-burnerd.socket $(DESTDIR)$(SYSPREFIX)/lib/systemd/system/srs-burnerd.socket
+	@mkdir -p $(DESTDIR)$(SYSPREFIX)/lib/systemd/system
+	sed 's|@LIBDIR@|$(SYSPREFIX)/lib|g' srs-burnerd.service.in > $(DESTDIR)$(SYSPREFIX)/lib/systemd/system/srs-burnerd.service
+	chmod 644 $(DESTDIR)$(SYSPREFIX)/lib/systemd/system/srs-burnerd.service
 	install -Dm755 sysreport.sh $(DESTDIR)$(SYSPREFIX)/bin/srs-sysreport
 	install -Dm644 srs.png $(DESTDIR)$(SYSPREFIX)/share/icons/hicolor/256x256/apps/srs.png
 	install -Dm644 data/power-zip-rates.tsv $(DESTDIR)$(SYSPREFIX)/share/srs-sysinfo/power-zip-rates.tsv
@@ -225,4 +274,4 @@ headers: win64 win32
 clean:
 	rm -rf $(DIST)
 
-.PHONY: test-power test-bench test-asan gpu-shaders cuda-ptx guide check-guide check-licence check-mnemonics native install-system all cli-x86_64 cli-i686 cli-aarch64 gui win64 win32 data install headers clean
+.PHONY: burnerd test-burnerd fuzz-burnerd test-power test-bench test-asan gpu-shaders cuda-ptx guide check-guide check-licence check-mnemonics native install-system all cli-x86_64 cli-i686 cli-aarch64 gui win64 win32 data install headers clean

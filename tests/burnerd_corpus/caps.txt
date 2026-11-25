@@ -1,0 +1,1 @@
+{"method":"gpu_capabilities","pci":"0000:03:00.0","wake":false}

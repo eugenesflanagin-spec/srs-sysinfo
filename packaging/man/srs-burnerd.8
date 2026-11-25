@@ -1,0 +1,160 @@
+.TH SRS-BURNERD 8 "2026-11-24" "srs-sysinfo 2.99.0" "System Administration"
+.\" srs-burnerd.8 - SRS Burner's GPU service.
+.\" SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+.SH NAME
+srs-burnerd \- SRS Burner's GPU service (read-only in this version)
+.SH SYNOPSIS
+.B /usr/lib/srs/srs-burnerd
+.br
+.B pkexec /usr/lib/srs/srs-burnerd \-\-setup
+.RB [ \-\-user
+.IR NAME ]
+.br
+.B pkexec /usr/lib/srs/srs-burnerd \-\-remove
+.RB [ \-\-user
+.IR NAME ]
+.br
+.B /usr/lib/srs/srs-burnerd
+.BR \-\-paths " | " \-\-version " | " \-\-help
+.SH DESCRIPTION
+.B srs-burnerd
+is the GPU service of SRS (srs-sysinfo). In plain words: a small program that runs as root in the
+background and answers questions from the SRS window
+.RB ( srs-gui )
+and the command line
+.RB ( "sysreport-search gpu-tune" )
+about the graphics cards. From a later SRS 3.0 build on it will be the only part of SRS that ever changes a
+graphics card's settings (voltage offset, clock offsets, memory clock, power limit), and every safety limit
+will be checked inside it.
+.PP
+.B This version only reads.
+It knows three questions and nothing that writes:
+.TP
+.B status
+its version, protocol version (1.0), the abilities it has
+.RB ( srs-burnerd-v1 ", " gpu-capabilities-v1 ", " gpu-telemetry-v1 ;
+no tuning ability yet) and the word
+.BR read-only .
+.TP
+.B gpu_capabilities
+for every graphics card (or the one named by
+.BR """pci""" ):
+its identity (PCI address and ids), the amdgpu OverDrive values now on the card, the driver's own ranges
+(OD_RANGE, the power-limit range and the factory power limit), whether LACT is running, and, for AMD
+cards with an OverDrive table, SRS Burner's limits: undervolt floor \-150 mV, deepest suggested undervolt
+\-110 mV, core clock ceiling +1000 MHz, suggested clock cap +500 MHz (the defaults; a limits file comes
+in a later build).
+.TP
+.B gpu_telemetry
+live readings: edge and hotspot temperature, power draw, core clock, core voltage, fan speed.
+.PP
+A card the kernel has powered down to save energy is not read (reading it would wake it) unless the
+request says
+.BR """wake"":true" .
+.PP
+Installing SRS never switches the service on. Nothing happens until an administrator runs
+.BR \-\-setup .
+.SH OPTIONS
+.TP
+.B \-\-setup
+Allow a user to ask the service and switch it on: writes the user's number into
+.I /etc/srs-burner/srs-burnerd.conf
+and runs
+.BR "systemctl enable \-\-now srs-burnerd.socket" .
+Must run as root; the usual way is
+.BR "pkexec /usr/lib/srs/srs-burnerd \-\-setup" ,
+which allows the user who typed it. Running it again for another user adds that user.
+If Tux Burner's service is running too, it says so.
+.TP
+.BI \-\-user " NAME"
+With
+.BR \-\-setup :
+the user to allow (default: the user who ran pkexec or sudo). With
+.BR \-\-remove :
+take only this user off the list; the service stays on for the others.
+.TP
+.B \-\-remove
+Switch the service off
+.RB ( "systemctl disable \-\-now srs-burnerd.socket" ", " "systemctl stop srs-burnerd.service" )
+and delete its settings file.
+.TP
+.B \-\-paths
+Print the socket, the settings file and the system folder this program uses, and whether it is a
+release or a test build.
+.TP
+.B \-\-version
+Print the version.
+.TP
+.BR \-h ", " \-\-help
+Print a short help.
+.PP
+Without an option it serves. It is started by systemd through
+.I srs-burnerd.socket
+on the first request; run by hand as root it makes the socket itself.
+.SH WHO MAY ASK
+The socket
+.I /run/srs-burnerd.sock
+is open to everybody (mode 0666) on purpose: the service itself asks the kernel which user is on the
+other end (SO_PEERCRED) and answers only the users in
+.BR allowed_uids .
+With no settings file, or an empty list,
+.B everybody is refused,
+root included. With at least one user listed, root may ask too. If the settings file is not a plain file
+owned by root that only root can change, everybody is refused as well. A refused caller gets one answer
+with a code
+.RB ( not-set-up ", " not-allowed ", " bad-settings )
+and the sentence to show, which names the fix.
+.SH PROTOCOL
+One JSON object per line each way, at most 65536 bytes per request line. Every answer has
+.BR """ok""" ;
+a refusal has
+.B """error"""
+(a plain sentence) and usually
+.BR """code""" .
+Requests are read strictly: one flat object, only the fields the method knows
+.RB ( pci ", " wake ),
+no field twice, nothing after the object. An unknown field or method is refused by name. Every method
+that would change a card (for example
+.BR gpu_apply_voltage_offset )
+is an unknown method in this version. At most 8 connections are served at once; a connection that sends
+nothing for 10 seconds is closed.
+.SH FILES
+.TP
+.I /usr/lib/srs/srs-burnerd
+the program (a fixed, root-owned path; never in a home folder or an AppImage)
+.TP
+.I /usr/lib/systemd/system/srs-burnerd.socket
+.TQ
+.I /usr/lib/systemd/system/srs-burnerd.service
+the systemd units (not enabled by the package). The service runs with no capabilities, no network, a
+read-only file system, no access to home folders and a system-call filter.
+.TP
+.I /etc/srs-burner/srs-burnerd.conf
+the settings file: one line
+.BI "allowed_uids = " "1000[, 1001 ...]" ,
+written by
+.BR \-\-setup .
+.TP
+.I /run/srs-burnerd.sock
+the socket.
+.SH EXIT STATUS
+0 done; 1 it could not be done (the message says why); 2 a wrong option, or not run as root.
+.SH TESTS
+SRS's tests use a separate test build
+.RB ( "make test-burnerd" ,
+compiled with \-DSRS_BURNERD_TEST, never packaged). Only that build reads the test switches
+(SRS_TESTING=1, SRS_TEST_SYSFS_ROOT, SRS_BURNERD_SOCKET, SRS_BURNERD_CONFIG, SRS_BURNERD_SYSTEMCTL),
+and it refuses to run without them. This program ignores all of them.
+.SH SEE ALSO
+.BR srs-gui (1),
+.BR sysreport-search (1),
+.BR srs-root (1),
+.BR systemctl (1),
+.BR pkexec (1)
+.PP
+The SRS User Guide, chapter "GPU Tuning", in
+.IR /usr/share/doc/srs-sysinfo/SRS-User-Guide.pdf .
+.SH COPYRIGHT
+SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+The service's socket rules follow Tux Burner's service (Copyright (C) 2026 Eugene Flanagin,
+GPL-3.0-or-later, a fork of PenguinBurner by jpietek); the code is new C written for SRS.

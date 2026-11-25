@@ -31,7 +31,10 @@ Description: Linux system information viewer inspired by SIV64X
  memory-latency, CPU, GPU and other benchmarks, a command-line report
  search (sysreport-search), a full text system report (srs-sysreport) and
  an optional root-only data collector
- (srs-root, run through pkexec or the srs-root@.service boot unit).
+ (srs-root, run through pkexec or the srs-root@.service boot unit). It also
+ ships srs-burnerd, SRS's GPU service (read-only in this version), which is
+ not enabled by the package: "pkexec /usr/lib/srs/srs-burnerd --setup"
+ switches it on.
  .
  A built-in user guide (PDF and HTML, in /usr/share/doc/srs-sysinfo) explains
  every window, option and item; F1 or the Guide button in each panel opens it

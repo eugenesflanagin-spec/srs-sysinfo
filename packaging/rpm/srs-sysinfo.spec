@@ -11,6 +11,7 @@ Source1:        srs-gui.1
 Source2:        sysreport-search.1
 Source3:        srs-sysreport.1
 Source4:        srs-root.1
+Source5:        srs-burnerd.8
 ExclusiveArch:  x86_64
 
 BuildRequires:  gcc
@@ -118,10 +119,17 @@ export CFLAGS="$CFLAGS -fPIE" LDFLAGS="$LDFLAGS -pie"
 rm -rf %{buildroot}%{_datadir}/licenses
 %if "%{_unitdir}" != "/usr/lib/systemd/system"
 install -Dm644 %{buildroot}/usr/lib/systemd/system/srs-root@.service %{buildroot}%{_unitdir}/srs-root@.service
+%{_unitdir}/srs-burnerd.socket
+%{_unitdir}/srs-burnerd.service
+%dir %{_prefix}/lib/srs
+%{_prefix}/lib/srs/srs-burnerd
+install -Dm644 %{buildroot}/usr/lib/systemd/system/srs-burnerd.socket %{buildroot}%{_unitdir}/srs-burnerd.socket
+install -Dm644 %{buildroot}/usr/lib/systemd/system/srs-burnerd.service %{buildroot}%{_unitdir}/srs-burnerd.service
 rm -rf %{buildroot}/usr/lib/systemd
 %endif
 
 install -Dm644 -t %{buildroot}%{_mandir}/man1 %{SOURCE1} %{SOURCE2} %{SOURCE3} %{SOURCE4}
+install -Dm644 -t %{buildroot}%{_mandir}/man8 %{SOURCE5}
 
 %check
 make CC=gcc test-power
@@ -129,9 +137,12 @@ if command -v python3 >/dev/null 2>&1; then make check-licence; fi
 for f in %{buildroot}%{_datadir}/applications/*.desktop; do desktop-file-validate "$f"; done
 
 # srs-root@.service is a per-user template; the GUI enables it on request,
-# so it is not preset or started here.
+# so it is not preset or started here. srs-burnerd (SRS's GPU service) is
+# switched on only by "pkexec /usr/lib/srs/srs-burnerd --setup": no
+# %%systemd_post here. On removal it is stopped and disabled.
 %preun
 %systemd_preun 'srs-root@*.service'
+%systemd_preun srs-burnerd.socket srs-burnerd.service
 
 %files
 %license LICENSE
@@ -152,6 +163,7 @@ for f in %{buildroot}%{_datadir}/applications/*.desktop; do desktop-file-validat
 %{_mandir}/man1/sysreport-search.1*
 %{_mandir}/man1/srs-sysreport.1*
 %{_mandir}/man1/srs-root.1*
+%{_mandir}/man8/srs-burnerd.8*
 
 %changelog
 * Sun Oct 25 2026 Eugene Flanagin <eflanagin@pm.me> - 1.1.0-1

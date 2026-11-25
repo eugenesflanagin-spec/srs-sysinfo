@@ -1,0 +1,256 @@
+#!/usr/bin/env bash
+# tests/burnerd-test.sh - srs-burnerd, SRS Burner's GPU service (3.0, read-only): its socket, its allowed users, its
+# three read requests, its refusals, --setup / --remove, and the systemd hand-over (socket activation, notify).
+#
+#   tests/burnerd-test.sh SRS-BURNERD-TEST-BUILD [SRS-BURNERD-RELEASE-BUILD]     (make test-burnerd passes both)
+#
+# SAFETY: runs as the normal user. The service runs as its TEST build (-DSRS_BURNERD_TEST) with SRS_TESTING=1, on a
+# made-up /sys, /proc and /run in a scratch folder, with its socket and settings file there too, and a stand-in for
+# systemctl (tests/fake-systemctl.sh). Nothing real is read or written: not /sys, not /run/srs-burnerd.sock, not /etc,
+# not systemd. The release build is only asked to show that it ignores the test switches and refuses to run as a
+# normal user. The made-up tree is fingerprinted before and after. Helper processes are ended by their own PID only.
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+set -u
+BIN=${1:-}
+REL=${2:-}
+[ -x "$BIN" ] || { echo "usage: $0 SRS-BURNERD-TEST-BUILD [SRS-BURNERD-RELEASE-BUILD]"; exit 2; }
+BIN=$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")
+[ -n "$REL" ] && REL=$(cd "$(dirname "$REL")" && pwd)/$(basename "$REL")
+HERE=$(cd "$(dirname "$0")" && pwd)
+CL="python3 -I $HERE/burnerd-client.py"
+TMP=$(mktemp -d)
+chmod 700 "$TMP"
+DPID= NPID=
+cleanup() {
+    [ -n "$DPID" ] && kill "$DPID" 2>/dev/null
+    [ -n "$NPID" ] && kill "$NPID" 2>/dev/null
+    rm -rf "$TMP"
+}
+trap cleanup EXIT
+fail=0
+ok()  { printf '  ok    %s\n' "$*"; }
+bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
+# js FILE EXPR   a Python expression over d (the file's first line as JSON); true = ok. The expressions are this
+# test's own text (eval of trusted test code, never of the service's answer).
+js() { python3 -I -c 'import json,sys
+d = json.loads(open(sys.argv[1], "rb").read().decode("utf-8", "strict").split("\n")[0])
+sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2" 2>/dev/null; }
+jsok() { js "$1" "$2" && ok "$3" || { bad "$3 ($2)"; head -c 1200 "$1"; echo; }; }
+
+# ---------------------------------------------------------------- the made-up machine
+R=$TMP/root
+DRM=$R/sys/class/drm
+mkcard() {   # mkcard N VENDOR DEVICE DRIVER PCI
+    local d=$DRM/card$1/device
+    mkdir -p "$d/power" "$DRM/card$1-DP-1"
+    printf '%s\n' "$2" >"$d/vendor"; printf '%s\n' "$3" >"$d/device"; printf '0x1eae\n' >"$d/subsystem_vendor"; printf '0x8811\n' >"$d/subsystem_device"
+    printf '0xc0\n' >"$d/revision"; printf 'DRIVER=%s\nPCI_SLOT_NAME=%s\n' "$4" "$5" >"$d/uevent"; printf 'active\n' >"$d/power/runtime_status"
+}
+mkcard 0 0x1002 0x7550 amdgpu 0000:03:00.0
+printf 'OD_SCLK_OFFSET:\n300Mhz\nOD_MCLK:\n0: 676Mhz\n1: 1375MHz\nOD_RANGE:\nSCLK_OFFSET:    -500Mhz       1000Mhz\nMCLK:      97Mhz       1500Mhz\nVDDGFX_OFFSET:    -200mv          0mv\nOD_VDDGFX_OFFSET:\n-110mV\n' >"$DRM/card0/device/pp_od_clk_voltage"
+H=$DRM/card0/device/hwmon/hwmon4
+mkdir -p "$H"
+printf '374000000\n' >"$H/power1_cap"; printf '212000000\n' >"$H/power1_cap_min"; printf '374000000\n' >"$H/power1_cap_max"; printf '304000000\n' >"$H/power1_cap_default"
+printf '33000000\n' >"$H/power1_average"; printf 'edge\n' >"$H/temp1_label"; printf '27000\n' >"$H/temp1_input"; printf 'junction\n' >"$H/temp2_label"; printf '31000\n' >"$H/temp2_input"
+printf '700\n' >"$H/in0_input"; printf '63000000\n' >"$H/freq1_input"; printf '589\n' >"$H/fan1_input"
+mkcard 1 0x10de 0x2684 nvidia 0000:01:00.0
+mkcard 2 0x1002 0x744c amdgpu 0000:0b:00.0      # RDNA 3, asleep: the service must not read it
+printf 'suspended\n' >"$DRM/card2/device/power/runtime_status"
+printf 'OD_SCLK:\n0: 500Mhz\n1: 2900Mhz\nOD_MCLK:\n0: 97Mhz\n1: 1249MHz\nOD_VDDGFX_OFFSET:\n0mV\nOD_RANGE:\nSCLK:     500Mhz       5000Mhz\nVDDGFX_OFFSET:    -450mv          0mv\n' >"$DRM/card2/device/pp_od_clk_voltage"
+mkdir -p "$DRM/card9/device"                    # a firmware framebuffer: no PCI device
+mkdir -p "$R/proc/4242" "$R/run" "$TMP/etc" "$TMP/run"
+fingerprint() { (cd "$R" && find . -type f -print0 | sort -z | xargs -0 sha256sum; find . | sort) | sha256sum; }
+FP0=$(fingerprint)
+
+SOCK=$TMP/run/srs-burnerd.sock
+CONF=$TMP/etc/srs-burner/srs-burnerd.conf
+SCLOG=$TMP/systemctl.log
+export SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK SRS_BURNERD_CONFIG=$CONF
+export SRS_BURNERD_SYSTEMCTL=$HERE/fake-systemctl.sh FAKE_SYSTEMCTL_LOG=$SCLOG FAKE_SYSTEMCTL_DIR=$TMP/nonexistent
+ME=$(id -u)
+OTHER=$((ME == 4242 ? 4243 : 4242))
+start() {   # start the test build on $SOCK; waits until it listens
+    "$BIN" "$@" >"$TMP/daemon.log" 2>&1 &
+    DPID=$!
+    for i in $(seq 1 100); do [ -S "$SOCK" ] && return 0; sleep 0.05; done
+    bad "the service did not start"; cat "$TMP/daemon.log"; return 1
+}
+stop() { [ -n "$DPID" ] && { kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; }; DPID=; }
+ask() { $CL ask "$SOCK" "$@"; }
+allow() { mkdir -p "$(dirname "$CONF")"; printf '# test\nallowed_uids = %s\n' "$1" >| "$CONF"; chmod 644 "$CONF"; }
+
+echo "== the release build ignores every test switch"
+if [ -n "$REL" ] && [ -x "$REL" ]; then
+    "$REL" --version | grep -q "read-only" && ! "$REL" --version | grep -q TEST && ok "--version: a release build, read-only" || bad "release --version"
+    "$REL" --paths >"$TMP/rp" 2>&1
+    grep -q "^socket    /run/srs-burnerd.sock$" "$TMP/rp" && grep -q "^settings  /etc/srs-burner/srs-burnerd.conf$" "$TMP/rp" && grep -q "^system    the real /sys$" "$TMP/rp" && grep -q "^build     release$" "$TMP/rp" \
+        && ok "with SRS_TESTING=1 and every test variable set, it still names the real socket, settings file and /sys" || { bad "release --paths"; cat "$TMP/rp"; }
+    if [ "$(id -u)" != 0 ]; then
+        "$REL" >"$TMP/r1" 2>&1; rc=$?
+        [ $rc = 2 ] && grep -q "must run as root" "$TMP/r1" && [ ! -e "$SOCK" ] && ok "run as a normal user: refuses at once (exit 2), no socket made" || { bad "release serve as user: exit $rc"; cat "$TMP/r1"; }
+        "$REL" --setup --user "$(id -un)" >"$TMP/r2" 2>&1; rc=$?
+        [ $rc = 2 ] && grep -q "must run as root" "$TMP/r2" && [ ! -e "$CONF" ] && [ ! -s "$SCLOG" ] && ok "--setup as a normal user: refuses before touching anything" || { bad "release --setup as user: exit $rc"; cat "$TMP/r2"; }
+        "$REL" --remove >"$TMP/r3" 2>&1; rc=$?
+        [ $rc = 2 ] && [ ! -s "$SCLOG" ] && ok "--remove as a normal user: refuses" || bad "release --remove as user: exit $rc"
+    fi
+    if command -v readelf >/dev/null; then
+        readelf -d "$REL" 2>/dev/null | grep -q "BIND_NOW" && readelf -h "$REL" | grep -q "DYN" && readelf -lW "$REL" | grep -q GNU_RELRO \
+            && ok "hardened: PIE, full RELRO (BIND_NOW)" || bad "release build is not PIE + full RELRO"
+        readelf -sW "$REL" | grep -q "__stack_chk_fail" && ok "stack protector" || bad "no stack protector"
+        readelf -sW "$REL" | grep -q "__.*_chk@" && ok "FORTIFY_SOURCE checks are in" || bad "no FORTIFY_SOURCE checks"
+    fi
+else echo "  skip  (no release build named)"; fi
+
+echo "== the test build refuses to run outside a test"
+env -u SRS_TESTING "$BIN" >"$TMP/t1" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "TEST build" "$TMP/t1" && ok "without SRS_TESTING=1: refuses (exit 2)" || { bad "test build without SRS_TESTING: exit $rc"; cat "$TMP/t1"; }
+env -u SRS_TEST_SYSFS_ROOT "$BIN" >"$TMP/t2" 2>&1; rc=$?
+[ $rc = 2 ] && ok "without a made-up /sys: refuses" || bad "test build without a root: exit $rc"
+SRS_TEST_SYSFS_ROOT=/ "$BIN" >"$TMP/t3" 2>&1; rc=$?
+[ $rc = 2 ] && ok "with / as the made-up /sys: refuses" || bad "test build with root /: exit $rc"
+SRS_BURNERD_SOCKET=/run/srs-burnerd.sock "$BIN" >"$TMP/t4" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "never uses the real socket" "$TMP/t4" && ok "with the real socket path: refuses" || { bad "test build with the real socket: exit $rc"; cat "$TMP/t4"; }
+"$BIN" --paths | grep -q "^build     TEST$" && ok "--paths says TEST" || bad "--paths of the test build"
+[ ! -e "$SOCK" ] && ok "none of these made a socket" || bad "a socket was made"
+
+echo "== --setup and --remove (a stand-in for systemctl)"
+"$BIN" --setup --user "$(id -un)" >"$TMP/su" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "set up for user $(id -un)" "$TMP/su" && grep -q "only reads" "$TMP/su" && ok "--setup: exit 0, says it only reads" || { bad "--setup: exit $rc"; cat "$TMP/su"; }
+grep -Eq "^allowed_uids = $ME$" "$CONF" && ok "the settings file lists this user ($ME)" || { bad "settings file"; cat "$CONF"; }
+[ "$(stat -c %a "$CONF")" = 644 ] && ok "the settings file is mode 644" || bad "settings file mode $(stat -c %a "$CONF")"
+grep -qx "fake-systemctl.sh enable --now -- srs-burnerd.socket" "$SCLOG" && ok "it switched on srs-burnerd.socket (enable --now)" || { bad "systemctl call"; cat "$SCLOG"; }
+"$BIN" --setup --user "$(id -un)" >/dev/null 2>&1
+[ "$(grep -c '^allowed_uids' "$CONF")" = 1 ] && grep -Eq "^allowed_uids = $ME$" "$CONF" && ok "a second --setup for the same user changes nothing" || bad "second --setup"
+"$BIN" --setup --user root >"$TMP/su2" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "root is allowed anyway" "$TMP/su2" && ok "--setup --user root: refused" || bad "--setup root: exit $rc"
+"$BIN" --setup --user no-such-user-srs-test >/dev/null 2>&1; rc=$?
+[ $rc = 2 ] && ok "--setup for a user that does not exist: refused" || bad "--setup unknown user: exit $rc"
+env -u PKEXEC_UID -u SUDO_UID "$BIN" --setup >"$TMP/su3" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q -- "--user NAME" "$TMP/su3" && ok "--setup without a user (no pkexec, no sudo): asks for --user" || bad "--setup no user: exit $rc"
+mkdir -p "$R/run"; : >"$R/run/tux-burnerd.sock"
+"$BIN" --setup --user "$(id -un)" >"$TMP/su4" 2>&1
+grep -q "Tux Burner's service is running too" "$TMP/su4" && ok "--setup notices Tux Burner's service" || bad "Tux Burner note"
+rm -f "$R/run/tux-burnerd.sock"
+FP0=$(fingerprint)
+: >"$SCLOG"
+"$BIN" --remove >"$TMP/rm" 2>&1; rc=$?
+[ $rc = 0 ] && [ ! -e "$CONF" ] && ok "--remove: exit 0, settings file gone" || { bad "--remove: exit $rc"; cat "$TMP/rm"; }
+grep -qx "fake-systemctl.sh disable --now -- srs-burnerd.socket" "$SCLOG" && grep -qx "fake-systemctl.sh stop -- srs-burnerd.service" "$SCLOG" && ok "it switched the socket off and stopped the service" || { bad "systemctl calls on --remove"; cat "$SCLOG"; }
+allow "$ME, $OTHER"
+"$BIN" --remove --user "$(id -un)" >/dev/null 2>&1
+grep -Eq "^allowed_uids = $OTHER$" "$CONF" && ok "--remove --user: only that user is taken off the list" || { bad "--remove --user"; cat "$CONF"; }
+
+echo "== the three read requests"
+allow "$ME"
+start || exit 1
+[ "$(stat -c %a "$SOCK")" = 666 ] && ok "the socket is mode 666 (the gate is the caller's user id)" || bad "socket mode $(stat -c %a "$SOCK")"
+ask '{"method":"status"}' >"$TMP/st.json"
+jsok "$TMP/st.json" 'd["ok"] is True and d["result"]["service"] == "srs-burnerd" and d["result"]["protocol_major"] == 1 and d["result"]["mode"] == "read-only" and d["result"]["test_build"] is True' "status: srs-burnerd, protocol 1, read-only, test build"
+jsok "$TMP/st.json" 'd["result"]["capabilities"] == ["srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1"]' "status: only the three read abilities, no tuning ability"
+jsok "$TMP/st.json" 'd["result"]["session"] is None and d["result"]["profile"] is None and d["result"]["version"] == d["result"]["build"]' "status: no session, no profile"
+ask '{"method":"gpu_capabilities"}' >"$TMP/c.json"
+jsok "$TMP/c.json" 'd["ok"] and d["result"]["gpu_count"] == 3 and [g["card"] for g in d["result"]["gpus"]] == ["card0", "card1", "card2"] and d["result"]["lact_running"] is False' "gpu_capabilities: three cards (the framebuffer is not one), LACT not running"
+jsok "$TMP/c.json" 'd["result"]["gpus"][0] == {"index": 0, "card": "card0", "pci": "0000:03:00.0", "vendor": "amd", "asleep": False, "vendor_id": "0x1002", "device_id": "0x7550", "subsystem_vendor_id": "0x1eae", "subsystem_device_id": "0x8811", "revision": "0xc0", "driver": "amdgpu", "overdrive": "offsets", "tuning": "read-only", "voltage_offset": {"current_mv": -110, "range_mv": [-200, 0]}, "sclk_offset": {"current_mhz": 300, "range_mhz": [-500, 1000]}, "sclk_max": {"current_mhz": None, "range_mhz": None}, "mclk_max": {"current_mhz": 1375, "range_mhz": [97, 1500]}, "power_limit": {"current_w": 374, "range_w": [212, 374], "default_w": 304}, "limits": {"voltage_floor_mv": -150, "voltage_floor_source": "default", "suggested_floor_mv": -110, "sclk_ceiling_mhz": 1000, "sclk_ceiling_source": "default", "sclk_suggested_cap_mhz": 500}}' "gpu_capabilities: the AMD card, its ranges and the default limits (-150 / -110 mV, +1000 / +500 MHz)"
+jsok "$TMP/c.json" 'd["result"]["gpus"][1]["vendor"] == "nvidia" and d["result"]["gpus"][1]["limits"] is None and d["result"]["gpus"][1]["overdrive"] == "none"' "the NVIDIA card: listed, no limits (none for NVIDIA yet)"
+jsok "$TMP/c.json" 'd["result"]["gpus"][2]["asleep"] is True and d["result"]["gpus"][2]["overdrive"] == "not-read" and d["result"]["gpus"][2]["voltage_offset"]["current_mv"] is None' "a sleeping card is not read (that would wake it)"
+ask '{"method":"gpu_capabilities","pci":"0000:0B:00.0","wake":true}' >"$TMP/c2.json"
+jsok "$TMP/c2.json" 'len(d["result"]["gpus"]) == 1 and d["result"]["gpus"][0]["asleep"] is False and d["result"]["gpus"][0]["sclk_max"] == {"current_mhz": 2900, "range_mhz": [500, 5000]} and d["result"]["gpus"][0]["voltage_offset"]["range_mv"] == [-450, 0]' "pci + wake: that one card, read (an RDNA 3 table)"
+ask '{"method":"gpu_capabilities","pci":"0000:7f:00.0"}' >"$TMP/c3.json"
+jsok "$TMP/c3.json" 'd["ok"] is False and d["code"] == "no-card" and "0000:7f:00.0" in d["error"]' "a PCI address with no card: no-card"
+ask '{"method":"gpu_telemetry","pci":"0000:03:00.0"}' >"$TMP/t.json"
+jsok "$TMP/t.json" 'd["ok"] and d["result"]["gpus"] == [{"index": 0, "card": "card0", "pci": "0000:03:00.0", "vendor": "amd", "asleep": False, "edge_c": 27.0, "junction_c": 31.0, "power_w": 33.0, "clock_mhz": 63.0, "vddgfx_mv": 700.0, "fan_rpm": 589.0}]' "gpu_telemetry: the live readings"
+ask '{"method":"gpu_telemetry"}' >"$TMP/t2.json"
+jsok "$TMP/t2.json" 'd["result"]["gpus"][2]["asleep"] is True and d["result"]["gpus"][2]["edge_c"] is None' "gpu_telemetry: a sleeping card's sensors are not read"
+printf 'lact\n' >"$R/proc/4242/comm"; : >"$R/run/lactd.sock"
+ask '{"method":"gpu_capabilities"}' >"$TMP/c4.json"
+jsok "$TMP/c4.json" 'd["result"]["lact_running"] is True' "LACT running: seen"
+rm -f "$R/proc/4242/comm" "$R/run/lactd.sock"
+ask '{"method":"status"}' '{"method":"gpu_telemetry"}' '{"method":"status"}' >"$TMP/many"
+[ "$(grep -c '"ok":true' "$TMP/many")" = 3 ] && ok "three requests on one connection, three answers" || { bad "several requests"; cat "$TMP/many"; }
+
+echo "== refusals: what is asked"
+for w in gpu_apply_voltage_offset gpu_apply_clock_offsets gpu_apply_power_limit gpu_apply_memory_clock gpu_apply_fan_curve gpu_apply_zero_rpm \
+         gpu_reset_defaults apply_profile stop_profile set_boot_profile clear_boot_profile tuning_session_begin tuning_session_heartbeat tuning_session_end \
+         gpu_apply_vf_offsets gpu_apply_locked_core_clock set_amd_vddgfx_floor set_amd_sclk_ceiling apply_runtime_spec; do
+    ask "{\"method\":\"$w\",\"gpu_index\":0}" >"$TMP/w.json"
+    js "$TMP/w.json" 'd["ok"] is False and d["code"] == "bad-request" and d["error"].startswith("unknown method")' || { bad "$w was not refused as an unknown method"; cat "$TMP/w.json"; }
+done
+ok "every write method of the design (19) is an unknown method"
+ask '{"method":"status","argv":"--x"}' >"$TMP/u.json"
+jsok "$TMP/u.json" 'd["ok"] is False and d["error"] == "unknown request field: argv"' "an unknown field: refused, named"
+ask '{"method":"gpu_capabilities","gpu_index":0}' >"$TMP/u2.json"
+jsok "$TMP/u2.json" 'd["ok"] is False and "unknown request field: gpu_index" in d["error"]' "Tux Burner's gpu_index field: unknown here"
+ask 'not json' '{"method":"status"}' >"$TMP/u3"
+head -1 "$TMP/u3" | grep -q '"ok":false' && tail -1 "$TMP/u3" | grep -q '"ok":true' && ok "a broken line is refused, the connection goes on" || { bad "broken line"; cat "$TMP/u3"; }
+python3 -I -c 'import sys; sys.stdout.write("{\"method\":\"status\"}" + " " * (65536 - 19) + "\n{\"method\":\"status\"}\n")' >| "$TMP/exact"
+$CL raw "$SOCK" "$TMP/exact" >"$TMP/u4"
+[ "$(grep -c '"ok":true' "$TMP/u4")" = 2 ] && ok "a line of exactly 64 KB is accepted" || { bad "64 KB line"; head -c 300 "$TMP/u4"; }
+python3 -I -c 'import sys; sys.stdout.write("{\"method\":\"status\"}" + " " * (65537 - 19) + "\n")' >| "$TMP/over"
+$CL raw "$SOCK" "$TMP/over" >"$TMP/u5"
+grep -q 'longer than 65536 bytes' "$TMP/u5" && grep -q '^CLOSED$' "$TMP/u5" && ! grep -q '"ok":true' "$TMP/u5" && ok "one byte over 64 KB: refused and the connection closed" || { bad "oversized line"; head -c 300 "$TMP/u5"; }
+head -c 300000 /dev/zero | tr '\0' 'a' >| "$TMP/flood"
+$CL raw "$SOCK" "$TMP/flood" >"$TMP/u6"
+grep -q 'longer than 65536 bytes' "$TMP/u6" && ok "300 KB with no end of line: refused, not stored" || { bad "300 KB line"; head -c 300 "$TMP/u6"; }
+kill -0 "$DPID" 2>/dev/null && ok "the service is still running after all of that" || bad "the service died"
+
+echo "== refusals: who is asking"
+allow "$OTHER"
+ask '{"method":"status"}' >"$TMP/d1.json"
+jsok "$TMP/d1.json" 'd["ok"] is False and d["code"] == "not-allowed" and "not allowed" in d["error"] and "--setup" in d["error"]' "another user on the list: this one is refused (not-allowed), with the fix"
+printf '# nobody\nallowed_uids =\n' >| "$CONF"
+ask '{"method":"status"}' >"$TMP/d2.json"
+jsok "$TMP/d2.json" 'd["ok"] is False and d["code"] == "not-set-up" and "nobody is allowed" in d["error"]' "an empty list: everybody is refused (not-set-up)"
+rm -f "$CONF"
+ask '{"method":"status"}' >"$TMP/d3.json"
+jsok "$TMP/d3.json" 'd["ok"] is False and d["code"] == "not-set-up"' "no settings file: everybody is refused"
+allow "$ME"; chmod 664 "$CONF"
+ask '{"method":"status"}' >"$TMP/d4.json"
+jsok "$TMP/d4.json" 'd["ok"] is False and d["code"] == "bad-settings"' "a settings file others may change: everybody is refused (bad-settings)"
+chmod 644 "$CONF"; printf 'allowed_uids = %s\nallow_everybody = yes\n' "$ME" >| "$CONF"
+ask '{"method":"status"}' >"$TMP/d5.json"
+jsok "$TMP/d5.json" 'd["ok"] is False and d["code"] == "bad-settings"' "a line the service does not know: everybody is refused"
+printf 'allowed_uids = %s, -1\n' "$ME" >| "$CONF"
+ask '{"method":"status"}' >"$TMP/d6.json"
+jsok "$TMP/d6.json" 'd["ok"] is False and d["code"] == "bad-settings"' "a user number that is not one: everybody is refused"
+allow "$ME"; mv "$CONF" "$CONF.real"; ln -s "$CONF.real" "$CONF"
+ask '{"method":"status"}' >"$TMP/d7.json"
+jsok "$TMP/d7.json" 'd["ok"] is False and d["code"] == "bad-settings"' "a settings file that is a symbolic link: everybody is refused"
+rm -f "$CONF"; mv "$CONF.real" "$CONF"
+allow "$OTHER, $ME"
+ask '{"method":"status"}' >"$TMP/d8.json"
+jsok "$TMP/d8.json" 'd["ok"] is True' "this user second on the list: allowed"
+grep -q "refused a connection of user id $ME (not-allowed)" "$TMP/daemon.log" && ok "refusals are logged with the user id" || bad "no refusal in the log"
+
+echo "== connections: idle time, how many at once"
+stop
+SRS_BURNERD_TEST_IDLE_MS=1500 start || exit 1
+t=$($CL idle "$SOCK")
+python3 -I -c "import sys; sys.exit(0 if 1.0 <= $t <= 4.0 else 1)" && ok "a connection that sends nothing is closed after the idle time (${t} s)" || bad "idle connection closed after ${t} s"
+$CL flood "$SOCK" 8 >"$TMP/fl"
+grep -q '"code":"busy"' "$TMP/fl" && ok "8 connections at once: the 9th is told the service is busy" || { bad "9th connection"; cat "$TMP/fl"; }
+sleep 2
+ask '{"method":"status"}' | grep -q '"ok":true' && ok "and after they went away, it answers again" || bad "no answer after the flood"
+stop
+[ ! -e "$SOCK" ] && ok "SIGTERM: it stops and removes its socket" || bad "socket left behind"
+
+echo "== systemd: socket activation and notifications"
+NS=$TMP/notify.sock
+$CL notify "$NS" "$TMP/notify.log" >"$TMP/notify.out" 2>&1 & NPID=$!
+for i in $(seq 1 50); do grep -q ready "$TMP/notify.out" 2>/dev/null && break; sleep 0.05; done
+AS=$TMP/run/activated.sock
+DPID=$(NOTIFY_SOCKET=$NS WATCHDOG_USEC=400000 $CL activate "$AS" -- "$BIN" 2>"$TMP/activated.log")
+for i in $(seq 1 60); do grep -q WATCHDOG "$TMP/notify.log" 2>/dev/null && break; sleep 0.05; done
+grep -q "^READY=1|STATUS=read-only" "$TMP/notify.log" && ok "it tells systemd READY=1" || { bad "no READY=1"; cat "$TMP/notify.log" 2>/dev/null; }
+grep -q "^WATCHDOG=1" "$TMP/notify.log" && ok "and pings the watchdog" || bad "no WATCHDOG=1"
+$CL ask "$AS" '{"method":"status"}' | grep -q '"ok":true' && ok "it serves on the socket systemd handed over" || bad "no answer on the handed-over socket"
+[ ! -e "$SOCK" ] && ok "and makes no socket of its own" || bad "it made its own socket too"
+kill "$DPID" 2>/dev/null; for i in $(seq 1 40); do kill -0 "$DPID" 2>/dev/null || break; sleep 0.05; done; DPID=
+grep -q "^STOPPING=1" "$TMP/notify.log" && ok "STOPPING=1 when it ends" || bad "no STOPPING=1"
+kill "$NPID" 2>/dev/null; NPID=
+
+echo "== nothing was written"
+[ "$(fingerprint)" = "$FP0" ] && ok "the made-up /sys, /proc and /run are byte for byte as before" || bad "the service changed the made-up tree"
+
+[ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
+exit $fail

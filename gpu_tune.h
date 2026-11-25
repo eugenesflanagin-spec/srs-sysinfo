@@ -1,18 +1,20 @@
-/* gpu_tune.h - GPU Tuning, the read-only part (new in SRS 2.6): what a graphics card is set to right now
- * (voltage offset, clock offset, memory clock, power limit), the limits, whether Tux Burner and LACT are there.
+/* gpu_tune.h - GPU Tuning (SRS Burner), the window's and command line's side: what a graphics card is set to right
+ * now (voltage offset, clock offset, memory clock, power limit), the limits, SRS's GPU service and LACT.
  *
- * SRS never writes to a graphics card. Changing a setting is the job of Tux Burner, a separate program whose root
- * service holds the safety limits; this file only READS:
- *   - the kernel's files under /sys (the amdgpu OverDrive table pp_od_clk_voltage, hwmon),
- *   - Tux Burner's service socket, with exactly two read requests ("status" and "gpu_capabilities"); there is no
- *     function here that could send anything else,
+ * Read-only. The window and the command line never write to a graphics card, and from SRS 3.0 on they never will:
+ * changing a setting is the job of srs-burnerd, SRS's own root service (srs_burnerd.c), which holds the safety
+ * limits. In this version srs-burnerd only reads too. This file reads:
+ *   - the kernel's files under /sys (the amdgpu OverDrive table, hwmon), through burner_card.c,
+ *   - srs-burnerd's socket, with exactly two read requests ("status" and "gpu_capabilities"); there is no function
+ *     here that could send anything else,
  *   - whether LACT is running (a file and a process name) and LACT's saved settings file. LACT's service is never
  *     contacted, its file is never written.
+ * Tux Burner's socket is no longer asked (3.0: SRS Burner replaces it).
  *
  * Tests: SRS_TEST_SYSFS_ROOT=<dir> is put in front of /sys, /proc, /run, /etc and /usr (a made-up card);
- * SRS_TUX_BURNER_SOCKET=<path> names the socket (a mock server). In a test with no socket named, the real socket is
- * NOT used; and in the GUI tests (their private bus, SRS_TEST_PRIVATE_BUS, or SRS_TEST_ALIGN_DUMP) without a test
- * root nothing real is read at all: not the card, not the service, not LACT's file.
+ * SRS_BURNERD_SOCKET=<path> names the socket (a test build of srs-burnerd or a mock). In a test with no socket named,
+ * the real socket is NOT used; and in the GUI tests (their private bus, SRS_TEST_PRIVATE_BUS, or SRS_TEST_ALIGN_DUMP)
+ * without a test root nothing real is read at all: not the card, not the service, not LACT's file.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef GPU_TUNE_H
@@ -26,14 +28,14 @@
 #define GTN_MAXGPU 8
 #define GTN_NONE INT_MIN            /* a number the card, the service or LACT does not give */
 
-/* Tux Burner's service, as seen from here */
-enum { GTD_ABSENT,                  /* no socket: the service is not installed or not running */
-       GTD_DOWN,                    /* a socket file, but nobody answers the connection */
-       GTD_DENIED,                  /* the service does not serve this user */
-       GTD_BAD,                     /* no answer in time, or an answer SRS does not understand */
-       GTD_OLD,                     /* answers, but speaks another protocol version or has no tuning support */
-       GTD_RUNNING,
-       GTD_UNCHECKED };             /* tests: a made-up /sys with no socket named - the real one is not asked */
+/* SRS's GPU service (srs-burnerd), as seen from here */
+enum { GSD_ABSENT,                  /* no socket: not set up, or not running */
+       GSD_DOWN,                    /* a socket file, but nobody answers the connection */
+       GSD_DENIED,                  /* the service does not serve this user (or is not set up for anybody) */
+       GSD_BAD,                     /* no answer in time, or an answer SRS does not understand */
+       GSD_OLD,                     /* answers, but speaks another protocol version */
+       GSD_RUNNING,
+       GSD_UNCHECKED };             /* tests: a made-up /sys with no socket named - the real one is not asked */
 
 typedef struct {
     char card[16], pci[16], driver[24], name[128];
@@ -49,15 +51,11 @@ typedef struct {
     int r_sclk_abs[2];                                /* RDNA 3: the range of the highest core clock */
     int cap_w, cap_min_w, cap_max_w, cap_default_w;   /* power limit (hwmon) */
     double edge_c, junction_c, power_w, clock_mhz, vddgfx_mv, fan_rpm;   /* live; -1 = not available */
-    /* Tux Burner's view of this card (its gpu_capabilities answer) */
-    int tb;                         /* the service lists this card */
-    int tb_index;
-    char tb_vendor[16];
-    int tb_floor_mv;                /* the lowest voltage offset the service will write */
-    char tb_floor_source[24], tb_floor_file[160];
-    int tb_vo_mv, tb_r_vo[2], tb_sclk_off, tb_mem_off, tb_r_sclk[2], tb_r_mem[2];
-    int tb_cap_w, tb_cap_min_w, tb_cap_max_w, tb_cap_default_w;
-    int tb_locked;                  /* NVIDIA: the card's clock control is locked */
+    /* srs-burnerd's view of this card (its gpu_capabilities answer) */
+    int svc;                        /* the service lists this card */
+    int svc_floor_mv, svc_suggest_floor_mv;           /* the lowest voltage offset it will write; the deepest it suggests */
+    int svc_ceiling_mhz, svc_suggest_cap_mhz;         /* the highest core clock offset it will write; the suggested cap */
+    char svc_floor_source[24], svc_ceiling_source[24];
     /* LACT's saved values for this card: the active profile, else the base section */
     int lact_have;
     int lact_vo, lact_sclk, lact_mclk_max, lact_cap_w;
@@ -65,16 +63,17 @@ typedef struct {
 } gtune_gpu;
 
 typedef struct {
-    int cli;                        /* tburn-cli is on PATH */
-    char cli_path[300];
-    int daemon;                     /* GTD_* */
-    char socket[108], msg[240];     /* msg: the service's own words when it refused, or why it could not be asked */
-    char version[32], build[32], state[48];
+    int installed;                  /* the service's program is on this system */
+    char program[200];
+    int state;                      /* GSD_* */
+    char socket[108], msg[400];     /* msg: the service's own words when it refused, or why it could not be asked */
+    char code[32];                  /* its refusal code: not-set-up, not-allowed, bad-settings */
+    char version[32], build[32], mode[24];
     int proto_major, proto_minor;
-    int cap_amd;                    /* "amd-tuning-v1" */
-    char missing[160];              /* abilities a search needs that this service does not have yet, "" = none */
+    int test_build;                 /* the service is srs-burnerd's test build (tests only) */
+    char missing[200];              /* abilities tuning will need that this service does not have yet, "" = none */
     int gpu_count;
-} gtune_tb;
+} gtune_svc;
 
 typedef struct {
     int running;                    /* LACT's socket file is there and a lact process is alive */
@@ -88,9 +87,8 @@ typedef struct {
 typedef struct {
     int ngpu;
     int testmode;                   /* a test without a made-up /sys: the real card, service and LACT were NOT read */
-    int asleep_skip;                /* a card is asleep: the service was not asked about the cards (it could wake one) */
     gtune_gpu gpu[GTN_MAXGPU];
-    gtune_tb tb;
+    gtune_svc svc;
     gtune_lact lact;
 } gtune_status;
 
@@ -99,7 +97,8 @@ void gtune_read(gtune_status *st, int wake);
 /* the card shown by default: the first one with tuning controls, else the first; -1 = no graphics card */
 int  gtune_pick(const gtune_status *st);
 int  gtune_find_pci(const gtune_status *st, const char *pci);
-/* could a setting be changed from here (all the pieces in place)? 0 = no, why says the first thing missing */
+/* could a setting be changed from here? Always 0 in this version (srs-burnerd only reads yet); why says the first
+   thing missing, so the steps still to take are named */
 int  gtune_can_write(const gtune_status *st, int idx, char *why, size_t n);
 /* the page / "gpu-tune status" text: one card (idx) or every card (idx < 0) */
 void gtune_render(srs_out *o, const gtune_status *st, int idx);

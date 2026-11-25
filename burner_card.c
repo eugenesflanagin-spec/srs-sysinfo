@@ -1,0 +1,281 @@
+/* burner_card.c - read a graphics card's tuning state from the kernel's files (see burner_card.h). READ ONLY: every
+ * file is opened O_RDONLY; there is no write, no program start, no network.
+ *
+ * Moved here from gpu_tune.c (SRS 2.6) in 3.0 so that the window and srs-burnerd share one reader.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#define _GNU_SOURCE
+#include "burner_card.h"
+
+#include <ctype.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+/* a small file, whole (malloc), NUL-terminated; NULL = missing or unreadable (*err = errno) */
+static char *bc_slurp(const char *path, size_t max, int *err)
+{
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOCTTY | O_NONBLOCK);
+    char *b;
+    size_t n = 0;
+    ssize_t r;
+    if (err) *err = 0;
+    if (fd < 0) { if (err) *err = errno; return NULL; }
+    if (!(b = malloc(max + 1))) { close(fd); return NULL; }
+    while (n < max && (r = read(fd, b + n, max - n)) > 0) n += (size_t)r;
+    close(fd);
+    b[n] = 0;
+    return b;
+}
+
+static int bc_line(const char *path, char *out, size_t n)
+{
+    char *b = bc_slurp(path, 255, NULL);
+    out[0] = 0;
+    if (!b) return 0;
+    b[strcspn(b, "\n")] = 0;
+    snprintf(out, n, "%s", b);
+    free(b);
+    return 1;
+}
+
+static int bc_long(const char *path, long *v)
+{
+    char b[64], *e;
+    if (!bc_line(path, b, sizeof b) || !b[0]) return 0;
+    errno = 0;
+    *v = strtol(b, &e, 0);
+    return !errno && e != b;
+}
+
+int bc_pci_ok(const char *s)
+{
+    static const char shape[] = "hhhh:hh:hh.h";
+    size_t i;
+    if (!s || strlen(s) != sizeof shape - 1) return 0;
+    for (i = 0; shape[i]; i++)
+        if (shape[i] == 'h' ? !isxdigit((unsigned char)s[i]) : s[i] != shape[i]) return 0;
+    return 1;
+}
+
+static int num_after(const char *s, int *out)   /* "  -110mV" / "1: 1375MHz" -> the number before the unit */
+{
+    char *e;
+    long v;
+    while (*s == ' ' || *s == '\t') s++;
+    v = strtol(s, &e, 10);
+    if (e == s || v > 1000000 || v < -1000000) return 0;
+    *out = (int)v;
+    return 1;
+}
+
+/* amdgpu's OverDrive table.
+   RDNA 4:  OD_SCLK_OFFSET: / 300Mhz        OD_MCLK: / 0: 676Mhz / 1: 1375MHz       OD_VDDGFX_OFFSET: / -110mV
+            OD_RANGE: / SCLK_OFFSET: -500Mhz 1000Mhz / MCLK: 97Mhz 1500Mhz / VDDGFX_OFFSET: -200mv 0mv
+   RDNA 3:  OD_SCLK: / 0: 500Mhz / 1: 2900Mhz (lowest and highest core clock, no offset)   OD_MCLK: ...
+            OD_VDDGFX_OFFSET: / 0mV         OD_RANGE: / SCLK: 500Mhz 5000Mhz / MCLK: ... / VDDGFX_OFFSET: -450mv 0mv
+   Older cards list voltage points (OD_VDDC_CURVE:) and have no voltage offset: recognised, not handled yet. */
+void bc_od_parse(bc_card *g, const char *text)
+{
+    char sec[32] = "", line[160];
+    const char *p = text;
+    int newer = 0, older = 0;
+    while (*p) {
+        size_t n = strcspn(p, "\n");
+        snprintf(line, sizeof line, "%.*s", (int)(n < sizeof line - 1 ? n : sizeof line - 1), p);
+        p += n + (p[n] == '\n');
+        if (!strncmp(line, "OD_", 3) && strchr(line, ':') && !strchr(line, ' ')) {
+            snprintf(sec, sizeof sec, "%.*s", (int)strcspn(line, ":"), line);
+            if (!strcmp(sec, "OD_SCLK") || !strcmp(sec, "OD_VDDC_CURVE")) older = 1;
+            continue;
+        }
+        if (!strcmp(sec, "OD_SCLK")) { if (!strncmp(line, "1:", 2)) num_after(line + 2, &g->sclk_max_mhz); }
+        else if (!strcmp(sec, "OD_SCLK_OFFSET")) { if (num_after(line, &g->sclk_off_mhz)) newer = 1; }
+        else if (!strcmp(sec, "OD_VDDGFX_OFFSET")) { if (num_after(line, &g->vo_mv)) newer = 1; }
+        else if (!strcmp(sec, "OD_MCLK")) { if (!strncmp(line, "1:", 2)) num_after(line + 2, &g->mclk_max_mhz); }
+        else if (!strcmp(sec, "OD_RANGE")) {
+            int *r = !strncmp(line, "SCLK_OFFSET:", 12) ? g->r_sclk : !strncmp(line, "MCLK:", 5) ? g->r_mclk : !strncmp(line, "VDDGFX_OFFSET:", 14) ? g->r_vo :
+                     !strncmp(line, "SCLK:", 5) ? g->r_sclk_abs : NULL;
+            const char *q = strchr(line, ':');
+            char *e;
+            if (r && q) {
+                long a = strtol(q + 1, &e, 10), b;
+                if (e != q + 1 && a > -1000000 && a < 1000000) {
+                    while (*e && !isspace((unsigned char)*e)) e++;   /* the unit */
+                    q = e;
+                    b = strtol(q, &e, 10);
+                    if (e != q && b > -1000000 && b < 1000000) { r[0] = (int)a; r[1] = (int)b; }
+                }
+            }
+        }
+    }
+    g->od = newer ? BC_OD_OFFSETS : older ? BC_OD_OLDER : BC_OD_NONE;   /* an offset = a table SRS reads; only points = the older kind */
+    if (g->od != BC_OD_OFFSETS) g->sclk_max_mhz = g->r_sclk_abs[0] = g->r_sclk_abs[1] = BC_NONE;
+}
+
+static int uw_to_w(const char *path)
+{
+    long v;
+    return bc_long(path, &v) && v >= 0 && v < 100000000000L ? (int)((v + 500000) / 1000000) : BC_NONE;
+}
+
+/* the card's hwmon folder ("" = none) */
+static void hwmon_dir(const char *dev, char *dir, size_t n)
+{
+    char p[460];
+    DIR *d;
+    struct dirent *e;
+    dir[0] = 0;
+    snprintf(p, sizeof p, "%s/hwmon", dev);
+    if (!(d = opendir(p))) return;
+    while ((e = readdir(d))) if (!strncmp(e->d_name, "hwmon", 5)) { snprintf(dir, n, "%s/%.60s", p, e->d_name); break; }
+    closedir(d);
+}
+
+static void read_live(bc_card *g, const char *hw)
+{
+    char p[600], lb[32];
+    long v;
+    int i;
+    g->edge_c = g->junction_c = g->power_w = g->clock_mhz = g->vddgfx_mv = g->fan_rpm = -1;
+    if (!hw[0]) return;
+#define HW(f) (snprintf(p, sizeof p, "%s/%s", hw, f), p)
+    for (i = 1; i <= 4; i++) {
+        char f[24];
+        snprintf(f, sizeof f, "temp%d_label", i);
+        if (!bc_line(HW(f), lb, sizeof lb)) continue;
+        snprintf(f, sizeof f, "temp%d_input", i);
+        if (!bc_long(HW(f), &v)) continue;
+        if (!strcmp(lb, "edge")) g->edge_c = (double)v / 1000.0;
+        else if (!strcmp(lb, "junction")) g->junction_c = (double)v / 1000.0;
+    }
+    if (bc_long(HW("power1_average"), &v) || bc_long(HW("power1_input"), &v)) g->power_w = (double)v / 1e6;
+    if (bc_long(HW("freq1_input"), &v)) g->clock_mhz = (double)v / 1e6;
+    if (bc_long(HW("in0_input"), &v)) g->vddgfx_mv = (double)v;
+    if (bc_long(HW("fan1_input"), &v)) g->fan_rpm = (double)v;
+#undef HW
+}
+
+static void hwmon_read(bc_card *g, const char *dev)
+{
+    char dir[520], p[600];
+    hwmon_dir(dev, dir, sizeof dir);
+    read_live(g, dir);
+    if (!dir[0]) return;
+    snprintf(p, sizeof p, "%s/power1_cap", dir);         g->cap_w = uw_to_w(p);
+    snprintf(p, sizeof p, "%s/power1_cap_min", dir);     g->cap_min_w = uw_to_w(p);
+    snprintf(p, sizeof p, "%s/power1_cap_max", dir);     g->cap_max_w = uw_to_w(p);
+    snprintf(p, sizeof p, "%s/power1_cap_default", dir); g->cap_default_w = uw_to_w(p);
+}
+
+static int card_cmp(const void *a, const void *b) { return atoi((const char *)a + 4) - atoi((const char *)b + 4); }
+
+static void devdir(const char *root, const char *card, char *out, size_t n) { snprintf(out, n, "%s/sys/class/drm/%s/device", root, card); }
+
+static int is_asleep(const char *dev)
+{
+    char p[460], line[64];
+    snprintf(p, sizeof p, "%s/power/runtime_status", dev);
+    return bc_line(p, line, sizeof line) && !strcmp(line, "suspended");
+}
+
+int bc_cards(const char *root, bc_card *out, int max, int wake)
+{
+    char dir[300], names[32][16], p[520], dev[400];
+    DIR *d;
+    struct dirent *e;
+    int n = 0, i, got = 0;
+    snprintf(dir, sizeof dir, "%s/sys/class/drm", root);
+    if (!(d = opendir(dir))) return 0;
+    while ((e = readdir(d)) && n < 32) {
+        const char *s = e->d_name + 4;
+        if (strncmp(e->d_name, "card", 4) || !*s || strlen(e->d_name) > 9) continue;
+        while (isdigit((unsigned char)*s)) s++;
+        if (*s) continue;   /* card0-DP-1 is a connector, not a card */
+        snprintf(names[n++], sizeof names[0], "%s", e->d_name);
+    }
+    closedir(d);
+    qsort(names, (size_t)n, sizeof names[0], card_cmp);
+    for (i = 0; i < n && got < max; i++) {
+        bc_card *g = &out[got];
+        char *ue, *od;
+        long v;
+        int err;
+        devdir(root, names[i], dev, sizeof dev);
+        snprintf(p, sizeof p, "%s/vendor", dev);
+        if (!bc_long(p, &v)) continue;   /* a firmware framebuffer and the like: no PCI device behind it */
+        memset(g, 0, sizeof *g);
+        g->vendor_id = (unsigned)v;
+        snprintf(g->card, sizeof g->card, "%s", names[i]);
+        snprintf(p, sizeof p, "%s/device", dev);            if (bc_long(p, &v)) g->device_id = (unsigned)v;
+        snprintf(p, sizeof p, "%s/subsystem_vendor", dev);  if (bc_long(p, &v)) g->sub_vendor = (unsigned)v;
+        snprintf(p, sizeof p, "%s/subsystem_device", dev);  if (bc_long(p, &v)) g->sub_device = (unsigned)v;
+        snprintf(p, sizeof p, "%s/revision", dev);          if (bc_long(p, &v)) g->revision = (unsigned)v;
+        snprintf(p, sizeof p, "%s/uevent", dev);
+        if ((ue = bc_slurp(p, 2048, NULL))) {
+            char *l = ue;
+            while (l && *l) {
+                char *nl = strchr(l, '\n');
+                if (nl) *nl = 0;
+                if (!strncmp(l, "DRIVER=", 7)) snprintf(g->driver, sizeof g->driver, "%s", l + 7);
+                else if (!strncmp(l, "PCI_SLOT_NAME=", 14) && bc_pci_ok(l + 14)) snprintf(g->pci, sizeof g->pci, "%s", l + 14);
+                l = nl ? nl + 1 : NULL;
+            }
+            free(ue);
+        }
+        g->vendor = g->vendor_id == 0x1002 ? "amd" : g->vendor_id == 0x10de ? "nvidia" : g->vendor_id == 0x8086 ? "intel" : "other";
+        g->vo_mv = g->sclk_off_mhz = g->mclk_max_mhz = g->cap_w = g->cap_min_w = g->cap_max_w = g->cap_default_w = BC_NONE;
+        g->sclk_max_mhz = g->r_sclk_abs[0] = g->r_sclk_abs[1] = BC_NONE;
+        g->r_vo[0] = g->r_vo[1] = g->r_sclk[0] = g->r_sclk[1] = g->r_mclk[0] = g->r_mclk[1] = BC_NONE;
+        g->edge_c = g->junction_c = g->power_w = g->clock_mhz = g->vddgfx_mv = g->fan_rpm = -1;
+        g->asleep = !wake && is_asleep(dev);
+        got++;
+        if (g->asleep) continue;   /* reading its sensors or its OverDrive table would wake it */
+        hwmon_read(g, dev);
+        snprintf(p, sizeof p, "%s/pp_od_clk_voltage", dev);
+        if ((od = bc_slurp(p, 16384, &err))) { bc_od_parse(g, od); free(od); }
+        else if (err == EACCES || err == EPERM) g->od = BC_OD_UNREADABLE;
+    }
+    return got;
+}
+
+void bc_live(const char *root, bc_card *c, int wake)
+{
+    char dev[400], dir[520];
+    devdir(root, c->card, dev, sizeof dev);
+    c->asleep = !wake && is_asleep(dev);
+    if (c->asleep) { c->edge_c = c->junction_c = c->power_w = c->clock_mhz = c->vddgfx_mv = c->fan_rpm = -1; return; }
+    hwmon_dir(dev, dir, sizeof dir);
+    read_live(c, dir);
+}
+
+/* ------------------------------------------------------------------ LACT: is its service running */
+static int lact_process(const char *root)
+{
+    char dir[300], p[400], comm[32];
+    DIR *d;
+    struct dirent *e;
+    int hit = 0;
+    snprintf(dir, sizeof dir, "%s/proc", root);
+    if (!(d = opendir(dir))) return 0;
+    while (!hit && (e = readdir(d))) {
+        if (!isdigit((unsigned char)e->d_name[0])) continue;
+        snprintf(p, sizeof p, "%s/%.40s/comm", dir, e->d_name);
+        if (bc_line(p, comm, sizeof comm) && (!strcmp(comm, "lact") || !strncmp(comm, "lactd", 5))) hit = 1;
+    }
+    closedir(d);
+    return hit;
+}
+
+int bc_lact_running(const char *root)
+{
+    char p[400];
+    struct stat sb;
+    snprintf(p, sizeof p, "%s/run/lactd.sock", root);
+    return !stat(p, &sb) && lact_process(root);
+}

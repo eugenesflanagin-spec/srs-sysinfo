@@ -19,12 +19,12 @@ tar xzf srs-sysinfo_$VER.orig.tar.gz
 cd srs-sysinfo-$VER
 if command -v python3 >/dev/null 2>&1; then echo "### licence strings"; make check-licence; fi
 cp -a /pkg/debian debian
-mkdir -p debian/man && cp /pkg/man/*.1 debian/man/
+mkdir -p debian/man && cp /pkg/man/*.1 /pkg/man/*.8 debian/man/
 
 # version + date come from the source, the distro suffix from distros.sh
 DATE=$(release_date "$VER" CHANGELOG.md)
 stamp_debian_changelog debian/changelog "$VER" "$DATE"
-stamp_man "$VER" "$DATE" debian/man/*.1
+stamp_man "$VER" "$DATE" debian/man/*.1 debian/man/*.8
 sed -i "1s/^srs-sysinfo (\([^)]*\)) [^;]*;/srs-sysinfo (\1$SUFFIX) $DIST;/" debian/changelog
 head -1 debian/changelog
 

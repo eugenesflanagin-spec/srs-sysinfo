@@ -1,0 +1,47 @@
+# srs-burnerd.service - SRS Burner's GPU service. Started by srs-burnerd.socket on the first request; never enabled
+# by installing SRS. THIS VERSION ONLY READS (status, card settings and ranges, live readings): it changes nothing.
+# @LIBDIR@ is filled in by "make install-system" (the service's fixed, root-owned path). See man 8 srs-burnerd.
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+[Unit]
+Description=SRS Burner GPU service (srs-burnerd, read-only in this version)
+Documentation=man:srs-burnerd(8)
+Requires=srs-burnerd.socket
+# ordering only: LACT, when it is installed, is up before this service looks at the cards
+After=srs-burnerd.socket lactd.service
+
+[Service]
+Type=notify
+ExecStart=@LIBDIR@/srs/srs-burnerd
+WatchdogSec=30
+Restart=on-failure
+RestartSec=2
+UMask=0077
+# Hardening (design 2.7). This read-only version needs no capability at all and no write access anywhere: it
+# reads /sys, /proc and its settings file in /etc/srs-burner. The write path of a later 3.0 build will need /sys
+# writable (no ProtectKernelTunables) and a few capabilities; those are added then, not now.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM

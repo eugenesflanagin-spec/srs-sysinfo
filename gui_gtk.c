@@ -7752,8 +7752,8 @@ static GtkWidget *build_cat_page(int cat)
                 "Full GPU load for about 20 seconds per back end. Asks first. Back ends that are not installed say so.",
                 "GPU Com_parison...", "gpucompare", "Open the GPU Compute comparison window. Nothing runs until you press Run and confirm."));
             grid_add3(fb, launcher("GPU Tuning", "Shows what the graphics card is set to right now: voltage offset, clock offset, memory clock "
-                "and power limit, the driver's ranges, and whether Tux Burner and LACT are there.",
-                "Only reads; changes nothing on the card. Changing GPU settings needs Tux Burner, a separate program.",
+                "and power limit, the driver's ranges and limits, and the state of SRS's GPU service and LACT.",
+                "Only reads; changes nothing on the card. Changing settings comes in a later version, through SRS's GPU service.",
                 "GPU Tun_ing...", "gputune", "Open the GPU Tuning tab. It only shows; nothing is changed."));
             grid_add3(fb, launcher("SRS Pi", "Works out pi to 128 thousand up to 32 million digits and checks every digit. "
                 "A classic single-thread test; a wrong digit points to an unstable overclock.",

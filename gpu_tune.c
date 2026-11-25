@@ -1,14 +1,12 @@
-/* gpu_tune.c - GPU Tuning, the read-only part (see gpu_tune.h): the card's settings from /sys, Tux Burner's
- * service through its socket (two read requests, nothing else), LACT's state and saved values, and the text / JSON
- * of "sysreport-search gpu-tune status" and the GPU Tuning tab.
- *
- * Written from the description of Tux Burner's protocol (one JSON object per line on a Unix socket); no Tux Burner
- * code is used here. Tux Burner is a separate program (GPL-3.0-or-later); SRS only talks to it.
+/* gpu_tune.c - GPU Tuning (SRS Burner), the read-only side (see gpu_tune.h): the card's settings from /sys (through
+ * burner_card.c), SRS's GPU service srs-burnerd through its socket (two read requests, nothing else), LACT's state and
+ * saved values, and the text / JSON of "sysreport-search gpu-tune status" and the GPU Tuning tab.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "gpu_tune.h"
 #include "bench.h"
+#include "burner_card.h"
 #include "srs.h"
 
 #include <ctype.h>
@@ -26,10 +24,9 @@
 #include <time.h>
 #include <unistd.h>
 
-#define TB_SOCKET "/run/tux-burnerd.sock"
-#define TB_URL "https://github.com/eugenesflanagin-spec/tux-burner"
-#define TB_WAIT_MS 800               /* the longest SRS waits for one answer of the service */
-#define TB_REPLY_MAX (256 * 1024)
+#define BD_SOCKET "/run/srs-burnerd.sock"
+#define BD_WAIT_MS 800               /* the longest SRS waits for one answer of the service */
+#define BD_REPLY_MAX (256 * 1024)
 
 /* ------------------------------------------------------------------ files */
 static const char *t_root(void)
@@ -66,26 +63,6 @@ static char *t_slurp(const char *path, size_t max, size_t *len, int *err)
     b[n] = 0;
     if (len) *len = n;
     return b;
-}
-
-static int t_line(const char *path, char *out, size_t n)
-{
-    char *b = t_slurp(path, 255, NULL, NULL);
-    out[0] = 0;
-    if (!b) return 0;
-    b[strcspn(b, "\n")] = 0;
-    snprintf(out, n, "%s", b);
-    free(b);
-    return 1;
-}
-
-static int t_long(const char *path, long *v)
-{
-    char b[64], *e;
-    if (!t_line(path, b, sizeof b) || !b[0]) return 0;
-    errno = 0;
-    *v = strtol(b, &e, 0);
-    return !errno && e != b;
 }
 
 /* a decimal number, read the same way in every locale (GTK sets the user's, where strtod may want a comma).
@@ -176,21 +153,6 @@ static const char *js_key(const char *v, const char *key)
     return NULL;
 }
 
-/* "a.b.c" below the object at v */
-static const char *js_path(const char *v, const char *path)
-{
-    char k[64];
-    while (v && *path) {
-        size_t n = strcspn(path, ".");
-        if (n >= sizeof k) return NULL;
-        memcpy(k, path, n);
-        k[n] = 0;
-        v = js_key(v, k);
-        path += n + (path[n] == '.');
-    }
-    return v;
-}
-
 static const char *js_at(const char *v, int i)   /* element i of the array at v */
 {
     if (!v) return NULL;
@@ -251,8 +213,8 @@ static int js_has(const char *v, const char *word)
     return 0;
 }
 
-/* ------------------------------------------------------------------ Tux Burner's socket: two read requests, no more */
-enum { TBQ_STATUS, TBQ_CAPABILITIES };
+/* ------------------------------------------------------------------ srs-burnerd's socket: two read requests, no more */
+enum { BDQ_STATUS, BDQ_CAPABILITIES };
 
 static long long now_ms(void)
 {
@@ -262,9 +224,9 @@ static long long now_ms(void)
 }
 
 /* Ask the service one of its two read questions. The request text is built HERE and only here: this function cannot
-   send a write method, and nothing else in SRS opens the socket.
+   send anything else, and nothing else in SRS's window or command line opens the socket.
    0 = an answer line is in *reply (malloc); -1 no socket; -2 nobody answers the connection; -3 no answer in time */
-static int tb_ask(const char *sock, int question, int gpu_index, char **reply)
+static int bd_ask(const char *sock, int question, int wake, char **reply)
 {
     struct sockaddr_un a;
     struct stat st;
@@ -274,8 +236,8 @@ static int tb_ask(const char *sock, int question, int gpu_index, char **reply)
     long long end;
     int fd, n;
     *reply = NULL;
-    if (question == TBQ_STATUS) snprintf(req, sizeof req, "{\"method\":\"status\"}\n");
-    else if (question == TBQ_CAPABILITIES && gpu_index >= 0 && gpu_index < 64) snprintf(req, sizeof req, "{\"method\":\"gpu_capabilities\",\"gpu_index\":%d}\n", gpu_index);
+    if (question == BDQ_STATUS) snprintf(req, sizeof req, "{\"method\":\"status\"}\n");
+    else if (question == BDQ_CAPABILITIES) snprintf(req, sizeof req, "{\"method\":\"gpu_capabilities\"%s}\n", wake ? ",\"wake\":true" : "");
     else return -3;
     if (strlen(sock) >= sizeof a.sun_path) return -1;
     if (stat(sock, &st) || !S_ISSOCK(st.st_mode)) return -1;
@@ -284,7 +246,7 @@ static int tb_ask(const char *sock, int question, int gpu_index, char **reply)
     a.sun_family = AF_UNIX;
     snprintf(a.sun_path, sizeof a.sun_path, "%s", sock);
     if (connect(fd, (struct sockaddr *)&a, sizeof a)) { close(fd); return -2; }
-    end = now_ms() + TB_WAIT_MS;
+    end = now_ms() + BD_WAIT_MS;
     want = strlen(req);
     pf.fd = fd;
     while (len < want) {   /* MSG_NOSIGNAL: a service that answers "not allowed" and hangs up must not kill SRS */
@@ -295,13 +257,13 @@ static int tb_ask(const char *sock, int question, int gpu_index, char **reply)
         pf.events = POLLOUT;
         if ((n = (int)(end - now_ms())) <= 0 || poll(&pf, 1, n) <= 0) { close(fd); return -3; }
     }
-    if (!(buf = malloc(TB_REPLY_MAX + 1))) { close(fd); return -3; }
+    if (!(buf = malloc(BD_REPLY_MAX + 1))) { close(fd); return -3; }
     len = 0;
     for (;;) {
-        ssize_t r = recv(fd, buf + len, TB_REPLY_MAX - len, 0);
+        ssize_t r = recv(fd, buf + len, BD_REPLY_MAX - len, 0);
         if (r > 0) {
             len += (size_t)r;
-            if (memchr(buf, '\n', len) || len >= TB_REPLY_MAX) break;
+            if (memchr(buf, '\n', len) || len >= BD_REPLY_MAX) break;
             continue;
         }
         if (r == 0) break;
@@ -317,254 +279,121 @@ static int tb_ask(const char *sock, int question, int gpu_index, char **reply)
     return 0;
 }
 
-/* the abilities a search will need that today's service may not have yet (design: T2, T3, T4, T5) */
-static const struct { const char *cap, *words; } tb_needs[] = {
+/* the abilities that changing settings will need, which this version's service does not have yet (design 2.10) */
+static const struct { const char *cap, *words; } svc_needs[] = {
+    { "amd-tuning-v1", "changing AMD settings" },
     { "amd-lact-gate-v1", "the LACT check inside the service" },
     { "amd-sclk-ceiling-v1", "a clock ceiling" },
     { "gpu-reset-events-v1", "the reset watch" },
     { "tuning-session-v1", "tuning sessions with automatic return" },
 };
 
-static void tb_find_cli(gtune_tb *tb)
+/* where the packages put the service's program (make install-system: SYSPREFIX/lib/srs) */
+static void svc_find_program(gtune_svc *s)
 {
-    static const char *const names[] = { "tburn-cli", "tux-burner-cli" };
-    const char *path = getenv("PATH"), *p;
+    static const char *const where[] = { "/usr/lib/srs/srs-burnerd", "/usr/local/lib/srs/srs-burnerd" };
+    char p[300];
     size_t k;
-    if (!path) return;
-    for (k = 0; k < 2 && !tb->cli; k++)
-        for (p = path; *p; ) {
-            size_t n = strcspn(p, ":");
-            char f[300];
-            if (n && n < 240) {
-                snprintf(f, sizeof f, "%.*s/%s", (int)n, p, names[k]);
-                if (!access(f, X_OK)) { tb->cli = 1; snprintf(tb->cli_path, sizeof tb->cli_path, "%s", f); break; }
-            }
-            p += n + (p[n] == ':');
-        }
+    for (k = 0; k < sizeof where / sizeof where[0]; k++)
+        if (!access(t_path(p, sizeof p, "%s", where[k]), X_OK)) { s->installed = 1; snprintf(s->program, sizeof s->program, "%s", where[k]); return; }
+    snprintf(s->program, sizeof s->program, "%s", where[0]);   /* named in the set-up command all the same */
 }
 
-static void pair(const char *v, int out[2])
-{
-    out[0] = out[1] = GTN_NONE;
-    js_num(js_at(v, 0), &out[0]);
-    js_num(js_at(v, 1), &out[1]);
-}
-
-/* the same card? The service writes AMD addresses as the kernel does and NVIDIA's with an 8-digit domain */
-static int same_pci(const char *a, const char *b)
-{
-    size_t la = strlen(a), lb = strlen(b);
-    if (la < 7 || lb < 7) return 0;
-    return !strcasecmp(a + (la > 12 ? la - 12 : 0), b + (lb > 12 ? lb - 12 : 0));
-}
-
-static void tb_read(gtune_status *st)
+static void svc_read(gtune_status *st, int wake)
 {
     static long long quiet_until;   /* after an answer that did not come: leave the service alone for a while */
-    gtune_tb *tb = &st->tb;
-    const char *env = getenv("SRS_TUX_BURNER_SOCKET"), *res, *caps;
-    char *line = NULL, err[200];
+    gtune_svc *sv = &st->svc;
+    const char *env = getenv("SRS_BURNERD_SOCKET"), *res, *caps, *gpus, *e;
+    char *line = NULL, err[300], svc_name[32];
     size_t k;
-    int rc, i, count;
-    tb_find_cli(tb);
-    tb->proto_major = tb->proto_minor = GTN_NONE;
-    /* a test must name its mock socket; the real one is never used from a test. A test is: a made-up /sys, the
+    int rc, i;
+    svc_find_program(sv);
+    sv->proto_major = sv->proto_minor = GTN_NONE;
+    /* a test must name its own socket; the real one is never used from a test. A test is: a made-up /sys, the
        private session bus of the GUI tests (tests/private-bus.sh), or the all-items column dump */
     if (!(env && *env) && (t_root()[0] || getenv("SRS_TEST_PRIVATE_BUS") || getenv("SRS_TEST_ALIGN_DUMP"))) {
-        tb->daemon = GTD_UNCHECKED;
-        snprintf(tb->msg, sizeof tb->msg, "test mode: no socket named (SRS_TUX_BURNER_SOCKET), the real service is not asked");
+        sv->state = GSD_UNCHECKED;
+        snprintf(sv->msg, sizeof sv->msg, "test mode: no socket named (SRS_BURNERD_SOCKET), the real service is not asked");
         return;
     }
-    snprintf(tb->socket, sizeof tb->socket, "%s", env && *env ? env : TB_SOCKET);
+    snprintf(sv->socket, sizeof sv->socket, "%s", env && *env ? env : BD_SOCKET);
     if (quiet_until && now_ms() < quiet_until) {
-        tb->daemon = GTD_BAD;
-        snprintf(tb->msg, sizeof tb->msg, "Tux Burner's service did not answer a moment ago; SRS asks again in half a minute");
+        sv->state = GSD_BAD;
+        snprintf(sv->msg, sizeof sv->msg, "SRS's GPU service did not answer a moment ago; SRS asks again in half a minute");
         return;
     }
-    rc = tb_ask(tb->socket, TBQ_STATUS, 0, &line);
-    if (rc == -1) { tb->daemon = GTD_ABSENT; return; }
-    if (rc == -2) { tb->daemon = GTD_DOWN; return; }
+    rc = bd_ask(sv->socket, BDQ_STATUS, 0, &line);
+    if (rc == -1) { sv->state = GSD_ABSENT; return; }
+    if (rc == -2) { sv->state = GSD_DOWN; return; }
     if (rc) {
-        tb->daemon = GTD_BAD;
+        sv->state = GSD_BAD;
         quiet_until = now_ms() + 30000;
-        snprintf(tb->msg, sizeof tb->msg, "Tux Burner's service did not answer within %.1f s", TB_WAIT_MS / 1000.0);
+        snprintf(sv->msg, sizeof sv->msg, "SRS's GPU service did not answer within %.1f s", BD_WAIT_MS / 1000.0);
         return;
     }
     if (!js_true(js_key(line, "ok"))) {
         js_text(js_key(line, "error"), err, sizeof err);
-        tb->daemon = strstr(err, "not allowed") ? GTD_DENIED : GTD_BAD;
-        snprintf(tb->msg, sizeof tb->msg, "%s", err[0] ? err : "an answer SRS does not understand");
+        js_text(js_key(line, "code"), sv->code, sizeof sv->code);
+        sv->state = !strcmp(sv->code, "not-allowed") || !strcmp(sv->code, "not-set-up") || !strcmp(sv->code, "bad-settings") ? GSD_DENIED : GSD_BAD;
+        snprintf(sv->msg, sizeof sv->msg, "%s", err[0] ? err : "an answer SRS does not understand");
         free(line);
         return;
     }
     res = js_key(line, "result");
-    js_text(js_key(res, "version"), tb->version, sizeof tb->version);
-    js_text(js_key(res, "build"), tb->build, sizeof tb->build);
-    js_text(js_key(res, "state"), tb->state, sizeof tb->state);
-    js_num(js_key(res, "protocol_major"), &tb->proto_major);
-    js_num(js_key(res, "protocol_minor"), &tb->proto_minor);
+    js_text(js_key(res, "service"), svc_name, sizeof svc_name);
+    js_text(js_key(res, "version"), sv->version, sizeof sv->version);
+    js_text(js_key(res, "build"), sv->build, sizeof sv->build);
+    js_text(js_key(res, "mode"), sv->mode, sizeof sv->mode);
+    js_num(js_key(res, "protocol_major"), &sv->proto_major);
+    js_num(js_key(res, "protocol_minor"), &sv->proto_minor);
+    sv->test_build = js_true(js_key(res, "test_build"));
     caps = js_key(res, "capabilities");
-    tb->cap_amd = js_has(caps, "amd-tuning-v1");
-    for (k = 0; k < sizeof tb_needs / sizeof tb_needs[0]; k++)
-        if (!js_has(caps, tb_needs[k].cap)) {
-            size_t l = strlen(tb->missing);
-            snprintf(tb->missing + l, sizeof tb->missing - l, "%s%s", l ? "," : "", tb_needs[k].cap);
+    for (k = 0; k < sizeof svc_needs / sizeof svc_needs[0]; k++)
+        if (!js_has(caps, svc_needs[k].cap)) {
+            size_t l = strlen(sv->missing);
+            snprintf(sv->missing + l, sizeof sv->missing - l, "%s%s", l ? "," : "", svc_needs[k].cap);
         }
     /* res and caps point into line: it is freed only after the last look at them (2.6.0: it was freed one line too
        early, which crashed on a PC with the service running and no AMD card) */
-    if (!res || tb->proto_major != 2 || !js_has(caps, "gpu-capabilities-v1")) {
-        tb->daemon = GTD_OLD;
-        if (tb->proto_major == GTN_NONE) snprintf(tb->msg, sizeof tb->msg, "the service's answer names no protocol version");
-        else snprintf(tb->msg, sizeof tb->msg, "the service speaks protocol %d.%d; this SRS knows protocol 2", tb->proto_major, tb->proto_minor == GTN_NONE ? 0 : tb->proto_minor);
+    if (!res || strcmp(svc_name, "srs-burnerd") || sv->proto_major != 1 || !js_has(caps, "gpu-capabilities-v1")) {
+        sv->state = GSD_OLD;
+        if (strcmp(svc_name, "srs-burnerd")) snprintf(sv->msg, sizeof sv->msg, "the program on the socket is not srs-burnerd");
+        else if (sv->proto_major == GTN_NONE) snprintf(sv->msg, sizeof sv->msg, "the service's answer names no protocol version");
+        else snprintf(sv->msg, sizeof sv->msg, "the service speaks protocol %d.%d; this SRS knows protocol 1", sv->proto_major, sv->proto_minor == GTN_NONE ? 0 : sv->proto_minor);
         free(line);
         return;
     }
     free(line);
-    tb->daemon = GTD_RUNNING;
-    /* the service's view of each card it knows, matched to SRS's cards by PCI address. The service numbers the cards
-       its own way, so SRS cannot ask about one card only: while ANY card is asleep it asks about none, because the
-       question could wake the sleeping one (--wake reads everything) */
-    for (i = 0; i < st->ngpu; i++) if (st->gpu[i].asleep) st->asleep_skip = 1;
-    if (st->asleep_skip) return;
-    count = 1;
-    for (i = 0; i < count && i < GTN_MAXGPU; i++) {
-        char pci[40], vendor[16];
-        const char *r;
-        int g, c2, any = 0;
-        for (g = 0; g < st->ngpu; g++) if (!st->gpu[g].asleep && !st->gpu[g].tb) any = 1;
-        if (!any) break;
-        if (tb_ask(tb->socket, TBQ_CAPABILITIES, i, &line)) { quiet_until = now_ms() + 30000; break; }
-        if (!js_true(js_key(line, "ok"))) { free(line); break; }   /* no such card, or none at all */
-        r = js_key(line, "result");
-        if (js_num(js_key(r, "gpu_count"), &c2) && c2 > count) count = c2;
-        tb->gpu_count = count;
-        js_text(js_path(r, "identity.pci_bus_id"), pci, sizeof pci);
-        js_text(js_key(r, "vendor"), vendor, sizeof vendor);
+    sv->state = GSD_RUNNING;
+    /* the service's view of each card, matched to SRS's cards by PCI address. The service itself leaves a sleeping
+       card alone unless asked to wake it (--wake), so one question covers every card */
+    if (bd_ask(sv->socket, BDQ_CAPABILITIES, wake, &line)) { quiet_until = now_ms() + 30000; return; }
+    if (!js_true(js_key(line, "ok"))) { free(line); return; }
+    res = js_key(line, "result");
+    js_num(js_key(res, "gpu_count"), &sv->gpu_count);
+    gpus = js_key(res, "gpus");
+    for (i = 0; (e = js_at(gpus, i)) && i < 64; i++) {
+        char pci[40];
+        const char *lim = js_key(e, "limits");
+        int g;
+        js_text(js_key(e, "pci"), pci, sizeof pci);
         for (g = 0; g < st->ngpu; g++) {
             gtune_gpu *u = &st->gpu[g];
-            const char *pl = js_key(r, "power_limits");
-            if (u->tb || u->asleep || !same_pci(pci, u->pci)) continue;
-            u->tb = 1;
-            u->tb_index = i;
-            snprintf(u->tb_vendor, sizeof u->tb_vendor, "%s", vendor);
-            u->tb_locked = js_true(js_key(r, "locked_clock_control"));
-            js_num(js_key(r, "vddgfx_floor_mv"), &u->tb_floor_mv);
-            js_text(js_key(r, "vddgfx_floor_source"), u->tb_floor_source, sizeof u->tb_floor_source);
-            js_text(js_key(r, "vddgfx_floor_file"), u->tb_floor_file, sizeof u->tb_floor_file);
-            js_num(js_path(r, "voltage_offset.current_mv"), &u->tb_vo_mv);
-            pair(js_path(r, "voltage_offset.range_mv"), u->tb_r_vo);
-            pair(js_path(r, "clock_offset_ranges_mhz.gpc"), u->tb_r_sclk);
-            pair(js_path(r, "clock_offset_ranges_mhz.memory"), u->tb_r_mem);
-            js_num(js_path(r, "clock_offsets_mhz.gpc"), &u->tb_sclk_off);
-            js_num(js_path(r, "clock_offsets_mhz.memory"), &u->tb_mem_off);
-            js_num(js_key(pl, "power_limit_w"), &u->tb_cap_w);
-            js_num(js_key(pl, "power_limit_min_w"), &u->tb_cap_min_w);
-            js_num(js_key(pl, "power_limit_max_w"), &u->tb_cap_max_w);
-            js_num(js_key(pl, "power_limit_default_w"), &u->tb_cap_default_w);
-            if (strcmp(vendor, "amd")) u->tb_floor_mv = GTN_NONE;   /* the voltage floor is an AMD OverDrive rule */
+            if (u->svc || !u->pci[0] || strcasecmp(pci, u->pci)) continue;
+            u->svc = 1;
+            js_num(js_key(lim, "voltage_floor_mv"), &u->svc_floor_mv);
+            js_num(js_key(lim, "suggested_floor_mv"), &u->svc_suggest_floor_mv);
+            js_num(js_key(lim, "sclk_ceiling_mhz"), &u->svc_ceiling_mhz);
+            js_num(js_key(lim, "sclk_suggested_cap_mhz"), &u->svc_suggest_cap_mhz);
+            js_text(js_key(lim, "voltage_floor_source"), u->svc_floor_source, sizeof u->svc_floor_source);
+            js_text(js_key(lim, "sclk_ceiling_source"), u->svc_ceiling_source, sizeof u->svc_ceiling_source);
             break;
         }
-        free(line);
     }
+    free(line);
 }
 
-/* ------------------------------------------------------------------ the card (sysfs) */
-static int num_after(const char *s, int *out)   /* "  -110mV" / "1: 1375MHz" -> the number before the unit */
-{
-    char *e;
-    long v;
-    while (*s == ' ' || *s == '\t') s++;
-    v = strtol(s, &e, 10);
-    if (e == s) return 0;
-    *out = (int)v;
-    return 1;
-}
-
-/* amdgpu's OverDrive table.
-   RDNA 4:  OD_SCLK_OFFSET: / 300Mhz        OD_MCLK: / 0: 676Mhz / 1: 1375MHz       OD_VDDGFX_OFFSET: / -110mV
-            OD_RANGE: / SCLK_OFFSET: -500Mhz 1000Mhz / MCLK: 97Mhz 1500Mhz / VDDGFX_OFFSET: -200mv 0mv
-   RDNA 3:  OD_SCLK: / 0: 500Mhz / 1: 2900Mhz (lowest and highest core clock, no offset)   OD_MCLK: ...
-            OD_VDDGFX_OFFSET: / 0mV         OD_RANGE: / SCLK: 500Mhz 5000Mhz / MCLK: ... / VDDGFX_OFFSET: -450mv 0mv
-   Older cards list voltage points (OD_VDDC_CURVE:) and have no voltage offset: recognised, not handled yet. */
-static void od_parse(gtune_gpu *g, const char *text)
-{
-    char sec[32] = "", line[160];
-    const char *p = text;
-    int newer = 0, older = 0;
-    while (*p) {
-        size_t n = strcspn(p, "\n");
-        snprintf(line, sizeof line, "%.*s", (int)(n < sizeof line - 1 ? n : sizeof line - 1), p);
-        p += n + (p[n] == '\n');
-        if (!strncmp(line, "OD_", 3) && strchr(line, ':') && !strchr(line, ' ')) {
-            snprintf(sec, sizeof sec, "%.*s", (int)strcspn(line, ":"), line);
-            if (!strcmp(sec, "OD_SCLK") || !strcmp(sec, "OD_VDDC_CURVE")) older = 1;
-            continue;
-        }
-        if (!strcmp(sec, "OD_SCLK")) { if (!strncmp(line, "1:", 2)) num_after(line + 2, &g->sclk_max_mhz); }
-        else if (!strcmp(sec, "OD_SCLK_OFFSET")) { if (num_after(line, &g->sclk_off_mhz)) newer = 1; }
-        else if (!strcmp(sec, "OD_VDDGFX_OFFSET")) { if (num_after(line, &g->vo_mv)) newer = 1; }
-        else if (!strcmp(sec, "OD_MCLK")) { if (!strncmp(line, "1:", 2)) num_after(line + 2, &g->mclk_max_mhz); }
-        else if (!strcmp(sec, "OD_RANGE")) {
-            int *r = !strncmp(line, "SCLK_OFFSET:", 12) ? g->r_sclk : !strncmp(line, "MCLK:", 5) ? g->r_mclk : !strncmp(line, "VDDGFX_OFFSET:", 14) ? g->r_vo :
-                     !strncmp(line, "SCLK:", 5) ? g->r_sclk_abs : NULL;
-            const char *q = strchr(line, ':');
-            char *e;
-            if (r && q) {
-                long a = strtol(q + 1, &e, 10), b;
-                if (e != q + 1) {
-                    while (*e && !isspace((unsigned char)*e)) e++;   /* the unit */
-                    q = e;
-                    b = strtol(q, &e, 10);
-                    if (e != q) { r[0] = (int)a; r[1] = (int)b; }
-                }
-            }
-        }
-    }
-    g->od = newer ? 1 : older ? 2 : 0;   /* a voltage or clock offset = a table SRS reads; only points = the older kind */
-    if (g->od != 1) g->sclk_max_mhz = g->r_sclk_abs[0] = g->r_sclk_abs[1] = GTN_NONE;
-}
-
-static int uw_to_w(const char *path)
-{
-    long v;
-    return t_long(path, &v) && v >= 0 ? (int)((v + 500000) / 1000000) : GTN_NONE;
-}
-
-static void hwmon_read(gtune_gpu *g, const char *dev)
-{
-    char dir[400], p[520], lb[32];
-    DIR *d;
-    struct dirent *e;
-    long v;
-    int i;
-    g->edge_c = g->junction_c = g->power_w = g->clock_mhz = g->vddgfx_mv = g->fan_rpm = -1;
-    snprintf(dir, sizeof dir, "%s/hwmon", dev);
-    if (!(d = opendir(dir))) return;
-    dir[0] = 0;
-    while ((e = readdir(d))) if (!strncmp(e->d_name, "hwmon", 5)) { snprintf(dir, sizeof dir, "%s/hwmon/%.60s", dev, e->d_name); break; }
-    closedir(d);
-    if (!dir[0]) return;
-#define HW(f) (snprintf(p, sizeof p, "%s/%s", dir, f), p)
-    g->cap_w = uw_to_w(HW("power1_cap"));
-    g->cap_min_w = uw_to_w(HW("power1_cap_min"));
-    g->cap_max_w = uw_to_w(HW("power1_cap_max"));
-    g->cap_default_w = uw_to_w(HW("power1_cap_default"));
-    for (i = 1; i <= 4; i++) {
-        char f[24];
-        snprintf(f, sizeof f, "temp%d_label", i);
-        if (!t_line(HW(f), lb, sizeof lb)) continue;
-        snprintf(f, sizeof f, "temp%d_input", i);
-        if (!t_long(HW(f), &v)) continue;
-        if (!strcmp(lb, "edge")) g->edge_c = (double)v / 1000.0;
-        else if (!strcmp(lb, "junction")) g->junction_c = (double)v / 1000.0;
-    }
-    if (t_long(HW("power1_average"), &v) || t_long(HW("power1_input"), &v)) g->power_w = (double)v / 1e6;
-    if (t_long(HW("freq1_input"), &v)) g->clock_mhz = (double)v / 1e6;
-    if (t_long(HW("in0_input"), &v)) g->vddgfx_mv = (double)v;
-    if (t_long(HW("fan1_input"), &v)) g->fan_rpm = (double)v;
-#undef HW
-}
-
+/* ------------------------------------------------------------------ the card (sysfs, through burner_card.c) */
 /* the card's name: libdrm's amdgpu.ids ("7550,\tC0,\tAMD Radeon RX 9070 XT"), else pci.ids, else the IDs */
 static void card_name(gtune_gpu *g)
 {
@@ -601,89 +430,37 @@ static void card_name(gtune_gpu *g)
     }
 }
 
-static int card_cmp(const void *a, const void *b) { return atoi((const char *)a + 4) - atoi((const char *)b + 4); }
-
 static void cards_read(gtune_status *st, int wake)
 {
-    char dir[300], names[32][16], p[520], dev[400], line[64];
-    DIR *d;
-    struct dirent *e;
-    int n = 0, i;
-    if (!(d = opendir(t_path(dir, sizeof dir, "/sys/class/drm")))) return;
-    while ((e = readdir(d)) && n < 32) {
-        const char *s = e->d_name + 4;
-        if (strncmp(e->d_name, "card", 4) || !*s || strlen(e->d_name) > 9) continue;
-        while (isdigit((unsigned char)*s)) s++;
-        if (*s) continue;   /* card0-DP-1 is a connector, not a card */
-        snprintf(names[n++], sizeof names[0], "%s", e->d_name);
-    }
-    closedir(d);
-    qsort(names, (size_t)n, sizeof names[0], card_cmp);
-    for (i = 0; i < n && st->ngpu < GTN_MAXGPU; i++) {
-        gtune_gpu *g = &st->gpu[st->ngpu];
-        char *ue, *od;
-        long v;
-        int err;
-        snprintf(dev, sizeof dev, "%s/%s/device", dir, names[i]);
-        snprintf(p, sizeof p, "%s/vendor", dev);
-        if (!t_long(p, &v)) continue;   /* a firmware framebuffer and the like: no PCI device behind it */
+    bc_card c[GTN_MAXGPU];
+    int n = bc_cards(t_root(), c, GTN_MAXGPU, wake), i;
+    for (i = 0; i < n; i++) {
+        gtune_gpu *g = &st->gpu[st->ngpu++];
         memset(g, 0, sizeof *g);
-        g->vendor_id = (unsigned)v;
-        snprintf(g->card, sizeof g->card, "%s", names[i]);
-        snprintf(p, sizeof p, "%s/device", dev);            if (t_long(p, &v)) g->device_id = (unsigned)v;
-        snprintf(p, sizeof p, "%s/subsystem_vendor", dev);  if (t_long(p, &v)) g->sub_vendor = (unsigned)v;
-        snprintf(p, sizeof p, "%s/subsystem_device", dev);  if (t_long(p, &v)) g->sub_device = (unsigned)v;
-        snprintf(p, sizeof p, "%s/revision", dev);          if (t_long(p, &v)) g->revision = (unsigned)v;
-        snprintf(p, sizeof p, "%s/uevent", dev);
-        if ((ue = t_slurp(p, 2048, NULL, NULL))) {
-            char *l = ue;
-            while (l && *l) {
-                char *nl = strchr(l, '\n');
-                if (nl) *nl = 0;
-                if (!strncmp(l, "DRIVER=", 7)) snprintf(g->driver, sizeof g->driver, "%s", l + 7);
-                else if (!strncmp(l, "PCI_SLOT_NAME=", 14)) snprintf(g->pci, sizeof g->pci, "%s", l + 14);
-                l = nl ? nl + 1 : NULL;
-            }
-            free(ue);
-        }
-        g->vendor = g->vendor_id == 0x1002 ? "amd" : g->vendor_id == 0x10de ? "nvidia" : g->vendor_id == 0x8086 ? "intel" : "other";
-        g->vo_mv = g->sclk_off_mhz = g->mclk_max_mhz = g->cap_w = g->cap_min_w = g->cap_max_w = g->cap_default_w = GTN_NONE;
-        g->sclk_max_mhz = g->r_sclk_abs[0] = g->r_sclk_abs[1] = GTN_NONE;
-        g->r_vo[0] = g->r_vo[1] = g->r_sclk[0] = g->r_sclk[1] = g->r_mclk[0] = g->r_mclk[1] = GTN_NONE;
-        g->tb_floor_mv = g->tb_vo_mv = g->tb_sclk_off = g->tb_mem_off = g->tb_cap_w = g->tb_cap_min_w = g->tb_cap_max_w = g->tb_cap_default_w = GTN_NONE;
-        g->tb_r_vo[0] = g->tb_r_vo[1] = g->tb_r_sclk[0] = g->tb_r_sclk[1] = g->tb_r_mem[0] = g->tb_r_mem[1] = GTN_NONE;
+        memcpy(g->card, c[i].card, sizeof g->card);
+        memcpy(g->pci, c[i].pci, sizeof g->pci);
+        memcpy(g->driver, c[i].driver, sizeof g->driver);
+        g->vendor_id = c[i].vendor_id; g->device_id = c[i].device_id; g->sub_vendor = c[i].sub_vendor;
+        g->sub_device = c[i].sub_device; g->revision = c[i].revision;
+        g->vendor = c[i].vendor;
+        g->asleep = c[i].asleep;
+        g->od = c[i].od;
+        g->vo_mv = c[i].vo_mv; g->sclk_off_mhz = c[i].sclk_off_mhz; g->mclk_max_mhz = c[i].mclk_max_mhz; g->sclk_max_mhz = c[i].sclk_max_mhz;
+        memcpy(g->r_vo, c[i].r_vo, sizeof g->r_vo);
+        memcpy(g->r_sclk, c[i].r_sclk, sizeof g->r_sclk);
+        memcpy(g->r_mclk, c[i].r_mclk, sizeof g->r_mclk);
+        memcpy(g->r_sclk_abs, c[i].r_sclk_abs, sizeof g->r_sclk_abs);
+        g->cap_w = c[i].cap_w; g->cap_min_w = c[i].cap_min_w; g->cap_max_w = c[i].cap_max_w; g->cap_default_w = c[i].cap_default_w;
+        g->edge_c = c[i].edge_c; g->junction_c = c[i].junction_c; g->power_w = c[i].power_w;
+        g->clock_mhz = c[i].clock_mhz; g->vddgfx_mv = c[i].vddgfx_mv; g->fan_rpm = c[i].fan_rpm;
+        g->svc_floor_mv = g->svc_suggest_floor_mv = g->svc_ceiling_mhz = g->svc_suggest_cap_mhz = GTN_NONE;
         g->lact_vo = g->lact_sclk = g->lact_mclk_max = g->lact_cap_w = GTN_NONE;
         g->lact_matches = -1;
-        g->edge_c = g->junction_c = g->power_w = g->clock_mhz = g->vddgfx_mv = g->fan_rpm = -1;
         card_name(g);
-        snprintf(p, sizeof p, "%s/power/runtime_status", dev);
-        g->asleep = t_line(p, line, sizeof line) && !strcmp(line, "suspended") && !wake;
-        st->ngpu++;
-        if (g->asleep) continue;   /* reading its sensors or its OverDrive table would wake it */
-        hwmon_read(g, dev);
-        snprintf(p, sizeof p, "%s/pp_od_clk_voltage", dev);
-        if ((od = t_slurp(p, 16384, NULL, &err))) { od_parse(g, od); free(od); }
-        else if (err == EACCES || err == EPERM) g->od = -1;
     }
 }
 
 /* ------------------------------------------------------------------ LACT: is it running, and what has it saved */
-static int lact_process(void)
-{
-    char dir[300], p[400], comm[32];
-    DIR *d = opendir(t_path(dir, sizeof dir, "/proc"));
-    struct dirent *e;
-    int hit = 0;
-    if (!d) return 0;
-    while (!hit && (e = readdir(d))) {
-        if (!isdigit((unsigned char)e->d_name[0])) continue;
-        snprintf(p, sizeof p, "%s/%.40s/comm", dir, e->d_name);
-        if (t_line(p, comm, sizeof comm) && (!strcmp(comm, "lact") || !strncmp(comm, "lactd", 5))) hit = 1;
-    }
-    closedir(d);
-    return hit;
-}
-
 static void unquote(char *s)
 {
     size_t n;
@@ -764,11 +541,10 @@ static void lact_parse(gtune_status *st, const char *text)
 static void lact_read(gtune_status *st)
 {
     gtune_lact *L = &st->lact;
-    char p[400], *t;
-    struct stat sb;
+    char *t;
     size_t len = 0;
     int g;
-    L->running = !stat(t_path(p, sizeof p, "/run/lactd.sock"), &sb) && lact_process();
+    L->running = bc_lact_running(t_root());
     t_path(L->config, sizeof L->config, "/etc/lact/config.yaml");
     if ((t = t_slurp(L->config, 1024 * 1024, &len, NULL))) {
         L->config_read = 1;
@@ -793,20 +569,20 @@ void gtune_read(gtune_status *st, int wake)
 {
     memset(st, 0, sizeof *st);
     /* SRS's own GUI tests (their private bus, the all-items column dump) show this page too. Unless such a test brings
-       a made-up /sys, nothing real is read: not the card, not Tux Burner's service, not LACT's settings file */
+       a made-up /sys, nothing real is read: not the card, not SRS's GPU service, not LACT's settings file */
     if (!t_root()[0] && (getenv("SRS_TEST_PRIVATE_BUS") || getenv("SRS_TEST_ALIGN_DUMP"))) {
         st->testmode = 1;
-        st->tb.daemon = GTD_UNCHECKED;
-        st->tb.proto_major = st->tb.proto_minor = GTN_NONE;
-        snprintf(st->tb.msg, sizeof st->tb.msg, "test mode: the real graphics card, Tux Burner's service and LACT are not read");
+        st->svc.state = GSD_UNCHECKED;
+        st->svc.proto_major = st->svc.proto_minor = GTN_NONE;
+        snprintf(st->svc.msg, sizeof st->svc.msg, "test mode: the real graphics card, SRS's GPU service and LACT are not read");
         return;
     }
     cards_read(st, wake);
-    tb_read(st);
+    svc_read(st, wake);
     lact_read(st);
 }
 
-static int has_controls(const gtune_gpu *g) { return g->od == 1 || g->tb; }
+static int has_controls(const gtune_gpu *g) { return g->od == 1; }
 
 int gtune_pick(const gtune_status *st)
 {
@@ -823,39 +599,41 @@ int gtune_find_pci(const gtune_status *st, const char *pci)
 }
 
 /* is ability k missing for this card? The abilities named amd-... are about AMD cards only */
-static int missing_for(const gtune_tb *tb, const gtune_gpu *g, size_t k)
+static int missing_for(const gtune_svc *sv, const gtune_gpu *g, size_t k)
 {
-    if (!strstr(tb->missing, tb_needs[k].cap)) return 0;
-    return strncmp(tb_needs[k].cap, "amd-", 4) || !g || !strcmp(g->tb ? g->tb_vendor : g->vendor, "amd");
+    if (sv->state != GSD_RUNNING || !strstr(sv->missing, svc_needs[k].cap)) return 0;
+    return strncmp(svc_needs[k].cap, "amd-", 4) || !g || !strcmp(g->vendor, "amd");
 }
 
 /* the missing abilities, in words ("" = none) */
-static void missing_words(const gtune_tb *tb, const gtune_gpu *g, char *out, size_t n)
+static void missing_words(const gtune_svc *sv, const gtune_gpu *g, char *out, size_t n)
 {
     size_t k, o = 0;
     out[0] = 0;
-    for (k = 0; k < sizeof tb_needs / sizeof tb_needs[0]; k++)
-        if (missing_for(tb, g, k) && o < n) o += (size_t)snprintf(out + o, n - o, "%s%s", o ? ", " : "", tb_needs[k].words);
+    for (k = 0; k < sizeof svc_needs / sizeof svc_needs[0]; k++)
+        if (missing_for(sv, g, k) && o < n) o += (size_t)snprintf(out + o, n - o, "%s%s", o ? ", " : "", svc_needs[k].words);
 }
 
 int gtune_can_write(const gtune_status *st, int idx, char *why, size_t n)
 {
-    const gtune_tb *tb = &st->tb;
+    const gtune_svc *sv = &st->svc;
     const gtune_gpu *g = idx >= 0 && idx < st->ngpu ? &st->gpu[idx] : NULL;
-    char m[200];
+    char m[240];
     why[0] = 0;
     if (!g) snprintf(why, n, "no graphics card found");
     else if (g->asleep) snprintf(why, n, "the card is asleep (powered down by the kernel)");
-    else if (!tb->cli) snprintf(why, n, "Tux Burner is not installed (tburn-cli is not on PATH)");
-    else if (tb->daemon == GTD_ABSENT || tb->daemon == GTD_DOWN) snprintf(why, n, "Tux Burner's service is not running");
-    else if (tb->daemon == GTD_DENIED) snprintf(why, n, "Tux Burner's service does not serve this user: %s", tb->msg);
-    else if (tb->daemon == GTD_OLD) snprintf(why, n, "Tux Burner's service is a version this SRS cannot use: %s", tb->msg);
-    else if (tb->daemon != GTD_RUNNING) snprintf(why, n, "%s", tb->msg[0] ? tb->msg : "Tux Burner's service could not be asked");
-    else if (st->asleep_skip) snprintf(why, n, "a graphics card is asleep, so Tux Burner's service was not asked about the cards");
-    else if (!g->tb) snprintf(why, n, "Tux Burner's service has no controls for this card");
-    else if (!strcmp(g->tb_vendor, "amd") && !tb->cap_amd) snprintf(why, n, "this Tux Burner has no AMD tuning support");
-    else { missing_words(tb, g, m, sizeof m); if (m[0]) snprintf(why, n, "needs a newer Tux Burner for: %s", m); }
-    return !why[0];
+    else if (sv->state == GSD_ABSENT && !sv->installed) snprintf(why, n, "SRS's GPU service (srs-burnerd) is not installed");
+    else if (sv->state == GSD_ABSENT || sv->state == GSD_DOWN) snprintf(why, n, "SRS's GPU service (srs-burnerd) is not set up or not running");
+    else if (sv->state == GSD_DENIED) snprintf(why, n, "SRS's GPU service does not serve this user: %s", sv->msg);
+    else if (sv->state == GSD_OLD) snprintf(why, n, "SRS's GPU service is a version this SRS cannot use: %s", sv->msg);
+    else if (sv->state != GSD_RUNNING) snprintf(why, n, "%s", sv->msg[0] ? sv->msg : "SRS's GPU service could not be asked");
+    else if (!g->svc) snprintf(why, n, "SRS's GPU service has no controls for this card");
+    else {
+        missing_words(sv, g, m, sizeof m);
+        if (m[0]) snprintf(why, n, "this version of SRS's GPU service only reads (not yet: %s)", m);
+        else snprintf(why, n, "this version of SRS has no controls that change a setting yet");
+    }
+    return 0;   /* phase 2 of SRS 3.0: nothing here can change a card, whatever a service says it can do */
 }
 
 /* ------------------------------------------------------------------ text (the tab and "gpu-tune status") */
@@ -876,31 +654,26 @@ static void range(char *b, size_t n, const int r[2], const char *unit, int sign)
     }
 }
 
-static const char *tb_state_words(const char *s)
-{
-    if (!strcmp(s, "idle")) return "idle";
-    if (!strncmp(s, "runtime_profile_running", 23)) return "a Tux Burner profile is active";
-    if (!strncmp(s, "auto_uv_scan_running", 20)) return "a search is running";
-    if (!strncmp(s, "profile_verification_running", 28)) return "a profile check is running";
-    return s;
-}
-
-/* one line each: Tux Burner, LACT */
+/* one line each: SRS's GPU service, LACT */
 static void render_programs(srs_out *o, const gtune_status *st)
 {
-    const gtune_tb *tb = &st->tb;
+    const gtune_svc *sv = &st->svc;
     const gtune_lact *L = &st->lact;
     char b[400];
-    switch (tb->daemon) {
-    case GTD_RUNNING: snprintf(b, sizeof b, "%s running (%s)", tb->version[0] ? tb->version : "version not given", tb_state_words(tb->state)); break;
-    case GTD_ABSENT: snprintf(b, sizeof b, "%s", tb->cli ? "installed; its service is not running" : "not installed"); break;
-    case GTD_DOWN: snprintf(b, sizeof b, "installed; its service does not answer (not running)"); break;
-    case GTD_DENIED: snprintf(b, sizeof b, "its service does not serve this user"); break;
-    case GTD_OLD: snprintf(b, sizeof b, "%s running, but a version this SRS cannot use", tb->version[0] ? tb->version : "a service is"); break;
-    case GTD_UNCHECKED: snprintf(b, sizeof b, "not asked (test mode)"); break;
-    default: snprintf(b, sizeof b, "its service gave no usable answer"); break;
+    switch (sv->state) {
+    case GSD_RUNNING: snprintf(b, sizeof b, "srs-burnerd %s running (%s%s)", sv->version[0] ? sv->version : "(version not given)",
+                               !strcmp(sv->mode, "read-only") ? "read-only in this version" : sv->mode[0] ? sv->mode : "mode not given",
+                               sv->test_build ? ", TEST BUILD" : ""); break;
+    case GSD_ABSENT: snprintf(b, sizeof b, "%s", sv->installed ? "installed, not set up (or not running)" : "not installed"); break;
+    case GSD_DOWN: snprintf(b, sizeof b, "set up, but it does not answer (not running)"); break;
+    case GSD_DENIED: snprintf(b, sizeof b, "%s", !strcmp(sv->code, "not-set-up") ? "running, but not set up for any user" :
+                                             !strcmp(sv->code, "bad-settings") ? "running, but its settings file is not safe, so it lets nobody in" :
+                                             "running, but it does not serve this user"); break;
+    case GSD_OLD: snprintf(b, sizeof b, "%s running, but a version this SRS cannot use", sv->version[0] ? sv->version : "a service is"); break;
+    case GSD_UNCHECKED: snprintf(b, sizeof b, "not asked (test mode)"); break;
+    default: snprintf(b, sizeof b, "it gave no usable answer"); break;
     }
-    so_kv(o, "Tux Burner", tb->daemon == GTD_RUNNING ? C_GREEN : tb->daemon == GTD_ABSENT && !tb->cli ? C_GRAY : C_ORANGE, b);
+    so_kv(o, "GPU Service", sv->state == GSD_RUNNING ? C_GREEN : sv->state == GSD_ABSENT && !sv->installed ? C_GRAY : C_ORANGE, b);
     if (L->running && L->has_profile) snprintf(b, sizeof b, "running, active profile \"%s\"%s", L->profile, L->auto_switch ? " (LACT switches profiles by itself)" : "");
     else if (L->running) snprintf(b, sizeof b, "running%s", L->config_read ? ", no profile selected (its base settings apply)" : "");
     else snprintf(b, sizeof b, "%s", L->config_read ? "not running (settings file found)" : "not running");
@@ -911,14 +684,14 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
 {
     static const int tabs[] = { 250 };
     const gtune_gpu *g = &st->gpu[idx];
-    const gtune_tb *tb = &st->tb;
+    const gtune_svc *sv = &st->svc;
     const gtune_lact *L = &st->lact;
-    char b[500], a[80], c[240];
+    char b[700], a[80], c[240];
     so_tabs(o, tabs, 1);
     so_head(o, g->name);
     so_kvf(o, "Card", C_VALUE, "%s, PCI %s, driver %s", g->card, g->pci[0] ? g->pci : "-", g->driver[0] ? g->driver : "none");
     render_programs(o, st);
-    if (g->tb) so_kvf(o, "Settings Back End", C_VALUE, "Tux Burner %s", !strcmp(g->tb_vendor, "amd") ? "AMD (OverDrive)" : !strcmp(g->tb_vendor, "nvidia") ? "NVIDIA" : g->tb_vendor);
+    if (g->svc && g->od == 1) so_kv(o, "Settings Back End", C_VALUE, "SRS's GPU service (srs-burnerd), AMD OverDrive, read-only");
     so_par(o);
 
     if (g->asleep) {
@@ -936,27 +709,20 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
         if (g->sclk_max_mhz != GTN_NONE) { val(b, sizeof b, g->sclk_max_mhz, "MHz", 0); so_kv(o, "  Core Clock (Highest)", C_VALUE, b); }
         val(b, sizeof b, g->mclk_max_mhz, "MHz", 0);
         so_kv(o, "  Memory Clock (Highest)", C_VALUE, b);
-    } else if (g->tb) {   /* no table of its own to read (NVIDIA): the values the service reports */
-        val(b, sizeof b, g->tb_sclk_off, "MHz", 1);
-        so_kv(o, "  Core Clock Offset", C_VALUE, b);
-        val(b, sizeof b, g->tb_mem_off, "MHz", 1);
-        so_kv(o, "  Memory Clock Offset", C_VALUE, b);
-        if (g->tb_vo_mv != GTN_NONE) { val(b, sizeof b, g->tb_vo_mv, "mV", 1); so_kv(o, "  Voltage Offset", C_VALUE, b); }
-        if (g->tb_locked) so_kv(o, "  Clock Control", C_ORANGE, "locked by the card");
     }
-    if (g->cap_w != GTN_NONE || g->tb_cap_w != GTN_NONE) {
-        val(b, sizeof b, g->cap_w != GTN_NONE ? g->cap_w : g->tb_cap_w, "W", 0);
+    if (g->cap_w != GTN_NONE) {
+        val(b, sizeof b, g->cap_w, "W", 0);
         so_kv(o, "  Power Limit", C_VALUE, b);
     }
-    if (g->od != 1 && !g->tb) {
+    if (g->od != 1) {
         if (g->od == 2) so_note(o, "  This card uses the older OverDrive table (clock and voltage points). SRS does not support it yet.");
         else if (g->od == -1) so_note(o, "  The card's OverDrive table is there but cannot be read by this user.");
         else if (!strcmp(g->vendor, "amd"))
             so_note(o, "  This card has no OverDrive controls SRS can use here. On AMD cards OverDrive is switched on with the kernel "
                        "option amdgpu.ppfeaturemask; without it the driver shows no tuning table.");
         else if (!strcmp(g->vendor, "nvidia"))
-            so_note(o, "  NVIDIA cards have no settings SRS can read by itself. With Tux Burner's service running, its NVIDIA back end "
-                       "reports them here.");
+            so_note(o, "  NVIDIA cards have no settings SRS can read by itself. NVIDIA support in SRS's GPU service is planned for a "
+                       "later version.");
         else so_note(o, "  Tuning this kind of card is not supported yet. The page stays read-only.");
     }
     if (L->running && g->lact_have) {
@@ -981,25 +747,28 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
         so_par(o);
     }
 
-    if (g->od == 1 || g->tb) {
-        const int *rv = g->od == 1 ? g->r_vo : g->tb_r_vo, *rs = g->od == 1 ? g->r_sclk : g->tb_r_sclk;
-        int cmin = g->cap_min_w != GTN_NONE ? g->cap_min_w : g->tb_cap_min_w, cmax = g->cap_max_w != GTN_NONE ? g->cap_max_w : g->tb_cap_max_w;
-        int cdef = g->cap_default_w != GTN_NONE ? g->cap_default_w : g->tb_cap_default_w;
+    if (g->od == 1) {
         so_b(o, C_VALUE, "Limits"); so_par(o);
-        if (g->tb_floor_mv != GTN_NONE) {
-            so_kvf(o, "  Lowest Allowed Voltage Offset", C_VALUE, "%+d mV (Tux Burner's floor%s%s; change it in Tux Burner)", g->tb_floor_mv,
-                   g->tb_floor_source[0] ? ", " : "", !strcmp(g->tb_floor_source, "default") ? "its default" : g->tb_floor_source);
-        } else if (g->od == 1) so_kv(o, "  Lowest Allowed Voltage Offset", C_GRAY, "kept by Tux Burner (not known without its service)");
-        if (rv[0] != GTN_NONE) { range(b, sizeof b, rv, "mV", 1); so_kv(o, "  Driver Range, Voltage Offset", C_VALUE, b); }
-        if (rs[0] != GTN_NONE) { range(b, sizeof b, rs, "MHz", 1); so_kv(o, "  Driver Range, Core Clock Offset", C_VALUE, b); }
-        if (g->od == 1 && g->r_sclk_abs[0] != GTN_NONE) { range(b, sizeof b, g->r_sclk_abs, "MHz", 0); so_kv(o, "  Driver Range, Core Clock", C_VALUE, b); }
-        if (g->od == 1 && g->r_mclk[0] != GTN_NONE) { range(b, sizeof b, g->r_mclk, "MHz", 0); so_kv(o, "  Driver Range, Memory Clock", C_VALUE, b); }
-        else if (g->od != 1 && g->tb_r_mem[0] != GTN_NONE) { range(b, sizeof b, g->tb_r_mem, "MHz", 1); so_kv(o, "  Driver Range, Memory Clock Offset", C_VALUE, b); }
-        if (cmin != GTN_NONE && cmax != GTN_NONE) {
-            if (cdef != GTN_NONE) so_kvf(o, "  Driver Range, Power Limit", C_VALUE, "%d .. %d W (factory setting %d W)", cmin, cmax, cdef);
-            else so_kvf(o, "  Driver Range, Power Limit", C_VALUE, "%d .. %d W", cmin, cmax);
+        if (g->svc_floor_mv != GTN_NONE) {
+            so_kvf(o, "  Lowest Allowed Voltage Offset", C_VALUE, "%+d mV (the GPU service's floor%s)", g->svc_floor_mv,
+                   !strcmp(g->svc_floor_source, "default") ? ", its default" : "");
+            if (g->svc_suggest_floor_mv != GTN_NONE)
+                so_kvf(o, "  Deepest Suggested Voltage Offset", C_VALUE, "%+d mV (searches suggest nothing deeper)", g->svc_suggest_floor_mv);
+            if (g->sclk_off_mhz != GTN_NONE && g->svc_ceiling_mhz != GTN_NONE)
+                so_kvf(o, "  Highest Allowed Core Clock Offset", C_VALUE, "%+d MHz (the GPU service's ceiling%s)", g->svc_ceiling_mhz,
+                       !strcmp(g->svc_ceiling_source, "default") ? ", its default" : "");
+            if (g->sclk_off_mhz != GTN_NONE && g->svc_suggest_cap_mhz != GTN_NONE)
+                so_kvf(o, "  Suggested Core Clock Offset Cap", C_VALUE, "%+d MHz (going past it will ask first)", g->svc_suggest_cap_mhz);
+        } else so_kv(o, "  Lowest Allowed Voltage Offset", C_GRAY, "kept by SRS's GPU service (not known without it)");
+        if (g->r_vo[0] != GTN_NONE) { range(b, sizeof b, g->r_vo, "mV", 1); so_kv(o, "  Driver Range, Voltage Offset", C_VALUE, b); }
+        if (g->r_sclk[0] != GTN_NONE) { range(b, sizeof b, g->r_sclk, "MHz", 1); so_kv(o, "  Driver Range, Core Clock Offset", C_VALUE, b); }
+        if (g->r_sclk_abs[0] != GTN_NONE) { range(b, sizeof b, g->r_sclk_abs, "MHz", 0); so_kv(o, "  Driver Range, Core Clock", C_VALUE, b); }
+        if (g->r_mclk[0] != GTN_NONE) { range(b, sizeof b, g->r_mclk, "MHz", 0); so_kv(o, "  Driver Range, Memory Clock", C_VALUE, b); }
+        if (g->cap_min_w != GTN_NONE && g->cap_max_w != GTN_NONE) {
+            if (g->cap_default_w != GTN_NONE) so_kvf(o, "  Driver Range, Power Limit", C_VALUE, "%d .. %d W (factory setting %d W)", g->cap_min_w, g->cap_max_w, g->cap_default_w);
+            else so_kvf(o, "  Driver Range, Power Limit", C_VALUE, "%d .. %d W", g->cap_min_w, g->cap_max_w);
         }
-        so_note(o, "  The driver range is what the card's driver accepts, not what is safe. Tux Burner keeps its own, tighter limits.");
+        so_note(o, "  The driver range is what the card's driver accepts, not what is safe. SRS's GPU service keeps its own, tighter limits.");
         so_par(o);
     }
 
@@ -1021,42 +790,47 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
     }
 
     so_b(o, C_VALUE, "Changing Settings"); so_par(o);
-    so_note(o, "This page only shows. SRS itself never writes to a graphics card.");
-    if (!tb->cli && (tb->daemon == GTD_ABSENT || tb->daemon == GTD_UNCHECKED)) {
-        so_t(o, C_DEF, "Changing GPU settings needs Tux Burner, a separate free program that holds the safety limits. Reading works without it.");
+    so_note(o, "This page only shows. SRS's window and command line never write to a graphics card. Only SRS's own GPU service "
+               "(srs-burnerd) will, in a later version, and in this version it only reads too.");
+    if (sv->state == GSD_ABSENT && !sv->installed) {
+        so_t(o, C_DEF, "SRS's GPU service (srs-burnerd) is not on this system. It comes with SRS's distribution packages (Arch, "
+                       "Debian / Ubuntu, Fedora / openSUSE) and with make install-system; the AppImage does not have it yet. "
+                       "Reading works without it.");
         so_par(o);
-        so_kv(o, "  Install (Arch Linux)", C_VALUE, "the package tux-burner from the AUR");
-        so_kv(o, "  Install (Other Systems)", C_VALUE, TB_URL);
-    } else if (tb->daemon == GTD_ABSENT || tb->daemon == GTD_DOWN) {
-        so_t(o, C_ORANGE, "Tux Burner's service is not running. Install it from Tux Burner (one password prompt) or run:");
+    } else if (sv->state == GSD_ABSENT) {
+        so_t(o, C_DEF, "SRS's GPU service is installed but not set up. Installing SRS never switches it on. Setting it up needs "
+                       "the administrator password once; it lets this user ask the service:");
         so_par(o);
-        so_m(o, C_VALUE, "  sudo tux-burner-cli --install-systemd-service"); so_par(o);
-        so_note(o, "SRS does not install the service itself.");
-    } else if (tb->daemon == GTD_DENIED) {
-        snprintf(b, sizeof b, "Tux Burner's service answered: \"%s\".", tb->msg);
+        snprintf(b, sizeof b, "  pkexec %s --setup", sv->program);
+        so_m(o, C_VALUE, b); so_par(o);
+        so_note(o, "In this version the service only reads, so setting it up adds only its limits to this page. Reading works without it.");
+    } else if (sv->state == GSD_DOWN) {
+        so_t(o, C_ORANGE, "The GPU service's socket is there, but nobody answers. To start it again:");
+        so_par(o);
+        so_m(o, C_VALUE, "  sudo systemctl restart srs-burnerd.socket"); so_par(o);
+    } else if (sv->state == GSD_DENIED) {
+        snprintf(b, sizeof b, "SRS's GPU service answered: \"%s\".", sv->msg);
         so_t(o, C_ORANGE, b); so_par(o);
-        so_t(o, C_DEF, "The service serves only the user it was installed for. To let this user in, install the service again from "
-                       "Tux Burner while logged in as this user:");
+        so_t(o, C_DEF, "The service serves only the users it was set up for. To let this user in, run as this user "
+                       "(administrator password):");
         so_par(o);
-        so_m(o, C_VALUE, "  sudo tux-burner-cli --install-systemd-service"); so_par(o);
-    } else if (tb->daemon == GTD_OLD) {
-        snprintf(b, sizeof b, "This Tux Burner cannot be used by this SRS: %s. Install matching versions of both.", tb->msg);
+        snprintf(b, sizeof b, "  pkexec %s --setup", sv->program);
+        so_m(o, C_VALUE, b); so_par(o);
+    } else if (sv->state == GSD_OLD) {
+        snprintf(b, sizeof b, "This GPU service cannot be used by this SRS: %s. The window and the service come in the same SRS "
+                              "package; after an update restart the service: sudo systemctl restart srs-burnerd.service", sv->msg);
         so_t(o, C_ORANGE, b); so_par(o);
-    } else if (tb->daemon == GTD_BAD) {
-        so_t(o, C_ORANGE, tb->msg[0] ? tb->msg : "Tux Burner's service gave no usable answer."); so_par(o);
-    } else if (tb->daemon == GTD_RUNNING) {
-        if (!tb->cli) so_t(o, C_ORANGE, "Tux Burner's service is running, but its command line tool (tburn-cli) is not on PATH."), so_par(o);
-        if (st->asleep_skip)
-            so_note(o, "A graphics card in this PC is asleep, so Tux Burner's service was not asked about the cards (the question "
-                       "could wake it). To ask anyway: sysreport-search gpu-tune status --wake");
-        else if (!g->tb) so_note(o, "Tux Burner's service has no controls for this card.");
-        missing_words(tb, g, c, sizeof c);
-        if (g->tb && c[0]) {
-            snprintf(b, sizeof b, "Searches from SRS need a newer Tux Burner for: %s.", c);
-            so_t(o, C_DEF, b); so_par(o);
+    } else if (sv->state == GSD_BAD) {
+        so_t(o, C_ORANGE, sv->msg[0] ? sv->msg : "SRS's GPU service gave no usable answer."); so_par(o);
+    } else if (sv->state == GSD_RUNNING) {
+        if (sv->version[0] && strcmp(sv->version, SRS_VERSION)) {
+            snprintf(b, sizeof b, "The GPU service is from SRS %s; this window is SRS %s. After an update restart the service: "
+                                  "sudo systemctl restart srs-burnerd.service", sv->version, SRS_VERSION);
+            so_t(o, C_ORANGE, b); so_par(o);
         }
+        if (!g->svc) so_note(o, "SRS's GPU service has no controls for this card.");
         so_note(o, "Controls for trying a setting, searching for a safe undervolt or overclock and saving profiles come in a later "
-                   "version of SRS. Until then use Tux Burner's own window.");
+                   "version of SRS, through this service.");
     }
     so_par(o);
 }
@@ -1068,7 +842,7 @@ void gtune_render(srs_out *o, const gtune_status *st, int idx)
     if (!st->ngpu) {
         static const int tabs[] = { 250 };
         so_tabs(o, tabs, 1);
-        if (st->testmode) so_note(o, "Test mode: the real graphics card, Tux Burner's service and LACT are not read.");
+        if (st->testmode) so_note(o, "Test mode: the real graphics card, SRS's GPU service and LACT are not read.");
         else so_note(o, "No graphics card found (nothing under /sys/class/drm with a PCI device).");
         so_par(o);
         render_programs(o, st);
@@ -1103,9 +877,9 @@ static void json_card(FILE *f, const gtune_status *st, int idx)
 {
     static const char *const dstate[] = { "not-running", "not-answering", "not-allowed", "no-answer", "unusable-version", "running", "not-checked" };
     const gtune_gpu *g = &st->gpu[idx];
-    const gtune_tb *tb = &st->tb;
+    const gtune_svc *sv = &st->svc;
     const gtune_lact *L = &st->lact;
-    char why[300];
+    char why[400];
     size_t k;
     int can = gtune_can_write(st, idx, why, sizeof why), first = 1, od = g->od == 1;
     fputs("{\"gpu\":{", f);
@@ -1113,20 +887,15 @@ static void json_card(FILE *f, const gtune_status *st, int idx)
     j_kstr(f, "pci", g->pci); fputc(',', f);
     j_kstr(f, "driver", g->driver); fputc(',', f);
     j_kstr(f, "card", g->card);
-    fprintf(f, ",\"vendor\":\"%s\",\"asleep\":%s,\"overdrive\":\"%s\",\"backend\":", g->vendor, g->asleep ? "true" : "false",
-            g->od == 1 ? "offsets" : g->od == 2 ? "older-table" : g->od == -1 ? "not-readable" : "none");   /* offsets: a voltage offset */
-    if (g->tb) {   /* the vendor word is the service's text: through j_str like every other string that is not SRS's own */
-        char be[40];
-        snprintf(be, sizeof be, "tux-burner-%s", g->tb_vendor);
-        j_str(f, be);
-    } else fputs("null", f);
+    fprintf(f, ",\"vendor\":\"%s\",\"asleep\":%s,\"overdrive\":\"%s\",\"backend\":%s", g->vendor, g->asleep ? "true" : "false",
+            g->od == 1 ? "offsets" : g->od == 2 ? "older-table" : g->od == -1 ? "not-readable" : "none",   /* offsets: a voltage offset */
+            g->svc && od ? "\"srs-burnerd-amd\"" : "null");
     fputs("},\"now\":{", f);
-    j_int(f, "voltage_offset_mv", od ? g->vo_mv : g->tb_vo_mv); fputc(',', f);
-    j_int(f, "sclk_offset_mhz", od ? g->sclk_off_mhz : g->tb_sclk_off); fputc(',', f);
+    j_int(f, "voltage_offset_mv", g->vo_mv); fputc(',', f);
+    j_int(f, "sclk_offset_mhz", g->sclk_off_mhz); fputc(',', f);
     j_int(f, "sclk_max_mhz", g->sclk_max_mhz); fputc(',', f);
     j_int(f, "mclk_max_mhz", g->mclk_max_mhz); fputc(',', f);
-    j_int(f, "mclk_offset_mhz", od ? GTN_NONE : g->tb_mem_off); fputc(',', f);
-    j_int(f, "power_cap_w", g->cap_w != GTN_NONE ? g->cap_w : g->tb_cap_w);
+    j_int(f, "power_cap_w", g->cap_w);
     fputs("},\"live\":{", f);
     j_dbl(f, "edge_c", g->edge_c); fputc(',', f);
     j_dbl(f, "junction_c", g->junction_c); fputc(',', f);
@@ -1135,30 +904,33 @@ static void json_card(FILE *f, const gtune_status *st, int idx)
     j_dbl(f, "vddgfx_mv", g->vddgfx_mv); fputc(',', f);
     j_dbl(f, "fan_rpm", g->fan_rpm);
     fputs("},\"ranges\":{", f);
-    j_pair(f, "voltage_offset_mv", od ? g->r_vo[0] : g->tb_r_vo[0], od ? g->r_vo[1] : g->tb_r_vo[1]); fputc(',', f);
-    j_pair(f, "sclk_offset_mhz", od ? g->r_sclk[0] : g->tb_r_sclk[0], od ? g->r_sclk[1] : g->tb_r_sclk[1]); fputc(',', f);
+    j_pair(f, "voltage_offset_mv", g->r_vo[0], g->r_vo[1]); fputc(',', f);
+    j_pair(f, "sclk_offset_mhz", g->r_sclk[0], g->r_sclk[1]); fputc(',', f);
     j_pair(f, "sclk_mhz", g->r_sclk_abs[0], g->r_sclk_abs[1]); fputc(',', f);
     j_pair(f, "mclk_mhz", g->r_mclk[0], g->r_mclk[1]); fputc(',', f);
-    j_pair(f, "mclk_offset_mhz", od ? GTN_NONE : g->tb_r_mem[0], od ? GTN_NONE : g->tb_r_mem[1]); fputc(',', f);
-    j_pair(f, "power_cap_w", g->cap_min_w != GTN_NONE ? g->cap_min_w : g->tb_cap_min_w, g->cap_max_w != GTN_NONE ? g->cap_max_w : g->tb_cap_max_w); fputc(',', f);
-    j_int(f, "power_cap_default_w", g->cap_default_w != GTN_NONE ? g->cap_default_w : g->tb_cap_default_w);
-    /* suggest_floor_mv and sclk_ceiling_mhz: Tux Burner does not report them yet, so they are null (never a guess) */
+    j_pair(f, "power_cap_w", g->cap_min_w, g->cap_max_w); fputc(',', f);
+    j_int(f, "power_cap_default_w", g->cap_default_w);
+    /* the limits come from SRS's GPU service; without it they are null (never a guess) */
     fputs("},\"limits\":{", f);
-    j_int(f, "voltage_floor_mv", g->tb_floor_mv); fputc(',', f);
-    j_kstr(f, "voltage_floor_source", g->tb_floor_mv != GTN_NONE ? g->tb_floor_source : ""); fputc(',', f);
-    fputs("\"suggest_floor_mv\":null,\"sclk_ceiling_mhz\":null},\"tux_burner\":{", f);
-    fprintf(f, "\"installed\":%s,", tb->cli ? "true" : "false");
-    j_kstr(f, "cli", tb->cli_path);
-    fprintf(f, ",\"daemon\":\"%s\",", dstate[tb->daemon >= 0 && tb->daemon <= GTD_UNCHECKED ? tb->daemon : GTD_BAD]);
-    j_kstr(f, "version", tb->version); fputc(',', f);
-    j_kstr(f, "build", tb->build); fputc(',', f);
-    j_kstr(f, "state", tb->state); fputc(',', f);
-    if (tb->proto_major == GTN_NONE) fputs("\"protocol\":null,", f);
-    else fprintf(f, "\"protocol\":\"%d.%d\",", tb->proto_major, tb->proto_minor == GTN_NONE ? 0 : tb->proto_minor);
-    j_kstr(f, "message", tb->msg);
-    fprintf(f, ",\"serves_this_card\":%s,\"missing_capabilities\":[", g->tb ? "true" : "false");
-    for (k = 0; k < sizeof tb_needs / sizeof tb_needs[0]; k++)
-        if (missing_for(tb, g, k)) { fprintf(f, "%s\"%s\"", first ? "" : ",", tb_needs[k].cap); first = 0; }
+    j_int(f, "voltage_floor_mv", g->svc_floor_mv); fputc(',', f);
+    j_kstr(f, "voltage_floor_source", g->svc_floor_mv != GTN_NONE ? g->svc_floor_source : ""); fputc(',', f);
+    j_int(f, "suggest_floor_mv", g->svc_suggest_floor_mv); fputc(',', f);
+    j_int(f, "sclk_ceiling_mhz", g->svc_ceiling_mhz); fputc(',', f);
+    j_kstr(f, "sclk_ceiling_source", g->svc_ceiling_mhz != GTN_NONE ? g->svc_ceiling_source : ""); fputc(',', f);
+    j_int(f, "sclk_suggested_cap_mhz", g->svc_suggest_cap_mhz);
+    fprintf(f, "},\"service\":{\"installed\":%s,", sv->installed ? "true" : "false");
+    j_kstr(f, "program", sv->program);
+    fprintf(f, ",\"state\":\"%s\",", dstate[sv->state >= 0 && sv->state <= GSD_UNCHECKED ? sv->state : GSD_BAD]);
+    j_kstr(f, "version", sv->version); fputc(',', f);
+    j_kstr(f, "build", sv->build); fputc(',', f);
+    j_kstr(f, "mode", sv->mode); fputc(',', f);
+    if (sv->proto_major == GTN_NONE) fputs("\"protocol\":null,", f);
+    else fprintf(f, "\"protocol\":\"%d.%d\",", sv->proto_major, sv->proto_minor == GTN_NONE ? 0 : sv->proto_minor);
+    j_kstr(f, "message", sv->msg); fputc(',', f);
+    j_kstr(f, "code", sv->code);
+    fprintf(f, ",\"test_build\":%s,\"serves_this_card\":%s,\"missing_capabilities\":[", sv->test_build ? "true" : "false", g->svc ? "true" : "false");
+    for (k = 0; k < sizeof svc_needs / sizeof svc_needs[0]; k++)
+        if (missing_for(sv, g, k)) { fprintf(f, "%s\"%s\"", first ? "" : ",", svc_needs[k].cap); first = 0; }
     fprintf(f, "]},\"lact\":{\"running\":%s,", L->running ? "true" : "false");
     j_kstr(f, "active_profile", L->has_profile ? L->profile : ""); fputc(',', f);
     if (g->lact_have) {

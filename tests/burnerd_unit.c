@@ -1,0 +1,143 @@
+/* tests/burnerd_unit.c - srs-burnerd's request reader and the shared OverDrive table reader, case by case
+ * (make test-burnerd). No socket, no files: only the two parsers.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#include "burner_card.h"
+#include "burnerd_api.h"
+#include "burnerd_req.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int fails, checks;
+
+static void req(const char *line, const char *want_err, int method, const char *pci, int wake)
+{
+    bd_request rq;
+    char err[200];
+    int rc = bd_parse(line, strlen(line), &rq, err, sizeof err);
+    checks++;
+    if (want_err) {
+        if (!rc || !strstr(err, want_err)) { printf("  FAIL  %s -> %s (wanted a refusal with '%s')\n", line, rc ? err : "accepted", want_err); fails++; }
+        return;
+    }
+    if (rc || rq.method != method || rq.has_pci != (pci != NULL) || (pci && strcmp(rq.pci, pci)) || rq.wake != wake) {
+        printf("  FAIL  %s -> %s (method %d pci %s wake %d)\n", line, rc ? err : "accepted", rq.method, rq.pci, rq.wake);
+        fails++;
+    }
+}
+
+static void od(const char *text, int want_od, int vo, int sclk_off, int mclk, int sclk_max)
+{
+    bc_card c;
+    memset(&c, 0, sizeof c);
+    c.vo_mv = c.sclk_off_mhz = c.mclk_max_mhz = c.sclk_max_mhz = BC_NONE;
+    c.r_vo[0] = c.r_vo[1] = c.r_sclk[0] = c.r_sclk[1] = c.r_mclk[0] = c.r_mclk[1] = c.r_sclk_abs[0] = c.r_sclk_abs[1] = BC_NONE;
+    bc_od_parse(&c, text);
+    checks++;
+    if (c.od != want_od || c.vo_mv != vo || c.sclk_off_mhz != sclk_off || c.mclk_max_mhz != mclk || c.sclk_max_mhz != sclk_max) {
+        printf("  FAIL  OverDrive table %.30s...: od %d vo %d sclk_off %d mclk %d sclk_max %d\n", text, c.od, c.vo_mv, c.sclk_off_mhz, c.mclk_max_mhz, c.sclk_max_mhz);
+        fails++;
+    }
+}
+
+int main(void)
+{
+    static char big[BD_MAX_LINE + 10];
+    bd_request rq;
+    char err[200];
+    const int N = BC_NONE;
+    /* what is accepted */
+    req("{\"method\":\"status\"}", NULL, BDM_STATUS, NULL, 0);
+    req("  { \"method\" : \"status\" }  ", NULL, BDM_STATUS, NULL, 0);
+    req("{\"method\":\"gpu_capabilities\"}", NULL, BDM_GPU_CAPABILITIES, NULL, 0);
+    req("{\"method\":\"gpu_capabilities\",\"pci\":\"0000:03:00.0\"}", NULL, BDM_GPU_CAPABILITIES, "0000:03:00.0", 0);
+    req("{\"pci\":\"0000:0A:00.0\",\"method\":\"gpu_telemetry\",\"wake\":true}", NULL, BDM_GPU_TELEMETRY, "0000:0a:00.0", 1);
+    req("{\"method\":\"gpu_telemetry\",\"wake\":false}", NULL, BDM_GPU_TELEMETRY, NULL, 0);
+    req("{\"method\":\"st\\u0061tus\"}", NULL, BDM_STATUS, NULL, 0);
+    /* what is refused */
+    req("", "one JSON object", 0, NULL, 0);
+    req("[\"status\"]", "one JSON object", 0, NULL, 0);
+    req("\"status\"", "one JSON object", 0, NULL, 0);
+    req("{}", "request method is required", 0, NULL, 0);
+    req("{\"method\":\"\"}", "request method is required", 0, NULL, 0);
+    req("{\"method\":5}", "request method is required", 0, NULL, 0);
+    req("{\"method\":null}", "request method is required", 0, NULL, 0);
+    req("{\"method\":\"status\",\"argv\":[\"--x\"]}", "holds a list or an object", 0, NULL, 0);
+    req("{\"method\":\"status\",\"argv\":\"x\"}", "unknown request field: argv", 0, NULL, 0);
+    req("{\"method\":\"status\",\"pci\":\"0000:03:00.0\"}", "unknown request field: pci", 0, NULL, 0);
+    req("{\"method\":\"gpu_capabilities\",\"gpu_index\":0}", "unknown request field: gpu_index", 0, NULL, 0);
+    req("{\"method\":\"gpu_capabilities\",\"Pci\":\"0000:03:00.0\"}", "unknown request field: Pci", 0, NULL, 0);
+    req("{\"method\":\"status\",\"method\":\"status\"}", "appears twice", 0, NULL, 0);
+    req("{\"method\":\"gpu_capabilities\",\"wake\":true,\"wake\":false}", "appears twice", 0, NULL, 0);
+    req("{\"method\":\"status\"}{\"method\":\"status\"}", "more after the request", 0, NULL, 0);
+    req("{\"method\":\"status\"} x", "more after the request", 0, NULL, 0);
+    req("{\"method\":\"status\"", "not valid JSON", 0, NULL, 0);
+    req("{\"method\":\"status\",}", "not valid JSON", 0, NULL, 0);
+    req("{'method':'status'}", "not valid JSON", 0, NULL, 0);
+    req("{\"method\":\"sta\ttus\"}", "not valid JSON", 0, NULL, 0);
+    req("{\"method\":\"status\\u0000\"}", "U+0000", 0, NULL, 0);
+    req("{\"method\":\"status\\ud800\"}", "not valid JSON", 0, NULL, 0);
+    req("{\"method\":\"gpu_capabilities\",\"pci\":\"03:00.0\"}", "PCI address", 0, NULL, 0);
+    req("{\"method\":\"gpu_capabilities\",\"pci\":\"0000:03:00.0/../../x\"}", "PCI address", 0, NULL, 0);
+    req("{\"method\":\"gpu_capabilities\",\"pci\":1}", "PCI address", 0, NULL, 0);
+    req("{\"method\":\"gpu_capabilities\",\"wake\":1}", "true or false", 0, NULL, 0);
+    req("{\"method\":\"gpu_capabilities\",\"wake\":\"true\"}", "true or false", 0, NULL, 0);
+    req("{\"method\":\"gpu_capabilities\",\"wake\":01}", "not valid JSON", 0, NULL, 0);
+    /* every write method of design 2.10 is unknown here */
+    {
+        static const char *const writes[] = { "gpu_apply_voltage_offset", "gpu_apply_clock_offsets", "gpu_apply_power_limit",
+            "gpu_apply_memory_clock", "gpu_apply_fan_curve", "gpu_apply_zero_rpm", "gpu_reset_defaults", "apply_profile", "stop_profile",
+            "set_boot_profile", "clear_boot_profile", "tuning_session_begin", "tuning_session_heartbeat", "tuning_session_end",
+            "gpu_apply_vf_offsets", "gpu_apply_locked_core_clock", "set_amd_vddgfx_floor", "set_amd_sclk_ceiling", "apply_runtime_spec",
+            "gpu_reset_events", "gpu_vf_snapshot", "client_identity", NULL };
+        int i;
+        for (i = 0; writes[i]; i++) {
+            char line[160];
+            snprintf(line, sizeof line, "{\"method\":\"%s\",\"gpu_index\":0,\"voltage_offset_mv\":-100}", writes[i]);
+            req(line, "unknown method", 0, NULL, 0);
+        }
+    }
+    /* sizes and odd bytes */
+    memset(big, ' ', sizeof big);
+    memcpy(big, "{\"method\":\"status\"}", 19);
+    checks++;
+    if (bd_parse(big, BD_MAX_LINE, &rq, err, sizeof err)) { printf("  FAIL  a 64 KB line with spaces after the object: %s\n", err); fails++; }
+    checks++;
+    if (!bd_parse(big, BD_MAX_LINE + 1, &rq, err, sizeof err) || !strstr(err, "longer than")) { printf("  FAIL  a line over 64 KB was accepted\n"); fails++; }
+    checks++;
+    if (!bd_parse("{\"method\":\"status\"}\0", 20, &rq, err, sizeof err) || !strstr(err, "NUL")) { printf("  FAIL  a NUL byte was accepted\n"); fails++; }
+    checks++;
+    {
+        char line[600];
+        memset(line, 'a', sizeof line);
+        memcpy(line, "{\"method\":\"", 11);
+        memcpy(line + 590, "\"}", 3);
+        if (!bd_parse(line, 592, &rq, err, sizeof err) || !strstr(err, "too long")) { printf("  FAIL  a 579-letter method name: %s\n", err); fails++; }
+    }
+    checks++;
+    {   /* 17 fields */
+        char line[1024] = "{\"method\":\"status\"";
+        int i;
+        for (i = 0; i < 16; i++) snprintf(line + strlen(line), sizeof line - strlen(line), ",\"f%d\":1", i);
+        strcat(line, "}");
+        if (!bd_parse(line, strlen(line), &rq, err, sizeof err) || !strstr(err, "more than 16 fields")) { printf("  FAIL  17 fields: %s\n", err); fails++; }
+    }
+    /* an echoed field name is made safe to show */
+    checks++;
+    if (!bd_parse("{\"method\":\"status\",\"a\\\"b\\u001b[31m\":1}", 37, &rq, err, sizeof err) || strchr(err, '"') || strchr(err, 0x1b)) {
+        printf("  FAIL  the echoed field name was not made safe: %s\n", err); fails++;
+    }
+
+    /* the OverDrive table */
+    od("OD_SCLK_OFFSET:\n300Mhz\nOD_MCLK:\n0: 676Mhz\n1: 1375MHz\nOD_VDDGFX_OFFSET:\n-110mV\nOD_RANGE:\nSCLK_OFFSET: -500Mhz 1000Mhz\n", BC_OD_OFFSETS, -110, 300, 1375, N);
+    od("OD_SCLK:\n0: 500Mhz\n1: 2900Mhz\nOD_MCLK:\n0: 97Mhz\n1: 1249MHz\nOD_VDDGFX_OFFSET:\n0mV\n", BC_OD_OFFSETS, 0, N, 1249, 2900);
+    od("OD_SCLK:\n0: 500Mhz\n1: 2575Mhz\nOD_VDDC_CURVE:\n0: 700Mhz 800mV\n", BC_OD_OLDER, N, N, N, N);
+    od("", BC_OD_NONE, N, N, N, N);
+    od("OD_VDDGFX_OFFSET:\n99999999999999999999mV\n", BC_OD_NONE, N, N, N, N);
+    od("garbage\n\n\n:::\nOD_\n", BC_OD_NONE, N, N, N, N);
+
+    printf("%s: %d checks, %d failed\n", fails ? "SOME FAILED" : "ALL OK", checks, fails);
+    return fails ? 1 : 0;
+}
