@@ -49,8 +49,12 @@ typedef struct {
     GtkWidget *page, *card, *svc, *lact, *badge, *badge_lbl, *locked, *tune, *why, *pending, *msg, *agreed;
     GtkWidget *b_unlock, *b_show, *b_cancel, *b_apply, *b_start, *b_factory, *b_lact, *lact_why;
     GtkWidget *lim[7];
+    GtkWidget *sessl, *lactl;  /* 3.0 phase 5: the tuning session / reset watch / last return line; LACT's file changed (red) */
     brow row[R_N];
     gtune_status *st;
+    gtune_session S;          /* this window's tuning session: begun before its first change, a heartbeat every 5 s */
+    guint hb;                 /* the heartbeat's timer (0 = none) */
+    char ended[1800];         /* how the service ended this window's session ("" = it did not) */
     char pci[16];
     int idx, setting, busy, dead, last_mod;
     int hold, freeing;        /* dialogs running now (the page is kept until they are closed); freeing is scheduled */
@@ -59,9 +63,12 @@ typedef struct {
 } bgui;
 
 static GtkWidget *g_dlg;      /* the dialog that is open now (tests read it) */
+#define BS_HEARTBEAT_S 5      /* the window's session heartbeat (srs-burnerd gives a session up after 20 s without one) */
 
 static void refresh(bgui *G);
 static void on_apply(GtkButton *b, gpointer d);
+static void session_keep(bgui *G);
+static gboolean hb_tick(gpointer d);
 
 /* ------------------------------------------------------------------ small helpers */
 static GtkWidget *lbl(const char *text, float x, int wrap)
@@ -120,6 +127,7 @@ static void css_once(void)
         ".burner-badge label { color: #ffffff; }"
         ".burner-stock { background-color: alpha(@theme_fg_color, 0.06); padding: 6px 12px; border-radius: 4px; }"
         ".burner-orange { color: #d9730d; }"
+        ".burner-red { color: #c01c28; font-weight: bold; }"
         ".burner-section { font-weight: bold; }"
         ".burner-staged { font-weight: bold; color: #d9730d; }", -1, NULL);
     gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(c), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
@@ -362,6 +370,8 @@ typedef struct {
     gtune_result r;
     int rc;
     char out[2000];
+    gtune_session sess;       /* the window's session (begun here before its first change) */
+    int began;                /* the session was begun by this job */
 } job;
 
 static gboolean job_done(gpointer p)
@@ -370,7 +380,21 @@ static gboolean job_done(gpointer p)
     bgui *G = j->G;
     char a[200];
     G->busy = 0;
-    if (G->dead) { g_free(j->st); g_free(j); maybe_free(G); return G_SOURCE_REMOVE; }
+    if (j->began) {   /* the session this change began is the window's from now on */
+        G->S = j->sess;
+        G->ended[0] = 0;
+        session_keep(G);
+        if (!G->hb && !G->dead) G->hb = g_timeout_add_seconds(BS_HEARTBEAT_S, hb_tick, G);
+    }
+    if (!j->lact && j->sess.open && j->rc == 1 && (!strcmp(j->r.code, "no-session") || !strcmp(j->r.code, "session-returning"))) {
+        G->S.open = 0;   /* the service had ended it meanwhile */
+        session_keep(G);
+        snprintf(G->ended, sizeof G->ended, "SRS's GPU service ended this window's tuning session: %s", j->r.error);
+    }
+    if (G->dead) {
+        if (G->S.open && j->began) { gtune_session_end(j->st, &G->S, 0); session_keep(G); }
+        g_free(j->st); g_free(j); maybe_free(G); return G_SOURCE_REMOVE;
+    }
     gtk_label_set_text(GTK_LABEL(G->msg), "");
     if (j->lact) {
         info(G, "Go back to LACT's settings", j->rc ? "LACT's command did not work" : "LACT applied its settings again", j->out, NULL, j->rc != 0);
@@ -409,9 +433,63 @@ static gpointer job_run(gpointer p)
 {
     job *j = p;
     if (j->lact) j->rc = gtune_lact_reapply(j->st, j->out, sizeof j->out);
-    else j->rc = gtune_send(j->st, j->idx, &j->w, &j->r);
+    else {
+        /* 3.0 phase 5: every change of the window belongs to its tuning session, begun before the first one. If the window
+           dies, SRS's GPU service puts the values the card had then back by itself. No session = nothing is sent */
+        if (!j->sess.open) {
+            int b = gtune_session_begin(j->st, j->idx, &j->sess);
+            if (b) {
+                memset(&j->r, 0, sizeof j->r);
+                snprintf(j->r.code, sizeof j->r.code, "%s", j->sess.code[0] ? j->sess.code : "no-service");
+                snprintf(j->r.error, sizeof j->r.error, "the tuning session could not be begun: %s", j->sess.msg);
+                snprintf(j->r.words, sizeof j->r.words, "%s", bw_refusal_words(j->r.code));
+                j->rc = 2;
+                g_idle_add(job_done, j);
+                return NULL;
+            }
+            j->began = 1;
+        }
+        j->rc = gtune_send(j->st, j->idx, &j->w, j->sess.token, &j->r);
+    }
     g_idle_add(job_done, j);
     return NULL;
+}
+
+/* the heartbeat of the window's tuning session (every 5 s): when the service has ended the session (no heartbeat came
+   in time, or it put the start values back), the page says so and the next change begins a new one */
+static gboolean hb_tick(gpointer d)
+{
+    bgui *G = d;
+    if (G->dead || !G->S.open || !G->st) { G->hb = 0; return G_SOURCE_REMOVE; }
+    if (gtune_session_heartbeat(G->st, &G->S)) {
+        snprintf(G->ended, sizeof G->ended, "SRS's GPU service ended this window's tuning session: %s", G->S.msg);
+        G->hb = 0;
+        if (!G->busy) refresh(G);
+        return G_SOURCE_REMOVE;
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+/* the session open at the program's normal end is ended with "keep" (the card keeps what was applied). A crash or a kill
+   does not run this: then the service puts the start values back after the quiet wait */
+static gtune_session g_exit_sess;
+static char g_exit_sock[108];
+static void end_at_exit(void)
+{
+    gtune_status *st;
+    if (!g_exit_sess.open || !(st = calloc(1, sizeof *st))) return;
+    st->svc.state = GSD_RUNNING;
+    snprintf(st->svc.socket, sizeof st->svc.socket, "%s", g_exit_sock);
+    gtune_session_end(st, &g_exit_sess, 0);
+    free(st);
+}
+
+static void session_keep(bgui *G)
+{
+    static int registered;
+    g_exit_sess = G->S;
+    if (G->st) snprintf(g_exit_sock, sizeof g_exit_sock, "%s", G->st->svc.socket);
+    if (!registered) { registered = 1; atexit(end_at_exit); }
 }
 
 static void start_job(bgui *G, const bp_want *w, int lact)
@@ -419,6 +497,7 @@ static void start_job(bgui *G, const bp_want *w, int lact)
     job *j = g_new0(job, 1);
     GThread *t;
     j->G = G;
+    j->sess = G->S;
     j->st = g_malloc(sizeof *G->st);
     memcpy(j->st, G->st, sizeof *G->st);
     j->idx = G->idx;
@@ -736,7 +815,43 @@ static void refresh(bgui *G)
         snprintf(b, sizeof b, "Nothing can be changed now: %s.%s%s", why, w[0] ? " " : "", w);
         gtk_label_set_text(GTK_LABEL(G->why), b);
     }
+    if (can && g && !strcmp(g->svc_session, "yours") && !G->S.open) {   /* this user's session, but not this window's: another SRS window */
+        can = 0;
+        gtk_label_set_text(GTK_LABEL(G->why), "Nothing can be changed now: another SRS window of yours (or a search) holds a tuning session on "
+                                              "this card. Change the card there, or close that window first.");
+    }
     gtk_widget_set_visible(G->why, !can);
+    {   /* 3.0 phase 5: the session, the last automatic return, a reset a moment ago */
+        char t[2400] = "";
+        size_t l = 0;
+        int warn = 0;
+        if (G->S.open) l += (size_t)snprintf(t + l, sizeof t - l, "Tuning session: open. If this window closes unexpectedly (a crash, a "
+                                             "freeze), SRS's GPU service puts back the values the card had at this window's first change, after "
+                                             "20 s without an answer and a 15 s quiet wait. Closing the window normally keeps the card as it is.");
+        else if (G->ended[0]) { l += (size_t)snprintf(t + l, sizeof t - l, "%s", G->ended); warn = 1; }
+        if (g && st->svc.ret_have && !strcmp(st->svc.ret_pci, g->pci) && st->svc.ret_ago_s != GTN_NONE && st->svc.ret_ago_s < 3600 &&
+            (!G->ended[0] || !strstr(G->ended, st->svc.ret_msg))) {
+            l += (size_t)snprintf(t + l, sizeof t - l, "%sLast automatic return (%d min ago): %s%s", l ? "\n" : "", st->svc.ret_ago_s / 60,
+                                  st->svc.ret_ok ? "" : "FAILED - check the card: ", st->svc.ret_msg);
+            warn |= !st->svc.ret_ok;
+        }
+        if (g && g->svc_reset_wait_s > 0) {
+            l += (size_t)snprintf(t + l, sizeof t - l, "%sThe GPU was just reset (the kernel reported it): SRS's GPU service changes nothing on this "
+                                  "card for %d s more.", l ? "\n" : "", g->svc_reset_wait_s);
+            warn = 1;
+        }
+        gtk_label_set_text(GTK_LABEL(G->sessl), t);
+        cls(G->sessl, "burner-orange", warn);
+        gtk_widget_set_visible(G->sessl, l > 0);
+        if (st->lact.changed) {
+            char *x = g_strdup_printf("LACT's saved settings (%s) changed after SRS's last change of this card. SRS never writes that file, so "
+                                      "LACT or somebody else changed it. The copy from before is %s.%s%s", st->lact.config, st->lact.backup,
+                                      st->lact.diff[0] ? "\n" : "", st->lact.diff);
+            gtk_label_set_text(GTK_LABEL(G->lactl), x);
+            g_free(x);
+        }
+        gtk_widget_set_visible(G->lactl, st->lact.changed);
+    }
     rows_fill(G);
     for (i = 0; i < R_N; i++)
         if (!can) {
@@ -992,6 +1107,9 @@ static void tdump_page(bgui *G)
             gtk_widget_get_sensitive(G->b_cancel), gtk_widget_get_sensitive(G->b_apply), gtk_widget_get_sensitive(G->b_start),
             gtk_widget_get_sensitive(G->b_factory), !gtk_widget_get_visible(G->b_lact) ? "hidden" : gtk_widget_get_sensitive(G->b_lact) ? "shown" : "shown (greyed)");
     if (gtk_widget_get_visible(G->lact_why)) fprintf(g_tlog, "  lact-why: %s\n", gtk_label_get_text(GTK_LABEL(G->lact_why)));
+    fprintf(g_tlog, "  session: %s\n", G->S.open ? "open" : "none");
+    if (gtk_widget_get_visible(G->sessl)) fprintf(g_tlog, "  session-line: %s\n", gtk_label_get_text(GTK_LABEL(G->sessl)));
+    if (gtk_widget_get_visible(G->lactl)) fprintf(g_tlog, "  lact-changed: %s\n", gtk_label_get_text(GTK_LABEL(G->lactl)));
     for (i = 0; i < 6; i++) fprintf(g_tlog, "  limit: %s\n", gtk_label_get_text(GTK_LABEL(G->lim[i])));
     fprintf(g_tlog, "end page\n");
 }
@@ -1100,6 +1218,12 @@ static gboolean script_tick(gpointer d)
     } else if (!strcmp(cmd, "shot")) shot(g_dlg ? g_dlg : gtk_widget_get_toplevel(G->page), a1);
     else if (!strcmp(cmd, "shot-page")) shot(gtk_bin_get_child(GTK_BIN(gtk_bin_get_child(GTK_BIN(G->page)))), a1);
     else if (!strcmp(cmd, "quit")) { fprintf(g_tlog, "script: quit\n"); fflush(g_tlog); exit(0); }
+    else if (!strcmp(cmd, "hold")) {   /* the script ends here, the window stays (its session's heartbeat goes on): the test kills it */
+        fprintf(g_tlog, "script: holding\n");
+        fflush(g_tlog);
+        g_tscript = NULL;
+        return G_SOURCE_REMOVE;
+    }
     else fprintf(g_tlog, "script: unknown command %s\n", cmd);
     fflush(g_tlog);
     return G_SOURCE_CONTINUE;
@@ -1123,6 +1247,8 @@ static void on_destroy(GtkWidget *w, gpointer d)
     bgui *G = d;
     (void)w;
     G->dead = 1;
+    if (G->hb) { g_source_remove(G->hb); G->hb = 0; }
+    if (G->S.open && !G->busy && G->st) { gtune_session_end(G->st, &G->S, 0); session_keep(G); }   /* closed on purpose: the card keeps its values */
     maybe_free(G);   /* now, or when its last dialog or change has ended */
 }
 
@@ -1171,6 +1297,13 @@ GtkWidget *gtune_tool_new(void (*changed)(int modified, gpointer data), gpointer
                                           "defaults), whoever set them: SRS, LACT or another program. It cannot be switched off.");
     gtk_container_add(GTK_CONTAINER(G->badge), G->badge_lbl);
     gtk_box_pack_start(GTK_BOX(v), G->badge, FALSE, FALSE, 4);
+    G->sessl = lbl("", 0, 1);
+    gtk_widget_set_tooltip_text(G->sessl, "SRS's GPU service keeps the values the card had at this window's first change. If the window stops "
+                                          "answering, the service puts them back by itself - through all its checks, and never while LACT runs.");
+    gtk_box_pack_start(GTK_BOX(v), G->sessl, FALSE, FALSE, 0);
+    G->lactl = lbl("", 0, 1);
+    cls(G->lactl, "burner-red", 1);
+    gtk_box_pack_start(GTK_BOX(v), G->lactl, FALSE, FALSE, 0);
 
     /* MNEMONIC-MENU: benchmarks-page (the SRS Burner tab's Try a setting page shares the window with the tab bar and the launchers:
        only S is free, so the other buttons have no Alt+letter) */
@@ -1264,6 +1397,8 @@ GtkWidget *gtune_tool_new(void (*changed)(int modified, gpointer data), gpointer
     gtk_widget_set_no_show_all(G->tune, TRUE);
     gtk_widget_set_no_show_all(G->why, TRUE);
     gtk_widget_set_no_show_all(G->lact_why, TRUE);
+    gtk_widget_set_no_show_all(G->sessl, TRUE);
+    gtk_widget_set_no_show_all(G->lactl, TRUE);
     for (i = 0; i < R_N; i++) { gtk_widget_set_no_show_all(G->row[i].note, TRUE); gtk_widget_set_no_show_all(G->row[i].fix, TRUE); }
     refresh(G);
     script_start(G);

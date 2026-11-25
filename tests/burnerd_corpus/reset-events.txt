@@ -1,0 +1,1 @@
+{"method":"gpu_reset_events","pci":"0000:03:00.0","since_boot_s":0}

@@ -53,6 +53,8 @@
 #include "burner_card.h"
 #include "burner_plan.h"
 #include "burnerd_req.h"
+#include "burnerd_session.h"
+#include "burnerd_watch.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -351,11 +353,13 @@ static int stage_back(const wr_card *w, const bc_card *before, const bp_plan *p,
     return 0;
 }
 
-static int lock_writer(void)
+int bd_write_lock(int ms)
 {
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
-    ts.tv_sec += BD_LOCK_WAIT_MS / 1000;
+    ts.tv_sec += ms / 1000;
+    ts.tv_nsec += (long)(ms % 1000) * 1000000L;
+    if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
     if (pthread_mutex_timedlock(&write_lock, &ts)) return -1;
     pthread_mutex_lock(&busy_lock);
     busy_since = mono_ms();
@@ -363,7 +367,7 @@ static int lock_writer(void)
     return 0;
 }
 
-static void unlock_writer(void)
+void bd_write_unlock(void)
 {
     pthread_mutex_lock(&busy_lock);
     busy_since = 0;
@@ -383,7 +387,7 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     struct stat sb;
     wr_log L;
     bp_carry carry[BP_MAX_CARRY];
-    int lact, failed = 0, committed = 0, staged = 0, nc = 0, rc, n, i, found = 0, after_read = 1;
+    int lact, failed = 0, committed = 0, staged = 0, nc = 0, rc, n, i, found = 0, after_read = 1, noted = 0;
     o->n = 0;
     o->full = 0;
     memset(&L, 0, sizeof L);
@@ -392,12 +396,25 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     W.ctx = ctx;
     L.o = o;
     L.first = 1;
-    if (lock_writer()) { bd_error(o, "busy", "another change to a graphics card is still in progress; try again in a moment"); return; }
+    if (bd_write_lock(BD_LOCK_WAIT_MS)) { bd_error(o, "busy", "another change to a graphics card is still in progress; try again in a moment"); return; }
     memset(&gt, 0, sizeof gt);
     bp_limits_default(&gt.limits);
     gt.limits_ok = 1;
     if (ctx->gates) ctx->gates(&gt);
     if (!bd_writes_allowed(&gt, &code, msg, sizeof msg)) { bd_error(o, code, msg); goto out; }
+    /* the tuning session (phase 5): only a request that names the open session may change its card */
+    if (bs_write_gate(ctx, rq, &code, msg, sizeof msg)) { bd_error(o, code, msg); goto out; }
+    /* the quiet wait: nothing is written to a card for 15 s after the kernel reported a reset of it (design 4.6) */
+    {
+        long long q = rw_quiet_left_ms(rq->pci);
+        if (q > 0) {
+            snprintf(msg, sizeof msg, "the GPU was just reset: the kernel reported a reset of the card at PCI %s (or lost some of its device events) less "
+                                      "than %d s ago. SRS's GPU service writes nothing to it until the kernel has reported no reset for that long "
+                                      "(%lld s left); nothing was changed", rq->pci, RW_QUIET_MS / 1000, (q + 999) / 1000);
+            bd_error(o, "reset-wait", msg);
+            goto out;
+        }
+    }
     snprintf(p, sizeof p, "%s/run/tux-burnerd.sock", ctx->root);
     if (!stat(p, &sb)) {
         bd_error(o, "other-service", "Tux Burner's service (tux-burnerd) is running too. Two GPU services must not change the same card; "
@@ -435,8 +452,13 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     bd_jstr(o, before.card);
     bd_putf(o, ",\"method\":\"%s\",\"lact_running\":%s,\"override_lact\":%s,\"writes\":[", bd_method_name(rq->method),
             lact ? "true" : "false", want.override_lact ? "true" : "false");
+    /* "how it was" (phase 5): the card's values right before SRS's first change since the PC started */
+    if (plan.n) noted = bs_note_start(&before) == 1;
     rc = run_plan(&W, rq, &before, &gt.limits, &plan, &L, &committed, &staged, &nc, carry, why, sizeof why);
     if (rc) failed = rc == -3 ? 3 : 2;
+    /* nothing of this first change reached the card (refused before the commit, or by the driver while staging): the
+       note is taken back, so a later first change does not go back to it (design 7.w item 15) */
+    if (noted && !committed && !L.power_failed) bs_forget_start(&before);
     bd_puts(o, "]");
     if (reread(&W, &after)) {
         if (!failed) { failed = 1; snprintf(why, sizeof why, "the card cannot be read after the change"); }
@@ -538,5 +560,5 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                  before.card, before.pci, lact ? " while LACT runs (override_lact)" : "", L.done);
 out:
     bc_close_dirs(&W.d);
-    unlock_writer();
+    bd_write_unlock();
 }

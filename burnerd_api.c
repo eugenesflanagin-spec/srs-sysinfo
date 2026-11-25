@@ -10,17 +10,21 @@
 #include "burnerd_api.h"
 #include "burner_card.h"
 #include "burnerd_req.h"
+#include "burnerd_session.h"
+#include "burnerd_watch.h"
 #include "srs.h"
 
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
-/* what this service can do (the same words as Tux Burner where the behaviour is the same). Not yet: the tuning
-   session, the reset watch, profiles, the fan curve, NVIDIA (later phases of 3.0) */
+/* what this service can do (the same words as Tux Burner where the behaviour is the same). Not yet: profiles, the
+   start-up profile, the fan curve, NVIDIA (later phases of 3.0) */
 static const char *const caps[] = { "srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1",
-                                    "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1" };
+                                    "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1",
+                                    "gpu-reset-events-v1", "start-values-v1" };
 
 /* ------------------------------------------------------------------ the answer buffer */
 static void put(bd_buf *o, const char *s, size_t l)
@@ -150,7 +154,21 @@ void bd_error(bd_buf *o, const char *code, const char *msg)
     puts_(o, "}\n");
 }
 
-/* ------------------------------------------------------------------ the three answers */
+/* ,"reset_watch":{...}: what the service watches for GPU resets, and how long writes to the card (pci; NULL = any)
+   must still wait */
+static void reset_watch_json(bd_buf *o, const char *pci)
+{
+    rw_info i;
+    rw_status(&i);
+    puts_(o, ",\"reset_watch\":{\"source\":");
+    jstr(o, i.source);
+    putf(o, ",\"listening\":%s,\"why_not\":", i.listening ? "true" : "false");
+    if (i.listening) puts_(o, "null"); else jstr(o, i.why[0] ? i.why : "not started");
+    putf(o, ",\"events_seen\":%lu,\"resets\":%lu,\"events_lost\":%lu,\"quiet_wait_s\":%d,\"writes_wait_s\":%lld}", i.seen, i.resets, i.lost,
+         i.quiet_ms / 1000, (rw_quiet_left_ms(pci) + 999) / 1000);
+}
+
+/* ------------------------------------------------------------------ the answers */
 static void a_status(bd_buf *o, bd_ctx *ctx)
 {
     size_t i;
@@ -171,7 +189,9 @@ static void a_status(bd_buf *o, bd_ctx *ctx)
     putf(o, ",\"agreement_version\":%d,\"agreement_accepted\":%s,\"writes_locked\":", BD_AGREEMENT_VERSION, g.agreement == BD_AGREEMENT_VERSION ? "true" : "false");
     if (can) puts_(o, "null");
     else { puts_(o, "{\"code\":"); jstr(o, code); puts_(o, ",\"why\":"); jstr(o, why); puts_(o, "}"); }
-    puts_(o, ",\"session\":null,\"profile\":null");
+    bs_status_json(o, ctx->uid);
+    reset_watch_json(o, NULL);
+    puts_(o, ",\"profile\":null");
     if (ctx->test_build) puts_(o, ",\"test_build\":true");
     puts_(o, "}}\n");
 }
@@ -257,6 +277,11 @@ static void a_capabilities(bd_buf *o, bd_ctx *ctx, const bc_card *cards, int n, 
             puts_(o, "null,\"limits_error\":");
             jstr(o, gt.limits_why);
         } else puts_(o, "null");
+        if (amd && od) {   /* "how it was" (for Go back to how it was), the tuning session, the quiet wait after a reset */
+            long long q = g->pci[0] ? rw_quiet_left_ms(g->pci) : 0;
+            bs_card_json(o, g, ctx->uid);
+            putf(o, ",\"reset_wait_s\":%lld", (q + 999) / 1000);
+        }
         puts_(o, "}");
     }
     puts_(o, "]}}\n");
@@ -265,6 +290,33 @@ static void a_capabilities(bd_buf *o, bd_ctx *ctx, const bc_card *cards, int n, 
         snprintf(m, sizeof m, "no graphics card at PCI %s", rq->pci);
         bd_error(o, "no-card", m);
     }
+}
+
+/* gpu_reset_events: the reset watch's events (all cards, or one) since a moment after the PC started */
+static void a_reset_events(bd_buf *o, const bd_request *rq)
+{
+    rw_event ev[RW_MAXEV];
+    int n = rw_events(ev, RW_MAXEV, rq->has_pci ? rq->pci : NULL, (double)rq->since_boot_s), i;
+    struct timespec ts;
+    double now;
+    clock_gettime(CLOCK_BOOTTIME, &ts);
+    now = (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+    puts_(o, "{\"ok\":true,\"result\":{\"pci\":");
+    if (rq->has_pci) jstr(o, rq->pci); else puts_(o, "null");
+    reset_watch_json(o, rq->has_pci ? rq->pci : NULL);
+    putf(o, ",\"now_boot_s\":%.1f,\"events\":[", now);
+    for (i = 0; i < n; i++) {
+        putf(o, "%s{\"boot_s\":%.1f,\"ago_s\":%.1f,\"kind\":", i ? "," : "", ev[i].boot_s, now - ev[i].boot_s);
+        jstr(o, ev[i].kind);
+        puts_(o, ",\"pci\":");
+        if (ev[i].pci[0]) jstr(o, ev[i].pci); else puts_(o, "null");
+        puts_(o, ",\"wedged\":");
+        if (ev[i].detail[0]) jstr(o, ev[i].detail); else puts_(o, "null");
+        puts_(o, ",\"task\":");
+        if (ev[i].task[0]) jstr(o, ev[i].task); else puts_(o, "null");
+        if (ev[i].pid >= 0) putf(o, ",\"pid\":%d}", ev[i].pid); else puts_(o, ",\"pid\":null}");
+    }
+    puts_(o, "]}}\n");
 }
 
 static void a_telemetry(bd_buf *o, const bc_card *cards, int n, const bd_request *rq)
@@ -304,7 +356,9 @@ void bd_answer(bd_ctx *ctx, const char *line, size_t len, bd_buf *o)
     ctx->log[0] = 0;
     if (bd_parse(line, len, &rq, err, sizeof err)) { bd_error(o, "bad-request", err); return; }
     if (rq.method == BDM_STATUS) a_status(o, ctx);
+    else if (rq.method == BDM_RESET_EVENTS) a_reset_events(o, &rq);
     else if (BDM_IS_WRITE(rq.method)) bd_write(ctx, &rq, o);
+    else if (BDM_IS_SESSION(rq.method)) bs_answer(ctx, &rq, o);
     else {
         bc_card cards[BC_MAXGPU];
         int n = bc_cards(ctx->root, cards, BC_MAXGPU, rq.wake);

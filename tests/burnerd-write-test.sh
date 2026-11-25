@@ -546,12 +546,12 @@ w gpu_apply_voltage_offset '"voltage_offset_mv":-100'; refused other-service "tu
 fixture
 
 echo "== rows of later phases: not claimed by this build"
-for m in tuning_session_begin tuning_session_heartbeat tuning_session_end gpu_reset_events apply_profile stop_profile set_boot_profile clear_boot_profile gpu_apply_zero_rpm; do
+for m in apply_profile stop_profile set_boot_profile clear_boot_profile gpu_apply_zero_rpm; do
     ask "{\"method\":\"$m\"}" >"$TMP/a.json"; js "$TMP/a.json" "d['ok'] is False and d['error'].startswith('unknown method')" || bad "$m is not refused"
 done
 ask '{"method":"status"}' >"$TMP/s.json"
-js "$TMP/s.json" 'not any(c in d["result"]["capabilities"] for c in ["tuning-session-v1", "gpu-reset-events-v1", "boot-profile-v1", "fan-curve-v1", "nvidia-tuning-v1"])' \
-    && ok "session, reset watch, quiet wait, start-up replay, profiles, fan curve: their methods are unknown and their abilities not listed (phases 5 - 10)" || bad "a later ability is claimed"
+js "$TMP/s.json" 'not any(c in d["result"]["capabilities"] for c in ["boot-profile-v1", "fan-curve-v1", "nvidia-tuning-v1"]) and all(c in d["result"]["capabilities"] for c in ["tuning-session-v1", "gpu-reset-events-v1"])' \
+    && ok "start-up replay, profiles, fan curve: their methods are unknown and their abilities not listed (phases 7 - 11); the session and the reset watch (phase 5) are (tests/burnerd-session-test.sh)" || bad "a later ability is claimed"
 
 if [ -n "$CLI" ]; then
     echo "== burner plan (command line) shows exactly what the service writes, and writes nothing"

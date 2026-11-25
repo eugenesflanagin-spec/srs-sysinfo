@@ -13,9 +13,12 @@
  *   - reads whether LACT is running (a file and a process name) and LACT's saved settings file. LACT's service is never
  *     contacted and its file is never written ("Go back to LACT's settings" runs LACT's own command as the user,
  *     gtune_lact_reapply);
- *   - keeps "how it was" for "Go back to how it was": the card's values right before SRS's first change since the PC
- *     started, one small file per card in the user's state folder (gtune_start_*). SRS 3.0 phase 5 moves this into the
- *     service's tuning session.
+ *   - shows "how it was" for "Go back to how it was": the card's values right before SRS's first change since the PC
+ *     started, which SRS's GPU service keeps (3.0 phase 5; gtune_start_get reads them from gpu_capabilities);
+ *   - holds a tuning session for the window (gtune_session_*): begun before the window's first change, a heartbeat every
+ *     5 s, ended ("keep") when the window closes; if the window dies, the service puts the session's start values back;
+ *   - keeps a copy of LACT's settings file before a change (~/.local/share/srs/lact-backups, the "LACT fingerprint",
+ *     design 4.7) and says when the file changed after SRS's last change (gtune_lact.changed).
  * Tux Burner's socket is no longer asked (3.0: SRS Burner replaces it).
  *
  * Tests: SRS_TEST_SYSFS_ROOT=<dir> is put in front of /sys, /proc, /run, /etc and /usr (a made-up card);
@@ -38,6 +41,10 @@
 
 #define GTN_MAXGPU 8
 #define GTN_NONE INT_MIN            /* a number the card, the service or LACT does not give */
+
+/* the values a change is about: [0] voltage offset mV, [1] core clock offset MHz, [2] highest memory clock MHz, [3] power
+   limit W (GTN_NONE = not known) */
+enum { GTV_VO, GTV_SCLK, GTV_MCLK, GTV_POWER, GTV_N };
 
 /* SRS's GPU service (srs-burnerd), as seen from here */
 enum { GSD_ABSENT,                  /* no socket: not set up, or not running */
@@ -70,6 +77,10 @@ typedef struct {
     char svc_floor_source[24], svc_ceiling_source[24];
     char svc_limits_error[200];     /* the service's limits file cannot be used ("" = fine) */
     int svc_allow_lact;             /* the administrator allows "test anyway" while LACT runs (allow_lact_override) */
+    int svc_start_known;            /* the service knows "how it was" for this card (this boot): svc_start */
+    int svc_start[GTV_N];
+    char svc_session[16];           /* the card's tuning session: "none", "yours" (this user's), "other", "returning" */
+    int svc_reset_wait_s;           /* the kernel reported a reset of this card: changes wait this long (0 = none) */
     /* LACT's saved values for this card: the active profile, else the base section */
     int lact_have;
     int lact_vo, lact_sclk, lact_mclk_max, lact_cap_w;
@@ -88,6 +99,14 @@ typedef struct {
     int test_build;                 /* the service is srs-burnerd's test build (tests only) */
     char missing[200];              /* abilities tuning will need that this service does not have yet, "" = none */
     int gpu_count;
+    /* 3.0 phase 5: the open tuning session (one at a time), the last automatic return, the reset watch */
+    int sess_have, sess_yours, sess_owner, sess_age_s, sess_timeout_s, sess_quiet_s, sess_return_in_s;
+    char sess_state[16], sess_pci[16];   /* "open", "given-up", "return-due", "returning" */
+    int ret_have, ret_ok, ret_ago_s;
+    char ret_pci[16], ret_msg[1600];
+    int rw_listening, rw_quiet_s;
+    long rw_seen, rw_resets, rw_lost;
+    char rw_source[120], rw_why[200];
 } gtune_svc;
 
 typedef struct {
@@ -97,6 +116,11 @@ typedef struct {
     int has_profile;
     char profile[64];               /* the active profile's name */
     int auto_switch;                /* LACT switches profiles by itself */
+    /* the LACT fingerprint (design 4.7): before a change SRS keeps a copy of the file; changed = it differs from the copy
+       made at SRS's last change of this boot (SRS never writes it: LACT, or somebody, changed it) */
+    int changed;
+    char backup[200];               /* that copy, as ~/.local/share/srs/lact-backups/config-DATE.yaml ("" = none this boot) */
+    char diff[700];                 /* a few lines: "- old" / "+ new" */
 } gtune_lact;
 
 typedef struct {
@@ -146,10 +170,6 @@ int  gtune_badge(const gtune_status *st, int idx, char *b, size_t n);
    report: SRS's GPU service is not asked) */
 int  gtune_badge_pci(const char *pci, char *b, size_t n);
 
-/* the values a change is about: [0] voltage offset mV, [1] core clock offset MHz, [2] highest memory clock MHz, [3] power
-   limit W (GTN_NONE = not known) */
-enum { GTV_VO, GTV_SCLK, GTV_MCLK, GTV_POWER, GTV_N };
-
 typedef struct {
     int ok;                         /* 1 = the service made the change (or found nothing to change) */
     int sent;                       /* the request reached the service */
@@ -164,20 +184,36 @@ typedef struct {
 } gtune_result;
 
 /* send one change to srs-burnerd: w->reset = gpu_reset_defaults, else gpu_apply_settings with the values w names and the
-   three flags it sets. The CALLER must have shown the warnings of burner_warn.c and had them confirmed; this function
-   only checks that this user accepted the agreement and that the service runs, then waits up to 30 s for the answer
-   (the service waits for another change first). Before the first change since the PC started it notes "how it was"
-   (gtune_start_note). Returns 0 = ok, 1 = refused or failed (r says why), 2 = not sent */
-int  gtune_send(const gtune_status *st, int idx, const bp_want *w, gtune_result *r);
+   three flags it sets; session (may be NULL) = the tuning session it belongs to (gtune_session_begin). The CALLER must
+   have shown the warnings of burner_warn.c and had them confirmed; this function only checks that this user accepted
+   the agreement and that the service runs, keeps a copy of LACT's settings file (gtune_lact_backup), then waits up to
+   30 s for the answer (the service waits for another change first). The service notes "how it was" itself.
+   Returns 0 = ok, 1 = refused or failed (r says why), 2 = not sent */
+int  gtune_send(const gtune_status *st, int idx, const bp_want *w, const char *session, gtune_result *r);
 /* would the service refuse w on card idx, by its own checks (gtune_plan, nothing sent but the two read questions)?
    0 = it would write it (or nothing needs writing), 1 = refused (code, msg: the service's words), 2 = no card */
 int  gtune_plan_check(const gtune_status *st, int idx, const bp_want *w, char *code, size_t cn, char *msg, size_t mn);
 
-/* "how it was": the card's values right before SRS's first change since the PC started (this boot), for this card
-   (PCI address and ids must match). 1 = known (v[GTV_*]), 0 = not known */
+/* "how it was": the card's values right before SRS's first change since the PC started (this boot), as SRS's GPU service
+   keeps them (gpu_capabilities "start_values"). 1 = known (v[GTV_*]), 0 = not known */
 int  gtune_start_get(const gtune_gpu *g, int v[GTV_N]);
-/* note the card's present values as "how it was", unless they are already noted for this boot (0 ok, -1 not written) */
-int  gtune_start_note(const gtune_gpu *g);
+
+/* "burner events": the reset watch of SRS's GPU service (gpu_reset_events), as text or the service's JSON; pci "" = all
+   cards. 0 = shown, 1 = the service could not be asked */
+int  gtune_events(FILE *f, int json, const char *pci);
+/* the window's tuning session (3.0 phase 5). begin: before the first change (0 = open; 1 = refused, msg says why in the
+   service's words; 2 = not sent); heartbeat: every 5 s (0 = still open; 1 = the service ended it - msg says how, open
+   is 0 then); end: restore_start 0 = keep the card as it is, 1 = the session's start values back (0 = done) */
+typedef struct {
+    int open;
+    char token[40], pci[16], code[32], msg[1700];
+} gtune_session;
+int  gtune_session_begin(const gtune_status *st, int idx, gtune_session *s);
+int  gtune_session_heartbeat(const gtune_status *st, gtune_session *s);
+int  gtune_session_end(const gtune_status *st, gtune_session *s, int restore_start);
+/* the LACT fingerprint: before a change, a copy of LACT's settings file (only when it differs from the last copy of this
+   boot) under ~/.local/share/srs/lact-backups. 0 = kept (or no LACT file), -1 = could not be written */
+int  gtune_lact_backup(void);
 
 /* can "Go back to LACT's settings" run? Only while LACT runs AND its settings file names the profile in force
    (current_profile): SRS never guesses a profile name. 1 = yes; 0 = no, why says so in plain words */

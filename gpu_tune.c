@@ -223,7 +223,7 @@ static int js_has(const char *v, const char *word)
     return 0;
 }
 
-/* ------------------------------------------------------------------ srs-burnerd's socket: two read requests, no more */
+/* ------------------------------------------------------------------ srs-burnerd's socket: two read requests, one change, the session */
 enum { BDQ_STATUS, BDQ_CAPABILITIES };
 
 static long long now_ms(void)
@@ -234,7 +234,8 @@ static long long now_ms(void)
 }
 
 /* One request line to the service, one answer line back (malloc'd in *reply, without the newline). The request texts
-   are built only in this file: the two read questions (bd_ask) and the one change request of gtune_send.
+   are built only in this file: the two read questions (bd_ask), the one change request of gtune_send and the three
+   session requests (gtune_session_*).
    0 = an answer line is in *reply; -1 no socket; -2 nobody answers the connection; -3 no (whole) answer in time;
    -4 the request was sent, then no whole answer came in time (a change may or may not have been made) */
 static int bd_send(const char *sock, const char *req, int wait_ms, char **reply)
@@ -375,6 +376,37 @@ static void svc_read(gtune_status *st, int wake)
     js_num(js_key(res, "protocol_major"), &sv->proto_major);
     js_num(js_key(res, "protocol_minor"), &sv->proto_minor);
     sv->test_build = js_true(js_key(res, "test_build"));
+    {   /* 3.0 phase 5: the open tuning session, the last automatic return, the reset watch */
+        const char *ss = js_key(res, "session"), *lr = js_key(res, "last_return"), *rw = js_key(res, "reset_watch");
+        int x;
+        if (ss && *js_ws(ss) == '{') {
+            sv->sess_have = 1;
+            js_text(js_key(ss, "state"), sv->sess_state, sizeof sv->sess_state);
+            js_text(js_key(ss, "pci"), sv->sess_pci, sizeof sv->sess_pci);
+            sv->sess_yours = js_true(js_key(ss, "yours"));
+            js_num(js_key(ss, "owner_uid"), &sv->sess_owner);
+            js_num(js_key(ss, "age_s"), &sv->sess_age_s);
+            js_num(js_key(ss, "heartbeat_timeout_s"), &sv->sess_timeout_s);
+            js_num(js_key(ss, "quiet_wait_s"), &sv->sess_quiet_s);
+            js_num(js_key(ss, "return_in_s"), &sv->sess_return_in_s);
+        }
+        if (lr && *js_ws(lr) == '{') {
+            sv->ret_have = 1;
+            sv->ret_ok = js_true(js_key(lr, "ok"));
+            js_text(js_key(lr, "pci"), sv->ret_pci, sizeof sv->ret_pci);
+            js_num(js_key(lr, "ago_s"), &sv->ret_ago_s);
+            js_text(js_key(lr, "message"), sv->ret_msg, sizeof sv->ret_msg);
+        }
+        if (rw && *js_ws(rw) == '{') {
+            js_text(js_key(rw, "source"), sv->rw_source, sizeof sv->rw_source);
+            sv->rw_listening = js_true(js_key(rw, "listening"));
+            js_text(js_key(rw, "why_not"), sv->rw_why, sizeof sv->rw_why);
+            js_num(js_key(rw, "events_seen"), &x); sv->rw_seen = x == GTN_NONE ? -1 : x;
+            js_num(js_key(rw, "resets"), &x); sv->rw_resets = x == GTN_NONE ? -1 : x;
+            js_num(js_key(rw, "events_lost"), &x); sv->rw_lost = x == GTN_NONE ? -1 : x;
+            js_num(js_key(rw, "quiet_wait_s"), &sv->rw_quiet_s);
+        }
+    }
     caps = js_key(res, "capabilities");
     for (k = 0; k < sizeof svc_needs / sizeof svc_needs[0]; k++)
         if (!js_has(caps, svc_needs[k].cap)) {
@@ -417,6 +449,19 @@ static void svc_read(gtune_status *st, int wake)
             js_text(js_key(lim, "sclk_ceiling_source"), u->svc_ceiling_source, sizeof u->svc_ceiling_source);
             js_text(js_key(e, "limits_error"), u->svc_limits_error, sizeof u->svc_limits_error);
             u->svc_allow_lact = js_true(js_key(lim, "allow_lact_override"));
+            {   /* 3.0 phase 5: "how it was" (kept by the service), the card's tuning session, the quiet wait after a reset */
+                const char *sv5 = js_key(e, "start_values");
+                if (sv5 && *js_ws(sv5) == '{') {
+                    u->svc_start_known = 1;
+                    js_num(js_key(sv5, "voltage_offset_mv"), &u->svc_start[GTV_VO]);
+                    js_num(js_key(sv5, "sclk_offset_mhz"), &u->svc_start[GTV_SCLK]);
+                    js_num(js_key(sv5, "mclk_max_mhz"), &u->svc_start[GTV_MCLK]);
+                    js_num(js_key(sv5, "power_limit_w"), &u->svc_start[GTV_POWER]);
+                }
+                js_text(js_key(e, "session"), u->svc_session, sizeof u->svc_session);
+                js_num(js_key(e, "reset_wait_s"), &u->svc_reset_wait_s);
+                if (u->svc_reset_wait_s == GTN_NONE || u->svc_reset_wait_s < 0) u->svc_reset_wait_s = 0;
+            }
             break;
         }
     }
@@ -569,6 +614,8 @@ static void lact_parse(gtune_status *st, const char *text)
     }
 }
 
+static void lact_fingerprint(gtune_lact *L, const char *now_text);
+
 static void lact_read(gtune_status *st)
 {
     gtune_lact *L = &st->lact;
@@ -581,6 +628,7 @@ static void lact_read(gtune_status *st)
         L->config_read = 1;
         sha256_hex(t, len, L->sha256);
         lact_parse(st, t);
+        lact_fingerprint(L, t);
         free(t);
     }
     snprintf(L->config, sizeof L->config, "/etc/lact/config.yaml");   /* shown without the test folder */
@@ -664,7 +712,17 @@ int gtune_can_write(const gtune_status *st, int idx, char *why, size_t n)
         snprintf(why, n, "this version of SRS's GPU service only reads (not yet: %s)", m);
     } else if (strcmp(sv->mode, "tuning")) snprintf(why, n, "SRS's GPU service has changes locked: %s", sv->locked[0] ? sv->locked : "it gave no reason");
     else if (g->od != 1) snprintf(why, n, "this card has no OverDrive table SRS can change");
-    else return 1;   /* the service may change this card, inside its limits (each change is still checked by the service) */
+    else if (!strcmp(g->svc_session, "other"))
+        snprintf(why, n, "another user's tuning session is open on this card (an SRS window or a search of user id %d): only it may change the card now",
+                 sv->sess_owner == GTN_NONE ? -1 : sv->sess_owner);
+    else if (!strcmp(g->svc_session, "returning"))
+        snprintf(why, n, "SRS's GPU service is putting the start values of a tuning session whose window stopped answering back on this card "
+                         "(after the quiet wait); nothing else can be changed until then");
+    else if (g->svc_reset_wait_s > 0)
+        snprintf(why, n, "the GPU was just reset: SRS's GPU service changes nothing on this card until the kernel has reported no reset for "
+                         "15 s (%d s left)", g->svc_reset_wait_s);
+    else return 1;   /* the service may change this card, inside its limits (each change is still checked by the service);
+                        a session of this user ("yours") may be this window's own: the window and the command line check that */
     return 0;
 }
 
@@ -722,6 +780,51 @@ static void render_programs(srs_out *o, const gtune_status *st)
     else if (L->running) snprintf(b, sizeof b, "running%s", L->config_read ? ", no profile selected (its base settings apply)" : "");
     else snprintf(b, sizeof b, "%s", L->config_read ? "not running (settings file found)" : "not running");
     so_kv(o, "LACT", L->running ? C_ORANGE : C_GRAY, b);
+}
+
+static int od_or_amd(const gtune_gpu *g) { return g->od == 1 || !strcmp(g->vendor, "amd"); }
+
+static void vals_text(const int v[GTV_N], char *b, size_t n)
+{
+    size_t l = 0;
+    b[0] = 0;
+    if (v[GTV_VO] != GTN_NONE) l += (size_t)snprintf(b + l, n - l, "voltage offset %+d mV", v[GTV_VO]);
+    if (v[GTV_SCLK] != GTN_NONE && l < n) l += (size_t)snprintf(b + l, n - l, "%score clock offset %+d MHz", l ? ", " : "", v[GTV_SCLK]);
+    if (v[GTV_MCLK] != GTN_NONE && l < n) l += (size_t)snprintf(b + l, n - l, "%smemory clock %d MHz", l ? ", " : "", v[GTV_MCLK]);
+    if (v[GTV_POWER] != GTN_NONE && l < n) l += (size_t)snprintf(b + l, n - l, "%spower limit %d W", l ? ", " : "", v[GTV_POWER]);
+    if (!l) snprintf(b, n, "no values known");
+}
+
+/* 3.0 phase 5: "how it was", the tuning session, the last automatic return, the reset watch (as the service reports) */
+static void render_session(srs_out *o, const gtune_status *st, int idx)
+{
+    const gtune_gpu *g = &st->gpu[idx];
+    const gtune_svc *sv = &st->svc;
+    char b[1900];
+    if (g->svc_start_known) {
+        vals_text(g->svc_start, b, sizeof b);
+        so_kvf(o, "  How It Was", C_VALUE, "%s (right before SRS's first change since the PC started; Go back to how it was)", b);
+    } else so_kv(o, "  How It Was", C_VALUE, "SRS has not changed this card since the PC started");
+    if (!strcmp(g->svc_session, "yours") || !strcmp(g->svc_session, "other"))
+        so_kvf(o, "  Tuning Session", C_ORANGE, "open (%s, %d s): if its window or search stops answering for %d s, the GPU service puts back the "
+                                                "values the card had when the session began, after a %d s quiet wait", !strcmp(g->svc_session, "yours") ?
+               "this user's" : "another user's", sv->sess_age_s == GTN_NONE ? 0 : sv->sess_age_s, sv->sess_timeout_s == GTN_NONE ? 20 : sv->sess_timeout_s,
+               sv->sess_quiet_s == GTN_NONE ? 15 : sv->sess_quiet_s);
+    else if (!strcmp(g->svc_session, "returning"))
+        so_kvf(o, "  Tuning Session", C_ORANGE, "given up (its window or search stopped answering): the GPU service puts its start values back in about "
+                                                "%d s", sv->sess_return_in_s == GTN_NONE ? 0 : sv->sess_return_in_s);
+    else so_kv(o, "  Tuning Session", C_VALUE, "none open");
+    if (sv->ret_have && !strcmp(sv->ret_pci, g->pci))
+        so_kvf(o, "  Last Automatic Return", sv->ret_ok ? C_GREEN : C_RED, "%s%s (%d min ago)", sv->ret_ok ? "" : "FAILED, CHECK THE CARD: ",
+               sv->ret_msg, sv->ret_ago_s == GTN_NONE ? 0 : sv->ret_ago_s / 60);
+    if (g->svc_reset_wait_s > 0)
+        so_kvf(o, "  GPU Reset", C_ORANGE, "the kernel reported a reset of this card a moment ago: the GPU service changes nothing for %d s more", g->svc_reset_wait_s);
+    if (sv->rw_listening)
+        so_kvf(o, "  Reset Watch", C_VALUE, "on: %s; %ld reset%s reported since the service started", sv->rw_source, sv->rw_resets < 0 ? 0 : sv->rw_resets,
+               sv->rw_resets == 1 ? "" : "s");
+    else if (sv->rw_source[0] || sv->rw_why[0])
+        so_kvf(o, "  Reset Watch", C_ORANGE, "not available (%s): the GPU service still waits 15 s before an automatic return, but it does not see a GPU reset",
+               sv->rw_why[0] ? sv->rw_why : "not started");
 }
 
 static void render_card(srs_out *o, const gtune_status *st, int idx)
@@ -853,6 +956,16 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
         /* no date: this report is saved and shared (only the window and "burner agree --show" say when) */
         if (agreed) so_kv(o, "  Your Agreement", C_VALUE, "accepted (GPU tuning at your own risk)");
         else so_kv(o, "  Your Agreement", C_ORANGE, "not accepted yet: Unlock GPU tuning... on the SRS Burner tab, or sysreport-search burner agree");
+        if (sv->state == GSD_RUNNING && g->svc && od_or_amd(g)) render_session(o, st, idx);
+        so_par(o);
+    }
+    if (L->changed) {   /* the LACT fingerprint (design 4.7): SRS never writes LACT's file, so somebody else changed it */
+        snprintf(b, sizeof b, "LACT's saved settings (%s) changed after SRS's last change of this card (SRS never writes that file). "
+                              "The copy from before: %s.", L->config, L->backup);
+        so_t(o, C_RED, b); so_par(o);
+        if (L->diff[0]) { so_m(o, C_VALUE, L->diff); so_par(o); }
+        so_note(o, "If you did not change it in LACT, compare the two files; to go back, copy the backup over LACT's file as root and "
+                   "restart LACT's service (SRS does neither by itself).");
         so_par(o);
     }
     if (sv->state == GSD_ABSENT && !sv->installed) {
@@ -1007,6 +1120,38 @@ static void json_card(FILE *f, const gtune_status *st, int idx)
     } else fputs("\"active_values\":null,", f);
     fprintf(f, "\"matches_card\":%s,", g->lact_matches == 1 ? "true" : g->lact_matches == 0 ? "false" : "null");
     j_kstr(f, "config_sha256", L->config_read ? L->sha256 : "");
+    fprintf(f, ",\"changed_since_srs_change\":%s,", L->changed ? "true" : "false");
+    j_kstr(f, "backup", L->backup);
+    /* 3.0 phase 5: as SRS's GPU service reports them */
+    fputs("},\"how_it_was\":", f);
+    if (g->svc_start_known) {
+        fputc('{', f);
+        j_int(f, "voltage_offset_mv", g->svc_start[GTV_VO]); fputc(',', f);
+        j_int(f, "sclk_offset_mhz", g->svc_start[GTV_SCLK]); fputc(',', f);
+        j_int(f, "mclk_max_mhz", g->svc_start[GTV_MCLK]); fputc(',', f);
+        j_int(f, "power_cap_w", g->svc_start[GTV_POWER]);
+        fputc('}', f);
+    } else fputs("null", f);
+    fputs(",\"session\":", f);
+    if (sv->sess_have && !strcmp(sv->sess_pci, g->pci)) {
+        fputs("{\"state\":", f); j_str(f, sv->sess_state);
+        fprintf(f, ",\"yours\":%s,", sv->sess_yours ? "true" : "false");
+        j_int(f, "owner_uid", sv->sess_owner); fputc(',', f);
+        j_int(f, "age_s", sv->sess_age_s); fputc(',', f);
+        j_int(f, "return_in_s", sv->sess_return_in_s);
+        fputc('}', f);
+    } else fputs("null", f);
+    fputs(",\"last_return\":", f);
+    if (sv->ret_have && !strcmp(sv->ret_pci, g->pci)) {
+        fprintf(f, "{\"ok\":%s,", sv->ret_ok ? "true" : "false");
+        j_int(f, "ago_s", sv->ret_ago_s);
+        fputs(",\"message\":", f); j_str(f, sv->ret_msg);
+        fputc('}', f);
+    } else fputs("null", f);
+    fprintf(f, ",\"reset_watch\":{\"listening\":%s,", sv->rw_listening ? "true" : "false");
+    j_kstr(f, "source", sv->rw_source); fputc(',', f);
+    j_kstr(f, "why_not", sv->rw_listening ? "" : sv->rw_why);
+    fprintf(f, ",\"events_seen\":%ld,\"resets\":%ld,\"events_lost\":%ld,\"writes_wait_s\":%d", sv->rw_seen, sv->rw_resets, sv->rw_lost, g->svc_reset_wait_s);
     fprintf(f, "},\"can_write\":%s,\"why_not\":", can ? "true" : "false");
     j_str(f, why);
     {
@@ -1340,24 +1485,7 @@ int gtune_badge_pci(const char *pci, char *b, size_t n)
     return m;
 }
 
-/* ------------------------------------------------------------------ "how it was" (per boot, per card) */
-static const char *state_dir(char *b, size_t n)
-{
-    const char *x = getenv("XDG_STATE_HOME"), *h = getenv("HOME");
-    if (x && *x == '/') snprintf(b, n, "%s/srs", x);
-    else snprintf(b, n, "%s/.local/state/srs", h && *h ? h : ".");
-    return b;
-}
-
-static void start_path(const gtune_gpu *g, char *b, size_t n)
-{
-    char d[1000], pci[20];
-    size_t i;
-    snprintf(pci, sizeof pci, "%s", g->pci);
-    for (i = 0; pci[i]; i++) if (!isalnum((unsigned char)pci[i])) pci[i] = '_';
-    snprintf(b, n, "%s/burner-start-%s.txt", state_dir(d, sizeof d), pci);
-}
-
+/* ------------------------------------------------------------------ "how it was" (kept by SRS's GPU service, 3.0 phase 5) */
 static void boot_id(char *b, size_t n)
 {
     char p[300], *t = t_slurp(t_path(p, sizeof p, "/proc/sys/kernel/random/boot_id"), 64, NULL, NULL);
@@ -1368,51 +1496,49 @@ static void boot_id(char *b, size_t n)
 
 int gtune_start_get(const gtune_gpu *g, int v[GTV_N])
 {
-    char path[1100], *t, boot[64], fb[64] = "", id[80] = "", want[80];
-    const char *p;
-    int i, got = 0;
-    for (i = 0; i < GTV_N; i++) v[i] = GTN_NONE;
-    start_path(g, path, sizeof path);
-    if (!(t = t_slurp(path, 4096, NULL, NULL))) return 0;
-    boot_id(boot, sizeof boot);
-    snprintf(want, sizeof want, "%s %04x:%04x %04x:%04x", g->pci, g->vendor_id & 0xffff, g->device_id & 0xffff, g->sub_vendor & 0xffff, g->sub_device & 0xffff);
-    for (p = t; *p; p += strcspn(p, "\n"), p += *p == '\n') {
-        int x;
-        if (sscanf(p, "boot = %63[^\n]", fb) == 1) continue;
-        if (sscanf(p, "card = %79[^\n]", id) == 1) continue;
-        if (sscanf(p, "voltage_offset_mv = %d", &x) == 1) { v[GTV_VO] = x; got = 1; }
-        else if (sscanf(p, "sclk_offset_mhz = %d", &x) == 1) { v[GTV_SCLK] = x; got = 1; }
-        else if (sscanf(p, "mclk_max_mhz = %d", &x) == 1) { v[GTV_MCLK] = x; got = 1; }
-        else if (sscanf(p, "power_limit_w = %d", &x) == 1) { v[GTV_POWER] = x; got = 1; }
-    }
-    free(t);
-    if (!got || strcmp(fb, boot) || strcmp(id, want)) {   /* another boot, or another card: not "how it was" any more */
-        for (i = 0; i < GTV_N; i++) v[i] = GTN_NONE;
-        return 0;
-    }
-    return 1;
+    int i;
+    for (i = 0; i < GTV_N; i++) v[i] = g->svc_start_known ? g->svc_start[i] : GTN_NONE;
+    return g->svc_start_known;
 }
 
-int gtune_start_note(const gtune_gpu *g)
+/* ------------------------------------------------------------------ the LACT fingerprint (design 4.7) */
+/* ~/.local/share/srs/lact-backups (XDG_DATA_HOME/srs/lact-backups); shown with ~ for the home folder (reports are shared) */
+static const char *backup_dir(char *b, size_t n, char *shown, size_t sn)
 {
-    char path[1100], dir[1000], tmp[1200], boot[64], body[600], *q;
-    int v[GTV_N], fd;
-    size_t l = 0;
-    if (gtune_start_get(g, v)) return 0;   /* already noted for this boot */
-    state_dir(dir, sizeof dir);
-    for (q = dir + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(dir, 0755); *q = '/'; }
-    mkdir(dir, 0700);
-    start_path(g, path, sizeof path);
-    boot_id(boot, sizeof boot);
-    l += (size_t)snprintf(body + l, sizeof body - l, "# SRS Burner: the card's values right before SRS's first change since the PC started\n"
-                          "# (\"Go back to how it was\"). Written by SRS, read by SRS; a new boot makes it stale.\n");
-    l += (size_t)snprintf(body + l, sizeof body - l, "boot = %s\ncard = %s %04x:%04x %04x:%04x\n", boot, g->pci, g->vendor_id & 0xffff,
-                          g->device_id & 0xffff, g->sub_vendor & 0xffff, g->sub_device & 0xffff);
-    if (g->vo_mv != GTN_NONE) l += (size_t)snprintf(body + l, sizeof body - l, "voltage_offset_mv = %d\n", g->vo_mv);
-    if (g->sclk_off_mhz != GTN_NONE) l += (size_t)snprintf(body + l, sizeof body - l, "sclk_offset_mhz = %d\n", g->sclk_off_mhz);
-    if (g->mclk_max_mhz != GTN_NONE) l += (size_t)snprintf(body + l, sizeof body - l, "mclk_max_mhz = %d\n", g->mclk_max_mhz);
-    if (g->cap_w != GTN_NONE && l < sizeof body) l += (size_t)snprintf(body + l, sizeof body - l, "power_limit_w = %d\n", g->cap_w);
-    if (l >= sizeof body) return -1;
+    const char *x = getenv("XDG_DATA_HOME"), *h = getenv("HOME");
+    if (x && *x == '/') snprintf(b, n, "%s/srs/lact-backups", x);
+    else snprintf(b, n, "%s/.local/share/srs/lact-backups", h && *h ? h : ".");
+    if (shown) {
+        size_t hl = h ? strlen(h) : 0;
+        if (hl && !strncmp(b, h, hl) && b[hl] == '/') snprintf(shown, sn, "~%s", b + hl);
+        else snprintf(shown, sn, "%s", b);
+    }
+    return b;
+}
+
+/* the record of the last copy: boot = ID, sha256 = HEX, file = NAME. 1 = read */
+static int backup_last(char *boot, size_t bn, char *sha, size_t sn, char *file, size_t fn)
+{
+    char d[1000], p[1100], *t;
+    const char *q;
+    int got = 0;
+    snprintf(p, sizeof p, "%s/last", backup_dir(d, sizeof d, NULL, 0));
+    boot[0] = sha[0] = file[0] = 0;
+    if (!(t = t_slurp(p, 4096, NULL, NULL))) return 0;
+    for (q = t; *q; q += strcspn(q, "\n"), q += *q == '\n') {
+        char v[300];
+        if (sscanf(q, "boot = %299[^\n]", v) == 1) snprintf(boot, bn, "%s", v);
+        else if (sscanf(q, "sha256 = %299[^\n]", v) == 1) snprintf(sha, sn, "%s", v);
+        else if (sscanf(q, "file = %299[^\n/]", v) == 1) { snprintf(file, fn, "%s", v); got = 1; }
+    }
+    free(t);
+    return got && strlen(sha) == 64;
+}
+
+static int write_private(const char *path, const char *body, size_t l)
+{
+    char tmp[1200];
+    int fd;
     snprintf(tmp, sizeof tmp, "%s.%ld.tmp", path, (long)getpid());
     if ((fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600)) < 0) return -1;
     if (write(fd, body, l) != (ssize_t)l || fsync(fd) || close(fd)) { unlink(tmp); return -1; }
@@ -1420,11 +1546,76 @@ int gtune_start_note(const gtune_gpu *g)
     return 0;
 }
 
-static void start_forget(const gtune_gpu *g)
+int gtune_lact_backup(void)
 {
-    char path[1100];
-    start_path(g, path, sizeof path);
-    unlink(path);
+    char d[1000], p[1100], cfg[300], sha[65], boot[64], lb[64], ls[80], lf[300], name[80], rec[600], *t, *q;
+    size_t len = 0;
+    time_t now = time(NULL);
+    struct tm tm;
+    if (!(t = t_slurp(t_path(cfg, sizeof cfg, "/etc/lact/config.yaml"), 1024 * 1024, &len, NULL))) return 0;   /* no LACT file: nothing to keep */
+    sha256_hex(t, len, sha);
+    boot_id(boot, sizeof boot);
+    backup_dir(d, sizeof d, NULL, 0);
+    if (backup_last(lb, sizeof lb, ls, sizeof ls, lf, sizeof lf) && !strcmp(ls, sha)) {
+        snprintf(p, sizeof p, "%s/%s", d, lf);
+        if (!access(p, R_OK)) {
+            if (strcmp(lb, boot)) {   /* the same file as the last copy: only this boot is noted */
+                size_t rl = (size_t)snprintf(rec, sizeof rec, "# SRS: the copy of LACT's settings file made at SRS's last change\nboot = %s\nsha256 = %s\nfile = %s\n", boot, sha, lf);
+                snprintf(p, sizeof p, "%s/last", d);
+                write_private(p, rec, rl);
+            }
+            free(t);
+            return 0;
+        }
+    }
+    for (q = d + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(d, 0755); *q = '/'; }
+    mkdir(d, 0700);
+    localtime_r(&now, &tm);
+    strftime(name, sizeof name, "config-%Y%m%d-%H%M%S.yaml", &tm);
+    snprintf(p, sizeof p, "%s/%s", d, name);
+    if (write_private(p, t, len)) { free(t); return -1; }
+    free(t);
+    {
+        size_t rl = (size_t)snprintf(rec, sizeof rec, "# SRS: the copy of LACT's settings file made at SRS's last change\nboot = %s\nsha256 = %s\nfile = %s\n", boot, sha, name);
+        snprintf(p, sizeof p, "%s/last", d);
+        return write_private(p, rec, rl);
+    }
+}
+
+/* did LACT's file change after SRS's last change of this boot? (L->changed, backup, a few lines of difference) */
+static void lact_fingerprint(gtune_lact *L, const char *now_text)
+{
+    char d[1000], shown[1000], p[1100], lb[64], ls[80], lf[300], boot[64], *old;
+    size_t o = 0;
+    int k, pass;
+    if (!L->config_read || !backup_last(lb, sizeof lb, ls, sizeof ls, lf, sizeof lf)) return;
+    boot_id(boot, sizeof boot);
+    if (strcmp(lb, boot) || !strcmp(ls, L->sha256)) return;   /* another boot, or the same file */
+    backup_dir(d, sizeof d, shown, sizeof shown);
+    snprintf(p, sizeof p, "%s/%s", d, lf);
+    L->changed = 1;
+    snprintf(L->backup, sizeof L->backup, "%s/%s", shown, lf);
+    if (!(old = t_slurp(p, 1024 * 1024, NULL, NULL))) return;
+    /* the lines only in the copy (-) and only in the file now (+), at most four of each */
+    for (pass = 0; pass < 2; pass++) {
+        const char *a = pass ? now_text : old, *bb = pass ? old : now_text, *q;
+        for (k = 0, q = a; *q && k < 4; q += strcspn(q, "\n"), q += *q == '\n') {
+            size_t l = strcspn(q, "\n");
+            const char *r;
+            int found = 0;
+            if (!l) continue;
+            for (r = bb; *r; r += strcspn(r, "\n"), r += *r == '\n') if (strcspn(r, "\n") == l && !strncmp(r, q, l)) { found = 1; break; }
+            if (found) continue;
+            {   /* shown without its indentation (the YAML's nesting is not needed to see what changed) */
+                size_t sp = strspn(q, " \t");
+                if (sp > l) sp = l;
+                if (o < sizeof L->diff) o += (size_t)snprintf(L->diff + o, sizeof L->diff - o, "%s%c %.*s", o ? "\n" : "", pass ? '+' : '-',
+                                                              (int)(l - sp > 90 ? 90 : l - sp), q + sp);
+            }
+            k++;
+        }
+    }
+    free(old);
 }
 
 /* ------------------------------------------------------------------ a change, through srs-burnerd */
@@ -1443,12 +1634,12 @@ static void res_code(gtune_result *r, const char *code, const char *error)
     snprintf(r->words, sizeof r->words, "%s", bw_refusal_words(code));
 }
 
-int gtune_send(const gtune_status *st, int idx, const bp_want *w, gtune_result *r)
+int gtune_send(const gtune_status *st, int idx, const bp_want *w, const char *session, gtune_result *r)
 {
     const gtune_gpu *g = idx >= 0 && idx < st->ngpu ? &st->gpu[idx] : NULL;
-    char req[700], *line = NULL, why[400];
+    char req[800], *line = NULL, why[400];
     size_t l;
-    int rc, i, noted = 0;
+    int rc, i;
     memset(r, 0, sizeof *r);
     for (i = 0; i < GTV_N; i++) r->before[i] = r->after[i] = GTN_NONE;
     if (!g) { res_code(r, "no-card", "no graphics card"); return 2; }
@@ -1462,6 +1653,7 @@ int gtune_send(const gtune_status *st, int idx, const bp_want *w, gtune_result *
         return 2;
     }
     if (!w->reset && !w->has_vo && !w->has_sclk && !w->has_mclk && !w->has_power) { r->ok = 1; snprintf(r->note, sizeof r->note, "nothing to change"); return 0; }
+    if (session && (strlen(session) != 32 || strspn(session, "0123456789abcdef") != 32)) { res_code(r, "bad-request", "not a tuning session's name"); return 2; }
     /* the request: the card by its PCI address and its four ids (the service compares them), the values, the flags */
     l = (size_t)snprintf(req, sizeof req, "{\"method\":\"%s\",\"pci\":\"%s\",\"vendor_id\":\"0x%04x\",\"device_id\":\"0x%04x\","
                          "\"subsystem_vendor_id\":\"0x%04x\",\"subsystem_device_id\":\"0x%04x\"",
@@ -1477,16 +1669,13 @@ int gtune_send(const gtune_status *st, int idx, const bp_want *w, gtune_result *
         if (w->above_factory_power) ADD(",\"above_factory_power\":true");
     }
     if (w->override_lact) ADD(",\"override_lact\":true");
+    if (session) ADD(",\"session\":\"%s\"", session);
     ADD("}\n");
 #undef ADD
     if (l >= sizeof req) { res_code(r, "bad-request", "the request would be too long"); return 2; }
-    {   /* "how it was", before the first change since the PC started (a factory reset too). A note made for THIS request
-           is taken back below if the service refuses it: SRS then changed nothing, and the note would be stale */
-        int had[GTV_N];
-        noted = !gtune_start_get(g, had) && !gtune_start_note(g);
-    }
+    gtune_lact_backup();   /* the LACT fingerprint: a copy of LACT's settings file before the change (design 4.7) */
     rc = bd_send(st->svc.socket, req, BD_WRITE_WAIT_MS, &line);
-    if (rc == -1 || rc == -2) { if (noted) start_forget(g); res_code(r, "no-service", "SRS's GPU service does not answer the connection"); return 2; }
+    if (rc == -1 || rc == -2) { res_code(r, "no-service", "SRS's GPU service does not answer the connection"); return 2; }
     r->sent = 1;
     if (rc) {
         r->unknown = 1;
@@ -1498,8 +1687,6 @@ int gtune_send(const gtune_status *st, int idx, const bp_want *w, gtune_result *
         js_text(js_key(line, "code"), code, sizeof code);
         js_text(js_key(line, "error"), err, sizeof err);
         res_code(r, code[0] ? code : "unknown", err[0] ? err : "an answer SRS does not understand");
-        /* refused before writing (a failed write may have changed something: then the note stays) */
-        if (noted && strcmp(r->code, "read-back") && strcmp(r->code, "write-failed")) start_forget(g);
         free(line);
         return 1;
     }
@@ -1513,6 +1700,135 @@ int gtune_send(const gtune_status *st, int idx, const bp_want *w, gtune_result *
     r->ok = 1;
     free(line);
     return 0;
+}
+
+/* ------------------------------------------------------------------ "burner events" (3.0 phase 5) */
+int gtune_events(FILE *f, int json, const char *pci)
+{
+    gtune_status *st = calloc(1, sizeof *st);
+    char req[160], *line = NULL, t[200];
+    const char *res, *ev, *e, *rw;
+    int rc, i, x;
+    if (!st) return 1;
+    svc_read(st, 0);
+    if (st->svc.state != GSD_RUNNING) {
+        fprintf(stderr, "burner events: SRS's GPU service cannot be asked (%s)\n", st->svc.msg[0] ? st->svc.msg :
+                st->svc.state == GSD_ABSENT ? "it is not set up or not running" : "it does not answer");
+        free(st);
+        return 1;
+    }
+    snprintf(req, sizeof req, "{\"method\":\"gpu_reset_events\"%s%s%s}\n", pci && pci[0] ? ",\"pci\":\"" : "", pci && pci[0] ? pci : "", pci && pci[0] ? "\"" : "");
+    rc = bd_send(st->svc.socket, req, BD_WAIT_MS * 3, &line);
+    free(st);
+    if (rc || !js_true(js_key(line, "ok"))) {
+        if (line) js_text(js_key(line, "error"), t, sizeof t); else snprintf(t, sizeof t, "no answer");
+        fprintf(stderr, "burner events: %s\n", t);
+        free(line);
+        return 1;
+    }
+    if (json) { fprintf(f, "%s\n", line); free(line); return 0; }
+    res = js_key(line, "result");
+    rw = js_key(res, "reset_watch");
+    js_text(js_key(rw, "source"), t, sizeof t);
+    if (js_true(js_key(rw, "listening"))) fprintf(f, "Reset watch: on (%s)\n", t);
+    else { char w2[200]; js_text(js_key(rw, "why_not"), w2, sizeof w2); fprintf(f, "Reset watch: NOT available (%s)\n", w2); }
+    js_num(js_key(rw, "events_seen"), &x);
+    fprintf(f, "Device events seen since the service started: %d (any device; shows that the kernel's events arrive)\n", x == GTN_NONE ? 0 : x);
+    js_num(js_key(rw, "writes_wait_s"), &x);
+    if (x != GTN_NONE && x > 0) fprintf(f, "Changes wait: %d s more (15 s after the last reset)\n", x);
+    ev = js_key(res, "events");
+    for (i = 0; (e = js_at(ev, i)); i++) {
+        char kind[24], p2[20], wd[48], task[32];
+        double ago = 0;
+        js_text(js_key(e, "kind"), kind, sizeof kind);
+        js_text(js_key(e, "pci"), p2, sizeof p2);
+        js_text(js_key(e, "wedged"), wd, sizeof wd);
+        js_text(js_key(e, "task"), task, sizeof task);
+        { const char *a = js_key(e, "ago_s"); if (a) t_num(js_ws(a), &ago); }
+        if (!i) fputs("\n", f);
+        fprintf(f, "  %7.0f s ago  %-13s %s%s%s%s\n", ago, kind, p2[0] ? "PCI " : "every card", p2, wd[0] ? "  WEDGED=" : "", wd);
+        if (task[0]) fprintf(f, "                 the kernel names the program: %s\n", task);
+    }
+    if (!i) fprintf(f, "No GPU reset seen since the service started.\n");
+    free(line);
+    return 0;
+}
+
+/* ------------------------------------------------------------------ the window's tuning session (3.0 phase 5) */
+static int sess_ask(const gtune_status *st, gtune_session *s, const char *req, int wait_ms, char **line)
+{
+    int rc;
+    *line = NULL;
+    if (st->svc.state != GSD_RUNNING || !st->svc.socket[0]) {
+        snprintf(s->code, sizeof s->code, "no-service");
+        snprintf(s->msg, sizeof s->msg, "SRS's GPU service is not running");
+        return 2;
+    }
+    rc = bd_send(st->svc.socket, req, wait_ms, line);
+    if (rc) {
+        snprintf(s->code, sizeof s->code, rc == -1 || rc == -2 ? "no-service" : "timeout");
+        snprintf(s->msg, sizeof s->msg, rc == -1 || rc == -2 ? "SRS's GPU service does not answer the connection" : "SRS's GPU service gave no answer in time");
+        return rc == -1 || rc == -2 ? 2 : 1;
+    }
+    if (!js_true(js_key(*line, "ok"))) {
+        js_text(js_key(*line, "code"), s->code, sizeof s->code);
+        js_text(js_key(*line, "error"), s->msg, sizeof s->msg);
+        if (!s->msg[0]) snprintf(s->msg, sizeof s->msg, "an answer SRS does not understand");
+        free(*line);
+        *line = NULL;
+        return 1;
+    }
+    s->code[0] = s->msg[0] = 0;
+    return 0;
+}
+
+int gtune_session_begin(const gtune_status *st, int idx, gtune_session *s)
+{
+    const gtune_gpu *g = idx >= 0 && idx < st->ngpu ? &st->gpu[idx] : NULL;
+    char req[400], *line;
+    int rc;
+    memset(s, 0, sizeof *s);
+    if (!g) { snprintf(s->code, sizeof s->code, "no-card"); snprintf(s->msg, sizeof s->msg, "no graphics card"); return 2; }
+    snprintf(req, sizeof req, "{\"method\":\"tuning_session_begin\",\"pci\":\"%s\",\"vendor_id\":\"0x%04x\",\"device_id\":\"0x%04x\","
+             "\"subsystem_vendor_id\":\"0x%04x\",\"subsystem_device_id\":\"0x%04x\"}\n", g->pci, g->vendor_id & 0xffff, g->device_id & 0xffff,
+             g->sub_vendor & 0xffff, g->sub_device & 0xffff);
+    if ((rc = sess_ask(st, s, req, BD_WRITE_WAIT_MS, &line))) return rc;
+    js_text(js_key(js_key(line, "result"), "session"), s->token, sizeof s->token);
+    free(line);
+    if (strlen(s->token) != 32 || strspn(s->token, "0123456789abcdef") != 32) {
+        snprintf(s->code, sizeof s->code, "bad-request");
+        snprintf(s->msg, sizeof s->msg, "SRS's GPU service gave no session name SRS understands");
+        s->token[0] = 0;
+        return 1;
+    }
+    snprintf(s->pci, sizeof s->pci, "%s", g->pci);
+    s->open = 1;
+    gtune_lact_backup();   /* the LACT fingerprint: a copy before the session's first change */
+    return 0;
+}
+
+int gtune_session_heartbeat(const gtune_status *st, gtune_session *s)
+{
+    char req[200], *line;
+    int rc;
+    if (!s->open) return 1;
+    snprintf(req, sizeof req, "{\"method\":\"tuning_session_heartbeat\",\"session\":\"%s\"}\n", s->token);
+    rc = sess_ask(st, s, req, BD_WAIT_MS * 3, &line);
+    free(line);
+    if (rc == 1 && (!strcmp(s->code, "no-session") || !strcmp(s->code, "session-returning") || !strcmp(s->code, "not-yours"))) { s->open = 0; return 1; }
+    return 0;   /* a slow or absent answer is not taken as the end: the service decides (it gives the session up itself) */
+}
+
+int gtune_session_end(const gtune_status *st, gtune_session *s, int restore_start)
+{
+    char req[200], *line;
+    int rc;
+    if (!s->open) return 0;
+    snprintf(req, sizeof req, "{\"method\":\"tuning_session_end\",\"session\":\"%s\",\"restore\":\"%s\"}\n", s->token, restore_start ? "start" : "keep");
+    rc = sess_ask(st, s, req, restore_start ? BD_WRITE_WAIT_MS : BD_WAIT_MS * 3, &line);
+    free(line);
+    if (!rc || (rc == 1 && (!strcmp(s->code, "no-session") || !strcmp(s->code, "session-returning")))) s->open = 0;
+    return rc;
 }
 
 int gtune_plan_check(const gtune_status *st, int idx, const bp_want *w, char *code, size_t cn, char *msg, size_t mn)

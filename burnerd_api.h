@@ -15,7 +15,7 @@
 #include <stddef.h>
 
 #define BD_PROTOCOL_MAJOR 1
-#define BD_PROTOCOL_MINOR 1         /* 1.1: the six write requests (3.0 phase 3) */
+#define BD_PROTOCOL_MINOR 2         /* 1.1: the six write requests (3.0 phase 3); 1.2: the tuning session and the reset watch (phase 5) */
 #define BD_MAX_ANSWER (256 * 1024)
 /* the version of the GPU tuning agreement this build shows and requires (design 4.3). The settings file must hold
    "agreement = <this>" (written only by srs-burnerd --setup --accept-agreement=<this>) or every write is refused */
@@ -41,6 +41,8 @@ typedef struct {
     int test_build;
     unsigned uid;                   /* who asks (for the log line) */
     void (*gates)(bd_gates *g);     /* NULL = no agreement, default limits: every write is refused */
+    int internal;                   /* the service's own change (the automatic return of a tuning session, phase 5): it
+                                       passes the session's gate; every other check applies */
     char log[700];                  /* out: one line for the service's log after a write ("" = nothing to log) */
 } bd_ctx;
 
@@ -63,5 +65,8 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o);
 long long bd_write_busy_ms(void);
 /* at shutdown: wait up to ms for a running change to end, then keep every new one out. 0 = none runs now */
 int bd_write_quiesce(int ms);
+/* the one write lock (burnerd_session.c reads a session's start values under it): 0 = held; -1 = not within ms */
+int bd_write_lock(int ms);
+void bd_write_unlock(void);
 
 #endif

@@ -50,6 +50,8 @@
 #include "burner_agree.h"
 #include "burnerd_api.h"
 #include "burnerd_req.h"
+#include "burnerd_session.h"
+#include "burnerd_watch.h"
 #include "srs.h"
 
 #include <errno.h>
@@ -77,6 +79,7 @@
 #define BD_LIMITS_NAME "limits.conf"
 #define BD_PROGRAM "/usr/lib/srs/srs-burnerd"
 #define BD_TB_SOCKET "/run/tux-burnerd.sock"
+#define BD_STATE "/var/lib/srs-burnerd"   /* StateDirectory= of the unit: root's only (0700) */
 #define BD_MAX_CONN 8               /* connections served at the same time */
 #define BD_MAX_PER_UID 4            /* ... of them by one user */
 #define BD_STUCK_MS 10000           /* an answer that takes longer than this counts as stuck (watchdog) */
@@ -91,8 +94,11 @@ static const char *const systemctl_paths[] = { "/usr/bin/systemctl", "/bin/syste
 typedef struct {
     char root[200];                 /* in front of /sys, /proc, /run/lactd.sock: "" = the real system */
     char socket[108], config[220], confdir[220], limits[240], tb_socket[300], systemctl[220];
+    char state[220];                /* the state folder (tuning session, "how it was") */
+    char uevents[220];              /* the test build only: a text file of kernel device events instead of the netlink socket */
     int test;                       /* the test build, run by a test (SRS_TESTING=1) */
     int idle_ms;
+    int heartbeat_ms, quiet_ms;     /* the tuning session's waits (the test build may shorten them; 0 = the defaults) */
     long owner_uid;                 /* who must own the settings file and its folder: root (tests: see paths_init) */
     long peer_uid;                  /* tests only: the caller's user id as the service shall see it; -1 = the real one */
 } bd_paths;
@@ -135,6 +141,7 @@ static int paths_init(char *why, size_t n)
     for (k = 0; k < sizeof systemctl_paths / sizeof systemctl_paths[0]; k++)
         if (!access(systemctl_paths[k], X_OK)) { snprintf(P.systemctl, sizeof P.systemctl, "%s", systemctl_paths[k]); break; }
     P.idle_ms = BD_IDLE_MS;
+    snprintf(P.state, sizeof P.state, "%s", BD_STATE);
     P.owner_uid = 0;
     P.peer_uid = -1;
     why[0] = 0;
@@ -162,6 +169,16 @@ static int paths_init(char *why, size_t n)
         P.systemctl[0] = 0;   /* never the real systemctl from the test build */
         if (sc && sc[0] == '/' && strlen(sc) < sizeof P.systemctl) snprintf(P.systemctl, sizeof P.systemctl, "%s", sc);
         if (idle && atoi(idle) >= 50 && atoi(idle) <= 60000) P.idle_ms = atoi(idle);
+        {   /* phase 5: the state folder and the kernel's device events of the test, and shorter waits */
+            const char *stv = getenv("SRS_BURNERD_STATE"), *ue = getenv("SRS_BURNERD_TEST_UEVENTS");
+            const char *hb = getenv("SRS_BURNERD_TEST_HEARTBEAT_MS"), *qm = getenv("SRS_BURNERD_TEST_QUIET_MS");
+            P.state[0] = 0;   /* no state folder unless the test names its own: never the real one */
+            if (stv && stv[0] == '/' && strlen(stv) < sizeof P.state && strncmp(stv, BD_STATE, strlen(BD_STATE))) snprintf(P.state, sizeof P.state, "%s", stv);
+            if (ue && ue[0] == '/' && strlen(ue) < sizeof P.uevents) snprintf(P.uevents, sizeof P.uevents, "%s", ue);
+            else snprintf(P.uevents, sizeof P.uevents, "/nonexistent/srs-burnerd-test-uevents");   /* the test build never opens netlink */
+            if (hb && atoi(hb) >= 100 && atoi(hb) <= 120000) P.heartbeat_ms = atoi(hb);
+            if (qm && atoi(qm) >= 100 && atoi(qm) <= 120000) P.quiet_ms = atoi(qm);
+        }
         /* the test runs as a normal user, so the settings file belongs to it, not to root: by default that user
            stands in for root. SRS_BURNERD_TEST_OWNER_UID names another owner (to test "not owned by root");
            SRS_BURNERD_TEST_PEER_UID makes the service see the caller as that user (0 = root, or a stranger) */
@@ -655,10 +672,28 @@ static int serve(void)
     pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
     pthread_attr_setstacksize(&at, 256 * 1024);
     last_progress = now_ms();
+    {   /* phase 5: the reset watch, the tuning session (one of this boot goes on) and the thread of the automatic return */
+        bs_conf bc;
+        char why[300];
+        memset(&bc, 0, sizeof bc);
+        bc.root = P.root;
+        bc.state_dir = P.state;
+        bc.owner_uid = P.owner_uid;
+        bc.heartbeat_ms = P.heartbeat_ms;
+        bc.quiet_ms = P.quiet_ms;
+        bc.test_build = P.test;
+        bc.gates = svc_gates;
+        if (rw_start(P.test ? P.uevents : NULL, P.quiet_ms, why, sizeof why))
+            fprintf(stderr, "<3>srs-burnerd: the reset watch is not available: %s. Writes still wait 15 s after the service starts before an "
+                            "automatic return, but a GPU reset is not seen\n", why);
+        bs_configure(&bc);
+        bs_load();
+        if (bs_start_thread()) fprintf(stderr, "<3>srs-burnerd: the tuning session's thread did not start: a silent client's card is NOT put back\n");
+    }
     logf_("SRS %s, GPU tuning service (changes locked until the agreement is accepted); listening on %s%s%s%s", SRS_VERSION, own ? P.socket : "the socket from systemd",
           P.test ? " (TEST BUILD, made-up /sys at " : "", P.test ? P.root : "", P.test ? ")" : "");
     if (P.test) logf_("ready");
-    sd_notify_("READY=1\nSTATUS=serving: 3 read and 6 write requests (AMD), limits from " BD_CONFDIR "/" BD_LIMITS_NAME);
+    sd_notify_("READY=1\nSTATUS=serving: 4 read, 6 write and 3 session requests (AMD), limits from " BD_CONFDIR "/" BD_LIMITS_NAME);
     while (!stop_now) {
         struct pollfd pf = { lfd, POLLIN, 0 };
         struct timespec ts, *tp = NULL;
@@ -681,6 +716,8 @@ static int serve(void)
     }
     sd_notify_("STOPPING=1");
     close(lfd);
+    bs_stop_thread();   /* a return that runs now ends first (it holds the write lock); an open session stays on disk */
+    rw_stop();
     /* a change that runs now is finished (or set back) first: it is never cut off half-way by the exit */
     if (bd_write_quiesce(BD_STOP_WAIT_MS)) logf_("a change to a graphics card did not end within %d s; stopping anyway", BD_STOP_WAIT_MS / 1000);
     if (own) {   /* remove our socket file, if it is still the one we made */
@@ -1065,7 +1102,8 @@ int main(int argc, char **argv)
     if (agreement) { print_agreement(stdout); printf("\nTo accept it: pkexec %s --setup --accept-agreement=%d\n", BD_PROGRAM, BD_AGREEMENT_VERSION); return 0; }
     if (paths_init(why, sizeof why)) { fprintf(stderr, "srs-burnerd: %s\n", why); return 2; }
     if (paths) {
-        printf("socket    %s\nsettings  %s\nlimits    %s\nsystem    %s\nsystemctl %s\nbuild     %s\n", P.socket, P.config, P.limits,
+        printf("socket    %s\nsettings  %s\nlimits    %s\nstate     %s\nresets    %s\nsystem    %s\nsystemctl %s\nbuild     %s\n", P.socket, P.config, P.limits,
+               P.state[0] ? P.state : "(none: kept in memory only)", P.test ? P.uevents : "the kernel's device events (netlink uevent)",
                P.root[0] ? P.root : "the real /sys", P.systemctl[0] ? P.systemctl : "(not found)", P.test ? "TEST" : "release");
         return 0;
     }

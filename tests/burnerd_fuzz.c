@@ -6,7 +6,8 @@
  *   make test-burnerd             the same function, built with gcc -DBD_FUZZ_REPLAY: every seed file once, then
  *                                 --mutate N mutations of them (a fixed random seed), under ASan + UBSan
  *
- * Each input is used five ways (also as the limits file and the settings file the service reads): as a request line (bd_parse); as files of a made-up card plus a request answered by
+ * Each input is used six ways (also as the limits file and the settings file the service reads, and - phase 5 - as one
+ * kernel device event for the reset watch, rw_parse): as a request line (bd_parse); as files of a made-up card plus a request answered by
  * bd_answer on a made-up /sys in a scratch folder (never the real /sys); and as an OverDrive table text. For the second,
  * the input is split at NUL bytes: REQUEST \0 OVERDRIVE-TABLE \0 UEVENT \0 HWMON-VALUE; the parts go into card1's
  * pp_od_clk_voltage, uevent and hwmon files (power1_cap, temp1_input, freq1_input), next to a valid card0 whose files
@@ -22,6 +23,8 @@
 #include "burner_card.h"
 #include "burnerd_api.h"
 #include "burnerd_req.h"
+#include "burnerd_session.h"
+#include "burnerd_watch.h"
 #include "burner_plan.h"
 
 #include <ftw.h>
@@ -100,12 +103,34 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     size_t i;
     if (size > BD_MAX_LINE + 16) return 0;
     if (!bd_parse((const char *)data, size, &rq, err, sizeof err)) {
-        if (rq.method < BDM_STATUS || rq.method > BDM_RESET_DEFAULTS) abort();
+        if (rq.method < BDM_STATUS || rq.method > BDM_SESSION_END) abort();
         if (BDM_IS_WRITE(rq.method) && (!rq.has_pci || rq.wake)) abort();   /* a write names its card and never wakes one */
         if (rq.has_pci && !bc_pci_ok(rq.pci)) abort();
+        if ((rq.method == BDM_SESSION_HEARTBEAT || rq.method == BDM_SESSION_END) && (!rq.has_session || strlen(rq.session) != BD_TOKEN_LEN)) abort();
+        if (rq.method == BDM_SESSION_END && rq.restore != BD_RESTORE_START && rq.restore != BD_RESTORE_KEEP) abort();
     } else if (!err[0]) abort();   /* a refusal always says why */
-    if (!root[0]) make_root();
+    {   /* the same bytes as one kernel device event (NULs inside, as the kernel sends them) */
+        rw_event e;
+        int r = rw_parse((const char *)data, size, &e);
+        if (r < -1 || r > 1) abort();
+        if (r == 1) {
+            const char *f[4] = { e.kind, e.pci, e.detail, e.task };
+            int k;
+            if (!e.kind[0] || !bc_pci_ok(e.pci)) abort();
+            for (k = 0; k < 4; k++) { const char *q; for (q = f[k]; *q; q++) if ((unsigned char)*q < 0x20 || (unsigned char)*q >= 0x7f || *q == '"' || *q == '\\') abort(); }
+        }
+    }
+    if (!root[0]) {
+        bs_conf bc;
+        make_root();
+        memset(&bc, 0, sizeof bc);
+        bc.root = root;   /* no state folder: nothing is kept on disk */
+        bc.gates = fuzz_gates;
+        bs_configure(&bc);
+    }
     if (!root[0] || root[0] != '/' || !strcmp(root, "/") || !strstr(root, "srs-burnerd-fuzz.")) abort();   /* never the real /sys */
+    bs_forget_all();   /* every input starts with no tuning session and no reset events */
+    rw_forget();
     put_file("sys/class/drm/card0/device/pp_od_clk_voltage", od0, sizeof od0 - 1);
     put_file("sys/class/drm/card0/device/hwmon/hwmon0/power1_cap", "374000000\n", 10);
     {   /* REQUEST \0 OVERDRIVE \0 UEVENT \0 HWMON: the card1 files, then the request answered on that made-up /sys */
@@ -131,6 +156,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             ctx.root = root;
             ctx.uid = 1000;
             ctx.gates = (data[0] & 1) || size < 2 ? fuzz_gates : NULL;   /* sometimes locked: the refusal path too */
+            if (size > 1 && (data[1] & 3) == 3) {   /* sometimes another client's tuning session is open on card0 (the gate path) */
+                static const char b[] = "{\"method\":\"tuning_session_begin\",\"pci\":\"0000:03:00.0\",\"vendor_id\":\"0x1002\",\"device_id\":\"0x7550\","
+                                        "\"subsystem_vendor_id\":\"0x1eae\",\"subsystem_device_id\":\"0x8811\"}";
+                bd_ctx c2 = ctx;
+                c2.gates = fuzz_gates;
+                c2.uid = 1001;
+                bd_answer(&c2, b, sizeof b - 1, &o);
+                bd_buf_free(&o);
+            }
             bd_answer(&ctx, part[0], plen[0], &o);
         }
     }
@@ -185,7 +219,9 @@ int main(int argc, char **argv)
     for (i = 0; i < mutate; i++) {
         static unsigned char buf[8192];
         static const char *const tokens[] = { "\"", "\\", "\\u", "{", "}", "[", ",", ":", "true", "null", "-0.5e9", "\"wake\":", "\"pci\":", "\n", "\xff", "\\ud800",
-                                              "-150", "1001", "\"override_lact\":true,", "\"past_suggested_cap\":true,", "\"above_factory_power\":true,", "0x1002", "-0" };
+                                              "-150", "1001", "\"override_lact\":true,", "\"past_suggested_cap\":true,", "\"above_factory_power\":true,", "0x1002", "-0",
+                                              "\"session\":\"0123456789abcdef0123456789abcdef\",", "\"restore\":\"start\"", "\"since_boot_s\":", "WEDGED=",
+                                              "SUBSYSTEM=drm", "/drm/card0", "@", "\0", "ACTION=remove", "/0000:03:00.0" };
         unsigned j = rnext() % (unsigned)ns;
         size_t n = lens[j], k, edits = 1 + rnext() % 6;
         memcpy(buf, seeds[j], n);

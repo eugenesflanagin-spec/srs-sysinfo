@@ -15,6 +15,11 @@
                                                 LISTEN_FDS), as systemd's socket activation does
     burnerd-client.py par SOCKET LINE...        send each line on its OWN connection, all at the same moment (one
                                                 thread each); print the answers in the order of the lines
+    burnerd-client.py hold SOCKET OUT SECONDS BEGIN-LINE [LINE...]
+                                                a tuning session's client (phase 5): send BEGIN-LINE, then each LINE with
+                                                @TOKEN@ replaced by the session's name; every answer goes to OUT (one per
+                                                line, flushed); then a heartbeat every SECONDS (0 = none) until it is
+                                                killed - the test kills it (kill -9) to play a crashed window
 
 It talks only to the socket paths it is given (the test's scratch folder). It never touches a GPU or a real service.
 
@@ -185,6 +190,28 @@ def main():
             t.join()
         for a in out:
             print(a)
+    elif mode == "hold":
+        s = conn(sys.argv[2])
+        out = open(sys.argv[3], "a")
+        every = float(sys.argv[4])
+        buf = b""
+        s.sendall(sys.argv[5].encode() + b"\n")
+        ans, buf = readline(s, buf)
+        out.write((ans or b"CLOSED").decode("utf-8", "replace") + "\n")
+        out.flush()
+        token = json.loads(ans)["result"]["session"] if ans and json.loads(ans).get("ok") else ""
+        for line in sys.argv[6:]:
+            s.sendall(line.replace("@TOKEN@", token).encode() + b"\n")
+            ans, buf = readline(s, buf)
+            out.write((ans or b"CLOSED").decode("utf-8", "replace") + "\n")
+            out.flush()
+        out.write("HOLDING\n")
+        out.flush()
+        while True:
+            time.sleep(every if every > 0 else 3600)
+            if every > 0:
+                s.sendall(('{"method":"tuning_session_heartbeat","session":"%s"}\n' % token).encode())
+                ans, buf = readline(s, buf)
     else:
         sys.exit("unknown mode " + mode)
 

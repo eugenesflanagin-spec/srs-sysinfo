@@ -1,0 +1,83 @@
+/* burnerd_session.h - srs-burnerd's tuning session, automatic return and "how it was" (SRS 3.0 phase 5, design 2.9
+ * rows "tuning session", "quiet wait", "restore the starting values"; 4.2 "Go back to how it was"; 4.6 "after a crash").
+ *
+ * Two records, both kept by the service (in memory and, with the boot's id, in its state folder /var/lib/srs-burnerd,
+ * root's only), so a restart of the service loses neither:
+ *
+ *  1. "How it was" (one per card and boot): the card's values right before SRS's FIRST change since the PC started,
+ *     noted by the service right before a change that passed every check, and taken back when nothing of that change
+ *     reached the card. "Go back to how it was" (window, burner restore start) reads it (gpu_capabilities
+ *     "start_values") and sends it as an ordinary change, through every check. A new boot, or another card at the same
+ *     address, makes it stale. (The frozen agreement text, version 1, promises exactly this; phase 4 kept it in a
+ *     file of the user's.)
+ *
+ *  2. The tuning session (one at a time): a client that changes a card for a while (SRS's window from its first Apply;
+ *     the search of a later phase) begins one. The service notes the card's values at that moment (the session's
+ *     START values) and gives the client a name for the session; the client sends a heartbeat every 5 s (a change
+ *     that names the session counts as one). While the session is open, only requests that name it may change that
+ *     card. Ends:
+ *       - the client ends it, keeping the card as it is ("keep") or asking for the start values ("start");
+ *       - the client stops answering (killed, crashed, hung): after 20 s without a heartbeat the session is given up,
+ *         and after the QUIET WAIT - 15 s after that, 15 s after the service started, and 15 s after the last reset the
+ *         kernel reported for the card - the service reads the card and, where it differs from the start values,
+ *         writes them back. ONE attempt, as an ordinary change through every check of the planner: the driver's
+ *         ranges, the floor, no overvolt, the clock ceiling, the card's power maximum, every other value the commit
+ *         sends along (foreign-value), a sleeping card is not woken, and the LACT gate WITHOUT "test anyway" (nobody
+ *         is there to confirm it). Only the two typed confirmations are implied: these are values the card had at the
+ *         start (design 7.z item 5). If it cannot - or if the card is gone, another card, asleep or unreadable - it
+ *         says so loudly (an error line in the service's log, "last_return" in status, the window and burner status)
+ *         and leaves the card alone.
+ *
+ * Test build only: SRS_BURNERD_TEST_HEARTBEAT_MS and SRS_BURNERD_TEST_QUIET_MS shorten the two waits, and the state
+ * folder is the test's own (SRS_BURNERD_STATE).
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#ifndef BURNERD_SESSION_H
+#define BURNERD_SESSION_H
+
+#include "burnerd_api.h"
+#include "burner_card.h"
+
+#include <stddef.h>
+
+#define BS_HEARTBEAT_EVERY_MS 5000      /* the client sends one this often */
+#define BS_HEARTBEAT_TIMEOUT_MS 20000   /* none for this long = the client is gone */
+
+typedef struct {
+    const char *root;               /* in front of /proc (the boot's id) and /sys ("" = the real system) */
+    const char *state_dir;          /* the service's state folder; NULL or "" = nothing is kept on disk */
+    long owner_uid;                 /* who must own that folder and its files (root; the test build: the test's user) */
+    int heartbeat_ms, quiet_ms;     /* 0 = the defaults */
+    int test_build;
+    void (*gates)(bd_gates *g);     /* the service's gates (agreement, limits), for the automatic return */
+} bs_conf;
+
+/* once, before anything else (the fuzz target and the unit tests call it with no state folder) */
+void bs_configure(const bs_conf *c);
+/* at the service's start: a session record of this boot goes on (its client has the heartbeat time to answer); one of
+   an earlier boot is dropped. Logs what it did */
+void bs_load(void);
+/* the thread that gives up a silent session and makes the return; 0 = running */
+int  bs_start_thread(void);
+void bs_stop_thread(void);
+/* tests only: forget the session, the last return and every "how it was" in memory (nothing on disk is touched) */
+void bs_forget_all(void);
+
+/* tuning_session_begin / _heartbeat / _end */
+void bs_answer(bd_ctx *ctx, const bd_request *rq, bd_buf *o);
+/* status: ,"session":{..}|null,"last_return":{..}|null (uid: who asks) */
+void bs_status_json(bd_buf *o, unsigned uid);
+/* gpu_capabilities, per card: ,"start_values":{..}|null,"session":"none"|"yours"|"other"|"returning" */
+void bs_card_json(bd_buf *o, const bc_card *g, unsigned uid);
+
+/* bd_write, under the write lock, before anything is planned: may this request change its card now? (the session:
+   only a request that names it - or the service's own return, ctx->internal - may change the session's card; a
+   request naming a session that is not open, or is being given up, is refused). A request naming the open session
+   counts as its heartbeat. 0 = yes; -1 = refused (*code, msg) */
+int  bs_write_gate(const bd_ctx *ctx, const bd_request *rq, const char **code, char *msg, size_t n);
+/* bd_write, right before the first write of a change: note "how it was" for this card unless it is known for this
+   boot. 1 = noted now (bs_forget_start takes it back if nothing reached the card), 0 = known already */
+int  bs_note_start(const bc_card *before);
+void bs_forget_start(const bc_card *card);
+
+#endif

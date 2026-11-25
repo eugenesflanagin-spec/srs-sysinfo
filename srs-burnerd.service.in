@@ -21,8 +21,8 @@ UMask=0077
 # pp_od_clk_voltage and hwmon power1_cap; both are owned by root with mode 0644, so root may write them without
 # CAP_DAC_OVERRIDE, and the amdgpu driver's store functions make no capability check of their own (amdgpu_pm.c,
 # Linux 7.4). [Not yet confirmed on a running unit: the owner's real-card check, design 6.4.] It reads /sys, /proc
-# (LACT's process name) and its two files in /etc/srs-burner; it writes nothing else: /etc stays read-only (set-up
-# and --set-limit run outside this unit, through pkexec).
+# (LACT's process name, the boot's id) and its two files in /etc/srs-burner; besides the cards it writes only its state
+# folder: /etc stays read-only (set-up and --set-limit run outside this unit, through pkexec).
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 AmbientCapabilities=
@@ -32,7 +32,14 @@ PrivateTmp=yes
 PrivateDevices=yes
 PrivateNetwork=yes
 IPAddressDeny=any
-RestrictAddressFamilies=AF_UNIX
+# AF_NETLINK only for the reset watch (3.0 phase 5): the kernel's device events (uevents) tell srs-burnerd when amdgpu
+# has reset a card (the DRM "WEDGED" event), so it writes nothing to that card for 15 s and waits for quiet before it
+# puts a silent tuning session's start values back. It reads only messages the kernel itself sent. The kernel log is
+# NOT read: /dev/kmsg would need PrivateDevices=no, ProtectKernelLogs=no and, where kernel.dmesg_restrict = 1, the
+# CAP_SYSLOG capability. The kernel delivers these events to the private network namespace of PrivateNetwork=yes too
+# (namespaces owned by the first user namespace get them; lib/kobject_uevent.c) [OWNER check: "events_seen" in
+# "sysreport-search burner status --json" grows when a USB stick is plugged in while the service runs].
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
 # Writes need the cards' own files under /sys, so ProtectKernelTunables= (which makes all of /sys read-only) is NOT
 # set. Instead all of /sys is read-only, and only what srs-burnerd writes is writable, per card number 0 .. 15:
 # the card's OverDrive table file .../device/pp_od_clk_voltage, and its hwmon folder .../device/hwmon (power1_cap
@@ -49,7 +56,8 @@ RestrictAddressFamilies=AF_UNIX
 # The kernel's tunables under /proc are read-only as ProtectKernelTunables= would make them.
 ReadOnlyPaths=/sys /proc/sys /proc/sysrq-trigger -/proc/irq -/proc/acpi -/proc/fs -/proc/bus
 ReadWritePaths=-/sys/class/drm/card0/device/pp_od_clk_voltage -/sys/class/drm/card0/device/hwmon -/sys/class/drm/card1/device/pp_od_clk_voltage -/sys/class/drm/card1/device/hwmon -/sys/class/drm/card2/device/pp_od_clk_voltage -/sys/class/drm/card2/device/hwmon -/sys/class/drm/card3/device/pp_od_clk_voltage -/sys/class/drm/card3/device/hwmon -/sys/class/drm/card4/device/pp_od_clk_voltage -/sys/class/drm/card4/device/hwmon -/sys/class/drm/card5/device/pp_od_clk_voltage -/sys/class/drm/card5/device/hwmon -/sys/class/drm/card6/device/pp_od_clk_voltage -/sys/class/drm/card6/device/hwmon -/sys/class/drm/card7/device/pp_od_clk_voltage -/sys/class/drm/card7/device/hwmon -/sys/class/drm/card8/device/pp_od_clk_voltage -/sys/class/drm/card8/device/hwmon -/sys/class/drm/card9/device/pp_od_clk_voltage -/sys/class/drm/card9/device/hwmon -/sys/class/drm/card10/device/pp_od_clk_voltage -/sys/class/drm/card10/device/hwmon -/sys/class/drm/card11/device/pp_od_clk_voltage -/sys/class/drm/card11/device/hwmon -/sys/class/drm/card12/device/pp_od_clk_voltage -/sys/class/drm/card12/device/hwmon -/sys/class/drm/card13/device/pp_od_clk_voltage -/sys/class/drm/card13/device/hwmon -/sys/class/drm/card14/device/pp_od_clk_voltage -/sys/class/drm/card14/device/hwmon -/sys/class/drm/card15/device/pp_od_clk_voltage -/sys/class/drm/card15/device/hwmon
-# its state folder (/var/lib/srs-burnerd, root's only), for the tuning session of a later 3.0 build
+# its state folder (/var/lib/srs-burnerd, root's only): the open tuning session and "how it was" per card, each with the
+# boot's id, so a restart of the service keeps them (3.0 phase 5)
 StateDirectory=srs-burnerd
 StateDirectoryMode=0700
 ProtectKernelModules=yes

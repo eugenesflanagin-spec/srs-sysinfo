@@ -131,17 +131,21 @@ static void shown(const char *s, char *out, size_t n)
 }
 
 #define ID_FIELDS "pci", "vendor_id", "device_id", "subsystem_vendor_id", "subsystem_device_id"
-static const struct { int id; const char *name; const char *fields[14]; const char *needs; } methods[] = {
+static const struct { int id; const char *name; const char *fields[16]; const char *needs; } methods[] = {
     { BDM_STATUS, "status", { NULL }, NULL },
     { BDM_GPU_CAPABILITIES, "gpu_capabilities", { "pci", "wake", NULL }, NULL },
     { BDM_GPU_TELEMETRY, "gpu_telemetry", { "pci", "wake", NULL }, NULL },
-    { BDM_APPLY_VOLTAGE, "gpu_apply_voltage_offset", { ID_FIELDS, "voltage_offset_mv", "override_lact", NULL }, "voltage_offset_mv" },
-    { BDM_APPLY_CLOCK, "gpu_apply_clock_offsets", { ID_FIELDS, "sclk_offset_mhz", "override_lact", "past_suggested_cap", NULL }, "sclk_offset_mhz" },
-    { BDM_APPLY_MEMORY, "gpu_apply_memory_clock", { ID_FIELDS, "mclk_max_mhz", "override_lact", NULL }, "mclk_max_mhz" },
-    { BDM_APPLY_POWER, "gpu_apply_power_limit", { ID_FIELDS, "power_limit_w", "override_lact", "above_factory_power", NULL }, "power_limit_w" },
+    { BDM_RESET_EVENTS, "gpu_reset_events", { "pci", "since_boot_s", NULL }, NULL },
+    { BDM_APPLY_VOLTAGE, "gpu_apply_voltage_offset", { ID_FIELDS, "voltage_offset_mv", "override_lact", "session", NULL }, "voltage_offset_mv" },
+    { BDM_APPLY_CLOCK, "gpu_apply_clock_offsets", { ID_FIELDS, "sclk_offset_mhz", "override_lact", "past_suggested_cap", "session", NULL }, "sclk_offset_mhz" },
+    { BDM_APPLY_MEMORY, "gpu_apply_memory_clock", { ID_FIELDS, "mclk_max_mhz", "override_lact", "session", NULL }, "mclk_max_mhz" },
+    { BDM_APPLY_POWER, "gpu_apply_power_limit", { ID_FIELDS, "power_limit_w", "override_lact", "above_factory_power", "session", NULL }, "power_limit_w" },
     { BDM_APPLY_SETTINGS, "gpu_apply_settings", { ID_FIELDS, "voltage_offset_mv", "sclk_offset_mhz", "mclk_max_mhz", "power_limit_w",
-                                                   "override_lact", "past_suggested_cap", "above_factory_power", NULL }, NULL },
-    { BDM_RESET_DEFAULTS, "gpu_reset_defaults", { ID_FIELDS, "override_lact", NULL }, NULL },
+                                                   "override_lact", "past_suggested_cap", "above_factory_power", "session", NULL }, NULL },
+    { BDM_RESET_DEFAULTS, "gpu_reset_defaults", { ID_FIELDS, "override_lact", "session", NULL }, NULL },
+    { BDM_SESSION_BEGIN, "tuning_session_begin", { ID_FIELDS, NULL }, NULL },
+    { BDM_SESSION_HEARTBEAT, "tuning_session_heartbeat", { "session", NULL }, "session" },
+    { BDM_SESSION_END, "tuning_session_end", { "session", "restore", NULL }, "session" },
 };
 
 /* "0x1002": 0x and exactly four hex digits, as gpu_capabilities gives the ids */
@@ -244,8 +248,9 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
     for (k = 0; k < sizeof methods / sizeof methods[0]; k++) if (!strcmp(methods[k].name, f[i].str)) m = (int)k;
     if (m < 0) {
         shown(f[i].str, w, sizeof w);
-        FAIL("unknown method: %s (this srs-burnerd knows status, gpu_capabilities, gpu_telemetry, gpu_apply_voltage_offset, "
-             "gpu_apply_clock_offsets, gpu_apply_memory_clock, gpu_apply_power_limit, gpu_apply_settings and gpu_reset_defaults)", w);
+        FAIL("unknown method: %s (this srs-burnerd knows status, gpu_capabilities, gpu_telemetry, gpu_reset_events, "
+             "gpu_apply_voltage_offset, gpu_apply_clock_offsets, gpu_apply_memory_clock, gpu_apply_power_limit, gpu_apply_settings, "
+             "gpu_reset_defaults, tuning_session_begin, tuning_session_heartbeat and tuning_session_end)", w);
     }
     rq->method = methods[m].id;
     for (i = 0; i < nf; i++) {
@@ -275,6 +280,19 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
         } else if (!strcmp(x->key, "mclk_max_mhz")) {
             if (!int_field(x, 1, 100000, &rq->want.mclk_max_mhz)) FAIL("the field mclk_max_mhz must be a whole number of MHz (1 .. 100000)");
             rq->want.has_mclk = 1;
+        } else if (!strcmp(x->key, "session")) {
+            if (x->type != JV_STR || strlen(x->str) != BD_TOKEN_LEN || strspn(x->str, "0123456789abcdef") != BD_TOKEN_LEN)
+                FAIL("the field session must be the session's name as tuning_session_begin gave it (%d hex digits)", BD_TOKEN_LEN);
+            memcpy(rq->session, x->str, BD_TOKEN_LEN + 1);
+            rq->has_session = 1;
+        } else if (!strcmp(x->key, "restore")) {
+            if (x->type != JV_STR || (strcmp(x->str, "start") && strcmp(x->str, "keep")))
+                FAIL("the field restore must be \"start\" (put the session's start values back) or \"keep\" (leave the card as it is)");
+            rq->restore = !strcmp(x->str, "start") ? BD_RESTORE_START : BD_RESTORE_KEEP;
+        } else if (!strcmp(x->key, "since_boot_s")) {
+            int v;
+            if (!int_field(x, 0, 1000000000, &v)) FAIL("the field since_boot_s must be a whole number of seconds (0 .. 1000000000)");
+            rq->since_boot_s = v;
         } else if (!strcmp(x->key, "power_limit_w")) {
             if (!int_field(x, 1, 100000, &rq->want.power_w)) FAIL("the field power_limit_w must be a whole number of watts (1 .. 100000)");
             rq->want.has_power = 1;
@@ -284,7 +302,7 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
             if (x->type != JV_STR || !pci_id(x->str, id)) FAIL("the field %s must be a PCI id such as \"0x1002\"", x->key);
         }
     }
-    if (BDM_IS_WRITE(rq->method)) {
+    if (BDM_IS_WRITE(rq->method) || rq->method == BDM_SESSION_BEGIN) {
         static const char *const ids[] = { "pci", "vendor_id", "device_id", "subsystem_vendor_id", "subsystem_device_id" };
         size_t q;
         for (q = 0; q < sizeof ids / sizeof ids[0]; q++) {
@@ -299,6 +317,8 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
             FAIL("gpu_apply_settings needs at least one of voltage_offset_mv, sclk_offset_mhz, mclk_max_mhz, power_limit_w");
         rq->want.reset = rq->method == BDM_RESET_DEFAULTS;   /* a change never wakes a sleeping card: it is refused */
     }
+    if (rq->method == BDM_SESSION_END && !rq->restore) FAIL("the field restore is required: \"start\" or \"keep\"");
+    if (BDM_IS_SESSION(rq->method) && rq->method != BDM_SESSION_BEGIN && !rq->has_session) FAIL("the field session is required");
     return 0;
 }
 

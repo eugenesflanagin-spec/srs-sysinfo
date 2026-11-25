@@ -18,17 +18,23 @@
 
 #define BD_MAX_LINE 65536           /* the longest request line, without its newline */
 
-/* the methods of this version. Three only read; six change an AMD card (design 2.10, phase 3). Every other method of
-   the design (fan curve, sessions, profiles, reset events, ...) is an unknown method here and is refused like any
-   other unknown name */
+/* the methods of this version. Four only read; six change an AMD card (design 2.10, phase 3); three hold a tuning
+   session (phase 5). Every other method of the design (fan curve, profiles, ...) is an unknown method here and is
+   refused like any other unknown name */
 enum { BDM_NONE, BDM_STATUS, BDM_GPU_CAPABILITIES, BDM_GPU_TELEMETRY,
+       BDM_RESET_EVENTS,            /* gpu_reset_events           [pci] [since_boot_s]: the reset watch's events (phase 5) */
        BDM_APPLY_VOLTAGE,           /* gpu_apply_voltage_offset   voltage_offset_mv */
        BDM_APPLY_CLOCK,             /* gpu_apply_clock_offsets    sclk_offset_mhz */
        BDM_APPLY_MEMORY,            /* gpu_apply_memory_clock     mclk_max_mhz */
        BDM_APPLY_POWER,             /* gpu_apply_power_limit      power_limit_w */
        BDM_APPLY_SETTINGS,          /* gpu_apply_settings         any of the four, written together in the design's order */
-       BDM_RESET_DEFAULTS };        /* gpu_reset_defaults         back to factory settings */
-#define BDM_IS_WRITE(m) ((m) >= BDM_APPLY_VOLTAGE)
+       BDM_RESET_DEFAULTS,          /* gpu_reset_defaults         back to factory settings */
+       BDM_SESSION_BEGIN,           /* tuning_session_begin       the card (pci + ids): its start values are remembered */
+       BDM_SESSION_HEARTBEAT,       /* tuning_session_heartbeat   session: "the client is still there" */
+       BDM_SESSION_END };           /* tuning_session_end         session, restore "start" | "keep" */
+#define BDM_IS_WRITE(m) ((m) >= BDM_APPLY_VOLTAGE && (m) <= BDM_RESET_DEFAULTS)
+#define BDM_IS_SESSION(m) ((m) >= BDM_SESSION_BEGIN && (m) <= BDM_SESSION_END)
+#define BD_TOKEN_LEN 32             /* a session's name: 32 lower-case hex digits, made by the service (getrandom) */
 
 typedef struct {
     int method;                     /* BDM_* */
@@ -38,7 +44,12 @@ typedef struct {
     /* writes: the card's identity, all four required ("vendor_id": "0x1002", ... as gpu_capabilities gives them) */
     unsigned vendor_id, device_id, sub_vendor, sub_device;
     bp_want want;                   /* the values and the three flags */
+    int has_session;                /* "session": the tuning session this request belongs to (phase 5) */
+    char session[BD_TOKEN_LEN + 1];
+    int restore;                    /* tuning_session_end: BD_RESTORE_START or BD_RESTORE_KEEP */
+    long since_boot_s;              /* gpu_reset_events: only events since this many seconds after the PC started (0 = all) */
 } bd_request;
+enum { BD_RESTORE_NONE, BD_RESTORE_START, BD_RESTORE_KEEP };
 
 /* 0 = *rq is a request; -1 = refused, err holds the sentence for the answer. line need not be NUL-terminated and may
    hold any bytes; len must not count the newline */

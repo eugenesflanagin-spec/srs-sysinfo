@@ -5,6 +5,7 @@
 #include "burner_card.h"
 #include "burnerd_api.h"
 #include "burnerd_req.h"
+#include "burnerd_watch.h"
 #include "burner_plan.h"
 
 #include <stdio.h>
@@ -322,12 +323,12 @@ int main(void)
     req("{\"method\":\"gpu_capabilities\",\"wake\":1}", "true or false", 0, NULL, 0);
     req("{\"method\":\"gpu_capabilities\",\"wake\":\"true\"}", "true or false", 0, NULL, 0);
     req("{\"method\":\"gpu_capabilities\",\"wake\":01}", "not valid JSON", 0, NULL, 0);
-    /* every write method of design 2.10 that phase 3 does not build is unknown here */
+    /* every write method of design 2.10 that phases 3 and 5 do not build is unknown here */
     {
         static const char *const writes[] = { "gpu_apply_fan_curve", "gpu_apply_zero_rpm", "apply_profile", "stop_profile",
-            "set_boot_profile", "clear_boot_profile", "tuning_session_begin", "tuning_session_heartbeat", "tuning_session_end",
+            "set_boot_profile", "clear_boot_profile", "tuning_session_start", "session_begin", "gpu_restore_start",
             "gpu_apply_vf_offsets", "gpu_apply_locked_core_clock", "set_amd_vddgfx_floor", "set_amd_sclk_ceiling", "apply_runtime_spec",
-            "gpu_reset_events", "gpu_vf_snapshot", "client_identity", NULL };
+            "gpu_vf_snapshot", "client_identity", NULL };
         int i;
         for (i = 0; writes[i]; i++) {
             char line[160];
@@ -343,6 +344,83 @@ int main(void)
     wreq("{\"method\":\"gpu_apply_power_limit\"," ID ",\"power_limit_w\":330,\"above_factory_power\":true}", NULL, BDM_APPLY_POWER);
     wreq("{\"method\":\"gpu_apply_settings\"," ID ",\"power_limit_w\":300}", NULL, BDM_APPLY_SETTINGS);
     wreq("{\"method\":\"gpu_reset_defaults\"," ID "}", NULL, BDM_RESET_DEFAULTS);
+    /* phase 5: the tuning session, the reset watch's events, a change that names its session */
+#define TOK "0123456789abcdef0123456789abcdef"
+    wreq("{\"method\":\"tuning_session_begin\"," ID "}", NULL, BDM_SESSION_BEGIN);
+    wreq("{\"method\":\"tuning_session_begin\",\"pci\":\"0000:03:00.0\"}", "is required", 0);
+    wreq("{\"method\":\"tuning_session_begin\"," ID ",\"voltage_offset_mv\":-50}", "unknown request field", 0);
+    wreq("{\"method\":\"tuning_session_begin\"," ID ",\"session\":\"" TOK "\"}", "unknown request field", 0);
+    wreq("{\"method\":\"gpu_apply_settings\"," ID ",\"power_limit_w\":300,\"session\":\"" TOK "\"}", NULL, BDM_APPLY_SETTINGS);
+    wreq("{\"method\":\"gpu_apply_settings\"," ID ",\"power_limit_w\":300,\"session\":\"0123456789ABCDEF0123456789abcdef\"}", "session's name", 0);
+    wreq("{\"method\":\"gpu_apply_settings\"," ID ",\"power_limit_w\":300,\"session\":\"0123\"}", "session's name", 0);
+    wreq("{\"method\":\"gpu_apply_settings\"," ID ",\"power_limit_w\":300,\"session\":null}", "session's name", 0);
+    wreq("{\"method\":\"gpu_reset_defaults\"," ID ",\"session\":\"" TOK "\"}", NULL, BDM_RESET_DEFAULTS);
+    {
+        bd_request rq;
+        char err[300];
+        const char *l1 = "{\"method\":\"tuning_session_heartbeat\",\"session\":\"" TOK "\"}";
+        const char *l2 = "{\"method\":\"tuning_session_end\",\"session\":\"" TOK "\",\"restore\":\"start\"}";
+        const char *l3 = "{\"method\":\"tuning_session_end\",\"session\":\"" TOK "\",\"restore\":\"keep\"}";
+        const char *l4 = "{\"method\":\"gpu_reset_events\",\"pci\":\"0000:03:00.0\",\"since_boot_s\":120}";
+        checks += 4;
+        if (bd_parse(l1, strlen(l1), &rq, err, sizeof err) || rq.method != BDM_SESSION_HEARTBEAT || !rq.has_session || strcmp(rq.session, TOK)) { printf("  FAIL  %s\n", l1); fails++; }
+        if (bd_parse(l2, strlen(l2), &rq, err, sizeof err) || rq.method != BDM_SESSION_END || rq.restore != BD_RESTORE_START) { printf("  FAIL  %s\n", l2); fails++; }
+        if (bd_parse(l3, strlen(l3), &rq, err, sizeof err) || rq.method != BDM_SESSION_END || rq.restore != BD_RESTORE_KEEP) { printf("  FAIL  %s\n", l3); fails++; }
+        if (bd_parse(l4, strlen(l4), &rq, err, sizeof err) || rq.method != BDM_RESET_EVENTS || rq.since_boot_s != 120 || !rq.has_pci) { printf("  FAIL  %s\n", l4); fails++; }
+    }
+    req("{\"method\":\"tuning_session_heartbeat\"}", "session is required", 0, NULL, 0);
+    req("{\"method\":\"tuning_session_end\",\"session\":\"" TOK "\"}", "restore is required", 0, NULL, 0);
+    req("{\"method\":\"tuning_session_end\",\"session\":\"" TOK "\",\"restore\":\"stock\"}", "\"start\"", 0, NULL, 0);
+    req("{\"method\":\"tuning_session_end\",\"session\":\"" TOK "\",\"restore\":true}", "\"start\"", 0, NULL, 0);
+    req("{\"method\":\"tuning_session_heartbeat\",\"session\":\"" TOK "\"," ID "}", "unknown request field", 0, NULL, 0);
+    req("{\"method\":\"gpu_reset_events\",\"since_boot_s\":-1}", "since_boot_s", 0, NULL, 0);
+    req("{\"method\":\"gpu_reset_events\",\"since_boot_s\":1.5}", "since_boot_s", 0, NULL, 0);
+    req("{\"method\":\"gpu_reset_events\",\"session\":\"" TOK "\"}", "unknown request field", 0, NULL, 0);
+    req("{\"method\":\"gpu_reset_events\"}", NULL, BDM_RESET_EVENTS, NULL, 0);
+#undef TOK
+    /* phase 5: the kernel's device events (uevents) that the reset watch counts */
+    {
+        static const struct { const char *ev; int want; const char *kind, *pci, *detail, *task; int pid; } U[] = {
+            { "change@/devices/pci0000:00/0000:00:01.1/0000:01:00.0/0000:02:00.0/0000:03:00.0/drm/card0|ACTION=change|DEVPATH=/devices/pci0000:00/0000:00:01.1/0000:01:00.0/0000:02:00.0/0000:03:00.0/drm/card0|SUBSYSTEM=drm|WEDGED=none|PID=1234|TASK=kwin_wayland|SEQNUM=4711",
+              1, "gpu-reset", "0000:03:00.0", "none", "kwin_wayland", 1234 },
+            { "change@/devices/pci0000:00/0000:0B:00.0/drm/card1|ACTION=change|DEVPATH=/devices/pci0000:00/0000:0B:00.0/drm/card1|SUBSYSTEM=drm|WEDGED=rebind,bus-reset",
+              1, "gpu-wedged", "0000:0b:00.0", "rebind,bus-reset", "", -1 },
+            { "remove@/devices/pci0000:00/0000:03:00.0/drm/card0|ACTION=remove|DEVPATH=/devices/pci0000:00/0000:03:00.0/drm/card0|SUBSYSTEM=drm",
+              1, "card-removed", "0000:03:00.0", "", "", -1 },
+            /* not counted: a hot-plug of a screen, a render node, a connector, another subsystem, udev's own copy, a card that is no PCI device */
+            { "change@/devices/pci0000:00/0000:03:00.0/drm/card0|ACTION=change|DEVPATH=/devices/pci0000:00/0000:03:00.0/drm/card0|SUBSYSTEM=drm|HOTPLUG=1", 0, "", "", "", "", -1 },
+            { "change@/devices/pci0000:00/0000:03:00.0/drm/renderD128|ACTION=change|DEVPATH=/devices/pci0000:00/0000:03:00.0/drm/renderD128|SUBSYSTEM=drm|WEDGED=none", 0, "", "", "", "", -1 },
+            { "change@/devices/pci0000:00/0000:03:00.0/drm/card0/card0-DP-1|ACTION=change|DEVPATH=/devices/pci0000:00/0000:03:00.0/drm/card0/card0-DP-1|SUBSYSTEM=drm|WEDGED=none", 0, "", "", "", "", -1 },
+            { "change@/devices/pci0000:00/0000:03:00.0/net/x|ACTION=change|DEVPATH=/devices/pci0000:00/0000:03:00.0/drm/card0|SUBSYSTEM=net|WEDGED=none", 0, "", "", "", "", -1 },
+            { "libudev|ACTION=change|SUBSYSTEM=drm|WEDGED=none", -1, "", "", "", "", -1 },
+            { "change@/devices/platform/simple-framebuffer.0/drm/card0|ACTION=change|DEVPATH=/devices/platform/simple-framebuffer.0/drm/card0|SUBSYSTEM=drm|WEDGED=none", 0, "", "", "", "", -1 },
+            { "add@/devices/pci0000:00/0000:03:00.0/drm/card0|ACTION=add|DEVPATH=/devices/pci0000:00/0000:03:00.0/drm/card0|SUBSYSTEM=drm", 0, "", "", "", "", -1 },
+            /* a value that is not plain is not repeated as it is */
+            { "change@/devices/pci0000:00/0000:03:00.0/drm/card0|ACTION=change|DEVPATH=/devices/pci0000:00/0000:03:00.0/drm/card0|SUBSYSTEM=drm|WEDGED=none\"x|TASK=a\"b\\c|PID=12x",
+              1, "gpu-wedged", "0000:03:00.0", "none?x", "a?b?c", -1 },
+        };
+        size_t i;
+        for (i = 0; i < sizeof U / sizeof U[0]; i++) {
+            char b[600];
+            size_t l = strlen(U[i].ev), k;
+            rw_event e;
+            int r;
+            memcpy(b, U[i].ev, l + 1);
+            for (k = 0; k < l; k++) if (b[k] == '|') b[k] = 0;
+            r = rw_parse(b, l + 1, &e);
+            checks++;
+            if (r != U[i].want || (r == 1 && (strcmp(e.kind, U[i].kind) || strcmp(e.pci, U[i].pci) || strcmp(e.detail, U[i].detail) ||
+                                               strcmp(e.task, U[i].task) || e.pid != U[i].pid))) {
+                printf("  FAIL  uevent %zu: %d (wanted %d) kind %s pci %s detail %s task %s pid %d\n", i, r, U[i].want, e.kind, e.pci, e.detail, e.task, e.pid);
+                fails++;
+            }
+        }
+        {
+            rw_event z;
+            checks++;
+            if (rw_parse("x", 1, &z) != -1 || rw_parse("change@/a", 9, &z) != -1 || rw_parse("", 0, &z) != -1) { printf("  FAIL  uevent without NUL\n"); fails++; }
+        }
+    }
     wreq("{\"method\":\"gpu_apply_settings\"," ID "}", "needs at least one", 0);
     wreq("{\"method\":\"gpu_apply_voltage_offset\"," ID "}", "voltage_offset_mv is required", 0);
     wreq("{\"method\":\"gpu_apply_voltage_offset\",\"pci\":\"0000:03:00.0\",\"voltage_offset_mv\":-100}", "vendor_id is required", 0);

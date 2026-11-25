@@ -27,6 +27,10 @@ to LOG, and answers with made-up data. It touches no GPU and no real service. MO
               "override_lact" (lact-running). LOG.refuse (one "CODE<TAB>sentence" per line) makes the next change
               requests refused with that code, one line each - for the refusals the window must explain.
               FAKE_PCI (default 0000:03:00.0) and FAKE_ALLOW_LACT=1 (allow_lact_override) shape the card.
+              3.0 phase 5: it keeps ONE tuning session (tuning_session_begin / _heartbeat / _end, logged too; a change
+              may name it with "session"; a change without the name while one is open is refused, session-active, as
+              srs-burnerd does) and "how it was" (the card's values before its first change that was not refused;
+              LOG.start, a JSON object, sets it instead); gpu_capabilities gives both (start_values, session).
     locked    like tuning, but its changes are locked (no-agreement): every change is refused with that code
 
 In every mode but tuning and locked, any request other than "status" and "gpu_capabilities" is logged and refused: the
@@ -50,12 +54,14 @@ NVIDIA = {"index": 0, "card": "card0", "pci": "0000:01:00.0", "vendor": "nvidia"
           "tuning": "read-only", "limits": None}
 
 
-TUNE_CAPS = CAPS + ["amd-tuning-v1", "amd-lact-gate-v1", "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1"]
+TUNE_CAPS = CAPS + ["amd-tuning-v1", "amd-lact-gate-v1", "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1",
+                    "tuning-session-v1", "gpu-reset-events-v1", "start-values-v1"]
+STATE = {"session": None, "start": None}
 ID_FIELDS = {"pci", "vendor_id", "device_id", "subsystem_vendor_id", "subsystem_device_id"}
 WRITE_FIELDS = {
     "gpu_apply_settings": ID_FIELDS | {"voltage_offset_mv", "sclk_offset_mhz", "mclk_max_mhz", "power_limit_w", "override_lact",
-                                       "past_suggested_cap", "above_factory_power"},
-    "gpu_reset_defaults": ID_FIELDS | {"override_lact"},
+                                       "past_suggested_cap", "above_factory_power", "session"},
+    "gpu_reset_defaults": ID_FIELDS | {"override_lact", "session"},
 }
 
 
@@ -127,6 +133,12 @@ def change(req, card, log, mode, allow_lact):
             return {"ok": False, "error": f"the field {k} must be true or false", "code": "bad-request"}
     if req["pci"] != os.environ.get("FAKE_PCI", "0000:03:00.0"):
         return {"ok": False, "error": "no graphics card at PCI " + req["pci"], "code": "no-card"}
+    if "session" in req and (not isinstance(req["session"], str) or len(req["session"]) != 32):
+        return {"ok": False, "error": "the field session must be the session's name", "code": "bad-request"}
+    if STATE["session"] and req.get("session") != STATE["session"]:
+        return {"ok": False, "code": "session-active", "error": "another tuning session is open on the card (the fake service)"}
+    if not STATE["session"] and "session" in req:
+        return {"ok": False, "code": "no-session", "error": "this request names a tuning session that is not open"}
     if mode == "locked":
         return {"ok": False, "code": "no-agreement", "error": "changes are locked: the GPU tuning agreement has not been accepted for "
                 "this service. To accept it: pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1"}
@@ -154,6 +166,8 @@ def change(req, card, log, mode, allow_lact):
     if req.get("voltage_offset_mv", 0) < -110:
         return {"ok": False, "code": "below-floor", "error": "below the floor"}
     before = card.values()
+    if STATE["start"] is None:   # "how it was": before the first change that was not refused
+        STATE["start"] = dict(before)
     if method == "gpu_reset_defaults":
         for k, v in (("voltage_offset_mv", 0), ("sclk_offset_mhz", 0), ("mclk_max_mhz", 1258), ("power_limit_w", factory)):
             card.set(k, v)
@@ -197,14 +211,40 @@ def main():
             return {"ok": True, "result": {
                 "service": "something-else" if mode == "foreign" else "srs-burnerd",
                 "version": "2.99.0@CUT@" if mode == "hostile" else "2.98.0" if mode == "otherver" else "2.99.0", "build": "2.99.0",
-                "protocol_major": 2 if mode == "old" else 1, "protocol_minor": 1 if tuning else 0,
+                "protocol_major": 2 if mode == "old" else 1, "protocol_minor": 2 if tuning else 0,
                 "capabilities": TUNE_CAPS if tuning else CAPS,
                 "mode": "@HOSTILE@" if mode == "hostile" else "tuning" if mode == "tuning" else "read-only",
                 "writes_locked": {"code": "no-agreement", "why": "changes are locked: the GPU tuning agreement has not been accepted for "
                                   "this service"} if mode == "locked" else None,
                 "session": None, "profile": None}}
         if method == "gpu_capabilities":
+            if tuning:   # 3.0 phase 5: "how it was" and the session, per card
+                start = STATE["start"]
+                if os.path.exists(log + ".start"):
+                    with open(log + ".start", encoding="utf-8") as f:
+                        start = json.load(f)
+                for c in cards:
+                    c["start_values"] = start
+                    c["session"] = "yours" if STATE["session"] else "none"
+                    c["reset_wait_s"] = 0
             return {"ok": True, "result": {"gpu_count": len(cards), "lact_running": False, "gpus": cards}}
+        if tuning and method == "tuning_session_begin":
+            with lock:
+                if STATE["session"]:
+                    return {"ok": False, "code": "session-active", "error": "another tuning session is open (the fake service)"}
+                if mode == "locked":
+                    return {"ok": False, "code": "no-agreement", "error": "changes are locked: the GPU tuning agreement has not been accepted"}
+                STATE["session"] = "%032x" % (0x5e55 + len(open(log, encoding="utf-8").read()))
+                return {"ok": True, "result": {"session": STATE["session"], "pci": req.get("pci"), "start": card.values(),
+                                               "heartbeat_every_s": 5, "heartbeat_timeout_s": 20, "quiet_wait_s": 15}}
+        if tuning and method in ("tuning_session_heartbeat", "tuning_session_end"):
+            with lock:
+                if not STATE["session"] or req.get("session") != STATE["session"]:
+                    return {"ok": False, "code": "no-session", "error": "no tuning session of that name is open"}
+                if method == "tuning_session_end":
+                    STATE["session"] = None
+                    return {"ok": True, "result": {"restore": req.get("restore"), "pending": False}}
+                return {"ok": True, "result": {"state": "open"}}
         if tuning:
             with lock:
                 return change(req, card, log, mode, allow_lact)

@@ -149,9 +149,9 @@ $(NATIVE)/srs-gui: gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDR
 # report engine (SECS) or GLib. Hardened like a root service (design 2.7): stack protector, PIE, full RELRO, FORTIFY;
 # a packager's CFLAGS / CPPFLAGS / LDFLAGS are added. Installed by install-system to SYSPREFIX/lib/srs (never to a
 # home folder), with srs-burnerd.socket and srs-burnerd.service; nothing switches them on but "srs-burnerd --setup".
-BURNERD    := srs_burnerd.c burnerd_api.c burnerd_req.c burnerd_write.c burner_card.c burner_plan.c
-BURNERDLIB := burnerd_api.c burnerd_req.c burnerd_write.c burner_card.c burner_plan.c
-BURNERDHDR := burner_agree.h burnerd_api.h burnerd_req.h burner_card.h burner_plan.h srs.h
+BURNERD    := srs_burnerd.c burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_watch.c burner_card.c burner_plan.c
+BURNERDLIB := burnerd_api.c burnerd_req.c burnerd_write.c burnerd_session.c burnerd_watch.c burner_card.c burner_plan.c
+BURNERDHDR := burner_agree.h burnerd_api.h burnerd_req.h burnerd_session.h burnerd_watch.h burner_card.h burner_plan.h srs.h
 BD_HARDEN  := -fstack-protector-strong -fstack-clash-protection -fPIE
 BD_LDHARD  := -pie -Wl,-z,relro,-z,now
 burnerd: $(NATIVE)/srs-burnerd
@@ -175,7 +175,9 @@ $(DIST)/test/burnerd-fuzz-replay: tests/burnerd_fuzz.c $(BURNERDLIB) $(BURNERDHD
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -DBD_FUZZ_REPLAY -o $@ tests/burnerd_fuzz.c $(BURNERDLIB)
 # the write path (3.0 phase 3): a made-up amdgpu (tests/fake_sysfs.c, preloaded) that records every write; each check
 # of design table 2.9 that lives in the service is tried there, and "burner plan" is compared with what the service
-# writes. The conformance run compares srs-burnerd with Tux Burner's service on the same requests: against the
+# writes. Phase 5 (tests/burnerd-session-test.sh): the tuning session, killed clients and the automatic return, the
+# reset watch fed with made-up kernel device events (never the kernel's netlink socket), "how it was"; about 2 minutes,
+# part of it with the real 20 s / 15 s waits. The conformance run compares srs-burnerd with Tux Burner's service on the same requests: against the
 # recorded answers of tux-burnerd (tests/burnerd_conformance/tux-burnerd.json) here, live with make test-conformance.
 $(DIST)/test/fake-sysfs.so: tests/fake_sysfs.c
 	@mkdir -p $(@D)
@@ -186,6 +188,7 @@ test-burnerd: $(DIST)/test/srs-burnerd-test $(DIST)/test/burnerd-unit $(DIST)/te
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-test.sh $(DIST)/test/srs-burnerd-test $(NATIVE)/srs-burnerd
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-write-test.sh $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(NATIVE)/sysreport-search $(NATIVE)/srs-burnerd
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 python3 -I tests/burnerd-conformance.py --srs $(DIST)/test/srs-burnerd-test --shim $(DIST)/test/fake-sysfs.so --golden tests/burnerd_conformance/tux-burnerd.json
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-session-test.sh $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 
 # the same conformance run against a live Tux Burner service built from its phase 6 branch (TUX_BURNERD=path of a
 # tux-burnerd binary, e.g. built with cargo build in Tux Burner's work/burnerd); it also refreshes nothing on disk

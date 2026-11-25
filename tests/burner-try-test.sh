@@ -40,8 +40,9 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/srsb.XXXXXX") || exit 2
 [ ${#TMP} -le 60 ] || { rm -rf "$TMP"; TMP=$(mktemp -d /tmp/srsb.XXXXXX) || exit 2; }   # a socket path must stay short
 chmod 700 "$TMP"
-DPID= XPID=
+DPID= XPID= GPID=
 cleanup() {
+    [ -n "$GPID" ] && kill -9 "$GPID" 2>/dev/null
     [ -n "$DPID" ] && kill "$DPID" 2>/dev/null
     [ -n "$XPID" ] && kill "$XPID" 2>/dev/null
     rm -rf "$TMP"
@@ -96,7 +97,7 @@ export PATH=$TMP/bin:$PATH
 svc_stop() { [ -n "$DPID" ] && { kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; }; DPID=; rm -f "$SOCK"; }
 fake() {   # fake MODE [ENV=V...]: the recording stand-in for SRS's GPU service
     svc_stop
-    : >"$LOG"; rm -f "$LOG.refuse"
+    : >"$LOG"; rm -f "$LOG.refuse" "$LOG.start"
     env "${@:2}" python3 -I "$HERE/fake-srs-burnerd.py" "$SOCK" "$LOG" "$1" >"$TMP/daemon.out" 2>&1 &
     DPID=$!
     for i in $(seq 1 50); do grep -q ready "$TMP/daemon.out" 2>/dev/null && return 0; sleep 0.1; done
@@ -173,7 +174,8 @@ cp "$TMP/srsdef.keep" "$XDG_CONFIG_HOME/srs/SRSDEF.ini"
 rm -rf "$XDG_STATE_HOME/srs"
 refuse_next out-of-range "voltage offset -70 mV is outside the driver's range for this card"
 S apply --voltage-offset -70 --yes >"$TMP/n1" 2>&1; rc=$?
-[ $rc = 1 ] && [ ! -e "$XDG_STATE_HOME/srs/burner-start-0000_0c_00_0.txt" ] && ok "the service refused the first change: no \"how it was\" is left behind (SRS changed nothing)" || { bad "stale start note: exit $rc"; command ls -la "$XDG_STATE_HOME/srs" 2>&1; }
+S status --json >"$TMP/hw.json" 2>/dev/null
+[ $rc = 1 ] && python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["how_it_was"] is None else 1)' "$TMP/hw.json" && ok "the service refused the first change: no \"how it was\" (the service notes it only when a change goes ahead)" || { bad "stale start note: exit $rc"; cat "$TMP/hw.json"; }
 : >"$LOG"
 
 echo "== burner apply: warnings, typed numbers, nothing without a yes"
@@ -188,7 +190,8 @@ tty "yes" apply --voltage-offset -80; rc=$?
 [ $rc = 0 ] && grep -q "Done" "$TMP/tty.out" && ok "apply on a terminal, answered yes: done (exit 0)" || { bad "apply yes: exit $rc"; cat "$TMP/tty.out"; }
 sent 'd["method"] == "gpu_apply_settings" and d["voltage_offset_mv"] == -80 and d["pci"] == "'$PCI'" and d["vendor_id"] == "0x1002" and d["device_id"] == "0x7550" and d["subsystem_vendor_id"] == "0x1234" and d["subsystem_device_id"] == "0x5678" and "above_factory_power" not in d and "override_lact" not in d' \
      "the request: gpu_apply_settings, the card by PCI address and its four ids, the voltage only, no flags"
-[ -f "$XDG_STATE_HOME/srs/burner-start-0000_0c_00_0.txt" ] && grep -q "voltage_offset_mv = -60" "$XDG_STATE_HOME/srs/burner-start-0000_0c_00_0.txt" && ok "\"how it was\" noted before the first change (-60 mV)" || bad "start values not noted"
+S status --json >"$TMP/hw.json" 2>/dev/null
+python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["how_it_was"]["voltage_offset_mv"] == -60 else 1)' "$TMP/hw.json" && ok "\"how it was\" (kept by the service) is the card before the first change (-60 mV)" || { bad "start values not noted"; cat "$TMP/hw.json"; }
 # the card's file shows the driver's STAGED table: a value it shows already is sent (and committed) all the same
 n0=$(changes)
 S apply --voltage-offset -80 --yes >"$TMP/b1b" 2>&1; rc=$?
@@ -253,7 +256,7 @@ S restore start --yes >"$TMP/c1" 2>&1; rc=$?
 [ $rc = 0 ] && ok "restore start: done" || { bad "restore start: exit $rc"; cat "$TMP/c1"; }
 sent 'd["voltage_offset_mv"] == -60 and d["sclk_offset_mhz"] == 0 and d["power_limit_w"] == 304' "restore start sends the values from before the first change (-60 mV, +0 MHz, 304 W)"
 # "how it was" with another program's -121 mV (below SRS's floor): not written back, the rest is
-printf 'boot = made-up-boot-id-1\ncard = %s 1002:7550 1234:5678\nvoltage_offset_mv = -121\nsclk_offset_mhz = 300\npower_limit_w = 304\n' "$PCI" >| "$XDG_STATE_HOME/srs/burner-start-0000_0c_00_0.txt"
+printf '{"voltage_offset_mv": -121, "sclk_offset_mhz": 300, "mclk_max_mhz": null, "power_limit_w": 304}\n' >| "$LOG.start"
 S restore start --yes >"$TMP/c1b" 2>&1; rc=$?
 [ $rc = 0 ] && grep -q "below SRS's floor (-110 mV): SRS cannot write it back" "$TMP/c1b" && ok "restore start with -121 mV noted: says it cannot write it back, puts the rest back" || { bad "restore start -121: exit $rc"; cat "$TMP/c1b"; }
 sent '"voltage_offset_mv" not in d and d.get("sclk_offset_mhz") == 300' "and the request has the clock, not the -121 mV"
@@ -286,6 +289,40 @@ env PATH="$TMP/sysbin:/usr/bin:/bin" "$BIN" burner restore lact --yes >"$TMP/c7"
 [ $rc = 1 ] && grep -q "is a program installed on the system" "$TMP/c7" && ok "in a test, a lact that is a program installed on the system is never run (here a link to /usr/bin/true)" || { bad "system lact in a test: exit $rc"; cat "$TMP/c7"; }
 env PATH="$TMP/nolact" "$BIN" burner restore lact --yes >"$TMP/c7b" 2>&1; rc=$?
 [ $rc = 1 ] && grep -q "no stand-in named lact on PATH" "$TMP/c7b" && cmp -s "$TMP/lact-run.log" "$TMP/lact-run.keep" && ok "no stand-in on PATH: nothing run, says so" || { bad "no stand-in: exit $rc"; cat "$TMP/c7b"; }
+lact_off
+echo "== the LACT fingerprint (design 4.7): a copy of LACT's settings file before a change; a line when it changed afterwards"
+lact_on
+fake tuning FAKE_ALLOW_LACT=1 || exit 1
+BK=$XDG_DATA_HOME/srs/lact-backups
+rm -rf "$BK"
+S apply --power-limit 300 --override-lact --yes >"$TMP/f1" 2>&1; rc=$?
+nb=$(command ls "$BK"/config-*.yaml 2>/dev/null | wc -l)
+[ $rc = 0 ] && [ "$nb" = 1 ] && cmp -s "$BK"/config-*.yaml "$R/etc/lact/config.yaml" && [ "$(stat -c %a "$BK"/config-*.yaml)" = 600 ] && [ "$(stat -c %a "$BK")" = 700 ] \
+    && ok "before the change: one copy of LACT's file in ~/.local/share/srs/lact-backups (0600, folder 0700)" || { bad "LACT backup: exit $rc, $nb copies"; cat "$TMP/f1"; command ls -la "$BK"; }
+S status >"$TMP/f2" 2>&1
+hasnt "$TMP/f2" "changed after SRS's last change" "LACT's file unchanged: no line"
+S apply --power-limit 290 --override-lact --yes >/dev/null 2>&1
+[ "$(command ls "$BK"/config-*.yaml | wc -l)" = 1 ] && ok "a second change with the same LACT file: no second copy" || bad "a copy of the same file again"
+sed -i 's/power_cap: 374.0/power_cap: 360.0/' "$R/etc/lact/config.yaml"   # LACT (or somebody) saved other settings
+S status >"$TMP/f3" 2>&1
+has "$TMP/f3" "LACT's saved settings (/etc/lact/config.yaml) changed after SRS's last change of this card (SRS never writes that file)" "LACT's file changed afterwards: the report says so"
+has "$TMP/f3" "The copy from before: ~/.local/share/srs/lact-backups/config-" "with the copy's name (the home folder as ~)"
+has "$TMP/f3" "- power_cap: 374.0" "the line that went"
+has "$TMP/f3" "+ power_cap: 360.0" "and the line that came"
+hasnt "$TMP/f3" "$HOME" "no home folder path in the report"
+S status --json >"$TMP/f4.json" 2>&1
+python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["lact"]["changed_since_srs_change"] is True and d["lact"]["backup"].startswith("~/") else 1)' "$TMP/f4.json" \
+    && ok "JSON: lact.changed_since_srs_change, lact.backup" || { bad "JSON fingerprint"; head -c 800 "$TMP/f4.json"; }
+sleep 1   # (the copies are named by the second)
+S apply --power-limit 300 --override-lact --yes >/dev/null 2>&1
+S status >"$TMP/f5" 2>&1
+[ "$(command ls "$BK"/config-*.yaml | wc -l)" = 2 ] && ! grep -q "changed after SRS's last change" "$TMP/f5" && ok "the next change keeps a copy of the new file; the line is gone" || { bad "after the next change"; command ls -la "$BK"; }
+printf 'made-up-boot-id-2\n' >"$R/proc/sys/kernel/random/boot_id"
+sed -i 's/power_cap: 360.0/power_cap: 350.0/' "$R/etc/lact/config.yaml"
+S status >"$TMP/f6" 2>&1
+hasnt "$TMP/f6" "changed after SRS's last change" "after a restart of the PC (another boot) the line is not shown"
+printf 'made-up-boot-id-1\n' >"$R/proc/sys/kernel/random/boot_id"
+grep -rq "lact-backups" "$R/etc" && bad "SRS wrote into LACT's folder" || ok "SRS never wrote into LACT's folder"
 lact_off
 fake locked || exit 1
 S apply --voltage-offset -90 --yes >"$TMP/c8" 2>&1; rc=$?
@@ -483,7 +520,17 @@ EOF
 import json, sys
 reqs = [json.loads(l) for l in open(sys.argv[2]) if l.strip()]
 ch = [r for r in reqs if r["method"].startswith("gpu_apply") or r["method"] == "gpu_reset_defaults"]
-sys.exit(0 if len(ch) == 3 and ch[0].get("voltage_offset_mv") == -80 and set(ch[0]) == {"method", "pci", "vendor_id", "device_id", "subsystem_vendor_id", "subsystem_device_id", "voltage_offset_mv"} else 1)
+sys.exit(0 if len(ch) == 3 and ch[0].get("voltage_offset_mv") == -80 and set(ch[0]) == {"method", "pci", "vendor_id", "device_id", "subsystem_vendor_id", "subsystem_device_id", "voltage_offset_mv", "session"} else 1)
+EOF
+    # 3.0 phase 5: a tuning session is begun before the window's first change, every change names it, the end keeps the card
+    python3 -I - "$LOG" <<'EOF' && ok "the window begins a tuning session before its first change, every change names it, and at its end the session ends with keep" || { bad "the window's tuning session"; grep -E "session" "$LOG" | head; }
+import json, sys
+reqs = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+m = [r["method"] for r in reqs if r["method"] not in ("status", "gpu_capabilities")]
+b = [r for r in reqs if r["method"] == "tuning_session_begin"]
+ch = [r for r in reqs if r["method"].startswith("gpu_apply") or r["method"] == "gpu_reset_defaults"]
+end = [r for r in reqs if r["method"] == "tuning_session_end"]
+sys.exit(0 if len(b) == 1 and m[0] == "tuning_session_begin" and ch and all("session" in c for c in ch) and len(end) == 1 and end[0]["restore"] == "keep" and m[-1] == "tuning_session_end" else 1)
 EOF
     sect "$L" 19 >"$TMP/t6"
     has "$TMP/t6" "The change was made" "the answer: the change was made"
@@ -545,8 +592,8 @@ EOF
     sect "$L" 4 >"$TMP/g2"
     has "$TMP/g2" "Lower the GPU voltage by 80 mV?" "the warning for the shown value"
     has "$TMP/g2" "it is sent and committed again" "says why it is sent again"
-    sent 'd["voltage_offset_mv"] == -80 and set(d) == {"method", "pci", "vendor_id", "device_id", "subsystem_vendor_id", "subsystem_device_id", "voltage_offset_mv"}' \
-         "the window's request names the shown value (-80 mV) and nothing else"
+    sent 'd["voltage_offset_mv"] == -80 and set(d) == {"method", "pci", "vendor_id", "device_id", "subsystem_vendor_id", "subsystem_device_id", "voltage_offset_mv", "session"}' \
+         "the window's request names the shown value (-80 mV) and nothing else (and its tuning session)"
     sect "$L" 6 >"$TMP/g2b"
     has "$TMP/g2b" "The change was made" "the answer: the change was made (the service staged and committed it)"
     sect "$L" 10 >"$TMP/g3"
@@ -730,6 +777,71 @@ EOF
     gui locked
     has "$TMP/gui-locked.log" "The card is asleep (powered down" "a sleeping card: said in plain words"
     svc_stop
+
+    # 3.0 phase 5, the acceptance test: the window is KILLED in the middle of its tuning session; srs-burnerd's TEST build
+    # (made-up driver, shorter waits: 7 s without a heartbeat - the window sends one every 5 s - and 1.5 s quiet) puts the
+    # start values back by itself. And a
+    # window that ends normally keeps the card as it is.
+    if [ -n "$BD" ] && [ -x "$BD" ] && [ -n "$SHIM" ] && [ -f "$SHIM" ]; then
+        printf 'active\n' >"$D0/power/runtime_status"
+        fixture -60 0 1250 304
+        CONF=$TMP/etc/srs-burnerd.conf; mkdir -p "$TMP/etc" "$TMP/state"; chmod 700 "$TMP/state"; : >"$TMP/uevents"
+        printf 'allowed_uids = %s\nagreement = 1\n' "$(id -u)" >| "$CONF"; chmod 644 "$CONF"
+        WLOG=$TMP/writes.log; : >"$WLOG"
+        svc_stop
+        ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 SRS_BURNERD_CONFIG=$CONF SRS_BURNERD_STATE=$TMP/state SRS_BURNERD_TEST_UEVENTS=$TMP/uevents \
+            SRS_BURNERD_TEST_HEARTBEAT_MS=7000 SRS_BURNERD_TEST_QUIET_MS=1500 LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$R" FAKE_SYSFS_LOG="$WLOG" "$BD" >>"$TMP/burnerd.log" 2>&1 & DPID=$!
+        for i in $(seq 1 100); do [ -S "$SOCK" ] && break; sleep 0.05; done
+        sleep 1.6   # (a return waits the quiet time after the service's start)
+        cat >"$TMP/script-kill" <<EOF
+set voltage -80
+click apply
+dialog
+dialog-press Apply -80 mV
+dialog-press Close
+dump
+hold
+EOF
+        : >"$TMP/gui-kill.log"
+        env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_BURNER_SCRIPT="$TMP/script-kill" SRS_TEST_BURNER_LOG="$TMP/gui-kill.log" \
+            timeout 120 "$GUI" --gui-new --gui-open=gputune >"$TMP/gui-kill.out" 2>&1 & GPID=$!
+        for i in $(seq 1 300); do grep -q "script: holding" "$TMP/gui-kill.log" 2>/dev/null && break; sleep 0.1; done
+        has "$TMP/gui-kill.log" "session: open" "the window applied -80 mV in its tuning session"
+        has "$TMP/gui-kill.log" "session-line: Tuning session: open. If this window closes unexpectedly" "and the page says what happens if it closes unexpectedly"
+        [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "vo -80|c" ] && ok "the service wrote vo -80, c" || bad "kill test, first writes: $(cut -f2 "$WLOG" | paste -sd'|')"
+        sleep 8   # the window's heartbeats (every 5 s) keep the session open past the service's 7 s
+        S status --json >"$TMP/k1.json" 2>/dev/null
+        python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["session"] and d["session"]["state"] == "open" and d["session"]["yours"] else 1)' "$TMP/k1.json" \
+            && ok "burner status: the window's session is open" || { bad "session not open"; head -c 600 "$TMP/k1.json"; }
+        kill -9 "$GPID" 2>/dev/null; wait "$GPID" 2>/dev/null; GPID=
+        : >"$WLOG"
+        for i in $(seq 1 200); do grep -q "vo -60" "$WLOG" && break; sleep 0.1; done
+        sleep 0.3
+        [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "vo -60|c" ] && ok "the window was killed: the service put the start value back by itself (vo -60, c)" || bad "after the kill: $(cut -f2 "$WLOG" | paste -sd'|')"
+        S status --json >"$TMP/k2.json" 2>/dev/null
+        python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["session"] is None and d["last_return"]["ok"] is True and d["now"]["voltage_offset_mv"] == -60 else 1)' "$TMP/k2.json" \
+            && ok "burner status: no session, the last return worked, the card reads -60 mV" || { bad "after the kill: status"; head -c 900 "$TMP/k2.json"; }
+        S status >"$TMP/k3.txt" 2>/dev/null
+        grep -q "Last Automatic Return.*the start values were put back" "$TMP/k3.txt" && ok "burner status (text) names the automatic return" || { bad "status text"; grep -i "return\|session" "$TMP/k3.txt"; }
+        # a normal end (the script's quit): the session ends with keep, nothing is put back
+        : >"$WLOG"
+        printf 'set voltage -90\nclick apply\ndialog\ndialog-press Apply -90 mV\ndialog-press Close\nquit\n' >"$TMP/script-keep"
+        gui keep
+        sleep 4
+        [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "vo -90|c" ] && ok "a window that ends normally: its session ends with keep, the card stays at -90 mV" || bad "normal end: $(cut -f2 "$WLOG" | paste -sd'|')"
+        # a reset reported by the kernel: the page says changes wait (the service again, with the real 15 s quiet wait)
+        svc_stop; : >"$TMP/uevents"
+        ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 SRS_BURNERD_CONFIG=$CONF SRS_BURNERD_STATE=$TMP/state SRS_BURNERD_TEST_UEVENTS=$TMP/uevents \
+            LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$R" FAKE_SYSFS_LOG="$WLOG" "$BD" >>"$TMP/burnerd.log" 2>&1 & DPID=$!
+        for i in $(seq 1 100); do [ -S "$SOCK" ] && break; sleep 0.05; done
+        printf 'change@/devices/pci0000:00/%s/drm/card0|ACTION=change|DEVPATH=/devices/pci0000:00/%s/drm/card0|SUBSYSTEM=drm|WEDGED=none\n' "$PCI" "$PCI" >>"$TMP/uevents"
+        sleep 0.3
+        printf 'dump\nquit\n' >"$TMP/script-reset"
+        gui reset
+        has "$TMP/gui-reset.log" "The GPU was just reset" "a GPU reset a moment ago: the page says changes wait"
+        grep -q BLOCKED "$WLOG" && bad "a real /sys path was opened for writing" || ok "no real /sys path was opened for writing"
+        svc_stop
+    else echo "  skip  the killed-window run (BURNERD_TEST_BIN and FAKE_SYSFS_SO not given)"; fi
 
     # the tab itself: the stack (Try a setting first), the report, the orange dot
     printf 'active\n' >"$D0/power/runtime_status"

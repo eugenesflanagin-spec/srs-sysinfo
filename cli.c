@@ -127,7 +127,9 @@ static const char *HELP =
     "  burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--factory]\n"
     "              [--override-lact] [--past-suggested-cap] [--above-factory-power] [--wake] [--json]\n"
     "        what SRS's GPU service would write for these values, in its own order and by its own checks\n"
-    "        (driver range, undervolt floor, clock ceiling, factory power limit, LACT); changes nothing\n"
+    "        (driver range, undervolt floor, clock ceiling, factory power limit, LACT); changes nothing\n"    "  burner events [--pci ADDR] [--json]\n"
+    "        the GPU resets SRS's GPU service has seen since it started (the kernel's device events), and how\n"
+    "        long changes still wait after one (15 s); only reads\n"
     "  cuda-toolkit [--check|--install|--ask-again|--never-ask]\n"
     "        the optional NVIDIA CUDA toolkit (its runtime compiler, NVRTC): whether it is installed, what it\n"
     "        is for, the install command for this distribution; --install runs that command after you type\n"
@@ -1680,6 +1682,11 @@ static int burner_change(gtune_status *st, int idx, bp_want *w, int yes, char co
         puts("Accepted.\n");
     }
     if (!gtune_can_write(st, idx, why, sizeof why)) { fprintf(stderr, "burner %s: nothing can be changed now: %s\nNothing was sent.\n", cmd, why); return 2; }
+    if (!strcmp(g->svc_session, "yours")) {   /* 3.0 phase 5: a window (or search) of this user holds the card's tuning session */
+        fprintf(stderr, "burner %s: an SRS window (or a search) of yours holds a tuning session on this card, so only it may change the card\n"
+                        "now. Change it there, or close that window first. Nothing was sent.\n", cmd);
+        return 2;
+    }
     if (!w->reset) {   /* every named OverDrive value is sent, also one the card's file shows already: the file shows the
                           driver's STAGED table, which may never have been committed. Only an equal power limit is left out */
         bw_drop_equal_power(g, w);
@@ -1762,7 +1769,7 @@ static int burner_change(gtune_status *st, int idx, bp_want *w, int yes, char co
             return 2;
         }
     }
-    rc = gtune_send(st, idx, w, &r);
+    rc = gtune_send(st, idx, w, NULL, &r);   /* one change, no session: a command is not there afterwards to keep one open */
     if (rc == 0) {
         burner_values(r.after, vals, sizeof vals);
         printf("\nDone%s. The card reads: %s.\n", r.changed ? "" : " (nothing needed writing)", vals);
@@ -1960,6 +1967,32 @@ static int cmd_burner_restore(int argc, char **argv)
     return rc;
 }
 
+/* burner events [--pci ADDR] [--json]: the reset watch of SRS's GPU service (3.0 phase 5). Read-only */
+static int cmd_burner_events(int argc, char **argv)
+{
+    static const char usage[] =
+        "usage: sysreport-search burner events [--pci ADDR] [--json]\n"
+        "\n"
+        "The GPU resets SRS's GPU service (srs-burnerd) has seen since it started: the kernel's device events for\n"
+        "graphics cards (a card the amdgpu driver has reset and recovered, one that still needs recovery, a card that\n"
+        "was removed). After a reset the service changes nothing on that card for 15 s, and a tuning session whose\n"
+        "window stopped answering is put back only after that quiet wait. It only reads.\n"
+        "  --pci ADDR   only this card (events that name no card are always shown)\n"
+        "  --json       the service's own answer, as JSON\n"
+        "Exit codes: 0 shown, 1 the service could not be asked, 2 a wrong option.";
+    char pci[16] = "";
+    int i, json = 0;
+    for (i = 3; i < argc; i++) {
+        const char *a = argv[i];
+        if (!strcmp(a, "--help") || !strcmp(a, "-h")) { puts(usage); return 0; }
+        else if (!strcmp(a, "--json") || !strcmp(a, "-J")) json = 1;
+        else if (!strcmp(a, "--pci")) {
+            if (i + 1 >= argc || !pci_addr_ok(argv[++i], pci, sizeof pci)) { fprintf(stderr, "burner events: --pci needs a PCI address such as 0000:03:00.0\n"); return 2; }
+        } else { fprintf(stderr, "burner events: unknown option '%s'\n%s\n", a, usage); return 2; }
+    }
+    return gtune_events(stdout, json, pci);
+}
+
 /* burner status / gpu-tune status [--json] [--pci ADDR | --all] [--wake]: what a graphics card is set to, the limits, SRS's
    GPU service (srs-burnerd), LACT. Read-only. "burner plan" shows what the service would write; "burner apply / restore"
    change a setting, through srs-burnerd only, after the warnings (3.0 phase 4). */
@@ -1971,6 +2004,7 @@ static int cmd_gpu_tune(int argc, char **argv)
         "       sysreport-search burner agree        (the one-time GPU tuning agreement; agree --help)\n"
         "       sysreport-search burner apply ...    (try a setting, through SRS's GPU service; apply --help)\n"
         "       sysreport-search burner restore start|stock|lact   (go back; restore --help)\n"
+        "       sysreport-search burner events       (the GPU resets SRS's GPU service has seen; events --help)\n"
         "  status        what the graphics card is set to right now (voltage offset, clock offset, memory clock,\n"
         "                power limit), the limits, and the state of SRS's GPU service (srs-burnerd) and LACT\n"
         "  --json        the same as one JSON object (with --all: a list of them)\n"
@@ -1990,7 +2024,7 @@ static int cmd_gpu_tune(int argc, char **argv)
     if (argc < 3 || !strcmp(argv[2], "--help") || !strcmp(argv[2], "-h")) { puts(usage); return argc < 3 ? 2 : 0; }
     for (i = 0; later[i]; i++)
         if (!strcmp(argv[2], later[i])) {
-            fprintf(stderr, "burner: '%s' is not in this build of SRS. 'burner status', 'plan', 'agree', 'apply' and 'restore' are;\n"
+            fprintf(stderr, "burner: '%s' is not in this build of SRS. 'burner status', 'plan', 'agree', 'apply', 'restore' and 'events' are;\n"
                             "        searches and profiles come in later SRS 3.0 builds.\n", argv[2]);
             return 2;
         }
@@ -1998,6 +2032,7 @@ static int cmd_gpu_tune(int argc, char **argv)
     if (!strcmp(argv[2], "agree")) return cmd_burner_agree(argc, argv);
     if (!strcmp(argv[2], "apply")) return cmd_burner_apply(argc, argv);
     if (!strcmp(argv[2], "restore")) return cmd_burner_restore(argc, argv);
+    if (!strcmp(argv[2], "events")) return cmd_burner_events(argc, argv);
     if (strcmp(argv[2], "status")) { fprintf(stderr, "burner: unknown command '%s'\n%s\n", argv[2], usage); return 2; }
     for (i = 3; i < argc; i++) {
         const char *a = argv[i];
