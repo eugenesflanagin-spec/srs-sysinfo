@@ -11,8 +11,10 @@
 # 3.0: the private bus gets a PRIVATE runtime folder too (mode 700, removed afterwards). The bus daemon starts the
 # services it activates (gvfs, portals, at-spi) with ITS environment, which is fixed before the test sets its own
 # folders: with the real /run/user/UID a service activated there could mount or unmount FUSE file systems in the real
-# runtime folder (gvfs, the document portal). So the bus starts with a scratch XDG_RUNTIME_DIR, no gvfs FUSE, no
-# portal, no accessibility bus.
+# runtime folder (gvfs, the document portal), or open the real home folder or desktop (a portal back end or a secret
+# service started there would get the real HOME and Wayland display). So the bus starts with a scratch
+# XDG_RUNTIME_DIR and HOME, no DISPLAY / WAYLAND_DISPLAY, no gvfs FUSE, no portal, no accessibility bus; the test
+# gets its own HOME and display back.
 export SRS_BURNERD_SOCKET=${SRS_BURNERD_SOCKET:-/nonexistent/srs-test-no-srs-burnerd.sock}
 if [ -z "${SRS_TEST_PRIVATE_BUS:-}" ]; then
     export SRS_TEST_PRIVATE_BUS=1
@@ -21,7 +23,16 @@ if [ -z "${SRS_TEST_PRIVATE_BUS:-}" ]; then
         srs_bus_rt=$(mktemp -d "${TMPDIR:-/tmp}/srs-bus-rt.XXXXXX") || exit 2
         chmod 700 "$srs_bus_rt"
         [ "$srs_bus_rt" = "/run/user/$(id -u)" ] && { echo "ABORT: the private runtime folder would be the real one"; exit 2; }
-        env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="$srs_bus_rt" dbus-run-session -- bash "$0" "$@"
+        # the bus daemon (and every service it activates) gets a scratch home and no display; the test itself gets its
+        # own values back (a variable that was not set stays unset)
+        mkdir -p "$srs_bus_rt/home/.config" "$srs_bus_rt/home/.local/share" "$srs_bus_rt/home/.cache"
+        srs_unset=() srs_set=()
+        for srs_v in HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME DISPLAY WAYLAND_DISPLAY; do
+            if [ -n "${!srs_v+x}" ]; then srs_set+=("$srs_v=${!srs_v}"); else srs_unset+=(-u "$srs_v"); fi
+        done
+        env -u DBUS_SESSION_BUS_ADDRESS -u DISPLAY -u WAYLAND_DISPLAY XDG_RUNTIME_DIR="$srs_bus_rt" HOME="$srs_bus_rt/home" \
+            XDG_CONFIG_HOME="$srs_bus_rt/home/.config" XDG_DATA_HOME="$srs_bus_rt/home/.local/share" XDG_CACHE_HOME="$srs_bus_rt/home/.cache" \
+            dbus-run-session -- env "${srs_unset[@]}" "${srs_set[@]}" bash "$0" "$@"
         srs_bus_rc=$?
         rm -rf "$srs_bus_rt"
         exit $srs_bus_rc
