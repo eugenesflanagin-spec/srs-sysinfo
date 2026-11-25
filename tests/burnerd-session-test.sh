@@ -347,6 +347,26 @@ js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is False and "does not try an
     && ok "LACT never stopped: after the bound the return gives up - FAILED, an error line, nothing written" || { bad "give up: $(since)"; cat "$TMP/s.json"; }
 rm -f "$R/run/lactd.sock"
 
+echo "== a return postponed by resets that never stop gives up after its bound too, counted from the first postponement (3.0 phase 6 review 3)"
+stop; fixture; start $FAST SRS_BURNERD_TEST_GIVE_UP_MS=3000 || exit 1
+sleep 1.6
+hold 0 "{\"method\":\"gpu_apply_settings\",$ID0,\"power_limit_w\":250,\"session\":\"@TOKEN@\"}"
+kill_client
+waitfor 3 'd["result"]["session"] is not None and d["result"]["session"]["state"] == "given-up"' || bad "not given up"
+mark
+post=0 gave=0
+for k in $(seq 1 14); do   # a reset every 0.6 s for about 8 s: never 1.5 s of quiet
+    reset_ev; sleep 0.6
+    status
+    js "$TMP/s.json" 'd["result"]["session"] is not None and d["result"]["session"]["return_postponed"] is True and "without a GPU reset" in d["result"]["session"]["return_waits_for"] and d["result"]["session"]["return_gives_up_in_s"] is not None' && post=1
+    js "$TMP/s.json" 'd["result"]["session"] is None' && { gave=1; break; }
+done
+[ "$post" = 1 ] && ok "... status shows the postponed return: what it waits for, and when it gives up" || bad "postponed: $(cat "$TMP/s.json")"
+[ "$gave" = 1 ] && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is False and "never had the" in d["result"]["last_return"]["message"] and "for 3 s" in d["result"]["last_return"]["message"]' && [ -z "$(since)" ] \
+    && grep -q "<3>srs-burnerd: TUNING SESSION OF USER ID $ME ON THE CARD AT PCI 0000:03:00.0: the start values .* were NOT put back: for 3 s the GPU service never had" "$TMP/daemon.log" \
+    && ok "resets every 0.6 s, never quiet: after the bound (3 s here, 1 h by default) the return gives up - FAILED, an error line, nothing written" || { bad "postponed give up: $(since)"; cat "$TMP/s.json"; }
+grep -q "<4>srs-burnerd: tuning session of user id $ME on the card at PCI 0000:03:00.0: its return is due but postponed" "$TMP/daemon.log" && ok "... the postponement itself is logged once" || bad "no postponement line"
+
 echo "== the note \"returning = 1\" cannot be written: nothing is written to the card, the return waits"
 stop; fixture; start $FAST || exit 1
 sleep 1.6

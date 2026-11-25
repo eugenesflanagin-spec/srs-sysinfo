@@ -44,6 +44,7 @@ typedef struct {
     char no_return_why[400];
     long long due_since_ms, next_try_ms;   /* RETURN_DUE: when the return first fell due; not before next_try_ms */
     int tries;                      /* returns refused for a passing reason (nothing written), so far */
+    int postponed;                  /* the return fell due but waited for quiet (a reset, or the service had just started) */
     char wait_code[32], wait_why[600];     /* the last such reason */
     char why_return[120];           /* why the return is made: "no heartbeat for 20 s", "its client asked" */
 } bs_session;
@@ -785,7 +786,7 @@ static void *session_main(void *arg)
     while (!th_stop) {
         struct timespec nap = { 0, 100 * 1000000L };
         long long now = mono_ms();
-        int due = 0;
+        int due = 0, giveup = 0;
         bs_session copy;
         pthread_mutex_lock(&slk);
         if (S.state == BS_ACTIVE && now - S.last_hb_ms > C.hb_ms) {
@@ -795,14 +796,38 @@ static void *session_main(void *arg)
             slog(4, "the client of the tuning session on the card at PCI %s (user id %u) stopped answering (no heartbeat for %d s): the start "
                     "values are put back after the quiet wait", S.pci, S.uid, C.hb_ms / 1000);
         }
-        if ((S.state == BS_ORPHANED && now >= S.gone_ms + C.quiet_ms) || (S.state == BS_RETURN_DUE && now >= S.next_try_ms))
+        if ((S.state == BS_ORPHANED && now >= S.gone_ms + C.quiet_ms) || (S.state == BS_RETURN_DUE && now >= S.next_try_ms)) {
             due = now >= svc_start_ms + C.quiet_ms && rw_quiet_left_ms(S.pci) <= 0;
-        if (due) {   /* ("returning = 1" goes to disk only when the writes begin: mark_returning) */
+            /* the bound of the return starts when it first falls due, also when it is only postponed (3.0 phase 6 review
+               3: a card reset more often than every quiet wait would otherwise keep it waiting for ever) */
             if (!S.due_since_ms) S.due_since_ms = now;
+            if (!due && !S.postponed) {   /* once: postponed, nothing written */
+                char du[24];
+                S.postponed = 1;
+                slog(4, "tuning session of user id %u on the card at PCI %s: its return is due but postponed - %s. Nothing is written "
+                        "until there was quiet for %d s; it gives up after %s", S.uid, S.pci,
+                     now < svc_start_ms + C.quiet_ms ? "srs-burnerd has just started" : "the kernel keeps reporting GPU resets of this card",
+                     C.quiet_ms / 1000, dur(C.giveup_ms, du, sizeof du));
+            }
+            if (!due && now - S.due_since_ms >= C.giveup_ms) {   /* never quiet for the whole bound: given up, nothing written */
+                giveup = 1;
+                S.state = BS_RETURNING;
+                copy = S;
+            }
+        }
+        if (due) {   /* ("returning = 1" goes to disk only when the writes begin: mark_returning) */
             S.state = BS_RETURNING;
             copy = S;
         }
         pthread_mutex_unlock(&slk);
+        if (giveup) {
+            char st[200], du[24], text[700];
+            vtext(&copy.start, st, sizeof st);
+            snprintf(text, sizeof text, "the start values (%s) were NOT put back: for %s the GPU service never had the %d s of quiet it waits for "
+                     "before it writes (the kernel kept reporting GPU resets of this card). Nothing was written; it does not try any more. "
+                     "The card was left as it is", st, dur(C.giveup_ms, du, sizeof du), C.quiet_ms / 1000);
+            finish(&copy, 0, text);
+        }
         if (due) {
             char text[1500], fin[1800];
             const char *code;
@@ -1011,6 +1036,8 @@ static void a_end(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     if (wait > 0) {   /* a reset was reported a moment ago (or the service has just started): the return waits for quiet */
         S.state = BS_RETURN_DUE;
         S.gone_ms = now;
+        S.due_since_ms = now;   /* its bound starts now (3.0 phase 6 review 3) */
+        S.postponed = 1;
         bd_puts(o, "{\"ok\":true,\"result\":{\"restore\":\"start\",\"pending\":true,\"pci\":");
         bd_jstr(o, S.pci);
         bd_putf(o, ",\"in_s\":%lld,\"note\":", left_s(wait));
@@ -1082,9 +1109,13 @@ void bs_status_json(bd_buf *o, unsigned uid)
         bd_putf(o, ",\"override_lact\":%s,\"auto_return\":%s,\"auto_return_why\":", S.override_lact ? "true" : "false", S.no_return ? "false" : "true");
         if (S.no_return) bd_jstr(o, S.no_return_why);
         else bd_puts(o, "null");
-        bd_putf(o, ",\"return_tries\":%d,\"return_waits_for\":", S.tries);
+        bd_putf(o, ",\"return_tries\":%d,\"return_postponed\":%s,\"return_waits_for\":", S.tries, S.postponed && S.state != BS_ACTIVE ? "true" : "false");
         if (S.tries && S.state != BS_ACTIVE) bd_jstr(o, S.wait_why);
-        else bd_puts(o, "null");
+        else if (S.postponed && S.state != BS_ACTIVE) {   /* (3.0 phase 6 review 3) */
+            char w[200];
+            snprintf(w, sizeof w, "%d s without a GPU reset of this card (nothing is written before that)", C.quiet_ms / 1000);
+            bd_jstr(o, w);
+        } else bd_puts(o, "null");
         bd_putf(o, ",\"return_gives_up_in_s\":");
         if (S.state == BS_ACTIVE || !S.due_since_ms) bd_puts(o, "null");
         else bd_putf(o, "%lld", left_s(S.due_since_ms + C.giveup_ms - now));

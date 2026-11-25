@@ -14,11 +14,14 @@
 #include "burnerd_watch.h"
 #include "srs.h"
 
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/random.h>
 #include <time.h>
+#include <unistd.h>
 
 /* what this service can do (the same words as Tux Burner where the behaviour is the same). Not yet: profiles, the
    start-up profile, the fan curve, NVIDIA (later phases of 3.0) */
@@ -154,18 +157,43 @@ void bd_error(bd_buf *o, const char *code, const char *msg)
     puts_(o, "}\n");
 }
 
+/* a new id each time the service starts (3.0 phase 6 review 3): its counts begin again at 0 then, so a client that sees
+   another id knows the service restarted, even when the counts were 0 before and after. Random; not a secret */
+static char start_id[17];
+static pthread_once_t start_once = PTHREAD_ONCE_INIT;
+static void start_id_make(void)
+{
+    unsigned char r[8];
+    size_t got = 0;
+    int k;
+    while (got < sizeof r) {
+        ssize_t n = getrandom(r + got, sizeof r - got, 0);
+        if (n <= 0) break;
+        got += (size_t)n;
+    }
+    if (got < sizeof r) {   /* no random bytes: the start time and the process id still differ between starts */
+        struct timespec ts;
+        unsigned long long x;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        x = (unsigned long long)ts.tv_sec * 1000003ULL ^ (unsigned long long)ts.tv_nsec ^ ((unsigned long long)getpid() << 40);
+        for (k = 0; k < 8; k++) r[k] = (unsigned char)(x >> (8 * k));
+    }
+    for (k = 0; k < 8; k++) snprintf(start_id + 2 * k, 3, "%02x", r[k]);
+}
+
 /* ,"reset_watch":{...}: what the service watches for GPU resets, and how long writes to the card (pci; NULL = any)
    must still wait */
 static void reset_watch_json(bd_buf *o, const char *pci)
 {
     rw_info i;
+    pthread_once(&start_once, start_id_make);
     rw_status(&i);
     puts_(o, ",\"reset_watch\":{\"source\":");
     jstr(o, i.source);
     putf(o, ",\"listening\":%s,\"why_not\":", i.listening ? "true" : "false");
     if (i.listening) puts_(o, "null"); else jstr(o, i.why[0] ? i.why : "not started");
-    putf(o, ",\"events_seen\":%lu,\"resets\":%lu,\"events_lost\":%lu,\"quiet_wait_s\":%d,\"writes_wait_s\":%lld}", i.seen, i.resets, i.lost,
-         i.quiet_ms / 1000, (rw_quiet_left_ms(pci) + 999) / 1000);
+    putf(o, ",\"events_seen\":%lu,\"resets\":%lu,\"events_lost\":%lu,\"quiet_wait_s\":%d,\"writes_wait_s\":%lld,\"start_id\":\"%s\"}", i.seen, i.resets,
+         i.lost, i.quiet_ms / 1000, (rw_quiet_left_ms(pci) + 999) / 1000, start_id);
 }
 
 /* ------------------------------------------------------------------ the answers */
