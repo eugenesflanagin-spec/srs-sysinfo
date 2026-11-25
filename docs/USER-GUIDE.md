@@ -3755,7 +3755,8 @@ apply one profile again **after every start of the PC - once, after you have log
 never while the PC starts. It first shows a large warning (what can go wrong, warranty, your responsibility, how to
 undo) with a tick box; Cancel is the default. Then the service keeps the profile (resolved numbers, in its own folder
 `/var/lib/srs-burnerd`), and SRS writes the autostart entry `~/.config/autostart/srs-burner-startup.desktop`, which
-asks the service about 30 s after login (`sysreport-search burner startup run`). The rules, all kept by the service:
+asks the service about 30 s after login (`sysreport-search burner startup run`). (Not from an AppImage: its program
+file is only there while it runs, so SRS refuses and keeps nothing.) The rules, all kept by the service:
 
 - **Only a checked profile**, and **none past a rated limit**: no power limit above factory, no core clock offset above
   the suggested cap (+500 MHz), no voltage offset deeper than −110 mV - so no typed confirmation is ever implied.

@@ -716,6 +716,12 @@ int bpf_autostart_write(const char *exe, int delay_s, char *why, size_t n)
     size_t l;
     struct stat st;
     if (!exe || exe[0] != '/') { W("SRS could not find its own program file"); return -1; }
+    if ((getenv("APPIMAGE") && *getenv("APPIMAGE")) || !strncmp(exe, "/tmp/.mount_", 12)) {
+        /* an AppImage runs from a temporary mount that is gone after a restart: the entry would point nowhere */
+        W("SRS runs as an AppImage, whose program file is only there while it runs; the start-up profile needs SRS installed "
+          "as a package");
+        return -1;
+    }
     snprintf(prog, sizeof prog, "%s", exe);
     l = strlen(prog);
     if (l >= 8 && !strcmp(prog + l - 8, "/srs-gui")) {   /* the window: its command-line twin beside it, if there */

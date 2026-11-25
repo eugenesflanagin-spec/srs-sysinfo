@@ -662,7 +662,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     new records in its state folder (`boot-profile`, `tuned`). `make test-profiles` runs `tests/burner_profile_unit.c`,
     `tests/burner-profile-test.sh` (the command line with the service's test build: clean stops, kills and new
     made-up boots, a made-up LACT running or set to start, made-up Tux Burner files) and
-    `tests/burner-profile-gui-test.sh` (the page under Xvfb); the fuzz target also reads its input as a profile file,
+    `tests/burner-profile-gui-test.sh` (the page under Xvfb); `make test-asan` also runs the command-line test
+    under AddressSanitizer and UBSan; the fuzz target also reads its input as a profile file,
     a result record, a Tux Burner profile, LACT's settings file and the service's start-up record. Test switches
     (only with `SRS_TESTING=1`): `SRS_TEST_PROFILE_SCRIPT`, `SRS_TEST_PROFILE_LOG`. The shape of Tux Burner's saved
     profiles and of the LACT entries it wrote was read from its source (facts only, no code copied; see CREDITS).
@@ -707,9 +708,9 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     (it cannot work from there). **In a virtual machine** SRS Burner is not blocked (a graphics card passed
     through to the virtual machine is a real card); `burner status` adds one line on what a virtual machine
     means for it. Not tried with a passed-through card.
-  - Tests: `tests/runenv-test.sh` (67 checks on made-up machines, now also the SRS Burner lines of the lists);
+  - Tests: `tests/runenv-test.sh` (75 checks on made-up machines, now also the SRS Burner lines of the lists and the stricter DMI and snap rules);
     `tests/burner-try-test.sh` checks SRS Burner in a made-up Flatpak and a made-up virtual machine, on the
-    command line and on the page (27 new checks). The 2.7-based version of the notice was also seen in a real
+    command line and on the page (33 new checks, the three restores included). The 2.7-based version of the notice was also seen in a real
     Flatpak sandbox; **the 3.0 development build was not built or run as a Flatpak or a snap, and none of it
     was tried in a real virtual machine** - please report what you see there.
 - **Flatpak and snap packaging (prepared, not in any store).** A Flatpak manifest (`packaging/flatpak/`, GNOME 51

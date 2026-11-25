@@ -371,6 +371,8 @@ S startup off >"$TMP/o1" 2>&1; rc=$?
 [ $rc = 0 ] && [ ! -e "$STATE/boot-profile" ] && [ ! -e "$AS" ] && ok "off: the service forgets it, the autostart entry is gone" || { bad "off: exit $rc"; cat "$TMP/o1"; }
 S startup run --delay 0 >"$TMP/o2" 2>&1
 grep -q "no start-up profile is kept" "$TMP/o2" && ok "run with none: nothing to do" || { bad "run none"; cat "$TMP/o2"; }
+APPIMAGE=$TMP/srs.AppImage S startup on "uv found" --yes >"$TMP/o2b" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "AppImage" "$TMP/o2b" && [ ! -e "$STATE/boot-profile" ] && [ ! -e "$AS" ] && ok "from an AppImage (a temporary program path): refused, the service told to forget it again" || { bad "appimage: exit $rc"; cat "$TMP/o2b"; }
 S startup on "uv found" --yes >/dev/null 2>&1
 S profile delete "uv found" --yes >"$TMP/o3" 2>&1; rc=$?
 [ $rc = 0 ] && grep -q "was your start-up profile: it is turned off now" "$TMP/o3" && [ ! -e "$STATE/boot-profile" ] && [ ! -e "$AS" ] && ok "deleting the start-up profile turns the start-up profile off first" || { bad "delete start-up: exit $rc"; cat "$TMP/o3"; }
