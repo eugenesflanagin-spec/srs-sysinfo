@@ -28,10 +28,11 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/srsw.XXXXXX") || exit 2
 [ ${#TMP} -le 60 ] || { rm -rf "$TMP"; TMP=$(mktemp -d /tmp/srsw.XXXXXX) || exit 2; }
 chmod 700 "$TMP"
-DPID= XPID= GPID= RPID=
+DPID= XPID= GPID= RPID= HPID=
 cleanup() {
     [ -n "$GPID" ] && kill -9 "$GPID" 2>/dev/null
     [ -n "$RPID" ] && kill -9 "$RPID" 2>/dev/null
+    [ -n "$HPID" ] && kill -9 "$HPID" 2>/dev/null
     [ -n "$DPID" ] && kill "$DPID" 2>/dev/null
     [ -n "$XPID" ] && kill "$XPID" 2>/dev/null
     rm -rf "$TMP"
@@ -182,6 +183,67 @@ grep -q "status: Step [0-9] of 3" "$TMP/a1" && ok "the page follows its event lo
 sect "$TMP/gui-attach.log" 4 >"$TMP/a2"
 has "$TMP/a2" "Suggested: -30 mV (NOT checked)" "... to its end: -50 passed everything, -30 suggested, not checked (no final check)"
 has "$TMP/a2" "row: -50 mV | passed" "... with every row"
+
+echo "== runs the page follows: a step back that failed, a line longer than any buffer, a search that did not start"
+# holder RUN LINES WAIT-FOR MORE: holds the search lock as a running search does, writes LINES into the run's event log,
+# then (once the window's log shows WAIT-FOR) appends MORE and lets go. It changes nothing else.
+holder() {
+    python3 -I - "$XDG_STATE_HOME/srs" "$1" "$2" "$TMP/gui-$1.log" "$3" "${4:-}" <<'PY' &
+import fcntl, os, sys, time
+d, run, lines, glog, pat, more = sys.argv[1:7]
+os.makedirs(d + "/burner-runs", exist_ok=True)
+fd = os.open(d + "/burner-search.lock", os.O_RDWR | os.O_CREAT, 0o600)
+fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+os.ftruncate(fd, 0)
+os.write(fd, ("%d %s\n" % (os.getpid(), run)).encode())
+ev = "%s/burner-runs/%s.jsonl" % (d, run)
+with open(ev, "w") as f:
+    f.write(open(lines).read())
+for i in range(1200):
+    try:
+        if pat in open(glog).read():
+            break
+    except OSError:
+        pass
+    time.sleep(0.1)
+if more:
+    with open(ev, "a") as f:
+        f.write(open(more).read())
+time.sleep(3)
+PY
+    HPID=$!
+}
+python3 -I - "$TMP/fake1" "$TMP/fake1.end" "$TMP/fake2" <<'PY'
+import json, sys
+def L(**k):
+    k.setdefault("t_s", 1.0)
+    return json.dumps(k) + "\n"
+open(sys.argv[1], "w").write(L(event="search_start", run="fake1", kind="undervolt", card="0000:0c:00.0", values=[-30, -40, -50], total=3, seconds=1)
+    + '{"event":"note","run":"fake1","t_s":1.0,"text":"' + "x" * 30000 + '"}\n'
+    + L(event="step_start", run="fake1", value=-50, index=3, total=3, seconds=1)
+    + L(event="step_result", run="fake1", value=-50, index=3, total=3, verdict="fail", failure="compute-errors", detail="3 wrong results", seconds=1)
+    + L(event="step_back", run="fake1", value=-40, ok=False, detail="busy: another change is running"))
+open(sys.argv[2], "w").write(L(event="search_end", run="fake1", ending="failure", failure="compute-errors", last_good=-40, suggestion=-20,
+    checked=False, returned=True, text="suggested -20 mV (not checked)", start_value=0, end_value=0))
+open(sys.argv[3], "w").write(L(event="search_end", run="fake2", ending="not-started", failure="", checked=False,
+    text="SRS's GPU service did not open a tuning session: a made-up refusal (busy)"))
+PY
+printf 'show\nwait-step\ndump\nwait-end\ndump\nquit\n' >"$TMP/script-fake1"
+holder fake1 "$TMP/fake1" "Could NOT step back" "$TMP/fake1.end"
+gui fake1
+wait "$HPID" 2>/dev/null; HPID=
+sect "$TMP/gui-fake1.log" 3 >"$TMP/f1"
+has "$TMP/f1" "status: Could NOT step back to -40 mV (busy: another change is running)" "a step back that failed is shown as failed (not as \"Stepped back\")"
+has "$TMP/f1" "row: -50 mV | FAILED: wrong results" "... after a 30000-byte line the page still read every event"
+sect "$TMP/gui-fake1.log" 5 >"$TMP/f2"
+has "$TMP/f2" "Suggested: -20 mV (NOT checked)" "... and the end"
+printf 'show\nwait-end\ndump\nquit\n' >"$TMP/script-fake2"
+holder fake2 "$TMP/fake2" "did not start"
+gui fake2
+wait "$HPID" 2>/dev/null; HPID=
+sect "$TMP/gui-fake2.log" 3 >"$TMP/f3"
+has "$TMP/f3" "status: The search did not start (nothing was changed by it): SRS's GPU service did not open a tuning session: a made-up refusal (busy). The card is on: voltage offset 0 mV" "a search that did not start: said so, with the values the card is on (never \"NOT confirmed back\")"
+grep -q "NOT confirmed" "$TMP/f3" && bad "... it claims the card is not confirmed back" || ok "... no false \"card NOT confirmed back\""
 
 echo "== the note of a step that never finished, and Forget"
 mkdir -p "$XDG_STATE_HOME/srs"

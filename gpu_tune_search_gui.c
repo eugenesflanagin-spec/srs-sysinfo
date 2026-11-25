@@ -6,9 +6,11 @@
  * this same program in command-line mode, "burner search undervolt --yes --run-id RUN ..." - in a session of its own
  * (setsid), and the page follows the run's event log (~/.local/state/srs/burner-runs/RUN.jsonl) every half second. So
  * the window can be closed and opened again while a search runs: a new page finds the running search (its lock) and
- * reads its log from the start. Stop asks the runner to stop (SIGTERM, burner search stop); the runner ends its step,
- * waits for quiet and puts the card back. Before Start the Try a setting page's tuning session is ended with "keep"
- * (SRS's GPU service holds one session at a time; the card keeps its values, which become the search's start values).
+ * reads its log from the start. Stop asks the runner to stop (SIGTERM, burner search stop); the runner ends its step at
+ * once and its tuning session puts the card back on its start values (SRS's GPU service waits for quiet first after a
+ * reset). Before Start the Try a setting page's tuning session is ended with "keep" (SRS's GPU service holds one session
+ * at a time; the card keeps its values, which become the search's start values). If the search then does not start,
+ * the page says which values the card is on now and how to put it back.
  *
  * Rules: the warning is shown before every search, Start needs "I have saved my work" ticked, the confirmation's
  * default button is Cancel (Enter cancels); the page offers no value past the suggested floor (-110 mV: a deeper
@@ -53,6 +55,7 @@ typedef struct {
     char run[64], evp[600];
     long off;
     int following, ended, gone_polls, dead, hold;
+    int trial_kept;                 /* Start ended Try a setting's session ("keep"): the card is on the values tried there */
     guint timer;
     int total, value, seconds, final_s_override;
     GtkTreeIter cur;
@@ -112,6 +115,7 @@ static void nums_update(sgui *S)
     b.driver_hi = g->r_vo[1] == GTN_NONE ? BS_NONE : g->r_vo[1];
     b.floor = g->svc_floor_mv != GTN_NONE ? g->svc_floor_mv : -110;
     b.suggest_floor = g->svc_suggest_floor_mv != GTN_NONE ? g->svc_suggest_floor_mv : -110;
+    if (b.suggest_floor < -110) b.suggest_floor = -110;   /* as the runner: a suggestion is never deeper than -110 mV */
     b.crash = gtr_crash_get(S->pci, BS_AX_VOLTAGE, &cv, NULL, 0) ? cv : BS_NONE;
     b.now = g->vo_mv;
     ok = !bs_check(&c, &b, 0, why, sizeof why);
@@ -123,9 +127,11 @@ static void nums_update(sgui *S)
         else snprintf(fin, sizeof fin, "none - the result will say \"not checked\"");
         snprintf(t, sizeof t, "Values: %s to %s in %d mV steps (%d steps), %d s of GPU Burnin each, stop at the first failure.\n"
                  "Suggestion: the deepest value that passed, %d mV back toward factory - never deeper than %s.\n"
-                 "Final check: %s.\nAt most about %d minute%s of full GPU load. The card ends on the values it has now (%s).",
+                 "Final check: %s.\nAt most about %d minute%s of full GPU load; a step stops at the temperature limit, %s %d C. "
+                 "The card ends on the values it has now (%s).",
                  sv(v1, sizeof v1, vals[0]), sv(v2, sizeof v2, vals[n - 1]), c.step, n, c.seconds, c.margin, sv(v3, sizeof v3, b.suggest_floor),
-                 fin, (n * c.seconds + c.final_s + 59) / 60, (n * c.seconds + c.final_s + 59) / 60 == 1 ? "" : "s", sv(v4, sizeof v4, g->vo_mv));
+                 fin, (n * c.seconds + c.final_s + 59) / 60, (n * c.seconds + c.final_s + 59) / 60 == 1 ? "" : "s",
+                 g->junction_c >= 0 ? "hotspot (junction)" : "edge", BS_DEF_LIMIT_C, sv(v4, sizeof v4, g->vo_mv));
     } else snprintf(t, sizeof t, "This search cannot run with these numbers: %s.", why);
     gtk_label_set_text(GTK_LABEL(S->nums), t);
     gtk_widget_set_sensitive(S->b_start, ok && n > 0 && !S->following && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->saved)));
@@ -168,8 +174,12 @@ static void refresh(sgui *S)
     else snprintf(t, sizeof t, "%s", st->testmode ? "Test mode: the real graphics card is not read" : "No graphics card found");
     gtk_label_set_text(GTK_LABEL(S->card), t);
     if (g && gtr_crash_get(g->pci, BS_AX_VOLTAGE, &cv, when, sizeof when)) {
-        snprintf(t, sizeof t, "The last search did not finish: the step at %+d mV was running (it began %s). The PC locked up or restarted, or the "
-                 "search was killed. The next search stops one step above it. That value was NOT proven safe.", cv, when);
+        if (cv == BS_UNKNOWN)
+            snprintf(t, sizeof t, "The last search did not finish, at a value SRS cannot read (its note is damaged). The PC locked up or restarted, "
+                     "or the search was killed. No search starts until you forget it. That value was NOT proven safe.");
+        else
+            snprintf(t, sizeof t, "The last search did not finish: the step at %+d mV was running (it began %s). The PC locked up or restarted, or the "
+                     "search was killed. The next search stops one step above it. That value was NOT proven safe.", cv, when);
         gtk_label_set_text(GTK_LABEL(S->crash), t);
         gtk_widget_set_visible(S->crash, TRUE);
         gtk_widget_set_visible(S->b_forget, TRUE);
@@ -212,6 +222,33 @@ static void row_text(sgui *S, const bs_event *e, const char *res)
     if (hot[0]) gtk_list_store_set(S->steps, &S->cur, SC_HOT, hot, -1);
     if (pw[0]) gtk_list_store_set(S->steps, &S->cur, SC_POWER, pw, -1);
     if (sp[0]) gtk_list_store_set(S->steps, &S->cur, SC_SPEED, sp, -1);
+}
+
+/* the search did not start: nothing was changed by it. Which values the card is on now, and - when Start ended Try a
+   setting's session first (the card keeps what was tried there) - how to put it back */
+static void not_started(sgui *S, const char *why)
+{
+    char t[1600], vals[400] = "";
+    gtune_status *st = g_new0(gtune_status, 1);
+    int i;
+    gtune_read(st, 0);
+    if ((i = gtune_find_pci(st, S->pci)) >= 0) {
+        const gtune_gpu *g = &st->gpu[i];
+        char a[24];
+        size_t l = (size_t)snprintf(vals, sizeof vals, "voltage offset %s", g->vo_mv == GTN_NONE ? "not known" : sv(a, sizeof a, g->vo_mv));
+        if (g->sclk_off_mhz != GTN_NONE) l += (size_t)snprintf(vals + l, sizeof vals - l, ", clock offset %+d MHz", g->sclk_off_mhz);
+        if (g->mclk_max_mhz != GTN_NONE) l += (size_t)snprintf(vals + l, sizeof vals - l, ", memory clock %d MHz", g->mclk_max_mhz);
+        if (g->cap_w != GTN_NONE) snprintf(vals + l, sizeof vals - l, ", power limit %d W", g->cap_w);
+    }
+    g_free(st);
+    snprintf(t, sizeof t, "The search did not start (nothing was changed by it)%s%s. The card is on: %s.%s", why && *why ? ": " : "", why ? why : "",
+             vals[0] ? vals : "(SRS could not read it)",
+             S->trial_kept ? " These are the values you tried in Try a setting: its session was ended (keeping them) so the search could start. "
+                             "To put the card back: Try a setting, Go back to how it was... (or Go back to factory settings...), or "
+                             "sysreport-search burner restore start (or restore stock)." : "");
+    gtk_label_set_text(GTK_LABEL(S->status), t);
+    cls(S->status, "burner-orange", S->trial_kept);
+    S->trial_kept = 0;
 }
 
 static void on_event(sgui *S, const bs_event *e)
@@ -259,20 +296,39 @@ static void on_event(sgui *S, const bs_event *e)
         gtk_label_set_text(GTK_LABEL(S->status), t);
         break;
     case BSE_BACK:
-        snprintf(t, sizeof t, "Stepped back to %s, the last value that passed.", sv(v, sizeof v, e->value));
+        if (e->ok) snprintf(t, sizeof t, "Stepped back to %s, the last value that passed.", sv(v, sizeof v, e->value));
+        else snprintf(t, sizeof t, "Could NOT step back to %s (%s). The search's tuning session puts the start values back at the end.",
+                      sv(v, sizeof v, e->value), e->detail[0] ? e->detail : "no reason given");
         gtk_label_set_text(GTK_LABEL(S->status), t);
         break;
     case BSE_END:
         S->ended = 1;
+        if (!strcmp(e->ending, "not-started")) {   /* it never changed the card: no "back on the start values" to confirm */
+            gtk_label_set_text(GTK_LABEL(S->result), "");
+            not_started(S, e->text);
+            break;
+        }
+        S->trial_kept = 0;
         if (e->have_suggestion)
             snprintf(t, sizeof t, "Suggested: %s (%s). Deepest value that passed: %s.\nSRS keeps this result for its profiles (a later version saves, "
                      "names and applies them). To use it now: Try a setting, voltage offset %s, Apply.", sv(v, sizeof v, e->suggestion),
                      e->checked ? "checked by the final check" : "NOT checked", sv(v2, sizeof v2, e->last_good), sv(v, sizeof v, e->suggestion));
+        else if (e->have_partial)
+            snprintf(t, sizeof t, "No suggestion - the search did not finish. Partial suggestion: %s - PARTIAL, not checked by the final check "
+                     "(deepest value that passed: %s). Use it only with care; a whole search (or a final check) is safer.",
+                     sv(v, sizeof v, e->partial), sv(v2, sizeof v2, e->last_good));
         else snprintf(t, sizeof t, "No suggestion. %s", e->text);
         gtk_label_set_text(GTK_LABEL(S->result), t);
         if (e->returned) {
             gtk_label_set_text(GTK_LABEL(S->status), "The search has ended. The card is back on the values it had when the search began.");
             cls(S->status, "burner-orange", 0);
+        } else if (!strcmp(e->failure, "service-gone")) {
+            snprintf(t, sizeof t, "The search has ended: SRS's GPU service stopped running. NOTHING can put the card back until it runs again "
+                     "(it reads %s, it had %s). Start the service again, then Try a setting, Go back to how it was... (or sysreport-search "
+                     "burner restore start) - or restart the PC: the card then starts on its factory values.",
+                     e->end_value == BS_NONE ? "nothing" : sv(v, sizeof v, e->end_value), sv(v2, sizeof v2, e->start_value));
+            gtk_label_set_text(GTK_LABEL(S->status), t);
+            cls(S->status, "burner-orange", 1);
         } else {
             snprintf(t, sizeof t, "The search has ended, but the card is NOT confirmed back on the values it had when it began (it reads %s, it "
                      "had %s). Check it (Report, or sysreport-search burner status); SRS's GPU service puts them back by itself after its quiet "
@@ -302,17 +358,20 @@ static gboolean follow_tick(gpointer d)
 {
     sgui *S = d;
     FILE *f;
-    char line[20000];
+    char *line = NULL;
+    size_t cap = 0;
+    ssize_t got;
     int pid;
     if (S->dead) { S->timer = 0; return G_SOURCE_REMOVE; }
     if ((f = fopen(S->evp, "r"))) {
         if (S->off) fseek(f, S->off, SEEK_SET);
-        while (fgets(line, sizeof line, f)) {
+        while ((got = getline(&line, &cap, f)) > 0) {   /* any length: a line longer than any buffer no longer stops the page */
             bs_event e;
-            if (!strchr(line, '\n')) break;   /* half a line: read again next time */
+            if (line[got - 1] != '\n') break;   /* half a line: read again next time */
             S->off = ftell(f);
-            if (bs_event_parse(line, &e)) on_event(S, &e);
+            if (bs_event_parse(line, &e)) on_event(S, &e);   /* (a line too long for an event is skipped) */
         }
+        free(line);
         fclose(f);
     }
     if (S->ended) { follow_stop(S); return G_SOURCE_REMOVE; }
@@ -324,7 +383,7 @@ static gboolean follow_tick(gpointer d)
         }
         g_free(txt);
         g_child.pid = 0;
-        if (!S->off) { gtk_label_set_text(GTK_LABEL(S->status), "The search did not start (nothing was changed)."); follow_stop(S); return G_SOURCE_REMOVE; }
+        if (!S->off) { not_started(S, NULL); follow_stop(S); return G_SOURCE_REMOVE; }
     }
     if (!gtr_running(&pid, NULL, 0)) {
         if (++S->gone_polls > 4) {
@@ -486,15 +545,16 @@ static void on_start(GtkButton *b, gpointer d)
     dpar(box, "", gtk_label_get_text(GTK_LABEL(S->nums)), 0);
     for (i = 0; (t = bs_warning_par(i, &head)); i++) dpar(box, head, t, i == 0);
     if (dlg_run(S, dl) != GTK_RESPONSE_OK) { if (g_slog) { fprintf(g_slog, "start: cancelled\n"); fflush(g_slog); } return; }
-    if (S->tool) gtune_tool_end_session(S->tool);   /* one tuning session at a time: Try a setting's ends with "keep" */
-    localtime_r(&now, &tm);
-    snprintf(run, sizeof run, "undervolt-%04d%02d%02d-%02d%02d%02d-w%d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, (int)getpid() % 100000);
+    /* our own program first: a search that cannot start must not end Try a setting's session before */
     if (!(exe = g_file_read_link("/proc/self/exe", NULL)) || g_str_has_suffix(exe, " (deleted)")) {
         gtk_label_set_text(GTK_LABEL(S->why), "SRS could not find its own program file (or it was updated while running): start SRS again.");
         gtk_widget_set_visible(S->why, TRUE);
         g_free(exe);
         return;
     }
+    S->trial_kept = S->tool ? gtune_tool_end_session(S->tool) : 0;   /* one tuning session at a time: Try a setting's ends with "keep" */
+    localtime_r(&now, &tm);
+    snprintf(run, sizeof run, "undervolt-%04d%02d%02d-%02d%02d%02d-w%d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, (int)getpid() % 100000);
     snprintf(g_child.start_txt, sizeof g_child.start_txt, "%s/%s.start.txt", gtr_runs_dir(dir, sizeof dir), run);
     argv[n++] = exe; argv[n++] = "burner"; argv[n++] = "search"; argv[n++] = "undervolt"; argv[n++] = "--yes"; argv[n++] = "--run-id"; argv[n++] = run;
     argv[n++] = "--pci"; argv[n++] = S->pci;
@@ -505,9 +565,8 @@ static void on_start(GtkButton *b, gpointer d)
     argv[n] = NULL;
     g_child.done = 0;
     if (!g_spawn_async(NULL, (char **)argv, NULL, G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDIN_FROM_DEV_NULL, child_setup, NULL, &g_child.pid, &err)) {
-        snprintf(why, sizeof why, "The search could not be started: %s", err ? err->message : "?");
-        gtk_label_set_text(GTK_LABEL(S->why), why);
-        gtk_widget_set_visible(S->why, TRUE);
+        snprintf(why, sizeof why, "its program could not be started: %s", err ? err->message : "?");
+        not_started(S, why);   /* with the values the card is on, and how to put a Try a setting trial back */
         g_clear_error(&err);
         g_free(exe);
         return;
@@ -523,7 +582,7 @@ static void on_stop(GtkButton *b, gpointer d)
     sgui *S = d;
     (void)b;
     if (gtr_stop()) gtk_label_set_text(GTK_LABEL(S->status), "No search is running.");
-    else gtk_label_set_text(GTK_LABEL(S->status), "Stopping: the search ends its step, waits for quiet and puts the card back...");
+    else gtk_label_set_text(GTK_LABEL(S->status), "Stopping: the search ends its step at once; its tuning session puts the card back on its start values...");
 }
 
 static void on_forget(GtkButton *b, gpointer d)

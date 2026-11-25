@@ -1328,14 +1328,15 @@ static void on_destroy(GtkWidget *w, gpointer d)
     maybe_free(G);   /* now, or when its last dialog or change has ended */
 }
 
-void gtune_tool_end_session(GtkWidget *page)
+int gtune_tool_end_session(GtkWidget *page)
 {
     bgui *G = page ? g_object_get_data(G_OBJECT(page), "bgui") : NULL;
-    if (!G || !G->S.open || G->busy || !G->st) return;
+    if (!G || !G->S.open || G->busy || !G->st) return 0;
     if (G->hb) { g_source_remove(G->hb); G->hb = 0; }
     gtune_session_end(G->st, &G->S, 0);
     session_keep(G);
     refresh(G);
+    return 1;
 }
 
 void gtune_tool_refresh(GtkWidget *page)

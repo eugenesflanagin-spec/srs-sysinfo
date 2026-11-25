@@ -17,8 +17,9 @@ GtkWidget *gtune_tool_new(void (*changed)(int modified, gpointer data), gpointer
 /* read the card, the service and LACT again (the tab's Refresh) */
 void gtune_tool_refresh(GtkWidget *page);
 /* end the page's tuning session with "keep" (the card keeps its values), before a search begins one of its own (SRS's
-   GPU service holds one session at a time). Nothing happens while a change of the page is still running */
-void gtune_tool_end_session(GtkWidget *page);
+   GPU service holds one session at a time). Nothing happens while a change of the page is still running. 1 = a session
+   was open and is ended now (the card keeps the values tried on the page), 0 = there was none */
+int  gtune_tool_end_session(GtkWidget *page);
 
 /* the tab's "Find a safe undervolt" page (3.0 phase 6, gpu_tune_search_gui.c): it runs the search runner as its own
    process and follows its event log; tool = the Try a setting page beside it (its session ends before a search) */
