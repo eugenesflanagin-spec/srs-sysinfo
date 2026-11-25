@@ -227,10 +227,12 @@ while read -r p; do kill -9 "$p" 2>/dev/null; done <"$TMP/step.pids"; : >| "$TMP
 waitfree && [ "$(vo)" = "0mV" ] && ok "killed -9 mid-step: SRS's GPU service put the start value back by itself (0 mV)" || bad "after the killed runner: $(vo)"
 nice -n 19 "$SRS" burner search undervolt --plan --start -30 --to -80 >"$TMP/p.out" 2>&1
 grep -q "values (2): -30, -40 mV" "$TMP/p.out" && grep -q "a step at -50 mV never finished" "$TMP/p.out" && ok "the next search stops one step above the step that never finished (-30, -40)" || { bad "plan after the crash"; cat "$TMP/p.out"; }
-[ -f "$XDG_STATE_HOME/srs/burner-crash-undervolt-0000-03-00.0.json" ] && [ ! -e "$XDG_STATE_HOME/srs/burner-step-0000-03-00.0.json" ] && ok "  ... the marker became the card's note (it lasts until forgotten)" || bad "  ... crash note"
+[ -e "$XDG_STATE_HOME/srs/burner-step-0000-03-00.0.json" ] && [ ! -e "$XDG_STATE_HOME/srs/burner-crash-undervolt-0000-03-00.0.json" ] && ok "  ... --plan only reads: the marker stays as it is" || bad "  ... the plan changed the marker"
 "$SRS" burner status 2>/dev/null | grep -q "Last Search.*did not finish: the step at -50 mV was running" && ok "  ... burner status says so (Last Search)" || bad "  ... burner status: $("$SRS" burner status 2>&1 | grep -i search)"
 nice -n 19 "$SRS" burner search undervolt --plan --start -50 --to -80 >"$TMP/p.out" 2>&1; rc=$?
 [ $rc = 2 ] && grep -q "never finished" "$TMP/p.out" && ok "  ... a search that would start at it is refused" || { bad "  ... start at the crash: exit $rc"; cat "$TMP/p.out"; }
+search "" --start -50
+[ "$RC" = 2 ] && grep -q "never finished" "$TMP/err.$N" && [ -z "$(writes)" ] && [ -f "$XDG_STATE_HOME/srs/burner-crash-undervolt-0000-03-00.0.json" ] && [ ! -e "$XDG_STATE_HOME/srs/burner-step-0000-03-00.0.json" ] && ok "  ... a real search refuses it too, nothing written; the marker became the card's lasting note" || { bad "  ... real search at the crash: exit $RC"; show; }
 "$SRS" burner search forget-crash --yes >"$TMP/f.out" 2>&1 && grep -q "NOT proven safe" "$TMP/f.out" && ok "forget-crash: warned (not proven safe), forgotten" || { bad "forget-crash"; cat "$TMP/f.out"; }
 nice -n 19 "$SRS" burner search undervolt --plan --start -30 --to -80 >"$TMP/p.out" 2>&1
 grep -q "values (6)" "$TMP/p.out" && ok "  ... the full plan again" || bad "  ... plan after forgetting"

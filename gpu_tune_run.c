@@ -715,7 +715,8 @@ int gtr_search(const gtr_opts *o)
     static gtr_ctx X;
     gtr_ctx *x = &X;
     const gtune_gpu *g;
-    char why[1200], code[32], msg[1600], started[40], d[400], when[40], q[1400];
+    char why[1200], code[32], msg[1600], started[40], d[400], when[40] = "", when2[40], q[1400];
+    int v2;
     int end_ok = 0, returned = 0, lockfd, i, have_good = 0, last_good = BS_NONE, first_fail = BS_NONE, have_sug = 0, sug = BS_NONE, checked = 0, end_v[GTV_N], rc;
     const char *ending = "completed", *failure = "";
     char final_result[200] = "none", summary[600];
@@ -794,7 +795,19 @@ int gtr_search(const gtr_opts *o)
     if (!o->plan_only) marker_to_note(x->pci, o->c.axis);   /* a marker no search holds (we hold the lock): a step that never finished
                                                               (the plan only reads it, through gtr_crash_get) */
     x->b.crash = BS_NONE;
-    if (gtr_crash_get(x->pci, o->c.axis, &i, when, sizeof when)) x->b.crash = i;
+    {   /* we hold the lock, so a marker left there is a step that never finished (gtr_crash_get would skip it: "a search runs") */
+        char cp[500], mp[500];
+        int keep = g_nomkdir;
+        g_nomkdir = 1;
+        crash_path(x->pci, o->c.axis, cp, sizeof cp);
+        marker_path(x->pci, mp, sizeof mp);
+        g_nomkdir = keep;
+        if (note_read(cp, o->c.axis, &i, when, sizeof when)) x->b.crash = i;
+        if (note_read(mp, o->c.axis, &v2, when2, sizeof when2) && (x->b.crash == BS_NONE || (long long)(x->b.crash - v2) * x->a->dir < 0)) {
+            x->b.crash = v2;   /* the shallower of the two: the more careful */
+            snprintf(when, sizeof when, "%s", when2);
+        }
+    }
     if (bs_check(&x->c, &x->b, o->deep_ok, why, sizeof why)) { close(lockfd); free(x->st); return refuse(why); }
     x->nval = bs_plan(&x->c, x->vals, BS_MAX_STEPS);
     if (x->nval <= 0) { close(lockfd); free(x->st); return refuse("there is no value to test"); }
