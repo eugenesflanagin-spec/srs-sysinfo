@@ -5249,6 +5249,23 @@ above +500 MHz only when you confirmed it.</li>
 - there is no setting for more. Above the factory power limit only when
 you confirmed it (you type the number). Lowering it is the safe
 direction.</li>
+<li><strong>The memory clock</strong> not below the card's lowest memory
+clock (the driver would refuse it, but only after keeping it in its
+staged values).</li>
+<li><strong>Everything else the commit sends.</strong> The driver's
+commit sends its <em>whole</em> table of staged values to the card, not
+only the ones you change. So every other value in it must be inside the
+same limits, or the service does not commit (<code>foreign-value</code>)
+- it checks again right before the commit, in case another program
+staged something meanwhile. <strong>What this means for you:</strong>
+while a value outside SRS's limits sits in the card's table - on my
+card, LACT's -121 mV, below the -110 mV floor - SRS refuses every
+voltage, clock or memory-clock change that does not set that value too.
+Set the voltage offset inside the limits in the same change, or use back
+to factory settings. <strong>Power-limit changes still work</strong>
+(they need no commit). A successful answer lists the other values that
+went along. (The card's OverDrive fan settings are part of the same
+table; this build does not read them.)</li>
 </ol>
 <p><em>How it writes.</em> One change at a time; the kernel's own
 commands in a fixed order - memory clock, core clock offset, voltage
@@ -5260,20 +5277,23 @@ staged values, not what the card runs. So the service stages and commits
 every value you ask for, and trusts the driver's answer to the commit.
 If the driver refuses a value or the commit, <strong>nothing reached the
 card</strong>; the service puts the staged values back to what they were
-(without committing), so its values do not wait in the driver for
+(without committing; also a refused one - the driver can keep part of a
+refused memory clock), so its values do not wait in the driver for
 somebody else's commit, and tells you if that did not work. Then it
 <strong>reads every value back</strong> (above the factory power limit
-the driver keeps whole percent of it, so 330 W on a 304 W card reads 328
-W; that counts as taken). If one does not read as written, the change
-fails ("another program may be changing this card") and the earlier
-values are put back - but never a value outside SRS's limits. Example:
-my card ran at -121 mV set by LACT, which is below SRS's -110 mV floor;
-if a change failed, SRS would not write -121 mV back, and it says so.
-<strong>Back to factory settings</strong> uses the driver's own reset
-(which also resets the card's OverDrive fan settings) and then the
-factory power limit; it is never undone - if part of it fails, the
-answer says what the card shows. If the service is stopped in the middle
-of a change, it finishes that change first.</p>
+the driver keeps whole percent of the firmware's own limit, which it
+does not show - often the factory limit - so 330 W on a 304 W card can
+read 328 W; up to one such step lower counts as taken, never more than
+asked). If one does not read as written, the change fails ("another
+program may be changing this card") and the earlier values are put back
+- but never a value outside SRS's limits. Example: my card ran at -121
+mV set by LACT, which is below SRS's -110 mV floor; if a change failed,
+SRS would not write -121 mV back, and it says so. <strong>Back to
+factory settings</strong> uses the driver's own reset (which also resets
+the card's OverDrive fan settings) and then the factory power limit; it
+is never undone - if part of it fails, the answer says what the card
+shows. If the service is stopped in the middle of a change, it finishes
+that change first.</p>
 <p><em>Options</em> (administrator):</p>
 <table>
 <thead>
@@ -33431,6 +33451,23 @@ points instead of offsets. Not supported yet</td>
 <td>NVIDIA support in SRS's GPU service comes in a later version</td>
 </tr>
 <tr>
+<td>"... holds a value this request does not set and that is outside
+SRS's limits ..." (<code>foreign-value</code>)</td>
+<td>The driver's commit sends its whole table of staged values to the
+card, not only yours, so SRS commits nothing while another value in it
+is outside its limits - for example LACT's -121 mV, below the -110 mV
+floor. Change that value too in the same request (for example a voltage
+offset of -110 mV or higher), or use back to factory settings. A power
+limit alone still works (it needs no commit)</td>
+</tr>
+<tr>
+<td>"... below the card's lowest memory clock ..."</td>
+<td>The highest memory clock asked for is below the card's lowest one
+(the <code>0:</code> line under <code>OD_MCLK</code>). The driver would
+refuse it, but only after keeping it in its staged table, so SRS does
+not send it</td>
+</tr>
+<tr>
 <td>"This card is asleep ..."</td>
 <td>A second graphics card that the kernel powered down to save energy.
 Neither SRS nor its service wakes it just to read it;
@@ -39564,21 +39601,39 @@ through its held-open folder, again before the commit); not asleep
 (checked before every write); LACT not running (its socket; or
 <code>override_lact</code>, when allowed); the driver's range; floor and
 no overvolt; ceiling, and <code>past_suggested_cap</code> above +500
-MHz; power never above the card's maximum, and
-<code>above_factory_power</code> above its factory limit. The writes
-follow the order memory clock, core clock, voltage, commit, power limit.
-The driver stages the first three and its file shows the staged table,
-so every named value is staged and committed, and the commit's answer
-counts; a refused stage or commit leaves the card as it was, and the
-staged values are set back (staging only). An equal power limit is not
-written. Every value is read back (a power limit above factory may read
-one percent step lower: SMU 14 keeps whole percent); a failure after the
-commit puts the earlier values back (never one outside the limits).
+MHz; the memory clock not below the card's lowest (<code>OD_MCLK</code>
+<code>0:</code>); power never above the card's maximum, and
+<code>above_factory_power</code> above its factory limit; and every
+OTHER value in the driver's table inside the same limits, because the
+commit (<code>c</code>) sends the driver's whole staged table to the
+card (code <code>foreign-value</code>, also checked again right before
+the commit). So while a value outside SRS's limits sits in the card's
+table - for example LACT's -121 mV, below the -110 mV floor - every
+voltage, clock or memory-clock change that does not set that value is
+refused; a power limit alone (no commit) still works. The OverDrive fan
+settings (<code>gpu_od/fan_ctrl</code>) are part of the same table and
+are committed too; this build does not read them. The writes follow the
+order memory clock, core clock, voltage, commit, power limit. The driver
+stages the first three and its file shows the staged table, so every
+named value is staged and committed, and the commit's answer counts; a
+refused stage or commit leaves the card as it was, and the staged lines
+are set back (staging only; a refused line too, since the driver assigns
+a memory clock before refusing it). An equal power limit is not written.
+Every value is read back (a power limit above factory may read up to one
+step lower: SMU 14 keeps it in whole percent of the firmware's own
+message limit, which the driver does not show, so the step is at most 1
+% of the value read, plus a watt); a failure after the commit puts the
+earlier values back (never one outside the limits).
 <code>gpu_reset_defaults</code> is never undone. One change at a time
 (another waits up to 5 s, then <code>busy</code>); at SIGTERM a running
 change is finished first. The answer lists <code>writes</code> (each
-with its <code>result</code>), <code>before</code>, <code>after</code>
-and <code>changed</code>.</p>
+with its <code>result</code>), <code>before</code>, <code>after</code>,
+<code>changed</code> and <code>also_committed</code> (the other values
+of the driver's table the commit sent along, such as
+<code>mclk_min_mhz</code>; <code>{}</code> without a commit; the
+<code>note</code> names them too).
+<code>sysreport-search burner plan --json</code> has the same
+<code>also_committed</code>.</p>
 <p>A refusal is
 <code>{"ok":false,"error":"&lt;a sentence&gt;","code":"..."}</code> with
 the codes <code>not-set-up</code>, <code>not-allowed</code>,
@@ -39591,8 +39646,10 @@ sleep during a change), <code>not-supported</code>,
 <code>lact-running</code>, <code>no-range</code>,
 <code>out-of-range</code>, <code>below-floor</code>,
 <code>overvolt</code>, <code>above-ceiling</code>,
-<code>needs-confirmation</code>, <code>write-failed</code>,
-<code>read-back</code>.</p>
+<code>needs-confirmation</code>, <code>foreign-value</code>,
+<code>write-failed</code>, <code>read-back</code>. A card counts as
+asleep unless its <code>power/runtime_status</code> reads
+<code>active</code> (also when the file cannot be read).</p>
 <p>Exit codes: 0 done; 1 it could not be done (also a limit past its
 default without <code>--i-accept-the-risk</code>); 2 a wrong option, or
 not run as root.</p>

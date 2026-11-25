@@ -66,7 +66,8 @@ folder (the /sys/devices/... folder the link points to) and its hwmon folder onc
 read and write goes through them, no path is resolved again. It compares the PCI address and the four PCI ids
 (vendor, device, subsystem vendor, subsystem device) with the request's through that folder, and again right
 before the commit; it checks the sleep state before every single write. A request can never carry a path, a
-command or a limit. A card the kernel has powered down is not woken: a change to it is refused
+command or a limit. A card the kernel has powered down is not woken: a change to it is refused; so is a change to a card whose
+power/runtime_status does not read "active" (also "unsupported", "error", or a file that cannot be read)
 (code
 .BR asleep ).
 .IP 4. 4
@@ -101,6 +102,32 @@ the request must say that the user confirmed it:
 is never above the card's own maximum (power1_cap_max); there is no setting that allows more. Above the
 card's factory limit (power1_cap_default) the request must say that the user confirmed it:
 .BR """above_factory_power"": true .
+.IP 9. 4
+.B The memory clock
+is never below the card's lowest memory clock (the
+.B 0:
+line under OD_MCLK): the driver refuses such a value only after it has put it into its staged table.
+.IP 10. 4
+.B Everything else the commit sends.
+The commit
+.RB ( c )
+sends the driver's
+.B whole
+staged table to the card, not only the values of the request. So every other value the table shows (voltage
+offset, core clock offset, the highest and lowest memory clock, on RDNA 3 the lowest and highest core clock) must
+be inside the same limits (floor, no overvolt, ceiling, the driver's ranges), or the request is refused (code
+.BR foreign-value ),
+naming the value. The table is read again right before the commit; if another program staged such a value (or
+changed one of SRS's) meanwhile, nothing is committed and SRS's own lines are staged back.
+.B Consequence:
+while a value outside SRS's limits sits in the card's table \(em for example LACT's \-121 mV, below the \-110 mV
+floor \(em every voltage, clock or memory-clock change that does not set that value is refused; set it inside the
+limits in the same request, or use back to factory settings.
+.B Power-limit changes still work
+(they need no commit). A successful answer lists the other values the commit sent along
+.RB ( also_committed ,
+and in its note). The OverDrive fan settings (gpu_od/fan_ctrl) are part of the same table and are committed too;
+this version does not read them.
 .PP
 Then it writes, one request at a time (one lock for the whole request), in this order: memory clock
 .RB ( "m 1 MHZ" ),
@@ -117,10 +144,13 @@ reaches the card. So every value a request names is staged and committed (even o
 and the commit's own answer is what counts. If a staging write or the commit is refused, nothing reached the
 card: the service stages the values the file showed before back (staging only, no commit) so its own values do
 not wait in the driver for the next commit by any program, and says if that did not work (a value it staged may
-then still wait there). A power limit equal to the one the card has is not written again.
+then still wait there). A refused line is set back too (the driver assigns a memory clock before it refuses
+one); the file, which shows the staged table, decides what is written back and whether that worked. A power limit equal to the one the card has is not written again.
 After the commit it reads the power limit again and writes the earlier one back, through the same checks, if
 the commit changed it. Then it reads every value back; a power limit above the factory limit counts as taken
-when it reads up to one percent step lower (SMU 14 keeps it in whole percent of the factory limit). If one does
+when it reads up to one step lower and never higher (SMU 14 keeps it in whole percent of the firmware's own
+message limit, which the driver does not show and which is often the factory limit; one step is at most 1 % of
+the value read, plus a watt). If one does
 not read as written, the request fails (code
 .BR read-back ;
 "another program may be changing this card") and the earlier values are put back \(em but never a value
@@ -290,8 +320,11 @@ the program (a fixed, root-owned path; never in a home folder or an AppImage)
 .TQ
 .I /usr/lib/systemd/system/srs-burnerd.service
 the systemd units (not enabled by the package). The service runs with no capabilities at all, no network,
-a read-only file system except the PCI device tree under /sys/devices, where the cards are (the system, virtual
-and platform devices, the kernel's other files under /sys and its tunables under /proc stay read-only), no access to home folders, a system-call filter, and
+a read-only file system except the graphics cards' own device folders: systemd resolves
+/sys/class/drm/card0/device .. card15/device once at the start to each card's folder in the PCI tree (its hwmon
+folder is inside); the rest of /sys \(em the other PCI devices, the CPU, memory, ACPI, PNP, PMU, platform and
+virtual folders \(em and the kernel's tunables under /proc stay read-only (a card added later is writable only
+after the service starts again), no access to home folders, a system-call filter, and
 its own state folder
 .I /var/lib/srs-burnerd
 (not used yet).

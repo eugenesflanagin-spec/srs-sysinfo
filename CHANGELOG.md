@@ -130,7 +130,7 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
       (it no longer skips one the file already shows), and a refused stage or commit means **nothing reached the card**:
       it then stages the earlier values back (no commit), so its values do not wait for the next commit by LACT or
       anyone, and says so if that fails.
-    - Above the factory power limit SMU 14 keeps the limit in **whole percent** of it (330 W on a 304 W card reads
+    - Above the factory power limit SMU 14 keeps the limit in **whole percent** (330 W on a 304 W card reads
       328 W): that now counts as taken instead of a read-back error.
     - A failed **back to factory settings** is never undone (it used to write the tuned values back); the answer says
       what the card shows.
@@ -149,6 +149,33 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
       mid-plan, a failed reset, SIGTERM mid-change, the ids changing before the commit. The fuzz target also reads
       every input as the limits file and the settings file. Conformance against Tux Burner: 41 requests, 29 the same,
       12 declared differences.
+  - **Re-check fixes (phase 3, second Fable review), again from the kernel's code:**
+    - **The commit sends the driver's whole table.** amdgpu's `c` sends every staged value, not only the ones SRS
+      wrote. So the service now checks every OTHER value the table shows (voltage offset, core clock offset, highest
+      and lowest memory clock, on RDNA 3 the lowest and highest core clock) against the same limits, when it plans
+      and again right before its commit, and refuses (`foreign-value`, the value named) rather than commit one
+      outside them; if another program staged one meanwhile, nothing is committed and SRS's own lines are staged
+      back. **What this means:** while a value outside SRS's limits sits in a card's table - on the owner's card,
+      LACT's -121 mV, below the -110 mV floor - SRS refuses every voltage, clock or memory-clock change that does not
+      set that value too; **power-limit changes still work** (no commit). A successful answer lists the other values
+      the commit sent along (`also_committed`, and in its note); `burner plan` shows them. The OverDrive fan
+      settings belong to the same table and are committed too; this build does not read them.
+    - **A refused memory clock can stay in the driver.** amdgpu assigns a highest memory clock before it refuses one
+      below the lowest (the owner's card: lowest and highest both 1375 MHz), so a refused `m 1 N` changed the staged
+      table while the answer said nothing was staged. The planner now reads the lowest memory clock (`OD_MCLK` `0:`)
+      and refuses a highest one below it before writing; after any refused staging write that line is set back too,
+      and the file (the staged table) decides what is set back and whether that worked.
+    - **A card whose power state cannot be read counts as asleep** for a write: only `active` in
+      `power/runtime_status` counts as awake (before, an unreadable file counted as awake).
+    - **The unit's writable part is narrower and its comment true:** instead of all of `/sys/devices` (which also
+      left the ACPI, PNP and PMU folders writable), only the cards' own device folders are writable
+      (`ReadWritePaths=-/sys/class/drm/card0/device` .. `card15`, resolved by systemd at the start to the card's
+      PCI folder); systemd does not expand patterns such as `pci*`. `systemd-analyze security`: still 1.1, "OK".
+    - **Power limit above the factory limit:** the driver's step is 1 % of the firmware's own message limit
+      (`MsgLimits`, not shown in sysfs), not of the factory limit; the read-back now accepts at most one such step
+      lower (at most 1 % of the value read, plus a watt), never higher than asked, never above the card's maximum.
+    - Tests: the made-up driver assigns a memory clock before refusing it, as the kernel does, and can play another
+      program staging a value mid-change (`FAKE_SYSFS_FOREIGN`); new tests for each of these.
 
 ## 2.7.0 - 2026-11-24
 

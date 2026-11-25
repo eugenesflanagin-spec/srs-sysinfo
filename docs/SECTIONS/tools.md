@@ -1148,6 +1148,8 @@ SRS will not change what LACT has saved.
 | "This card has no OverDrive controls SRS can use here." | An AMD card whose driver shows no tuning table: OverDrive is switched on with the kernel option `amdgpu.ppfeaturemask` |
 | "This card uses the older OverDrive table ..." | An older AMD card (before RDNA 3) that lists clock and voltage points instead of offsets. Not supported yet |
 | "NVIDIA cards have no settings SRS can read by itself." | NVIDIA support in SRS's GPU service comes in a later version |
+| "... holds a value this request does not set and that is outside SRS's limits ..." (`foreign-value`) | The driver's commit sends its whole table of staged values to the card, not only yours, so SRS commits nothing while another value in it is outside its limits - for example LACT's -121 mV, below the -110 mV floor. Change that value too in the same request (for example a voltage offset of -110 mV or higher), or use back to factory settings. A power limit alone still works (it needs no commit) |
+| "... below the card's lowest memory clock ..." | The highest memory clock asked for is below the card's lowest one (the `0:` line under `OD_MCLK`). The driver would refuse it, but only after keeping it in its staged table, so SRS does not send it |
 | "This card is asleep ..." | A second graphics card that the kernel powered down to save energy. Neither SRS nor its service wakes it just to read it; `sysreport-search burner status --wake` reads it anyway. The service does not wake it to change it either: a change to a sleeping card is refused |
 
 **Healthy / typical values.** On a card nobody has tuned: voltage offset `0 mV`, core clock offset `0 MHz`,

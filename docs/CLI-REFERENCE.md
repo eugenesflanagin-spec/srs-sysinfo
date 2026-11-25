@@ -1513,20 +1513,30 @@ numbers; the flags are `true` or `false`. A change is refused, and nothing writt
 agreement accepted and limits file usable; Tux Burner's service (socket) and CoreCtrl's helper (process) not
 running; the card and its ids (read through its held-open folder, again before the commit); not asleep (checked
 before every write); LACT not running (its socket; or `override_lact`, when allowed); the driver's range; floor and no overvolt;
-ceiling, and `past_suggested_cap` above +500 MHz; power never above the card's maximum, and `above_factory_power`
-above its factory limit. The writes follow the order memory clock, core clock, voltage, commit, power limit. The
+ceiling, and `past_suggested_cap` above +500 MHz; the memory clock not below the card's lowest (`OD_MCLK` `0:`);
+power never above the card's maximum, and `above_factory_power` above its factory limit; and every OTHER value in the
+driver's table inside the same limits, because the commit (`c`) sends the driver's whole staged table to the card
+(code `foreign-value`, also checked again right before the commit). So while a value outside SRS's limits sits in the
+card's table - for example LACT's -121 mV, below the -110 mV floor - every voltage, clock or memory-clock change that
+does not set that value is refused; a power limit alone (no commit) still works. The OverDrive fan settings
+(`gpu_od/fan_ctrl`) are part of the same table and are committed too; this build does not read them. The writes follow the order memory clock, core clock, voltage, commit, power limit. The
 driver stages the first three and its file shows the staged table, so every named value is staged and committed, and
-the commit's answer counts; a refused stage or commit leaves the card as it was, and the staged values are set back
-(staging only). An equal power limit is not written. Every value is read back (a power limit above factory may read
-one percent step lower: SMU 14 keeps whole percent); a failure after the commit puts the earlier values back (never
+the commit's answer counts; a refused stage or commit leaves the card as it was, and the staged lines are set back
+(staging only; a refused line too, since the driver assigns a memory clock before refusing it). An equal power limit
+is not written. Every value is read back (a power limit above factory may read up to one step lower: SMU 14 keeps it
+in whole percent of the firmware's own message limit, which the driver does not show, so the step is at most 1 % of
+the value read, plus a watt); a failure after the commit puts the earlier values back (never
 one outside the limits). `gpu_reset_defaults` is never undone. One change at a time (another waits up to 5 s, then
-`busy`); at SIGTERM a running change is finished first. The answer lists `writes` (each with its `result`), `before`, `after` and `changed`.
+`busy`); at SIGTERM a running change is finished first. The answer lists `writes` (each with its `result`), `before`, `after`, `changed` and `also_committed` (the
+other values of the driver's table the commit sent along, such as `mclk_min_mhz`; `{}` without a commit; the `note`
+names them too). `sysreport-search burner plan --json` has the same `also_committed`.
 
 A refusal is `{"ok":false,"error":"<a sentence>","code":"..."}` with the codes `not-set-up`, `not-allowed`,
 `bad-settings`, `bad-request`, `no-card`, `too-long`, `busy`, and for changes `no-agreement`, `bad-limits`,
 `other-service`, `wrong-card`, `asleep` (a sleeping card is not woken to be changed, also when it starts to sleep
 during a change), `not-supported`, `lact-running`, `no-range`, `out-of-range`, `below-floor`,
-`overvolt`, `above-ceiling`, `needs-confirmation`, `write-failed`, `read-back`.
+`overvolt`, `above-ceiling`, `needs-confirmation`, `foreign-value`, `write-failed`, `read-back`. A card
+counts as asleep unless its `power/runtime_status` reads `active` (also when the file cannot be read).
 
 Exit codes: 0 done; 1 it could not be done (also a limit past its default without `--i-accept-the-risk`); 2 a wrong
 option, or not run as root.

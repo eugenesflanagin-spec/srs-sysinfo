@@ -358,7 +358,10 @@ next build). Installing SRS never switches it on. To use it (one administrator p
 Before every change the service checks, by itself: the card (PCI address and ids); **LACT** (while it runs, a
 change is refused unless it is asked as a test); the **driver's own range**; the **undervolt floor −110 mV** and
 no overvolt; the **core clock ceiling +1000 MHz** and, past **+500 MHz**, that you confirmed it; the **power limit
-never above the card's own maximum** and, above the factory limit, that you confirmed it. It writes in a fixed
+never above the card's own maximum** and, above the factory limit, that you confirmed it; and, because the
+driver's commit sends its **whole** table of staged values, that **every other value in that table** is inside the
+same limits (so while LACT's -121 mV, below the floor, sits in a card's table, SRS changes no voltage or clock on it
+unless the same change sets the voltage inside the limits; a power limit alone still works). It writes in a fixed
 order (every OverDrive value staged and committed; the driver's answer to the commit counts), reads every value
 back and puts the earlier values back if the card did not take a change (never a value outside its limits). While
 LACT runs it changes nothing, unless an administrator allowed "test anyway" (`--set-limit allow-lact-override=1`). The limits change only with `pkexec /usr/lib/srs/srs-burnerd --set-limit ...` (a strong

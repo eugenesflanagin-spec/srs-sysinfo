@@ -3041,6 +3041,16 @@ nothing is written):
 7. **The ceiling:** no core clock offset above +1000 MHz; above +500 MHz only when you confirmed it.
 8. **The power limit:** never above the card's own maximum - there is no setting for more. Above the factory
    power limit only when you confirmed it (you type the number). Lowering it is the safe direction.
+9. **The memory clock** not below the card's lowest memory clock (the driver would refuse it, but only after
+   keeping it in its staged values).
+10. **Everything else the commit sends.** The driver's commit sends its *whole* table of staged values to the card,
+   not only the ones you change. So every other value in it must be inside the same limits, or the service does not
+   commit (`foreign-value`) - it checks again right before the commit, in case another program staged something
+   meanwhile. **What this means for you:** while a value outside SRS's limits sits in the card's table - on my card,
+   LACT's -121 mV, below the -110 mV floor - SRS refuses every voltage, clock or memory-clock change that does not
+   set that value too. Set the voltage offset inside the limits in the same change, or use back to factory
+   settings. **Power-limit changes still work** (they need no commit). A successful answer lists the other values
+   that went along. (The card's OverDrive fan settings are part of the same table; this build does not read them.)
 
 *How it writes.* One change at a time; the kernel's own commands in a fixed order - memory clock, core clock
 offset, voltage offset, commit, power limit last (on some cards a commit resets the power limit, so the service
@@ -3048,9 +3058,10 @@ checks it after the commit and writes it back). The driver first *stages* the th
 commit puts them on the card - and the driver's file shows the staged values, not what the card runs. So the
 service stages and commits every value you ask for, and trusts the driver's answer to the commit. If the driver
 refuses a value or the commit, **nothing reached the card**; the service puts the staged values back to what they
-were (without committing), so its values do not wait in the driver for somebody else's commit, and tells you if
+were (without committing; also a refused one - the driver can keep part of a refused memory clock), so its values do not wait in the driver for somebody else's commit, and tells you if
 that did not work. Then it **reads every value back** (above the factory power limit the driver keeps whole
-percent of it, so 330 W on a 304 W card reads 328 W; that counts as taken). If one does not read as written, the change fails ("another program may be
+percent of the firmware's own limit, which it does not show - often the factory limit - so 330 W on a 304 W card can
+read 328 W; up to one such step lower counts as taken, never more than asked). If one does not read as written, the change fails ("another program may be
 changing this card") and the earlier values are put back - but never a value outside SRS's limits. Example: my
 card ran at -121 mV set by LACT, which is below SRS's -110 mV floor; if a change failed, SRS would not write
 -121 mV back, and it says so. **Back to factory settings** uses the driver's own reset (which also resets the
