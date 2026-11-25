@@ -121,17 +121,18 @@ static void nums_update(sgui *S)
     ok = !bs_check(&c, &b, 0, why, sizeof why);
     n = ok ? bs_plan(&c, vals, BS_MAX_STEPS) : 0;
     if (ok && n > 0) {
-        char fin[200];
+        char fin[200], tl[160];
+        if (g->junction_c >= 0 || g->edge_c >= 0) snprintf(tl, sizeof tl, "%s %d C", g->junction_c >= 0 ? "hotspot (junction)" : "edge", BS_DEF_LIMIT_C);
+        else snprintf(tl, sizeof tl, "%d C - but this card reports no temperature, so the limit cannot stop a step", BS_DEF_LIMIT_C);
         if (c.final_s) snprintf(fin, sizeof fin, "%d minute%s of load at the suggestion, in 60 s load / 15 s pause cycles", (c.final_s + 59) / 60,
                                 (c.final_s + 59) / 60 == 1 ? "" : "s");
         else snprintf(fin, sizeof fin, "none - the result will say \"not checked\"");
         snprintf(t, sizeof t, "Values: %s to %s in %d mV steps (%d steps), %d s of GPU Burnin each, stop at the first failure.\n"
                  "Suggestion: the deepest value that passed, %d mV back toward factory - never deeper than %s.\n"
-                 "Final check: %s.\nAt most about %d minute%s of full GPU load; a step stops at the temperature limit, %s %d C. "
+                 "Final check: %s.\nAt most about %d minute%s of full GPU load; a step stops at the temperature limit, %s. "
                  "The card ends on the values it has now (%s).",
                  sv(v1, sizeof v1, vals[0]), sv(v2, sizeof v2, vals[n - 1]), c.step, n, c.seconds, c.margin, sv(v3, sizeof v3, b.suggest_floor),
-                 fin, (n * c.seconds + c.final_s + 59) / 60, (n * c.seconds + c.final_s + 59) / 60 == 1 ? "" : "s",
-                 g->junction_c >= 0 ? "hotspot (junction)" : "edge", BS_DEF_LIMIT_C, sv(v4, sizeof v4, g->vo_mv));
+                 fin, (n * c.seconds + c.final_s + 59) / 60, (n * c.seconds + c.final_s + 59) / 60 == 1 ? "" : "s", tl, sv(v4, sizeof v4, g->vo_mv));
     } else snprintf(t, sizeof t, "This search cannot run with these numbers: %s.", why);
     gtk_label_set_text(GTK_LABEL(S->nums), t);
     gtk_widget_set_sensitive(S->b_start, ok && n > 0 && !S->following && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->saved)));
@@ -246,6 +247,7 @@ static void not_started(sgui *S, const char *why)
              S->trial_kept ? " These are the values you tried in Try a setting: its session was ended (keeping them) so the search could start. "
                              "To put the card back: Try a setting, Go back to how it was... (or Go back to factory settings...), or "
                              "sysreport-search burner restore start (or restore stock)." : "");
+    gtk_widget_set_visible(S->runbox, TRUE);   /* (the status line lives there; a fresh page has it hidden) */
     gtk_label_set_text(GTK_LABEL(S->status), t);
     cls(S->status, "burner-orange", S->trial_kept);
     S->trial_kept = 0;
@@ -322,7 +324,7 @@ static void on_event(sgui *S, const bs_event *e)
         if (e->returned) {
             gtk_label_set_text(GTK_LABEL(S->status), "The search has ended. The card is back on the values it had when the search began.");
             cls(S->status, "burner-orange", 0);
-        } else if (!strcmp(e->failure, "service-gone")) {
+        } else if (e->service_gone || !strcmp(e->failure, "service-gone")) {
             snprintf(t, sizeof t, "The search has ended: SRS's GPU service stopped running. NOTHING can put the card back until it runs again "
                      "(it reads %s, it had %s). Start the service again, then Try a setting, Go back to how it was... (or sysreport-search "
                      "burner restore start) - or restart the PC: the card then starts on its factory values.",

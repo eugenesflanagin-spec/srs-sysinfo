@@ -502,17 +502,19 @@ static long svc_poll(gtr_ctx *x)
 }
 
 /* which card `seen` new resets of the service (since `since`, seconds since the PC started) were about (decision 7.s
-   (c)): *mine = this card's, those that name no card and lost events; *others = only another card's. When SRS cannot
-   tell (the request fails, the service's list of its last 64 is full, or fewer events come back than were counted)
-   they count as this card's - the careful side */
-static void svc_attribute(gtr_ctx *x, long seen, double since, int *mine, int *others)
+   (c)): *mine = this card's, those that name no card and lost events (a failure); *others = only another card's (no
+   verdict). When SRS cannot tell (the request fails, the service's list of its last 64 is full, or fewer events come
+   back than were counted) and none of this card's is among those it got: *unclear (no verdict, as the owner decided:
+   a reset that cannot be pinned on this card does not fail it) */
+static void svc_attribute(gtr_ctx *x, long seen, double since, int *mine, int *others, int *unclear)
 {
-    int m, o, kept;
-    *mine = *others = 0;
+    int m = 0, o = 0, kept = 0, bad;
+    *mine = *others = *unclear = 0;
     if (seen <= 0) return;
-    if (gtune_svc_events_since(x->st, x->pci, since - 1.0, &m, &o, &kept) || kept >= GTUNE_SVC_EVENTS_KEPT || m + o < seen) { *mine = (int)seen; return; }
-    *mine = m;
-    *others = m ? 0 : o;
+    bad = gtune_svc_events_since(x->st, x->pci, since - 1.0, &m, &o, &kept) != 0;
+    if (!bad && m) { *mine = m; return; }
+    if (bad || kept >= GTUNE_SVC_EVENTS_KEPT || o < seen) { *unclear = (int)seen; return; }
+    *others = o;
 }
 
 /* wait until both reset watches were quiet for the quiet time (at most max_s); the heartbeat goes on. Stop ends it at
@@ -622,7 +624,7 @@ static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int f
 {
     char buf[24][64], *av[26], line[8192], q2[700], *last = NULL;
     size_t ll = 0;
-    int pfd[2], pid, status = 0, reaped = 0, sig = 0, ex = -1, gone = 0, termed = 0, mine = 0, others = 0;
+    int pfd[2], pid, status = 0, reaped = 0, sig = 0, ex = -1, gone = 0, termed = 0, mine = 0, others = 0, unclear = 0;
     long k0, svc_seen;
     pid_t me = getpid();
     double t0 = mono_s(), deadline = t0 + seconds + 5 + x->grace_s, last_card = 0, last_svc = t0, killed_at = 0, kill9_at = 0, since;
@@ -755,9 +757,10 @@ static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int f
     in.signal = sig;
     in.card_gone = gone || !card_present(x->pci);
     svc_seen += svc_poll(x);
-    svc_attribute(x, svc_seen, since, &mine, &others);
+    svc_attribute(x, svc_seen, since, &mine, &others, &unclear);
     in.svc_resets = mine;
     in.svc_other = others;
+    in.svc_unclear = unclear;
     in.svc_restarted = x->svc_restarted;
     in.svc_gone = x->svc_gone;
     in.kmsg_events = (int)(kw_count(x) - k0);
@@ -901,8 +904,15 @@ static void card_values(const gtune_gpu *g, int v[GTV_N])
 
 static int refuse(const char *why) { fprintf(stderr, "burner search: not started - %s\nNothing was changed.\n", why); return 2; }
 
-/* which temperature GPU Burnin's limit compares: the hotspot (junction) when the card has that sensor, else the edge */
-static const char *temp_words(const gtune_gpu *g) { return g->junction_c >= 0 ? "hotspot (junction)" : "edge"; }
+/* which temperature GPU Burnin's limit compares: the hotspot (junction) when the card has that sensor, else the edge;
+   with neither, the limit cannot stop a step (said plainly) */
+static const char *temp_words(const gtune_gpu *g) { return g->junction_c >= 0 ? "hotspot (junction)" : g->edge_c >= 0 ? "edge" : "none"; }
+static const char *temp_limit(const gtune_gpu *g, int limit, char *b, size_t n)
+{
+    if (g->junction_c >= 0 || g->edge_c >= 0) snprintf(b, n, "%s %d C", temp_words(g), limit);
+    else snprintf(b, n, "%d C, but this card reports no temperature, so GPU Burnin cannot stop at it - watch the card yourself", limit);
+    return b;
+}
 
 /* the run record while the search runs (rewritten after every step): a lock-up or a killed runner leaves a record that
    says so, with the steps up to then (3.0 phase 6 review) */
@@ -1012,7 +1022,7 @@ int gtr_search(const gtr_opts *o)
         printf("  values (%d): ", x->nval);
         for (i = 0; i < x->nval; i++) printf("%s%s", i ? ", " : "", sval(v1, sizeof v1, x->vals[i]));
         printf(" %s\n  per step: %d s of SRS GPU Burnin (%s), stop at the first failure\n", x->a->unit, x->c.seconds, o->backend);
-        printf("  temperature limit: %s %d C (a temperature stop ends the search without a verdict)\n", temp_words(g), o->limit_c);
+        printf("  temperature limit: %s (a temperature stop ends the search without a verdict)\n", temp_limit(g, o->limit_c, why, sizeof why));
         printf("  the deepest value SRS's GPU service writes: %s %s; suggestions never past %s %s\n",
                sval(v1, sizeof v1, x->b.floor < x->b.driver_lo ? x->b.driver_lo : x->b.floor), x->a->unit, sval(v2, sizeof v2, x->b.suggest_floor), x->a->unit);
         if (x->b.crash != BS_NONE) printf("  a step at %s %s never finished in an earlier search (%s): this one stops above it\n", sval(v1, sizeof v1, x->b.crash), x->a->unit, when);
@@ -1066,8 +1076,9 @@ int gtr_search(const gtr_opts *o)
     }
     {
         char b1[16], b2[16];
-        say(x, "%s on %s (PCI %s): %d values from %s to %s %s, %d s each; temperature limit %s %d C. Run: %s", x->a->title, x->name, x->pci, x->nval,
-            sval(b1, sizeof b1, x->vals[0]), sval(b2, sizeof b2, x->vals[x->nval - 1]), x->a->unit, x->c.seconds, temp_words(g), o->limit_c, x->run);
+        say(x, "%s on %s (PCI %s): %d values from %s to %s %s, %d s each; temperature limit %s. Run: %s", x->a->title, x->name, x->pci, x->nval,
+            sval(b1, sizeof b1, x->vals[0]), sval(b2, sizeof b2, x->vals[x->nval - 1]), x->a->unit, x->c.seconds,
+            temp_limit(g, o->limit_c, why, sizeof why), x->run);
     }
     if (!x->k) say(x, "The kernel log cannot be read here (%s). GPU resets are seen through SRS's GPU service's reset watch%s and the test's own checks.",
                    x->kwhy, x->svc_listen ? "" : " (which does not listen either!)");
@@ -1170,7 +1181,7 @@ int gtr_search(const gtr_opts *o)
                 if (done < x->c.final_s && x->c.final_off_s > 0) {   /* the pause: the clocks change, a known moment for hangs */
                     double t0 = mono_s(), last_svc = t0, since = x->svc_last >= 0 ? x->svc_last_boot : boot_s();
                     long k0 = kw_count(x), seen = 0;
-                    int bad = 0, mine = 0, others = 0;
+                    int bad = 0, mine = 0, others = 0, unclear = 0;
                     x->svc_restarted = 0;
                     while (mono_s() - t0 < x->c.final_off_s && !g_stop && !x->svc_gone) {
                         heartbeat(x);
@@ -1183,11 +1194,12 @@ int gtr_search(const gtr_opts *o)
                     if (bad) {
                         const char *fw, *dw = "during the pause between two loads of the final check";
                         int vd = BSV_FAIL;
-                        svc_attribute(x, seen, since, &mine, &others);
+                        svc_attribute(x, seen, since, &mine, &others, &unclear);
                         if (!card_present(x->pci)) fw = "card-gone";
                         else if (kw_count(x) > k0) fw = "kernel-reset";
                         else if (mine) fw = "service-reset";
                         else if (x->svc_restarted) { fw = "service-restarted"; vd = BSV_NOVERDICT; }
+                        else if (unclear) { fw = "unknown-card-reset"; vd = BSV_NOVERDICT; }
                         else { fw = "other-card-reset"; vd = BSV_NOVERDICT; }
                         s = &x->rec[x->nrec++];
                         memset(s, 0, sizeof *s);
@@ -1240,7 +1252,9 @@ int gtr_search(const gtr_opts *o)
         if (oc == 0) say(x, "SRS's GPU service could NOT put the start values back: %s. Check the card (burner status)", om);
         else if (oc < 0) say(x, "%s; burner status shows the outcome", om);
     }
-    if (x->svc_gone) {
+    if (x->svc_gone) {   /* (also when it was learned only after the steps: in the wait, the step back or the session's end) */
+        if (!strcmp(ending, "no-verdict")) failure = "service-gone";
+        have_part = 0;   /* 7.s (d): no partial suggestion when nothing can put the card back */
         emit(x, "session_end", ",\"ok\":false,\"pending\":false,\"service_gone\":true,\"text\":%s",
              jq(q, sizeof q, "SRS's GPU service is not running: nothing can put the card back until it runs again"));
         say(x, "SRS's GPU service stopped running during the search. NOTHING can put the card back until it runs again: the card stays on "
@@ -1287,9 +1301,10 @@ int gtr_search(const gtr_opts *o)
     write_records(x, started, ending, failure, have_good, last_good, first_fail, have_sug, sug, have_part, part, checked, final_result, summary, end_v);
     {
         char o1[40], o2[40], o3[40], o4[40], o5[48];
-        emit(x, "search_end", ",\"ending\":\"%s\",\"failure\":\"%s\"%s%s%s,\"checked\":%s,\"returned\":%s,\"text\":%s%s%s", ending, failure,
+        emit(x, "search_end", ",\"ending\":\"%s\",\"failure\":\"%s\"%s%s%s,\"checked\":%s,\"returned\":%s,\"service_gone\":%s,\"text\":%s%s%s", ending, failure,
              oi(o1, sizeof o1, "last_good", have_good ? last_good : BS_NONE), oi(o2, sizeof o2, "suggestion", have_sug ? sug : BS_NONE),
              oi(o5, sizeof o5, "partial_suggestion", have_part ? part : BS_NONE), checked ? "true" : "false", returned ? "true" : "false",
+             x->svc_gone ? "true" : "false",
              jq(q, sizeof q, summary), oi(o3, sizeof o3, "start_value", x->start_v[GTV_VO] == GTN_NONE ? BS_NONE : x->start_v[GTV_VO]),
              oi(o4, sizeof o4, "end_value", end_v[GTV_VO] == GTN_NONE ? BS_NONE : end_v[GTV_VO]));
     }

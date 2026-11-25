@@ -137,6 +137,9 @@ int main(void)
         in.timed_out = 1;
         bs_judge(&in, &o);
         CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "other-card-reset"), "... nor a hang");
+        memset(&in, 0, sizeof in); in.exit_code = -1; in.signal = 15; in.svc_unclear = 1;
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "unknown-card-reset"), "a reset SRS cannot pin on this card: no verdict, not a failure");
         memset(&in, 0, sizeof in); in.exit_code = 11; in.json = J("fail", 11, "compute-errors", 7); in.svc_other = 1;
         bs_judge(&in, &o);
         CHECK(o.verdict == BSV_FAIL && !strcmp(o.failure, "compute-errors"), "another card's reset AND this card's wrong results: a failure");
@@ -191,6 +194,8 @@ int main(void)
               "search_end without a suggestion");
         CHECK(bs_event_parse("{\"event\":\"search_end\",\"t_s\":1,\"run\":\"u1\",\"ending\":\"not-started\",\"failure\":\"\",\"checked\":false,\"text\":\"no session\"}", &e) &&
               !strcmp(e.ending, "not-started") && !e.returned && !strcmp(e.text, "no session"), "search_end of a search that did not start: its ending is read");
+        CHECK(bs_event_parse("{\"event\":\"search_end\",\"t_s\":1,\"run\":\"u1\",\"ending\":\"failure\",\"failure\":\"compute-errors\",\"service_gone\":true}", &e) &&
+              e.service_gone, "search_end after a failure and a service that stopped: the flag is read");
         CHECK(bs_event_parse("{\"event\":\"search_end\",\"t_s\":9,\"run\":\"u1\",\"ending\":\"no-verdict\",\"failure\":\"stopped\",\"last_good\":-50,\"partial_suggestion\":-30,\"checked\":false}", &e) &&
               !e.have_suggestion && e.have_partial && e.partial == -30, "search_end after Stop: a partial suggestion, never the suggestion");
         CHECK(bs_event_parse("{\"event\":\"step_back\",\"t_s\":9,\"run\":\"u1\",\"value\":-50,\"ok\":false,\"detail\":\"busy\"}", &e) && e.kind == BSE_BACK && !e.ok &&

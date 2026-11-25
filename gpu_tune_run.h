@@ -18,9 +18,9 @@
  *      that name this card (or no card) during the step, counted without a cap. /dev/kmsg is readable by a normal user
  *      only when kernel.dmesg_restrict = 0; otherwise the search says so plainly and 1 (exit 14) and 5 are not available;
  *   6. SRS's GPU service's reset watch (the kernel's WEDGED device events, srs-burnerd), every 2 s: a new reset of this
- *      card or a lost event (gpu_reset_events says which card; when SRS cannot tell, it counts as this card's). Only
- *      another card's reset gives the step no verdict (design 7.s (c)); a count lower than before (the service
- *      restarted) too. It is also the source of the quiet wait;
+ *      card or a lost event (gpu_reset_events says which card). Only another card's reset, or one SRS cannot pin on a
+ *      card, gives the step no verdict (design 7.s (c)); a count lower than before (the service restarted) too. It
+ *      is also the source of the quiet wait;
  *   7. the service ending the search's tuning session (no verdict: it then returns to the start values by itself), or
  *      no longer answering at all for about 15 s (no verdict: nothing can put the card back then, which is said plainly).
  * Not used: the system journal (needs a group the user may not be in, and a library), debugfs (root only).

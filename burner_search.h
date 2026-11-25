@@ -103,6 +103,7 @@ typedef struct {
     int svc_resets;                 /* new resets SRS's GPU service saw for this card during the step (kernel device
                                        events; its lost events and resets it could not pin on a card count here too) */
     int svc_other;                  /* resets it saw only for another card (decision 7.s (c): no verdict, not a failure) */
+    int svc_unclear;                /* resets SRS could not pin on a card (no answer, or the service's list was full): no verdict */
     int svc_restarted;              /* its reset count went down: the service restarted during the step (no verdict) */
     int svc_gone;                   /* the service stopped answering the connection (no verdict; nothing can put the card back) */
     int kmsg_events;                /* the runner's own kernel-log events for this card during the step */
@@ -115,7 +116,7 @@ typedef struct {
     const char *failure;            /* a short word ("" = passed): compute-errors, kernel-reset, service-reset, no-answer,
                                        device-lost, runtime-error, timeout, crash, card-gone, temperature-limit, stopped,
                                        not-started, setup-error, session-ended, refused, apply-failed, other-card-reset,
-                                       service-restarted, service-gone */
+                                       unknown-card-reset, service-restarted, service-gone */
     char detail[300];               /* plain words */
     long errors, iterations;
     double seconds, gflops;         /* the step test's own numbers (-1 = not given) */
@@ -150,6 +151,7 @@ typedef struct {
     int suggestion, have_suggestion, checked, last_good, have_good;
     int returned;                   /* search_end: the card is confirmed back on its start values (1), not confirmed (0) */
     char ending[24];                /* search_end: completed, failure, limit, no-verdict, not-started ("" = not given) */
+    int service_gone;               /* search_end: SRS's GPU service stopped running: nothing can put the card back */
     int ok;                         /* step_back, session_end: it worked */
     int partial, have_partial;      /* search_end: the partial suggestion after Stop or the temperature limit (7.s (d)):
                                        NOT checked by the final check, and not a suggestion (have_suggestion stays 0) */

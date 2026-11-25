@@ -16,7 +16,7 @@
 #   svcreset             a GPU reset event for the card into SRS's GPU service's test feed (FAKE_UEVENTS), then passes
 #   kmsg                 a ring timeout line for the card into the made-up kernel log (SRS_TEST_KMSG), then passes
 #   kmsgother N          N ring timeout lines of ANOTHER card (0000:0c:00.0) into the made-up kernel log, then passes
-#   svcother             a GPU reset event of ANOTHER card (0000:0c:00.0) into the service's test feed, then passes
+#   svcother [N]         N (default 1) GPU reset events of ANOTHER card (0000:0c:00.0) into the service's test feed, then passes
 #   ctlreason            exit 13 with a reason of 250 control characters (each one is six characters once escaped)
 #   floor N              writes voltage_floor_mv = N into the service's limits file (FAKE_LIMITS), then passes
 #   once                 passes the first time it runs at this value, then fails with wrong results (exit 11): a
@@ -78,8 +78,10 @@ case "$act" in
         run_load; result pass 0 completed 0 ""; exit 0 ;;
     svcother)
         sample 0.5
-        printf 'change@/devices/pci0000:00/0000:00:01.2/0000:0c:00.0/drm/card1|ACTION=change|DEVPATH=/devices/pci0000:00/0000:00:01.2/0000:0c:00.0/drm/card1|SUBSYSTEM=drm|WEDGED=none|SEQNUM=%s\n' \
-            "$RANDOM" >>"$FAKE_UEVENTS"
+        for ((k = 0; k < ${n:-1}; k++)); do
+            printf 'change@/devices/pci0000:00/0000:00:01.2/0000:0c:00.0/drm/card1|ACTION=change|DEVPATH=/devices/pci0000:00/0000:00:01.2/0000:0c:00.0/drm/card1|SUBSYSTEM=drm|WEDGED=none|SEQNUM=%s\n' \
+                "$((RANDOM + k))" >>"$FAKE_UEVENTS"
+        done
         run_load; result pass 0 completed 0 ""; exit 0 ;;
     ctlreason)
         run_load

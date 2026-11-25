@@ -171,6 +171,9 @@ fixture; start
 search "-50 svcother\n"
 expect "another card's reset during -50 mV: no verdict, nothing suggested" 1 no-verdict other-card-reset none False
 js "$REC" 'd["partial_suggestion"] is None' && ok "  ... and no partial suggestion (only after Stop or the temperature limit)" || bad "  ... partial after another card's reset"
+fixture; start
+search "-50 svcother 70\n"
+expect "70 resets of another card fill the service's list of 64: SRS cannot tell, so no verdict (a reset it cannot pin on this card does not fail it)" 1 no-verdict unknown-card-reset none False
 
 echo "== the card disappears during a step"
 fixture; start

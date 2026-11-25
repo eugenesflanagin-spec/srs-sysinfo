@@ -137,6 +137,7 @@ const char *bs_failure_words(const char *f)
         { "session-ended", "SRS's GPU service ended the session (no verdict)" }, { "refused", "refused by SRS's GPU service (a limit)" },
         { "apply-failed", "the value could not be set (no verdict)" },
         { "other-card-reset", "a GPU reset of another card (no verdict)" },
+        { "unknown-card-reset", "a GPU reset SRS could not pin on this card (no verdict)" },
         { "service-restarted", "SRS's GPU service restarted (no verdict)" },
         { "service-gone", "SRS's GPU service stopped running (no verdict)" },
     };
@@ -197,6 +198,7 @@ void bs_judge(const bs_step_in *in, bs_step_out *o)
     /* the runner ended the test itself for these: its signal or its deadline is not this card's crash or hang */
     if (in->svc_gone) { out_set(o, BSV_NOVERDICT, "service-gone", "SRS's GPU service stopped running during the step; nothing can put the card back until it runs again", NULL); return; }
     if (in->svc_restarted) { out_set(o, BSV_NOVERDICT, "service-restarted", "SRS's GPU service restarted during the step, so its reset watch missed what came before", NULL); return; }
+    if (in->svc_unclear) { out_set(o, BSV_NOVERDICT, "unknown-card-reset", "SRS's GPU service saw a GPU reset during the step that SRS could not pin on this card: no verdict", NULL); return; }
     if (in->svc_other) { out_set(o, BSV_NOVERDICT, "other-card-reset", "SRS's GPU service saw a GPU reset of another card during the step: no verdict for this card", NULL); return; }
     if (in->timed_out) { out_set(o, BSV_FAIL, "timeout", "the test did not finish in time and was ended (the GPU may have hung)", NULL); return; }
     /* the runner ended the test itself for these two: its signal is not a crash */
@@ -290,6 +292,7 @@ int bs_event_parse(const char *line, bs_event *e)
     tj_text(tj_key(line, "card"), e->card, sizeof e->card);
     tj_text(tj_key(line, "ending"), e->ending, sizeof e->ending);
     e->ok = tj_true(tj_key(line, "ok"));
+    e->service_gone = tj_true(tj_key(line, "service_gone"));
     if (tj_num(tj_key(line, "partial_suggestion"), &e->partial)) e->have_partial = 1; else e->partial = BS_NONE;
     return 1;
 }
