@@ -517,6 +517,11 @@ if [ -n "$CLI" ]; then
     SRS_BURNERD_SOCKET=$SOCK "$CLI" burner plan --pci 0000:03:00.0 --sclk-offset 200 --json >"$TMP/plan.json" 2>&1; rc=$?
     [ $rc = 0 ] && js "$TMP/plan.json" "d['also_committed'] == {'voltage_offset_mv': -50, 'mclk_max_mhz': 1375, 'mclk_min_mhz': 1375}" \
         && ok "... with -50 mV the plan lists what the commit would send along (also_committed)" || { bad "plan also_committed: exit $rc"; cat "$TMP/plan.json"; }
+    fixture -50; rm -f "$D0/power/runtime_status"
+    SRS_BURNERD_SOCKET=$SOCK "$CLI" burner plan --pci 0000:03:00.0 --voltage-offset -60 --json >"$TMP/plan.json" 2>&1; rc=$?
+    w gpu_apply_voltage_offset '"voltage_offset_mv":-60'
+    [ $rc = 1 ] && js "$TMP/plan.json" "d['refused']['code'] == 'asleep'" && js "$TMP/a.json" "d['code'] == 'asleep'" \
+        && ok "a card whose power state cannot be read: the plan says asleep (exit 1), as the service does" || { bad "plan asleep: exit $rc"; cat "$TMP/plan.json"; }
     fixture; : >"$R/run/tux-burnerd.sock"
     SRS_BURNERD_SOCKET=$SOCK "$CLI" burner plan --pci 0000:03:00.0 --voltage-offset -100 --json >"$TMP/plan.json" 2>&1; rc=$?
     [ $rc = 1 ] && js "$TMP/plan.json" "d['refused']['code'] == 'other-service'" && ok "Tux Burner's service running: the plan says other-service (exit 1), as the service would" || { bad "plan with tux-burnerd: exit $rc"; cat "$TMP/plan.json"; }

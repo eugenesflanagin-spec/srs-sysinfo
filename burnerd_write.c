@@ -183,28 +183,25 @@ static int is_commit(const bp_write *w) { return w->file == BPF_OD && (!strcmp(w
 
 /* the plan's writes in order. *committed = a commit ("c" or "r") went through. *staged = how far the staged table may
    differ from before: up to and including a refused staging write that reached the driver (amdgpu can keep part of a
-   refused value: it assigns a highest memory clock before refusing one below the lowest). Right before a commit (not
-   after "r", which replaces the table) the table is read again: SRS's own values must show as staged, and every
+   refused value: it assigns a highest memory clock before refusing one below the lowest). Right before every "c"
+   (also the one after "r": nothing may be staged between the two) the table is read again: SRS's own values must show as staged, and every
    other value the commit sends along must be inside the limits; *nc / carry list those. After the commit the power
    limit is checked and, if the commit changed it and the plan does not set it, written back through the planner's
    checks. 0 = all written; -1 = a write failed; -3 = SRS did not commit because of what the table holds; why says */
 static int run_plan(const wr_card *w, const bd_request *rq, const bc_card *g, const bp_limits *L, const bp_plan *p, wr_log *Lg,
                     int *committed, int *staged, int *nc, bp_carry *carry, char *why, size_t n)
 {
-    int i, err, reached, sets_power = 0, resets = 0;
+    int i, err, reached, sets_power = 0;
     *committed = 0;
     if (staged) *staged = 0;
     if (nc) *nc = 0;
-    for (i = 0; i < p->n; i++) {
-        if (p->w[i].file == BPF_POWER) sets_power = 1;
-        if (p->w[i].file == BPF_OD && !strcmp(p->w[i].text, "r")) resets = 1;
-    }
+    for (i = 0; i < p->n; i++) if (p->w[i].file == BPF_POWER) sets_power = 1;
     for (i = 0; i < p->n; i++) {
         if (is_commit(&p->w[i]) && rq && !same_card(w, rq)) {   /* the identity once more, right before it counts */
             snprintf(why, n, "the card at PCI %s no longer reads as the card the request names; nothing was committed", rq->pci);
             return -1;
         }
-        if (!strcmp(p->w[i].text, "c") && p->w[i].file == BPF_OD && !resets) {   /* "c" sends the whole staged table */
+        if (!strcmp(p->w[i].text, "c") && p->w[i].file == BPF_OD) {   /* "c" sends the whole staged table (also the one after "r") */
             bc_card t;
             bp_carry cc[BP_MAX_CARRY];
             int k = 0;

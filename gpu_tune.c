@@ -1010,6 +1010,11 @@ int gtune_plan(FILE *f, int json, const char *pci, const bp_want *w, int wake)
     n = bc_cards(t_root(), cards, BC_MAXGPU, wake);
     for (i = 0; i < n; i++) if (!strcmp(cards[i].pci, u->pci)) g = &cards[i];
     if (!g) { fprintf(stderr, "burner plan: the card at PCI %s could not be read again\n", u->pci); free(st); return 2; }
+    {   /* the service's own sleep test for a write: only "active" counts as awake (also unreadable = asleep) */
+        bc_dirs d;
+        if (bc_open_dirs(t_root(), g, &d)) g->asleep = 1;
+        else { if (bc_dirs_asleep(&d)) g->asleep = 1; bc_close_dirs(&d); }
+    }
     /* the limits: the service's own (the truth while it runs), else its file, else the defaults */
     bp_limits_default(&L);
     if (st->svc.state == GSD_RUNNING && u->svc && u->svc_floor_mv != GTN_NONE && u->svc_ceiling_mhz != GTN_NONE) {
