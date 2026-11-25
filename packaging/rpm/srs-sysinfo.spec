@@ -2,7 +2,9 @@ Name:           srs-sysinfo
 Version:        1.1.0
 Release:        1%{?dist}
 Summary:        Linux system information viewer inspired by SIV64X
-License:        GPL-3.0-or-later
+# SRS itself is GPL-3.0-or-later; MIT: the amdgpu_top-derived GPU view and IR Remote's parts; 0BSD: the
+# elksmart-comm protocol in IR Blaster; CC-BY-4.0: the NREL ZIP-code rates and Ember CO2 data (CREDITS.md)
+License:        GPL-3.0-or-later AND MIT AND 0BSD AND CC-BY-4.0
 URL:            https://github.com/eugenesflanagin-spec/srs-sysinfo
 Source0:        %{url}/archive/refs/tags/v%{version}.tar.gz#/%{name}-%{version}.tar.gz
 Source1:        srs-gui.1
@@ -123,6 +125,7 @@ install -Dm644 -t %{buildroot}%{_mandir}/man1 %{SOURCE1} %{SOURCE2} %{SOURCE3} %
 
 %check
 make CC=gcc test-power
+if command -v python3 >/dev/null 2>&1; then make check-licence; fi
 for f in %{buildroot}%{_datadir}/applications/*.desktop; do desktop-file-validate "$f"; done
 
 # srs-root@.service is a per-user template; the GUI enables it on request,

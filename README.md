@@ -429,7 +429,7 @@ CUDA toolkit (Arch `cuda`, Debian / Ubuntu `libnvrtc12`) is optional: only its r
 fallback, and SRS can install it later from Options; not recommended with ZLUDA. For 2.4: the ryzen_smu
 driver (AUR `ryzen_smu-dkms-git`) for the AMD live memory timings, `acpi_call` (Arch `acpi_call-dkms`) for
 ACPI method evaluation, and curl or wget for Update hardware lists. The CUDA kernels are pre-compiled
-into `gpu_kernels_ptx.inc` (`make cuda-ptx` remakes it; needs clang with the NVPTX target, no NVIDIA toolkit). `make check-licence` checks that no file of SRS still names the licence of the 2.x releases as SRS's licence and that the packages, About and `--version` name GPL-3.0-or-later. `make check-mnemonics` checks that no menu or
+into `gpu_kernels_ptx.inc` (`make cuda-ptx` remakes it; needs clang with the NVPTX target, no NVIDIA toolkit). `make check-licence` checks that no file of SRS still names the licence of the 2.x releases as SRS's licence, that the packages, About and `--version` name GPL-3.0-or-later and that the third-party notices are still there (it also tests itself with known mistakes). `make check-mnemonics` checks that no menu or
 window page has two entries with the same Alt+letter.
 
 ## Source map

@@ -54,6 +54,9 @@ jobs:
           fi
           echo "version=$VER" >> "$GITHUB_OUTPUT"
 
+      - name: Licence strings (make check-licence)
+        run: make check-licence
+
       - name: Make the source tarball (git archive)
         env:
           VER: ${{ steps.ver.outputs.version }}

@@ -212,6 +212,7 @@ check-guide:
 # no file of SRS names the old licence (of the 2.x releases) as SRS's licence; LICENSE, the packages, About and --version name GPL-3.0-or-later
 check-licence:
 	python3 tools/check-licence-strings.py
+	python3 tools/check-licence-strings.py --self-test
 
 # every menu and window page of the GUI: no two entries with the same Alt+letter
 check-mnemonics:

@@ -15,7 +15,9 @@ pkgrel=1
 pkgdesc="Linux system information viewer inspired by SIV64X (independent, not affiliated with SIV): GTK3 GUI, 558 report items, user guide, CPU and GPU burn-in, benchmarks"
 arch=('x86_64')
 url="https://github.com/eugenesflanagin-spec/srs-sysinfo"
-license=('GPL-3.0-or-later')
+# SRS itself is GPL-3.0-or-later; MIT = the amdgpu_top-derived GPU view and IR Remote's parts, 0BSD = the
+# elksmart-comm protocol in IR Blaster, CC-BY-4.0 = the NREL ZIP-code rates and Ember CO2 data (see CREDITS.md)
+license=('GPL-3.0-or-later' 'MIT' '0BSD' 'CC-BY-4.0')
 depends=('bash' 'gtk3' 'glib2' 'glibc' 'pango' 'cairo' 'sqlite' 'hicolor-icon-theme' 'hwdata' 'systemd')
 optdepends=(
   'libayatana-appindicator: system tray icon (like the SIV Icon Tray)'
@@ -62,9 +64,12 @@ build() {
 check() {
   cd "$pkgname-$pkgver"
   make CC=gcc test-power
+  if command -v python3 >/dev/null 2>&1; then make check-licence; fi
 }
 
 package() {
   cd "$pkgname-$pkgver"
   make CC=gcc DESTDIR="$pkgdir" SYSPREFIX=/usr install-system
+  # the MIT and 0BSD notices of the third-party parts are in CREDITS.md
+  install -Dm644 CREDITS.md "$pkgdir/usr/share/licenses/$pkgname/CREDITS.md"
 }

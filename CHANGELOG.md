@@ -6,18 +6,21 @@ SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affi
 
 ## 3.0.0 - unreleased
 
+Until 3.0.0 is released, builds from this branch call themselves **2.99.x**: development builds of 3.0, not a
+release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
+
 - **New licence: GPL-3.0-or-later.** From 3.0 on, SRS is licensed under the GNU General Public License
   version 3 or (at your option) any later version. Why: SRS 3.0 brings in the GPU tuning of Tux Burner, and
   Tux Burner is GPL-3.0-or-later; code under that licence can only go into a program that carries it too.
   What it means for you: SRS stays free software, you may still use, study, change and share it, and it still
-  comes without any warranty (sections 15 and 16 of the new licence). SRS 2.7.0 and all earlier releases were
-  published under GPL-2.0-or-later and stay under it. This step changes no feature: only the
-  licence text and the places that name it.
+  comes without any warranty (sections 15 and 16 of the new licence).
+  SRS 2.7.0 and all earlier releases were published under GPL-2.0-or-later and stay under it.
+  This step changes no feature: only the licence text and the places that name it.
   - `LICENSE` is now the GPL version 3 text. The file headers, **About**, `sysreport-search --version`, the
     notice of the load tests ("see the licence, GNU GPL v3"), the Power & Cost notice (sections 15-16), the
     README, CREDITS, the User Guide (PDF and HTML rebuilt), the CLI reference and the man pages (new COPYRIGHT
     section) name the new licence. So do the packages: Arch `license=`, the Debian `copyright` file, the RPM
-    `License:` tag, the AppStream metainfo of the AppImage, `INSTALL.txt` of the tarball and the version
+    `License:` tag (both also list MIT, 0BSD and CC-BY-4.0 for the third-party parts they ship), the AppStream metainfo of the AppImage, `INSTALL.txt` of the tarball and the version
     resource of the Windows images.
   - The work of others keeps its own notices and licences, unchanged: amdgpu_top (MIT), elksmart-comm (0BSD),
     IR Remote (MIT), the public price and CO2 data, the hwdata lists. The Cache & Memory engine came from
@@ -25,8 +28,10 @@ SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affi
     Details: [CREDITS.md](CREDITS.md).
   - For developers: `make check-licence` (`tools/check-licence-strings.py`) fails when a file of SRS still names
     the old licence as SRS's licence, or when a package, About or `--version` does not name GPL-3.0-or-later.
-    History (this changelog, the release notes of 1.x / 2.x) and notes about third-party work are allowed, each
-    with its reason in the script.
+    It also fails when a third-party notice (amdgpu_top, elksmart-comm, LSA) is missing. History (this changelog,
+    the release notes of 1.x / 2.x) and notes about third-party work are allowed, each with its reason in the
+    script; `--self-test` puts known mistakes into copies of the files and checks that each is reported. The
+    release workflow and the package builds run it.
 
 ## 2.7.0 - 2026-11-24
 

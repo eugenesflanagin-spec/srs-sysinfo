@@ -2,20 +2,26 @@
 """tools/check-licence-strings.py - no stale "GPL v2" wording in SRS's own files.
 
 SRS is GPL-3.0-or-later from 3.0 on (releases up to 2.7 stay GPL-2.0-or-later). This script fails when one
-of SRS's own files still names version 2 of the GPL as SRS's licence, and when one of the places that must
-name the new licence (LICENSE, the packages, the metainfo, About, --version) does not.
+of SRS's own files still names version 2 of the GPL as SRS's licence, when one of the places that must
+name the new licence (LICENSE, the packages, the metainfo, About, --version) does not, and when a notice
+of somebody else's work (amdgpu_top, elksmart-comm, LSA) has gone missing.
 
 What may still say "GPL-2...":
   * history: CHANGELOG.md from the first 2.x heading down, and the release notes of the 1.x / 2.x releases;
   * notes about other people's work (hwdata, s-tui, stress, memtest86+, ryzen_smu, Zstandard) and about
     Linux System Audit (LSA), whose engine came into SRS as GPL-2.0-or-later code;
-  * a sentence that says earlier SRS releases were GPL-2.0-or-later.
-Each exception is one line of ALLOW below: a file pattern, a pattern the text around the match must fit,
-and the reason. A whole file is never exempt except the LSA transition package and the old release notes.
+  * in the documents named in EARLIER_FILES only: a sentence that says which earlier releases (2.7 and
+    earlier) were GPL-2.0-or-later.
+Each exception is one line of ALLOW below: a file pattern, a pattern the line of the match must fit, and
+the reason. A whole file is never exempt except the LSA transition package and the old release notes.
 
-    python3 tools/check-licence-strings.py            exit 0 = clean, 1 = stale strings or a missing new one
-    python3 tools/check-licence-strings.py --list     also print every allowed match with its reason
-Run by `make check-licence`. Needs only Python 3; reads the PDF guide too when pdftotext is installed.
+    python3 tools/check-licence-strings.py              exit 0 = clean, 1 = stale strings or a missing one
+    python3 tools/check-licence-strings.py --list       also print every allowed match with its reason
+    python3 tools/check-licence-strings.py --self-test  put known mistakes into copies of the files (in
+                                                        memory) and fail unless each one is reported
+Run by `make check-licence` (both). Needs only Python 3; reads the PDF guide too when pdftotext is installed.
+In a git checkout it reads the tracked files and the new files git does not ignore; in a source tarball,
+every file.
 
 SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 """
@@ -31,17 +37,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SELF = "tools/check-licence-strings.py"
 
-# --- what counts as a stale string (case-insensitive; \s+ also crosses a line break) ---
+# --- what counts as a stale string (case-insensitive) ---
+GAP = r"(?:\s|\*|#|//)+"            # blanks, line breaks and the comment marks a wrapped notice has between words
+PUNCT = r"(?:\s|\*|#|//|[,(])+"     # the same plus "," and "("
+LIC = r"Licen[cs]e"                 # American and British spelling
 STALE = [
-    # GPL-2, GPL-2.0, GPL-2+, GPLv2, GPL v2, GPL2 - but not LGPL-2.1 / AGPL
-    r"(?<![A-Za-z])GPL(?:\s*-?\s*|\s+version\s+)v?2(?![0-9])",
-    # "General Public License v2.0", "... License, version 2", "... License (version 2"
-    r"General\s+Public\s+License[\s,(]+(?:v|version\s+)\s*2(?![0-9])",
-    r"version\s+2\s+of\s+the\s+(?:GNU|License)",
-    r"Version\s+2,\s+June\s+1991",
+    # GPL-2, GPL-2.0, GPL-2+, GPLv2, GPL v2, GPL2, "GPL, version 2", "GPL (version 2" - but not LGPL-2.1 / AGPL
+    r"(?<![A-Za-z])GPL(?:\s|[,(])*\\?-?\s*(?:version" + GAP + r")?v?\s*2(?![0-9])",
+    # "General Public License v2.0", "... Licence, version 2", "... License (version 2"
+    r"General" + GAP + "Public" + GAP + LIC + PUNCT + r"(?:v|version" + GAP + r")\s*2(?![0-9])",
+    r"version" + GAP + "2" + GAP + "of" + GAP + "the" + GAP + "(?:GNU|" + LIC + ")",
+    r"Version" + GAP + "2," + GAP + "June" + GAP + "1991",
+    # the FSF's postal addresses of the GPL v2 notice (the v3 notice has none)
+    r"51" + GAP + "Franklin|675" + GAP + "Mass|59" + GAP + "Temple" + GAP + "Place",
     # GPL v2's warranty sections (v3: 15 and 16)
     r"GPL[\s\S]{0,80}?sections?\s+11\s*(?:-|and)\s*12",
-    r"General\s+Public\s+License[\s\S]{0,80}?sections?\s+11\s*(?:-|and)\s*12",
+    r"General" + GAP + "Public" + GAP + LIC + r"[\s\S]{0,80}?sections?\s+11\s*(?:-|and)\s*12",
 ]
 STALE_RE = re.compile("|".join("(?:%s)" % p for p in STALE), re.I)
 
@@ -56,10 +67,14 @@ SKIP_FILES = [
 HISTORY_FROM = {
     "CHANGELOG.md": (r"^## +v?[12]\.", "changelog entries of the 1.x / 2.x releases: history"),
 }
-# --- allowed matches: (file pattern, pattern for the text around the match, reason) ---
-EARLIER = r"earlier|before\s+3\.0|up\s+to\s+2\.7|2\.7(?:\.0)?\s+and\s+(?:older|earlier)|until\s+3\.0|was\s+GPL|were\s+GPL|stays?\s+under|from\s+GPL"
-ALLOW = [
-    ("*", EARLIER, "says that earlier SRS releases were / stay GPL-2.0-or-later"),
+# --- "earlier releases were GPL-2.0-or-later": only in these documents, and only with the releases named ---
+EARLIER_FILES = ["CHANGELOG.md", "README.md", "CREDITS.md", "docs/USER-GUIDE.md", "docs/GLOSSARY.md",
+                 "docs/html/SRS-User-Guide.html", "docs/SRS-User-Guide.pdf", "packaging/debian/copyright",
+                 "packaging/release-notes/v3.*.md"]
+EARLIER = (r"2\.7(?:\.0)?\s+and\s+(?:all\s+)?earlier\s+releases\s+were\s+(?:published\s+under\s+)?GPL"
+           r"|releases\s+up\s+to\s+2\.7\s+were\s+GPL")
+# --- allowed matches: (file pattern, pattern for the line of the match, reason) ---
+ALLOW = [(f, EARLIER, "says that SRS 2.7 and earlier releases were GPL-2.0-or-later") for f in EARLIER_FILES] + [
     ("CREDITS.md", r"hwdata|PCI ID Repository|Linux USB ID list", "licence of the hwdata / pci.ids / usb.ids / pnp.ids lists (not part of SRS)"),
     ("CREDITS.md", r"Zstandard", "licence of the system's Zstandard library (loaded at run time, not shipped)"),
     ("CREDITS.md", r"s-tui|stress by Amos Waterland", "licence of s-tui / stress (ideas only, no code copied)"),
@@ -68,7 +83,6 @@ ALLOW = [
     ("CREDITS.md", r"QTuxTimings|TuxTimings", "licence of the TuxTimings kernel module (facts only, never loaded or shipped by SRS)"),
     ("CREDITS.md", r"Linux System Audit|\bLSA\b", "Cache & Memory engine from LSA, the author's own GPL-2.0-or-later project"),
     ("CHANGELOG.md", r"Linux System Audit|\bLSA\b", "Cache & Memory engine from LSA, in the 3.0 entry"),
-    ("README.md", r"s-tui|stress\b.*Amos Waterland|hwdata|memtest86\+|ryzen_smu|Linux System Audit|\bLSA\b", "third-party / LSA licence note"),
     ("EVIDENCE.md", r"Linux System\s+Audit|\(LSA\)|\bLSA\b", "provenance of the Cache & Memory engine (LSA, GPL-2.0-or-later)"),
     ("bench_cachemem.c", r"\bLSA\b|Linux System Audit", "provenance notice of the LSA engine, kept as it came"),
     ("gui.c", r"hwdata pci\.ids", "licence of hwdata's pci.ids / usb.ids, shown in the Windows About text"),
@@ -79,29 +93,47 @@ ALLOW = [
 GENERATED = ["docs/html/*", "docs/*.pdf"]
 WINDOW = 120
 
-# --- places that must name the new licence: (file, pattern, what it is) ---
+# --- places that must name the new licence, and notices of other people's work that must stay ---
 SPDX = r"GPL-3\.0-or-later"
+OWN_LINE = (r"SRS is Copyright \(C\) 2026 by Eugene Flanagin\. Licensed under the GNU General Public License v3\.0 or\s+later"
+            r" \(GPL-3\.0-or-later\)\.")
+MAN_SEC = r"^\.SH COPYRIGHT\n[^\n]*GPL\\-3\.0\\-or\\-later"
+UMIO = r"MIT licence, Copyright \(c\) 2023 Umio Yasuno"
 REQUIRED = [
-    ("README.md", r"SRS is Copyright \(C\) 2026 by Eugene Flanagin\. Licensed under the GNU General Public License v3\.0 or\s+later \(GPL-3\.0-or-later\)\.", "copyright line"),
-    ("CREDITS.md", r"SRS is Copyright \(C\) 2026 by Eugene Flanagin\. Licensed under the GNU General Public License v3\.0 or\s+later \(GPL-3\.0-or-later\)\.", "copyright line"),
-    ("packaging/arch/PKGBUILD", r"^license=\('GPL-3\.0-or-later'\)$", "license="),
-    ("packaging/rpm/srs-sysinfo.spec", r"^License:\s+GPL-3\.0-or-later$", "License:"),
+    ("README.md", OWN_LINE, "copyright line"),
+    ("CREDITS.md", OWN_LINE, "copyright line"),
+    ("packaging/arch/PKGBUILD", r"^license=\('GPL-3\.0-or-later'[ )]", "license="),
+    ("packaging/rpm/srs-sysinfo.spec", r"^License:\s+GPL-3\.0-or-later( AND |$)", "License:"),
     ("packaging/debian/copyright", r"^Files: \*\nCopyright: [^\n]*\nLicense: GPL-3\+$", "Files: * stanza"),
     ("packaging/debian/copyright", r"common-licenses/GPL-3\b", "path of the licence text"),
     ("packaging/appimage/io.github.eugenesflanagin_spec.srs_sysinfo.metainfo.xml", r"<project_license>GPL-3\.0-or-later</project_license>", "project_license"),
     ("sec_siv.c", r'"Licensed under"[^\n]*GPL-3\.0-or-later', "About text"),
     ("cli.c", r"--version[^\n]*" + SPDX, "--version text"),
     ("cli.c", r"GNU GPL v3", "risk notice of the load tests"),
+    ("power.c", r"General Public License v3\.0 or later", "Power & Cost notice"),
     ("srs.rc", r'"LegalCopyright"[^\n]*' + SPDX, "Windows version resource"),
     ("packaging/man/srs-gui.1", r"GNU GPL v3", "risk notice in the man page"),
-    ("packaging/man/srs-gui.1", r"^\.SH COPYRIGHT\n[^\n]*GPL\\-3\.0\\-or\\-later", "COPYRIGHT section"),
-    ("packaging/man/sysreport-search.1", r"^\.SH COPYRIGHT\n[^\n]*GPL\\-3\.0\\-or\\-later", "COPYRIGHT section"),
-    ("packaging/man/srs-root.1", r"^\.SH COPYRIGHT\n[^\n]*GPL\\-3\.0\\-or\\-later", "COPYRIGHT section"),
-    ("packaging/man/srs-sysreport.1", r"^\.SH COPYRIGHT\n[^\n]*GPL\\-3\.0\\-or\\-later", "COPYRIGHT section"),
+    ("packaging/man/srs-gui.1", MAN_SEC, "COPYRIGHT section"),
+    ("packaging/man/sysreport-search.1", MAN_SEC, "COPYRIGHT section"),
+    ("packaging/man/srs-root.1", MAN_SEC, "COPYRIGHT section"),
+    ("packaging/man/srs-sysreport.1", MAN_SEC, "COPYRIGHT section"),
     ("packaging/INSTALL.txt.in", r"\(GPL-3\.0-or-later\)", "licence line of the tarball's INSTALL.txt"),
-    ("power.c", r"General Public License v3\.0 or later", "Power & Cost notice"),
     ("docs/CLI-REFERENCE.md", SPDX, "--version example"),
     ("docs/USER-GUIDE.md", SPDX, "About section"),
+    # notices of other people's work: they stay as they are
+    ("ir.c", r"Copyright \(c\) 2024, Přemysl Eric Janouch <p@janouch\.name>", "elksmart-comm copyright line (0BSD)"),
+    ("ir.c", r"Permission to use, copy, modify, and/or distribute this software for any\s+\*\s+purpose with or without fee is hereby granted\.",
+     "elksmart-comm 0BSD permission text"),
+    ("ir.c", r"THE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS ALL WARRANTIES", "elksmart-comm 0BSD disclaimer"),
+    ("gpu_top.c", UMIO, "amdgpu_top credit (MIT)"),
+    ("gpu_top_amd.c", UMIO, "amdgpu_top credit (MIT)"),
+    ("gpu_top_gui.c", UMIO, "amdgpu_top credit (MIT)"),
+    ("gpu_top.h", UMIO, "amdgpu_top credit (MIT)"),
+    ("gpu_top_int.h", UMIO, "amdgpu_top credit (MIT)"),
+    ("bench_cachemem.c", r"Linux System Audit \(LSA\) 0\.2\.0, the same author's\s+\*\s+GPL-2\.0-or-later project", "LSA provenance notice"),
+    ("CREDITS.md", r"### MIT licence - amdgpu_top[^\n]*\n(?:[^\n]*\n){1,4}?Copyright \(c\) 2023 Umio Yasuno", "MIT licence text of amdgpu_top"),
+    ("CREDITS.md", r"### 0BSD licence - elksmart-comm", "0BSD licence text of elksmart-comm"),
+    ("CREDITS.md", r"GPL-2\.0-or-later \(LSA\); in SRS under GPL-3\.0-or-later", "licence column of the Cache & Memory row"),
 ]
 # sha256 of the FSF's gpl-3.0.txt (the current text with https links, and the older one with http links)
 GPL3_SHA256 = {
@@ -113,16 +145,17 @@ OWN_HEADER = re.compile(r"SRS\s+is\s+Copyright\s+\(C\)\s+2026\s+by\s+Eugene\s+Fl
 
 
 def tracked_files():
-    try:
-        out = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], capture_output=True, check=True).stdout
-        files = [f for f in out.decode("utf-8").split("\0") if f]
+    try:  # tracked files plus new files that git does not ignore
+        out = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                             capture_output=True, check=True).stdout
+        files = sorted({f for f in out.decode("utf-8").split("\0") if f})
         if files:
             return files
     except (OSError, subprocess.CalledProcessError):
         pass
     files = []  # a source tarball: no git, walk the tree
     for d, dirs, names in os.walk(ROOT):
-        dirs[:] = [x for x in dirs if x not in (".git", "dist", ".claude")]
+        dirs[:] = [x for x in dirs if x not in (".git", "dist", ".claude", "debian", "pkg", "src")]
         for n in names:
             files.append(str((Path(d) / n).relative_to(ROOT)))
     return sorted(files)
@@ -148,55 +181,139 @@ def read_text(rel):
     return data.decode("utf-8", "replace")
 
 
-def main():
-    show = "--list" in sys.argv[1:]
-    bad, allowed, skipped_pdf = [], [], False
-    files = tracked_files()
-    for rel in files:
-        if not (ROOT / rel).is_file():
-            continue  # deleted in the working tree
-        if fits(rel, [p for p, _ in SKIP_FILES]):
-            continue
-        text = read_text(rel)
-        if text is None:
-            skipped_pdf |= rel.endswith(".pdf")
-            continue
-        end = len(text)
-        if rel in HISTORY_FROM:
-            m = re.search(HISTORY_FROM[rel][0], text, re.M)
-            if m:
-                end = m.start()
-        generated = fits(rel, GENERATED)
-        for m in STALE_RE.finditer(text, 0, end):
-            a = text.rfind("\n", 0, m.start()) + 1
-            b = text.find("\n", m.end())
-            b = len(text) if b < 0 else b
-            line_no = text.count("\n", 0, m.start()) + 1
-            ctx = text[max(0, m.start() - WINDOW):m.end() + WINDOW] if generated else text[a:b]
-            why = next((r for pat, rx, r in ALLOW if fnmatch.fnmatchcase(rel, pat) and re.search(rx, ctx, re.I | re.S)), None)
-            shown = " ".join(text[a:b].split())[:150]
-            (allowed if why else bad).append((rel, line_no, " ".join(m.group(0).split()), shown, why))
-        # an SRS header line that names another licence than GPL-3.0-or-later
-        for m in OWN_HEADER.finditer(text, 0, end):
-            line_no = text.count("\n", 0, m.start()) + 1
-            a = text.rfind("\n", 0, m.start()) + 1
-            b = text.find("\n", m.end())
-            item = (rel, line_no, "SRS header without GPL-3.0-or-later", " ".join(text[a:b].split())[:150], None)
-            if item[:2] not in [x[:2] for x in bad]:
-                bad.append(item)
+def scan(rel, text):
+    """-> (bad, allowed): lists of (file, line, match, line text, reason)"""
+    bad, allowed = [], []
+    if fits(rel, [p for p, _ in SKIP_FILES]):
+        return bad, allowed
+    end = len(text)
+    if rel in HISTORY_FROM:
+        m = re.search(HISTORY_FROM[rel][0], text, re.M)
+        if m:
+            end = m.start()
+    generated = fits(rel, GENERATED)
+    for m in STALE_RE.finditer(text, 0, end):
+        a = text.rfind("\n", 0, m.start()) + 1
+        b = text.find("\n", m.end())
+        b = len(text) if b < 0 else b
+        line_no = text.count("\n", 0, m.start()) + 1
+        ctx = text[max(0, m.start() - WINDOW):m.end() + WINDOW] if generated else text[a:b]
+        why = next((r for pat, rx, r in ALLOW if fnmatch.fnmatchcase(rel, pat) and re.search(rx, ctx, re.I | re.S)), None)
+        shown = " ".join(text[a:b].split())[:150]
+        (allowed if why else bad).append((rel, line_no, " ".join(m.group(0).split()), shown, why))
+    # an SRS header line that names another licence than GPL-3.0-or-later
+    for m in OWN_HEADER.finditer(text, 0, end):
+        line_no = text.count("\n", 0, m.start()) + 1
+        a = text.rfind("\n", 0, m.start()) + 1
+        b = text.find("\n", m.end())
+        if (rel, line_no) not in [x[:2] for x in bad]:
+            bad.append((rel, line_no, "SRS header without GPL-3.0-or-later", " ".join(text[a:b].split())[:150], None))
+    return bad, allowed
 
+
+def required_missing(override=None):
+    """override: {file: text} used instead of the file on disk (self-test)"""
+    override = override or {}
     missing = []
     for rel, rx, what in REQUIRED:
         p = ROOT / rel
-        if not p.is_file() or not re.search(rx, p.read_text(encoding="utf-8", errors="replace"), re.M):
-            missing.append("%s: %s does not name GPL-3.0-or-later (expected /%s/)" % (rel, what, rx))
+        text = override.get(rel)
+        if text is None:
+            text = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else None
+        if text is None or not re.search(rx, text, re.M):
+            missing.append("%s: %s not found (expected /%s/)" % (rel, what, rx))
     lic = ROOT / "LICENSE"
     if not lic.is_file():
         missing.append("LICENSE: missing")
     else:
-        data = lic.read_bytes()
-        if hashlib.sha256(data).hexdigest() not in GPL3_SHA256:
-            missing.append("LICENSE: not the FSF's GPL v3 text (sha256 %s)" % hashlib.sha256(data).hexdigest())
+        digest = hashlib.sha256(lic.read_bytes()).hexdigest()
+        if digest not in GPL3_SHA256:
+            missing.append("LICENSE: not the FSF's GPL v3 text (sha256 %s)" % digest)
+    return missing
+
+
+# --- self-test: known mistakes; every one must be reported ---
+def _append(s):
+    return lambda t: t + "\n" + s + "\n"
+
+
+def _replace(old, new):
+    def f(t):
+        if old not in t:
+            raise ValueError("self-test text %r not in the file" % old)
+        return t.replace(old, new, 1)
+    return f
+
+
+MUTATIONS = [
+    # (what, file, change, "stale" or "missing")
+    ("British spelling: General Public Licence v2", "README.md", _append("SRS is under the GNU General Public Licence v2.0 or later."), "stale"),
+    ("British spelling: version 2 of the Licence", "cli.c", _append("/* either version 2 of the Licence, or any later version */"), "stale"),
+    ("GNU GPL, version 2", "cli.c", _append("/* see the GNU GPL, version 2 */"), "stale"),
+    ("GPL (version 2", "docs/USER-GUIDE.md", _append("SRS is free software (GPL (version 2 or later))."), "stale"),
+    ("FSF notice wrapped in a C comment", "perf_data.c",
+     _append("/* it under the terms of the GNU General Public License as published by\n * the Free Software Foundation; either version 2\n * of the License, or (at your option) any later version. */"), "stale"),
+    ("FSF notice wrapped in a # comment", "tests/fake-systemctl.sh", _append("# the GNU General Public\n# License, version\n# 2 or later"), "stale"),
+    ("FSF notice wrapped in a // comment", "gui_ir.c", _append("// either version 2\n// of the License"), "stale"),
+    ("old FSF address: 51 Franklin", "power.c", _append("/* 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA */"), "stale"),
+    ("old FSF address: 675 Mass Ave", "srs-root.sh", _append("# 675 Mass Ave, Cambridge, MA 02139, USA"), "stale"),
+    ("old FSF address: 59 Temple Place", "Makefile", _append("# 59 Temple Place, Suite 330, Boston"), "stale"),
+    ("\"stays under it\" without naming the releases", "README.md", _append("SRS is GPL-2.0-or-later and stays under it."), "stale"),
+    ("\"earlier\" in a source file", "power.c", _append("/* GPL-2.0-or-later, as in earlier files */"), "stale"),
+    ("\"earlier releases\" sentence in a source file", "cli.c", _append("/* SRS 2.7 and earlier releases were GPL-2.0-or-later */"), "stale"),
+    ("old SRS header line", "perf_view.c", _replace("Licensed under GPL-3.0-or-later", "Licensed under GPL-2.0-or-later"), "stale"),
+    ("old section numbers after v3.0", "power.c", _replace("\"sections 15-16)", "\"sections 11-12)"), "stale"),
+    ("old About line in the HTML guide", "docs/html/SRS-User-Guide.html", _replace("\"Licensed under\" GPL-3.0-or-later", "\"Licensed under\" GPL-2.0-or-later"), "stale"),
+    ("old package licence (Arch)", "packaging/arch/PKGBUILD", _replace("license=('GPL-3.0-or-later'", "license=('GPL-2.0-or-later'"), "stale"),
+    ("0BSD permission text removed from ir.c", "ir.c", _replace("purpose with or without fee is hereby granted.", "purpose."), "missing"),
+    ("elksmart-comm copyright line removed from ir.c", "ir.c", _replace("Copyright (c) 2024, Přemysl Eric Janouch", "Copyright (c) 2024"), "missing"),
+    ("amdgpu_top credit changed in gpu_top.c", "gpu_top.c", _replace("MIT licence, Copyright (c) 2023 Umio Yasuno", "Copyright (c) 2023 Umio Yasuno"), "missing"),
+    ("amdgpu_top credit removed from gpu_top_amd.c", "gpu_top_amd.c", _replace("MIT licence, Copyright (c) 2023 Umio Yasuno", "GPL-3.0-or-later"), "missing"),
+    ("LSA notice relicensed in bench_cachemem.c", "bench_cachemem.c", _replace("GPL-2.0-or-later project", "GPL-3.0-or-later project"), "missing"),
+    ("About text without the licence", "sec_siv.c", _replace("(GPL-3.0-or-later)", ""), "missing"),
+]
+
+
+def self_test():
+    failed = 0
+    for what, rel, change, kind in MUTATIONS:
+        p = ROOT / rel
+        if not p.is_file():
+            print("SELF-TEST FAIL  %s: %s is missing" % (what, rel)); failed += 1; continue
+        clean = p.read_text(encoding="utf-8", errors="replace")
+        try:
+            text = change(clean)
+        except ValueError as e:
+            print("SELF-TEST FAIL  %s: %s" % (what, e)); failed += 1; continue
+        if kind == "stale":
+            before, after = len(scan(rel, clean)[0]), len(scan(rel, text)[0])
+        else:
+            before, after = len(required_missing()), len(required_missing({rel: text}))
+        if after > before:
+            print("self-test ok    %s (%s) is reported" % (what, rel))
+        else:
+            print("SELF-TEST FAIL  %s (%s) is NOT reported" % (what, rel)); failed += 1
+    print("check-licence self-test: %d mistakes tried, %d not caught" % (len(MUTATIONS), failed))
+    return 1 if failed else 0
+
+
+def main():
+    if "--self-test" in sys.argv[1:]:
+        return self_test()
+    show = "--list" in sys.argv[1:]
+    bad, allowed, skipped_pdf = [], [], False
+    files = tracked_files()
+    for rel in files:
+        if not (ROOT / rel).is_file() or fits(rel, [p for p, _ in SKIP_FILES]):
+            continue  # deleted in the working tree, or not scanned
+        text = read_text(rel)
+        if text is None:
+            skipped_pdf |= rel.endswith(".pdf")
+            continue
+        b, a = scan(rel, text)
+        bad += b
+        allowed += a
+    missing = required_missing()
 
     if show:
         for rel, n, hit, line, why in allowed:

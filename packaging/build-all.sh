@@ -36,6 +36,9 @@ if [ -z "$TARBALL" ]; then
   git -C "$ROOT" archive --format=tar.gz --prefix="srs-sysinfo-$VER/" -o "$TARBALL" HEAD
   echo "source: git archive of $(git -C "$ROOT" rev-parse --short HEAD) -> $TARBALL"
 fi
+echo "===== licence strings (make check-licence, working tree)"
+make -C "$ROOT" --no-print-directory check-licence
+
 DISTROS=("$@"); [ ${#DISTROS[@]} -eq 0 ] && DISTROS=("${ALL_DISTROS[@]}")
 for d in "${DISTROS[@]}"; do known_distro "$d"; done
 

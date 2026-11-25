@@ -17,6 +17,7 @@ mkdir -p /work && cd /work
 cp /in/srs-sysinfo-$VER.tar.gz srs-sysinfo_$VER.orig.tar.gz
 tar xzf srs-sysinfo_$VER.orig.tar.gz
 cd srs-sysinfo-$VER
+if command -v python3 >/dev/null 2>&1; then echo "### licence strings"; make check-licence; fi
 cp -a /pkg/debian debian
 mkdir -p debian/man && cp /pkg/man/*.1 debian/man/
 
