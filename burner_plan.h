@@ -11,19 +11,31 @@
  *   - the undervolt floor (default -110 mV, owner's rule; the limits file can move it) and no positive voltage offset;
  *   - the core clock ceiling (default +1000 MHz) and, above the suggested cap (+500 MHz), the request must carry
  *     "past_suggested_cap": true (the window or command line asked the user);
- *   - the memory clock inside the driver's range (its top is the ceiling);
+ *   - the memory clock inside the driver's range (its top is the ceiling) and not below the card's lowest memory clock;
+ *   - every other value of the driver's table that the commit sends along inside the same limits (see below);
  *   - the power limit never above the card's own maximum (power1_cap_max) and, above the factory limit
  *     (power1_cap_default), the request must carry "above_factory_power": true;
  *   - the LACT gate: while LACT runs, a change is refused unless the request carries "override_lact": true AND root
  *     allowed that ("allow_lact_override = 1" in the limits file; off by default);
  *   - only what is clearly handled: an AMD card with the newer OverDrive table; RDNA 3's highest-clock value, the
- *     older table, a sleeping card (it is not woken to be changed) and a missing range are refused.
+ *     older table, a sleeping card (it is not woken to be changed; a card whose power state is not "active" counts as
+ *     sleeping) and a missing range are refused.
  * The write order (design 2.9, from Tux Burner's plan.py): memory clock, core clock, voltage, commit, power limit
  * last (a commit can reset the power limit on SMU 14). "Back to factory settings": r, c, then the factory power limit.
  *
  * Every OverDrive value a request names is staged and committed, even when the card's file already shows it: amdgpu
  * shows the STAGED table in pp_od_clk_voltage (smu_v14_0_2_ppt.c), not the committed one, so "the file shows it"
  * does not mean "the card runs it". Only the power limit, which reads the firmware's value, is left alone when equal.
+ *
+ * A commit ("c") sends the driver's WHOLE staged table to the card, not only SRS's values (smu_v14_0_2_od_edit_dpm_table,
+ * PP_OD_COMMIT_DPM_TABLE). So every other value the table shows - the ones the request does not set, which another
+ * program (LACT, for example) may have staged or committed - must be inside SRS's limits too: the undervolt floor and
+ * no overvolt, the clock ceiling, the driver's ranges, and the lowest memory clock not above the highest. Otherwise
+ * the plan is refused ("foreign-value") and the service checks again right before its commit (bp_carried). While
+ * such a value sits in the table (the owner's card: LACT's -121 mV, below the -110 mV floor), every OverDrive change
+ * that does not set it is refused; a power limit alone needs no commit and still works. The memory clock's lowest
+ * value ("0:") is read too: amdgpu assigns a highest memory clock BEFORE it refuses one below the lowest, so the
+ * refused value would stay in its staged table; the planner refuses it first.
  *
  * Based on Tux Burner (Copyright (C) 2026 Eugene Flanagin, a fork of PenguinBurner by jpietek; both
  * GPL-3.0-or-later): the range check, floor, overvolt refusal and clock ceiling of tux-burnerd's amdgpu.rs and
@@ -74,6 +86,15 @@ typedef struct {
     char text[40];                  /* written as it is, without a newline (as Tux Burner does) */
 } bp_write;
 
+#define BP_MAX_CARRY 6
+/* a value of the driver's table that a commit sends along although the plan does not set it */
+typedef struct {
+    const char *key;                /* the JSON name: voltage_offset_mv, sclk_offset_mhz, mclk_max_mhz, mclk_min_mhz, ... */
+    const char *what;               /* plain words: "voltage offset" */
+    const char *unit;               /* "mV" / "MHz" */
+    int value, sign;                /* sign: shown with + for an offset */
+} bp_carry;
+
 typedef struct {
     int n;
     bp_write w[BP_MAX_WRITES];
@@ -81,6 +102,8 @@ typedef struct {
     /* what the card must read afterwards (BC_NONE = not checked) */
     int want_vo, want_sclk, want_mclk, want_power_w;
     char note[200];                 /* a plain remark for the answer, "" = none */
+    int nc;                         /* the commit also sends these (as the card's file showed them when planned) */
+    bp_carry carry[BP_MAX_CARRY];
 } bp_plan;
 
 void bp_limits_default(bp_limits *L);
@@ -96,9 +119,20 @@ int bp_make(const bc_card *g, const bp_limits *L, const bp_want *w, int lact_run
    value that is outside the limits is NOT written; skipped names it ("" = none) */
 int bp_restore(const bc_card *now, const bc_card *before, const bp_limits *L, const bp_plan *p, bp_plan *r,
                char *skipped, size_t n);
-/* does a power limit that reads got W after want W was written count as taken? Up to the factory limit the driver
-   keeps whole watts (exact); above it SMU 14 keeps a whole percent of the factory limit, so it reads up to one percent
-   step (plus a watt of rounding) LESS - never more, never above the card's maximum (smu_v14_0_2_set_ppt_limit) */
+/* the values of table t (as the card's file shows it: the driver's STAGED table) that p's commit would send along
+   although p does not set them, checked against SRS's limits (floor, no overvolt, ceiling, the driver's ranges, lowest
+   memory clock not above the highest). 0 = all inside (*nc and out[] list them; out may be NULL); -1 = at least one is
+   outside: why lists each with its reason. staged = 1 (right before the commit): p's own values must show in t as
+   staged, else another program changed the table: -1 too, why says which */
+int bp_carried(const bc_card *t, const bp_limits *L, const bp_plan *p, int staged, int *nc, bp_carry *out, char *why, size_t n);
+/* the carried values as plain text: "memory clock (lowest) 1375 MHz, voltage offset -50 mV" ("" = none) */
+void bp_carry_text(const bp_carry *c, int nc, char *b, size_t n);
+/* does a power limit that reads got W after want W was written count as taken? Up to the firmware's message limit
+   (MsgLimits.Power, which sysfs does not show; often the factory limit) the driver keeps whole watts (exact). Above it
+   SMU 14 sets the message limit and adds a whole percent of IT (smu_v14_0_2_set_ppt_limit), so the card reads up to
+   one step (1 % of that limit, plus a watt of rounding) LESS - never more, never above the card's maximum. The step is
+   not known exactly, but the value read is never below the message limit, so one step is at most got / 100: that is
+   the tolerance, and only above the factory limit (power1_cap_default), where it was seen */
 int bp_power_ok(int want, int got, int default_w, int max_w);
 
 #endif

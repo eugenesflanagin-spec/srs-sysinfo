@@ -95,10 +95,16 @@ void bc_od_parse(bc_card *g, const char *text)
             if (!strcmp(sec, "OD_SCLK") || !strcmp(sec, "OD_VDDC_CURVE")) older = 1;
             continue;
         }
-        if (!strcmp(sec, "OD_SCLK")) { if (!strncmp(line, "1:", 2)) num_after(line + 2, &g->sclk_max_mhz); }
+        if (!strcmp(sec, "OD_SCLK")) {
+            if (!strncmp(line, "1:", 2)) num_after(line + 2, &g->sclk_max_mhz);
+            else if (!strncmp(line, "0:", 2)) num_after(line + 2, &g->sclk_min_mhz);
+        }
         else if (!strcmp(sec, "OD_SCLK_OFFSET")) { if (num_after(line, &g->sclk_off_mhz)) newer = 1; }
         else if (!strcmp(sec, "OD_VDDGFX_OFFSET")) { if (num_after(line, &g->vo_mv)) newer = 1; }
-        else if (!strcmp(sec, "OD_MCLK")) { if (!strncmp(line, "1:", 2)) num_after(line + 2, &g->mclk_max_mhz); }
+        else if (!strcmp(sec, "OD_MCLK")) {
+            if (!strncmp(line, "1:", 2)) num_after(line + 2, &g->mclk_max_mhz);
+            else if (!strncmp(line, "0:", 2)) num_after(line + 2, &g->mclk_min_mhz);
+        }
         else if (!strcmp(sec, "OD_RANGE")) {
             int *r = !strncmp(line, "SCLK_OFFSET:", 12) ? g->r_sclk : !strncmp(line, "MCLK:", 5) ? g->r_mclk : !strncmp(line, "VDDGFX_OFFSET:", 14) ? g->r_vo :
                      !strncmp(line, "SCLK:", 5) ? g->r_sclk_abs : NULL;
@@ -116,7 +122,7 @@ void bc_od_parse(bc_card *g, const char *text)
         }
     }
     g->od = newer ? BC_OD_OFFSETS : older ? BC_OD_OLDER : BC_OD_NONE;   /* an offset = a table SRS reads; only points = the older kind */
-    if (g->od != BC_OD_OFFSETS) g->sclk_max_mhz = g->r_sclk_abs[0] = g->r_sclk_abs[1] = BC_NONE;
+    if (g->od != BC_OD_OFFSETS) g->sclk_max_mhz = g->sclk_min_mhz = g->r_sclk_abs[0] = g->r_sclk_abs[1] = BC_NONE;
 }
 
 static int uw_to_w(const char *path)
@@ -246,8 +252,8 @@ int bc_cards(const char *root, bc_card *out, int max, int wake)
             free(ue);
         }
         g->vendor = g->vendor_id == 0x1002 ? "amd" : g->vendor_id == 0x10de ? "nvidia" : g->vendor_id == 0x8086 ? "intel" : "other";
-        g->vo_mv = g->sclk_off_mhz = g->mclk_max_mhz = g->cap_w = g->cap_min_w = g->cap_max_w = g->cap_default_w = BC_NONE;
-        g->sclk_max_mhz = g->r_sclk_abs[0] = g->r_sclk_abs[1] = BC_NONE;
+        g->vo_mv = g->sclk_off_mhz = g->mclk_max_mhz = g->mclk_min_mhz = g->cap_w = g->cap_min_w = g->cap_max_w = g->cap_default_w = BC_NONE;
+        g->sclk_max_mhz = g->sclk_min_mhz = g->r_sclk_abs[0] = g->r_sclk_abs[1] = BC_NONE;
         g->r_vo[0] = g->r_vo[1] = g->r_sclk[0] = g->r_sclk[1] = g->r_mclk[0] = g->r_mclk[1] = BC_NONE;
         g->edge_c = g->junction_c = g->power_w = g->clock_mhz = g->vddgfx_mv = g->fan_rpm = -1;
         g->cap_uw = -1;
@@ -354,13 +360,14 @@ void bc_close_dirs(bc_dirs *d)
     d->dev = d->hw = -1;
 }
 
+/* 3.0 phase 3 re-check: an unreadable or unknown state used to count as awake; now only "active" does (fail closed) */
 int bc_dirs_asleep(const bc_dirs *d)
 {
     char *b = at_slurp(d->dev, "power/runtime_status", 63);
     int a;
-    if (!b) return 0;
+    if (!b) return 1;
     b[strcspn(b, "\n")] = 0;
-    a = status_asleep(b);
+    a = strcmp(b, "active") != 0;
     free(b);
     return a;
 }
@@ -395,7 +402,7 @@ int bc_read_dirs(const bc_dirs *d, bc_card *c)
         free(ue);
     }
     c->asleep = bc_dirs_asleep(d);
-    c->vo_mv = c->sclk_off_mhz = c->mclk_max_mhz = c->sclk_max_mhz = BC_NONE;
+    c->vo_mv = c->sclk_off_mhz = c->mclk_max_mhz = c->mclk_min_mhz = c->sclk_max_mhz = c->sclk_min_mhz = BC_NONE;
     c->r_vo[0] = c->r_vo[1] = c->r_sclk[0] = c->r_sclk[1] = c->r_mclk[0] = c->r_mclk[1] = c->r_sclk_abs[0] = c->r_sclk_abs[1] = BC_NONE;
     c->od = BC_OD_NONE;
     c->cap_w = c->cap_min_w = c->cap_max_w = c->cap_default_w = BC_NONE;

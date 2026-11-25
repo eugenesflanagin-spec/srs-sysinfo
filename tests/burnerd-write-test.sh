@@ -91,8 +91,10 @@ od() { cat "$D0/pp_od_clk_voltage"; }
 vo() { sed -n '/^OD_VDDGFX_OFFSET:/{n;p}' "$D0/pp_od_clk_voltage"; }          # what the file shows: the STAGED table
 cvo() { f=$D0/pp_od_clk_voltage.committed; [ -f "$f" ] || f=$D0/pp_od_clk_voltage; sed -n '/^OD_VDDGFX_OFFSET:/{n;p}' "$f"; }   # the card's committed table
 cap() { cat "$H0/power1_cap"; }
-writes() { cut -f2 "$LOG" | paste -sd'|'; }          # the texts written, in order: "vo -100|c"
-nwrites() { grep -c . "$LOG"; }
+writes() { grep -v $'\tforeign' "$LOG" | cut -f2 | paste -sd'|'; }   # the service's texts, in order: "vo -100|c"
+nwrites() { grep -v $'\tforeign' "$LOG" | grep -c .; }                # (another program's stage, FAKE_SYSFS_FOREIGN, is not counted)
+cmclk() { f=$D0/pp_od_clk_voltage.committed; [ -f "$f" ] || f=$D0/pp_od_clk_voltage; sed -n 's/^1: \([0-9]*\)MHz$/\1/p' "$f"; }   # committed highest memory clock
+csclk() { f=$D0/pp_od_clk_voltage.committed; [ -f "$f" ] || f=$D0/pp_od_clk_voltage; sed -n '/^OD_SCLK_OFFSET:/{n;p}' "$f"; }
 lact_on()  { printf 'lactd\n' >"$R/proc/4242/comm"; : >"$R/run/lactd.sock"; }
 
 SOCK=$TMP/run/srs-burnerd.sock
@@ -253,12 +255,13 @@ w gpu_apply_voltage_offset '"voltage_offset_mv":1'; refused overvolt "overvolt" 
 rm -f "$LIM"; fixture
 
 echo "== row: the core clock ceiling (default +1000 MHz) and the suggested cap (+500 MHz)"; row 4; row 15
+fixture -100   # a voltage offset inside the limits: LACT's -121 mV would refuse every clock-only commit (see "the whole table")
 w gpu_apply_clock_offsets '"sclk_offset_mhz":501'; refused needs-confirmation "past_suggested_cap" "+501 MHz without \"past_suggested_cap\": refused (a client that forgot to ask)"
 w gpu_apply_clock_offsets '"sclk_offset_mhz":501,"past_suggested_cap":false'; refused needs-confirmation "suggested" "past_suggested_cap false: refused"
 w gpu_apply_clock_offsets '"sclk_offset_mhz":501,"past_suggested_cap":null'; refused bad-request "true or false" "past_suggested_cap null: a request error, not \"no\" silently"
 w gpu_apply_clock_offsets '"sclk_offset_mhz":500'; wrote "s 500|c" "+500 MHz (the suggested cap itself): written without the flag"
 : >"$LOG"; w gpu_apply_clock_offsets '"sclk_offset_mhz":1000,"past_suggested_cap":true'; wrote "s 1000|c" "+1000 MHz with the flag: written (the ceiling itself)"
-fixture
+fixture -100
 printf 'sclk_ceiling_mhz = 300\n' >| "$LIM"; chmod 644 "$LIM"
 w gpu_apply_clock_offsets '"sclk_offset_mhz":350,"past_suggested_cap":true'; refused above-ceiling "+300 MHz" "limits file ceiling +300: +350 MHz refused even with the confirmation"
 w gpu_apply_clock_offsets '"sclk_offset_mhz":-200'; wrote "s -200|c" "a negative offset is never limited by the ceiling: -200 MHz written"
@@ -269,10 +272,28 @@ w gpu_apply_clock_offsets '"sclk_offset_mhz":300.0'; refused bad-request "whole 
 w gpu_apply_clock_offsets '"gpc_clk_vf_offset_mhz":300'; refused bad-request "unknown request field" "Tux Burner's gpc_clk_vf_offset_mhz: unknown here"
 ask "{\"method\":\"gpu_apply_clock_offsets\",$ID2,\"sclk_offset_mhz\":100}" >"$TMP/a.json"; refused not-supported "RDNA 3" "an RDNA 3 card (highest clock, no offset): refused, not guessed"
 
-echo "== row: the memory clock inside the driver's range; its top is the ceiling"; row 5
+echo "== row: the memory clock inside the driver's range; its top is the ceiling; never below the card's lowest"; row 5
+fixture -100
 w gpu_apply_memory_clock '"mclk_max_mhz":1501'; refused out-of-range "97 .. 1500" "1501 MHz (driver maximum 1500): refused"
 w gpu_apply_memory_clock '"mclk_max_mhz":1500'; wrote "m 1 1500|c" "1500 MHz (the driver's maximum): written as m 1 1500, c"
 grep -q "^1: 1500MHz" "$D0/pp_od_clk_voltage" && ok "... and the card reads 1500 MHz" || bad "mclk not read back"
+fixture -100
+w gpu_apply_memory_clock '"mclk_max_mhz":1374'; refused out-of-range "lowest memory clock (1375 MHz" "1374 MHz on the owner's card (OD_MCLK 0: 1375): refused before anything is written"
+fixture -100; : >"$LOG"
+LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$R" FAKE_SYSFS_LOG="$LOG" python3 -I -c 'import os, sys
+fd = os.open(sys.argv[1], os.O_WRONLY)
+try:
+    os.write(fd, b"m 1 1300"); sys.exit(1)
+except OSError as e:
+    sys.exit(0 if e.errno == 22 else 1)' "$D0/pp_od_clk_voltage" \
+    && grep -q "^1: 1300MHz" "$D0/pp_od_clk_voltage" && grep -q "^0: 1375Mhz" "$D0/pp_od_clk_voltage" && [ "$(cmclk)" = 1375 ] \
+    && ok "the made-up driver as the kernel: m 1 1300 below the lowest 1375 is refused (EINVAL) AFTER it was assigned: the staged table shows 1: 1300, the committed one 1375" || { bad "fake assign-then-reject"; od; cat "$LOG"; }
+fixture -100; start FAKE_SYSFS_FOREIGN="0:m 0 1450" || exit 1
+w gpu_apply_memory_clock '"mclk_max_mhz":1400'
+js "$TMP/a.json" "d['ok'] is False and d['code'] == 'write-failed' and 'refused \"m 1 1400\"' in d['error'] and 'set back' in d['error'] and 'a refused one' in d['error']" \
+    && [ "$(writes)" = "m 1 1400|m 1 1375" ] && grep -q "^1: 1375MHz" "$D0/pp_od_clk_voltage" && [ "$(cmclk)" = 1375 ] \
+    && ok "another program stages a lowest memory clock of 1450 first: the driver assigns SRS's 1400 and refuses it; SRS stages the earlier 1375 back (m 1 1400, m 1 1375), nothing committed" || { bad "refused m 1 staged back"; cat "$TMP/a.json"; cat "$LOG"; od; }
+start || exit 1
 fixture
 
 echo "== row: the LACT gate (LACT forced on in the made-up /proc and /run)"; row 6
@@ -342,10 +363,10 @@ fixture; start FAKE_SYSFS_FAULT=reject-commit,suspend-after-2 || exit 1
 w gpu_apply_voltage_offset '"voltage_offset_mv":-100'
 js "$TMP/a.json" "d['ok'] is False and 'may still wait in the driver' in d['error']" && [ "$(writes)" = "vo -100|c" ] && [ "$(cvo)" = "-121mV" ] \
     && ok "the commit fails and the card then goes to sleep: nothing is written to it any more, and the answer says a staged value may still wait in the driver" || { bad "stage-back impossible"; cat "$TMP/a.json"; cat "$LOG"; }
-fixture; start FAKE_SYSFS_FAULT=suspend-after-1 || exit 1
+fixture -100; start FAKE_SYSFS_FAULT=suspend-after-1 || exit 1
 w gpu_apply_settings '"mclk_max_mhz":1400,"sclk_offset_mhz":200'
 js "$TMP/a.json" "d['ok'] is False and 'going to sleep' in d['error']" && [ "$(writes)" = "m 1 1400" ] && ok "the sleep state is checked before every write: the card goes to sleep after the first one, nothing more is written" || { bad "sleep re-check"; cat "$TMP/a.json"; cat "$LOG"; }
-fixture; start FAKE_SYSFS_FAULT=change-id-after-1 || exit 1
+fixture -100; start FAKE_SYSFS_FAULT=change-id-after-1 || exit 1
 w gpu_apply_settings '"mclk_max_mhz":1400,"sclk_offset_mhz":200'
 js "$TMP/a.json" "d['ok'] is False and 'no longer reads as the card the request names' in d['error']" && [ "$(writes)" = "m 1 1400|s 200|m 1 1375|s 300" ] \
     && ok "the ids are read again (through the card's held-open folder) right before the commit: another card there = no commit, staged values set back" || { bad "id re-check"; cat "$TMP/a.json"; cat "$LOG"; }
@@ -400,10 +421,34 @@ js "$TMP/a.json" "'power cables and connectors' in d['error'] and 'power supply'
 w gpu_apply_power_limit '"power_limit_w":305,"above_factory_power":true'; wrote "305000000" "with the confirmation: written (it reads 304 W: one percent step, taken)"
 : >"$LOG"; w gpu_apply_power_limit '"power_limit_w":250'; wrote "250000000" "lowering (250 W, below factory): no confirmation needed"
 
+echo "== the whole table: a commit sends every value the driver holds, so every value must be inside SRS's limits"; row 1; row 2
+fixture   # the owner's card: LACT's -121 mV in the table, below the -110 mV floor
+w gpu_apply_clock_offsets '"sclk_offset_mhz":200'; refused foreign-value "voltage offset -121 mV (below SRS's undervolt floor of -110 mV)" "a clock-only change while LACT's -121 mV sits in the table: refused (foreign-value), the value and the rule named, nothing written"
+js "$TMP/a.json" "'does not commit it' in d['error'] and 'a power limit alone still works' in d['error']" && ok "... the answer says SRS will not commit it, and that a power limit alone still works" || { bad "foreign-value text"; cat "$TMP/a.json"; }
+w gpu_apply_memory_clock '"mclk_max_mhz":1400'; refused foreign-value "-121 mV" "a memory clock change: refused the same way"
+w gpu_apply_power_limit '"power_limit_w":250'; wrote "250000000" "a power limit alone (no commit): still works"
+: >"$LOG"; w gpu_apply_settings '"voltage_offset_mv":-100,"sclk_offset_mhz":200'; wrote "s 200|vo -100|c" "a request that sets the voltage offset inside the limits too: written (the -121 mV is replaced, not committed)"
+fixture -50; : >"$LOG"
+w gpu_apply_clock_offsets '"sclk_offset_mhz":200'; wrote "s 200|c" "the voltage offset inside the limits (-50 mV): a clock-only change is written"
+js "$TMP/a.json" "d['result']['also_committed'] == {'voltage_offset_mv': -50, 'mclk_max_mhz': 1375, 'mclk_min_mhz': 1375} and 'also sent' in d['result']['note'] and 'voltage offset -50 mV' in d['result']['note']" \
+    && ok "... and the answer lists what the commit sent along (also_committed: -50 mV, memory clock 1375 / 1375), in the note too" || { bad "also_committed"; cat "$TMP/a.json"; }
+: >"$LOG"; w gpu_apply_power_limit '"power_limit_w":260'
+js "$TMP/a.json" "d['ok'] is True and d['result']['also_committed'] == {}" && ok "... a power limit alone commits nothing: also_committed is empty" || { bad "also_committed power"; cat "$TMP/a.json"; }
+fixture -50; start FAKE_SYSFS_FOREIGN="1:vo -150" || exit 1
+w gpu_apply_clock_offsets '"sclk_offset_mhz":200'
+js "$TMP/a.json" "d['ok'] is False and d['code'] == 'foreign-value' and 'voltage offset -150 mV' in d['error'] and 'SRS did not commit' in d['error'] and 'left as it is' in d['error']" \
+    && [ "$(writes)" = "s 200|s 300" ] && [ "$(cvo)" = "-50mV" ] && [ "$(csclk)" = "300Mhz" ] && [ "$(vo)" = "-150mV" ] \
+    && ok "another program stages -150 mV while SRS writes: SRS reads the table right before its commit, does not commit, stages its own line back (s 200, s 300); the card still runs -50 mV / +300 MHz" || { bad "foreign value at the commit"; cat "$TMP/a.json"; cat "$LOG"; }
+fixture -50; start FAKE_SYSFS_FOREIGN="1:s 250" || exit 1
+w gpu_apply_clock_offsets '"sclk_offset_mhz":200'
+js "$TMP/a.json" "d['ok'] is False and d['code'] == 'foreign-value' and 'another program changed the table' in d['error']" && [ "$(writes)" = "s 200|s 300" ] && [ "$(csclk)" = "300Mhz" ] \
+    && ok "another program changes SRS's own staged line (s 250): not committed, the earlier +300 MHz staged back" || { bad "changed own line"; cat "$TMP/a.json"; cat "$LOG"; }
+start || exit 1
+
 echo "== row: one writer at a time"; row 10
 fixture; start FAKE_SYSFS_DELAY_MS=40 || exit 1
 A="{\"method\":\"gpu_apply_settings\",$ID0,\"mclk_max_mhz\":1400,\"sclk_offset_mhz\":100,\"voltage_offset_mv\":-60}"
-B="{\"method\":\"gpu_apply_settings\",$ID0,\"mclk_max_mhz\":1300,\"sclk_offset_mhz\":200,\"voltage_offset_mv\":-70}"
+B="{\"method\":\"gpu_apply_settings\",$ID0,\"mclk_max_mhz\":1450,\"sclk_offset_mhz\":200,\"voltage_offset_mv\":-70}"
 $CL par "$SOCK" "$A" "$B" "$A" >"$TMP/par"
 w1=$(writes)
 python3 -I -c 'import sys
@@ -429,6 +474,12 @@ fixture; printf 'suspended\n' >"$DRM/card2/device/power/runtime_status"
 ask "{\"method\":\"gpu_apply_voltage_offset\",$ID2,\"voltage_offset_mv\":-100}" >"$TMP/a.json"
 refused asleep "does not wake" "a change to a card the kernel powered down: refused (asleep), nothing written"
 w gpu_apply_voltage_offset '"voltage_offset_mv":-100'; wrote "vo -100|c" "a change to the awake card beside it goes through (the sleeping one is not read)"
+for st in "" error unsupported on; do
+    fixture
+    if [ -z "$st" ]; then rm -f "$D0/power/runtime_status"; else printf '%s\n' "$st" >"$D0/power/runtime_status"; fi
+    w gpu_apply_voltage_offset '"voltage_offset_mv":-100'
+    refused asleep "not \"active\"" "runtime_status ${st:-missing (cannot be read)}: the kernel does not say the card is awake, so it counts as asleep: refused, nothing written"
+done
 fixture
 
 echo "== another GPU service"
@@ -457,6 +508,15 @@ if [ -n "$CLI" ]; then
     SRS_BURNERD_SOCKET=$SOCK "$CLI" burner plan --pci 0000:03:00.0 --voltage-offset -100 >"$TMP/plan.txt" 2>&1; rc=$?
     w gpu_apply_voltage_offset '"voltage_offset_mv":-100'
     [ $rc = 1 ] && grep -q "LACT is running" "$TMP/plan.txt" && js "$TMP/a.json" "d['code'] == 'lact-running'" && ok "LACT running: the plan says the service would refuse (exit 1), and the service does" || { bad "plan with LACT: exit $rc"; cat "$TMP/plan.txt"; }
+    fixture
+    SRS_BURNERD_SOCKET=$SOCK "$CLI" burner plan --pci 0000:03:00.0 --sclk-offset 200 --json >"$TMP/plan.json" 2>&1; rc=$?
+    w gpu_apply_clock_offsets '"sclk_offset_mhz":200'
+    [ $rc = 1 ] && js "$TMP/plan.json" "d['refused']['code'] == 'foreign-value' and '-121 mV' in d['refused']['error']" && js "$TMP/a.json" "d['code'] == 'foreign-value'" \
+        && ok "LACT's -121 mV in the table: the plan says foreign-value for a clock-only change (exit 1), and the service refuses it too" || { bad "plan foreign-value: exit $rc"; cat "$TMP/plan.json"; }
+    fixture -50
+    SRS_BURNERD_SOCKET=$SOCK "$CLI" burner plan --pci 0000:03:00.0 --sclk-offset 200 --json >"$TMP/plan.json" 2>&1; rc=$?
+    [ $rc = 0 ] && js "$TMP/plan.json" "d['also_committed'] == {'voltage_offset_mv': -50, 'mclk_max_mhz': 1375, 'mclk_min_mhz': 1375}" \
+        && ok "... with -50 mV the plan lists what the commit would send along (also_committed)" || { bad "plan also_committed: exit $rc"; cat "$TMP/plan.json"; }
     fixture; : >"$R/run/tux-burnerd.sock"
     SRS_BURNERD_SOCKET=$SOCK "$CLI" burner plan --pci 0000:03:00.0 --voltage-offset -100 --json >"$TMP/plan.json" 2>&1; rc=$?
     [ $rc = 1 ] && js "$TMP/plan.json" "d['refused']['code'] == 'other-service'" && ok "Tux Burner's service running: the plan says other-service (exit 1), as the service would" || { bad "plan with tux-burnerd: exit $rc"; cat "$TMP/plan.json"; }

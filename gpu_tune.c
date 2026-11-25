@@ -1073,7 +1073,9 @@ int gtune_plan(FILE *f, int json, const char *pci, const bp_want *w, int wake)
             j_kstr(f, "text", p.w[i].text);
             fputs("}", f);
         }
-        fputs("],", f);
+        fputs("],\"also_committed\":{", f);
+        for (i = 0; !rc && i < p.nc; i++) { fprintf(f, "%s", i ? "," : ""); j_int(f, p.carry[i].key, p.carry[i].value); }
+        fputs("},", f);
         j_kstr(f, "note", rc ? "" : p.note);
         fputs("}\n", f);
     } else {
@@ -1115,6 +1117,14 @@ int gtune_plan(FILE *f, int json, const char *pci, const bp_want *w, int wake)
             so_t(&o, C_DEF, "Then it reads every value back. If a value does not read as written, it puts the earlier values back "
                             "(never one outside its limits) and says so. If the commit resets the power limit, it writes the earlier one back.");
             so_par(&o);
+            if (p.nc) {   /* amdgpu's commit sends its whole staged table, not only these values */
+                char ct[400];
+                bp_carry_text(p.carry, p.nc, ct, sizeof ct);
+                snprintf(msg, sizeof msg, "The commit also sends the driver's other values as its table shows them now (all inside SRS's limits; "
+                                          "the service checks them again right before it commits): %s.", ct);
+                so_t(&o, C_DEF, msg);
+                so_par(&o);
+            }
             if (p.note[0]) { so_note(&o, p.note); so_par(&o); }
         }
         if (w->has_power && g->cap_default_w != BC_NONE && w->power_w > g->cap_default_w) {

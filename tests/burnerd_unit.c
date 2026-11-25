@@ -33,7 +33,7 @@ static void od(const char *text, int want_od, int vo, int sclk_off, int mclk, in
 {
     bc_card c;
     memset(&c, 0, sizeof c);
-    c.vo_mv = c.sclk_off_mhz = c.mclk_max_mhz = c.sclk_max_mhz = BC_NONE;
+    c.vo_mv = c.sclk_off_mhz = c.mclk_max_mhz = c.mclk_min_mhz = c.sclk_max_mhz = c.sclk_min_mhz = BC_NONE;
     c.r_vo[0] = c.r_vo[1] = c.r_sclk[0] = c.r_sclk[1] = c.r_mclk[0] = c.r_mclk[1] = c.r_sclk_abs[0] = c.r_sclk_abs[1] = BC_NONE;
     bc_od_parse(&c, text);
     checks++;
@@ -58,14 +58,14 @@ static void wreq(const char *line, const char *want_err, int method)
     }
 }
 
-/* the owner's card, as read from the driver: offsets 300 MHz / -121 mV, memory 1375, power 374 of 212 .. 374 (304) */
+/* the owner's card, as read from the driver: offsets 300 MHz / -121 mV, memory 1375 .. 1375, power 374 of 212 .. 374 (304) */
 static void card9070(bc_card *g)
 {
     memset(g, 0, sizeof *g);
     snprintf(g->card, sizeof g->card, "card0"); snprintf(g->pci, sizeof g->pci, "0000:03:00.0"); snprintf(g->driver, sizeof g->driver, "amdgpu");
     snprintf(g->hwmon, sizeof g->hwmon, "hwmon4");
     g->vendor = "amd"; g->vendor_id = 0x1002; g->device_id = 0x7550; g->od = BC_OD_OFFSETS;
-    g->vo_mv = -121; g->sclk_off_mhz = 300; g->mclk_max_mhz = 1375; g->sclk_max_mhz = BC_NONE;
+    g->vo_mv = -121; g->sclk_off_mhz = 300; g->mclk_max_mhz = 1375; g->mclk_min_mhz = 1375; g->sclk_max_mhz = g->sclk_min_mhz = BC_NONE;
     g->r_vo[0] = -200; g->r_vo[1] = 0; g->r_sclk[0] = -500; g->r_sclk[1] = 1000; g->r_mclk[0] = 97; g->r_mclk[1] = 1500;
     g->r_sclk_abs[0] = g->r_sclk_abs[1] = BC_NONE;
     g->cap_w = 374; g->cap_min_w = 212; g->cap_max_w = 374; g->cap_default_w = 304; g->cap_uw = 374000000;
@@ -105,7 +105,10 @@ static void plan_tests(void)
     plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -201), 0, NULL, "out-of-range");         /* the range is checked first */
     plan(&g, &L, W(w.has_vo = 1, w.vo_mv = 5), 0, NULL, "out-of-range");
     plan(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 501), 0, NULL, "needs-confirmation");
+    plan(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 501, w.past_suggested_cap = 1), 0, NULL, "foreign-value");   /* LACT's -121 mV would go along */
+    g.vo_mv = -50;
     plan(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 501, w.past_suggested_cap = 1), 0, "s 501|c", NULL);
+    g.vo_mv = -121;
     plan(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 1001, w.past_suggested_cap = 1), 0, NULL, "out-of-range");
     plan(&g, &L, W(w.has_power = 1, w.power_w = 305), 0, NULL, "needs-confirmation");
     plan(&g, &L, W(w.has_power = 1, w.power_w = 305, w.above_factory_power = 1), 0, "305000000", NULL);
@@ -126,12 +129,82 @@ static void plan_tests(void)
     }
     /* the file shows the STAGED table: a value it shows is staged and committed again, never skipped */
     plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -100, w.has_sclk = 1, w.sclk_off_mhz = 300, w.has_mclk = 1, w.mclk_max_mhz = 1375), 0, "m 1 1375|s 300|vo -100|c", NULL);
-    /* the power limit above factory: a whole percent of factory (SMU 14) */
+    /* the power limit above factory: whole percent of the firmware's message limit (SMU 14), at most one step (<= got / 100
+       + a watt) low, never above the request or the card's maximum */
     checks++;
     if (!bp_power_ok(330, 328, 304, 374) || !bp_power_ok(374, 373, 304, 374) || bp_power_ok(330, 331, 304, 374) || bp_power_ok(330, 320, 304, 374) ||
-        !bp_power_ok(250, 250, 304, 374) || bp_power_ok(250, 249, 304, 374) || bp_power_ok(305, 303, 304, 374)) {
+        !bp_power_ok(250, 250, 304, 374) || bp_power_ok(250, 249, 304, 374) || bp_power_ok(305, 303, 304, 374) || !bp_power_ok(340, 337, 304, 374) ||
+        bp_power_ok(340, 335, 304, 374) || bp_power_ok(380, 376, 304, 374) || !bp_power_ok(330, 327, 304, 374)) {
         printf("  FAIL  bp_power_ok\n"); fails++;
     }
+    /* 3.0 phase 3 re-check B: a commit sends the driver's WHOLE staged table, so every value the request does not set is
+       checked too. The owner's card holds LACT's -121 mV (below the -110 mV floor): no clock change may commit it */
+    card9070(&g);
+    plan(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 200), 0, NULL, "foreign-value");
+    plan(&g, &L, W(w.has_mclk = 1, w.mclk_max_mhz = 1400), 0, NULL, "foreign-value");
+    plan(&g, &L, W(w.has_power = 1, w.power_w = 250), 0, "250000000", NULL);           /* no commit: still works */
+    plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -100, w.has_sclk = 1, w.sclk_off_mhz = 200), 0, "s 200|vo -100|c", NULL);   /* it sets the voltage itself */
+    plan(&g, &L, W(w.reset = 1), 0, "r|c|304000000", NULL);                         /* r replaces the whole table */
+    {
+        const char *c = NULL;
+        char m[900], t[300];
+        checks++;
+        if (!bp_make(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 200), 0, &p, &c, m, sizeof m) || !strstr(m, "voltage offset -121 mV") ||
+            !strstr(m, "below SRS's undervolt floor of -110 mV") || !strstr(m, "does not commit") || !strstr(m, "power limit alone still works") || p.n) {
+            printf("  FAIL  the foreign-value refusal names the value and the rule: %s\n", m); fails++;
+        }
+        g.vo_mv = -50;
+        checks++;
+        if (bp_make(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 200), 0, &p, &c, m, sizeof m) || p.nc != 3) { printf("  FAIL  carried: %d (%s)\n", p.nc, m); fails++; }
+        bp_carry_text(p.carry, p.nc, t, sizeof t);
+        checks++;
+        if (strcmp(t, "voltage offset -50 mV, memory clock (highest) 1375 MHz, memory clock (lowest) 1375 MHz")) { printf("  FAIL  carry text: %s\n", t); fails++; }
+        /* right before the commit: SRS's own value must show as staged */
+        {
+            bc_card t2 = g;
+            int k;
+            char why2[300];
+            t2.sclk_off_mhz = 200;
+            checks++;
+            if (bp_carried(&t2, &L, &p, 1, &k, NULL, why2, sizeof why2) || k != 3) { printf("  FAIL  carried before the commit: %s\n", why2); fails++; }
+            t2.sclk_off_mhz = 250;
+            checks++;
+            if (!bp_carried(&t2, &L, &p, 1, &k, NULL, why2, sizeof why2) || !strstr(why2, "another program")) { printf("  FAIL  a changed staged value: %s\n", why2); fails++; }
+            t2.sclk_off_mhz = 200; t2.vo_mv = -150;
+            checks++;
+            if (!bp_carried(&t2, &L, &p, 1, &k, NULL, why2, sizeof why2) || !strstr(why2, "-150 mV")) { printf("  FAIL  a foreign value before the commit: %s\n", why2); fails++; }
+        }
+    }
+    g.vo_mv = 5;  plan(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 200), 0, NULL, "foreign-value");   /* overvolt (the range is 0 at most: outside it) */
+    g.r_vo[1] = 50; plan(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 200), 0, NULL, "foreign-value"); g.r_vo[1] = 0;   /* inside a +50 range: still an overvolt */
+    g.vo_mv = -50; g.sclk_off_mhz = 800;
+    plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -60), 0, "vo -60|c", NULL);              /* +800 MHz: inside the default +1000 ceiling */
+    {
+        bp_limits LC = L;
+        LC.ceiling_mhz = LC.suggested_cap_mhz = 300;
+        plan(&g, &LC, W(w.has_vo = 1, w.vo_mv = -60), 0, NULL, "foreign-value");    /* above a stricter ceiling */
+    }
+    g.sclk_off_mhz = 300; g.mclk_min_mhz = 1450;
+    plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -60), 0, NULL, "foreign-value");         /* lowest memory clock above the highest */
+    plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -60, w.has_mclk = 1, w.mclk_max_mhz = 1460), 0, "m 1 1460|vo -60|c", NULL);
+    g.mclk_min_mhz = 1375; g.r_vo[0] = g.r_vo[1] = BC_NONE;
+    plan(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 200), 0, NULL, "foreign-value");   /* a voltage offset without a reported range */
+    /* re-check A: amdgpu assigns a highest memory clock before refusing one below the lowest: never sent */
+    card9070(&g); g.vo_mv = -50;
+    plan(&g, &L, W(w.has_mclk = 1, w.mclk_max_mhz = 1374), 0, NULL, "out-of-range");
+    plan(&g, &L, W(w.has_mclk = 1, w.mclk_max_mhz = 1375), 0, "m 1 1375|c", NULL);
+    g.mclk_min_mhz = BC_NONE;
+    plan(&g, &L, W(w.has_mclk = 1, w.mclk_max_mhz = 1400), 0, NULL, "no-range");
+    {
+        const char *c = NULL;
+        char m[900];
+        g.mclk_min_mhz = 1375;
+        checks++;
+        if (!bp_make(&g, &L, W(w.has_mclk = 1, w.mclk_max_mhz = 1300), 0, &p, &c, m, sizeof m) || !strstr(m, "lowest memory clock (1375 MHz")) {
+            printf("  FAIL  mclk below the lowest: %s\n", m); fails++;
+        }
+    }
+    card9070(&g);
     plan(&g, &L, W(w.reset = 1, w.has_vo = 1), 0, NULL, "bad-request");
     plan(&g, &L, W(w.override_lact = 1), 0, NULL, "bad-request");
     g.cap_default_w = BC_NONE;
@@ -144,6 +217,12 @@ static void plan_tests(void)
     g.od = BC_OD_OLDER; plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -50), 0, NULL, "not-supported"); g.od = BC_OD_OFFSETS;
     r3 = g; r3.sclk_off_mhz = BC_NONE; r3.r_sclk[0] = r3.r_sclk[1] = BC_NONE; r3.sclk_max_mhz = 2900; r3.r_sclk_abs[0] = 500; r3.r_sclk_abs[1] = 5000;
     plan(&r3, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 100), 0, NULL, "not-supported");
+    r3.sclk_min_mhz = 500; r3.mclk_min_mhz = 97; r3.mclk_max_mhz = 1249; r3.vo_mv = 0;
+    plan(&r3, &L, W(w.has_vo = 1, w.vo_mv = -50), 0, "vo -50|c", NULL);             /* RDNA 3: its clocks inside their ranges go along */
+    r3.sclk_max_mhz = 5100;
+    plan(&r3, &L, W(w.has_vo = 1, w.vo_mv = -50), 0, NULL, "foreign-value");
+    r3.sclk_max_mhz = 2900; r3.sclk_min_mhz = 3000;
+    plan(&r3, &L, W(w.has_vo = 1, w.vo_mv = -50), 0, NULL, "foreign-value");
     nv = g; nv.vendor = "nvidia"; snprintf(nv.driver, sizeof nv.driver, "nvidia");
     plan(&nv, &L, W(w.has_power = 1, w.power_w = 250), 0, NULL, "not-supported");
     /* the limits file */
@@ -186,6 +265,16 @@ static void plan_tests(void)
         checks++;   /* the power limit reads as before (the write did not change it): not written again */
         now.cap_w = 374;
         if (bp_restore(&now, &g, &L, &p, &back, sk, sizeof sk) || back.n != 2) { printf("  FAIL  restore with an untouched power limit: %d writes\n", back.n); fails++; }
+    }
+    {   /* an earlier memory clock below the card's lowest memory clock now is not written back (the driver would keep it staged) */
+        bc_card was, now;
+        card9070(&was); was.vo_mv = -50; was.mclk_max_mhz = 1300; was.mclk_min_mhz = 97;
+        now = was; now.mclk_max_mhz = 1400; now.mclk_min_mhz = 1375;
+        bp_make(&was, &L, W(w.has_mclk = 1, w.mclk_max_mhz = 1400), 0, &p, &(const char *){ NULL }, why, sizeof why);
+        checks++;
+        if (bp_restore(&now, &was, &L, &p, &back, sk, sizeof sk) || back.n || !strstr(sk, "below the card's lowest memory clock")) {
+            printf("  FAIL  restore of a memory clock below the lowest: %d writes, skipped '%s'\n", back.n, sk); fails++;
+        }
     }
 #undef W
 }
@@ -316,6 +405,19 @@ int main(void)
     od("OD_SCLK_OFFSET:\n300Mhz\nOD_MCLK:\n0: 676Mhz\n1: 1375MHz\nOD_VDDGFX_OFFSET:\n-110mV\nOD_RANGE:\nSCLK_OFFSET: -500Mhz 1000Mhz\n", BC_OD_OFFSETS, -110, 300, 1375, N);
     od("OD_SCLK:\n0: 500Mhz\n1: 2900Mhz\nOD_MCLK:\n0: 97Mhz\n1: 1249MHz\nOD_VDDGFX_OFFSET:\n0mV\n", BC_OD_OFFSETS, 0, N, 1249, 2900);
     od("OD_SCLK:\n0: 500Mhz\n1: 2575Mhz\nOD_VDDC_CURVE:\n0: 700Mhz 800mV\n", BC_OD_OLDER, N, N, N, N);
+    {   /* the lowest clocks ("0:" lines): the memory clock's on RDNA 4, both on RDNA 3 */
+        bc_card c;
+        memset(&c, 0, sizeof c);
+        c.mclk_min_mhz = c.sclk_min_mhz = c.sclk_max_mhz = BC_NONE;
+        bc_od_parse(&c, "OD_SCLK_OFFSET:\n300Mhz\nOD_MCLK:\n0: 676Mhz\n1: 1375MHz\nOD_VDDGFX_OFFSET:\n-110mV\n");
+        checks++;
+        if (c.mclk_min_mhz != 676 || c.sclk_min_mhz != BC_NONE) { printf("  FAIL  lowest memory clock: %d\n", c.mclk_min_mhz); fails++; }
+        memset(&c, 0, sizeof c);
+        c.mclk_min_mhz = c.sclk_min_mhz = c.sclk_max_mhz = BC_NONE;
+        bc_od_parse(&c, "OD_SCLK:\n0: 500Mhz\n1: 2900Mhz\nOD_MCLK:\n0: 97Mhz\n1: 1249MHz\nOD_VDDGFX_OFFSET:\n0mV\n");
+        checks++;
+        if (c.mclk_min_mhz != 97 || c.sclk_min_mhz != 500 || c.sclk_max_mhz != 2900) { printf("  FAIL  RDNA 3 lowest clocks: %d %d\n", c.mclk_min_mhz, c.sclk_min_mhz); fails++; }
+    }
     od("", BC_OD_NONE, N, N, N, N);
     od("OD_VDDGFX_OFFSET:\n99999999999999999999mV\n", BC_OD_NONE, N, N, N, N);
     od("garbage\n\n\n:::\nOD_\n", BC_OD_NONE, N, N, N, N);

@@ -33,8 +33,9 @@ typedef struct {
     const char *vendor;             /* "amd", "nvidia", "intel", "other" */
     int asleep;                     /* powered down by the kernel and wake not set: nothing below was read */
     int od;                         /* BC_OD_* */
-    int vo_mv, sclk_off_mhz, mclk_max_mhz;   /* now on the card */
-    int sclk_max_mhz;               /* RDNA 3: the highest core clock (it has no offset) */
+    int vo_mv, sclk_off_mhz, mclk_max_mhz;   /* now in the driver's (staged) table */
+    int mclk_min_mhz;               /* the lowest memory clock (OD_MCLK "0:"); the driver refuses a highest one below it */
+    int sclk_max_mhz, sclk_min_mhz; /* RDNA 3: the highest and lowest core clock (it has no offset) */
     int r_vo[2], r_sclk[2], r_mclk[2];       /* the driver's own range (OD_RANGE) */
     int r_sclk_abs[2];              /* RDNA 3: the range of the highest core clock */
     int cap_w, cap_min_w, cap_max_w, cap_default_w;   /* power limit (hwmon), whole watts */
@@ -64,7 +65,9 @@ void bc_close_dirs(bc_dirs *d);
 /* the card read again through the open folders: its ids and PCI address, its sleep state and, when awake, the
    OverDrive table and the power limit (c->card, c->driver, c->vendor and c->hwmon are kept). 0 = read */
 int  bc_read_dirs(const bc_dirs *d, bc_card *c);
-/* powered down, or on the way down or up ("suspended", "suspending", "resuming") */
+/* for a write: anything but "active" counts as asleep - powered down, on the way down or up ("suspended",
+   "suspending", "resuming"), and also a state the kernel does not give ("unsupported", "error") or a file that cannot
+   be read: a write is made only to a card the kernel says is awake */
 int  bc_dirs_asleep(const bc_dirs *d);
 
 #endif

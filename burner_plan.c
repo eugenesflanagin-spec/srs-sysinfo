@@ -128,8 +128,9 @@ int bp_make(const bc_card *g, const bp_limits *L, const bp_want *w, int lact_run
         REFUSE("not-supported", "SRS changes settings only on AMD cards with the amdgpu driver in this version; this card is %s (driver %s)",
                g->vendor, g->driver[0] ? g->driver : "none");
     if (g->asleep)
-        REFUSE("asleep", "the card is asleep (powered down by the kernel to save energy). SRS does not wake a card to change it; "
-               "use the card (or read it with --wake) and try again");
+        REFUSE("asleep", "the card is asleep (powered down by the kernel to save energy), or the kernel does not say it is awake (its "
+               "power/runtime_status is not \"active\" or cannot be read). SRS does not wake a card to change it; use the card (or read "
+               "it with --wake) and try again");
     if (g->od == BC_OD_OLDER)
         REFUSE("not-supported", "this card has the older OverDrive table (clock and voltage points); SRS does not change it yet");
     if (g->od == BC_OD_UNREADABLE) REFUSE("not-supported", "the card's OverDrive table cannot be read");
@@ -167,6 +168,15 @@ int bp_make(const bc_card *g, const bp_limits *L, const bp_want *w, int lact_run
             REFUSE("no-range", "the driver does not report a memory clock range for this card, so SRS does not change it");
         if (w->mclk_max_mhz < g->r_mclk[0] || w->mclk_max_mhz > g->r_mclk[1])
             REFUSE("out-of-range", "memory clock %d MHz is outside the driver's range for this card (%d .. %d MHz)", w->mclk_max_mhz, g->r_mclk[0], g->r_mclk[1]);
+        /* amdgpu assigns the highest memory clock first and refuses it below the lowest only afterwards: the refused
+           value would stay in its staged table (smu_v14_0_2_od_edit_dpm_table). So it is never sent */
+        if (g->mclk_min_mhz == BC_NONE)
+            REFUSE("no-range", "the driver does not show the card's lowest memory clock (the \"0:\" line under OD_MCLK), so SRS cannot tell "
+                   "whether it would refuse %d MHz and does not change it", w->mclk_max_mhz);
+        if (w->mclk_max_mhz < g->mclk_min_mhz)
+            REFUSE("out-of-range", "memory clock %d MHz is below the card's lowest memory clock (%d MHz, the \"0:\" line under OD_MCLK). The "
+                   "driver refuses a highest memory clock below the lowest one, but only after putting it into its staged table, so SRS "
+                   "does not send it", w->mclk_max_mhz, g->mclk_min_mhz);
     }
     if (w->has_sclk) {
         if (!HAVE(g->r_sclk) || g->sclk_off_mhz == BC_NONE) {
@@ -218,19 +228,104 @@ int bp_make(const bc_card *g, const bp_limits *L, const bp_want *w, int lact_run
     if (w->has_vo) { add(p, BPF_OD, "vo %lld", w->vo_mv, 0, 1); od_writes++; p->want_vo = w->vo_mv; }
     if (od_writes) { add(p, BPF_OD, "c", 0, 0, 0); p->commit = 1; }
     if (w->has_power && (w->rewrite || w->power_w != g->cap_w)) { add(p, BPF_POWER, "%lld", (long long)w->power_w * 1000000LL, 0, 1); p->want_power_w = w->power_w; }
+    /* the commit sends the driver's whole table: every value the request does not set must be inside the limits too */
+    if (p->commit) {
+        char bad[600];
+        if (bp_carried(g, L, p, 0, &p->nc, p->carry, bad, sizeof bad)) {
+            p->n = p->nc = 0;
+            REFUSE("foreign-value", "the card's OverDrive table holds a value this request does not set and that is outside SRS's limits: %s. "
+                   "A commit sends the driver's whole table to the card, so SRS does not commit it, and every voltage or clock change needs "
+                   "a commit. Set that value inside the limits in the same request, or put the card back to factory settings; a power "
+                   "limit alone still works (another program, LACT for example, may have set it)", bad);
+        }
+    }
     if (!p->n) snprintf(p->note, sizeof p->note, "the card already has this power limit; nothing is written");
     else if (p->want_power_w != BC_NONE && g->cap_default_w != BC_NONE && p->want_power_w > g->cap_default_w)
-        snprintf(p->note, sizeof p->note, "above the factory limit the driver keeps the power limit in whole percent of it, so it may read "
-                                          "up to %d W less", (g->cap_default_w + 99) / 100 + 1);
+        snprintf(p->note, sizeof p->note, "above the factory limit SMU 14 keeps the power limit in whole percent of the firmware's own limit "
+                                          "(often the factory limit), so it may read up to %d W less", p->want_power_w / 100 + 1);
     return 0;
+}
+
+#define CARRY_MAX_WHY 4
+int bp_carried(const bc_card *t, const bp_limits *L, const bp_plan *p, int staged, int *nc, bp_carry *out, char *why, size_t n)
+{
+    size_t o = 0;
+    int bad = 0, k = 0;
+    if (n) why[0] = 0;
+    *nc = 0;
+#define BAD(...) do { bad++; if (o < n) o += (size_t)snprintf(why + o, n - o, "%s", o ? "; " : ""); \
+                      if (o < n) o += (size_t)snprintf(why + o, n - o, __VA_ARGS__); } while (0)
+#define KEEP(k_, what_, unit_, v_, sg_) do { if (k < BP_MAX_CARRY) { if (out) { out[k].key = k_; out[k].what = what_; out[k].unit = unit_; \
+                      out[k].value = v_; out[k].sign = sg_; } k++; } } while (0)
+#define INR(v, r) (HAVE(r) && (v) >= (r)[0] && (v) <= (r)[1])
+    /* SRS's own values: right before the commit they must show as staged */
+    if (staged) {
+        if (p->want_mclk != BC_NONE && t->mclk_max_mhz != p->want_mclk)
+            BAD("the memory clock reads %d MHz, SRS staged %d MHz (another program changed the table)", t->mclk_max_mhz, p->want_mclk);
+        if (p->want_sclk != BC_NONE && t->sclk_off_mhz != p->want_sclk)
+            BAD("the core clock offset reads %+d MHz, SRS staged %+d MHz (another program changed the table)", t->sclk_off_mhz, p->want_sclk);
+        if (p->want_vo != BC_NONE && t->vo_mv != p->want_vo)
+            BAD("the voltage offset reads %+d mV, SRS staged %+d mV (another program changed the table)", t->vo_mv, p->want_vo);
+    }
+    if (p->want_vo == BC_NONE && t->vo_mv != BC_NONE) {
+        if (!HAVE(t->r_vo)) BAD("voltage offset %+d mV (the driver reports no range for it)", t->vo_mv);
+        else if (!INR(t->vo_mv, t->r_vo)) BAD("voltage offset %+d mV (outside the driver's range %+d .. %+d mV)", t->vo_mv, t->r_vo[0], t->r_vo[1]);
+        else if (t->vo_mv < L->floor_mv) BAD("voltage offset %d mV (below SRS's undervolt floor of %d mV)", t->vo_mv, L->floor_mv);
+        else if (t->vo_mv > 0) BAD("voltage offset %+d mV (a positive offset: overvolt)", t->vo_mv);
+        else KEEP("voltage_offset_mv", "voltage offset", "mV", t->vo_mv, 1);
+    }
+    if (p->want_sclk == BC_NONE && t->sclk_off_mhz != BC_NONE) {
+        if (!HAVE(t->r_sclk)) BAD("core clock offset %+d MHz (the driver reports no range for it)", t->sclk_off_mhz);
+        else if (!INR(t->sclk_off_mhz, t->r_sclk)) BAD("core clock offset %+d MHz (outside the driver's range %+d .. %+d MHz)", t->sclk_off_mhz, t->r_sclk[0], t->r_sclk[1]);
+        else if (t->sclk_off_mhz > L->ceiling_mhz) BAD("core clock offset %+d MHz (above SRS's clock ceiling of %+d MHz)", t->sclk_off_mhz, L->ceiling_mhz);
+        else KEEP("sclk_offset_mhz", "core clock offset", "MHz", t->sclk_off_mhz, 1);
+    }
+    {   /* the memory clock: the highest (unless the plan sets it) and the lowest (SRS never sets it) */
+        int hi = p->want_mclk != BC_NONE ? p->want_mclk : t->mclk_max_mhz;
+        if (p->want_mclk == BC_NONE && t->mclk_max_mhz != BC_NONE) {
+            if (!INR(t->mclk_max_mhz, t->r_mclk)) BAD("memory clock (highest) %d MHz (outside the driver's range, or no range reported)", t->mclk_max_mhz);
+            else KEEP("mclk_max_mhz", "memory clock (highest)", "MHz", t->mclk_max_mhz, 0);
+        }
+        if (t->mclk_min_mhz != BC_NONE) {
+            if (!INR(t->mclk_min_mhz, t->r_mclk)) BAD("memory clock (lowest) %d MHz (outside the driver's range, or no range reported)", t->mclk_min_mhz);
+            else if (hi != BC_NONE && t->mclk_min_mhz > hi) BAD("memory clock (lowest) %d MHz (above the highest, %d MHz)", t->mclk_min_mhz, hi);
+            else KEEP("mclk_min_mhz", "memory clock (lowest)", "MHz", t->mclk_min_mhz, 0);
+        }
+    }
+    /* RDNA 3: the lowest and highest core clock (SRS never sets them) */
+    if (t->sclk_max_mhz != BC_NONE) {
+        if (!INR(t->sclk_max_mhz, t->r_sclk_abs)) BAD("core clock (highest) %d MHz (outside the driver's range, or no range reported)", t->sclk_max_mhz);
+        else KEEP("sclk_max_mhz", "core clock (highest)", "MHz", t->sclk_max_mhz, 0);
+    }
+    if (t->sclk_min_mhz != BC_NONE) {
+        if (!INR(t->sclk_min_mhz, t->r_sclk_abs)) BAD("core clock (lowest) %d MHz (outside the driver's range, or no range reported)", t->sclk_min_mhz);
+        else if (t->sclk_max_mhz != BC_NONE && t->sclk_min_mhz > t->sclk_max_mhz) BAD("core clock (lowest) %d MHz (above the highest, %d MHz)", t->sclk_min_mhz, t->sclk_max_mhz);
+        else KEEP("sclk_min_mhz", "core clock (lowest)", "MHz", t->sclk_min_mhz, 0);
+    }
+#undef BAD
+#undef KEEP
+#undef INR
+    *nc = bad ? 0 : k;
+    return bad ? -1 : 0;
+}
+
+void bp_carry_text(const bp_carry *c, int nc, char *b, size_t n)
+{
+    size_t o = 0;
+    int i;
+    if (n) b[0] = 0;
+    for (i = 0; i < nc && o < n; i++)
+        o += (size_t)snprintf(b + o, n - o, c[i].sign ? "%s%s %+d %s" : "%s%s %d %s", i ? ", " : "", c[i].what, c[i].value, c[i].unit);
 }
 
 int bp_power_ok(int want, int got, int default_w, int max_w)
 {
     if (got == BC_NONE || want == BC_NONE) return 0;
     if (got == want) return 1;
-    if (default_w == BC_NONE || want <= default_w || got > want || (max_w != BC_NONE && got > max_w)) return 0;
-    return want - got <= (default_w + 99) / 100 + 1 && got >= default_w;
+    if (default_w == BC_NONE || want <= default_w || got > want || got < default_w || (max_w != BC_NONE && got > max_w)) return 0;
+    /* above the message limit M the card keeps M * floor(want * 100 / M) / 100 W (whole watts): less than one step
+       (M / 100, plus a watt of rounding) below want, and never below M, so M / 100 <= got / 100 */
+    return 100LL * (want - got) < (long long)got + 100;
 }
 
 int bp_restore(const bc_card *now, const bc_card *before, const bp_limits *L, const bp_plan *p, bp_plan *r,
@@ -249,6 +344,7 @@ int bp_restore(const bc_card *now, const bc_card *before, const bp_limits *L, co
 #define SKIP(what) do { if (o < n) o += (size_t)snprintf(skipped + o, n - o, "%s%s", o ? ", " : "", what); } while (0)
     if (p->want_mclk != BC_NONE) {
         if (before->mclk_max_mhz == BC_NONE) SKIP("memory clock (not known before)");
+        else if (now->mclk_min_mhz != BC_NONE && before->mclk_max_mhz < now->mclk_min_mhz) SKIP("memory clock (its earlier value is below the card's lowest memory clock now)");
         else if (HAVE(now->r_mclk) && before->mclk_max_mhz >= now->r_mclk[0] && before->mclk_max_mhz <= now->r_mclk[1]) { w.has_mclk = 1; w.mclk_max_mhz = before->mclk_max_mhz; }
         else SKIP("memory clock (its earlier value is outside the driver's range)");
     }

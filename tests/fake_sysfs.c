@@ -9,14 +9,18 @@
  *   ROOT/.../pp_od_clk_voltage   the OverDrive table, as amdgpu's SMU 14 code does it (smu_v14_0_2_ppt.c, Linux 7.4):
  *                                "vo N", "s N" (RDNA 4 offset), "s 0|1 N" (RDNA 3), "m 0|1 N" are checked against
  *                                OD_RANGE (EINVAL outside) and STAGED - and the file shows the staged table at once,
+ *                                "m 0|1 N" exactly as the kernel does it: the value inside OD_RANGE is ASSIGNED
+ *                                first, then a lowest memory clock above the highest is refused (EINVAL) - and the
+ *                                assigned value stays in the staged table (smu_v14_0_2_od_edit_dpm_table),
  *                                as the driver prints its staged table; "c" commits it (the committed table is kept
  *                                next to it as pp_od_clk_voltage.committed, for the tests); "r" stages the factory
  *                                table (pp_od_clk_voltage.factory, else offsets 0) and commits at once (the driver
  *                                falls through to the commit), and also drops a power limit above the factory one;
  *                                anything else is EINVAL
  *   ROOT/.../hwmon/hwmonN/power1_cap   microwatts; the driver keeps whole watts (it divides by 1000000) inside
- *                                power1_cap_min .. _max (EINVAL outside); above power1_cap_default SMU 14 keeps a
- *                                whole percent of it: factory * (100 + floor(W * 100 / factory) - 100) / 100 watts
+ *                                power1_cap_min .. _max (EINVAL outside); above the firmware's message limit
+ *                                (MsgLimits.Power, not shown in sysfs; this fake takes power1_cap_default for it)
+ *                                SMU 14 keeps a whole percent of THAT limit: M * (100 + floor(W * 100 / M) - 100) / 100
  * and writes one line per write to FAKE_SYSFS_LOG: "PATH-UNDER-ROOT<TAB>TEXT<TAB>ok|EINVAL|...". Any other write-open
  * under ROOT/sys is refused (EACCES, like a read-only kernel file) and logged as DENIED. A write-open of a REAL /sys,
  * /proc/sys or /dev path (anything but /dev/null) is refused and logged as BLOCKED: a safety net, the tests fail on it.
@@ -28,6 +32,9 @@
  * stored), reject-cap (power1_cap writes fail with EIO), suspend-after-N (after N writes the card's
  * power/runtime_status says "suspended"), change-id-after-N (after N writes the card's device id reads 0x7551: another
  * card at the same address). FAKE_SYSFS_DELAY_MS slows every write down (one-writer and SIGTERM tests).
+ * FAKE_SYSFS_FOREIGN="N:COMMAND" is another program staging COMMAND (such as "vo -150" or "m 0 1450") in the card's
+ * OverDrive table after the service's N-th write (0 = before its first), through the same driver rules; it is logged
+ * with the result "foreign ok" (or "foreign EINVAL": amdgpu may still have assigned it, see "m" above).
  *
  * Test code only (built by make test-burnerd into DIST/test); never installed, never shipped.
  *
@@ -334,7 +341,11 @@ static int od_write(const char *path, const char *buf, size_t len)
         a = strtol(cmd + 2, &e, 10);
         b = strtol(e, NULL, 10);
         if (!x.rmclk || (a != 0 && a != 1) || b < x.r_mclk[0] || b > x.r_mclk[1] || fault("reject-mclk")) rc = EINVAL;
-        else rc = stage(path, t, a ? S_MMAX : S_MMIN, b);
+        else if (!(rc = stage(path, t, a ? S_MMAX : S_MMIN, b))) {
+            /* the kernel: UclkFmin / UclkFmax assigned, THEN "UclkFmin is bigger than UclkFmax" refused - the value stays */
+            long lo = a ? x.v[S_MMIN] : b, hi = a ? b : x.v[S_MMAX];
+            if (x.have[S_MMIN] && x.have[S_MMAX] && lo > hi) rc = EINVAL;
+        }
     } else rc = EINVAL;
     free(t);
     return rc;
@@ -455,6 +466,23 @@ static int find_tracked(int fd)
     return -1;
 }
 
+/* FAKE_SYSFS_FOREIGN="N:COMMAND": another program stages COMMAND in the OverDrive table next to path (the table
+   itself, or the card's power1_cap: kind 2) once the service has made N writes */
+static int writes_done;
+static void foreign(const char *path, int kind, int done)
+{
+    static int used;
+    const char *f = getenv("FAKE_SYSFS_FOREIGN"), *c;
+    char od[700];
+    int rc;
+    if (used || !f || !(c = strchr(f, ':')) || atoi(f) != done) return;
+    used = 1;
+    snprintf(od, sizeof od, "%s", path);
+    if (kind == 2) { int up; for (up = 0; up < 3; up++) { char *sl = strrchr(od, '/'); if (sl) *sl = 0; } snprintf(od + strlen(od), sizeof od - strlen(od), "/pp_od_clk_voltage"); }
+    rc = od_write(od, c + 1, strlen(c + 1));
+    logline(od, c + 1, strlen(c + 1), rc ? "foreign EINVAL" : "foreign ok");
+}
+
 ssize_t write(int fd, const void *buf, size_t n)
 {
     int k, rc;
@@ -469,8 +497,11 @@ ssize_t write(int fd, const void *buf, size_t n)
         const char *d = getenv("FAKE_SYSFS_DELAY_MS");
         if (d && atoi(d) > 0) { struct timespec ts = { 0, (long)atoi(d) * 1000000L }; nanosleep(&ts, NULL); }
     }
+    if (!writes_done) foreign(path, tracked[k].kind, 0);
     rc = tracked[k].kind == 1 ? od_write(path, buf, n) : cap_write(path, buf, n);
     logline(path, buf, n, rc ? strerror(rc) : "ok");
+    writes_done++;
+    foreign(path, tracked[k].kind, writes_done);
     {   /* suspend-after-N: the card goes to sleep after N writes */
         static int count;
         const char *f = getenv("FAKE_SYSFS_FAULT"), *at = f ? strstr(f, "suspend-after-") : NULL;

@@ -33,13 +33,17 @@ PrivateDevices=yes
 PrivateNetwork=yes
 IPAddressDeny=any
 RestrictAddressFamilies=AF_UNIX
-# Writes need the card's files under /sys, so ProtectKernelTunables= (which makes all of /sys read-only) is NOT set.
-# Instead only as much is opened as needed: /sys read-only, its device tree (where /sys/class/drm/cardN/device
-# points) writable, and the kernel's tunables under /proc read-only as ProtectKernelTunables= would make them.
+# Writes need the cards' own files under /sys, so ProtectKernelTunables= (which makes all of /sys read-only) is NOT
+# set. Instead all of /sys is read-only, and only the graphics cards' own device folders are writable: systemd resolves
+# each link /sys/class/drm/cardN/device once, when the service starts, to the card's folder in the PCI tree (its hwmon
+# folder, with power1_cap, is inside it); a card number with no card is skipped ("-"). Everything else under /sys stays
+# read-only: the other PCI devices, and the CPU, memory, ACPI (LNXSYSTM), PNP, PMU, IOMMU, platform and virtual
+# folders. (A card number that belongs to a firmware framebuffer, not a PCI card, makes that one platform folder
+# writable too; srs-burnerd writes only to AMD PCI cards.) A card that appears after the start is not writable until
+# the service starts again. systemd does not expand patterns such as pci* in these settings, hence the list.
+# The kernel's tunables under /proc are read-only as ProtectKernelTunables= would make them.
 ReadOnlyPaths=/sys /proc/sys /proc/sysrq-trigger -/proc/irq -/proc/acpi -/proc/fs -/proc/bus
-ReadWritePaths=/sys/devices
-# ... but not the CPU, memory, virtual and platform devices under it: only the PCI tree (where GPUs are) stays writable
-ReadOnlyPaths=-/sys/devices/system -/sys/devices/virtual -/sys/devices/platform -/sys/devices/software -/sys/devices/tracepoint
+ReadWritePaths=-/sys/class/drm/card0/device -/sys/class/drm/card1/device -/sys/class/drm/card2/device -/sys/class/drm/card3/device -/sys/class/drm/card4/device -/sys/class/drm/card5/device -/sys/class/drm/card6/device -/sys/class/drm/card7/device -/sys/class/drm/card8/device -/sys/class/drm/card9/device -/sys/class/drm/card10/device -/sys/class/drm/card11/device -/sys/class/drm/card12/device -/sys/class/drm/card13/device -/sys/class/drm/card14/device -/sys/class/drm/card15/device
 # its state folder (/var/lib/srs-burnerd, root's only), for the tuning session of a later 3.0 build
 StateDirectory=srs-burnerd
 StateDirectoryMode=0700

@@ -15,11 +15,16 @@
  *      "vo" in its table, and the file shows that staged table; only the commit "c" (or "r") reaches the card, so the
  *      commit's own answer is the authority. If a staging write or the commit fails, nothing reached the card: the
  *      service stages the values the file showed before back (staging only, no commit), so its own values do not
- *      wait in the driver for somebody else's commit, and says if that did not work;
+ *      wait in the driver for somebody else's commit, and says if that did not work. A REFUSED staging line is set
+ *      back too: amdgpu assigns a highest memory clock before it refuses one below the lowest. The file (the staged
+ *      table) decides what is set back and whether that worked. Right before the commit the table is read again:
+ *      "c" sends the driver's WHOLE staged table to the card, so SRS's own values must show as staged and every other
+ *      value in it must be inside SRS's limits; else nothing is committed ("foreign-value", SRS's lines set back).
+ *      A successful answer lists the other values the commit sent along ("also_committed");
  *   6. after a commit: the power limit is read again and, if the commit changed it (SMU 14 can), the earlier value is
  *      written back - through the planner's checks; a failed write-back is an error, never ignored;
- *   7. the read-back: every value must read as written (the power limit above the factory limit within the driver's
- *      one-percent step). A failure after the commit puts the earlier values back - only values inside the limits
+ *   7. the read-back: every value must read as written (the power limit above the factory limit up to one step of
+ *      the driver's whole percent lower: SMU 14 keeps it in whole percent of the firmware's message limit). A failure after the commit puts the earlier values back - only values inside the limits
  *      (a value below the floor that was on the card before, for example one set by LACT, is NOT written again).
  *      "Back to factory settings" is never undone: its failure says what state is known.
  * The answer lists every write, the values before and after, and why something was left as it is.
@@ -28,7 +33,8 @@
  * the commit and the power-limit check after a commit, the read-back of the voltage offset, ported to C for SRS. Tux
  * Burner is Copyright (C) 2026 Eugene Flanagin, a fork of PenguinBurner by jpietek; both GPL-3.0-or-later. Changes
  * from it: one lock around the whole request; the card named by PCI address and ids, held open; all values read back
- * (not only the voltage); a failed stage or commit is undone in the staged table; a later failure puts the earlier
+ * (not only the voltage); a failed stage or commit is undone in the staged table; no commit while the driver's table
+ * holds another value outside the limits; a later failure puts the earlier
  * values back; a power limit the commit reset and that cannot be written back is an error (Tux Burner only logged
  * it); several values in one commit in the design's order; writes are locked until the agreement is accepted.
  *
@@ -110,16 +116,19 @@ static int same_card(const wr_card *w, const bd_request *rq)
            c.sub_device == rq->sub_device;
 }
 
-/* one write of the kernel's own command text; 0 = the kernel took it, else errno (EHOSTDOWN: the card went to sleep) */
-static int write_one(const wr_card *w, int file, const char *text, wr_log *L)
+/* one write of the kernel's own command text; 0 = the kernel took it, else errno (EHOSTDOWN: the card is asleep, going
+   to sleep, or its power state cannot be read). *reached (may be NULL) = the text was handed to the driver */
+static int write_one(const wr_card *w, int file, const char *text, wr_log *L, int *reached)
 {
     int fd, err = 0, dir = file == BPF_OD ? w->d.dev : w->d.hw;
     size_t l = strlen(text);
     ssize_t r;
+    if (reached) *reached = 0;
     if (dir < 0) err = ENOENT;
     else if (bc_dirs_asleep(&w->d)) err = EHOSTDOWN;   /* checked right before every write: never wake it, never race it */
     else if ((fd = openat(dir, file == BPF_OD ? "pp_od_clk_voltage" : "power1_cap", O_WRONLY | O_CLOEXEC | O_NOCTTY | O_NOFOLLOW)) < 0) err = errno;
     else {
+        if (reached) *reached = 1;
         r = write(fd, text, l);
         if (r < 0) err = errno;
         else if ((size_t)r != l) err = EIO;
@@ -132,7 +141,7 @@ static int write_one(const wr_card *w, int file, const char *text, wr_log *L)
     bd_puts(L->o, ",\"text\":");
     bd_jstr(L->o, text);
     bd_puts(L->o, ",\"result\":");
-    bd_jstr(L->o, err == EHOSTDOWN ? "not written: the card is going to sleep" : err ? strerror(err) : "ok");
+    bd_jstr(L->o, err == EHOSTDOWN ? "not written: the card is asleep or going to sleep (or its power state cannot be read)" : err ? strerror(err) : "ok");
     bd_puts(L->o, "}");
     if (L->dn < sizeof L->done)
         L->dn += (size_t)snprintf(L->done + L->dn, sizeof L->done - L->dn, "%s%s%s", L->dn ? ", " : "", text, err ? " (refused)" : "");
@@ -172,23 +181,45 @@ static void mismatch(const bp_plan *p, const bc_card *g, char *m, size_t n)
 
 static int is_commit(const bp_write *w) { return w->file == BPF_OD && (!strcmp(w->text, "c") || !strcmp(w->text, "r")); }
 
-/* the plan's writes in order. *committed = a commit ("c" or "r") went through. After the commit the power limit is
-   checked and, if the commit changed it and the plan does not set it, written back through the planner's checks.
-   0 = all written; else a sentence in why */
+/* the plan's writes in order. *committed = a commit ("c" or "r") went through. *staged = how far the staged table may
+   differ from before: up to and including a refused staging write that reached the driver (amdgpu can keep part of a
+   refused value: it assigns a highest memory clock before refusing one below the lowest). Right before a commit (not
+   after "r", which replaces the table) the table is read again: SRS's own values must show as staged, and every
+   other value the commit sends along must be inside the limits; *nc / carry list those. After the commit the power
+   limit is checked and, if the commit changed it and the plan does not set it, written back through the planner's
+   checks. 0 = all written; -1 = a write failed; -3 = SRS did not commit because of what the table holds; why says */
 static int run_plan(const wr_card *w, const bd_request *rq, const bc_card *g, const bp_limits *L, const bp_plan *p, wr_log *Lg,
-                    int *committed, int *staged, char *why, size_t n)
+                    int *committed, int *staged, int *nc, bp_carry *carry, char *why, size_t n)
 {
-    int i, err, sets_power = 0;
+    int i, err, reached, sets_power = 0, resets = 0;
     *committed = 0;
     if (staged) *staged = 0;
-    for (i = 0; i < p->n; i++) if (p->w[i].file == BPF_POWER) sets_power = 1;
+    if (nc) *nc = 0;
+    for (i = 0; i < p->n; i++) {
+        if (p->w[i].file == BPF_POWER) sets_power = 1;
+        if (p->w[i].file == BPF_OD && !strcmp(p->w[i].text, "r")) resets = 1;
+    }
     for (i = 0; i < p->n; i++) {
         if (is_commit(&p->w[i]) && rq && !same_card(w, rq)) {   /* the identity once more, right before it counts */
             snprintf(why, n, "the card at PCI %s no longer reads as the card the request names; nothing was committed", rq->pci);
             return -1;
         }
-        if ((err = write_one(w, p->w[i].file, p->w[i].text, Lg))) {
-            if (err == EHOSTDOWN) snprintf(why, n, "the card is going to sleep (powered down by the kernel); \"%s\" was not written", p->w[i].text);
+        if (!strcmp(p->w[i].text, "c") && p->w[i].file == BPF_OD && !resets) {   /* "c" sends the whole staged table */
+            bc_card t;
+            bp_carry cc[BP_MAX_CARRY];
+            int k = 0;
+            char bad[600];
+            if (reread(w, &t) || t.asleep) { snprintf(why, n, "the card's table cannot be read right before the commit (is it going to sleep?); nothing was committed"); return -1; }
+            if (bp_carried(&t, L, p, 1, &k, cc, bad, sizeof bad)) {
+                snprintf(why, n, "right before the commit the driver's table holds something SRS will not commit: %s", bad);
+                return -3;
+            }
+            if (nc && carry) { *nc = k; memcpy(carry, cc, sizeof cc); }
+        }
+        err = write_one(w, p->w[i].file, p->w[i].text, Lg, &reached);
+        if (err) {
+            if (staged && reached && p->w[i].file == BPF_OD && !is_commit(&p->w[i])) *staged = i + 1;   /* it may have changed the table anyway */
+            if (err == EHOSTDOWN) snprintf(why, n, "the card is going to sleep (powered down by the kernel), or its power state cannot be read; \"%s\" was not written", p->w[i].text);
             else snprintf(why, n, "the driver refused \"%s\" (%s)", p->w[i].text, strerror(err));
             return -1;
         }
@@ -210,7 +241,7 @@ static int run_plan(const wr_card *w, const bd_request *rq, const bc_card *g, co
                     return -1;
                 }
                 if (g->cap_uw >= 0 && (g->cap_uw + 500000) / 1000000 == g->cap_w) snprintf(pp.w[0].text, sizeof pp.w[0].text, "%lld", g->cap_uw);
-                if ((err = write_one(w, BPF_POWER, pp.w[0].text, Lg))) {
+                if ((err = write_one(w, BPF_POWER, pp.w[0].text, Lg, NULL))) {
                     snprintf(why, n, "the commit changed the power limit and writing it back failed (%s)", strerror(err));
                     return -1;
                 }
@@ -224,21 +255,51 @@ static int run_plan(const wr_card *w, const bd_request *rq, const bc_card *g, co
     return 0;
 }
 
-/* nothing was committed: the staged table goes back to what the file showed before (staging only, no commit), so
-   SRS's values do not wait in the driver for the next commit by any program. Returns 0 = done; else why it failed */
+/* nothing was committed: every line of the staged table that SRS touched (the first `staged` writes of p, a refused
+   one included) goes back to what the file showed before - staging only, no commit - so SRS's values do not wait in
+   the driver for the next commit by any program. The file shows the staged table, so it decides: a line that already
+   shows its earlier value is not written, and after the writes every touched line must show it (a write the driver
+   refuses can still have set it: amdgpu assigns a memory clock before it checks it). 0 = done; else why it failed */
 static int stage_back(const wr_card *w, const bc_card *before, const bp_plan *p, int staged, wr_log *Lg, char *why, size_t n)
 {
-    int i, err;
+    int i, err, pass, want_m = 0, want_s = 0, want_v = 0;
+    bc_card t;
+    size_t o = 0;
     why[0] = 0;
     for (i = 0; i < staged && i < p->n; i++) {
-        char t[40];
         const char *x = p->w[i].text;
         if (p->w[i].file != BPF_OD) continue;
-        if (!strncmp(x, "m 1 ", 4) && before->mclk_max_mhz != BC_NONE) snprintf(t, sizeof t, "m 1 %d", before->mclk_max_mhz);
-        else if (!strncmp(x, "s ", 2) && before->sclk_off_mhz != BC_NONE) snprintf(t, sizeof t, "s %d", before->sclk_off_mhz);
-        else if (!strncmp(x, "vo ", 3) && before->vo_mv != BC_NONE) snprintf(t, sizeof t, "vo %d", before->vo_mv);
-        else { snprintf(why, n, "the earlier value for \"%s\" is not known", x); return -1; }
-        if ((err = write_one(w, BPF_OD, t, Lg))) { snprintf(why, n, "staging \"%s\" back failed (%s)", t, err == EHOSTDOWN ? "the card is going to sleep" : strerror(err)); return -1; }
+        if (!strncmp(x, "m 1 ", 4)) want_m = 1;
+        else if (!strncmp(x, "s ", 2)) want_s = 1;
+        else if (!strncmp(x, "vo ", 3)) want_v = 1;
+    }
+    if ((want_m && before->mclk_max_mhz == BC_NONE) || (want_s && before->sclk_off_mhz == BC_NONE) || (want_v && before->vo_mv == BC_NONE)) {
+        snprintf(why, n, "the earlier value of a line SRS staged is not known");
+        return -1;
+    }
+    for (pass = 0; pass < 2; pass++) {   /* pass 0: write what differs; pass 1: check */
+        int rd = reread(w, &t) || t.asleep;
+        struct { int on, now, was; const char *fmt; } L3[3] = {
+            { want_m, t.mclk_max_mhz, before->mclk_max_mhz, "m 1 %d" },
+            { want_s, t.sclk_off_mhz, before->sclk_off_mhz, "s %d" },
+            { want_v, t.vo_mv, before->vo_mv, "vo %d" } };
+        int k;
+        for (k = 0; k < 3; k++) {
+            char x[40];
+            if (!L3[k].on || (!rd && L3[k].now == L3[k].was)) continue;
+            snprintf(x, sizeof x, L3[k].fmt, L3[k].was);
+            if (pass == 0) {
+                if ((err = write_one(w, BPF_OD, x, Lg, NULL)) == EHOSTDOWN) { snprintf(why, n, "staging \"%s\" back failed (the card is going to sleep)", x); return -1; }
+            } else if (o < n)
+                o += (size_t)snprintf(why + o, n - o, "%s%s", o ? "; " : "", rd ? "the table cannot be read again" : x);
+            if (pass == 1 && rd) break;
+        }
+    }
+    if (o) {
+        char t2[300];
+        snprintf(t2, sizeof t2, "%s", why);
+        snprintf(why, n, "the driver's table does not show the earlier values again (still to be staged back: %s)", t2);
+        return -1;
     }
     return 0;
 }
@@ -274,7 +335,8 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     char msg[1400], why[600], p[400];
     struct stat sb;
     wr_log L;
-    int lact, failed = 0, committed = 0, staged = 0, n, i, found = 0;
+    bp_carry carry[BP_MAX_CARRY];
+    int lact, failed = 0, committed = 0, staged = 0, nc = 0, rc, n, i, found = 0;
     o->n = 0;
     o->full = 0;
     memset(&L, 0, sizeof L);
@@ -326,7 +388,8 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     bd_jstr(o, before.card);
     bd_putf(o, ",\"method\":\"%s\",\"lact_running\":%s,\"override_lact\":%s,\"writes\":[", bd_method_name(rq->method),
             lact ? "true" : "false", want.override_lact ? "true" : "false");
-    if (run_plan(&W, rq, &before, &gt.limits, &plan, &L, &committed, &staged, why, sizeof why)) failed = 2;
+    rc = run_plan(&W, rq, &before, &gt.limits, &plan, &L, &committed, &staged, &nc, carry, why, sizeof why);
+    if (rc) failed = rc == -3 ? 3 : 2;
     bd_puts(o, "]");
     if (reread(&W, &after)) {
         if (!failed) { failed = 1; snprintf(why, sizeof why, "the card cannot be read after the change"); }
@@ -349,9 +412,15 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
 #define ADD(...) do { if (l < sizeof msg) l += (size_t)snprintf(msg + l, sizeof msg - l, __VA_ARGS__); } while (0)
         if (!committed && !want.reset) {   /* nothing reached the card: only the staged table is set back */
             int sb_rc = stage_back(&W, &before, &plan, staged, &R, rwhy, sizeof rwhy);
-            l = (size_t)snprintf(msg, sizeof msg, "the change did not reach the card: %s. Nothing was committed, so the card runs what it ran before.", why);
+            if (failed == 3)
+                l = (size_t)snprintf(msg, sizeof msg, "SRS did not commit: %s. A commit sends the driver's whole table to the card, so SRS "
+                                     "does not commit a value outside its limits that it was not asked for (another program staged it "
+                                     "while SRS was writing). Nothing was committed, so the card runs what it ran before.", why);
+            else l = (size_t)snprintf(msg, sizeof msg, "the change did not reach the card: %s. Nothing was committed, so the card runs what it ran before.", why);
             if (!staged) { /* nothing was staged either */ }
-            else if (!sb_rc) ADD(" The values SRS had staged in the driver were set back to the ones it showed before (staged, not committed).");
+            else if (!sb_rc) ADD(" The lines SRS had staged in the driver (also a refused one: the driver can keep part of a refused value) "
+                                 "were set back to the values it showed before (staged, not committed)%s.",
+                                 failed == 3 ? "; the other program's value was left as it is" : "");
             else ADD(" Setting the staged values back did not work (%s): a value SRS staged may still wait in the driver and would take effect "
                      "at the next commit by any program (LACT, or SRS's \"back to factory settings\").", rwhy);
         } else if (want.reset) {   /* back to factory is never undone: say what is known */
@@ -361,7 +430,7 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                                  why, state, committed ? "" : " (the reset was not committed; these may be staged values)");
         } else {   /* committed, then something failed: the earlier values back, inside the limits only */
             bp_restore(&after, &before, &gt.limits, &plan, &back, skipped, sizeof skipped);
-            if (back.n) { int c2, s2; run_plan(&W, NULL, &after, &gt.limits, &back, &R, &c2, &s2, rwhy, sizeof rwhy); }
+            if (back.n) { int c2, s2; run_plan(&W, NULL, &after, &gt.limits, &back, &R, &c2, &s2, NULL, NULL, rwhy, sizeof rwhy); }
             if (reread(&W, &fin)) fin = after;
             mismatch(&back, &fin, left, sizeof left);
             l = (size_t)snprintf(msg, sizeof msg, "the card did not take the whole change: %s. Another program may be changing this card.", why);
@@ -371,15 +440,25 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         }
 #undef ADD
         bd_buf_free(&tmp);
-        bd_error(o, failed == 2 ? "write-failed" : "read-back", msg);
+        bd_error(o, failed == 3 ? "foreign-value" : failed == 2 ? "write-failed" : "read-back", msg);
         snprintf(ctx->log, sizeof ctx->log, "user %u: %s on %s (PCI %s) FAILED: %s; writes: %s; set back: %s", ctx->uid,
                  bd_method_name(rq->method), before.card, before.pci, why, L.dn ? L.done : "none", R.dn ? R.done : "none");
         goto out;
     }
     values(o, "before", &before);
     values(o, "after", &after);
-    bd_putf(o, ",\"changed\":%s,\"note\":", plan.n ? "true" : "false");
-    bd_jstr(o, plan.note);
+    bd_putf(o, ",\"changed\":%s,\"also_committed\":{", plan.n ? "true" : "false");
+    for (i = 0; i < nc; i++) { bd_puts(o, i ? "," : ""); bd_jint(o, carry[i].key, carry[i].value); }
+    bd_puts(o, "},\"note\":");
+    {   /* the plan's remark, and what the commit sent along: amdgpu's "c" sends the whole table, not only SRS's values */
+        char note[700], ct[400];
+        size_t l = (size_t)snprintf(note, sizeof note, "%s", plan.note);
+        bp_carry_text(carry, nc, ct, sizeof ct);
+        if (nc && l < sizeof note)
+            snprintf(note + l, sizeof note - l, "%sthe commit also sent the driver's other values as its table showed them, all inside SRS's "
+                     "limits: %s (already on the card, or staged by another program: the driver does not say which)", l ? "; " : "", ct);
+        bd_jstr(o, note);
+    }
     bd_puts(o, "}}\n");
     if (plan.n)
         snprintf(ctx->log, sizeof ctx->log, "user %u: %s on %s (PCI %s)%s: %s; read back as written", ctx->uid, bd_method_name(rq->method),
