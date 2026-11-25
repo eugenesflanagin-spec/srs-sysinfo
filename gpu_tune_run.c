@@ -1252,6 +1252,7 @@ int gtr_search(const gtr_opts *o)
         end_v[GTV_N], rc, have_part = 0, part = BS_NONE, running = 0, rpid = 0, keep_nomkdir = g_nomkdir, svc_last_try = 0;
     const char *ending = "completed", *failure = "";
     char final_result[200] = "none", summary[1200], end_sess[16] = "";
+    const char *sess_word;
     int wr;
     struct sigaction sa;
     std_fds();
@@ -1642,15 +1643,18 @@ int gtr_search(const gtr_opts *o)
        record, exit 1 - whether Stop came in the quiet wait after a failure, the step back or the final check itself */
     if (have_sug && !checked && x->c.final_s > 0) {
         const st_rec *lf = x->nrec && x->rec[x->nrec - 1].final ? &x->rec[x->nrec - 1] : NULL;
-        int temp = lf && !strcmp(lf->failure, "temperature-limit");
-        if (g_stop || temp || (lf && !strcmp(lf->failure, "stopped"))) {
+        int temp = lf && !strcmp(lf->failure, "temperature-limit"), stop = g_stop || (lf && !strcmp(lf->failure, "stopped"));
+        /* 3.0 triple check (the safer choice): the session lost (or the service gone) before the final check that was
+           asked for passed gives no more than Stop does - a partial suggestion at most (none when the service is gone) */
+        if (stop || temp || x->sess_lost || x->svc_gone) {
             have_part = 1;
             part = sug;
             have_sug = 0;
             snprintf(why, sizeof why, "the search %s before the final check of %+d %s passed, so it suggests nothing",
-                     temp ? "reached the temperature limit" : "was stopped", sug, x->a->unit);
+                     temp ? "reached the temperature limit" : stop ? "was stopped" : x->svc_gone ? "lost SRS's GPU service" :
+                     "lost its tuning session", sug, x->a->unit);
             /* the steps' own ending stays when they found a failure; otherwise the search ended without a verdict */
-            if (strcmp(ending, "failure")) { ending = "no-verdict"; failure = temp ? "temperature-limit" : "stopped"; }
+            if (strcmp(ending, "failure")) { ending = "no-verdict"; failure = temp ? "temperature-limit" : stop ? "stopped" : x->svc_gone ? "service-gone" : "session-ended"; }
         }
     }
     /* ---- the end: the session's start values back. A service found gone gets one last try (3.0 phase 6 review 3): when
@@ -1710,6 +1714,9 @@ int gtr_search(const gtr_opts *o)
             free(now);
         }
     }
+    /* the card's session at the end, in three words: held (this search's: returning, or still open - "yours"), none (no
+       session, or another user's), unknown (the card or the service could not be read) */
+    sess_word = !strcmp(end_sess, "returning") || !strcmp(end_sess, "yours") ? "held" : !strcmp(end_sess, "none") || !strcmp(end_sess, "other") ? "none" : "unknown";
     /* is the card back on its start values? The session's return said so, and the card reads them (each value known) */
     returned = end_ok && end_v[GTV_VO] != GTN_NONE && end_v[GTV_VO] == x->start_v[GTV_VO] &&
                (x->start_v[GTV_SCLK] == GTN_NONE || end_v[GTV_SCLK] == x->start_v[GTV_SCLK]) &&
@@ -1734,13 +1741,19 @@ int gtr_search(const gtr_opts *o)
     x->returned = returned;
     if (!returned) {
         size_t l = strlen(summary);
-        /* 3.0 triple check: "puts them back by itself" only while the service still holds a session for this card */
+        /* 3.0 triple check: "puts them back by itself" only while the service still holds this search's session for the
+           card (given up or returning, or still open after an end that got no answer); "nothing will" only when it
+           holds none (or another one); and "cannot tell" when the card or the service could not be read */
         snprintf(summary + l, sizeof summary - l, "; the card is NOT confirmed back on its start values: check it (burner status)%s",
                  x->svc_gone ? " - SRS's GPU service is not running, so nothing can put them back until it runs again (a restart of the PC gives "
                                "factory values, or LACT's)" :
-                 !strcmp(end_sess, "returning") ? " - SRS's GPU service is still putting them back by itself (after its quiet wait)" :
-                 " - SRS's GPU service holds no session for this card any more, so nothing will put them back by itself: put them back "
-                 "yourself (Try a setting, Go back to how it was..., or sysreport-search burner restore start)");
+                 !strcmp(sess_word, "held") ? " - SRS's GPU service still holds the search's session for this card, so it puts them back by "
+                                              "itself (after the session's timeout and its quiet wait)" :
+                 !strcmp(sess_word, "none") ? " - SRS's GPU service holds no session for this card any more, so nothing will put them back by "
+                                              "itself: put them back yourself (Try a setting, Go back to how it was..., or sysreport-search "
+                                              "burner restore start)" :
+                 " - SRS could not read whether SRS's GPU service still holds a session for this card, so it cannot say whether anything "
+                 "puts them back by itself");
     }
     if (x->stuck_pid && !reap_stuck(x, 5))
         say(x, "The step test (process %d) does not end even after SIGKILL: it is stuck in the graphics driver. Only a restart of the PC ends it.", x->stuck_pid);
@@ -1749,10 +1762,11 @@ int gtr_search(const gtr_opts *o)
     if (have_sug && (wr & GTR_RES_FAILED)) say(x, "Warning: the result record %s could not be written: the suggestion is not kept for SRS's profiles", x->resp);
     {
         char o1[40], o2[40], o3[40], o4[40], o5[48];
-        emit(x, "search_end", ",\"ending\":\"%s\",\"failure\":\"%s\"%s%s%s,\"checked\":%s,\"returned\":%s,\"service_gone\":%s,\"text\":%s%s%s", ending, failure,
+        emit(x, "search_end", ",\"ending\":\"%s\",\"failure\":\"%s\"%s%s%s,\"checked\":%s,\"returned\":%s,\"service_gone\":%s,\"card_session\":\"%s\",\"text\":%s%s%s",
+             ending, failure,
              oi(o1, sizeof o1, "last_good", have_good ? last_good : BS_NONE), oi(o2, sizeof o2, "suggestion", have_sug ? sug : BS_NONE),
              oi(o5, sizeof o5, "partial_suggestion", have_part ? part : BS_NONE), checked ? "true" : "false", returned ? "true" : "false",
-             x->svc_gone ? "true" : "false",
+             x->svc_gone ? "true" : "false", x->svc_gone ? "none" : sess_word,
              jq(q, sizeof q, summary), oi(o3, sizeof o3, "start_value", x->start_v[GTV_VO] == GTN_NONE ? BS_NONE : x->start_v[GTV_VO]),
              oi(o4, sizeof o4, "end_value", end_v[GTV_VO] == GTN_NONE ? BS_NONE : end_v[GTV_VO]));
     }

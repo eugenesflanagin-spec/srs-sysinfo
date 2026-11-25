@@ -339,10 +339,16 @@ static void on_event(sgui *S, const bs_event *e)
                      e->end_value == BS_NONE ? "nothing" : sv(v, sizeof v, e->end_value), sv(v2, sizeof v2, e->start_value));
             gtk_label_set_text(GTK_LABEL(S->status), t);
             cls(S->status, "burner-orange", 1);
-        } else {
+        } else {   /* 3.0 triple check: what puts the card back, as the runner read it at the end */
             snprintf(t, sizeof t, "The search has ended, but the card is NOT confirmed back on the values it had when it began (it reads %s, it "
-                     "had %s). Check it (Report, or sysreport-search burner status); SRS's GPU service puts them back by itself after its quiet "
-                     "wait if it can.", e->end_value == BS_NONE ? "nothing - is the card gone?" : sv(v, sizeof v, e->end_value), sv(v2, sizeof v2, e->start_value));
+                     "had %s). Check it (Report, or sysreport-search burner status). %s", e->end_value == BS_NONE ? "nothing - is the card gone?" :
+                     sv(v, sizeof v, e->end_value), sv(v2, sizeof v2, e->start_value),
+                     !strcmp(e->card_session, "held") ? "SRS's GPU service still holds the search's session, so it puts them back by itself "
+                                                         "after its quiet wait." :
+                     !strcmp(e->card_session, "none") ? "SRS's GPU service holds no session for this card any more, so nothing will put them "
+                                                         "back by itself: Try a setting, Go back to how it was... (or sysreport-search burner "
+                                                         "restore start)." :
+                     "SRS cannot tell whether anything puts them back by itself.");
             gtk_label_set_text(GTK_LABEL(S->status), t);
             cls(S->status, "burner-orange", 1);
         }

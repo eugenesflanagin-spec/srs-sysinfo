@@ -178,6 +178,9 @@ typedef struct {
     int partial, have_partial;      /* search_end: the partial suggestion after Stop or the temperature limit (7.s (d)):
                                        NOT checked by the final check, and not a suggestion (have_suggestion stays 0) */
     int start_value, end_value;     /* search_end: what the card read at the start and at the end (BS_NONE = not known) */
+    char card_session[16];          /* search_end (3.0 triple check): does SRS's GPU service still hold a session for the
+                                       card at the end: "none" (nothing puts it back by itself), "held" (it is still being
+                                       put back / given up), "unknown" (SRS could not read it); "" = an older runner */
     char run[64], card[16];
 } bs_event;
 /* one line -> e. 1 = an event SRS knows; 0 = not one (broken, too long, unknown) */
