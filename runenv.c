@@ -16,7 +16,7 @@
  *            programs started from a snap's terminal). meta/snap.yaml says "confinement: classic" for a snap that is
  *            not sandboxed; that one is named but has no limits.
  *
- * Everything is read-only. Tests: SRS_TEST_RUNENV_ROOT names a folder that stands for "/" (proc/cpuinfo,
+ * Everything is read-only. Tests: with SRS_TESTING=1, SRS_TEST_RUNENV_ROOT names a folder that stands for "/" (proc/cpuinfo,
  * sys/class/dmi/id/..., .flatpak-info, cpuid-hv = the CPUID signature, environ = NAME=value lines read instead of
  * the real environment, exe = this program's path); with it set nothing of the real system is looked at
  * (tests/runenv-test.sh, tests/runenv_fixtures).
@@ -27,6 +27,7 @@
 #include <string.h>
 #include <strings.h>
 #include <unistd.h>
+#include <pthread.h>
 #include "runenv.h"
 
 #if defined(__x86_64__) || defined(__i386__)
@@ -34,10 +35,12 @@
 #define RUNENV_X86 1
 #endif
 
+/* the made-up "/" of a test: only with SRS_TESTING=1 beside it, so a stray SRS_TEST_RUNENV_ROOT in somebody's
+   environment cannot make SRS report a made-up machine */
 static const char *test_root(void)
 {
-    const char *r = getenv("SRS_TEST_RUNENV_ROOT");
-    return r && *r ? r : NULL;
+    const char *r = getenv("SRS_TEST_RUNENV_ROOT"), *t = getenv("SRS_TESTING");
+    return r && *r && t && !strcmp(t, "1") ? r : NULL;
 }
 
 /* first line of <root>/<path>, trimmed; 1 when read */
@@ -149,13 +152,14 @@ static void cpuid_hv(char *out, size_t sz)
 }
 
 /* CPUID signature -> name in plain words (NULL unknown: shown as "unknown kind, signature ...").
-   The signatures are the ones systemd's detect_vm_cpuid() lists (src/basic/virt.c); checked against it 2026-11-24. */
+   The signatures are the ones systemd's detect_vm_cpuid() lists (src/basic/virt.c; checked against it 2026-11-24),
+   plus VirtualBox's own "VBoxVBoxVBox" (shown when its paravirtualisation interface is not set to KVM or Hyper-V). */
 static const char *cpuid_name(const char *sig)
 {
     static const struct { const char *sig, *name; } t[] = {
         { "KVMKVMKVM", "KVM" }, { "Linux KVM Hv", "KVM" }, { "TCGTCGTCGTCG", "QEMU (emulated processor)" },
         { "VMwareVMware", "VMware" }, { "Microsoft Hv", "Microsoft Hyper-V" }, { "XenVMMXenVMM", "Xen" },
-        { "bhyve bhyve", "bhyve" }, { "ACRNACRNACRN", "ACRN" }, { "QNXQVMBSQG", "QNX Hypervisor" },
+        { "VBoxVBoxVBox", "VirtualBox" }, { "bhyve bhyve", "bhyve" }, { "ACRNACRNACRN", "ACRN" }, { "QNXQVMBSQG", "QNX Hypervisor" },
         { "SRESRESRESRE", "LMHS SRE" }, { "Apple VZ", "Apple Virtualization" }, { NULL, NULL } };
     int i;
     for (i = 0; t[i].sig; i++) if (!strncmp(sig, t[i].sig, strlen(t[i].sig))) return t[i].name;
@@ -224,6 +228,13 @@ static void detect_vm(srs_runenv *e)
     if (by_dmi) snprintf(e->vm_dmi, sizeof e->vm_dmi, "%s%s%s", vendor, *vendor && *product ? " " : "", product);
     /* Xen without the CPUID bit (paravirtual guests): the kernel names the hypervisor itself */
     rd1("/sys/hypervisor/type", hv_type, sizeof hv_type);
+    if (!strcmp(hv_type, "xen")) {
+        /* Xen's control domain (dom0) has the hypervisor flag and Xen's signature, but it is the host: it owns the
+           real hardware, so sensors, SMART and the rest read normally. /proc/xen/capabilities says "control_d" there. */
+        char caps[64] = "";
+        rd1("/proc/xen/capabilities", caps, sizeof caps);
+        if (strstr(caps, "control_d")) { e->xen_dom0 = 1; e->vm = 0; e->vm_dmi[0] = 0; return; }
+    }
     e->vm = e->vm_flag || *e->vm_cpuid || by_dmi || !strcmp(hv_type, "xen");
     if (!e->vm) return;
     if (by_dmi && by_cpuid && !strcmp(by_dmi, "QEMU"))
@@ -274,17 +285,20 @@ static void detect_sandbox(srs_runenv *e)
     e->sandbox = SRS_SB_SNAP;
 }
 
+static srs_runenv g_env;
+static pthread_once_t g_env_once = PTHREAD_ONCE_INIT;
+static void runenv_init(void)
+{
+    memset(&g_env, 0, sizeof g_env);
+    detect_vm(&g_env);
+    detect_sandbox(&g_env);
+}
+
+/* worked out once, also when two threads ask at the same moment (sections render on worker threads) */
 const srs_runenv *srs_runenv_get(void)
 {
-    static srs_runenv e;
-    static int done;
-    if (!done) {
-        memset(&e, 0, sizeof e);
-        detect_vm(&e);
-        detect_sandbox(&e);
-        done = 1;
-    }
-    return &e;
+    pthread_once(&g_env_once, runenv_init);
+    return &g_env;
 }
 
 const char *srs_runenv_notice(int which)

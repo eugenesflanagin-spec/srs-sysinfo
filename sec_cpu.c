@@ -1777,7 +1777,9 @@ static void s_hypervisor(srs_out *o)
                    e->vm_flag && *e->vm_cpuid ? "; " : "", *e->vm_cpuid ? "CPUID signature \"" : "", e->vm_cpuid, *e->vm_cpuid ? "\"" : "",
                    (e->vm_flag || *e->vm_cpuid) && *e->vm_dmi ? "; " : "", *e->vm_dmi ? "the machine's name (DMI)" : "");
             if (*e->vm_dmi) so_kv(o, "  machine name", C_GRAY, e->vm_dmi);
-        } else
+        } else if (e->xen_dom0)
+            so_kv(o, "Virtual machine", C_BLACK, "no: this is the real PC, as Xen's control domain (dom0); it has the real hardware");
+        else
             so_kv(o, "Virtual machine", C_BLACK, "no: this is the real PC (no hypervisor flag, no virtual machine name in DMI)");
         if (e->sandbox) so_kvf(o, "Sandbox", C_ORANGE, "yes: %s%s%s%s", e->sb_name, *e->sb_app ? " (" : "", e->sb_app, *e->sb_app ? ")" : "");
         else if (e->snap_classic) so_kvf(o, "Sandbox", C_BLACK, "no: a snap with classic confinement (%s), which is not sandboxed", e->sb_app);

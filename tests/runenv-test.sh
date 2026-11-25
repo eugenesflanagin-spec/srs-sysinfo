@@ -4,7 +4,7 @@
 #
 #   tests/runenv-test.sh SYSREPORT-SEARCH      (make test-bench passes the path)
 #
-# SAFETY: read-only, no root, nothing of the real system decides a result. SRS_TEST_RUNENV_ROOT names a folder built
+# SAFETY: read-only, no root, nothing of the real system decides a result. With SRS_TESTING=1, SRS_TEST_RUNENV_ROOT names a folder built
 # here that stands for "/": proc/cpuinfo, sys/class/dmi/id/{sys_vendor,product_name}, sys/hypervisor/type,
 # .flatpak-info, snap/.../meta/snap.yaml, and three files that replace what cannot be made up otherwise:
 #   cpuid-hv   the hypervisor's CPUID signature (the real CPUID is not asked in a test)
@@ -39,7 +39,7 @@ machine() {
     printf '%s\n' "$5" > "$R/sys/class/dmi/id/product_name"
     : > "$R/environ"
 }
-page() { OUT=$(SRS_TEST_RUNENV_ROOT=$R timeout 60 "$BIN" "-save=[$1]=STDOUT" 2>/dev/null); }   # stderr dropped: a loader notice (LD_PRELOAD of another word size) is not part of the report
+page() { OUT=$(SRS_TESTING=1 SRS_TEST_RUNENV_ROOT=$R timeout 60 "$BIN" "-save=[$1]=STDOUT" 2>/dev/null); }   # stderr dropped: a loader notice (LD_PRELOAD of another word size) is not part of the report
 # vm NAME EXPECTED-NAME ...machine args: the Hypervisor item names the virtual machine
 vm() {
     local n=$1 want=$2; shift 2
@@ -108,6 +108,24 @@ has 'how SRS knows +the processor.s hypervisor flag; CPUID signature "NewHyperNe
 machine wsl2 1 "Microsoft Hv" "" ""; mkdir -p "$R/proc/sys/kernel"; echo 6.6.87.2-microsoft-standard-WSL2 > "$R/proc/sys/kernel/osrelease"
 page hypervisor
 has '^Virtual machine +yes: Windows Subsystem for Linux 2, on Microsoft Hyper-V$' && ok "wsl2: named from the kernel's release name" || bad "wsl2: $(grep '^Virtual machine' <<<"$OUT")"
+machine vbox-sig 1 "VBoxVBoxVBox" "Acme" "Box"
+page hypervisor
+has '^Virtual machine +yes: VirtualBox$' && ok "vbox-sig: VBoxVBoxVBox alone names VirtualBox" || bad "vbox-sig: $(grep '^Virtual machine' <<<"$OUT")"
+# Xen's control domain: hypervisor flag, Xen's signature and DMI name, but it is the host
+machine xen-dom0 1 "XenVMMXenVMM" "Xen" "HVM domU"; mkdir -p "$R/sys/hypervisor" "$R/proc/xen"; echo xen > "$R/sys/hypervisor/type"; echo control_d > "$R/proc/xen/capabilities"
+page hypervisor
+has "^Virtual machine +no: this is the real PC, as Xen's control domain \(dom0\)" && ok "xen-dom0: control_d in /proc/xen/capabilities = the host, not a virtual machine" || bad "xen-dom0: $(grep '^Virtual machine' <<<"$OUT")"
+! has 'What is limited' && ok "xen-dom0: no limits list" || bad "xen-dom0: a limits list"
+page overview
+! has 'Running in a virtual machine' && ok "xen-dom0: no notice" || bad "xen-dom0: notice shown"
+machine xen-domu 1 "XenVMMXenVMM" "Xen" "HVM domU"; mkdir -p "$R/sys/hypervisor" "$R/proc/xen"; echo xen > "$R/sys/hypervisor/type"; : > "$R/proc/xen/capabilities"
+page hypervisor
+has '^Virtual machine +yes: Xen$' && ok "xen-domu: an empty capabilities file is a guest" || bad "xen-domu: $(grep '^Virtual machine' <<<"$OUT")"
+# the made-up root only counts together with SRS_TESTING=1
+machine no-flag 1 "KVMKVMKVM" "QEMU" "Standard PC (Q35 + ICH9, 2009)"
+OUT=$(SRS_TEST_RUNENV_ROOT=$R timeout 60 "$BIN" "-save=[hypervisor]=STDOUT" 2>/dev/null)
+if grep -qw hypervisor /proc/cpuinfo; then ok "(this PC is itself a virtual machine: the SRS_TESTING check is skipped)"
+else has '^Virtual machine +no: ' && ok "SRS_TEST_RUNENV_ROOT without SRS_TESTING=1 is ignored" || bad "seam without SRS_TESTING: $(grep '^Virtual machine' <<<"$OUT")"; fi
 machine xen-pv 0 "" "" ""; mkdir -p "$R/sys/hypervisor"; echo xen > "$R/sys/hypervisor/type"
 page hypervisor
 has '^Virtual machine +yes: Xen$' && ok "xen-pv: /sys/hypervisor/type alone names Xen" || bad "xen-pv: $(grep '^Virtual machine' <<<"$OUT")"

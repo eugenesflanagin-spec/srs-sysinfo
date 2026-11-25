@@ -19,6 +19,7 @@ typedef struct {
     char vm_cpuid[16];      /* x86: the hypervisor's CPUID signature, e.g. "KVMKVMKVM"; "" none */
     char vm_dmi[160];       /* "<sys_vendor> <product_name>" when it names a VM; "" otherwise */
     int  vm_flag;           /* /proc/cpuinfo has the "hypervisor" flag */
+    int  xen_dom0;          /* the Xen control domain: runs on a hypervisor but is the host with the real hardware; vm = 0 */
     int  sandbox;           /* SRS_SB_* */
     char sb_name[32];       /* "Flatpak", "Snap"; "" none */
     char sb_app[128];       /* Flatpak app id / snap name; "" unknown */
