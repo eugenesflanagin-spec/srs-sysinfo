@@ -551,7 +551,8 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
             pthread_mutex_unlock(&k->mu);
             if (hot >= c.limit_c) {
                 char m[200];
-                snprintf(m, sizeof m, "the GPU reached %.0f °C (limit %.0f °C); ended to protect it", hot, c.limit_c);
+                snprintf(m, sizeof m, "the GPU's %s temperature reached %.0f °C (limit %.0f °C); ended to protect it",
+                         sn.junction_c >= 0 ? "hotspot (junction)" : "edge", hot, c.limit_c);
                 w_note(k, GBS_ABORTED, "%s", m);
                 abort_run(run, GBE_TEMP, m);
             }

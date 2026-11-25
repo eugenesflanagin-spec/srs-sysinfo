@@ -85,6 +85,11 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
         return -1;
     }
     if (past(a, c->start, c->stop)) { snprintf(why, n, "the last value (%+d %s) must not come before the start (%+d %s)", c->stop, a->unit, c->start, a->unit); return -1; }
+    if (b->crash == BS_UNKNOWN) {   /* its value cannot be read: no value is known to be safe from it */
+        snprintf(why, n, "an earlier search did not finish, and SRS cannot read at which value (its note is damaged). Forget that step "
+                 "first (it was not proven safe): burner search forget-crash, or Forget this step... on the page");
+        return -1;
+    }
     if (b->crash != BS_NONE) {   /* a step that never finished: stop one step before it */
         int before = b->crash - a->dir * c->step;
         if (past(a, c->stop, before)) c->stop = before;
@@ -131,6 +136,9 @@ const char *bs_failure_words(const char *f)
         { "not-started", "the test could not start (no verdict)" }, { "setup-error", "the test did not run as asked (no verdict)" },
         { "session-ended", "SRS's GPU service ended the session (no verdict)" }, { "refused", "refused by SRS's GPU service (a limit)" },
         { "apply-failed", "the value could not be set (no verdict)" },
+        { "other-card-reset", "a GPU reset of another card (no verdict)" },
+        { "service-restarted", "SRS's GPU service restarted (no verdict)" },
+        { "service-gone", "SRS's GPU service stopped running (no verdict)" },
     };
     size_t i;
     for (i = 0; f && i < sizeof t / sizeof t[0]; i++) if (!strcmp(f, t[i].k)) return t[i].w;
@@ -186,6 +194,10 @@ void bs_judge(const bs_step_in *in, bs_step_out *o)
         else out_set(o, BSV_FAIL, "runtime-error", "the test ended early with an error: %s", reason[0] ? reason : "(no details)");
         return;
     }
+    /* the runner ended the test itself for these: its signal or its deadline is not this card's crash or hang */
+    if (in->svc_gone) { out_set(o, BSV_NOVERDICT, "service-gone", "SRS's GPU service stopped running during the step; nothing can put the card back until it runs again", NULL); return; }
+    if (in->svc_restarted) { out_set(o, BSV_NOVERDICT, "service-restarted", "SRS's GPU service restarted during the step, so its reset watch missed what came before", NULL); return; }
+    if (in->svc_other) { out_set(o, BSV_NOVERDICT, "other-card-reset", "SRS's GPU service saw a GPU reset of another card during the step: no verdict for this card", NULL); return; }
     if (in->timed_out) { out_set(o, BSV_FAIL, "timeout", "the test did not finish in time and was ended (the GPU may have hung)", NULL); return; }
     /* the runner ended the test itself for these two: its signal is not a crash */
     if (in->session_lost) { out_set(o, BSV_NOVERDICT, "session-ended", "SRS's GPU service ended the search's tuning session; it puts the start values back itself", NULL); return; }
@@ -196,7 +208,11 @@ void bs_judge(const bs_step_in *in, bs_step_out *o)
         out_set(o, BSV_FAIL, "crash", "the test program was ended by signal %s (it crashed)", b);
         return;
     }
-    if (ex == 15) { out_set(o, BSV_NOVERDICT, "temperature-limit", "the card reached the temperature limit: a cooling limit, not a stability verdict", NULL); return; }
+    if (ex == 15) {
+        out_set(o, BSV_NOVERDICT, "temperature-limit", "the card reached the temperature limit (%s): a cooling limit, not a stability verdict",
+                reason[0] ? reason : "no details");
+        return;
+    }
     if (ex == 12) { out_set(o, BSV_NOVERDICT, "not-started", "the test could not start: %s", reason[0] ? reason : "(no details)"); return; }
     if (ex == 0) {
         if (j && !strcmp(res, "pass")) { o->verdict = BSV_PASS; return; }
@@ -240,6 +256,7 @@ int bs_event_parse(const char *line, bs_event *e)
     char k[24] = "", vd[16] = "";
     size_t i;
     memset(e, 0, sizeof *e);
+    e->partial = BS_NONE;
     e->value = e->hot_c = e->power_w = e->clock_mhz = e->suggestion = e->last_good = e->start_value = e->end_value = BS_NONE;
     e->verdict = -1;
     e->gflops = e->step_t_s = -1;
@@ -271,6 +288,9 @@ int bs_event_parse(const char *line, bs_event *e)
     e->end_value = num_or(tj_key(line, "end_value"), BS_NONE);
     tj_text(tj_key(line, "run"), e->run, sizeof e->run);
     tj_text(tj_key(line, "card"), e->card, sizeof e->card);
+    tj_text(tj_key(line, "ending"), e->ending, sizeof e->ending);
+    e->ok = tj_true(tj_key(line, "ok"));
+    if (tj_num(tj_key(line, "partial_suggestion"), &e->partial)) e->have_partial = 1; else e->partial = BS_NONE;
     return 1;
 }
 
@@ -297,6 +317,7 @@ int bs_record_parse(const char *t, bs_record *r)
     if (tj_num(tj_key(t, "last_good"), &r->last_good)) r->have_good = 1; else r->last_good = BS_NONE;
     if (tj_num(tj_key(t, "suggestion"), &r->suggestion)) r->have_suggestion = 1; else r->suggestion = BS_NONE;
     r->checked = tj_true(tj_key(t, "checked"));
+    if (tj_num(tj_key(t, "partial_suggestion"), &r->partial)) r->have_partial = 1; else r->partial = BS_NONE;
     tj_text(tj_key(t, "ending"), r->ending, sizeof r->ending);
     tj_text(tj_key(t, "failure"), r->failure, sizeof r->failure);
     tj_text(tj_key(t, "summary"), r->summary, sizeof r->summary);

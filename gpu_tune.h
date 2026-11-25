@@ -233,6 +233,12 @@ int  gtune_lact_backup(void);
    has seen since it started plus its lost events (they count as resets of every card), *listening (may be NULL) =
    it hears the kernel's device events. 0 = read; -1 = the service could not be asked (*resets = -1) */
 int  gtune_svc_watch(const gtune_status *st, long *resets, int *listening);
+/* which card the service's resets since since_boot_s (seconds since the PC started, CLOCK_BOOTTIME) were about (one
+   gpu_reset_events request, every card): *mine = this card's plus those that name no card (events lost count for
+   every card), *others = another card's, *kept = how many events the service gave back (it keeps its last 64: when
+   that many come back, older ones of the window may be gone). 0 = read; -1 = the service could not be asked */
+#define GTUNE_SVC_EVENTS_KEPT 64    /* srs-burnerd keeps its last 64 reset events (burnerd_watch.h RW_MAXEV) */
+int  gtune_svc_events_since(const gtune_status *st, const char *pci, double since_boot_s, int *mine, int *others, int *kept);
 
 /* can "Go back to LACT's settings" run? Only while LACT runs AND its settings file names the profile in force
    (current_profile): SRS never guesses a profile name. 1 = yes; 0 = no, why says so in plain words */

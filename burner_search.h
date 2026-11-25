@@ -38,6 +38,7 @@
 #include <stddef.h>
 
 #define BS_NONE INT_MIN
+#define BS_UNKNOWN (INT_MIN + 1)    /* a step that never finished at a value SRS cannot read (a damaged marker or note) */
 #define BS_MAX_STEPS 128
 
 /* how the steps of an axis are judged (later axes add theirs; see the head of this file) */
@@ -78,7 +79,8 @@ typedef struct {
     int driver_lo, driver_hi;       /* the driver's own range (OD_RANGE) */
     int floor;                      /* SRS's GPU service's undervolt floor (its limits file; default -110 mV) */
     int suggest_floor;              /* the deepest value SRS suggests (-110 mV) */
-    int crash;                      /* a step that never finished in an earlier search (BS_NONE = none) */
+    int crash;                      /* a step that never finished in an earlier search (BS_NONE = none; BS_UNKNOWN = at a
+                                       value SRS cannot read: no search until it is forgotten) */
     int now;                        /* the card's value now (BS_NONE = not known) */
 } bs_bounds;
 
@@ -98,7 +100,11 @@ typedef struct {
     int signal;                     /* > 0: ended by this signal (a crash, or the runner's kill after the deadline) */
     int timed_out;                  /* the runner ended it after its deadline (planned seconds + grace) */
     int card_gone;                  /* the card was gone from /sys during or after the step */
-    int svc_resets;                 /* new resets SRS's GPU service saw (kernel device events) during the step */
+    int svc_resets;                 /* new resets SRS's GPU service saw for this card during the step (kernel device
+                                       events; its lost events and resets it could not pin on a card count here too) */
+    int svc_other;                  /* resets it saw only for another card (decision 7.s (c): no verdict, not a failure) */
+    int svc_restarted;              /* its reset count went down: the service restarted during the step (no verdict) */
+    int svc_gone;                   /* the service stopped answering the connection (no verdict; nothing can put the card back) */
     int kmsg_events;                /* the runner's own kernel-log events for this card during the step */
     int stopped;                    /* the user stopped the search */
     int session_lost;               /* SRS's GPU service ended the search's tuning session (it then returns by itself) */
@@ -108,7 +114,8 @@ typedef struct {
     int verdict;                    /* BSV_* */
     const char *failure;            /* a short word ("" = passed): compute-errors, kernel-reset, service-reset, no-answer,
                                        device-lost, runtime-error, timeout, crash, card-gone, temperature-limit, stopped,
-                                       not-started, setup-error, session-ended, refused, apply-failed */
+                                       not-started, setup-error, session-ended, refused, apply-failed, other-card-reset,
+                                       service-restarted, service-gone */
     char detail[300];               /* plain words */
     long errors, iterations;
     double seconds, gflops;         /* the step test's own numbers (-1 = not given) */
@@ -142,6 +149,10 @@ typedef struct {
     char failure[24], detail[300], text[300];
     int suggestion, have_suggestion, checked, last_good, have_good;
     int returned;                   /* search_end: the card is confirmed back on its start values (1), not confirmed (0) */
+    char ending[24];                /* search_end: completed, failure, limit, no-verdict, not-started ("" = not given) */
+    int ok;                         /* step_back, session_end: it worked */
+    int partial, have_partial;      /* search_end: the partial suggestion after Stop or the temperature limit (7.s (d)):
+                                       NOT checked by the final check, and not a suggestion (have_suggestion stays 0) */
     int start_value, end_value;     /* search_end: what the card read at the start and at the end (BS_NONE = not known) */
     char run[64], card[16];
 } bs_event;
@@ -153,6 +164,7 @@ typedef struct {
     char run[64], kind[24], started[32], card[16], name[96];
     int start, stop, step, seconds, steps_done;
     int have_good, last_good, have_suggestion, suggestion, checked;
+    int have_partial, partial;      /* the partial suggestion (7.s (d)), not checked */
     char ending[24], failure[24], summary[300];
 } bs_record;
 int bs_record_parse(const char *text, bs_record *r);   /* 1 = read */

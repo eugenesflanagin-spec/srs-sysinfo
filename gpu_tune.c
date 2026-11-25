@@ -96,6 +96,22 @@ static long long now_ms(void)
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+/* poll one descriptor until the deadline (now_ms() clock). A signal (Stop, Ctrl+C: SIGTERM / SIGINT without
+   SA_RESTART) does not count as the end of the wait: the request goes on until its deadline, so a Stop never turns
+   into a false "no answer" (3.0 phase 6 review). >0 ready, 0 the deadline passed, -1 an error */
+static int poll_until(struct pollfd *pf, long long end)
+{
+    for (;;) {
+        long long left = end - now_ms();
+        int r;
+        if (left <= 0) return 0;
+        r = poll(pf, 1, left > 60000 ? 60000 : (int)left);
+        if (r < 0 && errno == EINTR) continue;
+        if (r == 0 && now_ms() < end) continue;
+        return r;
+    }
+}
+
 /* One request line to the service, one answer line back (malloc'd in *reply, without the newline). The request texts
    are built only in this file: the two read questions (bd_ask), the one change request of gtune_send and the three
    session requests (gtune_session_*).
@@ -109,7 +125,7 @@ static int bd_send(const char *sock, const char *req, int wait_ms, char **reply)
     char *buf;
     size_t len = 0, want;
     long long end;
-    int fd, n, sent = 0;
+    int fd, sent = 0;
     *reply = NULL;
     if (strlen(sock) >= sizeof a.sun_path) return -1;
     if (stat(sock, &st) || !S_ISSOCK(st.st_mode)) return -1;
@@ -127,7 +143,7 @@ static int bd_send(const char *sock, const char *req, int wait_ms, char **reply)
         if (w < 0 && errno == EPIPE) break;   /* it may have answered before hanging up: read what is there */
         if (w < 0 && errno != EAGAIN && errno != EINTR) { close(fd); return sent ? -4 : -3; }
         pf.events = POLLOUT;
-        if ((n = (int)(end - now_ms())) <= 0 || poll(&pf, 1, n) <= 0) { close(fd); return sent ? -4 : -3; }
+        if (poll_until(&pf, end) <= 0) { close(fd); return sent ? -4 : -3; }
     }
     if (!(buf = malloc(BD_REPLY_MAX + 1))) { close(fd); return sent ? -4 : -3; }
     len = 0;
@@ -141,7 +157,7 @@ static int bd_send(const char *sock, const char *req, int wait_ms, char **reply)
         if (r == 0) break;
         if (errno != EAGAIN && errno != EINTR) break;
         pf.events = POLLIN;
-        if ((n = (int)(end - now_ms())) <= 0 || poll(&pf, 1, n) <= 0) break;
+        if (poll_until(&pf, end) <= 0) break;
     }
     close(fd);
     buf[len] = 0;
@@ -854,9 +870,14 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
             int pid, v;
             char run[64], when[40];
             if (gtr_running(&pid, run, sizeof run)) so_kvf(o, "  Search", C_ORANGE, "running (%s, process %d): the card is held until it ends", run, pid);
-            if (gtr_crash_get(g->pci, BS_AX_VOLTAGE, &v, when, sizeof when))
-                so_kvf(o, "  Last Search", C_RED, "did not finish: the step at %+d mV was running (began %s); the next search stops above it "
-                       "(burner search forget-crash forgets it)", v, when);
+            if (gtr_crash_get(g->pci, BS_AX_VOLTAGE, &v, when, sizeof when)) {
+                if (v == BS_UNKNOWN)
+                    so_kv(o, "  Last Search", C_RED, "did not finish, at a value SRS cannot read (its note is damaged); no search starts until it is "
+                          "forgotten (burner search forget-crash)");
+                else
+                    so_kvf(o, "  Last Search", C_RED, "did not finish: the step at %+d mV was running (began %s); the next search stops above it "
+                           "(burner search forget-crash forgets it)", v, when);
+            }
         }
         so_par(o);
     }
@@ -1889,6 +1910,32 @@ int gtune_svc_watch(const gtune_status *st, long *resets, int *listening)
     if (listening) *listening = l;
     free(line);
     return *resets >= 0 ? 0 : -1;
+}
+
+int gtune_svc_events_since(const gtune_status *st, const char *pci, double since_boot_s, int *mine, int *others, int *kept)
+{
+    char req[120], *line = NULL;
+    const char *ev, *e;
+    int i, s0 = since_boot_s > 0 ? (int)since_boot_s : 0;
+    *mine = *others = *kept = 0;
+    if (st->svc.state != GSD_RUNNING || !st->svc.socket[0]) return -1;
+    snprintf(req, sizeof req, "{\"method\":\"gpu_reset_events\",\"since_boot_s\":%d}\n", s0);
+    if (bd_send(st->svc.socket, req, BD_WAIT_MS * 3, &line) || !js_true(js_key(line, "ok"))) { free(line); return -1; }
+    ev = js_key(js_key(line, "result"), "events");
+    for (i = 0; (e = js_at(ev, i)); i++) {
+        char kind[24] = "", p2[20] = "";
+        double b = 0;
+        const char *bv = js_key(e, "boot_s");
+        (*kept)++;
+        if (bv) t_num(js_ws(bv), &b);
+        if (b < since_boot_s) continue;   /* the request takes whole seconds: the rest of that second is not this window's */
+        js_text(js_key(e, "kind"), kind, sizeof kind);
+        js_text(js_key(e, "pci"), p2, sizeof p2);
+        if (!p2[0] || !strcmp(kind, "events-lost") || !strcasecmp(p2, pci)) (*mine)++;   /* no card named: it counts for every card */
+        else (*others)++;
+    }
+    free(line);
+    return 0;
 }
 
 int gtune_session_outcome(const gtune_status *st, const char *pci, int wait_s, char *msg, size_t n)

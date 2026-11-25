@@ -25,7 +25,10 @@ struct kw {
     char buf[8192];              /* a text file's unfinished last line */
     size_t len;
     int nev, nother;
-    kw_event ev[KW_MAXEV];
+    kw_event ev[KW_MAXEV];       /* the newest events (the oldest is dropped when it is full) */
+    long total, noaddr;          /* every event taken; those that name no card (they count for every card) */
+    int ncard;
+    struct { char pci[16]; long n; } card[KW_MAXCARDS];   /* the events of each card, never capped */
     char other[KW_MAXOTHER][200];
     const char *otherp[KW_MAXOTHER];
 };
@@ -145,6 +148,18 @@ static const char *msg_of(const char *l)
     return p;
 }
 
+/* the uncapped counters: one more event of this card (pci "" = it names none) */
+static void count(kw *k, const char *pci)
+{
+    int i;
+    k->total++;
+    if (!pci[0]) { k->noaddr++; return; }
+    for (i = 0; i < k->ncard; i++) if (!strcmp(k->card[i].pci, pci)) { k->card[i].n++; return; }
+    if (k->ncard >= KW_MAXCARDS) { k->noaddr++; return; }   /* more cards than counted one by one: it counts for every card */
+    snprintf(k->card[k->ncard].pci, sizeof k->card[0].pci, "%s", pci);
+    k->card[k->ncard++].n = 1;
+}
+
 static void take_line(kw *k, const char *raw)
 {
     const char *m = msg_of(raw), *kind, *p;
@@ -188,7 +203,8 @@ static void take_line(kw *k, const char *raw)
     }
     /* a line that names no card (a program's lost context after a reset) belongs to the card of the event just before it */
     if (!pci[0] && last && last->pci[0] && kw_now() - k->t0 - last->t_s <= 10) snprintf(pci, sizeof pci, "%s", last->pci);
-    if (k->nev >= KW_MAXEV) return;
+    if (k->nev >= KW_MAXEV) { memmove(k->ev, k->ev + 1, sizeof k->ev[0] * (KW_MAXEV - 1)); k->nev--; }   /* keep the newest */
+    count(k, pci);
     e = &k->ev[k->nev++];
     memset(e, 0, sizeof *e);
     e->t_s = kw_now() - k->t0;
@@ -268,6 +284,26 @@ int kw_event_for(const kw_event *e, const char *pci)
     n = strlen(e->pci);                      /* NVIDIA's address has no function number: compare what the line gives */
     return !strncasecmp(e->pci, pci, n < strlen(pci) ? n : strlen(pci));
 }
+
+/* the same comparison as kw_event_for, on a counted address */
+static int pci_match(const char *have, const char *pci)
+{
+    size_t n = strlen(have), m = strlen(pci);
+    return !strncasecmp(have, pci, n < m ? n : m);
+}
+
+long kw_count_card(const kw *k, const char *pci)
+{
+    long c;
+    int i;
+    if (!k) return 0;
+    if (!pci || !pci[0]) return k->total;
+    c = k->noaddr;
+    for (i = 0; i < k->ncard; i++) if (pci_match(k->card[i].pci, pci)) c += k->card[i].n;
+    return c;
+}
+
+long kw_count_all(const kw *k) { return k ? k->total : 0; }
 
 void kw_summary(const kw *k, const char *pci, char *out, size_t n)
 {

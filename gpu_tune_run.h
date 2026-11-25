@@ -15,19 +15,26 @@
  *   3. the step deadline: the planned seconds + 5 s kernel-log tail + a 30 s grace; then it is ended (a hang);
  *   4. the card disappearing: its folder under /sys/class/drm checked every second (the driver lost it);
  *   5. the runner's OWN read of the kernel log (/dev/kmsg, kmsg_watch.c): ring timeouts, resets and device-lost lines
- *      that name this card (or no card) during the step. /dev/kmsg is readable by a normal user only when
- *      kernel.dmesg_restrict = 0; otherwise the search says so plainly and 1 (exit 14) and 5 are not available;
- *   6. SRS's GPU service's reset watch (the kernel's WEDGED device events, srs-burnerd): any new reset it reports
- *      during the step. It is also the source of the quiet wait;
- *   7. the service ending the search's tuning session (no verdict: it then returns to the start values by itself).
+ *      that name this card (or no card) during the step, counted without a cap. /dev/kmsg is readable by a normal user
+ *      only when kernel.dmesg_restrict = 0; otherwise the search says so plainly and 1 (exit 14) and 5 are not available;
+ *   6. SRS's GPU service's reset watch (the kernel's WEDGED device events, srs-burnerd), every 2 s: a new reset of this
+ *      card or a lost event (gpu_reset_events says which card; when SRS cannot tell, it counts as this card's). Only
+ *      another card's reset gives the step no verdict (design 7.s (c)); a count lower than before (the service
+ *      restarted) too. It is also the source of the quiet wait;
+ *   7. the service ending the search's tuning session (no verdict: it then returns to the start values by itself), or
+ *      no longer answering at all for about 15 s (no verdict: nothing can put the card back then, which is said plainly).
  * Not used: the system journal (needs a group the user may not be in, and a library), debugfs (root only).
  *
  * After a failure nothing is written until both reset watches were quiet for 15 s; then the card is stepped back to
  * the last value that passed (through the session), the final check runs at the suggestion, and the session ends with
- * "restore start": the card ends on the values it had when the search began. A runner that dies leaves that to the
- * service's automatic return. Before every step a marker is written to disk (fsync): a step that never finished (a
- * hard lock-up, a restart, a killed runner) is remembered per card, and every later search stops one step above it
- * until the user forgets it.
+ * "restore start": the card ends on the values it had when the search began. Stop skips the quiet wait, the step back
+ * and the final check: the session's return puts the start values back at once (the service itself waits for quiet
+ * after a reset). A runner that dies leaves that to the service's automatic return. Before every step a marker is
+ * written to disk (fsync) and removed only when the card is confirmed off that value (it passed, the step back
+ * worked, or the start values are confirmed back): a step that never finished (a hard lock-up, a restart, a killed
+ * runner, also in the wait after a failure) is remembered per card, and every later search stops one step above it
+ * until the user forgets it. A marker SRS cannot read is a step at an unknown value: no search until it is forgotten.
+ * The run record is written when the session opens and after every step ("ending":"unfinished"), then at the end.
  *
  * One search at a time (a lock in the user's state folder; SRS's GPU service also keeps one tuning session at a time
  * for every user). A card whose tuning session would have no automatic return is not searched.
@@ -39,7 +46,8 @@
  *
  * Tests: with SRS_TESTING=1 only, SRS_TEST_STEP_CMD=PROGRAM runs a stand-in instead of the step test (it gets the same
  * arguments, and SRS_BURNER_STEP=VALUE in its environment), SRS_TEST_STEP_NO_PCI=1 leaves --pci out (lavapipe has no
- * PCI address), SRS_TEST_SEARCH_QUIET_MS and SRS_TEST_SEARCH_GRACE_S shorten the quiet wait and the grace. In a test the
+ * PCI address), SRS_TEST_SEARCH_QUIET_MS and SRS_TEST_SEARCH_GRACE_S shorten the quiet wait and the grace,
+ * SRS_TEST_STEP_STUCK_S=N takes a step test the runner killed with SIGKILL for stuck in the driver for N s. In a test the
  * real step test runs only with SRS_GPU_SOFTWARE_ONLY=1 and SRS_TEST_KMSG set (a software renderer and a made-up
  * kernel log), and the runner reads the kernel log only from SRS_TEST_KMSG.
  *
@@ -64,14 +72,16 @@ typedef struct {
 } gtr_opts;
 
 void gtr_opts_default(gtr_opts *o, int axis);
-/* run one search. 0 = it found a suggestion (checked or not); 1 = it ended without one (or failed to put the card
-   back); 2 = it did not start (nothing was changed): why on standard error */
+/* run one search (plan_only: changes nothing, makes no file or folder, works while a search runs). 0 = it found a
+   suggestion (checked or not) and the card is back on its start values; 1 = it ended without one (or with only a
+   partial one), or the card is not confirmed back; 2 = it did not start (nothing was changed): why on standard error */
 int  gtr_search(const gtr_opts *o);
 /* is a search of this user running? 1 = yes (*pid, run id); 0 = no */
 int  gtr_running(int *pid, char *run, size_t rn);
-/* ask the running search to stop (it ends its step, waits for quiet and puts the card back). 0 = asked; -1 = none runs */
+/* ask the running search to stop (it ends its step at once; its session puts the start values back). 0 = asked; -1 = none runs */
 int  gtr_stop(void);
-/* a step that never finished in an earlier search of this card: 1 = there is one (*value, when it began) */
+/* a step that never finished in an earlier search of this card: 1 = there is one (*value, when it began; *value =
+   BS_UNKNOWN when its note cannot be read). forget: the marker only under the search lock (never a running search's) */
 int  gtr_crash_get(const char *pci, int axis, int *value, char *when, size_t wn);
 int  gtr_crash_forget(const char *pci, int axis);   /* 0 = forgotten (or there was none) */
 /* the folders (made when missing, mode 0700) */

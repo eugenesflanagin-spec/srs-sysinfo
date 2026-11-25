@@ -1203,7 +1203,6 @@ static void gpuburn_cb_cli(const gpuburn_snap *s, void *ud)
     }
 }
 
-static int kw_count_for(const kw *k, const char *pci);
 /* --watch-kernel: the engine asks this when the load has ended and before it saves the report and the history line.
    The seconds after the load ends are a known moment for hangs (the clocks change), so the log is watched a little
    longer; then: 1 and the summary when the kernel reported trouble with this run's card (the run is a failure). */
@@ -1220,7 +1219,7 @@ static int gpuburn_kernel_verdict(void *ud, int rc, const char *pci, char *msg, 
     while (ticks-- > 0 && !g_gpu_cancel) { struct timespec ts = { 0, 100000000L }; nanosleep(&ts, NULL); kw_poll(x->k); }
     kw_poll(x->k);
     x->judged = 1;
-    x->kev = kw_count_for(x->k, pci);
+    x->kev = (int)kw_count_card(x->k, pci);   /* uncapped: another card's flood of lines cannot hide this card's */
     kw_summary(x->k, pci, x->ksum, sizeof x->ksum);
     if (x->kev) {
         const kw_event *ev;
@@ -1287,10 +1286,10 @@ static void gbj_result(const gpuburn_cfg *c, const gpuburn_result *r, int code, 
     if (watch) {
         const kw_event *ev;
         const char *const *other;
-        int n = kw_events(k, &ev), no = kw_others(k, &other), first = 1, elsewhere = 0;
+        int n = kw_events(k, &ev), no = kw_others(k, &other), first = 1, elsewhere = (int)(kw_count_all(k) - kw_count_card(k, r->pci));
         fputs(",\"kernel_events\":[", f);
         for (i = 0; i < n; i++) {
-            if (!kw_event_for(&ev[i], r->pci)) { elsewhere++; continue; }   /* another card's trouble is not this run's */
+            if (!kw_event_for(&ev[i], r->pci)) continue;   /* another card's trouble is not this run's (counted, uncapped, above) */
             fprintf(f, "%s{\"t_s\":%.1f,\"kind\":\"%s\",\"pci\":", first ? "" : ",", ev[i].t_s, ev[i].kind);
             first = 0;
             if (ev[i].pci[0]) gbj_str(f, ev[i].pci); else fputs("null", f);
@@ -1307,15 +1306,6 @@ static void gbj_result(const gpuburn_cfg *c, const gpuburn_result *r, int code, 
     }
     fputs("}\n", f);
     fflush(f);
-}
-
-/* the kernel events of this run's card (another card's are not counted) */
-static int kw_count_for(const kw *k, const char *pci)
-{
-    const kw_event *ev;
-    int i, n = kw_events(k, &ev), c = 0;
-    for (i = 0; i < n; i++) c += kw_event_for(&ev[i], pci);
-    return c;
 }
 
 /* a PCI address as the kernel writes it (0000:03:00.0), lower case in out: 1 ok */
@@ -1481,7 +1471,7 @@ static int cmd_gpu_burn(int argc, char **argv)
     if (jx.tty && !jx.nl) fputc('\n', stderr);
     if (jx.k && !jx.judged) {   /* nothing ran (not started): no wait, but what the log said so far still counts */
         kw_poll(jx.k);
-        jx.kev = kw_count_for(jx.k, res.pci);
+        jx.kev = (int)kw_count_card(jx.k, res.pci);
         kw_summary(jx.k, res.pci, jx.ksum, sizeof jx.ksum);
         if (jx.kev) fprintf(stderr, "gpu-burn: FAIL - %s\n", jx.ksum);
     }
@@ -2006,12 +1996,12 @@ static int cmd_burner_events(int argc, char **argv)
    it changes the card only through srs-burnerd, inside one tuning session, step by step. ---- */
 #include "gpu_tune_run.h"
 
-static void burner_print_search_warning(void)
+static void burner_print_search_warning(FILE *f)
 {
     const char *head, *t;
     char b[3000];
     int i;
-    printf("\nBefore you start - read this:\n\n");
+    fprintf(f, "\nBefore you start - read this:\n\n");
     for (i = 0; (t = bs_warning_par(i, &head)); i++) {
         bw_list l;
         memset(&l, 0, sizeof l);
@@ -2019,8 +2009,9 @@ static void burner_print_search_warning(void)
         snprintf(l.it[0].title, sizeof l.it[0].title, "%s", head);
         snprintf(l.it[0].body, sizeof l.it[0].body, "%s", t);
         bw_text(&l, b, sizeof b, 100);
-        fputs(b, stdout);
+        fputs(b, f);
     }
+    fflush(f);
 }
 
 /* burner search undervolt [options] | stop | forget-crash [--pci ADDR] [--yes] */
@@ -2056,14 +2047,19 @@ static int cmd_burner_search(int argc, char **argv)
         "  --plan          show the values and limits, change nothing\n"
         "  --yes           start without the last question (the warning is still printed)\n"
         "  --events        one JSON line per event on standard output instead of text (the window's event stream)\n"
-        "  stop            ask the running search to stop: it ends its step, waits for quiet and puts the card back\n"
+        "  stop            ask the running search to stop: it ends its step at once and its tuning session puts the\n"
+        "                  card back on its start values (SRS's GPU service waits for quiet first after a GPU reset)\n"
         "  forget-crash    forget a step that never finished in an earlier search (the PC locked up or restarted, or\n"
         "                  the search was killed). Until then every search of that card stops one step above it\n"
         "One search at a time. Your one-time agreement must exist (burner agree). The search does not start on a card\n"
         "whose values SRS's GPU service could not put back by itself (burner status says why), and never changes\n"
         "the power limit, the clocks or the fans.\n"
-        "Exit codes: 0 a suggestion was found (checked or not), 1 the search ended without one, 2 it did not start\n"
-        "(nothing was changed: a wrong option, no agreement, cancelled, another search, no GPU service, ...).";
+        "After Stop or the temperature limit the result may give a partial suggestion: PARTIAL, not checked by the\n"
+        "final check (the search did not finish).\n"
+        "Exit codes: 0 a suggestion was found (checked or not) and the card reads its start values again, 1 the\n"
+        "search ended without one (or with only a partial one), or the card is not confirmed back on its start values,\n"
+        "2 it did not start (nothing was changed: a wrong option, no agreement, cancelled, another search, no GPU\n"
+        "service, ...).";
     gtr_opts o;
     char line[80], pci[16] = "", confirm[40] = "";
     int i, yes = 0, axis;
@@ -2073,7 +2069,7 @@ static int cmd_burner_search(int argc, char **argv)
         char run[64];
         if (!gtr_running(&pid, run, sizeof run)) { printf("No search is running.\n"); return 1; }
         if (gtr_stop()) { fprintf(stderr, "burner search stop: the search (process %d) could not be asked to stop\n", pid); return 1; }
-        printf("Asked the search %s (process %d) to stop. It ends its step, waits for quiet and puts the card back.\n", run, pid);
+        printf("Asked the search %s (process %d) to stop. It ends its step at once; its tuning session puts the card back on its start values.\n", run, pid);
         return 0;
     }
     if (!strcmp(argv[3], "forget-crash")) {
@@ -2090,8 +2086,13 @@ static int cmd_burner_search(int argc, char **argv)
         snprintf(pci, sizeof pci, "%s", st->gpu[idx].pci);
         free(st);
         if (!gtr_crash_get(pci, BS_AX_VOLTAGE, &v, when, sizeof when)) { printf("No unfinished step is noted for the card at PCI %s.\n", pci); return 0; }
-        printf("A step at %+d mV never finished on the card at PCI %s (it began %s). The PC locked up or restarted while it ran, or the\n"
-               "search was killed. It was NOT proven safe: forgetting it lets the next search test it again, which can crash the PC again.\n", v, pci, when);
+        if (v == BS_UNKNOWN)
+            printf("A step of an earlier search never finished on the card at PCI %s, at a value SRS cannot read (its note is damaged).\n"
+                   "No search of that card starts until it is forgotten. The value was NOT proven safe: forgetting it lets the next search\n"
+                   "test every value again, which can crash the PC again.\n", pci);
+        else
+            printf("A step at %+d mV never finished on the card at PCI %s (it began %s). The PC locked up or restarted while it ran, or the\n"
+                   "search was killed. It was NOT proven safe: forgetting it lets the next search test it again, which can crash the PC again.\n", v, pci, when);
         if (!bo.yes && (!burner_ask("Type yes to forget it (anything else keeps it): ", line, sizeof line) || strcmp(line, "yes"))) {
             if (!isatty(0)) fprintf(stderr, "burner search forget-crash: kept - run it in a terminal to be asked, or pass --yes\n");
             else puts("Kept.");
@@ -2154,7 +2155,7 @@ static int cmd_burner_search(int argc, char **argv)
         p.plan_only = 1;
         if (gtr_search(&p)) return 2;
     }
-    if (!o.events) burner_print_search_warning();
+    burner_print_search_warning(o.events ? stderr : stdout);   /* always (with --events on standard error: standard output is the event stream) */
     if (!yes) {
         if (!isatty(0)) { fprintf(stderr, "\nburner search: not started - run it in a terminal to be asked, or pass --yes. Nothing was changed.\n"); return 2; }
         if (!burner_ask("\nSave your work first. Type yes to start the search (anything else cancels): ", line, sizeof line) || strcmp(line, "yes")) {

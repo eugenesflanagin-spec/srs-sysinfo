@@ -15,6 +15,9 @@
 #   gone                 the made-up card disappears from FAKE_SYSFS_ROOT, then it waits (as a lost GPU would)
 #   svcreset             a GPU reset event for the card into SRS's GPU service's test feed (FAKE_UEVENTS), then passes
 #   kmsg                 a ring timeout line for the card into the made-up kernel log (SRS_TEST_KMSG), then passes
+#   kmsgother N          N ring timeout lines of ANOTHER card (0000:0c:00.0) into the made-up kernel log, then passes
+#   svcother             a GPU reset event of ANOTHER card (0000:0c:00.0) into the service's test feed, then passes
+#   ctlreason            exit 13 with a reason of 250 control characters (each one is six characters once escaped)
 #   floor N              writes voltage_floor_mv = N into the service's limits file (FAKE_LIMITS), then passes
 #   once                 passes the first time it runs at this value, then fails with wrong results (exit 11): a
 #                        value that passed during the search and fails its final check
@@ -49,7 +52,7 @@ case "$act" in
     exit)
         run_load
         case "$n" in 11) result fail 11 compute-errors 7 "7 wrong results" ;; 14) result fail 14 completed 0 "a GPU reset in the kernel log (ring-timeout)" ;;
-                     15) result ended-early 15 temperature-limit 0 "the GPU reached 95 C" ;; 10) result stopped 10 stopped 0 "" ;;
+                     15) result ended-early 15 temperature-limit 0 "the GPU's hotspot (junction) temperature reached 95 C (limit 95 C)" ;; 10) result stopped 10 stopped 0 "" ;;
                      12) result not-started 12 not-started 0 "no device" ;; 13) result ended-early 13 "${end:-runtime-error}" 0 "the GPU did not answer" ;;
                      *) ;; esac
         exit "$n" ;;
@@ -67,6 +70,21 @@ case "$act" in
         sample 0.5
         printf '3,9001,9000000000,-;amdgpu %s: [drm] *ERROR* ring gfx_0.0.0 timeout, signaled seq=1, emitted seq=3\n' "$pci" >>"$SRS_TEST_KMSG"
         run_load; result pass 0 completed 0 ""; exit 0 ;;
+    kmsgother)
+        sample 0.5
+        for ((k = 0; k < ${n:-40}; k++)); do
+            printf '3,%s,9000000000,-;amdgpu 0000:0c:00.0: [drm] *ERROR* ring gfx_0.0.0 timeout, signaled seq=1, emitted seq=3\n' "$((8000 + k))" >>"$SRS_TEST_KMSG"
+        done
+        run_load; result pass 0 completed 0 ""; exit 0 ;;
+    svcother)
+        sample 0.5
+        printf 'change@/devices/pci0000:00/0000:00:01.2/0000:0c:00.0/drm/card1|ACTION=change|DEVPATH=/devices/pci0000:00/0000:00:01.2/0000:0c:00.0/drm/card1|SUBSYSTEM=drm|WEDGED=none|SEQNUM=%s\n' \
+            "$RANDOM" >>"$FAKE_UEVENTS"
+        run_load; result pass 0 completed 0 ""; exit 0 ;;
+    ctlreason)
+        run_load
+        r=$(printf '\\u0001%.0s' $(seq 1 250))
+        result ended-early 13 runtime-error 0 "$r"; exit 13 ;;
     once)
         f=$(dirname "$FAKE_STEP_PLAN")/once.$v
         if [ -e "$f" ]; then run_load; result fail 11 compute-errors 5 "5 wrong results"; exit 11; fi

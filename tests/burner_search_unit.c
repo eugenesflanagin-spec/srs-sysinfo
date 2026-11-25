@@ -82,6 +82,13 @@ int main(void)
     b = B(-110, 0);
     bs_cfg_default(&c, BS_AX_VOLTAGE);
     CHECK(bs_check(&c, &b, 0, why, sizeof why), "... the start value itself never finished: refused");
+    b = B(-110, BS_UNKNOWN);
+    bs_cfg_default(&c, BS_AX_VOLTAGE);
+    CHECK(bs_check(&c, &b, 0, why, sizeof why) && strstr(why, "cannot read") && strstr(why, "forget-crash"),
+          "a step that never finished at a value SRS cannot read: no search until it is forgotten");
+    b = B(-110, BS_UNKNOWN);
+    bs_cfg_default(&c, BS_AX_VOLTAGE); c.start = -30; c.stop = -40;
+    CHECK(bs_check(&c, &b, 0, why, sizeof why), "... not even a short, shallow one");
 
     puts("== the judge: every way a step test ends");
     judge(0, J("pass", 0, "completed", 0), "", BSV_PASS, "exit 0 with a JSON result that says pass");
@@ -123,6 +130,32 @@ int main(void)
         in.stopped = 0; in.session_lost = 1;
         bs_judge(&in, &o);
         CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "session-ended"), "ended because the service ended the session: no verdict");
+        /* 7.s (c): another card's reset seen by the service is no verdict, not a failure; this card's own findings still fail */
+        memset(&in, 0, sizeof in); in.exit_code = -1; in.signal = 15; in.svc_other = 1;
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "other-card-reset"), "only another card's reset (the runner ended the test): no verdict, not a crash");
+        in.timed_out = 1;
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "other-card-reset"), "... nor a hang");
+        memset(&in, 0, sizeof in); in.exit_code = 11; in.json = J("fail", 11, "compute-errors", 7); in.svc_other = 1;
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_FAIL && !strcmp(o.failure, "compute-errors"), "another card's reset AND this card's wrong results: a failure");
+        memset(&in, 0, sizeof in); in.exit_code = 0; in.json = J("pass", 0, "completed", 0); in.svc_other = 1; in.svc_resets = 1;
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_FAIL && !strcmp(o.failure, "service-reset"), "this card's reset (or a lost event) seen by the service: a failure");
+        memset(&in, 0, sizeof in); in.exit_code = -1; in.signal = 15; in.svc_restarted = 1;
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "service-restarted"), "the service restarted during the step: no verdict");
+        in.svc_restarted = 0; in.svc_gone = 1;
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "service-gone") && strstr(o.detail, "nothing can put the card back"),
+              "the service stopped running: no verdict, and it says nothing can put the card back");
+        memset(&in, 0, sizeof in); in.exit_code = 15;
+        in.json = "{\"tool\":\"srs gpu-burn\",\"result\":\"ended-early\",\"exit\":15,\"end\":\"temperature-limit\",\"reason\":\"the GPU's hotspot (junction) temperature reached 95 C (limit 95 C)\"}";
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_NOVERDICT && strstr(o.detail, "hotspot (junction)"), "the temperature limit says which temperature (hotspot / junction)");
+        CHECK(!strcmp(bs_failure_words("other-card-reset"), "a GPU reset of another card (no verdict)") && strstr(bs_failure_words("service-gone"), "stopped running"),
+              "the new failure words have labels");
         memset(&in, 0, sizeof in); in.exit_code = 0; in.json = J("pass", 0, "completed", 0);
         bs_judge(&in, &o);
         CHECK(o.hot_c == 81 && o.power_w == 255 && o.clock_mhz == 3000 && o.gflops > 321 && o.errors == 0, "the step test's numbers are read (hottest, power, clock, speed)");
@@ -156,6 +189,12 @@ int main(void)
               e.start_value == 0 && e.end_value == BS_NONE, "search_end: not returned, the end value not known");
         CHECK(bs_event_parse("{\"event\":\"search_end\",\"t_s\":9,\"run\":\"u1\",\"ending\":\"no-verdict\",\"checked\":false}", &e) && !e.have_suggestion && !e.have_good,
               "search_end without a suggestion");
+        CHECK(bs_event_parse("{\"event\":\"search_end\",\"t_s\":1,\"run\":\"u1\",\"ending\":\"not-started\",\"failure\":\"\",\"checked\":false,\"text\":\"no session\"}", &e) &&
+              !strcmp(e.ending, "not-started") && !e.returned && !strcmp(e.text, "no session"), "search_end of a search that did not start: its ending is read");
+        CHECK(bs_event_parse("{\"event\":\"search_end\",\"t_s\":9,\"run\":\"u1\",\"ending\":\"no-verdict\",\"failure\":\"stopped\",\"last_good\":-50,\"partial_suggestion\":-30,\"checked\":false}", &e) &&
+              !e.have_suggestion && e.have_partial && e.partial == -30, "search_end after Stop: a partial suggestion, never the suggestion");
+        CHECK(bs_event_parse("{\"event\":\"step_back\",\"t_s\":9,\"run\":\"u1\",\"value\":-50,\"ok\":false,\"detail\":\"busy\"}", &e) && e.kind == BSE_BACK && !e.ok &&
+              !strcmp(e.detail, "busy"), "step_back that failed: ok false and why");
         CHECK(!bs_event_parse("{\"event\":\"nonsense\"}", &e) && !bs_event_parse("{\"event\":\"sample\"", &e) && !bs_event_parse("[1,2]", &e) && !bs_event_parse("", &e),
               "unknown, broken or empty lines are not events");
         CHECK(bs_record_parse("{\"format\":\"srs-burner-run\",\"run\":\"u1\",\"kind\":\"undervolt\",\"started\":\"2026-11-25T10:00:00\",\"card\":{\"pci\":\"0000:03:00.0\"},"
@@ -163,6 +202,8 @@ int main(void)
                               "\"ending\":\"failure\",\"failure\":\"compute-errors\",\"summary\":\"s\"}", &r) &&
               r.stop == -110 && r.have_suggestion && r.suggestion == -30 && r.checked && !strcmp(r.card, "0000:03:00.0"), "a run record's summary");
         CHECK(!bs_record_parse("{\"format\":\"srs-burner-result\",\"run\":\"u1\"}", &r), "a result record is not a run record");
+        CHECK(bs_record_parse("{\"format\":\"srs-burner-run\",\"run\":\"u2\",\"suggestion\":null,\"partial_suggestion\":-30,\"ending\":\"no-verdict\"}", &r) &&
+              !r.have_suggestion && r.have_partial && r.partial == -30, "a run record with a partial suggestion only");
     }
     {
         const char *head, *t;

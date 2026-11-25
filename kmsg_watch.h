@@ -13,8 +13,9 @@
 
 #include <stddef.h>
 
-#define KW_MAXEV 32
+#define KW_MAXEV 32               /* the events kept for showing (the newest; older ones are dropped) */
 #define KW_MAXOTHER 8
+#define KW_MAXCARDS 16            /* the cards counted one by one; events of more cards count for every card */
 
 typedef struct {
     double t_s;            /* seconds after the watch began, when the line was seen */
@@ -32,11 +33,17 @@ typedef struct kw kw;
 kw *kw_open(char *why, size_t wn);
 /* read what is new (never blocks); call a few times a second. Returns the number of events so far */
 int kw_poll(kw *k);
-/* the events seen so far; other: driver error lines that are not a known reset line (shown, not counted) */
+/* the events kept (the newest KW_MAXEV, oldest first); other: driver error lines that are not a known reset line
+   (shown, not counted) */
 int kw_events(const kw *k, const kw_event **ev);
 int kw_others(const kw *k, const char *const **lines);
 /* 1 when the event is about this card, or cannot be told apart from it (a line with no address, or pci is "") */
 int kw_event_for(const kw_event *e, const char *pci);
+/* how many events since the watch began were about this card (or named no card, or a card past the KW_MAXCARDS
+   counted ones): never capped, so a flood of another card's lines cannot hide this card's (3.0 phase 6 review).
+   pci "" or NULL = every event. kw_count_all: every event of every card */
+long kw_count_card(const kw *k, const char *pci);
+long kw_count_all(const kw *k);
 /* a short plain-English summary of the events of one card, for the result's reason ("" = none) */
 void kw_summary(const kw *k, const char *pci, char *out, size_t n);
 void kw_close(kw *k);

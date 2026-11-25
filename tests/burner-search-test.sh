@@ -159,6 +159,19 @@ for c in "exit 11|compute-errors|the step test's wrong results (exit 11)" "error
     expect "$what: $want" 0 failure "$want" -30 True -50
 done
 
+[ ! -e "$XDG_STATE_HOME/srs/burner-step-0000-03-00.0.json" ] && ok "after a failure, a step back and the return: no marker is left" || bad "a marker was left after a confirmed return"
+
+echo "== the kernel log: 40 ring timeouts of ANOTHER card, then one of this card (the runner's own reader is never blind)"
+fixture; start
+search "-40 kmsgother 40\n-60 kmsg\n"
+expect "40 other-card lines at -40 mV pass; this card's ring timeout at -60 mV fails it" 0 failure kernel-reset -30 True -50
+
+echo "== SRS's GPU service sees a reset of ANOTHER card: no verdict for that step (decision (c)), not a failure"
+fixture; start
+search "-50 svcother\n"
+expect "another card's reset during -50 mV: no verdict, nothing suggested" 1 no-verdict other-card-reset none False
+js "$REC" 'd["partial_suggestion"] is None' && ok "  ... and no partial suggestion (only after Stop or the temperature limit)" || bad "  ... partial after another card's reset"
+
 echo "== the card disappears during a step"
 fixture; start
 search "-60 gone\n"
@@ -166,6 +179,9 @@ expect "the card is gone from /sys: card-gone; -30 mV suggested but not checked 
 js "$REC" 'd["card_returned"] is False and "NOT confirmed back on its start values" in d["summary"]' && grep -q "NOT confirmed back" "$TMP/out.$N" && ok "  ... and it says plainly that the card is NOT confirmed back (exit 1)" || bad "  ... gone: returned/summary"
 js "$REC" 'd["final_check"] == "none" and d["card_at_end"]["voltage_offset_mv"] is None' && ok "  ... no final check, and no card to read at the end" || bad "  ... gone: $(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["final_check"], d["card_at_end"])' "$REC")"
 [ -f "$TMP/step.pids" ] && while read -r p; do kill -9 "$p" 2>/dev/null; done <"$TMP/step.pids"; : >| "$TMP/step.pids"
+grep -q '"value":-60' "$XDG_STATE_HOME/srs/burner-step-0000-03-00.0.json" 2>/dev/null && js "$REC" '[s["verdict"] for s in d["steps"]][-1] == "fail"' && ok "  ... the card was never confirmed off -60 mV: its marker stays (a lock-up there would be remembered)" || bad "  ... gone: no marker for -60 mV"
+fixture; start   # (the card is back in the made-up /sys)
+"$SRS" burner search forget-crash --yes >/dev/null 2>&1 && [ ! -e "$XDG_STATE_HOME/srs/burner-step-0000-03-00.0.json" ] && ok "  ... forgotten (forget-crash) for the next tests" || bad "  ... forget-crash after gone"
 
 echo "== endings without a verdict at -60 mV: no suggestion at all"
 for c in "exit 15|temperature-limit|the temperature limit (exit 15)" "exit 10|stopped|the step test stopped (exit 10)" \
@@ -175,7 +191,13 @@ for c in "exit 15|temperature-limit|the temperature limit (exit 15)" "exit 10|st
     fixture; start
     search "-60 $act\n"
     expect "$what: no verdict, nothing suggested" 1 no-verdict "$want" none False
+    case "$want" in
+        temperature-limit|stopped) js "$REC" 'd["partial_suggestion"] == -30' && grep -q "Partial suggestion: -30 mV - PARTIAL, not checked by the final check" "$TMP/out.$N" &&
+                                   grep -q "partial - not checked by the final check" "$TMP/out.$N" && ok "  ... a PARTIAL suggestion (-50 + 20 = -30 mV), labelled not checked; not the suggestion" || bad "  ... partial suggestion: $(grep -i partial "$TMP/out.$N")" ;;
+        *) js "$REC" 'd["partial_suggestion"] is None' && ok "  ... no partial suggestion either" || bad "  ... a partial suggestion after $want" ;;
+    esac
 done
+grep -q "hotspot (junction) temperature reached" "$RUNS/t$((N - 5)).json" 2>/dev/null && ok "the temperature limit says which temperature: the hotspot (junction)" || bad "temperature wording: $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["steps"][-1]["detail"])' "$RUNS/t$((N - 5)).json")"
 [ ! -f "$RESULTS/t$N.json" ] && ok "  ... no result record without a suggestion" || bad "  ... a result record was written"
 
 echo "== a failure where the margin leaves no undervolt"
@@ -199,7 +221,95 @@ search "-40 once\n-70 exit 11\n"
 expect "fails at -70, suggests -40, but -40 fails its final check: nothing suggested" 1 failure compute-errors none False
 js "$REC" '"FAILED" in d["final_check"]' && ok "  ... the run record says the final check FAILED" || bad "  ... final_check: $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["final_check"])' "$REC")"
 
-echo "== Stop: the search ends its step, puts the card back, suggests nothing"
+echo "== a step test's reason full of control characters: every event line stays valid JSON (shortened before escaping)"
+fixture; start
+search "-60 ctlreason\n"
+expect "exit 13 with 250 control characters as its reason: runtime-error" 0 failure runtime-error -30 True -50
+python3 -I -c 'import json,sys
+for l in open(sys.argv[1], "rb"):
+    json.loads(l.decode("utf-8", "strict"))
+json.load(open(sys.argv[2]))' "$RUNS/t$N.jsonl" "$REC" && ok "  ... every line of the event log and the run record parses" || bad "  ... a broken JSON line: $(python3 -I -c 'import json,sys
+for i, l in enumerate(open(sys.argv[1], "rb")):
+    try: json.loads(l)
+    except Exception as e: print(i, e, l[:120]); break' "$RUNS/t$N.jsonl")"
+
+# runner RUN-ID ARGS...: a search in the background (sets RPID, REC); its output in $TMP/out.RUN-ID
+runner() { local id=$1; shift; : >| "$TMP/step.log"; nice -n 19 "$SRS" burner search undervolt --yes --run-id "$id" --start -30 --to -80 "$@" >"$TMP/out.$id" 2>&1 & RPID=$!; REC=$RUNS/$id.json; }
+waitfor() { for i in $(seq 1 "${3:-300}"); do grep -q -- "$2" "$1" 2>/dev/null && return 0; sleep 0.1; done; return 1; }
+MK=$XDG_STATE_HOME/srs/burner-step-0000-03-00.0.json
+
+echo "== Stop during the quiet wait after a failure: prompt; no step back, the session's return puts the card back"
+fixture; start
+printf -- '-50 exit 11\n' >| "$TMP/plan"
+SRS_TEST_SEARCH_QUIET_MS=60000 runner stopq --seconds 1 --final-check 2 --final-load 1 --final-pause 1
+waitfor "$RUNS/stopq.jsonl" '"event":"quiet_wait"' && t0=$(date +%s%N) && "$SRS" burner search stop >/dev/null 2>&1
+wait "$RPID"; RC=$?; RPID=; t1=$(date +%s%N)
+[ $(( (t1 - t0) / 1000000 )) -lt 8000 ] && ok "Stop during a 60 s quiet wait: the search ended in $(( (t1 - t0) / 1000000 )) ms" || bad "Stop in the quiet wait took $(( (t1 - t0) / 1000000 )) ms"
+[ "$(writes | tr '|' '\n' | grep '^vo' | paste -sd' ')" = "vo -30 vo -40 vo -50 vo 0" ] && [ "$(vo)" = "0mV" ] && js "$REC" 'd["card_returned"] is True and d["ending"] == "failure" and d["checked"] is False' &&
+    ok "  ... no step back and no final check after Stop; the session's return put 0 mV back" || bad "  ... after Stop in the quiet wait: $(writes), $(vo)"
+[ ! -e "$MK" ] && ok "  ... confirmed back: no marker left" || bad "  ... a marker was left"
+
+echo "== Stop, then signals over and over while the search talks to SRS's GPU service: no false 'no answer'"
+fixture; start
+printf '' >| "$TMP/plan"
+runner sigs --seconds 4 --final-check 0
+waitfor "$TMP/step.log" . && sleep 0.5
+"$SRS" burner search stop >/dev/null 2>&1
+for i in $(seq 1 150); do kill -TERM "$RPID" 2>/dev/null || break; sleep 0.02; done
+wait "$RPID"; RC=$?; RPID=
+js "$REC" 'd["failure"] == "stopped" and d["card_returned"] is True' && [ "$(vo)" = "0mV" ] && ok "150 more SIGTERMs during the return: the return is confirmed, the card at 0 mV" || { bad "signals during the return: $(vo)"; tail -5 "$TMP/out.sigs"; }
+
+echo "== a lock-up in the quiet wait after a failure (the runner killed there): the marker and an unfinished run record stay"
+fixture; start
+printf -- '-50 exit 11\n' >| "$TMP/plan"
+SRS_TEST_SEARCH_QUIET_MS=60000 runner lock1 --seconds 1 --final-check 0
+waitfor "$RUNS/lock1.jsonl" '"event":"quiet_wait"'
+kill -9 "$RPID"; wait "$RPID" 2>/dev/null; RPID=
+grep -q '"value":-50' "$MK" 2>/dev/null && ok "killed in the quiet wait after -50 mV failed: the marker for -50 mV is still on disk" || bad "no marker after a kill in the quiet wait"
+js "$REC" 'd["ending"] == "unfinished" and [s["verdict"] for s in d["steps"]] == ["pass","pass","fail"] and d["last_good"] == -40' && ok "  ... and the run record says unfinished, with the steps up to then" || { bad "  ... run record after the kill"; head -c 600 "$REC"; }
+"$SRS" burner history | grep -q "not finished" && ok "  ... burner history shows it as not finished" || bad "  ... history"
+waitfree && [ "$(vo)" = "0mV" ] && ok "  ... SRS's GPU service put the start value back by itself" || bad "  ... after the kill: $(vo)"
+"$SRS" burner search forget-crash --yes >/dev/null 2>&1
+
+echo "== SRS's GPU service stops running during a step: the search ends, and says plainly that nothing can put the card back"
+fixture; start
+printf '' >| "$TMP/plan"
+runner gone1 --seconds 60 --final-check 0
+waitfor "$TMP/step.log" . && sleep 0.5
+kill -9 "$DPID"; wait "$DPID" 2>/dev/null; DPID=
+t0=$(date +%s)
+wait "$RPID"; RC=$?; RPID=; t1=$(date +%s)
+[ "$RC" = 1 ] && [ $((t1 - t0)) -lt 40 ] && js "$REC" 'd["ending"] == "no-verdict" and d["failure"] == "service-gone" and d["card_returned"] is False and d["partial_suggestion"] is None' &&
+    ok "the service killed: the search ended after $((t1 - t0)) s, no verdict (service-gone), not confirmed back (exit 1)" || { bad "service gone: exit $RC after $((t1 - t0)) s"; tail -6 "$TMP/out.gone1"; }
+grep -q "NOTHING can put the card back until it runs again" "$TMP/out.gone1" && grep -q "restart the PC: the card then starts on its factory values" "$TMP/out.gone1" &&
+    ! grep -q "puts them back by itself" "$TMP/out.gone1" && ok "  ... it says nothing can put the card back until the service runs again, and that a restart gives factory values" || { bad "  ... wording"; tail -8 "$TMP/out.gone1"; }
+grep -q '"value":-30' "$MK" 2>/dev/null && ok "  ... the card was never confirmed off -30 mV: the marker stays" || bad "  ... no marker after the service went away"
+fixture; start; waitfree   # (the service again: it gives the search's old session up and returns it)
+"$SRS" burner search forget-crash --yes >/dev/null 2>&1 && [ ! -e "$MK" ] || bad "  ... forget-crash after the service came back"
+
+echo "== SRS's GPU service restarts during a step (its reset count goes down): no verdict"
+fixture; start
+printf 'change@/devices/pci0000:00/0000:00:01.2/0000:0c:00.0/drm/card1|ACTION=change|DEVPATH=/devices/pci0000:00/0000:00:01.2/0000:0c:00.0/drm/card1|SUBSYSTEM=drm|WEDGED=none|SEQNUM=1\n' >>"$UEV"
+for i in $(seq 1 100); do python3 -I "$HERE/burnerd-client.py" ask "$SOCK" '{"method":"status"}' >"$TMP/s.json" 2>/dev/null; js "$TMP/s.json" 'd["result"]["reset_watch"]["resets"] >= 1' && break; sleep 0.1; done
+sleep 1.5   # (the service's quiet wait after that reset)
+printf '' >| "$TMP/plan"
+runner rst1 --seconds 12 --final-check 0
+waitfor "$TMP/step.log" . && sleep 2.5
+start   # a new service: its count starts at 0 again
+wait "$RPID"; RC=$?; RPID=
+js "$REC" 'd["steps"][0]["failure"] == "service-restarted" and d["ending"] == "no-verdict"' && ok "the count went from 1 to 0: the service restarted, the step has no verdict" || { bad "service restart: $(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["ending"], d["failure"], [s["failure"] for s in d["steps"]])' "$REC" 2>&1)"; tail -6 "$TMP/out.rst1"; }
+waitfree; "$SRS" burner search forget-crash --yes >/dev/null 2>&1
+
+echo "== a step test that does not end even after SIGKILL (stuck in the driver; test switch): no second GPU Burnin beside it"
+fixture; start
+SRS_TEST_STEP_STUCK_S=120 search "-60 hang\n" --final-check 2
+js "$REC" 'd["failure"] == "timeout" and "not finished" in d["final_check"] and d["steps"][-1]["failure"] == "not-started" and "does not end" in d["steps"][-1]["detail"]' &&
+    [ "$(cut -d' ' -f1 "$TMP/step.log" | paste -sd' ')" = "-30 -40 -50 -60" ] && ok "the hung step at -60 mV is kept as stuck: the final check did not start a second GPU Burnin" || { bad "stuck step: $(cut -d' ' -f1 "$TMP/step.log" | paste -sd' ')"; show; }
+grep -q "stuck in the graphics driver. Only a restart of the PC ends it" "$TMP/out.$N" && ok "  ... and it says so at the end" || bad "  ... no word about the stuck test"
+js "$REC" 'd["card_returned"] is True' && [ ! -e "$MK" ] && ok "  ... the session stayed open meanwhile: the card is confirmed back, no marker left" || bad "  ... stuck: not returned, or a marker left"
+[ -f "$TMP/step.pids" ] && while read -r p; do kill -9 "$p" 2>/dev/null; done <"$TMP/step.pids"; : >| "$TMP/step.pids"
+
+echo "== Stop: the search ends its step at once, its session puts the card back, suggests nothing"
 fixture; start
 printf '' >| "$TMP/plan"; : >| "$TMP/step.log"
 nice -n 19 "$SRS" burner search undervolt --yes --run-id stop1 --start -30 --to -80 --seconds 6 --final-check 0 >"$TMP/out.stop" 2>&1 &
@@ -222,7 +332,12 @@ sleep 0.5
 nice -n 19 "$SRS" burner search undervolt --yes --run-id busy1 --seconds 1 >"$TMP/out.busy" 2>&1; rc=$?
 [ $rc = 2 ] && grep -q "another search is running" "$TMP/out.busy" && ok "one search at a time: a second search does not start (exit 2)" || { bad "second search: exit $rc"; cat "$TMP/out.busy"; }
 grep -q '"value":-50' "$XDG_STATE_HOME/srs/burner-step-0000-03-00.0.json" 2>/dev/null && ok "the marker for -50 mV is on disk while the step runs" || bad "no marker during the step"
+nice -n 19 "$SRS" burner search undervolt --plan --start -30 --to -80 >"$TMP/p.out" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "a search is running now (kill1" "$TMP/p.out" && grep -q "values (6)" "$TMP/p.out" && ok "--plan works while a search runs (and says so); the running search's marker is not taken for a crash" || { bad "plan during a search: exit $rc"; cat "$TMP/p.out"; }
+spid=$(tail -1 "$TMP/step.pids")
 kill -9 "$RPID"; wait "$RPID" 2>/dev/null; RPID=
+for i in $(seq 1 30); do kill -0 "$spid" 2>/dev/null || break; sleep 0.1; done
+kill -0 "$spid" 2>/dev/null && bad "the step test outlived its runner (no parent-death signal)" || ok "the step test died with its killed runner (parent-death signal), although it ignores SIGTERM"
 while read -r p; do kill -9 "$p" 2>/dev/null; done <"$TMP/step.pids"; : >| "$TMP/step.pids"
 waitfree && [ "$(vo)" = "0mV" ] && ok "killed -9 mid-step: SRS's GPU service put the start value back by itself (0 mV)" || bad "after the killed runner: $(vo)"
 nice -n 19 "$SRS" burner search undervolt --plan --start -30 --to -80 >"$TMP/p.out" 2>&1
@@ -237,6 +352,23 @@ search "" --start -50 --events   # (--events: no plan first, so the search itsel
 "$SRS" burner search forget-crash --yes >"$TMP/f.out" 2>&1 && grep -q "NOT proven safe" "$TMP/f.out" && ok "forget-crash: warned (not proven safe), forgotten" || { bad "forget-crash"; cat "$TMP/f.out"; }
 nice -n 19 "$SRS" burner search undervolt --plan --start -30 --to -80 >"$TMP/p.out" 2>&1
 grep -q "values (6)" "$TMP/p.out" && ok "  ... the full plan again" || bad "  ... plan after forgetting"
+
+echo "== a marker SRS cannot read: a step at an unknown value never finished - kept, and no search until it is forgotten"
+printf '{"format":"srs-burner-st' >| "$XDG_STATE_HOME/srs/burner-step-0000-03-00.0.json"
+nice -n 19 "$SRS" burner search undervolt --plan --start -30 --to -40 >"$TMP/p.out" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "cannot read" "$TMP/p.out" && ok "--plan: refused, at an unknown value (even a short, shallow search)" || { bad "plan with a damaged marker: exit $rc"; cat "$TMP/p.out"; }
+"$SRS" burner status 2>/dev/null | grep -q "Last Search.*did not finish, at a value SRS cannot read" && ok "  ... burner status says so" || bad "  ... status: $("$SRS" burner status 2>&1 | grep 'Last Search')"
+w0=$(grep -c . "$LOG")
+search "" --start -30 --to -40 --events
+[ "$RC" = 2 ] && [ "$(grep -c . "$LOG")" = "$w0" ] && grep -q '"unknown":true' "$XDG_STATE_HOME/srs/burner-crash-undervolt-0000-03-00.0.json" 2>/dev/null &&
+    [ ! -e "$XDG_STATE_HOME/srs/burner-step-0000-03-00.0.json" ] && ok "  ... a real search refuses too, writes nothing, and the marker became an unknown-value note (never deleted silently)" || { bad "  ... search with a damaged marker: exit $RC"; show; }
+grep -q "can crash the PC or the graphics driver" "$TMP/err.$N" && ok "  ... --events --yes still printed the warning (on standard error)" || bad "  ... --events: no warning"
+"$SRS" burner search forget-crash --yes >"$TMP/f.out" 2>&1 && grep -q "value SRS cannot read" "$TMP/f.out" && ok "  ... forget-crash says what it forgets, then the full plan again" || { bad "  ... forget unknown"; cat "$TMP/f.out"; }
+
+echo "== --plan creates nothing (no folder, no lock)"
+fresh=$TMP/fresh
+env XDG_STATE_HOME="$fresh/state" XDG_DATA_HOME="$fresh/data" nice -n 19 "$SRS" burner search undervolt --plan >"$TMP/p.out" 2>&1; rc=$?
+[ $rc = 0 ] && [ ! -e "$fresh" ] && ok "--plan with no state folder: shown, and no folder or lock file made" || { bad "--plan made files: exit $rc $(find "$fresh" 2>/dev/null | head -5)"; }
 
 echo "== searches that do not start (nothing written)"
 fixture -121; start
@@ -269,6 +401,7 @@ echo "== the event stream and the history"
 fixture; start
 printf -- '-50 exit 11\n' >| "$TMP/plan"
 nice -n 19 "$SRS" burner search undervolt --yes --events --run-id ev1 --start -30 --to -60 --seconds 1 --final-check 1 --final-load 1 >"$TMP/ev.out" 2>"$TMP/ev.err"
+grep -q "can crash the PC or the graphics driver" "$TMP/ev.err" && ok "--events --yes: the warning is printed, on standard error (standard output is the event stream)" || bad "--events: no warning on stderr"
 python3 -I -c 'import json,sys
 L=[json.loads(l) for l in open(sys.argv[1]) if l.strip()]
 K=[e["event"] for e in L]
