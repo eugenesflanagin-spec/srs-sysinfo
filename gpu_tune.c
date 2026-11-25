@@ -698,8 +698,7 @@ static void render_session(srs_out *o, const gtune_status *st, int idx)
         vals_text(g->svc_start, b, sizeof b);
         so_kvf(o, "  How It Was", C_VALUE, "%s (right before SRS's first change since the PC started; Go back to how it was)", b);
     } else so_kv(o, "  How It Was", C_VALUE, "SRS has not changed this card since the PC started");
-    if (!strcmp(g->svc_session, "yours") || !strcmp(g->svc_session, "other"))
-    {
+    {   /* (3.0 phase 6 review 3: every session state reaches its line again - a given-up session showed nothing) */
         if ((!strcmp(g->svc_session, "yours") || !strcmp(g->svc_session, "other")) && !sv->sess_auto_return)
             so_kvf(o, "  Tuning Session", C_RED, "open (%s, %d s) WITHOUT an automatic return (the user confirmed it): %s", !strcmp(g->svc_session, "yours") ?
                    "this user's" : "another user's", sv->sess_age_s == GTN_NONE ? 0 : sv->sess_age_s, sv->sess_auto_why);

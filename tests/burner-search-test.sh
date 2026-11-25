@@ -495,6 +495,23 @@ mv "$TMP/srsdef.keep" "$XDG_CONFIG_HOME/srs/SRSDEF.ini"
 echo | nice -n 19 "$SRS" burner search undervolt --start -30 --to -40 --seconds 1 >"$TMP/p.out" 2>&1; rc=$?
 [ $rc = 2 ] && grep -q "can crash the PC or the graphics driver" "$TMP/p.out" && grep -q "not started - run it in a terminal" "$TMP/p.out" && [ -z "$(writes)" ] && ok "without --yes and without a terminal: the warning, then nothing" || { bad "no --yes: exit $rc"; cat "$TMP/p.out"; }
 
+echo "== burner status shows a return the kernel keeps postponing (review 3)"
+fixture; start
+ID0='"pci":"0000:03:00.0","vendor_id":"0x1002","device_id":"0x7550","subsystem_vendor_id":"0x1eae","subsystem_device_id":"0x8811"'
+: >"$TMP/h.out"
+python3 -I "$HERE/burnerd-client.py" hold "$SOCK" "$TMP/h.out" 0 "{\"method\":\"tuning_session_begin\",$ID0}" "{\"method\":\"gpu_apply_settings\",$ID0,\"voltage_offset_mv\":-40,\"session\":\"@TOKEN@\"}" &
+HP=$!
+for i in $(seq 1 100); do grep -q HOLDING "$TMP/h.out" 2>/dev/null && break; sleep 0.05; done
+kill -9 "$HP"; wait "$HP" 2>/dev/null
+post=0
+for k in $(seq 1 40); do   # a reset every 0.5 s: the return (due 8 s + 1.2 s after the client died) is postponed
+    printf 'change@/devices/pci0000:00/0000:00:01.1/0000:03:00.0/drm/card0|ACTION=change|DEVPATH=/devices/pci0000:00/0000:00:01.1/0000:03:00.0/drm/card0|SUBSYSTEM=drm|WEDGED=none|SEQNUM=%s\n' "$RANDOM" >>"$UEV"
+    sleep 0.5
+    [ $((k % 4)) = 0 ] && "$SRS" burner status 2>/dev/null | grep -q "Tuning Session.*its return is postponed: it waits for .* without a GPU reset of this card" && { post=1; break; }
+done
+[ "$post" = 1 ] && ok "a given-up session whose return waits for quiet: burner status says it is postponed, and when it gives up" || bad "postponed: $("$SRS" burner status 2>&1 | grep 'Tuning Session')"
+waitfree && [ "$(vo)" = "0mV" ] && ok "  ... once quiet, the service put 0 mV back" || bad "  ... after the resets: $(vo)"
+
 echo "== the event stream and the history"
 fixture; start
 printf -- '-50 exit 11\n' >| "$TMP/plan"

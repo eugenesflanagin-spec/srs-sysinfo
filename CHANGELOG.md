@@ -525,7 +525,9 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
       Burnin names this card's first line (kept apart) and how many there were ("older lines no longer kept").
     - *A return the kernel keeps postponing is bounded.* SRS's GPU service counts its 1 hour from the first time the
       return fell due, also when it only waited for quiet; a card reset more often than every 15 s is given up after
-      1 hour (an error line, nothing written); `burner status` shows the postponed return.
+      1 hour (an error line, nothing written); `burner status` shows the postponed return. `burner status` shows a
+      given-up session (and "none open") again: since a phase 6 change it showed a Tuning Session line only while one
+      was open.
     - Smaller: forget-crash takes the search lock first and removes nothing while a search runs; the lock file's
       process id is cleared when a search ends (so `burner search stop` never signals an old id); a note with a
       value no search writes counts as an unknown value; the time of a reset-watch reading is taken before the

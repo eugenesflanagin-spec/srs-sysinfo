@@ -94,8 +94,9 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
         int before = b->crash - a->dir * c->step;
         if (past(a, c->stop, before)) c->stop = before;
         if (!past(a, b->crash, c->start) || past(a, c->start, c->stop)) {
-            snprintf(why, n, "an earlier search's step at %+d %s never finished (the PC locked up or restarted, or the search was killed), "
-                     "and this search would reach it. Forget that step first (it was not proven safe)", b->crash, a->unit);
+            snprintf(why, n, "an earlier search's step at %+d %s never finished (the PC locked up or restarted, the search was killed, or it "
+                     "ended without the card confirmed back on its start values), and this search would reach it. Forget that step first "
+                     "(it was not proven safe)", b->crash, a->unit);
             return -1;
         }
     }

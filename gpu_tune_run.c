@@ -292,8 +292,7 @@ const char *gtr_ended_words(int ended)
     if (ended == GTR_ENDED_STOPPED)
         return "The search was stopped while the card was on that value, and SRS's GPU service did not confirm that the card went back to its start values.";
     if (ended == GTR_ENDED_UNCONFIRMED)
-        return "The search ended while the card was on that value, but SRS's GPU service did not confirm that the card went back to its start values "
-               "(the service or the card was gone).";
+        return "The search ended while the card was on that value, but SRS's GPU service did not confirm that the card went back to its start values.";
     return "The PC locked up or restarted, or the search was killed.";
 }
 
