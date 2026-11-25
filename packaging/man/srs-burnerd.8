@@ -198,6 +198,74 @@ One change at a time: a second change waits up to 5 seconds and is then refused 
 .BR busy ).
 A change that hangs in the kernel for 20 seconds stops the service from feeding the systemd watchdog, so systemd
 restarts it. At SIGTERM a running change is finished first (up to 15 seconds), never cut off half-way.
+.SH TUNING SESSIONS AND THE AUTOMATIC RETURN
+A program that changes a card for a while (SRS's window from its first Apply, the search of a later phase) first
+begins a
+.B tuning session
+for that card. The service notes the card's values at that moment (the session's
+.BR "start values" )
+and gives the program a name for the session (32 random hex digits). One session at a time. While it is open, only
+requests that name it may change that card; a change that names it counts as a heartbeat, and the program sends a
+heartbeat every 5 seconds.
+.PP
+The program ends the session itself:
+.B keep
+(the card keeps its values; SRS's window does this when it closes normally) or
+.B start
+(the start values back). If no heartbeat comes for
+.B 20 seconds
+(the program crashed, hung or was killed), the session is given up. Then the service waits the
+.BR "quiet wait" :
+15 seconds after that, 15 seconds after the service started (it knows no resets from before its start), and
+15 seconds after the last reset the kernel reported for that card. Then it reads the card and writes the start
+values back where they differ \(em
+.B one attempt, as an ordinary change through every check above:
+the driver's ranges, the floor, no overvolt, the ceiling, the card's power maximum, every other value the commit
+sends along, a sleeping card is not woken, and the LACT gate
+.B without
+"test anyway" (nobody is there to confirm it; while LACT runs, LACT puts its own values back anyway). Only the two
+typed confirmations are implied: these are values the card had at the start. If the return cannot be made, or
+fails, the service writes an error line to its log (priority 3, "TUNING SESSION OF USER ID ... the start values
+(...) were NOT put back: ..."), keeps the outcome in
+.BR """last_return""" ,
+and leaves the card alone. Above the factory power limit SMU 14 cards keep whole percent of the firmware's limit,
+so a start power limit there may come back one step (about 1 %) lower, as with every change.
+.PP
+.B "How it was"
+(Go back to how it was): the card's values right before SRS's first change since the PC started. The service notes
+them right before a change that passed every check, and takes them back when nothing of that change reached the
+card (refused before the commit, or by the driver while staging). The window and
+.B "sysreport-search burner restore start"
+read them
+.RB ( """start_values""" )
+and send them as an ordinary change. A new boot, or another card at the same address, makes them stale.
+.PP
+The open session and "how it was" are kept in the state folder with the boot's id, written whole and renamed into
+place: after a restart of the service (the watchdog, an update) the session goes on (its program has 20 seconds to
+answer); a record of an earlier boot is dropped, because the PC has restarted and the card started at its factory
+or LACT values. A record that is not root's alone, or not well formed, is removed with an error line and never
+trusted.
+.SH THE RESET WATCH
+The service learns of GPU resets from the kernel's own device events (uevents, received on a netlink socket of the
+kernel's group): after amdgpu has recovered a card \(em a ring reset, a soft reset or a full MODE1 / MODE2 reset \(em
+the DRM core sends a "change" event for the card with
+.B WEDGED=none
+(WEDGED=<method> when it still needs recovery), and a removed card sends "remove". Only messages the kernel itself
+sent count (sender port 0), so no program can fake a reset; the card is the PCI address in the event's DEVPATH (no
+path is ever opened from it). After a reset nothing is written to that card for
+.B 15 seconds
+(code
+.BR reset-wait );
+events the kernel could not deliver (its buffer overran) count as a reset of every card.
+.PP
+Why not the kernel log: reading
+.I /dev/kmsg
+would need the unit's PrivateDevices=, ProtectKernelLogs= protections switched off and, where
+.B kernel.dmesg_restrict = 1 ,
+the CAP_SYSLOG capability; the device events need no capability and no log, only the address family AF_NETLINK in
+the unit. What it cannot see: a reset the driver could not recover (the card is then usually lost), a kernel whose
+amdgpu does not send the WEDGED event (older kernels), and anything before the service started \(em so the
+automatic return always waits the quiet time anyway.
 .SH REQUESTS
 One JSON object per line each way, at most 65536 bytes per request line. Every answer has
 .BR """ok""" ;
@@ -208,20 +276,41 @@ a refusal has
 Read requests:
 .TP
 .B status
-version, protocol (1.1), abilities
+version, protocol (1.2), abilities
 .RB ( srs-burnerd-v1 ", " gpu-capabilities-v1 ", " gpu-telemetry-v1 ", " amd-tuning-v1 ", "
-.BR amd-lact-gate-v1 ", " amd-sclk-ceiling-v1 ", " amd-limits-file-v1 ", " gpu-reset-defaults-v1 ),
+.BR amd-lact-gate-v1 ", " amd-sclk-ceiling-v1 ", " amd-limits-file-v1 ", " gpu-reset-defaults-v1 ", "
+.BR tuning-session-v1 ", " gpu-reset-events-v1 ", " start-values-v1 ),
 .B """mode"""
 .RB ( tuning " or " read-only ),
-the agreement version and whether it is accepted, and
+the agreement version and whether it is accepted,
 .B """writes_locked"""
-(why changes are locked, or null).
+(why changes are locked, or null),
+.B """session"""
+(the open tuning session: its card, state, whether it is the caller's, its owner's user id, its age, when the
+return comes; never its name),
+.B """last_return"""
+(the outcome of the last automatic return) and
+.B """reset_watch"""
+(what is watched, whether it listens, how many device events, resets and lost events it saw, the quiet wait).
+.TP
+.B gpu_reset_events
+.RB [ pci ]
+.RB [ since_boot_s ]:
+the reset watch's events (the last 64): when (seconds since the PC started, and how long ago), kind
+.RB ( gpu-reset ", " gpu-wedged ", " card-removed ", " events-lost ),
+the card, the WEDGED value and the program the kernel names; and how long changes still wait.
 .TP
 .B gpu_capabilities
 per card: identity, OverDrive values and ranges, power limit range and factory value, what it can change
 .RB ( """can_change""" ),
-LACT running, and the limits in force with where each comes from (or none, with the reason, when the limits
-file cannot be used).
+LACT running, the limits in force with where each comes from (or none, with the reason, when the limits
+file cannot be used), and for an AMD card
+.B """start_values"""
+("how it was", or null),
+.B """session"""
+.RB ( none ", " yours ", " other ", " returning )
+and
+.B """reset_wait_s""" .
 .TP
 .B gpu_telemetry
 live readings: temperatures, power draw, clock, core voltage, fan speed.
@@ -229,7 +318,10 @@ live readings: temperatures, power draw, clock, core voltage, fan speed.
 Change requests (each names its card with
 .BR pci ", " vendor_id ", " device_id ", " subsystem_vendor_id ", " subsystem_device_id
 as gpu_capabilities gives them, and may carry
-.BR override_lact ):
+.B override_lact
+and
+.BR session ,
+the name of the tuning session it belongs to):
 .BR gpu_apply_voltage_offset " (" voltage_offset_mv ),
 .BR gpu_apply_clock_offsets " (" sclk_offset_mhz ", " past_suggested_cap ),
 .BR gpu_apply_memory_clock " (" mclk_max_mhz ),
@@ -244,8 +336,29 @@ An answer lists every write, the values before and after, and whether anything c
 .PP
 Requests are read strictly: one flat object, only the fields the method knows, no field twice, nothing
 after the object. An unknown field or method is refused by name (so a typo can never be read as "not
-given"). Not in this build (unknown methods): fan curve, tuning sessions with automatic return, the reset
-watch, profiles and the start-up profile, NVIDIA changes.
+given"). Not in this build (unknown methods): fan curve, profiles and the start-up profile, NVIDIA changes.
+.PP
+Tuning session requests:
+.B tuning_session_begin
+(the card's
+.BR pci " and four ids;"
+the answer has the session's name, its start values, the heartbeat time and the quiet wait),
+.B tuning_session_heartbeat
+.RB ( session )
+and
+.B tuning_session_end
+.RB ( session ", " restore ": " """start""" " or " """keep""" ).
+New refusal codes:
+.B session-active
+(another session is open on that card),
+.B session-returning
+(a session is being given up and put back),
+.B no-session
+(the named session is not open; when it ended, the answer says how),
+.B not-yours
+(another user's session) and
+.B reset-wait
+(a reset a moment ago).
 .PP
 At most 8 connections are served at once, at most 4 of one user; a connection with no request for 10
 seconds is closed. If every connection being served hangs in one answer for 10 seconds, the service stops
@@ -361,9 +474,10 @@ service writes only power1_cap there). The rest of the card's folder (config, re
 rest of /sys \(em the other PCI devices, the CPU, memory, ACPI, PNP, PMU, platform and virtual folders \(em and
 the kernel's tunables under /proc stay read-only (a card added later is writable only after the service starts
 again), no access to home folders, a system-call filter, and
+the address families AF_UNIX (its socket) and AF_NETLINK (the kernel's device events, the reset watch), and
 its own state folder
 .I /var/lib/srs-burnerd
-(not used yet).
+(root's only, 0700).
 .TP
 .I /etc/srs-burner/srs-burnerd.conf
 the settings file:
@@ -385,6 +499,12 @@ Missing: the defaults. It must pass the same checks as the settings file; a file
 a link, an unknown name or a value out of bounds locks every change (code
 .BR bad-limits ).
 .TP
+.I /var/lib/srs-burnerd/session
+.TQ
+.I /var/lib/srs-burnerd/start-PCI
+the open tuning session (its name, its user, its card and start values) and "how it was" per card, each with the
+boot's id (0600, written by the service only).
+.TP
 .I /run/srs-burnerd.sock
 the socket.
 .SH REMOVING SRS
@@ -404,12 +524,14 @@ SRS's tests use a separate test build
 compiled with \-DSRS_BURNERD_TEST, never packaged), on a made-up /sys with a made-up amdgpu driver that
 records every write and behaves like the kernel's (a staged table with its fan settings, the commit, whole-percent power limits above
 factory, injected failures). Only that build reads the test switches (SRS_TESTING=1, SRS_TEST_SYSFS_ROOT,
-SRS_BURNERD_SOCKET, SRS_BURNERD_CONFIG, SRS_BURNERD_SYSTEMCTL), and it refuses to run without them. This
+SRS_BURNERD_SOCKET, SRS_BURNERD_CONFIG, SRS_BURNERD_SYSTEMCTL, SRS_BURNERD_STATE, SRS_BURNERD_TEST_UEVENTS \(em a
+text file of made-up kernel device events read instead of the netlink socket, which the test build never opens \(em
+SRS_BURNERD_TEST_HEARTBEAT_MS, SRS_BURNERD_TEST_QUIET_MS), and it refuses to run without the first four. This
 program ignores all of them. A conformance run compares it with Tux Burner's service on the same requests.
 .SH SEE ALSO
 .BR srs-gui (1),
 .BR sysreport-search (1)
-.RB ( "burner status" ", " "burner plan" ),
+.RB ( "burner status" ", " "burner plan" ", " "burner events" ),
 .BR srs-root (1),
 .BR systemctl (1),
 .BR pkexec (1)

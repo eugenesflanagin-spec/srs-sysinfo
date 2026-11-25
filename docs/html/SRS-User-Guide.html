@@ -5048,9 +5048,9 @@ Benchmarks &amp; Stress -&gt; <strong>SRS Burner (GPU
 Tuning)...</strong>, or <code>srs-gui --gui-open=gputune</code>. Command
 line: <code>sysreport-search burner status</code>,
 <code>burner agree</code>, <code>burner apply</code>,
-<code>burner restore</code> and <code>burner plan</code>
-(<code>gpu-tune</code> is the same command) (<a
-href="#cli-reference--burner---srs-burner-gpu-tuning">CLI
+<code>burner restore</code>, <code>burner plan</code> and
+<code>burner events</code> (<code>gpu-tune</code> is the same command)
+(<a href="#cli-reference--burner---srs-burner-gpu-tuning">CLI
 reference</a>).</p>
 <p><strong>The words first.</strong></p>
 <table>
@@ -5132,6 +5132,28 @@ limit is not at the driver's default</td>
 <td>The usual Linux program for everyday GPU settings and fan
 curves</td>
 </tr>
+<tr>
+<td><strong>Tuning session</strong></td>
+<td>While the window changes your card, the GPU service remembers what
+the card had before (the <em>start values</em>). If the window dies, the
+service puts them back by itself</td>
+</tr>
+<tr>
+<td><strong>Quiet wait</strong></td>
+<td>Before the service writes anything after a crash or a GPU reset, it
+waits until the card has been quiet for 15 s</td>
+</tr>
+<tr>
+<td><strong>GPU reset</strong></td>
+<td>The driver noticed the GPU stopped answering and restarted it.
+Programs using the GPU (games, the desktop) may crash. A sign that a
+setting went too far</td>
+</tr>
+<tr>
+<td><strong>Reset watch</strong></td>
+<td>The GPU service listens for the kernel's "this card was reset"
+messages, so it never writes to a card that was just reset</td>
+</tr>
 </tbody>
 </table>
 <p><strong>Try a setting, step by step.</strong></p>
@@ -5204,6 +5226,76 @@ service's own sentence under it. The page then reads the card again.</p>
 <p><img src="../images/burner-refused.png"
 alt="A refusal, in plain words (here: LACT&#39;s undervolt below SRS&#39;s floor sits in the card&#39;s table)" /></p></li>
 </ol>
+<p><strong>If the window closes unexpectedly: the tuning
+session</strong> (new in 3.0 phase 5).</p>
+<p><em>In plain words.</em> A setting that goes too far can freeze the
+desktop or crash SRS's window. Then nobody is left to put the card back
+- so SRS's GPU service does it. Before your first change, the window
+tells the service "I am changing this card now"; the service notes what
+the card had at that moment. While the window is open it says "still
+here" every 5 seconds. If that stops for 20 seconds, the service waits
+until the card has been quiet for another 15 seconds, and then puts
+those values back by itself.</p>
+<p><em>In detail.</em></p>
+<ul>
+<li><p>The service keeps one <strong>tuning session</strong> at a time.
+It begins with the window's first change and ends when you close the
+window <strong>normally - then the card keeps what you applied</strong>.
+While it is open, only this window may change the card:
+<code>burner apply</code>, another SRS window or another user are
+refused and told why (<code>session-active</code>). The page shows a
+line: <em>Tuning session: open. If this window closes unexpectedly
+...</em>.</p>
+<p><img src="../images/burner-session.png"
+alt="A tuning session is open (made-up card): the line under the badge says what happens if the window closes unexpectedly" /></p></li>
+<li><p><strong>The automatic return</strong> comes when the window sent
+no heartbeat for <strong>20 s</strong> (a crash, a freeze,
+<code>kill -9</code>). The service then waits the <strong>quiet
+wait</strong>: 15 s after that, 15 s after the service itself started,
+and 15 s after the last GPU reset the kernel reported for this card.
+Then it reads the card and writes back the values that differ from the
+session's start values.</p></li>
+<li><p><strong>It is one attempt, through every safety check</strong> -
+the same as a change you make: inside the driver's range and SRS's
+limits, nothing else in the card's table outside them, a sleeping card
+is not woken, and <strong>never while LACT runs</strong> (nobody is
+there to tick <em>Test anyway</em>; LACT puts its own values back
+anyway). If any check says no, or the card is gone, asleep or another
+card, <strong>the service writes nothing, leaves the card as it is and
+says so loudly</strong>: an error line in its log, and <strong>Last
+Automatic Return: FAILED, CHECK THE CARD</strong> in the Report, in
+<code>burner status</code> and on the page. Then look at the card and
+use one of the ways back below.</p></li>
+<li><p>Above the factory power limit the card keeps whole percent of its
+firmware's limit, so a power limit there may come back one step (about 1
+%) lower - as with every change.</p></li>
+<li><p><strong>The reset watch.</strong> The kernel tells the service
+when amdgpu has reset a card (a "device wedged" message). For <strong>15
+seconds after a reset the service changes nothing on that card</strong>
+(<code>reset-wait</code>, <em>The GPU was just reset</em>), and the page
+says so. <code>sysreport-search burner events</code> lists the resets it
+has seen. It cannot see a reset the driver could not recover, a reset on
+a kernel whose driver does not send that message yet, or anything before
+the service started - which is why the return always waits the quiet
+time anyway.</p></li>
+<li><p><strong>"How it was" is kept by the service</strong> (the values
+right before SRS's first change since the PC started) and, like the open
+session, in its own folder <code>/var/lib/srs-burnerd</code> with the
+boot's id - so a restart of the service loses neither. After the PC
+restarts both are gone: the card then starts at factory settings, or at
+LACT's.</p></li>
+<li><p><strong>LACT's settings file is watched too.</strong> Before a
+change SRS keeps a copy of LACT's file
+(<code>/etc/lact/config.yaml</code>) in
+<code>~/.local/share/srs/lact-backups/</code>. If the file changes after
+SRS's last change, a <strong>red line</strong> on the page and in the
+Report says so, names the copy and shows the lines that differ. SRS
+still never writes LACT's file: if you did not change it in LACT,
+compare the two files.</p></li>
+</ul>
+<p><em>Options.</em> None to set: the waits (20 s, 15 s) are fixed in
+the service. A window you close normally keeps its changes; <em>Go back
+to how it was</em> before you close it, if you do not want them.</p>
 <p><strong>The three ways back.</strong></p>
 <table>
 <thead>
@@ -5216,13 +5308,13 @@ alt="A refusal, in plain words (here: LACT&#39;s undervolt below SRS&#39;s floor
 <tr>
 <td><strong>Go back to how it was...</strong></td>
 <td>Puts back the values the card had right before SRS's first change
-since the PC started (SRS notes them then, per card). Greyed until SRS
-has made a change: before that there is nothing to go back to. It sends
-every noted value, also one the card's file already shows (only an
-unchanged power limit is left out), with the same warnings as Apply. A
-value outside SRS's limits - for example LACT's -121 mV below the -110
-mV floor - cannot be written back; the dialog says so and puts the
-others back</td>
+since the PC started (SRS's GPU service notes them then, per card, and
+keeps them until the PC restarts). Greyed until SRS has made a change:
+before that there is nothing to go back to. It sends every noted value,
+also one the card's file already shows (only an unchanged power limit is
+left out), with the same warnings as Apply. A value outside SRS's limits
+- for example LACT's -121 mV below the -110 mV floor - cannot be written
+back; the dialog says so and puts the others back</td>
 </tr>
 <tr>
 <td><strong>Go back to factory settings...</strong></td>
@@ -5374,6 +5466,31 @@ change one card</td>
 <td>Try again in a moment</td>
 </tr>
 <tr>
+<td><em>Another tuning session is open on this card</em>
+(<code>session-active</code>)</td>
+<td>Another SRS window (or a search) is changing this card; only it may
+change it now. Change it there, or close it. Right after a window
+crashed, wait until its start values are back (about 35 s)</td>
+</tr>
+<tr>
+<td><em>The tuning session is being given up</em>
+(<code>session-returning</code>)</td>
+<td>A window stopped answering; the service is about to put its start
+values back. Wait for it</td>
+</tr>
+<tr>
+<td><em>This tuning session has ended</em>
+(<code>no-session</code>)</td>
+<td>The service ended this window's session (it did not answer in time,
+or the values were put back). Nothing was changed; the next Apply begins
+a new session</td>
+</tr>
+<tr>
+<td><em>The GPU was just reset</em> (<code>reset-wait</code>)</td>
+<td>The kernel reported a reset of this card less than 15 s ago. Wait,
+and check whether the last setting went too far</td>
+</tr>
+<tr>
 <td><em>Not known whether the card changed</em>
 (<code>timeout</code>)</td>
 <td>The service gave no answer in 30 s. Press Refresh and look at the
@@ -5447,7 +5564,10 @@ can freeze far inside it.</li>
 the card is not at marked in orange.</li>
 <li><strong>Changing Settings</strong> - whether the GPU service can
 change this card now, whether you accepted the agreement, and what is
-missing, in plain words.</li>
+missing, in plain words; <strong>How It Was</strong>, the <strong>Tuning
+Session</strong>, the <strong>Last Automatic Return</strong> and the
+<strong>Reset Watch</strong>, as the service reports them; and a red
+line when LACT's settings file changed after SRS's last change.</li>
 </ol>
 <p>The <a href="#sections-tools--srs-burner-gpu-tuning">Section
 Reference</a> explains every line.</p>
@@ -5687,9 +5807,8 @@ the service would write, in its order and by its checks, with the
 warnings - and writes nothing. It is what <em>Show what would
 change</em> shows.</p>
 <p><em>What it cannot do yet:</em> change RDNA 3's highest core clock,
-older AMD tables, NVIDIA or Intel cards; the fan curve; tuning sessions
-that put the card back by themselves after a crash; the reset watch;
-profiles and a start-up profile. These come in later 3.0 builds.</p>
+older AMD tables, NVIDIA or Intel cards; the fan curve; profiles and a
+start-up profile. These come in later 3.0 builds.</p>
 <p><em>Who may ask.</em> It answers only the users on its list (in
 <code>/etc/srs-burner/srs-burnerd.conf</code>); with nobody on the list
 it answers nobody, not even root. It looks at the list again before
@@ -5698,8 +5817,10 @@ package switches the service off; the list stays in
 <code>/etc/srs-burner/</code> until you delete it. It never wakes a card
 the kernel has powered down - not to look at it, and not to change it (a
 change to a sleeping card is refused). It runs with <strong>no special
-rights</strong> beyond being root (no capabilities), no network, and a
-read-only view of the disk except the card's device files. Full details:
+rights</strong> beyond being root (no capabilities), no network (it only
+hears the kernel's own device messages, for the reset watch), and a
+read-only view of the disk except the card's device files and its own
+folder <code>/var/lib/srs-burnerd</code>. Full details:
 <code>man 8 srs-burnerd</code>.</p>
 <p><em>If something is wrong,</em> the <strong>Changing
 Settings</strong> part says what, in plain words (not set up, not
@@ -5724,10 +5845,14 @@ after you accepted the agreement and confirmed the warning for that
 change; the service checks everything again.</li>
 <li>SRS never contacts LACT's service and never edits LACT's file;
 <em>Go back to LACT's settings</em> runs LACT's own command as you.</li>
-<li>SRS writes two small files of its own in your home folder: your
-agreement (<code>~/.config/srs/SRSDEF.ini</code>) and <em>how it
-was</em> (<code>~/.local/state/srs/burner-start-&lt;PCI&gt;.txt</code>,
-per card, valid until the PC restarts).</li>
+<li>SRS writes small files of its own in your home folder: your
+agreement (<code>~/.config/srs/SRSDEF.ini</code>) and, before a change,
+a copy of LACT's settings file
+(<code>~/.local/share/srs/lact-backups/</code>, only when it differs
+from the last copy). <em>How it was</em> and the tuning session are kept
+by the GPU service (<code>/var/lib/srs-burnerd</code>); the file
+<code>~/.local/state/srs/burner-start-*.txt</code> of earlier 3.0 builds
+is not used any more.</li>
 <li>A value it cannot know is left empty ("not available", "kept by
 SRS's GPU service"), not guessed.</li>
 </ul>
@@ -5759,16 +5884,16 @@ LACT runs (a strong warning first)</td>
 </table>
 <p><strong>Not in this build yet:</strong> the searches (<em>Find a safe
 undervolt</em>, <em>overclock</em>, <em>best VRAM speed</em>), profiles
-and a start-up profile, the fan curve, the tuning session that puts the
-card back by itself after a crash, NVIDIA changes. They come in later
-3.0 builds.</p>
+and a start-up profile, the fan curve, NVIDIA changes. They come in
+later 3.0 builds.</p>
 <p><strong>Glossary for this page:</strong> <em>agreement</em>,
 <em>badge (modified from stock)</em>, <em>ceiling</em>, <em>factory
 power limit</em>, <em>floor</em>, <em>how it was</em>, <em>LACT
-gate</em>, <em>limits file</em>, <em>rated limit</em>,
-<em>read-back</em>, <em>staged change</em>, <em>typed confirmation</em>,
-<em>write order</em>, <em>srs-burnerd</em> - see the <a
-href="#glossary">Glossary</a>.</p>
+gate</em>, <em>LACT fingerprint</em>, <em>limits file</em>, <em>quiet
+wait</em>, <em>rated limit</em>, <em>read-back</em>, <em>reset
+watch</em>, <em>staged change</em>, <em>tuning session</em>, <em>typed
+confirmation</em>, <em>write order</em>, <em>srs-burnerd</em> - see the
+<a href="#glossary">Glossary</a>.</p>
 <p><strong>Tested on made-up cards and one real card read-only.</strong>
 I built and tested this page and the service with made-up system files,
 a made-up amdgpu driver that behaves like the real one and records every
@@ -5777,10 +5902,14 @@ reference, and a stand-in for odd answers. On my own card (Radeon RX
 9070 XT, with LACT) <code>gpu-tune status</code> was read and showed the
 same settings as LACT. The GPU service has not yet run as a real system
 service on any PC and <strong>has never written to a real card</strong>:
-the first real change is a check I still have to do. Other AMD
-generations, NVIDIA, Intel and laptops with two graphics cards may show
-something odd or have bugs; if you see it, please open an issue with
-what the page showed and which card it was.</p>
+the first real change is a check I still have to do. The tuning session
+and the automatic return were tested with killed windows and clients
+(<code>kill -9</code>), made-up kernel reset messages and the real 20 s
+/ 15 s waits - on the made-up card only; that the kernel's reset
+messages reach the service on a real PC is still to be checked. Other
+AMD generations, NVIDIA, Intel and laptops with two graphics cards may
+show something odd or have bugs; if you see it, please open an issue
+with what the page showed and which card it was.</p>
 <h2 id="user-guide--10-options">10. Options</h2>
 <p><strong>Menu -&gt; Options</strong> (in the main window's menu, the
 classic Menu and the tray's SRS Menu). All are saved in
@@ -33759,7 +33888,68 @@ this card, inside its limits</em>, or why not), <strong>Your
 Agreement</strong> (<em>accepted</em> - without the date, as the report
 may be saved and shared - or how to accept it: Unlock GPU tuning... on
 the Try a setting page, or <code>sysreport-search burner agree</code>),
-and what to do about anything missing:</p>
+and what to do about anything missing. With the GPU service running (3.0
+phase 5) four more lines, as the service reports them:</p>
+<table>
+<thead>
+<tr>
+<th>Line</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>How It Was</strong></td>
+<td>The card's values right before SRS's first change since the PC
+started (what <em>Go back to how it was</em> puts back), or "SRS has not
+changed this card since the PC started". The GPU service keeps them
+until the PC restarts</td>
+</tr>
+<tr>
+<td><strong>Tuning Session</strong></td>
+<td><em>none open</em>, or <em>open (this user's / another user's, N
+s)</em>: a window or a search is changing this card; if it stops
+answering for 20 s the service puts back the values the card had when
+the session began, after a 15 s quiet wait. <em>given up ...</em>: that
+is about to happen</td>
+</tr>
+<tr>
+<td><strong>Last Automatic Return</strong></td>
+<td>The outcome of the last time the service put a session's start
+values back: in green when it worked, in red <em>FAILED, CHECK THE
+CARD</em> when its checks refused it or it failed - the card was then
+left as it was. Look at the card and use one of the ways back</td>
+</tr>
+<tr>
+<td><strong>GPU Reset</strong></td>
+<td>Orange: the kernel reported a reset of this card a moment ago; the
+service changes nothing on it for 15 s</td>
+</tr>
+<tr>
+<td><strong>Reset Watch</strong></td>
+<td><em>on</em>, with how many GPU resets the kernel reported since the
+service started; orange <em>not available</em> with the reason (the
+service still waits 15 s before an automatic return, but it does not see
+a reset)</td>
+</tr>
+</tbody>
+</table>
+<p>A <strong>red line</strong> says when LACT's settings file changed
+after SRS's last change of this card (the <em>LACT fingerprint</em>):
+SRS kept a copy of the file before its change
+(<code>~/.local/share/srs/lact-backups/</code>, named in the line), and
+the lines that differ follow. SRS never writes LACT's file, so LACT or
+somebody else changed it; compare the two files.</p>
+<table>
+<thead>
+<tr>
+<th>What the page says</th>
+<th>What it means, and what to do</th>
+</tr>
+</thead>
+<tbody>
+</tbody>
+</table>
 <table>
 <thead>
 <tr>
@@ -33887,6 +34077,24 @@ earlier power limit back and says what the card reads now</td>
 (the <code>0:</code> line under <code>OD_MCLK</code>). The driver would
 refuse it, but only after keeping it in its staged table, so SRS does
 not send it</td>
+</tr>
+<tr>
+<td>"another user's tuning session is open on this card ..."
+(<code>session-active</code>)</td>
+<td>A window or a search of another user is changing this card; only it
+may change it now</td>
+</tr>
+<tr>
+<td>"... putting the start values of a tuning session ... back ..."
+(<code>session-returning</code>)</td>
+<td>A window stopped answering; the service puts its start values back
+after the quiet wait. Wait a moment, then press Refresh</td>
+</tr>
+<tr>
+<td>"the GPU was just reset ..." (<code>reset-wait</code>)</td>
+<td>The kernel reported a reset of this card less than 15 s ago; the
+service changes nothing until it has been quiet for 15 s. A reset is a
+sign the last setting went too far</td>
 </tr>
 <tr>
 <td>"This card is asleep ..."</td>
@@ -37232,6 +37440,7 @@ sysreport-search burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset M
 sysreport-search burner agree [--show | --withdraw]                               (3.0)
 sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--override-lact] [--confirm WHAT=VALUE]... [--yes] [--wake]
 sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]
+sysreport-search burner events [--pci ADDR] [--json]                               (3.0)
 sysreport-search cuda-toolkit [--check|--install|--ask-again|--never-ask]
 sysreport-search update-lists [--list] [--yes]
 sysreport-search ir [--status|--list|--send REMOTE BUTTON|--send-code HEX|--learn [--save REMOTE BUTTON]|--probe|--reset|--export FILE|--import FILE] [--repeat N] [--dry-run] [--yes]
@@ -37359,6 +37568,9 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
               [--override-lact] [--past-suggested-cap] [--above-factory-power] [--wake] [--json]
         what SRS&#39;s GPU service would write for these values, in its own order and by its own checks
         (driver range, undervolt floor, clock ceiling, factory power limit, LACT); changes nothing
+  burner events [--pci ADDR] [--json]
+        the GPU resets SRS&#39;s GPU service has seen since it started (the kernel&#39;s device events), and how
+        long changes still wait after one (15 s); only reads
   cuda-toolkit [--check|--install|--ask-again|--never-ask]
         the optional NVIDIA CUDA toolkit (its runtime compiler, NVRTC): whether it is installed, what it
         is for, the install command for this distribution; --install runs that command after you type
@@ -37851,7 +38063,8 @@ sysreport-search burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset M
 sysreport-search burner agree [--show | --withdraw]
 sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W]
                               [--override-lact] [--confirm WHAT=VALUE]... [--yes] [--wake]
-sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]</code></pre>
+sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]
+sysreport-search burner events [--pci ADDR] [--json]</code></pre>
 <p><code>burner</code> is the 3.0 name; <code>gpu-tune</code> is the
 same command and keeps working.</p>
 <blockquote>
@@ -37941,14 +38154,17 @@ class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--c
 <span id="cli-reference--cb16-7"><a href="#cli-reference--cb16-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;limits&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;voltage_floor_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;suggest_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span></span>
 <span id="cli-reference--cb16-8"><a href="#cli-reference--cb16-8" aria-hidden="true" tabindex="-1"></a>           <span class="dt">&quot;sclk_ceiling_mhz&quot;</span><span class="fu">:</span><span class="dv">1000</span><span class="fu">,</span><span class="dt">&quot;sclk_ceiling_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;sclk_suggested_cap_mhz&quot;</span><span class="fu">:</span><span class="dv">500</span><span class="fu">},</span></span>
 <span id="cli-reference--cb16-9"><a href="#cli-reference--cb16-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;service&quot;</span><span class="fu">:{</span><span class="dt">&quot;installed&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;program&quot;</span><span class="fu">:</span><span class="st">&quot;/usr/lib/srs/srs-burnerd&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;running&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;2.99.0&quot;</span><span class="fu">,</span><span class="dt">&quot;build&quot;</span><span class="fu">:</span><span class="st">&quot;2.99.0&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-10"><a href="#cli-reference--cb16-10" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;mode&quot;</span><span class="fu">:</span><span class="st">&quot;read-only&quot;</span><span class="fu">,</span><span class="dt">&quot;protocol&quot;</span><span class="fu">:</span><span class="st">&quot;1.1&quot;</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;test_build&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;serves_this_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-11"><a href="#cli-reference--cb16-11" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;missing_capabilities&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="st">&quot;gpu-reset-events-v1&quot;</span><span class="ot">,</span><span class="st">&quot;tuning-session-v1&quot;</span><span class="ot">]</span><span class="fu">},</span></span>
+<span id="cli-reference--cb16-10"><a href="#cli-reference--cb16-10" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;mode&quot;</span><span class="fu">:</span><span class="st">&quot;read-only&quot;</span><span class="fu">,</span><span class="dt">&quot;protocol&quot;</span><span class="fu">:</span><span class="st">&quot;1.2&quot;</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;test_build&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;serves_this_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span></span>
+<span id="cli-reference--cb16-11"><a href="#cli-reference--cb16-11" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;missing_capabilities&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">},</span></span>
 <span id="cli-reference--cb16-12"><a href="#cli-reference--cb16-12" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;lact&quot;</span><span class="fu">:{</span><span class="dt">&quot;running&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;active_profile&quot;</span><span class="fu">:</span><span class="st">&quot;123&quot;</span><span class="fu">,</span></span>
 <span id="cli-reference--cb16-13"><a href="#cli-reference--cb16-13" aria-hidden="true" tabindex="-1"></a>         <span class="dt">&quot;active_values&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_offset_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;sclk_offset_mhz&quot;</span><span class="fu">:</span><span class="dv">300</span><span class="fu">,</span><span class="dt">&quot;mclk_max_mhz&quot;</span><span class="fu">:</span><span class="dv">1375</span><span class="fu">,</span><span class="dt">&quot;power_cap_w&quot;</span><span class="fu">:</span><span class="dv">374</span><span class="fu">},</span></span>
-<span id="cli-reference--cb16-14"><a href="#cli-reference--cb16-14" aria-hidden="true" tabindex="-1"></a>         <span class="dt">&quot;matches_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;config_sha256&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">},</span></span>
-<span id="cli-reference--cb16-15"><a href="#cli-reference--cb16-15" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;can_write&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;why_not&quot;</span><span class="fu">:</span><span class="st">&quot;SRS&#39;s GPU service has changes locked: changes are locked: the GPU tuning agreement has not been accepted ...&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-16"><a href="#cli-reference--cb16-16" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;modified_from_stock&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;badge&quot;</span><span class="fu">:</span><span class="st">&quot;voltage -110 mV, clock +300 MHz, power 374 W (factory 304 W) (set by LACT)&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-17"><a href="#cli-reference--cb16-17" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;agreement_accepted&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">}</span></span></code></pre></div>
+<span id="cli-reference--cb16-14"><a href="#cli-reference--cb16-14" aria-hidden="true" tabindex="-1"></a>         <span class="dt">&quot;matches_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;config_sha256&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">,</span><span class="dt">&quot;changed_since_srs_change&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;backup&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">},</span></span>
+<span id="cli-reference--cb16-15"><a href="#cli-reference--cb16-15" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;how_it_was&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;session&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;last_return&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span></span>
+<span id="cli-reference--cb16-16"><a href="#cli-reference--cb16-16" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reset_watch&quot;</span><span class="fu">:{</span><span class="dt">&quot;listening&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;source&quot;</span><span class="fu">:</span><span class="st">&quot;the kernel&#39;s device events for graphics cards (uevent WEDGED, netlink)&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb16-17"><a href="#cli-reference--cb16-17" aria-hidden="true" tabindex="-1"></a>                <span class="dt">&quot;why_not&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;events_seen&quot;</span><span class="fu">:</span><span class="dv">12</span><span class="fu">,</span><span class="dt">&quot;resets&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;events_lost&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;writes_wait_s&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">},</span></span>
+<span id="cli-reference--cb16-18"><a href="#cli-reference--cb16-18" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;can_write&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;why_not&quot;</span><span class="fu">:</span><span class="st">&quot;SRS&#39;s GPU service has changes locked: changes are locked: the GPU tuning agreement has not been accepted ...&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb16-19"><a href="#cli-reference--cb16-19" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;modified_from_stock&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;badge&quot;</span><span class="fu">:</span><span class="st">&quot;voltage -110 mV, clock +300 MHz, power 374 W (factory 304 W) (set by LACT)&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb16-20"><a href="#cli-reference--cb16-20" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;agreement_accepted&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">}</span></span></code></pre></div>
 <table>
 <thead>
 <tr>
@@ -38022,8 +38238,8 @@ not safe, so it lets nobody in)</td>
 </tr>
 <tr>
 <td><code>service.missing_capabilities</code></td>
-<td>Abilities later 3.0 builds will use that this service does not have
-yet (in this build: the reset watch and the tuning session)</td>
+<td>Abilities this SRS uses that the running service does not have (an
+older service: restart it after an update)</td>
 </tr>
 <tr>
 <td><code>lact.active_values</code></td>
@@ -38040,6 +38256,47 @@ is not, <code>null</code> nothing to compare</td>
 <td><code>lact.config_sha256</code></td>
 <td>A fingerprint of LACT's settings file as it is now (to see later
 whether it changed)</td>
+</tr>
+<tr>
+<td><code>lact.changed_since_srs_change</code>,
+<code>lact.backup</code></td>
+<td>(phase 5, the LACT fingerprint) <code>true</code> when LACT's file
+differs from the copy SRS kept at its last change of this boot;
+<code>backup</code> names that copy
+(<code>~/.local/share/srs/lact-backups/config-DATE.yaml</code>, the home
+folder as <code>~</code>)</td>
+</tr>
+<tr>
+<td><code>how_it_was</code></td>
+<td>(phase 5) The card's values right before SRS's first change since
+the PC started, as SRS's GPU service keeps them
+(<code>voltage_offset_mv</code>, <code>sclk_offset_mhz</code>,
+<code>mclk_max_mhz</code>, <code>power_cap_w</code>), or
+<code>null</code></td>
+</tr>
+<tr>
+<td><code>session</code></td>
+<td>(phase 5) The card's open tuning session: <code>state</code>
+(<code>open</code>, <code>given-up</code>, <code>return-due</code>,
+<code>returning</code>), <code>yours</code> (this user's),
+<code>owner_uid</code>, <code>age_s</code>, <code>return_in_s</code>;
+<code>null</code> = none</td>
+</tr>
+<tr>
+<td><code>last_return</code></td>
+<td>(phase 5) The last automatic return on this card: <code>ok</code>,
+<code>ago_s</code>, <code>message</code> (when it failed: why, and that
+the card was left as it was); <code>null</code> = none since the service
+started</td>
+</tr>
+<tr>
+<td><code>reset_watch</code></td>
+<td>(phase 5) The service's reset watch: <code>listening</code>,
+<code>source</code>, <code>why_not</code>, <code>events_seen</code>
+(device events of any kind: shows that they arrive),
+<code>resets</code>, <code>events_lost</code>,
+<code>writes_wait_s</code> (how long changes to this card still wait
+after a reset)</td>
 </tr>
 <tr>
 <td><code>can_write</code>, <code>why_not</code></td>
@@ -38066,9 +38323,13 @@ it is not judged</td>
 </tr>
 </tbody>
 </table>
-<p>3.0 changes to this JSON: <code>modified_from_stock</code>,
-<code>badge</code> and <code>agreement_accepted</code> are new (phase
-4); <code>tux_burner</code> became <code>service</code>;
+<p>3.0 changes to this JSON: <code>how_it_was</code>,
+<code>session</code>, <code>last_return</code>,
+<code>reset_watch</code>, <code>lact.changed_since_srs_change</code> and
+<code>lact.backup</code> are new (phase 5; protocol 1.2);
+<code>modified_from_stock</code>, <code>badge</code> and
+<code>agreement_accepted</code> are new (phase 4);
+<code>tux_burner</code> became <code>service</code>;
 <code>now.mclk_offset_mhz</code> and <code>ranges.mclk_offset_mhz</code>
 (NVIDIA through Tux Burner) are gone; <code>limits</code> gained
 <code>sclk_ceiling_source</code> and
@@ -38283,10 +38544,18 @@ change a sleeping card)</td>
 </tr>
 </tbody>
 </table>
-<p>Before the first change since the PC started, SRS notes the card's
-values as <strong>how it was</strong> (in your state folder,
-<code>~/.local/state/srs/burner-start-&lt;PCI&gt;.txt</code>, per card
-and boot), for <code>burner restore start</code>.</p>
+<p>Before the first change since the PC started, <strong>SRS's GPU
+service</strong> notes the card's values as <strong>how it was</strong>
+(phase 5; until then a file in your state folder, which is not used any
+more), for <code>burner restore start</code>. Before every change SRS
+keeps a copy of LACT's settings file, if there is one
+(<code>~/.local/share/srs/lact-backups/</code>, only when it differs
+from the last copy: the <em>LACT fingerprint</em>;
+<code>burner status</code> shows a red line when the file changed after
+SRS's last change). A command opens <strong>no tuning session</strong>
+(it is not there afterwards to keep one open): while an SRS window of
+yours holds one on the card, <code>apply</code> and <code>restore</code>
+are refused with the reason (exit 2).</p>
 <p><strong>Exit codes:</strong> 0 done (or nothing to change); 1 the
 service refused or the change failed; 2 nothing was sent (a wrong
 option, no agreement, no terminal and no <code>--yes</code> /
@@ -38308,7 +38577,10 @@ program runs (<code>other-service</code>) · another change is in
 progress (<code>busy</code>) · not the card SRS asked about
 (<code>wrong-card</code>) · no whole answer in 30 s: <strong>not known
 whether the card changed</strong>, look at <code>burner status</code>
-before trying again (<code>timeout</code>).</p>
+before trying again (<code>timeout</code>) · another tuning session is
+open on the card (<code>session-active</code>) or being given up
+(<code>session-returning</code>) · the GPU was just reset: the service
+writes nothing to it for 15 s (<code>reset-wait</code>).</p>
 <pre><code>$ sysreport-search burner apply --voltage-offset -80
 $ sysreport-search burner apply --power-limit 330 --confirm power=330 --yes
 $ sysreport-search burner apply --sclk-offset 650 --confirm clock=650 --yes</code></pre>
@@ -38325,13 +38597,14 @@ back (3.0)</h4>
 <tr>
 <td><code>burner restore start</code></td>
 <td><strong>Go back to how it was</strong>: the values the card had
-right before SRS's first change since the PC started, with the same
-warnings and confirmations as <code>apply</code> (a power limit above
-factory is typed again). Every noted value is sent, also one the card's
-file already shows (only an unchanged power limit is left out); before
-SRS's first change there is nothing to go back to (exit 0, it says so).
-A value outside SRS's limits - such as LACT's -121 mV below the -110 mV
-floor - is not written back; SRS says so and puts the others back</td>
+right before SRS's first change since the PC started (kept by SRS's GPU
+service), with the same warnings and confirmations as <code>apply</code>
+(a power limit above factory is typed again). Every noted value is sent,
+also one the card's file already shows (only an unchanged power limit is
+left out); before SRS's first change there is nothing to go back to
+(exit 0, it says so). A value outside SRS's limits - such as LACT's -121
+mV below the -110 mV floor - is not written back; SRS says so and puts
+the others back</td>
 </tr>
 <tr>
 <td><code>burner restore stock</code> (or <code>factory</code>)</td>
@@ -38352,6 +38625,49 @@ restarts its service</td>
 </tbody>
 </table>
 <p>Exit codes as for <code>apply</code>.</p>
+<h4
+id="cli-reference--burner-events---the-gpu-resets-srss-gpu-service-has-seen-30"><code>burner events</code>
+- the GPU resets SRS's GPU service has seen (3.0)</h4>
+<p>Lists the GPU resets <code>srs-burnerd</code> has seen since it
+started - the kernel's own device events for graphics cards: a card the
+amdgpu driver has reset and recovered (<code>gpu-reset</code>, the
+kernel's <code>WEDGED=none</code>), one that still needs recovery
+(<code>gpu-wedged</code>), a card that was removed
+(<code>card-removed</code>), and events the kernel could not deliver
+(<code>events-lost</code>, counted as a reset of every card) - how long
+ago, the card, and the program the kernel names. After a reset the
+service writes nothing to that card for <strong>15 s</strong>, and a
+tuning session whose window stopped answering is put back only after
+that quiet wait. It also prints how many device events of any kind
+arrived, which shows that the kernel's events reach the service.
+<strong>It only reads</strong> (one request,
+<code>gpu_reset_events</code>).</p>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--pci ADDR</code></td>
+<td>Only this card (events that name no card are always shown)</td>
+</tr>
+<tr>
+<td><code>--json</code> (<code>-J</code>)</td>
+<td>The service's own answer</td>
+</tr>
+</tbody>
+</table>
+<p>Exit code 0: shown; 1: the service could not be asked; 2: a wrong
+option.</p>
+<pre><code>$ sysreport-search burner events
+Reset watch: on (the kernel&#39;s device events for graphics cards (uevent WEDGED, netlink))
+Device events seen since the service started: 12 (any device; shows that the kernel&#39;s events arrive)
+
+       41 s ago  gpu-reset     PCI 0000:03:00.0  WEDGED=none
+                 the kernel names the program: kwin_wayland</code></pre>
 <p>Examples:</p>
 <pre><code>$ sysreport-search burner status
 $ sysreport-search burner status --all
@@ -38359,7 +38675,8 @@ $ sysreport-search gpu-tune status --pci 0000:03:00.0 --json
 $ sysreport-search burner plan --factory
 $ sysreport-search burner plan --sclk-offset 650 --past-suggested-cap --json
 $ sysreport-search burner agree
-$ sysreport-search burner restore start</code></pre>
+$ sysreport-search burner restore start
+$ sysreport-search burner events --json</code></pre>
 <p>Built and tested with made-up files, srs-burnerd's test build on a
 made-up amdgpu driver that records every write, and a fake service
 (<code>agree</code>, <code>apply</code> and <code>restore</code> also on
@@ -39340,19 +39657,19 @@ anything else gives 14. A process killed by a signal it cannot catch has
 no exit code of its own: treat that as a crash of the test.</p>
 <p>The result object (one line; shown wrapped here, with example
 values):</p>
-<div class="sourceCode" id="cli-reference--cb46"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb46-1"><a href="#cli-reference--cb46-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;tool&quot;</span><span class="fu">:</span><span class="st">&quot;srs gpu-burn&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;2.6.0&quot;</span><span class="fu">,</span><span class="dt">&quot;result&quot;</span><span class="fu">:</span><span class="st">&quot;fail&quot;</span><span class="fu">,</span><span class="dt">&quot;exit&quot;</span><span class="fu">:</span><span class="dv">14</span><span class="fu">,</span></span>
-<span id="cli-reference--cb46-2"><a href="#cli-reference--cb46-2" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reason&quot;</span><span class="fu">:</span><span class="st">&quot;kernel log: the GPU stopped answering, ring timeout (gfx_0.0.0, in kwin_wayland), then GPU reset (MODE1, video memory wiped)&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb46-3"><a href="#cli-reference--cb46-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;end&quot;</span><span class="fu">:</span><span class="st">&quot;completed&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;vulkan&quot;</span><span class="fu">,</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb46-4"><a href="#cli-reference--cb46-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;seconds&quot;</span><span class="fu">:</span><span class="fl">61.3</span><span class="fu">,</span><span class="dt">&quot;planned_seconds&quot;</span><span class="fu">:</span><span class="dv">60</span><span class="fu">,</span><span class="dt">&quot;precision&quot;</span><span class="fu">:</span><span class="st">&quot;fp32&quot;</span><span class="fu">,</span><span class="dt">&quot;limit_c&quot;</span><span class="fu">:</span><span class="dv">100</span><span class="fu">,</span></span>
-<span id="cli-reference--cb46-5"><a href="#cli-reference--cb46-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span></span>
-<span id="cli-reference--cb46-6"><a href="#cli-reference--cb46-6" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span></span>
-<span id="cli-reference--cb46-7"><a href="#cli-reference--cb46-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;devices&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;done&quot;</span><span class="fu">,</span><span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span><span class="dt">&quot;matrix&quot;</span><span class="fu">:</span><span class="dv">4096</span><span class="fu">,</span></span>
-<span id="cli-reference--cb46-8"><a href="#cli-reference--cb46-8" aria-hidden="true" tabindex="-1"></a>             <span class="dt">&quot;temperature_limit_active&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span><span class="dt">&quot;note&quot;</span><span class="fu">:</span><span class="st">&quot;&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cli-reference--cb46-9"><a href="#cli-reference--cb46-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_watch&quot;</span><span class="fu">:</span><span class="st">&quot;on&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb46-10"><a href="#cli-reference--cb46-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.1</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;ring-timeout&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;gfx_0.0.0&quot;</span><span class="fu">,</span><span class="dt">&quot;process&quot;</span><span class="fu">:</span><span class="st">&quot;kwin_wayland&quot;</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">,</span></span>
-<span id="cli-reference--cb46-11"><a href="#cli-reference--cb46-11" aria-hidden="true" tabindex="-1"></a>                  <span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.9</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;gpu-reset&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;MODE1&quot;</span><span class="fu">,</span><span class="dt">&quot;vram_lost&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cli-reference--cb46-12"><a href="#cli-reference--cb46-12" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events_other_cards&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_other&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cli-reference--cb47"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb47-1"><a href="#cli-reference--cb47-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;tool&quot;</span><span class="fu">:</span><span class="st">&quot;srs gpu-burn&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;2.6.0&quot;</span><span class="fu">,</span><span class="dt">&quot;result&quot;</span><span class="fu">:</span><span class="st">&quot;fail&quot;</span><span class="fu">,</span><span class="dt">&quot;exit&quot;</span><span class="fu">:</span><span class="dv">14</span><span class="fu">,</span></span>
+<span id="cli-reference--cb47-2"><a href="#cli-reference--cb47-2" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reason&quot;</span><span class="fu">:</span><span class="st">&quot;kernel log: the GPU stopped answering, ring timeout (gfx_0.0.0, in kwin_wayland), then GPU reset (MODE1, video memory wiped)&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb47-3"><a href="#cli-reference--cb47-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;end&quot;</span><span class="fu">:</span><span class="st">&quot;completed&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;vulkan&quot;</span><span class="fu">,</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb47-4"><a href="#cli-reference--cb47-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;seconds&quot;</span><span class="fu">:</span><span class="fl">61.3</span><span class="fu">,</span><span class="dt">&quot;planned_seconds&quot;</span><span class="fu">:</span><span class="dv">60</span><span class="fu">,</span><span class="dt">&quot;precision&quot;</span><span class="fu">:</span><span class="st">&quot;fp32&quot;</span><span class="fu">,</span><span class="dt">&quot;limit_c&quot;</span><span class="fu">:</span><span class="dv">100</span><span class="fu">,</span></span>
+<span id="cli-reference--cb47-5"><a href="#cli-reference--cb47-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span></span>
+<span id="cli-reference--cb47-6"><a href="#cli-reference--cb47-6" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span></span>
+<span id="cli-reference--cb47-7"><a href="#cli-reference--cb47-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;devices&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;done&quot;</span><span class="fu">,</span><span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span><span class="dt">&quot;matrix&quot;</span><span class="fu">:</span><span class="dv">4096</span><span class="fu">,</span></span>
+<span id="cli-reference--cb47-8"><a href="#cli-reference--cb47-8" aria-hidden="true" tabindex="-1"></a>             <span class="dt">&quot;temperature_limit_active&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span><span class="dt">&quot;note&quot;</span><span class="fu">:</span><span class="st">&quot;&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cli-reference--cb47-9"><a href="#cli-reference--cb47-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_watch&quot;</span><span class="fu">:</span><span class="st">&quot;on&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb47-10"><a href="#cli-reference--cb47-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.1</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;ring-timeout&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;gfx_0.0.0&quot;</span><span class="fu">,</span><span class="dt">&quot;process&quot;</span><span class="fu">:</span><span class="st">&quot;kwin_wayland&quot;</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">,</span></span>
+<span id="cli-reference--cb47-11"><a href="#cli-reference--cb47-11" aria-hidden="true" tabindex="-1"></a>                  <span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.9</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;gpu-reset&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;MODE1&quot;</span><span class="fu">,</span><span class="dt">&quot;vram_lost&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cli-reference--cb47-12"><a href="#cli-reference--cb47-12" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events_other_cards&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_other&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">}</span></span></code></pre></div>
 <table>
 <thead>
 <tr>
@@ -40767,6 +41084,14 @@ href="#user-guide--611-power--cost">User Guide 6.11</a>.</em></li>
 recipes for Arch-based systems. Packages built from it show as "foreign"
 in pacman. <em>See: <a
 href="#sections-linux-os">linux-os</a>.</em></li>
+<li><strong>Automatic return</strong> - SRS's GPU service putting a
+tuning session's start values back by itself when the window or search
+that held the session stopped answering for 20 s, after the quiet wait.
+One attempt, through every safety check (never while LACT runs); if it
+cannot, it says so loudly and leaves the card alone. <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>Autosuspend</strong> - the USB core's habit of putting an
 idle device to sleep after a set number of seconds; -1 turns it off.
 <em>See: <a href="#sections-buses-2">buses-2</a>.</em></li>
@@ -41603,9 +41928,10 @@ the edge temperature. <em>See: <a
 href="#sections-tools">tools</a>.</em></li>
 <li><strong>How it was</strong> - the card's voltage offset, clock
 offset, memory clock and power limit right before SRS's first change
-since the PC started, kept per card in
-<code>~/.local/state/srs/burner-start-&lt;PCI&gt;.txt</code>; a restart
-makes it stale. <em>See: <a
+since the PC started. SRS's GPU service notes them (3.0 phase 5; kept in
+<code>/var/lib/srs-burnerd</code> with the boot's id) and takes them
+back when nothing of that change reached the card; a restart of the PC
+makes them stale. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
@@ -41826,6 +42152,13 @@ that says "test anyway" (<code>override_lact</code>) goes ahead only
 when the administrator allowed it (<code>allow_lact_override = 1</code>,
 off by default). LACT puts its own values back at its next apply.
 <em>See: <a href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
+<li><strong>LACT fingerprint</strong> - before a change SRS keeps a copy
+of LACT's settings file (<code>~/.local/share/srs/lact-backups/</code>)
+and shows a red line when the file changed after SRS's last change. SRS
+never writes LACT's file, so somebody else changed it. <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
 <li><strong>LAN (local area network)</strong> - the devices in your home
@@ -42412,6 +42745,13 @@ built into the management engine of some 2007-2010 desktop boards.
 requests one thread keeps waiting at the drive at once, T = how many
 threads do so; "Q32T16" keeps 512 requests in flight. <em>See: <a
 href="#sections-tools">tools</a>.</em></li>
+<li><strong>Quiet wait</strong> - SRS's GPU service writing nothing for
+15 s after a GPU reset of a card, and waiting the same before an
+automatic return (also after the service started, as it knows no resets
+from before). <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>Quirk (USB)</strong> - a kernel workaround flag for a device
 that does not follow the USB standard exactly. <em>See: <a
 href="#sections-buses-2">buses-2</a>.</em></li>
@@ -42478,6 +42818,13 @@ href="#sections-srs-items">srs-items</a>.</em></li>
 <li><strong>Report descriptor</strong> - The HID record that tells the
 PC which buttons, axes and LEDs a device has. <em>See: <a
 href="#sections-buses-1">buses-1</a>.</em></li>
+<li><strong>Reset watch</strong> - SRS's GPU service listening for the
+kernel's own "this card was reset" messages (the DRM "device wedged"
+event), so it never writes to a card that was just reset.
+<code>sysreport-search burner events</code> lists them. <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>Resizable BAR</strong> - A PCIe feature that lets the CPU
 see all of the GPU's VRAM at once instead of through a 256 MB window.
 AMD calls it Smart Access Memory. <em>See: <a
@@ -42931,6 +43278,15 @@ href="#sections-tools">tools</a>.</em></li>
 <li><strong>TTY</strong> - A terminal or serial device in Linux
 (<code>ttyS0</code>, <code>ttyUSB0</code>, <code>pts/0</code>). <em>See:
 <a href="#sections-buses-1">buses-1</a>.</em></li>
+<li><strong>Tuning session</strong> - the time in which a window (or a
+search) changes a card through SRS's GPU service: the service notes the
+card's start values when it begins, only that window may change the
+card, a heartbeat every 5 s says it is still there, and if it stops the
+service puts the start values back (automatic return). Closing the
+window normally keeps the card as it is. <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>Tux Burner</strong> - a separate free program for GPU tuning
 (undervolt, overclock, power limit, searching for a card's limits), a
 fork of PenguinBurner. SRS 2.6 / 2.7's GPU Tuning tab read its state;
@@ -42992,6 +43348,13 @@ href="#sections-machine">machine</a>.</em></li>
 <li><strong>UEFI variable</strong> - a named setting stored in the
 firmware's flash, such as BootOrder or SecureBoot. <em>See: <a
 href="#sections-machine">machine</a>.</em></li>
+<li><strong>uevent (device event)</strong> - a message the Linux kernel
+sends when a device is added, removed or changes, such as a graphics
+card that was reset ("WEDGED"). SRS's GPU service reads the kernel's own
+ones for its reset watch. <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>UID (user ID)</strong> - the number the kernel uses for a
 user account; the name is only a label. <em>See: <a
 href="#sections-linux-os">linux-os</a>.</em></li>

@@ -221,8 +221,11 @@ and a few more), so `sysreport-search --list` shows **560** in all.
     the suggested clock cap, and three ways back (how it was, factory settings, LACT's settings). The sliders stop
     at SRS's limits; the power limit never goes past the card's own maximum. **The window and the command line never
     write to a card themselves:** the change goes to `srs-burnerd`, which checks it again. Command line:
-    `burner agree`, `burner apply`, `burner restore start|stock|lact`, `burner plan` (shows, changes nothing).
-    **At your own risk:** a raised power limit can overheat or damage the card, its power cables and connectors and
+    `burner agree`, `burner apply`, `burner restore start|stock|lact`, `burner plan` (shows, changes nothing),
+    `burner events`. **If the window crashes or freezes** while it tunes, SRS's GPU service puts back the values the
+    card had at the window's first change by itself (after 20 s without an answer and a 15 s quiet wait, through all
+    its checks, never while LACT runs; if it cannot, it says so loudly and leaves the card alone), and after a GPU
+    reset it changes nothing on that card for 15 s. **At your own risk:** a raised power limit can overheat or damage the card, its power cables and connectors and
     the power supply; warranty may not cover it; SRS has no warranty. Tested only on made-up cards so far.
   - **NVIDIA CUDA toolkit (optional)** - SRS explains what it is for, asks once before the first
     CUDA run when its runtime compiler (NVRTC) is missing (Install / Not now / Don't ask again),
@@ -350,8 +353,12 @@ about the cards. It is the only part of SRS that ever changes a graphics card's 
 safety limit: from 3.0 phase 3 it changes an AMD card's **voltage offset, core clock offset, memory clock and
 power limit** and can put it back to factory settings. The SRS Burner tab's **Try a setting** page and
 `sysreport-search burner apply / restore` (3.0 phase 4) ask it for a change after a warning for every change; each
-user accepts the agreement once more for themselves (Unlock GPU tuning... or `burner agree`). Installing SRS never
-switches it on. To use it (one administrator password each):
+user accepts the agreement once more for themselves (Unlock GPU tuning... or `burner agree`). From 3.0 phase 5 it
+holds the window's **tuning session**: it notes the card's values before the window's first change and, if the window
+stops answering for 20 s, puts them back by itself after a 15 s quiet wait (one attempt, through every check below;
+if it cannot, an error in its log and "Last Automatic Return: FAILED" in `burner status`, and the card is left
+alone). It watches the kernel's own "card was reset" messages and changes nothing on a card for 15 s after a reset
+(`burner events` lists them). Installing SRS never switches it on. To use it (one administrator password each):
 
     pkexec /usr/lib/srs/srs-burnerd --setup                       lets you ask it (reading only) and switches it on
     pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1  accepts the GPU tuning agreement: unlocks changes

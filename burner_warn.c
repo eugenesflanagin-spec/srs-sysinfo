@@ -266,6 +266,18 @@ static const struct { const char *code, *words; } refusals[] = {
     { "other-service", "Another GPU tuning program (Tux Burner's service or CoreCtrl's helper) is running. Two programs must not change "
                        "the same card; stop the other one first." },
     { "busy", "Another change to a graphics card is still in progress. Try again in a moment." },
+    { "session-active", "Another tuning session is open on this card: another SRS window (or a search) is changing it, and only it may "
+                        "change the card now. Change it there or close it. Right after a window crashed, wait until its start values are "
+                        "back (about 35 s; burner status shows it)." },
+    { "session-returning", "A window that was tuning this card stopped answering, and SRS's GPU service is about to put back the values "
+                           "the card had when it began. Wait a moment, then look at the card again." },
+    { "no-session", "SRS's GPU service has ended this window's tuning session (it did not answer in time, or the start values were put "
+                    "back). Nothing was changed; the next change begins a new session." },
+    { "not-yours", "That tuning session belongs to another user." },
+    { "reset-wait", "The GPU was just reset (the kernel reported it). SRS's GPU service changes nothing on this card until it has been "
+                    "quiet for 15 s. A reset is a sign that the last setting went too far." },
+    { "return-failed", "SRS's GPU service could not put the start values back. It left the card as it was: look at the card and use one "
+                       "of the ways back." },
     { "wrong-card", "The card at that address is not the one SRS asked about (another card?). Nothing was changed; press Refresh." },
     { "no-card", "The GPU service does not find this card." },
     { "not-supported", "The GPU service cannot change this card, or this value on this card, yet." },

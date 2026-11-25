@@ -391,8 +391,8 @@ static gboolean job_done(gpointer p)
         session_keep(G);
         snprintf(G->ended, sizeof G->ended, "SRS's GPU service ended this window's tuning session: %s", j->r.error);
     }
-    if (G->dead) {
-        if (G->S.open && j->began) { gtune_session_end(j->st, &G->S, 0); session_keep(G); }
+    if (G->dead) {   /* the page was closed while the change ran: its session ends now, keeping the card as it is */
+        if (G->S.open) { gtune_session_end(j->st, &G->S, 0); session_keep(G); }
         g_free(j->st); g_free(j); maybe_free(G); return G_SOURCE_REMOVE;
     }
     gtk_label_set_text(GTK_LABEL(G->msg), "");
@@ -818,7 +818,8 @@ static void refresh(bgui *G)
     if (can && g && !strcmp(g->svc_session, "yours") && !G->S.open) {   /* this user's session, but not this window's: another SRS window */
         can = 0;
         gtk_label_set_text(GTK_LABEL(G->why), "Nothing can be changed now: another SRS window of yours (or a search) holds a tuning session on "
-                                              "this card. Change the card there, or close that window first.");
+                                              "this card - or one that closed unexpectedly a moment ago, whose start values SRS's GPU service "
+                                              "puts back within about 35 s. Change the card there, or close that window first.");
     }
     gtk_widget_set_visible(G->why, !can);
     {   /* 3.0 phase 5: the session, the last automatic return, a reset a moment ago */

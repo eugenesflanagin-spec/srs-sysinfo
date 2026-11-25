@@ -2953,7 +2953,7 @@ the card is not at its factory settings - whoever changed it.
 
 Open: **Benchmarks & Stress -> SRS Burner (GPU Tuning)** (the tab right after Stress & Burnin), Menu -> Benchmarks &
 Stress -> **SRS Burner (GPU Tuning)...**, or `srs-gui --gui-open=gputune`. Command line: `sysreport-search burner
-status`, `burner agree`, `burner apply`, `burner restore` and `burner plan` (`gpu-tune` is the same command)
+status`, `burner agree`, `burner apply`, `burner restore`, `burner plan` and `burner events` (`gpu-tune` is the same command)
 ([CLI reference](CLI-REFERENCE.md#burner---srs-burner-gpu-tuning)).
 
 **The words first.**
@@ -2974,6 +2974,10 @@ status`, `burner agree`, `burner apply`, `burner restore` and `burner plan` (`gp
 | **Floor / ceiling** | The deepest undervolt (**-110 mV**) and the highest clock offset (+1000 MHz) the service will ever write |
 | **Modified from stock** | The orange bar: the card's voltage offset, clock offset or power limit is not at the driver's default |
 | **LACT** | The usual Linux program for everyday GPU settings and fan curves |
+| **Tuning session** | While the window changes your card, the GPU service remembers what the card had before (the *start values*). If the window dies, the service puts them back by itself |
+| **Quiet wait** | Before the service writes anything after a crash or a GPU reset, it waits until the card has been quiet for 15 s |
+| **GPU reset** | The driver noticed the GPU stopped answering and restarted it. Programs using the GPU (games, the desktop) may crash. A sign that a setting went too far |
+| **Reset watch** | The GPU service listens for the kernel's "this card was reset" messages, so it never writes to a card that was just reset |
 
 **Try a setting, step by step.**
 
@@ -3024,11 +3028,55 @@ status`, `burner agree`, `burner apply`, `burner restore` and `burner plan` (`gp
 
    ![A refusal, in plain words (here: LACT's undervolt below SRS's floor sits in the card's table)](images/burner-refused.png)
 
+**If the window closes unexpectedly: the tuning session** (new in 3.0 phase 5).
+
+*In plain words.* A setting that goes too far can freeze the desktop or crash SRS's window. Then nobody is left to
+put the card back - so SRS's GPU service does it. Before your first change, the window tells the service "I am
+changing this card now"; the service notes what the card had at that moment. While the window is open it says "still
+here" every 5 seconds. If that stops for 20 seconds, the service waits until the card has been quiet for another
+15 seconds, and then puts those values back by itself.
+
+*In detail.*
+
+- The service keeps one **tuning session** at a time. It begins with the window's first change and ends when you
+  close the window **normally - then the card keeps what you applied**. While it is open, only this window may
+  change the card: `burner apply`, another SRS window or another user are refused and told why (`session-active`).
+  The page shows a line: *Tuning session: open. If this window closes unexpectedly ...*.
+
+  ![A tuning session is open (made-up card): the line under the badge says what happens if the window closes unexpectedly](images/burner-session.png)
+- **The automatic return** comes when the window sent no heartbeat for **20 s** (a crash, a freeze, `kill -9`).
+  The service then waits the **quiet wait**: 15 s after that, 15 s after the service itself started, and 15 s after
+  the last GPU reset the kernel reported for this card. Then it reads the card and writes back the values that
+  differ from the session's start values.
+- **It is one attempt, through every safety check** - the same as a change you make: inside the driver's range and
+  SRS's limits, nothing else in the card's table outside them, a sleeping card is not woken, and **never while LACT
+  runs** (nobody is there to tick *Test anyway*; LACT puts its own values back anyway). If any check says no, or the
+  card is gone, asleep or another card, **the service writes nothing, leaves the card as it is and says so loudly**:
+  an error line in its log, and **Last Automatic Return: FAILED, CHECK THE CARD** in the Report, in `burner status`
+  and on the page. Then look at the card and use one of the ways back below.
+- Above the factory power limit the card keeps whole percent of its firmware's limit, so a power limit there may come
+  back one step (about 1 %) lower - as with every change.
+- **The reset watch.** The kernel tells the service when amdgpu has reset a card (a "device wedged" message). For
+  **15 seconds after a reset the service changes nothing on that card** (`reset-wait`, *The GPU was just reset*),
+  and the page says so. `sysreport-search burner events` lists the resets it has seen. It cannot see a reset the
+  driver could not recover, a reset on a kernel whose driver does not send that message yet, or anything before
+  the service started - which is why the return always waits the quiet time anyway.
+- **"How it was" is kept by the service** (the values right before SRS's first change since the PC started) and,
+  like the open session, in its own folder `/var/lib/srs-burnerd` with the boot's id - so a restart of the service
+  loses neither. After the PC restarts both are gone: the card then starts at factory settings, or at LACT's.
+- **LACT's settings file is watched too.** Before a change SRS keeps a copy of LACT's file
+  (`/etc/lact/config.yaml`) in `~/.local/share/srs/lact-backups/`. If the file changes after SRS's last change, a
+  **red line** on the page and in the Report says so, names the copy and shows the lines that differ. SRS still never
+  writes LACT's file: if you did not change it in LACT, compare the two files.
+
+*Options.* None to set: the waits (20 s, 15 s) are fixed in the service. A window you close normally keeps its
+changes; *Go back to how it was* before you close it, if you do not want them.
+
 **The three ways back.**
 
 | Button | What it does |
 |---|---|
-| **Go back to how it was...** | Puts back the values the card had right before SRS's first change since the PC started (SRS notes them then, per card). Greyed until SRS has made a change: before that there is nothing to go back to. It sends every noted value, also one the card's file already shows (only an unchanged power limit is left out), with the same warnings as Apply. A value outside SRS's limits - for example LACT's -121 mV below the -110 mV floor - cannot be written back; the dialog says so and puts the others back |
+| **Go back to how it was...** | Puts back the values the card had right before SRS's first change since the PC started (SRS's GPU service notes them then, per card, and keeps them until the PC restarts). Greyed until SRS has made a change: before that there is nothing to go back to. It sends every noted value, also one the card's file already shows (only an unchanged power limit is left out), with the same warnings as Apply. A value outside SRS's limits - for example LACT's -121 mV below the -110 mV floor - cannot be written back; the dialog says so and puts the others back |
 | **Go back to factory settings...** | The driver's own reset (voltage, clock, memory clock and the card's own fan settings), then the factory power limit. Asks first; never undone by SRS |
 | **Go back to LACT's settings...** | Only while LACT runs. SRS runs LACT's own command as you (`lact cli profile set -- NAME`, NAME = the profile LACT's file names as in force), so LACT applies its profile again. When LACT's file names no profile (its base settings apply), the button is greyed and the reason is shown beside it: SRS never guesses a profile name. SRS never edits LACT's file and never restarts its service |
 
@@ -3066,6 +3114,10 @@ checks before it sends anything, so most refusals come before a request is even 
 | *Below SRS's undervolt floor* / *above SRS's clock ceiling* (`below-floor`, `above-ceiling`) | Moving a limit needs the administrator password and a strong warning (below) |
 | *Another GPU tuning program is running* (`other-service`) | Tux Burner's service or CoreCtrl's helper; two programs must not change one card |
 | *Another change is still in progress* (`busy`) | Try again in a moment |
+| *Another tuning session is open on this card* (`session-active`) | Another SRS window (or a search) is changing this card; only it may change it now. Change it there, or close it. Right after a window crashed, wait until its start values are back (about 35 s) |
+| *The tuning session is being given up* (`session-returning`) | A window stopped answering; the service is about to put its start values back. Wait for it |
+| *This tuning session has ended* (`no-session`) | The service ended this window's session (it did not answer in time, or the values were put back). Nothing was changed; the next Apply begins a new session |
+| *The GPU was just reset* (`reset-wait`) | The kernel reported a reset of this card less than 15 s ago. Wait, and check whether the last setting went too far |
 | *Not known whether the card changed* (`timeout`) | The service gave no answer in 30 s. Press Refresh and look at the values before you try again |
 
 **The "Modified from stock" badge.** An orange bar at the top of Try a setting and an orange dot on the tab, as
@@ -3108,7 +3160,9 @@ back. Your agreement first: `burner agree`. Details: [CLI reference](CLI-REFEREN
    accepts. The driver's range is **not** a safe range: a card can freeze far inside it.
 5. **LACT's Saved Values** for this card, with anything the card is not at marked in orange.
 6. **Changing Settings** - whether the GPU service can change this card now, whether you accepted the agreement,
-   and what is missing, in plain words.
+   and what is missing, in plain words; **How It Was**, the **Tuning Session**, the **Last Automatic Return** and the
+   **Reset Watch**, as the service reports them; and a red line when LACT's settings file changed after SRS's last
+   change.
 
 The [Section Reference](SECTIONS/tools.md#srs-burner-gpu-tuning) explains every line.
 
@@ -3228,15 +3282,15 @@ first.
 checks, with the warnings - and writes nothing. It is what *Show what would change* shows.
 
 *What it cannot do yet:* change RDNA 3's highest core clock, older AMD tables, NVIDIA or Intel cards; the fan
-curve; tuning sessions that put the card back by themselves after a crash; the reset watch; profiles and a
-start-up profile. These come in later 3.0 builds.
+curve; profiles and a start-up profile. These come in later 3.0 builds.
 
 *Who may ask.* It answers only the users on its list (in `/etc/srs-burner/srs-burnerd.conf`); with nobody on the
 list it answers nobody, not even root. It looks at the list again before every answer, so taking a user off works
 at once. Removing the SRS package switches the service off; the list stays in `/etc/srs-burner/` until you delete
 it. It never wakes a card the kernel has powered down - not to look at it, and not to change it (a change to a
 sleeping card is refused). It runs with **no special rights** beyond
-being root (no capabilities), no network, and a read-only view of the disk except the card's device files. Full
+being root (no capabilities), no network (it only hears the kernel's own device messages, for the reset watch), and
+a read-only view of the disk except the card's device files and its own folder `/var/lib/srs-burnerd`. Full
 details: `man 8 srs-burnerd`.
 
 *If something is wrong,* the **Changing Settings** part says what, in plain words (not set up, not allowed,
@@ -3256,8 +3310,10 @@ running, `srs-burnerd --setup` mentions it and the service refuses every change 
   you accepted the agreement and confirmed the warning for that change; the service checks everything again.
 - SRS never contacts LACT's service and never edits LACT's file; *Go back to LACT's settings* runs LACT's own
   command as you.
-- SRS writes two small files of its own in your home folder: your agreement (`~/.config/srs/SRSDEF.ini`) and *how
-  it was* (`~/.local/state/srs/burner-start-<PCI>.txt`, per card, valid until the PC restarts).
+- SRS writes small files of its own in your home folder: your agreement (`~/.config/srs/SRSDEF.ini`) and, before a
+  change, a copy of LACT's settings file (`~/.local/share/srs/lact-backups/`, only when it differs from the last
+  copy). *How it was* and the tuning session are kept by the GPU service (`/var/lib/srs-burnerd`); the file
+  `~/.local/state/srs/burner-start-*.txt` of earlier 3.0 builds is not used any more.
 - A value it cannot know is left empty ("not available", "kept by SRS's GPU service"), not guessed.
 
 **Options** (everything else is decided by the service and its administrator):
@@ -3269,19 +3325,20 @@ running, `srs-burnerd --setup` mentions it and the service refuses every change 
 | `pkexec /usr/lib/srs/srs-burnerd --set-limit ...` | Move the floor or the ceiling, or allow *Test anyway* while LACT runs (a strong warning first) |
 
 **Not in this build yet:** the searches (*Find a safe undervolt*, *overclock*, *best VRAM speed*), profiles and a
-start-up profile, the fan curve, the tuning session that puts the card back by itself after a crash, NVIDIA
-changes. They come in later 3.0 builds.
+start-up profile, the fan curve, NVIDIA changes. They come in later 3.0 builds.
 
 **Glossary for this page:** *agreement*, *badge (modified from stock)*, *ceiling*, *factory power limit*, *floor*,
-*how it was*, *LACT gate*, *limits file*, *rated limit*, *read-back*, *staged change*, *typed confirmation*,
-*write order*, *srs-burnerd* - see the [Glossary](GLOSSARY.md).
+*how it was*, *LACT gate*, *LACT fingerprint*, *limits file*, *quiet wait*, *rated limit*, *read-back*, *reset watch*,
+*staged change*, *tuning session*, *typed confirmation*, *write order*, *srs-burnerd* - see the [Glossary](GLOSSARY.md).
 
 **Tested on made-up cards and one real card read-only.** I built and tested this page and the service with
 made-up system files, a made-up amdgpu driver that behaves like the real one and records every write, a test
 build of the GPU service, Tux Burner's service as a reference, and a stand-in for odd answers. On my own card
 (Radeon RX 9070 XT, with LACT) `gpu-tune status` was read and showed the same settings as LACT. The GPU service
 has not yet run as a real system service on any PC and **has never written to a real card**: the first real
-change is a check I still have to do. Other AMD generations, NVIDIA, Intel and laptops with two graphics cards
+change is a check I still have to do. The tuning session and the automatic return were tested with killed windows
+and clients (`kill -9`), made-up kernel reset messages and the real 20 s / 15 s waits - on the made-up card only;
+that the kernel's reset messages reach the service on a real PC is still to be checked. Other AMD generations, NVIDIA, Intel and laptops with two graphics cards
 may show something odd or have bugs; if you see it, please open an issue with what the page showed and which
 card it was.
 

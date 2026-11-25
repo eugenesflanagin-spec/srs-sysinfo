@@ -323,6 +323,7 @@ S status >"$TMP/f6" 2>&1
 hasnt "$TMP/f6" "changed after SRS's last change" "after a restart of the PC (another boot) the line is not shown"
 printf 'made-up-boot-id-1\n' >"$R/proc/sys/kernel/random/boot_id"
 grep -rq "lact-backups" "$R/etc" && bad "SRS wrote into LACT's folder" || ok "SRS never wrote into LACT's folder"
+rm -rf "$BK"   # the later parts start without a copy (their LACT file is another one)
 lact_off
 fake locked || exit 1
 S apply --voltage-offset -90 --yes >"$TMP/c8" 2>&1; rc=$?
@@ -800,6 +801,7 @@ dialog
 dialog-press Apply -80 mV
 dialog-press Close
 dump
+shot-page $SHOTS/burner-session.png
 hold
 EOF
         : >"$TMP/gui-kill.log"
@@ -855,10 +857,11 @@ EOF
     kill "$XPID" 2>/dev/null; XPID=
     # the screenshots: all there, drawn, from the made-up card, and no real computer name in them
     n=0; for f in burner-locked burner-agreement burner-try burner-warning-voltage burner-warning-power burner-warning-clock burner-refused \
-                 burner-factory burner-start burner-lact burner-lact-window burner-presend; do
+                 burner-factory burner-start burner-lact burner-lact-window burner-presend ${BD:+burner-session}; do
         [ -s "$SHOTS/$f.png" ] && n=$((n + 1)) || bad "screenshot $f.png missing or empty"
     done
-    [ $n = 12 ] && ok "12 screenshots drawn"
+    want=12; [ -n "$BD" ] && want=13   # (burner-session.png comes from the run with srs-burnerd's test build)
+    [ $n = $want ] && ok "$n screenshots drawn"
     if command -v tesseract >/dev/null; then
         tesseract "$SHOTS/burner-try.png" - 2>/dev/null | grep -q "Made-Up Radeon RX Test" && ok "the page screenshot shows the made-up card" || bad "the page screenshot does not show the made-up card"
         hn=$(hostname 2>/dev/null || cat /proc/sys/kernel/hostname)

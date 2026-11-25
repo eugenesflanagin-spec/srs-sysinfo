@@ -2,9 +2,11 @@
  * changes a graphics card's settings.
  *
  * A small root service: it answers SRS's window and command line on a local socket (one JSON object per line each
- * way). Three requests read (status, gpu_capabilities, gpu_telemetry); six change an AMD card (gpu_apply_voltage_offset,
- * gpu_apply_clock_offsets, gpu_apply_memory_clock, gpu_apply_power_limit, gpu_apply_settings, gpu_reset_defaults),
- * each through every check of burner_plan.c and burnerd_write.c. No request can change a limit, name a file or a
+ * way). Four requests read (status, gpu_capabilities, gpu_telemetry, gpu_reset_events); six change an AMD card
+ * (gpu_apply_voltage_offset, gpu_apply_clock_offsets, gpu_apply_memory_clock, gpu_apply_power_limit, gpu_apply_settings,
+ * gpu_reset_defaults), each through every check of burner_plan.c and burnerd_write.c; three hold a tuning session
+ * (tuning_session_begin / _heartbeat / _end, burnerd_session.c: its start values are put back by the service itself
+ * when the client goes silent). The reset watch (burnerd_watch.c) hears the kernel's device events for GPU resets. No request can change a limit, name a file or a
  * command: limits change only through --set-limit, run as root (pkexec: the administrator password is the proof that
  * a person asked, design 2.6).
  *
@@ -32,7 +34,8 @@
  * SRS 3.0's read-only phase therefore has no write access until somebody accepts the agreement.
  *
  * Test switches (a fake /sys, a socket and settings file in a scratch folder, a stand-in for systemctl, a short idle
- * time, another owner for the settings file and another user id for the caller) exist ONLY in the test build (make test-burnerd compiles with -DSRS_BURNERD_TEST, which no package ships) and
+ * time, another owner for the settings file and another user id for the caller; phase 5: a state folder, a text file of
+ * kernel device events instead of the netlink socket, shorter session waits) exist ONLY in the test build (make test-burnerd compiles with -DSRS_BURNERD_TEST, which no package ships) and
  * work there only with SRS_TESTING=1; the test build refuses to run at all without them. A normal build ignores every
  * one of those variables (design 2.7: "test switches are ignored on real hardware"). The limits file sits next to
  * the settings file; there is no switch for it.

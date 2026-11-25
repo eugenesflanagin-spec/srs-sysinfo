@@ -1133,7 +1133,23 @@ SRS will not change what LACT has saved.
 
 **Changing Settings** - whether something can be changed now, in plain words: **The GPU Service** (*can change this
 card, inside its limits*, or why not), **Your Agreement** (*accepted* - without the date, as the report may be saved and shared - or how to accept it: Unlock GPU
-tuning... on the Try a setting page, or `sysreport-search burner agree`), and what to do about anything missing:
+tuning... on the Try a setting page, or `sysreport-search burner agree`), and what to do about anything missing.
+With the GPU service running (3.0 phase 5) four more lines, as the service reports them:
+
+| Line | Meaning |
+|---|---|
+| **How It Was** | The card's values right before SRS's first change since the PC started (what *Go back to how it was* puts back), or "SRS has not changed this card since the PC started". The GPU service keeps them until the PC restarts |
+| **Tuning Session** | *none open*, or *open (this user's / another user's, N s)*: a window or a search is changing this card; if it stops answering for 20 s the service puts back the values the card had when the session began, after a 15 s quiet wait. *given up ...*: that is about to happen |
+| **Last Automatic Return** | The outcome of the last time the service put a session's start values back: in green when it worked, in red *FAILED, CHECK THE CARD* when its checks refused it or it failed - the card was then left as it was. Look at the card and use one of the ways back |
+| **GPU Reset** | Orange: the kernel reported a reset of this card a moment ago; the service changes nothing on it for 15 s |
+| **Reset Watch** | *on*, with how many GPU resets the kernel reported since the service started; orange *not available* with the reason (the service still waits 15 s before an automatic return, but it does not see a reset) |
+
+A **red line** says when LACT's settings file changed after SRS's last change of this card (the *LACT fingerprint*):
+SRS kept a copy of the file before its change (`~/.local/share/srs/lact-backups/`, named in the line), and the lines
+that differ follow. SRS never writes LACT's file, so LACT or somebody else changed it; compare the two files.
+
+| What the page says | What it means, and what to do |
+|---|---|
 
 | What the page says | What it means, and what to do |
 |---|---|
@@ -1154,6 +1170,9 @@ tuning... on the Try a setting page, or `sysreport-search burner agree`), and wh
 | "... the card's OverDrive fan settings differ from the start of this change ..." (`foreign-value`) | Another program (a fan tool, LACT's fan control) changed one of the card's fan settings while SRS was writing; the driver's commit would have sent it to the card, so SRS did not commit and put its own values back. The answer names the setting with its old and new value. Close the fan tool and try again. A fan setting that cannot be read is refused the same way |
 | "The driver had moved the power limit anyway ..." | The driver refused the new power limit but had already set the card's own firmware limit on the way. SRS read it again, wrote the earlier power limit back and says what the card reads now |
 | "... below the card's lowest memory clock ..." | The highest memory clock asked for is below the card's lowest one (the `0:` line under `OD_MCLK`). The driver would refuse it, but only after keeping it in its staged table, so SRS does not send it |
+| "another user's tuning session is open on this card ..." (`session-active`) | A window or a search of another user is changing this card; only it may change it now |
+| "... putting the start values of a tuning session ... back ..." (`session-returning`) | A window stopped answering; the service puts its start values back after the quiet wait. Wait a moment, then press Refresh |
+| "the GPU was just reset ..." (`reset-wait`) | The kernel reported a reset of this card less than 15 s ago; the service changes nothing until it has been quiet for 15 s. A reset is a sign the last setting went too far |
 | "This card is asleep ..." | A second graphics card that the kernel powered down to save energy. Neither SRS nor its service wakes it just to read it; `sysreport-search burner status --wake` reads it anyway. The service does not wake it to change it either: a change to a sleeping card is refused |
 
 **Healthy / typical values.** On a card nobody has tuned: voltage offset `0 mV`, core clock offset `0 MHz`,

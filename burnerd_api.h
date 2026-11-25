@@ -1,9 +1,10 @@
 /* burnerd_api.h - srs-burnerd's answers: a request line in, one answer line out (JSON, ending in a newline).
  *
- * Three READ requests (status, gpu_capabilities, gpu_telemetry) read the card's files under ROOT/sys and LACT's
- * socket file and process name. From 3.0 phase 3 on six WRITE requests change an AMD card (burnerd_write.c): every
- * check of burner_plan.c, the agreement and the limits file (the gates, given by the service), one writer at a time,
- * the design's write order, a read-back of every value, the earlier values put back on a mismatch.
+ * Four READ requests (status, gpu_capabilities, gpu_telemetry, gpu_reset_events) read the card's files under ROOT/sys,
+ * LACT's socket file and the reset watch. From 3.0 phase 3 on six WRITE requests change an AMD card (burnerd_write.c):
+ * every check of burner_plan.c, the agreement and the limits file (the gates, given by the service), one writer at a
+ * time, the design's write order, a read-back of every value, the earlier values put back on a mismatch. From phase 5
+ * on three SESSION requests (burnerd_session.c) and, before every write, the session's gate and the quiet wait.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef BURNERD_API_H

@@ -48,7 +48,13 @@ The SRS Burner (GPU Tuning) tab, `sysreport-search burner status` / `plan` / `ag
 (`gpu-tune` is the same command) and `gpu-burn --json` / `--watch-kernel` are SRS's own C code (`gpu_tune.c`,
 `gpu_tune_gui.c`, `burner_warn.c`, `burner_agree.h`, `burner_card.c`, `kmsg_watch.c`). SRS's GPU service
 `srs-burnerd` (3.0; `srs_burnerd.c`, `burnerd_api.c`, `burnerd_req.c`, `burnerd_write.c`) and its planner
-(`burner_plan.c`) are SRS's C code **based on** Tux Burner's service (first row below). The tab and the command line
+(`burner_plan.c`) are SRS's C code **based on** Tux Burner's service (first row below). Its tuning session with the
+automatic return and its reset watch (3.0 phase 5; `burnerd_session.c`, `burnerd_watch.c`) build Tux Burner's plan for
+its phase 7 (the 11-23 integration design, items T4 and T5: a session that remembers the starting values and puts
+them back after a quiet wait when the client goes silent, and a reset-events request), which was never built in Tux
+Burner; written new in C for SRS (no Tux Burner code exists for it). The reset watch reads the kernel's DRM "device
+wedged" event (`drm_dev_wedged_event`, sent by amdgpu after a recovery; read in the Linux kernel's `drm_drv.c`,
+`amdgpu_device.c`, `amdgpu_job.c` and `lib/kobject_uevent.c`: facts only, no code copied). The tab and the command line
 never write to a graphics card themselves: from 3.0 phase 4 their **Try a setting** page and `burner apply /
 restore` send one change request to `srs-burnerd`, the one part of SRS that writes (AMD cards, inside its limits,
 after the GPU tuning agreement is accepted - by the administrator for the service and by each user for the window

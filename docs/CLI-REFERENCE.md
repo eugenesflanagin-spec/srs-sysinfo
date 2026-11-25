@@ -59,6 +59,7 @@ sysreport-search burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset M
 sysreport-search burner agree [--show | --withdraw]                               (3.0)
 sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--override-lact] [--confirm WHAT=VALUE]... [--yes] [--wake]
 sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]
+sysreport-search burner events [--pci ADDR] [--json]                               (3.0)
 sysreport-search cuda-toolkit [--check|--install|--ask-again|--never-ask]
 sysreport-search update-lists [--list] [--yes]
 sysreport-search ir [--status|--list|--send REMOTE BUTTON|--send-code HEX|--learn [--save REMOTE BUTTON]|--probe|--reset|--export FILE|--import FILE] [--repeat N] [--dry-run] [--yes]
@@ -191,6 +192,9 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
               [--override-lact] [--past-suggested-cap] [--above-factory-power] [--wake] [--json]
         what SRS's GPU service would write for these values, in its own order and by its own checks
         (driver range, undervolt floor, clock ceiling, factory power limit, LACT); changes nothing
+  burner events [--pci ADDR] [--json]
+        the GPU resets SRS's GPU service has seen since it started (the kernel's device events), and how
+        long changes still wait after one (15 s); only reads
   cuda-toolkit [--check|--install|--ask-again|--never-ask]
         the optional NVIDIA CUDA toolkit (its runtime compiler, NVRTC): whether it is installed, what it
         is for, the install command for this distribution; --install runs that command after you type
@@ -485,6 +489,7 @@ sysreport-search burner agree [--show | --withdraw]
 sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W]
                               [--override-lact] [--confirm WHAT=VALUE]... [--yes] [--wake]
 sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]
+sysreport-search burner events [--pci ADDR] [--json]
 ```
 
 `burner` is the 3.0 name; `gpu-tune` is the same command and keeps working.
@@ -538,11 +543,14 @@ The JSON object (one line; shown wrapped here, with example values):
  "limits":{"voltage_floor_mv":-110,"voltage_floor_source":"default","suggest_floor_mv":-110,
            "sclk_ceiling_mhz":1000,"sclk_ceiling_source":"default","sclk_suggested_cap_mhz":500},
  "service":{"installed":true,"program":"/usr/lib/srs/srs-burnerd","state":"running","version":"2.99.0","build":"2.99.0",
-            "mode":"read-only","protocol":"1.1","message":null,"code":null,"test_build":false,"serves_this_card":true,
-            "missing_capabilities":["gpu-reset-events-v1","tuning-session-v1"]},
+            "mode":"read-only","protocol":"1.2","message":null,"code":null,"test_build":false,"serves_this_card":true,
+            "missing_capabilities":[]},
  "lact":{"running":true,"active_profile":"123",
          "active_values":{"voltage_offset_mv":-110,"sclk_offset_mhz":300,"mclk_max_mhz":1375,"power_cap_w":374},
-         "matches_card":true,"config_sha256":"..."},
+         "matches_card":true,"config_sha256":"...","changed_since_srs_change":false,"backup":null},
+ "how_it_was":null,"session":null,"last_return":null,
+ "reset_watch":{"listening":true,"source":"the kernel's device events for graphics cards (uevent WEDGED, netlink)",
+                "why_not":null,"events_seen":12,"resets":0,"events_lost":0,"writes_wait_s":0},
  "can_write":false,"why_not":"SRS's GPU service has changes locked: changes are locked: the GPU tuning agreement has not been accepted ...",
  "modified_from_stock":true,"badge":"voltage -110 mV, clock +300 MHz, power 374 W (factory 304 W) (set by LACT)",
  "agreement_accepted":false}
@@ -559,15 +567,21 @@ The JSON object (one line; shown wrapped here, with example values):
 | `service.state` | `running`, `not-running` (no socket), `not-answering` (a socket nobody answers), `not-allowed` (the service does not serve this user, or is not set up for anybody; see `code`), `no-answer` (too slow, or not understood), `unusable-version` (another protocol, or not srs-burnerd), `not-checked` (tests) |
 | `service.code` | The service's refusal code: `not-allowed`, `not-set-up`, `bad-settings` (its settings file is not safe, so it lets nobody in) |
 | `service.installed`, `service.program` | Whether the service's program is on this system (`/usr/lib/srs/srs-burnerd` or `/usr/local/lib/srs/srs-burnerd`) |
-| `service.missing_capabilities` | Abilities later 3.0 builds will use that this service does not have yet (in this build: the reset watch and the tuning session) |
+| `service.missing_capabilities` | Abilities this SRS uses that the running service does not have (an older service: restart it after an update) |
 | `lact.active_values` | LACT's saved values for this card: of the active profile, else of its base settings; `null` when the selected profile has nothing for the card |
 | `lact.matches_card` | `true` the card is at those values, `false` it is not, `null` nothing to compare |
 | `lact.config_sha256` | A fingerprint of LACT's settings file as it is now (to see later whether it changed) |
+| `lact.changed_since_srs_change`, `lact.backup` | (phase 5, the LACT fingerprint) `true` when LACT's file differs from the copy SRS kept at its last change of this boot; `backup` names that copy (`~/.local/share/srs/lact-backups/config-DATE.yaml`, the home folder as `~`) |
+| `how_it_was` | (phase 5) The card's values right before SRS's first change since the PC started, as SRS's GPU service keeps them (`voltage_offset_mv`, `sclk_offset_mhz`, `mclk_max_mhz`, `power_cap_w`), or `null` |
+| `session` | (phase 5) The card's open tuning session: `state` (`open`, `given-up`, `return-due`, `returning`), `yours` (this user's), `owner_uid`, `age_s`, `return_in_s`; `null` = none |
+| `last_return` | (phase 5) The last automatic return on this card: `ok`, `ago_s`, `message` (when it failed: why, and that the card was left as it was); `null` = none since the service started |
+| `reset_watch` | (phase 5) The service's reset watch: `listening`, `source`, `why_not`, `events_seen` (device events of any kind: shows that they arrive), `resets`, `events_lost`, `writes_wait_s` (how long changes to this card still wait after a reset) |
 | `can_write`, `why_not` | `true` when SRS's GPU service may change this card (running, set up for you, its agreement accepted, the card served and awake); `why_not` names the first thing missing (the service, its set-up, its agreement, this card). Your own agreement is `agreement_accepted` |
 | `modified_from_stock`, `badge` | The "Modified from stock" badge (3.0): `true` when the card's voltage offset, core clock offset or power limit differs from the driver's defaults, `false` at factory settings, `null` when not known (asleep, no OverDrive table); `badge` names what differs and, when LACT's saved values are on the card, "(set by LACT)". The factory memory clock is not known, so it is not judged |
 | `agreement_accepted` | Whether this user accepted the GPU tuning agreement (`burner agree`, or Unlock GPU tuning... in the window) |
 
-3.0 changes to this JSON: `modified_from_stock`, `badge` and `agreement_accepted` are new (phase 4); `tux_burner` became `service`; `now.mclk_offset_mhz` and `ranges.mclk_offset_mhz` (NVIDIA
+3.0 changes to this JSON: `how_it_was`, `session`, `last_return`, `reset_watch`, `lact.changed_since_srs_change` and
+`lact.backup` are new (phase 5; protocol 1.2); `modified_from_stock`, `badge` and `agreement_accepted` are new (phase 4); `tux_burner` became `service`; `now.mclk_offset_mhz` and `ranges.mclk_offset_mhz` (NVIDIA
 through Tux Burner) are gone; `limits` gained `sclk_ceiling_source` and `sclk_suggested_cap_mhz`; the floor default
 is -110 mV; protocol 1.1.
 
@@ -662,8 +676,12 @@ Changes the values you name **through SRS's GPU service**, after the same warnin
 | `--yes` | Do not ask the last question |
 | `--pci ADDR`, `--wake` | The card; also read a sleeping one (the service still refuses to change a sleeping card) |
 
-Before the first change since the PC started, SRS notes the card's values as **how it was** (in your state folder,
-`~/.local/state/srs/burner-start-<PCI>.txt`, per card and boot), for `burner restore start`.
+Before the first change since the PC started, **SRS's GPU service** notes the card's values as **how it was**
+(phase 5; until then a file in your state folder, which is not used any more), for `burner restore start`. Before
+every change SRS keeps a copy of LACT's settings file, if there is one (`~/.local/share/srs/lact-backups/`, only when
+it differs from the last copy: the *LACT fingerprint*; `burner status` shows a red line when the file changed after
+SRS's last change). A command opens **no tuning session** (it is not there afterwards to keep one open): while an SRS
+window of yours holds one on the card, `apply` and `restore` are refused with the reason (exit 2).
 
 **Exit codes:** 0 done (or nothing to change); 1 the service refused or the change failed; 2 nothing was sent (a
 wrong option, no agreement, no terminal and no `--yes` / `--confirm`, cancelled, no GPU service, or the service
@@ -677,7 +695,9 @@ the administrator unlocks it with `--accept-agreement=1` (`no-agreement`) · out
 (`out-of-range`) · below the floor / above the ceiling: moving a limit needs the administrator password
 (`below-floor`, `above-ceiling`) · another tuning program runs (`other-service`) · another change is in progress
 (`busy`) · not the card SRS asked about (`wrong-card`) · no whole answer in 30 s: **not known whether the card
-changed**, look at `burner status` before trying again (`timeout`).
+changed**, look at `burner status` before trying again (`timeout`) · another tuning session is open on the card
+(`session-active`) or being given up (`session-returning`) · the GPU was just reset: the service writes nothing to
+it for 15 s (`reset-wait`).
 
 ```
 $ sysreport-search burner apply --voltage-offset -80
@@ -689,11 +709,37 @@ $ sysreport-search burner apply --sclk-offset 650 --confirm clock=650 --yes
 
 | Command | What it does |
 |---|---|
-| `burner restore start` | **Go back to how it was**: the values the card had right before SRS's first change since the PC started, with the same warnings and confirmations as `apply` (a power limit above factory is typed again). Every noted value is sent, also one the card's file already shows (only an unchanged power limit is left out); before SRS's first change there is nothing to go back to (exit 0, it says so). A value outside SRS's limits - such as LACT's -121 mV below the -110 mV floor - is not written back; SRS says so and puts the others back |
+| `burner restore start` | **Go back to how it was**: the values the card had right before SRS's first change since the PC started (kept by SRS's GPU service), with the same warnings and confirmations as `apply` (a power limit above factory is typed again). Every noted value is sent, also one the card's file already shows (only an unchanged power limit is left out); before SRS's first change there is nothing to go back to (exit 0, it says so). A value outside SRS's limits - such as LACT's -121 mV below the -110 mV floor - is not written back; SRS says so and puts the others back |
 | `burner restore stock` (or `factory`) | **Go back to factory settings**: the driver's own reset, then the factory power limit (a short question; `--yes` skips it) |
 | `burner restore lact` | **Go back to LACT's settings**: only while LACT runs. SRS runs LACT's own command as you, `lact cli profile set -- NAME` (NAME = the profile LACT's file names as in force; with none named, SRS refuses and runs nothing - it never guesses a name), from `/usr/bin` or `/usr/local/bin`. SRS never edits LACT's file and never restarts its service |
 
 Exit codes as for `apply`.
+
+#### `burner events` - the GPU resets SRS's GPU service has seen (3.0)
+
+Lists the GPU resets `srs-burnerd` has seen since it started - the kernel's own device events for graphics cards: a
+card the amdgpu driver has reset and recovered (`gpu-reset`, the kernel's `WEDGED=none`), one that still needs
+recovery (`gpu-wedged`), a card that was removed (`card-removed`), and events the kernel could not deliver
+(`events-lost`, counted as a reset of every card) - how long ago, the card, and the program the kernel names. After a
+reset the service writes nothing to that card for **15 s**, and a tuning session whose window stopped answering is
+put back only after that quiet wait. It also prints how many device events of any kind arrived, which shows that the
+kernel's events reach the service. **It only reads** (one request, `gpu_reset_events`).
+
+| Option | Meaning |
+|---|---|
+| `--pci ADDR` | Only this card (events that name no card are always shown) |
+| `--json` (`-J`) | The service's own answer |
+
+Exit code 0: shown; 1: the service could not be asked; 2: a wrong option.
+
+```
+$ sysreport-search burner events
+Reset watch: on (the kernel's device events for graphics cards (uevent WEDGED, netlink))
+Device events seen since the service started: 12 (any device; shows that the kernel's events arrive)
+
+       41 s ago  gpu-reset     PCI 0000:03:00.0  WEDGED=none
+                 the kernel names the program: kwin_wayland
+```
 
 Examples:
 
@@ -705,6 +751,7 @@ $ sysreport-search burner plan --factory
 $ sysreport-search burner plan --sclk-offset 650 --past-suggested-cap --json
 $ sysreport-search burner agree
 $ sysreport-search burner restore start
+$ sysreport-search burner events --json
 ```
 
 Built and tested with made-up files, srs-burnerd's test build on a made-up amdgpu driver that records every write,

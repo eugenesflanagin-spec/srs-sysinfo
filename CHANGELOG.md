@@ -258,7 +258,7 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     driver's range, and the others (busy, another tuning program, wrong card, no answer in 30 s: "not known whether
     the card changed").
   - **Three ways back:** **Go back to how it was** (the card's values right before SRS's first change since the PC
-    started, kept per card in your state folder and taken back if the service refused that first change; every noted
+    started, kept by SRS's GPU service since phase 5 - the next point - and taken back if that first change never reached the card; every noted
     value is sent; a value outside SRS's limits is not written back and the dialog says so), **Go back to factory
     settings...** (the driver's own reset, then the factory power limit), and **Go back to LACT's settings...** (only
     while LACT runs and its file names the profile in force: LACT's own command `lact cli profile set -- NAME`, run as
@@ -296,6 +296,67 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     configuration that activates no service at all (a test run had shown a portal back end, a secret service and
     the document portal started on a test's bus with the real home or display; they were ended, nothing of the
     user's was changed).
+- **A crashed window puts the card back by itself: tuning sessions, automatic return and the reset watch (3.0
+  phase 5).** If SRS's window dies in the middle of tuning - a crash, a freeze, a kill - the card no longer stays on
+  the last value it tried. SRS's GPU service notices, waits until the card is quiet, and puts back the values the card
+  had when the window began changing it.
+  - **The tuning session.** Before the window's first change, the window opens a *tuning session* with
+    `srs-burnerd`; the service notes the card's values at that moment (the session's *start values*) and gives the
+    window a name for the session. The window sends a heartbeat ("I am still here") every 5 s; every change names
+    the session. While a session is open, **only the program that holds it may change that card** (another window,
+    `burner apply` or another user is refused with the reason, `session-active`). Closing the window normally ends
+    the session and **keeps** what you applied. The page shows a line: "Tuning session: open. If this window closes
+    unexpectedly...".
+  - **Automatic return.** No heartbeat for **20 s**: the service gives the session up. Then it waits the **quiet
+    wait** - 15 s after that, 15 s after the service started (it knows no resets from before), and 15 s after the last
+    GPU reset the kernel reported for the card - reads the card, and writes the start values back where they differ.
+    **One attempt, as an ordinary change through every check:** the driver's ranges, the undervolt floor, no
+    overvolt, the clock ceiling, the card's power maximum, every other value the commit sends along
+    (`foreign-value`), a sleeping card is not woken, and the LACT gate **without "test anyway"** (nobody is there to
+    confirm it). If it cannot - LACT runs, a start value is outside the limits in force now, another program staged
+    a value outside them, the card is asleep, gone or another card - **it says so loudly** (an error line in the
+    service's log, "Last Automatic Return: FAILED, CHECK THE CARD" in `burner status` and on the page) **and leaves
+    the card alone**. Above the factory power limit the card keeps whole percent of its firmware limit, so a start
+    value there may come back one step (about 1 %) lower, as for every change.
+  - **The reset watch.** The service listens for the kernel's own device events for graphics cards: after amdgpu
+    has reset a card it sends a "WEDGED" event (a ring reset, a soft reset or a full MODE1 / MODE2 reset), and a
+    removed card sends "remove". **After a reset nothing is written to that card for 15 s** (`reset-wait`: "the GPU
+    was just reset"); the page says so. Only events the kernel itself sent count, so no program can fake one; events
+    the kernel could not deliver count as a reset of every card. `sysreport-search burner events` lists them.
+    *Why not the kernel log:* reading `/dev/kmsg` would need the service's device sandbox opened, its kernel-log
+    protection switched off and, where `kernel.dmesg_restrict = 1`, a capability; the device events need none of that
+    (the unit only adds the address family `AF_NETLINK`). *What it cannot see:* a reset the driver could not recover,
+    a kernel whose amdgpu does not send the event yet (older kernels), and anything before the service started -
+    which is why the return always waits the quiet time anyway.
+  - **"Go back to how it was" lives in the service now:** the card's values right before SRS's first change since
+    the PC started, noted by the service right before a change that passed every check, and taken back when nothing
+    of that change reached the card. The window and `burner restore start` read it from the service
+    (`burner status --json`: `how_it_was`). The file in your state folder (`~/.local/state/srs/burner-start-*.txt`,
+    phase 4) is not used any more; you may delete it.
+  - **Kept over a restart of the service:** the open session and "how it was" are kept in `/var/lib/srs-burnerd`
+    (root's only) with the boot's id. A session goes on after a restart (its window has 20 s to answer, else it is put
+    back); a record of an earlier boot is dropped (the PC restarted, so the card started at its factory or LACT values).
+  - **LACT fingerprint:** before a change SRS keeps a copy of LACT's settings file (`/etc/lact/config.yaml`, world
+    readable) in `~/.local/share/srs/lact-backups/` (only when it differs from the last copy). If the file changed
+    after SRS's last change of this boot, the page and `burner status` show a red line with the copy's name and the
+    lines that differ. SRS still never writes that file.
+  - **`burner status`** shows "How It Was", the tuning session, the last automatic return and the reset watch (JSON:
+    `how_it_was`, `session`, `last_return`, `reset_watch`, `lact.changed_since_srs_change`, `lact.backup`).
+    **New: `sysreport-search burner events [--pci ADDR] [--json]`.**
+  - **`srs-burnerd` protocol 1.2:** `tuning_session_begin` / `_heartbeat` / `_end` (`restore`: `start` or `keep`),
+    `gpu_reset_events`; every change request may carry `session`; `gpu_capabilities` gives `start_values`,
+    `session`, `reset_wait_s`; `status` gives `session`, `last_return`, `reset_watch`. New refusal codes:
+    `session-active`, `session-returning`, `no-session`, `not-yours`, `reset-wait`. See `srs-burnerd(8)`.
+  - **Tested** only on a made-up card with `srs-burnerd`'s test build and the made-up driver: clients killed with
+    `kill -9` (also the window, under Xvfb), made-up kernel device events (the test build reads them from a file and
+    never opens the kernel's socket), the real 20 s and 15 s waits, every refused return checked to write nothing.
+    Not yet seen on a real PC: that the kernel's events reach the service inside its sandbox, and the first real
+    automatic return (owner checks, design 6.4). Please report what you see.
+  - For developers: `burnerd_session.c` (sessions, the return, "how it was", the records), `burnerd_watch.c` (the
+    reset watch); `tests/burnerd-session-test.sh` (part of `make test-burnerd`, about 2 minutes); the fuzz target
+    also reads its input as a kernel device event; the test build's switches `SRS_BURNERD_STATE`,
+    `SRS_BURNERD_TEST_UEVENTS`, `SRS_BURNERD_TEST_HEARTBEAT_MS`, `SRS_BURNERD_TEST_QUIET_MS`. Tux Burner's plan for its
+    phase 7 (11-23 design items T4 / T5) was built here, in SRS only.
 
 ## 2.7.0 - 2026-11-24
 
