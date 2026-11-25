@@ -232,7 +232,7 @@ grep -q "values (2): -30, -40 mV" "$TMP/p.out" && grep -q "a step at -50 mV neve
 nice -n 19 "$SRS" burner search undervolt --plan --start -50 --to -80 >"$TMP/p.out" 2>&1; rc=$?
 [ $rc = 2 ] && grep -q "never finished" "$TMP/p.out" && ok "  ... a search that would start at it is refused" || { bad "  ... start at the crash: exit $rc"; cat "$TMP/p.out"; }
 w0=$(grep -c . "$LOG")
-search "" --start -50
+search "" --start -50 --events   # (--events: no plan first, so the search itself reads the marker and refuses)
 [ "$RC" = 2 ] && grep -q "never finished" "$TMP/err.$N" && [ "$(grep -c . "$LOG")" = "$w0" ] && [ -f "$XDG_STATE_HOME/srs/burner-crash-undervolt-0000-03-00.0.json" ] && [ ! -e "$XDG_STATE_HOME/srs/burner-step-0000-03-00.0.json" ] && ok "  ... a real search refuses it too, nothing written; the marker became the card's lasting note" || { bad "  ... real search at the crash: exit $RC"; show; }
 "$SRS" burner search forget-crash --yes >"$TMP/f.out" 2>&1 && grep -q "NOT proven safe" "$TMP/f.out" && ok "forget-crash: warned (not proven safe), forgotten" || { bad "forget-crash"; cat "$TMP/f.out"; }
 nice -n 19 "$SRS" burner search undervolt --plan --start -30 --to -80 >"$TMP/p.out" 2>&1
