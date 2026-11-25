@@ -558,7 +558,10 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     - *A pass is confirmed.* A step (or a load of the final check) passes only when, after its test ended, the service
       answers a heartbeat of the session with "open", its reset watch was read and the card reads the tested value;
       otherwise the step has no verdict (`session-unconfirmed`). Before, a search stalled past the session's timeout
-      could count a step as passed although the card had been put back in the middle of it.
+      could count a step as passed although the card had been put back in the middle of it. A session lost (or the
+      service gone) before the final check that was asked for passed gives no more than Stop: a partial suggestion at
+      most. The end and the page say "puts them back by itself", "nothing will put them back" or "cannot tell", as the
+      service's session for the card is.
     - *The service's reset watch must listen.* A search does not start when it does not (or cannot be read);
       `--without-service-watch` searches anyway, less safely, and says so at the start. The page never offers it.
     - *The search's files must be writable.* The state folder, the runs folder and the results folder are tried

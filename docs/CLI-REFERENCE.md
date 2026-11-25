@@ -797,7 +797,9 @@ nothing can put the card back until the service runs again; a restart of the PC 
 (`partial_suggestion`: the deepest value that passed + the margin, never deeper than −110 mV), labelled partial and
 not checked by the final check; it is never the `suggestion`, no result record is written for it, and the exit
 code stays 1. This also holds when Stop (or the temperature limit) comes after the steps - in the quiet wait after a
-failure, the step back or the final check - before the final check that was asked for has passed. With
+failure, the step back or the final check - before the final check that was asked for has passed, and (new in
+3.0) when the search's session was lost before that final check could pass (none at all when the service went
+away). With
 `--final-check 0` there is no final check to wait for: Stop after the failing step still gives the suggestion,
 marked "not checked" (exit 0 when the card is back on its start values).
 

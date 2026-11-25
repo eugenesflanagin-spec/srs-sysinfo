@@ -3425,7 +3425,8 @@ file. The page then says *The search did not start* and why.
 *A partial suggestion.* After **Stop** or the temperature limit, the result may show a **partial suggestion**: the
 deepest value that passed plus the 20 mV margin (never deeper than −110 mV), labelled *partial - not checked by the
 final check*. That is so also when you press Stop after the steps - in the wait after a failure or during the final
-check - before the final check has passed. It is not the search's suggestion: the search did not finish, so no value was proven to be the
+check - before the final check has passed, and when the GPU service ended the search's session (or stopped
+running: then there is none at all) before the final check could pass. It is not the search's suggestion: the search did not finish, so no value was proven to be the
 limit, and SRS's profiles do not take it. Use it only with care; a whole search is safer. If you set the final
 check to 0, there is no final check to wait for: Stop after the failing step still gives the suggestion, marked *not
 checked*.
