@@ -12,8 +12,20 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=$(cd "$HERE/.." && pwd)
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+# 2.7.1: every dbus-run-session below gets a private runtime dir, so nothing started on the private bus (a portal,
+# gvfs) can mount over the real /run/user/UID/doc; portals and gvfs are off (see tests/private-bus.sh for the story)
+RT=$(mktemp -d "${TMPDIR:-/tmp}/srs-test-private.XXXXXX")
+chmod 700 "$RT"
+cleanup() {
+    rm -rf "$TMP"
+    if grep -qF " $RT/" /proc/self/mountinfo 2>/dev/null; then echo "something is still mounted under $RT - left in place" >&2; else rm -rf "$RT"; fi
+}
+trap cleanup EXIT
 unset DBUS_SESSION_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY
+mkdir -m 700 "$RT/runtime" "$RT/config" "$RT/cache" "$RT/data"
+export XDG_RUNTIME_DIR=$RT/runtime XDG_CONFIG_HOME=$RT/config XDG_CACHE_HOME=$RT/cache XDG_DATA_HOME=$RT/data
+export GTK_USE_PORTAL=0 GIO_USE_VFS=local
+[ "$XDG_RUNTIME_DIR" != "/run/user/$(id -u)" ] || { echo "refusing to run on a private bus with the real runtime dir"; exit 2; }
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }

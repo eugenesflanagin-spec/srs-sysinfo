@@ -86,6 +86,11 @@ xpid=$!
 for _ in $(seq 50); do [ -e /tmp/.X11-unix/X99 ] && break; sleep 0.2; done
 export DISPLAY=:99 GDK_BACKEND=x11
 unset WAYLAND_DISPLAY
+# a private runtime dir, no portals, no gvfs: the GUI must not reach (or mount over) a desktop session's own,
+# should this ever run outside a container (see tests/private-bus.sh)
+XDG_RUNTIME_DIR=$(mktemp -d /tmp/srs-test-private.XXXXXX); chmod 700 "$XDG_RUNTIME_DIR"
+export XDG_RUNTIME_DIR GTK_USE_PORTAL=0 GIO_USE_VFS=local
+unset DBUS_SESSION_BUS_ADDRESS
 ./srs.AppImage >/tmp/gui.log 2>&1 &
 gpid=$!
 win=
