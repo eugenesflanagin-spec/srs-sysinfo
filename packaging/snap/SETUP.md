@@ -5,10 +5,12 @@
 - The recipe for the snap is `snap/snapcraft.yaml` (in the repository's top folder, where
   snapcraft looks for it).
 - Every release run **builds** the snap (job `snap`) and keeps it as the run's `snap` artifact.
-- The run **uploads** it to the Snap Store (job `snap-publish`) only when it is a version tag
-  **and** the repository has the secret `SNAPCRAFT_STORE_CREDENTIALS`. Without the secret the job
-  prints a notice and ends green; nothing is uploaded. So nothing happens in the store until you
-  have done steps 1 to 4 below.
+- The run **uploads** it to the Snap Store (job `snap-publish`) only when all of this is true: it
+  is a version tag, the repository variable `SNAP_PUBLISH` is `true`, and **a person has approved
+  the run** in the `snap-store` environment. Without the variable the job is skipped; nothing is
+  uploaded. So nothing happens in the store until you have done steps 1 to 4 below.
+- It uploads to the **edge** channel, never to stable by itself. Moving a revision to stable is
+  one command you type when you have tried it (step 4).
 - **Not tested yet.** The recipe was written and syntax-checked on a PC without snapcraft. The
   first real build is the workflow's. Run it once without a release (step 0) and expect to fix
   small things.
@@ -70,32 +72,59 @@ workflow's `snap` job.
 ## 3. Make a login for the workflow
 
 ```sh
-snapcraft export-login --snaps srs-sysinfo --channels stable,candidate -
+snapcraft export-login --snaps srs-sysinfo --channels edge,beta,candidate -
 ```
 
+`stable` is left out on purpose: the workflow's login then cannot release to stable even by
+mistake. You promote to stable with your own login (step 4).
+
 The `-` prints the login to the terminal instead of a file. It is a long block of text that lets
-its holder **upload `srs-sysinfo` to the stable and candidate channels and nothing else**. Treat it
+its holder **upload `srs-sysinfo` to the listed channels and nothing else**. Treat it
 like a password. It expires after a year by default (add `--expires 2028-01-01` to choose a date);
 when it has expired the `snap-publish` job fails with a login error and you repeat this step.
 
-## 4. Give it to GitHub as a secret
+## 4. Give it to GitHub, behind an approval
+
+The login goes into a GitHub **environment** named `snap-store`, not into the repository's plain
+secrets. An environment can demand that a person presses "Approve" before a job that uses it
+starts, and only that job can read its secrets.
+
+In the browser, in the repository:
+
+1. **Settings -> Environments -> New environment**, name `snap-store`.
+2. Tick **Required reviewers** and add yourself. Save.
+3. Optional: under **Deployment branches and tags** choose "Selected branches and tags" and add
+   the tag rule `v*`, so only version tags can use the environment.
+4. On the same page, **Environment secrets -> Add secret**: name `SNAPCRAFT_STORE_CREDENTIALS`,
+   value the text from step 3 of this file.
+5. **Settings -> Secrets and variables -> Actions -> Variables -> New repository variable**:
+   name `SNAP_PUBLISH`, value `true`. This is the switch; delete it (or set it to anything else)
+   to stop uploads again.
+
+Or from a terminal, after the environment exists (steps 1 to 3 need the browser or `gh api`):
 
 ```sh
-gh secret set SNAPCRAFT_STORE_CREDENTIALS --repo eugenesflanagin-spec/srs-sysinfo
+gh secret set SNAPCRAFT_STORE_CREDENTIALS --env snap-store --repo eugenesflanagin-spec/srs-sysinfo
 # paste the text from step 3, then Ctrl+D
+gh variable set SNAP_PUBLISH --body true --repo eugenesflanagin-spec/srs-sysinfo
 ```
 
-Or in the browser: the repository's **Settings -> Secrets and variables -> Actions -> New
-repository secret**, name `SNAPCRAFT_STORE_CREDENTIALS`.
+Do **not** also store the login as a plain repository secret: then the approval protects nothing.
 
-From the next `v*` tag on, the run uploads the snap and releases it to **stable**. To start more
-carefully, set the repository **variable** (not secret) `SNAP_CHANNEL` to `candidate`; users on
-stable then get nothing until you promote it yourself:
+What happens at the next `v*` tag: the run builds everything, creates the GitHub release, and the
+`snap-publish` job waits with "Review pending". GitHub mails you; open the run, press **Review
+deployments -> Approve**. The snap is uploaded and released to the **edge** channel. Nobody gets
+it by `snap install srs-sysinfo` yet; try it yourself with `sudo snap install srs-sysinfo --edge`.
+When it is good, promote that revision by hand:
 
 ```sh
-gh variable set SNAP_CHANNEL --body candidate --repo eugenesflanagin-spec/srs-sysinfo
-snapcraft release srs-sysinfo <revision> stable      # later, by hand
+snapcraft status srs-sysinfo                         # shows the revision number in edge
+snapcraft release srs-sysinfo <revision> stable
 ```
+
+The workflow never releases to stable unless you set the repository variable `SNAP_CHANNEL` to
+`stable` yourself (other values: `candidate`, `beta`). Leave it unset. For promoting from the
+terminal as above your own `snapcraft login` is used, not the workflow's login.
 
 The first upload of a new snap is checked automatically by the store. Because SRS asks for
 interfaces that are not connected automatically, the upload itself goes through, but see step 5.
