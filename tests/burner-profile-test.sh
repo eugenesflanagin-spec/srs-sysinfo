@@ -70,10 +70,10 @@ export SRS_TEST_SYSFS_ROOT=$R SRS_TESTING=1 SRS_BURNERD_SOCKET=$SOCK
 CONF=$TMP/etc/srs-burnerd.conf; STATE=$TMP/state; WLOG=$TMP/writes.log
 mkdir -p "$TMP/etc" "$STATE"; chmod 700 "$STATE"; : >"$TMP/uevents"
 printf 'allowed_uids = %s\nagreement = 1\n' "$(id -u)" >"$CONF"; chmod 644 "$CONF"
-svc_start() {
+svc_start() {   # svc_start [ENV=V...]: the service's test build (extra variables: the made-up driver's faults)
     : >"$WLOG"
     rm -f "$SOCK"
-    ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 SRS_BURNERD_CONFIG=$CONF SRS_BURNERD_STATE=$STATE SRS_BURNERD_TEST_UEVENTS=$TMP/uevents \
+    env "$@" ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 SRS_BURNERD_CONFIG=$CONF SRS_BURNERD_STATE=$STATE SRS_BURNERD_TEST_UEVENTS=$TMP/uevents \
         SRS_BURNERD_TEST_QUIET_MS=200 LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$R" FAKE_SYSFS_LOG="$WLOG" "$BD" >>"$TMP/burnerd.log" 2>&1 & DPID=$!
     for i in $(seq 1 100); do [ -S "$SOCK" ] && break; sleep 0.05; done
     [ -S "$SOCK" ] || { bad "the service's test build did not start"; tail -5 "$TMP/burnerd.log"; }
@@ -364,6 +364,57 @@ printf 'uid = 1\nnonsense\n' >"$STATE/boot-profile"; chmod 600 "$STATE/boot-prof
 svc_stop; svc_start
 [ ! -e "$STATE/boot-profile" ] && grep -q "start-up profile record cannot be used" "$TMP/burnerd.log" && ok "a record that is not well formed: removed loudly, never trusted" || bad "bad record kept"
 rm -f "$STATE/boot-profile.x"
+
+echo "== how an apply ends: a refusal that passes (skipped), a failed write and a refusal that would not pass (turned off), a kill in the middle"
+nb=10
+newboot() { svc_stop; nb=$((nb + 1)); boot "0123abcd-0000-4000-8000-0000000000$nb"; svc_start "$@"; }   # a clean shutdown, a new boot
+bootstate() { grep '^state = ' "$STATE/boot-profile" | cut -d' ' -f3; }
+S startup on "uv found" --yes >/dev/null 2>&1
+newboot
+printf 'suspended\n' >"$D0/power/runtime_status"
+S startup run --delay 0 >"$TMP/h1" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "^burner startup run: skipped: " "$TMP/h1" && [ -z "$(writes)" ] && [ "$(bootstate)" = on ] && ok "the card asleep: skipped (it is not woken), nothing written, still on" || { bad "asleep: exit $rc"; cat "$TMP/h1"; }
+printf 'active\n' >"$D0/power/runtime_status"
+python3 -I - "$SOCK" >"$TMP/h2s" 2>&1 <<'PYEOF' &
+import json, socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+ids = {"pci": "0000:0c:00.0", "vendor_id": "0x1002", "device_id": "0x7550", "subsystem_vendor_id": "0x1234", "subsystem_device_id": "0x5678"}
+s.sendall((json.dumps(dict(method="tuning_session_begin", **ids)) + "\n").encode())
+a = json.loads(s.makefile().readline()); print("begin", a["ok"]); sys.stdout.flush()
+tok = a["result"]["session"]
+time.sleep(3)
+s2 = socket.socket(socket.AF_UNIX); s2.connect(sys.argv[1])
+s2.sendall((json.dumps({"method": "tuning_session_end", "session": tok, "restore": "keep"}) + "\n").encode())
+print("end", json.loads(s2.makefile().readline())["ok"])
+PYEOF
+HP=$!
+for i in $(seq 1 40); do grep -q "^begin True" "$TMP/h2s" 2>/dev/null && break; sleep 0.05; done
+S startup run --delay 0 >"$TMP/h2" 2>&1
+wait $HP
+grep -q "^burner startup run: skipped: " "$TMP/h2" && grep -q "session" "$TMP/h2" && [ -z "$(writes)" ] && ok "a tuning session holds the card: skipped (the session's gate), nothing written" || { bad "session open"; cat "$TMP/h2" "$TMP/h2s"; }
+S startup run --delay 0 >"$TMP/h3" 2>&1
+grep -q "^burner startup run: applied" "$TMP/h3" && [ "$(writes)" = "vo -60|c" ] && ok "  ... then, at the next login of the same boot: applied" || { bad "after skips"; cat "$TMP/h3"; }
+newboot FAKE_SYSFS_FAULT=reject-commit
+S startup run --delay 0 >"$TMP/h4" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "^burner startup run: failed: the start-up apply failed (write-failed)" "$TMP/h4" && [ "$(bootstate)" = off ] && ok "a commit the driver rejects (writes began): failed, turned off - never recorded as applied" || { bad "reject-commit: exit $rc"; cat "$TMP/h4"; cat "$STATE/boot-profile"; }
+grep -q '^applying = -$' "$STATE/boot-profile" && grep -q '^last = .*failed' "$STATE/boot-profile" && ok "  ... the record says so (no \"applying\" left behind)" || { bad "record after failure"; cat "$STATE/boot-profile"; }
+S startup on "uv found" --yes >/dev/null 2>&1
+newboot
+fixture 0 1100 1250 304   # a core clock offset another program left in the table, outside the driver's range
+S startup run --delay 0 >"$TMP/h5" 2>&1
+grep -q "^burner startup run: off: the start-up apply was refused (foreign-value)" "$TMP/h5" && [ -z "$(writes)" ] && [ "$(bootstate)" = off ] && ok "a value another program left in the card's table (foreign-value, before any write): turned off, nothing written" || { bad "foreign"; cat "$TMP/h5"; }
+fixture 0 0 1250 304
+S startup on "uv found" --yes >/dev/null 2>&1
+newboot FAKE_SYSFS_DELAY_MS=4000
+S startup run --delay 0 >"$TMP/h6" 2>&1 & HP=$!
+for i in $(seq 1 100); do grep -q "^applying = 0123" "$STATE/boot-profile" 2>/dev/null && break; sleep 0.05; done
+grep -q "^applying = 0123" "$STATE/boot-profile" && ok "\"applying\" is on disk before the first write" || bad "no applying note"
+svc_kill; wait $HP
+nb=$((nb + 1)); boot "0123abcd-0000-4000-8000-0000000000$nb"; svc_start
+S startup status >"$TMP/h7" 2>&1
+has "$TMP/h7" "began and never ended" "the service killed in the middle of a start-up apply, then a new boot: turned off (an apply that never ended)"
+S startup run --delay 0 >"$TMP/h8" 2>&1
+grep -q "^burner startup run: off" "$TMP/h8" && [ -z "$(writes)" ] && ok "  ... nothing applied until it is turned on again" || { bad "after kill"; cat "$TMP/h8"; }
 
 echo "== turning it off, deleting it"
 S startup on "uv found" --yes >/dev/null 2>&1

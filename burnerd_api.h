@@ -4,7 +4,8 @@
  * LACT's socket file and the reset watch. From 3.0 phase 3 on six WRITE requests change an AMD card (burnerd_write.c):
  * every check of burner_plan.c, the agreement and the limits file (the gates, given by the service), one writer at a
  * time, the design's write order, a read-back of every value, the earlier values put back on a mismatch. From phase 5
- * on three SESSION requests (burnerd_session.c) and, before every write, the session's gate and the quiet wait.
+ * on three SESSION requests (burnerd_session.c) and, before every write, the session's gate and the quiet wait. Since
+ * the profiles (protocol 1.3) three START-UP PROFILE requests (burnerd_boot.c).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef BURNERD_API_H

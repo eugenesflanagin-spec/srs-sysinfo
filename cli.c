@@ -2463,12 +2463,10 @@ static int prof_lact(int argc, char **argv, int yes)
     if (lname) snprintf(ln, sizeof ln, "%s", lname); else bpf_lact_default_name(&p, day, ln, sizeof ln);
     if (!bpf_lact_name_ok(ln)) { fprintf(stderr, "burner profile save-for-lact: '%s' is not a LACT name SRS writes (1 to 64 of a-z A-Z 0-9 - _ ., not starting with - or .)\n", ln); return 2; }
     /* LACT's own file: read only, to refuse a name it has and to take its key for this card */
-    {
-        char lp[400];
-        const char *r = getenv("SRS_TEST_SYSFS_ROOT"), *t = getenv("SRS_TESTING");
-        snprintf(lp, sizeof lp, "%s/etc/lact/config.yaml", r && *r == '/' && t && !strcmp(t, "1") ? r : "");
-        yaml = bpf_slurp(lp, 1024 * 1024, &yl);
-        if (!yaml && errno != ENOENT && access(lp, F_OK) == 0) {
+    {   /* the same reader as the window's (a test's made-up root, never the real file in a GUI test) */
+        int err = 0;
+        yaml = gtune_sys_file("/etc/lact/config.yaml", 1024 * 1024, &yl, &err);
+        if (!yaml && err && err != ENOENT) {
             fprintf(stderr, "burner profile save-for-lact: LACT's settings file /etc/lact/config.yaml is there but cannot be read, so SRS cannot\n"
                             "check that the name is new. Nothing was written.\n");
             return 1;

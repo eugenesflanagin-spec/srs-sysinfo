@@ -6,7 +6,9 @@
  * (gpu_apply_voltage_offset, gpu_apply_clock_offsets, gpu_apply_memory_clock, gpu_apply_power_limit, gpu_apply_settings,
  * gpu_reset_defaults), each through every check of burner_plan.c and burnerd_write.c; three hold a tuning session
  * (tuning_session_begin / _heartbeat / _end, burnerd_session.c: its start values are put back by the service itself
- * when the client goes silent). The reset watch (burnerd_watch.c) hears the kernel's device events for GPU resets. No request can change a limit, name a file or a
+ * when the client goes silent); three keep the start-up profile (set_boot_profile / clear_boot_profile /
+ * apply_boot_profile, burnerd_boot.c: applied only when its user's desktop session asks, once per boot, never while LACT
+ * runs, turned off after an unclean shutdown or an apply that never ended). The reset watch (burnerd_watch.c) hears the kernel's device events for GPU resets. No request can change a limit, name a file or a
  * command: limits change only through --set-limit, run as root (pkexec: the administrator password is the proof that
  * a person asked, design 2.6).
  *
@@ -1099,7 +1101,8 @@ static void usage(FILE *f)
         "      --user NAME    the user to allow (default: the user who ran pkexec or sudo)\n"
         "      --accept-agreement=V\n"
         "                     accept the GPU tuning agreement (V = %d, the version this build shows): unlocks changes\n"
-        "  --remove           switch the service off and remove its settings (--user NAME: only that user)\n"
+        "  --remove           switch the service off and remove its settings and the start-up profile it keeps\n"
+        "                     (--user NAME: only that user, and that user's start-up profile)\n"
         "  --set-limit NAME=VALUE\n"
         "                     voltage-floor=MV (default %d), sclk-ceiling=MHZ (default %d), allow-lact-override=0|1\n"
         "                     (default 0), or NAME=default; as root.\n"

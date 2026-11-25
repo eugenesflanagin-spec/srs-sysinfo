@@ -142,8 +142,14 @@ grep -q "Tux Burner's service is running too" "$TMP/su4" && ok "--setup notices 
 rm -f "$R/run/tux-burnerd.sock"
 FP0=$(fingerprint)
 : >"$SCLOG"
-"$BIN" --remove >"$TMP/rm" 2>&1; rc=$?
+BPS=$TMP/bp-state; mkdir -p "$BPS"; chmod 700 "$BPS"
+printf 'uid = %s\npci = 0000:03:00.0\n' "$OTHER" >"$BPS/boot-profile"; printf 'boot = x\nclean = 0\n' >"$BPS/tuned"
+allow "$ME, $OTHER"; SRS_BURNERD_STATE=$BPS "$BIN" --remove --user "$(id -un)" >/dev/null 2>&1
+[ -e "$BPS/boot-profile" ] && ok "--remove --user: another user's start-up profile stays" || bad "--remove --user removed another user's start-up profile"
+"$BIN" --setup --user "$(id -un)" >/dev/null 2>&1; : >"$SCLOG"
+SRS_BURNERD_STATE=$BPS "$BIN" --remove >"$TMP/rm" 2>&1; rc=$?
 [ $rc = 0 ] && [ ! -e "$CONF" ] && ok "--remove: exit 0, settings file gone" || { bad "--remove: exit $rc"; cat "$TMP/rm"; }
+[ ! -e "$BPS/boot-profile" ] && [ ! -e "$BPS/tuned" ] && grep -q "start-up profile the service kept" "$TMP/rm" && ok "--remove: the start-up profile and the tuned note are gone too" || { bad "--remove start-up profile"; ls "$BPS"; cat "$TMP/rm"; }
 grep -qx "fake-systemctl.sh disable --now -- srs-burnerd.socket" "$SCLOG" && grep -qx "fake-systemctl.sh stop -- srs-burnerd.service" "$SCLOG" && ok "it switched the socket off and stopped the service" || { bad "systemctl calls on --remove"; cat "$SCLOG"; }
 allow "$ME, $OTHER"
 "$BIN" --remove --user "$(id -un)" >/dev/null 2>&1

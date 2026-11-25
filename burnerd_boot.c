@@ -298,7 +298,7 @@ static int lact_enabled(const char *root)
     struct stat st;
     int found = 0;
     snprintf(d, sizeof d, "%s/etc/systemd/system", root);
-    if (!(dir = opendir(d))) return 0;
+    if (!(dir = opendir(d))) return errno != ENOENT;   /* cannot be read: counted as enabled (skip; never applied blind) */
     while (!found && (e = readdir(dir))) {
         size_t l = strlen(e->d_name);
         if (l < 6 || strcmp(e->d_name + l - 6, ".wants")) continue;
