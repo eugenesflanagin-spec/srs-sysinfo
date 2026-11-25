@@ -1,8 +1,10 @@
 /* burnerd_api.c - srs-burnerd's answers (see burnerd_api.h).
  *
- * The answer shape follows Tux Burner's service where the meaning is the same ("ok", "result", "error",
- * protocol_major, a list of capability words); the code is new C written for SRS. Tux Burner is Copyright (C) 2026
- * Eugene Flanagin, GPL-3.0-or-later, a fork of PenguinBurner by jpietek.
+ * Based on Tux Burner's service (tux-burnerd, from PenguinBurner's daemon): its answer shape where the meaning is the
+ * same ("ok", "result", "error", protocol_major, a list of capability words), ported to C for SRS. Tux Burner is
+ * Copyright (C) 2026 Eugene Flanagin, a fork of PenguinBurner by jpietek; both GPL-3.0-or-later. Changes from it:
+ * cards named by PCI address (not an index), all cards in one answer, the limits reported by the service, a "code"
+ * on refusals, a sleeping card is not read.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "burnerd_api.h"

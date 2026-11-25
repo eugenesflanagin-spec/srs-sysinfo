@@ -121,7 +121,10 @@ void bc_od_parse(bc_card *g, const char *text)
 static int uw_to_w(const char *path)
 {
     long v;
-    return bc_long(path, &v) && v >= 0 && v < 100000000000L ? (int)((v + 500000) / 1000000) : BC_NONE;
+    long long w;
+    if (!bc_long(path, &v) || v < 0) return BC_NONE;
+    w = ((long long)v + 500000) / 1000000;   /* long long: long is 32 bits on the i686 image */
+    return w <= 1000000 ? (int)w : BC_NONE;
 }
 
 /* the card's hwmon folder ("" = none) */

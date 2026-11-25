@@ -73,7 +73,7 @@ OTHER=$((ME == 4242 ? 4243 : 4242))
 start() {   # start the test build on $SOCK; waits until it listens
     "$BIN" "$@" >"$TMP/daemon.log" 2>&1 &
     DPID=$!
-    for i in $(seq 1 100); do [ -S "$SOCK" ] && return 0; sleep 0.05; done
+    for i in $(seq 1 100); do grep -q "srs-burnerd: ready" "$TMP/daemon.log" 2>/dev/null && [ -S "$SOCK" ] && return 0; sleep 0.05; done
     bad "the service did not start"; cat "$TMP/daemon.log"; return 1
 }
 stop() { [ -n "$DPID" ] && { kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; }; DPID=; }
@@ -166,6 +166,9 @@ printf 'lact\n' >"$R/proc/4242/comm"; : >"$R/run/lactd.sock"
 ask '{"method":"gpu_capabilities"}' >"$TMP/c4.json"
 jsok "$TMP/c4.json" 'd["result"]["lact_running"] is True' "LACT running: seen"
 rm -f "$R/proc/4242/comm" "$R/run/lactd.sock"
+"$BIN" >"$TMP/second.log" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "already listens on" "$TMP/second.log" && ok "a second srs-burnerd on the same socket refuses to start" || { bad "second instance: exit $rc"; cat "$TMP/second.log"; }
+ask '{"method":"status"}' | grep -q '"ok":true' && ok "and the first one still answers on its socket" || bad "the first instance lost its socket"
 ask '{"method":"status"}' '{"method":"gpu_telemetry"}' '{"method":"status"}' >"$TMP/many"
 [ "$(grep -c '"ok":true' "$TMP/many")" = 3 ] && ok "three requests on one connection, three answers" || { bad "several requests"; cat "$TMP/many"; }
 
@@ -224,7 +227,10 @@ grep -q "refused a connection of user id $ME (not-allowed)" "$TMP/daemon.log" &&
 
 echo "== connections: idle time, how many at once"
 stop
+python3 -I -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])' "$SOCK"   # a socket file left behind, nobody listening
+[ -S "$SOCK" ] || bad "could not make a stale socket"
 SRS_BURNERD_TEST_IDLE_MS=1500 start || exit 1
+ask '{"method":"status"}' | grep -q '"ok":true' && ok "a socket file left behind by an earlier run is replaced" || bad "stale socket not replaced"
 t=$($CL idle "$SOCK")
 python3 -I -c "import sys; sys.exit(0 if 1.0 <= $t <= 4.0 else 1)" && ok "a connection that sends nothing is closed after the idle time (${t} s)" || bad "idle connection closed after ${t} s"
 $CL flood "$SOCK" 8 >"$TMP/fl"

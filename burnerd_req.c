@@ -1,8 +1,9 @@
 /* burnerd_req.c - srs-burnerd's strict request reader (see burnerd_req.h).
  *
- * The rules follow Tux Burner's service (unknown request fields are refused, "request method is required"); the code
- * is new C written for SRS. Tux Burner is Copyright (C) 2026 Eugene Flanagin, GPL-3.0-or-later, a fork of
- * PenguinBurner by jpietek.
+ * Based on Tux Burner's service (tux-burnerd, from PenguinBurner's daemon): its request rules (unknown request fields
+ * are refused, "request method is required"), ported to C for SRS. Tux Burner is Copyright (C) 2026 Eugene Flanagin,
+ * a fork of PenguinBurner by jpietek; both GPL-3.0-or-later. Changes from it: one flat object only (no nested values),
+ * a field may not appear twice, nothing may follow the object, a NUL byte or U+0000 is refused, read methods only.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "burnerd_req.h"

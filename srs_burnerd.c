@@ -19,9 +19,10 @@
  * work there only with SRS_TESTING=1; the test build refuses to run at all without them. A normal build ignores every
  * one of those variables (design 2.7: "test switches are ignored on real hardware").
  *
- * The socket server's rules follow Tux Burner's service (a world-connectable socket gated by the peer's user id, an
- * empty list fails closed, a bounded request line); the code is new C written for SRS. Tux Burner is Copyright (C)
- * 2026 Eugene Flanagin, GPL-3.0-or-later, a fork of PenguinBurner by jpietek. Changes from it: written in C; the
+ * Based on Tux Burner's service (tux-burnerd, from PenguinBurner's daemon; its server.rs): the socket server's rules
+ * (a world-connectable socket gated by the peer's user id, an empty list fails closed, a bounded request line), ported
+ * to C for SRS. Tux Burner is Copyright (C) 2026 Eugene Flanagin, a fork of PenguinBurner by jpietek; both
+ * GPL-3.0-or-later. Changes from it: written in C; the
  * allowed users are a settings file, not an environment variable; root is refused too while the list is empty; the
  * request line is at most 64 KB; the socket is made by systemd (srs-burnerd.socket).
  *
@@ -251,14 +252,21 @@ static int bind_own(dev_t *dev, ino_t *ino)
     struct stat st;
     mode_t old;
     int fd;
-    if (!lstat(P.socket, &st)) {
-        if (!S_ISSOCK(st.st_mode)) { logf_("%s is there and is not a socket; it is left alone", P.socket); return -1; }
-        unlink(P.socket);   /* a socket left behind by an earlier run */
-    }
-    if ((fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0)) < 0) return -1;
     memset(&a, 0, sizeof a);
     a.sun_family = AF_UNIX;
     snprintf(a.sun_path, sizeof a.sun_path, "%s", P.socket);
+    if (!lstat(P.socket, &st)) {
+        if (!S_ISSOCK(st.st_mode)) { logf_("%s is there and is not a socket; it is left alone", P.socket); return -1; }
+        /* somebody listening there (systemd's srs-burnerd.socket, or another srs-burnerd)? Then its socket is left
+           alone and this one does not start; only a socket nobody answers is an old one to replace */
+        if ((fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0)) >= 0) {
+            int live = !connect(fd, (struct sockaddr *)&a, sizeof a);
+            close(fd);
+            if (live) { logf_("something already listens on %s (srs-burnerd.socket or another srs-burnerd); not starting a second one", P.socket); return -1; }
+        }
+        unlink(P.socket);   /* a socket left behind by an earlier run */
+    }
+    if ((fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0)) < 0) return -1;
     old = umask(0111);   /* the socket file gets 0666: the real gate is the caller's user id */
     if (bind(fd, (struct sockaddr *)&a, sizeof a)) { umask(old); logf_("cannot listen on %s: %s", P.socket, strerror(errno)); close(fd); return -1; }
     umask(old);

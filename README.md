@@ -554,10 +554,10 @@ elksmart-comm by Přemysl Eric Janouch (0BSD, <https://git.janouch.name/p/usb-dr
 file, wording and udev rule follow IR Remote (MIT, the same author as SRS). Details:
 [CREDITS.md](CREDITS.md).
 
-GPU Tuning (2.6) and SRS's GPU service `srs-burnerd` (3.0) are SRS's own C code; they ship and copy nothing
-from the programs they read. `srs-burnerd`'s socket rules and answer shape follow the service of **Tux Burner**
+GPU Tuning (2.6) is SRS's own C code; it ships and copies nothing from the programs it reads. SRS's GPU
+service `srs-burnerd` (3.0) is **based on** the service of **Tux Burner**
 (<https://github.com/eugenesflanagin-spec/tux-burner>, GPL-3.0-or-later, the author's own fork of PenguinBurner
-by jpietek); the code is new C. GPU Tuning reads the settings file of **LACT** by Ilya Zlobintsev (MIT,
+by jpietek): its socket rules, request rules and answer shape are ported to C, with the changes listed in CREDITS. GPU Tuning reads the settings file of **LACT** by Ilya Zlobintsev (MIT,
 <https://github.com/ilya-zlobintsev/LACT>). `gpu-burn --watch-kernel`
 looks for the amdgpu driver's reset messages and NVIDIA's documented Xid lines. Details:
 [CREDITS.md](CREDITS.md).

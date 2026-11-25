@@ -62,6 +62,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     `make fuzz-burnerd` fuzzes the request reader and the OverDrive table reader with libFuzzer. The test build
     (`-DSRS_BURNERD_TEST`) works only with `SRS_TESTING=1` and is never packaged. `SRS_TUX_BURNER_SOCKET` is gone;
     tests name `SRS_BURNERD_SOCKET`.
+  - Credits: `srs-burnerd`'s socket rules, request rules and answer shape are based on Tux Burner's service
+    (from PenguinBurner's daemon by jpietek; GPL-3.0-or-later), ported to C with the changes listed in CREDITS.md.
   - Not yet tested on a real system as a running systemd service: the first real start is a check for the owner.
 
 ## 2.7.0 - 2026-11-24
