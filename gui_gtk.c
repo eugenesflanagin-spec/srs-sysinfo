@@ -7302,11 +7302,13 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
             gtk_stack_set_homogeneous(GTK_STACK(st), FALSE);
             t->tool = gtune_tool_new(gtune_tab_changed, t);
             gtk_stack_add_titled(GTK_STACK(st), t->tool, "tune", "Try a setting");
+            gtk_stack_add_titled(GTK_STACK(st), gtune_search_new(t->tool), "search", "Find a safe undervolt");   /* 3.0 phase 6 */
             gtk_stack_add_titled(GTK_STACK(st), sw, "report", "Report");
             gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(ss), GTK_STACK(st));
             gtk_widget_set_tooltip_text(ss, "Try a setting (where the tab opens): the \"Modified from stock\" badge, the agreement, one row per "
-                                            "setting, Apply with a warning for every change, and the go-back buttons. Report: the SRS Burner "
-                                            "item as text, read-only (what Copy and Save Report give).");
+                                            "setting, Apply with a warning for every change, and the go-back buttons. Find a safe undervolt: "
+                                            "a search step by step with GPU Burnin, its live table, plot, result and history. Report: the SRS "
+                                            "Burner item as text, read-only (what Copy and Save Report give).");
             gtk_box_pack_start(GTK_BOX(bar), ss, FALSE, FALSE, 0);
             gtk_box_reorder_child(GTK_BOX(bar), ss, 1);
             gtk_box_pack_start(GTK_BOX(page), st, TRUE, TRUE, 0);

@@ -1,0 +1,308 @@
+#!/usr/bin/env bash
+# tests/burner-search-test.sh - SRS Burner's "Find a safe undervolt" (SRS 3.0 phase 6): whole searches by the axis
+# runner (sysreport-search burner search undervolt) against srs-burnerd's TEST build on a made-up card, with a scripted
+# step test (tests/fake-step.sh) that ends each step the way the test asks: every failure type gives the expected
+# suggestion, the card is stepped back to the last good value and ends on its start values, every step goes through
+# the service, the power limit is never written; refusals, the marker of a step that never finished, one search at a
+# time, Stop, the records, the event stream. Then ONE whole chain with the REAL step test (gpu-burn) on lavapipe.
+#
+#   tests/burner-search-test.sh SYSREPORT-SEARCH SRS-BURNERD-TEST-BUILD FAKE-SYSFS.SO
+#
+# SAFETY: as tests/burnerd-session-test.sh. The service is its TEST build on a made-up /sys, /proc and /run in a
+# scratch folder, with FAKE-SYSFS.SO preloaded (a made-up amdgpu that records every write; a write-open of a REAL
+# /sys, /proc/sys or /dev path is refused and logged as BLOCKED, and the test fails on it); its kernel device events
+# come from a text file of this test. The runner reads the card from the made-up /sys (SRS_TEST_SYSFS_ROOT), talks
+# only to the test socket, and reads the kernel log only from a made-up file (SRS_TEST_KMSG). The scripted step test
+# loads nothing. The lavapipe chain: Vulkan sees ONLY lavapipe (Mesa's CPU renderer: VK_ICD_FILENAMES), at most 2
+# threads (LP_NUM_THREADS=2), nice 19, 3 steps of 2 s, 64 x 64 matrices, and SRS_GPU_SOFTWARE_ONLY=1 refuses
+# anything else; every other GPU runtime points at a file that does not exist. Throw-away HOME and XDG folders. Runs
+# as the normal user; helper processes are ended by their own PID only.
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+set -u
+SRS=${1:-}; BIN=${2:-}; SHIM=${3:-}
+[ -x "$SRS" ] && [ -x "$BIN" ] && [ -f "$SHIM" ] || { echo "usage: $0 SYSREPORT-SEARCH SRS-BURNERD-TEST-BUILD FAKE-SYSFS.SO"; exit 2; }
+abs() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
+SRS=$(abs "$SRS"); BIN=$(abs "$BIN"); SHIM=$(abs "$SHIM")
+HERE=$(cd "$(dirname "$0")" && pwd)
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/srsq.XXXXXX") || exit 2
+[ ${#TMP} -le 60 ] || { rm -rf "$TMP"; TMP=$(mktemp -d /tmp/srsq.XXXXXX) || exit 2; }
+chmod 700 "$TMP"
+DPID= RPID=
+cleanup() {
+    [ -n "$RPID" ] && kill -9 "$RPID" 2>/dev/null
+    [ -f "$TMP/step.pids" ] && while read -r p; do kill -9 "$p" 2>/dev/null; done <"$TMP/step.pids"
+    [ -n "$DPID" ] && kill "$DPID" 2>/dev/null
+    rm -rf "$TMP"
+}
+trap cleanup EXIT
+fail=0
+ok()  { printf '  ok    %s\n' "$*"; }
+bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
+# js FILE EXPR: a Python expression over d (the JSON in FILE); the expressions are this test's own text
+js() { python3 -I -c 'import json,sys
+d = json.loads(open(sys.argv[1], "rb").read().decode("utf-8", "strict"))
+sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2" 2>/dev/null; }
+
+export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
+mkdir -p "$XDG_CONFIG_HOME/srs" "$XDG_STATE_HOME"
+printf '[SRSDEF]\nGPU Tuning Agreement=1, 2026-11-25\n' >| "$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+RUNS=$XDG_STATE_HOME/srs/burner-runs
+RESULTS=$XDG_DATA_HOME/srs/burner-results
+
+R=$TMP/root
+D0=$R/sys/class/drm/card0/device
+H0=$D0/hwmon/hwmon4
+LOG=$TMP/writes.log
+UEV=$TMP/uevents
+KMSG=$TMP/kmsg
+LIM=$TMP/etc/srs-burner/limits.conf
+fixture() {   # fixture [VO]   the card at VO mV (default 0), +0 MHz, 1375 MHz, 290 W of 212 .. 374 (factory 304)
+    rm -rf "$R"
+    mkdir -p "$D0/power" "$H0" "$R/proc/sys/kernel/random" "$R/run"
+    printf '0x1002\n' >"$D0/vendor"; printf '0x7550\n' >"$D0/device"; printf '0x1eae\n' >"$D0/subsystem_vendor"; printf '0x8811\n' >"$D0/subsystem_device"
+    printf '0xc0\n' >"$D0/revision"; printf 'DRIVER=amdgpu\nPCI_SLOT_NAME=0000:03:00.0\n' >"$D0/uevent"; printf 'active\n' >"$D0/power/runtime_status"
+    printf 'OD_SCLK_OFFSET:\n0Mhz\nOD_MCLK:\n0: 97Mhz\n1: 1375MHz\nOD_RANGE:\nSCLK_OFFSET:    -500Mhz       1000Mhz\nMCLK:      97Mhz       1500Mhz\nVDDGFX_OFFSET:    -200mv          0mv\nOD_VDDGFX_OFFSET:\n%smV\n' "${1:-0}" >"$D0/pp_od_clk_voltage"
+    printf '290000000\n' >"$H0/power1_cap"; printf '212000000\n' >"$H0/power1_cap_min"; printf '374000000\n' >"$H0/power1_cap_max"; printf '304000000\n' >"$H0/power1_cap_default"
+    printf '11111111-2222-3333-4444-555555555555\n' >"$R/proc/sys/kernel/random/boot_id"
+    [ -f "$LOG" ] && cat "$LOG" >>"$TMP/all-writes.log"
+    : >"$LOG"
+    : >|"$KMSG"
+    rm -f "$LIM"
+}
+vo() { f=$D0/pp_od_clk_voltage.committed; [ -f "$f" ] || f=$D0/pp_od_clk_voltage; sed -n '/^OD_VDDGFX_OFFSET:/{n;p}' "$f"; }
+writes() { grep -v $'\tforeign' "$LOG" | cut -f2 | paste -sd'|'; }
+
+SOCK=$TMP/run/srs-burnerd.sock
+CONF=$TMP/etc/srs-burner/srs-burnerd.conf
+STATE=$TMP/state
+mkdir -p "$TMP/run" "$TMP/etc/srs-burner" "$STATE"; chmod 755 "$TMP/etc/srs-burner"; chmod 700 "$STATE"
+printf 'allowed_uids = %s\nagreement = 1\n' "$(id -u)" >| "$CONF"; chmod 644 "$CONF"
+export SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK SRS_BURNERD_CONFIG=$CONF SRS_BURNERD_STATE=$STATE SRS_BURNERD_TEST_UEVENTS=$UEV
+export SRS_BURNERD_SYSTEMCTL=$HERE/fake-systemctl.sh FAKE_SYSTEMCTL_LOG=$TMP/systemctl.log FAKE_SYSTEMCTL_DIR=$TMP/nonexistent
+# the runner: the scripted step test, short waits, the made-up kernel log
+export SRS_TEST_STEP_CMD=$HERE/fake-step.sh FAKE_STEP_PLAN=$TMP/plan FAKE_STEP_LOG=$TMP/step.log FAKE_STEP_PIDS=$TMP/step.pids
+export FAKE_SYSFS_ROOT=$R FAKE_UEVENTS=$UEV FAKE_LIMITS=$LIM SRS_TEST_KMSG=$KMSG SRS_TEST_SEARCH_QUIET_MS=1200 SRS_TEST_SEARCH_GRACE_S=3
+start() {
+    [ -n "$DPID" ] && { kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; }
+    : >| "$UEV"
+    env SRS_BURNERD_TEST_HEARTBEAT_MS=8000 SRS_BURNERD_TEST_QUIET_MS=1200 LD_PRELOAD="$SHIM" FAKE_SYSFS_LOG="$LOG" "$BIN" >>"$TMP/daemon.log" 2>&1 &
+    DPID=$!
+    for i in $(seq 1 100); do [ -S "$SOCK" ] && grep -q "srs-burnerd: ready" "$TMP/daemon.log" 2>/dev/null && return 0; sleep 0.05; done
+    bad "the service did not start"; cat "$TMP/daemon.log"; exit 1
+}
+waitfree() {   # the service has no session open any more (after a killed runner: the automatic return)
+    for i in $(seq 1 150); do python3 -I "$HERE/burnerd-client.py" ask "$SOCK" '{"method":"status"}' >"$TMP/s.json" 2>/dev/null
+        js "$TMP/s.json" 'd["result"]["session"] is None' && return 0; sleep 0.2; done
+    return 1
+}
+N=0
+# search PLAN-LINES ARGS...   one search (--yes, quick numbers); sets RC, REC (its run record), RES (its result record)
+search() {
+    local plan=$1; shift
+    N=$((N + 1))
+    printf '%b' "$plan" >| "$TMP/plan"
+    : >| "$TMP/step.log"
+    nice -n 19 "$SRS" burner search undervolt --yes --run-id "t$N" --start -30 --to -80 --seconds 1 --final-check 2 --final-load 1 --final-pause 1 "$@" \
+        >"$TMP/out.$N" 2>"$TMP/err.$N"
+    RC=$?
+    REC=$RUNS/t$N.json RES=$RESULTS/t$N.json
+}
+show() { sed 's/^/        /' "$TMP/out.$N" | tail -12; sed 's/^/        /' "$TMP/err.$N" | tail -5; }
+# expect WHAT RC ENDING FAILURE SUGGESTION(none|N) CHECKED(true|false) [BACK-TO]
+expect() {
+    local m=$1 want_rc=$2 end=$3 f=$4 sug=$5 chk=$6 back=${7:-} nocard=${8:-}
+    local sx='d["suggestion"] is None' ; [ "$sug" != none ] && sx="d[\"suggestion\"] == $sug"
+    if [ "$RC" = "$want_rc" ] && [ -f "$REC" ] && js "$REC" "d[\"ending\"] == \"$end\" and d[\"failure\"] == \"$f\" and $sx and d[\"checked\"] is $chk"; then ok "$m"
+    else bad "$m (exit $RC)"; [ -f "$REC" ] && python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print("        ending", d["ending"], d["failure"], "suggestion", d["suggestion"], "checked", d["checked"], "|", d["summary"])' "$REC"; show; fi
+    # every search: the card ends on its start values (0 mV), the power limit is never written, nothing BLOCKED
+    if [ -n "$back" ]; then
+        writes | grep -q "vo $back|c" && ok "  ... stepped back to the last good value ($back mV) through the service" || bad "  ... no step back to $back mV: $(writes)"
+    fi
+    if [ -z "$nocard" ]; then [ "$(vo)" = "0mV" ] && ok "  ... the card ends on its start value (0 mV)" || bad "  ... the card reads $(vo) at the end"; fi
+    ! grep -q 'power1_cap' "$LOG" && ! grep -q BLOCKED "$LOG" && ok "  ... the power limit was never written; no real file touched" || bad "  ... power or BLOCKED write: $(grep -E 'power1_cap|BLOCKED' "$LOG" | head -2)"
+}
+
+fixture
+start
+echo "== guard: the test seams are set before anything runs"
+[ -n "${SRS_TEST_SYSFS_ROOT:-}" ] && [ "${HOME#"$TMP"}" != "$HOME" ] && [ -S "$SOCK" ] && [ "$SRS_TEST_STEP_CMD" = "$HERE/fake-step.sh" ] && ok "made-up card, test socket, scripted step test, throw-away HOME" || { bad "seams"; exit 1; }
+
+echo "== the plan: values, limits, nothing changed"
+nice -n 19 "$SRS" burner search undervolt --plan --start -30 --to -80 >"$TMP/p.out" 2>&1
+grep -q "values (6): -30, -40, -50, -60, -70, -80 mV" "$TMP/p.out" && grep -q "Nothing was changed" "$TMP/p.out" && [ -z "$(writes)" ] && ok "--plan: six values from -30 to -80 mV, nothing written" || { bad "--plan"; cat "$TMP/p.out"; }
+nice -n 19 "$SRS" burner search undervolt --plan >"$TMP/p.out" 2>&1
+grep -q "values (12): 0, -10, -20, -30, -40, -50, -60, -70, -80, -90, -100, -110 mV" "$TMP/p.out" && grep -q "deepest value SRS's GPU service writes: -110 mV; suggestions never past -110 mV" "$TMP/p.out" && ok "defaults: 0 to -110 mV in 10 mV steps (the service's floor, never past the suggested floor)" || { bad "default plan"; cat "$TMP/p.out"; }
+
+echo "== every step passes: the suggestion is the deepest value plus the 20 mV margin, checked by the final check"
+search ""
+expect "all six steps pass: suggested -60 mV, checked" 0 completed "" -60 True
+[ "$(cut -d' ' -f1 "$TMP/step.log" | paste -sd' ')" = "-30 -40 -50 -60 -70 -80 -60 -60" ] && ok "  ... the step test ran at every value, then twice (two 1 s loads) at -60 mV for the final check" || bad "  ... step runs: $(cut -d' ' -f1 "$TMP/step.log" | paste -sd' ')"
+grep -q -- "gpu-burn --json-live --yes --watch-kernel --seconds 1 --backend vulkan --limit 95 --pci 0000:03:00.0" "$TMP/step.log" && ok "  ... the step test: gpu-burn --json-live --yes --watch-kernel on the card's PCI address, 95 C limit" || bad "  ... step args: $(head -1 "$TMP/step.log")"
+[ "$(writes | tr '|' '\n' | grep '^vo' | paste -sd' ')" = "vo -30 vo -40 vo -50 vo -60 vo -70 vo -80 vo -60 vo 0" ] && ok "  ... every value went through SRS's GPU service in order; then the suggestion; then the session's return (0 mV)" || bad "  ... writes: $(writes)"
+js "$RES" 'd["format"] == "srs-burner-result" and d["format_version"] == 1 and d["values"] == {"voltage_offset_mv": -60} and d["checked"] is True and d["card"]["pci"] == "0000:03:00.0" and d["card"]["device_id"] == "0x7550" and d["checked_by"]["seconds_per_step"] == 1 and d["checked_by"]["final_check_s"] == 2 and d["tier"] is None' && ok "  ... the result record (for SRS's profiles): the card, -60 mV, checked, how" || { bad "  ... result record"; cat "$RES"; }
+js "$REC" 'd["format"] == "srs-burner-run" and d["plan"]["values"] == [-30,-40,-50,-60,-70,-80] and len(d["steps"]) == 8 and d["steps_done"] == 6 and d["last_good"] == -80 and d["card_at_start"]["voltage_offset_mv"] == 0 and d["card_at_end"]["voltage_offset_mv"] == 0 and d["kernel_watch"] == "on (/dev/kmsg)" and d["service_watch"] is True' && ok "  ... the run record: plan, every step, the card at the start and the end, both reset watches on" || { bad "  ... run record"; head -c 1500 "$REC"; }
+[ ! -e "$XDG_STATE_HOME/srs/burner-step-0000-03-00.0.json" ] && ok "  ... no marker is left after a search that finished" || bad "  ... marker left behind"
+
+echo "== each failure type at -60 mV: the search stops there, steps back to -50 mV, suggests -30 mV (the margin)"
+for c in "exit 11|compute-errors|the step test's wrong results (exit 11)" "errors0|compute-errors|exit 0 but wrong results counted" \
+         "exit 13 no-answer|no-answer|the GPU stopped answering (exit 13)" "exit 13 device-lost|device-lost|device lost (exit 13)" \
+         "exit 13 runtime-error|runtime-error|a GPU runtime error (exit 13)" "exit 14|kernel-reset|a reset in the kernel log, seen by the step test (exit 14)" \
+         "kmsg|kernel-reset|a ring timeout in the kernel log, seen by the runner itself (step test said pass)" \
+         "svcreset|service-reset|a reset seen ONLY by SRS's GPU service (step test said pass)" "crash|crash|the step test crashed (SIGSEGV)" \
+         "hang|timeout|the step test hung (deadline, SIGTERM ignored, SIGKILL)"; do
+    IFS='|' read -r act want what <<<"$c"
+    fixture; start
+    search "-60 $act\n"
+    expect "$what: $want" 0 failure "$want" -30 True -50
+done
+
+echo "== the card disappears during a step"
+fixture; start
+search "-60 gone\n"
+expect "the card is gone from /sys: card-gone; -30 mV suggested but not checked (no card to check)" 0 failure card-gone -30 False "" nocard
+js "$REC" 'd["final_check"] == "none" and d["card_at_end"]["voltage_offset_mv"] is None' && ok "  ... no final check, and no card to read at the end" || bad "  ... gone: $(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["final_check"], d["card_at_end"])' "$REC")"
+[ -f "$TMP/step.pids" ] && while read -r p; do kill -9 "$p" 2>/dev/null; done <"$TMP/step.pids"; : >| "$TMP/step.pids"
+
+echo "== endings without a verdict at -60 mV: no suggestion at all"
+for c in "exit 15|temperature-limit|the temperature limit (exit 15)" "exit 10|stopped|the step test stopped (exit 10)" \
+         "exit 12|not-started|the step test could not start (exit 12)" "nojson|setup-error|exit 0 without a JSON result" \
+         "exit 2|setup-error|the step test refused its options (exit 2)" "exit 7|setup-error|an unknown exit code"; do
+    IFS='|' read -r act want what <<<"$c"
+    fixture; start
+    search "-60 $act\n"
+    expect "$what: no verdict, nothing suggested" 1 no-verdict "$want" none False
+done
+[ ! -f "$RESULTS/t$N.json" ] && ok "  ... no result record without a suggestion" || bad "  ... a result record was written"
+
+echo "== a failure where the margin leaves no undervolt"
+fixture; start
+search "-40 exit 11\n"
+expect "fails at -40: the last good value -30 + 20 mV = -10 mV" 0 failure compute-errors -10 True -30
+fixture; start
+search "-30 exit 11\n"
+expect "fails at the first value (-30): nothing passed, nothing suggested" 1 failure compute-errors none False
+
+echo "== a limit of SRS's GPU service is a limit, not a failure"
+fixture; start
+search "-50 floor -55\n"
+expect "the administrator's floor moved to -55 mV during the search: -60 refused = the end of the search; -50 + 20 = -30 mV" 0 limit refused -30 True
+js "$REC" 'd["steps"][3]["verdict"] == "limit" and "below-floor" in d["steps"][3]["detail"]' && ok "  ... the step at -60 is shown as a limit (below-floor), not as a failure" || bad "  ... the refused step: $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["steps"][3])' "$REC")"
+
+echo "== the final check fails at the suggestion: the suggestion is withdrawn"
+fixture; start
+rm -f "$TMP"/once.*
+search "-40 once\n-70 exit 11\n"
+expect "fails at -70, suggests -40, but -40 fails its final check: nothing suggested" 1 failure compute-errors none False
+js "$REC" '"FAILED" in d["final_check"]' && ok "  ... the run record says the final check FAILED" || bad "  ... final_check: $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["final_check"])' "$REC")"
+
+echo "== Stop: the search ends its step, puts the card back, suggests nothing"
+fixture; start
+printf '' >| "$TMP/plan"; : >| "$TMP/step.log"
+nice -n 19 "$SRS" burner search undervolt --yes --run-id stop1 --start -30 --to -80 --seconds 6 --final-check 0 >"$TMP/out.stop" 2>&1 &
+RPID=$!
+for i in $(seq 1 100); do grep -q . "$TMP/step.log" 2>/dev/null && break; sleep 0.1; done
+sleep 1
+"$SRS" burner search stop >"$TMP/stop.out" 2>&1 && grep -q "Asked the search stop1" "$TMP/stop.out" && ok "burner search stop: asked the running search" || { bad "search stop"; cat "$TMP/stop.out"; }
+wait "$RPID"; RC=$?; RPID=
+REC=$RUNS/stop1.json
+js "$REC" 'd["ending"] == "no-verdict" and d["failure"] == "stopped" and d["suggestion"] is None and d["steps_done"] == 1' && [ "$RC" = 1 ] && [ "$(vo)" = "0mV" ] && ok "stopped during its first step: no verdict, no suggestion, the card back at 0 mV" || { bad "stop: exit $RC, $(vo)"; tail -5 "$TMP/out.stop"; }
+"$SRS" burner search stop >/dev/null 2>&1; [ $? = 1 ] && ok "burner search stop with no search running: exit 1" || bad "stop without a search"
+
+echo "== a killed runner: the service returns by itself; the step that never finished is remembered"
+fixture; start
+printf -- '-50 hang\n' >| "$TMP/plan"; : >| "$TMP/step.log"
+SRS_TEST_SEARCH_GRACE_S=60 nice -n 19 "$SRS" burner search undervolt --yes --run-id kill1 --start -30 --to -80 --seconds 1 --final-check 0 >"$TMP/out.kill" 2>&1 &
+RPID=$!
+for i in $(seq 1 200); do grep -q '^-50 ' "$TMP/step.log" 2>/dev/null && break; sleep 0.1; done
+sleep 0.5
+nice -n 19 "$SRS" burner search undervolt --yes --run-id busy1 --seconds 1 >"$TMP/out.busy" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "another search is running" "$TMP/out.busy" && ok "one search at a time: a second search does not start (exit 2)" || { bad "second search: exit $rc"; cat "$TMP/out.busy"; }
+grep -q '"value":-50' "$XDG_STATE_HOME/srs/burner-step-0000-03-00.0.json" 2>/dev/null && ok "the marker for -50 mV is on disk while the step runs" || bad "no marker during the step"
+kill -9 "$RPID"; wait "$RPID" 2>/dev/null; RPID=
+while read -r p; do kill -9 "$p" 2>/dev/null; done <"$TMP/step.pids"; : >| "$TMP/step.pids"
+waitfree && [ "$(vo)" = "0mV" ] && ok "killed -9 mid-step: SRS's GPU service put the start value back by itself (0 mV)" || bad "after the killed runner: $(vo)"
+nice -n 19 "$SRS" burner search undervolt --plan --start -30 --to -80 >"$TMP/p.out" 2>&1
+grep -q "values (2): -30, -40 mV" "$TMP/p.out" && grep -q "a step at -50 mV never finished" "$TMP/p.out" && ok "the next search stops one step above the step that never finished (-30, -40)" || { bad "plan after the crash"; cat "$TMP/p.out"; }
+[ -f "$XDG_STATE_HOME/srs/burner-crash-undervolt-0000-03-00.0.json" ] && [ ! -e "$XDG_STATE_HOME/srs/burner-step-0000-03-00.0.json" ] && ok "  ... the marker became the card's note (it lasts until forgotten)" || bad "  ... crash note"
+nice -n 19 "$SRS" burner search undervolt --plan --start -50 --to -80 >"$TMP/p.out" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "never finished" "$TMP/p.out" && ok "  ... a search that would start at it is refused" || { bad "  ... start at the crash: exit $rc"; cat "$TMP/p.out"; }
+"$SRS" burner search forget-crash --yes >"$TMP/f.out" 2>&1 && grep -q "NOT proven safe" "$TMP/f.out" && ok "forget-crash: warned (not proven safe), forgotten" || { bad "forget-crash"; cat "$TMP/f.out"; }
+nice -n 19 "$SRS" burner search undervolt --plan --start -30 --to -80 >"$TMP/p.out" 2>&1
+grep -q "values (6)" "$TMP/p.out" && ok "  ... the full plan again" || bad "  ... plan after forgetting"
+
+echo "== searches that do not start (nothing written)"
+fixture -121; start
+search ""
+[ "$RC" = 2 ] && grep -q "could not put this card back by itself" "$TMP/err.$N" && [ -z "$(writes)" ] && ok "a card at -121 mV (below the floor): no automatic return, so no search" || { bad "no-auto-return: exit $RC"; show; }
+fixture; start
+search "" --to -120
+[ "$RC" = 2 ] && grep -q "past the suggested floor (-110 mV)" "$TMP/err.$N" && ok "--to -120 without the typed value: refused" || { bad "--to -120: exit $RC"; show; }
+search "" --to -120 --confirm to=-120
+[ "$RC" = 2 ] && grep -q "past the deepest value SRS's GPU service writes (-110 mV" "$TMP/err.$N" && [ -z "$(writes)" ] && ok "--to -120 typed, but past the service's floor (-110 mV): refused" || { bad "--to -120 confirmed: exit $RC"; show; }
+printf 'voltage_floor_mv = -150\n' >| "$LIM"
+search "" --to -130
+[ "$RC" = 2 ] && grep -q "past the suggested floor" "$TMP/err.$N" && [ -z "$(writes)" ] && ok "floor moved to -150 by the administrator: --to -130 still needs the typed value" || { bad "--to -130: exit $RC"; show; }
+nice -n 19 "$SRS" burner search undervolt --plan --to -130 --confirm to=-130 >"$TMP/p.out" 2>&1
+grep -q "values (14): 0, .*-130 mV" "$TMP/p.out" && ok "  ... with --confirm to=-130 the plan reaches -130 mV" || { bad "  ... confirmed plan"; cat "$TMP/p.out"; }
+nice -n 19 "$SRS" burner search undervolt --plan --to -130 --confirm to=-120 >"$TMP/p.out" 2>&1; [ $? = 2 ] && ok "  ... a --confirm that does not match is refused" || bad "  ... wrong confirm accepted"
+rm -f "$LIM"
+mkdir -p "$R/run"; python3 -I -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])' "$R/run/lactd.sock"
+search ""
+[ "$RC" = 2 ] && grep -qi "lact" "$TMP/err.$N" && [ -z "$(writes)" ] && ok "LACT running (and not allowed by the administrator): refused" || { bad "LACT: exit $RC"; show; }
+rm -f "$R/run/lactd.sock"
+mv "$XDG_CONFIG_HOME/srs/SRSDEF.ini" "$TMP/srsdef.keep"
+search ""
+[ "$RC" = 2 ] && grep -q "agreement" "$TMP/err.$N" && ok "without this user's agreement: refused" || { bad "no agreement: exit $RC"; show; }
+mv "$TMP/srsdef.keep" "$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+echo | nice -n 19 "$SRS" burner search undervolt --start -30 --to -40 --seconds 1 >"$TMP/p.out" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "can crash the PC or the graphics driver" "$TMP/p.out" && grep -q "not started - run it in a terminal" "$TMP/p.out" && [ -z "$(writes)" ] && ok "without --yes and without a terminal: the warning, then nothing" || { bad "no --yes: exit $rc"; cat "$TMP/p.out"; }
+
+echo "== the event stream and the history"
+fixture; start
+printf -- '-50 exit 11\n' >| "$TMP/plan"
+nice -n 19 "$SRS" burner search undervolt --yes --events --run-id ev1 --start -30 --to -60 --seconds 1 --final-check 1 --final-load 1 >"$TMP/ev.out" 2>"$TMP/ev.err"
+python3 -I -c 'import json,sys
+L=[json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+K=[e["event"] for e in L]
+assert K[0]=="search_start" and K[-1]=="search_end", K
+assert all(e["run"]=="ev1" for e in L)
+s=L[0]; assert s["values"]==[-30,-40,-50,-60] and s["card"]=="0000:03:00.0" and s["kernel_watch"]=="on", s
+r=[e for e in L if e["event"]=="step_result"]; assert [e["verdict"] for e in r]==["pass","pass","fail"] and r[2]["failure"]=="compute-errors", r
+assert any(e["event"]=="sample" and e["gflops"]>0 and e["hot_c"]==74 for e in L)
+assert any(e["event"]=="quiet_wait" for e in L) and any(e["event"]=="step_back" and e["value"]==-40 and e["ok"] for e in L)
+assert any(e["event"]=="final_check" and e["value"]==-20 for e in L) and any(e["event"]=="session_end" and e["ok"] for e in L)
+e=L[-1]; assert e["ending"]=="failure" and e["last_good"]==-40 and e["suggestion"]==-20 and e["checked"] is True and e["end_value"]==0, e
+' "$TMP/ev.out" && ok "--events: one JSON line per event (start, samples, results, quiet wait, step back, final check, end)" || { bad "event stream"; head -c 2000 "$TMP/ev.out"; tail -3 "$TMP/ev.err"; }
+cmp -s "$TMP/ev.out" "$RUNS/ev1.jsonl" && ok "  ... the run's event log holds the same lines (the window follows it)" || bad "  ... event log differs"
+"$SRS" burner history --json >"$TMP/h.json" && js "$TMP/h.json" 'd[0]["run"] == "ev1" and d[0]["suggestion"] == -20 and d[0]["checked"] is True and len(d) >= 20' && ok "burner history --json: newest first, every run" || { bad "history json"; head -c 600 "$TMP/h.json"; }
+"$SRS" burner history | grep -q "suggested -20 mV (checked)" && ok "burner history: the text table" || bad "history text"
+
+echo "== ONE whole chain with the REAL step test (gpu-burn) on lavapipe: 3 steps of 2 s, 2 threads, nice 19"
+LVP=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+if [ -f "$LVP" ]; then
+    fixture; start
+    env -u SRS_TEST_STEP_CMD VK_DRIVER_FILES=$LVP VK_ICD_FILENAMES=$LVP VK_LOADER_LAYERS_DISABLE='~implicit~' DISABLE_MANGOHUD=1 LP_NUM_THREADS=2 \
+        SRS_GPU_SOFTWARE_ONLY=1 SRS_TEST_GB_NMAX=64 SRS_TEST_STEP_NO_PCI=1 SRS_TEST_KWATCH_TAIL_S=0.5 \
+        SRS_CUDA_LIB=/nonexistent/libcuda.so SRS_CUDA_RTC=/nonexistent/libnvrtc.so SRS_HIP_LIB=/nonexistent/libamdhip64.so SRS_HIP_BLAS=/nonexistent \
+        SRS_OPENCL_LIB=/nonexistent/libOpenCL.so SRS_CLBLAST_LIB=/nonexistent/libclblast.so LD_DEBUG=libs LD_DEBUG_OUTPUT="$TMP/ld" \
+        timeout 120 nice -n 19 "$SRS" burner search undervolt --yes --run-id lvp --start 0 --to -20 --seconds 2 --final-check 0 >"$TMP/lvp.out" 2>&1
+    RC=$?
+    REC=$RUNS/lvp.json
+    if [ "$RC" = 1 ] && js "$REC" 'd["steps_done"] == 3 and [s["verdict"] for s in d["steps"]] == ["pass","pass","pass"] and all(s["gflops"] > 0 and s["errors"] == 0 for s in d["steps"]) and d["last_good"] == -20 and d["suggestion"] is None'; then
+        ok "lavapipe: 0, -10, -20 mV each passed the real GPU Burnin (results compared, 0 errors); -20 + 20 mV margin leaves no undervolt to suggest"
+    else bad "lavapipe chain: exit $RC"; tail -8 "$TMP/lvp.out"; [ -f "$REC" ] && head -c 1200 "$REC"; fi
+    [ "$(vo)" = "0mV" ] && [ "$(writes | tr '|' '\n' | grep '^vo' | paste -sd' ')" = "vo 0 vo -10 vo -20 vo 0" ] && ok "  ... through SRS's GPU service step by step, and back to 0 mV" || bad "  ... writes: $(writes)"
+    grep -q "lavapipe\|llvmpipe" "$RUNS/lvp.log" 2>/dev/null || grep -q '"device":"llvmpipe' "$RUNS/lvp.jsonl" 2>/dev/null || true
+    if cat "$TMP/ld".* 2>/dev/null | grep "calling init" | grep -Eq 'libvulkan_radeon|libvulkan_intel|libvulkan_nouveau|libamdhip64|libcuda\.so|libnvcuda|libOpenCL|libamdocl|libnvidia|libhsa-runtime|libRusticl|libpocl|zluda'; then
+        bad "  ... a real GPU library was loaded"
+    else ok "  ... no real GPU library was loaded (LD_DEBUG=libs of the runner and its step tests)"; fi
+else
+    echo "  skip  no lavapipe ICD ($LVP)"
+fi
+
+echo "== safety net"
+cat "$LOG" >>"$TMP/all-writes.log"
+grep -q BLOCKED "$TMP/all-writes.log" && bad "a write to a REAL /sys, /proc/sys or /dev path was attempted" || ok "no write ever reached a real /sys, /proc/sys or /dev path"
+grep -q 'power1_cap' "$TMP/all-writes.log" && bad "the power limit was written by a search" || ok "no search ever wrote the power limit"
+exit $fail

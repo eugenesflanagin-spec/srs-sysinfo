@@ -215,14 +215,24 @@ int  gtune_events(FILE *f, int json, const char *pci);
 typedef struct {
     int open;
     int no_return;                  /* begun without an automatic return (accept_no_return): the window says so plainly */
+    int pending, pending_s;         /* end with restore: the service answered that it puts the start values back by itself after
+                                       its quiet wait (a reset a moment ago, or it has just started), in about pending_s seconds */
     char token[40], pci[16], code[32], msg[1700], no_return_why[600];
 } gtune_session;
 int  gtune_session_begin(const gtune_status *st, int idx, gtune_session *s, int override_lact, int accept_no_return);
 int  gtune_session_heartbeat(const gtune_status *st, gtune_session *s);
 int  gtune_session_end(const gtune_status *st, gtune_session *s, int restore_start);
+/* after an end whose return is pending (s->pending): wait at most wait_s for the service's return on the card at pci.
+   1 = the start values are back (msg: the service's words), 0 = the return FAILED (msg says why), -1 = not over in time */
+int  gtune_session_outcome(const gtune_status *st, const char *pci, int wait_s, char *msg, size_t n);
 /* the LACT fingerprint: before a change, a copy of LACT's settings file (only when it differs from the last copy of this
    boot) under ~/.local/share/srs/lact-backups. 0 = kept (or no LACT file), -1 = could not be written */
 int  gtune_lact_backup(void);
+
+/* the reset watch of SRS's GPU service now, for a search (3.0 phase 6; one status request): *resets = the resets it
+   has seen since it started plus its lost events (they count as resets of every card), *listening (may be NULL) =
+   it hears the kernel's device events. 0 = read; -1 = the service could not be asked (*resets = -1) */
+int  gtune_svc_watch(const gtune_status *st, long *resets, int *listening);
 
 /* can "Go back to LACT's settings" run? Only while LACT runs AND its settings file names the profile in force
    (current_profile): SRS never guesses a profile name. 1 = yes; 0 = no, why says so in plain words */

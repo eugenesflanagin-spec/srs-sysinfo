@@ -6,6 +6,10 @@
  *   make test-burnerd             the same function, built with gcc -DBD_FUZZ_REPLAY: every seed file once, then
  *                                 --mutate N mutations of them (a fixed random seed), under ASan + UBSan
  *
+ * 3.0 phase 6: each input is also read by the search runner's readers, which read text other programs wrote (the step
+ * test's JSON result, the runner's event lines and run records the window reads back): bs_judge, bs_event_parse and
+ * bs_record_parse (burner_search.c, over tjson.c) must never read past the input, and their words stay short and printable.
+ *
  * Each input is used six ways (also as the limits file and the settings file the service reads, and - phase 5 - as one
  * kernel device event for the reset watch, rw_parse): as a request line (bd_parse); as files of a made-up card plus a request answered by
  * bd_answer on a made-up /sys in a scratch folder (never the real /sys); and as an OverDrive table text. For the second,
@@ -26,6 +30,7 @@
 #include "burnerd_session.h"
 #include "burnerd_watch.h"
 #include "burner_plan.h"
+#include "burner_search.h"
 
 #include <ftw.h>
 #include <stdint.h>
@@ -123,6 +128,25 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             if (!e.kind[0] || !bc_pci_ok(e.pci)) abort();
             for (k = 0; k < 4; k++) { const char *q; for (q = f[k]; *q; q++) if ((unsigned char)*q < 0x20 || (unsigned char)*q >= 0x7f || *q == '"' || *q == '\\') abort(); }
         }
+    }
+    {   /* 3.0 phase 6: the search runner's readers (NUL-terminated copy: they read C strings) */
+        char *t = malloc(size + 1);
+        bs_step_in in;
+        bs_step_out out;
+        bs_event ev;
+        bs_record rec;
+        if (!t) abort();
+        memcpy(t, data, size);
+        t[size] = 0;
+        memset(&in, 0, sizeof in);
+        in.exit_code = size ? data[0] % 20 : 0;
+        in.json = t;
+        bs_judge(&in, &out);
+        if (out.verdict < BSV_PASS || out.verdict > BSV_LIMIT || !out.failure || strlen(out.detail) >= sizeof out.detail) abort();
+        if (out.verdict == BSV_PASS && (in.exit_code != 0 || out.failure[0])) abort();   /* a pass needs exit 0 and a JSON "pass" */
+        if (bs_event_parse(t, &ev) && (ev.kind <= BSE_UNKNOWN || ev.kind > BSE_SESSION_END)) abort();
+        bs_record_parse(t, &rec);
+        free(t);
     }
     if (!root[0]) {
         bs_conf bc;
@@ -251,7 +275,9 @@ int main(int argc, char **argv)
                                               "-150", "1001", "\"override_lact\":true,", "\"past_suggested_cap\":true,", "\"above_factory_power\":true,", "0x1002", "-0",
                                               "\"session\":\"0123456789abcdef0123456789abcdef\",", "\"restore\":\"start\"", "\"since_boot_s\":", "WEDGED=",
                                               "\"accept_no_return\":true,", "\"accept_no_return\":false,",
-                                              "SUBSYSTEM=drm", "/drm/card0", "@", "\0", "ACTION=remove", "/0000:03:00.0" };
+                                              "SUBSYSTEM=drm", "/drm/card0", "@", "\0", "ACTION=remove", "/0000:03:00.0",
+                                              "\"event\":\"step_result\",", "\"verdict\":\"pass\",", "\"tool\":\"srs gpu-burn\",", "\"result\":\"pass\",",
+                                              "\"errors\":", "\"max\":{", "\"format\":\"srs-burner-run\"," };
         unsigned j = rnext() % (unsigned)ns;
         size_t n = lens[j], k, edits = 1 + rnext() % 6;
         memcpy(buf, seeds[j], n);

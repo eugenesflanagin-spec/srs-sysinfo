@@ -130,6 +130,13 @@ static const char *HELP =
     "        (driver range, undervolt floor, clock ceiling, factory power limit, LACT); changes nothing\n"    "  burner events [--pci ADDR] [--json]\n"
     "        the GPU resets SRS's GPU service has seen since it started (the kernel's device events), and how\n"
     "        long changes still wait after one (15 s); only reads\n"
+    "  burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV]\n"
+    "                          [--final-check S] [--backend B] [--plan] [--yes] [--events]   | search stop | forget-crash\n"
+    "        Find a safe undervolt: the voltage offset step by step through SRS's GPU service, GPU Burnin at every\n"
+    "        step, stop at the first failure, suggestion = deepest pass + 20 mV margin (never past -110 mV), final\n"
+    "        check, the card ends on its start values. CAN CRASH THE PC OR THE DRIVER: save your work first\n"
+    "  burner history [--json]\n"
+    "        the searches that ran, newest first; only reads\n"
     "  cuda-toolkit [--check|--install|--ask-again|--never-ask]\n"
     "        the optional NVIDIA CUDA toolkit (its runtime compiler, NVRTC): whether it is installed, what it\n"
     "        is for, the install command for this distribution; --install runs that command after you type\n"
@@ -1995,6 +2002,187 @@ static int cmd_burner_events(int argc, char **argv)
     return gtune_events(stdout, json, pci);
 }
 
+/* ---- 3.0 phase 6: burner search undervolt / stop / forget-crash, burner history. The search itself is gpu_tune_run.c:
+   it changes the card only through srs-burnerd, inside one tuning session, step by step. ---- */
+#include "gpu_tune_run.h"
+
+static void burner_print_search_warning(void)
+{
+    const char *head, *t;
+    char b[3000];
+    int i;
+    printf("\nBefore you start - read this:\n\n");
+    for (i = 0; (t = bs_warning_par(i, &head)); i++) {
+        bw_list l;
+        memset(&l, 0, sizeof l);
+        l.n = 1;
+        snprintf(l.it[0].title, sizeof l.it[0].title, "%s", head);
+        snprintf(l.it[0].body, sizeof l.it[0].body, "%s", t);
+        bw_text(&l, b, sizeof b, 100);
+        fputs(b, stdout);
+    }
+}
+
+/* burner search undervolt [options] | stop | forget-crash [--pci ADDR] [--yes] */
+static int cmd_burner_search(int argc, char **argv)
+{
+    static const char usage[] =
+        "usage: sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N]\n"
+        "                                     [--margin MV] [--final-check S] [--final-load S] [--final-pause S]\n"
+        "                                     [--backend B] [--limit C] [--override-lact] [--confirm to=MV]\n"
+        "                                     [--plan] [--yes] [--events]\n"
+        "       sysreport-search burner search stop\n"
+        "       sysreport-search burner search forget-crash [--pci ADDR] [--yes]\n"
+        "\n"
+        "Find a safe undervolt: SRS lowers the card's voltage offset step by step through SRS's GPU service\n"
+        "(srs-burnerd, every step through all its checks) and loads the card with GPU Burnin at every step. The first\n"
+        "failure ends the search (wrong results, a GPU reset, a hang, a crash of the test, the card disappearing).\n"
+        "Then the card goes back to the last value that passed, the suggestion (that value plus the safety margin)\n"
+        "gets a final check, and the card ends on the values it had when the search began.\n"
+        "  --start MV      the first value (default 0 mV)\n"
+        "  --step MV       how far each step goes down, 5 to 25 (default 10 mV)\n"
+        "  --to MV         the last value to test (default: SRS's GPU service's undervolt floor, -110 mV unless the\n"
+        "                  administrator changed it, and never past the suggested floor -110 mV). Past -110 mV only\n"
+        "                  when the floor allows it AND with --confirm to=MV (the same number typed)\n"
+        "  --seconds N     the load per step, 1 to 3600 (default 60)\n"
+        "  --margin MV     the suggestion is this much shallower than the deepest value that passed, 10 to 50\n"
+        "                  (default 20 mV); a suggestion is never deeper than -110 mV and never above 0 mV\n"
+        "  --final-check S the final check at the suggestion: S seconds of load (default 600; 0 = none, the result\n"
+        "                  is then \"not checked\"), in --final-load S (default 60) / --final-pause S (default 15) cycles\n"
+        "  --backend B     GPU Burnin's back end: vulkan (default), hip, cuda or opencl\n"
+        "  --limit C       stop at this GPU temperature, 50 to 100 (default 95 C; a temperature stop ends the search\n"
+        "                  without a verdict)\n"
+        "  --override-lact while LACT runs: test anyway (only when the administrator allows it)\n"
+        "  --plan          show the values and limits, change nothing\n"
+        "  --yes           start without the last question (the warning is still printed)\n"
+        "  --events        one JSON line per event on standard output instead of text (the window's event stream)\n"
+        "  stop            ask the running search to stop: it ends its step, waits for quiet and puts the card back\n"
+        "  forget-crash    forget a step that never finished in an earlier search (the PC locked up or restarted, or\n"
+        "                  the search was killed). Until then every search of that card stops one step above it\n"
+        "One search at a time. Your one-time agreement must exist (burner agree). The search does not start on a card\n"
+        "whose values SRS's GPU service could not put back by itself (burner status says why), and never changes\n"
+        "the power limit, the clocks or the fans.\n"
+        "Exit codes: 0 a suggestion was found (checked or not), 1 the search ended without one, 2 it did not start\n"
+        "(nothing was changed: a wrong option, no agreement, cancelled, another search, no GPU service, ...).";
+    gtr_opts o;
+    char line[80], pci[16] = "", confirm[40] = "";
+    int i, yes = 0, axis;
+    if (argc < 4 || !strcmp(argv[3], "--help") || !strcmp(argv[3], "-h")) { puts(usage); return argc < 4 ? 2 : 0; }
+    if (!strcmp(argv[3], "stop")) {
+        int pid;
+        char run[64];
+        if (!gtr_running(&pid, run, sizeof run)) { printf("No search is running.\n"); return 1; }
+        if (gtr_stop()) { fprintf(stderr, "burner search stop: the search (process %d) could not be asked to stop\n", pid); return 1; }
+        printf("Asked the search %s (process %d) to stop. It ends its step, waits for quiet and puts the card back.\n", run, pid);
+        return 0;
+    }
+    if (!strcmp(argv[3], "forget-crash")) {
+        gtune_status *st;
+        burner_opts bo;
+        int idx, v, r;
+        char when[40];
+        memset(&bo, 0, sizeof bo);
+        for (i = 4; i < argc; i++) {
+            if ((r = burner_opt(argc, argv, &i, &bo, "search forget-crash")) < 0) return 2;
+            if (!r) { fprintf(stderr, "burner search forget-crash: unknown option '%s'\n", argv[i]); return 2; }
+        }
+        if (!(st = burner_card(&bo, &idx, "search forget-crash"))) return 2;
+        snprintf(pci, sizeof pci, "%s", st->gpu[idx].pci);
+        free(st);
+        if (!gtr_crash_get(pci, BS_AX_VOLTAGE, &v, when, sizeof when)) { printf("No unfinished step is noted for the card at PCI %s.\n", pci); return 0; }
+        printf("A step at %+d mV never finished on the card at PCI %s (it began %s). The PC locked up or restarted while it ran, or the\n"
+               "search was killed. It was NOT proven safe: forgetting it lets the next search test it again, which can crash the PC again.\n", v, pci, when);
+        if (!bo.yes && (!burner_ask("Type yes to forget it (anything else keeps it): ", line, sizeof line) || strcmp(line, "yes"))) {
+            if (!isatty(0)) fprintf(stderr, "burner search forget-crash: kept - run it in a terminal to be asked, or pass --yes\n");
+            else puts("Kept.");
+            return 2;
+        }
+        if (gtr_crash_forget(pci, BS_AX_VOLTAGE)) { fprintf(stderr, "burner search forget-crash: the note could not be removed\n"); return 1; }
+        printf("Forgotten.\n");
+        return 0;
+    }
+    if ((axis = bs_axis_find(argv[3])) < 0) { fprintf(stderr, "burner search: undervolt, stop or forget-crash, not '%s' (the overclock and VRAM searches come later)\n%s\n", argv[3], usage); return 2; }
+    gtr_opts_default(&o, axis);
+    for (i = 4; i < argc; i++) {
+        const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+        int need = !strcmp(a, "--pci") || !strcmp(a, "--start") || !strcmp(a, "--step") || !strcmp(a, "--to") || !strcmp(a, "--seconds") ||
+                   !strcmp(a, "--margin") || !strcmp(a, "--final-check") || !strcmp(a, "--final-load") || !strcmp(a, "--final-pause") ||
+                   !strcmp(a, "--backend") || !strcmp(a, "--limit") || !strcmp(a, "--confirm") || !strcmp(a, "--run-id");
+        if (!strcmp(a, "--help") || !strcmp(a, "-h")) { puts(usage); return 0; }
+        if (need && !v) { fprintf(stderr, "burner search: %s needs a value\n", a); return 2; }
+        if (need) i++;
+        if (!strcmp(a, "--pci")) { if (!pci_addr_ok(v, o.pci, sizeof o.pci)) { fprintf(stderr, "burner search: --pci needs a PCI address such as 0000:03:00.0\n"); return 2; } }
+        else if (!strcmp(a, "--start")) { if (!plan_int(a, v, -1000, 1000, &o.c.start)) return 2; }
+        else if (!strcmp(a, "--step")) { if (!plan_int(a, v, 1, 1000, &o.c.step)) return 2; }
+        else if (!strcmp(a, "--to")) { if (!plan_int(a, v, -1000, 1000, &o.c.stop)) return 2; }
+        else if (!strcmp(a, "--seconds")) { if (!plan_int(a, v, 1, 3600, &o.c.seconds)) return 2; }
+        else if (!strcmp(a, "--margin")) { if (!plan_int(a, v, 0, 1000, &o.c.margin)) return 2; }
+        else if (!strcmp(a, "--final-check")) { if (!plan_int(a, v, 0, 7200, &o.c.final_s)) return 2; }
+        else if (!strcmp(a, "--final-load")) { if (!plan_int(a, v, 1, 3600, &o.c.final_on_s)) return 2; }
+        else if (!strcmp(a, "--final-pause")) { if (!plan_int(a, v, 0, 600, &o.c.final_off_s)) return 2; }
+        else if (!strcmp(a, "--limit")) { if (!plan_int(a, v, 50, 100, &o.limit_c)) return 2; }
+        else if (!strcmp(a, "--backend")) {
+            if (strcmp(v, "vulkan") && strcmp(v, "hip") && strcmp(v, "cuda") && strcmp(v, "opencl")) { fprintf(stderr, "burner search: --backend vulkan, hip, cuda or opencl\n"); return 2; }
+            snprintf(o.backend, sizeof o.backend, "%s", v);
+        }
+        else if (!strcmp(a, "--confirm")) { if (strncmp(v, "to=", 3) || confirm[0]) { fprintf(stderr, "burner search: --confirm to=MV (once), the last value typed again\n"); return 2; } snprintf(confirm, sizeof confirm, "%s", v + 3); }
+        else if (!strcmp(a, "--run-id")) { snprintf(o.run_id, sizeof o.run_id, "%s", v); }
+        else if (!strcmp(a, "--override-lact")) o.override_lact = 1;
+        else if (!strcmp(a, "--plan")) o.plan_only = 1;
+        else if (!strcmp(a, "--yes") || !strcmp(a, "-y")) yes = 1;
+        else if (!strcmp(a, "--events")) o.events = 1;
+        else { fprintf(stderr, "burner search: unknown option '%s'\n%s\n", a, usage); return 2; }
+    }
+    if (confirm[0]) {   /* the typed number: only the last value itself confirms it */
+        char want[24];
+        snprintf(want, sizeof want, "%d", o.c.stop);
+        if (o.c.stop == BS_NONE || (strcmp(confirm, want) && !(confirm[0] == '+' && !strcmp(confirm + 1, want)))) {
+            fprintf(stderr, "burner search: --confirm to=%s does not match --to %s; nothing was changed\n", confirm, o.c.stop == BS_NONE ? "(none)" : want);
+            return 2;
+        }
+        o.deep_ok = 1;
+    }
+    if (o.c.stop != BS_NONE && o.c.stop < BP_SUGGESTED_FLOOR_MV && !o.deep_ok && !o.plan_only) {
+        fprintf(stderr, "burner search: --to %d is past the suggested floor (%d mV). A search that deep can find values that crash the PC\n"
+                        "more often, and SRS's GPU service writes them only when the administrator moved its floor. Type the value\n"
+                        "again to confirm it: --confirm to=%d. Nothing was changed.\n", o.c.stop, BP_SUGGESTED_FLOOR_MV, o.c.stop);
+        return 2;
+    }
+    if (o.plan_only) return gtr_search(&o) == 0 ? 0 : 2;
+    if (!o.events) {   /* the plan first, so the warning names the numbers; then the warning, then the question */
+        gtr_opts p = o;
+        p.plan_only = 1;
+        if (gtr_search(&p)) return 2;
+    }
+    if (!o.events) burner_print_search_warning();
+    if (!yes) {
+        if (!isatty(0)) { fprintf(stderr, "\nburner search: not started - run it in a terminal to be asked, or pass --yes. Nothing was changed.\n"); return 2; }
+        if (!burner_ask("\nSave your work first. Type yes to start the search (anything else cancels): ", line, sizeof line) || strcmp(line, "yes")) {
+            puts("Cancelled. Nothing was changed.");
+            return 2;
+        }
+    }
+    return gtr_search(&o);
+}
+
+/* burner history [--json]: the searches that ran, newest first (their run records). Read-only */
+static int cmd_burner_history(int argc, char **argv)
+{
+    int i, json = 0;
+    for (i = 3; i < argc; i++) {
+        if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
+            puts("usage: sysreport-search burner history [--json]\n"
+                 "The searches that ran (Find a safe undervolt), newest first: when, which card, the range, the result.\n"
+                 "Each run's record, event log and messages are in ~/.local/state/srs/burner-runs; a result that was found is\n"
+                 "kept in ~/.local/share/srs/burner-results. It only reads.");
+            return 0;
+        }
+        if (!strcmp(argv[i], "--json") || !strcmp(argv[i], "-J")) json = 1;
+        else { fprintf(stderr, "burner history: unknown option '%s'\n", argv[i]); return 2; }
+    }
+    return gtr_history(stdout, json);
+}
+
 /* burner status / gpu-tune status [--json] [--pci ADDR | --all] [--wake]: what a graphics card is set to, the limits, SRS's
    GPU service (srs-burnerd), LACT. Read-only. "burner plan" shows what the service would write; "burner apply / restore"
    change a setting, through srs-burnerd only, after the warnings (3.0 phase 4). */
@@ -2007,6 +2195,8 @@ static int cmd_gpu_tune(int argc, char **argv)
         "       sysreport-search burner apply ...    (try a setting, through SRS's GPU service; apply --help)\n"
         "       sysreport-search burner restore start|stock|lact   (go back; restore --help)\n"
         "       sysreport-search burner events       (the GPU resets SRS's GPU service has seen; events --help)\n"
+        "       sysreport-search burner search undervolt ...   (Find a safe undervolt, step by step; search --help)\n"
+        "       sysreport-search burner history      (the searches that ran; history --help)\n"
         "  status        what the graphics card is set to right now (voltage offset, clock offset, memory clock,\n"
         "                power limit), the limits, and the state of SRS's GPU service (srs-burnerd) and LACT\n"
         "  --json        the same as one JSON object (with --all: a list of them)\n"
@@ -2018,7 +2208,7 @@ static int cmd_gpu_tune(int argc, char **argv)
         "a power limit or a fan, and it never changes LACT's settings. Changes are made with burner apply / restore\n"
         "(or the SRS Burner tab), which ask first and go through srs-burnerd only (see man 8 srs-burnerd).\n"
         "Exit codes: 0 shown, 1 no graphics card found, 2 a wrong option.";
-    static const char *const later[] = { "auto-uv", "auto-oc", "efficiency", "profiles", "profile", "export-lact", NULL };
+    static const char *const later[] = { "auto-uv", "auto-oc", "efficiency", "profiles", "profile", "export-lact", NULL };   /* auto-uv: now burner search undervolt */
     gtune_status *st;
     srs_out o;
     char pci[16] = "";
@@ -2026,8 +2216,8 @@ static int cmd_gpu_tune(int argc, char **argv)
     if (argc < 3 || !strcmp(argv[2], "--help") || !strcmp(argv[2], "-h")) { puts(usage); return argc < 3 ? 2 : 0; }
     for (i = 0; later[i]; i++)
         if (!strcmp(argv[2], later[i])) {
-            fprintf(stderr, "burner: '%s' is not in this build of SRS. 'burner status', 'plan', 'agree', 'apply', 'restore' and 'events' are;\n"
-                            "        searches and profiles come in later SRS 3.0 builds.\n", argv[2]);
+            fprintf(stderr, "burner: '%s' is not in this build of SRS. 'burner status', 'plan', 'agree', 'apply', 'restore', 'events',\n"
+                            "        'search undervolt' and 'history' are; the other searches and profiles come in later SRS 3.0 builds.\n", argv[2]);
             return 2;
         }
     if (!strcmp(argv[2], "plan")) return cmd_burner_plan(argc, argv);
@@ -2035,6 +2225,8 @@ static int cmd_gpu_tune(int argc, char **argv)
     if (!strcmp(argv[2], "apply")) return cmd_burner_apply(argc, argv);
     if (!strcmp(argv[2], "restore")) return cmd_burner_restore(argc, argv);
     if (!strcmp(argv[2], "events")) return cmd_burner_events(argc, argv);
+    if (!strcmp(argv[2], "search")) return cmd_burner_search(argc, argv);
+    if (!strcmp(argv[2], "history")) return cmd_burner_history(argc, argv);
     if (strcmp(argv[2], "status")) { fprintf(stderr, "burner: unknown command '%s'\n%s\n", argv[2], usage); return 2; }
     for (i = 3; i < argc; i++) {
         const char *a = argv[i];

@@ -1,0 +1,1 @@
+{"event":"step_result","t_s":4.2,"run":"undervolt-1","value":-60,"index":4,"total":6,"verdict":"fail","failure":"compute-errors","detail":"7 wrong results","seconds":60,"gflops":120.5,"errors":7,"hot_c":77,"power_w":260}

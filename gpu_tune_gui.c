@@ -29,6 +29,7 @@
 #include "burner_agree.h"
 #include "burner_warn.h"
 #include "gpu_tune.h"
+#include "gpu_tune_run.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -824,6 +825,11 @@ static void refresh(bgui *G)
                                               "puts back after the quiet wait (about 35 s; longer while it cannot write them: LACT runs, the "
                                               "card sleeps, a GPU reset - at most 1 hour). Change the card there, or close that window first.");
     }
+    if (can && gtr_running(NULL, NULL, 0)) {   /* 3.0 phase 6: a search holds the card */
+        can = 0;
+        gtk_label_set_text(GTK_LABEL(G->why), "Nothing can be changed now: a search (Find a safe undervolt) is running. The settings are "
+                                              "locked until it ends; it is shown on the Find a safe undervolt page beside this one.");
+    }
     gtk_widget_set_visible(G->why, !can);
     {   /* 3.0 phase 5: the session, the last automatic return, a reset a moment ago */
         char t[2400] = "";
@@ -1320,6 +1326,16 @@ static void on_destroy(GtkWidget *w, gpointer d)
     if (G->hb) { g_source_remove(G->hb); G->hb = 0; }
     if (G->S.open && !G->busy && G->st) { gtune_session_end(G->st, &G->S, 0); session_keep(G); }   /* closed on purpose: the card keeps its values */
     maybe_free(G);   /* now, or when its last dialog or change has ended */
+}
+
+void gtune_tool_end_session(GtkWidget *page)
+{
+    bgui *G = page ? g_object_get_data(G_OBJECT(page), "bgui") : NULL;
+    if (!G || !G->S.open || G->busy || !G->st) return;
+    if (G->hb) { g_source_remove(G->hb); G->hb = 0; }
+    gtune_session_end(G->st, &G->S, 0);
+    session_keep(G);
+    refresh(G);
 }
 
 void gtune_tool_refresh(GtkWidget *page)

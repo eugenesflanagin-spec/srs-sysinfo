@@ -1,0 +1,1 @@
+{"format":"srs-burner-run","format_version":1,"run":"undervolt-1","kind":"undervolt","started":"2026-11-25T10:00:00-0500","card":{"pci":"0000:03:00.0","name":"x"},"plan":{"start":0,"stop":-110,"step":10,"seconds":60},"steps_done":7,"last_good":-50,"suggestion":-30,"checked":true,"ending":"failure","failure":"compute-errors","summary":"suggested -30 mV"}

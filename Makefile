@@ -27,10 +27,10 @@ SECS      := sec_core.c sec_stubs.c sec_cpu.c sec_machine.c mem_timings.c lists.
              sec_os.c sec_gpu.c sec_bus.c sec_tools.c sec_siv.c burner.c bench.c bench_pi.c bench_crypto.c \
              bench_prime.c bench_cachemem.c bench_storage.c bench_os.c bench_compute.c bench_work.c bench_net.c \
              bench_gpu.c bench_gpuburn.c bench_gpucompare.c gpu_vk.c gpu_backend.c gpuburn_vk.c gpuburn_rt.c gpuburn_cl.c cuda_toolkit.c guide.c cpu_clock.c \
-             gpu_top.c gpu_top_amd.c gpu_top_nvml.c ir.c kmsg_watch.c gpu_tune.c burner_card.c burner_plan.c burner_warn.c
+             gpu_top.c gpu_top_amd.c gpu_top_nvml.c ir.c kmsg_watch.c gpu_tune.c burner_card.c burner_plan.c burner_warn.c tjson.c burner_search.c gpu_tune_run.c
 SECHDRS   := sec.h cpu_clock.h burner.h bench.h bench_cachemem.h bench_os.h bench_compute.h bench_work.h bench_net.h \
              bench_gpu.h bench_gpuburn.h bench_gpucompare.h gpu_vk.h gpu_backend.h gpu_kernels.h gpu_kernels_ptx.inc cuda_toolkit.h bench_gpu_spv.inc sec_default_save.inc guide_map.inc \
-             gpu_top.h gpu_top_int.h gpu_top_metrics.inc ir.h kmsg_watch.h gpu_tune.h burner_card.h burner_plan.h burner_warn.h burner_agree.h
+             gpu_top.h gpu_top_int.h gpu_top_metrics.inc ir.h kmsg_watch.h gpu_tune.h burner_card.h burner_plan.h burner_warn.h burner_agree.h tjson.h burner_search.h gpu_tune_run.h
 # -ldl on the Linux link lines: the benchmarks load optional libraries (zlib, zstd, lz4, xz, libcurl) at
 # run time with dlopen, and so do the GPU benchmarks (libvulkan, ROCm/HIP, CUDA, OpenCL, hipBLAS, cuBLAS, CLBlast);
 # glibc 2.34+ has dlopen in libc, older glibc needs libdl. The GPU shaders are pre-compiled into
@@ -99,7 +99,7 @@ GTKLIBS  := $(shell pkg-config --libs gtk+-3.0 sqlite3)
 POWER    := power.c power_src.c power_model.c power_db.c power_rates.c
 POWERHDR := power.h power_src.h power_model.h power_db.h power_rates.h power_rates_data.inc
 # the GTK GUI's own extra sources (main window: sortable tables, tab lineups, startup manager)
-GUIX     := tblsort.c gui_ir.c gpu_top_gui.c gpu_tune_gui.c perf_data.c perf_view.c perf_admin.c perf_tray.c perf_sni.c perf_autostart.c perf_procs.c
+GUIX     := tblsort.c gui_ir.c gpu_top_gui.c gpu_tune_gui.c gpu_tune_search_gui.c perf_data.c perf_view.c perf_admin.c perf_tray.c perf_sni.c perf_autostart.c perf_procs.c
 GUIXHDRS := tblsort.h gui_tabs.inc gui_ir.h gpu_top_gui.h gpu_tune_gui.h perf_data.h perf_view.h perf_admin.h perf_tray.h perf_sni.h perf_autostart.h perf_procs.h
 $(DIST)/linux-x86_64/srs-gui: gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDRS) $(SECHDRS) $(GUIXHDRS) $(POWERHDR)
 	@mkdir -p $(@D)
@@ -170,9 +170,12 @@ $(DIST)/test/srs-burnerd-test: $(BURNERD) $(BURNERDHDR)
 $(DIST)/test/burnerd-unit: tests/burnerd_unit.c $(BURNERDLIB) $(BURNERDHDR)
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/burnerd_unit.c $(BURNERDLIB)
-$(DIST)/test/burnerd-fuzz-replay: tests/burnerd_fuzz.c $(BURNERDLIB) $(BURNERDHDR)
+# (3.0 phase 6: the search runner's readers too, burner_search.c over tjson.c: they read other programs' text)
+SEARCHLIB  := burner_search.c tjson.c
+SEARCHHDR  := burner_search.h tjson.h
+$(DIST)/test/burnerd-fuzz-replay: tests/burnerd_fuzz.c $(BURNERDLIB) $(BURNERDHDR) $(SEARCHLIB) $(SEARCHHDR)
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -DBD_FUZZ_REPLAY -o $@ tests/burnerd_fuzz.c $(BURNERDLIB)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -DBD_FUZZ_REPLAY -o $@ tests/burnerd_fuzz.c $(BURNERDLIB) $(SEARCHLIB)
 # the write path (3.0 phase 3): a made-up amdgpu (tests/fake_sysfs.c, preloaded) that records every write; each check
 # of design table 2.9 that lives in the service is tried there, and "burner plan" is compared with what the service
 # writes. Phase 5 (tests/burnerd-session-test.sh): the tuning session, killed clients and the automatic return, the
@@ -203,9 +206,9 @@ test-conformance: $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 # not exist). A crash leaves its input in $(DIST)/fuzz.
 CLANG ?= /usr/bin/clang
 FUZZ_SECONDS ?= 60
-fuzz-burnerd: tests/burnerd_fuzz.c $(BURNERDLIB) $(BURNERDHDR)
+fuzz-burnerd: tests/burnerd_fuzz.c $(BURNERDLIB) $(BURNERDHDR) $(SEARCHLIB) $(SEARCHHDR)
 	@mkdir -p $(DIST)/fuzz/corpus
-	$(CLANG) -std=c11 -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined -D_DEFAULT_SOURCE -I. -o $(DIST)/fuzz/burnerd-fuzz tests/burnerd_fuzz.c $(BURNERDLIB)
+	$(CLANG) -std=c11 -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined -D_DEFAULT_SOURCE -I. -o $(DIST)/fuzz/burnerd-fuzz tests/burnerd_fuzz.c $(BURNERDLIB) $(SEARCHLIB)
 	cp -n tests/burnerd_corpus/* $(DIST)/fuzz/corpus/
 	cd $(DIST)/fuzz && ./burnerd-fuzz -max_total_time=$(FUZZ_SECONDS) -jobs=1 -workers=1 -max_len=70000 -rss_limit_mb=1024 corpus
 
@@ -237,6 +240,19 @@ test-asan: $(CORE) plat_posix.c $(SECS) $(HDRS) $(SECHDRS) $(DIST)/test/srs-burn
 # service). SRS_SHOT_DIR=docs/images also saves the guide's screenshots (from the made-up card only).
 test-burner-try: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) BURNERD_TEST_BIN=$(DIST)/test/srs-burnerd-test FAKE_SYSFS_SO=$(DIST)/test/fake-sysfs.so ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 tests/burner-try-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui
+
+# SRS Burner's "Find a safe undervolt" (3.0 phase 6): the deciding part alone (tests/burner_search_unit.c), whole searches
+# by the runner against srs-burnerd's TEST build on the made-up card with a scripted step test (tests/fake-step.sh: every
+# failure type, refusals, the marker, Stop, the records, the event stream) and ONE chain with the real GPU Burnin on
+# lavapipe (3 steps of 2 s, 2 threads, nice 19), then the window's page under Xvfb on a private bus
+# (tests/burner-search-gui-test.sh; SRS_SHOT_DIR=docs/images saves the guide's screenshots). Never the real /sys or service.
+$(DIST)/test/burner-search-unit: tests/burner_search_unit.c $(SEARCHLIB) $(SEARCHHDR)
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) -D_DEFAULT_SOURCE -I. -o $@ tests/burner_search_unit.c $(SEARCHLIB)
+test-search: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIST)/test/burner-search-unit
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burner-search-unit
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burner-search-test.sh $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burner-search-gui-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 
 install-system: native
 	install -Dm755 $(NATIVE)/srs-gui $(DESTDIR)$(SYSPREFIX)/bin/srs-gui
@@ -301,4 +317,4 @@ headers: win64 win32
 clean:
 	rm -rf $(DIST)
 
-.PHONY: burnerd test-burnerd test-burner-try test-conformance fuzz-burnerd test-power test-bench test-asan gpu-shaders cuda-ptx guide check-guide check-licence check-mnemonics native install-system all cli-x86_64 cli-i686 cli-aarch64 gui win64 win32 data install headers clean
+.PHONY: burnerd test-burnerd test-burner-try test-search test-conformance fuzz-burnerd test-power test-bench test-asan gpu-shaders cuda-ptx guide check-guide check-licence check-mnemonics native install-system all cli-x86_64 cli-i686 cli-aarch64 gui win64 win32 data install headers clean

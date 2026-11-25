@@ -1,0 +1,328 @@
+/* burner_search.c - SRS Burner's searches, the deciding part (see burner_search.h): axes, plan, judge, suggestion,
+ * the event lines and the run records. Pure: no I/O, no globals but the axis table, no allocation.
+ *
+ * Based on Tux Burner's AMD Auto-UV ladder (auto_uv/amd_sweep.py; Copyright (C) 2026 Eugene Flanagin, a fork of
+ * PenguinBurner by jpietek; both GPL-3.0-or-later), rewritten in C; the changes are listed in burner_search.h.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#include "burner_search.h"
+#include "tjson.h"
+
+#include <stdio.h>
+#include <string.h>
+
+const bs_axis bs_axes[BS_AX_N] = {
+    /* id, title, key, what, unit, sign, dir, step def/min/max, margin def/min/max, neutral, judge */
+    { "undervolt", "Find a safe undervolt", "voltage_offset_mv", "voltage offset", "mV", 1, -1, 10, 5, 25, 20, 10, 50, 0, BSJ_ERRORS },
+};
+
+int bs_axis_find(const char *id)
+{
+    int i;
+    for (i = 0; id && i < BS_AX_N; i++) if (!strcmp(id, bs_axes[i].id)) return i;
+    return -1;
+}
+
+void bs_cfg_default(bs_cfg *c, int axis)
+{
+    const bs_axis *a = &bs_axes[axis >= 0 && axis < BS_AX_N ? axis : 0];
+    memset(c, 0, sizeof *c);
+    c->axis = axis >= 0 && axis < BS_AX_N ? axis : 0;
+    c->start = a->neutral;
+    c->step = a->def_step;
+    c->stop = BS_NONE;
+    c->seconds = BS_DEF_SECONDS;
+    c->margin = a->def_margin;
+    c->final_s = BS_DEF_FINAL_S;
+    c->final_on_s = BS_DEF_FINAL_ON_S;
+    c->final_off_s = BS_DEF_FINAL_OFF_S;
+}
+
+/* is a past b in the direction of the search (deeper for the undervolt) */
+static int past(const bs_axis *a, int x, int b) { return (long long)(x - b) * a->dir > 0; }
+static int shallower(const bs_axis *a, int x, int b) { return past(a, b, x) ? x : b; }   /* the less deep of the two */
+
+int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
+{
+    const bs_axis *a;
+    int hard, def;
+    if (n) why[0] = 0;
+    if (c->axis < 0 || c->axis >= BS_AX_N) { snprintf(why, n, "there is no such search"); return -1; }
+    a = &bs_axes[c->axis];
+    if (b->driver_lo == BS_NONE || b->driver_hi == BS_NONE || b->floor == BS_NONE || b->suggest_floor == BS_NONE) {
+        snprintf(why, n, "the card's driver or SRS's GPU service does not report the range of the %s, so SRS does not search it", a->what);
+        return -1;
+    }
+    if (c->step < a->min_step || c->step > a->max_step) { snprintf(why, n, "the step must be %d to %d %s", a->min_step, a->max_step, a->unit); return -1; }
+    if (c->margin < a->min_margin || c->margin > a->max_margin) { snprintf(why, n, "the safety margin must be %d to %d %s", a->min_margin, a->max_margin, a->unit); return -1; }
+    if (c->seconds < 1 || c->seconds > 3600) { snprintf(why, n, "the seconds per step must be 1 to 3600"); return -1; }
+    if (c->final_s < 0 || c->final_s > 7200) { snprintf(why, n, "the final check must be 0 (none) to 7200 seconds"); return -1; }
+    if (c->final_s && (c->final_on_s < 1 || c->final_on_s > 3600 || c->final_off_s < 0 || c->final_off_s > 600)) {
+        snprintf(why, n, "the final check's load and pause must be 1 to 3600 and 0 to 600 seconds"); return -1;
+    }
+    /* the deepest value SRS's GPU service writes: its floor, never past the driver's own range */
+    hard = a->dir < 0 ? (b->driver_lo > b->floor ? b->driver_lo : b->floor) : (b->driver_hi < b->floor ? b->driver_hi : b->floor);
+    /* the default stop: never past the suggested floor (-110 mV), whatever the service's floor allows */
+    def = shallower(a, hard, b->suggest_floor);
+    if (past(a, a->neutral, c->start)) {
+        snprintf(why, n, "the start must be %d %s or %s", a->neutral, a->unit, a->dir < 0 ? "lower" : "higher"); return -1;
+    }
+    if (past(a, c->start, hard)) {
+        snprintf(why, n, "the start (%+d %s) is past the deepest value SRS's GPU service writes (%+d %s)", c->start, a->unit, hard, a->unit); return -1;
+    }
+    if (c->stop == BS_NONE) c->stop = def;
+    if (past(a, c->stop, hard)) {
+        snprintf(why, n, "%+d %s is past the deepest value SRS's GPU service writes (%+d %s: its undervolt floor, or the driver's range). "
+                 "Only the administrator can move the floor (srs-burnerd --set-limit, with its warning)", c->stop, a->unit, hard, a->unit);
+        return -1;
+    }
+    if (past(a, c->stop, b->suggest_floor) && !deep_ok) {
+        snprintf(why, n, "%+d %s is past the suggested floor (%+d %s): a search that deep needs the value typed to confirm it", c->stop, a->unit,
+                 b->suggest_floor, a->unit);
+        return -1;
+    }
+    if (past(a, c->start, c->stop)) { snprintf(why, n, "the last value (%+d %s) must not come before the start (%+d %s)", c->stop, a->unit, c->start, a->unit); return -1; }
+    if (b->crash != BS_NONE) {   /* a step that never finished: stop one step before it */
+        int before = b->crash - a->dir * c->step;
+        if (past(a, c->stop, before)) c->stop = before;
+        if (!past(a, b->crash, c->start) || past(a, c->start, c->stop)) {
+            snprintf(why, n, "an earlier search's step at %+d %s never finished (the PC locked up or restarted, or the search was killed), "
+                     "and this search would reach it. Forget that step first (it was not proven safe)", b->crash, a->unit);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+int bs_plan(const bs_cfg *c, int *out, int max)
+{
+    const bs_axis *a = &bs_axes[c->axis >= 0 && c->axis < BS_AX_N ? c->axis : 0];
+    int k = 0, v = c->start;
+    if (c->step <= 0 || c->stop == BS_NONE) return 0;
+    while (k < max && k < BS_MAX_STEPS && !past(a, v, c->stop)) { out[k++] = v; v += a->dir * c->step; }
+    return k;
+}
+
+/* ---------------------------------------------------------------- the judge */
+static long num_l(const char *v)
+{
+    double d = -1;
+    if (!v || tj_decimal(tj_ws(v), &d) == tj_ws(v)) return -1;
+    return d < 0 ? -1 : d > 1e15 ? -1 : (long)d;
+}
+static double num_d(const char *v)
+{
+    double d = -1;
+    if (!v || tj_decimal(tj_ws(v), &d) == tj_ws(v)) return -1;
+    return d;
+}
+
+const char *bs_failure_words(const char *f)
+{
+    static const struct { const char *k, *w; } t[] = {
+        { "", "passed" }, { "compute-errors", "wrong results" }, { "kernel-reset", "GPU reset in the kernel log" },
+        { "service-reset", "GPU reset seen by SRS's GPU service" }, { "no-answer", "the GPU stopped answering" },
+        { "device-lost", "device lost" }, { "runtime-error", "GPU runtime error" }, { "timeout", "the test hung (did not finish in time)" },
+        { "crash", "the test program crashed" }, { "card-gone", "the card disappeared" },
+        { "temperature-limit", "temperature limit (no verdict)" }, { "stopped", "stopped (no verdict)" },
+        { "not-started", "the test could not start (no verdict)" }, { "setup-error", "the test did not run as asked (no verdict)" },
+        { "session-ended", "SRS's GPU service ended the session (no verdict)" }, { "refused", "refused by SRS's GPU service (a limit)" },
+        { "apply-failed", "the value could not be set (no verdict)" },
+    };
+    size_t i;
+    for (i = 0; f && i < sizeof t / sizeof t[0]; i++) if (!strcmp(f, t[i].k)) return t[i].w;
+    return f && *f ? f : "passed";
+}
+
+static void out_set(bs_step_out *o, int v, const char *f, const char *fmt, const char *arg)
+{
+    o->verdict = v;
+    o->failure = f;
+    snprintf(o->detail, sizeof o->detail, fmt, arg ? arg : "");
+}
+
+void bs_judge(const bs_step_in *in, bs_step_out *o)
+{
+    const char *j = in->json, *mx;
+    char res[24] = "", end[24] = "", reason[240] = "";
+    int ex = in->exit_code, x;
+    memset(o, 0, sizeof *o);
+    o->failure = "";
+    o->errors = o->iterations = -1;
+    o->seconds = o->gflops = -1;
+    o->hot_c = o->power_w = o->clock_mhz = BS_NONE;
+    /* the step test's own numbers, when its JSON is there (it is another program's text: tj_* stop at anything broken) */
+    if (j && tj_key(j, "tool")) {
+        tj_text(tj_key(j, "result"), res, sizeof res);
+        tj_text(tj_key(j, "end"), end, sizeof end);
+        tj_text(tj_key(j, "reason"), reason, sizeof reason);
+        o->errors = num_l(tj_key(j, "errors"));
+        o->iterations = num_l(tj_key(j, "iterations"));
+        o->seconds = num_d(tj_key(j, "seconds"));
+        o->gflops = num_d(tj_key(j, "gflops_avg"));
+        mx = tj_key(j, "max");
+        if (tj_num(tj_key(mx, "junction_c"), &x)) o->hot_c = x;
+        if (tj_num(tj_key(mx, "edge_c"), &x) && (o->hot_c == BS_NONE || x > o->hot_c)) o->hot_c = x;
+        if (tj_num(tj_key(mx, "power_w"), &x)) o->power_w = x;
+        if (tj_num(tj_key(mx, "clock_mhz"), &x)) o->clock_mhz = x;
+    } else j = NULL;
+    /* failures first, the most exact finding first; then the endings without a verdict */
+    if (in->card_gone) { out_set(o, BSV_FAIL, "card-gone", "the card was gone from the system during the step (the driver lost it)", NULL); return; }
+    if (ex == 11 || (o->errors > 0)) {
+        char b[40];
+        snprintf(b, sizeof b, "%ld", o->errors > 0 ? o->errors : 0);
+        out_set(o, BSV_FAIL, "compute-errors", o->errors > 0 ? "%s wrong results" : "wrong results", o->errors > 0 ? b : NULL);
+        return;
+    }
+    if (ex == 14) { out_set(o, BSV_FAIL, "kernel-reset", "a GPU reset or ring timeout in the kernel log during the step: %s", reason[0] ? reason : "(no details)"); return; }
+    if (in->kmsg_events > 0) { out_set(o, BSV_FAIL, "kernel-reset", "a GPU reset or ring timeout for this card in the kernel log during the step (seen by the search itself)", NULL); return; }
+    if (in->svc_resets > 0) { out_set(o, BSV_FAIL, "service-reset", "SRS's GPU service saw a GPU reset during the step (the kernel's device event)", NULL); return; }
+    if (ex == 13) {
+        if (!strcmp(end, "device-lost")) out_set(o, BSV_FAIL, "device-lost", "the GPU runtime reported device lost: %s", reason[0] ? reason : "(no details)");
+        else if (!strcmp(end, "no-answer")) out_set(o, BSV_FAIL, "no-answer", "the GPU stopped answering: %s", reason[0] ? reason : "(no details)");
+        else out_set(o, BSV_FAIL, "runtime-error", "the test ended early with an error: %s", reason[0] ? reason : "(no details)");
+        return;
+    }
+    if (in->timed_out) { out_set(o, BSV_FAIL, "timeout", "the test did not finish in time and was ended (the GPU may have hung)", NULL); return; }
+    /* the runner ended the test itself for these two: its signal is not a crash */
+    if (in->session_lost) { out_set(o, BSV_NOVERDICT, "session-ended", "SRS's GPU service ended the search's tuning session; it puts the start values back itself", NULL); return; }
+    if (in->stopped || ex == 10) { out_set(o, BSV_NOVERDICT, "stopped", "stopped before the step was finished", NULL); return; }
+    if (in->signal > 0) {
+        char b[24];
+        snprintf(b, sizeof b, "%d", in->signal);
+        out_set(o, BSV_FAIL, "crash", "the test program was ended by signal %s (it crashed)", b);
+        return;
+    }
+    if (ex == 15) { out_set(o, BSV_NOVERDICT, "temperature-limit", "the card reached the temperature limit: a cooling limit, not a stability verdict", NULL); return; }
+    if (ex == 12) { out_set(o, BSV_NOVERDICT, "not-started", "the test could not start: %s", reason[0] ? reason : "(no details)"); return; }
+    if (ex == 0) {
+        if (j && !strcmp(res, "pass")) { o->verdict = BSV_PASS; return; }
+        out_set(o, BSV_NOVERDICT, "setup-error", "the test ended without a result that says it passed", NULL);
+        return;
+    }
+    {
+        char b[24];
+        snprintf(b, sizeof b, "%d", ex);
+        out_set(o, BSV_NOVERDICT, "setup-error", ex == 2 ? "the test did not accept its options (exit 2)" : "the test ended with exit code %s", b);
+    }
+}
+
+int bs_suggest(const bs_cfg *c, const bs_bounds *b, int have_good, int last_good, int *out, char *why, size_t n)
+{
+    const bs_axis *a = &bs_axes[c->axis >= 0 && c->axis < BS_AX_N ? c->axis : 0];
+    int s;
+    *out = BS_NONE;
+    if (n) why[0] = 0;
+    if (!have_good) { snprintf(why, n, "no step passed, so there is nothing to suggest"); return 0; }
+    s = last_good - a->dir * c->margin;                         /* the margin, back toward factory */
+    if (past(a, a->neutral, s)) s = a->neutral;                 /* never past 0 mV the other way (no overvolt) */
+    if (b->suggest_floor != BS_NONE && past(a, s, b->suggest_floor)) s = b->suggest_floor;
+    if (s == a->neutral) {
+        snprintf(why, n, "the deepest value that passed (%+d %s) with the %d %s safety margin leaves no %s to suggest", last_good, a->unit,
+                 c->margin, a->unit, a->dir < 0 ? "undervolt" : "change");
+        return 0;
+    }
+    *out = s;
+    return 1;
+}
+
+/* ---------------------------------------------------------------- the event lines */
+static const char *const ev_names[] = { "", "search_start", "step_start", "sample", "step_result", "quiet_wait", "step_back",
+                                        "final_check", "final_result", "note", "search_end", "session_end" };
+
+static int num_or(const char *v, int dflt) { int x; return tj_num(v, &x) ? x : dflt; }
+
+int bs_event_parse(const char *line, bs_event *e)
+{
+    char k[24] = "", vd[16] = "";
+    size_t i;
+    memset(e, 0, sizeof *e);
+    e->value = e->hot_c = e->power_w = e->clock_mhz = e->suggestion = e->last_good = BS_NONE;
+    e->verdict = -1;
+    e->gflops = e->step_t_s = -1;
+    if (!line || strlen(line) > 16384 || *tj_ws(line) != '{' || !tj_skip(line, 0)) return 0;
+    if (!tj_text(tj_key(line, "event"), k, sizeof k)) return 0;
+    for (i = 1; i < sizeof ev_names / sizeof ev_names[0]; i++) if (!strcmp(k, ev_names[i])) e->kind = (int)i;
+    if (e->kind == BSE_UNKNOWN) return 0;
+    e->value = num_or(tj_key(line, "value"), BS_NONE);
+    e->index = num_or(tj_key(line, "index"), 0);
+    e->total = num_or(tj_key(line, "total"), 0);
+    e->seconds = num_or(tj_key(line, "seconds"), 0);
+    e->t_s = num_d(tj_key(line, "t_s"));
+    e->step_t_s = num_d(tj_key(line, "step_t_s"));
+    e->gflops = num_d(tj_key(line, "gflops"));
+    e->hot_c = num_or(tj_key(line, "hot_c"), BS_NONE);
+    e->power_w = num_or(tj_key(line, "power_w"), BS_NONE);
+    e->clock_mhz = num_or(tj_key(line, "clock_mhz"), BS_NONE);
+    e->errors = num_l(tj_key(line, "errors"));
+    if (tj_text(tj_key(line, "verdict"), vd, sizeof vd))
+        e->verdict = !strcmp(vd, "pass") ? BSV_PASS : !strcmp(vd, "fail") ? BSV_FAIL : !strcmp(vd, "limit") ? BSV_LIMIT : BSV_NOVERDICT;
+    tj_text(tj_key(line, "failure"), e->failure, sizeof e->failure);
+    tj_text(tj_key(line, "detail"), e->detail, sizeof e->detail);
+    tj_text(tj_key(line, "text"), e->text, sizeof e->text);
+    if (tj_num(tj_key(line, "suggestion"), &e->suggestion)) e->have_suggestion = 1; else e->suggestion = BS_NONE;
+    if (tj_num(tj_key(line, "last_good"), &e->last_good)) e->have_good = 1; else e->last_good = BS_NONE;
+    e->checked = tj_true(tj_key(line, "checked"));
+    tj_text(tj_key(line, "run"), e->run, sizeof e->run);
+    tj_text(tj_key(line, "card"), e->card, sizeof e->card);
+    return 1;
+}
+
+int bs_record_parse(const char *t, bs_record *r)
+{
+    const char *p, *c;
+    memset(r, 0, sizeof *r);
+    r->last_good = r->suggestion = BS_NONE;
+    if (!t || *tj_ws(t) != '{' || !tj_skip(t, 0)) return 0;
+    if (!tj_text(tj_key(t, "format"), r->kind, sizeof r->kind) || strcmp(r->kind, "srs-burner-run")) return 0;
+    r->kind[0] = 0;
+    tj_text(tj_key(t, "run"), r->run, sizeof r->run);
+    tj_text(tj_key(t, "kind"), r->kind, sizeof r->kind);
+    tj_text(tj_key(t, "started"), r->started, sizeof r->started);
+    c = tj_key(t, "card");
+    tj_text(tj_key(c, "pci"), r->card, sizeof r->card);
+    tj_text(tj_key(c, "name"), r->name, sizeof r->name);
+    p = tj_key(t, "plan");
+    r->start = num_or(tj_key(p, "start"), BS_NONE);
+    r->stop = num_or(tj_key(p, "stop"), BS_NONE);
+    r->step = num_or(tj_key(p, "step"), 0);
+    r->seconds = num_or(tj_key(p, "seconds"), 0);
+    r->steps_done = num_or(tj_key(t, "steps_done"), 0);
+    if (tj_num(tj_key(t, "last_good"), &r->last_good)) r->have_good = 1; else r->last_good = BS_NONE;
+    if (tj_num(tj_key(t, "suggestion"), &r->suggestion)) r->have_suggestion = 1; else r->suggestion = BS_NONE;
+    r->checked = tj_true(tj_key(t, "checked"));
+    tj_text(tj_key(t, "ending"), r->ending, sizeof r->ending);
+    tj_text(tj_key(t, "failure"), r->failure, sizeof r->failure);
+    tj_text(tj_key(t, "summary"), r->summary, sizeof r->summary);
+    return r->run[0] != 0;
+}
+
+/* ---------------------------------------------------------------- the warning before a search (window and command line) */
+static const struct { const char *head, *text; } warn_pars[] = {
+    { "This search can crash the PC or the graphics driver.",
+      "It is meant to find the point where your card stops working correctly, so it will usually get there. When it does, "
+      "the screen can freeze or go black, the graphics driver can reset, programs and games can crash, the PC can restart "
+      "or lock up, and unsaved work can be lost. Save your work and close other programs before you start." },
+    { "Full load for a long time.",
+      "Every step loads the card fully with GPU Burnin: high power draw, heat and fan noise for the whole search. A weak "
+      "power supply or poor cooling can make the PC shut down." },
+    { "Damage.",
+      "An undervolt by itself rarely harms hardware, but a card that clocks higher at the same power limit runs its power "
+      "stages and cables just as hard, and crashes and hard resets are not free of risk for your data and your system." },
+    { "Warranty.", "Running the card outside its factory settings is at your own risk." },
+    { "Your decision and your responsibility.",
+      "SRS stops at the first failure and keeps a safety margin, but no test proves that a value is stable in every "
+      "program or game." },
+    { "How it is undone.",
+      "The search ends on the values the card had when it began. If SRS itself dies, SRS's GPU service puts those values "
+      "back after a quiet wait. If the screen freezes and does not come back, hold the power button: the card starts at "
+      "factory settings (or LACT's), SRS applies nothing unchecked at start-up, and the next search stops above the step "
+      "that was running." },
+};
+
+const char *bs_warning_par(int i, const char **head)
+{
+    if (i < 0 || (size_t)i >= sizeof warn_pars / sizeof warn_pars[0]) return NULL;
+    if (head) *head = warn_pars[i].head;
+    return warn_pars[i].text;
+}

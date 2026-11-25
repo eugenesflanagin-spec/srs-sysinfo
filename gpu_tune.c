@@ -13,6 +13,7 @@
 #include "burner_card.h"
 #include "burner_plan.h"
 #include "burner_warn.h"
+#include "tjson.h"
 #include "srs.h"
 
 #include <ctype.h>
@@ -75,154 +76,15 @@ static char *t_slurp(const char *path, size_t max, size_t *len, int *err)
     return b;
 }
 
-/* a decimal number, read the same way in every locale (GTK sets the user's, where strtod may want a comma).
-   Returns the end of the number, or s when there is none */
-static const char *t_num(const char *s, double *out)
-{
-    const char *p = s;
-    double v = 0, scale = 0.1;
-    int neg = 0, digits = 0;
-    if (*p == '-') { neg = 1; p++; } else if (*p == '+') p++;
-    for (; isdigit((unsigned char)*p); p++, digits++) v = v * 10 + (*p - '0');
-    if (*p == '.') for (p++; isdigit((unsigned char)*p); p++, digits++, scale /= 10) v += (*p - '0') * scale;
-    if (!digits) return s;
-    if (*p == 'e' || *p == 'E') {   /* an exponent: rare in these answers, read it anyway */
-        const char *q = p + 1;
-        int en = 0, ex = 0;
-        if (*q == '-') { en = 1; q++; } else if (*q == '+') q++;
-        if (isdigit((unsigned char)*q)) {
-            for (; isdigit((unsigned char)*q) && ex < 400; q++) ex = ex * 10 + (*q - '0');
-            while (ex-- > 0) v = en ? v / 10 : v * 10;
-            p = q;
-        }
-    }
-    *out = neg ? -v : v;
-    return p;
-}
-
-/* ------------------------------------------------------------------ a small JSON reader (the service's answers) */
-static const char *js_ws(const char *p) { while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++; return p; }
-
-static const char *js_skip_str(const char *p)
-{
-    if (*p != '"') return NULL;
-    for (p++; *p && *p != '"'; p++) if (*p == '\\' && p[1]) p++;
-    return *p == '"' ? p + 1 : NULL;
-}
-
-/* the end of one value; NULL = broken JSON */
-static const char *js_skip(const char *p, int depth)
-{
-    p = js_ws(p);
-    if (depth > 40) return NULL;
-    if (*p == '"') return js_skip_str(p);
-    if (*p == '{' || *p == '[') {
-        char close = *p == '{' ? '}' : ']';
-        int obj = *p == '{';
-        p = js_ws(p + 1);
-        if (*p == close) return p + 1;
-        for (;;) {
-            if (obj) {
-                if (!(p = js_skip_str(js_ws(p)))) return NULL;
-                p = js_ws(p);
-                if (*p != ':') return NULL;
-                p++;
-            }
-            if (!(p = js_skip(p, depth + 1))) return NULL;
-            p = js_ws(p);
-            if (*p == ',') { p++; continue; }
-            return *p == close ? p + 1 : NULL;
-        }
-    }
-    if (!*p) return NULL;
-    while (*p && *p != ',' && *p != '}' && *p != ']' && !isspace((unsigned char)*p)) p++;   /* number, true, false, null */
-    return p;
-}
-
-/* the value of a key of the object at v; NULL = not an object or no such key */
-static const char *js_key(const char *v, const char *key)
-{
-    size_t kl = strlen(key);
-    if (!v) return NULL;
-    v = js_ws(v);
-    if (*v != '{') return NULL;
-    v = js_ws(v + 1);
-    while (*v == '"') {
-        const char *ke = js_skip_str(v), *val;
-        int hit;
-        if (!ke) return NULL;
-        hit = (size_t)(ke - v - 2) == kl && !strncmp(v + 1, key, kl);
-        val = js_ws(ke);
-        if (*val != ':') return NULL;
-        val = js_ws(val + 1);
-        if (hit) return val;
-        if (!(v = js_skip(val, 0))) return NULL;
-        v = js_ws(v);
-        if (*v == ',') v = js_ws(v + 1);
-    }
-    return NULL;
-}
-
-static const char *js_at(const char *v, int i)   /* element i of the array at v */
-{
-    if (!v) return NULL;
-    v = js_ws(v);
-    if (*v != '[') return NULL;
-    v = js_ws(v + 1);
-    while (*v && *v != ']') {
-        if (i-- == 0) return v;
-        if (!(v = js_skip(v, 0))) return NULL;
-        v = js_ws(v);
-        if (*v == ',') v = js_ws(v + 1);
-    }
-    return NULL;
-}
-
-static int js_num(const char *v, int *out)   /* a number, rounded; GTN_NONE for null or anything else */
-{
-    const char *e;
-    double d = 0;
-    *out = GTN_NONE;
-    if (!v) return 0;
-    v = js_ws(v);
-    if (*v != '-' && !isdigit((unsigned char)*v)) return 0;
-    e = t_num(v, &d);
-    if (e == v || d > 1e9 || d < -1e9) return 0;
-    *out = (int)(d < 0 ? d - 0.5 : d + 0.5);
-    return 1;
-}
-
-static int js_text(const char *v, char *out, size_t n)   /* a string value, simple escapes undone */
-{
-    size_t o = 0;
-    out[0] = 0;
-    if (!v) return 0;
-    v = js_ws(v);
-    if (*v != '"') return 0;
-    for (v++; *v && *v != '"' && o + 1 < n; v++) {
-        if (*v == '\\' && v[1]) {
-            v++;
-            if (*v == 'n' || *v == 't' || *v == 'r') out[o++] = ' ';
-            else if (*v == 'u') { out[o++] = '?'; if (strlen(v) >= 5) v += 4; }
-            else out[o++] = *v;
-        } else if ((unsigned char)*v >= 0x20) out[o++] = *v;
-    }
-    out[o] = 0;
-    return 1;
-}
-
-static int js_true(const char *v) { return v && !strncmp(js_ws(v), "true", 4); }
-
-/* is word one of the strings of the array at v */
-static int js_has(const char *v, const char *word)
-{
-    int i;
-    const char *e;
-    char s[64];
-    for (i = 0; (e = js_at(v, i)); i++) if (js_text(e, s, sizeof s) && !strcmp(s, word)) return 1;
-    return 0;
-}
-
+/* the small JSON reader (tjson.c, moved there in 3.0 phase 6): its old names here */
+#define t_num tj_decimal
+#define js_ws tj_ws
+#define js_key tj_key
+#define js_at tj_at
+#define js_num tj_num
+#define js_text tj_text
+#define js_true tj_true
+#define js_has tj_has
 /* ------------------------------------------------------------------ srs-burnerd's socket: two read requests, one change, the session */
 enum { BDQ_STATUS, BDQ_CAPABILITIES };
 
@@ -1868,6 +1730,11 @@ int gtune_session_end(const gtune_status *st, gtune_session *s, int restore_star
     if (!s->open) return 0;
     snprintf(req, sizeof req, "{\"method\":\"tuning_session_end\",\"session\":\"%s\",\"restore\":\"%s\"}\n", s->token, restore_start ? "start" : "keep");
     rc = sess_ask(st, s, req, restore_start ? BD_WRITE_WAIT_MS : BD_WAIT_MS * 3, &line);
+    s->pending = 0;
+    if (!rc && line && js_true(js_key(js_key(line, "result"), "pending"))) {   /* the service returns by itself after its quiet wait */
+        s->pending = 1;
+        js_num(js_key(js_key(line, "result"), "in_s"), &s->pending_s);
+    }
     free(line);
     if (!rc || (rc == 1 && (!strcmp(s->code, "no-session") || !strcmp(s->code, "session-returning")))) s->open = 0;
     return rc;
@@ -1992,4 +1859,48 @@ int gtune_lact_reapply(const gtune_status *st, char *out, size_t n)
     waitpid(pid, &status, 0);
     for (o = 0; out[o]; o++) if (out[o] == '\n' || out[o] == '\r' || out[o] == '\t') out[o] = ' ';
     return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1;
+}
+
+/* ------------------------------------------------------------------ the reset watch, for a search (3.0 phase 6) */
+int gtune_svc_watch(const gtune_status *st, long *resets, int *listening)
+{
+    char *line = NULL;
+    const char *rw;
+    int x, l = 0;
+    *resets = -1;
+    if (listening) *listening = 0;
+    if (st->svc.state != GSD_RUNNING || !st->svc.socket[0] || bd_ask(st->svc.socket, BDQ_STATUS, 0, &line) || !js_true(js_key(line, "ok"))) {
+        free(line);
+        return -1;
+    }
+    rw = js_key(js_key(line, "result"), "reset_watch");
+    if (js_num(js_key(rw, "resets"), &x) && x >= 0) *resets = x;
+    if (js_num(js_key(rw, "events_lost"), &x) && x >= 0 && *resets >= 0) *resets += x;   /* lost events count as resets of every card */
+    l = js_true(js_key(rw, "listening"));
+    if (listening) *listening = l;
+    free(line);
+    return *resets >= 0 ? 0 : -1;
+}
+
+int gtune_session_outcome(const gtune_status *st, const char *pci, int wait_s, char *msg, size_t n)
+{
+    gtune_status *t = calloc(1, sizeof *t);
+    long long end = now_ms() + (long long)wait_s * 1000;
+    int rc = -1;
+    if (n) msg[0] = 0;
+    if (!t) return -1;
+    for (;;) {
+        memset(&t->svc, 0, sizeof t->svc);
+        t->testmode = st->testmode;
+        svc_read(t, 0);
+        if (t->svc.state == GSD_RUNNING && (!t->svc.sess_have || strcmp(t->svc.sess_pci, pci))) {
+            if (t->svc.ret_have && !strcmp(t->svc.ret_pci, pci)) { rc = t->svc.ret_ok ? 1 : 0; snprintf(msg, n, "%s", t->svc.ret_msg); }
+            else rc = 1;
+            break;
+        }
+        if (now_ms() >= end) { snprintf(msg, n, "SRS's GPU service has not finished putting the card back yet"); break; }
+        { struct timespec ts = { 0, 300000000L }; nanosleep(&ts, NULL); }
+    }
+    free(t);
+    return rc;
 }

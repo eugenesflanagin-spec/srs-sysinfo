@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# tests/fake-step.sh - a scripted stand-in for a search's step test ("sysreport-search gpu-burn --json-live ..."), for
+# tests/burner-search-test.sh (SRS 3.0 phase 6). It loads NOTHING: it prints what gpu-burn --json-live would print
+# and ends the way the test asks, so every way a step can end is tried without a GPU.
+#
+# The search runner starts it (SRS_TEST_STEP_CMD) with gpu-burn's arguments and SRS_BURNER_STEP=VALUE (the value under
+# test). FAKE_STEP_PLAN names a file of lines "VALUE ACTION" (the first line for that value wins; # comments); a value
+# not listed passes. FAKE_STEP_LOG gets one line per run: "VALUE ARGS...". ACTION is one of
+#   pass                 samples, then a JSON result "pass", exit 0
+#   exit N [END]         a JSON result with exit N (END = the "end" word, e.g. no-answer, device-lost), exit N
+#   errors0              exit 0, but the JSON counts 3 wrong results
+#   nojson               exit 0 and no JSON at all
+#   crash                ends itself with SIGSEGV
+#   hang                 never ends by itself and ignores SIGTERM (the runner's deadline and SIGKILL end it)
+#   gone                 the made-up card disappears from FAKE_SYSFS_ROOT, then it waits (as a lost GPU would)
+#   svcreset             a GPU reset event for the card into SRS's GPU service's test feed (FAKE_UEVENTS), then passes
+#   kmsg                 a ring timeout line for the card into the made-up kernel log (SRS_TEST_KMSG), then passes
+#   floor N              writes voltage_floor_mv = N into the service's limits file (FAKE_LIMITS), then passes
+#   once                 passes the first time it runs at this value, then fails with wrong results (exit 11): a
+#                        value that passed during the search and fails its final check
+# FAKE_STEP_PIDS gets this stand-in's process id (the test ends a "hang" or "gone" one itself).
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+set -u
+v=${SRS_BURNER_STEP:-?}
+secs=1 pci=0000:03:00.0
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+    case "${args[$i]}" in
+        --seconds) secs=${args[$((i + 1))]} ;;
+        --pci) pci=${args[$((i + 1))]} ;;
+    esac
+done
+[ -n "${FAKE_STEP_LOG:-}" ] && echo "$v $*" >>"$FAKE_STEP_LOG"
+[ -n "${FAKE_STEP_PIDS:-}" ] && echo "$$" >>"$FAKE_STEP_PIDS"
+act=pass n=0 end=
+if [ -n "${FAKE_STEP_PLAN:-}" ] && [ -f "$FAKE_STEP_PLAN" ]; then
+    line=$(grep -v '^#' "$FAKE_STEP_PLAN" | awk -v v="$v" '$1 == v { $1 = ""; sub(/^ /, ""); print; exit }')
+    [ -n "$line" ] && read -r act n end <<<"$line"
+fi
+sample() { printf '{"event":"sample","t_s":%s,"planned_seconds":%s,"iterations":%s,"errors":0,"gflops":123.4,"edge_c":61,"junction_c":74,"power_w":250,"clock_mhz":2900}\n' "$1" "$secs" "$((10 * ${1%.*} + 1))"; }
+result() {   # result RESULT EXIT END ERRORS REASON
+    printf '{"tool":"srs gpu-burn","version":"test","result":"%s","exit":%s,"reason":"%s","end":"%s","backend":"vulkan","device":"Made-up GPU","pci":"%s","seconds":%s.0,"planned_seconds":%s,"precision":"fp32","limit_c":95,"iterations":42,"errors":%s,"gflops_avg":120.5,"max":{"edge_c":63,"junction_c":77,"power_w":260,"clock_mhz":2950},"devices":[],"kernel_watch":"on","kernel_events":[],"kernel_events_other_cards":0,"kernel_other":[]}\n' \
+        "$1" "$2" "$5" "$3" "$pci" "$secs" "$secs" "$4"
+}
+run_load() { local t=0; sample 0.5; while [ "$t" -lt "$secs" ]; do sleep 1; t=$((t + 1)); sample "$t.0"; done; }
+case "$act" in
+    pass) run_load; result pass 0 completed 0 ""; exit 0 ;;
+    exit)
+        run_load
+        case "$n" in 11) result fail 11 compute-errors 7 "7 wrong results" ;; 14) result fail 14 completed 0 "a GPU reset in the kernel log (ring-timeout)" ;;
+                     15) result ended-early 15 temperature-limit 0 "the GPU reached 95 C" ;; 10) result stopped 10 stopped 0 "" ;;
+                     12) result not-started 12 not-started 0 "no device" ;; 13) result ended-early 13 "${end:-runtime-error}" 0 "the GPU did not answer" ;;
+                     *) ;; esac
+        exit "$n" ;;
+    errors0) run_load; result fail 0 completed 3 ""; exit 0 ;;
+    nojson) run_load; exit 0 ;;
+    crash) sample 0.5; kill -SEGV $$ ;;
+    hang) trap '' TERM; sample 0.5; while :; do sleep 1; done ;;
+    gone) sample 0.5; mv "$FAKE_SYSFS_ROOT/sys/class/drm/card0" "$FAKE_SYSFS_ROOT/sys/class/drm/gone-card0"; while :; do sleep 1; done ;;
+    svcreset)
+        sample 0.5
+        printf 'change@/devices/pci0000:00/0000:00:01.1/%s/drm/card0|ACTION=change|DEVPATH=/devices/pci0000:00/0000:00:01.1/%s/drm/card0|SUBSYSTEM=drm|WEDGED=none|PID=4242|TASK=kwin_wayland|SEQNUM=%s\n' \
+            "$pci" "$pci" "$RANDOM" >>"$FAKE_UEVENTS"
+        run_load; result pass 0 completed 0 ""; exit 0 ;;
+    kmsg)
+        sample 0.5
+        printf '3,9001,9000000000,-;amdgpu %s: [drm] *ERROR* ring gfx_0.0.0 timeout, signaled seq=1, emitted seq=3\n' "$pci" >>"$SRS_TEST_KMSG"
+        run_load; result pass 0 completed 0 ""; exit 0 ;;
+    once)
+        f=$(dirname "$FAKE_STEP_PLAN")/once.$v
+        if [ -e "$f" ]; then run_load; result fail 11 compute-errors 5 "5 wrong results"; exit 11; fi
+        : >"$f"; run_load; result pass 0 completed 0 ""; exit 0 ;;
+    floor) printf 'voltage_floor_mv = %s\n' "$n" >|"$FAKE_LIMITS"; run_load; result pass 0 completed 0 ""; exit 0 ;;
+    *) echo "fake-step: unknown action $act" >&2; exit 99 ;;
+esac
