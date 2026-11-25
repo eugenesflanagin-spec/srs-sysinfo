@@ -817,7 +817,8 @@ EOF
             && ok "burner status: the window's session is open" || { bad "session not open"; head -c 600 "$TMP/k1.json"; }
         kill -9 "$GPID" 2>/dev/null; wait "$GPID" 2>/dev/null; GPID=
         : >"$WLOG"
-        for i in $(seq 1 200); do grep -q "vo -60" "$WLOG" && break; sleep 0.1; done
+        # wait for the return's commit (vo -60, then c: up to 30 s on a busy PC), then a moment for any write that should not come
+        for i in $(seq 1 300); do grep -q "vo -60" "$WLOG" && [ "$(sed -n '/vo -60/,$p' "$WLOG" | wc -l)" -ge 2 ] && break; sleep 0.1; done
         sleep 0.3
         [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "vo -60|c" ] && ok "the window was killed: the service put the start value back by itself (vo -60, c)" || bad "after the kill: $(cut -f2 "$WLOG" | paste -sd'|')"
         S status --json >"$TMP/k2.json" 2>/dev/null
@@ -840,7 +841,8 @@ EOF
             LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$R" FAKE_SYSFS_LOG="$WLOG" "$BD" >>"$TMP/burnerd.log" 2>&1 & DPID=$!
         for i in $(seq 1 100); do [ -S "$SOCK" ] && break; sleep 0.05; done
         printf 'change@/devices/pci0000:00/%s/drm/card0|ACTION=change|DEVPATH=/devices/pci0000:00/%s/drm/card0|SUBSYSTEM=drm|WEDGED=none\n' "$PCI" "$PCI" >>"$TMP/uevents"
-        sleep 0.3
+        # until the service has read the reset (its status names the wait; up to 10 s on a busy PC - the wait is 15 s)
+        for i in $(seq 1 100); do S status --json 2>/dev/null | python3 -I -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d["reset_watch"]["writes_wait_s"] > 0 else 1)' 2>/dev/null && break; sleep 0.1; done
         printf 'dump\nquit\n' >"$TMP/script-reset"
         gui reset
         has "$TMP/gui-reset.log" "The GPU was just reset" "a GPU reset a moment ago: the page says changes wait"

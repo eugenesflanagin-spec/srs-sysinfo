@@ -1117,6 +1117,7 @@ static void on_lact(GtkButton *b, gpointer d)
 static FILE *g_tlog;
 static char **g_tscript;
 static int g_tline;
+static int g_tclick;   /* a click the script queued has not run yet: the next command waits for it */
 
 static void tdump_w(GtkWidget *w, gpointer d)
 {
@@ -1210,7 +1211,11 @@ static GtkWidget *find_nth(GtkWidget *top_, gboolean (*fn)(GtkWidget *), int n)
     return a[2];
 }
 
-static gboolean idle_click(gpointer b) { gtk_button_clicked(GTK_BUTTON(b)); return G_SOURCE_REMOVE; }
+/* the script's click runs from an idle source (the dialog it opens runs while the script goes on). An idle source runs
+   only when nothing of higher priority is ready - on a busy PC the script's next 300 ms tick can come first, and the
+   next command would see the page before the click (no dialog yet, the box not ticked yet). So the script waits for it:
+   g_tclick is cleared just before the click, and a dialog it opens is up before the next tick can run */
+static gboolean idle_click(gpointer b) { g_tclick = 0; gtk_button_clicked(GTK_BUTTON(b)); return G_SOURCE_REMOVE; }
 
 /* a screenshot drawn by GTK itself (not read back from the X server, so nothing half-drawn): the dialog that is open,
    else the main window; "shot-page" draws the whole Try a setting page, also the part scrolled out of view */
@@ -1234,7 +1239,7 @@ static gboolean script_tick(gpointer d)
     bgui *G = d;
     char *l, cmd[32] = "", a1[200] = "", a2[200] = "";
     if (!g_tscript || G->dead) return G_SOURCE_REMOVE;
-    if (G->busy || !gtk_widget_get_mapped(G->page)) return G_SOURCE_CONTINUE;
+    if (G->busy || g_tclick || !gtk_widget_get_mapped(G->page)) return G_SOURCE_CONTINUE;
     if (!(l = g_tscript[g_tline])) { fprintf(g_tlog, "script: end\n"); fflush(g_tlog); exit(0); }
     g_tline++;
     if (!*l || *l == '#') return G_SOURCE_CONTINUE;
@@ -1268,7 +1273,7 @@ static gboolean script_tick(gpointer d)
                        !strcmp(a1, "include-memory") ? G->row[R_MCLK].inc : NULL;
         if (!b) fprintf(g_tlog, "click: no button %s\n", a1);
         else if (!gtk_widget_is_sensitive(b) || !gtk_widget_get_visible(b)) fprintf(g_tlog, "click: %s is greyed or hidden\n", a1);
-        else g_idle_add(idle_click, b);   /* from its own source: the dialog it opens runs while this script goes on */
+        else { g_tclick = 1; g_idle_add(idle_click, b); }   /* from its own source: the dialog it opens runs while this script goes on */
     } else if (!strcmp(cmd, "dialog-type") || !strcmp(cmd, "dialog-tick")) {
         GtkWidget *w = g_dlg ? find_nth(g_dlg, !strcmp(cmd, "dialog-type") ? is_entry : is_tick, atoi(a1)) : NULL;
         if (!w) fprintf(g_tlog, "%s: nothing to %s\n", cmd, cmd + 7);

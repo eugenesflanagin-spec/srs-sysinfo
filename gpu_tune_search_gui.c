@@ -70,6 +70,7 @@ static GtkWidget *g_sdlg;           /* the dialog that is open now (tests read i
 static FILE *g_slog;
 static char **g_sscript;
 static int g_sline, g_swait;
+static int g_sclick;   /* a click the script queued has not run yet: the next command waits for it (as in gpu_tune_gui.c) */
 
 /* the runner this window started: reaped by its child watch (also after the page is gone) */
 static struct { GPid pid; int done, status; char start_txt[600]; } g_child;
@@ -650,13 +651,15 @@ static void shot(GtkWidget *w, const char *path)
     pb = gdk_pixbuf_get_from_window(gw, 0, 0, gdk_window_get_width(gw), gdk_window_get_height(gw));
     if (pb) { gdk_pixbuf_save(pb, path, "png", NULL, NULL); g_object_unref(pb); fprintf(g_slog, "shot: %s\n", path); }
 }
-static gboolean idle_click(gpointer b) { gtk_button_clicked(GTK_BUTTON(b)); return G_SOURCE_REMOVE; }
+/* (an idle source runs only when nothing of higher priority is ready: on a busy PC the script's next tick could come first) */
+static gboolean idle_click(gpointer b) { g_sclick = 0; gtk_button_clicked(GTK_BUTTON(b)); return G_SOURCE_REMOVE; }
 
 static gboolean script_tick(gpointer d)
 {
     sgui *S = d;
     char *l, cmd[32] = "", a1[200] = "", a2[200] = "";
     if (!g_sscript || S->dead) return G_SOURCE_REMOVE;
+    if (g_sclick) return G_SOURCE_CONTINUE;
     if (g_swait == 1 && S->following) return G_SOURCE_CONTINUE;                       /* wait-end */
     if (g_swait == 2 && !S->following && !S->ended) { g_swait = 0; }                  /* wait-run gave up */
     if (g_swait == 2 && !(S->following && S->have_cur)) return G_SOURCE_CONTINUE;     /* wait-step: the first step began */
@@ -681,7 +684,7 @@ static gboolean script_tick(gpointer d)
         GtkWidget *b = !strcmp(a1, "start") ? S->b_start : !strcmp(a1, "stop") ? S->b_stop : !strcmp(a1, "forget") ? S->b_forget : !strcmp(a1, "history") ? S->b_hist : NULL;
         if (!b) fprintf(g_slog, "click: no button %s\n", a1);
         else if (!gtk_widget_is_sensitive(b) || !gtk_widget_get_visible(b)) fprintf(g_slog, "click: %s is greyed or hidden\n", a1);
-        else g_idle_add(idle_click, b);
+        else { g_sclick = 1; g_idle_add(idle_click, b); }
     } else if (!strcmp(cmd, "dialog")) { if (g_sdlg) tdump_w(g_sdlg, NULL); else fprintf(g_slog, "dialog: none\n"); }
     else if (!strcmp(cmd, "dialog-press")) {
         if (!g_sdlg) fprintf(g_slog, "dialog-press: no dialog\n");
