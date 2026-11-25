@@ -249,7 +249,13 @@ the card asleep, LACT running, another GPU tool, the agreement or the limits fil
 writable
 .RB ( state-unwritable )
 \(em is not that attempt: the session waits for the next quiet wait and tries again, for at most
-.BR "1 hour" ;
+.BR "1 hour" ,
+counted from when the return first fell due \(em also when it only waited for quiet because the kernel kept
+reporting resets of that card (a card reset more often than every 15 seconds; logged once, priority 4,
+.B status
+shows
+.BR """return_postponed""" ):
+after that hour the return gives up with nothing written;
 meanwhile the card stays held
 .RB ( session-returning )
 and
@@ -298,9 +304,15 @@ every 2 s) as one of its failure sources and its quiet wait. When the count grow
 .B gpu_reset_events
 (since the step began) which card the resets were about: this card's, or an event that names no card (lost events),
 fails the step; only another card's gives the step no verdict, and so does a reset it cannot pin on a card (no
-answer, or the service's list of its last 64 events is full). A count lower than before means the service restarted (no
-verdict). When the service no longer answers the connection for about 15 s, the search ends and says that nothing can
-put the card back until the service runs again.
+answer, the service's list of its last 64 events is full, or fewer events come back than were counted) on a PC with
+two or more graphics cards (with one, such a reset is that card's). Another
+.B start_id
+in
+.B reset_watch
+(a new random id at every start of the service; an added field, protocol 1.2 unchanged), or a reset or event count
+lower than before, means the service restarted (no verdict). When the service no longer answers the connection, the
+search notices within about 15 s, gives its step test up to 15 s to end, tries the session's end once more, and says
+that nothing can put the card back until the service runs again.
 .SH THE RESET WATCH
 The service learns of GPU resets from the kernel's own device events (uevents, received on a netlink socket of the
 kernel's group): in Linux 7.4, after amdgpu has recovered a card from a reset of one ring (queue), a soft reset of

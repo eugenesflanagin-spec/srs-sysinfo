@@ -3386,23 +3386,27 @@ The search changes **only the voltage offset**: never the power limit (it never 
 | Seen by | What |
 |---|---|
 | GPU Burnin | Wrong results (the same calculation gave a different answer); the GPU stopped answering; *device lost*; a GPU runtime error; a GPU reset or ring timeout in the kernel log during the test |
-| The search itself | The test did not finish in time (the planned seconds + 35 s: it hung, and is ended); the test program crashed; the card disappeared from the system; a GPU reset or ring timeout for this card in the kernel log (its own reader) |
-| SRS's GPU service | A GPU reset the kernel reported for **this** card, or a lost kernel event (it could have been this card's) |
+| The search itself | The test did not finish in time (the planned seconds + 35 s: it hung, and is ended); the test did not end even when it was killed (*stuck* in the graphics driver: the GPU hung); the test program crashed; the card disappeared from the system (during a step, or between two steps); a GPU reset or ring timeout for this card in the kernel log (its own reader) |
+| SRS's GPU service | A GPU reset the kernel reported for **this** card, or a lost kernel event (it could have been this card's). On a PC with **one** graphics card, a reset SRS cannot pin on a card is this card's |
 
 *No verdict* (the search ends, nothing is suggested, nothing is marked bad): the temperature limit (95 °C by
 default, measured at the card's **hotspot (junction)** when the card has that sensor, else at its edge: that is a
 cooling limit, not a sign of a bad value), **Stop**, a test that could not start or did not run as asked, the GPU
 service ending the session, **a GPU reset of another card** (a second graphics card's trouble says nothing about
-this card) or one SRS cannot pin on this card (the service's list of recent resets was full, or it did not answer),
-and the GPU service restarting or stopping during the step.
+this card) or, on a PC with two or more graphics cards, one SRS cannot pin on this card (the service's list of recent
+resets was full, it gave back fewer resets than it had counted, or it did not answer), and the GPU service restarting
+or stopping during the step.
 
 *A partial suggestion.* After **Stop** or the temperature limit, the result may show a **partial suggestion**: the
 deepest value that passed plus the 20 mV margin (never deeper than −110 mV), labelled *partial - not checked by the
-final check*. It is not the search's suggestion: the search did not finish, so no value was proven to be the
+final check*. That is so also when you press Stop after the steps - in the wait after a failure or during the final
+check - before the final check has passed. It is not the search's suggestion: the search did not finish, so no value was proven to be the
 limit, and SRS's profiles do not take it. Use it only with care; a whole search is safer.
 
-*When SRS's GPU service stops running* during a search (it crashed or was stopped), the search ends within about 15
-s and says so plainly: **nothing can put the card back until the service runs again**. Start the service again,
+*When SRS's GPU service stops running* during a search (it crashed or was stopped), the search notices within about
+15 s, gives GPU Burnin up to 15 s more to end, and so ends within about 30 s. It asks the service to put the card back
+once more; if the service still does not answer, it says so plainly: **nothing can put the card back until the
+service runs again**. Start the service again,
 then press *Go back to how it was...* on *Try a setting* (or `sysreport-search burner restore start`). Or restart
 the PC: the card then starts on its factory values. *A limit* (the GPU service refused the value because of the floor or
 the driver's range) ends the search like reaching its last value: the suggestion comes from the values that passed.
@@ -3415,7 +3419,10 @@ GPU resets are seen through the GPU service's reset watch and the test's own che
 **last value that passed**; the **suggestion** is that value plus the **20 mV** margin (toward factory), never
 deeper than **−110 mV** and never above 0 mV; the **final check** runs the suggestion for 10 minutes of load in 60 s
 load / 15 s pause cycles (the moment a card goes from load to idle is a known moment for hangs). Only after the final
-check passed does the result say *checked*; if it fails, nothing is suggested. At the end the tuning session puts the
+check passed does the result say *checked*; if it fails, nothing is suggested. The same goes when the final check
+sees a GPU reset SRS cannot pin on this card, or the GPU service restarts during it (SRS cannot rule out that this
+card was reset): the suggestion is withdrawn and the result says so. Only another card's reset keeps the suggestion,
+marked *NOT checked*. At the end the tuning session puts the
 card back on **the values it had when the search began**. If SRS itself dies during a search, the GPU service does
 that by itself after its quiet wait.
 
@@ -3423,9 +3430,12 @@ that by itself after its quiet wait.
 card is confirmed off that value: the step passed, or after a failure the card went back to a value that passed, or
 the search's end put the start values back. So if the PC locks up or restarts during the step - or in the wait after
 a failure - the note is still there: the page shows in red *The last search did not finish: the step at −70 mV was
-running* and every later search **stops one step above it**. If SRS cannot read the note (the file is damaged), it
+running* and every later search **stops one step above it**. If the search itself ended but the card was not
+confirmed back on its start values (you pressed Stop while the GPU service was not running, or the card disappeared),
+the note says that instead (*The last search ended while the card was on −70 mV ... The search was stopped ...*). If SRS cannot read the note (the file is damaged), it
 says *at a value SRS cannot read*, and **no search starts until you forget it**. **Forget this step...** removes the
-note - only if you know the lock-up had another cause: that value was **not** proven safe. While a search runs, its
+note - only if you know the lock-up had another cause: that value was **not** proven safe. While a search runs, it
+removes nothing. While a search runs, its
 run record already says *not finished* (it is rewritten after every step), so a lock-up also shows in the history.
 
 ![A step that never finished, and Forget this step...](images/burner-search-crash.png)

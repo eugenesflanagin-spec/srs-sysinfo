@@ -502,6 +502,43 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
       during a search and without folders, a damaged marker, control characters in a reason, the partial suggestion;
       the page test follows a failed step back, a 30000-byte line and a search that did not start; the unit test
       the new judge words and event fields.
+  - **Review fixes (third review, before release).**
+    - *The final check and the steps judge alike* (owner's decision 2026-11-25): a GPU reset SRS cannot pin on this
+      card, or a restart of SRS's GPU service, during the final check now **withdraws** the suggestion (no result
+      record, exit 1, said plainly); only another card's reset keeps it, as "not checked". The pause between two
+      loads is judged by the same rules, in the same order, as a step.
+    - *A restart of SRS's GPU service is always seen.* Its status now carries a new random `start_id` at every start
+      (an added field; the agreement stays at version 1, the protocol at 1.2, an older service still works); a lower
+      reset or event count counts too. Before, a restart with no reset before or after went unnoticed.
+    - *A test that does not end even after SIGKILL* is a failure of its own (`stuck`), judged before the endings
+      without a verdict: another card's reset at the same moment can no longer hide it.
+    - *The marker is kept whenever the card may have changed.* Only a refusal that comes before SRS's GPU service
+      writes anything removes it; `write-failed`, `read-back`, no answer and unknown codes keep it. A card gone between
+      two steps leaves the marker of the value set last. After a step back that did not work, the marker names the
+      suggestion once it is set. A search that ends without the card confirmed back says so in the marker, so the
+      note reads "the search was stopped" or "ended" instead of "the PC locked up".
+    - *Stop after the steps gives only a partial suggestion.* Stop (or the temperature limit) in the wait after a
+      failure, the step back or the final check, before the final check passed: a partial suggestion, labelled, no
+      result record, exit 1 (as decision (d) says). Before, it gave a full suggestion with exit 0.
+    - *On a PC with one graphics card,* a reset SRS cannot pin on a card counts as this card's (a failure).
+    - *The kernel log never gives a blank reason:* when this card's lines were pushed out by another card's, GPU
+      Burnin names this card's first line (kept apart) and how many there were ("older lines no longer kept").
+    - *A return the kernel keeps postponing is bounded.* SRS's GPU service counts its 1 hour from the first time the
+      return fell due, also when it only waited for quiet; a card reset more often than every 15 s is given up after
+      1 hour (an error line, nothing written); `burner status` shows the postponed return.
+    - Smaller: forget-crash takes the search lock first and removes nothing while a search runs; the lock file's
+      process id is cleared when a search ends (so `burner search stop` never signals an old id); a note with a
+      value no search writes counts as an unknown value; the time of a reset-watch reading is taken before the
+      request; a step whose test could not be started always says why; a service found gone gets one last request
+      to put the card back, and the search's words say it ends within about 30 s (15 s to notice, up to 15 s for the
+      step test to end).
+    - Tests: the search test adds a 0 -> 0 restart of the service (seen by the start id), two cards
+      (unknown resets: no verdict) and one card (the same resets: a failure), the final check with resets of another
+      card (kept) and resets SRS cannot pin (withdrawn), a refused step back and the marker during the final check,
+      Stop in the quiet wait (partial only), forget-crash during a search, the lock text, a 99999 mV marker, a card
+      gone between two steps (test switch `SRS_TEST_GONE_BEFORE`), Stop while the service is gone; the session test a
+      return postponed by resets that never stop; the unit test the stuck input, the pause and the kernel-log
+      summary after a flood.
   - For developers: `gpu_tune_run.c` (the runner), `burner_search.c` (the pure part: axes, plan, judge,
     suggestion, event lines, records; a memory-clock or core-clock axis is one more row of its axis table plus its
     own judge), `tjson.c` (the JSON reader, moved out of `gpu_tune.c`), `gpu_tune_search_gui.c` (the page);
@@ -509,7 +546,7 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     `tests/burner-search-gui-test.sh`); the search test is also run under ASan (`make test-asan`); the fuzz target
     also reads its input as a step result, an event line and a run record. Test switches (only with
     `SRS_TESTING=1`): `SRS_TEST_STEP_CMD`, `SRS_TEST_STEP_NO_PCI`, `SRS_TEST_SEARCH_QUIET_MS`,
-    `SRS_TEST_SEARCH_GRACE_S`, `SRS_TEST_STEP_STUCK_S`. Based on Tux Burner's AMD Auto-UV ladder (`auto_uv/amd_sweep.py`), rewritten in C
+    `SRS_TEST_SEARCH_GRACE_S`, `SRS_TEST_STEP_STUCK_S`, `SRS_TEST_GONE_BEFORE`. Based on Tux Burner's AMD Auto-UV ladder (`auto_uv/amd_sweep.py`), rewritten in C
     (see CREDITS).
 
 ## 2.7.0 - 2026-11-24
