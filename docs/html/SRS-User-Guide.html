@@ -5945,11 +5945,14 @@ alt="The warning before the search (Cancel is the default)" /></p></li>
 <li><p>Watch it run: the line on top says which step runs, the table
 fills in (value, result, seconds, hottest temperature, power, speed) and
 the plot draws the value (orange) and GPU Burnin's speed (blue).
-<strong>Stop</strong> ends it at any time: SRS ends the step, waits
-until the card is quiet and puts it back. The search runs as its own
-program, so you can close the window and open it again: the page finds
-the search and follows it again. While it runs, <em>Try a setting</em>
-is locked and says why.</p>
+<strong>Stop</strong> ends it at any time: SRS ends the step at once and
+the search's tuning session puts the card back on the values it had when
+the search began. (SRS does not wait itself: if the GPU service saw a
+GPU reset a moment ago, the service waits its 15 s of quiet first,
+because it never writes to a card during that wait.) The search runs as
+its own program, so you can close the window and open it again: the page
+finds the search and follows it again. While it runs, <em>Try a
+setting</em> is locked and says why.</p>
 <p><img src="../images/burner-search-running.png"
 alt="A search running" /></p></li>
 <li><p>The result: <strong>Suggested: −30 mV (checked by the final
@@ -5994,17 +5997,38 @@ the system; a GPU reset or ring timeout for this card in the kernel log
 </tr>
 <tr>
 <td>SRS's GPU service</td>
-<td>A GPU reset the kernel reported for the card (the reset watch)</td>
+<td>A GPU reset the kernel reported for <strong>this</strong> card, or a
+lost kernel event (it could have been this card's)</td>
 </tr>
 </tbody>
 </table>
 <p><em>No verdict</em> (the search ends, nothing is suggested, nothing
-is marked bad): the temperature limit (95 °C by default: that is a
-cooling limit, not a sign of a bad value), <strong>Stop</strong>, a test
-that could not start or did not run as asked, the GPU service ending the
-session. <em>A limit</em> (the GPU service refused the value because of
-the floor or the driver's range) ends the search like reaching its last
-value: the suggestion comes from the values that passed.</p>
+is marked bad): the temperature limit (95 °C by default, measured at the
+card's <strong>hotspot (junction)</strong> when the card has that
+sensor, else at its edge: that is a cooling limit, not a sign of a bad
+value), <strong>Stop</strong>, a test that could not start or did not
+run as asked, the GPU service ending the session, <strong>a GPU reset of
+another card</strong> (a second graphics card's trouble says nothing
+about this card) or one SRS cannot pin on this card (the service's list
+of recent resets was full, or it did not answer), and the GPU service
+restarting or stopping during the step.</p>
+<p><em>A partial suggestion.</em> After <strong>Stop</strong> or the
+temperature limit, the result may show a <strong>partial
+suggestion</strong>: the deepest value that passed plus the 20 mV margin
+(never deeper than −110 mV), labelled <em>partial - not checked by the
+final check</em>. It is not the search's suggestion: the search did not
+finish, so no value was proven to be the limit, and SRS's profiles do
+not take it. Use it only with care; a whole search is safer.</p>
+<p><em>When SRS's GPU service stops running</em> during a search (it
+crashed or was stopped), the search ends within about 15 s and says so
+plainly: <strong>nothing can put the card back until the service runs
+again</strong>. Start the service again, then press <em>Go back to how
+it was...</em> on <em>Try a setting</em> (or
+<code>sysreport-search burner restore start</code>). Or restart the PC:
+the card then starts on its factory values. <em>A limit</em> (the GPU
+service refused the value because of the floor or the driver's range)
+ends the search like reaching its last value: the suggestion comes from
+the values that passed.</p>
 <p><em>The kernel log.</em> GPU Burnin and the search read
 <code>/dev/kmsg</code>. A normal user may read it only when the system
 allows it (<code>kernel.dmesg_restrict = 0</code>; some distributions
@@ -6024,24 +6048,35 @@ tuning session puts the card back on <strong>the values it had when the
 search began</strong>. If SRS itself dies during a search, the GPU
 service does that by itself after its quiet wait.</p>
 <p><em>A step that never finished.</em> Before every step SRS writes a
-small note to disk (the <em>marker</em>). If the PC locks up or restarts
-during the step, the note is still there: the page shows in red <em>The
-last search did not finish: the step at −70 mV was running</em> and
-every later search <strong>stops one step above it</strong>.
-<strong>Forget this step...</strong> removes the note - only if you know
-the lock-up had another cause: that value was <strong>not</strong>
-proven safe.</p>
+small note to disk (the <em>marker</em>). It stays until the card is
+confirmed off that value: the step passed, or after a failure the card
+went back to a value that passed, or the search's end put the start
+values back. So if the PC locks up or restarts during the step - or in
+the wait after a failure - the note is still there: the page shows in
+red <em>The last search did not finish: the step at −70 mV was
+running</em> and every later search <strong>stops one step above
+it</strong>. If SRS cannot read the note (the file is damaged), it says
+<em>at a value SRS cannot read</em>, and <strong>no search starts until
+you forget it</strong>. <strong>Forget this step...</strong> removes the
+note - only if you know the lock-up had another cause: that value was
+<strong>not</strong> proven safe. While a search runs, its run record
+already says <em>not finished</em> (it is rewritten after every step),
+so a lock-up also shows in the history.</p>
 <p><img src="../images/burner-search-crash.png"
 alt="A step that never finished, and Forget this step..." /></p>
 <p><em>When a search does not start</em> (nothing is changed): you have
 not accepted the agreement; another search runs (one at a time); a
 tuning session holds the card (an SRS window's <em>Try a setting</em> -
 the page ends its own window's session first, the card keeping its
-values - or another user); the GPU service could not put the card back
-by itself (for example while LACT's −121 mV sits in the driver's table:
-go back to factory settings first); LACT runs (the command line can test
-anyway with <code>--override-lact</code> when the administrator allows
-it); the values are outside the limits.</p>
+values; if the search then does not start, the page says which values
+the card is on now and how to put it back: <em>Go back to how it
+was...</em> or <em>Go back to factory settings...</em> on <em>Try a
+setting</em>, or <code>burner restore start</code> /
+<code>restore stock</code> - or another user); the GPU service could not
+put the card back by itself (for example while LACT's −121 mV sits in
+the driver's table: go back to factory settings first); LACT runs (the
+command line can test anyway with <code>--override-lact</code> when the
+administrator allows it); the values are outside the limits.</p>
 <p><em>Deeper than −110 mV.</em> Only when the administrator moved the
 GPU service's floor
 (<code>srs-burnerd --set-limit voltage-floor=...</code>, with its strong
@@ -6083,7 +6118,7 @@ slower</td>
 </tr>
 <tr>
 <td>Step, margin, temperature limit, back end</td>
-<td>10 mV, 20 mV, 95 °C, Vulkan</td>
+<td>10 mV, 20 mV, 95 °C (hotspot / junction), Vulkan</td>
 <td>Command line only: <code>--step</code>, <code>--margin</code>,
 <code>--limit</code>, <code>--backend</code></td>
 </tr>
@@ -6091,16 +6126,19 @@ slower</td>
 </table>
 <p><em>From the command line:</em>
 <code>sysreport-search burner search undervolt --plan</code> shows the
-values and the limits and changes nothing.
+values and the limits and changes nothing (it makes no file or folder,
+and it also works while a search runs).
 <code>burner search undervolt</code> prints the same warning and asks
-you to type yes (<code>--yes</code> for scripts); <code>--events</code>
-prints one JSON line per event (the lines the window reads);
+you to type yes (<code>--yes</code> for scripts; the warning is printed
+either way); <code>--events</code> prints one JSON line per event (the
+lines the window reads; the warning then goes to standard error);
 <code>burner search stop</code> stops a running search;
 <code>burner search forget-crash</code> forgets a step that never
 finished; <code>burner history</code> lists the searches. Exit codes: 0
-a suggestion, 1 none (or the card is not confirmed back on its start
-values: the page and the summary then say so in orange - check the
-card), 2 not started.</p>
+a suggestion and the card back on its start values, 1 none (or only a
+partial one, or the card is not confirmed back on its start values: the
+page and the summary then say so in orange - check the card), 2 not
+started.</p>
 <p><em>Files:</em> every search keeps its run record, its event log and
 GPU Burnin's messages in <code>~/.local/state/srs/burner-runs/</code>,
 and a result that was found in
@@ -6163,11 +6201,12 @@ changes. They come in later 3.0 builds.</p>
 <p><strong>Glossary for this page:</strong> <em>agreement</em>, <em>axis
 runner</em>, <em>badge (modified from stock)</em>, <em>ceiling</em>,
 <em>factory power limit</em>, <em>final check</em>, <em>floor</em>,
-<em>how it was</em>, <em>LACT gate</em>, <em>LACT fingerprint</em>,
-<em>limits file</em>, <em>marker</em>, <em>quiet wait</em>, <em>rated
-limit</em>, <em>read-back</em>, <em>reset watch</em>, <em>safety
-margin</em>, <em>search</em>, <em>staged change</em>, <em>step that
-never finished</em>, <em>suggested floor</em>, <em>tuning session</em>,
+<em>hotspot temperature</em>, <em>how it was</em>, <em>LACT gate</em>,
+<em>LACT fingerprint</em>, <em>limits file</em>, <em>marker</em>,
+<em>partial suggestion</em>, <em>quiet wait</em>, <em>rated limit</em>,
+<em>read-back</em>, <em>reset watch</em>, <em>safety margin</em>,
+<em>search</em>, <em>staged change</em>, <em>step that never
+finished</em>, <em>suggested floor</em>, <em>tuning session</em>,
 <em>typed confirmation</em>, <em>write order</em>, <em>srs-burnerd</em>
 - see the <a href="#glossary">Glossary</a>.</p>
 <p><strong>Tested on made-up cards and one real card read-only.</strong>
@@ -34178,7 +34217,8 @@ Agreement</strong> (<em>accepted</em> - without the date, as the report
 may be saved and shared - or how to accept it: Unlock GPU tuning... on
 the Try a setting page, or <code>sysreport-search burner agree</code>),
 and what to do about anything missing. With the GPU service running (3.0
-phase 5) four more lines, as the service reports them:</p>
+phase 5) more lines, as the service reports them (and, from 3.0 phase 6,
+the two search lines):</p>
 <table>
 <thead>
 <tr>
@@ -34232,6 +34272,21 @@ service changes nothing on it for 15 s</td>
 service started; orange <em>not available</em> with the reason (the
 service still waits 15 s before an automatic return, but it does not see
 a reset)</td>
+</tr>
+<tr>
+<td><strong>Search</strong></td>
+<td>Orange <em>running (RUN, process N)</em>: a search (Find a safe
+undervolt) holds the card until it ends</td>
+</tr>
+<tr>
+<td><strong>Last Search</strong></td>
+<td>Red <em>did not finish: the step at -70 mV was running</em>: the PC
+locked up or restarted (or the search was killed) while the card was on
+that value - during the step or in the wait after a failure; every later
+search stops one step above it. <em>... at a value SRS cannot read</em>:
+the note is damaged; no search starts until it is forgotten.
+<code>burner search forget-crash</code> (or <strong>Forget this
+step...</strong>) forgets it - that value was not proven safe</td>
 </tr>
 </tbody>
 </table>
@@ -39032,13 +39087,31 @@ limit, the clocks or the fans.</p>
 or errors counted with exit 0); the GPU stopped answering, device lost
 or a runtime error (exit 13); a GPU reset or ring timeout in the kernel
 log seen by GPU Burnin (exit 14) or by the search's own reader of
-<code>/dev/kmsg</code>; a reset reported by the service's reset watch;
-no result within the planned seconds + 35 s (a hang: the test is ended);
-a crash of the test; the card disappearing from <code>/sys</code>. Exit
-0 counts only with a JSON result that says pass. <strong>No
-verdict</strong> (the search ends, nothing suggested): the temperature
-limit (exit 15), stopped (10), could not start (12), a wrong option (2)
-or another code, the service ending the session. A value the service
+<code>/dev/kmsg</code> (it counts each card's lines without a cap, so a
+flood of another card's lines cannot hide this card's); a reset of
+<strong>this</strong> card reported by the service's reset watch, or a
+lost kernel event (polled every 2 s; which card a reset was about comes
+from <code>gpu_reset_events</code>); no result within the planned
+seconds + 35 s (a hang: the test is ended); a crash of the test; the
+card disappearing from <code>/sys</code>. Exit 0 counts only with a JSON
+result that says pass. <strong>No verdict</strong> (the search ends,
+nothing suggested): the temperature limit (exit 15; GPU Burnin compares
+the hotspot (junction) temperature when the card has that sensor, else
+the edge), stopped (10), could not start (12), a wrong option (2) or
+another code, the service ending the session, a reset of
+<strong>another</strong> card (<code>other-card-reset</code>) or one SRS
+cannot pin on this card (no answer from <code>gpu_reset_events</code>,
+or the service's list of its last 64 was full:
+<code>unknown-card-reset</code>), the service restarting (its reset
+count went down: <code>service-restarted</code>) or no longer answering
+the connection for about 15 s (<code>service-gone</code>: the search
+ends and says that nothing can put the card back until the service runs
+again; a restart of the PC gives factory values). After Stop or the
+temperature limit the end may give a <strong>partial suggestion</strong>
+(<code>partial_suggestion</code>: the deepest value that passed + the
+margin, never deeper than −110 mV), labelled partial and not checked by
+the final check; it is never the <code>suggestion</code>, no result
+record is written for it, and the exit code stays 1. A value the service
 refuses because of a limit (<code>below-floor</code>,
 <code>out-of-range</code>, <code>above-ceiling</code>) ends the search
 like its last value. <code>/dev/kmsg</code> is readable by a normal user
@@ -39051,10 +39124,20 @@ floor −110 mV, never above 0 mV) gets the final check; then the session
 ends with <code>restore start</code>: the card ends on the values it had
 when the search began (if the service answers that the return is pending
 - a reset a moment ago, or it has just started - the search waits for
-its outcome). Before every step a marker is written to disk
-(<code>fsync</code>); a step that never finished is kept per card in
+its outcome). <strong>Stop</strong> does not wait for quiet itself: the
+step is ended at once, there is no step back and no final check, and the
+session's <code>restore start</code> puts the start values back (the
+service waits its own 15 s of quiet first after a reset). Before every
+step a marker is written to disk (<code>fsync</code>); it is removed
+only when the card is confirmed off that value (the step passed, the
+step back worked, or the start values are confirmed back). A step that
+never finished is kept per card in
 <code>~/.local/state/srs/burner-crash-*.json</code> and every later
-search stops one step above it.</p>
+search stops one step above it; a marker or note SRS cannot read is kept
+as "a step at an unknown value never finished", and no search starts
+until it is forgotten. The run record is written when the session opens
+and after every step (<code>"ending":"unfinished"</code>), then once
+more at the end.</p>
 <table>
 <thead>
 <tr>
@@ -39113,7 +39196,8 @@ it)</td>
 </tr>
 <tr>
 <td><code>--plan</code></td>
-<td>Show the values and limits; change nothing</td>
+<td>Show the values and limits; change nothing (no file or folder is
+made; it also works while a search runs)</td>
 </tr>
 <tr>
 <td><code>--yes</code></td>
@@ -39123,12 +39207,13 @@ it is required</td>
 <tr>
 <td><code>--events</code></td>
 <td>One JSON line per event on standard output (the window's event
-stream; see below)</td>
+stream; see below). The warning is printed on standard error</td>
 </tr>
 <tr>
 <td><code>stop</code></td>
-<td>Ask the running search to stop (SIGTERM): it ends its step, waits
-for quiet, puts the card back</td>
+<td>Ask the running search to stop (SIGTERM): it ends its step at once;
+its session puts the start values back (the service waits for quiet
+first after a reset)</td>
 </tr>
 <tr>
 <td><code>forget-crash</code></td>
@@ -39139,11 +39224,11 @@ proven safe)</td>
 </table>
 <p>Exit codes: <strong>0</strong> a suggestion was found (checked or
 not) and the card reads its start values again, <strong>1</strong> the
-search ended without one or the card is not confirmed back on its start
-values (the summary says so), <strong>2</strong> it did not start
-(nothing was changed: a wrong option, no agreement, cancelled, another
-search running, no automatic return for the card, LACT, no service). One
-search at a time.</p>
+search ended without one (or with only a partial one) or the card is not
+confirmed back on its start values (the summary says so),
+<strong>2</strong> it did not start (nothing was changed: a wrong
+option, no agreement, cancelled, another search running, no automatic
+return for the card, LACT, no service). One search at a time.</p>
 <p>The event lines (<code>--events</code>, and always in
 <code>~/.local/state/srs/burner-runs/RUN.jsonl</code>):
 <code>search_start</code> (values, card, limits, kernel_watch),
@@ -39152,14 +39237,20 @@ hot_c, power_w, clock_mhz), <code>step_result</code> (verdict pass /
 fail / none / limit, failure, detail, seconds, gflops, errors, hot_c,
 power_w), <code>quiet_wait</code>, <code>step_back</code>,
 <code>final_check</code>, <code>final_result</code>, <code>note</code>
-(text), <code>session_end</code>, <code>search_end</code> (ending
-completed / failure / limit / no-verdict, failure, last_good,
-suggestion, checked, returned, text, start_value, end_value). Every line
-has <code>event</code>, <code>t_s</code> (seconds since the start) and
-<code>run</code>. Failure words: compute-errors, kernel-reset,
-service-reset, no-answer, device-lost, runtime-error, timeout, crash,
-card-gone, temperature-limit, stopped, not-started, setup-error,
-session-ended, refused, apply-failed.</p>
+(text), <code>session_end</code> (ok, pending; <code>service_gone</code>
+when the service stopped running), <code>search_end</code> (ending
+completed / failure / limit / no-verdict / not-started, failure,
+last_good, suggestion, partial_suggestion, checked, returned,
+service_gone, text, start_value, end_value; a search that did not start
+has no <code>returned</code>: it changed nothing).
+<code>step_back</code> has <code>ok</code> and, when it failed,
+<code>detail</code>. Every line has <code>event</code>, <code>t_s</code>
+(seconds since the start) and <code>run</code>. Failure words:
+compute-errors, kernel-reset, service-reset, no-answer, device-lost,
+runtime-error, timeout, crash, card-gone, temperature-limit, stopped,
+not-started, setup-error, session-ended, refused, apply-failed,
+other-card-reset, unknown-card-reset, service-restarted,
+service-gone.</p>
 <p>Files: the run record
 <code>~/.local/state/srs/burner-runs/RUN.json</code> (format
 <code>srs-burner-run</code> 1: plan, every step, the card at the start
@@ -39173,6 +39264,7 @@ SRS's profiles (a later 3.0 phase) import.</p>
 Find a safe undervolt on Made-Up Radeon RX Test (PCI 0000:0c:00.0)
   values (12): 0, -10, -20, -30, -40, -50, -60, -70, -80, -90, -100, -110 mV
   per step: 60 s of SRS GPU Burnin (vulkan), stop at the first failure
+  temperature limit: hotspot (junction) 95 C (a temperature stop ends the search without a verdict)
   the deepest value SRS&#39;s GPU service writes: -110 mV; suggestions never past -110 mV
   suggestion: the deepest value that passed, 20 mV back toward factory
   final check: 600 s of load at the suggestion, in 60 s load / 15 s pause cycles
@@ -39198,9 +39290,11 @@ the range, the result. <code>--json</code> gives a list of objects
 (<code>run</code>, <code>kind</code>, <code>started</code>,
 <code>card</code>, <code>start</code>, <code>stop</code>,
 <code>step</code>, <code>seconds</code>, <code>steps_done</code>,
-<code>last_good</code>, <code>suggestion</code>, <code>checked</code>,
-<code>ending</code>, <code>failure</code>, <code>summary</code>). It
-only reads. Exit 0.</p>
+<code>last_good</code>, <code>suggestion</code>,
+<code>partial_suggestion</code>, <code>checked</code>,
+<code>ending</code> (also <code>unfinished</code>: a search that runs,
+or one that ended without its last record - a lock-up),
+<code>failure</code>, <code>summary</code>). It only reads. Exit 0.</p>
 <p>Examples:</p>
 <pre><code>$ sysreport-search burner status
 $ sysreport-search burner status --all
@@ -42495,8 +42589,11 @@ to the PCI bus (class 0600). <em>See: <a
 href="#sections-buses-1">buses-1</a>.</em></li>
 <li><strong>Hotspot temperature</strong> - the hottest point measured on
 a GPU chip; AMD calls it junction temperature. Usually 10-20 °C above
-the edge temperature. <em>See: <a
-href="#sections-tools">tools</a>.</em></li>
+the edge temperature. GPU Burnin's temperature limit (and so a search's
+95 °C step limit) compares it when the card has that sensor, else the
+edge temperature. <em>See: <a href="#sections-tools">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>How it was</strong> - the card's voltage offset, clock
 offset, memory clock and power limit right before SRS's first change
 since the PC started. SRS's GPU service notes them (3.0 phase 5; kept in
@@ -42840,9 +42937,13 @@ simple, repeatable floating-point test. Measured in Mpixels/s. <em>See:
 rate, temperatures, clocks and more, and can limit the frame rate.
 <em>See: <a href="#sections-graphics">graphics</a>.</em></li>
 <li><strong>Marker (step marker)</strong> - a small file SRS writes to
-disk before every step of a search. If the PC locks up during the step,
-it is still there afterwards, and the next search stops one step above
-that value (see <em>step that never finished</em>). <em>See: <a
+disk before every step of a search. It is removed only when the card is
+confirmed off that value (the step passed, the step back worked, or the
+start values are back). If the PC locks up during the step - or in the
+wait after a failure - it is still there afterwards, and the next search
+stops one step above that value (see <em>step that never finished</em>).
+One SRS cannot read counts as a step at an unknown value: no search
+starts until it is forgotten. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
@@ -43123,6 +43224,13 @@ hybrid CPU. <em>See: <a href="#sections-tools">tools</a>.</em></li>
 touches a page of memory the kernel has not set up yet: the kernel stops
 the program for a moment and supplies the page. <em>See: <a
 href="#sections-tools">tools</a>.</em></li>
+<li><strong>Partial suggestion</strong> - what a search that ended early
+(Stop, or the temperature limit) shows from the values that passed: the
+deepest one plus the safety margin, never deeper than -110 mV, labelled
+<em>partial - not checked by the final check</em>. It is not the
+search's suggestion and SRS's profiles do not take it. <em>See: <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>pkexec</strong> - runs one command as root after polkit has
 asked for the administrator password. SRS uses it for srs-root and for
 acting on another user's process; polkit also guards starting and

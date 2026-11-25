@@ -293,8 +293,14 @@ with
 start at the end (the search waits for a pending return). The service learns nothing new for them and has no
 search request; the marker of a step that never finished is the user's own file (the service's session record does
 not outlive a reboot, the case the marker is for). The search reads the service's reset watch
-.RB ( status ", " reset_watch )
-as one of its failure sources and its quiet wait.
+.RB ( status ", " reset_watch ,
+every 2 s) as one of its failure sources and its quiet wait. When the count grows, it asks
+.B gpu_reset_events
+(since the step began) which card the resets were about: this card's, or an event that names no card (lost events),
+fails the step; only another card's gives the step no verdict, and so does a reset it cannot pin on a card (no
+answer, or the service's list of its last 64 events is full). A count lower than before means the service restarted (no
+verdict). When the service no longer answers the connection for about 15 s, the search ends and says that nothing can
+put the card back until the service runs again.
 .SH THE RESET WATCH
 The service learns of GPU resets from the kernel's own device events (uevents, received on a netlink socket of the
 kernel's group): in Linux 7.4, after amdgpu has recovered a card from a reset of one ring (queue), a soft reset of

@@ -1138,7 +1138,7 @@ SRS will not change what LACT has saved.
 **Changing Settings** - whether something can be changed now, in plain words: **The GPU Service** (*can change this
 card, inside its limits*, or why not), **Your Agreement** (*accepted* - without the date, as the report may be saved and shared - or how to accept it: Unlock GPU
 tuning... on the Try a setting page, or `sysreport-search burner agree`), and what to do about anything missing.
-With the GPU service running (3.0 phase 5) four more lines, as the service reports them:
+With the GPU service running (3.0 phase 5) more lines, as the service reports them (and, from 3.0 phase 6, the two search lines):
 
 | Line | Meaning |
 |---|---|
@@ -1148,6 +1148,8 @@ With the GPU service running (3.0 phase 5) four more lines, as the service repor
 | **Last Automatic Return** | The outcome of the last time the service put a session's start values back: in green when it worked, in red *FAILED, CHECK THE CARD* when its checks refused it or it failed - the card was then left as it was. Look at the card and use one of the ways back |
 | **GPU Reset** | Orange: the kernel reported a reset of this card a moment ago; the service changes nothing on it for 15 s |
 | **Reset Watch** | *on*, with how many GPU resets the kernel reported since the service started; orange *not available* with the reason (the service still waits 15 s before an automatic return, but it does not see a reset) |
+| **Search** | Orange *running (RUN, process N)*: a search (Find a safe undervolt) holds the card until it ends |
+| **Last Search** | Red *did not finish: the step at -70 mV was running*: the PC locked up or restarted (or the search was killed) while the card was on that value - during the step or in the wait after a failure; every later search stops one step above it. *... at a value SRS cannot read*: the note is damaged; no search starts until it is forgotten. `burner search forget-crash` (or **Forget this step...**) forgets it - that value was not proven safe |
 
 A **red line** says when LACT's settings file changed after SRS's last change of this card (the *LACT fingerprint*):
 SRS kept a copy of the file before its change (`~/.local/share/srs/lact-backups/`, named in the line), and the lines

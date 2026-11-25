@@ -3362,7 +3362,9 @@ safety margin and suggests that.
 
 4. Watch it run: the line on top says which step runs, the table fills in (value, result, seconds, hottest
    temperature, power, speed) and the plot draws the value (orange) and GPU Burnin's speed (blue). **Stop** ends it
-   at any time: SRS ends the step, waits until the card is quiet and puts it back. The search runs as its own
+   at any time: SRS ends the step at once and the search's tuning session puts the card back on the values it had
+   when the search began. (SRS does not wait itself: if the GPU service saw a GPU reset a moment ago, the service
+   waits its 15 s of quiet first, because it never writes to a card during that wait.) The search runs as its own
    program, so you can close the window and open it again: the page finds the search and follows it again. While
    it runs, *Try a setting* is locked and says why.
 
@@ -3385,11 +3387,24 @@ The search changes **only the voltage offset**: never the power limit (it never 
 |---|---|
 | GPU Burnin | Wrong results (the same calculation gave a different answer); the GPU stopped answering; *device lost*; a GPU runtime error; a GPU reset or ring timeout in the kernel log during the test |
 | The search itself | The test did not finish in time (the planned seconds + 35 s: it hung, and is ended); the test program crashed; the card disappeared from the system; a GPU reset or ring timeout for this card in the kernel log (its own reader) |
-| SRS's GPU service | A GPU reset the kernel reported for the card (the reset watch) |
+| SRS's GPU service | A GPU reset the kernel reported for **this** card, or a lost kernel event (it could have been this card's) |
 
 *No verdict* (the search ends, nothing is suggested, nothing is marked bad): the temperature limit (95 °C by
-default: that is a cooling limit, not a sign of a bad value), **Stop**, a test that could not start or did not run
-as asked, the GPU service ending the session. *A limit* (the GPU service refused the value because of the floor or
+default, measured at the card's **hotspot (junction)** when the card has that sensor, else at its edge: that is a
+cooling limit, not a sign of a bad value), **Stop**, a test that could not start or did not run as asked, the GPU
+service ending the session, **a GPU reset of another card** (a second graphics card's trouble says nothing about
+this card) or one SRS cannot pin on this card (the service's list of recent resets was full, or it did not answer),
+and the GPU service restarting or stopping during the step.
+
+*A partial suggestion.* After **Stop** or the temperature limit, the result may show a **partial suggestion**: the
+deepest value that passed plus the 20 mV margin (never deeper than −110 mV), labelled *partial - not checked by the
+final check*. It is not the search's suggestion: the search did not finish, so no value was proven to be the
+limit, and SRS's profiles do not take it. Use it only with care; a whole search is safer.
+
+*When SRS's GPU service stops running* during a search (it crashed or was stopped), the search ends within about 15
+s and says so plainly: **nothing can put the card back until the service runs again**. Start the service again,
+then press *Go back to how it was...* on *Try a setting* (or `sysreport-search burner restore start`). Or restart
+the PC: the card then starts on its factory values. *A limit* (the GPU service refused the value because of the floor or
 the driver's range) ends the search like reaching its last value: the suggestion comes from the values that passed.
 
 *The kernel log.* GPU Burnin and the search read `/dev/kmsg`. A normal user may read it only when the system allows
@@ -3404,16 +3419,22 @@ check passed does the result say *checked*; if it fails, nothing is suggested. A
 card back on **the values it had when the search began**. If SRS itself dies during a search, the GPU service does
 that by itself after its quiet wait.
 
-*A step that never finished.* Before every step SRS writes a small note to disk (the *marker*). If the PC locks up
-or restarts during the step, the note is still there: the page shows in red *The last search did not finish: the
-step at −70 mV was running* and every later search **stops one step above it**. **Forget this step...** removes the
-note - only if you know the lock-up had another cause: that value was **not** proven safe.
+*A step that never finished.* Before every step SRS writes a small note to disk (the *marker*). It stays until the
+card is confirmed off that value: the step passed, or after a failure the card went back to a value that passed, or
+the search's end put the start values back. So if the PC locks up or restarts during the step - or in the wait after
+a failure - the note is still there: the page shows in red *The last search did not finish: the step at −70 mV was
+running* and every later search **stops one step above it**. If SRS cannot read the note (the file is damaged), it
+says *at a value SRS cannot read*, and **no search starts until you forget it**. **Forget this step...** removes the
+note - only if you know the lock-up had another cause: that value was **not** proven safe. While a search runs, its
+run record already says *not finished* (it is rewritten after every step), so a lock-up also shows in the history.
 
 ![A step that never finished, and Forget this step...](images/burner-search-crash.png)
 
 *When a search does not start* (nothing is changed): you have not accepted the agreement; another search runs (one
 at a time); a tuning session holds the card (an SRS window's *Try a setting* - the page ends its own window's
-session first, the card keeping its values - or another user); the GPU service could not put the card back by itself
+session first, the card keeping its values; if the search then does not start, the page says which values the card
+is on now and how to put it back: *Go back to how it was...* or *Go back to factory settings...* on *Try a setting*,
+or `burner restore start` / `restore stock` - or another user); the GPU service could not put the card back by itself
 (for example while LACT's −121 mV sits in the driver's table: go back to factory settings first); LACT runs (the
 command line can test anyway with `--override-lact` when the administrator allows it); the values are outside the
 limits.
@@ -3430,14 +3451,16 @@ voltage-floor=...`, with its strong warning) **and** you type the last value aga
 | Final check (minutes) | 10 | The suggestion's final check (60 s load / 15 s pause). 0 = none: *not checked* |
 | First value | 0 mV | Where the search begins |
 | Last value | −110 mV | Where it ends at the latest (never past −110 mV on this page) |
-| Step, margin, temperature limit, back end | 10 mV, 20 mV, 95 °C, Vulkan | Command line only: `--step`, `--margin`, `--limit`, `--backend` |
+| Step, margin, temperature limit, back end | 10 mV, 20 mV, 95 °C (hotspot / junction), Vulkan | Command line only: `--step`, `--margin`, `--limit`, `--backend` |
 
 *From the command line:* `sysreport-search burner search undervolt --plan` shows the values and the limits and
-changes nothing. `burner search undervolt` prints the same warning and asks you to type yes (`--yes` for scripts);
-`--events` prints one JSON line per event (the lines the window reads); `burner search stop` stops a running search;
-`burner search forget-crash` forgets a step that never finished; `burner history` lists the searches.
-Exit codes: 0 a suggestion, 1 none (or the card is not confirmed back on its start values: the page and the summary
-then say so in orange - check the card), 2 not started.
+changes nothing (it makes no file or folder, and it also works while a search runs). `burner search undervolt`
+prints the same warning and asks you to type yes (`--yes` for scripts; the warning is printed either way);
+`--events` prints one JSON line per event (the lines the window reads; the warning then goes to standard error);
+`burner search stop` stops a running search; `burner search forget-crash` forgets a step that never finished;
+`burner history` lists the searches. Exit codes: 0 a suggestion and the card back on its start values, 1 none (or
+only a partial one, or the card is not confirmed back on its start values: the page and the summary then say so in
+orange - check the card), 2 not started.
 
 *Files:* every search keeps its run record, its event log and GPU Burnin's messages in
 `~/.local/state/srs/burner-runs/`, and a result that was found in `~/.local/share/srs/burner-results/` (the card,
@@ -3471,7 +3494,7 @@ the value, whether and how it was checked). The marker and the note of a step th
 efficiency*), profiles and a start-up profile, the fan curve, NVIDIA changes. They come in later 3.0 builds.
 
 **Glossary for this page:** *agreement*, *axis runner*, *badge (modified from stock)*, *ceiling*, *factory power
-limit*, *final check*, *floor*, *how it was*, *LACT gate*, *LACT fingerprint*, *limits file*, *marker*, *quiet wait*,
+limit*, *final check*, *floor*, *hotspot temperature*, *how it was*, *LACT gate*, *LACT fingerprint*, *limits file*, *marker*, *partial suggestion*, *quiet wait*,
 *rated limit*, *read-back*, *reset watch*, *safety margin*, *search*, *staged change*, *step that never finished*,
 *suggested floor*, *tuning session*, *typed confirmation*, *write order*, *srs-burnerd* - see the
 [Glossary](GLOSSARY.md).

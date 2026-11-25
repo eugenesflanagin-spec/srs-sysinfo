@@ -228,11 +228,11 @@ and a few more), so `sysreport-search --list` shows **560** in all.
     reset it changes nothing on that card for 15 s. **New in 3.0: Find a safe undervolt** (a page beside Try a
     setting; `burner search undervolt`) - the voltage offset step by step (0, −10 ... −110 mV by default, never past
     −110 mV unless the administrator moved the floor and you type the value), 60 s of GPU Burnin at every step,
-    through `srs-burnerd` and all its checks; the first failure (wrong results, a GPU reset or ring timeout, a hang,
+    through `srs-burnerd` and all its checks; the first failure (wrong results, a GPU reset or ring timeout of the card, a hang,
     a crash of the test, the card disappearing) ends it, the card steps back to the last value that passed, the
     suggestion (that value + 20 mV, never deeper than −110 mV) gets a 10-minute final check, and the card ends on
     the values it had when the search began. A live table, a plot, the result and a history; a step that never
-    finished (a lock-up) is remembered and the next search stops above it. **An undervolt search can crash the PC
+    finished (a lock-up, also in the wait after a failure) is remembered and the next search stops above it. **An undervolt search can crash the PC
     or the graphics driver: save your work first.** It never touches the power limit, the clocks or the fans.
     **At your own risk:** a raised power limit can overheat or damage the card, its power cables and connectors and
     the power supply; warranty may not cover it; SRS has no warranty. Tested only on made-up cards so far.

@@ -461,6 +461,47 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     step every way listed above, and each search gave the expected suggestion; one whole search with the real GPU
     Burnin on lavapipe (Mesa's CPU renderer, 3 steps of 2 s); the page under Xvfb on a private bus. **Not yet run on
     a real graphics card** (owner check 6-OWNER: a short search, 0 to −60 mV with 30 s steps, then a full one).
+  - **Review fixes (second review, before release).**
+    - *A lock-up right after a failure is remembered too.* The marker now stays until the card is confirmed off the
+      value: the step passed, the step back worked, or the start values are confirmed back. Before, it was removed as
+      soon as the step ended, so a lock-up in the wait after a failed step left nothing. The run record is written
+      when the session opens and after every step ("not finished"), so the history shows such a search as well.
+    - *Another card cannot hide this card's trouble.* The search's own reader of the kernel log counts each card's
+      lines without a cap (before, it went blind after 32 lines of any card); GPU Burnin's `--watch-kernel` too.
+    - *Another card's reset no longer fails a step* (owner's default): SRS asks the GPU service which card a reset was
+      about. This card's reset, or a lost event, fails the step; another card's, or one SRS cannot pin on this card,
+      gives it no verdict. A service that restarted during a step gives no verdict. One slow answer
+      of the service no longer switches its reset watch off for the whole step, and a step says when the watch could
+      not be read.
+    - *When SRS's GPU service stops running*, the search ends within about 15 s and says plainly that nothing can put
+      the card back until the service runs again (a restart of the PC gives factory values). Before, it promised a
+      return that could not happen.
+    - *Stop is prompt and honest.* Stop and Ctrl+C no longer turn a request to the service into a false "no answer"
+      (a failed change, a skipped step back, a false "NOT confirmed back"). Stop ends the step at once, with no quiet
+      wait, step back or final check of its own: the session's return puts the start values back (the service waits
+      for quiet first after a reset). The guide, the CLI reference and the man page now say so.
+    - *A partial suggestion after Stop or the temperature limit* (owner's default): the deepest value that passed
+      plus the margin, never deeper than −110 mV, labelled "partial - not checked by the final check". It is not the
+      suggestion: no result record, exit code 1. The 95 °C limit stays; messages and the guide say that GPU Burnin
+      compares the **hotspot (junction)** temperature when the card has that sensor.
+    - *A search that did not start* no longer shows "card NOT confirmed back". It says which values the card is on
+      now and, when Start ended a Try a setting trial first, how to put the card back. A failed step back is shown as
+      failed.
+    - Smaller: `--plan` makes no file, folder or lock and works while a search runs; a marker SRS cannot read is
+      kept as "a step at an unknown value never finished" (no search until it is forgotten) instead of being
+      deleted; forgetting a step happens under the search lock; a step test that does not end even after SIGKILL is
+      killed again and reaped, and no second GPU Burnin starts beside it; the step test dies with its runner
+      (parent-death signal); the runner reads at most 64 KiB of the step test's output per tick; the final check's
+      pause asks the service every 2 s (not 4 times a second) and names a reset the service saw correctly;
+      `--events --yes` prints the warning too (on standard error); the made-up `/sys` of the tests is used only with
+      `SRS_TESTING=1`; event lines are shortened before escaping (never cut in an escape), and the page reads lines
+      of any length; a suggestion is never deeper than −110 mV, whatever the service reports.
+    - Tests: `tests/burner-search-test.sh` adds 40 other-card ring timeouts, another card's reset, the marker after
+      a lost card, 70 resets of another card (more than the service keeps), Stop in the quiet wait, signals during the return, a kill in the quiet wait, the service stopping
+      and restarting, a stuck step test (test switch `SRS_TEST_STEP_STUCK_S`), the parent-death signal, `--plan`
+      during a search and without folders, a damaged marker, control characters in a reason, the partial suggestion;
+      the page test follows a failed step back, a 30000-byte line and a search that did not start; the unit test
+      the new judge words and event fields.
   - For developers: `gpu_tune_run.c` (the runner), `burner_search.c` (the pure part: axes, plan, judge,
     suggestion, event lines, records; a memory-clock or core-clock axis is one more row of its axis table plus its
     own judge), `tjson.c` (the JSON reader, moved out of `gpu_tune.c`), `gpu_tune_search_gui.c` (the page);
@@ -468,7 +509,7 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     `tests/burner-search-gui-test.sh`); the search test is also run under ASan (`make test-asan`); the fuzz target
     also reads its input as a step result, an event line and a run record. Test switches (only with
     `SRS_TESTING=1`): `SRS_TEST_STEP_CMD`, `SRS_TEST_STEP_NO_PCI`, `SRS_TEST_SEARCH_QUIET_MS`,
-    `SRS_TEST_SEARCH_GRACE_S`. Based on Tux Burner's AMD Auto-UV ladder (`auto_uv/amd_sweep.py`), rewritten in C
+    `SRS_TEST_SEARCH_GRACE_S`, `SRS_TEST_STEP_STUCK_S`. Based on Tux Burner's AMD Auto-UV ladder (`auto_uv/amd_sweep.py`), rewritten in C
     (see CREDITS).
 
 ## 2.7.0 - 2026-11-24
