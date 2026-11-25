@@ -119,10 +119,10 @@ static const char *HELP =
     "        the one-time GPU tuning agreement (at your own risk: damage, warranty, your responsibility); type\n"
     "        I ACCEPT on a terminal. Until then SRS offers no tuning control\n"
     "  burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W]\n"
-    "               [--override-lact] [--confirm VALUE]... [--yes]\n"
+    "               [--override-lact] [--confirm WHAT=VALUE]... [--yes]\n"
     "        try a setting through SRS's GPU service (srs-burnerd): a warning for every change, the typed number\n"
     "        past a rated limit (power above factory, clock above +500 MHz), then one request to the service\n"
-    "  burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm VALUE]... [--yes]\n"
+    "  burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]\n"
     "        go back to how it was / to factory settings / to LACT's settings (LACT's own command, as you)\n"
     "  burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--factory]\n"
     "              [--override-lact] [--past-suggested-cap] [--above-factory-power] [--wake] [--json]\n"
@@ -1566,7 +1566,8 @@ static int cmd_burner_plan(int argc, char **argv)
 
 /* ---- 3.0 phase 4: burner agree / apply / restore. The command line never writes to a card itself: it shows the same
    warnings as the window (burner_warn.c), asks on the terminal, and sends ONE request to srs-burnerd (gtune_send).
-   Scripts pass --yes and, past a rated limit, --confirm VALUE (the number the window makes the user type); without a
+   Scripts pass --yes and, past a rated limit, --confirm WHAT=VALUE per item (power=350, clock=650, voltage=-120: the
+   number the window makes the user type for that item); without a
    terminal and without those, nothing is sent. The user's one-time agreement must exist first (burner agree). */
 
 /* a line typed on the terminal (stdin), without its newline; 0 = none (no terminal, or end of input) */
@@ -1654,7 +1655,8 @@ static void burner_values(const int v[GTV_N], char *b, size_t n)
 }
 
 /* the common part of apply / restore: warnings, LACT, typed confirmations, the last question, the request, the answer.
-   confirm[]: the values given with --confirm. Returns the command's exit code */
+   confirm[]: what --confirm gave, "WHAT=VALUE" each (checked by burner_opt); an item takes only its own. Returns the
+   command's exit code */
 static int burner_change(gtune_status *st, int idx, bp_want *w, int yes, char confirm[][24], int nconfirm, const char *cmd, const char *what)
 {
     const gtune_gpu *g = &st->gpu[idx];
@@ -1709,11 +1711,11 @@ static int burner_change(gtune_status *st, int idx, bp_want *w, int yes, char co
         if ((mf = open_memstream(&mb, &ml))) {
             int prc = gtune_plan(mf, 0, g->pci, &pw, 0);
             fclose(mf);
-            if (prc == 1) {
+            if (prc == 1) {   /* exit 2: nothing was sent (as every "nothing was sent" case) */
                 fputs(mb, stdout);
                 free(mb);
                 printf("\nThe GPU service would refuse this change, so nothing was sent. Nothing was changed.\n");
-                return 1;
+                return 2;
             }
             free(mb);
         }
@@ -1732,14 +1734,17 @@ static int burner_change(gtune_status *st, int idx, bp_want *w, int yes, char co
             need = tickv;
         }
         if (!need) continue;
-        for (k = 0; k < nconfirm; k++) {
+        for (k = 0; k < nconfirm; k++) {   /* only a --confirm that names this item: power=, clock= or voltage= */
+            size_t kl = strlen(it->key);
             bw_item t = *it;
+            if (strncmp(confirm[k], it->key, kl) || confirm[k][kl] != '=') continue;
             snprintf(t.typed, sizeof t.typed, "%s", need);
-            if (bw_typed_ok(&t, confirm[k])) break;
+            if (bw_typed_ok(&t, confirm[k] + kl + 1)) break;
         }
         if (k < nconfirm) continue;
         if (!isatty(0)) {
-            fprintf(stderr, "\n%s: this needs --confirm %s (the number the window makes you type). Nothing was sent.\n", it->title, need);
+            fprintf(stderr, "\n%s: this needs --confirm %s=%s (the number the window makes you type for it). Nothing was sent.\n",
+                    it->title, it->key, need);
             return 2;
         }
         if (it->typed_ask[0]) snprintf(why, sizeof why, "\n%s ", it->typed_ask);
@@ -1784,8 +1789,19 @@ static int burner_opt(int argc, char **argv, int *i, burner_opts *o, const char 
         if (!strcmp(a, "--pci")) {
             if (!pci_addr_ok(argv[++*i], o->pci, sizeof o->pci)) { fprintf(stderr, "burner %s: --pci needs a PCI address such as 0000:03:00.0\n", cmd); return -1; }
         } else {
+            static const char *const whats[] = { "power", "clock", "voltage" };
+            const char *v = argv[++*i], *eq = strchr(v, '=');
+            size_t k, j;
+            for (k = 0; eq && k < 3; k++) if ((size_t)(eq - v) == strlen(whats[k]) && !strncmp(v, whats[k], (size_t)(eq - v))) break;
+            if (!eq || k == 3 || !eq[1] || strlen(v) >= sizeof o->confirm[0]) {
+                fprintf(stderr, "burner %s: --confirm takes WHAT=VALUE for one item, as in --confirm power=350, --confirm clock=650 or\n"
+                                "--confirm voltage=-120 (got '%s'); each number confirms only its own item\n", cmd, v);
+                return -1;
+            }
+            for (j = 0; j < (size_t)o->nconfirm; j++)
+                if (!strncmp(o->confirm[j], v, (size_t)(eq - v) + 1)) { fprintf(stderr, "burner %s: two --confirm for %.*s\n", cmd, (int)(eq - v), v); return -1; }
             if (o->nconfirm >= 8) { fprintf(stderr, "burner %s: too many --confirm\n", cmd); return -1; }
-            snprintf(o->confirm[o->nconfirm++], sizeof o->confirm[0], "%s", argv[++*i]);
+            snprintf(o->confirm[o->nconfirm++], sizeof o->confirm[0], "%s", v);
         }
     } else return 0;
     return 1;
@@ -1807,22 +1823,23 @@ static gtune_status *burner_card(const burner_opts *o, int *idx, const char *cmd
 }
 
 /* burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--override-lact]
-   [--confirm VALUE]... [--yes] */
+   [--confirm WHAT=VALUE]... [--yes] */
 static int cmd_burner_apply(int argc, char **argv)
 {
     static const char usage[] =
         "usage: sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ]\n"
-        "                                     [--power-limit W] [--override-lact] [--confirm VALUE]... [--yes] [--wake]\n"
+        "                                     [--power-limit W] [--override-lact] [--confirm WHAT=VALUE]... [--yes] [--wake]\n"
         "  --voltage-offset MV  the voltage offset (0 or less: an undervolt; never below the service's floor)\n"
         "  --sclk-offset MHZ    the core clock offset (RDNA 4)\n"
         "  --mclk MHZ           the highest memory clock\n"
         "  --power-limit W      the power limit in watts (never above the card's own maximum)\n"
         "  --override-lact      while LACT runs: \"test anyway\" (only if the administrator allows it; LACT puts its own\n"
         "                       values back at its next apply)\n"
-        "  --confirm VALUE      the typed confirmation past a rated limit: the new power limit when it is above the\n"
-        "                       factory limit, the new clock offset above the suggested cap (+500 MHz), the voltage\n"
-        "                       offset below your suggested floor. Without a terminal it is required; on a terminal\n"
-        "                       SRS asks you to type it\n"
+        "  --confirm WHAT=VALUE the typed confirmation past a rated limit, one per item: power=W when the new power\n"
+        "                       limit is above the factory limit, clock=MHZ when the clock offset is above the suggested\n"
+        "                       cap (+500 MHz), voltage=MV when the voltage offset is below your suggested floor. Each\n"
+        "                       confirms only its own item. Without a terminal it is required; on a terminal SRS asks\n"
+        "                       you to type it\n"
         "  --yes                do not ask the last question (\"send this change?\")\n"
         "  --pci ADDR           the card (default: the first card with tuning controls)\n"
         "It shows the same warning for every change as the window (what can be damaged, warranty, your responsibility,\n"
@@ -1831,7 +1848,8 @@ static int cmd_burner_apply(int argc, char **argv)
         "to the card. Your one-time agreement comes first: on a terminal it is shown and you type I ACCEPT; without\n"
         "one, accept it before with: sysreport-search burner agree.\n"
         "Exit codes: 0 done (or nothing to change), 1 the service refused or the change failed (the reason in plain\n"
-        "words), 2 nothing was sent (a wrong option, no agreement, no terminal, cancelled, no GPU service).";
+        "words), 2 nothing was sent (a wrong option, no agreement, no terminal, cancelled, no GPU service, or the\n"
+        "service would refuse it: SRS checks first).";
     burner_opts o;
     bp_want w;
     gtune_status *st;
@@ -1859,19 +1877,19 @@ static int cmd_burner_apply(int argc, char **argv)
     return rc;
 }
 
-/* burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm VALUE]... [--yes] */
+/* burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes] */
 static int cmd_burner_restore(int argc, char **argv)
 {
     static const char usage[] =
-        "usage: sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm VALUE]... [--yes]\n"
+        "usage: sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]\n"
         "  start   Go back to how it was: the card's values right before SRS's first change since the PC started\n"
         "          (the same warnings and confirmations as apply; a value outside SRS's limits cannot be written back)\n"
         "  stock   Go back to factory settings (also: factory): the driver's own reset, then the factory power limit\n"
         "  lact    Go back to LACT's settings: runs LACT's own command as you (lact cli profile set -- NAME, NAME = the\n"
         "          profile LACT's file names as in force); only while LACT runs and names one (SRS never guesses a name).\n"
         "          SRS never edits LACT's file and never restarts its service\n"
-        "  --override-lact, --confirm VALUE, --yes, --pci ADDR: as for burner apply\n"
-        "Exit codes: 0 done (or nothing to do), 1 refused or failed, 2 nothing was sent.";
+        "  --override-lact, --confirm WHAT=VALUE, --yes, --pci ADDR: as for burner apply\n"
+        "Exit codes: 0 done (or nothing to do), 1 refused or failed, 2 nothing was sent (also: the service would refuse it).";
     burner_opts o;
     bp_want w;
     gtune_status *st;

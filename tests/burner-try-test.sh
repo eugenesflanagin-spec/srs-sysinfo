@@ -161,6 +161,7 @@ S status --json >"$TMP/st.json" 2>&1
 python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["agreement_accepted"] is True and d["modified_from_stock"] is True and d["badge"].startswith("voltage -60 mV") and d["can_write"] is True else 1)' "$TMP/st.json" && ok "status --json: agreement_accepted, modified_from_stock, the badge's words, can_write" || { bad "status json"; head -c 800 "$TMP/st.json"; }
 S status >"$TMP/st.txt" 2>&1
 grep -q "MODIFIED FROM STOCK: voltage -60 mV" "$TMP/st.txt" && ok "burner status: the badge line" || bad "status badge: $(grep -i modified "$TMP/st.txt")"
+grep "Your Agreement" "$TMP/st.txt" | grep -q "accepted (GPU tuning at your own risk)" && ! grep "Your Agreement" "$TMP/st.txt" | grep -qE '20[0-9][0-9]-[01][0-9]' && ok "the report (as saved) says the agreement is accepted, without its date" || bad "report agreement line: $(grep 'Your Agreement' "$TMP/st.txt")"
 nothing_sent "agree and status"
 
 echo "== apply asks for the agreement on a terminal (design 4.3); a refused first change leaves no \"how it was\""
@@ -195,11 +196,15 @@ S apply --voltage-offset -80 --yes >"$TMP/b1b" 2>&1; rc=$?
 sent 'd["voltage_offset_mv"] == -80 and "power_limit_w" not in d' "the request names -80 mV again"
 n0=$(changes)
 S apply --power-limit 350 --yes </dev/null >"$TMP/b2" 2>&1; rc=$?
-[ $rc = 2 ] && grep -q "Raise the power limit to 350 W?" "$TMP/b2" && grep -q "8-pin" "$TMP/b2" && grep -q "needs --confirm 350" "$TMP/b2" && ok "power above factory, --yes but no --confirm: the cable ratings, needs --confirm 350 (exit 2)" || { bad "power no confirm: exit $rc"; cat "$TMP/b2"; }
-S apply --power-limit 350 --yes --confirm 349 </dev/null >"$TMP/b2" 2>&1; rc=$?
-[ $rc = 2 ] && [ "$(changes)" = "$n0" ] && ok "--confirm 349 for 350 W: not sent" || bad "wrong --confirm: exit $rc"
-S apply --power-limit 350 --yes --confirm 350 >"$TMP/b3" 2>&1; rc=$?
-[ $rc = 0 ] && ok "power 350 W with --confirm 350: done" || { bad "power 350: exit $rc"; cat "$TMP/b3"; }
+[ $rc = 2 ] && grep -q "Raise the power limit to 350 W?" "$TMP/b2" && grep -q "8-pin" "$TMP/b2" && grep -q "needs --confirm power=350" "$TMP/b2" && ok "power above factory, --yes but no --confirm: the cable ratings, needs --confirm power=350 (exit 2)" || { bad "power no confirm: exit $rc"; cat "$TMP/b2"; }
+S apply --power-limit 350 --yes --confirm power=349 </dev/null >"$TMP/b2" 2>&1; rc=$?
+[ $rc = 2 ] && [ "$(changes)" = "$n0" ] && ok "--confirm power=349 for 350 W: not sent" || bad "wrong --confirm: exit $rc"
+S apply --power-limit 350 --yes --confirm 350 </dev/null >"$TMP/b2" 2>&1; rc=$?
+[ $rc = 2 ] && [ "$(changes)" = "$n0" ] && grep -q "takes WHAT=VALUE" "$TMP/b2" && ok "a bare --confirm 350 (not saying for what): a wrong option, not sent (exit 2)" || { bad "bare --confirm: exit $rc"; cat "$TMP/b2"; }
+S apply --power-limit 350 --yes --confirm clock=350 </dev/null >"$TMP/b2" 2>&1; rc=$?
+[ $rc = 2 ] && [ "$(changes)" = "$n0" ] && ok "--confirm clock=350 does not confirm a power limit of 350 W: not sent" || { bad "confirm for the wrong item: exit $rc"; cat "$TMP/b2"; }
+S apply --power-limit 350 --yes --confirm power=350 >"$TMP/b3" 2>&1; rc=$?
+[ $rc = 0 ] && ok "power 350 W with --confirm power=350: done" || { bad "power 350: exit $rc"; cat "$TMP/b3"; }
 sent 'd["power_limit_w"] == 350 and d["above_factory_power"] is True' "the request carries above_factory_power"
 n0=$(changes)
 S apply --power-limit 350 --yes </dev/null >"$TMP/b3b" 2>&1; rc=$?
@@ -210,15 +215,26 @@ sent 'd["voltage_offset_mv"] == -80 and "power_limit_w" not in d and "above_fact
 S apply --power-limit 340 --yes </dev/null >"$TMP/b4" 2>&1; rc=$?
 [ $rc = 2 ] && grep -q "Lower the power limit to 340 W?" "$TMP/b4" && grep -q "It stays above the factory power" "$TMP/b4" && ok "lowering 350 -> 340 W, still above factory: still needs the typed number" || { bad "lower above factory: exit $rc"; cat "$TMP/b4"; }
 n0=$(changes)
-S apply --power-limit 400 --yes --confirm 400 >"$TMP/b5" 2>&1; rc=$?
-[ $rc = 1 ] && [ "$(changes)" = "$n0" ] && grep -q "374 W" "$TMP/b5" && grep -q "nothing was sent" "$TMP/b5" && ok "400 W (above the card's maximum 374 W): refused before sending (exit 1)" || { bad "400 W: exit $rc"; cat "$TMP/b5"; }
+S apply --power-limit 400 --yes --confirm power=400 >"$TMP/b5" 2>&1; rc=$?
+[ $rc = 2 ] && [ "$(changes)" = "$n0" ] && grep -q "374 W" "$TMP/b5" && grep -q "nothing was sent" "$TMP/b5" && ok "400 W (above the card's maximum 374 W): refused before sending (exit 2: nothing was sent)" || { bad "400 W: exit $rc"; cat "$TMP/b5"; }
 S apply --sclk-offset 650 --yes </dev/null >"$TMP/b6" 2>&1; rc=$?
-[ $rc = 2 ] && grep -q "+650 MHz is above the suggested limit (+500 MHz)" "$TMP/b6" && grep -q "needs --confirm 650" "$TMP/b6" && ok "clock +650 MHz: needs --confirm 650" || { bad "clock 650: exit $rc"; cat "$TMP/b6"; }
-S apply --sclk-offset 650 --yes --confirm +650 >"$TMP/b7" 2>&1; rc=$?
-[ $rc = 0 ] && ok "clock +650 with --confirm +650: done" || { bad "clock 650 confirmed: exit $rc"; cat "$TMP/b7"; }
+[ $rc = 2 ] && grep -q "+650 MHz is above the suggested limit (+500 MHz)" "$TMP/b6" && grep -q "needs --confirm clock=650" "$TMP/b6" && ok "clock +650 MHz: needs --confirm clock=650" || { bad "clock 650: exit $rc"; cat "$TMP/b6"; }
+S apply --sclk-offset 650 --yes --confirm clock=+650 >"$TMP/b7" 2>&1; rc=$?
+[ $rc = 0 ] && ok "clock +650 with --confirm clock=+650: done" || { bad "clock 650 confirmed: exit $rc"; cat "$TMP/b7"; }
 sent 'd["sclk_offset_mhz"] == 650 and d["past_suggested_cap"] is True' "the request carries past_suggested_cap"
 S apply --voltage-offset -150 --yes >"$TMP/b8" 2>&1; rc=$?
-[ $rc = 1 ] && grep -q "floor" "$TMP/b8" && ok "-150 mV (below the -110 mV floor): refused before sending" || { bad "below floor: exit $rc"; cat "$TMP/b8"; }
+[ $rc = 2 ] && grep -q "floor" "$TMP/b8" && grep -q "nothing was sent" "$TMP/b8" && ok "-150 mV (below the -110 mV floor): refused before sending (exit 2: nothing was sent)" || { bad "below floor: exit $rc"; cat "$TMP/b8"; }
+# two items past a rated limit: each --confirm counts for its own item only
+n0=$(changes)
+S apply --power-limit 360 --sclk-offset 700 --yes --confirm power=700 --confirm clock=360 </dev/null >"$TMP/b9" 2>&1; rc=$?
+[ $rc = 2 ] && [ "$(changes)" = "$n0" ] && grep -q "needs --confirm clock=700" "$TMP/b9" && ok "power 360 W and clock +700 MHz with the numbers swapped (power=700, clock=360): not sent" || { bad "swapped confirms: exit $rc"; cat "$TMP/b9"; }
+S apply --power-limit 360 --sclk-offset 700 --yes --confirm power=360 </dev/null >"$TMP/b9" 2>&1; rc=$?
+[ $rc = 2 ] && [ "$(changes)" = "$n0" ] && grep -q "needs --confirm clock=700" "$TMP/b9" && ok "only power=360 given: the clock still needs its own (clock=700), not sent" || { bad "one confirm missing: exit $rc"; cat "$TMP/b9"; }
+S apply --power-limit 360 --sclk-offset 700 --yes --confirm power=360 --confirm power=360 </dev/null >"$TMP/b9" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "two --confirm for power" "$TMP/b9" && ok "two --confirm for the same item: a wrong option (exit 2)" || { bad "double confirm: exit $rc"; cat "$TMP/b9"; }
+S apply --power-limit 360 --sclk-offset 700 --yes --confirm clock=700 --confirm power=360 >"$TMP/b9" 2>&1; rc=$?
+[ $rc = 0 ] && [ "$(changes)" = $((n0 + 1)) ] && ok "each confirmed with its own number (in any order): sent (exit 0)" || { bad "both confirmed: exit $rc"; cat "$TMP/b9"; }
+sent 'd["power_limit_w"] == 360 and d["above_factory_power"] is True and d["sclk_offset_mhz"] == 700 and d["past_suggested_cap"] is True' "one request with both values and both flags"
 
 echo "== the service's refusals, in plain words"
 for c in "foreign-value|the commit would also send voltage offset -121 mV|another value in that" \
@@ -233,7 +249,7 @@ for c in "foreign-value|the commit would also send voltage offset -121 mV|anothe
 done
 
 echo "== burner restore"
-S restore start --yes --confirm 350 >"$TMP/c1" 2>&1; rc=$?
+S restore start --yes >"$TMP/c1" 2>&1; rc=$?
 [ $rc = 0 ] && ok "restore start: done" || { bad "restore start: exit $rc"; cat "$TMP/c1"; }
 sent 'd["voltage_offset_mv"] == -60 and d["sclk_offset_mhz"] == 0 and d["power_limit_w"] == 304' "restore start sends the values from before the first change (-60 mV, +0 MHz, 304 W)"
 # "how it was" with another program's -121 mV (below SRS's floor): not written back, the rest is
@@ -294,10 +310,10 @@ if [ -n "$BD" ] && [ -x "$BD" ] && [ -n "$SHIM" ] && [ -f "$SHIM" ]; then
     S apply --voltage-offset -80 --yes >"$TMP/e1b" 2>&1; rc=$?
     [ $rc = 0 ] && [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "vo -80|c" ] && ok "apply -80 mV again (the file shows it): staged and committed again, vo -80, c" || { bad "e2e apply again: exit $rc, writes $(cut -f2 "$WLOG" | paste -sd'|')"; cat "$TMP/e1b"; }
     : >"$WLOG"
-    S apply --power-limit 330 --yes --confirm 330 >"$TMP/e2" 2>&1; rc=$?
+    S apply --power-limit 330 --yes --confirm power=330 >"$TMP/e2" 2>&1; rc=$?
     [ $rc = 0 ] && grep -q "power1_cap" "$WLOG" && ok "power 330 W confirmed: written by the service (above_factory_power accepted)" || { bad "e2e power: exit $rc"; cat "$TMP/e2"; cat "$WLOG"; }
     : >"$WLOG"
-    S apply --sclk-offset 650 --yes --confirm 650 >"$TMP/e2b" 2>&1; rc=$?
+    S apply --sclk-offset 650 --yes --confirm clock=650 >"$TMP/e2b" 2>&1; rc=$?
     [ $rc = 0 ] && [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "s 650|c" ] && ok "clock +650 MHz confirmed: past_suggested_cap accepted by the service, it wrote s 650, c" || { bad "e2e clock: exit $rc, writes $(cut -f2 "$WLOG" | paste -sd'|')"; cat "$TMP/e2b"; }
     : >"$WLOG"
     S restore stock --yes >"$TMP/e2c" 2>&1; rc=$?
@@ -305,7 +321,7 @@ if [ -n "$BD" ] && [ -x "$BD" ] && [ -n "$SHIM" ] && [ -f "$SHIM" ]; then
     fixture -121 300 1375 374      # the owner's card shape: LACT's -121 mV below SRS's floor stays in the table
     : >"$WLOG"
     S apply --sclk-offset 250 --yes >"$TMP/e3" 2>&1; rc=$?
-    [ $rc = 1 ] && grep -q "outside SRS's limits\|foreign" "$TMP/e3" && ! grep -q 'ok$' "$WLOG" && ok "a clock change with -121 mV in the table: refused (foreign-value), nothing written" || { bad "e2e foreign: exit $rc"; cat "$TMP/e3"; cat "$WLOG"; }
+    [ $rc = 2 ] && grep -q "outside SRS's limits\|foreign" "$TMP/e3" && ! grep -q 'ok$' "$WLOG" && ok "a clock change with -121 mV in the table: refused before sending (foreign-value, exit 2), nothing written" || { bad "e2e foreign: exit $rc"; cat "$TMP/e3"; cat "$WLOG"; }
     grep -q "BLOCKED" "$WLOG" && bad "a real /sys path was opened for writing" || ok "no real /sys path was opened for writing"
     svc_stop
 else echo "  skip  the end-to-end run (BURNERD_TEST_BIN and FAKE_SYSFS_SO not given)"; fi
@@ -314,9 +330,16 @@ else echo "  skip  the end-to-end run (BURNERD_TEST_BIN and FAKE_SYSFS_SO not gi
 if [ -n "$GUI" ] && [ -x "$GUI" ] && command -v Xvfb >/dev/null; then
     echo "== GUI: the SRS Burner tab's Try a setting page (Xvfb, private bus)"
     case "${DBUS_SESSION_BUS_ADDRESS:-}" in *"$TMP"*|*nonexistent*|*/srs-bus-rt.*|unix:path=/tmp/dbus-*|unix:abstract=*) ok "the session bus is a private one" ;; *) echo "  note  bus address: ${DBUS_SESSION_BUS_ADDRESS:-unset}" ;; esac
-    d=:$((80 + RANDOM % 9))
-    Xvfb "$d" -screen 0 1600x1200x24 -nolisten tcp >"$TMP/xvfb.log" 2>&1 & XPID=$!
-    sleep 1
+    # Xvfb picks a free display itself and writes its number to fd 3 once it accepts connections
+    Xvfb -displayfd 3 -screen 0 1600x1200x24 -nolisten tcp 3>"$TMP/xvfb.fd" >"$TMP/xvfb.log" 2>&1 & XPID=$!
+    for i in $(seq 1 100); do [ -s "$TMP/xvfb.fd" ] && break; kill -0 "$XPID" 2>/dev/null || break; sleep 0.1; done
+    dn=$(head -n1 "$TMP/xvfb.fd" 2>/dev/null | tr -cd '0-9')
+    if [ -z "$dn" ] || ! kill -0 "$XPID" 2>/dev/null; then
+        bad "Xvfb did not start (no display number within 10 s)"; sed 's/^/        /' "$TMP/xvfb.log" | head -20
+        echo "SOME FAILED"; exit 1
+    fi
+    d=:$dn
+    ok "Xvfb started on its own free display ($d)"
     SHOTS=$TMP/shots; mkdir -p "$SHOTS"
     gui() {   # gui TAG: run the page with $TMP/script-TAG, its log in $TMP/gui-TAG.log
         env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_BURNER_SCRIPT="$TMP/script-$1" SRS_TEST_BURNER_LOG="$TMP/gui-$1.log" \

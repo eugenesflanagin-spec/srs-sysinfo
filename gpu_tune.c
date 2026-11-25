@@ -842,15 +842,16 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
 
     so_b(o, C_VALUE, "Changing Settings"); so_par(o);
     {
-        char why[400], date[40];
-        int can = gtune_can_write(st, idx, why, sizeof why), agreed = gtune_agreement_get(date, sizeof date);
+        char why[400];
+        int can = gtune_can_write(st, idx, why, sizeof why), agreed = gtune_agreement_get(NULL, 0);
         so_note(o, "This report only shows. SRS's window and command line never write to a graphics card themselves: a change goes "
                    "through SRS's own GPU service (srs-burnerd), which checks it against its limits. Changes are made on the SRS "
                    "Burner tab (Try a setting) or with sysreport-search burner apply / restore, after a warning for every change.");
         if (can) so_kv(o, "  The GPU Service", C_GREEN, "can change this card, inside its limits");
         else if (sv->state == GSD_RUNNING && g->svc && !strcmp(sv->mode, "tuning")) so_kv(o, "  The GPU Service", C_ORANGE, why);
         else so_kv(o, "  The GPU Service", C_ORANGE, "cannot change this card now (below: why, and what to do)");
-        if (agreed) so_kvf(o, "  Your Agreement", C_VALUE, "accepted%s%s (GPU tuning at your own risk)", date[0] ? " on " : "", date);
+        /* no date: this report is saved and shared (only the window and "burner agree --show" say when) */
+        if (agreed) so_kv(o, "  Your Agreement", C_VALUE, "accepted (GPU tuning at your own risk)");
         else so_kv(o, "  Your Agreement", C_ORANGE, "not accepted yet: Unlock GPU tuning... on the SRS Burner tab, or sysreport-search burner agree");
         so_par(o);
     }
