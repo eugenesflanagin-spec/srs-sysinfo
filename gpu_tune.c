@@ -14,6 +14,7 @@
 #include "burner_plan.h"
 #include "burner_warn.h"
 #include "tjson.h"
+#include "gpu_tune_run.h"
 #include "srs.h"
 
 #include <ctype.h>
@@ -849,6 +850,14 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
         if (agreed) so_kv(o, "  Your Agreement", C_VALUE, "accepted (GPU tuning at your own risk)");
         else so_kv(o, "  Your Agreement", C_ORANGE, "not accepted yet: Unlock GPU tuning... on the SRS Burner tab, or sysreport-search burner agree");
         if (sv->state == GSD_RUNNING && g->svc && od_or_amd(g)) render_session(o, st, idx);
+        if (od_or_amd(g)) {   /* 3.0 phase 6: a search that runs, and a step of an earlier search that never finished */
+            int pid, v;
+            char run[64], when[40];
+            if (gtr_running(&pid, run, sizeof run)) so_kvf(o, "  Search", C_ORANGE, "running (%s, process %d): the card is held until it ends", run, pid);
+            if (gtr_crash_get(g->pci, BS_AX_VOLTAGE, &v, when, sizeof when))
+                so_kvf(o, "  Last Search", C_RED, "did not finish: the step at %+d mV was running (began %s); the next search stops above it "
+                       "(burner search forget-crash forgets it)", v, when);
+        }
         so_par(o);
     }
     if (L->changed) {   /* the LACT fingerprint (design 4.7): SRS never writes LACT's file, so somebody else changed it */

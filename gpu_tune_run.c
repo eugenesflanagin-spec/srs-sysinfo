@@ -526,6 +526,7 @@ static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int f
                 if (ll >= sizeof line - 1) ll = 0;   /* one line far too long: dropped */
             }
             if (got == 0 && reaped) break;
+            if (got == 0) nap_ms(100);   /* the pipe is closed but the child still runs: do not spin */
         } else if (reaped) {
             /* the child is gone and the pipe has nothing more for now: read once more, then stop */
             ssize_t got = read(pfd[0], line + ll, sizeof line - 1 - ll);
@@ -834,12 +835,12 @@ int gtr_search(const gtr_opts *o)
     {
         jbuf j;
         FILE *f = jb_open(&j);
-        char *vl;
+        char *vl, oc[40];
         if (f) { for (i = 0; i < x->nval; i++) fprintf(f, "%s%d", i ? "," : "", x->vals[i]); }
         vl = jb_close(&j);
         emit(x, "search_start", ",\"kind\":\"%s\",\"card\":\"%s\",\"name\":%s,\"values\":[%s],\"total\":%d,\"seconds\":%d,\"start\":%d,\"stop\":%d,\"step\":%d,"
-             "\"margin\":%d,\"final_s\":%d,\"crash\":%d,\"kernel_watch\":%s,\"service_watch\":%s,\"now\":%d", x->a->id, x->pci, jq(q, sizeof q, x->name),
-             vl ? vl : "", x->nval, x->c.seconds, x->c.start, x->c.stop, x->c.step, x->c.margin, x->c.final_s, x->b.crash == BS_NONE ? 0 : x->b.crash,
+             "\"margin\":%d,\"final_s\":%d%s,\"kernel_watch\":%s,\"service_watch\":%s,\"now\":%d", x->a->id, x->pci, jq(q, sizeof q, x->name),
+             vl ? vl : "", x->nval, x->c.seconds, x->c.start, x->c.stop, x->c.step, x->c.margin, x->c.final_s, oi(oc, sizeof oc, "crash", x->b.crash),
              x->k ? "\"on\"" : "\"off\"", x->svc_listen ? "true" : "false", x->b.now);
         free(vl);
     }
@@ -921,7 +922,7 @@ int gtr_search(const gtr_opts *o)
             snprintf(final_result, sizeof final_result, "could not set the suggestion (%s)", code);
             marker_clear(x->pci);
         } else {
-            while (done < x->c.final_s && !g_stop && !x->sess_lost) {
+            while (done < x->c.final_s && !g_stop && !x->sess_lost && x->nrec < (int)(sizeof x->rec / sizeof x->rec[0]) - 2) {
                 st_rec *s = &x->rec[x->nrec];
                 int on = x->c.final_s - done < x->c.final_on_s ? x->c.final_s - done : x->c.final_on_s;
                 run_step(x, sug, on, ++cyc, total, 1, s);

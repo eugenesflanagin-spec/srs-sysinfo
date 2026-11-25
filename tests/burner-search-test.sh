@@ -20,7 +20,7 @@
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 set -u
-SRS=${1:-}; BIN=${2:-}; SHIM=${3:-}
+SRS=${1:-}; BIN=${2:-${BURNERD_TEST_BIN:-}}; SHIM=${3:-${FAKE_SYSFS_SO:-}}
 [ -x "$SRS" ] && [ -x "$BIN" ] && [ -f "$SHIM" ] || { echo "usage: $0 SYSREPORT-SEARCH SRS-BURNERD-TEST-BUILD FAKE-SYSFS.SO"; exit 2; }
 abs() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
 SRS=$(abs "$SRS"); BIN=$(abs "$BIN"); SHIM=$(abs "$SHIM")
@@ -225,6 +225,7 @@ waitfree && [ "$(vo)" = "0mV" ] && ok "killed -9 mid-step: SRS's GPU service put
 nice -n 19 "$SRS" burner search undervolt --plan --start -30 --to -80 >"$TMP/p.out" 2>&1
 grep -q "values (2): -30, -40 mV" "$TMP/p.out" && grep -q "a step at -50 mV never finished" "$TMP/p.out" && ok "the next search stops one step above the step that never finished (-30, -40)" || { bad "plan after the crash"; cat "$TMP/p.out"; }
 [ -f "$XDG_STATE_HOME/srs/burner-crash-undervolt-0000-03-00.0.json" ] && [ ! -e "$XDG_STATE_HOME/srs/burner-step-0000-03-00.0.json" ] && ok "  ... the marker became the card's note (it lasts until forgotten)" || bad "  ... crash note"
+"$SRS" burner status 2>/dev/null | grep -q "Last Search.*did not finish: the step at -50 mV was running" && ok "  ... burner status says so (Last Search)" || bad "  ... burner status: $("$SRS" burner status 2>&1 | grep -i search)"
 nice -n 19 "$SRS" burner search undervolt --plan --start -50 --to -80 >"$TMP/p.out" 2>&1; rc=$?
 [ $rc = 2 ] && grep -q "never finished" "$TMP/p.out" && ok "  ... a search that would start at it is refused" || { bad "  ... start at the crash: exit $rc"; cat "$TMP/p.out"; }
 "$SRS" burner search forget-crash --yes >"$TMP/f.out" 2>&1 && grep -q "NOT proven safe" "$TMP/f.out" && ok "forget-crash: warned (not proven safe), forgotten" || { bad "forget-crash"; cat "$TMP/f.out"; }

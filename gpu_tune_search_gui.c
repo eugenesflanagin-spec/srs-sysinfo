@@ -636,10 +636,11 @@ static void on_destroy(GtkWidget *w, gpointer d)
     sgui *S = d;
     (void)w;
     S->dead = 1;
+    g_sscript = NULL;   /* (tests) the script's timer stops before it could touch the freed page */
     if (S->timer) { g_source_remove(S->timer); S->timer = 0; }
     g_object_unref(S->steps);
     g_object_unref(S->hist);
-    g_idle_add(free_idle, S);   /* the search itself goes on: it is its own process */
+    g_timeout_add(200, free_idle, S);   /* (after its last dialog); the search itself goes on: it is its own process */
 }
 
 static GtkWidget *tview(GtkListStore *m, const char *const *names, int n)

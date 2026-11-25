@@ -60,6 +60,9 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
     if (c->final_s && (c->final_on_s < 1 || c->final_on_s > 3600 || c->final_off_s < 0 || c->final_off_s > 600)) {
         snprintf(why, n, "the final check's load and pause must be 1 to 3600 and 0 to 600 seconds"); return -1;
     }
+    if (c->final_s && (c->final_s + c->final_on_s - 1) / c->final_on_s > 60) {
+        snprintf(why, n, "the final check would need more than 60 load cycles: make each load longer"); return -1;
+    }
     /* the deepest value SRS's GPU service writes: its floor, never past the driver's own range */
     hard = a->dir < 0 ? (b->driver_lo > b->floor ? b->driver_lo : b->floor) : (b->driver_hi < b->floor ? b->driver_hi : b->floor);
     /* the default stop: never past the suggested floor (-110 mV), whatever the service's floor allows */
