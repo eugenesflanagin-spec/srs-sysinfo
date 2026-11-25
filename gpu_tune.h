@@ -81,6 +81,9 @@ typedef struct {
     int svc_start[GTV_N];
     char svc_session[16];           /* the card's tuning session: "none", "yours" (this user's), "other", "returning" */
     int svc_reset_wait_s;           /* the kernel reported a reset of this card: changes wait this long (0 = none) */
+    char svc_auto_return[16];       /* would a tuning session begun now have its automatic return: "yes", "test-anyway" (only
+                                       when begun with "test anyway"), "no" (svc_auto_why says why), "" = not known */
+    char svc_auto_why[1200];
     /* LACT's saved values for this card: the active profile, else the base section */
     int lact_have;
     int lact_vo, lact_sclk, lact_mclk_max, lact_cap_w;
@@ -102,6 +105,8 @@ typedef struct {
     /* 3.0 phase 5: the open tuning session (one at a time), the last automatic return, the reset watch */
     int sess_have, sess_yours, sess_owner, sess_age_s, sess_timeout_s, sess_quiet_s, sess_return_in_s;
     char sess_state[16], sess_pci[16];   /* "open", "given-up", "return-due", "returning" */
+    int sess_auto_return, sess_override, sess_tries, sess_gives_up_s;   /* begun without an automatic return: auto_return 0 */
+    char sess_auto_why[400], sess_wait_why[600];   /* why it has none; what the return waits for (tries > 0) */
     int ret_have, ret_ok, ret_ago_s;
     char ret_pci[16], ret_msg[1600];
     int rw_listening, rw_quiet_s;
@@ -203,12 +208,16 @@ int  gtune_start_get(const gtune_gpu *g, int v[GTV_N]);
 int  gtune_events(FILE *f, int json, const char *pci);
 /* the window's tuning session (3.0 phase 5). begin: before the first change (0 = open; 1 = refused, msg says why in the
    service's words; 2 = not sent); heartbeat: every 5 s (0 = still open; 1 = the service ended it - msg says how, open
-   is 0 then); end: restore_start 0 = keep the card as it is, 1 = the session's start values back (0 = done) */
+   is 0 then); end: restore_start 0 = keep the card as it is, 1 = the session's start values back (0 = done).
+   begin's override_lact: LACT runs and the user ticked "Test anyway" (the return then uses it too); accept_no_return:
+   the user typed that this session may have no automatic return (the service refuses the session without it then:
+   "no-auto-return") */
 typedef struct {
     int open;
-    char token[40], pci[16], code[32], msg[1700];
+    int no_return;                  /* begun without an automatic return (accept_no_return): the window says so plainly */
+    char token[40], pci[16], code[32], msg[1700], no_return_why[600];
 } gtune_session;
-int  gtune_session_begin(const gtune_status *st, int idx, gtune_session *s);
+int  gtune_session_begin(const gtune_status *st, int idx, gtune_session *s, int override_lact, int accept_no_return);
 int  gtune_session_heartbeat(const gtune_status *st, gtune_session *s);
 int  gtune_session_end(const gtune_status *st, gtune_session *s, int restore_start);
 /* the LACT fingerprint: before a change, a copy of LACT's settings file (only when it differs from the last copy of this

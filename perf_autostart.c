@@ -8,11 +8,14 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define DE "Desktop Entry"
@@ -297,6 +300,96 @@ static void backup_once(const char *path)
     g_free(bak);
 }
 
+/* ------------------------------------------------------------------ running programs (see perf_autostart.h) */
+
+#define AS_SYSTEMCTL_MS 10000      /* systemctl --user answers in well under a second; a hung user manager is cut off here */
+
+gboolean srs_spawn_bounded(char **argv, GSpawnFlags flags, int ms, char **out, char **err, int *wait_status, GError **error)
+{
+    GPid pid;
+    int fd[2] = { -1, -1 }, st = 0, done = 0, quiet_err = (flags & G_SPAWN_STDERR_TO_DEV_NULL) != 0;
+    GString *buf[2];
+    gint64 end = g_get_monotonic_time() + (gint64)ms * 1000;
+    if (out) *out = NULL;
+    if (err) *err = NULL;
+    if (!g_spawn_async_with_pipes(NULL, argv, NULL, (flags | G_SPAWN_DO_NOT_REAP_CHILD) & ~(GSpawnFlags)G_SPAWN_STDOUT_TO_DEV_NULL, NULL, NULL, &pid,
+                                  NULL, &fd[0], quiet_err ? NULL : &fd[1], error)) return FALSE;
+    buf[0] = g_string_new(NULL);
+    buf[1] = g_string_new(NULL);
+    while (fd[0] >= 0 || fd[1] >= 0) {   /* read until both pipes close, or the time is up */
+        struct pollfd pf[2];
+        int n = 0, k, left = (int)((end - g_get_monotonic_time()) / 1000);
+        if (left <= 0) break;
+        for (k = 0; k < 2; k++) if (fd[k] >= 0) { pf[n].fd = fd[k]; pf[n].events = POLLIN; pf[n].revents = 0; n++; }
+        if (poll(pf, (nfds_t)n, left) < 0 && errno != EINTR) break;
+        for (k = 0; k < n; k++) if (pf[k].revents) {
+            char b[4096];
+            ssize_t r = read(pf[k].fd, b, sizeof b);
+            int which = pf[k].fd == fd[0] ? 0 : 1;
+            if (r > 0) g_string_append_len(buf[which], b, r);
+            else if (r == 0 || (errno != EINTR && errno != EAGAIN)) { close(fd[which]); fd[which] = -1; }
+        }
+    }
+    for (;;) {   /* the pipes closed (or the time is up): wait for the program within what is left */
+        pid_t r = waitpid(pid, &st, WNOHANG);
+        if (r == pid) { done = 1; break; }
+        if (r < 0 && errno != EINTR) { st = 0; done = 1; break; }
+        if (g_get_monotonic_time() >= end) break;
+        g_usleep(10000);
+    }
+    if (fd[0] >= 0) close(fd[0]);
+    if (fd[1] >= 0) close(fd[1]);
+    if (!done) {
+        kill(pid, SIGKILL);
+        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) ;
+    }
+    g_spawn_close_pid(pid);
+    if (out) *out = g_string_free(buf[0], FALSE); else g_string_free(buf[0], TRUE);
+    if (err) *err = g_string_free(buf[1], FALSE); else g_string_free(buf[1], TRUE);
+    if (!done) {
+        g_set_error(error, G_SPAWN_ERROR, G_SPAWN_ERROR_FAILED, "%s did not end within %d s and was stopped", argv[0], ms / 1000);
+        return FALSE;
+    }
+    if (wait_status) *wait_status = st;
+    return TRUE;
+}
+
+typedef struct {
+    char **argv;
+    GSpawnFlags flags;
+    char *out, *err;
+    int st;
+    gboolean ok;
+    GError *ge;
+    gint done;
+} as_pump;
+
+static gpointer pump_run(gpointer d)
+{
+    as_pump *p = d;
+    p->ok = g_spawn_sync(NULL, p->argv, NULL, p->flags, NULL, NULL, &p->out, &p->err, &p->st, &p->ge);
+    g_atomic_int_set(&p->done, 1);
+    g_main_context_wakeup(NULL);   /* the waiting loop below looks at done again */
+    return NULL;
+}
+
+gboolean srs_spawn_pumped(char **argv, GSpawnFlags flags, char **out, char **err, int *wait_status, GError **error)
+{
+    as_pump p;
+    GThread *t;
+    memset(&p, 0, sizeof p);
+    p.argv = argv;
+    p.flags = flags;
+    if (!(t = g_thread_try_new("srs-spawn", pump_run, &p, error))) return FALSE;
+    while (!g_atomic_int_get(&p.done)) g_main_context_iteration(NULL, TRUE);   /* timers (the heartbeat) and drawing go on */
+    g_thread_join(t);
+    if (out) *out = p.out; else g_free(p.out);
+    if (err) *err = p.err; else g_free(p.err);
+    if (wait_status) *wait_status = p.st;
+    if (p.ge) g_propagate_error(error, p.ge);
+    return p.ok;
+}
+
 /* ------------------------------------------------------------------ systemctl */
 
 static gboolean run_systemctl(const char *const *args, char **out, char **err)
@@ -310,7 +403,7 @@ static gboolean run_systemctl(const char *const *args, char **out, char **err)
     g_ptr_array_add(av, (gpointer)(bin && *bin ? bin : "systemctl"));
     for (int i = 0; args[i]; i++) g_ptr_array_add(av, (gpointer)args[i]);
     g_ptr_array_add(av, NULL);
-    ok = g_spawn_sync(NULL, (char **)av->pdata, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, &o, &e, &st, &ge);
+    ok = srs_spawn_bounded((char **)av->pdata, G_SPAWN_SEARCH_PATH, AS_SYSTEMCTL_MS, &o, &e, &st, &ge);   /* never blocks the GUI for long */
     if (!ok) { set_err(err, "Cannot run systemctl: %s", ge ? ge->message : "?"); if (ge) g_error_free(ge); }
     else if (!g_spawn_check_wait_status(st, NULL)) {
         g_strstrip(e);

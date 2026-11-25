@@ -844,6 +844,26 @@ EOF
         printf 'dump\nquit\n' >"$TMP/script-reset"
         gui reset
         has "$TMP/gui-reset.log" "The GPU was just reset" "a GPU reset a moment ago: the page says changes wait"
+        # no automatic return possible (Fable review 2026-11-25): the floor is now above the card's -60 mV, so the service could
+        # not put -60 mV back. The page says so before any change; the first Apply asks for NO RETURN typed, else nothing is sent
+        svc_stop; : >"$TMP/uevents"; : >"$WLOG"
+        printf 'voltage_floor_mv = -50\n' >| "$TMP/etc/limits.conf"; chmod 644 "$TMP/etc/limits.conf"
+        ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 SRS_BURNERD_CONFIG=$CONF SRS_BURNERD_STATE=$TMP/state SRS_BURNERD_TEST_UEVENTS=$TMP/uevents \
+            SRS_BURNERD_TEST_HEARTBEAT_MS=7000 SRS_BURNERD_TEST_QUIET_MS=1500 LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$R" FAKE_SYSFS_LOG="$WLOG" "$BD" >>"$TMP/burnerd.log" 2>&1 & DPID=$!
+        for i in $(seq 1 100); do [ -S "$SOCK" ] && break; sleep 0.05; done
+        sleep 1.6
+        printf 'dump\nset voltage -40\nclick apply\ndialog\ndialog-press Apply -40 mV\ndialog\ndialog-press Go on without automatic return\ndialog-press Cancel\ndump\nquit\n' >"$TMP/script-noret0"
+        gui noret0
+        has "$TMP/gui-noret0.log" "session-line: No automatic return for this card now" "no automatic return possible: the page says so before any change"
+        has "$TMP/gui-noret0.log" "If this window stops answering, the card is NOT put back" "the first Apply opens the \"No automatic return\" question"
+        has "$TMP/gui-noret0.log" "dialog-press: the button is greyed" "... its Go on button stays greyed until NO RETURN is typed"
+        [ -z "$(cut -f2 "$WLOG" | paste -sd'|')" ] && S status --json 2>/dev/null | python3 -I -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)["session"] is None else 1)' \
+            && ok "... Cancel: no session begun, nothing written" || bad "cancelled no-return: $(cut -f2 "$WLOG" | paste -sd'|')"
+        printf 'set voltage -40\nclick apply\ndialog\ndialog-press Apply -40 mV\ndialog-type 0 NO RETURN\ndialog-press Go on without automatic return\ndialog-press Close\ndump\nquit\n' >"$TMP/script-noret1"
+        gui noret1
+        has "$TMP/gui-noret1.log" "session-line: Tuning session: open WITHOUT an automatic return (you typed NO RETURN)" "typed NO RETURN: the session is begun without an automatic return, and the page says so plainly"
+        [ "$(cut -f2 "$WLOG" | paste -sd'|')" = "vo -40|c" ] && ok "... and the change was made (vo -40, c)" || bad "no-return change: $(cut -f2 "$WLOG" | paste -sd'|')"
+        rm -f "$TMP/etc/limits.conf"
         grep -q BLOCKED "$WLOG" && bad "a real /sys path was opened for writing" || ok "no real /sys path was opened for writing"
         svc_stop
     else echo "  skip  the killed-window run (BURNERD_TEST_BIN and FAKE_SYSFS_SO not given)"; fi

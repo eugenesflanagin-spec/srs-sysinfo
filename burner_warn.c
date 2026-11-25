@@ -268,9 +268,15 @@ static const struct { const char *code, *words; } refusals[] = {
     { "busy", "Another change to a graphics card is still in progress. Try again in a moment." },
     { "session-active", "Another tuning session is open on this card: another SRS window (or a search) is changing it, and only it may "
                         "change the card now. Change it there or close it. Right after a window crashed, wait until its start values are "
-                        "back (about 35 s; burner status shows it)." },
-    { "session-returning", "A window that was tuning this card stopped answering, and SRS's GPU service is about to put back the values "
-                           "the card had when it began. Wait a moment, then look at the card again." },
+                        "back (about 35 s, longer while the service cannot write them: LACT runs, the card sleeps, a GPU reset - at most "
+                        "1 hour; burner status shows it)." },
+    { "session-returning", "A window that was tuning this card stopped answering, and SRS's GPU service is about to put back what the "
+                           "driver's table showed when it began (or waits until it can: LACT runs, the card sleeps, a GPU reset - at most "
+                           "1 hour). Wait, then look at the card again (burner status shows it)." },
+    { "no-auto-return", "If this window stopped answering, SRS's GPU service could NOT put this card's values back by itself: its own "
+                        "checks would refuse them (a value outside SRS's limits, or one in the driver's table that a commit would carry). "
+                        "SRS asks you to confirm that before the first change (type NO RETURN)." },
+    { "state-unwritable", "SRS's GPU service could not write to its state folder (a full or read-only disk?), so it wrote nothing." },
     { "no-session", "SRS's GPU service has ended this window's tuning session (it did not answer in time, or the start values were put "
                     "back). Nothing was changed; the next change begins a new session." },
     { "not-yours", "That tuning session belongs to another user." },

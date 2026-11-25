@@ -31,6 +31,7 @@
 #include "gpu_tune_gui.h"
 #include "gui_ir.h"
 #include "ir.h"
+#include "perf_autostart.h"   /* srs_spawn_bounded / srs_spawn_pumped */
 #include "perf_tray.h"
 #include "tblsort.h"
 #include "perf_view.h"
@@ -1681,12 +1682,15 @@ static void acpi_eval_dialog(void)
             if (!(copy = root_helper_copy(helper))) { for (i = 4; argv[i]; i++) g_free(argv[i]); gtk_label_set_text(GTK_LABEL(out), "Could not copy srs-root out of the AppImage."); continue; }
             argv[1] = copy;
         }
-        if (g_spawn_sync(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, &so, &se, &st, NULL)) {
+        gtk_widget_set_sensitive(d, FALSE);   /* the password prompt may take a while: the main loop keeps turning (the GPU tuning
+                                                 session's heartbeat), and this dialog cannot be used twice meanwhile */
+        if (srs_spawn_pumped(argv, G_SPAWN_SEARCH_PATH, &so, &se, &st, NULL)) {
             char res[1200];
             snprintf(res, sizeof res, "%s%s", so && *so ? so : "", se && *se ? se : "");
             g_strstrip(res);
             gtk_label_set_text(GTK_LABEL(out), *res ? res : (st ? "cancelled or failed" : "(no result)"));
         } else gtk_label_set_text(GTK_LABEL(out), "pkexec could not be started");
+        gtk_widget_set_sensitive(d, TRUE);
         for (i = 4; argv[i]; i++) g_free(argv[i]);
         if (copy) { char *dir = g_path_get_dirname(copy); g_unlink(copy); g_rmdir(dir); g_free(dir); g_free(copy); }
         g_free(so); g_free(se);
@@ -5041,7 +5045,7 @@ static int bootroot_on(void)
     char *unit = bootroot_unit(), *out = NULL;
     char *argv[] = { "systemctl", "is-enabled", unit, NULL };
     int on = 0;
-    if (g_spawn_sync(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, &out, NULL, NULL, NULL))
+    if (srs_spawn_bounded(argv, G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL, 10000, &out, NULL, NULL, NULL))
         on = out && !strncmp(out, "enabled", 7);
     g_free(out);
     g_free(unit);
@@ -5054,15 +5058,22 @@ static int bootroot_available(void)
            g_file_test("/etc/systemd/system/srs-root@.service", G_FILE_TEST_EXISTS);
 }
 
-/* One pkexec prompt; enabling also collects now (--no-block: don't wait for it). */
+/* One pkexec prompt; enabling also collects now (--no-block: don't wait for it). The main loop keeps turning while the
+   password prompt waits (the GPU tuning session's heartbeat); a second click meanwhile is refused (0: the tick goes back) */
 static int bootroot_set(int on)
 {
-    char *unit = bootroot_unit();
-    char *en[] = { "pkexec", "systemctl", "enable", "--now", "--no-block", unit, NULL };
-    char *dis[] = { "pkexec", "systemctl", "disable", unit, NULL };
+    static int running;
+    char *unit, *en[7], *dis[5];
     int status = -1;
-    gboolean ok = g_spawn_sync(NULL, on ? en : dis, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL, &status, NULL);
+    gboolean ok;
+    if (running) return 0;
+    running = 1;
+    unit = bootroot_unit();
+    en[0] = "pkexec"; en[1] = "systemctl"; en[2] = "enable"; en[3] = "--now"; en[4] = "--no-block"; en[5] = unit; en[6] = NULL;
+    dis[0] = "pkexec"; dis[1] = "systemctl"; dis[2] = "disable"; dis[3] = unit; dis[4] = NULL;
+    ok = srs_spawn_pumped(on ? en : dis, G_SPAWN_SEARCH_PATH, NULL, NULL, &status, NULL);
     g_free(unit);
+    running = 0;
     return ok && g_spawn_check_wait_status(status, NULL);
 }
 

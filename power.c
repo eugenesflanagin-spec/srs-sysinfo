@@ -18,6 +18,7 @@
 #include "power_model.h"
 #include "power_src.h"
 #include "power_rates.h"
+#include "perf_autostart.h"   /* srs_spawn_bounded */
 
 #include <errno.h>
 #include <fcntl.h>
@@ -2302,7 +2303,8 @@ static int bg_installed(void)
 static int run_cmd(const char *const argv[], char **out)
 {
     int st = -1;
-    if (!g_spawn_sync(NULL, (char **)argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, out, NULL, &st, NULL)) return -1;
+    /* systemctl --user: at most 10 s, never long enough to stall the GUI's main loop (perf_autostart.h) */
+    if (!srs_spawn_bounded((char **)argv, G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL, 10000, out, NULL, &st, NULL)) return -1;
     return st;
 }
 

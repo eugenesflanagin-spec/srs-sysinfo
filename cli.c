@@ -1684,8 +1684,9 @@ static int burner_change(gtune_status *st, int idx, bp_want *w, int yes, char co
     if (!gtune_can_write(st, idx, why, sizeof why)) { fprintf(stderr, "burner %s: nothing can be changed now: %s\nNothing was sent.\n", cmd, why); return 2; }
     if (!strcmp(g->svc_session, "yours")) {   /* 3.0 phase 5: a window (or search) of this user holds the card's tuning session */
         fprintf(stderr, "burner %s: an SRS window (or a search) of yours holds a tuning session on this card, so only it may change the card\n"
-                        "now - or one that closed unexpectedly a moment ago, whose start values SRS's GPU service puts back within\n"
-                        "about 35 s (burner status shows it). Change it there, or close that window first. Nothing was sent.\n", cmd);
+                        "now - or one that closed unexpectedly a moment ago, whose start values SRS's GPU service puts back after\n"
+                        "the quiet wait (about 35 s; longer while it cannot write them: LACT runs, the card sleeps, a GPU reset - at\n"
+                        "most 1 hour; burner status shows it). Change it there, or close that window first. Nothing was sent.\n", cmd);
         return 2;
     }
     if (!w->reset) {   /* every named OverDrive value is sent, also one the card's file shows already: the file shows the

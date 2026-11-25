@@ -111,4 +111,15 @@ typedef struct { char *id, *name, *exec, *icon, *comment; } as_app;
 GPtrArray *as_apps(void);          /* as_app*, sorted by name */
 void as_app_free(as_app *a);
 
+/* Running a program from the GUI without stalling its main loop for long (3.0 phase 5: SRS Burner's window sends its
+ * tuning session's heartbeat from the main loop, and SRS's GPU service puts the card back after 20 s without one, so
+ * nothing may block that loop for that long - design 7.v item 12b, decided 2026-11-25):
+ *   srs_spawn_bounded  as g_spawn_sync, but the program is killed after ms (it then fails with "did not end within N s"):
+ *                      for programs that answer by themselves (systemctl --user), so the loop waits at most ms;
+ *   srs_spawn_pumped   as g_spawn_sync, run in a thread while the caller's thread keeps the main loop turning: for a
+ *                      program that waits for a person (pkexec's password prompt). The CALLER must keep its own
+ *                      controls from being used meanwhile (the loop dispatches everything: clicks, timers). */
+gboolean srs_spawn_bounded(char **argv, GSpawnFlags flags, int ms, char **out, char **err, int *wait_status, GError **error);
+gboolean srs_spawn_pumped(char **argv, GSpawnFlags flags, char **out, char **err, int *wait_status, GError **error);
+
 #endif

@@ -389,6 +389,16 @@ static void svc_read(gtune_status *st, int wake)
             js_num(js_key(ss, "heartbeat_timeout_s"), &sv->sess_timeout_s);
             js_num(js_key(ss, "quiet_wait_s"), &sv->sess_quiet_s);
             js_num(js_key(ss, "return_in_s"), &sv->sess_return_in_s);
+            {
+                const char *ar = js_key(ss, "auto_return");
+                sv->sess_auto_return = !ar || js_true(ar);   /* (an older service: always) */
+            }
+            js_text(js_key(ss, "auto_return_why"), sv->sess_auto_why, sizeof sv->sess_auto_why);
+            sv->sess_override = js_true(js_key(ss, "override_lact"));
+            js_num(js_key(ss, "return_tries"), &sv->sess_tries);
+            if (sv->sess_tries == GTN_NONE) sv->sess_tries = 0;
+            js_text(js_key(ss, "return_waits_for"), sv->sess_wait_why, sizeof sv->sess_wait_why);
+            js_num(js_key(ss, "return_gives_up_in_s"), &sv->sess_gives_up_s);
         }
         if (lr && *js_ws(lr) == '{') {
             sv->ret_have = 1;
@@ -459,6 +469,8 @@ static void svc_read(gtune_status *st, int wake)
                     js_num(js_key(sv5, "power_limit_w"), &u->svc_start[GTV_POWER]);
                 }
                 js_text(js_key(e, "session"), u->svc_session, sizeof u->svc_session);
+                js_text(js_key(e, "auto_return"), u->svc_auto_return, sizeof u->svc_auto_return);
+                js_text(js_key(e, "auto_return_why"), u->svc_auto_why, sizeof u->svc_auto_why);
                 js_num(js_key(e, "reset_wait_s"), &u->svc_reset_wait_s);
                 if (u->svc_reset_wait_s == GTN_NONE || u->svc_reset_wait_s < 0) u->svc_reset_wait_s = 0;
             }
@@ -717,7 +729,8 @@ int gtune_can_write(const gtune_status *st, int idx, char *why, size_t n)
                  sv->sess_owner == GTN_NONE ? -1 : sv->sess_owner);
     else if (!strcmp(g->svc_session, "returning"))
         snprintf(why, n, "SRS's GPU service is putting the start values of a tuning session whose window stopped answering back on this card "
-                         "(after the quiet wait); nothing else can be changed until then");
+                         "(after the quiet wait - or later, while it cannot write them: LACT runs, the card sleeps, a GPU reset; at most "
+                         "1 hour); nothing else can be changed until then");
     else if (g->svc_reset_wait_s > 0)
         snprintf(why, n, "the GPU was just reset: SRS's GPU service changes nothing on this card until the kernel has reported no reset for "
                          "15 s (%d s left)", g->svc_reset_wait_s);
@@ -806,14 +819,31 @@ static void render_session(srs_out *o, const gtune_status *st, int idx)
         so_kvf(o, "  How It Was", C_VALUE, "%s (right before SRS's first change since the PC started; Go back to how it was)", b);
     } else so_kv(o, "  How It Was", C_VALUE, "SRS has not changed this card since the PC started");
     if (!strcmp(g->svc_session, "yours") || !strcmp(g->svc_session, "other"))
-        so_kvf(o, "  Tuning Session", C_ORANGE, "open (%s, %d s): if its window or search stops answering for %d s, the GPU service puts back the "
-                                                "values the card had when the session began, after a %d s quiet wait", !strcmp(g->svc_session, "yours") ?
-               "this user's" : "another user's", sv->sess_age_s == GTN_NONE ? 0 : sv->sess_age_s, sv->sess_timeout_s == GTN_NONE ? 20 : sv->sess_timeout_s,
-               sv->sess_quiet_s == GTN_NONE ? 15 : sv->sess_quiet_s);
-    else if (!strcmp(g->svc_session, "returning"))
-        so_kvf(o, "  Tuning Session", C_ORANGE, "given up (its window or search stopped answering): the GPU service puts its start values back in about "
-                                                "%d s", sv->sess_return_in_s == GTN_NONE ? 0 : sv->sess_return_in_s);
-    else so_kv(o, "  Tuning Session", C_VALUE, "none open");
+    {
+        if ((!strcmp(g->svc_session, "yours") || !strcmp(g->svc_session, "other")) && !sv->sess_auto_return)
+            so_kvf(o, "  Tuning Session", C_RED, "open (%s, %d s) WITHOUT an automatic return (the user confirmed it): %s", !strcmp(g->svc_session, "yours") ?
+                   "this user's" : "another user's", sv->sess_age_s == GTN_NONE ? 0 : sv->sess_age_s, sv->sess_auto_why);
+        else if (!strcmp(g->svc_session, "yours") || !strcmp(g->svc_session, "other"))
+            so_kvf(o, "  Tuning Session", C_ORANGE, "open (%s, %d s): if its window or search stops answering for %d s, the GPU service tries to put back "
+                                                    "what the driver's table showed when the session began, after a %d s quiet wait, through all its checks%s",
+                   !strcmp(g->svc_session, "yours") ? "this user's" : "another user's", sv->sess_age_s == GTN_NONE ? 0 : sv->sess_age_s,
+                   sv->sess_timeout_s == GTN_NONE ? 20 : sv->sess_timeout_s, sv->sess_quiet_s == GTN_NONE ? 15 : sv->sess_quiet_s,
+                   sv->sess_override ? " (with \"test anyway\": LACT runs)" : "");
+        else if (!strcmp(g->svc_session, "returning") && sv->sess_tries > 0)
+            so_kvf(o, "  Tuning Session", C_ORANGE, "given up (its window or search stopped answering); its start values could not be put back yet "
+                                                    "(%s). Nothing was written; the GPU service tries again after each quiet wait, for %d s more at most",
+                   sv->sess_wait_why, sv->sess_gives_up_s == GTN_NONE ? 0 : sv->sess_gives_up_s);
+        else if (!strcmp(g->svc_session, "returning"))
+            so_kvf(o, "  Tuning Session", C_ORANGE, "given up (its window or search stopped answering): the GPU service puts its start values back in about "
+                                                    "%d s", sv->sess_return_in_s == GTN_NONE ? 0 : sv->sess_return_in_s);
+        else so_kv(o, "  Tuning Session", C_VALUE, "none open");
+    }
+    if (!strcmp(g->svc_auto_return, "no"))
+        so_kvf(o, "  Automatic Return", C_ORANGE, "NOT possible now for a new tuning session (the window asks you to confirm it): %s", g->svc_auto_why);
+    else if (!strcmp(g->svc_auto_return, "test-anyway"))
+        so_kv(o, "  Automatic Return", C_VALUE, "only for a session begun with \"test anyway\" (LACT runs)");
+    else if (!strcmp(g->svc_auto_return, "yes"))
+        so_kv(o, "  Automatic Return", C_VALUE, "possible: a tuning session's start values could be put back through every check");
     if (sv->ret_have && !strcmp(sv->ret_pci, g->pci))
         so_kvf(o, "  Last Automatic Return", sv->ret_ok ? C_GREEN : C_RED, "%s%s (%d min ago)", sv->ret_ok ? "" : "FAILED, CHECK THE CARD: ",
                sv->ret_msg, sv->ret_ago_s == GTN_NONE ? 0 : sv->ret_ago_s / 60);
@@ -1139,8 +1169,14 @@ static void json_card(FILE *f, const gtune_status *st, int idx)
         j_int(f, "owner_uid", sv->sess_owner); fputc(',', f);
         j_int(f, "age_s", sv->sess_age_s); fputc(',', f);
         j_int(f, "return_in_s", sv->sess_return_in_s);
+        fprintf(f, ",\"auto_return\":%s,\"override_lact\":%s,", sv->sess_auto_return ? "true" : "false", sv->sess_override ? "true" : "false");
+        j_int(f, "return_tries", sv->sess_tries); fputc(',', f);
+        j_kstr(f, "return_waits_for", sv->sess_wait_why);
         fputc('}', f);
     } else fputs("null", f);
+    fputs(",\"auto_return\":", f);
+    if (g->svc_auto_return[0]) { j_str(f, g->svc_auto_return); fputc(',', f); j_kstr(f, "auto_return_why", g->svc_auto_why); }
+    else fputs("null,\"auto_return_why\":null", f);
     fputs(",\"last_return\":", f);
     if (sv->ret_have && !strcmp(sv->ret_pci, g->pci)) {
         fprintf(f, "{\"ok\":%s,", sv->ret_ok ? "true" : "false");
@@ -1782,7 +1818,7 @@ static int sess_ask(const gtune_status *st, gtune_session *s, const char *req, i
     return 0;
 }
 
-int gtune_session_begin(const gtune_status *st, int idx, gtune_session *s)
+int gtune_session_begin(const gtune_status *st, int idx, gtune_session *s, int override_lact, int accept_no_return)
 {
     const gtune_gpu *g = idx >= 0 && idx < st->ngpu ? &st->gpu[idx] : NULL;
     char req[400], *line;
@@ -1790,10 +1826,16 @@ int gtune_session_begin(const gtune_status *st, int idx, gtune_session *s)
     memset(s, 0, sizeof *s);
     if (!g) { snprintf(s->code, sizeof s->code, "no-card"); snprintf(s->msg, sizeof s->msg, "no graphics card"); return 2; }
     snprintf(req, sizeof req, "{\"method\":\"tuning_session_begin\",\"pci\":\"%s\",\"vendor_id\":\"0x%04x\",\"device_id\":\"0x%04x\","
-             "\"subsystem_vendor_id\":\"0x%04x\",\"subsystem_device_id\":\"0x%04x\"}\n", g->pci, g->vendor_id & 0xffff, g->device_id & 0xffff,
-             g->sub_vendor & 0xffff, g->sub_device & 0xffff);
+             "\"subsystem_vendor_id\":\"0x%04x\",\"subsystem_device_id\":\"0x%04x\"%s%s}\n", g->pci, g->vendor_id & 0xffff, g->device_id & 0xffff,
+             g->sub_vendor & 0xffff, g->sub_device & 0xffff, override_lact ? ",\"override_lact\":true" : "",
+             accept_no_return ? ",\"accept_no_return\":true" : "");
     if ((rc = sess_ask(st, s, req, BD_WRITE_WAIT_MS, &line))) return rc;
     js_text(js_key(js_key(line, "result"), "session"), s->token, sizeof s->token);
+    {
+        const char *ar = js_key(js_key(line, "result"), "auto_return");
+        s->no_return = ar && !js_true(ar);
+        if (s->no_return) js_text(js_key(js_key(line, "result"), "auto_return_why"), s->no_return_why, sizeof s->no_return_why);
+    }
     free(line);
     if (strlen(s->token) != 32 || strspn(s->token, "0123456789abcdef") != 32) {
         snprintf(s->code, sizeof s->code, "bad-request");

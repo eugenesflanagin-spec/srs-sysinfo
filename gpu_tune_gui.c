@@ -372,6 +372,7 @@ typedef struct {
     char out[2000];
     gtune_session sess;       /* the window's session (begun here before its first change) */
     int began;                /* the session was begun by this job */
+    int no_return_ok;         /* the user typed NO RETURN: the session may be begun without an automatic return */
 } job;
 
 static gboolean job_done(gpointer p)
@@ -437,7 +438,7 @@ static gpointer job_run(gpointer p)
         /* 3.0 phase 5: every change of the window belongs to its tuning session, begun before the first one. If the window
            dies, SRS's GPU service puts the values the card had then back by itself. No session = nothing is sent */
         if (!j->sess.open) {
-            int b = gtune_session_begin(j->st, j->idx, &j->sess);
+            int b = gtune_session_begin(j->st, j->idx, &j->sess, j->w.override_lact, j->no_return_ok);
             if (b) {
                 memset(&j->r, 0, sizeof j->r);
                 snprintf(j->r.code, sizeof j->r.code, "%s", j->sess.code[0] ? j->sess.code : "no-service");
@@ -492,11 +493,12 @@ static void session_keep(bgui *G)
     if (!registered) { registered = 1; atexit(end_at_exit); }
 }
 
-static void start_job(bgui *G, const bp_want *w, int lact)
+static void start_job(bgui *G, const bp_want *w, int lact, int no_return_ok)
 {
     job *j = g_new0(job, 1);
     GThread *t;
     j->G = G;
+    j->no_return_ok = no_return_ok;
     j->sess = G->S;
     j->st = g_malloc(sizeof *G->st);
     memcpy(j->st, G->st, sizeof *G->st);
@@ -819,17 +821,32 @@ static void refresh(bgui *G)
         can = 0;
         gtk_label_set_text(GTK_LABEL(G->why), "Nothing can be changed now: another SRS window of yours (or a search) holds a tuning session on "
                                               "this card - or one that closed unexpectedly a moment ago, whose start values SRS's GPU service "
-                                              "puts back within about 35 s. Change the card there, or close that window first.");
+                                              "puts back after the quiet wait (about 35 s; longer while it cannot write them: LACT runs, the "
+                                              "card sleeps, a GPU reset - at most 1 hour). Change the card there, or close that window first.");
     }
     gtk_widget_set_visible(G->why, !can);
     {   /* 3.0 phase 5: the session, the last automatic return, a reset a moment ago */
         char t[2400] = "";
         size_t l = 0;
         int warn = 0;
-        if (G->S.open) l += (size_t)snprintf(t + l, sizeof t - l, "Tuning session: open. If this window closes unexpectedly (a crash, a "
-                                             "freeze), SRS's GPU service puts back the values the card had at this window's first change, after "
-                                             "20 s without an answer and a 15 s quiet wait. Closing the window normally keeps the card as it is.");
+        if (G->S.open && G->S.no_return) {
+            l += (size_t)snprintf(t + l, sizeof t - l, "Tuning session: open WITHOUT an automatic return (you typed NO RETURN). If this window "
+                                  "closes unexpectedly, the card keeps what it was last set to: SRS's GPU service would try to put back what "
+                                  "the driver's table showed at this window's first change, but its checks refuse that now (%s).", G->S.no_return_why);
+            warn = 1;
+        } else if (G->S.open) l += (size_t)snprintf(t + l, sizeof t - l, "Tuning session: open. If this window closes unexpectedly (a crash, a "
+                                             "freeze, a logout), SRS's GPU service tries to put back what the driver's table showed at this "
+                                             "window's first change, after 20 s without an answer and a 15 s quiet wait - through all its checks "
+                                             "(%s). If it cannot write then (the card sleeps, a GPU reset%s), it tries again after each quiet wait, "
+                                             "for at most 1 hour. Closing the window normally keeps the card as it is.",
+                                             st->svc.sess_override ? "with \"Test anyway\", as this session began with it" : "not while LACT runs",
+                                             st->svc.sess_override ? "" : ", LACT runs");
         else if (G->ended[0]) { l += (size_t)snprintf(t + l, sizeof t - l, "%s", G->ended); warn = 1; }
+        else if (g && !strcmp(g->svc_auto_return, "no")) {
+            l += (size_t)snprintf(t + l, sizeof t - l, "No automatic return for this card now: if a window tuning it stopped answering, SRS's GPU "
+                                  "service could not put its values back (%s). Before the first change SRS asks you to type NO RETURN.", g->svc_auto_why);
+            warn = 1;
+        }
         if (g && st->svc.ret_have && !strcmp(st->svc.ret_pci, g->pci) && st->svc.ret_ago_s != GTN_NONE && st->svc.ret_ago_s < 3600 &&
             (!G->ended[0] || !strstr(G->ended, st->svc.ret_msg))) {
             l += (size_t)snprintf(t + l, sizeof t - l, "%sLast automatic return (%d min ago): %s%s", l ? "\n" : "", st->svc.ret_ago_s / 60,
@@ -939,6 +956,51 @@ static void on_show(GtkButton *b, gpointer d)
     dlg_run(G, dl);
 }
 
+/* "No automatic return" (Fable review 2026-11-25): the window's first change begins its tuning session, and the service
+   would have to put the card's values back by itself if the window died. When its own checks would refuse that now
+   (gpu_capabilities "auto_return": "no"), the user must type NO RETURN to go on; else nothing is sent. 1 = go on */
+#define BURNER_NO_RETURN_WORDS "NO RETURN"
+typedef struct { GtkWidget *ok, *entry; } noret_t;
+static void noret_check(GtkWidget *w, gpointer d)
+{
+    noret_t *u = d;
+    char *t = g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(u->entry))));   /* spaces around it do not count */
+    (void)w;
+    gtk_widget_set_sensitive(u->ok, !strcmp(t, BURNER_NO_RETURN_WORDS));
+    g_free(t);
+}
+static int no_return_ok(bgui *G, const char *why)
+{
+    GtkWidget *ok = NULL, *dl = dlg_new(G, "No automatic return", "_Go on without automatic return", &ok), *box = dlg_box(dl), *row;
+    noret_t u;
+    char *t;
+    int r;
+    heading(box, "If this window stops answering, the card is NOT put back", 1, 1);
+    t = g_strdup_printf("Normally, if this window crashes, freezes or is closed by a logout, SRS's GPU service puts back by itself what the "
+                        "driver's table showed at this window's first change. For this card it cannot do that now - its own checks would "
+                        "refuse it:\n- %s\n\nIf you go on and this window then dies, the card keeps whatever it was last set to. You can still "
+                        "go back by hand: \"Go back to how it was\", \"Go back to factory settings\" or LACT.", why && *why ? why : "(the service gave no reason)");
+    add_text(box, t, 0);
+    g_free(t);
+    u.ok = ok;
+    u.entry = gtk_entry_new();
+    gtk_entry_set_width_chars(GTK_ENTRY(u.entry), 12);
+    gtk_entry_set_activates_default(GTK_ENTRY(u.entry), TRUE);   /* Enter = the default = Cancel */
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    {
+        GtkWidget *q = lbl("Type " BURNER_NO_RETURN_WORDS " to go on:", 0, 0);
+        cls(q, "burner-orange", 1);
+        gtk_box_pack_start(GTK_BOX(row), q, FALSE, FALSE, 0);
+    }
+    gtk_box_pack_start(GTK_BOX(row), u.entry, FALSE, FALSE, 0);
+    gtk_widget_set_margin_top(row, 8);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 4);
+    g_signal_connect(u.entry, "changed", G_CALLBACK(noret_check), &u);
+    noret_check(NULL, &u);
+    r = dlg_run(G, dl);
+    return r == GTK_RESPONSE_OK;
+}
+
 /* Apply...: the service's own checks first (a change it would refuse is not sent), then the warnings */
 static void apply_want(bgui *G, bp_want *w, const char *title, const char *lead)
 {
@@ -961,7 +1023,14 @@ static void apply_want(bgui *G, bp_want *w, const char *title, const char *lead)
     }
     if (!confirm(G, title, &l, lead, &ov)) return;   /* Cancel: nothing is sent */
     w->override_lact = ov;
-    start_job(G, w, 0);
+    {   /* the window's first change begins its session: no automatic return possible = typed confirmation, else nothing is sent */
+        int nr = 0;
+        if (!G->S.open && !strcmp(g->svc_auto_return, "no")) {
+            if (!no_return_ok(G, g->svc_auto_why)) return;
+            nr = 1;
+        }
+        start_job(G, w, 0, nr);
+    }
 }
 
 static void on_apply(GtkButton *b, gpointer d)
@@ -1035,7 +1104,7 @@ static void on_lact(GtkButton *b, gpointer d)
     snprintf(t, sizeof t, "SRS runs LACT's own command as you (lact cli profile set -- %s), so that LACT applies its profile \"%s\" again. "
              "SRS does not change LACT's file and does not restart LACT's service.", G->st->lact.profile, G->st->lact.profile);
     add_text(box, t, 0);
-    if (dlg_run(G, dl) == GTK_RESPONSE_OK) start_job(G, NULL, 1);
+    if (dlg_run(G, dl) == GTK_RESPONSE_OK) start_job(G, NULL, 1, 0);
 }
 
 /* ------------------------------------------------------------------ tests: a script drives the page and its dialogs */
@@ -1299,8 +1368,9 @@ GtkWidget *gtune_tool_new(void (*changed)(int modified, gpointer data), gpointer
     gtk_container_add(GTK_CONTAINER(G->badge), G->badge_lbl);
     gtk_box_pack_start(GTK_BOX(v), G->badge, FALSE, FALSE, 4);
     G->sessl = lbl("", 0, 1);
-    gtk_widget_set_tooltip_text(G->sessl, "SRS's GPU service keeps the values the card had at this window's first change. If the window stops "
-                                          "answering, the service puts them back by itself - through all its checks, and never while LACT runs.");
+    gtk_widget_set_tooltip_text(G->sessl, "SRS's GPU service keeps what the driver's table showed at this window's first change. If the window "
+                                          "stops answering, the service tries to put that back by itself - through all its checks (\"Test anyway\" "
+                                          "only if the session began with it), retrying for at most 1 hour while it cannot write.");
     gtk_box_pack_start(GTK_BOX(v), G->sessl, FALSE, FALSE, 0);
     G->lactl = lbl("", 0, 1);
     cls(G->lactl, "burner-red", 1);
