@@ -611,6 +611,63 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     `SRS_TESTING=1`): `SRS_TEST_STEP_CMD`, `SRS_TEST_STEP_NO_PCI`, `SRS_TEST_SEARCH_QUIET_MS`,
     `SRS_TEST_SEARCH_GRACE_S`, `SRS_TEST_STEP_STUCK_S`, `SRS_TEST_GONE_BEFORE`, `SRS_TEST_STEP_NOPIPE`, `SRS_TEST_CARD_UNREADABLE`. Based on Tux Burner's AMD Auto-UV ladder (`auto_uv/amd_sweep.py`), rewritten in C
     (see CREDITS).
+- **Profiles, Save for LACT, import from Tux Burner and a start-up profile (3.0) - at your own risk.** The SRS
+  Burner tab gets a fourth view, **Profiles**, and the command line `sysreport-search burner profile ...` and
+  `burner startup ...`.
+  - A **profile** is a named set of values for one card (any of voltage offset, core clock offset, highest memory
+    clock, power limit) with a tier label (Efficiency, Balanced, Performance: a label only) and how it was checked;
+    one small file of yours each, `~/.config/srs/gpu-profiles/NAME.json`. Make one from the card's values now
+    (**Save current values as...**, `burner profile save NAME --from-card`), from typed values, or from a **Find a
+    safe undervolt** result (**Import a search result...**, `burner profile import-result RUN`): that takes **only
+    the value the search found** - the other values the card had during the search (for example a power limit LACT
+    had raised) are never part of it - and shows exactly what it sets before it asks. Only such a result whose final
+    check passed is **checked**; everything else says "not checked" and how it was made.
+  - **Apply...** puts the profile's values on Try a setting (any other change you had staged there is dropped) and
+    opens its Apply dialog: the same warning for every change, the typed number past a rated limit, the LACT
+    question; nothing is sent before Apply there. `burner profile apply NAME` is `burner apply` with the profile's
+    values (the same `--confirm`, `--override-lact`, agreement and sandbox rules). A profile is never applied to
+    another card (PCI address and all four ids must match), and a value outside what Try a setting allows now is
+    refused, never cut to fit. **Rename...**, the tier and **Delete...** change the file only.
+  - **Save for LACT...** (`burner profile save-for-lact NAME`) writes a **new** file of SRS's own,
+    `~/.local/share/srs/lact-export/NAME.yaml`, with a LACT profile of the profile's values under the card's key (only
+    the values it names - no fan or performance-level setting), and comments that say how to add it to LACT. The dialog
+    shows the path and every line first. **SRS never writes LACT's own settings file and never restarts LACT**: a name
+    LACT's file already has is refused, and so are a LACT file that cannot be read, an existing file and a value SRS's
+    own limits would refuse. SRS keeps a copy of LACT's file first, as before every change.
+  - **Import from Tux Burner...** (`burner profile import-tux-burner`, also `burner import-tux-burner`) reads Tux
+    Burner's saved profiles (`~/.config/TuxBurner/auto-uv-profiles/`, the older `PenguinBurner` folder, or `--dir`),
+    shows what it would import and asks: each AMD profile becomes an SRS profile with its voltage offset, core clock
+    offset and memory clock, its tier and Tux Burner's own words as a note, bound to the card at its PCI address. It
+    is **never checked** (SRS did not check it) and its power limit is **not** taken over (only named in the note).
+    NVIDIA curve profiles cannot be imported yet. Tux Burner's folder is not changed; its limits files are shown,
+    not taken over.
+  - **The start-up profile** (off unless you choose it): **Use at start-up...** / `burner startup on NAME` makes
+    SRS's GPU service apply one **checked** profile again after every start of the PC - **once, after you have logged
+    in**, never while the PC starts - with no value past a rated limit (no power limit above factory, no clock offset
+    above +500 MHz, no undervolt deeper than −110 mV), so no typed confirmation is ever implied. It shows a large
+    warning (damage, warranty, your responsibility, how to undo) with a tick box; then the service keeps the profile
+    and SRS writes the autostart entry `~/.config/autostart/srs-burner-startup.desktop`, which asks the service about
+    30 s after login (`burner startup run`). The service applies it at most once per boot as an ordinary change with
+    every check and never "test anyway"; **skips** it while LACT runs or is set to start; and **turns it off by
+    itself** - until you turn it on again, saying why - after the PC went down without shutting down (a freeze, a
+    hard reset, a power cut) after SRS had changed the card, after a start-up apply that began and never finished,
+    after an apply that failed or was refused for a reason that would not pass, and when another card is at its
+    address. **Stop using at start-up** / `burner startup off` undoes it (the card is not changed). Renaming or
+    deleting the start-up profile turns it off first. `srs-burnerd --remove` deletes what the service kept.
+  - The search's result text and `burner search undervolt` now say how to make a profile of a result.
+  - For developers: `burner_profile.c` (profile files, result and Tux Burner readers, LACT's names and the LACT
+    entry, the autostart entry; no GTK), `gpu_tune_profile_gui.c` (the page), `burnerd_boot.c` (the service's
+    start-up profile and its guards); the service's protocol is 1.3 (`set_boot_profile`, `clear_boot_profile`,
+    `apply_boot_profile`, capability `boot-profile-v1`; `status` has `boot_profile` and `unclean_shutdown`), with two
+    new records in its state folder (`boot-profile`, `tuned`). `make test-profiles` runs `tests/burner_profile_unit.c`,
+    `tests/burner-profile-test.sh` (the command line with the service's test build: clean stops, kills and new
+    made-up boots, a made-up LACT running or set to start, made-up Tux Burner files) and
+    `tests/burner-profile-gui-test.sh` (the page under Xvfb); the fuzz target also reads its input as a profile file,
+    a result record, a Tux Burner profile, LACT's settings file and the service's start-up record. Test switches
+    (only with `SRS_TESTING=1`): `SRS_TEST_PROFILE_SCRIPT`, `SRS_TEST_PROFILE_LOG`. The shape of Tux Burner's saved
+    profiles and of the LACT entries it wrote was read from its source (facts only, no code copied; see CREDITS).
+  - **Tested on the made-up card only.** A real start-up apply after a real login, a real LACT importing a file SRS
+    wrote, and real Tux Burner profiles are still to be checked.
 - **SRS says when it runs in a virtual machine or a sandbox, and what that limits.** (First written for a
   2.7.1 that was not released; it came into 3.0 instead, with its review fixes.) SRS works out once, read-only,
   where it is running and says it in plain words:

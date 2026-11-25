@@ -3124,6 +3124,9 @@ speed is added, the top memory speed and the most watts it may draw. It has thre
 - **Find a safe undervolt** (new in 3.0): SRS finds out for you how far the voltage can go down on *your* card -
   step by step, with a stress test at every step - and suggests a value with a safety margin. **This search can
   crash the PC or the graphics driver: save your work first.**
+- **Profiles** (new in 3.0): named sets of values for your card - from a search result, from the card's values, or
+  imported from Tux Burner - to apply again later (with the same warnings), to hand to LACT as a new file, or to use
+  at start-up (off unless you choose it; only a checked profile).
 - **Report**: what the card is set to right now, with its limits, SRS's own GPU service (`srs-burnerd`) and
   **LACT**, the program many people use for these settings. It only shows (new in 2.6).
 
@@ -3143,8 +3146,8 @@ the card is not at its factory settings - whoever changed it.
 
 Open: **Benchmarks & Stress -> SRS Burner (GPU Tuning)** (the tab right after Stress & Burnin), Menu -> Benchmarks &
 Stress -> **SRS Burner (GPU Tuning)...**, or `srs-gui --gui-open=gputune`. Command line: `sysreport-search burner
-status`, `burner agree`, `burner apply`, `burner restore`, `burner plan`, `burner events`, `burner search undervolt` and
-`burner history` (`gpu-tune` is the same command)
+status`, `burner agree`, `burner apply`, `burner restore`, `burner plan`, `burner events`, `burner search undervolt`,
+`burner history`, `burner profile ...` and `burner startup ...` (`gpu-tune` is the same command)
 ([CLI reference](CLI-REFERENCE.md#burner---srs-burner-gpu-tuning)).
 
 **The words first.**
@@ -3569,8 +3572,9 @@ safety margin and suggests that.
    ![A search running](images/burner-search-running.png)
 
 5. The result: **Suggested: −30 mV (checked by the final check)**, the deepest value that passed, and that the card
-   is back on the values it had when the search began. SRS keeps the result (a later version turns it into a
-   profile you can name and apply). To use it now: *Try a setting*, voltage offset −30 mV, **Apply**.
+   is back on the values it had when the search began. SRS keeps the result: on the **Profiles** page, **Import a
+   search result...** saves it as a profile (only this value) that you can apply again, save for LACT or - when it
+   is checked - use at start-up. To try it now: *Try a setting*, voltage offset −30 mV, **Apply**.
 
    ![The result: the table, the plot and the suggestion](images/burner-search-result.png)
 
@@ -3695,7 +3699,8 @@ orange - check the card), 2 not started.
 
 *Files:* every search keeps its run record, its event log and GPU Burnin's messages in
 `~/.local/state/srs/burner-runs/`, and a result that was found in `~/.local/share/srs/burner-results/` (the card,
-the value, whether and how it was checked). The marker and the note of a step that never finished are in
+the value, whether and how it was checked; `burner profile import-result RUN` makes a profile of it). The marker and
+the note of a step that never finished are in
 `~/.local/state/srs/`.
 
 **What SRS does and does not do here.**
@@ -3722,14 +3727,68 @@ the value, whether and how it was checked). The marker and the note of a step th
 | `pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1` | The administrator's acceptance for the service |
 | `pkexec /usr/lib/srs/srs-burnerd --set-limit ...` | Move the floor or the ceiling, or allow *Test anyway* while LACT runs (a strong warning first) |
 
+**Profiles** (new in 3.0). A **profile** is a named set of values for one card - any of voltage offset, core clock
+offset, highest memory clock and power limit - with a **tier** label (Efficiency, Balanced or Performance: a label
+only) and how it was **checked**. Each profile is a small file of yours in `~/.config/srs/gpu-profiles/`. Nothing on
+the card changes until you apply one, and a value a profile does not name stays as the card has it.
+
+| Button on the Profiles page | What it does |
+|---|---|
+| **Apply...** | Puts the profile's values on **Try a setting** (any other change you had there is dropped) and opens its **Apply** dialog: the same warning for every change, the typed number past a rated limit, the LACT question. **Nothing is sent before you press Apply there**; Cancel sends nothing. A profile is never applied to another card (the card's PCI address and its four ids must match); a value outside what Try a setting allows now is refused, never cut to fit |
+| **Save current values as...** | A new profile from the values the card has right now. *Not checked* |
+| **Import a search result...** | A **Find a safe undervolt** result becomes a profile. It shows exactly what it sets - **only the value the search found**; the other values the card had during the search (for example a power limit LACT had raised) are **not** taken. *Checked* when the search's final check passed |
+| **Rename...**, the tier list, **Delete...** | Only the profile's file changes. Renaming or deleting your start-up profile turns the start-up profile off first |
+| **Save for LACT...** | Writes a **new file of SRS's own**, `~/.local/share/srs/lact-export/NAME.yaml`, with a LACT profile of these values (default name `srs-<profile>-<date>`). The dialog shows the path and every line first. **SRS never writes LACT's own settings file and never restarts LACT**: a name LACT's file already has is refused (Write this file stays grey), and so is a value SRS's own limits would refuse. To use it: keep a copy of `/etc/lact/config.yaml`, add the lines under `profiles:` to it as the administrator, then choose the profile in LACT (the file's comments say the same). SRS keeps a copy of LACT's file first, as before every change |
+| **Use at start-up...** / **Stop using at start-up** | The start-up profile, below |
+| **Import from Tux Burner...** | Reads Tux Burner's saved profiles (`~/.config/TuxBurner/auto-uv-profiles/`, or the older `PenguinBurner` folder) and shows what it would import: each **AMD** profile becomes an SRS profile with its voltage offset, core clock offset and memory clock, its tier, and Tux Burner's own words as a note. It is **not checked** (SRS did not check it), and its power limit is **not** taken over (the note says what it was). NVIDIA curve profiles cannot be imported yet. Nothing in Tux Burner's folder changes; Tux Burner's own limits are shown, not taken over |
+
+![The Profiles page: a checked search result and a typed profile](images/burner-profiles.png)
+
+**Apply...** opens Try a setting's own warning dialog:
+
+![Apply... from a profile: Try a setting's warning, Cancel the default](images/burner-profile-apply.png)
+
+![Save for LACT: the new file, every line shown first](images/burner-profile-lact.png)
+
+**The start-up profile** (new in 3.0, **off** unless you choose it). **Use at start-up...** makes SRS's GPU service
+apply one profile again **after every start of the PC - once, after you have logged in and the desktop is up**,
+never while the PC starts. It first shows a large warning (what can go wrong, warranty, your responsibility, how to
+undo) with a tick box; Cancel is the default. Then the service keeps the profile (resolved numbers, in its own folder
+`/var/lib/srs-burnerd`), and SRS writes the autostart entry `~/.config/autostart/srs-burner-startup.desktop`, which
+asks the service about 30 s after login (`sysreport-search burner startup run`). The rules, all kept by the service:
+
+- **Only a checked profile**, and **none past a rated limit**: no power limit above factory, no core clock offset above
+  the suggested cap (+500 MHz), no voltage offset deeper than −110 mV - so no typed confirmation is ever implied.
+- **At most once per boot**, as an ordinary change with every check of the service; never "test anyway".
+- **Skipped while LACT runs or is set to start** (LACT owns the card then); skipped, too, while the card is asleep,
+  right after a GPU reset, while a tuning session holds the card or another GPU tool runs. A skip is tried again at
+  the next login of the same boot.
+- **Turned off by itself** - nothing is applied until you choose **Use at start-up...** again, and the Profiles page
+  and `burner startup status` say why - when the PC went down without shutting down (a freeze, a hard reset, a power
+  cut) after SRS had changed the card, when an earlier start-up apply began and never finished, when an apply failed
+  or was refused for a reason that would not pass by itself (a value outside the limits now, a value another program
+  left in the card's table), or when another card is at the profile's PCI address.
+- **To undo:** **Stop using at start-up** (or `sysreport-search burner startup off`): the service forgets it and the
+  autostart entry is removed; the card is not changed. If the PC froze, the start-up profile is already off at the
+  next start. If something misbehaves right after login without freezing, turn it off from a text console
+  (Ctrl+Alt+F3, log in, `sysreport-search burner startup off`) or remove the autostart entry. Until the profile is
+  applied, the card runs at its factory settings (or LACT's).
+
+![Use at start-up: the warning and its tick box](images/burner-profile-startup.png)
+
+On the command line: `burner profile list`, `show`, `save NAME --from-card`, `import-result RUN`, `apply NAME`,
+`rename`, `tier`, `delete`, `save-for-lact NAME`, `import-tux-burner`, and `burner startup status | on NAME | off`
+([CLI reference](CLI-REFERENCE.md#burner---srs-burner-gpu-tuning)).
+
 **Not in this build yet:** the other searches (*Find a safe overclock*, *Find best VRAM speed*, *Find best
-efficiency*), profiles and a start-up profile, the fan curve, NVIDIA changes. They come in later 3.0 builds.
+efficiency*), the fan curve, NVIDIA changes. They come in later 3.0 builds.
 
 **Glossary for this page:** *agreement*, *badge (modified from stock)*, *ceiling*, *factory power limit*, *final
 check*, *floor*, *hotspot temperature*, *how it was*, *LACT gate*, *LACT fingerprint*, *limits file*, *marker*, *no
-verdict*, *partial suggestion*, *quiet wait*, *rated limit*, *read-back*, *reset watch*, *run record / result
-record*, *safety margin*, *search*, *staged change*, *start values*, *step*, *step that never finished*, *suggested
-floor*, *tuning session*, *typed confirmation*, *write order*, *srs-burnerd* - see the [Glossary](GLOSSARY.md).
+verdict*, *partial suggestion*, *profile*, *quiet wait*, *rated limit*, *read-back*, *reset watch*, *run record /
+result record*, *safety margin*, *Save for LACT*, *search*, *staged change*, *start values*, *start-up profile*,
+*step*, *step that never finished*, *suggested floor*, *tier*, *tuning session*, *typed confirmation*, *unclean
+shutdown*, *write order*, *srs-burnerd* - see the [Glossary](GLOSSARY.md).
 
 **Tested on made-up cards and one real card read-only.** I built and tested this page and the service with
 made-up system files, a made-up amdgpu driver that behaves like the real one and records every write, a test
@@ -3742,7 +3801,11 @@ that the kernel's reset messages reach the service on a real PC is still to be c
 was tested the same way: a stand-in for GPU Burnin ended every step in every way listed above (and each search gave
 the expected suggestion), one short search ran the real GPU Burnin on lavapipe (a renderer that runs on the CPU),
 and the page ran under a virtual display. It has **never searched a real card** yet: the first real search (a short
-one, 0 to −60 mV with 30 s steps) is a check I still have to do. Other AMD generations, NVIDIA, Intel and laptops with two graphics cards
+one, 0 to −60 mV with 30 s steps) is a check I still have to do. **Profiles, Save for LACT, the import from Tux
+Burner and the start-up profile** were tested the same way, on the made-up card only: the start-up profile's guards
+with the service's test build stopped cleanly, killed, restarted and started in a new made-up boot, with a made-up
+LACT running or set to start; the Tux Burner import with made-up files in Tux Burner's shape. A real start-up apply
+after a real login, a real LACT importing a file SRS wrote, and real Tux Burner profiles are still to be checked. Other AMD generations, NVIDIA, Intel and laptops with two graphics cards
 may show something odd or have bugs; if you see it, please open an issue with what the page showed and which
 card it was.
 
@@ -4028,7 +4091,11 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 | `~/.local/state/srs/burner-runs/` | **Find a safe undervolt** (3.0, [9.23](#923-srs-burner-gpu-tuning)): each search's run record (`RUN.json`, every step), its event log (`RUN.jsonl`) and GPU Burnin's messages (`RUN.log`). `burner history` lists them. |
 | `~/.local/state/srs/burner-step-*.json`, `~/.local/state/srs/burner-crash-undervolt-*.json` | The marker written before every step of a search, and the note of a step that never finished (one per card). **Forget this step...** / `burner search forget-crash` removes the note. |
 | `~/.local/state/srs/burner-search.lock` | The lock that lets only one search run at a time. |
-| `~/.local/share/srs/burner-results/` | The result records of searches that found a suggestion (the card, the value, whether and how it was checked). |
+| `~/.local/share/srs/burner-results/` | The result records of searches that found a suggestion (the card, the value, whether and how it was checked); **Import a search result...** makes a profile of one. |
+| `~/.config/srs/gpu-profiles/` | SRS Burner's **profiles** (3.0, [9.23](#923-srs-burner-gpu-tuning)): one `NAME.json` each (0600, folder 0700). |
+| `~/.local/share/srs/lact-export/` | Files written by **Save for LACT...**: a LACT profile each, for you to add to LACT yourself. LACT's own file is never written. |
+| `~/.config/autostart/srs-burner-startup.desktop` | Only while a **start-up profile** is chosen: asks SRS's GPU service after login to apply it (once per boot). Removed by Stop using at start-up. |
+| `/var/lib/srs-burnerd/boot-profile`, `/var/lib/srs-burnerd/tuned` | Kept by SRS's GPU service (root's only): the start-up profile, and the note that SRS changed a card in this boot (with the clean stop at shutdown) for its unclean-shutdown guard. `srs-burnerd --remove` deletes them. |
 | `~/.config/plasma-workspace/env/disabled/`, `~/.config/autostart-scripts/disabled/` | Plasma login scripts and autostart scripts turned off in Startup Apps (moved, never deleted). |
 | `~/.config/srs/lineups/*.srslineup` | Your own tab lineups ([6.7](#67-arranging-the-tabs-and-lineups)), the same format as Export lineup. |
 | `~/.cache/srs/empty-items.txt` | The items that had nothing to show on this PC at the last check (hidden from the tabs and lists). Made only by Options -> **Check now** or **Check daily** ([10](#10-options)); delete it to show those items again. |
@@ -4291,12 +4358,15 @@ post. Or save only the items you need: `sysreport-search '-save=[processors][sen
   `/usr/local/bin` and `/usr/local/share`, and any unit you placed in `/etc/systemd/system`.
 - **Before uninstalling**, if you enabled "Refresh root data at boot":
   `sudo systemctl disable srs-root@$USER.service`
+- **Before uninstalling**, if you chose a start-up profile: `sysreport-search burner startup off` (or Stop using at
+  start-up on the Profiles page); `sudo /usr/lib/srs/srs-burnerd --remove` also deletes what the GPU service kept.
 - **Your data** (optional). Look before you delete: `~/.local/share/srs/lact-backups/` holds the
   copies of LACT's settings file that SRS kept before its changes, `~/.local/share/srs/power.db` is
-  the Power & Cost history, and `~/.local/state/srs` holds the search's records. Copy anything you
+  the Power & Cost history, `~/.local/state/srs` holds the search's records, `~/.config/srs/gpu-profiles`
+  your SRS Burner profiles and `~/.local/share/srs/lact-export` the files Save for LACT wrote. Copy anything you
   want to keep, then:
   `rm -r ~/.config/srs ~/.cache/srs ~/.local/state/srs ~/.local/share/srs ~/sysreports` and
-  `rm -f ~/.config/autostart/srs-gui.desktop`
+  `rm -f ~/.config/autostart/srs-gui.desktop ~/.config/autostart/srs-burner-startup.desktop`
 
 ## 20. FAQ
 

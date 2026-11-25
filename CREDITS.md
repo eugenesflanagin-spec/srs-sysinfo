@@ -86,7 +86,22 @@ step back after a failure; a final check of the suggestion; no suggestion after 
 labelled partial suggestion after Stop or the temperature limit); the
 marker kept per card until the user forgets it; one suggestion with its margin instead of three tiers; the event
 lines, the run and result records and the window's page are SRS's own. The JSON reader (`tjson.c`, moved out of
-`gpu_tune.c`) is SRS's own. SRS ships none of the programs below.
+`gpu_tune.c`) is SRS's own. **Profiles, Save for LACT, the import from Tux Burner and the start-up profile** (3.0;
+`burner_profile.c`, `gpu_tune_profile_gui.c`, `burnerd_boot.c`, `sysreport-search burner profile` / `startup`) are
+SRS's own C code. Facts read from Tux Burner's source (Copyright (C) 2026 Eugene Flanagin, a fork of PenguinBurner by
+jpietek, GPL-3.0-or-later; no code copied): the shape of its saved AMD profiles (`profiles/uv/profile_store.py`,
+`drivers/amdgpu/plan.py` `plan_profile_payload`: the `amd` block, `gpu_identity`, `profile_tier`, the verification
+words, the `TuxBurner` / `PenguinBurner` folders under the home folder), the names of LACT's settings in the entries it
+wrote (`integrations/lact/export.py`: `power_cap`, `max_memory_clock`, `gpu_clock_offsets`, `voltage_offset`, the
+card's key) and its phase 6 rule that a boot replay is skipped while LACT runs (`supervisor.rs`, `LactSkipped`).
+Changes: SRS's profile file is its own format; an imported profile is never "checked" and never carries a power limit;
+the LACT entry names only the profile's values (Tux Burner also wrote fan and performance-level settings) and is a new
+file of SRS's own, never LACT's; the start-up profile is never applied by the service on its own nor while the PC
+starts, but once after login, and is turned off after an unclean shutdown or an apply that never ended. LACT's
+settings file is only read. **Tested on one PC, and there only on made-up cards and files:** the profiles, Save for
+LACT, the import and every guard of the start-up profile ran on the made-up card with the service's test build; no
+real start-up apply, no real LACT import of a file SRS wrote and no real Tux Burner profile have been tried. SRS ships
+none of the programs below.
 
 | What | Used for | Licence / terms |
 |---|---|---|

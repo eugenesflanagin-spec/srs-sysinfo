@@ -235,7 +235,17 @@ and a few more), so `sysreport-search --list` shows **560** in all.
     finished (a lock-up, also in the wait after a failure) is remembered and the next search stops one step above it. **An undervolt search can crash the PC
     or the graphics driver: save your work first.** It never touches the power limit, the clocks or the fans.
     **At your own risk:** a raised power limit can overheat or damage the card, its power cables and connectors and
-    the power supply; warranty may not cover it; SRS has no warranty. Tested only on made-up cards so far.
+    the power supply; warranty may not cover it; SRS has no warranty. **New in 3.0: Profiles** (a fourth page;
+    `burner profile ...`, `burner startup ...`) - named sets of values for one card with a tier label and how they
+    were checked (`~/.config/srs/gpu-profiles`): made from the card's values, typed, or from a search result (only
+    the value the search found; *checked* when its final check passed). **Apply...** puts a profile on Try a setting,
+    whose Apply dialog asks as for any change. **Save for LACT...** writes a NEW file of SRS's own with a LACT profile
+    of the values (SRS never writes LACT's file or restarts LACT; a name LACT has is refused). **Import from Tux
+    Burner...** reads its saved AMD profiles (never "checked", no power limit taken over). **Use at start-up...**
+    (off by default; checked profiles only, none past a rated limit; a large warning and a tick box): SRS's GPU
+    service applies it once after each login, never while the PC starts, skips it while LACT runs or is set to start,
+    and turns it off by itself after a freeze or hard reset that followed a change by SRS or an apply that never
+    finished; **Stop using at start-up** undoes it. Tested only on made-up cards so far.
   - **NVIDIA CUDA toolkit (optional)** - SRS explains what it is for, asks once before the first
     CUDA run when its runtime compiler (NVRTC) is missing (Install / Not now / Don't ask again),
     and offers it any time under **Options -> NVIDIA CUDA toolkit for GPU tests...** or
@@ -562,6 +572,9 @@ window page has two entries with the same Alt+letter.
 | `runenv.c` | where SRS is running: in a virtual machine (hypervisor flag, CPUID signature, DMI name) and / or a Flatpak or Snap sandbox, with the plain-words notice and the lists of what is limited |
 | `kmsg_watch.c` | `gpu-burn --watch-kernel`: reads the kernel log for GPU resets during a run (read only; the pattern table for amdgpu, NVIDIA Xid, i915 / xe) |
 | `gpu_tune.c` | SRS Burner (GPU Tuning), the window's and command line's part (it never writes to a card): the card's OverDrive settings from `/sys` (through `burner_card.c`), two read requests to srs-burnerd's socket and the one change request (`gtune_send`, after the confirmed warnings), the window's tuning session (`gtune_session_*`, 3.0) and `gpu_reset_events`, the user's agreement, the "Modified from stock" badge, "how it was" (from the service), LACT's state, saved values and the LACT fingerprint; `burner status / plan / agree / apply / restore / events` |
+| `burner_profile.c`, `gpu_tune_profile_gui.c` | SRS Burner's profiles (3.0): the profile files, a search result or a Tux Burner profile made into one, LACT's names and the new LACT file of Save for LACT, the start-up profile's autostart entry (no GTK, fuzzed); the tab's Profiles page; `burner profile ...`, `burner startup ...` |
+| `burnerd_boot.c` | srs-burnerd's start-up profile (3.0): kept by the service, applied once per boot only when its user's desktop session asks, skipped while LACT runs or is enabled, turned off after an unclean shutdown that followed a change, an apply that never ended or failed, another card |
+| `tests/burner-profile-test.sh`, `tests/burner_profile_unit.c`, `tests/burner-profile-gui-test.sh` | `make test-profiles`: the profile readers and writers, `burner profile` / `burner startup` with srs-burnerd's test build on the made-up card (service restarts, new made-up boots, a made-up LACT and Tux Burner files), and the Profiles page under Xvfb |
 | `gpu_tune_gui.c`, `burner_warn.c`, `burner_agree.h` | the SRS Burner tab's Try a setting page (3.0: staged rows, Show what would change, Apply with its dialogs, the go-back buttons, the badge); the per-change warnings and the refusals in plain words (shared with the CLI); the agreement text (shared with srs-burnerd) |
 | `burner_card.c` | the OverDrive / hwmon / LACT reader shared by the window and srs-burnerd (3.0); never reads a card the kernel has powered down unless asked to wake it |
 | `srs_burnerd.c`, `burnerd_api.c`, `burnerd_req.c`, `burnerd_write.c`, `burnerd_session.c`, `burnerd_watch.c`, `srs-burnerd.socket`, `srs-burnerd.service.in` | srs-burnerd, SRS Burner's GPU service (3.0): socket server and allowed users, the agreement and limits files, `--set-limit`, the read answers, the strict request reader, the write path (one writer, identity check, write order, read-back, putting values back), the tuning session with its automatic return and "how it was", the reset watch (the kernel's device events); its systemd units |

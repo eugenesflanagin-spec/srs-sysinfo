@@ -1088,7 +1088,10 @@ own GPU tuning: its **Try a setting** page, beside this report, changes a card's
 Its **Find a safe undervolt** page (3.0; `sysreport-search burner search undervolt`) tests one voltage offset
 after another with GPU Burnin through that service and suggests the deepest value that passed plus a 20 mV margin -
 it can crash the PC or the graphics driver, so save your work first. The report does not show searches; `burner
-history` lists them.)
+history` lists them. Its **Profiles** page (3.0; `burner profile ...`, `burner startup ...`) keeps named sets of
+values, applies one through Try a setting's warnings, saves one for LACT as a new file of SRS's own (never LACT's
+file), imports Tux Burner's saved AMD profiles, and can choose one checked profile to be applied once after each
+login - the start-up profile, off by default; this report shows it.)
 
 Open it: **Benchmarks & Stress -> SRS Burner (GPU Tuning) -> Report** (the tab right after Stress & Burnin; it opens
 on Try a setting), Menu -> Benchmarks & Stress -> **SRS Burner (GPU Tuning)...**, `srs-gui --gui-open=gputune`, or on
@@ -1148,6 +1151,8 @@ With the GPU service running (3.0) more lines, as the service reports them (and 
 | **Last Automatic Return** | The outcome of the last time the service put a session's start values back: in green when it worked, in red *FAILED, CHECK THE CARD* when its checks refused it or it failed - the card was then left as it was. Look at the card and use one of the ways back |
 | **GPU Reset** | Orange: the kernel reported a reset of this card a moment ago; the service changes nothing on it for 15 s |
 | **Reset Watch** | *on*, with how many GPU resets the kernel reported since the service started; orange *not available* with the reason (the service still waits 15 s before an automatic return, but it does not see a reset) |
+| **Start-Up Profile** | *none (nothing is applied when the PC starts)*; orange *"NAME": applied once after each start of the PC, after login* (with the last outcome); red *"NAME" is TURNED OFF* with the reason (an unclean shutdown after a change by SRS, an apply that never finished or failed, another card) - nothing is applied until it is turned on again on the Profiles page |
+| **Unclean Shutdown** | Orange: when SRS's GPU service started, it found that the PC went down without shutting down after SRS had changed a graphics card |
 | **Search** | Orange *running (RUN, process N)*: a search (Find a safe undervolt) holds the card until it ends |
 | **Last Search** | Red *did not finish: the step at -70 mV was running*: the PC locked up or restarted (or the search was killed) while the card was on that value - during the step or in the wait after a failure; every later search stops one step above it. *was stopped while the card was on -70 mV* / *ended while the card was on -70 mV*: the search itself ended (Stop, or the service or the card was gone), but the card was not confirmed back on its start values - kept the same way. *... at a value SRS cannot read*: the note is damaged; no search starts until it is forgotten. `burner search forget-crash` (or **Forget this step...**) forgets it - that value was not proven safe; it removes nothing while a search runs |
 

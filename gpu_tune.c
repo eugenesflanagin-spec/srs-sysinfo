@@ -781,6 +781,14 @@ static void render_session(srs_out *o, const gtune_status *st, int idx)
     else if (sv->rw_source[0] || sv->rw_why[0])
         so_kvf(o, "  Reset Watch", C_ORANGE, "not available (%s): the GPU service still waits 15 s before an automatic return, but it does not see a GPU reset",
                sv->rw_why[0] ? sv->rw_why : "not started");
+    /* 3.0: the start-up profile the service keeps for this card */
+    if (sv->boot_have && !strcmp(sv->boot_pci, g->pci)) {
+        if (sv->boot_on) so_kvf(o, "  Start-Up Profile", C_ORANGE, "\"%s\": applied once after each start of the PC, after login (skipped while LACT runs)%s%s",
+                                sv->boot_name, sv->boot_last[0] ? "; last: " : "", sv->boot_last);
+        else so_kvf(o, "  Start-Up Profile", C_RED, "\"%s\" is TURNED OFF: %s", sv->boot_name, sv->boot_why[0] ? sv->boot_why : "(no reason given)");
+    } else if (sv->state == GSD_RUNNING && g->od == 1) so_kv(o, "  Start-Up Profile", C_VALUE, "none (nothing is applied when the PC starts)");
+    if (sv->unclean) so_kv(o, "  Unclean Shutdown", C_ORANGE, "when the GPU service started, it found that the PC went down without shutting down after SRS had "
+                                                             "changed a graphics card");
 }
 
 static void render_card(srs_out *o, const gtune_status *st, int idx)

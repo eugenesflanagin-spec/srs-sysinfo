@@ -332,6 +332,36 @@ in
 lower than before, means the service restarted (no verdict). When the service no longer answers the connection, the
 search notices within about 15 s, gives its step test up to 15 s to end, tries the session's end once more, and says
 that nothing can put the card back until the service runs again.
+.SH THE START-UP PROFILE
+A user may choose ONE checked profile to be applied again after the PC starts (3.0, protocol 1.3,
+.BR boot-profile-v1 ).
+The service keeps it in
+.I /var/lib/srs-burnerd/boot-profile
+(the card's PCI address and ids, the resolved numbers, the profile's name, who chose it; never a file name) and
+applies it only when that user asks
+.RB ( apply_boot_profile ),
+which SRS does from the user's desktop session after login (an autostart entry): never by itself, never while the PC
+starts, and at most once per boot, as an ordinary change through every check above, with no confirmation flag and no
+"test anyway".
+.B set_boot_profile
+refuses a voltage offset deeper than the suggested floor (\-110 mV) and every value that would need a confirmation
+flag (a power limit above factory, a clock offset above the suggested cap). Guards: while LACT runs, or is set to
+start (a
+.I lactd.service
+link under
+.IR /etc/systemd/system/*.wants/ ),
+it is skipped
+.RB ( lact-skipped );
+before its first write of a boot the service notes in
+.I /var/lib/srs-burnerd/tuned
+that it changed a card, and when systemd stops it cleanly it notes the clean stop: a note of an EARLIER boot without
+a clean stop (a freeze, a hard reset, a power cut after SRS changed a card) turns the start-up profile OFF until its
+user turns it on again; so does a start-up apply that began writing and never ended (the record's
+.B applying
+line, written and synced right before the first write), an apply that failed, a refusal that would not pass by itself,
+and another card at its address. A refusal that passes (busy, a reset a moment ago, the card asleep, a tuning session,
+another GPU tool, no agreement, the limits file) only skips this time. A record that is not root's alone or not well
+formed is removed with an error line and never trusted.
 .SH THE RESET WATCH
 The service learns of GPU resets from the kernel's own device events (uevents, received on a netlink socket of the
 kernel's group): in Linux 7.4, after amdgpu has recovered a card from a reset of one ring (queue), a soft reset of
@@ -369,10 +399,13 @@ a refusal has
 Read requests:
 .TP
 .B status
-version, protocol (1.2), abilities
+version, protocol (1.3), abilities
 .RB ( srs-burnerd-v1 ", " gpu-capabilities-v1 ", " gpu-telemetry-v1 ", " amd-tuning-v1 ", "
 .BR amd-lact-gate-v1 ", " amd-sclk-ceiling-v1 ", " amd-limits-file-v1 ", " gpu-reset-defaults-v1 ", "
-.BR tuning-session-v1 ", " gpu-reset-events-v1 ", " start-values-v1 ),
+.BR tuning-session-v1 ", " gpu-reset-events-v1 ", " start-values-v1 ", " boot-profile-v1 ),
+the start-up profile
+.RB ( """boot_profile""" ", null when none) and " """unclean_shutdown"""
+(null, or the earlier boot that ended without a clean stop after a change by SRS),
 .B """mode"""
 .RB ( tuning " or " read-only ),
 the agreement version and whether it is accepted,
@@ -463,6 +496,24 @@ New refusal codes:
 (the session's automatic return could not pass the checks; see above) and
 .B state-unwritable
 (the return's note could not be written to the state folder: nothing written).
+.PP
+The start-up profile (protocol 1.3; see THE START-UP PROFILE):
+.B set_boot_profile
+(the card's
+.B pci
+and four ids,
+.BR name ,
+any of the four values, no flag),
+.B clear_boot_profile
+and
+.B apply_boot_profile
+(no fields; the answer's
+.B outcome
+is one of applied, already, lact-skipped, skipped, off, failed, none). New refusal codes:
+.B below-suggested-floor
+(a start-up voltage offset deeper than \-110 mV) and
+.B not-yours
+(another user's start-up profile).
 .PP
 At most 8 connections are served at once, at most 4 of one user; a connection with no request for 10
 seconds is closed. If every connection being served hangs in one answer for 10 seconds, the service stops
@@ -609,6 +660,12 @@ a link, an unknown name or a value out of bounds locks every change (code
 the open tuning session (its name, its user, its card and start values) and "how it was" per card, each with the
 boot's id (0600, written by the service only).
 .TP
+.I /var/lib/srs-burnerd/boot-profile
+.TQ
+.I /var/lib/srs-burnerd/tuned
+the start-up profile, and the note that the service changed a card in this boot (with the clean stop at shutdown),
+for the start-up profile's unclean-shutdown guard (0600; see THE START-UP PROFILE).
+.TP
 .I /run/srs-burnerd.sock
 the socket.
 .SH REMOVING SRS
@@ -617,7 +674,9 @@ Fedora / openSUSE: %systemd_preun). The settings and limits files in
 .I /etc/srs-burner
 are not package files and stay; run
 .B srs-burnerd \-\-remove
-first to delete the settings, or delete the folder by hand.
+first to delete the settings and the start-up profile, or delete the folder by hand. A user's autostart entry
+.I ~/.config/autostart/srs-burner-startup.desktop
+is that user's file: \fBsysreport-search burner startup off\fR removes it (it does nothing without the service).
 .SH EXIT STATUS
 0 done; 1 it could not be done (the message says why; also a limit past its default without
 .BR \-\-i\-accept\-the\-risk );
