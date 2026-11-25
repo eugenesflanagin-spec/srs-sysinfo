@@ -3032,16 +3032,18 @@ status`, `burner agree`, `burner apply`, `burner restore`, `burner plan` and `bu
 
 *In plain words.* A setting that goes too far can freeze the desktop or crash SRS's window. Then nobody is left to
 put the card back - so SRS's GPU service does it. Before your first change, the window tells the service "I am
-changing this card now"; the service notes what the card had at that moment. While the window is open it says "still
-here" every 5 seconds. If that stops for 20 seconds, the service waits until the card has been quiet for another
-15 seconds, and then puts those values back by itself.
+changing this card now"; the service notes what the driver's table showed at that moment. While the window is open it
+says "still here" every 5 seconds. If that stops for 20 seconds, the service waits until the card has been quiet for
+another 15 seconds, and then puts those values back by itself - if its own safety checks allow it. When they would
+not, SRS tells you **before** your first change and asks you to type NO RETURN.
 
 *In detail.*
 
 - The service keeps one **tuning session** at a time. It begins with the window's first change and ends when you
   close the window **normally - then the card keeps what you applied**. While it is open, only this window may
   change the card: `burner apply`, another SRS window or another user are refused and told why (`session-active`).
-  The page shows a line: *Tuning session: open. If this window closes unexpectedly ...*.
+  The page shows a line: *Tuning session: open. If this window closes unexpectedly ...*. This also covers a
+  logout: the window is ended without a normal close, so its values are put back.
 
   ![A tuning session is open (made-up card): the line under the badge says what happens if the window closes unexpectedly](images/burner-session.png)
 - **The automatic return** comes when the window sent no heartbeat for **20 s** (a crash, a freeze, `kill -9`).
@@ -3049,21 +3051,36 @@ here" every 5 seconds. If that stops for 20 seconds, the service waits until the
   the last GPU reset the kernel reported for this card. Then it reads the card and writes back the values that
   differ from the session's start values.
 - **It is one attempt, through every safety check** - the same as a change you make: inside the driver's range and
-  SRS's limits, nothing else in the card's table outside them, a sleeping card is not woken, and **never while LACT
-  runs** (nobody is there to tick *Test anyway*; LACT puts its own values back anyway). If any check says no, or the
-  card is gone, asleep or another card, **the service writes nothing, leaves the card as it is and says so loudly**:
-  an error line in its log, and **Last Automatic Return: FAILED, CHECK THE CARD** in the Report, in `burner status`
-  and on the page. Then look at the card and use one of the ways back below.
+  SRS's limits, nothing else in the card's table outside them, a sleeping card is not woken, and **not while LACT
+  runs** - unless you ticked *Test anyway* for the window's first change (then the session began with it, and the
+  return uses it too). If any check says no, or the card is gone or another card, **the service writes nothing,
+  leaves the card as it is and says so loudly**: an error line in its log, and **Last Automatic Return: FAILED, CHECK
+  THE CARD** in the Report, in `burner status` and on the page. Then look at the card and use one of the ways back
+  below.
+- **A reason that passes by itself does not use up that attempt.** If the service cannot write at that moment - the
+  card is asleep, the GPU was just reset, LACT is running, another change is in progress - it writes nothing and
+  **tries again after each quiet wait, for at most 1 hour** (then FAILED, as above). Meanwhile nothing else may
+  change the card, and `burner status` says what the return waits for.
+- **No automatic return for this card?** Before the window's first change the service checks that it *could* put
+  the start values back. Sometimes it could not: the most common case is LACT's undervolt below SRS's floor (for
+  example -121 mV under the -110 mV floor) sitting in the card's table - a commit would carry it, so no voltage or
+  clock value could be written back. Then the page says *No automatic return for this card now: ...* before you
+  change anything, and the first Apply asks you to **type NO RETURN**; Cancel sends nothing. If you go on, the page
+  shows *Tuning session: open WITHOUT an automatic return* in orange: if the window then dies, the card keeps what it
+  was last set to.
 - Above the factory power limit the card keeps whole percent of its firmware's limit, so a power limit there may come
   back one step (about 1 %) lower - as with every change.
-- **The reset watch.** The kernel tells the service when amdgpu has reset a card (a "device wedged" message). For
-  **15 seconds after a reset the service changes nothing on that card** (`reset-wait`, *The GPU was just reset*),
-  and the page says so. `sysreport-search burner events` lists the resets it has seen. It cannot see a reset the
-  driver could not recover, a reset on a kernel whose driver does not send that message yet, or anything before
-  the service started - which is why the return always waits the quiet time anyway.
+- **The reset watch.** The kernel tells the service when amdgpu has recovered a card from a reset (a "device wedged"
+  message: after a reset of one queue, of one part of the chip, or of the whole card). For **15 seconds after a
+  reset the service changes nothing on that card** (`reset-wait`, *The GPU was just reset*), and the page says so; a
+  reset reported in the middle of a change stops the rest of it. `sysreport-search burner events` lists the resets it
+  has seen. It cannot see a hang the driver settled without a reset, a recovery that failed, a reset on a kernel
+  whose driver does not send that message yet, or anything before the service started - which is why the return
+  always waits the quiet time anyway.
 - **"How it was" is kept by the service** (the values right before SRS's first change since the PC started) and,
   like the open session, in its own folder `/var/lib/srs-burnerd` with the boot's id - so a restart of the service
-  loses neither. After the PC restarts both are gone: the card then starts at factory settings, or at LACT's.
+  loses neither. After the PC restarts both are gone: the card then starts at factory settings, or at LACT's. A
+  session whose service was stopped for more than 10 minutes is dropped too (said in its log), not put back later.
 - **LACT's settings file is watched too.** Before a change SRS keeps a copy of LACT's file
   (`/etc/lact/config.yaml`) in `~/.local/share/srs/lact-backups/`. If the file changes after SRS's last change, a
   **red line** on the page and in the Report says so, names the copy and shows the lines that differ. SRS still never
@@ -3114,8 +3131,9 @@ checks before it sends anything, so most refusals come before a request is even 
 | *Below SRS's undervolt floor* / *above SRS's clock ceiling* (`below-floor`, `above-ceiling`) | Moving a limit needs the administrator password and a strong warning (below) |
 | *Another GPU tuning program is running* (`other-service`) | Tux Burner's service or CoreCtrl's helper; two programs must not change one card |
 | *Another change is still in progress* (`busy`) | Try again in a moment |
-| *Another tuning session is open on this card* (`session-active`) | Another SRS window (or a search) is changing this card; only it may change it now. Change it there, or close it. Right after a window crashed, wait until its start values are back (about 35 s) |
-| *The tuning session is being given up* (`session-returning`) | A window stopped answering; the service is about to put its start values back. Wait for it |
+| *Another tuning session is open on this card* (`session-active`) | Another SRS window (or a search) is changing this card; only it may change it now. Change it there, or close it. Right after a window crashed, wait until its start values are back (about 35 s; longer while the service cannot write them - at most 1 hour) |
+| *The tuning session is being given up* (`session-returning`) | A window stopped answering; the service is about to put its start values back (or waits until it can: LACT runs, the card sleeps, a GPU reset). Wait for it; `burner status` says what it waits for |
+| *No automatic return* (`no-auto-return`) | The service could not put this card's values back by itself if the window died (a value outside SRS's limits in the card's table). Type NO RETURN in the question to go on, or put the card inside the limits first (for example *Go back to factory settings*) |
 | *This tuning session has ended* (`no-session`) | The service ended this window's session (it did not answer in time, or the values were put back). Nothing was changed; the next Apply begins a new session |
 | *The GPU was just reset* (`reset-wait`) | The kernel reported a reset of this card less than 15 s ago. Wait, and check whether the last setting went too far |
 | *Not known whether the card changed* (`timeout`) | The service gave no answer in 30 s. Press Refresh and look at the values before you try again |

@@ -354,10 +354,12 @@ safety limit: from 3.0 phase 3 it changes an AMD card's **voltage offset, core c
 power limit** and can put it back to factory settings. The SRS Burner tab's **Try a setting** page and
 `sysreport-search burner apply / restore` (3.0 phase 4) ask it for a change after a warning for every change; each
 user accepts the agreement once more for themselves (Unlock GPU tuning... or `burner agree`). From 3.0 phase 5 it
-holds the window's **tuning session**: it notes the card's values before the window's first change and, if the window
-stops answering for 20 s, puts them back by itself after a 15 s quiet wait (one attempt, through every check below;
+holds the window's **tuning session**: it notes what the driver's table showed before the window's first change and,
+if the window stops answering for 20 s, puts it back by itself after a 15 s quiet wait (one attempt, through every
+check below; a reason that passes - the card asleep, LACT running, a GPU reset - only delays it, for at most 1 hour;
 if it cannot, an error in its log and "Last Automatic Return: FAILED" in `burner status`, and the card is left
-alone). It watches the kernel's own "card was reset" messages and changes nothing on a card for 15 s after a reset
+alone). When its checks would refuse that return already, the window says so before the first change and asks you
+to type NO RETURN. It watches the kernel's own "card was reset" messages and changes nothing on a card for 15 s after a reset
 (`burner events` lists them). Installing SRS never switches it on. To use it (one administrator password each):
 
     pkexec /usr/lib/srs/srs-burnerd --setup                       lets you ask it (reading only) and switches it on

@@ -202,11 +202,29 @@ restarts it. At SIGTERM a running change is finished first (up to 15 seconds), n
 A program that changes a card for a while (SRS's window from its first Apply, the search of a later phase) first
 begins a
 .B tuning session
-for that card. The service notes the card's values at that moment (the session's
-.BR "start values" )
-and gives the program a name for the session (32 random hex digits). One session at a time. While it is open, only
+for that card. The service notes what the driver's table shows at that moment (the session's
+.BR "start values" ;
+amdgpu's pp_od_clk_voltage shows its staged table) and gives the program a name for the session (32 random hex
+digits). One session at a time. While it is open, only
 requests that name it may change that card; a change that names it counts as a heartbeat, and the program sends a
 heartbeat every 5 seconds.
+.PP
+Before a session begins, the service checks that the automatic return of exactly those start values would pass
+its checks (each value alone). If not \(em a start value outside the limits in force, or a value in the driver's
+table that a commit would carry (LACT's \-121 mV below the \-110 mV floor, for example) \(em no session is begun
+(code
+.BR no-auto-return )
+unless the request carries
+.B """accept_no_return"": true
+(the user typed NO RETURN in SRS's window); the session is then marked as having no automatic return.
+.B gpu_capabilities
+shows the same check per card
+.RB ( """auto_return""" ": " yes ", " test-anyway ", " no ,
+with
+.BR """auto_return_why""" ).
+While LACT runs, a session is begun only with
+.B """override_lact"": true
+and only when the administrator allows "test anyway"; its automatic return then uses it too.
 .PP
 The program ends the session itself:
 .B keep
@@ -221,16 +239,31 @@ The program ends the session itself:
 values back where they differ \(em
 .B one attempt, as an ordinary change through every check above:
 the driver's ranges, the floor, no overvolt, the ceiling, the card's power maximum, every other value the commit
-sends along, a sleeping card is not woken, and the LACT gate
-.B without
-"test anyway" (nobody is there to confirm it; while LACT runs, LACT puts its own values back anyway). Only the two
-typed confirmations are implied: these are values the card had at the start. If the return cannot be made, or
-fails, the service writes an error line to its log (priority 3, "TUNING SESSION OF USER ID ... the start values
-(...) were NOT put back: ..."), keeps the outcome in
+sends along, a sleeping card is not woken, and the LACT gate \(em with "test anyway" only when the session itself
+was begun with it, else without (nobody is there to confirm it). Only the two typed confirmations are implied: these
+are values the card had at the start.
+.PP
+A refusal that passes by itself, with nothing written \(em busy, a GPU reset a moment ago
+.RB ( reset-wait ),
+the card asleep, LACT running, another GPU tool, the agreement or the limits file not usable, the state folder not
+writable
+.RB ( state-unwritable )
+\(em is not that attempt: the session waits for the next quiet wait and tries again, for at most
+.BR "1 hour" ;
+meanwhile the card stays held
+.RB ( session-returning )
+and
+.B status
+says what it waits for. If the return cannot be made (a start value outside the limits now, another program's value
+in the table, the card gone or another card, the hour over), or fails, the service writes an error line to its log
+(priority 3, "TUNING SESSION OF USER ID ... the start values (...) were NOT put back: ..."), keeps the outcome in
 .BR """last_return""" ,
-and leaves the card alone. Right before the return writes, the session's record is marked: if the service dies
-during the return (a write that hangs, the watchdog), it does not try again after its restart; it logs an error and
-reports the return as failed. Above the factory power limit SMU 14 cards keep whole percent of the firmware's limit,
+and leaves the card alone. The attempt is spent only when its writes begin: right before them the session's record
+is marked
+.RB ( "returning = 1" ,
+synced); if that cannot be written, nothing is written to the card. So if the service dies during the return (a
+write that hangs, the watchdog), it does not try again after its restart; it logs an error and reports the return as
+failed. Above the factory power limit SMU 14 cards keep whole percent of the firmware's limit,
 so a start power limit there may come back one step (about 1 %) lower, as with every change.
 .PP
 .B "How it was"
@@ -245,12 +278,16 @@ and send them as an ordinary change. A new boot, or another card at the same add
 The open session and "how it was" are kept in the state folder with the boot's id, written whole and renamed into
 place: after a restart of the service (the watchdog, an update) the session goes on (its program has 20 seconds to
 answer); a record of an earlier boot is dropped, because the PC has restarted and the card started at its factory
-or LACT values. A record that is not root's alone, or not well formed, is removed with an error line and never
-trusted.
+or LACT values; and a record whose last heartbeat is more than
+.B 10 minutes
+old (CLOCK_BOOTTIME, kept in the record at most a minute behind) is dropped with an error line instead of being put
+back: a service stopped with a session open (systemctl stop) does not change the card hours later. A record that is
+not root's alone, or not well formed, is removed with an error line and never trusted.
 .SH THE RESET WATCH
 The service learns of GPU resets from the kernel's own device events (uevents, received on a netlink socket of the
-kernel's group): after amdgpu has recovered a card \(em a ring reset, a soft reset or a full MODE1 / MODE2 reset \(em
-the DRM core sends a "change" event for the card with
+kernel's group): in Linux 7.4, after amdgpu has recovered a card from a reset of one ring (queue), a soft reset of
+one IP block, a full reset (gpu_recover), or a reset of user queues or compute (kfd) queues, the DRM core
+sends a "change" event for the card with
 .B WEDGED=none
 (WEDGED=<method> when it still needs recovery), and a removed card sends "remove". Only messages the kernel itself
 sent count (sender port 0), so no program can fake a reset; the card is the PCI address in the event's DEVPATH (no
@@ -258,16 +295,21 @@ path is ever opened from it). After a reset nothing is written to that card for
 .B 15 seconds
 (code
 .BR reset-wait );
-events the kernel could not deliver (its buffer overran) count as a reset of every card.
+events the kernel could not deliver (its buffer overran) count as a reset of every card. The writer checks again
+right before every write of a change: a reset reported during a change stops its remaining writes, and nothing is
+set back into the card then either.
 .PP
 Why not the kernel log: reading
 .I /dev/kmsg
 would need the unit's PrivateDevices=, ProtectKernelLogs= protections switched off and, where
 .B kernel.dmesg_restrict = 1 ,
 the CAP_SYSLOG capability; the device events need no capability and no log, only the address family AF_NETLINK in
-the unit. What it cannot see: a reset the driver could not recover (the card is then usually lost), a kernel whose
-amdgpu does not send the WEDGED event (older kernels), and anything before the service started \(em so the
-automatic return always waits the quiet time anyway.
+the unit (never add PrivateUsers= to it: the kernel sends uevents only to network namespaces of the first user
+namespace, and the watch would hear nothing). What it cannot see: a job timeout the driver settles by "soft
+recovery" (nothing is reset), a recovery that failed (the card is then usually
+lost), a kernel whose amdgpu does not send the WEDGED event (older kernels), and anything before the service
+started. So the watch is one source of the quiet wait, not the only reset detector: the automatic return always
+waits the quiet time after the program was declared gone and after the service started too.
 .SH REQUESTS
 One JSON object per line each way, at most 65536 bytes per request line. Every answer has
 .BR """ok""" ;
@@ -310,9 +352,11 @@ file cannot be used), and for an AMD card
 .B """start_values"""
 ("how it was", or null),
 .B """session"""
-.RB ( none ", " yours ", " other ", " returning )
+.RB ( none ", " yours ", " other ", " returning ),
+.B """reset_wait_s"""
 and
-.B """reset_wait_s""" .
+.B """auto_return"""
+(would a session begun now have its automatic return; see above).
 .TP
 .B gpu_telemetry
 live readings: temperatures, power draw, clock, core voltage, fan speed.
@@ -343,8 +387,9 @@ given"). Not in this build (unknown methods): fan curve, profiles and the start-
 Tuning session requests:
 .B tuning_session_begin
 (the card's
-.BR pci " and four ids;"
-the answer has the session's name, its start values, the heartbeat time and the quiet wait),
+.BR pci " and four ids, optional " override_lact " and " accept_no_return ;
+the answer has the session's name, its start values, the heartbeat time, the quiet wait and
+.BR auto_return ),
 .B tuning_session_heartbeat
 .RB ( session )
 and
@@ -360,7 +405,11 @@ New refusal codes:
 .B not-yours
 (another user's session) and
 .B reset-wait
-(a reset a moment ago).
+(a reset a moment ago),
+.B no-auto-return
+(the session's automatic return could not pass the checks; see above) and
+.B state-unwritable
+(the return's note could not be written to the state folder: nothing written).
 .PP
 At most 8 connections are served at once, at most 4 of one user; a connection with no request for 10
 seconds is closed. If every connection being served hangs in one answer for 10 seconds, the service stops
@@ -528,8 +577,9 @@ records every write and behaves like the kernel's (a staged table with its fan s
 factory, injected failures). Only that build reads the test switches (SRS_TESTING=1, SRS_TEST_SYSFS_ROOT,
 SRS_BURNERD_SOCKET, SRS_BURNERD_CONFIG, SRS_BURNERD_SYSTEMCTL, SRS_BURNERD_STATE, SRS_BURNERD_TEST_UEVENTS \(em a
 text file of made-up kernel device events read instead of the netlink socket, which the test build never opens \(em
-SRS_BURNERD_TEST_HEARTBEAT_MS, SRS_BURNERD_TEST_QUIET_MS), and it refuses to run without the first four. This
-program ignores all of them. A conformance run compares it with Tux Burner's service on the same requests.
+SRS_BURNERD_TEST_HEARTBEAT_MS, SRS_BURNERD_TEST_QUIET_MS, SRS_BURNERD_TEST_STALE_MS, SRS_BURNERD_TEST_GIVE_UP_MS),
+and it refuses to run without the first four. This program ignores all of them: their code, the feed of made-up
+device events included, is not compiled into it. A conformance run compares it with Tux Burner's service on the same requests.
 .SH SEE ALSO
 .BR srs-gui (1),
 .BR sysreport-search (1)

@@ -574,7 +574,8 @@ The JSON object (one line; shown wrapped here, with example values):
 | `lact.config_sha256` | A fingerprint of LACT's settings file as it is now (to see later whether it changed) |
 | `lact.changed_since_srs_change`, `lact.backup` | (phase 5, the LACT fingerprint) `true` when LACT's file differs from the copy SRS kept at its last change of this boot; `backup` names that copy (`~/.local/share/srs/lact-backups/config-DATE.yaml`, the home folder as `~`) |
 | `how_it_was` | (phase 5) The card's values right before SRS's first change since the PC started, as SRS's GPU service keeps them (`voltage_offset_mv`, `sclk_offset_mhz`, `mclk_max_mhz`, `power_cap_w`), or `null` |
-| `session` | (phase 5) The card's open tuning session: `state` (`open`, `given-up`, `return-due`, `returning`), `yours` (this user's), `owner_uid`, `age_s`, `return_in_s`; `null` = none |
+| `session` | (phase 5) The card's open tuning session: `state` (`open`, `given-up`, `return-due`, `returning`), `yours` (this user's), `owner_uid`, `age_s`, `return_in_s`, `auto_return` (`false`: begun without an automatic return, the user typed NO RETURN), `override_lact` (begun with "test anyway": its return uses it too), `return_tries` and `return_waits_for` (the return was refused for a reason that passes - asleep, LACT, a reset - and waits: tried again after each quiet wait, at most 1 hour); `null` = none |
+| `auto_return`, `auto_return_why` | (phase 5) Could SRS's GPU service put a tuning session's start values back on this card now, through all its checks? `yes`; `test-anyway` (only for a session begun with "test anyway": LACT runs and the administrator allows it); `no`, with the reason (for example LACT's undervolt below SRS's floor in the card's table: a commit would carry it). The window asks you to type NO RETURN before the first change then; `null` = not known |
 | `last_return` | (phase 5) The last automatic return on this card: `ok`, `ago_s`, `message` (when it failed: why, and that the card was left as it was); `null` = none since the service started |
 | `reset_watch` | (phase 5) The service's reset watch: `listening`, `source`, `why_not`, `events_seen` (device events of any kind: shows that they arrive), `resets`, `events_lost`, `writes_wait_s` (how long changes to this card still wait after a reset) |
 | `can_write`, `why_not` | `true` when SRS's GPU service may change this card (running, set up for you, its agreement accepted, the card served and awake); `why_not` names the first thing missing (the service, its set-up, its agreement, this card). Your own agreement is `agreement_accepted` |
@@ -698,7 +699,8 @@ the administrator unlocks it with `--accept-agreement=1` (`no-agreement`) · out
 (`busy`) · not the card SRS asked about (`wrong-card`) · no whole answer in 30 s: **not known whether the card
 changed**, look at `burner status` before trying again (`timeout`) · another tuning session is open on the card
 (`session-active`) or being given up (`session-returning`) · the GPU was just reset: the service writes nothing to
-it for 15 s (`reset-wait`).
+it for 15 s (`reset-wait`; a reset in the middle of a change stops the rest of it) · the service could not write to
+its state folder, so it wrote nothing (`state-unwritable`).
 
 ```
 $ sysreport-search burner apply --voltage-offset -80
@@ -723,7 +725,8 @@ card the amdgpu driver has reset and recovered (`gpu-reset`, the kernel's `WEDGE
 recovery (`gpu-wedged`), a card that was removed (`card-removed`), and events the kernel could not deliver
 (`events-lost`, counted as a reset of every card) - how long ago, the card, and the program the kernel names. After a
 reset the service writes nothing to that card for **15 s**, and a tuning session whose window stopped answering is
-put back only after that quiet wait. It also prints how many device events of any kind arrived, which shows that the
+put back only after that quiet wait. Not every hang sends an event (a job timeout the driver settles without a reset,
+or a recovery that failed, send none), so the watch is one source of the quiet wait, not the only reset detector. It also prints how many device events of any kind arrived, which shows that the
 kernel's events reach the service. **It only reads** (one request, `gpu_reset_events`).
 
 | Option | Meaning |
