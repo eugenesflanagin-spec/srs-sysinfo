@@ -60,6 +60,9 @@ sysreport-search burner agree [--show | --withdraw]                             
 sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--override-lact] [--confirm WHAT=VALUE]... [--yes] [--wake]
 sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]
 sysreport-search burner events [--pci ADDR] [--json]                               (3.0)
+sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--confirm to=MV] [--plan] [--yes] [--events]   (3.0)
+sysreport-search burner search stop | forget-crash [--pci ADDR] [--yes]           (3.0)
+sysreport-search burner history [--json]                                           (3.0)
 sysreport-search cuda-toolkit [--check|--install|--ask-again|--never-ask]
 sysreport-search update-lists [--list] [--yes]
 sysreport-search ir [--status|--list|--send REMOTE BUTTON|--send-code HEX|--learn [--save REMOTE BUTTON]|--probe|--reset|--export FILE|--import FILE] [--repeat N] [--dry-run] [--yes]
@@ -195,6 +198,13 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
   burner events [--pci ADDR] [--json]
         the GPU resets SRS's GPU service has seen since it started (the kernel's device events), and how
         long changes still wait after one (15 s); only reads
+  burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV]
+                          [--final-check S] [--backend B] [--plan] [--yes] [--events]   | search stop | forget-crash
+        Find a safe undervolt: the voltage offset step by step through SRS's GPU service, GPU Burnin at every
+        step, stop at the first failure, suggestion = deepest pass + 20 mV margin (never past -110 mV), final
+        check, the card ends on its start values. CAN CRASH THE PC OR THE DRIVER: save your work first
+  burner history [--json]
+        the searches that ran, newest first; only reads
   cuda-toolkit [--check|--install|--ask-again|--never-ask]
         the optional NVIDIA CUDA toolkit (its runtime compiler, NVRTC): whether it is installed, what it
         is for, the install command for this distribution; --install runs that command after you type
@@ -490,6 +500,12 @@ sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset 
                               [--override-lact] [--confirm WHAT=VALUE]... [--yes] [--wake]
 sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]
 sysreport-search burner events [--pci ADDR] [--json]
+sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV]
+                                         [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C]
+                                         [--override-lact] [--confirm to=MV] [--plan] [--yes] [--events]
+sysreport-search burner search stop
+sysreport-search burner search forget-crash [--pci ADDR] [--yes]
+sysreport-search burner history [--json]
 ```
 
 `burner` is the 3.0 name; `gpu-tune` is the same command and keeps working.
@@ -745,6 +761,102 @@ Device events seen since the service started: 12 (any device; shows that the ker
                  the kernel names the program: kwin_wayland
 ```
 
+#### `burner search undervolt` - Find a safe undervolt (3.0)
+
+> **This search can crash the PC or the graphics driver** (a freeze, a black screen, a driver reset, crashed programs,
+> a restart, lost work). It is meant to find the point where the card fails. **Save your work and close other
+> programs first.** At your own risk.
+
+**In plain words:** lowers the card's voltage offset step by step and loads the card with GPU Burnin at every step
+(a separate `sysreport-search gpu-burn --json-live --yes --watch-kernel --pci ADDR` process), until a step fails; then
+suggests the deepest value that passed plus a safety margin. Every value goes through `srs-burnerd` inside one tuning
+session (every check of the service; the session puts the start values back if the search dies). It changes **only
+the voltage offset** - never the power limit, the clocks or the fans.
+
+A step **fails** on: wrong results (GPU Burnin exit 11, or errors counted with exit 0); the GPU stopped answering,
+device lost or a runtime error (exit 13); a GPU reset or ring timeout in the kernel log seen by GPU Burnin (exit 14)
+or by the search's own reader of `/dev/kmsg`; a reset reported by the service's reset watch; no result within the
+planned seconds + 35 s (a hang: the test is ended); a crash of the test; the card disappearing from `/sys`. Exit 0
+counts only with a JSON result that says pass. **No verdict** (the search ends, nothing suggested): the temperature
+limit (exit 15), stopped (10), could not start (12), a wrong option (2) or another code, the service ending the
+session. A value the service refuses because of a limit (`below-floor`, `out-of-range`, `above-ceiling`) ends the
+search like its last value. `/dev/kmsg` is readable by a normal user only with `kernel.dmesg_restrict = 0`; otherwise
+the search says so at the start.
+
+After the first failure nothing is written until both reset watches were quiet for 15 s; the card steps back to the
+last value that passed; the suggestion (that value + the margin, never deeper than the suggested floor −110 mV, never
+above 0 mV) gets the final check; then the session ends with `restore start`: the card ends on the values it had when
+the search began (if the service answers that the return is pending - a reset a moment ago, or it has just started -
+the search waits for its outcome). Before every step a marker is written to disk (`fsync`); a step that never finished
+is kept per card in `~/.local/state/srs/burner-crash-*.json` and every later search stops one step above it.
+
+| Option | Meaning |
+|---|---|
+| `--pci ADDR` | The card (default: the first card with tuning controls) |
+| `--start MV` | The first value (default 0) |
+| `--step MV` | How far each step goes, 5 to 25 (default 10) |
+| `--to MV` | The last value (default: the service's floor, never past −110 mV). Past −110 mV only with `--confirm to=MV` (the same number) and only as deep as the service's floor |
+| `--seconds N` | GPU Burnin's load per step, 1 to 3600 (default 60) |
+| `--margin MV` | The suggestion's margin, 10 to 50 (default 20) |
+| `--final-check S` | The final check's seconds of load at the suggestion (default 600; 0 = none, "not checked") |
+| `--final-load S` / `--final-pause S` | Its cycles (default 60 / 15) |
+| `--backend B` | GPU Burnin's back end: vulkan (default), hip, cuda, opencl |
+| `--limit C` | The temperature limit, 50 to 100 °C (default 95) |
+| `--override-lact` | While LACT runs: test anyway (only when the administrator allows it) |
+| `--plan` | Show the values and limits; change nothing |
+| `--yes` | No last question (the warning is still printed); without a terminal it is required |
+| `--events` | One JSON line per event on standard output (the window's event stream; see below) |
+| `stop` | Ask the running search to stop (SIGTERM): it ends its step, waits for quiet, puts the card back |
+| `forget-crash` | Forget a step that never finished (it warns: that value was not proven safe) |
+
+Exit codes: **0** a suggestion was found (checked or not), **1** the search ended without one, **2** it did not start
+(nothing was changed: a wrong option, no agreement, cancelled, another search running, no automatic return for the
+card, LACT, no service). One search at a time.
+
+The event lines (`--events`, and always in `~/.local/state/srs/burner-runs/RUN.jsonl`): `search_start` (values,
+card, limits, kernel_watch), `step_start`, `sample` (step_t_s, gflops, errors, hot_c, power_w, clock_mhz), `step_result`
+(verdict pass / fail / none / limit, failure, detail, seconds, gflops, errors, hot_c, power_w), `quiet_wait`, `step_back`,
+`final_check`, `final_result`, `note` (text), `session_end`, `search_end` (ending completed / failure / limit /
+no-verdict, failure, last_good, suggestion, checked, text, start_value, end_value). Every line has `event`, `t_s`
+(seconds since the start) and `run`. Failure words: compute-errors, kernel-reset, service-reset, no-answer,
+device-lost, runtime-error, timeout, crash, card-gone, temperature-limit, stopped, not-started, setup-error,
+session-ended, refused, apply-failed.
+
+Files: the run record `~/.local/state/srs/burner-runs/RUN.json` (format `srs-burner-run` 1: plan, every step, the
+card at the start and the end), `RUN.log` (GPU Burnin's messages), and with a suggestion the **result record**
+`~/.local/share/srs/burner-results/RUN.json` (format `srs-burner-result` 1: the card's PCI address and ids, `values`,
+`checked`, `checked_by`) that SRS's profiles (a later 3.0 phase) import.
+
+```
+$ sysreport-search burner search undervolt --plan
+Find a safe undervolt on Made-Up Radeon RX Test (PCI 0000:0c:00.0)
+  values (12): 0, -10, -20, -30, -40, -50, -60, -70, -80, -90, -100, -110 mV
+  per step: 60 s of SRS GPU Burnin (vulkan), stop at the first failure
+  the deepest value SRS's GPU service writes: -110 mV; suggestions never past -110 mV
+  suggestion: the deepest value that passed, 20 mV back toward factory
+  final check: 600 s of load at the suggestion, in 60 s load / 15 s pause cycles
+  at most 1320 s of GPU load (22 min); the card ends on the values it has now
+Nothing was changed.
+$ sysreport-search burner search undervolt
+... (the plan, the warning, then: Type yes to start the search) ...
+Step 1 of 12: 0 mV, 60 s of GPU Burnin ...
+  passed: passed (65 s)
+...
+Step 7 of 12: -60 mV, 60 s of GPU Burnin ...
+  FAILED: wrong results - 7 wrong results (65 s)
+Stepped back to -50 mV, the last value that passed
+Final check, load 1 of 10: -30 mV, 60 s of GPU Burnin ...
+...
+Result: suggested -30 mV (checked); deepest value that passed -50 mV; ended at the first failure
+$ sysreport-search burner history
+```
+
+#### `burner history` - the searches that ran (3.0)
+
+Lists the run records, newest first: when, which kind, which card, the range, the result. `--json` gives a list of
+objects (`run`, `kind`, `started`, `card`, `start`, `stop`, `step`, `seconds`, `steps_done`, `last_good`, `suggestion`,
+`checked`, `ending`, `failure`, `summary`). It only reads. Exit 0.
+
 Examples:
 
 ```
@@ -756,7 +868,14 @@ $ sysreport-search burner plan --sclk-offset 650 --past-suggested-cap --json
 $ sysreport-search burner agree
 $ sysreport-search burner restore start
 $ sysreport-search burner events --json
+$ sysreport-search burner search undervolt --plan
+$ sysreport-search burner search undervolt --seconds 30 --to -60 --final-check 0
+$ sysreport-search burner search stop
+$ sysreport-search burner history
 ```
+
+`burner search` was tested on a made-up card with a scripted stand-in for GPU Burnin (every way a step can end) and
+one short search with the real GPU Burnin on lavapipe; it has never searched a real card yet.
 
 Built and tested with made-up files, srs-burnerd's test build on a made-up amdgpu driver that records every write,
 and a fake service (`agree`, `apply` and `restore` also on a pseudo-terminal against a stand-in service that records

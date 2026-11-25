@@ -46,6 +46,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 - **AUXTIN** - Auxiliary temperature inputs on a Nuvoton Super I/O chip. The board maker decides which are wired; unwired ones float and show fake values. *See: [sensors](SECTIONS/sensors.md).*
 - **Available Spare** - NVMe health field: the percentage of spare flash blocks an SSD has left (starts at 100%). *See: [storage](SECTIONS/storage.md).*
 - **AVX / AVX2 / AVX-512** - Advanced Vector Extensions; instruction sets that work on many numbers at once (256 or 512 bits wide: 8 or 16 single-precision numbers per instruction). AVX-512 draws a lot of power under full load. *See: [processors](SECTIONS/processors.md), [tools](SECTIONS/tools.md).*
+- **Axis runner** - the part of SRS that runs a search (*Find a safe undervolt*): it plans the values, sets each one through SRS's GPU service, starts GPU Burnin for it, judges the step and suggests a value. It is its own program (`sysreport-search burner search ...`), so the window can be closed during a search. An *axis* is the one value a search changes: the voltage offset now; the core clock and the memory clock later. *See: [tools](SECTIONS/tools.md#srs-burner-gpu-tuning), [User Guide 9.23](USER-GUIDE.md#923-srs-burner-gpu-tuning).*
 
 ## B
 
@@ -217,6 +218,8 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 - **FFT (Fast Fourier Transform)** - a fast way to split a signal into its frequencies; used in audio, images and science. Counted as 5 N log2 N operations for N points. *See: [tools](SECTIONS/tools.md).*
 - **File descriptor** - a small number a process uses for each open file, pipe, socket or device; the Linux version of a Windows handle. *See: [linux-os](SECTIONS/linux-os.md).*
 - **File lock** - a marker a program sets so others know it is using a file; listed in `/proc/locks`. *See: [srs-items](SECTIONS/srs-items.md).*
+- **Final check** - the longer test of a search's suggestion (10 minutes of GPU Burnin in 60 s load / 15 s pause cycles by default). Only a suggestion that passed it is *checked*; one that failed is withdrawn. *See: [tools](SECTIONS/tools.md#srs-burner-gpu-tuning), [User Guide 9.23](USER-GUIDE.md#923-srs-burner-gpu-tuning).*
+- **Find a safe undervolt** - SRS Burner's search for the deepest voltage offset your card takes: step by step, GPU Burnin at every step, stop at the first failure, suggestion = deepest value that passed + the safety margin, never deeper than -110 mV. It can crash the PC or the graphics driver: save your work first. *See: [tools](SECTIONS/tools.md#srs-burner-gpu-tuning), [User Guide 9.23](USER-GUIDE.md#923-srs-burner-gpu-tuning).*
 - **firewalld zone** - a named set of firewall rules; each network interface belongs to one zone. *See: [network](SECTIONS/network.md).*
 - **FireWire (IEEE 1394)** - An older high-speed bus used for camcorders and pro audio. *See: [buses-1](SECTIONS/buses-1.md).*
 - **Fixture** - a saved data dump used to test a program without the real hardware. *See: [srs-items](SECTIONS/srs-items.md).*
@@ -373,6 +376,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 - **MADT** - Multiple APIC Description Table (signature APIC); lists the CPU threads and interrupt controllers. *See: [machine](SECTIONS/machine.md).*
 - **Mandelbrot set** - a famous fractal; drawing it is a simple, repeatable floating-point test. Measured in Mpixels/s. *See: [tools](SECTIONS/tools.md).*
 - **MangoHud** - A Linux in-game overlay that shows frame rate, temperatures, clocks and more, and can limit the frame rate. *See: [graphics](SECTIONS/graphics.md).*
+- **Marker (step marker)** - a small file SRS writes to disk before every step of a search. If the PC locks up during the step, it is still there afterwards, and the next search stops one step above that value (see *step that never finished*). *See: [tools](SECTIONS/tools.md#srs-burner-gpu-tuning), [User Guide 9.23](USER-GUIDE.md#923-srs-burner-gpu-tuning).*
 - **Masquerade** - NAT (network address translation): many devices share one address on the way out. *See: [network](SECTIONS/network.md).*
 - **Mbit/s** - million bits per second; 8 bits = 1 byte, so 100 Mbit/s is 12.5 MB/s. Internet plans are sold in Mbit/s. *See: [tools](SECTIONS/tools.md).*
 - **MBR** - Master Boot Record: the old partition table format (shown as `dos`), with four primary partitions and one-byte type codes. *See: [storage](SECTIONS/storage.md).*
@@ -554,6 +558,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 ## S
 
 - **SAE (Simultaneous Authentication of Equals)** - the WPA3 password handshake, safer than WPA2's. *See: [network](SECTIONS/network.md).*
+- **Safety margin** - how far a search's suggestion stays back from the deepest value that passed (20 mV toward factory by default), because a value right at the edge may fail in another program or on a warmer day. *See: [tools](SECTIONS/tools.md#srs-burner-gpu-tuning), [User Guide 9.23](USER-GUIDE.md#923-srs-burner-gpu-tuning).*
 - **Samba** - the Linux implementation of Windows file and printer sharing (SMB). *See: [network](SECTIONS/network.md).*
 - **SATA** - Serial ATA: the cable and protocol for most 2.5-inch and 3.5-inch drives. *See: [storage](SECTIONS/storage.md).*
 - **sched_ext** - a Linux feature that lets a CPU scheduler be loaded as a BPF program while the system runs. *See: [linux-os](SECTIONS/linux-os.md), [srs-items](SECTIONS/srs-items.md).*
@@ -603,9 +608,11 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 - **Standing charge** - what an electricity supplier charges per day whatever you use. *See: [User Guide 6.11](USER-GUIDE.md#611-power--cost).*
 - **StatusNotifierItem (tray icon)** - the freedesktop standard by which a program puts an icon with a menu into the desktop's notification area (system tray), over D-Bus. KDE Plasma supports it directly, GNOME with the AppIndicator extension. SRS's live tray meters use it directly, one icon per meter. *See: [User Guide 11.1](USER-GUIDE.md#111-live-tray-meters-and-the-task-manager-settings).*
 - **statvfs** - The system call that returns a mounted filesystem's size, free space and block size. *See: [storage](SECTIONS/storage.md).*
+- **Step that never finished** - a step of a search during which the PC locked up or restarted (or the search was killed). SRS remembers its value per card; every later search stops one step above it until you forget it (*Forget this step...*, `burner search forget-crash`). That value was not proven safe. *See: [tools](SECTIONS/tools.md#srs-burner-gpu-tuning), [User Guide 9.23](USER-GUIDE.md#923-srs-burner-gpu-tuning).*
 - **Stratum (NTP)** - how many steps a time server is from a reference clock; stratum 1 is directly attached to one. *See: [linux-os](SECTIONS/linux-os.md).*
 - **Subsystem ID** - The second PCI ID pair, which names the board or card maker and their product built around a chip. *See: [buses-1](SECTIONS/buses-1.md).*
 - **Subvolume** - A btrfs folder tree that can be mounted on its own, like a partition inside the filesystem. *See: [storage](SECTIONS/storage.md).*
+- **Suggested floor** - the deepest voltage offset SRS ever suggests as a result (-110 mV), also when the administrator lets the GPU service go deeper. A search does not go past it by default. *See: [tools](SECTIONS/tools.md#srs-burner-gpu-tuning), [User Guide 9.23](USER-GUIDE.md#923-srs-burner-gpu-tuning).*
 - **Super I/O** - A motherboard chip that reads fans, voltages and board temperatures and drives fan headers (Nuvoton NCT, ITE IT87 ...). *See: [buses-1](SECTIONS/buses-1.md), [sensors](SECTIONS/sensors.md), [tools](SECTIONS/tools.md).*
 - **Super-I/O** - a motherboard chip (Nuvoton, ITE and others) that reads fan speeds, voltages and board temperatures. *See: [srs-items](SECTIONS/srs-items.md).*
 - **SuperSpeed / SuperSpeed+** - USB 3 speeds: 5 Gbps (SuperSpeed, USB 3.2 Gen 1) and 10 or 20 Gbps (SuperSpeed+, Gen 2 and Gen 2x2). *See: [buses-2](SECTIONS/buses-2.md).*

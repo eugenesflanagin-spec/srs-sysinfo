@@ -401,6 +401,73 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     report sections that run their tools from the main loop (a section that took 20 s while a session is open would
     still give it up; owner check).
 
+- **Find a safe undervolt (3.0 phase 6) - at your own risk: this search CAN CRASH THE PC OR THE GRAPHICS DRIVER.
+  Save your work first.** SRS lowers the card's voltage offset step by step and loads the card with GPU Burnin at
+  every step, until a step fails; then it suggests the deepest value that passed plus a safety margin. A new page of
+  the SRS Burner tab (**Find a safe undervolt**, beside Try a setting) and a new command,
+  `sysreport-search burner search undervolt`.
+  - **How a search goes.** By default 0 mV, −10, −20 ... down to SRS's GPU service's undervolt floor (−110 mV), 60 s
+    of GPU Burnin at every value, stop at the **first failure**. Then nothing is written until the reset watches were
+    quiet for 15 s, the card is **stepped back to the last value that passed**, and the **suggestion** - that value
+    plus **20 mV** back toward factory, **never deeper than −110 mV and never above 0 mV** - gets a **final check**
+    (10 minutes of load at the suggestion, 60 s load / 15 s pause). At the end the tuning session's return puts the
+    card back on **the values it had when the search began**. The suggestion counts as "checked" only after the
+    final check passed; if the final check fails, nothing is suggested.
+  - **Every step goes through `srs-burnerd`** (one tuning session for the whole search, every value through its
+    planner and all its checks: the floor, the driver's range, no overvolt, the LACT gate, the card's identity,
+    read-back). A value the service refuses because of a limit ends the search there - a limit, not a failure. The
+    search changes **only the voltage offset: never the power limit** (it never raises it), the clocks or the fans.
+  - **What fails a step** (every source a normal user can read): wrong results (GPU Burnin exit 11, or wrong
+    results counted with exit 0); the GPU stopped answering, device lost or a runtime error (exit 13); a GPU reset or
+    ring timeout in the kernel log, seen by GPU Burnin itself (exit 14) **or by the search's own reader of the kernel
+    log**; a reset reported by **SRS's GPU service's reset watch**; the test **hung** (no result within the planned
+    seconds + 35 s: it is ended); the test **crashed**; the **card disappeared** from `/sys`. Exit 0 counts as a pass
+    only with a JSON result that says so. *Without a verdict* (the search ends, nothing is suggested): the
+    temperature limit (95 °C by default: a cooling limit, not a stability verdict), Stop, a test that could not
+    start or did not run as asked, the service ending the session. *The kernel log* (`/dev/kmsg`) is readable by a
+    normal user only when `kernel.dmesg_restrict = 0`; otherwise the search says so plainly and relies on the
+    service's reset watch and the test's own checks.
+  - **The floor stays where it is.** A search never goes past −110 mV by default. Deeper only when the administrator
+    moved the service's floor (`srs-burnerd --set-limit`, with its strong warning) **and** you type the last value
+    again (`--to -130 --confirm to=-130`; the window offers no deeper value).
+  - **A step that never finished is remembered.** Before every step a marker is written to disk. If the PC locks
+    up or restarts (or the search is killed) during a step, the next search shows "The last search did not finish:
+    the step at −70 mV was running" and **stops one step above it** until you forget it (**Forget this step...** /
+    `burner search forget-crash`, which warns that the value was not proven safe). If SRS itself dies, SRS's GPU
+    service puts the start values back by itself (phase 5).
+  - **One search at a time**, and none on a card whose values the service could not put back by itself (for
+    example while LACT's −121 mV is in the driver's table), none while LACT runs unless the administrator allows
+    "test anyway" (command line: `--override-lact`), none without your one-time agreement.
+  - **The page:** the numbers filled in (values, seconds, margin, final check, the longest it can take), the
+    warning (it can crash the PC or the driver; save your work first; full load; damage; warranty; your decision;
+    how it is undone), Options (seconds per step, final check minutes, first and last value), Start only after
+    "I have saved my work" is ticked and the warning confirmed (Cancel is the default), Stop, a live table (value,
+    result, seconds, hottest, power, speed), a plot (value and speed over time), the result, the history. The
+    search runs as its own process: **the window can be closed and opened again** during a search and follows it
+    again. While a search runs, Try a setting is locked and says why.
+  - **Command line:** `burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N]
+    [--margin MV] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact]
+    [--confirm to=MV] [--plan] [--yes] [--events]`, `burner search stop`, `burner search forget-crash`,
+    `burner history [--json]`. `--plan` shows the values and limits and changes nothing; `--events` prints one JSON
+    line per event (the same lines the window reads). Exit codes: 0 a suggestion, 1 none, 2 not started.
+  - **Files:** `~/.local/state/srs/burner-runs/RUN.json` (the run record: every step), `RUN.jsonl` (the event
+    log), `RUN.log` (GPU Burnin's messages); `~/.local/share/srs/burner-results/RUN.json` - **the result record**
+    (format `srs-burner-result` 1: the card's identity, the value, checked or not and how) that SRS's profiles
+    (phase 7) will import; until then SRS keeps it, and you can use the value with Try a setting.
+  - **Tested** only on a made-up card with `srs-burnerd`'s test build: a scripted stand-in for GPU Burnin ended every
+    step every way listed above, and each search gave the expected suggestion; one whole search with the real GPU
+    Burnin on lavapipe (Mesa's CPU renderer, 3 steps of 2 s); the page under Xvfb on a private bus. **Not yet run on
+    a real graphics card** (owner check 6-OWNER: a short search, 0 to −60 mV with 30 s steps, then a full one).
+  - For developers: `gpu_tune_run.c` (the runner), `burner_search.c` (the pure part: axes, plan, judge,
+    suggestion, event lines, records; a memory-clock or core-clock axis is one more row of its axis table plus its
+    own judge), `tjson.c` (the JSON reader, moved out of `gpu_tune.c`), `gpu_tune_search_gui.c` (the page);
+    `make test-search` (unit test, `tests/burner-search-test.sh` with `tests/fake-step.sh`, the lavapipe chain,
+    `tests/burner-search-gui-test.sh`); the search test is also run under ASan (`make test-asan`); the fuzz target
+    also reads its input as a step result, an event line and a run record. Test switches (only with
+    `SRS_TESTING=1`): `SRS_TEST_STEP_CMD`, `SRS_TEST_STEP_NO_PCI`, `SRS_TEST_SEARCH_QUIET_MS`,
+    `SRS_TEST_SEARCH_GRACE_S`. Based on Tux Burner's AMD Auto-UV ladder (`auto_uv/amd_sweep.py`), rewritten in C
+    (see CREDITS).
+
 ## 2.7.0 - 2026-11-24
 
 **Text size** for all of SRS (Ctrl + Plus / Minus / 0, Ctrl + mouse wheel), and **more stress loads in Stress & Burnin**, after s-tui's

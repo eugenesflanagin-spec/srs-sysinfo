@@ -2929,11 +2929,14 @@ present and on). If you are not sure what a method does, do not run it.
 ### 9.23 SRS Burner (GPU Tuning)
 
 **In plain words:** one tab for your graphics card's **tuning settings** - how much voltage is taken off, how much
-speed is added, the top memory speed and the most watts it may draw. It has two views:
+speed is added, the top memory speed and the most watts it may draw. It has three views:
 
 - **Try a setting** (where the tab opens; new in 3.0): change one or more of these settings and go back again -
   **at your own risk**, after a one-time agreement, with a warning for every change. Nothing changes until you press
   **Apply** and confirm.
+- **Find a safe undervolt** (new in 3.0): SRS finds out for you how far the voltage can go down on *your* card -
+  step by step, with a stress test at every step - and suggests a value with a safety margin. **This search can
+  crash the PC or the graphics driver: save your work first.**
 - **Report**: what the card is set to right now, with its limits, SRS's own GPU service (`srs-burnerd`) and
   **LACT**, the program many people use for these settings. It only shows (new in 2.6).
 
@@ -2953,7 +2956,8 @@ the card is not at its factory settings - whoever changed it.
 
 Open: **Benchmarks & Stress -> SRS Burner (GPU Tuning)** (the tab right after Stress & Burnin), Menu -> Benchmarks &
 Stress -> **SRS Burner (GPU Tuning)...**, or `srs-gui --gui-open=gputune`. Command line: `sysreport-search burner
-status`, `burner agree`, `burner apply`, `burner restore`, `burner plan` and `burner events` (`gpu-tune` is the same command)
+status`, `burner agree`, `burner apply`, `burner restore`, `burner plan`, `burner events`, `burner search undervolt` and
+`burner history` (`gpu-tune` is the same command)
 ([CLI reference](CLI-REFERENCE.md#burner---srs-burner-gpu-tuning)).
 
 **The words first.**
@@ -2978,6 +2982,11 @@ status`, `burner agree`, `burner apply`, `burner restore`, `burner plan` and `bu
 | **Quiet wait** | Before the service writes anything after a crash or a GPU reset, it waits until the card has been quiet for 15 s |
 | **GPU reset** | The driver noticed the GPU stopped answering and restarted it. Programs using the GPU (games, the desktop) may crash. A sign that a setting went too far |
 | **Reset watch** | The GPU service listens for the kernel's "this card was reset" messages, so it never writes to a card that was just reset |
+| **Search** | *Find a safe undervolt*: SRS tries one value after another and tests each one, until one fails |
+| **Step** | One value of a search and its stress test (60 s of GPU Burnin by default) |
+| **Safety margin** | How far the suggestion stays back from the deepest value that passed (20 mV) |
+| **Final check** | A longer test of the suggestion (10 minutes of load in on / off cycles) before it counts as *checked* |
+| **Step that never finished** | A step during which the PC locked up or restarted. SRS remembers it, and the next search stops above it |
 
 **Try a setting, step by step.**
 
@@ -3319,6 +3328,121 @@ changes locked, the service is from another SRS version and needs a restart, ...
 replaces Tux Burner), so the page no longer asks Tux Burner at all. If Tux Burner's service is still
 running, `srs-burnerd --setup` mentions it and the service refuses every change until it is stopped.
 
+**Find a safe undervolt** (new in 3.0 phase 6).
+
+*In plain words:* every graphics chip is a little different. Many run happily with less voltage than the factory
+gives them - cooler, quieter, often faster at the same power limit. How much less, only a test on **your** card can
+tell. This page does that test for you: it takes a little voltage off, runs a hard stress test, and if all is well
+takes a little more off - until something goes wrong. Then it goes back to the last value that worked, adds a
+safety margin and suggests that.
+
+> **An undervolt search can crash the PC or the graphics driver.** It is *meant* to find the point where your card
+> stops working correctly, so it will usually get there. When it does, the screen can freeze or go black, the
+> graphics driver can reset, programs and games can crash, the PC can restart or lock up, and **unsaved work can be
+> lost. Save your work and close other programs before you start.** The card runs at full load for the whole
+> search (heat, fan noise, high power draw). An undervolt by itself rarely harms hardware, but crashes and hard
+> resets are not free of risk for your data and your system. Running outside factory settings is at your own risk;
+> no test proves that a value is stable in every program or game.
+
+![The Find a safe undervolt page: the card, what the search will do (filled in with the numbers), the warning, Options, the tick and Start](images/burner-search.png)
+
+*Step by step.*
+
+1. Open **Find a safe undervolt** beside *Try a setting*. The page names the card and fills in the numbers: which
+   values it will try (by default 0, −10, −20 ... −110 mV: 12 steps), how long each step runs (60 s of GPU Burnin),
+   the safety margin (20 mV), the final check (10 minutes) and the longest the whole search can take.
+2. Read the warning. Under **Options** you can change the seconds per step, the final check's minutes (0 = none:
+   the result then says *not checked*) and the first and last value. The page never offers a value past
+   **−110 mV**.
+3. Save your work, close other programs, tick **I have saved my work and closed other programs**, and press
+   **Start the search...**. The warning comes once more; **Cancel** is the default (Enter cancels). **Start the
+   search** starts it.
+
+   ![The warning before the search (Cancel is the default)](images/burner-search-warning.png)
+
+4. Watch it run: the line on top says which step runs, the table fills in (value, result, seconds, hottest
+   temperature, power, speed) and the plot draws the value (orange) and GPU Burnin's speed (blue). **Stop** ends it
+   at any time: SRS ends the step, waits until the card is quiet and puts it back. The search runs as its own
+   program, so you can close the window and open it again: the page finds the search and follows it again. While
+   it runs, *Try a setting* is locked and says why.
+
+   ![A search running](images/burner-search-running.png)
+
+5. The result: **Suggested: −30 mV (checked by the final check)**, the deepest value that passed, and that the card
+   is back on the values it had when the search began. SRS keeps the result (a later version turns it into a
+   profile you can name and apply). To use it now: *Try a setting*, voltage offset −30 mV, **Apply**.
+
+   ![The result: the table, the plot and the suggestion](images/burner-search-result.png)
+
+*What happens at every step.* SRS asks its GPU service to set the value - inside the search's **tuning session**,
+through every check of the service (the floor, the driver's range, LACT, the card's identity, the read-back), as for
+any change. Then it starts **GPU Burnin** on that card as a separate program, for the step's seconds, and watches.
+The search changes **only the voltage offset**: never the power limit (it never raises it), the clocks or the fans.
+
+*What counts as a failure* - the first one ends the search:
+
+| Seen by | What |
+|---|---|
+| GPU Burnin | Wrong results (the same calculation gave a different answer); the GPU stopped answering; *device lost*; a GPU runtime error; a GPU reset or ring timeout in the kernel log during the test |
+| The search itself | The test did not finish in time (the planned seconds + 35 s: it hung, and is ended); the test program crashed; the card disappeared from the system; a GPU reset or ring timeout for this card in the kernel log (its own reader) |
+| SRS's GPU service | A GPU reset the kernel reported for the card (the reset watch) |
+
+*No verdict* (the search ends, nothing is suggested, nothing is marked bad): the temperature limit (95 °C by
+default: that is a cooling limit, not a sign of a bad value), **Stop**, a test that could not start or did not run
+as asked, the GPU service ending the session. *A limit* (the GPU service refused the value because of the floor or
+the driver's range) ends the search like reaching its last value: the suggestion comes from the values that passed.
+
+*The kernel log.* GPU Burnin and the search read `/dev/kmsg`. A normal user may read it only when the system allows
+it (`kernel.dmesg_restrict = 0`; some distributions set it to 1). Otherwise the search says so at the start, and
+GPU resets are seen through the GPU service's reset watch and the test's own checks.
+
+*After a failure.* Nothing is written until both reset watches were quiet for 15 s. Then the card goes back to the
+**last value that passed**; the **suggestion** is that value plus the **20 mV** margin (toward factory), never
+deeper than **−110 mV** and never above 0 mV; the **final check** runs the suggestion for 10 minutes of load in 60 s
+load / 15 s pause cycles (the moment a card goes from load to idle is a known moment for hangs). Only after the final
+check passed does the result say *checked*; if it fails, nothing is suggested. At the end the tuning session puts the
+card back on **the values it had when the search began**. If SRS itself dies during a search, the GPU service does
+that by itself after its quiet wait.
+
+*A step that never finished.* Before every step SRS writes a small note to disk (the *marker*). If the PC locks up
+or restarts during the step, the note is still there: the page shows in red *The last search did not finish: the
+step at −70 mV was running* and every later search **stops one step above it**. **Forget this step...** removes the
+note - only if you know the lock-up had another cause: that value was **not** proven safe.
+
+![A step that never finished, and Forget this step...](images/burner-search-crash.png)
+
+*When a search does not start* (nothing is changed): you have not accepted the agreement; another search runs (one
+at a time); a tuning session holds the card (an SRS window's *Try a setting* - the page ends its own window's
+session first, the card keeping its values - or another user); the GPU service could not put the card back by itself
+(for example while LACT's −121 mV sits in the driver's table: go back to factory settings first); LACT runs (the
+command line can test anyway with `--override-lact` when the administrator allows it); the values are outside the
+limits.
+
+*Deeper than −110 mV.* Only when the administrator moved the GPU service's floor (`srs-burnerd --set-limit
+voltage-floor=...`, with its strong warning) **and** you type the last value again on the command line:
+`burner search undervolt --to -130 --confirm to=-130`. The suggestion stays at −110 mV or shallower either way.
+
+*Options (Find a safe undervolt).*
+
+| Option | Default | What |
+|---|---|---|
+| Seconds per step | 60 | GPU Burnin's load at every value. Longer is more careful and slower |
+| Final check (minutes) | 10 | The suggestion's final check (60 s load / 15 s pause). 0 = none: *not checked* |
+| First value | 0 mV | Where the search begins |
+| Last value | −110 mV | Where it ends at the latest (never past −110 mV on this page) |
+| Step, margin, temperature limit, back end | 10 mV, 20 mV, 95 °C, Vulkan | Command line only: `--step`, `--margin`, `--limit`, `--backend` |
+
+*From the command line:* `sysreport-search burner search undervolt --plan` shows the values and the limits and
+changes nothing. `burner search undervolt` prints the same warning and asks you to type yes (`--yes` for scripts);
+`--events` prints one JSON line per event (the lines the window reads); `burner search stop` stops a running search;
+`burner search forget-crash` forgets a step that never finished; `burner history` lists the searches.
+Exit codes: 0 a suggestion, 1 none, 2 not started.
+
+*Files:* every search keeps its run record, its event log and GPU Burnin's messages in
+`~/.local/state/srs/burner-runs/`, and a result that was found in `~/.local/share/srs/burner-results/` (the card,
+the value, whether and how it was checked). The marker and the note of a step that never finished are in
+`~/.local/state/srs/`.
+
 **What SRS does and does not do here.**
 
 - The window **reads** the kernel's files, asks the GPU service two read questions ("what is your status?"
@@ -3342,12 +3466,14 @@ running, `srs-burnerd --setup` mentions it and the service refuses every change 
 | `pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1` | The administrator's acceptance for the service |
 | `pkexec /usr/lib/srs/srs-burnerd --set-limit ...` | Move the floor or the ceiling, or allow *Test anyway* while LACT runs (a strong warning first) |
 
-**Not in this build yet:** the searches (*Find a safe undervolt*, *overclock*, *best VRAM speed*), profiles and a
-start-up profile, the fan curve, NVIDIA changes. They come in later 3.0 builds.
+**Not in this build yet:** the other searches (*Find a safe overclock*, *Find best VRAM speed*, *Find best
+efficiency*), profiles and a start-up profile, the fan curve, NVIDIA changes. They come in later 3.0 builds.
 
-**Glossary for this page:** *agreement*, *badge (modified from stock)*, *ceiling*, *factory power limit*, *floor*,
-*how it was*, *LACT gate*, *LACT fingerprint*, *limits file*, *quiet wait*, *rated limit*, *read-back*, *reset watch*,
-*staged change*, *tuning session*, *typed confirmation*, *write order*, *srs-burnerd* - see the [Glossary](GLOSSARY.md).
+**Glossary for this page:** *agreement*, *axis runner*, *badge (modified from stock)*, *ceiling*, *factory power
+limit*, *final check*, *floor*, *how it was*, *LACT gate*, *LACT fingerprint*, *limits file*, *marker*, *quiet wait*,
+*rated limit*, *read-back*, *reset watch*, *safety margin*, *search*, *staged change*, *step that never finished*,
+*suggested floor*, *tuning session*, *typed confirmation*, *write order*, *srs-burnerd* - see the
+[Glossary](GLOSSARY.md).
 
 **Tested on made-up cards and one real card read-only.** I built and tested this page and the service with
 made-up system files, a made-up amdgpu driver that behaves like the real one and records every write, a test
@@ -3356,7 +3482,11 @@ build of the GPU service, Tux Burner's service as a reference, and a stand-in fo
 has not yet run as a real system service on any PC and **has never written to a real card**: the first real
 change is a check I still have to do. The tuning session and the automatic return were tested with killed windows
 and clients (`kill -9`), made-up kernel reset messages and the real 20 s / 15 s waits - on the made-up card only;
-that the kernel's reset messages reach the service on a real PC is still to be checked. Other AMD generations, NVIDIA, Intel and laptops with two graphics cards
+that the kernel's reset messages reach the service on a real PC is still to be checked. **Find a safe undervolt**
+was tested the same way: a stand-in for GPU Burnin ended every step in every way listed above (and each search gave
+the expected suggestion), one short search ran the real GPU Burnin on lavapipe (a renderer that runs on the CPU),
+and the page ran under a virtual display. It has **never searched a real card** yet: the first real search (a short
+one, 0 to −60 mV with 30 s steps) is a check I still have to do. Other AMD generations, NVIDIA, Intel and laptops with two graphics cards
 may show something odd or have bugs; if you see it, please open an issue with what the page showed and which
 card it was.
 

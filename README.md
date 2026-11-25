@@ -225,7 +225,16 @@ and a few more), so `sysreport-search --list` shows **560** in all.
     `burner events`. **If the window crashes or freezes** while it tunes, SRS's GPU service puts back the values the
     card had at the window's first change by itself (after 20 s without an answer and a 15 s quiet wait, through all
     its checks, never while LACT runs; if it cannot, it says so loudly and leaves the card alone), and after a GPU
-    reset it changes nothing on that card for 15 s. **At your own risk:** a raised power limit can overheat or damage the card, its power cables and connectors and
+    reset it changes nothing on that card for 15 s. **New in 3.0: Find a safe undervolt** (a page beside Try a
+    setting; `burner search undervolt`) - the voltage offset step by step (0, −10 ... −110 mV by default, never past
+    −110 mV unless the administrator moved the floor and you type the value), 60 s of GPU Burnin at every step,
+    through `srs-burnerd` and all its checks; the first failure (wrong results, a GPU reset or ring timeout, a hang,
+    a crash of the test, the card disappearing) ends it, the card steps back to the last value that passed, the
+    suggestion (that value + 20 mV, never deeper than −110 mV) gets a 10-minute final check, and the card ends on
+    the values it had when the search began. A live table, a plot, the result and a history; a step that never
+    finished (a lock-up) is remembered and the next search stops above it. **An undervolt search can crash the PC
+    or the graphics driver: save your work first.** It never touches the power limit, the clocks or the fans.
+    **At your own risk:** a raised power limit can overheat or damage the card, its power cables and connectors and
     the power supply; warranty may not cover it; SRS has no warranty. Tested only on made-up cards so far.
   - **NVIDIA CUDA toolkit (optional)** - SRS explains what it is for, asks once before the first
     CUDA run when its runtime compiler (NVRTC) is missing (Install / Not now / Don't ask again),
@@ -258,7 +267,10 @@ and a few more), so `sysreport-search --list` shows **560** in all.
     but the watch has never seen a real GPU reset; the status matched what LACT shows, and a real Tux Burner
     service was not asked. SRS Burner's **Try a setting** (3.0) - the agreement, the warnings, Apply,
     the go-back buttons, `burner apply / restore` - was tested only on a made-up card, against a stand-in service
-    and `srs-burnerd`'s test build; it has **never changed a real card** yet, so other cards may show bugs. The 2.6 GPU Compute comparison speed-ups were measured on that one RX 9070 XT (one
+    and `srs-burnerd`'s test build; it has **never changed a real card** yet, so other cards may show bugs. **Find a
+    safe undervolt** (3.0) was tested only on a made-up card with a scripted stand-in for GPU Burnin (every way a step
+    can fail) and one short run of the real GPU Burnin on lavapipe (a CPU renderer); it has **never searched a real
+    card** yet. The 2.6 GPU Compute comparison speed-ups were measured on that one RX 9070 XT (one
     10 s run before and one after, numbers above and in EVIDENCE.md); other GPUs were not measured. GPU Burnin ends by itself on a
     driver error, a GPU that stops answering, a piece of work that takes far too long, or a
     temperature at the limit (default 100 °C); it never changes clocks, voltages or fans.
@@ -360,7 +372,9 @@ check below; a reason that passes - the card asleep, LACT running, a GPU reset -
 if it cannot, an error in its log and "Last Automatic Return: FAILED" in `burner status`, and the card is left
 alone). When its checks would refuse that return already, the window says so before the first change and asks you
 to type NO RETURN. It watches the kernel's own "card was reset" messages and changes nothing on a card for 15 s after a reset
-(`burner events` lists them). Installing SRS never switches it on. To use it (one administrator password each):
+(`burner events` lists them). From 3.0 phase 6 **Find a safe undervolt** (`burner search undervolt`) uses it too: one
+tuning session for the whole search, every step a change through all its checks, the start values back at the end
+(or by the service itself if the search dies). Installing SRS never switches it on. To use it (one administrator password each):
 
     pkexec /usr/lib/srs/srs-burnerd --setup                       lets you ask it (reading only) and switches it on
     pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1  accepts the GPU tuning agreement: unlocks changes

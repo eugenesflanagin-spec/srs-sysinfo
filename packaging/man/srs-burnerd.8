@@ -283,6 +283,18 @@ or LACT values; and a record whose last heartbeat is more than
 old (CLOCK_BOOTTIME, kept in the record at most a minute behind) is dropped with an error line instead of being put
 back: a service stopped with a session open (systemctl stop) does not change the card hours later. A record that is
 not root's alone, or not well formed, is removed with an error line and never trusted.
+.SH SEARCHES
+SRS's searches (3.0 phase 6: \fBsysreport\-search burner search undervolt\fR and the window's Find a safe undervolt
+page, see \fBsysreport\-search\fR(1)) are ordinary clients: one tuning session for the whole search, every step an
+ordinary change request naming the session, through every check above, and
+.B tuning_session_end
+with
+.B restore
+start at the end (the search waits for a pending return). The service learns nothing new for them and has no
+search request; the marker of a step that never finished is the user's own file (the service's session record does
+not outlive a reboot, the case the marker is for). The search reads the service's reset watch
+.RB ( status ", " reset_watch )
+as one of its failure sources and its quiet wait.
 .SH THE RESET WATCH
 The service learns of GPU resets from the kernel's own device events (uevents, received on a netlink socket of the
 kernel's group): in Linux 7.4, after amdgpu has recovered a card from a reset of one ring (queue), a soft reset of

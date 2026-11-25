@@ -63,8 +63,19 @@ per setting with its range at both ends, staged changes with Show what would cha
 buttons, the dry run - come from SRS's own design (design document 4.2 - 4.5) and Tux Burner's dry run (`plan.py`);
 its warnings, typed confirmations and badge are SRS's own text. Feature ideas comparable to Windows GPU tuning
 tools; no code, text or artwork used. "Go back to LACT's settings" runs LACT's own command `lact cli profile set`
-as the user, as Tux Burner's `--amd-restore lact` does (`cli/amd_commands.py`; idea only, no code). SRS ships none
-of the programs below.
+as the user, as Tux Burner's `--amd-restore lact` does (`cli/amd_commands.py`; idea only, no code). **Find a safe
+undervolt** (3.0 phase 6: the search runner `gpu_tune_run.c`, `sysreport-search burner search undervolt`, and its
+deciding part `burner_search.c`) is **based on** Tux Burner's AMD Auto-UV ladder (`auto_uv/amd_sweep.py`: the ladder
+plan, the classification of SRS GPU Burnin's exit codes in `classify_srs_exit`, the "rung in progress" marker, the run
+records and the margin of `tier_plans`; Copyright (C) 2026 Eugene Flanagin, a fork of PenguinBurner by jpietek, both
+GPL-3.0-or-later), rewritten in C - a derived work, said in both files' headers. Changes: an axis table (voltage now,
+the core and memory clock later) instead of one voltage ladder; every step through `srs-burnerd` inside one tuning
+session; the service's floor as the search's floor (Tux Burner: its own app floor, −150 mV); the runner's own
+kernel-log reader, the service's reset watch, a step deadline and a vanished card judged too; a quiet wait and a
+step back after a failure; a final check of the suggestion; no suggestion after an ending without a verdict; the
+marker kept per card until the user forgets it; one suggestion with its margin instead of three tiers; the event
+lines, the run and result records and the window's page are SRS's own. The JSON reader (`tjson.c`, moved out of
+`gpu_tune.c`) is SRS's own. SRS ships none of the programs below.
 
 | What | Used for | Licence / terms |
 |---|---|---|

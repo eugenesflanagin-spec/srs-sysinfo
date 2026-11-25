@@ -1084,7 +1084,11 @@ up, whether **LACT** (another program that can change these settings) is running
 **Modified from stock**. **This report only shows.** (New in 2.6. In 3.0 the tab grows into **SRS Burner**, SRS's
 own GPU tuning: its **Try a setting** page, beside this report, changes a card's settings through SRS's GPU service
 `srs-burnerd` after a one-time agreement and a warning for every change - see the
-[User Guide, 9.23](../USER-GUIDE.md#923-srs-burner-gpu-tuning). SRS's window never writes to a graphics card itself.)
+[User Guide, 9.23](../USER-GUIDE.md#923-srs-burner-gpu-tuning). SRS's window never writes to a graphics card itself.
+Its **Find a safe undervolt** page (3.0 phase 6; `sysreport-search burner search undervolt`) tests one voltage offset
+after another with GPU Burnin through that service and suggests the deepest value that passed plus a 20 mV margin -
+it can crash the PC or the graphics driver, so save your work first. The report does not show searches; `burner
+history` lists them.)
 
 Open it: **Benchmarks & Stress -> SRS Burner (GPU Tuning) -> Report** (the tab right after Stress & Burnin; it opens
 on Try a setting), Menu -> Benchmarks & Stress -> **SRS Burner (GPU Tuning)...**, `srs-gui --gui-open=gputune`, or on

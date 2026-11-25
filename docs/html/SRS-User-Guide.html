@@ -5009,13 +5009,18 @@ on). If you are not sure what a method does, do not run it.</p>
 <p><strong>In plain words:</strong> one tab for your graphics card's
 <strong>tuning settings</strong> - how much voltage is taken off, how
 much speed is added, the top memory speed and the most watts it may
-draw. It has two views:</p>
+draw. It has three views:</p>
 <ul>
 <li><strong>Try a setting</strong> (where the tab opens; new in 3.0):
 change one or more of these settings and go back again - <strong>at your
 own risk</strong>, after a one-time agreement, with a warning for every
 change. Nothing changes until you press <strong>Apply</strong> and
 confirm.</li>
+<li><strong>Find a safe undervolt</strong> (new in 3.0): SRS finds out
+for you how far the voltage can go down on <em>your</em> card - step by
+step, with a stress test at every step - and suggests a value with a
+safety margin. <strong>This search can crash the PC or the graphics
+driver: save your work first.</strong></li>
 <li><strong>Report</strong>: what the card is set to right now, with its
 limits, SRS's own GPU service (<code>srs-burnerd</code>) and
 <strong>LACT</strong>, the program many people use for these settings.
@@ -5048,8 +5053,9 @@ Benchmarks &amp; Stress -&gt; <strong>SRS Burner (GPU
 Tuning)...</strong>, or <code>srs-gui --gui-open=gputune</code>. Command
 line: <code>sysreport-search burner status</code>,
 <code>burner agree</code>, <code>burner apply</code>,
-<code>burner restore</code>, <code>burner plan</code> and
-<code>burner events</code> (<code>gpu-tune</code> is the same command)
+<code>burner restore</code>, <code>burner plan</code>,
+<code>burner events</code>, <code>burner search undervolt</code> and
+<code>burner history</code> (<code>gpu-tune</code> is the same command)
 (<a href="#cli-reference--burner---srs-burner-gpu-tuning">CLI
 reference</a>).</p>
 <p><strong>The words first.</strong></p>
@@ -5153,6 +5159,31 @@ setting went too far</td>
 <td><strong>Reset watch</strong></td>
 <td>The GPU service listens for the kernel's "this card was reset"
 messages, so it never writes to a card that was just reset</td>
+</tr>
+<tr>
+<td><strong>Search</strong></td>
+<td><em>Find a safe undervolt</em>: SRS tries one value after another
+and tests each one, until one fails</td>
+</tr>
+<tr>
+<td><strong>Step</strong></td>
+<td>One value of a search and its stress test (60 s of GPU Burnin by
+default)</td>
+</tr>
+<tr>
+<td><strong>Safety margin</strong></td>
+<td>How far the suggestion stays back from the deepest value that passed
+(20 mV)</td>
+</tr>
+<tr>
+<td><strong>Final check</strong></td>
+<td>A longer test of the suggestion (10 minutes of load in on / off
+cycles) before it counts as <em>checked</em></td>
+</tr>
+<tr>
+<td><strong>Step that never finished</strong></td>
+<td>A step during which the PC locked up or restarted. SRS remembers it,
+and the next search stops above it</td>
 </tr>
 </tbody>
 </table>
@@ -5868,6 +5899,212 @@ SRS 3.0 brings its own instead (SRS Burner replaces Tux Burner), so the
 page no longer asks Tux Burner at all. If Tux Burner's service is still
 running, <code>srs-burnerd --setup</code> mentions it and the service
 refuses every change until it is stopped.</p>
+<p><strong>Find a safe undervolt</strong> (new in 3.0 phase 6).</p>
+<p><em>In plain words:</em> every graphics chip is a little different.
+Many run happily with less voltage than the factory gives them - cooler,
+quieter, often faster at the same power limit. How much less, only a
+test on <strong>your</strong> card can tell. This page does that test
+for you: it takes a little voltage off, runs a hard stress test, and if
+all is well takes a little more off - until something goes wrong. Then
+it goes back to the last value that worked, adds a safety margin and
+suggests that.</p>
+<blockquote>
+<p><strong>An undervolt search can crash the PC or the graphics
+driver.</strong> It is <em>meant</em> to find the point where your card
+stops working correctly, so it will usually get there. When it does, the
+screen can freeze or go black, the graphics driver can reset, programs
+and games can crash, the PC can restart or lock up, and <strong>unsaved
+work can be lost. Save your work and close other programs before you
+start.</strong> The card runs at full load for the whole search (heat,
+fan noise, high power draw). An undervolt by itself rarely harms
+hardware, but crashes and hard resets are not free of risk for your data
+and your system. Running outside factory settings is at your own risk;
+no test proves that a value is stable in every program or game.</p>
+</blockquote>
+<p><img src="../images/burner-search.png"
+alt="The Find a safe undervolt page: the card, what the search will do (filled in with the numbers), the warning, Options, the tick and Start" /></p>
+<p><em>Step by step.</em></p>
+<ol type="1">
+<li><p>Open <strong>Find a safe undervolt</strong> beside <em>Try a
+setting</em>. The page names the card and fills in the numbers: which
+values it will try (by default 0, −10, −20 ... −110 mV: 12 steps), how
+long each step runs (60 s of GPU Burnin), the safety margin (20 mV), the
+final check (10 minutes) and the longest the whole search can
+take.</p></li>
+<li><p>Read the warning. Under <strong>Options</strong> you can change
+the seconds per step, the final check's minutes (0 = none: the result
+then says <em>not checked</em>) and the first and last value. The page
+never offers a value past <strong>−110 mV</strong>.</p></li>
+<li><p>Save your work, close other programs, tick <strong>I have saved
+my work and closed other programs</strong>, and press <strong>Start the
+search...</strong>. The warning comes once more; <strong>Cancel</strong>
+is the default (Enter cancels). <strong>Start the search</strong> starts
+it.</p>
+<p><img src="../images/burner-search-warning.png"
+alt="The warning before the search (Cancel is the default)" /></p></li>
+<li><p>Watch it run: the line on top says which step runs, the table
+fills in (value, result, seconds, hottest temperature, power, speed) and
+the plot draws the value (orange) and GPU Burnin's speed (blue).
+<strong>Stop</strong> ends it at any time: SRS ends the step, waits
+until the card is quiet and puts it back. The search runs as its own
+program, so you can close the window and open it again: the page finds
+the search and follows it again. While it runs, <em>Try a setting</em>
+is locked and says why.</p>
+<p><img src="../images/burner-search-running.png"
+alt="A search running" /></p></li>
+<li><p>The result: <strong>Suggested: −30 mV (checked by the final
+check)</strong>, the deepest value that passed, and that the card is
+back on the values it had when the search began. SRS keeps the result (a
+later version turns it into a profile you can name and apply). To use it
+now: <em>Try a setting</em>, voltage offset −30 mV,
+<strong>Apply</strong>.</p>
+<p><img src="../images/burner-search-result.png"
+alt="The result: the table, the plot and the suggestion" /></p></li>
+</ol>
+<p><em>What happens at every step.</em> SRS asks its GPU service to set
+the value - inside the search's <strong>tuning session</strong>, through
+every check of the service (the floor, the driver's range, LACT, the
+card's identity, the read-back), as for any change. Then it starts
+<strong>GPU Burnin</strong> on that card as a separate program, for the
+step's seconds, and watches. The search changes <strong>only the voltage
+offset</strong>: never the power limit (it never raises it), the clocks
+or the fans.</p>
+<p><em>What counts as a failure</em> - the first one ends the
+search:</p>
+<table>
+<thead>
+<tr>
+<th>Seen by</th>
+<th>What</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GPU Burnin</td>
+<td>Wrong results (the same calculation gave a different answer); the
+GPU stopped answering; <em>device lost</em>; a GPU runtime error; a GPU
+reset or ring timeout in the kernel log during the test</td>
+</tr>
+<tr>
+<td>The search itself</td>
+<td>The test did not finish in time (the planned seconds + 35 s: it
+hung, and is ended); the test program crashed; the card disappeared from
+the system; a GPU reset or ring timeout for this card in the kernel log
+(its own reader)</td>
+</tr>
+<tr>
+<td>SRS's GPU service</td>
+<td>A GPU reset the kernel reported for the card (the reset watch)</td>
+</tr>
+</tbody>
+</table>
+<p><em>No verdict</em> (the search ends, nothing is suggested, nothing
+is marked bad): the temperature limit (95 °C by default: that is a
+cooling limit, not a sign of a bad value), <strong>Stop</strong>, a test
+that could not start or did not run as asked, the GPU service ending the
+session. <em>A limit</em> (the GPU service refused the value because of
+the floor or the driver's range) ends the search like reaching its last
+value: the suggestion comes from the values that passed.</p>
+<p><em>The kernel log.</em> GPU Burnin and the search read
+<code>/dev/kmsg</code>. A normal user may read it only when the system
+allows it (<code>kernel.dmesg_restrict = 0</code>; some distributions
+set it to 1). Otherwise the search says so at the start, and GPU resets
+are seen through the GPU service's reset watch and the test's own
+checks.</p>
+<p><em>After a failure.</em> Nothing is written until both reset watches
+were quiet for 15 s. Then the card goes back to the <strong>last value
+that passed</strong>; the <strong>suggestion</strong> is that value plus
+the <strong>20 mV</strong> margin (toward factory), never deeper than
+<strong>−110 mV</strong> and never above 0 mV; the <strong>final
+check</strong> runs the suggestion for 10 minutes of load in 60 s load /
+15 s pause cycles (the moment a card goes from load to idle is a known
+moment for hangs). Only after the final check passed does the result say
+<em>checked</em>; if it fails, nothing is suggested. At the end the
+tuning session puts the card back on <strong>the values it had when the
+search began</strong>. If SRS itself dies during a search, the GPU
+service does that by itself after its quiet wait.</p>
+<p><em>A step that never finished.</em> Before every step SRS writes a
+small note to disk (the <em>marker</em>). If the PC locks up or restarts
+during the step, the note is still there: the page shows in red <em>The
+last search did not finish: the step at −70 mV was running</em> and
+every later search <strong>stops one step above it</strong>.
+<strong>Forget this step...</strong> removes the note - only if you know
+the lock-up had another cause: that value was <strong>not</strong>
+proven safe.</p>
+<p><img src="../images/burner-search-crash.png"
+alt="A step that never finished, and Forget this step..." /></p>
+<p><em>When a search does not start</em> (nothing is changed): you have
+not accepted the agreement; another search runs (one at a time); a
+tuning session holds the card (an SRS window's <em>Try a setting</em> -
+the page ends its own window's session first, the card keeping its
+values - or another user); the GPU service could not put the card back
+by itself (for example while LACT's −121 mV sits in the driver's table:
+go back to factory settings first); LACT runs (the command line can test
+anyway with <code>--override-lact</code> when the administrator allows
+it); the values are outside the limits.</p>
+<p><em>Deeper than −110 mV.</em> Only when the administrator moved the
+GPU service's floor
+(<code>srs-burnerd --set-limit voltage-floor=...</code>, with its strong
+warning) <strong>and</strong> you type the last value again on the
+command line:
+<code>burner search undervolt --to -130 --confirm to=-130</code>. The
+suggestion stays at −110 mV or shallower either way.</p>
+<p><em>Options (Find a safe undervolt).</em></p>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Default</th>
+<th>What</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Seconds per step</td>
+<td>60</td>
+<td>GPU Burnin's load at every value. Longer is more careful and
+slower</td>
+</tr>
+<tr>
+<td>Final check (minutes)</td>
+<td>10</td>
+<td>The suggestion's final check (60 s load / 15 s pause). 0 = none:
+<em>not checked</em></td>
+</tr>
+<tr>
+<td>First value</td>
+<td>0 mV</td>
+<td>Where the search begins</td>
+</tr>
+<tr>
+<td>Last value</td>
+<td>−110 mV</td>
+<td>Where it ends at the latest (never past −110 mV on this page)</td>
+</tr>
+<tr>
+<td>Step, margin, temperature limit, back end</td>
+<td>10 mV, 20 mV, 95 °C, Vulkan</td>
+<td>Command line only: <code>--step</code>, <code>--margin</code>,
+<code>--limit</code>, <code>--backend</code></td>
+</tr>
+</tbody>
+</table>
+<p><em>From the command line:</em>
+<code>sysreport-search burner search undervolt --plan</code> shows the
+values and the limits and changes nothing.
+<code>burner search undervolt</code> prints the same warning and asks
+you to type yes (<code>--yes</code> for scripts); <code>--events</code>
+prints one JSON line per event (the lines the window reads);
+<code>burner search stop</code> stops a running search;
+<code>burner search forget-crash</code> forgets a step that never
+finished; <code>burner history</code> lists the searches. Exit codes: 0
+a suggestion, 1 none, 2 not started.</p>
+<p><em>Files:</em> every search keeps its run record, its event log and
+GPU Burnin's messages in <code>~/.local/state/srs/burner-runs/</code>,
+and a result that was found in
+<code>~/.local/share/srs/burner-results/</code> (the card, the value,
+whether and how it was checked). The marker and the note of a step that
+never finished are in <code>~/.local/state/srs/</code>.</p>
 <p><strong>What SRS does and does not do here.</strong></p>
 <ul>
 <li>The window <strong>reads</strong> the kernel's files, asks the GPU
@@ -5917,18 +6154,20 @@ LACT runs (a strong warning first)</td>
 </tr>
 </tbody>
 </table>
-<p><strong>Not in this build yet:</strong> the searches (<em>Find a safe
-undervolt</em>, <em>overclock</em>, <em>best VRAM speed</em>), profiles
-and a start-up profile, the fan curve, NVIDIA changes. They come in
-later 3.0 builds.</p>
-<p><strong>Glossary for this page:</strong> <em>agreement</em>,
-<em>badge (modified from stock)</em>, <em>ceiling</em>, <em>factory
-power limit</em>, <em>floor</em>, <em>how it was</em>, <em>LACT
-gate</em>, <em>LACT fingerprint</em>, <em>limits file</em>, <em>quiet
-wait</em>, <em>rated limit</em>, <em>read-back</em>, <em>reset
-watch</em>, <em>staged change</em>, <em>tuning session</em>, <em>typed
-confirmation</em>, <em>write order</em>, <em>srs-burnerd</em> - see the
-<a href="#glossary">Glossary</a>.</p>
+<p><strong>Not in this build yet:</strong> the other searches (<em>Find
+a safe overclock</em>, <em>Find best VRAM speed</em>, <em>Find best
+efficiency</em>), profiles and a start-up profile, the fan curve, NVIDIA
+changes. They come in later 3.0 builds.</p>
+<p><strong>Glossary for this page:</strong> <em>agreement</em>, <em>axis
+runner</em>, <em>badge (modified from stock)</em>, <em>ceiling</em>,
+<em>factory power limit</em>, <em>final check</em>, <em>floor</em>,
+<em>how it was</em>, <em>LACT gate</em>, <em>LACT fingerprint</em>,
+<em>limits file</em>, <em>marker</em>, <em>quiet wait</em>, <em>rated
+limit</em>, <em>read-back</em>, <em>reset watch</em>, <em>safety
+margin</em>, <em>search</em>, <em>staged change</em>, <em>step that
+never finished</em>, <em>suggested floor</em>, <em>tuning session</em>,
+<em>typed confirmation</em>, <em>write order</em>, <em>srs-burnerd</em>
+- see the <a href="#glossary">Glossary</a>.</p>
 <p><strong>Tested on made-up cards and one real card read-only.</strong>
 I built and tested this page and the service with made-up system files,
 a made-up amdgpu driver that behaves like the real one and records every
@@ -5941,10 +6180,17 @@ the first real change is a check I still have to do. The tuning session
 and the automatic return were tested with killed windows and clients
 (<code>kill -9</code>), made-up kernel reset messages and the real 20 s
 / 15 s waits - on the made-up card only; that the kernel's reset
-messages reach the service on a real PC is still to be checked. Other
-AMD generations, NVIDIA, Intel and laptops with two graphics cards may
-show something odd or have bugs; if you see it, please open an issue
-with what the page showed and which card it was.</p>
+messages reach the service on a real PC is still to be checked.
+<strong>Find a safe undervolt</strong> was tested the same way: a
+stand-in for GPU Burnin ended every step in every way listed above (and
+each search gave the expected suggestion), one short search ran the real
+GPU Burnin on lavapipe (a renderer that runs on the CPU), and the page
+ran under a virtual display. It has <strong>never searched a real
+card</strong> yet: the first real search (a short one, 0 to −60 mV with
+30 s steps) is a check I still have to do. Other AMD generations,
+NVIDIA, Intel and laptops with two graphics cards may show something odd
+or have bugs; if you see it, please open an issue with what the page
+showed and which card it was.</p>
 <h2 id="user-guide--10-options">10. Options</h2>
 <p><strong>Menu -&gt; Options</strong> (in the main window's menu, the
 classic Menu and the tray's SRS Menu). All are saved in
@@ -33760,7 +34006,13 @@ changes a card's settings through SRS's GPU service
 <code>srs-burnerd</code> after a one-time agreement and a warning for
 every change - see the <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide, 9.23</a>.
-SRS's window never writes to a graphics card itself.)</p>
+SRS's window never writes to a graphics card itself. Its <strong>Find a
+safe undervolt</strong> page (3.0 phase 6;
+<code>sysreport-search burner search undervolt</code>) tests one voltage
+offset after another with GPU Burnin through that service and suggests
+the deepest value that passed plus a 20 mV margin - it can crash the PC
+or the graphics driver, so save your work first. The report does not
+show searches; <code>burner history</code> lists them.)</p>
 <p>Open it: <strong>Benchmarks &amp; Stress -&gt; SRS Burner (GPU
 Tuning) -&gt; Report</strong> (the tab right after Stress &amp; Burnin;
 it opens on Try a setting), Menu -&gt; Benchmarks &amp; Stress -&gt;
@@ -37490,6 +37742,9 @@ sysreport-search burner agree [--show | --withdraw]                             
 sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--override-lact] [--confirm WHAT=VALUE]... [--yes] [--wake]
 sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]
 sysreport-search burner events [--pci ADDR] [--json]                               (3.0)
+sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--confirm to=MV] [--plan] [--yes] [--events]   (3.0)
+sysreport-search burner search stop | forget-crash [--pci ADDR] [--yes]           (3.0)
+sysreport-search burner history [--json]                                           (3.0)
 sysreport-search cuda-toolkit [--check|--install|--ask-again|--never-ask]
 sysreport-search update-lists [--list] [--yes]
 sysreport-search ir [--status|--list|--send REMOTE BUTTON|--send-code HEX|--learn [--save REMOTE BUTTON]|--probe|--reset|--export FILE|--import FILE] [--repeat N] [--dry-run] [--yes]
@@ -37620,6 +37875,13 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
   burner events [--pci ADDR] [--json]
         the GPU resets SRS&#39;s GPU service has seen since it started (the kernel&#39;s device events), and how
         long changes still wait after one (15 s); only reads
+  burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV]
+                          [--final-check S] [--backend B] [--plan] [--yes] [--events]   | search stop | forget-crash
+        Find a safe undervolt: the voltage offset step by step through SRS&#39;s GPU service, GPU Burnin at every
+        step, stop at the first failure, suggestion = deepest pass + 20 mV margin (never past -110 mV), final
+        check, the card ends on its start values. CAN CRASH THE PC OR THE DRIVER: save your work first
+  burner history [--json]
+        the searches that ran, newest first; only reads
   cuda-toolkit [--check|--install|--ask-again|--never-ask]
         the optional NVIDIA CUDA toolkit (its runtime compiler, NVRTC): whether it is installed, what it
         is for, the install command for this distribution; --install runs that command after you type
@@ -38113,7 +38375,13 @@ sysreport-search burner agree [--show | --withdraw]
 sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W]
                               [--override-lact] [--confirm WHAT=VALUE]... [--yes] [--wake]
 sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]
-sysreport-search burner events [--pci ADDR] [--json]</code></pre>
+sysreport-search burner events [--pci ADDR] [--json]
+sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV]
+                                         [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C]
+                                         [--override-lact] [--confirm to=MV] [--plan] [--yes] [--events]
+sysreport-search burner search stop
+sysreport-search burner search forget-crash [--pci ADDR] [--yes]
+sysreport-search burner history [--json]</code></pre>
 <p><code>burner</code> is the 3.0 name; <code>gpu-tune</code> is the
 same command and keeps working.</p>
 <blockquote>
@@ -38738,6 +39006,197 @@ Device events seen since the service started: 12 (any device; shows that the ker
 
        41 s ago  gpu-reset     PCI 0000:03:00.0  WEDGED=none
                  the kernel names the program: kwin_wayland</code></pre>
+<h4
+id="cli-reference--burner-search-undervolt---find-a-safe-undervolt-30"><code>burner search undervolt</code>
+- Find a safe undervolt (3.0)</h4>
+<blockquote>
+<p><strong>This search can crash the PC or the graphics driver</strong>
+(a freeze, a black screen, a driver reset, crashed programs, a restart,
+lost work). It is meant to find the point where the card fails.
+<strong>Save your work and close other programs first.</strong> At your
+own risk.</p>
+</blockquote>
+<p><strong>In plain words:</strong> lowers the card's voltage offset
+step by step and loads the card with GPU Burnin at every step (a
+separate
+<code>sysreport-search gpu-burn --json-live --yes --watch-kernel --pci ADDR</code>
+process), until a step fails; then suggests the deepest value that
+passed plus a safety margin. Every value goes through
+<code>srs-burnerd</code> inside one tuning session (every check of the
+service; the session puts the start values back if the search dies). It
+changes <strong>only the voltage offset</strong> - never the power
+limit, the clocks or the fans.</p>
+<p>A step <strong>fails</strong> on: wrong results (GPU Burnin exit 11,
+or errors counted with exit 0); the GPU stopped answering, device lost
+or a runtime error (exit 13); a GPU reset or ring timeout in the kernel
+log seen by GPU Burnin (exit 14) or by the search's own reader of
+<code>/dev/kmsg</code>; a reset reported by the service's reset watch;
+no result within the planned seconds + 35 s (a hang: the test is ended);
+a crash of the test; the card disappearing from <code>/sys</code>. Exit
+0 counts only with a JSON result that says pass. <strong>No
+verdict</strong> (the search ends, nothing suggested): the temperature
+limit (exit 15), stopped (10), could not start (12), a wrong option (2)
+or another code, the service ending the session. A value the service
+refuses because of a limit (<code>below-floor</code>,
+<code>out-of-range</code>, <code>above-ceiling</code>) ends the search
+like its last value. <code>/dev/kmsg</code> is readable by a normal user
+only with <code>kernel.dmesg_restrict = 0</code>; otherwise the search
+says so at the start.</p>
+<p>After the first failure nothing is written until both reset watches
+were quiet for 15 s; the card steps back to the last value that passed;
+the suggestion (that value + the margin, never deeper than the suggested
+floor −110 mV, never above 0 mV) gets the final check; then the session
+ends with <code>restore start</code>: the card ends on the values it had
+when the search began (if the service answers that the return is pending
+- a reset a moment ago, or it has just started - the search waits for
+its outcome). Before every step a marker is written to disk
+(<code>fsync</code>); a step that never finished is kept per card in
+<code>~/.local/state/srs/burner-crash-*.json</code> and every later
+search stops one step above it.</p>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--pci ADDR</code></td>
+<td>The card (default: the first card with tuning controls)</td>
+</tr>
+<tr>
+<td><code>--start MV</code></td>
+<td>The first value (default 0)</td>
+</tr>
+<tr>
+<td><code>--step MV</code></td>
+<td>How far each step goes, 5 to 25 (default 10)</td>
+</tr>
+<tr>
+<td><code>--to MV</code></td>
+<td>The last value (default: the service's floor, never past −110 mV).
+Past −110 mV only with <code>--confirm to=MV</code> (the same number)
+and only as deep as the service's floor</td>
+</tr>
+<tr>
+<td><code>--seconds N</code></td>
+<td>GPU Burnin's load per step, 1 to 3600 (default 60)</td>
+</tr>
+<tr>
+<td><code>--margin MV</code></td>
+<td>The suggestion's margin, 10 to 50 (default 20)</td>
+</tr>
+<tr>
+<td><code>--final-check S</code></td>
+<td>The final check's seconds of load at the suggestion (default 600; 0
+= none, "not checked")</td>
+</tr>
+<tr>
+<td><code>--final-load S</code> / <code>--final-pause S</code></td>
+<td>Its cycles (default 60 / 15)</td>
+</tr>
+<tr>
+<td><code>--backend B</code></td>
+<td>GPU Burnin's back end: vulkan (default), hip, cuda, opencl</td>
+</tr>
+<tr>
+<td><code>--limit C</code></td>
+<td>The temperature limit, 50 to 100 °C (default 95)</td>
+</tr>
+<tr>
+<td><code>--override-lact</code></td>
+<td>While LACT runs: test anyway (only when the administrator allows
+it)</td>
+</tr>
+<tr>
+<td><code>--plan</code></td>
+<td>Show the values and limits; change nothing</td>
+</tr>
+<tr>
+<td><code>--yes</code></td>
+<td>No last question (the warning is still printed); without a terminal
+it is required</td>
+</tr>
+<tr>
+<td><code>--events</code></td>
+<td>One JSON line per event on standard output (the window's event
+stream; see below)</td>
+</tr>
+<tr>
+<td><code>stop</code></td>
+<td>Ask the running search to stop (SIGTERM): it ends its step, waits
+for quiet, puts the card back</td>
+</tr>
+<tr>
+<td><code>forget-crash</code></td>
+<td>Forget a step that never finished (it warns: that value was not
+proven safe)</td>
+</tr>
+</tbody>
+</table>
+<p>Exit codes: <strong>0</strong> a suggestion was found (checked or
+not), <strong>1</strong> the search ended without one,
+<strong>2</strong> it did not start (nothing was changed: a wrong
+option, no agreement, cancelled, another search running, no automatic
+return for the card, LACT, no service). One search at a time.</p>
+<p>The event lines (<code>--events</code>, and always in
+<code>~/.local/state/srs/burner-runs/RUN.jsonl</code>):
+<code>search_start</code> (values, card, limits, kernel_watch),
+<code>step_start</code>, <code>sample</code> (step_t_s, gflops, errors,
+hot_c, power_w, clock_mhz), <code>step_result</code> (verdict pass /
+fail / none / limit, failure, detail, seconds, gflops, errors, hot_c,
+power_w), <code>quiet_wait</code>, <code>step_back</code>,
+<code>final_check</code>, <code>final_result</code>, <code>note</code>
+(text), <code>session_end</code>, <code>search_end</code> (ending
+completed / failure / limit / no-verdict, failure, last_good,
+suggestion, checked, text, start_value, end_value). Every line has
+<code>event</code>, <code>t_s</code> (seconds since the start) and
+<code>run</code>. Failure words: compute-errors, kernel-reset,
+service-reset, no-answer, device-lost, runtime-error, timeout, crash,
+card-gone, temperature-limit, stopped, not-started, setup-error,
+session-ended, refused, apply-failed.</p>
+<p>Files: the run record
+<code>~/.local/state/srs/burner-runs/RUN.json</code> (format
+<code>srs-burner-run</code> 1: plan, every step, the card at the start
+and the end), <code>RUN.log</code> (GPU Burnin's messages), and with a
+suggestion the <strong>result record</strong>
+<code>~/.local/share/srs/burner-results/RUN.json</code> (format
+<code>srs-burner-result</code> 1: the card's PCI address and ids,
+<code>values</code>, <code>checked</code>, <code>checked_by</code>) that
+SRS's profiles (a later 3.0 phase) import.</p>
+<pre><code>$ sysreport-search burner search undervolt --plan
+Find a safe undervolt on Made-Up Radeon RX Test (PCI 0000:0c:00.0)
+  values (12): 0, -10, -20, -30, -40, -50, -60, -70, -80, -90, -100, -110 mV
+  per step: 60 s of SRS GPU Burnin (vulkan), stop at the first failure
+  the deepest value SRS&#39;s GPU service writes: -110 mV; suggestions never past -110 mV
+  suggestion: the deepest value that passed, 20 mV back toward factory
+  final check: 600 s of load at the suggestion, in 60 s load / 15 s pause cycles
+  at most 1320 s of GPU load (22 min); the card ends on the values it has now
+Nothing was changed.
+$ sysreport-search burner search undervolt
+... (the plan, the warning, then: Type yes to start the search) ...
+Step 1 of 12: 0 mV, 60 s of GPU Burnin ...
+  passed: passed (65 s)
+...
+Step 7 of 12: -60 mV, 60 s of GPU Burnin ...
+  FAILED: wrong results - 7 wrong results (65 s)
+Stepped back to -50 mV, the last value that passed
+Final check, load 1 of 10: -30 mV, 60 s of GPU Burnin ...
+...
+Result: suggested -30 mV (checked); deepest value that passed -50 mV; ended at the first failure
+$ sysreport-search burner history</code></pre>
+<h4
+id="cli-reference--burner-history---the-searches-that-ran-30"><code>burner history</code>
+- the searches that ran (3.0)</h4>
+<p>Lists the run records, newest first: when, which kind, which card,
+the range, the result. <code>--json</code> gives a list of objects
+(<code>run</code>, <code>kind</code>, <code>started</code>,
+<code>card</code>, <code>start</code>, <code>stop</code>,
+<code>step</code>, <code>seconds</code>, <code>steps_done</code>,
+<code>last_good</code>, <code>suggestion</code>, <code>checked</code>,
+<code>ending</code>, <code>failure</code>, <code>summary</code>). It
+only reads. Exit 0.</p>
 <p>Examples:</p>
 <pre><code>$ sysreport-search burner status
 $ sysreport-search burner status --all
@@ -38746,7 +39205,15 @@ $ sysreport-search burner plan --factory
 $ sysreport-search burner plan --sclk-offset 650 --past-suggested-cap --json
 $ sysreport-search burner agree
 $ sysreport-search burner restore start
-$ sysreport-search burner events --json</code></pre>
+$ sysreport-search burner events --json
+$ sysreport-search burner search undervolt --plan
+$ sysreport-search burner search undervolt --seconds 30 --to -60 --final-check 0
+$ sysreport-search burner search stop
+$ sysreport-search burner history</code></pre>
+<p><code>burner search</code> was tested on a made-up card with a
+scripted stand-in for GPU Burnin (every way a step can end) and one
+short search with the real GPU Burnin on lavapipe; it has never searched
+a real card yet.</p>
 <p>Built and tested with made-up files, srs-burnerd's test build on a
 made-up amdgpu driver that records every write, and a fake service
 (<code>agree</code>, <code>apply</code> and <code>restore</code> also on
@@ -39727,19 +40194,19 @@ anything else gives 14. A process killed by a signal it cannot catch has
 no exit code of its own: treat that as a crash of the test.</p>
 <p>The result object (one line; shown wrapped here, with example
 values):</p>
-<div class="sourceCode" id="cli-reference--cb47"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb47-1"><a href="#cli-reference--cb47-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;tool&quot;</span><span class="fu">:</span><span class="st">&quot;srs gpu-burn&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;2.6.0&quot;</span><span class="fu">,</span><span class="dt">&quot;result&quot;</span><span class="fu">:</span><span class="st">&quot;fail&quot;</span><span class="fu">,</span><span class="dt">&quot;exit&quot;</span><span class="fu">:</span><span class="dv">14</span><span class="fu">,</span></span>
-<span id="cli-reference--cb47-2"><a href="#cli-reference--cb47-2" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reason&quot;</span><span class="fu">:</span><span class="st">&quot;kernel log: the GPU stopped answering, ring timeout (gfx_0.0.0, in kwin_wayland), then GPU reset (MODE1, video memory wiped)&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb47-3"><a href="#cli-reference--cb47-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;end&quot;</span><span class="fu">:</span><span class="st">&quot;completed&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;vulkan&quot;</span><span class="fu">,</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb47-4"><a href="#cli-reference--cb47-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;seconds&quot;</span><span class="fu">:</span><span class="fl">61.3</span><span class="fu">,</span><span class="dt">&quot;planned_seconds&quot;</span><span class="fu">:</span><span class="dv">60</span><span class="fu">,</span><span class="dt">&quot;precision&quot;</span><span class="fu">:</span><span class="st">&quot;fp32&quot;</span><span class="fu">,</span><span class="dt">&quot;limit_c&quot;</span><span class="fu">:</span><span class="dv">100</span><span class="fu">,</span></span>
-<span id="cli-reference--cb47-5"><a href="#cli-reference--cb47-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span></span>
-<span id="cli-reference--cb47-6"><a href="#cli-reference--cb47-6" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span></span>
-<span id="cli-reference--cb47-7"><a href="#cli-reference--cb47-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;devices&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;done&quot;</span><span class="fu">,</span><span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span><span class="dt">&quot;matrix&quot;</span><span class="fu">:</span><span class="dv">4096</span><span class="fu">,</span></span>
-<span id="cli-reference--cb47-8"><a href="#cli-reference--cb47-8" aria-hidden="true" tabindex="-1"></a>             <span class="dt">&quot;temperature_limit_active&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span><span class="dt">&quot;note&quot;</span><span class="fu">:</span><span class="st">&quot;&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cli-reference--cb47-9"><a href="#cli-reference--cb47-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_watch&quot;</span><span class="fu">:</span><span class="st">&quot;on&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb47-10"><a href="#cli-reference--cb47-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.1</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;ring-timeout&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;gfx_0.0.0&quot;</span><span class="fu">,</span><span class="dt">&quot;process&quot;</span><span class="fu">:</span><span class="st">&quot;kwin_wayland&quot;</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">,</span></span>
-<span id="cli-reference--cb47-11"><a href="#cli-reference--cb47-11" aria-hidden="true" tabindex="-1"></a>                  <span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.9</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;gpu-reset&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;MODE1&quot;</span><span class="fu">,</span><span class="dt">&quot;vram_lost&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cli-reference--cb47-12"><a href="#cli-reference--cb47-12" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events_other_cards&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_other&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cli-reference--cb48"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb48-1"><a href="#cli-reference--cb48-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;tool&quot;</span><span class="fu">:</span><span class="st">&quot;srs gpu-burn&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;2.6.0&quot;</span><span class="fu">,</span><span class="dt">&quot;result&quot;</span><span class="fu">:</span><span class="st">&quot;fail&quot;</span><span class="fu">,</span><span class="dt">&quot;exit&quot;</span><span class="fu">:</span><span class="dv">14</span><span class="fu">,</span></span>
+<span id="cli-reference--cb48-2"><a href="#cli-reference--cb48-2" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reason&quot;</span><span class="fu">:</span><span class="st">&quot;kernel log: the GPU stopped answering, ring timeout (gfx_0.0.0, in kwin_wayland), then GPU reset (MODE1, video memory wiped)&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb48-3"><a href="#cli-reference--cb48-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;end&quot;</span><span class="fu">:</span><span class="st">&quot;completed&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;vulkan&quot;</span><span class="fu">,</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb48-4"><a href="#cli-reference--cb48-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;seconds&quot;</span><span class="fu">:</span><span class="fl">61.3</span><span class="fu">,</span><span class="dt">&quot;planned_seconds&quot;</span><span class="fu">:</span><span class="dv">60</span><span class="fu">,</span><span class="dt">&quot;precision&quot;</span><span class="fu">:</span><span class="st">&quot;fp32&quot;</span><span class="fu">,</span><span class="dt">&quot;limit_c&quot;</span><span class="fu">:</span><span class="dv">100</span><span class="fu">,</span></span>
+<span id="cli-reference--cb48-5"><a href="#cli-reference--cb48-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span></span>
+<span id="cli-reference--cb48-6"><a href="#cli-reference--cb48-6" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span></span>
+<span id="cli-reference--cb48-7"><a href="#cli-reference--cb48-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;devices&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;done&quot;</span><span class="fu">,</span><span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span><span class="dt">&quot;matrix&quot;</span><span class="fu">:</span><span class="dv">4096</span><span class="fu">,</span></span>
+<span id="cli-reference--cb48-8"><a href="#cli-reference--cb48-8" aria-hidden="true" tabindex="-1"></a>             <span class="dt">&quot;temperature_limit_active&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span><span class="dt">&quot;note&quot;</span><span class="fu">:</span><span class="st">&quot;&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cli-reference--cb48-9"><a href="#cli-reference--cb48-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_watch&quot;</span><span class="fu">:</span><span class="st">&quot;on&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb48-10"><a href="#cli-reference--cb48-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.1</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;ring-timeout&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;gfx_0.0.0&quot;</span><span class="fu">,</span><span class="dt">&quot;process&quot;</span><span class="fu">:</span><span class="st">&quot;kwin_wayland&quot;</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">,</span></span>
+<span id="cli-reference--cb48-11"><a href="#cli-reference--cb48-11" aria-hidden="true" tabindex="-1"></a>                  <span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.9</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;gpu-reset&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;MODE1&quot;</span><span class="fu">,</span><span class="dt">&quot;vram_lost&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cli-reference--cb48-12"><a href="#cli-reference--cb48-12" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events_other_cards&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_other&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">}</span></span></code></pre></div>
 <table>
 <thead>
 <tr>
@@ -41182,6 +41649,17 @@ wide: 8 or 16 single-precision numbers per instruction). AVX-512 draws a
 lot of power under full load. <em>See: <a
 href="#sections-processors">processors</a>, <a
 href="#sections-tools">tools</a>.</em></li>
+<li><strong>Axis runner</strong> - the part of SRS that runs a search
+(<em>Find a safe undervolt</em>): it plans the values, sets each one
+through SRS's GPU service, starts GPU Burnin for it, judges the step and
+suggests a value. It is its own program
+(<code>sysreport-search burner search ...</code>), so the window can be
+closed during a search. An <em>axis</em> is the one value a search
+changes: the voltage offset now; the core clock and the memory clock
+later. <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 </ul>
 <h2 id="glossary--b">B</h2>
 <ul>
@@ -41775,6 +42253,21 @@ handle. <em>See: <a href="#sections-linux-os">linux-os</a>.</em></li>
 <li><strong>File lock</strong> - a marker a program sets so others know
 it is using a file; listed in <code>/proc/locks</code>. <em>See: <a
 href="#sections-srs-items">srs-items</a>.</em></li>
+<li><strong>Final check</strong> - the longer test of a search's
+suggestion (10 minutes of GPU Burnin in 60 s load / 15 s pause cycles by
+default). Only a suggestion that passed it is <em>checked</em>; one that
+failed is withdrawn. <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
+<li><strong>Find a safe undervolt</strong> - SRS Burner's search for the
+deepest voltage offset your card takes: step by step, GPU Burnin at
+every step, stop at the first failure, suggestion = deepest value that
+passed + the safety margin, never deeper than -110 mV. It can crash the
+PC or the graphics driver: save your work first. <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>firewalld zone</strong> - a named set of firewall rules;
 each network interface belongs to one zone. <em>See: <a
 href="#sections-network">network</a>.</em></li>
@@ -42342,6 +42835,13 @@ simple, repeatable floating-point test. Measured in Mpixels/s. <em>See:
 <li><strong>MangoHud</strong> - A Linux in-game overlay that shows frame
 rate, temperatures, clocks and more, and can limit the frame rate.
 <em>See: <a href="#sections-graphics">graphics</a>.</em></li>
+<li><strong>Marker (step marker)</strong> - a small file SRS writes to
+disk before every step of a search. If the PC locks up during the step,
+it is still there afterwards, and the next search stops one step above
+that value (see <em>step that never finished</em>). <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>Masquerade</strong> - NAT (network address translation):
 many devices share one address on the way out. <em>See: <a
 href="#sections-network">network</a>.</em></li>
@@ -42975,6 +43475,13 @@ part of SRS. <em>See: <a href="#sections-processors">processors</a>,
 <li><strong>SAE (Simultaneous Authentication of Equals)</strong> - the
 WPA3 password handshake, safer than WPA2's. <em>See: <a
 href="#sections-network">network</a>.</em></li>
+<li><strong>Safety margin</strong> - how far a search's suggestion stays
+back from the deepest value that passed (20 mV toward factory by
+default), because a value right at the edge may fail in another program
+or on a warmer day. <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>Samba</strong> - the Linux implementation of Windows file
 and printer sharing (SMB). <em>See: <a
 href="#sections-network">network</a>.</em></li>
@@ -43179,6 +43686,15 @@ Guide 11.1</a>.</em></li>
 <li><strong>statvfs</strong> - The system call that returns a mounted
 filesystem's size, free space and block size. <em>See: <a
 href="#sections-storage">storage</a>.</em></li>
+<li><strong>Step that never finished</strong> - a step of a search
+during which the PC locked up or restarted (or the search was killed).
+SRS remembers its value per card; every later search stops one step
+above it until you forget it (<em>Forget this step...</em>,
+<code>burner search forget-crash</code>). That value was not proven
+safe. <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>Stratum (NTP)</strong> - how many steps a time server is
 from a reference clock; stratum 1 is directly attached to one. <em>See:
 <a href="#sections-linux-os">linux-os</a>.</em></li>
@@ -43188,6 +43704,12 @@ the board or card maker and their product built around a chip. <em>See:
 <li><strong>Subvolume</strong> - A btrfs folder tree that can be mounted
 on its own, like a partition inside the filesystem. <em>See: <a
 href="#sections-storage">storage</a>.</em></li>
+<li><strong>Suggested floor</strong> - the deepest voltage offset SRS
+ever suggests as a result (-110 mV), also when the administrator lets
+the GPU service go deeper. A search does not go past it by default.
+<em>See: <a href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>Super I/O</strong> - A motherboard chip that reads fans,
 voltages and board temperatures and drives fan headers (Nuvoton NCT, ITE
 IT87 ...). <em>See: <a href="#sections-buses-1">buses-1</a>, <a
