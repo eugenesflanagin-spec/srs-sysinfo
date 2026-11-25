@@ -6793,8 +6793,9 @@ profile (resolved numbers, in its own folder
 <code>/var/lib/srs-burnerd</code>), and SRS writes the autostart entry
 <code>~/.config/autostart/srs-burner-startup.desktop</code>, which asks
 the service about 30 s after login
-(<code>sysreport-search burner startup run</code>). The rules, all kept
-by the service:</p>
+(<code>sysreport-search burner startup run</code>). (Not from an
+AppImage: its program file is only there while it runs, so SRS refuses
+and keeps nothing.) The rules, all kept by the service:</p>
 <ul>
 <li><strong>Only a checked profile</strong>, and <strong>none past a
 rated limit</strong>: no power limit above factory, no core clock offset
@@ -40363,7 +40364,8 @@ exist; the sandbox reason first. Then the service keeps it
 (<code>set_boot_profile</code>) and SRS writes
 <code>~/.config/autostart/srs-burner-startup.desktop</code>
 (<code>PROGRAM burner startup run --delay 30</code>). If that file
-cannot be written, the service is told to forget it again. First applied
+cannot be written - also from an AppImage, whose program path is gone
+after a restart - the service is told to forget it again. First applied
 after the next start</td>
 </tr>
 <tr>

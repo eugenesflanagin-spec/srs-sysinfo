@@ -860,9 +860,10 @@ static void on_destroy(GtkWidget *w, gpointer d)
 }
 static void on_map(GtkWidget *w, gpointer d) { (void)w; refresh(d); }
 
-static GtkWidget *btn(GtkWidget *box, const char *label, const char *tip, GCallback cb, pgui *P)
+static GtkWidget *btn(GtkWidget *box, const char *label, const char *tip, GCallback cb, pgui *P, const char *target)
 {
     GtkWidget *b = gtk_button_new_with_label(label);
+    g_object_set_data(G_OBJECT(b), "target", (gpointer)target);   /* the tab's test dump names buttons by this */
     gtk_widget_set_tooltip_text(b, tip);
     g_signal_connect(b, "clicked", cb, P);
     gtk_box_pack_start(GTK_BOX(box), b, FALSE, FALSE, 0);
@@ -907,23 +908,23 @@ GtkWidget *gtune_profiles_new(GtkWidget *tool)
     gtk_container_add(GTK_CONTAINER(tsw), P->tv);
     gtk_box_pack_start(GTK_BOX(v), tsw, TRUE, TRUE, 0);
     h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    P->b_apply = btn(h, "Apply...", "Stage this profile's values on Try a setting and open its Apply dialog: every warning and typed confirmation; nothing is sent before Apply there.", G_CALLBACK(on_apply), P);
-    P->b_save = btn(h, "Save current values as...", "A new profile from the card's values now (not checked).", G_CALLBACK(on_save), P);
-    P->b_result = btn(h, "Import a search result...", "A Find a safe undervolt result becomes a profile: only the value the search found.", G_CALLBACK(on_result), P);
-    P->b_rename = btn(h, "Rename...", "Give the profile another name.", G_CALLBACK(on_rename), P);
+    P->b_apply = btn(h, "Apply...", "Stage this profile's values on Try a setting and open its Apply dialog: every warning and typed confirmation; nothing is sent before Apply there.", G_CALLBACK(on_apply), P, "!profile-apply");
+    P->b_save = btn(h, "Save current values as...", "A new profile from the card's values now (not checked).", G_CALLBACK(on_save), P, "!profile-save");
+    P->b_result = btn(h, "Import a search result...", "A Find a safe undervolt result becomes a profile: only the value the search found.", G_CALLBACK(on_result), P, "!profile-result");
+    P->b_rename = btn(h, "Rename...", "Give the profile another name.", G_CALLBACK(on_rename), P, "!profile-rename");
     P->tier = gtk_combo_box_text_new();
     for (i = BPT_NONE; i <= BPT_PERFORMANCE; i++) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(P->tier), i == BPT_NONE ? "No tier" : bpf_tier_label(i));
     gtk_widget_set_tooltip_text(P->tier, "The tier: Efficiency, Balanced or Performance - a label only, it changes nothing on the card.");
     g_signal_connect(P->tier, "changed", G_CALLBACK(on_tier), P);
     gtk_box_pack_start(GTK_BOX(h), P->tier, FALSE, FALSE, 0);
-    P->b_delete = btn(h, "Delete...", "Delete the profile's file (the card is not changed).", G_CALLBACK(on_delete), P);
+    P->b_delete = btn(h, "Delete...", "Delete the profile's file (the card is not changed).", G_CALLBACK(on_delete), P, "!profile-delete");
     gtk_box_pack_start(GTK_BOX(v), h, FALSE, FALSE, 0);
     h2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    P->b_lact = btn(h2, "Save for LACT...", "A new file of SRS's own with a LACT profile of these values. LACT's own file is never written.", G_CALLBACK(on_lact), P);
-    P->b_start = btn(h2, "Use at start-up...", "", G_CALLBACK(on_start), P);
-    P->b_stop = btn(h2, "Stop using at start-up", "No start-up profile any more (the card is not changed).", G_CALLBACK(on_stop), P);
-    P->b_tux = btn(h2, "Import from Tux Burner...", "Read Tux Burner's saved AMD profiles and make SRS profiles of them (never checked).", G_CALLBACK(on_tux), P);
-    P->b_refresh = btn(h2, "Refresh", "Read the profiles, the card and SRS's GPU service again.", G_CALLBACK(on_refresh), P);
+    P->b_lact = btn(h2, "Save for LACT...", "A new file of SRS's own with a LACT profile of these values. LACT's own file is never written.", G_CALLBACK(on_lact), P, "!profile-lact");
+    P->b_start = btn(h2, "Use at start-up...", "", G_CALLBACK(on_start), P, "!profile-start");
+    P->b_stop = btn(h2, "Stop using at start-up", "No start-up profile any more (the card is not changed).", G_CALLBACK(on_stop), P, "!profile-stop");
+    P->b_tux = btn(h2, "Import from Tux Burner...", "Read Tux Burner's saved AMD profiles and make SRS profiles of them (never checked).", G_CALLBACK(on_tux), P, "!profile-tux");
+    P->b_refresh = btn(h2, "Refresh", "Read the profiles, the card and SRS's GPU service again.", G_CALLBACK(on_refresh), P, "!profile-refresh");
     gtk_box_pack_start(GTK_BOX(v), h2, FALSE, FALSE, 0);
     P->startup = lbl("", 1);
     gtk_box_pack_start(GTK_BOX(v), P->startup, FALSE, FALSE, 4);
