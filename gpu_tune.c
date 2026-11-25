@@ -303,7 +303,9 @@ static void svc_read(gtune_status *st, int wake)
 {
     static long long quiet_until;   /* after an answer that did not come: leave the service alone for a while */
     gtune_svc *sv = &st->svc;
-    const char *env = getenv("SRS_BURNERD_SOCKET"), *res, *caps, *gpus, *e;
+    /* another socket only for SRS's tests (SRS_TESTING=1), like srs-burnerd's own test switches */
+    const char *testing = getenv("SRS_TESTING"), *env = testing && !strcmp(testing, "1") ? getenv("SRS_BURNERD_SOCKET") : NULL;
+    const char *res, *caps, *gpus, *e;
     char *line = NULL, err[300], svc_name[32];
     size_t k;
     int rc, i;
@@ -313,7 +315,7 @@ static void svc_read(gtune_status *st, int wake)
        private session bus of the GUI tests (tests/private-bus.sh), or the all-items column dump */
     if (!(env && *env) && (t_root()[0] || getenv("SRS_TEST_PRIVATE_BUS") || getenv("SRS_TEST_ALIGN_DUMP"))) {
         sv->state = GSD_UNCHECKED;
-        snprintf(sv->msg, sizeof sv->msg, "test mode: no socket named (SRS_BURNERD_SOCKET), the real service is not asked");
+        snprintf(sv->msg, sizeof sv->msg, "test mode: no socket named (SRS_TESTING=1 with SRS_BURNERD_SOCKET), the real service is not asked");
         return;
     }
     snprintf(sv->socket, sizeof sv->socket, "%s", env && *env ? env : BD_SOCKET);

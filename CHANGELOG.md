@@ -53,9 +53,14 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   - **Who may ask:** only the users listed by `--setup` (in `/etc/srs-burner/srs-burnerd.conf`). With nobody
     listed, nobody gets in, not even root. The service checks the caller's user id itself.
   - **Safety of the service itself:** strict request reading (an unknown field or method is refused by name),
-    at most 64 KB per request, 8 connections, 10 s idle time; it never wakes a card the kernel has powered down;
+    at most 64 KB per request; a caller who is not on the list is refused at the door, takes no connection place
+    and is logged at most once per 10 s; the list is checked again before every answer; 8 connections, 4 per
+    user, 10 s without a request closes one; the settings file is opened first and then checked (owner, mode,
+    no symbolic link, a folder only root may write); it never wakes a card the kernel has powered down;
     the systemd unit gives it no capabilities, no network and a read-only file system (`systemd-analyze security`:
-    0.9, "safe"). New man page `srs-burnerd(8)`.
+    0.9, "safe"). New man page `srs-burnerd(8)`. Removing the package switches the service off (Arch: a new
+    remove hook; Debian: prerm; RPM: `%systemd_preun`); the list of allowed users stays in `/etc/srs-burner/`.
+  - `SRS_BURNERD_SOCKET` (tests) is honoured by the window and the command line only together with `SRS_TESTING=1`.
   - For developers: `burner_card.c` is the card reader shared by the window and the service. `make test-burnerd`
     runs the service's tests (its test build on a made-up /sys and a scratch socket, the refusals, the release
     build ignoring every test switch, the request reader's checks, a fuzz replay under ASan + UBSan);

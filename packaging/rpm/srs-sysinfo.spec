@@ -144,6 +144,9 @@ for f in %{buildroot}%{_datadir}/applications/*.desktop; do desktop-file-validat
 %systemd_preun 'srs-root@*.service'
 %systemd_preun srs-burnerd.socket srs-burnerd.service
 
+%postun
+%systemd_postun srs-burnerd.socket srs-burnerd.service
+
 %files
 %license LICENSE
 %doc %{_datadir}/doc/%{name}/

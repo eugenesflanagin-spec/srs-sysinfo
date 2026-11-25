@@ -5,21 +5,77 @@
  *   make test-burnerd             the same function, built with gcc -DBD_FUZZ_REPLAY: every seed file once, then
  *                                 --mutate N mutations of them (a fixed random seed), under ASan + UBSan
  *
- * Each input is used three ways: as a request line (bd_parse), as a request line answered by bd_answer on a made-up root
- * that does not exist (so no real /sys is ever read), and as an OverDrive table text. The answer must always be one line
- * of JSON that starts with {"ok": and has no raw control character; anything else aborts.
+ * Each input is used three ways: as a request line (bd_parse); as files of a made-up card plus a request answered by
+ * bd_answer on a made-up /sys in a scratch folder (never the real /sys); and as an OverDrive table text. For the second,
+ * the input is split at NUL bytes: REQUEST \0 OVERDRIVE-TABLE \0 UEVENT \0 HWMON-VALUE; the parts go into card1's
+ * pp_od_clk_voltage, uevent and hwmon files (power1_cap, temp1_input, freq1_input), next to a fixed, valid card0.
+ * The answer must always be one line of JSON that starts with {"ok": and has no raw control character; anything else
+ * aborts.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#define _GNU_SOURCE
 #include "burner_card.h"
 #include "burnerd_api.h"
 #include "burnerd_req.h"
 
+#include <ftw.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
-#define FUZZ_ROOT "/nonexistent/srs-burnerd-fuzz-root"
+static char root[300];
+
+static void put_file(const char *rel, const void *b, size_t n)
+{
+    char p[400];
+    FILE *f;
+    snprintf(p, sizeof p, "%s/%s", root, rel);
+    if (!(f = fopen(p, "wb"))) abort();
+    if (n && fwrite(b, 1, n, f) != n) abort();
+    fclose(f);
+}
+
+static void mk(const char *rel)
+{
+    char p[400];
+    snprintf(p, sizeof p, "%s/%s", root, rel);
+    if (mkdir(p, 0700)) abort();
+}
+
+static int rm_one(const char *p, const struct stat *st, int fl, struct FTW *ftw) { (void)st; (void)fl; (void)ftw; return remove(p); }
+static void rm_root(void) { if (root[0]) nftw(root, rm_one, 16, FTW_DEPTH | FTW_PHYS); }
+
+/* a made-up /sys with two cards, once per process; removed at exit */
+static void make_root(void)
+{
+    static const char *const dirs[] = { "sys", "sys/class", "sys/class/drm", "sys/class/drm/card0", "sys/class/drm/card0/device",
+        "sys/class/drm/card0/device/power", "sys/class/drm/card0/device/hwmon", "sys/class/drm/card0/device/hwmon/hwmon0",
+        "sys/class/drm/card1", "sys/class/drm/card1/device", "sys/class/drm/card1/device/power", "sys/class/drm/card1/device/hwmon",
+        "sys/class/drm/card1/device/hwmon/hwmon1", "proc", "run", NULL };
+    static const char od[] = "OD_SCLK_OFFSET:\n300Mhz\nOD_MCLK:\n0: 676Mhz\n1: 1375MHz\nOD_VDDGFX_OFFSET:\n-110mV\nOD_RANGE:\n"
+                             "SCLK_OFFSET: -500Mhz 1000Mhz\nMCLK: 97Mhz 1500Mhz\nVDDGFX_OFFSET: -200mv 0mv\n";
+    static const char ue[] = "DRIVER=amdgpu\nPCI_SLOT_NAME=0000:03:00.0\n";
+    const char *t = getenv("TMPDIR");
+    int i;
+    snprintf(root, sizeof root, "%s/srs-burnerd-fuzz.XXXXXX", t && t[0] == '/' && strlen(t) < 200 ? t : "/tmp");
+    if (!mkdtemp(root)) abort();
+    atexit(rm_root);
+    for (i = 0; dirs[i]; i++) mk(dirs[i]);
+    put_file("sys/class/drm/card0/device/vendor", "0x1002\n", 7);
+    put_file("sys/class/drm/card0/device/device", "0x7550\n", 7);
+    put_file("sys/class/drm/card0/device/uevent", ue, sizeof ue - 1);
+    put_file("sys/class/drm/card0/device/power/runtime_status", "active\n", 7);
+    put_file("sys/class/drm/card0/device/pp_od_clk_voltage", od, sizeof od - 1);
+    put_file("sys/class/drm/card0/device/hwmon/hwmon0/power1_cap", "374000000\n", 10);
+    put_file("sys/class/drm/card0/device/hwmon/hwmon0/temp1_label", "edge\n", 5);
+    put_file("sys/class/drm/card0/device/hwmon/hwmon0/temp1_input", "27000\n", 6);
+    put_file("sys/class/drm/card1/device/vendor", "0x1002\n", 7);
+    put_file("sys/class/drm/card1/device/power/runtime_status", "active\n", 7);
+    put_file("sys/class/drm/card1/device/hwmon/hwmon1/temp1_label", "junction\n", 9);
+}
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
@@ -34,7 +90,26 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         if (rq.method < BDM_STATUS || rq.method > BDM_GPU_TELEMETRY) abort();
         if (rq.has_pci && !bc_pci_ok(rq.pci)) abort();
     } else if (!err[0]) abort();   /* a refusal always says why */
-    bd_answer(FUZZ_ROOT, 0, (const char *)data, size, &o);
+    if (!root[0]) make_root();
+    {   /* REQUEST \0 OVERDRIVE \0 UEVENT \0 HWMON: the card1 files, then the request answered on that made-up /sys */
+        const char *part[4] = { "", "", "", "" };
+        size_t plen[4] = { 0, 0, 0, 0 }, at = 0;
+        int k;
+        for (k = 0; k < 4 && at <= size; k++) {
+            const uint8_t *z = memchr(data + at, 0, size - at);
+            size_t l = z ? (size_t)(z - (data + at)) : size - at;
+            part[k] = (const char *)data + at;
+            plen[k] = l;
+            at += l + 1;
+            if (!z) break;
+        }
+        put_file("sys/class/drm/card1/device/pp_od_clk_voltage", part[1], plen[1]);
+        put_file("sys/class/drm/card1/device/uevent", part[2], plen[2]);
+        put_file("sys/class/drm/card1/device/hwmon/hwmon1/power1_cap", part[3], plen[3]);
+        put_file("sys/class/drm/card1/device/hwmon/hwmon1/temp1_input", part[3], plen[3]);
+        put_file("sys/class/drm/card1/device/hwmon/hwmon1/freq1_input", part[3], plen[3]);
+        bd_answer(root, 0, part[0], plen[0], &o);
+    }
     if (!o.b || o.n < 8 || strncmp(o.b, "{\"ok\":", 6) || o.b[o.n - 1] != '\n') abort();
     for (i = 0; i + 1 < o.n; i++) if ((unsigned char)o.b[i] < 0x20 || (unsigned char)o.b[i] >= 0x7f) abort();
     bd_buf_free(&o);

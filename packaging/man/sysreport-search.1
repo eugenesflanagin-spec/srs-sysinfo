@@ -117,7 +117,7 @@ when set to events, \fBgpu\-compare\fR times OpenCL kernels by the driver's even
 when set to plain, \fBgpu\-compare\fR uploads and downloads on OpenCL (Rusticl) with the plain read / write calls instead of a GPU copy from a system\-memory buffer (for comparing).
 .TP
 .B SRS_BURNERD_SOCKET
-the path of SRS's GPU service socket for \fBgpu\-tune\fR instead of /run/srs\-burnerd.sock (for tests; 3.0, replaces SRS_TUX_BURNER_SOCKET).
+the path of SRS's GPU service socket for \fBgpu\-tune\fR instead of /run/srs\-burnerd.sock, honoured only together with SRS_TESTING=1 (for tests; 3.0, replaces SRS_TUX_BURNER_SOCKET).
 .SH FILES
 .TP
 .I /usr/share/doc/srs-sysinfo/

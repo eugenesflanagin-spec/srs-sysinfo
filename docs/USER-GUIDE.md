@@ -3005,7 +3005,8 @@ the set-up command too; `--remove --user NAME` takes one user off the list.
 *What it can and cannot do in this build.* It answers three questions - "what are you?", "what can these
 cards do?", "what do their sensors read?" - and nothing else. It has no request that changes a card. It
 answers only the users on its list (in `/etc/srs-burner/srs-burnerd.conf`); with nobody on the list it answers
-nobody, not even root. It never wakes a card the kernel has powered down. It runs with no special rights
+nobody, not even root. It looks at the list again before every answer, so taking a user off works at once.
+Removing the SRS package switches the service off; the list stays in `/etc/srs-burner/` until you delete it. It never wakes a card the kernel has powered down. It runs with no special rights
 beyond being root, no network and a read-only view of the disk. Full details: `man 8 srs-burnerd`.
 
 *If something is wrong,* the **Changing Settings** part says what, in plain words (not set up, not allowed,
@@ -3392,7 +3393,7 @@ Environment variables:
 | `SRS_DOC_DIR=folder` | Where the Guide button, F1 and `guide` look for `SRS-User-Guide.pdf` and `html/` (default `/usr/share/doc/srs-sysinfo`, then beside the program). |
 | `GTK_THEME` | Remembered for "Follow desktop"; the Theme option drives SRS's own look. |
 | `SRS_GPUBURN_SIMPLE=1` | GPU Burnin uses the older, simpler matrix multiply instead of the 2.4 one (for comparing) ([9.18](#918-gpu-burnin)). |
-| `SRS_BURNERD_SOCKET=path` | GPU Tuning asks SRS's GPU service at this socket instead of `/run/srs-burnerd.sock` (tests) ([9.23](#923-gpu-tuning-read-only)). (3.0: replaces `SRS_TUX_BURNER_SOCKET`.) |
+| `SRS_BURNERD_SOCKET=path` | With `SRS_TESTING=1` only: GPU Tuning asks SRS's GPU service at this socket instead of `/run/srs-burnerd.sock` (tests) ([9.23](#923-gpu-tuning-read-only)). (3.0: replaces `SRS_TUX_BURNER_SOCKET`.) |
 | `SRS_GPU_WAVE=32` | GPU Compute comparison: ROCm / HIP and OpenCL (ROCm) build SRS's FP32 kernels for 32 threads per wave (AMD's default) instead of 64 (for comparing with older versions). |
 | `SRS_CL_XFER=plain` | GPU Compute comparison: OpenCL (Rusticl) uploads and downloads with the plain read / write calls, as before 2.6 (for comparing). |
 | `SRS_CL_TIMING=events` | GPU Compute comparison: OpenCL (Rusticl) is timed by the driver's event times, as before 2.6 (for comparing); `host` times any OpenCL driver on the host. |

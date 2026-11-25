@@ -12,7 +12,8 @@
  * Tux Burner's socket is no longer asked (3.0: SRS Burner replaces it).
  *
  * Tests: SRS_TEST_SYSFS_ROOT=<dir> is put in front of /sys, /proc, /run, /etc and /usr (a made-up card);
- * SRS_BURNERD_SOCKET=<path> names the socket (a test build of srs-burnerd or a mock). In a test with no socket named,
+ * SRS_BURNERD_SOCKET=<path> names the socket (a test build of srs-burnerd or a mock), honoured only together with
+ * SRS_TESTING=1. In a test with no socket named,
  * the real socket is NOT used; and in the GUI tests (their private bus, SRS_TEST_PRIVATE_BUS, or SRS_TEST_ALIGN_DUMP)
  * without a test root nothing real is read at all: not the card, not the service, not LACT's file.
  *

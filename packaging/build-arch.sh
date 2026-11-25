@@ -11,7 +11,7 @@ echo "### toolchain + build dependencies"
 pacman -Syu --noconfirm --needed gtk3 glib2 pango cairo sqlite hicolor-icon-theme hwdata systemd >/tmp/deps.log 2>&1 \
   || { tail -30 /tmp/deps.log; exit 1; }
 useradd -m builder
-mkdir -p /work && cp /pkg/arch/PKGBUILD /in/srs-sysinfo-$VER.tar.gz /work/
+mkdir -p /work && cp /pkg/arch/PKGBUILD /pkg/arch/srs-sysinfo.install /in/srs-sysinfo-$VER.tar.gz /work/
 cd /work
 SUM=$(sha256sum srs-sysinfo-$VER.tar.gz | cut -d' ' -f1)
 sed -i -E "s/^pkgver=.*/pkgver=$VER/; s/^sha256sums=.*/sha256sums=('$SUM')/" PKGBUILD

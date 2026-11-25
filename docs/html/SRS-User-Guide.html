@@ -5181,9 +5181,12 @@ questions - "what are you?", "what can these cards do?", "what do their
 sensors read?" - and nothing else. It has no request that changes a
 card. It answers only the users on its list (in
 <code>/etc/srs-burner/srs-burnerd.conf</code>); with nobody on the list
-it answers nobody, not even root. It never wakes a card the kernel has
-powered down. It runs with no special rights beyond being root, no
-network and a read-only view of the disk. Full details:
+it answers nobody, not even root. It looks at the list again before
+every answer, so taking a user off works at once. Removing the SRS
+package switches the service off; the list stays in
+<code>/etc/srs-burner/</code> until you delete it. It never wakes a card
+the kernel has powered down. It runs with no special rights beyond being
+root, no network and a read-only view of the disk. Full details:
 <code>man 8 srs-burnerd</code>.</p>
 <p><em>If something is wrong,</em> the <strong>Changing
 Settings</strong> part says what, in plain words (not set up, not
@@ -6442,9 +6445,9 @@ look.</td>
 </tr>
 <tr>
 <td><code>SRS_BURNERD_SOCKET=path</code></td>
-<td>GPU Tuning asks SRS's GPU service at this socket instead of
-<code>/run/srs-burnerd.sock</code> (tests) (<a
-href="#user-guide--923-gpu-tuning-read-only">9.23</a>). (3.0: replaces
+<td>With <code>SRS_TESTING=1</code> only: GPU Tuning asks SRS's GPU
+service at this socket instead of <code>/run/srs-burnerd.sock</code>
+(tests) (<a href="#user-guide--923-gpu-tuning-read-only">9.23</a>). (3.0: replaces
 <code>SRS_TUX_BURNER_SOCKET</code>.)</td>
 </tr>
 <tr>
@@ -39095,8 +39098,12 @@ whether it is a release or a test build</td>
 <code>srs-burnerd.socket</code> on the first request.</p>
 <p><strong>Who may ask:</strong> only the users on the list. No settings
 file, an empty list, or a settings file that is not a plain root-owned
-file only root can change: <strong>everybody</strong> is refused, root
-included. With at least one user listed, root may ask too.</p>
+file only root can change (in a folder that is root's alone):
+<strong>everybody</strong> is refused, root included. With at least one
+user listed, root may ask too. The list is checked at the door and again
+before every answer. At most 8 connections at once, 4 per user; 10 s
+without a request closes one (empty lines do not count). Refusals are
+logged at most once per user every 10 s.</p>
 <p><strong>What it answers</strong> (one JSON object per line on
 <code>/run/srs-burnerd.sock</code>, at most 64 KB per request; an
 unknown field or method is refused by name):</p>
@@ -39326,7 +39333,8 @@ renderer such as lavapipe (for tests)</td>
 </tr>
 <tr>
 <td><code>SRS_BURNERD_SOCKET</code></td>
-<td>GPU Tuning: the path of SRS's GPU service socket instead of
+<td>GPU Tuning, only together with <code>SRS_TESTING=1</code>: the path
+of SRS's GPU service socket instead of
 <code>/run/srs-burnerd.sock</code> (for tests: srs-burnerd's test build,
 a fake service, or a path that does not exist). 3.0: replaces
 <code>SRS_TUX_BURNER_SOCKET</code></td>

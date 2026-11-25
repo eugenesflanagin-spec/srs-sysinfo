@@ -6,6 +6,10 @@
                                                 closes the connection (at most 10 s), then "CLOSED"
     burnerd-client.py idle SOCKET               connect, send nothing, print how many seconds until the service hangs up
     burnerd-client.py flood SOCKET N            hold N idle connections open, then print the answer to one more
+    burnerd-client.py storm SOCKET N            N connections one after the other: print how many answers had each code
+    burnerd-client.py keepalive SOCKET SECONDS  send an empty line every 0.3 s; print how many seconds until it hangs up
+    burnerd-client.py change SOCKET FILE TEXT   ask "status", write TEXT into FILE, ask "status" again on the same
+                                                connection; print both answers
     burnerd-client.py notify PATH OUT           a stand-in for systemd's notify socket: every message goes to OUT
     burnerd-client.py activate SOCKET -- CMD... listen on SOCKET and start CMD with it as fd 3 (LISTEN_PID /
                                                 LISTEN_FDS), as systemd's socket activation does
@@ -14,6 +18,7 @@ It talks only to the socket paths it is given (the test's scratch folder). It ne
 
 SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 """
+import json
 import os
 import socket
 import sys
@@ -86,6 +91,51 @@ def main():
         print(ans.decode() if ans is not None else "CLOSED")
         for h in held:
             h.close()
+    elif mode == "storm":
+        counts = {}
+        for _ in range(int(sys.argv[3])):
+            s = conn(sys.argv[2])
+            try:
+                s.sendall(b'{"method":"status"}\n')
+                ans, _ = readline(s, b"")
+            except OSError:
+                ans = None
+            s.close()
+            code = "closed"
+            if ans is not None:
+                d = json.loads(ans)
+                code = "ok" if d.get("ok") else d.get("code", "?")
+            counts[code] = counts.get(code, 0) + 1
+        print(" ".join("%s=%d" % kv for kv in sorted(counts.items())))
+    elif mode == "keepalive":
+        s = conn(sys.argv[2])
+        t0 = time.time()
+        end = t0 + float(sys.argv[3])
+        s.settimeout(0.3)
+        try:
+            while time.time() < end:
+                s.sendall(b"\n")
+                try:
+                    if s.recv(1) == b"":
+                        break
+                except socket.timeout:
+                    pass
+        except OSError:
+            pass
+        print("%.1f" % (time.time() - t0))
+    elif mode == "change":
+        s = conn(sys.argv[2])
+        s.sendall(b'{"method":"status"}\n')
+        ans, buf = readline(s, b"")
+        print(ans.decode() if ans is not None else "CLOSED", flush=True)
+        with open(sys.argv[3], "w") as f:
+            f.write(sys.argv[4])
+        try:
+            s.sendall(b'{"method":"status"}\n')
+            ans, buf = readline(s, buf)
+        except OSError:
+            ans = None
+        print(ans.decode() if ans is not None else "CLOSED", flush=True)
     elif mode == "notify":
         path, out = sys.argv[2], sys.argv[3]
         s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)

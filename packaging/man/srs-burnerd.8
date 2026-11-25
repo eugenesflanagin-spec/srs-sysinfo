@@ -100,7 +100,10 @@ other end (SO_PEERCRED) and answers only the users in
 With no settings file, or an empty list,
 .B everybody is refused,
 root included. With at least one user listed, root may ask too. If the settings file is not a plain file
-owned by root that only root can change, everybody is refused as well. A refused caller gets one answer
+owned by root that only root can change, or its folder is not root's alone, everybody is refused as well.
+The list is checked when a caller connects and again before every answer, so a change takes effect at once.
+A refused caller takes no connection place; refusals are logged at most once per user every 10 seconds,
+with a count of the ones not logged. A refused caller gets one answer
 with a code
 .RB ( not-set-up ", " not-allowed ", " bad-settings )
 and the sentence to show, which names the fix.
@@ -116,8 +119,10 @@ Requests are read strictly: one flat object, only the fields the method knows
 no field twice, nothing after the object. An unknown field or method is refused by name. Every method
 that would change a card (for example
 .BR gpu_apply_voltage_offset )
-is an unknown method in this version. At most 8 connections are served at once; a connection that sends
-nothing for 10 seconds is closed.
+is an unknown method in this version. At most 8 connections are served at once, at most 4 of one user; a
+connection with no request for 10 seconds is closed (empty lines do not count). If every connection being
+served hangs in one answer for 10 seconds, the service stops feeding the systemd watchdog, so systemd
+restarts it.
 .SH FILES
 .TP
 .I /usr/lib/srs/srs-burnerd
@@ -137,6 +142,13 @@ written by
 .TP
 .I /run/srs-burnerd.sock
 the socket.
+.SH REMOVING SRS
+Removing the package switches the service off (Arch: the package's remove hook; Debian / Ubuntu: its prerm;
+Fedora / openSUSE: %systemd_preun). The list of allowed users,
+.IR /etc/srs-burner/srs-burnerd.conf ,
+is not a package file and stays; run
+.B srs-burnerd \-\-remove
+first to delete it, or delete the folder by hand.
 .SH EXIT STATUS
 0 done; 1 it could not be done (the message says why); 2 a wrong option, or not run as root.
 .SH TESTS

@@ -44,12 +44,13 @@ static int bc_line(const char *path, char *out, size_t n)
     return 1;
 }
 
-static int bc_long(const char *path, long *v)
+/* long long: on the i686 image long is 32 bits, and a clock in Hz (freq1_input) or a power in microwatts passes 2^31 */
+static int bc_long(const char *path, long long *v)
 {
     char b[64], *e;
     if (!bc_line(path, b, sizeof b) || !b[0]) return 0;
     errno = 0;
-    *v = strtol(b, &e, 0);
+    *v = strtoll(b, &e, 0);
     return !errno && e != b;
 }
 
@@ -120,10 +121,9 @@ void bc_od_parse(bc_card *g, const char *text)
 
 static int uw_to_w(const char *path)
 {
-    long v;
-    long long w;
-    if (!bc_long(path, &v) || v < 0) return BC_NONE;
-    w = ((long long)v + 500000) / 1000000;   /* long long: long is 32 bits on the i686 image */
+    long long v, w;
+    if (!bc_long(path, &v) || v < 0 || v > 4000000000000LL) return BC_NONE;
+    w = (v + 500000) / 1000000;
     return w <= 1000000 ? (int)w : BC_NONE;
 }
 
@@ -143,7 +143,7 @@ static void hwmon_dir(const char *dev, char *dir, size_t n)
 static void read_live(bc_card *g, const char *hw)
 {
     char p[600], lb[32];
-    long v;
+    long long v;
     int i;
     g->edge_c = g->junction_c = g->power_w = g->clock_mhz = g->vddgfx_mv = g->fan_rpm = -1;
     if (!hw[0]) return;
@@ -207,7 +207,7 @@ int bc_cards(const char *root, bc_card *out, int max, int wake)
     for (i = 0; i < n && got < max; i++) {
         bc_card *g = &out[got];
         char *ue, *od;
-        long v;
+        long long v;
         int err;
         devdir(root, names[i], dev, sizeof dev);
         snprintf(p, sizeof p, "%s/vendor", dev);

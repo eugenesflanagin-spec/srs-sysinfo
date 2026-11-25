@@ -1415,8 +1415,10 @@ never switches it on. Full details: `man 8 srs-burnerd`.
 Without an option it serves: systemd starts it through `srs-burnerd.socket` on the first request.
 
 **Who may ask:** only the users on the list. No settings file, an empty list, or a settings file that is not
-a plain root-owned file only root can change: **everybody** is refused, root included. With at least one user
-listed, root may ask too.
+a plain root-owned file only root can change (in a folder that is root's alone): **everybody** is refused, root
+included. With at least one user listed, root may ask too. The list is checked at the door and again before
+every answer. At most 8 connections at once, 4 per user; 10 s without a request closes one (empty lines do
+not count). Refusals are logged at most once per user every 10 s.
 
 **What it answers** (one JSON object per line on `/run/srs-burnerd.sock`, at most 64 KB per request; an
 unknown field or method is refused by name):
@@ -1485,7 +1487,7 @@ Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DD
 | `SRS_SPD_DIR` | Memory Timings: read the modules' SPD from `<dir>/<device>/eeprom` instead of `/sys/bus/i2c/drivers/spd5118` (for tests) |
 | `XDG_DATA_HOME` | Update hardware lists keeps its copies in `$XDG_DATA_HOME/srs/lists` (default `~/.local/share/srs/lists`) |
 | `SRS_GPU_SOFTWARE_ONLY=1` | GPU Benchmarks: refuse every Vulkan device that is not a software renderer such as lavapipe (for tests) |
-| `SRS_BURNERD_SOCKET` | GPU Tuning: the path of SRS's GPU service socket instead of `/run/srs-burnerd.sock` (for tests: srs-burnerd's test build, a fake service, or a path that does not exist). 3.0: replaces `SRS_TUX_BURNER_SOCKET` |
+| `SRS_BURNERD_SOCKET` | GPU Tuning, only together with `SRS_TESTING=1`: the path of SRS's GPU service socket instead of `/run/srs-burnerd.sock` (for tests: srs-burnerd's test build, a fake service, or a path that does not exist). 3.0: replaces `SRS_TUX_BURNER_SOCKET` |
 | `SRS_TEST_SYSFS_ROOT` | GPU Tuning and GPU Burnin's sensors: a folder put in front of `/sys`, `/proc`, `/run`, `/etc` and `/usr` (for tests: a made-up graphics card). With it set and no `SRS_BURNERD_SOCKET`, the real service socket is not used. srs-burnerd's release build ignores it |
 | `SRS_TEST_KMSG`, `SRS_TEST_KWATCH_TAIL_S` | `gpu-burn --watch-kernel`: read this text file instead of `/dev/kmsg`, and watch this many seconds after the load instead of 5 (for tests) |
 | `SUDO_USER`, `PKEXEC_UID` | Used to find whose root-data cache to use when run as root |

@@ -1,0 +1,12 @@
+#!/bin/sh
+# srs-sysinfo.prerm - switch SRS's GPU service (srs-burnerd) off when the package is removed, like the RPM
+# (%systemd_preun) and Arch (srs-sysinfo.install) packages. Installing never switches it on. The list of allowed users,
+# /etc/srs-burner/srs-burnerd.conf, is not a package file and stays (srs-burnerd --remove deletes it).
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+set -e
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+  deb-systemd-invoke stop srs-burnerd.socket srs-burnerd.service >/dev/null 2>&1 || true
+  deb-systemd-helper disable srs-burnerd.socket >/dev/null 2>&1 || true
+fi
+#DEBHELPER#
+exit 0

@@ -1,0 +1,18 @@
+# srs-sysinfo.install - pacman hooks for SRS's GPU service (srs-burnerd).
+# Installing never switches it on ("pkexec /usr/lib/srs/srs-burnerd --setup" does). Removing the package switches it
+# off, like the RPM (%systemd_preun) and Debian (prerm) packages do. The list of allowed users,
+# /etc/srs-burner/srs-burnerd.conf, is not a package file and stays; "srs-burnerd --remove" before removing the package
+# deletes it, or delete the folder /etc/srs-burner by hand.
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+
+pre_remove() {
+  systemctl disable --now srs-burnerd.socket >/dev/null 2>&1 || true
+  systemctl stop srs-burnerd.service >/dev/null 2>&1 || true
+}
+
+post_remove() {
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  if [ -e /etc/srs-burner/srs-burnerd.conf ]; then
+    echo "srs-sysinfo: SRS's GPU service is off; its list of allowed users stays in /etc/srs-burner/ (delete it if you like)."
+  fi
+}

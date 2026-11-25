@@ -124,7 +124,7 @@ uninstalled() { rm -rf "$R/usr/lib/srs"; rmdir "$R/usr/lib" 2>/dev/null; }
 SOCK=$TMP/bd.sock
 LOG=$TMP/requests.log
 BDCONF=$TMP/bdconf/srs-burnerd.conf
-export SRS_TEST_SYSFS_ROOT=$R
+export SRS_TEST_SYSFS_ROOT=$R SRS_TESTING=1   # SRS_BURNERD_SOCKET counts only with SRS_TESTING=1
 T() { "$BIN" gpu-tune "$@"; }             # the caller sets SRS_BURNERD_SOCKET
 fake() {   # fake MODE: start the fake service, wait until it listens
     svc_stop
@@ -165,6 +165,8 @@ if locale -a 2>/dev/null | grep -qi '^de_DE\.utf-\?8$'; then
     jsok "$TMP/loc.json" 'd["lact"]["active_values"]["power_cap_w"] == 304 and d["now"]["voltage_offset_mv"] == -110' "numbers read the same under a comma-decimal locale"
     lact_off; rm -f "$R/etc/lact/config.yaml"
 fi
+env -u SRS_TESTING SRS_BURNERD_SOCKET=$SOCK "$BIN" gpu-tune status --json >"$TMP/g3.json" 2>&1
+jsok "$TMP/g3.json" 'd["service"]["state"] == "not-checked"' "SRS_BURNERD_SOCKET without SRS_TESTING=1 is ignored (and in a test the real socket is not asked either)"
 export SRS_BURNERD_SOCKET=$SOCK
 
 echo "== no GPU service: the card's own values"

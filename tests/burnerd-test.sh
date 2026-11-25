@@ -19,7 +19,10 @@ BIN=$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")
 [ -n "$REL" ] && REL=$(cd "$(dirname "$REL")" && pwd)/$(basename "$REL")
 HERE=$(cd "$(dirname "$0")" && pwd)
 CL="python3 -I $HERE/burnerd-client.py"
-TMP=$(mktemp -d)
+# a short folder: a Unix socket path may be at most 107 bytes (sun_path), and a deep TMPDIR can pass that
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/srsb.XXXXXX") || exit 2
+[ ${#TMP} -le 60 ] || { rm -rf "$TMP"; TMP=$(mktemp -d /tmp/srsb.XXXXXX) || exit 2; }
+[ $(( ${#TMP} + 25 )) -lt 108 ] || { echo "FAIL  the scratch folder $TMP is too long for a Unix socket path (107 bytes)"; rm -rf "$TMP"; exit 2; }
 chmod 700 "$TMP"
 DPID= NPID=
 cleanup() {
@@ -233,12 +236,62 @@ SRS_BURNERD_TEST_IDLE_MS=1500 start || exit 1
 ask '{"method":"status"}' | grep -q '"ok":true' && ok "a socket file left behind by an earlier run is replaced" || bad "stale socket not replaced"
 t=$($CL idle "$SOCK")
 python3 -I -c "import sys; sys.exit(0 if 1.0 <= $t <= 4.0 else 1)" && ok "a connection that sends nothing is closed after the idle time (${t} s)" || bad "idle connection closed after ${t} s"
-$CL flood "$SOCK" 8 >"$TMP/fl"
-grep -q '"code":"busy"' "$TMP/fl" && ok "8 connections at once: the 9th is told the service is busy" || { bad "9th connection"; cat "$TMP/fl"; }
+t=$($CL keepalive "$SOCK" 6)
+python3 -I -c "import sys; sys.exit(0 if 1.0 <= $t <= 3.0 else 1)" && ok "empty lines do not keep a connection open (closed after ${t} s of only empty lines)" || bad "empty lines kept the connection for ${t} s"
+$CL flood "$SOCK" 3 >"$TMP/fl3"
+grep -q '"ok":true' "$TMP/fl3" && ok "3 connections of one user held: a 4th is served" || { bad "4th connection"; cat "$TMP/fl3"; }
+sleep 2
+$CL flood "$SOCK" 4 >"$TMP/fl"
+grep -q '"code":"busy"' "$TMP/fl" && ok "4 connections of one user at once: the 5th is told the service is busy" || { bad "5th connection"; cat "$TMP/fl"; }
 sleep 2
 ask '{"method":"status"}' | grep -q '"ok":true' && ok "and after they went away, it answers again" || bad "no answer after the flood"
-stop
+$CL change "$SOCK" "$CONF" "allowed_uids = $OTHER
+" >"$TMP/chg"
+head -1 "$TMP/chg" | grep -q '"ok":true' && tail -1 "$TMP/chg" | grep -q '"code":"not-allowed"' && ok "the list is checked again before every answer: taken off it mid-connection, the next request is refused" || { bad "list change mid-connection"; cat "$TMP/chg"; }
+lines0=$(wc -l <"$TMP/daemon.log")
+r=$($CL storm "$SOCK" 300)
+lines1=$(wc -l <"$TMP/daemon.log")
+[ "$r" = "not-allowed=300" ] && ok "300 connections of a user not on the list: all refused at the door, none told 'busy'" || bad "storm: $r"
+[ $((lines1 - lines0)) -le 2 ] && ok "and the log got $((lines1 - lines0)) line(s) for them, not 300" || bad "the storm wrote $((lines1 - lines0)) log lines"
+allow "$ME"
+ask '{"method":"status"}' | grep -q '"ok":true' && ok "this user, back on the list, is answered at once" || bad "no answer after the storm"
+sleep 1; $CL idle "$SOCK" >/dev/null & IPID=$!
+sleep 0.3
+t0=$(date +%s.%N); kill "$DPID"; wait "$DPID" 2>/dev/null; t1=$(date +%s.%N); DPID=
+python3 -I -c "import sys; sys.exit(0 if $t1 - $t0 < 2.5 else 1)" && ok "SIGTERM with a connection open: it ends within $(python3 -I -c "print(round($t1 - $t0, 1))") s" || bad "SIGTERM took $(python3 -I -c "print(round($t1 - $t0, 1))") s"
+wait "$IPID" 2>/dev/null
 [ ! -e "$SOCK" ] && ok "SIGTERM: it stops and removes its socket" || bad "socket left behind"
+
+echo "== root, strangers and owners (the test build makes the service see another caller or owner)"
+# A normal user cannot connect as another user, so SRS_BURNERD_TEST_PEER_UID (test build only) makes the service see
+# the caller as user 0 (root) or as a stranger. The code path is the same as for a real other user: the kernel's
+# answer (SO_PEERCRED) is replaced, nothing after it changes.
+allow "$OTHER"
+SRS_BURNERD_TEST_PEER_UID=0 start || exit 1
+ask '{"method":"status"}' >"$TMP/r0.json"
+jsok "$TMP/r0.json" 'd["ok"] is True' "root, with one user on the list: allowed"
+printf 'allowed_uids =\n' >| "$CONF"
+ask '{"method":"status"}' >"$TMP/r1.json"
+jsok "$TMP/r1.json" 'd["ok"] is False and d["code"] == "not-set-up"' "root, with an empty list: refused"
+stop
+allow "$ME"
+SRS_BURNERD_TEST_PEER_UID=$OTHER start || exit 1
+ask '{"method":"status"}' >"$TMP/r2.json"
+jsok "$TMP/r2.json" 'd["ok"] is False and d["code"] == "not-allowed" and "user id '"$OTHER"'" in d["error"]' "a caller of another user id ($OTHER) while only this user is listed: refused"
+stop
+SRS_BURNERD_TEST_OWNER_UID=$OTHER start || exit 1
+ask '{"method":"status"}' >"$TMP/r3.json"
+jsok "$TMP/r3.json" 'd["ok"] is False and d["code"] == "bad-settings" and "must belong to root" in d["error"]' "a settings file not owned by root (here: by another user than the owner the service wants): everybody refused"
+stop
+start || exit 1
+chmod 775 "$(dirname "$CONF")"
+ask '{"method":"status"}' >"$TMP/r4.json"
+jsok "$TMP/r4.json" 'd["ok"] is False and d["code"] == "bad-settings" and "folder" in d["error"]' "a settings folder others may write in: everybody refused"
+"$BIN" --setup --user "$(id -un)" >"$TMP/r5" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "folder" "$TMP/r5" && ok "and --setup will not write the list into such a folder" || { bad "--setup into a group-writable folder: exit $rc"; cat "$TMP/r5"; }
+chmod 755 "$(dirname "$CONF")"
+ask '{"method":"status"}' | grep -q '"ok":true' && ok "folder fixed: answered again" || bad "no answer after the folder was fixed"
+stop
 
 echo "== systemd: socket activation and notifications"
 NS=$TMP/notify.sock
