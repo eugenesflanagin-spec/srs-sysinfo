@@ -227,12 +227,14 @@ test-bench: $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/tes
 	@for t in $(BENCHTESTS); do echo "== $$t"; SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) BURNERD_TEST_BIN=$(DIST)/test/srs-burnerd-test FAKE_SYSFS_SO=$(DIST)/test/fake-sysfs.so ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 $$t $(NATIVE)/sysreport-search || exit 1; done
 
 # the tests that read text from outside (a service's answers, settings files) once more under AddressSanitizer and
-# UBSan: a command-line build only, made-up data only (2.6.0: a read after free() did not show in the normal build)
+# UBSan: a command-line build only, made-up data only (2.6.0: a read after free() did not show in the normal build).
+# The lavapipe chain of tests/burner-search-test.sh is skipped here (SRS_TEST_SKIP_LAVAPIPE=1): it runs once, in
+# make test-search, so the two targets together load the CPU renderer for at most 3 steps of 2 s
 ASANTESTS := tests/gpu-tune-test.sh tests/burner-try-test.sh tests/burner-search-test.sh
 test-asan: $(CORE) plat_posix.c $(SECS) $(HDRS) $(SECHDRS) $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 	@mkdir -p $(DIST)/asan
 	$(CC) $(WFLAGS) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer $(LINUX) $(CPPFLAGS) -o $(DIST)/asan/sysreport-search $(CORE) plat_posix.c $(SECS) -lm -ldl
-	@for t in $(ASANTESTS); do echo "== $$t (ASan + UBSan)"; ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) BURNERD_TEST_BIN=$(DIST)/test/srs-burnerd-test FAKE_SYSFS_SO=$(DIST)/test/fake-sysfs.so $$t $(DIST)/asan/sysreport-search || exit 1; done
+	@for t in $(ASANTESTS); do echo "== $$t (ASan + UBSan)"; SRS_TEST_SKIP_LAVAPIPE=1 ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) BURNERD_TEST_BIN=$(DIST)/test/srs-burnerd-test FAKE_SYSFS_SO=$(DIST)/test/fake-sysfs.so $$t $(DIST)/asan/sysreport-search || exit 1; done
 
 # SRS Burner's Try a setting (3.0 phase 4): "burner agree / apply / restore" and the SRS Burner tab's page and every
 # dialog under Xvfb, against a stand-in service that records every request and against srs-burnerd's TEST build on the

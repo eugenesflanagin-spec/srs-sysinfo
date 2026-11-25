@@ -25,6 +25,16 @@
 #                        (svcother N, svcreset or kmsg) instead
 #   floorfail N          writes voltage_floor_mv = N into the service's limits file, then fails with wrong results
 #                        (exit 11): the step back to the last good value is refused (below the floor)
+#   (3.0 triple check:)
+#   termflag             never ends by itself; on SIGTERM it notes the moment in FAKE_STEP_PIDS's folder (got-term) and
+#                        goes on (the runner's SIGKILL ends it)
+#   orphan               passes and exits, leaving a helper in its process group that keeps the pipe open, writes to it
+#                        and ignores SIGTERM (its PID in FAKE_STEP_PIDS)
+#   orphansid            the same, but the helper is in a session of its own (the runner cannot end it as part of the group)
+#   nonl                 the result line without its final newline
+#   toolline             passes, then a line that merely contains "tool" and "fail"
+#   domain               a ring timeout of the card 10000:03:00.0 (a 5-digit PCI domain) into the made-up kernel log, passes
+#   rostate / roruns     makes the user's state folder / the runs folder read-only (chmod 500), then passes
 # FAKE_STEP_PIDS gets this stand-in's process id (the test ends a "hang" or "gone" one itself).
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
@@ -101,5 +111,18 @@ case "$act" in
         : >"$f"; run_load; result pass 0 completed 0 ""; exit 0 ;;
     floor) printf 'voltage_floor_mv = %s\n' "$n" >|"$FAKE_LIMITS"; run_load; result pass 0 completed 0 ""; exit 0 ;;
     floorfail) printf 'voltage_floor_mv = %s\n' "$n" >|"$FAKE_LIMITS"; run_load; result fail 11 compute-errors 7 "7 wrong results"; exit 11 ;;
+    termflag) d=$(dirname "$FAKE_STEP_PIDS"); trap ': >"$d/got-term"' TERM; sample 0.5; while :; do sleep 0.2; done ;;
+    orphan|orphansid)
+        helper() { trap '' TERM; echo "$BASHPID" >>"$FAKE_STEP_PIDS"; while :; do sample 1.0 2>/dev/null || exit 0; sleep 0.05; done; }
+        if [ "$act" = orphansid ]; then setsid bash -c "$(declare -f sample helper); secs=$secs FAKE_STEP_PIDS='$FAKE_STEP_PIDS'; helper" fake-step-helper & else helper & fi
+        run_load; result pass 0 completed 0 ""; exit 0 ;;
+    nonl) run_load; printf '%s' "$(result pass 0 completed 0 "")"; exit 0 ;;
+    toolline) run_load; result pass 0 completed 0 ""; printf 'warning: "tool" is not a key here, "errors":5, "result":"fail"\n'; exit 0 ;;
+    domain)
+        sample 0.5
+        printf '3,9002,9000000000,-;amdgpu 10000:03:00.0: [drm] *ERROR* ring gfx_0.0.0 timeout, signaled seq=1, emitted seq=3\n' >>"$SRS_TEST_KMSG"
+        run_load; result pass 0 completed 0 ""; exit 0 ;;
+    rostate) chmod 500 "$XDG_STATE_HOME/srs"; run_load; result pass 0 completed 0 ""; exit 0 ;;
+    roruns) chmod 500 "$XDG_STATE_HOME/srs/burner-runs"; run_load; result pass 0 completed 0 ""; exit 0 ;;
     *) echo "fake-step: unknown action $act" >&2; exit 99 ;;
 esac

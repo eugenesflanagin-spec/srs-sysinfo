@@ -35,6 +35,7 @@ DPID= XPID=
 cleanup() {
     [ -n "$DPID" ] && kill "$DPID" 2>/dev/null
     [ -n "$XPID" ] && kill "$XPID" 2>/dev/null
+    set -- ${GPID:-} ${RPID:-} ${HPID:-} ${DPID:-} ${XPID:-}; [ $# -gt 0 ] && wait "$@" 2>/dev/null   # (3.0 triple check: the helpers it ended are gone before it exits)
     rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -431,9 +432,11 @@ if [ -n "$GUI" ] && [ -x "$GUI" ] && command -v Xvfb >/dev/null; then
     mkdir -p "$XDG_CONFIG_HOME/srs"
     lact_on; lact_cfg "current_profile: '123'"
     if real; then svc_words="srs-burnerd 2.99.0 running (changes locked: the agreement is not accepted, TEST BUILD)"; else fake amd || exit 1; svc_words="srs-burnerd 2.99.0 running (read-only)"; fi
-    d=:$((70 + RANDOM % 9))
-    Xvfb "$d" -screen 0 1500x1100x24 -nolisten tcp >"$TMP/xvfb.log" 2>&1 & XPID=$!
-    sleep 1
+    # its own free display (-displayfd; 3.0 triple check: no longer a random fixed number that could be taken)
+    Xvfb -displayfd 3 -screen 0 1500x1100x24 -nolisten tcp 3>"$TMP/xvfb.fd" >"$TMP/xvfb.log" 2>&1 & XPID=$!
+    for i in $(seq 1 100); do [ -s "$TMP/xvfb.fd" ] && break; kill -0 "$XPID" 2>/dev/null || break; sleep 0.1; done
+    d=:$(head -n1 "$TMP/xvfb.fd" 2>/dev/null | tr -cd '0-9')
+    [ "$d" != ":" ] || { bad "Xvfb did not start"; cat "$TMP/xvfb.log"; exit 1; }
     gui() {   # gui TAG THEME-DARK(0/1) -> the tab's text in $TMP/gui-TAG.txt
         local tag=$1 dark=$2
         rm -f "$TMP/gui-$tag.txt"

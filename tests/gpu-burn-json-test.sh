@@ -122,7 +122,7 @@ assert "event" not in L[-1]' "$OUT" 2>"$TMP/py.err" && ok "one sample line about
 
     # ------------------------------------------------------------ --watch-kernel (lavapipe has no PCI address: every GPU line counts)
     FIX=$SRC/tests/kmsg_fixtures
-    KW=(SRS_TEST_KWATCH_TAIL_S=0.3)
+    KW=(SRS_TESTING=1 SRS_TEST_KWATCH_TAIL_S=0.3)
     echo "== kernel watch: a clean log"
     run kclean "${KW[@]}" SRS_TEST_KMSG=$FIX/clean.txt -- --backend vulkan --seconds 1 --yes --json --watch-kernel
     want 0 "exit 0; the watch was on and saw nothing" 'd["result"] == "pass" and d["kernel_watch"] == "on" and d["kernel_events"] == [] and d["kernel_other"] == []'
@@ -217,7 +217,7 @@ rm -rf "$TMP/sysroot/sys"
 
 echo "== kernel watch with a known card (fake HIP, PCI $SPCI)"
 FIX=$SRC/tests/kmsg_fixtures
-KW=(SRS_TEST_KWATCH_TAIL_S=0.3)
+KW=(SRS_TESTING=1 SRS_TEST_KWATCH_TAIL_S=0.3)
 sed "s/0000:03:00\\.0/$SPCI/g" "$FIX/amdgpu-ring-timeout.txt" >"$TMP/kmsg.mine"
 run hk-other "${KW[@]}" SRS_TEST_KMSG=$FIX/amdgpu-ring-timeout.txt -- --backend hip --seconds 1 --yes --json --watch-kernel
 want 0 "a reset of ANOTHER card (0000:03:00.0) does not fail this run" 'd["exit"] == 0 and d["kernel_events"] == [] and d["kernel_events_other_cards"] == 4 and d["pci"] == "'$SPCI'"'

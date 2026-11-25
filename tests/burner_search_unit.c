@@ -94,6 +94,30 @@ int main(void)
     bs_cfg_default(&c, BS_AX_VOLTAGE); c.start = -30; c.stop = -40;
     CHECK(bs_check(&c, &b, 0, why, sizeof why), "... not even a short, shallow one");
 
+    puts("== the judge: a pass needs the session and the value confirmed after the test (3.0 triple check)");
+    {
+        bs_step_in in;
+        bs_step_out o;
+        memset(&in, 0, sizeof in);
+        in.json = J("pass", 0, "completed", 0);
+        in.unconfirmed = "SRS's GPU service did not answer the search's heartbeat with \"open\" after the step (busy)";
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "session-unconfirmed") && strstr(o.detail, "busy"), "a pass that is not confirmed: no verdict (session-unconfirmed)");
+        in.json = J("fail", 11, "compute-errors", 4);
+        in.exit_code = 11;
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_FAIL && !strcmp(o.failure, "compute-errors"), "... a failure stays a failure");
+        memset(&in, 0, sizeof in);
+        in.json = J("pass", 0, "completed", 0);
+        in.card_unknown = 1;
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "card-unreadable"), "the card's folder could not be read: no verdict (card-unreadable), not card-gone");
+        in.card_gone = 1;
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_FAIL && !strcmp(o.failure, "card-gone"), "... a card that is gone is still a failure");
+        CHECK(strstr(bs_failure_words("session-unconfirmed"), "no verdict") && strstr(bs_failure_words("card-unreadable"), "no verdict") &&
+              strstr(bs_failure_words("files-unwritable"), "no verdict"), "the three new words read as no verdict");
+    }
     puts("== the judge: every way a step test ends");
     judge(0, J("pass", 0, "completed", 0), "", BSV_PASS, "exit 0 with a JSON result that says pass");
     judge(0, NULL, "setup-error", BSV_NOVERDICT, "exit 0 without JSON");
@@ -254,6 +278,11 @@ int main(void)
             fprintf(f, "3,%d,9000000000,-;amdgpu 0000:0c:00.0: [drm] *ERROR* ring sdma0 timeout, signaled seq=1, emitted seq=3\n", 9002 + i);
         fclose(f);
         setenv("SRS_TEST_KMSG", path, 1);
+        unsetenv("SRS_TESTING");
+        k = kw_open(why, sizeof why);
+        CHECK(!k || kw_count_all((kw_poll(k), k)) == 0, "without SRS_TESTING=1 the made-up log is NOT read (3.0 triple check: the real /dev/kmsg is, or none)");
+        kw_close(k);
+        setenv("SRS_TESTING", "1", 1);
         k = kw_open(why, sizeof why);
         CHECK(k != NULL, "the made-up kernel log opens");
         if (k) {
@@ -269,11 +298,83 @@ int main(void)
             CHECK(strstr(sum, "sdma0") && !strstr(sum, "no longer kept"), "the other card's kept events give its summary as before");
             kw_summary(k, "0000:05:00.0", sum, sizeof sum);
             CHECK(!sum[0], "a card with no event: no reason");
+            {   /* gpu-burn --watch-kernel's print of this card's lines (3.0 triple check: moved into kmsg_watch.c) */
+                char *pb = NULL;
+                size_t pl = 0;
+                FILE *pf = open_memstream(&pb, &pl);
+                int np = pf ? kw_print_card(pf, k, "0000:03:00.0") : -1;
+                if (pf) fclose(pf);
+                CHECK(np == 1 && pb && strstr(pb, "0000:03:00.0") && strstr(pb, "(1 kernel-log line for this card in all; older lines no longer kept)"),
+                      "the print: this card's first line, then '1 kernel-log line for this card in all; older lines no longer kept'");
+                free(pb);
+                pb = NULL;
+                pf = open_memstream(&pb, &pl);
+                np = pf ? kw_print_card(pf, k, "0000:05:00.0") : -1;
+                if (pf) fclose(pf);
+                CHECK(np == 0 && pb && !pb[0], "... and nothing for a card with no line");
+                free(pb);
+            }
             kw_close(k);
+        }
+        /* 3.0 triple check: a second reset within 10 s is one event, but its lines are counted (the quiet wait follows
+           the last one); a 5-digit PCI domain is not read as another card's 4-digit one */
+        if ((f = fopen(path, "w"))) {
+            fprintf(f, "3,1,1,-;amdgpu 0000:03:00.0: amdgpu: GPU reset begin!\n");
+            fprintf(f, "3,2,1,-;amdgpu 0000:03:00.0: amdgpu: MODE1 reset\n");
+            fprintf(f, "3,3,1,-;amdgpu 0000:03:00.0: amdgpu: GPU reset begin!\n");
+            fprintf(f, "3,4,1,-;amdgpu 10000:03:00.0: [drm] *ERROR* ring gfx_0.0.0 timeout, signaled seq=1, emitted seq=3\n");
+            fclose(f);
+        }
+        k = kw_open(why, sizeof why);
+        if (k) {
+            const kw_event *ev;
+            int ne;
+            kw_poll(k);
+            ne = kw_events(k, &ev);
+            CHECK(kw_count_card(k, "0000:03:00.0") == 3, "three reset lines of this card within 10 s: one event, three lines counted");
+            CHECK(ne == 2 && !strcmp(ev[1].pci, "10000:03:00.0") && kw_count_card(k, "10000:03:00.0") == 1,
+                  "a ring timeout of 10000:03:00.0 is that card's (5-digit domain), not 0000:03:00.0's");
+            kw_close(k);
+        } else CHECK(0, "the second made-up log opens");
+        {
+            char pci[20], det[48];
+            const char *kd = kw_classify("amdgpu 10000:03:00.0: [drm] *ERROR* ring gfx_0.0.0 timeout", pci, sizeof pci, det, sizeof det);
+            CHECK(kd && !strcmp(pci, "10000:03:00.0"), "kw_classify: a 5-digit PCI domain is taken whole");
+            kd = kw_classify("NVRM: Xid (PCI:0000:01:00): 79, GPU has fallen off the bus", pci, sizeof pci, det, sizeof det);
+            CHECK(kd && !strcmp(pci, "0000:01:00"), "kw_classify: NVIDIA's address without a function number still works");
         }
         unlink(path);
         rmdir(dir);
         unsetenv("SRS_TEST_KMSG");
+        unsetenv("SRS_TESTING");
+    }
+    puts("== the reset watch's decisions (3.0 triple check)");
+    {
+        int m, o, k2, u, pin;
+        CHECK(!bs_svc_restarted(-1, -1, "", 5, 10, "aa"), "no earlier read: a baseline, not a restart");
+        CHECK(bs_svc_restarted(2, 10, "", 2, 7, ""), "an older service without a start id: events_seen went down with equal resets = restarted");
+        CHECK(!bs_svc_restarted(2, 10, "", 3, 12, ""), "... counts that go up: not restarted");
+        CHECK(bs_svc_restarted(0, 3, "ab12", 0, 9, "cd34"), "another start id with the counts 0 -> 0: restarted");
+        CHECK(!bs_svc_restarted(0, 3, "ab12", 0, 9, ""), "one read without a start id: the ids are not compared");
+        CHECK(bs_svc_restarted(3, -1, "", 1, -1, ""), "the reset count went down: restarted");
+        CHECK(!bs_reset_events("{\"ok\":true,\"result\":{\"events\":[{\"kind\":\"wedged\",\"pci\":\"0000:03:00.0\",\"boot_s\":99.5},"
+                                "{\"kind\":\"wedged\",\"pci\":\"0000:03:00.0\",\"boot_s\":101.0},{\"kind\":\"wedged\",\"pci\":\"0000:0c:00.0\",\"boot_s\":102},"
+                                "{\"kind\":\"events-lost\",\"pci\":\"0000:0c:00.0\",\"boot_s\":103},{\"kind\":\"wedged\",\"boot_s\":104}]}}",
+                                "0000:03:00.0", 100.0, &m, &o, &k2) && m == 3 && o == 1 && k2 == 5,
+              "the events from the step's start on: one before it is not counted; lost events and a reset with no card count for this card");
+        CHECK(bs_reset_events("{\"ok\":false,\"error\":\"x\"}", "0000:03:00.0", 0, &m, &o, &k2) == -1, "a refusal is not an answer");
+        bs_svc_pin(1, 0, 1, 0, 1, 64, 0, &m, &o, &u, &pin);
+        CHECK(m == 1 && !o && !u && !pin, "a reset of this card: this card's");
+        bs_svc_pin(2, 0, 0, 2, 2, 64, 0, &m, &o, &u, &pin);
+        CHECK(!m && o == 2 && !u, "only another card's resets: another card's (no verdict)");
+        bs_svc_pin(70, 0, 0, 64, 64, 64, 0, &m, &o, &u, &pin);
+        CHECK(!m && u == 70, "a full list of 64 on two cards: SRS cannot tell (no verdict)");
+        bs_svc_pin(70, 0, 0, 64, 64, 64, 1, &m, &o, &u, &pin);
+        CHECK(m == 70 && pin && !u, "... on a PC with one graphics card: this card's (a failure)");
+        bs_svc_pin(3, 0, 0, 1, 1, 64, 0, &m, &o, &u, &pin);
+        CHECK(u == 3, "fewer events of another card than were counted: SRS cannot tell");
+        bs_svc_pin(1, 1, 0, 0, 0, 64, 0, &m, &o, &u, &pin);
+        CHECK(u == 1, "the events could not be asked: SRS cannot tell");
     }
     printf(fails ? "burner_search_unit: %d FAILED\n" : "burner_search_unit: all ok\n", fails);
     return fails != 0;

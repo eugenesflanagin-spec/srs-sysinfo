@@ -35,6 +35,8 @@ cleanup() {
     [ -n "$HPID" ] && kill -9 "$HPID" 2>/dev/null
     [ -n "$DPID" ] && kill "$DPID" 2>/dev/null
     [ -n "$XPID" ] && kill "$XPID" 2>/dev/null
+    set -- ${GPID:-} ${RPID:-} ${HPID:-} ${DPID:-} ${XPID:-}; [ $# -gt 0 ] && wait "$@" 2>/dev/null   # (3.0 triple check: the helpers it ended are gone before it exits)
+    chmod -R u+rwX "$TMP" 2>/dev/null
     rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -45,7 +47,9 @@ has() { grep -qF -- "$2" "$1" && ok "$3" || { bad "$3 (no '$2')"; sed 's/^/     
 
 # ---------------------------------------------------------------- leak watch: the real desktop's helpers and mounts
 ME=$(id -u)
-helpers() { ps -u "$ME" -o pid=,comm= | awk '$2 ~ /^(gvfsd|xdg-.*portal|kwalletd|gnome-keyring)/ { print $1, $2 }' | sort; }
+# (3.0 triple check: the program's name from its command line - "comm" is cut to 15 characters, so xdg-desktop-portal
+#  read "xdg-desktop-por" and the old pattern never matched a portal)
+helpers() { ps -u "$ME" -o pid=,args= | awk '{ n = $2; sub(".*/", "", n) } n ~ /^(gvfsd|xdg-[a-z-]*portal|xdg-permission-store|kwalletd|gnome-keyring)/ { print $1, n }' | sort; }
 mounts() { awk -v p="/run/user/$ME" '$5 ~ "^"p { print $5 }' /proc/self/mountinfo | sort; }
 helpers >"$TMP/helpers.before"; mounts >"$TMP/mounts.before"
 leakcheck() {
@@ -79,7 +83,7 @@ printf 'amdgpu\n' >"$H0/name"
 printf '304000000\n' >"$H0/power1_cap"; printf '212000000\n' >"$H0/power1_cap_min"; printf '374000000\n' >"$H0/power1_cap_max"; printf '304000000\n' >"$H0/power1_cap_default"
 printf 'edge\n' >"$H0/temp1_label"; printf '41000\n' >"$H0/temp1_input"
 printf '# List of AMDGPU IDs\n1.0.0\n7550,\tC0,\tMade-Up Radeon RX Test\n' >"$R/usr/share/libdrm/amdgpu.ids"
-printf 'made-up-boot-id-1\n' >"$R/proc/sys/kernel/random/boot_id"
+printf '22222222-3333-4444-5555-666666666666\n' >"$R/proc/sys/kernel/random/boot_id"   # (a boot id of the kernel's shape: the service keeps its sessions on disk)
 : >"$LOG"
 SOCK=$TMP/bd.sock CONF=$TMP/etc/srs-burnerd.conf STATE=$TMP/state UEV=$TMP/uevents KMSG=$TMP/kmsg
 mkdir -p "$TMP/etc" "$STATE"; chmod 700 "$STATE"; : >"$UEV"; : >"$KMSG"
@@ -184,6 +188,16 @@ sect "$TMP/gui-attach.log" 4 >"$TMP/a2"
 has "$TMP/a2" "Suggested: -30 mV (NOT checked)" "... to its end: -50 passed everything, -30 suggested, not checked (no final check)"
 has "$TMP/a2" "row: -50 mV | passed" "... with every row"
 
+echo "== the runs folder cannot be written: Start says the search did not start, and why (3.0 triple check)"
+: >"$LOG"
+chmod 500 "$XDG_STATE_HOME/srs/burner-runs"
+printf 'show\ntick\nclick start\ndialog-press ok\ndump\nquit\n' >"$TMP/script-ro"
+gui ro
+chmod 700 "$XDG_STATE_HOME/srs/burner-runs"
+sect "$TMP/gui-ro.log" 5 >"$TMP/ro1"
+has "$TMP/ro1" "status: The search did not start (nothing was changed by it): SRS cannot write in $XDG_STATE_HOME/srs/burner-runs" "a runs folder that cannot be written: the page says the search did not start, and why"
+[ "$(cut -f2 "$LOG" | grep -c '^vo')" = 0 ] && ok "... nothing was written" || bad "... a write: $(cut -f2 "$LOG" | paste -sd' ')"
+
 echo "== runs the page follows: a step back that failed, a line longer than any buffer, a search that did not start"
 # holder RUN LINES WAIT-FOR MORE: holds the search lock as a running search does, writes LINES into the run's event log,
 # then (once the window's log shows WAIT-FOR) appends MORE and lets go. It changes nothing else.
@@ -247,7 +261,7 @@ grep -q "NOT confirmed" "$TMP/f3" && bad "... it claims the card is not confirme
 
 echo "== the note of a step that never finished, and Forget"
 mkdir -p "$XDG_STATE_HOME/srs"
-printf '{"format":"srs-burner-crash","axis":"undervolt","card":"%s","value":-70,"started":"2026-11-25T09:00:00-0500"}\n' "$PCI" >| "$XDG_STATE_HOME/srs/burner-crash-undervolt-0000-0c-00.0.json"
+printf '{"format":"srs-burner-crash","axis":"undervolt","card":"%s","value":-70,"started":"2026-11-25T09:00:00+0000"}\n' "$PCI" >| "$XDG_STATE_HOME/srs/burner-crash-undervolt-0000-0c-00.0.json"
 printf 'show\ndump\nshot %s/burner-search-crash.png\nclick forget\ndialog\ndialog-enter\ndump\nclick forget\ndialog-press ok\ndump\nquit\n' "$SHOTS" >"$TMP/script-crash"
 gui crash
 sect "$TMP/gui-crash.log" 2 >"$TMP/c1"
@@ -260,11 +274,11 @@ sect "$TMP/gui-crash.log" 7 >"$TMP/c3"
 has "$TMP/c3" "crash: The last search did not finish" "Enter = Cancel: the note stays"
 sect "$TMP/gui-crash.log" 10 >"$TMP/c4"
 grep -q "^crash: $" "$TMP/c4" && grep -q "Values: 0 mV to -110 mV" "$TMP/c4" && ok "Forget it: the note is gone, the full range again" || { bad "after Forget"; cat "$TMP/c4"; }
-printf '{"format":"srs-burner-crash","axis":"undervolt","card":"%s","value":-70,"started":"2026-11-25T09:00:00-0500","ended":"stopped"}\n' "$PCI" >| "$XDG_STATE_HOME/srs/burner-crash-undervolt-0000-0c-00.0.json"
+printf '{"format":"srs-burner-crash","axis":"undervolt","card":"%s","value":-70,"started":"2026-11-25T09:00:00+0000","ended":"stopped"}\n' "$PCI" >| "$XDG_STATE_HOME/srs/burner-crash-undervolt-0000-0c-00.0.json"
 printf 'show\ndump\nquit\n' >"$TMP/script-crash2"
 gui crash2
 sect "$TMP/gui-crash2.log" 2 >"$TMP/c5"
-has "$TMP/c5" "crash: The last search ended while the card was on -70 mV (that step began 2026-11-25T09:00:00-0500). The search was stopped while the card was on that value" "a search that was stopped with the card not confirmed back: the note says so (not 'the PC locked up')"
+has "$TMP/c5" "crash: The last search ended while the card was on -70 mV (that step began 2026-11-25T09:00:00+0000). The search was stopped while the card was on that value" "a search that was stopped with the card not confirmed back: the note says so (not 'the PC locked up')"
 grep -q "locked up" "$TMP/c5" && bad "... it still claims a lock-up" || ok "... and does not claim a lock-up"
 rm -f "$XDG_STATE_HOME/srs/burner-crash-undervolt-0000-0c-00.0.json"
 

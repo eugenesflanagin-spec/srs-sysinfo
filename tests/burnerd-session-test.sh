@@ -524,6 +524,94 @@ stop; printf '0x7551\n' >"$D0/device"; start $FAST || exit 1
 caps; jsok "$TMP/c.json" 'd["result"]["gpus"][0]["start_values"] is None' "another card at that address: not its \"how it was\""
 printf '0x7550\n' >"$D0/device"
 
+echo "== the session's public id and kept_on_disk (3.0 triple check)"
+stop; fixture; start $FAST || exit 1
+sleep 1.6
+begin
+SID=$(jget "$TMP/b.json" 'd["result"]["id"]')
+jsok "$TMP/b.json" 'len(d["result"]["id"]) == 16 and all(c in "0123456789abcdef" for c in d["result"]["id"]) and d["result"]["id"] not in d["result"]["session"] and d["result"]["kept_on_disk"] is True' "tuning_session_begin: a public id of 16 hex digits (no part of the secret name), kept on disk"
+grep -qx "id = $SID" "$STATE/session" && ok "... the record keeps the id" || bad "no id in the record: $(cat "$STATE/session")"
+w gpu_apply_settings "\"power_limit_w\":250,\"session\":\"$TOK\""
+ask "{\"method\":\"tuning_session_end\",\"session\":\"$TOK\",\"restore\":\"start\"}" >"$TMP/a.json"
+status
+jsok "$TMP/s.json" "d['result']['last_return']['ok'] is True and d['result']['last_return']['session_id'] == '$SID'" "last_return names that session's public id"
+grep -q "$TOK" "$TMP/s.json" && bad "the secret name is in status" || ok "... and never the secret name"
+chmod 500 "$STATE"
+begin
+chmod 700 "$STATE"
+jsok "$TMP/b.json" 'd["ok"] is True and d["result"]["kept_on_disk"] is False' "the state folder cannot take the record: kept_on_disk is false (before: true whenever a state folder existed)"
+ask "{\"method\":\"tuning_session_end\",\"session\":\"$TOK\",\"restore\":\"keep\"}" >/dev/null
+
+echo "== a given-up session across a restart: still given up, its bound runs on (3.0 triple check)"
+stop; fixture; start $FAST SRS_BURNERD_TEST_GIVE_UP_MS=20000 || exit 1
+sleep 1.6
+hold 0 "{\"method\":\"gpu_apply_settings\",$ID0,\"power_limit_w\":250,\"session\":\"@TOKEN@\"}"
+GTOK=$(sed -n 's/^token = //p' "$STATE/session")
+kill_client
+waitfor 4 'd["result"]["session"] is not None and d["result"]["session"]["state"] == "given-up"' || bad "not given up"
+for k in 1 2 3 4 5 6 7 8 9; do reset_ev; sleep 0.4; done   # postponed: never 1.5 s of quiet (the return fell due after 1.5 s)
+grep -qx "given_up = 1" "$STATE/session" && grep -q "^due_since_boottime_ms = [0-9]" "$STATE/session" && ok "the record says the session was given up, and when its return fell due" || bad "record: $(cat "$STATE/session")"
+mark
+stop; start $FAST SRS_BURNERD_TEST_GIVE_UP_MS=20000 || exit 1
+status
+js "$TMP/s.json" 'd["result"]["session"] is not None and d["result"]["session"]["state"] in ("return-due", "returning") and d["result"]["session"]["return_gives_up_in_s"] is not None and d["result"]["session"]["return_gives_up_in_s"] <= 19' &&
+    grep -q "<4>srs-burnerd: a tuning session of user id $ME on the card at PCI 0000:03:00.0 had been given up when srs-burnerd stopped" "$TMP/daemon.log" &&
+    ok "after a restart: still given up (its return due, not open again), and its bound runs on (at most 19 s of 20 s left)" || { bad "given up after the restart"; cat "$TMP/s.json"; }
+ask "{\"method\":\"tuning_session_heartbeat\",\"session\":\"$GTOK\"}" >"$TMP/a.json"
+jsok "$TMP/a.json" 'd["ok"] is False and d["code"] == "session-returning"' "... its old name does not open it again (session-returning)"
+waitfor 8 'd["result"]["session"] is None and d["result"]["last_return"] is not None' && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(since)" = "290000000" ] \
+    && ok "... once quiet, the start values come back (290 W)" || { bad "return after the restart: $(since)"; cat "$TMP/s.json"; }
+stop; fixture; start $FAST SRS_BURNERD_TEST_GIVE_UP_MS=3000 || exit 1
+sleep 1.6
+hold 0 "{\"method\":\"gpu_apply_settings\",$ID0,\"power_limit_w\":250,\"session\":\"@TOKEN@\"}"
+kill_client
+waitfor 4 'd["result"]["session"] is not None and d["result"]["session"]["state"] == "given-up"' || bad "not given up"
+reset_ev; sleep 0.4; reset_ev
+stop; sleep 3.5; mark
+start $FAST SRS_BURNERD_TEST_GIVE_UP_MS=3000 || exit 1
+sleep 2.5
+status
+jsok "$TMP/s.json" 'd["result"]["session"] is None and d["result"]["last_return"]["ok"] is False and "waited longer than 3 s" in d["result"]["last_return"]["message"]' "given up, and the service was stopped past the bound: no return, last_return FAILED"
+[ -z "$(since)" ] && [ ! -e "$STATE/session" ] && grep -q "<3>srs-burnerd: TUNING SESSION OF USER ID $ME ON THE CARD AT PCI 0000:03:00.0: it had been given up, and its return waited longer than 3 s" "$TMP/daemon.log" \
+    && ok "... nothing written, the record removed, an error line that says so (not \"stopped for longer than 10 min\")" || bad "past the bound: $(since)"
+
+echo "== a GPU reset between the return's note and its first write: nothing reached the driver, the attempt is not spent (3.0 triple check)"
+stop; fixture; start $FAST SRS_BURNERD_TEST_RETURN_PAUSE_MS=2000 || exit 1
+sleep 1.6
+hold 0 "{\"method\":\"gpu_apply_settings\",$ID0,\"power_limit_w\":250,\"session\":\"@TOKEN@\"}"
+mark; kill_client
+for i in $(seq 1 200); do grep -qx "returning = 1" "$STATE/session" 2>/dev/null && break; sleep 0.05; done
+sleep 1.2; reset_ev   # in the pause, shortly before the first write
+waitfor 6 'd["result"]["session"] is not None and d["result"]["session"]["state"] == "return-due" and d["result"]["session"]["return_tries"] >= 1' && ! grep -qx "returning = 1" "$STATE/session" && [ -z "$(since)" ] \
+    && ok "the first write was stopped by the reset before the driver: the return waits again, and the record no longer says returning = 1" || { bad "unspent: $(since)"; cat "$TMP/s.json"; cat "$STATE/session" 2>&1 | tail -3; }
+waitfor 12 'd["result"]["session"] is None and d["result"]["last_return"] is not None' && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(since)" = "290000000" ] \
+    && ok "... after the next quiet wait the start values come back (290 W)" || { bad "second try: $(since)"; cat "$TMP/s.json"; }
+
+echo "== the postponement is said and cleared; readers fail closed (3.0 triple check)"
+stop; fixture; start $FAST SRS_BURNERD_TEST_GIVE_UP_MS=30000 || exit 1
+sleep 1.6
+hold 0 "{\"method\":\"gpu_apply_settings\",$ID0,\"power_limit_w\":250,\"session\":\"@TOKEN@\"}"
+mkdir -p "$R/proc/4242"; printf 'lactd\n' >"$R/proc/4242/comm"; : >"$R/run/lactd.sock"
+kill_client
+waitfor 8 'd["result"]["session"] is not None and d["result"]["session"]["return_tries"] >= 1 and d["result"]["session"]["return_postponed"] is False' \
+    && ok "a return that was tried (refused while LACT runs): not shown as postponed any more" || { bad "postponed stays"; cat "$TMP/s.json"; }
+rm -f "$R/run/lactd.sock"
+waitfor 8 'd["result"]["session"] is None' >/dev/null
+begin
+w gpu_apply_settings "\"power_limit_w\":250,\"session\":\"$TOK\""
+reset_ev; sleep 0.3
+ask "{\"method\":\"tuning_session_end\",\"session\":\"$TOK\",\"restore\":\"start\"}" >"$TMP/a.json"
+grep -q "<4>srs-burnerd: tuning session of user id $ME on the card at PCI 0000:03:00.0: its client asked for the start values, but the return is postponed" "$TMP/daemon.log" \
+    && ok "end, start right after a reset: the postponement is logged (warning), as for a given-up session" || bad "no postponement line for the end"
+waitfor 6 'd["result"]["session"] is None' >/dev/null
+chmod 000 "$R/proc"
+w gpu_apply_power_limit '"power_limit_w":250'
+chmod 755 "$R/proc"
+jsok "$TMP/a.json" 'd["ok"] is False and d["code"] == "other-service" and "cannot read the list of running programs" in d["error"]' "the process list cannot be read: nothing written (it cannot tell whether CoreCtrl's helper runs)"
+printf 'error\n' >"$D0/power/runtime_status"; caps
+jsok "$TMP/c.json" 'd["result"]["gpus"][0]["asleep"] is True' "a power state of \"error\": the reader counts the card as asleep (as the writer)"
+printf 'active\n' >"$D0/power/runtime_status"
+
 echo "== the real waits (20 s without a heartbeat, 15 s quiet wait)"
 stop; fixture; start || exit 1
 reset_ev; sleep 0.3

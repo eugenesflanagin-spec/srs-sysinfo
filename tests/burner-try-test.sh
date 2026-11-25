@@ -45,6 +45,7 @@ cleanup() {
     [ -n "$GPID" ] && kill -9 "$GPID" 2>/dev/null
     [ -n "$DPID" ] && kill "$DPID" 2>/dev/null
     [ -n "$XPID" ] && kill "$XPID" 2>/dev/null
+    set -- ${GPID:-} ${RPID:-} ${HPID:-} ${DPID:-} ${XPID:-}; [ $# -gt 0 ] && wait "$@" 2>/dev/null   # (3.0 triple check: the helpers it ended are gone before it exits)
     rm -rf "$TMP"
 }
 trap cleanup EXIT
