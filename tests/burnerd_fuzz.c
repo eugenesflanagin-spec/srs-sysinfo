@@ -36,6 +36,10 @@
 #include <unistd.h>
 
 static char root[300];
+/* inputs that named the placeholder session (its own session opened first, the placeholder replaced by the real name),
+   and how many of them were answered with "ok": true. The replay fails if there were some and none was answered ok:
+   then the open session's paths were not reached at all (as when the name lost its first digit) */
+static long sess_named, sess_ok;
 
 static void put_file(const char *rel, const void *b, size_t n)
 {
@@ -126,6 +130,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         memset(&bc, 0, sizeof bc);
         bc.root = root;   /* no state folder: nothing is kept on disk */
         bc.gates = fuzz_gates;
+        bc.quiet_ms = 1;  /* else "restore": "start" waits the 15 s after the start of the process ("pending") and the return is never fuzzed */
         bs_configure(&bc);
     }
     if (!root[0] || root[0] != '/' || !strcmp(root, "/") || !strstr(root, "srs-burnerd-fuzz.")) abort();   /* never the real /sys */
@@ -179,12 +184,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
                 if (!line) abort();
                 memcpy(line, part[0], plen[0]);
                 line[plen[0]] = 0;
-                if (o.b && (tok = strstr(o.b, "\"session\":\"")) && strlen(tok) > 12 + 32) {
-                    tok += 12;
+                if (o.b && (tok = strstr(o.b, "\"session\":\"")) && strlen(tok) > 11 + 32) {
+                    tok += 11;   /* past "session":" (11 bytes): the name's first digit is the next byte */
+                    sess_named++;
                     for (q = line; (q = memmem(q, plen[0] - (size_t)(q - line), ph, 32)); q += 32) memcpy(q, tok, 32);
                 }
                 bd_buf_free(&o);
                 bd_answer(&ctx, line, plen[0], &o);
+                if (o.b && !strncmp(o.b, "{\"ok\":true", 10)) sess_ok++;
                 free(line);
             } else
             bd_answer(&ctx, part[0], plen[0], &o);
@@ -261,7 +268,8 @@ int main(int argc, char **argv)
         LLVMFuzzerTestOneInput(buf, n);
         runs++;
     }
-    printf("fuzz replay: %d seeds, %ld inputs, no failure\n", ns, runs);
+    if (sess_named && !sess_ok) { fprintf(stderr, "fuzz replay: %ld inputs named the open session, none was answered ok: its paths were not reached\n", sess_named); return 1; }
+    printf("fuzz replay: %d seeds, %ld inputs (%ld named the open session, %ld answered ok), no failure\n", ns, runs, sess_named, sess_ok);
     return 0;
 }
 #endif
