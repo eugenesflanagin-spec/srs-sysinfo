@@ -276,8 +276,10 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     of the page under Xvfb driven by a test script (`SRS_TEST_BURNER_SCRIPT`, honoured only with `SRS_TESTING=1`, a
     made-up /sys and a test socket), the default button of every dialog checked, nothing sent before Apply, the
     flags each confirmation adds, and an end-to-end run through `srs-burnerd`'s test build. `tests/private-bus.sh`
-    now gives the private D-Bus bus its own runtime folder too (the bus starts the services it activates with its
-    own environment), with no gvfs FUSE, portal or accessibility bus.
+    now starts the private D-Bus bus of the GUI tests with a scratch runtime folder and home, no display, and a
+    configuration that activates no service at all (a test run had shown a portal back end, a secret service and
+    the document portal started on a test's bus with the real home or display; they were ended, nothing of the
+    user's was changed).
 
 ## 2.7.0 - 2026-11-24
 
