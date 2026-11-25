@@ -6,7 +6,8 @@
  *     line show no tuning control until it is there (gpu_tune.c gtune_agreement_get / _set);
  *   - the administrator's, in srs-burnerd's settings file ("agreement = <version>", written only by pkexec srs-burnerd
  *     --setup --accept-agreement=<version>): without it the service refuses every write ("no-agreement").
- * A changed text gets a new version number, and both are asked again.
+ * A changed text gets a new version number, and both are asked again. The text is frozen at version 1 as of the phase 4
+ * review (nothing with an older wording was released): any later change of its words bumps BURNER_AGREEMENT_VERSION.
  *
  * Text only: no code, no I/O.
  *
@@ -35,9 +36,13 @@ static const struct { const char *head, *text; } burner_agreement[] = {
     { "Your responsibility.", "SRS is free software and comes with no warranty of any kind (GNU General Public License "
           "version 3, sections 15 and 16). You decide to use these controls, and you alone are responsible for what "
           "happens." },
-    { "How to undo.", "Nothing changes until you press Apply. Two buttons always take you back: \"Go back to how it was\" "
-          "and \"Go back to factory settings\". Switching the PC fully off and on returns the card to factory settings, "
-          "unless you chose a start-up profile or another program (such as LACT) applies its own." },
+    { "How to undo.", "Nothing changes until you press Apply. \"Go back to factory settings\" asks the card's driver for "
+          "its own defaults. \"Go back to how it was\" puts back the values the card had right before SRS's first change "
+          "since the PC started: until SRS has made a change there is nothing to go back to, and a value outside SRS's "
+          "limits (for example an undervolt deeper than SRS's floor that another program set) cannot be put back. While "
+          "LACT runs, SRS's GPU service refuses both, unless the administrator allowed tests while LACT runs. Switching "
+          "the PC fully off and on returns the card to factory settings, unless you chose a start-up profile or another "
+          "program (such as LACT) applies its own." },
     { NULL, NULL }
 };
 #endif

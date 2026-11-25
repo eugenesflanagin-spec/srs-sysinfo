@@ -1583,7 +1583,7 @@ static int burner_ask(const char *prompt, char *out, size_t n)
 static void burner_print_agreement(void)
 {
     const char *head, *t;
-    char b[1600];
+    char b[3000];
     int i;
     printf("%s  (SRS Burner agreement, version %d)\n\n", BURNER_AGREEMENT_TITLE, BURNER_AGREEMENT_VERSION);
     for (i = 0; (t = gtune_agreement_par(i, &head)); i++) {
