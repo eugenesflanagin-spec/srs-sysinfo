@@ -24,6 +24,10 @@ const bs_axis bs_axes[BS_AX_N] = {
        lowest limit (bs_check works it out); no margin (a table, not a failure search) */
     { "efficiency", "Find best efficiency", "power_limit_w", "power limit", "W", 0, -1, 0, 5, 200, 0, 0, 0, 0, BSJ_TABLE,
       0, 2000, "lowest", "the card's lowest power limit" },
+    /* the highest memory clock (3.0 phase 9): UP in 25 MHz steps from the clock the card has now, to the driver's highest
+       (design 4.6); no margin of its own - the suggestion is ONE STEP below the step with the best bandwidth */
+    { "vram", "Find best VRAM speed", "mclk_max_mhz", "memory clock", "MHz", 0, 1, 25, 5, 100, 0, 0, 0, 0, BSJ_BANDWIDTH,
+      0, 5000, "highest", "the driver's highest memory clock" },
 };
 
 const char *bs_val(int axis, int v, char *b, size_t n)
@@ -86,7 +90,14 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
                  "values are at or below both and does not search");
         return -1;
     }
-    neutral = a->judge == BSJ_TABLE ? b->origin : a->neutral;
+    if (a->judge == BSJ_BANDWIDTH && c->start == BS_NONE && b->now == BS_NONE) {
+        snprintf(why, n, "the card's driver does not show its highest memory clock now, so SRS does not know where to start");
+        return -1;
+    }
+    /* the memory clock starts at the card's present value (SRS cannot read the factory value; design 7.z item 7), and
+       the start is its own neutral value: nothing below it is ever suggested */
+    if (a->judge == BSJ_BANDWIDTH && c->start == BS_NONE) c->start = b->now;
+    neutral = a->judge == BSJ_TABLE ? b->origin : a->judge == BSJ_BANDWIDTH ? c->start : a->neutral;
     /* the far end SRS's GPU service writes: its floor (ceiling), never past the driver's own range */
     hard = a->dir < 0 ? (b->driver_lo > b->floor ? b->driver_lo : b->floor) : (b->driver_hi < b->floor ? b->driver_hi : b->floor);
     if (c->start == BS_NONE)   /* the clock: from the card's present offset when it is above 0 (design 4.6), else from 0 */
@@ -102,7 +113,9 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
     }
     if (c->step < a->min_step || c->step > a->max_step) { snprintf(why, n, "the step must be %d to %d %s", a->min_step, a->max_step, a->unit); return -1; }
     if (c->margin < a->min_margin || c->margin > a->max_margin) {
-        if (a->max_margin == 0) snprintf(why, n, "%s has no safety margin (it suggests a row of its table)", a->title);
+        if (a->max_margin == 0 && a->judge == BSJ_BANDWIDTH)
+            snprintf(why, n, "%s has no margin to set: it suggests one step below the step with the best bandwidth (set the step instead)", a->title);
+        else if (a->max_margin == 0) snprintf(why, n, "%s has no safety margin (it suggests a row of its table)", a->title);
         else snprintf(why, n, "the safety margin must be %d to %d %s", a->min_margin, a->max_margin, a->unit);
         return -1;
     }
@@ -126,6 +139,10 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
             snprintf(why, n, "the start must be %d %s or lower: the lower of the card's present power limit and its factory limit. This "
                      "search never raises the power limit", neutral, a->unit);
         else snprintf(why, n, "the start must be %d %s or %s", a->neutral, a->unit, a->dir < 0 ? "lower" : "higher");
+        return -1;
+    }
+    if (a->judge == BSJ_BANDWIDTH && c->start < b->driver_lo) {
+        snprintf(why, n, "the start (%d %s) is below the card's lowest memory clock that SRS's GPU service writes (%d %s)", c->start, a->unit, b->driver_lo, a->unit);
         return -1;
     }
     if (past(a, c->start, hard)) {
@@ -159,6 +176,12 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
     }
     if (((long long)c->stop - c->start) * a->dir / c->step + 1 > BS_MAX_STEPS) {
         snprintf(why, n, "that would be more than %d values: use a larger step or a nearer last value", BS_MAX_STEPS); return -1;
+    }
+    if (a->judge == BSJ_BANDWIDTH && ((long long)c->stop - c->start) * a->dir / c->step + 1 < BS_VRAM_MIN_VALUES) {
+        snprintf(why, n, "there is no room to search: from %d to %d %s in %d %s steps are fewer than %d values, and the suggestion is one step "
+                 "below the best and never the start (the driver's highest memory clock is %d %s)", c->start, c->stop, a->unit, c->step, a->unit,
+                 BS_VRAM_MIN_VALUES, hard, a->unit);
+        return -1;
     }
     if (a->judge == BSJ_TABLE && ((long long)c->stop - c->start) * a->dir < c->step) {
         snprintf(why, n, "there is no lower power limit to compare with: the start (%d %s) is less than one step (%d %s) above the last value "
@@ -234,6 +257,12 @@ const char *bs_failure_words(const char *f)
         { "no-speed", "the test reported no speed, so the speed rule cannot be applied (no verdict)" },
         { "no-power", "the card reported no power draw, so work per watt cannot be worked out (no verdict)" },
         { "power-implausible", "the power readings do not fit the row's power limit (no verdict)" },
+        { "vram-errors", "wrong values read back from video memory" },
+        { "memory-errors", "the card's memory error counters rose" },
+        { "bandwidth-flat", "the bandwidth stopped rising (no wrong values)" },
+        { "bandwidth-fell", "the bandwidth fell (no wrong values)" },
+        { "no-bandwidth", "the test reported no bandwidth, so the bandwidth rule cannot be applied (no verdict)" },
+        { "probe-changed", "the bandwidth probe used another buffer size than before, so it cannot be compared (no verdict)" },
     };
     size_t i;
     for (i = 0; f && i < sizeof t / sizeof t[0]; i++) if (!strcmp(f, t[i].k)) return t[i].w;
@@ -257,6 +286,7 @@ void bs_judge(const bs_step_in *in, bs_step_out *o)
     o->errors = o->iterations = -1;
     o->seconds = o->gflops = -1;
     o->hot_c = o->power_w = o->clock_mhz = BS_NONE;
+    o->bw = -1;
     /* the step test's own numbers, when its JSON is there (it is another program's text: tj_* stop at anything broken) */
     if (j && tj_key(j, "tool")) {
         tj_text(tj_key(j, "result"), res, sizeof res);
@@ -271,13 +301,26 @@ void bs_judge(const bs_step_in *in, bs_step_out *o)
         if (tj_num(tj_key(mx, "edge_c"), &x) && (o->hot_c == BS_NONE || x > o->hot_c)) o->hot_c = x;
         if (tj_num(tj_key(mx, "power_w"), &x)) o->power_w = x;
         if (tj_num(tj_key(mx, "clock_mhz"), &x)) o->clock_mhz = x;
+        {   /* the VRAM load's bandwidth probe (3.0 phase 9): a finite number above 0 and up to BS_BW_MAX_GBS, else none */
+            double bw = num_d(tj_key(j, "bandwidth_gbs"));
+            o->bw = bw > 0 && bw <= BS_BW_MAX_GBS ? bw : -1;
+            if (tj_num(tj_key(j, "probe_mb"), &x) && x > 0) o->probe_mb = x;
+        }
     } else j = NULL;
     /* failures first, the most exact finding first; then the endings without a verdict */
     if (in->card_gone) { out_set(o, BSV_FAIL, "card-gone", "the card was gone from the system during the step (the driver lost it)", NULL); return; }
     if (ex == 11 || (o->errors > 0)) {
         char b[40];
         snprintf(b, sizeof b, "%ld", o->errors > 0 ? o->errors : 0);
-        out_set(o, BSV_FAIL, "compute-errors", o->errors > 0 ? "%s wrong results" : "wrong results", o->errors > 0 ? b : NULL);
+        if (in->vram_load)   /* 3.0 phase 9: the VRAM pattern load compares every value it reads back */
+            out_set(o, BSV_FAIL, "vram-errors", o->errors > 0 ? "%s wrong values read back from video memory" : "wrong values read back from video memory",
+                    o->errors > 0 ? b : NULL);
+        else out_set(o, BSV_FAIL, "compute-errors", o->errors > 0 ? "%s wrong results" : "wrong results", o->errors > 0 ? b : NULL);
+        return;
+    }
+    if (in->mem_errors > 0) {
+        out_set(o, BSV_FAIL, "memory-errors", "the card's memory error counters (the driver's ras/umc_err_count) rose during the step: the memory "
+                "corrected or found errors", NULL);
         return;
     }
     if (ex == 14) { out_set(o, BSV_FAIL, "kernel-reset", "a GPU reset or ring timeout in the kernel log during the step: %s", reason[0] ? reason : "(no details)"); return; }
@@ -323,7 +366,7 @@ void bs_judge(const bs_step_in *in, bs_step_out *o)
             /* the speed rules of the clock and the power-limit search (never for a pause or a final-check load) */
             if (!in->pause && in->speed_rule != BS_SPEED_NONE) {
                 int pct = in->drop_pct >= 1 && in->drop_pct <= 10 ? in->drop_pct : BS_DEF_DROP_PCT;
-                if (!(o->gflops > 0)) {
+                if (in->speed_rule != BS_SPEED_BANDWIDTH && !(o->gflops > 0)) {
                     out_set(o, BSV_NOVERDICT, "no-speed", "the test passed but reported no speed, so SRS cannot tell whether this value was faster or slower", NULL);
                     return;
                 }
@@ -351,6 +394,28 @@ void bs_judge(const bs_step_in *in, bs_step_out *o)
                     if (in->seconds_planned > 0 && in->watts_last_t < in->seconds_planned / 2.0) {
                         snprintf(b, sizeof b, "the last one %.1f s into a %d s step", in->watts_last_t, in->seconds_planned);
                         out_set(o, BSV_NOVERDICT, "power-implausible", "the test passed, but the card's power readings stopped early (%s)", b);
+                        return;
+                    }
+                }
+                /* 3.0 phase 9, the memory clock: the bandwidth probe must say a bandwidth, measured with the same buffer
+                   size as the steps before; a step that is not FASTER than the best step before it fails - graphics memory
+                   re-sends what arrived wrong (EDC) without one wrong value, so a memory clock that is too high shows up
+                   as bandwidth that stops rising or falls (design 4.6; flat counts too: the safer reading) */
+                if (in->speed_rule == BS_SPEED_BANDWIDTH) {
+                    char b[200];
+                    if (!(o->bw > 0)) { out_set(o, BSV_NOVERDICT, "no-bandwidth", "the test passed but its bandwidth probe reported no bandwidth, so SRS cannot tell whether this memory clock was faster", NULL); return; }
+                    if (in->probe_mb > 0 && o->probe_mb != in->probe_mb) {
+                        snprintf(b, sizeof b, "%d MiB, the steps before %d MiB", o->probe_mb, in->probe_mb);
+                        out_set(o, BSV_NOVERDICT, "probe-changed", "the test passed, but its bandwidth probe used another buffer size (%s), so the bandwidths cannot be compared", b);
+                        return;
+                    }
+                    if (in->best_bw > 0 && o->bw <= in->best_bw) {
+                        int fell = o->bw < in->best_bw * (100 - BS_BW_NOISE_PCT) / 100.0;
+                        o->verdict = BSV_FAIL;
+                        o->failure = fell ? "bandwidth-fell" : "bandwidth-flat";
+                        snprintf(o->detail, sizeof o->detail, "no wrong values, but the bandwidth %s: %.1f GB/s against %.1f GB/s at the best step before (%+.1f %%). The "
+                                 "memory is past its useful point: it re-sends data that arrived wrong (error correction) instead of getting faster",
+                                 fell ? "fell" : "stopped rising", o->bw, in->best_bw, 100.0 * (o->bw - in->best_bw) / in->best_bw);
                         return;
                     }
                 }
@@ -431,6 +496,19 @@ int bs_suggest(const bs_cfg *c, const bs_bounds *b, int have_good, int last_good
     if (n) why[0] = 0;
     if (a->judge == BSJ_TABLE) { snprintf(why, n, "this search suggests a row of its table, not a value with a margin"); return 0; }
     if (!have_good) { snprintf(why, n, "no step passed, so there is nothing to suggest"); return 0; }
+    if (a->judge == BSJ_BANDWIDTH) {
+        /* one step below the step with the best bandwidth (design 4.6), a value that ran and passed - and never the start:
+           the card is on it already */
+        if (c->step <= 0 || last_good == BS_NONE || c->start == BS_NONE) { snprintf(why, n, "no step passed, so there is nothing to suggest"); return 0; }
+        s = last_good - c->step;
+        if (s <= c->start) {
+            snprintf(why, n, "the best bandwidth was at %d %s; one step below it (%d %s) is not above the start (%d %s), so no higher memory clock "
+                     "is suggested", last_good, a->unit, s, a->unit, c->start, a->unit);
+            return 0;
+        }
+        *out = s;
+        return 1;
+    }
     s = last_good - a->dir * c->margin;                         /* the margin, back toward factory */
     if (past(a, a->neutral, s)) s = a->neutral;                 /* never past 0 mV the other way (no overvolt) */
     /* never past the suggested floor; past the suggested cap only when the user typed the number at this search's pause */
@@ -500,6 +578,37 @@ int bs_answer_parse(const char *text, const char *run, char *typed, size_t n)
     return BS_ANSWER_TYPED;
 }
 
+int bs_ras_parse(const char *t, long long *sum)
+{
+    static const char *const k[] = { "ue:", "ce:", "de:" };
+    long long tot = 0;
+    int seen[3] = { 0, 0, 0 }, i;
+    const char *p = t;
+    *sum = 0;
+    if (!t || strlen(t) > 4096) return 0;
+    while (*p) {
+        const char *e = strchr(p, '\n');
+        size_t l = e ? (size_t)(e - p) : strlen(p);
+        for (i = 0; i < 3; i++) {
+            if (l > 3 && !strncmp(p, k[i], 3)) {
+                const char *q = p + 3;
+                long long v = 0;
+                int d = 0;
+                while (q < p + l && *q == ' ') q++;
+                while (q < p + l && *q >= '0' && *q <= '9' && d < 16) { v = v * 10 + (*q - '0'); q++; d++; }
+                if (!d || q != p + l || seen[i]) return 0;   /* not a plain count, or twice: not a file SRS knows */
+                seen[i] = 1;
+                tot += v;
+            }
+        }
+        if (!e) break;
+        p = e + 1;
+    }
+    if (!seen[0] || !seen[1]) return 0;   /* "Query currently inaccessible", or anything else */
+    *sum = tot;
+    return 1;
+}
+
 /* ---------------------------------------------------------------- the event lines */
 static const char *const ev_names[] = { "", "search_start", "step_start", "sample", "step_result", "quiet_wait", "step_back",
                                         "final_check", "final_result", "note", "search_end", "session_end", "pause", "pause_end" };
@@ -555,6 +664,8 @@ int bs_event_parse(const char *line, bs_event *e)
     e->confirmed = tj_true(tj_key(line, "confirmed"));
     e->watts = num_d(tj_key(line, "watts"));
     e->past_cap = tj_true(tj_key(line, "past_cap"));
+    e->bw = num_d(tj_key(line, "bandwidth_gbs"));
+    if (!(e->bw > 0 && e->bw <= BS_BW_MAX_GBS)) e->bw = -1;
     return 1;
 }
 
@@ -666,11 +777,44 @@ static const struct { const char *head, *text; } warn_eff[] = {
       "factory settings (or LACT's), and SRS applies nothing unchecked at start-up." },
 };
 
+/* "Find best VRAM speed": the same weight as the other searches, and its own risks */
+static const struct { const char *head, *text; } warn_vram[] = {
+    { "This search can crash the PC or the graphics driver.",
+      "It raises the card's memory clock step by step until the video memory returns a wrong value, stops getting faster, or "
+      "the card stops working correctly, so it will usually reach that point. When it does, the screen can freeze, flicker "
+      "or show coloured blocks, the graphics driver can reset, programs and games can crash, the PC can restart or lock up, "
+      "and unsaved work can be lost. Save your work and close other programs before you start." },
+    { "Silent errors.",
+      "Video memory clocked too fast can give wrong data without any error message: wrong results in programs, broken "
+      "pictures, damaged files that a program writes. Graphics memory re-sends data that arrived wrong, which hides the "
+      "errors and costs speed; SRS therefore also stops when the speed stops rising, but no test proves that a memory clock "
+      "is free of errors in every program." },
+    { "Full load for a long time.",
+      "Every step fills most of the free video memory with GPU Burnin's VRAM pattern and reads it back for the whole step: "
+      "high load, heat on the memory chips and fan noise. Other programs that need video memory meanwhile can become slow "
+      "or fail. A weak power supply or poor cooling can make the PC shut down." },
+    { "Damage.",
+      "A raised memory clock runs the memory outside what its maker tested. It can shorten the life of the card, and "
+      "repeated crashes and hard resets are not free of risk for your hardware, your data and your system. This search "
+      "changes ONLY the memory clock, within the driver's range: it never raises the power limit, never changes the voltage "
+      "or the core clock, and does not touch the memory timings." },
+    { "Warranty.", "Overclocking the memory can void the card's warranty. Running the card outside its factory settings is at your own risk." },
+    { "Your decision and your responsibility.",
+      "SRS stops at the first wrong value and when the bandwidth stops rising, and suggests one step below the best, but no "
+      "test proves that a memory clock is stable in every program or game." },
+    { "How it is undone.",
+      "The search ends on the values the card had when it began. If SRS itself dies, SRS's GPU service puts those values "
+      "back after a quiet wait. If the screen freezes and does not come back, hold the power button: the card starts at "
+      "factory settings (or LACT's), SRS applies nothing unchecked at start-up, and the next search stops below the step "
+      "that was running." },
+};
+
 const char *bs_warning_par(int axis, int i, const char **head)
 {
 #define PICK(t) do { if (i < 0 || (size_t)i >= sizeof t / sizeof t[0]) return NULL; if (head) *head = t[i].head; return t[i].text; } while (0)
     if (axis == BS_AX_CLOCK) PICK(warn_oc);
     if (axis == BS_AX_POWER) PICK(warn_eff);
+    if (axis == BS_AX_VRAM) PICK(warn_vram);
     PICK(warn_pars);
 #undef PICK
 }

@@ -16,8 +16,15 @@
  *     never raises the power limit - every row runs, and the suggestion is the row that did the most work per watt
  *     while keeping share_pct (default 90 %) of the first row's speed (bs_table_suggest). A failure in a row means
  *     the card is not stable as it is: nothing is suggested.
- * The memory clock ("Find best VRAM speed") will add BSJ_BANDWIDTH (no wrong values but falling bandwidth fails: GDDR
- * re-sends silently, see design 4.6) and suggest one step below the best.
+ *   - the highest memory clock ("Find best VRAM speed", phase 9), BSJ_BANDWIDTH: each step runs GPU Burnin's checked VRAM
+ *     pattern load (every value read back from video memory is compared: one wrong value fails the step, like the
+ *     other checked loads) followed by a bandwidth probe (several short checked copies, the median). Graphics memory
+ *     checks its data on the wire and silently re-sends what arrived wrong (EDC), so memory clocked too fast often
+ *     shows NO wrong values - it just gets slower. A step that passes with no wrong values but whose bandwidth is not
+ *     higher than the best step before it FAILS ("bandwidth-flat" / "bandwidth-fell"): the memory stopped getting
+ *     faster. The search starts at the memory clock the card has now (SRS cannot read the factory value), only goes
+ *     up, never past the driver's highest, and suggests ONE STEP below the step with the best bandwidth - never the
+ *     start itself. It changes only the memory clock: never the power limit, the voltage or the core clock.
  *
  * The search rules kept here (owner's rules, never loosened):
  *   - the deepest value a search tests is the undervolt floor of SRS's GPU service (default -110 mV), never deeper than
@@ -54,9 +61,10 @@
 /* how the steps of an axis are judged (later axes add theirs; see the head of this file) */
 enum { BSJ_ERRORS = 1,              /* wrong results, resets, hangs, a lost card */
        BSJ_SPEED_DROP,              /* ... and a step that passes but is slower than the one before (the core clock) */
-       BSJ_TABLE };                 /* every row runs; the best work per watt is suggested (the power limit) */
+       BSJ_TABLE,                   /* every row runs; the best work per watt is suggested (the power limit) */
+       BSJ_BANDWIDTH };             /* wrong values, resets, ... and a step whose bandwidth stopped rising (the memory clock) */
 
-enum { BS_AX_VOLTAGE, BS_AX_CLOCK, BS_AX_POWER, BS_AX_N };
+enum { BS_AX_VOLTAGE, BS_AX_CLOCK, BS_AX_POWER, BS_AX_VRAM, BS_AX_N };
 typedef struct {
     const char *id;                 /* the command line's word: "undervolt" */
     const char *title;              /* "Find a safe undervolt" */
@@ -99,6 +107,12 @@ typedef struct {
 #define BS_DEF_DROP_PCT 2
 #define BS_DEF_SHARE_PCT 90
 #define BS_PAUSE_WAIT_S 600         /* how long a search waits at its pause for the typed number before it ends there */
+/* "Find best VRAM speed": a bandwidth this much below the best step before is said as "fell", one within it as "flat"
+   (both FAIL: the memory stopped getting faster), and the largest bandwidth believed (GB/s; 10^5 = 100 TB/s, about ten
+   times today's fastest graphics memory) */
+#define BS_BW_NOISE_PCT 1
+#define BS_BW_MAX_GBS 1e5
+#define BS_VRAM_MIN_VALUES 3        /* the suggestion is one step below the best and never the start: fewer values cannot give one */
 
 /* what the card, the service and earlier searches allow */
 typedef struct {
@@ -111,7 +125,9 @@ typedef struct {
     int origin;                     /* the power limit: the lower of the card's present limit and its factory limit - no
                                        value above it is ever tested or suggested. BS_NONE on the other axes (their
                                        neutral value is fixed). For the clock, floor is the service's clock ceiling and
-                                       suggest_floor the suggested cap; for the power limit both are the driver's lowest */
+                                       suggest_floor the suggested cap; for the power limit both are the driver's lowest;
+                                       for the memory clock both are the driver's highest, and driver_lo is the higher of
+                                       the driver's lowest and the card's lowest memory clock (OD_MCLK "0:") */
 } bs_bounds;
 
 void bs_cfg_default(bs_cfg *c, int axis);
@@ -163,8 +179,14 @@ typedef struct {
     double watts_last_t;            /* the time of the last sample with a power reading; before half of seconds_planned:
                                        no verdict (the readings stopped) */
     int seconds_planned;
+    /* 3.0 phase 9, "Find best VRAM speed" */
+    int vram_load;                  /* the step test ran GPU Burnin's VRAM pattern load: wrong values are "vram-errors" */
+    int mem_errors;                 /* the card's memory error counters (amdgpu ras/umc_err_count) rose during the step */
+    double best_bw;                 /* BS_SPEED_BANDWIDTH: the best bandwidth of the steps before (GB/s; <= 0: none yet) */
+    int probe_mb;                   /* ... and the bandwidth probe's buffer size they used (MiB; 0 = none yet): a step whose
+                                       probe used another size cannot be compared, so it has no verdict */
 } bs_step_in;
-enum { BS_SPEED_NONE, BS_SPEED_DROP, BS_SPEED_TABLE };
+enum { BS_SPEED_NONE, BS_SPEED_DROP, BS_SPEED_TABLE, BS_SPEED_BANDWIDTH };
 typedef struct {
     int verdict;                    /* BSV_* */
     const char *failure;            /* a short word ("" = passed): compute-errors, kernel-reset, service-reset, no-answer,
@@ -173,11 +195,14 @@ typedef struct {
                                        unknown-card-reset, service-restarted, service-gone, stuck, card-unreadable,
                                        session-unconfirmed, files-unwritable, speed-drop, no-speed, no-power,
                                        power-implausible (3.0 phase 8 triple check: power readings that do not fit the
-                                       row's limit, or cover too little of the step) */
+                                       row's limit, or cover too little of the step); phase 9: vram-errors, memory-errors,
+                                       bandwidth-flat, bandwidth-fell, no-bandwidth, probe-changed */
     char detail[300];               /* plain words */
     long errors, iterations;
     double seconds, gflops;         /* the step test's own numbers (-1 = not given) */
     int hot_c, power_w, clock_mhz;  /* hottest / highest during the step (BS_NONE = not given) */
+    double bw;                      /* the VRAM load's bandwidth probe: the median (GB/s; -1 = not given) */
+    int probe_mb;                   /* ... its buffer size (MiB; 0 = not given) */
 } bs_step_out;
 void bs_judge(const bs_step_in *in, bs_step_out *out);
 /* the label of a failure word, for tables ("wrong results", "GPU reset", ...) */
@@ -198,7 +223,9 @@ int bs_reset_events(const char *answer, const char *pci, double since_boot_s, in
 void bs_svc_pin(long seen, int bad, int m, int o, int kept, int kept_max, int one_gpu, int *mine, int *others, int *unclear, int *pinned);
 
 /* the suggestion from the deepest value that passed (have_good = 0: none passed). 1 = *out is the suggestion (the
-   margin stepped back, never past the suggested floor or the neutral value); 0 = none (why says why) */
+   margin stepped back, never past the suggested floor or the neutral value); 0 = none (why says why). The memory clock
+   (BSJ_BANDWIDTH): last_good is the step with the best bandwidth (every step that passed was faster than all before
+   it); the suggestion is one step below it, and never the start (c->start) or below */
 int bs_suggest(const bs_cfg *c, const bs_bounds *b, int have_good, int last_good, int *out, char *why, size_t n);
 
 /* "Find best efficiency": the rows that passed, the first one first (the start: the full speed). 1 = rows[*idx] is the
@@ -218,6 +245,11 @@ int bs_typed_is(const char *typed, int v);
    run's, broken, too long) */
 enum { BS_ANSWER_NONE, BS_ANSWER_TYPED, BS_ANSWER_DECLINE };
 int bs_answer_parse(const char *text, const char *run, char *typed, size_t n);
+
+/* 3.0 phase 9: the card's memory error counters, amdgpu's ras/umc_err_count ("ue: N", "ce: N" and, on newer kernels,
+   "de: N", one per line; "Query currently inaccessible" when the driver cannot ask now). 1 = read: *sum = ue + ce + de
+   (each 0 .. 10^15); 0 = not counts SRS can read (the step is not judged by them then) */
+int bs_ras_parse(const char *text, long long *sum);
 
 /* the warning shown before every search of this axis, the same in the window and on the command line (design 4.4: one
    warning for the whole search): paragraph i, *head its bold lead-in; NULL after the last */
@@ -256,6 +288,7 @@ typedef struct {
     int confirmed;                  /* pause_end: the number was typed (the search goes on past the limit) */
     double watts;                   /* step_result: the mean power draw during the step (-1 = not given) */
     int past_cap;                   /* search_end: the suggestion lies past the suggested limit (confirmed at the pause) */
+    double bw;                      /* step_result / sample: the VRAM load's bandwidth (GB/s; -1 = not given) */
 } bs_event;
 /* one line -> e. 1 = an event SRS knows; 0 = not one (broken, too long, unknown) */
 int bs_event_parse(const char *line, bs_event *e);

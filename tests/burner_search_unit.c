@@ -1,6 +1,9 @@
 /* tests/burner_search_unit.c - the deciding part of SRS Burner's searches (burner_search.c, 3.0 phase 6), alone: the
  * plan and its limits (the service's floor, the suggested floor, the typed confirmation, a step that never finished),
  * the judge of every way a step test can end, the suggestion and its margin, the event lines and the run records.
+ * 3.0 phase 9: "Find best VRAM speed" - the plan from the card's present memory clock, the bandwidth rule (a step with no
+ * wrong values whose bandwidth stopped rising or fell FAILS), the suggestion one step below the best, the memory error
+ * counters' reader and the VRAM load's wrong values.
  * Pure functions: no service, no GPU. Also the kernel-log reader's summary (kmsg_watch.c, used by gpu-burn --watch-kernel
  * and the search) on one made-up log file in a throw-away folder (SRS_TEST_KMSG).
  *
@@ -418,7 +421,7 @@ int main(void)
     {
         int ax = bs_axis_find("overclock");
         char vb[16];
-        CHECK(ax == BS_AX_CLOCK && bs_axis_find("efficiency") == BS_AX_POWER && bs_axis_find("undervolt") == BS_AX_VOLTAGE && bs_axis_find("vram") < 0, "the three searches by their words");
+        CHECK(ax == BS_AX_CLOCK && bs_axis_find("efficiency") == BS_AX_POWER && bs_axis_find("undervolt") == BS_AX_VOLTAGE && bs_axis_find("vram") == BS_AX_VRAM && bs_axis_find("memory") < 0, "the four searches by their words");
         CHECK(bs_axes[ax].dir == 1 && bs_axes[ax].pause && bs_axes[ax].judge == BSJ_SPEED_DROP && !strcmp(bs_axes[ax].key, "sclk_offset_mhz"), "the overclock goes up, pauses, and has the speed rule");
         CHECK(!bs_axes[BS_AX_VOLTAGE].pause && bs_axes[BS_AX_VOLTAGE].judge == BSJ_ERRORS, "the undervolt neither pauses nor has a speed rule");
         CHECK(!strcmp(bs_val(BS_AX_CLOCK, 25, vb, sizeof vb), "+25") && !strcmp(bs_val(BS_AX_POWER, 290, vb, sizeof vb), "290") && !strcmp(bs_val(BS_AX_VOLTAGE, -80, vb, sizeof vb), "-80"), "values as text: +25, 290, -80");
@@ -663,6 +666,119 @@ int main(void)
             snprintf(line, sizeof line, "{\"format\":\"srs-burner-run\",\"run\":\"e1\",\"summary\":\"%s\"}", txt);
             CHECK(bs_record_parse(line, &r) && strlen(r.summary) == 900, "a run record's 900-character summary is read whole");
         }
+    }
+
+    puts("== Find best VRAM speed: the plan, the bandwidth rule, the suggestion one step below the best (3.0 phase 9)");
+    {
+        bs_cfg c;
+        bs_bounds b = { 97, 1500, 1500, 1500, BS_NONE, 1375, BS_NONE };   /* the made-up card: 97 .. 1500 MHz, now 1375 */
+        bs_step_in in;
+        bs_step_out o;
+        int vv[BS_MAX_STEPS], nn, sug;
+        char why[600], vb[16];
+        long long sum;
+        const char *head, *t;
+        int i, oc = 0;
+        CHECK(!strcmp(bs_axes[BS_AX_VRAM].key, "mclk_max_mhz") && bs_axes[BS_AX_VRAM].dir == 1 && bs_axes[BS_AX_VRAM].judge == BSJ_BANDWIDTH &&
+              !bs_axes[BS_AX_VRAM].pause, "the VRAM axis: the highest memory clock, up, the bandwidth rule, no pause");
+        CHECK(!strcmp(bs_val(BS_AX_VRAM, 1375, vb, sizeof vb), "1375"), "a memory clock as text without a sign: 1375");
+        bs_cfg_default(&c, BS_AX_VRAM);
+        CHECK(c.start == BS_NONE && c.step == 25 && c.margin == 0, "defaults: the start from the card, 25 MHz steps, no margin of its own");
+        CHECK(!bs_check(&c, &b, 0, why, sizeof why) && c.start == 1375 && c.stop == 1500, "the start is the card's present memory clock (1375 MHz), the end the driver's highest (1500)");
+        nn = bs_plan(&c, vv, BS_MAX_STEPS);
+        CHECK(nn == 6 && vv[0] == 1375 && vv[1] == 1400 && vv[5] == 1500, "  ... 1375, 1400, ... 1500 MHz: six values, up");
+        bs_cfg_default(&c, BS_AX_VRAM); c.margin = 25;
+        CHECK(bs_check(&c, &b, 0, why, sizeof why) && strstr(why, "one step below"), "a margin is refused (it suggests one step below the best)");
+        bs_cfg_default(&c, BS_AX_VRAM); c.start = 1475;
+        CHECK(bs_check(&c, &b, 0, why, sizeof why) && strstr(why, "fewer than 3 values"), "1475 .. 1500 MHz in 25 MHz steps: fewer than three values, refused");
+        bs_cfg_default(&c, BS_AX_VRAM); c.stop = 1600;
+        CHECK(bs_check(&c, &b, 0, why, sizeof why), "a last value above the driver's highest (1600 MHz): refused");
+        bs_cfg_default(&c, BS_AX_VRAM); c.start = 90;
+        CHECK(bs_check(&c, &b, 0, why, sizeof why) && strstr(why, "lowest memory clock"), "a start below the card's lowest memory clock: refused");
+        bs_cfg_default(&c, BS_AX_VRAM); c.start = 1300;
+        CHECK(!bs_check(&c, &b, 0, why, sizeof why) && c.start == 1300, "  ... a start below the present value (1300 MHz) is allowed (within the range)");
+        {
+            bs_bounds bn = b;
+            bn.now = BS_NONE;
+            bs_cfg_default(&c, BS_AX_VRAM);
+            CHECK(bs_check(&c, &bn, 0, why, sizeof why) && strstr(why, "highest memory clock"), "a card that does not show its memory clock: not searched");
+            bn = b; bn.crash = 1450;
+            bs_cfg_default(&c, BS_AX_VRAM);
+            CHECK(!bs_check(&c, &bn, 0, why, sizeof why) && c.stop == 1425, "a step at 1450 MHz that never finished: the search stops one step below it (1425)");
+        }
+        /* the judge: the VRAM load's numbers */
+#define VJ(js_, best_, probe_) do { memset(&in, 0, sizeof in); in.json = js_; in.speed_rule = BS_SPEED_BANDWIDTH; in.vram_load = 1; in.best_bw = best_; in.probe_mb = probe_; bs_judge(&in, &o); } while (0)
+        VJ("{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"errors\":0,\"bandwidth_gbs\":612.5,\"probe_mb\":256}", 0, 0);
+        CHECK(o.verdict == BSV_PASS && fabs(o.bw - 612.5) < 1e-9 && o.probe_mb == 256, "the first step: passes with its bandwidth (612.5 GB/s, 256 MiB probe)");
+        VJ("{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"errors\":0,\"bandwidth_gbs\":625.0,\"probe_mb\":256}", 612.5, 256);
+        CHECK(o.verdict == BSV_PASS, "a higher bandwidth than the best before (625 > 612.5): passes");
+        VJ("{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"errors\":0,\"bandwidth_gbs\":600.0,\"probe_mb\":256}", 625, 256);
+        CHECK(o.verdict == BSV_FAIL && !strcmp(o.failure, "bandwidth-fell") && strstr(o.detail, "no wrong values"),
+              "NO ERRORS BUT FALLING BANDWIDTH (600 after 625 GB/s): a FAILURE (bandwidth-fell)");
+        VJ("{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"errors\":0,\"bandwidth_gbs\":624.0,\"probe_mb\":256}", 625, 256);
+        CHECK(o.verdict == BSV_FAIL && !strcmp(o.failure, "bandwidth-flat"), "a plateau (624 after 625 GB/s, within 1 %): a FAILURE too (bandwidth-flat: it stopped rising)");
+        VJ("{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"errors\":0,\"bandwidth_gbs\":625.0,\"probe_mb\":256}", 625, 256);
+        CHECK(o.verdict == BSV_FAIL && !strcmp(o.failure, "bandwidth-flat"), "  ... exactly the same bandwidth: bandwidth-flat");
+        VJ("{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"errors\":0,\"probe_mb\":256}", 625, 256);
+        CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "no-bandwidth"), "a pass with no bandwidth: no verdict (no-bandwidth)");
+        VJ("{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"errors\":0,\"bandwidth_gbs\":1e309,\"probe_mb\":256}", 0, 0);
+        CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "no-bandwidth") && o.bw < 0, "  ... 1e309 (not finite) is no bandwidth");
+        VJ("{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"errors\":0,\"bandwidth_gbs\":200000,\"probe_mb\":256}", 0, 0);
+        CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "no-bandwidth"), "  ... 200000 GB/s (beyond 100 TB/s) is no bandwidth");
+        VJ("{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"errors\":0,\"bandwidth_gbs\":-5,\"probe_mb\":256}", 0, 0);
+        CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "no-bandwidth"), "  ... a negative bandwidth is no bandwidth");
+        VJ("{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"errors\":0,\"bandwidth_gbs\":700.0,\"probe_mb\":128}", 625, 256);
+        CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "probe-changed"), "a probe of another size (128 MiB after 256): no verdict (probe-changed), even when faster");
+        VJ("{\"tool\":\"srs gpu-burn\",\"result\":\"fail\",\"exit\":11,\"errors\":3,\"bandwidth_gbs\":700.0,\"probe_mb\":256}", 625, 256);
+        CHECK(o.verdict == BSV_FAIL && !strcmp(o.failure, "vram-errors") && strstr(o.detail, "3 wrong values read back"), "WRONG VALUES READ BACK (3, exit 11): a failure (vram-errors), whatever the bandwidth");
+        VJ("{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"errors\":2,\"bandwidth_gbs\":700.0,\"probe_mb\":256}", 625, 256);
+        CHECK(o.verdict == BSV_FAIL && !strcmp(o.failure, "vram-errors"), "  ... 2 wrong values with exit 0: still a failure");
+        memset(&in, 0, sizeof in); in.json = "{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"errors\":0,\"bandwidth_gbs\":700.0,\"probe_mb\":256}";
+        in.speed_rule = BS_SPEED_BANDWIDTH; in.vram_load = 1; in.best_bw = 625; in.probe_mb = 256; in.mem_errors = 1;
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_FAIL && !strcmp(o.failure, "memory-errors"), "the card's memory error counters rose: a failure (memory-errors), even when faster");
+        in.mem_errors = 0; in.unconfirmed = "the session has ended";
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "session-unconfirmed"), "a pass that cannot be confirmed: no verdict");
+        in.unconfirmed = NULL; in.json = "{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"errors\":0,\"bandwidth_gbs\":500.0,\"probe_mb\":256}"; in.pause = 1;
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_PASS, "the bandwidth rule is never applied to a pause");
+        memset(&in, 0, sizeof in); in.json = "{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"errors\":0,\"bandwidth_gbs\":500.0,\"probe_mb\":256}"; in.vram_load = 1;
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_PASS, "  ... nor to a final-check load (no rule given): a slower final check still passes");
+        in.json = "{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"errors\":0}";
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_PASS, "  ... and a final-check load needs no bandwidth");
+        memset(&in, 0, sizeof in); in.exit_code = 11; in.json = "{\"tool\":\"srs gpu-burn\",\"result\":\"fail\",\"exit\":11,\"errors\":4}";
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_FAIL && !strcmp(o.failure, "compute-errors"), "the compute load's wrong results keep their word (compute-errors)");
+        /* the suggestion: one step below the best, never the start */
+        bs_cfg_default(&c, BS_AX_VRAM);
+        bs_check(&c, &b, 0, why, sizeof why);
+        CHECK(bs_suggest(&c, &b, 1, 1450, &sug, why, sizeof why) && sug == 1425, "best bandwidth at 1450 MHz: the suggestion is one step below it, 1425 MHz");
+        CHECK(bs_suggest(&c, &b, 1, 1500, &sug, why, sizeof why) && sug == 1475, "every value rose up to the driver's highest (1500): 1475 MHz");
+        CHECK(!bs_suggest(&c, &b, 1, 1400, &sug, why, sizeof why) && sug == BS_NONE && strstr(why, "not above the start"), "best at 1400: one step below is the start (1375): nothing suggested");
+        CHECK(!bs_suggest(&c, &b, 1, 1375, &sug, why, sizeof why), "best at the start itself: nothing suggested");
+        CHECK(!bs_suggest(&c, &b, 0, BS_NONE, &sug, why, sizeof why), "no step passed: nothing suggested");
+        /* the memory error counters' reader */
+        CHECK(bs_ras_parse("ue: 0\nce: 0\n", &sum) && sum == 0, "ras: 'ue: 0 / ce: 0' is read (sum 0)");
+        CHECK(bs_ras_parse("ue: 2\nce: 5\nde: 1\n", &sum) && sum == 8, "ras: ue, ce and de (UMC on newer kernels) add up (8)");
+        CHECK(!bs_ras_parse("Query currently inaccessible\n", &sum), "ras: 'Query currently inaccessible' is not a count");
+        CHECK(!bs_ras_parse("ue: 1\n", &sum) && !bs_ras_parse("ue: x\nce: 1\n", &sum) && !bs_ras_parse("ue: 1\nue: 2\nce: 3\n", &sum) && !bs_ras_parse(NULL, &sum),
+              "ras: a missing ce, a word, a line twice, nothing: not read");
+        CHECK(!bs_ras_parse("ue: 99999999999999999\nce: 0\n", &sum), "ras: a 17-digit count is not read");
+        /* the event line's bandwidth */
+        {
+            bs_event e;
+            CHECK(bs_event_parse("{\"event\":\"step_result\",\"value\":1400,\"verdict\":\"fail\",\"failure\":\"bandwidth-fell\",\"bandwidth_gbs\":600.5}", &e) &&
+                  e.value == 1400 && fabs(e.bw - 600.5) < 1e-9 && !strcmp(e.failure, "bandwidth-fell"), "a step_result's bandwidth is read back");
+            CHECK(bs_event_parse("{\"event\":\"step_result\",\"value\":1400,\"bandwidth_gbs\":1e400}", &e) && e.bw < 0, "  ... 1e400 is none");
+        }
+        CHECK(strstr(bs_failure_words("bandwidth-fell"), "no wrong values") && strstr(bs_failure_words("vram-errors"), "video memory") &&
+              strstr(bs_failure_words("no-bandwidth"), "no verdict"), "the new failure words");
+        for (i = 0; (t = bs_warning_par(BS_AX_VRAM, i, &head)); i++) if (strstr(t, "ONLY the memory clock") && strstr(t, "never raises the power limit")) oc = 1;
+        CHECK(i >= 6 && oc, "the warning before the search: its own paragraphs, \"ONLY the memory clock\", never the power limit");
+#undef VJ
     }
     printf(fails ? "burner_search_unit: %d FAILED\n" : "burner_search_unit: all ok\n", fails);
     return fails != 0;
