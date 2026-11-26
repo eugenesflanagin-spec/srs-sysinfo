@@ -253,11 +253,14 @@ changed the file.
 entries removed in Startup Apps (Restore Removed brings them back) and its Undo history (the last 50
 changes); the first change to an autostart file of yours keeps \fIname\fR.desktop.srs\-bak once.
 .TP
-.I ~/.local/state/srs/burner\-runs/, ~/.local/state/srs/burner\-step\-*.json, burner\-crash\-undervolt\-*.json, burner\-search.lock
-SRS Burner's Find a safe undervolt page (3.0): each search's run record (RUN.json), event log (RUN.jsonl)
-and GPU Burnin's messages (RUN.log); the marker written before every step and the note of a step that never
-finished (Forget this step... removes it); the lock that allows one search at a time. The search can crash the PC
-or the graphics driver: see \fBsysreport\-search\fR(1), burner search undervolt.
+.I ~/.local/state/srs/burner\-runs/, ~/.local/state/srs/burner\-step\-*.json, burner\-crash\-undervolt\-*.json, burner\-crash\-overclock\-*.json, burner\-crash\-efficiency\-*.json, burner\-search.lock
+SRS Burner's search pages (3.0: Find a safe undervolt, Find a safe overclock, Find best efficiency; their tabs are
+Safe undervolt, Safe overclock, Best efficiency): each search's run record (RUN.json), event log (RUN.jsonl)
+and GPU Burnin's messages (RUN.log); while an overclock search waits at the suggested cap, RUN.pause and the
+answer RUN.answer; the marker written before every step and each search's own note of a step that never
+finished (Forget this step... removes it); the lock that allows one search at a time. The undervolt and the
+overclock search can crash the PC or the graphics driver, and the overclock search pauses at +500 MHz until a
+number is typed: see \fBsysreport\-search\fR(1), burner search.
 .TP
 .I ~/.local/share/srs/burner\-results/
 The result records of searches that found a suggestion (the card, the value, whether and how it was checked).

@@ -234,6 +234,18 @@ and a few more), so `sysreport-search --list` shows **560** in all.
     the values it had when the search began. A live table, a plot, the result and a history; a step that never
     finished (a lock-up, also in the wait after a failure) is remembered and the next search stops one step above it. **An undervolt search can crash the PC
     or the graphics driver: save your work first.** It never touches the power limit, the clocks or the fans.
+    **New in 3.0: Find a safe overclock** (tab *Safe overclock*; `burner search overclock`) - the same search
+    upward on the core clock offset, 25 MHz a step. It changes **only the clock offset: never the power limit,
+    never the voltage**, and SRS never suggests more power. It also ends when a step passes but is slower than
+    the step before (a faster clock with a lower speed: past the useful point), and it **pauses before the first
+    value above +500 MHz** until you type a number then (the window's dialog, the search's terminal, or `burner
+    search continue --confirm to=MHZ`); without that it ends at +500 MHz. **An overclock search can crash the PC
+    or the graphics driver, and overclocking can shorten a card's life and void its warranty.** **New in 3.0:
+    Find best efficiency** (tab *Best efficiency*; `burner search efficiency`) - a table of a few **lower** power
+    limits with the speed, the watts drawn and the work per watt at each; SRS suggests the best one that keeps
+    90 % of the speed. It **only lowers** the power limit: never above the limit the card has, never above its
+    factory limit. Both were tested on a made-up card only, with a stand-in for GPU Burnin; neither has searched
+    a real card yet.
     **At your own risk:** a raised power limit can overheat or damage the card, its power cables and connectors and
     the power supply; warranty may not cover it; SRS has no warranty. **New in 3.0: Profiles** (a fourth page;
     `burner profile ...`, `burner startup ...`) - named sets of values for one card with a tier label and how they
@@ -386,7 +398,8 @@ check below; a reason that passes - the card asleep, LACT running, a GPU reset -
 if it cannot, an error in its log and "Last Automatic Return: FAILED" in `burner status`, and the card is left
 alone). When its checks would refuse that return already, the window says so before the first change and asks you
 to type NO RETURN. It watches the kernel's own "card was reset" messages and changes nothing on a card for 15 s after a reset
-(`burner events` lists them). **Find a safe undervolt** (`burner search undervolt`) uses it too: one
+(`burner events` lists them). The searches (**Find a safe undervolt**, **Find a safe overclock**, **Find best
+efficiency**; `burner search ...`) use it too: one
 tuning session for the whole search, every step a change through all its checks, the start values back at the end
 (or by the service itself if the search dies). Installing SRS never switches it on. To use it (one administrator password each):
 
@@ -521,7 +534,7 @@ yet and not tried on a real system yet. SRS is not on Flathub either; see
 drive health, memory SPD, DMI serial numbers, MSRs, ACPI tables and the kernel log cannot be
 collected there), The Big Top
 sees only SRS's own processes, the system's helper programs are missing, and **SRS Burner (GPU
-Tuning) changes nothing**: Try a setting and Find a safe undervolt need SRS's GPU service
+Tuning) changes nothing**: Try a setting and the searches need SRS's GPU service
 `srs-burnerd`, a root service that only the distribution packages have and that a sandbox cannot
 use. For everything, use the package for your distribution (the AppImage has everything except
 SRS Burner's service). SRS says so itself: the Overview shows
@@ -670,7 +683,7 @@ file, wording and udev rule follow IR Remote (MIT, the same author as SRS). Deta
 GPU Tuning (2.6) is SRS's own C code; it ships and copies nothing from the programs it reads. SRS's GPU
 service `srs-burnerd` (3.0) is **based on** the service of **Tux Burner**
 (<https://github.com/eugenesflanagin-spec/tux-burner>, GPL-3.0-or-later, the author's own fork of PenguinBurner
-by jpietek): its socket rules, request rules and answer shape are ported to C, with the changes listed in CREDITS. SRS Burner's **Find a safe undervolt** (3.0) is **based on** Tux Burner's
+by jpietek): its socket rules, request rules and answer shape are ported to C, with the changes listed in CREDITS. SRS Burner's **Find a safe overclock** and **Find best efficiency** (3.0) run on the runner of Find a safe undervolt; the two searches themselves (the speed-drop rule, the pause at +500 MHz, the work-per-watt table) are SRS's own - Tux Burner has no AMD overclock or efficiency search. SRS Burner's **Find a safe undervolt** (3.0) is **based on** Tux Burner's
 Auto-UV ladder (`auto_uv/amd_sweep.py`, `run_ladder`), rewritten in C. Tux Burner is Copyright (C) 2026 Eugene
 Flanagin, a fork of PenguinBurner by jpietek, GPL-3.0-or-later. GPU Tuning reads the settings file of **LACT** by Ilya Zlobintsev (MIT,
 <https://github.com/ilya-zlobintsev/LACT>). `gpu-burn --watch-kernel`

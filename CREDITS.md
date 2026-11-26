@@ -86,7 +86,13 @@ step back after a failure; a final check of the suggestion; no suggestion after 
 labelled partial suggestion after Stop or the temperature limit); the
 marker kept per card until the user forgets it; one suggestion with its margin instead of three tiers; the event
 lines, the run and result records and the window's page are SRS's own. The JSON reader (`tjson.c`, moved out of
-`gpu_tune.c`) is SRS's own. **Profiles, Save for LACT, the import from Tux Burner and the start-up profile** (3.0;
+`gpu_tune.c`) is SRS's own. **Find a safe overclock** and **Find best efficiency** (3.0; `burner search overclock`,
+`burner search efficiency`) run on that same runner, so the credit above covers the code they share with Find a
+safe undervolt. The two searches themselves are SRS's own: Tux Burner has no AMD overclock search and no AMD
+efficiency search, and no Tux Burner code or text was used for them. SRS's own are the speed-drop rule, the pause
+at the suggested cap with its typed number, the work-per-watt table and the rule that a search never raises the
+power limit. The value of the suggested cap, +500 MHz, is the number Tux Burner's phase 6 branch uses for its
+clock limit (a number only). **Profiles, Save for LACT, the import from Tux Burner and the start-up profile** (3.0;
 `burner_profile.c`, `gpu_tune_profile_gui.c`, `burnerd_boot.c`, `sysreport-search burner profile` / `startup`) are
 SRS's own C code. Facts read from Tux Burner's source (Copyright (C) 2026 Eugene Flanagin, a fork of PenguinBurner by
 jpietek, GPL-3.0-or-later; no code copied): the shape of its saved AMD profiles (`profiles/uv/profile_store.py`,

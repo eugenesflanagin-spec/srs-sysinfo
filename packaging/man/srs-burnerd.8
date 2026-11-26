@@ -309,8 +309,8 @@ old (CLOCK_BOOTTIME, kept in the record at most a minute behind) is dropped with
 back: a service stopped with a session open (systemctl stop) does not change the card hours later. A record that is
 not root's alone, or not well formed, is removed with an error line and never trusted.
 .SH SEARCHES
-SRS's searches (3.0: \fBsysreport\-search burner search undervolt\fR and the window's Find a safe undervolt
-page, see \fBsysreport\-search\fR(1)) are ordinary clients: one tuning session for the whole search, every step an
+SRS's searches (3.0: \fBsysreport\-search burner search undervolt\fR, \fBoverclock\fR and \fBefficiency\fR and the
+window's pages of the same names, see \fBsysreport\-search\fR(1)) are ordinary clients: one tuning session for the whole search, every step an
 ordinary change request naming the session, through every check above, and
 .B tuning_session_end
 with
@@ -332,6 +332,18 @@ in
 lower than before, means the service restarted (no verdict). When the service no longer answers the connection, the
 search notices within about 15 s, gives its step test up to 15 s to end, tries the session's end once more, and says
 that nothing can put the card back until the service runs again.
+.PP
+The overclock search sends only
+.B sclk_offset_mhz
+and the efficiency search only
+.BR power_limit_w .
+A clock offset above the suggested cap carries
+.B past_suggested_cap
+only after the user typed the search's last value at the search's pause (the service refuses such a value without
+it: needs\-confirmation). No search ever sends
+.BR above_factory_power :
+the efficiency search asks only for power limits at or below both the card's limit at its start and its factory
+limit. A start limit above factory comes back only through the session's own return.
 .SH THE START-UP PROFILE
 A user may choose ONE profile to be applied again after the PC starts (3.0, protocol 1.3,
 .BR boot-profile-v1 ).
