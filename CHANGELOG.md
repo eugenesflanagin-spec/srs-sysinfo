@@ -630,7 +630,7 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
       waits, with the card on the last value that passed. It goes on only when you type a number then - the
       search's last value, the same typed confirmation Try a setting asks above the cap: in the window's dialog
       (its default button decides nothing), on the search's terminal, or with `burner search continue --confirm
-      to=MHZ`. Nothing given before the pause answers it (not `--yes`, no option). No answer in 10 minutes, or
+      to=MHZ`. Nothing given before the pause answers it (not `--yes`, no option, nothing typed ahead on the terminal). No answer in 10 minutes, or
       "End the search here" / `continue --no`, ends the search at the cap with its suggestion. A GPU reset
       during the wait counts as a failure of the value the card waited on.
     - **A suggestion above +500 MHz** exists only after that typed number. The result says so, and such a value

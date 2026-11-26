@@ -357,6 +357,7 @@ if pid == 0:
     os.execv(srs, [srs, "burner", "search", "overclock", "--yes", "--run-id", run, "--seconds", "1", "--final-check", "2", "--final-load", "1",
                    "--final-pause", "1", "--to", "600"])
 buf = b""; sent = 0; t0 = time.time()
+ahead = 0
 while time.time() - t0 < 120:
     r, _, _ = select.select([fd], [], [], 0.5)
     if r:
@@ -364,8 +365,13 @@ while time.time() - t0 < 120:
         except OSError: break
         if not d: break
         buf += d
+    if not ahead and b"Step 1 of" in buf:
+        os.write(fd, b"600\n"); ahead = 1   # typed AHEAD, before the search asks: it must not count
     if sent == 0 and b"Type 600 to go on past the suggested cap" in buf:
         time.sleep(10)                      # longer than the session's heartbeat timeout (8 s): the wait must keep it alive
+        r2, _, _ = select.select([fd], [], [], 0.2)
+        if r2: buf += os.read(fd, 4096)
+        open(out + ".waited", "wb").write(buf)   # what the terminal showed after 10 s of waiting
         os.write(fd, b"599\n"); sent = 1    # the wrong number first
     elif sent == 1 and b"That is not 600" in buf:
         os.write(fd, b"600\n"); sent = 2
@@ -375,6 +381,7 @@ sys.exit(os.WEXITSTATUS(st) if os.WIFEXITED(st) else 99)
 PYEOF
 RC=$?; REC=$RUNS/f$N.json; RES=$RESULTS/f$N.json; cp "$TMP/tty.$N" "$TMP/out.$N"; : >"$TMP/err.$N"
 expect "typed on the terminal (599 first: not taken; then 600): the search went on, suggested +550 MHz, checked" 0 completed "" 550 True
+! grep -q "Confirmed (600 typed)" "$TMP/tty.$N.waited" && grep -q "Type 600 to go on" "$TMP/tty.$N.waited" && ok "  ... 600 typed AHEAD (during the first step) did not answer the pause: after 10 s the search still waited" || { bad "  ... type-ahead answered the pause"; tail -5 "$TMP/tty.$N.waited"; }
 [ "$(swrites)" = "450 475 500 525 550 575 600 550 450" ] && ok "  ... after 10 s of waiting the session was still open (no value was lost), and +525 .. +600 MHz followed the typed number" || bad "  ... clock writes: $(swrites)"
 
 echo "== a result above the cap as a profile: only its value, and its typed number again"
@@ -390,9 +397,9 @@ P profile apply "oc 550" --yes --confirm clock=550 >"$TMP/a2" 2>&1; rc=$?
 [ $rc = 0 ] && [ "$(sclk)" = "550Mhz" ] && ok "  ... with the number typed again it is applied (+550 MHz)" || { bad "  ... apply with the number: exit $rc"; tail -5 "$TMP/a2"; }
 P restore stock --yes >/dev/null 2>&1
 P startup on "oc 550" --yes >"$TMP/s1" 2>&1; rc=$?
-[ $rc != 0 ] && P startup status 2>&1 | grep -qi "no start-up profile\|none\|off" && ok "  ... it cannot become the start-up profile (above the suggested cap)" || { bad "  ... start-up profile taken: exit $rc"; cat "$TMP/s1"; }
+[ $rc != 0 ] && grep -q "suggested limit\|suggested cap\|rated limit" "$TMP/s1" && P startup status 2>&1 | grep -q "Start-up profile: none" && ok "  ... it cannot become the start-up profile, and the refusal names the suggested limit" || { bad "  ... start-up profile taken: exit $rc"; cat "$TMP/s1"; }
 P profile save-for-lact "oc 550" --lact-name oc550 --yes >"$TMP/l1" 2>&1; rc=$?
-[ $rc != 0 ] && [ ! -e "$XDG_DATA_HOME/srs/lact-export/oc550.yaml" ] && ok "  ... Save for LACT refuses it (a file cannot carry a typed confirmation)" || { bad "  ... saved for LACT: exit $rc"; cat "$TMP/l1"; }
+[ $rc = 1 ] && grep -q "SRS does not write these values into a LACT entry (needs-confirmation)" "$TMP/l1" && grep -q "suggested limit" "$TMP/l1" && [ ! -e "$XDG_DATA_HOME/srs/lact-export/oc550.yaml" ] && ok "  ... Save for LACT refuses it (a file cannot carry a typed confirmation)" || { bad "  ... saved for LACT: exit $rc"; cat "$TMP/l1"; }
 python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); d["past_cap_confirmed"]=False; json.dump(d, open(sys.argv[2],"w"))' "$TMP/res550.json" "$RESULTS/oc-noconf.json"
 P profile import-result oc-noconf --yes >"$TMP/i2" 2>&1; rc=$?
 [ $rc = 2 ] && grep -q "above the suggested cap" "$TMP/i2" && ok "a result above the cap that does not say the number was typed: not imported" || { bad "unconfirmed +550 imported: exit $rc"; cat "$TMP/i2"; }

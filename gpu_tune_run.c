@@ -30,6 +30,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -1283,6 +1284,10 @@ static int cap_pause(gtr_ctx *x, int next, int held, bs_step_out *out)
     out->verdict = BSV_PASS;
     g_pause_to = last;
     unlink(x->ansp);   /* an answer from before the pause never counts */
+    /* ... and neither does anything typed on the terminal before the question was asked: whatever waits in the
+       terminal's input (a "600" typed ahead during the earlier steps) is thrown away before the prompt */
+    if (x->tty && (!isatty(0) || tcgetpgrp(0) != getpgrp())) x->tty = 0;
+    if (x->tty) tcflush(0, TCIFLUSH);
     if (held != BS_NONE && mark(x, held)) return GTR_ANS_LOST;   /* the card waits on held: a lock-up meanwhile is remembered */
     snprintf(body, sizeof body, "{\"format\":\"srs-burner-pause\",\"run\":\"%s\",\"pid\":%d,\"next\":%d,\"to\":%d,\"cap\":%d,\"wait_s\":%d}\n", x->run,
              (int)getpid(), next, last, x->cap, x->pause_s);
@@ -1598,7 +1603,8 @@ int gtr_search(const gtr_opts *o)
     x->ax = o->c.axis;
     x->cap = x->factory_w = x->max_w = BS_NONE;
     x->pause_s = BS_PAUSE_WAIT_S;
-    x->tty = !o->events && isatty(0);
+    /* (only a terminal this search is in the foreground of: a search put in the background must not stop on a read) */
+    x->tty = !o->events && isatty(0) && tcgetpgrp(0) == getpgrp();
     g_sval_plain = !x->a->sign;
     x->cur = BS_NONE;
     x->mark_v = BS_NONE;

@@ -992,7 +992,8 @@ for a clock offset above the cap.
 - On a terminal it asks there: type the number, or press Enter to end the search at the cap.
 - From another terminal, or for a search started with `--events` or without a terminal:
   `burner search continue --confirm to=MHZ` (the number), or `burner search continue --no`.
-- **Nothing given before the pause answers it**: not `--yes`, no option, no file that was there before.
+- **Nothing given before the pause answers it**: not `--yes`, no option, no file that was there before, and
+  nothing typed ahead on the terminal (what was typed before the question is thrown away).
 - No answer in 10 minutes: the search ends at the cap (ending `cap`), with the suggestion from the values up to
   there and its final check. Exit 0 when that gave a suggestion.
 - A GPU reset while it waits is a failure of the value the card waited on.
