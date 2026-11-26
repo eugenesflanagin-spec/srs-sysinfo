@@ -546,8 +546,9 @@ are the PC's</td>
 work (not tried yet)</td>
 </tr>
 <tr>
-<td><strong>SRS Burner (GPU Tuning)</strong>: Try a setting and Find a
-safe undervolt change nothing</td>
+<td><strong>SRS Burner (GPU Tuning)</strong>: Try a setting and the
+searches (Find a safe undervolt, Find a safe overclock, Find best
+efficiency) change nothing</td>
 <td>Every change goes through SRS's GPU service
 (<code>srs-burnerd</code>), a root service that runs outside the sandbox
 and is not in the Flatpak. The tab still shows the card's values and
@@ -634,7 +635,7 @@ numbers, MSRs, ACPI tables, kernel log); Refresh root data at boot and
 Start with the desktop; rows that call the system's helper programs; the
 operating system pages about packages and services; files outside the
 home folder; GPU tests with ROCm / HIP, CUDA or OpenCL; SRS Burner's
-changes (Try a setting, Find a safe undervolt: the GPU service is not in
+changes (Try a setting and the three searches: the GPU service is not in
 the snap, and the tab says so).</p>
 <h2 id="user-guide--4-first-launch">4. First launch</h2>
 <p>Open your application menu. SRS installs four entries (category
@@ -3565,6 +3566,14 @@ every request and the service's test build, never on a real card.</li>
 card, with a stand-in for GPU Burnin and one short run of the real GPU
 Burnin on a software renderer; it has <strong>never searched a real
 graphics card</strong>.</li>
+<li>SRS Burner's <strong>Find a safe overclock</strong> and <strong>Find
+best efficiency</strong> (<code>burner search overclock</code>,
+<code>burner search efficiency</code>, 3.0): tested only on a made-up
+card with a stand-in for GPU Burnin that reports made-up speeds and
+power draws. The real GPU Burnin was not run in these searches, and they
+have <strong>never searched a real graphics card</strong>. Whether real
+speed readings are steady enough for the 2 % speed rule is still to be
+checked.</li>
 </ul>
 <p><strong>Things to know about the GPU tests:</strong></p>
 <ul>
@@ -5426,18 +5435,30 @@ on). If you are not sure what a method does, do not run it.</p>
 <p><strong>In plain words:</strong> one tab for your graphics card's
 <strong>tuning settings</strong> - how much voltage is taken off, how
 much speed is added, the top memory speed and the most watts it may
-draw. It has four views:</p>
+draw. It has six views:</p>
 <ul>
 <li><strong>Try a setting</strong> (where the tab opens; new in 3.0):
 change one or more of these settings and go back again - <strong>at your
 own risk</strong>, after a one-time agreement, with a warning for every
 change. Nothing changes until you press <strong>Apply</strong> and
 confirm.</li>
-<li><strong>Find a safe undervolt</strong> (new in 3.0): SRS finds out
-for you how far the voltage can go down on <em>your</em> card - step by
-step, with a stress test at every step - and suggests a value with a
-safety margin. <strong>This search can crash the PC or the graphics
-driver: save your work first.</strong></li>
+<li><strong>Find a safe undervolt</strong> (tab <strong>Safe
+undervolt</strong>, new in 3.0): SRS finds out for you how far the
+voltage can go down on <em>your</em> card - step by step, with a stress
+test at every step - and suggests a value with a safety margin.
+<strong>This search can crash the PC or the graphics driver: save your
+work first.</strong></li>
+<li><strong>Find a safe overclock</strong> (tab <strong>Safe
+overclock</strong>, new in 3.0): the same search upward on the clock
+offset. It changes only the clock - never the power limit, never the
+voltage - stops when the card gets slower instead of faster, and
+<strong>pauses at +500 MHz</strong> until you type a number. <strong>It
+can crash the PC, and overclocking can void the warranty.</strong></li>
+<li><strong>Find best efficiency</strong> (tab <strong>Best
+efficiency</strong>, new in 3.0): a table of a few
+<strong>lower</strong> power limits with the work your card does per
+watt at each. It only lowers the power limit; SRS never suggests more
+power.</li>
 <li><strong>Profiles</strong> (new in 3.0): named sets of values for
 your card - from a search result, from the card's values, or imported
 from Tux Burner - to apply again later (with the same warnings), to hand
@@ -5586,8 +5607,25 @@ messages, so it never writes to a card that was just reset</td>
 </tr>
 <tr>
 <td><strong>Search</strong></td>
-<td><em>Find a safe undervolt</em>: SRS tries one value after another
-and tests each one, until one fails</td>
+<td><em>Find a safe undervolt</em>, <em>Find a safe overclock</em>: SRS
+tries one value after another and tests each one, until one fails.
+<em>Find best efficiency</em> tests a few lower power limits and
+compares them</td>
+</tr>
+<tr>
+<td><strong>Speed drop</strong></td>
+<td>A step of the overclock search that passes but is slower than the
+step before: the card is past its useful point, and the search ends</td>
+</tr>
+<tr>
+<td><strong>Suggested cap</strong></td>
+<td>+500 MHz: the overclock search pauses there and goes on only when
+you type a number</td>
+</tr>
+<tr>
+<td><strong>Work per watt</strong></td>
+<td>Speed divided by the power the card draws: what <em>Find best
+efficiency</em> compares</td>
 </tr>
 <tr>
 <td><strong>Step</strong></td>
@@ -6123,8 +6161,8 @@ sandbox</em>, and <em>Nothing can be changed now: SRS runs inside the
 Flatpak sandbox ...</em> says why. The GPU service is a root service
 outside the sandbox, the Flatpak and the snap do not contain it, and a
 sandbox cannot ask for the administrator password to set it up, so no
-set-up command is offered. For Try a setting and Find a safe undervolt,
-install the SRS package for your distribution. <strong>In a virtual
+set-up command is offered. For Try a setting and the searches, install
+the SRS package for your distribution. <strong>In a virtual
 machine</strong> the page works as on a real PC: an emulated card has
 nothing to change, a card passed through to the virtual machine is a
 real card (not tested).</p>
@@ -6367,12 +6405,13 @@ alt="The Find a safe undervolt page: the card, what the search will do (filled i
 <p>(The pictures use short test numbers on a made-up card.)</p>
 <p><em>Step by step.</em></p>
 <ol type="1">
-<li><p>Open <strong>Find a safe undervolt</strong> beside <em>Try a
-setting</em>. The page names the card and fills in the numbers: which
-values it will try (by default 0, −10, −20 ... −110 mV: 12 steps), how
-long each step runs (60 s of GPU Burnin), the safety margin (20 mV), the
-final check (10 minutes) and the most minutes of full load (the whole
-search takes somewhat longer: pauses and waits come on top).</p></li>
+<li><p>Open <strong>Safe undervolt</strong> beside <em>Try a
+setting</em> (the page is headed <em>Find a safe undervolt</em>). The
+page names the card and fills in the numbers: which values it will try
+(by default 0, −10, −20 ... −110 mV: 12 steps), how long each step runs
+(60 s of GPU Burnin), the safety margin (20 mV), the final check (10
+minutes) and the most minutes of full load (the whole search takes
+somewhat longer: pauses and waits come on top).</p></li>
 <li><p>Read the warning. Under <strong>Options</strong> you can change
 the seconds per step, the final check's minutes (0 = none: the result
 then says <em>not checked</em>) and the first and last value. The page
@@ -6646,6 +6685,344 @@ whether and how it was checked;
 <code>burner profile import-result RUN</code> makes a profile of it).
 The marker and the note of a step that never finished are in
 <code>~/.local/state/srs/</code>.</p>
+<p><strong>Find a safe overclock</strong> (new in 3.0; the tab is called
+<strong>Safe overclock</strong>).</p>
+<p><em>In plain words:</em> many graphics chips can run a little faster
+than the factory lets them. How much faster, only a test on
+<strong>your</strong> card can tell - and "faster on paper" is not
+always faster: past a certain point a card computes wrongly, resets, or
+quietly gets <em>slower</em>. This page does the test for you. It adds a
+little speed (25 MHz), runs a hard stress test, and if all is well adds
+a little more - until something goes wrong <strong>or the card stops
+getting faster</strong>. Then it goes back to the last value that
+worked, takes a safety margin off (50 MHz) and suggests that.</p>
+<blockquote>
+<p><strong>An overclock search can crash the PC or the graphics driver,
+and overclocking can harm hardware.</strong> It is <em>meant</em> to
+find the point where your card stops working correctly, so it will
+usually get there. When it does, the screen can freeze or go black, the
+graphics driver can reset, programs and games can crash, the PC can
+restart or lock up, and <strong>unsaved work can be lost. Save your work
+and close other programs before you start.</strong> The card runs at
+full load for the whole search (heat, fan noise, high power draw).
+<strong>Overclocking runs the card outside what its maker tested: it can
+shorten the card's life and can void its warranty.</strong> Running
+outside factory settings is at your own risk; no test proves that a
+value is stable in every program or game.</p>
+</blockquote>
+<p><strong>What this search never does.</strong> It changes <strong>only
+the core clock offset</strong>. It <strong>never raises the power
+limit</strong> and <strong>never raises the voltage</strong> - it does
+not touch them at all - and SRS <strong>never suggests more
+power</strong>. (More power is how overclocks damage cards, cables and
+power supplies; a clock offset at the same power limit cannot draw more
+than that limit.)</p>
+<p><img src="../images/burner-overclock.png"
+alt="The Find a safe overclock page: the card, what the search will do with its numbers, and the pause at the suggested cap" /></p>
+<p>(The pictures use short test numbers on a made-up card.)</p>
+<p><em>Step by step.</em></p>
+<ol type="1">
+<li>Open <strong>Safe overclock</strong> beside <em>Try a setting</em>.
+The page names the card and fills in the numbers: the values it will
+test (from the clock offset the card has now - 0 if it has none - up to
+the clock ceiling of SRS's GPU service, +1000 MHz unless the
+administrator changed it), how long each step takes, and where it will
+pause.</li>
+<li>Read <strong>Before you start</strong>, tick <strong>I have saved my
+work and closed other programs</strong>, press <strong>Start the
+search...</strong>. A dialog shows the warning once more;
+<strong>Cancel</strong> is the default button.</li>
+<li>The search runs like <em>Find a safe undervolt</em>: a live table
+(one row per value, with the speed), a plot, and <strong>Stop</strong>.
+Every value goes through SRS's GPU service and all its checks.</li>
+<li>A step <strong>fails</strong> when the stress test finds wrong
+results, the GPU resets or stops answering, the test hangs or crashes,
+or the card disappears - the same list as for the undervolt.</li>
+<li>A step also <strong>ends the search</strong> when it passes but is
+<strong>slower than the step before</strong> (more than 2 %), or more
+than 4 % slower than the fastest step so far. The table says <em>ENDS
+HERE: the speed dropped (past the useful point)</em>. A faster clock
+that gives a lower speed means the card is stretching its clock or
+throttling: more offset would only make it worse. (A step that reports
+no speed at all gets <em>no verdict</em>: SRS cannot apply the rule, so
+it suggests nothing.)</li>
+<li><strong>The pause at the suggested cap (+500 MHz).</strong> Before
+the first value above +500 MHz the search <strong>stops and
+asks</strong>. See the next part.</li>
+<li>At the end the card goes back to the last value that passed, the
+suggestion (that value minus 50 MHz) gets its <strong>final
+check</strong> (10 minutes of load in load / pause cycles), and the card
+ends <strong>on the values it had when the search began</strong>.</li>
+</ol>
+<p><strong>The pause at the suggested cap.</strong> Clock offsets above
+<strong>+500 MHz</strong> have frozen and reset cards in testing. So the
+search never goes past +500 MHz by itself:</p>
+<p><img src="../images/burner-overclock-pause.png"
+alt="The pause: the search has reached the suggested cap and asks for the typed number" /></p>
+<ul>
+<li>It waits, with the card on the last value that passed, and asks you
+to <strong>type a number</strong>: the search's own last value (for
+example <code>1000</code>). This is the same typed confirmation that
+<em>Try a setting</em> asks for a clock offset above the cap. <strong>Go
+on past the cap</strong> stays grey until the number matches.</li>
+<li><strong>Decide later</strong> (the default button) closes the
+question without answering; <strong>Answer the pause...</strong> on the
+page opens it again. <strong>End the search here</strong> ends the
+search at the cap now.</li>
+<li><strong>Nothing you did before the pause answers it.</strong> Not
+the tick box, not the Start dialog, not <code>--yes</code> on the
+command line. The question is asked when the search has reached +500
+MHz, so you can see how the card did up to there before you decide.</li>
+<li>With <strong>no answer in 10 minutes</strong> the search ends at the
+cap - with the suggestion from the values up to there and its final
+check. That is the normal, careful ending.</li>
+<li>While it waits, SRS keeps watching the card. A GPU reset during the
+wait counts as a failure of the value the card was waiting on.</li>
+<li>On the command line the search asks on its own terminal. From
+another terminal:
+<code>sysreport-search burner search continue --confirm to=1000</code>
+(the number typed), or <code>... continue --no</code> to end it at the
+cap.</li>
+</ul>
+<p><strong>A suggestion above +500 MHz</strong> is only possible when
+you typed the number at the pause of <em>that</em> search. SRS says so
+plainly in the result, and such a value stays special afterwards:
+applying it (from <em>Try a setting</em> or a profile) <strong>asks for
+the typed number again</strong>, and it can <strong>not</strong> be used
+at start-up and can <strong>not</strong> be saved for LACT.</p>
+<p><img src="../images/burner-overclock-result.png"
+alt="The result of an overclock search" /></p>
+<p><em>What the result says.</em></p>
+<table>
+<thead>
+<tr>
+<th>Result</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><em>Suggested: +250 MHz (checked by the final check)</em></td>
+<td>The highest value that passed, minus the margin, and it passed the
+final check</td>
+</tr>
+<tr>
+<td><em>... (NOT checked)</em></td>
+<td>No final check ran (you set it to 0)</td>
+</tr>
+<tr>
+<td><em>... It is ABOVE the suggested cap</em></td>
+<td>You confirmed going past +500 MHz at the pause; see above</td>
+</tr>
+<tr>
+<td><em>ended at the suggested cap (going past it was not
+confirmed)</em></td>
+<td>The pause got no answer, or you ended it there</td>
+</tr>
+<tr>
+<td><em>No suggestion: ... leaves no overclock to suggest</em></td>
+<td>The highest value that passed, minus the margin, is 0 or less</td>
+</tr>
+<tr>
+<td><em>Partial suggestion</em></td>
+<td>The search was stopped or reached the temperature limit: PARTIAL,
+not checked</td>
+</tr>
+<tr>
+<td><em>No suggestion</em> with a reason</td>
+<td>The search ended without a verdict (same list as for the
+undervolt)</td>
+</tr>
+</tbody>
+</table>
+<p><em>A step that never finished</em> (the PC locked up, or the search
+was killed) is remembered for this search too: the next overclock search
+stops one step <strong>below</strong> it until you forget it
+(<strong>Forget this step...</strong>, or
+<code>burner search forget-crash overclock</code>). Each search keeps
+its own note: an unfinished overclock step does not limit an undervolt
+search, and the other way round.</p>
+<p><em>Options (Find a safe overclock).</em></p>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Default</th>
+<th>What</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Seconds per step</td>
+<td>60</td>
+<td>GPU Burnin's load at every value</td>
+</tr>
+<tr>
+<td>Final check (minutes)</td>
+<td>10</td>
+<td>The suggestion's final check. 0 = none: <em>not checked</em></td>
+</tr>
+<tr>
+<td>First value</td>
+<td>the card's offset now, or 0 MHz</td>
+<td>Where the search begins (never below 0)</td>
+</tr>
+<tr>
+<td>Last value</td>
+<td>the clock ceiling (+1000 MHz)</td>
+<td>Where it ends at the latest - and the number you type at the
+pause</td>
+</tr>
+<tr>
+<td>Step, margin, speed drop, temperature limit, back end</td>
+<td>25 MHz, 50 MHz, 2 %, 95 °C, Vulkan</td>
+<td>Command line only: <code>--step</code> (10 to 100),
+<code>--margin</code> (25 to 200), <code>--drop</code> (1 to 10),
+<code>--limit</code>, <code>--backend</code></td>
+</tr>
+</tbody>
+</table>
+<p><em>From the command line:</em>
+<code>sysreport-search burner search overclock --plan</code> shows the
+values, the pause and the number to type, and changes nothing.
+<code>burner search overclock</code> prints the warning and asks you to
+type yes. <code>--confirm</code> is <strong>not</strong> taken by this
+search (the pause asks while it runs).</p>
+<p><strong>Find best efficiency</strong> (new in 3.0; the tab is called
+<strong>Best efficiency</strong>).</p>
+<p><em>In plain words:</em> a graphics card at full power is often past
+its sweet spot: the last watts buy very little speed. This page finds
+the power limit where your card does <strong>the most work per
+watt</strong> while still keeping most of its speed. It tries a few
+<strong>lower</strong> power limits, measures the speed and the power
+the card really draws at each, and shows you the table.</p>
+<p><strong>This search only lowers the power limit.</strong> Every value
+it tests is at or below <strong>both</strong> the power limit your card
+has now <strong>and</strong> its factory power limit - never higher than
+either. SRS <strong>never suggests more power</strong>. It changes
+nothing else: not the voltage, not the clocks, not the fans.</p>
+<blockquote>
+<p><strong>It is still a long full-load test.</strong> Every row loads
+the card fully with GPU Burnin (heat, fan noise, high power draw); save
+your work first. A lower power limit makes a card slower, not less
+stable - but if the card is <em>already</em> unstable as it is set now
+(an undervolt or a clock offset from before), a full load can show that:
+the screen can freeze, the driver can reset, the PC can lock up. Running
+outside factory settings is at your own risk.</p>
+</blockquote>
+<p><img src="../images/burner-efficiency.png"
+alt="The Find best efficiency page" /></p>
+<p><em>Step by step.</em></p>
+<ol type="1">
+<li>Open <strong>Best efficiency</strong>. The page shows the rows it
+will test: from the lower of <em>the limit now</em> and <em>the factory
+limit</em> down to the card's own lowest power limit, about six
+rows.</li>
+<li>Tick <strong>I have saved my work...</strong>, press <strong>Start
+the search...</strong>, read the warning, confirm (Cancel is the
+default). No number has to be typed: this search only lowers.</li>
+<li><strong>Every row runs</strong> - this is a table, not a hunt for a
+failure. Each row shows the speed (GFLOPS), the power the card drew (W)
+and the work per watt.</li>
+<li>SRS suggests the row with <strong>the most work per watt</strong>
+among the rows that kept <strong>90 %</strong> of the first row's speed.
+The suggestion gets the same final check, and the card ends on the
+values it had before.</li>
+</ol>
+<p><img src="../images/burner-efficiency-result.png"
+alt="The efficiency table and its suggestion" /></p>
+<p><em>What the result says.</em></p>
+<table>
+<thead>
+<tr>
+<th>Result</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><em>Suggested: power limit 250 W (checked ...)</em> with the
+numbers</td>
+<td>The best row; the numbers compare it with the first row</td>
+</tr>
+<tr>
+<td><em>No suggestion: no lower power limit kept 90 % of the
+speed</em></td>
+<td>Every lower limit was too slow for the share you asked for</td>
+</tr>
+<tr>
+<td><em>No suggestion: no lower power limit did more work per
+watt</em></td>
+<td>The card draws the same anyway: nothing to gain</td>
+</tr>
+<tr>
+<td><em>No suggestion: a row failed ...</em></td>
+<td>A row found wrong results or a reset. Lowering power does not cause
+that: the card is not stable as it is set now. Check its voltage and
+clock offsets</td>
+</tr>
+<tr>
+<td><em>No suggestion: ... a table that is not whole</em></td>
+<td>Stopped, or ended without a verdict. A half table gives no
+suggestion, not even a partial one</td>
+</tr>
+</tbody>
+</table>
+<p><em>A card whose power limit is above factory</em> (another program
+raised it): the table starts at the <strong>factory</strong> limit, not
+at the higher one. At the end the card is put back on the limit it had -
+that is "back to how it was", not a suggestion.</p>
+<p><em>Options (Find best efficiency).</em></p>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Default</th>
+<th>What</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Seconds per step</td>
+<td>60</td>
+<td>GPU Burnin's load in every row</td>
+</tr>
+<tr>
+<td>Final check (minutes)</td>
+<td>10</td>
+<td>The suggestion's final check. 0 = none: <em>not checked</em></td>
+</tr>
+<tr>
+<td>First power limit</td>
+<td>the lower of the limit now and the factory limit</td>
+<td>Never higher than that</td>
+</tr>
+<tr>
+<td>Last power limit</td>
+<td>the card's lowest power limit</td>
+<td>Never lower than that</td>
+</tr>
+<tr>
+<td>Step, share of speed to keep</td>
+<td>a fifth of the way; 90 %</td>
+<td>Command line only: <code>--step</code> (5 to 200 W),
+<code>--keep</code> (50 to 100)</td>
+</tr>
+</tbody>
+</table>
+<p><em>From the command line:</em>
+<code>sysreport-search burner search efficiency --plan</code>, then
+<code>burner search efficiency</code>. It prints the table at the end. A
+card that reports no power draw is not searched (work per watt cannot be
+measured).</p>
+<p><em>Results as profiles.</em> Both searches keep a result like the
+undervolt's. <strong>Import a search result...</strong> on the Profiles
+page (<code>burner profile import-result RUN</code>) makes a profile
+that sets <strong>only the value the search found</strong> - the clock
+offset, or the power limit - and is <em>checked</em> only when the final
+check passed. A power-limit result is imported only when it is at or
+below the factory power limit <strong>of the card itself</strong>, read
+from the card at that moment.</p>
 <p><strong>What SRS does and does not do here.</strong></p>
 <ul>
 <li>The window <strong>reads</strong> the kernel's files, asks the GPU
@@ -6662,10 +7039,12 @@ change; the service checks everything again.</li>
 agreement (<code>~/.config/srs/SRSDEF.ini</code>), before a change a
 copy of LACT's settings file
 (<code>~/.local/share/srs/lact-backups/</code>, only when it differs
-from the last copy), and for <em>Find a safe undervolt</em> its run
-records, the marker and the lock in <code>~/.local/state/srs/</code> and
-its result records in <code>~/.local/share/srs/burner-results/</code>.
-<em>How it was</em> and the tuning session are kept by the GPU service
+from the last copy), and for the searches (<em>Find a safe
+undervolt</em>, <em>Find a safe overclock</em>, <em>Find best
+efficiency</em>) their run records, the marker and the lock in
+<code>~/.local/state/srs/</code> and its result records in
+<code>~/.local/share/srs/burner-results/</code>. <em>How it was</em> and
+the tuning session are kept by the GPU service
 (<code>/var/lib/srs-burnerd</code>); the file
 <code>~/.local/state/srs/burner-start-*.txt</code> of earlier 3.0 builds
 is not used any more.</li>
@@ -6706,10 +7085,11 @@ label only) and how it was <strong>checked</strong>. Each profile is a
 small file of yours in <code>~/.config/srs/gpu-profiles/</code>. Nothing
 on the card changes until you apply one, and a value a profile does not
 name stays as the card has it. <strong>Checked</strong> means: the
-profile came from a <em>Find a safe undervolt</em> result whose final
-check passed, and the list shows how. It is a mark in a file of yours -
-SRS cannot tell whether the file was edited afterwards. The list shows
-up to 200 profiles and says so when the folder holds more.</p>
+profile came from a search result (<em>Find a safe undervolt</em>,
+<em>Find a safe overclock</em> or <em>Find best efficiency</em>) whose
+final check passed, and the list shows how. It is a mark in a file of
+yours - SRS cannot tell whether the file was edited afterwards. The list
+shows up to 200 profiles and says so when the folder holds more.</p>
 <table>
 <thead>
 <tr>
@@ -6741,12 +7121,14 @@ the typed number). <em>Not checked</em></td>
 </tr>
 <tr>
 <td><strong>Import a search result...</strong></td>
-<td>A <strong>Find a safe undervolt</strong> result becomes a profile.
-It shows exactly what it sets - <strong>only the value the search
-found</strong>; the other values the card had during the search (for
-example a power limit LACT had raised) are <strong>not</strong> taken.
-<em>Checked</em> when the search's final check passed. A result that
-names another value than the voltage offset is refused</td>
+<td>A search result (<strong>Find a safe undervolt</strong>,
+<strong>Find a safe overclock</strong>, <strong>Find best
+efficiency</strong>) becomes a profile. It shows exactly what it sets -
+<strong>only the value the search found</strong>; the other values the
+card had during the search (for example a power limit LACT had raised)
+are <strong>not</strong> taken. <em>Checked</em> when the search's final
+check passed. A result that names another value than the voltage offset
+is refused</td>
 </tr>
 <tr>
 <td><strong>Rename...</strong>, the tier list,
@@ -6905,25 +7287,25 @@ off first), <code>import-result RUN</code>, <code>apply NAME</code>,
 <code>burner startup status | on NAME | off</code> (<a
 href="#cli-reference--burner---srs-burner-gpu-tuning">CLI
 reference</a>).</p>
-<p><strong>Not in this build yet:</strong> the other searches (<em>Find
-a safe overclock</em>, <em>Find best VRAM speed</em>, <em>Find best
-efficiency</em>), the fan curve, NVIDIA changes. They come in later 3.0
-builds.</p>
+<p><strong>Not in this build yet:</strong> the search for the best
+video-memory speed (<em>Find best VRAM speed</em>), the fan curve,
+NVIDIA changes. They come in later 3.0 builds.</p>
 <p><strong>Glossary for this page:</strong> <em>agreement</em>,
 <em>autostart entry</em>, <em>badge (modified from stock)</em>,
 <em>ceiling</em>, <em>checked / not checked</em>, <em>factory power
 limit</em>, <em>final check</em>, <em>floor</em>, <em>hotspot
 temperature</em>, <em>how it was</em>, <em>LACT gate</em>, <em>LACT
 fingerprint</em>, <em>limits file</em>, <em>marker</em>, <em>no
-verdict</em>, <em>partial suggestion</em>, <em>profile</em>, <em>quiet
-wait</em>, <em>rated limit</em>, <em>read-back</em>, <em>reset
-watch</em>, <em>run record / result record</em>, <em>safety margin</em>,
-<em>Save for LACT</em>, <em>search</em>, <em>staged change</em>,
-<em>start values</em>, <em>start-up profile</em>, <em>step</em>,
-<em>step that never finished</em>, <em>suggested floor</em>,
+verdict</em>, <em>partial suggestion</em>, <em>pause at the suggested
+cap</em>, <em>profile</em>, <em>quiet wait</em>, <em>rated limit</em>,
+<em>read-back</em>, <em>reset watch</em>, <em>run record / result
+record</em>, <em>safety margin</em>, <em>Save for LACT</em>,
+<em>search</em>, <em>speed drop</em>, <em>staged change</em>, <em>start
+values</em>, <em>start-up profile</em>, <em>step</em>, <em>step that
+never finished</em>, <em>suggested cap</em>, <em>suggested floor</em>,
 <em>tier</em>, <em>tuning session</em>, <em>typed confirmation</em>,
-<em>unclean shutdown</em>, <em>write order</em>, <em>srs-burnerd</em> -
-see the <a href="#glossary">Glossary</a>.</p>
+<em>unclean shutdown</em>, <em>work per watt</em>, <em>write order</em>,
+<em>srs-burnerd</em> - see the <a href="#glossary">Glossary</a>.</p>
 <p><strong>Tested on made-up cards and one real card read-only.</strong>
 I built and tested this page and the service with made-up system files,
 a made-up amdgpu driver that behaves like the real one and records every
@@ -6943,23 +7325,34 @@ each search gave the expected suggestion), one short search ran the real
 GPU Burnin on lavapipe (a renderer that runs on the CPU), and the page
 ran under a virtual display. It has <strong>never searched a real
 card</strong> yet: the first real search (a short one, 0 to −60 mV with
-30 s steps) is a check I still have to do. <strong>Profiles, Save for
-LACT, the import from Tux Burner and the start-up profile</strong> were
-tested the same way, on the made-up card only: the start-up profile's
-guards with the service's test build stopped cleanly, killed, restarted
-and started in a new made-up boot, with made-up kernel reset reports and
-a made-up LACT running or set to start; the Tux Burner import with
-made-up files in Tux Burner's shape. A real start-up apply after a real
-login, a real LACT importing a file SRS wrote, and real Tux Burner
-profiles are still to be checked. Also still to be checked on a real PC:
-that a normal shutdown is seen as clean (otherwise the start-up profile
-would turn itself off after every shutdown that followed a change), when
-the autostart entry really runs on KDE Plasma and GNOME, that the
-kernel's GPU reset reports reach the service, and what the driver leaves
-on the card after a reset. Other AMD generations, NVIDIA, Intel and
-laptops with two graphics cards may show something odd or have bugs; if
-you see it, please open an issue with what the page showed and which
-card it was.</p>
+30 s steps) is a check I still have to do. <strong>Find a safe overclock
+and Find best efficiency</strong> were tested on the made-up card only,
+with a stand-in for GPU Burnin that reports the speeds and the power
+draw the test asks for (a faster clock with a lower speed, the pause and
+its typed number, Stop, a reset and a killed search during the pause, a
+failing row) and both pages under a virtual display. <strong>No real
+graphics card was loaded or changed for them, and the real GPU Burnin
+was not run in these searches at all</strong> - not even on a software
+renderer. So these are still to be checked on a real card: that the
+speed GPU Burnin reports is steady enough for the 2 % rule (if it is
+not, the search ends too early - never too late), the power the card
+reports while it is loaded, and how a real card behaves at and above
++500 MHz. <strong>Profiles, Save for LACT, the import from Tux Burner
+and the start-up profile</strong> were tested the same way, on the
+made-up card only: the start-up profile's guards with the service's test
+build stopped cleanly, killed, restarted and started in a new made-up
+boot, with made-up kernel reset reports and a made-up LACT running or
+set to start; the Tux Burner import with made-up files in Tux Burner's
+shape. A real start-up apply after a real login, a real LACT importing a
+file SRS wrote, and real Tux Burner profiles are still to be checked.
+Also still to be checked on a real PC: that a normal shutdown is seen as
+clean (otherwise the start-up profile would turn itself off after every
+shutdown that followed a change), when the autostart entry really runs
+on KDE Plasma and GNOME, that the kernel's GPU reset reports reach the
+service, and what the driver leaves on the card after a reset. Other AMD
+generations, NVIDIA, Intel and laptops with two graphics cards may show
+something odd or have bugs; if you see it, please open an issue with
+what the page showed and which card it was.</p>
 <h2 id="user-guide--10-options">10. Options</h2>
 <p><strong>Menu -&gt; Options</strong> (in the main window's menu, the
 classic Menu and the tray's SRS Menu). All are saved in
@@ -7779,7 +8172,8 @@ restart).</td>
 </tr>
 <tr>
 <td><code>~/.local/state/srs/burner-runs/</code></td>
-<td><strong>Find a safe undervolt</strong> (3.0, <a
+<td><strong>Find a safe undervolt</strong>, <strong>Find a safe
+overclock</strong>, <strong>Find best efficiency</strong> (3.0, <a
 href="#user-guide--923-srs-burner-gpu-tuning">9.23</a>): each search's run record
 (<code>RUN.json</code>, every step), its event log
 (<code>RUN.jsonl</code>) and GPU Burnin's messages
@@ -34904,14 +35298,25 @@ safe undervolt</strong> page (3.0;
 <code>sysreport-search burner search undervolt</code>) tests one voltage
 offset after another with GPU Burnin through that service and suggests
 the deepest value that passed plus a 20 mV margin - it can crash the PC
-or the graphics driver, so save your work first. The report does not
-show searches; <code>burner history</code> lists them. Its
-<strong>Profiles</strong> page (3.0; <code>burner profile ...</code>,
-<code>burner startup ...</code>) keeps named sets of values, applies one
-through Try a setting's warnings, saves one for LACT as a new file of
-SRS's own (never LACT's file), imports Tux Burner's saved AMD profiles,
-and can choose one checked profile to be applied once after each login -
-the start-up profile, off by default; this report shows it.)</p>
+or the graphics driver, so save your work first. Its <strong>Find a safe
+overclock</strong> page (3.0; tab <em>Safe overclock</em>;
+<code>burner search overclock</code>) does the same upward on the core
+clock offset: only the clock is changed (never the power limit, never
+the voltage), a step that is slower than the one before ends it, and
+before the first value above +500 MHz it pauses until you type a number
+- it can crash the PC too, and overclocking can void a card's warranty.
+Its <strong>Find best efficiency</strong> page (3.0; tab <em>Best
+efficiency</em>; <code>burner search efficiency</code>) tests a few
+lower power limits - never one above the limit the card has or its
+factory limit - and suggests the one with the most work per watt. The
+report does not show searches; <code>burner history</code> lists them.
+Its <strong>Profiles</strong> page (3.0;
+<code>burner profile ...</code>, <code>burner startup ...</code>) keeps
+named sets of values, applies one through Try a setting's warnings,
+saves one for LACT as a new file of SRS's own (never LACT's file),
+imports Tux Burner's saved AMD profiles, and can choose one checked
+profile to be applied once after each login - the start-up profile, off
+by default; this report shows it.)</p>
 <p>Open it: <strong>Benchmarks &amp; Stress -&gt; SRS Burner (GPU
 Tuning) -&gt; Report</strong> (the tab right after Stress &amp; Burnin;
 it opens on Try a setting), Menu -&gt; Benchmarks &amp; Stress -&gt;
@@ -35152,7 +35557,18 @@ down without shutting down after SRS had changed a graphics card</td>
 <tr>
 <td><strong>Search</strong></td>
 <td>Orange <em>running (RUN, process N)</em>: a search (Find a safe
-undervolt) holds the card until it ends</td>
+undervolt, Find a safe overclock or Find best efficiency) holds the card
+until it ends</td>
+</tr>
+<tr>
+<td><strong>Last Overclock Search</strong>, <strong>Last Efficiency
+Search</strong></td>
+<td>As <em>Last Search</em> below, for the other two searches: each
+keeps its own note of a step that never finished. Red <em>did not
+finish: the step at +500 MHz was running ... the next search stops below
+it</em> (an overclock search stops one step <strong>below</strong> its
+note). <code>burner search forget-crash overclock</code> (or
+<code>efficiency</code>) forgets it</td>
 </tr>
 <tr>
 <td><strong>Last Search</strong></td>
@@ -38693,7 +39109,10 @@ sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset 
 sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]
 sysreport-search burner events [--pci ADDR] [--json]                               (3.0)
 sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--confirm to=MV] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
-sysreport-search burner search stop | forget-crash [--pci ADDR] [--yes]           (3.0)
+sysreport-search burner search overclock [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--margin MHZ] [--drop PCT] [--seconds N] [--final-check S] [--plan] [--yes] [--events]   (3.0)
+sysreport-search burner search efficiency [--pci ADDR] [--start W] [--step W] [--to W] [--keep PCT] [--seconds N] [--final-check S] [--plan] [--yes] [--events]   (3.0)
+sysreport-search burner search continue --confirm to=MHZ | --no                   (3.0)
+sysreport-search burner search stop | forget-crash [undervolt|overclock|efficiency] [--pci ADDR] [--yes]           (3.0)
 sysreport-search burner history [--json]                                           (3.0)
 sysreport-search cuda-toolkit [--check|--install|--ask-again|--never-ask]
 sysreport-search update-lists [--list] [--yes]
@@ -38830,6 +39249,15 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         Find a safe undervolt: the voltage offset step by step through SRS&#39;s GPU service, GPU Burnin at every
         step, stop at the first failure, suggestion = deepest pass + 20 mV margin (never past -110 mV), final
         check, the card ends on its start values. CAN CRASH THE PC OR THE DRIVER: save your work first
+  burner search overclock [--start MHZ] [--step MHZ] [--to MHZ] [--margin MHZ] [--drop PCT] [...]
+        Find a safe overclock: the core clock offset up in 25 MHz steps, ONLY the clock (never the power limit,
+        never the voltage); ends at the first failure or when a step is slower than the one before; PAUSES at
+        the suggested cap (+500 MHz) until its last value is typed then (search continue). CAN CRASH THE PC
+  burner search efficiency [--start W] [--step W] [--to W] [--keep PCT] [...]
+        Find best efficiency: a table of LOWER power limits (never above the limit now or the factory limit),
+        the best work per watt that keeps 90 % of the speed; SRS never suggests more power
+  burner search continue --confirm to=MHZ | --no
+        answer the pause of a running overclock search
   burner history [--json]
         the searches that ran, newest first; only reads
   cuda-toolkit [--check|--install|--ask-again|--never-ask]
@@ -39330,8 +39758,15 @@ sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [
                                          [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C]
                                          [--override-lact] [--confirm to=MV] [--without-service-watch]
                                          [--plan] [--yes] [--events]
+sysreport-search burner search overclock [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--margin MHZ] [--drop PCT]
+                                         [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend B]
+                                         [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]
+sysreport-search burner search efficiency [--pci ADDR] [--start W] [--step W] [--to W] [--keep PCT]
+                                         [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend B]
+                                         [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]
+sysreport-search burner search continue --confirm to=MHZ | --no
 sysreport-search burner search stop
-sysreport-search burner search forget-crash [--pci ADDR] [--yes]
+sysreport-search burner search forget-crash [undervolt|overclock|efficiency] [--pci ADDR] [--yes]
 sysreport-search burner history [--json]
 sysreport-search burner profile list [--json] | show NAME [--json]
 sysreport-search burner profile save NAME --from-card | [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W]
@@ -39388,15 +39823,17 @@ and only the window and a search open a tuning session) and reads LACT's
 settings file. It never changes a clock, a voltage, a power limit or a
 fan and never contacts LACT's service. The commands that change a
 setting are <code>burner apply</code>, <code>burner restore</code>,
-<code>burner search undervolt</code>, <code>burner profile apply</code>
+<code>burner search undervolt</code>,
+<code>burner search overclock</code>,
+<code>burner search efficiency</code>, <code>burner profile apply</code>
 and - after login, once per boot - <code>burner startup run</code>
-(below). The other searches (<code>auto-oc</code>,
-<code>efficiency</code>) come in later 3.0 builds and answer "not in
-this build" (exit 2) until then. (<code>auto-uv</code> is now
-<code>burner search undervolt</code> and <code>export-lact</code> is
-<code>burner profile save-for-lact</code>; the old names still answer
-"not in this build".) (2.6 and 2.7 asked Tux Burner's service here; 3.0
-no longer does.)</p>
+(below). No search raises the power limit or the voltage.
+(<code>auto-uv</code> is now <code>burner search undervolt</code>,
+<code>auto-oc</code> is <code>burner search overclock</code>,
+<code>efficiency</code> is <code>burner search efficiency</code> and
+<code>export-lact</code> is <code>burner profile save-for-lact</code>;
+the old names answer "not in this build" and name the new one.) (2.6 and
+2.7 asked Tux Burner's service here; 3.0 no longer does.)</p>
 <p><strong>Inside a Flatpak or a strict snap</strong> (the sandbox
 notice, User Guide 6.16) SRS does not use its GPU service: it is a root
 service outside the sandbox, and neither package contains it.
@@ -40300,6 +40737,192 @@ Final check, load 1 of 10: -30 mV, 60 s of GPU Burnin ...
 Result: suggested -30 mV (checked); deepest value that passed -50 mV; ended at the first failure
 $ sysreport-search burner history</code></pre>
 <h4
+id="cli-reference--burner-search-overclock---find-a-safe-overclock-30"><code>burner search overclock</code>
+- Find a safe overclock (3.0)</h4>
+<p><strong>In plain words:</strong> the same search as
+<code>burner search undervolt</code>, upward on the <strong>core clock
+offset</strong>: 25 MHz more at every step, GPU Burnin at every step,
+until a step fails <strong>or the card gets slower instead of
+faster</strong>. Then the last value that passed, minus a 50 MHz margin,
+gets a final check, and the card ends on the values it had.</p>
+<blockquote>
+<p><strong>It can crash the PC or the graphics driver, and overclocking
+can shorten the card's life and void its warranty.</strong> Save your
+work first. The warning is printed before every search.</p>
+</blockquote>
+<p><strong>What it never does:</strong> it changes ONLY the clock
+offset. It never raises the power limit, never raises the voltage (it
+sends neither), and SRS never suggests more power.</p>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Default</th>
+<th>What</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--start MHZ</code></td>
+<td>the card's offset now, or 0</td>
+<td>The first value (never below 0)</td>
+</tr>
+<tr>
+<td><code>--step MHZ</code></td>
+<td>25</td>
+<td>10 to 100</td>
+</tr>
+<tr>
+<td><code>--to MHZ</code></td>
+<td>the service's clock ceiling (+1000 MHz)</td>
+<td>The last value the search may reach; also the number typed at the
+pause</td>
+</tr>
+<tr>
+<td><code>--margin MHZ</code></td>
+<td>50</td>
+<td>25 to 200; the suggestion is this much below the highest value that
+passed</td>
+</tr>
+<tr>
+<td><code>--drop PCT</code></td>
+<td>2</td>
+<td>1 to 10: a step this much slower than the step before ends the
+search (<code>speed-drop</code>); so does a step twice that much slower
+than the fastest step so far</td>
+</tr>
+<tr>
+<td>the others</td>
+<td></td>
+<td><code>--seconds</code>, <code>--final-check</code>,
+<code>--final-load</code>, <code>--final-pause</code>,
+<code>--backend</code>, <code>--limit</code>,
+<code>--override-lact</code>, <code>--without-service-watch</code>,
+<code>--plan</code>, <code>--yes</code>, <code>--events</code>,
+<code>--pci</code>: as for the undervolt</td>
+</tr>
+</tbody>
+</table>
+<p><code>--confirm</code> is <strong>not</strong> taken (exit 2): see
+the pause.</p>
+<p><strong>The pause at the suggested cap (+500 MHz).</strong> Before
+the first value above +500 MHz the search stops, keeps the card on the
+last value that passed (with its marker on disk, its session's heartbeat
+going and both reset watches read) and asks for a <strong>typed number:
+its own last value</strong>. This is the typed confirmation <em>Try a
+setting</em> asks for a clock offset above the cap.</p>
+<ul>
+<li>On a terminal it asks there: type the number, or press Enter to end
+the search at the cap.</li>
+<li>From another terminal, or for a search started with
+<code>--events</code> or without a terminal:
+<code>burner search continue --confirm to=MHZ</code> (the number), or
+<code>burner search continue --no</code>.</li>
+<li><strong>Nothing given before the pause answers it</strong>: not
+<code>--yes</code>, no option, no file that was there before.</li>
+<li>No answer in 10 minutes: the search ends at the cap (ending
+<code>cap</code>), with the suggestion from the values up to there and
+its final check. Exit 0 when that gave a suggestion.</li>
+<li>A GPU reset while it waits is a failure of the value the card waited
+on.</li>
+<li>A value above the cap is sent to SRS's GPU service only after the
+number was typed, and the service itself refuses one without that
+mark.</li>
+</ul>
+<p>A suggestion above +500 MHz exists only after that typed number. The
+run and result records say so (<code>past_cap_confirmed</code>), and a
+profile made of it still asks for <code>--confirm clock=MHZ</code> when
+applied, cannot be the start-up profile and cannot be saved for
+LACT.</p>
+<p>New words in the records and events: failure <code>speed-drop</code>
+(a failure: the search ends, the suggestion comes from the values before
+it), <code>no-speed</code> (no verdict: the step test reported no
+speed); ending <code>cap</code>; events <code>pause</code>
+(<code>value</code>, <code>to</code>, <code>cap</code>,
+<code>wait_s</code>) and <code>pause_end</code>
+(<code>confirmed</code>).</p>
+<h4
+id="cli-reference--burner-search-efficiency---find-best-efficiency-30"><code>burner search efficiency</code>
+- Find best efficiency (3.0)</h4>
+<p><strong>In plain words:</strong> a table, not a hunt for a failure.
+SRS sets a few <strong>lower</strong> power limits, loads the card with
+GPU Burnin at each, measures the speed and the power the card draws, and
+suggests the limit that did <strong>the most work per watt</strong>
+while keeping 90 % of the first row's speed.</p>
+<p><strong>It only lowers the power limit.</strong> Every value is at or
+below both the limit the card has now and its factory limit. SRS never
+suggests more power. Nothing else is changed. No typed number is needed;
+<code>--confirm</code> and <code>--margin</code> are refused (exit
+2).</p>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Default</th>
+<th>What</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--start W</code></td>
+<td>the lower of the limit now and the factory limit</td>
+<td>A higher value is refused</td>
+</tr>
+<tr>
+<td><code>--to W</code></td>
+<td>the card's lowest power limit</td>
+<td>A lower value is refused</td>
+</tr>
+<tr>
+<td><code>--step W</code></td>
+<td>a fifth of the way (about six rows)</td>
+<td>5 to 200</td>
+</tr>
+<tr>
+<td><code>--keep PCT</code></td>
+<td>90</td>
+<td>50 to 100: the share of the first row's speed a suggestion must
+keep</td>
+</tr>
+<tr>
+<td>the others</td>
+<td></td>
+<td>as for the undervolt</td>
+</tr>
+</tbody>
+</table>
+<p>Every row runs. A row that fails (wrong results, a reset, ...) ends
+the search with <strong>no suggestion</strong>: lowering power does not
+make a card unstable, so the card is not stable as it is set now. Stop
+or a no-verdict ending gives no suggestion and no partial one.
+<code>no-power</code> = a row without a power reading (no verdict). A
+card that reports no power draw, or no factory power limit, is not
+searched (exit 2). At the end the text shows the table (power limit,
+GFLOPS, watts drawn, GFLOPS per watt, share of full speed).</p>
+<p>If the card's limit was above factory when the search began, the
+session's return puts that limit back at the end. That is the card's own
+start value, not a suggestion; it may read up to one percent step lower,
+as the driver keeps such limits.</p>
+<h4
+id="cli-reference--burner-search-continue---answer-the-pause-of-an-overclock-search-30"><code>burner search continue</code>
+- answer the pause of an overclock search (3.0)</h4>
+<p><code>burner search continue --confirm to=MHZ</code> confirms going
+past the suggested cap for the search that is waiting now (MHZ must be
+that search's last value: the command checks it, and so does the
+search). <code>burner search continue --no</code> ends it at the cap.
+Exit 0 = the answer was handed to the search; 1 = no search is waiting,
+or the number does not match (nothing is confirmed then). The answer is
+a small file for that one run in
+<code>~/.local/state/srs/burner-runs/</code>, read once by the
+search.</p>
+<h4
+id="cli-reference--burner-search-forget-crash-undervoltoverclockefficiency"><code>burner search forget-crash [undervolt|overclock|efficiency]</code></h4>
+<p>Each search keeps its own note of a step that never finished. Without
+a word, every search that has a note is shown and asked about in turn;
+with a word, only that one. An overclock search stops one step
+<strong>below</strong> its note, an undervolt or efficiency search one
+step above.</p>
+<h4
 id="cli-reference--burner-history---the-searches-that-ran-30"><code>burner history</code>
 - the searches that ran (3.0)</h4>
 <p>Lists the run records, newest first: when, which kind, which card,
@@ -40364,7 +40987,11 @@ window has no such button</td>
 </tr>
 <tr>
 <td><code>import-result RUN|FILE</code></td>
-<td>A Find a safe undervolt <strong>result record</strong>
+<td>A search's <strong>result record</strong> (Find a safe undervolt,
+Find a safe overclock, Find best efficiency; only the value that search
+finds - a clock offset above +500 MHz only when its record says the
+number was typed at the pause, a power limit only at or below the card's
+own factory limit)
 (<code>~/.local/share/srs/burner-results/RUN.json</code>;
 <code>burner history</code> names the runs) becomes a profile with
 <strong>only the value the search found</strong>
@@ -40566,7 +41193,13 @@ $ sysreport-search burner restore start
 $ sysreport-search burner events --json
 $ sysreport-search burner search undervolt --plan
 $ sysreport-search burner search undervolt --seconds 30 --to -60 --final-check 0
+$ sysreport-search burner search overclock --plan
+$ sysreport-search burner search overclock --to 400
+$ sysreport-search burner search continue --confirm to=1000
+$ sysreport-search burner search efficiency --plan
+$ sysreport-search burner search efficiency --keep 85
 $ sysreport-search burner search stop
+$ sysreport-search burner search forget-crash overclock
 $ sysreport-search burner history
 $ sysreport-search burner profile import-result undervolt-20261125-101010-w1 --name &quot;uv found&quot;
 $ sysreport-search burner profile apply &quot;uv found&quot;
@@ -40587,7 +41220,14 @@ card after a reset.</p>
 <p><code>burner search</code> was tested on a made-up card with a
 scripted stand-in for GPU Burnin (every way a step can end) and one
 short search with the real GPU Burnin on lavapipe; it has never searched
-a real card yet.</p>
+a real card yet. <code>burner search overclock</code> and
+<code>burner search efficiency</code> were tested on the made-up card
+only, with a stand-in for GPU Burnin that reports made-up speeds and
+power draws; the real GPU Burnin was not run in them at all (not even on
+a software renderer), and they have never searched a real card. Whether
+real speed readings are steady enough for the 2 % speed rule is still to
+be checked (if they are not, the search ends too early, never too
+late).</p>
 <p>Built and tested with made-up files, srs-burnerd's test build on a
 made-up amdgpu driver that records every write, and a fake service
 (<code>agree</code>, <code>apply</code> and <code>restore</code> also on
@@ -43115,13 +43755,14 @@ lot of power under full load. <em>See: <a
 href="#sections-processors">processors</a>, <a
 href="#sections-tools">tools</a>.</em></li>
 <li><strong>Axis runner</strong> - the part of SRS that runs a search
-(<em>Find a safe undervolt</em>): it plans the values, sets each one
+(<em>Find a safe undervolt</em>, <em>Find a safe overclock</em>,
+<em>Find best efficiency</em>): it plans the values, sets each one
 through SRS's GPU service, starts GPU Burnin for it, judges the step and
 suggests a value. It is its own program
 (<code>sysreport-search burner search ...</code>), so the window can be
 closed during a search. An <em>axis</em> is the one value a search
-changes: the voltage offset now; the core clock and the memory clock
-later. <em>See: <a
+changes: the voltage offset, the core clock offset or the power limit;
+the memory clock later. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
@@ -43266,13 +43907,14 @@ href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
 <li><strong>Checked / not checked</strong> - how SRS Burner marks a
-<em>profile</em>. <em>Checked</em>: it came from a Find a safe undervolt
-result whose <em>final check</em> passed, and SRS shows how (the test,
-the seconds per step, the margin). <em>Not checked</em>: typed by hand,
-saved from the card, or imported from Tux Burner. Only a checked profile
-can be a <em>start-up profile</em>. The mark is kept in the profile's
-file, which is yours: SRS cannot tell whether it was edited afterwards,
-and no test proves a value stable in every program. <em>See: <a
+<em>profile</em>. <em>Checked</em>: it came from a search result (Find a
+safe undervolt, Find a safe overclock, Find best efficiency) whose
+<em>final check</em> passed, and SRS shows how (the test, the seconds
+per step, the margin). <em>Not checked</em>: typed by hand, saved from
+the card, or imported from Tux Burner. Only a checked profile can be a
+<em>start-up profile</em>. The mark is kept in the profile's file, which
+is yours: SRS cannot tell whether it was edited afterwards, and no test
+proves a value stable in every program. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
@@ -43747,11 +44389,32 @@ could not pin on this card or a restart of the GPU service. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
+<li><strong>Find a safe overclock</strong> - SRS Burner's search for the
+highest core clock offset your card takes: 25 MHz more at every step,
+GPU Burnin at every step, stop at the first failure or at a <em>speed
+drop</em>, suggestion = highest value that passed minus the safety
+margin (50 MHz). It changes only the clock offset - never the power
+limit, never the voltage - and it stops at the <em>suggested cap</em>
+(+500 MHz) until you type a number (see <em>pause at the suggested
+cap</em>). It can crash the PC or the graphics driver, and overclocking
+can void a card's warranty: save your work first. <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>Find a safe undervolt</strong> - SRS Burner's search for the
 deepest voltage offset your card takes: step by step, GPU Burnin at
 every step, stop at the first failure, suggestion = deepest value that
 passed + the safety margin, never deeper than -110 mV. It can crash the
 PC or the graphics driver: save your work first. <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
+<li><strong>Find best efficiency</strong> - SRS Burner's table of a few
+lower power limits: at each, GPU Burnin's speed and the watts the card
+draws, and the <em>work per watt</em>. SRS suggests the limit with the
+most work per watt that keeps 90 % of the speed. It only lowers the
+power limit - never above the limit the card has, never above its
+factory limit - and SRS never suggests more power. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
@@ -44681,6 +45344,16 @@ href="#sections-storage">storage</a>.</em></li>
 <li><strong>PCH (Platform Controller Hub)</strong> - Intel's chipset;
 PCH temperature inputs on a Super I/O read 0 on AMD boards. <em>See: <a
 href="#sections-sensors">sensors</a>.</em></li>
+<li><strong>Pause at the suggested cap</strong> - what <em>Find a safe
+overclock</em> does before its first value above +500 MHz: it stops,
+keeps the card on the last value that passed, and goes on only when you
+type the search's last value then (in the window's dialog, on its
+terminal, or with <code>burner search continue</code>). Nothing done
+before the pause answers it. With no answer in 10 minutes the search
+ends there, with its suggestion. <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>PCI address</strong> - a device's location written as
 domain<span class="emoji" data-emoji="bus">🚌</span>device.function, for
 example 0000:03:00.0. <em>See: <a
@@ -45069,8 +45742,9 @@ extra data such as temperature history and error recovery limits.
 move data between memory areas without using the 3D engine. <em>See: <a
 href="#sections-graphics">graphics</a>.</em></li>
 <li><strong>Search</strong> - SRS trying one value after another on your
-card, with a stress test at each, until one fails. See <em>Find a safe
-undervolt</em>. <em>See: <a
+card, with a stress test at each: until one fails (<em>Find a safe
+undervolt</em>, <em>Find a safe overclock</em>), or to compare them
+(<em>Find best efficiency</em>). <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
@@ -45182,6 +45856,15 @@ href="#sections-srs-items">srs-items</a>.</em></li>
 <li><strong>spd5118</strong> - the SPD hub chip on DDR5 sticks, and its
 Linux driver; it also provides a temperature sensor. <em>See: <a
 href="#sections-machine">machine</a>.</em></li>
+<li><strong>Speed drop</strong> - a step of <em>Find a safe
+overclock</em> that passes (no wrong results) but is slower than the
+step before by more than 2 %, or more than 4 % slower than the fastest
+step so far. A faster clock with a lower speed means the card is
+stretching its clock or throttling: past its useful point. The search
+ends there; the suggestion comes from the values before it. <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>Speculative execution</strong> - the CPU guessing ahead to
 run faster; flaws in it (Spectre, Meltdown) can leak data and are closed
 by mitigations. <em>See: <a
@@ -45193,8 +45876,8 @@ SPIR-V. <em>See: <a href="#sections-tools">tools</a>.</em></li>
 keeps the Power &amp; Cost history in one. <em>See: <a
 href="#user-guide--611-power--cost">User Guide 6.11</a>.</em></li>
 <li><strong>SRS Burner</strong> - SRS 3.0's own GPU tuning: the SRS
-Burner (GPU Tuning) tab with its Try a setting, Find a safe undervolt
-and Profiles pages and the report,
+Burner (GPU Tuning) tab with its Try a setting, Safe undervolt, Safe
+overclock, Best efficiency and Profiles pages and the report,
 <code>sysreport-search burner ...</code>, and its root service
 <code>srs-burnerd</code>. It replaces Tux Burner. ("Stress &amp; Burnin"
 is a different thing: SRS's stress tests.) <em>See: <a
@@ -45292,8 +45975,10 @@ href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 during which the PC locked up or restarted (or the search was killed),
 or after which the search ended without the card confirmed back on its
 start values (the note then says the search was stopped or ended). SRS
-remembers its value per card; every later search stops one step above it
-until you forget it (<em>Forget this step...</em>,
+remembers its value per card and per search (undervolt, overclock,
+efficiency: each has its own note); every later search of that kind
+stops one step before it (above it for the undervolt, below it for the
+overclock) until you forget it (<em>Forget this step...</em>,
 <code>burner search forget-crash</code>). That value was not proven
 safe. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
@@ -45308,6 +45993,15 @@ the board or card maker and their product built around a chip. <em>See:
 <li><strong>Subvolume</strong> - A btrfs folder tree that can be mounted
 on its own, like a partition inside the filesystem. <em>See: <a
 href="#sections-storage">storage</a>.</em></li>
+<li><strong>Suggested cap</strong> - +500 MHz: the core clock offset
+above which SRS asks for a <em>typed confirmation</em>. Try a setting
+asks for the typed number there, and <em>Find a safe overclock</em>
+pauses there. Clock offsets above it have frozen and reset cards in
+testing. The administrator's <em>ceiling</em> (+1000 MHz by default) is
+the hard limit above it. <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>Suggested floor</strong> - the deepest voltage offset SRS
 ever suggests as a result (-110 mV), also when the administrator lets
 the GPU service go deeper. A search does not go past it by default.
@@ -45726,6 +46420,13 @@ href="#sections-machine">machine</a>.</em></li>
 <li><strong>WPD (Windows Portable Devices)</strong> - the Windows name
 for MTP/PTP devices such as phones and cameras. <em>See: <a
 href="#sections-buses-2">buses-2</a>.</em></li>
+<li><strong>Work per watt</strong> - how much a graphics card computes
+for each watt it draws: GPU Burnin's speed (GFLOPS) divided by the mean
+power draw during the test. <em>Find best efficiency</em> compares it
+across power limits. <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>Wrap-around (counter)</strong> - a counter reaching its
 highest value and starting again from zero, like an odometer; SRS
 unwraps the CPU energy counter. <em>See: <a

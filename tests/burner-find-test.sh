@@ -259,6 +259,11 @@ grep -q "PAUSED at the suggested cap" "$TMP/out.$N" && grep -q "burner search co
 [ ! -e "$RUNS/f$N.pause" ] && [ ! -e "$RUNS/f$N.answer" ] && [ $((t1 - t0)) -ge 3 ] && ok "  ... it waited (3 s here), and left no pause or answer file" || bad "  ... pause files left, or no wait ($((t1 - t0)) s)"
 js "$REC" 'd["past_cap_confirmed"] is False and "suggested cap" in d["summary"]' && ok "  ... the record: not past the cap" || { bad "  ... record"; cat "$REC"; }
 
+fixture; start
+search overclock "" --start 525 --to 550
+expect "a search that would START above the cap (--start +525): it pauses before anything is set, and without the number ends there" 1 cap "" none False
+[ -z "$(swrites)" ] && [ "$(sclk)" = "0Mhz" ] && grep -q '"event":"pause"' "$RUNS/f$N.jsonl" && ok "  ... no clock offset was ever written" || bad "  ... clock writes: $(swrites)"
+
 echo "== the pause answered from another terminal: burner search continue"
 fixture 450; start
 export SRS_TEST_SEARCH_PAUSE_S=30

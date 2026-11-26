@@ -2305,7 +2305,11 @@ int gtr_history(FILE *f, int json)
         fprintf(f, "%-19s  %-10s  %-12s  %-15s  %s\n", "Started", "Search", "Card", "Range", "Result");
         for (i = 0; i < n; i++) {
             char range[40];
-            snprintf(range, sizeof range, "%+d .. %+d mV", r[i].start, r[i].stop);
+            {   /* each search in its own unit: "-30 .. -80 mV", "+0 .. +600 MHz", "290 .. 215 W" */
+                int rax = bs_axis_find(r[i].kind) >= 0 ? bs_axis_find(r[i].kind) : BS_AX_VOLTAGE;
+                char v1[16], v2[16];
+                snprintf(range, sizeof range, "%s .. %s %s", bs_val(rax, r[i].start, v1, sizeof v1), bs_val(rax, r[i].stop, v2, sizeof v2), bs_axes[rax].unit);
+            }
             fprintf(f, "%-19.19s  %-10s  %-12s  %-15s  %s\n", r[i].started, r[i].kind, r[i].card, range, r[i].summary);
         }
         fprintf(f, "\nRun records and logs: %s\n", gtr_runs_dir(d, sizeof d));
