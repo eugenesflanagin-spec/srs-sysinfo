@@ -687,7 +687,7 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     profile's file is gone or has other values. A checked profile made by an earlier 3.0 test build has no
     *checked with* values: it counts as not checked and cannot be a start-up profile. These checks are made by
     SRS's window and command line; SRS's GPU service is unchanged.
-  - **The pause's answer.** The first confirmation stands (a second is refused: "an answer was already sent"),
+  - **The pause's answer.** The first confirmation stands (a second is not sent: "... was already sent (the first one stands)"),
     and a decline always wins over a confirmation the search has not read yet - before, the last answer written
     won while both callers reported success. `burner search continue` now says **Sent**, waits about 3 s for the
     search's own outcome and prints it (exit 1 when the search did the other thing or has not answered yet); the

@@ -6820,19 +6820,20 @@ window can answer (or the wait ends at the cap).</li>
 <code>sysreport-search burner search continue --confirm to=1000</code>
 (the number typed), or <code>... continue --no</code> to end it at the
 cap. It says <strong>Sent</strong>, waits a few seconds for the search's
-own answer and prints it (<em>The search took it: it goes on past the
-suggested cap ...</em>, or <em>The search ends at the suggested cap
-...</em>). If the search has not answered yet it says so; look at the
-search's terminal or page.</li>
+own answer and prints it (<em>The search took the typed number: it goes
+on past the suggested cap ...</em>, or <em>The search ends at the
+suggested cap ...</em>). If the search has not answered yet it says so;
+look at the search's terminal or page.</li>
 <li><strong>The first confirmation stands</strong>: a second one is not
-taken (<em>an answer was already sent</em>). <strong>A decline always
-wins</strong> over a confirmation the search has not read yet (from
-<code>continue --no</code> or <strong>End the search here</strong>). The
-window's dialog says <em>Sent</em> too, and the page then shows what the
-search did. The dialog closes by itself when the search ends.</li>
+taken (<em>... was already sent (the first one stands); this one was not
+sent</em>). <strong>A decline always wins</strong> over a confirmation
+the search has not read yet (from <code>continue --no</code> or
+<strong>End the search here</strong>). The window's dialog says
+<em>Sent</em> too, and the page then shows what the search did. The
+dialog closes by itself when the search ends.</li>
 <li>If the PC locks up, or the search is killed, while it waits, the
 card was on the last value that passed: the note of the step says so
-(<em>... while it waited at the suggested cap with the card on this
+(<em>... while it waited at the suggested cap with the card on that
 value (it had passed its step)</em>), and the next overclock search
 stops one step below that value until you forget it.</li>
 </ul>
@@ -40984,7 +40985,7 @@ its final check. Exit 0 when that gave a suggestion.</li>
 <li>A GPU reset while it waits is a failure of the value the card waited
 on. A search killed (or a lock-up) while it waits leaves a note that
 says so (<em>... while it waited at the suggested cap with the card on
-this value (it had passed its step)</em>); the next overclock search
+that value (it had passed its step)</em>); the next overclock search
 stops one step below that value.</li>
 <li>A value above the cap is sent to SRS's GPU service only after the
 number was typed, and the service itself refuses one without that
@@ -41097,12 +41098,13 @@ past the suggested cap for the search that is waiting now (MHZ must be
 that search's last value: the command checks it, and so does the
 search). <code>burner search continue --no</code> ends it at the cap. It
 says <strong>Sent</strong>, then waits up to about 3 seconds for the
-search's own outcome and prints it (<em>The search took it: it goes on
-past the suggested cap ...</em>, or <em>The search ends at the suggested
-cap ...</em>).</p>
+search's own outcome and prints it (<em>The search took the typed
+number: it goes on past the suggested cap ...</em>, or <em>The search
+ends at the suggested cap ...</em>).</p>
 <ul>
 <li><strong>The first confirmation stands</strong>: a second one is not
-taken ("an answer was already sent").</li>
+taken ("An answer for the search RUN was already sent (the first one
+stands); this one was not sent.").</li>
 <li><strong>A decline always wins</strong> over a confirmation the
 search has not read yet.</li>
 <li>The answer is a small file for that one run in
@@ -41114,9 +41116,10 @@ search's start.</li>
 <p>Exit codes: <strong>0</strong> the search did what was sent;
 <strong>1</strong> no search is waiting, the number does not match
 (nothing is confirmed then), the answer could not be written, the search
-did the other thing, or it has not answered within the wait ("Sent, but
-the search has not answered yet": look at the search's terminal or page,
-or <code>burner history</code>); <strong>2</strong> a wrong option.</p>
+did the other thing, or it has not answered within the wait ("The search
+has not answered yet (it reads answers four times a second). Its
+terminal or page, or burner history, shows what it did.");
+<strong>2</strong> a wrong option.</p>
 <h4
 id="cli-reference--burner-search-forget-crash-undervoltoverclockefficiency"><code>burner search forget-crash [undervolt|overclock|efficiency]</code></h4>
 <p>Each search keeps its own note of a step that never finished. Without

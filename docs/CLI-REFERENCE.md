@@ -1012,7 +1012,7 @@ for a clock offset above the cap.
 - No answer in 10 minutes: the search ends at the cap (ending `cap`), with the suggestion from the values up to
   there and its final check. Exit 0 when that gave a suggestion.
 - A GPU reset while it waits is a failure of the value the card waited on. A search killed (or a lock-up) while it
-  waits leaves a note that says so (*... while it waited at the suggested cap with the card on this value (it had
+  waits leaves a note that says so (*... while it waited at the suggested cap with the card on that value (it had
   passed its step)*); the next overclock search stops one step below that value.
 - A value above the cap is sent to SRS's GPU service only after the number was typed, and the service itself
   refuses one without that mark.
@@ -1072,9 +1072,9 @@ The run record's `plan` has `origin`, `factory_power_w` and `keeps_percent`; the
 `burner search continue --confirm to=MHZ` confirms going past the suggested cap for the search that is waiting now
 (MHZ must be that search's last value: the command checks it, and so does the search). `burner search continue
 --no` ends it at the cap. It says **Sent**, then waits up to about 3 seconds for the search's own outcome and prints
-it (*The search took it: it goes on past the suggested cap ...*, or *The search ends at the suggested cap ...*).
+it (*The search took the typed number: it goes on past the suggested cap ...*, or *The search ends at the suggested cap ...*).
 
-- **The first confirmation stands**: a second one is not taken ("an answer was already sent").
+- **The first confirmation stands**: a second one is not taken ("An answer for the search RUN was already sent (the first one stands); this one was not sent.").
 - **A decline always wins** over a confirmation the search has not read yet.
 - The answer is a small file for that one run in `~/.local/state/srs/burner-runs/` (`RUN.answer` for a
   confirmation, `RUN.decline` for a decline), read once by the search. Left-over pause and answer files are removed
@@ -1082,7 +1082,8 @@ it (*The search took it: it goes on past the suggested cap ...*, or *The search 
 
 Exit codes: **0** the search did what was sent; **1** no search is waiting, the number does not match (nothing is
 confirmed then), the answer could not be written, the search did the other thing, or it has not answered within
-the wait ("Sent, but the search has not answered yet": look at the search's terminal or page, or `burner history`);
+the wait ("The search has not answered yet (it reads answers four times a second). Its terminal or page, or burner
+history, shows what it did.");
 **2** a wrong option.
 
 #### `burner search forget-crash [undervolt|overclock|efficiency]`

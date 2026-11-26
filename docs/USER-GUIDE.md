@@ -3802,14 +3802,14 @@ search never goes past +500 MHz by itself:
   answer (or the wait ends at the cap).
 - From another terminal: `sysreport-search burner search continue --confirm to=1000` (the number typed), or
   `... continue --no` to end it at the cap. It says **Sent**, waits a few seconds for the search's own answer and
-  prints it (*The search took it: it goes on past the suggested cap ...*, or *The search ends at the suggested cap
+  prints it (*The search took the typed number: it goes on past the suggested cap ...*, or *The search ends at the suggested cap
   ...*). If the search has not answered yet it says so; look at the search's terminal or page.
-- **The first confirmation stands**: a second one is not taken (*an answer was already sent*). **A decline always
+- **The first confirmation stands**: a second one is not taken (*... was already sent (the first one stands); this one was not sent*). **A decline always
   wins** over a confirmation the search has not read yet (from `continue --no` or **End the search here**). The
   window's dialog says *Sent* too, and the page then shows what the search did. The dialog closes by itself when the
   search ends.
 - If the PC locks up, or the search is killed, while it waits, the card was on the last value that passed: the note
-  of the step says so (*... while it waited at the suggested cap with the card on this value (it had passed its
+  of the step says so (*... while it waited at the suggested cap with the card on that value (it had passed its
   step)*), and the next overclock search stops one step below that value until you forget it.
 
 **A suggestion above +500 MHz** is only possible when you typed the number at the pause of *that* search. SRS says
