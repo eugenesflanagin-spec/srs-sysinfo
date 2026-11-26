@@ -395,19 +395,80 @@ void bd_write_unlock(void)
     pthread_mutex_unlock(&write_lock);
 }
 
+/* the checks every change begins with (the write lock is held): the agreement and the limits, the tuning session's gate
+   (*gated set once it passed), the quiet wait after a reset, no other GPU service (Tux Burner's, CoreCtrl's helper), the
+   card found among the service's own list, held open, and its identity. 0 = go on; -1 = refused (the answer is in o) */
+static int pre_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o, bd_gates *gt, wr_card *W, bc_card *before, int *gated)
+{
+    bc_card cards[BC_MAXGPU];
+    const char *code = NULL;
+    char msg[1400], p[400];
+    struct stat sb;
+    int rc, n, i, found = 0;
+    memset(gt, 0, sizeof *gt);
+    bp_limits_default(&gt->limits);
+    gt->limits_ok = 1;
+    if (ctx->gates) ctx->gates(gt);
+    if (!bd_writes_allowed(gt, &code, msg, sizeof msg)) { bd_error(o, code, msg); return -1; }
+    /* the tuning session (phase 5): only a request that names the open session may change its card */
+    if (bs_write_gate(ctx, rq, &code, msg, sizeof msg)) { bd_error(o, code, msg); return -1; }
+    *gated = 1;
+    /* the quiet wait: nothing is written to a card for 15 s after the kernel reported a reset of it (design 4.6) */
+    {
+        long long q = rw_quiet_left_ms(rq->pci);
+        if (q > 0) {
+            snprintf(msg, sizeof msg, "the GPU was just reset: the kernel reported a reset of the card at PCI %s (or lost some of its device events) less "
+                                      "than %d s ago. SRS's GPU service writes nothing to it until the kernel has reported no reset for that long "
+                                      "(%lld s left); nothing was changed", rq->pci, RW_QUIET_MS / 1000, (q + 999) / 1000);
+            bd_error(o, "reset-wait", msg);
+            return -1;
+        }
+    }
+    snprintf(p, sizeof p, "%s/run/tux-burnerd.sock", ctx->root);
+    if (!stat(p, &sb)) {
+        bd_error(o, "other-service", "Tux Burner's service (tux-burnerd) is running too. Two GPU services must not change the same card; "
+                                     "stop it first: sudo systemctl disable --now tux-burnerd.service");
+        return -1;
+    }
+    if ((rc = bc_corectrl_running(ctx->root))) {
+        if (rc < 0) bd_error(o, "other-service", "the GPU service cannot read the list of running programs (/proc), so it cannot tell whether "
+                                                 "CoreCtrl's helper runs; nothing was changed");
+        else bd_error(o, "other-service", "CoreCtrl's helper is running. Two programs must not change the same card's settings; quit CoreCtrl "
+                                          "(and stop its helper) first");
+        return -1;
+    }
+    /* the card: found among the service's own list (never woken), then held open */
+    n = bc_cards(ctx->root, cards, BC_MAXGPU, 0);
+    for (i = 0; i < n; i++) if (!strcmp(cards[i].pci, rq->pci)) { W->card = cards[i]; found = 1; break; }
+    if (!found || bc_open_dirs(ctx->root, &W->card, &W->d) || reread(W, before)) {
+        snprintf(msg, sizeof msg, "no graphics card at PCI %s", rq->pci);
+        bd_error(o, "no-card", msg);
+        return -1;
+    }
+    if (strcmp(before->pci, rq->pci) || before->vendor_id != rq->vendor_id || before->device_id != rq->device_id || before->sub_vendor != rq->sub_vendor ||
+        before->sub_device != rq->sub_device) {
+        snprintf(msg, sizeof msg, "the card at PCI %s is not the one the request names: it is %04x:%04x (subsystem %04x:%04x), the request "
+                                  "names %04x:%04x (subsystem %04x:%04x). Nothing was changed; ask gpu_capabilities again",
+                 rq->pci, before->vendor_id & 0xffff, before->device_id & 0xffff, before->sub_vendor & 0xffff, before->sub_device & 0xffff,
+                 rq->vendor_id & 0xffff, rq->device_id & 0xffff, rq->sub_vendor & 0xffff, rq->sub_device & 0xffff);
+        bd_error(o, "wrong-card", msg);
+        return -1;
+    }
+    return 0;
+}
+
 void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
 {
     bd_gates gt;
-    bc_card cards[BC_MAXGPU], before, after;
+    bc_card before, after;
     bp_plan plan;
     wr_card W;
     bp_want want = rq->want;
     const char *code = NULL;
-    char msg[1400], why[600], p[400];
-    struct stat sb;
+    char msg[1400], why[600];
     wr_log L;
     bp_carry carry[BP_MAX_CARRY];
-    int lact, failed = 0, committed = 0, staged = 0, nc = 0, rc, n, i, found = 0, after_read = 1, noted = 0, gated = 0;
+    int lact, failed = 0, committed = 0, staged = 0, nc = 0, rc, i, after_read = 1, noted = 0, gated = 0;
     o->n = 0;
     o->full = 0;
     memset(&L, 0, sizeof L);
@@ -417,55 +478,7 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     L.o = o;
     L.first = 1;
     if (bd_write_lock(BD_LOCK_WAIT_MS)) { bd_error(o, "busy", "another change to a graphics card is still in progress; try again in a moment"); return; }
-    memset(&gt, 0, sizeof gt);
-    bp_limits_default(&gt.limits);
-    gt.limits_ok = 1;
-    if (ctx->gates) ctx->gates(&gt);
-    if (!bd_writes_allowed(&gt, &code, msg, sizeof msg)) { bd_error(o, code, msg); goto out; }
-    /* the tuning session (phase 5): only a request that names the open session may change its card */
-    if (bs_write_gate(ctx, rq, &code, msg, sizeof msg)) { bd_error(o, code, msg); goto out; }
-    gated = 1;
-    /* the quiet wait: nothing is written to a card for 15 s after the kernel reported a reset of it (design 4.6) */
-    {
-        long long q = rw_quiet_left_ms(rq->pci);
-        if (q > 0) {
-            snprintf(msg, sizeof msg, "the GPU was just reset: the kernel reported a reset of the card at PCI %s (or lost some of its device events) less "
-                                      "than %d s ago. SRS's GPU service writes nothing to it until the kernel has reported no reset for that long "
-                                      "(%lld s left); nothing was changed", rq->pci, RW_QUIET_MS / 1000, (q + 999) / 1000);
-            bd_error(o, "reset-wait", msg);
-            goto out;
-        }
-    }
-    snprintf(p, sizeof p, "%s/run/tux-burnerd.sock", ctx->root);
-    if (!stat(p, &sb)) {
-        bd_error(o, "other-service", "Tux Burner's service (tux-burnerd) is running too. Two GPU services must not change the same card; "
-                                     "stop it first: sudo systemctl disable --now tux-burnerd.service");
-        goto out;
-    }
-    if ((rc = bc_corectrl_running(ctx->root))) {
-        if (rc < 0) bd_error(o, "other-service", "the GPU service cannot read the list of running programs (/proc), so it cannot tell whether "
-                                                 "CoreCtrl's helper runs; nothing was changed");
-        else bd_error(o, "other-service", "CoreCtrl's helper is running. Two programs must not change the same card's settings; quit CoreCtrl "
-                                          "(and stop its helper) first");
-        goto out;
-    }
-    /* the card: found among the service's own list (never woken), then held open */
-    n = bc_cards(ctx->root, cards, BC_MAXGPU, 0);
-    for (i = 0; i < n; i++) if (!strcmp(cards[i].pci, rq->pci)) { W.card = cards[i]; found = 1; break; }
-    if (!found || bc_open_dirs(ctx->root, &W.card, &W.d) || reread(&W, &before)) {
-        snprintf(msg, sizeof msg, "no graphics card at PCI %s", rq->pci);
-        bd_error(o, "no-card", msg);
-        goto out;
-    }
-    if (strcmp(before.pci, rq->pci) || before.vendor_id != rq->vendor_id || before.device_id != rq->device_id || before.sub_vendor != rq->sub_vendor ||
-        before.sub_device != rq->sub_device) {
-        snprintf(msg, sizeof msg, "the card at PCI %s is not the one the request names: it is %04x:%04x (subsystem %04x:%04x), the request "
-                                  "names %04x:%04x (subsystem %04x:%04x). Nothing was changed; ask gpu_capabilities again",
-                 rq->pci, before.vendor_id & 0xffff, before.device_id & 0xffff, before.sub_vendor & 0xffff, before.sub_device & 0xffff,
-                 rq->vendor_id & 0xffff, rq->device_id & 0xffff, rq->sub_vendor & 0xffff, rq->sub_device & 0xffff);
-        bd_error(o, "wrong-card", msg);
-        goto out;
-    }
+    if (pre_write(ctx, rq, o, &gt, &W, &before, &gated)) goto out;
     lact = bc_lact_running(ctx->root);
     if (bp_make(&before, &gt.limits, &want, lact, &plan, &code, msg, sizeof msg)) { bd_error(o, code, msg); goto out; }
     /* the start-up profile's guard: SRS changes a card in this boot, noted before the first write (and before a return
@@ -602,6 +615,380 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                  before.card, before.pci, lact ? " while LACT runs (override_lact)" : "", L.done);
 out:
     if (gated) bs_write_seen(ctx, rq);   /* the end of a change that named the session: a heartbeat too (3.0 triple check) */
+    bc_close_dirs(&W.d);
+    bd_write_unlock();
+}
+
+/* ================================================================== the fan (SRS 3.0)
+ * gpu_apply_fan_curve, gpu_apply_zero_rpm, gpu_reset_fan: the OverDrive fan files of an AMD card (burner_fan.h), with
+ * every gate of the other changes (pre_write: agreement, limits, session, quiet wait, no other GPU service, the card by
+ * address and ids) and, for the fan only and with NO override: never while LACT runs or is set to start (LACT owns the
+ * fan then), never while CoolerControl runs or is set to start. A fan commit ("c" or "r" in a fan file) sends the
+ * driver's WHOLE OverDrive table, so the table's other values must be inside SRS's limits (bp_carried; else
+ * foreign-value) before the first write and right before every commit, and the fan files SRS does not write must not
+ * change meanwhile. Only three files are ever opened for writing: fan_curve, fan_zero_rpm_enable and
+ * fan_zero_rpm_stop_temperature (never hwmon pwm1 / pwm1_enable, fan_minimum_pwm, fan_target_temperature or the
+ * acoustic thresholds). A curve is always written whole (every point), checked by bf_check_curve first (the safe
+ * minimum, the floor line, 100 % at 85 C or lower) and confirmed by the number the user typed (fan_full_c). If a curve
+ * did not reach the card as asked, the card's own automatic fan control is put back ("r" in fan_curve) whenever the
+ * table may be committed - the safest fan state there is; else nothing more is committed and the answer says so. */
+
+/* the card's fan folder, held open (O_PATH, no link followed): -1 = none */
+static int fan_dir(const wr_card *w)
+{
+    int od, fc;
+    if (w->d.dev < 0 || (od = openat(w->d.dev, "gpu_od", O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) < 0) return -1;
+    fc = openat(od, "fan_ctrl", O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    close(od);
+    return fc;
+}
+
+static int fan_name_ok(const char *name)
+{
+    return !strcmp(name, "fan_curve") || !strcmp(name, "fan_zero_rpm_enable") || !strcmp(name, "fan_zero_rpm_stop_temperature");
+}
+
+/* one write of the kernel's own command text to fan file NAME (one of the three); as write_one */
+static int fan_write(const wr_card *w, int fc, const char *name, const char *text, wr_log *L)
+{
+    int fd, err = 0;
+    size_t l = strlen(text);
+    ssize_t r;
+    char shown[80];
+    if (!fan_name_ok(name)) err = EPERM;   /* never any other file */
+    else if (fc < 0) err = ENOENT;
+    else if (bc_dirs_asleep(&w->d)) err = EHOSTDOWN;
+    else if (rw_quiet_left_ms(w->card.pci) > 0) err = ECANCELED;
+    else if ((fd = openat(fc, name, O_WRONLY | O_CLOEXEC | O_NOCTTY | O_NOFOLLOW)) < 0) err = errno;
+    else {
+        L->reached = 1;
+        r = write(fd, text, l);
+        if (r < 0) err = errno;
+        else if ((size_t)r != l) err = EIO;
+        if (close(fd) && !err) err = errno;
+    }
+    if (err && !L->reached && !L->unreached_err) L->unreached_err = err;
+    snprintf(shown, sizeof shown, "gpu_od/fan_ctrl/%s", name);
+    bd_puts(L->o, L->first ? "" : ",");
+    L->first = 0;
+    bd_puts(L->o, "{\"file\":");
+    bd_jstr(L->o, shown);
+    bd_puts(L->o, ",\"text\":");
+    bd_jstr(L->o, text);
+    bd_puts(L->o, ",\"result\":");
+    bd_jstr(L->o, err == EHOSTDOWN ? "not written: the card is asleep or going to sleep (or its power state cannot be read)" :
+                  err == ECANCELED ? "not written: the kernel reported a GPU reset of this card during the change" : err ? strerror(err) : "ok");
+    bd_puts(L->o, "}");
+    if (L->dn < sizeof L->done)
+        L->dn += (size_t)snprintf(L->done + L->dn, sizeof L->done - L->dn, "%s%s: %s%s", L->dn ? ", " : "", name, text, err ? " (refused)" : "");
+    return err;
+}
+
+typedef struct {
+    bf_curve curve;                 /* curve.n 0 = no curve file */
+    bf_value zero, stop;
+    int curve_state, zero_state, stop_state;   /* bc_fan states: 1 read, 0 none, -1 unreadable */
+} fan_now;
+
+static void fan_read(const wr_card *w, fan_now *f, bc_fan *raw)
+{
+    int k;
+    memset(f, 0, sizeof *f);
+    bc_read_fan(&w->d, raw);
+    f->curve.t_lo = f->curve.t_hi = f->curve.s_lo = f->curve.s_hi = BF_NONE;
+    f->zero.v = f->stop.v = BF_NONE;
+    for (k = 0; k < BC_FAN_FILES; k++) {
+        if (!strcmp(bc_fan_names[k], "fan_curve")) {
+            f->curve_state = raw->state[k];
+            if (raw->state[k] == 1 && bf_parse_curve(raw->text[k], &f->curve)) f->curve_state = -1;
+        } else if (!strcmp(bc_fan_names[k], "fan_zero_rpm_enable")) {
+            f->zero_state = raw->state[k];
+            if (raw->state[k] == 1 && bf_parse_value(raw->text[k], "FAN_ZERO_RPM_ENABLE", "ZERO_RPM_ENABLE", &f->zero)) f->zero_state = -1;
+        } else if (!strcmp(bc_fan_names[k], "fan_zero_rpm_stop_temperature")) {
+            f->stop_state = raw->state[k];
+            if (raw->state[k] == 1 && bf_parse_value(raw->text[k], "FAN_ZERO_RPM_STOP_TEMPERATURE", "ZERO_RPM_STOP_TEMPERATURE", &f->stop)) f->stop_state = -1;
+        }
+    }
+}
+
+/* the fan files SRS does not write in this request must read as at the start (another program may have staged one) */
+static int fan_others_changed(const bc_fan *was, const bc_fan *now, int method, char *why, size_t n)
+{
+    bc_fan a = *was, b = *now;
+    int k;
+    for (k = 0; k < BC_FAN_FILES; k++) {
+        int mine = method == BDM_RESET_FAN ? fan_name_ok(bc_fan_names[k]) :
+                   method == BDM_APPLY_FAN_CURVE ? !strcmp(bc_fan_names[k], "fan_curve") :
+                   !strcmp(bc_fan_names[k], "fan_zero_rpm_enable") || !strcmp(bc_fan_names[k], "fan_zero_rpm_stop_temperature");
+        if (mine) { a.state[k] = b.state[k] = 0; a.text[k][0] = b.text[k][0] = 0; }
+    }
+    return bp_fan_changed(&a, &b, why, n);
+}
+
+/* may the driver's table be committed now? (every OverDrive value inside SRS's limits, the other fan files unchanged
+   since the start). 0 = yes; else why (nc / carry: the values the commit sends along) */
+static int fan_commit_ok(const wr_card *w, const bp_limits *L, const bc_fan *fan0, int method, int *nc, bp_carry *carry, char *why, size_t n)
+{
+    bc_card t;
+    bp_plan none;
+    bc_fan *now = malloc(sizeof *now);
+    char bad[600];
+    int rc = 0;
+    memset(&none, 0, sizeof none);
+    none.want_vo = none.want_sclk = none.want_mclk = none.want_power_w = BC_NONE;
+    if (!now) { snprintf(why, n, "out of memory"); return -1; }
+    if (reread(w, &t) || t.asleep) { snprintf(why, n, "the card's table cannot be read (is it going to sleep?)"); rc = -1; }
+    else if (bp_carried(&t, L, &none, 0, nc, carry, bad, sizeof bad)) {
+        snprintf(why, n, "the driver's table holds something SRS will not commit: %s. A fan change is committed with the driver's whole "
+                 "OverDrive table, so SRS does not change the fan while such a value is in it. Go back to factory settings first, or "
+                 "bring that value inside SRS's limits", bad);
+        rc = -3;
+    } else {
+        bc_read_fan(&w->d, now);
+        if (fan_others_changed(fan0, now, method, bad, sizeof bad)) {
+            snprintf(why, n, "another program staged fan values meanwhile (the commit would send them to the card): %s", bad);
+            rc = -3;
+        }
+    }
+    free(now);
+    return rc;
+}
+
+/* the fan state as JSON ("fan_before" / "fan_after") */
+static void fan_json(bd_buf *o, const char *key, const fan_now *f)
+{
+    char t[BF_POINTS_TEXT];
+    bd_putf(o, ",\"%s\":{\"fan_curve\":", key);
+    if (f->curve_state == 1) bd_jstr(o, bf_points_text(f->curve.p, f->curve.n, t, sizeof t)); else bd_puts(o, "null");
+    bd_puts(o, ",\"zero_rpm\":");
+    bd_puts(o, f->zero_state == 1 ? (f->zero.v ? "true" : "false") : "null");
+    bd_puts(o, ",");
+    bd_jint(o, "zero_rpm_stop_c", f->stop_state == 1 ? f->stop.v : BC_NONE);
+    bd_puts(o, "}");
+}
+
+void bd_write_fan(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
+{
+    bd_gates gt;
+    bc_card before, after;
+    wr_card W;
+    wr_log L;
+    bp_carry carry[BP_MAX_CARRY];
+    fan_now f0, f1;
+    bc_fan *raw0 = NULL, *raw1 = NULL;
+    char msg[1600], why[900], cmd[64], shown[BF_POINTS_TEXT * 2];
+    int gated = 0, rc, i, fc = -1, committed = 0, failed = 0, nc = 0, lact, lact_on, cc, cc_on, noted = 0;
+    const char *what = rq->method == BDM_APPLY_FAN_CURVE ? "the fan curve" : rq->method == BDM_APPLY_ZERO_RPM ? "zero RPM" : "the card's own fan settings";
+    o->n = 0;
+    o->full = 0;
+    memset(&L, 0, sizeof L);
+    memset(&W, 0, sizeof W);
+    W.d.dev = W.d.hw = -1;
+    W.ctx = ctx;
+    L.o = o;
+    L.first = 1;
+    why[0] = 0;
+    if (bd_write_lock(BD_LOCK_WAIT_MS)) { bd_error(o, "busy", "another change to a graphics card is still in progress; try again in a moment"); return; }
+    if (pre_write(ctx, rq, o, &gt, &W, &before, &gated)) goto out;
+    /* the fan's own gates: LACT owns the fan while it runs or is set to start; CoolerControl may drive it. No override */
+    lact = bc_lact_running(ctx->root);
+    lact_on = bc_lact_enabled(ctx->root);
+    if (lact || lact_on) {
+        snprintf(msg, sizeof msg, "LACT %s: LACT controls this card's fan, so SRS's GPU service never changes the fan - also not with \"test "
+                 "anyway\". Change the fan in LACT, or stop LACT's service and turn it off at start-up first (sudo systemctl disable --now "
+                 "lactd.service). Nothing was changed", lact ? "is running" : "is set to start with the PC");
+        bd_error(o, "lact-fan", msg);
+        goto out;
+    }
+    cc = bc_coolercontrol_running(ctx->root);
+    cc_on = bc_coolercontrol_enabled(ctx->root);
+    if (cc || cc_on) {
+        bd_error(o, "other-service", cc < 0 ? "the GPU service cannot read the list of running programs (/proc), so it cannot tell whether "
+                                              "CoolerControl runs; the fan was not changed" :
+                 "CoolerControl is running or set to start with the PC: it can drive this card's fan, and two programs must not set the same "
+                 "fan. SRS's GPU service does not change the fan while it is so (quit CoolerControl and turn its service off, "
+                 "sudo systemctl disable --now coolercontrold.service, or leave the fan to it). Nothing was changed");
+        goto out;
+    }
+    if (bc_dirs_asleep(&W.d)) {
+        bd_error(o, "asleep", "the card is powered down by the kernel (or its power state cannot be read); SRS never wakes it for a change. Nothing was changed");
+        goto out;
+    }
+    if (!(raw0 = malloc(2 * sizeof *raw0))) { bd_error(o, "write-failed", "out of memory; nothing was changed"); goto out; }
+    raw1 = raw0 + 1;
+    fan_read(&W, &f0, raw0);
+    if ((fc = fan_dir(&W)) < 0 || f0.curve_state != 1) {
+        bd_error(o, "unsupported", f0.curve_state == -1 ? "the card's fan curve file cannot be read as amdgpu prints it, so SRS does not change the fan. Nothing was changed" :
+                 "this card's driver offers no OverDrive fan curve (gpu_od/fan_ctrl/fan_curve: amdgpu on RDNA 3 and RDNA 4 cards). Nothing was changed");
+        goto out;
+    }
+    /* what is asked, against SRS's fan rules and the driver's ranges (as the file shows them now) */
+    if (rq->method == BDM_APPLY_FAN_CURVE) {
+        int full = bf_full_c(rq->fan, rq->fan_n);
+        if (bf_check_curve(&f0.curve, rq->fan, rq->fan_n, why, sizeof why)) {
+            snprintf(msg, sizeof msg, "SRS does not set this fan curve: %s. Nothing was changed", why);
+            bd_error(o, "fan-unsafe", msg);
+            goto out;
+        }
+        if (rq->fan_full_c != full) {
+            snprintf(msg, sizeof msg, "the fan curve was not confirmed: the request must carry fan_full_c = %d (the temperature where this curve "
+                     "reaches full speed, as the user typed it); it carries %d. Nothing was changed", full, rq->fan_full_c);
+            bd_error(o, "not-confirmed", msg);
+            goto out;
+        }
+    } else if (rq->method == BDM_APPLY_ZERO_RPM) {
+        if (f0.zero_state != 1) {
+            bd_error(o, "unsupported", "this card's driver offers no zero-RPM setting (gpu_od/fan_ctrl/fan_zero_rpm_enable). Nothing was changed");
+            goto out;
+        }
+        if (bf_check_zero(&f0.zero, f0.stop_state == 1 ? &f0.stop : NULL, rq->zero_rpm, rq->zero_stop_c, why, sizeof why)) {
+            snprintf(msg, sizeof msg, "SRS does not set this: %s. Nothing was changed", why);
+            bd_error(o, rq->zero_stop_c != BF_NONE && strstr(why, "highest") ? "fan-unsafe" : "out-of-range", msg);
+            goto out;
+        }
+    }
+    if ((rc = fan_commit_ok(&W, &gt.limits, raw0, rq->method, &nc, carry, why, sizeof why))) {
+        snprintf(msg, sizeof msg, "%s. Nothing was changed", why);
+        bd_error(o, rc == -3 ? "foreign-value" : "write-failed", msg);
+        goto out;
+    }
+    if (bb_note_tuned()) {   /* as every change: the start-up profile's guard needs its note of this boot */
+        bd_error(o, "state-unwritable", "the GPU service cannot note in its state folder that it changes a card in this start of the PC (a full or "
+                                         "read-only disk?). A start-up profile is on, so the service writes nothing; turn the start-up profile "
+                                         "off first (sysreport-search burner startup off)");
+        goto out;
+    }
+    ctx->writes_started = 1;
+    bd_puts(o, "{\"ok\":true,\"result\":{\"pci\":");
+    bd_jstr(o, before.pci);
+    bd_puts(o, ",\"card\":");
+    bd_jstr(o, before.card);
+    bd_putf(o, ",\"method\":\"%s\",\"writes\":[", bd_method_name(rq->method));
+    noted = bs_note_start(&before) == 1;
+    /* the writes */
+    if (rq->method == BDM_APPLY_FAN_CURVE) {
+        for (i = 0; i < rq->fan_n && !failed; i++) {
+            snprintf(cmd, sizeof cmd, "%d %d %d", i, rq->fan[i].t_c, rq->fan[i].pct);
+            if ((rc = fan_write(&W, fc, "fan_curve", cmd, &L))) { failed = 2; snprintf(why, sizeof why, "the driver refused \"%s\" (%s)", cmd, strerror(rc)); }
+        }
+        if (!failed) {   /* right before the commit: the curve shows as staged, the table may be committed */
+            bf_curve st;
+            bc_read_fan(&W.d, raw1);
+            for (i = 0; i < BC_FAN_FILES && strcmp(bc_fan_names[i], "fan_curve"); i++) ;
+            if (i >= BC_FAN_FILES || raw1->state[i] != 1 || bf_parse_curve(raw1->text[i], &st) || !bf_curve_is(&st, rq->fan, rq->fan_n)) {
+                failed = 3; snprintf(why, sizeof why, "right before the commit the fan curve file does not show the curve SRS staged (another program changed it?)");
+            } else if ((rc = fan_commit_ok(&W, &gt.limits, raw0, rq->method, &nc, carry, why, sizeof why))) failed = rc == -3 ? 3 : 2;
+        }
+        if (!failed) {
+            if ((rc = fan_write(&W, fc, "fan_curve", "c", &L))) { failed = 2; snprintf(why, sizeof why, "the driver refused the commit (%s)", strerror(rc)); }
+            else committed = 1;
+        }
+    } else if (rq->method == BDM_APPLY_ZERO_RPM) {
+        snprintf(cmd, sizeof cmd, "%d", rq->zero_rpm);
+        if ((rc = fan_write(&W, fc, "fan_zero_rpm_enable", cmd, &L))) { failed = 2; snprintf(why, sizeof why, "the driver refused zero RPM %s (%s)", cmd, strerror(rc)); }
+        if (!failed && rq->zero_stop_c != BF_NONE) {
+            snprintf(cmd, sizeof cmd, "%d", rq->zero_stop_c);
+            if ((rc = fan_write(&W, fc, "fan_zero_rpm_stop_temperature", cmd, &L))) { failed = 2; snprintf(why, sizeof why, "the driver refused the stop temperature %s (%s)", cmd, strerror(rc)); }
+        }
+        if (!failed && (rc = fan_commit_ok(&W, &gt.limits, raw0, rq->method, &nc, carry, why, sizeof why))) failed = rc == -3 ? 3 : 2;
+        if (!failed) {
+            if ((rc = fan_write(&W, fc, "fan_zero_rpm_enable", "c", &L))) { failed = 2; snprintf(why, sizeof why, "the driver refused the commit (%s)", strerror(rc)); }
+            else committed = 1;
+        }
+    } else {   /* back to the card's own fan settings: "r" in each file restores its part of the boot table and commits */
+        static const char *const files[] = { "fan_curve", "fan_zero_rpm_enable", "fan_zero_rpm_stop_temperature" };
+        int states[3] = { f0.curve_state, f0.zero_state, f0.stop_state };
+        for (i = 0; i < 3 && !failed; i++) {
+            if (states[i] != 1) continue;
+            if (i && (rc = fan_commit_ok(&W, &gt.limits, raw0, rq->method, &nc, carry, why, sizeof why))) { failed = rc == -3 ? 3 : 2; break; }
+            if ((rc = fan_write(&W, fc, files[i], "r", &L))) { failed = 2; snprintf(why, sizeof why, "the driver refused \"r\" in %s (%s)", files[i], strerror(rc)); }
+            else committed = 1;
+        }
+    }
+    ctx->writes_reached = L.reached;
+    ctx->unreached_err = L.unreached_err;
+    if (noted && !committed) bs_forget_start(&before);
+    /* the power limit after a commit (SMU 14 can put it back): written back through the planner's checks */
+    if (committed && before.cap_w != BC_NONE && !reread(&W, &after) && after.cap_w != before.cap_w) {
+        bc_card now = after;
+        char m[400];
+        int pb = power_back(&W, &gt.limits, &before, &now, &L, m, sizeof m);
+        if (pb && !failed) { failed = 1; snprintf(why, sizeof why, "the commit changed the power limit from %d W to %d W and it could not be put back (%s)", before.cap_w, after.cap_w, m[0] ? m : "it does not read as before"); }
+    }
+    /* the read-back */
+    fan_read(&W, &f1, raw1);
+    if (!failed) {
+        if (rq->method == BDM_APPLY_FAN_CURVE && (f1.curve_state != 1 || !bf_curve_is(&f1.curve, rq->fan, rq->fan_n))) {
+            failed = 1; snprintf(why, sizeof why, "after the commit the fan curve does not read as written");
+        } else if (rq->method == BDM_APPLY_ZERO_RPM && (f1.zero_state != 1 || f1.zero.v != rq->zero_rpm ||
+                   (rq->zero_stop_c != BF_NONE && (f1.stop_state != 1 || f1.stop.v != rq->zero_stop_c)))) {
+            failed = 1; snprintf(why, sizeof why, "after the commit the zero-RPM setting does not read as written");
+        }
+    }
+    bd_puts(o, "]");
+    if (failed) {
+        bd_buf tmp = { 0 };
+        wr_log R;
+        size_t l;
+        char rwhy[600] = "";
+        int back = 0;
+        memset(&R, 0, sizeof R);
+        R.o = &tmp;
+        R.first = 1;
+#define ADD(...) do { if (l < sizeof msg) l += (size_t)snprintf(msg + l, sizeof msg - l, __VA_ARGS__); } while (0)
+        l = (size_t)snprintf(msg, sizeof msg, "%s was not set as asked: %s.", what, why);
+        if (rq->method == BDM_APPLY_FAN_CURVE || (rq->method == BDM_RESET_FAN && f0.curve_state == 1)) {
+            /* the safest fan state: the card's own automatic fan control ("r" commits the table - only when it may) */
+            int nc2 = 0;
+            bp_carry c2[BP_MAX_CARRY];
+            /* (only fan_curve is SRS's here: a value another program staged in another fan file is never committed by this "r") */
+            if (!fan_commit_ok(&W, &gt.limits, raw0, BDM_APPLY_FAN_CURVE, &nc2, c2, rwhy, sizeof rwhy) && !fan_write(&W, fc, "fan_curve", "r", &R)) back = 1;
+            if (back) ADD(" SRS put the card's own automatic fan control back (\"r\" in the fan curve file, committed with the driver's table,"
+                          " all of it inside SRS's limits).");
+            else ADD(" SRS could not put the card's own automatic fan control back (%s): a fan curve point SRS staged may wait in the driver "
+                     "and would reach the card at the next commit by any program. Use Go back to factory settings (sysreport-search burner "
+                     "restore stock), or switch the PC fully off and on.", rwhy[0] ? rwhy : "the driver refused \"r\"");
+        } else if (rq->method == BDM_APPLY_ZERO_RPM && f0.zero_state == 1) {
+            /* staged (not committed): the earlier values staged back; committed: the earlier values written and committed if the table may be */
+            snprintf(cmd, sizeof cmd, "%d", f0.zero.v);
+            back = !fan_write(&W, fc, "fan_zero_rpm_enable", cmd, &R);
+            if (back && rq->zero_stop_c != BF_NONE && f0.stop_state == 1) { snprintf(cmd, sizeof cmd, "%d", f0.stop.v); back = !fan_write(&W, fc, "fan_zero_rpm_stop_temperature", cmd, &R); }
+            if (back && committed) {
+                int nc2 = 0;
+                bp_carry c2[BP_MAX_CARRY];
+                back = !fan_commit_ok(&W, &gt.limits, raw0, BDM_APPLY_ZERO_RPM, &nc2, c2, rwhy, sizeof rwhy) && !fan_write(&W, fc, "fan_zero_rpm_enable", "c", &R);
+            }
+            ADD(back ? " The earlier zero-RPM setting was put back%s." : " Putting the earlier zero-RPM setting back did not work%s: check it on this page.",
+                committed ? "" : " (staged; nothing was committed)");
+        }
+        fan_read(&W, &f1, raw1);
+        if (f1.curve_state == 1) ADD(" The fan curve file now shows: %s.", bf_points_words(f1.curve.p, f1.curve.n, shown, sizeof shown));
+#undef ADD
+        bd_buf_free(&tmp);
+        bd_error(o, failed == 3 ? "foreign-value" : failed == 2 ? "write-failed" : "read-back", msg);
+        snprintf(ctx->log, sizeof ctx->log, "user %u: %s on %s (PCI %s) FAILED: %s; writes: %s; set back: %s", ctx->uid, bd_method_name(rq->method),
+                 before.card, before.pci, why, L.dn ? L.done : "none", R.dn ? R.done : "none");
+        goto out;
+    }
+    fan_json(o, "fan_before", &f0);
+    fan_json(o, "fan_after", &f1);
+    bd_puts(o, ",\"changed\":true,\"also_committed\":{");
+    for (i = 0; i < nc; i++) { bd_puts(o, i ? "," : ""); bd_jint(o, carry[i].key, carry[i].value); }
+    bd_puts(o, "},\"note\":");
+    {
+        char note[700], ct[400];
+        bp_carry_text(carry, nc, ct, sizeof ct);
+        snprintf(note, sizeof note, "%s%s%s", rq->method == BDM_RESET_FAN ? "the card's own fan settings are back (its automatic fan control)" :
+                 rq->method == BDM_APPLY_FAN_CURVE ? "the card runs this fan curve now (its firmware follows it; above its last point the fans run at full speed)" :
+                 "zero RPM is set", nc ? "; the commit also sent the driver's other values as its table showed them, all inside SRS's limits: " : "", nc ? ct : "");
+        bd_jstr(o, note);
+    }
+    bd_puts(o, "}}\n");
+    snprintf(ctx->log, sizeof ctx->log, "user %u: %s on %s (PCI %s): %s; read back as written", ctx->uid, bd_method_name(rq->method), before.card, before.pci, L.done);
+out:
+    if (gated) bs_write_seen(ctx, rq);
+    if (fc >= 0) close(fc);
+    free(raw0);
     bc_close_dirs(&W.d);
     bd_write_unlock();
 }

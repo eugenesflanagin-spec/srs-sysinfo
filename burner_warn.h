@@ -66,4 +66,9 @@ int  bw_typed_ok(const bw_item *it, const char *typed);
    what to do; never NULL ("" for an unknown code: then the service's own sentence stands alone) */
 const char *bw_refusal_words(const char *code);
 
+/* 3.0: the fan's warnings, one paragraph at a time (i = 0, 1, ...; NULL after the last; *head its bold lead-in). kind
+   BW_FAN_CURVE (shown every time, with the typed temperature), BW_FAN_ZERO, BW_FAN_AUTO. The window and the command line
+   show the same text */
+enum { BW_FAN_CURVE, BW_FAN_ZERO, BW_FAN_AUTO };
+const char *bw_fan_par(int kind, int i, const char **head);
 #endif

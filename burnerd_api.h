@@ -5,7 +5,7 @@
  * every check of burner_plan.c, the agreement and the limits file (the gates, given by the service), one writer at a
  * time, the design's write order, a read-back of every value, the earlier values put back on a mismatch. From phase 5
  * on three SESSION requests (burnerd_session.c) and, before every write, the session's gate and the quiet wait. Since
- * the profiles (protocol 1.3) three START-UP PROFILE requests (burnerd_boot.c).
+ * the profiles (protocol 1.3) three START-UP PROFILE requests (burnerd_boot.c); since 1.4 (3.0) three FAN requests (bd_write_fan).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef BURNERD_API_H
@@ -17,7 +17,7 @@
 #include <stddef.h>
 
 #define BD_PROTOCOL_MAJOR 1
-#define BD_PROTOCOL_MINOR 3         /* 1.1: the six write requests (3.0 phase 3); 1.2: the tuning session and the reset watch (phase 5);
+#define BD_PROTOCOL_MINOR 4         /* 1.4: the fan (gpu_apply_fan_curve, gpu_apply_zero_rpm, gpu_reset_fan; 3.0); 1.1: the six write requests (3.0 phase 3); 1.2: the tuning session and the reset watch (phase 5);
                                        1.3: the start-up profile (set_boot_profile, clear_boot_profile, apply_boot_profile) */
 #define BD_MAX_ANSWER (256 * 1024)
 /* the version of the GPU tuning agreement this build shows and requires (design 4.3). The settings file must hold
@@ -74,6 +74,8 @@ void bd_jint(bd_buf *o, const char *k, int v);
 int bd_writes_allowed(const bd_gates *g, const char **code, char *why, size_t n);
 /* burnerd_write.c: one write request (rq->method is a BDM_APPLY_* or BDM_RESET_DEFAULTS) */
 void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o);
+/* burnerd_write.c (3.0): a fan request (rq->method is BDM_APPLY_FAN_CURVE, BDM_APPLY_ZERO_RPM or BDM_RESET_FAN) */
+void bd_write_fan(bd_ctx *ctx, const bd_request *rq, bd_buf *o);
 /* how long the running change has taken so far (ms; 0 = none runs): the watchdog stops when a writer is stuck */
 long long bd_write_busy_ms(void);
 /* at shutdown: wait up to ms for a running change to end, then keep every new one out. 0 = none runs now */

@@ -1,0 +1,9 @@
+OD_FAN_CURVE:
+0: 25C 15%
+1: 39C 19%
+2: 56C 60%
+3: 70C 85%
+4: 80C 100%
+OD_RANGE:
+FAN_CURVE(hotspot temp): 25C 100C
+FAN_CURVE(fan speed): 15% 100%

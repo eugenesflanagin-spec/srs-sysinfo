@@ -313,7 +313,9 @@ int bc_lact_running(const char *root)
     return !stat(p, &sb);
 }
 
-int bc_lact_enabled(const char *root)
+/* a systemd unit is set to start with the system: a link UNIT in a *.wants folder under /etc/systemd/system. A folder
+   that is there but cannot be read counts as "set to start" */
+static int unit_enabled(const char *root, const char *unit)
 {
     char d[400], p[700];
     DIR *dir;
@@ -325,12 +327,19 @@ int bc_lact_enabled(const char *root)
     while (!found && (e = readdir(dir))) {
         size_t l = strlen(e->d_name);
         if (l < 6 || strcmp(e->d_name + l - 6, ".wants")) continue;
-        snprintf(p, sizeof p, "%s/%s/lactd.service", d, e->d_name);
+        snprintf(p, sizeof p, "%s/%s/%s", d, e->d_name, unit);
         if (!lstat(p, &st)) found = 1;
     }
     closedir(dir);
     return found;
 }
+
+int bc_lact_enabled(const char *root) { return unit_enabled(root, "lactd.service"); }
+
+/* 3.0: CoolerControl (its daemon coolercontrold, its older liquidctl helper coolercontrol-liqctld and its window all
+   start with "coolercontrol"; the kernel keeps 15 letters of a name). It can drive a graphics card's fan */
+int bc_coolercontrol_running(const char *root) { return process_named(root, "coolercontrol"); }
+int bc_coolercontrol_enabled(const char *root) { return unit_enabled(root, "coolercontrold.service"); }
 
 int bc_corectrl_running(const char *root) { return process_named(root, "corectrl_helper"); }
 

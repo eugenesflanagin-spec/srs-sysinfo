@@ -2249,3 +2249,159 @@ int gtune_factory_w(const char *pci, unsigned vid, unsigned did, unsigned svid, 
     free(st);
     return f;
 }
+
+/* ------------------------------------------------------------------ 3.0: the fan (read only here) */
+const char *gtune_test_root(void) { return t_root(); }
+
+int gtune_fan_read(const gtune_status *st, int idx, gtune_fan *f)
+{
+    const gtune_gpu *g = idx >= 0 && idx < st->ngpu ? &st->gpu[idx] : NULL;
+    bc_card cards[BC_MAXGPU];
+    char p[600], *t;
+    size_t l;
+    int err, n, i, k;
+    memset(f, 0, sizeof *f);
+    f->pwm = f->pwm_max = -1;
+    f->rpm = -1;
+    f->curve.t_lo = f->curve.t_hi = f->curve.s_lo = f->curve.s_hi = BF_NONE;
+    f->zero.v = f->stop.v = BF_NONE;
+    if (!g) return -1;
+    f->lact_running = bc_lact_running(t_root());
+    f->lact_enabled = bc_lact_enabled(t_root());
+    f->cc_running = bc_coolercontrol_running(t_root());
+    f->cc_enabled = bc_coolercontrol_enabled(t_root());
+    if (g->asleep) return 0;   /* never woken for this */
+    {
+        static const struct { const char *file, *head, *key; int which; } F[] = {
+            { "fan_curve", NULL, NULL, 0 },
+            { "fan_zero_rpm_enable", "FAN_ZERO_RPM_ENABLE", "ZERO_RPM_ENABLE", 1 },
+            { "fan_zero_rpm_stop_temperature", "FAN_ZERO_RPM_STOP_TEMPERATURE", "ZERO_RPM_STOP_TEMPERATURE", 2 } };
+        for (k = 0; k < 3; k++) {
+            int *state = F[k].which == 0 ? &f->curve_state : F[k].which == 1 ? &f->zero_state : &f->stop_state;
+            t_path(p, sizeof p, "/sys/class/drm/%s/device/gpu_od/fan_ctrl/%s", g->card, F[k].file);
+            if (!(t = t_slurp(p, 4096, &l, &err))) { *state = err == ENOENT ? 0 : -1; continue; }
+            *state = 1;
+            if (F[k].which == 0 && bf_parse_curve(t, &f->curve)) *state = -1;
+            else if (F[k].which && bf_parse_value(t, F[k].head, F[k].key, F[k].which == 1 ? &f->zero : &f->stop)) *state = -1;
+            free(t);
+        }
+    }
+    n = bc_cards(t_root(), cards, BC_MAXGPU, 0);
+    for (i = 0; i < n; i++) {
+        if (strcmp(cards[i].pci, g->pci) || !cards[i].hwmon[0]) continue;
+        {
+            static const char *const nm[] = { "pwm1", "pwm1_max", "fan1_input" };
+            for (k = 0; k < 3; k++) {
+                t_path(p, sizeof p, "/sys/class/drm/%s/device/hwmon/%s/%s", g->card, cards[i].hwmon, nm[k]);
+                if ((t = t_slurp(p, 64, &l, &err))) {
+                    char *e;
+                    long v = strtol(t, &e, 10);
+                    if (e != t && v >= 0 && v < 1000000) {
+                        if (k == 0) f->pwm = (int)v; else if (k == 1) f->pwm_max = (int)v; else f->rpm = (double)v;
+                    }
+                    free(t);
+                }
+            }
+            t_path(p, sizeof p, "/sys/class/drm/%s/device/hwmon/%s/pwm1_enable", g->card, cards[i].hwmon);
+            f->pwm_enable = !access(p, F_OK);
+        }
+        break;
+    }
+    return 0;
+}
+
+int gtune_fan_can(const gtune_status *st, int idx, const gtune_fan *f, char *why, size_t n)
+{
+    if (n) why[0] = 0;
+    if (idx < 0 || idx >= st->ngpu) { snprintf(why, n, "no graphics card"); return 0; }
+    if (strcmp(st->gpu[idx].vendor, "amd")) { snprintf(why, n, "SRS changes the fan of AMD cards only"); return 0; }
+    if (st->gpu[idx].asleep) { snprintf(why, n, "the card is powered down (asleep); SRS never wakes it for a change"); return 0; }
+    if (f->curve_state != 1) {
+        snprintf(why, n, f->curve_state < 0 ? "the card's fan curve file cannot be read as amdgpu prints it" :
+                 "this card's driver offers no OverDrive fan curve (amdgpu on RDNA 3 and RDNA 4 cards has one)");
+        return 0;
+    }
+    if (f->lact_running || f->lact_enabled) {
+        snprintf(why, n, "LACT %s: LACT controls this card's fan, so SRS never changes it (also not with \"test anyway\"). Change the fan "
+                 "in LACT, or stop LACT's service and turn it off at start-up first", f->lact_running ? "is running" : "is set to start with the PC");
+        return 0;
+    }
+    if (f->cc_running || f->cc_enabled) {
+        snprintf(why, n, f->cc_running < 0 ? "SRS cannot read the list of running programs, so it cannot tell whether CoolerControl runs" :
+                 "CoolerControl is running or set to start: it can drive this card's fan, and two programs must not set the same fan. "
+                 "Quit it and turn its service off first, or leave the fan to it");
+        return 0;
+    }
+    if (!gtune_can_write(st, idx, why, n)) return 0;
+    return 1;
+}
+
+void gtune_fan_words(const gtune_fan *f, char *b, size_t n)
+{
+    char c[300];
+    size_t o = 0;
+    if (n) b[0] = 0;
+#define ADD(...) do { if (o < n) o += (size_t)snprintf(b + o, n - o, __VA_ARGS__); } while (0)
+    if (f->curve_state == 1) ADD("fan curve (hotspot): %s", bf_points_words(f->curve.p, f->curve.n, c, sizeof c));
+    else ADD("fan curve: %s", f->curve_state < 0 ? "cannot be read" : "none (the driver offers no OverDrive fan curve)");
+    if (f->zero_state == 1) {
+        ADD("; fans may stop when cool: %s", f->zero.v ? "on" : "off");
+        if (f->zero.v && f->stop_state == 1) ADD(" (below %d C)", f->stop.v);
+    }
+    if (f->rpm >= 0 || f->pwm >= 0) ADD("; now");
+    if (f->rpm >= 0) ADD(" %.0f RPM", f->rpm);
+    if (f->pwm >= 0) ADD("%s %d %%", f->rpm >= 0 ? "," : "", f->pwm * 100 / (f->pwm_max > 0 ? f->pwm_max : 255));
+#undef ADD
+}
+
+int gtune_fan_send(const gtune_status *st, int idx, int kind, const bf_pt *p, int np, int full_c, int zero_on, int zero_stop,
+                   const char *session, gtune_result *r)
+{
+    const gtune_gpu *g = idx >= 0 && idx < st->ngpu ? &st->gpu[idx] : NULL;
+    char req[900], *line = NULL, why[400], pts[BF_POINTS_TEXT];
+    size_t l;
+    int rc, i;
+    memset(r, 0, sizeof *r);
+    for (i = 0; i < GTV_N; i++) r->before[i] = r->after[i] = GTN_NONE;
+    if (!g) { res_code(r, "no-card", "no graphics card"); return 2; }
+    if (gtune_agreement_get(NULL, 0) != BURNER_AGREEMENT_VERSION) { res_code(r, "no-agreement-user", "this user has not accepted the GPU tuning agreement"); return 2; }
+    if (st->svc.state != GSD_RUNNING || !st->svc.socket[0]) {
+        gtune_can_write(st, idx, why, sizeof why);
+        res_code(r, "no-service", why[0] ? why : "SRS's GPU service is not running");
+        return 2;
+    }
+    if (session && (strlen(session) != 32 || strspn(session, "0123456789abcdef") != 32)) { res_code(r, "bad-request", "not a tuning session's name"); return 2; }
+    if (kind == GTF_CURVE && (np < 1 || np > BF_MAX_PTS)) { res_code(r, "bad-request", "no fan curve"); return 2; }
+    l = (size_t)snprintf(req, sizeof req, "{\"method\":\"%s\",\"pci\":\"%s\",\"vendor_id\":\"0x%04x\",\"device_id\":\"0x%04x\","
+                         "\"subsystem_vendor_id\":\"0x%04x\",\"subsystem_device_id\":\"0x%04x\"",
+                         kind == GTF_CURVE ? "gpu_apply_fan_curve" : kind == GTF_ZERO ? "gpu_apply_zero_rpm" : "gpu_reset_fan", g->pci,
+                         g->vendor_id & 0xffff, g->device_id & 0xffff, g->sub_vendor & 0xffff, g->sub_device & 0xffff);
+#define ADD(...) do { if (l < sizeof req) l += (size_t)snprintf(req + l, sizeof req - l, __VA_ARGS__); } while (0)
+    if (kind == GTF_CURVE) ADD(",\"fan_curve\":\"%s\",\"fan_full_c\":%d", bf_points_text(p, np, pts, sizeof pts), full_c);
+    else if (kind == GTF_ZERO) {
+        ADD(",\"zero_rpm\":%s", zero_on ? "true" : "false");
+        if (zero_stop != BF_NONE) ADD(",\"zero_rpm_stop_c\":%d", zero_stop);
+    }
+    if (session) ADD(",\"session\":\"%s\"", session);
+    ADD("}\n");
+#undef ADD
+    if (l >= sizeof req) { res_code(r, "bad-request", "the request would be too long"); return 2; }
+    gtune_lact_backup();   /* the LACT fingerprint, as before every change */
+    rc = bd_send(st->svc.socket, req, BD_WRITE_WAIT_MS, &line);
+    if (rc == -1 || rc == -2) { res_code(r, "no-service", "SRS's GPU service does not answer the connection"); return 2; }
+    r->sent = 1;
+    if (rc) { r->unknown = 1; res_code(r, "timeout", "SRS's GPU service gave no whole answer within 30 s"); return 1; }
+    if (!js_true(js_key(line, "ok"))) {
+        char code[32] = "", err[sizeof r->error];
+        js_text(js_key(line, "code"), code, sizeof code);
+        js_text(js_key(line, "error"), err, sizeof err);
+        res_code(r, code[0] ? code : "unknown", err[0] ? err : "an answer SRS does not understand");
+        free(line);
+        return 1;
+    }
+    r->changed = js_true(js_key(js_key(line, "result"), "changed"));
+    js_text(js_key(js_key(line, "result"), "note"), r->note, sizeof r->note);
+    r->ok = 1;
+    free(line);
+    return 0;
+}

@@ -283,8 +283,15 @@ static const struct { const char *code, *words; } refusals[] = {
     { "above-ceiling", "The core clock offset is above SRS's clock ceiling. Moving the ceiling needs the administrator password and a "
                        "strong warning (srs-burnerd --set-limit sclk-ceiling=MHZ --i-accept-the-risk)." },
     { "needs-confirmation", "The change goes past a rated limit and was not confirmed (the new number was not typed)." },
-    { "other-service", "Another GPU tuning program (Tux Burner's service or CoreCtrl's helper) is running. Two programs must not change "
-                       "the same card; stop the other one first." },
+    { "other-service", "Another GPU tuning program (Tux Burner's service or CoreCtrl's helper; for the fan also CoolerControl) is "
+                       "running. Two programs must not change the same card; stop the other one first." },
+    /* 3.0: the fan */
+    { "lact-fan", "LACT is running or set to start with the PC: LACT controls this card's fan, so SRS never changes the fan - also not "
+                  "with \"Test anyway\". Change the fan in LACT, or stop LACT's service and turn it off at start-up first." },
+    { "fan-unsafe", "SRS does not set this fan setting: it breaks one of SRS's fan rules (a safe minimum speed at every temperature, "
+                    "full speed at 85 C or lower, a zero-RPM stop temperature of 50 C or lower), which keep the card from overheating." },
+    { "not-confirmed", "The fan curve was not confirmed: the temperature where it reaches full speed was not typed." },
+    { "unsupported", "This card's driver does not offer that setting." },
     { "busy", "Another change to a graphics card is still in progress. Try again in a moment." },
     { "session-active", "Another tuning session is open on this card: another SRS window (or a search) is changing it, and only it may "
                         "change the card now. Change it there or close it. Right after a window crashed, wait until its start values are "
@@ -325,4 +332,43 @@ const char *bw_refusal_words(const char *code)
     size_t i;
     for (i = 0; code && i < sizeof refusals / sizeof refusals[0]; i++) if (!strcmp(refusals[i].code, code)) return refusals[i].words;
     return "";
+}
+
+/* ------------------------------------------------------------------ 3.0: the fan's warnings */
+static const struct { const char *head, *text; } fan_curve_w[] = {
+    { "A fan curve that is too slow can overheat the graphics card.", "The fans decide how hot the card gets. SRS checks every curve "
+      "against its own rules before anything is written - every point at least 15 %, rising to 100 % at 85 C, and full speed from the "
+      "last point up (the hotspot temperature, as the card measures it) - and the card's firmware still protects itself (it slows down, "
+      "and at its limit it switches off). But a curve slower than the card's own lets it run hotter, and hotter chips age faster: a card "
+      "that runs hot for a long time can be damaged." },
+    { "What can be damaged.", "The graphics card itself - its chip, its video memory and its power stages - and the parts near it that "
+      "take its heat. Dust, a blocked case or a fan that has failed make every curve less safe: check that the fans really spin." },
+    { "Warranty.", "The maker of your card may refuse warranty for damage caused by running it outside its factory settings, and a fan "
+      "curve of your own is outside them." },
+    { "This is your decision and your responsibility.", "SRS cannot see your case, the room temperature or the state of your fans." },
+    { "To undo:", "Fans back to automatic on this page, or sysreport-search burner fan auto; Go back to factory settings puts the card's "
+      "own fan settings back too. Switching the PC fully off and on starts the card with its own fan control (unless another program, "
+      "such as LACT, sets its own)." },
+    { "LACT and CoolerControl.", "SRS never changes the fan while LACT runs or is set to start, nor while CoolerControl runs or is set to "
+      "start: they may drive the same fan, and two programs must not set it." },
+};
+static const struct { const char *head, *text; } fan_zero_w[] = {
+    { "Fans may stop when cool (zero RPM).", "When it is on, the fans stand still while the card is cooler than the stop temperature and "
+      "start again when it gets warmer: quiet when the card has little to do, and the card runs warmer then. SRS sets a stop temperature "
+      "of 50 C or lower only. The card's firmware still starts the fans when it needs them." },
+    { "To undo:", "Change it back here, or Fans back to automatic, or Go back to factory settings." },
+};
+static const struct { const char *head, *text; } fan_auto_w[] = {
+    { "Fans back to automatic.", "The card's own fan curve and its own zero-RPM setting come back (the values the driver started with), "
+      "and the card's firmware controls the fan by itself again." },
+};
+
+const char *bw_fan_par(int kind, int i, const char **head)
+{
+#define PICK(t) do { if (i < 0 || (size_t)i >= sizeof t / sizeof t[0]) return NULL; *head = t[i].head; return t[i].text; } while (0)
+    if (kind == BW_FAN_CURVE) PICK(fan_curve_w);
+    if (kind == BW_FAN_ZERO) PICK(fan_zero_w);
+    if (kind == BW_FAN_AUTO) PICK(fan_auto_w);
+#undef PICK
+    return NULL;
 }

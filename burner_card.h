@@ -56,6 +56,11 @@ int bc_lact_enabled(const char *root);
 /* CoreCtrl's root helper: a process named corectrl_helper* (CoreCtrl has no socket file; it talks over D-Bus). 1 = runs,
    0 = not, -1 = the process list (/proc) cannot be read (3.0 triple check: the callers refuse then) */
 int bc_corectrl_running(const char *root);
+/* 3.0, the fan: CoolerControl runs (a process named coolercontrol*: its daemon, helper or window; 1, 0, -1 as above) or
+   its daemon is set to start (a coolercontrold.service link under /etc/systemd/system/ *.wants; an unreadable folder
+   counts as set to start). SRS's GPU service never changes a fan while either is so: CoolerControl may drive it */
+int bc_coolercontrol_running(const char *root);
+int bc_coolercontrol_enabled(const char *root);
 /* the OverDrive table text -> the fields of c (exposed for the parser tests) */
 void bc_od_parse(bc_card *c, const char *text);
 /* is s a PCI address in the kernel's form, such as 0000:03:00.0 (hex digits, lower or upper case) */

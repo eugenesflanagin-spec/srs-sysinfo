@@ -149,6 +149,10 @@ static const struct { int id; const char *name; const char *fields[16]; const ch
     { BDM_BOOT_SET, "set_boot_profile", { ID_FIELDS, "name", "voltage_offset_mv", "sclk_offset_mhz", "mclk_max_mhz", "power_limit_w", NULL }, "name" },
     { BDM_BOOT_CLEAR, "clear_boot_profile", { NULL }, NULL },
     { BDM_BOOT_APPLY, "apply_boot_profile", { NULL }, NULL },
+    /* the fan (3.0): no override_lact - SRS never writes the fan while LACT runs or is set to start */
+    { BDM_APPLY_FAN_CURVE, "gpu_apply_fan_curve", { ID_FIELDS, "fan_curve", "fan_full_c", "session", NULL }, "fan_curve" },
+    { BDM_APPLY_ZERO_RPM, "gpu_apply_zero_rpm", { ID_FIELDS, "zero_rpm", "zero_rpm_stop_c", "session", NULL }, "zero_rpm" },
+    { BDM_RESET_FAN, "gpu_reset_fan", { ID_FIELDS, "session", NULL }, NULL },
 };
 
 /* "0x1002": 0x and exactly four hex digits, as gpu_capabilities gives the ids */
@@ -254,9 +258,10 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
         FAIL("unknown method: %s (this srs-burnerd knows status, gpu_capabilities, gpu_telemetry, gpu_reset_events, "
              "gpu_apply_voltage_offset, gpu_apply_clock_offsets, gpu_apply_memory_clock, gpu_apply_power_limit, gpu_apply_settings, "
              "gpu_reset_defaults, tuning_session_begin, tuning_session_heartbeat, tuning_session_end, set_boot_profile, "
-             "clear_boot_profile and apply_boot_profile)", w);
+             "clear_boot_profile, apply_boot_profile, gpu_apply_fan_curve, gpu_apply_zero_rpm and gpu_reset_fan)", w);
     }
     rq->method = methods[m].id;
+    rq->fan_full_c = rq->zero_stop_c = BF_NONE;
     for (i = 0; i < nf; i++) {
         const bd_field *x = &f[i];
         int known = 0, j;
@@ -307,6 +312,17 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
                 FAIL("the field name must be 1 to %d of letters, digits, spaces and - _ . + ( ), not starting or ending with a space", BD_BOOT_NAME_MAX);
             memcpy(rq->name, x->str, l + 1);
             rq->has_name = 1;
+        } else if (!strcmp(x->key, "fan_curve")) {
+            char fw[200];
+            if (x->type != JV_STR || bf_parse_points(x->str, rq->fan, BF_MAX_PTS, &rq->fan_n, fw, sizeof fw)) FAIL("the field fan_curve: %s", x->type == JV_STR ? fw : "it must be a text such as \"40:30,55:45,70:70,80:90,85:100\"");
+        } else if (!strcmp(x->key, "fan_full_c")) {
+            if (!int_field(x, 0, 255, &rq->fan_full_c)) FAIL("the field fan_full_c must be a whole number of C (0 .. 255): the temperature where the curve reaches 100 %%");
+        } else if (!strcmp(x->key, "zero_rpm")) {
+            if (x->type != JV_TRUE && x->type != JV_FALSE) FAIL("the field zero_rpm must be true or false");
+            rq->has_zero = 1;
+            rq->zero_rpm = x->type == JV_TRUE;
+        } else if (!strcmp(x->key, "zero_rpm_stop_c")) {
+            if (!int_field(x, 0, 255, &rq->zero_stop_c)) FAIL("the field zero_rpm_stop_c must be a whole number of C (0 .. 255)");
         } else if (!strcmp(x->key, "power_limit_w")) {
             if (!int_field(x, 1, 100000, &rq->want.power_w)) FAIL("the field power_limit_w must be a whole number of watts (1 .. 100000)");
             rq->want.has_power = 1;
@@ -316,7 +332,7 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
             if (x->type != JV_STR || !pci_id(x->str, id)) FAIL("the field %s must be a PCI id such as \"0x1002\"", x->key);
         }
     }
-    if (BDM_IS_WRITE(rq->method) || rq->method == BDM_SESSION_BEGIN || rq->method == BDM_BOOT_SET) {
+    if (BDM_IS_WRITE(rq->method) || BDM_IS_FAN(rq->method) || rq->method == BDM_SESSION_BEGIN || rq->method == BDM_BOOT_SET) {
         static const char *const ids[] = { "pci", "vendor_id", "device_id", "subsystem_vendor_id", "subsystem_device_id" };
         size_t q;
         for (q = 0; q < sizeof ids / sizeof ids[0]; q++) {
@@ -330,6 +346,8 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
         if ((rq->method == BDM_APPLY_SETTINGS || rq->method == BDM_BOOT_SET) && !rq->want.has_vo && !rq->want.has_sclk && !rq->want.has_mclk && !rq->want.has_power)
             FAIL("%s needs at least one of voltage_offset_mv, sclk_offset_mhz, mclk_max_mhz, power_limit_w", methods[m].name);
         rq->want.reset = rq->method == BDM_RESET_DEFAULTS;   /* a change never wakes a sleeping card: it is refused */
+        if (rq->method == BDM_APPLY_FAN_CURVE && rq->fan_full_c == BF_NONE)
+            FAIL("the field fan_full_c is required: the temperature where the curve reaches full speed, as the user typed it to confirm the curve");
     }
     if (rq->method == BDM_SESSION_END && !rq->restore) FAIL("the field restore is required: \"start\" or \"keep\"");
     if (BDM_IS_SESSION(rq->method) && rq->method != BDM_SESSION_BEGIN && !rq->has_session) FAIL("the field session is required");

@@ -161,8 +161,22 @@ allow "$ME"
 start || exit 1
 [ "$(stat -c %a "$SOCK")" = 666 ] && ok "the socket is mode 666 (the gate is the caller's user id)" || bad "socket mode $(stat -c %a "$SOCK")"
 ask '{"method":"status"}' >"$TMP/st.json"
-jsok "$TMP/st.json" 'd["ok"] is True and d["result"]["service"] == "srs-burnerd" and d["result"]["protocol_major"] == 1 and d["result"]["protocol_minor"] == 3 and d["result"]["mode"] == "read-only" and d["result"]["test_build"] is True' "status: srs-burnerd, protocol 1.3, read-only (no agreement), test build"
-jsok "$TMP/st.json" 'd["result"]["capabilities"] == ["srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1", "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1", "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1"]' "status: the read abilities, the AMD tuning abilities, the session and reset watch, the start-up profile"
+# 3.0: the unit makes exactly three OverDrive fan files writable per card (fan_curve, fan_zero_rpm_enable,
+# fan_zero_rpm_stop_temperature), so a fan change can work on a real install - and nothing else of gpu_od
+python3 -I - "$HERE/../srs-burnerd.service.in" <<'PYU' && ok "the unit: the three fan files writable for cards 0 .. 15, no other file of gpu_od, all of /sys read-only first" || bad "the unit's ReadWritePaths for the fan"
+import re, sys
+t = open(sys.argv[1]).read()
+rw = [l for l in t.splitlines() if l.startswith("ReadWritePaths=")]
+ro = [l for l in t.splitlines() if l.startswith("ReadOnlyPaths=")]
+assert len(rw) == 1 and len(ro) == 1 and "/sys " in ro[0] + " "
+paths = rw[0].split("=", 1)[1].split()
+fan = [p for p in paths if "gpu_od" in p]
+want = {"-/sys/class/drm/card%d/device/gpu_od/fan_ctrl/%s" % (n, f) for n in range(16) for f in ("fan_curve", "fan_zero_rpm_enable", "fan_zero_rpm_stop_temperature")}
+assert set(fan) == want and len(fan) == 48, (len(fan), set(fan) ^ want)
+assert not any(re.search(r"pwm1|fan_minimum_pwm|fan_target_temperature|acoustic", p) for p in paths)
+PYU
+jsok "$TMP/st.json" 'd["ok"] is True and d["result"]["service"] == "srs-burnerd" and d["result"]["protocol_major"] == 1 and d["result"]["protocol_minor"] == 4 and d["result"]["mode"] == "read-only" and d["result"]["test_build"] is True' "status: srs-burnerd, protocol 1.4, read-only (no agreement), test build"
+jsok "$TMP/st.json" 'd["result"]["capabilities"] == ["srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1", "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1", "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1", "fan-curve-v1"]' "status: the read abilities, the AMD tuning abilities, the session and reset watch, the start-up profile, the fan"
 jsok "$TMP/st.json" 'd["result"]["writes_locked"]["code"] == "no-agreement"' "status: changes locked, no agreement"
 jsok "$TMP/st.json" 'd["result"]["session"] is None and d["result"]["profile"] is None and d["result"]["boot_profile"] is None and d["result"]["unclean_shutdown"] is None and d["result"]["version"] == d["result"]["build"]' "status: no session, no profile, no start-up profile, no unclean shutdown seen"
 ask '{"method":"gpu_capabilities"}' >"$TMP/c.json"
@@ -189,12 +203,12 @@ ask '{"method":"status"}' '{"method":"gpu_telemetry"}' '{"method":"status"}' >"$
 [ "$(grep -c '"ok":true' "$TMP/many")" = 3 ] && ok "three requests on one connection, three answers" || { bad "several requests"; cat "$TMP/many"; }
 
 echo "== refusals: what is asked"
-for w in gpu_apply_fan_curve gpu_apply_zero_rpm apply_profile stop_profile replay_boot_profile gpu_restore_start \
+for w in apply_profile stop_profile replay_boot_profile gpu_restore_start \
          gpu_apply_vf_offsets gpu_apply_locked_core_clock set_amd_vddgfx_floor set_amd_sclk_ceiling apply_runtime_spec; do
     ask "{\"method\":\"$w\",\"gpu_index\":0}" >"$TMP/w.json"
     js "$TMP/w.json" 'd["ok"] is False and d["code"] == "bad-request" and d["error"].startswith("unknown method")' || { bad "$w was not refused as an unknown method"; cat "$TMP/w.json"; }
 done
-ok "every write method of the design not built yet (12) is an unknown method (set_boot_profile / clear_boot_profile are built: tests/burner-profile-test.sh)"
+ok "every write method of the design not built yet (9) is an unknown method (set_boot_profile / clear_boot_profile are built: tests/burner-profile-test.sh; the fan methods: tests/burner-fan-test.sh)"
 ID='"pci":"0000:03:00.0","vendor_id":"0x1002","device_id":"0x7550","subsystem_vendor_id":"0x1eae","subsystem_device_id":"0x8811"'
 for w in 'gpu_apply_voltage_offset|"voltage_offset_mv":-100' 'gpu_apply_clock_offsets|"sclk_offset_mhz":100' 'gpu_apply_memory_clock|"mclk_max_mhz":1400' \
          'gpu_apply_power_limit|"power_limit_w":300' 'gpu_apply_settings|"voltage_offset_mv":-100' 'gpu_reset_defaults|"override_lact":true'; do

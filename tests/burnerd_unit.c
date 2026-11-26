@@ -326,7 +326,7 @@ int main(void)
     /* every write method of design 2.10 that 3.0 does not build yet is unknown here (set_boot_profile and
        clear_boot_profile are built since the profiles: tested below) */
     {
-        static const char *const writes[] = { "gpu_apply_fan_curve", "gpu_apply_zero_rpm", "apply_profile", "stop_profile",
+        static const char *const writes[] = { "apply_profile", "stop_profile",
             "set_boot_profile_now", "replay_boot_profile", "tuning_session_start", "session_begin", "gpu_restore_start",
             "gpu_apply_vf_offsets", "gpu_apply_locked_core_clock", "set_amd_vddgfx_floor", "set_amd_sclk_ceiling", "apply_runtime_spec",
             "gpu_vf_snapshot", "client_identity", NULL };
@@ -337,6 +337,21 @@ int main(void)
             req(line, "unknown method", 0, NULL, 0);
         }
     }
+    /* 3.0, the fan: the card, the curve with its typed temperature, zero RPM; never "test anyway" */
+    wreq("{\"method\":\"gpu_apply_fan_curve\"," ID ",\"fan_curve\":\"35:30,47:34,60:58,72:81,85:100\",\"fan_full_c\":85}", NULL, BDM_APPLY_FAN_CURVE);
+    req("{\"method\":\"gpu_apply_fan_curve\"," ID ",\"fan_curve\":\"35:30,47:34,60:58,72:81,85:100\"}", "fan_full_c is required", 0, NULL, 0);
+    req("{\"method\":\"gpu_apply_fan_curve\"," ID ",\"fan_full_c\":85}", "the field fan_curve is required", 0, NULL, 0);
+    req("{\"method\":\"gpu_apply_fan_curve\"," ID ",\"fan_curve\":\"35:30,47:34,60:58,72:81,85:100\",\"fan_full_c\":85,\"override_lact\":true}", "unknown request field: override_lact", 0, NULL, 0);
+    req("{\"method\":\"gpu_apply_fan_curve\"," ID ",\"fan_curve\":\"35:30;47:34\",\"fan_full_c\":85}", "the field fan_curve", 0, NULL, 0);
+    req("{\"method\":\"gpu_apply_fan_curve\"," ID ",\"fan_curve\":35,\"fan_full_c\":85}", "the field fan_curve", 0, NULL, 0);
+    req("{\"method\":\"gpu_apply_fan_curve\"," ID ",\"fan_curve\":\"35:30\",\"fan_full_c\":-1}", "fan_full_c must be", 0, NULL, 0);
+    req("{\"method\":\"gpu_apply_fan_curve\",\"fan_curve\":\"35:30\",\"fan_full_c\":35}", "the field pci is required", 0, NULL, 0);
+    wreq("{\"method\":\"gpu_apply_zero_rpm\"," ID ",\"zero_rpm\":true,\"zero_rpm_stop_c\":45}", NULL, BDM_APPLY_ZERO_RPM);
+    req("{\"method\":\"gpu_apply_zero_rpm\"," ID "}", "the field zero_rpm is required", 0, NULL, 0);
+    req("{\"method\":\"gpu_apply_zero_rpm\"," ID ",\"zero_rpm\":1}", "zero_rpm must be true or false", 0, NULL, 0);
+    req("{\"method\":\"gpu_apply_zero_rpm\"," ID ",\"zero_rpm\":true,\"override_lact\":true}", "unknown request field: override_lact", 0, NULL, 0);
+    wreq("{\"method\":\"gpu_reset_fan\"," ID "}", NULL, BDM_RESET_FAN);
+    req("{\"method\":\"gpu_reset_fan\"," ID ",\"override_lact\":true}", "unknown request field: override_lact", 0, NULL, 0);
     /* the start-up profile (3.0): the card and a name, no confirmation flag; clear and apply take no field */
     wreq("{\"method\":\"set_boot_profile\"," ID ",\"name\":\"uv 1124\",\"voltage_offset_mv\":-90}", NULL, BDM_BOOT_SET);
     req("{\"method\":\"set_boot_profile\"," ID ",\"voltage_offset_mv\":-90}", "the field name is required", 0, NULL, 0);

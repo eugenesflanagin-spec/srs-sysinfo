@@ -25,6 +25,7 @@
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "burner_card.h"
+#include "burner_fan.h"
 #include "burnerd_api.h"
 #include "burnerd_req.h"
 #include "burnerd_session.h"
@@ -116,7 +117,13 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     size_t i;
     if (size > BD_MAX_LINE + 16) return 0;
     if (!bd_parse((const char *)data, size, &rq, err, sizeof err)) {
-        if (rq.method < BDM_STATUS || rq.method > BDM_BOOT_APPLY) abort();
+        if (rq.method < BDM_STATUS || rq.method > BDM_RESET_FAN) abort();
+        /* 3.0, the fan: names its card, never wakes one, never carries "test anyway"; a curve has 1 .. 8 points 0 .. 255
+           and its typed temperature */
+        if (BDM_IS_FAN(rq.method) && (!rq.has_pci || rq.wake || rq.want.override_lact)) abort();
+        if (rq.method == BDM_APPLY_FAN_CURVE && (rq.fan_n < 1 || rq.fan_n > BF_MAX_PTS || rq.fan_full_c == BF_NONE)) abort();
+        if (rq.method == BDM_APPLY_ZERO_RPM && (!rq.has_zero || (rq.zero_rpm != 0 && rq.zero_rpm != 1))) abort();
+        for (i = 0; rq.method == BDM_APPLY_FAN_CURVE && i < (size_t)rq.fan_n; i++) if (rq.fan[i].t_c < 0 || rq.fan[i].t_c > 255 || rq.fan[i].pct < 0 || rq.fan[i].pct > 255) abort();
         if (BDM_IS_WRITE(rq.method) && (!rq.has_pci || rq.wake)) abort();   /* a write names its card and never wakes one */
         if (rq.has_pci && !bc_pci_ok(rq.pci)) abort();
         if ((rq.method == BDM_SESSION_HEARTBEAT || rq.method == BDM_SESSION_END) && (!rq.has_session || strlen(rq.session) != BD_TOKEN_LEN)) abort();
@@ -166,6 +173,34 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             if (rr != 0 && rr != 1) abort();
             if (rr && (rs < 0 || rs > 3000000000000000000LL)) abort();
             if (!rr && rs != 0) abort();
+        }
+        {   /* 3.0: the fan files' readers and SRS's fan rules - a curve the rules allow is never too slow, never misses full
+               speed by 85 C, never falls, and stays in the driver's range */
+            bf_curve fc;
+            bf_value fv;
+            bf_pt fp[BF_MAX_PTS];
+            int fn = 0, k2, cr = bf_parse_curve(t, &fc), pr;
+            char fw[400];
+            if (!cr && (fc.n < 1 || fc.n > BF_MAX_PTS)) abort();
+            for (k2 = 0; !cr && k2 < fc.n; k2++) if (fc.p[k2].t_c < 0 || fc.p[k2].pct < 0 || fc.p[k2].t_c > 999999 || fc.p[k2].pct > 999999) abort();
+            if (!bf_parse_value(t, "FAN_ZERO_RPM_ENABLE", "ZERO_RPM_ENABLE", &fv) && (!fv.have || fv.v < 0)) abort();
+            pr = bf_parse_points(t, fp, BF_MAX_PTS, &fn, fw, sizeof fw);
+            if (pr && !fw[0]) abort();
+            if (!pr && (fn < 1 || fn > BF_MAX_PTS)) abort();
+            if (!pr && !cr && !bf_check_curve(&fc, fp, fn, fw, sizeof fw)) {
+                if (fn != fc.n || fp[fn - 1].pct != 100 || fp[fn - 1].t_c > BF_FULL_C || bf_full_c(fp, fn) == BF_NONE) abort();
+                for (k2 = 0; k2 < fn; k2++) {
+                    if (fp[k2].pct < BF_MIN_PCT || fp[k2].pct < bf_floor_pct(fp[k2].t_c) || fp[k2].t_c < fc.t_lo || fp[k2].t_c > fc.t_hi ||
+                        fp[k2].pct < fc.s_lo || fp[k2].pct > fc.s_hi) abort();
+                    if (k2 && (fp[k2].t_c <= fp[k2 - 1].t_c || fp[k2].pct < fp[k2 - 1].pct)) abort();
+                }
+            }
+            if (!pr && !cr) {   /* the same points against the made-up RX 9070 XT's curve too */
+                bf_curve rc;
+                bf_parse_curve("OD_FAN_CURVE:\n0: 25C 15%\n1: 39C 19%\n2: 56C 60%\n3: 70C 85%\n4: 80C 100%\nOD_RANGE:\n"
+                               "FAN_CURVE(hotspot temp): 25C 100C\nFAN_CURVE(fan speed): 15% 100%\n", &rc);
+                if (!bf_check_curve(&rc, fp, fn, fw, sizeof fw) && (fp[fn - 1].pct != 100 || fp[fn - 1].t_c > BF_FULL_C)) abort();
+            }
         }
         {   /* 3.0 (the overclock and the efficiency search): the speed rules never turn a failure into a pass and never pass
                a step without a speed; the answer file of the pause; the table's suggestion */

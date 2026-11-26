@@ -24,15 +24,19 @@
  *   ROOT/.../gpu_od/fan_ctrl/NAME the OverDrive fan settings (fan_curve, fan_minimum_pwm, ...), part of the same
  *                                driver table: plain files that show the STAGED values (as amdgpu does); "c" in
  *                                pp_od_clk_voltage commits them too (copied to NAME.committed next to them), and "r"
- *                                stages NAME.factory (when there is one) and commits it. Nothing may write them but
- *                                FAKE_SYSFS_FOREIGN (below); a service write-open is DENIED like any other file
+ *                                stages NAME.factory (when there is one) and commits it. 3.0: fan_curve,
+ *                                fan_zero_rpm_enable and fan_zero_rpm_stop_temperature take the driver's own commands
+ *                                ("P T S" / "N" staged inside the file's OD_RANGE, "c" commits the whole table, "r"
+ *                                restores that file's part of the boot table and commits); a write-open of any OTHER
+ *                                fan file (fan_minimum_pwm, ...) or of hwmon pwm1 / pwm1_enable is DENIED like any
+ *                                other file
  * and writes one line per write to FAKE_SYSFS_LOG: "PATH-UNDER-ROOT<TAB>TEXT<TAB>ok|EINVAL|...". Any other write-open
  * under ROOT/sys is refused (EACCES, like a read-only kernel file) and logged as DENIED. A write-open of a REAL /sys,
  * /proc/sys or /dev path (anything but /dev/null) is refused and logged as BLOCKED: a safety net, the tests fail on it.
  *
  * Injected faults, FAKE_SYSFS_FAULT (a comma list): commit-resets-cap (a commit puts power1_cap back to
  * power1_cap_default, as SMU 14 can), reject-commit (a commit, or "r", fails with EINVAL: nothing is committed, the
- * staged table stays), reject-vo / reject-sclk / reject-mclk (staging that value fails with EINVAL even inside the
+ * staged table stays), reject-vo / reject-sclk / reject-mclk / reject-fan (staging that value - reject-fan: a fan value - fails with EINVAL even inside the
  * range, as for an OverDrive feature the card does not offer), ignore-cap (a power1_cap write is accepted and not
  * stored), reject-cap (power1_cap writes fail with EIO), suspend-after-N (after N writes the card's
  * power/runtime_status says "suspended"), change-id-after-N (after N writes the card's device id reads 0x7551: another
@@ -79,7 +83,7 @@ static pthread_mutex_t lk = PTHREAD_MUTEX_INITIALIZER;
 static __thread int inside;          /* our own file work goes straight to libc */
 
 #define MAXT 64
-static struct { int fd, kind; char path[512]; } tracked[MAXT];   /* kind 1 = OD table, 2 = power1_cap */
+static struct { int fd, kind; char path[512]; } tracked[MAXT];   /* kind 1 = OD table, 2 = power1_cap, 3 = one of the three fan files SRS writes (3.0) */
 enum { S_VO, S_SOFF, S_SMIN, S_SMAX, S_MMIN, S_MMAX };
 
 static void init(void)
@@ -442,6 +446,69 @@ static int od_write(const char *path, const char *buf, size_t len)
     return rc;
 }
 
+/* 3.0: a write to one of the three fan files SRS writes, as smu_v14_0_2_od_edit_dpm_table does it: "P T S" (fan_curve:
+   point P < the points shown, T and S inside the file's OD_RANGE) or "N" (the zero-RPM files: inside their OD_RANGE) is
+   STAGED - the file shows it at once; "c" commits the whole table (pp_od_clk_voltage and every fan file); "r" restores
+   that file's part of the boot table (NAME.factory, when there is one) and commits the whole table at once. Fault
+   reject-fan: staging fails with EINVAL even inside the range; reject-commit as for the table */
+static int fan_write_file(const char *path, const char *buf, size_t len)
+{
+    char cmd[128], od[700], name[64], *t, *q;
+    const char *base = strrchr(path, '/') + 1;
+    int up, rc = 0;
+    if (!len || len > 127) return EINVAL;
+    memcpy(cmd, buf, len);
+    cmd[len] = 0;
+    if (cmd[len - 1] == '\n') cmd[len - 1] = 0;
+    snprintf(name, sizeof name, "%s", base);
+    snprintf(od, sizeof od, "%s", path);
+    for (up = 0; up < 3; up++) { q = strrchr(od, '/'); if (q) *q = 0; }   /* .../device/gpu_od/fan_ctrl/NAME -> .../device */
+    snprintf(od + strlen(od), sizeof od - strlen(od), "/pp_od_clk_voltage");
+    committed_init(od);
+    if (!strcmp(cmd, "c") || !strcmp(cmd, "r")) {
+        if (!strcmp(cmd, "r")) {   /* restore that file's part of the boot table, staged whether or not the commit works */
+            char fa[760];
+            snprintf(fa, sizeof fa, "%s.factory", path);
+            if ((t = slurp(fa))) { spit(path, t); free(t); }
+        }
+        if (fault("reject-commit")) return EINVAL;
+        commit_table(od);
+        if (fault("commit-resets-cap")) {   /* SMU 14: the power limit back at its default, as for the table's own "c" */
+            char cap[700], dflt[700], *d;
+            hwmon_file(od, "power1_cap", cap, sizeof cap);
+            hwmon_file(od, "power1_cap_default", dflt, sizeof dflt);
+            if (cap[0] && (d = slurp(dflt))) { spit(cap, d); free(d); }
+        }
+        return 0;
+    }
+    if (!(t = slurp(path))) return EIO;
+    if (!strcmp(name, "fan_curve")) {
+        int p, tc, sc, np = 0, tlo = -1, thi = -1, slo = -1, shi = -1, n;
+        char *l, *nl;
+        if (sscanf(cmd, "%d %d %d%n", &p, &tc, &sc, &n) != 3 || cmd[n]) rc = EINVAL;
+        for (l = t; !rc && l && *l; l = nl) {
+            nl = strchr(l, '\n');
+            if (nl) *nl++ = 0;
+            if (l[0] >= '0' && l[0] <= '9' && strchr(l, ':')) np++;
+            sscanf(l, "FAN_CURVE(hotspot temp): %dC %dC", &tlo, &thi);
+            sscanf(l, "FAN_CURVE(fan speed): %d%% %d%%", &slo, &shi);
+        }
+        if (!rc && (p < 0 || p >= np || tc < tlo || tc > thi || sc < slo || sc > shi || fault("reject-fan"))) rc = EINVAL;
+        free(t);
+        if (!rc) { snprintf(cmd + 64, 64, "fan fan_curve %d %d %d", p, tc, sc); rc = fan_stage(od, cmd + 64); }
+        return rc;
+    } else {
+        long v, lo = -1, hi = -1;
+        char *e, *r = strstr(t, "OD_RANGE:\n");
+        v = strtol(cmd, &e, 10);
+        if (r && (r = strchr(r + 10, ':'))) sscanf(r + 1, "%ld %ld", &lo, &hi);
+        free(t);
+        if (e == cmd || *e || v < lo || v > hi || fault("reject-fan")) return EINVAL;
+        snprintf(cmd + 64, 64, "fan %s %ld", name, v);
+        return fan_stage(od, cmd + 64);
+    }
+}
+
 static int cap_write(const char *path, const char *buf, size_t len)
 {
     char txt[64], mn[600], mx[600], df[600], *a, *b, *c, *e;
@@ -490,7 +557,7 @@ static int hook_open(int dirfd, const char *rpath, int flags, int *handled)
     const char *r = root();
     const char *base, *path = rpath;
     char full[1024];
-    int i, fd;
+    int i, fd, fan = 0;
     *handled = 0;
     if (inside || !rpath || (flags & O_ACCMODE) == O_RDONLY) return 0;
     if (rpath[0] != '/') {   /* relative to an open folder (openat), or to the current folder */
@@ -510,7 +577,9 @@ static int hook_open(int dirfd, const char *rpath, int flags, int *handled)
         if (strncmp(rel, "/sys/", 5)) return 0;   /* the scratch folder's own files (sockets, logs): not a card */
         *handled = 1;
         base = strrchr(path, '/') + 1;
-        if (strcmp(base, "pp_od_clk_voltage") && strcmp(base, "power1_cap")) {
+        fan = strstr(path, "/gpu_od/fan_ctrl/") && (!strcmp(base, "fan_curve") || !strcmp(base, "fan_zero_rpm_enable") ||
+                                                     !strcmp(base, "fan_zero_rpm_stop_temperature"));
+        if (strcmp(base, "pp_od_clk_voltage") && strcmp(base, "power1_cap") && !fan) {
             logline(path, "(open for writing)", 18, "DENIED");
             errno = EACCES;
             return -1;
@@ -521,7 +590,7 @@ static int hook_open(int dirfd, const char *rpath, int flags, int *handled)
         if (fd < 0) return -1;
         pthread_mutex_lock(&lk);
         for (i = 0; i < MAXT; i++) if (!tracked[i].kind) break;
-        if (i < MAXT) { tracked[i].fd = fd; tracked[i].kind = strcmp(base, "power1_cap") ? 1 : 2; snprintf(tracked[i].path, sizeof tracked[i].path, "%s", path); }
+        if (i < MAXT) { tracked[i].fd = fd; tracked[i].kind = fan ? 3 : strcmp(base, "power1_cap") ? 1 : 2; snprintf(tracked[i].path, sizeof tracked[i].path, "%s", path); }
         pthread_mutex_unlock(&lk);
         return fd;
     }
@@ -574,7 +643,7 @@ static void foreign(const char *path, int kind, int done)
     if (used || !f || !(c = strchr(f, ':')) || atoi(f) != done) return;
     used = 1;
     snprintf(od, sizeof od, "%s", path);
-    if (kind == 2) { int up; for (up = 0; up < 3; up++) { char *sl = strrchr(od, '/'); if (sl) *sl = 0; } snprintf(od + strlen(od), sizeof od - strlen(od), "/pp_od_clk_voltage"); }
+    if (kind == 2 || kind == 3) { int up; for (up = 0; up < 3; up++) { char *sl = strrchr(od, '/'); if (sl) *sl = 0; } snprintf(od + strlen(od), sizeof od - strlen(od), "/pp_od_clk_voltage"); }
     if (!strncmp(c + 1, "fan ", 4)) {
         char fp[700], nm[64] = "";
         rc = fan_stage(od, c + 1);
@@ -602,7 +671,7 @@ ssize_t write(int fd, const void *buf, size_t n)
         if (d && atoi(d) > 0) { struct timespec ts = { atoi(d) / 1000, (long)(atoi(d) % 1000) * 1000000L }; nanosleep(&ts, NULL); }
     }
     if (!writes_done) foreign(path, tracked[k].kind, 0);
-    rc = tracked[k].kind == 1 ? od_write(path, buf, n) : cap_write(path, buf, n);
+    rc = tracked[k].kind == 1 ? od_write(path, buf, n) : tracked[k].kind == 3 ? fan_write_file(path, buf, n) : cap_write(path, buf, n);
     logline(path, buf, n, rc ? strerror(rc) : "ok");
     writes_done++;
     foreign(path, tracked[k].kind, writes_done);
@@ -614,7 +683,7 @@ ssize_t write(int fd, const void *buf, size_t n)
         if ((at && count == atoi(at + 14)) || (ch && count == atoi(ch + 16))) {
             char dev[600], rs[700];
             snprintf(dev, sizeof dev, "%s", path);
-            if (tracked[k].kind == 2) { int up; for (up = 0; up < 3; up++) { char *sl = strrchr(dev, '/'); if (sl) *sl = 0; } }
+            if (tracked[k].kind == 2 || tracked[k].kind == 3) { int up; for (up = 0; up < 3; up++) { char *sl = strrchr(dev, '/'); if (sl) *sl = 0; } }
             else { char *sl = strrchr(dev, '/'); if (sl) *sl = 0; }
             if (at && count == atoi(at + 14)) { snprintf(rs, sizeof rs, "%s/power/runtime_status", dev); spit(rs, "suspended\n"); }
             else { snprintf(rs, sizeof rs, "%s/device", dev); spit(rs, "0x7551\n"); }   /* another card at the same place */

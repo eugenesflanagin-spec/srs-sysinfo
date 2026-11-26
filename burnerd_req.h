@@ -12,6 +12,7 @@
 #ifndef BURNERD_REQ_H
 #define BURNERD_REQ_H
 
+#include "burner_fan.h"
 #include "burner_plan.h"
 
 #include <stddef.h>
@@ -19,8 +20,9 @@
 #define BD_MAX_LINE 65536           /* the longest request line, without its newline */
 
 /* the methods of this version. Four only read; six change an AMD card (design 2.10, phase 3); three hold a tuning
-   session (phase 5); three keep the start-up profile (3.0 profiles). Every other method of the design (fan curve, ...)
-   is an unknown method here and is refused like any other unknown name */
+   session (phase 5); three keep the start-up profile (3.0 profiles); three change the card's fan (3.0: the OverDrive fan
+   curve and zero RPM, never while LACT runs or is set to start - they take no "test anyway"). Every other method of the
+   design (NVIDIA, ...) is an unknown method here and is refused like any other unknown name */
 enum { BDM_NONE, BDM_STATUS, BDM_GPU_CAPABILITIES, BDM_GPU_TELEMETRY,
        BDM_RESET_EVENTS,            /* gpu_reset_events           [pci] [since_boot_s]: the reset watch's events (phase 5) */
        BDM_APPLY_VOLTAGE,           /* gpu_apply_voltage_offset   voltage_offset_mv */
@@ -36,10 +38,17 @@ enum { BDM_NONE, BDM_STATUS, BDM_GPU_CAPABILITIES, BDM_GPU_TELEMETRY,
        /* the start-up profile (3.0; burnerd_boot.c): kept by the service, applied only when its user's desktop session asks */
        BDM_BOOT_SET,                /* set_boot_profile           the card (pci + ids), name, any of the four values */
        BDM_BOOT_CLEAR,              /* clear_boot_profile         (no fields): no start-up profile any more */
-       BDM_BOOT_APPLY };            /* apply_boot_profile         (no fields): apply it now, once per boot, through every guard */
+       BDM_BOOT_APPLY,              /* apply_boot_profile         (no fields): apply it now, once per boot, through every guard */
+       /* the fan (3.0; burnerd_write.c bd_write_fan): the card (pci + ids), [session]; never override_lact */
+       BDM_APPLY_FAN_CURVE,         /* gpu_apply_fan_curve        fan_curve "T:S,..." (every point of the card's curve) and
+                                                                 fan_full_c = the temperature where it reaches 100 % (the number
+                                                                 the user typed to confirm it) */
+       BDM_APPLY_ZERO_RPM,          /* gpu_apply_zero_rpm         zero_rpm true | false [zero_rpm_stop_c] */
+       BDM_RESET_FAN };             /* gpu_reset_fan              the card's own fan curve and zero-RPM setting back ("r") */
 #define BDM_IS_WRITE(m) ((m) >= BDM_APPLY_VOLTAGE && (m) <= BDM_RESET_DEFAULTS)
 #define BDM_IS_SESSION(m) ((m) >= BDM_SESSION_BEGIN && (m) <= BDM_SESSION_END)
 #define BDM_IS_BOOT(m) ((m) >= BDM_BOOT_SET && (m) <= BDM_BOOT_APPLY)
+#define BDM_IS_FAN(m) ((m) >= BDM_APPLY_FAN_CURVE && (m) <= BDM_RESET_FAN)
 #define BD_BOOT_NAME_MAX 48         /* a start-up profile's name: 1 to 48 of letters, digits, space and - _ . + ( ) */
 #define BD_TOKEN_LEN 32             /* a session's name: 32 lower-case hex digits, made by the service (getrandom) */
 
@@ -59,6 +68,12 @@ typedef struct {
     long since_boot_s;              /* gpu_reset_events: only events since this many seconds after the PC started (0 = all) */
     int has_name;                   /* set_boot_profile: "name", the profile's name (shown only; never a file name) */
     char name[BD_BOOT_NAME_MAX + 1];
+    /* the fan (3.0) */
+    int fan_n;                      /* gpu_apply_fan_curve: the points of "fan_curve" */
+    bf_pt fan[BF_MAX_PTS];
+    int fan_full_c;                 /* ... "fan_full_c": the typed confirmation (BF_NONE = not given) */
+    int has_zero, zero_rpm;         /* gpu_apply_zero_rpm: "zero_rpm" */
+    int zero_stop_c;                /* ... "zero_rpm_stop_c" (BF_NONE = leave it) */
 } bd_request;
 enum { BD_RESTORE_NONE, BD_RESTORE_START, BD_RESTORE_KEEP };
 

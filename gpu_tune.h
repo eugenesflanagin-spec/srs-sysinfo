@@ -34,6 +34,7 @@
 #define GPU_TUNE_H
 
 #include "sec.h"
+#include "burner_fan.h"
 #include "burner_plan.h"
 
 #include <limits.h>
@@ -300,4 +301,30 @@ int  gtune_lact_can_reapply(const gtune_status *st, char *why, size_t n);
    failed, out says why (and what LACT printed) */
 int  gtune_lact_reapply(const gtune_status *st, char *out, size_t n);
 
+/* ------------------------------------------------------------------ 3.0: the fan (burner_fan.h; read here, changed only
+   through srs-burnerd's gpu_apply_fan_curve / gpu_apply_zero_rpm / gpu_reset_fan) */
+typedef struct {
+    int curve_state, zero_state, stop_state;   /* 1 read, 0 the card has no such file, -1 there but unreadable */
+    bf_curve curve;                 /* the driver's (staged) fan curve and its range */
+    bf_value zero, stop;            /* zero RPM on / off, its stop temperature (and their ranges) */
+    int pwm, pwm_max;               /* hwmon pwm1 (0 .. pwm1_max, read only for SRS), -1 = none */
+    int pwm_enable;                 /* hwmon pwm1_enable: 1 = the file is there (SRS never writes it) */
+    double rpm;                     /* fan1_input, -1 = none */
+    int lact_running, lact_enabled; /* LACT's service runs / is set to start: SRS never changes the fan then */
+    int cc_running, cc_enabled;     /* CoolerControl runs / is set to start (-1: the process list cannot be read) */
+} gtune_fan;
+/* the card's fan files, read only (a card that is asleep is not read: everything 0). 0 = read; -1 = no such card */
+int  gtune_fan_read(const gtune_status *st, int idx, gtune_fan *f);
+/* the made-up root of a test (SRS_TEST_SYSFS_ROOT), else "" (the real system): for the read-only live values */
+const char *gtune_test_root(void);
+/* may SRS change this card's fan now (as far as SRS can tell before asking the service)? 1 = yes; 0 = no, why says why */
+int  gtune_fan_can(const gtune_status *st, int idx, const gtune_fan *f, char *why, size_t n);
+/* the fan as one line of plain words: "curve 25 C 15 %, ...; fans may stop when cool: on (below 30 C); now 1840 RPM, 31 %" */
+void gtune_fan_words(const gtune_fan *f, char *b, size_t n);
+/* send one fan change to srs-burnerd (kind GTF_CURVE: the points p[0..np) and full_c, the number the user typed;
+   GTF_ZERO: zero_on, zero_stop (BF_NONE = leave it); GTF_AUTO: the card's own fan settings). The caller showed the
+   warning and had it confirmed. 0 = done, 1 = refused or failed (r says why), 2 = not sent */
+enum { GTF_CURVE, GTF_ZERO, GTF_AUTO };
+int  gtune_fan_send(const gtune_status *st, int idx, int kind, const bf_pt *p, int np, int full_c, int zero_on, int zero_stop,
+                    const char *session, gtune_result *r);
 #endif

@@ -1,0 +1,1 @@
+{"method":"gpu_apply_fan_curve","pci":"0000:03:00.0","vendor_id":"0x1002","device_id":"0x7550","subsystem_vendor_id":"0x1eae","subsystem_device_id":"0x8811","fan_curve":"35:30,47:34,60:58,72:81,85:100","fan_full_c":85}

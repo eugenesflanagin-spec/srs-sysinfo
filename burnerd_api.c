@@ -24,11 +24,11 @@
 #include <time.h>
 #include <unistd.h>
 
-/* what this service can do (the same words as Tux Burner where the behaviour is the same). Not yet: the fan curve,
-   NVIDIA (later phases of 3.0). The profiles themselves are the user's files; the service keeps only the start-up one */
+/* what this service can do (the same words as Tux Burner where the behaviour is the same). Not yet: NVIDIA (a later
+   phase of 3.0). fan-curve-v1 (3.0): gpu_apply_fan_curve, gpu_apply_zero_rpm, gpu_reset_fan. The profiles themselves are the user's files; the service keeps only the start-up one */
 static const char *const caps[] = { "srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1",
                                     "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1",
-                                    "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1" };
+                                    "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1", "fan-curve-v1" };
 
 /* ------------------------------------------------------------------ the answer buffer */
 static void put(bd_buf *o, const char *s, size_t l)
@@ -388,6 +388,7 @@ void bd_answer(bd_ctx *ctx, const char *line, size_t len, bd_buf *o)
     if (rq.method == BDM_STATUS) a_status(o, ctx);
     else if (rq.method == BDM_RESET_EVENTS) a_reset_events(o, &rq);
     else if (BDM_IS_WRITE(rq.method)) bd_write(ctx, &rq, o);
+    else if (BDM_IS_FAN(rq.method)) bd_write_fan(ctx, &rq, o);
     else if (BDM_IS_SESSION(rq.method)) bs_answer(ctx, &rq, o);
     else if (BDM_IS_BOOT(rq.method)) bb_answer(ctx, &rq, o);
     else {
