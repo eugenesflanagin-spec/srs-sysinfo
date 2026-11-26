@@ -185,8 +185,8 @@ static void nums_update(sgui *S)
         if (S->ax == BS_AX_VRAM)
             snprintf(t, sizeof t, "Memory clocks: %s to %s in %d MHz steps (%d steps), %d s each of GPU Burnin's VRAM pattern load (most of the free "
                      "video memory filled, every value read back and compared), then its bandwidth probe. Stop at the first wrong value, or when "
-                     "the bandwidth is not higher than at the best step before (the memory re-sends what arrived wrong instead of getting "
-                     "faster).\nSuggestion: one step (%d MHz) below the step with the best bandwidth - never the start itself. Only the memory "
+                     "the bandwidth is not more than 0.5 %% higher than at the best step before (the memory re-sends what arrived wrong instead "
+                     "of getting faster).\nSuggestion: one step (%d MHz) below the step with the best bandwidth - never the start itself. Only the memory "
                      "clock is changed: never the power limit, the voltage or the core clock, and not the memory timings. It starts at the "
                      "value the card has now: SRS cannot read the factory memory clock.\nFinal check: %s.\nAt most about %d minute%s of full "
                      "load; a step stops at the temperature limit, %s. The card ends on the values it has now (%s).",
@@ -746,7 +746,7 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer d)
         snprintf(t, sizeof t, "%d MHz", hmax); cairo_move_to(cr, x0 + pw + 4, y0 + ph); cairo_show_text(cr, t);
         snprintf(t, sizeof t, "%d MHz", hmin); cairo_move_to(cr, x0, y0 + ph + 16); cairo_show_text(cr, t);
         cairo_move_to(cr, x0 + 70, y0 + ph + 16);
-        cairo_show_text(cr, S->nhill ? "bandwidth at each memory clock (blue: passed, red: ended the search)" : "the bandwidth of each step appears here");
+        cairo_show_text(cr, S->nhill ? "bandwidth per memory clock (blue: passed, red: the end)" : "the bandwidth of each step appears here");
         if (!S->nhill) return FALSE;
         cairo_set_line_width(cr, 2);
         cairo_set_source_rgb(cr, 0.15, 0.45, 0.85);

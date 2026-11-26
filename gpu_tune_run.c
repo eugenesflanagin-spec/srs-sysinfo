@@ -2130,8 +2130,8 @@ int gtr_search(const gtr_opts *o)
                    "  limit, %d W) is tested or suggested\n", x->b.origin, g->cap_w, g->cap_default_w);
         if (x->ax == BS_AX_VRAM) {
             ras_find(x);
-            printf("  bandwidth rule: a step with no wrong values whose bandwidth is not higher than the best step before it ends the\n"
-                   "  search (the memory re-sends data that arrived wrong instead of getting faster)\n");
+            printf("  bandwidth rule: a step with no wrong values whose bandwidth is not clearly higher than the best step before it\n"
+                   "  ends the search (the memory re-sends data that arrived wrong instead of getting faster)\n");
             printf("  only the highest memory clock is changed, within the driver's range (%d .. %d MHz): never the power limit, the\n"
                    "  voltage or the core clock, and not the memory timings. It starts at the value the card has now (%d MHz): SRS cannot\n"
                    "  read the factory memory clock - if another program raised it, go back to factory settings first\n",
