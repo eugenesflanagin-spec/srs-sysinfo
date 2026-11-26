@@ -728,6 +728,60 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     offset" is refused now says what the three searches do. The overclock part of the guide no longer promises
     that a higher clock cannot draw more than the power limit. The guide now carries SRS's copyright line.
 
+- **Find best VRAM speed and GPU Burnin's VRAM pattern load (3.0) - at your own risk: the search CAN CRASH THE PC
+  OR THE GRAPHICS DRIVER, video memory clocked too fast can give wrong data without any error message, and
+  overclocking the memory can shorten a card's life and void its warranty. Save your work first.** A new page of the
+  SRS Burner tab (**VRAM speed**), a new command `sysreport-search burner search vram`, and a new GPU Burnin load,
+  `gpu-burn --load vram`.
+  - **GPU Burnin's VRAM pattern load (checked).** Most of the free video memory (70 % of what the driver reports
+    free, or half of the video memory when it reports nothing) is filled with changing patterns - an address hash,
+    its inverse, a checkerboard, a walking one - part by part. Every value is read back and compared with what was
+    written there the pass before; **one wrong value fails the run**, like the matrix load's wrong results (exit 11
+    with `--json`). At the end a **bandwidth probe** copies a 256 MiB buffer inside video memory seven times (each
+    copy checked) and reports the median in GB/s. Vulkan only (`--backend vulkan` or auto); the other back ends
+    say so. Its report and history line say "wrong values", the fill and the bandwidth. The matrix load is
+    unchanged.
+  - **Why two tests.** Graphics memory checks its data on the wire and silently sends again what arrived wrong.
+    Memory clocked too fast therefore often shows **no wrong value at all** - it only gets slower. A step that
+    passes with no wrong values but whose bandwidth is **not higher** than the best step before it (it fell, or
+    stopped rising) **fails** too.
+  - **The search.** The highest memory clock goes up in 25 MHz steps (`--step` 5 to 100) from the value the card
+    has now (SRS cannot read the factory memory clock; `--start`) to the driver's highest (`--to`). At least three
+    values are planned. The suggestion is **one step below the step with the best bandwidth**, never the start
+    itself, with the usual final check (the VRAM pattern load again). There is no `--margin` (the step is the
+    margin) and no typed confirmation (the memory clock stays inside the driver's range).
+    - **It changes only the memory clock.** Never the power limit, the voltage or the core clock; the memory
+      timings are not touched (Linux has no control for them).
+    - **Memory error counters.** On cards whose driver offers them (`ras/umc_err_count`, mostly server cards),
+      the counts are read before and after every step; a rise fails the step. Most desktop cards have none, and
+      the plan says so.
+    - The same runner as the other searches: tuning session, every value through SRS's GPU service and its checks,
+      the marker, the quiet wait, the step back, Stop, the endings, the partial suggestion after Stop or the
+      temperature limit, the history. A step that never finished is kept as the VRAM search's own note (`burner
+      search forget-crash vram`); the next VRAM search stops one step below it.
+  - **Results as profiles.** Import a search result takes a VRAM result too - only the memory clock, and only when
+    it is above the memory clock its search started from. The profile is *checked with* the other values the card
+    had (voltage offset, core clock offset, power limit).
+  - **The window.** The search pages' tabs now have one word each: **Undervolt**, **Overclock**, **Efficiency**,
+    **VRAM speed** (each page is still headed with its full name). The VRAM page shows each step's bandwidth in its
+    table and draws the bandwidth over the memory clocks - the "hill" the search climbs.
+  - **Command line.** `burner search vram [--start MHZ] [--step MHZ] [--to MHZ] [--seconds N] [...]`, `burner
+    search forget-crash vram`, `gpu-burn --load compute|vram`; `burner status` has a "Last VRAM Search" line. New
+    words in the records and event lines: failures `vram-errors`, `memory-errors`, `bandwidth-flat`,
+    `bandwidth-fell`, `no-bandwidth`, `probe-changed`; a step's `bandwidth_gbs` and `probe_mb`; the result record's
+    `start_mclk_mhz`, `best_mhz`, `best_gbs` and `bandwidth` (the curve). GPU Burnin's JSON with `--load vram`:
+    `load`, `pattern_gbs_avg`, `fill_mb`, `fill_parts`, `bandwidth_gbs`, `probe_mb`, `probe_runs`.
+  - **Tested on a made-up card and a software renderer only.** Every search ran against the GPU service's test
+    build on a made-up card, with a stand-in for GPU Burnin that loads nothing and reports the bandwidths the test
+    asks for (also "no wrong values but falling bandwidth", which is judged a failure). GPU Burnin's VRAM pattern
+    load itself ran only on Mesa's software renderer (lavapipe, 32 MiB of the PC's memory): one clean run and one
+    with three wrong values put into the memory on purpose, which it found. **No real graphics card was loaded or
+    changed.** Still to be checked on a real card: the fill size and the time a pass takes, whether the bandwidth
+    probe is steady enough that a 25 MHz step shows as a rise (if not, the search ends early, never late), how far
+    a real card's memory clock goes, and the memory error counters on a card that has them. Other AMD generations,
+    NVIDIA and Intel cards are not searched; if something looks wrong, please open an issue with what the page
+    showed and which card it was.
+
 - **Profiles, Save for LACT, import from Tux Burner and a start-up profile (3.0) - at your own risk.** The SRS
   Burner tab gets a fourth view, **Profiles**, and the command line `sysreport-search burner profile ...` and
   `burner startup ...`.

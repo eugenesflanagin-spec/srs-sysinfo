@@ -92,7 +92,15 @@ safe undervolt. The two searches themselves are SRS's own: Tux Burner has no AMD
 efficiency search, and no Tux Burner code or text was used for them. SRS's own are the speed-drop rule, the pause
 at the suggested cap with its typed number, the work-per-watt table and the rule that a search never raises the
 power limit. The value of the suggested cap, +500 MHz, is the number Tux Burner's unreleased safety branch uses for its
-clock limit (a number only). **Profiles, Save for LACT, the import from Tux Burner and the start-up profile** (3.0;
+clock limit (a number only). **Find best VRAM speed** (3.0; `burner search vram`) runs on the same runner too, so the
+same credit covers the shared code; the search itself - the bandwidth rule (a step with no wrong values whose bandwidth
+did not rise fails), one step below the best, the memory error counters - is SRS's own, after the design's own
+description of why graphics memory needs two tests; no Tux Burner code or text was used for it. **GPU Burnin's VRAM
+pattern load** (3.0, `gpu-burn --load vram`, `shaders/gpu/vram_pat.comp`) is SRS's own: the patterns (an address hash,
+its inverse, a checkerboard, a walking one) are textbook memory-test patterns, written for SRS, with no code from any
+memory tester; its bandwidth probe is the GPU benchmark's own checked copy. The memory error counters' file
+(`ras/umc_err_count`) and its format are read as the Linux kernel's amdgpu driver documents them (facts only).
+**Profiles, Save for LACT, the import from Tux Burner and the start-up profile** (3.0;
 `burner_profile.c`, `gpu_tune_profile_gui.c`, `burnerd_boot.c`, `sysreport-search burner profile` / `startup`) are
 SRS's own C code. Facts read from Tux Burner's source (Copyright (C) 2026 Eugene Flanagin, a fork of PenguinBurner by
 jpietek, GPL-3.0-or-later; no code copied): the shape of its saved AMD profiles (`profiles/uv/profile_store.py`,

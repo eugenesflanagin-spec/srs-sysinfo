@@ -1009,6 +1009,18 @@ hipBLAS). The result's **Kernel** line says which ran. `SRS_GPUBURN_SIMPLE=1` fo
 for comparing. The GPU Compute comparison keeps the older kernel on every back end, so its numbers stay
 comparable with 2.3.
 
+**VRAM pattern (checked), 3.0.** A second load, for the graphics card's memory: `sysreport-search gpu-burn --load
+vram` (Vulkan only; in the window it is the test each step of SRS Burner's *Find best VRAM speed* runs). Most of the
+free video memory - 70 % of what the driver reports free, or half of the video memory when it reports nothing - is
+filled with changing patterns (an address hash, its inverse, a checkerboard, a walking one). Part by part, every
+value is read back and compared with what was written there the pass before, and the part gets the next pattern.
+**One wrong value is an error: 0 wrong values = PASS.** At the end a **bandwidth probe** copies a 256 MiB buffer
+inside video memory seven times (each copy checked) and reports the median in GB/s. Graphics memory re-sends data
+that arrived wrong without an error message, so memory clocked too fast can pass with 0 wrong values and only get
+slower: compare the bandwidth between memory clocks (on the same SRS build and driver). It needs the memory it fills:
+other programs that use video memory meanwhile can become slow or fail. Its report shows the fill, the wrong values,
+the pattern speed and the bandwidth.
+
 The optional NVIDIA CUDA toolkit: **Options -> NVIDIA CUDA toolkit for GPU tests...** or
 `sysreport-search cuda-toolkit` (see the User Guide, 9.20).
 
@@ -1088,13 +1100,18 @@ own GPU tuning: its **Try a setting** page, beside this report, changes a card's
 Its **Find a safe undervolt** page (3.0; `sysreport-search burner search undervolt`) tests one voltage offset
 after another with GPU Burnin through that service and suggests the deepest value that passed plus a 20 mV margin -
 it can crash the PC or the graphics driver, so save your work first. Its **Find a safe overclock** page (3.0; tab
-*Safe overclock*; `burner search overclock`) does the same upward on the core clock offset: only the clock is
+*Overclock*; `burner search overclock`) does the same upward on the core clock offset: only the clock is
 changed (never the power limit, never the voltage), a step that is slower than the one before ends it, and before
 the first value above +500 MHz it pauses until you type a number - it can crash the PC too, and overclocking can
-void a card's warranty. Its **Find best efficiency** page (3.0; tab *Best efficiency*; `burner search efficiency`)
+void a card's warranty. Its **Find best efficiency** page (3.0; tab *Efficiency*; `burner search efficiency`)
 tests a few lower power limits - never one above the limit the card has or its factory limit (a start limit above
 factory is only put back at the end) - and suggests the one with the most work per watt; a row whose power readings
-do not fit its limit has no verdict. The report does not show searches; `burner history` lists them. Its **Profiles** page (3.0; `burner profile ...`, `burner startup ...`) keeps named sets of
+do not fit its limit has no verdict. Its **Find best VRAM speed** page (3.0; tab *VRAM speed*; `burner search vram`)
+raises the highest memory clock step by step with GPU Burnin's VRAM pattern load (every value read back from video
+memory is compared) and a bandwidth probe at every step; it ends at the first wrong value or when the bandwidth is not
+higher than at the best step before (graphics memory re-sends data silently, so too fast memory often only gets
+slower), and suggests one step below the best - only the memory clock is changed (never the power limit, the
+voltage or the core clock), and it can crash the PC too. The report does not show searches; `burner history` lists them. Its **Profiles** page (3.0; `burner profile ...`, `burner startup ...`) keeps named sets of
 values, applies one through Try a setting's warnings, saves one for LACT as a new file of SRS's own (never LACT's
 file), imports Tux Burner's saved AMD profiles, and can choose one checked profile to be applied once after each
 login (a profile from a search is checked only with the other values the card had during that search, *checked
@@ -1160,8 +1177,8 @@ With the GPU service running (3.0) more lines, as the service reports them (and 
 | **Reset Watch** | *on*, with how many GPU resets the kernel reported since the service started; orange *not available* with the reason (the service still waits 15 s before an automatic return, but it does not see a reset) |
 | **Start-Up Profile** | *none (nothing is applied when the PC starts)*; orange *"NAME": applied once after each start of the PC, after login (skipped while LACT runs or is set to start)* (with the last outcome); red *"NAME" is TURNED OFF* with the reason (an unclean shutdown after a change by SRS, a GPU reset the kernel reported after it was applied, an apply that never finished or failed, another card) - nothing is applied until it is turned on again on the Profiles page |
 | **Unclean Shutdown** | Orange: when SRS's GPU service started, it found that the PC went down without shutting down after SRS had changed a graphics card |
-| **Search** | Orange *running (RUN, process N)*: a search (Find a safe undervolt, Find a safe overclock or Find best efficiency) holds the card until it ends |
-| **Last Overclock Search**, **Last Efficiency Search** | As *Last Search* below, for the other two searches: each keeps its own note of a step that never finished. Red *did not finish: the step at +500 MHz was running ... the next search stops below it* (an overclock search stops one step **below** its note). `burner search forget-crash overclock` (or `efficiency`) forgets it |
+| **Search** | Orange *running (RUN, process N)*: a search (Find a safe undervolt, Find a safe overclock, Find best efficiency or Find best VRAM speed) holds the card until it ends |
+| **Last Overclock Search**, **Last Efficiency Search**, **Last VRAM Search** | As *Last Search* below, for the other three searches: each keeps its own note of a step that never finished. Red *did not finish: the step at +500 MHz was running ... the next search stops below it* (an overclock search stops one step **below** its note). `burner search forget-crash overclock` (or `efficiency`) forgets it |
 | **Last Search** | Red *did not finish: the step at -70 mV was running*: the PC locked up or restarted (or the search was killed) while the card was on that value - during the step or in the wait after a failure (or, for the overclock search, while it waited at the suggested cap); every later search of the same kind stops one step before it (above it for the undervolt and efficiency, below it for the overclock). *was stopped while the card was on -70 mV* / *ended while the card was on -70 mV*: the search itself ended (Stop, or the service or the card was gone), but the card was not confirmed back on its start values - kept the same way. *... at a value SRS cannot read*: the note is damaged; no search of any kind starts until it is forgotten, once per search. `burner search forget-crash` (or **Forget this step...**) forgets it - that value was not proven safe; it removes nothing while a search runs |
 
 A **red line** says when LACT's settings file changed after SRS's last change of this card (the *LACT fingerprint*):

@@ -196,6 +196,9 @@ and a few more), so `sysreport-search --list` shows **560** in all.
     2.6, for other programs: `gpu-burn --json` (one JSON result and exit codes 0 / 10-15), `--pci ADDR` and
     `--watch-kernel`, which fails a run when the kernel log shows a GPU reset or ring timeout during it - a GPU
     pushed too far often resets and takes the desktop with it while the test's own numbers look right.
+    3.0: a second load, **VRAM pattern (checked)** (`gpu-burn --load vram`, Vulkan only) - most of the free video
+    memory filled with changing patterns, every value read back and compared (one wrong value = FAIL), then a
+    bandwidth probe (the median of seven checked copies inside video memory).
   - **GPU Compute: Vulkan vs HIP vs CUDA vs OpenCL** - the same matrix multiply (own kernel and
     hipBLAS / cuBLAS / CLBlast), multiply-add, copy, upload / download and launch tests through every
     installed back end on the same GPU, side by side, fastest marked, % of Vulkan; "CUDA (ZLUDA)"
@@ -234,20 +237,28 @@ and a few more), so `sysreport-search --list` shows **560** in all.
     the values it had when the search began. A live table, a plot, the result and a history; a step that never
     finished (a lock-up, also in the wait after a failure) is remembered per search, and the next search of that kind stops one step before it. **An undervolt search can crash the PC
     or the graphics driver: save your work first.** It never touches the power limit, the clocks or the fans.
-    **New in 3.0: Find a safe overclock** (tab *Safe overclock*; `burner search overclock`) - the same search
+    **New in 3.0: Find a safe overclock** (tab *Overclock*; `burner search overclock`) - the same search
     upward on the core clock offset, 25 MHz a step. It changes **only the clock offset: never the power limit,
     never the voltage**, and SRS never suggests more power. It also ends when a step passes but is slower than
     the step before (a faster clock with a lower speed: past the useful point), and it **pauses before the first
     value above +500 MHz** until you type a number then (the window's dialog, the search's terminal, or `burner
     search continue --confirm to=MHZ`); without that it ends at +500 MHz. **An overclock search can crash the PC
     or the graphics driver, and overclocking can shorten a card's life and void its warranty.** **New in 3.0:
-    Find best efficiency** (tab *Best efficiency*; `burner search efficiency`) - a table of a few **lower** power
+    Find best efficiency** (tab *Efficiency*; `burner search efficiency`) - a table of a few **lower** power
     limits with the speed, the watts drawn and the work per watt at each; SRS suggests the best one that keeps
     90 % of the speed. It **only lowers** the power limit: never above the limit the card has, never above its
     factory limit (a start limit above factory is only put back at the end, by the tuning session's return). Both
     were tested on a made-up card only, with a stand-in for GPU Burnin; neither has searched a real card yet. Also
     still to be checked on a real card: the power draw it reports under load, and how it behaves at and above
-    +500 MHz.
+    +500 MHz. **New in 3.0: Find best VRAM speed** (tab *VRAM speed*; `burner search vram`) - the highest memory
+    clock up in 25 MHz steps from the value the card has now to the driver's highest, with GPU Burnin's VRAM
+    pattern load and a bandwidth probe at every step. It changes **only the memory clock: never the power limit,
+    the voltage or the core clock**, and not the memory timings. Graphics memory clocked too fast often shows no
+    wrong value - it re-sends data and gets slower - so a step whose bandwidth is not higher than the best step
+    before it ends the search too; the suggestion is one step below the step with the best bandwidth. **It can
+    crash the PC or the graphics driver, memory clocked too fast can give wrong data silently, and overclocking
+    the memory can shorten a card's life and void its warranty.** Tested on a made-up card with a stand-in for
+    GPU Burnin, and the VRAM pattern load on a software renderer only; it has never searched a real card.
     **At your own risk:** a raised power limit can overheat or damage the card, its power cables and connectors and
     the power supply; warranty may not cover it; SRS has no warranty. **New in 3.0: Profiles** (the Profiles page;
     `burner profile ...`, `burner startup ...`) - named sets of values for one card with a tier label and how they
@@ -300,7 +311,10 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     and `srs-burnerd`'s test build; it has **never changed a real card** yet, so other cards may show bugs. **Find a
     safe undervolt** (3.0) was tested only on a made-up card with a scripted stand-in for GPU Burnin (every way a step
     can fail) and one short run of the real GPU Burnin on lavapipe (a CPU renderer); it has **never searched a real
-    card** yet. The 2.6 GPU Compute comparison speed-ups were measured on that one RX 9070 XT (one
+    card** yet. **Find a safe overclock**, **Find best efficiency** and **Find best VRAM speed** (3.0) were tested the
+same way on a made-up card (no real GPU Burnin in their searches); GPU Burnin's **VRAM pattern load** (3.0) ran only
+on lavapipe (32 MiB of the PC's memory: one clean run, and one with three wrong values put in on purpose, which it
+found); none has touched a real card yet. The 2.6 GPU Compute comparison speed-ups were measured on that one RX 9070 XT (one
     10 s run before and one after, numbers above and in EVIDENCE.md); other GPUs were not measured. GPU Burnin ends by itself on a
     driver error, a GPU that stops answering, a piece of work that takes far too long, or a
     temperature at the limit (default 100 °C); it never changes clocks, voltages or fans.
@@ -687,7 +701,7 @@ file, wording and udev rule follow IR Remote (MIT, the same author as SRS). Deta
 GPU Tuning (2.6) is SRS's own C code; it ships and copies nothing from the programs it reads. SRS's GPU
 service `srs-burnerd` (3.0) is **based on** the service of **Tux Burner**
 (<https://github.com/eugenesflanagin-spec/tux-burner>, GPL-3.0-or-later, the author's own fork of PenguinBurner
-by jpietek): its socket rules, request rules and answer shape are ported to C, with the changes listed in CREDITS. SRS Burner's **Find a safe overclock** and **Find best efficiency** (3.0) run on the runner of Find a safe undervolt; the two searches themselves (the speed-drop rule, the pause at +500 MHz, the work-per-watt table) are SRS's own - Tux Burner has no AMD overclock or efficiency search. SRS Burner's **Find a safe undervolt** (3.0) is **based on** Tux Burner's
+by jpietek): its socket rules, request rules and answer shape are ported to C, with the changes listed in CREDITS. SRS Burner's **Find a safe overclock**, **Find best efficiency** and **Find best VRAM speed** (3.0) run on the runner of Find a safe undervolt; the three searches themselves (the speed-drop rule, the pause at +500 MHz, the work-per-watt table, the bandwidth rule) and GPU Burnin's VRAM pattern load are SRS's own (Tux Burner has no AMD overclock or efficiency search). SRS Burner's **Find a safe undervolt** (3.0) is **based on** Tux Burner's
 Auto-UV ladder (`auto_uv/amd_sweep.py`, `run_ladder`), rewritten in C. Tux Burner is Copyright (C) 2026 Eugene
 Flanagin, a fork of PenguinBurner by jpietek, GPL-3.0-or-later. GPU Tuning reads the settings file of **LACT** by Ilya Zlobintsev (MIT,
 <https://github.com/ilya-zlobintsev/LACT>). `gpu-burn --watch-kernel`

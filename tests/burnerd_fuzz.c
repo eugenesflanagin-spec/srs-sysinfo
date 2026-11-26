@@ -150,13 +150,23 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         if (out.verdict == BSV_PASS && (in.exit_code != 0 || out.failure[0])) abort();   /* a pass needs exit 0 and a JSON "pass" */
         /* 3.0 phase 8 triple check: every number read is finite, and a speed is no speed (-1) or 0 .. 10^8 */
         if (!isfinite(out.gflops) || !isfinite(out.seconds) || out.gflops > 1e8 || (out.gflops < 0 && out.gflops != -1)) abort();
+        /* 3.0 phase 9: a bandwidth is none (-1) or above 0 and at most 10^5 GB/s */
+        if (!isfinite(out.bw) || out.bw > BS_BW_MAX_GBS || (out.bw <= 0 && out.bw != -1) || out.probe_mb < 0) abort();
         {
             double dd = 0;
             const char *e = tj_decimal(t, &dd);
             if (!e || (e != t && !isfinite(dd))) abort();
         }
         if (bs_event_parse(t, &ev) && (ev.kind <= BSE_UNKNOWN || ev.kind > BSE_PAUSE_END || !isfinite(ev.gflops) || !isfinite(ev.watts) ||
-                                       !isfinite(ev.t_s) || !isfinite(ev.step_t_s) || strlen(ev.text) >= sizeof ev.text)) abort();
+                                       !isfinite(ev.t_s) || !isfinite(ev.step_t_s) || strlen(ev.text) >= sizeof ev.text || !isfinite(ev.bw) ||
+                                       ev.bw > BS_BW_MAX_GBS || (ev.bw <= 0 && ev.bw != -1))) abort();
+        {   /* 3.0 phase 9: the memory error counters' reader */
+            long long rs = -1;
+            int rr = bs_ras_parse(t, &rs);
+            if (rr != 0 && rr != 1) abort();
+            if (rr && (rs < 0 || rs > 3000000000000000000LL)) abort();
+            if (!rr && rs != 0) abort();
+        }
         {   /* 3.0 (the overclock and the efficiency search): the speed rules never turn a failure into a pass and never pass
                a step without a speed; the answer file of the pause; the table's suggestion */
             char typed[40];
@@ -165,7 +175,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             memset(&in, 0, sizeof in);
             in.exit_code = size ? data[0] % 20 : 0;
             in.json = t;
-            in.speed_rule = size > 1 ? data[1] % 3 : BS_SPEED_DROP;
+            in.speed_rule = size > 1 ? data[1] % 4 : BS_SPEED_DROP;   /* (3.0 phase 9: and the bandwidth rule) */
             in.prev_gflops = size > 2 ? data[2] : 0;
             in.best_gflops = size > 3 ? data[3] : 0;
             in.drop_pct = size > 4 ? data[4] % 12 : 2;
@@ -175,11 +185,21 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             in.watts_samples = size > 8 ? data[8] % 9 : 0;
             in.watts_last_t = size > 9 ? data[9] / 4.0 - 1 : -1;
             in.seconds_planned = size > 10 ? data[10] % 9 : 0;
+            in.best_bw = size > 11 ? data[11] * 4.0 - 20 : 0;
+            in.probe_mb = size > 12 ? data[12] % 4 * 128 : 0;
+            in.vram_load = size > 13 ? data[13] & 1 : 0;
+            in.mem_errors = size > 14 ? (data[14] & 3) == 3 : 0;
             {
                 bs_step_out o2;
                 bs_judge(&in, &o2);
                 if (o2.verdict < BSV_PASS || o2.verdict > BSV_LIMIT || !o2.failure || strlen(o2.detail) >= sizeof o2.detail) abort();
-                if (o2.verdict == BSV_PASS && (out.verdict != BSV_PASS || (in.speed_rule != BS_SPEED_NONE && !(o2.gflops > 0)))) abort();
+                if (o2.verdict == BSV_PASS && (out.verdict != BSV_PASS || (in.speed_rule != BS_SPEED_NONE && in.speed_rule != BS_SPEED_BANDWIDTH && !(o2.gflops > 0)))) abort();
+                /* 3.0 phase 9: a step of the VRAM search passes only with a bandwidth ABOVE the best before it, measured with the
+                   same probe, and never with the memory error counters risen; wrong values are never a pass */
+                if (o2.verdict == BSV_PASS && in.speed_rule == BS_SPEED_BANDWIDTH &&
+                    (!(o2.bw > 0) || (in.best_bw > 0 && !(o2.bw > in.best_bw)) || (in.probe_mb > 0 && o2.probe_mb != in.probe_mb))) abort();
+                if (o2.verdict == BSV_PASS && (in.mem_errors || o2.errors > 0)) abort();
+                if (in.vram_load && !strcmp(o2.failure, "compute-errors")) abort();   /* the VRAM load's wrong values have their own word */
                 if (o2.verdict == BSV_PASS && in.speed_rule == BS_SPEED_TABLE && !(in.watts > 0)) abort();
                 /* a table row passes only with a believable power draw for its limit, over enough of the step */
                 if (o2.verdict == BSV_PASS && in.speed_rule == BS_SPEED_TABLE &&
@@ -221,7 +241,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
                 /* exactly one value, and only one a search of SRS suggests: an undervolt of 0 to -110 mV; a clock offset
                    above 0, above the suggested cap only when the record says the number was typed at the pause; a power
                    limit, which the card's own factory limit must still allow (never more power) */
-                if (bpf_count(&p) != 1 || (p.checked && !p.checked_by[0]) || p.v[BPV_MCLK] != BPF_NONE) abort();
+                if (bpf_count(&p) != 1 || (p.checked && !p.checked_by[0])) abort();
+                /* 3.0 phase 9: a memory clock only from a VRAM result, above the memory clock its search started from */
+                if (p.v[BPV_MCLK] != BPF_NONE) {
+                    const char *sm = strstr(t, "\"start_mclk_mhz\"");
+                    if (!strstr(t, "\"vram\"") || !sm || p.v[BPV_MCLK] < 2 || p.v[BPV_MCLK] > 5000) abort();
+                }
                 if (p.v[BPV_VO] != BPF_NONE && (p.v[BPV_VO] > 0 || p.v[BPV_VO] < -110)) abort();
                 if (p.v[BPV_SCLK] != BPF_NONE && (p.v[BPV_SCLK] < 1 || p.v[BPV_SCLK] > 5000 || (p.v[BPV_SCLK] > 500 && !strstr(t, "past_cap_confirmed")))) abort();
                 if (p.v[BPV_POWER] != BPF_NONE) {

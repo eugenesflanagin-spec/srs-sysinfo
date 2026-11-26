@@ -309,7 +309,7 @@ old (CLOCK_BOOTTIME, kept in the record at most a minute behind) is dropped with
 back: a service stopped with a session open (systemctl stop) does not change the card hours later. A record that is
 not root's alone, or not well formed, is removed with an error line and never trusted.
 .SH SEARCHES
-SRS's searches (3.0: \fBsysreport\-search burner search undervolt\fR, \fBoverclock\fR and \fBefficiency\fR and the
+SRS's searches (3.0: \fBsysreport\-search burner search undervolt\fR, \fBoverclock\fR, \fBefficiency\fR and \fBvram\fR and the
 window's pages of the same names, see \fBsysreport\-search\fR(1)) are ordinary clients: one tuning session for the whole search, every step an
 ordinary change request naming the session, through every check above, and
 .B tuning_session_end
@@ -334,9 +334,12 @@ search notices within about 15 s, gives its step test up to 15 s to end, tries t
 that nothing can put the card back until the service runs again.
 .PP
 The overclock search sends only
-.B sclk_offset_mhz
-and the efficiency search only
-.BR power_limit_w .
+.BR sclk_offset_mhz ,
+the efficiency search only
+.B power_limit_w
+and the VRAM search only
+.B mclk_max_mhz
+(inside the driver's range; the service checks the range and the card's lowest memory clock as for any change).
 A clock offset above the suggested cap carries
 .B past_suggested_cap
 only after the user typed the search's last value at the search's pause (the service refuses such a value without

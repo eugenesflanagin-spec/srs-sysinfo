@@ -1,0 +1,1 @@
+{"tool":"srs gpu-burn","result":"pass","exit":0,"load":"vram","errors":0,"gflops_avg":0.0,"pattern_gbs_avg":690.2,"fill_mb":11264,"fill_parts":22,"bandwidth_gbs":712.25,"probe_mb":256,"probe_runs":7,"max":{"power_w":255}}
