@@ -78,6 +78,11 @@ const char *bpf_lact_dir(char *b, size_t n, int make);
 /* every profile, sorted by name (*out is malloc'ed; free it). broken (may be NULL) = how many files could not be read.
    0 = read (also none); -1 = the folder cannot be read (why) */
 int  bpf_list(bpf_profile **out, int *n, int *broken, char *why, size_t wn);
+/* after bpf_list: how many profile files beyond the first BPF_MAX were not read (the callers say so) */
+int  bpf_list_more(void);
+/* is there a file for a profile of that name (1 / 0)? do two names give the same file (1 / 0)? */
+int  bpf_exists(const char *name);
+int  bpf_same_file(const char *a, const char *b);
 /* the profile of that name (by its file name: bpf_slug). 0 = found; -1 = not (why) */
 int  bpf_load(const char *name, bpf_profile *p, char *why, size_t n);
 /* write it (whole, synced, renamed over; 0600 in a 0700 folder). replace 0 = refused when a profile of that name
@@ -92,10 +97,17 @@ int  bpf_from_result(const char *text, const char *name, bpf_profile *p, char *w
 /* a Tux Burner saved profile (~/.config/TuxBurner/auto-uv-profiles/NAME.json) -> an SRS profile: its "amd" block (the
    voltage offset, a core clock offset other than 0, the highest memory clock), its tier, its PCI address, its own
    verification words as a note; NEVER "checked" (SRS did not check it), its power limit only into the note, never as a
-   value (SRS never proposes more power). The card's four ids are not in Tux Burner's file: the caller binds the profile
-   to the card at its PCI address. 0 = an AMD profile; 1 = a profile SRS
-   cannot import (why: an NVIDIA curve profile, ...); -1 = not a Tux Burner profile (why) */
+   value (SRS never proposes more power). Numbers with a fraction are cut toward 0 (never to a deeper undervolt); a
+   positive voltage offset is refused (1). Tux Burner's file names the card model (gpu_identity.pci_device_id,
+   "0x75501002" = device 7550 of vendor 1002): it is left in p->did / p->vid (0 = the file does not say) for
+   bpf_tux_model_ok; the caller then binds the profile to the card at its PCI address. 0 = an AMD profile; 1 = a
+   profile SRS cannot import (why: an NVIDIA curve profile, ...); -1 = not a Tux Burner profile (why) */
 int  bpf_from_tux(const char *text, bpf_profile *p, char *why, size_t n);
+/* before binding: was the Tux Burner profile p (as bpf_from_tux read it) made for the card model that is at its PCI
+   address now (its PCI vendor and device id)? 1 = yes; 0 = another model, or the file does not say (why): it is
+   skipped, never bound to another card. The card's NAME is not compared: Tux Burner writes the PCI database's name
+   ("AMD Navi 48 [Radeon RX 9070/9070 XT/9070 GRE]"), SRS the driver's ("Radeon RX 9070 XT") - they never match */
+int  bpf_tux_model_ok(const bpf_profile *p, unsigned vid, unsigned did, char *why, size_t n);
 /* the power limit a Tux Burner profile names (W), BPF_NONE = none */
 int  bpf_tux_power(const char *text);
 /* the folders Tux Burner keeps its profiles in, under the home folder: ~/.config/TuxBurner/auto-uv-profiles and the
@@ -113,15 +125,18 @@ int  bpf_unique_name(bpf_profile *p, const bpf_profile *batch, int nb, char *had
 /* the warning shown before a profile is used at start-up (paragraphs split by an empty line; the first is the title) */
 const char *bpf_startup_warning(void);
 
-/* LACT's settings file (YAML written by LACT): the names under its top-level "profiles:" (names[][64], at most max;
-   returns how many) and the "gpus:" key of the card at pci (gpu_key "", when LACT has none). -1 = the text does not
-   look like LACT's file */
-int  bpf_lact_scan(const char *yaml, const char *pci, char names[][64], int max, char *gpu_key, size_t kn);
+/* LACT's settings file (YAML as LACT writes it, read only): has its top-level "profiles:" one named name (NULL = only
+   the key is wanted)? gpu_key: LACT's own "gpus:" key of the card at pci ("" when it has none). 1 = yes; 0 = no;
+   -1 = SRS cannot tell, so nothing must be written: not LACT's file, or YAML that LACT does not write and this small
+   reader could misread (Windows line ends, tabs, flow style, several documents, escapes or anchors in a key, a line
+   too long). Every name is compared, however many there are */
+int  bpf_lact_has(const char *yaml, const char *name, const char *pci, char *gpu_key, size_t kn);
 /* LACT's key for a card: "1002:7550-1EAE:8811-0000:03:00.0" (as LACT writes it) */
 void bpf_lact_key(const bpf_profile *p, char *b, size_t n);
 /* a LACT name SRS offers: "srs-<slug of the profile>-<YYYYMMDD>" */
 void bpf_lact_default_name(const bpf_profile *p, const char *yyyymmdd, char *b, size_t n);
-/* is this a name SRS writes into a LACT entry: 1 to 64 of a-z A-Z 0-9 - _ . */
+/* is this a name SRS writes into a LACT entry: 1 to 64 of a-z A-Z 0-9 - _ . (it is written in single quotes, so a name
+   like "true", "null" or "123" stays text for LACT) */
 int  bpf_lact_name_ok(const char *name);
 /* the text of the new file: comments (what it is, how to use it, that SRS changed nothing of LACT's) and a
    "profiles:" entry named lact_name with this card's values only. 0 = written; -1 = too long or no value */

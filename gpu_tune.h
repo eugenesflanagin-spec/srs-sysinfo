@@ -207,6 +207,15 @@ int  gtune_send(const gtune_status *st, int idx, const bp_want *w, const char *s
 /* would the service refuse w on card idx, by its own checks (gtune_plan, nothing sent but the two read questions)?
    0 = it would write it (or nothing needs writing), 1 = refused (code, msg: the service's words), 2 = no card */
 int  gtune_plan_check(const gtune_status *st, int idx, const bp_want *w, char *code, size_t cn, char *msg, size_t mn);
+/* Save for LACT: may these values go into a file for LACT? Tested like a change by SRS itself, as if LACT did not run
+   and with NO confirmation flag: the card's ranges, SRS's floor and ceiling, no raised voltage, no power limit above
+   factory, no clock offset above the suggested cap. A card that is asleep cannot be tested (its ranges are not read).
+   0 = every value passed; 1 = refused (code, msg); 2 = the card is not there */
+int  gtune_export_check(const gtune_status *st, int idx, const bp_want *w, char *code, size_t cn, char *msg, size_t mn);
+/* LACT's settings file, read again now (read only): has it a profile named name? key: LACT's own "gpus:" key of the
+   card at pci ("" = it has none). 0 = no (also: no LACT file); 1 = yes; -1 = SRS cannot tell (why): the file cannot be
+   read, or is not written the way LACT writes it */
+int  gtune_lact_name_taken(const char *name, const char *pci, char *key, size_t kn, char *why, size_t wn);
 
 /* "how it was": the card's values right before SRS's first change since the PC started (this boot), as SRS's GPU service
    keeps them (gpu_capabilities "start_values"). 1 = known (v[GTV_*]), 0 = not known */
@@ -271,6 +280,9 @@ int  gtune_boot_clear(const gtune_status *st, gtune_boot_answer *a);
 /* ask the service to apply the start-up profile now (once per boot, through every guard): 0 = answered (a->outcome
    says what happened), 1 = refused, 2 = not sent */
 int  gtune_boot_apply(const gtune_status *st, gtune_boot_answer *a);
+/* LACT and the start-up profile: bit 1 = LACT's service runs, bit 2 = it is set to start with the system. While either
+   is so, the service skips the start-up profile every time (0 = neither) */
+int  gtune_lact_startup(void);
 /* a file under the made-up root of a test (else the real one), read only: LACT's settings file, Tux Burner's limits
    files. NULL = none (*err = errno; ENOENT also in a GUI test without a made-up /sys: nothing real is read) */
 char *gtune_sys_file(const char *path, size_t max, size_t *len, int *err);

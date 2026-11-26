@@ -60,6 +60,8 @@ typedef struct {
     char ended[1800];         /* how the service ended this window's session ("" = it did not) */
     char pci[16];
     int idx, setting, busy, dead, last_mod;
+    char prof_checked[320];   /* the values staged last came from a checked profile: how it was checked ("" = not) */
+    int prof_v[4];            /* ... and those values (GTN_NONE = not set) */
     int hold, freeing;        /* dialogs running now (the page is kept until they are closed); freeing is scheduled */
     void (*changed)(int modified, gpointer data);
     gpointer data;
@@ -718,6 +720,7 @@ static void rows_fill(bgui *G)
     int ceil = g && g->svc_ceiling_mhz != GTN_NONE ? g->svc_ceiling_mhz : BP_DEFAULT_CEILING_MHZ;
     int cap = g && g->svc_suggest_cap_mhz != GTN_NONE ? g->svc_suggest_cap_mhz : BP_SUGGESTED_CAP_MHZ;
     char why[700], tip[500];
+    G->prof_checked[0] = 0;   /* the rows are set anew: nothing staged comes from a profile any more */
     if (!g || g->od != 1) {
         int i;
         for (i = 0; i < R_N; i++) row_set(G, &G->row[i], 0, GTN_NONE, GTN_NONE, GTN_NONE, NULL, NULL);
@@ -1028,6 +1031,12 @@ static void apply_want(bgui *G, bp_want *w, const char *title, const char *lead)
     if (!w->has_vo && !w->has_sclk && !w->has_mclk && !w->has_power && !w->reset) return;
     if (w->reset) bw_factory(g, G->st->lact.running, &l);
     else if (!bw_build(g, w, G->st->lact.running, &l)) return;
+    if (!w->reset && G->prof_checked[0]) {   /* exactly a checked profile's values, nothing more and nothing moved since */
+        int same = (w->has_vo ? w->vo_mv : GTN_NONE) == G->prof_v[0] && (w->has_sclk ? w->sclk_off_mhz : GTN_NONE) == G->prof_v[1] &&
+                   (w->has_mclk ? w->mclk_max_mhz : GTN_NONE) == G->prof_v[2];
+        /* (a power limit equal to the card's own is left out of the request: bw_drop_equal_power) */
+        if (same && (w->has_power ? w->power_w == G->prof_v[3] : G->prof_v[3] == GTN_NONE || G->prof_v[3] == g->cap_w)) bw_checked(&l, G->prof_checked);
+    }
     w->past_suggested_cap = l.past_cap;
     w->above_factory_power = l.above_factory;
     w->override_lact = G->st->lact.running && G->st->gpu[G->idx].svc_allow_lact;   /* (only if confirmed below) */
@@ -1364,7 +1373,7 @@ int gtune_tool_end_session(GtkWidget *page)
 
 static gboolean idle_apply(gpointer d) { bgui *G = d; if (!G->dead && !G->busy) on_apply(NULL, G); return G_SOURCE_REMOVE; }
 
-int gtune_tool_stage(GtkWidget *page, const char *pci, const int v[4], int open_apply, char *why, size_t n)
+int gtune_tool_stage(GtkWidget *page, const char *pci, const int v[4], int open_apply, const char *checked_by, char *why, size_t n)
 {
     bgui *G = page ? g_object_get_data(G_OBJECT(page), "bgui") : NULL;
     static const char *const words[R_N] = { "voltage offset", "core clock offset", "memory clock", "power limit" };
@@ -1393,6 +1402,8 @@ int gtune_tool_stage(GtkWidget *page, const char *pci, const int v[4], int open_
         row_update(G, r);
     }
     pending_update(G);
+    snprintf(G->prof_checked, sizeof G->prof_checked, "%s", checked_by ? checked_by : "");
+    for (i = 0; i < 4; i++) G->prof_v[i] = v[i];
     g_tstaged = 1;
     if (open_apply) g_idle_add(idle_apply, G);   /* the page's own Apply...: its warning dialog, nothing sent before Apply in it */
     return 0;

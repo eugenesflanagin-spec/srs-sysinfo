@@ -1652,6 +1652,10 @@ static void burner_values(const int v[GTV_N], char *b, size_t n)
     snprintf(b, n, "voltage offset %s, core clock offset %s, memory clock %s, power limit %s", p[0], p[1], p[2], p[3]);
 }
 
+/* set by burner profile apply while it applies a CHECKED profile's own values: how they were checked (the warning says
+   so instead of "not checked") */
+static const char *g_change_checked;
+
 /* the common part of apply / restore: warnings, LACT, typed confirmations, the last question, the request, the answer.
    confirm[]: what --confirm gave, "WHAT=VALUE" each (checked by burner_opt); an item takes only its own. Returns the
    command's exit code */
@@ -1698,6 +1702,7 @@ static int burner_change(gtune_status *st, int idx, bp_want *w, int yes, char co
         }
     }
     n = w->reset ? bw_factory(g, st->lact.running, &l) : bw_build(g, w, st->lact.running, &l);
+    if (!w->reset && g_change_checked) bw_checked(&l, g_change_checked);   /* burner profile apply of a checked profile */
     w->past_suggested_cap = l.past_cap;
     w->above_factory_power = l.above_factory;
     if (st->lact.running) {   /* LACT runs: a test only, asked for every change (--override-lact), and only if root allows it */
@@ -2204,6 +2209,7 @@ static int cmd_burner_history(int argc, char **argv)
 
 #include "burner_profile.h"
 #include <ctype.h>
+#include <poll.h>
 #include <dirent.h>
 #include <limits.h>
 
@@ -2304,7 +2310,8 @@ static int prof_name_arg(const char *cmd, int argc, char **argv, int i, const ch
     return 1;
 }
 
-static const char *startup_of(const bpf_profile *p, char *b, size_t n);   /* below: the start-up profile, as SRS's GPU service keeps it */
+static int startup_of(const bpf_profile *p, char *b, size_t n);   /* below: the start-up profile, as SRS's GPU service keeps it */
+static int prof_startup_off_if(const char *name, const char *pci, const char *cmd);
 
 /* the date as YYYYMMDD */
 static void today8(char *b, size_t n)
@@ -2365,6 +2372,9 @@ static int prof_save(int argc, char **argv, int yes)
     free(st);
     prof_print(&p, NULL);
     if (!prof_yes(yes, "\nSave this profile? Type yes (anything else cancels): ", "profile save")) return 2;
+    /* --replace over the start-up profile: the service keeps the OLD values under this name, so the start-up profile is
+       turned off first (the new values are not checked) */
+    if (replace && bpf_exists(p.name) && prof_startup_off_if(p.name, NULL, "save")) return 1;
     if (bpf_save(&p, replace, why, sizeof why)) { fprintf(stderr, "burner profile save: %s\n", why); return 1; }
     printf("Saved: %s\nThis changed nothing on the card. To use it: sysreport-search burner profile apply \"%s\"\n", p.file, p.name);
     return 0;
@@ -2438,7 +2448,9 @@ static int prof_apply(int argc, char **argv)
     prof_want(&p, &w);
     w.override_lact = o.override_lact;
     snprintf(what, sizeof what, "Apply profile \"%s\"", p.name);
+    g_change_checked = p.checked ? p.checked_by : NULL;
     rc = burner_change(st, idx, &w, o.yes, o.confirm, o.nconfirm, "profile apply", what);
+    g_change_checked = NULL;
     free(st);
     return rc;
 }
@@ -2449,9 +2461,8 @@ static int prof_lact(int argc, char **argv, int yes)
     bpf_profile p;
     gtune_status *st;
     const char *name, *lname = NULL;
-    char why[300], key[160], ln[80], d[400], path[600], when[40], day[16], *yaml, names[64][64], *frag;
-    int i, nn, idx;
-    size_t yl = 0;
+    char why[300], lwhy[400], key[200], ln[80], d[400], path[600], when[40], day[16], *frag;
+    int i, idx;
     if (!prof_name_arg("save-for-lact", argc, argv, 4, &name)) return 2;
     for (i = 5; i < argc; i++) {
         if (!strcmp(argv[i], "--lact-name")) { if (i + 1 >= argc) { fprintf(stderr, "burner profile save-for-lact: --lact-name needs a value\n"); return 2; } lname = argv[++i]; }
@@ -2463,39 +2474,26 @@ static int prof_lact(int argc, char **argv, int yes)
     if (lname) snprintf(ln, sizeof ln, "%s", lname); else bpf_lact_default_name(&p, day, ln, sizeof ln);
     if (!bpf_lact_name_ok(ln)) { fprintf(stderr, "burner profile save-for-lact: '%s' is not a LACT name SRS writes (1 to 64 of a-z A-Z 0-9 - _ ., not starting with - or .)\n", ln); return 2; }
     /* LACT's own file: read only, to refuse a name it has and to take its key for this card */
-    {   /* the same reader as the window's (a test's made-up root, never the real file in a GUI test) */
-        int err = 0;
-        yaml = gtune_sys_file("/etc/lact/config.yaml", 1024 * 1024, &yl, &err);
-        if (!yaml && err && err != ENOENT) {
-            fprintf(stderr, "burner profile save-for-lact: LACT's settings file /etc/lact/config.yaml is there but cannot be read, so SRS cannot\n"
-                            "check that the name is new. Nothing was written.\n");
-            return 1;
-        }
+    if ((i = gtune_lact_name_taken(ln, p.pci, key, sizeof key, lwhy, sizeof lwhy)) < 0) {
+        fprintf(stderr, "burner profile save-for-lact: %s. Nothing was written.\n", lwhy);
+        return 1;
     }
-    key[0] = 0;
-    nn = yaml ? bpf_lact_scan(yaml, p.pci, names, 64, key, sizeof key) : 0;
-    if (yaml && nn < 0) { free(yaml); fprintf(stderr, "burner profile save-for-lact: /etc/lact/config.yaml does not look like LACT's settings file. Nothing was written.\n"); return 1; }
-    for (i = 0; i < nn; i++)
-        if (!strcmp(names[i], ln)) {
-            free(yaml);
-            fprintf(stderr, "burner profile save-for-lact: LACT already has a profile named \"%s\". SRS never writes over one of LACT's profiles:\n"
-                            "choose another name with --lact-name. Nothing was written.\n", ln);
-            return 1;
-        }
-    free(yaml);
+    if (i) {
+        fprintf(stderr, "burner profile save-for-lact: LACT already has a profile named \"%s\". SRS never writes over one of LACT's profiles:\n"
+                        "choose another name with --lact-name. Nothing was written.\n", ln);
+        return 1;
+    }
     if (!key[0]) bpf_lact_key(&p, key, sizeof key);
-    /* SRS's own checks: a value the GPU service would refuse is not handed to LACT either (the floor, the ceiling,
-       the card's ranges and power maximum) */
+    /* SRS's own tests, as if LACT did not run and with no confirmation: a value SRS itself would not write, a power limit
+       above factory and a clock offset above the suggested limit are not handed to LACT either */
     if (!(st = calloc(1, sizeof *st))) return 2;
     gtune_read(st, 0);
     if ((idx = gtune_find_pci(st, p.pci)) >= 0 && prof_same_card(&p, &st->gpu[idx])) {
         bp_want w;
         char code[32], msg[1200];
         prof_want(&p, &w);
-        w.past_suggested_cap = w.above_factory_power = 1;   /* the typed confirmations are for the window; the limits are not */
-        if (gtune_plan_check(st, idx, &w, code, sizeof code, msg, sizeof msg) == 1 && strcmp(code, "lact-running") && strcmp(code, "asleep") &&
-            strcmp(code, "no-service") && strcmp(code, "foreign-value")) {
-            fprintf(stderr, "burner profile save-for-lact: SRS's GPU service would refuse these values (%s): %s\nNothing was written.\n", code, msg);
+        if (gtune_export_check(st, idx, &w, code, sizeof code, msg, sizeof msg)) {
+            fprintf(stderr, "burner profile save-for-lact: SRS does not write these values into a LACT entry (%s): %s\nNothing was written.\n", code, msg);
             free(st);
             return 1;
         }
@@ -2513,7 +2511,15 @@ static int prof_lact(int argc, char **argv, int yes)
     printf("Save for LACT: SRS writes a NEW file of its own with a LACT profile named \"%s\":\n  %s\n"
            "SRS does not change LACT's settings file and does not restart LACT. The file holds:\n\n%s\n", ln, path, frag);
     if (!prof_yes(yes, "Write this file? Type yes (anything else cancels): ", "profile save-for-lact")) { free(frag); return 2; }
-    gtune_lact_backup();   /* a copy of LACT's file as it is now (the LACT fingerprint), as before every change */
+    /* LACT's file once more, now (it may have got that name while the question was open) */
+    if ((i = gtune_lact_name_taken(ln, p.pci, NULL, 0, lwhy, sizeof lwhy))) {
+        if (i < 0) fprintf(stderr, "burner profile save-for-lact: %s. Nothing was written.\n", lwhy);
+        else fprintf(stderr, "burner profile save-for-lact: LACT has a profile named \"%s\" now. Nothing was written.\n", ln);
+        free(frag);
+        return 1;
+    }
+    if (gtune_lact_backup())   /* a copy of LACT's file as it is now (the LACT fingerprint), as before every change */
+        fprintf(stderr, "Note: SRS could not keep its own copy of LACT's settings file (the entry is written all the same: SRS changes nothing of LACT's).\n");
     bpf_lact_dir(d, sizeof d, 1);
     if (bpf_write_file(path, frag, 1)) {
         fprintf(stderr, "burner profile save-for-lact: %s %s (%s). Nothing was written.\n", path, errno == EEXIST ? "exists already" : "cannot be written",
@@ -2523,20 +2529,40 @@ static int prof_lact(int argc, char **argv, int yes)
     }
     free(frag);
     printf("Written: %s\nTo use it in LACT: keep a copy of /etc/lact/config.yaml, then add the lines under \"profiles:\" of this file to\n"
-           "LACT's file as the administrator and choose the profile \"%s\" in LACT. SRS changed nothing of LACT's.\n", path, ln);
+           "LACT's file as the administrator and choose the profile \"%s\" in LACT. SRS changed nothing of LACT's.\n"
+           "This has not been tried with a real LACT yet: if LACT does not start or does not show the profile, put your copy back.\n", path, ln);
     return 0;
 }
 
-/* the start-up profile, as SRS's GPU service keeps it: "" when this profile is not it */
+/* the start-up profile, as SRS's GPU service keeps it, against this profile. 0 = this profile is not it (b ""); 1 = it
+   is, on; 2 = it is, turned off; 3 = the service keeps a start-up profile of this name for this card, but with OTHER
+   values (the file was changed after it was chosen: the service applies what was chosen then, not this file).
+   "It" = yours, the same name (the same file), the same card and the same four values */
 static const gtune_status *g_prof_st;   /* read once per command (burner profile list / show) */
-static const char *startup_of(const bpf_profile *p, char *b, size_t n)
+static int startup_same_name(const gtune_svc *sv, const char *name, const char *pci)
+{
+    return sv->boot_have && sv->boot_yours && bpf_same_file(sv->boot_name, name) && (!pci || !strcmp(sv->boot_pci, pci));
+}
+static int startup_of(const bpf_profile *p, char *b, size_t n)
 {
     const gtune_svc *sv = g_prof_st ? &g_prof_st->svc : NULL;
+    int i, same = 1;
     b[0] = 0;
-    if (!sv || !sv->boot_have || strcmp(sv->boot_name, p->name) || strcmp(sv->boot_pci, p->pci)) return b;
-    if (sv->boot_on) snprintf(b, n, "yes - applied after each start of the PC (once SRS asks from your desktop; skipped while LACT runs)");
-    else snprintf(b, n, "chosen, but TURNED OFF: %s", sv->boot_why[0] ? sv->boot_why : "(no reason given)");
-    return b;
+    if (!sv || !startup_same_name(sv, p->name, p->pci)) return 0;
+    for (i = 0; i < BPV_N; i++) if ((p->v[i] == BPF_NONE ? GTN_NONE : p->v[i]) != sv->boot_v[i]) same = 0;
+    if (!same) {
+        bpf_profile q;
+        char vals[300];
+        memset(&q, 0, sizeof q);
+        for (i = 0; i < BPV_N; i++) q.v[i] = sv->boot_v[i] == GTN_NONE ? BPF_NONE : sv->boot_v[i];
+        bpf_values_text(&q, vals, sizeof vals);
+        snprintf(b, n, "no - but SRS's GPU service keeps a start-up profile of this name with OTHER values (%s%s): this file was changed after it "
+                       "was chosen. Turn it off (burner startup off) or choose it again", vals, sv->boot_on ? "" : "; turned off");
+        return 3;
+    }
+    if (sv->boot_on) { snprintf(b, n, "yes - applied after each start of the PC (once SRS asks from your desktop; skipped while LACT runs or is set to start)"); return 1; }
+    snprintf(b, n, "chosen, but TURNED OFF: %s", sv->boot_why[0] ? sv->boot_why : "(no reason given)");
+    return 2;
 }
 
 
@@ -2551,8 +2577,8 @@ static int prof_list(int argc, char **argv)
 {
     bpf_profile *v = NULL;
     gtune_status *st;
-    char why[300], vals[300], su[500];
-    int n = 0, broken = 0, i, json = 0;
+    char why[300], vals[300], su[700];
+    int n = 0, broken = 0, i, json = 0, m;
     for (i = 4; i < argc; i++) {
         if (!strcmp(argv[i], "--json") || !strcmp(argv[i], "-J")) json = 1;
         else { fprintf(stderr, "burner profile list: unknown option '%s'\n", argv[i]); return 2; }
@@ -2562,7 +2588,7 @@ static int prof_list(int argc, char **argv)
     g_prof_st = st;
     if (json) {
         fputs("{\"profiles\":[", stdout);
-        for (i = 0; i < n; i++) { if (i) fputc(',', stdout); prof_json(stdout, &v[i], startup_of(&v[i], su, sizeof su)); }
+        for (i = 0; i < n; i++) { if (i) fputc(',', stdout); startup_of(&v[i], su, sizeof su); prof_json(stdout, &v[i], su); }
         printf("],\"unreadable_files\":%d,\"folder\":", broken);
         bpf_dir(why, sizeof why, 0);
         gbj_str(stdout, why);
@@ -2573,12 +2599,14 @@ static int prof_list(int argc, char **argv)
         printf("%-24s %-14s %-11s %s\n", "Profile", "Card (PCI)", "Tier", "Values / checked by");
         for (i = 0; i < n; i++) {
             bpf_values_text(&v[i], vals, sizeof vals);
-            startup_of(&v[i], su, sizeof su);
+            m = startup_of(&v[i], su, sizeof su);
             printf("%-24s %-14s %-11s %s\n%-51s %s%s%s\n", v[i].name, v[i].pci, bpf_tier_label(v[i].tier), vals, "", v[i].checked ? "checked: " : "",
-                   v[i].checked_by, su[0] ? (strncmp(su, "yes", 3) ? "  [START-UP, OFF]" : "  [START-UP]") : "");
+                   v[i].checked_by, m == 1 ? "  [START-UP]" : m == 2 ? "  [START-UP, OFF]" : m == 3 ? "  [the START-UP profile of this name has OTHER values]" : "");
         }
     }
     if (broken) fprintf(stderr, "(%d file%s in %s could not be read as a profile and %s left out)\n", broken, broken == 1 ? "" : "s", bpf_dir(why, sizeof why, 0), broken == 1 ? "is" : "are");
+    if (bpf_list_more()) fprintf(stderr, "(%d more profile file%s in that folder %s not read: SRS lists at most %d profiles)\n", bpf_list_more(),
+                                 bpf_list_more() == 1 ? "" : "s", bpf_list_more() == 1 ? "was" : "were", BPF_MAX);
     g_prof_st = NULL;
     free(st);
     free(v);
@@ -2590,7 +2618,7 @@ static int prof_show(int argc, char **argv)
     bpf_profile p;
     gtune_status *st;
     const char *name;
-    char why[300], su[500];
+    char why[300], su[700];
     int json = argc > 5 && (!strcmp(argv[5], "--json") || !strcmp(argv[5], "-J"));
     if (!prof_name_arg("show", argc, argv, 4, &name)) return 2;
     if (bpf_load(name, &p, why, sizeof why)) { fprintf(stderr, "burner profile show: %s\n", why); return 2; }
@@ -2604,20 +2632,23 @@ static int prof_show(int argc, char **argv)
     return 0;
 }
 
-/* deleting or renaming the start-up profile turns the start-up profile off first (the service keeps it by name) */
-static int prof_startup_off_if(const bpf_profile *p, const char *cmd)
+/* deleting, renaming or replacing the start-up profile turns the start-up profile off first (the service keeps it by
+   name, with the values it had when it was chosen). Matched by the name (the file), the card when it is known and
+   "yours" - NOT by the values, so a file edited by hand does not leave the service with a record for a profile that
+   is gone. 0 = done, or it was not the start-up profile; -1 = it is and could not be turned off (said) */
+static int prof_startup_off_if(const char *name, const char *pci, const char *cmd)
 {
     gtune_status *st = prof_status();
     gtune_boot_answer a;
     int rc = 0;
-    if (st && st->svc.boot_have && !strcmp(st->svc.boot_name, p->name) && !strcmp(st->svc.boot_pci, p->pci)) {
+    if (st && startup_same_name(&st->svc, name, pci)) {
         if (gtune_boot_clear(st, &a)) {
             fprintf(stderr, "burner profile %s: \"%s\" is your start-up profile, and SRS's GPU service could not turn it off (%s). Nothing was changed.\n"
-                            "Turn it off first: sysreport-search burner startup off\n", cmd, p->name, a.msg);
+                            "Turn it off first: sysreport-search burner startup off\n", cmd, name, a.msg);
             rc = -1;
         } else {
             bpf_autostart_remove();
-            printf("\"%s\" was your start-up profile: it is turned off now (nothing on the card was changed).\n", p->name);
+            printf("\"%s\" was your start-up profile: it is turned off now (nothing on the card was changed).\n", name);
         }
     }
     free(st);
@@ -2632,7 +2663,12 @@ static int prof_rename(int argc, char **argv)
     if (!prof_name_arg("rename", argc, argv, 4, &old) || !prof_name_arg("rename", argc, argv, 5, &nw)) return 2;
     if (argc > 6) { fprintf(stderr, "burner profile rename: OLD NEW, nothing more\n"); return 2; }
     if (bpf_load(old, &p, why, sizeof why)) { fprintf(stderr, "burner profile rename: %s\n", why); return 2; }
-    if (prof_startup_off_if(&p, "rename")) return 1;
+    /* the new name first: the start-up profile is not turned off for a rename that cannot be done */
+    if (!bpf_same_file(old, nw) && bpf_exists(nw)) {
+        fprintf(stderr, "burner profile rename: a profile named \"%s\" exists already (choose another name, or delete that one first). Nothing was changed.\n", nw);
+        return 1;
+    }
+    if (prof_startup_off_if(p.name, p.pci, "rename")) return 1;
     if (bpf_rename(old, nw, why, sizeof why)) { fprintf(stderr, "burner profile rename: %s\n", why); return 1; }
     printf("Renamed \"%s\" to \"%s\".\n", old, nw);
     return 0;
@@ -2662,7 +2698,7 @@ static int prof_delete(int argc, char **argv, int yes)
     if (bpf_load(name, &p, why, sizeof why)) { fprintf(stderr, "burner profile delete: %s\n", why); return 2; }
     prof_print(&p, NULL);
     if (!prof_yes(yes, "\nDelete this profile (only the file; the card is not changed)? Type yes (anything else cancels): ", "profile delete")) return 2;
-    if (prof_startup_off_if(&p, "delete")) return 1;
+    if (prof_startup_off_if(p.name, p.pci, "delete")) return 1;
     if (bpf_delete(name, why, sizeof why)) { fprintf(stderr, "burner profile delete: %s\n", why); return 1; }
     printf("Deleted \"%s\". Nothing on the card was changed.\n", p.name);
     return 0;
@@ -2686,7 +2722,8 @@ static int prof_tux(int argc, char **argv, int yes)
     if (!(in = calloc(BPF_MAX, sizeof *in)) || !(st = prof_status())) { free(in); return 2; }
     printf("Import from Tux Burner: SRS reads Tux Burner's saved profiles (it changes nothing in Tux Burner's folder) and\n"
            "makes an SRS profile of each AMD one. An imported profile is NOT \"checked\" (SRS did not check it), so it can be\n"
-           "applied with every warning but cannot be a start-up profile; its power limit is not taken over.\n\n");
+           "applied with every warning but cannot be a start-up profile; its power limit is not taken over. A profile made for\n"
+           "another card model than the one at its PCI address now, or with a raised voltage, is skipped.\n\n");
     for (k = 0; k < nd; k++) {
         bpf_tux_item *it = calloc(BPF_MAX, sizeof *it);
         int m, q;
@@ -2704,6 +2741,10 @@ static int prof_tux(int argc, char **argv, int yes)
             if (!it[q].ok) { printf("    %s: %s - skipped\n", it[q].file, it[q].why); continue; }
             if (!p.pci[0] || (g = gtune_find_pci(st, p.pci)) < 0 || st->gpu[g].od != 1) {
                 printf("    %s: its card (PCI %s) is not in this PC as a card SRS can tune - skipped\n", it[q].file, p.pci[0] ? p.pci : "not named");
+                continue;
+            }
+            if (!bpf_tux_model_ok(&p, st->gpu[g].vendor_id, st->gpu[g].device_id, why, sizeof why)) {   /* never bound to another card model */
+                printf("    %s: %s - skipped\n", it[q].file, why);
                 continue;
             }
             prof_bind(&p, &st->gpu[g]);
@@ -2775,7 +2816,8 @@ static int cmd_burner_profile(int argc, char **argv)
         "                     folder changes. Imported profiles are not \"checked\"; NVIDIA curve profiles cannot be imported yet\n"
         "  --yes              do not ask (scripts); without a terminal and without it nothing is written\n"
         "Only apply changes the card, and only through SRS's GPU service (srs-burnerd) after its warnings.\n"
-        "Exit codes: 0 done, 1 refused or failed, 2 nothing was done (a wrong option, cancelled, not found, no terminal).";
+        "Exit codes: 0 done, 1 the service refused or it failed (also: a file that cannot be written, a name that exists),\n"
+        "2 SRS did not ask or write (a wrong option, cancelled, not found, no terminal, the card not in this PC).";
     const char *sub;
     int i, yes = 0;
     if (argc < 4 || !strcmp(argv[3], "--help") || !strcmp(argv[3], "-h")) { puts(usage); return argc < 4 ? 2 : 0; }
@@ -2800,11 +2842,23 @@ static int cmd_burner_profile(int argc, char **argv)
 
 /* ---- 3.0: burner startup on NAME / off / status / run: the start-up profile, kept and guarded by srs-burnerd
    (burnerd_boot.c); SRS's part is the choice (with its warning), the autostart entry, and asking after login */
+/* LACT runs, or is set to start with the system: the start-up profile is skipped every time while that is so. 1 = so */
+static int startup_lact_note(char *b, size_t n)
+{
+    int k = gtune_lact_startup(), run = k & 1, en = k & 2;
+    b[0] = 0;
+    if (!run && !en) return 0;
+    snprintf(b, n, "LACT %s on this PC: SRS's GPU service SKIPS the start-up profile every time while that is so (LACT controls the card). "
+                   "To use these values with LACT, give them to LACT instead: sysreport-search burner profile save-for-lact NAME",
+             run && en ? "is running and set to start" : run ? "is running" : "is set to start with the system");
+    return 1;
+}
+
 static int startup_status(void)
 {
     gtune_status *st = prof_status();
     const gtune_svc *sv;
-    char vals[300];
+    char vals[300], lnote[500];
     bpf_profile p;
     int i;
     if (!st) return 2;
@@ -2817,7 +2871,7 @@ static int startup_status(void)
         for (i = 0; i < BPV_N; i++) p.v[i] = sv->boot_v[i];
         bpf_values_text(&p, vals, sizeof vals);
         printf("Start-up profile: \"%s\" for the card at PCI %s: %s\n", sv->boot_name, sv->boot_pci, vals);
-        printf("  State      %s\n", sv->boot_on ? "ON: applied once after each start, after login (skipped while LACT runs)" : "TURNED OFF");
+        printf("  State      %s\n", sv->boot_on ? "ON: applied once after each start, after login (skipped while LACT runs or is set to start)" : "TURNED OFF");
         if (!sv->boot_on && sv->boot_why[0]) printf("  Why off    %s\n             Turn it on again only when you know why: sysreport-search burner startup on \"%s\"\n", sv->boot_why, sv->boot_name);
         printf("  This boot  %s\n", sv->boot_done ? "done (applied, or chosen in this boot)" : "not applied yet");
         if (sv->boot_last[0]) printf("  Last       %s\n", sv->boot_last);
@@ -2825,6 +2879,7 @@ static int startup_status(void)
         printf("  Autostart  %s\n", bpf_autostart_exists() ? "your desktop asks for it after login (~/.config/autostart/srs-burner-startup.desktop)"
                                                            : "no autostart entry: your desktop does not ask for it (burner startup on writes it)");
     }
+    if (sv->boot_have && sv->boot_on && startup_lact_note(lnote, sizeof lnote)) printf("  Note       %s\n", lnote);
     if (sv->unclean) printf("Note: when SRS's GPU service started, it found that the PC went down without shutting down after SRS had changed\n"
                             "the graphics card (a hard reset, a freeze or a power cut).\n");
     free(st);
@@ -2844,11 +2899,19 @@ static int cmd_burner_startup(int argc, char **argv)
         "  on NAME  choose a profile: only a checked one (it passed SRS's final check), none past a rated limit. It shows\n"
         "           the warning, asks (type yes; --yes for scripts), then the service keeps it and SRS writes the\n"
         "           autostart entry ~/.config/autostart/srs-burner-startup.desktop. It is first applied after the next start\n"
-        "  off      the service forgets it and the autostart entry is removed (nothing on the card changes)\n"
-        "  run      what the autostart entry runs: wait S seconds (default 30), then ask the service to apply it\n"
-        "The service skips it while LACT runs or is set to start, and turns it off by itself after a PC that went down\n"
-        "without shutting down, an apply that never finished, or an apply that failed or was refused.\n"
-        "Exit codes: 0 done (run: also skipped or off), 1 refused or failed, 2 nothing was done.";
+        "  off      the service forgets it and the autostart entry is removed. Nothing on the card changes: to get the\n"
+        "           card back at once use burner restore stock, or restart the PC\n"
+        "  run      what the autostart entry runs: wait S seconds (default 30), then ask the service to apply it; if\n"
+        "           the service cannot be asked yet or is busy, it asks again for about 30 s\n"
+        "The service skips it while LACT runs or is set to start (on such a PC it is never applied: use burner profile\n"
+        "save-for-lact), and turns it off by itself after a PC that went down without shutting down, a GPU reset the\n"
+        "kernel reports after it was applied, an apply that never finished, or an apply that failed or was refused.\n"
+        "After a NORMAL shutdown or restart it stays on: if it misbehaves, turn it off before you log in to the desktop\n"
+        "(a text console: Ctrl+Alt+F3, log in, sysreport-search burner startup off).\n"
+        "Exit codes: 0 done (run: also skipped, off, nothing kept, or not asked because your agreement is missing),\n"
+        "1 the service refused or it failed (run: also when the service could not be asked for about 30 s), 2 SRS did\n"
+        "not ask (a wrong option, cancelled, not found, not checked, past a rated limit, no agreement, no terminal,\n"
+        "inside a sandbox).";
     const char *sub;
     if (argc < 4 || !strcmp(argv[3], "--help") || !strcmp(argv[3], "-h")) { puts(usage); return argc < 4 ? 2 : 0; }
     sub = argv[3];
@@ -2873,20 +2936,39 @@ static int cmd_burner_startup(int argc, char **argv)
     if (!strcmp(sub, "run")) {
         gtune_status *st;
         gtune_boot_answer a;
-        int delay = 30, i, rc;
+        int delay = 30, i, rc = 0;
         for (i = 4; i < argc; i++) {
             if (!strcmp(argv[i], "--delay") && i + 1 < argc) { if (!plan_int("--delay", argv[++i], 0, 600, &delay)) return 2; }
             else { fprintf(stderr, "burner startup run: unknown option '%s'\n", argv[i]); return 2; }
         }
         if (srs_runenv_get()->sandbox) { printf("burner startup run: inside the %s sandbox nothing is asked.\n", srs_runenv_get()->sb_name); return 0; }
         if (delay) sleep((unsigned)delay);   /* the desktop first */
-        if (!(st = prof_status())) return 2;
-        if (st->svc.state != GSD_RUNNING) { printf("burner startup run: SRS's GPU service cannot be asked (%s); the start-up profile was not applied.\n", st->svc.msg[0] ? st->svc.msg : "not running"); free(st); return 1; }
-        if (!st->svc.boot_have) { printf("burner startup run: no start-up profile is kept; nothing to do (burner startup off removes this autostart entry).\n"); free(st); return 0; }
-        rc = gtune_boot_apply(st, &a);
-        free(st);
-        if (rc == 2) { printf("burner startup run: not asked: %s\n", a.msg); return 0; }
-        if (rc) { printf("burner startup run: SRS's GPU service refused: %s\n", a.msg); return 1; }
+        {   /* this request is what starts the service after login (socket activation): a slow start, a service still busy
+               or an answer that did not come in time is asked again for about 30 s, not given up after one read. Asking
+               twice is safe: the service applies at most once per boot */
+            int wait_s = 30, pause_ms = 2000;
+            time_t until;
+            const char *tw = getenv("SRS_TESTING") ? getenv("SRS_TEST_STARTUP_WAIT_S") : NULL;
+            if (tw && *tw) { wait_s = atoi(tw); if (wait_s < 0 || wait_s > 30) wait_s = 30; pause_ms = 300; }
+            until = time(NULL) + wait_s;
+            for (;;) {
+                int again = 0;
+                char why[900] = "";
+                if (!(st = prof_status())) return 2;
+                if (st->svc.state != GSD_RUNNING) { again = 1; snprintf(why, sizeof why, "SRS's GPU service cannot be asked (%s)", st->svc.msg[0] ? st->svc.msg : "not running"); }
+                else if (!st->svc.boot_have) { printf("burner startup run: no start-up profile is kept; nothing to do (burner startup off removes this autostart entry).\n"); free(st); return 0; }
+                else {
+                    rc = gtune_boot_apply(st, &a);
+                    if (rc == 2 && strcmp(a.code, "no-service")) { free(st); printf("burner startup run: not asked: %s\n", a.msg); return 0; }
+                    if (rc && (!strcmp(a.code, "no-service") || !strcmp(a.code, "timeout") || !strcmp(a.code, "busy"))) { again = 1; snprintf(why, sizeof why, "%s", a.msg); }
+                    else if (rc) { free(st); printf("burner startup run: SRS's GPU service refused: %s\n", a.msg); return 1; }
+                }
+                free(st);
+                if (!again) break;
+                if (time(NULL) >= until) { printf("burner startup run: %s, also after asking again for about %d s; the start-up profile was not applied.\n", why, wait_s); return 1; }
+                poll(NULL, 0, pause_ms);
+            }
+        }
         printf("burner startup run: %s: %s\n", a.outcome, a.msg);
         return !strcmp(a.outcome, "failed") ? 1 : 0;
     }
@@ -2895,7 +2977,7 @@ static int cmd_burner_startup(int argc, char **argv)
         gtune_status *st;
         gtune_boot_answer a;
         const char *name;
-        char why[400], line[80], vals[300], *exe;
+        char why[400], line[80], vals[300], lnote[500], *exe;
         int i, idx, yes = 0, v[GTV_N];
         if (!prof_name_arg("startup on", argc, argv, 4, &name)) return 2;
         for (i = 5; i < argc; i++) {
@@ -2961,6 +3043,10 @@ static int cmd_burner_startup(int argc, char **argv)
             putchar('\n');
         }
         printf("\nProfile \"%s\" for %s (PCI %s): %s\nChecked: %s\n", p.name, st->gpu[idx].name, p.pci, vals, p.checked_by);
+        if (st->svc.boot_have && !st->svc.boot_on)   /* the reason first: it was turned off for one */
+            printf("\nNOTE: SRS's GPU service TURNED the start-up profile \"%s\" OFF: %s.\nTurn a start-up profile on again only when you know "
+                   "why that happened.\n", st->svc.boot_name, st->svc.boot_why[0] ? st->svc.boot_why : "(no reason given)");
+        if (startup_lact_note(lnote, sizeof lnote)) printf("\nNOTE: %s\n", lnote);
         if (!yes) {
             if (!isatty(0)) { fprintf(stderr, "\nburner startup on: not done - run it in a terminal to be asked, or pass --yes. Nothing was sent.\n"); free(st); return 2; }
             if (!burner_ask("\nUse this profile at every start of the PC? Type yes (anything else cancels): ", line, sizeof line) || strcmp(line, "yes")) {
@@ -2989,6 +3075,7 @@ static int cmd_burner_startup(int argc, char **argv)
         free(st);
         printf("\nDone: \"%s\" is your start-up profile. SRS's GPU service applies it after the next start, once you have logged in\n"
                "(nothing was changed on the card now). To stop: sysreport-search burner startup off\n", p.name);
+        if (startup_lact_note(lnote, sizeof lnote)) printf("BUT: %s\n", lnote);
         return 0;
     }
     fprintf(stderr, "burner startup: unknown command '%s'\n%s\n", sub, usage);

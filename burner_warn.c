@@ -11,8 +11,9 @@
 #include <string.h>
 
 #define UNDO "To undo: \"Go back to how it was\" or \"Go back to factory settings\" on this tab, or sysreport-search burner " \
-             "restore start / restore stock, or switch the PC fully off and on (the card then starts at factory settings, " \
-             "unless another program such as LACT applies its own)."
+             "restore start / restore stock, or switch the PC fully off and on - the card then starts at factory settings, " \
+             "unless you chose a start-up profile (it is applied again after login) or another program such as LACT " \
+             "applies its own."
 #define WARRANTY "Warranty: running the card outside its factory settings is at your own risk; the maker of your card may " \
                  "refuse warranty for damage caused by it."
 #define YOURS "This is your decision and your responsibility. SRS is free software with no warranty (GNU GPL version 3, " \
@@ -112,8 +113,8 @@ int bw_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_list *l)
                  "undervolt by itself rarely harms hardware, but crashes and hard resets are not free of risk for your data and "
                  "your system either.\n- %s\n- %s\n"
                  "- To undo: \"Go back to how it was\" or \"Go back to factory settings\". If the screen freezes and does not come "
-                 "back, hold the power button; the card starts at factory settings. SRS does not apply an unchecked value at "
-                 "start-up.", WARRANTY, YOURS);
+                 "back, hold the power button; the card then starts at factory settings (a start-up profile, if you chose "
+                 "one, is turned off after that). SRS does not apply an unchecked value at start-up.", WARRANTY, YOURS);
         if (w->vo_mv < sfloor) {
             snprintf(it->tick, sizeof it->tick, "I know this is below my suggested floor (%+d mV), deeper than SRS suggests", sfloor);
             it->danger = 1;
@@ -140,7 +141,8 @@ int bw_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_list *l)
                      "- This is your decision and your responsibility. SRS cannot know what your cables, power supply and "
                      "cooling can take.\n"
                      "- To undo: \"Go back to factory settings\" on this tab, or sysreport-search burner restore stock, or switch "
-                     "the PC fully off and on.\n\n"
+                     "the PC fully off and on (the card then starts at factory settings, unless another program such as LACT "
+                     "applies its own; a start-up profile never holds a power limit above factory).\n\n"
                      "The card's firmware allows no more than %d W; SRS offers no way past that.", g->cap_max_w);
         else
             snprintf(it->body, sizeof it->body,
@@ -162,6 +164,15 @@ int bw_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_list *l)
     if (l->n == 1) snprintf(l->apply, sizeof l->apply, "Apply %s", single);
     else if (l->n > 1) snprintf(l->apply, sizeof l->apply, "Apply %d changes", l->n);
     return l->n;
+}
+
+void bw_checked(bw_list *l, const char *checked_by)
+{
+    int i;
+    if (!checked_by || !checked_by[0]) return;
+    for (i = 0; i < l->n; i++)
+        snprintf(l->it[i].foot, sizeof l->it[i].foot, "From a checked profile. Checked: %.300s. No test proves a value stable in every "
+                 "program.", checked_by);
 }
 
 int bw_factory(const gtune_gpu *g, int lact_running, bw_list *l)

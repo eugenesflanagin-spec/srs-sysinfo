@@ -14,6 +14,7 @@
 #include "burner_plan.h"
 #include "burner_warn.h"
 #include "tjson.h"
+#include "burner_profile.h"
 #include "gpu_tune_run.h"
 #include "runenv.h"
 #include "srs.h"
@@ -783,7 +784,7 @@ static void render_session(srs_out *o, const gtune_status *st, int idx)
                sv->rw_why[0] ? sv->rw_why : "not started");
     /* 3.0: the start-up profile the service keeps for this card */
     if (sv->boot_have && !strcmp(sv->boot_pci, g->pci)) {
-        if (sv->boot_on) so_kvf(o, "  Start-Up Profile", C_ORANGE, "\"%s\": applied once after each start of the PC, after login (skipped while LACT runs)%s%s",
+        if (sv->boot_on) so_kvf(o, "  Start-Up Profile", C_ORANGE, "\"%s\": applied once after each start of the PC, after login (skipped while LACT runs or is set to start)%s%s",
                                 sv->boot_name, sv->boot_last[0] ? "; last: " : "", sv->boot_last);
         else so_kvf(o, "  Start-Up Profile", C_RED, "\"%s\" is TURNED OFF: %s", sv->boot_name, sv->boot_why[0] ? sv->boot_why : "(no reason given)");
     } else if (sv->state == GSD_RUNNING && g->od == 1) so_kv(o, "  Start-Up Profile", C_VALUE, "none (nothing is applied when the PC starts)");
@@ -1176,6 +1177,40 @@ void gtune_json(FILE *f, const gtune_status *st, int idx)
 }
 
 /* ------------------------------------------------------------------ "burner plan": what the service would write */
+/* the limits a check is made with: the service's own (the truth while it runs), else its file, else the defaults.
+   1 = no usable limits (why): every change is refused */
+static int plan_limits(const gtune_status *st, const gtune_gpu *u, bp_limits *Lp, char *why, size_t wn, const char **from)
+{
+    bp_limits L;
+    char lpath[300], *txt;
+    int locked = 0;
+    const char *lim_from = "the defaults (the service was not asked and has no limits file)";
+    if (wn) why[0] = 0;
+    bp_limits_default(&L);
+    if (st->svc.state == GSD_RUNNING && u->svc && u->svc_floor_mv != GTN_NONE && u->svc_ceiling_mhz != GTN_NONE) {
+        L.floor_mv = u->svc_floor_mv;
+        L.ceiling_mhz = u->svc_ceiling_mhz;
+        if (u->svc_suggest_cap_mhz != GTN_NONE) L.suggested_cap_mhz = u->svc_suggest_cap_mhz;
+        if (u->svc_suggest_floor_mv != GTN_NONE) L.suggested_floor_mv = u->svc_suggest_floor_mv;
+        snprintf(L.floor_source, sizeof L.floor_source, "%s", u->svc_floor_source[0] ? u->svc_floor_source : "default");
+        snprintf(L.ceiling_source, sizeof L.ceiling_source, "%s", u->svc_ceiling_source[0] ? u->svc_ceiling_source : "default");
+        L.allow_lact_override = u->svc_allow_lact;
+        lim_from = "SRS's GPU service";
+    } else if (st->svc.state == GSD_RUNNING && u->svc && u->svc_limits_error[0]) {
+        locked = 1;
+        snprintf(why, wn, "%s", u->svc_limits_error);
+        lim_from = "none: the service's limits file cannot be used";
+    } else if ((txt = t_slurp(t_path(lpath, sizeof lpath, "/etc/srs-burner/limits.conf"), 8192, NULL, NULL))) {
+        if (bp_limits_parse(txt, &L, why, wn)) { locked = 1; lim_from = "none: /etc/srs-burner/limits.conf cannot be used"; }
+        else lim_from = "/etc/srs-burner/limits.conf (the service was not asked)";
+        free(txt);
+    }
+    *Lp = L;
+    if (from) *from = lim_from;
+    return locked;
+}
+
+
 static void plan_val(char *b, size_t n, int v, const char *unit, int sign) { val(b, n, v, unit, sign); }
 
 int gtune_plan(FILE *f, int json, const char *pci, const bp_want *w, int wake)
@@ -1185,7 +1220,7 @@ int gtune_plan(FILE *f, int json, const char *pci, const bp_want *w, int wake)
     bp_limits L;
     bp_plan p;
     const char *code = NULL, *lim_from = "the defaults (the service was not asked and has no limits file)";
-    char msg[1200], why[300], path[300], lpath[300], *txt, b1[40], b2[40];
+    char msg[1200], why[300], path[300], b1[40], b2[40];
     int n, i, idx, lact, rc, locked = 0;
     const gtune_gpu *u;
     if (!st) return 2;
@@ -1205,26 +1240,7 @@ int gtune_plan(FILE *f, int json, const char *pci, const bp_want *w, int wake)
         if (bc_open_dirs(t_root(), g, &d)) g->asleep = 1;
         else { if (bc_dirs_asleep(&d)) g->asleep = 1; bc_close_dirs(&d); }
     }
-    /* the limits: the service's own (the truth while it runs), else its file, else the defaults */
-    bp_limits_default(&L);
-    if (st->svc.state == GSD_RUNNING && u->svc && u->svc_floor_mv != GTN_NONE && u->svc_ceiling_mhz != GTN_NONE) {
-        L.floor_mv = u->svc_floor_mv;
-        L.ceiling_mhz = u->svc_ceiling_mhz;
-        if (u->svc_suggest_cap_mhz != GTN_NONE) L.suggested_cap_mhz = u->svc_suggest_cap_mhz;
-        if (u->svc_suggest_floor_mv != GTN_NONE) L.suggested_floor_mv = u->svc_suggest_floor_mv;
-        snprintf(L.floor_source, sizeof L.floor_source, "%s", u->svc_floor_source[0] ? u->svc_floor_source : "default");
-        snprintf(L.ceiling_source, sizeof L.ceiling_source, "%s", u->svc_ceiling_source[0] ? u->svc_ceiling_source : "default");
-        L.allow_lact_override = u->svc_allow_lact;
-        lim_from = "SRS's GPU service";
-    } else if (st->svc.state == GSD_RUNNING && u->svc && u->svc_limits_error[0]) {
-        locked = 1;
-        snprintf(why, sizeof why, "%s", u->svc_limits_error);
-        lim_from = "none: the service's limits file cannot be used";
-    } else if ((txt = t_slurp(t_path(lpath, sizeof lpath, "/etc/srs-burner/limits.conf"), 8192, NULL, NULL))) {
-        if (bp_limits_parse(txt, &L, why, sizeof why)) { locked = 1; lim_from = "none: /etc/srs-burner/limits.conf cannot be used"; }
-        else lim_from = "/etc/srs-burner/limits.conf (the service was not asked)";
-        free(txt);
-    }
+    locked = plan_limits(st, u, &L, why, sizeof why, &lim_from);
     lact = bc_lact_running(t_root());
     rc = bp_make(g, &L, w, lact, &p, &code, msg, sizeof msg);
     {   /* the service's other refusal that does not depend on the values: another GPU service (burnerd_write.c) */
@@ -1776,9 +1792,17 @@ int gtune_boot_clear(const gtune_status *st, gtune_boot_answer *a)
     return boot_ask(st, "{\"method\":\"clear_boot_profile\"}\n", BD_WAIT_MS * 4, a, 0);   /* turning it off never needs the agreement */
 }
 
+int gtune_lact_startup(void)
+{
+    return (bc_lact_running(t_root()) ? 1 : 0) | (bc_lact_enabled(t_root()) ? 2 : 0);
+}
+
 int gtune_boot_apply(const gtune_status *st, gtune_boot_answer *a)
 {
-    gtune_lact_backup();   /* the LACT fingerprint, as before every change */
+    /* the LACT fingerprint, as before every change - but only when this request can change the card: not when the
+       service will answer "off", "already" or "lact-skipped" (no change is noted for a boot without one). A copy that
+       cannot be made does not stop the request: the copy is SRS's own record, not a guard */
+    if (st->svc.boot_have && st->svc.boot_on && !st->svc.boot_done && !gtune_lact_startup()) gtune_lact_backup();
     return boot_ask(st, "{\"method\":\"apply_boot_profile\"}\n", BD_WRITE_WAIT_MS, a, 1);
 }
 
@@ -1789,6 +1813,25 @@ char *gtune_sys_file(const char *path, size_t max, size_t *len, int *err)
     if (len) *len = 0;
     if (!t_root()[0] && (getenv("SRS_TEST_PRIVATE_BUS") || getenv("SRS_TEST_ALIGN_DUMP"))) { if (err) *err = ENOENT; return NULL; }
     return t_slurp(t_path(p, sizeof p, "%s", path), max, len, err);
+}
+
+int gtune_lact_name_taken(const char *name, const char *pci, char *key, size_t kn, char *why, size_t wn)
+{
+    size_t yl = 0;
+    int err = 0, r;
+    char *yaml = gtune_sys_file("/etc/lact/config.yaml", 1024 * 1024, &yl, &err);
+    if (key && kn) key[0] = 0;
+    if (wn) why[0] = 0;
+    if (!yaml) {
+        if (!err || err == ENOENT) return 0;   /* no LACT file: no name is taken */
+        snprintf(why, wn, "LACT's settings file /etc/lact/config.yaml is there but cannot be read, so SRS cannot check that the name is new");
+        return -1;
+    }
+    r = bpf_lact_has(yaml, name, pci, key, kn);
+    free(yaml);
+    if (r < 0) snprintf(why, wn, "/etc/lact/config.yaml is not written the way LACT writes its settings file (or is not LACT's), so SRS cannot "
+                                 "tell which profile names it has");
+    return r;
 }
 
 /* ------------------------------------------------------------------ "burner events" (3.0 phase 5) */
@@ -1960,6 +2003,51 @@ int gtune_plan_check(const gtune_status *st, int idx, const bp_want *w, char *co
     }
     free(b);
     return rc;
+}
+
+int gtune_export_check(const gtune_status *st, int idx, const bp_want *w, char *code, size_t cn, char *msg, size_t mn)
+{
+    bc_card cards[BC_MAXGPU], *g = NULL;
+    bp_limits L;
+    bp_plan p;
+    bp_want x = *w;
+    const char *c = NULL;
+    char why[300], m[1200];
+    int n, i;
+    if (cn) code[0] = 0;
+    if (mn) msg[0] = 0;
+    if (idx < 0 || idx >= st->ngpu) { snprintf(code, cn, "no-card"); snprintf(msg, mn, "the card is not in this PC"); return 2; }
+    n = bc_cards(t_root(), cards, BC_MAXGPU, 0);
+    for (i = 0; i < n; i++) if (!strcmp(cards[i].pci, st->gpu[idx].pci)) g = &cards[i];
+    if (!g) { snprintf(code, cn, "no-card"); snprintf(msg, mn, "the card at PCI %s could not be read again", st->gpu[idx].pci); return 2; }
+    if (g->asleep) {   /* its ranges and its factory power limit were not read (reading would wake it): nothing can be tested */
+        snprintf(code, cn, "asleep");
+        snprintf(msg, mn, "the card is asleep (powered down to save energy), so SRS cannot read its ranges and its factory power limit to "
+                          "test the values against. Use the card (start a program on it) and try again");
+        return 1;
+    }
+    if (plan_limits(st, &st->gpu[idx], &L, why, sizeof why, NULL)) {
+        snprintf(code, cn, "bad-limits");
+        snprintf(msg, mn, "SRS's limits cannot be read (%s), so the values cannot be tested against them", why);
+        return 1;
+    }
+    /* never a confirmation flag: a file cannot carry a typed confirmation. LACT running does not matter here (LACT is
+       the one that would apply the entry), so the planner is asked as if it did not run */
+    x.override_lact = x.past_suggested_cap = x.above_factory_power = 0;
+    if (!bp_make(g, &L, &x, 0, &p, &c, m, sizeof m)) return 0;
+    /* "foreign-value" is about what the card's table holds NOW next to the profile's values (LACT's own, usually), and it
+       is tested last: every value of the profile passed its own tests */
+    if (c && !strcmp(c, "foreign-value")) return 0;
+    snprintf(code, cn, "%s", c ? c : "refused");
+    if (c && !strcmp(c, "needs-confirmation") && x.has_sclk && x.sclk_off_mhz > L.suggested_cap_mhz)
+        snprintf(msg, mn, "core clock offset %+d MHz is above the suggested limit (%+d MHz). In SRS that needs a typed confirmation at every "
+                          "change, which a file for LACT cannot carry: SRS does not write it into a LACT entry", x.sclk_off_mhz, L.suggested_cap_mhz);
+    else if (c && !strcmp(c, "needs-confirmation"))
+        snprintf(msg, mn, "power limit %d W is above the card's factory limit (%d W). SRS never hands another program more power than "
+                          "factory: it does not write it into a LACT entry. Save the profile again without the power limit, or with one at "
+                          "or below factory", x.power_w, g->cap_default_w);
+    else snprintf(msg, mn, "%s", m);
+    return 1;
 }
 
 /* ------------------------------------------------------------------ "Go back to LACT's settings" */

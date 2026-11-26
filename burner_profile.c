@@ -13,7 +13,6 @@
 #include "tjson.h"
 #include "srs.h"
 
-#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -21,7 +20,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -29,7 +27,21 @@
 #define W(...) do { if (why && n) snprintf(why, n, __VA_ARGS__); } while (0)
 
 /* ------------------------------------------------------------------ names, tiers, values */
-static int name_char(int c) { return isalnum(c) || c == ' ' || c == '-' || c == '_' || c == '.' || c == '+' || c == '(' || c == ')'; }
+/* ASCII only, whatever the locale: the window runs in the user's locale (gtk_init calls setlocale), the command line
+   and the service in "C". With <ctype.h> a Turkish locale would lower "I" to a dotless i (another file name than the
+   command line's) and an ISO 8859 locale would take bytes above 0x7f as letters */
+static int a_digit(int c) { return c >= '0' && c <= '9'; }
+static int a_alnum(int c) { return a_digit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+static int a_lower(int c) { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c; }
+static int a_casecmp(const char *a, const char *b)
+{
+    for (;; a++, b++) {
+        int x = a_lower((unsigned char)*a), y = a_lower((unsigned char)*b);
+        if (x != y || !x) return x - y;
+    }
+}
+
+static int name_char(int c) { return a_alnum(c) || c == ' ' || c == '-' || c == '_' || c == '.' || c == '+' || c == '(' || c == ')'; }
 
 int bpf_name_ok(const char *name, char *why, size_t n)
 {
@@ -51,7 +63,7 @@ void bpf_slug(const char *name, char *out, size_t n)
     if (!n) return;
     for (i = 0; name && name[i] && o + 1 < n; i++) {
         unsigned char c = (unsigned char)name[i];
-        char d = isalnum(c) ? (char)tolower(c) : c == '.' || c == '_' ? (char)c : '-';
+        char d = a_alnum(c) ? (char)a_lower(c) : c == '.' || c == '_' ? (char)c : '-';
         if (d == '-' && o && out[o - 1] == '-') continue;
         out[o++] = d;
     }
@@ -67,8 +79,8 @@ int bpf_tier_parse(const char *s)
 {
     int t;
     if (!s) return -1;
-    if (!*s || !strcasecmp(s, "none") || !strcmp(s, "-")) return BPT_NONE;
-    for (t = BPT_EFFICIENCY; t <= BPT_PERFORMANCE; t++) if (!strcasecmp(s, tier_words[t])) return t;
+    if (!*s || !a_casecmp(s, "none") || !strcmp(s, "-")) return BPT_NONE;
+    for (t = BPT_EFFICIENCY; t <= BPT_PERFORMANCE; t++) if (!a_casecmp(s, tier_words[t])) return t;
     return -1;
 }
 
@@ -293,7 +305,13 @@ int bpf_write_file(const char *path, const char *body, int excl)
     struct stat st;
     if (excl && !lstat(path, &st)) { errno = EEXIST; return -1; }
     snprintf(tmp, sizeof tmp, "%s.new%ld", path, (long)getpid());
-    if ((fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600)) < 0) return -1;
+    fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0 && errno == EEXIST) {   /* a leftover of an earlier SRS that had this process number and was killed mid-write */
+        unlink(tmp);
+        fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (fd < 0 && errno == EEXIST) errno = EBUSY;   /* never reported as "the profile exists already" */
+    }
+    if (fd < 0) return -1;
     while (o < l) {
         ssize_t w = write(fd, body + o, l - o);
         if (w <= 0) { if (w < 0 && errno == EINTR) continue; e = w < 0 ? errno : ENOSPC; rc = -1; break; }
@@ -318,7 +336,26 @@ static void path_of(const char *name, char *b, size_t n, int make)
     snprintf(b, n, "%s/%s.json", bpf_dir(d, sizeof d, make), s);
 }
 
-static int cmp_name(const void *a, const void *b) { return strcasecmp(((const bpf_profile *)a)->name, ((const bpf_profile *)b)->name); }
+static int cmp_name(const void *a, const void *b) { return a_casecmp(((const bpf_profile *)a)->name, ((const bpf_profile *)b)->name); }
+
+static int list_more;   /* the last bpf_list: files beyond BPF_MAX that were not read */
+int bpf_list_more(void) { return list_more; }
+
+int bpf_exists(const char *name)
+{
+    char path[600];
+    struct stat st;
+    path_of(name, path, sizeof path, 0);
+    return !lstat(path, &st);
+}
+
+int bpf_same_file(const char *a, const char *b)
+{
+    char x[BPF_NAME_MAX + 8], y[BPF_NAME_MAX + 8];
+    bpf_slug(a, x, sizeof x);
+    bpf_slug(b, y, sizeof y);
+    return !strcmp(x, y);
+}
 
 int bpf_list(bpf_profile **out, int *n, int *broken, char *why, size_t wn)
 {
@@ -330,6 +367,7 @@ int bpf_list(bpf_profile **out, int *n, int *broken, char *why, size_t wn)
     *out = NULL;
     *n = 0;
     if (broken) *broken = 0;
+    list_more = 0;
     bpf_dir(d, sizeof d, 0);
     if (!(dir = opendir(d))) {
         if (errno == ENOENT) return 0;
@@ -337,10 +375,11 @@ int bpf_list(bpf_profile **out, int *n, int *broken, char *why, size_t wn)
         return -1;
     }
     if (!(v = calloc(BPF_MAX, sizeof *v))) { closedir(dir); snprintf(why, wn, "out of memory"); return -1; }
-    while ((e = readdir(dir)) && k < BPF_MAX) {
+    while ((e = readdir(dir))) {
         size_t l = strlen(e->d_name);
         char *t, w[200];
         if (l < 6 || e->d_name[0] == '.' || strcmp(e->d_name + l - 5, ".json")) continue;
+        if (k >= BPF_MAX) { list_more++; continue; }   /* said by the callers: never left out silently */
         snprintf(path, sizeof path, "%s/%s", d, e->d_name);
         if (!(t = bpf_slurp(path, BPF_MAX_FILE, NULL))) { if (broken) (*broken)++; continue; }
         if (bpf_parse(t, &v[k], w, sizeof w)) { if (broken) (*broken)++; free(t); continue; }
@@ -448,6 +487,8 @@ int bpf_from_result(const char *text, const char *name, bpf_profile *p, char *wh
         set++;
     }
     if (set != 1) { W("a result names exactly one value (the one the search found)"); return -1; }
+    /* the only search SRS has finds a voltage offset: a record that names another value was not written by it */
+    if (p->v[BPV_VO] == BPF_NONE) { W("the result names a value other than the voltage offset: no search of this SRS finds one"); return -1; }
     if (p->v[BPV_VO] != BPF_NONE && (p->v[BPV_VO] > 0 || p->v[BPV_VO] < -110)) {
         /* a suggestion of SRS's is never deeper than -110 mV and never above 0 (design 7.u.2): anything else was not
            written by SRS's search */
@@ -458,9 +499,9 @@ int bpf_from_result(const char *text, const char *name, bpf_profile *p, char *wh
     else {
         char stamp[16] = "";
         tj_text(tj_key(text, "run"), run, sizeof run);
-        for (i = 0, k = 0; run[i] && k < 14; i++) if (isdigit((unsigned char)run[i])) stamp[k++] = run[i];
+        for (i = 0, k = 0; run[i] && k < 14; i++) if (a_digit((unsigned char)run[i])) stamp[k++] = run[i];
         stamp[k] = 0;
-        for (i = 0; kind[i]; i++) if (!isalnum((unsigned char)kind[i])) kind[i] = '-';
+        for (i = 0; kind[i]; i++) if (!a_alnum((unsigned char)kind[i])) kind[i] = '-';
         if (k == 14) snprintf(p->name, sizeof p->name, "%s %.8s %.6s", kind[0] ? kind : "undervolt", stamp, stamp + 8);   /* "undervolt 20261125 101010" */
         else snprintf(p->name, sizeof p->name, "%s result", kind[0] ? kind : "undervolt");
     }
@@ -497,8 +538,34 @@ static void norm_pci(const char *in, char *out, size_t n)   /* "00000000:03:00.0
     out[0] = 0;
     if (l < 12 || l > 16) return;
     snprintf(t, sizeof t, "%s", in + l - 12);
-    for (l = 0; t[l]; l++) t[l] = (char)tolower((unsigned char)t[l]);
+    for (l = 0; t[l]; l++) t[l] = (char)a_lower((unsigned char)t[l]);
     if (pci_ok(t)) snprintf(out, n, "%s", t);
+}
+
+/* a number of another program's file, cut toward 0 (never rounded to a deeper undervolt or a higher clock) */
+static int num0(const char *v, int *out)
+{
+    const char *e;
+    double d = 0;
+    *out = BPF_NONE;
+    if (!v) return 0;
+    v = tj_ws(v);
+    if (*v != '-' && !a_digit((unsigned char)*v)) return 0;
+    e = tj_decimal(v, &d);
+    if (e == v || d > 1e9 || d < -1e9) return 0;
+    *out = (int)d;
+    return 1;
+}
+
+int bpf_tux_model_ok(const bpf_profile *p, unsigned vid, unsigned did, char *why, size_t n)
+{
+    if (!p->did) { W("it does not say which card model it was made for (no gpu_identity.pci_device_id)"); return 0; }
+    if (p->did != (did & 0xffff) || (p->vid && p->vid != (vid & 0xffff))) {
+        W("it was made for another card model (%s%s%sPCI id %04x:%04x; the card at that address now is %04x:%04x)", p->card_name[0] ? "\"" : "",
+          p->card_name, p->card_name[0] ? "\", " : "", p->vid, p->did, vid & 0xffff, did & 0xffff);
+        return 0;
+    }
+    return 1;
 }
 
 int bpf_tux_power(const char *text)
@@ -523,13 +590,14 @@ int bpf_from_tux(const char *text, bpf_profile *p, char *why, size_t n)
                                                        : "a profile without AMD values");
         return 1;
     }
-    if (!tj_num(tj_key(amd, "voltage_offset_mv"), &k) || k < vmin[BPV_VO] || k > vmax[BPV_VO]) { W("its AMD voltage offset is missing or not a number"); return 1; }
+    if (!num0(tj_key(amd, "voltage_offset_mv"), &k) || k < vmin[BPV_VO] || k > vmax[BPV_VO]) { W("its AMD voltage offset is missing or not a number"); return 1; }
+    if (k > 0) { W("its voltage offset is positive (%+d mV, a raised voltage): SRS only lowers the voltage", k); return 1; }
     p->v[BPV_VO] = k;
-    if (tj_num(tj_key(amd, "sclk_offset_mhz"), &k) && k != 0) {
+    if (num0(tj_key(amd, "sclk_offset_mhz"), &k) && k != 0) {
         if (k < vmin[BPV_SCLK] || k > vmax[BPV_SCLK]) { W("its core clock offset is not a number SRS accepts"); return 1; }
         p->v[BPV_SCLK] = k;
     }
-    if (tj_num(tj_key(amd, "mclk_max_mhz"), &k)) {
+    if (num0(tj_key(amd, "mclk_max_mhz"), &k)) {
         if (k < vmin[BPV_MCLK] || k > vmax[BPV_MCLK]) { W("its memory clock is not a number SRS accepts"); return 1; }
         p->v[BPV_MCLK] = k;
     }
@@ -539,6 +607,22 @@ int bpf_from_tux(const char *text, bpf_profile *p, char *why, size_t n)
     norm_pci(pci, p->pci, sizeof p->pci);
     tj_text(tj_key(gi, "name"), p->card_name, sizeof p->card_name);
     clean(p->card_name);
+    {   /* the card model the profile was made for: "0x75501002" (device and vendor id in one, as NVML gives it and Tux
+           Burner writes it) or "0x7550" (the device id alone). 0 = the file does not say */
+        char ds[24], *e;
+        const char *dv = tj_key(gi, "pci_device_id");
+        unsigned long u = 0;
+        int di;
+        ds[0] = 0;
+        p->vid = p->did = 0;
+        if (dv && tj_text(dv, ds, sizeof ds) && ds[0]) {
+            errno = 0;
+            u = strtoul(ds, &e, 16);
+            if (errno || *e || e == ds) u = 0;
+        } else if (dv && tj_num(dv, &di) && di > 0) u = (unsigned long)di;
+        if (u > 0xffff && u <= 0xffffffffUL) { p->did = (unsigned)(u >> 16); p->vid = (unsigned)(u & 0xffff); }
+        else if (u && u <= 0xffff) p->did = (unsigned)u;
+    }
     id[0] = disp[0] = tier[0] = vs[0] = vb[0] = 0;
     tj_text(tj_key(text, "profile_id"), id, sizeof id);
     tj_text(tj_key(text, "display_name"), disp, sizeof disp);
@@ -599,19 +683,29 @@ static int line_key(const char *line, int *ind, char *k, size_t kn, const char *
     return 1;
 }
 
-int bpf_lact_scan(const char *yaml, const char *pci, char names[][64], int max, char *gpu_key, size_t kn)
+int bpf_lact_has(const char *yaml, const char *name, const char *pci, char *gpu_key, size_t kn)
 {
     const char *p = yaml;
-    int k = 0, top = -1, sub = -1, seen = 0;   /* top: 1 = in "profiles:", 2 = in "gpus:"; sub: the indentation of their keys */
+    int top = -1, sub = -1, seen = 0, has = 0;   /* top: 1 = in "profiles:", 2 = in "gpus:"; sub: the indentation of their keys */
     if (gpu_key && kn) gpu_key[0] = 0;
     if (!yaml) return -1;
+    /* LACT writes plain block-style YAML with Unix line ends. Anything else (Windows line ends, tabs, several documents,
+       flow-style "profiles: {Game: ...}", complex keys, escapes in a quoted key, anchors) is YAML this small reader could
+       misread, so it says "cannot tell" and the caller writes nothing */
+    if (strchr(yaml, '\r')) return -1;
     while (*p) {
         size_t l = strcspn(p, "\n");
         char line[600], key[200];
         const char *val;
-        int in;
-        snprintf(line, sizeof line, "%.*s", (int)(l < sizeof line - 1 ? l : sizeof line - 1), p);
+        int in = 0;
+        if (l >= sizeof line - 1) return -1;
+        memcpy(line, p, l);
+        line[l] = 0;
         p += l + (p[l] == '\n');
+        while (line[in] == ' ') in++;
+        if (line[in] == '\t') return -1;
+        if (!in && (!strncmp(line, "---", 3) || !strncmp(line, "...", 3) || line[0] == '%')) return -1;
+        if (line[in] == '?' || (line[in] == '"' && strchr(line, '\\'))) return -1;
         if (!line_key(line, &in, key, sizeof key, &val)) continue;
         if (in == 0) {
             char v[64];
@@ -620,19 +714,22 @@ int bpf_lact_scan(const char *yaml, const char *pci, char names[][64], int max, 
             top = !strcmp(key, "profiles") ? 1 : !strcmp(key, "gpus") ? 2 : 0;
             sub = -1;
             if (top) seen = 1;
-            if (top && v[0] && strcmp(v, "{}") && strcmp(v, "null") && strcmp(v, "~")) top = 0;   /* flow style: SRS does not read it */
+            if (top && v[0] && v[0] != '#' && strcmp(v, "{}") && strcmp(v, "null") && strcmp(v, "~")) return -1;   /* flow style, an alias, ... */
             continue;
         }
         if (top <= 0) continue;
         if (sub < 0) sub = in;
+        if (in < sub) return -1;   /* the indentation goes back to a level SRS did not see open */
         if (in != sub) continue;
-        if (top == 1 && k < max) { snprintf(names[k], 64, "%s", key); k++; }
+        if (key[0] == '&' || key[0] == '*' || key[0] == '!' || !strcmp(key, "<<") || strlen(key) >= sizeof key - 1) return -1;
+        if (top == 1 && name && !strcmp(key, name)) has = 1;
         if (top == 2 && gpu_key && pci && pci[0]) {
             size_t a = strlen(key), b = strlen(pci);
-            if (a > b && !strcasecmp(key + a - b, pci) && key[a - b - 1] == '-') snprintf(gpu_key, kn, "%s", key);
+            if (a > b && !a_casecmp(key + a - b, pci) && key[a - b - 1] == '-') snprintf(gpu_key, kn, "%s", key);
         }
     }
-    return seen ? k : (strstr(yaml, "daemon:") ? k : -1);
+    if (!seen && !strstr(yaml, "daemon:")) return -1;
+    return has;
 }
 
 void bpf_lact_key(const bpf_profile *p, char *b, size_t n)
@@ -651,7 +748,7 @@ void bpf_lact_default_name(const bpf_profile *p, const char *yyyymmdd, char *b, 
     char s[BPF_NAME_MAX + 8];
     size_t i;
     bpf_slug(p->name, s, sizeof s);
-    for (i = 0; s[i]; i++) if (!isalnum((unsigned char)s[i]) && s[i] != '-' && s[i] != '_') s[i] = '-';
+    for (i = 0; s[i]; i++) if (!a_alnum((unsigned char)s[i]) && s[i] != '-' && s[i] != '_') s[i] = '-';
     snprintf(b, n, "srs-%.40s-%s", s, yyyymmdd);
 }
 
@@ -665,20 +762,24 @@ int bpf_lact_fragment(const bpf_profile *p, const char *lact_name, const char *g
         "# A LACT profile made by SRS (SRS Burner, \"Save for LACT\") on %s.\n"
         "# SRS profile \"%s\", card at PCI %s:\n"
         "#   %s\n"
-        "# Checked: %s\n"
+        "# Passed SRS's final check: %s\n"
         "#\n"
         "# SRS did NOT change LACT's settings file and did not restart LACT. To use these values:\n"
         "#   1. keep a copy of /etc/lact/config.yaml;\n"
         "#   2. as the administrator, add the profile below to it, under \"profiles:\";\n"
         "#   3. choose the profile \"%s\" in LACT.\n"
-        "# Only the values named here are set; everything else stays as LACT has it. SRS's limits\n"
-        "# allow these values, but they can still make the card unstable or let it run hotter:\n"
-        "# at your own risk (the warnings of SRS Burner apply).\n"
+        "# Not yet tried with a real LACT: keep the copy, and if LACT does not start or does not\n"
+        "# show the profile, put the copy back.\n"
+        "# Only the values named here are set; everything else stays as LACT has it. When this file\n"
+        "# was made, SRS tested these values against this card's ranges and SRS's own limits (no\n"
+        "# undervolt below the floor, no raised voltage, no power limit above factory, no clock\n"
+        "# offset above the suggested limit). They can still make the card unstable or let it run\n"
+        "# hotter: at your own risk (the warnings of SRS Burner apply).\n"
         "profiles:\n"
-        "  %s:\n"
+        "  '%s':\n"
         "    gpus:\n"
         "      %s:\n",
-        when, p->name, p->pci, vals, p->checked ? p->checked_by : "no (not checked by SRS's final check)", lact_name, lact_name, gpu_key);
+        when, p->name, p->pci, vals, p->checked ? p->checked_by : "no (it did not pass SRS's final check, or was never put to it)", lact_name, lact_name, gpu_key);
     if (l >= n) return -1;
     if (p->v[BPV_POWER] != BPF_NONE) l += (size_t)snprintf(out + l, n - l, "        power_cap: %d.0\n", p->v[BPV_POWER]);
     if (l < n && p->v[BPV_MCLK] != BPF_NONE) l += (size_t)snprintf(out + l, n - l, "        max_memory_clock: %d\n", p->v[BPV_MCLK]);
@@ -742,9 +843,8 @@ int bpf_autostart_write(const char *exe, int delay_s, char *why, size_t n)
              "Exec=%s burner startup run --delay %d\n"
              "Terminal=false\n"
              "NoDisplay=true\n"
-             "X-GNOME-Autostart-Delay=%d\n"
              "X-KDE-autostart-phase=2\n"
-             "X-SRS-Burner-Startup=1\n", prog, delay_s, delay_s);
+             "X-SRS-Burner-Startup=1\n", prog, delay_s);
     bpf_autostart_path(p, sizeof p);
     snprintf(d, sizeof d, "%s", p);
     if ((sl = strrchr(d, '/'))) { *sl = 0; mkdirs(d); }
@@ -821,15 +921,20 @@ const char *bpf_startup_warning(void)
            "Warranty: the maker of your card may refuse warranty for damage caused by settings outside its factory values. "
            "This is your decision and your responsibility.\n"
            "\n"
-           "What protects you: only a checked profile (it passed SRS's final check) can be chosen, and none past a rated limit "
-           "(no power limit above factory, no clock offset above the suggested cap, no undervolt deeper than -110 mV). It is "
-           "skipped while LACT runs or is set to start. It is TURNED OFF by itself if the PC went down without shutting down "
-           "after SRS had changed the card, if an earlier start-up apply never finished, or if it fails or is refused; then "
-           "nothing is applied until you turn it on again.\n"
+           "What protects you: only a profile marked as checked can be chosen (it passed SRS's final check; SRS cannot tell "
+           "whether a profile file of yours was edited afterwards), and none past a rated limit (no power limit above factory, "
+           "no clock offset above the suggested cap, no undervolt deeper than -110 mV). It is skipped while LACT runs or is set "
+           "to start. It is TURNED OFF by itself if the PC went down without shutting down after SRS had changed the card, if "
+           "the kernel reports a reset of the graphics card after it was applied, if an earlier start-up apply never "
+           "finished, or if it fails or is refused; then nothing is applied until you turn it on again.\n"
            "\n"
-           "How to undo: sysreport-search burner startup off, or Stop using at start-up on the Profiles page. If the PC froze "
-           "or restarted by itself, the start-up profile is turned off by itself at the next start. If it misbehaves right "
-           "after login without freezing: turn it off from a text console (Ctrl+Alt+F3, log in, run sysreport-search burner "
-           "startup off) or remove ~/.config/autostart/srs-burner-startup.desktop. The card always starts at its factory "
-           "settings (or LACT's) until the profile is applied, a short while after login.";
+           "How to undo: sysreport-search burner startup off, or Stop using at start-up on the Profiles page: the service "
+           "forgets it and the autostart entry is removed. That does not change the card: to get the card back at once, use "
+           "Go back to factory settings (sysreport-search burner restore stock) or restart the PC. If the PC froze and you "
+           "had to hold the power button or press reset, the start-up profile is off at the next start. If you could still "
+           "shut down or restart normally (also with a short press of the power button), it is STILL ON: turn it off before "
+           "you log in to the desktop - from a text console (Ctrl+Alt+F3, log in, run sysreport-search burner startup off) - "
+           "or remove ~/.config/autostart/srs-burner-startup.desktop. With automatic login you have only the delay after "
+           "login (about 30 s) to do that. The card always starts at its factory settings (or LACT's) until the profile is "
+           "applied, a short while after login.";
 }

@@ -26,7 +26,7 @@ typedef struct {
     char typed[16];                 /* what the user must type to confirm ("" = nothing) */
     char typed_ask[240];            /* "This is above the factory limit. Type 374 to confirm:" */
     char tick[240];                 /* a box the user must tick ("" = none) */
-    char foot[200];                 /* a last line ("This value has not been checked on your card.") */
+    char foot[520];                 /* a last line ("This value has not been checked on your card.") */
     int danger;                     /* shown in orange: above a rated limit, or more power */
 } bw_item;
 
@@ -49,6 +49,10 @@ int  bw_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_list *o
 /* leave out a power limit equal to the card's present one (power1_cap is the firmware's own value, not a staged one;
    the service would write nothing for it). The only value a client may leave out */
 void bw_drop_equal_power(const gtune_gpu *g, bp_want *w);
+/* the values come unchanged from a CHECKED profile: the items' last line then says how they were checked (checked_by)
+   instead of "This value has not been checked on your card". Call it after bw_build, and only while the values are
+   exactly the profile's */
+void bw_checked(bw_list *l, const char *checked_by);
 /* "Go back to factory settings?": one item, no typed confirmation (design 5, row 9: level A) */
 int  bw_factory(const gtune_gpu *g, int lact_running, bw_list *out);
 /* the warnings as plain text for a terminal (the CLI), wrapped at width */

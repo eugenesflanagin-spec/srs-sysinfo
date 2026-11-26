@@ -139,10 +139,29 @@ static const char *val(char *b, size_t n, int v, const char *unit, int sign)
     return b;
 }
 
-static int is_startup(const pgui *P, const bpf_profile *p)
+/* the service keeps a start-up profile of this name (the same file) for this card, and it is this user's. The turn-off
+   before a rename or a delete goes by this alone (a file edited by hand must not leave the service with a record for a
+   profile that is gone) */
+static int startup_named(const pgui *P, const bpf_profile *p)
 {
     const gtune_svc *sv = P->st ? &P->st->svc : NULL;
-    return sv && sv->boot_have && !strcmp(sv->boot_name, p->name) && !strcmp(sv->boot_pci, p->pci);
+    return sv && sv->boot_have && sv->boot_yours && bpf_same_file(sv->boot_name, p->name) && !strcmp(sv->boot_pci, p->pci);
+}
+/* ... and it holds this profile's four values: what the list marks as the start-up profile */
+static int is_startup(const pgui *P, const bpf_profile *p)
+{
+    int i;
+    if (!startup_named(P, p)) return 0;
+    for (i = 0; i < BPV_N; i++) if ((p->v[i] == BPF_NONE ? GTN_NONE : p->v[i]) != P->st->svc.boot_v[i]) return 0;
+    return 1;
+}
+/* the service and the cards, read again right before a button acts (the command line may have changed the start-up
+   profile since the list was filled); the list itself is not rebuilt */
+static void restat(pgui *P)
+{
+    g_free(P->st);
+    P->st = g_new0(gtune_status, 1);
+    gtune_read(P->st, 0);
 }
 
 static int sel(pgui *P)
@@ -180,7 +199,8 @@ static void buttons_update(pgui *P)
           !p->checked ? "Only a checked profile (it passed SRS's final check: a Find a safe undervolt result) can be used at start-up." :
           "Apply this profile after every start of the PC, once you have logged in (it shows a warning first).";
     gtk_widget_set_tooltip_text(P->b_start, tip);
-    gtk_widget_set_sensitive(P->b_stop, P->st && P->st->svc.boot_have && !sandbox && svc);
+    /* also when the service cannot be asked: the autostart entry alone can still be removed (as the command line does) */
+    gtk_widget_set_sensitive(P->b_stop, !sandbox && ((P->st && P->st->svc.boot_have && svc) || bpf_autostart_exists()));
     if (p) {
         P->filling = 1;
         gtk_combo_box_set_active(GTK_COMBO_BOX(P->tier), p->tier);
@@ -204,7 +224,7 @@ static void refresh(pgui *P)
     for (i = 0; i < P->np; i++) {
         const bpf_profile *p = &P->pv[i];
         GtkTreeIter it;
-        const char *start = is_startup(P, p) ? (P->st->svc.boot_on ? "yes" : "OFF") : "";
+        const char *start = is_startup(P, p) ? (P->st->svc.boot_on ? "yes" : "OFF") : startup_named(P, p) ? "other values" : "";
         gtk_list_store_append(P->m, &it);
         gtk_list_store_set(P->m, &it, C_NAME, p->name, C_CARD, p->pci, C_VO, val(vals[0], 40, p->v[BPV_VO], "mV", 1),
                            C_SCLK, val(vals[1], 40, p->v[BPV_SCLK], "MHz", 1), C_MCLK, val(vals[2], 40, p->v[BPV_MCLK], "MHz", 0),
@@ -218,8 +238,10 @@ static void refresh(pgui *P)
     else if (sv->state != GSD_RUNNING) snprintf(stline, sizeof stline, "Start-up profile: SRS's GPU service cannot be asked (%s).", sv->msg[0] ? sv->msg : "not running");
     else if (!sv->boot_have) snprintf(stline, sizeof stline, "Start-up profile: none (off). Nothing is applied when the PC starts.");
     else if (sv->boot_on)
-        snprintf(stline, sizeof stline, "Start-up profile: \"%s\" - applied once after each start of the PC, after you log in (skipped while LACT runs). %s%s",
-                 sv->boot_name, sv->boot_last[0] ? "Last: " : "", sv->boot_last);
+        snprintf(stline, sizeof stline, "Start-up profile: \"%s\" - applied once after each start of the PC, after you log in (skipped while LACT runs or is set to start). %s%s%s",
+                 sv->boot_name, sv->boot_last[0] ? "Last: " : "", sv->boot_last,
+                 gtune_lact_startup() ? "\nLACT runs (or is set to start) on this PC: the start-up profile is SKIPPED every time while that is so. "
+                                        "Use Save for LACT... and let LACT apply the values instead." : "");
     else snprintf(stline, sizeof stline, "Start-up profile: \"%s\" is TURNED OFF: %s. Nothing is applied when the PC starts until you choose Use at start-up... again.",
                   sv->boot_name, sv->boot_why[0] ? sv->boot_why : "(no reason given)");
     if (!srs_runenv_get()->sandbox && sv->state == GSD_RUNNING && sv->unclean) {
@@ -235,6 +257,8 @@ static void refresh(pgui *P)
     }
     gtk_widget_set_visible(P->sbx, srs_runenv_get()->sandbox != 0);
     if (broken) say(P, 1, "%d file%s in %s could not be read as a profile and %s left out.", broken, broken == 1 ? "" : "s", bpf_dir(why, sizeof why, 0), broken == 1 ? "is" : "are");
+    else if (bpf_list_more()) say(P, 1, "%d more profile file%s in %s %s not read: SRS lists at most %d profiles.", bpf_list_more(), bpf_list_more() == 1 ? "" : "s",
+                                  bpf_dir(why, sizeof why, 0), bpf_list_more() == 1 ? "was" : "were", BPF_MAX);
     buttons_update(P);
 }
 
@@ -252,7 +276,8 @@ static void bind(bpf_profile *p, const gtune_gpu *g)
 static int startup_off_if(pgui *P, const bpf_profile *p)
 {
     gtune_boot_answer a;
-    if (!is_startup(P, p)) return 0;
+    restat(P);
+    if (!startup_named(P, p)) return 0;
     if (gtune_boot_clear(P->st, &a)) { say(P, 1, "\"%s\" is your start-up profile, and SRS's GPU service could not turn it off (%s). Nothing was changed.", p->name, a.msg); return -1; }
     bpf_autostart_remove();
     return 1;
@@ -271,7 +296,7 @@ static void on_apply(GtkButton *b, gpointer d)
     for (i = 0; i < 4; i++) v[i] = P->pv[k].v[i] == BPF_NONE ? GTN_NONE : P->pv[k].v[i];
     stk = gtk_widget_get_parent(P->tool);
     if (stk && GTK_IS_STACK(stk)) gtk_stack_set_visible_child(GTK_STACK(stk), P->tool);   /* the page whose Apply asks */
-    if (gtune_tool_stage(P->tool, P->pv[k].pci, v, 1, why, sizeof why)) {
+    if (gtune_tool_stage(P->tool, P->pv[k].pci, v, 1, P->pv[k].checked ? P->pv[k].checked_by : NULL, why, sizeof why)) {
         if (stk && GTK_IS_STACK(stk)) gtk_stack_set_visible_child(GTK_STACK(stk), P->page);
         say(P, 1, "\"%s\" cannot be applied now: %s.", P->pv[k].name, why);
         return;
@@ -415,13 +440,16 @@ static void on_rename(GtkButton *b, gpointer d)
     if (k < 0) return;
     snprintf(old, sizeof old, "%s", P->pv[k].name);
     dl = dlg_new(P, "Rename the profile", "Rename", 0, &box);
-    dpar(box, "", is_startup(P, &P->pv[k]) ? "This is your start-up profile: renaming it turns the start-up profile off (choose Use at start-up... again afterwards)." :
-                  "Only the name changes; nothing on the card changes.", is_startup(P, &P->pv[k]));
+    restat(P);
+    dpar(box, "", startup_named(P, &P->pv[k]) ? "This is your start-up profile: renaming it turns the start-up profile off (choose Use at start-up... again afterwards)." :
+                  "Only the name changes; nothing on the card changes.", startup_named(P, &P->pv[k]));
     e = entry(box, "New name", old);
     if (dlg_run(P, dl) != GTK_RESPONSE_OK) { gtk_widget_destroy(dl); return; }
     snprintf(name, sizeof name, "%s", gtk_entry_get_text(GTK_ENTRY(e)));
     gtk_widget_destroy(dl);
     if (!bpf_name_ok(name, why, sizeof why)) { say(P, 1, "Not renamed: %s.", why); return; }
+    /* the new name first: the start-up profile is not turned off for a rename that cannot be done */
+    if (!bpf_same_file(old, name) && bpf_exists(name)) { say(P, 1, "Not renamed: a profile named \"%s\" exists already. Nothing was changed.", name); return; }
     if (startup_off_if(P, &P->pv[k]) < 0) return;
     if (bpf_rename(old, name, why, sizeof why)) { say(P, 1, "Not renamed: %s.", why); refresh(P); return; }
     refresh(P);
@@ -452,7 +480,8 @@ static void on_delete(GtkButton *b, gpointer d)
     dl = dlg_new(P, "Delete the profile", "Delete", 1, &box);
     dpar(box, "", "SRS deletes the profile's file. Nothing on the card changes.", 0);
     dpar(box, "Profile:", name, 0);
-    if (is_startup(P, &P->pv[k])) dpar(box, "", "This is your start-up profile: it is turned off first.", 1);
+    restat(P);
+    if (startup_named(P, &P->pv[k])) dpar(box, "", "This is your start-up profile: it is turned off first.", 1);
     if (dlg_run(P, dl) != GTK_RESPONSE_OK) { gtk_widget_destroy(dl); return; }
     gtk_widget_destroy(dl);
     if (startup_off_if(P, &P->pv[k]) < 0) return;
@@ -462,12 +491,13 @@ static void on_delete(GtkButton *b, gpointer d)
 }
 
 /* Save for LACT: the entry SRS would write, for the dialog */
-typedef struct { pgui *P; bpf_profile p; GtkWidget *e, *path, *text, *err, *ok; char key[160]; char names[64][64]; int nn, lact_unreadable; } lact_dlg;
+typedef struct { pgui *P; bpf_profile p; GtkWidget *e, *path, *text, *err, *ok; char key[200]; } lact_dlg;
 static void lact_preview(GtkEditable *ed, gpointer d)
 {
     lact_dlg *L = d;
     const char *n = gtk_entry_get_text(GTK_ENTRY(L->e));
     char dir[400], path[600], when[40], *frag = g_malloc(8192), e[300] = "";
+    char lkey[200], lwhy[400];
     time_t t = time(NULL);
     struct tm tm;
     int i;
@@ -476,9 +506,12 @@ static void lact_preview(GtkEditable *ed, gpointer d)
     strftime(when, sizeof when, "%Y-%m-%d %H:%M", &tm);
     snprintf(path, sizeof path, "%s/%s.yaml", bpf_lact_dir(dir, sizeof dir, 0), n);
     if (!bpf_lact_name_ok(n)) snprintf(e, sizeof e, "A LACT name SRS writes has 1 to 64 of a-z A-Z 0-9 - _ . (not starting with - or .).");
-    for (i = 0; !e[0] && i < L->nn; i++) if (!strcmp(L->names[i], n)) snprintf(e, sizeof e, "LACT already has a profile named \"%s\": SRS never writes over one of LACT's profiles.", n);
+    /* LACT's own file, read again at every change of the name (read only): every name it has is compared */
+    if (!e[0] && (i = gtune_lact_name_taken(n, L->p.pci, lkey, sizeof lkey, lwhy, sizeof lwhy))) {
+        if (i < 0) snprintf(e, sizeof e, "%.280s.", lwhy);
+        else snprintf(e, sizeof e, "LACT already has a profile named \"%s\": SRS never writes over one of LACT's profiles.", n);
+    }
     if (!e[0] && !access(path, F_OK)) snprintf(e, sizeof e, "%s exists already: choose another name.", path);
-    if (L->lact_unreadable) snprintf(e, sizeof e, "LACT's settings file is there but cannot be read, so SRS cannot check that the name is new.");
     {   /* shown with ~ for the home folder (screenshots and shared screens) */
         const char *h = getenv("HOME");
         size_t hl = h ? strlen(h) : 0;
@@ -498,45 +531,40 @@ static void lact_preview(GtkEditable *ed, gpointer d)
 static void on_lact(GtkButton *b, gpointer d)
 {
     pgui *P = d;
-    int k = sel(P), g, err = 0;
+    int k = sel(P), g;
     lact_dlg L;
     GtkWidget *dl, *box, *sw;
-    char day[16], ln[80], *yaml, why[1200], code[32], dir[400], path[600], when[40], *frag;
+    char day[16], ln[80], why[1200], code[32], dir[400], path[600], when[40], *frag;
     time_t t = time(NULL);
     struct tm tm;
-    size_t yl;
     (void)b;
     if (k < 0) return;
     memset(&L, 0, sizeof L);
     L.P = P;
     L.p = P->pv[k];
     if ((g = card_of(P, &L.p)) < 0) { say(P, 1, "\"%s\" is for a card that is not in this PC, so SRS cannot check its values against the card's ranges. Nothing was written.", L.p.name); return; }
-    {   /* SRS's own checks: a value the GPU service would refuse is not handed to LACT either */
+    {   /* SRS's own tests, as if LACT did not run and with no confirmation: a value SRS itself would not write, a power
+           limit above factory and a clock offset above the suggested limit are not handed to LACT either */
         bp_want w;
         memset(&w, 0, sizeof w);
         if (L.p.v[BPV_VO] != BPF_NONE) { w.has_vo = 1; w.vo_mv = L.p.v[BPV_VO]; }
         if (L.p.v[BPV_SCLK] != BPF_NONE) { w.has_sclk = 1; w.sclk_off_mhz = L.p.v[BPV_SCLK]; }
         if (L.p.v[BPV_MCLK] != BPF_NONE) { w.has_mclk = 1; w.mclk_max_mhz = L.p.v[BPV_MCLK]; }
         if (L.p.v[BPV_POWER] != BPF_NONE) { w.has_power = 1; w.power_w = L.p.v[BPV_POWER]; }
-        w.past_suggested_cap = w.above_factory_power = 1;
-        if (gtune_plan_check(P->st, g, &w, code, sizeof code, why, sizeof why) == 1 && strcmp(code, "lact-running") && strcmp(code, "asleep") &&
-            strcmp(code, "no-service") && strcmp(code, "foreign-value")) {
-            say(P, 1, "SRS's GPU service would refuse these values (%s), so SRS does not hand them to LACT either: %s", code, why);
+        if (gtune_export_check(P->st, g, &w, code, sizeof code, why, sizeof why)) {
+            say(P, 1, "SRS does not write these values into a LACT entry (%s): %s. Nothing was written.", code, why);
             return;
         }
     }
-    yaml = gtune_sys_file("/etc/lact/config.yaml", 1024 * 1024, &yl, &err);
-    if (!yaml && err && err != ENOENT) L.lact_unreadable = 1;
-    L.nn = yaml ? bpf_lact_scan(yaml, L.p.pci, L.names, 64, L.key, sizeof L.key) : 0;
-    if (yaml && L.nn < 0) { free(yaml); say(P, 1, "LACT's settings file does not look like LACT's: nothing was written."); return; }
-    free(yaml);
+    if (gtune_lact_name_taken(NULL, L.p.pci, L.key, sizeof L.key, why, sizeof why) < 0) { say(P, 1, "%s. Nothing was written.", why); return; }
     if (!L.key[0]) bpf_lact_key(&L.p, L.key, sizeof L.key);
     localtime_r(&t, &tm);
     strftime(day, sizeof day, "%Y%m%d", &tm);
     bpf_lact_default_name(&L.p, day, ln, sizeof ln);
     dl = dlg_new(P, "Save for LACT", "Write this file", 0, &box);
     dpar(box, "", "SRS writes a NEW file of its own with a LACT profile of these values. It does not change LACT's settings file and does "
-                  "not restart LACT: you add the profile to LACT yourself (the file says how), and LACT then applies it.", 0);
+                  "not restart LACT: you add the profile to LACT yourself (the file says how), and LACT then applies it. Not yet tried with a "
+                  "real LACT: keep a copy of LACT's settings file, and put it back if LACT does not start or does not show the profile.", 0);
     L.e = entry(box, "LACT profile name", ln);
     dpar(box, "File:", "", 0);
     L.path = lbl("", 0);
@@ -560,16 +588,22 @@ static void on_lact(GtkButton *b, gpointer d)
     snprintf(ln, sizeof ln, "%s", gtk_entry_get_text(GTK_ENTRY(L.e)));
     gtk_widget_destroy(dl);
     if (!bpf_lact_name_ok(ln)) { say(P, 1, "Not written: \"%s\" is not a LACT name SRS writes.", ln); return; }
-    for (k = 0; k < L.nn; k++) if (!strcmp(L.names[k], ln)) { say(P, 1, "Not written: LACT already has a profile named \"%s\".", ln); return; }
-    if (L.lact_unreadable) { say(P, 1, "Not written: LACT's settings file cannot be read, so SRS cannot check that the name is new."); return; }
+    /* LACT's file once more, now (it may have got that name while the dialog was open) */
+    if ((k = gtune_lact_name_taken(ln, L.p.pci, NULL, 0, why, sizeof why))) {
+        if (k < 0) say(P, 1, "Not written: %s.", why);
+        else say(P, 1, "Not written: LACT already has a profile named \"%s\".", ln);
+        return;
+    }
     strftime(when, sizeof when, "%Y-%m-%d %H:%M", &tm);
     frag = g_malloc(8192);
     if (bpf_lact_fragment(&L.p, ln, L.key, when, frag, 8192)) { g_free(frag); say(P, 1, "Not written: the entry cannot be made."); return; }
-    gtune_lact_backup();   /* a copy of LACT's file as it is now (the LACT fingerprint), as before every change */
+    k = gtune_lact_backup();   /* a copy of LACT's file as it is now (the LACT fingerprint), as before every change */
     snprintf(path, sizeof path, "%s/%s.yaml", bpf_lact_dir(dir, sizeof dir, 1), ln);
     if (bpf_write_file(path, frag, 1)) say(P, 1, "Not written: %s %s.", path, errno == EEXIST ? "exists already" : strerror(errno));
     else say(P, 0, "Written: %s. SRS changed nothing of LACT's. To use it, add the lines under \"profiles:\" to LACT's settings file as the administrator "
-                   "(keep a copy of it first) and choose the profile \"%s\" in LACT.", path, ln);
+                   "(keep a copy of it first) and choose the profile \"%s\" in LACT. Not yet tried with a real LACT: if LACT does not start or does "
+                   "not show the profile, put your copy back.%s", path, ln,
+             k ? " (SRS could not keep its own copy of LACT's settings file.)" : "");
     g_free(frag);
 }
 
@@ -586,6 +620,7 @@ static void on_start(GtkButton *b, gpointer d)
     (void)b;
     if (k < 0) return;
     p = P->pv[k];
+    restat(P);
     if (!p.checked) { say(P, 1, "\"%s\" is not checked: only a profile that passed SRS's final check can be used at start-up.", p.name); return; }
     if ((g = card_of(P, &p)) < 0) { say(P, 1, "\"%s\" is for a card that is not in this PC (or another card is at its address).", p.name); return; }
     if (gtune_agreement_get(NULL, 0) != BURNER_AGREEMENT_VERSION) { say(P, 1, "Accept the GPU tuning agreement first (Unlock GPU tuning... on Try a setting)."); return; }
@@ -627,6 +662,14 @@ static void on_start(GtkButton *b, gpointer d)
     g_free(w);
     snprintf(why, sizeof why, "\"%s\" for %s (PCI %s): %s. Checked: %s", p.name, P->st->gpu[g].name, p.pci, vals, p.checked_by);
     dpar(box, "Profile:", why, 0);
+    if (P->st->svc.boot_have && !P->st->svc.boot_on) {   /* the reason first: it was turned off for one */
+        snprintf(why, sizeof why, "SRS's GPU service TURNED the start-up profile \"%s\" OFF: %.300s. Turn a start-up profile on again only when "
+                                  "you know why that happened.", P->st->svc.boot_name, P->st->svc.boot_why[0] ? P->st->svc.boot_why : "(no reason given)");
+        dpar(box, "Note:", why, 1);
+    }
+    if (gtune_lact_startup())
+        dpar(box, "Note:", "LACT runs (or is set to start) on this PC: SRS's GPU service SKIPS the start-up profile every time while that is so. "
+                           "To use these values with LACT, use Save for LACT... instead.", 1);
     tick = gtk_check_button_new_with_label("I have read this and I accept the risk.");
     gtk_box_pack_start(GTK_BOX(box), tick, FALSE, FALSE, 6);
     ok = g_object_get_data(G_OBJECT(dl), "ok");
@@ -641,20 +684,37 @@ static void on_start(GtkButton *b, gpointer d)
         gtune_boot_answer c;
         gtune_boot_clear(P->st, &c);
         say(P, 1, "The autostart entry could not be written (%s), so the start-up profile was turned off again. Nothing is applied at start-up.", why);
-    } else say(P, 0, "\"%s\" is your start-up profile. SRS's GPU service applies it after the next start, once you have logged in. Nothing was changed on the card now.", p.name);
+        free(exe);
+        refresh(P);
+        return;
+    }
     free(exe);
-    refresh(P);
+    refresh(P);   /* (it clears the message line, so the message comes after it) */
+    say(P, gtune_lact_startup() != 0, "\"%s\" is your start-up profile. SRS's GPU service applies it after the next start, once you have logged in. "
+        "Nothing was changed on the card now.%s", p.name,
+        gtune_lact_startup() ? " BUT LACT runs (or is set to start) on this PC: the start-up profile is skipped every time while that is so." : "");
 }
 
 static void on_stop(GtkButton *b, gpointer d)
 {
     pgui *P = d;
     gtune_boot_answer a;
+    int asked;
     (void)b;
-    if (gtune_boot_clear(P->st, &a)) { say(P, 1, "SRS's GPU service could not be asked (%s). The start-up profile is still kept.", a.msg); return; }
-    if (bpf_autostart_remove()) say(P, 1, "The service forgot the start-up profile, but the autostart entry could not be removed: %s.", strerror(errno));
-    else say(P, 0, "No start-up profile any more: the service forgot it and the autostart entry is removed. Nothing on the card was changed.");
+    restat(P);
+    /* the autostart entry goes even when the service cannot be asked (as "burner startup off" does): without it nothing
+       asks for the start-up profile after login */
+    asked = !gtune_boot_clear(P->st, &a);
+    if (bpf_autostart_remove()) {
+        if (asked) say(P, 1, "The service forgot the start-up profile, but the autostart entry could not be removed: %s.", strerror(errno));
+        else say(P, 1, "SRS's GPU service could not be asked (%s) and the autostart entry could not be removed (%s). The start-up profile is still kept.", a.msg, strerror(errno));
+        refresh(P);
+        return;
+    }
     refresh(P);
+    if (asked) say(P, 0, "No start-up profile any more: the service forgot it and the autostart entry is removed. Nothing on the card was changed.");
+    else say(P, 1, "SRS's GPU service could not be asked (%s), so it still keeps the start-up profile. The autostart entry is removed, so your "
+                   "desktop no longer asks for it after login. Choose Stop using at start-up again when the service answers.", a.msg);
 }
 
 static void on_tux(GtkButton *b, gpointer d)
@@ -669,7 +729,8 @@ static void on_tux(GtkButton *b, gpointer d)
     dl = dlg_new(P, "Import from Tux Burner", "Import", 0, &box);
     dpar(box, "", "SRS reads Tux Burner's saved profiles (it changes nothing in Tux Burner's folder) and makes an SRS profile of each AMD "
                   "one. An imported profile is NOT checked (SRS did not check it): it can be applied with every warning but not used at start-up. "
-                  "Its power limit is not taken over.", 0);
+                  "Its power limit is not taken over. A profile made for another card model than the one at its PCI address now, or with a raised "
+                  "voltage, is skipped.", 0);
     for (k = 0; k < 2; k++) {
         bpf_tux_dir(k, dirs[k], sizeof dirs[k]);
         if ((m = bpf_tux_scan(dirs[k], it, BPF_MAX)) < 0) continue;
@@ -681,6 +742,11 @@ static void on_tux(GtkButton *b, gpointer d)
             if (!it[q].ok) { snprintf(line, sizeof line, "%s: %s - skipped", it[q].file, it[q].why); dpar(box, "", line, 0); continue; }
             if (!p.pci[0] || (g = gtune_find_pci(P->st, p.pci)) < 0 || P->st->gpu[g].od != 1) {
                 snprintf(line, sizeof line, "%s: its card (PCI %s) is not in this PC as a card SRS can tune - skipped", it[q].file, p.pci[0] ? p.pci : "not named");
+                dpar(box, "", line, 0);
+                continue;
+            }
+            if (!bpf_tux_model_ok(&p, P->st->gpu[g].vendor_id, P->st->gpu[g].device_id, why, sizeof why)) {   /* never bound to another card model */
+                snprintf(line, sizeof line, "%s: %s - skipped", it[q].file, why);
                 dpar(box, "", line, 0);
                 continue;
             }
@@ -786,12 +852,15 @@ static gboolean script_tick(gpointer d)
     g_pline++;
     if (!*l || *l == '#') return G_SOURCE_CONTINUE;
     sscanf(l, "%31s %199s %199[^\n]", cmd, a1, a2);
+    /* wait-file PATH: the script goes on when the test has made that file (it changed something meanwhile) */
+    if (!strcmp(cmd, "wait-file") && access(a1, F_OK)) { g_pline--; return G_SOURCE_CONTINUE; }
     fprintf(g_plog, "> %s\n", l);
     if (!strcmp(cmd, "show")) {
         GtkWidget *st = gtk_widget_get_parent(P->page);
         if (st && GTK_IS_STACK(st)) gtk_stack_set_visible_child(GTK_STACK(st), P->page);
     } else if (!strcmp(cmd, "dump")) tdump(P);
     else if (!strcmp(cmd, "refresh")) refresh(P);
+    else if (!strcmp(cmd, "wait-file")) { /* (waited for above) */ }
     else if (!strcmp(cmd, "select")) {   /* select NAME (the rest of the line) */
         GtkTreeIter it;
         gboolean more;
