@@ -1138,8 +1138,9 @@ static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int f
     svc_seen = svc_poll(x);
     k0 = kw_count(x);
     /* (3.0 phase 9: the memory error counters before the step; triple check: against the last good read of the search) */
-    ras_ok0 = ras_read(x, &ras0);
-    ras_r0 = bs_ras_next(&x->rast, ras_ok0, ras0, &ras_why0);
+    /* (only the VRAM search judges them: on the other axes the tracker was never started - an advisor finding) */
+    ras_ok0 = x->ax == BS_AX_VRAM ? ras_read(x, &ras0) : 0;
+    ras_r0 = x->ax == BS_AX_VRAM ? bs_ras_next(&x->rast, ras_ok0, ras0, &ras_why0) : BS_RAS_SAME;
     step_argv(x, seconds, av, buf);
     /* (test switch SRS_TEST_STEP_NOPIPE=1 with SRS_TESTING=1: as if no pipe could be made) */
     if ((testing() && getenv("SRS_TEST_STEP_NOPIPE") && !strcmp(getenv("SRS_TEST_STEP_NOPIPE"), "1") && (errno = EMFILE)) || pipe2(pfd, O_CLOEXEC)) {
@@ -1279,8 +1280,8 @@ static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int f
     in.vram_load = x->ax == BS_AX_VRAM;   /* (3.0 phase 9: its wrong values are values read back from video memory) */
     {   /* the memory error counters: a rise during the step, or between the step before and this one, fails it; counters that
            cannot be compared give no verdict (bs_ras_next, unit-tested) */
-        int ok1 = ras_read(x, &ras1);
-        ras_r1 = bs_ras_next(&x->rast, ok1, ras1, &ras_why1);
+        int ok1 = x->ax == BS_AX_VRAM ? ras_read(x, &ras1) : 0;
+        ras_r1 = x->ax == BS_AX_VRAM ? bs_ras_next(&x->rast, ok1, ras1, &ras_why1) : BS_RAS_SAME;
         if (ras_r1 == BS_RAS_ROSE) in.mem_errors = 1;
         else if (ras_r0 == BS_RAS_ROSE) in.mem_errors = 2;
         if (ras_r0 == BS_RAS_UNCLEAR) in.mem_unclear = ras_why0;

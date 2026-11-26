@@ -434,6 +434,8 @@ dialog-press ok
 wait-end
 dump
 shot $SHOTS/burner-vram-result.png
+set start 1400
+dump
 quit
 EOF
 SRS_TEST_SEARCH_PAGE=vram gui vram
@@ -454,6 +456,8 @@ has "$TMP/v4" "610.0 GB/s" "  ... with its bandwidth in the table"
 has "$TMP/v4" "Suggested: memory clock 1283 MHz (checked by the final check), one step below the step with the best bandwidth. Best bandwidth: 625.0 GB/s at 1308 MHz." "the result: 1283 MHz, checked, one step below the best (625 GB/s at 1308 MHz)"
 has "$TMP/v4" "status: The search has ended. The card is back on the values it had when the search began." "the card is back"
 widthok "$TMP/v4" "the VRAM page with its result (the long ENDS HERE row)"
+sect "$L" 16 >"$TMP/v5"
+has "$TMP/v5" "Memory clocks: 1258 MHz to" "the First memory clock field cannot go above the card's present 1258 MHz (1400 typed: still 1258)"
 [ "$(cut -f2 "$LOG" | grep '^m 1 ' | cut -d' ' -f3 | paste -sd' ')" = "1258 1283 1308 1333 1308 1283 1258" ] && ! cut -f2 "$LOG" | grep -qvE '^(m 1 [0-9]+|c)$' && ! grep -q 'power1_cap\|BLOCKED' "$LOG" \
     && ok "only the memory clock was written (1258 .. 1333, back to 1308, the final check at 1283, back to 1258); no power limit, voltage or core clock" || bad "writes: $(cut -f1,2 "$LOG" | paste -sd' ')"
 

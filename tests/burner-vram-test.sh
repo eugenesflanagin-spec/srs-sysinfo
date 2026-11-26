@@ -270,6 +270,12 @@ fixture 1375 "ce 0"; start
 search vram "1400 rasinacc\n"
 expect "readable at the start, then 'Query currently inaccessible': no verdict" 1 no-verdict memory-counters-unclear none False
 
+echo "== the memory error counters are the VRAM search's alone (an overclock search on a card that has them)"
+fixture 1375 "ce 0"; start
+search overclock "" --to 100 --margin 25
+expect "an overclock search on a card with readable memory error counters: completes (the counters are not its signal), suggested +75 MHz" 0 completed "" 75 True
+: >"$LOG"   # (its writes are the core clock's: not this test's VRAM rule)
+
 echo "== 3.0 phase 9 triple check: a value another program staged is not committed as 'checked with' (L1)"
 fixture; start
 search vram "1400 stagevo -50\n"
