@@ -550,7 +550,7 @@ work (not tried yet)</td>
 <tr>
 <td><strong>SRS Burner (GPU Tuning)</strong>: Try a setting and the
 searches (Find a safe undervolt, Find a safe overclock, Find best
-efficiency) change nothing</td>
+efficiency, Find best VRAM speed) change nothing</td>
 <td>Every change goes through SRS's GPU service
 (<code>srs-burnerd</code>), a root service that runs outside the sandbox
 and is not in the Flatpak. The tab still shows the card's values and
@@ -637,7 +637,7 @@ numbers, MSRs, ACPI tables, kernel log); Refresh root data at boot and
 Start with the desktop; rows that call the system's helper programs; the
 operating system pages about packages and services; files outside the
 home folder; GPU tests with ROCm / HIP, CUDA or OpenCL; SRS Burner's
-changes (Try a setting and the three searches: the GPU service is not in
+changes (Try a setting and the four searches: the GPU service is not in
 the snap, and the tab says so).</p>
 <h2 id="user-guide--4-first-launch">4. First launch</h2>
 <p>Open your application menu. SRS installs four entries (category
@@ -3577,6 +3577,18 @@ have <strong>never searched a real graphics card</strong>. Whether real
 speed readings are steady enough for the 2 % speed rule is still to be
 checked. Also still to be checked on a real card: the power draw it
 reports under load, and how it behaves at and above +500 MHz.</li>
+<li>SRS Burner's <strong>Find best VRAM speed</strong>
+(<code>burner search vram</code>, 3.0): tested only on a made-up card
+with a stand-in for GPU Burnin that reports made-up bandwidths (also "no
+wrong values but falling bandwidth", which it judges a failure); it has
+<strong>never searched a real graphics card</strong>. GPU Burnin's
+<strong>VRAM pattern</strong> load (<code>gpu-burn --load vram</code>)
+ran only on a software renderer (lavapipe, 32 MiB of the PC's memory):
+one clean run and one with three wrong values put in on purpose, which
+it found. Still to be checked on a real card: how much video memory it
+fills and how long a pass takes, whether the bandwidth readings are
+steady enough for a 25 MHz step to show (if not, the search ends early,
+never late), and the memory error counters on a card that has them.</li>
 </ul>
 <p><strong>Things to know about the GPU tests:</strong></p>
 <ul>
@@ -4963,6 +4975,25 @@ runs (on HIP then hipBLAS). <code>SRS_GPUBURN_SIMPLE=1</code> forces the
 older one for comparing. The GPU Compute comparison (<a
 href="#user-guide--919-gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl">9.19</a>) keeps
 the older kernel, so its numbers stay comparable with 2.3.</p>
+<p><strong>A second load for the video memory: VRAM pattern (new in
+3.0).</strong> <code>sysreport-search gpu-burn --load vram</code> tests
+the graphics card's <strong>memory</strong> instead of its arithmetic.
+It fills most of the free video memory with changing patterns (an
+address hash, its inverse, a checkerboard, a walking one), reads every
+value back and compares it with what was written there - <strong>one
+wrong value = FAIL</strong> - and ends with a <strong>bandwidth
+probe</strong>: seven short copies inside the video memory, each
+checked, and their middle value in GB/s. Why the bandwidth matters:
+graphics memory re-sends data that arrived wrong without telling
+anybody, so memory clocked too fast can pass with 0 wrong values and
+only get <strong>slower</strong>. Compare the bandwidth between memory
+clocks (SRS Burner's <em>Find best VRAM speed</em> does exactly that, <a
+href="#user-guide--923-srs-burner-gpu-tuning">9.23</a>). It runs on the
+<strong>Vulkan</strong> back end only, and it is in the command line and
+the VRAM search only: the GPU options of Stress &amp; Burnin still run
+the matrix load. Other programs that need video memory while it runs can
+become slow or fail. Tested only on a software renderer so far, not on a
+real card.</p>
 <p>A back end that is not installed says "not installed" with a hint
 about what to install; the others still work (the window checks which
 are installed in the background when it opens, since ROCm's libraries
@@ -5438,30 +5469,39 @@ on). If you are not sure what a method does, do not run it.</p>
 <p><strong>In plain words:</strong> one tab for your graphics card's
 <strong>tuning settings</strong> - how much voltage is taken off, how
 much speed is added, the top memory speed and the most watts it may
-draw. It has six views:</p>
+draw. It has seven views:</p>
 <ul>
 <li><strong>Try a setting</strong> (where the tab opens; new in 3.0):
 change one or more of these settings and go back again - <strong>at your
 own risk</strong>, after a one-time agreement, with a warning for every
 change. Nothing changes until you press <strong>Apply</strong> and
 confirm.</li>
-<li><strong>Find a safe undervolt</strong> (tab <strong>Safe
-undervolt</strong>, new in 3.0): SRS finds out for you how far the
-voltage can go down on <em>your</em> card - step by step, with a stress
-test at every step - and suggests a value with a safety margin.
+<li><strong>Find a safe undervolt</strong> (tab
+<strong>Undervolt</strong>, new in 3.0): SRS finds out for you how far
+the voltage can go down on <em>your</em> card - step by step, with a
+stress test at every step - and suggests a value with a safety margin.
 <strong>This search can crash the PC or the graphics driver: save your
 work first.</strong></li>
-<li><strong>Find a safe overclock</strong> (tab <strong>Safe
-overclock</strong>, new in 3.0): the same search upward on the clock
-offset. It changes only the clock - never the power limit, never the
-voltage - stops when the card gets slower instead of faster, and
+<li><strong>Find a safe overclock</strong> (tab
+<strong>Overclock</strong>, new in 3.0): the same search upward on the
+clock offset. It changes only the clock - never the power limit, never
+the voltage - stops when the card gets slower instead of faster, and
 <strong>pauses at +500 MHz</strong> until you type a number. <strong>It
 can crash the PC, and overclocking can void the warranty.</strong></li>
-<li><strong>Find best efficiency</strong> (tab <strong>Best
-efficiency</strong>, new in 3.0): a table of a few
+<li><strong>Find best efficiency</strong> (tab
+<strong>Efficiency</strong>, new in 3.0): a table of a few
 <strong>lower</strong> power limits with the work your card does per
 watt at each. It only lowers the power limit; SRS never suggests more
 power.</li>
+<li><strong>Find best VRAM speed</strong> (tab <strong>VRAM
+speed</strong>, new in 3.0): the memory clock goes up step by step; at
+every step GPU Burnin fills most of the video memory with patterns,
+checks every value it reads back, and measures how fast the memory is.
+It ends at the first wrong value or when the memory stops getting
+faster, and suggests one step below the fastest. It changes only the
+memory clock. <strong>It can crash the PC, memory clocked too fast can
+give wrong data without any message, and overclocking the memory can
+void the warranty.</strong></li>
 <li><strong>Profiles</strong> (new in 3.0): named sets of values for
 your card - from a search result, from the card's values, or imported
 from Tux Burner - to apply again later (with the same warnings), to hand
@@ -5610,10 +5650,10 @@ messages, so it never writes to a card that was just reset</td>
 </tr>
 <tr>
 <td><strong>Search</strong></td>
-<td><em>Find a safe undervolt</em>, <em>Find a safe overclock</em>: SRS
-tries one value after another and tests each one, until one fails.
-<em>Find best efficiency</em> tests a few lower power limits and
-compares them</td>
+<td><em>Find a safe undervolt</em>, <em>Find a safe overclock</em>,
+<em>Find best VRAM speed</em>: SRS tries one value after another and
+tests each one, until one fails (or stops getting faster). <em>Find best
+efficiency</em> tests a few lower power limits and compares them</td>
 </tr>
 <tr>
 <td><strong>Speed drop</strong></td>
@@ -5631,6 +5671,16 @@ you type a number</td>
 efficiency</em> compares</td>
 </tr>
 <tr>
+<td><strong>Bandwidth</strong></td>
+<td>How many gigabytes per second the video memory moves (GB/s): what
+<em>Find best VRAM speed</em> compares from step to step</td>
+</tr>
+<tr>
+<td><strong>VRAM pattern</strong></td>
+<td>GPU Burnin's memory test: patterns written into most of the free
+video memory and every value read back and compared</td>
+</tr>
+<tr>
 <td><strong>Step</strong></td>
 <td>One value of a search and its stress test (60 s of GPU Burnin by
 default)</td>
@@ -5639,7 +5689,8 @@ default)</td>
 <td><strong>Safety margin</strong></td>
 <td>How far the suggestion stays back from the deepest value that passed
 (20 mV for the undervolt; 50 MHz below the highest value that passed for
-the overclock)</td>
+the overclock; one step below the best bandwidth for the VRAM
+search)</td>
 </tr>
 <tr>
 <td><strong>Final check</strong></td>
@@ -5652,7 +5703,7 @@ cycles) before it counts as <em>checked</em></td>
 the card was not confirmed back on its start values. SRS remembers it
 for that kind of search, and the next search of the same kind stops one
 step before it (above it for the undervolt and efficiency, below it for
-the overclock)</td>
+the overclock and the VRAM search)</td>
 </tr>
 <tr>
 <td><strong>Checked with</strong></td>
@@ -6417,13 +6468,13 @@ alt="The Find a safe undervolt page: the card, what the search will do (filled i
 <p>(The pictures use short test numbers on a made-up card.)</p>
 <p><em>Step by step.</em></p>
 <ol type="1">
-<li><p>Open <strong>Safe undervolt</strong> beside <em>Try a
-setting</em> (the page is headed <em>Find a safe undervolt</em>). The
-page names the card and fills in the numbers: which values it will try
-(by default 0, −10, −20 ... −110 mV: 12 steps), how long each step runs
-(60 s of GPU Burnin), the safety margin (20 mV), the final check (10
-minutes) and the most minutes of full load (the whole search takes
-somewhat longer: pauses and waits come on top).</p></li>
+<li><p>Open <strong>Undervolt</strong> beside <em>Try a setting</em>
+(the page is headed <em>Find a safe undervolt</em>). The page names the
+card and fills in the numbers: which values it will try (by default 0,
+−10, −20 ... −110 mV: 12 steps), how long each step runs (60 s of GPU
+Burnin), the safety margin (20 mV), the final check (10 minutes) and the
+most minutes of full load (the whole search takes somewhat longer:
+pauses and waits come on top).</p></li>
 <li><p>Read the warning. Under <strong>Options</strong> you can change
 the seconds per step, the final check's minutes (0 = none: the result
 then says <em>not checked</em>) and the first and last value. The page
@@ -6707,7 +6758,7 @@ whether and how it was checked;
 The marker and the note of a step that never finished are in
 <code>~/.local/state/srs/</code>.</p>
 <p><strong>Find a safe overclock</strong> (new in 3.0; the tab is called
-<strong>Safe overclock</strong>).</p>
+<strong>Overclock</strong>).</p>
 <p><em>In plain words:</em> many graphics chips can run a little faster
 than the factory lets them. How much faster, only a test on
 <strong>your</strong> card can tell - and "faster on paper" is not
@@ -6745,13 +6796,13 @@ alt="The Find a safe overclock page: the card, what the search will do with its 
 <p>(The pictures use short test numbers on a made-up card.)</p>
 <p><em>Step by step.</em></p>
 <ol type="1">
-<li>Open <strong>Safe overclock</strong> beside <em>Try a setting</em>.
-The page names the card and fills in the numbers: the values it will
-test (from the clock offset the card has now - 0 if it has none - up to
-the clock ceiling of SRS's GPU service, +1000 MHz unless the
-administrator changed it), how long each step takes, the speed rule (2 %
-slower than the step before, or 4 % slower than the fastest step) and
-where it will pause (it waits 10 minutes there).</li>
+<li>Open <strong>Overclock</strong> beside <em>Try a setting</em>. The
+page names the card and fills in the numbers: the values it will test
+(from the clock offset the card has now - 0 if it has none - up to the
+clock ceiling of SRS's GPU service, +1000 MHz unless the administrator
+changed it), how long each step takes, the speed rule (2 % slower than
+the step before, or 4 % slower than the fastest step) and where it will
+pause (it waits 10 minutes there).</li>
 <li>Read <strong>Before you start</strong>, tick <strong>I have saved my
 work and closed other programs</strong>, press <strong>Start the
 search...</strong>. A dialog shows the warning once more;
@@ -6956,7 +7007,7 @@ was sent; 1 no search waits, the answer could not be written, the search
 did the other thing, or it has not answered within the wait; 2 a wrong
 option.</p>
 <p><strong>Find best efficiency</strong> (new in 3.0; the tab is called
-<strong>Best efficiency</strong>).</p>
+<strong>Efficiency</strong>).</p>
 <p><em>In plain words:</em> a graphics card at full power is often past
 its sweet spot: the last watts buy very little speed. This page finds
 the power limit where your card does <strong>the most work per
@@ -6981,8 +7032,8 @@ outside factory settings is at your own risk.</p>
 alt="The Find best efficiency page" /></p>
 <p><em>Step by step.</em></p>
 <ol type="1">
-<li>Open <strong>Best efficiency</strong>. The page shows the rows it
-will test: from the lower of <em>the limit now</em> and <em>the factory
+<li>Open <strong>Efficiency</strong>. The page shows the rows it will
+test: from the lower of <em>the limit now</em> and <em>the factory
 limit</em> down to the higher of the card's own lowest power limit and
 half of its factory limit, about six rows (each step a fifth of the
 way).</li>
@@ -7114,6 +7165,188 @@ below the factory power limit <strong>of the card itself</strong>, read
 from the card at that moment. Like every search result, it keeps the
 other values the card had during its search as <em>checked with</em>
 (see <em>Profiles</em> below).</p>
+<p><strong>Find best VRAM speed</strong> (new in 3.0; the tab is called
+<strong>VRAM speed</strong>).</p>
+<p><em>In plain words:</em> your graphics card's memory (VRAM) can often
+run a little faster than it does out of the box, and faster memory makes
+many games and programs faster. This page raises the card's
+<strong>highest memory clock</strong> step by step and finds the step
+where the memory is fastest - and it watches for the moment the memory
+stops getting faster, because that is where it starts to go wrong.</p>
+<p><em>Why it needs two tests.</em> Graphics memory checks the data on
+the wire between the chip and the memory, and when something arrives
+wrong it simply <strong>sends it again - without any error
+message</strong>. Memory clocked too fast therefore often shows
+<strong>no wrong value at all</strong>: it only gets slower, because it
+spends its time sending things twice. A test that only looked for wrong
+values would call it fine. So every step runs:</p>
+<ol type="1">
+<li>GPU Burnin's <strong>VRAM pattern</strong> test: most of the free
+video memory is filled with changing patterns, every value is read back
+and compared - one wrong value fails the step;</li>
+<li>a <strong>bandwidth probe</strong>: seven short copies inside the
+video memory, each checked, and their middle value in GB/s.</li>
+</ol>
+<p>A step <strong>fails</strong> when it finds a wrong value, when the
+card resets, <strong>or when its bandwidth is not higher than at the
+best step before</strong> - also when nothing else went wrong. The
+suggestion is <strong>one step below the step with the best
+bandwidth</strong>: a little room below the edge. If the best was the
+memory clock the card already had (or one step above it), nothing is
+suggested.</p>
+<blockquote>
+<p><strong>This search can crash the PC or the graphics driver.</strong>
+It raises the memory clock until the memory gives a wrong value, stops
+getting faster, or the card stops working correctly - so it usually gets
+there. The screen can freeze, flicker or show coloured blocks, the
+driver can reset, programs and games can crash, the PC can restart or
+lock up, and unsaved work can be lost. <strong>Memory clocked too fast
+can also give wrong data without any message</strong> (wrong results,
+broken pictures, damaged files a program writes). Overclocking the
+memory runs it outside what its maker tested: it can shorten the card's
+life and <strong>void its warranty</strong>. This is your decision and
+your responsibility. Save your work and close other programs first.</p>
+</blockquote>
+<p><strong>It changes only the memory clock</strong> - inside the
+driver's range, never past the driver's highest value. It never raises
+the power limit, never changes the voltage or the core clock, and does
+not touch the memory <em>timings</em> (Linux has no way to change them).
+Every value goes through SRS's GPU service and all its checks, like
+every other change.</p>
+<p><img src="../images/burner-vram.png"
+alt="The Find best VRAM speed page" /></p>
+<p><em>Step by step.</em></p>
+<ol type="1">
+<li>Open <strong>VRAM speed</strong>. The page names the card and its
+memory clock now, and fills in the numbers: from the memory clock the
+card has <strong>now</strong> up to the driver's highest, in 25 MHz
+steps. SRS cannot read the card's factory memory clock: if another
+program (LACT) raised it, go back to factory settings first, so the
+search starts there.</li>
+<li>Tick <strong>I have saved my work...</strong>, press <strong>Start
+the search...</strong>, read the warning, confirm (Cancel is the
+default). No number has to be typed: the memory clock stays inside the
+driver's range.</li>
+<li>Each step shows its result and its <strong>bandwidth</strong> in the
+table, and the plot draws the bandwidth over the memory clocks - it
+should keep rising. Where it stops rising or falls, the search ends
+(<em>ENDS HERE: the bandwidth fell (no wrong values)</em>), goes back to
+the last step that passed, runs the final check at the suggestion (the
+VRAM pattern test again) and puts the card back on the values it had
+before.</li>
+</ol>
+<p><img src="../images/burner-vram-result.png"
+alt="A VRAM search: the bandwidth at each memory clock, and the suggestion" /></p>
+<p><em>What the result says.</em></p>
+<table>
+<thead>
+<tr>
+<th>Result</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><em>Suggested: memory clock 1283 MHz (checked ...), one step below
+the step with the best bandwidth. Best bandwidth: 625.0 GB/s at 1308
+MHz.</em></td>
+<td>The best step and the suggestion one step below it</td>
+</tr>
+<tr>
+<td><em>ENDS HERE: the bandwidth fell (no wrong values)</em> / <em>...
+stopped rising ...</em></td>
+<td>The memory got no faster at that step: past its useful point</td>
+</tr>
+<tr>
+<td><em>FAILED: wrong values read back from video memory</em></td>
+<td>The VRAM pattern test found wrong data: that memory clock is too
+high</td>
+</tr>
+<tr>
+<td><em>FAILED: the card's memory error counters rose</em></td>
+<td>Only on cards whose driver counts memory errors (most desktop cards
+do not): the memory found or corrected errors</td>
+</tr>
+<tr>
+<td><em>No suggestion: ... is not above the start</em></td>
+<td>The memory was fastest at (or one step above) the clock it already
+had: nothing to gain</td>
+</tr>
+<tr>
+<td><em>no verdict: the test reported no bandwidth</em> / <em>...
+another buffer size</em></td>
+<td>The bandwidth could not be measured or compared: the search ends
+without a suggestion</td>
+</tr>
+</tbody>
+</table>
+<p><em>If it goes wrong:</em> as for the undervolt (see <em>Find a safe
+undervolt</em> above) - the search ends on the start values, SRS's GPU
+service puts them back if SRS dies, and after a hard restart the card
+starts at factory settings (or LACT's). A step that never finished is
+kept for the VRAM search, and the next VRAM search stops one step below
+it (<strong>Forget this step...</strong> or
+<code>burner search forget-crash vram</code>).</p>
+<p><em>Options (Find best VRAM speed).</em></p>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Default</th>
+<th>What</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Seconds per step</td>
+<td>60</td>
+<td>The VRAM pattern test in every step (the bandwidth probe is its last
+fifth, at most 5 s)</td>
+</tr>
+<tr>
+<td>Final check (minutes)</td>
+<td>10</td>
+<td>The suggestion's final check (the VRAM pattern test). 0 = none:
+<em>not checked</em></td>
+</tr>
+<tr>
+<td>First memory clock</td>
+<td>the memory clock the card has now</td>
+<td>Not below the card's lowest memory clock</td>
+</tr>
+<tr>
+<td>Last memory clock</td>
+<td>the driver's highest</td>
+<td>Never higher</td>
+</tr>
+<tr>
+<td>Step</td>
+<td>25 MHz</td>
+<td>Command line only: <code>--step</code> (5 to 100). The step is also
+the margin: the suggestion is one step below the best</td>
+</tr>
+</tbody>
+</table>
+<p><em>From the command line:</em>
+<code>sysreport-search burner search vram --plan</code>, then
+<code>burner search vram</code>. It prints each memory clock with its
+bandwidth at the end. GPU Burnin's memory test also runs on its own:
+<code>sysreport-search gpu-burn --load vram</code> (Vulkan only; see the
+CLI reference).</p>
+<p><em>Results as profiles.</em> <strong>Import a search
+result...</strong> makes a profile that sets <strong>only the memory
+clock</strong>, and only when it is above the memory clock the search
+started from; like every search result it is <em>checked with</em> the
+other values the card had (voltage offset, core clock offset, power
+limit).</p>
+<p><em>Tested how.</em> The search ran only against a made-up card with
+a stand-in for GPU Burnin that reports the bandwidths a test asks for,
+and GPU Burnin's VRAM pattern test ran only on a software renderer (in
+the PC's main memory). <strong>It has never searched a real
+card.</strong> On a real card it may end too early (if the bandwidth
+readings are not steady enough for a 25 MHz step to show) - never later.
+If something looks wrong, please open an issue with what the page showed
+and which card it was.</p>
 <p><strong>What SRS does and does not do here.</strong></p>
 <ul>
 <li>The window <strong>reads</strong> the kernel's files, asks the GPU
@@ -7132,10 +7365,10 @@ copy of LACT's settings file
 (<code>~/.local/share/srs/lact-backups/</code>, only when it differs
 from the last copy), and for the searches (<em>Find a safe
 undervolt</em>, <em>Find a safe overclock</em>, <em>Find best
-efficiency</em>) their run records, the marker and the lock in
-<code>~/.local/state/srs/</code> and its result records in
-<code>~/.local/share/srs/burner-results/</code>. <em>How it was</em> and
-the tuning session are kept by the GPU service
+efficiency</em>, <em>Find best VRAM speed</em>) their run records, the
+marker and the lock in <code>~/.local/state/srs/</code> and its result
+records in <code>~/.local/share/srs/burner-results/</code>. <em>How it
+was</em> and the tuning session are kept by the GPU service
 (<code>/var/lib/srs-burnerd</code>); the file
 <code>~/.local/state/srs/burner-start-*.txt</code> of earlier 3.0 builds
 is not used any more.</li>
@@ -35285,6 +35518,25 @@ hipBLAS). The result's <strong>Kernel</strong> line says which ran.
 <code>SRS_GPUBURN_SIMPLE=1</code> forces the older kernel, for
 comparing. The GPU Compute comparison keeps the older kernel on every
 back end, so its numbers stay comparable with 2.3.</p>
+<p><strong>VRAM pattern (checked), 3.0.</strong> A second load, for the
+graphics card's memory:
+<code>sysreport-search gpu-burn --load vram</code> (Vulkan only; in the
+window it is the test each step of SRS Burner's <em>Find best VRAM
+speed</em> runs). Most of the free video memory - 70 % of what the
+driver reports free, or half of the video memory when it reports nothing
+- is filled with changing patterns (an address hash, its inverse, a
+checkerboard, a walking one). Part by part, every value is read back and
+compared with what was written there the pass before, and the part gets
+the next pattern. <strong>One wrong value is an error: 0 wrong values =
+PASS.</strong> At the end a <strong>bandwidth probe</strong> copies a
+256 MiB buffer inside video memory seven times (each copy checked) and
+reports the median in GB/s. Graphics memory re-sends data that arrived
+wrong without an error message, so memory clocked too fast can pass with
+0 wrong values and only get slower: compare the bandwidth between memory
+clocks (on the same SRS build and driver). It needs the memory it fills:
+other programs that use video memory meanwhile can become slow or fail.
+Its report shows the fill, the wrong values, the pattern speed and the
+bandwidth.</p>
 <p>The optional NVIDIA CUDA toolkit: <strong>Options -&gt; NVIDIA CUDA
 toolkit for GPU tests...</strong> or
 <code>sysreport-search cuda-toolkit</code> (see the User Guide,
@@ -35422,18 +35674,27 @@ safe undervolt</strong> page (3.0;
 offset after another with GPU Burnin through that service and suggests
 the deepest value that passed plus a 20 mV margin - it can crash the PC
 or the graphics driver, so save your work first. Its <strong>Find a safe
-overclock</strong> page (3.0; tab <em>Safe overclock</em>;
+overclock</strong> page (3.0; tab <em>Overclock</em>;
 <code>burner search overclock</code>) does the same upward on the core
 clock offset: only the clock is changed (never the power limit, never
 the voltage), a step that is slower than the one before ends it, and
 before the first value above +500 MHz it pauses until you type a number
 - it can crash the PC too, and overclocking can void a card's warranty.
-Its <strong>Find best efficiency</strong> page (3.0; tab <em>Best
-efficiency</em>; <code>burner search efficiency</code>) tests a few
+Its <strong>Find best efficiency</strong> page (3.0; tab
+<em>Efficiency</em>; <code>burner search efficiency</code>) tests a few
 lower power limits - never one above the limit the card has or its
 factory limit (a start limit above factory is only put back at the end)
 - and suggests the one with the most work per watt; a row whose power
-readings do not fit its limit has no verdict. The report does not show
+readings do not fit its limit has no verdict. Its <strong>Find best VRAM
+speed</strong> page (3.0; tab <em>VRAM speed</em>;
+<code>burner search vram</code>) raises the highest memory clock step by
+step with GPU Burnin's VRAM pattern load (every value read back from
+video memory is compared) and a bandwidth probe at every step; it ends
+at the first wrong value or when the bandwidth is not higher than at the
+best step before (graphics memory re-sends data silently, so too fast
+memory often only gets slower), and suggests one step below the best -
+only the memory clock is changed (never the power limit, the voltage or
+the core clock), and it can crash the PC too. The report does not show
 searches; <code>burner history</code> lists them. Its
 <strong>Profiles</strong> page (3.0; <code>burner profile ...</code>,
 <code>burner startup ...</code>) keeps named sets of values, applies one
@@ -35685,13 +35946,13 @@ down without shutting down after SRS had changed a graphics card</td>
 <tr>
 <td><strong>Search</strong></td>
 <td>Orange <em>running (RUN, process N)</em>: a search (Find a safe
-undervolt, Find a safe overclock or Find best efficiency) holds the card
-until it ends</td>
+undervolt, Find a safe overclock, Find best efficiency or Find best VRAM
+speed) holds the card until it ends</td>
 </tr>
 <tr>
 <td><strong>Last Overclock Search</strong>, <strong>Last Efficiency
-Search</strong></td>
-<td>As <em>Last Search</em> below, for the other two searches: each
+Search</strong>, <strong>Last VRAM Search</strong></td>
+<td>As <em>Last Search</em> below, for the other three searches: each
 keeps its own note of a step that never finished. Red <em>did not
 finish: the step at +500 MHz was running ... the next search stops below
 it</em> (an overclock search stops one step <strong>below</strong> its
@@ -39231,7 +39492,7 @@ sysreport-search compute [--threads N] [--seconds S] [--tests sgemm,dgemm,...] [
 sysreport-search work [--threads N] [--seconds S] [--only compress,sort,hash,text,interp] [--libs zlib,zstd,lz4,xz] [--single | --all-threads-only] [--part-kib K] [--yes]
 sysreport-search net [--local] [--internet] [--seconds S] [--streams N] [--samples N] [--max-mb MB] [-4|-6] [--server URL] [--hosts HOST[:PORT],...] [--yes] [--yes-internet]
 sysreport-search gpu [--device N] [--seconds S] [--only fp32,fp16,fp64,int32,read,write,copy,upload,download,latency] [--mem-mib M] [--list] [--yes]
-sysreport-search gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64] [--limit C] [--accept-high-limit] [--list] [--yes] [--json] [--json-live] [--watch-kernel]
+sysreport-search gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64] [--load compute|vram] [--limit C] [--accept-high-limit] [--list] [--yes] [--json] [--json-live] [--watch-kernel]
 sysreport-search gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]
 sysreport-search burner status [--json] [--pci ADDR | --all] [--wake]          (gpu-tune = burner)
 sysreport-search burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--factory] [--override-lact] [--past-suggested-cap] [--above-factory-power] [--wake] [--json]
@@ -39242,8 +39503,9 @@ sysreport-search burner events [--pci ADDR] [--json]                            
 sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--confirm to=MV] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
 sysreport-search burner search overclock [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--margin MHZ] [--drop PCT] [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
 sysreport-search burner search efficiency [--pci ADDR] [--start W] [--step W] [--to W] [--keep PCT] [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
+sysreport-search burner search vram [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend vulkan] [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
 sysreport-search burner search continue --confirm to=MHZ | --no                   (3.0)
-sysreport-search burner search stop | forget-crash [undervolt|overclock|efficiency] [--pci ADDR] [--yes]           (3.0)
+sysreport-search burner search stop | forget-crash [undervolt|overclock|efficiency|vram] [--pci ADDR] [--yes]           (3.0)
 sysreport-search burner history [--json]                                           (3.0)
 sysreport-search cuda-toolkit [--check|--install|--ask-again|--never-ask]
 sysreport-search update-lists [--list] [--yes]
@@ -39343,7 +39605,8 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         read / write / copy and upload / download (GB/s), dispatch latency (us), every result checked;
         ~15 s at full GPU load; Vulkan is loaded at run time; asks first, --yes starts at once
   gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64]
-           [--limit C] [--accept-high-limit] [--list] [--yes] [--json] [--json-live] [--watch-kernel]
+           [--load compute|vram] [--limit C] [--accept-high-limit] [--list] [--yes] [--json] [--json-live]
+           [--watch-kernel]
         GPU Burnin: repeated matrix multiplications at full GPU load, compute errors counted
         (0 = PASS), live temperature / power / clock; stops at the temperature limit (default
         100 C), on a driver error or a GPU that stops answering; never changes clocks, voltages
@@ -39351,6 +39614,9 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         as JSON for programs, with exit codes 0 PASS, 10 stopped, 11 FAIL, 12 could not start, 13 ended
         early, 14 GPU reset in the kernel log, 15 temperature limit. --watch-kernel: a GPU reset or ring
         timeout in the kernel log during the run fails it, also when it hit another program
+        --load vram: VRAM pattern (checked) - most of the free video memory filled with changing
+        patterns and read back, every value compared (one wrong value = FAIL), then a bandwidth
+        probe (the median of short checked copies); Vulkan only
   gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]
         GPU Compute comparison: the same tests (matrix multiply with the own kernel and the vendor
         library, multiply-add, copy, upload / download, launch time) through every installed back end
@@ -39387,6 +39653,10 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
   burner search efficiency [--start W] [--step W] [--to W] [--keep PCT] [...]
         Find best efficiency: a table of LOWER power limits (never above the limit now or the factory limit),
         the best work per watt that keeps 90 % of the speed; SRS never suggests more power
+  burner search vram [--start MHZ] [--step MHZ] [--to MHZ] [...]
+        Find best VRAM speed: the highest memory clock up in 25 MHz steps, ONLY the memory clock; GPU Burnin&#39;s
+        checked VRAM pattern load and a bandwidth probe at every step; ends at the first wrong value or when
+        the bandwidth stops rising; suggestion = one step below the best bandwidth. CAN CRASH THE PC
   burner search continue --confirm to=MHZ | --no
         answer the pause of a running overclock search
   burner history [--json]
@@ -39895,9 +40165,12 @@ sysreport-search burner search overclock [--pci ADDR] [--start MHZ] [--step MHZ]
 sysreport-search burner search efficiency [--pci ADDR] [--start W] [--step W] [--to W] [--keep PCT]
                                          [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend B]
                                          [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]
+sysreport-search burner search vram [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ]
+                                         [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend vulkan]
+                                         [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]
 sysreport-search burner search continue --confirm to=MHZ | --no
 sysreport-search burner search stop
-sysreport-search burner search forget-crash [undervolt|overclock|efficiency] [--pci ADDR] [--yes]
+sysreport-search burner search forget-crash [undervolt|overclock|efficiency|vram] [--pci ADDR] [--yes]
 sysreport-search burner history [--json]
 sysreport-search burner profile list [--json] | show NAME [--json]
 sysreport-search burner profile save NAME --from-card | [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W]
@@ -40843,7 +41116,10 @@ not-started, setup-error, session-ended, refused, apply-failed,
 other-card-reset, unknown-card-reset, service-restarted, service-gone,
 stuck, session-unconfirmed, card-unreadable, files-unwritable; for the
 overclock and the efficiency search also speed-drop, no-speed, no-power,
-power-implausible.</p>
+power-implausible; for the VRAM search also vram-errors, memory-errors,
+bandwidth-flat, bandwidth-fell, no-bandwidth, probe-changed (its
+<code>step_result</code> and <code>sample</code> lines carry
+<code>bandwidth_gbs</code>).</p>
 <p>A search is confirmed back on its start values when the session's
 return worked and the card reads them: each value is compared only when
 it was readable at the start, and the search's own value must read back
@@ -41091,6 +41367,104 @@ record has <code>factory_power_w</code>, <code>start_power_w</code>,
 <code>keeps_percent</code> and <code>measured</code> (the numbers behind
 the suggestion).</p>
 <h4
+id="cli-reference--burner-search-vram---find-best-vram-speed-30"><code>burner search vram</code>
+- Find best VRAM speed (3.0)</h4>
+<p><strong>CAN CRASH THE PC OR THE GRAPHICS DRIVER. Video memory clocked
+too fast can give wrong data without any error message, and overclocking
+the memory can shorten a card's life and void its warranty. Save your
+work first.</strong></p>
+<p><strong>In plain words:</strong> SRS raises the card's highest memory
+clock step by step. At every step GPU Burnin's <strong>VRAM
+pattern</strong> load fills most of the free video memory with changing
+patterns, reads every value back and compares it, and then a
+<strong>bandwidth probe</strong> measures how fast the memory is (the
+median of seven short checked copies). Graphics memory sends data again
+when it arrives wrong, without an error message: memory clocked too fast
+often shows no wrong value at all - it only gets slower. So a step ends
+the search when it finds a wrong value <strong>or when its bandwidth is
+not higher than at the best step before</strong> (it fell, or stopped
+rising: <code>bandwidth-fell</code>, <code>bandwidth-flat</code>; both
+are failures of that step). The suggestion is <strong>one step below the
+step with the best bandwidth</strong> - never the start itself - and it
+gets the usual final check (the VRAM pattern load again; the bandwidth
+is not judged there).</p>
+<p><strong>It changes only the highest memory clock</strong>
+(<code>mclk_max_mhz</code>, the driver's OD_MCLK "1:" line), inside the
+driver's range: never the power limit, the voltage or the core clock,
+and not the memory timings (Linux offers no control for them). It starts
+at the memory clock the card has now: SRS cannot read the factory memory
+clock, so if another program raised it, go back to factory settings
+first. No typed number is needed (the value stays inside the driver's
+range); <code>--confirm</code>, <code>--margin</code>,
+<code>--drop</code> and <code>--keep</code> are refused (exit 2), and so
+is a back end other than Vulkan (the VRAM pattern load is built for
+Vulkan only).</p>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Default</th>
+<th>What</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--start MHZ</code></td>
+<td>the card's present highest memory clock</td>
+<td>Not below the card's lowest memory clock (OD_MCLK "0:") or the
+driver's range</td>
+</tr>
+<tr>
+<td><code>--to MHZ</code></td>
+<td>the driver's highest memory clock</td>
+<td>Higher is refused</td>
+</tr>
+<tr>
+<td><code>--step MHZ</code></td>
+<td>25</td>
+<td>5 to 100. The step is also the margin: the suggestion is one step
+below the best</td>
+</tr>
+<tr>
+<td>the others</td>
+<td></td>
+<td>as for the undervolt (<code>--seconds</code>, the final-check
+options, <code>--limit</code>, <code>--plan</code>, ...)</td>
+</tr>
+</tbody>
+</table>
+<p>At least three values are needed (the start, the best and one above
+it): fewer are refused. <code>vram-errors</code> = wrong values read
+back from video memory (GPU Burnin's exit 11, or errors with exit 0).
+<code>memory-errors</code> = the card's memory error counters rose
+during the step (only on cards whose driver offers them: amdgpu's
+<code>ras/umc_err_count</code>; most desktop cards have none, and the
+plan says so). <code>no-bandwidth</code> = the step passed but its probe
+gave no bandwidth (no verdict). <code>probe-changed</code> = the probe
+used another buffer size than the steps before (no verdict). A bandwidth
+must be a finite number above 0 and at most 100 000 GB/s. A bandwidth
+failure, like a pass, counts only when the session and the memory clock
+are confirmed after the step (else <code>session-unconfirmed</code>, no
+verdict). After Stop or the temperature limit a partial suggestion may
+be given (one step below the best so far, never the start). At the end
+the text shows each memory clock with its bandwidth and result, the best
+step and the suggestion. A step that never finished is the VRAM search's
+own note: the next VRAM search stops one step <strong>below</strong>
+it.</p>
+<p>The run record's <code>plan</code> has <code>load</code>
+(<code>vram</code>), <code>noise_percent</code> (1: a bandwidth more
+than 1 % below the best is said as <code>bandwidth-fell</code>, within
+it as <code>bandwidth-flat</code>; both fail) and
+<code>memory_error_counters</code>; each step has
+<code>bandwidth_gbs</code> and <code>probe_mb</code>. The result record
+has <code>start_mclk_mhz</code>, <code>best_mhz</code>,
+<code>best_gbs</code> and <code>bandwidth</code> (each step's memory
+clock, bandwidth and verdict - the curve); its
+<code>checked_by.margin</code> is the step.</p>
+<p>Example:</p>
+<pre><code>sysreport-search burner search vram --plan
+sysreport-search burner search vram --to 1450 --seconds 60</code></pre>
+<h4
 id="cli-reference--burner-search-continue---answer-the-pause-of-an-overclock-search-30"><code>burner search continue</code>
 - answer the pause of an overclock search (3.0)</h4>
 <p><code>burner search continue --confirm to=MHZ</code> confirms going
@@ -41121,10 +41495,10 @@ has not answered yet (it reads answers four times a second). Its
 terminal or page, or burner history, shows what it did.");
 <strong>2</strong> a wrong option.</p>
 <h4
-id="cli-reference--burner-search-forget-crash-undervoltoverclockefficiency"><code>burner search forget-crash [undervolt|overclock|efficiency]</code></h4>
+id="cli-reference--burner-search-forget-crash-undervoltoverclockefficiencyvram"><code>burner search forget-crash [undervolt|overclock|efficiency|vram]</code></h4>
 <p>Each search keeps its own note of a step that never finished. Without
 a word, every search that has a note is shown and asked about in turn;
-with a word, only that one. An overclock search stops one step
+with a word, only that one. An overclock or VRAM search stops one step
 <strong>below</strong> its note, an undervolt or efficiency search one
 step above. A marker SRS cannot read blocks every search and is asked
 about once per search: forgetting it for one keeps the "unknown value"
@@ -41136,16 +41510,16 @@ id="cli-reference--burner-history---the-searches-that-ran-30"><code>burner histo
 - the searches that ran (3.0)</h4>
 <p>Lists the run records, newest first: when, which kind, which card,
 the range (each in its own unit; the column is as wide as its longest
-range; for the efficiency search the last planned row), the result.
-<code>--json</code> gives a list of objects (<code>run</code>,
-<code>kind</code>, <code>started</code>, <code>card</code>,
-<code>start</code>, <code>stop</code>, <code>step</code>,
-<code>seconds</code>, <code>steps_done</code>, <code>last_good</code>,
-<code>suggestion</code>, <code>partial_suggestion</code>,
-<code>checked</code>, <code>ending</code> (also <code>unfinished</code>:
-a search that runs, or one that ended without its last record - a
-lock-up), <code>failure</code>, <code>summary</code>). It only reads.
-Exit 0.</p>
+range; for the efficiency search the last planned row; the VRAM search
+in MHz), the result. <code>--json</code> gives a list of objects
+(<code>run</code>, <code>kind</code>, <code>started</code>,
+<code>card</code>, <code>start</code>, <code>stop</code>,
+<code>step</code>, <code>seconds</code>, <code>steps_done</code>,
+<code>last_good</code>, <code>suggestion</code>,
+<code>partial_suggestion</code>, <code>checked</code>,
+<code>ending</code> (also <code>unfinished</code>: a search that runs,
+or one that ended without its last record - a lock-up),
+<code>failure</code>, <code>summary</code>). It only reads. Exit 0.</p>
 <h4
 id="cli-reference--burner-profile---srs-burners-profiles-30"><code>burner profile</code>
 - SRS Burner's profiles (3.0)</h4>
@@ -41201,10 +41575,11 @@ window has no such button</td>
 <tr>
 <td><code>import-result RUN|FILE</code></td>
 <td>A search's <strong>result record</strong> (Find a safe undervolt,
-Find a safe overclock, Find best efficiency; only the value that search
-finds - a clock offset above +500 MHz only when its record says the
-number was typed at the pause, a power limit only at or below the card's
-own factory limit)
+Find a safe overclock, Find best efficiency, Find best VRAM speed; only
+the value that search finds - a clock offset above +500 MHz only when
+its record says the number was typed at the pause, a power limit only at
+or below the card's own factory limit, a memory clock only above the one
+its search started from)
 (<code>~/.local/share/srs/burner-results/RUN.json</code>;
 <code>burner history</code> names the runs) becomes a profile with
 <strong>only the value the search found</strong>
@@ -42265,8 +42640,8 @@ $ sysreport-search gpu --only fp32,read,upload --seconds 0.5</code></pre>
 <p>See <a href="#sections-tools--gpu-benchmark">tools.md</a>.</p>
 <h3 id="cli-reference--gpu-burn---gpu-burnin"><code>gpu-burn</code> - GPU Burnin</h3>
 <pre><code>sysreport-search gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR]
-                          [--fp32|--fp64] [--limit C] [--accept-high-limit] [--list] [--yes]
-                          [--json] [--json-live] [--watch-kernel]</code></pre>
+                          [--fp32|--fp64] [--load compute|vram] [--limit C] [--accept-high-limit]
+                          [--list] [--yes] [--json] [--json-live] [--watch-kernel]</code></pre>
 <p>Keeps the GPU fully busy with large matrix multiplications and counts
 every result that differs from the first one (0 = PASS). On a terminal a
 live line shows the time, GFLOPS, the error count, edge and hotspot
@@ -42314,6 +42689,14 @@ skipped)</td>
 <tr>
 <td><code>--fp32</code> / <code>--fp64</code></td>
 <td>Precision of the multiplications (default FP32)</td>
+</tr>
+<tr>
+<td><code>--load L</code></td>
+<td><code>compute</code> (default): the matrix multiplications.
+<code>vram</code> (3.0): <strong>VRAM pattern (checked)</strong>, see
+below. Vulkan only (<code>--backend vulkan</code> or <code>auto</code>;
+another back end is refused, exit 2); <code>--fp64</code> does not go
+with it</td>
 </tr>
 <tr>
 <td><code>--limit C</code></td>
@@ -42370,6 +42753,27 @@ comes from the cards that ran (all of them failing to start = 1, ended
 early). Exit code 0 = PASS, 1 = FAIL (errors found), stopped, or ended
 early by a safety rule, 2 = not started (bad option, not confirmed, back
 end not installed, no device, Stress &amp; Burnin running).</p>
+<p><strong>The VRAM pattern load (<code>--load vram</code>,
+3.0).</strong> Most of the free video memory is filled with changing
+patterns (an address hash, its inverse, a checkerboard, a walking one)
+in parts of up to 512 MiB: 70 % of what the driver reports free
+(Vulkan's memory budget), or half of the video memory when it reports
+nothing; on a software renderer a fixed 32 MiB of the PC's memory. In
+pieces of about 20 ms each part is read back - <strong>every value is
+compared with what was written there the pass before; one wrong value is
+an error and the run FAILS</strong> (exit 11 with <code>--json</code>) -
+and gets the next pattern. The last fifth of the run (0.2 to 5 s) is the
+<strong>bandwidth probe</strong>: seven copies of a 256 MiB buffer
+inside video memory (4 MiB on a software renderer), each one checked,
+and their median in GB/s. Graphics memory re-sends data that arrived
+wrong without an error, so memory clocked too fast can pass with 0 wrong
+values and only get slower: compare the bandwidth between memory clocks
+(that is what <code>burner search vram</code> does). The live line shows
+GB/s and wrong values; the report shows the fill, the wrong values, the
+pattern speed and the bandwidth; the history line starts
+<code>load=vram</code>. It needs as much free video memory as it fills:
+other programs that need video memory meanwhile can become slow or fail.
+The matrix load is unchanged.</p>
 <p><strong>For programs: <code>--json</code> (2.6).</strong> Without
 <code>--json</code> the exit codes above stay as they are. With it:</p>
 <table>
@@ -42398,7 +42802,8 @@ started it); no errors so far</td>
 </tr>
 <tr>
 <td>11</td>
-<td>FAIL: wrong results were found</td>
+<td>FAIL: wrong results were found (with <code>--load vram</code>: wrong
+values read back from video memory)</td>
 <td><code>fail</code></td>
 </tr>
 <tr>
@@ -42440,19 +42845,19 @@ anything else gives 14. A process killed by a signal it cannot catch has
 no exit code of its own: treat that as a crash of the test.</p>
 <p>The result object (one line; shown wrapped here, with example
 values):</p>
-<div class="sourceCode" id="cli-reference--cb48"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb48-1"><a href="#cli-reference--cb48-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;tool&quot;</span><span class="fu">:</span><span class="st">&quot;srs gpu-burn&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;2.6.0&quot;</span><span class="fu">,</span><span class="dt">&quot;result&quot;</span><span class="fu">:</span><span class="st">&quot;fail&quot;</span><span class="fu">,</span><span class="dt">&quot;exit&quot;</span><span class="fu">:</span><span class="dv">14</span><span class="fu">,</span></span>
-<span id="cli-reference--cb48-2"><a href="#cli-reference--cb48-2" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reason&quot;</span><span class="fu">:</span><span class="st">&quot;kernel log: the GPU stopped answering, ring timeout (gfx_0.0.0, in kwin_wayland), then GPU reset (MODE1, video memory wiped)&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb48-3"><a href="#cli-reference--cb48-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;end&quot;</span><span class="fu">:</span><span class="st">&quot;completed&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;vulkan&quot;</span><span class="fu">,</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb48-4"><a href="#cli-reference--cb48-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;seconds&quot;</span><span class="fu">:</span><span class="fl">61.3</span><span class="fu">,</span><span class="dt">&quot;planned_seconds&quot;</span><span class="fu">:</span><span class="dv">60</span><span class="fu">,</span><span class="dt">&quot;precision&quot;</span><span class="fu">:</span><span class="st">&quot;fp32&quot;</span><span class="fu">,</span><span class="dt">&quot;limit_c&quot;</span><span class="fu">:</span><span class="dv">100</span><span class="fu">,</span></span>
-<span id="cli-reference--cb48-5"><a href="#cli-reference--cb48-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span></span>
-<span id="cli-reference--cb48-6"><a href="#cli-reference--cb48-6" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span></span>
-<span id="cli-reference--cb48-7"><a href="#cli-reference--cb48-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;devices&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;done&quot;</span><span class="fu">,</span><span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span><span class="dt">&quot;matrix&quot;</span><span class="fu">:</span><span class="dv">4096</span><span class="fu">,</span></span>
-<span id="cli-reference--cb48-8"><a href="#cli-reference--cb48-8" aria-hidden="true" tabindex="-1"></a>             <span class="dt">&quot;temperature_limit_active&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span><span class="dt">&quot;note&quot;</span><span class="fu">:</span><span class="st">&quot;&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cli-reference--cb48-9"><a href="#cli-reference--cb48-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_watch&quot;</span><span class="fu">:</span><span class="st">&quot;on&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb48-10"><a href="#cli-reference--cb48-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.1</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;ring-timeout&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;gfx_0.0.0&quot;</span><span class="fu">,</span><span class="dt">&quot;process&quot;</span><span class="fu">:</span><span class="st">&quot;kwin_wayland&quot;</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">,</span></span>
-<span id="cli-reference--cb48-11"><a href="#cli-reference--cb48-11" aria-hidden="true" tabindex="-1"></a>                  <span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.9</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;gpu-reset&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;MODE1&quot;</span><span class="fu">,</span><span class="dt">&quot;vram_lost&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cli-reference--cb48-12"><a href="#cli-reference--cb48-12" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events_other_cards&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_other&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cli-reference--cb49"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb49-1"><a href="#cli-reference--cb49-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;tool&quot;</span><span class="fu">:</span><span class="st">&quot;srs gpu-burn&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;2.6.0&quot;</span><span class="fu">,</span><span class="dt">&quot;result&quot;</span><span class="fu">:</span><span class="st">&quot;fail&quot;</span><span class="fu">,</span><span class="dt">&quot;exit&quot;</span><span class="fu">:</span><span class="dv">14</span><span class="fu">,</span></span>
+<span id="cli-reference--cb49-2"><a href="#cli-reference--cb49-2" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reason&quot;</span><span class="fu">:</span><span class="st">&quot;kernel log: the GPU stopped answering, ring timeout (gfx_0.0.0, in kwin_wayland), then GPU reset (MODE1, video memory wiped)&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb49-3"><a href="#cli-reference--cb49-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;end&quot;</span><span class="fu">:</span><span class="st">&quot;completed&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;vulkan&quot;</span><span class="fu">,</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb49-4"><a href="#cli-reference--cb49-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;seconds&quot;</span><span class="fu">:</span><span class="fl">61.3</span><span class="fu">,</span><span class="dt">&quot;planned_seconds&quot;</span><span class="fu">:</span><span class="dv">60</span><span class="fu">,</span><span class="dt">&quot;precision&quot;</span><span class="fu">:</span><span class="st">&quot;fp32&quot;</span><span class="fu">,</span><span class="dt">&quot;limit_c&quot;</span><span class="fu">:</span><span class="dv">100</span><span class="fu">,</span></span>
+<span id="cli-reference--cb49-5"><a href="#cli-reference--cb49-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span></span>
+<span id="cli-reference--cb49-6"><a href="#cli-reference--cb49-6" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span></span>
+<span id="cli-reference--cb49-7"><a href="#cli-reference--cb49-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;devices&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;done&quot;</span><span class="fu">,</span><span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span><span class="dt">&quot;matrix&quot;</span><span class="fu">:</span><span class="dv">4096</span><span class="fu">,</span></span>
+<span id="cli-reference--cb49-8"><a href="#cli-reference--cb49-8" aria-hidden="true" tabindex="-1"></a>             <span class="dt">&quot;temperature_limit_active&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span><span class="dt">&quot;note&quot;</span><span class="fu">:</span><span class="st">&quot;&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cli-reference--cb49-9"><a href="#cli-reference--cb49-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_watch&quot;</span><span class="fu">:</span><span class="st">&quot;on&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb49-10"><a href="#cli-reference--cb49-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.1</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;ring-timeout&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;gfx_0.0.0&quot;</span><span class="fu">,</span><span class="dt">&quot;process&quot;</span><span class="fu">:</span><span class="st">&quot;kwin_wayland&quot;</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">,</span></span>
+<span id="cli-reference--cb49-11"><a href="#cli-reference--cb49-11" aria-hidden="true" tabindex="-1"></a>                  <span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.9</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;gpu-reset&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;MODE1&quot;</span><span class="fu">,</span><span class="dt">&quot;vram_lost&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cli-reference--cb49-12"><a href="#cli-reference--cb49-12" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events_other_cards&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_other&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">}</span></span></code></pre></div>
 <table>
 <thead>
 <tr>
@@ -42491,7 +42896,24 @@ end gives no PCI address, as a software renderer)</td>
 <td><code>iterations</code>, <code>errors</code>,
 <code>gflops_avg</code></td>
 <td>Matrix multiplications done, wrong results, average speed - summed
-over the devices</td>
+over the devices. With <code>--load vram</code>: the parts checked, the
+wrong values read back, and <code>gflops_avg</code> 0</td>
+</tr>
+<tr>
+<td><code>load</code>, <code>pattern_gbs_avg</code>,
+<code>fill_mb</code>, <code>fill_parts</code>,
+<code>bandwidth_gbs</code>, <code>probe_mb</code>,
+<code>probe_runs</code></td>
+<td>Only with <code>--load vram</code> (3.0): <code>"vram"</code>, the
+pattern passes' average speed (GB/s, read and write), the video memory
+filled (MiB) and in how many parts, the bandwidth probe's median (GB/s;
+<code>null</code> when the run did not reach the probe - stopped, ended
+early - or with several GPUs, whose bandwidths are in
+<code>devices[].bandwidth_gbs</code>, beside each device's
+<code>pattern_gbs_avg</code>; a device's <code>gflops_avg</code> is then
+0), its buffer (MiB) and how many copies were measured. A
+<code>--json-live</code> sample then has <code>"gflops":0.0</code> and
+<code>"gbs"</code>: the pattern speed now</td>
 </tr>
 <tr>
 <td><code>max</code></td>
@@ -43780,6 +44202,14 @@ made-up machine (for tests: <code>tests/runenv-test.sh</code>,
 <code>tests/burner-try-test.sh</code>)</td>
 </tr>
 <tr>
+<td><code>SRS_TEST_VRAM_WRONG=N</code></td>
+<td>Tests only (3.0): GPU Burnin's VRAM pattern load puts N (1 to 16)
+known wrong values into the part of the filled memory it checks next,
+once - the run must count exactly N. Honoured only with
+<code>SRS_TESTING=1</code> and on a software renderer (lavapipe), never
+on a GPU</td>
+</tr>
+<tr>
 <td><code>SRS_TEST_KMSG</code>, <code>SRS_TEST_KWATCH_TAIL_S</code></td>
 <td><code>gpu-burn --watch-kernel</code>: read this text file instead of
 <code>/dev/kmsg</code>, and watch this many seconds after the load
@@ -43988,13 +44418,13 @@ href="#sections-processors">processors</a>, <a
 href="#sections-tools">tools</a>.</em></li>
 <li><strong>Axis runner</strong> - the part of SRS that runs a search
 (<em>Find a safe undervolt</em>, <em>Find a safe overclock</em>,
-<em>Find best efficiency</em>): it plans the values, sets each one
-through SRS's GPU service, starts GPU Burnin for it, judges the step and
-suggests a value. It is its own program
+<em>Find best efficiency</em>, <em>Find best VRAM speed</em>): it plans
+the values, sets each one through SRS's GPU service, starts GPU Burnin
+for it, judges the step and suggests a value. It is its own program
 (<code>sysreport-search burner search ...</code>), so the window can be
 closed during a search. An <em>axis</em> is the one value a search
-changes: the voltage offset, the core clock offset or the power limit;
-the memory clock later. <em>See: <a
+changes: the voltage offset, the core clock offset, the power limit or
+the memory clock. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
@@ -44022,6 +44452,20 @@ page (with an orange dot on the tab, and the same line in
 the card's voltage offset, core clock offset or power limit differs from
 the driver's defaults, whoever set it. Read from the card itself; no
 option hides it. <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
+<li><strong>Bandwidth (video memory)</strong> - how many gigabytes per
+second the graphics card's memory can read and write (GB/s). The real
+measure of memory speed: memory clocked too fast can keep its clock and
+still get slower (see <em>EDC</em>). <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
+<li><strong>Bandwidth probe</strong> - the end of each run of GPU
+Burnin's <em>VRAM pattern</em> load: seven short copies of a 256 MiB
+buffer inside video memory, each one checked, and their median in GB/s.
+<em>Find best VRAM speed</em> compares it from step to step. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
@@ -44140,15 +44584,16 @@ href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
 <li><strong>Checked / not checked</strong> - how SRS Burner marks a
 <em>profile</em>. <em>Checked</em>: it came from a search result (Find a
-safe undervolt, Find a safe overclock, Find best efficiency) whose
-<em>final check</em> passed, and SRS shows how (the test, the seconds
-per step, the margin). <em>Not checked</em>: typed by hand, saved from
-the card, or imported from Tux Burner. Checked holds only for the values
-the card had during that search (see <em>checked with</em>). Only a
-checked profile can be a <em>start-up profile</em>. The mark is kept in
-the profile's file, which is yours: SRS cannot tell whether it was
-edited afterwards, and no test proves a value stable in every program.
-<em>See: <a href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+safe undervolt, Find a safe overclock, Find best efficiency, Find best
+VRAM speed) whose <em>final check</em> passed, and SRS shows how (the
+test, the seconds per step, the margin). <em>Not checked</em>: typed by
+hand, saved from the card, or imported from Tux Burner. Checked holds
+only for the values the card had during that search (see <em>checked
+with</em>). Only a checked profile can be a <em>start-up profile</em>.
+The mark is kept in the profile's file, which is yours: SRS cannot tell
+whether it was edited afterwards, and no test proves a value stable in
+every program. <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
 <li><strong>Checked with</strong> - the other values a graphics card had
@@ -44525,6 +44970,15 @@ href="#sections-buses-1">buses-1</a>.</em></li>
 <li><strong>EDAC</strong> - Error Detection And Correction; the Linux
 subsystem that reports ECC memory errors. <em>See: <a
 href="#sections-machine">machine</a>.</em></li>
+<li><strong>EDC (error detection, graphics memory)</strong> - a check on
+the wire between a graphics chip and its memory (GDDR). Data that
+arrives wrong is simply sent again, without an error message: memory
+clocked too fast often shows no wrong value at all, it only gets slower.
+That is why <em>Find best VRAM speed</em> also watches the
+<em>bandwidth</em>. <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>EDID (Extended Display Identification Data)</strong> - A
 128-byte block (plus extensions) stored in the monitor that describes
 its maker, model, size and supported modes. <em>See: <a
@@ -44664,6 +45118,17 @@ row whose power readings do not fit its limit (a mean draw below 30 % or
 above 110 % of it, or too few readings) has no verdict, and only a whole
 table gives a suggestion. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
+<li><strong>Find best VRAM speed</strong> - SRS Burner's search for the
+best highest memory clock: it raises the memory clock in 25 MHz steps
+from the value the card has now, runs GPU Burnin's <em>VRAM pattern</em>
+load and a <em>bandwidth probe</em> at each step, and ends at the first
+wrong value or when the bandwidth is not higher than at the best step
+before. It suggests one step below the step with the best bandwidth
+(never the start itself). It changes only the memory clock - never the
+power limit, the voltage or the core clock, and not the memory timings.
+<em>See: <a href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
 <li><strong>firewalld zone</strong> - a named set of firewall rules;
@@ -45296,6 +45761,21 @@ href="#sections-storage">storage</a>.</em></li>
 <li><strong>mDNS (multicast DNS)</strong> - lets devices announce names
 and services on the LAN without a DNS server. <em>See: <a
 href="#sections-network">network</a>.</em></li>
+<li><strong>Memory clock (graphics card)</strong> - the speed of the
+graphics card's own memory (MCLK). SRS Burner changes its highest value
+(OD_MCLK "1:") inside the driver's range; SRS cannot read the factory
+value. <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
+<li><strong>Memory error counters (RAS)</strong> - counts of memory
+errors the graphics driver found or corrected (amdgpu's
+<code>ras/umc_err_count</code>: ue, ce, de). Most desktop cards have
+none; on a card that has them, <em>Find best VRAM speed</em> reads them
+before and after every step, and a rise fails the step. <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>Memory timings (tCL, tRCD, tRP, tRAS, tRFC ...)</strong> -
 the waiting times, in memory clock ticks, between the steps of a memory
 access: tCL from a read command to the data, tRCD to open a row, tRP to
@@ -45994,9 +46474,10 @@ extra data such as temperature history and error recovery limits.
 move data between memory areas without using the 3D engine. <em>See: <a
 href="#sections-graphics">graphics</a>.</em></li>
 <li><strong>Search</strong> - SRS trying one value after another on your
-card, with a stress test at each: until one fails (<em>Find a safe
-undervolt</em>, <em>Find a safe overclock</em>), or to compare them
-(<em>Find best efficiency</em>). <em>See: <a
+card, with a stress test at each: until one fails or stops getting
+faster (<em>Find a safe undervolt</em>, <em>Find a safe overclock</em>,
+<em>Find best VRAM speed</em>), or to compare them (<em>Find best
+efficiency</em>). <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
@@ -46128,8 +46609,8 @@ SPIR-V. <em>See: <a href="#sections-tools">tools</a>.</em></li>
 keeps the Power &amp; Cost history in one. <em>See: <a
 href="#user-guide--611-power--cost">User Guide 6.11</a>.</em></li>
 <li><strong>SRS Burner</strong> - SRS 3.0's own GPU tuning: the SRS
-Burner (GPU Tuning) tab with its Try a setting, Safe undervolt, Safe
-overclock, Best efficiency and Profiles pages and the report,
+Burner (GPU Tuning) tab with its Try a setting, Undervolt, Overclock,
+Efficiency, VRAM speed and Profiles pages and the report,
 <code>sysreport-search burner ...</code>, and its root service
 <code>srs-burnerd</code>. It replaces Tux Burner. ("Stress &amp; Burnin"
 is a different thing: SRS's stress tests.) <em>See: <a
@@ -46621,6 +47102,15 @@ memory). The Big Top shows how much is used, and by which program.
 <em>See: <a href="#sections-graphics">graphics</a>, <a
 href="#user-guide--613-the-big-top-live-pc-and-gpu-activity">User Guide
 6.13</a>.</em></li>
+<li><strong>VRAM pattern (GPU Burnin)</strong> - GPU Burnin's second
+load (3.0, <code>gpu-burn --load vram</code>): most of the free video
+memory is filled with changing patterns (an address hash, its inverse, a
+checkerboard, a walking one), every value is read back and compared -
+one wrong value fails the run - and a <em>bandwidth probe</em> follows.
+Vulkan only. <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>VROC</strong> - Virtual RAID on CPU: Intel's RAID for NVMe
 drives attached to the processor. <em>See: <a
 href="#sections-storage">storage</a>.</em></li>

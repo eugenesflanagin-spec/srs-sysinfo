@@ -354,11 +354,11 @@ nice -n 19 "$SRS" burner search forget-crash overclock --yes >/dev/null 2>&1
 [ ! -e "$ST/burner-step-0000-03-00.0.json" ] && ok "  ... forgetting it for the overclock removes the damaged marker" || bad "  ... the damaged marker stays"
 nice -n 19 "$SRS" burner search efficiency --plan >"$TMP/p2.out" 2>&1; r2=$?
 nice -n 19 "$SRS" burner search overclock --plan >"$TMP/p1.out" 2>&1; r1=$?
-[ $r2 = 2 ] && grep -q "cannot read at which value" "$TMP/p2.out" && [ $r1 = 0 ] && js "$ST/burner-crash-efficiency-0000-03-00.0.json" 'd["unknown"] is True' && js "$ST/burner-crash-undervolt-0000-03-00.0.json" 'd["unknown"] is True' \
+[ $r2 = 2 ] && grep -q "cannot read at which value" "$TMP/p2.out" && [ $r1 = 0 ] && js "$ST/burner-crash-efficiency-0000-03-00.0.json" 'd["unknown"] is True' && js "$ST/burner-crash-undervolt-0000-03-00.0.json" 'd["unknown"] is True' && js "$ST/burner-crash-vram-0000-03-00.0.json" 'd["unknown"] is True' \
     && ok "  ... but ONLY for the overclock: the efficiency and the undervolt search each keep their own \"unknown value\" note (one forget no longer clears all three)" || { bad "  ... per-search forget: $r1 $r2"; ls "$ST"; cat "$TMP/p2.out"; }
 nice -n 19 "$SRS" burner search forget-crash </dev/null >"$TMP/fc2.out" 2>&1; rc=$?
-[ $rc = 2 ] && grep -q "Find best efficiency:" "$TMP/fc2.out" && grep -c "at a value SRS cannot read" "$TMP/fc2.out" | grep -qx 2 && grep -q "kept - run it in a terminal" "$TMP/fc2.out" \
-    && ok "  ... forget-crash asks about each one by itself (and keeps them without an answer: exit 2)" || { bad "  ... forget asks: exit $rc"; cat "$TMP/fc2.out"; }
+[ $rc = 2 ] && grep -q "Find best efficiency:" "$TMP/fc2.out" && grep -q "Find best VRAM speed:" "$TMP/fc2.out" && grep -c "at a value SRS cannot read" "$TMP/fc2.out" | grep -qx 3 && grep -q "kept - run it in a terminal" "$TMP/fc2.out" \
+    && ok "  ... forget-crash asks about each one by itself - the undervolt, efficiency and VRAM search's (and keeps them without an answer: exit 2)" || { bad "  ... forget asks: exit $rc"; cat "$TMP/fc2.out"; }
 nice -n 19 "$SRS" burner search forget-crash --yes >/dev/null 2>&1
 nice -n 19 "$SRS" burner search efficiency --plan >/dev/null 2>&1 && ok "  ... forgotten for both, the efficiency search plans again" || bad "  ... still blocked"
 echo "== triple check: the note and a marker together - the SHALLOWER value is shown (the more careful one)"
@@ -710,7 +710,7 @@ P profile import-result eff-other --yes >"$TMP/e7" 2>&1; rc=$?
 edit eff-kind 'd["kind"]="undervolt"'
 P profile import-result eff-kind --yes >"$TMP/e8" 2>&1; [ $? = 2 ] && ok "an undervolt result that names a power limit: not imported" || { bad "kind mismatch imported"; cat "$TMP/e8"; }
 
-echo "== one search at a time, also across the three searches"
+echo "== one search at a time, also across the searches"
 fixture; start
 bgsearch efficiency "290 speed 100 290\n275 hang\n"
 for i in $(seq 1 100); do grep -q '^275 ' "$TMP/step.log" 2>/dev/null && break; sleep 0.1; done
