@@ -7,6 +7,7 @@
 set -u
 BIN=${1:-}; [ -x "$BIN" ] || { echo "usage: $0 SYSREPORT-SEARCH"; exit 2; }
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+. "$(dirname "$0")/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
@@ -51,5 +52,6 @@ fi
 echo "== no ryzen_smu"
 O=$(SRS_RSMU_DIR=$TMP/none timeout 60 "$BIN" '-save=[cpu-volts]=STDOUT' 2>&1)
 has "$O" "needs the ryzen_smu driver" "without the driver: says what is needed"
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "ALL OK" || echo "pm-cpu-test: FAILED"
 exit $fail

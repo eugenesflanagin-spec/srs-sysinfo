@@ -16,6 +16,7 @@ cleanup() { [ -n "${H:-}" ] && kill "$H" 2>/dev/null; [ -n "${G:-}" ] && kill "$
 trap cleanup EXIT
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
 export SRS_TEST_BENCH_LOCK=$TMP/bench.lock
+. "$(dirname "$0")/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 mkdir -p "$XDG_CONFIG_HOME/srs"
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
@@ -86,5 +87,6 @@ if [ -n "$GUI" ] && [ -x "$GUI" ] && command -v Xvfb >/dev/null; then
         ok "after the run: all ${BASH_REMATCH[1]} pages can start again"
     else bad "after the run: ${idle:-no line}"; fi
 fi
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "bench-lock-test: all passed" || echo "bench-lock-test: SOME FAILED"
 exit $fail

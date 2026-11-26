@@ -23,6 +23,7 @@ BIN=${1:-}
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
+. "$SRC/tests/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 mkdir -p "$HOME"
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
@@ -359,4 +360,5 @@ if gcc -o "$TMP/nulllaunch" "$TMP/nulllaunch.c" -ldl 2>/dev/null; then
     [ $rc = 134 ] && ok "a NULL function handle aborts the stub (exit 134)" || bad "NULL launch did not abort: rc=$rc"
 else echo "  skip  no compiler for the helper"; fi
 
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 exit $fail

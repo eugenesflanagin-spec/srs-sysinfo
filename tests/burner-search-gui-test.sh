@@ -67,6 +67,7 @@ export XDG_RUNTIME_DIR=$TMP/runtime GTK_USE_PORTAL=0 GIO_USE_VFS=local
 unset WAYLAND_DISPLAY
 mkdir -p "$XDG_CONFIG_HOME/srs" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
 [ "$XDG_RUNTIME_DIR" = "/run/user/$ME" ] && { echo "ABORT: the runtime folder would be the real one"; exit 2; }
+. "$HERE/private-runtime.sh" "$TMP"   # (3.0 phase 9 triple check: and the real /run/user/UID/srs checked untouched at the end)
 printf '[SRSDEF]\nTheme=Light\nGPU Tuning Agreement=1, 2026-11-25\n[Tabs]\nLineup=Expert\n' >| "$XDG_CONFIG_HOME/srs/SRSDEF.ini"
 
 # ---------------------------------------------------------------- the made-up card and the service's test build
@@ -113,6 +114,14 @@ gui() {   # gui TAG: the window with $TMP/script-TAG; its log in $TMP/gui-TAG.lo
     leakcheck "after the window ($1)"
 }
 sect() { awk -v n="$2" '/^> /{k++} k==n' "$1"; }
+# widthok FILE WHAT: the window's width in a dump is at most 1600 pixels (3.0 phase 9 triple check: 1493 on an empty page
+# but 1569 once a search had rows); its smallest width too, so the window can never be made wider than the screen
+widthok() {
+    local w m
+    w=$(sed -n 's/^window width: \([0-9]*\) (smallest \([0-9]*\), natural [0-9]*)$/\1/p' "$1" | tail -1)
+    m=$(sed -n 's/^window width: [0-9]* (smallest \([0-9]*\), natural [0-9]*)$/\1/p' "$1" | tail -1)
+    [ -n "$w" ] && [ "$w" -gt 0 ] && [ "$w" -le 1600 ] && [ -n "$m" ] && [ "$m" -le 1600 ] && ok "$2: the window is $w pixels wide (smallest $m), at most 1600" || bad "$2: window width '$w', smallest '$m' (more than 1600, or not dumped)"
+}
 
 echo "== the page, the warning, Cancel, then a whole search from the window"
 printf -- '-60 exit 11\n' >| "$TMP/plan"
@@ -149,6 +158,7 @@ has "$TMP/r1" "Values: 0 mV to -110 mV in 10 mV steps (12 steps), 60 s of GPU Bu
 has "$TMP/r1" "never deeper than -110 mV" "the suggestion is never deeper than -110 mV"
 has "$TMP/r1" "Final check: 10 minutes of load" "a 10-minute final check by default"
 has "$TMP/r1" "start: greyed" "Start is greyed until \"I have saved my work\" is ticked"
+widthok "$TMP/r1" "the empty undervolt page"
 sect "$L" 7 >"$TMP/r2"
 has "$TMP/r2" "Values: -30 mV to -80 mV in 10 mV steps (6 steps), 1 s of GPU Burnin each" "Options change the numbers"
 sect "$L" 10 >"$TMP/r3"
@@ -170,6 +180,7 @@ has "$TMP/r6" "77 C" "the table shows the hottest temperature"
 grep -q "plot points: [1-9]" "$TMP/r6" && ok "the plot has points" || bad "no plot points: $(grep 'plot points' "$TMP/r6")"
 has "$TMP/r6" "history first: suggested -30 mV (checked)" "the history shows the run"
 has "$TMP/r6" "start: on, stop: greyed" "after the end: Start again, Stop greyed"
+widthok "$TMP/r6" "the undervolt page with its result"
 has "$TMP/r6" "status: The search has ended. The card is back on the values it had when the search began." "the page says the card is back (the search confirmed it)"
 [ "$(vo)" = "0mV" ] && ! grep -q power1_cap "$LOG" && ! grep -q BLOCKED "$LOG" && ok "the card is back at 0 mV; the power limit was never written; no real file touched" || bad "after the window's search: $(vo), $(grep -c power1_cap "$LOG") power writes"
 [ "$(cut -f2 "$LOG" | grep '^vo' | paste -sd' ')" = "vo -30 vo -40 vo -50 vo -60 vo -50 vo -30 vo 0" ] && ok "through SRS's GPU service: each step, back to -50, the suggestion, then the start value" || bad "writes: $(cut -f2 "$LOG" | paste -sd' ')"
@@ -433,6 +444,7 @@ sect "$L" 6 >"$TMP/v2"
 has "$TMP/v2" "Memory clocks: 1258 MHz to 1358 MHz in 25 MHz steps (5 steps)" "the numbers: from the card's present memory clock, up in 25 MHz steps"
 has "$TMP/v2" "never the power limit, the voltage or the core clock" "only the memory clock is changed"
 has "$TMP/v2" "one step (25 MHz) below the step with the best bandwidth" "the suggestion: one step below the best"
+widthok "$TMP/v2" "the empty VRAM page"
 sect "$L" 10 >"$TMP/v3"
 has "$TMP/v3" "Silent errors." "the start dialog has the VRAM search's own warning (silent errors)"
 has "$TMP/v3" "ONLY the memory clock" "  ... and says it changes only the memory clock"
@@ -441,6 +453,7 @@ has "$TMP/v4" "row: 1333 MHz | ENDS HERE: the bandwidth fell (no wrong values)" 
 has "$TMP/v4" "610.0 GB/s" "  ... with its bandwidth in the table"
 has "$TMP/v4" "Suggested: memory clock 1283 MHz (checked by the final check), one step below the step with the best bandwidth. Best bandwidth: 625.0 GB/s at 1308 MHz." "the result: 1283 MHz, checked, one step below the best (625 GB/s at 1308 MHz)"
 has "$TMP/v4" "status: The search has ended. The card is back on the values it had when the search began." "the card is back"
+widthok "$TMP/v4" "the VRAM page with its result (the long ENDS HERE row)"
 [ "$(cut -f2 "$LOG" | grep '^m 1 ' | cut -d' ' -f3 | paste -sd' ')" = "1258 1283 1308 1333 1308 1283 1258" ] && ! cut -f2 "$LOG" | grep -qvE '^(m 1 [0-9]+|c)$' && ! grep -q 'power1_cap\|BLOCKED' "$LOG" \
     && ok "only the memory clock was written (1258 .. 1333, back to 1308, the final check at 1283, back to 1258); no power limit, voltage or core clock" || bad "writes: $(cut -f1,2 "$LOG" | paste -sd' ')"
 
@@ -458,6 +471,19 @@ sect "$L" 2 >"$TMP/f1"; sect "$L" 4 >"$TMP/f2"; sect "$L" 6 >"$TMP/f3"
 grep -q "start: greyed, stop: greyed" "$TMP/f1" && grep -q "stop: on" "$TMP/f2" && grep -q "status: Starting the search\|status: Step\|status: Search started\|status: Final check" "$TMP/f2" \
     && ok "the overclock page, open BEFORE a command-line search began, follows it by itself" || { bad "the page did not follow the command-line search"; cat "$TMP/f2"; tail -5 "$TMP/follow1.out"; grep -n "watch:\|^> " "$L"; }
 grep -q "Suggested: +50 MHz (checked by the final check)" "$TMP/f3" && ok "  ... to its result" || { bad "  ... to its result"; grep -v "^  \|^row\|^numbers\|^The search\|^Suggestion\|^Final\|^At most\|^card:\|^crash" "$L"; }
+# 3.0 phase 9 triple check, recipes 5 and 6: the VRAM page follows a command-line search, rebuilds its hill and names the
+# best step as the runner does (its last good value)
+: >"$LOG"; printf '1258 bw 600\n1283 bw 612\n1308 bw 625\n1333 bw 610\n' >| "$TMP/plan"
+printf 'show\ndump\nwait-follow\ndump\nwait-end\ndump\nquit\n' >"$TMP/script-vfollow"
+( for i in $(seq 1 600); do grep -q "^> show" "$TMP/gui-vfollow.log" 2>/dev/null && break; sleep 0.1; done; sleep 1
+  nice -n 19 "$SRS" burner search vram --yes --run-id vfollow1 --seconds 1 --final-check 2 --final-load 1 --final-pause 1 --to 1358 </dev/null >"$TMP/vfollow1.out" 2>&1 ) & CP=$!
+SRS_TEST_SEARCH_PAGE=vram gui vfollow
+wait "$CP"
+sect "$TMP/gui-vfollow.log" 6 >"$TMP/vf3"
+grep -q "Suggested: memory clock 1283 MHz (checked by the final check)" "$TMP/vf3" && grep -q "Best bandwidth: 625.0 GB/s at 1308 MHz" "$TMP/vf3" && grep -q "plot points: [1-9]" "$TMP/vf3" \
+    && ok "the VRAM page follows a command-line search to its result: the hill rebuilt, the best named at 1308 MHz (the runner's), 1283 MHz suggested" \
+    || { bad "the VRAM page did not follow the command-line search"; grep "^result\|^status\|plot points" "$TMP/vf3"; tail -5 "$TMP/vfollow1.out"; }
+widthok "$TMP/vf3" "the VRAM page that followed a search, with its result"
 printf '' >| "$TMP/plan"
 nice -n 19 "$SRS" burner search overclock --yes --run-id other2 --seconds 30 --final-check 0 --to 25 </dev/null >"$TMP/cli2.out" 2>&1 & CP=$!
 for i in $(seq 1 100); do grep -q '"event":"step_start"' "$RUNS/other2.jsonl" 2>/dev/null && break; sleep 0.1; done
@@ -511,5 +537,6 @@ if command -v tesseract >/dev/null; then
 else echo "  skip  OCR (no tesseract)"; fi
 if [ -n "${SRS_SHOT_DIR:-}" ]; then cp "$SHOTS"/*.png "$SRS_SHOT_DIR"/ && ok "screenshots copied to $SRS_SHOT_DIR"; fi
 leakcheck "at the end"
+srs_rt_check || fail=1
 [ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
 exit $fail

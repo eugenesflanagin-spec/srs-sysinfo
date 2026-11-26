@@ -14,9 +14,12 @@
  * 3.0: a second load, "VRAM pattern (checked)" (gpuburn_cfg.load = GPUBURN_LOAD_VRAM, Vulkan only): most of the free
  * video memory is filled with changing patterns (an address hash, its inverse, a checkerboard, a walking one), part by
  * part, and every value is read back and compared with what was written there the pass before - one wrong value is an
- * error and the run FAILS, like the matrix load's wrong results. At the end of the run a bandwidth probe follows:
- * GPU_BURN_PROBE_RUNS short copies inside video memory (the GPU benchmark's own checked copy), the median reported as
- * the run's bandwidth (gpuburn_dev.bw). Graphics memory re-sends data that arrived wrong without an error, so memory
+ * error and the run FAILS at once, like the matrix load's wrong results. Before the end every part is read back once more
+ * without a new pattern (the closing check), and a run that could not read every part back at least once and do the
+ * closing check ends early (GBE_INCOMPLETE). The temperature limit also watches the memory's own sensor when the card
+ * has one. At the end of the run a bandwidth probe follows: GPU_BURN_PROBE_RUNS timed runs of short copies inside video
+ * memory (the GPU benchmark's own copy, the last copy of each run compared with its source outside the timed part), the
+ * median reported as the run's bandwidth (gpuburn_dev.bw). Graphics memory re-sends data that arrived wrong without an error, so memory
  * clocked too fast can show no wrong values and only get slower: SRS Burner's "Find best VRAM speed" judges both. */
 #ifndef BENCH_GPUBURN_H
 #define BENCH_GPUBURN_H
@@ -31,6 +34,7 @@ enum { GPUBURN_LOAD_COMPUTE, GPUBURN_LOAD_VRAM };   /* gpuburn_cfg.load (3.0) */
 #define GPU_BURN_PROBE_RUNS 7       /* the VRAM load's bandwidth probe: this many short copies, the median */
 #define GPU_BURN_PROBE_MB 256       /* ... of this many MiB each (more than any GPU's last-level cache); 4 on a software renderer */
 #define GPU_BURN_SOFT_FILL_MB 32    /* the VRAM load on a software renderer (tests: its "video memory" is the PC's RAM) */
+#define GPU_BURN_PROBE_REPS_MAX 256 /* the most copies in one timed run of the probe (gpu-burn --probe-reps 1 .. this) */
 
 /* GPU sensors read from hwmon (amdgpu; best effort for i915, xe, nouveau); -1 = not available */
 typedef struct {
@@ -54,8 +58,12 @@ typedef struct {
     /* 3.0, the VRAM pattern load (gflops / gflops_avg are then GB/s of the pattern passes, iterations the parts checked) */
     double fill_mb;                  /* video memory filled (MiB), in fill_parts parts */
     int fill_parts;
-    double bw;                       /* the bandwidth probe: the median of its copies (GB/s; -1 = none: stopped, or it failed) */
-    int probe_mb, probe_runs;        /* its buffer (MiB) and how many copies were measured */
+    double bw;                       /* the bandwidth probe: the median of its timed runs (GB/s; -1 = none: stopped, or it failed) */
+    int probe_mb, probe_runs;        /* its buffer (MiB) and how many timed runs were measured */
+    int probe_reps;                  /* copies in each timed run (the same in every step of a search: gpuburn_cfg.probe_reps) */
+    long passes;                     /* whole pattern passes over the fill (every part read back and written anew) */
+    int closing;                     /* 1 = the closing check ran: every part's last pattern was read back too. A VRAM run
+                                        passes only with passes >= 1 and closing = 1 (3.0 phase 9 triple check) */
 } gpuburn_dev;
 
 typedef struct {
@@ -73,7 +81,9 @@ enum { GBE_NONE,          /* ran to the end */
        GBE_TEMP,          /* the temperature limit */
        GBE_HUNG,          /* the GPU did not answer in time */
        GBE_LOST,          /* device lost */
-       GBE_RUNTIME };     /* the GPU runtime reported an error */
+       GBE_RUNTIME,       /* the GPU runtime reported an error */
+       GBE_INCOMPLETE };  /* 3.0, the VRAM load: the run was too short to read every part of the fill back (and the closing
+                             check): no verdict, no bandwidth */
 
 typedef struct {
     int rc;                          /* what bench_gpuburn returned */
@@ -99,7 +109,11 @@ typedef struct {
     int n_max;                       /* largest matrix side (default 4096; tests use 64) */
     int load;                        /* GPUBURN_LOAD_COMPUTE (default) or GPUBURN_LOAD_VRAM (3.0; Vulkan only) */
     double vram_mb;                  /* the VRAM load: the most video memory to fill (MiB; 0 = 70 % of what the driver reports
-                                        free). On a software renderer at most GPU_BURN_SOFT_FILL_MB */
+                                        free; an integrated GPU at most GB_VRAM_SMALL_MB). On a software renderer at most
+                                        GPU_BURN_SOFT_FILL_MB */
+    int probe_reps;                  /* the VRAM load's bandwidth probe: copies in each timed run (0 = worked out from the first
+                                        copy; gpu-burn --probe-reps, which SRS Burner's VRAM search passes from its second step
+                                        on, so every step's probe is the same) */
     gpuburn_cb cb;
     void *ud;
     gpuburn_result *res;             /* optional: filled when the run is over (also when it could not start) */

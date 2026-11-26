@@ -27,6 +27,7 @@ chmod 700 "$TMP"
 DPID=
 cleanup() { [ -n "$DPID" ] && kill "$DPID" 2>/dev/null; rm -rf "$TMP"; }
 trap cleanup EXIT
+. "$HERE/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 fail=0 rows=
 ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
@@ -597,5 +598,6 @@ stop
 
 rows=$(echo $rows | tr ' ' '\n' | sort -n | uniq | paste -sd' ')
 echo "table 2.9 rows (service) tried here: $rows"
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
 exit $fail

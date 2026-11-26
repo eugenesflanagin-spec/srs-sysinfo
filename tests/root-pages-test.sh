@@ -17,6 +17,7 @@ BIN=${1:-}
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
+. "$(dirname "$0")/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 export LC_ALL=C.UTF-8
 ROOT=$HOME/.cache/srs/root
 mkdir -p "$ROOT" "$XDG_CONFIG_HOME/srs"
@@ -193,5 +194,6 @@ else
 fi
 
 ! grep -qiE 'segmentation|core dumped' <<<"$OUT" && ok "no crash" || bad "crash"
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
 exit $fail

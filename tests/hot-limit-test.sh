@@ -8,7 +8,7 @@
 #   tests/hot-limit-test.sh SRS-GUI [SYSREPORT-SEARCH]
 #
 # SAFETY: as tests/load-terms-test.sh - GPU only (no CPU ticked), lavapipe, 64 x 64 matrices, 3 s cap, no real GPU runtime,
-# throw-away HOME and XDG_*, its own Xvfb display.
+# throw-away HOME and XDG_*, a private runtime folder (tests/private-runtime.sh), its own Xvfb display.
 set -u
 GUI=${1:-}
 CLI=${2:-$(dirname "$GUI")/sysreport-search}
@@ -18,6 +18,7 @@ TMP=$(mktemp -d)
 cleanup() { [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null; rm -rf "$TMP"; }
 trap cleanup EXIT
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
+. "$(dirname "$0")/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 mkdir -p "$XDG_CONFIG_HOME/srs"
 LVP=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
 export VK_DRIVER_FILES=$LVP VK_ICD_FILENAMES=$LVP VK_LOADER_LAYERS_DISABLE='~implicit~' DISABLE_MANGOHUD=1 LP_NUM_THREADS=1
@@ -85,5 +86,6 @@ echo "== nothing above 110"
 run m1 yes "130,130"
 [ "$(key 'Stress GPU Limit')" = 110 ] && [ "$(key 'Stress CPU Limit')" = 110 ] && ok "130 typed in -> 110 (the most)" || bad "max: GPU $(key 'Stress GPU Limit') CPU $(key 'Stress CPU Limit')"
 
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
 exit $fail

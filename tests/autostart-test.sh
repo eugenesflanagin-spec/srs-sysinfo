@@ -5,7 +5,7 @@
 #
 #   tests/autostart-test.sh [SYSREPORT-SEARCH]      (the argument is accepted for make test-bench and not used)
 #
-# SAFETY: a throw-away HOME / XDG_CONFIG_HOME / XDG_STATE_HOME / XDG_CONFIG_DIRS (copies of tests/autostart_fixtures);
+# SAFETY: a throw-away HOME / XDG_CONFIG_HOME / XDG_STATE_HOME / XDG_CONFIG_DIRS (copies of tests/autostart_fixtures) and a private runtime folder (tests/private-runtime.sh);
 # /etc/xdg/autostart is left out (SRS_TEST_AUTOSTART_NO_ETC=1); systemctl is tests/fake-systemctl.sh, which only logs
 # its arguments and keeps its "enabled" list in the throw-away folder. Nothing outside that folder is written.
 set -u
@@ -21,6 +21,7 @@ export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_STATE_HOME=$TMP/home
 export XDG_DATA_HOME=$TMP/home/.local/share XDG_CONFIG_DIRS=$TMP/sys XDG_CURRENT_DESKTOP=KDE SRS_TEST_AUTOSTART_NO_ETC=1
 export SRS_TEST_SYSTEMCTL=$PWD/tests/fake-systemctl.sh FAKE_SYSTEMCTL_DIR=$TMP/fake FAKE_SYSTEMCTL_LOG=$TMP/fake/log
 export LANG=C LC_ALL=C LANGUAGE=
+. "$PWD/tests/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 mkdir -p "$HOME" "$TMP/fake" "$XDG_CONFIG_HOME"
 cp -r tests/autostart_fixtures/sys "$TMP/sys"
 cp -r tests/autostart_fixtures/user/. "$XDG_CONFIG_HOME/"
@@ -169,5 +170,6 @@ grep -qx 'X-SRS-Override=true' "$U/plain.desktop" && ok "X-SRS-Override read and
 
 grep -vE ' --user (list-unit-files|show|enable|disable|preset) ' "$TMP/fake/log" | grep -q . && bad "unexpected systemctl calls" || ok "only list/show/enable/disable/preset --user calls"
 
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "autostart-test: all passed" || echo "autostart-test: FAILED"
 exit $fail

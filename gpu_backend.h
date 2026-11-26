@@ -19,7 +19,12 @@ extern const char *const gb_name[GB_N];    /* "Vulkan", "ROCm / HIP", "CUDA", "O
 
 enum { GK_GEMM, GK_FMA, GK_COPY, GK_UPLOAD, GK_DOWNLOAD, GK_LATENCY,
        GK_VRAM,                     /* 3.0: GPU Burnin's VRAM pattern load (Vulkan only; the others answer GBP_UNSUPPORTED) */
+       GK_PROBE,                    /* 3.0: its bandwidth probe - GK_COPY, but each run's compare of the last copy with its
+                                       source is a submission of its own, outside the timed copies (Vulkan only) */
        GK_N };
+/* GK_VRAM: run(c, reps | GB_VRAM_CHECK_ONLY, ...) compares reps parts with the pattern they hold and writes nothing (the
+   closing check of the load: the last pattern of every part is read back too) */
+#define GB_VRAM_CHECK_ONLY 0x40000000u
 enum { GP_FP32, GP_FP16, GP_FP64, GP_INT32 };
 enum { GV_OWN, GV_LIB, GV_FAST };           /* own kernel / vendor library (hipBLAS, cuBLAS, CLBlast) / GPU Burnin's register-blocked kernel (HIP, OpenCL) */
 
@@ -58,7 +63,8 @@ typedef struct {
        video memory when it reports nothing); the fill is cut into parts, and ONE rep reads back one part (every word is
        compared with the pattern written there the pass before) and writes it again with a new pattern. work_per_run =
        the bytes of one rep (read + write), max_reps = the number of parts (that many reps check the whole fill once;
-       any number of reps can be run). */
+       any number of reps can be run; reps | GB_VRAM_CHECK_ONLY only compares). GK_PROBE (3.0): as GK_COPY, but the copies
+       alone are timed. */
     int  (*prep)(gb_ctx *c, int kind, int prec, int variant, size_t n, double *work_per_run, unsigned *max_reps);
     /* run reps repetitions inside one short submission. secs = device time (host time when no timer).
        wrong = results that did not match (0 = all right). Returns GBP_* (0 ok). */

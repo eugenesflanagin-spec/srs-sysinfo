@@ -9,7 +9,7 @@
 # SAFETY: no infrared is ever sent and no USB device is opened. SRS_TEST_IR=fake is set for the whole script (SRS then
 # opens nothing: the "dongle" is in memory and only logs the bytes); elksmart-comm runs with a stand-in libusb
 # (tests/ir_fake_libusb.c) that the loader is checked to pick before it runs, inside bwrap with an empty /dev when
-# bwrap works. HOME and the XDG folders are throw-away, so the real ~/.config/irremote is never read or written.
+# bwrap works. HOME and the XDG folders are throw-away, so the real ~/.config/irremote is never read or written. SRS also gets a private runtime folder (tests/private-runtime.sh).
 set -u
 BIN=${1:-}
 [ -x "$BIN" ] || { echo "usage: $0 SYSREPORT-SEARCH"; exit 2; }
@@ -27,6 +27,7 @@ mkdir -p "$RULES_ETC" "$RULES_USR"
 export SRS_TEST_IR_RULES=$RULES_ETC:$RULES_USR
 export SRS_TEST_IR=fake SRS_TEST_IR_LOG=$TMP/usb.log
 mkdir -p "$HOME" "$XDG_RUNTIME_DIR"
+. "$SRC/tests/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 CODES=$XDG_CONFIG_HOME/irremote/remotes.json
 fail=0
 ok()   { printf '  ok    %s\n' "$*"; }
@@ -273,5 +274,6 @@ else
     fi
 fi
 
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "ir-test: all passed" || echo "ir-test: FAILED"
 exit $fail

@@ -25,6 +25,7 @@ TMP=$(mktemp -d)
 cleanup() { [ -n "${G:-}" ] && kill "$G" 2>/dev/null; [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null; rm -rf "$TMP"; }
 trap cleanup EXIT
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
+. "$(dirname "$0")/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 mkdir -p "$XDG_CONFIG_HOME/srs"
 printf '[SRSDEF]\nTheme=Light\n[Tabs]\nLineup=Expert\nLayout=side\n' >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
 fail=0
@@ -79,5 +80,6 @@ if locale -a 2>/dev/null | grep -qi '^de_DE\.utf-\?8$'; then
     [ -n "$line" ] && ! grep -qi "crashed\|failed during" <<<"$line" && ok "and the run finishes" || bad "the de_DE run did not finish cleanly: $line"
 else echo "  skip  no de_DE.UTF-8 locale on this system"; fi
 
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "gpucompare-child-test: all passed" || echo "gpucompare-child-test: SOME FAILED"
 exit $fail

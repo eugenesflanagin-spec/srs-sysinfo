@@ -26,6 +26,7 @@ chmod 700 "$TMP"
 DPID= HPID=
 cleanup() { [ -n "$HPID" ] && kill -9 "$HPID" 2>/dev/null; [ -n "$DPID" ] && kill "$DPID" 2>/dev/null; rm -rf "$TMP"; }
 trap cleanup EXIT
+. "$HERE/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
@@ -644,5 +645,6 @@ grep -q '^PrivateUsers' "$HERE/../srs-burnerd.service.in" && bad "the unit has P
 "$BIN" --paths | grep -qx "state     $STATE" && SRS_BURNERD_STATE=/var/lib/srs-burnerd "$BIN" --paths | grep -qx "state     (none: kept in memory only)" \
     && ok "the test build uses only the test's state folder, never the real one (/var/lib/srs-burnerd is refused)" || bad "state folder of the test build"
 stop
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "ALL OK" || { echo "SOME FAILED"; echo "--- service log (last 40 lines)"; tail -40 "$TMP/daemon.log"; }
 exit $fail

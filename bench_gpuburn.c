@@ -226,9 +226,11 @@ static const char *rc_text(int rc)
 
 /* ---------------------------------------------------------------- 3.0: the VRAM pattern load
    Its own path (worker_main calls it right after the GPU is open), so the matrix load stays exactly as it was. The fill
-   is checked part by part in pieces of about PIECE_S; the last part of the run (a fifth, 0.2 to 5 s) is the bandwidth
-   probe: GPU_BURN_PROBE_RUNS short checked copies inside video memory, the median. Stop, a safety rule or an error ends
-   it without a bandwidth. */
+   is checked part by part in pieces of about PIECE_S. 3.0 phase 9 triple check: the first wrong value ends the run at
+   once (FAIL); the time the closing check and the bandwidth probe need is kept free at the end; a run that could not read
+   every part back at least once ends early without a verdict (GBE_INCOMPLETE); then the closing check reads every part's
+   last pattern back (nothing written); then the bandwidth probe: GPU_BURN_PROBE_RUNS timed runs of short copies inside
+   video memory, the median. Stop, a safety rule or an error ends it without a bandwidth. */
 static int cmp_dbl(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return x < y ? -1 : x > y; }
 static double median_d(double *v, int n)
 {
@@ -244,13 +246,44 @@ static int vram_fail(worker *w, gb_ctx *ctx, int rc, const char *what)
     abort_run(w->run, rc == GBP_HUNG || rc == GBP_LOST ? rc_end(rc) : rc == GBP_UNSUPPORTED || !what[0] ? GBE_NOTSTARTED : GBE_RUNTIME, why);
     return rc;
 }
+/* wrong values in this piece: the run ends at once, FAILED (1); 0 = none */
+static int vram_wrong(worker *w, long wrong, const char *where)
+{
+    char m[200];
+    if (wrong <= 0) return 0;
+    snprintf(m, sizeof m, "%ld wrong value%s read back from video memory%s%s; the run ended at the first one", wrong, wrong == 1 ? "" : "s", where[0] ? " " : "", where);
+    pthread_mutex_lock(&w->mu);
+    w->d.state = GBS_FAILED;   /* (not the "ended early" that a stopped run gets in worker_main) */
+    snprintf(w->d.note, sizeof w->d.note, "%s", m);
+    pthread_mutex_unlock(&w->mu);
+    abort_run(w->run, GBE_ERRORS, m);
+    return 1;
+}
+/* a piece far slower than planned ends the run (the desktop and the GPU first) */
+static int vram_slow(worker *w, double secs, const char *what)
+{
+    char m[160];
+    if (secs <= PIECE_MAX_S) return 0;
+    snprintf(m, sizeof m, "one %s took %.1f s (expected about %.0f ms); ended to keep the desktop and the GPU safe", what, secs, PIECE_S * 1000);
+    w_note(w, GBS_ABORTED, "%s", m);
+    abort_run(w->run, GBE_HUNG, m);
+    return 1;
+}
+/* how many pieces of per_s seconds fit into target_s: 1 .. hi, worked out in double (3.0 phase 9 triple check: a
+   cast of PIECE_S / a tiny time overflowed) */
+static unsigned reps_for(double target_s, double per_s, unsigned hi)
+{
+    double q = per_s > 0 ? target_s / per_s : 1;
+    if (!(q >= 1)) return 1;
+    return q >= (double)hi ? hi : (unsigned)q;
+}
 static void worker_vram(worker *w, gb_ctx *ctx)
 {
     const gpuburn_cfg *c = w->c;
     run_t *r = w->run;
-    double work = 0, secs = 0, probe_s = (r->deadline - r->t0) * 0.2, runs[GPU_BURN_PROBE_RUNS], per;
-    unsigned maxreps = 1, reps = 1;
-    long wrong = 0;
+    double work = 0, secs = 0, probe_s = (r->deadline - r->t0) * 0.2, runs[GPU_BURN_PROBE_RUNS], per, per_part;
+    unsigned maxreps = 1, reps = 1, parts;
+    long wrong = 0, checked = 0;   /* part read-backs of the pattern passes */
     size_t want, pb;
     int rc, k, nr = 0;
     if (probe_s > 5) probe_s = 5;
@@ -262,9 +295,10 @@ static void worker_vram(worker *w, gb_ctx *ctx)
     w->d.bw = -1;
     pthread_mutex_unlock(&w->mu);
     if ((rc = w->ops->prep(ctx, GK_VRAM, GP_FP32, GV_OWN, want, &work, &maxreps))) { vram_fail(w, ctx, rc, ""); return; }
+    parts = maxreps ? maxreps : 1;
     pthread_mutex_lock(&w->mu);
-    w->d.fill_parts = (int)maxreps;
-    w->d.fill_mb = work / 2.0 * maxreps / 1048576.0;
+    w->d.fill_parts = (int)parts;
+    w->d.fill_mb = work / 2.0 * parts / 1048576.0;
     w->d.variant = GV_OWN;
     pthread_mutex_unlock(&w->mu);
     /* one part first: how long one takes */
@@ -273,56 +307,85 @@ static void worker_vram(worker *w, gb_ctx *ctx)
     w->d.errors += wrong;
     w->d.iterations++;
     pthread_mutex_unlock(&w->mu);
-    reps = secs > 0 ? (unsigned)(PIECE_S / secs) : 1;
-    if (reps < 1) reps = 1;
-    if (reps > 4096) reps = 4096;
-    while (!atomic_load(&r->stop) && now_s() < r->deadline - probe_s) {
-        double t = now_s(), gb;
+    checked = 1;
+    if (vram_wrong(w, wrong, "")) return;
+    per_part = secs > 0 ? secs : PIECE_S;
+    reps = reps_for(PIECE_S, secs, 4096);
+    /* the pattern passes, until only the time the closing check (one more read of every part) and the probe need is left */
+    for (;;) {
+        double t = now_s(), gb, closing_s = per_part * parts * 1.25 + 0.05;
+        if (atomic_load(&r->stop)) return;   /* stopped or a safety rule: no bandwidth */
+        if (t >= r->deadline - probe_s - closing_s) break;
         if ((rc = w->ops->run(ctx, reps, &secs, &wrong))) { vram_fail(w, ctx, rc, rc_text(rc)); return; }
-        if (secs > PIECE_MAX_S) {
-            char m[160];
-            snprintf(m, sizeof m, "one piece of GPU work took %.1f s (expected about %.0f ms); ended to keep the desktop and the GPU safe", secs, PIECE_S * 1000);
-            w_note(w, GBS_ABORTED, "%s", m);
-            abort_run(r, GBE_HUNG, m);
-            return;
-        }
+        if (vram_slow(w, secs, "piece of GPU work")) return;
         gb = secs > 0 ? work * reps / secs / 1e9 : 0;
         pthread_mutex_lock(&w->mu);
         w->d.errors += wrong;
         w->d.iterations += reps;
+        w->d.passes = (checked + reps) / parts;
         w->d.gflops = gb;
         w->wsum += work * reps;
         w->tsum += secs;
         w->d.elapsed = t - r->t0;
         pthread_mutex_unlock(&w->mu);
+        checked += reps;
+        if (vram_wrong(w, wrong, "")) return;
+        if (secs > 0) per_part = secs / reps;
         if (secs > PIECE_S * 2 && reps > 1) reps = (unsigned)((double)reps * PIECE_S / secs) + 1;
     }
-    if (atomic_load(&r->stop)) return;   /* stopped or a safety rule: no bandwidth */
-    /* the bandwidth probe: the GPU benchmark's checked copy (its pattern written, copied reps times, compared) */
+    /* every part read back at least once, or no verdict (3.0 phase 9 triple check: a short run or a slow device passed with
+       parts never checked) */
+    if (checked < (long)parts) {
+        char m[240];
+        snprintf(m, sizeof m, "the run was too short to read all of the filled video memory back: %ld of %u parts checked (a longer run is "
+                 "needed); no verdict and no bandwidth", checked, parts);
+        w_note(w, GBS_ABORTED, "%s", m);
+        abort_run(r, GBE_INCOMPLETE, m);
+        return;
+    }
+    /* the closing check: the last pattern of every part is read back too, in pieces, nothing written */
+    {
+        unsigned left = parts;
+        while (left) {
+            unsigned n = reps < left ? reps : left;
+            if (atomic_load(&r->stop)) return;
+            if ((rc = w->ops->run(ctx, n | GB_VRAM_CHECK_ONLY, &secs, &wrong))) { vram_fail(w, ctx, rc, rc_text(rc)); return; }
+            if (vram_slow(w, secs, "piece of the closing check")) return;
+            pthread_mutex_lock(&w->mu);
+            w->d.errors += wrong;
+            w->d.iterations += n;
+            pthread_mutex_unlock(&w->mu);
+            if (vram_wrong(w, wrong, "in the closing check")) return;
+            left -= n;
+        }
+        pthread_mutex_lock(&w->mu);
+        w->d.passes = checked / parts;
+        w->d.closing = 1;
+        pthread_mutex_unlock(&w->mu);
+    }
+    if (atomic_load(&r->stop)) return;
+    /* the bandwidth probe: the GPU benchmark's copy (its pattern written, copied reps times, the last copy compared with its
+       source in a submission of its own - only the copies are timed: GK_PROBE) */
     pb = (size_t)(w->info.is_cpu ? 4 : GPU_BURN_PROBE_MB) << 20;
-    while ((rc = w->ops->prep(ctx, GK_COPY, GP_FP32, GV_OWN, pb, &work, &maxreps)) && rc != GBP_HUNG && rc != GBP_LOST && pb > ((size_t)16 << 20)) pb /= 2;
+    while ((rc = w->ops->prep(ctx, GK_PROBE, GP_FP32, GV_OWN, pb, &work, &maxreps)) && rc != GBP_HUNG && rc != GBP_LOST && pb > ((size_t)16 << 20)) pb /= 2;
     if (rc) { vram_fail(w, ctx, rc, "the bandwidth probe could not be prepared"); return; }
     if ((rc = w->ops->run(ctx, 1, &secs, &wrong))) { vram_fail(w, ctx, rc, rc_text(rc)); return; }
     pthread_mutex_lock(&w->mu);
     w->d.errors += wrong;
     pthread_mutex_unlock(&w->mu);
+    if (vram_wrong(w, wrong, "in the bandwidth probe")) return;
     per = probe_s / GPU_BURN_PROBE_RUNS;
     if (per > 0.25) per = 0.25;   /* each copy run well under PIECE_MAX_S */
-    reps = secs > 0 ? (unsigned)(per / secs) : 1;
-    if (reps < 1) reps = 1;
-    if (reps > maxreps) reps = maxreps;
+    if (maxreps < 1) maxreps = 1;
+    /* the same count of copies in every step of a search (gpu-burn --probe-reps), else from the first copy */
+    reps = c->probe_reps > 0 ? ((unsigned)c->probe_reps > maxreps ? maxreps : (unsigned)c->probe_reps) : reps_for(per, secs, maxreps);
     for (k = 0; k < GPU_BURN_PROBE_RUNS && !atomic_load(&r->stop); k++) {
         if ((rc = w->ops->run(ctx, reps, &secs, &wrong))) { vram_fail(w, ctx, rc, rc_text(rc)); return; }
-        if (secs > PIECE_MAX_S) {
-            char m[160];
-            snprintf(m, sizeof m, "one copy of the bandwidth probe took %.1f s; ended to keep the desktop and the GPU safe", secs);
-            w_note(w, GBS_ABORTED, "%s", m);
-            abort_run(r, GBE_HUNG, m);
-            return;
-        }
+        if (vram_slow(w, secs, "timed run of the bandwidth probe")) return;
         pthread_mutex_lock(&w->mu);
         w->d.errors += wrong;
         pthread_mutex_unlock(&w->mu);
+        if (vram_wrong(w, wrong, "in the bandwidth probe")) return;
         if (secs > 0) runs[nr++] = work * reps / secs / 1e9;
     }
     if (atomic_load(&r->stop) || nr < GPU_BURN_PROBE_RUNS) return;   /* a whole probe or none */
@@ -330,6 +393,7 @@ static void worker_vram(worker *w, gb_ctx *ctx)
     w->d.bw = median_d(runs, nr);
     w->d.probe_mb = (int)(work / 2.0 / 1048576.0 + 0.5);
     w->d.probe_runs = nr;
+    w->d.probe_reps = (int)reps;
     pthread_mutex_unlock(&w->mu);
 }
 
@@ -485,8 +549,11 @@ static void gburn_render_vram(srs_out *o, bx *x)
         so_kvf(o, "Video memory filled", C_VALUE, "%.0f MiB in %d part%s", d->fill_mb, d->fill_parts, d->fill_parts == 1 ? "" : "s");
         so_kvf(o, "Time", C_VALUE, "%.0f s of %.0f s planned", d->elapsed, x->s.total);
         so_kvf(o, "Wrong values", d->errors ? C_RED : C_GREEN, "%ld wrong value%s read back in %ld checked parts", d->errors, d->errors == 1 ? "" : "s", d->iterations);
+        so_kvf(o, "Passes", d->closing ? C_VALUE : C_ORANGE, "%ld whole pass%s over the fill, %s", d->passes, d->passes == 1 ? "" : "es",
+               d->closing ? "then the closing check (every part's last pattern read back)" : "no closing check");
         so_kvf(o, "Pattern speed", C_VALUE, "%.1f GB/s average (read and write)", d->gflops_avg);
-        if (d->bw > 0) so_kvf(o, "Bandwidth", C_VALUE, "%.1f GB/s: the median of %d checked copies of %d MiB inside video memory", d->bw, d->probe_runs, d->probe_mb);
+        if (d->bw > 0) so_kvf(o, "Bandwidth", C_VALUE, "%.1f GB/s: the median of %d timed runs of %d copies of %d MiB inside video memory (the last copy of "
+                              "each run compared with its source)", d->bw, d->probe_runs, d->probe_reps, d->probe_mb);
         else so_kv(o, "Bandwidth", C_ORANGE, "not measured (the run did not reach its bandwidth probe)");
         so_kvf(o, "Highest temperatures", C_VALUE, "edge %s, junction (hotspot) %s, memory %s", a, b, m);
         so_kvf(o, "Highest power, clock, fan", C_VALUE, "%s, %s, %s", pw, ck, fn);
@@ -499,8 +566,10 @@ static void gburn_render_vram(srs_out *o, bx *x)
     so_kv(o, "Build", C_GRAY, bench_build_tag());
     so_note(o, "How it works: most of the free video memory is filled with changing patterns, part by part; each part is read back, "
                "every value is compared with the pattern written there before, and the part gets a new pattern. Any difference is a "
-               "wrong value. 0 wrong values = PASS. At the end a bandwidth probe copies a buffer inside video memory several times "
-               "(each copy checked) and reports the median.");
+               "wrong value, and the run ends at the first one. At the end every part is read back once more (the closing check). PASS "
+               "= 0 wrong values after at least one whole pass and the closing check. Then a bandwidth probe times several runs of "
+               "copies of a buffer inside video memory (the last copy of each run compared with its source) and reports the median. "
+               "The temperature limit also watches the memory's own sensor when the card has one.");
     so_note(o, "Graphics memory checks its data on the wire and re-sends what arrived wrong, without an error. Memory clocked too "
                "fast can therefore pass with 0 wrong values and only get slower: compare the bandwidth between memory clocks, on the "
                "same SRS build and GPU driver.");
@@ -684,7 +753,7 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
         snprintf(k->d.runtime, sizeof k->d.runtime, "%s", k->info.runtime);
         gpu_hw_read(k->hw, &k->d.now);
         k->d.max = k->d.now;
-        k->d.no_temp = !k->info.is_cpu && k->d.now.edge_c < 0 && k->d.now.junction_c < 0;
+        k->d.no_temp = !k->info.is_cpu && k->d.now.edge_c < 0 && k->d.now.junction_c < 0 && (c.load != GPUBURN_LOAD_VRAM || k->d.now.mem_c < 0);
         if (pthread_create(&k->t, NULL, worker_main, k)) {   /* never join a thread that did not start */
             k->d.state = GBS_ABORTED;
             snprintf(k->d.note, sizeof k->d.note, "could not start a worker thread");
@@ -725,6 +794,12 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
                 char m[200];
                 snprintf(m, sizeof m, "the GPU's %s temperature reached %.0f °C (limit %.0f °C); ended to protect it",
                          sn.junction_c >= 0 ? "hotspot (junction)" : "edge", hot, c.limit_c);
+                w_note(k, GBS_ABORTED, "%s", m);
+                abort_run(run, GBE_TEMP, m);
+            } else if (c.load == GPUBURN_LOAD_VRAM && sn.mem_c >= 0 && sn.mem_c >= c.limit_c) {
+                /* 3.0 phase 9 triple check: the VRAM load is aimed at the memory chips, so their own sensor stops it too */
+                char m[200];
+                snprintf(m, sizeof m, "the GPU's memory temperature reached %.0f °C (limit %.0f °C); ended to protect it", sn.mem_c, c.limit_c);
                 w_note(k, GBS_ABORTED, "%s", m);
                 abort_run(run, GBE_TEMP, m);
             }
@@ -791,6 +866,9 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
                      nostart, nw, nw - nostart == 1 ? "" : "s");
         }
     }
+    /* the VRAM load ends every device at the first wrong value: that run FAILED, also when another device of All GPUs was
+       ended by it first (3.0 phase 9 triple check) */
+    if (c.load == GPUBURN_LOAD_VRAM && run->end == GBE_ERRORS) rc = 2;
     if (!rc && atomic_load(&run->user)) rc = 1;
     x->rc = rc;
     /* the caller's last word before anything is saved (gpu-burn --watch-kernel: the kernel log, watched a few seconds

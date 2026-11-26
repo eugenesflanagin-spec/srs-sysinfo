@@ -13,7 +13,7 @@
 # (tests/fake_sysfs.c) that records every write; the kernel's device events are a text file. LACT is made up (a
 # settings file and a socket file under the made-up root; its program is never run here). Tux Burner's profiles are
 # files this test writes in the throw-away HOME, in the shape Tux Burner writes them (made-up ids and names).
-# Throw-away HOME and XDG folders; the autostart entry SRS writes lands there. Helper processes are ended by PID only.
+# Throw-away HOME and XDG folders (the autostart entry SRS writes lands there), and a private runtime folder (tests/private-runtime.sh). Helper processes are ended by PID only.
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 set -u
@@ -30,6 +30,7 @@ trap cleanup EXIT
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
 export XDG_RUNTIME_DIR=$TMP/runtime
 mkdir -p "$HOME" "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/srs"; chmod 700 "$XDG_RUNTIME_DIR"
+. "$(dirname "$0")/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
@@ -860,5 +861,6 @@ rm -f "$P"/bulk-*.json "$P/alink.json" "$P/afifo.json" "$P/wrong-name.json"
 
 svc_stop
 grep -q "AddressSanitizer\|runtime error" "$TMP/burnerd.log" && { bad "the service's test build reported a sanitizer error"; grep -m3 "AddressSanitizer\|runtime error" "$TMP/burnerd.log"; } || ok "no sanitizer report from the service"
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "burner-profile-test: ALL OK" || echo "burner-profile-test: SOME FAILED"
 exit $fail

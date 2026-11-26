@@ -17,6 +17,7 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
 export ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1
+. "$SRC/tests/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 mkdir -p "$HOME"
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
@@ -149,4 +150,5 @@ if [ -x "$BIN" ] && "$BIN" work --help >/dev/null 2>&1; then
 else
     echo "== CLI: skipped ($BIN has no work command yet)"
 fi
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 exit $fail

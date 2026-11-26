@@ -12,7 +12,7 @@
 # this script starts itself (sleep copies, a zombie maker); pkexec is never run (SRS_TEST_PKEXEC = a logging fake).
 #
 # SAFETY: the sampler reads fixtures (SRS_TEST_PROC_ROOT, SRS_TEST_GPU_ROOT; GRBM performance counters are never read by
-# this view). The GUI runs in xvfb with a throw-away HOME / XDG_* folders; systemctl and loginctl are
+# this view). The GUI runs in xvfb with a throw-away HOME / XDG_* folders and a private runtime folder (tests/private-runtime.sh); systemctl and loginctl are
 # tests/fake-systemctl.sh (logs its arguments, changes nothing); no button is pressed, so nothing is started, stopped
 # or disconnected. Its process list comes from the real /proc, read only.
 set -u
@@ -20,6 +20,7 @@ cd "$(dirname "$0")/.." || exit 2
 command -v pkg-config >/dev/null && pkg-config --exists glib-2.0 || { echo "  skip  no glib-2.0 development files"; exit 0; }
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
+. "$PWD/tests/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 CC=/usr/bin/gcc   # full path, like the Makefile (/opt/aocc/bin shadows gcc here; $CC may be clang)
 FLAGS="-std=c11 -Wall -Wextra -Werror -Wno-format-truncation -O2 -DSRS_HAVE_SECTIONS -D_DEFAULT_SOURCE -pthread -D_FORTIFY_SOURCE=2"
 DATA="perf_data.c cpu_clock.c power_src.c power_model.c gpu_top.c gpu_top_amd.c gpu_top_nvml.c lists.c plat_posix.c"
@@ -201,5 +202,6 @@ else
     fi
 fi
 
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "perf-view-test: all passed" || echo "perf-view-test: FAILED"
 exit $fail

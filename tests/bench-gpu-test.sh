@@ -12,7 +12,7 @@
 # llvmpipe. HIP, CUDA and OpenCL are NOT started: only dlopen + dlsym (symbol binding) and the
 # "library missing" / "no platform" paths are exercised (SRS_HIP_LIB / SRS_CUDA_LIB / SRS_OPENCL_LIB point
 # at a library that does not exist; OCL_ICD_VENDORS points at an empty folder).
-# Tiny sizes, a few seconds in all, 2 lavapipe threads. Results go to a throw-away HOME.
+# Tiny sizes, a few seconds in all, 2 lavapipe threads. Results go to a throw-away HOME, with a private runtime folder (tests/private-runtime.sh).
 set -u
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 TMP=$(mktemp -d)
@@ -20,6 +20,7 @@ trap 'rm -rf "$TMP"' EXIT
 LVP=${LVP_ICD:-/usr/share/vulkan/icd.d/lvp_icd.x86_64.json}
 [ -r "$LVP" ] || { echo "SKIP: no lavapipe ICD ($LVP) - install vulkan-swrast"; exit 0; }
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
+. "$SRC/tests/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 mkdir -p "$HOME"
 export VK_DRIVER_FILES=$LVP VK_ICD_FILENAMES=$LVP VK_LOADER_LAYERS_DISABLE='~implicit~' DISABLE_MANGOHUD=1 LP_NUM_THREADS=2 SRS_GPU_SOFTWARE_ONLY=1
 unset OCL_ICD_FILENAMES OPENCL_VENDOR_PATH VK_ADD_DRIVER_FILES VK_ADD_LAYER_PATH VK_LAYER_PATH
@@ -347,4 +348,5 @@ else
 fi
 fi
 
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 exit $fail

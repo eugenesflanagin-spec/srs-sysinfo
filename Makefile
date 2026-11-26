@@ -29,7 +29,7 @@ SECS      := sec_core.c sec_stubs.c sec_cpu.c sec_machine.c mem_timings.c lists.
              bench_gpu.c bench_gpuburn.c bench_gpucompare.c gpu_vk.c gpu_backend.c gpuburn_vk.c gpuburn_rt.c gpuburn_cl.c cuda_toolkit.c guide.c cpu_clock.c \
              gpu_top.c gpu_top_amd.c gpu_top_nvml.c ir.c kmsg_watch.c gpu_tune.c burner_card.c burner_plan.c burner_warn.c tjson.c burner_search.c gpu_tune_run.c runenv.c burner_profile.c
 SECHDRS   := sec.h cpu_clock.h burner.h bench.h bench_cachemem.h bench_os.h bench_compute.h bench_work.h bench_net.h \
-             bench_gpu.h bench_gpuburn.h bench_gpucompare.h gpu_vk.h gpu_backend.h gpu_kernels.h gpu_kernels_ptx.inc cuda_toolkit.h bench_gpu_spv.inc sec_default_save.inc guide_map.inc \
+             bench_gpu.h bench_gpuburn.h bench_gpucompare.h gpu_vk.h gpu_backend.h gpuburn_vram.h gpu_kernels.h gpu_kernels_ptx.inc cuda_toolkit.h bench_gpu_spv.inc sec_default_save.inc guide_map.inc \
              gpu_top.h gpu_top_int.h gpu_top_metrics.inc ir.h kmsg_watch.h gpu_tune.h burner_card.h burner_plan.h burner_warn.h burner_agree.h tjson.h burner_search.h gpu_tune_run.h runenv.h burner_profile.h
 # -ldl on the Linux link lines: the benchmarks load optional libraries (zlib, zstd, lz4, xz, libcurl) at
 # run time with dlopen, and so do the GPU benchmarks (libvulkan, ROCm/HIP, CUDA, OpenCL, hipBLAS, cuBLAS, CLBlast);
@@ -272,8 +272,14 @@ test-find: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIS
 # only the memory clock written; results as profiles). NO GPU load: the step test is a stand-in that loads nothing. GPU
 # Burnin's VRAM pattern load itself runs on lavapipe only in tests/gpu-burn-vram-test.sh (make test-vram-load: at most 3
 # runs of 5 s, 2 threads, nice 19; SRS_TEST_SKIP_LAVAPIPE=1 skips it). The page is in tests/burner-search-gui-test.sh.
-test-vram: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIST)/test/burner-search-unit
+# 3.0 phase 9 triple check: GPU Burnin's VRAM load (worker_vram, its controller, the pattern, the fill size) through a FAKE
+# back end in host memory (tests/gpuburn_vram_unit.c: no Vulkan, no GPU)
+$(DIST)/test/gpuburn-vram-unit: tests/gpuburn_vram_unit.c bench_gpuburn.c bench_gpuburn.h gpuburn_vram.h gpu_backend.h shaders/gpu/vram_pat.comp
+	@mkdir -p $(DIST)/test
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -o $@ tests/gpuburn_vram_unit.c bench_gpuburn.c -lpthread
+test-vram: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIST)/test/burner-search-unit $(DIST)/test/gpuburn-vram-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burner-search-unit
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/gpuburn-vram-unit .
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burner-vram-test.sh $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 test-vram-load: native
 	tests/gpu-burn-vram-test.sh $(NATIVE)/sysreport-search

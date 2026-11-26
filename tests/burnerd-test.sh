@@ -32,6 +32,7 @@ cleanup() {
     rm -rf "$TMP"
 }
 trap cleanup EXIT
+. "$HERE/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
@@ -329,5 +330,6 @@ kill "$NPID" 2>/dev/null; NPID=
 echo "== nothing was written"
 [ "$(fingerprint)" = "$FP0" ] && ok "the made-up /sys, /proc and /run are byte for byte as before" || bad "the service changed the made-up tree"
 
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
 exit $fail

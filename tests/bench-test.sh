@@ -15,6 +15,7 @@ BIN=$(readlink -f "$BIN")
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
+. "$(dirname "$0")/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 mkdir -p "$HOME"
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
@@ -149,5 +150,6 @@ echo "== bad input is refused"
 "$BIN" prime --limit 2e11 --yes >/dev/null 2>&1 && bad "prime --limit 2e11 accepted" || ok "prime --limit 2e11 refused"
 [ -s "$HOME/.cache/srs/bench-history.tsv" ] && ok "history written ($(($(wc -l <"$HOME/.cache/srs/bench-history.tsv") - 1)) runs)" || bad "no bench-history.tsv"
 
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "ALL PASSED" || echo "SOME TESTS FAILED"
 exit $fail

@@ -12,7 +12,7 @@
 # SRS_TEST_SYSFS_ROOT points the GPU sensors at a made-up folder (the temperature-limit case), never at /sys.
 # --watch-kernel reads SRS_TEST_KMSG (text files from tests/kmsg_fixtures, or one written here), never /dev/kmsg:
 # every --watch-kernel run below sets it, and "run" refuses to start one without it.
-# Every run is traced with LD_DEBUG=libs and the test FAILS if a real GPU library was loaded. Throw-away HOME.
+# Every run is traced with LD_DEBUG=libs and the test FAILS if a real GPU library was loaded. Throw-away HOME and a private runtime folder (tests/private-runtime.sh).
 set -u
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 BIN=${1:-}
@@ -23,6 +23,7 @@ BG=
 cleanup() { [ -n "$BG" ] && kill "$BG" 2>/dev/null; rm -rf "$TMP"; }
 trap cleanup EXIT
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
+. "$SRC/tests/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 mkdir -p "$HOME" "$TMP/sysroot"
 export SRS_TEST_SYSFS_ROOT=$TMP/sysroot DISABLE_MANGOHUD=1
 fail=0
@@ -240,5 +241,6 @@ python3 -I -c 'import json,sys
 L = [json.loads(l) for l in sys.argv[1].strip().splitlines()]
 assert len(L) >= 3 and any(x.get("event") == "sample" and x["errors"] > 0 for x in L[:-1])' "$OUT" 2>/dev/null && ok "the live lines show the errors as they are found" || bad "live lines with errors"
 
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
 exit $fail

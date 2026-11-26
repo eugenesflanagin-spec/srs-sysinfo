@@ -16,7 +16,7 @@
 # The fake service logs every request; the test FAILS if SRS ever sends anything but "status" and "gpu_capabilities".
 # The made-up tree is fingerprinted before and after: the test FAILS if SRS changed a single file in it.
 # Helper processes are ended by their own PID only. Throw-away HOME and XDG folders; the GUI part runs on its own Xvfb
-# display with no portal, no Wayland and a private runtime folder.
+# display with no portal, no Wayland and a private runtime folder (tests/private-runtime.sh; the whole test uses it).
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 set -u
@@ -43,6 +43,7 @@ export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home
 export XDG_RUNTIME_DIR=$TMP/runtime GTK_USE_PORTAL=0 GIO_USE_VFS=local
 mkdir -p "$HOME" "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
+. "$HERE/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
@@ -489,5 +490,6 @@ if [ -n "$GUI" ] && [ -x "$GUI" ] && command -v Xvfb >/dev/null; then
     kill "$XPID" 2>/dev/null; wait "$XPID" 2>/dev/null; XPID=   # (waited for: 3.0 triple check)
 else echo "  skip  GUI part (pass SRS-GUI as the second argument; needs Xvfb)"; fi
 
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
 exit $fail

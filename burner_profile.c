@@ -608,11 +608,18 @@ int bpf_from_result(const char *text, const char *name, bpf_profile *p, char *wh
     if (want == BPV_MCLK) {
         /* 3.0 phase 9: a VRAM suggestion is a highest memory clock ABOVE the one the card had when the search began (one
            step below the step with the best bandwidth, never the start itself); the record must say that start */
-        int st = 0;
-        if (!tj_num(tj_key(text, "start_mclk_mhz"), &st) || st < 1) { W("the result names a memory clock but not the one the card had when the search began: SRS's search writes it"); return -1; }
+        int st = 0, best = 0, step = 0;
+        if (!tj_num(tj_key(text, "start_mclk_mhz"), &st) || st < 1) { W("the result names a memory clock but not the memory clock its search started from: SRS's search writes it"); return -1; }
         if (p->v[BPV_MCLK] <= st || p->v[BPV_MCLK] > 5000) {
-            W("the result's memory clock %d MHz is not above the one the card had when the search began (%d MHz): SRS's search does not suggest such a value",
+            W("the result's memory clock %d MHz is not above the memory clock its search started from (%d MHz): SRS's search does not suggest such a value",
               p->v[BPV_MCLK], st);
+            return -1;
+        }
+        /* 3.0 phase 9 triple check: and it is exactly one step below the step with the best bandwidth, as the search writes */
+        if (!tj_num(tj_key(text, "best_mhz"), &best) || !tj_num(tj_key(tj_key(text, "checked_by"), "step"), &step) || step < 5 || step > 100 ||
+            best <= st || p->v[BPV_MCLK] != best - step) {
+            W("the result's memory clock %d MHz is not one step below the step with the best bandwidth it names (best_mhz %d, step %d MHz): SRS's search "
+              "suggests exactly that", p->v[BPV_MCLK], best, step);
             return -1;
         }
     }

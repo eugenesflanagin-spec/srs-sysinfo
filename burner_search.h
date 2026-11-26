@@ -112,6 +112,11 @@ typedef struct {
    times today's fastest graphics memory) */
 #define BS_BW_NOISE_PCT 1
 #define BS_BW_MAX_GBS 1e5
+#define BS_BW_MIN_GBS 0.01          /* ... and the smallest (10 MB/s: below it a "bandwidth" is a broken number, not a measurement) */
+/* 3.0 phase 9 triple check: a step passes only when its bandwidth beats the best step before by MORE than this (percent),
+   or by more than a quarter of the memory clock's own rise when that is more (bs_bw_need_pct): a rise inside the probe's
+   noise is not "faster". A step whose whole clock rise is below twice this cannot show a rise, so bs_check refuses it */
+#define BS_BW_MIN_GAIN_PCT 0.5
 #define BS_VRAM_MIN_VALUES 3        /* the suggestion is one step below the best and never the start: fewer values cannot give one */
 
 /* what the card, the service and earlier searches allow */
@@ -180,11 +185,18 @@ typedef struct {
                                        no verdict (the readings stopped) */
     int seconds_planned;
     /* 3.0 phase 9, "Find best VRAM speed" */
-    int vram_load;                  /* the step test ran GPU Burnin's VRAM pattern load: wrong values are "vram-errors" */
-    int mem_errors;                 /* the card's memory error counters (amdgpu ras/umc_err_count) rose during the step */
+    int vram_load;                  /* the step test ran GPU Burnin's VRAM pattern load: wrong values are "vram-errors"; a
+                                       pass needs one whole pass over the fill and the closing check (else "vram-incomplete") */
+    int mem_errors;                 /* the card's memory error counters (amdgpu ras/umc_err_count) rose: 1 during the step,
+                                       2 between the step before and this one (bs_ras_next) */
+    const char *mem_unclear;        /* NULL, or why the counters could not be compared (they became unreadable, appeared, or
+                                       went down: bs_ras_next): no verdict */
     double best_bw;                 /* BS_SPEED_BANDWIDTH: the best bandwidth of the steps before (GB/s; <= 0: none yet) */
     int probe_mb;                   /* ... and the bandwidth probe's buffer size they used (MiB; 0 = none yet): a step whose
                                        probe used another size cannot be compared, so it has no verdict */
+    int probe_reps;                 /* ... and its copies per timed run (0 = none yet): the same rule */
+    int value, best_value;          /* the memory clock of this step and of the best step before (MHz; 0 = not given): the
+                                       rise a faster step needs (bs_bw_need_pct) */
 } bs_step_in;
 enum { BS_SPEED_NONE, BS_SPEED_DROP, BS_SPEED_TABLE, BS_SPEED_BANDWIDTH };
 typedef struct {
@@ -196,14 +208,22 @@ typedef struct {
                                        session-unconfirmed, files-unwritable, speed-drop, no-speed, no-power,
                                        power-implausible (3.0 phase 8 triple check: power readings that do not fit the
                                        row's limit, or cover too little of the step); phase 9: vram-errors, memory-errors,
-                                       bandwidth-flat, bandwidth-fell, no-bandwidth, probe-changed */
+                                       bandwidth-flat, bandwidth-fell, no-bandwidth, probe-changed; triple check:
+                                       vram-incomplete, memory-counters-unclear */
     char detail[300];               /* plain words */
     long errors, iterations;
     double seconds, gflops;         /* the step test's own numbers (-1 = not given) */
     int hot_c, power_w, clock_mhz;  /* hottest / highest during the step (BS_NONE = not given) */
     double bw;                      /* the VRAM load's bandwidth probe: the median (GB/s; -1 = not given) */
     int probe_mb;                   /* ... its buffer size (MiB; 0 = not given) */
+    int probe_reps;                 /* ... its copies per timed run (0 = not given) */
+    long passes, fill_parts;        /* the VRAM load: whole passes over the fill, and its parts (-1 = not given) */
+    int closing;                    /* ... the closing check ran (JSON closing_check true) */
+    double need_pct;                /* BS_SPEED_BANDWIDTH: the rise this step needed over the best before (percent) */
 } bs_step_out;
+/* the rise (percent) a VRAM step at mhz needs over the best step, at best_mhz, to count as faster: BS_BW_MIN_GAIN_PCT, or a
+   quarter of the memory clock's own rise in percent when that is more (0 or unknown clocks: BS_BW_MIN_GAIN_PCT) */
+double bs_bw_need_pct(int best_mhz, int mhz);
 void bs_judge(const bs_step_in *in, bs_step_out *out);
 /* the label of a failure word, for tables ("wrong results", "GPU reset", ...) */
 const char *bs_failure_words(const char *failure);
@@ -250,6 +270,16 @@ int bs_answer_parse(const char *text, const char *run, char *typed, size_t n);
    "de: N", one per line; "Query currently inaccessible" when the driver cannot ask now). 1 = read: *sum = ue + ce + de
    (each 0 .. 10^15); 0 = not counts SRS can read (the step is not judged by them then) */
 int bs_ras_parse(const char *text, long long *sum);
+/* 3.0 phase 9 triple check: the counters across the WHOLE search (they were compared only before and after one step, and
+   only when both reads worked). bs_ras_start with the read at the search's start (ok, sum); bs_ras_next with every later
+   read (before and after each step). BS_RAS_SAME = nothing to judge (no rise; or never readable in this search - most
+   desktop cards have no counters); BS_RAS_ROSE = higher than the last good read (a failure); BS_RAS_UNCLEAR = they cannot
+   be compared (*why): unreadable after a good read, readable for the first time in the middle of the search (what came
+   before is not known), or lower than before (reset) - no verdict */
+typedef struct { int state; long long last; } bs_ras;   /* state 0 = not readable so far in this search, 1 = last is good */
+enum { BS_RAS_SAME, BS_RAS_ROSE, BS_RAS_UNCLEAR };
+void bs_ras_start(bs_ras *t, int ok, long long sum);
+int bs_ras_next(bs_ras *t, int ok, long long sum, const char **why);
 
 /* the warning shown before every search of this axis, the same in the window and on the command line (design 4.4: one
    warning for the whole search): paragraph i, *head its bold lead-in; NULL after the last */

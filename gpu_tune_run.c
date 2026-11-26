@@ -12,6 +12,7 @@
 #include "gpu_tune_run.h"
 #include "runenv.h"
 #include "burner_agree.h"
+#include "bench_gpuburn.h"
 #include "gpu_tune.h"
 #include "kmsg_watch.h"
 #include "srs.h"
@@ -466,6 +467,7 @@ typedef struct {
     double watts;                    /* the mean power draw of the step's samples (-1 = none): "Find best efficiency" */
     double bw;                       /* the bandwidth probe's median (GB/s; -1 = none): "Find best VRAM speed" */
     int probe_mb;                    /* ... its buffer size (MiB; 0 = none) */
+    int probe_reps;                  /* ... its copies per timed run (0 = none) */
 } st_rec;
 
 typedef struct {
@@ -536,7 +538,11 @@ typedef struct {
     int probe_mb;                    /* the bandwidth probe's buffer size of the first step that passed (0 = none yet) */
     int ras;                         /* the card's memory error counters can be read (amdgpu ras/umc_err_count): 1 */
     char rasp[600];                  /* ... that file */
-    double samp_bw;                  /* the running step's last pattern bandwidth in its samples (GB/s) */
+    bs_ras rast;                     /* ... across the whole search (3.0 phase 9 triple check: the last good sum) */
+    int probe_reps;                  /* the probe's copies per timed run of the first step that passed (0 = none yet): passed to
+                                        every later step (gpu-burn --probe-reps), so every step's probe is the same */
+    int vram_sent;                   /* a memory clock was sent (the first one may not be above the card's present one) */
+    int mem_c;                       /* the card's memory temperature at the start (C; -1 = it reports none) */
 } gtr_ctx;
 
 /* (3.0 phase 9: every axis named, so a new one can never fall through to the voltage offset) */
@@ -731,6 +737,7 @@ static int ras_read(gtr_ctx *x, long long *sum)
     char *t;
     int ok;
     *sum = 0;
+    if (!x->ras) ras_find(x);   /* (3.0 phase 9 triple check: counters that appear in the middle of a search are seen too) */
     if (!x->ras || !(t = slurp(x->rasp, 4096))) return 0;
     ok = bs_ras_parse(t, sum);   /* (burner_search.c, unit-tested and fuzzed) */
     free(t);
@@ -899,6 +906,14 @@ static int set_value(gtr_ctx *x, int v, char *code, size_t cn, char *msg, size_t
             snprintf(msg, mn, "the search does not send a memory clock below its start or outside the driver's range");
             return -1;
         }
+        /* 3.0 phase 9 triple check: the FIRST memory clock sent is never above the card's present one (bs_check refuses such
+           a start already; this is the second line) */
+        if (!x->vram_sent && (x->b.now == BS_NONE || v > x->b.now)) {
+            snprintf(code, cn, "out-of-search");
+            snprintf(msg, mn, "the search's first memory clock is never above the one the card had when it began");
+            return -1;
+        }
+        x->vram_sent = 1;
         w.has_mclk = 1;
         w.mclk_max_mhz = v;
     } else if (x->ax == BS_AX_VOLTAGE) {
@@ -965,6 +980,7 @@ static int step_argv(gtr_ctx *x, int seconds, char **av, char buf[][64])
     A("--backend"); A("%s", x->o->backend);
     A("--limit"); A("%d", x->o->limit_c);
     if (x->ax == BS_AX_VRAM) { A("--load"); A("vram"); }   /* 3.0 phase 9: GPU Burnin's checked VRAM pattern load and its bandwidth probe */
+    if (x->ax == BS_AX_VRAM && x->probe_reps > 0) { A("--probe-reps"); A("%d", x->probe_reps); }   /* (triple check: the same probe in every step) */
     if (!(testing() && getenv("SRS_TEST_STEP_NO_PCI") && !strcmp(getenv("SRS_TEST_STEP_NO_PCI"), "1"))) { A("--pci"); A("%s", x->pci); }
 #undef A
     av[n] = NULL;
@@ -1031,7 +1047,7 @@ static void step_line(gtr_ctx *x, int v, const char *line, char **last)
             const char *bv = tj_key(line, "gbs");
             char o4[48] = "";
             if (bv) tj_decimal(tj_ws(bv), &bw);
-            if (isfinite(bw) && bw > 0 && bw <= BS_BW_MAX_GBS) { x->samp_bw = bw; snprintf(o4, sizeof o4, ",\"bandwidth_gbs\":%.1f", bw); }
+            if (isfinite(bw) && bw > 0 && bw <= BS_BW_MAX_GBS) snprintf(o4, sizeof o4, ",\"bandwidth_gbs\":%.1f", bw);
             emit(x, "sample", ",\"value\":%d,\"step_t_s\":%.1f,\"gflops\":%.1f,\"errors\":%d%s%s%s%s", v, t, gf, e == TJ_NONE ? 0 : e,
                  oi(o1, sizeof o1, "hot_c", hc), oi(o2, sizeof o2, "power_w", pw), oi(o3, sizeof o3, "clock_mhz", ck), o4);
         }
@@ -1042,6 +1058,7 @@ static void step_line(gtr_ctx *x, int v, const char *line, char **last)
    answered "open" (the service gives a session up after 20 s without one and then puts the start values back - perhaps
    during the step, while the runner was stalled), (2) the service's reset watch was read after the step, and (3) the
    card reads the tested value (the driver's table, as sysfs shows it). 1 = confirmed; 0 = not (why says what failed) */
+static void card_values(const gtune_gpu *g, int v[GTV_N]);
 static int confirm_step(gtr_ctx *x, int v, char *why, size_t n)
 {
     gtune_status *now;
@@ -1056,7 +1073,25 @@ static int confirm_step(gtr_ctx *x, int v, char *why, size_t n)
     if (!x->svc_ok) { snprintf(why, n, "SRS's GPU service's reset watch could not be read after the step"); return 0; }
     if (!(now = calloc(1, sizeof *now))) { snprintf(why, n, "out of memory"); return 0; }
     gtune_read(now, 0);
-    if ((j = gtune_find_pci(now, x->pci)) >= 0) vo = ax_value(x->ax, &now->gpu[j]);
+    if ((j = gtune_find_pci(now, x->pci)) >= 0) {
+        int cv[GTV_N], k, own = ax_gtv(x->ax);
+        static const char *const nm[GTV_N] = { "voltage offset", "core clock offset", "highest memory clock", "power limit" };
+        static const char *const un[GTV_N] = { "mV", "MHz", "MHz", "W" };
+        vo = ax_value(x->ax, &now->gpu[j]);
+        /* 3.0 phase 9 triple check: the card's OTHER values must still be the ones it had when the search began. The driver
+           shows only its staged table, and every commit sends all of it: a value another program staged (inside SRS's
+           limits) would be committed by the next step and recorded as "checked with" the start values */
+        card_values(&now->gpu[j], cv);
+        for (k = 0; k < GTV_N && vo != GTN_NONE; k++) {
+            if (k == own || x->start_v[k] == GTN_NONE) continue;
+            if (cv[k] == x->start_v[k] || (k == GTV_POWER && cv[k] != GTN_NONE && bp_power_ok(x->start_v[k], cv[k], x->factory_w, x->max_w))) continue;
+            if (cv[k] == GTN_NONE) snprintf(why, n, "the card's %s could not be read after the step (it was %d %s when the search began)", nm[k], x->start_v[k], un[k]);
+            else snprintf(why, n, "the card's %s read %d %s after the step, not the %d %s it had when the search began: another program changed or "
+                          "staged it, and the next commit would send it to the card", nm[k], cv[k], un[k], x->start_v[k], un[k]);
+            free(now);
+            return 0;
+        }
+    }
     free(now);
     if (vo == GTN_NONE) { snprintf(why, n, "the card's %s could not be read after the step", x->a->what); return 0; }
     if (vo != v) { snprintf(why, n, "the card read %s after the step, not the tested %s", vu(x, vo), vu(x, v)); return 0; }
@@ -1070,7 +1105,8 @@ static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int f
 {
     char buf[24][64], *av[26], q2[700], *last = NULL, *lb, cwhy[300];
     size_t ll = 0, lcap = 8192;
-    int pfd[2], pid, status = 0, reaped = 0, sig = 0, ex = -1, gone = 0, termed = 0, mine = 0, others = 0, unclear = 0, skipping = 0, ras_ok0;
+    int pfd[2], pid, status = 0, reaped = 0, sig = 0, ex = -1, gone = 0, termed = 0, mine = 0, others = 0, unclear = 0, skipping = 0, ras_ok0, ras_r0, ras_r1;
+    const char *ras_why0 = NULL, *ras_why1 = NULL;
     long k0, svc_seen;
     long long ras0 = 0, ras1 = 0;
     pid_t me = getpid();
@@ -1101,8 +1137,9 @@ static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int f
     since = x->svc_last >= 0 ? x->svc_last_boot : boot_s();
     svc_seen = svc_poll(x);
     k0 = kw_count(x);
-    x->samp_bw = -1;
-    ras_ok0 = ras_read(x, &ras0);   /* (3.0 phase 9: the memory error counters before the step) */
+    /* (3.0 phase 9: the memory error counters before the step; triple check: against the last good read of the search) */
+    ras_ok0 = ras_read(x, &ras0);
+    ras_r0 = bs_ras_next(&x->rast, ras_ok0, ras0, &ras_why0);
     step_argv(x, seconds, av, buf);
     /* (test switch SRS_TEST_STEP_NOPIPE=1 with SRS_TESTING=1: as if no pipe could be made) */
     if ((testing() && getenv("SRS_TEST_STEP_NOPIPE") && !strcmp(getenv("SRS_TEST_STEP_NOPIPE"), "1") && (errno = EMFILE)) || pipe2(pfd, O_CLOEXEC)) {
@@ -1240,12 +1277,23 @@ static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int f
     in.json = last;
     if (ex == 127 && !last) { in.exit_code = 12; }   /* the step test's program could not be started */
     in.vram_load = x->ax == BS_AX_VRAM;   /* (3.0 phase 9: its wrong values are values read back from video memory) */
-    if (ras_ok0 && ras_read(x, &ras1) && ras1 > ras0) in.mem_errors = 1;   /* the memory error counters rose */
+    {   /* the memory error counters: a rise during the step, or between the step before and this one, fails it; counters that
+           cannot be compared give no verdict (bs_ras_next, unit-tested) */
+        int ok1 = ras_read(x, &ras1);
+        ras_r1 = bs_ras_next(&x->rast, ok1, ras1, &ras_why1);
+        if (ras_r1 == BS_RAS_ROSE) in.mem_errors = 1;
+        else if (ras_r0 == BS_RAS_ROSE) in.mem_errors = 2;
+        if (ras_r0 == BS_RAS_UNCLEAR) in.mem_unclear = ras_why0;
+        else if (ras_r1 == BS_RAS_UNCLEAR) in.mem_unclear = ras_why1;
+    }
     if (!final) {   /* the speed rules of the overclock, the efficiency and the VRAM search: steps only, never a final-check load */
         in.speed_rule = x->a->judge == BSJ_SPEED_DROP ? BS_SPEED_DROP : x->a->judge == BSJ_TABLE ? BS_SPEED_TABLE :
                         x->a->judge == BSJ_BANDWIDTH ? BS_SPEED_BANDWIDTH : BS_SPEED_NONE;
         in.best_bw = x->best_bw;
         in.probe_mb = x->probe_mb;
+        in.probe_reps = x->probe_reps;
+        in.value = v;
+        in.best_value = x->best_bw_v == BS_NONE ? 0 : x->best_bw_v;
         in.prev_gflops = x->prev_gf;
         in.best_gflops = x->best_gf;
         in.drop_pct = x->c.drop_pct;
@@ -1286,10 +1334,12 @@ static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int f
     s->watts = in.watts;
     s->bw = out.bw;
     s->probe_mb = out.probe_mb;
+    s->probe_reps = out.probe_reps;
     if (!final && s->verdict == BSV_PASS && x->ax == BS_AX_VRAM && out.bw > x->best_bw) {   /* the best bandwidth so far, and the probe's size */
         x->best_bw = out.bw;
         x->best_bw_v = v;
         if (!x->probe_mb) x->probe_mb = out.probe_mb;
+        if (!x->probe_reps) x->probe_reps = out.probe_reps;
     }
     if (!final && s->verdict == BSV_PASS && out.gflops > 0) { x->prev_gf = out.gflops; if (out.gflops > x->best_gf) x->best_gf = out.gflops; }
     s->gflops = out.gflops;
@@ -1300,7 +1350,7 @@ static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int f
     {
         char o1[40], o2[40], o3[40] = "", o4[64] = "";
         if (s->watts > 0) snprintf(o3, sizeof o3, ",\"watts\":%.1f", s->watts);
-        if (s->bw > 0) snprintf(o4, sizeof o4, ",\"bandwidth_gbs\":%.1f,\"probe_mb\":%d", s->bw, s->probe_mb);
+        if (s->bw > 0) snprintf(o4, sizeof o4, ",\"bandwidth_gbs\":%.1f,\"probe_mb\":%d,\"probe_reps\":%d", s->bw, s->probe_mb, s->probe_reps);
         emit(x, final ? "final_result" : "step_result",
              ",\"value\":%d,\"index\":%d,\"total\":%d,\"verdict\":\"%s\",\"failure\":\"%s\",\"detail\":%s,\"seconds\":%.0f,\"gflops\":%.1f,\"errors\":%ld%s%s%s%s",
              v, index, total, s->verdict == BSV_PASS ? "pass" : s->verdict == BSV_FAIL ? "fail" : "none", s->failure, jq(q2, sizeof q2, s->detail),
@@ -1731,7 +1781,8 @@ static int write_records(gtr_ctx *x, const char *started, const char *ending, co
         if (x->b.crash == BS_NONE) fputs("null", f); else fprintf(f, "%d", x->b.crash);
         if (x->ax == BS_AX_CLOCK) fprintf(f, ",\"suggested_cap\":%d,\"drop_percent\":%d", x->cap, x->c.drop_pct);
         if (x->ax == BS_AX_POWER) fprintf(f, ",\"origin\":%d,\"factory_power_w\":%d,\"keeps_percent\":%d", x->b.origin, x->factory_w, x->c.share_pct);
-        if (x->ax == BS_AX_VRAM) fprintf(f, ",\"load\":\"vram\",\"noise_percent\":%d,\"memory_error_counters\":%s", BS_BW_NOISE_PCT, x->ras ? "true" : "false");
+        if (x->ax == BS_AX_VRAM) fprintf(f, ",\"load\":\"vram\",\"noise_percent\":%d,\"min_gain_percent\":%.1f,\"memory_error_counters\":%s,\"memory_temperature\":%s",
+                                         BS_BW_NOISE_PCT, BS_BW_MIN_GAIN_PCT, x->ras ? "true" : "false", x->mem_c >= 0 ? "true" : "false");
         fputs(",\"values\":[", f);
         for (i = 0; i < x->nval; i++) fprintf(f, "%s%d", i ? "," : "", x->vals[i]);
         fputs("]}", f);
@@ -1746,7 +1797,7 @@ static int write_records(gtr_ctx *x, const char *started, const char *ending, co
             fprintf(f, ",\"seconds\":%.0f,\"planned_seconds\":%d,\"gflops\":%.1f,\"errors\":%ld", s->seconds, s->seconds_planned, s->gflops, s->errors);
             j_i(f, "hot_c", s->hot_c); j_i(f, "power_w", s->power_w); j_i(f, "clock_mhz", s->clock_mhz);
             if (s->watts > 0) fprintf(f, ",\"watts\":%.1f", s->watts);
-            if (s->bw > 0) fprintf(f, ",\"bandwidth_gbs\":%.1f,\"probe_mb\":%d", s->bw, s->probe_mb);
+            if (s->bw > 0) fprintf(f, ",\"bandwidth_gbs\":%.1f,\"probe_mb\":%d,\"probe_reps\":%d", s->bw, s->probe_mb, s->probe_reps);
             fputc('}', f);
         }
         fputc(']', f);
@@ -1812,6 +1863,23 @@ void gtr_opts_default(gtr_opts *o, int axis)
     bs_cfg_default(&o->c, axis);
     snprintf(o->backend, sizeof o->backend, "vulkan");
     o->limit_c = BS_DEF_LIMIT_C;
+}
+
+/* the VRAM search: a step taken back (the card gone before the next step) is not the best any more - the best bandwidth is
+   that of the steps that passed up to the new last good value (3.0 phase 9 triple check: the summary and best_mhz could
+   name the withdrawn step) */
+static void vram_best_back(gtr_ctx *x, int last_good)
+{
+    int i;
+    if (x->ax != BS_AX_VRAM) return;
+    x->best_bw = 0;
+    x->best_bw_v = BS_NONE;
+    for (i = 0; last_good != BS_NONE && i < x->nrec; i++) {
+        const st_rec *r = &x->rec[i];
+        if (r->final || r->verdict != BSV_PASS || r->value > last_good || !(r->bw > x->best_bw)) continue;
+        x->best_bw = r->bw;
+        x->best_bw_v = r->value;
+    }
 }
 
 static void card_values(const gtune_gpu *g, int v[GTV_N])
@@ -2006,6 +2074,14 @@ int gtr_search(const gtr_opts *o)
     if (x->b.suggest_floor < BP_SUGGESTED_FLOOR_MV) x->b.suggest_floor = BP_SUGGESTED_FLOOR_MV;   /* a suggestion is never deeper than -110 mV */
     }
     x->b.now = ax_value(x->ax, g);
+    x->mem_c = -1;
+    if (x->ax == BS_AX_VRAM) {   /* 3.0 phase 9 triple check: does the card report its memory's own temperature? (the plan says so) */
+        gpu_hw *hw = gpu_hw_open(x->pci);
+        gpu_sensors sn;
+        gpu_hw_read(hw, &sn);
+        if (hw && sn.mem_c >= 0) x->mem_c = (int)sn.mem_c;
+        gpu_hw_close(hw);
+    }
     if (!o->plan_only) {
         struct stat mst;
         char mp[500];
@@ -2061,6 +2137,9 @@ int gtr_search(const gtr_opts *o)
                    x->b.driver_lo, x->b.driver_hi, g->mclk_max_mhz);
             printf("  memory error counters: %s\n", x->ras ? "read before and after every step (the driver's ras/umc_err_count); a rise ends the search"
                                                             : "this card's driver offers none (most desktop cards have none)");
+            printf("  memory temperature: %s\n", x->mem_c >= 0 ? "the card reports one; GPU Burnin stops a step at the temperature limit on it too"
+                                                           : "the card reports none, so only the hotspot (or edge) is watched");
+            printf("  faster means: more than %.1f %% above the best step before (or a quarter of the memory clock's rise, if more)\n", BS_BW_MIN_GAIN_PCT);
         }
         if (x->above_note[0]) printf("  NOTE: %s\n", x->above_note);
         printf("  temperature limit: %s (a temperature stop ends the search without a verdict)\n", temp_limit(g, o->limit_c, why, sizeof why));
@@ -2192,10 +2271,16 @@ int gtr_search(const gtr_opts *o)
                    x->kwhy, x->svc_listen ? "" : " (which does not listen either!)");
     if (x->above_note[0]) say(x, "Note: %s", x->above_note);   /* (3.0 phase 8 triple check: a start limit above factory) */
     if (x->ax == BS_AX_VRAM) {   /* 3.0 phase 9: what the search changes, where it starts, and the third signal */
+        long long rs = 0;
+        int rok;
         ras_find(x);
+        rok = ras_read(x, &rs);
+        bs_ras_start(&x->rast, rok, rs);   /* (triple check: the baseline for the whole search) */
         say(x, "Only the highest memory clock is changed (never the power limit, the voltage or the core clock; not the memory timings). It "
-               "starts at the value the card has now, %d MHz: SRS cannot read the factory memory clock. Memory error counters: %s.",
-            x->b.now, x->ras ? "read before and after every step (a rise ends the search)" : "this card's driver offers none");
+               "starts at the value the card has now, %d MHz: SRS cannot read the factory memory clock. Memory error counters: %s. Memory "
+               "temperature: %s.", x->b.now, x->ras ? "read before and after every step (a rise ends the search)" : "this card's driver offers none",
+            x->mem_c >= 0 ? "the card reports one, and GPU Burnin stops a step at the temperature limit on it too" :
+                            "the card reports none, so only the hotspot (or edge) is watched");
     }
     /* the session: SRS's GPU service notes the start values and returns to them if this runner dies */
     if ((rc = gtune_session_begin(x->st, x->idx, &x->S, o->override_lact, 0))) {
@@ -2233,7 +2318,7 @@ int gtr_search(const gtr_opts *o)
             if (i) mark(x, x->vals[i - 1]);   /* the card was last set to that value and is not confirmed off it (review 3) */
             ending = "failure"; failure = "card-gone";
             first_fail = i ? x->vals[i - 1] : v;
-            if (i && have_good && last_good == x->vals[i - 1]) { have_good = i >= 2; last_good = i >= 2 ? x->vals[i - 2] : BS_NONE; }
+            if (i && have_good && last_good == x->vals[i - 1]) { have_good = i >= 2; last_good = i >= 2 ? x->vals[i - 2] : BS_NONE; vram_best_back(x, last_good); }
             break;
         }
         /* 3.0 phase 8: the pause before the first value above the suggested cap. Nothing above it is sent before the
@@ -2255,7 +2340,7 @@ int gtr_search(const gtr_opts *o)
                 if (po.verdict == BSV_FAIL) {
                     ending = "failure"; failure = s->failure;
                     /* the value the card waited on is not a good one any more (as a card gone before a step) */
-                    if (held != BS_NONE) { first_fail = held; if (have_good && last_good == held) { have_good = i >= 2; last_good = i >= 2 ? x->vals[i - 2] : BS_NONE; } }
+                    if (held != BS_NONE) { first_fail = held; if (have_good && last_good == held) { have_good = i >= 2; last_good = i >= 2 ? x->vals[i - 2] : BS_NONE; vram_best_back(x, last_good); } }
                 } else { ending = "no-verdict"; failure = s->failure; }
                 break;
             }

@@ -24,6 +24,9 @@ SCRIPT=$SRC/srs-root.sh
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
+RTMP=$(mktemp -d)   # only for the private runtime folder below (srs-root.sh is started further down)
+trap 'rm -rf "$RTMP"' EXIT
+. "$SRC/tests/private-runtime.sh" "$RTMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 
 echo "== srs-root.sh parses"
 bash -n "$SCRIPT" 2>"${TMPDIR:-/tmp}/srs-root-n.$$" && ok "bash -n srs-root.sh" || bad "bash -n: $(cat "${TMPDIR:-/tmp}/srs-root-n.$$")"
@@ -87,7 +90,7 @@ elif [ "$G" = 0 ]; then
     bad "the script is not started: its text did not pass the checks above"
 else
     T=$(mktemp -d)
-    trap 'chmod -R u+rwx "$T" 2>/dev/null; rm -rf "$T"' EXIT
+    trap 'chmod -R u+rwx "$T" 2>/dev/null; rm -rf "$T" "$RTMP"' EXIT
     H=$T/home
     mkdir -p "$H/.cache/srs/root/acpi-tables" "$H/.config/srs"
     printf 'SENTINEL dmidecode\n' >"$H/.cache/srs/root/dmidecode.txt"; printf 'SENTINEL aod\n' >"$H/.cache/srs/root/aod.bin"
@@ -173,5 +176,6 @@ else
     [ $rc = 0 ] && [ "$(stat -c %a "$O")" = 700 ] && ok "the cache folder is the user's alone (mode 700)" || bad "mode: $(stat -c %a "$O" 2>&1)"
 fi
 
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
 exit $fail

@@ -1,0 +1,1 @@
+{"tool":"srs gpu-burn","version":"3.0","result":"ended-early","exit":13,"reason":"the run was too short to read all of the filled video memory back: 9 of 22 parts checked","end":"incomplete","load":"vram","iterations":9,"errors":0,"fill_parts":22,"passes":0,"closing_check":false,"bandwidth_gbs":null}

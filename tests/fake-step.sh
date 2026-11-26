@@ -55,18 +55,28 @@
 #                        committed table), then it passes with the bandwidth G: a step that cannot be confirmed
 #   ras N                the made-up card's memory error counters (ras/umc_err_count) count N more corrected errors, then
 #                        it passes (with a rising bandwidth)
+#   (3.0 phase 9 triple check:)
+#   incomplete           exit 13 with the end word "incomplete" (too short to read every part back)
+#   nopasses             passes, but its result says 0 whole passes and no closing check
+#   reps N               passes with a probe of N copies per timed run (default 64, or the --probe-reps it was given)
+#   rasgone / rasjunk    the counters' file is removed / becomes garbage, then it passes
+#   rasdown N / rasset N the counters' corrected count becomes N (lower / any), then it passes
+#   rasinacc             the counters' file says "Query currently inaccessible", then it passes
+#   stagevo N            the made-up card's voltage offset N mV is STAGED (not committed: only pp_od_clk_voltage, not its
+#                        .committed copy), as another program would, then it passes
 # FAKE_STEP_PIDS gets this stand-in's process id (the test ends a "hang" or "gone" one itself).
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 set -u
 v=${SRS_BURNER_STEP:-?}
-secs=1 pci=0000:03:00.0 load=compute
+secs=1 pci=0000:03:00.0 load=compute reps_arg=
 args=("$@")
 for ((i = 0; i < ${#args[@]}; i++)); do
     case "${args[$i]}" in
         --seconds) secs=${args[$((i + 1))]} ;;
         --pci) pci=${args[$((i + 1))]} ;;
         --load) load=${args[$((i + 1))]} ;;
+        --probe-reps) reps_arg=${args[$((i + 1))]} ;;
     esac
 done
 [ -n "${FAKE_STEP_LOG:-}" ] && echo "$v $*" >>"$FAKE_STEP_LOG"
@@ -86,8 +96,8 @@ sample() {
 }
 result() {   # result RESULT EXIT END ERRORS REASON
     if [ "$load" = vram ]; then   # GPU Burnin's VRAM pattern load: its wrong values, the fill, the bandwidth probe
-        printf '{"tool":"srs gpu-burn","version":"test","result":"%s","exit":%s,"reason":"%s","end":"%s","backend":"vulkan","device":"Made-up GPU","pci":"%s","load":"vram","seconds":%s.0,"planned_seconds":%s,"limit_c":95,"iterations":42,"errors":%s,"gflops_avg":0.0,"pattern_gbs_avg":%s,"fill_mb":11264,"fill_parts":22,"bandwidth_gbs":%s,"probe_mb":%s,"probe_runs":7,"max":{"edge_c":63,"junction_c":77,"power_w":%s,"clock_mhz":2950},"devices":[],"kernel_watch":"on","kernel_events":[],"kernel_events_other_cards":0,"kernel_other":[]}\n' \
-            "$1" "$2" "$5" "$3" "$pci" "$secs" "$secs" "$4" "$FS_BW" "$FS_BW" "$FS_PROBE" "$FS_WMAX"
+        printf '{"tool":"srs gpu-burn","version":"test","result":"%s","exit":%s,"reason":"%s","end":"%s","backend":"vulkan","device":"Made-up GPU","pci":"%s","load":"vram","seconds":%s.0,"planned_seconds":%s,"limit_c":95,"iterations":%s,"errors":%s,"gflops_avg":0.0,"pattern_gbs_avg":%s,"fill_mb":11264,"fill_parts":22,"passes":%s,"closing_check":%s,"bandwidth_gbs":%s,"probe_mb":%s,"probe_runs":7,"probe_reps":%s,"max":{"edge_c":63,"junction_c":77,"power_w":%s,"clock_mhz":2950},"devices":[],"kernel_watch":"on","kernel_events":[],"kernel_events_other_cards":0,"kernel_other":[]}\n' \
+            "$1" "$2" "$5" "$3" "$pci" "$secs" "$secs" "$FS_ITER" "$4" "$FS_BW" "$FS_PASSES" "$FS_CLOSING" "$FS_BW" "$FS_PROBE" "$FS_REPS" "$FS_WMAX"
         return
     fi
     printf '{"tool":"srs gpu-burn","version":"test","result":"%s","exit":%s,"reason":"%s","end":"%s","backend":"vulkan","device":"Made-up GPU","pci":"%s","seconds":%s.0,"planned_seconds":%s,"precision":"fp32","limit_c":95,"iterations":42,"errors":%s,"gflops_avg":%s,"max":{"edge_c":63,"junction_c":77,"power_w":%s,"clock_mhz":2950},"devices":[],"kernel_watch":"on","kernel_events":[],"kernel_events_other_cards":0,"kernel_other":[]}\n' \
@@ -96,6 +106,7 @@ result() {   # result RESULT EXIT END ERRORS REASON
 run_load() { local t=0; sample 0.5; while [ "$t" -lt "$secs" ]; do sleep 1; t=$((t + 1)); sample "$t.0"; done; }
 FS_G=123.4 FS_W=250 FS_GA=120.5 FS_WMAX=260   # the speed and the power draw the samples and the result report
 FS_BW=null FS_PROBE=256   # the VRAM load's bandwidth: by default one that rises with the memory clock (VALUE / 2)
+FS_ITER=45 FS_PASSES=2 FS_CLOSING=true FS_REPS=${reps_arg:-64}   # ... two whole passes over 22 parts, the closing check, 64 copies per run
 case "$v" in *[!0-9]*|'') ;; *) FS_BW=$((v / 2)).5 ;; esac
 case "$act" in
     speed) FS_G=$n FS_GA=$n; [ -n "$end" ] && FS_W=$end FS_WMAX=$end; act=pass ;;   # (the highest draw = the scripted one)
@@ -103,7 +114,10 @@ case "$act" in
     nowatts) FS_W=null; act=pass ;;
     bw) FS_BW=$n; [ -n "$end" ] && FS_PROBE=$end; act=pass ;;
     nobw) FS_BW=null; act=pass ;;
+    nopasses) FS_ITER=9 FS_PASSES=0 FS_CLOSING=false; act=pass ;;
+    reps) FS_REPS=$n; act=pass ;;
 esac
+RASF=${FAKE_SYSFS_ROOT:-/nonexistent}/sys/class/drm/card0/device/ras/umc_err_count
 case "$act" in
     pass) run_load; result pass 0 completed 0 ""; exit 0 ;;
     exit)
@@ -179,6 +193,15 @@ case "$act" in
     ras)
         r=$FAKE_SYSFS_ROOT/sys/class/drm/card0/device/ras/umc_err_count
         ce=$(sed -n 's/^ce: //p' "$r"); printf 'ue: 0\nce: %s\nde: 0\n' "$((ce + n))" >|"$r"
+        run_load; result pass 0 completed 0 ""; exit 0 ;;
+    incomplete) run_load; result ended-early 13 incomplete 0 "the run was too short to read all of the filled video memory back: 9 of 22 parts checked"; exit 13 ;;
+    rasgone) rm -f "$RASF"; run_load; result pass 0 completed 0 ""; exit 0 ;;
+    rasjunk) printf 'garbage\n' >|"$RASF"; run_load; result pass 0 completed 0 ""; exit 0 ;;
+    rasdown|rasset) mkdir -p "$(dirname "$RASF")"; printf 'ue: 0\nce: %s\nde: 0\n' "$n" >|"$RASF"; run_load; result pass 0 completed 0 ""; exit 0 ;;
+    rasinacc) printf 'Query currently inaccessible\n' >|"$RASF"; run_load; result pass 0 completed 0 ""; exit 0 ;;
+    stagevo)
+        f=$FAKE_SYSFS_ROOT/sys/class/drm/card0/device/pp_od_clk_voltage
+        [ -f "$f" ] && sed -i "/^OD_VDDGFX_OFFSET:/{n;s/.*/${n}mV/}" "$f"
         run_load; result pass 0 completed 0 ""; exit 0 ;;
     capmin) printf '%s000000\n' "$n" >|"$FAKE_SYSFS_ROOT/sys/class/drm/card0/device/hwmon/hwmon4/power1_cap_min"; run_load; result pass 0 completed 0 ""; exit 0 ;;
     rostate) chmod 500 "$XDG_STATE_HOME/srs"; run_load; result pass 0 completed 0 ""; exit 0 ;;

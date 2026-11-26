@@ -17,7 +17,7 @@
 # folder, with FAKE-SYSFS.SO preloaded (a made-up amdgpu that records every write; a write-open of a REAL /sys,
 # /proc/sys or /dev path is refused and logged as BLOCKED, and the test fails on it). The runner reads the card from
 # the made-up /sys, talks only to the test socket and reads the kernel log only from a made-up file. The scripted step
-# test loads NOTHING: no GPU and no CPU load of any kind. Throw-away HOME and XDG folders. Runs as the normal user;
+# test loads NOTHING: no GPU and no CPU load of any kind. Throw-away HOME and XDG folders, and a private runtime folder (tests/private-runtime.sh). Runs as the normal user;
 # helper processes are ended by their own PID only.
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
@@ -51,6 +51,7 @@ sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2" 2>/dev/null; }
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
 export XDG_RUNTIME_DIR=$TMP/runtime
 mkdir -p "$XDG_CONFIG_HOME/srs" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+. "$HERE/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 printf '[SRSDEF]\nGPU Tuning Agreement=1, 2026-11-25\n' >| "$XDG_CONFIG_HOME/srs/SRSDEF.ini"
 RUNS=$XDG_STATE_HOME/srs/burner-runs
 RESULTS=$XDG_DATA_HOME/srs/burner-results
@@ -737,5 +738,6 @@ cat "$LOG" >>"$TMP/all-writes.log"
 ! grep -q BLOCKED "$TMP/all-writes.log" && ok "no write to a real /sys, /proc/sys or /dev path was attempted" || { bad "BLOCKED writes"; grep BLOCKED "$TMP/all-writes.log" | head -3; }
 [ ! -e /run/srs-burnerd.sock ] || ok "(a real service socket exists on this PC; it was not used: SRS_BURNERD_SOCKET points at the test's)"
 
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "burner-find-test: all ok" || echo "burner-find-test: FAILED"
 exit $fail

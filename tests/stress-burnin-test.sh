@@ -8,7 +8,7 @@
 # SAFETY: Vulkan sees only lavapipe (Mesa's software renderer) on 1 thread with 64 x 64 matrices, SRS_GPU_SOFTWARE_ONLY=1
 # refuses anything else, the HIP / CUDA / OpenCL libraries point at files that do not exist, and every run is traced with
 # LD_DEBUG=libs: the test FAILS if a real GPU library (radv, amdgpu, HIP, CUDA, OpenCL) is loaded. The CPU part uses ONE CPU
-# for at most 3 seconds (SRS_TEST_MAXSECS). HOME and XDG_* are a throw-away folder. The GUI part runs on its own Xvfb display.
+# for at most 3 seconds (SRS_TEST_MAXSECS). HOME and XDG_* are a throw-away folder, with a private runtime folder (tests/private-runtime.sh). The GUI part runs on its own Xvfb display.
 set -u
 GUI=${1:-}
 [ -x "$GUI" ] || { echo "usage: $0 SRS-GUI"; exit 2; }
@@ -17,6 +17,7 @@ TMP=$(mktemp -d)
 cleanup() { [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null; rm -rf "$TMP"; }
 trap cleanup EXIT
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
+. "$(dirname "$0")/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 mkdir -p "$HOME" "$XDG_CONFIG_HOME/srs"
 printf '[SRSDEF]\nAccepted Load Test Terms=1\n' >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"   # the terms have their own test (load-terms-test.sh)
 LVP=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
@@ -96,5 +97,6 @@ if command -v Xvfb >/dev/null && command -v xwininfo >/dev/null; then
     guard "$TMP/ld-both"
 else echo "  skip  no Xvfb / xwininfo"; fi
 
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
 exit $fail

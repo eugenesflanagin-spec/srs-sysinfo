@@ -19,6 +19,7 @@ BIN=${1:-$SRC/dist/native/sysreport-search}
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
+. "$SRC/tests/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 mkdir -p "$HOME"
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
@@ -189,4 +190,5 @@ if [ -x "$BIN" ] && "$BIN" net --help >/dev/null 2>&1; then
 else
     echo "== CLI: skipped ($BIN has no net command yet)"
 fi
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 exit $fail

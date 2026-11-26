@@ -18,6 +18,7 @@ BIN=${1:-}
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
+. "$SRC/tests/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 ROOT=$HOME/.cache/srs/root
 mkdir -p "$ROOT" "$TMP/gen" "$TMP/rsmu" "$TMP/spd"
 fail=0
@@ -148,5 +149,6 @@ if [ "$VENDOR" = AuthenticAMD ]; then
 fi
 ! grep -qiE 'segmentation|core dumped|abort' <<<"$OUT" && ok "no crash" || bad "crash"
 
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
 exit $fail

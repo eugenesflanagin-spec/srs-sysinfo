@@ -6,6 +6,7 @@
 #endif
 #include "gpu_backend.h"
 #include "gpu_vk.h"
+#include "gpuburn_vram.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -21,7 +22,6 @@
    level cache, so a part is read back from the memory chips, not from a cache), at most 64 of them */
 #define VRAM_PART_MAX ((size_t)512 << 20)
 #define VRAM_PARTS 64
-#define VRAM_FREE_PCT 70
 
 struct gb_ctx {
     gvk_dev g;
@@ -39,6 +39,7 @@ struct gb_ctx {
     gvk_buf vp[VRAM_PARTS];
     vki_DescriptorSet vs[VRAM_PARTS];
     uint32_t vseed[VRAM_PARTS], vmode[VRAM_PARTS];
+    unsigned vchecks[VRAM_PARTS];     /* how often each part was read back (the test switch picks the pass by it) */
     int nparts, vnext, vwrong_test;   /* vwrong_test: the test switch's wrong values, put in once */
     size_t part;
 };
@@ -307,20 +308,14 @@ static int prep_xfer(gb_ctx *c, int kind, size_t bytes, double *work, unsigned *
     return GBP_OK;
 }
 
-/* GK_VRAM: the pattern of word w (the same function as pat() in shaders/gpu/vram_pat.comp), for the test switch below */
-static uint32_t vram_pat(uint32_t w, uint32_t seed, uint32_t mode)
-{
-    if (mode == 0) return w * 2654435761u + seed;
-    if (mode == 1) return ~(w * 2654435761u + seed);
-    if (mode == 2) return ((w ^ seed) & 1u) ? 0xAAAAAAAAu : 0x55555555u;
-    return 1u << ((w + seed) & 31u);
-}
 static uint32_t vram_groups(gb_ctx *c, size_t bytes)
 {
     uint32_t g = clamp_groups(c, (uint32_t)(bytes / 16 / 64 < 8192 ? bytes / 16 / 64 : 8192));
     if (c->g.info.dtype == GPU_CPU && g > 16) g = 16;
     return g ? g : 1;
 }
+/* one pass over part k: check 0 = write its first pattern (the fill), 1 = compare it with its pattern and write the next
+   one, 2 = compare only (the closing check: nothing written, the part keeps its pattern) */
 static void vram_pass(gb_ctx *c, int k, int check)
 {
     uint32_t pc[8];
@@ -328,10 +323,11 @@ static void vram_pass(gb_ctx *c, int k, int check)
     pc[1] = (uint32_t)((size_t)k * (c->part / 4));   /* the part's first word over the whole fill (wraps past 16 GiB: a pattern input only) */
     pc[2] = c->vseed[k];
     pc[3] = c->vmode[k];
-    if (check) {   /* the next pattern of this part */
-        c->vseed[k] = c->vseed[k] * 1664525u + 1013904223u;
+    if (check == 1) {   /* the next pattern of this part */
+        c->vseed[k] = gb_vram_next_seed(c->vseed[k]);
         c->vmode[k] = (c->vmode[k] + 1u) & 3u;
     }
+    if (check) c->vchecks[k]++;
     pc[4] = c->vseed[k];
     pc[5] = c->vmode[k];
     pc[6] = (uint32_t)check;
@@ -344,22 +340,23 @@ static int prep_vram(gb_ctx *c, size_t want, double *work, unsigned *maxreps)
     double s, fr = 0, hp = 0;
     size_t part, total;
     int rc, i, n;
-    {   /* most of the free video memory: 70 % of what the driver reports free, else half of the video memory. Worked out in
-           double and clamped before it becomes a size_t (3.0 phase 9: on a 32-bit build a size of several GB overflows) */
-        double w = (double)want, cap = (double)VRAM_PARTS * (double)VRAM_PART_MAX;
+    {   /* most of the free video memory (gpuburn_vram.h gb_vram_fill_bytes, unit-tested): a graphics card 70 % of what the
+           driver reports free, else half of the video memory; an integrated GPU or another kind of device at most
+           GB_VRAM_SMALL_MB (3.0 phase 9 triple check: its "video memory" is the PC's RAM). Worked out in double and
+           clamped before it becomes a size_t (3.0 phase 9: on a 32-bit build a size of several GB overflows) */
+        double w, cap = (double)VRAM_PARTS * (double)VRAM_PART_MAX;
+        const char *fw;
         int have = gvk_vram_free(&c->g, &fr, &hp);   /* (asked also when the size is given: the query itself is exercised) */
         if (sizeof(size_t) < 8 && cap > (double)(SIZE_MAX / 2)) cap = (double)(SIZE_MAX / 2);
-        if (!want) {
-            if (have && !(fr > 0)) { snprintf(c->err, sizeof c->err, "the driver reports no free video memory"); return GBP_UNSUPPORTED; }
-            w = have ? fr * VRAM_FREE_PCT / 100.0 : hp / 2;
-        }
-        if (!(w > 0)) w = 0;
-        if (w > cap) w = cap;
+        w = gb_vram_fill_bytes(c->g.info.dtype == GPU_DISCRETE, have, fr, hp, (double)want, cap, &fw);
+        if (!(w > 0)) { snprintf(c->err, sizeof c->err, "%s", fw); return GBP_UNSUPPORTED; }
         want = (size_t)w;
     }
-    want = want / 16384 * 16384;
-    if (want < 16384) { snprintf(c->err, sizeof c->err, "the driver reports no video memory to fill"); return GBP_UNSUPPORTED; }
     part = VRAM_PART_MAX;
+    /* test switch (SRS_TESTING=1 on a software renderer only): SRS_TEST_VRAM_PART_KB=K cuts the fill into parts of K KiB
+       (a multiple of 16), so a small fill has several parts */
+    if (c->g.info.dtype == GPU_CPU && getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1") && getenv("SRS_TEST_VRAM_PART_KB") &&
+        atoi(getenv("SRS_TEST_VRAM_PART_KB")) >= 16) part = (size_t)atoi(getenv("SRS_TEST_VRAM_PART_KB")) / 16 * 16 * 1024;
     if (part > c->g.max_storage) part = (size_t)c->g.max_storage / 16384 * 16384;
     if (want / part >= VRAM_PARTS) part = (want / VRAM_PARTS + 16383) / 16384 * 16384;   /* very much memory: larger parts */
     if (part > c->g.max_storage) part = (size_t)c->g.max_storage / 16384 * 16384;
@@ -378,15 +375,20 @@ static int prep_vram(gb_ctx *c, size_t want, double *work, unsigned *maxreps)
         c->nparts = i + 1;
         b2[0] = &c->vp[i]; b2[1] = &c->cnt;
         if ((rc = new_set(c, &c->vs[i], b2, 2))) return rc;
-        c->vseed[i] = MEM_SEED ^ ((uint32_t)i * 0x9E3779B9u);
-        c->vmode[i] = (uint32_t)i & 3u;
+        c->vseed[i] = gb_vram_first_seed(i, MEM_SEED);
+        c->vmode[i] = gb_vram_first_mode(i);
+        c->vchecks[i] = 0;
     }
     if (!c->nparts) { snprintf(c->err, sizeof c->err, "%s", c->g.err[0] ? c->g.err : "no video memory could be had"); return GBP_ERROR; }
     total = (size_t)c->nparts * part;
     c->bytes = total;
-    if ((rc = begin(c))) return rc;   /* the first fill: every part gets its first pattern */
-    for (i = 0; i < c->nparts; i++) vram_pass(c, i, 0);
-    if ((rc = shot(c, &s))) return rc;
+    /* the first fill: every part gets its first pattern, one submission per part (3.0 phase 9 triple check: one submission
+       of up to 64 parts could take seconds under the 5 s watchdog and hold up the desktop) */
+    for (i = 0; i < c->nparts; i++) {
+        if ((rc = begin(c))) return rc;
+        vram_pass(c, i, 0);
+        if ((rc = shot(c, &s))) return rc;
+    }
     c->vnext = 0;
     *work = 2.0 * (double)part;
     *maxreps = (unsigned)c->nparts;
@@ -424,7 +426,7 @@ static int vk_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double 
     switch (kind) {
     case GK_GEMM: rc = prep_gemm(c, prec, variant == GV_FAST, n, work, maxreps); break;
     case GK_FMA: rc = prep_fma(c, prec, n, work, maxreps); break;
-    case GK_COPY: rc = prep_copy(c, n, work, maxreps); break;
+    case GK_COPY: case GK_PROBE: rc = prep_copy(c, n, work, maxreps); break;
     case GK_UPLOAD: case GK_DOWNLOAD: rc = prep_xfer(c, kind, n, work, maxreps); break;
     case GK_LATENCY: rc = prep_lat(c, work, maxreps); break;
     case GK_VRAM: rc = prep_vram(c, n, work, maxreps); break;
@@ -503,7 +505,7 @@ static int vk_run(gb_ctx *c, unsigned reps, double *secs, long *wrong)
         }
         return GBP_OK;
     }
-    case GK_COPY: {
+    case GK_COPY: case GK_PROBE: {
         uint32_t pc[8] = { (uint32_t)(c->bytes / 16) };
         if ((rc = begin(c))) return rc;
         gvk_fill(&c->g, &c->cnt, 0);
@@ -511,6 +513,14 @@ static int vk_run(gb_ctx *c, unsigned reps, double *secs, long *wrong)
         for (i = 0; i < reps; i++) {
             gvk_dispatch(&c->g, c->p2, c->s2, pc, sizeof pc, c->groups);
             gvk_barrier(&c->g);
+        }
+        if (c->kind == GK_PROBE) {   /* the VRAM load's probe: only the copies are timed; the compare is a submission of its own */
+            double s2;
+            if ((rc = shot(c, secs))) return rc;
+            if ((rc = begin(c))) return rc;
+            cmp_dispatch(c, c->s3, c->words);
+            if ((rc = shot(c, &s2))) return rc;
+            return read_count(c, wrong);
         }
         cmp_dispatch(c, c->s3, c->words);   /* source against destination, not timed apart: tiny next to reps copies */
         if ((rc = shot(c, secs))) return rc;
@@ -536,25 +546,36 @@ static int vk_run(gb_ctx *c, unsigned reps, double *secs, long *wrong)
         return GBP_OK;
     }
     case GK_VRAM: {
+        int only = (reps & GB_VRAM_CHECK_ONLY) != 0;
+        const char *tw = getenv("SRS_TEST_VRAM_WRONG");
+        reps &= ~GB_VRAM_CHECK_ONLY;
         if ((rc = begin(c))) return rc;
         gvk_fill(&c->g, &c->cnt, 0);
         gvk_barrier(&c->g);
-        /* test switch (SRS_TESTING=1 on a software renderer only): SRS_TEST_VRAM_WRONG=N puts N known wrong values into
-           the part that is checked next, once - the check must count exactly N */
-        if (!c->vwrong_test && c->g.info.dtype == GPU_CPU && getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1") &&
-            getenv("SRS_TEST_VRAM_WRONG") && atoi(getenv("SRS_TEST_VRAM_WRONG")) > 0) {
-            int nw = atoi(getenv("SRS_TEST_VRAM_WRONG")), j, k = c->vnext % c->nparts;
+        /* test switch (SRS_TESTING=1 on a software renderer only): SRS_TEST_VRAM_WRONG=N puts N known wrong values (the
+           inverse of the pattern there) into one part, once - the check must count exactly N. Which part, words and pass
+           (3.0 phase 9 triple check: not only part 0 and its first mode): SRS_TEST_VRAM_WRONG_PART=K (default: the part
+           checked next), SRS_TEST_VRAM_WRONG_WORD=W (the first word in that part, default 13; the others 1024 words apart,
+           wrapped inside the part), SRS_TEST_VRAM_WRONG_PASS=P (once the part was read back P times; default: before its next
+           read-back; "closing" = before the closing check only) */
+        if (!c->vwrong_test && c->g.info.dtype == GPU_CPU && getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1") && tw && atoi(tw) > 0) {
+            const char *tp = getenv("SRS_TEST_VRAM_WRONG_PART"), *tws = getenv("SRS_TEST_VRAM_WRONG_WORD"), *tps = getenv("SRS_TEST_VRAM_WRONG_PASS");
+            int nw = atoi(tw), j, k = tp && *tp ? atoi(tp) : c->vnext % c->nparts, closing = tps && !strcmp(tps, "closing");
+            unsigned want = tps && *tps && !closing ? (unsigned)atoi(tps) : 0;
+            size_t w0 = tws && *tws ? (size_t)strtoul(tws, NULL, 10) : 13, words = c->part / 4;
+            /* the part is due among the next reps, at the asked pass */
+            int due = k >= 0 && k < c->nparts && (closing ? only : !only) && (tps && *tps && !closing ? c->vchecks[k] == want : 1) &&
+                      (unsigned)((k - c->vnext + c->nparts) % c->nparts) < reps;
             if (nw > 16) nw = 16;
-            for (j = 0; j < nw; j++) {
-                size_t off = ((size_t)j * 4096 + 52) % c->part / 4 * 4;
-                uint32_t w = (uint32_t)((size_t)k * (c->part / 4) + off / 4);
-                gvk_fill_at(&c->g, &c->vp[k], off, 4, ~vram_pat(w, c->vseed[k], c->vmode[k]));
+            for (j = 0; due && j < nw; j++) {
+                size_t wi = (w0 + (size_t)j * 1024) % words;
+                uint32_t w = (uint32_t)((size_t)k * words + wi);
+                gvk_fill_at(&c->g, &c->vp[k], wi * 4, 4, ~gb_vram_pat(w, c->vseed[k], c->vmode[k]));
             }
-            c->vwrong_test = 1;
-            gvk_barrier(&c->g);
+            if (due) { c->vwrong_test = 1; gvk_barrier(&c->g); }
         }
         for (i = 0; i < reps; i++) {
-            vram_pass(c, c->vnext, 1);
+            vram_pass(c, c->vnext, only ? 2 : 1);
             c->vnext = (c->vnext + 1) % c->nparts;
             gvk_barrier(&c->g);
         }

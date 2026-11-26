@@ -15,6 +15,7 @@ TMP=$(mktemp -d)
 cleanup() { [ -n "${G:-}" ] && kill "$G" 2>/dev/null; [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null; rm -rf "$TMP"; }
 trap cleanup EXIT
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
+. "$(dirname "$0")/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 mkdir -p "$XDG_CONFIG_HOME/srs"
 printf '[SRSDEF]\nTheme=Light\n[Tabs]\nLineup=Expert\nLayout=side\n' >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
 fail=0
@@ -55,5 +56,6 @@ if grep -q "Stopped before the end" "$HOME/.cache/srs/bench-benchmark.txt" 2>/de
     grep -q "Total (partial)" "$HOME/.cache/srs/bench-benchmark.txt" && ok "CPU Benchmark: the Total of a Stopped run says (partial)" \
         || bad "CPU Benchmark: Total not marked partial"
 fi
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "bench-stop-test: all passed" || echo "bench-stop-test: SOME FAILED"
 exit $fail

@@ -12,7 +12,7 @@
 # SAFETY: as tests/burner-profile-test.sh (made-up /sys, the service's test build on a scratch socket with the recording
 # made-up driver, made-up LACT and Tux Burner files in the throw-away HOME / made-up root). The window runs on Xvfb (its
 # own free display, -displayfd) on a PRIVATE D-Bus bus that activates no service (private-bus.sh), with a private
-# runtime folder, throw-away HOME and XDG folders, no portal, no Wayland. Before and after every window the test checks
+# runtime folder (tests/private-runtime.sh), throw-away HOME and XDG folders, no portal, no Wayland. Before and after every window the test checks
 # that no new gvfsd*, xdg-*portal*, kwalletd* or gnome-keyring* process of this user appeared and that the mounts under
 # /run/user/UID did not change; it stops on any leak. Helper processes are ended by their own PID only.
 #
@@ -62,6 +62,7 @@ export XDG_RUNTIME_DIR=$TMP/runtime GTK_USE_PORTAL=0 GIO_USE_VFS=local
 unset WAYLAND_DISPLAY
 mkdir -p "$XDG_CONFIG_HOME/srs" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
 [ "$XDG_RUNTIME_DIR" = "/run/user/$ME" ] && { echo "ABORT: the runtime folder would be the real one"; exit 2; }
+. "$(dirname "$0")/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 printf '[SRSDEF]\nTheme=Light\nGPU Tuning Agreement=1, 2026-11-25\n[Tabs]\nLineup=Expert\n' >| "$XDG_CONFIG_HOME/srs/SRSDEF.ini"
 
 # ---------------------------------------------------------------- the made-up card and the service's test build
@@ -325,5 +326,6 @@ else echo "  skip  OCR (no tesseract)"; fi
 if [ -n "${SRS_SHOT_DIR:-}" ]; then cp "$SHOTS"/*.png "$SRS_SHOT_DIR"/ && ok "screenshots copied to $SRS_SHOT_DIR"; fi
 grep -q "AddressSanitizer\|runtime error" "$TMP/daemon.log" && bad "the service's test build reported a sanitizer error" || ok "no sanitizer report from the service"
 leakcheck "at the end"
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
 exit $fail

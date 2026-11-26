@@ -341,7 +341,8 @@ static void refresh(sgui *S)
         if (g->mclk_min_mhz != GTN_NONE && g->mclk_min_mhz > lo) lo = g->mclk_min_mhz;
         if (lo > hi) lo = hi;
         gtk_spin_button_set_range(GTK_SPIN_BUTTON(S->o_to), lo, hi);
-        gtk_spin_button_set_range(GTK_SPIN_BUTTON(S->o_start), lo, hi);
+        /* 3.0 phase 9 triple check: the first memory clock never above the one the card has now (the runner refuses it too) */
+        gtk_spin_button_set_range(GTK_SPIN_BUTTON(S->o_start), lo, g->mclk_max_mhz >= lo && g->mclk_max_mhz <= hi ? g->mclk_max_mhz : lo);
         if (!S->ranged) {
             S->ranged = 1;
             gtk_spin_button_set_value(GTK_SPIN_BUTTON(S->o_start), g->mclk_max_mhz >= lo && g->mclk_max_mhz <= hi ? g->mclk_max_mhz : lo);
@@ -549,7 +550,10 @@ static void on_event(sgui *S, const bs_event *e)
         } else if (e->have_suggestion && S->ax == BS_AX_VRAM) {
             int k, best = -1;
             char bb[80] = "";
-            for (k = 0; k < S->nhill; k++) if (S->hill_ok[k] && (best < 0 || S->hill_bw[k] > S->hill_bw[best])) best = k;
+            /* the runner's best is its last good value (every pass beats the best before it); else the highest, the later of two
+               that round alike (3.0 phase 9 triple check: two passes of the same rounded bandwidth named the suggestion itself) */
+            for (k = 0; k < S->nhill; k++) if (S->hill_ok[k] && e->have_good && S->hill_v[k] == e->last_good) best = k;
+            if (best < 0) for (k = 0; k < S->nhill; k++) if (S->hill_ok[k] && (best < 0 || S->hill_bw[k] >= S->hill_bw[best])) best = k;
             if (best >= 0) snprintf(bb, sizeof bb, " Best bandwidth: %.1f GB/s at %s.", S->hill_bw[best], sv(S->ax, v2, sizeof v2, S->hill_v[best]));
             snprintf(t, sizeof t, "Suggested: memory clock %s (%s), one step below the step with the best bandwidth.%s\nSRS keeps this result: on "
                      "the Profiles page, Import a search result... saves it as a profile (only this value), which you can apply, use at "
@@ -1068,6 +1072,16 @@ static void tdump(sgui *S)
         rows++;
     }
     fprintf(g_slog, "history rows: %d\n", rows);
+    {   /* 3.0 phase 9 triple check: the window's width (the test keeps it at most 1600 pixels, also on a result page) */
+        GtkWidget *top = gtk_widget_get_toplevel(S->page);
+        int mn = 0, nat = 0, w = 0, h = 0;
+        if (top && gtk_widget_is_toplevel(top)) {
+            while (gtk_events_pending()) gtk_main_iteration();
+            gtk_widget_get_preferred_width(top, &mn, &nat);
+            if (GTK_IS_WINDOW(top)) gtk_window_get_size(GTK_WINDOW(top), &w, &h);
+        }
+        fprintf(g_slog, "window width: %d (smallest %d, natural %d)\n", w, mn, nat);
+    }
 }
 static void tdump_w(GtkWidget *w, gpointer d)
 {
@@ -1262,6 +1276,14 @@ GtkWidget *gtune_search_new(GtkWidget *tool, int axis)
     h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
     S->steps = gtk_list_store_new(SC_N, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING);
     tv = tview(S->steps, scols, SC_N);
+    {   /* 3.0 phase 9 triple check: the Result column gives way (ellipsized at 300 pixels), so a long "ENDS HERE: ..." row
+           does not push the Speed (bandwidth) column out of sight; the whole text is in the result and the records */
+        GtkTreeViewColumn *rc = gtk_tree_view_get_column(GTK_TREE_VIEW(tv), SC_RESULT);
+        GList *cells = rc ? gtk_cell_layout_get_cells(GTK_CELL_LAYOUT(rc)) : NULL;
+        if (cells) g_object_set(cells->data, "ellipsize", PANGO_ELLIPSIZE_END, NULL);
+        g_list_free(cells);
+        if (rc) { gtk_tree_view_column_set_max_width(rc, 300); gtk_tree_view_column_set_expand(rc, TRUE); }
+    }
     s2 = gtk_scrolled_window_new(NULL, NULL);
     gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(s2), 220);
     gtk_scrolled_window_set_min_content_width(GTK_SCROLLED_WINDOW(s2), 520);
@@ -1344,8 +1366,8 @@ GtkWidget *gtune_search_new(GtkWidget *tool, int axis)
         S->o_start = sp(1, 2000, 5, 1, "The first (highest) power limit tested: never above the limit the card has now, never above its factory limit.");
         S->o_to = sp(1, 2000, 5, 1, "The last (lowest) power limit tested: not below the card's own lowest power limit.");
     } else if (S->ax == BS_AX_VRAM) {
-        S->o_start = sp(1, 5000, 25, 1, "The first memory clock tested: the one the card has now. SRS cannot read the factory memory clock; if "
-                                        "another program raised it, go back to factory settings first.");
+        S->o_start = sp(1, 5000, 25, 1, "The first memory clock tested: the one the card has now, or lower - never higher. SRS cannot read the "
+                                        "factory memory clock; if another program raised it, go back to factory settings first.");
         S->o_to = sp(1, 5000, 25, 1, "The last memory clock the search may reach: at most the driver's highest.");
     } else {
     S->o_start = sp(-100, 0, 10, 0, "The first value tested (0 = factory).");

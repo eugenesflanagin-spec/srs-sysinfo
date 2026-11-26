@@ -15,7 +15,7 @@
 # only to the test socket, and reads the kernel log only from a made-up file (SRS_TEST_KMSG). The scripted step test
 # loads nothing. The lavapipe chain: Vulkan sees ONLY lavapipe (Mesa's CPU renderer: VK_ICD_FILENAMES), at most 2
 # threads (LP_NUM_THREADS=2), nice 19, 3 steps of 2 s, 64 x 64 matrices, and SRS_GPU_SOFTWARE_ONLY=1 refuses
-# anything else; every other GPU runtime points at a file that does not exist. Throw-away HOME and XDG folders. Runs
+# anything else; every other GPU runtime points at a file that does not exist. Throw-away HOME and XDG folders, and a private runtime folder (tests/private-runtime.sh). Runs
 # as the normal user; helper processes are ended by their own PID only.
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
@@ -49,6 +49,7 @@ d = json.loads(open(sys.argv[1], "rb").read().decode("utf-8", "strict"))
 sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2" 2>/dev/null; }
 
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
+. "$HERE/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 mkdir -p "$XDG_CONFIG_HOME/srs" "$XDG_STATE_HOME"
 printf '[SRSDEF]\nGPU Tuning Agreement=1, 2026-11-25\n' >| "$XDG_CONFIG_HOME/srs/SRSDEF.ini"
 RUNS=$XDG_STATE_HOME/srs/burner-runs
@@ -729,4 +730,5 @@ echo "== safety net"
 cat "$LOG" >>"$TMP/all-writes.log"
 grep -q BLOCKED "$TMP/all-writes.log" && bad "a write to a REAL /sys, /proc/sys or /dev path was attempted" || ok "no write ever reached a real /sys, /proc/sys or /dev path"
 grep -q 'power1_cap' "$TMP/all-writes.log" && bad "the power limit was written by a search" || ok "no search ever wrote the power limit"
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 exit $fail

@@ -19,7 +19,7 @@
 # SAFETY: no GPU, no real service, no LACT. A made-up /sys, /proc and /run (SRS_TEST_SYSFS_ROOT) with a made-up card
 # (PCI 0000:0c:00.0, ids 1002:7550 / 1234:5678, named "Made-Up Radeon RX Test"); the service is the stand-in or the TEST
 # build on a socket in this test's scratch folder (SRS_TESTING=1); LACT's command is a stand-in script named lact first
-# on PATH (SRS runs no lact that is installed on the system in a test; /usr/bin/lact is never run). Throw-away HOME and XDG folders; a private runtime folder (mode 700; the test stops if it would
+# on PATH (SRS runs no lact that is installed on the system in a test; /usr/bin/lact is never run). Throw-away HOME and XDG folders; a private runtime folder (tests/private-runtime.sh; mode 700; the test stops if it would
 # be the real /run/user/UID); a private D-Bus bus; no portal (GTK_USE_PORTAL=0, GIO_USE_VFS=local), no Wayland.
 # Helper processes are ended by their own PID only.
 #
@@ -55,6 +55,7 @@ unset WAYLAND_DISPLAY
 mkdir -p "$HOME" "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/srs"
 chmod 700 "$XDG_RUNTIME_DIR"
 [ "$XDG_RUNTIME_DIR" = "/run/user/$(id -u)" ] && { echo "ABORT: the runtime folder would be the real one"; exit 2; }
+. "$HERE/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
@@ -982,5 +983,6 @@ EOF
     if [ -n "${SRS_SHOT_DIR:-}" ]; then cp "$SHOTS"/*.png "$SRS_SHOT_DIR"/ && ok "screenshots copied to $SRS_SHOT_DIR ($(command ls "$SHOTS" | wc -l))"; fi
 else echo "  skip  GUI part (pass SRS-GUI; needs Xvfb)"; fi
 
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
 exit $fail

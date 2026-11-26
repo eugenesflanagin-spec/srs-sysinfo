@@ -7,7 +7,7 @@
 #
 # SAFETY: everything runs on a PRIVATE session bus (dbus-run-session) with a fake tray (tests/fake-sniwatcher.py);
 # DBUS_SESSION_BUS_ADDRESS, DISPLAY and WAYLAND_DISPLAY are unset first, so no icon ever reaches the real desktop.
-# The machine is synthetic (SRS_TEST_TRAY_FEED=sine: no /proc sampling, no GPU opened). Throw-away HOME and XDG dirs.
+# The machine is synthetic (SRS_TEST_TRAY_FEED=sine: no /proc sampling, no GPU opened). Throw-away HOME and XDG dirs, and a private runtime folder (tests/private-runtime.sh).
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=$(cd "$HERE/.." && pwd)
@@ -27,6 +27,7 @@ mkdir -m 700 "$RT/runtime" "$RT/config" "$RT/cache" "$RT/data"
 export XDG_RUNTIME_DIR=$RT/runtime XDG_CONFIG_HOME=$RT/config XDG_CACHE_HOME=$RT/cache XDG_DATA_HOME=$RT/data
 export GTK_USE_PORTAL=0 GIO_USE_VFS=local
 [ "$XDG_RUNTIME_DIR" != "/run/user/$(id -u)" ] || { echo "refusing to run on a private bus with the real runtime dir"; exit 2; }
+. "$HERE/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
@@ -208,5 +209,6 @@ else
 fi
 [ -n "${SRS_TEST_KEEP:-}" ] && cp -r "$TMP/normal" "$SRS_TEST_KEEP/perf-tray-normal" 2>/dev/null
 
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "perf-tray-test: all passed" || echo "perf-tray-test: FAILED"
 exit $fail

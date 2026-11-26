@@ -48,6 +48,7 @@ sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2" 2>/dev/null; }
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
 export XDG_RUNTIME_DIR=$TMP/runtime
 mkdir -p "$XDG_CONFIG_HOME/srs" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+. "$HERE/private-runtime.sh" "$TMP"   # (3.0 phase 9 triple check: and a check that the real /run/user/UID/srs is not touched)
 printf '[SRSDEF]\nGPU Tuning Agreement=1, 2026-11-25\n' >| "$XDG_CONFIG_HOME/srs/SRSDEF.ini"
 RUNS=$XDG_STATE_HOME/srs/burner-runs
 RESULTS=$XDG_DATA_HOME/srs/burner-results
@@ -60,8 +61,9 @@ LOG=$TMP/writes.log
 UEV=$TMP/uevents
 KMSG=$TMP/kmsg
 LIM=$TMP/etc/srs-burner/limits.conf
-fixture() {   # fixture [MCLK] [RAS]   the card at 0 mV, 0 MHz, MCLK MHz (default 1375; range 97 .. 1500), 290 W of 212 .. 374 (factory 304);
-              # RAS = "ce N": the card has memory error counters (ras/umc_err_count) with N corrected errors
+fixture() {   # fixture [MCLK] [RAS] [MEMT]   the card at 0 mV, 0 MHz, MCLK MHz (default 1375; range 97 .. 1500), 290 W of 212 .. 374 (factory 304);
+              # RAS = "ce N": the card has memory error counters (ras/umc_err_count) with N corrected errors; MEMT = "mem C": the
+              # card reports its memory temperature (temp3, label mem) - also under /sys/bus/pci/devices, where GPU Burnin looks
     rm -rf "$R"
     mkdir -p "$D0/power" "$H0" "$R/proc/sys/kernel/random" "$R/run"
     printf '0x1002\n' >"$D0/vendor"; printf '0x7550\n' >"$D0/device"; printf '0x1eae\n' >"$D0/subsystem_vendor"; printf '0x8811\n' >"$D0/subsystem_device"
@@ -70,6 +72,10 @@ fixture() {   # fixture [MCLK] [RAS]   the card at 0 mV, 0 MHz, MCLK MHz (defaul
     printf '290000000\n' >"$H0/power1_cap"; printf '212000000\n' >"$H0/power1_cap_min"; printf '374000000\n' >"$H0/power1_cap_max"; printf '304000000\n' >"$H0/power1_cap_default"
     printf '33000000\n' >"$H0/power1_average"
     if [ -n "${2:-}" ]; then mkdir -p "$D0/ras"; printf 'ue: 0\nce: %s\nde: 0\n' "${2#ce }" >"$D0/ras/umc_err_count"; fi
+    if [ -n "${3:-}" ]; then
+        printf '%s000\n' "${3#mem }" >"$H0/temp3_input"; printf 'mem\n' >"$H0/temp3_label"
+        mkdir -p "$R/sys/bus/pci/devices"; ln -s ../../../class/drm/card0/device "$R/sys/bus/pci/devices/0000:03:00.0"
+    fi
     printf '11111111-2222-3333-4444-555555555555\n' >"$R/proc/sys/kernel/random/boot_id"
     [ -f "$LOG" ] && cat "$LOG" >>"$TMP/all-writes.log"
     : >"$LOG"
@@ -161,7 +167,16 @@ nice -n 19 "$SRS" burner search vram --plan >"$TMP/p.out" 2>&1; rc=$?
     && grep -q "one step (25 MHz) below the step with the best bandwidth" "$TMP/p.out" && grep -q "Nothing was changed" "$TMP/p.out" && [ -z "$(writes)" ] \
     && ok "--plan: from the present 1375 MHz up to the driver's highest 1500 MHz in 25 MHz steps; what it changes and how it judges; nothing written" || { bad "vram --plan: exit $rc"; cat "$TMP/p.out"; }
 nice -n 19 "$SRS" burner search vram --plan --to 1600 >"$TMP/p.out" 2>&1; [ $? = 2 ] && grep -q "driver's highest memory clock" "$TMP/p.out" && ok "--to above the driver's highest (1600 MHz): refused" || { bad "plan above the driver"; cat "$TMP/p.out"; }
-nice -n 19 "$SRS" burner search vram --plan --start 1475 >"$TMP/p.out" 2>&1; [ $? = 2 ] && grep -q "fewer than 3 values" "$TMP/p.out" && ok "--start 1475: fewer than three values, refused (no suggestion could come of it)" || { bad "start 1475"; cat "$TMP/p.out"; }
+nice -n 19 "$SRS" burner search vram --plan --start 1475 >"$TMP/p.out" 2>&1; [ $? = 2 ] && grep -q "above the memory clock the card has now (1375 MHz)" "$TMP/p.out" && ok "--start 1475 (above the card's present 1375 MHz): refused - the first step is never a jump" || { bad "start 1475"; cat "$TMP/p.out"; }
+nice -n 19 "$SRS" burner search vram --start 1400 --yes $Q >"$TMP/p.out" 2>&1; [ $? = 2 ] && grep -q "above the memory clock" "$TMP/p.out" && [ -z "$(writes)" ] && ok "  ... a search started with --start 1400: refused, nothing written" || { bad "start 1400 search"; cat "$TMP/p.out"; }
+nice -n 19 "$SRS" burner search vram --plan --step 5 >"$TMP/p.out" 2>&1; [ $? = 2 ] && grep -q "at least 14 MHz" "$TMP/p.out" && ok "--step 5 (0.36 % of 1375 MHz, inside the probe's noise): refused, naming the smallest step that can show a rise" || { bad "step 5"; cat "$TMP/p.out"; }
+grep -q "memory temperature: the card reports none" "$TMP/p0.out" 2>/dev/null || nice -n 19 "$SRS" burner search vram --plan >"$TMP/p0.out" 2>&1
+grep -q "memory temperature: the card reports none" "$TMP/p0.out" && grep -q "faster means: more than 0.5 %" "$TMP/p0.out" && ok "--plan says the card reports no memory temperature, and what faster means (more than 0.5 %)" || { bad "plan: memory temperature / faster"; cat "$TMP/p0.out"; }
+fixture 1475; start
+nice -n 19 "$SRS" burner search vram --plan >"$TMP/p.out" 2>&1; [ $? = 2 ] && grep -q "fewer than 3 values" "$TMP/p.out" && ok "a card already at 1475 MHz: 1475 .. 1500 are fewer than three values, refused (no suggestion could come of it)" || { bad "card at 1475"; cat "$TMP/p.out"; }
+fixture 1375 "" "mem 70"; start
+nice -n 19 "$SRS" burner search vram --plan >"$TMP/p.out" 2>&1; grep -q "memory temperature: the card reports one; GPU Burnin stops a step at the temperature limit on it too" "$TMP/p.out" && ok "a card that reports its memory temperature: the plan says the limit watches it too" || { bad "plan with memory temperature"; cat "$TMP/p.out"; }
+fixture; start
 nice -n 19 "$SRS" burner search vram --plan --start 90 >"$TMP/p.out" 2>&1; [ $? = 2 ] && grep -q "lowest memory clock" "$TMP/p.out" && ok "--start 90: below the card's lowest memory clock, refused" || { bad "start 90"; cat "$TMP/p.out"; }
 nice -n 19 "$SRS" burner search vram --margin 25 --plan >"$TMP/p.out" 2>&1; [ $? = 2 ] && grep -q "no --margin" "$TMP/p.out" && ok "--margin: refused (the suggestion is one step below the best)" || { bad "--margin taken"; cat "$TMP/p.out"; }
 nice -n 19 "$SRS" burner search vram --backend hip --plan >"$TMP/p.out" 2>&1; [ $? = 2 ] && grep -q "Vulkan back end only" "$TMP/p.out" && ok "--backend hip: refused (the VRAM pattern load is Vulkan only)" || { bad "--backend hip taken"; cat "$TMP/p.out"; }
@@ -175,9 +190,11 @@ expect "1375 .. 1500 MHz, the bandwidth rising at every step: suggested 1475 MHz
 [ "$(mwrites)" = "1375 1400 1425 1450 1475 1500 1475 1375" ] && ok "  ... every value went through SRS's GPU service in order, then the suggestion, then the session's return (1375)" || bad "  ... memory clock writes: $(mwrites)"
 vram_only
 grep -q -- "--load vram" "$TMP/step.log" && [ "$(grep -c -- '--load vram' "$TMP/step.log")" = "$(wc -l < "$TMP/step.log")" ] && ok "  ... every step and every final-check load ran GPU Burnin's VRAM pattern load (--load vram)" || { bad "  ... step arguments"; cat "$TMP/step.log"; }
+head -1 "$TMP/step.log" | grep -qv -- "--probe-reps" && [ "$(grep -c -- '--probe-reps 64' "$TMP/step.log")" = "$(( $(wc -l < "$TMP/step.log") - 1 ))" ] \
+    && ok "  ... the first step works its probe out; every later one gets --probe-reps 64 (the same probe in every step)" || { bad "  ... --probe-reps"; cat "$TMP/step.log"; }
 js "$RES" 'd["kind"] == "vram" and d["values"] == {"mclk_max_mhz": 1475} and d["checked"] is True and d["start_mclk_mhz"] == 1375 and d["best_mhz"] == 1500 and "mclk_max_mhz" not in d["other_values_during_search"] and d["other_values_during_search"]["power_limit_w"] == 290 and d["other_values_during_search"]["voltage_offset_mv"] == 0 and d["other_values_during_search"]["sclk_offset_mhz"] == 0 and d["checked_by"]["unit"] == "MHz" and d["checked_by"]["margin"] == 25 and len(d["bandwidth"]) == 6 and d["bandwidth"][0] == {"mhz": 1375, "gbs": 687.5, "verdict": "pass"}' \
     && ok "  ... the result record: only the memory clock, checked, its start, the best step and the bandwidth curve" || { bad "  ... result record"; cat "$RES"; }
-js "$REC" 'd["kind"] == "vram" and d["plan"]["values"] == [1375,1400,1425,1450,1475,1500] and d["last_good"] == 1500 and d["card_returned"] is True and d["plan"]["load"] == "vram" and d["steps"][1]["bandwidth_gbs"] == 700.5 and d["steps"][1]["probe_mb"] == 256 and d["card_at_end"]["mclk_max_mhz"] == 1375' \
+js "$REC" 'd["kind"] == "vram" and d["plan"]["values"] == [1375,1400,1425,1450,1475,1500] and d["last_good"] == 1500 and d["card_returned"] is True and d["plan"]["load"] == "vram" and d["steps"][1]["bandwidth_gbs"] == 700.5 and d["steps"][1]["probe_mb"] == 256 and d["steps"][1]["probe_reps"] == 64 and d["plan"]["min_gain_percent"] == 0.5 and d["plan"]["memory_temperature"] is False and d["card_at_end"]["mclk_max_mhz"] == 1375' \
     && ok "  ... the run record: the plan, the bandwidths, the card back on 1375 MHz" || { bad "  ... run record"; cat "$REC"; }
 grep -q "bandwidth 750.5 GB/s" "$TMP/out.$N" && grep -q "Memory clock   Bandwidth (GB/s)" "$TMP/out.$N" && grep -qE "1475 MHz .* <- suggested" "$TMP/out.$N" && grep -qE "1500 MHz .* <- best bandwidth" "$TMP/out.$N" \
     && ok "  ... the text shows each step's bandwidth, and the curve with the best step and the suggestion" || { bad "  ... the text"; show; }
@@ -202,6 +219,66 @@ search vram "1375 bw 600\n1400 bw 650\n1425 bw 640\n1450 bw 700\n"
 expect "it falls at 1425 and would rise again at 1450: the search ends at the first fall (1450 is never tried); suggested 1375? no - one step below 1400 is the start: nothing" 1 failure bandwidth-fell none False
 ! mwrites | tr ' ' '\n' | grep -qx 1450 && ok "  ... 1450 MHz was never sent" || bad "  ... memory clock writes: $(mwrites)"
 js "$REC" '"not above the start" in d["summary"]' && ok "  ... the summary says why: one step below the best is not above the start" || { bad "  ... summary"; cat "$REC"; }
+
+echo "== 3.0 phase 9 triple check: a rise inside the noise is not faster (recipe 1)"
+fixture; start
+search vram "1375 bw 600\n1400 bw 600.3\n1425 bw 600.5\n"
+expect "600.3 GB/s after 600 at 1400 MHz (+0.05 %): bandwidth-flat, nothing suggested (one step below 1375 is not above the start)" 1 failure bandwidth-flat none False
+[ "$(mwrites)" = "1375 1400 1375" ] && ok "  ... 1425 MHz was never sent; back to 1375" || bad "  ... memory clock writes: $(mwrites)"
+js "$REC" '"+0.05 %" in d["steps"][1]["detail"] and "+0.50 %" in d["steps"][1]["detail"]' && ok "  ... the step says the rise (+0.05 %) and the rise needed (+0.50 %)" || { bad "  ... detail"; cat "$REC"; }
+fixture; start
+search vram "1375 bw 600\n1400 bw 612\n1425 bw 614\n"
+expect "+2.0 % then +0.33 % (614 after 612): flat at 1425, suggested 1375? no - one step below 1400 is the start: nothing" 1 failure bandwidth-flat none False
+fixture; start
+search vram "1375 bw 600\n1400 bw 612\n1425 bw 625\n1450 bw 626\n"
+expect "+0.16 % at 1450 MHz: flat, suggested 1400 MHz (one step below the best, 1425), checked" 0 failure bandwidth-flat 1400 True
+
+echo "== 3.0 phase 9 triple check: the probe is the same in every step"
+fixture; start
+search vram "1400 reps 32\n"
+expect "a probe of 32 copies per run at 1400 MHz after 64 at 1375: no verdict (probe-changed)" 1 no-verdict probe-changed none False
+js "$REC" '"runs of 32" in d["steps"][1]["detail"]' && ok "  ... the step says the probe was not the same" || { bad "  ... detail"; cat "$REC"; }
+
+echo "== 3.0 phase 9 triple check: every part read back, or no verdict (recipe 3)"
+fixture; start
+search vram "1425 incomplete\n"
+expect "the load ended too short to read every part back at 1425 MHz (exit 13, end incomplete): no verdict (vram-incomplete), not a failure" 1 no-verdict vram-incomplete none False
+fixture; start
+search vram "1425 nopasses\n"
+expect "a 'pass' with 9 of 22 parts checked and no closing check: no verdict (vram-incomplete)" 1 no-verdict vram-incomplete none False
+js "$REC" '"9 parts checked of 22" in d["steps"][2]["detail"]' && ok "  ... the step says how much was read back" || { bad "  ... detail"; cat "$REC"; }
+
+echo "== 3.0 phase 9 triple check: the memory error counters across the whole search (recipe 2)"
+fixture 1375 "ce 0"; start
+search vram "1425 rasgone\n"
+expect "the counters' file removed during the step at 1425 MHz: no verdict (memory-counters-unclear)" 1 no-verdict memory-counters-unclear none False
+fixture 1375 "ce 0"; start
+search vram "1425 rasjunk\n"
+expect "the counters turned to garbage: no verdict (memory-counters-unclear)" 1 no-verdict memory-counters-unclear none False
+fixture 1375 "ce 5"; start
+search vram "1425 rasdown 2\n"
+expect "the counters went down (5 -> 2): no verdict (memory-counters-unclear)" 1 no-verdict memory-counters-unclear none False
+js "$REC" '"went down" in d["steps"][2]["detail"]' && ok "  ... said: they went down" || { bad "  ... detail"; cat "$REC"; }
+fixture; start
+search vram "1425 rasset 43\n"
+expect "counters that appear in the middle of the search (43 corrected errors at 1425 MHz): no verdict (what came before is not known)" 1 no-verdict memory-counters-unclear none False
+fixture; start
+mkdir -p "$D0/ras"; printf 'Query currently inaccessible\n' >"$D0/ras/umc_err_count"
+search vram "1400 rasset 43\n"
+expect "'Query currently inaccessible' at the start, then 43 errors readable: no verdict (memory-counters-unclear)" 1 no-verdict memory-counters-unclear none False
+fixture 1375 "ce 0"; start
+search vram "1400 rasinacc\n"
+expect "readable at the start, then 'Query currently inaccessible': no verdict" 1 no-verdict memory-counters-unclear none False
+
+echo "== 3.0 phase 9 triple check: a value another program staged is not committed as 'checked with' (L1)"
+fixture; start
+search vram "1400 stagevo -50\n"
+expect "a voltage offset of -50 mV staged by another program during the step at 1400 MHz: no verdict (session-unconfirmed)" 1 no-verdict session-unconfirmed none False
+js "$REC" '"voltage offset read -50 mV" in d["steps"][1]["detail"] and "another program" in d["steps"][1]["detail"]' && ok "  ... the step says the voltage offset read -50 mV, not the 0 mV of the start" || { bad "  ... detail"; cat "$REC"; }
+[ ! -e "$RES" ] && [ "$(vo)" = "0mV" ] && [ "$(mclk)" = "1375MHz" ] && ok "  ... no result record (nothing checked with -50 mV); the card back on 0 mV and 1375 MHz" || bad "  ... result $( [ -e "$RES" ] && echo kept), vo $(vo), mclk $(mclk)"
+! mwrites | tr ' ' '\n' | grep -qx 1425 && ok "  ... 1425 MHz was never sent (no commit carried the staged value)" || bad "  ... memory clock writes: $(mwrites)"
+[ "$(grep -v $'\tforeign' "$LOG" | cut -f2 | grep '^vo ' | paste -sd'|')" = "vo 0" ] && ok "  ... the only voltage line written was the session's return to the start value (vo 0)" || bad "  ... voltage lines: $(writes)"
+: >"$LOG"   # (that return is the one voltage line of this test: the check at the end looks at the VRAM searches' own writes)
 
 echo "== the other ways a VRAM step ends"
 fixture; start
@@ -257,6 +334,24 @@ search vram "" --start 1300 --to 1400 --step 50
 expect "--start 1300 --step 50 (below the present clock, within the range): 1300, 1350, 1400; suggested 1350" 0 completed "" 1350 True
 [ "$(mwrites)" = "1300 1350 1400 1350 1375" ] && ok "  ... the start below the card's own value was sent like any other, and the card went back to 1375" || bad "  ... memory clock writes: $(mwrites)"
 
+echo "== 3.0 phase 9 triple check: the hand-run cases as tests (recipe 9)"
+fixture; start
+sed -i '/^MCLK:/d' "$D0/pp_od_clk_voltage"
+nice -n 19 "$SRS" burner search vram --plan >"$TMP/p.out" 2>&1; [ $? = 2 ] && [ -z "$(writes)" ] && ok "a driver without the memory clock's range (no MCLK in OD_RANGE): refused, nothing written" || { bad "no MCLK range: $(cat "$TMP/p.out")"; }
+fixture; start
+sed -i '/^OD_MCLK:/,/^1:/d' "$D0/pp_od_clk_voltage"
+nice -n 19 "$SRS" burner search vram --yes $Q >"$TMP/p.out" 2>&1; [ $? = 2 ] && [ -z "$(writes)" ] && ok "a driver without OD_MCLK: the search is refused, nothing written" || { bad "no OD_MCLK: $(cat "$TMP/p.out")"; }
+fixture; start
+printf 'suspended\n' >"$D0/power/runtime_status"
+nice -n 19 "$SRS" burner search vram --yes $Q >"$TMP/p.out" 2>&1; [ $? = 2 ] && [ -z "$(writes)" ] && ok "a card asleep before the search: refused, nothing written" || { bad "asleep: $(cat "$TMP/p.out")"; }
+fixture; start
+bgsearch vram "1450 hang\n" --seconds 1
+for i in $(seq 1 200); do grep -q '^1450 ' "$TMP/step.log" 2>/dev/null && break; sleep 0.1; done
+nice -n 19 "$SRS" burner search stop >/dev/null 2>&1
+join
+expect "Stop at 1450 MHz after 1375 .. 1425 passed: no verdict, no full suggestion" 1 no-verdict stopped none False
+js "$REC" 'd["partial_suggestion"] == 1400 and d["card_returned"] is True' && [ "$(mclk)" = "1375MHz" ] && ok "  ... a partial suggestion of 1400 MHz (one step below the best so far), labelled, not checked; the card back on 1375 MHz" || { bad "  ... partial after Stop: card $(mclk)"; cat "$REC"; }
+
 echo "== Stop, and a killed search"
 fixture; start
 bgsearch vram "1425 hang\n" --seconds 1
@@ -302,9 +397,13 @@ P restore stock --yes >/dev/null 2>&1
 edit() { python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); exec(sys.argv[3]); json.dump(d, open(sys.argv[2],"w"))' "$TMP/resv.json" "$RESULTS/$1.json" "$2"; }
 edit v-start 'd["values"]={"mclk_max_mhz":1375}'
 P profile import-result v-start --yes >"$TMP/i2" 2>&1; rc=$?
-[ $rc = 2 ] && grep -q "not above the one the card had" "$TMP/i2" && ok "a result edited to the start value (1375 MHz): not imported" || { bad "start value imported: exit $rc"; cat "$TMP/i2"; }
+[ $rc = 2 ] && grep -q "not above the memory clock its search started from" "$TMP/i2" && ok "a result edited to the start value (1375 MHz): not imported" || { bad "start value imported: exit $rc"; cat "$TMP/i2"; }
 edit v-nostart 'del d["start_mclk_mhz"]'
-P profile import-result v-nostart --yes >"$TMP/i3" 2>&1; [ $? = 2 ] && grep -q "not the one the card had" "$TMP/i3" && ok "a result without its start memory clock: not imported" || { bad "no start imported"; cat "$TMP/i3"; }
+P profile import-result v-nostart --yes >"$TMP/i3" 2>&1; [ $? = 2 ] && grep -q "not the memory clock its search started from" "$TMP/i3" && ok "a result without its start memory clock: not imported" || { bad "no start imported"; cat "$TMP/i3"; }
+edit v-notbest 'd["values"]={"mclk_max_mhz":1400}'
+P profile import-result v-notbest --yes >"$TMP/i6" 2>&1; [ $? = 2 ] && grep -q "not one step below the step with the best bandwidth" "$TMP/i6" && ok "a result edited to 1400 MHz (best 1450, step 25: it must be 1425): not imported" || { bad "not-best imported"; cat "$TMP/i6"; }
+edit v-nobest 'del d["best_mhz"]'
+P profile import-result v-nobest --yes >"$TMP/i7" 2>&1; [ $? = 2 ] && grep -q "best bandwidth" "$TMP/i7" && ok "a result without its best step: not imported" || { bad "no best_mhz imported"; cat "$TMP/i7"; }
 edit v-power 'd["values"]={"power_limit_w":330}'
 P profile import-result v-power --yes >"$TMP/i4" 2>&1; [ $? = 2 ] && grep -q "does not find" "$TMP/i4" && ok "a VRAM result that names a power limit: not imported (never more power through a result)" || { bad "power in a VRAM result"; cat "$TMP/i4"; }
 edit v-kind 'd["kind"]="undervolt"'
@@ -320,6 +419,33 @@ nice -n 19 "$SRS" burner search stop >/dev/null 2>&1
 join
 [ "$(mclk)" = "1375MHz" ] && ok "  ... after Stop the card is back on 1375 MHz" || bad "  ... the card reads $(mclk)"
 
+echo "== 3.0 phase 9 triple check: four searches killed, four notes at once, each forgotten on its own (recipe 7)"
+fixture; start
+killrun() {   # killrun KIND VALUE ARGS...: a search killed during its step at VALUE (its runner and step test by their PIDs)
+    local kind=$1 v=$2; shift 2
+    bgsearch "$kind" "$v hang\n" --seconds 1 "$@"
+    for i in $(seq 1 200); do grep -q "^$v " "$TMP/step.log" 2>/dev/null && break; sleep 0.1; done
+    sleep 0.3
+    kill -9 "$RPID" 2>/dev/null; wait "$RPID" 2>/dev/null; RPID=
+    [ -f "$TMP/step.pids" ] && while read -r p; do killstep "$p"; done <"$TMP/step.pids"
+    waitfree || bad "  ... the service did not put the card back after the killed $kind search"
+}
+killrun undervolt -10
+killrun overclock 25 --to 50
+killrun efficiency 290
+killrun vram 1400
+nice -n 19 "$SRS" burner status >"$TMP/st4.out" 2>&1
+grep -q "Last Search" "$TMP/st4.out" && grep -q "Last Overclock Search" "$TMP/st4.out" && grep -q "Last Efficiency Search" "$TMP/st4.out" && grep -q "Last VRAM Search" "$TMP/st4.out" \
+    && ok "burner status shows the four searches' unfinished steps at once" || { bad "status with four notes"; grep -i "search" "$TMP/st4.out"; }
+nice -n 19 "$SRS" burner search forget-crash vram --yes >/dev/null 2>&1
+nice -n 19 "$SRS" burner status >"$TMP/st5.out" 2>&1
+! grep -q "Last VRAM Search" "$TMP/st5.out" && grep -q "Last Search" "$TMP/st5.out" && grep -q "Last Overclock Search" "$TMP/st5.out" && grep -q "Last Efficiency Search" "$TMP/st5.out" \
+    && ok "  ... forget-crash vram forgets only the VRAM search's note (the other three stay)" || { bad "  ... after forget-crash vram"; grep -i "search" "$TMP/st5.out"; }
+for k in undervolt overclock efficiency; do nice -n 19 "$SRS" burner search forget-crash "$k" --yes >/dev/null 2>&1; done
+nice -n 19 "$SRS" burner status >"$TMP/st6.out" 2>&1
+! grep -q "Last Search\|Last VRAM Search\|Last Overclock Search\|Last Efficiency Search" "$TMP/st6.out" && ok "  ... and each of the others by its own word" || { bad "  ... notes left"; grep -i "search" "$TMP/st6.out"; }
+: >"$LOG"   # (the other searches' own writes - voltage, clock, power - are not this test's VRAM rule)
+
 echo "== burner history: the range in MHz"
 nice -n 19 "$SRS" burner history >"$TMP/h.out" 2>&1
 grep -qE '1375 \.\. 1500 MHz' "$TMP/h.out" && grep -qE ' vram ' "$TMP/h.out" && ok "the VRAM searches are listed with their range (1375 .. 1500 MHz)" || { bad "history"; head -8 "$TMP/h.out"; }
@@ -329,5 +455,6 @@ cat "$LOG" >>"$TMP/all-writes.log"
 ! grep -q BLOCKED "$TMP/all-writes.log" && ok "no write to a real /sys, /proc/sys or /dev path was attempted" || { bad "BLOCKED writes"; grep BLOCKED "$TMP/all-writes.log" | head -3; }
 ! grep -v $'\tforeign' "$TMP/all-writes.log" | cut -f2 | grep -qE '^(vo|s) ' && ok "no voltage or core clock line was written by any VRAM search or apply in this test" || bad "a voltage or core clock line: $(grep -v $'\tforeign' "$TMP/all-writes.log" | cut -f2 | grep -E '^(vo|s) ' | head -3)"
 
+srs_rt_check || fail=1
 [ $fail = 0 ] && echo "burner-vram-test: all ok" || echo "burner-vram-test: FAILED"
 exit $fail

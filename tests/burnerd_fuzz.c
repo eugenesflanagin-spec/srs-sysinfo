@@ -189,6 +189,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             in.probe_mb = size > 12 ? data[12] % 4 * 128 : 0;
             in.vram_load = size > 13 ? data[13] & 1 : 0;
             in.mem_errors = size > 14 ? (data[14] & 3) == 3 : 0;
+            in.mem_unclear = size > 15 && (data[15] & 7) == 7 ? "fuzz" : NULL;   /* (3.0 phase 9 triple check) */
+            in.probe_reps = size > 16 ? data[16] % 3 * 32 : 0;
+            in.value = size > 17 ? 1000 + data[17] : 0;
+            in.best_value = size > 18 ? 1000 + data[18] : 0;
             {
                 bs_step_out o2;
                 bs_judge(&in, &o2);
@@ -198,6 +202,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
                    same probe, and never with the memory error counters risen; wrong values are never a pass */
                 if (o2.verdict == BSV_PASS && in.speed_rule == BS_SPEED_BANDWIDTH &&
                     (!(o2.bw > 0) || (in.best_bw > 0 && !(o2.bw > in.best_bw)) || (in.probe_mb > 0 && o2.probe_mb != in.probe_mb))) abort();
+                /* 3.0 phase 9 triple check: ... by MORE than the noise (bs_bw_need_pct), with the same copies per run and its size
+                   and copies said; a VRAM load passes only after a whole pass and the closing check; counters that cannot be
+                   compared are never a pass */
+                if (o2.verdict == BSV_PASS && in.speed_rule == BS_SPEED_BANDWIDTH &&
+                    ((in.best_bw > 0 && !(o2.bw > in.best_bw * (1 + bs_bw_need_pct(in.best_value, in.value) / 100.0) - 1e-9)) ||
+                     o2.probe_mb < 1 || o2.probe_reps < 1 || (in.probe_reps > 0 && o2.probe_reps != in.probe_reps) || o2.bw < BS_BW_MIN_GBS)) abort();
+                if (o2.verdict == BSV_PASS && in.vram_load && (o2.passes < 1 || !o2.closing || o2.iterations < o2.fill_parts || o2.fill_parts < 1)) abort();
+                if (o2.verdict == BSV_PASS && in.mem_unclear) abort();
                 if (o2.verdict == BSV_PASS && (in.mem_errors || o2.errors > 0)) abort();
                 if (in.vram_load && !strcmp(o2.failure, "compute-errors")) abort();   /* the VRAM load's wrong values have their own word */
                 if (o2.verdict == BSV_PASS && in.speed_rule == BS_SPEED_TABLE && !(in.watts > 0)) abort();
@@ -246,6 +258,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
                 if (p.v[BPV_MCLK] != BPF_NONE) {
                     const char *sm = strstr(t, "\"start_mclk_mhz\"");
                     if (!strstr(t, "\"vram\"") || !sm || p.v[BPV_MCLK] < 2 || p.v[BPV_MCLK] > 5000) abort();
+                    if (!strstr(t, "\"best_mhz\"") || !strstr(t, "\"step\"")) abort();   /* (3.0 phase 9 triple check: one step below its best) */
                 }
                 if (p.v[BPV_VO] != BPF_NONE && (p.v[BPV_VO] > 0 || p.v[BPV_VO] < -110)) abort();
                 if (p.v[BPV_SCLK] != BPF_NONE && (p.v[BPV_SCLK] < 1 || p.v[BPV_SCLK] > 5000 || (p.v[BPV_SCLK] > 500 && !strstr(t, "past_cap_confirmed")))) abort();

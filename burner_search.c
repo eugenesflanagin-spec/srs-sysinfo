@@ -90,8 +90,10 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
                  "values are at or below both and does not search");
         return -1;
     }
-    if (a->judge == BSJ_BANDWIDTH && c->start == BS_NONE && b->now == BS_NONE) {
-        snprintf(why, n, "the card's driver does not show its highest memory clock now, so SRS does not know where to start");
+    /* 3.0 phase 9 triple check: also with a start given - it is checked against the card's present memory clock below */
+    if (a->judge == BSJ_BANDWIDTH && b->now == BS_NONE) {
+        snprintf(why, n, "the card's driver does not show its highest memory clock now, so SRS does not know where to start (and cannot "
+                 "check a start against it)");
         return -1;
     }
     /* the memory clock starts at the card's present value (SRS cannot read the factory value; design 7.z item 7), and
@@ -143,6 +145,24 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
     }
     if (a->judge == BSJ_BANDWIDTH && c->start < b->driver_lo) {
         snprintf(why, n, "the start (%d %s) is below the card's lowest memory clock that SRS's GPU service writes (%d %s)", c->start, a->unit, b->driver_lo, a->unit);
+        return -1;
+    }
+    /* 3.0 phase 9 triple check: never a start ABOVE the memory clock the card has now - the first write would be a jump
+       without steps, and a first bandwidth measured past the useful point would be the clean reference every later step
+       is compared with */
+    if (a->judge == BSJ_BANDWIDTH && c->start > b->now) {
+        snprintf(why, n, "the start (%d %s) is above the memory clock the card has now (%d %s): this search starts at or below it, so its "
+                 "first step is never a jump and its first bandwidth is a clean reference", c->start, a->unit, b->now, a->unit);
+        return -1;
+    }
+    /* ... and a step large enough to show a rise: a step must be BS_BW_MIN_GAIN_PCT faster than the best, so a memory clock
+       rise of less than twice that could never pass */
+    if (a->judge == BSJ_BANDWIDTH && c->start > 0 && 100.0 * c->step / c->start < 2.0 * BS_BW_MIN_GAIN_PCT) {
+        int need = (int)(c->start * 2.0 * BS_BW_MIN_GAIN_PCT / 100.0);
+        if (need * 100.0 / c->start < 2.0 * BS_BW_MIN_GAIN_PCT) need++;
+        snprintf(why, n, "a step of %d %s is only %.2f %% of the start (%d %s): a bandwidth rise that small cannot be told from the probe's "
+                 "noise (each step must be more than %.1f %% faster than the best). Use a step of at least %d %s", c->step, a->unit,
+                 100.0 * c->step / c->start, c->start, a->unit, BS_BW_MIN_GAIN_PCT, need, a->unit);
         return -1;
     }
     if (past(a, c->start, hard)) {
@@ -241,6 +261,37 @@ static double num_d(const char *v)
    "1e400" or 99999999999 must not win the table or end the next step as a "speed drop" */
 #define BS_GFLOPS_MAX 1e8
 static double num_speed(const char *v) { double d = num_d(v); return d >= 0 && d <= BS_GFLOPS_MAX ? d : -1; }
+/* a bandwidth (GB/s) for the bandwidth rule (3.0 phase 9 triple check): the whole JSON value must be the number - "612.5abc"
+   is not 612.5 - finite, from BS_BW_MIN_GBS (a 1e-320 is not a measurement) to BS_BW_MAX_GBS; else -1 */
+static double num_bw(const char *v)
+{
+    double d = -1;
+    const char *e;
+    if (!v || (e = tj_decimal(tj_ws(v), &d)) == tj_ws(v)) return -1;
+    e = tj_ws(e);
+    if (*e && *e != ',' && *e != '}' && *e != ']') return -1;
+    return isfinite(d) && d >= BS_BW_MIN_GBS && d <= BS_BW_MAX_GBS ? d : -1;
+}
+/* a whole count >= 1 of the JSON value (the probe's size, its copies): the whole value an integer; else 0 */
+static int num_count(const char *v)
+{
+    double d = -1;
+    const char *e;
+    if (!v || (e = tj_decimal(tj_ws(v), &d)) == tj_ws(v)) return 0;
+    e = tj_ws(e);
+    if (*e && *e != ',' && *e != '}' && *e != ']') return 0;
+    return isfinite(d) && d >= 1 && d <= 1e6 && d == (double)(int)d ? (int)d : 0;
+}
+
+double bs_bw_need_pct(int best_mhz, int mhz)
+{
+    double p = BS_BW_MIN_GAIN_PCT;
+    if (best_mhz > 0 && mhz > best_mhz) {
+        double q = 25.0 * (mhz - best_mhz) / best_mhz;   /* a quarter of the clock's rise, in percent */
+        if (q > p) p = q;
+    }
+    return p;
+}
 
 const char *bs_failure_words(const char *f)
 {
@@ -271,6 +322,8 @@ const char *bs_failure_words(const char *f)
         { "bandwidth-fell", "the bandwidth fell (no wrong values)" },
         { "no-bandwidth", "the test reported no bandwidth, so the bandwidth rule cannot be applied (no verdict)" },
         { "probe-changed", "the bandwidth probe used another buffer size than before, so it cannot be compared (no verdict)" },
+        { "vram-incomplete", "the VRAM pattern load did not read all of the filled memory back (no verdict)" },
+        { "memory-counters-unclear", "the memory error counters could not be compared (no verdict)" },
     };
     size_t i;
     for (i = 0; f && i < sizeof t / sizeof t[0]; i++) if (!strcmp(f, t[i].k)) return t[i].w;
@@ -295,6 +348,7 @@ void bs_judge(const bs_step_in *in, bs_step_out *o)
     o->seconds = o->gflops = -1;
     o->hot_c = o->power_w = o->clock_mhz = BS_NONE;
     o->bw = -1;
+    o->passes = o->fill_parts = -1;
     /* the step test's own numbers, when its JSON is there (it is another program's text: tj_* stop at anything broken) */
     if (j && tj_key(j, "tool")) {
         tj_text(tj_key(j, "result"), res, sizeof res);
@@ -309,10 +363,14 @@ void bs_judge(const bs_step_in *in, bs_step_out *o)
         if (tj_num(tj_key(mx, "edge_c"), &x) && (o->hot_c == BS_NONE || x > o->hot_c)) o->hot_c = x;
         if (tj_num(tj_key(mx, "power_w"), &x)) o->power_w = x;
         if (tj_num(tj_key(mx, "clock_mhz"), &x)) o->clock_mhz = x;
-        {   /* the VRAM load's bandwidth probe (3.0 phase 9): a finite number above 0 and up to BS_BW_MAX_GBS, else none */
-            double bw = num_d(tj_key(j, "bandwidth_gbs"));
-            o->bw = bw > 0 && bw <= BS_BW_MAX_GBS ? bw : -1;
-            if (tj_num(tj_key(j, "probe_mb"), &x) && x > 0) o->probe_mb = x;
+        {   /* the VRAM load's bandwidth probe (3.0 phase 9): the whole value a number from BS_BW_MIN_GBS to BS_BW_MAX_GBS, else
+               none; its buffer size and copies per run as whole counts; its coverage (3.0 phase 9 triple check) */
+            o->bw = num_bw(tj_key(j, "bandwidth_gbs"));
+            o->probe_mb = num_count(tj_key(j, "probe_mb"));
+            o->probe_reps = num_count(tj_key(j, "probe_reps"));
+            o->passes = num_l(tj_key(j, "passes"));
+            o->fill_parts = num_l(tj_key(j, "fill_parts"));
+            o->closing = tj_true(tj_key(j, "closing_check"));
         }
     } else j = NULL;
     /* failures first, the most exact finding first; then the endings without a verdict */
@@ -327,14 +385,17 @@ void bs_judge(const bs_step_in *in, bs_step_out *o)
         return;
     }
     if (in->mem_errors > 0) {
-        out_set(o, BSV_FAIL, "memory-errors", "the card's memory error counters (the driver's ras/umc_err_count) rose during the step: the memory "
-                "corrected or found errors", NULL);
+        out_set(o, BSV_FAIL, "memory-errors", in->mem_errors == 2 ? "the card's memory error counters (the driver's ras/umc_err_count) rose between "
+                "the step before and this one, while the card was being set to this memory clock: the memory corrected or found errors" :
+                "the card's memory error counters (the driver's ras/umc_err_count) rose during the step: the memory corrected or found errors", NULL);
         return;
     }
     if (ex == 14) { out_set(o, BSV_FAIL, "kernel-reset", "a GPU reset or ring timeout in the kernel log during the step: %s", reason[0] ? reason : "(no details)"); return; }
     if (in->kmsg_events > 0) { out_set(o, BSV_FAIL, "kernel-reset", "a GPU reset or ring timeout for this card in the kernel log during the step (seen by the search itself)", NULL); return; }
     if (in->svc_resets > 0) { out_set(o, BSV_FAIL, "service-reset", "SRS's GPU service saw a GPU reset during the step (the kernel's device event)", NULL); return; }
     if (ex == 13) {
+        /* 3.0 phase 9 triple check: the VRAM load ran too short to read every part back - no finding about the card */
+        if (!strcmp(end, "incomplete")) { out_set(o, BSV_NOVERDICT, "vram-incomplete", "the test ended before it had read all of the filled video memory back: %s", reason[0] ? reason : "(no details)"); return; }
         if (!strcmp(end, "device-lost")) out_set(o, BSV_FAIL, "device-lost", "the GPU runtime reported device lost: %s", reason[0] ? reason : "(no details)");
         else if (!strcmp(end, "no-answer")) out_set(o, BSV_FAIL, "no-answer", "the GPU stopped answering: %s", reason[0] ? reason : "(no details)");
         else out_set(o, BSV_FAIL, "runtime-error", "the test ended early with an error: %s", reason[0] ? reason : "(no details)");
@@ -360,6 +421,8 @@ void bs_judge(const bs_step_in *in, bs_step_out *o)
         out_set(o, BSV_FAIL, "crash", "the test program was ended by signal %s (it crashed)", b);
         return;
     }
+    /* 3.0 phase 9 triple check: the memory error counters could not be compared (after every finding above) */
+    if (in->mem_unclear) { out_set(o, BSV_NOVERDICT, "memory-counters-unclear", "SRS cannot tell whether the memory found errors during the step: %s", in->mem_unclear); return; }
     if (ex == 15) {
         out_set(o, BSV_NOVERDICT, "temperature-limit", "the card reached the temperature limit (%s): a cooling limit, not a stability verdict",
                 reason[0] ? reason : "no details");
@@ -368,6 +431,15 @@ void bs_judge(const bs_step_in *in, bs_step_out *o)
     if (ex == 12) { out_set(o, BSV_NOVERDICT, "not-started", "the test could not start: %s", reason[0] ? reason : "(no details)"); return; }
     if (ex == 0) {
         if ((j && !strcmp(res, "pass")) || (in->pause && !j)) {
+            /* 3.0 phase 9 triple check: a VRAM load passes only when it read every part back at least once (one whole pass,
+               as many parts checked as filled) and did the closing check - also in the final check */
+            if (in->vram_load && j && !in->pause && (o->passes < 1 || !o->closing || o->fill_parts < 1 || o->iterations < o->fill_parts)) {
+                char b[160];
+                snprintf(b, sizeof b, "%ld parts checked of %ld filled, %ld whole passes, %s", o->iterations, o->fill_parts, o->passes,
+                         o->closing ? "closing check done" : "no closing check");
+                out_set(o, BSV_NOVERDICT, "vram-incomplete", "the test passed, but it did not read all of the filled video memory back (%s)", b);
+                return;
+            }
             /* 3.0 triple check: a pass only when the runner confirmed after the test that the search's session was still
                open and the card on the tested value */
             if (in->unconfirmed) { out_set(o, BSV_NOVERDICT, "session-unconfirmed", "the test passed, but %s, so SRS cannot be sure the card ran the tested value the whole time", in->unconfirmed); return; }
@@ -412,18 +484,23 @@ void bs_judge(const bs_step_in *in, bs_step_out *o)
                 if (in->speed_rule == BS_SPEED_BANDWIDTH) {
                     char b[200];
                     if (!(o->bw > 0)) { out_set(o, BSV_NOVERDICT, "no-bandwidth", "the test passed but its bandwidth probe reported no bandwidth, so SRS cannot tell whether this memory clock was faster", NULL); return; }
-                    if (in->probe_mb > 0 && o->probe_mb != in->probe_mb) {
-                        snprintf(b, sizeof b, "%d MiB, the steps before %d MiB", o->probe_mb, in->probe_mb);
-                        out_set(o, BSV_NOVERDICT, "probe-changed", "the test passed, but its bandwidth probe used another buffer size (%s), so the bandwidths cannot be compared", b);
+                    /* 3.0 phase 9 triple check: a probe that does not say its size and its copies cannot be compared later */
+                    if (o->probe_mb < 1 || o->probe_reps < 1) { out_set(o, BSV_NOVERDICT, "no-bandwidth", "the test passed but its bandwidth probe did not say its buffer size and its copies, so later steps could not be compared with it", NULL); return; }
+                    if ((in->probe_mb > 0 && o->probe_mb != in->probe_mb) || (in->probe_reps > 0 && o->probe_reps != in->probe_reps)) {
+                        snprintf(b, sizeof b, "%d MiB in runs of %d copies, the steps before %d MiB in runs of %d", o->probe_mb, o->probe_reps, in->probe_mb, in->probe_reps);
+                        out_set(o, BSV_NOVERDICT, "probe-changed", "the test passed, but its bandwidth probe was not the same as before (%s), so the bandwidths cannot be compared", b);
                         return;
                     }
-                    if (in->best_bw > 0 && o->bw <= in->best_bw) {
+                    /* a step must beat the best step before by MORE than the noise (3.0 phase 9 triple check: any rise passed) */
+                    o->need_pct = bs_bw_need_pct(in->best_value, in->value);
+                    if (in->best_bw > 0 && !(o->bw - in->best_bw > in->best_bw * o->need_pct / 100.0 * (1.0 + 1e-9))) {   /* (a hair of rounding: exactly the needed rise is not more) */
                         int fell = o->bw < in->best_bw * (100 - BS_BW_NOISE_PCT) / 100.0;
                         o->verdict = BSV_FAIL;
                         o->failure = fell ? "bandwidth-fell" : "bandwidth-flat";
-                        snprintf(o->detail, sizeof o->detail, "no wrong values, but the bandwidth %s: %.1f GB/s against %.1f GB/s at the best step before (%+.1f %%). The "
-                                 "memory is past its useful point: it re-sends data that arrived wrong (error correction) instead of getting faster",
-                                 fell ? "fell" : "stopped rising", o->bw, in->best_bw, 100.0 * (o->bw - in->best_bw) / in->best_bw);
+                        snprintf(o->detail, sizeof o->detail, "no wrong values, but the bandwidth %s: %.1f GB/s against %.1f GB/s at the best step before (%+.2f %%; "
+                                 "a faster step needs more than +%.2f %%). The memory is past its useful point: it re-sends data that arrived wrong "
+                                 "instead of getting faster", fell ? "fell" : "stopped rising", o->bw, in->best_bw,
+                                 100.0 * (o->bw - in->best_bw) / in->best_bw, o->need_pct);
                         return;
                     }
                 }
@@ -617,6 +694,36 @@ int bs_ras_parse(const char *t, long long *sum)
     return 1;
 }
 
+void bs_ras_start(bs_ras *t, int ok, long long sum)
+{
+    t->state = ok ? 1 : 0;
+    t->last = ok ? sum : 0;
+}
+
+int bs_ras_next(bs_ras *t, int ok, long long sum, const char **why)
+{
+    *why = NULL;
+    if (!ok) {
+        if (t->state != 1) return BS_RAS_SAME;   /* never readable in this search (no counters, or not now): not judged */
+        *why = "the card's memory error counters (ras/umc_err_count) could be read before, and now they cannot";
+        return BS_RAS_UNCLEAR;
+    }
+    if (t->state != 1) {
+        t->state = 1;
+        t->last = sum;
+        *why = "the card's memory error counters (ras/umc_err_count) became readable in the middle of the search, so what they counted "
+               "before is not known";
+        return BS_RAS_UNCLEAR;
+    }
+    if (sum > t->last) { t->last = sum; return BS_RAS_ROSE; }
+    if (sum < t->last) {
+        t->last = sum;
+        *why = "the card's memory error counters (ras/umc_err_count) went down (they were reset), so a rise cannot be told";
+        return BS_RAS_UNCLEAR;
+    }
+    return BS_RAS_SAME;
+}
+
 /* ---------------------------------------------------------------- the event lines */
 static const char *const ev_names[] = { "", "search_start", "step_start", "sample", "step_result", "quiet_wait", "step_back",
                                         "final_check", "final_result", "note", "search_end", "session_end", "pause", "pause_end" };
@@ -799,8 +906,9 @@ static const struct { const char *head, *text; } warn_vram[] = {
       "is free of errors in every program." },
     { "Full load for a long time.",
       "Every step fills most of the free video memory with GPU Burnin's VRAM pattern and reads it back for the whole step: "
-      "high load, heat on the memory chips and fan noise. Other programs that need video memory meanwhile can become slow "
-      "or fail. A weak power supply or poor cooling can make the PC shut down." },
+      "high load, heat on the memory chips and fan noise. Other programs that need video memory meanwhile, the desktop "
+      "too, can become slow, stutter or fail. A weak power supply or poor cooling can make the PC shut down. The "
+      "temperature limit watches the hotspot (or edge) and, when the card has one, the memory's own sensor." },
     { "Damage.",
       "A raised memory clock runs the memory outside what its maker tested. It can shorten the life of the card, and "
       "repeated crashes and hard resets are not free of risk for your hardware, your data and your system. This search "
@@ -808,8 +916,9 @@ static const struct { const char *head, *text; } warn_vram[] = {
       "or the core clock, and does not touch the memory timings." },
     { "Warranty.", "Overclocking the memory can void the card's warranty. Running the card outside its factory settings is at your own risk." },
     { "Your decision and your responsibility.",
-      "SRS stops at the first wrong value and when the bandwidth stops rising, and suggests one step below the best, but no "
-      "test proves that a memory clock is stable in every program or game." },
+      "SRS stops at the first wrong value and when the bandwidth stops rising (a step must be clearly faster than the best "
+      "before it), and suggests one step below the best, but no test proves that a memory clock is stable in every program "
+      "or game." },
     { "How it is undone.",
       "The search ends on the values the card had when it began. If SRS itself dies, SRS's GPU service puts those values "
       "back after a quiet wait. If the screen freezes and does not come back, hold the power button: the card starts at "

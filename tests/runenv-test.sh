@@ -21,6 +21,7 @@ BIN=${1:-}
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
+. "$(dirname "$0")/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 export LC_ALL=C.UTF-8
 mkdir -p "$HOME"
 # the real environment must not matter: these would say "Flatpak" / "Snap" if SRS looked at them in a test
@@ -194,7 +195,8 @@ has '^Virtual machine +yes: QEMU / KVM$' && has '^Sandbox +yes: Flatpak' && has 
     && ok "saved report: two notice lines, virtual machine first" || bad "report lines 3-4: $(sed -n 3,4p <<<"$OUT")"
 
 echo "== the made-up trees were only read"
-[ -z "$(find "$TMP" -newer "$R/.flatpak-info" -type f ! -path "$TMP/home/*" 2>/dev/null)" ] && ok "no file in the made-up trees was written" || bad "files changed: $(find "$TMP" -newer "$R/.flatpak-info" -type f | head -3)"
+[ -z "$(find "$TMP" -newer "$R/.flatpak-info" -type f ! -path "$TMP/home/*" ! -path "$TMP/runtime/*" 2>/dev/null)" ] && ok "no file in the made-up trees was written" || bad "files changed: $(find "$TMP" -newer "$R/.flatpak-info" -type f | head -3)"
 
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "runenv-test: all ok" || echo "runenv-test: FAILED"
 exit $fail

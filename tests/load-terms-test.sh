@@ -6,7 +6,7 @@
 #   tests/load-terms-test.sh SRS-GUI [SYSREPORT-SEARCH]
 #
 # SAFETY: the runs are GPU only (no CPU load) on lavapipe (1 thread, 64 x 64 matrices, 3 s cap), the HIP / CUDA / OpenCL
-# libraries point at files that do not exist, HOME and XDG_* are a throw-away folder, and the GUI runs on its own Xvfb display.
+# libraries point at files that do not exist, HOME and XDG_* are a throw-away folder, with a private runtime folder (tests/private-runtime.sh), and the GUI runs on its own Xvfb display.
 set -u
 GUI=${1:-}
 CLI=${2:-$(dirname "$GUI")/sysreport-search}
@@ -16,6 +16,7 @@ TMP=$(mktemp -d)
 cleanup() { [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null; rm -rf "$TMP"; }
 trap cleanup EXIT
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
+. "$(dirname "$0")/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 mkdir -p "$XDG_CONFIG_HOME/srs"
 LVP=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
 export VK_DRIVER_FILES=$LVP VK_ICD_FILENAMES=$LVP VK_LOADER_LAYERS_DISABLE='~implicit~' DISABLE_MANGOHUD=1 LP_NUM_THREADS=1
@@ -78,5 +79,6 @@ run w2 gpuburn disagree yes
 shown w2 && ok "Start asks again after withdrawing" || bad "not asked after withdrawing"
 ran && bad "a run started" || ok "blocked again"
 
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
 exit $fail

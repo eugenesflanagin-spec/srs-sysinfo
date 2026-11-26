@@ -99,8 +99,8 @@ static const char *HELP =
     "        read / write / copy and upload / download (GB/s), dispatch latency (us), every result checked;\n"
     "        ~15 s at full GPU load; Vulkan is loaded at run time; asks first, --yes starts at once\n"
     "  gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64]\n"
-    "           [--load compute|vram] [--limit C] [--accept-high-limit] [--list] [--yes] [--json] [--json-live]\n"
-    "           [--watch-kernel]\n"
+    "           [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--list] [--yes] [--json]\n"
+    "           [--json-live] [--watch-kernel]\n"
     "        GPU Burnin: repeated matrix multiplications at full GPU load, compute errors counted\n"
     "        (0 = PASS), live temperature / power / clock; stops at the temperature limit (default\n"
     "        100 C), on a driver error or a GPU that stops answering; never changes clocks, voltages\n"
@@ -109,8 +109,8 @@ static const char *HELP =
     "        early, 14 GPU reset in the kernel log, 15 temperature limit. --watch-kernel: a GPU reset or ring\n"
     "        timeout in the kernel log during the run fails it, also when it hit another program\n"
     "        --load vram: VRAM pattern (checked) - most of the free video memory filled with changing\n"
-    "        patterns and read back, every value compared (one wrong value = FAIL), then a bandwidth\n"
-    "        probe (the median of short checked copies); Vulkan only\n"
+    "        patterns and read back, every value compared (it stops at the first wrong value: FAIL), then\n"
+    "        a bandwidth probe (the median of timed runs of copies); Vulkan only\n"
     "  gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]\n"
     "        GPU Compute comparison: the same tests (matrix multiply with the own kernel and the vendor\n"
     "        library, multiply-add, copy, upload / download, launch time) through every installed back end\n"
@@ -1265,7 +1265,8 @@ static int gbj_exit(const gpuburn_result *r)
 /* watch: 0 = --watch-kernel not given, 1 = watched, -1 = asked for but the kernel log cannot be read (note says so) */
 static void gbj_result(const gpuburn_cfg *c, const gpuburn_result *r, int code, const char *reason, int watch, const kw *k, const char *note)
 {
-    static const char *const endw[] = { "completed", "stopped", "compute-errors", "not-started", "temperature-limit", "no-answer", "device-lost", "runtime-error" };
+    static const char *const endw[] = { "completed", "stopped", "compute-errors", "not-started", "temperature-limit", "no-answer", "device-lost", "runtime-error",
+                                        "incomplete" };
     static const char *const statew[] = { "running", "done", "stopped", "ended-early", "failed" };
     const char *res = code == GBX_PASS ? "pass" : code == GBX_STOPPED ? "stopped" : code == GBX_NOTSTARTED ? "not-started" :
                       code == GBX_EARLY || code == GBX_TEMP ? "ended-early" : "fail";   /* fail: wrong results, or a reset in the kernel log */
@@ -1277,7 +1278,7 @@ static void gbj_result(const gpuburn_cfg *c, const gpuburn_result *r, int code, 
     for (i = 0; i < r->snap.ndev; i++) { err += r->snap.dev[i].errors; it += r->snap.dev[i].iterations; gf += r->snap.dev[i].gflops_avg; gbj_fold(&m, &r->snap.dev[i].max); }
     fprintf(f, "{\"tool\":\"srs gpu-burn\",\"version\":\"%s\",\"result\":\"%s\",\"exit\":%d,\"reason\":", SRS_VERSION, res, code);
     gbj_str(f, reason);
-    fprintf(f, ",\"end\":\"%s\",\"backend\":", endw[r->end >= 0 && r->end <= GBE_RUNTIME ? r->end : GBE_RUNTIME]);
+    fprintf(f, ",\"end\":\"%s\",\"backend\":", endw[r->end >= 0 && r->end <= GBE_INCOMPLETE ? r->end : GBE_RUNTIME]);
     if (be >= 0 && be < GB_N) gbj_str(f, gb_id[be]); else fputs("null", f);
     fputs(",\"device\":", f);
     if (r->snap.ndev) gbj_str(f, r->snap.dev[0].device); else fputs("null", f);
@@ -1288,7 +1289,9 @@ static void gbj_result(const gpuburn_cfg *c, const gpuburn_result *r, int code, 
         fprintf(f, ",\"load\":\"vram\",\"seconds\":%.1f,\"planned_seconds\":%.0f,\"limit_c\":%.0f,\"iterations\":%ld,\"errors\":%ld,\"gflops_avg\":0.0,"
                 "\"pattern_gbs_avg\":%.1f,\"fill_mb\":%.0f,\"fill_parts\":%d,", r->snap.elapsed, c->seconds, c->limit_c, it, err, gf, d0 ? d0->fill_mb : 0,
                 d0 ? d0->fill_parts : 0);
-        if (d0 && d0->bw > 0 && r->snap.ndev == 1) fprintf(f, "\"bandwidth_gbs\":%.2f,\"probe_mb\":%d,\"probe_runs\":%d,\"max\":", d0->bw, d0->probe_mb, d0->probe_runs);
+        /* 3.0 phase 9 triple check: whole passes over the fill and the closing check (a pass needs both), the first device's */
+        fprintf(f, "\"passes\":%ld,\"closing_check\":%s,", d0 ? d0->passes : 0, d0 && d0->closing ? "true" : "false");
+        if (d0 && d0->bw > 0 && r->snap.ndev == 1) fprintf(f, "\"bandwidth_gbs\":%.2f,\"probe_mb\":%d,\"probe_runs\":%d,\"probe_reps\":%d,\"max\":", d0->bw, d0->probe_mb, d0->probe_runs, d0->probe_reps);
         else fputs("\"bandwidth_gbs\":null,\"max\":", f);   /* (no probe, or several GPUs: their bandwidths are per device below) */
     } else
     fprintf(f, ",\"seconds\":%.1f,\"planned_seconds\":%.0f,\"precision\":\"%s\",\"limit_c\":%.0f,\"iterations\":%ld,\"errors\":%ld,\"gflops_avg\":%.1f,\"max\":",
@@ -1303,7 +1306,10 @@ static void gbj_result(const gpuburn_cfg *c, const gpuburn_result *r, int code, 
                 d->not_started ? "not-started" : statew[d->state >= 0 && d->state <= GBS_FAILED ? d->state : GBS_ABORTED], d->iterations, d->errors,
                 c->load == GPUBURN_LOAD_VRAM ? 0.0 : d->gflops_avg, d->n, d->no_temp ? "false" : "true");   /* (the VRAM load: its speed is GB/s, below) */
         gbj_max(f, &d->max);
-        if (c->load == GPUBURN_LOAD_VRAM) { fprintf(f, ",\"pattern_gbs_avg\":%.1f,", d->gflops_avg); gbj_num(f, "bandwidth_gbs", d->bw, 2); }
+        if (c->load == GPUBURN_LOAD_VRAM) {
+            fprintf(f, ",\"pattern_gbs_avg\":%.1f,\"passes\":%ld,\"closing_check\":%s,", d->gflops_avg, d->passes, d->closing ? "true" : "false");
+            gbj_num(f, "bandwidth_gbs", d->bw, 2);
+        }
         fputs(",\"note\":", f);
         gbj_str(f, d->note);
         fputc('}', f);
@@ -1358,8 +1364,8 @@ static int cmd_gpu_burn(int argc, char **argv)
 {
     static const char usage[] =
         "usage: sysreport-search gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR]\n"
-        "                                 [--fp32|--fp64] [--load compute|vram] [--limit C] [--accept-high-limit]\n"
-        "                                 [--list] [--yes] [--json] [--json-live] [--watch-kernel]\n"
+        "                                 [--fp32|--fp64] [--load compute|vram] [--probe-reps N] [--limit C]\n"
+        "                                 [--accept-high-limit] [--list] [--yes] [--json] [--json-live] [--watch-kernel]\n"
         "  --seconds N   how long, 1..86400 (default 60)\n"
         "  --backend B   vulkan, hip (ROCm), cuda, opencl or auto (default: Vulkan when it has a GPU)\n"
         "  --device N    the device number of that back end (see --list), or all (default: the first)\n"
@@ -1367,10 +1373,14 @@ static int cmd_gpu_burn(int argc, char **argv)
         "  --fp32/--fp64 the precision of the matrix multiplications (default fp32)\n"
         "  --load L      compute (default): repeated matrix multiplications, every result compared;\n"
         "                vram: VRAM pattern (checked) - most of the free video memory is filled with changing\n"
-        "                patterns, every value is read back and compared (one wrong value = FAIL), then a\n"
-        "                bandwidth probe (several short checked copies, the median). Vulkan only\n"
+        "                patterns, every value is read back and compared (it stops at the first wrong value:\n"
+        "                FAIL; a pass needs one whole pass over the fill and a closing check of every part),\n"
+        "                then a bandwidth probe (timed runs of copies, the median). Vulkan only\n"
+        "  --probe-reps N  --load vram: copies in each timed run of the bandwidth probe, 1..256 (default:\n"
+        "                worked out from the first copy; SRS Burner's VRAM search keeps it the same in every step)\n"
         "  --limit C     stop when the GPU reaches this temperature in C, 50..100 (default 100;\n"
-        "                hotspot / junction when the card reports it, else edge); up to 110 with\n"
+        "                hotspot / junction when the card reports it, else edge; --load vram: the memory's\n"
+        "                own sensor too); up to 110 with\n"
         "  --accept-high-limit  (above 100 C many GPUs are already at or near their own maximum)\n"
         "  --list        list the devices of each installed back end and exit (starts each runtime;\n"
         "                runs no work on a GPU)\n"
@@ -1384,7 +1394,8 @@ static int cmd_gpu_burn(int argc, char **argv)
         "GPU Burnin never changes clocks, voltages or fans. Ctrl+C stops it.\n"
         "Exit codes: 0 PASS, 1 stopped / compute errors / ended early, 2 not started or a wrong option.\n"
         "With --json: 0 PASS, 10 stopped, 11 FAIL (compute errors, or wrong values read back from video memory),\n"
-        "12 could not start, 13 ended early (the GPU did not answer, device lost, runtime error), 14 a GPU reset\n"
+        "12 could not start, 13 ended early (the GPU did not answer, device lost, runtime error; --load vram: too\n"
+        "short to read every part back), 14 a GPU reset\n"
         "or ring timeout in the kernel log (--watch-kernel), 15 ended early at the temperature limit; 2 a wrong option.";
     srs_out o;
     gpuburn_cfg c;
@@ -1399,7 +1410,7 @@ static int cmd_gpu_burn(int argc, char **argv)
     for (i = 2; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         int need = !strcmp(a, "--seconds") || !strcmp(a, "--backend") || !strcmp(a, "--device") || !strcmp(a, "--limit") ||
-                   !strcmp(a, "--limit-c") || !strcmp(a, "--pci") || !strcmp(a, "--load");
+                   !strcmp(a, "--limit-c") || !strcmp(a, "--pci") || !strcmp(a, "--load") || !strcmp(a, "--probe-reps");
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) { puts(usage); help_risk(); return 0; }
         if (need && !v) { fprintf(stderr, "gpu-burn: %s needs a value\n", a); return 2; }
         if (need) i++;
@@ -1411,6 +1422,12 @@ static int cmd_gpu_burn(int argc, char **argv)
             if (!strcmp(v, "compute")) c.load = GPUBURN_LOAD_COMPUTE;
             else if (!strcmp(v, "vram")) c.load = GPUBURN_LOAD_VRAM;
             else { fprintf(stderr, "gpu-burn: unknown --load '%s' (valid: compute, vram)\n", v); return 2; }
+        }
+        else if (!strcmp(a, "--probe-reps")) {   /* 3.0 phase 9 triple check: the VRAM search keeps its probe the same in every step */
+            char *e;
+            long n = strtol(v, &e, 10);
+            if (e == v || *e || n < 1 || n > GPU_BURN_PROBE_REPS_MAX) { fprintf(stderr, "gpu-burn: --probe-reps must be 1..%d\n", GPU_BURN_PROBE_REPS_MAX); return 2; }
+            c.probe_reps = (int)n;
         }
         else if (!strcmp(a, "--list")) list = 1;
         else if (!strcmp(a, "--yes") || !strcmp(a, "-y")) yes = 1;
@@ -1444,7 +1461,7 @@ static int cmd_gpu_burn(int argc, char **argv)
         if (c.backend != GB_VULKAN) return usage_error("gpu-burn: --load vram runs on the Vulkan back end only (--backend vulkan or auto)");
         if (c.prec == GP_FP64) return usage_error("gpu-burn: --fp64 belongs to the compute load (the VRAM pattern load has no precision)");
         jx.vram = 1;
-    }
+    } else if (c.probe_reps) return usage_error("gpu-burn: --probe-reps belongs to the VRAM pattern load (--load vram)");
     gpu_quiet_layers();
     if (getenv("SRS_GPU_SOFTWARE_ONLY") && !strcmp(getenv("SRS_GPU_SOFTWARE_ONLY"), "1")) c.software_only = 1;
     if (getenv("SRS_TEST_GB_NMAX")) c.n_max = atoi(getenv("SRS_TEST_GB_NMAX"));   /* tests: small matrices on lavapipe */
@@ -1493,9 +1510,12 @@ static int cmd_gpu_burn(int argc, char **argv)
     if (c.load == GPUBURN_LOAD_VRAM)
         snprintf(what, sizeof what,
                  "GPU Burnin's VRAM pattern load on %s via %s for %.0f s: fills most of the free video memory with changing\n"
-                 "patterns, reads every value back and compares it (one wrong value = FAIL), then measures the bandwidth\n"
-                 "(high load and heat on the memory; other programs that need video memory meanwhile can become slow or fail).\n"
-                 "It stops by itself at %.0f C, on a driver error, when the GPU stops answering, or on Ctrl+C.\n"
+                 "patterns (70 %% of what the driver reports free; half of the video memory when the driver gives no free figure;\n"
+                 "an integrated GPU at most 512 MiB), reads every value back and compares it (it stops at the first wrong\n"
+                 "value: FAIL), then measures the bandwidth (high load and heat on the memory; other programs that need video\n"
+                 "memory meanwhile, the desktop too, can become slow, stutter or fail).\n"
+                 "It stops by itself at %.0f C (hotspot or edge, and the memory's own sensor when the card has one), on a driver\n"
+                 "error, when the GPU stops answering, or on Ctrl+C.\n"
                  "It never changes clocks, voltages or fans. A bad memory overclock can crash the PC under this load,\n"
                  "and a weak power supply or poor cooling can make it shut down.",
                  dev, bk, c.seconds, c.limit_c);
@@ -2137,7 +2157,7 @@ static int cmd_burner_search(int argc, char **argv)
         "fails too: the memory stopped getting faster. The suggestion is one step below the step with the best\n"
         "bandwidth, never the start itself. It has no --margin (the step is its margin).\n"
         "\n"
-        "Options (the units are the undervolt's; the other two searches take MHz and W as said above):\n"
+        "Options (the units are the undervolt's; the other three searches take MHz and W as said above):\n"
         "  --start MV      the first value (default 0 mV)\n"
         "  --step MV       how far each step goes down, 5 to 25 (default 10 mV)\n"
         "  --to MV         the last value to test (default: SRS's GPU service's undervolt floor, -110 mV unless the\n"

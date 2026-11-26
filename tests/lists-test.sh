@@ -8,7 +8,7 @@
 #
 # SAFETY: NO network. SRS_TEST_LISTS_DIR makes SRS take the three lists from file:// URLs in a folder made here, and the
 # proxy variables point at a closed local port as a second line, so a real download could not get out either. The
-# lists are written to a throw-away XDG_DATA_HOME. The system's /usr/share/hwdata lists are only read (their version
+# lists are written to a throw-away XDG_DATA_HOME, with a private runtime folder (tests/private-runtime.sh). The system's /usr/share/hwdata lists are only read (their version
 # and the number of pnp.ids entries), never changed.
 set -u
 BIN=${1:-}
@@ -17,6 +17,7 @@ command -v curl >/dev/null || { echo "  skip  no curl (the test serves the lists
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP XDG_STATE_HOME=$TMP/home/.local/state
+. "$(dirname "$0")/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 export http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9
 unset no_proxy NO_PROXY
 mkdir -p "$HOME"
@@ -114,5 +115,6 @@ mk_usb 2000.01.01 10500 > "$LISTS/usb.ids"
 OUT=$("$BIN" update-lists --list 2>&1)
 grep -qE "^usb\.ids +[0-9.]+ +$SYS/usb\.ids +\[system \(hwdata\)\]" <<<"$OUT" && ok "usb.ids 2000.01.01 in your folder: the system's newer one is used" || bad "older copy: $(grep '^usb' <<<"$OUT")"
 
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
 exit $fail

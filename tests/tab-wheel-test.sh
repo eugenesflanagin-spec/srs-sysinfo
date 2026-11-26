@@ -14,6 +14,7 @@ TMP=$(mktemp -d)
 cleanup() { [ -n "${G:-}" ] && kill "$G" 2>/dev/null; [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null; rm -rf "$TMP"; }
 trap cleanup EXIT
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
+. "$(dirname "$0")/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 mkdir -p "$XDG_CONFIG_HOME/srs"
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
@@ -69,5 +70,6 @@ wheel 500 210 5 3
 [ "$(grep -c 'SRS-TEST: tab' "$TMP/log")" = "$n" ] && ok "the wheel over top tabs does not change the tab" || bad "top tabs changed by the wheel"
 kill $G; wait $G 2>/dev/null; G=
 
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
 exit $fail

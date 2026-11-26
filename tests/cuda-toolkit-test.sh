@@ -14,7 +14,7 @@
 # that check that rule (a fake pacman / sudo planted in ~/.local/bin or the current folder must never be chosen) only look at
 # the plan, in a dry run. SRS_CUDA_BLAS / SRS_CLBLAST_LIB / VK_DRIVER_FILES point at the stub or files that do not exist in
 # every run, and at the end every LD_DEBUG trace is searched once more for the real libcuda / libcublas (this PC has ZLUDA's).
-# HOME and XDG_* are a throw-away folder. The GUI part runs on its own Xvfb display, never clicks Install, and is skipped
+# HOME and XDG_* are a throw-away folder, with a private runtime folder (tests/private-runtime.sh). The GUI part runs on its own Xvfb display, never clicks Install, and is skipped
 # when Xvfb / xwininfo are missing.
 set -u
 SRC=$(cd "$(dirname "$0")/.." && pwd)
@@ -27,6 +27,7 @@ TMP=$(mktemp -d)
 cleanup() { [ -n "${XPID:-}" ] && kill "$XPID" 2>/dev/null; rm -rf "$TMP"; }
 trap cleanup EXIT
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
+. "$SRC/tests/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 mkdir -p "$HOME"
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
@@ -257,4 +258,5 @@ if cat "$TMP"/ld.* "$TMP"/ldg.* 2>/dev/null | grep "calling init" | grep -E 'lib
 elif ! cat "$TMP"/ld.* 2>/dev/null | grep "calling init" | grep -q libgpustub; then bad "the LD_DEBUG traces are empty: the check above proves nothing"
 else ok "no real libcuda / libcublas / libnvrtc / HIP / OpenCL library in any LD_DEBUG trace ($(ls "$TMP"/ld.* "$TMP"/ldg.* 2>/dev/null | wc -l) traces; the stub is in them)"; fi
 
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 exit $fail

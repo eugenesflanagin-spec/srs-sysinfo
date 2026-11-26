@@ -9,7 +9,7 @@
 # SAFETY: no GPU is touched. SRS_TEST_GPU_ROOT points every sysfs / proc read at tests/gpu_top_fixtures/multi (one
 # real RX 9070 XT capture + made-up GPUs, see make-multi.py); the AMDGPU ioctl answers and the GRBM samples come from
 # files there, nothing opens /dev/dri. NVIDIA data comes from tests/nvml_stub.c built here (SRS_TEST_NVML_LIB); with a
-# test root SRS never loads the system's libnvidia-ml (on this kind of PC it may be ZLUDA's). Throw-away HOME.
+# test root SRS never loads the system's libnvidia-ml (on this kind of PC it may be ZLUDA's). Throw-away HOME and a private runtime folder (tests/private-runtime.sh).
 set -u
 BIN=${1:-}
 [ -x "$BIN" ] || { echo "usage: $0 SYSREPORT-SEARCH [SRS-GUI]"; exit 2; }
@@ -18,6 +18,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
+. "$HERE/private-runtime.sh" "$TMP"   # 3.0: a private runtime folder (SRS's bench.lock never in the real /run/user/UID/srs)
 mkdir -p "$HOME"
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
@@ -244,5 +245,6 @@ has "$TMP/nonv" "NVIDIA GPU 10de:2684" "test root without the stub: NVML not loa
 empty=$TMP/empty; mkdir -p "$empty/sys/bus/pci/devices"
 SRS_TEST_GPU_ROOT=$empty G --list >/dev/null 2>&1; [ $? = 1 ] && ok "no GPU: exit 1" || bad "no GPU exit"
 
+srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "gpu-top-test: all passed" || echo "gpu-top-test: FAILED"
 exit $fail
