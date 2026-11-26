@@ -115,6 +115,10 @@ typedef struct {
 } bs_bounds;
 
 void bs_cfg_default(bs_cfg *c, int axis);
+/* "Find best efficiency": the default last row - the higher of the card's lowest power limit and half of its factory
+   limit, never below 1 W (3.0 phase 8 triple check: a driver that reports a lowest limit of 0 W). factory BS_NONE or
+   below 1 = not known: the lowest limit (at least 1 W) */
+int bs_eff_floor(int lowest, int factory);
 /* fills in c->stop when it is BS_NONE and checks every number against the axis and b. deep_ok: the user typed the
    stop value for a search past the suggested floor. 0 = fine; -1 = not allowed, why says why in plain words */
 int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n);
@@ -152,6 +156,13 @@ typedef struct {
     double prev_gflops, best_gflops;   /* BS_SPEED_DROP: the speed of the step before and the fastest so far (<= 0: none yet) */
     int drop_pct;
     double watts;                   /* BS_SPEED_TABLE: the mean power draw the runner saw in the step's samples (<= 0: none) */
+    /* 3.0 phase 8 triple check: is that power draw believable? (0 = not given: not judged) */
+    int watts_limit;                /* the row's power limit (W): a mean draw below 30 % or above 110 % of it has no verdict */
+    int samples, watts_samples;     /* the step's samples after the load began, and how many of them had a power reading:
+                                       fewer than half with one has no verdict */
+    double watts_last_t;            /* the time of the last sample with a power reading; before half of seconds_planned:
+                                       no verdict (the readings stopped) */
+    int seconds_planned;
 } bs_step_in;
 enum { BS_SPEED_NONE, BS_SPEED_DROP, BS_SPEED_TABLE };
 typedef struct {
@@ -160,7 +171,9 @@ typedef struct {
                                        device-lost, runtime-error, timeout, crash, card-gone, temperature-limit, stopped,
                                        not-started, setup-error, session-ended, refused, apply-failed, other-card-reset,
                                        unknown-card-reset, service-restarted, service-gone, stuck, card-unreadable,
-                                       session-unconfirmed, files-unwritable, speed-drop, no-speed, no-power */
+                                       session-unconfirmed, files-unwritable, speed-drop, no-speed, no-power,
+                                       power-implausible (3.0 phase 8 triple check: power readings that do not fit the
+                                       row's limit, or cover too little of the step) */
     char detail[300];               /* plain words */
     long errors, iterations;
     double seconds, gflops;         /* the step test's own numbers (-1 = not given) */
@@ -225,7 +238,7 @@ typedef struct {
     int hot_c, power_w, clock_mhz;
     long errors;
     int verdict;                    /* BSV_*, -1 = none */
-    char failure[24], detail[300], text[300];
+    char failure[24], detail[300], text[1024];   /* (text: the whole result summary - 3.0 phase 8 triple check) */
     int suggestion, have_suggestion, checked, last_good, have_good;
     int returned;                   /* search_end: the card is confirmed back on its start values (1), not confirmed (0) */
     char ending[24];                /* search_end: completed, failure, limit, no-verdict, not-started ("" = not given) */
@@ -253,8 +266,9 @@ typedef struct {
     int start, stop, step, seconds, steps_done;
     int have_good, last_good, have_suggestion, suggestion, checked;
     int have_partial, partial;      /* the partial suggestion (7.s (d)), not checked */
-    char ending[24], failure[24], summary[300];
+    char ending[24], failure[24], summary[1024];
     int past_cap;                   /* the run went past the suggested limit (the number was typed at its pause) */
+    int last_value;                 /* the last value of the plan (BS_NONE = not given): the range burner history shows */
 } bs_record;
 int bs_record_parse(const char *text, bs_record *r);   /* 1 = read */
 

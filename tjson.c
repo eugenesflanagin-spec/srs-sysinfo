@@ -8,10 +8,12 @@
 #include "tjson.h"
 
 #include <ctype.h>
+#include <math.h>
 #include <string.h>
 
 /* a decimal number, read the same way in every locale (GTK sets the user's, where strtod may want a comma).
-   Returns the end of the number, or s when there is none */
+   Returns the end of the number, or s when there is none. 3.0 phase 8 triple check: a number too large for a double
+   (an exponent past 1e308, or more than 308 digits) is no number - *out is always finite */
 const char *tj_decimal(const char *s, double *out)
 {
     const char *p = s;
@@ -27,10 +29,13 @@ const char *tj_decimal(const char *s, double *out)
         if (*q == '-') { en = 1; q++; } else if (*q == '+') q++;
         if (isdigit((unsigned char)*q)) {
             for (; isdigit((unsigned char)*q) && ex < 400; q++) ex = ex * 10 + (*q - '0');
-            while (ex-- > 0) v = en ? v / 10 : v * 10;
+            while (isdigit((unsigned char)*q)) q++;   /* (a longer exponent is past 400 anyway) */
+            if (ex > 400) ex = 400;
+            while (ex-- > 0 && isfinite(v)) v = en ? v / 10 : v * 10;
             p = q;
         }
     }
+    if (!isfinite(v)) return s;
     *out = neg ? -v : v;
     return p;
 }

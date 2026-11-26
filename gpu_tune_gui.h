@@ -24,10 +24,12 @@ int  gtune_tool_end_session(GtkWidget *page);
 /* stage a profile's values on the page (pci = its card; v[4]: voltage offset, core clock offset, highest memory clock,
    power limit, GTN_NONE = not set) with "Apply this value" ticked, every other staged change dropped; open_apply = 1
    then opens the page's own Apply... dialog (the warnings, typed confirmations; nothing is sent before Apply there).
-   checked_by: "" / NULL, or how a CHECKED profile was checked - the Apply dialog then says so instead of "not checked",
-   but only while the values sent are exactly these (a slider moved afterwards makes them unchecked values again).
-   0 = staged; -1 = not (why: another card, no agreement, a value outside what the page allows, a change running) */
-int  gtune_tool_stage(GtkWidget *page, const char *pci, const int v[4], int open_apply, const char *checked_by, char *why, size_t n);
+   prof: NULL, or the profile the values come from: when it is CHECKED the Apply dialog says how it was checked instead
+   of "not checked" - but only while the values sent are exactly these (a slider moved afterwards makes them unchecked
+   values again) AND, 3.0 phase 8 triple check, only while the card's other values are those its search had ("checked
+   with", bpf_checked_for, tested when the dialog opens): else the dialog says plainly that this apply is NOT checked,
+   and why. 0 = staged; -1 = not (why: another card, no agreement, a value outside what the page allows, a change running) */
+int  gtune_tool_stage(GtkWidget *page, const char *pci, const int v[4], int open_apply, const void *prof, char *why, size_t n);
 
 /* the tab's "Profiles" page (gpu_tune_profile_gui.c): the profiles, Apply... (staged on Try a setting, whose Apply
    dialog then asks), Save current values as..., Import a search result..., Rename..., the tier, Delete..., Save for

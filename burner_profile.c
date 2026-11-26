@@ -173,7 +173,73 @@ static void blank(bpf_profile *p)
 {
     int i;
     memset(p, 0, sizeof *p);
-    for (i = 0; i < BPV_N; i++) p->v[i] = BPF_NONE;
+    for (i = 0; i < BPV_N; i++) p->v[i] = p->with[i] = BPF_NONE;
+}
+
+/* "checked with": the values that are not the profile's own (a number, or null for one SRS could not read). 0 = read
+   (also: none there); -1 = not a list SRS accepts (why) */
+static int with_read(const char *w, bpf_profile *p, char *why, size_t n)
+{
+    int i;
+    for (i = 0; i < BPV_N; i++) p->with[i] = BPF_NONE;
+    p->with_have = 0;
+    if (!w || !strncmp(tj_ws(w), "null", 4)) return 0;
+    if (*tj_ws(w) != '{') { W("the profile's \"checked with\" values are not a list SRS accepts"); return -1; }
+    for (i = 0; i < BPV_N; i++) {
+        const char *x = tj_key(w, keys[i]);
+        int k;
+        if (!x || !strncmp(tj_ws(x), "null", 4) || p->v[i] != BPF_NONE) continue;   /* (its own value is never one of them) */
+        if (!tj_num(x, &k) || k < (i == BPV_VO ? -2000 : i == BPV_SCLK ? -10000 : 0) || k > vmax[i]) {
+            W("the \"checked with\" value %s is not a number SRS accepts", keys[i]);
+            return -1;
+        }
+        p->with[i] = k;
+    }
+    p->with_have = 1;
+    return 0;
+}
+
+void bpf_with_text(const bpf_profile *p, char *b, size_t n)
+{
+    size_t l = 0;
+    if (!n) return;
+    b[0] = 0;
+    if (!p->with_have) { snprintf(b, n, "not recorded"); return; }
+#define V(i, f) if (p->v[i] == BPF_NONE && p->with[i] != BPF_NONE && l < n) l += (size_t)snprintf(b + l, n - l, f, l ? ", " : "", p->with[i])
+    V(BPV_VO, "%svoltage offset %+d mV");
+    V(BPV_SCLK, "%score clock offset %+d MHz");
+    V(BPV_MCLK, "%smemory clock %d MHz");
+    V(BPV_POWER, "%spower limit %d W");
+#undef V
+    if (!l) snprintf(b, n, "no other value SRS could read");
+}
+
+int bpf_checked_for(const bpf_profile *p, const int card[BPV_N], unsigned skip, char *why, size_t n)
+{
+    static const char *const what[BPV_N] = { "voltage offset", "core clock offset", "memory clock", "power limit" };
+    static const char *const unit[BPV_N] = { "mV", "MHz", "MHz", "W" };
+    int i;
+    if (n) why[0] = 0;
+    if (!p->checked) { W("it is not checked"); return 0; }
+    if (!p->with_have) {
+        W("it does not say which other values the card had during the search that checked it (an earlier SRS made it), so SRS cannot "
+          "tell what \"checked\" covers");
+        return 0;
+    }
+    for (i = 0; i < BPV_N; i++) {
+        int c = card[i], w = p->with[i], bad;
+        char a[24], b[24];
+        if (p->v[i] != BPF_NONE || w == BPF_NONE || (skip & (1u << i))) continue;
+        if (c == BPF_NONE) { W("SRS cannot read the card's %s, and the profile was checked with %d %s", what[i], w, unit[i]); return 0; }
+        bad = i == BPV_VO ? c < w : i == BPV_POWER ? c != w : c > w;
+        if (!bad) continue;
+        snprintf(a, sizeof a, i <= BPV_SCLK ? "%+d %s" : "%d %s", c, unit[i]);
+        snprintf(b, sizeof b, i <= BPV_SCLK ? "%+d %s" : "%d %s", w, unit[i]);
+        W("the card's %s is %s, but the search that checked this profile ran at %s (%s): that combination was never tested", what[i], a, b,
+          i == BPV_VO ? "a deeper undervolt now" : i == BPV_POWER ? "another power limit now" : "a higher value now");
+        return 0;
+    }
+    return 1;
 }
 
 int bpf_parse(const char *text, bpf_profile *p, char *why, size_t n)
@@ -187,6 +253,7 @@ int bpf_parse(const char *text, bpf_profile *p, char *why, size_t n)
     if (!tj_text(tj_key(text, "name"), p->name, sizeof p->name) || !bpf_name_ok(p->name, why, n)) { if (why && n && !why[0]) W("the profile has no name"); return -1; }
     if (card_read(tj_key(text, "card"), p, why, n) || values_read(tj_key(text, "values"), p, why, n)) return -1;
     if (!bpf_count(p)) { W("the profile sets no value"); return -1; }
+    if (with_read(tj_key(text, "checked_with"), p, why, n)) return -1;
     tier[0] = 0;
     tj_text(tj_key(text, "tier"), tier, sizeof tier);
     if ((p->tier = bpf_tier_parse(tier)) < 0) { W("the tier '%s' is not Efficiency, Balanced or Performance", tier); return -1; }
@@ -239,6 +306,17 @@ int bpf_format(const bpf_profile *p, char *out, size_t n)
     else js(out, n, &l, "tier", bpf_tier_word(p->tier));
     if (l < n) l += (size_t)snprintf(out + l, n - l, ",\"checked\":%s", p->checked ? "true" : "false");
     js(out, n, &l, "checked_by", p->checked_by);
+    if (p->with_have && l < n) {   /* "checked with" (3.0 phase 8 triple check) */
+        int f = 1;
+        l += (size_t)snprintf(out + l, n - l, ",\"checked_with\":{");
+        for (i = 0; i < BPV_N && l < n; i++)
+            if (p->v[i] == BPF_NONE) {
+                if (p->with[i] == BPF_NONE) l += (size_t)snprintf(out + l, n - l, "%s\"%s\":null", f ? "" : ",", keys[i]);
+                else l += (size_t)snprintf(out + l, n - l, "%s\"%s\":%d", f ? "" : ",", keys[i], p->with[i]);
+                f = 0;
+            }
+        if (l < n) l += (size_t)snprintf(out + l, n - l, "}");
+    }
     js(out, n, &l, "source", p->source);
     js(out, n, &l, "origin", p->origin);
     js(out, n, &l, "created", p->created);
@@ -526,6 +604,12 @@ int bpf_from_result(const char *text, const char *name, bpf_profile *p, char *wh
             return -1;
         }
     }
+    /* 3.0 phase 8 triple check: the other values the card had during the search are NOT values of the profile, but they
+       are what "checked" holds for: kept as "checked with" (and said in the note) */
+    {
+        const char *ov = tj_key(text, "other_values_during_search");
+        if (ov && with_read(ov, p, why, n)) return -1;
+    }
     if (name && name[0]) snprintf(p->name, sizeof p->name, "%s", name);
     else {
         char stamp[16] = "";
@@ -560,6 +644,11 @@ int bpf_from_result(const char *text, const char *name, bpf_profile *p, char *wh
         snprintf(p->checked_by, sizeof p->checked_by, "not checked (search result without a passed final check%s%s)", test[0] ? ": " : "", test);
     }
     snprintf(p->source, sizeof p->source, "search");
+    if (p->with_have) {
+        char wt[200];
+        bpf_with_text(p, wt, sizeof wt);
+        snprintf(p->note, sizeof p->note, "Checked with %s (the other values during its search; they are not part of the profile).", wt);
+    }
     tj_text(tj_key(text, "srs_version"), p->srs_version, sizeof p->srs_version);
     clean(p->srs_version);
     p->created[0] = 0;

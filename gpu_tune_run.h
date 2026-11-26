@@ -113,6 +113,8 @@ void gtr_opts_default(gtr_opts *o, int axis);
 int  gtr_search(const gtr_opts *o);
 /* is a search of this user running? 1 = yes (*pid, run id); 0 = no */
 int  gtr_running(int *pid, char *run, size_t rn);
+/* the kind of the running search (BS_AX_*), from the lock file; -1 = none runs, or an older search that did not write it */
+int  gtr_running_axis(void);
 /* ask the running search to stop (it ends its step at once; its session puts the start values back). 0 = asked; -1 = none runs */
 int  gtr_stop(void);
 /* a step that never finished in an earlier search of this card: 1 = there is one (*value, when it began; *value =
@@ -121,18 +123,31 @@ int  gtr_stop(void);
    while a search runs), and clears the lock file's text */
 enum { GTR_ENDED_LOCKUP,            /* it never finished: the PC locked up or restarted, or the search was killed */
        GTR_ENDED_STOPPED,           /* the search was stopped, and the card was not confirmed back on its start values */
-       GTR_ENDED_UNCONFIRMED };     /* the search ended, but the card was not confirmed back (the service gone, the card gone) */
+       GTR_ENDED_UNCONFIRMED,       /* the search ended, but the card was not confirmed back (the service gone, the card gone) */
+       GTR_ENDED_PAUSED };          /* 3.0 phase 8 triple check: it never finished while it WAITED at the suggested cap on
+                                       that value (which had passed its step): killed, or a lock-up, during the pause */
 int  gtr_crash_get(const char *pci, int axis, int *value, char *when, size_t wn, int *ended);
 /* one plain sentence: how a step that never finished ended (GTR_ENDED_*) */
 const char *gtr_ended_words(int ended);
-int  gtr_crash_forget(const char *pci, int axis);   /* 0 = forgotten (or there was none); -2 = a search runs (nothing removed); -1 = failed */
+/* 0 = forgotten (or there was none); -2 = a search runs (nothing removed); -1 = failed. A marker SRS cannot read counts
+   for every search: forgetting it for one search first gives each other search its own "unknown value" note (3.0 phase
+   8 triple check: forget asks per search) */
+int  gtr_crash_forget(const char *pci, int axis);
 /* 3.0 phase 8, the pause of "Find a safe overclock" at the suggested cap: is this user's running search waiting for
    the typed number now? 1 = yes (its run, the next value, the number to type = its last value, the cap); 0 = no */
 int  gtr_pause_get(char *run, size_t rn, int *next, int *to, int *cap);
 /* answer that pause: typed = what the user typed (it must be the search's last value: checked here AND by the search
    itself); NULL = decline (the search ends at the cap). The answer is a small file for that run only, read once by the
-   search while it waits. 0 = written; -1 = not (why: no search waits, the wrong number, the file) */
+   search while it waits (3.0 phase 8 triple check): a confirmation is RUN.answer, made with link() so the FIRST one
+   stands; a decline is RUN.decline, which the search reads first, so a decline always wins over a confirmation it has
+   not taken yet. 0 = written (sent: the search decides; gtr_pause_outcome says what it did); 1 = not written: an
+   answer for this pause was already sent (the first one stands); -1 = not (why: no search waits, the wrong number, the
+   file). *run (may be NULL) = the run it is for */
 int  gtr_answer(const char *typed, char *why, size_t n);
+int  gtr_answer_run(const char *typed, char *run, size_t rn, char *why, size_t n);
+/* how the pause of run ended, from its event log, waiting at most wait_s for it: 1 = it ended (*confirmed = the search
+   goes on past the cap; text = the search's own words); 0 = not (yet) */
+int  gtr_pause_outcome(const char *run, double wait_s, int *confirmed, char *text, size_t tn);
 /* the folders (made when missing, mode 0700) */
 const char *gtr_runs_dir(char *b, size_t n);
 const char *gtr_results_dir(char *b, size_t n);

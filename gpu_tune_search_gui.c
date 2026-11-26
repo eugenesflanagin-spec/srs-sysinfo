@@ -67,6 +67,10 @@ typedef struct {
     int following, ended, gone_polls, dead, hold;
     int trial_kept;                 /* Start ended Try a setting's session ("keep"): the card is on the values tried there */
     guint timer;
+    guint watch;                    /* 3.0 phase 8 triple check: while it follows nothing, a search started elsewhere (the
+                                       command line) is looked for every second: its page follows it, another page says so */
+    char ended_run[64];             /* the run this page followed to its end (the lock is held a moment longer) */
+    char seen_run[64];              /* the running search the page has shown (followed, or named as another one) */
     int total, value, seconds, final_s_override;
     GtkTreeIter cur;
     int have_cur;
@@ -79,7 +83,7 @@ typedef struct {
 static GtkWidget *g_sdlg;           /* the dialog that is open now (tests read it) */
 static FILE *g_slog;
 static char **g_sscript;
-static int g_sline, g_swait;
+static int g_sline, g_swait, g_swait_n;
 static int g_sclick;   /* a click the script queued has not run yet: the next command waits for it (as in gpu_tune_gui.c) */
 
 /* the runner this window started: reaped by its child watch (also after the page is gone) */
@@ -143,7 +147,9 @@ static void nums_update(sgui *S)
     } else if (S->ax == BS_AX_POWER) {   /* never above the limit now, never above the factory limit */
         b.driver_lo = g->cap_min_w == GTN_NONE ? BS_NONE : g->cap_min_w;
         b.driver_hi = g->cap_max_w == GTN_NONE ? BS_NONE : g->cap_max_w;
-        b.floor = b.suggest_floor = b.driver_lo;
+        b.floor = b.driver_lo;
+        /* as the runner: the default last row is the higher of the lowest limit and half of factory (3.0 phase 8 triple check) */
+        b.suggest_floor = b.driver_lo == BS_NONE ? BS_NONE : bs_eff_floor(b.driver_lo, g->cap_default_w == GTN_NONE ? BS_NONE : g->cap_default_w);
         b.origin = g->cap_w == GTN_NONE || g->cap_default_w == GTN_NONE ? BS_NONE : g->cap_w < g->cap_default_w ? g->cap_w : g->cap_default_w;
         b.now = g->cap_w == GTN_NONE ? BS_NONE : g->cap_w;
     } else {
@@ -171,18 +177,26 @@ static void nums_update(sgui *S)
                 snprintf(pz, sizeof pz, "\nThe search PAUSES at the suggested cap (%s) and goes past it only if you then type %d (its last value). "
                          "Without that it ends there.", sv(S->ax, v3, sizeof v3, b.suggest_floor), vals[n - 1]);
             snprintf(t, sizeof t, "Values: %s to %s in %d MHz steps (%d steps), %d s of GPU Burnin each, stop at the first failure or when a step is "
-                     "more than %d %% slower than the step before.%s\nSuggestion: the highest value that passed, %d MHz lower. Only the clock "
+                     "more than %d %% slower than the step before (or more than %d %% slower than the fastest step so far).%s\nSuggestion: the "
+                     "highest value that passed, %d MHz lower. Only the clock "
                      "offset is changed: never the power limit, never the voltage.\nFinal check: %s.\nAt most about %d minute%s of full GPU load; "
                      "a step stops at the temperature limit, %s. The card ends on the values it has now (%s).",
-                     sv(S->ax, v1, sizeof v1, vals[0]), sv(S->ax, v2, sizeof v2, vals[n - 1]), c.step, n, c.seconds, c.drop_pct, pz, c.margin,
+                     sv(S->ax, v1, sizeof v1, vals[0]), sv(S->ax, v2, sizeof v2, vals[n - 1]), c.step, n, c.seconds, c.drop_pct, 2 * c.drop_pct, pz, c.margin,
                      fin, mins, mins == 1 ? "" : "s", tl, sv(S->ax, v4, sizeof v4, g->sclk_off_mhz));
-        } else
+        } else {
+            char ab[500] = "";
+            if (g->cap_w > g->cap_default_w)   /* (as the runner says it: 3.0 phase 8 triple check) */
+                snprintf(ab, sizeof ab, "\nThe card's limit now (%d W) is above its factory limit (%d W): the table starts at %d W and the share of "
+                         "full speed is measured against %d W, not %d W. At the end SRS's GPU service puts %d W back - your start value, above "
+                         "factory, not a suggestion (it may read up to one percent step lower).", g->cap_w, g->cap_default_w, b.origin, b.origin,
+                         g->cap_w, g->cap_w);
             snprintf(t, sizeof t, "Power limits: %s down to %s in %d W steps (%d rows), %d s of GPU Burnin each; every row runs. Never a value "
                      "above %d W (the lower of the limit now, %d W, and the factory limit, %d W).\nSuggestion: the row that does the most work per "
                      "watt while keeping %d %% of the first row's speed. SRS never suggests more power.\nFinal check: %s.\nAt most about %d "
-                     "minute%s of full GPU load; a row stops at the temperature limit, %s. The card ends on the values it has now (%s).",
+                     "minute%s of full GPU load; a row stops at the temperature limit, %s. The card ends on the values it has now (%s).%s",
                      sv(S->ax, v1, sizeof v1, vals[0]), sv(S->ax, v2, sizeof v2, vals[n - 1]), c.step, n, c.seconds, b.origin, g->cap_w, g->cap_default_w,
-                     c.share_pct, fin, mins, mins == 1 ? "" : "s", tl, sv(S->ax, v4, sizeof v4, g->cap_w));
+                     c.share_pct, fin, mins, mins == 1 ? "" : "s", tl, sv(S->ax, v4, sizeof v4, g->cap_w), ab);
+        }
     } else
     if (ok && n > 0) {
         char fin[200], tl[160];
@@ -216,7 +230,8 @@ static void hist_fill(sgui *S)
         if (strlen(st) > 10) st[10] = ' ';
         {   /* (every search's runs are listed; each in its own unit) */
             int rax = bs_axis_find(r[i].kind) >= 0 ? bs_axis_find(r[i].kind) : BS_AX_VOLTAGE;
-            snprintf(range, sizeof range, "%s to %s, %d s", sv(rax, a, sizeof a, r[i].start), sv(rax, b, sizeof b, r[i].stop), r[i].seconds);
+            snprintf(range, sizeof range, "%s to %s, %d s", sv(rax, a, sizeof a, r[i].start),
+                     sv(rax, b, sizeof b, r[i].last_value != BS_NONE ? r[i].last_value : r[i].stop), r[i].seconds);   /* (the last planned value) */
         }
         gtk_list_store_append(S->hist, &it);
         gtk_list_store_set(S->hist, &it, HC_STARTED, st, HC_CARD, r[i].card, HC_RANGE, range, HC_RESULT, r[i].summary, -1);
@@ -225,6 +240,8 @@ static void hist_fill(sgui *S)
 }
 
 /* ------------------------------------------------------------------ the card and the note */
+static int run_axis(const char *run);
+static void follow(sgui *S, const char *run);
 static void refresh(sgui *S)
 {
     gtune_status *st = g_new0(gtune_status, 1);
@@ -250,6 +267,9 @@ static void refresh(sgui *S)
         if (cv == BS_UNKNOWN)
             snprintf(t, sizeof t, "The last search did not finish, at a value SRS cannot read (its note is damaged). SRS cannot tell how that "
                      "search ended. No search starts until you forget it. That value was NOT proven safe.");
+        else if (ended == GTR_ENDED_PAUSED)   /* killed (or a lock-up) while it waited at the suggested cap (3.0 phase 8 triple check) */
+            snprintf(t, sizeof t, "The last search did not finish: it waited at the suggested cap with the card on %s (since %s). %s The next "
+                     "search stops one step %s it. That value was NOT proven safe.", cvt, when, gtr_ended_words(ended), side);
         else if (ended != GTR_ENDED_LOCKUP)   /* it ended, but the card was not confirmed off that value (3.0 phase 6 review 3) */
             snprintf(t, sizeof t, "The last search ended while the card was on %s (that step began %s). %s The next search stops one step "
                      "%s it. That value was NOT proven safe.", cvt, when, gtr_ended_words(ended), side);
@@ -305,6 +325,43 @@ static void refresh(sgui *S)
     }
     nums_update(S);
     if (why[0]) gtk_widget_set_sensitive(S->b_start, FALSE);
+    if (!S->following) {   /* 3.0 phase 8 triple check: a search started elsewhere (the command line) */
+        char run[64];
+        int pid, ax;
+        S->seen_run[0] = 0;
+        int rr = gtr_running(&pid, run, sizeof run) && run[0] && strcmp(run, S->ended_run);
+        ax = rr ? run_axis(run) : -1;
+        if (g_slog && rr) { fprintf(g_slog, "refresh: %s runs, %s\n", run, ax >= 0 ? bs_axes[ax].id : "its kind is not known yet"); fflush(g_slog); }   /* (tests) */
+        if (rr && ax >= 0) {
+            /* (a search whose kind is not known yet - it has just taken the lock - is looked at again a second later) */
+            snprintf(S->seen_run, sizeof S->seen_run, "%s", run);
+            if (ax == S->ax) follow(S, run);
+            else {
+                char t[400];
+                snprintf(t, sizeof t, "%s is running now (%s, one search at a time): its own page shows it. This search can start when it has ended.",
+                         bs_axes[ax].title, run);
+                gtk_label_set_text(GTK_LABEL(S->why), t);
+                gtk_widget_set_visible(S->why, TRUE);
+                gtk_widget_set_sensitive(S->b_start, FALSE);
+            }
+        }
+    }
+}
+
+/* every second while the page follows nothing: a search that appeared (or ended) since the last look refreshes the page */
+static gboolean watch_tick(gpointer d)
+{
+    sgui *S = d;
+    char run[64];
+    int pid, r;
+    if (S->dead) { S->watch = 0; return G_SOURCE_REMOVE; }
+    if (S->following || S->hold) return G_SOURCE_CONTINUE;
+    r = gtr_running(&pid, run, sizeof run) && run[0] && strcmp(run, S->ended_run);
+    if (r ? strcmp(run, S->seen_run) != 0 : S->seen_run[0] != 0) {
+        if (g_slog) { fprintf(g_slog, "watch: %s %s\n", r ? "a search runs:" : "the search has ended", r ? run : S->seen_run); fflush(g_slog); }   /* (tests) */
+        refresh(S);
+    }
+    return G_SOURCE_CONTINUE;
 }
 
 /* ------------------------------------------------------------------ following a run */
@@ -393,7 +450,8 @@ static void on_event(sgui *S, const bs_event *e)
         else
         if (e->verdict == BSV_FAIL) { char up[200]; snprintf(up, sizeof up, "FAILED: %s", res); snprintf(res, sizeof res, "%s", up); }
         if (e->verdict == BSV_PASS && e->kind == BSE_RESULT && S->ax == BS_AX_POWER && e->watts > 0 && e->gflops > 0)
-            snprintf(res, sizeof res, "passed: %.3f GFLOPS per watt (%.0f W drawn)", e->gflops / e->watts, e->watts);
+            snprintf(res, sizeof res, "passed: %.3f GFLOPS/W", e->gflops / e->watts);   /* (the draw is in the Power column: the
+                                                                                           row stays narrow enough for Speed) */
         if (S->have_cur) row_text(S, e, res);
         break; }
     case BSE_WAIT:
@@ -503,6 +561,11 @@ static void on_event(sgui *S, const bs_event *e)
 
 static void follow_stop(sgui *S)
 {
+    if (g_slog) { fprintf(g_slog, "follow: stopped (%s, ended %d, gone polls %d)\n", S->run, S->ended, S->gone_polls); fflush(g_slog); }   /* (tests) */
+    snprintf(S->ended_run, sizeof S->ended_run, "%s", S->run);
+    if (S->pause_open && g_sdlg) gtk_dialog_response(GTK_DIALOG(g_sdlg), GTK_RESPONSE_CANCEL);   /* (3.0 phase 8 triple check) */
+    S->paused = 0;
+    gtk_widget_set_visible(S->b_pause, FALSE);
     S->following = 0;
     if (S->timer) { g_source_remove(S->timer); S->timer = 0; }
     gtk_widget_set_sensitive(S->b_stop, FALSE);
@@ -718,10 +781,15 @@ static void pause_ask(sgui *S)
              "gets slower). It still changes only the clock offset: never the power limit, never the voltage.", sv(S->ax, v, sizeof v, next),
              sv(S->ax, v2, sizeof v2, to));
     dpar(box, "What going on means.", t, 0);
-    dpar(box, "If you do nothing.", "The search waits (the card stays on the last value that passed) and then ends at the cap, with what it "
-         "found up to there. \"End the search here\" does that now. \"Decide later\" closes this question; Answer the pause... opens it again.", 0);
+    {
+        int ws = S->pause_wait_s > 0 ? S->pause_wait_s : BS_PAUSE_WAIT_S;
+        snprintf(t, sizeof t, "The search waits %d minute%s (the card stays on the last value that passed) and then ends at the cap, with "
+                 "what it found up to there. \"End the search here\" does that now. \"Decide later\" closes this question; Answer the pause... "
+                 "opens it again.", (ws + 59) / 60, (ws + 59) / 60 == 1 ? "" : "s");
+        dpar(box, "If you do nothing.", t, 0);
+    }
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    snprintf(t, sizeof t, "This is above the suggested limit. Type %d to confirm:", to);
+    snprintf(t, sizeof t, "This is above the suggested cap. Type %d to confirm:", to);
     gtk_box_pack_start(GTK_BOX(row), lbl(t, 0), FALSE, FALSE, 0);
     e = gtk_entry_new();
     gtk_entry_set_width_chars(GTK_ENTRY(e), 8);
@@ -743,13 +811,17 @@ static void pause_ask(sgui *S)
     gtk_widget_destroy(dl);
     if (S->dead) return;
     S->pause_open = 0;
+    /* 3.0 phase 8 triple check: "sent" - the search decides (the first confirmation stands; a decline it has not read yet
+       wins), and its own pause_end event then sets the page's line */
     if (r == GTK_RESPONSE_OK) {
-        if (gtr_answer(typed, why, sizeof why)) { snprintf(t, sizeof t, "Not confirmed: %s.", why); gtk_label_set_text(GTK_LABEL(S->status), t); }
-        else gtk_label_set_text(GTK_LABEL(S->status), "Confirmed. The search goes on past the suggested cap...");
+        int ar = gtr_answer(typed, why, sizeof why);
+        if (ar < 0) { snprintf(t, sizeof t, "Not sent: %s.", why); gtk_label_set_text(GTK_LABEL(S->status), t); }
+        else if (ar == 1) { snprintf(t, sizeof t, "Not sent: %s. The search shows what it does next.", why); gtk_label_set_text(GTK_LABEL(S->status), t); }
+        else gtk_label_set_text(GTK_LABEL(S->status), "Sent: the typed number went to the search. It goes on past the suggested cap once it has taken it...");
         if (g_slog) { fprintf(g_slog, "pause: typed %s\n", typed); fflush(g_slog); }
     } else if (r == GTK_RESPONSE_REJECT) {
-        if (gtr_answer(NULL, why, sizeof why)) { snprintf(t, sizeof t, "The search could not be told to end here: %s.", why); gtk_label_set_text(GTK_LABEL(S->status), t); }
-        else gtk_label_set_text(GTK_LABEL(S->status), "The search ends at the suggested cap...");
+        if (gtr_answer(NULL, why, sizeof why) < 0) { snprintf(t, sizeof t, "The search could not be told to end here: %s.", why); gtk_label_set_text(GTK_LABEL(S->status), t); }
+        else gtk_label_set_text(GTK_LABEL(S->status), "Sent: the search is told to end at the suggested cap...");
         if (g_slog) { fprintf(g_slog, "pause: end here\n"); fflush(g_slog); }
     } else if (g_slog) { fprintf(g_slog, "pause: decide later\n"); fflush(g_slog); }
 }
@@ -783,7 +855,15 @@ static void on_start(GtkButton *b, gpointer d)
     struct tm tm;
     GError *err = NULL;
     (void)b;
-    if (S->following || gtr_running(NULL, NULL, 0)) return;
+    if (S->following) return;
+    if (gtr_running(NULL, NULL, 0)) {   /* (3.0 phase 8 triple check: said, not a button that does nothing) */
+        refresh(S);
+        if (!S->following) {
+            gtk_label_set_text(GTK_LABEL(S->why), "Another search is running (one search at a time): its own page shows it. Stop it first, or wait.");
+            gtk_widget_set_visible(S->why, TRUE);
+        }
+        return;
+    }
     refresh(S);
     if (!gtk_widget_get_sensitive(S->b_start)) return;
     cfg_from_page(S, &c);
@@ -925,6 +1005,7 @@ static gboolean script_tick(gpointer d)
     if (g_swait == 2 && !S->following && !S->ended) { g_swait = 0; }                  /* wait-run gave up */
     if (g_swait == 2 && !(S->following && S->have_cur)) return G_SOURCE_CONTINUE;     /* wait-step: the first step began */
     if (g_swait == 3 && S->following && !g_sdlg) return G_SOURCE_CONTINUE;            /* wait-pause: the pause dialog is open */
+    if (g_swait == 4 && !S->following && ++g_swait_n < 200) return G_SOURCE_CONTINUE; /* wait-follow: a search started elsewhere is followed (60 s at most) */
     g_swait = 0;
     if (!(l = g_sscript[g_sline])) { fprintf(g_slog, "script: end\n"); fflush(g_slog); exit(0); }
     g_sline++;
@@ -962,6 +1043,7 @@ static gboolean script_tick(gpointer d)
     else if (!strcmp(cmd, "dialog-enter")) { if (g_sdlg) gtk_window_activate_default(GTK_WINDOW(g_sdlg)); }
     else if (!strcmp(cmd, "wait-end")) g_swait = 1;
     else if (!strcmp(cmd, "wait-step")) g_swait = 2;
+    else if (!strcmp(cmd, "wait-follow")) { g_swait = 4; g_swait_n = 0; }
     else if (!strcmp(cmd, "shot")) shot(g_sdlg ? g_sdlg : gtk_widget_get_toplevel(S->page), a1);
     else if (!strcmp(cmd, "quit")) { fprintf(g_slog, "script: quit\n"); fflush(g_slog); exit(0); }
     else fprintf(g_slog, "script: unknown command %s\n", cmd);
@@ -989,6 +1071,7 @@ static void on_destroy(GtkWidget *w, gpointer d)
     S->dead = 1;
     g_sscript = NULL;   /* (tests) the script's timer stops before it could touch the freed page */
     if (S->timer) { g_source_remove(S->timer); S->timer = 0; }
+    if (S->watch) { g_source_remove(S->watch); S->watch = 0; }
     g_object_unref(S->steps);
     g_object_unref(S->hist);
     g_timeout_add(200, free_idle, S);   /* (after its last dialog); the search itself goes on: it is its own process */
@@ -1021,13 +1104,20 @@ static int run_axis(const char *run)
     char p[600], line[2000];
     FILE *f;
     bs_event e;
-    int i, ax = BS_AX_VOLTAGE;
+    int i, ax = -1;   /* (3.0 phase 8 triple check: -1 = not known YET - its event log has no search_start line so far) */
     for (i = 0; i < BS_AX_N; i++) {
         size_t l = strlen(bs_axes[i].id);
         if (!strncmp(run, bs_axes[i].id, l) && run[l] == '-') return i;
     }
+    {   /* the running search's lock names its kind from the moment it starts (3.0 phase 8 triple check) */
+        char r2[64];
+        int pid;
+        if (gtr_running(&pid, r2, sizeof r2) && !strcmp(r2, run) && (ax = gtr_running_axis()) >= 0) return ax;
+    }
     if ((f = fopen(gtr_events_path(run, p, sizeof p), "r"))) {
-        if (fgets(line, sizeof line, f) && bs_event_parse(line, &e) && e.kind == BSE_START && bs_axis_find(e.search) >= 0) ax = bs_axis_find(e.search);
+        /* (a first line that is not a search_start with a kind - an older runner's, or a search that ended before it began:
+           the undervolt page's, as before) */
+        if (fgets(line, sizeof line, f) && bs_event_parse(line, &e)) ax = e.kind == BSE_START && bs_axis_find(e.search) >= 0 ? bs_axis_find(e.search) : BS_AX_VOLTAGE;
         fclose(f);
     }
     return ax;
@@ -1227,8 +1317,9 @@ GtkWidget *gtune_search_new(GtkWidget *tool, int axis)
     gtk_widget_set_visible(S->b_pause, FALSE);
     refresh(S);
     hist_fill(S);
-    /* a search runs: its own page shows it (from its log's start) */
-    if (gtr_running(&run_pid, run, sizeof run) && run[0] && run_axis(run) == S->ax) follow(S, run);
+    /* a search runs: its own page shows it (from its log's start); refresh above did that already, or named another one */
+    if (!S->following && gtr_running(&run_pid, run, sizeof run) && run[0] && run_axis(run) == S->ax) follow(S, run);
+    S->watch = g_timeout_add(1000, watch_tick, S);
     {   /* (tests) the script drives ONE page: SRS_TEST_SEARCH_PAGE names it (undervolt when not set) */
         const char *pg = getenv("SRS_TEST_SEARCH_PAGE");
         if (bs_axis_find(pg && *pg ? pg : "undervolt") == S->ax) script_start(S);

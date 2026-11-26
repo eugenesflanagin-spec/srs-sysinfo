@@ -327,7 +327,8 @@ has "$TMP/o3" "The suggested cap." "the start dialog explains the pause"
 has "$TMP/o3" "button: Cancel (default)" "its default button is Cancel"
 sect "$L" 13 >"$TMP/o4"
 has "$TMP/o4" "The search has reached the suggested cap (+500 MHz)" "the pause dialog opens by itself at the cap"
-has "$TMP/o4" "This is above the suggested limit. Type 600 to confirm:" "it asks for the typed number, in Try a setting's words"
+has "$TMP/o4" "This is above the suggested cap. Type 600 to confirm:" "it asks for the typed number"
+has "$TMP/o4" "The search waits 2 minutes (the card stays on the last value that passed)" "it says how long the search waits (here the test's 90 s)"
 has "$TMP/o4" "button: Decide later (default)" "its default button decides nothing"
 has "$TMP/o4" "button: End the search here" "it can end the search at the cap"
 [ "$(grep -c 'dialog-press: ok is greyed' "$L")" = 2 ] && ok "Go on is greyed with nothing typed, and with the wrong number (599)" || { bad "the typed number was not needed"; grep -n 'dialog-press\|pause:' "$L"; }
@@ -398,12 +399,66 @@ has "$TMP/e1" "SRS never suggests more power" "SRS never suggests more power"
 sect "$L" 8 >"$TMP/e2"
 has "$TMP/e2" "This search only LOWERS the power limit." "the start dialog: it only lowers the power limit"
 sect "$L" 11 >"$TMP/e3"
-has "$TMP/e3" "row: 250 W | passed: 0.394 GFLOPS per watt (236 W drawn)" "the table shows each row's work per watt"
+has "$TMP/e3" "row: 250 W | passed: 0.394 GFLOPS/W | 1 s | 77 C | 236 W | 93 GFLOPS" "the table shows each row's work per watt, its draw and its speed"
 has "$TMP/e3" "Suggested: power limit 250 W (checked by the final check)" "the result: 250 W, checked"
 has "$TMP/e3" "status: The search has ended. The card is back on the values it had when the search began." "the card is back"
 ! cut -f2 "$LOG" | grep -qE '^(vo|s|m|c|r)( |$)' && [ "$(grep power1_cap "$LOG" | cut -f2 | awk '{ printf "%d ", $1 / 1000000 }')" = "286 268 250 232 214 250 304 " ] && ! grep -q BLOCKED "$LOG" \
     && ok "only the power limit was written, never above 304 W; no OverDrive line" || bad "writes: $(cut -f1,2 "$LOG" | paste -sd' ')"
 
+
+echo "== triple check: a search started from the command line while the page is open; another search's page; two windows; a kill during the pause"
+RUNS=$XDG_STATE_HOME/srs/burner-runs
+: >"$LOG"; printf '' >| "$TMP/plan"
+printf 'show\ndump\nwait-follow\ndump\nwait-end\ndump\nquit\n' >"$TMP/script-follow"
+( for i in $(seq 1 600); do grep -q "^> show" "$TMP/gui-follow.log" 2>/dev/null && break; sleep 0.1; done; sleep 1
+  nice -n 19 "$SRS" burner search overclock --yes --run-id follow1 --seconds 1 --final-check 2 --final-load 1 --final-pause 1 --to 100 </dev/null >"$TMP/follow1.out" 2>&1 ) & CP=$!
+SRS_TEST_SEARCH_PAGE=overclock gui follow
+wait "$CP"
+L=$TMP/gui-follow.log
+sect "$L" 2 >"$TMP/f1"; sect "$L" 4 >"$TMP/f2"; sect "$L" 6 >"$TMP/f3"
+grep -q "start: greyed, stop: greyed" "$TMP/f1" && grep -q "stop: on" "$TMP/f2" && grep -q "status: Starting the search\|status: Step\|status: Search started\|status: Final check" "$TMP/f2" \
+    && ok "the overclock page, open BEFORE a command-line search began, follows it by itself" || { bad "the page did not follow the command-line search"; cat "$TMP/f2"; tail -5 "$TMP/follow1.out"; grep -n "watch:\|^> " "$L"; }
+grep -q "Suggested: +50 MHz (checked by the final check)" "$TMP/f3" && ok "  ... to its result" || { bad "  ... to its result"; grep -v "^  \|^row\|^numbers\|^The search\|^Suggestion\|^Final\|^At most\|^card:\|^crash" "$L"; }
+printf '' >| "$TMP/plan"
+nice -n 19 "$SRS" burner search overclock --yes --run-id other2 --seconds 30 --final-check 0 --to 25 </dev/null >"$TMP/cli2.out" 2>&1 & CP=$!
+for i in $(seq 1 100); do grep -q '"event":"step_start"' "$RUNS/other2.jsonl" 2>/dev/null && break; sleep 0.1; done
+printf 'show\n#\n#\n#\ndump\nquit\n' >"$TMP/script-other"
+SRS_TEST_SEARCH_PAGE=undervolt gui other
+nice -n 19 "$SRS" burner search stop >/dev/null 2>&1; wait "$CP"
+sect "$TMP/gui-other.log" 2 >"$TMP/f4"
+has "$TMP/f4" "why: Find a safe overclock is running now (other2, one search at a time): its own page shows it" "another search's page says which search runs (it does not follow it)"
+grep -q "^start: greyed" "$TMP/f4" && ok "  ... and its Start is greyed" || { bad "  ... its Start is not greyed"; grep "^start:" "$TMP/f4"; }
+nice -n 19 "$SRS" burner search forget-crash --yes >/dev/null 2>&1
+# two windows: A starts the search and leaves its pause dialog open; B, opened during the pause, answers it - A's closes by itself
+sed -i '/^OD_SCLK_OFFSET:/{n;s/.*/450Mhz/}' "$D0/pp_od_clk_voltage"; rm -f "$D0/pp_od_clk_voltage.committed"
+: >"$LOG"; printf '' >| "$TMP/plan"
+printf 'show\nset seconds 1\nset final-seconds 2\nset to 600\ntick\nclick start\ndialog-press ok\nwait-pause\ndialog\nwait-end\ndialog\ndump\nquit\n' >"$TMP/script-twoA"
+printf 'show\nwait-pause\ndialog-type 600\ndialog-press ok\nwait-end\ndump\nquit\n' >"$TMP/script-twoB"
+( for i in $(seq 1 600); do ls "$RUNS"/*.pause >/dev/null 2>&1 && break; sleep 0.1; done
+  env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_SEARCH_PAGE=overclock SRS_TEST_SEARCH_SCRIPT="$TMP/script-twoB" SRS_TEST_SEARCH_LOG="$TMP/gui-twoB.log" \
+      timeout 120 nice -n 19 "$GUI" --gui-new --gui-open=gputune >"$TMP/gui-twoB.out" 2>&1 ) & BP=$!
+SRS_TEST_SEARCH_PAGE=overclock SRS_TEST_SEARCH_PAUSE_S=90 gui twoA
+wait "$BP"
+grep -q "pause: typed 600" "$TMP/gui-twoB.log" && ok "window B, opened during the pause, shows the question by itself and answers it" || { bad "window B"; tail -8 "$TMP/gui-twoB.log"; }
+sect "$TMP/gui-twoA.log" 11 >"$TMP/f5"; sect "$TMP/gui-twoA.log" 12 >"$TMP/f6"
+grep -q "dialog: none" "$TMP/f5" && ok "  ... window A's open question closed by itself when the pause ended" || { bad "  ... A's dialog stayed open"; cat "$TMP/f5"; }
+has "$TMP/f6" "Suggested: +550 MHz" "  ... both windows follow the search to its result"
+grep -q "Suggested: +550 MHz" "$TMP/gui-twoB.log" && ok "  ... (window B too)" || bad "  ... window B's result"
+[ "$(cut -f2 "$LOG" | grep '^s ' | cut -d' ' -f2 | paste -sd' ')" = "450 475 500 525 550 575 600 550 450" ] && ok "  ... +525 and above only after B's typed number" || bad "writes: $(cut -f2 "$LOG" | paste -sd' ')"
+# a kill during the pause: the open question closes by itself
+: >"$LOG"
+printf 'show\nset seconds 1\nset final-seconds 2\nset to 600\ntick\nclick start\ndialog-press ok\nwait-pause\nwait-end\ndialog\ndump\nquit\n' >"$TMP/script-kill"
+( for i in $(seq 1 600); do ls "$RUNS"/*.pause >/dev/null 2>&1 && break; sleep 0.1; done; sleep 1
+  kp=$(cut -d' ' -f1 "$XDG_STATE_HOME/srs/burner-search.lock" 2>/dev/null)
+  [ -n "$kp" ] && tr '\0' ' ' <"/proc/$kp/cmdline" 2>/dev/null | grep -q "burner search overclock" && kill -9 "$kp" ) & KP=$!
+SRS_TEST_SEARCH_PAGE=overclock SRS_TEST_SEARCH_PAUSE_S=90 gui kill
+wait "$KP"
+sect "$TMP/gui-kill.log" 10 >"$TMP/f7"; sect "$TMP/gui-kill.log" 11 >"$TMP/f8"
+grep -q "dialog: none" "$TMP/f7" && ok "the search killed while the pause dialog is open: the dialog closes by itself" || { bad "the dialog stayed open after the kill"; cat "$TMP/f7"; }
+has "$TMP/f8" "The search ended without its last line (it was killed?)" "  ... and the page says the search ended without its last line"
+for i in $(seq 1 150); do python3 -I "$HERE/burnerd-client.py" ask "$SOCK" '{"method":"status"}' >"$TMP/st.json" 2>/dev/null
+    python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["result"]["session"] is None else 1)' "$TMP/st.json" 2>/dev/null && break; sleep 0.2; done
+nice -n 19 "$SRS" burner search forget-crash --yes >/dev/null 2>&1
 kill "$XPID" 2>/dev/null; wait "$XPID" 2>/dev/null; XPID=   # (waited for: 3.0 triple check)
 n=0; for f in burner-overclock burner-overclock-pause burner-overclock-result burner-efficiency burner-efficiency-result; do [ -s "$SHOTS/$f.png" ] && n=$((n + 1)) || bad "screenshot $f.png missing"; done
 [ $n = 5 ] && ok "5 screenshots of the two new pages drawn"

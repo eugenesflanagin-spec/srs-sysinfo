@@ -6,8 +6,10 @@
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "burner_search.h"
+#include "tjson.h"
 #include "kmsg_watch.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -588,6 +590,79 @@ int main(void)
         CHECK(cap && never && i >= 6, "the overclock warning: the pause at the cap; never more power, never more voltage");
         for (i = 0; (t = bs_warning_par(BS_AX_POWER, i, &head)); i++) if (strstr(head, "only LOWERS") && strstr(t, "never suggests more power")) lower = 1;
         CHECK(lower && i >= 5, "the efficiency warning: it only lowers the power limit");
+    }
+    puts("== 3.0 phase 8 triple check: numbers that cannot be measurements, the table's limits, the history range");
+    {
+        double d = 7;
+        bs_step_in in;
+        bs_step_out o;
+        bs_record r;
+        int vv[BS_MAX_STEPS], nn;
+        { const char *t = "1e309"; d = 7; CHECK(tj_decimal(t, &d) == t && d == 7, "tj_decimal: 1e309 leaves the number alone and reads nothing"); }
+        { char big[420]; memset(big, '9', 400); big[400] = 0; d = 7; CHECK(tj_decimal(big, &d) == big && d == 7, "tj_decimal: 400 digits (past a double) is no number"); }
+        { const char *t = "1e300"; CHECK(tj_decimal(t, &d) != t && isfinite(d) && d > 1e299, "tj_decimal: 1e300 is still read"); }
+        { const char *t = "2.5e-3,"; CHECK(tj_decimal(t, &d) == t + 6 && d > 0.0024 && d < 0.0026, "tj_decimal: 2.5e-3"); }
+        memset(&in, 0, sizeof in);
+        in.speed_rule = BS_SPEED_DROP;
+        in.json = "{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"errors\":0,\"gflops_avg\":1e400}";
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "no-speed") && o.gflops == -1, "a speed of 1e400 (infinity) is no speed: no verdict, never the fastest step");
+        in.json = "{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"errors\":0,\"gflops_avg\":99999999999}";
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "no-speed"), "a speed of 99999999999 GFLOPS (above 10^8) is no speed");
+        in.json = "{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"errors\":0,\"gflops_avg\":1e8}";
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_PASS && o.gflops == 1e8, "10^8 GFLOPS itself is still a speed");
+        /* the table's power readings */
+#define ROW(w, lim, ns, nw, lt, secs) (memset(&in, 0, sizeof in), in.speed_rule = BS_SPEED_TABLE, in.json = JS(100), in.watts = (w), in.watts_limit = (lim), \
+                                       in.samples = (ns), in.watts_samples = (nw), in.watts_last_t = (lt), in.seconds_planned = (secs), bs_judge(&in, &o))
+        ROW(250, 275, 119, 119, 59.5, 60);
+        CHECK(o.verdict == BSV_PASS, "a row drawing 250 W at a 275 W limit, readings all through the step: measured");
+        ROW(1, 275, 119, 119, 59.5, 60);
+        CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "power-implausible") && strstr(o.detail, "1 W drawn"), "1 W drawn at a 275 W limit: no verdict (power-implausible)");
+        ROW(400, 275, 119, 119, 59.5, 60);
+        CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "power-implausible"), "400 W drawn at a 275 W limit (145 %): no verdict");
+        ROW(302, 275, 119, 119, 59.5, 60);
+        CHECK(o.verdict == BSV_PASS, "302 W at 275 W (110 %): still believable");
+        ROW(82, 275, 119, 119, 59.5, 60);
+        CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "power-implausible"), "82 W at 275 W (below 30 %): no verdict");
+        ROW(250, 275, 119, 50, 59.5, 60);
+        CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "power-implausible") && strstr(o.detail, "50 of 119"), "readings in fewer than half of the samples: no verdict");
+        ROW(250, 275, 119, 60, 59.5, 60);
+        CHECK(o.verdict == BSV_PASS, "readings in half of the samples or more: measured");
+        ROW(250, 275, 119, 119, 20.0, 60);
+        CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "power-implausible") && strstr(o.detail, "stopped early"), "readings that stopped 20 s into a 60 s step: no verdict");
+        ROW(250, 275, 1, 1, 1.0, 1);
+        CHECK(o.verdict == BSV_PASS, "a 1 s step with its one sample (at 1.0 s): measured");
+#undef ROW
+        CHECK(strlen("power-implausible") < sizeof o.detail && strcmp(bs_failure_words("power-implausible"), "power-implausible"), "power-implausible has its own words");
+        /* the default last row: half of the factory limit, at least the card's lowest, never below 1 W */
+        CHECK(bs_eff_floor(212, 304) == 212 && bs_eff_floor(0, 304) == 152 && bs_eff_floor(0, BS_NONE) == 1 && bs_eff_floor(100, 305) == 153, "bs_eff_floor: max(lowest, half of factory), never below 1 W");
+        bs_cfg_default(&c, BS_AX_POWER);
+        b = BP(0, 374, 290, 304); b.suggest_floor = bs_eff_floor(0, 304);
+        CHECK(!bs_check(&c, &b, 0, why, sizeof why) && c.stop == 152 && c.step == 27, "a driver whose lowest limit is 0 W: the table stops at half of factory (152 W), a fifth of that way each");
+        nn = bs_plan(&c, vv, BS_MAX_STEPS);
+        CHECK(nn == 6 && vv[5] >= 152, "  ... six rows, none below 152 W");
+        bs_cfg_default(&c, BS_AX_POWER); c.stop = 100;
+        CHECK(!bs_check(&c, &b, 0, why, sizeof why) && c.stop == 100, "  ... --to 100 W (below half of factory) is still allowed, with no typed number (a lower limit is the safe way)");
+        bs_cfg_default(&c, BS_AX_POWER); c.stop = 0;
+        CHECK(bs_check(&c, &b, 0, why, sizeof why) && strstr(why, "1 W or more"), "  ... --to 0 W: refused (never a row below 1 W)");
+        bs_cfg_default(&c, BS_AX_POWER);
+        b = BP(100, 374, 140, 304); b.suggest_floor = bs_eff_floor(100, 304);
+        CHECK(!bs_check(&c, &b, 0, why, sizeof why) && c.start == 140 && c.stop == 100, "a card already below half of factory (140 W): the table goes down to its lowest limit");
+        /* the history range: the plan's last value, not its stop */
+        CHECK(bs_record_parse("{\"format\":\"srs-burner-run\",\"run\":\"e1\",\"kind\":\"efficiency\",\"plan\":{\"start\":290,\"stop\":212,\"step\":15,\"values\":[290,275,260,245,230,215]}}", &r) &&
+              r.start == 290 && r.stop == 212 && r.last_value == 215, "a run record: its last planned value (215 W), beside the plan's stop (212 W)");
+        CHECK(bs_record_parse("{\"format\":\"srs-burner-run\",\"run\":\"e2\",\"plan\":{\"start\":0,\"stop\":-30}}", &r) && r.last_value == BS_NONE, "  ... none when the record has no values");
+        {   /* a whole summary reaches the readers (the efficiency numbers were cut at 100 and 300 characters) */
+            char line[1500], txt[1100];
+            bs_event e;
+            memset(txt, 'a', 900); txt[900] = 0;
+            snprintf(line, sizeof line, "{\"event\":\"search_end\",\"run\":\"e1\",\"text\":\"%s\"}", txt);
+            CHECK(bs_event_parse(line, &e) && strlen(e.text) == 900, "search_end: a 900-character summary is read whole");
+            snprintf(line, sizeof line, "{\"format\":\"srs-burner-run\",\"run\":\"e1\",\"summary\":\"%s\"}", txt);
+            CHECK(bs_record_parse(line, &r) && strlen(r.summary) == 900, "a run record's 900-character summary is read whole");
+        }
     }
     printf(fails ? "burner_search_unit: %d FAILED\n" : "burner_search_unit: all ok\n", fails);
     return fails != 0;

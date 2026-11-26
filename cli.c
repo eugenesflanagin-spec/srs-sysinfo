@@ -135,6 +135,15 @@ static const char *HELP =
     "        Find a safe undervolt: the voltage offset step by step through SRS's GPU service, GPU Burnin at every\n"
     "        step, stop at the first failure, suggestion = deepest pass + 20 mV margin (never past -110 mV), final\n"
     "        check, the card ends on its start values. CAN CRASH THE PC OR THE DRIVER: save your work first\n"
+    "  burner search overclock [--start MHZ] [--step MHZ] [--to MHZ] [--margin MHZ] [--drop PCT] [...]\n"
+    "        Find a safe overclock: the core clock offset up in 25 MHz steps, ONLY the clock (never the power limit,\n"
+    "        never the voltage); ends at the first failure or when a step is slower than the one before; PAUSES at\n"
+    "        the suggested cap (+500 MHz) until its last value is typed then (search continue). CAN CRASH THE PC\n"
+    "  burner search efficiency [--start W] [--step W] [--to W] [--keep PCT] [...]\n"
+    "        Find best efficiency: a table of LOWER power limits (never above the limit now or the factory limit),\n"
+    "        the best work per watt that keeps 90 % of the speed; SRS never suggests more power\n"
+    "  burner search continue --confirm to=MHZ | --no\n"
+    "        answer the pause of a running overclock search\n"
     "  burner history [--json]\n"
     "        the searches that ran, newest first; only reads\n"
     "  cuda-toolkit [--check|--install|--ask-again|--never-ask]\n"
@@ -1655,6 +1664,8 @@ static void burner_values(const int v[GTV_N], char *b, size_t n)
 /* set by burner profile apply while it applies a CHECKED profile's own values: how they were checked (the warning says
    so instead of "not checked") */
 static const char *g_change_checked;
+/* ... and, for a checked profile whose "checked with" values the card does not have now, why it counts as not checked */
+static char g_unchecked_why[400];
 
 /* the common part of apply / restore: warnings, LACT, typed confirmations, the last question, the request, the answer.
    confirm[]: what --confirm gave, "WHAT=VALUE" each (checked by burner_opt); an item takes only its own. Returns the
@@ -1703,6 +1714,7 @@ static int burner_change(gtune_status *st, int idx, bp_want *w, int yes, char co
     }
     n = w->reset ? bw_factory(g, st->lact.running, &l) : bw_build(g, w, st->lact.running, &l);
     if (!w->reset && g_change_checked) bw_checked(&l, g_change_checked);   /* burner profile apply of a checked profile */
+    else if (!w->reset && g_unchecked_why[0]) bw_unchecked_with(&l, g_unchecked_why);
     w->past_suggested_cap = l.past_cap;
     w->above_factory_power = l.above_factory;
     if (st->lact.running) {   /* LACT runs: a test only, asked for every change (--override-lact), and only if root allows it */
@@ -2093,7 +2105,9 @@ static int cmd_burner_search(int argc, char **argv)
         "                  card back on its start values (SRS's GPU service waits for quiet first after a GPU reset)\n"
         "  forget-crash    forget a step that never finished in an earlier search (the PC locked up or restarted, the\n"
         "                  search was killed, or it ended without the card confirmed back on its start values). Until\n"
-        "                  then every search of that card stops one step above it\n"
+        "                  then every later search of the same kind stops one step before it (above it for the\n"
+        "                  undervolt and efficiency, below it for the overclock); a value SRS cannot read blocks every\n"
+        "                  search, and is asked about per search. Exit 2 when a step was kept\n"
         "One search at a time. Your one-time agreement must exist (burner agree). The search does not start on a card\n"
         "whose values SRS's GPU service could not put back by itself (burner status says why). A search changes ONE\n"
         "value: the undervolt the voltage offset, the overclock the core clock offset, efficiency the power limit\n"
@@ -2175,10 +2189,29 @@ static int cmd_burner_search(int argc, char **argv)
             fprintf(stderr, "burner search continue: no search is waiting for an answer now (a search asks only while it is paused at the\nsuggested cap). Nothing was sent.\n");
             return 1;
         }
-        if (gtr_answer(no ? NULL : typed, why, sizeof why)) { fprintf(stderr, "burner search continue: %s.\n", why); return 1; }
-        if (no) printf("Told the search %s to end at the suggested cap (%+d MHz). It sends no value above it.\n", run, cap);
-        else printf("Confirmed for the search %s: it goes on past the suggested cap (%+d MHz), from %+d MHz up to %+d MHz at most.\n", run, cap, next, to);
-        return 0;
+        {   /* 3.0 phase 8 triple check: "sent", then the search's OWN outcome (it decides: the first confirmation stands, a
+               decline it has not read yet wins over a confirmation) - never a claim made before the search took it */
+            int ar = gtr_answer_run(no ? NULL : typed, run, sizeof run, why, sizeof why), conf = 0;
+            double wait_s = 3;
+            char otext[1024];
+            const char *tw = getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1") ? getenv("SRS_TEST_CONTINUE_WAIT_S") : NULL;
+            if (tw && *tw) wait_s = atof(tw);
+            if (ar < 0) { fprintf(stderr, "burner search continue: %s.\n", why); return 1; }
+            if (ar == 1) printf("An answer for the search %s was already sent (the first one stands); this one was not sent. Waiting for the "
+                                "search's outcome...\n", run);
+            else if (no) printf("Sent to the search %s: end at the suggested cap (%+d MHz). Waiting for the search's outcome...\n", run, cap);
+            else printf("Sent to the search %s: %d typed, to go on past the suggested cap (%+d MHz), from %+d MHz up to %+d MHz at most.\n"
+                        "Waiting for the search's outcome...\n", run, to, cap, next, to);
+            fflush(stdout);
+            if (!gtr_pause_outcome(run, wait_s, &conf, otext, sizeof otext)) {
+                printf("The search has not answered yet (it reads answers four times a second). Its terminal or page, or burner history,\n"
+                       "shows what it did.\n");
+                return 1;
+            }
+            if (conf) printf("The search took the typed number: it goes on past the suggested cap (%+d MHz), up to %+d MHz at most.\n", cap, to);
+            else printf("The search ends at the suggested cap (%+d MHz) and sends no value above it%s%s.\n", cap, otext[0] ? ": " : "", otext);
+            return ar == 0 && conf == !no ? 0 : 1;
+        }
     }
     if ((axis = bs_axis_find(argv[3])) < 0) { fprintf(stderr, "burner search: undervolt, overclock, efficiency, continue, stop or forget-crash, not '%s' (the VRAM search comes later)\n%s\n", argv[3], usage); return 2; }
     gtr_opts_default(&o, axis);
@@ -2311,9 +2344,27 @@ static void prof_print(const bpf_profile *p, const char *startup)
                              p->v[BPV_POWER] != BPF_NONE ? "a Find best efficiency result" : "a Find a safe undervolt result") : !strcmp(p->source, "card") ? "the card's values" :
                              !strcmp(p->source, "tux-burner") ? "a Tux Burner profile (imported)" : !strcmp(p->source, "typed") ? "values typed by hand" : p->source,
                              p->created[0] ? ", " : "", p->created);
+    if (p->checked) {   /* 3.0 phase 8 triple check: what "checked" holds for */
+        char wt[200];
+        bpf_with_text(p, wt, sizeof wt);
+        if (p->with_have) printf("  Checked with %s (the card's other values during its search; with a lower voltage offset, a\n"
+                                 "              higher clock offset or memory clock, or another power limit on the card, it counts as NOT\n"
+                                 "              checked when applied, and it cannot be a start-up profile)\n", wt);
+        else printf("  Checked with not recorded (an earlier SRS made it): it counts as NOT checked when applied and cannot be a start-up\n"
+                    "              profile\n");
+    }
     if (p->note[0]) printf("  Note        %s\n", p->note);
     if (startup && startup[0]) printf("  Start-up    %s\n", startup);
     printf("  File        %s\n", p->file[0] ? p->file : "(not saved yet)");
+}
+
+/* the card's values in the profile's order (BPF_NONE = not readable) */
+static void prof_card_values(const gtune_gpu *g, int v[BPV_N])
+{
+    v[BPV_VO] = g->vo_mv == GTN_NONE ? BPF_NONE : g->vo_mv;
+    v[BPV_SCLK] = g->sclk_off_mhz == GTN_NONE ? BPF_NONE : g->sclk_off_mhz;
+    v[BPV_MCLK] = g->mclk_max_mhz == GTN_NONE ? BPF_NONE : g->mclk_max_mhz;
+    v[BPV_POWER] = g->cap_w == GTN_NONE ? BPF_NONE : g->cap_w;
 }
 
 /* a profile's values as a change (bp_want) */
@@ -2361,6 +2412,19 @@ static void prof_json(FILE *f, const bpf_profile *p, const char *startup)
     fputs("},\"tier\":", f);
     if (p->tier == BPT_NONE) fputs("null", f); else gbj_str(f, bpf_tier_word(p->tier));
     fprintf(f, ",\"checked\":%s,\"checked_by\":", p->checked ? "true" : "false"); gbj_str(f, p->checked_by);
+    fputs(",\"checked_with\":", f);   /* (3.0 phase 8 triple check: the other values during the search that checked it) */
+    if (!p->with_have) fputs("null", f);
+    else {
+        int first = 1;
+        fputc('{', f);
+        for (i = 0; i < BPV_N; i++) {
+            if (p->v[i] != BPF_NONE) continue;
+            fprintf(f, "%s\"%s\":", first ? "" : ",", k[i]);
+            if (p->with[i] == BPF_NONE) fputs("null", f); else fprintf(f, "%d", p->with[i]);
+            first = 0;
+        }
+        fputc('}', f);
+    }
     fputs(",\"source\":", f); gbj_str(f, p->source);
     fputs(",\"note\":", f); gbj_str(f, p->note);
     fputs(",\"file\":", f); gbj_str(f, p->file);
@@ -2479,7 +2543,8 @@ static int prof_import_result(int argc, char **argv, int yes)
     }
     snprintf(p.origin, sizeof p.origin, "%s", path);
     printf("This search result becomes the profile below. It sets ONLY the value the search found; the other values\n"
-           "the card had during the search are not part of it.\n\n");
+           "the card had during the search are not part of it - they are kept as what it was \"checked with\": when the card\n"
+           "has other values there, applying it counts as not checked.\n\n");
     prof_print(&p, NULL);
     if (!prof_yes(yes, "\nSave this profile? Type yes (anything else cancels): ", "profile import-result")) return 2;
     if (bpf_save(&p, 0, why, sizeof why)) { fprintf(stderr, "burner profile import-result: %s (--name gives it another name)\n", why); return 1; }
@@ -2520,8 +2585,19 @@ static int prof_apply(int argc, char **argv)
     w.override_lact = o.override_lact;
     snprintf(what, sizeof what, "Apply profile \"%s\"", p.name);
     g_change_checked = p.checked ? p.checked_by : NULL;
+    if (p.checked) {   /* 3.0 phase 8 triple check: "checked" holds only for the values the card had during its search */
+        int cv[BPV_N];
+        char cw[400];
+        prof_card_values(&st->gpu[idx], cv);
+        if (!bpf_checked_for(&p, cv, 0, cw, sizeof cw)) {
+            printf("NOTE: this apply counts as NOT CHECKED: %s.\n\n", cw);
+            snprintf(g_unchecked_why, sizeof g_unchecked_why, "%s", cw);
+            g_change_checked = NULL;
+        }
+    }
     rc = burner_change(st, idx, &w, o.yes, o.confirm, o.nconfirm, "profile apply", what);
     g_change_checked = NULL;
+    g_unchecked_why[0] = 0;
     free(st);
     return rc;
 }
@@ -2872,8 +2948,10 @@ static int cmd_burner_profile(int argc, char **argv)
         "power limit), with a tier label and how it was checked; one file each in ~/.config/srs/gpu-profiles.\n"
         "  list / show        the profiles (read only); [START-UP] marks the start-up profile (burner startup)\n"
         "  save               a new profile from the card's values now (--from-card) or from typed values; not \"checked\"\n"
-        "  import-result      a Find a safe undervolt result (burner history names the runs) becomes a profile: ONLY the\n"
-        "                     value the search found, \"checked\" when its final check passed. It shows the profile and asks\n"
+        "  import-result      a search result (burner history names the runs) becomes a profile: ONLY the value the\n"
+        "                     search found, \"checked\" when its final check passed - checked WITH the other values the card\n"
+        "                     had during the search (when the card has others, applying it counts as not checked, and it\n"
+        "                     cannot be a start-up profile). It shows the profile and asks\n"
         "  apply              change the card to the profile's values: the same warnings, typed confirmations and the one\n"
         "                     request to SRS's GPU service as burner apply (its options are the same; --pci is the profile's\n"
         "                     own card, a profile is never applied to another card)\n"
@@ -2957,6 +3035,7 @@ static int startup_status(void)
     return 0;
 }
 
+static int startup_run_unchecked(const gtune_status *st, char *why, size_t n);
 static int cmd_burner_startup(int argc, char **argv)
 {
     static const char usage[] =
@@ -3028,6 +3107,12 @@ static int cmd_burner_startup(int argc, char **argv)
                 if (!(st = prof_status())) return 2;
                 if (st->svc.state != GSD_RUNNING) { again = 1; snprintf(why, sizeof why, "SRS's GPU service cannot be asked (%s)", st->svc.msg[0] ? st->svc.msg : "not running"); }
                 else if (!st->svc.boot_have) { printf("burner startup run: no start-up profile is kept; nothing to do (burner startup off removes this autostart entry).\n"); free(st); return 0; }
+                else if (st->svc.boot_on && startup_run_unchecked(st, why, sizeof why)) {
+                    /* 3.0 phase 8 triple check: "checked" must hold for the card as it is now; SRS does not ask then */
+                    printf("burner startup run: skipped: %s. Nothing was sent (the start-up profile stays on; it is asked again at the next login).\n", why);
+                    free(st);
+                    return 0;
+                }
                 else {
                     rc = gtune_boot_apply(st, &a);
                     if (rc == 2 && strcmp(a.code, "no-service")) { free(st); printf("burner startup run: not asked: %s\n", a.msg); return 0; }
@@ -3071,8 +3156,8 @@ static int cmd_burner_startup(int argc, char **argv)
             return 2;
         }
         if (!p.checked) {
-            fprintf(stderr, "burner startup on: \"%s\" is not checked (%s). Only a profile that passed SRS's final check (a Find a safe\n"
-                            "undervolt result whose final check passed) can be a start-up profile. Nothing was sent.\n", p.name, p.checked_by);
+            fprintf(stderr, "burner startup on: \"%s\" is not checked (%s). Only a profile that passed SRS's final check (a search\n"
+                            "result whose final check passed) can be a start-up profile. Nothing was sent.\n", p.name, p.checked_by);
             free(st);
             return 2;
         }
@@ -3097,6 +3182,19 @@ static int cmd_burner_startup(int argc, char **argv)
                 }
             if (p.v[BPV_VO] != BPF_NONE && p.v[BPV_VO] < BP_SUGGESTED_FLOOR_MV) {
                 fprintf(stderr, "burner startup on: a start-up profile's voltage offset is never deeper than %d mV. Nothing was sent.\n", BP_SUGGESTED_FLOOR_MV);
+                free(st);
+                return 2;
+            }
+        }
+        {   /* 3.0 phase 8 triple check: at start-up the values the profile does not name are the factory ones (voltage
+               offset 0 mV, clock offset 0 MHz, the factory power limit; SRS does not know the factory memory clock, so
+               it is not compared here). "Checked" must hold for them */
+            int fv[BPV_N] = { 0, 0, BPF_NONE, BPF_NONE };
+            char cw[400];
+            fv[BPV_POWER] = st->gpu[idx].cap_default_w == GTN_NONE ? BPF_NONE : st->gpu[idx].cap_default_w;
+            if (!bpf_checked_for(&p, fv, 1u << BPV_MCLK, cw, sizeof cw)) {
+                fprintf(stderr, "burner startup on: \"%s\" cannot be a start-up profile: at start-up %s. Its \"checked\" does not hold for\n"
+                                "the card's factory values, so it is not used at start-up. Nothing was sent.\n", p.name, cw);
                 free(st);
                 return 2;
             }
@@ -3151,6 +3249,38 @@ static int cmd_burner_startup(int argc, char **argv)
     }
     fprintf(stderr, "burner startup: unknown command '%s'\n%s\n", sub, usage);
     return 2;
+}
+
+/* at login: does the start-up profile's "checked" hold for the card as it is now? 0 = it does (or SRS cannot tell which
+   card: the service's own gates answer then); 1 = it does not (why): the profile file is gone or has other values than the
+   service keeps, or the card has values beside it that its search did not have (3.0 phase 8 triple check) */
+static int startup_run_unchecked(const gtune_status *st, char *why, size_t n)
+{
+    bpf_profile p;
+    char w[300];
+    int idx, cv[BPV_N], i;
+    if (bpf_load(st->svc.boot_name, &p, w, sizeof w)) {
+        snprintf(why, n, "the start-up profile \"%s\" is not among your profiles any more (%s), so SRS cannot check what it was checked with",
+                 st->svc.boot_name, w);
+        return 1;
+    }
+    for (i = 0; i < BPV_N; i++)
+        if ((p.v[i] == BPF_NONE ? GTN_NONE : p.v[i]) != st->svc.boot_v[i]) {
+            snprintf(why, n, "the profile \"%s\" has other values now than SRS's GPU service keeps for the start-up", p.name);
+            return 1;
+        }
+    if (st->svc.boot_done) return 0;   /* applied (or tried) in this boot already: the service says so itself */
+    if ((idx = gtune_find_pci(st, st->svc.boot_pci)) < 0) return 0;
+    {   /* a change the service's own gates refuse (a value another program left in the table, ...): its refusal comes
+           first - it may turn the start-up profile off, which is the stronger answer */
+        bp_want w;
+        char c[32], m[300];
+        prof_want(&p, &w);
+        if (gtune_plan_check(st, idx, &w, c, sizeof c, m, sizeof m) == 1 && strcmp(c, "lact-running")) return 0;
+    }
+    prof_card_values(&st->gpu[idx], cv);
+    if (!bpf_checked_for(&p, cv, 0, w, sizeof w)) { snprintf(why, n, "\"%s\" counts as not checked now: %s", p.name, w); return 1; }
+    return 0;
 }
 
 /* burner status / gpu-tune status [--json] [--pci ADDR | --all] [--wake]: what a graphics card is set to, the limits, SRS's

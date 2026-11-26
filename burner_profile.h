@@ -51,6 +51,11 @@ typedef struct {
     char origin[512];               /* the result record or Tux Burner file it came from ("" = none) */
     char created[40], srs_version[24];
     char note[400];                 /* what the import left out, Tux Burner's own label, ... ("" = nothing) */
+    /* 3.0 phase 8 triple check: "checked with" - the other values the card had during the search that checked it (a
+       search result's other_values_during_search; key "checked_with" in the file). The checked label holds only for
+       them: bpf_checked_for. with_have 0 = not recorded (a profile of an earlier test build, or not from a search) */
+    int with[BPV_N];                /* BPF_NONE = not known, or the profile's own value */
+    int with_have;
 } bpf_profile;
 
 /* a name a profile may have: 1 to 48 characters, letters, digits, space and - _ . + ( ), not starting or ending with a
@@ -91,6 +96,15 @@ int  bpf_save(bpf_profile *p, int replace, char *why, size_t n);
 int  bpf_rename(const char *old, const char *newname, char *why, size_t n);
 int  bpf_delete(const char *name, char *why, size_t n);
 
+/* "checked with" as text: "voltage offset 0 mV, memory clock 1375 MHz, power limit 290 W" ("not recorded" when the
+   profile does not say) */
+void bpf_with_text(const bpf_profile *p, char *b, size_t n);
+/* does a CHECKED profile's "checked" hold for this apply? card = the values the card will have beside the profile's own
+   (the values it has now; for the start-up, the factory values), BPF_NONE = not readable; skip = bit (1 << BPV_*) set:
+   that value is not compared. It holds when the profile is checked, says what it was checked with, and every value it
+   does not name is as safe as then: the voltage offset NOT LOWER (no deeper undervolt), the core clock offset and the
+   memory clock NOT HIGHER, the power limit THE SAME. 1 = it holds; 0 = it does not (why says why, in plain words) */
+int  bpf_checked_for(const bpf_profile *p, const int card[BPV_N], unsigned skip, char *why, size_t n);
 /* a search result record (srs-burner-result 1) -> a profile named name: ONLY the value the search found (the voltage
    offset of an undervolt search, the core clock offset of an overclock search - above the suggested cap only when the
    record says the number was typed at its pause - or the power limit of an efficiency search, which must be below the

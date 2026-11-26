@@ -129,16 +129,31 @@ rm -f "$P/broken.json"
 
 echo "== a search result becomes a profile: ONLY the value the search found"
 RD=$XDG_DATA_HOME/srs/burner-results; mkdir -p "$RD"
-result() {   # result FILE VALUE CHECKED
-    printf '{"format":"srs-burner-result","format_version":1,"kind":"undervolt","run":"undervolt-20261125-101010-x","created":"2026-11-25T10:20:00+0000","srs_version":"2.99.0","card":{"pci":"%s","vendor_id":"0x1002","device_id":"0x7550","subsystem_vendor_id":"0x1234","subsystem_device_id":"0x5678","name":"Made-Up Radeon RX Test"},"values":{"voltage_offset_mv":%s},"other_values_during_search":{"sclk_offset_mhz":0,"mclk_max_mhz":1250,"power_limit_w":374},"tier":null,"checked":%s,"checked_by":{"test":"SRS GPU Burnin (vulkan)","seconds_per_step":60,"step":10,"margin":20,"final_check_s":600,"final_check":"passed (600 s)"},"last_good":-80,"first_fail":-90,"run_record":"x"}\n' "$PCI" "$2" "$3" >"$RD/$1.json"
+result() {   # result FILE VALUE CHECKED [POWER-DURING-THE-SEARCH (default 304, the card's own)] - the memory clock during the
+             # search is the made-up card's factory 1258 MHz (its table starts at 1250: lower, the safe side)
+    printf '{"format":"srs-burner-result","format_version":1,"kind":"undervolt","run":"undervolt-20261125-101010-x","created":"2026-11-25T10:20:00+0000","srs_version":"2.99.0","card":{"pci":"%s","vendor_id":"0x1002","device_id":"0x7550","subsystem_vendor_id":"0x1234","subsystem_device_id":"0x5678","name":"Made-Up Radeon RX Test"},"values":{"voltage_offset_mv":%s},"other_values_during_search":{"sclk_offset_mhz":0,"mclk_max_mhz":1258,"power_limit_w":%s},"tier":null,"checked":%s,"checked_by":{"test":"SRS GPU Burnin (vulkan)","seconds_per_step":60,"step":10,"margin":20,"final_check_s":600,"final_check":"passed (600 s)"},"last_good":-80,"first_fail":-90,"run_record":"x"}\n' "$PCI" "$2" "${4:-304}" "$3" >"$RD/$1.json"
 }
 result undervolt-20261125-101010-x -60 true
 S profile import-result undervolt-20261125-101010-x --name "uv found" </dev/null >"$TMP/r0" 2>&1; rc=$?
 [ $rc = 2 ] && grep -q "ONLY the value the search found" "$TMP/r0" && grep -q "voltage offset -60 mV" "$TMP/r0" && [ ! -e "$P/uv-found.json" ] \
     && ok "import-result shows exactly what will be set and asks (no terminal, no --yes: nothing written)" || { bad "import-result ask: exit $rc"; cat "$TMP/r0"; }
 S profile import-result undervolt-20261125-101010-x --name "uv found" --yes >"$TMP/r1" 2>&1; rc=$?
-[ $rc = 0 ] && js "$P/uv-found.json" 'd["values"] == {"voltage_offset_mv":-60} and d["checked"] is True and "final check 10 min" in d["checked_by"] and d["source"] == "search" and d["origin"].endswith("undervolt-20261125-101010-x.json")' \
-    && ok "  ... saved: voltage -60 mV only (the 374 W the card had during the search is NOT in it), checked, how" || { bad "import-result: exit $rc"; cat "$TMP/r1"; cat "$P/uv-found.json"; }
+[ $rc = 0 ] && js "$P/uv-found.json" 'd["values"] == {"voltage_offset_mv":-60} and d["checked"] is True and "final check 10 min" in d["checked_by"] and d["source"] == "search" and d["origin"].endswith("undervolt-20261125-101010-x.json") and d["checked_with"] == {"sclk_offset_mhz":0,"mclk_max_mhz":1258,"power_limit_w":304}' \
+    && ok "  ... saved: voltage -60 mV only, checked, how - and CHECKED WITH the card's other values during the search (not values of the profile)" || { bad "import-result: exit $rc"; cat "$TMP/r1"; cat "$P/uv-found.json"; }
+grep -q 'kept as what it was "checked with"' "$TMP/r1" && grep -q "Checked with core clock offset +0 MHz, memory clock 1258 MHz, power limit 304 W" "$TMP/r1" \
+    && ok "  ... the import says so, and shows what it was checked with" || { bad "  ... checked-with text"; cat "$TMP/r1"; }
+echo "== triple check: \"checked\" holds only for the values the card had during the search (profiles that stack)"
+result uv374 -60 true 374
+S profile import-result uv374 --name "uv at 374" --yes >"$TMP/r5" 2>&1; rc=$?
+[ $rc = 0 ] && js "$P/uv-at-374.json" 'd["values"] == {"voltage_offset_mv":-60} and d["checked"] is True and d["checked_with"]["power_limit_w"] == 374' \
+    && ok "a result found while the card ran 374 W: the profile sets -60 mV only (the 374 W is NOT in it), checked with 374 W" || { bad "uv374 import: exit $rc"; cat "$TMP/r5"; }
+S startup on "uv at 374" --yes >"$TMP/r6" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "cannot be a start-up profile: at start-up the card's power limit is 304 W" "$TMP/r6" && grep -q "374 W" "$TMP/r6" && [ ! -e "$STATE/boot-profile" ] \
+    && ok "  ... it cannot be a start-up profile: at start-up the card has its factory 304 W, not the 374 W its search had" || { bad "  ... startup uv374: exit $rc"; cat "$TMP/r6"; }
+S profile apply "uv at 374" --yes >"$TMP/r7" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "NOTE: this apply counts as NOT CHECKED: the card's power limit is 304 W" "$TMP/r7" && grep -q "NOT checked for this apply" "$TMP/r7" && ! grep -q "From a checked profile. Checked:" "$TMP/r7" \
+    && ok "  ... applied on the card at 304 W: said plainly, and the warning calls it NOT checked for this apply (the apply itself goes ahead)" || { bad "  ... apply uv374: exit $rc"; cat "$TMP/r7"; }
+S restore stock --yes >/dev/null 2>&1
 result bad-deep -130 true
 S profile import-result bad-deep --yes >"$TMP/r2" 2>&1; rc=$?
 [ $rc = 2 ] && grep -q "not one SRS's search suggests" "$TMP/r2" && ok "a result deeper than -110 mV (not SRS's): refused" || { bad "deep result: exit $rc"; cat "$TMP/r2"; }

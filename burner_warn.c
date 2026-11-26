@@ -175,6 +175,15 @@ void bw_checked(bw_list *l, const char *checked_by)
                  "program.", checked_by);
 }
 
+void bw_unchecked_with(bw_list *l, const char *why)
+{
+    int i;
+    if (!why || !why[0]) return;
+    for (i = 0; i < l->n; i++)
+        snprintf(l->it[i].foot, sizeof l->it[i].foot, "From a checked profile, but NOT checked for this apply: %.300s. This value has not been "
+                 "checked on your card as it is set now.", why);
+}
+
 int bw_factory(const gtune_gpu *g, int lact_running, bw_list *l)
 {
     bw_item *it;

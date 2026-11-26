@@ -945,6 +945,9 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
                     else if (ended == GTR_ENDED_STOPPED)
                         so_kvf(o, key, C_RED, "was stopped while the card was on %s (began %s), and the card was not confirmed back on its "
                                "start values; the next search stops %s it (burner search forget-crash forgets it)", val, when, side);
+                    else if (ended == GTR_ENDED_PAUSED)   /* (3.0 phase 8 triple check) */
+                        so_kvf(o, key, C_RED, "did not finish: it waited at the suggested cap with the card on %s (began %s; that value had "
+                               "passed its step); the next search stops %s it (burner search forget-crash forgets it)", val, when, side);
                     else if (ended == GTR_ENDED_UNCONFIRMED)
                         so_kvf(o, key, C_RED, "ended while the card was on %s (began %s), and the card was not confirmed back on its start "
                                "values; the next search stops %s it (burner search forget-crash forgets it)", val, when, side);

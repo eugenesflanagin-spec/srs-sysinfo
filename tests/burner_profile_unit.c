@@ -242,6 +242,55 @@ int main(void)
         CHECK(bb_record_ok(r2, why, sizeof why) == -1, "a value that is not a number");
         CHECK(bb_record_ok("uid = 1\npci = 0000:0c:00.0\nids = 1002 7550 1234 5678\nname = x\nvo = -\nsclk = -\nmclk = -\npower = -\nstate = on\n", why, sizeof why) == -1, "no value set");
     }
+    {   /* 3.0 phase 8 triple check: "checked with" - the other values during the search; "checked" holds only for them */
+        bpf_profile w;
+        int card[BPV_N];
+        char t[8192];
+        CHECK(!bpf_from_result(result, "cw", &w, why, sizeof why) && w.with_have && w.with[BPV_SCLK] == 0 && w.with[BPV_MCLK] == 1250 &&
+              w.with[BPV_POWER] == 374 && w.with[BPV_VO] == BPF_NONE && w.v[BPV_POWER] == BPF_NONE, "import: the other values become \"checked with\", never values");
+        CHECK(strstr(w.note, "Checked with core clock offset +0 MHz, memory clock 1250 MHz, power limit 374 W"), "  ... and the note says them");
+        CHECK(!bpf_format(&w, t, sizeof t) && strstr(t, "\"checked_with\":{\"sclk_offset_mhz\":0,\"mclk_max_mhz\":1250,\"power_limit_w\":374}") &&
+              !bpf_parse(t, &q, why, sizeof why) && q.with_have && !memcmp(q.with, w.with, sizeof q.with), "  ... written and read back the same");
+        card[BPV_VO] = -60; card[BPV_SCLK] = 0; card[BPV_MCLK] = 1250; card[BPV_POWER] = 374;
+        CHECK(bpf_checked_for(&w, card, 0, why, sizeof why), "the card as during the search: checked holds");
+        card[BPV_SCLK] = 300;
+        CHECK(!bpf_checked_for(&w, card, 0, why, sizeof why) && strstr(why, "core clock offset is +300 MHz") && strstr(why, "+0 MHz"),
+              "a HIGHER clock offset on the card (an overclock beside it): not checked, said with both numbers");
+        card[BPV_SCLK] = -50;
+        CHECK(bpf_checked_for(&w, card, 0, why, sizeof why), "a lower clock offset is the safe side: still checked");
+        card[BPV_SCLK] = 0; card[BPV_POWER] = 304;
+        CHECK(!bpf_checked_for(&w, card, 0, why, sizeof why) && strstr(why, "power limit"), "ANOTHER power limit (304 W, the search had 374 W): not checked");
+        card[BPV_POWER] = 374; card[BPV_MCLK] = 1375;
+        CHECK(!bpf_checked_for(&w, card, 0, why, sizeof why) && strstr(why, "memory clock"), "a higher memory clock: not checked");
+        CHECK(bpf_checked_for(&w, card, 1u << BPV_MCLK, why, sizeof why), "  ... unless the memory clock is not compared (the start-up: SRS does not know the factory one)");
+        card[BPV_MCLK] = BPF_NONE;
+        CHECK(!bpf_checked_for(&w, card, 0, why, sizeof why) && strstr(why, "cannot read"), "a value SRS cannot read on the card: not checked");
+        {   /* an overclock profile found at 0 mV, applied on a card with an undervolt: the classic unstable pair */
+            static const char oc[] =
+                "{\"format\":\"srs-burner-result\",\"format_version\":1,\"kind\":\"overclock\",\"run\":\"overclock-20261126-101010-w1\","
+                "\"card\":{\"pci\":\"0000:0c:00.0\",\"vendor_id\":\"0x1002\",\"device_id\":\"0x7550\",\"subsystem_vendor_id\":\"0x1234\",\"subsystem_device_id\":\"0x5678\",\"name\":\"M\"},"
+                "\"values\":{\"sclk_offset_mhz\":300},\"other_values_during_search\":{\"voltage_offset_mv\":0,\"mclk_max_mhz\":1250,\"power_limit_w\":304},"
+                "\"suggested_cap_mhz\":500,\"past_cap_confirmed\":false,\"checked\":true,\"checked_by\":{\"test\":\"SRS GPU Burnin (vulkan)\",\"seconds_per_step\":60,"
+                "\"step\":25,\"margin\":50,\"final_check_s\":600,\"final_check\":\"passed (600 s)\"}}";
+            CHECK(!bpf_from_result(oc, "oc", &w, why, sizeof why) && w.with[BPV_VO] == 0 && w.with[BPV_SCLK] == BPF_NONE, "an overclock result: checked with 0 mV");
+            card[BPV_VO] = -90; card[BPV_SCLK] = 0; card[BPV_MCLK] = 1250; card[BPV_POWER] = 304;
+            CHECK(!bpf_checked_for(&w, card, 0, why, sizeof why) && strstr(why, "voltage offset is -90 mV") && strstr(why, "deeper undervolt"),
+                  "  ... applied beside a -90 mV undervolt: NOT checked (a deeper undervolt than its search had)");
+            card[BPV_VO] = 0;
+            CHECK(bpf_checked_for(&w, card, 0, why, sizeof why), "  ... beside 0 mV: checked");
+            card[BPV_VO] = 50;
+            CHECK(bpf_checked_for(&w, card, 0, why, sizeof why), "  ... a higher voltage offset is the safe side: checked");
+        }
+        CHECK(!bpf_parse("{\"format\":\"srs-burner-profile\",\"format_version\":1,\"name\":\"x\",\"card\":{\"pci\":\"0000:0c:00.0\",\"vendor_id\":\"0x1002\","
+                         "\"device_id\":\"0x7550\",\"subsystem_vendor_id\":\"0x1234\",\"subsystem_device_id\":\"0x5678\"},\"values\":{\"voltage_offset_mv\":-60},"
+                         "\"tier\":null,\"checked\":true,\"checked_by\":\"SRS GPU Burnin\"}", &w, why, sizeof why) && w.checked && !w.with_have,
+              "a checked profile of an earlier build (no \"checked with\"): read, checked, nothing recorded");
+        CHECK(!bpf_checked_for(&w, card, 0, why, sizeof why) && strstr(why, "earlier SRS"), "  ... and its \"checked\" does not hold for any apply (SRS cannot tell what it covers)");
+        CHECK(bpf_parse("{\"format\":\"srs-burner-profile\",\"format_version\":1,\"name\":\"x\",\"card\":{\"pci\":\"0000:0c:00.0\",\"vendor_id\":\"0x1002\","
+                        "\"device_id\":\"0x7550\",\"subsystem_vendor_id\":\"0x1234\",\"subsystem_device_id\":\"0x5678\"},\"values\":{\"voltage_offset_mv\":-60},"
+                        "\"checked_with\":{\"power_limit_w\":\"lots\"},\"tier\":null,\"checked\":true,\"checked_by\":\"x\"}", &w, why, sizeof why) == -1,
+              "a \"checked with\" value that is not a number: not a profile SRS uses");
+    }
     printf("%s: %d checks, %d failed\n", fails ? "SOME FAILED" : "ALL OK", checks, fails);
     return fails ? 1 : 0;
 }

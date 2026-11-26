@@ -33,8 +33,10 @@
 #include "burner_search.h"
 #include "burnerd_boot.h"
 #include "burner_profile.h"
+#include "tjson.h"
 
 #include <ftw.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -146,7 +148,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         bs_judge(&in, &out);
         if (out.verdict < BSV_PASS || out.verdict > BSV_LIMIT || !out.failure || strlen(out.detail) >= sizeof out.detail) abort();
         if (out.verdict == BSV_PASS && (in.exit_code != 0 || out.failure[0])) abort();   /* a pass needs exit 0 and a JSON "pass" */
-        if (bs_event_parse(t, &ev) && (ev.kind <= BSE_UNKNOWN || ev.kind > BSE_PAUSE_END)) abort();
+        /* 3.0 phase 8 triple check: every number read is finite, and a speed is no speed (-1) or 0 .. 10^8 */
+        if (!isfinite(out.gflops) || !isfinite(out.seconds) || out.gflops > 1e8 || (out.gflops < 0 && out.gflops != -1)) abort();
+        {
+            double dd = 0;
+            const char *e = tj_decimal(t, &dd);
+            if (!e || (e != t && !isfinite(dd))) abort();
+        }
+        if (bs_event_parse(t, &ev) && (ev.kind <= BSE_UNKNOWN || ev.kind > BSE_PAUSE_END || !isfinite(ev.gflops) || !isfinite(ev.watts) ||
+                                       !isfinite(ev.t_s) || !isfinite(ev.step_t_s) || strlen(ev.text) >= sizeof ev.text)) abort();
         {   /* 3.0 (the overclock and the efficiency search): the speed rules never turn a failure into a pass and never pass
                a step without a speed; the answer file of the pause; the table's suggestion */
             char typed[40];
@@ -160,12 +170,21 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             in.best_gflops = size > 3 ? data[3] : 0;
             in.drop_pct = size > 4 ? data[4] % 12 : 2;
             in.watts = size > 5 ? data[5] - 20 : -1;
+            in.watts_limit = size > 6 ? data[6] - 10 : 0;   /* (3.0 phase 8 triple check: the plausibility rule) */
+            in.samples = size > 7 ? data[7] % 9 : 0;
+            in.watts_samples = size > 8 ? data[8] % 9 : 0;
+            in.watts_last_t = size > 9 ? data[9] / 4.0 - 1 : -1;
+            in.seconds_planned = size > 10 ? data[10] % 9 : 0;
             {
                 bs_step_out o2;
                 bs_judge(&in, &o2);
                 if (o2.verdict < BSV_PASS || o2.verdict > BSV_LIMIT || !o2.failure || strlen(o2.detail) >= sizeof o2.detail) abort();
                 if (o2.verdict == BSV_PASS && (out.verdict != BSV_PASS || (in.speed_rule != BS_SPEED_NONE && !(o2.gflops > 0)))) abort();
                 if (o2.verdict == BSV_PASS && in.speed_rule == BS_SPEED_TABLE && !(in.watts > 0)) abort();
+                /* a table row passes only with a believable power draw for its limit, over enough of the step */
+                if (o2.verdict == BSV_PASS && in.speed_rule == BS_SPEED_TABLE &&
+                    ((in.watts_limit > 0 && (in.watts < in.watts_limit * 0.30 || in.watts > in.watts_limit * 1.10)) ||
+                     (in.samples > 0 && in.watts_samples * 2 < in.samples) || (in.seconds_planned > 0 && in.watts_last_t < in.seconds_planned / 2.0))) abort();
             }
             ak = bs_answer_parse(t, "fuzz-run", typed, sizeof typed);
             if (ak < BS_ANSWER_NONE || ak > BS_ANSWER_DECLINE || strlen(typed) >= sizeof typed || (ak != BS_ANSWER_TYPED && typed[0])) abort();
@@ -189,7 +208,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
                 for (k = 0; k < BPV_N; k++) if (p.v[k] != BPF_NONE && (p.v[k] < -10000 || p.v[k] > 100000)) abort();
                 if (bpf_format(&p, fmt, 8192) == 0) {   /* what is written is read back the same */
                     bpf_profile q;
-                    if (bpf_parse(fmt, &q, w, sizeof w) || strcmp(q.name, p.name) || memcmp(q.v, p.v, sizeof q.v) || q.tier != p.tier || q.checked != p.checked) abort();
+                    if (bpf_parse(fmt, &q, w, sizeof w) || strcmp(q.name, p.name) || memcmp(q.v, p.v, sizeof q.v) || q.tier != p.tier || q.checked != p.checked ||
+                        q.with_have != p.with_have || memcmp(q.with, p.with, sizeof q.with)) abort();   /* (and "checked with": 3.0 phase 8 triple check) */
                 }
                 if (!bpf_lact_fragment(&p, "srs-fuzz", "1002:7550-1EAE:8811-0000:03:00.0", "now", fmt, 8192)) {
                     /* SRS's own entry: the name in quotes, and SRS's reader of LACT's file finds exactly that name in it */

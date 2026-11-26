@@ -42,6 +42,11 @@
 #                        (a "faster clock, lower speed" case; a table of power limits)
 #   nospeed              passes, but its result reports no speed
 #   nowatts              passes, but its samples report no power draw
+#   (3.0 phase 8 triple check:)
+#   sclkdrift G          the made-up card's core clock offset goes back to 0 MHz behind the search's back (staged and
+#                        committed table), then it passes with the speed G: a slower step that cannot be confirmed
+#   capmin N             the made-up card's lowest power limit becomes N W (as if the driver changed it), then passes:
+#                        the next lower row is refused by SRS's GPU service (a limit)
 # FAKE_STEP_PIDS gets this stand-in's process id (the test ends a "hang" or "gone" one itself).
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
@@ -68,13 +73,13 @@ if [ "$act" = later ]; then   # later ACTION [N]: pass the first time, then ACTI
 fi
 sample() { printf '{"event":"sample","t_s":%s,"planned_seconds":%s,"iterations":%s,"errors":0,"gflops":%s,"edge_c":61,"junction_c":74,"power_w":%s,"clock_mhz":2900}\n' "$1" "$secs" "$((10 * ${1%.*} + 1))" "$FS_G" "$FS_W"; }
 result() {   # result RESULT EXIT END ERRORS REASON
-    printf '{"tool":"srs gpu-burn","version":"test","result":"%s","exit":%s,"reason":"%s","end":"%s","backend":"vulkan","device":"Made-up GPU","pci":"%s","seconds":%s.0,"planned_seconds":%s,"precision":"fp32","limit_c":95,"iterations":42,"errors":%s,"gflops_avg":%s,"max":{"edge_c":63,"junction_c":77,"power_w":260,"clock_mhz":2950},"devices":[],"kernel_watch":"on","kernel_events":[],"kernel_events_other_cards":0,"kernel_other":[]}\n' \
-        "$1" "$2" "$5" "$3" "$pci" "$secs" "$secs" "$4" "$FS_GA"
+    printf '{"tool":"srs gpu-burn","version":"test","result":"%s","exit":%s,"reason":"%s","end":"%s","backend":"vulkan","device":"Made-up GPU","pci":"%s","seconds":%s.0,"planned_seconds":%s,"precision":"fp32","limit_c":95,"iterations":42,"errors":%s,"gflops_avg":%s,"max":{"edge_c":63,"junction_c":77,"power_w":%s,"clock_mhz":2950},"devices":[],"kernel_watch":"on","kernel_events":[],"kernel_events_other_cards":0,"kernel_other":[]}\n' \
+        "$1" "$2" "$5" "$3" "$pci" "$secs" "$secs" "$4" "$FS_GA" "$FS_WMAX"
 }
 run_load() { local t=0; sample 0.5; while [ "$t" -lt "$secs" ]; do sleep 1; t=$((t + 1)); sample "$t.0"; done; }
-FS_G=123.4 FS_W=250 FS_GA=120.5   # the speed and the power draw the samples and the result report
+FS_G=123.4 FS_W=250 FS_GA=120.5 FS_WMAX=260   # the speed and the power draw the samples and the result report
 case "$act" in
-    speed) FS_G=$n FS_GA=$n; [ -n "$end" ] && FS_W=$end; act=pass ;;
+    speed) FS_G=$n FS_GA=$n; [ -n "$end" ] && FS_W=$end FS_WMAX=$end; act=pass ;;   # (the highest draw = the scripted one)
     nospeed) FS_GA=0; act=pass ;;
     nowatts) FS_W=null; act=pass ;;
 esac
@@ -140,6 +145,12 @@ case "$act" in
             [ -f "$f" ] && sed -i '/^OD_VDDGFX_OFFSET:/{n;s/.*/0mV/}' "$f"
         done
         run_load; result pass 0 completed 0 ""; exit 0 ;;
+    sclkdrift)
+        for f in "$FAKE_SYSFS_ROOT"/sys/class/drm/card0/device/pp_od_clk_voltage "$FAKE_SYSFS_ROOT"/sys/class/drm/card0/device/pp_od_clk_voltage.committed; do
+            [ -f "$f" ] && sed -i '/^OD_SCLK_OFFSET:/{n;s/.*/0Mhz/}' "$f"
+        done
+        FS_G=$n FS_GA=$n; run_load; result pass 0 completed 0 ""; exit 0 ;;
+    capmin) printf '%s000000\n' "$n" >|"$FAKE_SYSFS_ROOT/sys/class/drm/card0/device/hwmon/hwmon4/power1_cap_min"; run_load; result pass 0 completed 0 ""; exit 0 ;;
     rostate) chmod 500 "$XDG_STATE_HOME/srs"; run_load; result pass 0 completed 0 ""; exit 0 ;;
     roruns) chmod 500 "$XDG_STATE_HOME/srs/burner-runs"; run_load; result pass 0 completed 0 ""; exit 0 ;;
     *) echo "fake-step: unknown action $act" >&2; exit 99 ;;

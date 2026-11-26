@@ -231,9 +231,12 @@ search overclock "0 speed 100\n25 speed 101\n50 speed 102\n75 speed 103\n100 exi
 expect "the temperature limit at +100 MHz: no verdict" 1 no-verdict temperature-limit none False
 js "$REC" 'd["partial_suggestion"] == 25' && ok "  ... a partial suggestion (+25 MHz), labelled, not checked" || { bad "  ... partial"; cat "$REC"; }
 fixture; start
-search overclock "0 speed 100\n25 speed 101\n50 speed 60\n50 drift\n" --to 200
-# (the first line for a value wins: speed 60 at +50 with the session intact is a plain speed drop)
+search overclock "0 speed 100\n25 speed 101\n50 speed 60\n" --to 200
 expect "a real speed drop at +50 MHz with the session open: speed-drop" 1 failure speed-drop none False
+fixture; start
+search overclock "0 speed 100\n25 speed 101\n50 sclkdrift 60\n" --to 200
+expect "a slower step whose clock offset was put back behind the search's back: NO verdict (session-unconfirmed), not a speed drop" 1 no-verdict session-unconfirmed none False
+js "$REC" '"read +0 MHz after the step" in d["steps"][2]["detail"]' && ok "  ... the step says the card read +0 MHz, not the tested +50" || { bad "  ... sclkdrift detail"; cat "$REC"; }
 fixture 300; start
 search overclock "" --to 350
 [ "$(swrites | cut -d' ' -f1-3)" = "300 325 350" ] && js "$REC" 'd["plan"]["start"] == 300 and d["card_at_end"]["sclk_offset_mhz"] == 300' && ok "a card already at +300 MHz: the search starts there, and ends there" || { bad "start at the present offset: $(swrites)"; show; }
@@ -278,7 +281,8 @@ printf '{"format":"srs-burner-answer","run":"f%s","typed":"525"}\n' "$N" >"$RUNS
 printf '{"format":"srs-burner-answer","run":"other","typed":"600"}\n' >"$RUNS/f$N.answer"; sleep 1
 kill -0 "$RPID" 2>/dev/null && [ -f "$RUNS/f$N.pause" ] && [ "$(swrites)" = "450 475 500" ] && ok "  ... hand-made answers (the wrong number; another run's) are ignored by the search: it still waits, nothing above the cap sent" || bad "  ... a bad answer was taken: $(swrites)"
 nice -n 19 "$SRS" burner search continue --confirm to=+600 >"$TMP/c2" 2>&1; rc=$?
-[ $rc = 0 ] && grep -q "goes on past the suggested cap (+500 MHz), from +525 MHz up to +600 MHz" "$TMP/c2" && ok "  ... the right number typed (+600): confirmed" || { bad "  ... continue: exit $rc"; cat "$TMP/c2"; }
+[ $rc = 0 ] && grep -q "Sent to the search f$N: 600 typed, to go on past the suggested cap (+500 MHz), from +525 MHz up to +600 MHz" "$TMP/c2" && grep -q "The search took the typed number" "$TMP/c2" \
+    && ok "  ... the right number typed (+600): sent, and the search's own outcome reported (it took it)" || { bad "  ... continue: exit $rc"; cat "$TMP/c2"; }
 join
 expect "confirmed at the pause: the search went on to +600 MHz, suggested +550 MHz, checked" 0 completed "" 550 True
 [ "$(swrites)" = "450 475 500 525 550 575 600 550 450" ] && ok "  ... +525 .. +600 MHz were sent only after the number was typed" || bad "  ... clock writes: $(swrites)"
@@ -294,7 +298,7 @@ bgsearch overclock "" --to 600
 waitpause || bad "no pause"
 nice -n 19 "$SRS" burner search continue --no >"$TMP/c3" 2>&1; rc=$?
 join
-[ $rc = 0 ] && grep -q "end at the suggested cap" "$TMP/c3" && ok "burner search continue --no: told to end at the cap" || { bad "continue --no: exit $rc"; cat "$TMP/c3"; }
+[ $rc = 0 ] && grep -q "end at the suggested cap" "$TMP/c3" && grep -q "The search ends at the suggested cap (+500 MHz)" "$TMP/c3" && ok "burner search continue --no: sent, and the search's outcome (it ends at the cap)" || { bad "continue --no: exit $rc"; cat "$TMP/c3"; }
 expect "  ... the search ended at the cap at once: suggested +450 MHz, checked" 0 cap "" 450 True
 grep -q "Not confirmed" "$TMP/out.$N" && [ "$(swrites)" = "450 475 500 450" ] && ok "  ... nothing above +500 MHz was sent" || bad "  ... clock writes: $(swrites)"
 fixture 450; start
@@ -318,11 +322,13 @@ waitpause || bad "no pause"
 kill -9 "$RPID" 2>/dev/null; wait "$RPID" 2>/dev/null; RPID=
 [ -f "$ST/burner-step-0000-03-00.0.json" ] && ok "the search killed during the pause: the marker for +500 MHz stays on disk" || bad "no marker after the kill"
 waitfree && [ "$(sclk)" = "450Mhz" ] && ok "  ... SRS's GPU service put the card back on +450 MHz by itself" || bad "  ... the card reads $(sclk)"
-rm -f "$RUNS"/f*.pause
 nice -n 19 "$SRS" burner search overclock --plan --to 600 >"$TMP/p.out" 2>&1
 grep -q "a step at +500 MHz never finished" "$TMP/p.out" && grep -q "stops below it" "$TMP/p.out" && grep -q "values (2): +450, +475 MHz" "$TMP/p.out" && ok "  ... the next overclock search stops BELOW +500 MHz" || { bad "  ... plan after the kill"; cat "$TMP/p.out"; }
 nice -n 19 "$SRS" burner status >"$TMP/st.out" 2>&1
-grep -q "Last Overclock Search" "$TMP/st.out" && grep -q "the step at +500 MHz was running" "$TMP/st.out" && grep -q "stops below it" "$TMP/st.out" && ok "  ... burner status names the overclock search's unfinished step" || { bad "  ... status"; grep -i "search" "$TMP/st.out"; }
+grep -q "Last Overclock Search" "$TMP/st.out" && grep -q "it waited at the suggested cap with the card on +500 MHz" "$TMP/st.out" && grep -q "that value had passed its step" "$TMP/st.out" && grep -q "stops below it" "$TMP/st.out" \
+    && ok "  ... burner status names the overclock search's unfinished step, and that it was killed WHILE IT WAITED at the cap" || { bad "  ... status"; grep -i "search" "$TMP/st.out"; }
+js "$ST/burner-step-0000-03-00.0.json" 'd["ended"] == "paused" and d["value"] == 500' && ok "  ... its marker says \"paused\" (not a step that was running)" || bad "  ... marker: $(cat "$ST/burner-step-0000-03-00.0.json")"
+ls "$RUNS"/f*.pause >/dev/null 2>&1 && ok "  ... (its pause file is still there: the next search removes it)" || bad "  ... no stale pause file to sweep"
 
 echo "== a step that never finished is kept per search: an undervolt search does not drop the overclock's"
 # (the marker of the killed overclock search is still the card's one marker file)
@@ -330,6 +336,7 @@ echo "== a step that never finished is kept per search: an undervolt search does
 N=$((N + 1)); : >| "$TMP/plan"
 nice -n 19 "$SRS" burner search undervolt --yes --run-id "f$N" --start -10 --to -30 --seconds 1 --final-check 0 </dev/null >"$TMP/out.$N" 2>"$TMP/err.$N"; rc=$?
 [ $rc = 0 ] && js "$RUNS/f$N.json" 'd["ending"] == "completed" and d["plan"]["crash"] is None and d["plan"]["values"] == [-10,-20,-30]' && ok "the undervolt search runs to its end (the overclock's unfinished step does not limit it)" || { bad "undervolt after an overclock marker: exit $rc"; show; }
+! ls "$RUNS"/*.pause "$RUNS"/*.answer "$RUNS"/*.decline >/dev/null 2>&1 && ok "  ... the stale pause file of the killed search was removed when this search began" || bad "  ... stale pause files: $(ls "$RUNS" | grep -E 'pause|answer|decline')"
 [ -f "$ST/burner-crash-overclock-0000-03-00.0.json" ] && js "$ST/burner-crash-overclock-0000-03-00.0.json" 'd["axis"] == "overclock" and d["value"] == 500' && [ ! -e "$ST/burner-crash-undervolt-0000-03-00.0.json" ] \
     && ok "  ... the marker became the OVERCLOCK search's note (+500 MHz), not the undervolt's, and was not lost" || { bad "  ... notes: $(ls "$ST")"; }
 nice -n 19 "$SRS" burner search overclock --plan --to 600 >"$TMP/p.out" 2>&1
@@ -344,7 +351,37 @@ nice -n 19 "$SRS" burner search overclock --plan >"$TMP/p1.out" 2>&1; r1=$?
 nice -n 19 "$SRS" burner search efficiency --plan >"$TMP/p2.out" 2>&1; r2=$?
 [ $r1 = 2 ] && [ $r2 = 2 ] && grep -q "cannot read at which value" "$TMP/p1.out" && grep -q "cannot read at which value" "$TMP/p2.out" && ok "a marker SRS cannot read: no search of any kind until it is forgotten" || { bad "damaged marker: $r1 $r2"; cat "$TMP/p1.out"; }
 nice -n 19 "$SRS" burner search forget-crash overclock --yes >/dev/null 2>&1
-[ ! -e "$ST/burner-step-0000-03-00.0.json" ] && ok "  ... forgetting it removes the damaged marker" || bad "  ... the damaged marker stays"
+[ ! -e "$ST/burner-step-0000-03-00.0.json" ] && ok "  ... forgetting it for the overclock removes the damaged marker" || bad "  ... the damaged marker stays"
+nice -n 19 "$SRS" burner search efficiency --plan >"$TMP/p2.out" 2>&1; r2=$?
+nice -n 19 "$SRS" burner search overclock --plan >"$TMP/p1.out" 2>&1; r1=$?
+[ $r2 = 2 ] && grep -q "cannot read at which value" "$TMP/p2.out" && [ $r1 = 0 ] && js "$ST/burner-crash-efficiency-0000-03-00.0.json" 'd["unknown"] is True' && js "$ST/burner-crash-undervolt-0000-03-00.0.json" 'd["unknown"] is True' \
+    && ok "  ... but ONLY for the overclock: the efficiency and the undervolt search each keep their own \"unknown value\" note (one forget no longer clears all three)" || { bad "  ... per-search forget: $r1 $r2"; ls "$ST"; cat "$TMP/p2.out"; }
+nice -n 19 "$SRS" burner search forget-crash </dev/null >"$TMP/fc2.out" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "Find best efficiency:" "$TMP/fc2.out" && grep -c "at a value SRS cannot read" "$TMP/fc2.out" | grep -qx 2 && grep -q "kept - run it in a terminal" "$TMP/fc2.out" \
+    && ok "  ... forget-crash asks about each one by itself (and keeps them without an answer: exit 2)" || { bad "  ... forget asks: exit $rc"; cat "$TMP/fc2.out"; }
+nice -n 19 "$SRS" burner search forget-crash --yes >/dev/null 2>&1
+nice -n 19 "$SRS" burner search efficiency --plan >/dev/null 2>&1 && ok "  ... forgotten for both, the efficiency search plans again" || bad "  ... still blocked"
+echo "== triple check: the note and a marker together - the SHALLOWER value is shown (the more careful one)"
+printf '{"format":"srs-burner-crash","axis":"undervolt","card":"0000:03:00.0","value":-50,"started":"2026-11-26T10:00:00+0000"}\n' >"$ST/burner-crash-undervolt-0000-03-00.0.json"
+printf '{"format":"srs-burner-step","axis":"undervolt","card":"0000:03:00.0","value":-80,"started":"2026-11-26T11:00:00+0000","pid":1}\n' >"$ST/burner-step-0000-03-00.0.json"
+nice -n 19 "$SRS" burner search undervolt --plan >"$TMP/p.out" 2>&1
+grep -q "a step at -50 mV never finished" "$TMP/p.out" && grep -q "values (5): 0, -10, -20, -30, -40 mV" "$TMP/p.out" && ok "note -50 mV beside a marker -80 mV: --plan stops above -50 mV (before, it took the deeper -80)" || { bad "merged note/marker"; cat "$TMP/p.out"; }
+nice -n 19 "$SRS" burner status >"$TMP/st.out" 2>&1
+grep -q "Last Search.*-50 mV" "$TMP/st.out" && ok "  ... and burner status names -50 mV" || { bad "  ... status"; grep "Last Search" "$TMP/st.out"; }
+echo "== triple check: a marker that cannot be turned into its note: no search starts (it would overwrite it unread)"
+rm -f "$ST/burner-crash-undervolt-0000-03-00.0.json"
+printf '{"format":"srs-burner-step","axis":"overclock","card":"0000:03:00.0","value":300,"started":"2026-11-26T11:00:00+0000","pid":1}\n' >"$ST/burner-step-0000-03-00.0.json"
+: >"$LOG"
+chmod 500 "$ST"
+N=$((N + 1))
+nice -n 19 "$SRS" burner search undervolt --yes --run-id "f$N" --start -10 --to -30 --seconds 1 --final-check 0 </dev/null >"$TMP/out.$N" 2>&1; rc=$?
+chmod 700 "$ST"
+[ $rc = 2 ] && grep -q "could not be turned into its note" "$TMP/out.$N" && js "$ST/burner-step-0000-03-00.0.json" 'd["axis"] == "overclock" and d["value"] == 300' && [ -z "$(writes)" ] \
+    && ok "the state folder takes no note: the search does not start (exit 2), the overclock's marker is kept as it was, nothing written" || { bad "foreign marker kept: exit $rc"; cat "$TMP/out.$N"; }
+nice -n 19 "$SRS" burner search undervolt --plan >/dev/null 2>&1   # (the plan converts nothing)
+nice -n 19 "$SRS" burner search overclock --plan --start 0 --to 600 >"$TMP/p.out" 2>&1
+grep -q "a step at +300 MHz never finished" "$TMP/p.out" && ok "  ... the overclock search still sees its step at +300 MHz" || { bad "  ... lost"; cat "$TMP/p.out"; }
+nice -n 19 "$SRS" burner search forget-crash --yes >/dev/null 2>&1; rm -f "$ST/burner-step-0000-03-00.0.json"
 
 echo "== the pause answered on the search's own terminal (the typed number; the heartbeat goes on while it waits)"
 fixture 450; start
@@ -383,6 +420,132 @@ RC=$?; REC=$RUNS/f$N.json; RES=$RESULTS/f$N.json; cp "$TMP/tty.$N" "$TMP/out.$N"
 expect "typed on the terminal (599 first: not taken; then 600): the search went on, suggested +550 MHz, checked" 0 completed "" 550 True
 ! grep -q "Confirmed (600 typed)" "$TMP/tty.$N.waited" && grep -q "Type 600 to go on" "$TMP/tty.$N.waited" && ok "  ... 600 typed AHEAD (during the first step) did not answer the pause: after 10 s the search still waited" || { bad "  ... type-ahead answered the pause"; tail -5 "$TMP/tty.$N.waited"; }
 [ "$(swrites)" = "450 475 500 525 550 575 600 550 450" ] && ok "  ... after 10 s of waiting the session was still open (no value was lost), and +525 .. +600 MHz followed the typed number" || bad "  ... clock writes: $(swrites)"
+
+echo "== triple check: the terminal - one whole line is one answer; Ctrl-D; output in a file"
+# ptyrun MODE RUN OUT: the search on a made-up terminal (python's pty); MODE longline | ctrld | redirect
+ptyrun() {
+python3 -I - "$SRS" "$2" "$3" "$1" "$RUNS/$2.pause" <<'PYEOF'
+import os, pty, sys, time, select
+srs, run, out, mode, pausef = sys.argv[1:6]
+pid, fd = pty.fork()
+if pid == 0:
+    if mode == "redirect":
+        f = os.open(out + ".stdout", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600); os.dup2(f, 1)
+    os.execv(srs, [srs, "burner", "search", "overclock", "--yes", "--run-id", run, "--seconds", "1", "--final-check", "2", "--final-load", "1",
+                   "--final-pause", "1", "--to", "600"])
+buf = b""; sent = 0; t0 = time.time()
+while time.time() - t0 < 120:
+    r, _, _ = select.select([fd], [], [], 0.3)
+    if r:
+        try: d = os.read(fd, 4096)
+        except OSError: break
+        if not d: break
+        buf += d
+    if sent == 0 and mode != "redirect" and b"Type 600 to go on past the suggested cap" in buf:
+        time.sleep(0.5)
+        if mode == "longline": os.write(fd, b"x" * 79 + b"600\n" + b"y" * 300 + b"600\n")   # two lines that END in 600: neither is the number
+        else: os.write(fd, b"\x04")                                                         # Ctrl-D at the empty prompt
+        sent = 1
+    if sent == 0 and mode == "redirect" and os.path.exists(pausef):
+        time.sleep(0.5); os.write(fd, b"600\n"); sent = 1                                   # typed on the terminal the question never reached
+_, st = os.waitpid(pid, 0)
+open(out, "wb").write(buf)
+sys.exit(os.WEXITSTATUS(st) if os.WIFEXITED(st) else 99)
+PYEOF
+}
+export SRS_TEST_SEARCH_PAUSE_S=4
+fixture 450; start
+N=$((N + 1)); : >| "$TMP/plan"; : >| "$TMP/step.log"
+ptyrun longline "f$N" "$TMP/tty.$N"; RC=$?; REC=$RUNS/f$N.json; RES=$RESULTS/f$N.json; cp "$TMP/tty.$N" "$TMP/out.$N"; : >"$TMP/err.$N"
+expect "a terminal line longer than 79 characters that ends in 600 (and one of 300): NOT the number - the search ends at the cap" 0 cap "" 450 True
+[ "$(swrites)" = "450 475 500 450" ] && [ "$(grep -o "That is not 600" "$TMP/tty.$N" | wc -l)" -ge 2 ] && ok "  ... +525 MHz was never sent, and both lines were answered \"That is not 600\"" || { bad "  ... long line: $(swrites)"; tail -5 "$TMP/tty.$N"; }
+fixture 450; start
+N=$((N + 1)); : >| "$TMP/plan"; : >| "$TMP/step.log"
+ptyrun ctrld "f$N" "$TMP/tty.$N"; RC=$?; REC=$RUNS/f$N.json; RES=$RESULTS/f$N.json; cp "$TMP/tty.$N" "$TMP/out.$N"; : >"$TMP/err.$N"
+expect "Ctrl-D at the prompt: the search ends at the cap when its wait is over" 0 cap "" 450 True
+grep -q "The terminal gave no more input (Ctrl-D)" "$TMP/tty.$N" && grep -q "burner search continue --confirm to=600" "$TMP/tty.$N" && ok "  ... and it SAYS so, with how to answer from another terminal" || { bad "  ... Ctrl-D is silent"; tail -5 "$TMP/tty.$N"; }
+fixture 450; start
+N=$((N + 1)); : >| "$TMP/plan"; : >| "$TMP/step.log"
+ptyrun redirect "f$N" "$TMP/tty.$N"; RC=$?; REC=$RUNS/f$N.json; RES=$RESULTS/f$N.json; cp "$TMP/tty.$N.stdout" "$TMP/out.$N"; : >"$TMP/err.$N"
+expect "output in a file, input on the terminal: the terminal is not asked, and 600 typed there does not count - ends at the cap" 0 cap "" 450 True
+grep -q "No terminal to ask on" "$TMP/tty.$N.stdout" && ! grep -q "Type 600 to go on" "$TMP/tty.$N.stdout" && ok "  ... the file has the hint to answer from another terminal, not a question" || { bad "  ... redirect text"; tail -5 "$TMP/tty.$N.stdout"; }
+
+echo "== triple check: the answer - the first confirmation stands, a decline always wins, continue reports the search's own outcome"
+export SRS_TEST_SEARCH_PAUSE_S=30 SRS_TEST_CONTINUE_WAIT_S=1
+fixture 450; start
+bgsearch overclock "" --to 600
+waitpause || bad "no pause"
+kill -STOP "$RPID"
+nice -n 19 "$SRS" burner search continue --no >"$TMP/c5" 2>&1; r5=$?
+nice -n 19 "$SRS" burner search continue --confirm to=600 >"$TMP/c6" 2>&1; r6=$?
+kill -CONT "$RPID"
+join
+expect "a decline, then a confirmation, both before the search read them: the DECLINE wins - the search ends at the cap" 0 cap "" 450 True
+[ "$(swrites)" = "450 475 500 450" ] && ok "  ... nothing above +500 MHz was sent" || bad "  ... clock writes: $(swrites)"
+[ $r5 = 1 ] && grep -q "Sent to the search" "$TMP/c5" && grep -q "has not answered yet" "$TMP/c5" && [ $r6 = 1 ] && grep -q "Sent to the search" "$TMP/c6" && ! grep -qi "^Confirmed" "$TMP/c6" \
+    && ok "  ... continue says \"Sent\" and that the (frozen) search has not answered yet - it never claims an outcome (exit 1)" || { bad "  ... continue output: $r5 $r6"; cat "$TMP/c5" "$TMP/c6"; }
+fixture 450; start
+bgsearch overclock "" --to 600
+waitpause || bad "no pause"
+kill -STOP "$RPID"
+nice -n 19 "$SRS" burner search continue --confirm "to=                                                  600" >"$TMP/c7" 2>&1; r7=$?
+nice -n 19 "$SRS" burner search continue --confirm to=600 >"$TMP/c8" 2>&1; r8=$?
+grep -q '"typed":"600"' "$RUNS/f$N.answer" && ok "the number padded with 50 spaces: the answer file carries the number itself" || bad "answer file: $(cat "$RUNS/f$N.answer" 2>&1)"
+kill -CONT "$RPID"
+join
+expect "  ... two confirmations: the first stands, the search goes on past the cap (suggested +550 MHz)" 0 completed "" 550 True
+[ $r8 = 1 ] && grep -q "already sent (the first one stands)" "$TMP/c8" && ok "  ... the second one is not sent, and says so" || { bad "  ... second confirmation: exit $r8"; cat "$TMP/c8"; }
+fixture 450; start
+bgsearch overclock "" --to 600
+waitpause || bad "no pause"
+kill -STOP "$RPID"
+nice -n 19 "$SRS" burner search continue --confirm to=600 >/dev/null 2>&1
+nice -n 19 "$SRS" burner search continue --no >/dev/null 2>&1
+kill -CONT "$RPID"
+join
+expect "a confirmation, then a decline before the search read either: the decline wins (ends at the cap)" 0 cap "" 450 True
+export SRS_TEST_CONTINUE_WAIT_S=5
+fixture 450; start
+bgsearch overclock "" --to 600
+waitpause || bad "no pause"
+nice -n 19 "$SRS" burner search continue --confirm to=600 >"$TMP/c9" 2>&1; r9=$?
+join
+[ $r9 = 0 ] && grep -q "The search took the typed number: it goes on past the suggested cap (+500 MHz), up to +600 MHz at most" "$TMP/c9" && ok "a search that is not frozen: continue reports what the search itself did (exit 0)" || { bad "outcome: exit $r9"; cat "$TMP/c9"; }
+
+echo "== triple check: findings while the card waits at the cap"
+# pausecase WHAT ACTION...: a search to +600 that waits at the cap, then ACTION
+pausecase() { fixture 450; start; waitfree || bad "the card's session is not free ($1)"; nice -n 19 "$SRS" burner search forget-crash --yes >/dev/null 2>&1; bgsearch overclock "" --to 600; waitpause || bad "no pause ($1)"; }
+pausecase kmsg
+printf '3,9101,9000000000,-;amdgpu 0000:03:00.0: [drm] *ERROR* ring gfx_0.0.0 timeout, signaled seq=1, emitted seq=3\n' >>"$KMSG"
+join
+expect "a ring timeout in the kernel log while the card waits on +500 MHz: a failure there; suggested +425 MHz" 0 failure kernel-reset 425 True
+! swrites | tr ' ' '\n' | grep -qE '^(525|550|575|600)$' && ok "  ... nothing above +500 MHz was sent" || bad "  ... clock writes: $(swrites)"
+pausecase gone
+mv "$R/sys/class/drm/card0" "$R/sys/class/drm/gone-card0"
+join
+expect "the card gone while it waits: a failure (card-gone) at +500 MHz; only an UNCHECKED suggestion (+425 MHz: no final check without the card)" 1 failure card-gone 425 False
+[ -f "$ST/burner-step-0000-03-00.0.json" ] && ! swrites | tr ' ' '\n' | grep -qE '^(525|550|575|600)$' && ok "  ... the marker stays; nothing above +500 MHz was sent" || bad "  ... marker / writes: $(swrites)"
+nice -n 19 "$SRS" burner search forget-crash --yes >/dev/null 2>&1
+pausecase restart
+start
+join
+expect "SRS's GPU service restarted while it waits: no verdict (service-restarted)" 1 no-verdict service-restarted none False
+pausecase svcgone
+kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; DPID=
+join
+expect "SRS's GPU service gone while it waits: no verdict (service-gone)" 1 no-verdict service-gone none False
+grep -q "NOTHING can put the card back" "$TMP/out.$N" && ok "  ... it says nothing can put the card back until the service runs again" || { bad "  ... service gone text"; show; }
+nice -n 19 "$SRS" burner search forget-crash --yes >/dev/null 2>&1
+pausecase sessionlost
+kill -STOP "$RPID"
+printf '{"format":"srs-burner-answer","run":"f%s","typed":"600"}\n' "$N" >"$RUNS/f$N.answer"
+sleep 11   # longer than the test service's heartbeat timeout (8 s): it gives the session up and puts the card back
+kill -CONT "$RPID"
+join
+expect "the session lost while a valid answer waited: no verdict (session-ended), the answer is not used" 1 no-verdict session-ended none False
+! swrites | tr ' ' '\n' | grep -qE '^(525|550|575|600)$' && ok "  ... nothing above +500 MHz was sent" || bad "  ... clock writes: $(swrites)"
+nice -n 19 "$SRS" burner search forget-crash --yes >/dev/null 2>&1
+unset SRS_TEST_CONTINUE_WAIT_S
 
 echo "== a result above the cap as a profile: only its value, and its typed number again"
 export SRS_TEST_SEARCH_PAUSE_S=3
@@ -438,18 +601,57 @@ search efficiency "$EFF" --keep 100
 expect "--keep 100: no lower limit is as fast - no suggestion (and nothing is called a suggestion)" 1 completed "" none False
 eff_only 290 290
 fixture; start
-search efficiency "290 speed 100 250\n275 speed 99 250\n260 speed 98 250\n245 speed 97 250\n230 speed 96 250\n215 speed 95 250\n"
+# (every row draws its own limit and is that much slower: the work per watt never gets better)
+search efficiency "290 speed 100 290\n275 speed 94.8 275\n260 speed 89.6 260\n245 speed 84.4 245\n230 speed 79.3 230\n215 speed 74.1 215\n"
 expect "no row does more work per watt: no suggestion" 1 completed "" none False
+
+echo "== triple check: power readings that cannot be measurements, speeds that are not numbers"
+fixture; start
+search efficiency "290 speed 100 290\n275 speed 99 1\n"
+expect "a row that says 1 W drawn at a 275 W limit: no verdict (power-implausible), nothing suggested" 1 no-verdict power-implausible none False
+js "$REC" '"1 W drawn on average at a power limit of 275 W" in d["steps"][1]["detail"]' && ok "  ... the row says why, with the numbers" || { bad "  ... implausible detail"; cat "$REC"; }
+fixture; start
+search efficiency "290 speed 100 290\n275 speed 99 400\n"
+expect "a row that says 400 W drawn at a 275 W limit: no verdict (power-implausible)" 1 no-verdict power-implausible none False
+fixture; start
+search efficiency "290 speed 100 290\n275 speed 1e309 272\n"
+expect "a row whose speed is 1e309 (past a double): no speed, no verdict" 1 no-verdict no-speed none False
+! grep -qiE '(inf|nan)[,}]' "$RUNS/f$N.jsonl" && js "$REC" 'True' && ok "  ... the event log and the run record have no inf or nan (valid JSON)" || { bad "  ... inf in the records"; grep -iE 'inf|nan' "$RUNS/f$N.jsonl" | head -2; }
+fixture; start
+search overclock "0 speed 100\n25 speed 1e309\n" --to 100
+expect "an overclock step whose speed is 1e309: no verdict (no-speed) - never the fastest step that ends the next one" 1 no-verdict no-speed none False
+fixture; start
+search overclock "0 speed 100\n25 speed 99999999999\n" --to 100
+expect "an overclock step whose speed is 99999999999 GFLOPS (above 10^8): no speed, no verdict" 1 no-verdict no-speed none False
+fixture; start
+search efficiency "290 speed 100 290\n275 speed 99 272\n260 capmin 255\n"
+expect "SRS's GPU service refuses a row (a limit): the table is not whole - NO suggestion (before: one from the rows so far)" 1 limit refused none False
+grep -q "SRS's GPU service refused a row (a limit), so not every row ran" "$TMP/out.$N" && ok "  ... it says why" || { bad "  ... limit text"; show; }
 
 echo "== never more power: a card whose limit is ABOVE factory (374 W of factory 304 W)"
 fixture 0 374; start
 nice -n 19 "$SRS" burner search efficiency --plan >"$TMP/p.out" 2>&1
 grep -q "values (6): 304, 286, 268, 250, 232, 214 W" "$TMP/p.out" && grep -q "no value above 304 W (the lower of the limit now, 374 W, and the factory" "$TMP/p.out" && ok "the plan starts at the FACTORY limit 304 W, not at the card's 374 W" || { bad "plan above factory"; cat "$TMP/p.out"; }
+grep -q "NOTE: The card's limit now (374 W) is above its factory limit (304 W): the table starts at 304 W and the share of full speed is measured against 304 W, not 374 W. At the end SRS's GPU service puts 374 W back - your start value, above factory, not a suggestion" "$TMP/p.out" \
+    && ok "  ... and it says plainly what that means: the speed share is against 304 W, and the 374 W is put back at the end (not a suggestion)" || { bad "  ... the 374 W line in the plan"; cat "$TMP/p.out"; }
 nice -n 19 "$SRS" burner search efficiency --plan --start 330 >"$TMP/p.out" 2>&1; [ $? = 2 ] && ok "--start 330 W (above factory, below the card's limit): REFUSED" || { bad "start above factory"; cat "$TMP/p.out"; }
 search efficiency "304 speed 100 300\n286 speed 99 280\n268 speed 97 255\n250 speed 93 236\n232 speed 88 220\n214 speed 80 205\n"
 expect "the table from 304 W down: suggested 250 W, checked" 0 completed "" 250 True
 eff_only 304 374
 js "$REC" 'd["card_at_start"]["power_limit_w"] == 374 and d["card_returned"] is True' && ok "  ... the card is back on the 374 W it had (the service's own return), and the record says returned" || { bad "  ... return to 374 W"; cat "$REC"; }
+grep -q "Note: The card's limit now (374 W) is above its factory limit" "$TMP/out.$N" && js "$REC" '"measured against 304 W, not 374 W" in d["summary"] and "puts 374 W back" in d["summary"]' && grep -q "puts 374 W back" "$RUNS/f$N.jsonl" \
+    && ok "  ... the start message and the result summary (record and search_end event) say it too" || { bad "  ... 374 W at run time"; cat "$REC"; }
+grep -q "0.394 GFLOPS per watt at 250 W (93.0 GFLOPS, 236 W drawn) against 0.333 at 304 W (100.0 GFLOPS, 300 W drawn): 93 % of the speed" "$TMP/out.$N" && js "$REC" '"300 W drawn): 93 % of the speed" in d["summary"]' \
+    && ok "  ... the efficiency numbers are whole in the text and the record (were cut at 100 characters)" || { bad "  ... efficiency numbers cut"; grep "Result:" "$TMP/out.$N"; }
+echo "== triple check: a card without a voltage-offset line can be confirmed back"
+fixture; sed -i '/VDDGFX/d;/^0mV$/d' "$D0/pp_od_clk_voltage"; start
+search efficiency "$EFF"
+if js "$REC" 'd["card_at_start"]["voltage_offset_mv"] is None' 2>/dev/null; then
+    expect "an efficiency search on a card with no voltage offset: suggested 245 W and the card CONFIRMED back (before: never)" 0 completed "" 245 True
+    js "$REC" 'd["card_returned"] is True' && [ ! -e "$ST/burner-step-0000-03-00.0.json" ] && [ ! -e "$ST/burner-crash-efficiency-0000-03-00.0.json" ] && ok "  ... returned, no marker and no note left" || { bad "  ... not returned"; cat "$REC"; }
+else
+    grep -q "not started" "$TMP/err.$N" && ok "(a card without a voltage-offset line does not pass the service's gates here: nothing to confirm - $(head -1 "$TMP/err.$N" | cut -c1-120))" || { bad "no-vo card"; show; }
+fi
 
 echo "== the ways an efficiency search ends without a suggestion"
 fixture; start
@@ -512,6 +714,18 @@ nice -n 19 "$SRS" burner search overclock --yes $Q --to 50 </dev/null >"$TMP/two
 nice -n 19 "$SRS" burner search stop >/dev/null 2>&1
 join
 [ "$(cap)" = 290 ] && ok "  ... after Stop the card is back on 290 W" || bad "  ... the card reads $(cap) W"
+
+echo "== triple check: burner history - the range in each search's unit, to its last planned row, in a column as wide as its longest"
+nice -n 19 "$SRS" burner history >"$TMP/h.out" 2>&1
+grep -qE '\+450 \.\. \+600 MHz' "$TMP/h.out" && grep -qE '290 \.\. 215 W' "$TMP/h.out" && ! grep -qE '290 \.\. 212 W' "$TMP/h.out" && grep -qE '\-10 \.\. -30 mV' "$TMP/h.out" \
+    && ok "the ranges: +450 .. +600 MHz, 290 .. 215 W (the last row, not the plan's stop 212), -10 .. -30 mV" || { bad "history ranges"; head -12 "$TMP/h.out"; }
+python3 -I - "$TMP/h.out" <<'PYEOF' && ok "  ... every row's Result starts in the Result column" || bad "  ... the columns are not aligned: $(head -4 "$TMP/h.out")"
+import sys
+lines = [l.rstrip("\n") for l in open(sys.argv[1]) if l.strip()]
+col = lines[0].index("Result")
+rows = [l for l in lines[1:] if not l.startswith("Run records")]
+sys.exit(0 if rows and all(len(l) > col and l[col - 2:col] == "  " and l[col] != " " for l in rows) else 1)
+PYEOF
 
 echo "== nothing real was touched"
 cat "$LOG" >>"$TMP/all-writes.log"

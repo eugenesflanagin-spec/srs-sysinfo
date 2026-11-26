@@ -53,6 +53,9 @@ void bw_drop_equal_power(const gtune_gpu *g, bp_want *w);
    instead of "This value has not been checked on your card". Call it after bw_build, and only while the values are
    exactly the profile's */
 void bw_checked(bw_list *l, const char *checked_by);
+/* 3.0 phase 8 triple check: a CHECKED profile whose "checked" does not hold for this apply (the card's other values are
+   not those of its search): every item's last line says so plainly, with why - the change counts as not checked */
+void bw_unchecked_with(bw_list *l, const char *why);
 /* "Go back to factory settings?": one item, no typed confirmation (design 5, row 9: level A) */
 int  bw_factory(const gtune_gpu *g, int lact_running, bw_list *out);
 /* the warnings as plain text for a terminal (the CLI), wrapped at width */

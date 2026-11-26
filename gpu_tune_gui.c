@@ -27,6 +27,7 @@
 #define _GNU_SOURCE
 #include "gpu_tune_gui.h"
 #include "burner_agree.h"
+#include "burner_profile.h"
 #include "burner_warn.h"
 #include "gpu_tune.h"
 #include "gpu_tune_run.h"
@@ -62,6 +63,7 @@ typedef struct {
     int idx, setting, busy, dead, last_mod;
     char prof_checked[320];   /* the values staged last came from a checked profile: how it was checked ("" = not) */
     int prof_v[4];            /* ... and those values (GTN_NONE = not set) */
+    bpf_profile prof;         /* ... and that profile ("checked with": 3.0 phase 8 triple check) */
     int hold, freeing;        /* dialogs running now (the page is kept until they are closed); freeing is scheduled */
     void (*changed)(int modified, gpointer data);
     gpointer data;
@@ -1035,7 +1037,17 @@ static void apply_want(bgui *G, bp_want *w, const char *title, const char *lead)
         int same = (w->has_vo ? w->vo_mv : GTN_NONE) == G->prof_v[0] && (w->has_sclk ? w->sclk_off_mhz : GTN_NONE) == G->prof_v[1] &&
                    (w->has_mclk ? w->mclk_max_mhz : GTN_NONE) == G->prof_v[2];
         /* (a power limit equal to the card's own is left out of the request: bw_drop_equal_power) */
-        if (same && (w->has_power ? w->power_w == G->prof_v[3] : G->prof_v[3] == GTN_NONE || G->prof_v[3] == g->cap_w)) bw_checked(&l, G->prof_checked);
+        if (same && (w->has_power ? w->power_w == G->prof_v[3] : G->prof_v[3] == GTN_NONE || G->prof_v[3] == g->cap_w)) {
+            /* 3.0 phase 8 triple check: "checked" holds only for the card's other values of the profile's search */
+            int cv[BPV_N];
+            char cw[400];
+            cv[BPV_VO] = g->vo_mv == GTN_NONE ? BPF_NONE : g->vo_mv;
+            cv[BPV_SCLK] = g->sclk_off_mhz == GTN_NONE ? BPF_NONE : g->sclk_off_mhz;
+            cv[BPV_MCLK] = g->mclk_max_mhz == GTN_NONE ? BPF_NONE : g->mclk_max_mhz;
+            cv[BPV_POWER] = g->cap_w == GTN_NONE ? BPF_NONE : g->cap_w;
+            if (bpf_checked_for(&G->prof, cv, 0, cw, sizeof cw)) bw_checked(&l, G->prof_checked);
+            else bw_unchecked_with(&l, cw);
+        }
     }
     w->past_suggested_cap = l.past_cap;
     w->above_factory_power = l.above_factory;
@@ -1373,8 +1385,10 @@ int gtune_tool_end_session(GtkWidget *page)
 
 static gboolean idle_apply(gpointer d) { bgui *G = d; if (!G->dead && !G->busy) on_apply(NULL, G); return G_SOURCE_REMOVE; }
 
-int gtune_tool_stage(GtkWidget *page, const char *pci, const int v[4], int open_apply, const char *checked_by, char *why, size_t n)
+int gtune_tool_stage(GtkWidget *page, const char *pci, const int v[4], int open_apply, const void *profv, char *why, size_t n)
 {
+    const bpf_profile *prof = profv;
+    const char *checked_by = prof && prof->checked ? prof->checked_by : NULL;
     bgui *G = page ? g_object_get_data(G_OBJECT(page), "bgui") : NULL;
     static const char *const words[R_N] = { "voltage offset", "core clock offset", "memory clock", "power limit" };
     char w[400];
@@ -1403,6 +1417,7 @@ int gtune_tool_stage(GtkWidget *page, const char *pci, const int v[4], int open_
     }
     pending_update(G);
     snprintf(G->prof_checked, sizeof G->prof_checked, "%s", checked_by ? checked_by : "");
+    if (prof) G->prof = *prof; else memset(&G->prof, 0, sizeof G->prof);
     for (i = 0; i < 4; i++) G->prof_v[i] = v[i];
     g_tstaged = 1;
     if (open_apply) g_idle_add(idle_apply, G);   /* the page's own Apply...: its warning dialog, nothing sent before Apply in it */

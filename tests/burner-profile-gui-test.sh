@@ -144,6 +144,16 @@ printf 'wait-profile\ndialog\ndialog-press Cancel\nquit\n' >"$TMP/try-unchk"
 gui unchk
 grep -q "has not been checked on your card" "$TMP/try-unchk.log" && ! grep -q "From a checked profile" "$TMP/try-unchk.log" && ok "... the dialog of an unchecked profile still says \"not checked\"" || { bad "the unchecked profile's last line"; grep -n "checked" "$TMP/try-unchk.log" | head; }
 [ -z "$(writes)" ] && ok "... nothing was sent" || bad "something was written: $(writes)"
+echo "== triple check: a checked profile on a card whose other values are not those of its search: the apply counts as NOT checked"
+cp "$D0/pp_od_clk_voltage" "$TMP/od.keep"
+sed -i '/^OD_SCLK_OFFSET:/{n;s/.*/300Mhz/}' "$D0/pp_od_clk_voltage"   # (the made-up card runs +300 MHz now; "uv found" was checked at +0 MHz)
+printf 'show\nselect uv found\nclick apply\nend\n' >"$TMP/script-stack"
+printf 'wait-profile\ndialog\ndialog-press Cancel\nquit\n' >"$TMP/try-stack"
+gui stack
+grep -q "From a checked profile, but NOT checked for this apply: the card's core clock offset is +300 MHz, but the search that checked this profile ran at +0 MHz" "$TMP/try-stack.log" \
+    && ! grep -q "From a checked profile. Checked:" "$TMP/try-stack.log" && ok "the Apply dialog says plainly that this apply is NOT checked, and why (+300 MHz on the card, +0 MHz during its search)" || { bad "the stacked apply"; grep -n "checked" "$TMP/try-stack.log" | head; }
+[ -z "$(writes)" ] && ok "  ... Cancel: nothing was sent" || bad "something was written: $(writes)"
+cp "$TMP/od.keep" "$D0/pp_od_clk_voltage"
 printf 'show\nselect uv found\nclick apply\nend\n' >"$TMP/script-apply"
 printf 'wait-profile\ndialog-press Apply -60 mV\ndump\nquit\n' >"$TMP/try-apply"
 gui apply

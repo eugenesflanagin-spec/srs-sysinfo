@@ -8,6 +8,7 @@
 #include "burner_search.h"
 #include "tjson.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -57,6 +58,13 @@ void bs_cfg_default(bs_cfg *c, int axis)
     c->final_off_s = BS_DEF_FINAL_OFF_S;
 }
 
+int bs_eff_floor(int lowest, int factory)
+{
+    int f = lowest == BS_NONE ? 1 : lowest;
+    if (factory != BS_NONE && factory >= 1 && (factory + 1) / 2 > f) f = (factory + 1) / 2;
+    return f < 1 ? 1 : f;
+}
+
 /* is a past b in the direction of the search (deeper for the undervolt) */
 static int past(const bs_axis *a, int x, int b) { return ((long long)x - b) * a->dir > 0; }
 static int shallower(const bs_axis *a, int x, int b) { return past(a, b, x) ? x : b; }   /* the less deep of the two */
@@ -64,7 +72,7 @@ static int shallower(const bs_axis *a, int x, int b) { return past(a, b, x) ? x 
 int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
 {
     const bs_axis *a;
-    int hard, def, neutral;
+    int hard, def, neutral, tdef;
     char v1[16], v2[16];
     if (n) why[0] = 0;
     if (c->axis < 0 || c->axis >= BS_AX_N) { snprintf(why, n, "there is no such search"); return -1; }
@@ -83,8 +91,13 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
     hard = a->dir < 0 ? (b->driver_lo > b->floor ? b->driver_lo : b->floor) : (b->driver_hi < b->floor ? b->driver_hi : b->floor);
     if (c->start == BS_NONE)   /* the clock: from the card's present offset when it is above 0 (design 4.6), else from 0 */
         c->start = a->pause && b->now != BS_NONE && past(a, b->now, neutral) && !past(a, b->now, hard) ? b->now : neutral;
-    if (a->judge == BSJ_TABLE && c->step == 0) {   /* a few rows: a fifth of the way to the card's lowest limit each */
-        long long room = ((long long)hard - c->start) * a->dir;
+    /* the table's default last row: the "suggested floor" (half of factory, bs_eff_floor), or the card's lowest limit
+       when the start is at or below that already */
+    tdef = shallower(a, hard, b->suggest_floor);
+    if (a->judge == BSJ_TABLE && !past(a, tdef, c->start)) tdef = hard;
+    if (a->judge == BSJ_TABLE && c->step == 0) {   /* a few rows: a fifth of the way to the last row each (3.0 phase 8 triple
+                                                       check: to --to when given, else to the default last row) */
+        long long room = ((long long)(c->stop != BS_NONE ? c->stop : tdef) - c->start) * a->dir;
         c->step = room / 5 > a->max_step ? a->max_step : room / 5 < a->min_step ? a->min_step : (int)(room / 5);
     }
     if (c->step < a->min_step || c->step > a->max_step) { snprintf(why, n, "the step must be %d to %d %s", a->min_step, a->max_step, a->unit); return -1; }
@@ -104,8 +117,10 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
         snprintf(why, n, "the final check would need more than 60 load cycles: make each load longer"); return -1;
     }
     /* the default stop: never past the suggested floor (-110 mV), whatever the service's floor allows. A pausing axis
-       (the clock) plans to the service's ceiling and asks at the suggested cap while it runs (design 4.6) */
-    def = a->pause ? hard : shallower(a, hard, b->suggest_floor);
+       (the clock) plans to the service's ceiling and asks at the suggested cap while it runs (design 4.6). The power
+       limit's "suggested floor" is the default last row (3.0 phase 8 triple check: the higher of the card's lowest limit
+       and half of its factory limit); a lower --to needs no typed number (a lower limit is the safe direction) */
+    def = a->pause ? hard : a->judge == BSJ_TABLE ? tdef : shallower(a, hard, b->suggest_floor);
     if (past(a, neutral, c->start)) {
         if (a->judge == BSJ_TABLE)
             snprintf(why, n, "the start must be %d %s or lower: the lower of the card's present power limit and its factory limit. This "
@@ -128,7 +143,11 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
                      a->edge_word, a->dir < 0 ? "floor" : "ceiling");
         return -1;
     }
-    if (!a->pause && past(a, c->stop, b->suggest_floor) && !deep_ok) {
+    if (a->judge == BSJ_TABLE && c->stop < 1) {   /* a driver that reports a lowest limit of 0 W: never a row below 1 W */
+        snprintf(why, n, "the last power limit must be 1 W or more");
+        return -1;
+    }
+    if (!a->pause && a->judge != BSJ_TABLE && past(a, c->stop, b->suggest_floor) && !deep_ok) {
         snprintf(why, n, "%+d %s is past the suggested floor (%+d %s): a search that deep needs the value typed to confirm it", c->stop, a->unit,
                  b->suggest_floor, a->unit);
         return -1;
@@ -184,8 +203,13 @@ static double num_d(const char *v)
 {
     double d = -1;
     if (!v || tj_decimal(tj_ws(v), &d) == tj_ws(v)) return -1;
-    return d;
+    return isfinite(d) ? d : -1;
 }
+/* a speed (GFLOPS): a finite number from 0 to 10^8 (100 million GFLOPS = 100 PFLOPS: about a thousand times what the
+   fastest graphics card of today does in GPU Burnin's fp32); anything else is no speed (-1) - 3.0 phase 8 triple check:
+   "1e400" or 99999999999 must not win the table or end the next step as a "speed drop" */
+#define BS_GFLOPS_MAX 1e8
+static double num_speed(const char *v) { double d = num_d(v); return d >= 0 && d <= BS_GFLOPS_MAX ? d : -1; }
 
 const char *bs_failure_words(const char *f)
 {
@@ -209,6 +233,7 @@ const char *bs_failure_words(const char *f)
         { "speed-drop", "the speed dropped (past the useful point)" },
         { "no-speed", "the test reported no speed, so the speed rule cannot be applied (no verdict)" },
         { "no-power", "the card reported no power draw, so work per watt cannot be worked out (no verdict)" },
+        { "power-implausible", "the power readings do not fit the row's power limit (no verdict)" },
     };
     size_t i;
     for (i = 0; f && i < sizeof t / sizeof t[0]; i++) if (!strcmp(f, t[i].k)) return t[i].w;
@@ -240,7 +265,7 @@ void bs_judge(const bs_step_in *in, bs_step_out *o)
         o->errors = num_l(tj_key(j, "errors"));
         o->iterations = num_l(tj_key(j, "iterations"));
         o->seconds = num_d(tj_key(j, "seconds"));
-        o->gflops = num_d(tj_key(j, "gflops_avg"));
+        o->gflops = num_speed(tj_key(j, "gflops_avg"));
         mx = tj_key(j, "max");
         if (tj_num(tj_key(mx, "junction_c"), &x)) o->hot_c = x;
         if (tj_num(tj_key(mx, "edge_c"), &x) && (o->hot_c == BS_NONE || x > o->hot_c)) o->hot_c = x;
@@ -305,6 +330,29 @@ void bs_judge(const bs_step_in *in, bs_step_out *o)
                 if (in->speed_rule == BS_SPEED_TABLE && !(in->watts > 0)) {
                     out_set(o, BSV_NOVERDICT, "no-power", "the test passed, but the card reported no power draw during it, so work per watt cannot be worked out", NULL);
                     return;
+                }
+                /* 3.0 phase 8 triple check: a power reading that does not fit the row is not a measurement. A card at a
+                   power limit draws about that limit under full load: a mean below 30 % or above 110 % of it, readings
+                   in fewer than half of the samples, or readings that stopped before half of the step give no verdict
+                   (a wrong row would otherwise become a "checked" suggestion) */
+                if (in->speed_rule == BS_SPEED_TABLE) {
+                    char b[160];
+                    if (in->watts_limit > 0 && (!isfinite(in->watts) || in->watts < in->watts_limit * 0.30 || in->watts > in->watts_limit * 1.10)) {
+                        snprintf(b, sizeof b, "%.0f W drawn on average at a power limit of %d W (%.0f %%; believable is 30 to 110 %%)", in->watts,
+                                 in->watts_limit, 100.0 * in->watts / in->watts_limit);
+                        out_set(o, BSV_NOVERDICT, "power-implausible", "the test passed, but the power readings do not fit the row: %s", b);
+                        return;
+                    }
+                    if (in->samples > 0 && in->watts_samples * 2 < in->samples) {
+                        snprintf(b, sizeof b, "%d of %d samples had a power reading", in->watts_samples, in->samples);
+                        out_set(o, BSV_NOVERDICT, "power-implausible", "the test passed, but the card reported its power draw for too little of the step (%s)", b);
+                        return;
+                    }
+                    if (in->seconds_planned > 0 && in->watts_last_t < in->seconds_planned / 2.0) {
+                        snprintf(b, sizeof b, "the last one %.1f s into a %d s step", in->watts_last_t, in->seconds_planned);
+                        out_set(o, BSV_NOVERDICT, "power-implausible", "the test passed, but the card's power readings stopped early (%s)", b);
+                        return;
+                    }
                 }
                 if (in->speed_rule == BS_SPEED_DROP && in->prev_gflops > 0 && o->gflops < in->prev_gflops * (100 - pct) / 100.0) {
                     o->verdict = BSV_FAIL;
@@ -514,7 +562,7 @@ int bs_record_parse(const char *t, bs_record *r)
 {
     const char *p, *c;
     memset(r, 0, sizeof *r);
-    r->last_good = r->suggestion = BS_NONE;
+    r->last_good = r->suggestion = r->last_value = BS_NONE;
     if (!t || *tj_ws(t) != '{' || !tj_skip(t, 0)) return 0;
     if (!tj_text(tj_key(t, "format"), r->kind, sizeof r->kind) || strcmp(r->kind, "srs-burner-run")) return 0;
     r->kind[0] = 0;
@@ -538,6 +586,12 @@ int bs_record_parse(const char *t, bs_record *r)
     tj_text(tj_key(t, "failure"), r->failure, sizeof r->failure);
     tj_text(tj_key(t, "summary"), r->summary, sizeof r->summary);
     r->past_cap = tj_true(tj_key(t, "past_cap_confirmed"));
+    {   /* the plan's last value (the range in history: "290 .. 215 W", not the plan's stop 212) */
+        const char *vs = tj_key(p, "values"), *e;
+        int i, x;
+        r->last_value = BS_NONE;
+        for (i = 0; i < BS_MAX_STEPS && (e = tj_at(vs, i)); i++) if (tj_num(e, &x)) r->last_value = x;
+    }
     return r->run[0] != 0;
 }
 

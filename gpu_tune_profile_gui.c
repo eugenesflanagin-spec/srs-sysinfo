@@ -296,10 +296,24 @@ static void on_apply(GtkButton *b, gpointer d)
     for (i = 0; i < 4; i++) v[i] = P->pv[k].v[i] == BPF_NONE ? GTN_NONE : P->pv[k].v[i];
     stk = gtk_widget_get_parent(P->tool);
     if (stk && GTK_IS_STACK(stk)) gtk_stack_set_visible_child(GTK_STACK(stk), P->tool);   /* the page whose Apply asks */
-    if (gtune_tool_stage(P->tool, P->pv[k].pci, v, 1, P->pv[k].checked ? P->pv[k].checked_by : NULL, why, sizeof why)) {
+    if (gtune_tool_stage(P->tool, P->pv[k].pci, v, 1, &P->pv[k], why, sizeof why)) {
         if (stk && GTK_IS_STACK(stk)) gtk_stack_set_visible_child(GTK_STACK(stk), P->page);
         say(P, 1, "\"%s\" cannot be applied now: %s.", P->pv[k].name, why);
         return;
+    }
+    if (P->pv[k].checked) {   /* 3.0 phase 8 triple check: said here too, not only in the Apply dialog */
+        const gtune_gpu *gg = &P->st->gpu[card_of(P, &P->pv[k])];
+        int cv[BPV_N];
+        char cw[400];
+        cv[BPV_VO] = gg->vo_mv == GTN_NONE ? BPF_NONE : gg->vo_mv;
+        cv[BPV_SCLK] = gg->sclk_off_mhz == GTN_NONE ? BPF_NONE : gg->sclk_off_mhz;
+        cv[BPV_MCLK] = gg->mclk_max_mhz == GTN_NONE ? BPF_NONE : gg->mclk_max_mhz;
+        cv[BPV_POWER] = gg->cap_w == GTN_NONE ? BPF_NONE : gg->cap_w;
+        if (!bpf_checked_for(&P->pv[k], cv, 0, cw, sizeof cw)) {
+            say(P, 1, "\"%s\" is staged on Try a setting, but this apply counts as NOT checked: %s. Its Apply dialog says so with every warning.",
+                P->pv[k].name, cw);
+            return;
+        }
     }
     say(P, 0, "\"%s\" is staged on Try a setting; its Apply dialog shows every warning. Nothing is sent before Apply there.", P->pv[k].name);
 }
@@ -376,7 +390,11 @@ static void res_preview(GtkComboBox *c, gpointer d)
         bpf_values_text(&p, vals, sizeof vals);
         snprintf(line, sizeof line, "It sets: %s (for %s, PCI %s). Nothing else.", vals, p.card_name[0] ? p.card_name : "the card", p.pci);
         gtk_label_set_text(GTK_LABEL(R->sets), line);
-        snprintf(line, sizeof line, "Checked: %s", p.checked ? p.checked_by : "NOT checked (no passed final check): it cannot be used at start-up");
+        if (p.checked) {   /* (3.0 phase 8 triple check: and what it was checked with) */
+            char wt[200];
+            bpf_with_text(&p, wt, sizeof wt);
+            snprintf(line, sizeof line, "Checked: %s. Checked with: %s - with other values on the card, applying it counts as not checked.", p.checked_by, wt);
+        } else snprintf(line, sizeof line, "Checked: NOT checked (no passed final check): it cannot be used at start-up");
         gtk_label_set_text(GTK_LABEL(R->chk), line);
         cls(R->chk, "burner-orange", !p.checked);
         gtk_entry_set_text(GTK_ENTRY(R->ne), p.name);
@@ -645,6 +663,16 @@ static void on_start(GtkButton *b, gpointer d)
         for (i = 0; i < l.n; i++)
             if (l.it[i].typed[0] || l.it[i].tick[0]) { say(P, 1, "%s - a value past a rated limit cannot be a start-up value.", l.it[i].title); return; }
         if (p.v[BPV_VO] != BPF_NONE && p.v[BPV_VO] < BP_SUGGESTED_FLOOR_MV) { say(P, 1, "A start-up profile's voltage offset is never deeper than %d mV.", BP_SUGGESTED_FLOOR_MV); return; }
+    }
+    {   /* 3.0 phase 8 triple check: at start-up the values the profile does not name are the factory ones (the memory clock
+           is not compared: SRS does not know the factory one). "Checked" must hold for them */
+        int fv[BPV_N] = { 0, 0, BPF_NONE, BPF_NONE };
+        char cw[400];
+        fv[BPV_POWER] = P->st->gpu[g].cap_default_w == GTN_NONE ? BPF_NONE : P->st->gpu[g].cap_default_w;
+        if (!bpf_checked_for(&p, fv, 1u << BPV_MCLK, cw, sizeof cw)) {
+            say(P, 1, "\"%s\" cannot be used at start-up: at start-up %s. Its \"checked\" does not hold for the card's factory values.", p.name, cw);
+            return;
+        }
     }
     bpf_values_text(&p, vals, sizeof vals);
     dl = dlg_new(P, "Use a profile at start-up", "Use at start-up", 1, &box);
