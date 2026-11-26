@@ -26,6 +26,7 @@
     F(void, GetPhysicalDeviceProperties2, (vki_PhysicalDevice, vki_PhysicalDeviceProperties2 *)) \
     F(void, GetPhysicalDeviceFeatures2, (vki_PhysicalDevice, vki_PhysicalDeviceFeatures2 *)) \
     F(void, GetPhysicalDeviceMemoryProperties, (vki_PhysicalDevice, vki_PhysicalDeviceMemoryProperties *)) \
+    F(void, GetPhysicalDeviceMemoryProperties2, (vki_PhysicalDevice, vki_PhysicalDeviceMemoryProperties2 *)) \
     F(void, GetPhysicalDeviceQueueFamilyProperties, (vki_PhysicalDevice, uint32_t *, vki_QueueFamilyProperties *)) \
     F(vki_Result, EnumerateDeviceExtensionProperties, (vki_PhysicalDevice, const char *, uint32_t *, vki_ExtensionProperties *)) \
     F(vki_Result, CreateDevice, (vki_PhysicalDevice, const vki_DeviceCreateInfo *, const void *, vki_Device *)) \
@@ -369,6 +370,7 @@ int gvk_open(gvk_dev *g, int idx, int software_only, char *why, size_t wn)
         free(ext);
         goto fail;
     }
+    g->has_budget = has_ext(ext, ne, "VK_EXT_memory_budget");
     if (qfam < 0) { snprintf(why, wn, "%s has no compute queue", g->info.name); free(ext); goto fail; }
     fvkGetPhysicalDeviceProperties(g->phys, &pp);
     if (pp.apiVersion < ((1u << 22) | (1u << 12))) { snprintf(why, wn, "%s supports only Vulkan 1.0; 1.1 is needed", g->info.name); free(ext); goto fail; }
@@ -605,6 +607,37 @@ void gvk_copy(gvk_dev *g, gvk_buf *src, gvk_buf *dst, size_t bytes)
 void gvk_fill(gvk_dev *g, gvk_buf *dst, uint32_t value)
 {
     fvkCmdFillBuffer(g->cb, dst->buf, 0, (vki_DeviceSize)(dst->size & ~(size_t)3), value);
+}
+
+void gvk_fill_at(gvk_dev *g, gvk_buf *dst, size_t offset, size_t bytes, uint32_t value)
+{
+    offset &= ~(size_t)3;
+    bytes &= ~(size_t)3;
+    if (!bytes || offset >= dst->size) return;
+    if (bytes > dst->size - offset) bytes = (dst->size - offset) & ~(size_t)3;
+    fvkCmdFillBuffer(g->cb, dst->buf, (vki_DeviceSize)offset, (vki_DeviceSize)bytes, value);
+}
+
+int gvk_vram_free(gvk_dev *g, double *free_b, double *heap_b)
+{
+    vki_PhysicalDeviceMemoryProperties2 m2;
+    vki_PhysicalDeviceMemoryBudgetPropertiesEXT bu;
+    uint32_t i;
+    double fr = 0, hp = 0;
+    *free_b = *heap_b = 0;
+    memset(&m2, 0, sizeof m2);
+    memset(&bu, 0, sizeof bu);
+    m2.sType = VKI_ST_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
+    if (g->has_budget) { bu.sType = VKI_ST_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT; m2.pNext = &bu; }
+    fvkGetPhysicalDeviceMemoryProperties2(g->phys, &m2);
+    for (i = 0; i < m2.memoryProperties.memoryHeapCount && i < 16; i++) {
+        if (!(m2.memoryProperties.memoryHeaps[i].flags & 1)) continue;   /* device-local heaps only */
+        hp += (double)m2.memoryProperties.memoryHeaps[i].size;
+        if (g->has_budget && bu.heapBudget[i] > bu.heapUsage[i]) fr += (double)(bu.heapBudget[i] - bu.heapUsage[i]);
+    }
+    *heap_b = hp;
+    *free_b = g->has_budget ? fr : 0;
+    return g->has_budget && fr > 0;
 }
 
 int gvk_submit(gvk_dev *g, double *secs)

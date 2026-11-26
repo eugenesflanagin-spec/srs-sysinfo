@@ -937,7 +937,8 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
                     char key[40], val[40], vb[16];
                     const char *side = A->dir < 0 ? "above" : "below";
                     if (!gtr_crash_get(g->pci, ax, &v, when, sizeof when, &ended)) continue;
-                    snprintf(key, sizeof key, ax == BS_AX_VOLTAGE ? "  Last Search" : ax == BS_AX_CLOCK ? "  Last Overclock Search" : "  Last Efficiency Search");
+                    snprintf(key, sizeof key, ax == BS_AX_VOLTAGE ? "  Last Search" : ax == BS_AX_CLOCK ? "  Last Overclock Search" :
+                             ax == BS_AX_VRAM ? "  Last VRAM Search" : "  Last Efficiency Search");
                     snprintf(val, sizeof val, "%s %s", bs_val(ax, v, vb, sizeof vb), A->unit);
                     if (v == BS_UNKNOWN)
                         so_kvf(o, key, C_RED, "did not finish, at a value SRS cannot read (its note is damaged); no search starts until it is "

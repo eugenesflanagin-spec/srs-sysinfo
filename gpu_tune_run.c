@@ -20,6 +20,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -463,6 +464,8 @@ typedef struct {
     long errors;
     int hot_c, power_w, clock_mhz, final;   /* final: a cycle of the final check */
     double watts;                    /* the mean power draw of the step's samples (-1 = none): "Find best efficiency" */
+    double bw;                       /* the bandwidth probe's median (GB/s; -1 = none): "Find best VRAM speed" */
+    int probe_mb;                    /* ... its buffer size (MiB; 0 = none) */
 } st_rec;
 
 typedef struct {
@@ -527,10 +530,21 @@ typedef struct {
     char pausep[512], ansp[512], decp[512];   /* the pause's own file (while it waits), the confirmation and the decline it reads */
     char eff_note[300];              /* "Find best efficiency": the suggestion in numbers, for the summary */
     char above_note[500];            /* the efficiency search on a card above factory: what the start limit means (said plainly) */
+    /* 3.0 phase 9, "Find best VRAM speed" */
+    double best_bw;                  /* the best bandwidth of the steps that passed (GB/s; 0 = none yet) */
+    int best_bw_v;                   /* ... at this memory clock (BS_NONE = none yet) */
+    int probe_mb;                    /* the bandwidth probe's buffer size of the first step that passed (0 = none yet) */
+    int ras;                         /* the card's memory error counters can be read (amdgpu ras/umc_err_count): 1 */
+    char rasp[600];                  /* ... that file */
+    double samp_bw;                  /* the running step's last pattern bandwidth in its samples (GB/s) */
 } gtr_ctx;
 
-static int ax_gtv(int ax) { return ax == BS_AX_CLOCK ? GTV_SCLK : ax == BS_AX_POWER ? GTV_POWER : GTV_VO; }
-static int ax_value(int ax, const gtune_gpu *g) { return ax == BS_AX_CLOCK ? g->sclk_off_mhz : ax == BS_AX_POWER ? g->cap_w : g->vo_mv; }
+/* (3.0 phase 9: every axis named, so a new one can never fall through to the voltage offset) */
+static int ax_gtv(int ax) { return ax == BS_AX_CLOCK ? GTV_SCLK : ax == BS_AX_POWER ? GTV_POWER : ax == BS_AX_VRAM ? GTV_MCLK : GTV_VO; }
+static int ax_value(int ax, const gtune_gpu *g)
+{
+    return ax == BS_AX_CLOCK ? g->sclk_off_mhz : ax == BS_AX_POWER ? g->cap_w : ax == BS_AX_VRAM ? g->mclk_max_mhz : ax == BS_AX_VOLTAGE ? g->vo_mv : GTN_NONE;
+}
 /* "-80 mV", "+25 MHz", "290 W": a value of the search's axis with its unit, for messages (a small ring of buffers) */
 static const char *vu(const gtr_ctx *x, int v)
 {
@@ -678,6 +692,49 @@ static int card_present(gtr_ctx *x)   /* 1 = there; 0 = gone or unknown (x->card
     int c = card_state(x->pci);
     if (c < 0) x->card_unread = 1;
     return c == 1;
+}
+
+/* 3.0 phase 9: the card's memory error counters (amdgpu's ras/umc_err_count: "ue: N", "ce: N", "de: N"; readable by every
+   user, offered by the driver only on cards with RAS - most desktop cards have none). Finds the file once (ras_find), then
+   ras_read gives the sum of the counts: 1 = read (*sum); 0 = not now ("Query currently inaccessible", gone). The design
+   calls them the third signal (4.6): a count that rose during a step fails it */
+static void ras_find(gtr_ctx *x)
+{
+    const char *r = getenv("SRS_TEST_SYSFS_ROOT");
+    char d[400], p[600], *t;
+    DIR *dd;
+    struct dirent *de;
+    x->ras = 0;
+    x->rasp[0] = 0;
+    if (!testing()) r = NULL;
+    snprintf(d, sizeof d, "%s/sys/class/drm", r && *r == '/' ? r : "");
+    if (!(dd = opendir(d))) return;
+    while (!x->ras && (de = readdir(dd))) {
+        size_t pl = strlen(x->pci);
+        if (strncmp(de->d_name, "card", 4) || strchr(de->d_name, '-')) continue;
+        snprintf(p, sizeof p, "%s/%s/device/uevent", d, de->d_name);
+        if (!(t = slurp(p, 4096))) continue;
+        {
+            char *sl = strstr(t, "PCI_SLOT_NAME=");
+            if (sl && !strncasecmp(sl + 14, x->pci, pl) && (sl[14 + pl] == '\n' || !sl[14 + pl])) {
+                struct stat sb;
+                snprintf(x->rasp, sizeof x->rasp, "%s/%s/device/ras/umc_err_count", d, de->d_name);
+                if (!stat(x->rasp, &sb) && S_ISREG(sb.st_mode)) x->ras = 1;
+            }
+        }
+        free(t);
+    }
+    closedir(dd);
+}
+static int ras_read(gtr_ctx *x, long long *sum)
+{
+    char *t;
+    int ok;
+    *sum = 0;
+    if (!x->ras || !(t = slurp(x->rasp, 4096))) return 0;
+    ok = bs_ras_parse(t, sum);   /* (burner_search.c, unit-tested and fuzzed) */
+    free(t);
+    return ok;
 }
 
 /* the kernel log's events of this card (or of no card) so far: an uncapped count (kmsg_watch.c), so another card's
@@ -833,9 +890,24 @@ static int set_value(gtr_ctx *x, int v, char *code, size_t cn, char *msg, size_t
         }
         w.has_power = 1;
         w.power_w = v;
-    } else {
+    } else if (x->ax == BS_AX_VRAM) {
+        /* 3.0 phase 9: the highest memory clock only, never below the search's start and never outside the driver's
+           range (the service checks the range and the card's lowest memory clock again). Never the power limit, the
+           voltage or the core clock */
+        if (x->c.start == BS_NONE || v < x->c.start || v < x->b.driver_lo || v > x->b.driver_hi) {
+            snprintf(code, cn, "out-of-search");
+            snprintf(msg, mn, "the search does not send a memory clock below its start or outside the driver's range");
+            return -1;
+        }
+        w.has_mclk = 1;
+        w.mclk_max_mhz = v;
+    } else if (x->ax == BS_AX_VOLTAGE) {
         w.has_vo = 1;
         w.vo_mv = v;
+    } else {
+        snprintf(code, cn, "no-axis");
+        snprintf(msg, mn, "there is no such search");
+        return -1;
     }
     w.override_lact = x->o->override_lact;
     for (;;) {
@@ -892,6 +964,7 @@ static int step_argv(gtr_ctx *x, int seconds, char **av, char buf[][64])
     A("--seconds"); A("%d", seconds);
     A("--backend"); A("%s", x->o->backend);
     A("--limit"); A("%d", x->o->limit_c);
+    if (x->ax == BS_AX_VRAM) { A("--load"); A("vram"); }   /* 3.0 phase 9: GPU Burnin's checked VRAM pattern load and its bandwidth probe */
     if (!(testing() && getenv("SRS_TEST_STEP_NO_PCI") && !strcmp(getenv("SRS_TEST_STEP_NO_PCI"), "1"))) { A("--pci"); A("%s", x->pci); }
 #undef A
     av[n] = NULL;
@@ -953,8 +1026,15 @@ static void step_line(gtr_ctx *x, int v, const char *line, char **last)
             x->samp_n++;
             if (pw != BS_NONE && pw > 0) { x->watts_sum += pw; x->watts_n++; x->watts_last_t = t; }
         }
-        emit(x, "sample", ",\"value\":%d,\"step_t_s\":%.1f,\"gflops\":%.1f,\"errors\":%d%s%s%s", v, t, gf, e == TJ_NONE ? 0 : e,
-             oi(o1, sizeof o1, "hot_c", hc), oi(o2, sizeof o2, "power_w", pw), oi(o3, sizeof o3, "clock_mhz", ck));
+        {   /* the VRAM load's samples carry its pattern bandwidth now (3.0 phase 9) */
+            double bw = -1;
+            const char *bv = tj_key(line, "gbs");
+            char o4[48] = "";
+            if (bv) tj_decimal(tj_ws(bv), &bw);
+            if (isfinite(bw) && bw > 0 && bw <= BS_BW_MAX_GBS) { x->samp_bw = bw; snprintf(o4, sizeof o4, ",\"bandwidth_gbs\":%.1f", bw); }
+            emit(x, "sample", ",\"value\":%d,\"step_t_s\":%.1f,\"gflops\":%.1f,\"errors\":%d%s%s%s%s", v, t, gf, e == TJ_NONE ? 0 : e,
+                 oi(o1, sizeof o1, "hot_c", hc), oi(o2, sizeof o2, "power_w", pw), oi(o3, sizeof o3, "clock_mhz", ck), o4);
+        }
     } else if (tj_key(line, "tool")) { free(*last); *last = strdup(line); }
 }
 
@@ -990,8 +1070,9 @@ static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int f
 {
     char buf[24][64], *av[26], q2[700], *last = NULL, *lb, cwhy[300];
     size_t ll = 0, lcap = 8192;
-    int pfd[2], pid, status = 0, reaped = 0, sig = 0, ex = -1, gone = 0, termed = 0, mine = 0, others = 0, unclear = 0, skipping = 0;
+    int pfd[2], pid, status = 0, reaped = 0, sig = 0, ex = -1, gone = 0, termed = 0, mine = 0, others = 0, unclear = 0, skipping = 0, ras_ok0;
     long k0, svc_seen;
+    long long ras0 = 0, ras1 = 0;
     pid_t me = getpid();
     double t0 = mono_s(), deadline = t0 + seconds + 5 + x->grace_s, last_card = 0, last_svc = t0, killed_at = 0, kill9_at = 0, since, reaped_t = 0;
     bs_step_in in;
@@ -1020,6 +1101,8 @@ static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int f
     since = x->svc_last >= 0 ? x->svc_last_boot : boot_s();
     svc_seen = svc_poll(x);
     k0 = kw_count(x);
+    x->samp_bw = -1;
+    ras_ok0 = ras_read(x, &ras0);   /* (3.0 phase 9: the memory error counters before the step) */
     step_argv(x, seconds, av, buf);
     /* (test switch SRS_TEST_STEP_NOPIPE=1 with SRS_TESTING=1: as if no pipe could be made) */
     if ((testing() && getenv("SRS_TEST_STEP_NOPIPE") && !strcmp(getenv("SRS_TEST_STEP_NOPIPE"), "1") && (errno = EMFILE)) || pipe2(pfd, O_CLOEXEC)) {
@@ -1156,8 +1239,13 @@ static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int f
     in.session_lost = x->sess_lost;
     in.json = last;
     if (ex == 127 && !last) { in.exit_code = 12; }   /* the step test's program could not be started */
-    if (!final) {   /* the speed rules of the overclock and the efficiency search: steps only, never a final-check load */
-        in.speed_rule = x->a->judge == BSJ_SPEED_DROP ? BS_SPEED_DROP : x->a->judge == BSJ_TABLE ? BS_SPEED_TABLE : BS_SPEED_NONE;
+    in.vram_load = x->ax == BS_AX_VRAM;   /* (3.0 phase 9: its wrong values are values read back from video memory) */
+    if (ras_ok0 && ras_read(x, &ras1) && ras1 > ras0) in.mem_errors = 1;   /* the memory error counters rose */
+    if (!final) {   /* the speed rules of the overclock, the efficiency and the VRAM search: steps only, never a final-check load */
+        in.speed_rule = x->a->judge == BSJ_SPEED_DROP ? BS_SPEED_DROP : x->a->judge == BSJ_TABLE ? BS_SPEED_TABLE :
+                        x->a->judge == BSJ_BANDWIDTH ? BS_SPEED_BANDWIDTH : BS_SPEED_NONE;
+        in.best_bw = x->best_bw;
+        in.probe_mb = x->probe_mb;
         in.prev_gflops = x->prev_gf;
         in.best_gflops = x->best_gf;
         in.drop_pct = x->c.drop_pct;
@@ -1173,7 +1261,9 @@ static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int f
     bs_judge(&in, &out);
     /* a pass needs the session and the value confirmed - and so does a speed drop (3.0 phase 8): a card that the
        service put back on its start values in the middle of the step is slower too, and that is no verdict */
-    if ((out.verdict == BSV_PASS || !strcmp(out.failure, "speed-drop")) && !confirm_step(x, v, cwhy, sizeof cwhy)) {
+    /* (3.0 phase 9: and so does a bandwidth that stopped rising or fell) */
+    if ((out.verdict == BSV_PASS || !strcmp(out.failure, "speed-drop") || !strcmp(out.failure, "bandwidth-flat") || !strcmp(out.failure, "bandwidth-fell")) &&
+        !confirm_step(x, v, cwhy, sizeof cwhy)) {
         in.unconfirmed = cwhy;
         in.session_lost = x->sess_lost;
         in.svc_gone = x->svc_gone;
@@ -1194,6 +1284,13 @@ static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int f
     }
     s->seconds = mono_s() - t0;
     s->watts = in.watts;
+    s->bw = out.bw;
+    s->probe_mb = out.probe_mb;
+    if (!final && s->verdict == BSV_PASS && x->ax == BS_AX_VRAM && out.bw > x->best_bw) {   /* the best bandwidth so far, and the probe's size */
+        x->best_bw = out.bw;
+        x->best_bw_v = v;
+        if (!x->probe_mb) x->probe_mb = out.probe_mb;
+    }
     if (!final && s->verdict == BSV_PASS && out.gflops > 0) { x->prev_gf = out.gflops; if (out.gflops > x->best_gf) x->best_gf = out.gflops; }
     s->gflops = out.gflops;
     s->errors = out.errors;
@@ -1201,14 +1298,17 @@ static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int f
     s->power_w = out.power_w;
     s->clock_mhz = out.clock_mhz;
     {
-        char o1[40], o2[40], o3[40] = "";
+        char o1[40], o2[40], o3[40] = "", o4[64] = "";
         if (s->watts > 0) snprintf(o3, sizeof o3, ",\"watts\":%.1f", s->watts);
+        if (s->bw > 0) snprintf(o4, sizeof o4, ",\"bandwidth_gbs\":%.1f,\"probe_mb\":%d", s->bw, s->probe_mb);
         emit(x, final ? "final_result" : "step_result",
-             ",\"value\":%d,\"index\":%d,\"total\":%d,\"verdict\":\"%s\",\"failure\":\"%s\",\"detail\":%s,\"seconds\":%.0f,\"gflops\":%.1f,\"errors\":%ld%s%s%s",
+             ",\"value\":%d,\"index\":%d,\"total\":%d,\"verdict\":\"%s\",\"failure\":\"%s\",\"detail\":%s,\"seconds\":%.0f,\"gflops\":%.1f,\"errors\":%ld%s%s%s%s",
              v, index, total, s->verdict == BSV_PASS ? "pass" : s->verdict == BSV_FAIL ? "fail" : "none", s->failure, jq(q2, sizeof q2, s->detail),
-             s->seconds, s->gflops, s->errors < 0 ? 0 : s->errors, oi(o1, sizeof o1, "hot_c", s->hot_c), oi(o2, sizeof o2, "power_w", s->power_w), o3);
+             s->seconds, s->gflops, s->errors < 0 ? 0 : s->errors, oi(o1, sizeof o1, "hot_c", s->hot_c), oi(o2, sizeof o2, "power_w", s->power_w), o3, o4);
     }
-    if (!x->o->events && !final && x->a->judge != BSJ_ERRORS && s->gflops > 0) {   /* the number the speed rules judge */
+    if (!x->o->events && x->ax == BS_AX_VRAM && s->bw > 0)   /* the number the bandwidth rule judges (3.0 phase 9) */
+        printf("  bandwidth %.1f GB/s (median of the probe's copies, %d MiB)%s\n", s->bw, s->probe_mb, final ? " - not judged in the final check" : "");
+    else if (!x->o->events && !final && x->a->judge != BSJ_ERRORS && s->gflops > 0) {   /* the number the speed rules judge */
         if (x->a->judge == BSJ_TABLE && s->watts > 0) printf("  speed %.1f GFLOPS at %.0f W drawn: %.3f GFLOPS per watt\n", s->gflops, s->watts, s->gflops / s->watts);
         else printf("  speed %.1f GFLOPS\n", s->gflops);
     }
@@ -1564,7 +1664,7 @@ static int write_records(gtr_ctx *x, const char *started, const char *ending, co
     jbuf j;
     FILE *f;
     char *t, fin[40], d[400];
-    int i, rc = 0, res_ok = 0, res_errno = 0, rec_errno = 0;
+    int i, rc = 0, res_ok = 0, res_errno = 0, rec_errno = 0, n2b = 0;
     const gtune_gpu *g = &x->st->gpu[x->idx];
     now_iso(fin, sizeof fin);
     if (have_sug && (f = jb_open(&j))) {
@@ -1597,10 +1697,17 @@ static int write_records(gtr_ctx *x, const char *started, const char *ending, co
             fprintf(f, ",\"factory_power_w\":%d,\"start_power_w\":%d,\"keeps_percent\":%d", x->factory_w, x->start_v[GTV_POWER], x->c.share_pct);
             j_s(f, "measured", x->eff_note);
         }
+        if (x->ax == BS_AX_VRAM) {   /* 3.0 phase 9: what the importer checks (above the start, one step below the best) and the curve */
+            fprintf(f, ",\"start_mclk_mhz\":%d,\"best_mhz\":%d,\"best_gbs\":%.1f,\"bandwidth\":[", x->c.start, x->best_bw_v == BS_NONE ? 0 : x->best_bw_v, x->best_bw);
+            for (i = 0, n2b = 0; i < x->nrec; i++)
+                if (!x->rec[i].final && x->rec[i].bw > 0) fprintf(f, "%s{\"mhz\":%d,\"gbs\":%.1f,\"verdict\":\"%s\"}", n2b++ ? "," : "", x->rec[i].value, x->rec[i].bw,
+                                                                x->rec[i].verdict == BSV_PASS ? "pass" : x->rec[i].verdict == BSV_FAIL ? "fail" : "none");
+            fputc(']', f);
+        }
         fputs(",\"tier\":null", f);
         fprintf(f, ",\"checked\":%s,\"checked_by\":{", checked ? "true" : "false");
-        fprintf(f, "\"test\":\"SRS GPU Burnin (%s)\",\"seconds_per_step\":%d,\"step\":%d,\"margin\":%d,\"final_check_s\":%d", x->o->backend, x->c.seconds,
-                x->c.step, x->c.margin, checked ? x->c.final_s : 0);
+        fprintf(f, "\"test\":\"SRS GPU Burnin (%s%s)\",\"seconds_per_step\":%d,\"step\":%d,\"margin\":%d,\"final_check_s\":%d", x->o->backend,
+                x->ax == BS_AX_VRAM ? ", VRAM pattern + bandwidth" : "", x->c.seconds, x->c.step, x->ax == BS_AX_VRAM ? x->c.step : x->c.margin, checked ? x->c.final_s : 0);
         j_s(f, "unit", x->a->unit);
         j_s(f, "final_check", final_result);
         fputc('}', f);
@@ -1624,6 +1731,7 @@ static int write_records(gtr_ctx *x, const char *started, const char *ending, co
         if (x->b.crash == BS_NONE) fputs("null", f); else fprintf(f, "%d", x->b.crash);
         if (x->ax == BS_AX_CLOCK) fprintf(f, ",\"suggested_cap\":%d,\"drop_percent\":%d", x->cap, x->c.drop_pct);
         if (x->ax == BS_AX_POWER) fprintf(f, ",\"origin\":%d,\"factory_power_w\":%d,\"keeps_percent\":%d", x->b.origin, x->factory_w, x->c.share_pct);
+        if (x->ax == BS_AX_VRAM) fprintf(f, ",\"load\":\"vram\",\"noise_percent\":%d,\"memory_error_counters\":%s", BS_BW_NOISE_PCT, x->ras ? "true" : "false");
         fputs(",\"values\":[", f);
         for (i = 0; i < x->nval; i++) fprintf(f, "%s%d", i ? "," : "", x->vals[i]);
         fputs("]}", f);
@@ -1638,6 +1746,7 @@ static int write_records(gtr_ctx *x, const char *started, const char *ending, co
             fprintf(f, ",\"seconds\":%.0f,\"planned_seconds\":%d,\"gflops\":%.1f,\"errors\":%ld", s->seconds, s->seconds_planned, s->gflops, s->errors);
             j_i(f, "hot_c", s->hot_c); j_i(f, "power_w", s->power_w); j_i(f, "clock_mhz", s->clock_mhz);
             if (s->watts > 0) fprintf(f, ",\"watts\":%.1f", s->watts);
+            if (s->bw > 0) fprintf(f, ",\"bandwidth_gbs\":%.1f,\"probe_mb\":%d", s->bw, s->probe_mb);
             fputc('}', f);
         }
         fputc(']', f);
@@ -1759,6 +1868,7 @@ int gtr_search(const gtr_opts *o)
     x->a = &bs_axes[o->c.axis];
     x->ax = o->c.axis;
     x->cap = x->factory_w = x->max_w = BS_NONE;
+    x->best_bw_v = BS_NONE;
     x->pause_s = BS_PAUSE_WAIT_S;
     /* (only a terminal this search is in the foreground of: a search put in the background must not stop on a read.
        3.0 phase 8 triple check: and only when its output goes there too - with the output in a file, the question
@@ -1828,6 +1938,12 @@ int gtr_search(const gtr_opts *o)
         if (g->power_w < 0)
             BAIL("this card reports no power draw, so the work it does per watt cannot be measured");
     }
+    if (x->ax == BS_AX_VRAM) {   /* 3.0 phase 9 */
+        if (g->od != 1 || g->r_mclk[0] == GTN_NONE || g->r_mclk[1] == GTN_NONE || g->mclk_max_mhz == GTN_NONE || g->mclk_min_mhz == GTN_NONE)
+            BAIL("this card's driver shows no highest memory clock SRS can change (with its range and the card's lowest memory clock)");
+        if (strcmp(o->backend, "vulkan"))   /* GPU Burnin's VRAM pattern load is built for its Vulkan back end only */
+            BAIL("the VRAM pattern load of GPU Burnin runs on the Vulkan back end only (--backend vulkan)");
+    }
     /* (the plan while a search runs: that search holds the card's session, and its automatic return is that search's) */
     if (!(o->plan_only && running) && (!strcmp(g->svc_session, "yours") || !strcmp(g->svc_session, "other") || !strcmp(g->svc_session, "returning")))
         BAIL(!strcmp(g->svc_session, "returning") ? "SRS's GPU service is putting this card back after an earlier session; wait for it" :
@@ -1875,6 +1991,13 @@ int gtr_search(const gtr_opts *o)
                      "%d W and the share of full speed is measured against %d W, not %d W. At the end SRS's GPU service puts %d W back - your "
                      "start value, above factory, not a suggestion (it may read up to one percent step lower).", g->cap_w, g->cap_default_w,
                      x->b.origin, x->b.origin, g->cap_w, g->cap_w);
+    } else if (x->ax == BS_AX_VRAM) {
+        /* 3.0 phase 9: the highest memory clock, from the value the card has now up to the driver's highest. Never below
+           the card's lowest memory clock (OD_MCLK "0:": the driver refuses a highest one below it) */
+        x->b.driver_lo = g->r_mclk[0] > g->mclk_min_mhz ? g->r_mclk[0] : g->mclk_min_mhz;
+        x->b.driver_hi = g->r_mclk[1];
+        x->b.floor = g->r_mclk[1];
+        x->b.suggest_floor = g->r_mclk[1];
     } else {
     x->b.driver_lo = g->r_vo[0];
     x->b.driver_hi = g->r_vo[1];
@@ -1909,6 +2032,11 @@ int gtr_search(const gtr_opts *o)
         if (running) printf("  a search is running now (%s, process %d): the card is on that search's values. This plan is for the next search\n", rrun, rpid);
         printf("  values (%d): ", x->nval);
         for (i = 0; i < x->nval; i++) printf("%s%s", i ? ", " : "", sval(v1, sizeof v1, x->vals[i]));
+        if (x->ax == BS_AX_VRAM)
+            printf(" %s\n  per step: %d s of SRS GPU Burnin's VRAM pattern load (%s; every value read back from video memory is compared), then\n"
+                   "  its bandwidth probe (several short checked copies, the median); stop at the first wrong value or when the bandwidth\n"
+                   "  stops rising\n", x->a->unit, x->c.seconds, o->backend);
+        else
         printf(" %s\n  per step: %d s of SRS GPU Burnin (%s), %s\n", x->a->unit, x->c.seconds, o->backend,
                x->ax == BS_AX_POWER ? "every row runs (a failure ends the search with no suggestion)" :
                x->ax == BS_AX_CLOCK ? "stop at the first failure or when the speed drops" : "stop at the first failure");
@@ -1923,11 +2051,23 @@ int gtr_search(const gtr_opts *o)
         if (x->ax == BS_AX_POWER)
             printf("  only the power limit is changed, and only DOWN: no value above %d W (the lower of the limit now, %d W, and the factory\n"
                    "  limit, %d W) is tested or suggested\n", x->b.origin, g->cap_w, g->cap_default_w);
+        if (x->ax == BS_AX_VRAM) {
+            ras_find(x);
+            printf("  bandwidth rule: a step with no wrong values whose bandwidth is not higher than the best step before it ends the\n"
+                   "  search (the memory re-sends data that arrived wrong instead of getting faster)\n");
+            printf("  only the highest memory clock is changed, within the driver's range (%d .. %d MHz): never the power limit, the\n"
+                   "  voltage or the core clock, and not the memory timings. It starts at the value the card has now (%d MHz): SRS cannot\n"
+                   "  read the factory memory clock - if another program raised it, go back to factory settings first\n",
+                   x->b.driver_lo, x->b.driver_hi, g->mclk_max_mhz);
+            printf("  memory error counters: %s\n", x->ras ? "read before and after every step (the driver's ras/umc_err_count); a rise ends the search"
+                                                            : "this card's driver offers none (most desktop cards have none)");
+        }
         if (x->above_note[0]) printf("  NOTE: %s\n", x->above_note);
         printf("  temperature limit: %s (a temperature stop ends the search without a verdict)\n", temp_limit(g, o->limit_c, why, sizeof why));
         if (x->ax == BS_AX_CLOCK) printf("  the highest value SRS's GPU service writes: %+d MHz (its clock ceiling, or the driver's range)\n",
                                          x->b.floor > x->b.driver_hi ? x->b.driver_hi : x->b.floor);
         else if (x->ax == BS_AX_POWER) printf("  the card's lowest power limit: %d W\n", x->b.floor);
+        else if (x->ax == BS_AX_VRAM) printf("  the highest value SRS's GPU service writes: %d MHz (the driver's highest memory clock)\n", x->b.driver_hi);
         else
         printf("  the deepest value SRS's GPU service writes: %s %s; suggestions never past %s %s\n",
                sval(v1, sizeof v1, x->b.floor < x->b.driver_lo ? x->b.driver_lo : x->b.floor), x->a->unit, sval(v2, sizeof v2, x->b.suggest_floor), x->a->unit);
@@ -1938,6 +2078,8 @@ int gtr_search(const gtr_opts *o)
                    x->c.share_pct, x->vals[0]);
         else if (x->ax == BS_AX_CLOCK)
             printf("  suggestion: the highest value that passed, %d MHz lower; above the suggested cap only when you typed the number at the pause\n", x->c.margin);
+        else if (x->ax == BS_AX_VRAM)
+            printf("  suggestion: one step (%d MHz) below the step with the best bandwidth - never the start itself\n", x->c.step);
         else
         printf("  suggestion: the deepest value that passed, %d %s back toward factory\n", x->c.margin, x->a->unit);
         if (x->c.final_s) printf("  final check: %d s of load at the suggestion, in %d s load / %d s pause cycles\n", x->c.final_s, x->c.final_on_s, x->c.final_off_s);
@@ -2049,6 +2191,12 @@ int gtr_search(const gtr_opts *o)
     if (!x->k) say(x, "The kernel log cannot be read here (%s). GPU resets are seen through SRS's GPU service's reset watch%s and the test's own checks.",
                    x->kwhy, x->svc_listen ? "" : " (which does not listen either!)");
     if (x->above_note[0]) say(x, "Note: %s", x->above_note);   /* (3.0 phase 8 triple check: a start limit above factory) */
+    if (x->ax == BS_AX_VRAM) {   /* 3.0 phase 9: what the search changes, where it starts, and the third signal */
+        ras_find(x);
+        say(x, "Only the highest memory clock is changed (never the power limit, the voltage or the core clock; not the memory timings). It "
+               "starts at the value the card has now, %d MHz: SRS cannot read the factory memory clock. Memory error counters: %s.",
+            x->b.now, x->ras ? "read before and after every step (a rise ends the search)" : "this card's driver offers none");
+    }
     /* the session: SRS's GPU service notes the start values and returns to them if this runner dies */
     if ((rc = gtune_session_begin(x->st, x->idx, &x->S, o->override_lact, 0))) {
         snprintf(why, sizeof why, "SRS's GPU service did not open a tuning session: %s%s%s", x->S.msg, x->S.code[0] ? " (" : "", x->S.code);
@@ -2383,11 +2531,13 @@ int gtr_search(const gtr_opts *o)
     if (have_sug) {
         char b2[sizeof x->eff_note + 80] = "";   /* (3.0 phase 8 triple check: was 100 - the efficiency numbers were cut) */
         if (x->a->judge == BSJ_TABLE) snprintf(b2, sizeof b2, "%s", x->eff_note);
+        else if (x->ax == BS_AX_VRAM && x->best_bw_v != BS_NONE)
+            snprintf(b2, sizeof b2, "one step below the best bandwidth, %.1f GB/s at %d MHz", x->best_bw, x->best_bw_v);
         else if (have_good) { char b3[16]; snprintf(b2, sizeof b2, "%s value that passed %s %s", x->a->far_word, sval(b3, sizeof b3, last_good), x->a->unit); }
         snprintf(summary, sizeof summary, "suggested %s (%s); %s; %s", vu(x, sug), checked ? "checked" : "not checked", b2,
                  !strcmp(ending, "failure") ? "ended at the first failure" : !strcmp(ending, "limit") ? "ended at a limit of SRS's GPU service" :
                  !strcmp(ending, "cap") ? "ended at the suggested cap (going past it was not confirmed)" :
-                 x->a->judge == BSJ_TABLE ? "every row ran" : "every value passed");
+                 x->a->judge == BSJ_TABLE ? "every row ran" : x->ax == BS_AX_VRAM ? "the bandwidth rose at every step up to the last value" : "every value passed");
     }
     if (have_part) {
         size_t l = strlen(summary);
@@ -2450,6 +2600,17 @@ int gtr_search(const gtr_opts *o)
                 if (first) { printf("\n  Power limit    Speed (GFLOPS)   Drawn (W)   GFLOPS per watt   Share of full speed\n"); g0 = s->gflops; first = 0; }
                 printf("  %7d W   %14.1f   %9.0f   %15.3f   %15.0f %%%s\n", s->value, s->gflops, s->watts, s->gflops / s->watts, 100.0 * s->gflops / g0,
                        have_sug && s->value == sug ? "   <- suggested" : have_part && s->value == part ? "   <- partial suggestion" : "");
+            }
+        }
+        if (x->ax == BS_AX_VRAM) {   /* 3.0 phase 9: the bandwidth "hill" - what was measured at each memory clock */
+            int k, first = 1;
+            for (k = 0; k < x->nrec; k++) {
+                const st_rec *s = &x->rec[k];
+                if (s->final || !(s->bw > 0)) continue;
+                if (first) { printf("\n  Memory clock   Bandwidth (GB/s)   Result\n"); first = 0; }
+                printf("  %8d MHz   %16.1f   %s%s\n", s->value, s->bw, s->verdict == BSV_PASS ? "passed" : bs_failure_words(s->failure),
+                       have_sug && s->value == sug ? "   <- suggested" : have_part && s->value == part ? "   <- partial suggestion" :
+                       s->value == x->best_bw_v ? "   <- best bandwidth" : "");
             }
         }
         if (end_v[ax_gtv(x->ax)] != GTN_NONE) { char b1[16], b2[16]; printf("The card reads %s %s now (%s %s when the search began).\n", sval(b1, sizeof b1, end_v[ax_gtv(x->ax)]), x->a->unit,

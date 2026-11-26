@@ -50,6 +50,7 @@ enum {
     VKI_ST_COMMAND_POOL_CREATE_INFO = 39, VKI_ST_COMMAND_BUFFER_ALLOCATE_INFO = 40,
     VKI_ST_COMMAND_BUFFER_BEGIN_INFO = 42, VKI_ST_MEMORY_BARRIER = 46,
     VKI_ST_PHYSICAL_DEVICE_FEATURES_2 = 1000059000, VKI_ST_PHYSICAL_DEVICE_PROPERTIES_2 = 1000059001,
+    VKI_ST_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2 = 1000059006, VKI_ST_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT = 1000237000,
     VKI_ST_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES = 1000082000,
     VKI_ST_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES = 1000094000,
     VKI_ST_PHYSICAL_DEVICE_SHADER_SM_BUILTINS_PROPERTIES_NV = 1000154001,
@@ -152,6 +153,8 @@ typedef struct {
     uint32_t memoryTypeCount; vki_MemoryType memoryTypes[32];
     uint32_t memoryHeapCount; vki_MemoryHeap memoryHeaps[16];
 } vki_PhysicalDeviceMemoryProperties;
+typedef struct { int32_t sType; void *pNext; vki_PhysicalDeviceMemoryProperties memoryProperties; } vki_PhysicalDeviceMemoryProperties2;
+typedef struct { int32_t sType; void *pNext; vki_DeviceSize heapBudget[16], heapUsage[16]; } vki_PhysicalDeviceMemoryBudgetPropertiesEXT;
 typedef struct { vki_Flags queueFlags; uint32_t queueCount, timestampValidBits; vki_Extent3D minImageTransferGranularity; } vki_QueueFamilyProperties;
 #define VKI_FEATURE_COUNT 55
 #define VKI_FEATURE_SHADER_FLOAT64 39   /* index of shaderFloat64 in VkPhysicalDeviceFeatures */
@@ -244,6 +247,7 @@ typedef struct gvk_dev {
     double ts_period;     /* ns per timestamp tick */
     int timestamps;       /* 1 = GPU timestamps on this queue, 0 = host timing */
     int fp16, fp64;       /* enabled on the device */
+    int has_budget;       /* the device has VK_EXT_memory_budget: how much video memory is free can be asked (3.0) */
     uint32_t max_groups, max_storage;
     vki_PhysicalDeviceMemoryProperties mp;
     vki_DescriptorSetLayout dsl;
@@ -281,6 +285,12 @@ void gvk_dispatch2(gvk_dev *g, vki_Pipeline p, vki_DescriptorSet s, const void *
 void gvk_barrier(gvk_dev *g);                 /* shader / transfer writes visible to later shaders, copies and the host */
 void gvk_copy(gvk_dev *g, gvk_buf *src, gvk_buf *dst, size_t bytes);
 void gvk_fill(gvk_dev *g, gvk_buf *dst, uint32_t value);
+/* fill bytes (a multiple of 4) of dst from offset (a multiple of 4) with value (3.0: GPU Burnin's VRAM load's test of its
+   own check, which puts known wrong values into video memory on a software renderer only) */
+void gvk_fill_at(gvk_dev *g, gvk_buf *dst, size_t offset, size_t bytes, uint32_t value);
+/* how much device-local (video) memory is free: *free_b = the driver's budget minus what is in use (VK_EXT_memory_budget),
+   *heap_b = the size of the device-local heaps. 1 = *free_b is the driver's own number; 0 = no budget (only *heap_b) */
+int  gvk_vram_free(gvk_dev *g, double *free_b, double *heap_b);
 /* end, submit, wait (watchdog). secs = GPU time between the timestamps (host time without them).
    0 ok; -1 Vulkan error; -2 did not finish in time (device abandoned); -3 device lost. g->err says what. */
 int  gvk_submit(gvk_dev *g, double *secs);

@@ -568,7 +568,8 @@ int bpf_from_result(const char *text, const char *name, bpf_profile *p, char *wh
     /* 3.0 phase 8: the ONE value must be the one its kind of search finds - undervolt: the voltage offset; overclock:
        the core clock offset; efficiency: the power limit (a record without a kind is the undervolt's). A record that
        names another value was not written by SRS's search */
-    want = !strcmp(kind, "overclock") ? BPV_SCLK : !strcmp(kind, "efficiency") ? BPV_POWER : !kind[0] || !strcmp(kind, "undervolt") ? BPV_VO : -1;
+    want = !strcmp(kind, "overclock") ? BPV_SCLK : !strcmp(kind, "efficiency") ? BPV_POWER : !strcmp(kind, "vram") ? BPV_MCLK :
+           !kind[0] || !strcmp(kind, "undervolt") ? BPV_VO : -1;
     if (want < 0) { W("the result is of a search this SRS does not know"); return -1; }
     if (p->v[want] == BPF_NONE) {
         if (want == BPV_VO) W("the result names a value other than the voltage offset: no search of this SRS finds one");
@@ -604,6 +605,17 @@ int bpf_from_result(const char *text, const char *name, bpf_profile *p, char *wh
             return -1;
         }
     }
+    if (want == BPV_MCLK) {
+        /* 3.0 phase 9: a VRAM suggestion is a highest memory clock ABOVE the one the card had when the search began (one
+           step below the step with the best bandwidth, never the start itself); the record must say that start */
+        int st = 0;
+        if (!tj_num(tj_key(text, "start_mclk_mhz"), &st) || st < 1) { W("the result names a memory clock but not the one the card had when the search began: SRS's search writes it"); return -1; }
+        if (p->v[BPV_MCLK] <= st || p->v[BPV_MCLK] > 5000) {
+            W("the result's memory clock %d MHz is not above the one the card had when the search began (%d MHz): SRS's search does not suggest such a value",
+              p->v[BPV_MCLK], st);
+            return -1;
+        }
+    }
     /* 3.0 phase 8 triple check: the other values the card had during the search are NOT values of the profile, but they
        are what "checked" holds for: kept as "checked with" (and said in the note) */
     {
@@ -635,7 +647,8 @@ int bpf_from_result(const char *text, const char *name, bpf_profile *p, char *wh
         int keep = 0;
         if (tj_num(tj_key(text, "keeps_percent"), &keep) && keep >= 50 && keep <= 100) snprintf(mtxt, sizeof mtxt, "best work per watt keeping %d %% of the speed", keep);
         else snprintf(mtxt, sizeof mtxt, "best work per watt");
-    } else snprintf(mtxt, sizeof mtxt, "%d %s margin", margin, want == BPV_SCLK ? "MHz" : "mV");
+    } else if (want == BPV_MCLK) snprintf(mtxt, sizeof mtxt, "one step (%d MHz) below the best bandwidth", step);
+    else snprintf(mtxt, sizeof mtxt, "%d %s margin", margin, want == BPV_SCLK ? "MHz" : "mV");
     if (p->checked && fs > 0 && test[0])
         snprintf(p->checked_by, sizeof p->checked_by, "%s, %d s per step, %s, final check %d min: %s", test, secs, mtxt,
                  (fs + 59) / 60, fin[0] ? fin : "passed");

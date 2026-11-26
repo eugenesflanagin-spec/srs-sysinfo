@@ -9,7 +9,15 @@
  * Safety: nothing starts by itself (the caller asks first); the work is cut into short pieces (about 20 ms of
  * GPU time each) so the desktop stays responsive; the run ends by itself on any driver error, device lost,
  * a piece that takes far too long, or a GPU temperature at the limit (junction/hotspot when the card reports
- * one, else the edge temperature). Clocks, voltages and fans are never touched. Stop works at any time. */
+ * one, else the edge temperature). Clocks, voltages and fans are never touched. Stop works at any time.
+ *
+ * 3.0: a second load, "VRAM pattern (checked)" (gpuburn_cfg.load = GPUBURN_LOAD_VRAM, Vulkan only): most of the free
+ * video memory is filled with changing patterns (an address hash, its inverse, a checkerboard, a walking one), part by
+ * part, and every value is read back and compared with what was written there the pass before - one wrong value is an
+ * error and the run FAILS, like the matrix load's wrong results. At the end of the run a bandwidth probe follows:
+ * GPU_BURN_PROBE_RUNS short copies inside video memory (the GPU benchmark's own checked copy), the median reported as
+ * the run's bandwidth (gpuburn_dev.bw). Graphics memory re-sends data that arrived wrong without an error, so memory
+ * clocked too fast can show no wrong values and only get slower: SRS Burner's "Find best VRAM speed" judges both. */
 #ifndef BENCH_GPUBURN_H
 #define BENCH_GPUBURN_H
 
@@ -19,6 +27,10 @@
 #define GPUBURN_MAXDEV 16
 #define GPUBURN_ALL (-2)            /* gpuburn_cfg.device: every device of the chosen back end */
 #define GPUBURN_AUTO (-1)           /* gpuburn_cfg.backend: Vulkan if it has a device, else the first back end that has one */
+enum { GPUBURN_LOAD_COMPUTE, GPUBURN_LOAD_VRAM };   /* gpuburn_cfg.load (3.0) */
+#define GPU_BURN_PROBE_RUNS 7       /* the VRAM load's bandwidth probe: this many short copies, the median */
+#define GPU_BURN_PROBE_MB 256       /* ... of this many MiB each (more than any GPU's last-level cache); 4 on a software renderer */
+#define GPU_BURN_SOFT_FILL_MB 32    /* the VRAM load on a software renderer (tests: its "video memory" is the PC's RAM) */
 
 /* GPU sensors read from hwmon (amdgpu; best effort for i915, xe, nouveau); -1 = not available */
 typedef struct {
@@ -39,6 +51,11 @@ typedef struct {
     char note[240];                  /* why it ended early ("" = ran to the end) */
     int not_started;                 /* All GPUs: this one could not start (the others went on); not an early end of the run */
     int no_temp;                     /* a GPU that reports no temperature to SRS: the temperature limit is NOT active for it */
+    /* 3.0, the VRAM pattern load (gflops / gflops_avg are then GB/s of the pattern passes, iterations the parts checked) */
+    double fill_mb;                  /* video memory filled (MiB), in fill_parts parts */
+    int fill_parts;
+    double bw;                       /* the bandwidth probe: the median of its copies (GB/s; -1 = none: stopped, or it failed) */
+    int probe_mb, probe_runs;        /* its buffer (MiB) and how many copies were measured */
 } gpuburn_dev;
 
 typedef struct {
@@ -80,6 +97,9 @@ typedef struct {
     int software_only;               /* tests: refuse anything that is not a software renderer. Without it a CPU / software
                                         device (llvmpipe, PoCL) is never burned: "All GPUs" and the default skip it */
     int n_max;                       /* largest matrix side (default 4096; tests use 64) */
+    int load;                        /* GPUBURN_LOAD_COMPUTE (default) or GPUBURN_LOAD_VRAM (3.0; Vulkan only) */
+    double vram_mb;                  /* the VRAM load: the most video memory to fill (MiB; 0 = 70 % of what the driver reports
+                                        free). On a software renderer at most GPU_BURN_SOFT_FILL_MB */
     gpuburn_cb cb;
     void *ud;
     gpuburn_result *res;             /* optional: filled when the run is over (also when it could not start) */

@@ -17,7 +17,9 @@ enum { GB_VULKAN, GB_HIP, GB_CUDA, GB_OPENCL, GB_N };
 extern const char *const gb_id[GB_N];      /* "vulkan", "hip", "cuda", "opencl" (CLI --backend words) */
 extern const char *const gb_name[GB_N];    /* "Vulkan", "ROCm / HIP", "CUDA", "OpenCL" */
 
-enum { GK_GEMM, GK_FMA, GK_COPY, GK_UPLOAD, GK_DOWNLOAD, GK_LATENCY, GK_N };
+enum { GK_GEMM, GK_FMA, GK_COPY, GK_UPLOAD, GK_DOWNLOAD, GK_LATENCY,
+       GK_VRAM,                     /* 3.0: GPU Burnin's VRAM pattern load (Vulkan only; the others answer GBP_UNSUPPORTED) */
+       GK_N };
 enum { GP_FP32, GP_FP16, GP_FP64, GP_INT32 };
 enum { GV_OWN, GV_LIB, GV_FAST };           /* own kernel / vendor library (hipBLAS, cuBLAS, CLBlast) / GPU Burnin's register-blocked kernel (HIP, OpenCL) */
 
@@ -51,7 +53,12 @@ typedef struct {
     int  (*open)(gb_ctx **c, const gb_info *d, int software_only, char *why, size_t wn);
     void (*close)(gb_ctx *c);
     /* prepare a workload. n: GEMM matrix side / FMA grid scale / bytes for COPY, UPLOAD, DOWNLOAD / rounds for LATENCY.
-       work_per_run: floating-point operations (GEMM, FMA) or bytes (memory) of ONE run; max_reps: most reps it can take. */
+       work_per_run: floating-point operations (GEMM, FMA) or bytes (memory) of ONE run; max_reps: most reps it can take.
+       GK_VRAM (3.0): n = the most bytes of video memory to fill (0 = 70 % of what the driver reports free, or half of the
+       video memory when it reports nothing); the fill is cut into parts, and ONE rep reads back one part (every word is
+       compared with the pattern written there the pass before) and writes it again with a new pattern. work_per_run =
+       the bytes of one rep (read + write), max_reps = the number of parts (that many reps check the whole fill once;
+       any number of reps can be run). */
     int  (*prep)(gb_ctx *c, int kind, int prec, int variant, size_t n, double *work_per_run, unsigned *max_reps);
     /* run reps repetitions inside one short submission. secs = device time (host time when no timer).
        wrong = results that did not match (0 = all right). Returns GBP_* (0 ok). */
