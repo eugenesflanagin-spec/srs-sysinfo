@@ -333,8 +333,11 @@ lower than before, means the service restarted (no verdict). When the service no
 search notices within about 15 s, gives its step test up to 15 s to end, tries the session's end once more, and says
 that nothing can put the card back until the service runs again.
 .SH THE START-UP PROFILE
-A user may choose ONE checked profile to be applied again after the PC starts (3.0, protocol 1.3,
+A user may choose ONE profile to be applied again after the PC starts (3.0, protocol 1.3,
 .BR boot-profile-v1 ).
+SRS's window and command line offer only a checked one (a Find a safe undervolt result whose final check passed);
+the service cannot see how a value was found and enforces the limits below. There is one start-up profile per PC:
+only its user or root can change, remove or trigger it.
 The service keeps it in
 .I /var/lib/srs-burnerd/boot-profile
 (the card's PCI address and ids, the resolved numbers, the profile's name, who chose it; never a file name) and
@@ -345,23 +348,47 @@ starts, and at most once per boot, as an ordinary change through every check abo
 "test anyway".
 .B set_boot_profile
 refuses a voltage offset deeper than the suggested floor (\-110 mV) and every value that would need a confirmation
-flag (a power limit above factory, a clock offset above the suggested cap). Guards: while LACT runs, or is set to
+flag (a power limit above factory, a clock offset above the suggested cap); the voltage offset is tested again at
+every apply. Guards: while LACT runs, or is set to
 start (a
 .I lactd.service
 link under
 .IR /etc/systemd/system/*.wants/ ),
 it is skipped
-.RB ( lact-skipped );
+.RB ( lact-skipped )
+\(em on a PC where LACT starts with the system that is every time;
 before its first write of a boot the service notes in
 .I /var/lib/srs-burnerd/tuned
 that it changed a card, and when systemd stops it cleanly it notes the clean stop: a note of an EARLIER boot without
 a clean stop (a freeze, a hard reset, a power cut after SRS changed a card) turns the start-up profile OFF until its
-user turns it on again; so does a start-up apply that began writing and never ended (the record's
+user turns it on again; so does a GPU reset (or a GPU that needs recovery) that the kernel reports for its card in a
+boot in which it was applied (see THE RESET WATCH; a reset the kernel does not report is not seen), and a start-up
+apply that began writing and never ended (the record's
 .B applying
 line, written and synced right before the first write), an apply that failed, a refusal that would not pass by itself,
 and another card at its address. A refusal that passes (busy, a reset a moment ago, the card asleep, a tuning session,
-another GPU tool, no agreement, the limits file) only skips this time. A record that is not root's alone or not well
-formed is removed with an error line and never trusted.
+another GPU tool, no agreement, the limits file, a state folder that cannot be written) only skips this time, at
+every login until it is put right. A record that is not root's alone or not well
+formed is removed with an error line and never trusted. A record of a user who is no longer on the list of allowed
+users (see \fB\-\-remove \-\-user\fR) is nobody's: it is removed at the next request, and another user can choose
+their own.
+.PP
+While a start-up profile is on, the note in
+.I tuned
+must be written before a change: if it cannot be (a full or read-only disk), the service refuses every change
+.RB ( state-unwritable )
+except
+.BR gpu_reset_defaults ,
+because a freeze after that change would not turn the start-up profile off.
+.PP
+What the guards do not cover: a normal shutdown or restart is a clean stop, so the start-up profile stays on after
+it, however the screen looked; turning it off
+.RB ( clear_boot_profile )
+does not change the card; it is applied at most once per boot, so values lost later (a GPU reset, hibernate,
+another program) are not put back until the next start. Known gap: if the administrator stops the service by hand
+in a boot (a clean stop), nothing starts it again, and the PC then freezes, that freeze is not seen. Not yet
+checked on a real PC: that a real shutdown writes the clean stop, when the autostart entry runs on KDE Plasma and
+GNOME, and that the kernel's reset reports reach the service.
 .SH THE RESET WATCH
 The service learns of GPU resets from the kernel's own device events (uevents, received on a netlink socket of the
 kernel's group): in Linux 7.4, after amdgpu has recovered a card from a reset of one ring (queue), a soft reset of
@@ -464,7 +491,7 @@ An answer lists every write, the values before and after, and whether anything c
 .PP
 Requests are read strictly: one flat object, only the fields the method knows, no field twice, nothing
 after the object. An unknown field or method is refused by name (so a typo can never be read as "not
-given"). Not in this build (unknown methods): fan curve, profiles and the start-up profile, NVIDIA changes.
+given"). Not in this build (unknown methods): fan curve, NVIDIA changes.
 .PP
 Tuning session requests:
 .B tuning_session_begin
@@ -509,7 +536,9 @@ and
 .B apply_boot_profile
 (no fields; the answer's
 .B outcome
-is one of applied, already, lact-skipped, skipped, off, failed, none). New refusal codes:
+is one of applied, already, lact-skipped, skipped, off, failed, none; set and cleared (or none) for the other two; an
+"applied" answer with the code gpu-reset was written, but turned off because the kernel reported a reset of the
+card meanwhile). While an apply runs the three are answered busy. New refusal codes:
 .B below-suggested-floor
 (a start-up voltage offset deeper than \-110 mV) and
 .B not-yours
@@ -547,12 +576,14 @@ With
 .BR \-\-setup :
 the user to allow (default: the user who ran pkexec or sudo). With
 .BR \-\-remove :
-take only this user off the list; the service stays on for the others.
+take only this user off the list, and remove this user's start-up profile (the running service drops it too);
+the service stays on for the others.
 .TP
 .B \-\-remove
 Switch the service off
 .RB ( "systemctl disable \-\-now srs-burnerd.socket" ", " "systemctl stop srs-burnerd.service" )
-and delete its settings file (a limits file stays).
+and delete its settings file (a limits file stays) and the start-up profile it kept
+.RI ( boot-profile ", " tuned ).
 .TP
 .BI \-\-set\-limit " NAME" = VALUE
 Move one of the limits:

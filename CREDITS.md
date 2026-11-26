@@ -93,14 +93,16 @@ jpietek, GPL-3.0-or-later; no code copied): the shape of its saved AMD profiles 
 `drivers/amdgpu/plan.py` `plan_profile_payload`: the `amd` block, `gpu_identity`, `profile_tier`, the verification
 words, the `TuxBurner` / `PenguinBurner` folders under the home folder), the names of LACT's settings in the entries it
 wrote (`integrations/lact/export.py`: `power_cap`, `max_memory_clock`, `gpu_clock_offsets`, `voltage_offset`, the
-card's key) and its phase 6 rule that a boot replay is skipped while LACT runs (`supervisor.rs`, `LactSkipped`).
+card's key) and Tux Burner's rule that a boot replay is skipped while LACT runs (its `supervisor.rs`, `LactSkipped`).
 Changes: SRS's profile file is its own format; an imported profile is never "checked" and never carries a power limit;
 the LACT entry names only the profile's values (Tux Burner also wrote fan and performance-level settings) and is a new
 file of SRS's own, never LACT's; the start-up profile is never applied by the service on its own nor while the PC
-starts, but once after login, and is turned off after an unclean shutdown or an apply that never ended. LACT's
+starts, but once after login, and is turned off after an unclean shutdown, a GPU reset the kernel reports after it
+was applied, or an apply that never ended; a Tux Burner profile made for another card model is not imported. LACT's
 settings file is only read. **Tested on one PC, and there only on made-up cards and files:** the profiles, Save for
 LACT, the import and every guard of the start-up profile ran on the made-up card with the service's test build; no
-real start-up apply, no real LACT import of a file SRS wrote and no real Tux Burner profile have been tried. SRS ships
+real start-up apply, no real LACT import of a file SRS wrote and no real Tux Burner profile have been tried, nor a
+real shutdown (is it seen as clean?), a real login on KDE Plasma and GNOME, or a real GPU reset. SRS ships
 none of the programs below.
 
 | What | Used for | Licence / terms |

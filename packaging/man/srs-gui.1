@@ -262,6 +262,16 @@ or the graphics driver: see \fBsysreport\-search\fR(1), burner search undervolt.
 .I ~/.local/share/srs/burner\-results/
 The result records of searches that found a suggestion (the card, the value, whether and how it was checked).
 .TP
+.I ~/.config/srs/gpu\-profiles/
+SRS Burner's profiles (3.0): one NAME.json each (0600, folder 0700).
+.TP
+.I ~/.local/share/srs/lact\-export/
+the files Save for LACT... wrote: a LACT profile each, for you to add to LACT yourself (LACT's own file is never written).
+.TP
+.I ~/.config/autostart/srs\-burner\-startup.desktop
+only while a start\-up profile is chosen: about 30 s after login it asks SRS's GPU service to apply it, once per start
+of the PC. Stop using at start\-up removes it; removing it by hand also stops the start\-up profile.
+.TP
 .I ~/.cache/srs/empty-items.txt
 items that had nothing to show on this PC at the last check (made only by Options > Check now or
 Check daily, which is off by default; the network items and Ping are never checked).

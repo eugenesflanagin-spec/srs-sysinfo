@@ -534,7 +534,8 @@ sysreport-search burner startup status | on NAME [--yes] | off | run [--delay S]
 > card's maker may refuse warranty for damage from running outside factory settings. SRS comes with no warranty
 > (GPL v3, sections 15 and 16): you decide, and you alone are responsible. **To undo:** `burner restore stock`
 > (factory settings), `burner restore start` (how it was: only after SRS's first change, and never a value outside
-> SRS's limits), or switch the PC fully off and on. While LACT runs, the GPU service refuses both restores unless the
+> SRS's limits), or switch the PC fully off and on - the card then starts at factory settings, unless you chose a
+> start-up profile (it is applied again after login) or another program such as LACT applies its own. While LACT runs, the GPU service refuses both restores unless the
 > administrator allowed tests while LACT runs.
 
 #### `burner status`
@@ -549,12 +550,14 @@ settings" otherwise). The same text as the **Report** of the SRS Burner (GPU Tun
 
 **It only reads**, and it does not ask before it starts, because it loads nothing and changes nothing: it
 reads the kernel's files under `/sys`, sends two read requests to srs-burnerd's socket (`status` and
-`gpu_capabilities` - nothing else; only `apply` / `restore` and a search send a change, and only the window and a
-search open a tuning session) and reads LACT's
+`gpu_capabilities` - nothing else; only `apply` / `restore`, a search, `profile apply` and `startup run` send a
+change, and only the window and a search open a tuning session) and reads LACT's
 settings file. It never changes a clock, a voltage, a power limit or a fan and never contacts LACT's service.
-The commands that change a setting are `burner apply`, `burner restore` and `burner search undervolt` (below). The
-other searches (`auto-oc`, `efficiency`) and profiles come in later 3.0 builds and answer "not in this build" (exit
-2) until then. (`auto-uv` is now `burner search undervolt`; the old name still answers "not in this build".)
+The commands that change a setting are `burner apply`, `burner restore`, `burner search undervolt`,
+`burner profile apply` and - after login, once per boot - `burner startup run` (below). The other searches
+(`auto-oc`, `efficiency`) come in later 3.0 builds and answer "not in this build" (exit 2) until then. (`auto-uv`
+is now `burner search undervolt` and `export-lact` is `burner profile save-for-lact`; the old names still answer
+"not in this build".)
 (2.6 and 2.7 asked Tux Burner's service here; 3.0 no longer does.)
 
 **Inside a Flatpak or a strict snap** (the sandbox notice, User Guide 6.16) SRS does not use its GPU service: it is a
@@ -957,34 +960,48 @@ terminal and without it nothing is written or sent).
 
 | Command | What it does |
 |---|---|
-| `list`, `show NAME` | The profiles; `[START-UP]` marks the start-up profile (`--json`: `name`, `card`, `values`, `tier`, `checked`, `checked_by`, `source`, `note`, `file`, `startup`) |
-| `save NAME --from-card` | A new profile from the card's values now (all four); *not checked* |
-| `save NAME --voltage-offset MV ...` | A new profile from typed values (only those named); *not checked*. `--tier`, `--pci`, `--replace` (overwrite a profile of that name) |
-| `import-result RUN\|FILE` | A Find a safe undervolt **result record** (`~/.local/share/srs/burner-results/RUN.json`; `burner history` names the runs) becomes a profile with **only the value the search found** (`other_values_during_search` is never taken), *checked* when its final check passed. It prints the profile and asks. A result deeper than −110 mV is refused (SRS's search never suggests one). `--name` (default: `undervolt YYYYMMDD HHMMSS`) |
-| `apply NAME` | The profile's values as one change, exactly as `burner apply` (the same warnings, `--confirm WHAT=VALUE` past a rated limit, `--override-lact`, the agreement, the sandbox reason first). The card must be the profile's (PCI address and all four ids): `--pci` is not taken |
-| `rename OLD NEW`, `tier NAME T`, `delete NAME` | The file only. Renaming or deleting the start-up profile turns the start-up profile off first |
-| `save-for-lact NAME` | Writes a **new** file `~/.local/share/srs/lact-export/LACTNAME.yaml` (`XDG_DATA_HOME`) with a `profiles:` entry for LACT (`power_cap`, `max_memory_clock`, `gpu_clock_offsets: 0:`, `voltage_offset` - only the values the profile names, never a fan or performance-level setting), under the card's key as LACT's file has it (else `VVVV:DDDD-SSSS:ssss-PCI`). Default name `srs-<profile>-<YYYYMMDD>`; `--lact-name` 1 to 64 of `a-z A-Z 0-9 - _ .`. Refused: a name LACT's `/etc/lact/config.yaml` already has, a LACT file that is there but cannot be read, an existing file of that name, a value SRS's GPU service would refuse (floor, ceiling, the card's ranges and power maximum), a card that is not in this PC. A copy of LACT's file is kept first (`lact-backups`). **SRS never writes LACT's file and never restarts LACT** |
-| `import-tux-burner` | Reads `~/.config/TuxBurner/auto-uv-profiles/*.json` and `~/.config/PenguinBurner/auto-uv-profiles/*.json` (or `--dir`), shows what it would import and asks. Each AMD profile (its `amd` block) becomes `tb PROFILE-ID` with its voltage offset, core clock offset (when not 0), memory clock, tier and Tux Burner's words as a note; bound to the card at its PCI address (skipped when that card is not here). **Never checked**; its power limit only in the note. NVIDIA curve profiles: "cannot be imported yet". A profile imported before is skipped. Tux Burner's limits files under `/etc/tux-burner/` are shown, not taken over. Nothing in Tux Burner's folders changes |
+| `list`, `show NAME` | The profiles; `[START-UP]` marks the start-up profile - only when it is yours and the values the service keeps are the profile's own; a file changed after it was chosen shows "the START-UP profile of this name has OTHER values" (the service applies what was chosen then). With more than 200 profile files it lists 200 and says how many were not read (`--json`: `name`, `card`, `values`, `tier`, `checked`, `checked_by`, `source`, `note`, `file`, `startup`) |
+| `save NAME --from-card` | A new profile from the card's values now (all four, also a power limit another program raised: applying it later asks for the typed number); *not checked* |
+| `save NAME --voltage-offset MV ...` | A new profile from typed values (only those named); *not checked*. `--tier`, `--pci`, `--replace` (overwrite a profile of that name; over your start-up profile it turns the start-up profile off first, because the new values are not checked). Typed values are command line only: the window has no such button |
+| `import-result RUN\|FILE` | A Find a safe undervolt **result record** (`~/.local/share/srs/burner-results/RUN.json`; `burner history` names the runs) becomes a profile with **only the value the search found** (`other_values_during_search` is never taken), *checked* when its final check passed. It prints the profile and asks. A result deeper than −110 mV, or one that names another value than the voltage offset, is refused (SRS's search never writes one). `--name` (default: `undervolt YYYYMMDD HHMMSS`) |
+| `apply NAME` | The profile's values as one change, exactly as `burner apply` (the same warnings, `--confirm WHAT=VALUE` past a rated limit, `--override-lact`, the agreement, the sandbox reason first). The card must be the profile's (PCI address and all four ids): `--pci` is not taken. For a *checked* profile the warning's last line says how it was checked ("From a checked profile. Checked: ... No test proves a value stable in every program.") instead of "This value has not been checked on your card." |
+| `rename OLD NEW`, `tier NAME T`, `delete NAME` | The file only. Renaming or deleting the start-up profile turns the start-up profile off first (a rename onto a name that exists is refused before that, so it stays on) |
+| `save-for-lact NAME` | Writes a **new** file `~/.local/share/srs/lact-export/LACTNAME.yaml` (`XDG_DATA_HOME`) with a `profiles:` entry for LACT (`power_cap`, `max_memory_clock`, `gpu_clock_offsets: 0:`, `voltage_offset` - only the values the profile names, never a fan or performance-level setting), under the card's key as LACT's file has it (else `VVVV:DDDD-SSSS:ssss-PCI`). Default name `srs-<profile>-<YYYYMMDD>`; `--lact-name` 1 to 64 of `a-z A-Z 0-9 - _ .` (written in quotes, so `true` or `123` stays a name). SRS tests every value as if LACT did not run and with no confirmation. Refused (exit 1, nothing written): a value outside the card's ranges, below SRS's floor or above its ceiling, a raised voltage, **a power limit above factory, a clock offset above the suggested limit (+500 MHz)** - a file cannot carry a typed confirmation - a card that is asleep (its ranges cannot be read); a name LACT's `/etc/lact/config.yaml` already has (every name is compared, and the file is read again right before writing), a LACT file that cannot be read or is not written the way LACT writes it (Windows line ends, tabs, flow style, several documents: SRS cannot tell its names), an existing file of that name. A card that is not in this PC: exit 2. A value another program left in the card's table next to the profile's own does not stop it. A copy of LACT's file is kept first (`lact-backups`). **SRS never writes LACT's file and never restarts LACT.** To use it: keep a copy of `/etc/lact/config.yaml`, add the entry under `profiles:` as the administrator, choose the profile in LACT. **Not yet tried with a real LACT: keep the copy, and if LACT does not start or does not show the profile, put the copy back** |
+| `import-tux-burner` | Reads `~/.config/TuxBurner/auto-uv-profiles/*.json` and `~/.config/PenguinBurner/auto-uv-profiles/*.json` (or `--dir`), shows what it would import and asks. Each AMD profile (its `amd` block) becomes `tb PROFILE-ID` with its voltage offset, core clock offset (when not 0), memory clock, tier and Tux Burner's words as a note; bound to the card at its PCI address. Skipped: a card that is not here; a profile made for **another card model** than the one at that address now (Tux Burner's `gpu_identity.pci_device_id` against the card's PCI ids; a file that does not name its model is skipped too; the card's *name* is not compared, because Tux Burner writes the PCI database's name and SRS the driver's); a raised (positive) voltage offset. A number with a fraction is cut toward 0 (−50.9 mV becomes −50, never deeper). **Never checked**; its power limit only in the note. NVIDIA curve profiles: "cannot be imported yet". A profile imported before is skipped. Tux Burner's limits files under `/etc/tux-burner/` are shown, not taken over. Nothing in Tux Burner's folders changes |
 
-Exit codes: 0 done, 1 refused or failed, 2 nothing was done (a wrong option, cancelled, not found, no terminal).
+Exit codes: 0 done; 1 the service refused or it failed (also: a file that cannot be written, a name that exists);
+2 SRS did not ask or write (a wrong option, cancelled, not found, no terminal, the card not in this PC).
 
 #### `burner startup` - the start-up profile (3.0)
 
 One **checked** profile that SRS's GPU service applies again **after each start of the PC - once, after you have
-logged in** (never while the PC starts). Off by default.
+logged in** (never while the PC starts). Off by default. There is one start-up profile per PC: another user's can
+only be changed by that user or the administrator. On a PC where **LACT runs or is set to start** it is skipped
+every time: use `burner profile save-for-lact` and let LACT apply the values (`on` and `status` say so).
 
 | Command | What it does |
 |---|---|
 | `status` | What is chosen, on or turned off (and why), whether it was applied in this boot, the last outcome, the autostart entry |
-| `on NAME` | Only a checked profile, none past a rated limit (no power limit above factory, no clock offset above the suggested cap, no voltage offset deeper than −110 mV). Prints the warning and asks (type `yes`; `--yes` for scripts); the agreement must exist; the sandbox reason first. Then the service keeps it (`set_boot_profile`) and SRS writes `~/.config/autostart/srs-burner-startup.desktop` (`PROGRAM burner startup run --delay 30`). If that file cannot be written - also from an AppImage, whose program path is gone after a restart - the service is told to forget it again. First applied after the next start |
-| `off` | The service forgets it (`clear_boot_profile`) and the autostart entry is removed. The card is not changed |
-| `run [--delay S]` | What the autostart entry runs: waits S seconds (default 30, 0 to 600), then asks the service to apply it (`apply_boot_profile`) and prints the outcome: `applied`, `already` (once per boot), `lact-skipped`, `skipped` (a reason that passes: busy, a GPU reset a moment ago, the card asleep, a tuning session, another GPU tool), `off` (turned off, with why), `failed`. Exit 0 also for a skip or off |
+| `on NAME` | Only a checked profile, none past a rated limit (no power limit above factory, no clock offset above the suggested cap, no voltage offset deeper than −110 mV). Prints the warning and asks (type `yes`; `--yes` for scripts); the agreement must exist; the sandbox reason first. Then the service keeps it (`set_boot_profile`) and SRS writes `~/.config/autostart/srs-burner-startup.desktop` (`PROGRAM burner startup run --delay 30`). If that file cannot be written - also from an AppImage, whose program path is gone after a restart - the service is told to forget it again. Choosing it changes nothing on the card now: it is first applied after the next start. If the service had turned a start-up profile off, `on` shows why before it asks |
+| `off` | The service forgets it (`clear_boot_profile`) and the autostart entry is removed (also when the service cannot be asked). **The card is not changed**: to get it back at once use `burner restore stock`, or restart the PC |
+| `run [--delay S]` | What the autostart entry runs: waits S seconds (default 30, 0 to 600), then asks the service to apply it (`apply_boot_profile`) and prints the outcome: `applied`, `already` (once per boot), `lact-skipped`, `skipped` (a reason that passes: busy, a GPU reset a moment ago, the card asleep, a tuning session, another GPU tool; also while the agreement is not accepted, the limits file cannot be used or the service's state folder cannot be written - it then stays on and is skipped at every login until that is put right; `status` shows the last outcome), `off` (turned off, with why), `failed`, or that none is kept. If the service cannot be asked yet, does not answer in time or is busy, it asks again for about 30 s (this request is what starts the service after login) |
+
+Exit codes: 0 done (`run`: also skipped, off, nothing kept, or not asked because your agreement is missing); 1 the service refused or it failed (`run`: also when
+the service could not be asked for about 30 s); 2 SRS did not ask (a wrong option, cancelled, not found, not checked,
+past a rated limit, no agreement, no terminal, inside a sandbox).
 
 The service turns the start-up profile **off** by itself (until `on` again): after a PC that went down without a clean
-stop of the service while SRS had changed a card in that boot, after a start-up apply that began and never ended,
+stop of the service while SRS had changed a card in that boot, when the kernel reports a reset of the graphics card
+(or a card that needs recovery) in a boot in which it was applied, after a start-up apply that began and never ended,
 after an apply that failed or was refused for a reason that would not pass by itself, and when another card is at its
 PCI address. While LACT runs or is set to start (a `lactd.service` link under `/etc/systemd/system/*.wants/`) it is
-skipped, never applied with "test anyway".
+skipped, never applied with "test anyway". **After a normal shutdown or restart it stays on**, also when the screen
+was frozen and you ended it with a short press of the power button: if it misbehaves, turn it off before you log in
+to the desktop (a text console: Ctrl+Alt+F3, log in, `sysreport-search burner startup off`), or remove
+`~/.config/autostart/srs-burner-startup.desktop`. It is applied at most once per boot: values lost later to a GPU
+reset, hibernate or another program are not put back until the next start. While a start-up profile is on and the
+service cannot note in its state folder that it changes a card, it refuses every change (`state-unwritable`) except
+`burner restore stock`: a freeze after that change would otherwise not turn the profile off.
 
 Examples:
 
@@ -1009,8 +1026,11 @@ $ sysreport-search burner startup off
 ```
 
 `burner profile` and `burner startup` were tested on the made-up card only (the service's test build stopped, killed
-and started in new made-up boots; a made-up LACT; made-up Tux Burner files). A real start-up apply, a real LACT
-importing a file SRS wrote and real Tux Burner profiles are still to be checked.
+and started in new made-up boots; made-up kernel reset reports; a made-up LACT; made-up Tux Burner files). A real
+start-up apply, a real LACT importing a file SRS wrote and real Tux Burner profiles are still to be checked. Also
+still to be checked on a real PC: that a normal shutdown is seen as clean (otherwise the start-up profile would turn
+itself off after every shutdown that followed a change), when the autostart entry really runs on KDE Plasma and
+GNOME, that the kernel's GPU reset reports reach the service, and what the driver leaves on the card after a reset.
 
 `burner search` was tested on a made-up card with a scripted stand-in for GPU Burnin (every way a step can end) and
 one short search with the real GPU Burnin on lavapipe; it has never searched a real card yet.
@@ -1905,7 +1925,7 @@ tuning agreement is accepted**. Full details: `man 8 srs-burnerd`.
 | `--setup` | Put a user on the service's list (`/etc/srs-burner/srs-burnerd.conf`, `allowed_uids`) and switch it on (`systemctl enable --now srs-burnerd.socket`). Needs root: `pkexec` puts the user who typed it on the list. Without `--accept-agreement` it prints the agreement and leaves changes locked |
 | `--accept-agreement=1` | With `--setup`: accept the GPU tuning agreement (version 1, the one this build shows; another number is refused): writes `agreement = 1` into the settings file and unlocks changes |
 | `--user NAME` | With `--setup`: the user to allow (default: the one who ran pkexec or sudo). With `--remove`: take only that user off the list |
-| `--remove` | Switch the service off (`systemctl disable --now srs-burnerd.socket`, `systemctl stop srs-burnerd.service`) and delete its settings file (a limits file stays) and the start-up profile it kept (`/var/lib/srs-burnerd/boot-profile`, `tuned`); with `--user` only that user's start-up profile |
+| `--remove` | Switch the service off (`systemctl disable --now srs-burnerd.socket`, `systemctl stop srs-burnerd.service`) and delete its settings file (a limits file stays) and the start-up profile it kept (`/var/lib/srs-burnerd/boot-profile`, `tuned`); with `--user` only that user's start-up profile - the running service drops it too: a start-up profile of a user who is no longer on the list is nobody's, it is removed at the next request and the other users can choose their own |
 | `--set-limit NAME=VALUE` | Move a limit in `/etc/srs-burner/limits.conf`: `voltage-floor=MV` (-500 .. 0, default -110), `sclk-ceiling=MHZ` (0 .. 5000, default 1000) or `allow-lact-override=0|1` (whether "test anyway" while LACT runs is honoured; default 0), or `NAME=default`. Needs root. Stricter: done at once. Past the default: a strong warning, and nothing changes without `--i-accept-the-risk`. No power-limit setting exists |
 | `--agreement`, `--limits` | Print the agreement; print the limits in force and where they come from |
 | `--paths` | Print the socket, settings and limits files and system folder it uses, and whether it is a release or a test build |
@@ -1934,9 +1954,9 @@ unknown field or method is refused by name):
 | `gpu_apply_power_limit` (`power_limit_w`, `above_factory_power`) | change the power limit |
 | `gpu_apply_settings` (any of the four, and the flags) | change several at once, in one commit |
 | `gpu_reset_defaults` | back to factory settings (`r`, `c`, factory power limit) |
-| `set_boot_profile` (the card's `pci` and four ids, `name`, any of the four values; no flags) | keep the start-up profile (3.0, protocol 1.3): refused (nothing kept) without the agreement, with a limits file that cannot be used, with no state folder, for another card, a voltage offset deeper than the suggested floor (−110 mV, `below-suggested-floor`), and any value the planner would refuse without a confirmation flag (a power limit above factory or a clock offset above the suggested cap: `needs-confirmation`); `name` 1 to 48 of letters, digits, space and `- _ . + ( )`, shown only. Another user's start-up profile: `not-yours`. It is applied from the next boot on |
-| `clear_boot_profile` (no fields) | forget the start-up profile (its user or root) |
-| `apply_boot_profile` (no fields) | apply it now, as an ordinary change with every check and no flag: at most once per boot; `lact-skipped` while LACT runs or is enabled; `skipped` for a refusal that passes; turned `off` after an unclean shutdown, an apply that never ended, a failed apply, a refusal that would not pass, another card. Answer: `outcome`, `code`, `message`, the change's own answer as `write`, and `boot_profile` |
+| `set_boot_profile` (the card's `pci` and four ids, `name`, any of the four values; no flags) | keep the start-up profile (3.0, protocol 1.3): refused (nothing kept) without the agreement, with a limits file that cannot be used, with no state folder, for another card, a voltage offset deeper than the suggested floor (−110 mV, `below-suggested-floor`), and any value the planner would refuse without a confirmation flag (a power limit above factory or a clock offset above the suggested cap: `needs-confirmation`); `name` 1 to 48 of letters, digits, space and `- _ . + ( )`, shown only. Another user's start-up profile: `not-yours`; while an apply runs: `busy`. Outcome `set`. It is applied from the next boot on |
+| `clear_boot_profile` (no fields) | forget the start-up profile (its user or root). Outcome `cleared`, or `none` when none was kept |
+| `apply_boot_profile` (no fields) | apply it now, as an ordinary change with every check and no flag: at most once per boot; `lact-skipped` while LACT runs or is enabled; `skipped` for a refusal that passes; turned `off` after an unclean shutdown, a GPU reset the kernel reports in a boot in which it was applied, an apply that never ended, a failed apply, a refusal that would not pass, another card. Answer: `outcome` (`none`, `applied`, `skipped`, `lact-skipped`, `already`, `off`, `failed`), `code` (the reason of a skip or refusal; `gpu-reset` with `applied` = written, but turned off because a reset was reported meanwhile), `message`, the change's own answer as `write`, and `boot_profile` |
 
 Every change request names its card with `pci`, `vendor_id`, `device_id`, `subsystem_vendor_id` and
 `subsystem_device_id` (as `gpu_capabilities` gives them, for example `"vendor_id":"0x1002"`) and may carry

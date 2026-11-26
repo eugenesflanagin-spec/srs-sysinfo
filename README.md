@@ -240,12 +240,16 @@ and a few more), so `sysreport-search --list` shows **560** in all.
     were checked (`~/.config/srs/gpu-profiles`): made from the card's values, typed, or from a search result (only
     the value the search found; *checked* when its final check passed). **Apply...** puts a profile on Try a setting,
     whose Apply dialog asks as for any change. **Save for LACT...** writes a NEW file of SRS's own with a LACT profile
-    of the values (SRS never writes LACT's file or restarts LACT; a name LACT has is refused). **Import from Tux
-    Burner...** reads its saved AMD profiles (never "checked", no power limit taken over). **Use at start-up...**
+    of the values (SRS never writes LACT's file or restarts LACT; a name LACT has, a power limit above factory and a
+    clock offset above the suggested limit are refused; not yet tried with a real LACT). **Import from Tux
+    Burner...** reads its saved AMD profiles (never "checked", no power limit taken over, none made for another card model). **Use at start-up...**
     (off by default; checked profiles only, none past a rated limit; a large warning and a tick box): SRS's GPU
-    service applies it once after each login, never while the PC starts, skips it while LACT runs or is set to start,
-    and turns it off by itself after a freeze or hard reset that followed a change by SRS or an apply that never
-    finished; **Stop using at start-up** undoes it. Tested only on made-up cards so far.
+    service applies it once after each login, never while the PC starts, skips it while LACT runs or is set to start
+    (on a PC where LACT starts with the system: every time), and turns it off by itself after a freeze or hard reset
+    that followed a change by SRS, a GPU reset the kernel reports after it was applied, or an apply that never
+    finished. After a normal shutdown it stays on. **Stop using at start-up** makes the service forget it (the card
+    itself is not changed by that). Tested only on made-up cards so far; a real shutdown, a real login on KDE Plasma
+    and GNOME and a real GPU reset are still to be checked.
   - **NVIDIA CUDA toolkit (optional)** - SRS explains what it is for, asks once before the first
     CUDA run when its runtime compiler (NVRTC) is missing (Install / Not now / Don't ask again),
     and offers it any time under **Options -> NVIDIA CUDA toolkit for GPU tests...** or
