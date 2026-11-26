@@ -661,7 +661,7 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     `burner search efficiency [--start W] [--step W] [--to W] [--keep PCT]`, `burner search continue --confirm
     to=MHZ | --no`, `burner search forget-crash [undervolt|overclock|efficiency]`. New words in the records and
     event lines: failures `speed-drop`, `no-speed`, `no-power`; ending `cap`; events `pause` and `pause_end`; a
-    step's `watts`; `past_cap_confirmed`. `burner auto-oc` and `burner efficiency` (never built) now name the new
+    step's `watts`; `past_cap_confirmed` in the records and `past_cap` in the `search_end` event. `burner auto-oc` and `burner efficiency` (never built) now name the new
     commands.
   - **Tested on a made-up card only.** Every search of these two kinds ran against the GPU service's test build
     on a made-up card, with a stand-in for GPU Burnin that loads nothing and reports the speeds and power draws
@@ -671,6 +671,62 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     late), the power draw a real card reports under load, and how a real card behaves at and above +500 MHz.
     Other AMD generations, NVIDIA and Intel cards are not searched; if something looks wrong, please open an
     issue with what the page showed and which card it was.
+
+- **The overclock and efficiency searches and the profiles, checked once more (3.0).** Fixes after a full review of
+  the two new searches, before release.
+  - **"Checked" no longer adds up.** A search tests one value while the card's other values stay as they are. A
+    profile made from its result now keeps those other values as **checked with** (in its file, `checked_with`,
+    and in its note; `profile show` and the import show them), and *checked* holds only with them. Before, an
+    undervolt profile (−90 mV) and an overclock profile found at 0 mV could both be applied, and the card ran a
+    pair no search had tested, with both called checked. Now, when a checked profile is applied and the card's
+    voltage offset is lower, its clock offset or memory clock higher, or its power limit different than during
+    its search, SRS says so plainly and that apply counts as **not checked** (it is still allowed, with every
+    warning of an unchecked change). **Use at start-up...** / `burner startup on` refuses such a profile (it
+    compares with the card's factory values: 0 mV, 0 MHz, the factory power limit), and at login `burner startup
+    run` compares again with the card as it is then and skips the apply, saying why, when they differ or the
+    profile's file is gone or has other values. A checked profile made by an earlier 3.0 test build has no
+    *checked with* values: it counts as not checked and cannot be a start-up profile. These checks are made by
+    SRS's window and command line; SRS's GPU service is unchanged.
+  - **The pause's answer.** The first confirmation stands (a second is refused: "an answer was already sent"),
+    and a decline always wins over a confirmation the search has not read yet - before, the last answer written
+    won while both callers reported success. `burner search continue` now says **Sent**, waits about 3 s for the
+    search's own outcome and prints it (exit 1 when the search did the other thing or has not answered yet); the
+    window's dialog says *Sent* too. A decline is its own file (`RUN.decline`). Left-over pause and answer files
+    are removed at the next search's start.
+  - **The search's own terminal.** A line longer than 79 characters is no longer split (its end could be taken
+    as the number): the whole line is not the number. Ctrl-D now says that the terminal gave up. The terminal is
+    asked only when both the search's input and its output are the terminal it runs in the foreground of (with
+    its output going to a file, the question went into the file before); typed-ahead text is thrown away right
+    before the question.
+  - **Readings SRS does not trust (efficiency).** A row whose mean power draw is below 30 % or above 110 % of
+    its power limit, or whose power readings cover less than half of its samples or stop before half of the row, has no verdict (new failure word
+    `power-implausible`) and nothing is suggested - before, one row reporting 1 W became a checked suggestion. A
+    speed that is not a finite number, or is above 100 million GFLOPS, counts as no speed. Only a whole table gives a
+    suggestion (not one that ended at a limit of the service). The default table stops at the higher of the
+    card's lowest power limit and half of its factory limit (a driver that reports 0 W as its lowest no longer
+    gives a table down to a few watts); the step is a fifth of the way to the last row.
+  - **A card above its factory power limit (efficiency).** The plan, the start message, the page and the result
+    now say it in one line: the table starts at the factory limit, the share of full speed is measured against
+    the factory row, and at the end SRS's GPU service puts the higher start limit back (the card's own start
+    value, not a suggestion).
+  - **The efficiency result's numbers were cut** in the summary, `burner history` and the page ("... (100.0
+    GFLOPS, 300;"). They are whole now.
+  - **"Back on its start values"** no longer needs a readable voltage offset: each value is compared only when it
+    was readable at the start, and the search's own value must read back. An efficiency search on a card without
+    a voltage-offset line could never be confirmed back before.
+  - **Steps that never finished.** A marker SRS cannot read is now forgotten once per search (before, one
+    `forget-crash undervolt` also unblocked the other two). A search does not start when an earlier search's
+    marker could not be turned into its note, so it is never overwritten. A search killed while it waits at the
+    pause leaves a note that says so. `burner status` and `--plan` now take the more careful of a note and a
+    marker (they took the less careful one).
+  - **The page and the history.** The search page follows a search started from the command line while it is
+    open (and says which search runs when it is another kind); the pause dialog closes by itself when the search
+    ends. `burner history`'s Range column is as wide as its longest range, and the efficiency range shows the last
+    planned row. `--help` lists the overclock, efficiency and continue commands.
+  - **Words.** The text that said a checked profile is "a Find a safe undervolt result", that every later search
+    stops "one step above" a step that never finished, and that a result naming "another value than the voltage
+    offset" is refused now says what the three searches do. The overclock part of the guide no longer promises
+    that a higher clock cannot draw more than the power limit. The guide now carries SRS's copyright line.
 
 - **Profiles, Save for LACT, import from Tux Burner and a start-up profile (3.0) - at your own risk.** The SRS
   Burner tab gets a fourth view, **Profiles**, and the command line `sysreport-search burner profile ...` and

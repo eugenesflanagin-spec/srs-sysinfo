@@ -91,7 +91,7 @@ lines, the run and result records and the window's page are SRS's own. The JSON 
 safe undervolt. The two searches themselves are SRS's own: Tux Burner has no AMD overclock search and no AMD
 efficiency search, and no Tux Burner code or text was used for them. SRS's own are the speed-drop rule, the pause
 at the suggested cap with its typed number, the work-per-watt table and the rule that a search never raises the
-power limit. The value of the suggested cap, +500 MHz, is the number Tux Burner's phase 6 branch uses for its
+power limit. The value of the suggested cap, +500 MHz, is the number Tux Burner's unreleased safety branch uses for its
 clock limit (a number only). **Profiles, Save for LACT, the import from Tux Burner and the start-up profile** (3.0;
 `burner_profile.c`, `gpu_tune_profile_gui.c`, `burnerd_boot.c`, `sysreport-search burner profile` / `startup`) are
 SRS's own C code. Facts read from Tux Burner's source (Copyright (C) 2026 Eugene Flanagin, a fork of PenguinBurner by

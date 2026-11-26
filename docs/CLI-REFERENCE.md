@@ -68,8 +68,8 @@ sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset 
 sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]
 sysreport-search burner events [--pci ADDR] [--json]                               (3.0)
 sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--confirm to=MV] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
-sysreport-search burner search overclock [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--margin MHZ] [--drop PCT] [--seconds N] [--final-check S] [--plan] [--yes] [--events]   (3.0)
-sysreport-search burner search efficiency [--pci ADDR] [--start W] [--step W] [--to W] [--keep PCT] [--seconds N] [--final-check S] [--plan] [--yes] [--events]   (3.0)
+sysreport-search burner search overclock [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--margin MHZ] [--drop PCT] [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
+sysreport-search burner search efficiency [--pci ADDR] [--start W] [--step W] [--to W] [--keep PCT] [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
 sysreport-search burner search continue --confirm to=MHZ | --no                   (3.0)
 sysreport-search burner search stop | forget-crash [undervolt|overclock|efficiency] [--pci ADDR] [--yes]           (3.0)
 sysreport-search burner history [--json]                                           (3.0)
@@ -883,9 +883,13 @@ other failure of the write (`write-failed`, `read-back`, no answer, an unknown c
 gone between two steps (the marker then names the value set last). Once the suggestion is set after a step back that
 did not work, the marker names the suggestion. A search that ends without the card confirmed back says so in the
 marker (`"ended":"stopped"` or `"unconfirmed"`), so its note says that the search was stopped or ended - not that the
-PC locked up. A step that never finished is kept per card in `~/.local/state/srs/burner-crash-*.json` and every later search
-stops one step above it; a marker or note SRS cannot read is kept as "a step at an unknown value never finished", and
-no search starts until it is forgotten. The run record is written when the session opens and after every step
+PC locked up. A step that never finished is kept per card and per search in `~/.local/state/srs/burner-crash-KIND-*.json`, and
+every later search of the same kind stops one step before it (above it for the undervolt and efficiency, below it for
+the overclock); a marker or note SRS cannot read is kept as "a step at an unknown value never finished", no search of
+any kind starts until it is forgotten, and it is forgotten once per search (forgetting it for one search keeps the
+"unknown value" note of the others). A search does not start when an earlier search's marker could not be turned
+into its note (it would be lost otherwise). Stale pause and answer files (`RUN.pause`, `RUN.answer`, `RUN.decline`)
+are removed at a search's start. The run record is written when the session opens and after every step
 (`"ending":"unfinished"`), then once more at the end.
 
 | Option | Meaning |
@@ -906,7 +910,7 @@ no search starts until it is forgotten. The run record is written when the sessi
 | `--yes` | No last question (the warning is still printed); without a terminal it is required |
 | `--events` | One JSON line per event on standard output (the window's event stream; see below). The warning is printed on standard error |
 | `stop` | Ask the running search to stop (SIGTERM): it ends its step at once; its session puts the start values back (the service waits for quiet first after a reset). Only a search that holds the lock is asked; the lock file's process id is cleared when a search ends, so an old id is never signalled |
-| `forget-crash` | Forget a step that never finished (it warns: that value was not proven safe). It takes the search lock first: while a search runs it removes nothing (exit 1) |
+| `forget-crash` | Forget a step that never finished (it warns: that value was not proven safe). It takes the search lock first: while a search runs it removes nothing (exit 1). Exit 2 when you kept a step (did not forget it) |
 
 Exit codes: **0** a suggestion was found (checked or not) and the card reads its start values again, **1** the search
 ended without one (or with only a partial one) or the card is not confirmed back on its start values (the summary says
@@ -928,12 +932,19 @@ it changed nothing). `step_back` has `ok` and, when it failed, `detail`. Every l
 (seconds since the start) and `run`. Failure words: compute-errors, kernel-reset, service-reset, no-answer,
 device-lost, runtime-error, timeout, crash, card-gone, temperature-limit, stopped, not-started, setup-error,
 session-ended, refused, apply-failed, other-card-reset, unknown-card-reset, service-restarted, service-gone, stuck,
-session-unconfirmed, card-unreadable, files-unwritable.
+session-unconfirmed, card-unreadable, files-unwritable; for the overclock and the efficiency search also speed-drop,
+no-speed, no-power, power-implausible.
+
+A search is confirmed back on its start values when the session's return worked and the card reads them: each value
+is compared only when it was readable at the start, and the search's own value must read back (so a card without a
+voltage-offset line, or the efficiency search, can be confirmed back too).
 
 Files: the run record `~/.local/state/srs/burner-runs/RUN.json` (format `srs-burner-run` 1: plan, every step, the
 card at the start and the end), `RUN.log` (GPU Burnin's messages), and with a suggestion the **result record**
 `~/.local/share/srs/burner-results/RUN.json` (format `srs-burner-result` 1: the card's PCI address and ids, `values`,
-`checked`, `checked_by`) that `burner profile import-result` makes a profile of. A record that could not be written is said
+`checked`, `checked_by`, `other_values_during_search`; the overclock's also `suggested_cap_mhz` and
+`past_cap_confirmed`; the efficiency's also `factory_power_w`, `start_power_w`, `keeps_percent` and `measured`, the
+numbers behind the suggestion) that `burner profile import-result` makes a profile of. A record that could not be written is said
 ("Warning: the run record ... could not be written"), and its path is then not printed.
 
 ```
@@ -989,24 +1000,35 @@ card on the last value that passed (with its marker on disk, its session's heart
 read) and asks for a **typed number: its own last value**. This is the typed confirmation *Try a setting* asks
 for a clock offset above the cap.
 
-- On a terminal it asks there: type the number, or press Enter to end the search at the cap.
+- On a terminal it asks there - only when both its input and its output are the terminal the search runs in the
+  foreground of (with the output going to a file it prints the hint to use `burner search continue` instead). Type
+  the number, or press Enter (or type `no`) to end the search at the cap. A line longer than 79 characters is not
+  the number (the whole line is discarded). After Ctrl-D the search says the terminal gave up; then only `burner
+  search continue` or the window can answer.
 - From another terminal, or for a search started with `--events` or without a terminal:
   `burner search continue --confirm to=MHZ` (the number), or `burner search continue --no`.
 - **Nothing given before the pause answers it**: not `--yes`, no option, no file that was there before, and
-  nothing typed ahead on the terminal (what was typed before the question is thrown away).
+  nothing typed ahead on the terminal (what was typed before the question is thrown away right before it is asked).
 - No answer in 10 minutes: the search ends at the cap (ending `cap`), with the suggestion from the values up to
   there and its final check. Exit 0 when that gave a suggestion.
-- A GPU reset while it waits is a failure of the value the card waited on.
+- A GPU reset while it waits is a failure of the value the card waited on. A search killed (or a lock-up) while it
+  waits leaves a note that says so (*... while it waited at the suggested cap with the card on this value (it had
+  passed its step)*); the next overclock search stops one step below that value.
 - A value above the cap is sent to SRS's GPU service only after the number was typed, and the service itself
   refuses one without that mark.
 
 A suggestion above +500 MHz exists only after that typed number. The run and result records say so
-(`past_cap_confirmed`), and a profile made of it still asks for `--confirm clock=MHZ` when applied, cannot be the
+(`past_cap_confirmed`; the `search_end` event carries `past_cap`), and a profile made of it still asks for `--confirm clock=MHZ` when applied, cannot be the
 start-up profile and cannot be saved for LACT.
 
 New words in the records and events: failure `speed-drop` (a failure: the search ends, the suggestion comes from
-the values before it), `no-speed` (no verdict: the step test reported no speed); ending `cap`; events `pause`
-(`value`, `to`, `cap`, `wait_s`) and `pause_end` (`confirmed`).
+the values before it), `no-speed` (no verdict: the step test reported no speed, or one that is not a finite number
+or is above 100 million (10^8) GFLOPS); ending `cap`; events `pause` (`value`, `to`, `cap`, `wait_s`) and `pause_end`
+(`confirmed`); the run record's `plan` has `suggested_cap` and `drop_percent`.
+
+The speed rule compares each step with the step before and with the fastest step so far. The first step is the
+offset the card has now, so a card that is already past its useful point there cannot show it: use `--start 0` for
+a full comparison.
 
 #### `burner search efficiency` - Find best efficiency (3.0)
 
@@ -1021,38 +1043,60 @@ limit. SRS never suggests more power. Nothing else is changed. No typed number i
 | Option | Default | What |
 |---|---|---|
 | `--start W` | the lower of the limit now and the factory limit | A higher value is refused |
-| `--to W` | the card's lowest power limit | A lower value is refused |
-| `--step W` | a fifth of the way (about six rows) | 5 to 200 |
+| `--to W` | the higher of the card's lowest power limit and half of its factory limit | Lower than that only down to the card's lowest power limit; never below 1 W |
+| `--step W` | a fifth of the way to the last row (about six rows) | 5 to 200 |
 | `--keep PCT` | 90 | 50 to 100: the share of the first row's speed a suggestion must keep |
 | the others | | as for the undervolt |
 
 Every row runs. A row that fails (wrong results, a reset, ...) ends the search with **no suggestion**: lowering
 power does not make a card unstable, so the card is not stable as it is set now. Stop or a no-verdict ending gives
-no suggestion and no partial one. `no-power` = a row without a power reading (no verdict). A card that reports no
+no suggestion and no partial one; so does an ending at a limit of SRS's GPU service (ending `limit`): only a whole
+table (ending `completed`) gives a suggestion. `no-power` = a row without a power reading (no verdict).
+`power-implausible` = the power readings do not fit the row's power limit (no verdict): the mean draw is below 30 %
+or above 110 % of the row's limit, or the readings cover less than half of the row's samples or stop before half of
+the row. A speed that is not a finite number or is above 100 million (10^8) GFLOPS is `no-speed`. A card that reports no
 power draw, or no factory power limit, is not searched (exit 2). At the end the text shows the table (power limit,
 GFLOPS, watts drawn, GFLOPS per watt, share of full speed).
 
-If the card's limit was above factory when the search began, the session's return puts that limit back at the
-end. That is the card's own start value, not a suggestion; it may read up to one percent step lower, as the
-driver keeps such limits.
+If the card's limit was above factory when the search began (for example 374 W of a factory 304 W), the plan, the
+start message and the summary say so in one line: the table starts at 304 W, and the share of full speed is
+measured against 304 W, not 374 W. The session's return puts that limit back at the end. That is the card's own
+start value, above factory, not a suggestion; it may read up to one percent step lower, as the driver keeps such
+limits. Set the limit to factory before the search to avoid that write.
+
+The run record's `plan` has `origin`, `factory_power_w` and `keeps_percent`; the result record has `factory_power_w`,
+`start_power_w`, `keeps_percent` and `measured` (the numbers behind the suggestion).
 
 #### `burner search continue` - answer the pause of an overclock search (3.0)
 
 `burner search continue --confirm to=MHZ` confirms going past the suggested cap for the search that is waiting now
 (MHZ must be that search's last value: the command checks it, and so does the search). `burner search continue
---no` ends it at the cap. Exit 0 = the answer was handed to the search; 1 = no search is waiting, or the number
-does not match (nothing is confirmed then). The answer is a small file for that one run in
-`~/.local/state/srs/burner-runs/`, read once by the search.
+--no` ends it at the cap. It says **Sent**, then waits up to about 3 seconds for the search's own outcome and prints
+it (*The search took it: it goes on past the suggested cap ...*, or *The search ends at the suggested cap ...*).
+
+- **The first confirmation stands**: a second one is not taken ("an answer was already sent").
+- **A decline always wins** over a confirmation the search has not read yet.
+- The answer is a small file for that one run in `~/.local/state/srs/burner-runs/` (`RUN.answer` for a
+  confirmation, `RUN.decline` for a decline), read once by the search. Left-over pause and answer files are removed
+  at the next search's start.
+
+Exit codes: **0** the search did what was sent; **1** no search is waiting, the number does not match (nothing is
+confirmed then), the answer could not be written, the search did the other thing, or it has not answered within
+the wait ("Sent, but the search has not answered yet": look at the search's terminal or page, or `burner history`);
+**2** a wrong option.
 
 #### `burner search forget-crash [undervolt|overclock|efficiency]`
 
 Each search keeps its own note of a step that never finished. Without a word, every search that has a note is
 shown and asked about in turn; with a word, only that one. An overclock search stops one step **below** its note,
-an undervolt or efficiency search one step above.
+an undervolt or efficiency search one step above. A marker SRS cannot read blocks every search and is asked about
+once per search: forgetting it for one keeps the "unknown value" note of the others. Exit 0 forgotten (or nothing
+noted), 1 a search runs or the note could not be removed, 2 a step was kept (or a wrong option).
 
 #### `burner history` - the searches that ran (3.0)
 
-Lists the run records, newest first: when, which kind, which card, the range, the result. `--json` gives a list of
+Lists the run records, newest first: when, which kind, which card, the range (each in its own unit; the column is as
+wide as its longest range; for the efficiency search the last planned row), the result. `--json` gives a list of
 objects (`run`, `kind`, `started`, `card`, `start`, `stop`, `step`, `seconds`, `steps_done`, `last_good`, `suggestion`,
 `partial_suggestion`, `checked`, `ending` (also `unfinished`: a search that runs, or one that ended without its last
 record - a lock-up), `failure`, `summary`). It only reads. Exit 0.
@@ -1068,13 +1112,13 @@ terminal and without it nothing is written or sent).
 
 | Command | What it does |
 |---|---|
-| `list`, `show NAME` | The profiles; `[START-UP]` marks the start-up profile - only when it is yours and the values the service keeps are the profile's own; a file changed after it was chosen shows "the START-UP profile of this name has OTHER values" (the service applies what was chosen then). With more than 200 profile files it lists 200 and says how many were not read (`--json`: `name`, `card`, `values`, `tier`, `checked`, `checked_by`, `source`, `note`, `file`, `startup`) |
+| `list`, `show NAME` | The profiles; `[START-UP]` marks the start-up profile - only when it is yours and the values the service keeps are the profile's own; a file changed after it was chosen shows "the START-UP profile of this name has OTHER values" (the service applies what was chosen then). With more than 200 profile files it lists 200 and says how many were not read (`--json`: `name`, `card`, `values`, `tier`, `checked`, `checked_by`, `checked_with`, `source`, `note`, `file`, `startup`). `show` also prints what a profile from a search was *checked with* |
 | `save NAME --from-card` | A new profile from the card's values now (all four, also a power limit another program raised: applying it later asks for the typed number); *not checked* |
 | `save NAME --voltage-offset MV ...` | A new profile from typed values (only those named); *not checked*. `--tier`, `--pci`, `--replace` (overwrite a profile of that name; over your start-up profile it turns the start-up profile off first, because the new values are not checked). Typed values are command line only: the window has no such button |
-| `import-result RUN\|FILE` | A search's **result record** (Find a safe undervolt, Find a safe overclock, Find best efficiency; only the value that search finds - a clock offset above +500 MHz only when its record says the number was typed at the pause, a power limit only at or below the card's own factory limit) (`~/.local/share/srs/burner-results/RUN.json`; `burner history` names the runs) becomes a profile with **only the value the search found** (`other_values_during_search` is never taken), *checked* when its final check passed. It prints the profile and asks. A result deeper than −110 mV, or one that names another value than the voltage offset, is refused (SRS's search never writes one). `--name` (default: `undervolt YYYYMMDD HHMMSS`) |
-| `apply NAME` | The profile's values as one change, exactly as `burner apply` (the same warnings, `--confirm WHAT=VALUE` past a rated limit, `--override-lact`, the agreement, the sandbox reason first). The card must be the profile's (PCI address and all four ids): `--pci` is not taken. For a *checked* profile the warning's last line says how it was checked ("From a checked profile. Checked: ... No test proves a value stable in every program.") instead of "This value has not been checked on your card." |
+| `import-result RUN\|FILE` | A search's **result record** (Find a safe undervolt, Find a safe overclock, Find best efficiency; only the value that search finds - a clock offset above +500 MHz only when its record says the number was typed at the pause, a power limit only at or below the card's own factory limit) (`~/.local/share/srs/burner-results/RUN.json`; `burner history` names the runs) becomes a profile with **only the value the search found** (`other_values_during_search` is never set by it), *checked* when its final check passed. The other values the card had during the search are kept as **checked with** (`checked_with` in the file, and in the note). It prints the profile and asks. A result that names a value its search does not find is refused, and so is an undervolt deeper than −110 mV. `--name` (default: the search's name and the run's time, for example `overclock 20261126 101010`) |
+| `apply NAME` | The profile's values as one change, exactly as `burner apply` (the same warnings, `--confirm WHAT=VALUE` past a rated limit, `--override-lact`, the agreement, the sandbox reason first). The card must be the profile's (PCI address and all four ids): `--pci` is not taken. For a *checked* profile the warning's last line says how it was checked ("From a checked profile. Checked: ... No test proves a value stable in every program.") instead of "This value has not been checked on your card." - but only when the card's values that the profile does not name fit what it was *checked with*: if the card's voltage offset is **lower**, its core clock offset or memory clock **higher**, or its power limit **different** than during the search, SRS says so plainly and this apply counts as **not checked** (with every warning of an unchecked change). Example: after an undervolt profile of −90 mV, an overclock profile found at 0 mV is not checked. A checked profile without `checked_with` (made by an earlier SRS 3.0 test build) counts as not checked |
 | `rename OLD NEW`, `tier NAME T`, `delete NAME` | The file only. Renaming or deleting the start-up profile turns the start-up profile off first (a rename onto a name that exists is refused before that, so it stays on) |
-| `save-for-lact NAME` | Writes a **new** file `~/.local/share/srs/lact-export/LACTNAME.yaml` (`XDG_DATA_HOME`) with a `profiles:` entry for LACT (`power_cap`, `max_memory_clock`, `gpu_clock_offsets: 0:`, `voltage_offset` - only the values the profile names, never a fan or performance-level setting), under the card's key as LACT's file has it (else `VVVV:DDDD-SSSS:ssss-PCI`). Default name `srs-<profile>-<YYYYMMDD>`; `--lact-name` 1 to 64 of `a-z A-Z 0-9 - _ .` (written in quotes, so `true` or `123` stays a name). SRS tests every value as if LACT did not run and with no confirmation. Refused (exit 1, nothing written): a value outside the card's ranges, below SRS's floor or above its ceiling, a raised voltage, **a power limit above factory, a clock offset above the suggested limit (+500 MHz)** - a file cannot carry a typed confirmation - a card that is asleep (its ranges cannot be read); a name LACT's `/etc/lact/config.yaml` already has (every name is compared, and the file is read again right before writing), a LACT file that cannot be read or is not written the way LACT writes it (Windows line ends, tabs, flow style, several documents: SRS cannot tell its names), an existing file of that name. A card that is not in this PC: exit 2. A value outside SRS's limits that another program left in the card's table, and that the profile does not name, is refused too (LACT would keep it beside the profile's own): put it inside the limits first, or name it in the profile. A copy of LACT's file is kept first (`lact-backups`). **SRS never writes LACT's file and never restarts LACT.** To use it: keep a copy of `/etc/lact/config.yaml`, add the entry under `profiles:` as the administrator, choose the profile in LACT. **Not yet tried with a real LACT: keep the copy, and if LACT does not start or does not show the profile, put the copy back** |
+| `save-for-lact NAME` | Writes a **new** file `~/.local/share/srs/lact-export/LACTNAME.yaml` (`XDG_DATA_HOME`) with a `profiles:` entry for LACT (`power_cap`, `max_memory_clock`, `gpu_clock_offsets: 0:`, `voltage_offset` - only the values the profile names, never a fan or performance-level setting), under the card's key as LACT's file has it (else `VVVV:DDDD-SSSS:ssss-PCI`). Default name `srs-<profile>-<YYYYMMDD>`; `--lact-name` 1 to 64 of `a-z A-Z 0-9 - _ .` (written in quotes, so `true` or `123` stays a name). SRS tests every value as if LACT did not run and with no confirmation. Refused (exit 1, nothing written): a value outside the card's ranges, below SRS's floor or above its ceiling, a raised voltage, **a power limit above factory, a clock offset above the suggested cap (+500 MHz)** - a file cannot carry a typed confirmation - a card that is asleep (its ranges cannot be read); a name LACT's `/etc/lact/config.yaml` already has (every name is compared, and the file is read again right before writing), a LACT file that cannot be read or is not written the way LACT writes it (Windows line ends, tabs, flow style, several documents: SRS cannot tell its names), an existing file of that name. A card that is not in this PC: exit 2. A value outside SRS's limits that another program left in the card's table, and that the profile does not name, is refused too (LACT would keep it beside the profile's own): put it inside the limits first, or name it in the profile. A copy of LACT's file is kept first (`lact-backups`). **SRS never writes LACT's file and never restarts LACT.** To use it: keep a copy of `/etc/lact/config.yaml`, add the entry under `profiles:` as the administrator, choose the profile in LACT. **Not yet tried with a real LACT: keep the copy, and if LACT does not start or does not show the profile, put the copy back** |
 | `import-tux-burner` | Reads `~/.config/TuxBurner/auto-uv-profiles/*.json` and `~/.config/PenguinBurner/auto-uv-profiles/*.json` (or `--dir`), shows what it would import and asks. Each AMD profile (its `amd` block) becomes `tb PROFILE-ID` with its voltage offset, core clock offset (when not 0), memory clock, tier and Tux Burner's words as a note; bound to the card at its PCI address. Skipped: a card that is not here; a profile made for **another card model** than the one at that address now (Tux Burner's `gpu_identity.pci_device_id` against the card's PCI ids; a file that does not name its model is skipped too; the card's *name* is not compared, because Tux Burner writes the PCI database's name and SRS the driver's); a raised (positive) voltage offset. A number with a fraction is cut toward 0 (−50.9 mV becomes −50, never deeper). **Never checked**; its power limit only in the note. NVIDIA curve profiles: "cannot be imported yet". A profile imported before is skipped. Tux Burner's limits files under `/etc/tux-burner/` are shown, not taken over. Nothing in Tux Burner's folders changes |
 
 Exit codes: 0 done; 1 the service refused or it failed (also: a file that cannot be written, a name that exists);
@@ -1090,9 +1134,9 @@ every time: use `burner profile save-for-lact` and let LACT apply the values (`o
 | Command | What it does |
 |---|---|
 | `status` | What is chosen, on or turned off (and why), whether it was applied in this boot, the last outcome, the autostart entry |
-| `on NAME` | Only a checked profile, none past a rated limit (no power limit above factory, no clock offset above the suggested cap, no voltage offset deeper than −110 mV). Prints the warning and asks (type `yes`; `--yes` for scripts); the agreement must exist; the sandbox reason first. Then the service keeps it (`set_boot_profile`) and SRS writes `~/.config/autostart/srs-burner-startup.desktop` (`PROGRAM burner startup run --delay 30`). If that file cannot be written - also from an AppImage, whose program path is gone after a restart - the service is told to forget it again. Choosing it changes nothing on the card now: it is first applied after the next start. If the service had turned a start-up profile off, `on` shows why before it asks |
+| `on NAME` | Only a checked profile whose *checked with* values match what the card has right after a start (its factory values: voltage offset 0 mV, clock offset 0 MHz, the factory power limit; the memory clock is not compared, SRS does not know the factory memory clock; a profile without `checked_with` is refused), none past a rated limit (no power limit above factory, no clock offset above the suggested cap, no voltage offset deeper than −110 mV). Prints the warning and asks (type `yes`; `--yes` for scripts); the agreement must exist; the sandbox reason first. Then the service keeps it (`set_boot_profile`) and SRS writes `~/.config/autostart/srs-burner-startup.desktop` (`PROGRAM burner startup run --delay 30`). If that file cannot be written - also from an AppImage, whose program path is gone after a restart - the service is told to forget it again. Choosing it changes nothing on the card now: it is first applied after the next start. If the service had turned a start-up profile off, `on` shows why before it asks |
 | `off` | The service forgets it (`clear_boot_profile`) and the autostart entry is removed (also when the service cannot be asked). **The card is not changed**: to get it back at once use `burner restore stock`, or restart the PC |
-| `run [--delay S]` | What the autostart entry runs: waits S seconds (default 30, 0 to 600), then asks the service to apply it (`apply_boot_profile`) and prints the outcome: `applied`, `already` (once per boot), `lact-skipped`, `skipped` (a reason that passes: busy, a GPU reset a moment ago, the card asleep, a tuning session, another GPU tool; also while the agreement is not accepted, the limits file cannot be used or the service's state folder cannot be written - it then stays on and is skipped at every login until that is put right; `status` shows the last outcome), `off` (turned off, with why), `failed`, or that none is kept. If the service cannot be asked yet, does not answer in time or is busy, it asks again for about 30 s (this request is what starts the service after login) |
+| `run [--delay S]` | What the autostart entry runs: waits S seconds (default 30, 0 to 600), compares the profile's *checked with* values with the card as it is then (and skips with the reason, without asking the service, when they differ, or the profile's file is gone or has other values than the start-up record), then asks the service to apply it (`apply_boot_profile`) and prints the outcome: `applied`, `already` (once per boot), `lact-skipped`, `skipped` (a reason that passes: busy, a GPU reset a moment ago, the card asleep, a tuning session, another GPU tool; also while the agreement is not accepted, the limits file cannot be used or the service's state folder cannot be written - it then stays on and is skipped at every login until that is put right; `status` shows the last outcome), `off` (turned off, with why), `failed`, or that none is kept. If the service cannot be asked yet, does not answer in time or is busy, it asks again for about 30 s (this request is what starts the service after login) |
 
 Exit codes: 0 done (`run`: also skipped, off, nothing kept, or not asked because your agreement is missing); 1 the service refused or it failed (`run`: also when
 the service could not be asked for about 30 s); 2 SRS did not ask (a wrong option, cancelled, not found, not checked,
@@ -1154,7 +1198,8 @@ one short search with the real GPU Burnin on lavapipe; it has never searched a r
 overclock` and `burner search efficiency` were tested on the made-up card only, with a stand-in for GPU Burnin that
 reports made-up speeds and power draws; the real GPU Burnin was not run in them at all (not even on a software
 renderer), and they have never searched a real card. Whether real speed readings are steady enough for the 2 %
-speed rule is still to be checked (if they are not, the search ends too early, never too late).
+speed rule is still to be checked (if they are not, the search ends too early, never too late). Also still to be
+checked on a real card: the power draw it reports under load, and how it behaves at and above +500 MHz.
 
 Built and tested with made-up files, srs-burnerd's test build on a made-up amdgpu driver that records every write,
 and a fake service (`agree`, `apply` and `restore` also on a pseudo-terminal against a stand-in service that records

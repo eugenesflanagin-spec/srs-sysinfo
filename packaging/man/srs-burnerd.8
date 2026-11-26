@@ -347,8 +347,11 @@ limit. A start limit above factory comes back only through the session's own ret
 .SH THE START-UP PROFILE
 A user may choose ONE profile to be applied again after the PC starts (3.0, protocol 1.3,
 .BR boot-profile-v1 ).
-SRS's window and command line offer only a checked one (a Find a safe undervolt result whose final check passed);
-the service cannot see how a value was found and enforces the limits below. There is one start-up profile per PC:
+SRS's window and command line offer only a checked one (a search result whose final check passed, whose "checked
+with" values - the other values the card had during its search - match the card's factory values; at login
+.B burner startup run
+compares them again with the card and skips the request when they differ). These checks are SRS's own: the
+service cannot see how a value was found and enforces the limits below. There is one start-up profile per PC:
 only its user or root can change, remove or trigger it.
 The service keeps it in
 .I /var/lib/srs-burnerd/boot-profile

@@ -232,7 +232,7 @@ and a few more), so `sysreport-search --list` shows **560** in all.
     a crash of the test, the card disappearing) ends it, the card steps back to the last value that passed, the
     suggestion (that value + 20 mV, never deeper than −110 mV) gets a 10-minute final check, and the card ends on
     the values it had when the search began. A live table, a plot, the result and a history; a step that never
-    finished (a lock-up, also in the wait after a failure) is remembered and the next search stops one step above it. **An undervolt search can crash the PC
+    finished (a lock-up, also in the wait after a failure) is remembered per search, and the next search of that kind stops one step before it. **An undervolt search can crash the PC
     or the graphics driver: save your work first.** It never touches the power limit, the clocks or the fans.
     **New in 3.0: Find a safe overclock** (tab *Safe overclock*; `burner search overclock`) - the same search
     upward on the core clock offset, 25 MHz a step. It changes **only the clock offset: never the power limit,
@@ -244,16 +244,20 @@ and a few more), so `sysreport-search --list` shows **560** in all.
     Find best efficiency** (tab *Best efficiency*; `burner search efficiency`) - a table of a few **lower** power
     limits with the speed, the watts drawn and the work per watt at each; SRS suggests the best one that keeps
     90 % of the speed. It **only lowers** the power limit: never above the limit the card has, never above its
-    factory limit. Both were tested on a made-up card only, with a stand-in for GPU Burnin; neither has searched
-    a real card yet.
+    factory limit (a start limit above factory is only put back at the end, by the tuning session's return). Both
+    were tested on a made-up card only, with a stand-in for GPU Burnin; neither has searched a real card yet. Also
+    still to be checked on a real card: the power draw it reports under load, and how it behaves at and above
+    +500 MHz.
     **At your own risk:** a raised power limit can overheat or damage the card, its power cables and connectors and
-    the power supply; warranty may not cover it; SRS has no warranty. **New in 3.0: Profiles** (a fourth page;
+    the power supply; warranty may not cover it; SRS has no warranty. **New in 3.0: Profiles** (the Profiles page;
     `burner profile ...`, `burner startup ...`) - named sets of values for one card with a tier label and how they
     were checked (`~/.config/srs/gpu-profiles`): made from the card's values, typed, or from a search result (only
-    the value the search found; *checked* when its final check passed). **Apply...** puts a profile on Try a setting,
+    the value the search found; *checked* when its final check passed, and only with the other values the card had
+during that search - *checked with*: applied on top of other values, it counts as not checked, and it cannot be a
+start-up profile then). **Apply...** puts a profile on Try a setting,
     whose Apply dialog asks as for any change. **Save for LACT...** writes a NEW file of SRS's own with a LACT profile
     of the values (SRS never writes LACT's file or restarts LACT; a name LACT has, a power limit above factory and a
-    clock offset above the suggested limit are refused; not yet tried with a real LACT). **Import from Tux
+    clock offset above the suggested cap are refused; not yet tried with a real LACT). **Import from Tux
     Burner...** reads its saved AMD profiles (never "checked", no power limit taken over, none made for another card model). **Use at start-up...**
     (off by default; checked profiles only, none past a rated limit; a large warning and a tick box): SRS's GPU
     service applies it once after each login, never while the PC starts, skips it while LACT runs or is set to start

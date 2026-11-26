@@ -257,10 +257,13 @@ changes); the first change to an autostart file of yours keeps \fIname\fR.deskto
 SRS Burner's search pages (3.0: Find a safe undervolt, Find a safe overclock, Find best efficiency; their tabs are
 Safe undervolt, Safe overclock, Best efficiency): each search's run record (RUN.json), event log (RUN.jsonl)
 and GPU Burnin's messages (RUN.log); while an overclock search waits at the suggested cap, RUN.pause and the
-answer RUN.answer; the marker written before every step and each search's own note of a step that never
-finished (Forget this step... removes it); the lock that allows one search at a time. The undervolt and the
-overclock search can crash the PC or the graphics driver, and the overclock search pauses at +500 MHz until a
-number is typed: see \fBsysreport\-search\fR(1), burner search.
+answer RUN.answer (a confirmation) or RUN.decline (a decline), removed at the next search's start if left; the
+marker written before every step and each search's own note of a step that never finished (Forget this step...
+removes it); the lock that allows one search at a time. The undervolt and the overclock search can crash the PC
+or the graphics driver, and the efficiency search loads the card fully too (it can show that a card is not
+stable as it is set); the overclock search pauses at +500 MHz until a number is typed (the dialog closes by itself
+when the search ends, and the page follows a search started from the command line): see
+\fBsysreport\-search\fR(1), burner search.
 .TP
 .I ~/.local/share/srs/burner\-results/
 The result records of searches that found a suggestion (the card, the value, whether and how it was checked).
