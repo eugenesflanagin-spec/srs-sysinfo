@@ -340,6 +340,19 @@ search vram "" --start 1300 --to 1400 --step 50
 expect "--start 1300 --step 50 (below the present clock, within the range): 1300, 1350, 1400; suggested 1350" 0 completed "" 1350 True
 [ "$(mwrites)" = "1300 1350 1400 1350 1375" ] && ok "  ... the start below the card's own value was sent like any other, and the card went back to 1375" || bad "  ... memory clock writes: $(mwrites)"
 
+echo "== 3.0 phase 9 triple check: the card gone before a step - the withdrawn step is not the best any more (safety L7)"
+fixture; start
+SRS_TEST_GONE_BEFORE=1475 search vram ""
+js "$REC" 'd["ending"] == "failure" and d["failure"] == "card-gone" and d["last_good"] == 1425 and d["first_fail"] == 1450 and d["suggestion"] == 1400' \
+    && ok "1375 .. 1450 passed, the card gone before 1475: 1450 is withdrawn, the last good value is 1425, suggested 1400 MHz" || { bad "card gone: exit $RC"; cat "$REC"; show; }
+js "$REC" '"1425 MHz" in d["summary"] and "1450 MHz" not in d["summary"]' && ok "  ... the summary names the best bandwidth at 1425 MHz, not the withdrawn 1450" || { bad "  ... summary"; python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["summary"])' "$REC"; }
+if [ -f "$RES" ]; then
+    js "$RES" 'd["best_mhz"] == 1425 and d["values"] == {"mclk_max_mhz": 1400}' && ok "  ... the result record: best_mhz 1425, the value 1400 (one step below it)" || { bad "  ... result record"; cat "$RES"; }
+    nice -n 19 "$SRS" burner profile import-result "f$N" --name "vram gone" --yes >"$TMP/ig" 2>&1; rc=$?
+    [ $rc = 0 ] && ok "  ... and it can be imported (the importer's one-step-below-the-best rule holds)" || { bad "  ... import after card gone: exit $rc"; cat "$TMP/ig"; }
+else bad "  ... no result record for the 1400 MHz suggestion"; fi
+! grep -q BLOCKED "$LOG" && ok "  ... no real file touched" || bad "  ... BLOCKED write: $(grep BLOCKED "$LOG" | head -2)"
+
 echo "== 3.0 phase 9 triple check: the hand-run cases as tests (recipe 9)"
 fixture; start
 sed -i '/^MCLK:/d' "$D0/pp_od_clk_voltage"
@@ -450,6 +463,7 @@ nice -n 19 "$SRS" burner status >"$TMP/st5.out" 2>&1
 for k in undervolt overclock efficiency; do nice -n 19 "$SRS" burner search forget-crash "$k" --yes >/dev/null 2>&1; done
 nice -n 19 "$SRS" burner status >"$TMP/st6.out" 2>&1
 ! grep -q "Last Search\|Last VRAM Search\|Last Overclock Search\|Last Efficiency Search" "$TMP/st6.out" && ok "  ... and each of the others by its own word" || { bad "  ... notes left"; grep -i "search" "$TMP/st6.out"; }
+! grep -q BLOCKED "$LOG" && ok "  ... the four killed searches touched no real file" || bad "  ... BLOCKED write: $(grep BLOCKED "$LOG" | head -2)"
 : >"$LOG"   # (the other searches' own writes - voltage, clock, power - are not this test's VRAM rule)
 
 echo "== burner history: the range in MHz"

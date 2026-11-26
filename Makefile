@@ -270,7 +270,7 @@ test-find: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIS
 # card, with the scripted step test reporting scripted bandwidths (tests/burner-vram-test.sh: no wrong values but a FALLING
 # bandwidth is a failure, so is a plateau; wrong values read back, the memory error counters, resets, Stop, a killed search,
 # only the memory clock written; results as profiles). NO GPU load: the step test is a stand-in that loads nothing. GPU
-# Burnin's VRAM pattern load itself runs on lavapipe only in tests/gpu-burn-vram-test.sh (make test-vram-load: at most 3
+# Burnin's VRAM pattern load itself runs on lavapipe only in tests/gpu-burn-vram-test.sh (make test-vram-load: 4
 # runs of 5 s, 2 threads, nice 19; SRS_TEST_SKIP_LAVAPIPE=1 skips it). The page is in tests/burner-search-gui-test.sh.
 # 3.0 phase 9 triple check: GPU Burnin's VRAM load (worker_vram, its controller, the pattern, the fill size) through a FAKE
 # back end in host memory (tests/gpuburn_vram_unit.c: no Vulkan, no GPU)
