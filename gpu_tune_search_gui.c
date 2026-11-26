@@ -1242,7 +1242,7 @@ GtkWidget *gtune_search_new(GtkWidget *tool, int axis)
     S->page = sw;
     g_object_set_data(G_OBJECT(sw), "sgui", S);
     /* MNEMONIC-MENU: benchmarks-page (no Alt+letters on this page: the tab bar and the launchers use the free ones) */
-    {   /* the page's own name (its tab is short: "Safe undervolt", "Safe overclock", "Best efficiency", "Best VRAM speed") */
+    {   /* the page's own name (its tab is one word: "Undervolt", "Overclock", "Efficiency", "VRAM speed") */
         char *mk = g_markup_printf_escaped("<big><b>%s</b></big>", S->A->title);
         l = lbl(NULL, 0);
         gtk_label_set_markup(GTK_LABEL(l), mk);
