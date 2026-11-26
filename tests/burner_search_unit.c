@@ -18,8 +18,44 @@ static int fails;
 
 static bs_bounds B(int floor, int crash)
 {
-    bs_bounds b = { -200, 0, floor, -110, crash, 0 };
+    bs_bounds b = { -200, 0, floor, -110, crash, 0, BS_NONE };
     return b;
+}
+/* the clock: the driver's -500 .. hi MHz, the service's ceiling, the suggested cap +500, the card at now */
+static bs_bounds BC(int hi, int ceiling, int crash, int now)
+{
+    bs_bounds b = { -500, hi, ceiling, 500, crash, now, BS_NONE };
+    return b;
+}
+/* the power limit: lo .. hi W, the card at now, its factory limit */
+static bs_bounds BP(int lo, int hi, int now, int factory)
+{
+    bs_bounds b = { lo, hi, lo, lo, BS_NONE, now, now < factory ? now : factory };
+    return b;
+}
+/* a passing step with this speed (0 = none in the JSON) */
+static const char *JS(double gflops)
+{
+    static char b[400];
+    if (gflops > 0) snprintf(b, sizeof b, "{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"errors\":0,\"gflops_avg\":%.1f}", gflops);
+    else snprintf(b, sizeof b, "{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"errors\":0}");
+    return b;
+}
+static void speed(int rule, double prev, double best, double now, double watts, const char *unconf, const char *want, int verdict, const char *what)
+{
+    bs_step_in in;
+    bs_step_out o;
+    memset(&in, 0, sizeof in);
+    in.json = JS(now);
+    in.speed_rule = rule;
+    in.prev_gflops = prev;
+    in.best_gflops = best;
+    in.drop_pct = 2;
+    in.watts = watts;
+    in.unconfirmed = unconf;
+    bs_judge(&in, &o);
+    if (o.verdict == verdict && !strcmp(o.failure, want)) printf("  ok    speed: %s -> %s\n", what, want[0] ? want : "pass");
+    else { printf("  FAIL  speed: %s -> %s/%d (want %s/%d)\n", what, o.failure, o.verdict, want, verdict); fails++; }
 }
 
 static const char *J(const char *res, int ex, const char *end, int errors)
@@ -258,7 +294,7 @@ int main(void)
     {
         const char *head, *t;
         int i, crash = 0, save = 0;
-        for (i = 0; (t = bs_warning_par(i, &head)); i++) {
+        for (i = 0; (t = bs_warning_par(BS_AX_VOLTAGE, i, &head)); i++) {
             if (strstr(head, "crash the PC or the graphics driver")) crash = 1;
             if (strstr(t, "Save your work")) save = 1;
         }
@@ -375,6 +411,183 @@ int main(void)
         CHECK(u == 3, "fewer events of another card than were counted: SRS cannot tell");
         bs_svc_pin(1, 1, 0, 0, 0, 64, 0, &m, &o, &u, &pin);
         CHECK(u == 1, "the events could not be asked: SRS cannot tell");
+    }
+    puts("== Find a safe overclock: the plan, the pause axis, the speed-drop rule, the suggestion (3.0 phase 8)");
+    {
+        int ax = bs_axis_find("overclock");
+        char vb[16];
+        CHECK(ax == BS_AX_CLOCK && bs_axis_find("efficiency") == BS_AX_POWER && bs_axis_find("undervolt") == BS_AX_VOLTAGE && bs_axis_find("vram") < 0, "the three searches by their words");
+        CHECK(bs_axes[ax].dir == 1 && bs_axes[ax].pause && bs_axes[ax].judge == BSJ_SPEED_DROP && !strcmp(bs_axes[ax].key, "sclk_offset_mhz"), "the overclock goes up, pauses, and has the speed rule");
+        CHECK(!bs_axes[BS_AX_VOLTAGE].pause && bs_axes[BS_AX_VOLTAGE].judge == BSJ_ERRORS, "the undervolt neither pauses nor has a speed rule");
+        CHECK(!strcmp(bs_val(BS_AX_CLOCK, 25, vb, sizeof vb), "+25") && !strcmp(bs_val(BS_AX_POWER, 290, vb, sizeof vb), "290") && !strcmp(bs_val(BS_AX_VOLTAGE, -80, vb, sizeof vb), "-80"), "values as text: +25, 290, -80");
+        bs_cfg_default(&c, ax);
+        b = BC(1000, 1000, BS_NONE, 0);
+        CHECK(!bs_check(&c, &b, 0, why, sizeof why) && c.start == 0 && c.stop == 1000 && c.step == 25 && c.margin == 50, "defaults: 0 MHz up to the ceiling +1000 in 25 MHz steps, margin 50");
+        n = bs_plan(&c, v, BS_MAX_STEPS);
+        CHECK(n == 41 && v[0] == 0 && v[1] == 25 && v[20] == 500 && v[40] == 1000, "41 values, every one higher than the one before");
+        bs_cfg_default(&c, ax);
+        b = BC(1000, 1000, BS_NONE, 300);
+        CHECK(!bs_check(&c, &b, 0, why, sizeof why) && c.start == 300, "the card at +300 MHz: the search starts there (design 4.6)");
+        bs_cfg_default(&c, ax);
+        b = BC(1000, 1000, BS_NONE, -100);
+        CHECK(!bs_check(&c, &b, 0, why, sizeof why) && c.start == 0, "the card at -100 MHz: the search starts at 0");
+        bs_cfg_default(&c, ax);
+        b = BC(400, 1000, BS_NONE, 0);
+        CHECK(!bs_check(&c, &b, 0, why, sizeof why) && c.stop == 400, "a driver range that ends at +400: never past it");
+        bs_cfg_default(&c, ax);
+        b = BC(1000, 600, BS_NONE, 0);
+        CHECK(!bs_check(&c, &b, 0, why, sizeof why) && c.stop == 600, "the administrator's ceiling at +600: never past it");
+        bs_cfg_default(&c, ax); c.stop = 700;
+        CHECK(bs_check(&c, &b, 0, why, sizeof why) && strstr(why, "clock ceiling"), "--to above the ceiling is refused, with the ceiling named");
+        bs_cfg_default(&c, ax); c.start = -25;
+        b = BC(1000, 1000, BS_NONE, 0);
+        CHECK(bs_check(&c, &b, 0, why, sizeof why) && strstr(why, "0 MHz or higher"), "a start below 0 is refused: the search only raises the clock");
+        bs_cfg_default(&c, ax); c.step = 5;
+        CHECK(bs_check(&c, &b, 0, why, sizeof why), "a 5 MHz step is refused (10 to 100)");
+        bs_cfg_default(&c, ax); c.margin = 10;
+        CHECK(bs_check(&c, &b, 0, why, sizeof why), "a 10 MHz margin is refused (25 to 200)");
+        bs_cfg_default(&c, ax); c.drop_pct = 0;
+        CHECK(bs_check(&c, &b, 0, why, sizeof why) && strstr(why, "1 to 10"), "a speed drop of 0 % is refused");
+        bs_cfg_default(&c, ax); c.step = 10;
+        b = BC(5000, 5000, BS_NONE, 0);
+        CHECK(bs_check(&c, &b, 0, why, sizeof why) && strstr(why, "more than"), "more than 128 values is refused, not cut short silently");
+        bs_cfg_default(&c, ax);
+        b = BC(1000, 1000, 450, 0);
+        CHECK(!bs_check(&c, &b, 0, why, sizeof why) && c.stop == 425, "a step at +450 never finished: the search stops one step BELOW it");
+        bs_cfg_default(&c, ax); c.start = 450;
+        CHECK(bs_check(&c, &b, 0, why, sizeof why) && strstr(why, "never finished"), "... and a search that starts on it is refused");
+        /* the suggestion: the margin lower, never below 0, above the cap only with past_ok */
+        bs_cfg_default(&c, ax);
+        b = BC(1000, 1000, BS_NONE, 0);
+        bs_check(&c, &b, 0, why, sizeof why);
+        CHECK(bs_suggest(&c, &b, 1, 300, &s, why, sizeof why) && s == 250, "+300 passed: suggested +250 (50 MHz lower)");
+        CHECK(!bs_suggest(&c, &b, 1, 50, &s, why, sizeof why) && strstr(why, "overclock"), "+50 passed: nothing left to suggest");
+        CHECK(!bs_suggest(&c, &b, 1, 25, &s, why, sizeof why), "+25 passed: never a suggestion below 0");
+        CHECK(bs_suggest(&c, &b, 1, 500, &s, why, sizeof why) && s == 450, "+500 passed (the cap): suggested +450");
+        CHECK(bs_suggest(&c, &b, 1, 700, &s, why, sizeof why) && s == 500, "+700 as last good WITHOUT the typed number: the suggestion is held at the cap");
+        c.past_ok = 1;
+        CHECK(bs_suggest(&c, &b, 1, 700, &s, why, sizeof why) && s == 650, "+700 passed after the typed number: suggested +650");
+        bs_cfg_default(&c, BS_AX_VOLTAGE); c.past_ok = 1;
+        b = B(-150, BS_NONE);
+        bs_check(&c, &b, 0, why, sizeof why);
+        CHECK(bs_suggest(&c, &b, 1, -140, &s, why, sizeof why) && s == -110, "the undervolt: past_ok never lifts the -110 mV rule");
+        /* the speed rule */
+        speed(BS_SPEED_DROP, 0, 0, 100, -1, NULL, "", BSV_PASS, "the first step has nothing to compare with");
+        speed(BS_SPEED_DROP, 100, 100, 104, -1, NULL, "", BSV_PASS, "faster clock, higher speed");
+        speed(BS_SPEED_DROP, 100, 100, 98.5, -1, NULL, "", BSV_PASS, "1.5 % slower: inside the noise");
+        speed(BS_SPEED_DROP, 100, 100, 97.9, -1, NULL, "speed-drop", BSV_FAIL, "FASTER CLOCK, LOWER SPEED (2.1 % below the step before)");
+        speed(BS_SPEED_DROP, 98.5, 102, 97.5, -1, NULL, "speed-drop", BSV_FAIL, "a slow slide: 1 % below the step before but 4.4 % below the fastest");
+        speed(BS_SPEED_DROP, 98.5, 100, 97.5, -1, NULL, "", BSV_PASS, "1 % below the step before, 2.5 % below the fastest: passes");
+        speed(BS_SPEED_DROP, 100, 100, 0, -1, NULL, "no-speed", BSV_NOVERDICT, "a pass without a speed: no verdict (the rule cannot be applied)");
+        speed(BS_SPEED_DROP, 100, 100, 90, -1, "the session has ended", "session-unconfirmed", BSV_NOVERDICT, "a drop that cannot be confirmed is no verdict, not a failure");
+        speed(BS_SPEED_NONE, 100, 100, 50, -1, NULL, "", BSV_PASS, "no speed rule (the undervolt, a final-check load): half the speed still passes");
+        speed(BS_SPEED_TABLE, 100, 100, 50, 200, NULL, "", BSV_PASS, "the table: a slower row passes (it is measured, not judged)");
+        speed(BS_SPEED_TABLE, 0, 0, 50, -1, NULL, "no-power", BSV_NOVERDICT, "the table: a row without a power draw has no verdict");
+        speed(BS_SPEED_TABLE, 0, 0, 0, 200, NULL, "no-speed", BSV_NOVERDICT, "the table: a row without a speed has no verdict");
+        {   /* a failure beats the speed rule; a pause is never judged by it */
+            bs_step_in in;
+            bs_step_out o;
+            memset(&in, 0, sizeof in);
+            in.exit_code = 11; in.json = J("fail", 11, "completed", 7); in.speed_rule = BS_SPEED_DROP; in.prev_gflops = 1000;
+            bs_judge(&in, &o);
+            CHECK(o.verdict == BSV_FAIL && !strcmp(o.failure, "compute-errors"), "wrong results stay wrong results on the clock axis");
+            memset(&in, 0, sizeof in);
+            in.pause = 1; in.speed_rule = BS_SPEED_DROP; in.prev_gflops = 1000;
+            bs_judge(&in, &o);
+            CHECK(o.verdict == BSV_PASS, "a pause with no finding passes whatever the speed rule");
+            memset(&in, 0, sizeof in);
+            in.pause = 1; in.kmsg_events = 1;
+            bs_judge(&in, &o);
+            CHECK(o.verdict == BSV_FAIL && !strcmp(o.failure, "kernel-reset"), "a reset while the search waits at the cap is a failure");
+        }
+        CHECK(strstr(bs_failure_words("speed-drop"), "useful point") && strstr(bs_failure_words("no-speed"), "no verdict"), "the new failure words");
+    }
+    puts("== Find best efficiency: only lower power limits, the table's suggestion (3.0 phase 8)");
+    {
+        bs_row r[6] = { { 290, 100, 290 }, { 274, 99, 272 }, { 258, 97, 250 }, { 242, 93, 230 }, { 226, 88, 214 }, { 212, 80, 200 } };
+        int idx;
+        bs_cfg_default(&c, BS_AX_POWER);
+        b = BP(212, 374, 290, 304);
+        CHECK(!bs_check(&c, &b, 0, why, sizeof why) && c.start == 290 && c.stop == 212 && c.step == 15, "the card at 290 W (factory 304): from 290 W down to the lowest 212 W, a fifth of the way each");
+        n = bs_plan(&c, v, BS_MAX_STEPS);
+        CHECK(n == 6 && v[0] == 290 && v[5] == 215, "6 rows, every one lower than the one before");
+        { int k, up = 0; for (k = 0; k < n; k++) if (v[k] > 290) up = 1; CHECK(!up, "no row above the limit the card has"); }
+        bs_cfg_default(&c, BS_AX_POWER);
+        b = BP(212, 374, 374, 304);
+        CHECK(!bs_check(&c, &b, 0, why, sizeof why) && c.start == 304, "the card at 374 W, ABOVE factory: the table starts at the factory limit 304 W, never above");
+        bs_cfg_default(&c, BS_AX_POWER); c.start = 300;
+        b = BP(212, 374, 290, 304);
+        CHECK(bs_check(&c, &b, 0, why, sizeof why) && strstr(why, "never raises"), "--start above the limit the card has is REFUSED (never more power)");
+        bs_cfg_default(&c, BS_AX_POWER); c.start = 330;
+        b = BP(212, 374, 374, 304);
+        CHECK(bs_check(&c, &b, 0, why, sizeof why) && strstr(why, "304"), "--start above the factory limit is REFUSED even when the card has more");
+        bs_cfg_default(&c, BS_AX_POWER); c.stop = 200;
+        b = BP(212, 374, 290, 304);
+        CHECK(bs_check(&c, &b, 0, why, sizeof why) && strstr(why, "lowest"), "--to below the card's lowest power limit is refused");
+        bs_cfg_default(&c, BS_AX_POWER);
+        b = BP(212, 374, 214, 304);
+        CHECK(bs_check(&c, &b, 0, why, sizeof why) && strstr(why, "no lower power limit"), "a card already at its lowest limit: nothing to compare");
+        bs_cfg_default(&c, BS_AX_POWER);
+        b = BP(212, 374, 290, 304); b.origin = BS_NONE;
+        CHECK(bs_check(&c, &b, 0, why, sizeof why), "no factory limit known: no search");
+        bs_cfg_default(&c, BS_AX_POWER); c.margin = 20;
+        b = BP(212, 374, 290, 304);
+        CHECK(bs_check(&c, &b, 0, why, sizeof why), "the table has no margin");
+        bs_cfg_default(&c, BS_AX_POWER); c.share_pct = 40;
+        CHECK(bs_check(&c, &b, 0, why, sizeof why), "a share below 50 % is refused");
+        bs_cfg_default(&c, BS_AX_POWER);
+        bs_check(&c, &b, 0, why, sizeof why);
+        CHECK(!bs_suggest(&c, &b, 1, 258, &s, why, sizeof why), "bs_suggest gives nothing for the table (no margin search)");
+        /* work per watt: 0.345, 0.364, 0.388, 0.404, 0.411, 0.400; 90 % of 100 keeps rows down to 242 W (93) */
+        CHECK(bs_table_suggest(r, 6, 90, &idx, why, sizeof why) && idx == 3 && r[idx].value == 242, "keeps 90 %: 242 W (the best work per watt among the rows that are fast enough)");
+        CHECK(bs_table_suggest(r, 6, 85, &idx, why, sizeof why) && r[idx].value == 226, "keeps 85 %: 226 W");
+        CHECK(bs_table_suggest(r, 6, 50, &idx, why, sizeof why) && r[idx].value == 226, "keeps 50 %: still 226 W (212 W does less work per watt)");
+        CHECK(!bs_table_suggest(r, 6, 100, &idx, why, sizeof why) && strstr(why, "kept 100 %"), "keeps 100 %: no lower limit is as fast");
+        CHECK(!bs_table_suggest(r, 1, 90, &idx, why, sizeof why), "one row: nothing to compare");
+        { bs_row f2[3] = { { 290, 100, 250 }, { 270, 99, 250 }, { 250, 98, 250 } };   /* the card never drew less: nothing gained */
+          CHECK(!bs_table_suggest(f2, 3, 90, &idx, why, sizeof why) && strstr(why, "more work per watt"), "no row does more work per watt: no suggestion"); }
+        { bs_row f3[3] = { { 290, 100, 290 }, { 300, 110, 200 }, { 270, 99, 260 } };   /* a row ABOVE the first can never win */
+          CHECK(bs_table_suggest(f3, 3, 90, &idx, why, sizeof why) && f3[idx].value == 270, "a row above the first row's limit is never suggested, however good"); }
+        { bs_row f4[2] = { { 290, 100, 0 }, { 270, 99, 250 } };
+          CHECK(!bs_table_suggest(f4, 2, 90, &idx, why, sizeof why), "a first row without a power draw: no suggestion"); }
+    }
+    puts("== the new event fields and warnings (3.0 phase 8)");
+    {
+        bs_event e;
+        bs_record r;
+        const char *head, *t;
+        int i, cap = 0, never = 0, lower = 0;
+        CHECK(bs_event_parse("{\"event\":\"pause\",\"t_s\":900.0,\"run\":\"o1\",\"value\":525,\"to\":1000,\"cap\":500,\"wait_s\":600,\"text\":\"x\"}", &e) &&
+              e.kind == BSE_PAUSE && e.value == 525 && e.to == 1000 && e.cap == 500 && e.wait_s == 600, "the pause event");
+        CHECK(bs_event_parse("{\"event\":\"pause_end\",\"run\":\"o1\",\"confirmed\":true}", &e) && e.kind == BSE_PAUSE_END && e.confirmed, "pause_end, confirmed");
+        CHECK(bs_event_parse("{\"event\":\"pause_end\",\"run\":\"o1\",\"confirmed\":false}", &e) && !e.confirmed, "pause_end, not confirmed");
+        CHECK(bs_event_parse("{\"event\":\"pause_end\",\"run\":\"o1\",\"confirmed\":\"true\"}", &e) && !e.confirmed, "a confirmed that is not the JSON true is not confirmed");
+        CHECK(bs_event_parse("{\"event\":\"search_start\",\"run\":\"o1\",\"kind\":\"overclock\",\"total\":41}", &e) && !strcmp(e.search, "overclock"), "search_start names the search");
+        CHECK(bs_event_parse("{\"event\":\"step_result\",\"run\":\"e1\",\"value\":258,\"verdict\":\"pass\",\"gflops\":97.0,\"watts\":250.4}", &e) && e.watts > 250 && e.watts < 251, "a row's mean power draw");
+        CHECK(bs_event_parse("{\"event\":\"search_end\",\"run\":\"o1\",\"ending\":\"cap\",\"suggestion\":450,\"checked\":true}", &e) && !strcmp(e.ending, "cap") && !e.past_cap, "the ending at the cap");
+        CHECK(bs_record_parse("{\"format\":\"srs-burner-run\",\"run\":\"o1\",\"kind\":\"overclock\",\"suggestion\":650,\"past_cap_confirmed\":true}", &r) && r.past_cap && !strcmp(r.kind, "overclock"), "a run record that went past the cap");
+        {   /* the typed number and the answer file of the pause */
+            char ty[40];
+            CHECK(bs_typed_is("600", 600) && bs_typed_is(" +600 \n", 600) && bs_typed_is("\t600", 600), "typed: 600, +600 and spaces around it");
+            CHECK(!bs_typed_is("", 600) && !bs_typed_is(NULL, 600) && !bs_typed_is("6000", 600) && !bs_typed_is("60", 600) && !bs_typed_is("600 MHz", 600) &&
+                  !bs_typed_is("-600", 600) && !bs_typed_is("yes", 600) && !bs_typed_is("++600", 600) && !bs_typed_is("0600", 600) && !bs_typed_is("600.0", 600),
+                  "typed: nothing else is the number (empty, 6000, 60, \"600 MHz\", -600, yes, 0600, 600.0)");
+            CHECK(bs_answer_parse("{\"format\":\"srs-burner-answer\",\"run\":\"o1\",\"typed\":\"600\"}", "o1", ty, sizeof ty) == BS_ANSWER_TYPED && !strcmp(ty, "600"), "an answer for this run");
+            CHECK(bs_answer_parse("{\"format\":\"srs-burner-answer\",\"run\":\"o2\",\"typed\":\"600\"}", "o1", ty, sizeof ty) == BS_ANSWER_NONE && !ty[0], "another run's answer does not count");
+            CHECK(bs_answer_parse("{\"format\":\"srs-burner-answer\",\"run\":\"o1\",\"decline\":true}", "o1", ty, sizeof ty) == BS_ANSWER_DECLINE, "a decline");
+            CHECK(bs_answer_parse("{\"format\":\"srs-burner-answer\",\"run\":\"o1\",\"typed\":600}", "o1", ty, sizeof ty) == BS_ANSWER_NONE, "a number that was not typed as text does not count");
+            CHECK(bs_answer_parse("{\"format\":\"something\",\"run\":\"o1\",\"typed\":\"600\"}", "o1", ty, sizeof ty) == BS_ANSWER_NONE &&
+                  bs_answer_parse("{\"format\":\"srs-burner-answer\",\"run\":\"o1\",\"typed\":\"600\"", "o1", ty, sizeof ty) == BS_ANSWER_NONE &&
+                  bs_answer_parse("yes", "o1", ty, sizeof ty) == BS_ANSWER_NONE && bs_answer_parse(NULL, "o1", ty, sizeof ty) == BS_ANSWER_NONE &&
+                  bs_answer_parse("{\"format\":\"srs-burner-answer\",\"run\":\"\",\"typed\":\"600\"}", "", ty, sizeof ty) == BS_ANSWER_NONE, "another format, a cut file, plain text, nothing, no run: no answer");
+        }
+        for (i = 0; (t = bs_warning_par(BS_AX_CLOCK, i, &head)); i++) {
+            if (strstr(head, "suggested cap") && strstr(t, "type")) cap = 1;
+            if (strstr(t, "never raises the power limit") && strstr(t, "never raises the voltage") && strstr(t, "never suggests more power")) never = 1;
+        }
+        CHECK(cap && never && i >= 6, "the overclock warning: the pause at the cap; never more power, never more voltage");
+        for (i = 0; (t = bs_warning_par(BS_AX_POWER, i, &head)); i++) if (strstr(head, "only LOWERS") && strstr(t, "never suggests more power")) lower = 1;
+        CHECK(lower && i >= 5, "the efficiency warning: it only lowers the power limit");
     }
     printf(fails ? "burner_search_unit: %d FAILED\n" : "burner_search_unit: all ok\n", fails);
     return fails != 0;

@@ -1,0 +1,1 @@
+{"tool":"srs gpu-burn","result":"pass","exit":0,"errors":0,"gflops_avg":97.5,"max":{"power_w":255}}

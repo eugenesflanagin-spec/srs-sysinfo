@@ -282,7 +282,131 @@ has "$TMP/c5" "crash: The last search ended while the card was on -70 mV (that s
 grep -q "locked up" "$TMP/c5" && bad "... it still claims a lock-up" || ok "... and does not claim a lock-up"
 rm -f "$XDG_STATE_HOME/srs/burner-crash-undervolt-0000-0c-00.0.json"
 
+echo "== Find a safe overclock: its page, the pause at the suggested cap and the typed number (3.0)"
+printf '33000000\n' >"$H0/power1_average"
+sed -i '/^OD_SCLK_OFFSET:/{n;s/.*/450Mhz/}' "$D0/pp_od_clk_voltage"; rm -f "$D0/pp_od_clk_voltage.committed"
+: >"$LOG"; printf '' >| "$TMP/plan"
+cat >"$TMP/script-oc" <<EOF
+show
+dump
+set seconds 1
+set final-seconds 2
+set to 600
+dump
+shot $SHOTS/burner-overclock.png
+tick
+click start
+dialog
+dialog-press ok
+wait-pause
+dialog
+shot $SHOTS/burner-overclock-pause.png
+dialog-press ok
+dialog-type 599
+dialog-press ok
+dialog-type 600
+dialog-press ok
+wait-end
+dump
+shot $SHOTS/burner-overclock-result.png
+quit
+EOF
+SRS_TEST_SEARCH_PAGE=overclock SRS_TEST_SEARCH_PAUSE_S=90 gui oc
+L=$TMP/gui-oc.log
+sect "$L" 2 >"$TMP/o1"
+has "$TMP/o1" "core clock offset now +450 MHz" "the overclock page names the card's clock offset"
+has "$TMP/o1" "Values: +450 MHz to +1000 MHz in 25 MHz steps" "by default: from the offset the card has, up to the clock ceiling"
+has "$TMP/o1" "The search PAUSES at the suggested cap (+500 MHz) and goes past it only if you then type 1000" "the numbers name the pause and the number to type"
+has "$TMP/o1" "Only the clock offset is changed: never the power limit, never the voltage" "only the clock offset: never the power limit, never the voltage"
+sect "$L" 6 >"$TMP/o2"
+has "$TMP/o2" "Values: +450 MHz to +600 MHz in 25 MHz steps (7 steps)" "Options change the numbers"
+sect "$L" 10 >"$TMP/o3"
+has "$TMP/o3" "Overclocking can void the card's warranty" "the start dialog: the warranty"
+has "$TMP/o3" "it never raises the power limit and never raises the voltage" "the start dialog: never more power, never more voltage"
+has "$TMP/o3" "The suggested cap." "the start dialog explains the pause"
+has "$TMP/o3" "button: Cancel (default)" "its default button is Cancel"
+sect "$L" 13 >"$TMP/o4"
+has "$TMP/o4" "The search has reached the suggested cap (+500 MHz)" "the pause dialog opens by itself at the cap"
+has "$TMP/o4" "This is above the suggested limit. Type 600 to confirm:" "it asks for the typed number, in Try a setting's words"
+has "$TMP/o4" "button: Decide later (default)" "its default button decides nothing"
+has "$TMP/o4" "button: End the search here" "it can end the search at the cap"
+[ "$(grep -c 'dialog-press: ok is greyed' "$L")" = 2 ] && ok "Go on is greyed with nothing typed, and with the wrong number (599)" || { bad "the typed number was not needed"; grep -n 'dialog-press\|pause:' "$L"; }
+has "$L" "pause: typed 600" "with 600 typed, Go on works"
+sect "$L" 21 >"$TMP/o5"
+has "$TMP/o5" "row: +525 MHz | passed" "after the typed number: +525 MHz was tested"
+has "$TMP/o5" "Suggested: +550 MHz (checked by the final check). Highest value that passed: +600 MHz" "the result: +550 MHz, checked"
+has "$TMP/o5" "It is ABOVE the suggested cap (+500 MHz): you confirmed going past it at the pause" "the result says it is above the cap, and what that means"
+has "$TMP/o5" "status: The search has ended. The card is back on the values it had when the search began." "the card is back"
+[ "$(cut -f2 "$LOG" | grep '^s ' | cut -d' ' -f2 | paste -sd' ')" = "450 475 500 525 550 575 600 550 450" ] && ! grep -q power1_cap "$LOG" && ! cut -f2 "$LOG" | grep -q '^vo' && ! grep -q BLOCKED "$LOG" \
+    && ok "only clock offsets were written (no power limit, no voltage), +525 and above only after the typed number" || bad "writes: $(cut -f2 "$LOG" | paste -sd' ')"
+
+echo "== the pause: Decide later, Answer the pause..., End the search here"
+: >"$LOG"
+cat >"$TMP/script-oc2" <<EOF
+show
+set seconds 1
+set final-seconds 2
+set to 600
+tick
+click start
+dialog-press ok
+wait-pause
+dialog-press cancel
+dump
+click pause
+dialog
+dialog-press end
+wait-end
+dump
+quit
+EOF
+SRS_TEST_SEARCH_PAGE=overclock SRS_TEST_SEARCH_PAUSE_S=90 gui oc2
+L=$TMP/gui-oc2.log
+has "$L" "pause: decide later" "Decide later sends nothing"
+sect "$L" 10 >"$TMP/o6"
+has "$TMP/o6" "status: PAUSED at the suggested cap (+500 MHz)" "... the page still says the search is paused"
+has "$L" "pause: end here" "Answer the pause... opens the question again; End the search here"
+sect "$L" 15 >"$TMP/o7"
+has "$TMP/o7" "Suggested: +450 MHz (checked by the final check)" "the search ended at the cap with its suggestion (+450 MHz)"
+! cut -f2 "$LOG" | grep -qE '^s (5[0-9][1-9]|5[1-9][0-9]|[6-9][0-9][0-9])$' && ok "nothing above +500 MHz was ever written" || bad "writes: $(cut -f2 "$LOG" | paste -sd' ')"
+
+echo "== Find best efficiency: its page and its table (3.0)"
+sed -i '/^OD_SCLK_OFFSET:/{n;s/.*/0Mhz/}' "$D0/pp_od_clk_voltage"; rm -f "$D0/pp_od_clk_voltage.committed"
+: >"$LOG"; printf '304 speed 100 300\n286 speed 99 280\n268 speed 97 255\n250 speed 93 236\n232 speed 88 220\n214 speed 80 205\n' >| "$TMP/plan"
+cat >"$TMP/script-eff" <<EOF
+show
+dump
+set seconds 1
+set final-seconds 2
+shot $SHOTS/burner-efficiency.png
+tick
+click start
+dialog
+dialog-press ok
+wait-end
+dump
+shot $SHOTS/burner-efficiency-result.png
+quit
+EOF
+SRS_TEST_SEARCH_PAGE=efficiency gui eff
+L=$TMP/gui-eff.log
+sect "$L" 2 >"$TMP/e1"
+has "$TMP/e1" "power limit now 304 W" "the efficiency page names the card's power limit"
+has "$TMP/e1" "Power limits: 304 W down to 214 W in 18 W steps (6 rows)" "by default: six rows from the limit the card has down to its lowest"
+has "$TMP/e1" "Never a value above 304 W" "never a value above the limit the card has (or its factory limit)"
+has "$TMP/e1" "SRS never suggests more power" "SRS never suggests more power"
+sect "$L" 8 >"$TMP/e2"
+has "$TMP/e2" "This search only LOWERS the power limit." "the start dialog: it only lowers the power limit"
+sect "$L" 11 >"$TMP/e3"
+has "$TMP/e3" "row: 250 W | passed: 0.394 GFLOPS per watt (236 W drawn)" "the table shows each row's work per watt"
+has "$TMP/e3" "Suggested: power limit 250 W (checked by the final check)" "the result: 250 W, checked"
+has "$TMP/e3" "status: The search has ended. The card is back on the values it had when the search began." "the card is back"
+! cut -f2 "$LOG" | grep -qE '^(vo|s|m|c|r)( |$)' && [ "$(grep power1_cap "$LOG" | cut -f2 | awk '{ printf "%d ", $1 / 1000000 }')" = "286 268 250 232 214 250 304 " ] && ! grep -q BLOCKED "$LOG" \
+    && ok "only the power limit was written, never above 304 W; no OverDrive line" || bad "writes: $(cut -f1,2 "$LOG" | paste -sd' ')"
+
 kill "$XPID" 2>/dev/null; wait "$XPID" 2>/dev/null; XPID=   # (waited for: 3.0 triple check)
+n=0; for f in burner-overclock burner-overclock-pause burner-overclock-result burner-efficiency burner-efficiency-result; do [ -s "$SHOTS/$f.png" ] && n=$((n + 1)) || bad "screenshot $f.png missing"; done
+[ $n = 5 ] && ok "5 screenshots of the two new pages drawn"
 n=0; for f in burner-search burner-search-warning burner-search-running burner-search-result burner-search-crash; do [ -s "$SHOTS/$f.png" ] && n=$((n + 1)) || bad "screenshot $f.png missing"; done
 [ $n = 5 ] && ok "5 screenshots drawn"
 if command -v tesseract >/dev/null; then

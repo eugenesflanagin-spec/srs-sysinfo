@@ -1,0 +1,1 @@
+{"event":"pause","t_s":900.0,"run":"o1","value":525,"to":1000,"cap":500,"wait_s":600,"text":"The search has reached the suggested cap"}

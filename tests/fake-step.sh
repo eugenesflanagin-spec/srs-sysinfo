@@ -37,6 +37,11 @@
 #   rostate / roruns     makes the user's state folder / the runs folder read-only (chmod 500), then passes
 #   drift                the made-up card's voltage offset changes to 0 mV behind the search's back (staged and
 #                        committed table), then passes: the pass cannot be confirmed
+#   (3.0, the overclock and the efficiency search:)
+#   speed G [W]          passes, with the speed G GFLOPS (and W watts drawn) in its samples and its result: scripted speeds
+#                        (a "faster clock, lower speed" case; a table of power limits)
+#   nospeed              passes, but its result reports no speed
+#   nowatts              passes, but its samples report no power draw
 # FAKE_STEP_PIDS gets this stand-in's process id (the test ends a "hang" or "gone" one itself).
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
@@ -61,12 +66,18 @@ if [ "$act" = later ]; then   # later ACTION [N]: pass the first time, then ACTI
     f=$(dirname "$FAKE_STEP_PLAN")/later.$v
     if [ -e "$f" ]; then act=$n n=${end:-1}; else : >"$f"; act=pass; fi
 fi
-sample() { printf '{"event":"sample","t_s":%s,"planned_seconds":%s,"iterations":%s,"errors":0,"gflops":123.4,"edge_c":61,"junction_c":74,"power_w":250,"clock_mhz":2900}\n' "$1" "$secs" "$((10 * ${1%.*} + 1))"; }
+sample() { printf '{"event":"sample","t_s":%s,"planned_seconds":%s,"iterations":%s,"errors":0,"gflops":%s,"edge_c":61,"junction_c":74,"power_w":%s,"clock_mhz":2900}\n' "$1" "$secs" "$((10 * ${1%.*} + 1))" "$FS_G" "$FS_W"; }
 result() {   # result RESULT EXIT END ERRORS REASON
-    printf '{"tool":"srs gpu-burn","version":"test","result":"%s","exit":%s,"reason":"%s","end":"%s","backend":"vulkan","device":"Made-up GPU","pci":"%s","seconds":%s.0,"planned_seconds":%s,"precision":"fp32","limit_c":95,"iterations":42,"errors":%s,"gflops_avg":120.5,"max":{"edge_c":63,"junction_c":77,"power_w":260,"clock_mhz":2950},"devices":[],"kernel_watch":"on","kernel_events":[],"kernel_events_other_cards":0,"kernel_other":[]}\n' \
-        "$1" "$2" "$5" "$3" "$pci" "$secs" "$secs" "$4"
+    printf '{"tool":"srs gpu-burn","version":"test","result":"%s","exit":%s,"reason":"%s","end":"%s","backend":"vulkan","device":"Made-up GPU","pci":"%s","seconds":%s.0,"planned_seconds":%s,"precision":"fp32","limit_c":95,"iterations":42,"errors":%s,"gflops_avg":%s,"max":{"edge_c":63,"junction_c":77,"power_w":260,"clock_mhz":2950},"devices":[],"kernel_watch":"on","kernel_events":[],"kernel_events_other_cards":0,"kernel_other":[]}\n' \
+        "$1" "$2" "$5" "$3" "$pci" "$secs" "$secs" "$4" "$FS_GA"
 }
 run_load() { local t=0; sample 0.5; while [ "$t" -lt "$secs" ]; do sleep 1; t=$((t + 1)); sample "$t.0"; done; }
+FS_G=123.4 FS_W=250 FS_GA=120.5   # the speed and the power draw the samples and the result report
+case "$act" in
+    speed) FS_G=$n FS_GA=$n; [ -n "$end" ] && FS_W=$end; act=pass ;;
+    nospeed) FS_GA=0; act=pass ;;
+    nowatts) FS_W=null; act=pass ;;
+esac
 case "$act" in
     pass) run_load; result pass 0 completed 0 ""; exit 0 ;;
     exit)

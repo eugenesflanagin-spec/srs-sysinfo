@@ -146,7 +146,37 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         bs_judge(&in, &out);
         if (out.verdict < BSV_PASS || out.verdict > BSV_LIMIT || !out.failure || strlen(out.detail) >= sizeof out.detail) abort();
         if (out.verdict == BSV_PASS && (in.exit_code != 0 || out.failure[0])) abort();   /* a pass needs exit 0 and a JSON "pass" */
-        if (bs_event_parse(t, &ev) && (ev.kind <= BSE_UNKNOWN || ev.kind > BSE_SESSION_END)) abort();
+        if (bs_event_parse(t, &ev) && (ev.kind <= BSE_UNKNOWN || ev.kind > BSE_PAUSE_END)) abort();
+        {   /* 3.0 (the overclock and the efficiency search): the speed rules never turn a failure into a pass and never pass
+               a step without a speed; the answer file of the pause; the table's suggestion */
+            char typed[40];
+            bs_row rows[8];
+            int k, idx, nr = 0, ak;
+            memset(&in, 0, sizeof in);
+            in.exit_code = size ? data[0] % 20 : 0;
+            in.json = t;
+            in.speed_rule = size > 1 ? data[1] % 3 : BS_SPEED_DROP;
+            in.prev_gflops = size > 2 ? data[2] : 0;
+            in.best_gflops = size > 3 ? data[3] : 0;
+            in.drop_pct = size > 4 ? data[4] % 12 : 2;
+            in.watts = size > 5 ? data[5] - 20 : -1;
+            {
+                bs_step_out o2;
+                bs_judge(&in, &o2);
+                if (o2.verdict < BSV_PASS || o2.verdict > BSV_LIMIT || !o2.failure || strlen(o2.detail) >= sizeof o2.detail) abort();
+                if (o2.verdict == BSV_PASS && (out.verdict != BSV_PASS || (in.speed_rule != BS_SPEED_NONE && !(o2.gflops > 0)))) abort();
+                if (o2.verdict == BSV_PASS && in.speed_rule == BS_SPEED_TABLE && !(in.watts > 0)) abort();
+            }
+            ak = bs_answer_parse(t, "fuzz-run", typed, sizeof typed);
+            if (ak < BS_ANSWER_NONE || ak > BS_ANSWER_DECLINE || strlen(typed) >= sizeof typed || (ak != BS_ANSWER_TYPED && typed[0])) abort();
+            if (bs_typed_is(typed, 600) && atoi(typed) != 600) abort();   /* the typed number is that number and nothing else */
+            if (bs_typed_is(t, 600) && atoi(t) != 600) abort();
+            for (k = 0; k + 3 <= (int)size && nr < 8; k += 3, nr++) { rows[nr].value = 100 + data[k]; rows[nr].gflops = data[k + 1] - 5; rows[nr].watts = data[k + 2] - 5; }
+            if (bs_table_suggest(rows, nr, size ? 50 + data[size - 1] % 60 : 90, &idx, typed, sizeof typed)) {
+                /* never the first row, never a row at or above the first row's power limit, never one without numbers */
+                if (idx < 1 || idx >= nr || rows[idx].value >= rows[0].value || !(rows[idx].gflops > 0) || !(rows[idx].watts > 0)) abort();
+            } else if (idx != -1) abort();
+        }
         bs_record_parse(t, &rec);
         {   /* 3.0 profiles: the readers of the user's profile files, a search result, a Tux Burner profile, LACT's
                settings file (names only), the service's start-up profile record */
@@ -168,8 +198,17 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
                 }
             }
             if (!bpf_from_result(t, NULL, &p, w, sizeof w)) {
-                if (bpf_count(&p) != 1 || (p.v[BPV_VO] != BPF_NONE && (p.v[BPV_VO] > 0 || p.v[BPV_VO] < -110)) || (p.checked && !p.checked_by[0])) abort();
-                if (p.v[BPV_VO] == BPF_NONE) abort();   /* only a voltage offset: no search of SRS finds another value */
+                /* exactly one value, and only one a search of SRS suggests: an undervolt of 0 to -110 mV; a clock offset
+                   above 0, above the suggested cap only when the record says the number was typed at the pause; a power
+                   limit, which the card's own factory limit must still allow (never more power) */
+                if (bpf_count(&p) != 1 || (p.checked && !p.checked_by[0]) || p.v[BPV_MCLK] != BPF_NONE) abort();
+                if (p.v[BPV_VO] != BPF_NONE && (p.v[BPV_VO] > 0 || p.v[BPV_VO] < -110)) abort();
+                if (p.v[BPV_SCLK] != BPF_NONE && (p.v[BPV_SCLK] < 1 || p.v[BPV_SCLK] > 5000 || (p.v[BPV_SCLK] > 500 && !strstr(t, "past_cap_confirmed")))) abort();
+                if (p.v[BPV_POWER] != BPF_NONE) {
+                    if (p.v[BPV_POWER] < 1 || !strstr(t, "factory_power_w") || !strstr(t, "start_power_w")) abort();
+                    if (bpf_result_power_ok(&p, 304, w, sizeof w) && p.v[BPV_POWER] > 304) abort();
+                    if (bpf_result_power_ok(&p, BPF_NONE, w, sizeof w)) abort();   /* a card SRS cannot read: never imported */
+                }
             }
             if (!bpf_from_tux(t, &p, w, sizeof w)) {   /* never checked, never a power value, never a raised voltage; the model check answers */
                 if (p.checked || p.v[BPV_POWER] != BPF_NONE || p.v[BPV_VO] == BPF_NONE || p.v[BPV_VO] > 0 || p.did > 0xffff || p.vid > 0xffff) abort();
