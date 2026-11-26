@@ -1,6 +1,7 @@
 /* gpu_tune_search_gui.c - the SRS Burner (GPU Tuning) tab's search pages: "Find a safe undervolt" (SRS 3.0 phase 6;
  * design 4.6) and, from the same code (phase 8), "Find a safe overclock" and "Find best efficiency" - one page per
- * search (gtune_search_new's axis), each following only runs of its own search. The overclock page also answers the
+ * search (gtune_search_new's axis), each following only runs of its own search; phase 9 adds "Find best VRAM speed",
+ * whose plot is the bandwidth at each memory clock (the "hill" the user should see, design 4.6). The overclock page also answers the
  * search's pause at the suggested cap: a dialog whose "Go on" button works only with the typed number (the search's
  * last value), whose default button decides nothing, and which sends its answer for that run only (gtr_answer). A page:
  * the explanation with the numbers filled in, the warning, Options, Start, the live run (status line, table, plot),
@@ -78,6 +79,10 @@ typedef struct {
     int npt;
     double pt_t[SG_MAXPT], pt_g[SG_MAXPT];
     int pt_v[SG_MAXPT];
+    /* 3.0 phase 9, the VRAM page: each step's bandwidth at its memory clock (the plot's hill) */
+    int nhill;
+    int hill_v[BS_MAX_STEPS], hill_ok[BS_MAX_STEPS];
+    double hill_bw[BS_MAX_STEPS];
 } sgui;
 
 static GtkWidget *g_sdlg;           /* the dialog that is open now (tests read it) */
@@ -152,6 +157,12 @@ static void nums_update(sgui *S)
         b.suggest_floor = b.driver_lo == BS_NONE ? BS_NONE : bs_eff_floor(b.driver_lo, g->cap_default_w == GTN_NONE ? BS_NONE : g->cap_default_w);
         b.origin = g->cap_w == GTN_NONE || g->cap_default_w == GTN_NONE ? BS_NONE : g->cap_w < g->cap_default_w ? g->cap_w : g->cap_default_w;
         b.now = g->cap_w == GTN_NONE ? BS_NONE : g->cap_w;
+    } else if (S->ax == BS_AX_VRAM) {   /* as the runner: from the present memory clock up to the driver's highest */
+        b.driver_lo = g->r_mclk[0] == GTN_NONE || g->mclk_min_mhz == GTN_NONE ? BS_NONE : g->r_mclk[0] > g->mclk_min_mhz ? g->r_mclk[0] : g->mclk_min_mhz;
+        b.driver_hi = g->r_mclk[1] == GTN_NONE ? BS_NONE : g->r_mclk[1];
+        b.floor = b.suggest_floor = b.driver_hi;
+        b.now = g->mclk_max_mhz == GTN_NONE ? BS_NONE : g->mclk_max_mhz;
+        if (g->od != 1) b.driver_lo = BS_NONE;
     } else {
     b.driver_lo = g->r_vo[0] == GTN_NONE ? BS_NONE : g->r_vo[0];
     b.driver_hi = g->r_vo[1] == GTN_NONE ? BS_NONE : g->r_vo[1];
@@ -171,7 +182,17 @@ static void nums_update(sgui *S)
         if (c.final_s) snprintf(fin, sizeof fin, "%d minute%s of load at the suggestion, in 60 s load / 15 s pause cycles", (c.final_s + 59) / 60,
                                 (c.final_s + 59) / 60 == 1 ? "" : "s");
         else snprintf(fin, sizeof fin, "none - the result will say \"not checked\"");
-        if (S->ax == BS_AX_CLOCK) {
+        if (S->ax == BS_AX_VRAM)
+            snprintf(t, sizeof t, "Memory clocks: %s to %s in %d MHz steps (%d steps), %d s each of GPU Burnin's VRAM pattern load (most of the free "
+                     "video memory filled, every value read back and compared), then its bandwidth probe. Stop at the first wrong value, or when "
+                     "the bandwidth is not higher than at the best step before (the memory re-sends what arrived wrong instead of getting "
+                     "faster).\nSuggestion: one step (%d MHz) below the step with the best bandwidth - never the start itself. Only the memory "
+                     "clock is changed: never the power limit, the voltage or the core clock, and not the memory timings. It starts at the "
+                     "value the card has now: SRS cannot read the factory memory clock.\nFinal check: %s.\nAt most about %d minute%s of full "
+                     "load; a step stops at the temperature limit, %s. The card ends on the values it has now (%s).",
+                     sv(S->ax, v1, sizeof v1, vals[0]), sv(S->ax, v2, sizeof v2, vals[n - 1]), c.step, n, c.seconds, c.step, fin, mins,
+                     mins == 1 ? "" : "s", tl, sv(S->ax, v4, sizeof v4, g->mclk_max_mhz));
+        else if (S->ax == BS_AX_CLOCK) {
             char pz[300] = "";
             if (vals[n - 1] > b.suggest_floor)
                 snprintf(pz, sizeof pz, "\nThe search PAUSES at the suggested cap (%s) and goes past it only if you then type %d (its last value). "
@@ -256,7 +277,8 @@ static void refresh(sgui *S)
     g = S->idx >= 0 ? &st->gpu[S->idx] : NULL;
     if (g) snprintf(S->pci, sizeof S->pci, "%s", g->pci);
     if (g) { char v[24]; snprintf(t, sizeof t, "%s  (%s, PCI %s)  -  %s now %s", g->name, g->card, g->pci, S->A->what,
-                                   sv(S->ax, v, sizeof v, S->ax == BS_AX_CLOCK ? g->sclk_off_mhz : S->ax == BS_AX_POWER ? g->cap_w : g->vo_mv)); }
+                                   sv(S->ax, v, sizeof v, S->ax == BS_AX_CLOCK ? g->sclk_off_mhz : S->ax == BS_AX_POWER ? g->cap_w :
+                                                          S->ax == BS_AX_VRAM ? g->mclk_max_mhz : g->vo_mv)); }
     else snprintf(t, sizeof t, "%s", st->testmode ? "Test mode: the real graphics card is not read" : "No graphics card found");
     gtk_label_set_text(GTK_LABEL(S->card), t);
     if (g && gtr_crash_get(g->pci, S->ax, &cv, when, sizeof when, &ended)) {
@@ -313,6 +335,17 @@ static void refresh(sgui *S)
             S->ranged = 1;
             gtk_spin_button_set_value(GTK_SPIN_BUTTON(S->o_start), top);
             gtk_spin_button_set_value(GTK_SPIN_BUTTON(S->o_to), g->cap_min_w);
+        }
+    } else if (g && S->ax == BS_AX_VRAM && g->r_mclk[0] != GTN_NONE && g->r_mclk[1] != GTN_NONE && g->mclk_max_mhz != GTN_NONE && !S->following) {
+        int lo = g->r_mclk[0], hi = g->r_mclk[1];   /* the driver's range; the start from the card's present memory clock */
+        if (g->mclk_min_mhz != GTN_NONE && g->mclk_min_mhz > lo) lo = g->mclk_min_mhz;
+        if (lo > hi) lo = hi;
+        gtk_spin_button_set_range(GTK_SPIN_BUTTON(S->o_to), lo, hi);
+        gtk_spin_button_set_range(GTK_SPIN_BUTTON(S->o_start), lo, hi);
+        if (!S->ranged) {
+            S->ranged = 1;
+            gtk_spin_button_set_value(GTK_SPIN_BUTTON(S->o_start), g->mclk_max_mhz >= lo && g->mclk_max_mhz <= hi ? g->mclk_max_mhz : lo);
+            gtk_spin_button_set_value(GTK_SPIN_BUTTON(S->o_to), hi);
         }
     } else
     if (S->ax == BS_AX_VOLTAGE && g && g->r_vo[0] != GTN_NONE && !S->following) {   /* the Last value never offers more than the service and the driver allow */
@@ -372,7 +405,8 @@ static void row_text(sgui *S, const bs_event *e, const char *res)
     if (e->seconds > 0 || e->kind == BSE_RESULT || e->kind == BSE_FINAL_RESULT) snprintf(secs, sizeof secs, "%d s", e->seconds);
     if (e->hot_c != BS_NONE) snprintf(hot, sizeof hot, "%d C", e->hot_c);
     if (e->power_w != BS_NONE) snprintf(pw, sizeof pw, "%d W", e->power_w);
-    if (e->gflops >= 0) snprintf(sp, sizeof sp, "%.0f GFLOPS", e->gflops);
+    if (S->ax == BS_AX_VRAM) { if (e->bw > 0) snprintf(sp, sizeof sp, "%.1f GB/s", e->bw); }   /* (3.0 phase 9: the bandwidth) */
+    else if (e->gflops >= 0) snprintf(sp, sizeof sp, "%.0f GFLOPS", e->gflops);
     gtk_list_store_set(S->steps, &S->cur, SC_VALUE, sv(S->ax, v, sizeof v, e->value), SC_RESULT, res, -1);
     if (secs[0]) gtk_list_store_set(S->steps, &S->cur, SC_SECONDS, secs, -1);
     if (hot[0]) gtk_list_store_set(S->steps, &S->cur, SC_HOT, hot, -1);
@@ -417,6 +451,7 @@ static void on_event(sgui *S, const bs_event *e)
         gtk_list_store_clear(S->steps);
         S->have_cur = 0;
         S->npt = 0;
+        S->nhill = 0;
         S->total = e->total;
         snprintf(t, sizeof t, "Search started: %d values, %d s each.", e->total, e->seconds);
         gtk_label_set_text(GTK_LABEL(S->status), t);
@@ -434,7 +469,7 @@ static void on_event(sgui *S, const bs_event *e)
         gtk_label_set_text(GTK_LABEL(S->status), t);
         break;
     case BSE_SAMPLE:
-        if (S->npt < SG_MAXPT) { S->pt_t[S->npt] = e->t_s; S->pt_g[S->npt] = e->gflops; S->pt_v[S->npt] = e->value; S->npt++; }
+        if (S->npt < SG_MAXPT) { S->pt_t[S->npt] = e->t_s; S->pt_g[S->npt] = S->ax == BS_AX_VRAM ? e->bw : e->gflops; S->pt_v[S->npt] = e->value; S->npt++; }
         if (S->have_cur) {
             char res[40];
             snprintf(res, sizeof res, "running: %.0f s of %d", e->step_t_s < 0 ? 0 : e->step_t_s, S->seconds);
@@ -446,13 +481,21 @@ static void on_event(sgui *S, const bs_event *e)
         char res[200];
         snprintf(res, sizeof res, "%s%s", e->kind == BSE_FINAL_RESULT ? "final check: " : "",
                  e->verdict == BSV_PASS ? "passed" : e->verdict == BSV_LIMIT ? "refused (a limit)" : e->verdict == BSV_FAIL ? bs_failure_words(e->failure) : bs_failure_words(e->failure));
-        if (e->verdict == BSV_FAIL && !strcmp(e->failure, "speed-drop")) snprintf(res, sizeof res, "ENDS HERE: %s", bs_failure_words(e->failure));
+        if (e->verdict == BSV_FAIL && (!strcmp(e->failure, "speed-drop") || !strcmp(e->failure, "bandwidth-flat") || !strcmp(e->failure, "bandwidth-fell")))
+            snprintf(res, sizeof res, "ENDS HERE: %s", bs_failure_words(e->failure));
         else
         if (e->verdict == BSV_FAIL) { char up[200]; snprintf(up, sizeof up, "FAILED: %s", res); snprintf(res, sizeof res, "%s", up); }
         if (e->verdict == BSV_PASS && e->kind == BSE_RESULT && S->ax == BS_AX_POWER && e->watts > 0 && e->gflops > 0)
             snprintf(res, sizeof res, "passed: %.3f GFLOPS/W", e->gflops / e->watts);   /* (the draw is in the Power column: the
                                                                                            row stays narrow enough for Speed) */
         if (S->have_cur) row_text(S, e, res);
+        if (S->ax == BS_AX_VRAM && e->kind == BSE_RESULT && e->bw > 0 && S->nhill < BS_MAX_STEPS) {   /* the hill: one point per step */
+            S->hill_v[S->nhill] = e->value;
+            S->hill_bw[S->nhill] = e->bw;
+            S->hill_ok[S->nhill] = e->verdict == BSV_PASS;
+            S->nhill++;
+            gtk_widget_queue_draw(S->plot);
+        }
         break; }
     case BSE_WAIT:
         snprintf(t, sizeof t, "Waiting until both reset watches were quiet for %d s (nothing is written meanwhile)...", e->seconds);
@@ -503,6 +546,15 @@ static void on_event(sgui *S, const bs_event *e)
                      "power limit %s, Apply. SRS never suggests more power.", sv(S->ax, v, sizeof v, e->suggestion),
                      e->checked ? "checked by the final check" : "NOT checked", w ? w + 3 : "", e->checked ? "" : " (only when checked)",
                      sv(S->ax, v2, sizeof v2, e->suggestion));
+        } else if (e->have_suggestion && S->ax == BS_AX_VRAM) {
+            int k, best = -1;
+            char bb[80] = "";
+            for (k = 0; k < S->nhill; k++) if (S->hill_ok[k] && (best < 0 || S->hill_bw[k] > S->hill_bw[best])) best = k;
+            if (best >= 0) snprintf(bb, sizeof bb, " Best bandwidth: %.1f GB/s at %s.", S->hill_bw[best], sv(S->ax, v2, sizeof v2, S->hill_v[best]));
+            snprintf(t, sizeof t, "Suggested: memory clock %s (%s), one step below the step with the best bandwidth.%s\nSRS keeps this result: on "
+                     "the Profiles page, Import a search result... saves it as a profile (only this value), which you can apply, use at "
+                     "start-up%s or save for LACT. To try it now: Try a setting, video memory speed %s, Apply.", sv(S->ax, v, sizeof v, e->suggestion),
+                     e->checked ? "checked by the final check" : "NOT checked", bb, e->checked ? "" : " (only when checked)", sv(S->ax, v, sizeof v, e->suggestion));
         } else if (e->have_suggestion && S->ax == BS_AX_CLOCK)
             snprintf(t, sizeof t, "Suggested: %s (%s). Highest value that passed: %s.%s\nSRS keeps this result: on the Profiles page, Import a search "
                      "result... saves it as a profile (only this value), which you can apply%s. To try it now: Try a setting, core clock offset "
@@ -666,6 +718,47 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer d)
     pw = a.width - x0 - 70;
     ph = a.height - y0 - 26;
     if (pw < 20 || ph < 20) return FALSE;
+    if (S->ax == BS_AX_VRAM) {   /* 3.0 phase 9: the bandwidth at each memory clock - the hill (design 4.6) */
+        double bmin = 0, bmax = 1;
+        int hmin = 0, hmax = 0, best = -1;
+        for (i = 0; i < S->nhill; i++) {
+            if (!i || S->hill_v[i] < hmin) hmin = S->hill_v[i];
+            if (!i || S->hill_v[i] > hmax) hmax = S->hill_v[i];
+            if (!i || S->hill_bw[i] < bmin) bmin = S->hill_bw[i];
+            if (S->hill_bw[i] > bmax) bmax = S->hill_bw[i];
+            if (S->hill_ok[i] && (best < 0 || S->hill_bw[i] > S->hill_bw[best])) best = i;
+        }
+        if (hmin == hmax) hmax = hmin + 25;
+        bmin *= 0.97;   /* (a little room under the lowest point: the differences are a few percent) */
+        if (bmax <= bmin) bmax = bmin + 1;
+        cairo_set_line_width(cr, 1);
+        cairo_set_source_rgba(cr, fg.red, fg.green, fg.blue, 0.4);
+        cairo_rectangle(cr, x0, y0, pw, ph);
+        cairo_stroke(cr);
+        cairo_set_source_rgba(cr, fg.red, fg.green, fg.blue, 0.9);
+        cairo_set_font_size(cr, 11);
+        snprintf(t, sizeof t, "%.0f GB/s", bmax); cairo_move_to(cr, 4, y0 + 10); cairo_show_text(cr, t);
+        snprintf(t, sizeof t, "%.0f GB/s", bmin); cairo_move_to(cr, 4, y0 + ph); cairo_show_text(cr, t);
+        snprintf(t, sizeof t, "%d MHz", hmax); cairo_move_to(cr, x0 + pw + 4, y0 + ph); cairo_show_text(cr, t);
+        snprintf(t, sizeof t, "%d MHz", hmin); cairo_move_to(cr, x0, y0 + ph + 16); cairo_show_text(cr, t);
+        cairo_move_to(cr, x0 + 70, y0 + ph + 16);
+        cairo_show_text(cr, S->nhill ? "bandwidth at each memory clock (blue: passed, red: ended the search)" : "the bandwidth of each step appears here");
+        if (!S->nhill) return FALSE;
+        cairo_set_line_width(cr, 2);
+        cairo_set_source_rgb(cr, 0.15, 0.45, 0.85);
+        for (i = 0; i < S->nhill; i++) {
+            double x = x0 + pw * (S->hill_v[i] - hmin) / (double)(hmax - hmin), y = y0 + ph * (1 - (S->hill_bw[i] - bmin) / (bmax - bmin));
+            if (!i) cairo_move_to(cr, x, y); else cairo_line_to(cr, x, y);
+        }
+        cairo_stroke(cr);
+        for (i = 0; i < S->nhill; i++) {
+            double x = x0 + pw * (S->hill_v[i] - hmin) / (double)(hmax - hmin), y = y0 + ph * (1 - (S->hill_bw[i] - bmin) / (bmax - bmin));
+            if (S->hill_ok[i]) cairo_set_source_rgb(cr, 0.15, 0.45, 0.85); else cairo_set_source_rgb(cr, 0.85, 0.15, 0.10);
+            cairo_arc(cr, x, y, i == best ? 5 : 3.5, 0, 6.2832);
+            cairo_fill(cr);
+        }
+        return FALSE;
+    }
     for (i = 0; i < S->npt; i++) {
         if (S->pt_t[i] > tmax) tmax = S->pt_t[i];
         if (S->pt_g[i] > gmax) gmax = S->pt_g[i];
@@ -1129,7 +1222,8 @@ GtkWidget *gtune_search_new(GtkWidget *tool, int axis)
     static const char *const tg[BS_AX_N][6] = {   /* the tab's test dump names buttons by these */
         { "!search-forget", "!search-saved", "!search-start", "!search-stop", "!search-history", "!search-pause" },
         { "!overclock-forget", "!overclock-saved", "!overclock-start", "!overclock-stop", "!overclock-history", "!overclock-pause" },
-        { "!efficiency-forget", "!efficiency-saved", "!efficiency-start", "!efficiency-stop", "!efficiency-history", "!efficiency-pause" } };
+        { "!efficiency-forget", "!efficiency-saved", "!efficiency-start", "!efficiency-stop", "!efficiency-history", "!efficiency-pause" },
+        { "!vram-forget", "!vram-saved", "!vram-start", "!vram-stop", "!vram-history", "!vram-pause" } };
     GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL), *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8), *l, *h, *fr, *grid, *ex, *tv, *s2;
     static const char *const scols[SC_N] = { "Value", "Result", "Seconds", "Hottest", "Power", "Speed" };
     static const char *const hcols[HC_N] = { "Started", "Card", "Range", "Result" };
@@ -1148,7 +1242,7 @@ GtkWidget *gtune_search_new(GtkWidget *tool, int axis)
     S->page = sw;
     g_object_set_data(G_OBJECT(sw), "sgui", S);
     /* MNEMONIC-MENU: benchmarks-page (no Alt+letters on this page: the tab bar and the launchers use the free ones) */
-    {   /* the page's own name (its tab is short: "Safe undervolt", "Safe overclock", "Best efficiency") */
+    {   /* the page's own name (its tab is short: "Safe undervolt", "Safe overclock", "Best efficiency", "Best VRAM speed") */
         char *mk = g_markup_printf_escaped("<big><b>%s</b></big>", S->A->title);
         l = lbl(NULL, 0);
         gtk_label_set_markup(GTK_LABEL(l), mk);
@@ -1175,7 +1269,9 @@ GtkWidget *gtune_search_new(GtkWidget *tool, int axis)
     gtk_box_pack_start(GTK_BOX(h), s2, TRUE, TRUE, 0);
     S->plot = gtk_drawing_area_new();
     gtk_widget_set_size_request(S->plot, 420, 220);
-    gtk_widget_set_tooltip_text(S->plot, "The value under test (orange) and GPU Burnin's speed (blue) over the time of the search.");
+    gtk_widget_set_tooltip_text(S->plot, S->ax == BS_AX_VRAM ? "The bandwidth at each memory clock tested: it should keep rising. Where it stops "
+                                         "rising or falls, the memory re-sends data instead of getting faster, and the search ends." :
+                                         "The value under test (orange) and GPU Burnin's speed (blue) over the time of the search.");
     g_signal_connect(S->plot, "draw", G_CALLBACK(on_draw), S);
     gtk_box_pack_start(GTK_BOX(h), S->plot, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(S->runbox), h, FALSE, FALSE, 0);
@@ -1187,6 +1283,14 @@ GtkWidget *gtune_search_new(GtkWidget *tool, int axis)
                 "first value above the suggested cap (+500 MHz) the search pauses and asks you to type a number; without it, it ends "
                 "there. Every value goes through SRS's GPU service and all its checks. Only the clock offset is changed: never the power "
                 "limit, never the voltage, never the fans. At the end the card is back on the values it had when the search began.", 1);
+    else if (S->ax == BS_AX_VRAM)
+        l = lbl("SRS raises the card's highest memory clock step by step. At every step GPU Burnin fills most of the free video memory with "
+                "changing patterns, reads every value back and compares it, and then measures the bandwidth. A wrong value ends the search. "
+                "Graphics memory re-sends data that arrived wrong without saying so: memory clocked too fast often shows no wrong value "
+                "at all and only gets slower. So the search also ends when the bandwidth stops rising, and suggests one step below the "
+                "step with the best bandwidth. Every value goes through SRS's GPU service and all its checks. Only the memory clock is "
+                "changed: never the power limit, the voltage or the core clock, and not the memory timings. At the end the card is back "
+                "on the values it had when the search began.", 1);
     else if (S->ax == BS_AX_POWER)
         l = lbl("SRS tries a few LOWER power limits - never one above the limit the card has now, and never one above its factory limit - "
                 "and loads the card with GPU Burnin at each. It measures the speed and the power the card draws, and suggests the limit "
@@ -1239,15 +1343,21 @@ GtkWidget *gtune_search_new(GtkWidget *tool, int axis)
     } else if (S->ax == BS_AX_POWER) {
         S->o_start = sp(1, 2000, 5, 1, "The first (highest) power limit tested: never above the limit the card has now, never above its factory limit.");
         S->o_to = sp(1, 2000, 5, 1, "The last (lowest) power limit tested: not below the card's own lowest power limit.");
+    } else if (S->ax == BS_AX_VRAM) {
+        S->o_start = sp(1, 5000, 25, 1, "The first memory clock tested: the one the card has now. SRS cannot read the factory memory clock; if "
+                                        "another program raised it, go back to factory settings first.");
+        S->o_to = sp(1, 5000, 25, 1, "The last memory clock the search may reach: at most the driver's highest.");
     } else {
     S->o_start = sp(-100, 0, 10, 0, "The first value tested (0 = factory).");
     S->o_to = sp(-110, 0, 10, -110, "The last value tested. Never past the suggested floor here (-110 mV); a deeper search needs the command line and the administrator's floor.");
     }
     gtk_grid_attach(GTK_GRID(grid), lbl("Seconds per step", 0), 0, 0, 1, 1); gtk_grid_attach(GTK_GRID(grid), S->o_secs, 1, 0, 1, 1);
     gtk_grid_attach(GTK_GRID(grid), lbl("Final check (minutes)", 0), 0, 1, 1, 1); gtk_grid_attach(GTK_GRID(grid), S->o_final, 1, 1, 1, 1);
-    gtk_grid_attach(GTK_GRID(grid), lbl(S->ax == BS_AX_CLOCK ? "First value (MHz)" : S->ax == BS_AX_POWER ? "First power limit (W)" : "First value (mV)", 0), 0, 2, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), lbl(S->ax == BS_AX_CLOCK ? "First value (MHz)" : S->ax == BS_AX_POWER ? "First power limit (W)" :
+                                        S->ax == BS_AX_VRAM ? "First memory clock (MHz)" : "First value (mV)", 0), 0, 2, 1, 1);
     gtk_grid_attach(GTK_GRID(grid), S->o_start, 1, 2, 1, 1);
-    gtk_grid_attach(GTK_GRID(grid), lbl(S->ax == BS_AX_CLOCK ? "Last value (MHz)" : S->ax == BS_AX_POWER ? "Last power limit (W)" : "Last value (mV)", 0), 0, 3, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), lbl(S->ax == BS_AX_CLOCK ? "Last value (MHz)" : S->ax == BS_AX_POWER ? "Last power limit (W)" :
+                                        S->ax == BS_AX_VRAM ? "Last memory clock (MHz)" : "Last value (mV)", 0), 0, 3, 1, 1);
     gtk_grid_attach(GTK_GRID(grid), S->o_to, 1, 3, 1, 1);
     gtk_container_add(GTK_CONTAINER(ex), grid);
     gtk_box_pack_start(GTK_BOX(v), ex, FALSE, FALSE, 0);

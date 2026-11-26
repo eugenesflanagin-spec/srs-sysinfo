@@ -406,6 +406,45 @@ has "$TMP/e3" "status: The search has ended. The card is back on the values it h
     && ok "only the power limit was written, never above 304 W; no OverDrive line" || bad "writes: $(cut -f1,2 "$LOG" | paste -sd' ')"
 
 
+echo "== Find best VRAM speed: its page, its run and its bandwidth curve (3.0)"
+: >"$LOG"; printf '1258 bw 600\n1283 bw 612\n1308 bw 625\n1333 bw 610\n' >| "$TMP/plan"
+cat >"$TMP/script-vram" <<EOF
+show
+dump
+set seconds 1
+set final-seconds 2
+set to 1358
+dump
+shot $SHOTS/burner-vram.png
+tick
+click start
+dialog
+dialog-press ok
+wait-end
+dump
+shot $SHOTS/burner-vram-result.png
+quit
+EOF
+SRS_TEST_SEARCH_PAGE=vram gui vram
+L=$TMP/gui-vram.log
+sect "$L" 2 >"$TMP/v1"
+has "$TMP/v1" "memory clock now 1258 MHz" "the VRAM page names the card's memory clock"
+sect "$L" 6 >"$TMP/v2"
+has "$TMP/v2" "Memory clocks: 1258 MHz to 1358 MHz in 25 MHz steps (5 steps)" "the numbers: from the card's present memory clock, up in 25 MHz steps"
+has "$TMP/v2" "never the power limit, the voltage or the core clock" "only the memory clock is changed"
+has "$TMP/v2" "one step (25 MHz) below the step with the best bandwidth" "the suggestion: one step below the best"
+sect "$L" 10 >"$TMP/v3"
+has "$TMP/v3" "Silent errors." "the start dialog has the VRAM search's own warning (silent errors)"
+has "$TMP/v3" "ONLY the memory clock" "  ... and says it changes only the memory clock"
+sect "$L" 13 >"$TMP/v4"
+has "$TMP/v4" "row: 1333 MHz | ENDS HERE: the bandwidth fell (no wrong values)" "NO ERRORS BUT FALLING BANDWIDTH: the table says the step at 1333 MHz ended the search"
+has "$TMP/v4" "610.0 GB/s" "  ... with its bandwidth in the table"
+has "$TMP/v4" "Suggested: memory clock 1283 MHz (checked by the final check), one step below the step with the best bandwidth. Best bandwidth: 625.0 GB/s at 1308 MHz." "the result: 1283 MHz, checked, one step below the best (625 GB/s at 1308 MHz)"
+has "$TMP/v4" "status: The search has ended. The card is back on the values it had when the search began." "the card is back"
+[ "$(cut -f2 "$LOG" | grep '^m 1 ' | cut -d' ' -f3 | paste -sd' ')" = "1258 1283 1308 1333 1308 1283 1258" ] && ! cut -f2 "$LOG" | grep -qvE '^(m 1 [0-9]+|c)$' && ! grep -q 'power1_cap\|BLOCKED' "$LOG" \
+    && ok "only the memory clock was written (1258 .. 1333, back to 1308, the final check at 1283, back to 1258); no power limit, voltage or core clock" || bad "writes: $(cut -f1,2 "$LOG" | paste -sd' ')"
+
+
 echo "== triple check: a search started from the command line while the page is open; another search's page; two windows; a kill during the pause"
 RUNS=$XDG_STATE_HOME/srs/burner-runs
 : >"$LOG"; printf '' >| "$TMP/plan"
@@ -460,8 +499,8 @@ for i in $(seq 1 150); do python3 -I "$HERE/burnerd-client.py" ask "$SOCK" '{"me
     python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["result"]["session"] is None else 1)' "$TMP/st.json" 2>/dev/null && break; sleep 0.2; done
 nice -n 19 "$SRS" burner search forget-crash --yes >/dev/null 2>&1
 kill "$XPID" 2>/dev/null; wait "$XPID" 2>/dev/null; XPID=   # (waited for: 3.0 triple check)
-n=0; for f in burner-overclock burner-overclock-pause burner-overclock-result burner-efficiency burner-efficiency-result; do [ -s "$SHOTS/$f.png" ] && n=$((n + 1)) || bad "screenshot $f.png missing"; done
-[ $n = 5 ] && ok "5 screenshots of the two new pages drawn"
+n=0; for f in burner-overclock burner-overclock-pause burner-overclock-result burner-efficiency burner-efficiency-result burner-vram burner-vram-result; do [ -s "$SHOTS/$f.png" ] && n=$((n + 1)) || bad "screenshot $f.png missing"; done
+[ $n = 7 ] && ok "7 screenshots of the overclock, efficiency and VRAM pages drawn"
 n=0; for f in burner-search burner-search-warning burner-search-running burner-search-result burner-search-crash; do [ -s "$SHOTS/$f.png" ] && n=$((n + 1)) || bad "screenshot $f.png missing"; done
 [ $n = 5 ] && ok "5 screenshots drawn"
 if command -v tesseract >/dev/null; then
