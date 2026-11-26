@@ -1772,7 +1772,8 @@ started (bad option, not confirmed, back end not installed, no device, Stress & 
 
 **The VRAM pattern load (`--load vram`, 3.0).** Most of the free video memory is filled with changing patterns
 (an address hash, its inverse, a checkerboard, a walking one) in parts of up to 512 MiB: 70 % of what the driver
-reports free (Vulkan's memory budget), or half of the video memory when it reports nothing; on a software renderer
+reports free (Vulkan's memory budget), or half of the video memory when it reports no free figure (a driver that reports none free: the run does not start,
+exit 12); on a software renderer
 a fixed 32 MiB of the PC's memory. In pieces of about 20 ms each part is read back - **every value is compared with
 what was written there the pass before; one wrong value is an error and the run FAILS** (exit 11 with `--json`) -
 and gets the next pattern. The last fifth of the run (0.2 to 5 s) is the **bandwidth probe**: seven copies of a

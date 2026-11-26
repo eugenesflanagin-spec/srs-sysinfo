@@ -1937,7 +1937,7 @@ what was tried; in short, not tried on real hardware so far:
 - SRS Burner's **Find best VRAM speed** (`burner search vram`, 3.0): tested only on a made-up card with a stand-in for
   GPU Burnin that reports made-up bandwidths (also "no wrong values but falling bandwidth", which it judges a
   failure); it has **never searched a real graphics card**. GPU Burnin's **VRAM pattern** load (`gpu-burn --load
-  vram`) ran only on a software renderer (lavapipe, 32 MiB of the PC's memory): one clean run and one with three
+  vram`) ran only on a software renderer (lavapipe, 32 MiB of the PC's memory): two clean runs and one with three
   wrong values put in on purpose, which it found. Still to be checked on a real card: how much video memory it
   fills and how long a pass takes, whether the bandwidth readings are steady enough for a 25 MHz step to show (if
   not, the search ends early, never late), and the memory error counters on a card that has them.

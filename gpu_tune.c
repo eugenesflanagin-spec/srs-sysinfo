@@ -1016,7 +1016,7 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
         }
         if (!g->svc) so_note(o, "SRS's GPU service has no controls for this card.");
         if (strcmp(sv->mode, "tuning") && sv->locked[0]) { so_t(o, C_ORANGE, sv->locked); so_par(o); }
-        so_note(o, "Find a safe undervolt, Find a safe overclock, Find best efficiency and profiles are on the SRS Burner tab. The search for the best memory speed comes in a later SRS 3.0 build, through this service.");
+        so_note(o, "Find a safe undervolt, Find a safe overclock, Find best efficiency, Find best VRAM speed and profiles are on the SRS Burner tab, and every change they make goes through this service.");
     }
     so_par(o);
 }

@@ -734,7 +734,7 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   SRS Burner tab (**VRAM speed**), a new command `sysreport-search burner search vram`, and a new GPU Burnin load,
   `gpu-burn --load vram`.
   - **GPU Burnin's VRAM pattern load (checked).** Most of the free video memory (70 % of what the driver reports
-    free, or half of the video memory when it reports nothing) is filled with changing patterns - an address hash,
+    free, or half of the video memory when it reports no free figure; a driver that reports none free is refused) is filled with changing patterns - an address hash,
     its inverse, a checkerboard, a walking one - part by part. Every value is read back and compared with what was
     written there the pass before; **one wrong value fails the run**, like the matrix load's wrong results (exit 11
     with `--json`). At the end a **bandwidth probe** copies a 256 MiB buffer inside video memory seven times (each
@@ -776,8 +776,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   - **Tested on a made-up card and a software renderer only.** Every search ran against the GPU service's test
     build on a made-up card, with a stand-in for GPU Burnin that loads nothing and reports the bandwidths the test
     asks for (also "no wrong values but falling bandwidth", which is judged a failure). GPU Burnin's VRAM pattern
-    load itself ran only on Mesa's software renderer (lavapipe, 32 MiB of the PC's memory): one clean run and one
-    with three wrong values put into the memory on purpose, which it found. **No real graphics card was loaded or
+    load itself ran only on Mesa's software renderer (lavapipe, 32 MiB of the PC's memory): two clean runs (one
+    with the search's own options) and one with three wrong values put into the memory on purpose, which it found. **No real graphics card was loaded or
     changed.** Still to be checked on a real card: the fill size and the time a pass takes, whether the bandwidth
     probe is steady enough that a 25 MHz step shows as a rise (if not, the search ends early, never late), how far
     a real card's memory clock goes, and the memory error counters on a card that has them. Other AMD generations,

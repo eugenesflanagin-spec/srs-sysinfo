@@ -313,7 +313,7 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     can fail) and one short run of the real GPU Burnin on lavapipe (a CPU renderer); it has **never searched a real
     card** yet. **Find a safe overclock**, **Find best efficiency** and **Find best VRAM speed** (3.0) were tested the
 same way on a made-up card (no real GPU Burnin in their searches); GPU Burnin's **VRAM pattern load** (3.0) ran only
-on lavapipe (32 MiB of the PC's memory: one clean run, and one with three wrong values put in on purpose, which it
+on lavapipe (32 MiB of the PC's memory: two clean runs, and one with three wrong values put in on purpose, which it
 found); none has touched a real card yet. The 2.6 GPU Compute comparison speed-ups were measured on that one RX 9070 XT (one
     10 s run before and one after, numbers above and in EVIDENCE.md); other GPUs were not measured. GPU Burnin ends by itself on a
     driver error, a GPU that stops answering, a piece of work that takes far too long, or a

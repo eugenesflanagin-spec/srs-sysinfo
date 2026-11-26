@@ -2404,7 +2404,8 @@ static void prof_print(const bpf_profile *p, const char *startup)
     printf("  Tier        %s\n", bpf_tier_label(p->tier));
     printf("  Checked     %s\n", p->checked ? p->checked_by : p->checked_by[0] ? p->checked_by : "not checked");
     if (p->source[0]) printf("  Made from   %s%s%s\n", !strcmp(p->source, "search") ? (p->v[BPV_SCLK] != BPF_NONE ? "a Find a safe overclock result" :
-                             p->v[BPV_POWER] != BPF_NONE ? "a Find best efficiency result" : "a Find a safe undervolt result") : !strcmp(p->source, "card") ? "the card's values" :
+                             p->v[BPV_POWER] != BPF_NONE ? "a Find best efficiency result" : p->v[BPV_MCLK] != BPF_NONE ? "a Find best VRAM speed result" :
+                             "a Find a safe undervolt result") : !strcmp(p->source, "card") ? "the card's values" :
                              !strcmp(p->source, "tux-burner") ? "a Tux Burner profile (imported)" : !strcmp(p->source, "typed") ? "values typed by hand" : p->source,
                              p->created[0] ? ", " : "", p->created);
     if (p->checked) {   /* 3.0 phase 8 triple check: what "checked" holds for */

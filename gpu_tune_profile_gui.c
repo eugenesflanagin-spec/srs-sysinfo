@@ -421,10 +421,10 @@ static void on_result(GtkButton *b, gpointer d)
         }
         closedir(dd);
     }
-    if (!n) { say(P, 0, "No search result is kept yet (a search - Find a safe undervolt, Find a safe overclock, Find best efficiency - keeps one when it has a suggestion)."); return; }
+    if (!n) { say(P, 0, "No search result is kept yet (a search - Find a safe undervolt, Find a safe overclock, Find best efficiency, Find best VRAM speed - keeps one when it has a suggestion)."); return; }
     qsort(names, (size_t)n, sizeof names[0], cmp_desc);
     dl = dlg_new(P, "Import a search result", "Save as profile", 0, &box);
-    dpar(box, "", "A search result (Find a safe undervolt, Find a safe overclock, Find best efficiency) becomes a profile. It sets ONLY the value the search found: the other values the card had "
+    dpar(box, "", "A search result (Find a safe undervolt, Find a safe overclock, Find best efficiency, Find best VRAM speed) becomes a profile. It sets ONLY the value the search found: the other values the card had "
                   "during the search are not part of it. Nothing on the card changes.", 0);
     R.cb = gtk_combo_box_text_new();
     for (i = 0; i < n; i++) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(R.cb), names[i]);
@@ -1015,7 +1015,7 @@ GtkWidget *gtune_profiles_new(GtkWidget *tool)
     h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     P->b_apply = btn(h, "Apply...", "Stage this profile's values on Try a setting and open its Apply dialog: every warning and typed confirmation; nothing is sent before Apply there.", G_CALLBACK(on_apply), P, "!profile-apply");
     P->b_save = btn(h, "Save current values as...", "A new profile from the card's values now (not checked).", G_CALLBACK(on_save), P, "!profile-save");
-    P->b_result = btn(h, "Import a search result...", "A search result (undervolt, overclock or efficiency) becomes a profile: only the value the search found.", G_CALLBACK(on_result), P, "!profile-result");
+    P->b_result = btn(h, "Import a search result...", "A search result (undervolt, overclock, efficiency or VRAM speed) becomes a profile: only the value the search found.", G_CALLBACK(on_result), P, "!profile-result");
     P->b_rename = btn(h, "Rename...", "Give the profile another name.", G_CALLBACK(on_rename), P, "!profile-rename");
     P->tier = gtk_combo_box_text_new();
     for (i = BPT_NONE; i <= BPT_PERFORMANCE; i++) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(P->tier), i == BPT_NONE ? "No tier" : bpf_tier_label(i));

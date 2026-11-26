@@ -1011,7 +1011,7 @@ comparable with 2.3.
 
 **VRAM pattern (checked), 3.0.** A second load, for the graphics card's memory: `sysreport-search gpu-burn --load
 vram` (Vulkan only; in the window it is the test each step of SRS Burner's *Find best VRAM speed* runs). Most of the
-free video memory - 70 % of what the driver reports free, or half of the video memory when it reports nothing - is
+free video memory - 70 % of what the driver reports free, or half of the video memory when it reports no free figure (none free: it does not start) - is
 filled with changing patterns (an address hash, its inverse, a checkerboard, a walking one). Part by part, every
 value is read back and compared with what was written there the pass before, and the part gets the next pattern.
 **One wrong value is an error: 0 wrong values = PASS.** At the end a **bandwidth probe** copies a 256 MiB buffer

@@ -3584,7 +3584,7 @@ wrong values but falling bandwidth", which it judges a failure); it has
 <strong>never searched a real graphics card</strong>. GPU Burnin's
 <strong>VRAM pattern</strong> load (<code>gpu-burn --load vram</code>)
 ran only on a software renderer (lavapipe, 32 MiB of the PC's memory):
-one clean run and one with three wrong values put in on purpose, which
+two clean runs and one with three wrong values put in on purpose, which
 it found. Still to be checked on a real card: how much video memory it
 fills and how long a pass takes, whether the bandwidth readings are
 steady enough for a 25 MHz step to show (if not, the search ends early,
@@ -35523,19 +35523,20 @@ graphics card's memory:
 <code>sysreport-search gpu-burn --load vram</code> (Vulkan only; in the
 window it is the test each step of SRS Burner's <em>Find best VRAM
 speed</em> runs). Most of the free video memory - 70 % of what the
-driver reports free, or half of the video memory when it reports nothing
-- is filled with changing patterns (an address hash, its inverse, a
-checkerboard, a walking one). Part by part, every value is read back and
-compared with what was written there the pass before, and the part gets
-the next pattern. <strong>One wrong value is an error: 0 wrong values =
-PASS.</strong> At the end a <strong>bandwidth probe</strong> copies a
-256 MiB buffer inside video memory seven times (each copy checked) and
-reports the median in GB/s. Graphics memory re-sends data that arrived
-wrong without an error message, so memory clocked too fast can pass with
-0 wrong values and only get slower: compare the bandwidth between memory
-clocks (on the same SRS build and driver). It needs the memory it fills:
-other programs that use video memory meanwhile can become slow or fail.
-Its report shows the fill, the wrong values, the pattern speed and the
+driver reports free, or half of the video memory when it reports no free
+figure (none free: it does not start) - is filled with changing patterns
+(an address hash, its inverse, a checkerboard, a walking one). Part by
+part, every value is read back and compared with what was written there
+the pass before, and the part gets the next pattern. <strong>One wrong
+value is an error: 0 wrong values = PASS.</strong> At the end a
+<strong>bandwidth probe</strong> copies a 256 MiB buffer inside video
+memory seven times (each copy checked) and reports the median in GB/s.
+Graphics memory re-sends data that arrived wrong without an error
+message, so memory clocked too fast can pass with 0 wrong values and
+only get slower: compare the bandwidth between memory clocks (on the
+same SRS build and driver). It needs the memory it fills: other programs
+that use video memory meanwhile can become slow or fail. Its report
+shows the fill, the wrong values, the pattern speed and the
 bandwidth.</p>
 <p>The optional NVIDIA CUDA toolkit: <strong>Options -&gt; NVIDIA CUDA
 toolkit for GPU tests...</strong> or
@@ -42757,8 +42758,9 @@ end not installed, no device, Stress &amp; Burnin running).</p>
 3.0).</strong> Most of the free video memory is filled with changing
 patterns (an address hash, its inverse, a checkerboard, a walking one)
 in parts of up to 512 MiB: 70 % of what the driver reports free
-(Vulkan's memory budget), or half of the video memory when it reports
-nothing; on a software renderer a fixed 32 MiB of the PC's memory. In
+(Vulkan's memory budget), or half of the video memory when it reports no
+free figure (a driver that reports none free: the run does not start,
+exit 12); on a software renderer a fixed 32 MiB of the PC's memory. In
 pieces of about 20 ms each part is read back - <strong>every value is
 compared with what was written there the pass before; one wrong value is
 an error and the run FAILS</strong> (exit 11 with <code>--json</code>) -
