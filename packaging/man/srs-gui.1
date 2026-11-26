@@ -259,8 +259,9 @@ speed; their tabs are Undervolt, Overclock, Efficiency, VRAM speed): each search
 and GPU Burnin's messages (RUN.log); while an overclock search waits at the suggested cap, RUN.pause and the
 answer RUN.answer (a confirmation) or RUN.decline (a decline), removed at the next search's start if left; the
 marker written before every step and each search's own note of a step that never finished (Forget this step...
-removes it); the lock that allows one search at a time. The undervolt and the overclock search can crash the PC
-or the graphics driver, and the efficiency search loads the card fully too (it can show that a card is not
+removes it); the lock that allows one search at a time. The undervolt, the overclock and the VRAM search can crash
+the PC or the graphics driver (the VRAM search can also leave wrong data without a message), and the efficiency
+search loads the card fully too (it can show that a card is not
 stable as it is set); the overclock search pauses at +500 MHz until a number is typed (the dialog closes by itself
 when the search ends, and the page follows a search started from the command line): see
 \fBsysreport\-search\fR(1), burner search.

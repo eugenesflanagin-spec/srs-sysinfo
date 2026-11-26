@@ -197,8 +197,10 @@ and a few more), so `sysreport-search --list` shows **560** in all.
     `--watch-kernel`, which fails a run when the kernel log shows a GPU reset or ring timeout during it - a GPU
     pushed too far often resets and takes the desktop with it while the test's own numbers look right.
     3.0: a second load, **VRAM pattern (checked)** (`gpu-burn --load vram`, Vulkan only) - most of the free video
-    memory filled with changing patterns, every value read back and compared (one wrong value = FAIL), then a
-    bandwidth probe (the median of seven checked copies inside video memory).
+    memory filled with changing patterns, every value read back and compared (it stops at the first wrong value:
+    FAIL; a pass needs one whole pass over the fill and a closing check of every part), then a bandwidth probe (the
+    median of seven timed runs of copies inside video memory). The temperature limit also watches the memory's own
+    sensor when the card has one; on an integrated GPU it fills at most 512 MiB.
   - **GPU Compute: Vulkan vs HIP vs CUDA vs OpenCL** - the same matrix multiply (own kernel and
     hipBLAS / cuBLAS / CLBlast), multiply-add, copy, upload / download and launch tests through every
     installed back end on the same GPU, side by side, fastest marked, % of Vulkan; "CUDA (ZLUDA)"
@@ -254,11 +256,13 @@ and a few more), so `sysreport-search --list` shows **560** in all.
     clock up in 25 MHz steps from the value the card has now to the driver's highest, with GPU Burnin's VRAM
     pattern load and a bandwidth probe at every step. It changes **only the memory clock: never the power limit,
     the voltage or the core clock**, and not the memory timings. Graphics memory clocked too fast often shows no
-    wrong value - it re-sends data and gets slower - so a step whose bandwidth is not higher than the best step
-    before it ends the search too; the suggestion is one step below the step with the best bandwidth. **It can
+    wrong value - it re-sends data and gets slower - so a step whose bandwidth is not more than 0.5 % higher than
+    the best step before it (or a quarter of the memory clock's rise, if more) ends the search too; the suggestion is
+    one step below the step with the best bandwidth. It never starts above the memory clock the card has now. **It can
     crash the PC or the graphics driver, memory clocked too fast can give wrong data silently, and overclocking
     the memory can shorten a card's life and void its warranty.** Tested on a made-up card with a stand-in for
-    GPU Burnin, and the VRAM pattern load on a software renderer only; it has never searched a real card.
+    GPU Burnin, and the VRAM pattern load on a software renderer and through a fake back end only; it has never
+    searched a real card.
     **At your own risk:** a raised power limit can overheat or damage the card, its power cables and connectors and
     the power supply; warranty may not cover it; SRS has no warranty. **New in 3.0: Profiles** (the Profiles page;
     `burner profile ...`, `burner startup ...`) - named sets of values for one card with a tier label and how they
@@ -314,7 +318,8 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     card** yet. **Find a safe overclock**, **Find best efficiency** and **Find best VRAM speed** (3.0) were tested the
 same way on a made-up card (no real GPU Burnin in their searches); GPU Burnin's **VRAM pattern load** (3.0) ran only
 on lavapipe (32 MiB of the PC's memory: two clean runs, and one with three wrong values put in on purpose, which it
-found); none has touched a real card yet. The 2.6 GPU Compute comparison speed-ups were measured on that one RX 9070 XT (one
+found), before its latest changes; the stop at the first wrong value, the closing check and the fill one part at a
+time ran only through a fake back end in the PC's memory; none has touched a real card yet. The 2.6 GPU Compute comparison speed-ups were measured on that one RX 9070 XT (one
     10 s run before and one after, numbers above and in EVIDENCE.md); other GPUs were not measured. GPU Burnin ends by itself on a
     driver error, a GPU that stops answering, a piece of work that takes far too long, or a
     temperature at the limit (default 100 °C); it never changes clocks, voltages or fans.
@@ -603,6 +608,8 @@ window page has two entries with the same Alt+letter.
 | `bench_gpu.c` | GPU Benchmark (Vulkan compute: multiply-add, video memory, transfers, dispatch latency) |
 | `gpu_vk.c`, `bench_gpu_spv.inc`, `shaders/gpu/` | the Vulkan layer of the GPU Benchmarks (loader opened with dlopen, own copy of the few Vulkan types it needs); the GLSL compute shaders and their pre-compiled SPIR-V (`shaders/gpu/build.sh`, `make gpu-shaders`) |
 | `bench_gpuburn.c`, `gpu_backend.c`, `gpuburn_vk.c`, `gpuburn_rt.c`, `gpuburn_cl.c`, `gpu_kernels.h` | GPU Burnin and the compute back ends: Vulkan, ROCm / HIP and CUDA (`gpuburn_rt.c`), OpenCL, each loaded with dlopen; GPU sensors from hwmon |
+| `gpuburn_vram.h`, `tests/gpuburn_vram_unit.c` | GPU Burnin's VRAM pattern load (3.0): the pattern of a word, the seeds and how much video memory it fills (shared by the Vulkan back end and the test); `make test-vram` runs the load through a fake back end in the PC's memory (no Vulkan, no GPU): the stop at the first wrong value, the closing check, a run too short, the memory temperature stop, the probe's copies, the pattern and the fill sizes |
+| `tests/private-runtime.sh` | sourced by every test that starts an SRS program (3.0): a private runtime folder for each test, and a check that the real `/run/user/UID/srs` was not touched |
 | `bench_gpucompare.c` | GPU Compute comparison: Vulkan vs HIP vs CUDA vs OpenCL on the same GPU |
 | `runenv.c` | where SRS is running: in a virtual machine (hypervisor flag, CPUID signature, DMI name) and / or a Flatpak or Snap sandbox, with the plain-words notice and the lists of what is limited |
 | `kmsg_watch.c` | `gpu-burn --watch-kernel`: reads the kernel log for GPU resets during a run (read only; the pattern table for amdgpu, NVIDIA Xid, i915 / xe) |

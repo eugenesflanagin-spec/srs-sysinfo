@@ -60,7 +60,7 @@ The SRS Burner (GPU Tuning) tab, `sysreport-search burner status` / `plan` / `ag
 `srs-burnerd` (3.0; `srs_burnerd.c`, `burnerd_api.c`, `burnerd_req.c`, `burnerd_write.c`) and its planner
 (`burner_plan.c`) are SRS's C code **based on** Tux Burner's service (first row below). Its tuning session with the
 automatic return and its reset watch (3.0; `burnerd_session.c`, `burnerd_watch.c`) build Tux Burner's plan for
-a later version (the 11-23 integration design, items T4 and T5: a session that remembers the starting values and puts
+a later version (a session that remembers the starting values and puts
 them back after a quiet wait when the client goes silent, and a reset-events request), which was never built in Tux
 Burner; written new in C for SRS (no Tux Burner code exists for it). The reset watch reads the kernel's DRM "device
 wedged" event (`drm_dev_wedged_event`, sent by amdgpu after a recovery; read in the Linux kernel's `drm_drv.c`,
@@ -70,7 +70,7 @@ restore` send one change request to `srs-burnerd`, the one part of SRS that writ
 after the GPU tuning agreement is accepted - by the administrator for the service and by each user for the window
 and command line - and after the warning for that change is confirmed). The Try a setting page's ideas - one row
 per setting with its range at both ends, staged changes with Show what would change / Cancel / Apply, the go-back
-buttons, the dry run - come from SRS's own design (design document 4.2 - 4.5) and Tux Burner's dry run (`plan.py`);
+buttons, the dry run - come from SRS's own design and Tux Burner's dry run (`plan.py`);
 its warnings, typed confirmations and badge are SRS's own text. Feature ideas comparable to Windows GPU tuning
 tools; no code, text or artwork used. "Go back to LACT's settings" runs LACT's own command `lact cli profile set`
 as the user, as Tux Burner's `--amd-restore lact` does (`cli/amd_commands.py`; idea only, no code). **Find a safe
@@ -94,11 +94,12 @@ at the suggested cap with its typed number, the work-per-watt table and the rule
 power limit. The value of the suggested cap, +500 MHz, is the number Tux Burner's unreleased safety branch uses for its
 clock limit (a number only). **Find best VRAM speed** (3.0; `burner search vram`) runs on the same runner too, so the
 same credit covers the shared code; the search itself - the bandwidth rule (a step with no wrong values whose bandwidth
-did not rise fails), one step below the best, the memory error counters - is SRS's own, after the design's own
-description of why graphics memory needs two tests; no Tux Burner code or text was used for it. **GPU Burnin's VRAM
+did not rise by more than 0.5 %, or a quarter of the memory clock's rise, fails), one step below the best, the memory
+error counters - is SRS's own, from the publicly known behaviour of graphics memory (data that arrives wrong is
+re-sent); no Tux Burner code or text was used for it. **GPU Burnin's VRAM
 pattern load** (3.0, `gpu-burn --load vram`, `shaders/gpu/vram_pat.comp`) is SRS's own: the patterns (an address hash,
 its inverse, a checkerboard, a walking one) are textbook memory-test patterns, written for SRS, with no code from any
-memory tester; its bandwidth probe is the GPU benchmark's own checked copy. The memory error counters' file
+memory tester; its bandwidth probe is the GPU benchmark's own checked copy, with only the copies timed. The memory error counters' file
 (`ras/umc_err_count`) and its format are read as the Linux kernel's amdgpu driver documents them (facts only).
 **Profiles, Save for LACT, the import from Tux Burner and the start-up profile** (3.0;
 `burner_profile.c`, `gpu_tune_profile_gui.c`, `burnerd_boot.c`, `sysreport-search burner profile` / `startup`) are

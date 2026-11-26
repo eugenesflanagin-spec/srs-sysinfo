@@ -1938,9 +1938,14 @@ what was tried; in short, not tried on real hardware so far:
   GPU Burnin that reports made-up bandwidths (also "no wrong values but falling bandwidth", which it judges a
   failure); it has **never searched a real graphics card**. GPU Burnin's **VRAM pattern** load (`gpu-burn --load
   vram`) ran only on a software renderer (lavapipe, 32 MiB of the PC's memory): two clean runs and one with three
-  wrong values put in on purpose, which it found. Still to be checked on a real card: how much video memory it
-  fills and how long a pass takes, whether the bandwidth readings are steady enough for a 25 MHz step to show (if
-  not, the search ends early, never late), and the memory error counters on a card that has them.
+  wrong values put in on purpose, which it found. Those runs were made before the latest changes: the stop at the
+  first wrong value, the closing check and the first fill one part at a time have run only in a test that stands in
+  for the GPU in the PC's memory, not yet on lavapipe or a real card. Still to be checked on a real card: how much
+  video memory it fills and how long a pass takes, how much the bandwidth readings spread at one memory clock (not
+  measured yet), whether they are steady enough for a 25 MHz step to show (if not, the search ends early, never
+  late), how far a real card's memory clock really goes, what the desktop and other programs do while most of the
+  free video memory is taken, whether the driver's free-memory figure is right on a real card, the memory error
+  counters on a card that has them, and the stop at the memory's own temperature.
 
 **Things to know about the GPU tests:**
 
@@ -2813,13 +2818,26 @@ keeps the older kernel, so its numbers stay comparable with 2.3.
 **A second load for the video memory: VRAM pattern (new in 3.0).** `sysreport-search gpu-burn --load vram` tests the
 graphics card's **memory** instead of its arithmetic. It fills most of the free video memory with changing patterns
 (an address hash, its inverse, a checkerboard, a walking one), reads every value back and compares it with what was
-written there - **one wrong value = FAIL** - and ends with a **bandwidth probe**: seven short copies inside the video
-memory, each checked, and their middle value in GB/s. Why the bandwidth matters: graphics memory re-sends data that
-arrived wrong without telling anybody, so memory clocked too fast can pass with 0 wrong values and only get
-**slower**. Compare the bandwidth between memory clocks (SRS Burner's *Find best VRAM speed* does exactly that,
-[9.23](#923-srs-burner-gpu-tuning)). It runs on the **Vulkan** back end only, and it is in the command line and the
-VRAM search only: the GPU options of Stress & Burnin still run the matrix load. Other programs that need video
-memory while it runs can become slow or fail. Tested only on a software renderer so far, not on a real card.
+written there. **It stops at the first wrong value: FAIL.** A run passes only after at least one whole pass over the
+filled memory and then the *closing check*: every part is read back once more, without a new pattern. Then it ends
+with a **bandwidth probe**: seven timed runs of copies inside the video memory, and their middle value in GB/s. Only
+the copies are timed; the last copy of each run is then compared with its source. A run too short to read all of
+the filled memory back ends early, without a verdict.
+
+How much it fills: on a graphics card 70 % of what the driver reports free, or half of the video memory when the
+driver gives no free figure. On an integrated GPU (its "video memory" is the PC's RAM) at most 512 MiB. On a software
+renderer 32 MiB. A driver that says nothing is free: the run does not start. The first fill goes to the GPU one part
+at a time, so the desktop is not held up by one long piece of work.
+
+Why the bandwidth matters: graphics memory re-sends data that arrived wrong without telling anybody, so memory
+clocked too fast can pass with 0 wrong values and only get **slower**. Compare the bandwidth between memory clocks
+(SRS Burner's *Find best VRAM speed* does exactly that, [9.23](#923-srs-burner-gpu-tuning)). It runs on the
+**Vulkan** back end only, and it is in the command line and the VRAM search only: the GPU options of Stress & Burnin
+still run the matrix load. The temperature limit watches the hotspot (or edge) and, when the card has one, the
+memory's own sensor too. Other programs that need video memory while it runs, the desktop too, can become slow,
+stutter or fail. Tested so far only on a software renderer (lavapipe) and, for the stop at the first wrong value,
+the closing check and the fill one part at a time, only in a test that stands in for the GPU in the PC's memory.
+It has not run on a real card.
 
 A back end that is not installed says "not installed" with a hint about what to install; the
 others still work (the window checks which are installed in the background when it opens, since
@@ -2846,10 +2864,12 @@ watch the card yourself (or use a back end and driver that report it).
 **Safety - what stops it by itself.** Run asks first, and **No** is the default answer. The
 question says that the GPU will draw a lot of power and get hot, that a bad overclock or undervolt
 can crash the PC or the display driver, and that a weak power supply or poor cooling can make the
-PC shut down. GPU Burnin then ends by itself when:
+PC shut down. For the VRAM pattern load the question also says how much video memory it fills and that the
+desktop can stutter. GPU Burnin then ends by itself when:
 
 - the GPU reaches the **temperature limit** (default 100 °C, 50-110; the hotspot / junction temperature
-  when the card reports one, else the edge temperature);
+  when the card reports one, else the edge temperature; with the VRAM pattern load also the memory's own
+  temperature, when the card reports one);
 - the driver reports **any error**, or the GPU **stops answering** (device lost);
 - one piece of work takes **more than 2 seconds** (each should take about 20 ms);
 - you press **Stop**.
@@ -2876,7 +2896,8 @@ of this chapter.
 searches for the lowest stable voltage one step at a time - can run
 `sysreport-search gpu-burn --yes --json`: the result then comes as one line of JSON (a plain-text format
 programs can read), and the exit code says exactly what happened (0 PASS, 10 stopped, 11 wrong results,
-12 could not start, 13 ended early, 14 a GPU reset, 15 the temperature limit). Add **`--watch-kernel`** and
+12 could not start, 13 ended early - with the VRAM pattern load also a run too short to read all of the
+filled memory back - 14 a GPU reset, 15 the temperature limit). Add **`--watch-kernel`** and
 SRS also watches the kernel log (the system's own diary) while the test runs and for 5 seconds after it.
 That matters because a GPU that is pushed too far often does not fail *inside* the test: the driver notices
 that the GPU stopped answering, restarts it (a *GPU reset*), and the program that crashes is the desktop,
@@ -3646,8 +3667,15 @@ a step, so watch the card yourself.
 
 *A pass is checked once more* (new in 3.0). A value counts as passed only when, after its test ended, the GPU
 service still answers that the search's session is open, its reset watch could be read, and the card still reads
-that value. Otherwise the step has no verdict: for example, the PC was so busy (or the search was paused with
-Ctrl+Z) that the service gave the session up and put the card back in the middle of the step. The search never
+that value. The card's **other** values must also still be the ones it had when the search began (voltage offset,
+core clock offset, highest memory clock, power limit; the power limit may read one percent step off, as the driver
+keeps such limits). If one of them changed, another program changed it or staged it in the driver, and the next step
+would send it to the card along with the search's own value. When any of this does not hold, the step has no
+verdict: for example, the PC
+was so busy (or the search was paused with Ctrl+Z) that the service gave the session up and put the card back in the
+middle of the step, or another program changed the card's voltage offset during the step. One thing SRS cannot see:
+a value another program staged *before* the search began looks the same as a value on the card, because the driver
+shows only its staged values. The search never
 sends a value without its session, so nothing reaches the card once the service has given the session up; at the
 end it says whether the service's own return put the card back, and if it cannot tell, that nothing else will. Two
 more endings have no verdict: SRS could not read the card's folder (not "the card is gone"), or a file of the search
@@ -3699,11 +3727,11 @@ card is confirmed off that value: the step passed, or after a failure the card w
 the search's end put the start values back. So if the PC locks up or restarts during the step - or in the wait after
 a failure - the note is still there: the page shows in red *The last search did not finish: the step at −70 mV was
 running* and every later undervolt search **stops one step above it** (each kind of search keeps its own note:
-the overclock search stops one step *below* its own, the efficiency search one step above its own). If the search itself ended but the card was not
+the overclock and the VRAM search stop one step *below* their own, the efficiency search one step above its own). If the search itself ended but the card was not
 confirmed back on its start values (you pressed Stop while the GPU service was not running, or the card disappeared),
 the note says that instead (*The last search ended while the card was on −70 mV ... The search was stopped ...*). If SRS cannot read the note (the file is damaged, or holds a value no search writes), it
 says *at a value SRS cannot read*, and **no search starts until you forget it** - a damaged marker blocks every kind
-of search, and it is forgotten once per search (forgetting it on one page keeps it for the other two). A search also
+of search, and it is forgotten once per search (forgetting it on one page keeps it for the other three). A search also
 does not start when an earlier search's marker could not be turned into its note, so a step that never finished is
 never lost. **Forget this step...** removes the
 note - only if you know the lock-up had another cause: that value was **not** proven safe. While a search runs, it
@@ -3740,7 +3768,7 @@ changes nothing (it makes no file or folder, and it also works while a search ru
 prints the same warning and asks you to type yes (`--yes` for scripts; the warning is printed either way);
 `--events` prints one JSON line per event (the lines the window reads; the warning then goes to standard error);
 `burner search stop` stops a running search; `burner search forget-crash` forgets a step that never finished;
-`burner history` lists the searches (each range in its own unit; for the efficiency search the last planned row).
+`burner history` lists the searches (each range in its own unit; for the efficiency search the last planned row; the VRAM search in MHz).
 `forget-crash` asks once per search that has a note and exits 2 when you kept one. Exit codes: 0 a suggestion and the card back on its start values, 1 none (or
 only a partial one, or the card is not confirmed back on its start values: the page and the summary then say so in
 orange - check the card), 2 not started.
@@ -3977,21 +4005,34 @@ often shows **no wrong value at all**: it only gets slower, because it spends it
 that only looked for wrong values would call it fine. So every step runs:
 
 1. GPU Burnin's **VRAM pattern** test: most of the free video memory is filled with changing patterns, every value is
-   read back and compared - one wrong value fails the step;
-2. a **bandwidth probe**: seven short copies inside the video memory, each checked, and their middle value in GB/s.
+   read back and compared - the first wrong value fails the step at once. Every part of the filled memory is read
+   back at least once, and at the end once more (the *closing check*); a step too short for that has no verdict;
+2. a **bandwidth probe**: seven timed runs of copies inside the video memory, and their middle value in GB/s. From the
+   second step on, every step uses the same probe (the same buffer size and the same number of copies in each run),
+   so the bandwidths can be compared.
 
-A step **fails** when it finds a wrong value, when the card resets, **or when its bandwidth is not higher than at
-the best step before** - also when nothing else went wrong. The suggestion is **one step below the step with the
-best bandwidth**: a little room below the edge. If the best was the memory clock the card already had (or one step
-above it), nothing is suggested.
+A step **fails** when it finds a wrong value, when the card resets, **or when its bandwidth is not clearly higher than
+at the best step before** - also when nothing else went wrong. *Clearly higher* means **more than 0.5 % faster** than
+the best step before, or more than a quarter of the memory clock's own rise when that is more: a 100 MHz step at
+1375 MHz raises the clock by 7.3 %, so it must be more than 1.82 % faster. A smaller rise is inside the probe's noise
+and counts as *stopped rising*. So a step must be big enough to show such a rise: at least 1 % of the first memory
+clock (at 1375 MHz at least 14 MHz); a smaller step is refused, and the message names the smallest one. The
+suggestion is **one step below the step with the best bandwidth**: a little room below the edge. If the best was the
+memory clock the search started from (or one step above it), nothing is suggested.
 
 > **This search can crash the PC or the graphics driver.** It raises the memory clock until the memory gives a wrong
 > value, stops getting faster, or the card stops working correctly - so it usually gets there. The screen can freeze,
 > flicker or show coloured blocks, the driver can reset, programs and games can crash, the PC can restart or lock up,
 > and unsaved work can be lost. **Memory clocked too fast can also give wrong data without any message** (wrong
-> results, broken pictures, damaged files a program writes). Overclocking the memory runs it outside what its maker
-> tested: it can shorten the card's life and **void its warranty**. This is your decision and your responsibility.
-> Save your work and close other programs first.
+> results, broken pictures, damaged files a program writes). Every step keeps most of the free video memory filled
+> and under load for the whole step: the memory chips get hot, the fans get loud, and other programs that need video
+> memory meanwhile, the desktop too, can become slow, stutter or fail. A weak power supply or poor cooling can make
+> the PC shut down. The temperature limit watches the hotspot (or edge) and, when the card has one, the memory's own
+> sensor. Overclocking the memory runs it outside what its maker tested: it can shorten the card's life and **void
+> its warranty**. This is your decision and your responsibility: SRS stops at the first wrong value and when the
+> bandwidth stops rising (a step must be clearly faster than the best before it), and suggests one step below the
+> best, but no test proves that a memory clock is stable in every program or game. Save your work and close other
+> programs first.
 
 **It changes only the memory clock** - inside the driver's range, never past the driver's highest value. It never
 raises the power limit, never changes the voltage or the core clock, and does not touch the memory *timings* (Linux
@@ -4003,7 +4044,17 @@ has no way to change them). Every value goes through SRS's GPU service and all i
 
 1. Open **VRAM speed**. The page names the card and its memory clock now, and fills in the numbers: from the memory
    clock the card has **now** up to the driver's highest, in 25 MHz steps. SRS cannot read the card's factory memory
-   clock: if another program (LACT) raised it, go back to factory settings first, so the search starts there.
+   clock: if another program (LACT) raised it, go back to factory settings first, so the search starts there. The
+   first memory clock can be set lower, but never higher than the one the card has now: the first step is never a
+   jump, and its bandwidth is a clean reference for every later step. A card whose driver does not show its present
+   memory clock is not searched.
+
+   *If it does not start:* the same reasons as for the undervolt (*When a search does not start*, above). The most
+   common ones: LACT runs (a search while LACT runs needs *test anyway*, command line only, when the administrator
+   allows it); or another program left a value outside SRS's limits in the card's table (for example LACT's −121 mV,
+   below the −110 mV floor) - then SRS's GPU service could not put the card back by itself if the search died. Either
+   way the search does not start and changes nothing. Go back to factory settings (or bring that value inside the
+   limits on *Try a setting*) first.
 2. Tick **I have saved my work...**, press **Start the search...**, read the warning, confirm (Cancel is the
    default). No number has to be typed: the memory clock stays inside the driver's range.
 3. Each step shows its result and its **bandwidth** in the table, and the plot draws the bandwidth over the memory
@@ -4018,16 +4069,23 @@ has no way to change them). Every value goes through SRS's GPU service and all i
 | Result | Meaning |
 |---|---|
 | *Suggested: memory clock 1283 MHz (checked ...), one step below the step with the best bandwidth. Best bandwidth: 625.0 GB/s at 1308 MHz.* | The best step and the suggestion one step below it |
-| *ENDS HERE: the bandwidth fell (no wrong values)* / *... stopped rising ...* | The memory got no faster at that step: past its useful point |
+| *ENDS HERE: the bandwidth fell (no wrong values)* / *... stopped rising ...* | The memory got no faster at that step (fell: more than 1 % below the best step before; stopped rising: anything up to the needed rise): past its useful point |
 | *FAILED: wrong values read back from video memory* | The VRAM pattern test found wrong data: that memory clock is too high |
-| *FAILED: the card's memory error counters rose* | Only on cards whose driver counts memory errors (most desktop cards do not): the memory found or corrected errors |
-| *No suggestion: ... is not above the start* | The memory was fastest at (or one step above) the clock it already had: nothing to gain |
-| *no verdict: the test reported no bandwidth* / *... another buffer size* | The bandwidth could not be measured or compared: the search ends without a suggestion |
+| *FAILED: the card's memory error counters rose* | Only on cards whose driver counts memory errors (most desktop cards do not): the memory found or corrected errors, during the step or while the card was set to it. The counters are compared over the whole search |
+| *No suggestion: ... is not above the start* | The memory was fastest at (or one step above) the memory clock the search started from: nothing to gain |
+| *the test reported no bandwidth, so the bandwidth rule cannot be applied (no verdict)* | The probe gave no bandwidth, or did not say its buffer size and its copies: the search ends without a suggestion |
+| *the bandwidth probe used another buffer size than before, so it cannot be compared (no verdict)* | The probe was not the same as in the steps before (another buffer size or another number of copies): no suggestion |
+| *the VRAM pattern load did not read all of the filled memory back (no verdict)* | The step was too short to read every part back and do the closing check: no finding about the card. Use longer steps |
+| *the memory error counters could not be compared (no verdict)* | The counters could be read before and not now, appeared in the middle of the search, or went down: SRS cannot tell whether the memory found errors |
+| *the card reached the temperature limit ...* (no verdict) | The hotspot, the edge or, when the card has one, the memory's own sensor reached the limit: a cooling limit, not a verdict |
 
 *If it goes wrong:* as for the undervolt (see *Find a safe undervolt* above) - the search ends on the start values,
 SRS's GPU service puts them back if SRS dies, and after a hard restart the card starts at factory settings (or
 LACT's). A step that never finished is kept for the VRAM search, and the next VRAM search stops one step below it
-(**Forget this step...** or `burner search forget-crash vram`).
+(**Forget this step...** or `burner search forget-crash vram`). The suggestion needs at least three memory clocks
+(the start, the suggestion and the best), so a card already near the driver's highest is refused; so is a search that
+such a note would leave with fewer than three ("Forget that step first ... or start lower"). If the card disappears
+before a step, the step before it is withdrawn and is no longer named as the best bandwidth.
 
 *Options (Find best VRAM speed).*
 
@@ -4035,23 +4093,31 @@ LACT's). A step that never finished is kept for the VRAM search, and the next VR
 |---|---|---|
 | Seconds per step | 60 | The VRAM pattern test in every step (the bandwidth probe is its last fifth, at most 5 s) |
 | Final check (minutes) | 10 | The suggestion's final check (the VRAM pattern test). 0 = none: *not checked* |
-| First memory clock | the memory clock the card has now | Not below the card's lowest memory clock |
+| First memory clock | the memory clock the card has now | Not below the card's lowest memory clock, never above the one the card has now |
 | Last memory clock | the driver's highest | Never higher |
-| Step | 25 MHz | Command line only: `--step` (5 to 100). The step is also the margin: the suggestion is one step below the best |
+| Step | 25 MHz | Command line only: `--step` (5 to 100, and at least 1 % of the first memory clock). The step is also the margin: the suggestion is one step below the best |
+| Temperature limit | 95 °C | Command line only: `--limit`. It watches the hotspot (or edge) and, when the card reports one, the memory's own temperature: a step that reaches it ends the search without a verdict. The plan says whether the card reports a memory temperature |
 
-*From the command line:* `sysreport-search burner search vram --plan`, then `burner search vram`. It prints each
-memory clock with its bandwidth at the end. GPU Burnin's memory test also runs on its own: `sysreport-search
-gpu-burn --load vram` (Vulkan only; see the CLI reference).
+*From the command line:* `sysreport-search burner search vram --plan`, then `burner search vram`. The plan says
+whether the card reports a memory temperature and what "faster" means (*faster means: more than 0.5 % above the best
+step before (or a quarter of the memory clock's rise, if more)*). It prints each memory clock with its bandwidth at
+the end. GPU Burnin's memory test also runs on its own: `sysreport-search gpu-burn --load vram` (Vulkan only; see the
+CLI reference).
 
 *Results as profiles.* **Import a search result...** makes a profile that sets **only the memory clock**, and only
-when it is above the memory clock the search started from; like every search result it is *checked with* the other
-values the card had (voltage offset, core clock offset, power limit).
+when it is above the memory clock the search started from and exactly one step below the step with the best
+bandwidth, as the search writes it; like every search result it is *checked with* the other values the card had
+(voltage offset, core clock offset, power limit). Note: the **Modified from stock** badge does not judge the memory
+clock (the driver does not show the factory value), so a card left on a raised memory clock does not show *MODIFIED
+FROM STOCK* for it.
 
 *Tested how.* The search ran only against a made-up card with a stand-in for GPU Burnin that reports the bandwidths
-a test asks for, and GPU Burnin's VRAM pattern test ran only on a software renderer (in the PC's main memory). **It
-has never searched a real card.** On a real card it may end too early (if the bandwidth readings are not steady
-enough for a 25 MHz step to show) - never later. If something looks wrong, please open an issue with what the page
-showed and which card it was.
+a test asks for, and GPU Burnin's VRAM pattern test ran only on a software renderer (in the PC's main memory); its
+newest parts (the stop at the first wrong value, the closing check, the first fill one part at a time) ran only in a
+test that stands in for the GPU in the PC's memory. **It has never searched a real card.** How much the bandwidth
+spreads at one memory clock on a real card is not measured yet. On a real card it may end too early (if the
+bandwidth readings are not steady enough for a 25 MHz step to show) - never later. If something looks wrong, please
+open an issue with what the page showed and which card it was.
 
 **What SRS does and does not do here.**
 
@@ -4081,8 +4147,8 @@ showed and which card it was.
 offset, highest memory clock and power limit - with a **tier** label (Efficiency, Balanced or Performance: a label
 only) and how it was **checked**. Each profile is a small file of yours in `~/.config/srs/gpu-profiles/`. Nothing on
 the card changes until you apply one, and a value a profile does not name stays as the card has it. **Checked**
-means: the profile came from a search result (*Find a safe undervolt*, *Find a safe overclock* or *Find best
-efficiency*) whose final check passed, and the list shows how. It holds only for the values the card had during
+means: the profile came from a search result (*Find a safe undervolt*, *Find a safe overclock*, *Find best
+efficiency* or *Find best VRAM speed*) whose final check passed, and the list shows how. It holds only for the values the card had during
 that search (*checked with*, below). It is
 a mark in a file of yours - SRS cannot tell whether the file was edited afterwards. The list shows up to 200
 profiles and says so when the folder holds more.
@@ -4093,7 +4159,7 @@ profiles and says so when the folder holds more.
 also says *not checked*, with the reason, when the card's other values are not those the profile was checked with
 (see *Checked with* below); the apply itself is still allowed, with every warning of an unchecked change |
 | **Save current values as...** | A new profile from the values the card has right now - all four, also a power limit another program raised (applying it later asks for the typed number). *Not checked* |
-| **Import a search result...** | A search result (**Find a safe undervolt**, **Find a safe overclock**, **Find best efficiency**) becomes a profile. It shows exactly what it sets - **only the value the search found**; the other values the card had during the search (for example a power limit LACT had raised) are **not** set by it, but they are kept and shown as what it was *checked with*. *Checked* when the search's final check passed. A result that names a value its search does not find is refused, and so is an undervolt deeper than −110 mV |
+| **Import a search result...** | A search result (**Find a safe undervolt**, **Find a safe overclock**, **Find best efficiency**, **Find best VRAM speed**) becomes a profile. It shows exactly what it sets - **only the value the search found**; the other values the card had during the search (for example a power limit LACT had raised) are **not** set by it, but they are kept and shown as what it was *checked with*. *Checked* when the search's final check passed. A result that names a value its search does not find is refused, and so is an undervolt deeper than −110 mV; a VRAM result is taken only when its memory clock is above the one its search started from and exactly one step below the step with the best bandwidth |
 | **Rename...**, the tier list, **Delete...** | Only the profile's file changes. Renaming or deleting your start-up profile turns the start-up profile off first (the page asks the service again right before, and a rename onto a name that exists is refused before anything is turned off) |
 | **Save for LACT...** | Writes a **new file of SRS's own**, `~/.local/share/srs/lact-export/NAME.yaml`, with a LACT profile of these values (default name `srs-<profile>-<date>`). The dialog shows the path and every line first. **SRS never writes LACT's own settings file and never restarts LACT**: a name LACT's file already has is refused (Write this file stays grey; every name is compared, and LACT's file is read again right before writing), and so is a LACT file that cannot be read or is not written the way LACT writes it (SRS could not tell its names then). **SRS tests every value first, as if LACT did not run**: a value outside the card's ranges or SRS's floor and ceiling, a raised voltage, **a power limit above factory and a clock offset above the suggested cap (+500 MHz) are refused** - a file cannot carry a typed confirmation, and SRS never hands another program more power. A card that is asleep or not in this PC cannot be tested, so nothing is written; and while the card's table holds a value outside SRS's limits that the profile does not name (LACT would keep it beside the profile's own), nothing is written either. To use it: keep a copy of `/etc/lact/config.yaml`, add the lines under `profiles:` to it as the administrator, then choose the profile in LACT (the file's comments say the same). **Not yet tried with a real LACT: keep the copy, and if LACT does not start or does not show the profile, put the copy back.** SRS keeps a copy of LACT's file first, as before every change |
 | **Use at start-up...** / **Stop using at start-up** | The start-up profile, below |
@@ -4180,16 +4246,17 @@ On the command line: `burner profile list`, `show`, `save NAME --from-card`, `sa
 `rename`, `tier`, `delete`, `save-for-lact NAME`, `import-tux-burner`, and `burner startup status | on NAME | off`
 ([CLI reference](CLI-REFERENCE.md#burner---srs-burner-gpu-tuning)).
 
-**Not in this build yet:** the search for the best video-memory speed (*Find best VRAM speed*), the fan curve,
-NVIDIA changes. They come in later 3.0 builds.
+**Not in this build yet:** the fan curve and NVIDIA changes. They come in later 3.0 builds. GPU Burnin's VRAM pattern
+load is not in the Stress & Burnin window yet either (command line and the VRAM search only).
 
-**Glossary for this page:** *agreement*, *autostart entry*, *badge (modified from stock)*, *ceiling*, *checked /
-not checked*, *checked with*, *factory power limit*, *final
-check*, *floor*, *hotspot temperature*, *how it was*, *LACT gate*, *LACT fingerprint*, *limits file*, *marker*, *no
-verdict*, *partial suggestion*, *pause at the suggested cap*, *profile*, *quiet wait*, *rated limit*, *read-back*, *reset watch*, *run record /
+**Glossary for this page:** *agreement*, *autostart entry*, *badge (modified from stock)*, *bandwidth (video
+memory)*, *bandwidth probe*, *ceiling*, *checked / not checked*, *checked with*, *closing check*, *EDC*, *factory
+power limit*, *final check*, *Find best VRAM speed*, *floor*, *hotspot temperature*, *how it was*, *LACT gate*, *LACT
+fingerprint*, *limits file*, *marker*, *memory clock*, *memory error counters*, *memory-counters-unclear*, *minimum
+gain*, *no verdict*, *partial suggestion*, *pause at the suggested cap*, *probe copies*, *profile*, *quiet wait*, *rated limit*, *read-back*, *reset watch*, *run record /
 result record*, *safety margin*, *Save for LACT*, *search*, *speed drop*, *staged change*, *start values*, *start-up profile*,
 *step*, *step that never finished*, *suggested cap*, *suggested floor*, *tier*, *tuning session*, *typed confirmation*, *unclean
-shutdown*, *work per watt*, *write order*, *srs-burnerd* - see the [Glossary](GLOSSARY.md).
+shutdown*, *VRAM pattern*, *vram-incomplete*, *work per watt*, *write order*, *srs-burnerd* - see the [Glossary](GLOSSARY.md).
 
 **Tested on made-up cards and one real card read-only.** I built and tested this page and the service with
 made-up system files, a made-up amdgpu driver that behaves like the real one and records every write, a test
@@ -4210,7 +4277,9 @@ was loaded or changed for them, and the real GPU Burnin was not run in these sea
 software renderer. So these are still to be checked on a real card: that the speed GPU Burnin reports is steady
 enough for the 2 % rule (if it is not, the search ends too early - never too late), the power draw the card
 reports under load (and whether the 30 % to 110 % plausibility rule fits real cards), and how a real card behaves
-at and above +500 MHz. **Profiles, Save for LACT, the import from Tux
+at and above +500 MHz. **Find best VRAM speed** was tested on the made-up card only, with a stand-in that reports
+made-up bandwidths; GPU Burnin's VRAM pattern load ran only on lavapipe (three 5 s runs, before its latest changes)
+and in a test that stands in for the GPU in the PC's memory; neither has touched a real card. **Profiles, Save for LACT, the import from Tux
 Burner and the start-up profile** were tested the same way, on the made-up card only: the start-up profile's guards
 with the service's test build stopped cleanly, killed, restarted and started in a new made-up boot, with made-up
 kernel reset reports and a made-up LACT running or set to start; the Tux Burner import with made-up files in Tux
@@ -4501,8 +4570,8 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 | `~/.config/autostart/<name>.desktop.srs-bak` | The original of an autostart file of yours, kept once the first time Startup Apps changed it. |
 | `~/.config/irremote/remotes.json`, `remotes.json.before-srs` | IR Blaster's codes, shared with the IR Remote app, and the one-time copy of that file from before SRS first changed it ([6.15](#615-ir-blaster)) (2.5). |
 | `~/.local/state/srs/autostart-undo.log` | Startup Apps' Undo history (the last 50 changes; it survives a restart). |
-| `~/.local/state/srs/burner-runs/` | **Find a safe undervolt**, **Find a safe overclock**, **Find best efficiency** (3.0, [9.23](#923-srs-burner-gpu-tuning)): each search's run record (`RUN.json`, every step), its event log (`RUN.jsonl`) and GPU Burnin's messages (`RUN.log`); while an overclock search waits at the suggested cap, `RUN.pause`, and the answer `RUN.answer` (a confirmation) or `RUN.decline` (a decline). Leftover pause and answer files are removed at the next search's start. `burner history` lists them. |
-| `~/.local/state/srs/burner-step-*.json`, `burner-crash-undervolt-*.json`, `burner-crash-overclock-*.json`, `burner-crash-efficiency-*.json` | The marker written before every step, and each search's own note of a step that never finished (one per card and search). **Forget this step...** / `burner search forget-crash` removes the note. |
+| `~/.local/state/srs/burner-runs/` | **Find a safe undervolt**, **Find a safe overclock**, **Find best efficiency**, **Find best VRAM speed** (3.0, [9.23](#923-srs-burner-gpu-tuning)): each search's run record (`RUN.json`, every step), its event log (`RUN.jsonl`) and GPU Burnin's messages (`RUN.log`); while an overclock search waits at the suggested cap, `RUN.pause`, and the answer `RUN.answer` (a confirmation) or `RUN.decline` (a decline). Leftover pause and answer files are removed at the next search's start. `burner history` lists them. |
+| `~/.local/state/srs/burner-step-*.json`, `burner-crash-undervolt-*.json`, `burner-crash-overclock-*.json`, `burner-crash-efficiency-*.json`, `burner-crash-vram-*.json` | The marker written before every step, and each search's own note of a step that never finished (one per card and search). **Forget this step...** / `burner search forget-crash` removes the note. |
 | `~/.local/state/srs/burner-search.lock` | The lock that lets only one search run at a time. |
 | `~/.local/share/srs/burner-results/` | The result records of searches that found a suggestion (the card, the value, whether and how it was checked); **Import a search result...** makes a profile of one. |
 | `~/.config/srs/gpu-profiles/` | SRS Burner's **profiles** (3.0, [9.23](#923-srs-burner-gpu-tuning)): one `NAME.json` each (0600, folder 0700). |

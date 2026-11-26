@@ -733,18 +733,20 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   overclocking the memory can shorten a card's life and void its warranty. Save your work first.** A new page of the
   SRS Burner tab (**VRAM speed**), a new command `sysreport-search burner search vram`, and a new GPU Burnin load,
   `gpu-burn --load vram`.
-  - **GPU Burnin's VRAM pattern load (checked).** Most of the free video memory (70 % of what the driver reports
-    free, or half of the video memory when it reports no free figure; a driver that reports none free is refused) is filled with changing patterns - an address hash,
-    its inverse, a checkerboard, a walking one - part by part. Every value is read back and compared with what was
-    written there the pass before; **one wrong value fails the run**, like the matrix load's wrong results (exit 11
-    with `--json`). At the end a **bandwidth probe** copies a 256 MiB buffer inside video memory seven times (each
-    copy checked) and reports the median in GB/s. Vulkan only (`--backend vulkan` or auto); the other back ends
+  - **GPU Burnin's VRAM pattern load (checked).** Most of the free video memory is filled with changing
+    patterns - an address hash, its inverse, a checkerboard, a walking one - part by part. How much: on a graphics
+    card 70 % of what the driver reports free; half of the video memory when the driver gives no free figure; on an
+    integrated GPU at most 512 MiB; on a software renderer 32 MiB. A driver that says nothing is free: the run does
+    not start (exit 12). Every value is read back and compared with what was written there the pass before; **the
+    first wrong value fails the run at once**, like the matrix load's wrong results (exit 11 with `--json`). At the
+    end a **bandwidth probe** times seven runs of copies of a 256 MiB buffer inside video memory and reports the
+    median in GB/s. Vulkan only (`--backend vulkan` or auto); the other back ends
     say so. Its report and history line say "wrong values", the fill and the bandwidth. The matrix load is
     unchanged.
   - **Why two tests.** Graphics memory checks its data on the wire and silently sends again what arrived wrong.
     Memory clocked too fast therefore often shows **no wrong value at all** - it only gets slower. A step that
-    passes with no wrong values but whose bandwidth is **not higher** than the best step before it (it fell, or
-    stopped rising) **fails** too.
+    passes with no wrong values but whose bandwidth is **not clearly higher** than the best step before it (more
+    than 0.5 %, or a quarter of the memory clock's rise if more; it fell, or stopped rising) **fails** too.
   - **The search.** The highest memory clock goes up in 25 MHz steps (`--step` 5 to 100) from the value the card
     has now (SRS cannot read the factory memory clock; `--start`) to the driver's highest (`--to`). At least three
     values are planned. The suggestion is **one step below the step with the best bandwidth**, never the start
@@ -770,19 +772,80 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   - **Command line.** `burner search vram [--start MHZ] [--step MHZ] [--to MHZ] [--seconds N] [...]`, `burner
     search forget-crash vram`, `gpu-burn --load compute|vram`; `burner status` has a "Last VRAM Search" line. New
     words in the records and event lines: failures `vram-errors`, `memory-errors`, `bandwidth-flat`,
-    `bandwidth-fell`, `no-bandwidth`, `probe-changed`; a step's `bandwidth_gbs` and `probe_mb`; the result record's
-    `start_mclk_mhz`, `best_mhz`, `best_gbs` and `bandwidth` (the curve). GPU Burnin's JSON with `--load vram`:
-    `load`, `pattern_gbs_avg`, `fill_mb`, `fill_parts`, `bandwidth_gbs`, `probe_mb`, `probe_runs`.
+    `bandwidth-fell`, `no-bandwidth`, `probe-changed`, `vram-incomplete`, `memory-counters-unclear`; a step's
+    `bandwidth_gbs`, `probe_mb` and `probe_reps`; the result record's `start_mclk_mhz`, `best_mhz`, `best_gbs` and
+    `bandwidth` (the curve). GPU Burnin's JSON with `--load vram`: `load`, `pattern_gbs_avg`, `fill_mb`,
+    `fill_parts`, `passes`, `closing_check`, `bandwidth_gbs`, `probe_mb`, `probe_runs`, `probe_reps`. The VRAM load
+    is not in the Stress & Burnin window yet (command line and the VRAM search only).
   - **Tested on a made-up card and a software renderer only.** Every search ran against the GPU service's test
     build on a made-up card, with a stand-in for GPU Burnin that loads nothing and reports the bandwidths the test
     asks for (also "no wrong values but falling bandwidth", which is judged a failure). GPU Burnin's VRAM pattern
-    load itself ran only on Mesa's software renderer (lavapipe, 32 MiB of the PC's memory): two clean runs (one
-    with the search's own options) and one with three wrong values put into the memory on purpose, which it found. **No real graphics card was loaded or
-    changed.** Still to be checked on a real card: the fill size and the time a pass takes, whether the bandwidth
-    probe is steady enough that a 25 MHz step shows as a rise (if not, the search ends early, never late), how far
-    a real card's memory clock goes, and the memory error counters on a card that has them. Other AMD generations,
+    load itself ran only on Mesa's software renderer (lavapipe, 32 MiB of the PC's memory): three runs - two clean
+    runs (one with the search's own options) and one with three wrong values put into the memory on purpose, which
+    it found. Those runs were made before the changes below. **No real graphics card was loaded or changed.** Still
+    to be checked on a real card: the fill size and the time a pass takes, whether the bandwidth probe is steady
+    enough that a 25 MHz step shows as a rise (if not, the search ends early, never late), how far a real card's
+    memory clock goes, the memory error counters on a card that has them, and the stop at the memory's own
+    temperature. Other AMD generations,
     NVIDIA and Intel cards are not searched; if something looks wrong, please open an issue with what the page
     showed and which card it was.
+  - **Made more careful before release.**
+    - **"Faster" means clearly faster.** A step passes only when its bandwidth beats the best step before by
+      **more than 0.5 %**, or by more than a quarter of the memory clock's own rise in percent when that is more
+      (a 100 MHz step at 1375 MHz needs 1.82 %). A smaller rise is inside the probe's noise and counts as
+      `bandwidth-flat` (stopped rising); `bandwidth-fell` still means more than 1 % below. A marginal rise is not
+      measured again: it counts as flat. A step too small to show such a rise is refused: it must be at least 1 %
+      of the start (14 MHz at 1375 MHz), and the message names the smallest one. The plan says *faster means: more
+      than 0.5 % above the best step before (or a quarter of the memory clock's rise, if more)*; the run record's
+      plan has `min_gain_percent`.
+    - **Never a start above the present memory clock.** A start above the card's present memory clock is refused
+      (its first step would be a jump, and its first bandwidth would not be a clean reference); a start below it is
+      still allowed. The page's First memory clock cannot go above it. A card that does not show its present memory
+      clock is never searched, also with `--start`.
+    - **The same bandwidth probe in every step.** From the second step on the search passes the copies per timed
+      run of its first passing step to GPU Burnin (new option `gpu-burn --probe-reps N`, 1 to 256, only with `--load
+      vram`). Another buffer size or another count is `probe-changed` (no verdict). The probe times only the copies:
+      the compare of each run's last copy with its source is a GPU submission of its own. A probe that does not say
+      its size and its copies gives no verdict (`no-bandwidth`). A bandwidth must be the whole JSON value as a
+      number (`612.5abc` is not one) and at least 0.01 GB/s.
+    - **GPU Burnin's VRAM load stops at the first wrong value**, and it reads every part back at least once (one
+      whole pass) and then once more without a new pattern (the *closing check*) before the probe. A run too short
+      for that ends early without a verdict: JSON end word `incomplete`, exit 13; in a search `vram-incomplete` (no
+      verdict). A "pass" without one whole pass and the closing check is no verdict either. New JSON fields:
+      `passes`, `closing_check`, `probe_reps`, and `devices[].passes`, `devices[].closing_check`. The report has a
+      **Passes** line, and the bandwidth line now says what was measured: "the median of 7 timed runs of N copies of
+      M MiB inside video memory (the last copy of each run compared with its source)" (it said "7 checked copies").
+    - **The memory's own temperature.** With the VRAM load the temperature limit also watches the memory's own
+      sensor when the card has one; the run then ends at the temperature limit (in a search: no verdict). The plan
+      says whether the card reports one; the run record's plan has `memory_temperature`.
+    - **The fill.** An integrated GPU (or a device of another kind) gets at most 512 MiB. The first fill is one GPU
+      submission per part, so no single long piece of work holds the desktop up. The question before a `gpu-burn
+      --load vram` run says how much it fills and that the desktop can stutter; the search's warning says the same.
+    - **Memory error counters over the whole search.** They are compared with the last good reading of the whole
+      search: a rise during a step or between two steps fails it (`memory-errors`). Counters that become unreadable
+      after a good reading, appear in the middle of a search, or go down give no verdict (`memory-counters-unclear`).
+      Counters that are never readable in a search are not judged, as before.
+    - **Every search checks the card's other values after each step.** All four searches now also check that the
+      card's voltage offset, core clock offset, highest memory clock and power limit (with its usual one-percent-step
+      tolerance) are still those it had when the search began. Otherwise the step has no verdict
+      (`session-unconfirmed`): another program changed or staged a value, and the next commit would send it to the
+      card. A value another program staged *before* the search began still cannot be told apart from one on the card
+      (the driver shows only its staged table).
+    - **Smaller fixes.** A step withdrawn because the card disappeared before the next one is no longer named as the
+      best bandwidth (summary and `best_mhz`). Import of a VRAM result also needs `best_mhz` and the value exactly one
+      step below it; its messages say "the memory clock its search started from". The VRAM page names the best
+      bandwidth at the search's own best step. The pattern's checkerboard now comes in both of its forms and the walking one
+      reaches all 32 bit places over the passes, and two parts that see the same word numbers never hold the same pattern.
+    - **Tests.** A new CPU-only test, `tests/gpuburn_vram_unit.c` (in `make test-vram`), runs GPU Burnin's VRAM load
+      through a fake back end in the PC's memory: the stop at the first wrong value, the closing check, a run too
+      short, the memory temperature stop, the probe's copies, the pattern and the fill sizes. Every test now runs
+      with a private runtime folder (`tests/private-runtime.sh`) and checks that the real `/run/user/UID/srs` is not
+      touched. New test switches `SRS_TEST_VRAM_WRONG_PART`, `_WORD`, `_PASS` and `SRS_TEST_VRAM_PART_KB` (only with
+      `SRS_TESTING=1` on a software renderer). **Not run yet:** the new lavapipe runs of
+      `tests/gpu-burn-vram-test.sh` (32 parts of 1 MiB, a wrong value put in before the closing check). So the
+      closing check, the stop at the first wrong value and the fill one part at a time have run only through the
+      fake back end, not on lavapipe or a real card; how much a real card's bandwidth spreads at one memory clock is
+      not measured.
 
 - **Profiles, Save for LACT, import from Tux Burner and a start-up profile (3.0) - at your own risk.** The SRS
   Burner tab gets a fourth view, **Profiles**, and the command line `sysreport-search burner profile ...` and

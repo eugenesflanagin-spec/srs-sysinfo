@@ -339,7 +339,13 @@ the efficiency search only
 .B power_limit_w
 and the VRAM search only
 .B mclk_max_mhz
-(inside the driver's range; the service checks the range and the card's lowest memory clock as for any change).
+(inside the driver's range; the service checks the range and the card's lowest memory clock as for any change;
+the search's first memory clock is never above the one the card has when it begins).
+After every step a search also reads the card's other values (voltage offset, core clock offset, highest memory
+clock, power limit, the power limit with its usual one\-percent\-step tolerance): when one is no longer what the
+card had when the search began, the step has no verdict (session\-unconfirmed), because every commit sends the
+driver's whole staged table and the next step would send a value another program changed or staged. A value staged
+before the search began cannot be told apart from one on the card (the driver shows only its staged table).
 A clock offset above the suggested cap carries
 .B past_suggested_cap
 only after the user typed the search's last value at the search's pause (the service refuses such a value without

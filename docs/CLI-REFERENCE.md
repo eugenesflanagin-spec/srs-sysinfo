@@ -59,7 +59,7 @@ sysreport-search compute [--threads N] [--seconds S] [--tests sgemm,dgemm,...] [
 sysreport-search work [--threads N] [--seconds S] [--only compress,sort,hash,text,interp] [--libs zlib,zstd,lz4,xz] [--single | --all-threads-only] [--part-kib K] [--yes]
 sysreport-search net [--local] [--internet] [--seconds S] [--streams N] [--samples N] [--max-mb MB] [-4|-6] [--server URL] [--hosts HOST[:PORT],...] [--yes] [--yes-internet]
 sysreport-search gpu [--device N] [--seconds S] [--only fp32,fp16,fp64,int32,read,write,copy,upload,download,latency] [--mem-mib M] [--list] [--yes]
-sysreport-search gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64] [--load compute|vram] [--limit C] [--accept-high-limit] [--list] [--yes] [--json] [--json-live] [--watch-kernel]
+sysreport-search gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64] [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--list] [--yes] [--json] [--json-live] [--watch-kernel]
 sysreport-search gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]
 sysreport-search burner status [--json] [--pci ADDR | --all] [--wake]          (gpu-tune = burner)
 sysreport-search burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--factory] [--override-lact] [--past-suggested-cap] [--above-factory-power] [--wake] [--json]
@@ -177,8 +177,8 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         read / write / copy and upload / download (GB/s), dispatch latency (us), every result checked;
         ~15 s at full GPU load; Vulkan is loaded at run time; asks first, --yes starts at once
   gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64]
-           [--load compute|vram] [--limit C] [--accept-high-limit] [--list] [--yes] [--json] [--json-live]
-           [--watch-kernel]
+           [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--list] [--yes] [--json]
+           [--json-live] [--watch-kernel]
         GPU Burnin: repeated matrix multiplications at full GPU load, compute errors counted
         (0 = PASS), live temperature / power / clock; stops at the temperature limit (default
         100 C), on a driver error or a GPU that stops answering; never changes clocks, voltages
@@ -187,8 +187,8 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         early, 14 GPU reset in the kernel log, 15 temperature limit. --watch-kernel: a GPU reset or ring
         timeout in the kernel log during the run fails it, also when it hit another program
         --load vram: VRAM pattern (checked) - most of the free video memory filled with changing
-        patterns and read back, every value compared (one wrong value = FAIL), then a bandwidth
-        probe (the median of short checked copies); Vulkan only
+        patterns and read back, every value compared (it stops at the first wrong value: FAIL), then
+        a bandwidth probe (the median of timed runs of copies); Vulkan only
   gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]
         GPU Compute comparison: the same tests (matrix multiply with the own kernel and the vendor
         library, multiply-add, copy, upload / download, launch time) through every installed back end
@@ -585,7 +585,7 @@ reads the kernel's files under `/sys`, sends two read requests to srs-burnerd's 
 change, and only the window and a search open a tuning session) and reads LACT's
 settings file. It never changes a clock, a voltage, a power limit or a fan and never contacts LACT's service.
 The commands that change a setting are `burner apply`, `burner restore`, `burner search undervolt`,
-`burner search overclock`, `burner search efficiency`, `burner profile apply` and - after login, once per boot -
+`burner search overclock`, `burner search efficiency`, `burner search vram`, `burner profile apply` and - after login, once per boot -
 `burner startup run` (below). No search raises the power limit or the voltage. (`auto-uv` is now `burner search
 undervolt`, `auto-oc` is `burner search overclock`, `efficiency` is `burner search efficiency` and `export-lact`
 is `burner profile save-for-lact`; the old names answer "not in this build" and name the new one.)
@@ -837,7 +837,7 @@ session (every check of the service; the session puts the start values back if t
 the voltage offset** - never the power limit, the clocks or the fans.
 
 A step **fails** on: wrong results (GPU Burnin exit 11, or errors counted with exit 0); the GPU stopped answering,
-device lost or a runtime error (exit 13); a GPU reset or ring timeout in the kernel log seen by GPU Burnin (exit 14)
+device lost or a runtime error (exit 13; for the VRAM search an exit 13 with `"end":"incomplete"` is `vram-incomplete`, no verdict); a GPU reset or ring timeout in the kernel log seen by GPU Burnin (exit 14)
 or by the search's own reader of `/dev/kmsg` (it counts each card's lines without a cap, so a flood of another card's
 lines cannot hide this card's); a reset of **this** card reported by the service's reset watch, or a lost kernel
 event (polled every 2 s; which card a reset was about comes from `gpu_reset_events`; on a PC with **one** graphics
@@ -866,9 +866,15 @@ marked "not checked" (exit 0 when the card is back on its start values).
 
 **A pass is confirmed** (new in 3.0): a step (or a load of the final check) passes only when, after its test ended,
 the service answered a heartbeat of the search's session with "open", the service's reset watch was read, and the
-card reads the tested value. Otherwise the step has no verdict (`session-unconfirmed`): the runner may have been
-stopped for a while (Ctrl+Z, heavy swapping) and the service may have given the session up and put the start values
-back in the middle of the step. The search never sends a change without its session: once the service has ended it
+card reads the tested value. Every search (all four kinds) also checks that the card's **other** values - voltage
+offset, core clock offset, highest memory clock, power limit (the power limit with its usual one-percent-step
+tolerance) - are still those it had when the search began. Otherwise the step has no verdict (`session-unconfirmed`):
+the runner may have been stopped for a while (Ctrl+Z, heavy swapping) and the service may have given the session up
+and put the start values back in the middle of the step; or another program changed or staged one of the other
+values, and the next commit would send it to the card (detail: "the card's voltage offset read -50 mV after the step,
+not the 0 mV it had when the search began: another program changed or staged it, and the next commit would send it to
+the card"). A value another program staged **before** the search began cannot be told apart from one on the card:
+the driver shows only its staged table. The search never sends a change without its session: once the service has ended it
 (`session-ended`), nothing more is sent, and the end says whether the service's own return put the start values
 back - if it cannot say, it says that nothing else will put them back. SRS could not read the card's folder under
 `/sys` (an error such as no file descriptor left, not "the folder is gone"): no verdict (`card-unreadable`). A file of
@@ -946,7 +952,8 @@ device-lost, runtime-error, timeout, crash, card-gone, temperature-limit, stoppe
 session-ended, refused, apply-failed, other-card-reset, unknown-card-reset, service-restarted, service-gone, stuck,
 session-unconfirmed, card-unreadable, files-unwritable; for the overclock and the efficiency search also speed-drop,
 no-speed, no-power, power-implausible; for the VRAM search also vram-errors, memory-errors, bandwidth-flat,
-bandwidth-fell, no-bandwidth, probe-changed (its `step_result` and `sample` lines carry `bandwidth_gbs`).
+bandwidth-fell, no-bandwidth, probe-changed, vram-incomplete, memory-counters-unclear (its `step_result` lines carry
+`bandwidth_gbs`, `probe_mb` and `probe_reps`, its `sample` lines `bandwidth_gbs`).
 
 A search is confirmed back on its start values when the session's return worked and the card reads them: each value
 is compared only when it was readable at the start, and the search's own value must read back (so a card without a
@@ -1086,44 +1093,75 @@ The run record's `plan` has `origin`, `factory_power_w` and `keeps_percent`; the
 message, and overclocking the memory can shorten a card's life and void its warranty. Save your work first.**
 
 **In plain words:** SRS raises the card's highest memory clock step by step. At every step GPU Burnin's **VRAM
-pattern** load fills most of the free video memory with changing patterns, reads every value back and compares it,
-and then a **bandwidth probe** measures how fast the memory is (the median of seven short checked copies). Graphics
-memory sends data again when it arrives wrong, without an error message: memory clocked too fast often shows no
-wrong value at all - it only gets slower. So a step ends the search when it finds a wrong value **or when its
-bandwidth is not higher than at the best step before** (it fell, or stopped rising: `bandwidth-fell`,
-`bandwidth-flat`; both are failures of that step). The suggestion is **one step below the step with the best
+pattern** load fills most of the free video memory with changing patterns, reads every value back and compares it
+(it stops at the first wrong value), and then a **bandwidth probe** measures how fast the memory is (the median of
+seven timed runs of copies). Graphics memory sends data again when it arrives wrong, without an error message: memory
+clocked too fast often shows no wrong value at all - it only gets slower. So a step ends the search when it finds a
+wrong value **or when its bandwidth is not clearly higher than at the best step before**: a step passes only when its
+bandwidth beats the best step before by **more than 0.5 %**, or by more than a quarter of the memory clock's own rise
+in percent when that is more (a 100 MHz step at 1375 MHz needs more than 1.82 %). Otherwise it fell or stopped rising
+(`bandwidth-fell`: more than 1 % below the best; `bandwidth-flat`: anything else up to the needed rise; both are
+failures of that step). A marginal rise is not measured again: it counts as flat, the careful side. The suggestion is **one step below the step with the best
 bandwidth** - never the start itself - and it gets the usual final check (the VRAM pattern load again; the
 bandwidth is not judged there).
 
 **It changes only the highest memory clock** (`mclk_max_mhz`, the driver's OD_MCLK "1:" line), inside the driver's
 range: never the power limit, the voltage or the core clock, and not the memory timings (Linux offers no control for
 them). It starts at the memory clock the card has now: SRS cannot read the factory memory clock, so if another
-program raised it, go back to factory settings first. No typed number is needed (the value stays inside the
+program raised it, go back to factory settings first. A start **above** the card's present memory clock is refused
+("the start (N MHz) is above the memory clock the card has now (M MHz): this search starts at or below it, so its first
+step is never a jump and its first bandwidth is a clean reference"); a start below it is allowed. A card that does not
+show its present memory clock is never searched, also with `--start`. Like every search it does not start while LACT
+runs ("LACT is running and controls this card ..."; `--override-lact` when the administrator allows it), or while
+another program left a value outside SRS's limits in the card's table (for example LACT's −121 mV, below the −110 mV
+floor): "SRS's GPU service could not put this card back by itself if the search died ...". Go back to factory settings
+(or bring that value inside the limits) first. No typed number is needed (the value stays inside the
 driver's range); `--confirm`, `--margin`, `--drop` and `--keep` are refused (exit 2), and so is a back end other than
 Vulkan (the VRAM pattern load is built for Vulkan only).
 
 | Option | Default | What |
 |---|---|---|
-| `--start MHZ` | the card's present highest memory clock | Not below the card's lowest memory clock (OD_MCLK "0:") or the driver's range |
+| `--start MHZ` | the card's present highest memory clock | Not below the card's lowest memory clock (OD_MCLK "0:") or the driver's range, and not above the card's present memory clock |
 | `--to MHZ` | the driver's highest memory clock | Higher is refused |
-| `--step MHZ` | 25 | 5 to 100. The step is also the margin: the suggestion is one step below the best |
+| `--step MHZ` | 25 | 5 to 100, and at least 1 % of the start (twice the 0.5 % a step must gain): at 1375 MHz at least 14 MHz; the message names the smallest step. The step is also the margin: the suggestion is one step below the best |
+| `--limit C` | 95 | As for the undervolt. With the VRAM load GPU Burnin also watches the memory's own sensor when the card has one; a step that reaches the limit ends the search without a verdict |
 | the others | | as for the undervolt (`--seconds`, the final-check options, `--limit`, `--plan`, ...) |
 
-At least three values are needed (the start, the best and one above it): fewer are refused. `vram-errors` = wrong
-values read back from video memory (GPU Burnin's exit 11, or errors with exit 0). `memory-errors` = the card's
-memory error counters rose during the step (only on cards whose driver offers them: amdgpu's `ras/umc_err_count`;
-most desktop cards have none, and the plan says so). `no-bandwidth` = the step passed but its probe gave no
-bandwidth (no verdict). `probe-changed` = the probe used another buffer size than the steps before (no verdict). A
-bandwidth must be a finite number above 0 and at most 100 000 GB/s. A bandwidth failure, like a pass, counts only
+At least three values are needed (the start, the suggestion and the best): fewer are refused. A step that never
+finished that would leave fewer than three is refused too ("... Forget that step first (it was not proven safe), or
+start lower"). `vram-errors` = wrong values read back from video memory (GPU Burnin's exit 11, or errors with exit 0).
+`memory-errors` = the card's memory error counters rose (only on cards whose driver offers them: amdgpu's
+`ras/umc_err_count`; most desktop cards have none, and the plan says so; only the VRAM search reads them). They are compared across the **whole**
+search against the last good reading: a rise during a step or between two steps fails it. `memory-counters-unclear`
+= the counters could not be compared ("the memory error counters could not be compared (no verdict)"): they became
+unreadable after a good reading, appeared in the middle of the search, or went down. Counters that are never
+readable in a search (no file, or "Query currently inaccessible" all the time) are not judged. `vram-incomplete` =
+the VRAM pattern load did not read all of the filled memory back ("the VRAM pattern load did not read all of the
+filled memory back (no verdict)"): GPU Burnin ended with `"end":"incomplete"`, or a "pass" came without one whole
+pass and the closing check (also in the final check). `no-bandwidth` = the step passed but its probe gave no
+bandwidth, or did not say its buffer size and its copies (no verdict). From the second step on the search passes
+`--probe-reps N` to GPU Burnin: the copies per timed run of the first step that passed, so the probe is the same in
+every step. `probe-changed` = the probe used another buffer size or another count of copies than the steps before
+(no verdict). A bandwidth must be the whole JSON value as a number (`612.5abc` is not one), at least 0.01 GB/s and at
+most 100 000 GB/s. The temperature limit, also on the memory's own sensor, ends the search without a verdict
+(`temperature-limit`). A bandwidth failure, like a pass, counts only
 when the session and the memory clock are confirmed after the step (else `session-unconfirmed`, no verdict). After
 Stop or the temperature limit a partial suggestion may be given (one step below the best so far, never the start).
-At the end the text shows each memory clock with its bandwidth and result, the best step and the suggestion. A step
-that never finished is the VRAM search's own note: the next VRAM search stops one step **below** it.
+At the end the text shows each memory clock with its bandwidth and result, the best step and the suggestion. If the
+card disappears before a step, the step before it is withdrawn and is no longer named as the best bandwidth (summary
+and `best_mhz`). A step that never finished is the VRAM search's own note: the next VRAM search stops one step
+**below** it. Besides the memory clocks, the plan prints a line on the memory error counters, `memory temperature: the card reports one;
+GPU Burnin stops a step at the temperature limit on it too` (or `the card reports none, so only the hotspot (or
+edge) is watched`) and `faster means: more than 0.5 % above the best step before (or a quarter of the memory clock's
+rise, if more)`.
 
 The run record's `plan` has `load` (`vram`), `noise_percent` (1: a bandwidth more than 1 % below the best is said as
-`bandwidth-fell`, within it as `bandwidth-flat`; both fail) and `memory_error_counters`; each step has
-`bandwidth_gbs` and `probe_mb`. The result record has `start_mclk_mhz`, `best_mhz`, `best_gbs` and `bandwidth` (each
-step's memory clock, bandwidth and verdict - the curve); its `checked_by.margin` is the step.
+`bandwidth-fell`, anything else that is not a big enough rise as `bandwidth-flat`; both fail), `min_gain_percent`
+(0.5: the smallest rise a faster step needs), `memory_error_counters` and `memory_temperature` (`true` when the card
+reports its memory's own temperature); each step has `bandwidth_gbs`, `probe_mb` and `probe_reps`. The result record
+has `start_mclk_mhz`, `best_mhz`, `best_gbs` and `bandwidth` (each step's memory clock, bandwidth and verdict - the
+curve); its `checked_by.step` and `checked_by.margin` are the step. `burner profile import-result` takes a VRAM result
+only when its memory clock is above `start_mclk_mhz` and exactly one step (`checked_by.step`) below `best_mhz`.
 
 Example:
 
@@ -1181,7 +1219,7 @@ terminal and without it nothing is written or sent).
 | `list`, `show NAME` | The profiles; `[START-UP]` marks the start-up profile - only when it is yours and the values the service keeps are the profile's own; a file changed after it was chosen shows "the START-UP profile of this name has OTHER values" (the service applies what was chosen then). With more than 200 profile files it lists 200 and says how many were not read (`--json`: `name`, `card`, `values`, `tier`, `checked`, `checked_by`, `checked_with`, `source`, `note`, `file`, `startup`). `show` also prints what a profile from a search was *checked with* |
 | `save NAME --from-card` | A new profile from the card's values now (all four, also a power limit another program raised: applying it later asks for the typed number); *not checked* |
 | `save NAME --voltage-offset MV ...` | A new profile from typed values (only those named); *not checked*. `--tier`, `--pci`, `--replace` (overwrite a profile of that name; over your start-up profile it turns the start-up profile off first, because the new values are not checked). Typed values are command line only: the window has no such button |
-| `import-result RUN\|FILE` | A search's **result record** (Find a safe undervolt, Find a safe overclock, Find best efficiency, Find best VRAM speed; only the value that search finds - a clock offset above +500 MHz only when its record says the number was typed at the pause, a power limit only at or below the card's own factory limit, a memory clock only above the one its search started from) (`~/.local/share/srs/burner-results/RUN.json`; `burner history` names the runs) becomes a profile with **only the value the search found** (`other_values_during_search` is never set by it), *checked* when its final check passed. The other values the card had during the search are kept as **checked with** (`checked_with` in the file, and in the note). It prints the profile and asks. A result that names a value its search does not find is refused, and so is an undervolt deeper than −110 mV. `--name` (default: the search's name and the run's time, for example `overclock 20261126 101010`) |
+| `import-result RUN\|FILE` | A search's **result record** (Find a safe undervolt, Find a safe overclock, Find best efficiency, Find best VRAM speed; only the value that search finds - a clock offset above +500 MHz only when its record says the number was typed at the pause, a power limit only at or below the card's own factory limit, a memory clock only above the memory clock its search started from and exactly one step below its `best_mhz`) (`~/.local/share/srs/burner-results/RUN.json`; `burner history` names the runs) becomes a profile with **only the value the search found** (`other_values_during_search` is never set by it), *checked* when its final check passed. The other values the card had during the search are kept as **checked with** (`checked_with` in the file, and in the note). It prints the profile and asks. A result that names a value its search does not find is refused, and so is an undervolt deeper than −110 mV. `--name` (default: the search's name and the run's time, for example `overclock 20261126 101010`) |
 | `apply NAME` | The profile's values as one change, exactly as `burner apply` (the same warnings, `--confirm WHAT=VALUE` past a rated limit, `--override-lact`, the agreement, the sandbox reason first). The card must be the profile's (PCI address and all four ids): `--pci` is not taken. For a *checked* profile the warning's last line says how it was checked ("From a checked profile. Checked: ... No test proves a value stable in every program.") instead of "This value has not been checked on your card." - but only when the card's values that the profile does not name fit what it was *checked with*: if the card's voltage offset is **lower**, its core clock offset or memory clock **higher**, or its power limit **different** than during the search, SRS says so plainly and this apply counts as **not checked** (with every warning of an unchecked change). Example: after an undervolt profile of −90 mV, an overclock profile found at 0 mV is not checked. A checked profile without `checked_with` (made by an earlier SRS 3.0 test build) counts as not checked |
 | `rename OLD NEW`, `tier NAME T`, `delete NAME` | The file only. Renaming or deleting the start-up profile turns the start-up profile off first (a rename onto a name that exists is refused before that, so it stays on) |
 | `save-for-lact NAME` | Writes a **new** file `~/.local/share/srs/lact-export/LACTNAME.yaml` (`XDG_DATA_HOME`) with a `profiles:` entry for LACT (`power_cap`, `max_memory_clock`, `gpu_clock_offsets: 0:`, `voltage_offset` - only the values the profile names, never a fan or performance-level setting), under the card's key as LACT's file has it (else `VVVV:DDDD-SSSS:ssss-PCI`). Default name `srs-<profile>-<YYYYMMDD>`; `--lact-name` 1 to 64 of `a-z A-Z 0-9 - _ .` (written in quotes, so `true` or `123` stays a name). SRS tests every value as if LACT did not run and with no confirmation. Refused (exit 1, nothing written): a value outside the card's ranges, below SRS's floor or above its ceiling, a raised voltage, **a power limit above factory, a clock offset above the suggested cap (+500 MHz)** - a file cannot carry a typed confirmation - a card that is asleep (its ranges cannot be read); a name LACT's `/etc/lact/config.yaml` already has (every name is compared, and the file is read again right before writing), a LACT file that cannot be read or is not written the way LACT writes it (Windows line ends, tabs, flow style, several documents: SRS cannot tell its names), an existing file of that name. A card that is not in this PC: exit 2. A value outside SRS's limits that another program left in the card's table, and that the profile does not name, is refused too (LACT would keep it beside the profile's own): put it inside the limits first, or name it in the profile. A copy of LACT's file is kept first (`lact-backups`). **SRS never writes LACT's file and never restarts LACT.** To use it: keep a copy of `/etc/lact/config.yaml`, add the entry under `profiles:` as the administrator, choose the profile in LACT. **Not yet tried with a real LACT: keep the copy, and if LACT does not start or does not show the profile, put the copy back** |
@@ -1242,8 +1280,11 @@ $ sysreport-search burner search overclock --to 400
 $ sysreport-search burner search continue --confirm to=1000
 $ sysreport-search burner search efficiency --plan
 $ sysreport-search burner search efficiency --keep 85
+$ sysreport-search burner search vram --plan
+$ sysreport-search burner search vram --to 1450 --seconds 60
 $ sysreport-search burner search stop
 $ sysreport-search burner search forget-crash overclock
+$ sysreport-search burner search forget-crash vram
 $ sysreport-search burner history
 $ sysreport-search burner profile import-result undervolt-20261125-101010-w1 --name "uv found"
 $ sysreport-search burner profile apply "uv found"
@@ -1265,7 +1306,13 @@ overclock` and `burner search efficiency` were tested on the made-up card only, 
 reports made-up speeds and power draws; the real GPU Burnin was not run in them at all (not even on a software
 renderer), and they have never searched a real card. Whether real speed readings are steady enough for the 2 %
 speed rule is still to be checked (if they are not, the search ends too early, never too late). Also still to be
-checked on a real card: the power draw it reports under load, and how it behaves at and above +500 MHz.
+checked on a real card: the power draw it reports under load, and how it behaves at and above +500 MHz. `burner
+search vram` was tested on the made-up card only, with a stand-in that reports made-up bandwidths; `gpu-burn --load
+vram` ran only on lavapipe (three 5 s runs, before its latest changes); neither has touched a real card. The stop at
+the first wrong value, the closing check and the first fill one submission per part have run only through a fake
+back end in the PC's memory (`tests/gpuburn_vram_unit.c`), not on lavapipe or a real card; the new lavapipe runs of
+`tests/gpu-burn-vram-test.sh` (32 parts of 1 MiB, a wrong value put in before the closing check) have not run yet.
+How much a real card's bandwidth readings spread at one memory clock is not measured.
 
 Built and tested with made-up files, srs-burnerd's test build on a made-up amdgpu driver that records every write,
 and a fake service (`agree`, `apply` and `restore` also on a pseudo-terminal against a stand-in service that records
@@ -1731,8 +1778,8 @@ See [tools.md](SECTIONS/tools.md#gpu-benchmark).
 
 ```
 sysreport-search gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR]
-                          [--fp32|--fp64] [--load compute|vram] [--limit C] [--accept-high-limit]
-                          [--list] [--yes] [--json] [--json-live] [--watch-kernel]
+                          [--fp32|--fp64] [--load compute|vram] [--probe-reps N] [--limit C]
+                          [--accept-high-limit] [--list] [--yes] [--json] [--json-live] [--watch-kernel]
 ```
 
 Keeps the GPU fully busy with large matrix multiplications and counts every result that differs
@@ -1756,7 +1803,8 @@ voltages or fans.** It never burns a software renderer such as llvmpipe as a GPU
 | `--device N` | The device number in that back end's list (see `--list`), or `all` (default: the first GPU; CPU / software devices are skipped) |
 | `--fp32` / `--fp64` | Precision of the multiplications (default FP32) |
 | `--load L` | `compute` (default): the matrix multiplications. `vram` (3.0): **VRAM pattern (checked)**, see below. Vulkan only (`--backend vulkan` or `auto`; another back end is refused, exit 2); `--fp64` does not go with it |
-| `--limit C` | Stop at this GPU temperature in °C, 50-100 (default 100; hotspot / junction when the card reports it, else edge); 101-110 only with `--accept-high-limit` (2.4; before 2.4 the range was 50-120). `--limit-c` is the same |
+| `--probe-reps N` | Only with `--load vram` (3.0): the copies in each timed run of the bandwidth probe, 1-256 (default: worked out from the first copy). `burner search vram` passes the count of its first step that passed to every later step, so every step's probe is the same. With the compute load it is refused (exit 2) |
+| `--limit C` | Stop at this GPU temperature in °C, 50-100 (default 100; hotspot / junction when the card reports it, else edge; with `--load vram` also the memory's own sensor when the card has one); 101-110 only with `--accept-high-limit` (2.4; before 2.4 the range was 50-120). `--limit-c` is the same |
 | `--accept-high-limit` | Allow a `--limit` of 101-110 °C (above 100 °C many GPUs are already at or near their own maximum; you accept that risk) |
 | `--list` | List the devices of each installed back end (or only `--backend`'s) and exit. This starts each runtime but runs no work |
 | `--pci ADDR` | The GPU at this PCI address (as in `0000:03:00.0`) instead of a device number; not together with `--device` (2.6) |
@@ -1771,18 +1819,35 @@ Exit code 0 = PASS, 1 = FAIL (errors found), stopped, or ended early by a safety
 started (bad option, not confirmed, back end not installed, no device, Stress & Burnin running).
 
 **The VRAM pattern load (`--load vram`, 3.0).** Most of the free video memory is filled with changing patterns
-(an address hash, its inverse, a checkerboard, a walking one) in parts of up to 512 MiB: 70 % of what the driver
-reports free (Vulkan's memory budget), or half of the video memory when it reports no free figure (a driver that reports none free: the run does not start,
-exit 12); on a software renderer
-a fixed 32 MiB of the PC's memory. In pieces of about 20 ms each part is read back - **every value is compared with
-what was written there the pass before; one wrong value is an error and the run FAILS** (exit 11 with `--json`) -
-and gets the next pattern. The last fifth of the run (0.2 to 5 s) is the **bandwidth probe**: seven copies of a
-256 MiB buffer inside video memory (4 MiB on a software renderer), each one checked, and their median in GB/s.
+(an address hash, its inverse, a checkerboard, a walking one) in parts of up to 512 MiB. How much:
+
+- a graphics card: 70 % of what the driver reports free (Vulkan's memory budget);
+- a driver that gives no such figure: half of the video memory;
+- an integrated GPU (its "video memory" is the PC's RAM) or a device of another kind: the same, but at most 512 MiB;
+- a software renderer: a fixed 32 MiB of the PC's memory;
+- a driver that says nothing is free: the run does not start (exit 12).
+
+The first fill is one GPU submission per part, so no single piece of work holds the desktop up. Then, in pieces of
+about 20 ms, each part is read back - **every value is compared with what was written there the pass before** - and
+gets the next pattern. **The run stops at the first wrong value: FAIL** (exit 11 with `--json`). The checkerboard comes
+in both of its forms and the walking one reaches all 32 bit places over the passes (both are picked by the seed's top bits), and two parts that see
+the same word numbers never hold the same pattern. Before the probe every part is read back once more without a new
+pattern (the **closing check**). A run passes only with at least one whole pass over the fill and the closing check;
+the time they need is kept free at the end. A run too short to read every part back ends early without a verdict
+(`"end":"incomplete"`, exit 13). The last fifth of the run (0.2 to 5 s) is the **bandwidth probe**: seven timed runs
+of copies of a 256 MiB buffer inside video memory (4 MiB on a software renderer), and their median in GB/s. Only the
+copies are timed: the compare of each run's last copy with its source is a GPU submission of its own. A probe that
+cannot be prepared ends the run (exit 13), and a run can end a little before its planned seconds.
+
 Graphics memory re-sends data that arrived wrong without an error, so memory clocked too fast can pass with 0 wrong
 values and only get slower: compare the bandwidth between memory clocks (that is what `burner search vram` does).
-The live line shows GB/s and wrong values; the report shows the fill, the wrong values, the pattern speed and the
-bandwidth; the history line starts `load=vram`. It needs as much free video memory as it fills: other programs that
-need video memory meanwhile can become slow or fail. The matrix load is unchanged.
+The temperature limit watches the hotspot (or edge) and, when the card has one, the memory's own sensor (hwmon
+`mem`): the run then ends at the temperature limit (exit 15). The live line shows GB/s and wrong values; the report
+shows the fill, the wrong values, a **Passes** line (whole passes over the fill, then the closing check), the pattern
+speed and the bandwidth ("the median of 7 timed runs of N copies of M MiB inside video memory (the last copy of each
+run compared with its source)"); the history line starts `load=vram`. It needs as much free video memory as it
+fills: other programs that need video memory meanwhile, the desktop too, can become slow, stutter or fail. The
+question before a run says how much it fills and that the desktop can stutter. The matrix load is unchanged.
 
 **For programs: `--json` (2.6).** Without `--json` the exit codes above stay as they are. With it:
 
@@ -1792,7 +1857,7 @@ need video memory meanwhile can become slow or fail. The matrix load is unchange
 | 10 | Stopped by a signal (Ctrl+C, or SIGTERM from the program that started it); no errors so far | `stopped` |
 | 11 | FAIL: wrong results were found (with `--load vram`: wrong values read back from video memory) | `fail` |
 | 12 | Could not start: no device, the back end is not installed, `--pci` names no device of that back end, the GPU could not be opened | `not-started` |
-| 13 | Ended early: the GPU did not answer in time, the device was lost, or the GPU runtime reported an error | `ended-early` |
+| 13 | Ended early: the GPU did not answer in time, the device was lost, or the GPU runtime reported an error. With `--load vram` also: the run was too short to read every part of the fill back and do the closing check (`"end":"incomplete"`, no verdict), or its bandwidth probe could not be prepared | `ended-early` |
 | 14 | A GPU reset or ring timeout appeared in the kernel log during the run (`--watch-kernel`), even if the numbers were right | `fail` |
 | 15 | Ended early at the temperature limit: a cooling limit, **not** a verdict about stability | `ended-early` |
 | 2 | A wrong option (also `--json` without `--yes`); no JSON is printed | |
@@ -1822,11 +1887,11 @@ The result object (one line; shown wrapped here, with example values):
 |---|---|
 | `result`, `exit` | The verdict and the exit code (table above) |
 | `reason` | Why it ended early, could not start or failed, in plain words; empty after a clean PASS |
-| `end` | How the test itself ended: `completed`, `stopped`, `compute-errors`, `not-started`, `temperature-limit`, `no-answer`, `device-lost`, `runtime-error` |
+| `end` | How the test itself ended: `completed`, `stopped`, `compute-errors`, `not-started`, `temperature-limit`, `no-answer`, `device-lost`, `runtime-error`, `incomplete` (3.0, `--load vram`: too short to read every part back; no verdict) |
 | `backend`, `device`, `pci` | What ran and where (`null` when nothing ran or the back end gives no PCI address, as a software renderer) |
 | `seconds`, `planned_seconds` | How long it ran, and how long it was asked to |
 | `iterations`, `errors`, `gflops_avg` | Matrix multiplications done, wrong results, average speed - summed over the devices. With `--load vram`: the parts checked, the wrong values read back, and `gflops_avg` 0 |
-| `load`, `pattern_gbs_avg`, `fill_mb`, `fill_parts`, `bandwidth_gbs`, `probe_mb`, `probe_runs` | Only with `--load vram` (3.0): `"vram"`, the pattern passes' average speed (GB/s, read and write), the video memory filled (MiB) and in how many parts, the bandwidth probe's median (GB/s; `null` when the run did not reach the probe - stopped, ended early - or with several GPUs, whose bandwidths are in `devices[].bandwidth_gbs`, beside each device's `pattern_gbs_avg`; a device's `gflops_avg` is then 0), its buffer (MiB) and how many copies were measured. A `--json-live` sample then has `"gflops":0.0` and `"gbs"`: the pattern speed now |
+| `load`, `pattern_gbs_avg`, `fill_mb`, `fill_parts`, `passes`, `closing_check`, `bandwidth_gbs`, `probe_mb`, `probe_runs`, `probe_reps` | Only with `--load vram` (3.0): `"vram"`, the pattern passes' average speed (GB/s, read and write), the video memory filled (MiB) and in how many parts, the whole passes over the fill and whether the closing check ran (`true` / `false`; a pass needs at least 1 and `true`), the bandwidth probe's median (GB/s; `null` when the run did not reach the probe - stopped, ended early - or with several GPUs, whose bandwidths are in `devices[].bandwidth_gbs`, beside each device's `pattern_gbs_avg`, `passes` and `closing_check`; a device's `gflops_avg` is then 0), its buffer (MiB), how many timed runs were measured, and the copies in each run (`probe_mb`, `probe_runs` and `probe_reps` only when there is one device). A `--json-live` sample then has `"gflops":0.0` and `"gbs"`: the pattern speed now |
 | `max` | The highest sensor readings of the run; `null` for a sensor the card does not have |
 | `devices` | The same per device (`--device all`); `state` is `done`, `stopped`, `failed`, `ended-early` or `not-started` |
 | `kernel_watch` | `off` (not asked for), `on`, or `unreadable` with a `kernel_watch_note` saying why. **`unreadable` = not watched**: the exit code and `result` then come from the test's own numbers alone, exactly as without `--watch-kernel`. A program that needs the watch must check for `"kernel_watch":"on"`, not only for exit 0 |
@@ -2034,7 +2099,7 @@ or one of these tool names:
 | `netbench` | Network Benchmark (`network` alone is the Network page's item) |
 | `gpubench` | GPU Benchmark |
 | `gpucompare` | GPU Compute: Vulkan vs HIP vs CUDA vs OpenCL |
-| `gputune` | The SRS Burner (GPU Tuning) tab on Benchmarks & Stress (2.6; 3.0: Try a setting and its report); the item name `gpu-tuning` does the same |
+| `gputune` | The SRS Burner (GPU Tuning) tab on Benchmarks & Stress (2.6; 3.0: seven pages - Try a setting, Undervolt, Overclock, Efficiency, VRAM speed, Profiles, Report); the item name `gpu-tuning` does the same |
 | `cudatoolkit` | The **Options -> NVIDIA CUDA toolkit for GPU tests...** window |
 | `lists` | Update hardware lists (asks first) (2.4) |
 | `acpieval` | ACPI method evaluation (the one-time warning first, if not accepted yet) (2.4) |
@@ -2227,8 +2292,7 @@ be told from the committed one (the driver shows only its staged table). The wri
 driver stages the first three and its file shows the staged table, so every named value is staged and committed, and
 the commit's answer counts; a refused stage or commit leaves the card as it was, and the staged lines are set back
 (staging only; a refused line too, since the driver assigns a memory clock before refusing it; exactly what the file
-showed before, also a value below the floor such as LACT's -121 mV, which is only staged, never committed - approved
-2026-11-25). Only SRS's own lines are set back: a value another program staged on one of them meanwhile is replaced
+showed before, also a value below the floor such as LACT's -121 mV, which is only staged, never committed). Only SRS's own lines are set back: a value another program staged on one of them meanwhile is replaced
 too (the answer says so), the other lines and the fan settings are left alone. A refused power limit is read again,
 since amdgpu sets the firmware's own limit before the step that can fail: if it moved, the earlier value is written
 back (through the same checks) and the answer says what the card reads. An equal power limit
@@ -2280,7 +2344,7 @@ Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DD
 | 1 | `find` found no matches; lookup or benchmark failed; `burn` failed; `gpu-top` found no GPU or could not open one; `gpu-tune status` found no graphics card; `burner plan` would be refused; `burner apply` / `restore`: the GPU service refused or the change failed; `burner agree`: other words typed |
 | 2 | Usage error (missing or unknown argument, bad value); `find` found no report folder; `burn` had nothing to run; a benchmark was not started (answered No, or no terminal and no `--yes`); `burner apply` / `restore` sent nothing (no agreement, no terminal and no `--yes` / `--confirm`, cancelled, no GPU service, the service would refuse it, LACT names no profile for `restore lact`); `burner agree` without a terminal |
 | 130 | `burn` stopped with Ctrl+C |
-| 10-15 | `gpu-burn --json` only: 10 stopped, 11 FAIL (compute errors), 12 could not start, 13 ended early, 14 a GPU reset in the kernel log (`--watch-kernel`), 15 the temperature limit - see [`gpu-burn`](#gpu-burn---gpu-burnin) |
+| 10-15 | `gpu-burn --json` only: 10 stopped, 11 FAIL (compute errors, or wrong values read back from video memory), 12 could not start, 13 ended early (with `--load vram` also a run too short to read every part back), 14 a GPU reset in the kernel log (`--watch-kernel`), 15 the temperature limit - see [`gpu-burn`](#gpu-burn---gpu-burnin) |
 
 ## Environment variables
 
@@ -2311,6 +2375,7 @@ Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DD
 | `PATH` (tests) | In any test mode (3.0; `SRS_TESTING=1`, a made-up `/sys`, or the GUI tests' private bus), "Go back to LACT's settings" runs only a stand-in named `lact` found first on `PATH`, never a program installed on the system (under `/usr`, `/bin`, `/sbin`, `/lib*`, `/opt`, `/snap`, `/var/lib/flatpak`, `/nix`, or the same file as `/usr/bin/lact`): the real LACT is never run |
 | `SRS_TEST_SYSFS_ROOT` | GPU Tuning and GPU Burnin's sensors: a folder put in front of `/sys`, `/proc`, `/run`, `/etc` and `/usr` (for tests: a made-up graphics card). With it set and no `SRS_BURNERD_SOCKET`, the real service socket is not used. srs-burnerd's release build ignores it |
 | `SRS_TEST_RUNENV_ROOT` | Test switch (the virtual machine / sandbox notice): a made-up `/` from which SRS reads `/proc/cpuinfo`, the DMI names, `/.flatpak-info`, the snap's `meta/snap.yaml`, a file `cpuid-hv` (the hypervisor's CPUID signature), `environ` (instead of the real environment) and `exe` (instead of `/proc/self/exe`). **Works only together with `SRS_TESTING=1`**; without it the switch is ignored, so a stray value in somebody's environment never makes SRS report a made-up machine (for tests: `tests/runenv-test.sh`, `tests/burner-try-test.sh`) |
-| `SRS_TEST_VRAM_WRONG=N` | Tests only (3.0): GPU Burnin's VRAM pattern load puts N (1 to 16) known wrong values into the part of the filled memory it checks next, once - the run must count exactly N. Honoured only with `SRS_TESTING=1` and on a software renderer (lavapipe), never on a GPU |
+| `SRS_TEST_VRAM_WRONG=N` | Tests only (3.0): GPU Burnin's VRAM pattern load puts N (1 to 16) known wrong values (the inverse of the pattern there) into one part of the filled memory, once - the run must count exactly N and stop. With `SRS_TEST_VRAM_WRONG_PART=K` into part K (default: the part checked next), `SRS_TEST_VRAM_WRONG_WORD=W` from word W of that part (default 13; the others 1024 words apart), `SRS_TEST_VRAM_WRONG_PASS=P` once the part was read back P times (default: before its next read-back), or `closing` (just before the closing check). Honoured only with `SRS_TESTING=1` and on a software renderer (lavapipe), never on a GPU |
+| `SRS_TEST_VRAM_PART_KB=K` | Tests only (3.0): GPU Burnin's VRAM pattern load cuts its fill into parts of K KiB (a multiple of 16, at least 16), so a small fill has several parts. Honoured only with `SRS_TESTING=1` and on a software renderer (lavapipe), never on a GPU |
 | `SRS_TEST_KMSG`, `SRS_TEST_KWATCH_TAIL_S` | `gpu-burn --watch-kernel`: read this text file instead of `/dev/kmsg`, and watch this many seconds after the load instead of 5 (for tests) |
 | `SUDO_USER`, `PKEXEC_UID` | Used to find whose root-data cache to use when run as root |
