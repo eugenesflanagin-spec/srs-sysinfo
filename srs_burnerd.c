@@ -347,6 +347,18 @@ static int uid_allowed(unsigned uid, const char **code, char *msg, size_t n)
     return 0;
 }
 
+/* for the start-up profile (burnerd_boot.c): is this user still on the list? When the list cannot be read at all the
+   answer is yes: nobody is let in then anyway, and a record is not dropped because of a settings file that is broken */
+static int uid_listed(unsigned uid)
+{
+    unsigned uids[BD_MAX_UIDS];
+    char why[300];
+    int agr, c = load_allowed(uids, BD_MAX_UIDS, &agr, why, sizeof why), i;
+    if (c <= 0) return 1;
+    for (i = 0; i < c && i < BD_MAX_UIDS; i++) if (uids[i] == uid) return 1;
+    return 0;
+}
+
 /* the caller's user id from the kernel (tests may make the service see another one); -1 = unknown */
 static long peer_uid(int fd)
 {
@@ -706,6 +718,7 @@ static int serve(void)
                             "automatic return, but a GPU reset is not seen\n", why);
         bs_configure(&bc);
         bs_load();
+        bb_set_allowed(uid_listed);
         bb_load();   /* the start-up profile and its guards (3.0): an unclean end of the last boot, an apply that never ended */
         if (bs_start_thread()) fprintf(stderr, "<3>srs-burnerd: the tuning session's thread did not start: a silent client's card is NOT put back\n");
     }

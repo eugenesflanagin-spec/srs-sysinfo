@@ -468,6 +468,16 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     }
     lact = bc_lact_running(ctx->root);
     if (bp_make(&before, &gt.limits, &want, lact, &plan, &code, msg, sizeof msg)) { bd_error(o, code, msg); goto out; }
+    /* the start-up profile's guard: SRS changes a card in this boot, noted before the first write (and before a return
+       spends its one attempt). While a start-up profile is on and the note cannot be written, an unclean shutdown after
+       this change would not be seen, so nothing is written - except "back to factory settings", which must always work */
+    if (plan.n && bb_note_tuned() && !want.reset) {
+        bd_error(o, "state-unwritable", "the GPU service cannot note in its state folder that it changes a card in this start of the PC (a full or "
+                                         "read-only disk?). A start-up profile is on, and without that note a freeze or hard reset after this "
+                                         "change would not turn it off, so the service writes nothing. \"Go back to factory settings\" still "
+                                         "works; or turn the start-up profile off first (sysreport-search burner startup off)");
+        goto out;
+    }
     /* the automatic return notes on disk that it begins writing (its one attempt), only now that every check passed */
     if (plan.n && ctx->before_writes && ctx->before_writes(ctx->before_arg)) {
         bd_error(o, "state-unwritable", "the GPU service could not note in its state folder that it is about to write (a full or read-only "
@@ -475,7 +485,6 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         goto out;
     }
     if (plan.n) ctx->writes_started = 1;
-    if (plan.n) bb_note_tuned();   /* the start-up profile's guard: SRS changes a card in this boot (noted before the first write) */
 
     bd_puts(o, "{\"ok\":true,\"result\":{\"pci\":");
     bd_jstr(o, before.pci);

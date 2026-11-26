@@ -49,6 +49,10 @@ int bc_cards(const char *root, bc_card *out, int max, int wake);
 void bc_live(const char *root, bc_card *c, int wake);
 /* LACT's service: its socket file /run/lactd.sock is there (3.0: the socket alone, no process name needed) */
 int bc_lact_running(const char *root);
+/* LACT's service is set to start with the system: a lactd.service link in a *.wants folder under /etc/systemd/system.
+   A folder that is there but cannot be read counts as "set to start" (the start-up profile is then skipped, never
+   applied blind) */
+int bc_lact_enabled(const char *root);
 /* CoreCtrl's root helper: a process named corectrl_helper* (CoreCtrl has no socket file; it talks over D-Bus). 1 = runs,
    0 = not, -1 = the process list (/proc) cannot be read (3.0 triple check: the callers refuse then) */
 int bc_corectrl_running(const char *root);

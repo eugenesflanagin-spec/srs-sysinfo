@@ -313,6 +313,25 @@ int bc_lact_running(const char *root)
     return !stat(p, &sb);
 }
 
+int bc_lact_enabled(const char *root)
+{
+    char d[400], p[700];
+    DIR *dir;
+    struct dirent *e;
+    struct stat st;
+    int found = 0;
+    snprintf(d, sizeof d, "%s/etc/systemd/system", root);
+    if (!(dir = opendir(d))) return errno != ENOENT;   /* cannot be read: counted as enabled */
+    while (!found && (e = readdir(dir))) {
+        size_t l = strlen(e->d_name);
+        if (l < 6 || strcmp(e->d_name + l - 6, ".wants")) continue;
+        snprintf(p, sizeof p, "%s/%s/lactd.service", d, e->d_name);
+        if (!lstat(p, &st)) found = 1;
+    }
+    closedir(dir);
+    return found;
+}
+
 int bc_corectrl_running(const char *root) { return process_named(root, "corectrl_helper"); }
 
 /* ------------------------------------------------------------------ one card through open folders (the writer) */

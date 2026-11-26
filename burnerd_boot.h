@@ -18,7 +18,8 @@
  *          without a clean stop means the PC went down without shutting down while SRS had changed a card: the
  *          start-up profile is TURNED OFF (until the user turns it on again) and the reason is shown;
  *       3. a start-up apply that began and never ended (the service noted "applying" before its first write; a
- *          crash, a hang, a hard reset in the middle) TURNS IT OFF too, and so does an apply that failed or a
+ *          crash, a hang, a hard reset in the middle) TURNS IT OFF too, and so does a GPU reset of its card that
+ *          the kernel reports in a boot in which it was applied, an apply that failed, or a
  *          refusal that will not pass by itself (a value outside the limits now, another card, a value of another
  *          program in the card's table); a refusal that passes (busy, a GPU reset a moment ago, the card asleep,
  *          LACT, another GPU tool) only skips this time;
@@ -41,8 +42,16 @@
 void bb_load(void);
 /* at a clean stop (systemd's SIGTERM): notes it, so the next boot knows this one shut down cleanly */
 void bb_clean_stop(void);
-/* bd_write, right before the first write of a change: the card is changed in this boot (written once per boot) */
-void bb_note_tuned(void);
+/* bd_write, before the first write of a change: the card is changed in this boot (written once per boot). 0 = noted
+   (or nothing to guard); -1 = the note cannot be written while a start-up profile is on: its unclean-shutdown guard
+   would be blind, so the caller writes nothing (only "back to factory settings" still goes) */
+int  bb_note_tuned(void);
+/* the reset watch: the kernel reported a GPU reset (or a GPU that needs recovery) of the card at pci. In a boot in
+   which the start-up profile was applied to that card, it is TURNED OFF (with the reason) */
+void bb_note_reset(const char *pci);
+/* the service: "may this user still use the service?" (its allowed_uids). A record of a user who may not is nobody's:
+   it is dropped at the next request, so the others see none and can choose their own. Not set = everybody */
+void bb_set_allowed(int (*fn)(unsigned uid));
 /* set_boot_profile / clear_boot_profile / apply_boot_profile */
 void bb_answer(bd_ctx *ctx, const bd_request *rq, bd_buf *o);
 /* status: ,"boot_profile":{..}|null,"unclean_shutdown":{..}|null */

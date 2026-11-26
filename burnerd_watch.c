@@ -10,6 +10,7 @@
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "burnerd_watch.h"
+#include "burnerd_boot.h"
 #include "burner_card.h"
 
 #include <ctype.h>
@@ -138,6 +139,9 @@ static void add(rw_event *e)
     if (!strcmp(e->kind, "events-lost")) info.lost++;
     else info.resets++;
     pthread_mutex_unlock(&lk);
+    /* the start-up profile: a GPU reset (or a GPU that needs recovery) of its card in a boot in which it was applied
+       turns it off. Lost events and a removed card do not: the first names no card, the second is found at the next apply */
+    if (!strcmp(e->kind, "gpu-reset") || !strcmp(e->kind, "gpu-wedged")) bb_note_reset(e->pci);
     if (!strcmp(e->kind, "events-lost"))
         logw("the kernel could not deliver some device events (its buffer overran); a GPU reset may have been among them, so no change "
              "is written to any card for %d s", info.quiet_ms / 1000);
