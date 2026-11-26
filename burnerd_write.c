@@ -13,7 +13,7 @@
  *      something back) stops every further write to it (phase 5);
  *   4. every check of burner_plan.c (driver range, floor, no overvolt, ceiling, suggested cap, factory power limit,
  *      LACT gate with the administrator's allow_lact_override) and its write order;
- *   5. the writes: pp_od_clk_voltage and power1_cap only, as the kernel's own commands. amdgpu STAGES "m", "s" and
+ *   5. the writes: pp_od_clk_voltage and power1_cap only (the fan requests: their three fan files, bd_write_fan below), as the kernel's own commands. amdgpu STAGES "m", "s" and
  *      "vo" in its table, and the file shows that staged table; only the commit "c" (or "r") reaches the card, so the
  *      commit's own answer is the authority. If a staging write or the commit fails, nothing reached the card: the
  *      service stages the values the file showed before back (staging only, no commit), so its own values do not
@@ -23,7 +23,7 @@
  *      "c" sends the driver's WHOLE staged table to the card, so SRS's own values must show as staged and every other
  *      value in it must be inside SRS's limits; else nothing is committed ("foreign-value", SRS's lines set back;
  *      a line SRS staged that another program changed meanwhile is set back too, and the answer says so; other
- *      lines are left alone). The OverDrive fan settings (gpu_od/fan_ctrl, the same driver table, never set by SRS)
+ *      lines are left alone). The OverDrive fan settings (gpu_od/fan_ctrl, the same driver table, never set by THIS path - only by bd_write_fan)
  *      are read at the start of the plan and again right before every "c" (afresh after "r", which commits the
  *      factory ones): a difference means another program staged a fan value meanwhile, so nothing is committed
  *      ("foreign-value", the files named). A fan value staged BEFORE the plan started cannot be seen (the driver
@@ -249,7 +249,7 @@ static int is_commit(const bp_write *w) { return w->file == BPF_OD && (!strcmp(w
    refused value: it assigns a highest memory clock before refusing one below the lowest). Right before every "c"
    (also the one after "r": nothing may be staged between the two) the table is read again: SRS's own values must show as staged, and every
    other value the commit sends along must be inside the limits; *nc / carry list those. The OverDrive fan settings
-   (gpu_od/fan_ctrl, which the commit sends too and SRS never sets) are read at the start and again right before every
+   (gpu_od/fan_ctrl, which the commit sends too and this path never sets) are read at the start and again right before every
    "c": a difference means another program staged a fan value meanwhile, and nothing is committed (-3). After "r"
    (which puts the factory fan settings in place and commits them) they are read afresh. After the commit the power
    limit is checked and, if the commit changed it and the plan does not set it, written back through the planner's

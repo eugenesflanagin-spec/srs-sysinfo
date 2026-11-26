@@ -50,7 +50,7 @@ RestrictAddressFamilies=AF_UNIX AF_NETLINK
 # fan_minimum_pwm, fan_target_temperature or the acoustic thresholds), and its hwmon folder .../device/hwmon (power1_cap
 # is in hwmon/hwmonN, whose number changes between boots and which systemd cannot name with a pattern, so the WHOLE
 # hwmon folder is writable: also its fan (pwm1, pwm1_enable, fan1_target) and other files; srs-burnerd writes only
-# power1_cap). systemd resolves the link /sys/class/drm/cardN/device once, when the service starts, to the card's
+# power1_cap there, never pwm1 or pwm1_enable). systemd resolves the link /sys/class/drm/cardN/device once, when the service starts, to the card's
 # folder in the PCI tree and binds those paths writable; a card number with no card (or no such file or folder)
 # is skipped ("-"). Everything else stays read-only: the rest of the card's PCI folder (config, remove, reset, rom,
 # power, the other files of gpu_od, which srs-burnerd only reads), the other PCI devices, and the CPU,

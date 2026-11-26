@@ -82,7 +82,8 @@ int  bc_dirs_asleep(const bc_dirs *d);
 
 /* the card's OverDrive fan settings, gpu_od/fan_ctrl/<name> (amdgpu_pm.c; SMU 13 / 14 cards with the fan feature).
    They are part of the same driver table as pp_od_clk_voltage: amdgpu shows the STAGED values there, and a commit
-   ("c" in pp_od_clk_voltage) sends them to the card with everything else. SRS never writes them; srs-burnerd reads
+   ("c" in pp_od_clk_voltage) sends them to the card with everything else. Only srs-burnerd's fan requests (3.0: bd_write_fan, three of
+   them: fan_curve, fan_zero_rpm_enable, fan_zero_rpm_stop_temperature) write them; for every other change srs-burnerd reads
    them as raw text at the start of a plan and again right before every commit, so a fan value another program
    staged in between is never committed by SRS (a value staged before the plan started cannot be told from the
    committed one: the driver shows only the staged table). */
