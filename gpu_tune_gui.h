@@ -40,4 +40,8 @@ GtkWidget *gtune_profiles_new(GtkWidget *tool);
    process and follows its event log; tool = the Try a setting page beside it (its session ends before a search) */
 GtkWidget *gtune_search_new(GtkWidget *tool, int axis);   /* axis: burner_search.h BS_AX_* - one page per search (3.0 phase 8) */
 
+/* 3.0: the tab's live strip under every page (gpu_tune_live_gui.c): the card's live values and "limited by" once a second
+   while the tab is on screen, and a fold with the voltage / clock chart, sample sets to compare and the CSV export. Read
+   only */
+GtkWidget *gtune_live_new(void);
 #endif

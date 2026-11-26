@@ -7363,6 +7363,7 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
             gtk_box_pack_start(GTK_BOX(bar), ss, FALSE, FALSE, 0);
             gtk_box_reorder_child(GTK_BOX(bar), ss, 1);
             gtk_box_pack_start(GTK_BOX(page), st, TRUE, TRUE, 0);
+            gtk_box_pack_start(GTK_BOX(page), gtune_live_new(), FALSE, FALSE, 0);   /* 3.0: the live strip under every page (read only) */
         } else if (!strcmp(id, "startup")) {   /* Startup: the report (read-only, shown first) and the manager (switches, Undo, Add) */
             GtkWidget *st = gtk_stack_new(), *ss = gtk_stack_switcher_new();
             gtk_stack_set_homogeneous(GTK_STACK(st), FALSE);

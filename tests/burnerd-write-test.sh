@@ -330,8 +330,10 @@ w gpu_apply_voltage_offset '"voltage_offset_mv":-150,"override_lact":true'; refu
 w gpu_apply_voltage_offset '"voltage_offset_mv":-100,"override_lact":true'; wrote "vo -100|c" "override_lact true, allowed by the administrator: the test write goes through (vo -100, c)"
 js "$TMP/a.json" "d['result']['lact_running'] is True and d['result']['override_lact'] is True" && ok "... and the answer says it was written while LACT runs" || bad "answer lacks lact_running"
 grep -q "while LACT runs (override_lact)" "$TMP/daemon.log" && ok "... and the service's log says so" || bad "no log line for the override"
-ask "{\"method\":\"gpu_apply_fan_curve\",$ID0,\"override_lact\":true}" >"$TMP/a.json"
-js "$TMP/a.json" "d['ok'] is False and d['error'].startswith('unknown method')" && ok "a fan-curve write (refused while LACT runs even with an override): not in this build at all" || bad "fan curve"
+ask "{\"method\":\"gpu_apply_fan_curve\",$ID0,\"fan_curve\":\"35:30,47:34,60:58,72:81,85:100\",\"fan_full_c\":85,\"override_lact\":true}" >"$TMP/a.json"
+js "$TMP/a.json" "d['ok'] is False and 'unknown request field: override_lact' in d['error']" && ok "a fan-curve write with override_lact: refused (the fan takes no \"test anyway\"; tests/burner-fan-test.sh)" || bad "fan curve"
+ask "{\"method\":\"gpu_apply_fan_curve\",$ID0,\"fan_curve\":\"35:30,47:34,60:58,72:81,85:100\",\"fan_full_c\":85}" >"$TMP/a.json"
+js "$TMP/a.json" "d['ok'] is False and d['code'] == 'lact-fan'" && ok "  ... and without it while LACT runs, even though the administrator allows tests: refused (lact-fan)" || { bad "fan curve lact"; cat "$TMP/a.json"; }
 rm -f "$R/proc/4242/comm"; : >"$LOG"
 w gpu_apply_voltage_offset '"voltage_offset_mv":-100'; refused lact-running "LACT is running" "LACT's socket alone (no lact process found) is enough to close the gate"
 "$BIN" --set-limit allow-lact-override=default >/dev/null 2>&1 && [ ! -e "$LIM" ] && ok "allow-lact-override=default: back to not allowed (file removed)" || bad "allow default"

@@ -239,6 +239,26 @@ ask "{\"method\":\"tuning_session_end\",\"session\":\"$TOK\",\"restore\":\"start
 sleep 0.3
 [ "$(curve "$F0/fan_curve.committed")" = "0: 35C 30%|1: 47C 34%|2: 60C 58%|3: 72C 81%|4: 85C 100%" ] && ok "  ... the session's return does not touch the fan (the curve stays: it passed SRS's rules)" || bad "  ... fan after return: $(curve "$F0/fan_curve.committed")"
 
+echo "== srs-burnerd: a curve left staged when \"r\" cannot be written - no commit sends it"
+fixture; FAULT=suspend-after-2 start; FAULT=
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"
+js "$TMP/a.json" "d['ok'] is False and 'fan-staged' in d['error']" && ok "the card goes to sleep after two points: no commit, no \"r\" (asleep); the card is marked (fan-staged)" || { bad "suspend mid-curve"; cat "$TMP/a.json"; writes; }
+printf 'active\n' >"$D0/power/runtime_status"; : >"$LOG"
+w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; refused fan-staged "  ... awake again: a voltage change (whose commit would send the staged points) is refused, nothing written"
+w gpu_apply_power_limit '"power_limit_w":280'; js "$TMP/a.json" "d['ok'] is True" && ok "  ... a power limit alone (no commit) still works" || { bad "power while staged"; cat "$TMP/a.json"; }
+w gpu_reset_fan; js "$TMP/a.json" "d['ok'] is True" && ok "  ... Fans back to automatic (\"r\") works and clears the mark" || { bad "reset while staged"; cat "$TMP/a.json"; }
+w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; js "$TMP/a.json" "d['ok'] is True" && ok "  ... after it, the voltage change goes through" || { bad "voltage after reset"; cat "$TMP/a.json"; }
+fixture; FAULT=suspend-after-2 start; FAULT=
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; printf 'active\n' >"$D0/power/runtime_status"
+w gpu_reset_defaults; js "$TMP/a.json" "d['ok'] is True" && ok "  ... Go back to factory settings also clears it" || { bad "factory while staged"; cat "$TMP/a.json"; }
+w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; js "$TMP/a.json" "d['ok'] is True" && ok "  ... (then a voltage change works)" || { bad "voltage after factory"; cat "$TMP/a.json"; }
+fixture; FAULT=change-id-after-3 start; FAULT=
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"
+js "$TMP/a.json" "d['ok'] is False and 'no longer reads as the card' in d['error']" && ! writes | tr '|' '\n' | grep -qP 'fan_curve\tc$' && ok "another card at the same address before the commit: no commit" || { bad "change-id"; cat "$TMP/a.json"; writes; }
+fixture; FOREIGN="1:fan fan_zero_rpm_stop_temperature 70" start; FOREIGN=
+w gpu_apply_zero_rpm '"zero_rpm":false'
+js "$TMP/a.json" "d['ok'] is False and d['code'] == 'foreign-value'" && ok "zero RPM off while another program stages a stop temperature (70 C): not committed (the stop file is not SRS's here)" || { bad "zero foreign stop"; cat "$TMP/a.json"; writes; }
+
 echo "== burner fan (command line)"
 fixture; start
 P() { nice -n 19 "$SRS" burner "$@" </dev/null; }
@@ -325,6 +345,11 @@ grep -q "is on the card while" "$TMP/o" && grep -q "the card is back on what it 
 fixture; : >"$R/run/lactd.sock"; start
 sh -c "$CMDLINE" </dev/null >"$TMP/o" 2>&1; rc=$?
 [ $rc = 7 ] && [ -z "$(writes)" ] && grep -q "was NOT applied" "$TMP/o" && ok "LACT running: nothing is applied, the game still runs (exit 7), and it says why" || { bad "until-exit lact: $rc"; cat "$TMP/o"; writes; }
+fixture; FAULT=reject-vo start; FAULT=
+sh -c "$CMDLINE" </dev/null >"$TMP/o" 2>&1; rc=$?
+for i in $(seq 1 50); do ask '{"method":"status"}' >"$TMP/st.json"; js "$TMP/st.json" 'd["result"]["session"] is None' && break; sleep 0.1; done
+[ $rc = 7 ] && grep -q "was NOT applied" "$TMP/o" && js "$TMP/st.json" 'd["result"]["session"] is None' && ok "the driver refuses the profile's value: the game still runs (exit 7), and the tuning session the line began is ended at once (none open within 5 s)" || { bad "until-exit reject: $rc"; cat "$TMP/o"; cat "$TMP/st.json"; }
+fixture; start
 P profile apply 'Game (quiet) 1' --until-exit --yes --confirm voltage=-50 -- "$GAME" >"$TMP/o" 2>&1; [ $? = 2 ] && [ ! -e "$TMP/during2" ] && ok "--until-exit refuses --confirm (a launch line is for a profile inside the rated limits)" || { bad "until confirm"; cat "$TMP/o"; }
 P profile apply 'Game (quiet) 1' --until-exit --yes >"$TMP/o" 2>&1; [ $? = 2 ] && grep -q "name the program after --" "$TMP/o" && ok "--until-exit without a program: refused" || { bad "until no prog"; cat "$TMP/o"; }
 P profile apply 'Game (quiet) 1' --yes -- "$GAME" >"$TMP/o" 2>&1; [ $? = 2 ] && grep -q "only with --until-exit" "$TMP/o" && ok "a program after -- without --until-exit: refused" || { bad "prog without until"; cat "$TMP/o"; }

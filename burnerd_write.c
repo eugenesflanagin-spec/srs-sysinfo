@@ -395,6 +395,30 @@ void bd_write_unlock(void)
     pthread_mutex_unlock(&write_lock);
 }
 
+/* 3.0: cards on which a fan change of SRS left fan curve points STAGED in the driver's table (its "r" could not be
+   written: a GPU reset or sleep in the middle, or another program's value in the table). A later commit by SRS - any
+   change, the session's automatic return, the start-up profile - would send that unchecked curve, so while a card is
+   on this list every commit on it is refused ("fan-staged") but "back to factory settings" ("r" in the OverDrive table,
+   which puts the card's own fan settings back too) and gpu_reset_fan, which clear it. Only touched under the write
+   lock. Kept in memory: a restart of the service forgets it (said in srs-burnerd(8)) */
+#define BD_FAN_DIRTY_MAX 8
+static char fan_dirty[BD_FAN_DIRTY_MAX][16];
+static int fan_dirty_has(const char *pci)
+{
+    int i;
+    for (i = 0; i < BD_FAN_DIRTY_MAX; i++) if (fan_dirty[i][0] && !strcmp(fan_dirty[i], pci)) return 1;
+    return 0;
+}
+static void fan_dirty_set(const char *pci, int on)
+{
+    int i, free_i = -1;
+    for (i = 0; i < BD_FAN_DIRTY_MAX; i++) {
+        if (fan_dirty[i][0] && !strcmp(fan_dirty[i], pci)) { if (!on) fan_dirty[i][0] = 0; return; }
+        if (!fan_dirty[i][0] && free_i < 0) free_i = i;
+    }
+    if (on) snprintf(fan_dirty[free_i >= 0 ? free_i : 0], sizeof fan_dirty[0], "%s", pci);
+}
+
 /* the checks every change begins with (the write lock is held): the agreement and the limits, the tuning session's gate
    (*gated set once it passed), the quiet wait after a reset, no other GPU service (Tux Burner's, CoreCtrl's helper), the
    card found among the service's own list, held open, and its identity. 0 = go on; -1 = refused (the answer is in o) */
@@ -479,6 +503,13 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     L.first = 1;
     if (bd_write_lock(BD_LOCK_WAIT_MS)) { bd_error(o, "busy", "another change to a graphics card is still in progress; try again in a moment"); return; }
     if (pre_write(ctx, rq, o, &gt, &W, &before, &gated)) goto out;
+    if (!want.reset && fan_dirty_has(before.pci) && (want.has_vo || want.has_sclk || want.has_mclk)) {
+        bd_error(o, "fan-staged", "a fan curve change of SRS did not finish on this card and left fan curve points staged in the driver's table; "
+                                  "a commit now would send that unchecked curve to the card, so SRS commits nothing on it until the fan is "
+                                  "put back: Fans back to automatic (sysreport-search burner fan auto) or Go back to factory settings "
+                                  "(burner restore stock). Nothing was changed");
+        goto out;
+    }
     lact = bc_lact_running(ctx->root);
     if (bp_make(&before, &gt.limits, &want, lact, &plan, &code, msg, sizeof msg)) { bd_error(o, code, msg); goto out; }
     /* the start-up profile's guard: SRS changes a card in this boot, noted before the first write (and before a return
@@ -595,6 +626,7 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                  bd_method_name(rq->method), before.card, before.pci, why, L.dn ? L.done : "none", R.dn ? R.done : "none");
         goto out;
     }
+    if (want.reset && committed) fan_dirty_set(before.pci, 0);   /* "r" put the card's own fan settings back too */
     values(o, "before", &before);
     values(o, "after", &after);
     bd_putf(o, ",\"changed\":%s,\"also_committed\":{", plan.n ? "true" : "false");
@@ -712,14 +744,14 @@ static void fan_read(const wr_card *w, fan_now *f, bc_fan *raw)
 }
 
 /* the fan files SRS does not write in this request must read as at the start (another program may have staged one) */
-static int fan_others_changed(const bc_fan *was, const bc_fan *now, int method, char *why, size_t n)
+static int fan_others_changed(const bc_fan *was, const bc_fan *now, int method, int sets_stop, char *why, size_t n)
 {
     bc_fan a = *was, b = *now;
     int k;
     for (k = 0; k < BC_FAN_FILES; k++) {
         int mine = method == BDM_RESET_FAN ? fan_name_ok(bc_fan_names[k]) :
                    method == BDM_APPLY_FAN_CURVE ? !strcmp(bc_fan_names[k], "fan_curve") :
-                   !strcmp(bc_fan_names[k], "fan_zero_rpm_enable") || !strcmp(bc_fan_names[k], "fan_zero_rpm_stop_temperature");
+                   !strcmp(bc_fan_names[k], "fan_zero_rpm_enable") || (sets_stop && !strcmp(bc_fan_names[k], "fan_zero_rpm_stop_temperature"));
         if (mine) { a.state[k] = b.state[k] = 0; a.text[k][0] = b.text[k][0] = 0; }
     }
     return bp_fan_changed(&a, &b, why, n);
@@ -727,7 +759,7 @@ static int fan_others_changed(const bc_fan *was, const bc_fan *now, int method, 
 
 /* may the driver's table be committed now? (every OverDrive value inside SRS's limits, the other fan files unchanged
    since the start). 0 = yes; else why (nc / carry: the values the commit sends along) */
-static int fan_commit_ok(const wr_card *w, const bp_limits *L, const bc_fan *fan0, int method, int *nc, bp_carry *carry, char *why, size_t n)
+static int fan_commit_ok(const wr_card *w, const bp_limits *L, const bc_fan *fan0, int method, int sets_stop, int *nc, bp_carry *carry, char *why, size_t n)
 {
     bc_card t;
     bp_plan none;
@@ -745,12 +777,17 @@ static int fan_commit_ok(const wr_card *w, const bp_limits *L, const bc_fan *fan
         rc = -3;
     } else {
         bc_read_fan(&w->d, now);
-        if (fan_others_changed(fan0, now, method, bad, sizeof bad)) {
+        if (fan_others_changed(fan0, now, method, sets_stop, bad, sizeof bad)) {
             snprintf(why, n, "another program staged fan values meanwhile (the commit would send them to the card): %s", bad);
             rc = -3;
         }
     }
     free(now);
+    if (!rc && fan_dirty_has(w->card.pci) && method != BDM_RESET_FAN && method != BDM_APPLY_FAN_CURVE) {
+        snprintf(why, n, "a fan curve change of SRS did not finish on this card and left fan curve points staged; SRS commits nothing else on "
+                 "it until the fan is put back (Fans back to automatic, or Go back to factory settings)");
+        rc = -3;
+    }
     return rc;
 }
 
@@ -777,7 +814,8 @@ void bd_write_fan(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     fan_now f0, f1;
     bc_fan *raw0 = NULL, *raw1 = NULL;
     char msg[1600], why[900], cmd[64], shown[BF_POINTS_TEXT * 2];
-    int gated = 0, rc, i, fc = -1, committed = 0, failed = 0, nc = 0, lact, lact_on, cc, cc_on, noted = 0;
+    int gated = 0, rc, i, fc = -1, committed = 0, failed = 0, nc = 0, lact, lact_on, cc, cc_on, noted = 0, staged_pts = 0;
+    int sets_stop = rq->method == BDM_APPLY_ZERO_RPM && rq->zero_stop_c != BF_NONE;
     const char *what = rq->method == BDM_APPLY_FAN_CURVE ? "the fan curve" : rq->method == BDM_APPLY_ZERO_RPM ? "zero RPM" : "the card's own fan settings";
     o->n = 0;
     o->full = 0;
@@ -847,7 +885,7 @@ void bd_write_fan(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
             goto out;
         }
     }
-    if ((rc = fan_commit_ok(&W, &gt.limits, raw0, rq->method, &nc, carry, why, sizeof why))) {
+    if ((rc = fan_commit_ok(&W, &gt.limits, raw0, rq->method, sets_stop, &nc, carry, why, sizeof why))) {
         snprintf(msg, sizeof msg, "%s. Nothing was changed", why);
         bd_error(o, rc == -3 ? "foreign-value" : "write-failed", msg);
         goto out;
@@ -870,6 +908,7 @@ void bd_write_fan(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         for (i = 0; i < rq->fan_n && !failed; i++) {
             snprintf(cmd, sizeof cmd, "%d %d %d", i, rq->fan[i].t_c, rq->fan[i].pct);
             if ((rc = fan_write(&W, fc, "fan_curve", cmd, &L))) { failed = 2; snprintf(why, sizeof why, "the driver refused \"%s\" (%s)", cmd, strerror(rc)); }
+            if (L.reached) staged_pts = 1;   /* (a refused point may still have been assigned, as the driver does for the memory clock) */
         }
         if (!failed) {   /* right before the commit: the curve shows as staged, the table may be committed */
             bf_curve st;
@@ -877,8 +916,9 @@ void bd_write_fan(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
             for (i = 0; i < BC_FAN_FILES && strcmp(bc_fan_names[i], "fan_curve"); i++) ;
             if (i >= BC_FAN_FILES || raw1->state[i] != 1 || bf_parse_curve(raw1->text[i], &st) || !bf_curve_is(&st, rq->fan, rq->fan_n)) {
                 failed = 3; snprintf(why, sizeof why, "right before the commit the fan curve file does not show the curve SRS staged (another program changed it?)");
-            } else if ((rc = fan_commit_ok(&W, &gt.limits, raw0, rq->method, &nc, carry, why, sizeof why))) failed = rc == -3 ? 3 : 2;
+            } else if ((rc = fan_commit_ok(&W, &gt.limits, raw0, rq->method, sets_stop, &nc, carry, why, sizeof why))) failed = rc == -3 ? 3 : 2;
         }
+        if (!failed && !same_card(&W, rq)) { failed = 2; snprintf(why, sizeof why, "the card at PCI %s no longer reads as the card the request names; nothing was committed", rq->pci); }
         if (!failed) {
             if ((rc = fan_write(&W, fc, "fan_curve", "c", &L))) { failed = 2; snprintf(why, sizeof why, "the driver refused the commit (%s)", strerror(rc)); }
             else committed = 1;
@@ -890,7 +930,8 @@ void bd_write_fan(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
             snprintf(cmd, sizeof cmd, "%d", rq->zero_stop_c);
             if ((rc = fan_write(&W, fc, "fan_zero_rpm_stop_temperature", cmd, &L))) { failed = 2; snprintf(why, sizeof why, "the driver refused the stop temperature %s (%s)", cmd, strerror(rc)); }
         }
-        if (!failed && (rc = fan_commit_ok(&W, &gt.limits, raw0, rq->method, &nc, carry, why, sizeof why))) failed = rc == -3 ? 3 : 2;
+        if (!failed && (rc = fan_commit_ok(&W, &gt.limits, raw0, rq->method, sets_stop, &nc, carry, why, sizeof why))) failed = rc == -3 ? 3 : 2;
+        if (!failed && !same_card(&W, rq)) { failed = 2; snprintf(why, sizeof why, "the card at PCI %s no longer reads as the card the request names; nothing was committed", rq->pci); }
         if (!failed) {
             if ((rc = fan_write(&W, fc, "fan_zero_rpm_enable", "c", &L))) { failed = 2; snprintf(why, sizeof why, "the driver refused the commit (%s)", strerror(rc)); }
             else committed = 1;
@@ -900,7 +941,8 @@ void bd_write_fan(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         int states[3] = { f0.curve_state, f0.zero_state, f0.stop_state };
         for (i = 0; i < 3 && !failed; i++) {
             if (states[i] != 1) continue;
-            if (i && (rc = fan_commit_ok(&W, &gt.limits, raw0, rq->method, &nc, carry, why, sizeof why))) { failed = rc == -3 ? 3 : 2; break; }
+            if (i && (rc = fan_commit_ok(&W, &gt.limits, raw0, rq->method, sets_stop, &nc, carry, why, sizeof why))) { failed = rc == -3 ? 3 : 2; break; }
+            if (!same_card(&W, rq)) { failed = 2; snprintf(why, sizeof why, "the card at PCI %s no longer reads as the card the request names; nothing more was committed", rq->pci); break; }
             if ((rc = fan_write(&W, fc, files[i], "r", &L))) { failed = 2; snprintf(why, sizeof why, "the driver refused \"r\" in %s (%s)", files[i], strerror(rc)); }
             else committed = 1;
         }
@@ -942,12 +984,30 @@ void bd_write_fan(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
             int nc2 = 0;
             bp_carry c2[BP_MAX_CARRY];
             /* (only fan_curve is SRS's here: a value another program staged in another fan file is never committed by this "r") */
-            if (!fan_commit_ok(&W, &gt.limits, raw0, BDM_APPLY_FAN_CURVE, &nc2, c2, rwhy, sizeof rwhy) && !fan_write(&W, fc, "fan_curve", "r", &R)) back = 1;
-            if (back) ADD(" SRS put the card's own automatic fan control back (\"r\" in the fan curve file, committed with the driver's table,"
-                          " all of it inside SRS's limits).");
-            else ADD(" SRS could not put the card's own automatic fan control back (%s): a fan curve point SRS staged may wait in the driver "
-                     "and would reach the card at the next commit by any program. Use Go back to factory settings (sysreport-search burner "
-                     "restore stock), or switch the PC fully off and on.", rwhy[0] ? rwhy : "the driver refused \"r\"");
+            if (!fan_commit_ok(&W, &gt.limits, raw0, BDM_APPLY_FAN_CURVE, 0, &nc2, c2, rwhy, sizeof rwhy) && !fan_write(&W, fc, "fan_curve", "r", &R)) back = 1;
+            if (back) {
+                fan_dirty_set(before.pci, 0);
+                ADD(" SRS put the card's own automatic fan control back (\"r\" in the fan curve file, committed with the driver's table,"
+                    " all of it inside SRS's limits).");
+            } else {
+                ADD(" SRS could not put the card's own automatic fan control back (%s): a fan curve point SRS staged may wait in the driver "
+                    "and would reach the card at the next commit by any program. Use Go back to factory settings (sysreport-search burner "
+                    "restore stock), or switch the PC fully off and on.", rwhy[0] ? rwhy : "the driver refused \"r\"");
+                if (rq->method == BDM_APPLY_FAN_CURVE && staged_pts && !committed) {
+                    /* "r" was not possible: the points the file showed before are staged back (staging only), as the OverDrive
+                       stage-back does; while that does not leave a curve inside SRS's rules, the card is marked (fan-staged) */
+                    int sb = 1;
+                    char w2[300];
+                    for (i = 0; i < f0.curve.n && sb; i++) {
+                        snprintf(cmd, sizeof cmd, "%d %d %d", i, f0.curve.p[i].t_c, f0.curve.p[i].pct);
+                        if (fan_write(&W, fc, "fan_curve", cmd, &R)) sb = 0;
+                    }
+                    if (sb && !bf_check_curve(&f0.curve, f0.curve.p, f0.curve.n, w2, sizeof w2)) fan_dirty_set(before.pci, 0);
+                    else fan_dirty_set(before.pci, 1);
+                    if (sb) ADD(" The points the fan curve file showed before were staged back (staged, not committed).");
+                    if (fan_dirty_has(before.pci)) ADD(" Until the fan is put back, SRS commits nothing else on this card (code fan-staged): a commit would send the staged curve.");
+                }
+            }
         } else if (rq->method == BDM_APPLY_ZERO_RPM && f0.zero_state == 1) {
             /* staged (not committed): the earlier values staged back; committed: the earlier values written and committed if the table may be */
             snprintf(cmd, sizeof cmd, "%d", f0.zero.v);
@@ -956,7 +1016,7 @@ void bd_write_fan(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
             if (back && committed) {
                 int nc2 = 0;
                 bp_carry c2[BP_MAX_CARRY];
-                back = !fan_commit_ok(&W, &gt.limits, raw0, BDM_APPLY_ZERO_RPM, &nc2, c2, rwhy, sizeof rwhy) && !fan_write(&W, fc, "fan_zero_rpm_enable", "c", &R);
+                back = !fan_commit_ok(&W, &gt.limits, raw0, BDM_APPLY_ZERO_RPM, sets_stop, &nc2, c2, rwhy, sizeof rwhy) && !fan_write(&W, fc, "fan_zero_rpm_enable", "c", &R);
             }
             ADD(back ? " The earlier zero-RPM setting was put back%s." : " Putting the earlier zero-RPM setting back did not work%s: check it on this page.",
                 committed ? "" : " (staged; nothing was committed)");
@@ -970,6 +1030,7 @@ void bd_write_fan(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                  before.card, before.pci, why, L.dn ? L.done : "none", R.dn ? R.done : "none");
         goto out;
     }
+    if (rq->method == BDM_RESET_FAN || rq->method == BDM_APPLY_FAN_CURVE) fan_dirty_set(before.pci, 0);   /* the card's own curve, or a whole checked one */
     fan_json(o, "fan_before", &f0);
     fan_json(o, "fan_after", &f1);
     bd_puts(o, ",\"changed\":true,\"also_committed\":{");

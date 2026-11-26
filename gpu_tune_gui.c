@@ -54,6 +54,8 @@ typedef struct {
     GtkWidget *locked_lbl;     /* the locked view's text (inside a sandbox: why nothing can be changed, Unlock greyed) */
     GtkWidget *lim[7];
     GtkWidget *sessl, *lactl;  /* 3.0 phase 5: the tuning session / reset watch / last return line; LACT's file changed (red) */
+    GtkWidget *fan_lbl, *fan_why, *b_fan_curve, *b_fan_zero, *b_fan_auto;   /* 3.0: the fan */
+    gtune_fan fan;
     brow row[R_N];
     gtune_status *st;
     gtune_session S;          /* this window's tuning session: begun before its first change, a heartbeat every 5 s */
@@ -380,6 +382,9 @@ typedef struct {
     gtune_session sess;       /* the window's session (begun here before its first change) */
     int began;                /* the session was begun by this job */
     int no_return_ok;         /* the user typed NO RETURN: the session may be begun without an automatic return */
+    int fan;                  /* 3.0: a fan change (GTF_CURVE / GTF_ZERO / GTF_AUTO), -1 = none */
+    bf_pt pts[BF_MAX_PTS];
+    int np, full_c, zero_on, zero_stop;
 } job;
 
 static gboolean job_done(gpointer p)
@@ -406,6 +411,16 @@ static gboolean job_done(gpointer p)
     gtk_label_set_text(GTK_LABEL(G->msg), "");
     if (j->lact) {
         info(G, "Go back to LACT's settings", j->rc ? "LACT's command did not work" : "LACT applied its settings again", j->out, NULL, j->rc != 0);
+    } else if (!j->rc && j->fan >= 0) {   /* 3.0: the fan */
+        gtune_fan f;
+        char w[400], *t;
+        gtune_fan_read(j->st, j->idx, &f);
+        gtune_fan_words(&f, w, sizeof w);
+        gtk_label_set_text(GTK_LABEL(G->msg), "Last change: done (the fan).");
+        t = g_strdup_printf("The card's fan now: %s.\n\nTo undo: \"Fans back to automatic\" or \"Go back to factory settings\".", w);
+        info(G, "Done", j->fan == GTF_CURVE ? "The fan curve was set" : j->fan == GTF_ZERO ? "Zero RPM was set" : "The fans are back on automatic", t,
+             j->r.note[0] ? j->r.note : NULL, 0);
+        g_free(t);
     } else if (!j->rc) {
         int *v = j->r.after;
         char p[4][40];
@@ -422,7 +437,11 @@ static gboolean job_done(gpointer p)
             g_free(t);
         }
     } else {
-        char *t = g_strdup_printf("%s", j->r.words[0] ? j->r.words : "The GPU service did not make the change.");
+        char *t = g_strdup_printf("%s", j->fan >= 0 && !strcmp(j->r.code, "no-auto-return") ?
+                                  "SRS does not change the fan now: the card's table holds a value outside SRS's limits (for example an undervolt "
+                                  "below the floor that another program set), so SRS's GPU service could not put the card back by itself, and "
+                                  "a fan change is committed with that whole table. Go back to factory settings first." :
+                                  j->r.words[0] ? j->r.words : "The GPU service did not make the change.");
         char *s = j->r.error[0] ? g_strdup_printf("The service said: %s", j->r.error) : NULL;
         snprintf(a, sizeof a, "Last change: not made (%s).", j->r.code);
         gtk_label_set_text(GTK_LABEL(G->msg), a);
@@ -457,7 +476,8 @@ static gpointer job_run(gpointer p)
             }
             j->began = 1;
         }
-        j->rc = gtune_send(j->st, j->idx, &j->w, j->sess.token, &j->r);
+        if (j->fan >= 0) j->rc = gtune_fan_send(j->st, j->idx, j->fan, j->pts, j->np, j->full_c, j->zero_on, j->zero_stop, j->sess.token, &j->r);
+        else j->rc = gtune_send(j->st, j->idx, &j->w, j->sess.token, &j->r);
     }
     g_idle_add(job_done, j);
     return NULL;
@@ -504,6 +524,7 @@ static void start_job(bgui *G, const bp_want *w, int lact, int no_return_ok)
 {
     job *j = g_new0(job, 1);
     GThread *t;
+    j->fan = -1;
     j->G = G;
     j->no_return_ok = no_return_ok;
     j->sess = G->S;
@@ -517,6 +538,245 @@ static void start_job(bgui *G, const bp_want *w, int lact, int no_return_ok)
     gtk_widget_set_sensitive(G->tune, FALSE);
     t = g_thread_new("srs-burner-change", job_run, j);
     g_thread_unref(t);
+}
+
+/* ------------------------------------------------------------------ 3.0: the fan */
+static void start_fan_job(bgui *G, int kind, const bf_pt *p, int np, int full, int zero_on, int zero_stop)
+{
+    job *j = g_new0(job, 1);
+    GThread *t;
+    j->G = G;
+    j->fan = kind;
+    if (p && np > 0) memcpy(j->pts, p, (size_t)np * sizeof *p);
+    j->np = np;
+    j->full_c = full;
+    j->zero_on = zero_on;
+    j->zero_stop = zero_stop;
+    j->sess = G->S;
+    j->st = g_malloc(sizeof *G->st);
+    memcpy(j->st, G->st, sizeof *G->st);
+    j->idx = G->idx;
+    G->busy = 1;
+    gtk_label_set_text(GTK_LABEL(G->msg), "Sending the fan change to SRS's GPU service...");
+    gtk_widget_set_sensitive(G->tune, FALSE);
+    t = g_thread_new("srs-burner-fan", job_run, j);
+    g_thread_unref(t);
+}
+
+/* the fan's warning paragraphs into a dialog (the first one large and orange) */
+static void fan_warning(GtkWidget *box, int kind)
+{
+    const char *head, *t;
+    int i;
+    for (i = 0; (t = bw_fan_par(kind, i, &head)); i++) {
+        heading(box, head, i == 0, i == 0);
+        add_text(box, t, 0);
+    }
+}
+
+/* the dialog opens at the top of its warning (GTK scrolls to the first field that takes the focus) */
+static gboolean scroll_top(gpointer d)
+{
+    GtkWidget *sw = d;
+    if (GTK_IS_SCROLLED_WINDOW(sw)) gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sw)), 0);
+    g_object_unref(sw);
+    return G_SOURCE_REMOVE;
+}
+
+typedef struct { bgui *G; GtkWidget *ok, *t[BF_MAX_PTS], *s[BF_MAX_PTS], *check, *typed, *ask; int n; } fancurve_t;
+static void fan_pts(fancurve_t *c, bf_pt *p)
+{
+    int i;
+    for (i = 0; i < c->n; i++) {
+        p[i].t_c = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(c->t[i]));
+        p[i].pct = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(c->s[i]));
+    }
+}
+static void fan_check(GtkWidget *w, gpointer d)
+{
+    fancurve_t *c = d;
+    bf_pt p[BF_MAX_PTS];
+    char why[400], want[16], *m;
+    int ok, full;
+    (void)w;
+    fan_pts(c, p);
+    ok = !bf_check_curve(&c->G->fan.curve, p, c->n, why, sizeof why);
+    full = bf_full_c(p, c->n);
+    want[0] = 0;
+    if (ok) {
+        snprintf(want, sizeof want, "%d", full);
+        m = g_strdup_printf("Type %d (the temperature from which your fans run at full speed) to confirm:", full);
+        gtk_label_set_text(GTK_LABEL(c->ask), m);
+        g_free(m);
+        m = g_strdup_printf("This curve keeps SRS's fan rules. Full speed from %d C (hotspot) up.", full);
+    } else {
+        m = g_strdup_printf("SRS does not set this curve: %s.", why);
+        gtk_label_set_text(GTK_LABEL(c->ask), "Type the temperature where the curve reaches full speed:");
+    }
+    gtk_label_set_text(GTK_LABEL(c->check), m);
+    cls(c->check, "burner-red", !ok);
+    g_free(m);
+    gtk_widget_set_sensitive(c->ok, ok && want[0] && !strcmp(gtk_entry_get_text(GTK_ENTRY(c->typed)), want));
+}
+
+static void on_fan_curve(GtkButton *b, gpointer d)
+{
+    bgui *G = d;
+    fancurve_t c;
+    GtkWidget *dl, *box, *grid, *ok = NULL;
+    bf_pt p[BF_MAX_PTS];
+    char why[400], w[300];
+    int i, np = 0, r;
+    (void)b;
+    if (G->busy || G->idx < 0) return;
+    gtune_fan_read(G->st, G->idx, &G->fan);
+    if (!gtune_fan_can(G->st, G->idx, &G->fan, why, sizeof why)) { info(G, "Fan curve", "SRS does not change the fan now", why, NULL, 1); return; }
+    memset(&c, 0, sizeof c);
+    c.G = G;
+    c.n = G->fan.curve.n;
+    /* start from the card's curve when it keeps SRS's rules, else from SRS's suggestion */
+    if (!bf_check_curve(&G->fan.curve, G->fan.curve.p, c.n, why, sizeof why)) memcpy(p, G->fan.curve.p, sizeof p);
+    else { bf_suggest(&G->fan.curve, p, &np); if (np != c.n) { info(G, "Fan curve", "No curve keeps SRS's rules on this card", "The driver's range does not leave room for SRS's safe minimum and full speed at 85 C.", NULL, 1); return; } }
+    dl = dlg_new(G, "Fan curve", "_Set this fan curve", &ok);
+    c.ok = ok;
+    box = dlg_box_s(dl, 1);
+    fan_warning(box, BW_FAN_CURVE);
+    heading(box, "The curve (hotspot temperature : fan speed)", 0, 0);
+    bf_points_words(G->fan.curve.p, G->fan.curve.n, w, sizeof w);
+    {
+        char *t = g_strdup_printf("The card's file shows now: %s. The driver allows %d to %d C and %d to %d %%. SRS's rules: every point at least %d %%, "
+                                  "on or above a line from %d %% at %d C to 100 %% at %d C, never slower when hotter, the last point 100 %% at %d C or lower.",
+                                  w, G->fan.curve.t_lo, G->fan.curve.t_hi, G->fan.curve.s_lo, G->fan.curve.s_hi, BF_MIN_PCT, BF_MIN_PCT, BF_FLOOR_FROM_C,
+                                  BF_FULL_C, BF_FULL_C);
+        add_text(box, t, 0);
+        g_free(t);
+    }
+    grid = gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 4);
+    gtk_grid_attach(GTK_GRID(grid), lbl("Point", 0, 0), 0, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), lbl("Temperature (C)", 0, 0), 1, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), lbl("Fan speed (%)", 0, 0), 2, 0, 1, 1);
+    for (i = 0; i < c.n; i++) {
+        char n[8];
+        snprintf(n, sizeof n, "%d", i + 1);
+        c.t[i] = gtk_spin_button_new_with_range(G->fan.curve.t_lo, G->fan.curve.t_hi, 1);
+        c.s[i] = gtk_spin_button_new_with_range(G->fan.curve.s_lo, G->fan.curve.s_hi, 1);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(c.t[i]), p[i].t_c);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(c.s[i]), p[i].pct);
+        g_signal_connect(c.t[i], "value-changed", G_CALLBACK(fan_check), &c);
+        g_signal_connect(c.s[i], "value-changed", G_CALLBACK(fan_check), &c);
+        gtk_grid_attach(GTK_GRID(grid), lbl(n, 0, 0), 0, i + 1, 1, 1);
+        gtk_grid_attach(GTK_GRID(grid), c.t[i], 1, i + 1, 1, 1);
+        gtk_grid_attach(GTK_GRID(grid), c.s[i], 2, i + 1, 1, 1);
+    }
+    gtk_box_pack_start(GTK_BOX(box), grid, FALSE, FALSE, 6);
+    c.check = dlbl("");
+    gtk_box_pack_start(GTK_BOX(box), c.check, FALSE, FALSE, 4);
+    {
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        c.ask = lbl("", 0, 1);
+        cls(c.ask, "burner-orange", 1);
+        c.typed = gtk_entry_new();
+        gtk_entry_set_width_chars(GTK_ENTRY(c.typed), 6);
+        gtk_entry_set_activates_default(GTK_ENTRY(c.typed), TRUE);   /* Enter = the default = Cancel */
+        g_signal_connect(c.typed, "changed", G_CALLBACK(fan_check), &c);
+        gtk_box_pack_start(GTK_BOX(row), c.ask, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(row), c.typed, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 4);
+    }
+    fan_check(NULL, &c);
+    G->hold++;   /* (the points are read after the dialog closes: keep the page) */
+    {
+        GtkWidget *keep = dl;
+        int full = 0;
+        bf_pt q[BF_MAX_PTS];
+        /* dlg_run destroys the dialog: read the points when OK is pressed, from the response signal */
+        g_object_add_weak_pointer(G_OBJECT(dl), (gpointer *)&keep);
+        gtk_widget_show_all(dl);
+        gtk_widget_grab_focus(g_object_get_data(G_OBJECT(dl), "cancel"));
+        {
+            GtkWidget *sw = gtk_widget_get_ancestor(box, GTK_TYPE_SCROLLED_WINDOW);
+            if (sw) g_idle_add(scroll_top, g_object_ref(sw));
+        }
+        g_dlg = dl;
+        r = gtk_dialog_run(GTK_DIALOG(dl));
+        if (g_dlg == dl) g_dlg = NULL;
+        if (keep) {
+            fan_pts(&c, q);
+            full = bf_full_c(q, c.n);
+            g_object_remove_weak_pointer(G_OBJECT(dl), (gpointer *)&keep);
+            gtk_widget_destroy(dl);
+        }
+        G->hold--;
+        if (G->dead) { maybe_free(G); return; }
+        if (r == GTK_RESPONSE_OK && keep && !bf_check_curve(&G->fan.curve, q, c.n, why, sizeof why)) start_fan_job(G, GTF_CURVE, q, c.n, full, 0, BF_NONE);
+    }
+}
+
+typedef struct { GtkWidget *on, *stop, *use_stop; } fanzero_t;
+static void on_fan_zero(GtkButton *b, gpointer d)
+{
+    bgui *G = d;
+    GtkWidget *dl, *box, *ok = NULL, *row;
+    fanzero_t z;
+    char why[400];
+    int r, on, stop = BF_NONE;
+    (void)b;
+    if (G->busy || G->idx < 0) return;
+    gtune_fan_read(G->st, G->idx, &G->fan);
+    if (!gtune_fan_can(G->st, G->idx, &G->fan, why, sizeof why)) { info(G, "Fans may stop when cool", "SRS does not change the fan now", why, NULL, 1); return; }
+    if (G->fan.zero_state != 1) { info(G, "Fans may stop when cool", "This card's driver offers no zero-RPM setting", NULL, NULL, 1); return; }
+    dl = dlg_new(G, "Fans may stop when cool", "_Set it", &ok);
+    box = dlg_box(dl);
+    fan_warning(box, BW_FAN_ZERO);
+    z.on = gtk_check_button_new_with_label("Fans may stop when the card is cool (zero RPM)");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(z.on), G->fan.zero.v == 1);
+    gtk_box_pack_start(GTK_BOX(box), z.on, FALSE, FALSE, 6);
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    z.use_stop = gtk_check_button_new_with_label("Set the stop temperature (C):");
+    z.stop = gtk_spin_button_new_with_range(G->fan.stop_state == 1 && G->fan.stop.lo != BF_NONE ? G->fan.stop.lo : 30,
+                                            G->fan.stop_state == 1 && G->fan.stop.hi != BF_NONE && G->fan.stop.hi < BF_ZERO_STOP_MAX_C ? G->fan.stop.hi : BF_ZERO_STOP_MAX_C, 1);
+    if (G->fan.stop_state == 1) gtk_spin_button_set_value(GTK_SPIN_BUTTON(z.stop), G->fan.stop.v);
+    gtk_widget_set_tooltip_text(z.stop, "Below it the fans may stop. SRS sets 50 C or lower only, inside the driver's range.");
+    gtk_widget_set_sensitive(row, G->fan.stop_state == 1);
+    gtk_box_pack_start(GTK_BOX(row), z.use_stop, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), z.stop, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
+    G->hold++;
+    {
+        GtkWidget *keep = dl;
+        g_object_add_weak_pointer(G_OBJECT(dl), (gpointer *)&keep);
+        gtk_widget_show_all(dl);
+        gtk_widget_grab_focus(g_object_get_data(G_OBJECT(dl), "cancel"));
+        g_dlg = dl;
+        r = gtk_dialog_run(GTK_DIALOG(dl));
+        if (g_dlg == dl) g_dlg = NULL;
+        on = keep ? gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(z.on)) : 0;
+        if (keep && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(z.use_stop))) stop = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(z.stop));
+        if (keep) { g_object_remove_weak_pointer(G_OBJECT(dl), (gpointer *)&keep); gtk_widget_destroy(dl); }
+        G->hold--;
+        if (G->dead) { maybe_free(G); return; }
+        if (r == GTK_RESPONSE_OK && keep) {
+            if (bf_check_zero(&G->fan.zero, G->fan.stop_state == 1 ? &G->fan.stop : NULL, on, stop, why, sizeof why)) info(G, "Fans may stop when cool", "SRS does not set this", why, NULL, 1);
+            else start_fan_job(G, GTF_ZERO, NULL, 0, 0, on, stop);
+        }
+    }
+}
+
+static void on_fan_auto(GtkButton *b, gpointer d)
+{
+    bgui *G = d;
+    GtkWidget *dl, *box, *ok = NULL;
+    char why[400];
+    (void)b;
+    if (G->busy || G->idx < 0) return;
+    gtune_fan_read(G->st, G->idx, &G->fan);
+    if (!gtune_fan_can(G->st, G->idx, &G->fan, why, sizeof why)) { info(G, "Fans back to automatic", "SRS does not change the fan now", why, NULL, 1); return; }
+    dl = dlg_new(G, "Fans back to automatic", "_Back to automatic", &ok);
+    box = dlg_box(dl);
+    fan_warning(box, BW_FAN_AUTO);
+    if (dlg_run(G, dl) == GTK_RESPONSE_OK) start_fan_job(G, GTF_AUTO, NULL, 0, 0, 0, BF_NONE);
 }
 
 /* ------------------------------------------------------------------ the rows */
@@ -933,6 +1193,23 @@ static void refresh(bgui *G)
         snprintf(x, sizeof x, g->cap_max_w != GTN_NONE ? "Power, highest: %d W (the card's firmware allows no more)" : "Power, highest: not reported", g->cap_max_w);
         gtk_label_set_text(GTK_LABEL(G->lim[5]), x);
     }
+    {   /* 3.0: the fan - read only here; changed only through the dialogs and srs-burnerd */
+        char fw[400], fy[600];
+        int fcan;
+        gtune_fan_read(st, G->idx, &G->fan);
+        gtune_fan_words(&G->fan, fw, sizeof fw);
+        gtk_label_set_text(GTK_LABEL(G->fan_lbl), fw);
+        fcan = gtune_fan_can(st, G->idx, &G->fan, fy, sizeof fy);
+        gtk_widget_set_sensitive(G->b_fan_curve, fcan);
+        gtk_widget_set_sensitive(G->b_fan_zero, fcan && G->fan.zero_state == 1);
+        gtk_widget_set_sensitive(G->b_fan_auto, fcan);
+        if (!fcan) {
+            char *t = g_strdup_printf("The fan buttons are greyed: %s.", fy);
+            gtk_label_set_text(GTK_LABEL(G->fan_why), t);
+            g_free(t);
+        }
+        gtk_widget_set_visible(G->fan_why, !fcan);
+    }
     if (G->changed) G->changed(mod, G->data);   /* every re-read: the report is drawn again too, not only when the badge flips */
     G->last_mod = mod;
 }
@@ -1218,6 +1495,17 @@ static void tdump_page(bgui *G)
     if (gtk_widget_get_visible(G->lact_why)) fprintf(g_tlog, "  lact-why: %s\n", gtk_label_get_text(GTK_LABEL(G->lact_why)));
     fprintf(g_tlog, "  locked-text: %s\n  unlock-sensitive: %d\n", gtk_label_get_text(GTK_LABEL(G->locked_lbl)), gtk_widget_get_sensitive(G->b_unlock));
     fprintf(g_tlog, "  session: %s\n", G->S.open ? "open" : "none");
+    fprintf(g_tlog, "  fan: %s\n  fan-buttons: curve=%d zero=%d auto=%d\n", gtk_label_get_text(GTK_LABEL(G->fan_lbl)), gtk_widget_get_sensitive(G->b_fan_curve),
+            gtk_widget_get_sensitive(G->b_fan_zero), gtk_widget_get_sensitive(G->b_fan_auto));
+    if (gtk_widget_get_visible(G->fan_why)) fprintf(g_tlog, "  fan-why: %s\n", gtk_label_get_text(GTK_LABEL(G->fan_why)));
+    {   /* 3.0: the window's width (the tests keep it at most 1600 pixels) and the fan section's */
+        GtkWidget *t = gtk_widget_get_toplevel(G->page), *fr = gtk_widget_get_parent(gtk_widget_get_parent(G->fan_lbl));
+        int w = 0, h = 0, mn = 0, nat = 0, fm = 0, fn = 0, tm = 0, tn = 0;
+        if (GTK_IS_WINDOW(t)) { gtk_window_get_size(GTK_WINDOW(t), &w, &h); gtk_widget_get_preferred_width(t, &mn, &nat); }
+        gtk_widget_get_preferred_width(fr, &fm, &fn);
+        gtk_widget_get_preferred_width(G->tune, &tm, &tn);
+        fprintf(g_tlog, "window width: %d (smallest %d, natural %d)\n  fan-frame width: %d %d, settings width: %d %d\n", w, mn, nat, fm, fn, tm, tn);
+    }
     if (gtk_widget_get_visible(G->sessl)) fprintf(g_tlog, "  session-line: %s\n", gtk_label_get_text(GTK_LABEL(G->sessl)));
     if (gtk_widget_get_visible(G->lactl)) fprintf(g_tlog, "  lact-changed: %s\n", gtk_label_get_text(GTK_LABEL(G->lactl)));
     for (i = 0; i < 6; i++) fprintf(g_tlog, "  limit: %s\n", gtk_label_get_text(GTK_LABEL(G->lim[i])));
@@ -1233,6 +1521,7 @@ static void nth(GtkWidget *w, gpointer d)
 }
 static gboolean is_entry(GtkWidget *w) { return GTK_IS_ENTRY(w) && !GTK_IS_SPIN_BUTTON(w); }
 static gboolean is_tick(GtkWidget *w) { return GTK_IS_CHECK_BUTTON(w); }
+static gboolean is_spin(GtkWidget *w) { return GTK_IS_SPIN_BUTTON(w); }
 static gboolean is_button(GtkWidget *w) { return GTK_IS_BUTTON(w) && !GTK_IS_CHECK_BUTTON(w); }
 static GtkWidget *find_nth(GtkWidget *top_, gboolean (*fn)(GtkWidget *), int n)
 {
@@ -1305,7 +1594,8 @@ static gboolean script_tick(gpointer d)
                        !strcmp(a1, "apply") ? G->b_apply : !strcmp(a1, "start") ? G->b_start : !strcmp(a1, "factory") ? G->b_factory :
                        !strcmp(a1, "lact") ? G->b_lact : !strcmp(a1, "fix-voltage") ? G->row[R_VO].fix :
                        !strcmp(a1, "include-voltage") ? G->row[R_VO].inc : !strcmp(a1, "include-clock") ? G->row[R_SCLK].inc :
-                       !strcmp(a1, "include-memory") ? G->row[R_MCLK].inc : NULL;
+                       !strcmp(a1, "include-memory") ? G->row[R_MCLK].inc : !strcmp(a1, "fan-curve") ? G->b_fan_curve :
+                       !strcmp(a1, "fan-zero") ? G->b_fan_zero : !strcmp(a1, "fan-auto") ? G->b_fan_auto : NULL;
         if (!b) fprintf(g_tlog, "click: no button %s\n", a1);
         else if (!gtk_widget_is_sensitive(b) || !gtk_widget_get_visible(b)) fprintf(g_tlog, "click: %s is greyed or hidden\n", a1);
         else { g_tclick = 1; g_idle_add(idle_click, b); }   /* from its own source: the dialog it opens runs while this script goes on */
@@ -1314,6 +1604,10 @@ static gboolean script_tick(gpointer d)
         if (!w) fprintf(g_tlog, "%s: nothing to %s\n", cmd, cmd + 7);
         else if (GTK_IS_ENTRY(w)) gtk_entry_set_text(GTK_ENTRY(w), a2);
         else gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(w), !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(w)));
+    } else if (!strcmp(cmd, "dialog-spin")) {   /* 3.0: the Nth spin field of the dialog (the fan curve's points) */
+        GtkWidget *w = g_dlg ? find_nth(g_dlg, is_spin, atoi(a1)) : NULL;
+        if (!w) fprintf(g_tlog, "dialog-spin: no such field\n");
+        else gtk_spin_button_set_value(GTK_SPIN_BUTTON(w), atof(a2));
     } else if (!strcmp(cmd, "dialog-press")) {   /* a button by the start of its label (underscores ignored) */
         int i;
         GtkWidget *w = NULL;
@@ -1495,7 +1789,9 @@ GtkWidget *gtune_tool_new(void (*changed)(int modified, gpointer data), gpointer
     G->why = lbl("", 0, 1);
     cls(G->why, "burner-orange", 1);
     gtk_box_pack_start(GTK_BOX(G->tune), G->why, FALSE, FALSE, 0);
-    h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 18);
+    /* 3.0: the Limits box goes BELOW the settings (beside them the page made the window 1734 pixels wide; the tests keep
+       it at most 1600) */
+    h = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     fr = gtk_frame_new("Settings  (nothing changes until you press Apply)");
     grid = gtk_grid_new();
     gtk_grid_set_column_spacing(GTK_GRID(grid), 14);
@@ -1551,6 +1847,36 @@ GtkWidget *gtune_tool_new(void (*changed)(int modified, gpointer data), gpointer
     gtk_box_pack_start(GTK_BOX(h), G->b_factory, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(h), G->b_lact, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(G->tune), h, FALSE, FALSE, 0);
+    /* 3.0: the fan (design 4.2: "Fan [ Fan curve... ] [x] Fans may stop when cool"); never while LACT or CoolerControl run */
+    fr = gtk_frame_new("Fan");
+    grid = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_container_set_border_width(GTK_CONTAINER(grid), 8);
+    G->fan_lbl = lbl("", 0, 1);
+    gtk_widget_set_tooltip_text(G->fan_lbl, "As the card's files show it (gpu_od/fan_ctrl; the curve is on the hotspot temperature). The driver does "
+                                            "not say whether the card's firmware runs this curve now or its own automatic control.");
+    gtk_box_pack_start(GTK_BOX(grid), G->fan_lbl, FALSE, FALSE, 0);
+    h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    G->b_fan_curve = btn("Fan curve...", "!burner-fan-curve", "Set the card's fan curve (every point, inside SRS's fan rules: a safe minimum, full speed at "
+                         "85 C or lower), with a large warning; you type the temperature where it reaches full speed. Cancel is the default.",
+                         G_CALLBACK(on_fan_curve), G);
+    G->b_fan_zero = btn("Fans may stop when cool...", "!burner-fan-zero", "Zero RPM on or off, and its stop temperature (50 C or lower).",
+                        G_CALLBACK(on_fan_zero), G);
+    G->b_fan_auto = btn("Fans back to automatic...", "!burner-fan-auto", "The card's own fan curve and zero-RPM setting back.", G_CALLBACK(on_fan_auto), G);
+    gtk_box_pack_start(GTK_BOX(h), G->b_fan_curve, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(h), G->b_fan_zero, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(h), G->b_fan_auto, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(grid), h, FALSE, FALSE, 0);
+    G->fan_why = lbl("", 0, 1);
+    cls(G->fan_why, "dim-label", 1);
+    gtk_box_pack_start(GTK_BOX(grid), G->fan_why, FALSE, FALSE, 0);
+    {
+        GtkWidget *u = lbl("Go back to how it was and the tuning session's automatic return do not change the fan; Go back to factory "
+                           "settings puts the card's own fan settings back too.", 0, 1);
+        cls(u, "dim-label", 1);
+        gtk_box_pack_start(GTK_BOX(grid), u, FALSE, FALSE, 0);
+    }
+    gtk_container_add(GTK_CONTAINER(fr), grid);
+    gtk_box_pack_start(GTK_BOX(G->tune), fr, FALSE, FALSE, 4);
     /* MNEMONIC-END */
     G->lact_why = lbl("", 0, 1);
     cls(G->lact_why, "dim-label", 1);
@@ -1570,6 +1896,7 @@ GtkWidget *gtune_tool_new(void (*changed)(int modified, gpointer data), gpointer
     gtk_widget_set_no_show_all(G->lact_why, TRUE);
     gtk_widget_set_no_show_all(G->sessl, TRUE);
     gtk_widget_set_no_show_all(G->lactl, TRUE);
+    gtk_widget_set_no_show_all(G->fan_why, TRUE);
     for (i = 0; i < R_N; i++) { gtk_widget_set_no_show_all(G->row[i].note, TRUE); gtk_widget_set_no_show_all(G->row[i].fix, TRUE); }
     refresh(G);
     script_start(G);

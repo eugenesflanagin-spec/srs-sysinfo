@@ -24,6 +24,7 @@
 #include "burner_profile.h"
 #include "burner_warn.h"
 #include "gpu_tune.h"
+#include "burner_live.h"
 #include "gpu_tune_run.h"
 #include "runenv.h"
 
@@ -40,7 +41,7 @@ enum { C_NAME, C_CARD, C_VO, C_SCLK, C_MCLK, C_POWER, C_TIER, C_CHECKED, C_START
 
 typedef struct {
     GtkWidget *page, *tool, *startup, *msg, *sbx, *tv, *tier;
-    GtkWidget *b_apply, *b_save, *b_result, *b_rename, *b_delete, *b_lact, *b_start, *b_stop, *b_tux, *b_refresh;
+    GtkWidget *b_apply, *b_save, *b_result, *b_rename, *b_delete, *b_lact, *b_start, *b_stop, *b_tux, *b_refresh, *b_launch;
     GtkListStore *m;
     gtune_status *st;
     bpf_profile *pv;
@@ -193,6 +194,7 @@ static void buttons_update(pgui *P)
     gtk_widget_set_sensitive(P->b_rename, p != NULL);
     gtk_widget_set_sensitive(P->b_delete, p != NULL);
     gtk_widget_set_sensitive(P->b_lact, p != NULL);
+    gtk_widget_set_sensitive(P->b_launch, p != NULL);
     gtk_widget_set_sensitive(P->tier, p != NULL);
     gtk_widget_set_sensitive(P->b_start, p && p->checked && !sandbox && svc);
     tip = !p ? "Choose a profile first." : sandbox ? "Not inside a sandbox: SRS's GPU service is out of reach." : !svc ? "SRS's GPU service is not running." :
@@ -753,6 +755,37 @@ static void on_stop(GtkButton *b, gpointer d)
                    "desktop no longer asks for it after login. Choose Stop using at start-up again when the service answers.", a.msg);
 }
 
+/* 3.0: the launch-option helper - it only SHOWS the text (burner_live.c bl_launch_text); nothing is written anywhere */
+static void on_launch(GtkButton *b, gpointer d)
+{
+    pgui *P = d;
+    GtkWidget *dl, *box, *l;
+    char steam[400], wrap[400], why[300], exe[300];
+    int k = sel(P);
+    (void)b;
+    if (k < 0) return;
+    dl = dlg_new(P, "Launch options", "Copy the Steam line", 0, &box);
+    if (bl_launch_text(bl_launch_exe(exe, sizeof exe), P->pv[k].name, steam, sizeof steam, wrap, sizeof wrap, why, sizeof why)) {
+        dpar(box, "This profile cannot be used in a launch line:", why, 1);
+        gtk_widget_set_sensitive(g_object_get_data(G_OBJECT(dl), "ok"), FALSE);
+    } else {
+        dpar(box, "Steam (the game's Properties > Launch options):", "", 0);
+        l = lbl(steam, 1); gtk_label_set_selectable(GTK_LABEL(l), TRUE); gtk_box_pack_start(GTK_BOX(box), l, FALSE, FALSE, 2);
+        dpar(box, "Other launchers (a wrapper or command prefix before the game's command):", "", 0);
+        l = lbl(wrap, 1); gtk_label_set_selectable(GTK_LABEL(l), TRUE); gtk_box_pack_start(GTK_BOX(box), l, FALSE, FALSE, 2);
+        dpar(box, "What it does:", "while the game runs, SRS keeps a tuning session open with this profile's values on the card (applied "
+             "as \"burner profile apply\" does it, with its checks); when the game ends the card goes back to what it had before. If SRS "
+             "stops unexpectedly, SRS's GPU service puts that back by itself. While LACT runs, or when a value is past a rated limit (it "
+             "would need the typed number), nothing is applied and the game runs on the card's present values.", 0);
+        dpar(box, "SRS only shows this text.", "It never edits Steam's or any launcher's files: you paste it yourself.", 0);
+    }
+    if (dlg_run(P, dl) == GTK_RESPONSE_OK) {
+        gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), steam, -1);
+        say(P, 0, "The Steam launch line is on the clipboard: %s", steam);
+    }
+    gtk_widget_destroy(dl);
+}
+
 static void on_tux(GtkButton *b, gpointer d)
 {
     pgui *P = d;
@@ -913,7 +946,7 @@ static gboolean script_tick(gpointer d)
     else if (!strcmp(cmd, "click")) {
         GtkWidget *b = !strcmp(a1, "apply") ? P->b_apply : !strcmp(a1, "save") ? P->b_save : !strcmp(a1, "result") ? P->b_result :
                        !strcmp(a1, "rename") ? P->b_rename : !strcmp(a1, "delete") ? P->b_delete : !strcmp(a1, "lact") ? P->b_lact :
-                       !strcmp(a1, "start") ? P->b_start : !strcmp(a1, "stop") ? P->b_stop : !strcmp(a1, "tux") ? P->b_tux : NULL;
+                       !strcmp(a1, "start") ? P->b_start : !strcmp(a1, "stop") ? P->b_stop : !strcmp(a1, "tux") ? P->b_tux : !strcmp(a1, "launch") ? P->b_launch : NULL;
         if (!b) fprintf(g_plog, "click: no button %s\n", a1);
         else if (!gtk_widget_is_sensitive(b) || !gtk_widget_get_visible(b)) fprintf(g_plog, "click: %s is greyed or hidden\n", a1);
         else { g_pclick = 1; g_idle_add(idle_click, b); }
@@ -1028,6 +1061,7 @@ GtkWidget *gtune_profiles_new(GtkWidget *tool)
     P->b_lact = btn(h2, "Save for LACT...", "A new file of SRS's own with a LACT profile of these values. LACT's own file is never written.", G_CALLBACK(on_lact), P, "!profile-lact");
     P->b_start = btn(h2, "Use at start-up...", "", G_CALLBACK(on_start), P, "!profile-start");
     P->b_stop = btn(h2, "Stop using at start-up", "No start-up profile any more (the card is not changed).", G_CALLBACK(on_stop), P, "!profile-stop");
+    P->b_launch = btn(h2, "Launch options...", "The text to copy into a game's launch options (Steam, or a launcher's wrapper) so that this profile is on the card while the game runs and the card goes back afterwards. SRS only shows the text: it never edits Steam's or a launcher's files.", G_CALLBACK(on_launch), P, "!profile-launch");
     P->b_tux = btn(h2, "Import from Tux Burner...", "Read Tux Burner's saved AMD profiles and make SRS profiles of them (never checked).", G_CALLBACK(on_tux), P, "!profile-tux");
     P->b_refresh = btn(h2, "Refresh", "Read the profiles, the card and SRS's GPU service again.", G_CALLBACK(on_refresh), P, "!profile-refresh");
     gtk_box_pack_start(GTK_BOX(v), h2, FALSE, FALSE, 0);

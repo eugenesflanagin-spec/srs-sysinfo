@@ -2672,6 +2672,10 @@ static int prof_until_exit(const char *name, burner_opts *o, char **cmd)
     rc = prof_apply_one(name, o);
     g_until_sess = NULL;
     applied = rc == 0 && s.open;
+    if (!applied && s.open) {   /* the session began, the change did not go through: end it at once, putting back what the card had */
+        gtune_status *st2 = calloc(1, sizeof *st2);
+        if (st2) { gtune_read(st2, 0); gtune_session_end(st2, &s, 1); free(st2); }
+    }
     if (!applied) fprintf(stderr, "srs: profile \"%s\" was NOT applied (see above); %s runs on the card's present values.\n", name, cmd[0]);
     else fprintf(stderr, "srs: profile \"%s\" is on the card while %s runs; when it ends SRS puts back what the card had before.\n", name, cmd[0]);
     fflush(NULL);
