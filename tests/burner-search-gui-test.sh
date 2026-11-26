@@ -528,6 +528,40 @@ has "$TMP/f8" "The search ended without its last line (it was killed?)" "  ... a
 for i in $(seq 1 150); do python3 -I "$HERE/burnerd-client.py" ask "$SOCK" '{"method":"status"}' >"$TMP/st.json" 2>/dev/null
     python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["result"]["session"] is None else 1)' "$TMP/st.json" 2>/dev/null && break; sleep 0.2; done
 nice -n 19 "$SRS" burner search forget-crash --yes >/dev/null 2>&1
+# 3.0: a card above 2500 MHz (the made-up card at 2518 MHz, as an RX 9070 XT reports) - the VRAM page has a step field whose
+# lowest is the smallest step that can show a rise (30 MHz there; 25 MHz would be 0.99 % of the start and is refused)
+sed -i 's/^1: [0-9]*MHz$/1: 2518MHz/; s/^MCLK: .*/MCLK:      97Mhz       2800Mhz/' "$D0/pp_od_clk_voltage"; rm -f "$D0/pp_od_clk_voltage.committed"
+: >"$LOG"; printf '' >| "$TMP/plan"
+cat >"$TMP/script-v2518" <<EOF
+show
+dump
+set seconds 1
+set final-seconds 2
+set to 2638
+set step 25
+dump
+tick
+dump
+click start
+dialog-press ok
+wait-end
+dump
+set step 40
+dump
+quit
+EOF
+SRS_TEST_SEARCH_PAGE=vram gui v2518
+L=$TMP/gui-v2518.log
+sect "$L" 2 >"$TMP/w1"; sect "$L" 7 >"$TMP/w2"; sect "$L" 9 >"$TMP/w2t"; sect "$L" 13 >"$TMP/w3"; sect "$L" 15 >"$TMP/w4"
+has "$TMP/w1" "step: 30 (lowest 30, highest 100)" "a card at 2518 MHz: the VRAM page's step field starts at 30 MHz, its lowest (1 % of 2518, rounded up to 5)"
+has "$TMP/w2" "step: 30 (lowest 30, highest 100)" "  ... 25 typed: the field stays at its lowest, 30"
+has "$TMP/w2" "Memory clocks: 2518 MHz to 2638 MHz in 30 MHz steps (5 steps)" "  ... the numbers: 2518 .. 2638 MHz in 30 MHz steps, so the search CAN start"
+grep -q "^start: on" "$TMP/w2t" && ok "  ... with the tick, Start is not greyed" || { bad "  ... Start greyed at 2518 MHz"; grep "^why\|^start" "$TMP/w2t"; }
+has "$TMP/w3" "Suggested: memory clock 2608 MHz (checked by the final check)" "  ... a whole search from the page: 2608 MHz suggested, one step below the best (2638)"
+[ "$(cut -f2 "$LOG" | grep '^m 1 ' | cut -d' ' -f3 | paste -sd' ')" = "2518 2548 2578 2608 2638 2608 2518" ] && ! cut -f2 "$LOG" | grep -qvE '^(m 1 [0-9]+|c)$' && ! grep -q 'power1_cap\|BLOCKED' "$LOG" \
+    && ok "  ... only the memory clock was written, in 30 MHz steps (2518 .. 2638, the final check at 2608, back to 2518)" || bad "writes: $(cut -f1,2 "$LOG" | paste -sd' ')"
+has "$TMP/w4" "in 40 MHz steps" "  ... a larger step (40 MHz) is taken by the field"
+widthok "$TMP/w3" "the VRAM page at 2518 MHz with its result"
 kill "$XPID" 2>/dev/null; wait "$XPID" 2>/dev/null; XPID=   # (waited for: 3.0 triple check)
 n=0; for f in burner-overclock burner-overclock-pause burner-overclock-result burner-efficiency burner-efficiency-result burner-vram burner-vram-result; do [ -s "$SHOTS/$f.png" ] && n=$((n + 1)) || bad "screenshot $f.png missing"; done
 [ $n = 7 ] && ok "7 screenshots of the overclock, efficiency and VRAM pages drawn"

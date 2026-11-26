@@ -226,9 +226,10 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         Find best efficiency: a table of LOWER power limits (never above the limit now or the factory limit),
         the best work per watt that keeps 90 % of the speed; SRS never suggests more power
   burner search vram [--start MHZ] [--step MHZ] [--to MHZ] [...]
-        Find best VRAM speed: the highest memory clock up in 25 MHz steps, ONLY the memory clock; GPU Burnin's
-        checked VRAM pattern load and a bandwidth probe at every step; ends at the first wrong value or when
-        the bandwidth stops rising; suggestion = one step below the best bandwidth. CAN CRASH THE PC
+        Find best VRAM speed: the highest memory clock up in 25 MHz steps (1 % of the start above 2500 MHz),
+        ONLY the memory clock; GPU Burnin's checked VRAM pattern load and a bandwidth probe at every step;
+        ends at the first wrong value or when the bandwidth stops rising; suggestion = one step below the
+        best bandwidth. CAN CRASH THE PC
   burner search continue --confirm to=MHZ | --no
         answer the pause of a running overclock search
   burner history [--json]
@@ -1123,7 +1124,7 @@ Vulkan (the VRAM pattern load is built for Vulkan only).
 |---|---|---|
 | `--start MHZ` | the card's present highest memory clock | Not below the card's lowest memory clock (OD_MCLK "0:") or the driver's range, and not above the card's present memory clock |
 | `--to MHZ` | the driver's highest memory clock | Higher is refused |
-| `--step MHZ` | 25 | 5 to 100, and at least 1 % of the start (twice the 0.5 % a step must gain): at 1375 MHz at least 14 MHz; the message names the smallest step. The step is also the margin: the suggestion is one step below the best |
+| `--step MHZ` | 25; above a start of 2500 MHz 1 % of the start rounded up to 5 MHz (30 at 2518 MHz) | 5 to 100, and at least 1 % of the start (twice the 0.5 % a step must gain): at 1375 MHz at least 14 MHz, at 2518 MHz at least 26 MHz; the message names the smallest step. The default is the smallest step that works, rounded up to 5 MHz, so a card above 2500 MHz can start a search without `--step`. The step is also the margin: the suggestion is one step below the best |
 | `--limit C` | 95 | As for the undervolt. With the VRAM load GPU Burnin also watches the memory's own sensor when the card has one; a step that reaches the limit ends the search without a verdict |
 | the others | | as for the undervolt (`--seconds`, the final-check options, `--limit`, `--plan`, ...) |
 

@@ -253,7 +253,7 @@ and a few more), so `sysreport-search --list` shows **560** in all.
     were tested on a made-up card only, with a stand-in for GPU Burnin; neither has searched a real card yet. Also
     still to be checked on a real card: the power draw it reports under load, and how it behaves at and above
     +500 MHz. **New in 3.0: Find best VRAM speed** (tab *VRAM speed*; `burner search vram`) - the highest memory
-    clock up in 25 MHz steps from the value the card has now to the driver's highest, with GPU Burnin's VRAM
+    clock up in 25 MHz steps (1 % of it, rounded up to 5 MHz, above 2500 MHz) from the value the card has now to the driver's highest, with GPU Burnin's VRAM
     pattern load and a bandwidth probe at every step. It changes **only the memory clock: never the power limit,
     the voltage or the core clock**, and not the memory timings. Graphics memory clocked too fast often shows no
     wrong value - it re-sends data and gets slower - so a step whose bandwidth is not more than 0.5 % higher than

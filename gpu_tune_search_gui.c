@@ -50,7 +50,7 @@ enum { SC_VALUE, SC_RESULT, SC_SECONDS, SC_HOT, SC_POWER, SC_SPEED, SC_N };
 enum { HC_STARTED, HC_CARD, HC_RANGE, HC_RESULT, HC_N };
 
 typedef struct {
-    GtkWidget *page, *card, *nums, *crash, *b_forget, *o_secs, *o_final, *o_start, *o_to, *saved, *b_start, *b_stop, *b_hist;
+    GtkWidget *page, *card, *nums, *crash, *b_forget, *o_secs, *o_final, *o_start, *o_to, *o_step, *saved, *b_start, *b_stop, *b_hist;
     int ax;                         /* BS_AX_*: which search this page is (3.0 phase 8: one page per search, the same code) */
     const bs_axis *A;
     int ranged;                     /* the First / Last value boxes got the card's own range and defaults once */
@@ -127,6 +127,18 @@ static void cfg_from_page(sgui *S, bs_cfg *c)
     c->final_s = S->final_s_override >= 0 ? S->final_s_override : spin(S->o_final) * 60;
     c->start = spin(S->o_start);
     c->stop = spin(S->o_to);
+    if (S->o_step) c->step = spin(S->o_step);   /* the VRAM page's step (its lowest = the smallest that can show a rise) */
+}
+/* the VRAM page's step: never below the smallest step that can show a rise at the first memory clock (bs_vram_def_step:
+   25 MHz, or 1 % of it rounded up to 5 MHz above 2500 MHz); the value follows the lowest up, never down */
+static void vram_step_range(sgui *S)
+{
+    double lo, hi;
+    int mn;
+    if (!S->o_step) return;
+    mn = bs_vram_def_step(spin(S->o_start));
+    gtk_spin_button_get_range(GTK_SPIN_BUTTON(S->o_step), &lo, &hi);
+    if ((int)lo != mn) gtk_spin_button_set_range(GTK_SPIN_BUTTON(S->o_step), mn, bs_axes[BS_AX_VRAM].max_step);
 }
 
 static void nums_update(sgui *S)
@@ -137,6 +149,7 @@ static void nums_update(sgui *S)
     int vals[BS_MAX_STEPS], n, cv, ok;
     const gtune_gpu *g = S->idx >= 0 ? &S->st->gpu[S->idx] : NULL;
     if (!g) { gtk_label_set_text(GTK_LABEL(S->nums), "No graphics card found."); gtk_widget_set_sensitive(S->b_start, FALSE); return; }
+    vram_step_range(S);
     cfg_from_page(S, &c);
     memset(&b, 0, sizeof b);
     b.origin = BS_NONE;
@@ -1002,6 +1015,7 @@ static void on_start(GtkButton *b, gpointer d)
     snprintf(a[1], sizeof a[1], "%d", c.stop); argv[n++] = "--to"; argv[n++] = a[1];
     snprintf(a[2], sizeof a[2], "%d", c.seconds); argv[n++] = "--seconds"; argv[n++] = a[2];
     snprintf(a[3], sizeof a[3], "%d", c.final_s); argv[n++] = "--final-check"; argv[n++] = a[3];
+    if (S->o_step) { snprintf(a[4], sizeof a[4], "%d", c.step); argv[n++] = "--step"; argv[n++] = a[4]; }
     argv[n] = NULL;
     g_child.done = 0;
     if (!g_spawn_async(NULL, (char **)argv, NULL, G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDIN_FROM_DEV_NULL, child_setup, NULL, &g_child.pid, &err)) {
@@ -1053,6 +1067,11 @@ static void tdump(sgui *S)
     fprintf(g_slog, "crash: %s\n", gtk_widget_get_visible(S->crash) ? gtk_label_get_text(GTK_LABEL(S->crash)) : "");
     fprintf(g_slog, "status: %s\n", gtk_label_get_text(GTK_LABEL(S->status)));
     fprintf(g_slog, "result: %s\n", gtk_label_get_text(GTK_LABEL(S->result)));
+    if (S->o_step) {
+        double lo, hi;
+        gtk_spin_button_get_range(GTK_SPIN_BUTTON(S->o_step), &lo, &hi);
+        fprintf(g_slog, "step: %d (lowest %d, highest %d)\n", spin(S->o_step), (int)lo, (int)hi);
+    }
     fprintf(g_slog, "start: %s, stop: %s\n", gtk_widget_get_sensitive(S->b_start) ? "on" : "greyed", gtk_widget_get_sensitive(S->b_stop) ? "on" : "greyed");
     for (more = gtk_tree_model_get_iter_first(GTK_TREE_MODEL(S->steps), &it); more; more = gtk_tree_model_iter_next(GTK_TREE_MODEL(S->steps), &it)) {
         char *c[SC_N];
@@ -1125,7 +1144,8 @@ static gboolean script_tick(gpointer d)
     } else if (!strcmp(cmd, "dump")) tdump(S);
     else if (!strcmp(cmd, "refresh")) refresh(S);
     else if (!strcmp(cmd, "set")) {
-        GtkWidget *w = !strcmp(a1, "seconds") ? S->o_secs : !strcmp(a1, "final") ? S->o_final : !strcmp(a1, "start") ? S->o_start : !strcmp(a1, "to") ? S->o_to : NULL;
+        GtkWidget *w = !strcmp(a1, "seconds") ? S->o_secs : !strcmp(a1, "final") ? S->o_final : !strcmp(a1, "start") ? S->o_start : !strcmp(a1, "to") ? S->o_to :
+                       !strcmp(a1, "step") ? S->o_step : NULL;
         if (!strcmp(a1, "final-seconds")) { S->final_s_override = atoi(a2); nums_update(S); }
         else if (w) gtk_spin_button_set_value(GTK_SPIN_BUTTON(w), atof(a2));
         else fprintf(g_slog, "set: no such option %s\n", a1);
@@ -1369,6 +1389,11 @@ GtkWidget *gtune_search_new(GtkWidget *tool, int axis)
         S->o_start = sp(1, 5000, 25, 1, "The first memory clock tested: the one the card has now, or lower - never higher. SRS cannot read the "
                                         "factory memory clock; if another program raised it, go back to factory settings first.");
         S->o_to = sp(1, 5000, 25, 1, "The last memory clock the search may reach: at most the driver's highest.");
+        /* (3.0: a step field - on a card above 2500 MHz the 25 MHz default is below the 1 % a step needs) */
+        S->o_step = sp(bs_axes[BS_AX_VRAM].min_step, bs_axes[BS_AX_VRAM].max_step, 5, bs_axes[BS_AX_VRAM].def_step,
+                       "How far each step raises the memory clock (MHz). Its lowest is the smallest step whose bandwidth rise can be told "
+                       "from the probe's noise: 25 MHz, or 1 % of the first memory clock (rounded up to 5 MHz) on a card above 2500 MHz. "
+                       "A larger step is coarser and quicker.");
     } else {
     S->o_start = sp(-100, 0, 10, 0, "The first value tested (0 = factory).");
     S->o_to = sp(-110, 0, 10, -110, "The last value tested. Never past the suggested floor here (-110 mV); a deeper search needs the command line and the administrator's floor.");
@@ -1381,6 +1406,11 @@ GtkWidget *gtune_search_new(GtkWidget *tool, int axis)
     gtk_grid_attach(GTK_GRID(grid), lbl(S->ax == BS_AX_CLOCK ? "Last value (MHz)" : S->ax == BS_AX_POWER ? "Last power limit (W)" :
                                         S->ax == BS_AX_VRAM ? "Last memory clock (MHz)" : "Last value (mV)", 0), 0, 3, 1, 1);
     gtk_grid_attach(GTK_GRID(grid), S->o_to, 1, 3, 1, 1);
+    if (S->o_step) {
+        gtk_grid_attach(GTK_GRID(grid), lbl("Step (MHz)", 0), 0, 4, 1, 1);
+        gtk_grid_attach(GTK_GRID(grid), S->o_step, 1, 4, 1, 1);
+        g_signal_connect(S->o_step, "value-changed", G_CALLBACK(on_opt), S);
+    }
     gtk_container_add(GTK_CONTAINER(ex), grid);
     gtk_box_pack_start(GTK_BOX(v), ex, FALSE, FALSE, 0);
     g_signal_connect(S->o_secs, "value-changed", G_CALLBACK(on_opt), S);

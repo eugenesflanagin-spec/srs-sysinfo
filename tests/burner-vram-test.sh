@@ -61,14 +61,14 @@ LOG=$TMP/writes.log
 UEV=$TMP/uevents
 KMSG=$TMP/kmsg
 LIM=$TMP/etc/srs-burner/limits.conf
-fixture() {   # fixture [MCLK] [RAS] [MEMT]   the card at 0 mV, 0 MHz, MCLK MHz (default 1375; range 97 .. 1500), 290 W of 212 .. 374 (factory 304);
+fixture() {   # fixture [MCLK] [RAS] [MEMT]   the card at 0 mV, 0 MHz, MCLK MHz (default 1375; range 97 .. MCLK_HI, default 1500), 290 W of 212 .. 374 (factory 304);
               # RAS = "ce N": the card has memory error counters (ras/umc_err_count) with N corrected errors; MEMT = "mem C": the
               # card reports its memory temperature (temp3, label mem) - also under /sys/bus/pci/devices, where GPU Burnin looks
     rm -rf "$R"
     mkdir -p "$D0/power" "$H0" "$R/proc/sys/kernel/random" "$R/run"
     printf '0x1002\n' >"$D0/vendor"; printf '0x7550\n' >"$D0/device"; printf '0x1eae\n' >"$D0/subsystem_vendor"; printf '0x8811\n' >"$D0/subsystem_device"
     printf '0xc0\n' >"$D0/revision"; printf 'DRIVER=amdgpu\nPCI_SLOT_NAME=0000:03:00.0\n' >"$D0/uevent"; printf 'active\n' >"$D0/power/runtime_status"
-    printf 'OD_SCLK_OFFSET:\n0Mhz\nOD_MCLK:\n0: 97Mhz\n1: %sMHz\nOD_RANGE:\nSCLK_OFFSET:    -500Mhz       1000Mhz\nMCLK:      97Mhz       1500Mhz\nVDDGFX_OFFSET:    -200mv          0mv\nOD_VDDGFX_OFFSET:\n0mV\n' "${1:-1375}" >"$D0/pp_od_clk_voltage"
+    printf 'OD_SCLK_OFFSET:\n0Mhz\nOD_MCLK:\n0: 97Mhz\n1: %sMHz\nOD_RANGE:\nSCLK_OFFSET:    -500Mhz       1000Mhz\nMCLK:      97Mhz       %sMhz\nVDDGFX_OFFSET:    -200mv          0mv\nOD_VDDGFX_OFFSET:\n0mV\n' "${1:-1375}" "${MCLK_HI:-1500}" >"$D0/pp_od_clk_voltage"
     printf '290000000\n' >"$H0/power1_cap"; printf '212000000\n' >"$H0/power1_cap_min"; printf '374000000\n' >"$H0/power1_cap_max"; printf '304000000\n' >"$H0/power1_cap_default"
     printf '33000000\n' >"$H0/power1_average"
     if [ -n "${2:-}" ]; then mkdir -p "$D0/ras"; printf 'ue: 0\nce: %s\nde: 0\n' "${2#ce }" >"$D0/ras/umc_err_count"; fi
@@ -183,6 +183,24 @@ nice -n 19 "$SRS" burner search vram --backend hip --plan >"$TMP/p.out" 2>&1; [ 
 nice -n 19 "$SRS" burner search vram --confirm to=1500 --yes >"$TMP/p.out" 2>&1; [ $? = 2 ] && grep -q "no typed number" "$TMP/p.out" && [ -z "$(writes)" ] && ok "--confirm: not taken (no typed number in this search), nothing written" || { bad "--confirm taken"; cat "$TMP/p.out"; }
 nice -n 19 "$SRS" burner search vram --drop 5 --plan >"$TMP/p.out" 2>&1; [ $? = 2 ] && ok "--drop is not a VRAM option" || bad "--drop taken"
 nice -n 19 "$SRS" burner search memory --plan >"$TMP/p.out" 2>&1; [ $? = 2 ] && grep -q "vram, continue" "$TMP/p.out" && ! grep -q "comes later" "$TMP/p.out" && ok "an unknown search word lists vram among the searches" || { bad "unknown search"; cat "$TMP/p.out"; }
+
+echo "== a card above 2500 MHz (the made-up card at 2518 MHz, as an RX 9070 XT reports): the default step is the smallest that can show a rise"
+MCLK_HI=2800 fixture 2518; start
+nice -n 19 "$SRS" burner search vram --plan >"$TMP/p.out" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "values (10): 2518, 2548, 2578, 2608, 2638, 2668, 2698, 2728, 2758, 2788 MHz" "$TMP/p.out" && grep -q "one step (30 MHz) below the step with the best bandwidth" "$TMP/p.out" && [ -z "$(writes)" ] \
+    && ok "--plan at 2518 MHz: 30 MHz steps (25 MHz would be 0.99 % of the start, too small to show a rise), nothing written" || { bad "plan at 2518: exit $rc"; cat "$TMP/p.out"; }
+nice -n 19 "$SRS" burner search vram --plan --step 25 >"$TMP/p.out" 2>&1; [ $? = 2 ] && grep -q "at least 26 MHz" "$TMP/p.out" && ok "  ... --step 25 typed: refused, naming the smallest step (26 MHz)" || { bad "step 25 at 2518"; cat "$TMP/p.out"; }
+nice -n 19 "$SRS" burner search vram --plan --step 26 --to 2622 >"$TMP/p.out" 2>&1; [ $? = 0 ] && grep -q "values (5): 2518, 2544, 2570, 2596, 2622 MHz" "$TMP/p.out" && ok "  ... --step 26 typed: taken (--step keeps working)" || { bad "step 26 at 2518"; cat "$TMP/p.out"; }
+search vram "" --to 2638
+expect "a whole search from 2518 MHz with the default step: 2518 .. 2638 MHz, every step faster, suggested 2608 MHz, checked" 0 completed "" 2608 True
+[ "$(mwrites)" = "2518 2548 2578 2608 2638 2608 2518" ] && ok "  ... 2518, 2548, 2578, 2608, 2638, the suggestion, then the session's return (2518)" || bad "  ... memory clock writes: $(mwrites)"
+if ! grep -q 'power1_cap' "$LOG" && ! writes | tr '|' '\n' | grep -qvE '^(m 1 [0-9]+|c)$'; then ok "  ... only the memory clock was written"; else bad "  ... something else was written: $(writes)"; fi
+js "$REC" 'd["plan"]["step"] == 30 and d["plan"]["values"] == [2518,2548,2578,2608,2638]' && js "$RES" 'd["values"] == {"mclk_max_mhz": 2608} and d["checked_by"]["step"] == 30 and d["start_mclk_mhz"] == 2518 and d["best_mhz"] == 2638' \
+    && ok "  ... the records: step 30 MHz; the result 2608 MHz, one step below the best (2638)" || { bad "  ... records at 2518"; cat "$REC" | head -c 600; }
+nice -n 19 "$SRS" burner profile import-result "f$N" --name "vram 2608" --yes >"$TMP/i2518" 2>&1; rc=$?
+[ $rc = 0 ] && js "$XDG_CONFIG_HOME/srs/gpu-profiles/vram-2608.json" 'd["values"] == {"mclk_max_mhz": 2608} and d["checked"] is True and "one step (30 MHz) below the best bandwidth" in d["checked_by"]' \
+    && ok "  ... the result imports as a profile of only 2608 MHz, checked (the one-step-below-the-best rule with a 30 MHz step)" || { bad "  ... import at 2518: exit $rc"; cat "$TMP/i2518"; }
+fixture; start
 
 echo "== every step faster than the one before: the suggestion is one step below the best (the last), checked"
 search vram ""

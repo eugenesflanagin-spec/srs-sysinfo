@@ -1113,7 +1113,8 @@ void a card's warranty. Its **Find best efficiency** page (3.0; tab *Efficiency*
 tests a few lower power limits - never one above the limit the card has or its factory limit (a start limit above
 factory is only put back at the end) - and suggests the one with the most work per watt; a row whose power readings
 do not fit its limit has no verdict. Its **Find best VRAM speed** page (3.0; tab *VRAM speed*; `burner search vram`)
-raises the highest memory clock step by step with GPU Burnin's VRAM pattern load (every value read back from video
+raises the highest memory clock step by step (25 MHz; above 2500 MHz 1 % of it, rounded up to 5 MHz; a Step field
+under Options) with GPU Burnin's VRAM pattern load (every value read back from video
 memory is compared) and a bandwidth probe at every step; it ends at the first wrong value or when the bandwidth is not
 more than 0.5 % higher than at the best step before, or a quarter of the memory clock's rise if that is more
 (graphics memory re-sends data silently, so too fast memory often only gets slower), and suggests one step below the

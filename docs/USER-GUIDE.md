@@ -4016,7 +4016,9 @@ at the best step before** - also when nothing else went wrong. *Clearly higher* 
 the best step before, or more than a quarter of the memory clock's own rise when that is more: a 100 MHz step at
 1375 MHz raises the clock by 7.3 %, so it must be more than 1.82 % faster. A smaller rise is inside the probe's noise
 and counts as *stopped rising*. So a step must be big enough to show such a rise: at least 1 % of the first memory
-clock (at 1375 MHz at least 14 MHz); a smaller step is refused, and the message names the smallest one. The
+clock (at 1375 MHz at least 14 MHz); a smaller step is refused, and the message names the smallest one. So the
+**default step** is the smallest that works: 25 MHz, or - on a card whose memory clock is above 2500 MHz - 1 % of the
+first memory clock, rounded up to 5 MHz (30 MHz at 2518 MHz, where 25 MHz would be only 0.99 %). The
 suggestion is **one step below the step with the best bandwidth**: a little room below the edge. If the best was the
 memory clock the search started from (or one step above it), nothing is suggested.
 
@@ -4043,7 +4045,9 @@ has no way to change them). Every value goes through SRS's GPU service and all i
 *Step by step.*
 
 1. Open **VRAM speed**. The page names the card and its memory clock now, and fills in the numbers: from the memory
-   clock the card has **now** up to the driver's highest, in 25 MHz steps. SRS cannot read the card's factory memory
+   clock the card has **now** up to the driver's highest, in 25 MHz steps (above 2500 MHz in steps of 1 % of it,
+   rounded up to 5 MHz: 30 MHz at 2518 MHz; the **Step** field under *Options* can make them larger, never smaller
+   than that). SRS cannot read the card's factory memory
    clock: if another program (LACT) raised it, go back to factory settings first, so the search starts there. The
    first memory clock can be set lower, but never higher than the one the card has now: the first step is never a
    jump, and its bandwidth is a clean reference for every later step. A card whose driver does not show its present
@@ -4095,7 +4099,7 @@ before a step, the step before it is withdrawn and is no longer named as the bes
 | Final check (minutes) | 10 | The suggestion's final check (the VRAM pattern test). 0 = none: *not checked* |
 | First memory clock | the memory clock the card has now | Not below the card's lowest memory clock, never above the one the card has now |
 | Last memory clock | the driver's highest | Never higher |
-| Step | 25 MHz | Command line only: `--step` (5 to 100, and at least 1 % of the first memory clock). The step is also the margin: the suggestion is one step below the best |
+| Step (MHz) | 25 MHz; above 2500 MHz 1 % of the first memory clock, rounded up to 5 MHz (30 MHz at 2518 MHz) | 5 to 100, never below that default on the page: the smallest step whose bandwidth rise can be told from the probe's noise (it follows the First memory clock). On the command line `--step` takes any step of at least 1 % of the first memory clock (26 MHz at 2518 MHz). The step is also the margin: the suggestion is one step below the best |
 | Temperature limit | 95 °C | Command line only: `--limit`. It watches the hotspot (or edge) and, when the card reports one, the memory's own temperature: a step that reaches it ends the search without a verdict. The plan says whether the card reports a memory temperature |
 
 *From the command line:* `sysreport-search burner search vram --plan`, then `burner search vram`. The plan says

@@ -683,8 +683,9 @@ int main(void)
               !bs_axes[BS_AX_VRAM].pause, "the VRAM axis: the highest memory clock, up, the bandwidth rule, no pause");
         CHECK(!strcmp(bs_val(BS_AX_VRAM, 1375, vb, sizeof vb), "1375"), "a memory clock as text without a sign: 1375");
         bs_cfg_default(&c, BS_AX_VRAM);
-        CHECK(c.start == BS_NONE && c.step == 25 && c.margin == 0, "defaults: the start from the card, 25 MHz steps, no margin of its own");
-        CHECK(!bs_check(&c, &b, 0, why, sizeof why) && c.start == 1375 && c.stop == 1500, "the start is the card's present memory clock (1375 MHz), the end the driver's highest (1500)");
+        CHECK(c.start == BS_NONE && c.step == 0 && c.margin == 0, "defaults: the start from the card, the step worked out from it (0 = the default), no margin of its own");
+        CHECK(!bs_check(&c, &b, 0, why, sizeof why) && c.start == 1375 && c.stop == 1500 && c.step == 25,
+              "the start is the card's present memory clock (1375 MHz), the end the driver's highest (1500), 25 MHz steps");
         nn = bs_plan(&c, vv, BS_MAX_STEPS);
         CHECK(nn == 6 && vv[0] == 1375 && vv[1] == 1400 && vv[5] == 1500, "  ... 1375, 1400, ... 1500 MHz: six values, up");
         bs_cfg_default(&c, BS_AX_VRAM); c.margin = 25;
@@ -714,6 +715,29 @@ int main(void)
         CHECK(!bs_check(&c, &b, 0, why, sizeof why), "  ... 14 MHz (1.02 %) is allowed");
         CHECK(fabs(bs_bw_need_pct(1375, 1400) - 0.5) < 1e-9 && fabs(bs_bw_need_pct(1375, 1475) - 2500.0 / 1375) < 1e-9 && fabs(bs_bw_need_pct(0, 1400) - 0.5) < 1e-9,
               "the rise a faster step needs: 0.5 % for 25 MHz at 1375; a quarter of the clock's rise for 100 MHz (1.82 %); 0.5 % with no clocks");
+        /* 3.0: the default step is the smallest that can show a rise - a card above 2500 MHz (the made-up card at 2518 MHz, as
+           an RX 9070 XT reports) could not start a VRAM search with 25 MHz steps */
+        CHECK(bs_vram_def_step(1375) == 25 && bs_vram_def_step(2500) == 25 && bs_vram_def_step(2501) == 30 && bs_vram_def_step(2518) == 30 &&
+              bs_vram_def_step(3001) == 35 && bs_vram_def_step(5000) == 50 && bs_vram_def_step(0) == 25 && bs_vram_def_step(BS_NONE) == 25 &&
+              bs_vram_def_step(20000) == 100,
+              "the default VRAM step: 25 MHz up to 2500 MHz, then 1 % of the start rounded up to 5 MHz (30 at 2518, 35 at 3001, 50 at 5000); never above 100");
+        CHECK(bs_vram_min_step(1375) == 14 && bs_vram_min_step(2500) == 25 && bs_vram_min_step(2518) == 26 && bs_vram_min_step(0) == 5,
+              "the smallest step bs_check takes: 1 % of the start (14 at 1375, 25 at 2500, 26 at 2518)");
+        {
+            bs_bounds b3 = { 97, 2800, 2800, 2800, BS_NONE, 2518, BS_NONE };   /* the made-up card at 2518 MHz (97 .. 2800) */
+            int v3[BS_MAX_STEPS], n3;
+            bs_cfg_default(&c, BS_AX_VRAM);
+            CHECK(!bs_check(&c, &b3, 0, why, sizeof why) && c.start == 2518 && c.step == 30 && c.stop == 2800,
+                  "a card at 2518 MHz: the search starts with the default step of 30 MHz (25 MHz would be 0.99 %, refused)");
+            n3 = bs_plan(&c, v3, BS_MAX_STEPS);
+            CHECK(n3 == 10 && v3[0] == 2518 && v3[1] == 2548 && v3[9] == 2788, "  ... 2518, 2548, ... 2788 MHz: ten values");
+            bs_cfg_default(&c, BS_AX_VRAM); c.step = 25;
+            CHECK(bs_check(&c, &b3, 0, why, sizeof why) && strstr(why, "at least 26 MHz"), "  ... a 25 MHz step typed (--step 25): refused, naming 26 MHz");
+            bs_cfg_default(&c, BS_AX_VRAM); c.step = 26;
+            CHECK(!bs_check(&c, &b3, 0, why, sizeof why) && c.step == 26, "  ... 26 MHz typed (1.03 %): allowed (--step keeps working)");
+            bs_cfg_default(&c, BS_AX_VRAM); c.start = 2400;
+            CHECK(!bs_check(&c, &b3, 0, why, sizeof why) && c.step == 25, "  ... a start of 2400 MHz on that card: the default step follows the start (25 MHz)");
+        }
         bs_cfg_default(&c, BS_AX_VRAM); c.stop = 1600;
         CHECK(bs_check(&c, &b, 0, why, sizeof why), "a last value above the driver's highest (1600 MHz): refused");
         bs_cfg_default(&c, BS_AX_VRAM); c.start = 90;

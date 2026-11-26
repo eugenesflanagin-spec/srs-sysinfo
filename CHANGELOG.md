@@ -748,7 +748,9 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     passes with no wrong values but whose bandwidth is **not clearly higher** than the best step before it (more
     than 0.5 %, or a quarter of the memory clock's rise if more; it fell, or stopped rising) **fails** too.
   - **The search.** The highest memory clock goes up in 25 MHz steps (`--step` 5 to 100) from the value the card
-    has now (SRS cannot read the factory memory clock; `--start`) to the driver's highest (`--to`). At least three
+    has now (on a card above 2500 MHz the default step is 1 % of the start, rounded up to 5 MHz: 30 MHz at
+    2518 MHz, because a step below 1 % cannot show a bandwidth rise and is refused; the page has a **Step** field,
+    never below that value, and `--step` still takes any step of at least 1 %) (SRS cannot read the factory memory clock; `--start`) to the driver's highest (`--to`). At least three
     values are planned. The suggestion is **one step below the step with the best bandwidth**, never the start
     itself, with the usual final check (the VRAM pattern load again). There is no `--margin` (the step is the
     margin) and no typed confirmation (the memory clock stays inside the driver's range).

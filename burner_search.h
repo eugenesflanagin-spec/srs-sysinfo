@@ -140,6 +140,12 @@ void bs_cfg_default(bs_cfg *c, int axis);
    limit, never below 1 W (3.0 phase 8 triple check: a driver that reports a lowest limit of 0 W). factory BS_NONE or
    below 1 = not known: the lowest limit (at least 1 W) */
 int bs_eff_floor(int lowest, int factory);
+/* "Find best VRAM speed": the default step - the smallest one that can show a rise (bs_check refuses a step below 1 % of the
+   start, twice BS_BW_MIN_GAIN_PCT), rounded up to 5 MHz, and never below the axis' 25 MHz: max(25, ceil(start / 100))
+   rounded up to 5 (25 MHz up to 2500 MHz, 30 MHz at 2518 MHz). A start of 0 or less (or BS_NONE): 25. Never above 100 */
+int bs_vram_def_step(int start);
+/* ... and the smallest step bs_check takes at that start: ceil(start / 100) (1 % of it; 14 MHz at 1375, 26 MHz at 2518) */
+int bs_vram_min_step(int start);
 /* fills in c->stop when it is BS_NONE and checks every number against the axis and b. deep_ok: the user typed the
    stop value for a search past the suggested floor. 0 = fine; -1 = not allowed, why says why in plain words */
 int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n);

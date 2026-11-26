@@ -51,7 +51,9 @@ void bs_cfg_default(bs_cfg *c, int axis)
     memset(c, 0, sizeof *c);
     c->axis = axis >= 0 && axis < BS_AX_N ? axis : 0;
     c->start = a->judge == BSJ_ERRORS ? a->neutral : BS_NONE;   /* the clock and the power limit: from the card (bs_check) */
-    c->step = a->def_step;
+    /* the VRAM search: 0 = "the default", worked out from the start in bs_check (bs_vram_def_step: 25 MHz, or more on a
+       card whose memory clock is above 2500 MHz, where 25 MHz is below the 1 % a step needs) */
+    c->step = a->judge == BSJ_BANDWIDTH ? 0 : a->def_step;
     c->drop_pct = BS_DEF_DROP_PCT;
     c->share_pct = BS_DEF_SHARE_PCT;
     c->stop = BS_NONE;
@@ -60,6 +62,22 @@ void bs_cfg_default(bs_cfg *c, int axis)
     c->final_s = BS_DEF_FINAL_S;
     c->final_on_s = BS_DEF_FINAL_ON_S;
     c->final_off_s = BS_DEF_FINAL_OFF_S;
+}
+
+int bs_vram_min_step(int start)
+{
+    if (start <= 0 || start == BS_NONE) return bs_axes[BS_AX_VRAM].min_step;
+    return (int)(((long long)start + 99) / 100);   /* 100 * step / start >= 2 * BS_BW_MIN_GAIN_PCT (1 %) */
+}
+
+int bs_vram_def_step(int start)
+{
+    const bs_axis *a = &bs_axes[BS_AX_VRAM];
+    int s = bs_vram_min_step(start);
+    s = (s + 4) / 5 * 5;
+    if (s < a->def_step) s = a->def_step;
+    if (s > a->max_step) s = a->max_step;
+    return s;
 }
 
 int bs_eff_floor(int lowest, int factory)
@@ -99,6 +117,8 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
     /* the memory clock starts at the card's present value (SRS cannot read the factory value; design 7.z item 7), and
        the start is its own neutral value: nothing below it is ever suggested */
     if (a->judge == BSJ_BANDWIDTH && c->start == BS_NONE) c->start = b->now;
+    /* the default VRAM step: the smallest that can show a rise at this start (25 MHz, or more above 2500 MHz) */
+    if (a->judge == BSJ_BANDWIDTH && c->step == 0) c->step = bs_vram_def_step(c->start);
     neutral = a->judge == BSJ_TABLE ? b->origin : a->judge == BSJ_BANDWIDTH ? c->start : a->neutral;
     /* the far end SRS's GPU service writes: its floor (ceiling), never past the driver's own range */
     hard = a->dir < 0 ? (b->driver_lo > b->floor ? b->driver_lo : b->floor) : (b->driver_hi < b->floor ? b->driver_hi : b->floor);
@@ -158,8 +178,7 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
     /* ... and a step large enough to show a rise: a step must be BS_BW_MIN_GAIN_PCT faster than the best, so a memory clock
        rise of less than twice that could never pass */
     if (a->judge == BSJ_BANDWIDTH && c->start > 0 && 100.0 * c->step / c->start < 2.0 * BS_BW_MIN_GAIN_PCT) {
-        int need = (int)(c->start * 2.0 * BS_BW_MIN_GAIN_PCT / 100.0);
-        if (need * 100.0 / c->start < 2.0 * BS_BW_MIN_GAIN_PCT) need++;
+        int need = bs_vram_min_step(c->start);
         snprintf(why, n, "a step of %d %s is only %.2f %% of the start (%d %s): a bandwidth rise that small cannot be told from the probe's "
                  "noise (each step must be more than %.1f %% faster than the best). Use a step of at least %d %s", c->step, a->unit,
                  100.0 * c->step / c->start, c->start, a->unit, BS_BW_MIN_GAIN_PCT, need, a->unit);
