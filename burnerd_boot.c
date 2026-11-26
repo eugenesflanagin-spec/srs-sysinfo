@@ -331,12 +331,13 @@ int bb_note_tuned(void)
 
 void bb_note_reset(const char *pci)
 {
-    const char *boot = bs_boot_id();
     if (!pci || !pci[0]) return;
     pthread_mutex_lock(&blk);
+    live();   /* (a record of a user who was taken off the list is dropped here too, never written back) */
+    /* (R is empty until bb_load has run, which is after the state folder and the boot's id are known) */
     if (R.have && R.on && !strcmp(R.pci, pci)) {
         if (busy) reset_in_apply = 1;   /* the apply that runs now ends first (a_apply turns it off) */
-        else if (R.applied_boot[0] && !strcmp(R.applied_boot, boot)) {
+        else if (R.applied_boot[0] && !strcmp(R.applied_boot, bs_boot_id())) {
             char t[64], l[300];
             now_text(t, sizeof t);
             snprintf(l, sizeof l, "%s: turned off: the kernel reported a GPU reset after the start-up profile was applied", t);

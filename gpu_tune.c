@@ -1003,7 +1003,7 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
         }
         if (!g->svc) so_note(o, "SRS's GPU service has no controls for this card.");
         if (strcmp(sv->mode, "tuning") && sv->locked[0]) { so_t(o, C_ORANGE, sv->locked); so_par(o); }
-        so_note(o, "Searching for a safe undervolt or overclock and saving profiles come in later SRS 3.0 builds, through this service.");
+        so_note(o, "Find a safe undervolt and profiles are on the SRS Burner tab. The other searches (a safe overclock, the best memory speed, the best efficiency) come in later SRS 3.0 builds, through this service.");
     }
     so_par(o);
 }
@@ -2035,10 +2035,16 @@ int gtune_export_check(const gtune_status *st, int idx, const bp_want *w, char *
        the one that would apply the entry), so the planner is asked as if it did not run */
     x.override_lact = x.past_suggested_cap = x.above_factory_power = 0;
     if (!bp_make(g, &L, &x, 0, &p, &c, m, sizeof m)) return 0;
-    /* "foreign-value" is about what the card's table holds NOW next to the profile's values (LACT's own, usually), and it
-       is tested last: every value of the profile passed its own tests */
-    if (c && !strcmp(c, "foreign-value")) return 0;
     snprintf(code, cn, "%s", c ? c : "refused");
+    /* "foreign-value": the profile's own values passed, but the card's table holds NOW a value the profile does not name
+       and that is outside SRS's limits (LACT's own, usually). LACT would keep it next to the profile's values, and SRS
+       itself would refuse this change on this card as it is: refused like every other refusal */
+    if (c && !strcmp(c, "foreign-value")) {
+        snprintf(msg, mn, "%.700s. LACT would keep that value beside the profile's own, and SRS would refuse the same change on the card as it is "
+                          "now. Put that value inside SRS's limits first (in LACT, or with Go back to factory settings), or save a "
+                          "profile that names it too", m);
+        return 1;
+    }
     if (c && !strcmp(c, "needs-confirmation") && x.has_sclk && x.sclk_off_mhz > L.suggested_cap_mhz)
         snprintf(msg, mn, "core clock offset %+d MHz is above the suggested limit (%+d MHz). In SRS that needs a typed confirmation at every "
                           "change, which a file for LACT cannot carry: SRS does not write it into a LACT entry", x.sclk_off_mhz, L.suggested_cap_mhz);

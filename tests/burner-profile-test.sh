@@ -501,6 +501,26 @@ waitstate off && ok "after a restart of the service in that boot, a GPU that nee
 sleep 0.5   # (the service writes nothing, and SRS asks for nothing, for a moment after a reset: 200 ms in this test)
 S startup on "uv again" --yes >"$TMP/g5" 2>&1 || { bad "turning it on again after the reset"; cat "$TMP/g5"; }
 
+newboot; S startup run --delay 0 >/dev/null 2>&1
+printf 'LOST\n' >>"$UEV"
+printf 'remove@/devices/pci0000:00/0000:00:01.1/%s/drm/card0|ACTION=remove|DEVPATH=/devices/pci0000:00/0000:00:01.1/%s/drm/card0|SUBSYSTEM=drm\n' "$PCI" "$PCI" >>"$UEV"
+for i in $(seq 1 60); do grep -q "could not deliver some device events" "$TMP/burnerd.log" && grep -q "the removal of the graphics card at PCI $PCI" "$TMP/burnerd.log" && break; sleep 0.05; done
+grep -q "could not deliver some device events" "$TMP/burnerd.log" && grep -q "the removal of the graphics card at PCI $PCI" "$TMP/burnerd.log" && sleep 0.3 && [ "$(bootstate)" = on ] \
+    && ok "lost device events and a removed card after an apply (both seen by the service): the start-up profile stays ON (only a reported reset turns it off)" || { bad "lost events / a removed card"; cat "$STATE/boot-profile"; tail -4 "$TMP/burnerd.log"; }
+sleep 0.5
+newboot FAKE_SYSFS_DELAY_MS=2500
+S startup run --delay 0 >"$TMP/g6" 2>&1 & HP=$!
+for i in $(seq 1 100); do grep -q "^applying = 0123" "$STATE/boot-profile" 2>/dev/null && break; sleep 0.05; done
+reset_ev "$PCI"   # the kernel reports a reset of the card WHILE the start-up apply writes
+wait $HP
+waitstate off && grep -q '^applying = -$' "$STATE/boot-profile" && grep -q "reset" "$STATE/boot-profile" \
+    && ok "a reset reported DURING the start-up apply: the profile ends turned off, whatever the apply answered ($(sed -n 's/^burner startup run: \([a-z-]*\).*/\1/p' "$TMP/g6" | head -1))" || { bad "a reset during the apply"; cat "$TMP/g6" "$STATE/boot-profile"; }
+sleep 0.5
+newboot; : >"$WLOG"
+S startup run --delay 0 >"$TMP/g7" 2>&1
+grep -q "^burner startup run: off" "$TMP/g7" && [ -z "$(writes)" ] && ok "  ... and the next boot writes nothing" || { bad "next boot after a reset during the apply: writes $(writes)"; cat "$TMP/g7"; }
+S startup on "uv again" --yes >/dev/null 2>&1
+
 echo "== triple check: two start-up requests at once, SIGTERM during an apply, a restart inside a boot"
 newboot FAKE_SYSFS_DELAY_MS=1500
 ( raw '{"method":"apply_boot_profile"}' >"$TMP/k1" 2>&1 ) & K1=$!
@@ -585,6 +605,13 @@ svc_stop; printf 'allowed_uids = %s, 4242\nagreement = 1\n' "$ME" >"$CONF"; rec;
 printf 'allowed_uids = 4242\nagreement = 1\n' >"$CONF"   # the user taken off the list by hand: the record file is still there
 raw '{"method":"status"}' >"$TMP/v4" 2>&1
 grep -q "bp=null" "$TMP/v4" && [ ! -e "$STATE/boot-profile" ] && grep -q "may no longer use this service" "$TMP/burnerd.log" && ok "a record whose user is no longer on the list is nobody's: dropped (memory and file), said in the log" || { bad "orphan record"; cat "$TMP/v4"; }
+svc_stop; printf 'allowed_uids = %s, 4242\nagreement = 1\n' "$ME" >"$CONF"; rec
+sed -i "s/^applied_boot = .*/applied_boot = $(cat "$R/proc/sys/kernel/random/boot_id")/" "$STATE/boot-profile"   # applied in this boot
+: >"$UEV"; svc_start SRS_BURNERD_TEST_PEER_UID=4242
+printf 'allowed_uids = 4242\nagreement = 1\n' >"$CONF"; rm -f "$STATE/boot-profile"   # what --remove --user does
+reset_ev "$PCI"
+for i in $(seq 1 60); do grep -c "reports a GPU reset of the graphics card at PCI $PCI" "$TMP/burnerd.log" | grep -qv '^0$' && break; sleep 0.05; done; sleep 0.4
+[ ! -e "$STATE/boot-profile" ] && ok "a GPU reset after --remove --user: the removed record is NOT written back by the turn-off" || { bad "the reset wrote the removed record back"; cat "$STATE/boot-profile"; }
 svc_stop
 printf 'allowed_uids = %s\nagreement = 1\n' "$ME" >"$CONF"
 newboot
@@ -704,8 +731,9 @@ printf 'suspended\n' >"$D0/power/runtime_status"
 lx "uv again" asleep "the card asleep (its ranges cannot be read)"
 printf 'active\n' >"$D0/power/runtime_status"
 fixture 0 1100 1250 304; lact_cfg; lact_run   # a core clock offset outside the range sits in the card's table (LACT's, say)
-S profile save-for-lact "uv again" --lact-name foreign-ok --yes >"$TMP/L2" 2>&1; rc=$?
-[ $rc = 0 ] && [ -f "$LX/foreign-ok.yaml" ] && ok "a value of another program in the card's table next to the profile's own: the profile's values passed, so it is written" || { bad "export with a foreign value: exit $rc"; cat "$TMP/L2"; }
+S profile save-for-lact "uv again" --lact-name foreign --yes >"$TMP/L2" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "SRS does not write these values into a LACT entry (foreign-value)" "$TMP/L2" && grep -q "LACT would keep that value beside the profile's own" "$TMP/L2" && [ ! -e "$LX/foreign.yaml" ] \
+    && ok "a value outside SRS's limits that the profile does not name sits in the card's table: refused too (foreign-value), with the way out" || { bad "export with a foreign value: exit $rc"; cat "$TMP/L2"; }
 fixture 0 0 1250 304; lact_cfg
 for n in true null 123; do
     S profile save-for-lact "uv again" --lact-name $n --yes >/dev/null 2>&1; rc=$?
