@@ -432,6 +432,24 @@ has "$TMP/h7" "began and never ended" "the service killed in the middle of a sta
 S startup run --delay 0 >"$TMP/h8" 2>&1
 grep -q "^burner startup run: off" "$TMP/h8" && [ -z "$(writes)" ] && ok "  ... nothing applied until it is turned on again" || { bad "after kill"; cat "$TMP/h8"; }
 
+echo "== triple check: at login \"checked\" must hold for the card as it is then (startup run asks the service only then)"
+fixture 0 0 1250 304
+S startup on "uv found" --yes >/dev/null 2>&1
+newboot
+fixture 0 100 1250 304   # +100 MHz (inside every limit) set by another program; "uv found" was checked at +0 MHz
+: >"$WLOG"
+S startup run --delay 0 >"$TMP/k1" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q '^burner startup run: skipped: "uv found" counts as not checked now: the card.s core clock offset is +100 MHz, but the search that checked this profile ran at +0 MHz' "$TMP/k1" \
+    && [ -z "$(writes)" ] && [ "$(bootstate)" = on ] && ok "a clock offset above the search's on the card at login: skipped (said, exit 0), nothing sent, the start-up profile stays on" || { bad "login skip: exit $rc"; cat "$TMP/k1"; }
+fixture 0 0 1250 304; : >"$WLOG"
+mv "$P/uv-found.json" "$TMP/uv-found.keep"
+S startup run --delay 0 >"$TMP/k2" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q '^burner startup run: skipped: the start-up profile "uv found" is not among your profiles any more' "$TMP/k2" && [ -z "$(writes)" ] && [ "$(bootstate)" = on ] \
+    && ok "  ... the profile file gone: skipped too (SRS cannot check what it was checked with)" || { bad "  ... file gone: exit $rc"; cat "$TMP/k2"; }
+mv "$TMP/uv-found.keep" "$P/uv-found.json"
+S startup run --delay 0 >"$TMP/k3" 2>&1
+grep -q "^burner startup run: applied" "$TMP/k3" && [ "$(writes)" = "vo -60|c" ] && ok "  ... back as it was searched: applied in the same boot (the skips did not use the boot up)" || { bad "  ... apply after the skips"; cat "$TMP/k3"; }
+
 echo "== turning it off, deleting it"
 S startup on "uv found" --yes >/dev/null 2>&1
 S startup off >"$TMP/o1" 2>&1; rc=$?

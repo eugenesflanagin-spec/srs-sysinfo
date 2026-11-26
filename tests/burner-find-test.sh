@@ -643,6 +643,11 @@ grep -q "Note: The card's limit now (374 W) is above its factory limit" "$TMP/ou
     && ok "  ... the start message and the result summary (record and search_end event) say it too" || { bad "  ... 374 W at run time"; cat "$REC"; }
 grep -q "0.394 GFLOPS per watt at 250 W (93.0 GFLOPS, 236 W drawn) against 0.333 at 304 W (100.0 GFLOPS, 300 W drawn): 93 % of the speed" "$TMP/out.$N" && js "$REC" '"300 W drawn): 93 % of the speed" in d["summary"]' \
     && ok "  ... the efficiency numbers are whole in the text and the record (were cut at 100 characters)" || { bad "  ... efficiency numbers cut"; grep "Result:" "$TMP/out.$N"; }
+echo "== triple check: an overclock search on a card whose power limit is above factory is confirmed back too"
+fixture 0 374; start
+search overclock "" --to 50
+expect "an overclock search on a card at 374 W (factory 304 W): the card CONFIRMED back on its start values" 1 completed "" none False
+js "$REC" 'd["card_returned"] is True and d["card_at_end"]["power_limit_w"] in (371, 372, 373, 374)' && ok "  ... returned (the record says so), the card on its 374 W (or one percent step lower)" || { bad "  ... overclock at 374 W: not returned"; cat "$REC"; }
 echo "== triple check: a card without a voltage-offset line can be confirmed back"
 fixture; sed -i '/VDDGFX/d;/^0mV$/d' "$D0/pp_od_clk_voltage"; start
 search efficiency "$EFF"

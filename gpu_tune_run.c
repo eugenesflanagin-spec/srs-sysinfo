@@ -1843,6 +1843,10 @@ int gtr_search(const gtr_opts *o)
         BAIL(why);
     }
     card_values(g, x->start_v);
+    /* the factory and the highest power limit, for every search (3.0 phase 8 triple check: "back on its start values"
+       compares the power limit on every axis, and a start limit above factory may read one percent step lower) */
+    x->factory_w = g->cap_default_w;
+    x->max_w = g->cap_max_w;
     x->b.origin = BS_NONE;
     if (x->ax == BS_AX_CLOCK) {
         /* the far end is the service's clock ceiling; the suggested cap is where the search pauses and asks. The cap the
