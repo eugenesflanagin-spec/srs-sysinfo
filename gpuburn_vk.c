@@ -7,6 +7,7 @@
 #include "gpu_backend.h"
 #include "gpu_vk.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -340,13 +341,21 @@ static void vram_pass(gb_ctx *c, int k, int check)
 static int prep_vram(gb_ctx *c, size_t want, double *work, unsigned *maxreps)
 {
     gvk_buf *b2[2];
-    double s, fr, hp;
+    double s, fr = 0, hp = 0;
     size_t part, total;
     int rc, i, n;
-    if (!want) {   /* most of the free video memory: what the driver reports free, else half of the video memory */
-        int have = gvk_vram_free(&c->g, &fr, &hp);
-        want = (size_t)((have ? fr : hp / 2) * VRAM_FREE_PCT / 100.0);
-        if (!have) want = (size_t)(hp / 2);
+    {   /* most of the free video memory: 70 % of what the driver reports free, else half of the video memory. Worked out in
+           double and clamped before it becomes a size_t (3.0 phase 9: on a 32-bit build a size of several GB overflows) */
+        double w = (double)want, cap = (double)VRAM_PARTS * (double)VRAM_PART_MAX;
+        int have = gvk_vram_free(&c->g, &fr, &hp);   /* (asked also when the size is given: the query itself is exercised) */
+        if (sizeof(size_t) < 8 && cap > (double)(SIZE_MAX / 2)) cap = (double)(SIZE_MAX / 2);
+        if (!want) {
+            if (have && !(fr > 0)) { snprintf(c->err, sizeof c->err, "the driver reports no free video memory"); return GBP_UNSUPPORTED; }
+            w = have ? fr * VRAM_FREE_PCT / 100.0 : hp / 2;
+        }
+        if (!(w > 0)) w = 0;
+        if (w > cap) w = cap;
+        want = (size_t)w;
     }
     want = want / 16384 * 16384;
     if (want < 16384) { snprintf(c->err, sizeof c->err, "the driver reports no video memory to fill"); return GBP_UNSUPPORTED; }

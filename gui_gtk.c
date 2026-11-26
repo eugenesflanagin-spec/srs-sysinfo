@@ -5771,6 +5771,9 @@ static void load_css(void)
         ".srs-unk { color: @insensitive_fg_color; }"
         ".srs-tabbar { padding: 4px 6px; border-bottom: 1px solid @borders; }"
         ".srs-tabbar button { padding: 2px 8px; }"
+        /* 3.0 phase 9: SRS Burner's seven page buttons as wide as their names (the theme gives each at least 100 pixels,
+           which made the window 1659 pixels wide) */
+        ".srs-burner-tabs button.text-button { min-width: 0; }"
         "notebook.srs-nb > header { border-top: 1px solid @borders; }"
         ".srs-strip { padding: 4px 6px; border-top: 1px solid @borders; border-bottom: 1px solid @borders; }"
         ".srs-strip button { padding: 2px 10px; }"
@@ -7341,7 +7344,7 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
             gtk_stack_add_titled(GTK_STACK(st), t->tool, "tune", "Try a setting");
             /* the four searches (3.0 phases 6, 8, 9): one word each on the tab (the full name heads each page). Seven tabs with
                "Safe undervolt", "Safe overclock", "Best efficiency" and "Best VRAM speed" made the window 1704 pixels wide; with
-               these it is 1659 (still wider than a 1600-pixel screen: noted for the owner, design 7.k) */
+               these and the buttons as wide as their names (.srs-burner-tabs) it is 1493 */
             gtk_stack_add_titled(GTK_STACK(st), gtune_search_new(t->tool, BS_AX_VOLTAGE), "search", "Undervolt");     /* Find a safe undervolt */
             gtk_stack_add_titled(GTK_STACK(st), gtune_search_new(t->tool, BS_AX_CLOCK), "overclock", "Overclock");  /* Find a safe overclock */
             gtk_stack_add_titled(GTK_STACK(st), gtune_search_new(t->tool, BS_AX_POWER), "efficiency", "Efficiency");  /* Find best efficiency */
@@ -7349,6 +7352,7 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
             gtk_stack_add_titled(GTK_STACK(st), gtune_profiles_new(t->tool), "profiles", "Profiles");   /* 3.0: profiles, Save for LACT, start-up */
             gtk_stack_add_titled(GTK_STACK(st), sw, "report", "Report");
             gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(ss), GTK_STACK(st));
+            gtk_style_context_add_class(gtk_widget_get_style_context(ss), "srs-burner-tabs");
             gtk_widget_set_tooltip_text(ss, "Try a setting (where the tab opens): the \"Modified from stock\" badge, the agreement, one row per "
                                             "setting, Apply with a warning for every change, and the go-back buttons. Undervolt and "
                                             "Overclock (Find a safe undervolt, Find a safe overclock): a search step by step with GPU Burnin, its live table, plot, result and "

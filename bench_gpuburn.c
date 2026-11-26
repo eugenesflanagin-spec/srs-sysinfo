@@ -257,7 +257,7 @@ static void worker_vram(worker *w, gb_ctx *ctx)
     if (probe_s < 0.2) probe_s = 0.2;
     if (w->info.is_cpu)   /* a software renderer's "video memory" is the PC's RAM: a small fixed fill */
         want = (size_t)(c->vram_mb > 0 && c->vram_mb < GPU_BURN_SOFT_FILL_MB ? c->vram_mb : GPU_BURN_SOFT_FILL_MB) << 20;
-    else want = c->vram_mb > 0 ? (size_t)(c->vram_mb * 1048576.0) : 0;
+    else want = c->vram_mb > 0 && c->vram_mb < 1048576.0 ? (size_t)(c->vram_mb < 2048.0 || sizeof(size_t) >= 8 ? c->vram_mb * 1048576.0 : 2048.0 * 1048576.0) : 0;
     pthread_mutex_lock(&w->mu);
     w->d.bw = -1;
     pthread_mutex_unlock(&w->mu);

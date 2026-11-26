@@ -705,11 +705,19 @@ int main(void)
             bn = b; bn.crash = 1450;
             bs_cfg_default(&c, BS_AX_VRAM);
             CHECK(!bs_check(&c, &bn, 0, why, sizeof why) && c.stop == 1425, "a step at 1450 MHz that never finished: the search stops one step below it (1425)");
+            bn.crash = 1425;
+            bs_cfg_default(&c, BS_AX_VRAM);
+            CHECK(bs_check(&c, &bn, 0, why, sizeof why) && strstr(why, "Forget that step first") && strstr(why, "fewer than 3"),
+                  "  ... one at 1425 MHz leaves only 1375 and 1400: refused (forget the step first) rather than a search that cannot suggest");
         }
         /* the judge: the VRAM load's numbers */
 #define VJ(js_, best_, probe_) do { memset(&in, 0, sizeof in); in.json = js_; in.speed_rule = BS_SPEED_BANDWIDTH; in.vram_load = 1; in.best_bw = best_; in.probe_mb = probe_; bs_judge(&in, &o); } while (0)
         VJ("{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"errors\":0,\"bandwidth_gbs\":612.5,\"probe_mb\":256}", 0, 0);
         CHECK(o.verdict == BSV_PASS && fabs(o.bw - 612.5) < 1e-9 && o.probe_mb == 256, "the first step: passes with its bandwidth (612.5 GB/s, 256 MiB probe)");
+        /* the REAL gpu-burn --load vram result line (lavapipe, the step test's own flags, the ASan build, 2026-11-26) */
+        VJ("{\"tool\":\"srs gpu-burn\",\"version\":\"2.99.0\",\"result\":\"pass\",\"exit\":0,\"reason\":\"\",\"end\":\"completed\",\"backend\":\"vulkan\",\"device\":\"llvmpipe (LLVM 23.1.5, 256 bits)\",\"pci\":null,\"load\":\"vram\",\"seconds\":4.3,\"planned_seconds\":5,\"limit_c\":95,\"iterations\":730,\"errors\":0,\"gflops_avg\":0.0,\"pattern_gbs_avg\":12.6,\"fill_mb\":32,\"fill_parts\":1,\"bandwidth_gbs\":15.30,\"probe_mb\":4,\"probe_runs\":7,\"max\":{\"edge_c\":null,\"junction_c\":null,\"power_w\":null,\"clock_mhz\":null},\"devices\":[{\"device\":\"llvmpipe (LLVM 23.1.5, 256 bits)\",\"state\":\"done\",\"iterations\":730,\"errors\":0,\"gflops_avg\":12.6,\"matrix\":0,\"temperature_limit_active\":true,\"max\":{\"edge_c\":null,\"junction_c\":null,\"power_w\":null,\"clock_mhz\":null},\"bandwidth_gbs\":15.30,\"note\":\"\"}],\"kernel_watch\":\"on\",\"kernel_events\":[],\"kernel_events_other_cards\":0,\"kernel_other\":[]}", 0, 0);
+        CHECK(o.verdict == BSV_PASS && fabs(o.bw - 15.30) < 1e-9 && o.probe_mb == 4 && o.errors == 0,
+              "GPU Burnin's own --load vram result (lavapipe): read as a pass with its bandwidth (15.30 GB/s) and probe (4 MiB)");
         VJ("{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"errors\":0,\"bandwidth_gbs\":625.0,\"probe_mb\":256}", 612.5, 256);
         CHECK(o.verdict == BSV_PASS, "a higher bandwidth than the best before (625 > 612.5): passes");
         VJ("{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"errors\":0,\"bandwidth_gbs\":600.0,\"probe_mb\":256}", 625, 256);

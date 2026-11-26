@@ -275,7 +275,9 @@ kill -9 "$RPID" 2>/dev/null; wait "$RPID" 2>/dev/null; RPID=
 js "$ST/burner-step-0000-03-00.0.json" 'd["axis"] == "vram" and d["value"] == 1425' && ok "the search killed during the step at 1425 MHz: its marker (vram, 1425 MHz) stays on disk" || bad "marker after the kill: $(cat "$ST/burner-step-0000-03-00.0.json" 2>&1)"
 waitfree && [ "$(mclk)" = "1375MHz" ] && ok "  ... SRS's GPU service put the card back on 1375 MHz by itself" || bad "  ... the card reads $(mclk)"
 nice -n 19 "$SRS" burner search vram --plan >"$TMP/p.out" 2>&1
-grep -q "a step at 1425 MHz never finished" "$TMP/p.out" && grep -q "stops below it" "$TMP/p.out" && grep -q "values (2): 1375, 1400 MHz" "$TMP/p.out" && ok "  ... the next VRAM search stops BELOW 1425 MHz" || { bad "  ... plan after the kill"; cat "$TMP/p.out"; }
+grep -q "step at 1425 MHz never finished" "$TMP/p.out" && grep -q "stops one step below it" "$TMP/p.out" && grep -q "Forget that step first" "$TMP/p.out" && ok "  ... the next VRAM search would stop BELOW 1425 MHz - only two values: refused until the step is forgotten" || { bad "  ... plan after the kill"; cat "$TMP/p.out"; }
+nice -n 19 "$SRS" burner search vram --plan --start 1325 >"$TMP/p.out" 2>&1
+grep -q "values (4): 1325, 1350, 1375, 1400 MHz" "$TMP/p.out" && grep -q "a step at 1425 MHz never finished" "$TMP/p.out" && grep -q "stops below it" "$TMP/p.out" && ok "  ... from a lower start it plans up to one step below it (1400 MHz)" || { bad "  ... plan from 1325"; cat "$TMP/p.out"; }
 nice -n 19 "$SRS" burner search undervolt --plan >"$TMP/p2.out" 2>&1
 ! grep -q "never finished" "$TMP/p2.out" && ok "  ... an undervolt search is not stopped by the VRAM search's step (it is that search's note)" || { bad "  ... undervolt plan"; cat "$TMP/p2.out"; }
 nice -n 19 "$SRS" burner status >"$TMP/st.out" 2>&1

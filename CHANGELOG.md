@@ -654,9 +654,9 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     writes its own (before, a second kind of search would have overwritten it unread). `burner status`, the
     pages and `burner search forget-crash [undervolt|overclock|efficiency]` show and forget each one by itself.
     An overclock search stops one step **below** its note. A marker SRS cannot read counts for every search.
-  - **The window.** The SRS Burner tab's pages are now Try a setting, **Safe undervolt**, **Safe overclock**,
-    **Best efficiency**, Profiles and Report (short tab names; each page is headed with its full name: three
-    long tab names made the window wider than a 1600-pixel screen).
+  - **The window.** Each search has its own page of the SRS Burner tab, beside Try a setting, Profiles and Report
+    (short tab names, each page headed with its full name; the tabs' names now are those of the VRAM speed entry
+    below).
   - **Command line.** `burner search overclock [--start MHZ] [--step MHZ] [--to MHZ] [--margin MHZ] [--drop PCT]`,
     `burner search efficiency [--start W] [--step W] [--to W] [--keep PCT]`, `burner search continue --confirm
     to=MHZ | --no`, `burner search forget-crash [undervolt|overclock|efficiency]`. New words in the records and
@@ -762,9 +762,11 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   - **Results as profiles.** Import a search result takes a VRAM result too - only the memory clock, and only when
     it is above the memory clock its search started from. The profile is *checked with* the other values the card
     had (voltage offset, core clock offset, power limit).
-  - **The window.** The search pages' tabs now have one word each: **Undervolt**, **Overclock**, **Efficiency**,
-    **VRAM speed** (each page is still headed with its full name). The VRAM page shows each step's bandwidth in its
-    table and draws the bandwidth over the memory clocks - the "hill" the search climbs.
+  - **The window.** The SRS Burner tab's pages are Try a setting, **Undervolt**, **Overclock**, **Efficiency**,
+    **VRAM speed**, Profiles and Report - one word for each search (each page is still headed with its full name),
+    and each page button only as wide as its name, so the window stays narrower than a 1600-pixel screen with seven
+    pages. The VRAM page shows each step's bandwidth in its table and draws the bandwidth over the memory clocks - the
+    "hill" the search climbs.
   - **Command line.** `burner search vram [--start MHZ] [--step MHZ] [--to MHZ] [--seconds N] [...]`, `burner
     search forget-crash vram`, `gpu-burn --load compute|vram`; `burner status` has a "Last VRAM Search" line. New
     words in the records and event lines: failures `vram-errors`, `memory-errors`, `bandwidth-flat`,

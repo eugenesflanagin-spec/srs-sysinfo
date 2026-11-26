@@ -637,7 +637,7 @@ int gvk_vram_free(gvk_dev *g, double *free_b, double *heap_b)
     }
     *heap_b = hp;
     *free_b = g->has_budget ? fr : 0;
-    return g->has_budget && fr > 0;
+    return g->has_budget;   /* (with the budget, 0 free is the driver's own answer: nothing free) */
 }
 
 int gvk_submit(gvk_dev *g, double *secs)

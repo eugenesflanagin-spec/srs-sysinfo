@@ -202,6 +202,14 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
                      "(it was not proven safe)", bs_val(c->axis, b->crash, v1, sizeof v1), a->unit);
             return -1;
         }
+        /* 3.0 phase 9: the VRAM search stopped one step below the note must still have its three values, or it could
+           never suggest anything */
+        if (a->judge == BSJ_BANDWIDTH && ((long long)c->stop - c->start) * a->dir / c->step + 1 < BS_VRAM_MIN_VALUES) {
+            snprintf(why, n, "an earlier search's step at %s %s never finished, so this search stops one step below it - which leaves fewer "
+                     "than %d values, and no suggestion could come of them. Forget that step first (it was not proven safe), or start lower",
+                     bs_val(c->axis, b->crash, v1, sizeof v1), a->unit, BS_VRAM_MIN_VALUES);
+            return -1;
+        }
     }
     return 0;
 }

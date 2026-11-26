@@ -1301,9 +1301,9 @@ static void gbj_result(const gpuburn_cfg *c, const gpuburn_result *r, int code, 
         gbj_str(f, d->device);
         fprintf(f, ",\"state\":\"%s\",\"iterations\":%ld,\"errors\":%ld,\"gflops_avg\":%.1f,\"matrix\":%d,\"temperature_limit_active\":%s,\"max\":",
                 d->not_started ? "not-started" : statew[d->state >= 0 && d->state <= GBS_FAILED ? d->state : GBS_ABORTED], d->iterations, d->errors,
-                d->gflops_avg, d->n, d->no_temp ? "false" : "true");
+                c->load == GPUBURN_LOAD_VRAM ? 0.0 : d->gflops_avg, d->n, d->no_temp ? "false" : "true");   /* (the VRAM load: its speed is GB/s, below) */
         gbj_max(f, &d->max);
-        if (c->load == GPUBURN_LOAD_VRAM) { fputc(',', f); gbj_num(f, "bandwidth_gbs", d->bw, 2); }
+        if (c->load == GPUBURN_LOAD_VRAM) { fprintf(f, ",\"pattern_gbs_avg\":%.1f,", d->gflops_avg); gbj_num(f, "bandwidth_gbs", d->bw, 2); }
         fputs(",\"note\":", f);
         gbj_str(f, d->note);
         fputc('}', f);

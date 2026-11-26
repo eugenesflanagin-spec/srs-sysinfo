@@ -289,7 +289,8 @@ void gvk_fill(gvk_dev *g, gvk_buf *dst, uint32_t value);
    own check, which puts known wrong values into video memory on a software renderer only) */
 void gvk_fill_at(gvk_dev *g, gvk_buf *dst, size_t offset, size_t bytes, uint32_t value);
 /* how much device-local (video) memory is free: *free_b = the driver's budget minus what is in use (VK_EXT_memory_budget),
-   *heap_b = the size of the device-local heaps. 1 = *free_b is the driver's own number; 0 = no budget (only *heap_b) */
+   *heap_b = the size of the device-local heaps. 1 = *free_b is the driver's own number (also 0: nothing free); 0 = no
+   budget (only *heap_b) */
 int  gvk_vram_free(gvk_dev *g, double *free_b, double *heap_b);
 /* end, submit, wait (watchdog). secs = GPU time between the timestamps (host time without them).
    0 ok; -1 Vulkan error; -2 did not finish in time (device abandoned); -3 device lost. g->err says what. */
