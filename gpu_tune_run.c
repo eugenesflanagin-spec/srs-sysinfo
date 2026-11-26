@@ -149,7 +149,8 @@ static const char *oi(char *b, size_t n, const char *key, int v)
 }
 
 /* a value for people: 0, -10, +25 */
-static const char *sval(char *b, size_t n, int v) { if (v == 0) snprintf(b, n, "0"); else snprintf(b, n, "%+d", v); return b; }
+static int g_sval_plain;   /* the search's axis shows its values without a sign (the power limit) */
+static const char *sval(char *b, size_t n, int v) { if (v == 0) snprintf(b, n, "0"); else snprintf(b, n, g_sval_plain ? "%d" : "%+d", v); return b; }
 
 /* ------------------------------------------------------------------ the lock: one search at a time */
 static const char *lock_path(char *b, size_t n) { char d[400]; snprintf(b, n, "%s/burner-search.lock", state_dir(d, sizeof d)); return b; }
@@ -257,7 +258,7 @@ static const char *crash_path(const char *pci, int axis, char *b, size_t n)
     return b;
 }
 
-#define GTR_NOTE_MAX 2000          /* a note's value further from 0 than this is not one SRS wrote: "unknown value" */
+/* (a note's value further from 0 than the axis' note_max - 2000 mV or W, 5000 MHz - is not one SRS wrote: "unknown value") */
 
 /* how a step that never finished ended (the note's "ended" word): "" = it simply never finished (the PC locked up or
    restarted, or the search was killed); "stopped" = the search was stopped and the card was not confirmed back;
@@ -280,8 +281,9 @@ static int note_read(const char *path, int axis, int *value, char *when, size_t 
         return 0;
     }
     tj_text(tj_key(t, "axis"), ax, sizeof ax);
-    if (ax[0] && axis >= 0 && strcmp(ax, bs_axes[axis].id)) rc = 0;          /* another axis's */
-    else if (ax[0] && tj_num(tj_key(t, "value"), &v) && v >= -GTR_NOTE_MAX && v <= GTR_NOTE_MAX) { *value = v; rc = 1; }
+    if (ax[0] && axis >= 0 && bs_axis_find(ax) >= 0 && strcmp(ax, bs_axes[axis].id)) rc = 0;   /* another search's (3.0 phase 8: only one SRS knows) */
+    else if (ax[0] && bs_axis_find(ax) >= 0 && tj_num(tj_key(t, "value"), &v) && v >= -bs_axes[bs_axis_find(ax)].note_max &&
+             v <= bs_axes[bs_axis_find(ax)].note_max) { *value = v; rc = 1; }
     else { *value = BS_UNKNOWN; rc = 2; }
     if (rc && wn) {   /* our own time stamp: only its characters (the note is written back as JSON) */
         size_t k;
@@ -354,7 +356,11 @@ int gtr_crash_forget(const char *pci, int axis)
     if (fcntl(fd, F_OFD_SETLK, &fl)) { close(fd); g_nomkdir = keep; return -2; }   /* a search runs */
     lock_text_clear(fd);
     if (unlink(crash_path(pci, axis, p, sizeof p)) && errno != ENOENT) rc = -1;
-    if (unlink(marker_path(pci, p, sizeof p)) && errno != ENOENT) rc = -1;
+    {   /* the marker is one file per card: removed only when it is this search's (or one SRS cannot read, which counts
+           for every search); another search's marker stays for that search's own forget (3.0 phase 8) */
+        int mv;
+        if (note_read(marker_path(pci, p, sizeof p), axis, &mv, NULL, 0, NULL) && unlink(p) && errno != ENOENT) rc = -1;
+    }
     close(fd);   /* drops the lock */
     g_nomkdir = keep;
     return rc;
@@ -362,7 +368,24 @@ int gtr_crash_forget(const char *pci, int axis)
 
 /* at the start of a search (holding the lock): a marker left behind becomes the card's note. The shallower of the two
    values is kept - the more careful one; a marker or note SRS cannot read makes the note "unknown value" */
-static void marker_to_note(const char *pci, int axis)
+static void marker_to_note_ax(const char *pci, int axis, int keep_marker);
+/* the marker is one file per card and names its search. 3.0 phase 8: a marker left by ANOTHER search (an overclock
+   search locked up, an undervolt search starts) becomes THAT search's note - never dropped, never overwritten unread. A
+   marker SRS cannot read is a step at an unknown value of every search: each gets the "unknown value" note */
+static void marker_to_note(const char *pci)
+{
+    char mp[500];
+    int ax, v, any = 0, unread = 0;
+    for (ax = 0; ax < BS_AX_N; ax++) {
+        int r = note_read(marker_path(pci, mp, sizeof mp), ax, &v, NULL, 0, NULL);
+        if (r == 1) { marker_to_note_ax(pci, ax, 0); return; }
+        if (r == 2) unread = 1;
+        any |= r;
+    }
+    if (unread) for (ax = 0; ax < BS_AX_N; ax++) marker_to_note_ax(pci, ax, ax < BS_AX_N - 1);
+    (void)any;
+}
+static void marker_to_note_ax(const char *pci, int axis, int keep_marker)
 {
     char mp[500], cp[500], when[40], ow[40], body[400], vb[40], ew[40] = "";
     int v, old, rm, rc, em, eo;
@@ -375,7 +398,7 @@ static void marker_to_note(const char *pci, int axis)
     if (em != GTR_ENDED_LOCKUP) snprintf(ew, sizeof ew, ",\"ended\":\"%s\"", ended_word(em));   /* how it ended, carried over */
     snprintf(body, sizeof body, "{\"format\":\"srs-burner-crash\",\"axis\":\"%s\",\"card\":\"%s\",\"value\":%s,\"started\":\"%s\"%s}\n", a->id, pci, vb,
              when, ew);
-    if (!write_synced(cp, body)) unlink(mp);
+    if (!write_synced(cp, body) && !keep_marker) unlink(mp);
 }
 
 static int marker_write(const char *pci, int axis, int value, const char *started, int ended)
@@ -399,6 +422,7 @@ typedef struct {
     double seconds, gflops;
     long errors;
     int hot_c, power_w, clock_mhz, final;   /* final: a cycle of the final check */
+    double watts;                    /* the mean power draw of the step's samples (-1 = none): "Find best efficiency" */
 } st_rec;
 
 typedef struct {
@@ -444,7 +468,31 @@ typedef struct {
                                         written: the search ends without a verdict (3.0 triple check) */
     char io_why[400];
     int card_unread;                 /* the card's folder could not be read (not "gone": unknown; no verdict) */
+    /* 3.0 phase 8: the other axes */
+    int ax;                          /* BS_AX_*: which ONE value this search changes (set_value sends no other) */
+    int cap;                         /* the clock: the suggested cap (never above +500 MHz); BS_NONE on the other axes */
+    int past_ok;                     /* the clock: the user typed the last value at THIS search's pause (never before it) */
+    int factory_w, max_w;            /* the card's factory and highest power limit (BS_NONE = not known) */
+    double prev_gf, best_gf;         /* the speed rule: the speed of the step before, the fastest step so far */
+    double watts_sum;                /* the running step's samples of the power draw ... */
+    int watts_n;                     /* ... and how many */
+    int pause_s;                     /* how long the pause waits for the typed number */
+    int tty;                         /* the pause may ask on the terminal (not with --events, not without one) */
+    char pausep[512], ansp[512];     /* the pause's own file (while it waits) and the answer file it reads */
+    char eff_note[300];              /* "Find best efficiency": the suggestion in numbers, for the summary */
 } gtr_ctx;
+
+static int ax_gtv(int ax) { return ax == BS_AX_CLOCK ? GTV_SCLK : ax == BS_AX_POWER ? GTV_POWER : GTV_VO; }
+static int ax_value(int ax, const gtune_gpu *g) { return ax == BS_AX_CLOCK ? g->sclk_off_mhz : ax == BS_AX_POWER ? g->cap_w : g->vo_mv; }
+/* "-80 mV", "+25 MHz", "290 W": a value of the search's axis with its unit, for messages (a small ring of buffers) */
+static const char *vu(const gtr_ctx *x, int v)
+{
+    static char ring[8][32];
+    static unsigned k;
+    char *b = ring[k++ & 7], n[16];
+    snprintf(b, sizeof ring[0], "%s %s", bs_val(x->ax, v, n, sizeof n), x->a->unit);
+    return b;
+}
 
 #define GTR_NOSVC_BEATS 3            /* about 15 s: heartbeats 5 s apart that find no service before the search ends */
 
@@ -519,8 +567,8 @@ static int mark_put(gtr_ctx *x, int v, int ended)
         int e = errno;
         if (!x->io_failed) {
             x->io_failed = 1;
-            snprintf(x->io_why, sizeof x->io_why, "the step marker %s could not be written (%s), so a lock-up at %+d %s would not be remembered",
-                     marker_path(x->pci, p, sizeof p), strerror(e), v, x->a->unit);
+            snprintf(x->io_why, sizeof x->io_why, "the step marker %s could not be written (%s), so a lock-up at %s would not be remembered",
+                     marker_path(x->pci, p, sizeof p), strerror(e), vu(x, v));
         }
         say(x, "Warning: %s. The search ends here without a verdict.", x->io_why);
         return -1;   /* (an older marker of this search, if any, stays: the deeper value) */
@@ -715,8 +763,33 @@ static int set_value(gtr_ctx *x, int v, char *code, size_t cn, char *msg, size_t
     char c2[32], m2[600];
     double t0 = mono_s();
     memset(&w, 0, sizeof w);
-    w.has_vo = 1;   /* the only axis of phase 6: the voltage offset. Power is never sent: a search never raises it */
-    w.vo_mv = v;
+    /* ONE value, the search's own, and nothing else. The undervolt sends the voltage offset only. The overclock sends
+       the core clock offset only - never the power limit, never the voltage - and a value above the suggested cap only
+       after the user typed the number at this search's pause (the service refuses it without the flag anyway). The
+       efficiency search sends the power limit only, and never one above its origin (the lower of the limit the card had
+       and its factory limit): "above_factory_power" is never set by a search (3.0 phase 8, the owner's rule: SRS never
+       raises the power limit and never suggests more power) */
+    if (x->ax == BS_AX_CLOCK) {
+        if (v < 0 || x->cap == BS_NONE || (v > x->cap && !x->past_ok)) {
+            snprintf(code, cn, "needs-confirmation");
+            snprintf(msg, mn, "the search does not send a core clock offset above the suggested cap that was not confirmed at its pause (or one below 0)");
+            return -1;
+        }
+        w.has_sclk = 1;
+        w.sclk_off_mhz = v;
+        w.past_suggested_cap = v > x->cap;
+    } else if (x->ax == BS_AX_POWER) {
+        if (x->b.origin == BS_NONE || v > x->b.origin || v < 1) {
+            snprintf(code, cn, "above-start");
+            snprintf(msg, mn, "the search does not send a power limit above the lower of the card's limit at its start and its factory limit");
+            return -1;
+        }
+        w.has_power = 1;
+        w.power_w = v;
+    } else {
+        w.has_vo = 1;
+        w.vo_mv = v;
+    }
     w.override_lact = x->o->override_lact;
     for (;;) {
         int rc;
@@ -805,7 +878,7 @@ static void step_not_started(gtr_ctx *x, int v, int index, int total, int final,
     s->verdict = BSV_NOVERDICT;
     snprintf(s->failure, sizeof s->failure, "not-started");
     snprintf(s->detail, sizeof s->detail, "%s", detail);
-    s->gflops = -1; s->errors = -1; s->hot_c = s->power_w = s->clock_mhz = BS_NONE;
+    s->gflops = -1; s->watts = -1; s->errors = -1; s->hot_c = s->power_w = s->clock_mhz = BS_NONE;
     emit(x, final ? "final_result" : "step_result", ",\"value\":%d,\"index\":%d,\"total\":%d,\"verdict\":\"none\",\"failure\":\"not-started\",\"detail\":%s",
          v, index, total, jq(q2, sizeof q2, s->detail));
     if (!x->o->events) { printf("  no verdict: %s\n", s->detail); fflush(stdout); }
@@ -829,6 +902,7 @@ static void step_line(gtr_ctx *x, int v, const char *line, char **last)
         if (tj_num(tj_key(line, "edge_c"), &xx) && (hc == BS_NONE || xx > hc)) hc = xx;
         if (tj_num(tj_key(line, "power_w"), &xx)) pw = xx;
         if (tj_num(tj_key(line, "clock_mhz"), &xx)) ck = xx;
+        if (pw != BS_NONE && pw > 0 && t >= 0.75) { x->watts_sum += pw; x->watts_n++; }   /* (not the first sample: the load is still starting) */
         emit(x, "sample", ",\"value\":%d,\"step_t_s\":%.1f,\"gflops\":%.1f,\"errors\":%d%s%s%s", v, t, gf, e == TJ_NONE ? 0 : e,
              oi(o1, sizeof o1, "hot_c", hc), oi(o2, sizeof o2, "power_w", pw), oi(o3, sizeof o3, "clock_mhz", ck));
     } else if (tj_key(line, "tool")) { free(*last); *last = strdup(line); }
@@ -852,10 +926,10 @@ static int confirm_step(gtr_ctx *x, int v, char *why, size_t n)
     if (!x->svc_ok) { snprintf(why, n, "SRS's GPU service's reset watch could not be read after the step"); return 0; }
     if (!(now = calloc(1, sizeof *now))) { snprintf(why, n, "out of memory"); return 0; }
     gtune_read(now, 0);
-    if ((j = gtune_find_pci(now, x->pci)) >= 0) vo = now->gpu[j].vo_mv;
+    if ((j = gtune_find_pci(now, x->pci)) >= 0) vo = ax_value(x->ax, &now->gpu[j]);
     free(now);
-    if (vo == GTN_NONE) { snprintf(why, n, "the card's voltage offset could not be read after the step"); return 0; }
-    if (vo != v) { snprintf(why, n, "the card read %+d %s after the step, not the tested %+d %s", vo, x->a->unit, v, x->a->unit); return 0; }
+    if (vo == GTN_NONE) { snprintf(why, n, "the card's %s could not be read after the step", x->a->what); return 0; }
+    if (vo != v) { snprintf(why, n, "the card read %s after the step, not the tested %s", vu(x, vo), vu(x, v)); return 0; }
     return 1;
 }
 
@@ -889,6 +963,8 @@ static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int f
     x->svc_unread = 0;
     x->svc_restarted = 0;
     x->card_unread = 0;
+    x->watts_sum = 0;
+    x->watts_n = 0;
     since = x->svc_last >= 0 ? x->svc_last_boot : boot_s();
     svc_seen = svc_poll(x);
     k0 = kw_count(x);
@@ -1028,8 +1104,17 @@ static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int f
     in.session_lost = x->sess_lost;
     in.json = last;
     if (ex == 127 && !last) { in.exit_code = 12; }   /* the step test's program could not be started */
+    if (!final) {   /* the speed rules of the overclock and the efficiency search: steps only, never a final-check load */
+        in.speed_rule = x->a->judge == BSJ_SPEED_DROP ? BS_SPEED_DROP : x->a->judge == BSJ_TABLE ? BS_SPEED_TABLE : BS_SPEED_NONE;
+        in.prev_gflops = x->prev_gf;
+        in.best_gflops = x->best_gf;
+        in.drop_pct = x->c.drop_pct;
+    }
+    in.watts = x->watts_n > 0 ? x->watts_sum / x->watts_n : -1;
     bs_judge(&in, &out);
-    if (out.verdict == BSV_PASS && !confirm_step(x, v, cwhy, sizeof cwhy)) {   /* a pass needs the session and the value confirmed */
+    /* a pass needs the session and the value confirmed - and so does a speed drop (3.0 phase 8): a card that the
+       service put back on its start values in the middle of the step is slower too, and that is no verdict */
+    if ((out.verdict == BSV_PASS || !strcmp(out.failure, "speed-drop")) && !confirm_step(x, v, cwhy, sizeof cwhy)) {
         in.unconfirmed = cwhy;
         in.session_lost = x->sess_lost;
         in.svc_gone = x->svc_gone;
@@ -1049,17 +1134,24 @@ static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int f
                  x->svc_unread, x->svc_unread == 1 ? "" : "s");
     }
     s->seconds = mono_s() - t0;
+    s->watts = in.watts;
+    if (!final && s->verdict == BSV_PASS && out.gflops > 0) { x->prev_gf = out.gflops; if (out.gflops > x->best_gf) x->best_gf = out.gflops; }
     s->gflops = out.gflops;
     s->errors = out.errors;
     s->hot_c = out.hot_c;
     s->power_w = out.power_w;
     s->clock_mhz = out.clock_mhz;
     {
-        char o1[40], o2[40];
+        char o1[40], o2[40], o3[40] = "";
+        if (s->watts > 0) snprintf(o3, sizeof o3, ",\"watts\":%.1f", s->watts);
         emit(x, final ? "final_result" : "step_result",
-             ",\"value\":%d,\"index\":%d,\"total\":%d,\"verdict\":\"%s\",\"failure\":\"%s\",\"detail\":%s,\"seconds\":%.0f,\"gflops\":%.1f,\"errors\":%ld%s%s",
+             ",\"value\":%d,\"index\":%d,\"total\":%d,\"verdict\":\"%s\",\"failure\":\"%s\",\"detail\":%s,\"seconds\":%.0f,\"gflops\":%.1f,\"errors\":%ld%s%s%s",
              v, index, total, s->verdict == BSV_PASS ? "pass" : s->verdict == BSV_FAIL ? "fail" : "none", s->failure, jq(q2, sizeof q2, s->detail),
-             s->seconds, s->gflops, s->errors < 0 ? 0 : s->errors, oi(o1, sizeof o1, "hot_c", s->hot_c), oi(o2, sizeof o2, "power_w", s->power_w));
+             s->seconds, s->gflops, s->errors < 0 ? 0 : s->errors, oi(o1, sizeof o1, "hot_c", s->hot_c), oi(o2, sizeof o2, "power_w", s->power_w), o3);
+    }
+    if (!x->o->events && !final && x->a->judge != BSJ_ERRORS && s->gflops > 0) {   /* the number the speed rules judge */
+        if (x->a->judge == BSJ_TABLE && s->watts > 0) printf("  speed %.1f GFLOPS at %.0f W drawn: %.3f GFLOPS per watt\n", s->gflops, s->watts, s->gflops / s->watts);
+        else printf("  speed %.1f GFLOPS\n", s->gflops);
     }
     if (!x->o->events) {   /* "passed (65 s)", "FAILED: wrong results - 7 wrong results (12 s)" (3.0 triple check: no "passed: passed") */
         if (s->verdict == BSV_PASS) printf("  passed%s%s (%.0f s)\n", s->detail[0] ? " - " : "", s->detail, s->seconds);
@@ -1067,6 +1159,227 @@ static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int f
                     s->detail, s->seconds);
         fflush(stdout);
     }
+}
+
+/* an idle wait (the final check's pause between two loads; the wait for the typed number at the suggested cap): the
+   heartbeat goes on, and both reset watches and the card are watched as during a step. What they find is judged by
+   bs_judge itself (pause = 1), so the order of findings is the steps' order; *out is that verdict (BSV_PASS = nothing
+   found). done (may be NULL) is asked four times a second: a non-zero answer ends the wait and is returned (0 = the
+   time is over, Stop, the service gone, or a finding) */
+static int idle_watch(gtr_ctx *x, double max_s, int (*done)(gtr_ctx *), bs_step_out *out)
+{
+    double t0 = mono_s(), last_svc = t0, since = x->svc_last >= 0 ? x->svc_last_boot : boot_s();
+    long k0 = kw_count(x), seen = 0;
+    int bad = 0, rc = 0;
+    x->svc_restarted = 0;
+    x->svc_unread = 0;
+    while (mono_s() - t0 < max_s && !g_stop && !x->svc_gone) {
+        heartbeat(x);
+        if (mono_s() - last_svc >= 2) { last_svc = mono_s(); seen += svc_poll(x); }   /* every 2 s, as during a step */
+        if (kw_count(x) > k0 || seen > 0 || x->svc_restarted || !card_present(x)) { bad = 1; break; }
+        if (done && (rc = done(x))) break;
+        nap_ms(250);
+    }
+    seen += svc_poll(x);
+    if (!bad && (seen > 0 || x->svc_restarted || x->svc_gone)) bad = 1;
+    memset(out, 0, sizeof *out);
+    out->failure = "";
+    out->verdict = BSV_PASS;
+    if (bad) {   /* judged by the same rules, in the same order, as a step (3.0 phase 6 review 3) */
+        bs_step_in in;
+        int mine = 0, others = 0, unclear = 0;
+        memset(&in, 0, sizeof in);
+        svc_attribute(x, seen, since, &mine, &others, &unclear);
+        in.pause = 1;
+        in.card_gone = !card_state(x->pci);
+        in.card_unknown = card_state(x->pci) < 0;
+        in.kmsg_events = (int)(kw_count(x) - k0);
+        in.svc_resets = mine;
+        in.svc_other = others;
+        in.svc_unclear = unclear;
+        in.svc_restarted = x->svc_restarted;
+        in.svc_gone = x->svc_gone;
+        bs_judge(&in, out);
+        if (out->verdict != BSV_PASS) rc = 0;
+    }
+    return rc;
+}
+
+/* ------------------------------------------------------------------ the pause at the suggested cap (3.0 phase 8)
+   "Find a safe overclock" stops before the first value above the suggested cap (+500 MHz) and goes on only when the
+   user types the search's LAST value THEN - the same typed number as Try a setting asks for a clock offset above the
+   cap (burner_warn.c bw_typed_ok). Nothing given before the pause counts: not --yes, not an option, not an answer file
+   that was there already (it is removed when the pause begins). The answer comes from the terminal the search runs
+   in, or from the answer file that "burner search continue" and the SRS window write for THIS run while it waits; no
+   answer in pause_s (10 minutes) ends the search at the cap. The card waits on the last value that passed, with its
+   marker on disk, the session's heartbeat going and both reset watches read. */
+#define GTR_ANS_NONE 0
+#define GTR_ANS_YES 1
+#define GTR_ANS_NO 2
+#define GTR_ANS_LOST 3               /* the session ended meanwhile */
+static int g_pause_to;               /* the number that must be typed (the search's last value) */
+
+/* (the typed number is checked by burner_search.c bs_typed_is: Try a setting's own rule for a clock offset) */
+#define typed_is bs_typed_is
+
+/* the answer file of run in the runs folder: written whole (a temporary file, then renamed), 0600, the user's own */
+static const char *answer_path(const char *run, char *b, size_t n) { char d[400]; snprintf(b, n, "%s/%s.answer", gtr_runs_dir(d, sizeof d), run); return b; }
+static const char *pause_path(const char *run, char *b, size_t n) { char d[400]; snprintf(b, n, "%s/%s.pause", gtr_runs_dir(d, sizeof d), run); return b; }
+
+/* read (and remove) the answer file: GTR_ANS_YES / GTR_ANS_NO; GTR_ANS_NONE = none, or one that does not count (said) */
+static int answer_take(gtr_ctx *x)
+{
+    struct stat sb;
+    char buf[600], typed[40] = "";
+    ssize_t l;
+    int fd = open(x->ansp, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK), ok, k;
+    if (fd < 0) return GTR_ANS_NONE;
+    ok = !fstat(fd, &sb) && S_ISREG(sb.st_mode) && sb.st_uid == getuid() && sb.st_size > 0 && sb.st_size < (off_t)sizeof buf;
+    l = ok ? read(fd, buf, sizeof buf - 1) : -1;
+    close(fd);
+    unlink(x->ansp);   /* read once */
+    if (l <= 0) { say(x, "An answer file that is not this user's own small file was ignored. The search still waits."); return GTR_ANS_NONE; }
+    buf[l] = 0;
+    k = bs_answer_parse(buf, x->run, typed, sizeof typed);   /* (burner_search.c: unit-tested and fuzzed) */
+    if (k == BS_ANSWER_NONE) { say(x, "An answer that is not for this search was ignored. The search still waits."); return GTR_ANS_NONE; }
+    if (k == BS_ANSWER_DECLINE) return GTR_ANS_NO;
+    if (typed_is(typed, g_pause_to)) return GTR_ANS_YES;
+    say(x, "The number typed does not match (%s needs %d typed). Not confirmed; the search still waits.", x->a->title, g_pause_to);
+    return GTR_ANS_NONE;
+}
+
+static int pause_done(gtr_ctx *x)
+{
+    int a;
+    if (x->sess_lost) return GTR_ANS_LOST;
+    if ((a = answer_take(x)) != GTR_ANS_NONE) return a;
+    if (x->tty) {   /* the terminal: never a blocking read - the session's heartbeat must go on */
+        struct pollfd p = { 0, POLLIN, 0 };
+        if (poll(&p, 1, 0) > 0) {
+            char line[80];
+            ssize_t l = read(0, line, sizeof line - 1);
+            if (l <= 0) { x->tty = 0; return GTR_ANS_NONE; }   /* the terminal is gone: only the answer file is left */
+            line[l] = 0;
+            line[strcspn(line, "\r\n")] = 0;
+            if (typed_is(line, g_pause_to)) return GTR_ANS_YES;
+            if (!line[strspn(line, " \t")] || !strcasecmp(line, "no") || !strcasecmp(line, "n")) return GTR_ANS_NO;
+            printf("That is not %d. Type %d to go on past the suggested cap, or press Enter to end the search here: ", g_pause_to, g_pause_to);
+            fflush(stdout);
+        }
+    }
+    return GTR_ANS_NONE;
+}
+
+/* the pause before next (the first value above the suggested cap); held = the value the card is on (BS_NONE = nothing
+   set yet). Returns GTR_ANS_YES (go on; x->past_ok is set), GTR_ANS_NO (not confirmed: declined, or no answer in time),
+   GTR_ANS_LOST (Stop, the session or the service gone: the caller's endings say which), or -1 with *out a finding of
+   the watches during the wait (not a pass) */
+static int cap_pause(gtr_ctx *x, int next, int held, bs_step_out *out)
+{
+    char body[400], q[900], text[700];
+    int last = x->vals[x->nval - 1], r, wrote;
+    memset(out, 0, sizeof *out);
+    out->failure = "";
+    out->verdict = BSV_PASS;
+    g_pause_to = last;
+    unlink(x->ansp);   /* an answer from before the pause never counts */
+    if (held != BS_NONE && mark(x, held)) return GTR_ANS_LOST;   /* the card waits on held: a lock-up meanwhile is remembered */
+    snprintf(body, sizeof body, "{\"format\":\"srs-burner-pause\",\"run\":\"%s\",\"pid\":%d,\"next\":%d,\"to\":%d,\"cap\":%d,\"wait_s\":%d}\n", x->run,
+             (int)getpid(), next, last, x->cap, x->pause_s);
+    wrote = !write_synced(x->pausep, body);
+    snprintf(text, sizeof text, "The search has reached the suggested cap (%s). Clock offsets above it have frozen and reset cards in testing. "
+             "To let the search go on, up to %s at most, type %d now (Try a setting asks for the same typed number above the cap). Without "
+             "it the search ends here, with what it has found so far. It waits %d minutes.", vu(x, x->cap), vu(x, last), last, (x->pause_s + 59) / 60);
+    emit(x, "pause", ",\"value\":%d,\"to\":%d,\"cap\":%d,\"wait_s\":%d,\"text\":%s", next, last, x->cap, x->pause_s, jq(q, sizeof q, text));
+    if (!x->o->events) {
+        printf("\nPAUSED at the suggested cap.\n%s\n", text);
+        if (x->tty) printf("Type %d to go on past the suggested cap, or press Enter to end the search here: ", last);
+        else printf("(No terminal to ask on: answer from another terminal with  sysreport-search burner search continue --confirm to=%d\n"
+                    " or end it here with  sysreport-search burner search continue --no)\n", last);
+        fflush(stdout);
+    }
+    if (!wrote && !x->tty) {   /* nobody could answer: said, and the search ends at the cap */
+        say(x, "The pause's file %s could not be written, so no answer could reach the search: it ends at the suggested cap.", x->pausep);
+        r = GTR_ANS_NO;
+    } else r = idle_watch(x, x->pause_s, pause_done, out);
+    unlink(x->pausep);
+    unlink(x->ansp);
+    if (out->verdict != BSV_PASS) {
+        emit(x, "pause_end", ",\"confirmed\":false,\"text\":%s", jq(q, sizeof q, "the wait ended with a finding of the reset watches"));
+        return -1;   /* the marker stays: the card is on held, and something happened there */
+    }
+    if (g_stop || x->svc_gone || r == GTR_ANS_LOST || x->sess_lost) {
+        emit(x, "pause_end", ",\"confirmed\":false,\"text\":%s", jq(q, sizeof q, "the search ended while it waited"));
+        return GTR_ANS_LOST;
+    }
+    if (held != BS_NONE && x->mark_v == held) unmark(x);   /* held passed its step, and nothing happened while the card waited on it */
+    if (r == GTR_ANS_YES) {
+        x->past_ok = 1;
+        x->c.past_ok = 1;
+        emit(x, "pause_end", ",\"confirmed\":true,\"to\":%d,\"text\":%s", last, jq(q, sizeof q, "the number was typed: the search goes on past the suggested cap"));
+        say(x, "Confirmed (%d typed): the search goes on past the suggested cap, up to %s at most.", last, vu(x, last));
+        return GTR_ANS_YES;
+    }
+    snprintf(text, sizeof text, "%s: the search ends at the suggested cap (%s) and sends no value above it.",
+             r == GTR_ANS_NO ? "Not confirmed" : "No answer in time", vu(x, x->cap));
+    emit(x, "pause_end", ",\"confirmed\":false,\"text\":%s", jq(q, sizeof q, text));
+    say(x, "%s", text);
+    return GTR_ANS_NO;
+}
+
+int gtr_pause_get(char *run, size_t rn, int *next, int *to, int *cap)
+{
+    char r[64] = "", p[500], *t, fr[80] = "";
+    int pid = 0, keep = g_nomkdir, a = BS_NONE, b = BS_NONE, c = BS_NONE, ok;
+    if (!gtr_running(&pid, r, sizeof r) || !r[0]) return 0;
+    g_nomkdir = 1;
+    t = slurp(pause_path(r, p, sizeof p), 1024);
+    g_nomkdir = keep;
+    if (!t) return 0;
+    ok = tj_text(tj_key(t, "run"), fr, sizeof fr) && !strcmp(fr, r) && tj_num(tj_key(t, "next"), &a) && tj_num(tj_key(t, "to"), &b) && tj_num(tj_key(t, "cap"), &c);
+    free(t);
+    if (!ok) return 0;
+    if (run && rn) snprintf(run, rn, "%s", r);
+    if (next) *next = a;
+    if (to) *to = b;
+    if (cap) *cap = c;
+    return 1;
+}
+
+int gtr_answer(const char *typed, char *why, size_t n)
+{
+    char run[64], p[500], tmp[540], body[300], *q = NULL;
+    size_t ql = 0;
+    FILE *f;
+    int to = BS_NONE, fd, keep = g_nomkdir, rc = -1;
+    if (n) why[0] = 0;
+    if (!gtr_pause_get(run, sizeof run, NULL, &to, NULL)) {
+        snprintf(why, n, "no search is waiting for an answer now (a search asks only while it is paused at the suggested cap)");
+        return -1;
+    }
+    if (typed && !typed_is(typed, to)) {
+        snprintf(why, n, "that is not the number the search asks for (%d: its last value). Nothing was confirmed; the search still waits", to);
+        return -1;
+    }
+    if (!(f = open_memstream(&q, &ql))) { snprintf(why, n, "out of memory"); return -1; }
+    fprintf(f, "{\"format\":\"srs-burner-answer\",\"run\":\"%s\",", run);
+    if (typed) { fputs("\"typed\":", f); srs_json_str(f, typed); } else fputs("\"decline\":true", f);
+    fputs("}\n", f);
+    fclose(f);
+    snprintf(body, sizeof body, "%s", q ? q : "");
+    free(q);
+    g_nomkdir = 1;
+    answer_path(run, p, sizeof p);
+    g_nomkdir = keep;
+    snprintf(tmp, sizeof tmp, "%s.new%d", p, (int)getpid());
+    unlink(tmp);
+    fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd >= 0) {
+        if (write(fd, body, strlen(body)) == (ssize_t)strlen(body) && !fsync(fd) && !close(fd) && !rename(tmp, p)) rc = 0;
+        else { int e = errno; close(fd); unlink(tmp); errno = e; }
+    }
+    if (rc) snprintf(why, n, "the answer could not be written (%s)", strerror(errno));
+    return rc;
 }
 
 /* "key":{"voltage_offset_mv":..,"sclk_offset_mhz":..,"mclk_max_mhz":..,"power_limit_w":..}, null for a value not known */
@@ -1103,14 +1416,31 @@ static int write_records(gtr_ctx *x, const char *started, const char *ending, co
         fputc('}', f);
         fprintf(f, ",\"values\":{\"%s\":%d}", x->a->key, sug);
         /* the values the search did not change (as the card had them when it began) */
-        fputs(",\"other_values_during_search\":{\"sclk_offset_mhz\":", f);
-        if (x->start_v[GTV_SCLK] == GTN_NONE) fputs("null", f); else fprintf(f, "%d", x->start_v[GTV_SCLK]);
-        j_i(f, "mclk_max_mhz", x->start_v[GTV_MCLK]); j_i(f, "power_limit_w", x->start_v[GTV_POWER]);
-        fputc('}', f);
+        {
+            static const char *const k[GTV_N] = { "voltage_offset_mv", "sclk_offset_mhz", "mclk_max_mhz", "power_limit_w" };
+            static const int gv[GTV_N] = { GTV_VO, GTV_SCLK, GTV_MCLK, GTV_POWER };
+            int n2 = 0;
+            fputs(",\"other_values_during_search\":{", f);
+            for (i = 0; i < GTV_N; i++) {
+                if (gv[i] == ax_gtv(x->ax)) continue;
+                fprintf(f, "%s\"%s\":", n2++ ? "," : "", k[i]);
+                if (x->start_v[gv[i]] == GTN_NONE) fputs("null", f); else fprintf(f, "%d", x->start_v[gv[i]]);
+            }
+            fputc('}', f);
+        }
+        /* 3.0 phase 8: what the importer checks. A clock offset above the suggested cap is a suggestion only when the
+           number was typed at this search's pause; a power limit is one only below the limit the card had and at or
+           below its factory limit */
+        if (x->ax == BS_AX_CLOCK) fprintf(f, ",\"suggested_cap_mhz\":%d,\"past_cap_confirmed\":%s", x->cap, x->past_ok ? "true" : "false");
+        if (x->ax == BS_AX_POWER) {
+            fprintf(f, ",\"factory_power_w\":%d,\"start_power_w\":%d,\"keeps_percent\":%d", x->factory_w, x->start_v[GTV_POWER], x->c.share_pct);
+            j_s(f, "measured", x->eff_note);
+        }
         fputs(",\"tier\":null", f);
         fprintf(f, ",\"checked\":%s,\"checked_by\":{", checked ? "true" : "false");
         fprintf(f, "\"test\":\"SRS GPU Burnin (%s)\",\"seconds_per_step\":%d,\"step\":%d,\"margin\":%d,\"final_check_s\":%d", x->o->backend, x->c.seconds,
                 x->c.step, x->c.margin, checked ? x->c.final_s : 0);
+        j_s(f, "unit", x->a->unit);
         j_s(f, "final_check", final_result);
         fputc('}', f);
         j_i(f, "last_good", have_good ? last_good : BS_NONE);
@@ -1131,6 +1461,8 @@ static int write_records(gtr_ctx *x, const char *started, const char *ending, co
                 "\"backend\":\"%s\",\"limit_c\":%d,\"floor\":%d,\"suggest_floor\":%d,\"crash\":", x->c.start, x->c.stop, x->c.step, x->c.seconds, x->c.margin,
                 x->c.final_s, x->c.final_on_s, x->c.final_off_s, x->o->backend, x->o->limit_c, x->b.floor, x->b.suggest_floor);
         if (x->b.crash == BS_NONE) fputs("null", f); else fprintf(f, "%d", x->b.crash);
+        if (x->ax == BS_AX_CLOCK) fprintf(f, ",\"suggested_cap\":%d,\"drop_percent\":%d", x->cap, x->c.drop_pct);
+        if (x->ax == BS_AX_POWER) fprintf(f, ",\"origin\":%d,\"factory_power_w\":%d,\"keeps_percent\":%d", x->b.origin, x->factory_w, x->c.share_pct);
         fputs(",\"values\":[", f);
         for (i = 0; i < x->nval; i++) fprintf(f, "%s%d", i ? "," : "", x->vals[i]);
         fputs("]}", f);
@@ -1144,6 +1476,7 @@ static int write_records(gtr_ctx *x, const char *started, const char *ending, co
             j_s(f, "failure", s->failure); j_s(f, "detail", s->detail);
             fprintf(f, ",\"seconds\":%.0f,\"planned_seconds\":%d,\"gflops\":%.1f,\"errors\":%ld", s->seconds, s->seconds_planned, s->gflops, s->errors);
             j_i(f, "hot_c", s->hot_c); j_i(f, "power_w", s->power_w); j_i(f, "clock_mhz", s->clock_mhz);
+            if (s->watts > 0) fprintf(f, ",\"watts\":%.1f", s->watts);
             fputc('}', f);
         }
         fputc(']', f);
@@ -1154,6 +1487,7 @@ static int write_records(gtr_ctx *x, const char *started, const char *ending, co
         j_i(f, "suggestion", have_sug ? sug : BS_NONE);
         j_i(f, "partial_suggestion", have_part ? part : BS_NONE);   /* 7.s (d): after Stop or the temperature limit, NOT checked */
         fprintf(f, ",\"checked\":%s,\"card_returned\":%s", checked ? "true" : "false", x->returned ? "true" : "false");
+        if (x->ax == BS_AX_CLOCK) fprintf(f, ",\"past_cap_confirmed\":%s", x->past_ok ? "true" : "false");
         j_s(f, "final_check", final_result);
         j_s(f, "summary", summary);
         j_s(f, "kernel_watch", x->k ? "on (/dev/kmsg)" : x->kwhy);
@@ -1261,6 +1595,11 @@ int gtr_search(const gtr_opts *o)
     x->o = o;
     x->c = o->c;
     x->a = &bs_axes[o->c.axis];
+    x->ax = o->c.axis;
+    x->cap = x->factory_w = x->max_w = BS_NONE;
+    x->pause_s = BS_PAUSE_WAIT_S;
+    x->tty = !o->events && isatty(0);
+    g_sval_plain = !x->a->sign;
     x->cur = BS_NONE;
     x->mark_v = BS_NONE;
     x->svc_last = -1;
@@ -1272,6 +1611,7 @@ int gtr_search(const gtr_opts *o)
         if (gs && *gs) x->grace_s = atoi(gs);
         if (qm && *qm) x->quiet_ms = atoi(qm);
         if (ss && *ss) x->stuck_seam_s = atof(ss);
+        if (getenv("SRS_TEST_SEARCH_PAUSE_S") && *getenv("SRS_TEST_SEARCH_PAUSE_S")) x->pause_s = atoi(getenv("SRS_TEST_SEARCH_PAUSE_S"));
         /* a test runs the real step test only on a software renderer with a made-up kernel log */
         if (!(getenv("SRS_TEST_STEP_CMD") && *getenv("SRS_TEST_STEP_CMD")) &&
             !(getenv("SRS_GPU_SOFTWARE_ONLY") && !strcmp(getenv("SRS_GPU_SOFTWARE_ONLY"), "1") && getenv("SRS_TEST_KMSG")))
@@ -1313,7 +1653,16 @@ int gtr_search(const gtr_opts *o)
     snprintf(x->pci, sizeof x->pci, "%s", g->pci);
     snprintf(x->name, sizeof x->name, "%s", g->name);
     if (!gtune_can_write(x->st, x->idx, why, sizeof why)) BAIL(why);
-    if (g->od != 1 || g->r_vo[0] == GTN_NONE || g->vo_mv == GTN_NONE) BAIL("this card's driver shows no voltage offset SRS can change");
+    if (x->ax == BS_AX_VOLTAGE && (g->od != 1 || g->r_vo[0] == GTN_NONE || g->vo_mv == GTN_NONE)) BAIL("this card's driver shows no voltage offset SRS can change");
+    if (x->ax == BS_AX_CLOCK && (g->od != 1 || g->r_sclk[0] == GTN_NONE || g->r_sclk[1] == GTN_NONE || g->sclk_off_mhz == GTN_NONE))
+        BAIL("this card's driver shows no core clock offset SRS can change (a card with a highest-clock value instead of an offset is not searched)");
+    if (x->ax == BS_AX_POWER) {
+        if (g->cap_w == GTN_NONE || g->cap_min_w == GTN_NONE || g->cap_max_w == GTN_NONE || g->cap_default_w == GTN_NONE)
+            BAIL("this card's driver does not report its power limit, the limit's range and its factory value, so SRS cannot tell which power "
+                 "limits are at or below both and does not search");
+        if (g->power_w < 0)
+            BAIL("this card reports no power draw, so the work it does per watt cannot be measured");
+    }
     /* (the plan while a search runs: that search holds the card's session, and its automatic return is that search's) */
     if (!(o->plan_only && running) && (!strcmp(g->svc_session, "yours") || !strcmp(g->svc_session, "other") || !strcmp(g->svc_session, "returning")))
         BAIL(!strcmp(g->svc_session, "returning") ? "SRS's GPU service is putting this card back after an earlier session; wait for it" :
@@ -1329,13 +1678,35 @@ int gtr_search(const gtr_opts *o)
         BAIL(why);
     }
     card_values(g, x->start_v);
+    x->b.origin = BS_NONE;
+    if (x->ax == BS_AX_CLOCK) {
+        /* the far end is the service's clock ceiling; the suggested cap is where the search pauses and asks. The cap the
+           runner uses is never above +500 MHz, whatever the service reports (as the -110 mV rule of the undervolt) */
+        x->b.driver_lo = g->r_sclk[0];
+        x->b.driver_hi = g->r_sclk[1];
+        x->b.floor = g->svc_ceiling_mhz != GTN_NONE ? g->svc_ceiling_mhz : BP_DEFAULT_CEILING_MHZ;
+        x->b.suggest_floor = g->svc_suggest_cap_mhz != GTN_NONE ? g->svc_suggest_cap_mhz : BP_SUGGESTED_CAP_MHZ;
+        if (x->b.suggest_floor > BP_SUGGESTED_CAP_MHZ) x->b.suggest_floor = BP_SUGGESTED_CAP_MHZ;
+        if (x->b.suggest_floor < 0) x->b.suggest_floor = 0;
+        x->cap = x->b.suggest_floor;
+    } else if (x->ax == BS_AX_POWER) {
+        /* never above the limit the card has now, never above its factory limit: the lower of the two is where the table
+           begins, and no value above it is planned, sent (set_value) or suggested */
+        x->b.driver_lo = g->cap_min_w;
+        x->b.driver_hi = g->cap_max_w;
+        x->b.floor = x->b.suggest_floor = g->cap_min_w;
+        x->b.origin = g->cap_w < g->cap_default_w ? g->cap_w : g->cap_default_w;
+        x->factory_w = g->cap_default_w;
+        x->max_w = g->cap_max_w;
+    } else {
     x->b.driver_lo = g->r_vo[0];
     x->b.driver_hi = g->r_vo[1];
     x->b.floor = g->svc_floor_mv != GTN_NONE ? g->svc_floor_mv : BP_DEFAULT_FLOOR_MV;
     x->b.suggest_floor = g->svc_suggest_floor_mv != GTN_NONE ? g->svc_suggest_floor_mv : BP_SUGGESTED_FLOOR_MV;
     if (x->b.suggest_floor < BP_SUGGESTED_FLOOR_MV) x->b.suggest_floor = BP_SUGGESTED_FLOOR_MV;   /* a suggestion is never deeper than -110 mV */
-    x->b.now = g->vo_mv;
-    if (!o->plan_only) marker_to_note(x->pci, o->c.axis);   /* a marker no search holds (we hold the lock): a step that never finished */
+    }
+    x->b.now = ax_value(x->ax, g);
+    if (!o->plan_only) marker_to_note(x->pci);   /* a marker no search holds (we hold the lock): a step that never finished */
     x->b.crash = BS_NONE;
     {   /* the note, and a marker left there (we hold the lock, or the plan with no search running): the more careful value */
         int v;
@@ -1350,11 +1721,35 @@ int gtr_search(const gtr_opts *o)
         if (running) printf("  a search is running now (%s, process %d): the card is on that search's values. This plan is for the next search\n", rrun, rpid);
         printf("  values (%d): ", x->nval);
         for (i = 0; i < x->nval; i++) printf("%s%s", i ? ", " : "", sval(v1, sizeof v1, x->vals[i]));
-        printf(" %s\n  per step: %d s of SRS GPU Burnin (%s), stop at the first failure\n", x->a->unit, x->c.seconds, o->backend);
+        printf(" %s\n  per step: %d s of SRS GPU Burnin (%s), %s\n", x->a->unit, x->c.seconds, o->backend,
+               x->ax == BS_AX_POWER ? "every row runs (a failure ends the search with no suggestion)" :
+               x->ax == BS_AX_CLOCK ? "stop at the first failure or when the speed drops" : "stop at the first failure");
+        if (x->ax == BS_AX_CLOCK) {
+            printf("  speed rule: a step more than %d %% slower than the step before (or %d %% slower than the fastest so far) ends the search\n",
+                   x->c.drop_pct, 2 * x->c.drop_pct);
+            if (x->vals[x->nval - 1] > x->cap)
+                printf("  PAUSE at the suggested cap (%+d MHz): the search goes past it only when you then type %d (its last value); it waits\n"
+                       "  %d minutes and ends at the cap without it. --yes does not answer this question\n", x->cap, x->vals[x->nval - 1], (x->pause_s + 59) / 60);
+            printf("  only the core clock offset is changed: never the power limit, never the voltage\n");
+        }
+        if (x->ax == BS_AX_POWER)
+            printf("  only the power limit is changed, and only DOWN: no value above %d W (the lower of the limit now, %d W, and the factory\n"
+                   "  limit, %d W) is tested or suggested\n", x->b.origin, g->cap_w, g->cap_default_w);
         printf("  temperature limit: %s (a temperature stop ends the search without a verdict)\n", temp_limit(g, o->limit_c, why, sizeof why));
+        if (x->ax == BS_AX_CLOCK) printf("  the highest value SRS's GPU service writes: %+d MHz (its clock ceiling, or the driver's range)\n",
+                                         x->b.floor > x->b.driver_hi ? x->b.driver_hi : x->b.floor);
+        else if (x->ax == BS_AX_POWER) printf("  the card's lowest power limit: %d W\n", x->b.floor);
+        else
         printf("  the deepest value SRS's GPU service writes: %s %s; suggestions never past %s %s\n",
                sval(v1, sizeof v1, x->b.floor < x->b.driver_lo ? x->b.driver_lo : x->b.floor), x->a->unit, sval(v2, sizeof v2, x->b.suggest_floor), x->a->unit);
-        if (x->b.crash != BS_NONE) printf("  a step at %s %s never finished in an earlier search (%s): this one stops above it\n", sval(v1, sizeof v1, x->b.crash), x->a->unit, when);
+        if (x->b.crash != BS_NONE) printf("  a step at %s %s never finished in an earlier search (%s): this one stops %s it\n", sval(v1, sizeof v1, x->b.crash), x->a->unit, when,
+                                         x->a->dir < 0 ? "above" : "below");
+        if (x->ax == BS_AX_POWER)
+            printf("  suggestion: the row that does the most work per watt while keeping %d %% of the speed at %d W - never the first row itself\n",
+                   x->c.share_pct, x->vals[0]);
+        else if (x->ax == BS_AX_CLOCK)
+            printf("  suggestion: the highest value that passed, %d MHz lower; above the suggested cap only when you typed the number at the pause\n", x->c.margin);
+        else
         printf("  suggestion: the deepest value that passed, %d %s back toward factory\n", x->c.margin, x->a->unit);
         if (x->c.final_s) printf("  final check: %d s of load at the suggestion, in %d s load / %d s pause cycles\n", x->c.final_s, x->c.final_on_s, x->c.final_off_s);
         else printf("  final check: none (the result will say \"not checked\")\n");
@@ -1376,6 +1771,10 @@ int gtr_search(const gtr_opts *o)
     snprintf(x->evp, sizeof x->evp, "%s/%s.jsonl", d, x->run);
     snprintf(x->logp, sizeof x->logp, "%s/%s.log", d, x->run);
     snprintf(x->recp, sizeof x->recp, "%s/%s.json", d, x->run);
+    snprintf(x->pausep, sizeof x->pausep, "%s/%s.pause", d, x->run);
+    snprintf(x->ansp, sizeof x->ansp, "%s/%s.answer", d, x->run);
+    unlink(x->pausep);   /* (a run of this name that died while it waited) */
+    unlink(x->ansp);     /* an answer from before the search never counts */
     if (probe_dir(gtr_results_dir(d, sizeof d), why, sizeof why)) NOFILES("%s: a result could not be kept", why);
     snprintf(x->resp, sizeof x->resp, "%s/%s.json", d, x->run);
     {
@@ -1467,8 +1866,8 @@ int gtr_search(const gtr_opts *o)
         if (testing() && getenv("SRS_TEST_CARD_UNREADABLE") && atoi(getenv("SRS_TEST_CARD_UNREADABLE")) == v) g_test_unread = 1;
         if ((cs = card_state(x->pci)) < 0) {   /* SRS cannot tell whether the card is there (3.0 triple check): no verdict */
             ending = "no-verdict"; failure = "card-unreadable";
-            say(x, "  SRS could not read the card's folder under /sys before the step at %+d %s, so it cannot tell whether the card is "
-                   "still there: the search ends without a verdict", v, x->a->unit);
+            say(x, "  SRS could not read the card's folder under /sys before the step at %s, so it cannot tell whether the card is "
+                   "still there: the search ends without a verdict", vu(x, v));
             break;
         }
         if (!cs) {   /* gone before the step: the last step's doing (test switch SRS_TEST_GONE_BEFORE=V: as if
@@ -1478,6 +1877,32 @@ int gtr_search(const gtr_opts *o)
             first_fail = i ? x->vals[i - 1] : v;
             if (i && have_good && last_good == x->vals[i - 1]) { have_good = i >= 2; last_good = i >= 2 ? x->vals[i - 2] : BS_NONE; }
             break;
+        }
+        /* 3.0 phase 8: the pause before the first value above the suggested cap. Nothing above it is sent before the
+           user typed the search's last value NOW (set_value refuses it otherwise, and so does the service) */
+        if (x->a->pause && x->cap != BS_NONE && v > x->cap && !x->past_ok) {
+            bs_step_out po;
+            int held = x->cur, pr = cap_pause(x, v, held, &po);
+            if (pr == -1) {   /* a finding of the watches while the card waited on held: judged as a step's */
+                memset(s, 0, sizeof *s);
+                s->value = held != BS_NONE ? held : x->b.now;
+                s->verdict = po.verdict;
+                snprintf(s->failure, sizeof s->failure, "%s", po.failure);
+                snprintf(s->detail, sizeof s->detail, "while the search waited at the suggested cap: %s", po.detail);
+                s->gflops = s->watts = -1; s->errors = -1; s->hot_c = s->power_w = s->clock_mhz = BS_NONE;
+                x->nrec++;
+                emit(x, "step_result", ",\"value\":%d,\"index\":%d,\"total\":%d,\"verdict\":\"%s\",\"failure\":\"%s\",\"detail\":%s", s->value, i, x->nval,
+                     po.verdict == BSV_FAIL ? "fail" : "none", s->failure, jq(q, sizeof q, s->detail));
+                say(x, "  %s: %s - %s", po.verdict == BSV_FAIL ? "FAILED" : "no verdict", bs_failure_words(s->failure), s->detail);
+                if (po.verdict == BSV_FAIL) {
+                    ending = "failure"; failure = s->failure;
+                    /* the value the card waited on is not a good one any more (as a card gone before a step) */
+                    if (held != BS_NONE) { first_fail = held; if (have_good && last_good == held) { have_good = i >= 2; last_good = i >= 2 ? x->vals[i - 2] : BS_NONE; } }
+                } else { ending = "no-verdict"; failure = s->failure; }
+                break;
+            }
+            if (pr == GTR_ANS_NO) { ending = "cap"; failure = ""; break; }
+            if (pr != GTR_ANS_YES) break;   /* Stop, the session or the service gone: the endings below say which */
         }
         if (mark(x, v)) break;   /* no marker on disk: v is not set (said; the search ends without a verdict) */
         sr = set_value(x, v, code, sizeof code, msg, sizeof msg, 30);
@@ -1491,12 +1916,12 @@ int gtr_search(const gtr_opts *o)
             s->gflops = -1; s->errors = -1; s->hot_c = s->power_w = s->clock_mhz = BS_NONE;
             x->nrec++;
             if (sr != -2) unmark(x);   /* refused before any write: the card did not take v */
-            else say(x, "  The marker for %+d %s stays: %s, so the card may not be on the value before (it is removed once the card is "
-                        "confirmed back on its start values)", v, x->a->unit, !strcmp(code, "timeout") ? "SRS's GPU service did not answer" :
+            else say(x, "  The marker for %s stays: %s, so the card may not be on the value before (it is removed once the card is "
+                        "confirmed back on its start values)", vu(x, v), !strcmp(code, "timeout") ? "SRS's GPU service did not answer" :
                      "SRS's GPU service had begun to write");
             emit(x, "step_result", ",\"value\":%d,\"index\":%d,\"total\":%d,\"verdict\":\"%s\",\"failure\":\"%s\",\"detail\":%s", v, i + 1, x->nval,
                  sr == 1 ? "limit" : "none", s->failure, jq(q, sizeof q, s->detail));
-            say(x, "  %+d %s: %s - %s", v, x->a->unit, sr == 1 ? "refused by SRS's GPU service (a limit, not a failure)" :
+            say(x, "  %s: %s - %s", vu(x, v), sr == 1 ? "refused by SRS's GPU service (a limit, not a failure)" :
                 stopped ? "stopped before it was set (no verdict)" : !strcmp(s->failure, "session-ended") ? "not sent: the search's tuning session has ended (no verdict)" :
                 "could not be set (no verdict)", s->detail);
             ending = sr == 1 ? "limit" : "no-verdict";
@@ -1526,12 +1951,35 @@ int gtr_search(const gtr_opts *o)
         int sr = set_value(x, last_good, code, sizeof code, msg, sizeof msg, 120);
         if (!sr) unmark(x);   /* confirmed off the failing value: on one that passed */
         emit(x, "step_back", ",\"value\":%d,\"ok\":%s,\"detail\":%s", last_good, sr ? "false" : "true", jq(q, sizeof q, sr ? msg : ""));
-        if (sr) say(x, "Could not step back to %+d %s (%s); the session's return puts the start values back at the end", last_good, x->a->unit, msg);
-        else say(x, "Stepped back to %+d %s, the last value that passed", last_good, x->a->unit);
+        if (sr) say(x, "Could not step back to %s (%s); the session's return puts the start values back at the end", vu(x, last_good), msg);
+        else say(x, "Stepped back to %s, the last value that passed", vu(x, last_good));
     }
     /* ---- the suggestion and its final check */
     if (x->io_failed) snprintf(why, sizeof why, "%s, so the search suggests nothing", x->io_why);   /* (3.0 triple check) */
-    else if (!strcmp(ending, "failure") || !strcmp(ending, "limit") || !strcmp(ending, "completed"))
+    else if (x->a->judge == BSJ_TABLE) {
+        /* "Find best efficiency": a table, not a failure search. Only a table whose rows all ran gives a suggestion -
+           the row with the most work per watt that keeps the asked share of the first row's speed. A failure in a row
+           is not the power limit's doing (lowering it does not make a card unstable): nothing is suggested then */
+        if (!strcmp(ending, "completed") || !strcmp(ending, "limit")) {
+            static bs_row rows[BS_MAX_STEPS];
+            int nr = 0, k, idx = -1;
+            for (k = 0; k < x->nrec && nr < BS_MAX_STEPS; k++)
+                if (!x->rec[k].final && x->rec[k].verdict == BSV_PASS) { rows[nr].value = x->rec[k].value; rows[nr].gflops = x->rec[k].gflops; rows[nr].watts = x->rec[k].watts; nr++; }
+            have_sug = bs_table_suggest(rows, nr, x->c.share_pct, &idx, why, sizeof why);
+            if (have_sug && (rows[idx].value >= x->b.origin || rows[idx].value >= x->b.now)) { have_sug = 0; snprintf(why, sizeof why, "the best row is not below the card's power limit"); }
+            if (have_sug) {
+                sug = rows[idx].value;
+                snprintf(x->eff_note, sizeof x->eff_note, "%.3f GFLOPS per watt at %d W (%.1f GFLOPS, %.0f W drawn) against %.3f at %d W (%.1f GFLOPS, %.0f W "
+                         "drawn): %.0f %% of the speed", rows[idx].gflops / rows[idx].watts, sug, rows[idx].gflops, rows[idx].watts,
+                         rows[0].gflops / rows[0].watts, rows[0].value, rows[0].gflops, rows[0].watts, 100.0 * rows[idx].gflops / rows[0].gflops);
+            }
+        } else if (!strcmp(ending, "failure"))
+            snprintf(why, sizeof why, "a row failed (%s). Lowering the power limit does not make a card unstable, so the card is not stable as it "
+                     "is set now (its voltage offset or clock offset?); the search suggests nothing", bs_failure_words(failure));
+        else snprintf(why, sizeof why, "the search %s, and a table that is not whole gives no suggestion",
+                      !strcmp(failure, "stopped") ? "was stopped before it finished" : "ended without a verdict");
+    }
+    else if (!strcmp(ending, "failure") || !strcmp(ending, "limit") || !strcmp(ending, "completed") || !strcmp(ending, "cap"))
         have_sug = bs_suggest(&x->c, &x->b, have_good, last_good, &sug, why, sizeof why);
     else {
         /* 7.s (d): after Stop or the temperature limit, a partial suggestion from the values that passed - labelled
@@ -1564,35 +2012,9 @@ int gtr_search(const gtr_opts *o)
                 if (s->verdict != BSV_PASS) break;
                 done += on;
                 if (done < x->c.final_s && x->c.final_off_s > 0) {   /* the pause: the clocks change, a known moment for hangs */
-                    double t0 = mono_s(), last_svc = t0, since = x->svc_last >= 0 ? x->svc_last_boot : boot_s();
-                    long k0 = kw_count(x), seen = 0;
-                    int bad = 0;
-                    x->svc_restarted = 0;
-                    x->svc_unread = 0;
-                    while (mono_s() - t0 < x->c.final_off_s && !g_stop && !x->svc_gone) {
-                        heartbeat(x);
-                        if (mono_s() - last_svc >= 2) { last_svc = mono_s(); seen += svc_poll(x); }   /* every 2 s, as during a step */
-                        if (kw_count(x) > k0 || seen > 0 || x->svc_restarted || !card_present(x)) { bad = 1; break; }
-                        nap_ms(250);
-                    }
-                    seen += svc_poll(x);
-                    if (!bad && (seen > 0 || x->svc_restarted || x->svc_gone)) bad = 1;
-                    if (bad) {   /* judged by the same rules, in the same order, as a step (3.0 phase 6 review 3) */
-                        bs_step_in in;
-                        bs_step_out out;
-                        int mine = 0, others = 0, unclear = 0;
-                        memset(&in, 0, sizeof in);
-                        svc_attribute(x, seen, since, &mine, &others, &unclear);
-                        in.pause = 1;
-                        in.card_gone = !card_state(x->pci);
-                        in.card_unknown = card_state(x->pci) < 0;
-                        in.kmsg_events = (int)(kw_count(x) - k0);
-                        in.svc_resets = mine;
-                        in.svc_other = others;
-                        in.svc_unclear = unclear;
-                        in.svc_restarted = x->svc_restarted;
-                        in.svc_gone = x->svc_gone;
-                        bs_judge(&in, &out);
+                    bs_step_out out;
+                    idle_watch(x, x->c.final_off_s, NULL, &out);   /* (judged as a step: 3.0 phase 6 review 3) */
+                    {
                         if (out.verdict != BSV_PASS) {
                             s = &x->rec[x->nrec++];
                             memset(s, 0, sizeof *s);
@@ -1616,7 +2038,7 @@ int gtr_search(const gtr_opts *o)
             else if (lf && lf->verdict == BSV_FAIL) {
                 snprintf(final_result, sizeof final_result, "FAILED after %d s: %s", done, bs_failure_words(lf->failure));
                 have_sug = 0;   /* the suggestion itself failed: it is withdrawn */
-                snprintf(why, sizeof why, "the final check of %+d %s failed (%s), so the search suggests nothing", sug, x->a->unit, bs_failure_words(lf->failure));
+                snprintf(why, sizeof why, "the final check of %s failed (%s), so the search suggests nothing", vu(x, sug), bs_failure_words(lf->failure));
                 quiet_wait(x, "after a failure nothing is written until the reset watches were quiet", 300);
             } else if (lf && (!strcmp(lf->failure, "unknown-card-reset") || !strcmp(lf->failure, "service-restarted"))) {
                 /* the owner's decision (design 7.r, 2026-11-25): a reset SRS cannot rule out as this card's, or a restart of
@@ -1624,10 +2046,10 @@ int gtr_search(const gtr_opts *o)
                 int reset = !strcmp(lf->failure, "unknown-card-reset");
                 snprintf(final_result, sizeof final_result, "ended without a verdict after %d s: %s - the suggestion is withdrawn", done, bs_failure_words(lf->failure));
                 have_sug = 0;
-                snprintf(why, sizeof why, "the final check of %+d %s ended without a verdict (%s): %s, so the search suggests nothing", sug, x->a->unit,
+                snprintf(why, sizeof why, "the final check of %s ended without a verdict (%s): %s, so the search suggests nothing", vu(x, sug),
                          bs_failure_words(lf->failure), reset ? "SRS cannot rule out that the reset was this card's" :
                          "SRS's GPU service restarted, so a reset of this card could have been missed");
-                say(x, "The final check of %+d %s ended without a verdict (%s). The suggestion is withdrawn: %s.", sug, x->a->unit,
+                say(x, "The final check of %s ended without a verdict (%s). The suggestion is withdrawn: %s.", vu(x, sug),
                     bs_failure_words(lf->failure), reset ? "SRS cannot rule out that the reset was this card's" :
                     "SRS's GPU service restarted, so a reset of this card could have been missed");
                 if (reset) quiet_wait(x, "after a GPU reset nothing is written until the reset watches were quiet", 300);
@@ -1657,9 +2079,9 @@ int gtr_search(const gtr_opts *o)
             have_part = 1;
             part = sug;
             have_sug = 0;
-            snprintf(why, sizeof why, "the search %s before the final check of %+d %s passed, so it suggests nothing",
+            snprintf(why, sizeof why, "the search %s before the final check of %s passed, so it suggests nothing",
                      temp ? "reached the temperature limit" : stop ? "was stopped" : x->svc_gone ? "lost SRS's GPU service" :
-                     "lost its tuning session", sug, x->a->unit);
+                     "lost its tuning session", vu(x, sug));
             /* the steps' own ending stays when they found a failure; otherwise the search ended without a verdict */
             if (strcmp(ending, "failure")) { ending = "no-verdict"; failure = temp ? "temperature-limit" : stop ? "stopped" : x->svc_gone ? "service-gone" : "session-ended"; }
         }
@@ -1726,24 +2148,36 @@ int gtr_search(const gtr_opts *o)
     sess_word = !strcmp(end_sess, "returning") || !strcmp(end_sess, "yours") ? "held" : !strcmp(end_sess, "none") || !strcmp(end_sess, "other") ? "none" : "unknown";
     /* is the card back on its start values? The session's return said so, and the card reads them (each value known) */
     returned = end_ok && end_v[GTV_VO] != GTN_NONE && end_v[GTV_VO] == x->start_v[GTV_VO] &&
+               /* 3.0 phase 8: the power-limit search also needs its power limit back. A start limit above factory reads up
+                  to one percent step lower once written again (burner_plan.c bp_power_ok), so that counts as back */
+               (x->ax != BS_AX_POWER || (x->start_v[GTV_POWER] != GTN_NONE && end_v[GTV_POWER] != GTN_NONE &&
+                                         bp_power_ok(x->start_v[GTV_POWER], end_v[GTV_POWER], x->factory_w, x->max_w))) &&
                (x->start_v[GTV_SCLK] == GTN_NONE || end_v[GTV_SCLK] == x->start_v[GTV_SCLK]) &&
                (x->start_v[GTV_MCLK] == GTN_NONE || end_v[GTV_MCLK] == x->start_v[GTV_MCLK]);
     if (returned) unmark(x);   /* confirmed back: no step is left unfinished */
     /* not confirmed back, but the search did end: the marker says how, so its note does not claim a lock-up (review 3) */
     else if (x->mark_v != BS_NONE && marker_write(x->pci, (int)(x->a - bs_axes), x->mark_v, x->mark_when, g_stop ? GTR_ENDED_STOPPED : GTR_ENDED_UNCONFIRMED))
-        say(x, "Warning: the step marker could not be updated (%s): it still says that the step at %+d %s never finished", strerror(errno), x->mark_v, x->a->unit);
+        say(x, "Warning: the step marker could not be updated (%s): it still says that the step at %s never finished", strerror(errno), vu(x, x->mark_v));
     if (!have_sug) snprintf(summary, sizeof summary, "no suggestion: %s", why);
     if (have_sug) {
         char b2[100] = "";
-        if (have_good) { char b3[16]; snprintf(b2, sizeof b2, "deepest value that passed %s %s", sval(b3, sizeof b3, last_good), x->a->unit); }
-        snprintf(summary, sizeof summary, "suggested %+d %s (%s); %s; %s", sug, x->a->unit, checked ? "checked" : "not checked", b2,
-                 !strcmp(ending, "failure") ? "ended at the first failure" : !strcmp(ending, "limit") ? "ended at a limit of SRS's GPU service" : "every value passed");
+        if (x->a->judge == BSJ_TABLE) snprintf(b2, sizeof b2, "%s", x->eff_note);
+        else if (have_good) { char b3[16]; snprintf(b2, sizeof b2, "%s value that passed %s %s", x->a->far_word, sval(b3, sizeof b3, last_good), x->a->unit); }
+        snprintf(summary, sizeof summary, "suggested %s (%s); %s; %s", vu(x, sug), checked ? "checked" : "not checked", b2,
+                 !strcmp(ending, "failure") ? "ended at the first failure" : !strcmp(ending, "limit") ? "ended at a limit of SRS's GPU service" :
+                 !strcmp(ending, "cap") ? "ended at the suggested cap (going past it was not confirmed)" :
+                 x->a->judge == BSJ_TABLE ? "every row ran" : "every value passed");
     }
     if (have_part) {
         size_t l = strlen(summary);
         char b3[16];
-        snprintf(summary + l, sizeof summary - l, "; partial suggestion %+d %s (partial - not checked by the final check: the search did not finish; "
-                 "deepest value that passed %s %s)", part, x->a->unit, sval(b3, sizeof b3, last_good), x->a->unit);
+        snprintf(summary + l, sizeof summary - l, "; partial suggestion %s (partial - not checked by the final check: the search did not finish; "
+                 "%s value that passed %s %s)", vu(x, part), x->a->far_word, sval(b3, sizeof b3, last_good), x->a->unit);
+    }
+    if (have_sug && x->cap != BS_NONE && sug > x->cap) {   /* only ever after the typed number at this search's pause */
+        size_t l = strlen(summary);
+        snprintf(summary + l, sizeof summary - l, "; ABOVE the suggested cap (%s) - you confirmed going past it at the pause; applying it "
+                 "asks for the typed number again, and it cannot be a start-up profile or be saved for LACT", vu(x, x->cap));
     }
     x->returned = returned;
     if (!returned) {
@@ -1769,20 +2203,32 @@ int gtr_search(const gtr_opts *o)
     if (have_sug && (wr & GTR_RES_FAILED)) say(x, "Warning: the result record %s could not be written: the suggestion is not kept for SRS's profiles", x->resp);
     {
         char o1[40], o2[40], o3[40], o4[40], o5[48];
-        emit(x, "search_end", ",\"ending\":\"%s\",\"failure\":\"%s\"%s%s%s,\"checked\":%s,\"returned\":%s,\"service_gone\":%s,\"card_session\":\"%s\",\"text\":%s%s%s",
+        emit(x, "search_end", ",\"ending\":\"%s\",\"failure\":\"%s\"%s%s%s,\"checked\":%s,\"returned\":%s,\"service_gone\":%s,\"card_session\":\"%s\",\"text\":%s%s%s%s",
              ending, failure,
              oi(o1, sizeof o1, "last_good", have_good ? last_good : BS_NONE), oi(o2, sizeof o2, "suggestion", have_sug ? sug : BS_NONE),
              oi(o5, sizeof o5, "partial_suggestion", have_part ? part : BS_NONE), checked ? "true" : "false", returned ? "true" : "false",
              x->svc_gone ? "true" : "false", x->svc_gone ? "none" : sess_word,
-             jq(q, sizeof q, summary), oi(o3, sizeof o3, "start_value", x->start_v[GTV_VO] == GTN_NONE ? BS_NONE : x->start_v[GTV_VO]),
-             oi(o4, sizeof o4, "end_value", end_v[GTV_VO] == GTN_NONE ? BS_NONE : end_v[GTV_VO]));
+             jq(q, sizeof q, summary), oi(o3, sizeof o3, "start_value", x->start_v[ax_gtv(x->ax)] == GTN_NONE ? BS_NONE : x->start_v[ax_gtv(x->ax)]),
+             oi(o4, sizeof o4, "end_value", end_v[ax_gtv(x->ax)] == GTN_NONE ? BS_NONE : end_v[ax_gtv(x->ax)]),
+             x->past_ok ? ",\"past_cap\":true" : "");
     }
     if (!o->events) {
         printf("\nResult: %s\n", summary);
         printf("Final check: %s\n", final_result);
-        if (have_part) printf("Partial suggestion: %+d %s - PARTIAL, not checked by the final check (the search did not finish).\n", part, x->a->unit);
-        if (end_v[GTV_VO] != GTN_NONE) { char b1[16], b2[16]; printf("The card reads %s %s now (%s %s when the search began).\n", sval(b1, sizeof b1, end_v[GTV_VO]), x->a->unit,
-                                                                     sval(b2, sizeof b2, x->start_v[GTV_VO]), x->a->unit); }
+        if (have_part) printf("Partial suggestion: %s - PARTIAL, not checked by the final check (the search did not finish).\n", vu(x, part));
+        if (x->a->judge == BSJ_TABLE) {   /* the table itself: what was measured at each power limit */
+            int k, first = 1;
+            double g0 = 0;
+            for (k = 0; k < x->nrec; k++) {
+                const st_rec *s = &x->rec[k];
+                if (s->final || s->verdict != BSV_PASS || !(s->gflops > 0) || !(s->watts > 0)) continue;
+                if (first) { printf("\n  Power limit    Speed (GFLOPS)   Drawn (W)   GFLOPS per watt   Share of full speed\n"); g0 = s->gflops; first = 0; }
+                printf("  %7d W   %14.1f   %9.0f   %15.3f   %15.0f %%%s\n", s->value, s->gflops, s->watts, s->gflops / s->watts, 100.0 * s->gflops / g0,
+                       have_sug && s->value == sug ? "   <- suggested" : have_part && s->value == part ? "   <- partial suggestion" : "");
+            }
+        }
+        if (end_v[ax_gtv(x->ax)] != GTN_NONE) { char b1[16], b2[16]; printf("The card reads %s %s now (%s %s when the search began).\n", sval(b1, sizeof b1, end_v[ax_gtv(x->ax)]), x->a->unit,
+                                                                     sval(b2, sizeof b2, x->start_v[ax_gtv(x->ax)]), x->a->unit); }
         /* 3.0 triple check: a record path only when the record was written */
         if (!(wr & GTR_REC_FAILED)) printf("Run record: %s\n", x->recp);
         if (have_sug && !(wr & GTR_RES_FAILED)) {

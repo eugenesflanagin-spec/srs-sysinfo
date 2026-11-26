@@ -930,19 +930,28 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
             int pid, v, ended;
             char run[64], when[40];
             if (gtr_running(&pid, run, sizeof run)) so_kvf(o, "  Search", C_ORANGE, "running (%s, process %d): the card is held until it ends", run, pid);
-            if (gtr_crash_get(g->pci, BS_AX_VOLTAGE, &v, when, sizeof when, &ended)) {
-                if (v == BS_UNKNOWN)
-                    so_kv(o, "  Last Search", C_RED, "did not finish, at a value SRS cannot read (its note is damaged); no search starts until it is "
-                          "forgotten (burner search forget-crash)");
-                else if (ended == GTR_ENDED_STOPPED)
-                    so_kvf(o, "  Last Search", C_RED, "was stopped while the card was on %+d mV (began %s), and the card was not confirmed back on its "
-                           "start values; the next search stops above it (burner search forget-crash forgets it)", v, when);
-                else if (ended == GTR_ENDED_UNCONFIRMED)
-                    so_kvf(o, "  Last Search", C_RED, "ended while the card was on %+d mV (began %s), and the card was not confirmed back on its start "
-                           "values; the next search stops above it (burner search forget-crash forgets it)", v, when);
-                else
-                    so_kvf(o, "  Last Search", C_RED, "did not finish: the step at %+d mV was running (began %s); the next search stops above it "
-                           "(burner search forget-crash forgets it)", v, when);
+            {   /* (3.0 phase 8: every search has its own note; the undervolt's keeps the key "Last Search") */
+                int ax;
+                for (ax = 0; ax < BS_AX_N; ax++) {
+                    const bs_axis *A = &bs_axes[ax];
+                    char key[40], val[40], vb[16];
+                    const char *side = A->dir < 0 ? "above" : "below";
+                    if (!gtr_crash_get(g->pci, ax, &v, when, sizeof when, &ended)) continue;
+                    snprintf(key, sizeof key, ax == BS_AX_VOLTAGE ? "  Last Search" : ax == BS_AX_CLOCK ? "  Last Overclock Search" : "  Last Efficiency Search");
+                    snprintf(val, sizeof val, "%s %s", bs_val(ax, v, vb, sizeof vb), A->unit);
+                    if (v == BS_UNKNOWN)
+                        so_kvf(o, key, C_RED, "did not finish, at a value SRS cannot read (its note is damaged); no search starts until it is "
+                               "forgotten (burner search forget-crash%s%s)", ax == BS_AX_VOLTAGE ? "" : " ", ax == BS_AX_VOLTAGE ? "" : A->id);
+                    else if (ended == GTR_ENDED_STOPPED)
+                        so_kvf(o, key, C_RED, "was stopped while the card was on %s (began %s), and the card was not confirmed back on its "
+                               "start values; the next search stops %s it (burner search forget-crash forgets it)", val, when, side);
+                    else if (ended == GTR_ENDED_UNCONFIRMED)
+                        so_kvf(o, key, C_RED, "ended while the card was on %s (began %s), and the card was not confirmed back on its start "
+                               "values; the next search stops %s it (burner search forget-crash forgets it)", val, when, side);
+                    else
+                        so_kvf(o, key, C_RED, "did not finish: the step at %s was running (began %s); the next search stops %s it "
+                               "(burner search forget-crash forgets it)", val, when, side);
+                }
             }
         }
         so_par(o);
@@ -1003,7 +1012,7 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
         }
         if (!g->svc) so_note(o, "SRS's GPU service has no controls for this card.");
         if (strcmp(sv->mode, "tuning") && sv->locked[0]) { so_t(o, C_ORANGE, sv->locked); so_par(o); }
-        so_note(o, "Find a safe undervolt and profiles are on the SRS Burner tab. The other searches (a safe overclock, the best memory speed, the best efficiency) come in later SRS 3.0 builds, through this service.");
+        so_note(o, "Find a safe undervolt, Find a safe overclock, Find best efficiency and profiles are on the SRS Burner tab. The search for the best memory speed comes in a later SRS 3.0 build, through this service.");
     }
     so_par(o);
 }
@@ -2219,4 +2228,20 @@ int gtune_session_outcome(const gtune_status *st, const char *pci, const char *s
     }
     free(t);
     return rc;
+}
+
+int gtune_factory_w(const char *pci, unsigned vid, unsigned did, unsigned svid, unsigned sdid)
+{
+    gtune_status *st = calloc(1, sizeof *st);
+    int i, f = GTN_NONE;
+    if (!st) return GTN_NONE;
+    gtune_read(st, 0);
+    if (pci && (i = gtune_find_pci(st, pci)) >= 0) {
+        const gtune_gpu *g = &st->gpu[i];
+        if ((g->vendor_id & 0xffff) == (vid & 0xffff) && (g->device_id & 0xffff) == (did & 0xffff) && (g->sub_vendor & 0xffff) == (svid & 0xffff) &&
+            (g->sub_device & 0xffff) == (sdid & 0xffff) && !g->asleep)
+            f = g->cap_default_w;
+    }
+    free(st);
+    return f;
 }

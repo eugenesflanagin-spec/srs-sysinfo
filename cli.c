@@ -2012,13 +2012,13 @@ static int cmd_burner_events(int argc, char **argv)
    it changes the card only through srs-burnerd, inside one tuning session, step by step. ---- */
 #include "gpu_tune_run.h"
 
-static void burner_print_search_warning(FILE *f)
+static void burner_print_search_warning(FILE *f, int axis)
 {
     const char *head, *t;
     char b[3000];
     int i;
     fprintf(f, "\nBefore you start - read this:\n\n");
-    for (i = 0; (t = bs_warning_par(i, &head)); i++) {
+    for (i = 0; (t = bs_warning_par(axis, i, &head)); i++) {
         bw_list l;
         memset(&l, 0, sizeof l);
         l.n = 1;
@@ -2038,14 +2038,37 @@ static int cmd_burner_search(int argc, char **argv)
         "                                     [--margin MV] [--final-check S] [--final-load S] [--final-pause S]\n"
         "                                     [--backend B] [--limit C] [--override-lact] [--confirm to=MV]\n"
         "                                     [--without-service-watch] [--plan] [--yes] [--events]\n"
+        "       sysreport-search burner search overclock [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--drop PCT]\n"
+        "                                     [--margin MHZ] [--seconds N] [the final-check and other options above]\n"
+        "       sysreport-search burner search efficiency [--pci ADDR] [--start W] [--step W] [--to W] [--keep PCT]\n"
+        "                                     [--seconds N] [the final-check and other options above]\n"
+        "       sysreport-search burner search continue --confirm to=MHZ | --no\n"
         "       sysreport-search burner search stop\n"
-        "       sysreport-search burner search forget-crash [--pci ADDR] [--yes]\n"
+        "       sysreport-search burner search forget-crash [undervolt|overclock|efficiency] [--pci ADDR] [--yes]\n"
         "\n"
         "Find a safe undervolt: SRS lowers the card's voltage offset step by step through SRS's GPU service\n"
         "(srs-burnerd, every step through all its checks) and loads the card with GPU Burnin at every step. The first\n"
         "failure ends the search (wrong results, a GPU reset, a hang, a crash of the test, the card disappearing).\n"
         "Then the card goes back to the last value that passed, the suggestion (that value plus the safety margin)\n"
         "gets a final check, and the card ends on the values it had when the search began.\n"
+        "\n"
+        "Find a safe overclock: the same search upward on the core clock offset, in 25 MHz steps (--step 10 to 100)\n"
+        "from the offset the card has now (0 MHz if it has none; --start), up to SRS's GPU service's clock ceiling\n"
+        "(--to). It changes ONLY the clock offset: never the power limit, never the voltage. It also ends when a\n"
+        "step passes but is more than 2 % slower than the step before (--drop 1 to 10), or twice that below the\n"
+        "fastest step: the card is past its useful point. The suggestion is the highest value that passed minus the\n"
+        "margin (--margin 25 to 200, default 50 MHz). BEFORE THE FIRST VALUE ABOVE THE SUGGESTED CAP (+500 MHz) THE\n"
+        "SEARCH PAUSES and goes on only when you then type its last value - on the terminal it runs in, or from\n"
+        "another terminal with 'burner search continue --confirm to=MHZ' ('--no' ends it at the cap). Without an\n"
+        "answer in 10 minutes it ends at the cap. Nothing given before the pause answers it: not --yes, not an option.\n"
+        "\n"
+        "Find best efficiency: a table, not a failure search. It ONLY LOWERS the power limit: a few values from the\n"
+        "lower of the limit the card has now and its factory limit (--start, never higher) down to the card's lowest\n"
+        "power limit (--to; --step 5 to 200 W, default a fifth of the way). Every row runs; SRS measures the speed and\n"
+        "the power draw and suggests the row that did the most work per watt while keeping 90 % of the first row's\n"
+        "speed (--keep 50 to 100). SRS never suggests more power. A failure in a row ends the search with no suggestion.\n"
+        "\n"
+        "Options (the units are the undervolt's; the other two searches take MHz and W as said above):\n"
         "  --start MV      the first value (default 0 mV)\n"
         "  --step MV       how far each step goes down, 5 to 25 (default 10 mV)\n"
         "  --to MV         the last value to test (default: SRS's GPU service's undervolt floor, -110 mV unless the\n"
@@ -2072,8 +2095,9 @@ static int cmd_burner_search(int argc, char **argv)
         "                  search was killed, or it ended without the card confirmed back on its start values). Until\n"
         "                  then every search of that card stops one step above it\n"
         "One search at a time. Your one-time agreement must exist (burner agree). The search does not start on a card\n"
-        "whose values SRS's GPU service could not put back by itself (burner status says why), and never changes\n"
-        "the power limit, the clocks or the fans.\n"
+        "whose values SRS's GPU service could not put back by itself (burner status says why). A search changes ONE\n"
+        "value: the undervolt the voltage offset, the overclock the core clock offset, efficiency the power limit\n"
+        "(downward only). No search raises the power limit or the voltage, and none touches the fans.\n"
         "After Stop or the temperature limit the result may give a partial suggestion: PARTIAL, not checked by the\n"
         "final check (the search did not finish).\n"
         "Exit codes: 0 a suggestion was found (checked or not) and the card reads its start values again, 1 the\n"
@@ -2095,49 +2119,84 @@ static int cmd_burner_search(int argc, char **argv)
     if (!strcmp(argv[3], "forget-crash")) {
         gtune_status *st;
         burner_opts bo;
-        int idx, v, r, ended;
+        int idx, v, r, ended, fax = -1;
         char when[40];
         memset(&bo, 0, sizeof bo);
         for (i = 4; i < argc; i++) {
+            if (fax < 0 && bs_axis_find(argv[i]) >= 0) { fax = bs_axis_find(argv[i]); continue; }
             if ((r = burner_opt(argc, argv, &i, &bo, "search forget-crash")) < 0) return 2;
             if (!r) { fprintf(stderr, "burner search forget-crash: unknown option '%s'\n", argv[i]); return 2; }
         }
         if (!(st = burner_card(&bo, &idx, "search forget-crash"))) return 2;
         snprintf(pci, sizeof pci, "%s", st->gpu[idx].pci);
         free(st);
-        if (!gtr_crash_get(pci, BS_AX_VOLTAGE, &v, when, sizeof when, &ended)) { printf("No unfinished step is noted for the card at PCI %s.\n", pci); return 0; }
-        if (v == BS_UNKNOWN)
-            printf("A step of an earlier search never finished on the card at PCI %s, at a value SRS cannot read (its note is damaged).\n"
-                   "No search of that card starts until it is forgotten. The value was NOT proven safe: forgetting it lets the next search\n"
-                   "test every value again, which can crash the PC again.\n", pci);
-        else
-            printf("A step at %+d mV never finished on the card at PCI %s (it began %s).\n%s\n"
-                   "It was NOT proven safe: forgetting it lets the next search test it again, which can crash the PC again.\n", v, pci, when,
-                   gtr_ended_words(ended));
-        if (!bo.yes && (!burner_ask("Type yes to forget it (anything else keeps it): ", line, sizeof line) || strcmp(line, "yes"))) {
-            if (!isatty(0)) fprintf(stderr, "burner search forget-crash: kept - run it in a terminal to be asked, or pass --yes\n");
-            else puts("Kept.");
-            return 2;
+        {   /* 3.0 phase 8: every search keeps its own note; one is named, or each that has one is asked about */
+            int ax, any = 0, rc = 0;
+            for (ax = 0; ax < BS_AX_N; ax++) {
+                const bs_axis *A = &bs_axes[ax];
+                char vb[16];
+                if (fax >= 0 && ax != fax) continue;
+                if (!gtr_crash_get(pci, ax, &v, when, sizeof when, &ended)) continue;
+                any = 1;
+                if (ax != BS_AX_VOLTAGE) printf("%s:\n", A->title);
+                if (v == BS_UNKNOWN)
+                    printf("A step of an earlier search never finished on the card at PCI %s, at a value SRS cannot read (its note is damaged).\n"
+                           "No search of that card starts until it is forgotten. The value was NOT proven safe: forgetting it lets the next search\n"
+                           "test every value again, which can crash the PC again.\n", pci);
+                else
+                    printf("A step at %s %s never finished on the card at PCI %s (it began %s).\n%s\n"
+                           "It was NOT proven safe: forgetting it lets the next search test it again, which can crash the PC again.\n", bs_val(ax, v, vb, sizeof vb),
+                           A->unit, pci, when, gtr_ended_words(ended));
+                if (!bo.yes && (!burner_ask("Type yes to forget it (anything else keeps it): ", line, sizeof line) || strcmp(line, "yes"))) {
+                    if (!isatty(0)) fprintf(stderr, "burner search forget-crash: kept - run it in a terminal to be asked, or pass --yes\n");
+                    else puts("Kept.");
+                    rc = 2;
+                    continue;
+                }
+                if ((r = gtr_crash_forget(pci, ax)) == -2) { fprintf(stderr, "burner search forget-crash: a search is running; nothing was removed (stop it first: burner search stop)\n"); return 1; }
+                if (r) { fprintf(stderr, "burner search forget-crash: the note could not be removed\n"); return 1; }
+                printf("Forgotten.\n");
+            }
+            if (!any) { printf("No unfinished step is noted for the card at PCI %s.\n", pci); return 0; }
+            return rc;
         }
-        if ((r = gtr_crash_forget(pci, BS_AX_VOLTAGE)) == -2) { fprintf(stderr, "burner search forget-crash: a search is running; nothing was removed (stop it first: burner search stop)\n"); return 1; }
-        if (r) { fprintf(stderr, "burner search forget-crash: the note could not be removed\n"); return 1; }
-        printf("Forgotten.\n");
+    }
+    if (!strcmp(argv[3], "continue")) {   /* answer the pause of a running overclock search at the suggested cap */
+        const char *typed = NULL;
+        char why[300], run[64];
+        int no = 0, next = 0, to = 0, cap = 0;
+        for (i = 4; i < argc; i++) {
+            if (!strcmp(argv[i], "--no")) no = 1;
+            else if (!strcmp(argv[i], "--confirm") && i + 1 < argc && !strncmp(argv[i + 1], "to=", 3) && !typed) typed = argv[++i] + 3;
+            else { fprintf(stderr, "burner search continue: --confirm to=MHZ (the search's last value, typed) or --no\n"); return 2; }
+        }
+        if (no == (typed != NULL)) { fprintf(stderr, "burner search continue: --confirm to=MHZ (the search's last value, typed) or --no\n"); return 2; }
+        if (!gtr_pause_get(run, sizeof run, &next, &to, &cap)) {
+            fprintf(stderr, "burner search continue: no search is waiting for an answer now (a search asks only while it is paused at the\nsuggested cap). Nothing was sent.\n");
+            return 1;
+        }
+        if (gtr_answer(no ? NULL : typed, why, sizeof why)) { fprintf(stderr, "burner search continue: %s.\n", why); return 1; }
+        if (no) printf("Told the search %s to end at the suggested cap (%+d MHz). It sends no value above it.\n", run, cap);
+        else printf("Confirmed for the search %s: it goes on past the suggested cap (%+d MHz), from %+d MHz up to %+d MHz at most.\n", run, cap, next, to);
         return 0;
     }
-    if ((axis = bs_axis_find(argv[3])) < 0) { fprintf(stderr, "burner search: undervolt, stop or forget-crash, not '%s' (the overclock and VRAM searches come later)\n%s\n", argv[3], usage); return 2; }
+    if ((axis = bs_axis_find(argv[3])) < 0) { fprintf(stderr, "burner search: undervolt, overclock, efficiency, continue, stop or forget-crash, not '%s' (the VRAM search comes later)\n%s\n", argv[3], usage); return 2; }
     gtr_opts_default(&o, axis);
     for (i = 4; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         int need = !strcmp(a, "--pci") || !strcmp(a, "--start") || !strcmp(a, "--step") || !strcmp(a, "--to") || !strcmp(a, "--seconds") ||
                    !strcmp(a, "--margin") || !strcmp(a, "--final-check") || !strcmp(a, "--final-load") || !strcmp(a, "--final-pause") ||
-                   !strcmp(a, "--backend") || !strcmp(a, "--limit") || !strcmp(a, "--confirm") || !strcmp(a, "--run-id");
+                   !strcmp(a, "--backend") || !strcmp(a, "--limit") || !strcmp(a, "--confirm") || !strcmp(a, "--run-id") || !strcmp(a, "--drop") ||
+                   !strcmp(a, "--keep");
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) { puts(usage); return 0; }
         if (need && !v) { fprintf(stderr, "burner search: %s needs a value\n", a); return 2; }
         if (need) i++;
         if (!strcmp(a, "--pci")) { if (!pci_addr_ok(v, o.pci, sizeof o.pci)) { fprintf(stderr, "burner search: --pci needs a PCI address such as 0000:03:00.0\n"); return 2; } }
-        else if (!strcmp(a, "--start")) { if (!plan_int(a, v, -1000, 1000, &o.c.start)) return 2; }
+        else if (!strcmp(a, "--start")) { if (!plan_int(a, v, axis == BS_AX_VOLTAGE ? -1000 : axis == BS_AX_CLOCK ? 0 : 1, axis == BS_AX_CLOCK ? 5000 : axis == BS_AX_POWER ? 2000 : 1000, &o.c.start)) return 2; }
         else if (!strcmp(a, "--step")) { if (!plan_int(a, v, 1, 1000, &o.c.step)) return 2; }
-        else if (!strcmp(a, "--to")) { if (!plan_int(a, v, -1000, 1000, &o.c.stop)) return 2; }
+        else if (!strcmp(a, "--to")) { if (!plan_int(a, v, axis == BS_AX_VOLTAGE ? -1000 : axis == BS_AX_CLOCK ? 0 : 1, axis == BS_AX_CLOCK ? 5000 : axis == BS_AX_POWER ? 2000 : 1000, &o.c.stop)) return 2; }
+        else if (!strcmp(a, "--drop")) { if (axis != BS_AX_CLOCK) { fprintf(stderr, "burner search: --drop belongs to the overclock search\n"); return 2; } if (!plan_int(a, v, 1, 10, &o.c.drop_pct)) return 2; }
+        else if (!strcmp(a, "--keep")) { if (axis != BS_AX_POWER) { fprintf(stderr, "burner search: --keep belongs to the efficiency search\n"); return 2; } if (!plan_int(a, v, 50, 100, &o.c.share_pct)) return 2; }
         else if (!strcmp(a, "--seconds")) { if (!plan_int(a, v, 1, 3600, &o.c.seconds)) return 2; }
         else if (!strcmp(a, "--margin")) { if (!plan_int(a, v, 0, 1000, &o.c.margin)) return 2; }
         else if (!strcmp(a, "--final-check")) { if (!plan_int(a, v, 0, 7200, &o.c.final_s)) return 2; }
@@ -2147,6 +2206,13 @@ static int cmd_burner_search(int argc, char **argv)
         else if (!strcmp(a, "--backend")) {
             if (strcmp(v, "vulkan") && strcmp(v, "hip") && strcmp(v, "cuda") && strcmp(v, "opencl")) { fprintf(stderr, "burner search: --backend vulkan, hip, cuda or opencl\n"); return 2; }
             snprintf(o.backend, sizeof o.backend, "%s", v);
+        }
+        else if (!strcmp(a, "--confirm") && axis != BS_AX_VOLTAGE) {
+            /* 3.0 phase 8: nothing given before the search answers the overclock's pause at the suggested cap */
+            fprintf(stderr, axis == BS_AX_CLOCK ? "burner search overclock: --confirm is not taken here. The search pauses at the suggested cap (+500 MHz) and asks\n"
+                            "then; answer it on its terminal, or with: sysreport-search burner search continue --confirm to=MHZ\n" :
+                            "burner search efficiency: --confirm is not taken (this search only lowers the power limit and asks for no typed number)\n");
+            return 2;
         }
         else if (!strcmp(a, "--confirm")) { if (strncmp(v, "to=", 3) || confirm[0]) { fprintf(stderr, "burner search: --confirm to=MV (once), the last value typed again\n"); return 2; } snprintf(confirm, sizeof confirm, "%s", v + 3); }
         else if (!strcmp(a, "--run-id")) { snprintf(o.run_id, sizeof o.run_id, "%s", v); }
@@ -2166,7 +2232,7 @@ static int cmd_burner_search(int argc, char **argv)
         }
         o.deep_ok = 1;
     }
-    if (o.c.stop != BS_NONE && o.c.stop < BP_SUGGESTED_FLOOR_MV && !o.deep_ok && !o.plan_only) {
+    if (axis == BS_AX_VOLTAGE && o.c.stop != BS_NONE && o.c.stop < BP_SUGGESTED_FLOOR_MV && !o.deep_ok && !o.plan_only) {
         fprintf(stderr, "burner search: --to %d is past the suggested floor (%d mV). A search that deep can find values that crash the PC\n"
                         "more often, and SRS's GPU service writes them only when the administrator moved its floor. Type the value\n"
                         "again to confirm it: --confirm to=%d. Nothing was changed.\n", o.c.stop, BP_SUGGESTED_FLOOR_MV, o.c.stop);
@@ -2178,7 +2244,7 @@ static int cmd_burner_search(int argc, char **argv)
         p.plan_only = 1;
         if (gtr_search(&p)) return 2;
     }
-    burner_print_search_warning(o.events ? stderr : stdout);   /* always (with --events on standard error: standard output is the event stream) */
+    burner_print_search_warning(o.events ? stderr : stdout, axis);   /* always (with --events on standard error: standard output is the event stream) */
     if (!yes) {
         if (!isatty(0)) { fprintf(stderr, "\nburner search: not started - run it in a terminal to be asked, or pass --yes. Nothing was changed.\n"); return 2; }
         if (!burner_ask("\nSave your work first. Type yes to start the search (anything else cancels): ", line, sizeof line) || strcmp(line, "yes")) {
@@ -2241,7 +2307,8 @@ static void prof_print(const bpf_profile *p, const char *startup)
     printf("  Values      %s (a value the profile does not name stays as the card has it)\n", vals);
     printf("  Tier        %s\n", bpf_tier_label(p->tier));
     printf("  Checked     %s\n", p->checked ? p->checked_by : p->checked_by[0] ? p->checked_by : "not checked");
-    if (p->source[0]) printf("  Made from   %s%s%s\n", !strcmp(p->source, "search") ? "a Find a safe undervolt result" : !strcmp(p->source, "card") ? "the card's values" :
+    if (p->source[0]) printf("  Made from   %s%s%s\n", !strcmp(p->source, "search") ? (p->v[BPV_SCLK] != BPF_NONE ? "a Find a safe overclock result" :
+                             p->v[BPV_POWER] != BPF_NONE ? "a Find best efficiency result" : "a Find a safe undervolt result") : !strcmp(p->source, "card") ? "the card's values" :
                              !strcmp(p->source, "tux-burner") ? "a Tux Burner profile (imported)" : !strcmp(p->source, "typed") ? "values typed by hand" : p->source,
                              p->created[0] ? ", " : "", p->created);
     if (p->note[0]) printf("  Note        %s\n", p->note);
@@ -2406,6 +2473,10 @@ static int prof_import_result(int argc, char **argv, int yes)
     if (!(t = bpf_slurp(path, BPF_MAX_FILE, NULL))) { fprintf(stderr, "burner profile import-result: %s cannot be read\n", path); return 2; }
     if (bpf_from_result(t, name, &p, why, sizeof why)) { free(t); fprintf(stderr, "burner profile import-result: %s: %s\n", path, why); return 2; }
     free(t);
+    {   /* a power limit (Find best efficiency) is checked against the card's own factory limit too: never more power */
+        int fw = p.v[BPV_POWER] != BPF_NONE ? gtune_factory_w(p.pci, p.vid, p.did, p.svid, p.sdid) : GTN_NONE;
+        if (!bpf_result_power_ok(&p, fw == GTN_NONE ? BPF_NONE : fw, why, sizeof why)) { fprintf(stderr, "burner profile import-result: %s: %s\n", path, why); return 2; }
+    }
     snprintf(p.origin, sizeof p.origin, "%s", path);
     printf("This search result becomes the profile below. It sets ONLY the value the search found; the other values\n"
            "the card had during the search are not part of it.\n\n");
@@ -3110,7 +3181,7 @@ static int cmd_gpu_tune(int argc, char **argv)
         "a power limit or a fan, and it never changes LACT's settings. Changes are made with burner apply / restore\n"
         "(or the SRS Burner tab), which ask first and go through srs-burnerd only (see man 8 srs-burnerd).\n"
         "Exit codes: 0 shown, 1 no graphics card found, 2 a wrong option.";
-    static const char *const later[] = { "auto-uv", "auto-oc", "efficiency", "export-lact", NULL };   /* auto-uv: now burner search undervolt; export-lact: burner profile save-for-lact */
+    static const char *const later[] = { "auto-uv", "auto-oc", "efficiency", "export-lact", NULL };   /* auto-oc: burner search overclock; efficiency: burner search efficiency */   /* auto-uv: now burner search undervolt; export-lact: burner profile save-for-lact */
     gtune_status *st;
     srs_out o;
     char pci[16] = "";
@@ -3119,8 +3190,10 @@ static int cmd_gpu_tune(int argc, char **argv)
     for (i = 0; later[i]; i++)
         if (!strcmp(argv[2], later[i])) {
             fprintf(stderr, "burner: '%s' is not in this build of SRS. 'burner status', 'plan', 'agree', 'apply', 'restore', 'events',\n"
-                            "        'search undervolt', 'history', 'profile' and 'startup' are; the other searches come in later SRS 3.0\n"
-                            "        builds%s.\n", argv[2], !strcmp(argv[2], "export-lact") ? " (for LACT: burner profile save-for-lact NAME)" : "");
+                            "        'search undervolt | overclock | efficiency', 'history', 'profile' and 'startup' are%s.\n", argv[2],
+                            !strcmp(argv[2], "export-lact") ? " (for LACT: burner profile save-for-lact NAME)" : !strcmp(argv[2], "auto-oc") ?
+                            " (the overclock search: burner search overclock)" : !strcmp(argv[2], "efficiency") ? " (burner search efficiency)" :
+                            !strcmp(argv[2], "auto-uv") ? " (burner search undervolt)" : "");
             return 2;
         }
     if (!strcmp(argv[2], "plan")) return cmd_burner_plan(argc, argv);

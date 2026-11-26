@@ -36,6 +36,6 @@ GtkWidget *gtune_profiles_new(GtkWidget *tool);
 
 /* the tab's "Find a safe undervolt" page (3.0 phase 6, gpu_tune_search_gui.c): it runs the search runner as its own
    process and follows its event log; tool = the Try a setting page beside it (its session ends before a search) */
-GtkWidget *gtune_search_new(GtkWidget *tool);
+GtkWidget *gtune_search_new(GtkWidget *tool, int axis);   /* axis: burner_search.h BS_AX_* - one page per search (3.0 phase 8) */
 
 #endif

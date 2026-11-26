@@ -29,6 +29,7 @@
 #include "power.h"
 #include "gpu_top_gui.h"
 #include "gpu_tune_gui.h"
+#include "burner_search.h"
 #include "gui_ir.h"
 #include "ir.h"
 #include "perf_autostart.h"   /* srs_spawn_bounded / srs_spawn_pumped */
@@ -7338,13 +7339,16 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
             gtk_stack_set_homogeneous(GTK_STACK(st), FALSE);
             t->tool = gtune_tool_new(gtune_tab_changed, t);
             gtk_stack_add_titled(GTK_STACK(st), t->tool, "tune", "Try a setting");
-            gtk_stack_add_titled(GTK_STACK(st), gtune_search_new(t->tool), "search", "Find a safe undervolt");   /* 3.0 phase 6 */
+            gtk_stack_add_titled(GTK_STACK(st), gtune_search_new(t->tool, BS_AX_VOLTAGE), "search", "Safe undervolt");     /* 3.0 phase 6: Find a safe undervolt */
+            gtk_stack_add_titled(GTK_STACK(st), gtune_search_new(t->tool, BS_AX_CLOCK), "overclock", "Safe overclock");  /* 3.0 phase 8: Find a safe overclock */
+            gtk_stack_add_titled(GTK_STACK(st), gtune_search_new(t->tool, BS_AX_POWER), "efficiency", "Best efficiency");  /* 3.0 phase 8: Find best efficiency (short tab names: design 4.2; three long ones made the window wider than 1600 pixels) */
             gtk_stack_add_titled(GTK_STACK(st), gtune_profiles_new(t->tool), "profiles", "Profiles");   /* 3.0: profiles, Save for LACT, start-up */
             gtk_stack_add_titled(GTK_STACK(st), sw, "report", "Report");
             gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(ss), GTK_STACK(st));
             gtk_widget_set_tooltip_text(ss, "Try a setting (where the tab opens): the \"Modified from stock\" badge, the agreement, one row per "
-                                            "setting, Apply with a warning for every change, and the go-back buttons. Find a safe undervolt: "
-                                            "a search step by step with GPU Burnin, its live table, plot, result and history. Report: the SRS "
+                                            "setting, Apply with a warning for every change, and the go-back buttons. Safe undervolt and "
+                                            "Safe overclock (Find a safe undervolt, Find a safe overclock): a search step by step with GPU Burnin, its live table, plot, result and "
+                                            "history. Best efficiency (Find best efficiency): a table of lower power limits, the best work per watt. Report: the SRS "
                                             "Burner item as text, read-only (what Copy and Save Report give).");
             gtk_box_pack_start(GTK_BOX(bar), ss, FALSE, FALSE, 0);
             gtk_box_reorder_child(GTK_BOX(bar), ss, 1);

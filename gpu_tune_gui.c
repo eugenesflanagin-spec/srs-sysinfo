@@ -840,8 +840,8 @@ static void refresh(bgui *G)
     }
     if (can && gtr_running(NULL, NULL, 0)) {   /* 3.0 phase 6: a search holds the card */
         can = 0;
-        gtk_label_set_text(GTK_LABEL(G->why), "Nothing can be changed now: a search (Find a safe undervolt) is running. The settings are "
-                                              "locked until it ends; it is shown on the Find a safe undervolt page beside this one.");
+        gtk_label_set_text(GTK_LABEL(G->why), "Nothing can be changed now: a search (Find a safe undervolt, Find a safe overclock or Find best "
+                                              "efficiency) is running. The settings are locked until it ends; it is shown on its own page beside this one (Safe undervolt, Safe overclock, Best efficiency).");
     }
     gtk_widget_set_visible(G->why, !can);
     {   /* 3.0 phase 5: the session, the last automatic return, a reset a moment ago */

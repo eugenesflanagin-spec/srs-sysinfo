@@ -466,9 +466,9 @@ int bpf_delete(const char *name, char *why, size_t n)
 /* ------------------------------------------------------------------ a search result -> a profile */
 int bpf_from_result(const char *text, const char *name, bpf_profile *p, char *why, size_t n)
 {
-    char fmt[40], kind[24], test[120], fin[200], run[80];
+    char fmt[40], kind[24], test[120], fin[200], run[80], mtxt[60] = "";
     const char *v, *cb;
-    int ver, i, k, secs = 0, fs = 0, step = 0, margin = 0, set = 0;
+    int ver, i, k, secs = 0, fs = 0, step = 0, margin = 0, set = 0, want;
     blank(p);
     if (!whole_json(text)) { W("not a JSON file"); return -1; }
     if (!tj_text(tj_key(text, "format"), fmt, sizeof fmt) || strcmp(fmt, "srs-burner-result")) { W("not a search result of SRS Burner"); return -1; }
@@ -487,13 +487,44 @@ int bpf_from_result(const char *text, const char *name, bpf_profile *p, char *wh
         set++;
     }
     if (set != 1) { W("a result names exactly one value (the one the search found)"); return -1; }
-    /* the only search SRS has finds a voltage offset: a record that names another value was not written by it */
-    if (p->v[BPV_VO] == BPF_NONE) { W("the result names a value other than the voltage offset: no search of this SRS finds one"); return -1; }
-    if (p->v[BPV_VO] != BPF_NONE && (p->v[BPV_VO] > 0 || p->v[BPV_VO] < -110)) {
+    /* 3.0 phase 8: the ONE value must be the one its kind of search finds - undervolt: the voltage offset; overclock:
+       the core clock offset; efficiency: the power limit (a record without a kind is the undervolt's). A record that
+       names another value was not written by SRS's search */
+    want = !strcmp(kind, "overclock") ? BPV_SCLK : !strcmp(kind, "efficiency") ? BPV_POWER : !kind[0] || !strcmp(kind, "undervolt") ? BPV_VO : -1;
+    if (want < 0) { W("the result is of a search this SRS does not know"); return -1; }
+    if (p->v[want] == BPF_NONE) {
+        if (want == BPV_VO) W("the result names a value other than the voltage offset: no search of this SRS finds one");
+        else W("the result names a value that its search (%s) does not find", kind);
+        return -1;
+    }
+    if (want == BPV_VO && (p->v[BPV_VO] > 0 || p->v[BPV_VO] < -110)) {
         /* a suggestion of SRS's is never deeper than -110 mV and never above 0 (design 7.u.2): anything else was not
            written by SRS's search */
         W("the result's voltage offset %+d mV is not one SRS's search suggests (0 to -110 mV)", p->v[BPV_VO]);
         return -1;
+    }
+    if (want == BPV_SCLK) {
+        /* an overclock suggestion is above 0, and above the suggested cap (+500 MHz) only when the record says the
+           number was typed at that search's pause */
+        if (p->v[BPV_SCLK] < 1 || p->v[BPV_SCLK] > 5000) { W("the result's core clock offset %+d MHz is not one SRS's search suggests", p->v[BPV_SCLK]); return -1; }
+        if (p->v[BPV_SCLK] > 500 && !tj_true(tj_key(text, "past_cap_confirmed"))) {
+            W("the result's core clock offset %+d MHz is above the suggested cap (+500 MHz), and the record does not say that going past the cap "
+              "was confirmed at the search's pause: SRS's search does not suggest such a value", p->v[BPV_SCLK]);
+            return -1;
+        }
+    }
+    if (want == BPV_POWER) {
+        /* an efficiency suggestion is BELOW the limit the card had and at or below its factory limit: SRS never suggests
+           more power. The record must say both numbers (bpf_result_power_ok tests the card's own factory limit too) */
+        int fac = 0, st = 0;
+        if (!tj_num(tj_key(text, "factory_power_w"), &fac) || !tj_num(tj_key(text, "start_power_w"), &st) || fac < 1 || st < 1) {
+            W("the result names a power limit but not the card's factory limit and the limit it had: SRS's search writes both"); return -1;
+        }
+        if (p->v[BPV_POWER] > fac || p->v[BPV_POWER] >= st) {
+            W("the result's power limit %d W is not below the limit the card had (%d W) and at or below its factory limit (%d W): SRS never "
+              "suggests more power", p->v[BPV_POWER], st, fac);
+            return -1;
+        }
     }
     if (name && name[0]) snprintf(p->name, sizeof p->name, "%s", name);
     else {
@@ -516,8 +547,13 @@ int bpf_from_result(const char *text, const char *name, bpf_profile *p, char *wh
     tj_num(tj_key(cb, "margin"), &margin);
     tj_text(tj_key(cb, "final_check"), fin, sizeof fin);
     clean(test); clean(fin);
+    if (want == BPV_POWER) {
+        int keep = 0;
+        if (tj_num(tj_key(text, "keeps_percent"), &keep) && keep >= 50 && keep <= 100) snprintf(mtxt, sizeof mtxt, "best work per watt keeping %d %% of the speed", keep);
+        else snprintf(mtxt, sizeof mtxt, "best work per watt");
+    } else snprintf(mtxt, sizeof mtxt, "%d %s margin", margin, want == BPV_SCLK ? "MHz" : "mV");
     if (p->checked && fs > 0 && test[0])
-        snprintf(p->checked_by, sizeof p->checked_by, "%s, %d s per step, %d mV margin, final check %d min: %s", test, secs, margin,
+        snprintf(p->checked_by, sizeof p->checked_by, "%s, %d s per step, %s, final check %d min: %s", test, secs, mtxt,
                  (fs + 59) / 60, fin[0] ? fin : "passed");
     else {
         p->checked = 0;
@@ -528,6 +564,21 @@ int bpf_from_result(const char *text, const char *name, bpf_profile *p, char *wh
     clean(p->srs_version);
     p->created[0] = 0;
     return 0;
+}
+
+int bpf_result_power_ok(const bpf_profile *p, int factory_w, char *why, size_t n)
+{
+    if (p->v[BPV_POWER] == BPF_NONE) return 1;
+    if (factory_w == BPF_NONE || factory_w < 1) {
+        W("the result names a power limit, and SRS cannot read the factory power limit of the card it is for (the card at PCI %s is not "
+          "in this PC as that model, is asleep, or does not report it), so it cannot check that the value is not above factory", p->pci);
+        return 0;
+    }
+    if (p->v[BPV_POWER] > factory_w) {
+        W("the result's power limit %d W is above the card's factory limit (%d W): SRS never suggests more power", p->v[BPV_POWER], factory_w);
+        return 0;
+    }
+    return 1;
 }
 
 /* ------------------------------------------------------------------ a Tux Burner profile -> a profile */

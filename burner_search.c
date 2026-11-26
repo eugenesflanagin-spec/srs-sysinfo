@@ -14,8 +14,24 @@
 
 const bs_axis bs_axes[BS_AX_N] = {
     /* id, title, key, what, unit, sign, dir, step def/min/max, margin def/min/max, neutral, judge */
-    { "undervolt", "Find a safe undervolt", "voltage_offset_mv", "voltage offset", "mV", 1, -1, 10, 5, 25, 20, 10, 50, 0, BSJ_ERRORS },
+    { "undervolt", "Find a safe undervolt", "voltage_offset_mv", "voltage offset", "mV", 1, -1, 10, 5, 25, 20, 10, 50, 0, BSJ_ERRORS,
+      0, 2000, "deepest", "its undervolt floor" },
+    /* the core clock offset: up in 25 MHz steps, the suggestion 50 MHz lower (design 4.6); it pauses at the suggested cap */
+    { "overclock", "Find a safe overclock", "sclk_offset_mhz", "core clock offset", "MHz", 1, 1, 25, 10, 100, 50, 25, 200, 0, BSJ_SPEED_DROP,
+      1, 5000, "highest", "its clock ceiling" },
+    /* the power limit: DOWN only, from the lower of the present and the factory limit; step 0 = a sixth row at the card's
+       lowest limit (bs_check works it out); no margin (a table, not a failure search) */
+    { "efficiency", "Find best efficiency", "power_limit_w", "power limit", "W", 0, -1, 0, 5, 200, 0, 0, 0, 0, BSJ_TABLE,
+      0, 2000, "lowest", "the card's lowest power limit" },
 };
+
+const char *bs_val(int axis, int v, char *b, size_t n)
+{
+    const bs_axis *a = &bs_axes[axis >= 0 && axis < BS_AX_N ? axis : 0];
+    if (v == BS_NONE || v == BS_UNKNOWN) snprintf(b, n, "?");
+    else snprintf(b, n, a->sign ? "%+d" : "%d", v);
+    return b;
+}
 
 int bs_axis_find(const char *id)
 {
@@ -29,8 +45,10 @@ void bs_cfg_default(bs_cfg *c, int axis)
     const bs_axis *a = &bs_axes[axis >= 0 && axis < BS_AX_N ? axis : 0];
     memset(c, 0, sizeof *c);
     c->axis = axis >= 0 && axis < BS_AX_N ? axis : 0;
-    c->start = a->neutral;
+    c->start = a->judge == BSJ_ERRORS ? a->neutral : BS_NONE;   /* the clock and the power limit: from the card (bs_check) */
     c->step = a->def_step;
+    c->drop_pct = BS_DEF_DROP_PCT;
+    c->share_pct = BS_DEF_SHARE_PCT;
     c->stop = BS_NONE;
     c->seconds = BS_DEF_SECONDS;
     c->margin = a->def_margin;
@@ -46,7 +64,8 @@ static int shallower(const bs_axis *a, int x, int b) { return past(a, b, x) ? x 
 int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
 {
     const bs_axis *a;
-    int hard, def;
+    int hard, def, neutral;
+    char v1[16], v2[16];
     if (n) why[0] = 0;
     if (c->axis < 0 || c->axis >= BS_AX_N) { snprintf(why, n, "there is no such search"); return -1; }
     a = &bs_axes[c->axis];
@@ -54,8 +73,28 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
         snprintf(why, n, "the card's driver or SRS's GPU service does not report the range of the %s, so SRS does not search it", a->what);
         return -1;
     }
+    if (a->judge == BSJ_TABLE && b->origin == BS_NONE) {
+        snprintf(why, n, "the card's driver does not report its power limit and its factory power limit, so SRS cannot tell which "
+                 "values are at or below both and does not search");
+        return -1;
+    }
+    neutral = a->judge == BSJ_TABLE ? b->origin : a->neutral;
+    /* the far end SRS's GPU service writes: its floor (ceiling), never past the driver's own range */
+    hard = a->dir < 0 ? (b->driver_lo > b->floor ? b->driver_lo : b->floor) : (b->driver_hi < b->floor ? b->driver_hi : b->floor);
+    if (c->start == BS_NONE)   /* the clock: from the card's present offset when it is above 0 (design 4.6), else from 0 */
+        c->start = a->pause && b->now != BS_NONE && past(a, b->now, neutral) && !past(a, b->now, hard) ? b->now : neutral;
+    if (a->judge == BSJ_TABLE && c->step == 0) {   /* a few rows: a fifth of the way to the card's lowest limit each */
+        long long room = ((long long)hard - c->start) * a->dir;
+        c->step = room / 5 > a->max_step ? a->max_step : room / 5 < a->min_step ? a->min_step : (int)(room / 5);
+    }
     if (c->step < a->min_step || c->step > a->max_step) { snprintf(why, n, "the step must be %d to %d %s", a->min_step, a->max_step, a->unit); return -1; }
-    if (c->margin < a->min_margin || c->margin > a->max_margin) { snprintf(why, n, "the safety margin must be %d to %d %s", a->min_margin, a->max_margin, a->unit); return -1; }
+    if (c->margin < a->min_margin || c->margin > a->max_margin) {
+        if (a->max_margin == 0) snprintf(why, n, "%s has no safety margin (it suggests a row of its table)", a->title);
+        else snprintf(why, n, "the safety margin must be %d to %d %s", a->min_margin, a->max_margin, a->unit);
+        return -1;
+    }
+    if (a->judge == BSJ_SPEED_DROP && (c->drop_pct < 1 || c->drop_pct > 10)) { snprintf(why, n, "the speed drop that ends the search must be 1 to 10 percent"); return -1; }
+    if (a->judge == BSJ_TABLE && (c->share_pct < 50 || c->share_pct > 100)) { snprintf(why, n, "the share of full speed to keep must be 50 to 100 percent"); return -1; }
     if (c->seconds < 1 || c->seconds > 3600) { snprintf(why, n, "the seconds per step must be 1 to 3600"); return -1; }
     if (c->final_s < 0 || c->final_s > 7200) { snprintf(why, n, "the final check must be 0 (none) to 7200 seconds"); return -1; }
     if (c->final_s && (c->final_on_s < 1 || c->final_on_s > 3600 || c->final_off_s < 0 || c->final_off_s > 600)) {
@@ -64,28 +103,49 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
     if (c->final_s && (c->final_s + c->final_on_s - 1) / c->final_on_s > 60) {
         snprintf(why, n, "the final check would need more than 60 load cycles: make each load longer"); return -1;
     }
-    /* the deepest value SRS's GPU service writes: its floor, never past the driver's own range */
-    hard = a->dir < 0 ? (b->driver_lo > b->floor ? b->driver_lo : b->floor) : (b->driver_hi < b->floor ? b->driver_hi : b->floor);
-    /* the default stop: never past the suggested floor (-110 mV), whatever the service's floor allows */
-    def = shallower(a, hard, b->suggest_floor);
-    if (past(a, a->neutral, c->start)) {
-        snprintf(why, n, "the start must be %d %s or %s", a->neutral, a->unit, a->dir < 0 ? "lower" : "higher"); return -1;
+    /* the default stop: never past the suggested floor (-110 mV), whatever the service's floor allows. A pausing axis
+       (the clock) plans to the service's ceiling and asks at the suggested cap while it runs (design 4.6) */
+    def = a->pause ? hard : shallower(a, hard, b->suggest_floor);
+    if (past(a, neutral, c->start)) {
+        if (a->judge == BSJ_TABLE)
+            snprintf(why, n, "the start must be %d %s or lower: the lower of the card's present power limit and its factory limit. This "
+                     "search never raises the power limit", neutral, a->unit);
+        else snprintf(why, n, "the start must be %d %s or %s", a->neutral, a->unit, a->dir < 0 ? "lower" : "higher");
+        return -1;
     }
     if (past(a, c->start, hard)) {
-        snprintf(why, n, "the start (%+d %s) is past the deepest value SRS's GPU service writes (%+d %s)", c->start, a->unit, hard, a->unit); return -1;
+        snprintf(why, n, "the start (%s %s) is past the %s value SRS's GPU service writes (%s %s)", bs_val(c->axis, c->start, v1, sizeof v1), a->unit,
+                 a->far_word, bs_val(c->axis, hard, v2, sizeof v2), a->unit);
+        return -1;
     }
     if (c->stop == BS_NONE) c->stop = def;
     if (past(a, c->stop, hard)) {
-        snprintf(why, n, "%+d %s is past the deepest value SRS's GPU service writes (%+d %s: its undervolt floor, or the driver's range). "
-                 "Only the administrator can move the floor (srs-burnerd --set-limit, with its warning)", c->stop, a->unit, hard, a->unit);
+        if (a->judge == BSJ_TABLE)
+            snprintf(why, n, "%d %s is below the card's lowest power limit (%d %s)", c->stop, a->unit, hard, a->unit);
+        else
+            snprintf(why, n, "%+d %s is past the %s value SRS's GPU service writes (%+d %s: %s, or the driver's range). "
+                     "Only the administrator can move the %s (srs-burnerd --set-limit, with its warning)", c->stop, a->unit, a->far_word, hard, a->unit,
+                     a->edge_word, a->dir < 0 ? "floor" : "ceiling");
         return -1;
     }
-    if (past(a, c->stop, b->suggest_floor) && !deep_ok) {
+    if (!a->pause && past(a, c->stop, b->suggest_floor) && !deep_ok) {
         snprintf(why, n, "%+d %s is past the suggested floor (%+d %s): a search that deep needs the value typed to confirm it", c->stop, a->unit,
                  b->suggest_floor, a->unit);
         return -1;
     }
-    if (past(a, c->start, c->stop)) { snprintf(why, n, "the last value (%+d %s) must not come before the start (%+d %s)", c->stop, a->unit, c->start, a->unit); return -1; }
+    if (past(a, c->start, c->stop)) {
+        snprintf(why, n, "the last value (%s %s) must not come before the start (%s %s)", bs_val(c->axis, c->stop, v1, sizeof v1), a->unit,
+                 bs_val(c->axis, c->start, v2, sizeof v2), a->unit);
+        return -1;
+    }
+    if (((long long)c->stop - c->start) * a->dir / c->step + 1 > BS_MAX_STEPS) {
+        snprintf(why, n, "that would be more than %d values: use a larger step or a nearer last value", BS_MAX_STEPS); return -1;
+    }
+    if (a->judge == BSJ_TABLE && ((long long)c->stop - c->start) * a->dir < c->step) {
+        snprintf(why, n, "there is no lower power limit to compare with: the start (%d %s) is less than one step (%d %s) above the last value "
+                 "(%d %s; the card's lowest power limit is %d %s)", c->start, a->unit, c->step, a->unit, c->stop, a->unit, hard, a->unit);
+        return -1;
+    }
     if (b->crash == BS_UNKNOWN) {   /* its value cannot be read: no value is known to be safe from it */
         snprintf(why, n, "an earlier search did not finish, and SRS cannot read at which value (its note is damaged). Forget that step "
                  "first (it was not proven safe): burner search forget-crash, or Forget this step... on the page");
@@ -95,9 +155,9 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
         int before = b->crash - a->dir * c->step;
         if (past(a, c->stop, before)) c->stop = before;
         if (!past(a, b->crash, c->start) || past(a, c->start, c->stop)) {
-            snprintf(why, n, "an earlier search's step at %+d %s never finished (the PC locked up or restarted, the search was killed, or it "
+            snprintf(why, n, "an earlier search's step at %s %s never finished (the PC locked up or restarted, the search was killed, or it "
                      "ended without the card confirmed back on its start values), and this search would reach it. Forget that step first "
-                     "(it was not proven safe)", b->crash, a->unit);
+                     "(it was not proven safe)", bs_val(c->axis, b->crash, v1, sizeof v1), a->unit);
             return -1;
         }
     }
@@ -146,6 +206,9 @@ const char *bs_failure_words(const char *f)
         { "card-unreadable", "SRS could not read the card's folder (no verdict)" },
         { "session-unconfirmed", "SRS could not confirm the card stayed on the value in the search's session (no verdict)" },
         { "files-unwritable", "a file of the search could not be written (no verdict)" },
+        { "speed-drop", "the speed dropped (past the useful point)" },
+        { "no-speed", "the test reported no speed, so the speed rule cannot be applied (no verdict)" },
+        { "no-power", "the card reported no power draw, so work per watt cannot be worked out (no verdict)" },
     };
     size_t i;
     for (i = 0; f && i < sizeof t / sizeof t[0]; i++) if (!strcmp(f, t[i].k)) return t[i].w;
@@ -232,6 +295,32 @@ void bs_judge(const bs_step_in *in, bs_step_out *o)
             /* 3.0 triple check: a pass only when the runner confirmed after the test that the search's session was still
                open and the card on the tested value */
             if (in->unconfirmed) { out_set(o, BSV_NOVERDICT, "session-unconfirmed", "the test passed, but %s, so SRS cannot be sure the card ran the tested value the whole time", in->unconfirmed); return; }
+            /* the speed rules of the clock and the power-limit search (never for a pause or a final-check load) */
+            if (!in->pause && in->speed_rule != BS_SPEED_NONE) {
+                int pct = in->drop_pct >= 1 && in->drop_pct <= 10 ? in->drop_pct : BS_DEF_DROP_PCT;
+                if (!(o->gflops > 0)) {
+                    out_set(o, BSV_NOVERDICT, "no-speed", "the test passed but reported no speed, so SRS cannot tell whether this value was faster or slower", NULL);
+                    return;
+                }
+                if (in->speed_rule == BS_SPEED_TABLE && !(in->watts > 0)) {
+                    out_set(o, BSV_NOVERDICT, "no-power", "the test passed, but the card reported no power draw during it, so work per watt cannot be worked out", NULL);
+                    return;
+                }
+                if (in->speed_rule == BS_SPEED_DROP && in->prev_gflops > 0 && o->gflops < in->prev_gflops * (100 - pct) / 100.0) {
+                    o->verdict = BSV_FAIL;
+                    o->failure = "speed-drop";
+                    snprintf(o->detail, sizeof o->detail, "no wrong results, but the speed fell to %.1f GFLOPS from %.1f at the step before (more than %d %% "
+                             "lower): the card is past its useful point (it stretches its clock or throttles)", o->gflops, in->prev_gflops, pct);
+                    return;
+                }
+                if (in->speed_rule == BS_SPEED_DROP && in->best_gflops > 0 && o->gflops < in->best_gflops * (100 - 2 * pct) / 100.0) {
+                    o->verdict = BSV_FAIL;
+                    o->failure = "speed-drop";
+                    snprintf(o->detail, sizeof o->detail, "no wrong results, but the speed fell to %.1f GFLOPS from %.1f at the fastest step so far (more than "
+                             "%d %% lower): the card is past its useful point (it stretches its clock or throttles)", o->gflops, in->best_gflops, 2 * pct);
+                    return;
+                }
+            }
             o->verdict = BSV_PASS;
             return;
         }
@@ -292,22 +381,80 @@ int bs_suggest(const bs_cfg *c, const bs_bounds *b, int have_good, int last_good
     int s;
     *out = BS_NONE;
     if (n) why[0] = 0;
+    if (a->judge == BSJ_TABLE) { snprintf(why, n, "this search suggests a row of its table, not a value with a margin"); return 0; }
     if (!have_good) { snprintf(why, n, "no step passed, so there is nothing to suggest"); return 0; }
     s = last_good - a->dir * c->margin;                         /* the margin, back toward factory */
     if (past(a, a->neutral, s)) s = a->neutral;                 /* never past 0 mV the other way (no overvolt) */
-    if (b->suggest_floor != BS_NONE && past(a, s, b->suggest_floor)) s = b->suggest_floor;
+    /* never past the suggested floor; past the suggested cap only when the user typed the number at this search's pause */
+    if (b->suggest_floor != BS_NONE && past(a, s, b->suggest_floor) && !(a->pause && c->past_ok)) s = b->suggest_floor;
     if (s == a->neutral) {
-        snprintf(why, n, "the deepest value that passed (%+d %s) with the %d %s safety margin leaves no %s to suggest", last_good, a->unit,
-                 c->margin, a->unit, a->dir < 0 ? "undervolt" : "change");
+        snprintf(why, n, "the %s value that passed (%+d %s) with the %d %s safety margin leaves no %s to suggest", a->far_word, last_good, a->unit,
+                 c->margin, a->unit, a->dir < 0 ? "undervolt" : "overclock");
         return 0;
     }
     *out = s;
     return 1;
 }
 
+int bs_table_suggest(const bs_row *r, int n, int share_pct, int *idx, char *why, size_t wn)
+{
+    int i, best = -1, kept = 0;
+    double base, be;
+    *idx = -1;
+    if (wn) why[0] = 0;
+    if (share_pct < 50 || share_pct > 100) share_pct = BS_DEF_SHARE_PCT;
+    if (n < 2) { snprintf(why, wn, "fewer than two rows passed, so there is nothing to compare"); return 0; }
+    if (!(r[0].gflops > 0) || !(r[0].watts > 0)) { snprintf(why, wn, "the first row has no speed or no power draw to compare with"); return 0; }
+    base = r[0].gflops / r[0].watts;
+    be = base;
+    for (i = 1; i < n; i++) {
+        double e;
+        if (r[i].value >= r[0].value || !(r[i].gflops > 0) || !(r[i].watts > 0)) continue;   /* only lower limits, only whole rows */
+        if (r[i].gflops < r[0].gflops * share_pct / 100.0) continue;                           /* too slow: below the share to keep */
+        kept++;
+        e = r[i].gflops / r[i].watts;
+        if (e > be) { be = e; best = i; }   /* strictly better; of two equal rows the higher limit (the earlier, faster row) */
+    }
+    if (best < 0) {
+        if (!kept) snprintf(why, wn, "no lower power limit kept %d %% of the speed at %d W", share_pct, r[0].value);
+        else snprintf(why, wn, "no lower power limit did more work per watt than %d W while keeping %d %% of its speed", r[0].value, share_pct);
+        return 0;
+    }
+    *idx = best;
+    return 1;
+}
+
+int bs_typed_is(const char *typed, int v)
+{
+    char want[16], t[16];
+    size_t a = 0, e;
+    if (!typed) return 0;
+    snprintf(want, sizeof want, "%d", v);
+    while (typed[a] == ' ' || typed[a] == '\t') a++;
+    e = strlen(typed);
+    while (e > a && (typed[e - 1] == ' ' || typed[e - 1] == '\t' || typed[e - 1] == '\n' || typed[e - 1] == '\r')) e--;
+    if (e - a == 0 || e - a >= sizeof t) return 0;
+    memcpy(t, typed + a, e - a);
+    t[e - a] = 0;
+    if (!strcmp(t, want)) return 1;
+    return t[0] == '+' && !strcmp(t + 1, want);
+}
+
+int bs_answer_parse(const char *text, const char *run, char *typed, size_t n)
+{
+    char fm[40] = "", r[80] = "";
+    if (n) typed[0] = 0;
+    if (!text || !run || !run[0] || strlen(text) > 512 || *tj_ws(text) != '{' || !tj_skip(text, 0)) return BS_ANSWER_NONE;
+    if (!tj_text(tj_key(text, "format"), fm, sizeof fm) || strcmp(fm, "srs-burner-answer")) return BS_ANSWER_NONE;
+    if (!tj_text(tj_key(text, "run"), r, sizeof r) || strcmp(r, run)) return BS_ANSWER_NONE;
+    if (tj_true(tj_key(text, "decline"))) return BS_ANSWER_DECLINE;
+    if (!tj_text(tj_key(text, "typed"), typed, n)) { if (n) typed[0] = 0; return BS_ANSWER_NONE; }
+    return BS_ANSWER_TYPED;
+}
+
 /* ---------------------------------------------------------------- the event lines */
 static const char *const ev_names[] = { "", "search_start", "step_start", "sample", "step_result", "quiet_wait", "step_back",
-                                        "final_check", "final_result", "note", "search_end", "session_end" };
+                                        "final_check", "final_result", "note", "search_end", "session_end", "pause", "pause_end" };
 
 static int num_or(const char *v, int dflt) { int x; return tj_num(v, &x) ? x : dflt; }
 
@@ -353,6 +500,13 @@ int bs_event_parse(const char *line, bs_event *e)
     e->ok = tj_true(tj_key(line, "ok"));
     e->service_gone = tj_true(tj_key(line, "service_gone"));
     if (tj_num(tj_key(line, "partial_suggestion"), &e->partial)) e->have_partial = 1; else e->partial = BS_NONE;
+    tj_text(tj_key(line, "kind"), e->search, sizeof e->search);
+    e->to = num_or(tj_key(line, "to"), BS_NONE);
+    e->cap = num_or(tj_key(line, "cap"), BS_NONE);
+    e->wait_s = num_or(tj_key(line, "wait_s"), 0);
+    e->confirmed = tj_true(tj_key(line, "confirmed"));
+    e->watts = num_d(tj_key(line, "watts"));
+    e->past_cap = tj_true(tj_key(line, "past_cap"));
     return 1;
 }
 
@@ -383,6 +537,7 @@ int bs_record_parse(const char *t, bs_record *r)
     tj_text(tj_key(t, "ending"), r->ending, sizeof r->ending);
     tj_text(tj_key(t, "failure"), r->failure, sizeof r->failure);
     tj_text(tj_key(t, "summary"), r->summary, sizeof r->summary);
+    r->past_cap = tj_true(tj_key(t, "past_cap_confirmed"));
     return r->run[0] != 0;
 }
 
@@ -409,9 +564,59 @@ static const struct { const char *head, *text; } warn_pars[] = {
       "that was running." },
 };
 
-const char *bs_warning_par(int i, const char **head)
+/* "Find a safe overclock": the same weight as the undervolt's warning, and its own risks */
+static const struct { const char *head, *text; } warn_oc[] = {
+    { "This search can crash the PC or the graphics driver.",
+      "It raises the card's clock step by step until the card stops working correctly or stops getting faster, so it will "
+      "usually reach that point. When it does, the screen can freeze or go black, the graphics driver can reset, programs "
+      "and games can crash, the PC can restart or lock up, and unsaved work can be lost. Save your work and close other "
+      "programs before you start." },
+    { "Full load for a long time.",
+      "Every step loads the card fully with GPU Burnin: high power draw, heat and fan noise for the whole search. A weak "
+      "power supply or poor cooling can make the PC shut down." },
+    { "Damage.",
+      "Overclocking runs the card outside what its maker tested. It can shorten the life of the card, and repeated crashes "
+      "and hard resets are not free of risk for your hardware, your data and your system. This search changes ONLY the "
+      "clock offset: it never raises the power limit and never raises the voltage, and SRS never suggests more power." },
+    { "Warranty.", "Overclocking can void the card's warranty. Running the card outside its factory settings is at your own risk." },
+    { "The suggested cap.",
+      "The search pauses before the first value above the suggested cap (+500 MHz) and goes on only if you then type the "
+      "number it shows. Without that it ends there. Clock offsets above the cap have frozen and reset cards in testing." },
+    { "Your decision and your responsibility.",
+      "SRS stops at the first failure, stops when the card gets slower instead of faster, and keeps a safety margin, but "
+      "no test proves that a value is stable in every program or game." },
+    { "How it is undone.",
+      "The search ends on the values the card had when it began. If SRS itself dies, SRS's GPU service puts those values "
+      "back after a quiet wait. If the screen freezes and does not come back, hold the power button: the card starts at "
+      "factory settings (or LACT's), SRS applies nothing unchecked at start-up, and the next search stops below the step "
+      "that was running." },
+};
+/* "Find best efficiency": it only lowers the power limit, but it is still a long full-load test */
+static const struct { const char *head, *text; } warn_eff[] = {
+    { "This search only LOWERS the power limit.",
+      "It tests a few power limits at or below both the limit the card has now and its factory limit, and never a higher "
+      "one. SRS never suggests more power. A lower power limit makes the card slower, not less stable." },
+    { "Full load for a long time.",
+      "Every row loads the card fully with GPU Burnin: high power draw, heat and fan noise for the whole search. A weak "
+      "power supply or poor cooling can make the PC shut down. Save your work and close other programs before you start." },
+    { "It can still crash.",
+      "If the card is not stable as it is set now (an undervolt or a clock offset somebody set before), a full load can "
+      "show that: the screen can freeze, the graphics driver can reset, the PC can lock up, and unsaved work can be lost. "
+      "The search then ends and suggests nothing." },
+    { "Warranty.", "Running the card outside its factory settings is at your own risk." },
+    { "Your decision and your responsibility.",
+      "The table shows what SRS measured with one test; other programs and games can behave differently." },
+    { "How it is undone.",
+      "The search ends on the values the card had when it began. If SRS itself dies, SRS's GPU service puts those values "
+      "back after a quiet wait. If the screen freezes and does not come back, hold the power button: the card starts at "
+      "factory settings (or LACT's), and SRS applies nothing unchecked at start-up." },
+};
+
+const char *bs_warning_par(int axis, int i, const char **head)
 {
-    if (i < 0 || (size_t)i >= sizeof warn_pars / sizeof warn_pars[0]) return NULL;
-    if (head) *head = warn_pars[i].head;
-    return warn_pars[i].text;
+#define PICK(t) do { if (i < 0 || (size_t)i >= sizeof t / sizeof t[0]) return NULL; if (head) *head = t[i].head; return t[i].text; } while (0)
+    if (axis == BS_AX_CLOCK) PICK(warn_oc);
+    if (axis == BS_AX_POWER) PICK(warn_eff);
+    PICK(warn_pars);
+#undef PICK
 }

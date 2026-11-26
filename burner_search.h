@@ -2,12 +2,22 @@
  * search changes, the values it tests, how a finished step is judged, the value it suggests, and the event lines the
  * search runner writes and the window reads back. The runner that does the work is gpu_tune_run.c.
  *
- * One engine, several axes (design 4.6). SRS 3.0 phase 6 builds one axis: the voltage offset ("Find a safe
- * undervolt"). An axis is a row of bs_axes[]: which value it changes, which way, its step, its margin, how its steps
- * are judged and which way the suggestion steps back. The later axes add a row each and, where they need one, a
- * judge of their own: the core clock ("Find a safe overclock") adds BSJ_SPEED_DROP (a step that is slower than the one
- * before fails), the memory clock ("Find best VRAM speed") adds BSJ_BANDWIDTH (no wrong values but falling bandwidth
- * fails: GDDR re-sends silently, see design 4.6) and suggests one step below the best. Nothing else changes.
+ * One engine, several axes (design 4.6). An axis is a row of bs_axes[]: which value it changes, which way, its step,
+ * its margin, how its steps are judged and which way the suggestion steps back. Three axes are built:
+ *   - the voltage offset ("Find a safe undervolt", SRS 3.0 phase 6), judged by errors (BSJ_ERRORS);
+ *   - the core clock offset ("Find a safe overclock", phase 8), BSJ_SPEED_DROP: every rule of BSJ_ERRORS, and a step
+ *     that passes but is slower than the step before it (more than drop_pct, default 2 %; or twice that below the
+ *     fastest step so far) fails with "speed-drop": the card is past its useful point (it stretches its clock or
+ *     throttles). The search PAUSES before the first value past the suggested cap (+500 MHz) and goes on only when the
+ *     user types the search's last value then (the runner asks; never before the search, never by --yes); only then
+ *     may a suggestion lie above the cap (bs_cfg.past_ok);
+ *   - the power limit ("Find best efficiency", phase 8), BSJ_TABLE: not a failure search but a table. Every value is
+ *     at or BELOW the lower of the card's present power limit and its factory limit (bs_bounds.origin) - the search
+ *     never raises the power limit - every row runs, and the suggestion is the row that did the most work per watt
+ *     while keeping share_pct (default 90 %) of the first row's speed (bs_table_suggest). A failure in a row means
+ *     the card is not stable as it is: nothing is suggested.
+ * The memory clock ("Find best VRAM speed") will add BSJ_BANDWIDTH (no wrong values but falling bandwidth fails: GDDR
+ * re-sends silently, see design 4.6) and suggest one step below the best.
  *
  * The search rules kept here (owner's rules, never loosened):
  *   - the deepest value a search tests is the undervolt floor of SRS's GPU service (default -110 mV), never deeper than
@@ -42,9 +52,11 @@
 #define BS_MAX_STEPS 128
 
 /* how the steps of an axis are judged (later axes add theirs; see the head of this file) */
-enum { BSJ_ERRORS = 1 };            /* wrong results, resets, hangs, a lost card */
+enum { BSJ_ERRORS = 1,              /* wrong results, resets, hangs, a lost card */
+       BSJ_SPEED_DROP,              /* ... and a step that passes but is slower than the one before (the core clock) */
+       BSJ_TABLE };                 /* every row runs; the best work per watt is suggested (the power limit) */
 
-enum { BS_AX_VOLTAGE, BS_AX_N };
+enum { BS_AX_VOLTAGE, BS_AX_CLOCK, BS_AX_POWER, BS_AX_N };
 typedef struct {
     const char *id;                 /* the command line's word: "undervolt" */
     const char *title;              /* "Find a safe undervolt" */
@@ -54,11 +66,18 @@ typedef struct {
     int dir;                        /* -1: every step is lower than the one before */
     int def_step, min_step, max_step;
     int def_margin, min_margin, max_margin;
-    int neutral;                    /* the suggestion never goes past it the other way (0 mV: no overvolt) */
+    int neutral;                    /* the suggestion never goes past it the other way (0 mV: no overvolt). The power
+                                       limit has no fixed one: bs_bounds.origin */
     int judge;                      /* BSJ_* */
+    int pause;                      /* the search pauses before the first value past the suggested limit and asks */
+    int note_max;                   /* a marker or note value further from 0 than this was not written by SRS */
+    const char *far_word;           /* "deepest" / "highest" / "lowest": the far end of the search, in words */
+    const char *edge_word;          /* whose limit that end is: "its undervolt floor" / "its clock ceiling" / ... */
 } bs_axis;
 extern const bs_axis bs_axes[BS_AX_N];
 int bs_axis_find(const char *id);   /* -1 = no such axis */
+/* a value of the axis as text, without its unit: "+25", "-110", "0" (an offset); "290" (the power limit) */
+const char *bs_val(int axis, int v, char *b, size_t n);
 
 #define BS_DEF_SECONDS 60           /* per step (design 7.x: 60 s) */
 #define BS_DEF_FINAL_S 600          /* the final check, 10 minutes of load */
@@ -72,7 +91,14 @@ typedef struct {
     int start, step, stop;          /* stop: the last value that may be tested (BS_NONE = the default, bs_check) */
     int seconds, margin;
     int final_s, final_on_s, final_off_s;   /* final_s 0 = no final check (the result is then "not checked") */
+    int drop_pct;                   /* BSJ_SPEED_DROP: a step this much slower than the one before fails (1 .. 10 %, default 2) */
+    int share_pct;                  /* BSJ_TABLE: the share of the first row's speed a suggestion must keep (50 .. 100, default 90) */
+    int past_ok;                    /* a pausing axis: the user typed the last value at the pause of THIS search, so values
+                                       (and a suggestion) past the suggested limit are allowed. Set by the runner only */
 } bs_cfg;
+#define BS_DEF_DROP_PCT 2
+#define BS_DEF_SHARE_PCT 90
+#define BS_PAUSE_WAIT_S 600         /* how long a search waits at its pause for the typed number before it ends there */
 
 /* what the card, the service and earlier searches allow */
 typedef struct {
@@ -82,6 +108,10 @@ typedef struct {
     int crash;                      /* a step that never finished in an earlier search (BS_NONE = none; BS_UNKNOWN = at a
                                        value SRS cannot read: no search until it is forgotten) */
     int now;                        /* the card's value now (BS_NONE = not known) */
+    int origin;                     /* the power limit: the lower of the card's present limit and its factory limit - no
+                                       value above it is ever tested or suggested. BS_NONE on the other axes (their
+                                       neutral value is fixed). For the clock, floor is the service's clock ceiling and
+                                       suggest_floor the suggested cap; for the power limit both are the driver's lowest */
 } bs_bounds;
 
 void bs_cfg_default(bs_cfg *c, int axis);
@@ -117,14 +147,20 @@ typedef struct {
     const char *unconfirmed;        /* NULL, or why the runner could not confirm after the test that the session was still
                                        open and the card on the tested value: a pass then has no verdict (3.0 triple check) */
     const char *json;               /* the step test's last JSON line (gpu-burn --json), NULL = none */
+    int speed_rule;                 /* 0 = none (the undervolt, every final-check load); BS_SPEED_DROP: a pass needs a
+                                       speed, and one that dropped fails; BS_SPEED_TABLE: a pass needs a speed and watts */
+    double prev_gflops, best_gflops;   /* BS_SPEED_DROP: the speed of the step before and the fastest so far (<= 0: none yet) */
+    int drop_pct;
+    double watts;                   /* BS_SPEED_TABLE: the mean power draw the runner saw in the step's samples (<= 0: none) */
 } bs_step_in;
+enum { BS_SPEED_NONE, BS_SPEED_DROP, BS_SPEED_TABLE };
 typedef struct {
     int verdict;                    /* BSV_* */
     const char *failure;            /* a short word ("" = passed): compute-errors, kernel-reset, service-reset, no-answer,
                                        device-lost, runtime-error, timeout, crash, card-gone, temperature-limit, stopped,
                                        not-started, setup-error, session-ended, refused, apply-failed, other-card-reset,
                                        unknown-card-reset, service-restarted, service-gone, stuck, card-unreadable,
-                                       session-unconfirmed, files-unwritable */
+                                       session-unconfirmed, files-unwritable, speed-drop, no-speed, no-power */
     char detail[300];               /* plain words */
     long errors, iterations;
     double seconds, gflops;         /* the step test's own numbers (-1 = not given) */
@@ -152,14 +188,34 @@ void bs_svc_pin(long seen, int bad, int m, int o, int kept, int kept_max, int on
    margin stepped back, never past the suggested floor or the neutral value); 0 = none (why says why) */
 int bs_suggest(const bs_cfg *c, const bs_bounds *b, int have_good, int last_good, int *out, char *why, size_t n);
 
-/* the warning shown before every search, the same in the window and on the command line (design 4.4: one warning for
-   the whole search): paragraph i, *head its bold lead-in; NULL after the last */
-const char *bs_warning_par(int i, const char **head);
+/* "Find best efficiency": the rows that passed, the first one first (the start: the full speed). 1 = rows[*idx] is the
+   suggestion: the row with the most work per watt (speed / mean watts) among those BELOW the first row's value that
+   kept share_pct of the first row's speed, and only when it beats the first row's own work per watt; 0 = none (why).
+   The first row itself is never suggested (the card is on it already, or on more) */
+typedef struct { int value; double gflops, watts; } bs_row;
+int bs_table_suggest(const bs_row *rows, int n, int share_pct, int *idx, char *why, size_t wn);
+
+/* the typed number of the pause at the suggested cap: does typed name the value v? The same rule as Try a setting's
+   typed confirmation of a clock offset (burner_warn.c bw_typed_ok): spaces around it are ignored, "+600" is "600",
+   nothing else is. 1 = yes */
+int bs_typed_is(const char *typed, int v);
+/* the answer file of that pause (written by "burner search continue" or the window for ONE run, read once by the search
+   while it waits): BS_ANSWER_TYPED = it is for run and carries what the user typed (typed; the caller checks it with
+   bs_typed_is), BS_ANSWER_DECLINE = it is for run and declines, BS_ANSWER_NONE = anything else (not an answer, another
+   run's, broken, too long) */
+enum { BS_ANSWER_NONE, BS_ANSWER_TYPED, BS_ANSWER_DECLINE };
+int bs_answer_parse(const char *text, const char *run, char *typed, size_t n);
+
+/* the warning shown before every search of this axis, the same in the window and on the command line (design 4.4: one
+   warning for the whole search): paragraph i, *head its bold lead-in; NULL after the last */
+const char *bs_warning_par(int axis, int i, const char **head);
 
 /* ---- the event stream: one JSON object per line, written by the runner (stdout with --events, and its run's event
    log), read by the window. Each line has "event"; bs_event_parse reads the fields the window shows. */
 enum { BSE_UNKNOWN, BSE_START, BSE_STEP, BSE_SAMPLE, BSE_RESULT, BSE_WAIT, BSE_BACK, BSE_FINAL, BSE_FINAL_RESULT,
-       BSE_NOTE, BSE_END, BSE_SESSION_END };
+       BSE_NOTE, BSE_END, BSE_SESSION_END,
+       BSE_PAUSE,                   /* the search waits for the typed number before it goes past the suggested limit */
+       BSE_PAUSE_END };             /* ... and how that ended: confirmed, or not (declined, no answer, a finding) */
 typedef struct {
     int kind;                       /* BSE_* */
     int value, index, total;        /* step value, its number (1 ..) and the planned count */
@@ -182,6 +238,11 @@ typedef struct {
                                        card at the end: "none" (nothing puts it back by itself), "held" (it is still being
                                        put back / given up), "unknown" (SRS could not read it); "" = an older runner */
     char run[64], card[16];
+    char search[24];                /* search_start: the search's word (undervolt, overclock, efficiency) */
+    int to, cap, wait_s;            /* pause: the search's last value (what must be typed), the suggested limit, the wait */
+    int confirmed;                  /* pause_end: the number was typed (the search goes on past the limit) */
+    double watts;                   /* step_result: the mean power draw during the step (-1 = not given) */
+    int past_cap;                   /* search_end: the suggestion lies past the suggested limit (confirmed at the pause) */
 } bs_event;
 /* one line -> e. 1 = an event SRS knows; 0 = not one (broken, too long, unknown) */
 int bs_event_parse(const char *line, bs_event *e);
@@ -193,6 +254,7 @@ typedef struct {
     int have_good, last_good, have_suggestion, suggestion, checked;
     int have_partial, partial;      /* the partial suggestion (7.s (d)), not checked */
     char ending[24], failure[24], summary[300];
+    int past_cap;                   /* the run went past the suggested limit (the number was typed at its pause) */
 } bs_record;
 int bs_record_parse(const char *text, bs_record *r);   /* 1 = read */
 

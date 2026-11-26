@@ -1,5 +1,6 @@
-/* gpu_tune_run.h - SRS Burner's axis runner (3.0 phase 6): the process that runs a search ("Find a safe undervolt"),
- * started as "sysreport-search burner search undervolt ..." (or by the SRS window, as its own program in command-line
+/* gpu_tune_run.h - SRS Burner's axis runner (3.0 phase 6): the process that runs a search ("Find a safe undervolt";
+ * phase 8: "Find a safe overclock" and "Find best efficiency", the same runner on another value - see the end of this
+ * comment), started as "sysreport-search burner search undervolt | overclock | efficiency ..." (or by the SRS window, as its own program in command-line
  * mode, so the window can be closed and opened again while it runs). It decides with burner_search.c and changes the
  * card ONLY through SRS's GPU service (gpu_tune.c gtune_send, inside one tuning session): every step goes through the
  * service's planner and all its checks. It never writes to /sys itself and has NO GPU context of its own: each step's
@@ -53,6 +54,27 @@
  * only when the search found a suggestion: the card, the value, how it was checked; the profiles of SRS 3.0 phase 7
  * import it); ~/.local/state/srs/burner-step-*.json (the marker) and burner-crash-*.json (a step that never finished).
  *
+ * The other two searches (3.0 phase 8) use everything above unchanged - the session, the marker, the detectors, the
+ * confirmed pass, Stop, the quiet wait, the step back, the final check - and differ only in this:
+ *   - ONE value each, and set_value sends no other: the overclock the core clock offset (never the power limit, never
+ *     the voltage), efficiency the power limit and only one at or below BOTH the limit the card had and its factory
+ *     limit. No search sets "above_factory_power"; SRS never raises the power limit and never suggests more power;
+ *   - the overclock also fails a step that passes but is slower than the step before (burner_search.h BSJ_SPEED_DROP:
+ *     "speed-drop"), and such a step - like a pass - counts only when the session and the value are confirmed;
+ *   - the overclock PAUSES before the first value above the suggested cap (+500 MHz; never higher, whatever the service
+ *     reports) and sends such a value ("past_suggested_cap") only after the user typed the search's last value THEN: on
+ *     the terminal the search runs in (polled, never a blocking read: the heartbeat goes on) or through the run's
+ *     answer file (gtr_answer: "burner search continue", the window's dialog). Nothing from before the pause counts
+ *     (not --yes, no option; an answer file is removed when the search starts and when the pause begins). While it
+ *     waits the card stays on the last value that passed, with its marker on disk, and both reset watches are read
+ *     (idle_watch: a finding is judged as a step's, and that value is then not "good" any more). No answer in 10
+ *     minutes, or a decline: the search ends at the cap ("ending":"cap") with the suggestion from the values up to it;
+ *   - efficiency is a table: every row runs, the runner averages the power draw of the step test's samples, and the
+ *     suggestion is burner_search.c bs_table_suggest's row. A failing row suggests nothing; Stop gives no partial one;
+ *   - the marker is one file per card and names its search: a marker left by another search becomes THAT search's
+ *     note (burner-crash-SEARCH-PCI.json) before a new search writes its own.
+ * Test switch SRS_TEST_SEARCH_PAUSE_S=N (with SRS_TESTING=1) shortens the pause's wait.
+ *
  * Tests: with SRS_TESTING=1 only, SRS_TEST_STEP_CMD=PROGRAM runs a stand-in instead of the step test (it gets the same
  * arguments, and SRS_BURNER_STEP=VALUE in its environment), SRS_TEST_STEP_NO_PCI=1 leaves --pci out (lavapipe has no
  * PCI address), SRS_TEST_SEARCH_QUIET_MS and SRS_TEST_SEARCH_GRACE_S shorten the quiet wait and the grace,
@@ -104,6 +126,13 @@ int  gtr_crash_get(const char *pci, int axis, int *value, char *when, size_t wn,
 /* one plain sentence: how a step that never finished ended (GTR_ENDED_*) */
 const char *gtr_ended_words(int ended);
 int  gtr_crash_forget(const char *pci, int axis);   /* 0 = forgotten (or there was none); -2 = a search runs (nothing removed); -1 = failed */
+/* 3.0 phase 8, the pause of "Find a safe overclock" at the suggested cap: is this user's running search waiting for
+   the typed number now? 1 = yes (its run, the next value, the number to type = its last value, the cap); 0 = no */
+int  gtr_pause_get(char *run, size_t rn, int *next, int *to, int *cap);
+/* answer that pause: typed = what the user typed (it must be the search's last value: checked here AND by the search
+   itself); NULL = decline (the search ends at the cap). The answer is a small file for that run only, read once by the
+   search while it waits. 0 = written; -1 = not (why: no search waits, the wrong number, the file) */
+int  gtr_answer(const char *typed, char *why, size_t n);
 /* the folders (made when missing, mode 0700) */
 const char *gtr_runs_dir(char *b, size_t n);
 const char *gtr_results_dir(char *b, size_t n);

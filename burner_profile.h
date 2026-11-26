@@ -91,9 +91,16 @@ int  bpf_save(bpf_profile *p, int replace, char *why, size_t n);
 int  bpf_rename(const char *old, const char *newname, char *why, size_t n);
 int  bpf_delete(const char *name, char *why, size_t n);
 
-/* a search result record (srs-burner-result 1) -> a profile named name: ONLY the value the search found; checked as the
-   record says. 0 = read; -1 = not a result SRS can use (why) */
+/* a search result record (srs-burner-result 1) -> a profile named name: ONLY the value the search found (the voltage
+   offset of an undervolt search, the core clock offset of an overclock search - above the suggested cap only when the
+   record says the number was typed at its pause - or the power limit of an efficiency search, which must be below the
+   limit the card had and at or below its factory limit); checked as the record says. 0 = read; -1 = not a result SRS can use (why) */
 int  bpf_from_result(const char *text, const char *name, bpf_profile *p, char *why, size_t n);
+/* 3.0: a result of "Find best efficiency" names a power limit. factory_w = the factory power limit of the card the
+   profile is for, read from the card now (BPF_NONE = that card is not here, or does not report it). 1 = fine (also: the
+   profile names no power limit); 0 = not imported (why): SRS cannot check it, or it is above factory - SRS never
+   suggests more power */
+int  bpf_result_power_ok(const bpf_profile *p, int factory_w, char *why, size_t n);
 /* a Tux Burner saved profile (~/.config/TuxBurner/auto-uv-profiles/NAME.json) -> an SRS profile: its "amd" block (the
    voltage offset, a core clock offset other than 0, the highest memory clock), its tier, its PCI address, its own
    verification words as a note; NEVER "checked" (SRS did not check it), its power limit only into the note, never as a

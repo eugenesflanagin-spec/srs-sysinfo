@@ -196,7 +196,7 @@ static void buttons_update(pgui *P)
     gtk_widget_set_sensitive(P->tier, p != NULL);
     gtk_widget_set_sensitive(P->b_start, p && p->checked && !sandbox && svc);
     tip = !p ? "Choose a profile first." : sandbox ? "Not inside a sandbox: SRS's GPU service is out of reach." : !svc ? "SRS's GPU service is not running." :
-          !p->checked ? "Only a checked profile (it passed SRS's final check: a Find a safe undervolt result) can be used at start-up." :
+          !p->checked ? "Only a checked profile (it passed SRS's final check: a search result) can be used at start-up." :
           "Apply this profile after every start of the PC, once you have logged in (it shows a warning first).";
     gtk_widget_set_tooltip_text(P->b_start, tip);
     /* also when the service cannot be asked: the autostart entry alone can still be removed (as the command line does) */
@@ -331,7 +331,7 @@ static void on_save(GtkButton *b, gpointer d)
     dpar(box, "", "SRS saves the values the card has now as a new profile (a file of yours; nothing on the card changes).", 0);
     dpar(box, "Card:", P->st->gpu[g].name, 0);
     dpar(box, "Values:", vals, 0);
-    dpar(box, "", "It is NOT checked: only a Find a safe undervolt result whose final check passed is. It can be applied with every warning, but not used at start-up.", 1);
+    dpar(box, "", "It is NOT checked: only a search result whose final check passed is. It can be applied with every warning, but not used at start-up.", 1);
     e = entry(box, "Name", t);
     tc = gtk_combo_box_text_new();
     for (i = BPT_NONE; i <= BPT_PERFORMANCE; i++) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(tc), i == BPT_NONE ? "No tier" : bpf_tier_label(i));
@@ -351,6 +351,12 @@ static void on_save(GtkButton *b, gpointer d)
 /* the result records, newest first; the dialog shows what the chosen one sets, and changes with the choice */
 static int cmp_desc(const void *a, const void *b) { return strcmp(*(char *const *)b, *(char *const *)a); }
 typedef struct { GtkWidget *cb, *sets, *chk, *ne, *ok; char dir[400]; } res_dlg;
+/* the factory power limit of the card a result is for, read now (BPF_NONE = not known); asked only for a power limit */
+static int res_factory(const bpf_profile *p)
+{
+    int f = p->v[BPV_POWER] != BPF_NONE ? gtune_factory_w(p->pci, p->vid, p->did, p->svid, p->sdid) : GTN_NONE;
+    return f == GTN_NONE ? BPF_NONE : f;
+}
 static void res_preview(GtkComboBox *c, gpointer d)
 {
     res_dlg *R = d;
@@ -360,7 +366,8 @@ static void res_preview(GtkComboBox *c, gpointer d)
     snprintf(path, sizeof path, "%s/%s.json", R->dir, ch ? ch : "");
     g_free(ch);
     t = bpf_slurp(path, BPF_MAX_FILE, NULL);
-    if (!t || bpf_from_result(t, NULL, &p, why, sizeof why)) {
+    if (!t || bpf_from_result(t, NULL, &p, why, sizeof why) ||
+        !bpf_result_power_ok(&p, res_factory(&p), why, sizeof why)) {   /* (a power limit: never above the card's factory limit) */
         gtk_label_set_text(GTK_LABEL(R->sets), t ? why : "this result cannot be read");
         gtk_label_set_text(GTK_LABEL(R->chk), "");
         gtk_widget_set_sensitive(R->ok, FALSE);
@@ -396,10 +403,10 @@ static void on_result(GtkButton *b, gpointer d)
         }
         closedir(dd);
     }
-    if (!n) { say(P, 0, "No search result is kept yet (Find a safe undervolt keeps one when it has a suggestion)."); return; }
+    if (!n) { say(P, 0, "No search result is kept yet (a search - Find a safe undervolt, Find a safe overclock, Find best efficiency - keeps one when it has a suggestion)."); return; }
     qsort(names, (size_t)n, sizeof names[0], cmp_desc);
     dl = dlg_new(P, "Import a search result", "Save as profile", 0, &box);
-    dpar(box, "", "A Find a safe undervolt result becomes a profile. It sets ONLY the value the search found: the other values the card had "
+    dpar(box, "", "A search result (Find a safe undervolt, Find a safe overclock, Find best efficiency) becomes a profile. It sets ONLY the value the search found: the other values the card had "
                   "during the search are not part of it. Nothing on the card changes.", 0);
     R.cb = gtk_combo_box_text_new();
     for (i = 0; i < n; i++) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(R.cb), names[i]);
@@ -418,7 +425,8 @@ static void on_result(GtkButton *b, gpointer d)
         snprintf(name, sizeof name, "%s", gtk_entry_get_text(GTK_ENTRY(R.ne)));
         snprintf(path, sizeof path, "%s/%s.json", R.dir, ch ? ch : "");
         g_free(ch);
-        if (!(t = bpf_slurp(path, BPF_MAX_FILE, NULL)) || bpf_from_result(t, name, &p, why, sizeof why)) say(P, 1, "Not saved: %s.", t ? why : "the result cannot be read");
+        if (!(t = bpf_slurp(path, BPF_MAX_FILE, NULL)) || bpf_from_result(t, name, &p, why, sizeof why) || !bpf_result_power_ok(&p, res_factory(&p), why, sizeof why))
+            say(P, 1, "Not saved: %s.", t ? why : "the result cannot be read");
         else {
             snprintf(p.origin, sizeof p.origin, "%s", path);
             if (bpf_save(&p, 0, why, sizeof why)) say(P, 1, "Not saved: %s.", why);
@@ -952,7 +960,7 @@ GtkWidget *gtune_profiles_new(GtkWidget *tool)
     P->page = sw;
     l = lbl("A profile is a named set of values for one graphics card (any of voltage offset, core clock offset, memory clock, power limit) "
             "with a tier label and how it was checked. Your profiles are files of yours; nothing on the card changes until you Apply one - "
-            "and then you see the same warnings as on Try a setting. \"Checked\" means it passed SRS's final check (a Find a safe undervolt result); "
+            "and then you see the same warnings as on Try a setting. \"Checked\" means it passed SRS's final check (a search result); "
             "no test proves that a value is stable in every program.", 1);
     gtk_box_pack_start(GTK_BOX(v), l, FALSE, FALSE, 0);
     P->sbx = lbl("", 1);
@@ -979,7 +987,7 @@ GtkWidget *gtune_profiles_new(GtkWidget *tool)
     h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     P->b_apply = btn(h, "Apply...", "Stage this profile's values on Try a setting and open its Apply dialog: every warning and typed confirmation; nothing is sent before Apply there.", G_CALLBACK(on_apply), P, "!profile-apply");
     P->b_save = btn(h, "Save current values as...", "A new profile from the card's values now (not checked).", G_CALLBACK(on_save), P, "!profile-save");
-    P->b_result = btn(h, "Import a search result...", "A Find a safe undervolt result becomes a profile: only the value the search found.", G_CALLBACK(on_result), P, "!profile-result");
+    P->b_result = btn(h, "Import a search result...", "A search result (undervolt, overclock or efficiency) becomes a profile: only the value the search found.", G_CALLBACK(on_result), P, "!profile-result");
     P->b_rename = btn(h, "Rename...", "Give the profile another name.", G_CALLBACK(on_rename), P, "!profile-rename");
     P->tier = gtk_combo_box_text_new();
     for (i = BPT_NONE; i <= BPT_PERFORMANCE; i++) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(P->tier), i == BPT_NONE ? "No tier" : bpf_tier_label(i));

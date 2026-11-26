@@ -287,6 +287,10 @@ int  gtune_lact_startup(void);
    files. NULL = none (*err = errno; ENOENT also in a GUI test without a made-up /sys: nothing real is read) */
 char *gtune_sys_file(const char *path, size_t max, size_t *len, int *err);
 
+/* the factory power limit (W) of the card at pci, read from the card now, when its four ids are these; GTN_NONE = that
+   card is not here (or another model sits there), is asleep, or does not report it */
+int  gtune_factory_w(const char *pci, unsigned vid, unsigned did, unsigned svid, unsigned sdid);
+
 /* can "Go back to LACT's settings" run? Only while LACT runs AND its settings file names the profile in force
    (current_profile): SRS never guesses a profile name. 1 = yes; 0 = no, why says so in plain words */
 int  gtune_lact_can_reapply(const gtune_status *st, char *why, size_t n);
