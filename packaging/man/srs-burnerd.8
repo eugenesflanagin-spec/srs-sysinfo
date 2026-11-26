@@ -379,7 +379,13 @@ must be written before a change: if it cannot be (a full or read-only disk), the
 .RB ( state-unwritable )
 except
 .BR gpu_reset_defaults ,
-because a freeze after that change would not turn the start-up profile off.
+because a freeze after that change would not turn the start-up profile off. A turn-off that cannot be written to
+the state folder is kept in memory and written at the next request the folder takes; until then no stop is noted as
+clean, so the next start turns the start-up profile off again instead of applying it. The same holds for
+.B clear_boot_profile
+when the record cannot be removed: it answers
+.B state-unwritable
+and the profile is off.
 .PP
 What the guards do not cover: a normal shutdown or restart is a clean stop, so the start-up profile stays on after
 it, however the screen looked; turning it off

@@ -642,7 +642,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     every value first, as if LACT did not run: a value outside the card's ranges or SRS's limits, a raised voltage,
     **a power limit above factory and a clock offset above the suggested limit (+500 MHz) are refused** (a file
     cannot carry a typed confirmation; SRS never hands another program more power), and so is a card that is asleep
-    or not in the PC. The LACT name is written in quotes. SRS keeps a copy of LACT's file first, as before every
+    or not in the PC. While the card's table holds a value outside SRS's limits that the profile does not name, nothing
+    is written either (LACT would keep that value beside the profile's own). The LACT name is written in quotes. SRS keeps a copy of LACT's file first, as before every
     change. Not yet tried with a real LACT: keep your copy of LACT's file, and put it back if LACT does not start or
     does not show the profile.
   - **Import from Tux Burner...** (`burner profile import-tux-burner`, also `burner import-tux-burner`) reads Tux

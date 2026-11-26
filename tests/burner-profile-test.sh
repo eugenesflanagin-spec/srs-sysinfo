@@ -573,9 +573,22 @@ nb=$((nb + 1)); boot "0123abcd-0000-4000-8000-0000000000$nb"; : >"$UEV"
 chmod 500 "$STATE"; svc_start; : >"$WLOG"
 S startup run --delay 0 >"$TMP/w5" 2>&1
 [ -z "$(writes)" ] && ! grep -q "^burner startup run: applied" "$TMP/w5" && ok "an unclean shutdown found while the state folder cannot be written: nothing is applied in that start" || { bad "unclean + read-only state: writes $(writes)"; cat "$TMP/w5"; }
-svc_stop; chmod 700 "$STATE"
-nb=$((nb + 1)); boot "0123abcd-0000-4000-8000-0000000000$nb"; svc_start
-[ "$(bootstate)" = off ] && ok "  ... and the turn-off is not lost: at the next start (folder writable again) the record on disk is off" || { bad "the turn-off was lost"; cat "$STATE/boot-profile"; ls -l "$STATE"; tail -5 "$TMP/burnerd.log"; }
+chmod 700 "$STATE"   # the folder takes writes again while the service still runs; then a change in this boot
+S restore stock --yes >"$TMP/w6" 2>&1; rc=$?
+[ $rc = 0 ] && [ "$(bootstate)" = off ] && ok "  ... the turn-off is written as soon as the folder takes it (at the next request), before this boot's own note" || { bad "the turn-off was not written: exit $rc"; cat "$TMP/w6" "$STATE/boot-profile"; }
+newboot; : >"$WLOG"
+S startup run --delay 0 >"$TMP/w7" 2>&1
+[ "$(bootstate)" = off ] && grep -q "^burner startup run: off" "$TMP/w7" && [ -z "$(writes)" ] && ok "  ... so after a change, a CLEAN stop and a new boot it is still off and nothing is applied (the kept note was not lost)" || { bad "the turn-off was lost: writes $(writes)"; cat "$TMP/w7" "$STATE/boot-profile"; ls -l "$STATE"; tail -5 "$TMP/burnerd.log"; }
+S startup on "uv again" --yes >/dev/null 2>&1
+chmod 500 "$STATE"
+S startup off >"$TMP/w8" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "could not be removed from the GPU service's state folder" "$TMP/w8" && [ ! -e "$AS" ] && ok "Stop using at start-up while the record cannot be removed: said (exit 1), turned off in the service, the autostart entry removed" || { bad "startup off with a read-only state: exit $rc"; cat "$TMP/w8"; }
+S startup run --delay 0 >"$TMP/w9" 2>&1
+grep -q "^burner startup run: off" "$TMP/w9" && ok "  ... nothing is applied meanwhile (off)" || { bad "run after a clear that could not be written"; cat "$TMP/w9"; }
+chmod 700 "$STATE"
+S startup status >/dev/null 2>&1
+[ "$(bootstate)" = off ] && ok "  ... and the record on disk says off as soon as the folder takes it (before: gone from memory, \"on\" on disk for the next restart)" || { bad "the cleared record is still on on disk"; cat "$STATE/boot-profile"; }
+S startup off >/dev/null 2>&1; [ ! -e "$STATE/boot-profile" ] && ok "  ... asked again: removed" || bad "the record could not be removed afterwards"
 
 echo "== triple check: a record below the suggested floor is never applied (tested again at the apply)"
 S startup on "uv again" --yes >/dev/null 2>&1
@@ -684,7 +697,14 @@ S startup on "uv again" --yes >"$TMP/y1" 2>&1; rc=$?
 S startup status >"$TMP/y2" 2>&1
 has "$TMP/y2" "Note       LACT is set to start" "  ... status says so too"
 has "$TMP/y2" "skipped while LACT runs or is set to start" "  ... the short line names both (runs, or is set to start)"
+lact_cfg; rm -rf "$XDG_DATA_HOME/srs/lact-backups"
+newboot
+S startup run --delay 0 >"$TMP/y4" 2>&1
+grep -q "lact-skipped" "$TMP/y4" && [ ! -e "$XDG_DATA_HOME/srs/lact-backups/last" ] && ok "a run that is skipped for LACT keeps no copy of LACT's file (no change is noted for a boot without one)" || { bad "a LACT copy was kept for a skipped run"; cat "$TMP/y4"; ls "$XDG_DATA_HOME/srs/lact-backups" 2>&1; }
 rm -rf "$R/etc/systemd"
+S startup run --delay 0 >"$TMP/y5" 2>&1
+grep -q "^burner startup run: applied" "$TMP/y5" && grep -q "^boot = 0123abcd-0000-4000-8000-0000000000$nb$" "$XDG_DATA_HOME/srs/lact-backups/last" && ok "  ... the run that applies keeps the copy first, as before every change" || { bad "no LACT copy before the apply"; cat "$TMP/y5"; ls "$XDG_DATA_HOME/srs/lact-backups" 2>&1; }
+rm -rf "$R/etc/lact"; : >"$WLOG"
 S startup on "uv again" --yes >"$TMP/y3" 2>&1
 hasnt "$TMP/y3" "BUT: LACT" "without LACT: no such note"
 

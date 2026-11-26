@@ -54,6 +54,8 @@ static pthread_mutex_t blk = PTHREAD_MUTEX_INITIALIZER;
 static bb_rec R;
 static int busy;                    /* an apply runs now */
 static int reset_in_apply;          /* the kernel reported a GPU reset of the record's card while that apply ran */
+static int off_unsaved;             /* the record is turned off in memory, but that could not be written to the state folder:
+                                       it is written again at every request, and until then no note says "clean" */
 static int (*allowed_cb)(unsigned uid);   /* is this user still on the service's list? NULL = everybody (tests of this file alone) */
 static int tuned_noted;             /* this boot's "tuned" note is written */
 static int tuned_failed_logged;
@@ -201,6 +203,7 @@ static int turn_off(const char *why, const char *last)
     else snprintf(R.last, sizeof R.last, "turned off: %s", R.why);
     one_line(R.last);
     rc = rec_save();
+    off_unsaved = rc != 0;
     blog(3, "the start-up profile \"%s\" is turned OFF until its user turns it on again: %s%s", R.name, why,
          rc ? " (this could NOT be written to the state folder)" : "");
     return rc;
@@ -211,10 +214,14 @@ static int turn_off(const char *why, const char *last)
    other users see none and can choose their own, and nothing writes a removed record back. Root's own stays */
 static void live(void)
 {
+    /* a turn-off that could not be written (a full or read-only disk) is written as soon as the folder takes it */
+    if (!R.have || R.on) off_unsaved = 0;
+    else if (off_unsaved && !busy && !rec_save()) { off_unsaved = 0; blog(5, "the turn-off of the start-up profile \"%s\" is written to the state folder now", R.name); }
     if (!R.have || busy || R.uid == 0 || !allowed_cb || allowed_cb(R.uid)) return;
     blog(4, "the start-up profile \"%s\" was chosen by user %u, who may no longer use this service: it is removed", R.name, R.uid);
     bs_state_drop(REC_NAME);
     memset(&R, 0, sizeof R);
+    off_unsaved = 0;
 }
 
 void bb_set_allowed(int (*fn)(unsigned uid)) { pthread_mutex_lock(&blk); allowed_cb = fn; pthread_mutex_unlock(&blk); }
@@ -224,7 +231,7 @@ void bb_forget_all(void)
 {
     pthread_mutex_lock(&blk);
     memset(&R, 0, sizeof R);
-    busy = reset_in_apply = tuned_noted = tuned_failed_logged = unclean_seen = 0;
+    busy = reset_in_apply = tuned_noted = tuned_failed_logged = unclean_seen = off_unsaved = 0;
     unclean_boot[0] = 0;
     pthread_mutex_unlock(&blk);
 }
@@ -238,6 +245,7 @@ void bb_load(void)
     memset(&R, 0, sizeof R);
     tuned_noted = 0;
     unclean_seen = 0;
+    off_unsaved = 0;
     if (!bs_state_disk()) { pthread_mutex_unlock(&blk); return; }
     /* 1. the "tuned" note */
     g = bs_state_get(TUNED_NAME, buf, sizeof buf, why, sizeof why);
@@ -302,7 +310,13 @@ void bb_clean_stop(void)
 {
     char t[200];
     pthread_mutex_lock(&blk);
-    if (tuned_noted && bs_state_disk()) {
+    live();
+    if (off_unsaved) {
+        /* the record on disk still says "on" although the profile was turned off: this stop is NOT noted as clean, so
+           the next start turns it off (as after an unclean shutdown) instead of applying it again */
+        blog(3, "the turn-off of the start-up profile could not be written to the state folder: this stop is not noted as clean, so "
+                "the next start turns the start-up profile off");
+    } else if (tuned_noted && bs_state_disk()) {
         snprintf(t, sizeof t, "boot = %s\nclean = 1\n", bs_boot_id());
         if (bs_state_put(TUNED_NAME, t)) blog(3, "the clean stop could not be noted in the state folder: the next start will count this as a shutdown "
                                                  "that was not clean");
@@ -315,13 +329,16 @@ int bb_note_tuned(void)
     char t[200];
     int rc = 0;
     pthread_mutex_lock(&blk);
-    if (!tuned_noted && bs_state_disk()) {
+    live();
+    if (off_unsaved) {
+        /* the profile is off in memory only, and an EARLIER boot's note may be what turns it off at the next start
+           (bb_load kept it): that note is not replaced by this boot's. Nothing is applied in this boot anyway */
+    } else if (!tuned_noted && bs_state_disk()) {
         snprintf(t, sizeof t, "boot = %s\nclean = 0\n", bs_boot_id());
         if (!bs_state_put(TUNED_NAME, t)) tuned_noted = 1;
         else {
             if (!tuned_failed_logged++) blog(3, "cannot note in the state folder that a card is changed in this boot: an unclean shutdown "
                                                 "would not be seen by the start-up profile's guard");
-            live();
             if (R.have && R.on) rc = -1;   /* the guard would be blind: the caller writes nothing */
         }
     }
@@ -488,6 +505,7 @@ static void a_set(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     live();
     if (R.have && !may(ctx, &R)) { pthread_mutex_unlock(&blk); bd_error(o, "not-yours", "another user's start-up profile is kept; only that user (or root) can change it"); return; }
     memset(&R, 0, sizeof R);
+    off_unsaved = 0;
     R.have = 1;
     R.uid = ctx->uid;
     snprintf(R.pci, sizeof R.pci, "%s", rq->pci);
@@ -524,9 +542,21 @@ static void a_clear(bd_ctx *ctx, bd_buf *o)
     live();
     if (!R.have) { pthread_mutex_unlock(&blk); outcome(o, ctx->uid, "none", NULL, "there was no start-up profile", NULL); return; }
     if (!may(ctx, &R)) { pthread_mutex_unlock(&blk); bd_error(o, "not-yours", "this start-up profile is another user's; only that user (or root) can remove it"); return; }
+    bs_state_drop(REC_NAME);
+    {   /* gone? (a folder that cannot be written keeps the file: after a restart the service would read it as "on") */
+        char buf[2048], why[300];
+        if (bs_state_disk() && bs_state_get(REC_NAME, buf, sizeof buf, why, sizeof why) != 0) {
+            turn_off("its user removed it, but the record could not be removed from the state folder (a full or read-only disk?)", NULL);
+            pthread_mutex_unlock(&blk);
+            bd_error(o, "state-unwritable", "the start-up profile is turned OFF now, but its record could not be removed from the GPU service's state "
+                                            "folder (a full or read-only disk?). The service removes or rewrites it as soon as it can; ask again "
+                                            "then (burner startup off). Nothing on the card was changed");
+            return;
+        }
+    }
     snprintf(ctx->log, sizeof ctx->log, "user %u removed the start-up profile \"%s\"", ctx->uid, R.name);
     memset(&R, 0, sizeof R);
-    bs_state_drop(REC_NAME);
+    off_unsaved = 0;
     pthread_mutex_unlock(&blk);
     outcome(o, ctx->uid, "cleared", NULL, "no start-up profile is kept any more (nothing on the card was changed)", NULL);
 }

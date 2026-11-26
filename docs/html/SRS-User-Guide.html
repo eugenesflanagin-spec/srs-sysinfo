@@ -40550,7 +40550,11 @@ While a start-up profile is on and the service cannot note in its state
 folder that it changes a card, it refuses every change
 (<code>state-unwritable</code>) except
 <code>burner restore stock</code>: a freeze after that change would
-otherwise not turn the profile off.</p>
+otherwise not turn the profile off. A turn-off that the service cannot
+write there is kept and written as soon as it can (until then the next
+start turns the profile off again); <code>burner startup off</code> then
+says that the record could not be removed yet (exit 1) - the profile is
+off meanwhile, ask again later.</p>
 <p>Examples:</p>
 <pre><code>$ sysreport-search burner status
 $ sysreport-search burner status --all

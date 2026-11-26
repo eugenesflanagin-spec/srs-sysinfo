@@ -1001,7 +1001,10 @@ to the desktop (a text console: Ctrl+Alt+F3, log in, `sysreport-search burner st
 `~/.config/autostart/srs-burner-startup.desktop`. It is applied at most once per boot: values lost later to a GPU
 reset, hibernate or another program are not put back until the next start. While a start-up profile is on and the
 service cannot note in its state folder that it changes a card, it refuses every change (`state-unwritable`) except
-`burner restore stock`: a freeze after that change would otherwise not turn the profile off.
+`burner restore stock`: a freeze after that change would otherwise not turn the profile off. A turn-off that the
+service cannot write there is kept and written as soon as it can (until then the next start turns the profile off
+again); `burner startup off` then says that the record could not be removed yet (exit 1) - the profile is off
+meanwhile, ask again later.
 
 Examples:
 
