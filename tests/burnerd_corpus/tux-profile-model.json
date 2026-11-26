@@ -1,0 +1,1 @@
+{"format_version": 1, "profile_id": "amd-model", "profile_source": "auto-uv-final", "gpu_identity": {"name": "Made-Up", "pci_bus_id": "0000:03:00.0", "pci_device_id": "0x75501002"}, "power_limit_w": 374, "amd": {"voltage_offset_mv": -50.9, "sclk_offset_mhz": 0.5, "mclk_max_mhz": 1300}, "profile_tier": "balanced"}

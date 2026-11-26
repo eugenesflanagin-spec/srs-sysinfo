@@ -151,7 +151,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         {   /* 3.0 profiles: the readers of the user's profile files, a search result, a Tux Burner profile, LACT's
                settings file (names only), the service's start-up profile record */
             bpf_profile p;
-            char w[300], names[16][64], key[160], *fmt = malloc(8192);
+            char w[300], key[200], *fmt = malloc(8192);
             int k, nn;
             if (!fmt) abort();
             if (!bpf_parse(t, &p, w, sizeof w)) {
@@ -161,17 +161,28 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
                     bpf_profile q;
                     if (bpf_parse(fmt, &q, w, sizeof w) || strcmp(q.name, p.name) || memcmp(q.v, p.v, sizeof q.v) || q.tier != p.tier || q.checked != p.checked) abort();
                 }
-                if (!bpf_lact_fragment(&p, "srs-fuzz", "1002:7550-1EAE:8811-0000:03:00.0", "now", fmt, 8192) && !strstr(fmt, "profiles:\n  srs-fuzz:\n")) abort();
+                if (!bpf_lact_fragment(&p, "srs-fuzz", "1002:7550-1EAE:8811-0000:03:00.0", "now", fmt, 8192)) {
+                    /* SRS's own entry: the name in quotes, and SRS's reader of LACT's file finds exactly that name in it */
+                    if (!strstr(fmt, "profiles:\n  'srs-fuzz':\n")) abort();
+                    if (bpf_lact_has(fmt, "srs-fuzz", "0000:03:00.0", key, sizeof key) != 1 || bpf_lact_has(fmt, "srs-fuz", NULL, NULL, 0) != 0) abort();
+                }
             }
             if (!bpf_from_result(t, NULL, &p, w, sizeof w)) {
                 if (bpf_count(&p) != 1 || (p.v[BPV_VO] != BPF_NONE && (p.v[BPV_VO] > 0 || p.v[BPV_VO] < -110)) || (p.checked && !p.checked_by[0])) abort();
-                if (p.v[BPV_POWER] != BPF_NONE && p.v[BPV_VO] != BPF_NONE) abort();
+                if (p.v[BPV_VO] == BPF_NONE) abort();   /* only a voltage offset: no search of SRS finds another value */
             }
-            if (!bpf_from_tux(t, &p, w, sizeof w) && (p.checked || p.v[BPV_POWER] != BPF_NONE || p.v[BPV_VO] == BPF_NONE)) abort();   /* never checked, never a power value */
+            if (!bpf_from_tux(t, &p, w, sizeof w)) {   /* never checked, never a power value, never a raised voltage; the model check answers */
+                if (p.checked || p.v[BPV_POWER] != BPF_NONE || p.v[BPV_VO] == BPF_NONE || p.v[BPV_VO] > 0 || p.did > 0xffff || p.vid > 0xffff) abort();
+                k = bpf_tux_model_ok(&p, 0x1002, 0x7550, w, sizeof w);
+                if (k != 0 && k != 1) abort();
+                if (k && p.did != 0x7550) abort();   /* never "the same model" for another device id */
+            }
             bpf_tux_power(t);
-            nn = bpf_lact_scan(t, "0000:03:00.0", names, 16, key, sizeof key);
-            if (nn > 16 || strlen(key) >= sizeof key) abort();
-            for (k = 0; k < nn; k++) if (strlen(names[k]) >= 64) abort();
+            /* LACT's settings file: yes / no / cannot tell; Windows line ends are always "cannot tell" */
+            nn = bpf_lact_has(t, "Game", "0000:03:00.0", key, sizeof key);
+            if (nn < -1 || nn > 1 || strlen(key) >= sizeof key) abort();
+            if (strchr(t, '\r') && nn != -1) abort();
+            if (bpf_lact_has(t, NULL, NULL, NULL, 0) == 1) abort();   /* no name asked for: never "it has it" */
             bb_record_ok(t, w, sizeof w);
             free(fmt);
         }

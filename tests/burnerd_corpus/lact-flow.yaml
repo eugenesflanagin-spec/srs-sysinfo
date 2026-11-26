@@ -1,0 +1,5 @@
+version: 5
+daemon:
+  log_level: info
+gpus: {}
+profiles: {Game: {gpus: {}}, "x\ty": {}}

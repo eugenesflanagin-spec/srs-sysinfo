@@ -67,6 +67,7 @@ lact_cfg() {   # LACT's settings file only (LACT not running): a profile "Game" 
 lact_run() { mkdir -p "$R/proc/4242"; printf 'lactd\n' >"$R/proc/4242/comm"; : >"$R/run/lactd.sock"; }
 lact_stop() { rm -rf "$R/proc/4242" "$R/run/lactd.sock"; }
 export SRS_TEST_SYSFS_ROOT=$R SRS_TESTING=1 SRS_BURNERD_SOCKET=$SOCK
+mkdir -p "$TMP/runenv-host"; export SRS_TEST_RUNENV_ROOT=$TMP/runenv-host   # an empty made-up "/": the VM / sandbox check reads nothing of this PC (not its DMI names)
 CONF=$TMP/etc/srs-burnerd.conf; STATE=$TMP/state; WLOG=$TMP/writes.log
 mkdir -p "$TMP/etc" "$STATE"; chmod 700 "$STATE"; : >"$TMP/uevents"
 printf 'allowed_uids = %s\nagreement = 1\n' "$(id -u)" >"$CONF"; chmod 644 "$CONF"
@@ -193,12 +194,12 @@ LX=$XDG_DATA_HOME/srs/lact-export
 S profile save-for-lact "uv found" --lact-name uv-test </dev/null >"$TMP/x0" 2>&1; rc=$?
 [ $rc = 2 ] && [ ! -e "$LX/uv-test.yaml" ] && grep -q "does not change LACT's settings file" "$TMP/x0" && ok "it shows the file and asks (no terminal, no --yes: nothing written)" || { bad "lact ask: exit $rc"; cat "$TMP/x0"; }
 S profile save-for-lact "uv found" --lact-name uv-test --yes >"$TMP/x1" 2>&1; rc=$?
-[ $rc = 0 ] && [ -f "$LX/uv-test.yaml" ] && grep -q '^  uv-test:$' "$LX/uv-test.yaml" && grep -q '^      1002:7550-1234:5678-0000:0c:00.0:$' "$LX/uv-test.yaml" \
+[ $rc = 0 ] && [ -f "$LX/uv-test.yaml" ] && grep -q "^  'uv-test':\$" "$LX/uv-test.yaml" && grep -q '^      1002:7550-1234:5678-0000:0c:00.0:$' "$LX/uv-test.yaml" \
     && grep -q '^        voltage_offset: -60$' "$LX/uv-test.yaml" && ! grep -q 'power_cap\|fan_control' "$LX/uv-test.yaml" \
     && ok "no LACT file: written, LACT's key for the card, only the profile's value (no power limit, no fan setting)" || { bad "lact write: exit $rc"; cat "$TMP/x1"; cat "$LX/uv-test.yaml"; }
 python3 -I -c 'import sys
 t = open(sys.argv[1]).read(); body = "\n".join(l for l in t.splitlines() if not l.startswith("#"))
-assert body.startswith("profiles:\n  uv-test:\n    gpus:\n") ' "$LX/uv-test.yaml" 2>/dev/null && ok "  ... the entry is a \"profiles:\" block under comments" || bad "  ... shape"
+assert body.startswith("profiles:\n  \x27uv-test\x27:\n    gpus:\n") ' "$LX/uv-test.yaml" 2>/dev/null && ok "  ... the entry is a \"profiles:\" block under comments" || bad "  ... shape"
 S profile save-for-lact "uv found" --lact-name uv-test --yes >"$TMP/x2" 2>&1; rc=$?
 [ $rc = 1 ] && grep -q "exists already" "$TMP/x2" && ok "the same file name again: refused, the first file kept" || { bad "lact twice: exit $rc"; cat "$TMP/x2"; }
 lact_cfg; cp "$R/etc/lact/config.yaml" "$TMP/lact.keep"
@@ -214,7 +215,7 @@ cmp -s "$R/etc/lact/config.yaml" "$TMP/lact.keep" && ok "LACT's settings file is
 ls "$XDG_DATA_HOME/srs/lact-backups"/config-*.yaml >/dev/null 2>&1 && ok "a copy of LACT's file was kept first (the LACT fingerprint)" || bad "no LACT backup"
 S profile save "too deep" --voltage-offset -150 --yes >/dev/null 2>&1
 S profile save-for-lact "too deep" --lact-name deep --yes >"$TMP/x5" 2>&1; rc=$?
-[ $rc = 1 ] && grep -q "would refuse these values" "$TMP/x5" && [ ! -e "$LX/deep.yaml" ] && ok "a value SRS's limits refuse (-150 mV, floor -110): not handed to LACT either" || { bad "lact deep: exit $rc"; cat "$TMP/x5"; }
+[ $rc = 1 ] && grep -q "SRS does not write these values into a LACT entry (below-floor)" "$TMP/x5" && [ ! -e "$LX/deep.yaml" ] && ok "a value SRS's limits refuse (-150 mV, floor -110): not handed to LACT either" || { bad "lact deep: exit $rc"; cat "$TMP/x5"; }
 S profile save-for-lact "uv found" --lact-name 'bad name' --yes >/dev/null 2>&1; [ $? = 2 ] && ok "a LACT name with a space: refused" || bad "lact bad name"
 chmod 000 "$R/etc/lact/config.yaml"
 S profile save-for-lact "uv found" --lact-name unread --yes >"$TMP/x6" 2>&1; rc=$?
@@ -443,6 +444,338 @@ sbx "startup off" startup off
 SRS_TEST_RUNENV_ROOT=$RE S startup run --delay 0 </dev/null >"$TMP/sb2" 2>&1; rc=$?
 [ $rc = 0 ] && grep -q "nothing is asked" "$TMP/sb2" && ok "Flatpak: startup run asks nothing (exit 0)" || { bad "Flatpak run: exit $rc"; cat "$TMP/sb2"; }
 [ -z "$(writes)" ] && ok "Flatpak: nothing reached the card" || bad "Flatpak: writes $(writes)"
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The phase 7 triple check (design 7.n): what three reviewers found without a test.
+: >"$WLOG"
+HERE=$(cd "$(dirname "$0")" && pwd)
+UEV=$TMP/uevents
+# a kernel device event, as the kernel sends it after amdgpu recovered a card (NUL written as |)
+reset_ev() { printf 'change@/devices/pci0000:00/0000:00:01.1/%s/drm/card0|ACTION=change|DEVPATH=/devices/pci0000:00/0000:00:01.1/%s/drm/card0|SUBSYSTEM=drm|WEDGED=%s|PID=4242|TASK=kwin_wayland\n' "${1:-$PCI}" "${1:-$PCI}" "${2:-none}" >>"$UEV"; }
+newboot() { svc_stop; : >"$UEV"; nb=$((nb + 1)); boot "0123abcd-0000-4000-8000-0000000000$nb"; svc_start "$@"; }   # a clean shutdown, a new boot (no old events)
+waitstate() { for i in $(seq 1 60); do [ "$(bootstate)" = "$1" ] && return 0; sleep 0.05; done; return 1; }
+raw() {   # raw REQUEST-JSON...: one line per answer: "ok CODE-or-OUTCOME"
+    python3 -I - "$SOCK" "$@" <<'PYEOF'
+import json, socket, sys
+for req in sys.argv[2:]:
+    s = socket.socket(socket.AF_UNIX); s.settimeout(30); s.connect(sys.argv[1]); s.sendall((req + "\n").encode())
+    b = b""
+    while not b.endswith(b"\n"):
+        c = s.recv(65536)
+        if not c: break
+        b += c
+    a = json.loads(b)
+    r = a.get("result") or {}
+    bp = r.get("boot_profile", "absent")
+    print(a["ok"], a.get("code") or r.get("outcome"), "bp=" + ("null" if bp is None else "absent" if bp == "absent" else "%s yours=%s" % (bp["name"], bp["yours"])))
+PYEOF
+}
+IDS='"pci":"0000:0c:00.0","vendor_id":"0x1002","device_id":"0x7550","subsystem_vendor_id":"0x1234","subsystem_device_id":"0x5678"'
+
+echo "== triple check: a GPU reset the kernel reports after the start-up apply turns the start-up profile off"
+fixture 0 0 1250 304
+S startup on "uv again" --yes >/dev/null 2>&1
+reset_ev "$PCI"; sleep 0.4
+[ "$(bootstate)" = on ] && ok "a reset in the boot it was only CHOSEN in (not applied): it stays on" || bad "reset after choosing turned it off"
+newboot
+S startup run --delay 0 >"$TMP/g1" 2>&1
+grep -q "^burner startup run: applied" "$TMP/g1" && [ "$(writes)" = "vo -60|c" ] && grep -q "^applied_boot = 0123abcd-0000-4000-8000-0000000000$nb$" "$STATE/boot-profile" \
+    && ok "applied; the record notes the boot it was applied in" || { bad "apply before the reset"; cat "$TMP/g1" "$STATE/boot-profile"; }
+reset_ev 0000:44:00.0; sleep 0.4
+[ "$(bootstate)" = on ] && ok "a reset of ANOTHER card: it stays on" || bad "another card's reset turned it off"
+reset_ev "$PCI"
+waitstate off && ok "the kernel reports a reset of ITS card after the apply: TURNED OFF" || { bad "the reset did not turn it off"; cat "$STATE/boot-profile"; }
+S startup status >"$TMP/g2" 2>&1
+has "$TMP/g2" "TURNED OFF" "  ... status says so"
+has "$TMP/g2" "the kernel reported a reset of the graphics card" "  ... and why"
+newboot; : >"$WLOG"
+S startup run --delay 0 >"$TMP/g3" 2>&1
+grep -q "^burner startup run: off" "$TMP/g3" && [ -z "$(writes)" ] && ok "after a CLEAN shutdown and a new boot: still off, nothing written (before: applied again at every boot)" || { bad "next boot after a reset"; cat "$TMP/g3"; }
+S startup on "uv again" </dev/null >"$TMP/g4" 2>&1
+has "$TMP/g4" "TURNED the start-up profile \"uv again\" OFF: the kernel reported a reset" "turning it on again shows first why the service turned it off"
+S startup on "uv again" --yes >/dev/null 2>&1
+newboot; S startup run --delay 0 >/dev/null 2>&1
+svc_stop; : >"$UEV"; svc_start   # the service restarted inside the boot: it still knows the profile was applied in it
+reset_ev "$PCI" rebind
+waitstate off && ok "after a restart of the service in that boot, a GPU that needs recovery (WEDGED=rebind): turned off too" || { bad "wedged after a restart"; cat "$STATE/boot-profile"; }
+sleep 0.5   # (the service writes nothing, and SRS asks for nothing, for a moment after a reset: 200 ms in this test)
+S startup on "uv again" --yes >"$TMP/g5" 2>&1 || { bad "turning it on again after the reset"; cat "$TMP/g5"; }
+
+echo "== triple check: two start-up requests at once, SIGTERM during an apply, a restart inside a boot"
+newboot FAKE_SYSFS_DELAY_MS=1500
+( raw '{"method":"apply_boot_profile"}' >"$TMP/k1" 2>&1 ) & K1=$!
+sleep 0.4
+raw '{"method":"apply_boot_profile"}' '{"method":"clear_boot_profile"}' "{\"method\":\"set_boot_profile\",$IDS,\"name\":\"x\",\"voltage_offset_mv\":-50}" >"$TMP/k2" 2>&1
+wait $K1
+# (the made-up driver holds its lock while it "writes", so a request may also be let in only after the apply: then it is
+#  answered "already" / done in order. Never a second "applied", never a second set of writes)
+grep -q "^True applied" "$TMP/k1" && sed -n 1p "$TMP/k2" | grep -q "^False busy\|^True already" && ! grep -q "applied" "$TMP/k2" && [ "$(writes)" = "vo -60|c" ] \
+    && ok "two applies at once: one is answered \"applied\", the other \"busy\" (or \"already\"); exactly one vo -60, c" || { bad "concurrent requests: writes $(writes)"; cat "$TMP/k1" "$TMP/k2"; }
+raw '{"method":"status"}' >"$TMP/k3" 2>&1
+python3 -I - "$SOCK" >"$TMP/k4" 2>&1 <<'PYEOF'
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall(b'{"method":"clear_boot_profile"}\n')
+a = json.loads(s.makefile().readline()); print(a["ok"], a["result"]["outcome"])
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+s.sendall(b'{"method":"set_boot_profile","pci":"0000:0c:00.0","vendor_id":"0x1002","device_id":"0x7550","subsystem_vendor_id":"0x1234","subsystem_device_id":"0x5678","name":"uv again","voltage_offset_mv":-60}\n')
+a = json.loads(s.makefile().readline()); print(a["ok"], a["result"]["outcome"], a["result"]["boot_profile"]["yours"])
+PYEOF
+grep -qx "True cleared" "$TMP/k4" && grep -qx "True set True" "$TMP/k4" && ok "the answer of set_boot_profile says the record is the asker's (\"yours\": true)" || { bad "set answer"; cat "$TMP/k4"; }
+newboot FAKE_SYSFS_DELAY_MS=4000
+S startup run --delay 0 >"$TMP/k5" 2>&1 & HP=$!
+for i in $(seq 1 100); do grep -q "^applying = 0123" "$STATE/boot-profile" 2>/dev/null && break; sleep 0.05; done
+kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; DPID=; wait $HP
+grep -q "^burner startup run: applied" "$TMP/k5" && grep -q '^applying = -$' "$STATE/boot-profile" && grep -q "clean = 1" "$STATE/tuned" && [ "$(writes)" = "vo -60|c" ] \
+    && ok "SIGTERM during an apply: the change is finished and answered, \"applying\" is cleared, the stop is noted as clean" || { bad "SIGTERM during an apply: writes $(writes)"; cat "$TMP/k5" "$STATE/boot-profile" "$STATE/tuned"; }
+: >"$UEV"; svc_start   # the same boot: a restart of the service
+S startup run --delay 0 >"$TMP/k6" 2>&1
+grep -q "already" "$TMP/k6" && grep -q "clean = 0" "$STATE/tuned" && [ -z "$(writes)" ] && ok "a restart inside the boot: \"already\", and the note says not clean again (clean = 0)" || { bad "restart inside a boot"; cat "$TMP/k6" "$STATE/tuned"; }
+
+echo "== triple check: a state folder that cannot be written (the unclean-shutdown guard would be blind)"
+newboot
+chmod 500 "$STATE"
+S startup run --delay 0 >"$TMP/w1" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "^burner startup run: skipped" "$TMP/w1" && grep -q "state-unwritable\|state folder" "$TMP/w1" && [ -z "$(writes)" ] && ok "the start-up apply: skipped (the state folder cannot be written), nothing written" || { bad "run with a read-only state: exit $rc, writes $(writes)"; cat "$TMP/w1"; }
+S apply --voltage-offset -20 --yes >"$TMP/w2" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "state folder" "$TMP/w2" && [ -z "$(writes)" ] && [ ! -e "$STATE/tuned" ] && ok "a change by hand while a start-up profile is ON: refused (state-unwritable), nothing written (before: written, guard blind)" || { bad "apply with a read-only state: exit $rc, writes $(writes)"; cat "$TMP/w2"; }
+S restore stock --yes >"$TMP/w3" 2>&1; rc=$?
+[ $rc = 0 ] && writes | grep -q "^r|c" && ok "  ... \"Go back to factory settings\" still works" || { bad "restore stock with a read-only state: exit $rc, writes $(writes)"; cat "$TMP/w3"; }
+chmod 700 "$STATE"; : >"$WLOG"
+S startup off >/dev/null 2>&1
+rm -f "$STATE/tuned"; chmod 500 "$STATE"
+S apply --voltage-offset -20 --yes >"$TMP/w4" 2>&1; rc=$?
+[ $rc = 0 ] && [ "$(writes)" = "vo -20|c" ] && ok "  ... with NO start-up profile kept there is nothing to guard: the change goes ahead as before" || { bad "apply without a start-up profile: exit $rc, writes $(writes)"; cat "$TMP/w4"; }
+chmod 700 "$STATE"
+fixture 0 0 1250 304
+S startup on "uv again" --yes >/dev/null 2>&1
+newboot; S startup run --delay 0 >/dev/null 2>&1; svc_kill   # applied, then the PC "went down without shutting down"
+nb=$((nb + 1)); boot "0123abcd-0000-4000-8000-0000000000$nb"; : >"$UEV"
+chmod 500 "$STATE"; svc_start; : >"$WLOG"
+S startup run --delay 0 >"$TMP/w5" 2>&1
+[ -z "$(writes)" ] && ! grep -q "^burner startup run: applied" "$TMP/w5" && ok "an unclean shutdown found while the state folder cannot be written: nothing is applied in that start" || { bad "unclean + read-only state: writes $(writes)"; cat "$TMP/w5"; }
+svc_stop; chmod 700 "$STATE"
+nb=$((nb + 1)); boot "0123abcd-0000-4000-8000-0000000000$nb"; svc_start
+[ "$(bootstate)" = off ] && ok "  ... and the turn-off is not lost: at the next start (folder writable again) the record on disk is off" || { bad "the turn-off was lost"; cat "$STATE/boot-profile"; ls -l "$STATE"; tail -5 "$TMP/burnerd.log"; }
+
+echo "== triple check: a record below the suggested floor is never applied (tested again at the apply)"
+S startup on "uv again" --yes >/dev/null 2>&1
+newboot; svc_stop
+sed -i 's/^vo = .*/vo = -120/' "$STATE/boot-profile"
+svc_start
+raw '{"method":"apply_boot_profile"}' >"$TMP/f1" 2>&1
+grep -q "^True off" "$TMP/f1" && [ -z "$(writes)" ] && [ "$(bootstate)" = off ] && grep -q "not one a start-up profile may hold" "$STATE/boot-profile" && ok "a record with -120 mV (root's file, edited): off, nothing written" || { bad "record below the floor: writes $(writes)"; cat "$TMP/f1" "$STATE/boot-profile"; }
+S startup off >/dev/null 2>&1
+
+echo "== triple check: another user's start-up profile; srs-burnerd --remove --user while the service runs"
+svc_stop; ME=$(id -u)
+printf 'allowed_uids = %s, 4242\nagreement = 1\n' "$ME" >"$CONF"
+rec() { printf '# x\nuid = %s\npci = %s\nids = 1002 7550 1234 5678\nname = mine\nvo = -60\nsclk = -\nmclk = -\npower = -\nstate = on\nwhy = -\ndone_boot = -\napplied_boot = -\napplying = -\nlast = -\nset_at = 1764000000\n' "$ME" "$PCI" >"$STATE/boot-profile"; chmod 600 "$STATE/boot-profile"; }
+rec
+: >"$UEV"; svc_start SRS_BURNERD_TEST_PEER_UID=4242
+raw '{"method":"status"}' "{\"method\":\"set_boot_profile\",$IDS,\"name\":\"theirs\",\"voltage_offset_mv\":-50}" '{"method":"clear_boot_profile"}' '{"method":"apply_boot_profile"}' >"$TMP/v1" 2>&1
+[ "$(grep -c '^False not-yours' "$TMP/v1")" = 3 ] && [ -z "$(writes)" ] && grep -q "^vo = -60$" "$STATE/boot-profile" && ok "another allowed user cannot replace, remove or trigger it (not-yours three times), nothing written" || { bad "another user's record"; cat "$TMP/v1"; }
+SRS_BURNERD_CONFIG=$CONF SRS_BURNERD_STATE=$STATE SRS_BURNERD_SYSTEMCTL=$HERE/fake-systemctl.sh FAKE_SYSTEMCTL_LOG=$TMP/sc.log FAKE_SYSTEMCTL_DIR=$TMP/nonexistent \
+    "$BD" --remove --user "$(id -un)" >"$TMP/v2" 2>&1; rc=$?
+[ $rc = 0 ] && [ ! -e "$STATE/boot-profile" ] && grep -q "^allowed_uids = 4242" "$CONF" && ok "--remove --user: the user is off the list and their record file is gone" || { bad "--remove --user: exit $rc"; cat "$TMP/v2" "$CONF"; }
+raw '{"method":"status"}' "{\"method\":\"set_boot_profile\",$IDS,\"name\":\"theirs\",\"voltage_offset_mv\":-50}" >"$TMP/v3" 2>&1
+sed -n 1p "$TMP/v3" | grep -q "bp=null" && sed -n 2p "$TMP/v3" | grep -q "^True set bp=theirs yours=True" && grep -q "^uid = 4242$" "$STATE/boot-profile" \
+    && ok "the RUNNING service has dropped it too: status shows none, and the other user can choose their own (before: not-yours until a restart)" || { bad "the running service kept the removed record"; cat "$TMP/v3"; }
+raw '{"method":"clear_boot_profile"}' >/dev/null 2>&1
+svc_stop; printf 'allowed_uids = %s, 4242\nagreement = 1\n' "$ME" >"$CONF"; rec; : >"$UEV"; svc_start SRS_BURNERD_TEST_PEER_UID=4242
+printf 'allowed_uids = 4242\nagreement = 1\n' >"$CONF"   # the user taken off the list by hand: the record file is still there
+raw '{"method":"status"}' >"$TMP/v4" 2>&1
+grep -q "bp=null" "$TMP/v4" && [ ! -e "$STATE/boot-profile" ] && grep -q "may no longer use this service" "$TMP/burnerd.log" && ok "a record whose user is no longer on the list is nobody's: dropped (memory and file), said in the log" || { bad "orphan record"; cat "$TMP/v4"; }
+svc_stop
+printf 'allowed_uids = %s\nagreement = 1\n' "$ME" >"$CONF"
+newboot
+
+echo "== triple check: the [START-UP] mark compares the values; --replace and rename of the start-up profile"
+S startup on "uv again" --yes >/dev/null 2>&1
+S profile rename "uv again" "typed 250W" >"$TMP/m1" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "exists already" "$TMP/m1" && [ "$(bootstate)" = on ] && [ -f "$AS" ] && ok "a rename onto a name that exists: refused BEFORE the start-up profile is turned off (it stays on)" || { bad "rename clash: exit $rc"; cat "$TMP/m1"; }
+S profile rename "uv again" "uv renamed" >"$TMP/m2" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "was your start-up profile: it is turned off now" "$TMP/m2" && [ ! -e "$STATE/boot-profile" ] && [ ! -e "$AS" ] && [ -f "$P/uv-renamed.json" ] \
+    && ok "renaming the start-up profile on the command line: turned off first (no record, no autostart entry)" || { bad "rename of the start-up profile: exit $rc"; cat "$TMP/m2"; }
+S profile rename "uv renamed" "uv again" >/dev/null 2>&1
+S startup on "uv again" --yes >/dev/null 2>&1
+S profile save "uv again" --replace --voltage-offset -100 --yes >"$TMP/m3" 2>&1; rc=$?
+S profile list >"$TMP/m4" 2>&1
+[ $rc = 0 ] && grep -q "was your start-up profile: it is turned off now" "$TMP/m3" && [ ! -e "$STATE/boot-profile" ] && [ ! -e "$AS" ] && ! grep -q "START-UP" "$TMP/m4" \
+    && ok "save --replace over the start-up profile: start-up is turned off first (before: [START-UP] beside values the service does not apply)" || { bad "--replace of the start-up profile: exit $rc"; cat "$TMP/m3" "$TMP/m4"; }
+S profile delete "uv again" --yes >/dev/null 2>&1
+S profile import-result undervolt-20261125-101010-x --name "uv again" --yes >/dev/null 2>&1
+S startup on "uv again" --yes >/dev/null 2>&1
+python3 -I - "$P/uv-again.json" <<'PYEOF'
+import json, sys
+d = json.load(open(sys.argv[1])); d["values"] = {"voltage_offset_mv": -50}; json.dump(d, open(sys.argv[1], "w"))
+PYEOF
+S profile list >"$TMP/m5" 2>&1; S profile show "uv again" --json >"$TMP/m6" 2>&1
+grep -A1 "^uv again" "$TMP/m5" | grep -q "START-UP profile of this name has OTHER values" && ! grep -q "\[START-UP\]" "$TMP/m5" && js "$TMP/m6" 'd["startup"].startswith("no - but") and "-60 mV" in d["startup"]' \
+    && ok "a file edited by hand after it was chosen: NOT marked [START-UP]; it says the service keeps other values (-60 mV)" || { bad "the mark by values"; cat "$TMP/m5" "$TMP/m6"; }
+S profile delete "uv again" --yes >"$TMP/m7" 2>&1
+grep -q "was your start-up profile" "$TMP/m7" && [ ! -e "$STATE/boot-profile" ] && ok "  ... deleting it still turns the start-up profile off (matched by name, not by the values)" || { bad "delete after a hand edit"; cat "$TMP/m7"; }
+S profile import-result undervolt-20261125-101010-x --name "uv again" --yes >/dev/null 2>&1
+
+echo "== triple check: burner startup run asks again while the service is not there yet"
+svc_stop
+t0=$(date +%s)
+SRS_TEST_STARTUP_WAIT_S=2 S startup run --delay 0 >"$TMP/q1" 2>&1; rc=$?
+t1=$(date +%s)
+[ $rc = 1 ] && grep -q "also after asking again for about 2 s" "$TMP/q1" && [ $((t1 - t0)) -ge 2 ] && ok "no service at all: asked again for the whole wait, then exit 1 with the reason (before: one read of 0.8 s)" || { bad "run without a service: exit $rc after $((t1 - t0)) s"; cat "$TMP/q1"; }
+python3 -I - "$SOCK" <<'PYEOF' &
+import os, socket, sys, time
+try: os.unlink(sys.argv[1])
+except OSError: pass
+s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(8); s.settimeout(6)
+end = time.time() + 5
+keep = []
+while time.time() < end:
+    try: keep.append(s.accept()[0])     # accepts and never answers
+    except OSError: break
+PYEOF
+LP=$!
+for i in $(seq 1 40); do [ -S "$SOCK" ] && break; sleep 0.05; done
+t0=$(date +%s)
+SRS_TEST_STARTUP_WAIT_S=3 S startup run --delay 0 >"$TMP/q2" 2>&1; rc=$?
+t1=$(date +%s)
+kill $LP 2>/dev/null; wait $LP 2>/dev/null; rm -f "$SOCK"
+[ $rc = 1 ] && grep -q "asking again" "$TMP/q2" && [ $((t1 - t0)) -ge 3 ] && ok "a socket that accepts but does not answer: asked again, then exit 1" || { bad "run against a silent socket: exit $rc after $((t1 - t0)) s"; cat "$TMP/q2"; }
+S startup on "uv again" --yes >/dev/null 2>&1 && bad "startup on worked without a service" || true
+nb=$((nb + 1)); boot "0123abcd-0000-4000-8000-0000000000$nb"; : >"$UEV"; svc_start
+S startup on "uv again" --yes >/dev/null 2>&1
+svc_stop; nb=$((nb + 1)); boot "0123abcd-0000-4000-8000-0000000000$nb"
+SRS_TEST_STARTUP_WAIT_S=20 S startup run --delay 0 >"$TMP/q3" 2>&1 & HP=$!
+sleep 1.2
+svc_start   # the service comes up late (a slow socket start at login)
+wait $HP; rc=$?
+[ $rc = 0 ] && grep -q "^burner startup run: applied" "$TMP/q3" && [ "$(writes)" = "vo -60|c" ] && ok "a service that comes up 1.2 s late: asked again, applied (before: silently not applied until the next login)" || { bad "late service: exit $rc, writes $(writes)"; cat "$TMP/q3"; }
+
+echo "== triple check: on a PC where LACT runs or is set to start, the start-up profile is skipped every time - said"
+mkdir -p "$R/etc/systemd/system/multi-user.target.wants"; ln -s /nonexistent/lactd.service "$R/etc/systemd/system/multi-user.target.wants/lactd.service"
+S startup on "uv again" --yes >"$TMP/y1" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "^BUT: LACT is set to start with the system on this PC: SRS's GPU service SKIPS the start-up profile every time" "$TMP/y1" && ok "startup on with LACT set to start: done, BUT it says it is skipped every time (and to use Save for LACT)" || { bad "LACT note after Done: exit $rc"; cat "$TMP/y1"; }
+S startup status >"$TMP/y2" 2>&1
+has "$TMP/y2" "Note       LACT is set to start" "  ... status says so too"
+has "$TMP/y2" "skipped while LACT runs or is set to start" "  ... the short line names both (runs, or is set to start)"
+rm -rf "$R/etc/systemd"
+S startup on "uv again" --yes >"$TMP/y3" 2>&1
+hasnt "$TMP/y3" "BUT: LACT" "without LACT: no such note"
+
+echo "== triple check: a checked profile's warning says how it was checked, not \"not checked\""
+S profile apply "uv again" </dev/null >"$TMP/z1" 2>&1
+has "$TMP/z1" "From a checked profile. Checked: SRS GPU Burnin (vulkan)" "profile apply of a checked profile: the warning says how it was checked"
+hasnt "$TMP/z1" "has not been checked on your card" "  ... and no longer \"This value has not been checked on your card\""
+S profile apply "typed 250W" </dev/null >"$TMP/z2" 2>&1
+has "$TMP/z2" "has not been checked on your card" "an unchecked profile: still \"not checked\""
+S apply --sclk-offset 100 </dev/null 2>&1 | tr -s '\n ' ' ' >"$TMP/z3"
+has "$TMP/z3" "the card then starts at factory settings, unless you chose a start-up profile (it is applied again after login)" "a warning's \"To undo\" names the start-up profile (a power-off does not undo it)"
+tr -s '\n ' ' ' <"$TMP/z1" >"$TMP/z4"
+has "$TMP/z4" "(a start-up profile, if you chose one, is turned off after that)" "  ... and the voltage warning's too (hold the power button)"
+
+echo "== triple check: Save for LACT tests every value as if LACT did not run - also while LACT runs"
+fixture 0 0 1250 304; lact_cfg; lact_run
+rm -rf "$LX"
+S profile save-for-lact "uv again" --lact-name run-ok --yes >"$TMP/L1" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "^        voltage_offset: -60$" "$LX/run-ok.yaml" && ok "LACT running, a good profile (-60 mV): written" || { bad "export while LACT runs: exit $rc"; cat "$TMP/L1"; }
+grep -q "SRS tested these values against this card's ranges and SRS's own limits" "$LX/run-ok.yaml" && ! grep -q "allow these values" "$LX/run-ok.yaml" && grep -q "Not yet tried with a real LACT" "$LX/run-ok.yaml" \
+    && ok "  ... the file's comment says what was tested (and that a real LACT was not tried)" || { bad "the file's comment"; cat "$LX/run-ok.yaml"; }
+S profile save "deep 300" --voltage-offset -300 --yes >/dev/null 2>&1
+S profile save "over 50" --voltage-offset -10 --yes >/dev/null 2>&1
+python3 -I - "$P/over-50.json" <<'PYEOF'
+import json, sys
+d = json.load(open(sys.argv[1])); d["values"] = {"voltage_offset_mv": 50}; json.dump(d, open(sys.argv[1], "w"))
+PYEOF
+S profile save "watts 100000" --power-limit 100000 --yes >/dev/null 2>&1
+S profile save "clock 600" --sclk-offset 600 --yes >/dev/null 2>&1
+S profile save "clock 400" --sclk-offset 400 --yes >/dev/null 2>&1
+lx() {   # lx PROFILE CODE WHAT: with made-up LACT running, the export must be refused with that code and write nothing
+    S profile save-for-lact "$1" --lact-name "x-$2" --yes >"$TMP/Lx" 2>&1; rc=$?
+    [ $rc = 1 ] && grep -q "SRS does not write these values into a LACT entry ($2)" "$TMP/Lx" && [ ! -e "$LX/x-$2.yaml" ] && ok "LACT running, $3: refused ($2), nothing written" || { bad "export of $1: exit $rc"; cat "$TMP/Lx"; }
+}
+lx "deep 300" out-of-range "-300 mV (outside the card's range)"
+lx "too deep" below-floor "-150 mV (below SRS's floor; before: written, with \"SRS's limits allow these values\")"
+lx "over 50" out-of-range "+50 mV (a raised voltage)"
+lx "watts 100000" out-of-range "100000 W"
+lx "power 330" needs-confirmation "330 W (above the 304 W factory limit: never more power; before: written after a plain yes)"
+has "$TMP/Lx" "SRS never hands another program more power than" "  ... and it says why"
+lx "clock 600" needs-confirmation "+600 MHz (above the suggested limit of +500)"
+S profile save-for-lact "clock 400" --lact-name clk-ok --yes >/dev/null 2>&1 && grep -q "^          0: 400$" "$LX/clk-ok.yaml" && ok "  ... +400 MHz (at or below the suggested limit): written" || bad "export of +400 MHz"
+printf 'suspended\n' >"$D0/power/runtime_status"
+lx "uv again" asleep "the card asleep (its ranges cannot be read)"
+printf 'active\n' >"$D0/power/runtime_status"
+fixture 0 1100 1250 304; lact_cfg; lact_run   # a core clock offset outside the range sits in the card's table (LACT's, say)
+S profile save-for-lact "uv again" --lact-name foreign-ok --yes >"$TMP/L2" 2>&1; rc=$?
+[ $rc = 0 ] && [ -f "$LX/foreign-ok.yaml" ] && ok "a value of another program in the card's table next to the profile's own: the profile's values passed, so it is written" || { bad "export with a foreign value: exit $rc"; cat "$TMP/L2"; }
+fixture 0 0 1250 304; lact_cfg
+for n in true null 123; do
+    S profile save-for-lact "uv again" --lact-name $n --yes >/dev/null 2>&1; rc=$?
+    [ $rc = 0 ] && grep -q "^  '$n':\$" "$LX/$n.yaml" || bad "LACT name $n: exit $rc"
+done
+ok "LACT names YAML would read as true, null or a number are written in quotes"
+python3 -I -c 'import sys
+n = "n" * 64
+open(sys.argv[1], "a").write("".join("  p%03d:\n    gpus: {}\n" % i for i in range(150)).join(["profiles:\n", "  %s:\n    gpus: {}\n" % n]))' "$TMP/many.yaml"
+{ printf 'version: 5\ndaemon:\n  log_level: info\n'; cat "$TMP/many.yaml"; } >"$R/etc/lact/config.yaml"
+for n in p149 $(printf 'n%.0s' $(seq 1 64)); do
+    S profile save-for-lact "uv again" --lact-name $n --yes >"$TMP/L3" 2>&1; rc=$?
+    [ $rc = 1 ] && grep -q "LACT already has a profile named" "$TMP/L3" || { bad "LACT's ${#n}-character name $n not found: exit $rc"; cat "$TMP/L3"; }
+done
+ok "LACT's 150th profile name and a 64-character name are found: refused (before: only the first 64 names, cut to 63 characters)"
+printf 'version: 5\r\ndaemon:\r\n  x: 1\r\nprofiles:\r\n  Game:\r\n    gpus: {}\r\n' >"$R/etc/lact/config.yaml"
+S profile save-for-lact "uv again" --lact-name Game --yes >"$TMP/L4" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "not written the way LACT writes" "$TMP/L4" && [ ! -e "$LX/Game.yaml" ] && ok "LACT's file with Windows line ends: SRS cannot tell the names - refused, nothing written (before: \"Game\" written despite the clash)" || { bad "CRLF: exit $rc"; cat "$TMP/L4"; }
+printf 'version: 5\ndaemon:\n  x: 1\nprofiles: {Game: {gpus: {}}}\n' >"$R/etc/lact/config.yaml"
+S profile save-for-lact "uv again" --lact-name Game --yes >"$TMP/L5" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "not written the way LACT writes" "$TMP/L5" && [ ! -e "$LX/Game.yaml" ] && ok "LACT's file with flow-style profiles: refused too" || { bad "flow style: exit $rc"; cat "$TMP/L5"; }
+rm -rf "$R/etc/lact"; lact_stop
+ln -s "$TMP/elsewhere.yaml" "$LX/link.yaml"
+S profile save-for-lact "uv again" --lact-name link --yes >"$TMP/L6" 2>&1; rc=$?
+[ $rc = 1 ] && [ ! -e "$TMP/elsewhere.yaml" ] && ok "a symbolic link where the new file would go: refused, nothing written through it" || { bad "symlink as the export file: exit $rc"; cat "$TMP/L6"; }
+rm -f "$LX/link.yaml"
+
+echo "== triple check: Tux Burner profiles of another card model, with a raised voltage, with fractions"
+TB2=$TMP/tb2; mkdir -p "$TB2"
+tbf() { printf '{"format_version": 1, "profile_id": "%s", "profile_source": "auto-uv-final", "gpu_identity": {"name": "%s", "pci_bus_id": "0000:0c:00.0"%s}, "amd": {"voltage_offset_mv": %s, "sclk_offset_mhz": 0}}\n' "$1" "$2" "$3" "$4" >"$TB2/auto-uv-profile-$1.json"; }
+tbf othermodel "Radeon RX 7900 XTX" ', "pci_device_id": "0x744c1002"' -100
+tbf othershort "Radeon RX 7900 XTX" ', "pci_device_id": "0x744c"' -100
+tbf noid "Made-Up" '' -40
+tbf positive "Made-Up" ', "pci_device_id": "0x75501002"' 50
+tbf fraction "AMD Navi 48 [Radeon RX 9070/9070 XT/9070 GRE]" ', "pci_device_id": "0x75501002"' -50.9
+S profile import-tux-burner --dir "$TB2" --yes >"$TMP/T1" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "Imported 1 profile" "$TMP/T1" && [ ! -e "$P/tb-othermodel.json" ] && [ ! -e "$P/tb-othershort.json" ] && [ ! -e "$P/tb-noid.json" ] && [ ! -e "$P/tb-positive.json" ] \
+    && ok "only the profile made for this card model is imported" || { bad "tux import of other models: exit $rc"; cat "$TMP/T1"; ls "$P"; }
+has "$TMP/T1" "auto-uv-profile-othermodel.json: it was made for another card model (\"Radeon RX 7900 XTX\", PCI id 1002:744c; the card at that address now is 1002:7550) - skipped" "  ... another model at the card's address: skipped, with both ids (before: bound to the present card)"
+has "$TMP/T1" "auto-uv-profile-noid.json: it does not say which card model it was made for" "  ... a file that does not name its card model: skipped"
+has "$TMP/T1" "auto-uv-profile-positive.json: its voltage offset is positive (+50 mV, a raised voltage)" "  ... a raised voltage: skipped (before: it became a profile)"
+js "$P/tb-fraction.json" 'd["values"] == {"voltage_offset_mv": -50} and d["card"]["device_id"] == "0x7550" and d["card"]["subsystem_device_id"] == "0x5678"' \
+    && ok "  ... -50.9 mV is cut toward 0 to -50 (before: rounded deeper, to -51); the card's name differing from SRS's does not matter" || { bad "fraction"; cat "$P/tb-fraction.json"; }
+
+echo "== triple check: folders that cannot be written, symbolic links, more than 200 profiles, odd files"
+S startup off >/dev/null 2>&1
+mkdir -p "$XDG_CONFIG_HOME/autostart"; chmod 500 "$XDG_CONFIG_HOME/autostart"
+S startup on "uv again" --yes >"$TMP/A1" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "autostart entry could not be written" "$TMP/A1" && [ ! -e "$STATE/boot-profile" ] && ok "an autostart folder that cannot be written: exit 1, and the service was told to forget the profile again" || { bad "read-only autostart folder: exit $rc"; cat "$TMP/A1"; }
+chmod 700 "$XDG_CONFIG_HOME/autostart"
+ln -s "$TMP/elsewhere.desktop" "$AS"
+S startup on "uv again" --yes >"$TMP/A2" 2>&1; rc=$?
+[ $rc = 1 ] && [ ! -e "$TMP/elsewhere.desktop" ] && [ ! -e "$STATE/boot-profile" ] && ok "a symbolic link as the autostart entry: not written through, nothing kept" || { bad "symlink as the autostart entry: exit $rc"; cat "$TMP/A2"; }
+rm -f "$AS"
+S startup on "uv again" --yes >/dev/null 2>&1
+grep -q "^Exec=.* burner startup run --delay 30$" "$AS" && ! grep -q "X-GNOME-Autostart-Delay" "$AS" && ok "the autostart entry has ONE delay (run --delay 30), no second one for GNOME" || { bad "the autostart entry's delay"; cat "$AS"; }
+S startup off >/dev/null 2>&1
+python3 -I - "$P" <<'PYEOF'
+import json, os, sys
+d = json.load(open(os.path.join(sys.argv[1], "uv-again.json")))
+for i in range(203):
+    d["name"] = "bulk %03d" % i
+    f = os.path.join(sys.argv[1], "bulk-%03d.json" % i)
+    json.dump(d, open(f, "w")); os.chmod(f, 0o600)
+PYEOF
+ln -s "$P/uv-again.json" "$P/alink.json"; mkfifo "$P/afifo.json"; cp "$P/uv-again.json" "$P/wrong-name.json"
+timeout 20 "$BIN" burner profile list >"$TMP/B1" 2>"$TMP/B1e"; rc=$?
+[ $rc = 0 ] && grep -q "more profile files\? in that folder w\(as\|ere\) not read: SRS lists at most 200 profiles" "$TMP/B1e" && ok "more than 200 profile files: the first 200 are listed and it SAYS how many were not read (before: silently left out)" || { bad "list of many: exit $rc"; cat "$TMP/B1e"; }
+grep -q "could not be read as a profile" "$TMP/B1e" && ok "a symbolic link, a FIFO and a copied file under another name in the folder: no hang, counted as not readable" || { bad "odd files"; cat "$TMP/B1e"; }
+rm -f "$P"/bulk-*.json "$P/alink.json" "$P/afifo.json" "$P/wrong-name.json"
 
 svc_stop
 grep -q "AddressSanitizer\|runtime error" "$TMP/burnerd.log" && { bad "the service's test build reported a sanitizer error"; grep -m3 "AddressSanitizer\|runtime error" "$TMP/burnerd.log"; } || ok "no sanitizer report from the service"
