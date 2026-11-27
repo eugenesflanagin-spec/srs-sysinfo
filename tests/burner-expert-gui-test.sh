@@ -122,6 +122,7 @@ gui off gputune
 L=$TMP/gui-off.log
 sect "$L" 1 >"$TMP/o1"
 has "$TMP/o1" "  row: hidden" "off: the Expert pages row is not shown"
+has "$TMP/o1" "  first-row: [Try a setting] [Undervolt] [Overclock] [Efficiency] [VRAM speed] [Profiles] [Report]" "off: the first row as before"
 has "$TMP/o1" "  visible: tune" "off: the tab opens on Try a setting"
 sect "$L" 3 >"$TMP/o3"
 has "$TMP/o3" "  visible: tune" "off: a switch to the VRM page (as Find or --gui-open would) bounces back to Try a setting"
@@ -176,6 +177,7 @@ has "$TMP/v1" "  row-button vrm: Power stages (VRM)" "  ... Power stages (VRM)"
 has "$TMP/v1" "  row-button clock-limits: Clock floor / ceiling" "  ... Clock floor / ceiling"
 has "$TMP/v1" "  row-button power-details: Driver power details" "  ... Driver power details"
 has "$TMP/v1" "  warnings: 0" "  ... no warning on Try a setting"
+has "$TMP/v1" "  first-row: [Try a setting] [Undervolt] [Overclock] [Efficiency] [VRAM speed] [Profiles] [Report]" "the first row: its seven pages only (no empty buttons for the expert pages)"
 w=$(sed -n 's/^window width: \([0-9]*\) (smallest \([0-9]*\), natural [0-9]*)$/\1 \2/p' "$TMP/v1" | tail -1)
 w0=$(sed -n 's/^window width: [0-9]* (smallest \([0-9]*\), natural [0-9]*)$/\1/p' "$TMP/gui-off.log" | head -1)
 [ -n "$w0" ] && [ "${w#* }" = "$w0" ] && ok "  ... the second row makes the window no wider (smallest $w0 pixels with and without it)" || echo "        (smallest width without the row: ${w0:-?}, with it: ${w#* })"

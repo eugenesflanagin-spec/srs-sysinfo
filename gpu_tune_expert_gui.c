@@ -36,7 +36,7 @@ static const char *const xp_tip[XP_N] = {
     "of the firmware's readings. Read only; a sleeping card is not woken." };
 
 typedef struct {
-    GtkWidget *stack, *row, *b[XP_N];
+    GtkWidget *stack, *row, *b[XP_N], *switcher;
     GtkWidget *page[XP_N], *tv[XP_N];
     GtkWidget *vrm_body, *vrm_veil;
     int ack;                /* the warning was answered with OK on THIS visit of the VRM page */
@@ -412,6 +412,19 @@ GtkWidget *gtune_expert_new(GtkWidget *stack)
     return E->row;
 }
 
+/* the first row (the stack's own switcher) has a button for every page of the stack; the expert pages have no title, and
+   their empty buttons must stay hidden - also through the tab's show_all */
+void gtune_expert_switcher(GtkWidget *ss)
+{
+    GList *l = gtk_container_get_children(GTK_CONTAINER(ss)), *i;
+    for (i = l; i; i = i->next) {
+        GtkWidget *b = i->data, *c = GTK_IS_BIN(b) ? gtk_bin_get_child(GTK_BIN(b)) : NULL;
+        if (!c || (GTK_IS_LABEL(c) && !*gtk_label_get_text(GTK_LABEL(c)))) { gtk_widget_hide(b); gtk_widget_set_no_show_all(b, TRUE); }
+    }
+    g_list_free(l);
+    if (g_ex && g_ex->len) ((ex *)g_ptr_array_index(g_ex, g_ex->len - 1))->switcher = ss;
+}
+
 int gtune_expert_go(const char *page)
 {
     ex *E;
@@ -445,7 +458,7 @@ int gtune_expert_enable(GtkWindow *parent)
     gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_CANCEL);
     gtk_widget_set_can_default(cancel, TRUE);
     gtk_widget_grab_default(cancel);
-    gtk_window_set_default_size(GTK_WINDOW(d), 760, 620);
+    gtk_window_set_default_size(GTK_WINDOW(d), 760, 700);
     ca = gtk_dialog_get_content_area(GTK_DIALOG(d));
     sw = gtk_scrolled_window_new(NULL, NULL);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
@@ -566,6 +579,16 @@ static void tdump(ex *E)
     fprintf(g_tlog, "state:\n  visible: %s\n  expert-on: %d\n  row: %s\n", n ? n : "?", gtune_expert_on(), gtk_widget_get_visible(E->row) ? "shown" : "hidden");
     for (i = 0; i < XP_N; i++) fprintf(g_tlog, "  row-button %s: %s%s\n", xp_name[i], gtk_button_get_label(GTK_BUTTON(E->b[i])),
                                        gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(E->b[i])) ? " [chosen]" : "");
+    if (E->switcher) {   /* the first row: the buttons shown */
+        GList *l = gtk_container_get_children(GTK_CONTAINER(E->switcher)), *j;
+        fprintf(g_tlog, "  first-row:");
+        for (j = l; j; j = j->next) {
+            GtkWidget *b = j->data, *c = GTK_IS_BIN(b) ? gtk_bin_get_child(GTK_BIN(b)) : NULL;
+            if (gtk_widget_get_visible(b)) fprintf(g_tlog, " [%s]", c && GTK_IS_LABEL(c) ? gtk_label_get_text(GTK_LABEL(c)) : "");
+        }
+        fprintf(g_tlog, "\n");
+        g_list_free(l);
+    }
     fprintf(g_tlog, "  vrm: mapped=%d body=%s veil=%s ack=%d pending=%d\n  warnings: %d\n  dialog: %s\n", gtk_widget_get_mapped(E->page[XP_VRM]),
             gtk_widget_get_visible(E->vrm_body) ? "shown" : "hidden", gtk_widget_get_visible(E->vrm_veil) ? "shown" : "hidden", E->ack, E->pending,
             g_warn_n, g_dlg ? gtk_window_get_title(GTK_WINDOW(g_dlg)) : "none");

@@ -7377,6 +7377,7 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
             gtk_stack_add_titled(GTK_STACK(st), sw, "report", "Report");
             xrow = gtune_expert_new(st);   /* 3.0: the expert pages' own second row (hidden unless Options > Show expert GPU pages) */
             gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(ss), GTK_STACK(st));
+            gtune_expert_switcher(ss);     /* (their pages have no title: no empty buttons on the first row) */
             gtk_style_context_add_class(gtk_widget_get_style_context(ss), "srs-burner-tabs");
             gtk_widget_set_tooltip_text(ss, "Try a setting (where the tab opens): the \"Modified from stock\" badge, the agreement, one row per "
                                             "setting, Apply with a warning for every change, and the go-back buttons. Undervolt and "

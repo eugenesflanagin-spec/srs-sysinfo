@@ -57,6 +57,8 @@ void gtune_expert_disable(void);
 /* the menu's and --gui-open's way in: the newest SRS Burner tab goes to page ("vrm", "clock-limits", "power-details"); the
    VRM page's warning then comes as on every visit. 0 = done, -1 = the expert pages are off (nothing happens) */
 int  gtune_expert_go(const char *page);
+/* the first row's switcher: the expert pages' empty buttons are hidden (call after gtk_stack_switcher_set_stack) */
+void gtune_expert_switcher(GtkWidget *switcher);
 /* w (a menu entry) is shown only while the expert pages are on */
 void gtune_expert_track(GtkWidget *w);
 #endif

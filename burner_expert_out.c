@@ -22,6 +22,7 @@ static void para(srs_out *o, int color, int bold, const char *lead, const char *
         else if (bold) so_b(o, color, text);
         else so_t(o, color, text);
         so_par(o);
+        so_par(o);   /* a blank line after every paragraph */
         return;
     }
     for (s = b; *s; ) {
@@ -36,6 +37,7 @@ static void para(srs_out *o, int color, int bold, const char *lead, const char *
         while (*s == ' ') s++;
     }
     so_par(o);
+    so_par(o);   /* a blank line after every paragraph */
 }
 
 static const int tabs[] = { 230, 900 };
@@ -49,7 +51,6 @@ void be_vrm_render(srs_out *o, const be_vrm *v)
     so_head(o, "Power stages (VRM) - detection only");
     para(o, C_GREEN, 1, NULL, "This page only reads. SRS sends no I2C or SMBus traffic, opens no I2C device, loads no kernel module "
                               "and changes nothing: nothing on this page writes anywhere.");
-    so_par(o);
     if (!v->ncards) { so_kv(o, "Graphics cards", C_GRAY, "none found (nothing under /sys/class/drm with a PCI device)"); so_par(o); }
     for (i = 0; i < v->ncards; i++) {
         const be_card *c = &v->c[i];
@@ -100,12 +101,9 @@ void be_vrm_render(srs_out *o, const be_vrm *v)
             else
                 snprintf(b, sizeof b, "SRS could not find the firmware file to date it. On firmware from late 2025 on, the path to the "
                                       "regulator chips is closed.");
-            so_par(o);
             para(o, C_ORANGE, 0, "In plain words:", b);
         }
-        so_par(o);
         para(o, C_GRAY, 0, "What is known:", be_fact_text(c));
-        so_par(o);
     }
     so_b(o, C_PURPLE, "Motherboard");
     so_par(o);
@@ -134,7 +132,6 @@ void be_vrm_render(srs_out *o, const be_vrm *v)
                             "limits step in. Thermal protection still works - the card still slows down when it gets too hot - but the "
                             "power and current limits no longer protect the card, its power cables and connectors, or the power "
                             "supply.");
-    so_par(o);
     para(o, C_DEF, 0, NULL, "SRS does not offer this. The risk of permanent damage is high, current GPU firmware has closed the path, "
                             "and a mistake cannot always be undone. SRS contains no code that writes to a regulator, and keeps no "
                             "regulator settings anywhere.");
@@ -144,7 +141,7 @@ void be_vrm_render(srs_out *o, const be_vrm *v)
 void be_clk_render(srs_out *o, const be_clk *k)
 {
     char b[800];
-    int i, amd = 0;
+    int i, amd = 0, unknown = 0;
     so_tabs(o, tabs, 2);
     so_head(o, "Exact clock floor / ceiling - needs a patched kernel");
     para(o, C_DEF, 0, "In plain words:", "the stock amdgpu driver lets SRS move the core clock offset, but it offers no exact "
@@ -155,7 +152,6 @@ void be_clk_render(srs_out *o, const be_clk *k)
                             "never reads them or writes them. Writing them is a decision for a later version.");
     para(o, C_ORANGE, 0, "Good to know:", "as fpsflow's patch reads, the same patch also raises the driver's own highest clock level "
                                           "to 160 % of the card's game clock for everything - not just for the two new files.");
-    so_par(o);
     so_kv(o, "Kernel", C_VALUE, k->kernel[0] ? k->kernel : "not shown");
     so_kv(o, "Debug folder", k->debugfs == 1 ? C_VALUE : C_GRAY, k->debugfs == 1 ? "readable now (SRS looked itself)" :
           k->debugfs == 0 ? "only root can open it (normal on most systems)" : "not there (debugfs is not mounted)");
@@ -169,22 +165,23 @@ void be_clk_render(srs_out *o, const be_clk *k)
         snprintf(key, sizeof key, "%s (PCI %s)", c->card, c->pci[0] ? c->pci : "?");
         if (!c->amd) { so_kv(o, key, C_GRAY, "not an AMD card: the patch is for the amdgpu driver"); continue; }
         amd++;
-        if (c->look == BE_LOOK_NONE)
-            so_kv(o, key, C_GRAY, "not known: the kernel's debug folder can be read only by root. Run as root (one password, in "
-                                  "the menu) lets SRS look; it lists only these two file names");
+        if (c->look == BE_LOOK_NONE) { so_kv(o, key, C_GRAY, "not known (only root can look)"); unknown++; }
         else {
             const char *how = c->look == BE_LOOK_DIRECT ? "looked now" : "from the last Run as root";
             if (c->has_min == 1 || c->has_minmax == 1)
-                snprintf(b, sizeof b, "patched kernel: %s%s%s %s there (%s). Shown only; SRS never writes them",
+                snprintf(b, sizeof b, "patched kernel: %s%s%s %s there (%s)",
                          c->has_min == 1 ? "amdgpu_soft_min_sclk" : "", c->has_min == 1 && c->has_minmax == 1 ? " and " : "",
                          c->has_minmax == 1 ? "amdgpu_soft_min_max_sclk" : "", c->has_min == 1 && c->has_minmax == 1 ? "are" : "is", how);
-            else snprintf(b, sizeof b, "not patched: neither file is there (%s). Needs a patched kernel; SRS does not ship kernel patches", how);
+            else snprintf(b, sizeof b, "not patched: neither file is there (%s)", how);
             so_kv(o, key, c->has_min == 1 || c->has_minmax == 1 ? C_ORANGE : C_VALUE, b);
         }
     }
     if (!k->ncards) so_kv(o, "Graphics cards", C_GRAY, "none found");
     else if (!amd) so_kv(o, "Graphics cards", C_GRAY, "no AMD card: nothing to look for");
     so_par(o);
+    if (unknown) para(o, C_DEF, 0, "Not known?", "the kernel's debug folder can be read only by root. Run as root (in the menu, one "
+                                               "password) lets SRS look once; it lists only these two file names and reads nothing else "
+                                               "there. This page never asks for root itself.");
     so_note(o, "The two names are those of fpsflow's debugfs.patch (gitlab.com/fpsflow/power_limit_removal, commit 508533d, as "
                "read in November 2026); they were not checked against a running patched kernel.");
 }
@@ -202,7 +199,6 @@ void be_pwr_render(srs_out *o, const be_pwr *p)
                                          "card back, the power limits, the temperatures and their limits, and every value of the "
                                          "firmware's readings (gpu_metrics). Nothing is changed here, and a card that is asleep is "
                                          "not woken up to be read.");
-    so_par(o);
     if (!p->ncards) so_kv(o, "Graphics cards", C_GRAY, "none found");
     for (i = 0; i < p->ncards; i++) {
         const be_pwr_card *c = &p->c[i];
