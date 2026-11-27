@@ -1,0 +1,1 @@
+{"method":"gpu_apply_locked_core_clock","pci":"0000:01:00.0","vendor_id":"0x10de","device_id":"0x2684","subsystem_vendor_id":"0x1eae","subsystem_device_id":"0x8811","core_lock_min_mhz":210,"core_lock_max_mhz":2520}

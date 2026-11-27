@@ -1,0 +1,1 @@
+{"method":"gpu_apply_settings","pci":"0000:01:00.0","vendor_id":"0x10de","device_id":"0x2684","subsystem_vendor_id":"0x1eae","subsystem_device_id":"0x8811","sclk_offset_mhz":100,"memory_offset_mhz":500,"power_limit_w":400}

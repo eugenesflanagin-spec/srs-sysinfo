@@ -31,6 +31,8 @@
 #include "burnerd_session.h"
 #include "burnerd_watch.h"
 #include "burner_plan.h"
+#include "burner_nvplan.h"
+#include "burnerd_nvidia.h"
 #include "burner_search.h"
 #include "burnerd_boot.h"
 #include "burner_profile.h"
@@ -58,6 +60,13 @@ const char *srs_ids_path(const char *file, char *out, size_t n, const char **src
 }
 
 static char root[300];
+
+/* (3.0, NVIDIA) two bytes of the input as a number lo .. lo + span - 1 */
+static int fz_v(const unsigned char *u, size_t size, size_t *i, int lo, int span)
+{
+    unsigned hi = *i < size ? u[(*i)++] : 0, lw = *i < size ? u[(*i)++] : 0;
+    return (int)((hi << 8 | lw) % (unsigned)span) + lo;
+}
 /* inputs that named the placeholder session (its own session opened first, the placeholder replaced by the real name),
    and how many of them were answered with "ok": true. The replay fails if there were some and none was answered ok:
    then the open session's paths were not reached at all (as when the name lost its first digit) */
@@ -129,7 +138,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     size_t i;
     if (size > BD_MAX_LINE + 16) return 0;
     if (!bd_parse((const char *)data, size, &rq, err, sizeof err)) {
-        if (rq.method < BDM_STATUS || rq.method > BDM_RESET_FAN) abort();
+        if (rq.method < BDM_STATUS || rq.method > BDM_RESET_LOCK) abort();   /* (3.0: the NVIDIA requests are the last) */
+        if (rq.method == BDM_VF_SNAPSHOT && !rq.has_pci) abort();
+        if (rq.method == BDM_APPLY_LOCK && (!rq.want.has_lock || rq.want.lock_min_mhz < 1 || rq.want.lock_max_mhz < 1 || rq.want.unlock)) abort();
+        if (rq.method == BDM_RESET_LOCK && (!rq.want.unlock || rq.want.has_lock)) abort();
         /* 3.0, the fan: names its card, never wakes one, never carries "test anyway"; a curve has 1 .. 8 points 0 .. 255
            and its typed temperature */
         if (BDM_IS_FAN(rq.method) && (!rq.has_pci || rq.wake || rq.want.override_lact)) abort();
@@ -151,6 +163,72 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             if (!e.kind[0] || !bc_pci_ok(e.pci)) abort();
             for (k = 0; k < 4; k++) { const char *q; for (q = f[k]; *q; q++) if ((unsigned char)*q < 0x20 || (unsigned char)*q >= 0x7f || *q == '"' || *q == '\\') abort(); }
         }
+    }
+    {   /* 3.0, NVIDIA: the clock lock record's reader, and the NVIDIA planner on a card and a request made of the input's
+           bytes - an allowed plan never asks NVML for a value outside NVML's ranges or SRS's NVIDIA limits: the core offset
+           at most the ceiling (and past the suggested cap only when confirmed), the memory offset at most its ceiling, the
+           power limit never above factory, a lock only inside the supported clocks */
+        char *t = malloc(size + 1);
+        int mn, mx, k;
+        bc_card g;
+        bp_want w;
+        bp_limits L;
+        bn_plan p;
+        bn_limits N;
+        const char *code;
+        char m[600];
+        const unsigned char *u = data;
+        size_t i = 0;
+        if (!t) abort();
+        memcpy(t, data, size);
+        t[size] = 0;
+        if (!bd_nv_lock_parse(t, "11111111-2222-3333-4444-555555555555", &mn, &mx) && (mn < 1 || mx < mn || mx >= 100000)) abort();
+        free(t);
+#define B() (i < size ? u[i++] : 0)
+#define V(lo, span) fz_v(u, size, &i, lo, span)
+        memset(&g, 0, sizeof g);
+        bc_nv_clear(&g);
+        g.vendor = "nvidia";
+        snprintf(g.driver, sizeof g.driver, "nvidia");
+        g.nv = B() & 1 ? 1 : -1;
+        g.asleep = (B() & 7) == 7;
+        g.vo_mv = g.sclk_off_mhz = g.mclk_max_mhz = BC_NONE;
+        g.nv_r_core[0] = V(-3000, 3001); g.nv_r_core[1] = V(-500, 4000); g.nv_core_off = V(-3000, 6000);
+        g.nv_r_mem[0] = V(-5000, 5001); g.nv_r_mem[1] = V(-500, 8000); g.nv_mem_off = V(-5000, 10000);
+        g.nv_clk_min = V(0, 3000); g.nv_clk_max = V(0, 4000);
+        g.cap_min_w = V(1, 400); g.cap_max_w = V(1, 900); g.cap_default_w = V(1, 900); g.cap_w = V(1, 900);
+        if ((B() & 15) == 15) g.cap_default_w = BC_NONE;
+        if ((B() & 15) == 15) g.nv_r_core[0] = BC_NONE;
+        memset(&w, 0, sizeof w);
+        k = B();
+        w.reset = (k & 0x3f) == 0x3f;
+        w.has_sclk = k & 1; w.sclk_off_mhz = V(-4000, 8000);
+        w.has_nvmem = k & 2; w.nvmem_off_mhz = V(-6000, 12000);
+        w.has_power = k & 4; w.power_w = V(1, 1000);
+        w.has_lock = k & 8; w.lock_min_mhz = V(1, 4000); w.lock_max_mhz = V(1, 4500);
+        w.unlock = (k & 16) && !(k & 8);
+        w.has_vo = (k & 0xc0) == 0xc0; w.vo_mv = -50;
+        w.past_suggested_cap = B() & 1;
+        w.above_factory_power = B() & 1;
+        w.override_lact = B() & 1;
+        bp_limits_default(&L);
+        L.ceiling_mhz = V(0, 1200);
+        L.allow_lact_override = B() & 1;
+        bn_limits_of(&L, &N);
+        if (!bn_make(&g, &L, &w, B() & 1, &p, &code, m, sizeof m)) {
+            if (g.nv != 1 || g.asleep || p.n > BN_MAX_OPS) abort();
+            for (k = 0; k < p.n; k++) {
+                const bn_op *o = &p.op[k];
+                if (o->op == BN_OP_CORE && !p.reset && (o->a > N.core_ceiling || o->a < g.nv_r_core[0] || o->a > g.nv_r_core[1] ||
+                                                        (o->a > N.core_cap && !w.past_suggested_cap))) abort();
+                if (o->op == BN_OP_MEM && !p.reset && (o->a > N.mem_ceiling || o->a < g.nv_r_mem[0] || o->a > g.nv_r_mem[1])) abort();
+                if (o->op == BN_OP_POWER && (g.cap_default_w == BC_NONE || o->a > g.cap_default_w || o->a < g.cap_min_w || o->a > g.cap_max_w)) abort();
+                if (o->op == BN_OP_LOCK && (o->a > o->b || o->a < g.nv_clk_min || o->b > g.nv_clk_max)) abort();
+                if (p.reset && o->op != BN_OP_UNLOCK && o->op != BN_OP_UNLOCK_MEM && o->a != 0 && o->op != BN_OP_POWER) abort();
+            }
+        } else if (!code || !code[0] || !m[0]) abort();
+#undef B
+#undef V
     }
     {   /* 3.0 phase 6: the search runner's readers (NUL-terminated copy: they read C strings) */
         char *t = malloc(size + 1);

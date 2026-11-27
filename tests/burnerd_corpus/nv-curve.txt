@@ -1,0 +1,1 @@
+{"method":"gpu_vf_snapshot","pci":"0000:01:00.0"}

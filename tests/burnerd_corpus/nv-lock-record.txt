@@ -1,0 +1,4 @@
+# srs-burnerd: the core clock lock
+boot = 11111111-2222-3333-4444-555555555555
+min = 210
+max = 2520

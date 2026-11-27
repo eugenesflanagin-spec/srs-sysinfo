@@ -382,6 +382,13 @@ SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" >"$TMP/su" 2>&1;
     && grep -q "UNTESTED" "$TMP/su" && grep -q "daemon-reload" "$TMP/systemctl.log" && ok "--setup with an NVIDIA card: the drop-in (devices, one capability), daemon-reload, said untested" || { bad "setup drop-in: exit $rc"; cat "$TMP/su"; cat "$DROP" 2>/dev/null; }
 n=$(grep -cvE '^#|^\[Service\]$|^PrivateDevices=no$|^DevicePolicy=closed$|^DeviceAllow=/dev/nvidia(ctl|[0-7]) rw$|^CapabilityBoundingSet=CAP_SYS_ADMIN$' "$DROP")
 [ "$n" = 0 ] && ok "the drop-in holds nothing else" || { bad "the drop-in has $n other lines"; cat "$DROP"; }
+if command -v systemd-analyze >/dev/null; then   # the unit with the drop-in, parsed (nothing is installed or started)
+    mkdir -p "$TMP/unit/srs"; printf '#!/bin/sh\nexit 0\n' >"$TMP/unit/srs/srs-burnerd"; chmod 755 "$TMP/unit/srs/srs-burnerd"
+    sed "s|@LIBDIR@|$TMP/unit|g" "$HERE/../srs-burnerd.service.in" >"$TMP/unit/srs-burnerd.service"; cp "$HERE/../srs-burnerd.socket" "$TMP/unit/"
+    mkdir -p "$TMP/unit/srs-burnerd.service.d"; cp "$DROP" "$TMP/unit/srs-burnerd.service.d/"
+    (cd "$TMP/unit" && SYSTEMD_UNIT_PATH=$TMP/unit: timeout 60 systemd-analyze verify --man=no srs-burnerd.service) >"$TMP/verify" 2>&1 \
+        && [ ! -s "$TMP/verify" ] && ok "systemd-analyze verify: the unit with the NVIDIA drop-in parses cleanly" || { bad "systemd-analyze verify"; cat "$TMP/verify"; }
+else echo "  skip  systemd-analyze"; fi
 rm -rf "$DRM/card1"
 SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" >"$TMP/su" 2>&1
 [ ! -e "$DROP" ] && grep -q "drop-in of the service's unit is removed" "$TMP/su" && ok "--setup on a PC without an NVIDIA card removes it" || { bad "drop-in kept"; cat "$TMP/su"; }

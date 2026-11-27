@@ -54,6 +54,29 @@ static void lock_name(const char *pci, char *b, size_t n)
     snprintf(b, n, "nv-lock-%s", p);
 }
 
+int bd_nv_lock_parse(char *buf, const char *boot_id, int *mn, int *mx)
+{
+    char boot[64] = "", *l, *sv = NULL;
+    int a = -1, b = -1, seen_boot = 0, seen_a = 0, seen_b = 0;
+    *mn = *mx = BC_NONE;
+    for (l = strtok_r(buf, "\n", &sv); l; l = strtok_r(NULL, "\n", &sv)) {
+        char k[16], v[80], *e;
+        long x;
+        if (l[0] == '#' || !l[0]) continue;
+        if (sscanf(l, "%15s = %79s", k, v) != 2) return -1;
+        if (!strcmp(k, "boot")) { if (seen_boot++ || strlen(v) >= sizeof boot) return -1; snprintf(boot, sizeof boot, "%s", v); continue; }
+        if (strcmp(k, "min") && strcmp(k, "max")) return -1;
+        if (v[0] < '0' || v[0] > '9') return -1;
+        x = strtol(v, &e, 10);
+        if (*e || x < 1 || x >= 100000) return -1;
+        if (k[1] == 'i') { if (seen_a++) return -1; a = (int)x; } else { if (seen_b++) return -1; b = (int)x; }
+    }
+    if (!seen_boot || !seen_a || !seen_b || !boot_id || !boot_id[0] || strcmp(boot, boot_id) || b < a) return -1;
+    *mn = a;
+    *mx = b;
+    return 0;
+}
+
 /* 1 = SRS set a lock on this card in this boot (*mn, *mx); 0 = none it knows of */
 static int lock_get(const char *pci, int *mn, int *mx)
 {
@@ -64,15 +87,8 @@ static int lock_get(const char *pci, int *mn, int *mx)
     if (k < 0 && bs_state_disk()) {   /* a restart of the service: its record of this boot */
         lock_name(pci, name, sizeof name);
         if (bs_state_get(name, buf, sizeof buf, why, sizeof why) == 1) {
-            char boot[64] = "";
             int a = -1, b = -1;
-            char *l, *sv = NULL;
-            for (l = strtok_r(buf, "\n", &sv); l; l = strtok_r(NULL, "\n", &sv)) {
-                if (sscanf(l, "boot = %63s", boot) == 1) continue;
-                if (sscanf(l, "min = %d", &a) == 1) continue;
-                sscanf(l, "max = %d", &b);
-            }
-            if (!strcmp(boot, bs_boot_id()) && a > 0 && b >= a && b < 100000)
+            if (!bd_nv_lock_parse(buf, bs_boot_id(), &a, &b))
                 for (i = 0; i < BC_MAXGPU; i++) if (!locks[i].used) { k = i; locks[i].used = 1; snprintf(locks[i].pci, sizeof locks[i].pci, "%s", pci); locks[i].mn = a; locks[i].mx = b; break; }
             if (k < 0) bs_state_drop(name);   /* of another boot, or not to be trusted */
         }

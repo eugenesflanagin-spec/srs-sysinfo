@@ -16,6 +16,10 @@ void bd_nv_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o, const bd_gates *g
 void bd_nv_snapshot(bd_ctx *ctx, const bd_request *rq, bd_buf *o);
 /* the service's hook for the card reader (bc_nv_fill): NVML's values and SRS's own record of the clock lock */
 void bd_nv_fill(bc_card *c);
+/* the state folder's record of SRS's clock lock ("boot = ID", "min = N", "max = N"; # comments): 0 = a valid record of the
+   boot boot_id (*mn, *mx); -1 = not (any other line, a value out of 1 .. 99999, max below min, another boot). buf is
+   changed (strtok). Exposed for the fuzz target */
+int  bd_nv_lock_parse(char *buf, const char *boot_id, int *mn, int *mx);
 /* tests only: forget the clock lock records in memory */
 void bd_nv_forget_all(void);
 
