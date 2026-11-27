@@ -306,6 +306,14 @@ test-comfort: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burner-fan-test.sh $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burner-comfort-gui-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 
+# SRS Burner's NVIDIA support (3.0; UNTESTED on real cards - no NVIDIA card was ever used): srs-burnerd's NVIDIA path, the
+# command line and the window's NVIDIA panel, against a scripted stand-in for NVML and NVAPI (tests/nvml_stub.c) on a made-up
+# NVIDIA card (tests/burnerd-nvidia-test.sh is also part of make test-burnerd; tests/burner-nvidia-gui-test.sh: Xvfb, a
+# private bus; SRS_SHOT_DIR=docs/images saves the guide's screenshots). No real NVIDIA library is ever loaded, no GPU load.
+test-nvidia: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-nvidia-test.sh $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(NATIVE)/sysreport-search $(NATIVE)/srs-burnerd
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burner-nvidia-gui-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
+
 # SRS Burner's profiles and the start-up profile (3.0): the readers and writers alone (tests/burner_profile_unit.c, ASan +
 # UBSan), then "burner profile ..." and "burner startup ..." against srs-burnerd's TEST build on the made-up card
 # (tests/burner-profile-test.sh: once per boot, LACT running or set to start, an unclean shutdown, an apply that never
@@ -383,4 +391,4 @@ headers: win64 win32
 clean:
 	rm -rf $(DIST)
 
-.PHONY: burnerd test-burnerd test-burner-try test-search test-find test-vram test-vram-load test-comfort test-conformance fuzz-burnerd test-power test-bench test-asan gpu-shaders cuda-ptx guide check-guide check-licence check-mnemonics native install-system all cli-x86_64 cli-i686 cli-aarch64 gui win64 win32 data install headers clean
+.PHONY: burnerd test-burnerd test-nvidia test-burner-try test-search test-find test-vram test-vram-load test-comfort test-conformance fuzz-burnerd test-power test-bench test-asan gpu-shaders cuda-ptx guide check-guide check-licence check-mnemonics native install-system all cli-x86_64 cli-i686 cli-aarch64 gui win64 win32 data install headers clean

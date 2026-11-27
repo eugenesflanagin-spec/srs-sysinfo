@@ -2711,6 +2711,11 @@ static int prof_save(int argc, char **argv, int yes)
     }
     if (from_card == typed) { fprintf(stderr, "burner profile save: either --from-card (the card's values now) or the values (--voltage-offset ...), not both\n"); return 2; }
     if (!(st = burner_card(&o, &idx, "profile save"))) return 2;
+    if (gtune_is_nvidia(&st->gpu[idx])) {   /* (3.0) profiles are for AMD cards in this version */
+        fprintf(stderr, "burner profile save: profiles are for AMD cards in this version; SRS's NVIDIA support is untested on real cards (use burner apply)\n");
+        free(st);
+        return 2;
+    }
     if (st->gpu[idx].od != 1) { fprintf(stderr, "burner profile save: SRS cannot change settings on this card (%s)\n", st->gpu[idx].name); free(st); return 2; }
     snprintf(p.name, sizeof p.name, "%s", name);
     prof_bind(&p, &st->gpu[idx]);

@@ -27,6 +27,7 @@
 #define _GNU_SOURCE
 #include "gpu_tune_gui.h"
 #include "burner_agree.h"
+#include "burner_nvplan.h"
 #include "burner_profile.h"
 #include "burner_warn.h"
 #include "gpu_tune.h"
@@ -38,6 +39,8 @@
 #include <string.h>
 
 enum { R_VO, R_SCLK, R_MCLK, R_POWER, R_N };
+#define LIM_HINT "Changing a limit needs the administrator password and a strong warning: pkexec /usr/lib/srs/srs-burnerd --set-limit " \
+                 "(see the guide)."
 
 typedef struct {
     const char *key, *title, *plain, *unit;
@@ -55,6 +58,7 @@ typedef struct {
     GtkWidget *lim[7];
     GtkWidget *sessl, *lactl;  /* 3.0 phase 5: the tuning session / reset watch / last return line; LACT's file changed (red) */
     GtkWidget *fan_lbl, *fan_why, *b_fan_curve, *b_fan_zero, *b_fan_auto;   /* 3.0: the fan */
+    GtkWidget *nvl, *nvbox, *nv_lock_lbl, *b_nv_lock, *b_nv_unlock, *b_nv_curve, *fanbox;   /* 3.0: NVIDIA (untested on real cards) */
     gtune_fan fan;
     brow row[R_N];
     gtune_status *st;
@@ -798,9 +802,17 @@ static void on_fan_auto(GtkButton *b, gpointer d)
 }
 
 /* ------------------------------------------------------------------ the rows */
+static int nv_page(const bgui *G) { return G->idx >= 0 && gtune_is_nvidia(&G->st->gpu[G->idx]); }   /* (3.0) the NVIDIA panel */
+
 static void want_from_rows(bgui *G, bp_want *w)
 {
     memset(w, 0, sizeof *w);
+    if (nv_page(G)) {   /* (3.0) NVIDIA: the core clock offset, the memory clock OFFSET, the power limit */
+        if (G->row[R_SCLK].staged) { w->has_sclk = 1; w->sclk_off_mhz = G->row[R_SCLK].val; }
+        if (G->row[R_MCLK].staged) { w->has_nvmem = 1; w->nvmem_off_mhz = G->row[R_MCLK].val; }
+        if (G->row[R_POWER].staged) { w->has_power = 1; w->power_w = G->row[R_POWER].val; }
+        return;
+    }
     if (G->row[R_VO].staged) { w->has_vo = 1; w->vo_mv = G->row[R_VO].val; }
     if (G->row[R_SCLK].staged) { w->has_sclk = 1; w->sclk_off_mhz = G->row[R_SCLK].val; }
     if (G->row[R_MCLK].staged) { w->has_mclk = 1; w->mclk_max_mhz = G->row[R_MCLK].val; }
@@ -1001,6 +1013,53 @@ static void rows_fill(bgui *G)
     int cap = g && g->svc_suggest_cap_mhz != GTN_NONE ? g->svc_suggest_cap_mhz : BP_SUGGESTED_CAP_MHZ;
     char why[700], tip[500];
     G->prof_checked[0] = 0;   /* the rows are set anew: nothing staged comes from a profile any more */
+    {   /* (3.0) the rows' words follow the card: NVIDIA has a memory clock OFFSET and no voltage offset */
+        int nv = g && gtune_is_nvidia(g);
+        static const char *const t_amd[R_N][2] = {
+            { "Lower the voltage (voltage offset)", "Less heat and power; too low makes the card unstable." },
+            { "Raise the clock (core clock offset)", "More speed; too high freezes or crashes." },
+            { "Video memory speed (memory clock)", "Faster memory; too fast gets SLOWER, not faster." },
+            { "Power limit", "How much power the card may draw. Above factory: risk." } };
+        static const char *const t_nv[R_N][2] = {
+            { "Voltage offset", "NVIDIA cards have none: their voltage follows a curve, which SRS only shows." },
+            { "Raise the clock (core clock offset)", "More speed; too high freezes or crashes." },
+            { "Video memory speed (memory clock offset)", "Faster memory; too fast gets SLOWER, not faster." },
+            { "Power limit", "How much power the card may draw. On NVIDIA cards SRS never goes above factory." } };
+        int i;
+        for (i = 0; i < R_N; i++) {
+            char *mk = g_markup_printf_escaped("<b>%s</b>", (nv ? t_nv : t_amd)[i][0]);
+            gtk_label_set_markup(GTK_LABEL(G->row[i].titlel), mk);
+            g_free(mk);
+            gtk_label_set_text(GTK_LABEL(G->row[i].plainl), (nv ? t_nv : t_amd)[i][1]);
+        }
+        G->row[R_MCLK].sign = nv;
+    }
+    if (g && gtune_is_nvidia(g) && g->nv == 1) {   /* (3.0) NVIDIA: NVML's ranges, inside SRS's NVIDIA limits (untested on real cards) */
+        int cceil = g->nv_core_ceiling != GTN_NONE ? g->nv_core_ceiling : BN_CORE_CEILING_MHZ;
+        int ccap = g->nv_core_cap != GTN_NONE ? g->nv_core_cap : BN_CORE_SUGGESTED_MHZ;
+        int mceil = g->nv_mem_ceiling != GTN_NONE ? g->nv_mem_ceiling : BN_MEM_CEILING_MHZ;
+        int hi;
+        row_set(G, &G->row[R_VO], 0, GTN_NONE, GTN_NONE, GTN_NONE, "NVIDIA cards have no single voltage offset; the voltage / clock curve is "
+                "shown below (read only).", NULL);
+        hi = g->nv_r_core[1] == GTN_NONE ? GTN_NONE : g->nv_r_core[1] < cceil ? g->nv_r_core[1] : cceil;
+        snprintf(tip, sizeof tip, "The core clock offset (NVML, P-state 0). Past %+d MHz (the suggested cap for NVIDIA cards) Apply asks you to type "
+                 "the number; %+d MHz is SRS's NVIDIA ceiling.", ccap, cceil);
+        row_set(G, &G->row[R_SCLK], g->nv_core != GTN_NONE && g->nv_r_core[0] != GTN_NONE, g->nv_r_core[0], hi, g->nv_core, NULL, tip);
+        if (G->row[R_SCLK].ok && ccap < hi) {
+            char m[40];
+            snprintf(m, sizeof m, "%+d suggested", ccap);
+            gtk_scale_add_mark(GTK_SCALE(G->row[R_SCLK].scale), ccap, GTK_POS_BOTTOM, m);
+        }
+        hi = g->nv_r_mem[1] == GTN_NONE ? GTN_NONE : g->nv_r_mem[1] < mceil ? g->nv_r_mem[1] : mceil;
+        snprintf(tip, sizeof tip, "The memory clock offset (NVML, P-state 0), up to %+d MHz (SRS's NVIDIA limit). Too fast often shows no error: "
+                 "the memory gets slower.", mceil);
+        row_set(G, &G->row[R_MCLK], g->nv_mem != GTN_NONE && g->nv_r_mem[0] != GTN_NONE, g->nv_r_mem[0], hi, g->nv_mem, NULL, tip);
+        hi = g->cap_default_w != GTN_NONE && g->cap_max_w != GTN_NONE && g->cap_default_w < g->cap_max_w ? g->cap_default_w : g->cap_max_w;
+        snprintf(tip, sizeof tip, "The power limit, from the card's lowest to its factory limit (%d W): on NVIDIA cards SRS never sets more "
+                 "(NVIDIA support is untested on real cards).", g->cap_default_w);
+        row_set(G, &G->row[R_POWER], g->cap_w != GTN_NONE && g->cap_min_w != GTN_NONE && g->cap_default_w != GTN_NONE, g->cap_min_w, hi, g->cap_w, NULL, tip);
+        return;
+    }
     if (!g || g->od != 1) {
         int i;
         for (i = 0; i < R_N; i++) row_set(G, &G->row[i], 0, GTN_NONE, GTN_NONE, GTN_NONE, NULL, NULL);
@@ -1061,7 +1120,7 @@ static void refresh(bgui *G)
     if (G->idx < 0) G->idx = gtune_pick(st);
     if (G->idx >= 0) snprintf(G->pci, sizeof G->pci, "%s", st->gpu[G->idx].pci);
     g = G->idx >= 0 ? &st->gpu[G->idx] : NULL;
-    if (g) snprintf(b, sizeof b, "%s  (%s, PCI %s)", g->name, g->card, g->pci);
+    if (g) snprintf(b, sizeof b, "%s  (%s, PCI %s)", g->name, g->card, g->pci);   /* (NVIDIA: "untested" in the yellow line below it) */
     else snprintf(b, sizeof b, "%s", st->testmode ? "Test mode: the real graphics card is not read" : "No graphics card found");
     gtk_label_set_text(GTK_LABEL(G->card), b);
     /* the badge: from the card, whoever set it; it cannot be hidden */
@@ -1069,7 +1128,8 @@ static void refresh(bgui *G)
     {
         char t[760];
         if (mod > 0) snprintf(t, sizeof t, "MODIFIED FROM STOCK: %s", b);
-        else if (mod == 0) snprintf(t, sizeof t, "Factory settings (voltage offset 0, core clock offset 0, factory power limit)");
+        else if (mod == 0) snprintf(t, sizeof t, g && gtune_is_nvidia(g) ? "Factory settings (core and memory clock offsets 0, factory power limit, no clock lock of SRS)"
+                                                   : "Factory settings (voltage offset 0, core clock offset 0, factory power limit)");
         else snprintf(t, sizeof t, "Factory settings or not: %s", b);
         gtk_label_set_text(GTK_LABEL(G->badge_lbl), t);
         cls(G->badge, "burner-badge", mod > 0);
@@ -1177,7 +1237,23 @@ static void refresh(bgui *G)
             if (G->row[i].inc) gtk_widget_set_sensitive(G->row[i].inc, FALSE);
         }
     pending_update(G);
-    gtk_widget_set_sensitive(G->b_show, g != NULL && g->od == 1);
+    gtk_widget_set_sensitive(G->b_show, g != NULL && (g->od == 1 || g->nv == 1));
+    {   /* (3.0) NVIDIA: the yellow line under the card's name, the lock and the curve; the fan box is AMD's */
+        int nv = g && gtune_is_nvidia(g);
+        gtk_widget_set_visible(G->nvl, nv);
+        gtk_widget_set_visible(G->nvbox, nv);
+        gtk_widget_set_visible(G->fanbox, !nv);
+        if (nv) {
+            char x[400];
+            if (g->nv_lock[0] != GTN_NONE) snprintf(x, sizeof x, "Core clock lock: %d .. %d MHz (set by SRS in this start of the PC; NVML cannot read a "
+                                                   "lock back).", g->nv_lock[0], g->nv_lock[1]);
+            else snprintf(x, sizeof x, "Core clock lock: none set by SRS%s.", g->nv_clk[0] != GTN_NONE ? "" : " (the card's supported clocks are not known)");
+            gtk_label_set_text(GTK_LABEL(G->nv_lock_lbl), x);
+            gtk_widget_set_sensitive(G->b_nv_lock, can && g->nv_clk[0] != GTN_NONE);
+            gtk_widget_set_sensitive(G->b_nv_unlock, can);
+            gtk_widget_set_sensitive(G->b_nv_curve, g->nv == 1 && st->svc.state == GSD_RUNNING);
+        }
+    }
     gtk_widget_set_sensitive(G->b_factory, can);
     have_start = g && gtune_start_get(g, sv);
     gtk_widget_set_sensitive(G->b_start, can && have_start);
@@ -1195,7 +1271,24 @@ static void refresh(bgui *G)
     }
     gtk_widget_set_sensitive(G->tune, !G->busy);
     /* the limits box */
-    if (g && g->od == 1) {
+    if (g && gtune_is_nvidia(g)) {   /* (3.0) SRS's NVIDIA limits: new and conservative (design 4.8) */
+        char x[200];
+        snprintf(x, sizeof x, "NVIDIA limits (untested on real cards):");
+        gtk_label_set_text(GTK_LABEL(G->lim[0]), x);
+        snprintf(x, sizeof x, g->nv_core_cap != GTN_NONE ? "Clock, suggested cap: %+d MHz (past it: type the number)" : "Clock, suggested cap: -", g->nv_core_cap);
+        gtk_label_set_text(GTK_LABEL(G->lim[1]), x);
+        snprintf(x, sizeof x, g->nv_core_ceiling != GTN_NONE ? "Clock, highest (ceiling): %+d MHz" : "Clock, highest (ceiling): -", g->nv_core_ceiling);
+        gtk_label_set_text(GTK_LABEL(G->lim[2]), x);
+        snprintf(x, sizeof x, g->nv_mem_ceiling != GTN_NONE ? "Memory, highest offset: %+d MHz" : "Memory, highest offset: -", g->nv_mem_ceiling);
+        gtk_label_set_text(GTK_LABEL(G->lim[3]), x);
+        snprintf(x, sizeof x, g->cap_default_w != GTN_NONE ? "Power, highest: %d W (factory - SRS never sets more on NVIDIA)" : "Power, highest: factory (not reported)", g->cap_default_w);
+        gtk_label_set_text(GTK_LABEL(G->lim[4]), x);
+        snprintf(x, sizeof x, "Voltage / clock curve: shown only, never changed");
+        gtk_label_set_text(GTK_LABEL(G->lim[5]), x);
+        gtk_label_set_text(GTK_LABEL(G->lim[6]), "The NVIDIA limits are fixed in this version; a lower clock ceiling in the limits file "
+                                                 "(srs-burnerd --set-limit sclk-ceiling=MHZ) makes the core clock limit stricter, never looser.");
+    } else if (g && g->od == 1) {
+        gtk_label_set_text(GTK_LABEL(G->lim[6]), LIM_HINT);
         int floor = g->svc_floor_mv, sfl = g->svc_suggest_floor_mv, ceil = g->svc_ceiling_mhz, cap = g->svc_suggest_cap_mhz;
         char x[200];
         snprintf(x, sizeof x, floor != GTN_NONE ? "Lowest voltage offset (floor): %+d mV" : "Lowest voltage offset (floor): kept by the GPU service", floor);
@@ -1326,7 +1419,7 @@ static void apply_want(bgui *G, bp_want *w, const char *title, const char *lead)
     int ov = 0;
     const gtune_gpu *g = &G->st->gpu[G->idx];
     if (!w->reset) bw_drop_equal_power(g, w);   /* every named OverDrive value is sent; only an equal power limit is not */
-    if (!w->has_vo && !w->has_sclk && !w->has_mclk && !w->has_power && !w->reset) return;
+    if (!w->has_vo && !w->has_sclk && !w->has_mclk && !w->has_power && !w->has_nvmem && !w->has_lock && !w->unlock && !w->reset) return;
     if (w->reset) bw_factory(g, G->st->lact.running, &l);
     else if (!bw_build(g, w, G->st->lact.running, &l)) return;
     if (!w->reset && G->prof_checked[0]) {   /* exactly a checked profile's values, nothing more and nothing moved since */
@@ -1401,6 +1494,16 @@ static void on_start(GtkButton *b, gpointer d)
         info(G, "Go back to how it was", "Nothing to go back to", "SRS has not changed this card since the PC started.", NULL, 0);
         return;
     }
+    if (gtune_is_nvidia(g)) {   /* (3.0) the values that differ, and SRS's own clock lock (put back, or removed) */
+        gtune_nv_start_want(g, &w);
+        if (!w.has_sclk && !w.has_nvmem && !w.has_power && !w.has_lock && !w.unlock) {
+            info(G, "Go back to how it was", "The card is at how it was", "The card already has the values it had before SRS's first change since "
+                 "the PC started.", NULL, 0);
+            return;
+        }
+        apply_want(G, &w, "Go back to how it was", "Going back to the values the card had right before SRS's first change since the PC started.");
+        return;
+    }
     floor = g->svc_floor_mv != GTN_NONE ? g->svc_floor_mv : BP_DEFAULT_FLOOR_MV;
     memset(&w, 0, sizeof w);
     /* every noted OverDrive value is sent, also one the card's file shows already (the file shows the driver's STAGED table);
@@ -1422,6 +1525,130 @@ static void on_start(GtkButton *b, gpointer d)
     }
     snprintf(lead, sizeof lead, "Going back to the values the card had right before SRS's first change since the PC started. %s", skipped);
     apply_want(G, &w, "Go back to how it was", lead);
+}
+
+/* ------------------------------------------------------------------ 3.0: NVIDIA - the clock lock and the curve (untested on real cards) */
+static void on_nv_lock(GtkButton *b, gpointer d)
+{
+    bgui *G = d;
+    GtkWidget *ok = NULL, *dl, *box, *grid, *s1, *s2;
+    const gtune_gpu *g;
+    bp_want w;
+    char t[400];
+    (void)b;
+    if (G->busy || G->idx < 0) return;
+    g = &G->st->gpu[G->idx];
+    if (g->nv_clk[0] == GTN_NONE) return;
+    dl = dlg_new(G, "Lock the core clock", "_Next", &ok);
+    box = dlg_box(dl);
+    heading(box, "Lock the core clock between two values", 0, 1);
+    snprintf(t, sizeof t, "The card keeps its core clock between the two numbers (it supports %d .. %d MHz). A highest clock below the card's own "
+             "top makes it slower and cooler; a lowest clock near the top holds it high even at idle. The next page shows the warning.",
+             g->nv_clk[0], g->nv_clk[1]);
+    add_text(box, t, 0);
+    grid = gtk_grid_new();
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 8);
+    s1 = gtk_spin_button_new_with_range(g->nv_clk[0], g->nv_clk[1], 1);
+    s2 = gtk_spin_button_new_with_range(g->nv_clk[0], g->nv_clk[1], 1);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(s1), g->nv_lock[0] != GTN_NONE ? g->nv_lock[0] : g->nv_clk[0]);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(s2), g->nv_lock[1] != GTN_NONE ? g->nv_lock[1] : g->nv_clk[1]);
+    gtk_grid_attach(GTK_GRID(grid), lbl("Lowest core clock (MHz):", 0, 0), 0, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), s1, 1, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), lbl("Highest core clock (MHz):", 0, 0), 0, 1, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), s2, 1, 1, 1, 1);
+    gtk_box_pack_start(GTK_BOX(box), grid, FALSE, FALSE, 6);
+    g_object_ref(s1);   /* (dlg_run destroys the dialog: the two fields are read after it) */
+    g_object_ref(s2);
+    memset(&w, 0, sizeof w);
+    if (dlg_run(G, dl) == GTK_RESPONSE_OK && !G->dead) {
+        w.has_lock = 1;
+        w.lock_min_mhz = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(s1));
+        w.lock_max_mhz = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(s2));
+    }
+    g_object_unref(s1);
+    g_object_unref(s2);
+    if (w.has_lock) apply_want(G, &w, "Lock the core clock", NULL);
+}
+
+static void on_nv_unlock(GtkButton *b, gpointer d)
+{
+    bgui *G = d;
+    bp_want w;
+    (void)b;
+    if (G->busy || G->idx < 0) return;
+    memset(&w, 0, sizeof w);
+    w.unlock = 1;
+    apply_want(G, &w, "Remove the core clock lock", NULL);
+}
+
+typedef struct { int n; double mv[255], mhz[255]; } nv_curve_t;
+static gboolean nv_curve_draw(GtkWidget *w, cairo_t *cr, gpointer d)
+{
+    nv_curve_t *c = d;
+    int W = gtk_widget_get_allocated_width(w), H = gtk_widget_get_allocated_height(w), i;
+    double x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, L = 60, R = 16, T = 12, B = 36;
+    char t[40];
+    GdkRGBA fg;
+    gtk_style_context_get_color(gtk_widget_get_style_context(w), gtk_widget_get_state_flags(w), &fg);
+    for (i = 0; i < c->n; i++) {
+        if (c->mv[i] < x0) x0 = c->mv[i];
+        if (c->mv[i] > x1) x1 = c->mv[i];
+        if (c->mhz[i] < y0) y0 = c->mhz[i];
+        if (c->mhz[i] > y1) y1 = c->mhz[i];
+    }
+    if (c->n < 1) return FALSE;
+    if (x1 <= x0) x1 = x0 + 1;
+    if (y1 <= y0) y1 = y0 + 1;
+    gdk_cairo_set_source_rgba(cr, &fg);
+    cairo_set_line_width(cr, 1);
+    cairo_move_to(cr, L, T); cairo_line_to(cr, L, H - B); cairo_line_to(cr, W - R, H - B); cairo_stroke(cr);
+    cairo_set_font_size(cr, 11);
+    snprintf(t, sizeof t, "%.0f MHz", y1); cairo_move_to(cr, 2, T + 10); cairo_show_text(cr, t);
+    snprintf(t, sizeof t, "%.0f MHz", y0); cairo_move_to(cr, 2, H - B); cairo_show_text(cr, t);
+    snprintf(t, sizeof t, "%.0f mV", x0); cairo_move_to(cr, L, H - B + 16); cairo_show_text(cr, t);
+    snprintf(t, sizeof t, "%.0f mV", x1); cairo_move_to(cr, W - R - 50, H - B + 16); cairo_show_text(cr, t);
+    cairo_move_to(cr, L + (W - L - R) / 2 - 40, H - 6); cairo_show_text(cr, "voltage (mV) -> clock (MHz)");
+    cairo_set_source_rgb(cr, 0.85, 0.45, 0.05);
+    cairo_set_line_width(cr, 2);
+    for (i = 0; i < c->n; i++) {
+        double x = L + (c->mv[i] - x0) / (x1 - x0) * (W - L - R), y = (H - B) - (c->mhz[i] - y0) / (y1 - y0) * (H - B - T);
+        if (i) cairo_line_to(cr, x, y); else cairo_move_to(cr, x, y);
+    }
+    cairo_stroke(cr);
+    return FALSE;
+}
+
+static void on_nv_curve(GtkButton *b, gpointer d)
+{
+    bgui *G = d;
+    GtkWidget *dl, *box, *da;
+    nv_curve_t *c;
+    char why[400], t[600];
+    int shaped;
+    (void)b;
+    if (G->idx < 0) return;
+    c = g_new0(nv_curve_t, 1);
+    c->n = gtune_nv_curve(G->st, G->idx, c->mv, c->mhz, 255, &shaped, why, sizeof why);
+    if (c->n < 0) {
+        snprintf(t, sizeof t, "The curve cannot be shown: %s.", why);
+        info(G, "Voltage / clock curve", "The curve cannot be read", t, bw_refusal_words("curve-unavailable"), 1);
+        g_free(c);
+        return;
+    }
+    dl = dlg_new(G, "Voltage / clock curve", NULL, NULL);
+    box = dlg_box(dl);
+    heading(box, "The card's voltage / clock curve (read only)", 0, 1);
+    snprintf(t, sizeof t, "%d points: at each voltage, the clock the card runs. SRS only shows this curve; it cannot change it in this version. "
+             "Read through the NVIDIA driver's undocumented NVAPI calls.%s NVIDIA support is untested on real cards: please report what you see.",
+             c->n, shaped == 1 ? " Another program shaped this curve (its points carry offsets of their own): SRS writes no clock offset while it is so." : "");
+    add_text(box, t, 0);
+    da = gtk_drawing_area_new();
+    gtk_widget_set_size_request(da, 560, 280);
+    g_signal_connect(da, "draw", G_CALLBACK(nv_curve_draw), c);
+    gtk_box_pack_start(GTK_BOX(box), da, TRUE, TRUE, 6);
+    gtk_widget_show_all(box);
+    dlg_run(G, dl);
+    g_free(c);
 }
 
 static void on_lact(GtkButton *b, gpointer d)
@@ -1528,6 +1755,12 @@ static void tdump_page(bgui *G)
     if (gtk_widget_get_visible(G->sessl)) fprintf(g_tlog, "  session-line: %s\n", gtk_label_get_text(GTK_LABEL(G->sessl)));
     if (gtk_widget_get_visible(G->lactl)) fprintf(g_tlog, "  lact-changed: %s\n", gtk_label_get_text(GTK_LABEL(G->lactl)));
     for (i = 0; i < 6; i++) fprintf(g_tlog, "  limit: %s\n", gtk_label_get_text(GTK_LABEL(G->lim[i])));
+    if (gtk_widget_get_visible(G->nvl)) fprintf(g_tlog, "  nvidia-line: %s\n", gtk_label_get_text(GTK_LABEL(G->nvl)));
+    if (gtk_widget_get_visible(G->nvbox))
+        fprintf(g_tlog, "  nvidia: %s\n  nvidia-buttons: lock=%d unlock=%d curve=%d\n", gtk_label_get_text(GTK_LABEL(G->nv_lock_lbl)),
+                gtk_widget_get_sensitive(G->b_nv_lock), gtk_widget_get_sensitive(G->b_nv_unlock), gtk_widget_get_sensitive(G->b_nv_curve));
+    fprintf(g_tlog, "  fan-box: %s\n", gtk_widget_get_visible(G->fanbox) ? "shown" : "hidden");
+    for (i = 0; i < R_N; i++) fprintf(g_tlog, "  row-title %d: %s\n", i, gtk_label_get_text(GTK_LABEL(G->row[i].titlel)));
     fprintf(g_tlog, "end page\n");
 }
 
@@ -1615,7 +1848,8 @@ static gboolean script_tick(gpointer d)
                        !strcmp(a1, "lact") ? G->b_lact : !strcmp(a1, "fix-voltage") ? G->row[R_VO].fix :
                        !strcmp(a1, "include-voltage") ? G->row[R_VO].inc : !strcmp(a1, "include-clock") ? G->row[R_SCLK].inc :
                        !strcmp(a1, "include-memory") ? G->row[R_MCLK].inc : !strcmp(a1, "fan-curve") ? G->b_fan_curve :
-                       !strcmp(a1, "fan-zero") ? G->b_fan_zero : !strcmp(a1, "fan-auto") ? G->b_fan_auto : NULL;
+                       !strcmp(a1, "fan-zero") ? G->b_fan_zero : !strcmp(a1, "fan-auto") ? G->b_fan_auto :
+                       !strcmp(a1, "nv-lock") ? G->b_nv_lock : !strcmp(a1, "nv-unlock") ? G->b_nv_unlock : !strcmp(a1, "nv-curve") ? G->b_nv_curve : NULL;
         if (!b) fprintf(g_tlog, "click: no button %s\n", a1);
         else if (!gtk_widget_is_sensitive(b) || !gtk_widget_get_visible(b)) fprintf(g_tlog, "click: %s is greyed or hidden\n", a1);
         else { g_tclick = 1; g_idle_add(idle_click, b); }   /* from its own source: the dialog it opens runs while this script goes on */
@@ -1792,6 +2026,11 @@ GtkWidget *gtune_tool_new(void (*changed)(int modified, gpointer data), gpointer
                                           "defaults), whoever set them: SRS, LACT or another program. It cannot be switched off.");
     gtk_container_add(GTK_CONTAINER(G->badge), G->badge_lbl);
     gtk_box_pack_start(GTK_BOX(v), G->badge, FALSE, FALSE, 4);
+    /* 3.0: the yellow line under an NVIDIA card's name (design 4.8) */
+    G->nvl = lbl("NVIDIA tuning in this version has not been tested on real hardware - untested: no NVIDIA card was ever used to build or "
+                 "test it. Please report what you see. The warnings are the same as for AMD cards; the power limit never goes above factory.", 0, 1);
+    cls(G->nvl, "burner-orange", 1);
+    gtk_box_pack_start(GTK_BOX(v), G->nvl, FALSE, FALSE, 2);
     G->sessl = lbl("", 0, 1);
     gtk_widget_set_tooltip_text(G->sessl, "SRS's GPU service keeps what the driver's table showed at this window's first change. If the window "
                                           "stops answering, the service tries to put that back by itself - through all its checks (\"Test anyway\" "
@@ -1842,8 +2081,7 @@ GtkWidget *gtune_tool_new(void (*changed)(int modified, gpointer data), gpointer
         gtk_label_set_max_width_chars(GTK_LABEL(G->lim[i]), 30);
         gtk_box_pack_start(GTK_BOX(grid), G->lim[i], FALSE, FALSE, 0);
     }
-    G->lim[6] = lbl("Changing a limit needs the administrator password and a strong warning: pkexec /usr/lib/srs/srs-burnerd --set-limit "
-                    "(see the guide).", 0, 1);
+    G->lim[6] = lbl(LIM_HINT, 0, 1);
     cls(G->lim[6], "dim-label", 1);
     gtk_label_set_width_chars(GTK_LABEL(G->lim[6]), 30);
     gtk_label_set_max_width_chars(GTK_LABEL(G->lim[6]), 30);
@@ -1876,8 +2114,33 @@ GtkWidget *gtune_tool_new(void (*changed)(int modified, gpointer data), gpointer
     gtk_box_pack_start(GTK_BOX(h), G->b_factory, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(h), G->b_lact, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(G->tune), h, FALSE, FALSE, 0);
+    /* 3.0: NVIDIA - the clock lock and the curve (read only); shown only for an NVIDIA card */
+    G->nvbox = gtk_frame_new("NVIDIA: clock lock and voltage / clock curve (untested on real cards)");
+    grid = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_container_set_border_width(GTK_CONTAINER(grid), 8);
+    G->nv_lock_lbl = lbl("", 0, 1);
+    gtk_box_pack_start(GTK_BOX(grid), G->nv_lock_lbl, FALSE, FALSE, 0);
+    h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    G->b_nv_lock = btn("Lock the core clock...", "!burner-nv-lock", "Keep the core clock between two values (inside the clocks the card supports), "
+                       "with a warning; Cancel is the default.", G_CALLBACK(on_nv_lock), G);
+    G->b_nv_unlock = btn("Remove the lock...", "!burner-nv-unlock", "The card's own clock control back (NVIDIA's reset of the locked clocks).",
+                         G_CALLBACK(on_nv_unlock), G);
+    G->b_nv_curve = btn("Voltage / clock curve...", "!burner-nv-curve", "Show the card's voltage / clock curve, as SRS's GPU service reads it. "
+                        "Read only: SRS does not change it.", G_CALLBACK(on_nv_curve), G);
+    gtk_box_pack_start(GTK_BOX(h), G->b_nv_lock, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(h), G->b_nv_unlock, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(h), G->b_nv_curve, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(grid), h, FALSE, FALSE, 0);
+    {
+        GtkWidget *u = lbl("The searches (Find for me) are planned for NVIDIA cards in a later version. The fan of an NVIDIA card is not changed by "
+                           "SRS. Profiles and the start-up profile are for AMD cards in this version.", 0, 1);
+        cls(u, "dim-label", 1);
+        gtk_box_pack_start(GTK_BOX(grid), u, FALSE, FALSE, 0);
+    }
+    gtk_container_add(GTK_CONTAINER(G->nvbox), grid);
+    gtk_box_pack_start(GTK_BOX(G->tune), G->nvbox, FALSE, FALSE, 4);
     /* 3.0: the fan (design 4.2: "Fan [ Fan curve... ] [x] Fans may stop when cool"); never while LACT or CoolerControl run */
-    fr = gtk_frame_new("Fan");
+    fr = G->fanbox = gtk_frame_new("Fan");
     grid = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
     gtk_container_set_border_width(GTK_CONTAINER(grid), 8);
     G->fan_lbl = lbl("", 0, 1);
@@ -1927,6 +2190,9 @@ GtkWidget *gtune_tool_new(void (*changed)(int modified, gpointer data), gpointer
     gtk_widget_set_no_show_all(G->sessl, TRUE);
     gtk_widget_set_no_show_all(G->lactl, TRUE);
     gtk_widget_set_no_show_all(G->fan_why, TRUE);
+    gtk_widget_set_no_show_all(G->nvl, TRUE);
+    gtk_widget_set_no_show_all(G->nvbox, TRUE);
+    gtk_widget_set_no_show_all(G->fanbox, TRUE);
     for (i = 0; i < R_N; i++) { gtk_widget_set_no_show_all(G->row[i].note, TRUE); gtk_widget_set_no_show_all(G->row[i].fix, TRUE); }
     refresh(G);
     script_start(G);

@@ -1996,6 +1996,8 @@ int gtr_search(const gtr_opts *o)
     g = &x->st->gpu[x->idx];
     snprintf(x->pci, sizeof x->pci, "%s", g->pci);
     snprintf(x->name, sizeof x->name, "%s", g->name);
+    if (gtune_is_nvidia(g))   /* (3.0, design question 6: no NVIDIA searches in 3.0) */
+        BAIL("the searches are planned for NVIDIA cards in a later version (SRS's NVIDIA support is untested on real cards); use Try a setting");
     if (!gtune_can_write(x->st, x->idx, why, sizeof why)) BAIL(why);
     if (x->ax == BS_AX_VOLTAGE && (g->od != 1 || g->r_vo[0] == GTN_NONE || g->vo_mv == GTN_NONE)) BAIL("this card's driver shows no voltage offset SRS can change");
     if (x->ax == BS_AX_CLOCK && (g->od != 1 || g->r_sclk[0] == GTN_NONE || g->r_sclk[1] == GTN_NONE || g->sclk_off_mhz == GTN_NONE))

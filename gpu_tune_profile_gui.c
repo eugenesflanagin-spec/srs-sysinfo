@@ -330,6 +330,7 @@ static void on_save(GtkButton *b, gpointer d)
     time_t now = time(NULL);
     struct tm tm;
     (void)b;
+    if (g >= 0 && gtune_is_nvidia(&P->st->gpu[g])) { say(P, 1, "Profiles are for AMD cards in this version (SRS's NVIDIA support is untested on real cards)."); return; }
     if (g < 0 || P->st->gpu[g].od != 1) { say(P, 1, "SRS cannot read settings it could change on this card."); return; }
     memset(&p, 0, sizeof p);
     for (i = 0; i < BPV_N; i++) p.v[i] = BPF_NONE;
