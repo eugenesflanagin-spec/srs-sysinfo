@@ -1146,12 +1146,13 @@ the lock, and shows the voltage / clock curve read only. The searches, the fan, 
 *Save for LACT* are for AMD cards only in this version. For tuning, SRS's window and command line never load NVML:
 they ask the service. (The Big Top's GPU tabs and `gpu-top` read an NVIDIA card through NVML themselves, read only.)
 
-**Expert pages (3.0, read only; off until Options -> Show expert GPU pages in SRS Burner).** A second row of tabs
-beside this report: **Power stages (VRM)** - detection only, after a large warning with one button, OK, **every** time
-it is opened (`burner vrm` prints the same warning first): the card's GPU firmware version and file date, the
-firmware's I2C buses by name, the regulators' temperatures, the board's sensors labelled VRM, and the public facts
-about the GPU firmware closing the path to the regulator chips in late 2025; it never opens an I2C device, sends no
-I2C or SMBus traffic and loads no module. **Exact clock floor / ceiling** says whether the kernel has fpsflow's
+**Expert pages (3.0, read only; off until Options -> Show expert GPU pages in SRS Burner).** A second row on the
+SRS Burner tab: **Power stages (VRM)** - detection only, after a large warning with one button, OK (greyed for its
+first 2 seconds), **every** time it is opened (`burner vrm` prints the same warning first): the card's GPU firmware
+version and file date, the firmware's I2C buses by name, the regulators' temperatures, the board's sensors labelled
+VRM (a sensor chip on an I2C bus is not read at all), and the public facts about the RX 9070 series' GPU firmware
+being reported to close the path to the regulator chips in late 2025; it never opens an I2C device, sends no I2C or
+SMBus traffic and loads no module. **Exact clock floor / ceiling** says whether the kernel has fpsflow's
 `debugfs.patch` (two debug files, by name only). **Driver power details** shows what limits the card now, its power
 limits, temperatures with the driver's marks and the full `gpu_metrics`. None of them is part of this report. See the
 [User Guide, 9.23](../USER-GUIDE.md#923-srs-burner-gpu-tuning), *Expert pages*.

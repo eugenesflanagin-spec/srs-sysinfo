@@ -75,7 +75,7 @@ sysreport-search burner search vram [--pci ADDR] [--start MHZ] [--step MHZ] [--t
 sysreport-search burner search continue --confirm to=MHZ | --no                   (3.0)
 sysreport-search burner search stop | forget-crash [undervolt|overclock|efficiency|vram] [--pci ADDR] [--yes]           (3.0)
 sysreport-search burner history [--json]                                           (3.0)
-sysreport-search burner expert [status | on | off] | expert clock-limits | power-details [--json] [--pci ADDR]   (3.0, read only)
+sysreport-search burner expert [status | on | off] | clock-limits [--json] | power-details [--json] [--pci ADDR]   (3.0, read only)
 sysreport-search burner vrm [--json]                                               (3.0, detection only; prints its warning first)
 sysreport-search cuda-toolkit [--check|--install|--ask-again|--never-ask]
 sysreport-search update-lists [--list] [--yes]
@@ -250,7 +250,8 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
   burner launch-options NAME
         prints the launch line for a game (burner profile apply NAME --until-exit --yes -- %command%);
         never edits Steam's or a launcher's files
-  burner expert [status | on | off]   /   burner expert clock-limits | power-details [--json]
+  burner expert [status | on | off]   /   burner expert clock-limits [--json]
+  burner expert power-details [--json] [--pci ADDR]
         the expert GPU pages, read only (off until "burner expert on": the agreement again, I ACCEPT): the
         exact clock floor / ceiling of a patched kernel, the driver's power details
   burner vrm [--json]
@@ -1592,12 +1593,12 @@ change nothing, send nothing to the GPU service and wake no sleeping card. They 
 | Command | What it does |
 |---|---|
 | `expert` / `expert status` | Whether the expert GPU pages are on for you (and since when) |
-| `expert on` | Shows the GPU tuning agreement again with one more paragraph about the expert pages and asks you to type `I ACCEPT` (needs a terminal; without one: exit 2, nothing stored). Stored for you in `SRSDEF.ini` (`Expert GPU Pages = 1, <date>`); the window's Options -> Show expert GPU pages in SRS Burner does the same |
-| `expert off` | Turns them off (the key is removed; the GPU tuning agreement stays) |
-| `vrm` | **Power stages (VRM), detection only.** Prints its **large warning first, every time** - also when the expert pages are off and it then refuses - and then the page: per card the name, the firmware block (`ip_discovery`), the running firmware (`fw_version/smc_fw_version`), the firmware file the driver asks for and its date (looked up in the kernel's order, `stat` only), the regulators' temperatures (`gpu_metrics`, awake cards only), the firmware's I2C buses by name, the facts with their sources (RDNA 4: the firmware closed the path to the regulator chips in November 2025; your file's date only suggests which firmware runs); the board (DMI) and its sensors labelled VRM (hwmon). The regulator controller is always *not known to SRS* |
-| `expert clock-limits` | **Exact clock floor / ceiling.** Whether the kernel has fpsflow's `debugfs.patch`: its two debug files `amdgpu_soft_min_sclk` and `amdgpu_soft_min_max_sclk`, per AMD card - looked at directly when the kernel's debug folder opens (as root, or where it is open), else from Run as root's list (`~/.cache/srs/root/dri-debugfs.txt`: names only; a list from before this start of the PC is marked). Never reads or writes the two files |
+| `expert on` | Shows the GPU tuning agreement again with one more paragraph about the expert pages and asks you to type `I ACCEPT` (needs a terminal; without one: exit 2, nothing stored). Stored for you in `SRSDEF.ini` (`Expert GPU Pages = 1, <date>`); the window's Options -> Show expert GPU pages in SRS Burner does the same. It turns on the expert pages only; it does not accept the GPU tuning agreement |
+| `expert off` | Turns them off (the key is removed; the GPU tuning agreement stays). A window that is already open notices it at once (it watches its settings file). An `SRSDEF.ini` that is a symbolic link is never replaced: refused with a message (exit 2) |
+| `vrm` | **Power stages (VRM), detection only.** Prints its **large warning first, every time** - also when the expert pages are off and it then refuses, and before `--help`, a wrong option, an extra word or a bad `--pci` is answered - and then the page: per card the name, the firmware block (`ip_discovery`), the running firmware (`fw_version/smc_fw_version`), the firmware file the driver asks for and its date (looked up in the kernel's order, `stat` only), the regulators' temperatures (`gpu_metrics`, awake cards only), the firmware's I2C buses by name, the facts with their sources (RDNA 4: the firmware file `smu_14_0_3.bin` of the RX 9070 series was changed in November 2025 so that it no longer passes this traffic on, and `smu_14_0_2.bin` was updated in the same batch, not separately confirmed; your file's date only suggests which firmware runs - on or after 2025-12-01 after the change, before 2025-11-19 before it, in between not known, an impossible date no verdict); the board (DMI) and its sensors labelled VRM (hwmon). A sensor chip on an I2C bus or on a graphics card is **not read** at all (listed by its driver's name). A card that is asleep gets only its name and ids: nothing more of it is read. The regulator controller is always *not known to SRS* |
+| `expert clock-limits` | **Exact clock floor / ceiling.** Whether the kernel has fpsflow's `debugfs.patch`: its two debug files `amdgpu_soft_min_sclk` and `amdgpu_soft_min_max_sclk`, per AMD card - looked at directly when the kernel's debug folder opens (as root, or where it is open; the cards are told by the folder names, nothing inside is opened), else from Run as root's list (`~/.cache/srs/root/dri-debugfs.txt`: names only; a list from before this start of the PC is marked; a link is never followed). Never reads or writes the two files |
 | `expert power-details` | **Driver power details** of each awake AMD card (or only `--pci ADDR`): what limits it now and the firmware's limiter bits, the power limits (now, factory, range, draw), temperatures with the driver's critical and emergency marks, performance level, power profile, active clock levels and the full `gpu_metrics` |
-| `--json` | The page as one JSON object. `vrm --json`: the warning goes to standard error first, and is the object's first member (`"warning"`); also `"read_only": true`, `"i2c_traffic": "none"`, each card's `"firmware_i2c_buses"` with `"opened": false` |
+| `--json` | The page as one JSON object. `vrm --json`: the warning goes to standard error first, and is the object's first member (`"warning"`); also `"read_only": true`, `"i2c_traffic": "none"`, each card's `"firmware_i2c_buses"` with `"opened": false`, `"firmware_after_nov_2025"` (true, false, or null when not found, in the undo window or an impossible date) and `"firmware_date_usable"`, and the board's `"not_read"` (chips on an I2C bus or on a graphics card: `hwmon`, `driver`, `device`, `bus`, `why`). With the expert pages off: `{"page": ..., "expert_pages": false, "error": "expert-pages-off", ...}` (exit 2; for `vrm` after the warning, which is again the first member) |
 
 **What these commands never do:** open any `/dev/i2c*` device, send I2C or SMBus traffic, load a kernel module,
 start a program (no `modprobe`, `srs-root`, `pkexec`), open a file for writing, connect to a socket (no question to
@@ -1605,8 +1606,10 @@ SRS's GPU service), or wake a sleeping card. `tests/burner-expert-test.sh` check
 made-up system files that hold bait `/dev/i2c-*` files, with a positive control.
 
 **Exit codes:** 0 shown (or done); 1 `expert on`: other words than I ACCEPT typed (nothing stored); 2 the expert
-pages are off (the page is refused - `vrm` after its warning), no terminal for `expert on`, no card at `--pci`, or a
-wrong option (a wrong option is refused before the warning).
+pages are off (the page is refused - `vrm` after its warning), no terminal for `expert on`, no card at `--pci`,
+`SRSDEF.ini` could not be written (or is a symbolic link, which SRS does not replace), or a wrong option (`vrm`: after
+its warning, which comes first also here); 3 the output could not be written (for example a full disk or a closed
+output) - for `vrm` a warning that could not be written means nothing more is shown.
 
 Examples:
 
@@ -1620,8 +1623,9 @@ $ sysreport-search burner expert off
 ```
 
 **Tested on made-up system files only** (a made-up RX 9070 series card with a real card's `gpu_metrics` and sensor
-files, a "kicker" card, a sleeping RDNA 3 card, an NVIDIA card, firmware files dated by hand, a made-up board with VRM
-sensors, the debug folder open, closed and absent). Not yet checked on a real PC: other cards' `fw_version` and
+files, a "kicker" card, a 14.0.2 card, a sleeping RDNA 3 card, a card that falls asleep while it is read, an NVIDIA
+card, firmware files dated by hand, a made-up board with VRM sensors, an MP2975 regulator controller on an I2C bus
+and a chip on the card's own bus - never read -, the debug folder open, closed, absent and under several names). Not yet checked on a real PC: other cards' `fw_version` and
 `ip_discovery`, a real patched kernel, a list made by a real Run as root, real board VRM sensors.
 
 The service itself, its options and its requests: see the section `srs-burnerd` below.
@@ -2404,7 +2408,7 @@ or one of these tool names:
 | `gpubench` | GPU Benchmark |
 | `gpucompare` | GPU Compute: Vulkan vs HIP vs CUDA vs OpenCL |
 | `gputune` | The SRS Burner (GPU Tuning) tab on Benchmarks & Stress (2.6; 3.0: seven pages - Try a setting, Undervolt, Overclock, Efficiency, VRAM speed, Profiles, Report); the item name `gpu-tuning` does the same |
-| `gputune-vrm` | (3.0) The SRS Burner tab on its expert page **Power stages (VRM)** - after its large warning (OK only), as on every visit; nothing happens while the expert GPU pages are off (Options -> Show expert GPU pages in SRS Burner) |
+| `gputune-vrm` | (3.0) The SRS Burner tab on its expert page **Power stages (VRM)** - after its large warning (OK only, greyed for its first 2 seconds), as on every visit; while the expert GPU pages are off (Options -> Show expert GPU pages in SRS Burner) it opens the SRS Burner tab on Try a setting (no expert page, no warning) |
 | `cudatoolkit` | The **Options -> NVIDIA CUDA toolkit for GPU tests...** window |
 | `lists` | Update hardware lists (asks first) (2.4) |
 | `acpieval` | ACPI method evaluation (the one-time warning first, if not accepted yet) (2.4) |
@@ -2496,6 +2500,7 @@ Since 2.4 it also collects (each only where it applies; files in `~/.cache/srs/r
 | `ebda.txt`, `ebda.bin` | The BIOS Data Area's EBDA pointer (0x40E) and, when there is one, the EBDA (below 0xA0000, at most 64 KiB) |
 | `vbios-<pci>.bin` | Each AMD GPU's VBIOS, copied from the driver's memory (debugfs `amdgpu_vbios`); the GPU's ROM is not touched |
 | `gpio.txt` | The kernel's GPIO table (debugfs `gpio`) |
+| `dri-debugfs.txt` | (3.0) For each amdgpu card, whether the two debug files of fpsflow's `debugfs.patch` are there - names only, the files are never opened (the card is told by the debug folder's own folder name); for SRS Burner's expert page Exact clock floor / ceiling |
 | `efi-systab.txt`, `esrt.txt` | The UEFI System Table pointers and the ESRT entries' root-only files |
 | `pmic-*.txt` | Opt-in (Options > Read DIMM voltages from their PMIC chips, `Read DIMM PMIC=1`): each DDR5 PMIC's registers 0x00-0x3F, `i2cdump -y -r 0x00-0x3F BUS ADDR b` (byte reads, no `-f`) |
 | `ec.bin` | Opt-in (Options > Read the embedded controller, `Read EC=1`): the EC's 256 registers via `ec_sys` loaded with `write_support=0`, unloaded again if srs-root loaded it |

@@ -306,11 +306,12 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     start-up profile, Save for LACT and a power limit above factory stay AMD-only in this version.
     **New in 3.0: expert pages, read only** (off until **Options -> Show expert GPU pages in SRS Burner**, which shows
     the agreement again and asks for I ACCEPT; `burner expert on`): **Power stages (VRM)** - detection only, with a
-    **large warning (one button, OK) every time it is opened** (`burner vrm` prints it first, every time): the card's
-    GPU firmware version and file date, the firmware's I2C buses by name, the regulators' temperatures and the
-    board's sensors labelled VRM, with the public facts about the GPU firmware closing the path to the regulator chips
-    in late 2025; it never opens an I2C device, sends no I2C or SMBus traffic and loads no module, and SRS has no
-    regulator write code. **Exact clock floor / ceiling** says whether the kernel has fpsflow's `debugfs.patch` (by the
+    **large warning (one button, OK, greyed for its first 2 seconds) every time it is opened** (`burner vrm` prints
+    it first, every time): the card's GPU firmware version and file date, the firmware's I2C buses by name, the
+    regulators' temperatures and the board's sensors labelled VRM (a sensor chip on an I2C bus is not read at all),
+    with the public facts about the RX 9070 series' GPU firmware being reported to close the path to the regulator
+    chips in late 2025; it never opens an I2C device, sends no I2C or SMBus traffic and loads no module, and SRS has
+    no regulator write code. **Exact clock floor / ceiling** says whether the kernel has fpsflow's `debugfs.patch` (by the
     two files' names only); **Driver power details** shows what limits the card, its power limits, temperatures and
     the full `gpu_metrics`. Tested on made-up system files only.
   - **NVIDIA CUDA toolkit (optional)** - SRS explains what it is for, asks once before the first
@@ -532,7 +533,7 @@ you see.
                      try a setting through srs-burnerd: a warning for every change, the typed number past a rated limit
     srs-gui burner restore start|stock|lact [--yes]   go back to how it was / factory settings / LACT's settings
     srs-gui burner vrm [--json]          Power stages (VRM), detection only: a large warning first, every time (expert pages)
-    srs-gui burner expert [status|on|off] | clock-limits | power-details [--json]   the expert GPU pages, read only
+    srs-gui burner expert [status|on|off] | clock-limits [--json] | power-details [--json] [--pci ADDR]   the expert GPU pages, read only
     srs-gui gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]
     srs-gui cuda-toolkit [--check|--install|--ask-again|--never-ask]   the optional NVIDIA CUDA toolkit
     srs-gui update-lists [--list] [--yes]   newest pci.ids / usb.ids / pnp.ids into ~/.local/share/srs/lists
@@ -770,6 +771,10 @@ NVIDIA's driver, loaded at run time, not shipped. GPU Tuning reads the settings 
 <https://github.com/ilya-zlobintsev/LACT>). `gpu-burn --watch-kernel`
 looks for the amdgpu driver's reset messages and NVIDIA's documented Xid lines. Details:
 [CREDITS.md](CREDITS.md).
+
+SRS Burner's expert pages (3.0) state public facts only: linux-firmware's history of the amdgpu firmware files,
+amdgpu bug report 4735, and fpsflow's public notes and patch file names (gitlab.com/fpsflow/power_limit_removal,
+GPL-3.0) - no code or text of them is used. Details: [CREDITS.md](CREDITS.md).
 
 The Power & Cost page's built-in price and CO2 tables come from public data: U.S. Energy
 Information Administration (Electric Power Monthly; public domain), NREL utility rates by ZIP code

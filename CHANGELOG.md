@@ -1017,31 +1017,40 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     shows the GPU tuning agreement again with one more paragraph about the expert pages and asks you to type
     **I ACCEPT**; then a second row of tabs, **Expert pages (read only)**, appears on the SRS Burner tab, and the menu
     gets **Benchmarks & Stress -> SRS Burner: Power stages (VRM), expert...**. Turning the option off hides them again
-    (`burner expert off`). Stored for you in `SRSDEF.ini` (`Expert GPU Pages = 1, <date>`).
+    (`burner expert off` in a terminal too; a window that is open notices it at once). Stored for you in `SRSDEF.ini`
+    (`Expert GPU Pages = 1, <date>`); accepting it does not accept the GPU tuning agreement itself.
   - **Power stages (VRM), detection only.** It explains what the regulator chips that feed the graphics card are,
     and what the kernel shows about them: the card's running GPU firmware version, the firmware file the driver
     asks for and its date, the I2C adapters the driver made for the firmware (by **name** only), the regulators'
     temperatures when the firmware reports them, and the motherboard's sensors labelled VRM (for example from the
-    `asus-ec-sensors` driver). For RDNA 4 cards it says, with its public sources (linux-firmware's history of
-    `smu_14_0_3.bin` and `smu_14_0_2.bin`, the amdgpu bug report 4735, fpsflow's public notes), that the GPU firmware
-    has closed the path to the regulator chips since late 2025 - and only that your firmware file's date *suggests*
-    your system has that change (a file's date is not the firmware's age; SRS cannot confirm it without asking the
-    chip, which it never does). A card on the "kicker" firmware file, and every other card, gets no closed / open
-    verdict. Which regulator controller a card or a motherboard has is shown as *not known to SRS*. It also explains
+    `asus-ec-sensors` driver). A sensor chip on an I2C bus (a regulator controller with its own driver, memory
+    modules' temperature chips) or on a graphics card is **not read at all** - reading it would make its driver talk
+    over the bus; it is only listed by its driver's name. A card that is asleep gets only its name and ids: nothing
+    more of it is read (and its sleep state is asked again just before its readings). For RX 9070 series cards it
+    says, with its public sources (linux-firmware's history of `smu_14_0_3.bin` and `smu_14_0_2.bin`, the amdgpu bug
+    report 4735, fpsflow's public notes), that the GPU firmware is reported to have closed the path to the regulator
+    chips since late 2025 (14.0.2 cards get more careful words: their file's update was not separately confirmed) -
+    and only that your firmware file's date *suggests* your system has that change (on or after 2025-12-01, the day
+    the change was put back; a file dated in between, or with a date no such file can have, gets no before / after;
+    a file's date is not the firmware's age; SRS cannot confirm it without asking the chip, which it never does). A
+    card on the "kicker" firmware file, and every other card, gets no closed / open verdict. Which regulator controller a card or a motherboard has is shown as *not known to SRS*. It also explains
     the method other tools use (making the regulator report less current than flows, so the power and current limits
     stop working) and why SRS does not offer it. **There is no VRM write code in SRS and no VRM store of any kind.**
   - **A large warning every time.** Each time the VRM page is opened - from its tab, the menu entry,
     `srs-gui --gui-open=gputune-vrm`, coming back from another tab or from the tray - a large warning comes first: what
     the VRM is, that this page never talks to the VRM controller, the risk of tools that do (damage, warranty), with a
-    single **OK** button. The page appears only after OK; closed any other way (Escape, the window's close button) the
-    page is not shown and the tab goes back to where it was. It is never remembered and has no "don't show again".
-    `sysreport-search burner vrm` prints the same warning first, every time (with `--json` on standard error first,
-    and as the object's first member). No other page shows it.
+    single **OK** button, greyed for its first 2 seconds ("OK (in 2 s)") and never the default, so a key held down or
+    pressed by accident cannot close it unread. The page appears only after OK; closed any other way (Escape, the
+    window's close button) the page is not shown and the tab goes back to where it was. It is never remembered and has
+    no "don't show again". `sysreport-search burner vrm` prints the same warning first, every time - also before
+    `--help` or a wrong option is answered (with `--json` on standard error first, and as the object's first member;
+    exit 3 if it cannot be written, and then nothing more). No other page shows it.
   - **Exact clock floor / ceiling.** The stock amdgpu driver has no exact lowest and highest core clock; a kernel patch
     by fpsflow (`debugfs.patch`) adds two root-only debug files for it, `amdgpu_soft_min_sclk` and
     `amdgpu_soft_min_max_sclk`. The page says whether they are there - looked at directly when the kernel's debug folder
-    can be opened, else from a list **Run as root** now makes (`dri-debugfs.txt`: the two names only, nothing is read;
-    a list from before this start of the PC is marked so). It never reads or writes the two files, and says that the
+    can be opened (the cards told by its folder names; nothing inside it is opened), else from a list **Run as root**
+    now makes (`dri-debugfs.txt`: the two names only; the two files are never opened; a list from before this start
+    of the PC is marked so, and one that is a link is never followed). It never reads or writes the two files, and says that the
     same patch also raises the driver's highest clock level for everything. SRS ships no kernel patches.
   - **Driver power details.** Which limit holds the card back right now (and the firmware's limiter bits), the power
     limits (now, factory, the driver's range, the draw), the temperatures and the driver's critical and emergency
@@ -1049,7 +1058,9 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     readings (`gpu_metrics`). AMD cards; a card that is asleep is not woken up to be read.
   - **The command line:** `burner expert [status | on | off]`, `burner vrm [--json]` (= `burner expert vrm`),
     `burner expert clock-limits [--json]`, `burner expert power-details [--json] [--pci ADDR]`. Without the expert
-    pages turned on, the three pages are refused (exit 2) - `burner vrm` after printing its warning.
+    pages turned on, the three pages are refused (exit 2; with `--json` a JSON object with `"error":
+    "expert-pages-off"`) - `burner vrm` after printing its warning. Exit 3 when the output cannot be written. A
+    symbolic link in place of `SRSDEF.ini` is never replaced (refused with a message).
   - **What these pages never do** (and the tests prove for every page, every command and the whole window, with
     `strace`, against made-up system files that hold bait `/dev/i2c-*` files): open any `/dev/i2c*` device, send I2C or
     SMBus traffic, load a kernel module, start a program (no `modprobe`, no `srs-root`, no `pkexec`), open a file for
@@ -1057,11 +1068,16 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     chips* in Run as root, from 2.4, is unrelated and unchanged.)
   - **Tests:** `make test-expert` (`tests/burner_expert_unit.c`, `tests/burner-expert-test.sh`,
     `tests/burner-expert-gui-test.sh`: the warning on 14 visits by every way in, Escape and the close button, no other
-    page, the tab closed and opened again, the menu entry shown only while the pages are on), the command-line test
-    also under AddressSanitizer in `make test-asan`, and the fuzz target reads the new parsers and pages.
+    page, the tab closed and opened again (under `G_DEBUG=fatal-criticals`), the menu entry shown only while the pages
+    are on, the OK delay with clicks and keys, every window's standard error free of GLib / GTK warnings), the
+    command-line test also under AddressSanitizer in `make test-asan`, and the fuzz target reads the new parsers and
+    pages. In a test on made-up system files the window's report engine starts no program and reads the made-up
+    `/sys/class/hwmon` and `/sys/class/drm`.
   - **Tested on:** made-up system files only (a made-up RX 9070 series card with a real card's `gpu_metrics` and
-    sensor files, a sleeping RDNA 3 card, an NVIDIA card, firmware files dated by hand, a made-up board with VRM
-    sensors, the debug folder open, closed and absent) and the window under a virtual display. **Not yet checked on a
+    sensor files, a "kicker" card, a 14.0.2 card, a sleeping RDNA 3 card, a card that falls asleep while it is read,
+    an NVIDIA card, firmware files dated by hand, a made-up board with VRM sensors, an MP2975 regulator controller on
+    an I2C bus and a chip on the card's own bus, the debug folder open, closed, absent and under several names) and the
+    window under a virtual display. **Not yet checked on a
     real PC:** what a real card's driver shows in `fw_version` and `ip_discovery`, a real patched kernel's debug files,
     a real Run as root list, real VRM sensors of a board driver, RDNA 3 and older cards, other boards and NVIDIA cards.
     If something looks wrong, please open an issue.

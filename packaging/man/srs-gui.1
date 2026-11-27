@@ -176,10 +176,13 @@ Burner\fR shows the GPU tuning agreement again with one more paragraph and asks 
 \fBExpert pages (read only)\fR, appears on the SRS Burner tab (and the menu entry Benchmarks & Stress \(-> SRS Burner:
 Power stages (VRM), expert...). \fBPower stages (VRM)\fR is detection only: \fBeach time it is opened\fR - from its
 tab, the menu, \fB\-\-gui\-open=gputune\-vrm\fR, another tab or the tray - a large warning with one button, \fBOK\fR,
-comes first, and the page appears only after OK (closed any other way, the page is not shown); it is never
+comes first, and the page appears only after OK (closed any other way, the page is not shown); OK is greyed for its
+first 2 seconds and is never the default, so a held or stray Enter or Space cannot close it unread; it is never
 remembered. It shows the card's firmware version and file date, the firmware's I2C buses by name, the regulators'
-temperatures and the board's sensors labelled VRM, with the public facts about the GPU firmware closing the path to
-the regulator chips; it never opens /dev/i2c*, sends no I2C or SMBus traffic and loads no module. \fBExact clock
+temperatures and the board's sensors labelled VRM (a sensor chip on an I2C bus is not read at all), with the public
+facts about the RX 9070 series' GPU firmware being reported to close the path to the regulator chips; it never opens
+/dev/i2c*, sends no I2C or SMBus traffic and loads no module. While the expert pages are off,
+\fB\-\-gui\-open=gputune\-vrm\fR opens the SRS Burner tab on Try a setting (no expert page, no warning). \fBExact clock
 floor / ceiling\fR says whether the kernel has fpsflow's debugfs.patch (two root-only debug files, by name only).
 \fBDriver power details\fR shows what limits the card, its power limits, temperatures and the full gpu_metrics. None
 of the three changes anything. Tested on made-up system files only.
