@@ -189,6 +189,8 @@ int  gtune_agreement_set(void);
 /* 3.0: Options > Show expert GPU pages (burner_expert.h BE_EXPERT_VERSION, SRSDEF.ini "Expert GPU Pages"): get = the version
    accepted (0 = off, or an older paragraph), set = on (0 = stored), withdraw = off */
 int  gtune_expert_get(char *date, size_t n);
+/* the user's SRSDEF.ini ($XDG_CONFIG_HOME/srs or ~/.config/srs): the window watches it for "burner expert off" */
+const char *gtune_ini_path(char *b, size_t n);
 int  gtune_expert_set(void);
 int  gtune_expert_withdraw(void);
 int  gtune_agreement_withdraw(void);

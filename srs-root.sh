@@ -378,9 +378,9 @@ if [ -d /sys/kernel/debug/dri ]; then
     [ -r "$v" ] || continue
     d=${v%/amdgpu_vbios}
     pci=$(sed -n 's/.* dev=\([^ ]*\).*/\1/p' "$d/name" 2>/dev/null)
-    [ -z "$pci" ] && case ${d##*/} in ????:??:??.?) pci=${d##*/} ;; esac
+    [ -z "$pci" ] && case ${d##*/} in [0-9a-f][0-9a-f][0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f].[0-7]) pci=${d##*/} ;; esac
     [ -z "$pci" ] && pci=$(basename "$(readlink -f "/sys/class/drm/card${d##*/}/device" 2>/dev/null)")
-    case $pci in ????:??:??.?) ;; *) continue ;; esac
+    case $pci in [0-9a-f][0-9a-f][0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f].[0-7]) ;; *) continue ;; esac   # hex only (3.0 phase 12)
     [ -e "vbios-$pci.bin" ] && continue   # the same GPU under its minor number and its PCI name
     cat "$v" > "vbios-$pci.bin" 2>/dev/null && [ -s "vbios-$pci.bin" ] || rm -f "vbios-$pci.bin"
   done
@@ -390,20 +390,29 @@ fi
 # debugfs.patch adds - their NAMES only (test -e); the two files are never opened, read or written. BEGIN dri-debugfs
 rm -f dri-debugfs.txt
 if [ -d /sys/kernel/debug/dri ]; then
+  # 3.0 phase 12 triple check: the card is told by the folder's own NAME (a PCI address, or a minor number through
+  # /sys/class/drm: 0..63 = cardN, 128..191 = renderDN) - nothing inside the folder is opened, not even its "name" file;
+  # an address must be hex (0000:03:00.0); each card once (it has a folder under every one of its names); printf
+  seen=
   {
-    echo "# srs-root: the debug files of fpsflow's debugfs.patch, by name only (nothing was read); PCI and name, or PCI -"
+    echo "# srs-root: the debug files of fpsflow's debugfs.patch, by name only (the two files were not opened); PCI and name, or PCI -"
     for d in /sys/kernel/debug/dri/*; do
       [ -d "$d" ] || continue
       [ -e "$d/amdgpu_vbios" ] || [ -e "$d/amdgpu_pm_info" ] || [ -e "$d/amdgpu_firmware_info" ] || continue   # amdgpu only
-      pci=$(sed -n 's/.* dev=\([^ ]*\).*/\1/p' "$d/name" 2>/dev/null)
-      [ -z "$pci" ] && case ${d##*/} in ????:??:??.?) pci=${d##*/} ;; esac
-      [ -z "$pci" ] && pci=$(basename "$(readlink -f "/sys/class/drm/card${d##*/}/device" 2>/dev/null)")
-      case $pci in ????:??:??.?) ;; *) continue ;; esac
+      n=${d##*/}; pci=
+      case $n in
+        [0-9a-f][0-9a-f][0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f].[0-7]) pci=$n ;;
+        [0-9]|[1-5][0-9]|6[0-3]) pci=$(basename "$(readlink -f "/sys/class/drm/card$n/device" 2>/dev/null)") ;;
+        12[89]|1[3-8][0-9]|19[01]) pci=$(basename "$(readlink -f "/sys/class/drm/renderD$n/device" 2>/dev/null)") ;;
+      esac
+      case $pci in [0-9a-f][0-9a-f][0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f].[0-7]) ;; *) continue ;; esac
+      case " $seen " in *" $pci "*) continue ;; esac
+      seen="$seen $pci"
       found=0
-      for n in amdgpu_soft_min_sclk amdgpu_soft_min_max_sclk; do
-        [ -e "$d/$n" ] && { echo "$pci $n"; found=1; }
+      for f in amdgpu_soft_min_sclk amdgpu_soft_min_max_sclk; do
+        [ -e "$d/$f" ] && { printf '%s %s\n' "$pci" "$f"; found=1; }
       done
-      [ "$found" = 0 ] && echo "$pci -"
+      [ "$found" = 0 ] && printf '%s -\n' "$pci"
     done
   } > dri-debugfs.txt
   log dri-debugfs

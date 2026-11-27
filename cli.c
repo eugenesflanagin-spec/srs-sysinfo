@@ -168,7 +168,8 @@ static const char *HELP =
     "  burner launch-options NAME\n"
     "        prints the launch line for a game (burner profile apply NAME --until-exit --yes -- %command%);\n"
     "        never edits Steam's or a launcher's files\n"
-    "  burner expert [status | on | off]   /   burner expert clock-limits | power-details [--json]\n"
+    "  burner expert [status | on | off]   /   burner expert clock-limits [--json]\n"
+    "  burner expert power-details [--json] [--pci ADDR]\n"
     "        the expert GPU pages, read only (off until \"burner expert on\": the agreement again, I ACCEPT): the\n"
     "        exact clock floor / ceiling of a patched kernel, the driver's power details\n"
     "  burner vrm [--json]\n"
@@ -1591,6 +1592,7 @@ static int cmd_gpu_burn(int argc, char **argv)
 #include "runenv.h"
 
 #include <errno.h>
+#include <fcntl.h>
 
 /* a whole number for a plan option (an optional sign, digits, nothing else) */
 static int plan_int(const char *opt, const char *s, long lo, long hi, int *out)
@@ -1765,10 +1767,38 @@ static int cmd_burner_agree(int argc, char **argv)
 }
 
 /* 3.0: the expert pages (burner_expert.h; design 4.9 and 7.t item 2). "burner vrm" (= "burner expert vrm") prints the VRM
-   page's large warning FIRST, every time, before anything else - also when the expert pages are off and it then refuses.
-   All three pages only read; nothing here sends I2C or SMBus traffic, loads a module or starts a program */
+   page's large warning FIRST, every time, before anything else - also when the expert pages are off and it then refuses,
+   and (3.0 phase 12 triple check) before --help, a wrong option, an extra word or a bad --pci is answered. If the warning
+   cannot be written (a full disk, a closed output), nothing more is done: exit 3. All three pages only read; nothing here
+   sends I2C or SMBus traffic, loads a module or starts a program */
 #include "burner_expert.h"
+static int burner_expert_run(int argc, char **argv, int first, const char *page);
 static int cmd_burner_expert(int argc, char **argv, int first, const char *page)
+{
+    int rc, fd;
+    /* a closed standard output or error (">&-"): put a read-only stand-in in its place, so that no file SRS opens later
+       gets that number and the page's text in it; the writes then fail and are seen as failed */
+    for (fd = 0; fd <= 2; fd++) if (fcntl(fd, F_GETFD) < 0 && errno == EBADF) {
+        int n = open("/dev/null", O_RDONLY | O_CLOEXEC);
+        if (n >= 0 && n != fd) { dup2(n, fd); close(n); }
+    }
+    rc = burner_expert_run(argc, argv, first, page);
+    if (fflush(stdout) || ferror(stdout) || fflush(stderr) || ferror(stderr)) {
+        if (!rc) rc = 3;
+    }
+    return rc;
+}
+/* the warning, first: --json sends it to standard error (stdout stays one JSON object). 0 = written */
+static int expert_warn_first(int json)
+{
+    FILE *f = json ? stderr : stdout;
+    be_warn_print(f);
+    fputc('\n', f);
+    if (fflush(f) || ferror(f)) return -1;
+    if (json) { fflush(stdout); }
+    return 0;
+}
+static int burner_expert_run(int argc, char **argv, int first, const char *page)
 {
     static const char usage[] =
         "usage: sysreport-search burner expert [status | on | off]\n"
@@ -1789,14 +1819,18 @@ static int cmd_burner_expert(int argc, char **argv, int first, const char *page)
         "  --pci ADDR     power-details: only the card at this PCI address\n"
         "The three pages only read. They send no I2C or SMBus traffic, open no I2C device, load no kernel module, start no\n"
         "program and change nothing. They need the expert GPU pages turned on (burner expert on).\n"
-        "Exit codes: 0 shown (or done), 1 not accepted (other words typed), 2 the expert pages are off, no terminal, or a\n"
-        "wrong option.";
+        "With --json and the expert pages off, standard output gets one JSON object with \"error\": \"expert-pages-off\".\n"
+        "Exit codes: 0 shown (or done), 1 not accepted (other words typed), 2 the expert pages are off, no terminal, a wrong\n"
+        "option, no graphics card at --pci, or SRSDEF.ini could not be written (or is a link: SRS does not replace it), 3 the\n"
+        "output could not be written (for example a full disk); vrm then shows nothing more.";
     char date[40], line[80], pci[16] = "";
     int i, json = 0, on;
     if (!page) {
         if (first < argc && argv[first][0] != '-') page = argv[first++];
         else page = "status";
     }
+    for (i = first; i < argc; i++) if (!strcmp(argv[i], "--json") || !strcmp(argv[i], "-J")) json = 1;
+    if (!strcmp(page, "vrm") && expert_warn_first(json)) return 3;   /* the warning FIRST (design 7.t item 2): before anything */
     for (i = first; i < argc; i++) {
         if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { puts(usage); return 0; }
         else if (!strcmp(argv[i], "--json") || !strcmp(argv[i], "-J")) json = 1;
@@ -1804,13 +1838,6 @@ static int cmd_burner_expert(int argc, char **argv, int first, const char *page)
             if (i + 1 >= argc) { fprintf(stderr, "burner expert: --pci needs a value\n"); return 2; }
             if (!pci_addr_ok(argv[++i], pci, sizeof pci)) { fprintf(stderr, "burner expert: --pci needs a PCI address such as 0000:03:00.0 (got '%s')\n", argv[i]); return 2; }
         } else { fprintf(stderr, "burner expert %s: unknown option '%s'\n%s\n", page, argv[i], usage); return 2; }
-    }
-    if (!strcmp(page, "vrm")) {
-        /* the warning FIRST (design 7.t item 2): before the check of the setting, before any reading */
-        be_warn_print(json ? stderr : stdout);
-        fputc('\n', json ? stderr : stdout);
-        fflush(stdout);
-        fflush(stderr);
     }
     on = gtune_expert_get(date, sizeof date);
     if (!strcmp(page, "status")) {
@@ -1867,6 +1894,11 @@ static int cmd_burner_expert(int argc, char **argv, int first, const char *page)
         fprintf(stderr, "burner %s%s: the expert GPU pages are off, so nothing is shown. Turn them on with\n"
                         "  sysreport-search burner expert on\nor Options > Show expert GPU pages in the window.\n",
                 strcmp(page, "vrm") ? "expert " : "", page);
+        if (json) {   /* standard output is still one JSON object (vrm: the warning its first member, as always) */
+            if (!strcmp(page, "vrm")) be_vrm_json_off(stdout);
+            else printf("{\"page\":\"%s\",\"expert_pages\":false,\"error\":\"expert-pages-off\",\"message\":\"The expert GPU pages are off, "
+                          "so nothing is shown. Turn them on with: sysreport-search burner expert on\"}\n", page);
+        }
         return 2;
     }
     {

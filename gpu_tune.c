@@ -1577,6 +1577,7 @@ static const char *ini_path(char *b, size_t n)
     else snprintf(b, n, "%s/.config/srs/SRSDEF.ini", h && *h ? h : ".");
     return b;
 }
+const char *gtune_ini_path(char *b, size_t n) { return ini_path(b, n); }
 
 /* is line k (leading blanks skipped) the key (not a longer one), and where is its value */
 static const char *key_line(const char *k, const char *key)
@@ -1588,6 +1589,25 @@ static const char *key_line(const char *k, const char *key)
     return *e == '=' ? e + 1 : NULL;
 }
 static const char *agree_line(const char *k) { return key_line(k, AGREE_KEY); }
+
+/* "<version>, <date>" or "<version>": the version (digits only, then blanks and a comma or the end), else 0 (3.0 phase 12
+   triple check: "01x, z" is no version) */
+static int ver_strict(const char *val, char *date, size_t n)
+{
+    const char *p = val, *q;
+    long v = 0;
+    while (*p == ' ' || *p == '\t') p++;
+    for (q = p; *q >= '0' && *q <= '9' && q - p < 6; q++) v = v * 10 + (*q - '0');
+    if (q == p || (*q >= '0' && *q <= '9')) return 0;
+    while (*q == ' ' || *q == '\t') q++;
+    if (*q && *q != ',') return 0;
+    if (*q == ',' && date && n) {
+        char d[40] = "";
+        sscanf(q + 1, " %39s", d);
+        snprintf(date, n, "%s", d);
+    }
+    return v > 0 ? (int)v : 0;
+}
 
 /* "KEY = <version>, <date>" of [SRSDEF]: the version (0 = none), date the date */
 static int ver_get(const char *key, char *date, size_t n)
@@ -1605,11 +1625,8 @@ static int ver_get(const char *key, char *date, size_t n)
         if (*k == '[') { in = !strncmp(k, "[SRSDEF]", 8); continue; }
         if (in && (val = key_line(k, key))) {
             char d[40] = "";
-            int ver = 0;
-            if (sscanf(val, " %d , %39s", &ver, d) >= 1 && ver > 0) {
-                v = ver;
-                if (date && n) snprintf(date, n, "%s", d);
-            } else v = 0;
+            v = ver_strict(val, d, sizeof d);
+            if (date && n) snprintf(date, n, "%s", v ? d : "");
         }
     }
     fclose(f);
@@ -1651,6 +1668,14 @@ static int ini_write(const char *key, const char *value)
     FILE *f, *o;
     int in = 0, done = 0, seen = 0, fd;
     ini_path(path, sizeof path);
+    {   /* 3.0 phase 12 triple check: a settings file that is a symbolic link (or not a plain file) is never replaced */
+        struct stat ls;
+        if (!lstat(path, &ls) && !S_ISREG(ls.st_mode)) {
+            fprintf(stderr, "SRS: %s is %s; SRS does not replace it, so nothing was written. Change the setting \"%s\" by hand in the "
+                            "file it points to, or make it a plain file.\n", path, S_ISLNK(ls.st_mode) ? "a symbolic link" : "not a plain file", key);
+            return -1;
+        }
+    }
     snprintf(dir, sizeof dir, "%s", path);
     if ((sl = strrchr(dir, '/'))) {   /* mkdir -p */
         char *q;
