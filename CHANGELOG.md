@@ -875,7 +875,9 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
       applies. If a curve does not reach the card as asked, the card's own automatic fan control is put back; if even
       that is not possible, the card is marked `fan-staged`: no voltage or clock change and no power limit above the
       factory one on it until the fan or the card is put back. The mark survives a restart of the service (not of
-      the PC). A card whose fan curve is outside SRS's rules when the service starts is marked the same way.
+      the PC). A card whose fan curve is outside SRS's rules when the service starts is marked the same way - but not
+      for the card's own curve as it showed right after *Fans back to automatic* (noted, kept across restarts of the
+      PC), so a card whose factory curve is outside the rules needs that once.
     - *Go back to how it was* and the automatic return do not change the fan - with one exception: on a card marked
       `fan-staged` by an SRS change that did not finish, the automatic return first puts the card's own automatic fan
       back, because it could not commit anything otherwise. *Go back to factory settings* puts the card's own fan

@@ -4347,7 +4347,9 @@ below it still works) until you use *Fans back to automatic* or *Go back to fact
 this mark in its own folder, so a restart of the service keeps it; a restart of the PC clears it (and the driver's
 staged values with it). When the service starts it also looks at each card's fan curve once: a curve outside SRS's
 fan rules marks the card the same way (the service cannot tell a curve another program set from points left
-staged), until *Fans back to automatic* or *Go back to factory settings*. On a card marked because a change of
+staged), until *Fans back to automatic* or *Go back to factory settings*. The curve a card shows right after SRS put its own automatic fan back is noted as that card's
+own (kept across restarts of the PC) and never marks it again, so a card whose factory curve is outside the rules
+needs *Fans back to automatic* once; a curve SRS cannot judge (no range shown) does not mark it. On a card marked because a change of
 SRS's did not finish, a tuning session's automatic return first puts the card's own automatic fan back, by itself,
 as soon as the card is awake, LACT and CoolerControl do not run and its table may be committed (it waits and tries
 again meanwhile).
@@ -4403,7 +4405,7 @@ file. None of it changes the card.
 ![The live strip and its chart fold: live samples and a kept set (made-up card)](images/burner-live.png)
 
 - **The live strip** reads the chosen card's sensor files once a second while the tab is on screen - that card
-  only, and only its sensors (no other card, not its OverDrive table). A card that is asleep is not read (and not
+  only, and only its sensors (no other card, not its OverDrive table; all cards are looked at once, when the tab opens). A card that is asleep is not read (and not
   woken): the strip says so. Every reading keeps an awake card from going to sleep for a few seconds, so a card that
   **may sleep** (its power control is "auto" and no screen is connected to it, as a second card or a laptop's
   graphics card often is) is read only every few seconds - its sleep delay plus one second - and the strip says
@@ -4829,7 +4831,7 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 | `~/.local/share/srs/lact-export/` | Files written by **Save for LACT...**: a LACT profile each, for you to add to LACT yourself. LACT's own file is never written. |
 | `~/.local/share/srs/burner-samples/` | The sample sets kept with **Keep these samples as...** in the SRS Burner tab's chart (3.0): one `NAME.csv` each, new files only. A CSV made with **Export CSV...** goes where you choose. |
 | `~/.config/autostart/srs-burner-startup.desktop` | Only while a **start-up profile** is chosen: asks SRS's GPU service after login to apply it (once per boot). Removed by Stop using at start-up. |
-| `/var/lib/srs-burnerd/boot-profile`, `/var/lib/srs-burnerd/tuned`, `/var/lib/srs-burnerd/fan-staged` | Kept by SRS's GPU service (root's only): the start-up profile, the note that SRS changed a card in this boot (with the clean stop at shutdown) for its unclean-shutdown guard, and the cards marked `fan-staged` in this boot. `srs-burnerd --remove` deletes them. |
+| `/var/lib/srs-burnerd/boot-profile`, `/var/lib/srs-burnerd/tuned`, `/var/lib/srs-burnerd/fan-staged`, `/var/lib/srs-burnerd/fan-own` | Kept by SRS's GPU service (root's only): the start-up profile, the note that SRS changed a card in this boot (with the clean stop at shutdown) for its unclean-shutdown guard, the cards marked `fan-staged` in this boot, and each card's own fan curve as it showed right after *Fans back to automatic*. `srs-burnerd --remove` deletes the start-up profile and the note; the two fan records stay (they only make SRS more careful) until the folder is deleted. |
 | `~/.config/plasma-workspace/env/disabled/`, `~/.config/autostart-scripts/disabled/` | Plasma login scripts and autostart scripts turned off in Startup Apps (moved, never deleted). |
 | `~/.config/srs/lineups/*.srslineup` | Your own tab lineups ([6.7](#67-arranging-the-tabs-and-lineups)), the same format as Export lineup. |
 | `~/.cache/srs/empty-items.txt` | The items that had nothing to show on this PC at the last check (hidden from the tabs and lists). Made only by Options -> **Check now** or **Check daily** ([10](#10-options)); delete it to show those items again. |

@@ -496,9 +496,10 @@ mark is kept in the state folder (fan-staged, with the boot's id): a restart of 
 it (and the driver's staged table with it); a record that cannot be trusted marks every card. At its start the
 service also reads each awake card's fan curve once (a card asleep then: at its first change; never woken): a curve
 outside SRS's rules (not the all-zero curve RDNA 3 shows before one is set) marks it too, in its own words \(em the
-service cannot tell a curve another program set from points left staged. (A curve LACT set that is outside the rules
-therefore marks the card at every start of the service; while LACT runs gpu_reset_fan is refused, so only
-gpu_reset_defaults clears it then.)
+service cannot tell a curve another program set from points left staged. The curve a card shows right after a
+successful "r" of the service is noted as that card's own (fan-own, kept across boots) and never marks it, nor does a
+curve without a range. (A curve LACT set that is outside the rules therefore marks the card at every start of the
+service; while LACT runs gpu_reset_fan is refused, so only gpu_reset_defaults clears it then.)
 The fan is not part of a tuning session's start values or its automatic return, nor of the start-up profile \(em
 except that on a card marked by an unfinished change of SRS's the automatic return first writes "r" in fan_curve;
 "back to factory" (gpu_reset_defaults) puts the card's own fan settings back too. gpu_reset_fan works also when the
@@ -854,6 +855,10 @@ for the start-up profile's unclean-shutdown guard (0600; see THE START-UP PROFIL
 .TP
 .I /var/lib/srs-burnerd/fan-staged
 the cards marked fan-staged in this boot, with the boot's id (0600; see THE FAN); removed when no card is marked.
+.TP
+.I /var/lib/srs-burnerd/fan-own
+each card's own fan curve (PCI address, ids, points) as it showed right after a successful "r" of the service; kept
+across boots (0600; see THE FAN).
 .TP
 .I /run/srs-burnerd.sock
 the socket.

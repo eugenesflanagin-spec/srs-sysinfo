@@ -99,9 +99,10 @@ csclk() { f=$D0/pp_od_clk_voltage.committed; [ -f "$f" ] || f=$D0/pp_od_clk_volt
 lact_on()  { printf 'lactd\n' >"$R/proc/4242/comm"; : >"$R/run/lactd.sock"; }
 FAN=$D0/gpu_od/fan_ctrl
 fans() {   # OverDrive fan settings on card0 (staged = committed at the start): a custom curve and minimum fan speed, as
-           # LACT can set them, with the factory values next to them (what "r" puts back)
+           # LACT can set them, with the factory values next to them (what "r" puts back). The custom curve keeps SRS's fan
+           # rules: one outside them makes the card fan-staged at the service's start (tests/burner-fan-test.sh)
     mkdir -p "$FAN"
-    printf 'OD_FAN_CURVE:\n0: 40C 20%%\n1: 50C 35%%\n2: 60C 50%%\n3: 70C 70%%\n4: 80C 90%%\nOD_RANGE:\nFAN_CURVE(hotspot temp): 25C 110C\nFAN_CURVE(fan speed): 15%% 100%%\n' >"$FAN/fan_curve"
+    printf 'OD_FAN_CURVE:\n0: 30C 20%%\n1: 45C 30%%\n2: 60C 55%%\n3: 70C 75%%\n4: 80C 100%%\nOD_RANGE:\nFAN_CURVE(hotspot temp): 25C 110C\nFAN_CURVE(fan speed): 15%% 100%%\n' >"$FAN/fan_curve"
     printf 'OD_FAN_CURVE:\n0: 25C 15%%\n1: 45C 30%%\n2: 65C 50%%\n3: 85C 75%%\n4: 100C 100%%\nOD_RANGE:\nFAN_CURVE(hotspot temp): 25C 110C\nFAN_CURVE(fan speed): 15%% 100%%\n' >"$FAN/fan_curve.factory"
     printf 'FAN_MINIMUM_PWM:\n25\nOD_RANGE:\nMINIMUM_PWM: 0 100\n' >"$FAN/fan_minimum_pwm"
     printf 'FAN_MINIMUM_PWM:\n15\nOD_RANGE:\nMINIMUM_PWM: 0 100\n' >"$FAN/fan_minimum_pwm.factory"
@@ -481,7 +482,7 @@ js "$TMP/a.json" "d['ok'] is False and d['code'] == 'foreign-value' and 'another
 echo "== the OverDrive fan settings: the commit sends them too, SRS never sets them, so they must not change during a change"
 fixture -50; fans; start || exit 1
 w gpu_apply_clock_offsets '"sclk_offset_mhz":200'; wrote "s 200|c" "a custom fan curve and minimum fan speed that stay as they are: a clock change is staged and committed"
-[ "$(cfan fan_minimum_pwm)" = 25 ] && [ "$(cfan fan_curve)" = "0: 40C 20%" ] && [ "$(csclk)" = "200Mhz" ] && ok "... the card runs +200 MHz, its fan settings committed as they were" || { bad "fan unchanged commit"; cat "$LOG"; }
+[ "$(cfan fan_minimum_pwm)" = 25 ] && [ "$(cfan fan_curve)" = "0: 30C 20%" ] && [ "$(csclk)" = "200Mhz" ] && ok "... the card runs +200 MHz, its fan settings committed as they were" || { bad "fan unchanged commit"; cat "$LOG"; }
 fixture -50; fans; start FAKE_SYSFS_FOREIGN="1:fan fan_minimum_pwm 40" || exit 1
 w gpu_apply_clock_offsets '"sclk_offset_mhz":200'
 js "$TMP/a.json" "d['ok'] is False and d['code'] == 'foreign-value' and 'OverDrive fan settings differ' in d['error'] and 'fan_minimum_pwm (was 25, now 40)' in d['error'] and 'SRS did not commit' in d['error']" \
@@ -489,7 +490,7 @@ js "$TMP/a.json" "d['ok'] is False and d['code'] == 'foreign-value' and 'OverDri
     && ok "another program stages a fan value while SRS writes: no commit (foreign-value, the file named with both values), SRS's line staged back, the fan value not committed (and not touched)" || { bad "foreign fan value"; cat "$TMP/a.json"; cat "$LOG"; }
 fixture -50; fans; start FAKE_SYSFS_FOREIGN="1:fan fan_curve 2 65 80" || exit 1
 w gpu_apply_voltage_offset '"voltage_offset_mv":-60'
-js "$TMP/a.json" "d['ok'] is False and d['code'] == 'foreign-value' and 'fan_curve (was 0: 40C 20%' in d['error'] and '2: 65C 80%' in d['error']" && [ "$(writes)" = "vo -60|vo -50" ] && [ "$(cfan fan_curve 4)" = "2: 60C 50%" ] \
+js "$TMP/a.json" "d['ok'] is False and d['code'] == 'foreign-value' and 'fan_curve (was 0: 30C 20%' in d['error'] and '2: 65C 80%' in d['error']" && [ "$(writes)" = "vo -60|vo -50" ] && [ "$(cfan fan_curve 4)" = "2: 60C 55%" ] \
     && ok "... the same for a fan curve point (fan_curve named, old and new points shown)" || { bad "foreign fan curve"; cat "$TMP/a.json"; cat "$LOG"; }
 if [ "$(id -u)" != 0 ]; then
     fixture -50; fans; chmod 000 "$FAN/fan_zero_rpm_enable"; start || exit 1

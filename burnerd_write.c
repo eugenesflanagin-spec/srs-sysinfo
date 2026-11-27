@@ -471,21 +471,79 @@ static int fan_checked_has(const char *pci)
     return 0;
 }
 
+/* the card's OWN curve: what its fan_curve file showed right after a successful "r" of SRS (the card's own automatic fan
+   control), per card (PCI address and ids), kept on disk across boots in the state folder ("fan-own"). The start check
+   never marks a card for that curve - else a card whose own (factory) curve is outside SRS's rules would be marked at
+   every start of the service, and Fans back to automatic could never clear it for good */
+#define BD_FAN_OWN_MAX 16
+static struct { char key[64], pts[BF_POINTS_TEXT]; } fan_own[BD_FAN_OWN_MAX];
+static void own_key(const bc_card *c, char *k, size_t n)
+{
+    snprintf(k, n, "%s %04x:%04x:%04x:%04x", c->pci, c->vendor_id & 0xffff, c->device_id & 0xffff, c->sub_vendor & 0xffff, c->sub_device & 0xffff);
+}
+static const char *fan_own_of(const bc_card *c)
+{
+    char k[64];
+    int i;
+    own_key(c, k, sizeof k);
+    for (i = 0; i < BD_FAN_OWN_MAX; i++) if (fan_own[i].key[0] && !strcmp(fan_own[i].key, k)) return fan_own[i].pts;
+    return NULL;
+}
+static void fan_own_save(void)
+{
+    char b[BD_FAN_OWN_MAX * (64 + BF_POINTS_TEXT + 12) + 8];
+    size_t o = 0;
+    int i;
+    if (!bs_state_disk()) return;
+    for (i = 0; i < BD_FAN_OWN_MAX; i++) if (fan_own[i].key[0]) o += (size_t)snprintf(b + o, sizeof b - o, "card = %s %s\n", fan_own[i].key, fan_own[i].pts);
+    if (o && o < sizeof b && bs_state_put("fan-own", b)) fprintf(stderr, "<4>srs-burnerd: the card's own fan curve could not be noted in the state folder\n");
+}
+/* right after a successful "r": note the curve the card shows now as its own */
+static void fan_own_note(const bc_dirs *d, const bc_card *card)
+{
+    bc_fan *f = malloc(sizeof *f);
+    bf_curve c;
+    char k[64], t[BF_POINTS_TEXT];
+    int i, j, slot = -1;
+    if (!f) return;
+    bc_read_fan(d, f);
+    for (j = 0; j < BC_FAN_FILES && strcmp(bc_fan_names[j], "fan_curve"); j++) ;
+    if (j < BC_FAN_FILES && f->state[j] == 1 && !bf_parse_curve(f->text[j], &c)) {
+        own_key(card, k, sizeof k);
+        bf_points_text(c.p, c.n, t, sizeof t);
+        for (i = 0; i < BD_FAN_OWN_MAX; i++) {
+            if (fan_own[i].key[0] && !strcmp(fan_own[i].key, k)) { slot = i; break; }
+            if (!fan_own[i].key[0] && slot < 0) slot = i;
+        }
+        if (slot < 0) slot = 0;
+        if (strcmp(fan_own[slot].key, k) || strcmp(fan_own[slot].pts, t)) {
+            snprintf(fan_own[slot].key, sizeof fan_own[slot].key, "%s", k);
+            snprintf(fan_own[slot].pts, sizeof fan_own[slot].pts, "%s", t);
+            fan_own_save();
+        }
+    }
+    free(f);
+}
+
 /* the start-of-service check of one card that is awake (its folders open): a staged fan curve outside SRS's rules marks it
-   (FD_FOUND). Each card once per run of the service */
-static void fan_start_check(const bc_dirs *d, const char *pci)
+   (FD_FOUND) - only a curve SRS can judge (points, the driver's range, 100 % allowed; not the all-zero curve) and not
+   the card's own curve SRS saw after its "r". Each card once per run of the service */
+static void fan_start_check(const bc_dirs *d, const bc_card *card)
 {
     size_t i;
     bc_fan *f;
     bf_curve c;
-    char why[400];
+    char why[400], t[BF_POINTS_TEXT];
+    const char *pci = card->pci, *own = fan_own_of(card);
     int k;
     if (fan_checked_has(pci) || bc_dirs_asleep(d)) return;
     for (i = 0; i < sizeof fan_checked / sizeof fan_checked[0]; i++) if (!fan_checked[i][0]) { snprintf(fan_checked[i], sizeof fan_checked[0], "%s", pci); break; }
     if (!(f = malloc(sizeof *f))) return;
     bc_read_fan(d, f);
     for (k = 0; k < BC_FAN_FILES && strcmp(bc_fan_names[k], "fan_curve"); k++) ;
-    if (k < BC_FAN_FILES && f->state[k] == 1 && !bf_parse_curve(f->text[k], &c) && !bf_curve_all_zero(&c) &&
+    if (k < BC_FAN_FILES && f->state[k] == 1 && !bf_parse_curve(f->text[k], &c) && !bf_curve_all_zero(&c) && c.n >= 2 &&
+        c.t_lo != BF_NONE && c.t_hi != BF_NONE && c.s_lo != BF_NONE && c.s_hi != BF_NONE && c.s_hi >= 100 &&
+        !(own && !strcmp(own, bf_points_text(c.p, c.n, t, sizeof t))) &&
         bf_check_curve(&c, c.p, c.n, why, sizeof why) && !fan_dirty_has(pci)) {
         fan_dirty_set(pci, FD_FOUND);
         fprintf(stderr, "<4>srs-burnerd: the fan curve the card at PCI %s shows is outside SRS's fan rules (%s): SRS commits no voltage or clock "
@@ -501,6 +559,20 @@ void bd_write_fan_load(const char *root)
     bc_card cards[BC_MAXGPU];
     int n, k;
     fd_root = root ? root : "";
+    {   /* the cards' own curves (kept across boots) */
+        char ob[BD_FAN_OWN_MAX * (64 + BF_POINTS_TEXT + 12) + 8], *l, *nl;
+        int n2 = 0;
+        if (bs_state_get("fan-own", ob, sizeof ob, why, sizeof why) == 1)
+            for (l = ob; l && *l && n2 < BD_FAN_OWN_MAX; l = nl) {
+                char pci[16], ids[24], pts[BF_POINTS_TEXT];
+                if ((nl = strchr(l, '\n'))) *nl++ = 0;
+                if (sscanf(l, "card = %15s %23s %159s", pci, ids, pts) == 3 && bc_pci_ok(pci)) {
+                    snprintf(fan_own[n2].key, sizeof fan_own[n2].key, "%s %s", pci, ids);
+                    snprintf(fan_own[n2].pts, sizeof fan_own[n2].pts, "%s", pts);
+                    n2++;
+                }
+            }
+    }
     r = bs_state_get("fan-staged", b, sizeof b, why, sizeof why);
     if (r < 0) {
         fan_dirty_all = 1;
@@ -529,7 +601,7 @@ void bd_write_fan_load(const char *root)
     for (k = 0; k < n; k++) {
         bc_dirs d;
         if (cards[k].asleep || strcmp(cards[k].vendor, "amd") || bc_open_dirs(fd_root, &cards[k], &d)) continue;
-        fan_start_check(&d, cards[k].pci);
+        fan_start_check(&d, &cards[k]);
         bc_close_dirs(&d);
     }
 }
@@ -611,6 +683,7 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     bp_carry carry[BP_MAX_CARRY];
     int lact, failed = 0, committed = 0, staged = 0, nc = 0, rc, i, after_read = 1, noted = 0, gated = 0;
     char fan_back_log[200] = "";
+    int staged_refuses;
     o->n = 0;
     o->full = 0;
     memset(&L, 0, sizeof L);
@@ -623,17 +696,20 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     if (pre_write(ctx, rq, o, &gt, &W, &before, &gated)) goto out;
     /* a card that was asleep when the service started is checked at its first change (FD_FOUND: a staged fan curve
        outside SRS's rules) */
-    if (!fan_checked_has(before.pci)) fan_start_check(&W.d, before.pci);
+    if (!fan_checked_has(before.pci)) fan_start_check(&W.d, &before);
     /* the automatic return of a session (internal) first puts the card's own automatic fan back ("r" in fan_curve), when
        the fan may be written and the table may be committed: the safest fan state, and the staged curve is gone. Only on
        a card SRS itself left staged (FD_SRS): a curve the service found outside its rules at its start (FD_FOUND) may be
        another program's, and the return does not change it. The start-up profile's note of this boot comes first (the
        "r" is a write to the card); the return's own "returning = 1" does not - a second "r" after a restart is the same */
-    if (ctx->internal && !want.reset && fan_dirty_kind_of(before.pci) == FD_SRS && (want.has_vo || want.has_sclk || want.has_mclk) &&
-        !bb_note_tuned() && fan_auto_back(&W, &gt.limits, fan_back_log, sizeof fan_back_log))
+    /* (one rule for both: what fan-staged refuses is what the return first puts the fan back for) */
+    staged_refuses = want.has_vo || want.has_sclk || want.has_mclk || (want.has_power && (before.cap_default_w == BC_NONE || want.power_w > before.cap_default_w));
+    if (ctx->internal && !want.reset && fan_dirty_kind_of(before.pci) == FD_SRS && staged_refuses &&
+        !bb_note_tuned() && fan_auto_back(&W, &gt.limits, fan_back_log, sizeof fan_back_log)) {
         fan_dirty_set(before.pci, FD_NONE);
-    if (!want.reset && fan_dirty_has(before.pci) &&
-        (want.has_vo || want.has_sclk || want.has_mclk || (want.has_power && (before.cap_default_w == BC_NONE || want.power_w > before.cap_default_w)))) {
+        fan_own_note(&W.d, &before);
+    }
+    if (!want.reset && fan_dirty_has(before.pci) && staged_refuses) {
         int found = fan_dirty_kind_of(before.pci) == FD_FOUND, vc = want.has_vo || want.has_sclk || want.has_mclk;
         snprintf(msg, sizeof msg, "%s; a commit now would send that curve to the card, so SRS commits %s on it until the fan is put back: Fans back "
                  "to automatic (sysreport-search burner fan auto) or Go back to factory settings (burner restore stock). Nothing was changed",
@@ -760,7 +836,7 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                  bd_method_name(rq->method), before.card, before.pci, why, L.dn ? L.done : "none", R.dn ? R.done : "none");
         goto out;
     }
-    if (want.reset && committed) fan_dirty_set(before.pci, FD_NONE);   /* "r" put the card's own fan settings back too */
+    if (want.reset && committed) { fan_dirty_set(before.pci, FD_NONE); fan_own_note(&W.d, &before); }   /* "r" put the card's own fan settings back too */
     values(o, "before", &before);
     values(o, "after", &after);
     bd_putf(o, ",\"changed\":%s,\"also_committed\":{", plan.n ? "true" : "false");
@@ -1246,6 +1322,7 @@ void bd_write_fan(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                 !fan_write(&W, fc, "fan_curve", "r", &R)) back = 1;
             if (back) {
                 fan_dirty_set(before.pci, FD_NONE);
+                fan_own_note(&W.d, &before);
                 ADD(" SRS put the card's own automatic fan control back (\"r\" in the fan curve file, committed with the driver's table,"
                     " all of it inside SRS's limits).");
                 /* (3.0 phase 10 triple check: "r" commits the whole table, and SMU 14 can put the power limit back then) */
@@ -1315,6 +1392,7 @@ void bd_write_fan(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     /* the card's own curve ("r"), or a whole curve inside SRS's rules that reads back as committed (3.0 phase 10 triple check,
        a choice: the staged table then holds exactly that checked, committed curve - nothing unchecked is left to send) */
     if (rq->method == BDM_RESET_FAN || rq->method == BDM_APPLY_FAN_CURVE) fan_dirty_set(before.pci, FD_NONE);
+    if (rq->method == BDM_RESET_FAN) fan_own_note(&W.d, &before);   /* the card's own curve, never marked by the start check */
     fan_json(o, "fan_before", &f0);
     fan_json(o, "fan_after", &f1);
     bd_puts(o, ",\"changed\":true,\"also_committed\":{");

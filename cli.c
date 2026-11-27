@@ -3751,7 +3751,7 @@ static int cmd_burner_live(int argc, char **argv)
         "  --csv FILE       write the samples as CSV into a NEW file (an existing file is never written over); - = to\n"
         "                   standard output\n"
         "Read only: it never changes the card, never asks SRS's GPU service to change anything, and never wakes a card\n"
-        "that is asleep. Only that card's sensors are read (no other card, no OverDrive table); a card that may sleep\n"
+        "that is asleep. Each sample reads only that card's sensors (no other card, no OverDrive table); a card that may sleep\n"
         "(no screen on it, power control \"auto\") is read only every few seconds, so that it can.\n"
         "Exit codes: 0 done, 1 no such card, 2 a wrong option, or the file or standard output could not be written.";
     burner_opts o;

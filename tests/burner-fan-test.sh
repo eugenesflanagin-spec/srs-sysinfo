@@ -366,6 +366,46 @@ PY2
 printf 'active\n' >"$D0/power/runtime_status"
 w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; refused fan-staged "  ... a card asleep at the start (not woken for the check) is checked at its first change"
 
+# the card's OWN curve (seen right after SRS's "r") outside the rules: marked once, cleared for good by Fans back to automatic
+OUTSIDE='0: 25C 15%\n1: 45C 30%\n2: 65C 50%\n3: 85C 75%\n4: 100C 100%\n'
+fixture; curvefile "$OUTSIDE" >"$F0/fan_curve"; cp "$F0/fan_curve" "$F0/fan_curve.factory"; start
+w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; refused fan-staged "a card whose own (factory) curve is outside SRS's rules (100 % only at 100 C): marked at the first start"
+w gpu_reset_fan; js "$TMP/a.json" "d['ok'] is True" && [ -f "$STATE/fan-own" ] && grep -q '^card = 0000:03:00.0 1002:7550:1eae:8811 25:15,45:30,65:50,85:75,100:100$' "$STATE/fan-own" \
+    && ok "  ... Fans back to automatic clears it and notes that curve as the card's own (state folder, fan-own)" || { bad "own noted"; cat "$TMP/a.json"; cat "$STATE/fan-own" 2>/dev/null; }
+restart; : >"$LOG"
+w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; js "$TMP/a.json" "d['ok'] is True" && ok "  ... after a restart the card's own curve no longer marks it (cleared for good)" || { bad "own after restart"; cat "$TMP/a.json"; }
+printf '99999999-2222-3333-4444-555555555555\n' >"$R/proc/sys/kernel/random/boot_id"; restart
+w gpu_apply_voltage_offset '"voltage_offset_mv":-60'; js "$TMP/a.json" "d['ok'] is True" && ok "  ... also after a reboot (the own curve is kept across boots)" || { bad "own after reboot"; cat "$TMP/a.json"; }
+fixture; printf 'OD_FAN_CURVE:\n0: 25C 15%%\n1: 45C 30%%\n2: 65C 50%%\n3: 85C 75%%\n4: 100C 100%%\n' >"$F0/fan_curve"; start
+w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; js "$TMP/a.json" "d['ok'] is True" && ok "a curve SRS cannot judge (no OD_RANGE): not marked by the start check" || { bad "no range marked"; cat "$TMP/a.json"; }
+# the return of a session whose start had a power limit above factory, on a card SRS left fan-staged: the fan back first
+fixture; FAULT=suspend-after-3 start; FAULT=
+w gpu_apply_power_limit '"power_limit_w":310,"above_factory_power":true'
+ask "{\"method\":\"tuning_session_begin\",$ID0}" >"$TMP/sb.json"
+TOK=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"]["session"])' "$TMP/sb.json")
+w gpu_apply_power_limit "\"power_limit_w\":290,\"session\":\"$TOK\""
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85,\"session\":\"$TOK\""
+printf 'active\n' >"$D0/power/runtime_status"; : >"$LOG"
+ask "{\"method\":\"tuning_session_end\",\"session\":\"$TOK\",\"restore\":\"start\"}" >"$TMP/se.json"
+for i in $(seq 1 60); do ask '{"method":"status"}' >"$TMP/st.json"; js "$TMP/st.json" 'd["result"]["session"] is None' && break; sleep 0.2; done
+writes | grep -qE '^gpu_od/fan_ctrl/fan_curve	r\|hwmon/hwmon4/power1_cap	3(0[5-9]|1[0-9])[0-9]{6}$' && js "$TMP/st.json" 'd["result"]["last_return"]["ok"] is True' \
+    && ok "a return that only puts back a power limit ABOVE factory on a fan-staged card: the fan back first (\"r\"), then 310 W (one rule for both)" || { bad "power-only return: $(writes)"; cat "$TMP/st.json"; }
+# burner live reads the chosen card alone: an awake second card's files are never opened
+if command -v strace >/dev/null; then
+    fixture; D1=$R/sys/class/drm/card1/device; H1=$D1/hwmon/hwmon5
+    mkdir -p "$D1/power" "$H1"; cp "$D0"/vendor "$D0"/device "$D0"/subsystem_vendor "$D0"/subsystem_device "$D0"/revision "$D1"/
+    printf 'DRIVER=amdgpu\nPCI_SLOT_NAME=0000:0c:00.0\n' >"$D1/uevent"; printf 'active\n' >"$D1/power/runtime_status"; cp "$D0/pp_od_clk_voltage" "$D0/gpu_metrics" "$D1/"
+    for f in temp1_label temp1_input temp2_label temp2_input power1_average freq1_input in0_input fan1_input pwm1 pwm1_max; do cp "$H0/$f" "$H1/$f"; done
+    start
+    strace -f -qq -e trace=openat,open -o "$TMP/live.strace" nice -n 19 "$SRS" burner live --pci 0000:03:00.0 --seconds 3 --interval-ms 500 </dev/null >"$TMP/o" 2>&1
+    c1=$(grep -F "$R/sys/class/drm/card1/device/hwmon/hwmon5/temp1_input" "$TMP/live.strace" | grep -c .)
+    c1m=$(grep -F "$R/sys/class/drm/card1/device/gpu_metrics" "$TMP/live.strace" | grep -c .)
+    od=$(grep -F "$R/sys/class/drm/card0/device/pp_od_clk_voltage" "$TMP/live.strace" | grep -c .)
+    s0=$(grep -F "$R/sys/class/drm/card0/device/hwmon/hwmon4/freq1_input" "$TMP/live.strace" | grep -c .)
+    [ "$(grep -c 'MHz' "$TMP/o")" = 6 ] && [ "$s0" -ge 6 ] && [ "$c1" -le 1 ] && [ "$c1m" = 0 ] && [ "$od" -le 1 ] \
+        && ok "burner live --pci card0 with an awake card1 (strace, 6 samples): card1's sensors read once (finding the card at the start), never per sample; no OverDrive table per sample" || { bad "live two cards: card1 temp $c1, card1 metrics $c1m, card0 od $od, card0 clock $s0"; cat "$TMP/o"; }
+else echo "  skip  burner live with two cards under strace (no strace)"; fi
+
 echo "== srs-burnerd: a GPU reset, LACT or CoolerControl in the middle of a fan change (phase 10 triple check)"
 reset_ev() { printf 'change@/devices/pci0000:00/0000:03:00.0/drm/card0|ACTION=change|DEVPATH=/devices/pci0000:00/0000:03:00.0/drm/card0|SUBSYSTEM=drm|WEDGED=none|PID=4242|TASK=kwin_wayland|SEQNUM=%s\n' "$1" >>"$UEV"; }
 fixture; DELAY=300 start; DELAY=

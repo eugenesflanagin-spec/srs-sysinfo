@@ -1322,7 +1322,9 @@ written, the card is marked `fan-staged`: no voltage or clock change and no powe
 committed on it (a power limit at or below it still works) until `burner fan auto` or `burner restore stock`. The
 mark is kept in the service's state folder with the boot's id: a restart of the service keeps it, a restart of the PC
 clears it. At its start the service also marks a card whose fan curve is outside SRS's fan rules (it cannot tell a
-curve another program set from points left staged). The command line opens no tuning session: while an SRS window
+curve another program set from points left staged) - not for the card's own curve, as it showed right after SRS's
+`r` (noted and kept across restarts of the PC, so `burner fan auto` clears it for good), and not for a curve without
+a range. The command line opens no tuning session: while an SRS window
 of yours holds one, change the fan there. `burner restore start` and a session's automatic return do not change the
 fan - with one exception: on a card marked `fan-staged` by an SRS change that did not finish, the automatic return
 first puts the card's own automatic fan back, because it could not commit anything otherwise. `burner restore
@@ -1347,7 +1349,7 @@ sysreport-search burner csv RUN|FILE [--out FILE|-]
 ```
 
 Read only: they never change the card, never ask SRS's GPU service to change anything, and never wake a card that is
-asleep. `burner live` reads only the chosen card's sensors (no other card, no OverDrive table). A card that may
+asleep. `burner live` finds the card once when it starts; each sample then reads only that card's sensors (no other card, no OverDrive table). A card that may
 sleep (its `power/control` is `auto` and no screen is connected to it) is read only every autosuspend delay + 1 s,
 so an idle card can fall asleep between two readings; it then prints "paused so the card can sleep - one reading
 every N s instead of every M s" on standard error. A reading a sensor cannot mean is left empty.
@@ -2480,7 +2482,8 @@ during a change), `not-supported`, `lact-running`, `no-range`, `out-of-range`, `
 `overvolt`, `above-ceiling`, `needs-confirmation`, `foreign-value`, `write-failed`, `read-back`, and for the fan
 `lact-fan`, `fan-unsafe`, `not-confirmed`, `unsupported` (no OverDrive fan files) and `fan-staged` (a fan curve
 change did not finish and left points staged that `r` could not undo, or the service found the card's curve outside
-SRS's fan rules at its start: every voltage, clock or memory-clock change and every power limit above the factory
+SRS's fan rules at its start - never for the curve it saw right after its own `r` on that card, kept in
+`/var/lib/srs-burnerd/fan-own` across boots: every voltage, clock or memory-clock change and every power limit above the factory
 one on that card is refused until a successful `r` - `gpu_reset_fan` or `gpu_reset_defaults` - or a whole curve inside
 the rules that reads back as committed; kept in the state folder with the boot's id, so a restart of the service
 keeps it and a reboot drops it; a record that cannot be trusted marks every card). A card
