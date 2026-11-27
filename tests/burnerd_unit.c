@@ -8,6 +8,7 @@
 #include "burnerd_watch.h"
 #include "burner_plan.h"
 #include "burner_nvplan.h"
+#include "burnerd_nvidia.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -404,6 +405,36 @@ static void nvplan_tests(const bc_card *base, const bp_limits *L)
     }
     checks++;
     if (!bn_power_ok(400, 399) || !bn_power_ok(400, 401) || bn_power_ok(400, 398) || bn_power_ok(400, BC_NONE)) { printf("  FAIL  bn_power_ok\n"); fails++; }
+    /* 3.0 phase 11 triple check: "never above factory" against NVML's exact default in milliwatts; back to factory writes it */
+    h = g; h.cap_default_w = 320; h.nv_default_mw = 320600; h.cap_w = 300;
+    nvplan(&h, L, NW(w.has_power = 1, w.power_w = 321), 0, NULL, "above-factory");
+    nvplan(&h, L, NW(w.has_power = 1, w.power_w = 320), 0, "P320", NULL);
+    {
+        bn_plan p;
+        const char *c;
+        char m[300];
+        int k, okp = 0;
+        bn_make(&h, L, NW(w.reset = 1), 0, &p, &c, m, sizeof m);
+        for (k = 0; k < p.n; k++) if (p.op[k].op == BN_OP_POWER && p.op[k].a == 320 && p.op[k].b == 320600) okp = 1;
+        checks++;
+        if (!okp) { printf("  FAIL  NVIDIA back to factory does not write NVML's exact default (320600 mW)\n"); fails++; }
+    }
+    /* the read-back tolerance: within 15 MHz, never rounded up past the ceiling */
+    checks++;
+    if (!bn_offset_ok(100, 105, 300) || !bn_offset_ok(100, 85, 300) || bn_offset_ok(100, 116, 300) || bn_offset_ok(300, 305, 300) || !bn_offset_ok(300, 295, 300) ||
+        bn_offset_ok(100, BC_NONE, 300) || !bn_offset_ok(-50, -40, 300)) { printf("  FAIL  bn_offset_ok\n"); fails++; }
+    /* the lock record is of this boot only, and inside 1 .. 99999 MHz */
+    {
+        char b1[] = "boot = 11111111-2222-3333-4444-555555555555\nmin = 1000\nmax = 2000\n", b2[sizeof b1], b3[] = "boot = x\nmin = 1000\nmax = 2000\nmin = 1\n";
+        int mn, mx;
+        memcpy(b2, b1, sizeof b1);
+        checks++;
+        if (bd_nv_lock_parse(b1, "11111111-2222-3333-4444-555555555555", &mn, &mx) || mn != 1000 || mx != 2000) { printf("  FAIL  a lock record of this boot\n"); fails++; }
+        checks++;
+        if (!bd_nv_lock_parse(b2, "aaaaaaaa-2222-3333-4444-555555555555", &mn, &mx)) { printf("  FAIL  a lock record of ANOTHER boot was believed\n"); fails++; }
+        checks++;
+        if (!bd_nv_lock_parse(b3, "x", &mn, &mx)) { printf("  FAIL  a lock record with two min lines was believed\n"); fails++; }
+    }
 #undef NW
 }
 

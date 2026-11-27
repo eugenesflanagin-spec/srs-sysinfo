@@ -1968,13 +1968,27 @@ int gtune_send(const gtune_status *st, int idx, const bp_want *w, const char *se
         a.has_lock = a.unlock = 0;
         memset(&k, 0, sizeof k);
         k.has_lock = w->has_lock; k.lock_min_mhz = w->lock_min_mhz; k.lock_max_mhz = w->lock_max_mhz; k.unlock = w->unlock; k.override_lact = w->override_lact;
-        if ((rc1 = gtune_send(st, idx, &a, session, r))) return rc1;
+        if ((rc1 = gtune_send(st, idx, &a, session, r))) {
+            /* 3.0 phase 11 triple check: removing SRS's lock is always the safe direction (and part of Go back to how it
+               was): it is still sent; a new lock after refused values is not */
+            if (k.unlock && r->sent && !r->unknown) {
+                int rc2 = gtune_send(st, idx, &k, session, &r2);
+                snprintf(r->note, sizeof r->note, "%s", !rc2 ? "the clock lock was still removed" : "removing the clock lock did not work either");
+            } else snprintf(r->note, sizeof r->note, "the clock lock was not sent, because the other values were not changed");
+            return rc1;
+        }
         if ((rc1 = gtune_send(st, idx, &k, session, &r2))) {
-            int keep[GTV_N];
+            int keep[GTV_N], kept[GTV_N], nvk[3];
             memcpy(keep, r->before, sizeof keep);
+            memcpy(kept, r->after, sizeof kept);
+            memcpy(nvk, r->nv_after, sizeof nvk);
             *r = r2;
             memcpy(r->before, keep, sizeof keep);
-            snprintf(r->note, sizeof r->note, "the other values were changed; the clock lock was not");
+            memcpy(r->after, kept, sizeof kept);   /* (what the card reads: the other values stayed) */
+            memcpy(r->nv_after, nvk, sizeof nvk);
+            r->partial = 1;
+            r->changed = 1;
+            snprintf(r->note, sizeof r->note, "the other values were changed and STAY on the card; only the clock lock was not set");
             return rc1;
         }
         memcpy(r->after, r2.after, sizeof r->after);

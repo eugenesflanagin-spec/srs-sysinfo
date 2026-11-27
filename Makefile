@@ -186,6 +186,7 @@ $(DIST)/test/burnerd-fuzz-replay: tests/burnerd_fuzz.c $(BURNERDLIB) $(BURNERDHD
 # writes. Phase 5 (tests/burnerd-session-test.sh): the tuning session, killed clients and the automatic return, the
 # reset watch fed with made-up kernel device events (never the kernel's netlink socket), "how it was"; about 2 minutes,
 # 3.0 (tests/burnerd-nvidia-test.sh): the NVIDIA path against a scripted stand-in NVML / NVAPI (tests/nvml_stub.c; untested on real cards);
+# tests/burnerd-nvidia-scenarios-test.sh: what happens between two NVML calls of one change (3.0 phase 11 triple check);
 # part of it with the real 20 s / 15 s waits. The conformance run compares srs-burnerd with Tux Burner's service on the same requests: against the
 # recorded answers of tux-burnerd (tests/burnerd_conformance/tux-burnerd.json) here, live with make test-conformance.
 $(DIST)/test/fake-sysfs.so: tests/fake_sysfs.c
@@ -199,6 +200,7 @@ test-burnerd: $(DIST)/test/srs-burnerd-test $(DIST)/test/burnerd-unit $(DIST)/te
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 python3 -I tests/burnerd-conformance.py --srs $(DIST)/test/srs-burnerd-test --shim $(DIST)/test/fake-sysfs.so --golden tests/burnerd_conformance/tux-burnerd.json
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-session-test.sh $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-nvidia-test.sh $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(NATIVE)/sysreport-search $(NATIVE)/srs-burnerd
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-nvidia-scenarios-test.sh $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(NATIVE)/sysreport-search
 
 # the same conformance run against a live Tux Burner service built from its phase 6 branch (TUX_BURNERD=path of a
 # tux-burnerd binary, e.g. built with cargo build in Tux Burner's work/burnerd); it also refreshes nothing on disk
@@ -313,6 +315,7 @@ test-comfort: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(
 # private bus; SRS_SHOT_DIR=docs/images saves the guide's screenshots). No real NVIDIA library is ever loaded, no GPU load.
 test-nvidia: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-nvidia-test.sh $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(NATIVE)/sysreport-search $(NATIVE)/srs-burnerd
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-nvidia-scenarios-test.sh $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(NATIVE)/sysreport-search
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burner-nvidia-gui-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 
 # SRS Burner's profiles and the start-up profile (3.0): the readers and writers alone (tests/burner_profile_unit.c, ASan +

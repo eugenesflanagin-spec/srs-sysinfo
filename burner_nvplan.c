@@ -37,6 +37,19 @@ void bn_op_text(const bn_op *o, char *b, size_t n)
 
 int bn_power_ok(int want, int got) { return got != BC_NONE && got >= want - 1 && got <= want + 1; }
 
+int bn_offset_ok(int want, int got, int ceiling)
+{
+    if (got == BC_NONE || want == BC_NONE) return 0;
+    if (got - want > BN_READBACK_TOL_MHZ || want - got > BN_READBACK_TOL_MHZ) return 0;
+    return got <= want || got <= ceiling;   /* rounded up past SRS's ceiling: not as written */
+}
+
+int bn_above_factory(const bc_card *g, int w)
+{
+    if (g->nv_default_mw > 0) return (long long)w * 1000LL > g->nv_default_mw;
+    return g->cap_default_w == BC_NONE || w > g->cap_default_w;
+}
+
 int bn_make(const bc_card *g, const bp_limits *L, const bp_want *w, int lact_running, bn_plan *p, const char **code, char *msg, size_t n)
 {
     bn_limits N;
@@ -82,7 +95,8 @@ int bn_make(const bc_card *g, const bp_limits *L, const bp_want *w, int lact_run
         if (g->nv_core_off != BC_NONE) { add(p, BN_OP_CORE, 0, 0); p->want_core = 0; }
         if (g->cap_default_w != BC_NONE && g->cap_min_w != BC_NONE && g->cap_max_w != BC_NONE && g->cap_default_w >= g->cap_min_w &&
             g->cap_default_w <= g->cap_max_w) {
-            add(p, BN_OP_POWER, g->cap_default_w, 0);
+            /* NVML's own default exactly (milliwatts), not the rounded watts (3.0 phase 11 triple check) */
+            add(p, BN_OP_POWER, g->cap_default_w, g->nv_default_mw > 0 && g->nv_default_mw <= 99999000LL ? (int)g->nv_default_mw : 0);
             p->want_power_w = g->cap_default_w;
         } else snprintf(p->note, sizeof p->note, "NVML does not report this card's default power limit, so the power limit was left as it is");
         return 0;
@@ -136,7 +150,7 @@ int bn_make(const bc_card *g, const bp_limits *L, const bp_want *w, int lact_run
                    "and does not change it", w->power_w);
         if (w->power_w < g->cap_min_w || w->power_w > g->cap_max_w)
             REFUSE("out-of-range", "power limit %d W is outside the card's range (%d .. %d W)", w->power_w, g->cap_min_w, g->cap_max_w);
-        if (w->power_w > g->cap_default_w)
+        if (bn_above_factory(g, w->power_w))   /* (3.0 phase 11 triple check: against NVML's exact default, in milliwatts) */
             REFUSE("above-factory", "power limit %d W is above this card's factory limit (%d W). On NVIDIA cards SRS never sets a power limit "
                    "above factory in this version (it is untested on real NVIDIA cards); it only lowers the limit or puts it back",
                    w->power_w, g->cap_default_w);

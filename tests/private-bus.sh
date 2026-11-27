@@ -21,6 +21,13 @@
 # released: the same story - a document portal on a private bus took the REAL /run/user/UID/doc away when the test
 # ended). Never start "flatpak run" from such a test.
 export SRS_BURNERD_SOCKET=${SRS_BURNERD_SOCKET:-/nonexistent/srs-test-no-srs-burnerd.sock}
+# 3.0 phase 11 triple check: a window's start-up GPU back-end probe must never load the system's libcuda (ZLUDA's on an
+# AMD PC), HIP, NVRTC or cuBLAS: paths that do not exist, unless the test names its own stand-ins (SRS also loads only
+# the named ones when SRS_TESTING=1); and the system bus is a path that does not exist (no real systemd, no polkit)
+export SRS_CUDA_LIB=${SRS_CUDA_LIB:-/nonexistent/srs-test-no-libcuda.so} SRS_HIP_LIB=${SRS_HIP_LIB:-/nonexistent/srs-test-no-libamdhip64.so}
+export SRS_CUDA_RTC=${SRS_CUDA_RTC:-/nonexistent/srs-test-no-libnvrtc.so} SRS_HIP_RTC=${SRS_HIP_RTC:-/nonexistent/srs-test-no-libhiprtc.so}
+export SRS_CUDA_BLAS=${SRS_CUDA_BLAS:-/nonexistent/srs-test-no-libcublas.so} SRS_HIP_BLAS=${SRS_HIP_BLAS:-/nonexistent/srs-test-no-libhipblas.so}
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent/srs-test-no-system-bus
 if [ -z "${SRS_TEST_PRIVATE_BUS:-}" ]; then
     export SRS_TEST_PRIVATE_BUS=1
     export GTK_USE_PORTAL=0 GIO_USE_VFS=local GVFS_DISABLE_FUSE=1 NO_AT_BRIDGE=1 GTK_A11Y=none

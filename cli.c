@@ -1916,6 +1916,14 @@ static int burner_change(gtune_status *st, int idx, bp_want *w, int yes, char co
     printf("\n%s%s\n", r.unknown ? "NOT KNOWN whether the card changed: " : rc == 2 ? "Not sent: " : "The GPU service did not make the change: ",
            r.words[0] ? r.words : r.code);
     if (r.error[0]) printf("The service said: %s\n", r.error);
+    if (r.partial) {   /* (3.0 phase 11 triple check) values and a lock: the values stayed, said plainly */
+        size_t vl;
+        burner_values(r.after, vals, sizeof vals);
+        vl = strlen(vals);
+        if (r.nv_after[0] != GTN_NONE && vl < sizeof vals) snprintf(vals + vl, sizeof vals - vl, ", memory clock offset %+d MHz", r.nv_after[0]);
+        printf("The other values WERE changed and stay on the card: it reads %s. Only the clock lock was not set.\n", vals);
+        printf("To undo: sysreport-search burner restore start (how it was) or restore stock (factory settings).\n");
+    } else if (r.note[0]) printf("Also: %s.\n", r.note);
     return rc == 2 ? 2 : 1;
 }
 

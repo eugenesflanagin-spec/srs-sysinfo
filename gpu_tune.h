@@ -88,7 +88,7 @@ typedef struct {
     /* NVIDIA (3.0; UNTESTED on real cards): only from SRS's GPU service (its gpu_capabilities "nvidia" block): SRS's
        window and command line never load NVIDIA's libraries themselves. The power limit goes into cap_* above */
     int nv;                         /* 1 = the service reads this card through NVML; -1 = it cannot (nv_why); 0 = not known */
-    char nv_why[240], nv_name[64];
+    char nv_why[320], nv_name[64];
     int nv_core, nv_r_core[2];      /* the core clock offset (MHz) and NVML's range */
     int nv_mem, nv_r_mem[2];        /* the memory clock offset (MHz) and NVML's range */
     int nv_clk[2];                  /* the lowest and highest supported core clock (a clock lock stays inside) */
@@ -210,6 +210,8 @@ typedef struct {
     int changed;                    /* the service wrote something */
     int nv_before[3], nv_after[3];  /* NVIDIA (3.0): the memory clock offset and SRS's clock lock (min, max), GTN_NONE = none */
     char note[900];                 /* the service's remark (what the commit sent along, ...) */
+    int partial;                    /* (3.0, NVIDIA) values and a clock lock as two requests: the values were written, the lock
+                                       refused - after[] holds what the card reads (3.0 phase 11 triple check) */
 } gtune_result;
 
 /* send one change to srs-burnerd: w->reset = gpu_reset_defaults, else gpu_apply_settings with the values w names and the

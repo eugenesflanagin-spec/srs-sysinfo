@@ -74,8 +74,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <linux/capability.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/un.h>
 #include <sys/wait.h>
@@ -682,6 +685,52 @@ static int active_count(void)
     return n;
 }
 
+static int nv_card_here(void);
+
+/* the service's own effective capability set, from /proc/self/status (CapEff); 0 = none or not readable */
+static unsigned long long cap_eff(void)
+{
+    char line[200];
+    unsigned long long v = 0;
+    FILE *f = fopen("/proc/self/status", "re");
+    if (!f) return 0;
+    while (fgets(line, sizeof line, f)) if (!strncmp(line, "CapEff:", 7)) { v = strtoull(line + 7, NULL, 16); break; }
+    fclose(f);
+    return v;
+}
+
+/* 3.0 phase 11 triple check: at the start, with no NVIDIA card of the nvidia driver under /sys, or no accepted agreement,
+   the service gives up CAP_SYS_ADMIN (the only capability the unit can give it: the NVIDIA drop-in's) - effective,
+   permitted and inheritable sets cleared with capset (raw system call; the drop-in allows capset for this), and the
+   bounding set tried with PR_CAPBSET_DROP (that needs CAP_SETPCAP, which the unit does not give, so it is best effort:
+   NoNewPrivileges= and an empty ambient set keep it from coming back through a program it starts). The outcome is
+   read back from /proc/self/status. The test build tries it when SRS_BURNERD_TEST_CAPDROP=1 (it has no capabilities) */
+static void cap_drop_unneeded(void)
+{
+    unsigned uids[BD_MAX_UIDS];
+    char why[300];
+    int agr = 0, card, force = 0;
+    unsigned long long before = cap_eff(), after;
+    struct __user_cap_header_struct hd;
+    struct __user_cap_data_struct dt[2];
+#ifdef SRS_BURNERD_TEST
+    { const char *t = getenv("SRS_BURNERD_TEST_CAPDROP"); force = t && !strcmp(t, "1"); }
+#endif
+    if (!(before & (1ULL << CAP_SYS_ADMIN)) && !force) return;   /* nothing to give up (an AMD-only PC: no capability at all) */
+    card = nv_card_here();
+    if (card && load_allowed(uids, BD_MAX_UIDS, &agr, why, sizeof why) >= 0 && agr == BD_AGREEMENT_VERSION) return;   /* needed */
+    (void)prctl(PR_CAPBSET_DROP, CAP_SYS_ADMIN, 0, 0, 0);
+    memset(&hd, 0, sizeof hd);
+    memset(dt, 0, sizeof dt);
+    hd.version = _LINUX_CAPABILITY_VERSION_3;
+    hd.pid = 0;
+    if (syscall(SYS_capset, &hd, dt)) fprintf(stderr, "<4>srs-burnerd: %s, but CAP_SYS_ADMIN could not be dropped (capset: %s)\n",
+                                              card ? "the GPU tuning agreement is not accepted" : "no NVIDIA card with the nvidia driver was found", strerror(errno));
+    after = cap_eff();
+    logf_("%s: CAP_SYS_ADMIN %s (effective capabilities %llx before, %llx now)", card ? "the GPU tuning agreement is not accepted" :
+          "no NVIDIA card with the nvidia driver was found", after & (1ULL << CAP_SYS_ADMIN) ? "is STILL held" : "dropped", before, after);
+}
+
 static int serve(void)
 {
     struct sigaction sa;
@@ -732,9 +781,14 @@ static int serve(void)
             fprintf(stderr, "<3>srs-burnerd: the reset watch is not available: %s. Writes still wait 15 s after the service starts before an "
                             "automatic return, but a GPU reset is not seen\n", why);
         bs_configure(&bc);
+        /* 3.0 phase 11 triple check: CAP_SYS_ADMIN (the NVIDIA drop-in's, after the agreement) is dropped at once when this
+           start finds no NVIDIA card or no accepted agreement - a drop-in left from a card that was taken out, or from an
+           agreement that was not kept, gives nothing then (before the card reader's NVML hook is set) */
+        cap_drop_unneeded();
         /* 3.0, NVIDIA: NVML is asked only for an NVIDIA card the card reader finds (bc_nv_fill), loaded only then; the
            test build loads only its stand-in (none named: nothing) */
         bn_configure(P.test, P.test ? P.nvml_lib : NULL, P.test ? P.nvapi_lib : NULL);
+        bn_set_env(P.root, P.owner_uid);
         bn_lost = rw_note_lost;
         bc_nv_fill = bd_nv_fill;
         bs_load();
@@ -814,11 +868,28 @@ static int run_systemctl(const char *const *args)
     return WIFEXITED(st) && !WEXITSTATUS(st) ? 0 : -1;
 }
 
-/* a file in the settings folder, written whole and then renamed over the old one (never half written) */
-static int write_atomic(const char *path, const char *body, size_t l)
+/* a file written whole into folder dir (a temporary file IN that folder, synced, then renamed over the old one: never
+   half written, never across file systems), mode 0644, the folder synced afterwards. 0 = written */
+static int write_file_in(const char *dir, const char *path, const char *body, size_t l)
 {
     char tmp[300];
     int fd;
+    snprintf(tmp, sizeof tmp, "%s/.srs-burnerd.tmp.XXXXXX", dir);
+    if ((fd = mkostemp(tmp, O_CLOEXEC | O_NOFOLLOW)) < 0) { fprintf(stderr, "srs-burnerd: cannot write in %s: %s\n", dir, strerror(errno)); return -1; }
+    if (fchmod(fd, 0644) || write(fd, body, l) != (ssize_t)l || fsync(fd)) {
+        fprintf(stderr, "srs-burnerd: cannot write %s: %s\n", tmp, strerror(errno));
+        close(fd); unlink(tmp);
+        return -1;
+    }
+    close(fd);
+    if (rename(tmp, path)) { fprintf(stderr, "srs-burnerd: cannot write %s: %s\n", path, strerror(errno)); unlink(tmp); return -1; }
+    if ((fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) >= 0) { fsync(fd); close(fd); }
+    return 0;
+}
+
+/* a file in the settings folder, written whole and then renamed over the old one (never half written) */
+static int write_atomic(const char *path, const char *body, size_t l)
+{
     struct stat st;
     char why[300] = "";
     if (lstat(P.confdir, &st)) {
@@ -828,17 +899,7 @@ static int write_atomic(const char *path, const char *body, size_t l)
         fprintf(stderr, "srs-burnerd: %s\n", why[0] ? why : "the settings folder cannot be checked");
         return -1;
     }
-    snprintf(tmp, sizeof tmp, "%s/.srs-burnerd.tmp.XXXXXX", P.confdir);
-    if ((fd = mkostemp(tmp, O_CLOEXEC | O_NOFOLLOW)) < 0) { fprintf(stderr, "srs-burnerd: cannot write in %s: %s\n", P.confdir, strerror(errno)); return -1; }
-    if (fchmod(fd, 0644) || write(fd, body, l) != (ssize_t)l || fsync(fd)) {
-        fprintf(stderr, "srs-burnerd: cannot write %s: %s\n", tmp, strerror(errno));
-        close(fd); unlink(tmp);
-        return -1;
-    }
-    close(fd);
-    if (rename(tmp, path)) { fprintf(stderr, "srs-burnerd: cannot write %s: %s\n", path, strerror(errno)); unlink(tmp); return -1; }
-    if ((fd = open(P.confdir, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) >= 0) { fsync(fd); close(fd); }
-    return 0;
+    return write_file_in(P.confdir, path, body, l);
 }
 
 static int write_config(const unsigned *uids, int n, int agreement)
@@ -916,23 +977,44 @@ static const char *const sc_stop[] = { "stop", "--", "srs-burnerd.service", NULL
 
 /* 3.0, NVIDIA: the unit's drop-in. NVML talks to the NVIDIA driver through its device files (/dev/nvidiactl, /dev/nvidiaN),
    which the unit's PrivateDevices=yes hides, and the driver lets only CAP_SYS_ADMIN change clocks and power limits
-   [check: on a real NVIDIA card]. Written ONLY on a PC where --setup finds an NVIDIA card (vendor 0x10de, driver nvidia):
-   an AMD-only PC keeps the unit exactly as shipped */
-static const char nv_dropin[] =
-    "# srs-burnerd.service: drop-in for NVIDIA cards (SRS 3.0; NVIDIA support is UNTESTED on real cards).\n"
-    "# Written by \"srs-burnerd --setup\" because this PC has an NVIDIA card; removed by \"srs-burnerd --remove\", and by\n"
-    "# --setup on a PC without one. NVIDIA's management library (NVML) needs the NVIDIA device files, which the unit's\n"
-    "# PrivateDevices=yes hides: here the whole /dev becomes visible again, but the device policy lets the service open\n"
-    "# only the pseudo devices (null, zero, random, ...) and the NVIDIA device files listed. The NVIDIA driver lets only a\n"
-    "# process with CAP_SYS_ADMIN change clocks and power limits, so the service gets that ONE capability (every other\n"
-    "# setting of the unit stays). See man 8 srs-burnerd, NVIDIA.\n"
-    "[Service]\n"
-    "PrivateDevices=no\n"
-    "DevicePolicy=closed\n"
-    "DeviceAllow=/dev/nvidiactl rw\n"
-    "DeviceAllow=/dev/nvidia0 rw\nDeviceAllow=/dev/nvidia1 rw\nDeviceAllow=/dev/nvidia2 rw\nDeviceAllow=/dev/nvidia3 rw\n"
+   (as NVIDIA's open kernel module's source reads; not yet checked on a real card). Written ONLY on a PC where --setup
+   finds an NVIDIA card (vendor 0x10de, driver nvidia): an AMD-only PC keeps the unit exactly as shipped. 3.0 phase 11
+   triple check: TWO variants - until the GPU tuning agreement is accepted the drop-in gives ONLY the device files (NVML
+   can read the card; nothing can be changed anyway), and CAP_SYS_ADMIN (with the one system call that lets the service
+   drop it again, capset) is added only when the agreement is accepted, and taken away again by a --setup that does not
+   keep the agreement. The service also drops CAP_SYS_ADMIN itself at its start when it finds no NVIDIA card or no
+   accepted agreement (serve) */
+#define NV_DROPIN_HEAD \
+    "# srs-burnerd.service: drop-in for NVIDIA cards (SRS 3.0; NVIDIA support is UNTESTED on real cards).\n" \
+    "# Written by \"srs-burnerd --setup\" because this PC has an NVIDIA card; removed by \"srs-burnerd --remove\", and by\n" \
+    "# --setup on a PC without one. NVIDIA's management library (NVML) needs the NVIDIA device files, which the unit's\n" \
+    "# PrivateDevices=yes hides: here the whole /dev becomes visible again, but the device policy lets the service open\n" \
+    "# only the pseudo devices (null, zero, random, ...) and the NVIDIA device files listed.\n"
+#define NV_DROPIN_TRIP \
+    "# TRIPWIRE: while this drop-in exists, never add @mount to the unit's system call filter and never remove its\n" \
+    "# RestrictNamespaces= or SystemCallFilter=~@privileged lines (with CAP_SYS_ADMIN they are what keeps mount calls from\n" \
+    "# undoing ProtectSystem=, ProtectHome=, PrivateTmp= and the read-only /sys). See man 8 srs-burnerd, NVIDIA.\n"
+#define NV_DROPIN_DEV \
+    "[Service]\n" \
+    "PrivateDevices=no\n" \
+    "DevicePolicy=closed\n" \
+    "DeviceAllow=/dev/nvidiactl rw\n" \
+    "DeviceAllow=/dev/nvidia0 rw\nDeviceAllow=/dev/nvidia1 rw\nDeviceAllow=/dev/nvidia2 rw\nDeviceAllow=/dev/nvidia3 rw\n" \
     "DeviceAllow=/dev/nvidia4 rw\nDeviceAllow=/dev/nvidia5 rw\nDeviceAllow=/dev/nvidia6 rw\nDeviceAllow=/dev/nvidia7 rw\n"
-    "CapabilityBoundingSet=CAP_SYS_ADMIN\n";
+static const char nv_dropin_dev[] = NV_DROPIN_HEAD
+    "# The GPU tuning agreement is NOT accepted on this PC, so the service gets NO capability: it can read the NVIDIA card,\n"
+    "# not change it. Accepting the agreement (srs-burnerd --setup --accept-agreement=V) writes this file again with the one\n"
+    "# capability the NVIDIA driver asks for before a change, CAP_SYS_ADMIN.\n"
+    NV_DROPIN_TRIP NV_DROPIN_DEV;
+static const char nv_dropin_cap[] = NV_DROPIN_HEAD
+    "# The GPU tuning agreement is accepted: the NVIDIA driver lets only a process with CAP_SYS_ADMIN change clocks and power\n"
+    "# limits (as NVIDIA's open kernel module's source reads; not yet checked on a real card), so the service gets that ONE\n"
+    "# capability, and the one system call (capset) it needs to drop it again at its start when it finds no NVIDIA card.\n"
+    "# CAP_SYS_ADMIN is the widest of root's split-off powers; every other setting of the unit stays. A --setup that does\n"
+    "# not keep the agreement writes the file again without it.\n"
+    NV_DROPIN_TRIP NV_DROPIN_DEV
+    "CapabilityBoundingSet=CAP_SYS_ADMIN\n"
+    "SystemCallFilter=capset\n";
 
 static int nv_card_here(void)   /* an NVIDIA card with the nvidia driver under /sys (the hook is not set here: NVML is not asked) */
 {
@@ -946,30 +1028,81 @@ static const char *const sc_reload[] = { "daemon-reload", NULL };
 /* a service that already runs keeps its old sandbox until it starts again: restarted only if it runs (try-restart) */
 static const char *const sc_retry[] = { "try-restart", "--", "srs-burnerd.service", NULL };
 
-/* 0 = the drop-in is as this PC needs it (written, removed or not needed); -1 = it could not be written or removed */
-static int nv_dropin_sync(int want)
+/* the drop-in's folder: made if missing (its parent must exist), and an existing one must be a real folder of root's that
+   only root may write in. 0 = usable */
+static int dropin_dir(const char *dir)
+{
+    struct stat st;
+    if (lstat(dir, &st)) {
+        if (errno != ENOENT || mkdir(dir, 0755)) { fprintf(stderr, "srs-burnerd: cannot make %s: %s\n", dir, strerror(errno)); return -1; }
+        if (lstat(dir, &st)) { fprintf(stderr, "srs-burnerd: cannot check %s: %s\n", dir, strerror(errno)); return -1; }
+    }
+    if (!S_ISDIR(st.st_mode) || (long)st.st_uid != P.owner_uid || (st.st_mode & 022)) {
+        fprintf(stderr, "srs-burnerd: %s must be a folder that belongs to root and that only root may write in; the NVIDIA drop-in is not written\n", dir);
+        return -1;
+    }
+    return 0;
+}
+
+/* is the file at path exactly body? (a plain file of root's; never through a symbolic link) */
+static int same_file(const char *path, const char *body)
+{
+    char buf[8192];
+    size_t got = 0, l = strlen(body);
+    ssize_t r;
+    struct stat st;
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return 0;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || (long)st.st_uid != P.owner_uid || (st.st_mode & 022)) { close(fd); return 0; }
+    while (got < sizeof buf && (r = read(fd, buf + got, sizeof buf - got)) > 0) got += (size_t)r;
+    close(fd);
+    return got == l && !memcmp(buf, body, l);
+}
+
+/* the drop-in as this PC needs it: want 0 = none (no NVIDIA card), 1 = the NVIDIA device files only (the agreement is
+   not accepted), 2 = the device files and CAP_SYS_ADMIN (accepted). Written, or removed, ONLY when that changes the file
+   (3.0 phase 11 triple check: an unchanged drop-in means no daemon-reload and no restart of a running service); then
+   systemctl daemon-reload, and try-restart when restart is set. 0 = as needed; -1 = it could not be written or removed */
+static int nv_dropin_sync(int want, int restart)
 {
     struct stat st;
     char dir[260], *sl;
+    const char *body = want == 2 ? nv_dropin_cap : nv_dropin_dev;
     int have;
     if (!P.dropin[0]) return 0;   /* (the test build without a drop-in place named) */
     have = !lstat(P.dropin, &st);
+    snprintf(dir, sizeof dir, "%s", P.dropin);
+    if ((sl = strrchr(dir, '/')) && sl != dir) *sl = 0;
     if (want) {
-        snprintf(dir, sizeof dir, "%s", P.dropin);
-        if ((sl = strrchr(dir, '/')) && sl != dir) { *sl = 0; if (mkdir(dir, 0755) && errno != EEXIST) { fprintf(stderr, "srs-burnerd: cannot make %s: %s\n", dir, strerror(errno)); return -1; } }
-        if (write_atomic(P.dropin, nv_dropin, strlen(nv_dropin))) return -1;
-        if (!have) printf("This PC has an NVIDIA card: the service's unit gets the NVIDIA device files and one capability (%s).\n"
-                          "NVIDIA support is UNTESTED on real cards - please report what you see.\n", P.dropin);
+        if (have && same_file(P.dropin, body)) return 0;
+        if (dropin_dir(dir) || write_file_in(dir, P.dropin, body, strlen(body))) return -1;
+        if (want == 2) printf("This PC has an NVIDIA card: the service's unit gets the NVIDIA device files and one capability, CAP_SYS_ADMIN (the GPU\n"
+                              "tuning agreement is accepted) - %s. NVIDIA support is UNTESTED on real cards - please report what you see.\n", P.dropin);
+        else printf("This PC has an NVIDIA card: the service's unit gets the NVIDIA device files, so it can read the card (%s).\n"
+                    "The capability the NVIDIA driver asks for before a change (CAP_SYS_ADMIN) is added only once the GPU tuning agreement\n"
+                    "is accepted. NVIDIA support is UNTESTED on real cards - please report what you see.\n", P.dropin);
     } else if (have) {
+        int fd;
         if (unlink(P.dropin)) { fprintf(stderr, "srs-burnerd: cannot remove %s: %s\n", P.dropin, strerror(errno)); return -1; }
-        snprintf(dir, sizeof dir, "%s", P.dropin);
-        if ((sl = strrchr(dir, '/')) && sl != dir) { *sl = 0; rmdir(dir); }
+        rmdir(dir);   /* (only when empty: another drop-in of the administrator's stays) */
+        if ((sl = strrchr(dir, '/')) && sl != dir) *sl = 0;
+        if ((fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) >= 0) { fsync(fd); close(fd); }
         printf("The NVIDIA drop-in of the service's unit is removed (%s).\n", P.dropin);
     } else return 0;
     if (run_systemctl(sc_reload)) fprintf(stderr, "srs-burnerd: systemctl daemon-reload failed: the unit's NVIDIA drop-in takes effect after it\n");
-    else if (run_systemctl(sc_retry)) fprintf(stderr, "srs-burnerd: systemctl try-restart srs-burnerd.service failed: the running service keeps "
-                                                      "its old settings until it starts again\n");
+    else if (restart && run_systemctl(sc_retry)) fprintf(stderr, "srs-burnerd: systemctl try-restart srs-burnerd.service failed: the running service keeps "
+                                                                  "its old settings until it starts again\n");
     return 0;
+}
+
+/* --setup / --remove of one user: the drop-in for this PC and the agreement kept (a failure warns; set-up goes on) */
+static void nv_dropin_for(int agr)
+{
+    int want = nv_card_here() ? (agr == BD_AGREEMENT_VERSION ? 2 : 1) : 0;
+    if (nv_dropin_sync(want, 1))
+        fprintf(stderr, "srs-burnerd: WARNING: the unit's NVIDIA drop-in (%s) could not be %s; the set-up goes on. %s\n", P.dropin, want ? "written" : "removed",
+                want ? "SRS's GPU service cannot use the NVIDIA card until it is (run the set-up again)." :
+                       "Delete it by hand, then: systemctl daemon-reload");
 }
 
 static int do_setup(const char *name, int accept)
@@ -995,7 +1128,7 @@ static int do_setup(const char *name, int accept)
     if (accept == BD_AGREEMENT_VERSION) agr = accept;
     else if (agr != BD_AGREEMENT_VERSION) agr = 0;   /* an older (or unknown) version is not kept: it unlocks nothing */
     if (write_config(uids, n, agr)) return 1;
-    if (nv_dropin_sync(nv_card_here())) return 1;
+    nv_dropin_for(agr);
     if (!stat(P.tb_socket, &st))
         printf("Note: Tux Burner's service is running too (%s). Two GPU services must not change the same card, so "
                "srs-burnerd refuses every change while it runs. To stop it: sudo systemctl disable --now tux-burnerd.service\n", P.tb_socket);
@@ -1006,8 +1139,8 @@ static int do_setup(const char *name, int accept)
     }
     printf("SRS's GPU service (srs-burnerd) is set up for user %s (user id %u).\n", nm, (unsigned)uid);
     if (agr == BD_AGREEMENT_VERSION)
-        printf("The GPU tuning agreement (version %d) is accepted: the service may change AMD settings, inside its limits\n"
-               "(%s --limits shows them). To switch it off again: pkexec %s --remove\n", agr, BD_PROGRAM, BD_PROGRAM);
+        printf("The GPU tuning agreement (version %d) is accepted: the service may change AMD settings (and NVIDIA settings, untested),\n"
+               "inside its limits (%s --limits shows them). To switch it off again: pkexec %s --remove\n", agr, BD_PROGRAM, BD_PROGRAM);
     else {
         printf("It reads the graphics card's settings. CHANGES STAY LOCKED until the GPU tuning agreement is accepted:\n\n");
         print_agreement(stdout);
@@ -1053,17 +1186,20 @@ static int do_remove(const char *name)
         for (i = 0; i < n; i++) if (uids[i] != (unsigned)uid) uids[k++] = uids[i];
         if (n > 0 && k > 0) {
             if (write_config(uids, k, agr == BD_AGREEMENT_VERSION ? agr : 0)) return 1;
+            nv_dropin_for(agr == BD_AGREEMENT_VERSION ? agr : 0);
             boot_record_drop((unsigned)uid);
             printf("User %s may no longer use srs-burnerd; the service stays on for the other users.\n", nm);
             return 0;
         }
     }
+    /* the drop-in first (3.0 phase 11 triple check: before, a settings file that could not be removed ended --remove before
+       it was reached); the service is stopped below, so it is not restarted for it */
+    if (nv_dropin_sync(0, 0)) fprintf(stderr, "srs-burnerd: WARNING: the unit's NVIDIA drop-in (%s) could not be removed; delete it by hand, then: systemctl daemon-reload\n", P.dropin);
     if (run_systemctl(sc_off)) fprintf(stderr, "srs-burnerd: systemctl disable --now srs-burnerd.socket failed\n");
     if (run_systemctl(sc_stop)) fprintf(stderr, "srs-burnerd: systemctl stop srs-burnerd.service failed\n");
     if (unlink(P.config) && errno != ENOENT) { fprintf(stderr, "srs-burnerd: cannot remove %s: %s\n", P.config, strerror(errno)); return 1; }
     rmdir(P.confdir);   /* only when empty: a limits file stays (it is the administrator's own choice) */
     boot_record_drop((unsigned)-1);
-    nv_dropin_sync(0);
     printf("SRS's GPU service (srs-burnerd) is switched off and its settings are removed (a start-up profile too).\n");
     return 0;
 }

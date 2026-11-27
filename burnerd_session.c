@@ -635,6 +635,18 @@ int bs_note_start(const bc_card *g)
     return 1;
 }
 
+int bs_nv_start(const bc_card *g, int *core, int *mem, int *power, int *lmin, int *lmax)
+{
+    int k, r = 0;
+    pthread_mutex_lock(&slk);
+    if ((k = start_find(g)) >= 0 && starts[k].v.nvidia) {
+        *core = starts[k].v.sclk; *mem = starts[k].v.nvmem; *power = starts[k].v.cap_w; *lmin = starts[k].v.lmin; *lmax = starts[k].v.lmax;
+        r = 1;
+    }
+    pthread_mutex_unlock(&slk);
+    return r;
+}
+
 void bs_forget_start(const bc_card *g)
 {
     int i;
@@ -862,7 +874,7 @@ static int do_return(const bs_session *s, char *out, size_t on, const char **cod
     bd_ctx ctx;
     bd_buf o = { 0 };
     bs_values now;
-    char vt[200], st[200], code[32] = "", msg[1300], tok[BD_TOKEN_LEN + 1];
+    char vt[200], st[200], code[32] = "", msg[1300], tok[BD_TOKEN_LEN + 1], pw_left[260] = "";
     int n, i, ok = 0, diff = 0;
     static const char *const left = " The card was left as it is";
     *code_out = NULL;
@@ -896,7 +908,16 @@ static int do_return(const bs_session *s, char *out, size_t on, const char **cod
         else { rq.want.has_lock = 1; rq.want.lock_min_mhz = s->start.lmin; rq.want.lock_max_mhz = s->start.lmax; }
         diff = 1;
     }
-    if (!diff) { snprintf(out, on, "the card already had the start values (%s); nothing was written", st); return 0; }
+    /* 3.0 phase 11 triple check: on an NVIDIA card a start power limit that is above the card's factory limit NOW (the
+       default NVML reports changed during the session) is left out - SRS never writes one there - and the rest is put back,
+       as "Go back to how it was" by hand does; before, the whole return was refused and the card kept the session's values */
+    if (s->start.nvidia && rq.want.has_power && bn_above_factory(g, rq.want.power_w)) {
+        rq.want.has_power = 0;
+        snprintf(pw_left, sizeof pw_left, "; the power limit of %d W was left out: it is above this card's factory limit now (%d W), and SRS never sets "
+                 "a power limit above factory on an NVIDIA card", s->start.cap_w, g->cap_default_w);
+        diff = rq.want.has_sclk || rq.want.has_nvmem || rq.want.has_lock || rq.want.unlock;
+    }
+    if (!diff) { snprintf(out, on, "the card already had the start values (%s); nothing was written%s", st, pw_left); return 0; }
     rq.method = BDM_APPLY_SETTINGS;
     snprintf(rq.pci, sizeof rq.pci, "%s", s->pci);
     rq.has_pci = 1;
@@ -940,7 +961,7 @@ static int do_return(const bs_session *s, char *out, size_t on, const char **cod
         *code_out = code[0] ? (!strcmp(code, "lact-running") ? "lact-running" : !strcmp(code, "foreign-value") ? "foreign-value" : "return-failed") : "return-failed";
         return -1;
     }
-    snprintf(out, on, "the start values were put back: %s (the card read %s before)", st, vt);
+    snprintf(out, on, "the start values were put back: %s (the card read %s before)%s", st, vt, pw_left);
     return 0;
 #undef FAILR
 #undef WAITR

@@ -510,6 +510,7 @@ void bc_nv_clear(bc_card *c)
     c->nv_core_off = c->nv_r_core[0] = c->nv_r_core[1] = BC_NONE;
     c->nv_mem_off = c->nv_r_mem[0] = c->nv_r_mem[1] = BC_NONE;
     c->nv_clk_min = c->nv_clk_max = c->nv_lock_min = c->nv_lock_max = BC_NONE;
+    c->nv_default_mw = -1;
     c->nv_reasons = ~0ULL;
 }
 

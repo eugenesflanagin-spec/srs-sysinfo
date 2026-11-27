@@ -140,12 +140,16 @@ static int rt_bind_once(int cuda)
     const char *const cu_rt[] = { "libcuda.so.1", "libcuda.so", NULL };
     const char *const cu_rtc[] = { "libnvrtc.so.13", "libnvrtc.so.12", "libnvrtc.so.11.2", "libnvrtc.so", NULL };
     const char *const cu_blas[] = { "libcublas.so.13", "libcublas.so.12", "libcublas.so.11", "libcublas.so", NULL };
-    const char *only[2] = { NULL, NULL }, *envc;
+    const char *only[2] = { NULL, NULL }, *envc, *tm = getenv("SRS_TESTING");
+    /* 3.0 phase 11 triple check: in a test (SRS_TESTING=1) or the software-only mode, ONLY the libraries the test names
+       (SRS_CUDA_LIB / SRS_HIP_LIB, _RTC, _BLAS) are loaded - never the system's libcuda (ZLUDA's on an AMD PC), HIP, NVRTC
+       or cuBLAS: a window started by a GUI test would otherwise map them at its start-up back-end probe */
+    int test_only = (tm && !strcmp(tm, "1")) || gb_software_only(0);
     if (r->tried) return r->ok;
     r->tried = 1;
     r->cuda = cuda;
     if (env && *env) { only[0] = env; r->lib = open_one(only, r->libpath, sizeof r->libpath); }
-    else r->lib = open_one(cuda ? cu_rt : hip_rt, r->libpath, sizeof r->libpath);
+    else if (!test_only) r->lib = open_one(cuda ? cu_rt : hip_rt, r->libpath, sizeof r->libpath);
     if (!r->lib) return 0;
     SYM(r->lib, Init, "hipInit", "cuInit");
     SYM(r->lib, DeviceGetCount, "hipGetDeviceCount", "cuDeviceGetCount");
@@ -188,7 +192,7 @@ static int rt_bind_once(int cuda)
        GEMM library (a name that does not exist = "not installed"), so a test never loads the real ones */
     envc = getenv(cuda ? "SRS_CUDA_RTC" : "SRS_HIP_RTC");
     if (envc && *envc) { only[0] = envc; r->rtc = open_one(only, NULL, 0); }
-    else r->rtc = open_one(cuda ? cu_rtc : hip_rtc, NULL, 0);
+    else if (!test_only) r->rtc = open_one(cuda ? cu_rtc : hip_rtc, NULL, 0);
     if (r->rtc) {
         char save[96];
         snprintf(save, sizeof save, "%.90s", r->miss);
@@ -204,7 +208,7 @@ static int rt_bind_once(int cuda)
     }
     envc = getenv(cuda ? "SRS_CUDA_BLAS" : "SRS_HIP_BLAS");
     if (envc && *envc) { only[0] = envc; r->blas = open_one(only, NULL, 0); }
-    else r->blas = open_one(cuda ? cu_blas : hip_blas, NULL, 0);
+    else if (!test_only) r->blas = open_one(cuda ? cu_blas : hip_blas, NULL, 0);
     if (r->blas) {
         char save[96];
         snprintf(save, sizeof save, "%.90s", r->miss);
@@ -262,7 +266,8 @@ int gb_cuda_probe(gb_cuda_state *st, int recheck)
         const char *envc = getenv("SRS_CUDA_RTC"), *only[2] = { envc, NULL };
         char save[96];
         if (r->rtc) { dlclose(r->rtc); r->rtc = NULL; }
-        r->rtc = envc && *envc ? open_one(only, NULL, 0) : open_one(cu_rtc, NULL, 0);
+        const char *tm2 = getenv("SRS_TESTING");
+        r->rtc = envc && *envc ? open_one(only, NULL, 0) : (tm2 && !strcmp(tm2, "1")) || gb_software_only(0) ? NULL : open_one(cu_rtc, NULL, 0);
         if (r->rtc) {
             snprintf(save, sizeof save, "%.90s", r->miss);
             r->miss[0] = 0;

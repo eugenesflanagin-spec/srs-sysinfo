@@ -59,6 +59,7 @@ typedef struct {
     GtkWidget *sessl, *lactl;  /* 3.0 phase 5: the tuning session / reset watch / last return line; LACT's file changed (red) */
     GtkWidget *fan_lbl, *fan_why, *b_fan_curve, *b_fan_zero, *b_fan_auto;   /* 3.0: the fan */
     GtkWidget *nvl, *nvbox, *nv_lock_lbl, *b_nv_lock, *b_nv_unlock, *b_nv_curve, *fanbox;   /* 3.0: NVIDIA (untested on real cards) */
+    GtkWidget *amd_only;      /* the AMD-only "greyed" line under the settings (hidden for an NVIDIA card: 3.0 phase 11 triple check) */
     gtune_fan fan;
     brow row[R_N];
     gtune_status *st;
@@ -1243,6 +1244,7 @@ static void refresh(bgui *G)
         gtk_widget_set_visible(G->nvl, nv);
         gtk_widget_set_visible(G->nvbox, nv);
         gtk_widget_set_visible(G->fanbox, !nv);
+        gtk_widget_set_visible(G->amd_only, !nv);   /* (an amdgpu statement: not shown for an NVIDIA card) */
         if (nv) {
             char x[400];
             if (g->nv_lock[0] != GTN_NONE) snprintf(x, sizeof x, "Core clock lock: %d .. %d MHz (set by SRS in this start of the PC; NVML cannot read a "
@@ -1761,6 +1763,7 @@ static void tdump_page(bgui *G)
         fprintf(g_tlog, "  nvidia: %s\n  nvidia-buttons: lock=%d unlock=%d curve=%d\n", gtk_label_get_text(GTK_LABEL(G->nv_lock_lbl)),
                 gtk_widget_get_sensitive(G->b_nv_lock), gtk_widget_get_sensitive(G->b_nv_unlock), gtk_widget_get_sensitive(G->b_nv_curve));
     fprintf(g_tlog, "  fan-box: %s\n", gtk_widget_get_visible(G->fanbox) ? "shown" : "hidden");
+    fprintf(g_tlog, "  amd-only-line: %s\n", gtk_widget_get_visible(G->amd_only) ? "shown" : "hidden");
     for (i = 0; i < R_N; i++) fprintf(g_tlog, "  row-title %d: %s\n", i, gtk_label_get_text(GTK_LABEL(G->row[i].titlel)));
     fprintf(g_tlog, "end page\n");
 }
@@ -2066,8 +2069,10 @@ GtkWidget *gtune_tool_new(void (*changed)(int modified, gpointer data), gpointer
     gtk_grid_set_column_spacing(GTK_GRID(grid), 14);
     gtk_container_set_border_width(GTK_CONTAINER(grid), 10);
     for (i = 0; i < R_N; i++) { G->row[i] = proto[i]; row_new(G, grid, i * 5, &G->row[i]); }
-    lb = lbl("Exact clock floor / ceiling: greyed - needs a patched kernel (see the guide). Memory fast timings: greyed - not possible on "
-             "Linux (no driver support).", 0, 1);
+    lb = G->amd_only = lbl("Exact clock floor / ceiling: greyed - needs a patched kernel (see the guide). Memory fast timings: greyed - not "
+                           "possible on Linux (no driver support).", 0, 1);
+    gtk_widget_set_no_show_all(lb, TRUE);
+    gtk_widget_show(lb);
     cls(lb, "dim-label", 1);
     gtk_widget_set_margin_top(lb, 10);
     gtk_grid_attach(GTK_GRID(grid), lb, 0, R_N * 5, 3, 1);

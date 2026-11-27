@@ -31,6 +31,20 @@
  *   curve = flat | shaped | none  the NVAPI voltage/clock curve: every point offset alike, one point offset on its own
  *                                 (another program shaped it), or NVAPI not offered (its calls are missing)
  *   curve_points = 12             how many points the curve has (1 .. 255)
+ *   driver_version = 999.99       what nvmlSystemGetDriverVersion answers (the service compares it with ROOT's
+ *                                 /sys/module/nvidia/version: 3.0 phase 11 triple check)
+ *   post_after = N                (3.0 phase 11 triple check: the reviewer's scenario hooks, done in C) right after
+ *   post_path = PATH              change N was stored, write post_text (and a newline) to PATH - only a path under
+ *   post_text = TEXT              FAKE_SYSFS_ROOT, written with a raw system call past the test's write shim (a card
+ *                                 going to sleep, nvidia-settings or LACT appearing mid-change) - and with post_kill = 1
+ *   post_kill = 1                 end the process at once with SIGKILL (the service killed after its first write)
+ *   post_append = 1               append post_text instead of replacing the file (a line for the made-up uevent feed)
+ *   post_sleep_ms = N             then wait N ms (so the service's reset watch has read that line)
+ * STATE.atN (a file next to STATE): once N changes were made, its "key = value" lines are read after STATE's own at
+ * every load (a value that changes in the middle of a change: the UUID, the default power limit).
+ * A SECOND card (3.0 phase 11 triple check): NVML_STUB_STATE2=FILE holds the same keys for another card (default PCI
+ * 0000:02:00.0, its own UUID); NVML answers both, NVAPI lists both (by their bus numbers), every call works on the card
+ * whose handle it gets, and each card's state is written back to its own file. Without NVML_STUB_STATE2: one card only.
  * NVML_STUB_LOG=FILE gets one line per call ("NAME args -> rc"). The serial number call (nvmlDeviceGetSerial) logs
  * "SERIAL-ASKED" - SRS must never call it; an NVAPI interface id the stand-in does not offer is logged as
  * "NVAPI-UNKNOWN 0x..." and answered NULL (the curve WRITE id, 0x0733e009, among them: SRS has no curve write).
@@ -45,8 +59,13 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <signal.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
+#include <fcntl.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 typedef void *nvdev;
 typedef struct { unsigned gpu, memory; } nv_util;
@@ -60,11 +79,11 @@ _Static_assert(sizeof(nv_pci) == 68, "nvmlPciInfo_t");
 _Static_assert(sizeof(nv_off) == 24, "nvmlClockOffset_v1_t");
 
 static int inited;
-static char card;
+static char card[2];
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 
-static struct {
-    int scripted;
+typedef struct {
+    int scripted, present;
     char pci[20], uuid[96], name[96];
     unsigned devid, subsys;
     int core_off, core_min, core_max, mem_off, mem_min, mem_max;
@@ -77,13 +96,19 @@ static struct {
     int refuse_code, lost_after, changes, nudge_core;
     char curve[16];
     int curve_points;
-} S;
+    char drv[40];
+    int post_after, post_kill, post_append, post_sleep_ms;
+    char post_path[300], post_text[300];
+} stub_card;
+static stub_card C[2];
+static stub_card *S_ = &C[0];
+#define S (*S_)
 
 static void defaults(void)
 {
     memset(&S, 0, sizeof S);
-    snprintf(S.pci, sizeof S.pci, "0000:01:00.0");
-    snprintf(S.uuid, sizeof S.uuid, "GPU-00000000-1111-2222-3333-444444444444");
+    snprintf(S.pci, sizeof S.pci, S_ == &C[1] ? "0000:02:00.0" : "0000:01:00.0");
+    snprintf(S.uuid, sizeof S.uuid, S_ == &C[1] ? "GPU-22222222-1111-2222-3333-444444444444" : "GPU-00000000-1111-2222-3333-444444444444");
     snprintf(S.name, sizeof S.name, "NVIDIA GeForce RTX 4090 (stub)");
     S.devid = 0x268410deu;
     S.subsys = 0x88111eaeu;
@@ -98,7 +123,11 @@ static void defaults(void)
     S.lost_after = -1;
     snprintf(S.curve, sizeof S.curve, "flat");
     S.curve_points = 12;
+    snprintf(S.drv, sizeof S.drv, "999.99");
+    S.post_after = -1;
 }
+/* the state file of the card S_ points at ("" = none) */
+static const char *state_file(void) { const char *p = getenv(S_ == &C[1] ? "NVML_STUB_STATE2" : "NVML_STUB_STATE"); return p ? p : ""; }
 
 static void slog(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void slog(const char *fmt, ...)
@@ -114,14 +143,11 @@ static void slog(const char *fmt, ...)
     fclose(f);
 }
 
-static void load(void)   /* (mu held) */
+static void parse(const char *p)   /* (mu held) "key = value" lines of file p into S */
 {
-    const char *p = getenv("NVML_STUB_STATE");
     FILE *f;
     char line[400];
-    defaults();
     if (!p || !*p || !(f = fopen(p, "r"))) return;
-    S.scripted = 1;
     while (fgets(line, sizeof line, f)) {
         char k[64], v[300];
         line[strcspn(line, "\n")] = 0;
@@ -138,7 +164,9 @@ static void load(void)   /* (mu held) */
         UNUM("power_default_mw", S.power_default_mw);
         NUM("max_graphics_mhz", S.max_graphics); NUM("refuse_code", S.refuse_code); NUM("lost_after", S.lost_after);
         NUM("changes", S.changes); NUM("nudge_core", S.nudge_core); NUM("curve_points", S.curve_points);
-        STR("refuse", S.refuse); STR("ignore", S.ignore); STR("curve", S.curve);
+        STR("refuse", S.refuse); STR("ignore", S.ignore); STR("curve", S.curve); STR("driver_version", S.drv);
+        NUM("post_after", S.post_after); NUM("post_kill", S.post_kill); STR("post_path", S.post_path); STR("post_text", S.post_text);
+        NUM("post_append", S.post_append); NUM("post_sleep_ms", S.post_sleep_ms);
         else if (!strcmp(k, "graphics_clocks")) {
             char *t, *sv = NULL;
             S.nclocks = 0;
@@ -151,13 +179,39 @@ static void load(void)   /* (mu held) */
 #undef STR
     }
     fclose(f);
+}
+
+static void load1(void)   /* (mu held) the card S_ points at: its defaults, its file, then FILE.atN */
+{
+    const char *p = state_file();
+    char at[600];
+    FILE *f;
+    defaults();
+    if (!*p || !(f = fopen(p, "r"))) return;
+    fclose(f);
+    S.scripted = S.present = 1;
+    parse(p);
+    snprintf(at, sizeof at, "%s.at%d", p, S.changes);
+    if (S.changes > 0 && !access(at, R_OK)) parse(at);
     if (S.curve_points < 1) S.curve_points = 1;
     if (S.curve_points > 255) S.curve_points = 255;
 }
 
+static void load(void)   /* (mu held) both cards; S_ is left as it was */
+{
+    stub_card *keep = S_;
+    S_ = &C[0]; load1(); C[0].present = 1;
+    S_ = &C[1]; load1();
+    S_ = keep;
+}
+
+/* (mu held) the card a handle names (NULL or unknown: the first) */
+static void pick(nvdev d) { S_ = d == (nvdev)&card[1] && C[1].present ? &C[1] : &C[0]; }
+
+static void post_hook(void);
 static void save(void)   /* (mu held) the state back, for the test to read */
 {
-    const char *p = getenv("NVML_STUB_STATE");
+    const char *p = state_file();
     char tmp[600];
     FILE *f;
     int i;
@@ -178,8 +232,35 @@ static void save(void)   /* (mu held) the state back, for the test to read */
     if (S.ignore[0]) fprintf(f, "ignore = %s\n", S.ignore);
     fprintf(f, "refuse_code = %d\nlost_after = %d\nchanges = %d\nnudge_core = %d\ncurve = %s\ncurve_points = %d\n", S.refuse_code, S.lost_after,
             S.changes, S.nudge_core, S.curve, S.curve_points);
+    if (strcmp(S.drv, "999.99")) fprintf(f, "driver_version = %s\n", S.drv);
+    if (S.post_after >= 0) fprintf(f, "post_after = %d\npost_kill = %d\npost_path = %s\npost_text = %s\npost_append = %d\npost_sleep_ms = %d\n", S.post_after,
+                                   S.post_kill, S.post_path, S.post_text, S.post_append, S.post_sleep_ms);
     fclose(f);
     rename(tmp, p);
+    post_hook();
+}
+
+/* (mu held) the scenario hook right after change N: a file under FAKE_SYSFS_ROOT written past the write shim (raw system
+   calls), or the process killed; done once (post_after is then cleared in the state file) */
+static void post_hook(void)
+{
+    const char *root = getenv("FAKE_SYSFS_ROOT");
+    if (S.post_after < 0 || S.changes != S.post_after) return;
+    S.post_after = -1;
+    if (S.post_path[0] && root && *root && !strncmp(S.post_path, root, strlen(root)) && S.post_path[strlen(root)] == '/' && !strstr(S.post_path, "/../")) {
+        char t[310];
+        int fd = (int)syscall(SYS_openat, AT_FDCWD, S.post_path, O_WRONLY | O_CREAT | (S.post_append ? O_APPEND : O_TRUNC) | O_CLOEXEC, 0644);
+        int l = snprintf(t, sizeof t, "%s\n", S.post_text);
+        if (fd >= 0) { if (syscall(SYS_write, fd, t, (size_t)l) < 0) {} syscall(SYS_close, fd); }
+        slog("POST-HOOK wrote %s", S.post_path);
+    }
+    if (S.post_sleep_ms > 0 && S.post_sleep_ms <= 5000) { struct timespec ts = { S.post_sleep_ms / 1000, (long)(S.post_sleep_ms % 1000) * 1000000L }; nanosleep(&ts, NULL); }
+    {   /* written back without the hook, so it runs once */
+        int k = S.post_kill;
+        S.post_kill = 0;
+        save();
+        if (k) { slog("POST-HOOK kill"); kill(getpid(), SIGKILL); }
+    }
 }
 
 static int listed(const char *list, const char *name)
@@ -228,23 +309,26 @@ int nvmlDeviceGetHandleByPciBusId_v2(const char *pci, nvdev *d)
 {
     int rc;
     if (!inited) return 1;
+    int k = 0;
     pthread_mutex_lock(&mu);
     load();
+    if (C[1].present && norm_pci_eq(pci, C[1].pci)) k = 1;
+    S_ = &C[k];
     rc = S.lost_after >= 0 && S.changes >= S.lost_after ? 15 : norm_pci_eq(pci, S.pci) ? 0 : 6;   /* NVML_ERROR_NOT_FOUND */
     pthread_mutex_unlock(&mu);
-    if (!rc) *d = &card;
+    if (!rc) *d = &card[k];
     if (S.scripted) slog("nvmlDeviceGetHandleByPciBusId_v2 %s -> %d", pci, rc);
     return rc;
 }
-int nvmlDeviceGetName(nvdev d, char *b, unsigned n) { (void)d; snprintf(b, n, "%s", S.name); return 0; }
-int nvmlDeviceGetUUID(nvdev d, char *b, unsigned n) { (void)d; snprintf(b, n, "%s", S.uuid); return 0; }
+int nvmlDeviceGetName(nvdev d, char *b, unsigned n) { pick(d); snprintf(b, n, "%s", S.name); return 0; }
+int nvmlDeviceGetUUID(nvdev d, char *b, unsigned n) { pick(d); snprintf(b, n, "%s", S.uuid); return 0; }
 int nvmlDeviceGetSerial(nvdev d, char *b, unsigned n) { (void)d; slog("SERIAL-ASKED"); snprintf(b, n, "1320000000000"); return 0; }
-int nvmlSystemGetDriverVersion(char *b, unsigned n) { snprintf(b, n, "999.99"); return 0; }
+int nvmlSystemGetDriverVersion(char *b, unsigned n) { snprintf(b, n, "%s", C[0].drv[0] ? C[0].drv : "999.99"); return 0; }
 int nvmlDeviceGetVbiosVersion(nvdev d, char *b, unsigned n) { (void)d; snprintf(b, n, "95.02.18.80.5F"); return 0; }
 int nvmlDeviceGetMemoryBusWidth(nvdev d, unsigned *v) { (void)d; *v = 384; return 0; }
 int nvmlDeviceGetNumGpuCores(nvdev d, unsigned *v) { (void)d; *v = 16384; return 0; }
 int nvmlDeviceGetClockInfo(nvdev d, int t, unsigned *v) { (void)d; *v = t == 0 ? 2520 : t == 2 ? 10501 : 1000; return 0; }
-int nvmlDeviceGetMaxClockInfo(nvdev d, int t, unsigned *v) { (void)d; *v = t == 0 ? (unsigned)S.max_graphics : t == 2 ? 10501 : 2000; return 0; }
+int nvmlDeviceGetMaxClockInfo(nvdev d, int t, unsigned *v) { pick(d); *v = t == 0 ? (unsigned)S.max_graphics : t == 2 ? 10501 : 2000; return 0; }
 int nvmlDeviceGetUtilizationRates(nvdev d, nv_util *u) { (void)d; u->gpu = 87; u->memory = 41; return 0; }
 int nvmlDeviceGetEncoderUtilization(nvdev d, unsigned *u, unsigned *p) { (void)d; *u = 12; *p = 167000; return 0; }
 int nvmlDeviceGetDecoderUtilization(nvdev d, unsigned *u, unsigned *p) { (void)d; *u = 5; *p = 167000; return 0; }
@@ -256,8 +340,8 @@ int nvmlDeviceGetMemoryInfo(nvdev d, nv_mem *m)
 }
 int nvmlDeviceGetPowerUsage(nvdev d, unsigned *v) { (void)d; *v = 312500; return 0; }
 int nvmlDeviceGetEnforcedPowerLimit(nvdev d, unsigned *v) { (void)d; *v = S.power_mw; return 0; }
-int nvmlDeviceGetPowerManagementLimitConstraints(nvdev d, unsigned *a, unsigned *b) { (void)d; *a = S.power_min_mw; *b = S.power_max_mw; return 0; }
-int nvmlDeviceGetPowerManagementDefaultLimit(nvdev d, unsigned *v) { (void)d; *v = S.power_default_mw; return 0; }
+int nvmlDeviceGetPowerManagementLimitConstraints(nvdev d, unsigned *a, unsigned *b) { pick(d); *a = S.power_min_mw; *b = S.power_max_mw; return 0; }
+int nvmlDeviceGetPowerManagementDefaultLimit(nvdev d, unsigned *v) { pick(d); *v = S.power_default_mw; return 0; }
 int nvmlDeviceGetTemperature(nvdev d, int s, unsigned *v) { (void)d; (void)s; *v = 66; return 0; }
 int nvmlDeviceGetTemperatureThreshold(nvdev d, int t, unsigned *v) { (void)d; *v = t == 0 ? 92 : 87; return 0; }
 int nvmlDeviceGetFanSpeed(nvdev d, unsigned *v) { (void)d; *v = 55; return 0; }
@@ -291,7 +375,7 @@ int nvmlDeviceGetPciInfo_v3(nvdev d, nv_pci *p)
 {
     int rc;
     unsigned dom = 0, bus = 0, dev = 0, fn = 0;
-    (void)d;
+    pick(d);
     pthread_mutex_lock(&mu);
     rc = gate("pci_info");
     if (!rc) {
@@ -310,7 +394,7 @@ int nvmlDeviceGetPciInfo_v3(nvdev d, nv_pci *p)
 int nvmlDeviceGetClockOffsets(nvdev d, nv_off *o)
 {
     int rc;
-    (void)d;
+    pick(d);
     pthread_mutex_lock(&mu);
     if (o->version != (24u | (1u << 24))) rc = 25;   /* NVML_ERROR_ARGUMENT_VERSION_MISMATCH */
     else if (o->pstate != 0 || (o->type != 0 && o->type != 2)) rc = 2;
@@ -326,7 +410,7 @@ int nvmlDeviceGetClockOffsets(nvdev d, nv_off *o)
 int nvmlDeviceSetClockOffsets(nvdev d, nv_off *o)
 {
     int rc;
-    (void)d;
+    pick(d);
     pthread_mutex_lock(&mu);
     load();
     if (o->version != (24u | (1u << 24))) rc = 25;
@@ -350,7 +434,7 @@ int nvmlDeviceSetClockOffsets(nvdev d, nv_off *o)
 int nvmlDeviceGetPowerManagementLimit(nvdev d, unsigned *v)
 {
     int rc;
-    (void)d;
+    pick(d);
     pthread_mutex_lock(&mu);
     if (!(rc = gate("get_power"))) *v = S.power_mw;
     pthread_mutex_unlock(&mu);
@@ -360,7 +444,7 @@ int nvmlDeviceGetPowerManagementLimit(nvdev d, unsigned *v)
 int nvmlDeviceSetPowerManagementLimit(nvdev d, unsigned mw)
 {
     int rc;
-    (void)d;
+    pick(d);
     pthread_mutex_lock(&mu);
     load();
     if ((rc = gate("set_power")) == 0) {
@@ -377,7 +461,7 @@ int nvmlDeviceSetPowerManagementLimit(nvdev d, unsigned mw)
 }
 int nvmlDeviceGetSupportedMemoryClocks(nvdev d, unsigned *n, unsigned *c)
 {
-    (void)d;
+    pick(d);
     if (*n < 1) { *n = 1; return 7; }
     c[0] = 10501;
     *n = 1;
@@ -387,7 +471,7 @@ int nvmlDeviceGetSupportedMemoryClocks(nvdev d, unsigned *n, unsigned *c)
 int nvmlDeviceGetSupportedGraphicsClocks(nvdev d, unsigned mem, unsigned *n, unsigned *c)
 {
     int i;
-    (void)d;
+    pick(d);
     if (mem != 10501) return 2;
     if (*n < (unsigned)S.nclocks) { *n = (unsigned)S.nclocks; return 7; }
     for (i = 0; i < S.nclocks; i++) c[i] = S.clocks[S.nclocks - 1 - i];   /* NVML lists them highest first */
@@ -398,7 +482,7 @@ int nvmlDeviceGetSupportedGraphicsClocks(nvdev d, unsigned mem, unsigned *n, uns
 int nvmlDeviceSetGpuLockedClocks(nvdev d, unsigned lo, unsigned hi)
 {
     int rc;
-    (void)d;
+    pick(d);
     pthread_mutex_lock(&mu);
     load();
     if ((rc = gate("lock")) == 0) {
@@ -412,7 +496,7 @@ int nvmlDeviceSetGpuLockedClocks(nvdev d, unsigned lo, unsigned hi)
 int nvmlDeviceResetGpuLockedClocks(nvdev d)
 {
     int rc;
-    (void)d;
+    pick(d);
     pthread_mutex_lock(&mu);
     load();
     if ((rc = gate("unlock")) == 0) { S.changes++; S.lock_min = S.lock_max = -1; save(); }
@@ -423,7 +507,7 @@ int nvmlDeviceResetGpuLockedClocks(nvdev d)
 int nvmlDeviceResetMemoryLockedClocks(nvdev d)
 {
     int rc;
-    (void)d;
+    pick(d);
     pthread_mutex_lock(&mu);
     load();
     if ((rc = gate("unlock_mem")) == 0) { S.changes++; S.mem_locked = 0; save(); }
@@ -444,15 +528,16 @@ _Static_assert(sizeof(vf_status) == 88844, "ClockClientClkVfPointsStatusV3");
 _Static_assert(sizeof(vf_info) == 6188, "ClockClientClkVfPointsInfoV1");
 _Static_assert(sizeof(vf_ctl) == 9248, "ClockClientClkVfPointsControlV1");
 
-static char nvgpu;
+static char nvgpu[2];
+static void pickg(void *h) { S_ = h == (void *)&nvgpu[1] && C[1].present ? &C[1] : &C[0]; }
 static int napi_init(void) { pthread_mutex_lock(&mu); load(); pthread_mutex_unlock(&mu); slog("NvAPI_Initialize -> 0"); return 0; }
 static int napi_unload(void) { slog("NvAPI_Unload -> 0"); return 0; }
 static int napi_err(int st, char *b) { snprintf(b, 64, "stub status %d", st); return 0; }
-static int napi_enum(void **h, unsigned *n) { h[0] = &nvgpu; *n = 1; slog("NvAPI_EnumPhysicalGPUs -> 0"); return 0; }
+static int napi_enum(void **h, unsigned *n) { h[0] = &nvgpu[0]; *n = 1; if (C[1].present) { h[1] = &nvgpu[1]; *n = 2; } slog("NvAPI_EnumPhysicalGPUs -> 0"); return 0; }
 static int napi_bus(void *h, unsigned *bus)
 {
     unsigned dom = 0, b = 0;
-    (void)h;
+    pickg(h);
     sscanf(S.pci, "%x:%x", &dom, &b);
     *bus = b;
     return 0;
@@ -463,7 +548,7 @@ static void mask_set(unsigned *m) { int i; memset(m, 0, 32); for (i = 0; i < S.c
 static int napi_info(void *h, vf_info *v)
 {
     int i;
-    (void)h;
+    pickg(h);
     if (v->version != ((unsigned)sizeof *v | (1u << 16))) { slog("NVAPI vf_info bad version 0x%x", v->version); return -9; }
     mask_set(v->mask);
     for (i = 0; i < S.curve_points; i++) { v->pts[i].type = 0; v->pts[i].voltage_based = 1; }
@@ -474,7 +559,7 @@ static int point_offset_khz(int i) { return (S.core_off + (!strcmp(S.curve, "sha
 static int napi_status(void *h, vf_status *v)
 {
     int i;
-    (void)h;
+    pickg(h);
     if (v->version != ((unsigned)sizeof *v | (3u << 16))) { slog("NVAPI vf_status bad version 0x%x", v->version); return -9; }
     for (i = 0; i < S.curve_points; i++) {
         v->pts[i].base.freq_khz = (unsigned)pt_mhz(i) * 1000u;
@@ -488,7 +573,7 @@ static int napi_status(void *h, vf_status *v)
 static int napi_ctl_get(void *h, vf_ctl *v)
 {
     int i;
-    (void)h;
+    pickg(h);
     if (v->version != ((unsigned)sizeof *v | (1u << 16))) { slog("NVAPI vf_control bad version 0x%x", v->version); return -9; }
     for (i = 0; i < S.curve_points; i++) v->pts[i].freq_offset_khz = point_offset_khz(i) - S.core_off * 1000;
     slog("NvAPI vf_control_get -> 0");

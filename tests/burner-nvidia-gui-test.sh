@@ -72,6 +72,8 @@ printf '[SRSDEF]\nTheme=Light\nGPU Tuning Agreement=1, 2026-11-26\n[Tabs]\nLineu
 CC=${CC:-/usr/bin/gcc}
 STUB=$TMP/libnvml_stub.so
 "$CC" -std=c11 -Wall -Wextra -Wno-format-truncation -Werror -shared -fPIC -O1 -o "$STUB" "$HERE/nvml_stub.c" -pthread || { echo "FAIL: build the NVML stand-in"; exit 1; }
+chmod 755 "$STUB"   # (the service trusts only a library file and folder its owner alone may change)
+. "$HERE/nvidia-maps.sh"   # nv_maps_check: no real NVIDIA / CUDA library in the window's memory (the real files, links resolved)
 R=$TMP/root
 D1=$R/sys/class/drm/card0/device
 LOG=$TMP/writes.log
@@ -88,7 +90,8 @@ nvstate() {
 nvget() { sed -n "s/^$1 = //p" "$NV" | tail -1; }
 fixture() {
     rm -rf "$R"
-    mkdir -p "$D1/power" "$R/proc/sys/kernel/random" "$R/run" "$R/etc/systemd/system"
+    mkdir -p "$D1/power" "$R/proc/sys/kernel/random" "$R/run" "$R/etc/systemd/system" "$R/sys/module/nvidia"
+    printf '999.99\n' >"$R/sys/module/nvidia/version"   # the stand-in's driver version: NVML must be the loaded driver's own
     printf '0x10de\n' >"$D1/vendor"; printf '0x2684\n' >"$D1/device"; printf '0x1eae\n' >"$D1/subsystem_vendor"; printf '0x8811\n' >"$D1/subsystem_device"
     printf '0xa1\n' >"$D1/revision"; printf 'DRIVER=nvidia\nPCI_SLOT_NAME=0000:01:00.0\n' >"$D1/uevent"; printf 'active\n' >"$D1/power/runtime_status"
     printf '11111111-2222-3333-4444-555555555555\n' >"$R/proc/sys/kernel/random/boot_id"
@@ -129,7 +132,7 @@ gui() {
     # the window's own process (under timeout): its memory map must never hold a real NVIDIA library
     for i in $(seq 1 80); do grep -q "^page:" "$TMP/gui-$tag.log" 2>/dev/null && break; sleep 0.25; done
     for p in $(ps -o pid= --ppid "$GPID" 2>/dev/null); do
-        [ -r "/proc/$p/maps" ] && grep -E 'libnvidia-ml|libnvidia-api|libcuda' "/proc/$p/maps" | grep -v nvml_stub >>"$TMP/maps.bad"
+        nv_maps_check "$p" "$TMP/maps.bad"
         ps -o args= -p "$p" >>"$TMP/gui-args.txt" 2>/dev/null
     done
     wait "$GPID" 2>/dev/null; GPID=
@@ -161,6 +164,7 @@ has "$TMP/p1" "limit: Power, highest: 450 W (factory - SRS never sets more on NV
 has "$TMP/p1" "limit: Voltage / clock curve: shown only, never changed" "  ... the curve: shown only"
 has "$TMP/p1" "nvidia-buttons: lock=1 unlock=1 curve=1" "the lock, unlock and curve buttons"
 has "$TMP/p1" "fan-box: hidden" "the AMD fan box is not shown for the NVIDIA card"
+has "$TMP/p1" "amd-only-line: hidden" "  ... nor the AMD-only line (exact clock floor / ceiling, memory fast timings)"
 has "$TMP/p1" "Factory settings (core and memory clock offsets 0, factory power limit, no clock lock of SRS)" "the badge: factory, in NVIDIA's terms"
 widthok "$TMP/p1" "the NVIDIA panel"
 sect "$L" 5 >"$TMP/p2"
@@ -182,7 +186,7 @@ grep -q "nvidia: Core clock lock: 210 .. 3105 MHz (set by SRS" "$L" && ok "after
 grep -q "The card's voltage / clock curve (read only)" "$L" && ok "the curve dialog: read only" || bad "curve dialog"
 [ "$(nvget core_off)" = 0 ] && [ "$(nvget locked)" = none ] && [ "$(nvget power_mw)" = 450000 ] && ok "Go back to factory settings: offsets 0, the lock removed, 450 W" || bad "factory: $(cat "$NV")"
 grep -q "NVAPI-UNKNOWN 0x0733e009" "$NVLOG" && bad "the curve write was asked for" || ok "the curve's write interface was never asked for"
-[ ! -s "$TMP/maps.bad" ] && ok "no real libnvidia / libcuda library in the window's memory" || { bad "a real NVIDIA library was mapped"; cat "$TMP/maps.bad"; }
+[ "$NV_MAPS_CHECKED" -ge 2 ] && [ ! -s "$TMP/maps.bad" ] && ok "no real NVIDIA / CUDA library in the window's memory ($NV_MAPS_CHECKED windows checked; the real files, links resolved, and any nvidia / nvml / nvcuda / libcuda name)" || { bad "a real NVIDIA or CUDA library was mapped, or no window was checked ($NV_MAPS_CHECKED)"; cat "$TMP/maps.bad" 2>/dev/null; }
 grep -q -- "--gui-open=gputune" "$TMP/gui-args.txt" 2>/dev/null && ok "(ps -o args: the window was this test's own)" || bad "the window's process was not seen"
 cat "$LOG" >>"$TMP/all-writes.log" 2>/dev/null
 grep -q BLOCKED "$TMP/all-writes.log" 2>/dev/null && bad "a write to a real /sys or /dev path was tried" || ok "no write to a real /sys or /dev path"

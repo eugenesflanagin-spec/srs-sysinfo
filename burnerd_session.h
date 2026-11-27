@@ -105,6 +105,8 @@ void bs_write_seen(const bd_ctx *ctx, const bd_request *rq);
    boot. 1 = noted now (bs_forget_start takes it back if nothing reached the card), 0 = known already */
 int  bs_note_start(const bc_card *before);
 void bs_forget_start(const bc_card *card);
+/* (3.0 phase 11 triple check) an NVIDIA card's "how it was" values, if known for this boot. 1 = known */
+int  bs_nv_start(const bc_card *g, int *core, int *mem, int *power, int *lmin, int *lmax);
 
 /* the state folder, for the start-up profile's records (burnerd_boot.c): this boot's id ("" = not known), whether the
    folder can be used (and the boot's id is known), the root in front of /proc /sys /run /etc, who owns the folder;

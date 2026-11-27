@@ -10,8 +10,9 @@
  *     limits file's lower clock ceiling), and above +150 MHz (BN_CORE_SUGGESTED_MHZ) the request must carry
  *     "past_suggested_cap": true (the window and the command line ask for the typed number);
  *   - the memory clock offset: inside NVML's range, never above +1000 MHz (BN_MEM_CEILING_MHZ); a warning every time;
- *   - the power limit: inside NVML's constraints and NEVER above the card's default (factory) limit as NVML reports it:
- *     on NVIDIA, SRS only lowers the power limit or puts it back (no way to raise it past factory in this version);
+ *   - the power limit: inside NVML's constraints and NEVER above the card's default (factory) limit as NVML reports it
+ *     (compared in milliwatts: W * 1000 <= NVML's default; the whole watts SRS shows are rounded down): on NVIDIA, SRS
+ *     only lowers the power limit or puts it back (no way to raise it past factory in this version);
  *   - the clock lock: both ends inside the graphics clocks NVML lists as supported, the lowest not above the highest;
  *     removing the lock (NVML's reset) is always allowed;
  *   - no voltage offset (NVIDIA has none: its voltage follows a curve, which SRS 3.0 only READS) and no highest memory
@@ -22,7 +23,8 @@
  *
  * The write order: memory clock offset, core clock offset (Tux Burner keeps memory before the curve: a memory write can
  * clear per-point curve offsets), the clock lock, the power limit last. "Back to factory settings": remove the clock
- * lock, remove a memory clock lock, both offsets 0, the default power limit - each a step of its own.
+ * lock, remove a memory clock lock, both offsets 0, the default power limit (NVML's own number, exactly) - each a step
+ * of its own.
  *
  * Based on Tux Burner (Copyright (C) 2026 Eugene Flanagin, a fork of PenguinBurner by jpietek; both GPL-3.0-or-later),
  * facts only: which NVML calls change an NVIDIA card's offsets (P-state 0), clock lock and power limit, and that a memory
@@ -42,6 +44,8 @@
 #define BN_CORE_SUGGESTED_MHZ 150   /* above it the request must carry "past_suggested_cap": true */
 #define BN_MEM_CEILING_MHZ 1000     /* the highest memory clock offset SRS writes */
 #define BN_MAX_OPS 8
+#define BN_READBACK_TOL_MHZ 15      /* an offset may read back this far from what was written (a driver that rounds to its own
+                                       step; a guess - untested on real cards), never above SRS's ceiling */
 
 enum { BN_OP_MEM,                   /* the memory clock offset, a MHz */
        BN_OP_CORE,                  /* the graphics clock offset, a MHz */
@@ -50,7 +54,7 @@ enum { BN_OP_MEM,                   /* the memory clock offset, a MHz */
        BN_OP_UNLOCK_MEM,            /* remove a memory clock lock (NVML's reset; only "back to factory") */
        BN_OP_POWER };               /* the power limit, a W */
 
-typedef struct { int op, a, b; } bn_op;
+typedef struct { int op, a, b; } bn_op;   /* BN_OP_POWER: a = whole watts, b = the exact milliwatts to write (0 = a * 1000) */
 
 typedef struct {
     int n;
@@ -77,5 +81,9 @@ int  bn_restore(const bc_card *now, const bc_card *before, const bp_limits *L, c
 void bn_op_text(const bn_op *o, char *b, size_t n);
 /* does an NVIDIA card's power limit read back as written? NVML keeps milliwatts; SRS writes whole watts: within 1 W */
 int  bn_power_ok(int want, int got);
+/* does an offset read back as written? within BN_READBACK_TOL_MHZ, and never rounded up past the ceiling. 1 = yes */
+int  bn_offset_ok(int want, int got, int ceiling);
+/* is w whole watts above the card's factory power limit? (NVML's exact default in milliwatts when known; not known = yes) */
+int  bn_above_factory(const bc_card *g, int w);
 
 #endif

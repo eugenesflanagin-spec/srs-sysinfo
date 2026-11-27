@@ -16,6 +16,11 @@
  * from Tux Burner's service (gpu/nvapi.rs, GPL-3.0-or-later), and SRS resolves ONLY the read calls - the curve WRITE
  * interface is never asked for, so no code in SRS can change the curve.
  *
+ * Checked before NVML is used (3.0 phase 11 triple check): the library file and its folder belong to root and only root
+ * may change them, and the driver version NVML reports is the loaded nvidia kernel module's (/sys/module/nvidia/version);
+ * otherwise it is closed again and the card says why ("nvml-unavailable"). These checks run AFTER dlopen: the library's
+ * own start-up code has run by then. A failure to load or start NVML is kept for 5 s (not tried again for every question).
+ *
  * Never called: nvmlDeviceGetSerial (SRS keeps no serial numbers). The card's UUID is read only to tell, inside one
  * change, that NVML still answers for the same card; it is never written to a log, an answer or a file.
  *
@@ -33,6 +38,9 @@
 
 /* once, at the service's start. test_build: only the given absolute paths are loaded (NULL = never load anything) */
 void bn_configure(int test_build, const char *nvml_lib, const char *nvapi_lib);
+/* (3.0 phase 11 triple check) root: in front of /sys/module/nvidia/version, whose driver version the loaded NVML must
+   report ("" = the real system); owner_uid: who must own the library files and their folders (root; a test its own user) */
+void bn_set_env(const char *root, long owner_uid);
 /* the service's hook for bc_cards / bc_read_dirs: c's nv fields from NVML (c is an awake NVIDIA card). lost: called
    when NVML says the card was lost or needs a reset (the reset watch's quiet wait), may be NULL */
 void bn_fill(bc_card *c);
@@ -48,6 +56,8 @@ int  bn_same(bn_dev *d, int *lost, char *why, size_t n);
 int  bn_do(bn_dev *d, const bn_op *op, int *lost, char *err, size_t n);
 /* c's nv fields (and power limit) read again through the open card. 0 = read */
 int  bn_reread(bn_dev *d, bc_card *c);
+/* the card's default (factory) power limit as NVML reports it now, exactly (milliwatts). 0 = read */
+int  bn_default_mw(bn_dev *d, long long *mw);
 void bn_close(bn_dev *d);
 
 /* the voltage / clock curve, READ only (NVAPI). shaped: 1 = its points carry offsets of their own that differ (another

@@ -143,6 +143,11 @@ for f in %{buildroot}%{_datadir}/applications/*.desktop; do desktop-file-validat
 %preun
 %systemd_preun 'srs-root@*.service'
 %systemd_preun srs-burnerd.socket srs-burnerd.service
+# the unit's NVIDIA drop-in (3.0; written by srs-burnerd --setup only on a PC with an NVIDIA card) goes with the package
+if [ $1 -eq 0 ] && [ -e /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf ]; then
+  rm -f /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf
+  rmdir /etc/systemd/system/srs-burnerd.service.d 2>/dev/null || :
+fi
 
 %postun
 %systemd_postun srs-burnerd.socket srs-burnerd.service

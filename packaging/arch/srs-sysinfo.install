@@ -2,12 +2,19 @@
 # Installing never switches it on ("pkexec /usr/lib/srs/srs-burnerd --setup" does). Removing the package switches it
 # off, like the RPM (%systemd_preun) and Debian (prerm) packages do. The list of allowed users,
 # /etc/srs-burner/srs-burnerd.conf, is not a package file and stays; "srs-burnerd --remove" before removing the package
-# deletes it, or delete the folder /etc/srs-burner by hand.
+# deletes it, or delete the folder /etc/srs-burner by hand. The unit's NVIDIA drop-in (3.0, written by --setup only on a PC
+# with an NVIDIA card: /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf) is SRS's own file and is removed here,
+# like the Debian and RPM packages do.
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 
 pre_remove() {
   systemctl disable --now srs-burnerd.socket >/dev/null 2>&1 || true
   systemctl stop srs-burnerd.service >/dev/null 2>&1 || true
+  if [ -e /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf ]; then
+    rm -f /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf
+    rmdir /etc/systemd/system/srs-burnerd.service.d 2>/dev/null || true
+    echo "srs-sysinfo: the GPU service's NVIDIA drop-in was removed (/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf)."
+  fi
 }
 
 post_remove() {

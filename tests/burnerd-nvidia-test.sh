@@ -22,94 +22,8 @@ BIN=$(abs "$BIN"); SHIM=$(abs "$SHIM")
 [ -n "$CLI" ] && CLI=$(abs "$CLI")
 [ -n "$REL" ] && REL=$(abs "$REL")
 HERE=$(cd "$(dirname "$0")" && pwd)
-CL="python3 -I $HERE/burnerd-client.py"
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/srsnv.XXXXXX") || exit 2
-[ ${#TMP} -le 60 ] || { rm -rf "$TMP"; TMP=$(mktemp -d /tmp/srsnv.XXXXXX) || exit 2; }
-chmod 700 "$TMP"
-DPID= HPID=
-cleanup() { [ -n "$HPID" ] && kill -9 "$HPID" 2>/dev/null; [ -n "$DPID" ] && kill "$DPID" 2>/dev/null; rm -rf "$TMP"; }
-trap cleanup EXIT
-. "$HERE/private-runtime.sh" "$TMP"
-fail=0
-ok()  { printf '  ok    %s\n' "$*"; }
-bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
-# js FILE EXPR: a Python expression over d (the answer); the expressions are this test's own text (eval of trusted test code,
-# never of the service's answer)
-js() { python3 -I -c 'import json,sys
-d = json.loads(open(sys.argv[1], "rb").read().decode("utf-8", "strict").split("\n")[0])
-sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2" 2>/dev/null; }
-jsok() { js "$1" "$2" && ok "$3" || { bad "$3 ($2)"; head -c 1500 "$1"; echo; }; }
-
-CC=${CC:-/usr/bin/gcc}
-STUB=$TMP/libnvml_stub.so
-"$CC" -std=c11 -Wall -Wextra -Wno-format-truncation -Werror -shared -fPIC -O1 -o "$STUB" "$HERE/nvml_stub.c" -pthread || { echo "FAIL: build the NVML stand-in"; exit 1; }
-
-R=$TMP/root
-DRM=$R/sys/class/drm
-LOG=$TMP/writes.log
-NV=$TMP/nvml.state
-NVLOG=$TMP/nvml.log
-mkcard() {   # mkcard N VENDOR DEVICE DRIVER PCI [SUBVENDOR SUBDEVICE]
-    local d=$DRM/card$1/device
-    mkdir -p "$d/power"
-    printf '%s\n' "$2" >"$d/vendor"; printf '%s\n' "$3" >"$d/device"; printf '%s\n' "${6:-0x1eae}" >"$d/subsystem_vendor"; printf '%s\n' "${7:-0x8811}" >"$d/subsystem_device"
-    printf '0xa1\n' >"$d/revision"; printf 'DRIVER=%s\nPCI_SLOT_NAME=%s\n' "$4" "$5" >"$d/uevent"; printf 'active\n' >"$d/power/runtime_status"
-}
-nvstate() {   # nvstate [KEY=VALUE...]   the stand-in's card: defaults, then the given lines
-    {
-        printf 'pci = 0000:01:00.0\npci_device_id = 0x268410de\npci_subsys_id = 0x88111eae\nname = NVIDIA GeForce RTX 4090 (stub)\n'
-        printf 'core_off = 0\ncore_min = -1000\ncore_max = 1000\nmem_off = 0\nmem_min = -2000\nmem_max = 3000\n'
-        printf 'power_mw = 450000\npower_min_mw = 150000\npower_max_mw = 600000\npower_default_mw = 450000\n'
-        printf 'graphics_clocks = 210,1000,2000,2520,3105\nmax_graphics_mhz = 3105\nlocked = none\nmem_locked = none\ncurve = flat\ncurve_points = 12\n'
-        for kv in "$@"; do printf '%s = %s\n' "${kv%%=*}" "${kv#*=}"; done
-    } >| "$NV"
-}
-nvget() { sed -n "s/^$1 = //p" "$NV" | tail -1; }
-fixture() {
-    rm -rf "$R"
-    mkcard 0 0x1002 0x7550 amdgpu 0000:03:00.0
-    mkcard 1 0x10de 0x2684 nvidia 0000:01:00.0
-    mkdir -p "$R/proc/4242" "$R/run" "$R/proc/sys/kernel/random"
-    printf '11111111-2222-3333-4444-555555555555\n' >"$R/proc/sys/kernel/random/boot_id"
-    nvstate "$@"
-    : >"$NVLOG"
-    [ -f "$LOG" ] && cat "$LOG" >>"$TMP/all-writes.log"
-    : >"$LOG"
-}
-SOCK=$TMP/run/srs-burnerd.sock
-CONF=$TMP/etc/srs-burner/srs-burnerd.conf
-LIM=$TMP/etc/srs-burner/limits.conf
-STATE=$TMP/state
-mkdir -p "$TMP/run" "$TMP/etc/srs-burner" "$STATE"; chmod 755 "$TMP/etc/srs-burner"; chmod 700 "$STATE"
-export SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK SRS_BURNERD_CONFIG=$CONF SRS_BURNERD_STATE=$STATE
-export SRS_BURNERD_SYSTEMCTL=$HERE/fake-systemctl.sh FAKE_SYSTEMCTL_LOG=$TMP/systemctl.log FAKE_SYSTEMCTL_DIR=$TMP/nonexistent
-export NVML_STUB_STATE=$NV NVML_STUB_LOG=$NVLOG
-ME=$(id -u)
-printf 'allowed_uids = %s\nagreement = 1\n' "$ME" >| "$CONF"; chmod 644 "$CONF"
-start() {   # start [ENV=VALUE...]   the test build, the stand-in NVML and NVAPI named (unless ENV says otherwise)
-    stop
-    env SRS_BURNERD_TEST_NVML_LIB="$STUB" SRS_BURNERD_TEST_NVAPI_LIB="$STUB" "$@" LD_PRELOAD="$SHIM" FAKE_SYSFS_ROOT="$R" FAKE_SYSFS_LOG="$LOG" "$BIN" >"$TMP/daemon.log" 2>&1 &
-    DPID=$!
-    for i in $(seq 1 100); do grep -q "srs-burnerd: ready" "$TMP/daemon.log" 2>/dev/null && [ -S "$SOCK" ] && return 0; sleep 0.05; done
-    bad "the service did not start"; cat "$TMP/daemon.log"; return 1
-}
-stop() { [ -n "$DPID" ] && { kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; }; DPID=; }
-ask() { $CL ask "$SOCK" "$@"; }
-IDN='"pci":"0000:01:00.0","vendor_id":"0x10de","device_id":"0x2684","subsystem_vendor_id":"0x1eae","subsystem_device_id":"0x8811"'
-w() { ask "{\"method\":\"$1\",$IDN${2:+,$2}}" >"$TMP/a.json"; }   # w METHOD 'FIELDS'   one request for the NVIDIA card
-sets() { grep -E '^nvmlDeviceSet|^nvmlDeviceReset' "$NVLOG" | sed 's/ -> .*//' | paste -sd'|'; }   # the changes asked of NVML, in order
-nsets() { grep -cE '^nvmlDeviceSet|^nvmlDeviceReset' "$NVLOG"; }
-mark() { : >"$NVLOG"; }
-refused() {   # refused CODE TEXT WHAT   the last answer is that refusal and NVML was asked for no change
-    if js "$TMP/a.json" "d['ok'] is False and d.get('code') == '$1' and '''$2''' in d['error']" && [ "$(nsets)" = 0 ]; then ok "$3"
-    else bad "$3"; head -c 1200 "$TMP/a.json"; echo; grep -E 'Set|Reset' "$NVLOG"; fi
-}
-did() {   # did 'CALLS' WHAT   the last answer is ok and exactly these NVML changes were made, in order
-    if js "$TMP/a.json" "d['ok'] is True" && [ "$(sets)" = "$1" ]; then ok "$2"
-    else bad "$2 (calls: $(sets); wanted: $1)"; head -c 1200 "$TMP/a.json"; echo; fi
-}
-caps() { ask '{"method":"gpu_capabilities","pci":"0000:01:00.0"}' >"$TMP/c.json"; }
-NVQ='d["result"]["gpus"][0]["nvidia"]'
+TMPTAG=srsnv
+. "$HERE/nvidia-test-lib.sh"   # the scratch folder, the made-up /sys, the stand-in NVML and the helpers
 
 echo "== reading: NVML's values for the NVIDIA card only (never for the AMD card)"
 fixture
@@ -202,8 +116,42 @@ did "nvmlDeviceResetGpuLockedClocks|nvmlDeviceResetMemoryLockedClocks|nvmlDevice
 [ "$(nvget core_off)" = 0 ] && [ "$(nvget mem_off)" = 0 ] && [ "$(nvget power_mw)" = 450000 ] && [ "$(nvget locked)" = none ] && [ "$(nvget mem_locked)" = none ] && ok "the stand-in is at factory" || bad "factory: $(cat "$NV")"
 nvstate core_off=120 mem_off=400 power_mw=300000 refuse=unlock_mem
 mark; w gpu_reset_defaults
-js "$TMP/a.json" 'd["ok"] is False and d["code"] == "write-failed" and "not fully work" in d["error"] and "not undone" in d["error"]' && [ "$(nvget core_off)" = 0 ] && [ "$(nvget power_mw)" = 450000 ] \
-    && ok "one step of the reset refused (memory lock): the other steps still ran, nothing undone, said plainly" || { bad "partial reset"; cat "$TMP/a.json"; cat "$NV"; }
+js "$TMP/a.json" 'd["ok"] is True and "no memory clock lock to remove" in d["result"]["note"]' && [ "$(nvget core_off)" = 0 ] && [ "$(nvget power_mw)" = 450000 ] \
+    && ok "the memory lock reset answers NOT_SUPPORTED: nothing to remove (a note, not a failure); the other steps ran" || { bad "reset, memory lock not supported"; cat "$TMP/a.json"; cat "$NV"; }
+nvstate core_off=120 mem_off=400 power_mw=300000 refuse=unlock,unlock_mem
+mark; w gpu_reset_defaults
+js "$TMP/a.json" 'd["ok"] is True and "no core clock lock to remove" in d["result"]["note"] and "no memory clock lock to remove" in d["result"]["note"]' && [ "$(nvget core_off)" = 0 ] && [ "$(nvget mem_off)" = 0 ] && [ "$(nvget power_mw)" = 450000 ] \
+    && ok "both lock resets NOT_SUPPORTED and SRS holds no lock: back to factory works (said: nothing to remove)" || { bad "reset, both locks not supported"; cat "$TMP/a.json"; }
+nvstate core_off=120 mem_off=400 power_mw=300000 refuse=unlock_mem refuse_code=4
+mark; w gpu_reset_defaults
+js "$TMP/a.json" 'd["ok"] is False and d["code"] == "write-failed" and "not fully work" in d["error"] and "Nothing is undone" in d["error"]' && [ "$(nvget core_off)" = 0 ] && [ "$(nvget power_mw)" = 450000 ] \
+    && ok "a lock reset refused for another reason (NO_PERMISSION): a failure, the other steps still ran, nothing undone, said plainly" || { bad "partial reset"; cat "$TMP/a.json"; cat "$NV"; }
+nvstate
+mark; w gpu_apply_locked_core_clock '"core_lock_min_mhz":1000,"core_lock_max_mhz":2000'
+nvset refuse=unlock
+mark; w gpu_reset_defaults
+js "$TMP/a.json" 'd["ok"] is False and d["code"] == "write-failed" and "remove the core clock lock" in d["error"]' && [ "$(nvget locked)" = 1000-2000 ] && grep -q "min = 1000" "$STATE"/nv-lock-* \
+    && ok "SRS holds a lock record and NVML says it cannot remove locks: a failure (SRS set one), the record is kept" || { bad "reset with SRS's lock not removable"; cat "$TMP/a.json"; }
+nvset refuse=; mark; w gpu_reset_locked_core_clock
+echo "== the power limit in milliwatts: never above NVML's exact default, back to factory writes it exactly"
+nvstate power_mw=300000 power_default_mw=320600
+caps
+jsok "$TMP/c.json" 'd["result"]["gpus"][0]["power_limit"]["default_w"] == 320' "a default of 320.6 W is shown as 320 W (rounded down, never above)"
+mark; w gpu_apply_power_limit '"power_limit_w":321'
+refused above-factory "factory limit" "321 W: above the exact default 320600 mW (it used to round to 321 W and pass)"
+mark; w gpu_apply_power_limit '"power_limit_w":320'
+did "nvmlDeviceSetPowerManagementLimit 320000" "320 W: below the exact default, written"
+mark; w gpu_reset_defaults
+did "nvmlDeviceResetGpuLockedClocks|nvmlDeviceResetMemoryLockedClocks|nvmlDeviceSetClockOffsets type 2 pstate 0 offset 0|nvmlDeviceSetClockOffsets type 0 pstate 0 offset 0|nvmlDeviceSetPowerManagementLimit 320600" "back to factory: NVML's default exactly, 320600 mW"
+nvstate power_mw=4294967295 power_min_mw=4294967100 power_max_mw=4294967295 power_default_mw=4294967295
+caps
+jsok "$TMP/c.json" 'd["result"]["gpus"][0]["power_limit"]["current_w"] is None and d["result"]["gpus"][0]["power_limit"]["range_w"] is None' "power values near 2^32 mW are not believed (no wrap-around to 0 W)"
+nvstate power_mw=450 power_min_mw=150 power_max_mw=600 power_default_mw=450
+caps
+jsok "$TMP/c.json" 'd["result"]["gpus"][0]["power_limit"]["current_w"] is None and d["result"]["gpus"][0]["power_limit"]["range_w"] is None' "a library that answers watts instead of milliwatts: no power range (not '1 .. 0 W')"
+nvstate core_min=-2147483648 core_max=-2147483648 graphics_clocks=4294967295,0,2147483648 max_graphics_mhz=-1
+caps
+jsok "$TMP/c.json" "$NVQ['core_offset']['range_mhz'] is None and $NVQ['clock_lock']['range_mhz'] is None" "an INT_MIN offset range and clocks of 0 or above 2^31 MHz are not believed"
 
 echo "== failures: refused by NVML, read-back mismatch, a lost card, another card"
 nvstate refuse=set_power refuse_code=4
@@ -337,13 +285,60 @@ start SRS_BURNERD_TEST_NVML_LIB= SRS_BURNERD_TEST_NVAPI_LIB= || exit 1
 caps
 jsok "$TMP/c.json" "$NVQ['nvml'] == 'unavailable' and 'none was named' in $NVQ['why']" "the test build with no stand-in named: NVML is not loaded, it says why"
 [ ! -s "$NVLOG" ] && ok "... and nothing NVML-like was called" || bad "NVML called without a stand-in"
-grep -q libnvidia "/proc/$DPID/maps" && bad "a libnvidia library is mapped into the test service" || ok "no libnvidia library in the service's memory"
+: >"$TMP/maps.bad"; NV_MAPS_CHECKED=0
+nv_maps_check "$DPID" "$TMP/maps.bad"; [ "$NV_MAPS_CHECKED" = 1 ] && [ ! -s "$TMP/maps.bad" ] && ok "no real NVIDIA / CUDA library in the service's memory (the real files, links resolved: $(echo $NV_REAL | wc -w) names)" || { bad "a real NVIDIA library is mapped into the test service (or its map was not read)"; cat "$TMP/maps.bad"; }
 stop
 rm -rf "$DRM/card1"
 start || exit 1
 caps >/dev/null; ask '{"method":"gpu_capabilities"}' >"$TMP/c.json"
 grep -q "nvml_stub" "/proc/$DPID/maps" && bad "the stand-in was loaded on a PC with no NVIDIA card" || ok "an AMD-only PC: NVML is never loaded (not even the stand-in)"
 stop
+echo "== NVML must be the loaded NVIDIA driver's own, in a root-only file (3.0 phase 11 triple check)"
+fixture
+printf '555.55\n' >"$R/sys/module/nvidia/version"
+start || exit 1
+caps
+jsok "$TMP/c.json" "$NVQ['nvml'] == 'unavailable' and 'driver version 999.99' in $NVQ['why'] and '555.55' in $NVQ['why'] and d['result']['gpus'][0]['tuning'] == 'read-only'" "a driver version that is not the nvidia kernel module's: NVML is not used (another program's libnvidia-ml, or a driver updated without a restart)"
+mark; caps; caps; caps
+[ "$(grep -c nvmlInit_v2 "$NVLOG")" = 0 ] && ok "  ... and it is not loaded and started again for every question (the failure is kept for 5 s)" || { bad "NVML started again at once"; grep -c nvmlInit "$NVLOG"; }
+mark; w gpu_apply_clock_offsets '"sclk_offset_mhz":10'
+refused nvml-unavailable "not this driver's own" "  ... a change is refused, nothing asked of NVML"
+stop; rm -f "$R/sys/module/nvidia/version"; start || exit 1
+caps
+jsok "$TMP/c.json" "$NVQ['nvml'] == 'unavailable' and 'kernel module' in $NVQ['why'] and 'cannot be read' in $NVQ['why']" "no /sys/module/nvidia/version: NVML is not used (cannot be checked)"
+stop; printf '999.99\n' >"$R/sys/module/nvidia/version"; chmod 775 "$STUB"; start || exit 1
+caps
+jsok "$TMP/c.json" "$NVQ['nvml'] == 'unavailable' and 'only root may change' in $NVQ['why']" "a library file others may write: not used"
+stop; chmod 755 "$STUB"; mkdir -p "$TMP/wlib"; cp "$STUB" "$TMP/wlib/libnvml_stub.so"; chmod 755 "$TMP/wlib/libnvml_stub.so"; chmod 777 "$TMP/wlib"
+start SRS_BURNERD_TEST_NVML_LIB="$TMP/wlib/libnvml_stub.so" || exit 1
+caps
+jsok "$TMP/c.json" "$NVQ['nvml'] == 'unavailable' and 'only root may change' in $NVQ['why']" "a library in a folder others may write in: not used"
+stop; rm -rf "$TMP/wlib"
+echo "== gpu_vf_snapshot waits for the agreement (it loads NVAPI as root)"
+fixture
+printf 'allowed_uids = %s\n' "$ME" >| "$CONF"
+start || exit 1
+mark; ask '{"method":"gpu_vf_snapshot","pci":"0000:01:00.0"}' >"$TMP/v.json"
+jsok "$TMP/v.json" 'd["ok"] is False and d["code"] == "no-agreement" and "NVAPI" in d["error"]' "no agreement: gpu_vf_snapshot is refused"
+! grep -q "NvAPI_Initialize" "$NVLOG" && ok "  ... and NVAPI was not started" || bad "NVAPI started without the agreement"
+caps
+jsok "$TMP/c.json" "$NVQ['nvml'] == 'ok'" "  ... reading the card through NVML still works without it"
+stop; printf 'allowed_uids = %s\nagreement = 1\n' "$ME" >| "$CONF"
+echo "== the release build's loading path: NVML found by soname through the loader's search path (a test link with a soname of its own)"
+if "$CC" -std=c11 -Wall -Wextra -Werror -Wno-format-truncation -D_DEFAULT_SOURCE -DBN_NVML_SONAME='"libsrs-test-nvml.so.1"' -DBN_NVAPI_SONAME='"libsrs-test-nvapi.so.1"' \
+       -I"$HERE/.." -o "$TMP/rel-harness" "$HERE/nvml_release_harness.c" "$HERE/../burner_nvml.c" "$HERE/../burner_card.c" -ldl -lpthread; then
+    mkdir -p "$TMP/rlib"; chmod 755 "$TMP/rlib"; cp "$STUB" "$TMP/rlib/libsrs-test-nvml.so.1"; chmod 755 "$TMP/rlib/libsrs-test-nvml.so.1"
+    fixture
+    env -u NVML_STUB_LOG LD_LIBRARY_PATH="$TMP/rlib" "$TMP/rel-harness" "$R" >"$TMP/rh.txt" 2>&1
+    grep -qx "nv 1" "$TMP/rh.txt" && grep -qx "core 0 -1000 1000" "$TMP/rh.txt" && grep -qx "power 450 default 450 default_mw 450000" "$TMP/rh.txt" \
+        && ! grep "^map: " "$TMP/rh.txt" | grep -vqF "$TMP/rlib/libsrs-test-nvml.so.1" \
+        && ok "test_build 0: dlopen by soname found the scratch copy only (the release code path), checked it and read the card" || { bad "release loading path"; cat "$TMP/rh.txt"; }
+    printf '1.0\n' >"$R/sys/module/nvidia/version"
+    env -u NVML_STUB_LOG LD_LIBRARY_PATH="$TMP/rlib" "$TMP/rel-harness" "$R" >"$TMP/rh.txt" 2>&1
+    grep -qx "nv -1" "$TMP/rh.txt" && grep -q "not this driver's own" "$TMP/rh.txt" && ok "  ... the same path with another driver version: refused" || { bad "release path version check"; cat "$TMP/rh.txt"; }
+    env -u NVML_STUB_LOG LD_LIBRARY_PATH="$TMP/nonexistent" "$TMP/rel-harness" "$R" >"$TMP/rh.txt" 2>&1
+    grep -qx "nv -1" "$TMP/rh.txt" && grep -q "not installed or could not be loaded" "$TMP/rh.txt" && ! grep -q "^map: " "$TMP/rh.txt" && ok "  ... no such library on the search path: says so, nothing mapped" || { bad "release path, no library"; cat "$TMP/rh.txt"; }
+else bad "build the release-path harness"; fi
 if [ -n "$REL" ]; then
     env SRS_TESTING=1 SRS_BURNERD_TEST_NVML_LIB="$STUB" "$REL" --paths >"$TMP/rel" 2>&1
     grep -q "libnvidia-ml.so.1, libnvidia-api.so.1 (only for an NVIDIA card)" "$TMP/rel" && ! grep -q nvml_stub "$TMP/rel" && ok "the release build ignores SRS_BURNERD_TEST_NVML_LIB (system sonames only)" || { bad "release build paths"; cat "$TMP/rel"; }
@@ -396,30 +391,95 @@ T restore stock --pci 0000:01:00.0 --yes >"$TMP/rs.txt" 2>&1; rc=$?
 stop
 fi
 
-echo "== set-up: the unit's NVIDIA drop-in only on a PC with an NVIDIA card"
+echo "== set-up: the unit's NVIDIA drop-in only on a PC with an NVIDIA card, in two forms (the agreement decides)"
 DROP=$TMP/dropin/srs-burnerd.service.d/50-srs-nvidia.conf
-mkdir -p "$TMP/dropin"
+mkdir -p "$TMP/dropin"; chmod 755 "$TMP/dropin"
 fixture
+printf 'allowed_uids = %s\n' "$ME" >| "$CONF"; chmod 644 "$CONF"   # no agreement yet
+: >"$TMP/systemctl.log"
 SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" >"$TMP/su" 2>&1; rc=$?
-[ $rc = 0 ] && [ -f "$DROP" ] && grep -qx 'PrivateDevices=no' "$DROP" && grep -qx 'DevicePolicy=closed' "$DROP" && grep -qx 'DeviceAllow=/dev/nvidiactl rw' "$DROP" && grep -qx 'CapabilityBoundingSet=CAP_SYS_ADMIN' "$DROP" \
-    && grep -q "UNTESTED" "$TMP/su" && grep -q "daemon-reload" "$TMP/systemctl.log" && grep -q "try-restart -- srs-burnerd.service" "$TMP/systemctl.log" \
-    && ok "--setup with an NVIDIA card: the drop-in (devices, one capability), daemon-reload, a running service restarted, said untested" || { bad "setup drop-in: exit $rc"; cat "$TMP/su"; cat "$DROP" 2>/dev/null; }
-n=$(grep -cvE '^#|^\[Service\]$|^PrivateDevices=no$|^DevicePolicy=closed$|^DeviceAllow=/dev/nvidia(ctl|[0-7]) rw$|^CapabilityBoundingSet=CAP_SYS_ADMIN$' "$DROP")
-[ "$n" = 0 ] && ok "the drop-in holds nothing else" || { bad "the drop-in has $n other lines"; cat "$DROP"; }
+[ $rc = 0 ] && [ -f "$DROP" ] && grep -qx 'PrivateDevices=no' "$DROP" && grep -qx 'DevicePolicy=closed' "$DROP" && grep -qx 'DeviceAllow=/dev/nvidiactl rw' "$DROP" \
+    && ! grep -q '^CapabilityBoundingSet' "$DROP" && ! grep -q '^SystemCallFilter' "$DROP" && grep -q "added only once the GPU tuning agreement" "$TMP/su" && grep -q "UNTESTED" "$TMP/su" \
+    && grep -q "daemon-reload" "$TMP/systemctl.log" && grep -q "try-restart -- srs-burnerd.service" "$TMP/systemctl.log" \
+    && ok "--setup before the agreement: the drop-in gives the NVIDIA device files ONLY (no capability), daemon-reload, a running service restarted, said untested" || { bad "setup drop-in (no agreement): exit $rc"; cat "$TMP/su"; cat "$DROP" 2>/dev/null; }
+n=$(grep -cvE '^#|^\[Service\]$|^PrivateDevices=no$|^DevicePolicy=closed$|^DeviceAllow=/dev/nvidia(ctl|[0-7]) rw$' "$DROP")
+[ "$n" = 0 ] && ok "  ... it holds nothing else" || { bad "the drop-in has $n other lines"; cat "$DROP"; }
+ino=$(stat -c '%i %Y' "$DROP"); : >"$TMP/systemctl.log"
+SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" >"$TMP/su" 2>&1; rc=$?
+[ $rc = 0 ] && [ "$(stat -c '%i %Y' "$DROP")" = "$ino" ] && ! grep -q "daemon-reload\|try-restart" "$TMP/systemctl.log" \
+    && ok "a second --setup that changes nothing: the drop-in is not written again, no daemon-reload, no restart of a running service" || { bad "second setup: exit $rc"; cat "$TMP/systemctl.log"; }
+: >"$TMP/systemctl.log"
+SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" --accept-agreement=1 >"$TMP/su" 2>&1; rc=$?
+[ $rc = 0 ] && grep -qx 'CapabilityBoundingSet=CAP_SYS_ADMIN' "$DROP" && grep -qx 'SystemCallFilter=capset' "$DROP" && grep -q "one capability, CAP_SYS_ADMIN" "$TMP/su" \
+    && grep -q "daemon-reload" "$TMP/systemctl.log" && grep -q "try-restart -- srs-burnerd.service" "$TMP/systemctl.log" \
+    && ok "--setup --accept-agreement=1: the drop-in now adds CAP_SYS_ADMIN (and capset, to drop it again), reload and restart" || { bad "setup drop-in (agreement): exit $rc"; cat "$TMP/su"; cat "$DROP"; }
+n=$(grep -cvE '^#|^\[Service\]$|^PrivateDevices=no$|^DevicePolicy=closed$|^DeviceAllow=/dev/nvidia(ctl|[0-7]) rw$|^CapabilityBoundingSet=CAP_SYS_ADMIN$|^SystemCallFilter=capset$' "$DROP")
+[ "$n" = 0 ] && ok "  ... it holds nothing else" || { bad "the drop-in has $n other lines"; cat "$DROP"; }
+grep -q "^# TRIPWIRE: while this drop-in exists, never add @mount" "$DROP" && ok "  ... its TRIPWIRE comment (never @mount, never drop RestrictNamespaces= or ~@privileged)" || bad "no TRIPWIRE in the drop-in"
+U=$HERE/../srs-burnerd.service.in
+grep -qx 'RestrictNamespaces=yes' "$U" && grep -qx 'SystemCallFilter=~@privileged @resources' "$U" && grep -qx 'SystemCallFilter=@system-service' "$U" \
+    && ! grep -E '^SystemCallFilter=' "$U" | grep -q '@mount' && grep -q "^# TRIPWIRE: with CAP_SYS_ADMIN" "$U" && grep -q "NEVER add @mount" "$U" \
+    && ok "the unit keeps the lines CAP_SYS_ADMIN's sandbox depends on (RestrictNamespaces=yes, ~@privileged, no @mount) and its TRIPWIRE says so" || bad "the unit's TRIPWIRE lines"
 if command -v systemd-analyze >/dev/null; then   # the unit with the drop-in, parsed (nothing is installed or started)
     mkdir -p "$TMP/unit/srs"; printf '#!/bin/sh\nexit 0\n' >"$TMP/unit/srs/srs-burnerd"; chmod 755 "$TMP/unit/srs/srs-burnerd"
     sed "s|@LIBDIR@|$TMP/unit|g" "$HERE/../srs-burnerd.service.in" >"$TMP/unit/srs-burnerd.service"; cp "$HERE/../srs-burnerd.socket" "$TMP/unit/"
     mkdir -p "$TMP/unit/srs-burnerd.service.d"; cp "$DROP" "$TMP/unit/srs-burnerd.service.d/"
     (cd "$TMP/unit" && SYSTEMD_UNIT_PATH=$TMP/unit: timeout 60 systemd-analyze verify --man=no srs-burnerd.service) >"$TMP/verify" 2>&1 \
-        && [ ! -s "$TMP/verify" ] && ok "systemd-analyze verify: the unit with the NVIDIA drop-in parses cleanly" || { bad "systemd-analyze verify"; cat "$TMP/verify"; }
+        && [ ! -s "$TMP/verify" ] && ok "systemd-analyze verify: the unit with the NVIDIA drop-in (with CAP_SYS_ADMIN) parses cleanly" || { bad "systemd-analyze verify"; cat "$TMP/verify"; }
 else echo "  skip  systemd-analyze"; fi
-rm -rf "$DRM/card1"
 SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" >"$TMP/su" 2>&1
-[ ! -e "$DROP" ] && grep -q "drop-in of the service's unit is removed" "$TMP/su" && ok "--setup on a PC without an NVIDIA card removes it" || { bad "drop-in kept"; cat "$TMP/su"; }
-mkcard 1 0x10de 0x2684 nvidia 0000:01:00.0
+grep -qx 'CapabilityBoundingSet=CAP_SYS_ADMIN' "$DROP" && ok "--setup without --accept-agreement keeps an accepted agreement, and the capability" || bad "agreement not kept"
+printf 'allowed_uids = %s\n' "$ME" >| "$CONF"; : >"$TMP/systemctl.log"
+SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" >"$TMP/su" 2>&1
+! grep -q '^CapabilityBoundingSet' "$DROP" && grep -q "daemon-reload" "$TMP/systemctl.log" && ok "the agreement not kept (a settings file without it): --setup takes CAP_SYS_ADMIN away again" || { bad "capability kept without agreement"; cat "$DROP"; }
+echo "== set-up: the drop-in's failures warn and set-up goes on"
+chmod 775 "$TMP/dropin/srs-burnerd.service.d"; : >"$TMP/systemctl.log"
+SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" --accept-agreement=1 >"$TMP/su" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "must be a folder that belongs to root" "$TMP/su" && grep -q "WARNING: the unit's NVIDIA drop-in" "$TMP/su" && grep -q "set-up goes on" "$TMP/su" \
+    && grep -q "enable --now -- srs-burnerd.socket" "$TMP/systemctl.log" && grep -q "agreement = 1" "$CONF" && ! grep -q '^CapabilityBoundingSet' "$DROP" \
+    && ok "a drop-in folder others may write in: not written, a warning, the set-up goes on (settings written, service switched on)" || { bad "drop-in folder writable: exit $rc"; cat "$TMP/su"; }
+chmod 755 "$TMP/dropin/srs-burnerd.service.d"
+mv "$TMP/dropin/srs-burnerd.service.d" "$TMP/dropin/real.d"; ln -s real.d "$TMP/dropin/srs-burnerd.service.d"
+SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" >"$TMP/su" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "must be a folder" "$TMP/su" && ! grep -q '^CapabilityBoundingSet' "$TMP/dropin/real.d/50-srs-nvidia.conf" && ok "a drop-in folder that is a symbolic link: not followed, a warning, set-up goes on" || { bad "symlinked drop-in folder: exit $rc"; cat "$TMP/su"; }
+rm -f "$TMP/dropin/srs-burnerd.service.d"; mv "$TMP/dropin/real.d" "$TMP/dropin/srs-burnerd.service.d"
+SRS_BURNERD_TEST_DROPIN=$TMP/nonexistent-parent/srs-burnerd.service.d/50-srs-nvidia.conf "$BIN" --setup --user "$(id -un)" >"$TMP/su" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "cannot make" "$TMP/su" && grep -q "set-up goes on" "$TMP/su" && ok "no folder for the drop-in (no /etc/systemd/system): a warning, set-up goes on (exit 0)" || { bad "no drop-in parent: exit $rc"; cat "$TMP/su"; }
+printf '#!/bin/sh\necho "$*" >>"%s"\ncase "$1" in daemon-reload) exit 1 ;; esac\nexit 0\n' "$TMP/systemctl2.log" >"$TMP/failing-systemctl.sh"; chmod 755 "$TMP/failing-systemctl.sh"
+SRS_BURNERD_SYSTEMCTL=$TMP/failing-systemctl.sh SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" --accept-agreement=1 >"$TMP/su" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "daemon-reload failed" "$TMP/su" && grep -qx 'CapabilityBoundingSet=CAP_SYS_ADMIN' "$DROP" && ok "systemctl daemon-reload fails: said (the drop-in takes effect after it), set-up goes on" || { bad "failing daemon-reload: exit $rc"; cat "$TMP/su"; }
+echo "== the capability at the service's start: dropped without an NVIDIA card or without the agreement"
+fixture
+printf 'allowed_uids = %s\nagreement = 1\n' "$ME" >| "$CONF"
+start SRS_BURNERD_TEST_CAPDROP=1 || exit 1; stop
+! grep -q "CAP_SYS_ADMIN" "$TMP/daemon.log" && ok "an NVIDIA card and the agreement: CAP_SYS_ADMIN is kept (nothing said)" || { bad "capability dropped with card and agreement"; grep CAP "$TMP/daemon.log"; }
+printf 'allowed_uids = %s\n' "$ME" >| "$CONF"
+start SRS_BURNERD_TEST_CAPDROP=1 || exit 1; stop
+grep -q "the GPU tuning agreement is not accepted: CAP_SYS_ADMIN dropped" "$TMP/daemon.log" && ok "no agreement: CAP_SYS_ADMIN is dropped at the start (said, read back from /proc/self/status)" || { bad "no capability drop without agreement"; cat "$TMP/daemon.log"; }
+printf 'allowed_uids = %s\nagreement = 1\n' "$ME" >| "$CONF"
+rm -rf "$DRM/card1"
+start SRS_BURNERD_TEST_CAPDROP=1 || exit 1; stop
+grep -q "no NVIDIA card with the nvidia driver was found: CAP_SYS_ADMIN dropped" "$TMP/daemon.log" && ok "a drop-in left from a card that was taken out: CAP_SYS_ADMIN is dropped at the start" || { bad "no capability drop without card"; cat "$TMP/daemon.log"; }
+echo "== --remove: the drop-in first"
+fixture
+SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" --accept-agreement=1 >/dev/null 2>&1
+chmod 555 "$TMP/etc/srs-burner"
+SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --remove >"$TMP/su" 2>&1; rc=$?
+chmod 755 "$TMP/etc/srs-burner"
+[ $rc = 1 ] && [ ! -e "$DROP" ] && grep -q "cannot remove" "$TMP/su" && ok "--remove with a settings file it cannot remove: the drop-in is removed all the same (first), exit 1" || { bad "--remove order: exit $rc"; cat "$TMP/su"; }
 SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" >/dev/null 2>&1
 SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --remove >"$TMP/su" 2>&1
-[ ! -e "$DROP" ] && ok "--remove removes it too" || bad "--remove kept the drop-in"
+[ ! -e "$DROP" ] && ok "--remove removes it" || bad "--remove kept the drop-in"
+rm -rf "$DRM/card1"
+SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" >/dev/null 2>&1
+mkcard 1 0x10de 0x2684 nvidia 0000:01:00.0
+[ ! -e "$DROP" ] && ok "an AMD-only PC: --setup writes no drop-in" || bad "a drop-in on an AMD-only PC"
+SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" >/dev/null 2>&1; rm -rf "$DRM/card1"
+SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" >"$TMP/su" 2>&1
+[ ! -e "$DROP" ] && grep -q "drop-in of the service's unit is removed" "$TMP/su" && ok "--setup on a PC without an NVIDIA card (any more) removes it" || { bad "drop-in kept"; cat "$TMP/su"; }
+for f in "$HERE/../packaging/arch/srs-sysinfo.install" "$HERE/../packaging/debian/srs-sysinfo.prerm" "$HERE/../packaging/rpm/srs-sysinfo.spec"; do
+    grep -q "rm -f /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf" "$f" || bad "$(basename "$f") does not remove the drop-in"
+done; ok "the package remove hooks (Arch, Debian, RPM) remove the drop-in"
 mkdir -p "$TMP/etc/srs-burner"; printf 'allowed_uids = %s\nagreement = 1\n' "$ME" >| "$CONF"; chmod 644 "$CONF"
 
 echo "== safety"

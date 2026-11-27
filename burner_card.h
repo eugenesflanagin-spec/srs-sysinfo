@@ -49,13 +49,16 @@ typedef struct {
        no UUID is ever kept here (the UUID is compared inside burner_nvml.c only) */
     int nv;                         /* 1 = NVML read this card and its PCI ids matched the kernel's; 0 = not asked (not an NVIDIA
                                        card, asleep, or not inside the service); -1 = NVML could not: nv_why says why */
-    char nv_why[200];
+    char nv_why[300];
     char nv_name[64];               /* NVML's name of the card */
     int nv_core_off, nv_r_core[2];  /* the graphics (core) clock offset, MHz, P-state 0, and NVML's range for it */
     int nv_mem_off, nv_r_mem[2];    /* the memory clock offset, MHz, P-state 0, and NVML's range */
     int nv_clk_min, nv_clk_max;     /* the lowest and highest graphics clock NVML lists as supported (a clock lock stays inside) */
     int nv_lock_min, nv_lock_max;   /* the clock lock SRS's GPU service set on this card in this boot (its own record: NVML cannot
                                        read a lock back); BC_NONE = none it knows of */
+    long long nv_default_mw;        /* NVML's default (factory) power limit exactly, in milliwatts (3.0 phase 11 triple check: the
+                                       whole watts in cap_default_w are rounded DOWN, and "never above factory" and the factory
+                                       reset use this exact number); -1 = not known */
     unsigned long long nv_reasons;  /* NVML's clock event reasons now (what limits the clock), ~0ULL = not known */
 } bc_card;
 

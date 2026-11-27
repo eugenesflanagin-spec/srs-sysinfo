@@ -5071,6 +5071,7 @@ static int bootroot_on(void)
     char *unit = bootroot_unit(), *out = NULL;
     char *argv[] = { "systemctl", "is-enabled", unit, NULL };
     int on = 0;
+    if (g_getenv("SRS_TEST_PRIVATE_BUS")) { g_free(unit); return 0; }   /* (3.0 phase 11 triple check: a test never asks the real systemd) */
     if (srs_spawn_bounded(argv, G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL, 10000, &out, NULL, NULL, NULL))
         on = out && !strncmp(out, "enabled", 7);
     g_free(out);
