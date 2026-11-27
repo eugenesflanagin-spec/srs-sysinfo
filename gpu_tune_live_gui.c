@@ -6,6 +6,11 @@
  * asleep - it is not woken), never asks SRS's GPU service to change anything, and writes only the user's own new files
  * (a CSV the user names, a sample set under ~/.local/share/srs/burner-samples). The reads are a few small sysfs files:
  * they do not hold up the window (the tuning session's heartbeat runs on the same loop).
+ * 3.0 phase 10 triple check: only the selected card is read, and only its sensors (no OverDrive table, no other card).
+ * Every sensor read keeps an awake card from sleeping for its autosuspend delay, so a card that may sleep (power
+ * control "auto", no screen on it - the Big Top's rule) is read only every autosuspend delay + 1 s, and the strip says
+ * "paused so the card can sleep" in between; once it sleeps it is not read at all. Nothing is read while the tab is not
+ * on screen or the window is minimised (where the desktop says so: X11 does; Wayland does not tell a program).
  *
  * The chart: one dot per sample, the core clock (MHz, across) against the GPU voltage (mV, up), the samples of this
  * window in blue and a kept set in orange. On AMD cards the driver shows no voltage / clock curve, so the chart is the
@@ -39,6 +44,8 @@ typedef struct {
     guint timer;
     struct timespec t0;
     int filling, dead;
+    long long last_ms;              /* when the card was last read (monotonic ms; 0 = not yet) */
+    int gap_ms;                     /* > 0: the card may sleep, readings this far apart (bl_sleep_gap_ms) */
 } lgui;
 
 static FILE *g_llog;
@@ -66,6 +73,7 @@ static void now_text(lgui *L, const bl_sample *s)
 #define ADD(...) do { if (o < sizeof t) o += (size_t)snprintf(t + o, sizeof t - o, __VA_ARGS__); } while (0)
     if (!L->pci[0]) ADD("Now: no graphics card");
     else if (s->asleep) ADD("Now: the card is asleep (powered down to save energy) - not read, not woken");
+    else if (L->gap_ms && s->t_s < 0) ADD("Now: paused so the card can sleep (no screen on it): read once every %.0f s", L->gap_ms / 1000.0);
     else {
         ADD("Now:");
         if (s->clock_mhz >= 0) ADD("  %.0f MHz", s->clock_mhz);
@@ -87,8 +95,20 @@ static void take(lgui *L)
 {
     bl_sample s;
     struct timespec n;
+    long long now_ms;
     if (!L->pci[0]) { memset(&s, 0, sizeof s); now_text(L, &s); return; }
     clock_gettime(CLOCK_MONOTONIC, &n);
+    now_ms = (long long)n.tv_sec * 1000 + n.tv_nsec / 1000000;
+    L->gap_ms = bl_sleep_gap_ms(gtune_test_root(), L->pci);
+    if (L->gap_ms && L->last_ms && now_ms - L->last_ms < L->gap_ms) {   /* let a card that may sleep fall asleep */
+        if (!L->ns || strncmp(gtk_label_get_text(GTK_LABEL(L->now)), "Now: paused", 11)) {
+            memset(&s, 0, sizeof s);
+            s.t_s = -1;
+            now_text(L, &s);
+        }
+        return;
+    }
+    L->last_ms = now_ms;
     s.t_s = (double)(n.tv_sec - L->t0.tv_sec) + (n.tv_nsec - L->t0.tv_nsec) / 1e9;
     if (bl_read(gtune_test_root(), L->pci, &s)) { L->pci[0] = 0; memset(&s, 0, sizeof s); now_text(L, &s); return; }
     now_text(L, &s);
@@ -98,11 +118,22 @@ static void take(lgui *L)
     if (gtk_expander_get_expanded(GTK_EXPANDER(L->fold))) gtk_widget_queue_draw(L->chart);
 }
 
+/* is the strip off screen: its tab not shown, the window hidden or minimised (GDK says so on X11; on Wayland a program is
+   not told that it is minimised) */
+static int off_screen(const lgui *L)
+{
+    GtkWidget *t = gtk_widget_get_toplevel(L->box);
+    GdkWindow *gw;
+    if (!gtk_widget_get_mapped(L->box) || !gtk_widget_is_visible(L->box)) return 1;
+    if (GTK_IS_WINDOW(t) && (gw = gtk_widget_get_window(t)) && (gdk_window_get_state(gw) & (GDK_WINDOW_STATE_ICONIFIED | GDK_WINDOW_STATE_WITHDRAWN))) return 1;
+    return 0;
+}
+
 static gboolean tick(gpointer d)
 {
     lgui *L = d;
     if (L->dead) return G_SOURCE_REMOVE;
-    if (!gtk_widget_get_mapped(L->box)) return G_SOURCE_CONTINUE;   /* only while the tab is on screen */
+    if (off_screen(L)) return G_SOURCE_CONTINUE;   /* only while the tab is on screen */
     take(L);
     return G_SOURCE_CONTINUE;
 }
@@ -154,16 +185,16 @@ static gboolean draw(GtkWidget *w, cairo_t *cr, gpointer d)
     cairo_show_text(cr, L->set ? "blue: this window's samples   orange: the kept set" : "blue: this window's samples (voltage against clock)");
 #define PX(v) (ml + ((v) - x0) / (x1 - x0) * (W - ml - mr))
 #define PY(v) (H - mb - ((v) - y0) / (y1 - y0) * (H - mt - mb))
-    if (L->set) {
-        cairo_set_source_rgba(cr, 0.95, 0.55, 0.1, 0.8);
-        for (i = 0; i < L->set->n; i++) { cairo_arc(cr, PX(L->set->mhz[i]), PY(L->set->mv[i]), 2.2, 0, 2 * M_PI); cairo_fill(cr); }
-    }
     cairo_set_source_rgba(cr, 0.2, 0.45, 0.9, 0.85);
     for (i = 0; i < L->ns; i++) {
         const bl_sample *s = sample_at(L, i);
         if (s->clock_mhz <= 0 || s->vddgfx_mv <= 0) continue;
         cairo_arc(cr, PX(s->clock_mhz), PY(s->vddgfx_mv), 2.2, 0, 2 * M_PI);
         cairo_fill(cr);
+    }
+    if (L->set) {   /* the kept set on top: where it holds the same samples as this window, it is still seen */
+        cairo_set_source_rgba(cr, 0.95, 0.55, 0.1, 0.9);
+        for (i = 0; i < L->set->n; i++) { cairo_arc(cr, PX(L->set->mhz[i]), PY(L->set->mv[i]), 2.6, 0, 2 * M_PI); cairo_fill(cr); }
     }
 #undef PX
 #undef PY
@@ -325,6 +356,15 @@ static void shot(GtkWidget *w, const char *path)
     cairo_surface_destroy(cs);
 }
 
+static void on_map(GtkWidget *w, gpointer d)
+{
+    lgui *L = d;
+    (void)w;
+    if (!L->dead && !L->ns && !L->last_ms) take(L);
+}
+
+static gboolean show_again(gpointer t) { gtk_widget_show(t); return G_SOURCE_REMOVE; }
+
 static gboolean script_tick(gpointer d)
 {
     lgui *L = d;
@@ -356,6 +396,12 @@ static gboolean script_tick(gpointer d)
             if (c) gtk_stack_set_visible_child(GTK_STACK(it->data), c);
         }
         g_list_free(k);
+    }
+    else if (!strcmp(cmd, "hide-for")) {   /* (3.0 phase 10 triple check) the window hidden for a1 ms: nothing is read meanwhile */
+        GtkWidget *t = gtk_widget_get_toplevel(L->box);
+        fprintf(g_llog, "samples before: %d\n", L->ns);
+        gtk_widget_hide(t);
+        g_timeout_add((guint)atoi(a1), show_again, t);
     }
     else if (!strcmp(cmd, "shot")) shot(gtk_widget_get_toplevel(L->box), a1);
     else if (!strcmp(cmd, "shot-strip")) shot(L->box, a1);
@@ -429,6 +475,7 @@ GtkWidget *gtune_live_new(void)
     gtk_box_pack_start(GTK_BOX(L->box), L->fold, FALSE, FALSE, 0);
     sets_fill(L);
     g_signal_connect(L->box, "destroy", G_CALLBACK(on_destroy), L);
+    g_signal_connect(L->box, "map", G_CALLBACK(on_map), L);   /* (3.0 phase 10 triple check: a first reading when it comes on screen, not "Now: -") */
     L->timer = g_timeout_add_seconds(1, tick, L);
     {
         const char *s = getenv("SRS_TEST_LIVE_SCRIPT"), *lg = getenv("SRS_TEST_LIVE_LOG"), *t = getenv("SRS_TESTING");

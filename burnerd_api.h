@@ -76,6 +76,10 @@ int bd_writes_allowed(const bd_gates *g, const char **code, char *why, size_t n)
 void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o);
 /* burnerd_write.c (3.0): a fan request (rq->method is BDM_APPLY_FAN_CURVE, BDM_APPLY_ZERO_RPM or BDM_RESET_FAN) */
 void bd_write_fan(bd_ctx *ctx, const bd_request *rq, bd_buf *o);
+/* burnerd_write.c (3.0 phase 10 triple check): at the service's start, after bs_load: the cards marked fan-staged in this
+   boot (the state folder's record "fan-staged"), and every card that is awake checked once (a staged fan curve outside
+   SRS's rules marks it too). root = in front of /sys ("" = the real system) */
+void bd_write_fan_load(const char *root);
 /* how long the running change has taken so far (ms; 0 = none runs): the watchdog stops when a writer is stuck */
 long long bd_write_busy_ms(void);
 /* at shutdown: wait up to ms for a running change to end, then keep every new one out. 0 = none runs now */

@@ -173,9 +173,12 @@ $(DIST)/test/burnerd-unit: tests/burnerd_unit.c $(BURNERDLIB) $(BURNERDHDR)
 # (3.0 phase 6: the search runner's readers too, burner_search.c over tjson.c: they read other programs' text)
 SEARCHLIB  := burner_search.c tjson.c burner_profile.c
 SEARCHHDR  := burner_search.h tjson.h burner_profile.h
-$(DIST)/test/burnerd-fuzz-replay: tests/burnerd_fuzz.c $(BURNERDLIB) $(BURNERDHDR) $(SEARCHLIB) $(SEARCHHDR)
+# (3.0 phase 10 triple check: the comfort features' readers too - burner_live.c, over the Big Top's gpu_metrics decoder)
+LIVELIB    := burner_live.c gpu_top.c gpu_top_amd.c gpu_top_nvml.c
+LIVEHDR    := burner_live.h gpu_top.h
+$(DIST)/test/burnerd-fuzz-replay: tests/burnerd_fuzz.c $(BURNERDLIB) $(BURNERDHDR) $(SEARCHLIB) $(SEARCHHDR) $(LIVELIB) $(LIVEHDR)
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -DBD_FUZZ_REPLAY -o $@ tests/burnerd_fuzz.c $(BURNERDLIB) $(SEARCHLIB)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. -DBD_FUZZ_REPLAY -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/burnerd_fuzz.c $(BURNERDLIB) $(SEARCHLIB) $(LIVELIB) -lm -ldl
 # the write path (3.0 phase 3): a made-up amdgpu (tests/fake_sysfs.c, preloaded) that records every write; each check
 # of design table 2.9 that lives in the service is tried there, and "burner plan" is compared with what the service
 # writes. Phase 5 (tests/burnerd-session-test.sh): the tuning session, killed clients and the automatic return, the
@@ -206,9 +209,9 @@ test-conformance: $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 # not exist). A crash leaves its input in $(DIST)/fuzz.
 CLANG ?= /usr/bin/clang
 FUZZ_SECONDS ?= 60
-fuzz-burnerd: tests/burnerd_fuzz.c $(BURNERDLIB) $(BURNERDHDR) $(SEARCHLIB) $(SEARCHHDR)
+fuzz-burnerd: tests/burnerd_fuzz.c $(BURNERDLIB) $(BURNERDHDR) $(SEARCHLIB) $(SEARCHHDR) $(LIVELIB) $(LIVEHDR)
 	@mkdir -p $(DIST)/fuzz/corpus
-	$(CLANG) -std=c11 -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined -D_DEFAULT_SOURCE -I. -o $(DIST)/fuzz/burnerd-fuzz tests/burnerd_fuzz.c $(BURNERDLIB) $(SEARCHLIB)
+	$(CLANG) -std=c11 -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined -D_DEFAULT_SOURCE -I. -ffunction-sections -fdata-sections -Wl,--gc-sections -o $(DIST)/fuzz/burnerd-fuzz tests/burnerd_fuzz.c $(BURNERDLIB) $(SEARCHLIB) $(LIVELIB) -lm -ldl
 	cp -n tests/burnerd_corpus/* $(DIST)/fuzz/corpus/
 	cd $(DIST)/fuzz && ./burnerd-fuzz -max_total_time=$(FUZZ_SECONDS) -jobs=1 -workers=1 -max_len=70000 -rss_limit_mb=1024 corpus
 

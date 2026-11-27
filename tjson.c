@@ -75,8 +75,12 @@ const char *tj_skip(const char *p, int depth)
         }
     }
     if (!*p) return NULL;
-    while (*p && *p != ',' && *p != '}' && *p != ']' && !isspace((unsigned char)*p)) p++;   /* number, true, false, null */
-    return p;
+    {   /* number, true, false, null. 3.0 phase 10 triple check: a value of no length (",,", ":}", "[,") is broken JSON -
+           returned as it was, its caller never moved on (tj_at's loop gave the same element for every index) */
+        const char *b = p;
+        while (*p && *p != ',' && *p != '}' && *p != ']' && *p != '{' && *p != '[' && *p != '"' && *p != ':' && !isspace((unsigned char)*p)) p++;
+        return p == b ? NULL : p;
+    }
 }
 
 /* the value of a key of the object at v; NULL = not an object or no such key */
@@ -109,11 +113,15 @@ const char *tj_at(const char *v, int i)   /* element i of the array at v */
     v = tj_ws(v);
     if (*v != '[') return NULL;
     v = tj_ws(v + 1);
+    if (i < 0 || i >= TJ_MAX_ELEMS) return NULL;   /* (3.0 phase 10 triple check: every caller's loop ends) */
     while (*v && *v != ']') {
+        const char *e = tj_skip(v, 0);
+        if (!e) return NULL;   /* (a broken element is never given out) */
         if (i-- == 0) return v;
-        if (!(v = tj_skip(v, 0))) return NULL;
+        v = e;
         v = tj_ws(v);
         if (*v == ',') v = tj_ws(v + 1);
+        else if (*v != ']') return NULL;   /* two values without a comma: broken */
     }
     return NULL;
 }
@@ -159,7 +167,7 @@ int tj_has(const char *v, const char *word)
     int i;
     const char *e;
     char s[64];
-    for (i = 0; (e = tj_at(v, i)); i++) if (tj_text(e, s, sizeof s) && !strcmp(s, word)) return 1;
+    for (i = 0; i < TJ_MAX_ELEMS && (e = tj_at(v, i)); i++) if (tj_text(e, s, sizeof s) && !strcmp(s, word)) return 1;
     return 0;
 }
 

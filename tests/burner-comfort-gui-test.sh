@@ -146,7 +146,7 @@ gui() {
     [ "$kind" = prof ] && var=SRS_TEST_PROFILE
     leakcheck "before the window ($tag)"
     env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d "${var}_SCRIPT=$TMP/script-$tag" "${var}_LOG=$TMP/gui-$tag.log" \
-        timeout 180 nice -n 19 "$GUI" --gui-new --gui-open=gputune >"$TMP/gui-$tag.out" 2>&1
+        timeout 180 nice -n 19 ${GUIWRAP:-} "$GUI" --gui-new --gui-open=gputune >"$TMP/gui-$tag.out" 2>&1
     grep -q "script: end\|script: quit\|script: done" "$TMP/gui-$tag.log" 2>/dev/null || { bad "$tag: the script did not finish"; tail -20 "$TMP/gui-$tag.out"; tail -20 "$TMP/gui-$tag.log"; }
     leakcheck "after the window ($tag)"
 }
@@ -164,11 +164,12 @@ cat >"$TMP/script-fan" <<EOF
 dump
 click fan-curve
 dialog
-shot $SHOTS/burner-fan-curve.png
 dialog-type 0 79
 dialog
 dialog-type 0 80
 dialog
+dialog-scroll-end
+shot $SHOTS/burner-fan-curve.png
 dialog-press Set this fan curve
 dialog
 dialog-press Close
@@ -188,7 +189,7 @@ quit
 EOF
 gui try fan
 L=$TMP/gui-fan.log
-sect "$L" 1 >"$TMP/f1"; sect "$L" 3 >"$TMP/f2"; sect "$L" 6 >"$TMP/f3"; sect "$L" 8 >"$TMP/f4"; sect "$L" 12 >"$TMP/f5"; sect "$L" 15 >"$TMP/f6"; sect "$L" 23 >"$TMP/f7"; sect "$L" 10 >"$TMP/f5d"
+sect "$L" 1 >"$TMP/f1"; sect "$L" 3 >"$TMP/f2"; sect "$L" 5 >"$TMP/f3"; sect "$L" 7 >"$TMP/f4"; sect "$L" 13 >"$TMP/f5"; sect "$L" 16 >"$TMP/f6"; sect "$L" 24 >"$TMP/f7"; sect "$L" 11 >"$TMP/f5d"
 has "$TMP/f1" "fan: fan curve (hotspot): 25 C 15 %, 39 C 19 %, 56 C 60 %, 70 C 85 %, 80 C 100 %; fans may stop when cool: on (below 30 C); now 1840 RPM, 30 %" "the Fan section shows the card's curve, zero RPM and the fan now"
 has "$TMP/f1" "fan-buttons: curve=1 zero=1 auto=1" "  ... its three buttons are on (no LACT, no CoolerControl)"
 widthok "$TMP/f1" "Try a setting with its Fan section and the live strip"
@@ -212,9 +213,9 @@ WANT="$FC	0 25 15|$FC	1 39 19|$FC	2 56 60|$FC	3 70 85|$FC	4 80 100|$FC	c|$FZ	0|$
 
 echo "== LACT or CoolerControl: the fan buttons are greyed, with the reason"
 mkcard; : >"$R/run/lactd.sock"; start
-printf 'dump\nclick fan-curve\nquit\n' >"$TMP/script-lact"
+printf 'dump\nshot-page %s/burner-fan-lact.png\nclick fan-curve\nquit\n' "$SHOTS" >"$TMP/script-lact"
 gui try lact
-sect "$TMP/gui-lact.log" 1 >"$TMP/l1"; sect "$TMP/gui-lact.log" 2 >"$TMP/l2"
+sect "$TMP/gui-lact.log" 1 >"$TMP/l1"; sect "$TMP/gui-lact.log" 3 >"$TMP/l2"
 has "$TMP/l1" "fan-buttons: curve=0 zero=0 auto=0" "LACT running: the three fan buttons are greyed"
 has "$TMP/l1" "fan-why: The fan buttons are greyed: LACT is running: LACT controls this card's fan" "  ... and the page says why"
 has "$TMP/l2" "click: fan-curve is greyed or hidden" "  ... (a click does nothing)"
@@ -224,41 +225,80 @@ gui try cc
 has "$TMP/gui-cc.log" "fan-why: The fan buttons are greyed: CoolerControl is running or set to start" "CoolerControl running: greyed, said"
 [ -z "$(writes)" ] && ok "nothing was written while LACT or CoolerControl ran" || bad "writes: $(writes)"
 
+echo "== zero RPM above 50 C on the card: the dialog sets 50 C with it, the curve is greyed (phase 10 triple check)"
+mkcard; printf 'FAN_ZERO_RPM_STOP_TEMPERATURE:\n70\nOD_RANGE:\nZERO_RPM_STOP_TEMPERATURE: 30 80\n' >"$F0/fan_zero_rpm_stop_temperature"; start; : >"$LOG"
+printf 'dump\nclick fan-zero\ndialog\ndialog-press Cancel\nquit\n' >"$TMP/script-z70"
+gui try z70
+sect "$TMP/gui-z70.log" 1 >"$TMP/z1"; sect "$TMP/gui-z70.log" 3 >"$TMP/z2"
+has "$TMP/z1" "fan-buttons: curve=0 zero=1 auto=1" "the card's zero RPM is on below 70 C: the curve button is greyed, zero RPM and auto are not"
+has "$TMP/z1" "fan-why: Fan curve is greyed: zero RPM is on with a stop temperature of 70 C" "  ... and the page says why"
+has "$TMP/z2" "tick: Set the stop temperature (C): [x]" "the zero-RPM dialog ticks \"Set the stop temperature\" by itself"
+has "$TMP/z2" "entry: '50'" "  ... and shows 50 C (the highest SRS sets), not the card's 70"
+has "$TMP/z2" "The card's own stop temperature is 70 C, above the highest SRS sets (50 C)" "  ... and says so"
+[ -z "$(writes)" ] && ok "  ... Cancel: nothing written" || bad "writes: $(writes)"
+
 echo "== the live strip, its chart, a kept set, the CSV (read only)"
 mkcard; start; : >"$LOG"
 mkdir -p "$XDG_DATA_HOME/srs"
-cat >"$TMP/script-live" <<EOF
-sample
-dump
-open
-sample
-sample
-keep before (stock)
-compare before (stock)
-sample
-dump
-export $TMP/live.csv
-export $TMP/live.csv
-shot $SHOTS/burner-live.png
-shot-strip $SHOTS/burner-live-strip.png
-show-tab search
-dump
-quit
-EOF
+# the made-up card's clock and voltage move while the window samples (a chart with a spread of dots); once a set is
+# kept, the voltage is 40 mV lower (as after an undervolt), so the kept set and the live samples differ
+KEPT="$XDG_DATA_HOME/srs/burner-samples/before (stock).csv"
+( i=0; while [ -d "$R" ] && [ $i -lt 600 ]; do
+      off=0; [ -f "$KEPT" ] && off=40
+      mhz=$((2450 + (i * 37) % 500)); mv=$((830 + (mhz - 2450) * 160 / 500 + (i * 13) % 14 - off))
+      printf '%s\n' "$((mhz * 1000000))" >"$H0/freq1_input.t" && mv -f "$H0/freq1_input.t" "$H0/freq1_input"
+      printf '%s\n' "$mv" >"$H0/in0_input.t" && mv -f "$H0/in0_input.t" "$H0/in0_input"
+      i=$((i + 1)); sleep 0.13
+  done ) & VPID=$!
+{
+    printf 'sample\ndump\nshot-strip %s/burner-live-strip.png\nopen\n' "$SHOTS"
+    for i in $(seq 1 24); do echo sample; done
+    echo "keep before (stock)"
+    for i in $(seq 1 24); do echo sample; done
+    printf 'compare before (stock)\ndump\nexport %s/live.csv\nshot %s/burner-live.png\nexport %s/live.csv\nshow-tab search\ndump\nquit\n' "$TMP" "$SHOTS" "$TMP"
+} >"$TMP/script-live"
 gui live live
+kill "$VPID" 2>/dev/null; wait "$VPID" 2>/dev/null
 L=$TMP/gui-live.log
-sect "$L" 2 >"$TMP/v1"; sect "$L" 9 >"$TMP/v2"; sect "$L" 15 >"$TMP/v3"
-has "$TMP/v1" "now: Now:  2805 MHz  912 mV  95 C hotspot  72 C memory  231 W  1840 RPM  fan 30 %   limited by: power, temperature" "the strip: clock, voltage, hotspot, memory, power, fan and what limits the card"
+dumpn() { awk -v n="$2" '/^> dump/{k++; p=1; next} /^> /{p=0} p && k==n' "$1"; }
+dumpn "$L" 1 >"$TMP/v1"; dumpn "$L" 2 >"$TMP/v2"; dumpn "$L" 3 >"$TMP/v3"
+grep -qE "^now: Now:  [0-9]+ MHz  [0-9]+ mV  95 C hotspot  72 C memory  231 W  1840 RPM  fan 30 %   limited by: power, temperature" "$TMP/v1" && ok "the strip: clock, voltage, hotspot, memory, power, fan and what limits the card" || { bad "strip"; cat "$TMP/v1"; }
 has "$TMP/v2" "fold: open" "the chart fold opens"
 has "$TMP/v2" "compare: before (stock)" "  ... a kept set is shown beside the live samples"
-grep -q "^note: Kept [0-9]* samples as \"before (stock)\"" "$L" && [ -f "$XDG_DATA_HOME/srs/burner-samples/before (stock).csv" ] && ok "Keep these samples as...: a new file of the user's own" || { bad "keep"; grep note "$L"; }
+n2=$(sed -n 's/^samples: //p' "$TMP/v2"); [ -n "$n2" ] && [ "$n2" -ge 40 ] && ok "  ... the chart has $n2 samples (a spread of dots)" || bad "  ... samples: $n2"
+grep -q "^note: Kept [0-9]* samples as \"before (stock)\"" "$L" && [ -f "$KEPT" ] && ok "Keep these samples as...: a new file of the user's own" || { bad "keep"; grep note "$L"; }
 grep -q "^note: Exported [0-9]* samples to $TMP/live.csv" "$L" && grep -q "never written over" "$L" && head -1 "$TMP/live.csv" | grep -q '^seconds,clock_mhz,voltage_mv' && ok "Export CSV: the samples in a new file; the same file again is not written over" || { bad "export"; grep note "$L"; }
 has "$TMP/v3" "now: Now:" "the strip stays under another page of the tab (Undervolt)"
 widthok "$TMP/v2" "the tab with the live strip and the open chart"
 widthok "$TMP/v3" "the Undervolt page with the live strip"
 [ -z "$(writes)" ] && [ ! -s "$LOG" ] && ok "the live strip, the chart, the kept set and the CSV wrote nothing to the card" || bad "writes: $(writes)"
 
+echo "== the live strip lets a card sleep, and reads nothing while the window is hidden (phase 10 triple check)"
+mkcard; printf 'auto\n' >"$D0/power/control"; printf '2000\n' >"$D0/power/autosuspend_delay_ms"
+mkdir -p "$R/sys/class/drm/card0-DP-1"; printf 'disconnected\n' >"$R/sys/class/drm/card0-DP-1/status"; start
+printf 'sample\nsample\nsample\ndump\nquit\n' >"$TMP/script-sleepy"
+gui live sleepy
+dumpn "$TMP/gui-sleepy.log" 1 >"$TMP/s1"
+has "$TMP/s1" "now: Now: paused so the card can sleep (no screen on it): read once every 3 s" "a card that may sleep (power control auto, no screen): the strip pauses between readings, said"
+has "$TMP/s1" "samples: 1" "  ... one reading in its first 3 s, not one a second"
+mkcard; start
+printf 'sample\ndump\nhide-for 3500\ndump\nquit\n' >"$TMP/script-hidden"
+gui live hidden
+a=$(sed -n 's/^samples before: //p' "$TMP/gui-hidden.log"); b=$(dumpn "$TMP/gui-hidden.log" 2 | sed -n 's/^samples: //p')
+[ -n "$a" ] && [ -n "$b" ] && [ $((b - a)) -le 1 ] && ok "the window hidden for 3.5 s: no reading meanwhile ($a before, $b after it is shown again)" || bad "hidden: before '$a' after '$b'"
+if command -v strace >/dev/null; then
+    mkcard; printf 'suspended\n' >"$D0/power/runtime_status"; start
+    printf 'sample\nsample\ndump\nquit\n' >"$TMP/script-asleep"
+    GUIWRAP="strace -f -qq -e trace=openat,open -o $TMP/strace.out" gui live asleep
+    dumpn "$TMP/gui-asleep.log" 1 >"$TMP/as1"
+    has "$TMP/as1" "the card is asleep (powered down to save energy) - not read, not woken" "a card that is asleep: the strip says so"
+    if grep -qF "$R/sys/class/drm/card0/device/" "$TMP/strace.out" && grep -F "$R/sys/class/drm/card0/device/" "$TMP/strace.out" | grep -qE "device/(hwmon|pp_od_clk_voltage|gpu_metrics|gpu_od)"; then
+        bad "  ... the window opened an asleep card's sensor or OverDrive file: $(grep -F "$R/sys/class/drm/card0/device/" "$TMP/strace.out" | grep -E 'device/(hwmon|pp_od|gpu_metrics|gpu_od)' | head -3)"
+    else ok "  ... the whole window (strace) opened none of its hwmon, pp_od_clk_voltage, gpu_metrics or gpu_od files"; fi
+else echo "  skip  the asleep card under strace (no strace)"; fi
+
 echo "== Profiles: Launch options... (it only shows the text)"
+mkcard; start
 nice -n 19 "$SRS" burner profile save 'Game 1' --voltage-offset -50 --yes </dev/null >"$TMP/ps" 2>&1 || { bad "profile save"; cat "$TMP/ps"; }
 cat >"$TMP/script-launch" <<EOF
 show
@@ -278,8 +318,8 @@ has "$TMP/gui-launch.log" "It never edits Steam's or any launcher's files" "  ..
 [ ! -e "$HOME/.steam" ] && [ ! -e "$HOME/.local/share/Steam" ] && ok "  ... and no Steam folder was made" || bad "a Steam folder appeared"
 
 kill "$XPID" 2>/dev/null; wait "$XPID" 2>/dev/null; XPID=
-n=0; for f in burner-fan-curve burner-fan burner-live burner-live-strip burner-launch; do [ -s "$SHOTS/$f.png" ] && n=$((n + 1)) || bad "screenshot $f.png missing"; done
-[ $n = 5 ] && ok "5 screenshots drawn"
+n=0; for f in burner-fan-curve burner-fan burner-fan-lact burner-live burner-live-strip burner-launch; do [ -s "$SHOTS/$f.png" ] && n=$((n + 1)) || bad "screenshot $f.png missing"; done
+[ $n = 6 ] && ok "6 screenshots drawn"
 if command -v tesseract >/dev/null; then
     hn=$(cat /proc/sys/kernel/hostname)
     leak=$(for f in "$SHOTS"/*.png; do tesseract "$f" - 2>/dev/null | grep -qiw -- "$hn" && basename "$f"; done)

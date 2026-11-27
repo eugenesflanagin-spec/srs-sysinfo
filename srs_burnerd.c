@@ -718,6 +718,7 @@ static int serve(void)
                             "automatic return, but a GPU reset is not seen\n", why);
         bs_configure(&bc);
         bs_load();
+        bd_write_fan_load(P.root);   /* (3.0 phase 10 triple check: fan-staged survives a restart in the same boot) */
         bb_set_allowed(uid_listed);
         bb_load();   /* the start-up profile and its guards (3.0): an unclean end of the last boot, an apply that never ended */
         if (bs_start_thread()) fprintf(stderr, "<3>srs-burnerd: the tuning session's thread did not start: a silent client's card is NOT put back\n");

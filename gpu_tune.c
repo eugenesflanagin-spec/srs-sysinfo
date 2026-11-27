@@ -2262,15 +2262,16 @@ int gtune_fan_read(const gtune_status *st, int idx, gtune_fan *f)
     int err, n, i, k;
     memset(f, 0, sizeof *f);
     f->pwm = f->pwm_max = -1;
+    f->pwm_mode = -1;
     f->rpm = -1;
     f->curve.t_lo = f->curve.t_hi = f->curve.s_lo = f->curve.s_hi = BF_NONE;
     f->zero.v = f->stop.v = BF_NONE;
     if (!g) return -1;
-    f->lact_running = bc_lact_running(t_root());
+    f->lact_running = bc_lact_fan_running(t_root());   /* (the fan's own test: its socket or a lact* process; 3.0 phase 10 triple check) */
     f->lact_enabled = bc_lact_enabled(t_root());
     f->cc_running = bc_coolercontrol_running(t_root());
     f->cc_enabled = bc_coolercontrol_enabled(t_root());
-    if (g->asleep) return 0;   /* never woken for this */
+    if (g->asleep) { f->asleep = 1; return 0; }   /* never woken for this */
     {
         static const struct { const char *file, *head, *key; int which; } F[] = {
             { "fan_curve", NULL, NULL, 0 },
@@ -2304,6 +2305,15 @@ int gtune_fan_read(const gtune_status *st, int idx, gtune_fan *f)
             }
             t_path(p, sizeof p, "/sys/class/drm/%s/device/hwmon/%s/pwm1_enable", g->card, cards[i].hwmon);
             f->pwm_enable = !access(p, F_OK);
+            if (f->pwm_enable) {
+                f->pwm_mode = -2;
+                if ((t = t_slurp(p, 16, &l, &err))) {
+                    char *e;
+                    long v = strtol(t, &e, 10);
+                    if (e != t && (*e == '\n' || !*e) && v >= 0 && v <= 9) f->pwm_mode = (int)v;
+                    free(t);
+                }
+            }
         }
         break;
     }
@@ -2323,16 +2333,35 @@ int gtune_fan_can(const gtune_status *st, int idx, const gtune_fan *f, char *why
     }
     if (f->lact_running || f->lact_enabled) {
         snprintf(why, n, "LACT %s: LACT controls this card's fan, so SRS never changes it (also not with \"test anyway\"). Change the fan "
-                 "in LACT, or stop LACT's service and turn it off at start-up first", f->lact_running ? "is running" : "is set to start with the PC");
+                 "in LACT, or stop LACT's service and turn it off at start-up first (that also ends LACT's own settings for the card)",
+                 f->lact_running < 0 ? "may be running (the list of running programs cannot be read)" : f->lact_running ? "is running" : "is set to start with the PC");
         return 0;
     }
     if (f->cc_running || f->cc_enabled) {
         snprintf(why, n, f->cc_running < 0 ? "SRS cannot read the list of running programs, so it cannot tell whether CoolerControl runs" :
-                 "CoolerControl is running or set to start: it can drive this card's fan, and two programs must not set the same fan. "
-                 "Quit it and turn its service off first, or leave the fan to it");
+                 "CoolerControl is running or set to start (its service, or its window): it can drive this card's fan, and two programs must "
+                 "not set the same fan. Leave the fan to CoolerControl, or quit it and turn its service off first (that also ends its control "
+                 "of your other fans)");
         return 0;
     }
     if (!gtune_can_write(st, idx, why, n)) return 0;
+    return 1;
+}
+
+int gtune_fan_curve_ok(const gtune_fan *f, char *why, size_t n)
+{
+    if (n) why[0] = 0;
+    if (bf_check_curve_zero(f->zero_state, &f->zero, f->stop_state, &f->stop, why, n)) return 0;
+    if (f->pwm_mode == 1 || f->pwm_mode == 0 || f->pwm_mode == -2 || f->pwm_mode > 2) {
+        snprintf(why, n, f->pwm_mode == -2 ? "the card's hwmon pwm1_enable cannot be read, so SRS cannot tell whether a fan program holds the fan at "
+                                             "a fixed speed" :
+                 f->pwm_mode == 1 ? "the card's fan is on a fixed speed set by a fan program (hwmon pwm1_enable = 1, manual: fancontrol, fan2go or "
+                                    "the like): its firmware does not follow a fan curve then. Put the fan back to automatic in that program first" :
+                 f->pwm_mode == 0 ? "the card's fan runs at full speed with no control (hwmon pwm1_enable = 0): its firmware does not follow a fan "
+                                    "curve then. Put the fan back to automatic in the program that set it first" :
+                                    "the card's hwmon pwm1_enable shows a mode SRS does not know, so SRS does not set a curve");
+        return 0;
+    }
     return 1;
 }
 
@@ -2342,12 +2371,15 @@ void gtune_fan_words(const gtune_fan *f, char *b, size_t n)
     size_t o = 0;
     if (n) b[0] = 0;
 #define ADD(...) do { if (o < n) o += (size_t)snprintf(b + o, n - o, __VA_ARGS__); } while (0)
+    if (f->asleep) { ADD("the card is asleep (powered down to save energy): its fan files were not read, and it was not woken"); return; }
     if (f->curve_state == 1) ADD("fan curve (hotspot): %s", bf_points_words(f->curve.p, f->curve.n, c, sizeof c));
     else ADD("fan curve: %s", f->curve_state < 0 ? "cannot be read" : "none (the driver offers no OverDrive fan curve)");
     if (f->zero_state == 1) {
         ADD("; fans may stop when cool: %s", f->zero.v ? "on" : "off");
         if (f->zero.v && f->stop_state == 1) ADD(" (below %d C)", f->stop.v);
     }
+    if (f->pwm_mode == 1 || f->pwm_mode == 0)
+        ADD("; hwmon pwm1_enable = %d (%s: the firmware does not follow a curve)", f->pwm_mode, f->pwm_mode ? "manual, a fixed speed" : "full speed");
     if (f->rpm >= 0 || f->pwm >= 0) ADD("; now");
     if (f->rpm >= 0) ADD(" %.0f RPM", f->rpm);
     if (f->pwm >= 0) ADD("%s %d %%", f->rpm >= 0 ? "," : "", f->pwm * 100 / (f->pwm_max > 0 ? f->pwm_max : 255));

@@ -8,6 +8,7 @@
 #include <limits.h>
 #include <stddef.h>
 
+#define TJ_MAX_ELEMS 4096           /* tj_at gives no element at this index or later: every loop over an array ends (3.0 phase 10 triple check) */
 #define TJ_NONE INT_MIN             /* tj_num: null, missing or not a number (the same value as gpu_tune.h's GTN_NONE) */
 
 /* a decimal number at s, the same in every locale: the end of it, or s when there is none */
@@ -18,7 +19,7 @@ const char *tj_skip_str(const char *p);
 const char *tj_skip(const char *p, int depth);
 /* the value of key in the object at v; NULL = not an object or no such key */
 const char *tj_key(const char *v, const char *key);
-/* element i of the array at v; NULL = none */
+/* element i of the array at v; NULL = none (also for i >= TJ_MAX_ELEMS, and when the array is broken before it) */
 const char *tj_at(const char *v, int i);
 /* a number, rounded to an int (TJ_NONE and 0 for null or anything else; |value| <= 1e9) */
 int tj_num(const char *v, int *out);

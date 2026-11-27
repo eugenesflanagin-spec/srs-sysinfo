@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -212,7 +213,48 @@ static int is_asleep(const char *dev)
     return a;
 }
 
-int bc_cards(const char *root, bc_card *out, int max, int wake)
+static int cards_scan(const char *root, bc_card *out, int max, int wake, int deep);
+int bc_cards(const char *root, bc_card *out, int max, int wake) { return cards_scan(root, out, max, wake, 1); }
+
+/* 3.0 phase 10 triple check: one card by its PCI address, its ids and sleep state only - no sensor, no OverDrive table,
+   nothing of any other card beyond its ids (the live strip reads the selected card alone; its sensors with bc_live) */
+int bc_find_card(const char *root, const char *pci, bc_card *out)
+{
+    bc_card cards[BC_MAXGPU];
+    int n = cards_scan(root, cards, BC_MAXGPU, 0, 0), i;
+    for (i = 0; i < n; i++) if (!strcmp(cards[i].pci, pci)) { *out = cards[i]; return 0; }
+    return -1;
+}
+
+/* the Big Top's rule (gpu_top.c can_sleep): the kernel may put the card to sleep - its power/control says "auto" - and no
+   screen is connected to it. 1 = it can sleep; ms (may be NULL) = its autosuspend delay (power/autosuspend_delay_ms;
+   5000 when not given, 100 .. 60000) */
+int bc_can_sleep(const char *root, const bc_card *c, int *ms)
+{
+    char dev[400], p[700], b[32];
+    DIR *d;
+    struct dirent *e;
+    long long v;
+    int connected = 0;
+    if (ms) *ms = 5000;
+    devdir(root, c->card, dev, sizeof dev);
+    snprintf(p, sizeof p, "%s/power/control", dev);
+    if (!bc_line(p, b, sizeof b) || strcmp(b, "auto")) return 0;
+    snprintf(p, sizeof p, "%s/power/autosuspend_delay_ms", dev);
+    if (ms && bc_long(p, &v) && v >= 100 && v <= 60000) *ms = (int)v;
+    snprintf(p, sizeof p, "%s/sys/class/drm", root);
+    if (!(d = opendir(p))) return 1;
+    while (!connected && (e = readdir(d))) {
+        size_t l = strlen(c->card);
+        if (strncmp(e->d_name, c->card, l) || e->d_name[l] != '-' || strlen(e->d_name) > 60) continue;   /* card0-DP-1 */
+        snprintf(p, sizeof p, "%s/sys/class/drm/%s/status", root, e->d_name);
+        if (bc_line(p, b, sizeof b) && !strcmp(b, "connected")) connected = 1;
+    }
+    closedir(d);
+    return !connected;
+}
+
+static int cards_scan(const char *root, bc_card *out, int max, int wake, int deep)
 {
     char dir[300], names[32][16], p[520], dev[400];
     DIR *d;
@@ -264,7 +306,7 @@ int bc_cards(const char *root, bc_card *out, int max, int wake)
         g->cap_uw = -1;
         g->asleep = !wake && is_asleep(dev);
         got++;
-        if (g->asleep) continue;   /* reading its sensors or its OverDrive table would wake it */
+        if (g->asleep || !deep) continue;   /* reading its sensors or its OverDrive table would wake it */
         hwmon_read(g, dev);
         snprintf(p, sizeof p, "%s/pp_od_clk_voltage", dev);
         if ((od = bc_slurp(p, 16384, &err))) { bc_od_parse(g, od); free(od); }
@@ -279,14 +321,16 @@ void bc_live(const char *root, bc_card *c, int wake)
     devdir(root, c->card, dev, sizeof dev);
     c->asleep = !wake && is_asleep(dev);
     if (c->asleep) { c->edge_c = c->junction_c = c->power_w = c->clock_mhz = c->vddgfx_mv = c->fan_rpm = -1; return; }
-    hwmon_dir(dev, dir, sizeof dir, NULL, 0);
+    hwmon_dir(dev, dir, sizeof dir, c->hwmon, sizeof c->hwmon);   /* (and its name: 3.0 phase 10 triple check) */
     read_live(c, dir);
 }
 
 /* ------------------------------------------------------------------ LACT, CoreCtrl: is their service running */
 /* a process whose name starts with prefix (names are given by any program, so this only ever makes SRS MORE careful).
    1 = there is one; 0 = none; -1 = the process list cannot be read (3.0 triple check: fails closed - the caller refuses) */
-static int process_named(const char *root, const char *prefix)
+static int process_named_how(const char *root, const char *prefix, int nocase);
+static int process_named(const char *root, const char *prefix) { return process_named_how(root, prefix, 0); }
+static int process_named_how(const char *root, const char *prefix, int nocase)
 {
     char dir[300], p[400], comm[32];
     DIR *d;
@@ -297,7 +341,7 @@ static int process_named(const char *root, const char *prefix)
     while (!hit && (e = readdir(d))) {
         if (!isdigit((unsigned char)e->d_name[0])) continue;
         snprintf(p, sizeof p, "%s/%.40s/comm", dir, e->d_name);
-        if (bc_line(p, comm, sizeof comm) && !strncmp(comm, prefix, strlen(prefix))) hit = 1;
+        if (bc_line(p, comm, sizeof comm) && !(nocase ? strncasecmp : strncmp)(comm, prefix, strlen(prefix))) hit = 1;
     }
     closedir(d);
     return hit;
@@ -313,24 +357,30 @@ int bc_lact_running(const char *root)
     return !stat(p, &sb);
 }
 
-/* a systemd unit is set to start with the system: a link UNIT in a *.wants folder under /etc/systemd/system. A folder
-   that is there but cannot be read counts as "set to start" */
+/* a systemd unit is set to start with the system: a link UNIT in a *.wants folder under /etc/systemd/system (3.0 phase 10
+   triple check: also /run/systemd/system - "systemctl enable --runtime" - and /usr/lib/systemd/system, where a package
+   can ship it enabled; only *.wants folders count, a unit file merely being there is not "set to start"). A folder that
+   is there but cannot be read counts as "set to start" */
 static int unit_enabled(const char *root, const char *unit)
 {
+    static const char *const bases[] = { "/etc/systemd/system", "/run/systemd/system", "/usr/lib/systemd/system" };
     char d[400], p[700];
     DIR *dir;
     struct dirent *e;
     struct stat st;
+    size_t b;
     int found = 0;
-    snprintf(d, sizeof d, "%s/etc/systemd/system", root);
-    if (!(dir = opendir(d))) return errno != ENOENT;   /* cannot be read: counted as enabled */
-    while (!found && (e = readdir(dir))) {
-        size_t l = strlen(e->d_name);
-        if (l < 6 || strcmp(e->d_name + l - 6, ".wants")) continue;
-        snprintf(p, sizeof p, "%s/%s/%s", d, e->d_name, unit);
-        if (!lstat(p, &st)) found = 1;
+    for (b = 0; !found && b < sizeof bases / sizeof bases[0]; b++) {
+        snprintf(d, sizeof d, "%s%s", root, bases[b]);
+        if (!(dir = opendir(d))) { if (errno != ENOENT) return 1; continue; }   /* cannot be read: counted as enabled */
+        while (!found && (e = readdir(dir))) {
+            size_t l = strlen(e->d_name);
+            if (l < 6 || strcmp(e->d_name + l - 6, ".wants")) continue;
+            snprintf(p, sizeof p, "%s/%s/%s", d, e->d_name, unit);
+            if (!lstat(p, &st)) found = 1;
+        }
+        closedir(dir);
     }
-    closedir(dir);
     return found;
 }
 
@@ -338,7 +388,14 @@ int bc_lact_enabled(const char *root) { return unit_enabled(root, "lactd.service
 
 /* 3.0: CoolerControl (its daemon coolercontrold, its older liquidctl helper coolercontrol-liqctld and its window all
    start with "coolercontrol"; the kernel keeps 15 letters of a name). It can drive a graphics card's fan */
-int bc_coolercontrol_running(const char *root) { return process_named(root, "coolercontrol"); }
+int bc_coolercontrol_running(const char *root) { return process_named_how(root, "coolercontrol", 1); }   /* (any case: 3.0 phase 10 triple check) */
+/* 3.0 phase 10 triple check, the fan only (no override exists for it): LACT's socket, or a process whose name starts with
+   "lact" (its daemon is "lact"; any such name only ever makes SRS more careful). 1, 0, -1 as process_named */
+int bc_lact_fan_running(const char *root)
+{
+    if (bc_lact_running(root)) return 1;
+    return process_named_how(root, "lact", 1);
+}
 int bc_coolercontrol_enabled(const char *root) { return unit_enabled(root, "coolercontrold.service"); }
 
 int bc_corectrl_running(const char *root) { return process_named(root, "corectrl_helper"); }

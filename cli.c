@@ -158,7 +158,7 @@ static const char *HELP =
     "  burner fan [status] | curve T:S,... [--confirm fan=C] | zero-rpm on|off [--stop C] | auto  [--yes]\n"
     "        the card's OverDrive fan curve and zero RPM, through SRS's GPU service: every point at least 15 %,\n"
     "        full speed at 85 C or lower; never while LACT or CoolerControl runs or is set to start; never pwm1\n"
-    "  burner live [--seconds N] [--csv FILE|-]   /   burner csv RUN [--out FILE]\n"
+    "  burner live [--seconds N] [--interval-ms MS] [--csv FILE|-]   /   burner csv RUN [--out FILE]\n"
     "        the live values and what limits the card (power, current, temperature); a search's steps as CSV;\n"
     "        only read\n"
     "  burner launch-options NAME\n"
@@ -2325,7 +2325,10 @@ static int cmd_burner_search(int argc, char **argv)
         if (need) i++;
         if (!strcmp(a, "--pci")) { if (!pci_addr_ok(v, o.pci, sizeof o.pci)) { fprintf(stderr, "burner search: --pci needs a PCI address such as 0000:03:00.0\n"); return 2; } }
         else if (!strcmp(a, "--start")) { if (!plan_int(a, v, axis == BS_AX_VOLTAGE ? -1000 : axis == BS_AX_CLOCK ? 0 : 1, axis == BS_AX_CLOCK || axis == BS_AX_VRAM ? 5000 : axis == BS_AX_POWER ? 2000 : 1000, &o.c.start)) return 2; }
-        else if (!strcmp(a, "--step")) { if (!plan_int(a, v, 1, 1000, &o.c.step)) return 2; }
+        else if (!strcmp(a, "--step")) {
+            if (!strcmp(v, "0")) { fprintf(stderr, "burner search: --step 0 is not a step; leave --step out for the search's default step\n"); return 2; }   /* (3.0 phase 10 triple check) */
+            if (!plan_int(a, v, 1, 1000, &o.c.step)) return 2;
+        }
         else if (!strcmp(a, "--to")) { if (!plan_int(a, v, axis == BS_AX_VOLTAGE ? -1000 : axis == BS_AX_CLOCK ? 0 : 1, axis == BS_AX_CLOCK || axis == BS_AX_VRAM ? 5000 : axis == BS_AX_POWER ? 2000 : 1000, &o.c.stop)) return 2; }
         else if (!strcmp(a, "--drop")) { if (axis != BS_AX_CLOCK) { fprintf(stderr, "burner search: --drop belongs to the overclock search\n"); return 2; } if (!plan_int(a, v, 1, 10, &o.c.drop_pct)) return 2; }
         else if (!strcmp(a, "--keep")) { if (axis != BS_AX_POWER) { fprintf(stderr, "burner search: --keep belongs to the efficiency search\n"); return 2; } if (!plan_int(a, v, 50, 100, &o.c.share_pct)) return 2; }
@@ -2665,20 +2668,35 @@ static int prof_apply_one(const char *name, burner_opts *o);
    session open while it runs, and when it ends the session puts back what the driver's table showed before the apply.
    If this program dies meanwhile, SRS's GPU service puts it back by itself after its quiet wait. A profile that cannot be
    applied (no agreement, LACT runs, a value past a rated limit, no service, ...) does NOT keep the program from starting:
-   it runs on the card's present values, and the reason goes to standard error. Exit code: the program's own (128 + N
-   when a signal N ended it; 127 when it could not be started) */
+   it runs on the card's present values, and the reason goes to standard error (3.0 phase 10 triple check: everything
+   this prints goes there, never into the program's standard output). A signal sent to this program alone (Steam
+   stopping the game) is passed on to the program; one the terminal sent to both (Ctrl-C: si_code SI_KERNEL) is not sent a
+   second time. Exit code: the program's own (128 + N when a signal N ended it; 127 when it could not be started) */
 static volatile sig_atomic_t g_until_sig;
-static void until_sig(int sig) { g_until_sig = sig; }
+static void until_sig(int sig, siginfo_t *si, void *uc)
+{
+    (void)uc;
+    if (si && si->si_code == SI_KERNEL) return;   /* the terminal's: the program got it too */
+    g_until_sig = sig;
+}
 static int prof_until_exit(const char *name, burner_opts *o, char **cmd)
 {
     gtune_session s;
     gtune_status *st = NULL;
     struct sigaction sa, old_int, old_term, old_hup;
+    sigset_t old_mask;
     pid_t pid;
     int status = 0, rc, applied, ticks = 0;
     memset(&s, 0, sizeof s);
     g_until_sess = &s;
-    rc = prof_apply_one(name, o);
+    {   /* what the apply prints goes to standard error: the program's own output stays its own */
+        int keep = dup(1);
+        fflush(stdout);
+        if (keep >= 0) dup2(2, 1);
+        rc = prof_apply_one(name, o);
+        fflush(stdout);
+        if (keep >= 0) { dup2(keep, 1); close(keep); }
+    }
     g_until_sess = NULL;
     applied = rc == 0 && s.open;
     if (!applied && s.open) {   /* the session began, the change did not go through: end it at once, putting back what the card had */
@@ -2689,8 +2707,18 @@ static int prof_until_exit(const char *name, burner_opts *o, char **cmd)
     else fprintf(stderr, "srs: profile \"%s\" is on the card while %s runs; when it ends SRS puts back what the card had before.\n", name, cmd[0]);
     fflush(NULL);
     memset(&sa, 0, sizeof sa);
-    sa.sa_handler = until_sig;
+    sa.sa_sigaction = until_sig;
+    sa.sa_flags = SA_SIGINFO;
     sigemptyset(&sa.sa_mask);
+    {   /* (3.0 phase 10 triple check: blocked from before the fork until the child has its own handlers back, so a signal in
+           between is neither lost nor caught by this program's handler in the child) */
+        sigset_t blk;
+        sigemptyset(&blk);
+        sigaddset(&blk, SIGINT);
+        sigaddset(&blk, SIGTERM);
+        sigaddset(&blk, SIGHUP);
+        sigprocmask(SIG_BLOCK, &blk, &old_mask);
+    }
     sigaction(SIGINT, &sa, &old_int);
     sigaction(SIGTERM, &sa, &old_term);
     sigaction(SIGHUP, &sa, &old_hup);
@@ -2698,10 +2726,12 @@ static int prof_until_exit(const char *name, burner_opts *o, char **cmd)
         sigaction(SIGINT, &old_int, NULL);
         sigaction(SIGTERM, &old_term, NULL);
         sigaction(SIGHUP, &old_hup, NULL);
+        sigprocmask(SIG_SETMASK, &old_mask, NULL);
         execvp(cmd[0], cmd);
         fprintf(stderr, "srs: %s could not be started: %s\n", cmd[0], strerror(errno));
         _exit(127);
     }
+    sigprocmask(SIG_SETMASK, &old_mask, NULL);
     if (pid < 0) { fprintf(stderr, "srs: the program could not be started: %s\n", strerror(errno)); status = 127 << 8; }
     else for (;;) {   /* wait for the program; a heartbeat every 5 s keeps the session open */
         struct timespec nap = { 0, 250 * 1000000L };
@@ -2727,7 +2757,9 @@ static int prof_until_exit(const char *name, burner_opts *o, char **cmd)
             if (s.pending && gtune_session_outcome(st, s.pci, s.sid, s.pending_s + 60, m, sizeof m) != 1)
                 fprintf(stderr, "srs: putting the card back is not confirmed: %s\n", m[0] ? m : "no outcome in time (see burner status)");
             else fprintf(stderr, "srs: the card is back on what it had before the profile.\n");
-        } else fprintf(stderr, "srs: the tuning session could not be ended now; SRS's GPU service puts the card back by itself after its quiet wait.\n");
+        } else fprintf(stderr, "srs: the tuning session could not be ended now (SRS's GPU service did not answer): the card may still run the profile.\n"
+                               "srs: if the service runs again within 10 minutes it puts the card back by itself after its quiet wait; later it\n"
+                               "srs: does not. Check with: sysreport-search burner status (burner restore start puts back how it was).\n");
     }
     free(st);
     sigaction(SIGINT, &old_int, NULL);
@@ -3526,18 +3558,22 @@ static int cmd_burner_fan(int argc, char **argv)
         "               change it (read only)\n"
         "  curve        set the card's OverDrive fan curve: every point of it, temperature C : speed %, rising from left\n"
         "               to right, as in 35:30,47:34,60:58,72:81,85:100. SRS's rules: every point at least 15 %, on or\n"
-        "               above a line that rises from 15 % at 40 C to 100 % at 85 C, never slower when hotter, the last\n"
-        "               point 100 % at 85 C or lower (full speed from there up), inside the driver's range\n"
+        "               above a line that rises from 15 % at 40 C to 100 % at 85 C, never slower when hotter, the first\n"
+        "               point at 40 C or lower (or the driver's lowest), the last point 100 % at 85 C or lower (the curve\n"
+        "               asks for full speed from there up), inside the driver's range; no curve while zero RPM is on\n"
+        "               with a stop temperature above 50 C, or while a fan program holds the fan (pwm1_enable)\n"
         "  --confirm fan=C  the typed confirmation: C = the temperature where the curve reaches 100 %. Without a terminal\n"
         "               it is required; on a terminal SRS asks you to type it\n"
         "  --suggest    print a curve that keeps SRS's rules for this card (changes nothing)\n"
         "  zero-rpm     fans may stop when the card is cool (on) or always spin (off); --stop C the temperature below\n"
-        "               which they may stop (50 C or lower, inside the driver's range)\n"
+        "               which they may stop (50 C or lower, inside the driver's range). Without --stop the card's own\n"
+        "               must be known and 50 C or lower\n"
         "  auto         the card's own fan curve and zero-RPM setting back (its automatic fan control)\n"
         "  --yes        do not ask the last question (\"send this change?\")\n"
         "Every change goes through SRS's GPU service (srs-burnerd), which checks it again. SRS NEVER changes the fan\n"
         "while LACT runs or is set to start (LACT owns the fan then; there is no \"test anyway\" for the fan), nor\n"
-        "while CoolerControl runs or is set to start. It never writes hwmon pwm1 / pwm1_enable.\n"
+        "while CoolerControl runs or is set to start (its service or its window). It never writes hwmon pwm1 /\n"
+        "pwm1_enable. Tested on a made-up card only: SRS has never changed a real card's fan.\n"
         "Exit codes: 0 shown or done, 1 the service refused or it failed, 2 nothing was sent (a wrong option, a curve\n"
         "outside SRS's rules, no agreement, no terminal, cancelled, LACT or CoolerControl, no GPU service).";
     burner_opts o;
@@ -3590,11 +3626,17 @@ static int cmd_burner_fan(int argc, char **argv)
         if (json) {
             char t[BF_POINTS_TEXT], q[700];
             printf("{\"pci\":\"%s\",\"fan_curve\":", st->gpu[idx].pci);
-            if (f.curve_state == 1) printf("\"%s\",\"range\":{\"temp_c\":[%d,%d],\"speed_pct\":[%d,%d]}", bf_points_text(f.curve.p, f.curve.n, t, sizeof t),
-                                           f.curve.t_lo, f.curve.t_hi, f.curve.s_lo, f.curve.s_hi);
+            if (f.curve_state == 1 && f.curve.t_lo != BF_NONE && f.curve.s_lo != BF_NONE)
+                printf("\"%s\",\"range\":{\"temp_c\":[%d,%d],\"speed_pct\":[%d,%d]}", bf_points_text(f.curve.p, f.curve.n, t, sizeof t),
+                       f.curve.t_lo, f.curve.t_hi, f.curve.s_lo, f.curve.s_hi);
+            else if (f.curve_state == 1) printf("\"%s\",\"range\":null", bf_points_text(f.curve.p, f.curve.n, t, sizeof t));
             else printf("null");
+            printf(",\"asleep\":%s", f.asleep ? "true" : "false");
             printf(",\"zero_rpm\":%s", f.zero_state == 1 ? (f.zero.v ? "true" : "false") : "null");
-            if (f.stop_state == 1) printf(",\"zero_rpm_stop_c\":%d,\"zero_rpm_stop_range\":[%d,%d]", f.stop.v, f.stop.lo, f.stop.hi); else printf(",\"zero_rpm_stop_c\":null");
+            if (f.stop_state == 1 && f.stop.lo != BF_NONE) printf(",\"zero_rpm_stop_c\":%d,\"zero_rpm_stop_range\":[%d,%d]", f.stop.v, f.stop.lo, f.stop.hi);
+            else if (f.stop_state == 1) printf(",\"zero_rpm_stop_c\":%d,\"zero_rpm_stop_range\":null", f.stop.v);
+            else printf(",\"zero_rpm_stop_c\":null");
+            if (f.pwm_mode >= 0) printf(",\"pwm1_enable\":%d", f.pwm_mode); else printf(",\"pwm1_enable\":null");
             if (f.rpm >= 0) printf(",\"fan_rpm\":%.0f", f.rpm); else printf(",\"fan_rpm\":null");
             if (f.pwm >= 0) printf(",\"fan_percent\":%d", f.pwm * 100 / (f.pwm_max > 0 ? f.pwm_max : 255)); else printf(",\"fan_percent\":null");
             printf(",\"lact_running\":%s,\"lact_enabled\":%s,\"coolercontrol_running\":%s,\"coolercontrol_enabled\":%s",
@@ -3605,10 +3647,14 @@ static int cmd_burner_fan(int argc, char **argv)
             printf("\",\"rules\":{\"min_percent\":%d,\"floor_from_c\":%d,\"full_by_c\":%d,\"zero_rpm_stop_max_c\":%d}}\n", BF_MIN_PCT, BF_FLOOR_FROM_C, BF_FULL_C, BF_ZERO_STOP_MAX_C);
         } else {
             printf("Fan of %s (PCI %s)\n  %s\n", st->gpu[idx].name, st->gpu[idx].pci, w);
-            if (f.curve_state == 1) printf("  the driver's range: %d to %d C, %d to %d %%\n", f.curve.t_lo, f.curve.t_hi, f.curve.s_lo, f.curve.s_hi);
-            printf("  SRS's fan rules: every point at least %d %%, on or above a line from %d %% at %d C to 100 %% at %d C, the last point 100 %%\n"
-                   "  at %d C or lower; a zero-RPM stop temperature of %d C or lower\n", BF_MIN_PCT, BF_MIN_PCT, BF_FLOOR_FROM_C, BF_FULL_C, BF_FULL_C, BF_ZERO_STOP_MAX_C);
-            printf("  The driver shows this curve; it does not say whether the card's firmware runs it now or its own automatic control.\n");
+            if (f.curve_state == 1 && f.curve.t_lo != BF_NONE && f.curve.t_hi != BF_NONE && f.curve.s_lo != BF_NONE && f.curve.s_hi != BF_NONE)
+                printf("  the driver's range: %d to %d C, %d to %d %%\n", f.curve.t_lo, f.curve.t_hi, f.curve.s_lo, f.curve.s_hi);
+            else if (f.curve_state == 1) printf("  the driver shows no range for its fan curve (SRS sets no curve then)\n");
+            printf("  SRS's fan rules: every point at least %d %%, on or above a line from %d %% at %d C to 100 %% at %d C, the first point\n"
+                   "  at %d C or lower (or the driver's lowest), the last point 100 %% at %d C or lower; a zero-RPM stop temperature of %d C or\n"
+                   "  lower (also the card's own when zero RPM is turned on); no curve while zero RPM is on above %d C\n",
+                   BF_MIN_PCT, BF_MIN_PCT, BF_FLOOR_FROM_C, BF_FULL_C, BF_FLOOR_FROM_C, BF_FULL_C, BF_ZERO_STOP_MAX_C, BF_ZERO_STOP_MAX_C);
+            if (!f.asleep) printf("  The driver shows this curve; it does not say whether the card's firmware runs it now or its own automatic control.\n");
             printf("  SRS may change it now: %s%s\n", can ? "yes" : "no - ", can ? "" : why);
         }
         free(st);
@@ -3642,6 +3688,7 @@ static int cmd_burner_fan(int argc, char **argv)
     if (kind == GTF_CURVE) {
         char ww[300];
         if (bf_check_curve(&f.curve, pts, np, why, sizeof why)) { fprintf(stderr, "burner fan curve: SRS does not set this curve: %s.\nNothing was sent.\n", why); free(st); return 2; }
+        if (!gtune_fan_curve_ok(&f, why, sizeof why)) { fprintf(stderr, "burner fan curve: SRS does not set a curve now: %s.\nNothing was sent.\n", why); free(st); return 2; }
         full = bf_full_c(pts, np);
         printf("Set the fan curve of %s (PCI %s) to: %s\nFull speed from %d C (hotspot) up.\n\n", st->gpu[idx].name, st->gpu[idx].pci, bf_points_words(pts, np, ww, sizeof ww), full);
     } else if (kind == GTF_ZERO) {
@@ -3662,7 +3709,7 @@ static int cmd_burner_fan(int argc, char **argv)
             if (strcmp(conf, want)) { fprintf(stderr, "\nburner fan curve: --confirm fan=%s does not match this curve (it reaches full speed at %s C). Nothing was sent.\n", conf, want); free(st); return 2; }
         } else {
             if (!isatty(0)) { fprintf(stderr, "\nburner fan curve: this needs --confirm fan=%s (the temperature where the curve reaches full speed). Nothing was sent.\n", want); free(st); return 2; }
-            snprintf(line, sizeof line, "\nType %s (the temperature from which your fans run at full speed) to confirm: ", want);
+            snprintf(line, sizeof line, "\nType %s (the temperature from which the curve asks for full speed) to confirm: ", want);
             {
                 char typed[40];
                 if (!burner_ask(line, typed, sizeof typed) || strcmp(typed, want)) { puts("Cancelled. Nothing was sent."); free(st); return 2; }
@@ -3704,7 +3751,9 @@ static int cmd_burner_live(int argc, char **argv)
         "  --csv FILE       write the samples as CSV into a NEW file (an existing file is never written over); - = to\n"
         "                   standard output\n"
         "Read only: it never changes the card, never asks SRS's GPU service to change anything, and never wakes a card\n"
-        "that is asleep. Exit codes: 0 done, 1 no such card, 2 a wrong option or the file could not be made.";
+        "that is asleep. Only that card's sensors are read (no other card, no OverDrive table); a card that may sleep\n"
+        "(no screen on it, power control \"auto\") is read only every few seconds, so that it can.\n"
+        "Exit codes: 0 done, 1 no such card, 2 a wrong option, or the file or standard output could not be written.";
     burner_opts o;
     gtune_status *st;
     const char *csv = NULL;
@@ -3728,13 +3777,27 @@ static int cmd_burner_live(int argc, char **argv)
     if (out) bl_csv_header(out);
     n = (int)(((long)secs * 1000 + ms - 1) / ms);
     if (n < 1) n = 1;
+    {   /* 3.0 phase 10 triple check: a card that may sleep (power control auto, no screen on it) is read only every
+           autosuspend delay + 1 s, so it can fall asleep between two readings (and is not read once it does) */
+        int gap = bl_sleep_gap_ms(gtune_test_root(), st->gpu[idx].pci);
+        if (gap > ms && n > 1) {
+            fprintf(stderr, "burner live: this card may sleep (no screen on it, power control \"auto\"): paused so the card can sleep - one reading every %.1f s instead of every %.1f s\n",
+                    gap / 1000.0, ms / 1000.0);
+            n = (int)(((long)secs * 1000 + gap - 1) / gap);
+            if (n < 1) n = 1;
+            ms = gap;
+        }
+    }
     clock_gettime(CLOCK_MONOTONIC, &t0);
     for (k = 0; k < n; k++) {
         bl_sample s;
         clock_gettime(CLOCK_MONOTONIC, &now);
         s.t_s = (double)(now.tv_sec - t0.tv_sec) + (now.tv_nsec - t0.tv_nsec) / 1e9;
         if (bl_read(gtune_test_root(), st->gpu[idx].pci, &s)) { fprintf(stderr, "burner live: the card at PCI %s is gone\n", st->gpu[idx].pci); break; }
-        if (out) { bl_csv_row(out, &s); fflush(out); }
+        if (out) {
+            bl_csv_row(out, &s);
+            if (fflush(out) || ferror(out)) { fprintf(stderr, "burner live: the samples could not be written (%s)\n", strerror(errno)); if (out != stdout) fclose(out); free(st); return 2; }
+        }
         if (out != stdout) {
             if (s.asleep) printf("%5.1f s  the card is asleep (not read, not woken)\n", s.t_s);
             else {
@@ -3748,7 +3811,7 @@ static int cmd_burner_live(int argc, char **argv)
                 if (s.fan_pct >= 0) printf("  fan %d %%", s.fan_pct);
                 printf("  limited by: %s%s%s%s\n", s.limited, s.reasons[0] ? " (" : "", s.reasons, s.reasons[0] ? ")" : "");
             }
-            fflush(stdout);
+            if (fflush(stdout) || ferror(stdout)) { fprintf(stderr, "burner live: standard output could not be written (%s)\n", strerror(errno)); if (out) fclose(out); free(st); return 2; }
         }
         if (k + 1 < n) { struct timespec nap = { ms / 1000, (long)(ms % 1000) * 1000000L }; nanosleep(&nap, NULL); }
     }
@@ -3767,7 +3830,8 @@ static int cmd_burner_csv(int argc, char **argv)
         "  failure, the seconds, the speed, the errors, the hottest temperature, the power, the clock, the bandwidth):\n"
         "  RUN is a run's name as burner history lists it (~/.local/state/srs/burner-runs/RUN.json), or a run record's path\n"
         "  --out FILE   into a NEW file (an existing file is never written over); default and - = standard output\n"
-        "Read only. Exit codes: 0 written, 1 not found or not a run record, 2 a wrong option or the file could not be made.";
+        "Read only. Exit codes: 0 written, 1 not found, not a plain file or not a whole run record (nothing is written then),\n"
+        "2 a wrong option, or the file or standard output could not be written.";
     const char *run = NULL, *outp = NULL;
     char path[700], dir[500], why[300], *text;
     FILE *out = stdout, *in;
@@ -3783,7 +3847,7 @@ static int cmd_burner_csv(int argc, char **argv)
     if (strchr(run, '/')) snprintf(path, sizeof path, "%s", run);
     else if (strspn(run, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") != strlen(run) || run[0] == '.') { fprintf(stderr, "burner csv: '%s' is not a run's name\n", run); return 2; }
     else snprintf(path, sizeof path, "%s/%s.json", gtr_runs_dir(dir, sizeof dir), run);
-    if (!(in = fopen(path, "re"))) { fprintf(stderr, "burner csv: %s cannot be read: %s\n", path, strerror(errno)); return 1; }
+    if (!(in = bl_open_read(path, why, sizeof why))) { fprintf(stderr, "burner csv: %s\n", why); return 1; }   /* (a plain file only: 3.0 phase 10 triple check) */
     text = NULL;
     for (;;) {
         if (len + 4096 + 1 > cap) { char *nt = realloc(text, cap = cap ? cap * 2 : 65536); if (!nt || cap > 64u * 1024 * 1024) { free(nt ? nt : text); fclose(in); fprintf(stderr, "burner csv: the record is too large\n"); return 1; } text = nt; }
@@ -3797,9 +3861,11 @@ static int cmd_burner_csv(int argc, char **argv)
     rc = bl_csv_run(text, out, why, sizeof why);
     free(text);
     if (out != stdout) {
-        if (fclose(out) || rc) { fprintf(stderr, "burner csv: %s\n", rc ? why : "the file could not be written whole"); unlink(outp); return rc ? 1 : 2; }
+        int werr = ferror(out);
+        if (fclose(out) || werr || rc) { fprintf(stderr, "burner csv: %s\n", rc ? why : "the file could not be written whole"); unlink(outp); return rc ? 1 : 2; }
         printf("Written: %s\n", outp);
     } else if (rc) { fprintf(stderr, "burner csv: %s\n", why); return 1; }
+    else if (fflush(stdout) || ferror(stdout)) { fprintf(stderr, "burner csv: standard output could not be written (%s)\n", strerror(errno)); return 2; }
     return 0;
 }
 

@@ -1,0 +1,3 @@
+seconds,clock_mhz,voltage_mv,hotspot_c,edge_c,memory_c,power_w,fan_rpm,fan_percent,limited_by,firmware_reasons
+0.0,2805,912,95.0,61.0,72.0,231.0,1840,30,"power, temperature","PPT0, TEMP_HOTSPOT"
+1.0,2810,915,,,,,,,not reported,

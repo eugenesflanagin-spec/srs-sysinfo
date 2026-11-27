@@ -45,11 +45,18 @@ typedef struct {
 
 /* the cards under ROOT/sys/class/drm that have a PCI device, in card-number order; returns how many (at most max) */
 int bc_cards(const char *root, bc_card *out, int max, int wake);
-/* only the live readings of one card again (its sensors); nothing if it is asleep and wake is not set */
+/* only the live readings of one card again (its sensors, and c->hwmon); nothing if it is asleep and wake is not set */
 void bc_live(const char *root, bc_card *c, int wake);
+/* 3.0 phase 10 triple check: one card by PCI address - its ids, driver, hwmon name and sleep state only (no sensor, no
+   OverDrive table, no power limit; of the other cards only their ids are read). 0 = found */
+int bc_find_card(const char *root, const char *pci, bc_card *out);
+/* may the kernel put this card to sleep (power/control "auto", and no screen connected to it: gpu_top.c's rule)? 1 = yes;
+   *ms = its autosuspend delay (5000 when not shown) */
+int bc_can_sleep(const char *root, const bc_card *c, int *ms);
 /* LACT's service: its socket file /run/lactd.sock is there (3.0: the socket alone, no process name needed) */
 int bc_lact_running(const char *root);
-/* LACT's service is set to start with the system: a lactd.service link in a *.wants folder under /etc/systemd/system.
+/* LACT's service is set to start with the system: a lactd.service link in a *.wants folder under /etc/systemd/system
+   (3.0 phase 10 triple check: or /run/systemd/system, /usr/lib/systemd/system).
    A folder that is there but cannot be read counts as "set to start" (the start-up profile is then skipped, never
    applied blind) */
 int bc_lact_enabled(const char *root);
@@ -57,10 +64,14 @@ int bc_lact_enabled(const char *root);
    0 = not, -1 = the process list (/proc) cannot be read (3.0 triple check: the callers refuse then) */
 int bc_corectrl_running(const char *root);
 /* 3.0, the fan: CoolerControl runs (a process named coolercontrol*: its daemon, helper or window; 1, 0, -1 as above) or
-   its daemon is set to start (a coolercontrold.service link under /etc/systemd/system/ *.wants; an unreadable folder
-   counts as set to start). SRS's GPU service never changes a fan while either is so: CoolerControl may drive it */
+   its daemon is set to start (a coolercontrold.service link in a *.wants folder under /etc, /run or /usr/lib
+   systemd/system; an unreadable folder counts as set to start). The name is matched in any case. SRS's GPU service never changes a fan while either is so: CoolerControl may drive it */
 int bc_coolercontrol_running(const char *root);
 int bc_coolercontrol_enabled(const char *root);
+/* 3.0 phase 10 triple check, for the fan only: LACT runs - its socket, or a process whose name starts with "lact" (any
+   case). 1 = runs, 0 = not, -1 = the process list cannot be read (the callers refuse). The voltage / clock / power gate
+   (and its "test anyway") keeps bc_lact_running: the socket alone */
+int bc_lact_fan_running(const char *root);
 /* the OverDrive table text -> the fields of c (exposed for the parser tests) */
 void bc_od_parse(bc_card *c, const char *text);
 /* is s a PCI address in the kernel's form, such as 0000:03:00.0 (hex digits, lower or upper case) */

@@ -565,7 +565,7 @@ int bs_reset_events(const char *answer, const char *pci, double since_boot_s, in
     int i;
     *mine = *others = *kept = 0;
     if (!answer || !tj_true(tj_key(answer, "ok")) || !(ev = tj_key(tj_key(answer, "result"), "events"))) return -1;
-    for (i = 0; (e = tj_at(ev, i)); i++) {
+    for (i = 0; i < TJ_MAX_ELEMS && (e = tj_at(ev, i)); i++) {   /* (bounded: 3.0 phase 10 triple check) */
         char kind[24] = "", p2[20] = "";
         double b = 0;
         const char *bv = tj_key(e, "boot_s");

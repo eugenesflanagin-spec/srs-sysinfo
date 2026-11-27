@@ -288,12 +288,15 @@ static const struct { const char *code, *words; } refusals[] = {
     /* 3.0: the fan */
     { "lact-fan", "LACT is running or set to start with the PC: LACT controls this card's fan, so SRS never changes the fan - also not "
                   "with \"Test anyway\". Change the fan in LACT, or stop LACT's service and turn it off at start-up first." },
-    { "fan-unsafe", "SRS does not set this fan setting: it breaks one of SRS's fan rules (a safe minimum speed at every temperature, "
-                    "full speed at 85 C or lower, a zero-RPM stop temperature of 50 C or lower), which keep the card from overheating." },
+    { "fan-unsafe", "SRS does not set this fan setting: it breaks one of SRS's fan rules (a safe minimum speed at every temperature, the "
+                    "first point at 40 C or lower, full speed at 85 C or lower, a zero-RPM stop temperature of 50 C or lower - also the "
+                    "card's own when zero RPM is turned on - and no curve while zero RPM is on above 50 C). The rules are made so that "
+                    "a card is not left without cooling." },
     { "not-confirmed", "The fan curve was not confirmed: the temperature where it reaches full speed was not typed." },
     { "unsupported", "This card's driver does not offer that setting." },
-    { "fan-staged", "A fan curve change did not finish on this card and left fan curve points waiting in the driver. SRS commits nothing "
-                    "else on it until the fan is put back: use \"Fans back to automatic\" or \"Go back to factory settings\"." },
+    { "fan-staged", "A fan curve change did not finish on this card and left fan curve points waiting in the driver (or the fan curve "
+                    "the driver shows is outside SRS's fan rules). SRS commits no voltage or clock change on it, and no power limit above "
+                    "the factory one, until the fan is put back: use \"Fans back to automatic\" or \"Go back to factory settings\"." },
     { "busy", "Another change to a graphics card is still in progress. Try again in a moment." },
     { "session-active", "Another tuning session is open on this card: another SRS window (or a search) is changing it, and only it may "
                         "change the card now. Change it there or close it. Right after a window crashed, wait until its start values are "
@@ -339,8 +342,8 @@ const char *bw_refusal_words(const char *code)
 /* ------------------------------------------------------------------ 3.0: the fan's warnings */
 static const struct { const char *head, *text; } fan_curve_w[] = {
     { "A fan curve that is too slow can overheat the graphics card.", "The fans decide how hot the card gets. SRS checks every curve "
-      "against its own rules before anything is written - every point at least 15 %, rising to 100 % at 85 C, and full speed from the "
-      "last point up (the hotspot temperature, as the card measures it) - and the card's firmware still protects itself (it slows down, "
+      "against its own rules before anything is written - every point at least 15 %, the first point at 40 C or lower, rising to 100 % "
+      "at 85 C, and full speed asked for from the last point up (the hotspot temperature, as the card measures it) - and the card's firmware still protects itself (it slows down, "
       "and at its limit it switches off). But a curve slower than the card's own lets it run hotter, and hotter chips age faster: a card "
       "that runs hot for a long time can be damaged." },
     { "What can be damaged.", "The graphics card itself - its chip, its video memory and its power stages - and the parts near it that "

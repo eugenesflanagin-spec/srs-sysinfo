@@ -43,7 +43,8 @@
  * card at the same address), cap-moves-then-fails (a power1_cap write first sets the limit to power1_cap_default -
  * this fake's stand-in for the firmware's message limit - and then fails with EIO, as smu_v14_0_2_set_ppt_limit can:
  * it sets the message limit before the step that fails), cap-moves-then-fails-once (only the first power1_cap write
- * does that; later ones work). FAKE_SYSFS_DELAY_MS slows every write down (one-writer and SIGTERM tests).
+ * does that; later ones work), reject-write-N (the N-th write, counted from 1, fails with EINVAL and changes nothing).
+ * FAKE_SYSFS_DELAY_MS slows every write down (one-writer and SIGTERM tests).
  * FAKE_SYSFS_FOREIGN="N:COMMAND" is another program staging COMMAND (such as "vo -150" or "m 0 1450") in the card's
  * OverDrive table after the service's N-th write (0 = before its first), through the same driver rules; it is logged
  * with the result "foreign ok" (or "foreign EINVAL": amdgpu may still have assigned it, see "m" above). A COMMAND
@@ -671,7 +672,11 @@ ssize_t write(int fd, const void *buf, size_t n)
         if (d && atoi(d) > 0) { struct timespec ts = { atoi(d) / 1000, (long)(atoi(d) % 1000) * 1000000L }; nanosleep(&ts, NULL); }
     }
     if (!writes_done) foreign(path, tracked[k].kind, 0);
-    rc = tracked[k].kind == 1 ? od_write(path, buf, n) : tracked[k].kind == 3 ? fan_write_file(path, buf, n) : cap_write(path, buf, n);
+    {   /* reject-write-N (3.0 phase 10 triple check): the service's N-th write (from 1) fails with EINVAL, nothing changed */
+        const char *f = getenv("FAKE_SYSFS_FAULT"), *rw = f ? strstr(f, "reject-write-") : NULL;
+        if (rw && writes_done + 1 == atoi(rw + 13)) rc = EINVAL;
+        else rc = tracked[k].kind == 1 ? od_write(path, buf, n) : tracked[k].kind == 3 ? fan_write_file(path, buf, n) : cap_write(path, buf, n);
+    }
     logline(path, buf, n, rc ? strerror(rc) : "ok");
     writes_done++;
     foreign(path, tracked[k].kind, writes_done);

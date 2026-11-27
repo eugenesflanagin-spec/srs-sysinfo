@@ -190,14 +190,19 @@ int bf_check_curve(const bf_curve *card, const bf_pt *want, int n, char *why, si
         if (p->pct < BF_MIN_PCT) {
             snprintf(why, wn, "point %d: %d %% is below SRS's safe minimum of %d %%", i + 1, p->pct, BF_MIN_PCT); return -1;
         }
+        if (!i && p->t_c > (card->t_lo > BF_FLOOR_FROM_C ? card->t_lo : BF_FLOOR_FROM_C)) {
+            int top = card->t_lo > BF_FLOOR_FROM_C ? card->t_lo : BF_FLOOR_FROM_C;
+            snprintf(why, wn, "point 1: %d C - the first point must be at %d C or lower, so that the curve itself sets the fans from an idle "
+                     "card up (what a card's firmware does below a curve's first point is not known)", p->t_c, top);
+            return -1;
+        }
         if (p->pct < fl) {
-            snprintf(why, wn, "point %d: %d %% at %d C is too slow - SRS's safe minimum at %d C is %d %% (it rises from %d %% at %d C to 100 %% at %d C), "
-                     "so the card cannot overheat on this curve", i + 1, p->pct, p->t_c, p->t_c, fl, BF_MIN_PCT, BF_FLOOR_FROM_C, BF_FULL_C);
+            snprintf(why, wn, "point %d: %d %% at %d C is too slow - SRS's safe minimum at %d C is %d %% (it rises from %d %% at %d C to 100 %% at %d C)", i + 1, p->pct, p->t_c, p->t_c, fl, BF_MIN_PCT, BF_FLOOR_FROM_C, BF_FULL_C);
             return -1;
         }
     }
     if (want[n - 1].pct != 100 || want[n - 1].t_c > BF_FULL_C) {
-        snprintf(why, wn, "the last point must be 100 %% at %d C or lower (it is %d %% at %d C): from there up the fans run at full speed, "
+        snprintf(why, wn, "the last point must be 100 %% at %d C or lower (it is %d %% at %d C): from there up the curve asks for full speed, "
                  "SRS's hard temperature fallback", BF_FULL_C, want[n - 1].pct, want[n - 1].t_c);
         return -1;
     }
@@ -215,27 +220,71 @@ int bf_curve_is(const bf_curve *card, const bf_pt *want, int n)
 int bf_check_zero(const bf_value *en, const bf_value *stop, int enable, int stop_c, char *why, size_t wn)
 {
     if (wn) why[0] = 0;
-    if (!en || !en->have) { snprintf(why, wn, "the card's driver offers no zero-RPM setting (gpu_od/fan_ctrl/fan_zero_rpm_enable)"); return -1; }
-    if (enable != 0 && enable != 1) { snprintf(why, wn, "zero RPM is on (1) or off (0)"); return -1; }
+    if (!en || !en->have) { snprintf(why, wn, "the card's driver offers no zero-RPM setting (gpu_od/fan_ctrl/fan_zero_rpm_enable)"); return BF_REFUSED; }
+    if (enable != 0 && enable != 1) { snprintf(why, wn, "zero RPM is on (1) or off (0)"); return BF_REFUSED; }
     if (en->lo == BF_NONE || en->hi == BF_NONE || enable < en->lo || enable > en->hi) {
         snprintf(why, wn, "the card's driver does not allow zero RPM %s here (its range: %s)", enable ? "on" : "off",
                  en->lo == BF_NONE ? "not shown" : en->lo == en->hi ? (en->lo ? "on only" : "off only") : "0 to 1");
-        return -1;
+        return BF_REFUSED;
     }
     if (stop_c != BF_NONE) {
-        if (!stop || !stop->have) { snprintf(why, wn, "the card's driver offers no zero-RPM stop temperature"); return -1; }
+        if (!stop || !stop->have) { snprintf(why, wn, "the card's driver offers no zero-RPM stop temperature (or it cannot be read)"); return BF_REFUSED; }
         if (stop->lo == BF_NONE || stop->hi == BF_NONE || stop_c < stop->lo || stop_c > stop->hi) {
-            snprintf(why, wn, "%d C is outside the driver's range for the stop temperature (%s)", stop_c, stop->lo == BF_NONE ? "not shown" : "see the card");
-            if (stop->lo != BF_NONE) snprintf(why, wn, "%d C is outside the driver's range for the stop temperature (%d to %d C)", stop_c, stop->lo, stop->hi);
-            return -1;
+            if (stop->lo != BF_NONE && stop->hi != BF_NONE)
+                snprintf(why, wn, "%d C is outside the driver's range for the stop temperature (%d to %d C)", stop_c, stop->lo, stop->hi);
+            else snprintf(why, wn, "%d C cannot be checked against the driver's range for the stop temperature (not shown)", stop_c);
+            return BF_REFUSED;
         }
         if (stop_c > BF_ZERO_STOP_MAX_C) {
             snprintf(why, wn, "%d C is above the highest zero-RPM stop temperature SRS writes (%d C): the fans could stay off while the card gets warm",
                      stop_c, BF_ZERO_STOP_MAX_C);
-            return -1;
+            return BF_UNSAFE;
+        }
+    } else if (enable == 1) {   /* 3.0 phase 10 triple check: the stop temperature in force must keep SRS's rule too */
+        if (!stop || !stop->have || stop->v == BF_NONE) {
+            snprintf(why, wn, "the card's zero-RPM stop temperature is not known (its driver shows none, or it cannot be read), so SRS does not turn "
+                     "zero RPM on: it cannot tell up to which temperature the fans would stand still");
+            return BF_UNSAFE;
+        }
+        if (stop->v > BF_ZERO_STOP_MAX_C) {
+            snprintf(why, wn, "the card's zero-RPM stop temperature is %d C, above the highest SRS allows (%d C): the fans could stay off while the "
+                     "card gets warm. Give a stop temperature of %d C or lower with it", stop->v, BF_ZERO_STOP_MAX_C, BF_ZERO_STOP_MAX_C);
+            return BF_UNSAFE;
         }
     }
     return 0;
+}
+
+int bf_check_curve_zero(int zero_state, const bf_value *zero, int stop_state, const bf_value *stop, char *why, size_t wn)
+{
+    if (wn) why[0] = 0;
+    if (zero_state == 0) return 0;   /* no zero-RPM setting at all */
+    if (zero_state != 1 || !zero || !zero->have || zero->v == BF_NONE) {
+        snprintf(why, wn, "the card's zero-RPM setting cannot be read, so SRS cannot tell whether the fans may stand still below the curve; "
+                 "SRS does not set a curve then");
+        return BF_UNSAFE;
+    }
+    if (!zero->v) return 0;
+    if (stop_state != 1 || !stop || !stop->have || stop->v == BF_NONE) {
+        snprintf(why, wn, "zero RPM is on and its stop temperature is not known (the driver shows none, or it cannot be read): the fans could "
+                 "stand still while the curve asks for its safe minimum. Turn zero RPM off first, then set the curve");
+        return BF_UNSAFE;
+    }
+    if (stop->v > BF_ZERO_STOP_MAX_C) {
+        snprintf(why, wn, "zero RPM is on with a stop temperature of %d C, above the highest SRS allows (%d C): the fans could stand still while "
+                 "the curve asks for its safe minimum. Turn zero RPM off, or set its stop temperature to %d C or lower, first",
+                 stop->v, BF_ZERO_STOP_MAX_C, BF_ZERO_STOP_MAX_C);
+        return BF_UNSAFE;
+    }
+    return 0;
+}
+
+int bf_curve_all_zero(const bf_curve *c)
+{
+    int i;
+    if (!c || c->n < 1) return 0;
+    for (i = 0; i < c->n; i++) if (c->p[i].t_c || c->p[i].pct) return 0;
+    return 1;
 }
 
 void bf_suggest(const bf_curve *card, bf_pt *out, int *n)

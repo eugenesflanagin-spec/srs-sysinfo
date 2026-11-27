@@ -34,6 +34,7 @@
 #include "burner_search.h"
 #include "burnerd_boot.h"
 #include "burner_profile.h"
+#include "burner_live.h"
 #include "tjson.h"
 
 #include <ftw.h>
@@ -189,6 +190,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             if (!pr && (fn < 1 || fn > BF_MAX_PTS)) abort();
             if (!pr && !cr && !bf_check_curve(&fc, fp, fn, fw, sizeof fw)) {
                 if (fn != fc.n || fp[fn - 1].pct != 100 || fp[fn - 1].t_c > BF_FULL_C || bf_full_c(fp, fn) == BF_NONE) abort();
+                /* 3.0 phase 10 triple check: the first point covers the card from idle up */
+                if (fp[0].t_c > (fc.t_lo > BF_FLOOR_FROM_C ? fc.t_lo : BF_FLOOR_FROM_C)) abort();
                 for (k2 = 0; k2 < fn; k2++) {
                     if (fp[k2].pct < BF_MIN_PCT || fp[k2].pct < bf_floor_pct(fp[k2].t_c) || fp[k2].t_c < fc.t_lo || fp[k2].t_c > fc.t_hi ||
                         fp[k2].pct < fc.s_lo || fp[k2].pct > fc.s_hi) abort();
@@ -264,6 +267,37 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             } else if (idx != -1) abort();
         }
         bs_record_parse(t, &rec);
+        {   /* 3.0 phase 10 triple check: burner_live.c's readers of text and blobs other programs wrote - a run record as CSV
+               (it must END: a stray } once made it loop for ever), "limited by" from a gpu_metrics blob, a sample set; the
+               CSV cells never start a formula, the zero-RPM rule never allows a stop temperature above 50 C or not known */
+            FILE *dn = fopen("/dev/null", "w"), *mf;
+            char w1[100], w2[200], wy[300], cell[64];
+            bl_set *set = malloc(sizeof *set);
+            bf_value en, stv;
+            if (!dn || !set) abort();
+            (void)bl_csv_run(t, dn, wy, sizeof wy);
+            fclose(dn);
+            bl_limited(data, size, w1, sizeof w1, w2, sizeof w2);
+            if (strlen(w1) >= sizeof w1 || strlen(w2) >= sizeof w2 || !w1[0]) abort();
+            if (size && (mf = fmemopen((void *)t, size, "r"))) {
+                if (!bl_set_read(mf, "fuzz", set, wy, sizeof wy) && (set->n < 0 || set->n > BL_MAXS)) abort();
+                fclose(mf);
+            }
+            bl_csv_text(t, cell, sizeof cell);
+            if (strlen(cell) >= sizeof cell || (cell[0] && strchr("=+-@\t\r", cell[0])) || (cell[0] == '"' && cell[1] && strchr("=+-@\t\r", cell[1]))) abort();
+            if (cell[0] == '"') {   /* a quoted cell keeps its closing quote: an even number of quotes */
+                int qn = 0;
+                size_t q;
+                for (q = 0; cell[q]; q++) qn += cell[q] == '"';
+                if (qn % 2) abort();
+            }
+            memset(&en, 0, sizeof en); memset(&stv, 0, sizeof stv);
+            en.have = 1; en.v = size ? data[0] & 1 : 0; en.lo = 0; en.hi = 1;
+            stv.have = size > 1 ? data[1] & 1 : 0; stv.v = size > 2 ? data[2] : BF_NONE; stv.lo = 30; stv.hi = 80;
+            if (!bf_check_zero(&en, &stv, 1, BF_NONE, wy, sizeof wy) && (!stv.have || stv.v > BF_ZERO_STOP_MAX_C)) abort();
+            if (!bf_check_curve_zero(1, &en, stv.have ? 1 : 0, &stv, wy, sizeof wy) && en.v && (!stv.have || stv.v > BF_ZERO_STOP_MAX_C)) abort();
+            free(set);
+        }
         {   /* 3.0 profiles: the readers of the user's profile files, a search result, a Tux Burner profile, LACT's
                settings file (names only), the service's start-up profile record */
             bpf_profile p;
@@ -426,12 +460,12 @@ static unsigned rnext(void) { rnd = rnd * 6364136223846793005ULL + 1442695040888
 
 int main(int argc, char **argv)
 {
-    static unsigned char seeds[64][4096];
-    size_t lens[64];
+    static unsigned char seeds[128][4096];   /* (3.0 phase 10 triple check: 64 left the newest seeds out) */
+    size_t lens[128];
     int ns = 0, i, mutate = 0, first = 1;
     long runs = 0;
     if (argc > 2 && !strcmp(argv[1], "--mutate")) { mutate = atoi(argv[2]); first = 3; }
-    for (i = first; i < argc && ns < 64; i++) {
+    for (i = first; i < argc && ns < 128; i++) {
         FILE *f = fopen(argv[i], "rb");
         if (!f) { fprintf(stderr, "cannot read %s\n", argv[i]); return 2; }
         lens[ns] = fread(seeds[ns], 1, sizeof seeds[ns], f);

@@ -309,16 +309,23 @@ typedef struct {
     bf_value zero, stop;            /* zero RPM on / off, its stop temperature (and their ranges) */
     int pwm, pwm_max;               /* hwmon pwm1 (0 .. pwm1_max, read only for SRS), -1 = none */
     int pwm_enable;                 /* hwmon pwm1_enable: 1 = the file is there (SRS never writes it) */
+    int pwm_mode;                   /* its value (read only; 3.0 phase 10 triple check): 2 automatic, 1 manual (a fan program's
+                                       fixed speed), 0 full speed; -1 no such file, -2 there but unreadable */
+    int asleep;                     /* the card is asleep: nothing was read (and it was not woken) */
     double rpm;                     /* fan1_input, -1 = none */
     int lact_running, lact_enabled; /* LACT's service runs / is set to start: SRS never changes the fan then */
     int cc_running, cc_enabled;     /* CoolerControl runs / is set to start (-1: the process list cannot be read) */
 } gtune_fan;
-/* the card's fan files, read only (a card that is asleep is not read: everything 0). 0 = read; -1 = no such card */
+/* the card's fan files, read only (a card that is asleep is not read: everything 0, asleep 1). 0 = read; -1 = no such card */
 int  gtune_fan_read(const gtune_status *st, int idx, gtune_fan *f);
 /* the made-up root of a test (SRS_TEST_SYSFS_ROOT), else "" (the real system): for the read-only live values */
 const char *gtune_test_root(void);
 /* may SRS change this card's fan now (as far as SRS can tell before asking the service)? 1 = yes; 0 = no, why says why */
 int  gtune_fan_can(const gtune_status *st, int idx, const gtune_fan *f, char *why, size_t n);
+/* may SRS set a fan CURVE on it now, beyond gtune_fan_can (3.0 phase 10 triple check)? No while zero RPM is on with a stop
+   temperature above 50 C or not known, nor while hwmon pwm1_enable is not automatic (RDNA 3: a fan program's fixed
+   speed). 1 = yes; 0 = no, why */
+int  gtune_fan_curve_ok(const gtune_fan *f, char *why, size_t n);
 /* the fan as one line of plain words: "curve 25 C 15 %, ...; fans may stop when cool: on (below 30 C); now 1840 RPM, 31 %" */
 void gtune_fan_words(const gtune_fan *f, char *b, size_t n);
 /* send one fan change to srs-burnerd (kind GTF_CURVE: the points p[0..np) and full_c, the number the user typed;

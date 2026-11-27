@@ -112,7 +112,16 @@ start() {
     [ -n "$DPID" ] && { kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; }
     : >| "$UEV"
     rm -rf "$STATE"; mkdir -p "$STATE"; chmod 700 "$STATE"   # (a new made-up boot: no session of an earlier part)
-    env SRS_BURNERD_TEST_HEARTBEAT_MS=8000 SRS_BURNERD_TEST_QUIET_MS=1000 LD_PRELOAD="$SHIM" FAKE_SYSFS_LOG="$LOG" ${FAULT:+"FAKE_SYSFS_FAULT=$FAULT"} ${FOREIGN:+"FAKE_SYSFS_FOREIGN=$FOREIGN"} "$BIN" >>"$TMP/daemon.log" 2>&1 &
+    run_service
+}
+# restart: the service again WITHOUT wiping its state folder (the same made-up boot: a restart, not a reboot)
+restart() {
+    [ -n "$DPID" ] && { kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; }
+    DPID=
+    run_service
+}
+run_service() {
+    env SRS_BURNERD_TEST_HEARTBEAT_MS=8000 SRS_BURNERD_TEST_QUIET_MS=1000 LD_PRELOAD="$SHIM" FAKE_SYSFS_LOG="$LOG" ${FAULT:+"FAKE_SYSFS_FAULT=$FAULT"} ${FOREIGN:+"FAKE_SYSFS_FOREIGN=$FOREIGN"} ${DELAY:+"FAKE_SYSFS_DELAY_MS=$DELAY"} "$BIN" >>"$TMP/daemon.log" 2>&1 &
     DPID=$!
     for i in $(seq 1 100); do [ -S "$SOCK" ] && grep -q "srs-burnerd: ready" "$TMP/daemon.log" 2>/dev/null && return 0; sleep 0.05; done
     bad "the service did not start"; cat "$TMP/daemon.log"; exit 1
@@ -198,8 +207,52 @@ js "$TMP/a.json" "'CoolerControl' in d['error']" && ok "  ... named" || bad "  .
 fixture; mkdir -p "$R/etc/systemd/system/multi-user.target.wants"; ln -s /usr/lib/systemd/system/coolercontrold.service "$R/etc/systemd/system/multi-user.target.wants/coolercontrold.service"; start
 w gpu_apply_zero_rpm '"zero_rpm":false'; refused other-service "CoolerControl set to start: refused too"
 fixture; mkdir -p "$R/proc/4243"; printf 'lactd\n' >"$R/proc/4243/comm"; start
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; refused lact-fan "a process named lactd without LACT's socket or link: counted as LACT for the fan (fail closed; phase 10 triple check)"
+w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; js "$TMP/a.json" "d['ok'] is True" && ok "  ... the voltage gate still goes by LACT's socket alone (its \"test anyway\" is unchanged)" || { bad "lact name voltage"; cat "$TMP/a.json"; }
+fixture; mkdir -p "$R/proc/4244"; printf 'Lact\n' >"$R/proc/4244/comm"; start
+w gpu_apply_zero_rpm '"zero_rpm":false'; refused lact-fan "  ... also named Lact (any case)"
+fixture; mkdir -p "$R/proc/4245"; printf 'CoolerControl\n' >"$R/proc/4245/comm"; start
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; refused other-service "a process named CoolerControl (its window, any case): refused"
+fixture; mkdir -p "$R/run/systemd/system/multi-user.target.wants"; ln -s /usr/lib/systemd/system/lactd.service "$R/run/systemd/system/multi-user.target.wants/lactd.service"; start
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; refused lact-fan "LACT enabled for this boot only (a link under /run/systemd/system/*.wants): refused"
+fixture; mkdir -p "$R/usr/lib/systemd/system/multi-user.target.wants"; ln -s ../coolercontrold.service "$R/usr/lib/systemd/system/multi-user.target.wants/coolercontrold.service"; start
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; refused other-service "CoolerControl enabled by its package (a link under /usr/lib/systemd/system/*.wants): refused"
+fixture; mkdir -p "$R/usr/lib/systemd/system"; : >"$R/usr/lib/systemd/system/coolercontrold.service"; : >"$R/usr/lib/systemd/system/lactd.service"; start
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; js "$TMP/a.json" "d['ok'] is True" && ok "  ... their unit files merely installed (no *.wants link): not \"set to start\"" || { bad "unit file only"; cat "$TMP/a.json"; }
+
+echo "== srs-burnerd: zero RPM's stop temperature, the first point, a fixed fan speed (phase 10 triple check)"
+setstop() { printf 'FAN_ZERO_RPM_STOP_TEMPERATURE:\n%s\nOD_RANGE:\nZERO_RPM_STOP_TEMPERATURE: 30 80\n' "$1" >"$F0/fan_zero_rpm_stop_temperature"; cp "$F0/fan_zero_rpm_stop_temperature" "$F0/fan_zero_rpm_stop_temperature.committed" 2>/dev/null; }
+fixture; start; setstop 70
+w gpu_apply_zero_rpm '"zero_rpm":true'; refused fan-unsafe "the card's stop temperature is 70 C (left by another program): zero RPM on without a stop temperature is refused (fan-unsafe), nothing written"
+js "$TMP/a.json" "'70 C' in d['error']" && ok "  ... and the answer names the card's 70 C" || { bad "  ... 70 wording"; cat "$TMP/a.json"; }
+w gpu_apply_zero_rpm '"zero_rpm":true,"zero_rpm_stop_c":45'; js "$TMP/a.json" "d['ok'] is True and d['result']['fan_after']['zero_rpm_stop_c'] == 45" && ok "  ... with a stop temperature of 45 C: set" || { bad "zero 45 over 70"; cat "$TMP/a.json"; }
+fixture; start; setstop 70; : >"$LOG"
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; refused fan-unsafe "a curve while zero RPM is on below 70 C: refused (the fans could stand still under the curve's minimum)"
+w gpu_apply_zero_rpm '"zero_rpm":false'; js "$TMP/a.json" "d['ok'] is True" && ok "  ... zero RPM off works" || { bad "zero off at 70"; cat "$TMP/a.json"; }
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; js "$TMP/a.json" "d['ok'] is True" && ok "  ... then the curve is set" || { bad "curve after zero off"; cat "$TMP/a.json"; }
+fixture; rm -f "$F0/fan_zero_rpm_stop_temperature"*; start
+w gpu_apply_zero_rpm '"zero_rpm":true'; refused fan-unsafe "no stop temperature file: zero RPM on is refused (the stop temperature is not known)"
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; refused fan-unsafe "  ... and a curve while zero RPM is on with no stop temperature: refused"
+w gpu_apply_zero_rpm '"zero_rpm":false'; js "$TMP/a.json" "d['ok'] is True" && ok "  ... zero RPM off still works" || { bad "zero off no stop"; cat "$TMP/a.json"; }
+fixture; start
+w gpu_apply_fan_curve '"fan_curve":"45:30,60:58,70:75,80:95,85:100","fan_full_c":85'; refused fan-unsafe "a first point at 45 C (above 40 C): refused (the curve must cover the card from idle up)"
+fixture; printf '1\n' >"$H0/pwm1_enable"; start
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; refused other-service "hwmon pwm1_enable = 1 (a fan program's fixed speed, RDNA 3): no curve (its firmware would not follow it)"
+js "$TMP/a.json" "'pwm1_enable = 1' in d['error']" && ok "  ... said, with the file" || { bad "  ... pwm wording"; cat "$TMP/a.json"; }
+w gpu_reset_fan; js "$TMP/a.json" "d['ok'] is True" && ok "  ... Fans back to automatic still works" || { bad "reset with pwm manual"; cat "$TMP/a.json"; }
+grep -q 'pwm1' "$LOG" && bad "  ... pwm1_enable was written" || ok "  ... pwm1_enable was only read, never written"
+fixture; start
+python3 -I - "$F0/fan_curve" <<'PY2'
+import sys; p = sys.argv[1]; open(p, "w").write("OD_FAN_CURVE:\n" + "".join("%d: %dC %d%%\n" % (i, 25 + i, 30) for i in range(20)) + "OD_RANGE:\nFAN_CURVE(hotspot temp): 25C 100C\nFAN_CURVE(fan speed): 15% 100%\n")
+PY2
+w gpu_reset_fan; js "$TMP/a.json" "d['ok'] is True" && writes | grep -q "fan_curve	r" && ok "a fan curve file SRS cannot read (20 points): Fans back to automatic (\"r\", no numbers) still works" || { bad "reset unparsable"; cat "$TMP/a.json"; writes; }
+fixture; FAULT=reject-write-3 start; FAULT=
+w gpu_reset_fan
+js "$TMP/a.json" "d['ok'] is False and 'put the card\'s own automatic fan control back' in d['error']" && [ "$(writes)" = "gpu_od/fan_ctrl/fan_curve	r|gpu_od/fan_ctrl/fan_zero_rpm_enable	r|gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature	r|gpu_od/fan_ctrl/fan_curve	r" ] \
+    && ok "a reset whose third \"r\" fails: its recovery \"r\" is not stopped by the zero-RPM file it already put back (BDM_RESET_FAN)" || { bad "reset recovery: $(writes)"; cat "$TMP/a.json"; }
+fixture; FAULT=reject-fan,commit-resets-cap start; FAULT=
 w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"
-js "$TMP/a.json" "d['ok'] is True" && ok "(a process merely NAMED lactd without LACT's socket or link: not LACT - the socket and the link decide)" || { bad "lactd name"; cat "$TMP/a.json"; }
+js "$TMP/a.json" "d['ok'] is False and '290 W back' in d['error']" && [ "$(cat "$H0/power1_cap")" = 290000000 ] && ok "a refused point, then the \"r\" that puts the fan back moves the power limit: SRS writes 290 W back (power_back after it)" || { bad "r power back"; cat "$TMP/a.json"; writes; }
 
 echo "== srs-burnerd: the whole table, other programs, faults"
 fixture; FOREIGN="1:vo -150" start
@@ -265,6 +318,72 @@ for i in $(seq 1 60); do ask '{"method":"status"}' >"$TMP/st.json"; js "$TMP/st.
 [ "$(writes)" = "gpu_od/fan_ctrl/fan_curve	r|pp_od_clk_voltage	vo 0|pp_od_clk_voltage	c" ] && js "$TMP/st.json" 'd["result"]["last_return"]["ok"] is True' \
     && ok "  ... the session's return first puts the card's own fan back (\"r\"), then 0 mV: no staged curve is ever committed by it" || { bad "return with fan-staged: $(writes)"; cat "$TMP/st.json"; }
 w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; js "$TMP/a.json" "d['ok'] is True" && ok "  ... and the mark is gone (a voltage change works)" || { bad "after return"; cat "$TMP/a.json"; }
+echo "== srs-burnerd: fan-staged kept across a restart, found at the start (phase 10 triple check)"
+fixture; FAULT=suspend-after-2 start; FAULT=
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"
+printf 'active\n' >"$D0/power/runtime_status"
+[ -f "$STATE/fan-staged" ] && grep -q '^card = 0000:03:00.0 1$' "$STATE/fan-staged" && ok "a curve cut off by sleep: the mark is in the state folder (fan-staged, with the boot's id)" || { bad "fan-staged file"; ls -la "$STATE"; cat "$STATE/fan-staged" 2>/dev/null; }
+restart; : >"$LOG"
+w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; refused fan-staged "  ... after a RESTART of the service, a voltage change is still refused (the half-old, half-new curve is never committed)"
+grep -q 'marked fan-staged (kept from before' "$TMP/daemon.log" && ok "  ... the service's log says the mark was kept" || bad "  ... log"
+w gpu_apply_power_limit '"power_limit_w":310'; refused fan-staged "  ... a power limit ABOVE the factory 304 W is refused too"
+w gpu_apply_power_limit '"power_limit_w":300'; js "$TMP/a.json" "d['ok'] is True" && ok "  ... one at or below it works" || { bad "power 300 staged"; cat "$TMP/a.json"; }
+w gpu_reset_fan; js "$TMP/a.json" "d['ok'] is True" && [ ! -f "$STATE/fan-staged" ] && ok "  ... Fans back to automatic clears it, on disk too" || { bad "reset clears file"; cat "$TMP/a.json"; ls "$STATE"; }
+restart
+w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; js "$TMP/a.json" "d['ok'] is True" && ok "  ... and after another restart the voltage change goes through" || { bad "voltage after clear+restart"; cat "$TMP/a.json"; }
+fixture; FAULT=suspend-after-2 start; FAULT=
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; printf 'active\n' >"$D0/power/runtime_status"
+printf '99999999-2222-3333-4444-555555555555\n' >"$R/proc/sys/kernel/random/boot_id"
+python3 -I - "$F0/fan_curve" "$F0/fan_curve.factory" <<'PY2'
+import sys, shutil; shutil.copy(sys.argv[2], sys.argv[1])
+PY2
+restart
+w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; js "$TMP/a.json" "d['ok'] is True" && [ ! -f "$STATE/fan-staged" ] && ok "a record of an EARLIER boot is dropped (a reboot clears the driver's staged table)" || { bad "old boot record"; cat "$TMP/a.json"; }
+fixture; FAULT=suspend-after-2 start; FAULT=
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; printf 'active\n' >"$D0/power/runtime_status"
+w gpu_reset_fan; : >"$LOG"
+python3 -I - "$F0/fan_curve" "$F0/fan_curve.committed" <<'PY2'
+import sys
+t = "OD_FAN_CURVE:\n0: 45C 30%\n1: 60C 58%\n2: 56C 60%\n3: 70C 85%\n4: 80C 100%\nOD_RANGE:\nFAN_CURVE(hotspot temp): 25C 100C\nFAN_CURVE(fan speed): 15% 100%\n"
+open(sys.argv[1], "w").write(t)
+PY2
+restart
+w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; refused fan-staged "a staged curve outside SRS's rules (45 C 30 %, 60 C, then 56 C) found at the service's start: a voltage change is refused"
+js "$TMP/a.json" "'outside SRS' in d['error'] and 'did not finish' not in d['error']" && ok "  ... in its own words (not \"an SRS change did not finish\")" || { bad "  ... found wording"; cat "$TMP/a.json"; }
+w gpu_reset_fan; w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; js "$TMP/a.json" "d['ok'] is True" && ok "  ... Fans back to automatic clears it" || { bad "found cleared"; cat "$TMP/a.json"; }
+fixture; start
+python3 -I - "$F0/fan_curve" <<'PY2'
+import sys
+open(sys.argv[1], "w").write("OD_FAN_CURVE:\n" + "".join("%d: 0C 0%%\n" % i for i in range(5)) + "OD_RANGE:\nFAN_CURVE(hotspot temp): 25C 100C\nFAN_CURVE(fan speed): 15% 100%\n")
+PY2
+restart
+w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; js "$TMP/a.json" "d['ok'] is True" && ok "  ... the all-zero curve RDNA 3 shows before any is set: not marked" || { bad "all zero marked"; cat "$TMP/a.json"; }
+fixture; printf 'suspended\n' >"$D0/power/runtime_status"; start
+python3 -I - "$F0/fan_curve" <<'PY2'
+import sys
+open(sys.argv[1], "w").write("OD_FAN_CURVE:\n0: 45C 30%\n1: 60C 58%\n2: 56C 60%\n3: 70C 85%\n4: 80C 100%\nOD_RANGE:\nFAN_CURVE(hotspot temp): 25C 100C\nFAN_CURVE(fan speed): 15% 100%\n")
+PY2
+printf 'active\n' >"$D0/power/runtime_status"
+w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; refused fan-staged "  ... a card asleep at the start (not woken for the check) is checked at its first change"
+
+echo "== srs-burnerd: a GPU reset, LACT or CoolerControl in the middle of a fan change (phase 10 triple check)"
+reset_ev() { printf 'change@/devices/pci0000:00/0000:03:00.0/drm/card0|ACTION=change|DEVPATH=/devices/pci0000:00/0000:03:00.0/drm/card0|SUBSYSTEM=drm|WEDGED=none|PID=4242|TASK=kwin_wayland|SEQNUM=%s\n' "$1" >>"$UEV"; }
+fixture; DELAY=300 start; DELAY=
+( sleep 0.75; reset_ev 77 ) & BG=$!
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; wait $BG
+js "$TMP/a.json" "d['ok'] is False and d['code'] == 'write-failed'" && ! writes | tr '|' '\n' | grep -qP '\t(c|r)$' && ok "a GPU reset reported while the points are written: no commit, no \"r\" (the quiet wait)" || { bad "reset mid fan: $(writes)"; cat "$TMP/a.json"; }
+sleep 1.2; : >"$LOG"
+w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; refused fan-staged "  ... the card is marked: a voltage change after the quiet wait is refused"
+w gpu_reset_fan; js "$TMP/a.json" "d['ok'] is True" && ok "  ... Fans back to automatic works and clears it" || { bad "reset after reset"; cat "$TMP/a.json"; }
+fixture; DELAY=300 start; DELAY=
+( sleep 0.7; : >"$R/run/lactd.sock" ) & BG=$!
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; wait $BG
+js "$TMP/a.json" "d['ok'] is False and d['code'] == 'lact-fan'" && ! writes | tr '|' '\n' | grep -qP 'fan_curve\tc$' && ok "LACT starts while the points are written: checked again right before the commit - no commit (lact-fan)" || { bad "lact mid fan: $(writes)"; cat "$TMP/a.json"; }
+fixture; DELAY=300 start; DELAY=
+( sleep 0.7; mkdir -p "$R/proc/4250"; printf 'coolercontrold\n' >"$R/proc/4250/comm" ) & BG=$!
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; wait $BG
+js "$TMP/a.json" "d['ok'] is False and d['code'] == 'other-service'" && ! writes | tr '|' '\n' | grep -qP 'fan_curve\tc$' && ok "  ... CoolerControl starting then: no commit either (other-service)" || { bad "cc mid fan: $(writes)"; cat "$TMP/a.json"; }
+
 fixture; FAULT=change-id-after-3 start; FAULT=
 w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"
 js "$TMP/a.json" "d['ok'] is False and 'no longer reads as the card' in d['error']" && ! writes | tr '|' '\n' | grep -qP 'fan_curve\tc$' && ok "another card at the same address before the commit: no commit" || { bad "change-id"; cat "$TMP/a.json"; writes; }
@@ -301,6 +420,18 @@ P fan curve "$GOOD" --confirm fan=85 --yes >"$TMP/o" 2>&1; [ $? = 2 ] && grep -q
 P fan curve "$GOOD" --confirm fan=85 --yes --override-lact >"$TMP/o" 2>&1; [ $? = 2 ] && [ -z "$(writes)" ] && ok "  ... --override-lact is not an option of burner fan" || { bad "cli lact override"; cat "$TMP/o"; }
 fixture; printf 'suspended\n' >"$D0/power/runtime_status"; start
 P fan status >"$TMP/o" 2>&1; grep -q "asleep" "$TMP/o" && ! grep -q "fan curve (hotspot)" "$TMP/o" && ok "a card that is asleep: its fan files are not read (not woken)" || { bad "asleep status"; cat "$TMP/o"; }
+grep -q "the card is asleep (powered down to save energy): its fan files were not read" "$TMP/o" && ! grep -q "offers no OverDrive fan curve" "$TMP/o" && ok "  ... and it says asleep - not \"the driver offers no OverDrive fan curve\" (phase 10 triple check)" || { bad "  ... asleep words"; cat "$TMP/o"; }
+fixture; printf 'OD_FAN_CURVE:\n0: 25C 15%%\n1: 39C 19%%\n2: 56C 60%%\n3: 70C 85%%\n4: 80C 100%%\n' >"$F0/fan_curve"; start
+P fan status >"$TMP/o" 2>&1; grep -q "the driver shows no range for its fan curve" "$TMP/o" && ! grep -q -- "-2147483648" "$TMP/o" && ok "a fan curve without OD_RANGE: \"the driver shows no range\", never the internal number" || { bad "no range words"; cat "$TMP/o"; }
+P fan status --json >"$TMP/o.json" 2>&1; js "$TMP/o.json" 'd["range"] is None and d["srs_may_change"] is True' && ok "  ... --json: range null" || { bad "  ... json range"; cat "$TMP/o.json"; }
+fixture; start; setstop 70
+P fan zero-rpm on --yes >"$TMP/o" 2>&1; [ $? = 2 ] && grep -q "stop temperature is 70 C" "$TMP/o" && [ -z "$(writes)" ] && ok "zero-rpm on (the card's own stop temperature 70 C): refused before sending, says 70 C" || { bad "cli zero 70"; cat "$TMP/o"; }
+P fan curve "$GOOD" --confirm fan=85 --yes >"$TMP/o" 2>&1; [ $? = 2 ] && grep -q "zero RPM is on with a stop temperature of 70 C" "$TMP/o" && [ -z "$(writes)" ] && ok "  ... a curve then: refused before sending" || { bad "cli curve zero 70"; cat "$TMP/o"; }
+fixture; printf '1\n' >"$H0/pwm1_enable"; start
+P fan status >"$TMP/o" 2>&1; grep -q "pwm1_enable = 1" "$TMP/o" && ok "pwm1_enable = 1 (manual): fan status says the firmware does not follow a curve" || { bad "status pwm manual"; cat "$TMP/o"; }
+P fan curve "$GOOD" --confirm fan=85 --yes >"$TMP/o" 2>&1; [ $? = 2 ] && grep -q "fixed speed" "$TMP/o" && [ -z "$(writes)" ] && ok "  ... a curve: refused before sending" || { bad "cli pwm manual"; cat "$TMP/o"; }
+
+P search vram --step 0 >"$TMP/o" 2>&1; [ $? = 2 ] && grep -q "\-\-step 0 is not a step" "$TMP/o" && ok "burner search vram --step 0: refused in plain words (not the default step)" || { bad "step 0"; cat "$TMP/o"; }
 
 echo "== burner live: the live values and \"limited by\" (read only)"
 fixture; start
@@ -317,6 +448,19 @@ fixture nothing; start; P live >"$TMP/o" 2>&1; grep -q "limited by: nothing hold
 fixture none; start; P live >"$TMP/o" 2>&1; grep -q "limited by: not reported" "$TMP/o" && ok "no gpu_metrics file: \"not reported\" (never \"nothing\")" || { bad "none"; cat "$TMP/o"; }
 fixture unknown; start; P live >"$TMP/o" 2>&1; grep -q "limited by: not reported" "$TMP/o" && ok "a gpu_metrics layout SRS does not know: \"not reported\"" || { bad "unknown"; cat "$TMP/o"; }
 fixture; printf 'suspended\n' >"$D0/power/runtime_status"; start; P live >"$TMP/o" 2>&1; grep -q "asleep (not read, not woken)" "$TMP/o" && ok "a card that is asleep: not read, not woken" || { bad "live asleep"; cat "$TMP/o"; }
+fixture; printf '99999999999999999999\n' >"$H0/temp3_input"; start; P live >"$TMP/o" 2>&1; grep -q "C hotspot" "$TMP/o" && ! grep -q "C memory" "$TMP/o" && ok "a memory temperature a sensor cannot mean (99999999999999999999): not shown (phase 10 triple check)" || { bad "live bound"; cat "$TMP/o"; }
+fixture; python3 -I - "$D0/gpu_metrics" <<'PY2'
+import sys; p = sys.argv[1]; b = bytearray(open(p, "rb").read()); b[0] = 0xff; b[1] = 0xff; open(p, "wb").write(bytes(b))
+PY2
+start; P live >"$TMP/o" 2>&1; grep -q "limited by: not reported" "$TMP/o" && ok "a gpu_metrics whose header size (65535) is not the bytes read (120): \"not reported\"" || { bad "metrics size"; cat "$TMP/o"; }
+fixture; start; P live --seconds 2 --interval-ms 500 >/dev/full 2>"$TMP/e"; [ $? = 2 ] && grep -q "could not be written" "$TMP/e" && ok "burner live to a full disk (/dev/full): exit 2, said" || { bad "live dev full"; cat "$TMP/e"; }
+P live --csv - >/dev/full 2>"$TMP/e"; [ $? = 2 ] && ok "  ... --csv - to /dev/full: exit 2" || { bad "live csv dev full"; cat "$TMP/e"; }
+fixture; printf 'auto\n' >"$D0/power/control"; printf '2000\n' >"$D0/power/autosuspend_delay_ms"; start
+mkdir -p "$R/sys/class/drm/card0-DP-1"; printf 'disconnected\n' >"$R/sys/class/drm/card0-DP-1/status"
+P live --seconds 6 --interval-ms 1000 --csv "$TMP/sleep.csv" >"$TMP/o" 2>"$TMP/e"; rc=$?
+[ $rc = 0 ] && grep -q "paused so the card can sleep - one reading every 3.0 s" "$TMP/e" && [ "$(wc -l < "$TMP/sleep.csv")" = 3 ] && ok "a card that may sleep (power control auto, no screen): one reading every autosuspend delay + 1 s (2 in 6 s), said" || { bad "live sleep gap: $rc $(wc -l < "$TMP/sleep.csv")"; cat "$TMP/e"; }
+printf 'connected\n' >"$R/sys/class/drm/card0-DP-1/status"
+P live --seconds 2 --interval-ms 500 --csv "$TMP/sleep2.csv" >"$TMP/o" 2>"$TMP/e"; [ "$(wc -l < "$TMP/sleep2.csv")" = 5 ] && ! grep -q paused "$TMP/e" && ok "  ... with a screen connected: every 500 ms as asked" || { bad "live connected"; cat "$TMP/e"; }
 [ -z "$(writes)" ] && [ ! -s "$LOG" ] && ok "burner live wrote nothing to the card (the made-up driver's log is empty)" || bad "live wrote: $(writes)"
 tail -n +$((DL0 + 1)) "$TMP/daemon.log" | grep -q 'gpu_apply\|gpu_reset\|tuning_session' && bad "a write request reached the service during the read-only part" || ok "  ... and asked SRS's GPU service for no change (its log has none)"
 
@@ -332,6 +476,17 @@ P csv undervolt-20261126-120000-c1 >"$TMP/run.csv" 2>&1; rc=$?
 P csv undervolt-20261126-120000-c1 --out "$TMP/run2.csv" >"$TMP/o" 2>&1; [ $? = 0 ] && cmp -s "$TMP/run.csv" "$TMP/run2.csv" && ok "  ... --out FILE: the same, in a new file" || { bad "csv out"; cat "$TMP/o"; }
 P csv ../../etc/passwd >"$TMP/o" 2>&1; [ $? = 1 ] && ok "  ... a path that is not a run record: refused" || { bad "csv path"; cat "$TMP/o"; }
 P csv 'bad name' >"$TMP/o" 2>&1; [ $? = 2 ] && ok "  ... a run name with a space: refused" || bad "csv name"
+# 3.0 phase 10 triple check (M1): a stray } in the steps never loops; nothing is written for a broken record
+printf '%s' '{"format":"srs-burner-run","kind":"undervolt","run":"u2","steps":[{"value":0,"seconds":60},{"value":-10,"seconds":1},"gflops":7020.1,"errors":3}]}' >"$RUNS/u2.json"
+timeout 10 nice -n 19 "$SRS" burner csv u2 --out "$TMP/u2.csv" </dev/null >"$TMP/o" 2>&1; rc=$?
+[ $rc = 1 ] && [ ! -e "$TMP/u2.csv" ] && grep -q "not a search's run record\|broken" "$TMP/o" && ok "a run record with a stray } in its steps: refused at once (exit 1), no file left (it looped and filled the disk before)" || { bad "csv stray brace: $rc"; cat "$TMP/o"; ls -la "$TMP/u2.csv" 2>/dev/null; }
+timeout 10 nice -n 19 "$SRS" burner csv u2 </dev/null >"$TMP/o" 2>&1; [ $? = 1 ] && [ "$(wc -l < "$TMP/o")" -le 2 ] && ok "  ... to standard output too (no endless lines)" || { bad "csv stray stdout"; head -3 "$TMP/o"; }
+printf '%s' '{"kind":"=1+2,x","run":"r3","steps":[{"value":-10,"verdict":"pass"}]}' >"$RUNS/r3.json"
+P csv r3 >"$TMP/o" 2>&1; sed -n 2p "$TMP/o" | grep -qF "r3,\"'=1+2,x\",-10," && ok "a kind of =1+2,x: quoted with a ' in front (no formula, no extra column)" || { bad "csv kind"; cat "$TMP/o"; }
+P csv undervolt-20261126-120000-c1 >/dev/full 2>"$TMP/e"; [ $? = 2 ] && grep -q "could not be written" "$TMP/e" && ok "burner csv to a full disk (/dev/full): exit 2" || { bad "csv dev full"; cat "$TMP/e"; }
+mkfifo "$RUNS/pipe.json"; timeout 5 nice -n 19 "$SRS" burner csv pipe </dev/null >"$TMP/o" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "not a plain file" "$TMP/o" && ok "a pipe (FIFO) in place of a run record: refused at once (it hung before)" || { bad "csv fifo: $rc"; cat "$TMP/o"; }
+rm -f "$RUNS/pipe.json"
 
 echo "== the launch-option helper and the line it builds"
 fixture; start
@@ -344,7 +499,12 @@ WRAP=$(sed -n '5p' "$TMP/o" | sed 's/^  //')
     && grep -q "never edits Steam's or a launcher's files" "$TMP/o" && [ -z "$(writes)" ] && ok "launch-options: the Steam line and the wrapper line, quoted; nothing changed" || { bad "launch text: $rc"; cat "$TMP/o"; }
 P launch-options 'no such' >"$TMP/o" 2>&1; [ $? = 2 ] && ok "  ... a profile that does not exist: refused" || bad "launch no such"
 APPIMAGE=/nonexistent/SRS.AppImage P launch-options 'Game (quiet) 1' >"$TMP/o" 2>&1; grep -q "^  sysreport-search burner profile apply" "$TMP/o" && ok "  ... an \$APPIMAGE that is not a file is not used" || bad "appimage"
-cp "$SRS" "$TMP/SRS-x86_64.AppImage"; APPIMAGE=$TMP/SRS-x86_64.AppImage P launch-options 'Game (quiet) 1' >"$TMP/o" 2>&1; grep -q "^  $TMP/SRS-x86_64.AppImage burner profile apply" "$TMP/o" && ok "  ... an AppImage's line starts the AppImage itself" || { bad "appimage path"; cat "$TMP/o"; }
+cp "$SRS" "$TMP/SRS-x86_64.AppImage"; APPIMAGE=$TMP/SRS-x86_64.AppImage APPDIR=$(dirname "$SRS") P launch-options 'Game (quiet) 1' >"$TMP/o" 2>&1; grep -q "^  $TMP/SRS-x86_64.AppImage burner profile apply" "$TMP/o" && ok "  ... an AppImage's line starts the AppImage itself (this program runs from inside its \$APPDIR)" || { bad "appimage path"; cat "$TMP/o"; }
+APPIMAGE=$TMP/SRS-x86_64.AppImage APPDIR=$TMP/home P launch-options 'Game (quiet) 1' >"$TMP/o" 2>&1; grep -q "^  sysreport-search burner profile apply" "$TMP/o" && ok "  ... \$APPIMAGE of ANOTHER AppImage (this program is not inside its \$APPDIR): not used (phase 10 triple check)" || { bad "other appimage"; cat "$TMP/o"; }
+mkdir -p "$TMP/R&D (x)"; cp "$SRS" "$TMP/R&D (x)/SRS.AppImage"
+APPIMAGE="$TMP/R&D (x)/SRS.AppImage" APPDIR=$(dirname "$SRS") P launch-options 'Game (quiet) 1' >"$TMP/o" 2>&1
+QLINE=$(sed -n '2p' "$TMP/o" | sed 's/^  //')
+[ "$QLINE" = "'$TMP/R&D (x)/SRS.AppImage' burner profile apply 'Game (quiet) 1' --until-exit --yes -- %command%" ] && ok "  ... an AppImage in a folder named \"R&D (x)\": its path single-quoted" || { bad "quoted exe: $QLINE"; cat "$TMP/o"; }
 # the line itself, as a launcher runs it (sh -c, the game a stand-in that reports the card's voltage while it runs)
 GAME="$TMP/game.sh"
 printf '#!/bin/sh\nsed -n "/^OD_VDDGFX_OFFSET:/{n;p}" "%s/pp_od_clk_voltage.committed" >"%s/during"\nexit 7\n' "$D0" "$TMP" >"$GAME"; chmod +x "$GAME"
@@ -355,6 +515,60 @@ sh -c "$CMDLINE" </dev/null >"$TMP/o" 2>&1; rc=$?
     && ok "the line run by a shell: -50 mV while the game ran, back to 0 mV after it, the game's exit code (7) passed on" || { bad "until-exit: rc $rc during $(cat "$TMP/during" 2>/dev/null)"; cat "$TMP/o"; writes; }
 [ "$(writes)" = "pp_od_clk_voltage	vo -50|pp_od_clk_voltage	c|pp_od_clk_voltage	vo 0|pp_od_clk_voltage	c" ] && ok "  ... the writes: the profile, then the session's return - nothing else" || bad "  ... writes: $(writes)"
 grep -q "is on the card while" "$TMP/o" && grep -q "the card is back on what it had before" "$TMP/o" && ok "  ... and it says so (on standard error)" || { bad "  ... words"; cat "$TMP/o"; }
+# 3.0 phase 10 triple check: the quoted line from the "R&D (x)" folder, run by a shell - the game starts
+fixture; start; rm -f "$TMP/during"
+sh -c "$(printf '%s' "$QLINE" | sed "s|%command%|$GAME|")" </dev/null >"$TMP/o" 2>&1; rc=$?
+[ $rc = 7 ] && [ "$(cat "$TMP/during" 2>/dev/null)" = "-50mV" ] && ok "  ... that quoted line, run by a shell: the game starts with the profile on (-50 mV), exit 7" || { bad "quoted line run: $rc"; cat "$TMP/o"; }
+# the game's standard output is its own: nothing of SRS's goes there (also when the profile is NOT applied)
+OUTG="$TMP/outgame.sh"; printf '#!/bin/sh\necho GAME-OUT\nexit 0\n' >"$OUTG"; chmod +x "$OUTG"
+fixture; start
+sh -c "$(printf '%s' "$LINE" | sed "s|^sysreport-search|$SRS|; s|%command%|$OUTG|")" </dev/null >"$TMP/so" 2>"$TMP/se"; rc=$?
+[ $rc = 0 ] && [ "$(cat "$TMP/so")" = "GAME-OUT" ] && grep -q "is on the card while" "$TMP/se" && ok "the game's standard output holds only the game's own output (SRS's words on standard error)" || { bad "stdout clean: $(cat "$TMP/so")"; cat "$TMP/se"; }
+fixture; : >"$R/run/lactd.sock"; start
+sh -c "$(printf '%s' "$LINE" | sed "s|^sysreport-search|$SRS|; s|%command%|$OUTG|")" </dev/null >"$TMP/so" 2>"$TMP/se"; rc=$?
+[ $rc = 0 ] && [ "$(cat "$TMP/so")" = "GAME-OUT" ] && grep -q "Not sent\|NOT applied" "$TMP/se" && ok "  ... also when nothing is applied (LACT): the reason goes to standard error" || { bad "stdout clean lact: $(cat "$TMP/so")"; cat "$TMP/se"; }
+# the service gone while the game runs: the wrapper does not claim the card goes back by itself
+SLOW="$TMP/slow.sh"; printf '#!/bin/sh\nsleep 2\nexit 0\n' >"$SLOW"; chmod +x "$SLOW"
+fixture; start
+KP=$DPID; ( sleep 1; kill "$KP" 2>/dev/null ) & BG=$!
+sh -c "$(printf '%s' "$LINE" | sed "s|^sysreport-search|$SRS|; s|%command%|$SLOW|")" </dev/null >"$TMP/o" 2>&1; rc=$?; wait $BG; wait "$KP" 2>/dev/null
+DPID=
+[ $rc = 0 ] && grep -q "did not answer" "$TMP/o" && grep -q "within 10 minutes" "$TMP/o" && ! grep -q "puts the card back by itself after its quiet wait\.$" "$TMP/o" && ok "the service gone while the game runs: it says the card may still run the profile, and when it goes back" || { bad "service gone words: $rc"; cat "$TMP/o"; }
+# Ctrl-C on a terminal reaches the game once (the terminal sends it to both; SRS does not send it again)
+INTG="$TMP/intgame.sh"; printf '#!/bin/sh\nn=0\ntrap '"'"'n=$((n+1))'"'"' INT\ni=0\nwhile [ $i -lt 30 ]; do sleep 0.1; i=$((i+1)); done\necho $n >"%s/ints"\nexit 0\n' "$TMP" >"$INTG"; chmod +x "$INTG"
+fixture; start; rm -f "$TMP/ints"
+python3 -I - "$SRS" "$INTG" <<'PY2' >"$TMP/o" 2>&1
+import os, pty, sys, time, select
+srs, game = sys.argv[1], sys.argv[2]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(srs, [srs, "burner", "profile", "apply", "Game (quiet) 1", "--until-exit", "--yes", "--", game])
+end = time.time() + 15; sent = False; out = b""
+while time.time() < end:
+    r, _, _ = select.select([fd], [], [], 0.1)
+    if r:
+        try: out += os.read(fd, 4096)
+        except OSError: break
+    if not sent and b"is on the card while" in out: time.sleep(0.5); os.write(fd, b"\x03"); sent = True
+    p, st = os.waitpid(pid, os.WNOHANG)
+    if p: break
+print(out.decode("utf-8", "replace"))
+PY2
+[ "$(cat "$TMP/ints" 2>/dev/null)" = 1 ] && ok "Ctrl-C on a terminal: the game gets SIGINT once, not twice" || { bad "ctrl-c count: $(cat "$TMP/ints" 2>/dev/null)"; cat "$TMP/o"; }
+fixture; start; rm -f "$TMP/ints"
+python3 -I - "$SRS" "$INTG" "$TMP/o" <<'PY2'
+import signal, subprocess, sys, time
+srs, game, log = sys.argv[1:4]
+with open(log, "wb") as lf:
+    p = subprocess.Popen([srs, "burner", "profile", "apply", "Game (quiet) 1", "--until-exit", "--yes", "--", game], stdin=subprocess.DEVNULL, stdout=lf, stderr=lf)
+    for i in range(50):
+        time.sleep(0.1)
+        if b"is on the card while" in open(log, "rb").read(): break
+    time.sleep(0.3)
+    p.send_signal(signal.SIGINT)   # (kill(): SI_USER - to the wrapper alone)
+    p.wait(timeout=30)
+PY2
+[ "$(cat "$TMP/ints" 2>/dev/null)" = 1 ] && ok "  ... a SIGINT sent to the wrapper alone is passed on to the game (once)" || { bad "forward int: $(cat "$TMP/ints" 2>/dev/null)"; cat "$TMP/o"; }
 fixture; : >"$R/run/lactd.sock"; start
 sh -c "$CMDLINE" </dev/null >"$TMP/o" 2>&1; rc=$?
 [ $rc = 7 ] && [ -z "$(writes)" ] && grep -q "was NOT applied" "$TMP/o" && ok "LACT running: nothing is applied, the game still runs (exit 7), and it says why" || { bad "until-exit lact: $rc"; cat "$TMP/o"; writes; }
