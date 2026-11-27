@@ -4241,7 +4241,8 @@ The rules (the first is kept by SRS's window and command line, the rest by the s
   starts with the system, the start-up profile is therefore skipped every time: use Save for LACT... and let LACT
   apply the values instead** (the page, the dialog and `burner startup status` say so). Skipped, too, while the card
   is asleep, right after a GPU reset, while a tuning session holds the card or another GPU tool runs - and while the
-  agreement is not accepted, the limits file cannot be used or the service's own folder cannot be written: it then
+  agreement is not accepted, the limits file cannot be used, the service's own folder cannot be written or the card is
+  marked `fan-staged` (until *Fans back to automatic*): it then
   stays on and is skipped until that is put right (`burner startup status` shows the last outcome). A skip is tried
   again at the next login of the same boot.
 - **Turned off by itself** - nothing is applied until you choose **Use at start-up...** again, and the Profiles page
