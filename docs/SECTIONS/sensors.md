@@ -11,7 +11,7 @@ Open it from **Menu -> Sensors / Cooling / Power -> item**, or use the **Sensors
 has sub-buttons: **Zero** (reset the Minimum / Maximum columns), **Status** ([Sensor status](#sensor-status)),
 **Cooling** ([Cooling status](#cooling-status-fans)), **Power** ([Power status](#power-status)) and **Hide**
 (hide unused sensors).
-Everything here is read only: SRS never changes a fan speed, a limit or a register.
+Everything here is read only: this page never changes a fan speed, a limit or a register (the one place SRS changes a fan is SRS Burner's Fan box, User Guide 9.23).
 Four items are only complete with root data from **srs-root** (Menu -> Run as root):
 [ASUS ATK/WMI info](#asus-atkwmi-info), [ASUS WMI ACPI methods](#asus-wmi-acpi-methods),
 [Super I/O LDNs](#super-io-ldns) and [SIO debug](#sio-debug).

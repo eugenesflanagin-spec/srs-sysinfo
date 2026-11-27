@@ -151,12 +151,13 @@ staged
 .B before
 the change started cannot be told from the one the card runs (the driver shows only its staged table), so the
 commit sends it along; close fan tools (LACT's fan control, for example) while changing a card's settings.
-While a fan curve change of SRS left fan curve points staged that it could not undo (see THE FAN), every voltage,
-clock or memory-clock change on that card is refused
+While a card is marked fan-staged (see THE FAN), every voltage, clock or memory-clock change on it is refused, and
+so is a power limit above the factory one (one at or below it still works)
 .RB ( fan-staged );
-"back to factory" still works and clears it, and a tuning session's automatic return first writes "r" in fan_curve
-(the card's own automatic fan) when the fan may be written and the table may be committed, else it waits and tries
-again like a return refused for a passing reason. The mark is kept in memory only: a restart of the service forgets it.
+"back to factory" still works and clears it. On a card marked because a fan curve change of SRS's did not finish, a
+tuning session's automatic return first writes "r" in fan_curve (the card's own automatic fan; logged) when the fan
+may be written and the table may be committed, else it waits and tries again like a return refused for a passing
+reason. The mark is kept in the state folder with the boot's id: a restart of the service keeps it, a reboot drops it.
 .PP
 Then it writes, one request at a time (one lock for the whole request), in this order: memory clock
 .RB ( "m 1 MHZ" ),
@@ -434,26 +435,38 @@ commands ("P T S" per point, "N", then
 .BR c ;
 .B r
 to put the card's own settings back), and never hwmon pwm1 or pwm1_enable (read-only on RDNA 4: the driver has no
-fixed fan speed there), fan_minimum_pwm, fan_target_temperature or the acoustic thresholds (writing those switches the
+fixed fan speed there; on RDNA 3 pwm1_enable is only read: when it is not 2, automatic \(em a fan program's fixed
+speed, or full speed \(em no curve is set,
+.BR other-service ),
+fan_minimum_pwm, fan_target_temperature or the acoustic thresholds (writing those switches the
 card back to its automatic mode). Every check of a change applies (agreement, limits file, tuning session, quiet wait,
 no other GPU service, the card's identity, checked again before every commit, a card that is asleep is not woken),
 and these, with no override:
 .IP \(bu 2
-LACT runs (/run/lactd.sock) or is set to start (a lactd.service link under /etc/systemd/system/*.wants):
+LACT runs (/run/lactd.sock, or a process whose name starts with lact in any case) or is set to start (a
+lactd.service link in a *.wants folder under /etc/systemd/system, /run/systemd/system or /usr/lib/systemd/system; a
+unit file merely installed does not count):
 .BR lact-fan .
-LACT controls the fan then; allow_lact_override does not change this.
+LACT controls the fan then; allow_lact_override does not change this (the voltage, clock and power gate still goes by
+the socket alone).
 .IP \(bu 2
-CoolerControl runs (a process whose name starts with coolercontrol: its daemon, helper or window) or is set to start
-(a coolercontrold.service link), or the process list cannot be read:
+CoolerControl runs (a process whose name starts with coolercontrol in any case: its daemon, helper or window) or is
+set to start (a coolercontrold.service link in one of those places), or the process list cannot be read:
 .BR other-service .
+.IP \(bu 2
+Both are checked again right before every commit: if one starts in the middle, nothing is committed and the service
+writes nothing more to the fan.
 .IP \(bu 2
 SRS's fan rules
 .RB ( fan-unsafe ):
 every point of the card's curve given, each inside the driver's range (OD_RANGE) and at least 15 %; temperatures
 rising, speeds never falling; every point on or above a line that is 15 % up to 40 C and rises straight to 100 % at
-85 C; the last point 100 % at 85 C or lower (from there up the fans run at full speed: the hard fallback lives in the
-curve the card's firmware runs, not in a watcher that stops with SRS). A zero-RPM stop temperature of 50 C or lower,
-inside the driver's range.
+85 C; the first point at 40 C or lower (or at the driver's lowest temperature when that is higher: what the firmware
+does below a curve's first point is not known); the last point 100 % at 85 C or lower (from there up the curve asks
+for full speed: the hard fallback lives in the curve the card's firmware runs, not in a watcher that stops with SRS).
+A zero-RPM stop temperature of 50 C or lower, inside the driver's range; zero RPM on without one keeps the card's
+own, which must then be known and 50 C or lower (a card without the stop temperature file cannot have zero RPM
+turned on). No curve while zero RPM is on with a stop temperature above 50 C or not known.
 .IP \(bu 2
 A curve's request carries fan_full_c, the temperature where it reaches 100 %, as the user typed it
 .RB ( not-confirmed
@@ -467,17 +480,33 @@ meanwhile
 The curve is written point by point, its staged file must show exactly those points, then
 .B c
 commits it; the power limit is read again (a commit can reset it) and written back if it moved; the curve is read
-back. If a curve did not reach the card as asked, the service writes
+back. Before the first point the card is marked fan-staged in the state folder (refused with
+.B state-unwritable
+when that cannot be written), so a service stopped in the middle still knows after a restart; the mark goes when the
+change ends with nothing left staged. If a curve did not reach the card as asked, the service writes
 .B r
-in fan_curve (the card's own automatic fan control, committed with the table) when the table may be committed. When
-even that cannot be written (the card went to sleep or was reset in the middle, or another program's value is in the
-table), it stages the earlier points back where it can and, unless that left a curve inside the rules, marks the card
+in fan_curve (the card's own automatic fan control, committed with the table; the power limit is checked again
+after it) when the table may be committed. When even that cannot be written (the card went to sleep or was reset in
+the middle, or another program's value is in the table), it stages the earlier points back where it can (not once
+LACT or CoolerControl run) and the card stays
 .BR fan-staged :
-every other commit on it is refused until gpu_reset_fan or gpu_reset_defaults works. The mark is kept in memory only:
-a restart of the service forgets it (the driver keeps its staged table until the PC restarts).
-The fan is not part of a tuning session's start values or its automatic return, nor of the start-up profile; "back
-to factory" (gpu_reset_defaults) puts the card's own fan settings back too. The driver does not say whether the
+every voltage, clock or memory-clock change on it, and every power limit above the factory one, is refused until a
+successful "r" (gpu_reset_fan, gpu_reset_defaults) or a whole curve inside the rules that reads back as committed. The
+mark is kept in the state folder (fan-staged, with the boot's id): a restart of the service keeps it; a reboot drops
+it (and the driver's staged table with it); a record that cannot be trusted marks every card. At its start the
+service also reads each awake card's fan curve once (a card asleep then: at its first change; never woken): a curve
+outside SRS's rules (not the all-zero curve RDNA 3 shows before one is set) marks it too, in its own words \(em the
+service cannot tell a curve another program set from points left staged. (A curve LACT set that is outside the rules
+therefore marks the card at every start of the service; while LACT runs gpu_reset_fan is refused, so only
+gpu_reset_defaults clears it then.)
+The fan is not part of a tuning session's start values or its automatic return, nor of the start-up profile \(em
+except that on a card marked by an unfinished change of SRS's the automatic return first writes "r" in fan_curve;
+"back to factory" (gpu_reset_defaults) puts the card's own fan settings back too. gpu_reset_fan works also when the
+curve file cannot be read as amdgpu prints it ("r" takes no numbers). The driver does not say whether the
 card's firmware runs the curve or its own automatic control; the service does not claim either.
+.PP
+Not yet: tested on a made-up card only. SRS has never changed a real card's fan, and the real system service's write
+access to the three fan files is not checked yet. Other cards (RDNA 3 too) may have bugs \(em please report them.
 .SH THE RESET WATCH
 The service learns of GPU resets from the kernel's own device events (uevents, received on a netlink socket of the
 kernel's group): in Linux 7.4, after amdgpu has recovered a card from a reset of one ring (queue), a soft reset of
@@ -655,7 +684,7 @@ None of them takes
 .B lact-fan
 (LACT runs or is set to start),
 .B fan-unsafe
-(outside SRS's fan rules),
+(outside SRS's fan rules, also zero RPM on above 50 C),
 .B not-confirmed
 (fan_full_c is not the curve's full-speed temperature),
 .B unsupported
@@ -663,7 +692,9 @@ None of them takes
 .B fan-staged
 (see THE FAN);
 .B other-service
-also when CoolerControl runs or is set to start.
+also when CoolerControl runs or is set to start, or (a curve) when hwmon pwm1_enable is not automatic;
+.B state-unwritable
+also when the fan-staged mark cannot be written.
 .PP
 At most 8 connections are served at once, at most 4 of one user; a connection with no request for 10
 seconds is closed. If every connection being served hangs in one answer for 10 seconds, the service stops
@@ -820,6 +851,9 @@ boot's id (0600, written by the service only).
 .I /var/lib/srs-burnerd/tuned
 the start-up profile, and the note that the service changed a card in this boot (with the clean stop at shutdown),
 for the start-up profile's unclean-shutdown guard (0600; see THE START-UP PROFILE).
+.TP
+.I /var/lib/srs-burnerd/fan-staged
+the cards marked fan-staged in this boot, with the boot's id (0600; see THE FAN); removed when no card is marked.
 .TP
 .I /run/srs-burnerd.sock
 the socket.

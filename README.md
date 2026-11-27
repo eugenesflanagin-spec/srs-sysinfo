@@ -283,8 +283,9 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     and GNOME and a real GPU reset are still to be checked.
     **New in 3.0: the fan** (Try a setting's *Fan* box; `burner fan ...`) - the card's OverDrive fan curve and
     zero RPM, set only through `srs-burnerd` and only inside SRS's fan rules (every point at least 15 %, on or above
-    a line rising to 100 % at 85 C, full speed from the last point at 85 C or lower; a zero-RPM stop temperature of
-    50 C or lower), after a large warning and the typed full-speed temperature. **Never while LACT or CoolerControl
+    a line rising to 100 % at 85 C, the first point at 40 C or lower, the last point 100 % at 85 C or lower - from
+    there up the curve asks for full speed; a zero-RPM stop temperature of 50 C or lower), after a large warning and
+    the typed full-speed temperature. **Never while LACT or CoolerControl
     runs or is set to start** (no "test anyway" for the fan); never the fan speed file `pwm1`. **A fan curve that is
     too slow can overheat the card; at your own risk, and warranty may not cover it.** **New in 3.0: the live strip**
     (under every page of the tab; `burner live`, read only) - clock, voltage, temperatures, power, fan and what limits
@@ -292,7 +293,8 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     csv RUN` for a search's steps). **New in 3.0: launch options** (Profiles > *Launch options...*; `burner
     launch-options NAME`) - the text to paste into a game's launch options so a profile is on the card while the game
     runs (`burner profile apply NAME --until-exit --yes -- %command%`); SRS never edits Steam's or a launcher's files.
-    All three were tested on a made-up card only; SRS has never changed a real card's fan.
+    All three were tested on a made-up card only; SRS has never changed a real card's fan, and how a real card's
+    firmware follows a curve between and above its points is not checked yet.
   - **NVIDIA CUDA toolkit (optional)** - SRS explains what it is for, asks once before the first
     CUDA run when its runtime compiler (NVRTC) is missing (Install / Not now / Don't ask again),
     and offers it any time under **Options -> NVIDIA CUDA toolkit for GPU tests...** or

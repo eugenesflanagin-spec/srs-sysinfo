@@ -142,17 +142,22 @@ available, and SRS Burner (GPU Tuning) shows the card's values but changes nothi
 .PP
 \fBSRS Burner's fan, live strip and launch options\fR (3.0). Try a setting has a \fBFan\fR box: the card's
 OverDrive fan curve, zero RPM and the fan now, with \fBFan curve...\fR (a large warning, every point inside SRS's
-fan rules - at least 15 %, on or above a line rising to 100 % at 85 C, full speed from the last point at 85 C or
-lower - and the full\-speed temperature typed before Set can be pressed; Cancel is the default), \fBFans may stop
-when cool...\fR and \fBFans back to automatic...\fR, all sent through \fBsrs\-burnerd\fR(8). \fBA fan curve that is
-too slow can overheat the card.\fR The buttons are greyed, with the reason, while LACT or CoolerControl runs or is
-set to start. The Limits box sits below the settings. Under every page of the tab a \fBlive strip\fR shows the card's
-clock, voltage, temperatures, power, fan and what limits it now (limited by: power, current, temperature, other,
-nothing, or not reported), read once a second while the tab is on screen and never waking a card that is asleep;
-its fold draws the voltage against the clock, keeps and compares sample sets and exports CSV. The Profiles page's
+fan rules - at least 15 %, on or above a line rising to 100 % at 85 C, the first point at 40 C or lower, the
+last point 100 % at 85 C or lower (from there up the curve asks for full speed) - and the full\-speed temperature
+typed before Set can be pressed; Cancel is the default), \fBFans may stop when cool...\fR (the stop temperature 50 C
+or lower: a card whose own is higher gets 50, ticked) and \fBFans back to automatic...\fR, all sent through
+\fBsrs\-burnerd\fR(8). \fBA fan curve that is too slow can overheat the card.\fR The buttons are greyed, with the
+reason, while LACT or CoolerControl runs or is set to start (an open CoolerControl window counts); only Fan curve...
+is greyed while zero RPM is on above 50 C or a fan program holds the fan at a fixed speed. The Limits box sits below
+the settings. Under every page of the tab a \fBlive strip\fR shows the card's clock, voltage, temperatures, power, fan
+and what limits it now (limited by: power, current, temperature, other, nothing, or not reported), read once a second
+while the tab is on screen (only the chosen card, only its sensors; a card that may sleep - no screen on it, power
+control "auto" - only every few seconds, "paused so the card can sleep"; nothing while the window is minimised, where
+the desktop says so) and never waking a card that is asleep; its fold draws the voltage against the clock, keeps and compares sample sets and exports CSV. The Profiles page's
 \fBLaunch options...\fR shows the text to paste into a game's launch options (\fBsysreport\-search burner profile
 apply\fR 'NAME' \fB\-\-until\-exit \-\-yes \-\-\fR %command%); it never edits Steam's or a launcher's files.
-The live strip, the chart, the CSV and the launch options only read. Tested on a made-up card only.
+The live strip, the chart, the CSV and the launch options only read. Tested on a made-up card only: SRS has never
+changed a real card's fan. Other cards (RDNA 3 too) may have bugs \(em please report them.
 .SH OPTIONS
 .TP
 .BI \-\-gui\-open= PANEL

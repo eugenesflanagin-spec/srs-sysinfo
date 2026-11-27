@@ -942,7 +942,7 @@ second.
 and that the GPU works at full load; an unstable GPU overclock or undervolt can crash the PC or
 the display driver under that load. The work is cut into pieces of about 25 ms of GPU time, one at
 a time, each waited for with a 5 s watchdog, so the desktop stays usable. A lost or stuck GPU ends
-the run cleanly with the results so far. Stop ends it at once. SRS never changes clocks, voltages
+the run cleanly with the results so far. Stop ends it at once. This benchmark never changes clocks, voltages
 or fans. Vulkan overlay layers (such as MangoHud) are kept out of the run.
 
 **Healthy / typical values.** Not measured by SRS on a real GPU yet (only on the software
@@ -1127,11 +1127,15 @@ with*; applied on top of other values it counts as not checked, and then it cann
 (`burner launch-options NAME`: the profile on the card while the game runs, then back; SRS only shows the text and
 never edits Steam's or a launcher's files). **Try a setting** also has a **Fan** box (3.0; `burner fan ...`): the
 card's OverDrive fan curve and zero RPM, set only inside SRS's fan rules (every point at least 15 %, on or above a
-line rising to 100 % at 85 C, full speed from the last point at 85 C or lower), with a large warning and the typed
-full-speed temperature, and **never while LACT or CoolerControl runs or is set to start**. Under every page a **live
-strip** (3.0, read only; `burner live`) shows the card's clock, voltage, temperatures, power, fan and what limits it
-now (*limited by*: power, current, temperature, other, nothing, or not reported), with a voltage / clock chart, kept
-sample sets to compare, and a CSV export (`burner csv RUN` for a search's steps).)
+line rising to 100 % at 85 C, the first point at 40 C or lower, the last point 100 % at 85 C or lower - from there up
+the curve asks for full speed; a zero-RPM stop temperature of 50 C or lower, and no curve while zero RPM is on above
+it), with a large warning and the typed full-speed temperature, and **never while LACT or CoolerControl runs or is
+set to start**. How a real card's firmware follows a curve between and above its points has not been checked on a
+real card yet (tested on a made-up card only). Under every page a **live strip** (3.0, read only; `burner live`)
+shows the chosen card's clock, voltage, temperatures, power, fan and what limits it now (*limited by*: power,
+current, temperature, other, nothing, or not reported) - only that card's sensors, and a card that may sleep only
+every few seconds so that it can - with a voltage / clock chart, kept sample sets to compare, and a CSV export
+(`burner csv RUN` for a search's steps).)
 
 Open it: **Benchmarks & Stress -> SRS Burner (GPU Tuning) -> Report** (the tab right after Stress & Burnin; it opens
 on Try a setting), Menu -> Benchmarks & Stress -> **SRS Burner (GPU Tuning)...**, `srs-gui --gui-open=gputune`, or on
@@ -1221,6 +1225,11 @@ that differ follow. SRS never writes LACT's file, so LACT or somebody else chang
 | "NVIDIA cards have no settings SRS can read by itself." | NVIDIA support in SRS's GPU service comes in a later version |
 | "... holds a value this request does not set and that is outside SRS's limits ..." (`foreign-value`) | The driver's commit sends its whole table of staged values to the card, not only yours, so SRS commits nothing while another value in it is outside its limits - for example LACT's -121 mV, below the -110 mV floor. Change that value too in the same request (for example a voltage offset of -110 mV or higher), or use back to factory settings. A power limit alone still works (it needs no commit) |
 | "... the card's OverDrive fan settings differ from the start of this change ..." (`foreign-value`) | Another program (a fan tool, LACT's fan control) changed one of the card's fan settings while SRS was writing; the driver's commit would have sent it to the card, so SRS did not commit and put its own values back. The answer names the setting with its old and new value. Close the fan tool and try again. A fan setting that cannot be read is refused the same way |
+| "LACT is running or set to start with the PC: LACT controls this card's fan ..." (`lact-fan`) | SRS never changes the fan while LACT runs or is set to start - also not with *Test anyway*. Change the fan in LACT, or stop LACT's service and turn it off at start-up first (that also ends LACT's own settings for the card) |
+| "CoolerControl is running or set to start ..." (`other-service`) | CoolerControl (its service, or its open window) can drive the same fan. Leave the fan to it, or quit it and turn its service off (that also ends its control of your other fans). The same code for Tux Burner's service, CoreCtrl's helper, and - for a fan curve - a fan program holding an RDNA 3 card's fan at a fixed speed (hwmon `pwm1_enable` not automatic) |
+| "SRS does not set this fan curve ..." / "SRS does not set this ..." (`fan-unsafe`) | The curve or the zero-RPM setting breaks one of SRS's fan rules (a safe minimum speed at every temperature, the first point at 40 C or lower, full speed at 85 C or lower, a zero-RPM stop temperature of 50 C or lower - also the card's own when zero RPM is turned on), or zero RPM is on above 50 C while a curve is asked for. The answer names the rule; nothing was changed |
+| "the fan curve was not confirmed ..." (`not-confirmed`) | The typed full-speed temperature does not match the curve. Type the temperature where the curve reaches 100 % |
+| "a fan curve change of SRS did not finish on this card ..." / "the fan curve this card's driver shows is outside SRS's fan rules ..." (`fan-staged`) | Fan curve points may wait in the driver, and a commit would send them: SRS commits no voltage or clock change on this card, and no power limit above the factory one, until *Fans back to automatic* or *Go back to factory settings*. A restart of the service keeps this; a restart of the PC clears it |
 | "The driver had moved the power limit anyway ..." | The driver refused the new power limit but had already set the card's own firmware limit on the way. SRS read it again, wrote the earlier power limit back and says what the card reads now |
 | "... below the card's lowest memory clock ..." | The highest memory clock asked for is below the card's lowest one (the `0:` line under `OD_MCLK`). The driver would refuse it, but only after keeping it in its staged table, so SRS does not send it |
 | "another user's tuning session is open on this card ..." (`session-active`) | A window or a search of another user is changing this card; only it may change it now |
@@ -1359,7 +1368,7 @@ comparison only (GPU Burnin builds, times and queues exactly as in 2.5):
 undervolt warning). HIP, CUDA and OpenCL start their runtimes only after that Yes. Work is cut
 into short pieces, each with a watchdog. A GPU that hangs or stops answering ends the run: no later
 back end touches that GPU again, and the tests that did not run say **not run** (the line under the
-table says why). Stop works. SRS never changes clocks, voltages or fans.
+table says why). Stop works. This benchmark never changes clocks, voltages or fans.
 
 **Healthy / typical values.** Measured by the author on one real card only. First for CUDA through
 ZLUDA: a Radeon RX 9070 XT with ZLUDA (preview build, no NVRTC), 2026-10-29 - own-kernel FP32 matrix multiply 5377 GFLOPS, cuBLAS FP32 16392, cuBLAS FP16 77046, own-kernel FP64 860; cuBLAS FP64
@@ -1780,7 +1789,7 @@ undervolt is stable. Use at your own risk: the first Start asks you to agree to 
   either is set above 100, SRS asks once: "Stop limits over 100 °C: at your own risk" - above 100 °C
   many processors and graphics cards are already at or near their own maximum (often 89-110 °C), they
   slow themselves down, and with poor cooling, worn thermal paste or an overclock a fault becomes more
-  likely; the chip's own protection stays on and SRS never changes clocks, voltages or fans. **Yes, I
+  likely; the chip's own protection stays on and this test never changes clocks, voltages or fans. **Yes, I
   accept the risk** is remembered (`Accepted High Temperature Limits` in `SRSDEF.ini`); **No** puts
   both limits back to 100. A limit over 100 in `SRSDEF.ini` without that yes loads as 100. On the
   command line `burn` and `gpu-burn` refuse a `--limit` over 100 unless `--accept-high-limit` is given.

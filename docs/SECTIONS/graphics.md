@@ -736,7 +736,7 @@ In text reports (not the GUI) an **OverDrive table** follows: the raw contents o
 
 | Fan-control software | `running: lactd` (or `coolercontrold`, `corectrl`, `fancontrol`, ...) when one of the known fan-control programs is running, else `none found running (driver / firmware fan curve)`. |
 
-A note says SRS only reads and never writes fan or PWM settings. Rows appear only if the driver offers the matching file.
+A note says this page only reads and never writes fan or PWM settings; the one place SRS changes a fan is SRS Burner's Fan box (User Guide 9.23). Rows appear only if the driver offers the matching file.
 
 **Healthy / typical values.** On the author's PC at the desktop: 551 RPM, target 551 RPM, range 0 - 3200 RPM, PWM 38 / 255 (15 %). Many cards stop their fans completely (0 RPM, "zero-RPM mode") below about 50-60 °C; that is normal.
 

@@ -2993,7 +2993,7 @@ lists each column's version.
 end at the defaults) and that the GPU works at full load; an unstable GPU overclock or undervolt
 can crash the PC under that load. ROCm / HIP, CUDA and OpenCL start only after your Yes. The work
 is cut into short pieces, a GPU that fails ends its column cleanly, Stop ends the run at once, and
-SRS never changes clocks, voltages or fans. The result is saved to
+this benchmark never changes clocks, voltages or fans. The result is saved to
 `~/.cache/srs/bench-gpucompare.txt` and added to the [Benchmark History](#910-benchmark-history).
 HIP, CUDA on NVIDIA and OpenCL were not run on real hardware by the author (CUDA through ZLUDA was,
 on one card) - see the note at the start of this chapter.
@@ -3163,7 +3163,8 @@ present and on). If you are not sure what a method does, do not run it.
 ### 9.23 SRS Burner (GPU Tuning)
 
 **In plain words:** one tab for your graphics card's **tuning settings** - how much voltage is taken off, how much
-speed is added, the top memory speed and the most watts it may draw. It has seven views:
+speed is added, the top memory speed and the most watts it may draw. It has seven views, and two things that are on
+one or on every one of them (the Fan box and the live strip):
 
 - **Try a setting** (where the tab opens; new in 3.0): change one or more of these settings and go back again -
   **at your own risk**, after a one-time agreement, with a warning for every change. Nothing changes until you press
@@ -3183,7 +3184,7 @@ speed is added, the top memory speed and the most watts it may draw. It has seve
   below the fastest. It changes only the memory clock. **It can crash the PC, memory clocked too fast can give
   wrong data without any message, and overclocking the memory can void the warranty.**
 - **The fan** (on Try a setting, new in 3.0): the card's fan curve and whether the fans may stop when it is cool -
-  inside SRS's safety rules, with a large warning, and **never while LACT or CoolerControl runs**.
+  inside SRS's safety rules, with a large warning, and **never while LACT or CoolerControl runs or is set to start**.
 - **The live strip** (under every page, new in 3.0): the card's clock, voltage, temperatures, power, fan and **what
   holds it back now** ("limited by"), with a voltage / clock chart and a CSV export. It only reads.
 - **Profiles** (new in 3.0): named sets of values for your card - from a search result, from the card's values, or
@@ -3197,9 +3198,9 @@ speed is added, the top memory speed and the most watts it may draw. It has seve
 again against every safety limit and only then writes it. An orange **MODIFIED FROM STOCK** bar tells you whenever
 the card is not at its factory settings - whoever changed it.
 
-> **GPU tuning is at your own risk.** Changing a card's voltage, clocks or power limit can freeze the screen,
+> **GPU tuning is at your own risk.** Changing a card's voltage, clocks, power limit or fan curve can freeze the screen,
 > crash programs and games, restart the PC and lose unsaved work; results of calculations can be wrong without
-> any error message. A raised power limit, or any setting that makes the card draw more power or run hotter, can
+> any error message. A raised power limit, a fan curve that is too slow, or any setting that makes the card draw more power or run hotter, can
 > **overheat or permanently damage the graphics card, its power cables and connectors, and the power supply**.
 > The maker of your card may refuse warranty for damage caused by running it outside its factory settings. SRS
 > is free software with **no warranty** (GNU GPL version 3, sections 15 and 16): you decide, and you alone are
@@ -3403,7 +3404,11 @@ checks before it sends anything, so most refusals come before a request is even 
 | *The GPU service's changes are locked* (`no-agreement`) | The administrator has not accepted the agreement for the service: `pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1` (1 = the agreement's version) |
 | *Outside what the card's driver accepts* (`out-of-range`) | The value is outside the driver's own range for this card |
 | *Below SRS's undervolt floor* / *above SRS's clock ceiling* (`below-floor`, `above-ceiling`) | Moving a limit needs the administrator password and a strong warning (below) |
-| *Another GPU tuning program is running* (`other-service`) | Tux Burner's service or CoreCtrl's helper; two programs must not change one card |
+| *Another GPU tuning program is running* (`other-service`) | Tux Burner's service or CoreCtrl's helper; two programs must not change one card. For a fan change also CoolerControl (running, its window open, or set to start), or a fan program that holds an RDNA 3 card's fan at a fixed speed (hwmon `pwm1_enable` not automatic) |
+| *LACT controls this card's fan* (`lact-fan`) | LACT runs or is set to start: SRS never changes the fan then, also not with *Test anyway*. Change the fan in LACT, or see *If LACT or CoolerControl own the fan* below |
+| *SRS does not set this fan curve / zero RPM* (`fan-unsafe`) | It breaks one of SRS's fan rules (below), or zero RPM would be on with a stop temperature above 50 C or not known. Nothing was changed; the answer names the rule |
+| *The fan curve was not confirmed* (`not-confirmed`) | The typed full-speed temperature does not match the curve. Type the temperature where the curve reaches 100 % |
+| *A fan curve change did not finish* (`fan-staged`) | Fan curve points may wait in the driver; a commit would send them, so SRS commits no voltage or clock change (and no power limit above factory) on this card. Use *Fans back to automatic* or *Go back to factory settings*. Also shown when the curve the driver shows is outside SRS's fan rules |
 | *Another change is still in progress* (`busy`) | Try again in a moment |
 | *Another tuning session is open on this card* (`session-active`) | Another SRS window (or a search) is changing this card; only it may change it now. Change it there, or close it. Right after a window crashed, wait until its start values are back (about 35 s; longer while the service cannot write them - at most 1 hour) |
 | *The tuning session is being given up* (`session-returning`) | A window stopped answering; the service is about to put its start values back (or waits until it can: LACT runs, the card sleeps, a GPU reset). Wait for it; `burner status` says what it waits for |
@@ -3428,6 +3433,9 @@ voltage in your change - and power-limit changes still work. The power slider al
 card's maximum): there is no more.
 
 ![A card tuned with LACT: -121 mV is outside SRS's limits, the power limit at the card's maximum](images/burner-lact.png)
+
+(The Fan box there is greyed because that made-up card has no fan files; the Fan box greyed because LACT runs is shown
+under *The fan* below.)
 
 **From the command line.** `sysreport-search burner apply --voltage-offset -80` prints the same warning, checks
 the change the service's way first, and asks on the terminal (type `yes`). Past a rated limit it asks you to type
@@ -4269,9 +4277,10 @@ On the command line: `burner profile list`, `show`, `save NAME --from-card`, `sa
 
 **In plain words:** the **Fan** box shows the card's **fan curve** - at which temperature the fans run how fast -
 whether the fans may **stop when the card is cool** (zero RPM), and how fast they spin now. Three buttons change
-it: **Fan curve...**, **Fans may stop when cool...** and **Fans back to automatic...**. SRS keeps every curve inside
-its own safety rules, so a curve can never leave the card without cooling. **SRS never touches the fan while LACT or
-CoolerControl runs or is set to start** - they may drive the same fan.
+it: **Fan curve...**, **Fans may stop when cool...** and **Fans back to automatic...**. SRS only sets curves that
+keep its own safety rules, which are made so that a card is not left without cooling. How a real card's firmware
+follows a curve between and above its points has not been checked on a real card yet. **SRS never touches the fan
+while LACT or CoolerControl runs or is set to start** - they may drive the same fan.
 
 ![The Fan box on Try a setting (made-up card)](images/burner-fan.png)
 
@@ -4294,51 +4303,81 @@ CoolerControl runs or is set to start** - they may drive the same fan.
 2. Each **point** is a hotspot temperature and a fan speed. The dialog starts from the curve the card's file shows now when that
    keeps SRS's rules, else from a curve SRS suggests. Change the numbers; the line under them says at once whether
    SRS would set the curve, and if not, which rule it breaks.
-3. Type the temperature from which the fans run at **full speed** (the curve's first 100 % point, for example `80`).
+3. Type the temperature from which the curve asks for **full speed** (the curve's first 100 % point, for example `80`).
    Only then can you press **Set this fan curve**. SRS's GPU service checks everything again and writes all the
    points, then commits them; it reads the curve back.
 
 ![The fan curve dialog: the large warning, the points, the typed full-speed temperature (Cancel is the default)](images/burner-fan-curve.png)
 
-**SRS's fan rules** (the GPU service refuses a curve that breaks one, code `fan-unsafe`):
+**SRS's fan rules** (the GPU service refuses a change that breaks one, code `fan-unsafe`):
 
 | Rule | Why |
 |---|---|
 | Every point at least **15 %** (and inside the driver's range) | A safe minimum (15 % is also the lowest the driver allowed on the one card this was read from) |
 | Every point **on or above a line** that is 15 % up to 40 C and rises straight to **100 % at 85 C** | A curve can never be "quiet until it is too late": at 60 C at least 53 %, at 70 C at least 72 % |
-| The **last point is 100 % at 85 C or lower** | The hard fallback: from there up the fans run at full speed. It lives in the curve the card's firmware runs, so it keeps working even if SRS is closed |
+| The **first point at 40 C or lower** (or at the driver's lowest temperature, when that is higher) | What a card's firmware does below a curve's first point is not known, so the curve itself covers the card from idle up |
+| The **last point is 100 % at 85 C or lower** | The hard fallback: from there up the curve asks for full speed. It lives in the curve the card's firmware runs, not in SRS |
 | Temperatures rise from point to point, speeds never fall | Hotter never means slower |
 | Every point of the card's curve is given (five on current cards) | No half curve is ever sent |
-| A zero-RPM stop temperature of **50 C or lower** (inside the driver's range) | The fans never stay off while the card is warm |
+| A zero-RPM stop temperature of **50 C or lower** (inside the driver's range) - also the card's own one when zero RPM is turned on without a new one | The fans never stay off while the card is warm. A card that shows no stop temperature (or whose file cannot be read) cannot have zero RPM turned on; off always works |
+| **No curve while zero RPM is on** with a stop temperature above 50 C, or one that is not known | The fans could stand still while the curve asks for its safe minimum. Turn zero RPM off, or set its stop temperature to 50 C or lower, first |
 
 **Fans may stop when cool...** turns zero RPM on or off (when on, the fans stand still while the card is cooler than
 the stop temperature and start again when it gets warmer: quiet when the card has little to do, warmer then), and
-can set the stop temperature. **Fans back to automatic...** puts the card's own fan curve and zero-RPM setting back
-(the values the driver started with). Both show their short warning first; Cancel is the default.
+can set the stop temperature. When the card's own stop temperature is above 50 C (another program may have set it),
+the dialog ticks *Set the stop temperature* and shows 50, and says so: that number goes with "on". **Fans back to
+automatic...** puts the card's own fan curve and zero-RPM setting back (the values the driver started with). Both
+show their short warning first; Cancel is the default.
 
 *If it does not work.* The buttons are greyed, with the reason beside them, when: **LACT runs or is set to start
 with the PC** (LACT controls the fan then; there is no *Test anyway* for the fan), **CoolerControl runs or is set to
-start** (it can drive the same fan), the card's driver offers no OverDrive fan curve (amdgpu has one on RDNA 3 and
-RDNA 4 cards), the card is asleep, or SRS's GPU service cannot change anything now (as for every change). The GPU
+start** (it can drive the same fan; also an open CoolerControl window counts), the card's driver offers no OverDrive
+fan curve (amdgpu has one on RDNA 3 and RDNA 4 cards), the card is asleep, or SRS's GPU service cannot change
+anything now (as for every change). Only **Fan curve...** is greyed ("Fan curve is greyed: ...") while zero RPM is on
+above 50 C, or when a fan program holds an RDNA 3 card's fan at a fixed speed (hwmon `pwm1_enable` is not 2,
+automatic: the card's firmware does not follow a curve then; SRS only reads that file, never writes it). The GPU
 service also refuses a fan change while another program left a value outside SRS's limits in the card's table
 (`foreign-value`; a fan change is committed with the driver's whole table), or when the curve was not confirmed with
-the typed temperature (`not-confirmed`). If a curve does not reach the card as asked, the service puts the card's
-own automatic fan control back; when even that is not possible (the card went to sleep or was reset in the middle),
-it puts the earlier points back where it can and **commits nothing else on that card** (`fan-staged`) until you use
-*Fans back to automatic* or *Go back to factory settings*. A tuning session's automatic return puts the card's own
-automatic fan back first, by itself, as soon as the card is awake and its table may be committed (it waits and tries
-again meanwhile). The mark is kept by the running service only: a restart of the service forgets it.
+the typed temperature (`not-confirmed`). It checks LACT and CoolerControl again right before every commit: if one
+of them starts in the middle, nothing is committed and SRS writes nothing more to the fan. If a curve does not reach
+the card as asked, the service puts the card's own automatic fan control back; when even that is not possible (the
+card went to sleep or was reset in the middle), it puts the earlier points back where it can and **commits no
+voltage or clock change on that card, and no power limit above the factory one** (`fan-staged`; a power limit at or
+below it still works) until you use *Fans back to automatic* or *Go back to factory settings*. The service keeps
+this mark in its own folder, so a restart of the service keeps it; a restart of the PC clears it (and the driver's
+staged values with it). When the service starts it also looks at each card's fan curve once: a curve outside SRS's
+fan rules marks the card the same way (the service cannot tell a curve another program set from points left
+staged), until *Fans back to automatic* or *Go back to factory settings*. On a card marked because a change of
+SRS's did not finish, a tuning session's automatic return first puts the card's own automatic fan back, by itself,
+as soon as the card is awake, LACT and CoolerControl do not run and its table may be committed (it waits and tries
+again meanwhile).
+
+*If LACT or CoolerControl own the fan.* If LACT sets your card's fan, or CoolerControl runs on your PC, the Fan box
+stays greyed. That is intended: leave the fan to that program and set the curve there. Only if you want SRS to set
+it instead: stop that program and turn it off at start-up (`sudo systemctl disable --now lactd.service` or
+`sudo systemctl disable --now coolercontrold.service`) and close CoolerControl's window. Be aware that this also
+ends everything else that program did - LACT's own voltage, clock and fan settings for the card, CoolerControl's
+control of your CPU and case fans. There is no *Test anyway* for the fan. SRS counts LACT as running when its
+socket is there or a program whose name starts with "lact" runs, and as set to start when a link to its service is
+in a `*.wants` folder under `/etc/systemd/system`, `/run/systemd/system` or `/usr/lib/systemd/system`; the same for
+CoolerControl (any program whose name starts with "coolercontrol"). A service file that is merely installed does not
+count.
+
+![The Fan box greyed because LACT runs (made-up card)](images/burner-fan-lact.png)
 
 *Good to know.*
 
-- **Go back to how it was and the tuning session's automatic return do not change the fan**; *Go back to factory
-  settings* does. Profiles, the start-up profile and Save for LACT carry no fan settings.
+- **Go back to how it was and the tuning session's automatic return do not change the fan** - with one exception: on
+  a card marked `fan-staged` (a fan curve change of SRS's that did not finish), the automatic return first puts the
+  card's own automatic fan back, because it could not commit anything otherwise. *Go back to factory settings*
+  puts the card's own fan settings back too. Profiles, the start-up profile and Save for LACT carry no fan settings.
 - The driver shows the curve's points, but **not whether the card's firmware runs that curve or its own automatic
   control** - SRS says what the file shows and nothing more. The orange *MODIFIED FROM STOCK* bar does not judge the
   fan.
 - SRS writes only three of the card's fan files (the curve, zero RPM and its stop temperature) and **never** the
-  fan speed file `pwm1` (on current AMD cards it is read-only for every program) or the "minimum fan speed" and
-  "target temperature" settings (writing them switches the card back to its automatic mode).
+  fan speed file `pwm1` (on RDNA 4 cards, the RX 9000 series, it is read-only for every program) or `pwm1_enable`,
+  nor the "minimum fan speed" and "target temperature" settings (writing them switches the card back to its
+  automatic mode).
 - The curve is on the **hotspot** temperature, as the card measures it.
 
 On the command line: `burner fan status`, `burner fan curve 35:30,47:34,60:58,72:81,85:100 --confirm fan=85`,
@@ -4352,44 +4391,54 @@ On the command line: `burner fan status`, `burner fan curve 35:30,47:34,60:58,72
 | Fan curve points | the card's curve (or SRS's suggestion) | Temperature (C) and speed (%) of every point, inside the driver's range and SRS's rules |
 | Full-speed temperature | - | Typed to confirm: the curve's first 100 % point |
 | Fans may stop when cool | as the card has it | Zero RPM on or off |
-| Stop temperature | as the card has it | 50 C or lower, inside the driver's range (30 to 80 C on an RX 9070 XT) |
+| Stop temperature | as the card has it (50 when the card's own is higher) | 50 C or lower, inside the driver's range (30 to 80 C on an RX 9070 XT) |
 
 **The live strip, "limited by", the chart and the CSV** (new in 3.0; read only).
 
-**In plain words:** a line under every page of the tab shows the card **now** - clock, voltage, hotspot / edge /
-memory temperature, power, fan speed - and **what holds the card back** right now. A fold under it draws the voltage
-against the clock, keeps sets of these readings to compare, and saves them as a CSV file. None of it changes the
-card.
+**In plain words:** a line under every page of the tab shows the card **now** - clock, voltage, hotspot (edge on a
+card without one) and memory temperature, power, fan speed - and **what holds the card back** right now. A fold
+under it draws the voltage against the clock, keeps sets of these readings to compare, and saves them as a CSV
+file. None of it changes the card.
 
-![The live strip and its chart fold (made-up card)](images/burner-live.png)
+![The live strip and its chart fold: live samples and a kept set (made-up card)](images/burner-live.png)
 
-- **The live strip** reads the card's files once a second while the tab is on screen. A card that is asleep is not
-  read (and not woken): the strip says so.
+- **The live strip** reads the chosen card's sensor files once a second while the tab is on screen - that card
+  only, and only its sensors (no other card, not its OverDrive table). A card that is asleep is not read (and not
+  woken): the strip says so. Every reading keeps an awake card from going to sleep for a few seconds, so a card that
+  **may sleep** (its power control is "auto" and no screen is connected to it, as a second card or a laptop's
+  graphics card often is) is read only every few seconds - its sleep delay plus one second - and the strip says
+  *Now: paused so the card can sleep (no screen on it): read once every N s* in between; once it sleeps it is not
+  read at all. Nothing is read while the tab is not on screen, or while the window is minimised where the desktop
+  tells programs so (X11 does; Wayland does not tell a program that it is minimised). A reading that a sensor
+  cannot mean (a broken value) is not shown.
 - **Limited by** is what the card's firmware reports in its metrics file: **power** (a power limit), **current**,
   **temperature** (also a hot power stage), **other** (the firmware's own reasons), or **nothing holds it back**.
-  When the card does not report it (no metrics file, a layout SRS does not know, or one without that field) the
-  strip says **not reported** - never "nothing". It answers "would more watts even help?". Hold the mouse over the
-  line for the firmware's own names (for example `PPT0, TEMP_HOTSPOT`).
-- **The chart** (*Voltage and clock chart...*): one dot per second, the core clock across, the GPU voltage up. The
+  When the card does not report it (no metrics file, a layout SRS does not know, one without that field, or one
+  whose size does not match what it says) the strip says **not reported** - never "nothing". It answers "would more
+  watts even help?". Hold the mouse over the line for the firmware's own names (for example `PPT0, TEMP_HOTSPOT`).
+- **The chart** (*Voltage and clock chart...*): one dot per reading, the core clock across, the GPU voltage up. The
   driver shows no voltage / clock curve of AMD cards, so this is the card's own behaviour under the load it had.
   **Keep these samples as...** saves this window's readings under a name, as a new file of yours
   (`~/.local/share/srs/burner-samples/NAME.csv`); **Compare with** draws a kept set in orange beside the live dots -
-  for example before and after an undervolt, under the same load.
+  for example before and after an undervolt, under the same load. Only a plain file is read back as a set.
 - **Export CSV...** saves this window's readings (time, clock, voltage, temperatures, power, fan, limited by) into a
   new file you choose. A file that exists is never written over, and a text that a spreadsheet would read as a
-  formula is written so that it stays text. A search's steps go to CSV on the command line: `burner csv RUN`.
+  formula (starting with `=`, `+`, `-`, `@`, a tab or a line break) is written so that it stays text. A search's
+  steps go to CSV on the command line: `burner csv RUN`; a run record that is not whole is refused before anything
+  is written.
 
-![The live strip alone](images/burner-live-strip.png)
+![The live strip alone (the fold closed)](images/burner-live-strip.png)
 
 On the command line: `burner live [--seconds N] [--interval-ms MS] [--csv FILE]` and `burner csv RUN [--out FILE]`
-([CLI reference](CLI-REFERENCE.md#burner-live-burner-csv---live-values-limited-by-and-csv-30)).
+([CLI reference](CLI-REFERENCE.md#burner-live-burner-csv---live-values-limited-by-and-csv-30)). Both end with exit
+code 2 when the file or standard output cannot be written (a full disk, for example).
 
 *Options (live strip and CSV).*
 
 | Option | Default | What |
 |---|---|---|
 | Compare with | (none) | A sample set kept earlier |
-| `burner live --seconds N` / `--interval-ms MS` | 1 s / 1000 ms | How long, and how often (100 ms to 60 s) |
+| `burner live --seconds N` / `--interval-ms MS` | 1 s / 1000 ms | How long, and how often (100 ms to 60 s; a card that may sleep: at most every sleep delay + 1 s) |
 | `burner live --csv FILE` / `burner csv RUN --out FILE` | - / standard output | A new file (never written over); `-` = standard output |
 
 **Launch options** (new in 3.0). **Launch options...** on the Profiles page shows the text to put into a game's
@@ -4406,29 +4455,49 @@ launcher's files - you paste it yourself.
 
 What the line does: it applies the profile exactly as `burner profile apply` does (the same checks) in a tuning
 session of its own, starts the game, keeps the session open while the game runs, and when the game ends puts back
-what the card had before. If SRS stops unexpectedly, SRS's GPU service puts that back by itself after its quiet
+what the card had before. If the line itself is killed, SRS's GPU service puts that back by itself after its quiet
 wait. **The game always starts:** when the profile cannot be applied - LACT runs, a value is past a rated limit
 (that needs the typed number, which a launch line cannot give), the agreement is missing, the service is not there -
-the game runs on the card's present values and the reason goes to the game's log (standard error). The game's own
-exit code is passed on. A profile name SRS cannot quote safely (a quote, `;` or `$`, or one starting with `-` or `.`)
-is refused. From an AppImage the line starts the AppImage itself.
+the game runs on the card's present values and the reason is printed on standard error (it lands in the game's
+log). Everything the line prints goes to standard error, so the game's own output stays its own. The game's own
+exit code is passed on. A signal sent to the line alone (Steam stopping the game) is passed on to the game; Ctrl-C
+in a terminal reaches the game once. A profile whose name starts with `-` or `.` cannot be used in a launch line
+(other unsafe characters cannot be in a profile name at all). From an AppImage the line starts the AppImage itself
+(only when SRS runs from inside that AppImage); a path that is not a plain word is put in single quotes, so a
+folder such as `R&D (x)` works - only a path with a single quote, a `%` or a control character is refused.
+
+*Good to know (launch options).*
+
+- **A launcher that starts the real game and ends at once** ends the session at once too: the card goes back to
+  how it was while the real game still runs. Put the line in front of the game's own program, or use a wrapper
+  that waits for the game.
+- **A second game while the first runs** gets *NOT applied* (one tuning session at a time): it runs on the first
+  game's values until the first game ends, then on the card's values from before.
+- **After the game ends** the line can wait up to the quiet wait plus 60 s for the card to be put back, so Steam may
+  show the game as running a little longer.
+- **If SRS's GPU service is gone while the game runs**, the card may still run the profile when the game ends: when
+  the service runs again within 10 minutes it puts the card back after its quiet wait; later it does not. Check
+  with `burner status`, and use `burner restore start` to put back how it was.
 
 Command line: `burner launch-options NAME` prints the same text, and `burner profile apply NAME --until-exit --yes --
 COMMAND...` is the line itself ([CLI reference](CLI-REFERENCE.md#burner-launch-options---the-launch-option-helper-30)).
 **Not tried with a real Steam yet** (only with a shell): if the game does not start, remove the launch options.
 
 **Not in this build yet:** NVIDIA changes. They come in a later 3.0 build. GPU Burnin's VRAM pattern load is not in
-the Stress & Burnin window yet either (command line and the VRAM search only). A fixed fan speed is not offered: on
-current AMD cards the driver takes no fixed speed, only a curve.
+the Stress & Burnin window yet either (command line and the VRAM search only). (A fixed fan speed is not offered and
+not planned: on RDNA 4 cards, the RX 9000 series, the driver takes no fixed speed, only a curve.)
 
-**Glossary for this page:** *agreement*, *autostart entry*, *CoolerControl*, *fan curve*, *fan rules*, *fan-staged*, *full-speed temperature*, *launch options*, *limited by*, *live strip*, *sample set*, *zero RPM*, *badge (modified from stock)*, *bandwidth (video
-memory)*, *bandwidth probe*, *ceiling*, *checked / not checked*, *checked with*, *closing check*, *EDC*, *factory
-power limit*, *final check*, *Find best VRAM speed*, *floor*, *hotspot temperature*, *how it was*, *LACT gate*, *LACT
-fingerprint*, *limits file*, *marker*, *memory clock*, *memory error counters*, *memory-counters-unclear*, *minimum
-gain*, *no verdict*, *partial suggestion*, *pause at the suggested cap*, *probe copies*, *profile*, *quiet wait*, *rated limit*, *read-back*, *reset watch*, *run record /
-result record*, *safety margin*, *Save for LACT*, *search*, *speed drop*, *staged change*, *start values*, *start-up profile*,
-*step*, *step that never finished*, *suggested cap*, *suggested floor*, *tier*, *tuning session*, *typed confirmation*, *unclean
-shutdown*, *VRAM pattern*, *vram-incomplete*, *work per watt*, *write order*, *srs-burnerd* - see the [Glossary](GLOSSARY.md).
+**Glossary for this page:** *agreement*, *autostart entry*, *badge (modified from stock)*, *bandwidth (video memory)*,
+*bandwidth probe*, *ceiling*, *checked / not checked*, *checked with*, *closing check*, *CoolerControl*, *EDC*,
+*factory power limit*, *fan curve*, *fan rules*, *fan-staged*, *final check*, *Find best VRAM speed*, *floor*,
+*full-speed temperature*, *hotspot temperature*, *how it was*, *LACT fingerprint*, *LACT gate*, *launch options*,
+*limited by*, *limits file*, *live strip*, *marker*, *memory clock*, *memory error counters*,
+*memory-counters-unclear*, *minimum gain*, *no verdict*, *partial suggestion*, *pause at the suggested cap*, *probe
+copies*, *profile*, *quiet wait*, *rated limit*, *read-back*, *reset watch*, *run record / result record*, *safety
+margin*, *sample set*, *Save for LACT*, *search*, *speed drop*, *srs-burnerd*, *staged change*, *start values*,
+*start-up profile*, *step*, *step that never finished*, *suggested cap*, *suggested floor*, *tier*, *tuning session*,
+*typed confirmation*, *unclean shutdown*, *VRAM pattern*, *vram-incomplete*, *work per watt*, *write order*, *zero
+RPM* - see the [Glossary](GLOSSARY.md).
 
 **Tested on made-up cards and one real card read-only.** I built and tested this page and the service with
 made-up system files, a made-up amdgpu driver that behaves like the real one and records every write, a test
@@ -4467,8 +4536,11 @@ made-up LACT and CoolerControl, a launch line run by a shell with a stand-in gam
 display. **No real card's fan was ever changed** - on my own PC LACT and CoolerControl both run, so SRS refuses
 every fan change there as it is. Still to be checked on a real card: that the GPU service may write the fan files
 under its real system service, how the firmware follows a curve between and beyond its points, the zero-RPM stop
-temperature on a real card, *limited by* on a loaded card, RDNA 3 cards' fan files, and a real Steam starting a
-launch line.
+temperature on a real card, *limited by* on a loaded card, RDNA 3 cards' fan files, that a laptop's graphics card
+really falls asleep with the live strip on screen, and a real Steam starting a launch line. Also good to know: a
+curve LACT set that is outside SRS's fan rules marks the card `fan-staged` at every start of the GPU service, and
+while LACT runs *Fans back to automatic* is refused, so only *Go back to factory settings* clears it then (SRS
+rather refuses than sends a curve it cannot check).
 
 ## 10. Options
 
@@ -4755,8 +4827,9 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 | `~/.local/share/srs/burner-results/` | The result records of searches that found a suggestion (the card, the value, whether and how it was checked); **Import a search result...** makes a profile of one. |
 | `~/.config/srs/gpu-profiles/` | SRS Burner's **profiles** (3.0, [9.23](#923-srs-burner-gpu-tuning)): one `NAME.json` each (0600, folder 0700). |
 | `~/.local/share/srs/lact-export/` | Files written by **Save for LACT...**: a LACT profile each, for you to add to LACT yourself. LACT's own file is never written. |
+| `~/.local/share/srs/burner-samples/` | The sample sets kept with **Keep these samples as...** in the SRS Burner tab's chart (3.0): one `NAME.csv` each, new files only. A CSV made with **Export CSV...** goes where you choose. |
 | `~/.config/autostart/srs-burner-startup.desktop` | Only while a **start-up profile** is chosen: asks SRS's GPU service after login to apply it (once per boot). Removed by Stop using at start-up. |
-| `/var/lib/srs-burnerd/boot-profile`, `/var/lib/srs-burnerd/tuned` | Kept by SRS's GPU service (root's only): the start-up profile, and the note that SRS changed a card in this boot (with the clean stop at shutdown) for its unclean-shutdown guard. `srs-burnerd --remove` deletes them. |
+| `/var/lib/srs-burnerd/boot-profile`, `/var/lib/srs-burnerd/tuned`, `/var/lib/srs-burnerd/fan-staged` | Kept by SRS's GPU service (root's only): the start-up profile, the note that SRS changed a card in this boot (with the clean stop at shutdown) for its unclean-shutdown guard, and the cards marked `fan-staged` in this boot. `srs-burnerd --remove` deletes them. |
 | `~/.config/plasma-workspace/env/disabled/`, `~/.config/autostart-scripts/disabled/` | Plasma login scripts and autostart scripts turned off in Startup Apps (moved, never deleted). |
 | `~/.config/srs/lineups/*.srslineup` | Your own tab lineups ([6.7](#67-arranging-the-tabs-and-lineups)), the same format as Export lineup. |
 | `~/.cache/srs/empty-items.txt` | The items that had nothing to show on this PC at the last check (hidden from the tabs and lists). Made only by Options -> **Check now** or **Check daily** ([10](#10-options)); delete it to show those items again. |
@@ -5024,7 +5097,8 @@ post. Or save only the items you need: `sysreport-search '-save=[processors][sen
 - **Your data** (optional). Look before you delete: `~/.local/share/srs/lact-backups/` holds the
   copies of LACT's settings file that SRS kept before its changes, `~/.local/share/srs/power.db` is
   the Power & Cost history, `~/.local/state/srs` holds the searches' records, `~/.config/srs/gpu-profiles`
-  your SRS Burner profiles and `~/.local/share/srs/lact-export` the files Save for LACT wrote. Copy anything you
+  your SRS Burner profiles, `~/.local/share/srs/lact-export` the files Save for LACT wrote and
+  `~/.local/share/srs/burner-samples` the sample sets you kept for the chart. Copy anything you
   want to keep, then:
   `rm -r ~/.config/srs ~/.cache/srs ~/.local/state/srs ~/.local/share/srs ~/sysreports` and
   `rm -f ~/.config/autostart/srs-gui.desktop ~/.config/autostart/srs-burner-startup.desktop`
