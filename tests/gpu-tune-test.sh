@@ -206,7 +206,7 @@ jsok "$TMP/s1.json" '"tux_burner" not in d' "JSON: no tux_burner part any more"
 
 echo "== the other cards"
 T status --all >"$TMP/all" 2>&1
-has "$TMP/all" "NVIDIA cards are read and changed only through SRS's GPU service" "NVIDIA: says so (only through the GPU service, never loaded by the window or the command line)"; has "$TMP/all" "UNTESTED" "NVIDIA: untested, said"
+has "$TMP/all" "NVIDIA cards are tuned only through SRS's GPU service" "NVIDIA: says so (tuned only through the GPU service)"; has "$TMP/all" "For tuning, SRS's window and command line never load NVML" "  ... for tuning the window and the command line never load NVML (the Big Top reads through it, said)"; has "$TMP/all" "UNTESTED" "NVIDIA: untested, said"
 has "$TMP/all" "older OverDrive table" "an older AMD card: not supported yet"
 has "$TMP/all" "Tuning this kind of card is not supported yet" "another vendor: not supported yet"
 T status --all --json >"$TMP/all.json" 2>&1
@@ -348,7 +348,7 @@ echo "== the [gpu-tuning] item (what the tab shows)"
 "$BIN" '-save=[gpu-tuning]=STDOUT' >"$TMP/item" 2>&1
 has "$TMP/item" "SRS Burner (GPU Tuning) - status" "the item renders"
 has "$TMP/item" "Made-Up Radeon RX Test" "with the AMD card"
-has "$TMP/item" "NVIDIA cards are read and changed only through SRS's GPU service" "and every other card"
+has "$TMP/item" "NVIDIA cards are tuned only through SRS's GPU service" "and every other card"
 "$BIN" --list 2>/dev/null | grep -q "^gpu-tuning" && ok "listed by --list" || bad "not in --list"
 
 echo "== command line"

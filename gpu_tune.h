@@ -88,7 +88,7 @@ typedef struct {
     /* NVIDIA (3.0; UNTESTED on real cards): only from SRS's GPU service (its gpu_capabilities "nvidia" block): SRS's
        window and command line never load NVIDIA's libraries themselves. The power limit goes into cap_* above */
     int nv;                         /* 1 = the service reads this card through NVML; -1 = it cannot (nv_why); 0 = not known */
-    char nv_why[320], nv_name[64];
+    char nv_why[300], nv_name[64];   /* (as long as the service's own reason can be) */
     int nv_core, nv_r_core[2];      /* the core clock offset (MHz) and NVML's range */
     int nv_mem, nv_r_mem[2];        /* the memory clock offset (MHz) and NVML's range */
     int nv_clk[2];                  /* the lowest and highest supported core clock (a clock lock stays inside) */
