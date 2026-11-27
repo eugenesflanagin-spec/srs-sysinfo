@@ -4817,10 +4817,8 @@ shown here in this version.
   - see [5.4](#54-what-srs-root-reads-since-24-and-the-opt-ins). It has nothing to do with these pages.)
 - The VRM page's text is never kept: it is drawn after OK and wiped when you leave the page. It is not part of the
   tab's Report, Copy or Save Report.
-- Minimising the window or switching to another desktop does not close the page, so it is not meant to count as a
-  new visit (not tested under a desktop's window manager). If SRS is set to go to the tray when minimised, minimising
-  hides it, and showing it again is a new visit with the warning. Hiding SRS to the tray, another tab or another page
-  always is.
+- Minimising the window or switching to another desktop is not meant to count as a new visit (not tested under a
+  desktop's window manager). Hiding SRS to the tray, another tab or another page always is.
 - The sensors the page does read (the board's, through drivers such as `asus-ec-sensors`) are values the board's
   controller chip has already measured; chips on an I2C bus are left alone (see *Not read* above). That the kernel's
   files for the card's firmware version and IP list do not touch the card when it is awake is an assumption from how

@@ -13,11 +13,12 @@
 # (srs_glib_check), and the windows that close a tab, end the window under the warning, use the keys or open a second set
 # of pages run with G_DEBUG=fatal-criticals (the use-after-free at every close of the tab aborts there); the warning's OK
 # is greyed for 2 s and never the default (a click, Enter, Space and keypad Enter before and after: nothing happens; OK
-# then works; real Escape closes it unshown); the menu entry goes to the tab it raised (a second set of pages in another
+# then works; the Escape key closes it unshown - keys as GdkEvents through gtk_main_do_event, not real X input); the menu entry goes to the tab it raised (a second set of pages in another
 # window stays put); "burner expert off" in a terminal (the same file write) is noticed by the open window; the expert
 # pages are not read while they are off; Enter in the I ACCEPT field never cancels; the warning fits a 1024 x 600 screen.
-# (Minimising under a real window manager was tried with openbox and xdotool and left out: SRS's own "minimise to the
-# tray" handling withdrew the window, and xdotool's restore bypasses GTK, so the run proved nothing either way.)
+# (Minimising under a real window manager was tried with openbox and xdotool and left out: openbox withdrew SRS's main
+# window (its WM_STATE was gone) while GTK still had the page shown with one warning; why is not established, and
+# xdotool's restore maps the window behind GTK's back, so the run proved nothing either way.)
 #
 #   tests/burner-expert-gui-test.sh SRS-GUI [SYSREPORT-SEARCH]
 #
@@ -335,7 +336,7 @@ for k in 9 10; do sect "$L" $k; done | grep -c "the dialog is still up" | grep -
 sect "$L" 11 >"$TMP/k11"; has "$TMP/k11" "  text vrm: 0 bytes" "  ... the page not drawn yet"
 sect "$L" 13 >"$TMP/k13"; has "$TMP/k13" "body=shown veil=hidden ack=1" "a click on OK once it can be pressed: the page"; has "$TMP/k13" "  warnings: 1" "  ... one warning"
 has "$TMP/k13" "VRM sensor: VRM ?tage?" "  ... the label that was not UTF-8 shown as '?' (no GTK warning: see the standard error check)"
-sect "$L" 17 >"$TMP/k17"; has "$TMP/k17" "  visible: tune" "the real Escape key on the next warning: the page is not shown"; has "$TMP/k17" "  text vrm: 0 bytes" "  ... nothing drawn"
+sect "$L" 17 >"$TMP/k17"; has "$TMP/k17" "  visible: tune" "the Escape key (a key event) on the next warning: the page is not shown"; has "$TMP/k17" "  text vrm: 0 bytes" "  ... nothing drawn"
 i2c_check "$TMP/strace-keys.txt" "the keys"
 ex_fixture "$R" "$HOME"
 
