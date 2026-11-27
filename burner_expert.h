@@ -81,9 +81,9 @@ int  be_dri_name_pci(const char *text, char *pci, size_t n);
 #define BE_MAXCARDS 8
 #define BE_MAXBUS 4
 #define BE_MAXSENS 24
-enum { BE_FACT_NONE = 0,          /* not a card SRS has facts for */
+enum { BE_FACT_NONE = 0,          /* an AMD card SRS has no checked facts for */
        BE_FACT_RDNA4,             /* SMU 14.0.2 / 14.0.3: the firmware closes the path (linux-firmware 20251125 on) */
-       BE_FACT_RDNA3,             /* SMU 13.0.0 / 13.0.7: SRS has no checked facts */
+       BE_FACT_RDNA4_KICKER,      /* the same block, but the "kicker" file, which did not get the November 2025 change */
        BE_FACT_NOT_AMD };         /* NVIDIA, Intel, other: SRS has no facts, sends nothing either way */
 typedef struct {
     char card[16], pci[16], driver[24];
@@ -136,6 +136,7 @@ typedef struct {
     int ncards;
     be_clk_card c[BE_MAXCARDS];
     int rootdata;                 /* srs-root's list was there */
+    int rootdata_old;             /* ... and it is older than this start of the PC (a kernel installed since may differ) */
     char rootdata_date[64];       /* when it was collected (collected.txt), "" = not known */
     int debugfs;                  /* 1 = the debug folder could be read now, 0 = not (root only), -1 = not there */
 } be_clk;

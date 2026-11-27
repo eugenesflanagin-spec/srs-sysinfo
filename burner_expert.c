@@ -29,9 +29,9 @@ static const struct { const char *head, *text; } be_warn[] = {
           "volts into the low voltage a chip runs on: on the graphics card for the GPU and its memory, on the motherboard for "
           "the processor. A small controller chip steers those stages and measures how much current flows through them." },
     { "What SRS does on this page.", "It only looks. It reads what the Linux kernel already shows about the card, its "
-          "firmware and the sensors, and explains what that means. SRS never talks to the VRM controller: it sends nothing "
-          "over I2C or SMBus (the small wires the controller listens on), it opens no I2C device, it loads no kernel module, "
-          "and it changes nothing. There is no button here that changes anything." },
+          "firmware and the sensors, and explains what that means. SRS never talks to the VRM controller: this page sends "
+          "nothing over I2C or SMBus (the small wires the controller listens on), opens no I2C device, loads no kernel "
+          "module, and changes nothing. There is no button here that changes anything." },
     { "Why other tools that do talk to it are dangerous.", "Some tools and scripts send commands to the VRM controller to "
           "change its settings - for example to make it report less current than really flows, so that the card's power "
           "and current limits no longer work. The card, its power cables and connectors, and the power supply can then "
@@ -260,19 +260,20 @@ int be_dri_name_pci(const char *text, char *pci, size_t n)
 
 /* ------------------------------------------------------------------ the fact table */
 /* chip families by PCI device id (AMD): public device ids of the kernel's amdgpu driver and the PCI ids list */
+/* (names as the PCI ids list, pci-ids.ucw.cz, gives them; checked against hwdata's pci.ids of 2026) */
 static const struct { unsigned dev; const char *name; } be_fam[] = {
-    { 0x7550, "Radeon RX 9070 series (Navi 48, RDNA 4)" }, { 0x7551, "Radeon AI PRO R9700 / RX 9070 series (Navi 48, RDNA 4)" },
-    { 0x7590, "Radeon RX 9060 series (Navi 44, RDNA 4)" },
-    { 0x744c, "Radeon RX 7900 series (Navi 31, RDNA 3)" }, { 0x744b, "Radeon RX 7900 GRE (Navi 31, RDNA 3)" },
-    { 0x7448, "Radeon PRO W7900 (Navi 31, RDNA 3)" }, { 0x747e, "Radeon RX 7800 / 7700 series (Navi 32, RDNA 3)" },
+    { 0x7550, "Radeon RX 9070 / 9070 XT / 9070 GRE (Navi 48, RDNA 4)" }, { 0x7551, "Radeon AI PRO R9700 (Navi 48, RDNA 4)" },
+    { 0x7590, "Radeon RX 9050 / 9060 XT (Navi 44, RDNA 4)" },
+    { 0x744c, "Radeon RX 7900 XT / 7900 XTX / 7900 GRE (Navi 31, RDNA 3)" }, { 0x744b, "Radeon Pro W7900D (Navi 31, RDNA 3)" },
+    { 0x7448, "Radeon Pro W7900 (Navi 31, RDNA 3)" }, { 0x747e, "Radeon RX 7700 XT / 7800 XT (Navi 32, RDNA 3)" },
     { 0x7480, "Radeon RX 7600 series (Navi 33, RDNA 3)" }, { 0, NULL }
 };
 
 static int fact_of(const be_card *c)
 {
     if (strcmp(c->vendor_s, "amd")) return BE_FACT_NOT_AMD;
-    if (c->ip[0] == 14 && c->ip[1] == 0 && (c->ip[2] == 2 || c->ip[2] == 3)) return BE_FACT_RDNA4;
-    if (c->ip[0] == 13 && c->ip[1] == 0 && (c->ip[2] == 0 || c->ip[2] == 7 || c->ip[2] == 10)) return BE_FACT_RDNA3;
+    if (c->ip[0] == 14 && c->ip[1] == 0 && (c->ip[2] == 2 || c->ip[2] == 3))
+        return strstr(c->fw_name, "_kicker") ? BE_FACT_RDNA4_KICKER : BE_FACT_RDNA4;
     return BE_FACT_NONE;
 }
 
@@ -285,18 +286,21 @@ const char *be_fact_text(const be_card *c)
                "and smu_14_0_2.bin were changed in November 2025 (linux-firmware commits b8ee4087 and 4a2eda3f, in the "
                "packages from 20251125 on) so that the firmware no longer passes this traffic on. It was reported as a "
                "bug (the amdgpu bug tracker, issue 4735), undone, and put back on 2025-12-01 with the words \"it turns out "
-               "this was intended behavior\". fpsflow's public notes for RDNA 4 expect MPS MP2868A regulator controllers on "
-               "these cards and say that a small number of board designs use other controllers, without naming them. "
-               "Which controller YOUR card has is not known to SRS: finding out would mean asking the chip over I2C, "
-               "which SRS never does.";
-    case BE_FACT_RDNA3:
-        return "SRS has no checked facts about this generation's (RDNA 3) firmware and its regulator chips: no public "
-               "source it could check says whether the firmware passes I2C traffic to them. SRS sends nothing either way.";
+               "this was intended behavior\". The report and the commits name smu_14_0_3.bin (RX 9070 series cards); "
+               "smu_14_0_2.bin got the same update, which was not separately confirmed. fpsflow's public notes for RDNA 4 "
+               "expect MPS MP2868A regulator controllers on these cards and say that a small number of board designs use "
+               "other controllers, without naming them. Which controller YOUR card has is not known to SRS: finding out "
+               "would mean asking the chip over I2C, which SRS never does.";
+    case BE_FACT_RDNA4_KICKER:
+        return "This card uses the \"kicker\" variant of its firmware file (smu_14_0_3_kicker.bin; the amdgpu driver picks it "
+               "for a few device and revision pairs). That file did not get the November 2025 change that closed the path to "
+               "the regulator chips in smu_14_0_3.bin (linux-firmware's history); SRS has no checked facts about its later "
+               "versions. So SRS does not know whether the path is closed on this card. It sends nothing either way.";
     case BE_FACT_NOT_AMD:
         return "SRS has no facts about this card's regulator chips. It sends nothing to them either way.";
     default:
-        return "This AMD card is not one SRS has facts for (only RDNA 4 and RDNA 3 cards are in SRS's list). It sends "
-               "nothing to the card's regulator chips either way.";
+        return "SRS has no checked facts about this card's firmware and its regulator chips (its facts cover RDNA 4 cards "
+               "with the firmware blocks 14.0.2 and 14.0.3). It sends nothing to the card's regulator chips either way.";
     }
 }
 
@@ -557,9 +561,21 @@ void be_clk_read(const char *root, const char *home, be_clk *k)
         txt = slurp(p, 65536);
     }
     if (txt) {
+        char *stt;
         k->rootdata = 1;
         snprintf(p, sizeof p, "%s/.cache/srs/root/collected.txt", home);
         line_of(p, k->rootdata_date, sizeof k->rootdata_date);
+        /* older than this start of the PC (/proc/stat btime)? A kernel installed since then may differ */
+        snprintf(p, sizeof p, "%s/.cache/srs/root/dri-debugfs.txt", home);
+        if (!stat(p, &st)) {
+            snprintf(dbg, sizeof dbg, "%s/proc/stat", root);
+            if ((stt = slurp(dbg, 65536))) {
+                const char *bt = strstr(stt, "\nbtime ");
+                long long b = bt ? atoll(bt + 7) : 0;
+                if (b > 0 && (long long)st.st_mtime < b) k->rootdata_old = 1;
+                free(stt);
+            }
+        }
         for (i = 0; i < k->ncards; i++) {
             be_clk_card *c = &k->c[i];
             int a = 0, b = 0;
@@ -722,7 +738,7 @@ void be_vrm_json(FILE *f, const be_vrm *v, int expert_on)
         fputs(",\"firmware_found\":", f); if (c->fw_file[0]) js(f, c->fw_file); else fputs("null", f);
         fputs(",\"firmware_date\":", f); if (c->fw_date[0]) js(f, c->fw_date); else fputs("null", f);
         fprintf(f, ",\"firmware_after_nov_2025\":%s", c->fw_after == 1 ? "true" : c->fw_after == 0 ? "false" : "null");
-        fprintf(f, ",\"facts\":\"%s\",\"fact_text\":", c->fact == BE_FACT_RDNA4 ? "rdna4" : c->fact == BE_FACT_RDNA3 ? "rdna3" :
+        fprintf(f, ",\"facts\":\"%s\",\"fact_text\":", c->fact == BE_FACT_RDNA4 ? "rdna4" : c->fact == BE_FACT_RDNA4_KICKER ? "rdna4-kicker" :
                 c->fact == BE_FACT_NOT_AMD ? "not-amd" : "none");
         js(f, be_fact_text(c));
         fputs(",\"firmware_i2c_buses\":[", f);
@@ -749,8 +765,8 @@ void be_clk_json(FILE *f, const be_clk *k)
 {
     int i;
     fputs("{\"page\":\"clock-limits\",\"read_only\":true,\"kernel\":", f); js(f, k->kernel);
-    fprintf(f, ",\"debug_folder\":\"%s\",\"root_data\":%s,\"root_data_date\":", k->debugfs == 1 ? "readable" : k->debugfs == 0 ? "root only" : "not there",
-            k->rootdata ? "true" : "false");
+    fprintf(f, ",\"debug_folder\":\"%s\",\"root_data\":%s,\"root_data_before_this_boot\":%s,\"root_data_date\":",
+            k->debugfs == 1 ? "readable" : k->debugfs == 0 ? "root only" : "not there", k->rootdata ? "true" : "false", k->rootdata_old ? "true" : "false");
     if (k->rootdata_date[0]) js(f, k->rootdata_date); else fputs("null", f);
     fputs(",\"cards\":[", f);
     for (i = 0; i < k->ncards; i++) {

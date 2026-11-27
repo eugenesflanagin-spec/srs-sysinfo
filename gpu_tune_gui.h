@@ -59,6 +59,8 @@ void gtune_expert_disable(void);
 int  gtune_expert_go(const char *page);
 /* the first row's switcher: the expert pages' empty buttons are hidden (call after gtk_stack_switcher_set_stack) */
 void gtune_expert_switcher(GtkWidget *switcher);
+/* tests: the window's menu handler, so a test script can activate the menu entry "gputune-vrm" exactly as the menu does */
+void gtune_expert_menu_hook(void (*fn)(const char *tool));
 /* w (a menu entry) is shown only while the expert pages are on */
 void gtune_expert_track(GtkWidget *w);
 #endif

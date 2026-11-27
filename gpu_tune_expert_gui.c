@@ -336,12 +336,23 @@ void gtune_expert_track(GtkWidget *w)
     g_signal_connect_swapped(w, "destroy", G_CALLBACK(g_ptr_array_remove), g_tracked);
 }
 
+/* the stack (the tab) goes: its "destroy" handlers run before its pages are taken away, so every handler that holds E
+   is disconnected first (the stack's page switch, the pages' map / unmap, the row's buttons) - nothing can call into E
+   while the tab is taken apart. E itself is freed now, or when its warning has ended */
 static void on_destroy(GtkWidget *w, gpointer d)
 {
     ex *E = d;
+    int i;
     (void)w;
-    if (g_ex) g_ptr_array_remove(g_ex, E);
+    if (E->dead) return;
     E->dead = 1;
+    if (g_ex) g_ptr_array_remove(g_ex, E);
+    g_signal_handlers_disconnect_by_data(E->stack, E);
+    for (i = 0; i < XP_N; i++) {
+        g_signal_handlers_disconnect_by_data(E->page[i], E);
+        g_signal_handlers_disconnect_by_data(E->b[i], E);
+    }
+    if (g_tlog) { fprintf(g_tlog, "tab: its expert pages are gone\n"); fflush(g_tlog); }
     if (!E->pending) g_free(E);   /* else when its warning has ended */
 }
 
@@ -405,7 +416,7 @@ GtkWidget *gtune_expert_new(GtkWidget *stack)
     gtk_widget_set_no_show_all(E->row, TRUE);
     gtk_widget_set_visible(E->row, gtune_expert_on());
     g_signal_connect(stack, "notify::visible-child-name", G_CALLBACK(on_child), E);
-    g_signal_connect(E->row, "destroy", G_CALLBACK(on_destroy), E);
+    g_signal_connect(stack, "destroy", G_CALLBACK(on_destroy), E);
     if (!g_ex) g_ex = g_ptr_array_new();
     g_ptr_array_add(g_ex, E);
     script_start(E);
@@ -424,6 +435,9 @@ void gtune_expert_switcher(GtkWidget *ss)
     g_list_free(l);
     if (g_ex && g_ex->len) ((ex *)g_ptr_array_index(g_ex, g_ex->len - 1))->switcher = ss;
 }
+
+static void (*g_menu_hook)(const char *tool);
+void gtune_expert_menu_hook(void (*fn)(const char *tool)) { g_menu_hook = fn; }
 
 int gtune_expert_go(const char *page)
 {
@@ -630,8 +644,8 @@ static gboolean script_tick(gpointer d)
 {
     ex *E;
     char *l, cmd[32] = "", a1[300] = "", a2[300] = "";
-    if (!g_ts || !g_ex || !g_ex->len) return G_SOURCE_CONTINUE;
-    E = g_ptr_array_index(g_ex, g_ex->len - 1);
+    if (!g_ts) return G_SOURCE_CONTINUE;
+    E = g_ex && g_ex->len ? g_ptr_array_index(g_ex, g_ex->len - 1) : NULL;   /* NULL: no SRS Burner tab now */
     (void)d;
     if (g_tbusy) return G_SOURCE_CONTINUE;
     if (!(l = g_ts[g_tl])) { fprintf(g_tlog, "script: end\n"); fflush(g_tlog); exit(0); }
@@ -647,7 +661,27 @@ static gboolean script_tick(gpointer d)
         return G_SOURCE_CONTINUE;
     }
     fprintf(g_tlog, "> %s\n", l);
+    if (!E && strcmp(cmd, "menu-entry") && strcmp(cmd, "dialog") && strcmp(cmd, "press-ok") && strcmp(cmd, "quit") && strcmp(cmd, "menu-items")) {
+        fprintf(g_tlog, "state: no SRS Burner tab\n");
+        fflush(g_tlog);
+        return G_SOURCE_CONTINUE;
+    }
     if (!strcmp(cmd, "dump")) tdump(E);
+    else if (!strcmp(cmd, "menu-entry")) {   /* the menu entry itself: the same function its "activate" calls (on_menu_tool) */
+        char t[64];
+        snprintf(t, sizeof t, "gputune-%s", a1);
+        if (!g_menu_hook) fprintf(g_tlog, "menu-entry: no menu\n");
+        else { g_menu_hook(t); fprintf(g_tlog, "menu-entry: activated %s\n", t); }
+    } else if (!strcmp(cmd, "menu-items")) {   /* the menu entries shown only while the expert pages are on */
+        guint i;
+        int shown = 0;
+        for (i = 0; g_tracked && i < g_tracked->len; i++) shown += gtk_widget_get_visible(g_ptr_array_index(g_tracked, i));
+        fprintf(g_tlog, "menu-items: %u, %d shown\n", g_tracked ? g_tracked->len : 0, shown);
+    } else if (!strcmp(cmd, "close-tab")) {   /* the tab closed (Ctrl+W does the same: its page destroyed) */
+        GtkWidget *w = E->stack;
+        while (w && !GTK_IS_NOTEBOOK(gtk_widget_get_parent(w))) w = gtk_widget_get_parent(w);
+        if (!w) fprintf(g_tlog, "close-tab: no notebook\n"); else gtk_widget_destroy(w);
+    }
     else if (!strcmp(cmd, "dialog")) tdialog();
     else if (!strcmp(cmd, "go")) gtk_stack_set_visible_child_name(GTK_STACK(E->stack), a1);      /* as any code (Find, --gui-open) would */
     else if (!strcmp(cmd, "row")) {                                                               /* a click on the second row */

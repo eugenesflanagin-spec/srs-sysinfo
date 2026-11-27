@@ -49,7 +49,7 @@ void be_vrm_render(srs_out *o, const be_vrm *v)
     int i, k;
     so_tabs(o, tabs, 2);
     so_head(o, "Power stages (VRM) - detection only");
-    para(o, C_GREEN, 1, NULL, "This page only reads. SRS sends no I2C or SMBus traffic, opens no I2C device, loads no kernel module "
+    para(o, C_GREEN, 1, NULL, "This page only reads. It sends no I2C or SMBus traffic, opens no I2C device, loads no kernel module "
                               "and changes nothing: nothing on this page writes anywhere.");
     if (!v->ncards) { so_kv(o, "Graphics cards", C_GRAY, "none found (nothing under /sys/class/drm with a PCI device)"); so_par(o); }
     for (i = 0; i < v->ncards; i++) {
@@ -91,16 +91,21 @@ void be_vrm_render(srs_out *o, const be_vrm *v)
         }
         so_kv(o, "Regulator controller", C_GRAY, "not known to SRS (finding out would mean asking the chip, which SRS never does)");
         if (c->fact == BE_FACT_RDNA4) {
+            static const char caveat[] = " A file's date is when it was packaged or copied, not how old the firmware inside it is, "
+                                         "and the copy the kernel loaded at start-up may be another one (for example from the "
+                                         "initramfs). SRS cannot confirm it without asking the chip, which it never does.";
             if (c->fw_after == 1)
-                snprintf(b, sizeof b, "On this card generation the GPU firmware has closed the path to the regulator chips since late 2025, "
-                                      "and your firmware file is dated %s, after that change. As far as the public sources say, no program "
-                                      "can reach the regulator chips through this card's driver on this system.", c->fw_date);
+                snprintf(b, sizeof b, "On this card generation the GPU firmware has closed the path to the regulator chips since late 2025. "
+                                      "Your firmware file is dated %s, after that change, which suggests that the firmware on this "
+                                      "system has the change too: then no program can reach the regulator chips through this card's "
+                                      "driver.%s", c->fw_date, caveat);
             else if (c->fw_after == 0)
                 snprintf(b, sizeof b, "Your firmware file is dated %s, before the November 2025 change. SRS does not test whether the "
-                                      "path is open - that would mean talking to the chips - and it never does.", c->fw_date);
+                                      "path is open - that would mean talking to the chips - and it never does.%s", c->fw_date, caveat);
             else
                 snprintf(b, sizeof b, "SRS could not find the firmware file to date it. On firmware from late 2025 on, the path to the "
-                                      "regulator chips is closed.");
+                                      "regulator chips is closed. SRS cannot confirm which firmware runs without asking the chip, which "
+                                      "it never does.");
             para(o, C_ORANGE, 0, "In plain words:", b);
         }
         para(o, C_GRAY, 0, "What is known:", be_fact_text(c));
@@ -156,8 +161,9 @@ void be_clk_render(srs_out *o, const be_clk *k)
     so_kv(o, "Debug folder", k->debugfs == 1 ? C_VALUE : C_GRAY, k->debugfs == 1 ? "readable now (SRS looked itself)" :
           k->debugfs == 0 ? "only root can open it (normal on most systems)" : "not there (debugfs is not mounted)");
     if (k->rootdata) {
-        snprintf(b, sizeof b, "there (from the last Run as root%s%s)", k->rootdata_date[0] ? ": " : "", k->rootdata_date);
-        so_kv(o, "List from Run as root", C_VALUE, b);
+        snprintf(b, sizeof b, "there (from the last Run as root%s%s)%s", k->rootdata_date[0] ? ": " : "", k->rootdata_date,
+                 k->rootdata_old ? " - from before this start of the PC: a kernel installed since then may differ" : "");
+        so_kv(o, "List from Run as root", k->rootdata_old ? C_ORANGE : C_VALUE, b);
     } else so_kv(o, "List from Run as root", C_GRAY, "not there yet");
     for (i = 0; i < k->ncards; i++) {
         const be_clk_card *c = &k->c[i];

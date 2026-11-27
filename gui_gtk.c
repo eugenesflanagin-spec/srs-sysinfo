@@ -1333,6 +1333,8 @@ static void on_menu_tool(GtkMenuItem *mi, gpointer data)
     else if (!strcmp(t, "exit") && g_main) gtk_widget_destroy(g_main->win);
 }
 
+static void expert_menu_hook(const char *t) { on_menu_tool(NULL, (gpointer)t); }   /* 3.0: tests reach the real menu handler */
+
 static GtkWidget *menu_add(GtkWidget *menu, const char *label)
 {
     GtkWidget *it = gtk_menu_item_new_with_mnemonic(label);
@@ -1370,7 +1372,7 @@ static void build_menu(GtkWidget *menu)
         for (i = 0; bench[i].label; i++) {
             GtkWidget *it = menu_add(sub, bench[i].label);
             g_signal_connect(it, "activate", G_CALLBACK(on_menu_tool), (gpointer)bench[i].tool);
-            if (!strcmp(bench[i].tool, "gputune-vrm")) gtune_expert_track(it);   /* 3.0: only while the expert GPU pages are on */
+            if (!strcmp(bench[i].tool, "gputune-vrm")) { gtune_expert_track(it); gtune_expert_menu_hook(expert_menu_hook); }   /* 3.0: only while the expert GPU pages are on */
         }
         gtk_menu_item_set_submenu(GTK_MENU_ITEM(menu_add(menu, "Ben_chmarks & Stress")), sub);
     }

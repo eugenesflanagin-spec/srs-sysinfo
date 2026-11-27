@@ -52,7 +52,8 @@ proof() {
     grep -E '"[^"]*/dev/i2c' "$t" >"$TMP/hits" && bad "$what: a /dev/i2c* path was used: $(head -2 "$TMP/hits")" || ok "$what: no call named a /dev/i2c* path (the bait $R/dev/i2c-4 is there)"
     grep -E '(^|[ )])(init_module|finit_module|delete_module)\(' "$t" >"$TMP/hits" && bad "$what: a module call: $(head -2 "$TMP/hits")" || ok "$what: no module load or unload call"
     n=$(grep -cE 'execve(at)?\(' "$t")
-    [ "$n" = 1 ] && ok "$what: no program started (one execve: sysreport-search itself)" || bad "$what: $n programs started: $(grep -E 'execve' "$t" | head -3)"
+    if [ "$n" -ge 1 ] && ! grep -E 'execve(at)?\(' "$t" | grep -vqF "execve(\"$SRS\""; then ok "$what: no program started (every execve is sysreport-search itself: $n)"
+    else bad "$what: another program was started: $(grep -E 'execve' "$t" | grep -vF "execve(\"$SRS\"" | head -3)"; fi
     grep -E 'open(at|at2)?\(.*O_(WRONLY|RDWR|CREAT|TRUNC)' "$t" >"$TMP/hits" && bad "$what: a file opened for writing: $(head -2 "$TMP/hits")" || ok "$what: no file opened for writing"
     grep -E '(^|[ )])(connect|socket)\(' "$t" | grep -v '= -1 E' >"$TMP/hits" && [ -s "$TMP/hits" ] && bad "$what: a socket: $(head -2 "$TMP/hits")" || ok "$what: no socket (SRS's GPU service is not asked)"
 }
@@ -101,25 +102,28 @@ T vrm1 vrm >"$TMP/v1" 2>"$TMP/ve1"; rc=$?
 [ "$(head -1 "$TMP/v1")" = "==== Power stages (VRM): read this first ====" ] && ok "the very first line is the warning's title" || bad "first line: $(head -1 "$TMP/v1")"
 wl=$(grep -n "^==== end of the warning ====" "$TMP/v1" | cut -d: -f1); pl=$(grep -n "^Power stages (VRM) - detection only" "$TMP/v1" | cut -d: -f1)
 [ -n "$wl" ] && [ -n "$pl" ] && [ "$wl" -lt "$pl" ] && ok "the whole warning (line 1 to $wl) comes before the page (line $pl)" || bad "warning end $wl, page $pl"
-for w in "What the VRM is." "SRS never talks to the VRM" "controller: it sends nothing over I2C or SMBus" "Why other tools that do talk to it are dangerous." \
+for w in "What the VRM is." "SRS never talks to the VRM" "controller: this page sends nothing over I2C or SMBus" "Why other tools that do talk to it are dangerous." \
          "damage it for good" "Warranty." "Your responsibility." "This warning is shown every time you open this page."; do
     sed -n "1,${wl:-999}p" "$TMP/v1" | tr '\n' ' ' | tr -s ' ' | grep -qF -- "$w" || bad "the warning lacks '$w'"
 done; ok "  ... the warning: what the VRM is, never talks to it, no I2C / SMBus, other tools' risk, damage, warranty, responsibility, every time"
-has "$TMP/v1" "Radeon RX 9070 series (Navi 48, RDNA 4), ids 1002:7550 rev c0" "the card from the fact table (PCI ids)"
+has "$TMP/v1" "Radeon RX 9070 / 9070 XT / 9070 GRE (Navi 48, RDNA 4), ids 1002:7550 rev c0" "the card's name (the PCI ids list's)"
 has "$TMP/v1" "Firmware block (SMU)            14.0.3" "the power-management block's IP version"
 has "$TMP/v1" "Running firmware                104.80.0 (0x00685000)" "the running firmware, decoded"
 has "$TMP/v1" "amdgpu/smu_14_0_3.bin - found at /lib/firmware/amdgpu/smu_14_0_3.bin.zst, dated 2026-10-22" "the firmware file and its date (stat only)"
 has "$TMP/v1" "graphics 30 C, SoC 31 C, memory 31 C" "the regulators' temperatures from gpu_metrics"
 has "$TMP/v1" "AMDGPU SMU 0 (i2c-4), AMDGPU SMU 1 (i2c-5) - the driver lists them; SRS never opens them" "the firmware's I2C buses: names only, in order"
 hasnt "$TMP/v1" "PIIX4" "  ... not the board's own SMBus adapter"
-hasj "$TMP/v1" "since late 2025, and your firmware file is dated 2026-10-22, after that change" "the plain-words verdict"
+hasj "$TMP/v1" "closed the path to the regulator chips since late 2025. Your firmware file is dated 2026-10-22, after that change, which suggests that the firmware on this system has the change too" "the plain-words verdict (suggests, not claims)"
+hasj "$TMP/v1" "A file's date is when it was packaged or copied, not how old the firmware inside it is" "  ... with the file date's caveat"
+hasj "$TMP/v1" "SRS cannot confirm it without asking the chip, which it never does" "  ... and that SRS cannot confirm it"
+hasj "$TMP/v1" "smu_14_0_2.bin got the same update, which was not separately confirmed" "  ... 14.0.2 hedged"
 hasj "$TMP/v1" "b8ee4087" "  ... the facts, with their source (the linux-firmware commit)"
 hasj "$TMP/v1" "issue 4735" "  ... the bug report"
 hasj "$TMP/v1" "MP2868A" "  ... the controller fpsflow's notes expect"
 has "$TMP/v1" "not known to SRS (finding out would mean asking the chip, which SRS never does)" "the card's controller: not known"
-has "$TMP/v1" "RX 7900 series (Navi 31, RDNA 3)" "the sleeping RDNA 3 card"
+has "$TMP/v1" "Radeon RX 7900 XT / 7900 XTX / 7900 GRE (Navi 31, RDNA 3)" "the sleeping RDNA 3 card"
 has "$TMP/v1" "the card is powered down to save energy: its temperatures are not read" "  ... asleep: not read"
-hasj "$TMP/v1" "SRS has no checked facts about this generation's (RDNA 3)" "  ... RDNA 3: no checked facts"
+hasj "$TMP/v1" "SRS has no checked facts about this card's firmware and its regulator chips" "  ... no checked facts for it"
 has "$TMP/v1" "NVIDIA graphics card, ids 10de:2684" "the NVIDIA card"
 hasj "$TMP/v1" "SRS has no facts about this card's regulator chips" "  ... no facts"
 has "$TMP/v1" "Made-Up Boards Inc. MU-X870 TEST" "the board (DMI)"
@@ -141,6 +145,12 @@ EX_FW=updates ex_fixture "$R" "$HOME"; B vrm >"$TMP/v3" 2>&1
 has "$TMP/v3" "found at /lib/firmware/updates/amdgpu/smu_14_0_3.bin, dated 2025-06-20" "an override in /lib/firmware/updates wins (the kernel's order)"
 EX_FW=custom ex_fixture "$R" "$HOME"; B vrm >"$TMP/v4" 2>&1
 has "$TMP/v4" "found at /opt/fw/amdgpu/smu_14_0_3.bin.xz, dated 2025-01-02" "firmware_class.path's folder first, a .xz file"
+EX_KICKER=1 ex_fixture "$R" "$HOME"; B vrm >"$TMP/vk" 2>&1
+has "$TMP/vk" "Radeon AI PRO R9700 (Navi 48, RDNA 4), ids 1002:7551 rev c8" "a 0x7551 rev c8 card (the PCI ids list's name)"
+has "$TMP/vk" "amdgpu/smu_14_0_3_kicker.bin - found at /lib/firmware/amdgpu/smu_14_0_3_kicker.bin.zst" "  ... its firmware: the kicker file"
+hasj "$TMP/vk" "That file did not get the November 2025 change" "  ... which did not get the November 2025 change"
+hasj "$TMP/vk" "So SRS does not know whether the path is closed on this card" "  ... so: not known"
+sed -n '/^Graphics card card0/,/^Graphics card card1/p' "$TMP/vk" | grep -q "In plain words" && bad "  ... a verdict was given for the kicker card" || ok "  ... no closed / open verdict for it"
 EX_FW=none ex_fixture "$R" "$HOME"; B vrm >"$TMP/v5" 2>&1
 has "$TMP/v5" "amdgpu/smu_14_0_3.bin - not found under /lib/firmware" "no file: not found"
 hasj "$TMP/v5" "SRS could not find the firmware file to date it" "  ... said plainly"
@@ -160,7 +170,7 @@ assert d["read_only"] is True and d["i2c_traffic"] == "none" and d["expert_pages
 c = d["cards"][0]
 assert c["firmware_running"] == "104.80.0" and c["firmware_block"] == "14.0.3" and c["facts"] == "rdna4" and c["firmware_after_nov_2025"] is True
 assert [b["name"] for b in c["firmware_i2c_buses"]] == ["AMDGPU SMU 0", "AMDGPU SMU 1"] and all(b["opened"] is False for b in c["firmware_i2c_buses"])
-assert d["cards"][1]["asleep"] is True and d["cards"][1]["facts"] == "rdna3"
+assert d["cards"][1]["asleep"] is True and d["cards"][1]["facts"] == "none"
 assert d["board"]["sensors"][0]["label"] in ("VRM", "VRM HS")
 ' "$TMP/j1" && ok "the JSON: warning first, read only, no I2C traffic, the card, its buses (never opened), the sleeping card, the board" || { bad "json"; head -c 600 "$TMP/j1"; }
 proof json "burner vrm --json" "$R/sys/class/drm/card0/device/fw_version/smc_fw_version"
@@ -186,17 +196,19 @@ EX_DBG=stock ex_fixture "$R" "$HOME"; B expert clock-limits >"$TMP/c3" 2>&1
 has "$TMP/c3" "not patched: neither file is there (looked now)" "an open debug folder without them: not patched"
 EX_DBG=closed EX_ROOTDATA=1 ex_fixture "$R" "$HOME"; B expert clock-limits >"$TMP/c4" 2>&1
 has "$TMP/c4" "patched kernel: amdgpu_soft_min_max_sclk is there (from the last Run as root)" "srs-root's list: patched, from the last Run as root"
-has "$TMP/c4" "there (from the last Run as root: Thu Nov 26 10:00:00 UTC 2026)" "  ... with its date"
+has "$TMP/c4" "there (from the last Run as root: Thu Nov 26 10:00:00 UTC 2026) - from before this start of the PC: a kernel installed since then may differ" "  ... with its date, and that it is from before this start of the PC"
 has "$TMP/c4" "card1 (PCI 0000:0b:00.0)        not patched: neither file is there (from the last Run as root)" "  ... the other card: not patched"
 B expert clock-limits --json >"$TMP/c5" 2>&1
 python3 -I -c '
 import json, sys
 d = json.load(open(sys.argv[1]))
 c = d["cards"]
-assert d["debug_folder"] == "root only" and d["root_data"] is True
+assert d["debug_folder"] == "root only" and d["root_data"] is True and d["root_data_before_this_boot"] is True
 assert c[0]["looked"] == "root data" and c[0]["amdgpu_soft_min_max_sclk"] is True and c[0]["amdgpu_soft_min_sclk"] is False and c[0]["patched"] is True
 assert c[2]["amd"] is False and c[2]["patched"] is None
 ' "$TMP/c5" && ok "clock-limits --json" || { bad "clock-limits json"; cat "$TMP/c5"; }
+EX_DBG=closed EX_ROOTDATA=1 EX_BTIME=1700000000 ex_fixture "$R" "$HOME"; B expert clock-limits >"$TMP/c7" 2>&1
+hasnt "$TMP/c7" "from before this start of the PC" "a list from after this start of the PC: no such note"
 EX_DBG=none ex_fixture "$R" "$HOME"; B expert clock-limits >"$TMP/c6" 2>&1
 has "$TMP/c6" "not there (debugfs is not mounted)" "no debug folder at all: said"
 

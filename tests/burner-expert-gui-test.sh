@@ -115,7 +115,7 @@ i2c_check() {
 
 echo "== the expert pages OFF (the default): no row, no way in; then Options > Show expert GPU pages"
 ini_off
-printf '%s\n' dump "go vrm" dump "menu vrm" dump enable wait-dialog dialog "shot $SHOTS/burner-expert-enable.png" "dialog-press Show the expert pages" dialog \
+printf '%s\n' dump "go vrm" dump "menu-entry vrm" dump enable wait-dialog dialog "shot $SHOTS/burner-expert-enable.png" "dialog-press Show the expert pages" dialog \
     "dialog-tick 0" "dialog-type 0 i accept" "dialog-press Show the expert pages" dialog "dialog-type 0 I ACCEPT" "dialog-press Show the expert pages" dump \
     "row vrm" wait-dialog dialog "press-ok" dump disable dump quit >"$TMP/script-off"
 gui off gputune
@@ -128,7 +128,8 @@ sect "$L" 3 >"$TMP/o3"
 has "$TMP/o3" "  visible: tune" "off: a switch to the VRM page (as Find or --gui-open would) bounces back to Try a setting"
 has "$TMP/o3" "  warnings: 0" "  ... and no warning, no page"
 has "$TMP/o3" "  text vrm: 0 bytes" "  ... the VRM page's content was never drawn"
-sect "$L" 4 >"$TMP/o4"; has "$TMP/o4" "menu: refused (expert pages off)" "off: the menu entry's way in refuses"
+sect "$L" 5 >"$TMP/o5"; has "$TMP/o5" "  visible: tune" "off: the menu entry's own handler (as its click) leaves the tab on Try a setting"; has "$TMP/o5" "  warnings: 0" "  ... no warning, no page"
+has "$TMP/o5" "  text vrm: 0 bytes" "  ... nothing drawn"
 sect "$L" 7 >"$TMP/o7"
 has "$TMP/o7" "dialog: Show the expert GPU pages" "Show expert GPU pages asks first"
 has "$TMP/o7" "default: _Cancel" "  ... Cancel is the default"
@@ -159,7 +160,7 @@ ini_on
     echo "row clock-limits"; echo dump; echo "shot $SHOTS/burner-expert-clock.png"             # 14-16
     echo "row vrm"; echo wait-dialog; echo dialog; echo press-ok; echo dump                    # 17-20 visit 2
     echo "go tune"; echo "go vrm"; echo wait-dialog; echo dialog; echo press-ok; echo dump                       # 21-25 a page switch (Find, --gui-open)
-    echo "go profiles"; echo "menu vrm"; echo wait-dialog; echo dialog; echo press-ok; echo dump                 # 26-30 the menu entry's way in
+    echo "go profiles"; echo "menu-entry vrm"; echo wait-dialog; echo dialog; echo press-ok; echo dump           # 26-30 the menu entry (its own handler)
     echo "tab-away"; echo dump; echo "tab-back"; echo wait-dialog; echo dialog; echo press-ok; echo dump         # 31-36 another tab and back
     echo "hide-window"; echo "show-window"; echo wait-dialog; echo dialog; echo press-ok; echo dump              # 37-41 hidden (the tray) and back
     for i in 1 2 3 4 5 6; do echo "go tune"; echo "row vrm"; echo wait-dialog; echo dialog; echo press-ok; done  # 42-65 six more visits
@@ -195,7 +196,7 @@ sz=$(sed -n 's/^  size: \([0-9]*\) x \([0-9]*\)$/\1 \2/p' "$TMP/v5" | head -1)
 has "$TMP/v5" "Warning: this page is about the power stages that feed your graphics card" "  ... its big line"
 has "$TMP/v5" "What the VRM is." "  ... what the VRM is"
 has "$TMP/v5" "SRS never talks to the VRM controller" "  ... SRS never talks to the VRM controller"
-has "$TMP/v5" "it sends nothing over I2C or SMBus" "  ... no I2C, no SMBus"
+has "$TMP/v5" "this page sends nothing over I2C or SMBus" "  ... no I2C, no SMBus"
 has "$TMP/v5" "Why other tools that do talk to it are dangerous." "  ... the risk of other tools"
 has "$TMP/v5" "damage it for good" "  ... damage"
 has "$TMP/v5" "Warranty." "  ... warranty"
@@ -221,7 +222,8 @@ sect "$L" 18 >"$TMP/v18"; has "$TMP/v18" "dialog: Power stages (VRM): read this 
 sect "$L" 20 >"$TMP/v20"; has "$TMP/v20" "  warnings: 2" "  ... 2 warnings for 2 visits"
 sect "$L" 23 >"$TMP/v23"; has "$TMP/v23" "dialog: Power stages (VRM): read this first" "a page switch (as Find or --gui-open make it): the warning again"
 sect "$L" 25 >"$TMP/v25"; has "$TMP/v25" "  warnings: 3" "  ... 3"
-sect "$L" 28 >"$TMP/v28"; has "$TMP/v28" "dialog: Power stages (VRM): read this first" "the menu entry's way in: the warning again"
+sect "$L" 27 >"$TMP/v26"; has "$TMP/v26" "menu-entry: activated gputune-vrm" "the menu entry Benchmarks & Stress > SRS Burner: Power stages (VRM), expert... (its own handler)"
+sect "$L" 28 >"$TMP/v28"; has "$TMP/v28" "dialog: Power stages (VRM): read this first" "  ... the warning again"
 sect "$L" 30 >"$TMP/v30"; has "$TMP/v30" "  warnings: 4" "  ... 4"
 sect "$L" 32 >"$TMP/v32"; has "$TMP/v32" "vrm: mapped=0" "another tab: the VRM page is off screen"; has "$TMP/v32" "  text vrm: 0 bytes" "  ... and its content gone"
 sect "$L" 34 >"$TMP/v34"; has "$TMP/v34" "dialog: Power stages (VRM): read this first" "back to the SRS Burner tab (still on the VRM page): the warning again"
@@ -257,6 +259,21 @@ if [ -n "$SRS" ] && [ -x "$SRS" ]; then
     n=$(grep -c '^  text: ' "$TMP/v5")
     [ "$n" -ge 7 ] && [ $miss = 0 ] && ok "every text of the dialog ($n lines: the big line, five paragraphs, the last line) is in what burner vrm prints first" || bad "$miss of $n dialog texts are not in the command line's warning"
 fi
+
+echo "== the tab closed on the VRM page and opened again by the menu entry: a fresh warning, nothing left of the old tab"
+printf '%s\n' menu-items "row vrm" wait-dialog press-ok dump close-tab dump "menu-entry vrm" wait-dialog dialog press-ok dump quit >"$TMP/script-tab"
+gui tab gputune
+L=$TMP/gui-tab.log
+sect "$L" 1 >"$TMP/t1"; grep -qE "^menu-items: [1-9][0-9]*, [1-9][0-9]* shown" "$TMP/t1" && ok "the menu entry is there and shown while the expert pages are on ($(grep '^menu-items' "$TMP/t1"))" || bad "menu entry: $(cat "$TMP/t1")"
+sect "$L" 5 >"$TMP/t5"; has "$TMP/t5" "tab: its expert pages are gone" "the tab closed while on the VRM page: its expert pages are gone (no crash)"
+sect "$L" 6 >"$TMP/t6"; has "$TMP/t6" "state: no SRS Burner tab" "  ... no tab now"
+sect "$L" 8 >"$TMP/t8"; has "$TMP/t8" "dialog: Power stages (VRM): read this first" "opened again by the menu entry: the warning first"
+sect "$L" 10 >"$TMP/t10"; has "$TMP/t10" "  warnings: 2" "  ... a second warning for the second visit"; has "$TMP/t10" "body=shown veil=hidden ack=1" "  ... OK: the new tab's page"
+grep -q "^script: quit" "$L" && ok "the window ended normally after the tab was closed and opened again" || bad "the window did not end normally"
+printf '%s\n' menu-items quit >"$TMP/script-items"
+ini_off; gui items gputune
+grep -qE "^menu-items: [1-9][0-9]*, 0 shown" "$TMP/gui-items.log" && ok "off: the menu entry is hidden" || bad "off menu items: $(grep menu-items "$TMP/gui-items.log")"
+ini_on
 
 echo "== --gui-open=gputune-vrm (the command line's way in): the warning before the page"
 printf '%s\n' wait-dialog dialog dump press-ok dump quit >"$TMP/script-open"

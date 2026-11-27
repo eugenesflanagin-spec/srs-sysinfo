@@ -7,6 +7,7 @@
 # (the tests trace every program with strace).
 #
 # Variants (environment): EX_FW=new|old|updates|custom|none  EX_DBG=closed|patched|stock|none  EX_ROOTDATA=0|1
+# EX_KICKER=1 (card0 is a 0x7551 rev c8 card: the "kicker" firmware file)  EX_BTIME=<this start of the PC, seconds; default now>
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 ex_src=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -16,7 +17,8 @@ ex_fixture() {
     F=$SRC/tests/gpu_top_fixtures/rx9070xt/sys/devices/pci0000:00/0000:00:01.1/0000:01:00.0/0000:02:00.0/0000:03:00.0
     D=$R/sys/devices/pci0000:00/0000:00:01.1/0000:03:00.0
     mkdir -p "$D/power" "$D/fw_version" "$D/ip_discovery/die/0/MP1/0" "$D/hwmon/hwmon3" "$D/i2c-4" "$D/i2c-5" "$R/sys/class/drm/card0"
-    printf '0x1002\n' >"$D/vendor"; printf '0x7550\n' >"$D/device"; printf '0xc0\n' >"$D/revision"
+    printf '0x1002\n' >"$D/vendor"
+    if [ "${EX_KICKER:-0}" = 1 ]; then printf '0x7551\n' >"$D/device"; printf '0xc8\n' >"$D/revision"; else printf '0x7550\n' >"$D/device"; printf '0xc0\n' >"$D/revision"; fi
     printf '0x1234\n' >"$D/subsystem_vendor"; printf '0x5678\n' >"$D/subsystem_device"
     printf 'DRIVER=amdgpu\nPCI_SLOT_NAME=0000:03:00.0\n' >"$D/uevent"; printf 'active\n' >"$D/power/runtime_status"
     printf '0x00685000\n' >"$D/fw_version/smc_fw_version"
@@ -49,7 +51,7 @@ ex_fixture() {
     ln -s ../../../devices/pci0000:00/0000:00:03.2/0000:0c:00.0 "$R/sys/class/drm/card2/device"
     # the GPU firmware files (stat only)
     mkdir -p "$R/lib/firmware/amdgpu" "$R/proc/sys/kernel" "$R/sys/module/firmware_class/parameters"
-    printf '7.4.0-made-up\n' >"$R/proc/sys/kernel/osrelease"; printf '\n' >"$R/sys/module/firmware_class/parameters/path"
+    printf '7.4.0-made-up\n' >"$R/proc/sys/kernel/osrelease"; printf 'cpu  1 2 3 4\nbtime %s\n' "${EX_BTIME:-$(date +%s)}" >"$R/proc/stat"; printf '\n' >"$R/sys/module/firmware_class/parameters/path"
     case ${EX_FW:-new} in
         new) printf 'X' >"$R/lib/firmware/amdgpu/smu_14_0_3.bin.zst"; touch -d '2026-10-22 07:33 UTC' "$R/lib/firmware/amdgpu/smu_14_0_3.bin.zst" ;;
         old) printf 'X' >"$R/lib/firmware/amdgpu/smu_14_0_3.bin.zst"; touch -d '2025-11-11 12:00 UTC' "$R/lib/firmware/amdgpu/smu_14_0_3.bin.zst" ;;
@@ -59,6 +61,7 @@ ex_fixture() {
                 printf 'X' >"$R/opt/fw/amdgpu/smu_14_0_3.bin.xz"; touch -d '2025-01-02 10:00 UTC' "$R/opt/fw/amdgpu/smu_14_0_3.bin.xz" ;;
         none) ;;
     esac
+    if [ "${EX_KICKER:-0}" = 1 ]; then printf 'X' >"$R/lib/firmware/amdgpu/smu_14_0_3_kicker.bin.zst"; touch -d '2026-10-22 07:33 UTC' "$R/lib/firmware/amdgpu/smu_14_0_3_kicker.bin.zst"; fi
     printf 'X' >"$R/lib/firmware/amdgpu/smu_13_0_0.bin"; touch -d '2026-10-22 07:33 UTC' "$R/lib/firmware/amdgpu/smu_13_0_0.bin"
     # DMI and the motherboard's sensors
     mkdir -p "$R/sys/class/dmi/id" "$R/sys/class/hwmon/hwmon7" "$R/sys/class/hwmon/hwmon8"
@@ -80,5 +83,6 @@ ex_fixture() {
         mkdir -p "$H/.cache/srs/root"
         printf '# names only\n0000:03:00.0 amdgpu_soft_min_max_sclk\n0000:0b:00.0 -\n' >"$H/.cache/srs/root/dri-debugfs.txt"
         printf 'Thu Nov 26 10:00:00 UTC 2026\n' >"$H/.cache/srs/root/collected.txt"
+        touch -d '2026-11-26 10:00 UTC' "$H/.cache/srs/root/dri-debugfs.txt"
     fi
 }
