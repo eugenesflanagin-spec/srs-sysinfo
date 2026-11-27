@@ -14,6 +14,11 @@
              "restore start / restore stock, or switch the PC fully off and on - the card then starts at factory settings, " \
              "unless you chose a start-up profile (it is applied again after login) or another program such as LACT " \
              "applies its own."
+/* (3.0 phase 11 triple check) an NVIDIA card has no start-up profile in this version, and its factory start is hedged */
+#define NV_UNDO "To undo: \"Go back to how it was\" or \"Go back to factory settings\" on this tab, or sysreport-search burner " \
+                "restore start / restore stock, or switch the PC fully off and on - the card then starts at factory settings (as " \
+                "NVIDIA's driver documents it; not checked on a real card), unless another program such as LACT or nvidia-settings " \
+                "applies its own."
 #define WARRANTY "Warranty: running the card outside its factory settings is at your own risk; the maker of your card may " \
                  "refuse warranty for damage caused by it."
 #define YOURS "This is your decision and your responsibility. SRS is free software with no warranty (GNU GPL version 3, " \
@@ -74,7 +79,7 @@ static int nv_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_l
                  "re-sends data it got wrong. It can also show wrong colours or dots on the screen (artefacts), crash programs "
                  "and games, freeze the screen or restart the PC, and unsaved work can be lost.\n"
                  "- Damage: a faster memory clock makes the card draw more power and run hotter, which can overheat or damage "
-                 "the graphics card.\n- %s\n- %s\n- %s", WARRANTY, YOURS, UNDO);
+                 "the graphics card.\n- %s\n- %s\n- %s", WARRANTY, YOURS, NV_UNDO);
         snprintf(it->foot, sizeof it->foot, NV_UNTESTED);
         snprintf(single, sizeof single, "%+d MHz", w->nvmem_off_mhz);
     }
@@ -93,7 +98,7 @@ static int nv_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_l
                  "crash, the PC can restart, unsaved work can be lost, and results can be silently wrong.\n"
                  "- Damage: a faster clock makes the card draw more power and run hotter, which can lead to overheating or "
                  "damage of the graphics card or its power cables.\n- %s\n- %s\n- %s",
-                 w->sclk_off_mhz > cap ? "Clock offsets this high have frozen and reset cards.\n\n" : "", WARRANTY, YOURS, UNDO);
+                 w->sclk_off_mhz > cap ? "Clock offsets this high have frozen and reset cards.\n\n" : "", WARRANTY, YOURS, NV_UNDO);
         snprintf(it->foot, sizeof it->foot, NV_UNTESTED);
         snprintf(single, sizeof single, "%+d MHz", w->sclk_off_mhz);
     }
@@ -103,7 +108,7 @@ static int nv_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_l
             snprintf(it->title, sizeof it->title, "Remove the core clock lock?");
             snprintf(it->body, sizeof it->body,
                      "The card's own clock control comes back (NVIDIA's reset of the locked clocks). This direction is safe. It also "
-                     "removes a lock another program set: NVML cannot tell whose lock it is.\n\n%s", UNDO);
+                     "removes a lock another program set: NVML cannot tell whose lock it is.\n\n%s", NV_UNDO);
             snprintf(single, sizeof single, "(remove the lock)");
         } else {
             snprintf(it->title, sizeof it->title, "Lock the core clock between %d and %d MHz?", w->lock_min_mhz, w->lock_max_mhz);
@@ -133,7 +138,7 @@ static int nv_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_l
                      "- This can overheat or damage the graphics card, its power cables and connectors, and the power supply, if "
                      "they are not fit for the card's factory power. A PCIe 8-pin (6+2) cable is rated for 150 W, the slot for 75 W, "
                      "a 12V-2x6 cable for 600 W. Each plug should have its own cable from the power supply, fully pushed in.\n"
-                     "- %s\n- %s\n- %s", WARRANTY, YOURS, UNDO);
+                     "- %s\n- %s\n- %s", WARRANTY, YOURS, NV_UNDO);
         else
             snprintf(it->body, sizeof it->body, "The card will be slower and cooler. This direction is safe.\n\nTo undo: \"Go back to how it was\" or "
                      "\"Go back to factory settings\" on this tab, or sysreport-search burner restore stock.");

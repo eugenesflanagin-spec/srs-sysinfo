@@ -910,8 +910,9 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
             if (g->nv < 0) {
                 snprintf(b, sizeof b, "  SRS's GPU service cannot read this NVIDIA card: %s. Nothing else changes: the rest of SRS works as before.", g->nv_why[0] ? g->nv_why : "no reason given");
                 so_note(o, b);
-            } else so_note(o, "  NVIDIA cards are read and changed only through SRS's GPU service (srs-burnerd), which uses NVIDIA's own management "
-                              "library (NVML, part of the NVIDIA driver). SRS's window and command line never load it themselves.");
+            } else so_note(o, "  NVIDIA cards are tuned only through SRS's GPU service (srs-burnerd), which uses NVIDIA's own management library "
+                              "(NVML, part of the NVIDIA driver). For tuning, SRS's window and command line never load NVML: they ask the service. "
+                              "(The Big Top's GPU tabs and gpu-top read an NVIDIA card through NVML themselves, read only.)");
         }
         else so_note(o, "  Tuning this kind of card is not supported yet. The page stays read-only.");
     }
