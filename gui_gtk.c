@@ -5559,7 +5559,7 @@ static void build_options(GtkWidget *menu)
         { "S_ortable tables in the main window (click a column heading)", OPT_SORT },
         { "Read DIMM voltages _from their PMIC chips (SMBus; from the next Run as root)", OPT_PMIC },
         { "Read the embedded controller (e_xpert, read-only; from the next Run as root)", OPT_EC },
-        { "Show expert GP_U pages in SRS Burner (read only; asks first)", OPT_EXPERT }, { NULL, 0 } };
+        { "Show expert GPU pages in SRS Burner (read only: they _just look; asks first)", OPT_EXPERT }, { NULL, 0 } };
     int i, have = tray_available();
     if (g_home_open) tabs_options(menu);   /* main window: tab bar, lineups, every item as a tab, hidden items */
     {
