@@ -272,6 +272,7 @@ static const struct { unsigned dev; const char *name; } be_fam[] = {
 static int fact_of(const be_card *c)
 {
     if (strcmp(c->vendor_s, "amd")) return BE_FACT_NOT_AMD;
+    if (c->asleep) return BE_FACT_ASLEEP;
     if (c->ip[0] == 14 && c->ip[1] == 0 && (c->ip[2] == 2 || c->ip[2] == 3))
         return strstr(c->fw_name, "_kicker") ? BE_FACT_RDNA4_KICKER : BE_FACT_RDNA4;
     return BE_FACT_NONE;
@@ -296,6 +297,10 @@ const char *be_fact_text(const be_card *c)
                "for a few device and revision pairs). That file did not get the November 2025 change that closed the path to "
                "the regulator chips in smu_14_0_3.bin (linux-firmware's history); SRS has no checked facts about its later "
                "versions. So SRS does not know whether the path is closed on this card. It sends nothing either way.";
+    case BE_FACT_ASLEEP:
+        return "The card is asleep (powered down to save energy), so SRS read nothing of it beyond its ids: reading more "
+               "could wake it. Open this page again while the card is in use to see its firmware. SRS sends nothing to the "
+               "card's regulator chips either way.";
     case BE_FACT_NOT_AMD:
         return "SRS has no facts about this card's regulator chips. It sends nothing to them either way.";
     default:
@@ -467,8 +472,11 @@ void be_vrm_read(const char *root, be_vrm *v)
         c->fw_after = -1;
         c->vr_c[0] = c->vr_c[1] = c->vr_c[2] = -1;
         dev_dir(root, c->card, dev, sizeof dev);
-        if (!strcmp(c->vendor_s, "amd")) {
-            for (k = 0; be_fam[k].name; k++) if (be_fam[k].dev == c->device) c->family = be_fam[k].name;
+        if (!strcmp(c->vendor_s, "amd")) for (k = 0; be_fam[k].name; k++) if (be_fam[k].dev == c->device) c->family = be_fam[k].name;
+        /* a card the kernel has put to sleep: NOTHING of its device folder is read beyond its ids (the firmware version,
+           the IP list and the I2C adapters' names are most likely kept in memory by the driver, but that was not checked:
+           the safer way, nothing) */
+        if (!strcmp(c->vendor_s, "amd") && !c->asleep) {
             /* the power-management block's IP version (a list the driver keeps in memory: reading it does not wake the card) */
             {
                 static const char *const nm[3] = { "major", "minor", "revision" };
@@ -738,7 +746,7 @@ void be_vrm_json(FILE *f, const be_vrm *v, int expert_on)
         fputs(",\"firmware_found\":", f); if (c->fw_file[0]) js(f, c->fw_file); else fputs("null", f);
         fputs(",\"firmware_date\":", f); if (c->fw_date[0]) js(f, c->fw_date); else fputs("null", f);
         fprintf(f, ",\"firmware_after_nov_2025\":%s", c->fw_after == 1 ? "true" : c->fw_after == 0 ? "false" : "null");
-        fprintf(f, ",\"facts\":\"%s\",\"fact_text\":", c->fact == BE_FACT_RDNA4 ? "rdna4" : c->fact == BE_FACT_RDNA4_KICKER ? "rdna4-kicker" :
+        fprintf(f, ",\"facts\":\"%s\",\"fact_text\":", c->fact == BE_FACT_RDNA4 ? "rdna4" : c->fact == BE_FACT_RDNA4_KICKER ? "rdna4-kicker" : c->fact == BE_FACT_ASLEEP ? "asleep" :
                 c->fact == BE_FACT_NOT_AMD ? "not-amd" : "none");
         js(f, be_fact_text(c));
         fputs(",\"firmware_i2c_buses\":[", f);

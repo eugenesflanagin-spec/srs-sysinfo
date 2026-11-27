@@ -6,7 +6,7 @@
  *   - it never opens /dev/i2c-* or any other device file, never sends I2C or SMBus traffic (not even an identity check:
  *     on these regulator chips an identity check already writes a page register), never loads a kernel module, never
  *     starts a program (no modprobe, no srs-root, no pkexec) and never writes a file;
- *   - it never wakes a graphics card the kernel has put to sleep (a sleeping card's sensors and gpu_metrics are not read);
+ *   - it never wakes a graphics card the kernel has put to sleep (of a sleeping card only its ids are read);
  *   - it asks nothing of SRS's GPU service (srs-burnerd) and has no write code of any kind. There is no VRM store.
  * It reads only: the kernel's files under /sys (drm, hwmon, DMI, PCI ids, the amdgpu IP list and firmware versions, the
  * NAMES of the I2C adapters the driver made - a sysfs text, the adapters themselves are never opened), the firmware files'
@@ -84,12 +84,13 @@ int  be_dri_name_pci(const char *text, char *pci, size_t n);
 enum { BE_FACT_NONE = 0,          /* an AMD card SRS has no checked facts for */
        BE_FACT_RDNA4,             /* SMU 14.0.2 / 14.0.3: the firmware closes the path (linux-firmware 20251125 on) */
        BE_FACT_RDNA4_KICKER,      /* the same block, but the "kicker" file, which did not get the November 2025 change */
+       BE_FACT_ASLEEP,            /* an AMD card the kernel put to sleep: nothing beyond its ids was read */
        BE_FACT_NOT_AMD };         /* NVIDIA, Intel, other: SRS has no facts, sends nothing either way */
 typedef struct {
     char card[16], pci[16], driver[24];
     unsigned vendor, device, revision, sub_vendor, sub_device;
     const char *vendor_s;         /* "amd", "nvidia", "intel", "other" */
-    int asleep;                   /* powered down by the kernel: no sensor and no gpu_metrics were read (never woken) */
+    int asleep;                   /* powered down by the kernel: nothing beyond its ids was read (never woken) */
     const char *family;           /* "Radeon RX 9070 series (Navi 48, RDNA 4)", ... NULL = not in SRS's list */
     int ip[3];                    /* the power-management block (MP1) IP version, -1 = not known */
     char fw_raw[24], fw_ver[24];  /* the running GPU firmware (fw_version/smc_fw_version), "" = not shown */

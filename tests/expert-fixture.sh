@@ -74,8 +74,8 @@ ex_fixture() {
     case ${EX_DBG:-closed} in
         closed) mkdir -p "$R/sys/kernel/debug/dri/0"; chmod 000 "$R/sys/kernel/debug" ;;
         patched) mkdir -p "$R/sys/kernel/debug/dri/0" "$R/sys/kernel/debug/dri/0000:03:00.0"; printf 'amdgpu dev=0000:03:00.0 unique=0000:03:00.0\n' >"$R/sys/kernel/debug/dri/0/name"
-                 : >"$R/sys/kernel/debug/dri/0/amdgpu_soft_min_sclk"; : >"$R/sys/kernel/debug/dri/0/amdgpu_soft_min_max_sclk"; chmod 000 "$R/sys/kernel/debug/dri/0/amdgpu_soft_min_sclk" "$R/sys/kernel/debug/dri/0/amdgpu_soft_min_max_sclk" ;;
-        stock) mkdir -p "$R/sys/kernel/debug/dri/0"; printf 'amdgpu dev=0000:03:00.0 unique=0000:03:00.0\n' >"$R/sys/kernel/debug/dri/0/name" ;;
+                 : >"$R/sys/kernel/debug/dri/0/amdgpu_firmware_info"; : >"$R/sys/kernel/debug/dri/0/amdgpu_soft_min_sclk"; : >"$R/sys/kernel/debug/dri/0/amdgpu_soft_min_max_sclk"; chmod 000 "$R/sys/kernel/debug/dri/0/amdgpu_soft_min_sclk" "$R/sys/kernel/debug/dri/0/amdgpu_soft_min_max_sclk" ;;
+        stock) mkdir -p "$R/sys/kernel/debug/dri/0"; printf 'amdgpu dev=0000:03:00.0 unique=0000:03:00.0\n' >"$R/sys/kernel/debug/dri/0/name"; : >"$R/sys/kernel/debug/dri/0/amdgpu_firmware_info" ;;
         none) ;;
     esac
     rm -rf "$H/.cache/srs/root"

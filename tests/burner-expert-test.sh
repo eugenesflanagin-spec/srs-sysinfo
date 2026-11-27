@@ -122,8 +122,8 @@ hasj "$TMP/v1" "issue 4735" "  ... the bug report"
 hasj "$TMP/v1" "MP2868A" "  ... the controller fpsflow's notes expect"
 has "$TMP/v1" "not known to SRS (finding out would mean asking the chip, which SRS never does)" "the card's controller: not known"
 has "$TMP/v1" "Radeon RX 7900 XT / 7900 XTX / 7900 GRE (Navi 31, RDNA 3)" "the sleeping RDNA 3 card"
-has "$TMP/v1" "the card is powered down to save energy: its temperatures are not read" "  ... asleep: not read"
-hasj "$TMP/v1" "SRS has no checked facts about this card's firmware and its regulator chips" "  ... no checked facts for it"
+has "$TMP/v1" "the card is powered down to save energy: nothing more of it is read" "  ... asleep: nothing beyond its ids read"
+hasj "$TMP/v1" "The card is asleep (powered down to save energy), so SRS read nothing of it beyond its ids" "  ... said plainly, no facts claimed"
 has "$TMP/v1" "NVIDIA graphics card, ids 10de:2684" "the NVIDIA card"
 hasj "$TMP/v1" "SRS has no facts about this card's regulator chips" "  ... no facts"
 has "$TMP/v1" "Made-Up Boards Inc. MU-X870 TEST" "the board (DMI)"
@@ -135,7 +135,7 @@ hasj "$TMP/v1" "SRS contains no code that writes to a regulator" "the method exp
 grep -iE "(path|bus|chips?) (is|are) (open|reachable)|can reach the regulator chips through" "$TMP/v1" | grep -viE "no program can reach|whether the path is open" >"$TMP/claims"
 [ -s "$TMP/claims" ] && bad "a claim that the path is open: $(head -2 "$TMP/claims")" || ok "nothing ever says the path is open or reachable"
 proof vrm1 "burner vrm" "$R/sys/class/drm/card0/device/fw_version/smc_fw_version"
-grep -qF "$R/sys/class/drm/card1/device/gpu_metrics" "$TMP/st-vrm1.txt" && bad "the sleeping card's gpu_metrics was opened" || ok "the sleeping card's gpu_metrics was never opened (it would wake the card)"
+grep -E "$R/sys/class/drm/card1/device/(gpu_metrics|fw_version|ip_discovery|hwmon|i2c)" "$TMP/st-vrm1.txt" >"$TMP/hits" && bad "a file of the sleeping card was opened: $(head -1 "$TMP/hits")" || ok "the sleeping card: none of its gpu_metrics, fw_version, ip_discovery or hwmon files was opened (only its ids)"
 grep -F "$R/lib/firmware/amdgpu/smu_14_0_3.bin.zst" "$TMP/st-vrm1.txt" | grep -qE 'open(at)?\(' && bad "a firmware file was opened" || ok "the firmware file was only looked at (stat), never opened"
 
 echo "== variants: firmware before the change, an override in updates/, firmware_class.path, no file"
@@ -170,7 +170,7 @@ assert d["read_only"] is True and d["i2c_traffic"] == "none" and d["expert_pages
 c = d["cards"][0]
 assert c["firmware_running"] == "104.80.0" and c["firmware_block"] == "14.0.3" and c["facts"] == "rdna4" and c["firmware_after_nov_2025"] is True
 assert [b["name"] for b in c["firmware_i2c_buses"]] == ["AMDGPU SMU 0", "AMDGPU SMU 1"] and all(b["opened"] is False for b in c["firmware_i2c_buses"])
-assert d["cards"][1]["asleep"] is True and d["cards"][1]["facts"] == "none"
+assert d["cards"][1]["asleep"] is True and d["cards"][1]["facts"] == "asleep" and d["cards"][1]["firmware_running"] is None
 assert d["board"]["sensors"][0]["label"] in ("VRM", "VRM HS")
 ' "$TMP/j1" && ok "the JSON: warning first, read only, no I2C traffic, the card, its buses (never opened), the sleeping card, the board" || { bad "json"; head -c 600 "$TMP/j1"; }
 proof json "burner vrm --json" "$R/sys/class/drm/card0/device/fw_version/smc_fw_version"
@@ -244,6 +244,27 @@ blk=$(sed -n '/BEGIN dri-debugfs/,/END dri-debugfs/p' "$HERE/../srs-root.sh")
 [ -n "$blk" ] && ok "srs-root.sh has the block that lists the two names" || bad "no dri-debugfs block in srs-root.sh"
 printf '%s\n' "$blk" | grep -qE '(cat|dd|od|head|tail|tee|printf|echo [^"]*>) *"\$d/\$n"|> *"\$d|modprobe|i2c' && bad "the block reads, writes or loads something" || ok "  ... it only tests (-e) the two names in the debug folder: no read, no write, no module"
 bash -n "$HERE/../srs-root.sh" && ok "srs-root.sh still parses (bash -n)" || bad "srs-root.sh does not parse"
+# the block itself, run as this user on the made-up debug folder (its paths pointed into the made-up root), then read back
+EX_DBG=patched ex_fixture "$R" "$HOME"
+mkdir -p "$HOME/.cache/srs/root"
+{ echo 'set -u'; echo 'log() { echo "srs-root: $*"; }'
+  printf '%s\n' "$blk" | sed -e "s|/sys/kernel/debug/dri|$R/sys/kernel/debug/dri|g" -e "s|/sys/class/drm/|$R/sys/class/drm/|g"; } >"$TMP/blk.sh"
+( cd "$HOME/.cache/srs/root" && strace -f -qq -o "$TMP/st-blk.txt" -e trace=%file,%process bash "$TMP/blk.sh" ) >"$TMP/blk.out" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "srs-root: dri-debugfs" "$TMP/blk.out" && ok "the srs-root block ran (set -u, as this user, on the made-up debug folder)" || { bad "the block: exit $rc"; cat "$TMP/blk.out"; }
+grep -qx "0000:03:00.0 amdgpu_soft_min_sclk" "$HOME/.cache/srs/root/dri-debugfs.txt" && grep -qx "0000:03:00.0 amdgpu_soft_min_max_sclk" "$HOME/.cache/srs/root/dri-debugfs.txt" \
+    && ok "  ... its list names both files for the card (from the name file's dev=)" || { bad "  ... its list"; cat "$HOME/.cache/srs/root/dri-debugfs.txt"; }
+grep -E 'open(at)?\(.*amdgpu_soft_min' "$TMP/st-blk.txt" >"$TMP/hits" && bad "  ... the block opened a patch file: $(head -1 "$TMP/hits")" || ok "  ... it never opened the two files (test -e only; they are mode 000 here)"
+grep -E 'execve\("[^"]*/(modprobe|insmod|i2c[a-z]*)"' "$TMP/st-blk.txt" >"$TMP/hits" && bad "  ... a module or i2c tool: $(head -1 "$TMP/hits")" || ok "  ... no module or i2c tool started"
+printf 'Fri Nov 27 09:00:00 UTC 2026\n' >"$HOME/.cache/srs/root/collected.txt"
+chmod 000 "$R/sys/kernel/debug"
+B expert clock-limits >"$TMP/c8" 2>&1
+has "$TMP/c8" "patched kernel: amdgpu_soft_min_sclk and amdgpu_soft_min_max_sclk are there (from the last Run as root)" "the page reads the list the block wrote: patched (from the last Run as root)"
+EX_DBG=stock ex_fixture "$R" "$HOME"; mkdir -p "$HOME/.cache/srs/root"
+( cd "$HOME/.cache/srs/root" && bash "$TMP/blk.sh" ) >/dev/null 2>&1
+grep -qx "0000:03:00.0 -" "$HOME/.cache/srs/root/dri-debugfs.txt" && ok "  ... on a stock kernel the block writes \"PCI -\"" || { bad "  ... stock list"; cat "$HOME/.cache/srs/root/dri-debugfs.txt"; }
+chmod 000 "$R/sys/kernel/debug"
+B expert clock-limits >"$TMP/c9" 2>&1
+has "$TMP/c9" "not patched: neither file is there (from the last Run as root)" "  ... and the page says not patched (from the last Run as root)"
 
 srs_rt_check || fail=1
 [ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"

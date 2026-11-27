@@ -62,8 +62,8 @@ void be_vrm_render(srs_out *o, const be_vrm *v)
                       !strcmp(c->vendor_s, "nvidia") ? "NVIDIA" : !strcmp(c->vendor_s, "intel") ? "Intel" : "A", c->vendor, c->device,
                       c->revision, c->driver[0] ? c->driver : "none");
         so_kv(o, "Card", C_VALUE, b);
-        if (c->asleep) so_kv(o, "Asleep", C_GRAY, "the card is powered down to save energy: its temperatures are not read (that would wake it)");
-        if (!strcmp(c->vendor_s, "amd")) {
+        if (c->asleep) so_kv(o, "Asleep", C_GRAY, "the card is powered down to save energy: nothing more of it is read (that could wake it)");
+        if (!strcmp(c->vendor_s, "amd") && !c->asleep) {
             if (c->ip[0] >= 0) snprintf(b, sizeof b, "%d.%d.%d (the power-management firmware block, as the driver lists it)", c->ip[0], c->ip[1], c->ip[2]);
             else snprintf(b, sizeof b, "not shown by the driver");
             so_kv(o, "Firmware block (SMU)", C_VALUE, b);

@@ -4726,6 +4726,7 @@ off until you turn them on.
 | Line | What it means |
 |---|---|
 | **Card** | The card's name from the PCI ids list, and its ids |
+| **Asleep** | The kernel has powered the card down to save energy: only its name and ids are shown, nothing more of it is read (that could wake it) |
 | **Firmware block (SMU)** | The version of the card's power-management block, as the driver lists it (`ip_discovery`), for example 14.0.3 on an RX 9070 series card |
 | **Running firmware** | The power-management firmware the card runs now (`fw_version/smc_fw_version`), for example 104.80.0 |
 | **Firmware file** | The file the driver asks for (`amdgpu/smu_14_0_3.bin`), where SRS found it in the order the kernel looks (an override in `/lib/firmware/updates` first) and that file's date. SRS only looks at the date; it never reads the file |
