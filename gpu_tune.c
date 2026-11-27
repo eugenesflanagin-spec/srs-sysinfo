@@ -7,6 +7,7 @@
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "gpu_tune.h"
+#include "burner_expert.h"
 #include "bench.h"
 #define BURNER_AGREE_TEXT
 #include "burner_agree.h"
@@ -1577,13 +1578,42 @@ static const char *ini_path(char *b, size_t n)
     return b;
 }
 
-/* is line k (leading blanks skipped) the key "GPU Tuning Agreement" (not a longer one), and where is its value */
-static const char *agree_line(const char *k)
+/* is line k (leading blanks skipped) the key (not a longer one), and where is its value */
+static const char *key_line(const char *k, const char *key)
 {
-    const char *e = k + sizeof AGREE_KEY - 1;
-    if (strncmp(k, AGREE_KEY, sizeof AGREE_KEY - 1)) return NULL;
+    size_t kl = strlen(key);
+    const char *e = k + kl;
+    if (strncmp(k, key, kl)) return NULL;
     while (*e == ' ' || *e == '\t') e++;
     return *e == '=' ? e + 1 : NULL;
+}
+static const char *agree_line(const char *k) { return key_line(k, AGREE_KEY); }
+
+/* "KEY = <version>, <date>" of [SRSDEF]: the version (0 = none), date the date */
+static int ver_get(const char *key, char *date, size_t n)
+{
+    char path[1100], l[1024];
+    FILE *f;
+    int in = 0, v = 0;
+    if (date && n) date[0] = 0;
+    if (!(f = fopen(ini_path(path, sizeof path), "r"))) return 0;
+    while (fgets(l, sizeof l, f)) {
+        char *k = l;
+        const char *val;
+        l[strcspn(l, "\r\n")] = 0;
+        while (*k == ' ' || *k == '\t') k++;
+        if (*k == '[') { in = !strncmp(k, "[SRSDEF]", 8); continue; }
+        if (in && (val = key_line(k, key))) {
+            char d[40] = "";
+            int ver = 0;
+            if (sscanf(val, " %d , %39s", &ver, d) >= 1 && ver > 0) {
+                v = ver;
+                if (date && n) snprintf(date, n, "%s", d);
+            } else v = 0;
+        }
+    }
+    fclose(f);
+    return v;
 }
 
 int gtune_agreement_get(char *date, size_t n)
@@ -1613,7 +1643,9 @@ int gtune_agreement_get(char *date, size_t n)
 }
 
 /* rewrite SRSDEF.ini with the key set to value (NULL = removed); every other line kept as it is */
-static int agree_write(const char *value)
+static int ini_write(const char *key, const char *value);
+static int agree_write(const char *value) { return ini_write(AGREE_KEY, value); }
+static int ini_write(const char *key, const char *value)
 {
     char path[1100], tmp[1200], dir[1100], l[1024], *sl;
     FILE *f, *o;
@@ -1634,11 +1666,11 @@ static int agree_write(const char *value)
             char *k = l;
             while (*k == ' ' || *k == '\t') k++;
             if (*k == '[') {
-                if (in && !done && value) { fprintf(o, AGREE_KEY "=%s\n", value); done = 1; }
+                if (in && !done && value) { fprintf(o, "%s=%s\n", key, value); done = 1; }
                 in = !strncmp(k, "[SRSDEF]", 8);
                 seen |= in;
-            } else if (in && agree_line(k)) {
-                if (!done && value) fprintf(o, AGREE_KEY "=%s\n", value);
+            } else if (in && key_line(k, key)) {
+                if (!done && value) fprintf(o, "%s=%s\n", key, value);
                 done = 1;
                 continue;
             }
@@ -1649,7 +1681,7 @@ static int agree_write(const char *value)
     }
     if (!done && value) {
         if (!seen) fprintf(o, "[SRSDEF]\n");
-        fprintf(o, AGREE_KEY "=%s\n", value);
+        fprintf(o, "%s=%s\n", key, value);
     }
     if (fclose(o) || rename(tmp, path)) { unlink(tmp); return -1; }
     return 0;
@@ -1666,6 +1698,20 @@ int gtune_agreement_set(void)
 }
 
 int gtune_agreement_withdraw(void) { return agree_write(NULL); }
+
+/* 3.0: Options > Show expert GPU pages (burner_expert.h): "Expert GPU Pages = <version>, <date>" */
+#define EXPERT_KEY "Expert GPU Pages"
+int gtune_expert_get(char *date, size_t n) { return ver_get(EXPERT_KEY, date, n) == BE_EXPERT_VERSION ? BE_EXPERT_VERSION : 0; }
+int gtune_expert_set(void)
+{
+    char v[64];
+    time_t t = time(NULL);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    snprintf(v, sizeof v, "%d, %04d-%02d-%02d", BE_EXPERT_VERSION, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
+    return ini_write(EXPERT_KEY, v) || gtune_expert_get(NULL, 0) != BE_EXPERT_VERSION ? -1 : 0;
+}
+int gtune_expert_withdraw(void) { return ini_write(EXPERT_KEY, NULL); }
 
 const char *gtune_agreement_par(int i, const char **head)
 {

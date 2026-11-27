@@ -186,6 +186,11 @@ int  gtune_plan(FILE *f, int json, const char *pci, const bp_want *w, int wake);
    date (may be NULL) gets the day it was accepted. set: write it with today's date (0 ok, -1 not written); withdraw: remove */
 int  gtune_agreement_get(char *date, size_t n);
 int  gtune_agreement_set(void);
+/* 3.0: Options > Show expert GPU pages (burner_expert.h BE_EXPERT_VERSION, SRSDEF.ini "Expert GPU Pages"): get = the version
+   accepted (0 = off, or an older paragraph), set = on (0 = stored), withdraw = off */
+int  gtune_expert_get(char *date, size_t n);
+int  gtune_expert_set(void);
+int  gtune_expert_withdraw(void);
 int  gtune_agreement_withdraw(void);
 /* paragraph i of the agreement text (burner_agree.h): its text, *head its bold lead-in ("" = none); NULL after the last */
 const char *gtune_agreement_par(int i, const char **head);

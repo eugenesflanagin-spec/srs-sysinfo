@@ -4,7 +4,8 @@
 # Read-only on the hardware side: dmidecode, decode-dimms, smartctl/nvme queries, MSR reads,
 # lspci config dumps, copies of /sys/firmware/acpi/tables and AMD memory-controller registers (SMN reads through
 # ryzen_smu: an address is written to its smn file, which only selects what to read), the EBDA (/dev/mem below 1 MB),
-# and copies of the kernel's debugfs GPIO table and amdgpu VBIOS copy. Nothing is written to devices.
+# and copies of the kernel's debugfs GPIO table and amdgpu VBIOS copy, and (3.0) the NAMES of two amdgpu debug files a
+# kernel patch adds (dri-debugfs.txt; the files themselves are never read). Nothing is written to devices.
 # `srs-root --user NAME` collects for NAME (used by the srs-root@NAME.service boot unit).
 #
 # 2.6.0, how the data gets to the user (root writes nothing inside the user's home):
@@ -385,6 +386,29 @@ if [ -d /sys/kernel/debug/dri ]; then
   done
   log vbios
 fi
+# 3.0 (SRS Burner's expert page "Exact clock floor / ceiling"): which amdgpu cards have the two debug files that fpsflow's
+# debugfs.patch adds - their NAMES only (test -e); the two files are never opened, read or written. BEGIN dri-debugfs
+rm -f dri-debugfs.txt
+if [ -d /sys/kernel/debug/dri ]; then
+  {
+    echo "# srs-root: the debug files of fpsflow's debugfs.patch, by name only (nothing was read); PCI and name, or PCI -"
+    for d in /sys/kernel/debug/dri/*; do
+      [ -d "$d" ] || continue
+      [ -e "$d/amdgpu_vbios" ] || [ -e "$d/amdgpu_pm_info" ] || [ -e "$d/amdgpu_firmware_info" ] || continue   # amdgpu only
+      pci=$(sed -n 's/.* dev=\([^ ]*\).*/\1/p' "$d/name" 2>/dev/null)
+      [ -z "$pci" ] && case ${d##*/} in ????:??:??.?) pci=${d##*/} ;; esac
+      [ -z "$pci" ] && pci=$(basename "$(readlink -f "/sys/class/drm/card${d##*/}/device" 2>/dev/null)")
+      case $pci in ????:??:??.?) ;; *) continue ;; esac
+      found=0
+      for n in amdgpu_soft_min_sclk amdgpu_soft_min_max_sclk; do
+        [ -e "$d/$n" ] && { echo "$pci $n"; found=1; }
+      done
+      [ "$found" = 0 ] && echo "$pci -"
+    done
+  } > dri-debugfs.txt
+  log dri-debugfs
+fi
+# END dri-debugfs
 # 2.4: the kernel's GPIO table (chips, lines, names, direction and level of lines in use); debugfs, root only
 rm -f gpio.txt
 [ -r /sys/kernel/debug/gpio ] && { cat /sys/kernel/debug/gpio > gpio.txt 2>&1; log gpio; }

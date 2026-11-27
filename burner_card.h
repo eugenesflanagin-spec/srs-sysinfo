@@ -71,6 +71,9 @@ void bc_nv_clear(bc_card *c);
 
 /* the cards under ROOT/sys/class/drm that have a PCI device, in card-number order; returns how many (at most max) */
 int bc_cards(const char *root, bc_card *out, int max, int wake);
+/* 3.0 (the expert pages): the same list with only each card's ids, driver, hwmon name and sleep state (no sensor, no
+   OverDrive table, no power limit), as bc_find_card reads them */
+int bc_cards_ids(const char *root, bc_card *out, int max);
 /* only the live readings of one card again (its sensors, and c->hwmon); nothing if it is asleep and wake is not set */
 void bc_live(const char *root, bc_card *c, int wake);
 /* 3.0 phase 10 triple check: one card by PCI address - its ids, driver, hwmon name and sleep state only (no sensor, no

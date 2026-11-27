@@ -1326,6 +1326,7 @@ static void on_menu_tool(GtkMenuItem *mi, gpointer data)
     else if (!strcmp(t, "lists")) lists_update_dialog();
     else if (!strcmp(t, "gputop")) gpu_top_window_open(g_main ? GTK_WINDOW(g_main->win) : NULL);
     else if (!strcmp(t, "gputune")) open_item("gpu-tuning");   /* 2.6.0: GPU Tuning; 3.0: SRS Burner (GPU Tuning) */
+    else if (!strcmp(t, "gputune-vrm")) { open_item("gpu-tuning"); gtune_expert_go("vrm"); }   /* 3.0: the expert VRM page (its warning first) */
     else if (!strcmp(t, "traysettings")) perf_tray_settings_dialog(g_main ? GTK_WINDOW(g_main->win) : NULL);
     else if (!strcmp(t, "home")) home_open(0);
     else if (!strcmp(t, "classic")) open_main(0);
@@ -1351,7 +1352,8 @@ static void build_menu(GtkWidget *menu)
         { "_Cache & Memory...", "cachemem" }, { "St_orage Benchmark...", "storagebench" }, { "OS La_tency...", "oslatency" },
         { "CPU Co_mpute...", "compute" }, { "_Everyday Work...", "work" },
         { "Net_work Benchmark...", "netbench" }, { "_GPU Benchmark...", "gpubench" },
-        { "GPU Comp_arison (Vulkan, HIP, CUDA, OpenCL)...", "gpucompare" }, { "SRS Burner (GPU Tu_ning)...", "gputune" }, { NULL, NULL } };
+        { "GPU Comp_arison (Vulkan, HIP, CUDA, OpenCL)...", "gpucompare" }, { "SRS Burner (GPU Tu_ning)...", "gputune" },
+        { "SRS Burner: Power _stages (VRM), expert...", "gputune-vrm" }, { NULL, NULL } };
     /* MNEMONIC-END */
     /* MNEMONIC-MENU: classic-menu */
     static const struct { const char *group, *label; } groups[] = {
@@ -1365,7 +1367,11 @@ static void build_menu(GtkWidget *menu)
     int g, i, n = srs_section_count();
     {
         GtkWidget *sub = gtk_menu_new();
-        for (i = 0; bench[i].label; i++) g_signal_connect(menu_add(sub, bench[i].label), "activate", G_CALLBACK(on_menu_tool), (gpointer)bench[i].tool);
+        for (i = 0; bench[i].label; i++) {
+            GtkWidget *it = menu_add(sub, bench[i].label);
+            g_signal_connect(it, "activate", G_CALLBACK(on_menu_tool), (gpointer)bench[i].tool);
+            if (!strcmp(bench[i].tool, "gputune-vrm")) gtune_expert_track(it);   /* 3.0: only while the expert GPU pages are on */
+        }
         gtk_menu_item_set_submenu(GTK_MENU_ITEM(menu_add(menu, "Ben_chmarks & Stress")), sub);
     }
     for (i = 0; tools[i].label; i++) g_signal_connect(menu_add(menu, tools[i].label), "activate", G_CALLBACK(on_menu_tool), (gpointer)tools[i].tool);
@@ -5061,7 +5067,7 @@ static void perf_tray_start(void)
     perf_tray_shortcut_restore();
 }
 
-enum { OPT_TRAY, OPT_CLOSE, OPT_MIN, OPT_START, OPT_AUTOSTART, OPT_BOOTROOT, OPT_REDACT, OPT_CLASSIC, OPT_SORT, OPT_PMIC, OPT_EC };
+enum { OPT_TRAY, OPT_CLOSE, OPT_MIN, OPT_START, OPT_AUTOSTART, OPT_BOOTROOT, OPT_REDACT, OPT_CLASSIC, OPT_SORT, OPT_PMIC, OPT_EC, OPT_EXPERT };
 /* "Refresh root data at boot": the packaged srs-root@<user>.service runs srs-root as root
  * once per boot, so the root-only panels are filled without a password prompt. */
 static char *bootroot_unit(void) { return g_strdup_printf("srs-root@%s.service", g_get_user_name()); }
@@ -5107,6 +5113,21 @@ static int bootroot_set(int on)
 static void on_option(GtkCheckMenuItem *mi, gpointer d)
 {
     int on = gtk_check_menu_item_get_active(mi);
+    if (GPOINTER_TO_INT(d) == OPT_EXPERT) {   /* 3.0: the expert GPU pages - asked before they go on (the agreement again, I ACCEPT) */
+        GtkCheckMenuItem *alive = mi;
+        int now;
+        g_object_add_weak_pointer(G_OBJECT(mi), (gpointer *)&alive);
+        if (on) now = gtune_expert_enable(g_main ? GTK_WINDOW(g_main->win) : NULL);
+        else { gtune_expert_disable(); now = gtune_expert_on(); }
+        if (!alive) return;
+        g_object_remove_weak_pointer(G_OBJECT(mi), (gpointer *)&alive);
+        if (now != on) {
+            g_signal_handlers_block_by_func(mi, on_option, d);
+            gtk_check_menu_item_set_active(mi, now);
+            g_signal_handlers_unblock_by_func(mi, on_option, d);
+        }
+        return;
+    }
     if (GPOINTER_TO_INT(d) == OPT_BOOTROOT) {
         GtkCheckMenuItem *alive = mi;   /* the main loop turns during the password prompt: the menu may be gone afterwards */
         int set;
@@ -5535,7 +5556,8 @@ static void build_options(GtkWidget *menu)
         { "Start in c_lassic view (SIV-style main window)", OPT_CLASSIC },
         { "S_ortable tables in the main window (click a column heading)", OPT_SORT },
         { "Read DIMM voltages _from their PMIC chips (SMBus; from the next Run as root)", OPT_PMIC },
-        { "Read the embedded controller (e_xpert, read-only; from the next Run as root)", OPT_EC }, { NULL, 0 } };
+        { "Read the embedded controller (e_xpert, read-only; from the next Run as root)", OPT_EC },
+        { "Show expert GP_U pages in SRS Burner (read only; asks first)", OPT_EXPERT }, { NULL, 0 } };
     int i, have = tray_available();
     if (g_home_open) tabs_options(menu);   /* main window: tab bar, lineups, every item as a tab, hidden items */
     {
@@ -5593,9 +5615,10 @@ static void build_options(GtkWidget *menu)
         int v = opts[i].id == OPT_TRAY ? g_opt_tray : opts[i].id == OPT_CLOSE ? g_opt_close_tray : opts[i].id == OPT_MIN ? g_opt_min_tray
               : opts[i].id == OPT_START ? g_opt_start_tray : opts[i].id == OPT_BOOTROOT ? bootroot_on()
               : opts[i].id == OPT_REDACT ? g_opt_redact : opts[i].id == OPT_CLASSIC ? g_opt_classic
-              : opts[i].id == OPT_SORT ? g_opt_sort : opts[i].id == OPT_PMIC ? g_opt_pmic : opts[i].id == OPT_EC ? g_opt_ec : autostart_on();
+              : opts[i].id == OPT_SORT ? g_opt_sort : opts[i].id == OPT_PMIC ? g_opt_pmic : opts[i].id == OPT_EC ? g_opt_ec
+              : opts[i].id == OPT_EXPERT ? gtune_expert_on() : autostart_on();
         gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(it), v);
-        if (!have && opts[i].id != OPT_AUTOSTART && opts[i].id != OPT_BOOTROOT && opts[i].id != OPT_REDACT && opts[i].id != OPT_CLASSIC && opts[i].id != OPT_SORT && opts[i].id != OPT_PMIC && opts[i].id != OPT_EC)
+        if (!have && opts[i].id != OPT_AUTOSTART && opts[i].id != OPT_BOOTROOT && opts[i].id != OPT_REDACT && opts[i].id != OPT_CLASSIC && opts[i].id != OPT_SORT && opts[i].id != OPT_PMIC && opts[i].id != OPT_EC && opts[i].id != OPT_EXPERT)
             gtk_widget_set_sensitive(it, FALSE);
         if (opts[i].id == OPT_BOOTROOT && !bootroot_available()) {
             gtk_widget_set_sensitive(it, FALSE);
@@ -7339,7 +7362,7 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
             gtk_box_reorder_child(GTK_BOX(bar), ss, 1);
             gtk_box_pack_start(GTK_BOX(page), st, TRUE, TRUE, 0);
         } else if (!strcmp(id, "gpu-tuning")) {   /* 3.0: SRS Burner: Try a setting (shown first) and the read-only report */
-            GtkWidget *st = gtk_stack_new(), *ss = gtk_stack_switcher_new();
+            GtkWidget *st = gtk_stack_new(), *ss = gtk_stack_switcher_new(), *xrow;
             gtk_stack_set_homogeneous(GTK_STACK(st), FALSE);
             t->tool = gtune_tool_new(gtune_tab_changed, t);
             gtk_stack_add_titled(GTK_STACK(st), t->tool, "tune", "Try a setting");
@@ -7352,6 +7375,7 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
             gtk_stack_add_titled(GTK_STACK(st), gtune_search_new(t->tool, BS_AX_VRAM), "vram", "VRAM speed");  /* Find best VRAM speed */
             gtk_stack_add_titled(GTK_STACK(st), gtune_profiles_new(t->tool), "profiles", "Profiles");   /* 3.0: profiles, Save for LACT, start-up */
             gtk_stack_add_titled(GTK_STACK(st), sw, "report", "Report");
+            xrow = gtune_expert_new(st);   /* 3.0: the expert pages' own second row (hidden unless Options > Show expert GPU pages) */
             gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(ss), GTK_STACK(st));
             gtk_style_context_add_class(gtk_widget_get_style_context(ss), "srs-burner-tabs");
             gtk_widget_set_tooltip_text(ss, "Try a setting (where the tab opens): the \"Modified from stock\" badge, the agreement, one row per "
@@ -7363,6 +7387,7 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
                                             "Burner item as text, read-only (what Copy and Save Report give).");
             gtk_box_pack_start(GTK_BOX(bar), ss, FALSE, FALSE, 0);
             gtk_box_reorder_child(GTK_BOX(bar), ss, 1);
+            gtk_box_pack_start(GTK_BOX(page), xrow, FALSE, FALSE, 0);
             gtk_box_pack_start(GTK_BOX(page), st, TRUE, TRUE, 0);
             gtk_box_pack_start(GTK_BOX(page), gtune_live_new(), FALSE, FALSE, 0);   /* 3.0: the live strip under every page (read only) */
         } else if (!strcmp(id, "startup")) {   /* Startup: the report (read-only, shown first) and the manager (switches, Undo, Add) */
@@ -8703,6 +8728,7 @@ int main(int argc, char **argv)
             else if (!strcmp(t, "power-cost") && g_home) home_go(CAT_POWER);
             else if (!strcmp(t, "gputop")) gpu_top_window_open(g_main ? GTK_WINDOW(g_main->win) : NULL);
             else if (!strcmp(t, "gputune")) open_item("gpu-tuning");   /* --gui-open=gputune: the SRS Burner (GPU Tuning) tab */
+            else if (!strcmp(t, "gputune-vrm")) { open_item("gpu-tuning"); gtune_expert_go("vrm"); }   /* 3.0: the VRM page, warning first */
             else if (!strcmp(t, "traysettings")) perf_tray_settings_dialog(g_main ? GTK_WINDOW(g_main->win) : NULL);
             else open_item(t);
         }

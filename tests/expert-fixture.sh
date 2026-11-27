@@ -1,0 +1,84 @@
+# tests/expert-fixture.sh - sourced by the expert pages' tests (SRS 3.0): ex_fixture ROOT HOME builds a made-up "/" for
+# SRS Burner's expert pages - an RDNA 4 card (made-up ids of an RX 9070 series card, its firmware version, the
+# power-management block's IP version 14.0.3, the Big Top's gpu_metrics and hwmon fixture of a real card, two firmware I2C
+# adapters by NAME), a sleeping RDNA 3 card, an NVIDIA card, the board's own SMBus adapter, firmware files (dated with
+# touch: only their dates are ever looked at), DMI, motherboard sensors labelled VRM, the kernel's debug folder, and
+# srs-root's list in the made-up home. And BAIT: ROOT/dev/i2c-0, -4 and -5 as plain files that SRS must never open
+# (the tests trace every program with strace).
+#
+# Variants (environment): EX_FW=new|old|updates|custom|none  EX_DBG=closed|patched|stock|none  EX_ROOTDATA=0|1
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+ex_src=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+ex_fixture() {
+    local R=$1 H=$2 SRC=$ex_src F D C N P
+    [ -d "$R" ] && chmod -R u+rwX "$R" 2>/dev/null; rm -rf "$R"; mkdir -p "$R"
+    F=$SRC/tests/gpu_top_fixtures/rx9070xt/sys/devices/pci0000:00/0000:00:01.1/0000:01:00.0/0000:02:00.0/0000:03:00.0
+    D=$R/sys/devices/pci0000:00/0000:00:01.1/0000:03:00.0
+    mkdir -p "$D/power" "$D/fw_version" "$D/ip_discovery/die/0/MP1/0" "$D/hwmon/hwmon3" "$D/i2c-4" "$D/i2c-5" "$R/sys/class/drm/card0"
+    printf '0x1002\n' >"$D/vendor"; printf '0x7550\n' >"$D/device"; printf '0xc0\n' >"$D/revision"
+    printf '0x1234\n' >"$D/subsystem_vendor"; printf '0x5678\n' >"$D/subsystem_device"
+    printf 'DRIVER=amdgpu\nPCI_SLOT_NAME=0000:03:00.0\n' >"$D/uevent"; printf 'active\n' >"$D/power/runtime_status"
+    printf '0x00685000\n' >"$D/fw_version/smc_fw_version"
+    printf '14\n' >"$D/ip_discovery/die/0/MP1/0/major"; printf '0\n' >"$D/ip_discovery/die/0/MP1/0/minor"; printf '3\n' >"$D/ip_discovery/die/0/MP1/0/revision"
+    cp "$F/gpu_metrics" "$F/pp_power_profile_mode" "$F/pp_dpm_sclk" "$F/pp_dpm_mclk" "$F/power_dpm_force_performance_level" "$D/"
+    cp "$F"/hwmon/*/* "$D/hwmon/hwmon3/" 2>/dev/null
+    printf 'AMDGPU SMU 0\n' >"$D/i2c-4/name"; printf 'AMDGPU SMU 1\n' >"$D/i2c-5/name"
+    ln -s ../../../devices/pci0000:00/0000:00:01.1/0000:03:00.0 "$R/sys/class/drm/card0/device"
+    # the board's own SMBus (never listed) and the I2C adapters' sysfs entries
+    mkdir -p "$R/sys/devices/pci0000:00/0000:00:14.0/i2c-0" "$R/sys/bus/i2c/devices"
+    printf 'SMBus PIIX4 adapter port 0 at 0b00\n' >"$R/sys/devices/pci0000:00/0000:00:14.0/i2c-0/name"
+    ln -s ../../../devices/pci0000:00/0000:00:14.0/i2c-0 "$R/sys/bus/i2c/devices/i2c-0"
+    ln -s ../../../devices/pci0000:00/0000:00:01.1/0000:03:00.0/i2c-4 "$R/sys/bus/i2c/devices/i2c-4"
+    ln -s ../../../devices/pci0000:00/0000:00:01.1/0000:03:00.0/i2c-5 "$R/sys/bus/i2c/devices/i2c-5"
+    # BAIT: device files a VRM tool would open (never opened: the strace check)
+    mkdir -p "$R/dev"; for N in 0 4 5; do printf 'BAIT - never open\n' >"$R/dev/i2c-$N"; done
+    # a sleeping RDNA 3 card and an NVIDIA card
+    C=$R/sys/devices/pci0000:00/0000:00:03.1/0000:0b:00.0
+    mkdir -p "$C/power" "$C/fw_version" "$C/ip_discovery/die/0/MP1/0" "$R/sys/class/drm/card1"
+    printf '0x1002\n' >"$C/vendor"; printf '0x744c\n' >"$C/device"; printf '0xc8\n' >"$C/revision"
+    printf 'DRIVER=amdgpu\nPCI_SLOT_NAME=0000:0b:00.0\n' >"$C/uevent"; printf 'suspended\n' >"$C/power/runtime_status"
+    printf '0x004e5300\n' >"$C/fw_version/smc_fw_version"
+    printf '13\n' >"$C/ip_discovery/die/0/MP1/0/major"; printf '0\n' >"$C/ip_discovery/die/0/MP1/0/minor"; printf '0\n' >"$C/ip_discovery/die/0/MP1/0/revision"
+    printf 'BAIT asleep\n' >"$C/gpu_metrics"
+    ln -s ../../../devices/pci0000:00/0000:00:03.1/0000:0b:00.0 "$R/sys/class/drm/card1/device"
+    N=$R/sys/devices/pci0000:00/0000:00:03.2/0000:0c:00.0
+    mkdir -p "$N/power" "$R/sys/class/drm/card2"
+    printf '0x10de\n' >"$N/vendor"; printf '0x2684\n' >"$N/device"; printf '0xa1\n' >"$N/revision"
+    printf 'DRIVER=nvidia\nPCI_SLOT_NAME=0000:0c:00.0\n' >"$N/uevent"; printf 'active\n' >"$N/power/runtime_status"
+    ln -s ../../../devices/pci0000:00/0000:00:03.2/0000:0c:00.0 "$R/sys/class/drm/card2/device"
+    # the GPU firmware files (stat only)
+    mkdir -p "$R/lib/firmware/amdgpu" "$R/proc/sys/kernel" "$R/sys/module/firmware_class/parameters"
+    printf '7.4.0-made-up\n' >"$R/proc/sys/kernel/osrelease"; printf '\n' >"$R/sys/module/firmware_class/parameters/path"
+    case ${EX_FW:-new} in
+        new) printf 'X' >"$R/lib/firmware/amdgpu/smu_14_0_3.bin.zst"; touch -d '2026-10-22 07:33 UTC' "$R/lib/firmware/amdgpu/smu_14_0_3.bin.zst" ;;
+        old) printf 'X' >"$R/lib/firmware/amdgpu/smu_14_0_3.bin.zst"; touch -d '2025-11-11 12:00 UTC' "$R/lib/firmware/amdgpu/smu_14_0_3.bin.zst" ;;
+        updates) printf 'X' >"$R/lib/firmware/amdgpu/smu_14_0_3.bin.zst"; touch -d '2026-10-22 07:33 UTC' "$R/lib/firmware/amdgpu/smu_14_0_3.bin.zst"
+                 mkdir -p "$R/lib/firmware/updates/amdgpu"; printf 'X' >"$R/lib/firmware/updates/amdgpu/smu_14_0_3.bin"; touch -d '2025-06-20 10:00 UTC' "$R/lib/firmware/updates/amdgpu/smu_14_0_3.bin" ;;
+        custom) mkdir -p "$R/opt/fw/amdgpu"; printf '/opt/fw\n' >"$R/sys/module/firmware_class/parameters/path"
+                printf 'X' >"$R/opt/fw/amdgpu/smu_14_0_3.bin.xz"; touch -d '2025-01-02 10:00 UTC' "$R/opt/fw/amdgpu/smu_14_0_3.bin.xz" ;;
+        none) ;;
+    esac
+    printf 'X' >"$R/lib/firmware/amdgpu/smu_13_0_0.bin"; touch -d '2026-10-22 07:33 UTC' "$R/lib/firmware/amdgpu/smu_13_0_0.bin"
+    # DMI and the motherboard's sensors
+    mkdir -p "$R/sys/class/dmi/id" "$R/sys/class/hwmon/hwmon7" "$R/sys/class/hwmon/hwmon8"
+    printf 'Made-Up Boards Inc.\n' >"$R/sys/class/dmi/id/board_vendor"; printf 'MU-X870 TEST\n' >"$R/sys/class/dmi/id/board_name"
+    P=$R/sys/class/hwmon/hwmon7
+    printf 'asusec\n' >"$P/name"; printf 'VRM\n' >"$P/temp1_label"; printf '45000\n' >"$P/temp1_input"
+    printf 'CPU\n' >"$P/temp2_label"; printf '50000\n' >"$P/temp2_input"; printf 'VRM HS\n' >"$P/fan2_label"; printf '1200\n' >"$P/fan2_input"
+    printf 'nvme\n' >"$R/sys/class/hwmon/hwmon8/name"; printf 'Composite\n' >"$R/sys/class/hwmon/hwmon8/temp1_label"; printf '33850\n' >"$R/sys/class/hwmon/hwmon8/temp1_input"
+    # the kernel's debug folder
+    case ${EX_DBG:-closed} in
+        closed) mkdir -p "$R/sys/kernel/debug/dri/0"; chmod 000 "$R/sys/kernel/debug" ;;
+        patched) mkdir -p "$R/sys/kernel/debug/dri/0" "$R/sys/kernel/debug/dri/0000:03:00.0"; printf 'amdgpu dev=0000:03:00.0 unique=0000:03:00.0\n' >"$R/sys/kernel/debug/dri/0/name"
+                 : >"$R/sys/kernel/debug/dri/0/amdgpu_soft_min_sclk"; : >"$R/sys/kernel/debug/dri/0/amdgpu_soft_min_max_sclk"; chmod 000 "$R/sys/kernel/debug/dri/0/amdgpu_soft_min_sclk" "$R/sys/kernel/debug/dri/0/amdgpu_soft_min_max_sclk" ;;
+        stock) mkdir -p "$R/sys/kernel/debug/dri/0"; printf 'amdgpu dev=0000:03:00.0 unique=0000:03:00.0\n' >"$R/sys/kernel/debug/dri/0/name" ;;
+        none) ;;
+    esac
+    rm -rf "$H/.cache/srs/root"
+    if [ "${EX_ROOTDATA:-0}" = 1 ]; then
+        mkdir -p "$H/.cache/srs/root"
+        printf '# names only\n0000:03:00.0 amdgpu_soft_min_max_sclk\n0000:0b:00.0 -\n' >"$H/.cache/srs/root/dri-debugfs.txt"
+        printf 'Thu Nov 26 10:00:00 UTC 2026\n' >"$H/.cache/srs/root/collected.txt"
+    fi
+}

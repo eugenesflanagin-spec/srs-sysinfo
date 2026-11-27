@@ -37,6 +37,7 @@
 #include "burnerd_boot.h"
 #include "burner_profile.h"
 #include "burner_live.h"
+#include "burner_expert.h"
 #include "tjson.h"
 
 #include <ftw.h>
@@ -98,7 +99,12 @@ static void make_root(void)
     static const char *const dirs[] = { "sys", "sys/class", "sys/class/drm", "sys/class/drm/card0", "sys/class/drm/card0/device",
         "sys/class/drm/card0/device/power", "sys/class/drm/card0/device/hwmon", "sys/class/drm/card0/device/hwmon/hwmon0",
         "sys/class/drm/card1", "sys/class/drm/card1/device", "sys/class/drm/card1/device/power", "sys/class/drm/card1/device/hwmon",
-        "sys/class/drm/card1/device/hwmon/hwmon1", "proc", "run", NULL };
+        "sys/class/drm/card1/device/hwmon/hwmon1", "proc", "run",
+        /* 3.0 (the expert pages): the firmware version, the IP list, a board sensor, the debug folder, srs-root's list */
+        "sys/class/drm/card1/device/fw_version", "sys/class/drm/card1/device/ip_discovery", "sys/class/drm/card1/device/ip_discovery/die",
+        "sys/class/drm/card1/device/ip_discovery/die/0", "sys/class/drm/card1/device/ip_discovery/die/0/MP1",
+        "sys/class/drm/card1/device/ip_discovery/die/0/MP1/0", "sys/class/hwmon", "sys/class/hwmon/hwmon9", "sys/kernel", "sys/kernel/debug",
+        "sys/kernel/debug/dri", "sys/kernel/debug/dri/0", ".cache", ".cache/srs", ".cache/srs/root", "lib", "lib/firmware", "lib/firmware/amdgpu", NULL };
     static const char ue[] = "DRIVER=amdgpu\nPCI_SLOT_NAME=0000:03:00.0\n";
     const char *t = getenv("TMPDIR");
     int i;
@@ -519,6 +525,60 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     if (!o.b || o.n < 8 || strncmp(o.b, "{\"ok\":", 6) || o.b[o.n - 1] != '\n') abort();
     for (i = 0; i + 1 < o.n; i++) if ((unsigned char)o.b[i] < 0x20 || (unsigned char)o.b[i] >= 0x7f) abort();
     bd_buf_free(&o);
+    {   /* 3.0 (the expert pages, read only): their parsers on the input, and their readers on the made-up /sys with the
+           input as card1's firmware version, IP version, profile list, clock list and gpu_metrics, a board sensor's label and
+           reading, the debug folder's "name" file and srs-root's list. Every word they keep is short, printable and ends */
+        char *t = malloc(size + 1), raw[24], ver[24], pci[16], fwn[64];
+        be_vrm *v = malloc(sizeof *v);
+        be_clk *k = malloc(sizeof *k);
+        be_pwr *p = malloc(sizeof *p);
+        int a = -1, b = -1, r, n, ip[3];
+        FILE *dn;
+        if (!t || !v || !k || !p) abort();
+        memcpy(t, data, size);
+        t[size] = 0;
+        if (!be_fw_decode(t, raw, sizeof raw, ver, sizeof ver) && (strlen(raw) != 10 || strncmp(raw, "0x", 2) || strspn(ver, "0123456789.") != strlen(ver))) abort();
+        r = be_debugfs_parse(t, "0000:03:00.0", &a, &b);
+        if ((r != 0 && r != 1) || (a != 0 && a != 1) || (b != 0 && b != 1) || (!r && (a || b))) abort();
+        if (!be_dri_name_pci(t, pci, sizeof pci) && !bc_pci_ok(pci)) abort();
+        ip[0] = size ? data[0] % 120 - 10 : 14; ip[1] = size > 1 ? data[1] % 3 : 0; ip[2] = size > 2 ? data[2] % 12 : 3;
+        be_fw_name(ip, size > 3 ? data[3] << 8 | (size > 4 ? data[4] : 0) : 0x7550, size > 5 ? data[5] : 0xc0, fwn, sizeof fwn);
+        if (fwn[0] && (strncmp(fwn, "amdgpu/smu_", 11) || strstr(fwn, "..") || strchr(fwn + 7, '/'))) abort();
+        (void)be_label_vrm(t);
+        put_file("sys/class/drm/card1/device/fw_version/smc_fw_version", (const char *)data, size);
+        put_file("sys/class/drm/card1/device/ip_discovery/die/0/MP1/0/major", (const char *)data, size);
+        put_file("sys/class/drm/card1/device/ip_discovery/die/0/MP1/0/minor", "0\n", 2);
+        put_file("sys/class/drm/card1/device/ip_discovery/die/0/MP1/0/revision", "3\n", 2);
+        put_file("sys/class/drm/card1/device/pp_power_profile_mode", (const char *)data, size);
+        put_file("sys/class/drm/card1/device/pp_dpm_sclk", (const char *)data, size);
+        put_file("sys/class/drm/card1/device/gpu_metrics", (const char *)data, size);
+        put_file("sys/class/hwmon/hwmon9/name", "fuzzchip\n", 9);
+        put_file("sys/class/hwmon/hwmon9/temp1_label", size && data[0] & 1 ? "VRM\n" : (const char *)data, size && data[0] & 1 ? 4 : size);
+        put_file("sys/class/hwmon/hwmon9/temp1_input", (const char *)data, size);
+        put_file("sys/kernel/debug/dri/0/name", (const char *)data, size);
+        put_file(".cache/srs/root/dri-debugfs.txt", (const char *)data, size);
+        be_vrm_read(root, v);
+        if (v->ncards < 0 || v->ncards > BE_MAXCARDS || v->nsens < 0 || v->nsens > BE_MAXSENS) abort();
+        for (n = 0; n < v->ncards; n++) {
+            const be_card *c = &v->c[n];
+            const char *f[3] = { c->fw_raw, c->fw_ver, c->fw_name };
+            int j;
+            if (c->nbus < 0 || c->nbus > BE_MAXBUS || c->fw_after < -1 || c->fw_after > 1 || c->fact < BE_FACT_NONE || c->fact > BE_FACT_NOT_AMD) abort();
+            for (j = 0; j < 3; j++) if (c->ip[j] < -1 || c->ip[j] > 99) abort();
+            for (j = 0; j < 3; j++) { const char *q; for (q = f[j]; *q; q++) if ((unsigned char)*q < 0x20 || (unsigned char)*q == 0x7f) abort(); }
+            if (!be_fact_text(c)) abort();
+        }
+        for (n = 0; n < v->nsens; n++) { const char *q; for (q = v->s[n].label; *q; q++) if ((unsigned char)*q < 0x20 || (unsigned char)*q == 0x7f) abort(); if (!be_label_vrm(v->s[n].label)) abort(); }
+        be_clk_read(root, root, k);
+        if (k->ncards < 0 || k->ncards > BE_MAXCARDS || k->debugfs < -1 || k->debugfs > 1) abort();
+        for (n = 0; n < k->ncards; n++) if (k->c[n].has_min < -1 || k->c[n].has_min > 1 || k->c[n].has_minmax < -1 || k->c[n].has_minmax > 1) abort();
+        be_pwr_read(root, p);
+        if (p->ncards < 0 || p->ncards > BE_MAXCARDS) abort();
+        for (n = 0; n < p->ncards; n++) { const char *q; for (q = p->c[n].profile; *q; q++) if ((unsigned char)*q < 0x20 || (unsigned char)*q == 0x7f) abort(); }
+        if ((dn = fopen("/dev/null", "w"))) { be_vrm_json(dn, v, 1); be_clk_json(dn, k); be_pwr_json(dn, p); fclose(dn); }
+        be_pwr_free(p);
+        free(p); free(k); free(v); free(t);
+    }
     if ((text = malloc(size + 1))) {
         memcpy(text, data, size);
         text[size] = 0;

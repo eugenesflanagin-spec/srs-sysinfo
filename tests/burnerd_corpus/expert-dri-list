@@ -1,0 +1,4 @@
+# names only
+0000:03:00.0 amdgpu_soft_min_sclk
+0000:03:00.0 amdgpu_soft_min_max_sclk
+0000:0b:00.0 -

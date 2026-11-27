@@ -1758,6 +1758,148 @@ static int cmd_burner_agree(int argc, char **argv)
     return 0;
 }
 
+/* 3.0: the expert pages (burner_expert.h; design 4.9 and 7.t item 2). "burner vrm" (= "burner expert vrm") prints the VRM
+   page's large warning FIRST, every time, before anything else - also when the expert pages are off and it then refuses.
+   All three pages only read; nothing here sends I2C or SMBus traffic, loads a module or starts a program */
+#include "burner_expert.h"
+static int cmd_burner_expert(int argc, char **argv, int first, const char *page)
+{
+    static const char usage[] =
+        "usage: sysreport-search burner expert [status | on | off]\n"
+        "       sysreport-search burner expert vrm [--json]              (the same as: burner vrm)\n"
+        "       sysreport-search burner expert clock-limits [--json]\n"
+        "       sysreport-search burner expert power-details [--json] [--pci ADDR]\n"
+        "  status         whether the expert GPU pages are on for you (the default command)\n"
+        "  on             show the GPU tuning agreement again with one more paragraph about the expert pages, and turn\n"
+        "                 them on: type " BURNER_AGREEMENT_WORDS " (needs a terminal); the window's Options > Show expert GPU pages\n"
+        "                 does the same\n"
+        "  off            turn the expert GPU pages off again\n"
+        "  vrm            Power stages (VRM): detection only. It ALWAYS prints its large warning first, then the page\n"
+        "  clock-limits   Exact clock floor / ceiling: whether the kernel has fpsflow's debugfs.patch (looks only)\n"
+        "  power-details  Driver power details: which limit holds the card back, the power limits, temperatures and their\n"
+        "                 limits, the full firmware readings (gpu_metrics); a sleeping card is not woken\n"
+        "  --json         the page as one JSON object (vrm: the warning goes to standard error first, and is the object's\n"
+        "                 first member)\n"
+        "  --pci ADDR     power-details: only the card at this PCI address\n"
+        "The three pages only read. They send no I2C or SMBus traffic, open no I2C device, load no kernel module, start no\n"
+        "program and change nothing. They need the expert GPU pages turned on (burner expert on).\n"
+        "Exit codes: 0 shown (or done), 1 not accepted (other words typed), 2 the expert pages are off, no terminal, or a\n"
+        "wrong option.";
+    char date[40], line[80], pci[16] = "";
+    int i, json = 0, on;
+    if (!page) {
+        if (first < argc && argv[first][0] != '-') page = argv[first++];
+        else page = "status";
+    }
+    for (i = first; i < argc; i++) {
+        if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { puts(usage); return 0; }
+        else if (!strcmp(argv[i], "--json") || !strcmp(argv[i], "-J")) json = 1;
+        else if (!strcmp(argv[i], "--pci") && !strcmp(page, "power-details")) {
+            if (i + 1 >= argc) { fprintf(stderr, "burner expert: --pci needs a value\n"); return 2; }
+            if (!pci_addr_ok(argv[++i], pci, sizeof pci)) { fprintf(stderr, "burner expert: --pci needs a PCI address such as 0000:03:00.0 (got '%s')\n", argv[i]); return 2; }
+        } else { fprintf(stderr, "burner expert %s: unknown option '%s'\n%s\n", page, argv[i], usage); return 2; }
+    }
+    if (!strcmp(page, "vrm")) {
+        /* the warning FIRST (design 7.t item 2): before the check of the setting, before any reading */
+        be_warn_print(json ? stderr : stdout);
+        fputc('\n', json ? stderr : stdout);
+        fflush(stdout);
+        fflush(stderr);
+    }
+    on = gtune_expert_get(date, sizeof date);
+    if (!strcmp(page, "status")) {
+        printf("The expert GPU pages are %s for you%s%s%s.\n", on ? "ON" : "OFF", on && date[0] ? " (since " : "", on ? date : "", on && date[0] ? ")" : "");
+        if (on) printf("They are: burner vrm (Power stages, detection only; it shows a large warning first, every time),\n"
+                       "burner expert clock-limits and burner expert power-details. All three only read.\n");
+        else printf("Turn them on with: sysreport-search burner expert on (or Options > Show expert GPU pages in the window).\n");
+        return 0;
+    }
+    if (!strcmp(page, "off")) {
+        if (gtune_expert_withdraw()) { fprintf(stderr, "burner expert off: SRSDEF.ini could not be written\n"); return 2; }
+        puts("The expert GPU pages are off.");
+        return 0;
+    }
+    if (!strcmp(page, "on")) {
+        const char *h, *t;
+        if (on) {
+            printf("The expert GPU pages are already on%s%s%s. Nothing to do (burner expert off turns them off).\n", date[0] ? " (since " : "",
+                   date, date[0] ? ")" : "");
+            return 0;
+        }
+        burner_print_agreement();
+        t = be_expert_par(&h);
+        {
+            bw_list l;
+            char b[3000];
+            memset(&l, 0, sizeof l);
+            l.n = 1;
+            snprintf(l.it[0].title, sizeof l.it[0].title, "%s", h);
+            snprintf(l.it[0].body, sizeof l.it[0].body, "%s", t);
+            bw_text(&l, b, sizeof b, 100);
+            fputs(b, stdout);
+        }
+        if (!isatty(0)) {
+            fprintf(stderr, "\nburner expert on: not turned on - this needs a terminal, where you type " BURNER_AGREEMENT_WORDS ". Run\n"
+                            "  sysreport-search burner expert on\nin a terminal, or use Options > Show expert GPU pages in the window.\n");
+            return 2;
+        }
+        if (!burner_ask("\nType " BURNER_AGREEMENT_WORDS " to turn the expert GPU pages on (anything else: they stay off): ", line, sizeof line) ||
+            strcmp(line, BURNER_AGREEMENT_WORDS)) {
+            puts("Not accepted. The expert GPU pages stay off; nothing was changed.");
+            return 1;
+        }
+        if (gtune_expert_set()) { fprintf(stderr, "burner expert on: SRSDEF.ini could not be written; they stay off\n"); return 2; }
+        puts("The expert GPU pages are on: burner vrm, burner expert clock-limits and burner expert power-details (and the\n"
+             "Expert pages row on the window's SRS Burner tab). They only read.");
+        return 0;
+    }
+    if (strcmp(page, "vrm") && strcmp(page, "clock-limits") && strcmp(page, "power-details")) {
+        fprintf(stderr, "burner expert: '%s' is not an expert command\n%s\n", page, usage);
+        return 2;
+    }
+    if (!on) {
+        fprintf(stderr, "burner %s%s: the expert GPU pages are off, so nothing is shown. Turn them on with\n"
+                        "  sysreport-search burner expert on\nor Options > Show expert GPU pages in the window.\n",
+                strcmp(page, "vrm") ? "expert " : "", page);
+        return 2;
+    }
+    {
+        const char *root = be_root();
+        srs_out o;
+        so_text_init(&o, stdout);
+        if (!strcmp(page, "vrm")) {
+            be_vrm *v = calloc(1, sizeof *v);
+            if (!v) return 2;
+            be_vrm_read(root, v);
+            if (json) be_vrm_json(stdout, v, 1); else be_vrm_render(&o, v);
+            free(v);
+        } else if (!strcmp(page, "clock-limits")) {
+            be_clk *k = calloc(1, sizeof *k);
+            if (!k) return 2;
+            be_clk_read(root, NULL, k);
+            if (json) be_clk_json(stdout, k); else be_clk_render(&o, k);
+            free(k);
+        } else {
+            be_pwr *p = calloc(1, sizeof *p);
+            if (!p) return 2;
+            be_pwr_read(root, p);
+            if (pci[0]) {   /* only that card */
+                int j, m = 0;
+                for (j = 0; j < p->ncards; j++) {
+                    if (!strcasecmp(p->c[j].pci, pci)) { if (m != j) { be_pwr_card t = p->c[m]; p->c[m] = p->c[j]; p->c[j] = t; } m++; }
+                }
+                for (j = m; j < p->ncards; j++) { free(p->c[j].metrics); p->c[j].metrics = NULL; }
+                if (!m) { fprintf(stderr, "burner expert power-details: no graphics card at PCI %s\n", pci); be_pwr_free(p); free(p); return 2; }
+                p->ncards = m;
+            }
+            if (json) be_pwr_json(stdout, p); else be_pwr_render(&o, p);
+            be_pwr_free(p);
+            free(p);
+        }
+    }
+    return 0;
+}
+
 static void burner_values(const int v[GTV_N], char *b, size_t n)
 {
     char p[4][40];
@@ -4054,6 +4196,9 @@ static int cmd_gpu_tune(int argc, char **argv)
         "       sysreport-search burner live ...     (the live values and what limits the card, read only; live --help)\n"
         "       sysreport-search burner csv RUN      (a search's steps as CSV, read only; csv --help)\n"
         "       sysreport-search burner launch-options NAME   (the text for a game's launch options; it only prints it)\n"
+        "       sysreport-search burner expert ...   (the expert GPU pages, read only: status, on, off, clock-limits,\n"
+        "                                            power-details; expert --help)\n"
+        "       sysreport-search burner vrm          (Power stages (VRM), detection only; it prints a large warning first)\n"
         "  status        what the graphics card is set to right now (voltage offset, clock offset, memory clock,\n"
         "                power limit), the limits, and the state of SRS's GPU service (srs-burnerd) and LACT\n"
         "  --json        the same as one JSON object (with --all: a list of them)\n"
@@ -4081,6 +4226,8 @@ static int cmd_gpu_tune(int argc, char **argv)
             return 2;
         }
     if (!strcmp(argv[2], "plan")) return cmd_burner_plan(argc, argv);
+    if (!strcmp(argv[2], "vrm")) return cmd_burner_expert(argc, argv, 3, "vrm");   /* 3.0: the warning first, every time */
+    if (!strcmp(argv[2], "expert")) return cmd_burner_expert(argc, argv, 3, NULL);
     if (!strcmp(argv[2], "agree")) return cmd_burner_agree(argc, argv);
     if (!strcmp(argv[2], "apply")) return cmd_burner_apply(argc, argv);
     if (!strcmp(argv[2], "restore")) return cmd_burner_restore(argc, argv);

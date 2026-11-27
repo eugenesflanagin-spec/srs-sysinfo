@@ -44,4 +44,19 @@ GtkWidget *gtune_search_new(GtkWidget *tool, int axis);   /* axis: burner_search
    while the tab is on screen, and a fold with the voltage / clock chart, sample sets to compare and the CSV export. Read
    only */
 GtkWidget *gtune_live_new(void);
+
+/* 3.0: the tab's expert pages (gpu_tune_expert_gui.c; design 4.9), READ ONLY: adds the pages "vrm" (Power stages, detection
+   only), "clock-limits" (Exact clock floor / ceiling) and "power-details" (Driver power details) to the tab's stack - by name,
+   without a title, so the first row shows no button for them - and returns the second tab row "Expert pages", shown only
+   while Options > Show expert GPU pages is on. The VRM page shows its large warning (OK only) every time it comes on
+   screen, before its content; closed without OK, the tab goes back to the page it was on */
+GtkWidget *gtune_expert_new(GtkWidget *stack);
+int  gtune_expert_on(void);                     /* Options > Show expert GPU pages is on */
+int  gtune_expert_enable(GtkWindow *parent);    /* the agreement again with one more paragraph and I ACCEPT; 1 = on now */
+void gtune_expert_disable(void);
+/* the menu's and --gui-open's way in: the newest SRS Burner tab goes to page ("vrm", "clock-limits", "power-details"); the
+   VRM page's warning then comes as on every visit. 0 = done, -1 = the expert pages are off (nothing happens) */
+int  gtune_expert_go(const char *page);
+/* w (a menu entry) is shown only while the expert pages are on */
+void gtune_expert_track(GtkWidget *w);
 #endif

@@ -1,0 +1,177 @@
+/* burner_expert.h - SRS Burner's expert pages (SRS 3.0, design 4.9), READ ONLY: "Power stages (VRM)", "Exact clock floor /
+ * ceiling" (a patched kernel) and "Driver power details". Shared by the window (gpu_tune_expert_gui.c), the command line
+ * ("sysreport-search burner vrm", "burner expert ...") and the tests; the text pages are drawn by burner_expert_out.c.
+ *
+ * WHAT THIS FILE NEVER DOES (the owner's rule for the VRM page, design question 17 and 7.t item 2; it holds for all three):
+ *   - it never opens /dev/i2c-* or any other device file, never sends I2C or SMBus traffic (not even an identity check:
+ *     on these regulator chips an identity check already writes a page register), never loads a kernel module, never
+ *     starts a program (no modprobe, no srs-root, no pkexec) and never writes a file;
+ *   - it never wakes a graphics card the kernel has put to sleep (a sleeping card's sensors and gpu_metrics are not read);
+ *   - it asks nothing of SRS's GPU service (srs-burnerd) and has no write code of any kind. There is no VRM store.
+ * It reads only: the kernel's files under /sys (drm, hwmon, DMI, PCI ids, the amdgpu IP list and firmware versions, the
+ * NAMES of the I2C adapters the driver made - a sysfs text, the adapters themselves are never opened), the firmware files'
+ * dates under /lib/firmware (stat only, never read), /proc/sys/kernel/osrelease, the names in the kernel's debug folder
+ * (/sys/kernel/debug, root only: stat only) and the list srs-root left in the user's cache (~/.cache/srs/root/
+ * dri-debugfs.txt, written by an earlier Run as root; this file never starts srs-root).
+ *
+ * Tests: with SRS_TESTING=1, SRS_TEST_SYSFS_ROOT names a folder that stands for "/" (be_root); without SRS_TESTING=1 it
+ * is ignored. tests/burner-expert-test.sh traces every program with strace to prove no /dev/i2c* is ever opened and no
+ * module load or program start is ever tried.
+ *
+ * The facts in the fact table (be_card.fact, the texts in burner_expert.c) are public facts with their sources named:
+ * linux-firmware's history of amdgpu/smu_14_0_2.bin and smu_14_0_3.bin, the amdgpu driver's bug tracker, and fpsflow's
+ * public notes and patches (gitlab.com/fpsflow/power_limit_removal, GPL-3.0; facts only, no text or code of it is used).
+ * Nothing is taken from any closed Windows tool.
+ *
+ * No GTK, no GLib.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#ifndef BURNER_EXPERT_H
+#define BURNER_EXPERT_H
+
+#include <stddef.h>
+#include <stdio.h>
+#include <time.h>
+
+/* ------------------------------------------------------------------ the VRM page's warning (design 7.t item 2) */
+/* ONE text, shown by the window's large warning dialog every time the VRM page is opened, and printed first by
+   "sysreport-search burner vrm" (and "burner expert vrm"). The paragraphs: a bold lead-in (may be "") and the text;
+   NULL after the last. be_warn_head is the big line at the top, BE_WARN_LAST the line under the paragraphs */
+#define BE_WARN_TITLE "Power stages (VRM): read this first"
+#define BE_WARN_HEAD  "Warning: this page is about the power stages that feed your graphics card"
+#define BE_WARN_LAST  "This warning is shown every time you open this page. Press OK to see the page."
+const char *be_warn_par(int i, const char **head);
+/* the whole warning as plain text (title, head, paragraphs, last line), wrapped at about 100 columns: what the command line
+   prints first */
+void be_warn_print(FILE *f);
+
+/* ------------------------------------------------------------------ the expert pages' own setting */
+/* Options > Show expert GPU pages (off by default): SRSDEF.ini "Expert GPU Pages = <version>, <date>" (gpu_tune.c
+   gtune_expert_get / _set / _withdraw). Turning it on shows the GPU tuning agreement again with one more paragraph
+   (be_expert_par) and asks for I ACCEPT. A changed paragraph gets a new version and is asked again */
+#define BE_EXPERT_VERSION 1
+#define BE_EXPERT_TITLE "Show the expert GPU pages"
+const char *be_expert_par(const char **head);
+
+/* ------------------------------------------------------------------ where to read */
+/* "" = the real system; with SRS_TESTING=1 the made-up "/" of SRS_TEST_SYSFS_ROOT (absolute, shorter than 200 bytes) */
+const char *be_root(void);
+
+/* ------------------------------------------------------------------ the pure parts (also fuzzed) */
+/* amdgpu's fw_version/smc_fw_version text ("0x00685000") -> raw "0x00685000" and the firmware's own version "104.80.0"
+   (bytes 2, 1, 0). 0 = read; -1 = not a firmware version (raw / ver empty) */
+int  be_fw_decode(const char *text, char *raw, size_t rn, char *ver, size_t vn);
+/* the GPU firmware file the amdgpu driver asks for, from the power-management block's IP version (MP1 major.minor.rev):
+   "amdgpu/smu_14_0_3.bin"; the "kicker" variant for the two devices mainline amdgpu lists (0x744b rev 0x00 and 0x7551 rev
+   0xc8, amdgpu_ucode.c). "" = no version known. Only the name: SRS does not ask the kernel which file it loaded */
+void be_fw_name(const int ip[3], unsigned device, unsigned revision, char *out, size_t n);
+/* is a hwmon label one of a voltage regulator's (contains "VRM", any case)? 1 = yes */
+int  be_label_vrm(const char *label);
+/* a file's change date -> "YYYY-MM-DD" (UTC) and whether it is on or after 2025-11-19, the day linux-firmware's commit
+   b8ee4087 changed smu_14_0_3.bin (1 = on or after, 0 = before) */
+int  be_fw_date(time_t mtime, char *out, size_t n);
+/* srs-root's list of the debug folder (dri-debugfs.txt): lines "PCI NAME" for the two files of fpsflow's debugfs.patch
+   (amdgpu_soft_min_sclk, amdgpu_soft_min_max_sclk) and "PCI -" for an amdgpu card without them; '#' lines are notes.
+   For pci: 1 = srs-root looked at that card (*min / *minmax = 1 when the file is there, else 0); 0 = not in the list */
+int  be_debugfs_parse(const char *text, const char *pci, int *min, int *minmax);
+/* the debug folder's "name" file ("amdgpu dev=0000:03:00.0 unique=0000:03:00.0") -> the PCI address; 0 = found */
+int  be_dri_name_pci(const char *text, char *pci, size_t n);
+
+/* ------------------------------------------------------------------ Power stages (VRM) */
+#define BE_MAXCARDS 8
+#define BE_MAXBUS 4
+#define BE_MAXSENS 24
+enum { BE_FACT_NONE = 0,          /* not a card SRS has facts for */
+       BE_FACT_RDNA4,             /* SMU 14.0.2 / 14.0.3: the firmware closes the path (linux-firmware 20251125 on) */
+       BE_FACT_RDNA3,             /* SMU 13.0.0 / 13.0.7: SRS has no checked facts */
+       BE_FACT_NOT_AMD };         /* NVIDIA, Intel, other: SRS has no facts, sends nothing either way */
+typedef struct {
+    char card[16], pci[16], driver[24];
+    unsigned vendor, device, revision, sub_vendor, sub_device;
+    const char *vendor_s;         /* "amd", "nvidia", "intel", "other" */
+    int asleep;                   /* powered down by the kernel: no sensor and no gpu_metrics were read (never woken) */
+    const char *family;           /* "Radeon RX 9070 series (Navi 48, RDNA 4)", ... NULL = not in SRS's list */
+    int ip[3];                    /* the power-management block (MP1) IP version, -1 = not known */
+    char fw_raw[24], fw_ver[24];  /* the running GPU firmware (fw_version/smc_fw_version), "" = not shown */
+    char fw_name[64];             /* the firmware file amdgpu asks for ("amdgpu/smu_14_0_3.bin"), "" = not known */
+    char fw_file[320];            /* where SRS found it (the kernel's search order), "" = not found */
+    char fw_date[16];             /* that file's date, "" = not found */
+    int fw_after;                 /* 1 = dated on or after the November 2025 change, 0 = before, -1 = not known */
+    int fact;                     /* BE_FACT_* */
+    int nbus;                     /* the I2C adapters the driver made for its firmware ("AMDGPU SMU 0"): their NAMES only */
+    char bus[BE_MAXBUS][48], bus_dev[BE_MAXBUS][16];
+    int vr_c[3];                  /* gpu_metrics: the regulators' temperatures (gfx, soc, memory), degrees C; -1 = not reported */
+} be_card;
+typedef struct {
+    char chip[32];                /* the hwmon chip's name */
+    char label[48];
+    char kind[8];                 /* "temp", "fan", "in", "curr", "power" */
+    double value;                 /* in the unit below; the sensor's own reading */
+    const char *unit;             /* "C", "RPM", "V", "A", "W" */
+} be_sensor;
+typedef struct {
+    int ncards;
+    be_card c[BE_MAXCARDS];
+    char board_vendor[80], board_name[96];   /* DMI, "" = not shown */
+    int nsens;
+    be_sensor s[BE_MAXSENS];      /* the motherboard's (and other non-GPU chips') sensors labelled VRM */
+} be_vrm;
+/* read everything the VRM page shows (root: be_root()). Never fails: what is not there stays empty */
+void be_vrm_read(const char *root, be_vrm *v);
+/* the fact-table text for a card (several sentences; plain words) */
+const char *be_fact_text(const be_card *c);
+
+/* ------------------------------------------------------------------ Exact clock floor / ceiling (a patched kernel) */
+enum { BE_LOOK_NONE = 0,          /* nobody looked: the debug folder is root's, and there is no list from Run as root */
+       BE_LOOK_DIRECT,            /* looked now: the debug folder could be read (SRS runs as root, or it is open) */
+       BE_LOOK_ROOTDATA };        /* from the list the last Run as root left */
+typedef struct {
+    char card[16], pci[16];
+    int amd;
+    int look;                     /* BE_LOOK_* */
+    int has_min, has_minmax;      /* the two files of fpsflow's debugfs.patch: 1 there, 0 not, -1 not known */
+} be_clk_card;
+typedef struct {
+    char kernel[128];             /* /proc/sys/kernel/osrelease */
+    int ncards;
+    be_clk_card c[BE_MAXCARDS];
+    int rootdata;                 /* srs-root's list was there */
+    char rootdata_date[64];       /* when it was collected (collected.txt), "" = not known */
+    int debugfs;                  /* 1 = the debug folder could be read now, 0 = not (root only), -1 = not there */
+} be_clk;
+/* home: the user's home folder for srs-root's cache (NULL = $HOME); the cache is HOME/.cache/srs/root */
+void be_clk_read(const char *root, const char *home, be_clk *k);
+
+/* ------------------------------------------------------------------ Driver power details */
+#define BE_MAXLV 16
+typedef struct {
+    char card[16], pci[16];
+    int amd, asleep, read;        /* read = an awake AMD card whose files were read */
+    char limited[80], reasons[200];   /* "limited by" (burner_live.c bl_limited) */
+    long long throttle, indep_throttle;   /* gpu_metrics raw bits, -1 = not reported */
+    char p_label[2][24];          /* hwmon power1 / power2 labels ("PPT", "fastPPT"), "" = none */
+    double p_cap[2], p_def[2], p_min[2], p_max[2], p_now[2];   /* W, -1 = not shown */
+    int ntemp;
+    char t_label[4][24];
+    double t_now[4], t_crit[4], t_emerg[4];   /* C, -1 = not shown */
+    char perf_level[32];          /* power_dpm_force_performance_level */
+    char profile[48];             /* pp_power_profile_mode: the active one */
+    char sclk[96], mclk[96];      /* pp_dpm_sclk / pp_dpm_mclk: the active level's line */
+    char *metrics;                /* the whole gpu_metrics as text (gt_metrics_text; malloc), NULL = none */
+} be_pwr_card;
+typedef struct { int ncards; be_pwr_card c[BE_MAXCARDS]; } be_pwr;
+void be_pwr_read(const char *root, be_pwr *p);
+void be_pwr_free(be_pwr *p);
+
+/* ------------------------------------------------------------------ the pages as text (burner_expert_out.c; sec.h) */
+struct srs_out;
+void be_vrm_render(struct srs_out *o, const be_vrm *v);
+void be_clk_render(struct srs_out *o, const be_clk *k);
+void be_pwr_render(struct srs_out *o, const be_pwr *p);
+
+/* ------------------------------------------------------------------ JSON (the command line's --json) */
+void be_vrm_json(FILE *f, const be_vrm *v, int expert_on);
+void be_clk_json(FILE *f, const be_clk *k);
+void be_pwr_json(FILE *f, const be_pwr *p);
+
+#endif
