@@ -286,7 +286,7 @@ static int run_plan(const wr_card *w, const bd_request *rq, const bc_card *g, co
                 snprintf(why, n, "%s; \"%s\" was not written", cc < 0 ? "the list of running programs (/proc) cannot be read now" : "CoreCtrl's helper started during the change", p->w[i].text);
                 RET(-1);
             }
-            if (bc_lact_running(w->ctx->root) && !rq->want.override_lact) { snprintf(why, n, "LACT's service started during the change; \"%s\" was not written", p->w[i].text); RET(-1); }
+            if (bc_lact_running(w->ctx->root) && !(rq->want.override_lact && L->allow_lact_override)) { snprintf(why, n, "LACT's service started during the change; \"%s\" was not written", p->w[i].text); RET(-1); }
         }
         if (!strcmp(p->w[i].text, "c") && p->w[i].file == BPF_OD) {   /* "c" sends the whole staged table (also the one after "r") */
             bc_card t;

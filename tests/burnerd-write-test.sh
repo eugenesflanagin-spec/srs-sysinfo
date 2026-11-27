@@ -531,6 +531,20 @@ wait "$APID" 2>/dev/null
 [ "$(writes)" = "m 1 1400|s 100|vo -60|c" ] && [ "$(cvo)" = "-60mV" ] && ok "SIGTERM during the second write: all four writes and the commit happened before the service ended" || { bad "SIGTERM mid-plan: $(writes)"; cat "$TMP/daemon.log"; }
 start || exit 1
 
+echo "== another GPU tool that starts in the middle of a change: nothing committed (3.0 phase 11 triple check)"
+for tool in lact tux; do
+    fixture; start FAKE_SYSFS_DELAY_MS=300 || exit 1
+    $CL ask "$SOCK" "{\"method\":\"gpu_apply_settings\",$ID0,\"mclk_max_mhz\":1400,\"sclk_offset_mhz\":100,\"voltage_offset_mv\":-60}" >"$TMP/mid.json" 2>&1 &
+    APID=$!
+    sleep 0.45
+    if [ $tool = lact ]; then : >"$R/run/lactd.sock"; else : >"$R/run/tux-burnerd.sock"; fi
+    wait "$APID" 2>/dev/null
+    js "$TMP/mid.json" 'd["ok"] is False and "started during the change" in d["error"] and "Nothing was committed" in d["error"]' && ! writes | tr '|' '\n' | grep -qx c && [ "$(cvo)" = "-121mV" ] \
+        && ok "$tool's socket appears while the values are staged: the commit is not written, the card keeps what it ran ($(writes))" || { bad "$tool mid-change: $(writes)"; head -c 800 "$TMP/mid.json"; echo; }
+    rm -f "$R/run/lactd.sock" "$R/run/tux-burnerd.sock"
+done
+start || exit 1
+
 echo "== a sleeping card is never woken to be changed"
 fixture; printf 'suspended\n' >"$DRM/card2/device/power/runtime_status"
 ask "{\"method\":\"gpu_apply_voltage_offset\",$ID2,\"voltage_offset_mv\":-100}" >"$TMP/a.json"

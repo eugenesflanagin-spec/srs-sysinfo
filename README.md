@@ -486,8 +486,8 @@ tuning agreement is accepted - one capability, `CAP_SYS_ADMIN`, which the NVIDIA
 its open kernel module's source reads - not yet checked on a real card). **What that costs:** `CAP_SYS_ADMIN` is the
 widest of root's split-off powers. On an AMD-only PC the service has no capability at all; with it, the service is
 less tightly locked in (its other rules stay: no network, a read-only disk, the system call filter;
-`systemd-analyze security` 1.1 without the drop-in, 1.6 with it). The service drops it again at its start when it
-finds no NVIDIA card or no accepted agreement. To take it away: `sudo /usr/lib/srs/srs-burnerd --remove`, or delete
+`systemd-analyze security` 1.1 without the drop-in, 1.3 with the device files only, 1.7 with CAP_SYS_ADMIN). The service drops it again at its start when it
+finds no NVIDIA card or no accepted agreement (not yet checked in a running unit). To take it away: `sudo /usr/lib/srs/srs-burnerd --remove`, or delete
 the file and run `sudo systemctl daemon-reload && sudo systemctl try-restart srs-burnerd.service` (NVIDIA tuning then
 stops working); to keep the card read-only, do not accept the agreement. `--remove` and removing the package delete
 the drop-in. NVML is used only when it is the loaded NVIDIA driver's own (a root-owned file, the same driver version

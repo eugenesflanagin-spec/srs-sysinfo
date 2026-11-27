@@ -4638,12 +4638,13 @@ srs-burnerd.service`, so a running service gets it at once. If the file cannot b
 a WARNING and goes on. `--remove` removes it first, `--setup` on a PC without an NVIDIA card removes it, and so does
 removing SRS's package. An AMD-only PC never gets it. Everything else in the unit stays as it is. At its start the
 service drops `CAP_SYS_ADMIN` again by itself when it finds no NVIDIA card or no accepted agreement, so a drop-in
-left from a card you took out gives it nothing.
+left from a card you took out gives it nothing (not yet checked in a running unit: SRS's tests run without
+privileges).
 
 *What this costs.* In plain words, `CAP_SYS_ADMIN` is the widest of root's split-off powers (it covers many
 administration actions). On an AMD-only PC the service has no capability at all. With the second form it has this
 one: the unit's other rules stay (no network, a read-only disk, the system call filter), but the service is less
-tightly locked in than on an AMD PC (`systemd-analyze security`: 1.1 without the drop-in, 1.6 with it). Whether to
+tightly locked in than on an AMD PC (`systemd-analyze security`: 1.1 without the drop-in, 1.3 with the device files only, 1.7 with CAP_SYS_ADMIN). Whether to
 keep it is your choice:
 
 - to take it away: `sudo /usr/lib/srs/srs-burnerd --remove`; or delete the file and run

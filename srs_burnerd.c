@@ -63,6 +63,7 @@
 #include "burner_nvml.h"
 #include "srs.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -687,15 +688,26 @@ static int active_count(void)
 
 static int nv_card_here(void);
 
-/* the service's own effective capability set, from /proc/self/status (CapEff); 0 = none or not readable */
-static unsigned long long cap_eff(void)
+/* the service's effective capabilities, from /proc/self/task/ * /status (CapEff of EVERY thread, or-ed together);
+   *threads = how many threads there are. 0 = none or not readable */
+static unsigned long long cap_eff(int *threads)
 {
-    char line[200];
+    char line[200], p[300];
     unsigned long long v = 0;
-    FILE *f = fopen("/proc/self/status", "re");
-    if (!f) return 0;
-    while (fgets(line, sizeof line, f)) if (!strncmp(line, "CapEff:", 7)) { v = strtoull(line + 7, NULL, 16); break; }
-    fclose(f);
+    DIR *d = opendir("/proc/self/task");
+    struct dirent *e;
+    *threads = 0;
+    if (!d) return 0;
+    while ((e = readdir(d))) {
+        FILE *f;
+        if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+        (*threads)++;
+        snprintf(p, sizeof p, "/proc/self/task/%.40s/status", e->d_name);
+        if (!(f = fopen(p, "re"))) continue;
+        while (fgets(line, sizeof line, f)) if (!strncmp(line, "CapEff:", 7)) { v |= strtoull(line + 7, NULL, 16); break; }
+        fclose(f);
+    }
+    closedir(d);
     return v;
 }
 
@@ -709,8 +721,8 @@ static void cap_drop_unneeded(void)
 {
     unsigned uids[BD_MAX_UIDS];
     char why[300];
-    int agr = 0, card, force = 0;
-    unsigned long long before = cap_eff(), after;
+    int agr = 0, card, force = 0, nth = 0, nth2 = 0;
+    unsigned long long before = cap_eff(&nth), after;
     struct __user_cap_header_struct hd;
     struct __user_cap_data_struct dt[2];
 #ifdef SRS_BURNERD_TEST
@@ -726,9 +738,9 @@ static void cap_drop_unneeded(void)
     hd.pid = 0;
     if (syscall(SYS_capset, &hd, dt)) fprintf(stderr, "<4>srs-burnerd: %s, but CAP_SYS_ADMIN could not be dropped (capset: %s)\n",
                                               card ? "the GPU tuning agreement is not accepted" : "no NVIDIA card with the nvidia driver was found", strerror(errno));
-    after = cap_eff();
-    logf_("%s: CAP_SYS_ADMIN %s (effective capabilities %llx before, %llx now)", card ? "the GPU tuning agreement is not accepted" :
-          "no NVIDIA card with the nvidia driver was found", after & (1ULL << CAP_SYS_ADMIN) ? "is STILL held" : "dropped", before, after);
+    after = cap_eff(&nth2);
+    logf_("%s: CAP_SYS_ADMIN %s (effective capabilities of all %d thread%s %llx before, %llx now)", card ? "the GPU tuning agreement is not accepted" :
+          "no NVIDIA card with the nvidia driver was found", after & (1ULL << CAP_SYS_ADMIN) ? "is STILL held" : "dropped", nth2, nth2 == 1 ? "" : "s", before, after);
 }
 
 static int serve(void)
@@ -740,7 +752,13 @@ static int serve(void)
     ino_t ino = 0;
     const char *wd = getenv("WATCHDOG_USEC"), *wp = getenv("WATCHDOG_PID");
     long long wd_ms = 0, next_wd = 0, end;
-    int lfd = activated_fd(), own = 0, left;
+    int lfd, own = 0, left;
+    /* 3.0 phase 11 triple check: CAP_SYS_ADMIN (the NVIDIA drop-in's, after the agreement) is dropped at once when this
+       start finds no NVIDIA card or no accepted agreement - a drop-in left from a card that was taken out, or from an
+       agreement that was not kept, gives nothing then. FIRST, before any thread exists (capset changes only the calling
+       thread's sets; threads made later inherit them) and before the card reader's NVML hook is set */
+    cap_drop_unneeded();
+    lfd = activated_fd();
     if (lfd == -2) return 1;
     if (lfd < 0) { if ((lfd = bind_own(&dev, &ino)) < 0) return 1; own = 1; }
     if (wd && (!wp || atol(wp) == (long)getpid())) wd_ms = atoll(wd) / 2000;   /* ping at half the watchdog time */
@@ -781,10 +799,6 @@ static int serve(void)
             fprintf(stderr, "<3>srs-burnerd: the reset watch is not available: %s. Writes still wait 15 s after the service starts before an "
                             "automatic return, but a GPU reset is not seen\n", why);
         bs_configure(&bc);
-        /* 3.0 phase 11 triple check: CAP_SYS_ADMIN (the NVIDIA drop-in's, after the agreement) is dropped at once when this
-           start finds no NVIDIA card or no accepted agreement - a drop-in left from a card that was taken out, or from an
-           agreement that was not kept, gives nothing then (before the card reader's NVML hook is set) */
-        cap_drop_unneeded();
         /* 3.0, NVIDIA: NVML is asked only for an NVIDIA card the card reader finds (bc_nv_fill), loaded only then; the
            test build loads only its stand-in (none named: nothing) */
         bn_configure(P.test, P.test ? P.nvml_lib : NULL, P.test ? P.nvapi_lib : NULL);

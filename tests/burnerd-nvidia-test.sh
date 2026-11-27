@@ -309,6 +309,11 @@ jsok "$TMP/c.json" "$NVQ['nvml'] == 'unavailable' and 'kernel module' in $NVQ['w
 stop; printf '999.99\n' >"$R/sys/module/nvidia/version"; chmod 775 "$STUB"; start || exit 1
 caps
 jsok "$TMP/c.json" "$NVQ['nvml'] == 'unavailable' and 'only root may change' in $NVQ['why']" "a library file others may write: not used"
+chmod 755 "$STUB"; sleep 5.5; mark; caps
+jsok "$TMP/c.json" "$NVQ['nvml'] == 'unavailable' and 'only root may change' in $NVQ['why']" "  ... and not loaded again (its start-up code would run as root again) until the service starts again - not even after 5 s"
+! grep -q nvmlInit_v2 "$NVLOG" && ok "  ... (no NVML call at all)" || bad "  ... the distrusted library was used again"
+stop; start || exit 1; caps
+jsok "$TMP/c.json" "$NVQ['nvml'] == 'ok'" "  ... after a restart of the service, with the file fixed: used"
 stop; chmod 755 "$STUB"; mkdir -p "$TMP/wlib"; cp "$STUB" "$TMP/wlib/libnvml_stub.so"; chmod 755 "$TMP/wlib/libnvml_stub.so"; chmod 777 "$TMP/wlib"
 start SRS_BURNERD_TEST_NVML_LIB="$TMP/wlib/libnvml_stub.so" || exit 1
 caps
@@ -455,7 +460,7 @@ start SRS_BURNERD_TEST_CAPDROP=1 || exit 1; stop
 ! grep -q "CAP_SYS_ADMIN" "$TMP/daemon.log" && ok "an NVIDIA card and the agreement: CAP_SYS_ADMIN is kept (nothing said)" || { bad "capability dropped with card and agreement"; grep CAP "$TMP/daemon.log"; }
 printf 'allowed_uids = %s\n' "$ME" >| "$CONF"
 start SRS_BURNERD_TEST_CAPDROP=1 || exit 1; stop
-grep -q "the GPU tuning agreement is not accepted: CAP_SYS_ADMIN dropped" "$TMP/daemon.log" && ok "no agreement: CAP_SYS_ADMIN is dropped at the start (said, read back from /proc/self/status)" || { bad "no capability drop without agreement"; cat "$TMP/daemon.log"; }
+grep -q "the GPU tuning agreement is not accepted: CAP_SYS_ADMIN dropped (effective capabilities of all 1 thread " "$TMP/daemon.log" && ok "no agreement: CAP_SYS_ADMIN is dropped at the start, before any other thread exists (said, read back from every thread's status)" || { bad "no capability drop without agreement"; cat "$TMP/daemon.log"; }
 printf 'allowed_uids = %s\nagreement = 1\n' "$ME" >| "$CONF"
 rm -rf "$DRM/card1"
 start SRS_BURNERD_TEST_CAPDROP=1 || exit 1; stop

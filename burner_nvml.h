@@ -19,7 +19,8 @@
  * Checked before NVML is used (3.0 phase 11 triple check): the library file and its folder belong to root and only root
  * may change them, and the driver version NVML reports is the loaded nvidia kernel module's (/sys/module/nvidia/version);
  * otherwise it is closed again and the card says why ("nvml-unavailable"). These checks run AFTER dlopen: the library's
- * own start-up code has run by then. A failure to load or start NVML is kept for 5 s (not tried again for every question).
+ * own start-up code has run by then. A failure to load or start NVML is kept for 5 s (not tried again for every question);
+ * a library that failed a trust check is not loaded again until the service starts again.
  *
  * Never called: nvmlDeviceGetSerial (SRS keeps no serial numbers). The card's UUID is read only to tell, inside one
  * change, that NVML still answers for the same card; it is never written to a log, an answer or a file.

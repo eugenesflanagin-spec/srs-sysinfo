@@ -68,6 +68,9 @@ static struct {
     int (*temp)(nvdev_t, int, unsigned *), (*usage)(nvdev_t, unsigned *), (*reasons)(nvdev_t, unsigned long long *);
 } N;
 static pthread_mutex_t nlk = PTHREAD_MUTEX_INITIALIZER;
+/* 3.0 phase 11 triple check: a library that failed a TRUST check (not root's alone, not NVIDIA's own, lacking calls) is
+   not loaded again until the service starts again - its start-up code would otherwise run as root every 5 s */
+static int distrusted;
 
 void (*bn_lost)(const char *pci, const char *what);
 
@@ -84,6 +87,7 @@ void bn_configure(int test_build, const char *nvml_lib, const char *nvapi_lib)
     pthread_mutex_lock(&nlk);
     N.test = test_build;
     N.fail_ms = 0;
+    distrusted = 0;
     N.nvml_lib[0] = N.nvapi_lib[0] = 0;
     if (nvml_lib && nvml_lib[0] == '/' && strlen(nvml_lib) < sizeof N.nvml_lib) snprintf(N.nvml_lib, sizeof N.nvml_lib, "%s", nvml_lib);
     if (nvapi_lib && nvapi_lib[0] == '/' && strlen(nvapi_lib) < sizeof N.nvapi_lib) snprintf(N.nvapi_lib, sizeof N.nvapi_lib, "%s", nvapi_lib);
@@ -153,12 +157,13 @@ static int nvml_up(void)
     int rc;
     if (N.ok) return 1;
     if (N.test && !N.nvml_lib[0]) { snprintf(N.why, sizeof N.why, "the test build loads only a stand-in NVML, and none was named"); return 0; }
+    if (distrusted) return 0;   /* (N.why still says why; a restart of the service tries again) */
     if (N.fail_ms && mono_ms() - N.fail_ms < BN_RETRY_MS) return 0;   /* (N.why still says why) */
     lib = N.test ? N.nvml_lib : BN_NVML_SONAME;
 #define FAIL(...) do { snprintf(why, sizeof why, __VA_ARGS__); goto fail; } while (0)
     if (!(N.h = dlopen(lib, RTLD_NOW | RTLD_LOCAL)))
         FAIL("NVIDIA's management library (libnvidia-ml.so.1, part of the NVIDIA driver) is not installed or could not be loaded");
-    if (lib_trusted(N.h, "NVIDIA management library (NVML)", N.owner, why, sizeof why)) goto fail;
+    if (lib_trusted(N.h, "NVIDIA management library (NVML)", N.owner, why, sizeof why)) { distrusted = 1; goto fail; }
 #define SYM(f, s) (*(void **)&N.f = dlsym(N.h, s))
     SYM(init, "nvmlInit_v2"); SYM(shutdown, "nvmlShutdown"); SYM(drvver, "nvmlSystemGetDriverVersion"); SYM(errstr, "nvmlErrorString");
     SYM(by_pci, "nvmlDeviceGetHandleByPciBusId_v2");
@@ -172,7 +177,8 @@ static int nvml_up(void)
     SYM(temp, "nvmlDeviceGetTemperature"); SYM(usage, "nvmlDeviceGetPowerUsage");
     if (!SYM(reasons, "nvmlDeviceGetCurrentClocksEventReasons")) SYM(reasons, "nvmlDeviceGetCurrentClocksThrottleReasons");
 #undef SYM
-    if (!N.init || !N.by_pci || !N.pci_info || !N.uuid || !N.drvver)
+    if (!N.init || !N.by_pci || !N.pci_info || !N.uuid || !N.drvver) distrusted = 1;
+    if (distrusted)
         FAIL("the NVML library found lacks calls SRS needs (it may be very old, or not NVIDIA's own)");
     if ((rc = N.init()))
         FAIL("NVML did not start (NVML error %d: %s). Inside SRS's GPU service this usually means its unit does not give it the NVIDIA device "
@@ -193,6 +199,7 @@ static int nvml_up(void)
     }
     if (!drv[0] || strcmp(drv, kmod)) {
         if (N.shutdown) N.shutdown();
+        distrusted = 1;
         FAIL("the NVML library found says driver version %.20s, but the loaded NVIDIA kernel module is %.20s: it is not this driver's own NVML (or "
              "the driver was updated without a restart of the PC), so SRS does not use it", drv[0] ? drv : "(none)", kmod);
     }
@@ -469,6 +476,8 @@ _Static_assert(sizeof(vf_ctl) == 9248, "ClockClientClkVfPointsControlV1");
 
 static pthread_mutex_t alk = PTHREAD_MUTEX_INITIALIZER;
 static void *api_h;
+static int api_distrusted;          /* (alk held) NVAPI failed the trust check: not loaded again until a restart */
+static char api_why[300];
 
 int bn_curve(const char *pci, bn_vfpt *pts, int max, int *shaped, char *why, size_t n)
 {
@@ -492,12 +501,15 @@ int bn_curve(const char *pci, bn_vfpt *pts, int max, int *shaped, char *why, siz
     owner = N.owner;
     pthread_mutex_unlock(&nlk);
     if (!lib) { snprintf(why, n, "the test build loads only a stand-in NVAPI, and none was named"); goto out; }
+    if (api_distrusted) { snprintf(why, n, "%s", api_why); goto out; }   /* (not loaded again until the service starts again) */
     if (!api_h) {
         if (!(api_h = dlopen(lib, RTLD_NOW | RTLD_LOCAL))) {
             snprintf(why, n, "the NVIDIA driver's NVAPI library (libnvidia-api.so.1) is not installed or could not be loaded: the curve cannot be shown");
             goto out;
         }
-        if (lib_trusted(api_h, "NVIDIA driver's NVAPI library", owner, why, n)) { dlclose(api_h); api_h = NULL; goto out; }   /* (3.0 phase 11 triple check) */
+        if (lib_trusted(api_h, "NVIDIA driver's NVAPI library", owner, why, n)) {   /* (3.0 phase 11 triple check) */
+            dlclose(api_h); api_h = NULL; api_distrusted = 1; snprintf(api_why, sizeof api_why, "%s", why); goto out;
+        }
     }
     if (!(*(void **)&q = dlsym(api_h, "nvapi_QueryInterface"))) { snprintf(why, n, "libnvidia-api.so.1 offers no nvapi_QueryInterface"); dlclose(api_h); api_h = NULL; goto out; }
     *(void **)&init = q(Q_INITIALIZE); *(void **)&unload = q(Q_UNLOAD); *(void **)&en = q(Q_ENUM_PHYSICAL_GPUS);

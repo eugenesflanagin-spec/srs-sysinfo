@@ -988,8 +988,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     changes, then `systemctl daemon-reload` and `systemctl try-restart srs-burnerd.service`; its folder must be root's
     alone; a failure prints a WARNING and the set-up goes on. `--remove` removes it first, and so does removing the
     package (Arch, Debian, RPM). At its start the service drops `CAP_SYS_ADMIN` when it finds no NVIDIA card or no
-    accepted agreement. `CAP_SYS_ADMIN` is the widest of root's split-off powers: with it the service is less tightly
-    locked in (`systemd-analyze security` 1.1 without the drop-in, 1.6 with it); the unit's comments say which lines
+    accepted agreement (not yet checked in a running unit: the tests run without privileges). `CAP_SYS_ADMIN` is the widest of root's split-off powers: with it the service is less tightly
+    locked in (`systemd-analyze security` 1.1 without the drop-in, 1.3 with the device files only, 1.7 with CAP_SYS_ADMIN); the unit's comments say which lines
     must never change while the drop-in exists. An AMD-only PC never gets it. See `man 8 srs-burnerd`, NVIDIA.
   - **Not on NVIDIA cards in this version:** the searches (planned), the fan, a curve change, profiles (and with them
     the launch options), the start-up profile and Save for LACT, a power limit above factory.

@@ -637,13 +637,14 @@ folder goes too when it is empty). An AMD-only PC never gets it. Everything else
 At its start the service drops CAP_SYS_ADMIN again (capset of its effective, permitted and inheritable sets; the
 bounding set is dropped only if the kernel lets it, because that needs CAP_SETPCAP, which the unit does not give, and
 NoNewPrivileges= keeps it from coming back) when it finds no NVIDIA card with the nvidia driver, or no accepted
-agreement in its settings file. So a drop-in left from a card that was taken out gives nothing. The log says so.
+agreement in its settings file. So a drop-in left from a card that was taken out gives nothing. The log says so. (Not yet checked in a running
+unit: the tests run without privileges and without the system call filter.)
 .PP
 .B What CAP_SYS_ADMIN costs.
 In plain words: it is the widest of root's split-off powers (it covers many administration actions). On an AMD-only
 PC the service has no capability at all; with the second form it has this one and is less tightly locked in. The
 unit's other rules stay: no network, a read-only disk, the system call filter (systemd-analyze security: exposure 1.1
-without the drop-in, 1.6 with the second form).
+without the drop-in, 1.3 with the first form, 1.7 with the second).
 .B TRIPWIRE:
 while the drop-in exists, never add @mount to the unit's SystemCallFilter=, never remove its
 SystemCallFilter=~@privileged line and never remove RestrictNamespaces=yes. With CAP_SYS_ADMIN, these are what keep

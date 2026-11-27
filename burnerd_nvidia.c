@@ -197,7 +197,8 @@ static const char *call_of(int op)
 typedef struct {
     bd_buf *o;
     int first, reached, unreached_err, lost;
-    int recheck, override_lact;     /* (3.0 phase 11 triple check) the other tools looked at again before every step */
+    int recheck, override_lact;     /* (3.0 phase 11 triple check) the other tools looked at again before every step; "test anyway"
+                                       counts only when root allows it (allow_lact_override), as in the planner */
     int reset;                      /* "back to factory": the power step writes NVML's default as it reads right then */
     int last_nvrc, last_reached;    /* the last step: NVML's own answer (0 ok, -1 no such call, else NVML's error) */
     int asleep;                     /* a step found the card asleep: NVML is not asked again (it would wake it) */
@@ -207,7 +208,7 @@ typedef struct {
 
 /* another program that changes cards began while this change runs? "" = none (3.0 phase 11 triple check: they are looked
    at again before every write of a change of several steps, not only at its start) */
-static int other_tool_now(const char *root, int override_lact, char *err, size_t n)
+static int other_tool_now(const char *root, int lact_ok, char *err, size_t n)
 {
     char tool[80], p[400];
     struct stat sb;
@@ -223,7 +224,7 @@ static int other_tool_now(const char *root, int override_lact, char *err, size_t
         snprintf(err, n, rc < 0 ? "not written: the list of running programs (/proc) cannot be read now" : "not written: CoreCtrl's helper started during the change");
         return 1;
     }
-    if (bc_lact_running(root) && !override_lact) { snprintf(err, n, "not written: LACT's service started during the change"); return 1; }
+    if (bc_lact_running(root) && !lact_ok) { snprintf(err, n, "not written: LACT's service started during the change"); return 1; }
     return 0;
 }
 
@@ -424,7 +425,7 @@ void bd_nv_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o, const bd_gates *g
     if (bn_make(&before, &gt->limits, &rq->want, lact, &plan, &code, msg, sizeof msg)) { bd_error(o, code, msg); return; }
     toward = !plan.reset && (ctx->internal || toward_start(&before, &rq->want));
     L.recheck = !plan.reset && !ctx->internal;
-    L.override_lact = rq->want.override_lact;
+    L.override_lact = rq->want.override_lact && gt->limits.allow_lact_override;
     L.reset = plan.reset;
     for (k = 0; k < plan.n; k++) if (plan.op[k].op == BN_OP_LOCK) has_lock = 1;
     /* the start-up profile's guard (as for AMD): "back to factory settings" is exempt */
