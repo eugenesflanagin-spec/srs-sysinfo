@@ -394,6 +394,18 @@ for tun in "" glibc.malloc.mmap_threshold=65536; do
     SRS_TEST_SYSFS_ROOT=$NV env ${tun:+GLIBC_TUNABLES=$tun} "$BIN" '-save=[gpu-tuning]=STDOUT' >"$TMP/nvonly.item" 2>&1; rc=$?
     [ $rc = 0 ] && grep -q "srs-burnerd 2.99.0 running" "$TMP/nvonly.item" && ok "the [gpu-tuning] item too" || bad "NVIDIA-only item: exit $rc"
 done
+# 3.0: hostile NVIDIA answers (the "nvidia" block and the curve): the reader keeps every number and text inside its fields
+fake nvhostile || exit 1
+SRS_TEST_SYSFS_ROOT=$NV "$BIN" burner status --json >"$TMP/nvh.json" 2>"$TMP/nvh.err"; rc=$?
+[ $rc = 0 ] && jsok "$TMP/nvh.json" 'd["nvidia"]["nvml"] == "ok" and d["nvidia"]["core_offset_range_mhz"] is None and d["nvidia"]["memory_offset_range_mhz"] is None and len(d["nvidia"]["why"] or "") < 300' "hostile NVIDIA block: whole JSON, no range from a non-list, texts cut" || { bad "hostile NVIDIA status: exit $rc"; head -5 "$TMP/nvh.err"; }
+SRS_TEST_SYSFS_ROOT=$NV "$BIN" burner status >"$TMP/nvh.txt" 2>&1; rc=$?
+[ $rc = 0 ] && ok "  ... and the text form" || { bad "hostile NVIDIA text: exit $rc"; tail -3 "$TMP/nvh.txt"; }
+SRS_TEST_SYSFS_ROOT=$NV "$BIN" burner plan --memory-offset 100 --json >"$TMP/nvh.plan" 2>&1; rc=$?
+[ $rc = 1 ] && js "$TMP/nvh.plan" 'd["refused"] is not None' && ok "  ... burner plan on it: refused (no range), whole JSON" || { bad "hostile plan: exit $rc"; head -c 600 "$TMP/nvh.plan"; }
+SRS_TEST_SYSFS_ROOT=$NV "$BIN" burner curve --json >"$TMP/nvh.curve" 2>&1; rc=$?
+[ $rc = 0 ] && jsok "$TMP/nvh.curve" 'len(d["points"]) <= 255 and all(p["voltage_mv"] > 0 and 0 < p["clock_mhz"] < 1e9 for p in d["points"]) and d["shaped"] is None' "  ... burner curve: at most 255 points, only real numbers, an odd \"shaped\" is not known" || { bad "hostile curve: exit $rc"; head -c 400 "$TMP/nvh.curve"; }
+SRS_TEST_SYSFS_ROOT=$NV "$BIN" burner curve >"$TMP/nvh.ct" 2>&1; rc=$?
+[ $rc = 0 ] && ok "  ... and its text form" || bad "hostile curve text: exit $rc"
 fake old || exit 1
 SRS_TEST_SYSFS_ROOT=$NV env GLIBC_TUNABLES=glibc.malloc.mmap_threshold=65536 "$BIN" gpu-tune status --json >"$TMP/nvold.json" 2>&1; rc=$?
 [ $rc = 0 ] && js "$TMP/nvold.json" 'd["service"]["state"] == "unusable-version"' && ok "an old service on the NVIDIA-only PC: exit 0, unusable-version" || bad "old service, NVIDIA-only: exit $rc"

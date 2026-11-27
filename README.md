@@ -478,7 +478,8 @@ it has not yet run as a real systemd service or written to a real card, so the f
 please report what you see, and which card it was. **NVIDIA cards (3.0):** the service also changes an NVIDIA card's
 clock offsets, power limit (never above factory) and clock lock through NVML, and reads its curve; on a PC with an
 NVIDIA card `--setup` adds a drop-in to the service's unit (the NVIDIA device files and one capability,
-`CAP_SYS_ADMIN`). **Untested on any real NVIDIA card** - only against a stand-in library.
+`CAP_SYS_ADMIN`, which the NVIDIA driver asks for as its open kernel module's source reads - not yet checked on a real
+card). **Untested on any real NVIDIA card** - only against a stand-in library.
 
 ## Command line
 

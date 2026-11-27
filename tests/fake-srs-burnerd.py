@@ -9,6 +9,9 @@ to LOG, and answers with made-up data. It touches no GPU and no real service. MO
 
     amd       a running service (protocol 1) that knows one AMD card (PCI 0000:03:00.0)
     nvidia    a running service that knows one NVIDIA card (PCI 0000:01:00.0)
+    nvhostile (3.0) one NVIDIA card whose "nvidia" block and curve answer (gpu_vf_snapshot) are hostile: ranges that are
+              not lists or have the wrong length, huge and negative numbers, a 6000-character name and reason with
+              quotes, backslashes and control characters, 300 curve points (some not numbers), "shaped" not a boolean
     nocard    a running service with no card
     otherver  like amd, but from another SRS version (2.98.0)
     denied    answers every connection at once with "not-allowed" and hangs up
@@ -54,6 +57,18 @@ NVIDIA = {"index": 0, "card": "card0", "pci": "0000:01:00.0", "vendor": "nvidia"
           "tuning": "read-only", "limits": None}
 
 
+LONG = ('"\\\x01\x7f' + "x" * 50) * 100
+NVHOSTILE = dict(NVIDIA, tuning="writable", power_limit={"current_w": 1e300, "range_w": [{"x": 1}, None], "default_w": -7},
+                 nvidia={"untested": True, "nvml": "ok", "why": LONG, "name": LONG,
+                         "core_offset": {"current_mhz": 1e30, "range_mhz": "not a list"},
+                         "memory_offset": {"current_mhz": -1e30, "range_mhz": [1]},
+                         "clock_lock": {"range_mhz": [3105, 210, 99], "srs_min_mhz": "x", "srs_max_mhz": [], "readable": "no"},
+                         "limited_by_mask": -5, "can_change": "everything",
+                         "limits": {"core_offset_ceiling_mhz": 99999999999, "core_offset_suggested_cap_mhz": None,
+                                    "memory_offset_ceiling_mhz": "big", "allow_lact_override": 3}},
+                 start_values={"sclk_offset_mhz": 1e20, "memory_offset_mhz": "x", "core_lock_min_mhz": 5, "core_lock_max_mhz": None})
+NV_POINTS = [{"index": i, "voltage_mv": (i * 7.5 if i % 7 else "x"), "clock_mhz": (1e300 if i % 11 == 0 else -5 if i % 13 == 0 else 900 + i)}
+             for i in range(300)]
 TUNE_CAPS = CAPS + ["amd-tuning-v1", "amd-lact-gate-v1", "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1",
                     "tuning-session-v1", "gpu-reset-events-v1", "start-values-v1"]
 STATE = {"session": None, "start": None}
@@ -187,7 +202,7 @@ def change(req, card, log, mode, allow_lact):
 
 def main():
     path, log, mode = sys.argv[1], sys.argv[2], sys.argv[3]
-    cards = {"nvidia": [NVIDIA], "nocard": []}.get(mode, [AMD])
+    cards = {"nvidia": [NVIDIA], "nocard": [], "nvhostile": [NVHOSTILE]}.get(mode, [AMD])
     tuning = mode in ("tuning", "locked")
     allow_lact = os.environ.get("FAKE_ALLOW_LACT") == "1"
     card = Card(os.environ["FAKE_ROOT"]) if tuning else None
@@ -212,7 +227,7 @@ def main():
                 "service": "something-else" if mode == "foreign" else "srs-burnerd",
                 "version": "2.99.0@CUT@" if mode == "hostile" else "2.98.0" if mode == "otherver" else "2.99.0", "build": "2.99.0",
                 "protocol_major": 2 if mode == "old" else 1, "protocol_minor": 2 if tuning else 0,
-                "capabilities": TUNE_CAPS if tuning else CAPS,
+                "capabilities": TUNE_CAPS if tuning else CAPS + ["nvidia-tuning-v1"] if mode == "nvhostile" else CAPS,
                 "mode": "@HOSTILE@" if mode == "hostile" else "tuning" if mode == "tuning" else "read-only",
                 "writes_locked": {"code": "no-agreement", "why": "changes are locked: the GPU tuning agreement has not been accepted for "
                                   "this service"} if mode == "locked" else None,
@@ -228,6 +243,8 @@ def main():
                     c["session"] = "yours" if STATE["session"] else "none"
                     c["reset_wait_s"] = 0
             return {"ok": True, "result": {"gpu_count": len(cards), "lact_running": False, "gpus": cards}}
+        if mode == "nvhostile" and method == "gpu_vf_snapshot":
+            return {"ok": True, "result": {"pci": req.get("pci"), "shaped": "yes", "points": NV_POINTS, "note": LONG}}
         if tuning and method == "tuning_session_begin":
             with lock:
                 if STATE["session"]:

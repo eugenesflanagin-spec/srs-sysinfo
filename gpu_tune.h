@@ -240,9 +240,10 @@ int  gtune_start_get(const gtune_gpu *g, int v[GTV_N]);
 /* is this an NVIDIA card (vendor 0x10de)? */
 int  gtune_is_nvidia(const gtune_gpu *g);
 /* "Go back to how it was" on an NVIDIA card, as one change: the start values that differ from the card now (core and memory
-   clock offsets, power limit, SRS's clock lock: put back, or removed when there was none). 1 = known (w filled; it may
-   name nothing), 0 = not known */
-int  gtune_nv_start_want(const gtune_gpu *g, bp_want *w);
+   clock offsets, power limit, SRS's clock lock: put back, or removed when there was none). A start power limit above
+   factory (another program's) is left out: skipped says so ("" = nothing left out). 1 = known (w filled; it may name
+   nothing), 0 = not known */
+int  gtune_nv_start_want(const gtune_gpu *g, bp_want *w, char *skipped, size_t n);
 /* the NVIDIA card's voltage / clock curve, READ only (the service's gpu_vf_snapshot). Returns the number of points (at most
    max: mv[], mhz[]), -1 = not readable (why); *shaped 1 = another program shaped it, 0 = not, -1 = not known */
 int  gtune_nv_curve(const gtune_status *st, int idx, double *mv, double *mhz, int max, int *shaped, char *why, size_t n);

@@ -4573,7 +4573,8 @@ SRS does not read NVIDIA's kernel log lines (Xid), so a hang NVML does not repor
 the service no capability, so NVML could not work in it. On a PC with an NVIDIA card, `srs-burnerd --setup` writes
 `/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf`: the NVIDIA device files (`/dev/nvidiactl`,
 `/dev/nvidia0` .. `7`; every other device stays closed to the service) and one capability, `CAP_SYS_ADMIN`, which
-the NVIDIA driver asks for before it changes clocks or the power limit. Everything else stays as it is.
+the NVIDIA driver asks for before it changes clocks or the power limit (as NVIDIA's open kernel module's source
+reads; not yet checked on a real card). Everything else stays as it is.
 `--remove` removes it, and so does `--setup` on a PC without an NVIDIA card. An AMD-only PC never gets it.
 
 *What it does not do on NVIDIA cards (in this version):* the searches (*Find for me*) - planned for a later
@@ -4593,8 +4594,8 @@ in this version; an untested setting is never applied by itself when the PC star
   (NVML) installed, NVML did not start (most often: set-up was run before the NVIDIA card was in the PC - run it
   again), or NVML names another card than the kernel does.
 - A card the kernel has powered down is not read (NVML would wake it); start a program on it first.
-- The memory clock offset is in NVML's own unit; some tools show twice that number (the data rate). SRS shows
-  NVML's number.
+- The memory clock offset is in NVML's own unit; other tools may show another number for the same setting (a
+  data rate; not checked on a real card). SRS shows NVML's number.
 
 **Not in this build yet:** GPU Burnin's VRAM pattern load is not in the Stress & Burnin window yet (command line and the VRAM search only). (A fixed fan speed is not offered and
 not planned: on RDNA 4 cards, the RX 9000 series, the driver takes no fixed speed, only a curve.)

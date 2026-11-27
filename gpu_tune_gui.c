@@ -1495,13 +1495,14 @@ static void on_start(GtkButton *b, gpointer d)
         return;
     }
     if (gtune_is_nvidia(g)) {   /* (3.0) the values that differ, and SRS's own clock lock (put back, or removed) */
-        gtune_nv_start_want(g, &w);
+        gtune_nv_start_want(g, &w, skipped, sizeof skipped);
         if (!w.has_sclk && !w.has_nvmem && !w.has_power && !w.has_lock && !w.unlock) {
-            info(G, "Go back to how it was", "The card is at how it was", "The card already has the values it had before SRS's first change since "
-                 "the PC started.", NULL, 0);
+            info(G, "Go back to how it was", skipped[0] ? "This cannot be written back" : "The card is at how it was", skipped[0] ? skipped :
+                 "The card already has the values it had before SRS's first change since the PC started.", NULL, skipped[0] != 0);
             return;
         }
-        apply_want(G, &w, "Go back to how it was", "Going back to the values the card had right before SRS's first change since the PC started.");
+        snprintf(lead, sizeof lead, "Going back to the values the card had right before SRS's first change since the PC started. %s", skipped);
+        apply_want(G, &w, "Go back to how it was", lead);
         return;
     }
     floor = g->svc_floor_mv != GTN_NONE ? g->svc_floor_mv : BP_DEFAULT_FLOOR_MV;

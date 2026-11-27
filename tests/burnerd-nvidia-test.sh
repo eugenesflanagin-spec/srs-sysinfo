@@ -190,6 +190,7 @@ jsok "$TMP/a.json" 'd["ok"] is False and "core_lock_max_mhz is required" in d["e
 stop; start || exit 1
 caps
 jsok "$TMP/c.json" "$NVQ['clock_lock']['srs_min_mhz'] == 210" "after a restart of the service the lock record is still known (this boot)"
+jsok "$TMP/c.json" 'd["result"]["gpus"][0]["start_values"]["memory_offset_mhz"] == 0 and d["result"]["gpus"][0]["start_values"]["sclk_offset_mhz"] == 0 and d["result"]["gpus"][0]["start_values"]["core_lock_min_mhz"] is None' "  ... and so is how it was, with its NVIDIA values (the start record's new lines read back)"
 mark; w gpu_reset_locked_core_clock
 did "nvmlDeviceResetGpuLockedClocks" "the lock removed (NVML's reset)"
 [ "$(nvget locked)" = none ] && ! ls "$STATE"/nv-lock-* >/dev/null 2>&1 && ok "the card is unlocked and the record is gone" || bad "unlock: $(nvget locked)"
@@ -219,6 +220,9 @@ mark; w gpu_apply_clock_offsets '"sclk_offset_mhz":10'
 js "$TMP/a.json" 'd["ok"] is False and d["code"] in ("reset-wait", "nvml-unavailable")' && [ "$(nsets)" = 0 ] && ok "right after: no change is written (the quiet wait, or NVML cannot read it)" || { bad "after lost"; cat "$TMP/a.json"; }
 ask '{"method":"gpu_reset_events","pci":"0000:01:00.0"}' >"$TMP/e.json"
 jsok "$TMP/e.json" 'any(e["kind"] == "gpu-lost" and e["wedged"] == "NVML" for e in d["result"]["events"])' "the reset watch lists a gpu-lost event (NVML)"
+for i in 1 2 3 4 5; do caps; done
+ask '{"method":"gpu_reset_events","pci":"0000:01:00.0"}' >"$TMP/e.json"
+jsok "$TMP/e.json" 'sum(1 for e in d["result"]["events"] if e["kind"] == "gpu-lost") == 1' "  ... a card that stays lost: one event in 5 s, not one per question (the list is not flooded)"
 stop
 nvstate pci_device_id=0x270410de
 start || exit 1
@@ -302,6 +306,25 @@ caps
 jsok "$TMP/c.json" 'd["result"]["gpus"][0]["start_values"]["sclk_offset_mhz"] == 50 and d["result"]["gpus"][0]["start_values"]["memory_offset_mhz"] == 100' "how it was: the values before SRS's first change"
 grep -q "GPU-00000000" "$TMP/daemon.log" "$STATE"/* 2>/dev/null && bad "the UUID is in the log or the state folder" || ok "the UUID is in no log line and no state file"
 
+echo "== a card that starts above factory power (another program's 500 W): no automatic return without NO RETURN; restore start skips it"
+stop
+nvstate power_mw=500000
+rm -f "$STATE"/start-* "$STATE"/session 2>/dev/null
+start || exit 1
+ask "{\"method\":\"tuning_session_begin\",$IDN}" >"$TMP/b.json"
+jsok "$TMP/b.json" 'd["ok"] is False and d["code"] == "no-auto-return" and "factory" in d["error"]' "a session on it: no-auto-return (500 W cannot be written back), as for an AMD value outside the limits"
+ask "{\"method\":\"gpu_capabilities\",\"pci\":\"0000:01:00.0\"}" >"$TMP/c.json"
+jsok "$TMP/c.json" 'd["result"]["gpus"][0]["auto_return"] == "no"' "  ... gpu_capabilities says auto_return no"
+mark; w gpu_apply_settings '"sclk_offset_mhz":40,"power_limit_w":400'
+did "nvmlDeviceSetClockOffsets type 0 pstate 0 offset 40|nvmlDeviceSetPowerManagementLimit 400000" "  ... a change without a session still works (+40 MHz, down to 400 W)"
+if [ -n "$CLI" ]; then
+    export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config
+    mkdir -p "$XDG_CONFIG_HOME/srs"; printf '[SRSDEF]\nGPU Tuning Agreement=1, 2026-11-26\n' >| "$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+    mark; "$CLI" burner restore start --pci 0000:01:00.0 --yes </dev/null >"$TMP/rs.txt" 2>&1; rc=$?
+    [ $rc = 0 ] && grep -q "500 W, above this card's factory limit" "$TMP/rs.txt" && [ "$(nvget core_off)" = 0 ] && [ "$(nvget power_mw)" = 400000 ] \
+        && ok "burner restore start: the offset goes back, the 500 W is not written back (said), the card keeps 400 W" || { bad "restore start above factory: exit $rc"; cat "$TMP/rs.txt"; }
+fi
+
 echo "== the start-up profile: refused for NVIDIA"
 ask "{\"method\":\"set_boot_profile\",$IDN,\"name\":\"nv\",\"power_limit_w\":400}" >"$TMP/a.json"
 jsok "$TMP/a.json" 'd["ok"] is False and d["code"] == "not-supported" and "AMD cards only" in d["error"]' "set_boot_profile on the NVIDIA card: refused (untested settings never at start-up)"
@@ -379,7 +402,8 @@ mkdir -p "$TMP/dropin"
 fixture
 SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" >"$TMP/su" 2>&1; rc=$?
 [ $rc = 0 ] && [ -f "$DROP" ] && grep -qx 'PrivateDevices=no' "$DROP" && grep -qx 'DevicePolicy=closed' "$DROP" && grep -qx 'DeviceAllow=/dev/nvidiactl rw' "$DROP" && grep -qx 'CapabilityBoundingSet=CAP_SYS_ADMIN' "$DROP" \
-    && grep -q "UNTESTED" "$TMP/su" && grep -q "daemon-reload" "$TMP/systemctl.log" && ok "--setup with an NVIDIA card: the drop-in (devices, one capability), daemon-reload, said untested" || { bad "setup drop-in: exit $rc"; cat "$TMP/su"; cat "$DROP" 2>/dev/null; }
+    && grep -q "UNTESTED" "$TMP/su" && grep -q "daemon-reload" "$TMP/systemctl.log" && grep -q "try-restart -- srs-burnerd.service" "$TMP/systemctl.log" \
+    && ok "--setup with an NVIDIA card: the drop-in (devices, one capability), daemon-reload, a running service restarted, said untested" || { bad "setup drop-in: exit $rc"; cat "$TMP/su"; cat "$DROP" 2>/dev/null; }
 n=$(grep -cvE '^#|^\[Service\]$|^PrivateDevices=no$|^DevicePolicy=closed$|^DeviceAllow=/dev/nvidia(ctl|[0-7]) rw$|^CapabilityBoundingSet=CAP_SYS_ADMIN$' "$DROP")
 [ "$n" = 0 ] && ok "the drop-in holds nothing else" || { bad "the drop-in has $n other lines"; cat "$DROP"; }
 if command -v systemd-analyze >/dev/null; then   # the unit with the drop-in, parsed (nothing is installed or started)

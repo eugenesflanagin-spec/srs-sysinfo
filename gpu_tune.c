@@ -1738,13 +1738,21 @@ int gtune_start_get(const gtune_gpu *g, int v[GTV_N])
     return g->svc_start_known;
 }
 
-int gtune_nv_start_want(const gtune_gpu *g, bp_want *w)
+int gtune_nv_start_want(const gtune_gpu *g, bp_want *w, char *skipped, size_t n)
 {
     memset(w, 0, sizeof *w);
+    if (n) skipped[0] = 0;
     if (!g->svc_start_known || !gtune_is_nvidia(g)) return 0;
     if (g->svc_start[GTV_SCLK] != GTN_NONE && g->svc_start[GTV_SCLK] != g->nv_core) { w->has_sclk = 1; w->sclk_off_mhz = g->svc_start[GTV_SCLK]; }
     if (g->svc_start_nv[0] != GTN_NONE && g->svc_start_nv[0] != g->nv_mem) { w->has_nvmem = 1; w->nvmem_off_mhz = g->svc_start_nv[0]; }
-    if (g->svc_start[GTV_POWER] != GTN_NONE && g->svc_start[GTV_POWER] != g->cap_w) { w->has_power = 1; w->power_w = g->svc_start[GTV_POWER]; }
+    if (g->svc_start[GTV_POWER] != GTN_NONE && g->svc_start[GTV_POWER] != g->cap_w) {
+        /* a power limit above factory (another program's) is never written by SRS on an NVIDIA card: the rest goes back
+           without it, as for an AMD voltage below the floor */
+        if (g->cap_default_w != GTN_NONE && g->svc_start[GTV_POWER] > g->cap_default_w)
+            snprintf(skipped, n, "The power limit was %d W, above this card's factory limit (%d W): on NVIDIA cards SRS never sets a power "
+                     "limit above factory, so it cannot write it back. The other values are put back.", g->svc_start[GTV_POWER], g->cap_default_w);
+        else { w->has_power = 1; w->power_w = g->svc_start[GTV_POWER]; }
+    }
     if (g->svc_start_nv[1] != g->nv_lock[0] || g->svc_start_nv[2] != g->nv_lock[1]) {
         if (g->svc_start_nv[1] == GTN_NONE) w->unlock = 1;
         else { w->has_lock = 1; w->lock_min_mhz = g->svc_start_nv[1]; w->lock_max_mhz = g->svc_start_nv[2]; }
@@ -1787,7 +1795,9 @@ int gtune_nv_curve(const gtune_status *st, int idx, double *mv, double *mhz, int
     for (i = 0; got < max && (e = js_at(pts, i)); i++) {
         double v = -1, c = -1;
         const char *a = js_key(e, "voltage_mv"), *b = js_key(e, "clock_mhz");
-        if (a && tj_decimal(js_ws(a), &v) != js_ws(a) && b && tj_decimal(js_ws(b), &c) != js_ws(b) && v > 0 && c > 0) { mv[got] = v; mhz[got] = c; got++; }
+        if (a && tj_decimal(js_ws(a), &v) != js_ws(a) && b && tj_decimal(js_ws(b), &c) != js_ws(b) && v > 0 && v < 100000 && c > 0 && c < 100000) {
+            mv[got] = v; mhz[got] = c; got++;   /* (only plausible numbers: a volt .. 100 V, a MHz .. 100 GHz) */
+        }
     }
     free(line);
     if (!got) { snprintf(why, n, "the service gave no points"); return -1; }

@@ -167,6 +167,14 @@ static void take(const char *buf, size_t len)
 void rw_note_lost(const char *pci, const char *what)
 {
     rw_event e;
+    int i, recent = 0;
+    long long now = mono_ms();
+    /* one event per card in 5 s: a card that stays lost answers every request so, and must not flood the event list
+       (the quiet wait still starts again with each recorded one) */
+    pthread_mutex_lock(&lk);
+    for (i = 0; i < nring; i++) if (!strcmp(ring[i].kind, "gpu-lost") && !strcmp(ring[i].pci, pci ? pci : "") && now - ring[i].mono_ms < 5000) recent = 1;
+    pthread_mutex_unlock(&lk);
+    if (recent) return;
     memset(&e, 0, sizeof e);
     e.pid = -1;
     snprintf(e.kind, sizeof e.kind, "gpu-lost");

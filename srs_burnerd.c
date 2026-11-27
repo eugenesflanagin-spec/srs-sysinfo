@@ -943,6 +943,8 @@ static int nv_card_here(void)   /* an NVIDIA card with the nvidia driver under /
 }
 
 static const char *const sc_reload[] = { "daemon-reload", NULL };
+/* a service that already runs keeps its old sandbox until it starts again: restarted only if it runs (try-restart) */
+static const char *const sc_retry[] = { "try-restart", "--", "srs-burnerd.service", NULL };
 
 /* 0 = the drop-in is as this PC needs it (written, removed or not needed); -1 = it could not be written or removed */
 static int nv_dropin_sync(int want)
@@ -965,6 +967,8 @@ static int nv_dropin_sync(int want)
         printf("The NVIDIA drop-in of the service's unit is removed (%s).\n", P.dropin);
     } else return 0;
     if (run_systemctl(sc_reload)) fprintf(stderr, "srs-burnerd: systemctl daemon-reload failed: the unit's NVIDIA drop-in takes effect after it\n");
+    else if (run_systemctl(sc_retry)) fprintf(stderr, "srs-burnerd: systemctl try-restart srs-burnerd.service failed: the running service keeps "
+                                                      "its old settings until it starts again\n");
     return 0;
 }
 

@@ -565,8 +565,8 @@ srs-burnerd.service as installed hides the device files (PrivateDevices=yes) and
 work in it. On a PC with an NVIDIA card, \-\-setup writes the drop-in
 .I /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf
 (PrivateDevices=no, DevicePolicy=closed, DeviceAllow= for /dev/nvidiactl and /dev/nvidia0 .. 7 only, and
-CapabilityBoundingSet=CAP_SYS_ADMIN, which the NVIDIA driver checks before it changes clocks or the power limit
-[to be checked on a real card]) and runs systemctl daemon-reload; \-\-remove removes it, and so does \-\-setup on
+CapabilityBoundingSet=CAP_SYS_ADMIN, which the NVIDIA driver checks before it changes clocks or the power limit, as
+its open kernel module's source reads [to be checked on a real card]) and runs systemctl daemon-reload; \-\-remove removes it, and so does \-\-setup on
 a PC without an NVIDIA card. Everything else in the unit stays. Not checked without an NVIDIA card: whether NVML
 needs more (MemoryDenyWriteExecute=, the system call filter). If NVML did not start ("nvml": "unavailable", "NVML did
 not start"), run \-\-setup again on the PC with the card.

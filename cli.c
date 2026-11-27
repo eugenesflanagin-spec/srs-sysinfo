@@ -2099,13 +2099,15 @@ static int cmd_burner_restore(int argc, char **argv)
     }
     if (!strcmp(mode, "start") && gtune_is_nvidia(&st->gpu[idx])) {   /* (3.0, NVIDIA) the values that differ, and SRS's clock lock */
         bp_want nw;
-        if (!gtune_nv_start_want(&st->gpu[idx], &nw)) {
+        char skipped[400];
+        if (!gtune_nv_start_want(&st->gpu[idx], &nw, skipped, sizeof skipped)) {
             printf("SRS has not changed this card since the PC started, so there is no \"how it was\" to go back to.\n");
             free(st);
             return 0;
         }
+        if (skipped[0]) printf("%s\n\n", skipped);
         if (!nw.has_sclk && !nw.has_nvmem && !nw.has_power && !nw.has_lock && !nw.unlock) {
-            printf("The card is already as it was before SRS's first change since the PC started. Nothing to do.\n");
+            if (!skipped[0]) printf("The card is already as it was before SRS's first change since the PC started. Nothing to do.\n");
             free(st);
             return 0;
         }

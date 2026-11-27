@@ -948,7 +948,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     `nvml-unavailable`, `above-factory`, `curve-shaped`, `curve-unavailable`. Tux Burner's curve write
     (`gpu_apply_vf_offsets`) stays an unknown method. On a PC with an NVIDIA card `srs-burnerd --setup` writes a drop-in
     for the service's unit (`/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf`: the NVIDIA device files under
-    `DevicePolicy=closed` and the one capability `CAP_SYS_ADMIN` the NVIDIA driver asks for); `--remove` removes it; an
+    `DevicePolicy=closed` and the one capability `CAP_SYS_ADMIN` the NVIDIA driver asks for, as its open kernel
+    module's source reads - not yet checked on a real card); `--remove` removes it; an
     AMD-only PC never gets it. See `man 8 srs-burnerd`, NVIDIA.
   - **Not on NVIDIA cards in this version:** the searches (planned), the fan, a curve change, profiles, the start-up
     profile and Save for LACT, a power limit above factory.

@@ -242,6 +242,7 @@ test-asan: $(CORE) plat_posix.c $(SECS) $(HDRS) $(SECHDRS) $(DIST)/test/srs-burn
 	@mkdir -p $(DIST)/asan
 	$(CC) $(WFLAGS) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer $(LINUX) $(CPPFLAGS) -o $(DIST)/asan/sysreport-search $(CORE) plat_posix.c $(SECS) -lm -ldl
 	@for t in $(ASANTESTS); do echo "== $$t (ASan + UBSan)"; SRS_TEST_SKIP_LAVAPIPE=1 ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) BURNERD_TEST_BIN=$(DIST)/test/srs-burnerd-test FAKE_SYSFS_SO=$(DIST)/test/fake-sysfs.so $$t $(DIST)/asan/sysreport-search || exit 1; done
+	@echo "== tests/burnerd-nvidia-test.sh (the command line under ASan + UBSan; 3.0, NVIDIA)"; ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-nvidia-test.sh $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIST)/asan/sysreport-search
 
 # SRS Burner's Try a setting (3.0 phase 4): "burner agree / apply / restore" and the SRS Burner tab's page and every
 # dialog under Xvfb, against a stand-in service that records every request and against srs-burnerd's TEST build on the
