@@ -8414,9 +8414,10 @@ the NVIDIA device files (<code>/dev/nvidiactl</code>,
 <code>/dev/nvidia0</code> .. <code>7</code>; every other device stays
 closed to the service) and one capability, <code>CAP_SYS_ADMIN</code>,
 which the NVIDIA driver asks for before it changes clocks or the power
-limit. Everything else stays as it is. <code>--remove</code> removes it,
-and so does <code>--setup</code> on a PC without an NVIDIA card. An
-AMD-only PC never gets it.</p>
+limit (as NVIDIA's open kernel module's source reads; not yet checked on
+a real card). Everything else stays as it is. <code>--remove</code>
+removes it, and so does <code>--setup</code> on a PC without an NVIDIA
+card. An AMD-only PC never gets it.</p>
 <p><em>What it does not do on NVIDIA cards (in this version):</em> the
 searches (<em>Find for me</em>) - planned for a later version; changing
 the curve; the fan; profiles, the start-up profile and <em>Save for
@@ -8444,8 +8445,9 @@ the PC - run it again), or NVML names another card than the kernel
 does.</li>
 <li>A card the kernel has powered down is not read (NVML would wake it);
 start a program on it first.</li>
-<li>The memory clock offset is in NVML's own unit; some tools show twice
-that number (the data rate). SRS shows NVML's number.</li>
+<li>The memory clock offset is in NVML's own unit; other tools may show
+another number for the same setting (a data rate; not checked on a real
+card). SRS shows NVML's number.</li>
 </ul>
 <p><strong>Not in this build yet:</strong> GPU Burnin's VRAM pattern
 load is not in the Stress &amp; Burnin window yet (command line and the
@@ -47651,10 +47653,10 @@ href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
 <li><strong>memory clock offset (NVIDIA)</strong> - how many MHz an
 NVIDIA card's video memory runs above (or below) its own speed, in
-NVML's unit (some tools show twice that number). SRS allows at most
-+1000 MHz, inside NVML's range. Too fast often shows no error: the
-memory gets slower. <em>See: <a
-href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+NVML's unit (other tools may show another number for the same setting;
+not checked on a real card). SRS allows at most +1000 MHz, inside NVML's
+range. Too fast often shows no error: the memory gets slower. <em>See:
+<a href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
 <li><strong>Memory error counters (RAS)</strong> - counts of memory
