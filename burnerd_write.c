@@ -53,6 +53,7 @@
 #define _GNU_SOURCE
 #include "burnerd_api.h"
 #include "burnerd_boot.h"
+#include "burnerd_nvidia.h"
 #include "burner_card.h"
 #include "burner_plan.h"
 #include "burnerd_req.h"
@@ -696,6 +697,8 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     L.first = 1;
     if (bd_write_lock(BD_LOCK_WAIT_MS)) { bd_error(o, "busy", "another change to a graphics card is still in progress; try again in a moment"); return; }
     if (pre_write(ctx, rq, o, &gt, &W, &before, &gated)) goto out;
+    /* 3.0: an NVIDIA card goes its own way from here (burnerd_nvidia.c: NVML), after the same first checks */
+    if (!strcmp(before.vendor, "nvidia")) { bd_nv_write(ctx, rq, o, &gt, &W.d, &before); goto out; }
     /* a card that was asleep when the service started is checked at its first change (FD_FOUND: a staged fan curve
        outside SRS's rules) */
     if (!fan_checked_has(before.pci)) fan_start_check(&W.d, &before);

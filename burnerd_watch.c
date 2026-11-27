@@ -141,8 +141,11 @@ static void add(rw_event *e)
     pthread_mutex_unlock(&lk);
     /* the start-up profile: a GPU reset (or a GPU that needs recovery) of its card in a boot in which it was applied
        turns it off. Lost events and a removed card do not: the first names no card, the second is found at the next apply */
-    if (!strcmp(e->kind, "gpu-reset") || !strcmp(e->kind, "gpu-wedged")) bb_note_reset(e->pci);
-    if (!strcmp(e->kind, "events-lost"))
+    if (!strcmp(e->kind, "gpu-reset") || !strcmp(e->kind, "gpu-wedged") || !strcmp(e->kind, "gpu-lost")) bb_note_reset(e->pci);
+    if (!strcmp(e->kind, "gpu-lost"))
+        logw("NVML reports the NVIDIA card at PCI %s lost or in need of a reset (%s): no change is written to it for %d s", e->pci, e->detail,
+             info.quiet_ms / 1000);
+    else if (!strcmp(e->kind, "events-lost"))
         logw("the kernel could not deliver some device events (its buffer overran); a GPU reset may have been among them, so no change "
              "is written to any card for %d s", info.quiet_ms / 1000);
     else
@@ -159,6 +162,17 @@ static void take(const char *buf, size_t len)
     info.seen++;
     pthread_mutex_unlock(&lk);
     if (rw_parse(buf, len, &e) == 1) add(&e);
+}
+
+void rw_note_lost(const char *pci, const char *what)
+{
+    rw_event e;
+    memset(&e, 0, sizeof e);
+    e.pid = -1;
+    snprintf(e.kind, sizeof e.kind, "gpu-lost");
+    snprintf(e.pci, sizeof e.pci, "%s", pci ? pci : "");
+    snprintf(e.detail, sizeof e.detail, "%s", what && !strncmp(what, "NVML", 4) ? "NVML" : "");
+    add(&e);
 }
 
 static void lost(void)

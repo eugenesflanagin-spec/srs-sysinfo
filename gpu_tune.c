@@ -12,6 +12,7 @@
 #include "burner_agree.h"
 #include "burner_card.h"
 #include "burner_plan.h"
+#include "burner_nvplan.h"
 #include "burner_warn.h"
 #include "tjson.h"
 #include "burner_profile.h"
@@ -88,6 +89,12 @@ static char *t_slurp(const char *path, size_t max, size_t *len, int *err)
 #define js_text tj_text
 #define js_true tj_true
 #define js_has tj_has
+/* [a,b] -> r[0], r[1] (both GTN_NONE unless both are numbers) */
+static void js_pair(const char *v, int r[2])
+{
+    r[0] = r[1] = GTN_NONE;
+    if (!v || *js_ws(v) != '[' || !js_num(js_at(v, 0), &r[0]) || !js_num(js_at(v, 1), &r[1])) r[0] = r[1] = GTN_NONE;
+}
 /* ------------------------------------------------------------------ srs-burnerd's socket: two read requests, one change, the session */
 enum { BDQ_STATUS, BDQ_CAPABILITIES };
 
@@ -333,6 +340,7 @@ static void svc_read(gtune_status *st, int wake)
         if (us && *js_ws(us) == '{') { sv->unclean = 1; js_text(js_key(us, "boot"), sv->unclean_boot, sizeof sv->unclean_boot); }
     }
     caps = js_key(res, "capabilities");
+    sv->has_nvidia = js_has(caps, "nvidia-tuning-v1");
     for (k = 0; k < sizeof svc_needs / sizeof svc_needs[0]; k++)
         if (!js_has(caps, svc_needs[k].cap)) {
             size_t l = strlen(sv->missing);
@@ -382,12 +390,49 @@ static void svc_read(gtune_status *st, int wake)
                     js_num(js_key(sv5, "sclk_offset_mhz"), &u->svc_start[GTV_SCLK]);
                     js_num(js_key(sv5, "mclk_max_mhz"), &u->svc_start[GTV_MCLK]);
                     js_num(js_key(sv5, "power_limit_w"), &u->svc_start[GTV_POWER]);
+                    js_num(js_key(sv5, "memory_offset_mhz"), &u->svc_start_nv[0]);   /* (3.0, NVIDIA; an older service: none) */
+                    js_num(js_key(sv5, "core_lock_min_mhz"), &u->svc_start_nv[1]);
+                    js_num(js_key(sv5, "core_lock_max_mhz"), &u->svc_start_nv[2]);
                 }
                 js_text(js_key(e, "session"), u->svc_session, sizeof u->svc_session);
                 js_text(js_key(e, "auto_return"), u->svc_auto_return, sizeof u->svc_auto_return);
                 js_text(js_key(e, "auto_return_why"), u->svc_auto_why, sizeof u->svc_auto_why);
                 js_num(js_key(e, "reset_wait_s"), &u->svc_reset_wait_s);
                 if (u->svc_reset_wait_s == GTN_NONE || u->svc_reset_wait_s < 0) u->svc_reset_wait_s = 0;
+            }
+            {   /* 3.0, NVIDIA (untested on real cards): NVML's values as the service read them; SRS reads no NVIDIA library itself */
+                const char *nv = js_key(e, "nvidia");
+                if (nv && *js_ws(nv) == '{' && gtune_is_nvidia(u)) {
+                    char w[24] = "", tun[24] = "";
+                    const char *co = js_key(nv, "core_offset"), *mo = js_key(nv, "memory_offset"), *cl = js_key(nv, "clock_lock"), *nl = js_key(nv, "limits");
+                    const char *pl = js_key(e, "power_limit"), *rm;
+                    js_text(js_key(nv, "nvml"), w, sizeof w);
+                    u->nv = !strcmp(w, "ok") ? 1 : !strcmp(w, "unavailable") ? -1 : 0;
+                    js_text(js_key(nv, "why"), u->nv_why, sizeof u->nv_why);
+                    js_text(js_key(nv, "name"), u->nv_name, sizeof u->nv_name);
+                    if (u->nv == 1 && u->nv_name[0]) { memcpy(u->name, u->nv_name, sizeof u->nv_name); u->name[sizeof u->nv_name - 1] = 0; }
+                    js_num(js_key(co, "current_mhz"), &u->nv_core);
+                    js_pair(js_key(co, "range_mhz"), u->nv_r_core);
+                    js_num(js_key(mo, "current_mhz"), &u->nv_mem);
+                    js_pair(js_key(mo, "range_mhz"), u->nv_r_mem);
+                    js_pair(js_key(cl, "range_mhz"), u->nv_clk);
+                    js_num(js_key(cl, "srs_min_mhz"), &u->nv_lock[0]);
+                    js_num(js_key(cl, "srs_max_mhz"), &u->nv_lock[1]);
+                    js_num(js_key(nl, "core_offset_ceiling_mhz"), &u->nv_core_ceiling);
+                    js_num(js_key(nl, "core_offset_suggested_cap_mhz"), &u->nv_core_cap);
+                    js_num(js_key(nl, "memory_offset_ceiling_mhz"), &u->nv_mem_ceiling);
+                    u->svc_allow_lact = js_true(js_key(nl, "allow_lact_override"));
+                    js_text(js_key(e, "tuning"), tun, sizeof tun);
+                    u->nv_writable = !strcmp(tun, "writable");
+                    if ((rm = js_key(nv, "limited_by_mask")) && *js_ws(rm) >= '0' && *js_ws(rm) <= '9') u->nv_reasons = strtoll(js_ws(rm), NULL, 10);
+                    if (pl && *js_ws(pl) == '{') {   /* the power limit through NVML (an NVIDIA card has no hwmon limit) */
+                        int r[2] = { GTN_NONE, GTN_NONE };
+                        js_num(js_key(pl, "current_w"), &u->cap_w);
+                        js_pair(js_key(pl, "range_w"), r);
+                        u->cap_min_w = r[0]; u->cap_max_w = r[1];
+                        js_num(js_key(pl, "default_w"), &u->cap_default_w);
+                    }
+                }
             }
             break;
         }
@@ -459,6 +504,11 @@ static void cards_read(gtune_status *st, int wake)
         g->svc_floor_mv = g->svc_suggest_floor_mv = g->svc_ceiling_mhz = g->svc_suggest_cap_mhz = GTN_NONE;
         g->lact_vo = g->lact_sclk = g->lact_mclk_max = g->lact_cap_w = GTN_NONE;
         g->lact_matches = -1;
+        g->nv_core = g->nv_r_core[0] = g->nv_r_core[1] = g->nv_mem = g->nv_r_mem[0] = g->nv_r_mem[1] = GTN_NONE;
+        g->nv_clk[0] = g->nv_clk[1] = g->nv_lock[0] = g->nv_lock[1] = GTN_NONE;
+        g->nv_core_ceiling = g->nv_core_cap = g->nv_mem_ceiling = GTN_NONE;
+        g->svc_start_nv[0] = g->svc_start_nv[1] = g->svc_start_nv[2] = GTN_NONE;
+        g->nv_reasons = -1;
         card_name(g);
     }
 }
@@ -588,7 +638,8 @@ void gtune_read(gtune_status *st, int wake)
     lact_read(st);
 }
 
-static int has_controls(const gtune_gpu *g) { return g->od == 1; }
+static int has_controls(const gtune_gpu *g) { return g->od == 1 || g->nv == 1; }
+int gtune_is_nvidia(const gtune_gpu *g) { return g && g->vendor_id == 0x10de; }
 
 int gtune_pick(const gtune_status *st)
 {
@@ -645,7 +696,12 @@ int gtune_can_write(const gtune_status *st, int idx, char *why, size_t n)
         missing_words(sv, g, m, sizeof m);
         snprintf(why, n, "this version of SRS's GPU service only reads (not yet: %s)", m);
     } else if (strcmp(sv->mode, "tuning")) snprintf(why, n, "SRS's GPU service has changes locked: %s", sv->locked[0] ? sv->locked : "it gave no reason");
-    else if (g->od != 1) snprintf(why, n, "this card has no OverDrive table SRS can change");
+    else if (gtune_is_nvidia(g) && !sv->has_nvidia)   /* (3.0) NVIDIA: only through a service that has it */
+        snprintf(why, n, "this version of SRS's GPU service has no NVIDIA support (after an update restart it: sudo systemctl restart srs-burnerd.service)");
+    else if (gtune_is_nvidia(g) && g->nv != 1)
+        snprintf(why, n, "SRS's GPU service cannot use NVIDIA's management library (NVML) for this card: %s", g->nv_why[0] ? g->nv_why : "it gave no reason");
+    else if (gtune_is_nvidia(g) && !g->nv_writable) snprintf(why, n, "SRS's GPU service lists this NVIDIA card as read-only");
+    else if (!gtune_is_nvidia(g) && g->od != 1) snprintf(why, n, "this card has no OverDrive table SRS can change");
     else if (!strcmp(g->svc_session, "other"))
         snprintf(why, n, "another user's tuning session is open on this card (an SRS window or a search of user id %d): only it may change the card now",
                  sv->sess_owner == GTN_NONE ? -1 : sv->sess_owner);
@@ -719,7 +775,7 @@ static void render_programs(srs_out *o, const gtune_status *st)
     so_kv(o, "LACT", L->running ? C_ORANGE : C_GRAY, b);
 }
 
-static int od_or_amd(const gtune_gpu *g) { return g->od == 1 || !strcmp(g->vendor, "amd"); }
+static int od_or_amd(const gtune_gpu *g) { return g->od == 1 || !strcmp(g->vendor, "amd") || g->nv == 1; }   /* (3.0: or an NVIDIA card the service reads) */
 
 static void vals_text(const int v[GTV_N], char *b, size_t n)
 {
@@ -811,6 +867,11 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
     if (g->svc && g->od == 1)
         so_kvf(o, "Settings Back End", C_VALUE, "SRS's GPU service (srs-burnerd), AMD OverDrive%s", !strcmp(sv->mode, "tuning") ? "" :
                strstr(sv->missing, "amd-tuning-v1") ? ", read-only" : ", changes locked");
+    if (g->svc && gtune_is_nvidia(g) && g->nv == 1)
+        so_kvf(o, "Settings Back End", C_VALUE, "SRS's GPU service (srs-burnerd), NVIDIA NVML%s", !strcmp(sv->mode, "tuning") ? "" : ", changes locked");
+    if (gtune_is_nvidia(g))   /* (3.0) said on every NVIDIA card, plainly */
+        so_kv(o, "NVIDIA Support", C_ORANGE, "UNTESTED - no NVIDIA card was ever used to build or test it (only a stand-in library). "
+                                            "Please report what you see");
     so_par(o);
 
     if (g->asleep) {
@@ -839,9 +900,19 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
         else if (!strcmp(g->vendor, "amd"))
             so_note(o, "  This card has no OverDrive controls SRS can use here. On AMD cards OverDrive is switched on with the kernel "
                        "option amdgpu.ppfeaturemask; without it the driver shows no tuning table.");
-        else if (!strcmp(g->vendor, "nvidia"))
-            so_note(o, "  NVIDIA cards have no settings SRS can read by itself. NVIDIA support in SRS's GPU service is planned for a "
-                       "later version.");
+        else if (!strcmp(g->vendor, "nvidia") && g->nv == 1) {   /* (3.0) NVML's values, as SRS's GPU service read them */
+            val(b, sizeof b, g->nv_core, "MHz", 1); so_kv(o, "  Core Clock Offset", C_VALUE, b);
+            val(b, sizeof b, g->nv_mem, "MHz", 1); so_kv(o, "  Memory Clock Offset", C_VALUE, b);
+            if (g->nv_lock[0] != GTN_NONE) so_kvf(o, "  Core Clock Lock", C_ORANGE, "%d .. %d MHz (set by SRS in this start of the PC; NVML cannot read a lock back)", g->nv_lock[0], g->nv_lock[1]);
+            else so_kv(o, "  Core Clock Lock", C_VALUE, "none set by SRS (NVML cannot say whether another program set one)");
+            if (g->nv_reasons >= 0) { gtune_nv_reasons(g->nv_reasons, c, sizeof c); so_kv(o, "  Limited By", C_VALUE, c[0] ? c : "nothing right now"); }
+        } else if (!strcmp(g->vendor, "nvidia")) {
+            if (g->nv < 0) {
+                snprintf(b, sizeof b, "  SRS's GPU service cannot read this NVIDIA card: %s. Nothing else changes: the rest of SRS works as before.", g->nv_why[0] ? g->nv_why : "no reason given");
+                so_note(o, b);
+            } else so_note(o, "  NVIDIA cards are read and changed only through SRS's GPU service (srs-burnerd), which uses NVIDIA's own management "
+                              "library (NVML, part of the NVIDIA driver). SRS's window and command line never load it themselves.");
+        }
         else so_note(o, "  Tuning this kind of card is not supported yet. The page stays read-only.");
     }
     if (L->running && g->lact_have) {
@@ -866,6 +937,22 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
         so_par(o);
     }
 
+    if (gtune_is_nvidia(g) && g->nv == 1) {   /* (3.0) SRS's NVIDIA limits: new and conservative (design 4.8) */
+        so_b(o, C_VALUE, "Limits (NVIDIA, untested)"); so_par(o);
+        if (g->nv_core_ceiling != GTN_NONE) {
+            so_kvf(o, "  Highest Allowed Core Clock Offset", C_VALUE, "%+d MHz (SRS's NVIDIA ceiling)", g->nv_core_ceiling);
+            so_kvf(o, "  Suggested Core Clock Offset Cap", C_VALUE, "%+d MHz (going past it asks you to type the number)", g->nv_core_cap);
+            so_kvf(o, "  Highest Allowed Memory Clock Offset", C_VALUE, "%+d MHz", g->nv_mem_ceiling);
+        }
+        if (g->cap_default_w != GTN_NONE) so_kvf(o, "  Highest Allowed Power Limit", C_VALUE, "%d W: the factory limit (SRS never sets more on an NVIDIA card)", g->cap_default_w);
+        so_kv(o, "  Voltage / Clock Curve", C_VALUE, "shown only (sysreport-search burner curve); SRS does not change it");
+        if (g->nv_r_core[0] != GTN_NONE) { range(b, sizeof b, g->nv_r_core, "MHz", 1); so_kv(o, "  NVML Range, Core Clock Offset", C_VALUE, b); }
+        if (g->nv_r_mem[0] != GTN_NONE) { range(b, sizeof b, g->nv_r_mem, "MHz", 1); so_kv(o, "  NVML Range, Memory Clock Offset", C_VALUE, b); }
+        if (g->nv_clk[0] != GTN_NONE) { range(b, sizeof b, g->nv_clk, "MHz", 0); so_kv(o, "  Supported Core Clocks (lock)", C_VALUE, b); }
+        if (g->cap_min_w != GTN_NONE && g->cap_max_w != GTN_NONE)
+            so_kvf(o, "  NVML Range, Power Limit", C_VALUE, "%d .. %d W (factory setting %d W)", g->cap_min_w, g->cap_max_w, g->cap_default_w);
+        so_par(o);
+    }
     if (g->od == 1) {
         so_b(o, C_VALUE, "Limits"); so_par(o);
         if (g->svc_floor_mv != GTN_NONE) {
@@ -1075,7 +1162,7 @@ static void json_card(FILE *f, const gtune_status *st, int idx)
     j_kstr(f, "card", g->card);
     fprintf(f, ",\"vendor\":\"%s\",\"asleep\":%s,\"overdrive\":\"%s\",\"backend\":%s", g->vendor, g->asleep ? "true" : "false",
             g->od == 1 ? "offsets" : g->od == 2 ? "older-table" : g->od == -1 ? "not-readable" : "none",   /* offsets: a voltage offset */
-            g->svc && od ? "\"srs-burnerd-amd\"" : "null");
+            g->svc && od ? "\"srs-burnerd-amd\"" : g->svc && g->nv == 1 ? "\"srs-burnerd-nvidia\"" : "null");
     fputs("},\"now\":{", f);
     j_int(f, "voltage_offset_mv", g->vo_mv); fputc(',', f);
     j_int(f, "sclk_offset_mhz", g->sclk_off_mhz); fputc(',', f);
@@ -1104,7 +1191,22 @@ static void json_card(FILE *f, const gtune_status *st, int idx)
     j_int(f, "sclk_ceiling_mhz", g->svc_ceiling_mhz); fputc(',', f);
     j_kstr(f, "sclk_ceiling_source", g->svc_ceiling_mhz != GTN_NONE ? g->svc_ceiling_source : ""); fputc(',', f);
     j_int(f, "sclk_suggested_cap_mhz", g->svc_suggest_cap_mhz);
-    fprintf(f, "},\"service\":{\"installed\":%s,", sv->installed ? "true" : "false");
+    fputs("},\"nvidia\":", f);   /* (3.0, untested on real cards: from SRS's GPU service only) */
+    if (gtune_is_nvidia(g)) {
+        fprintf(f, "{\"untested\":true,\"nvml\":\"%s\",", g->nv == 1 ? "ok" : g->nv < 0 ? "unavailable" : "not-known");
+        j_kstr(f, "why", g->nv_why); fputc(',', f);
+        j_int(f, "core_offset_mhz", g->nv_core); fputc(',', f);
+        j_pair(f, "core_offset_range_mhz", g->nv_r_core[0], g->nv_r_core[1]); fputc(',', f);
+        j_int(f, "memory_offset_mhz", g->nv_mem); fputc(',', f);
+        j_pair(f, "memory_offset_range_mhz", g->nv_r_mem[0], g->nv_r_mem[1]); fputc(',', f);
+        j_pair(f, "supported_core_clocks_mhz", g->nv_clk[0], g->nv_clk[1]); fputc(',', f);
+        j_pair(f, "srs_core_lock_mhz", g->nv_lock[0], g->nv_lock[1]); fputc(',', f);
+        j_int(f, "core_offset_ceiling_mhz", g->nv_core_ceiling); fputc(',', f);
+        j_int(f, "core_offset_suggested_cap_mhz", g->nv_core_cap); fputc(',', f);
+        j_int(f, "memory_offset_ceiling_mhz", g->nv_mem_ceiling);
+        fputs(",\"power_ceiling\":\"factory\",\"curve\":\"read only\"}", f);
+    } else fputs("null", f);
+    fprintf(f, ",\"service\":{\"installed\":%s,", sv->installed ? "true" : "false");
     j_kstr(f, "program", sv->program);
     fprintf(f, ",\"state\":\"%s\",", dstate[sv->state >= 0 && sv->state <= GSD_UNCHECKED ? sv->state : GSD_BAD]);
     j_kstr(f, "version", sv->version); fputc(',', f);
@@ -1226,6 +1328,97 @@ static int plan_limits(const gtune_status *st, const gtune_gpu *u, bp_limits *Lp
 
 static void plan_val(char *b, size_t n, int v, const char *unit, int sign) { val(b, n, v, unit, sign); }
 
+/* 3.0, NVIDIA (untested on real cards): the card as the service read it through NVML, in the planner's own form */
+static void nv_card_of(const gtune_gpu *u, bc_card *c)
+{
+    memset(c, 0, sizeof *c);
+    bc_nv_clear(c);
+    snprintf(c->card, sizeof c->card, "%s", u->card);
+    snprintf(c->pci, sizeof c->pci, "%s", u->pci);
+    snprintf(c->driver, sizeof c->driver, "%s", u->driver);
+    c->vendor = "nvidia";
+    c->vendor_id = u->vendor_id; c->device_id = u->device_id; c->sub_vendor = u->sub_vendor; c->sub_device = u->sub_device;
+    c->asleep = u->asleep;
+    c->vo_mv = c->sclk_off_mhz = c->mclk_max_mhz = c->mclk_min_mhz = c->sclk_max_mhz = c->sclk_min_mhz = BC_NONE;
+    c->r_vo[0] = c->r_vo[1] = c->r_sclk[0] = c->r_sclk[1] = c->r_mclk[0] = c->r_mclk[1] = c->r_sclk_abs[0] = c->r_sclk_abs[1] = BC_NONE;
+    c->nv = u->nv;
+    snprintf(c->nv_why, sizeof c->nv_why, "%s", u->nv_why[0] ? u->nv_why : u->nv ? "" : "SRS's GPU service was not asked (it is not running?)");
+    c->nv_core_off = u->nv_core; c->nv_r_core[0] = u->nv_r_core[0]; c->nv_r_core[1] = u->nv_r_core[1];
+    c->nv_mem_off = u->nv_mem; c->nv_r_mem[0] = u->nv_r_mem[0]; c->nv_r_mem[1] = u->nv_r_mem[1];
+    c->nv_clk_min = u->nv_clk[0]; c->nv_clk_max = u->nv_clk[1];
+    c->nv_lock_min = u->nv_lock[0]; c->nv_lock_max = u->nv_lock[1];
+    c->cap_w = u->cap_w; c->cap_min_w = u->cap_min_w; c->cap_max_w = u->cap_max_w; c->cap_default_w = u->cap_default_w;
+    c->edge_c = c->junction_c = c->power_w = c->clock_mhz = c->vddgfx_mv = c->fan_rpm = -1;
+    c->cap_uw = -1;
+}
+
+static int nv_plan_show(FILE *f, int json, const gtune_status *st, const gtune_gpu *u, const bp_want *w)
+{
+    bc_card c;
+    bp_limits L;
+    bn_limits N;
+    bn_plan p;
+    const char *code = NULL, *lim_from;
+    char msg[1200], why[300], t[120], tool[80];
+    int i, rc, lact = bc_lact_running(t_root()), locked;
+    nv_card_of(u, &c);
+    locked = plan_limits(st, u, &L, why, sizeof why, &lim_from);
+    bn_limits_of(&L, &N);
+    rc = bn_make(&c, &L, w, lact, &p, &code, msg, sizeof msg);
+    if (!rc && !stat(t_path(t, sizeof t, "/run/tux-burnerd.sock"), &(struct stat){ 0 })) {
+        rc = -1; code = "other-service";
+        snprintf(msg, sizeof msg, "Tux Burner's service (tux-burnerd) is running too; the service refuses every change while it runs");
+    }
+    if (!rc && bc_nv_tool_running(t_root(), tool, sizeof tool)) {
+        rc = -1; code = "other-service";
+        snprintf(msg, sizeof msg, "%s", tool[0] ? tool : "the list of running programs cannot be read");
+        snprintf(msg + strlen(msg), sizeof msg - strlen(msg), "%s; the service refuses every change then", tool[0] ? " is running" : "");
+    }
+    if (!rc && locked) { rc = -1; code = "bad-limits"; snprintf(msg, sizeof msg, "the service refuses every change: %s", why); }
+    if (!rc && st->svc.state == GSD_RUNNING && strcmp(st->svc.mode, "tuning")) {
+        rc = -1; code = st->svc.locked_code[0] ? st->svc.locked_code : "locked";
+        snprintf(msg, sizeof msg, "the checks pass, but the service refuses every change now: %s", st->svc.locked[0] ? st->svc.locked : "changes are locked");
+    }
+    if (json) {
+        fputs("{\"nothing_written\":true,\"vendor\":\"nvidia\",\"untested\":true,", f);
+        j_kstr(f, "card", u->card); fputc(',', f);
+        j_kstr(f, "pci", u->pci); fputc(',', f);
+        fprintf(f, "\"lact_running\":%s,\"limits\":{\"core_offset_ceiling_mhz\":%d,\"core_offset_suggested_cap_mhz\":%d,\"memory_offset_ceiling_mhz\":%d,"
+                   "\"power_ceiling\":\"factory\"},\"refused\":", lact ? "true" : "false", N.core_ceiling, N.core_cap, N.mem_ceiling);
+        if (rc) { fputs("{", f); j_kstr(f, "code", code); fputc(',', f); j_kstr(f, "error", msg); fputs("}", f); }
+        else fputs("null", f);
+        fputs(",\"calls\":[", f);
+        for (i = 0; !rc && i < p.n; i++) { bn_op_text(&p.op[i], t, sizeof t); fprintf(f, "%s", i ? "," : ""); j_str(f, t); }
+        fputs("],", f);
+        j_kstr(f, "note", rc ? "" : p.note);
+        fputs("}\n", f);
+    } else {
+        srs_out o;
+        so_text_init(&o, f);
+        so_siv_header(&o, "SRS Burner plan - NOTHING IS WRITTEN (this only shows what SRS's GPU service would do)");
+        so_kvf(&o, "Card", C_VALUE, "%s, %s, PCI %s (NVIDIA)", u->name, u->card, u->pci);
+        so_kv(&o, "NVIDIA Support", C_ORANGE, "UNTESTED on real cards (no NVIDIA card was ever used); please report what you see");
+        so_kvf(&o, "Limits", C_VALUE, "core clock offset up to %+d MHz (typed number past %+d MHz), memory clock offset up to %+d MHz, power "
+               "limit never above factory%s", N.core_ceiling, N.core_cap, N.mem_ceiling, u->cap_default_w != GTN_NONE ? "" : " (not reported)");
+        so_kv(&o, "LACT", lact ? C_ORANGE : C_VALUE, lact ? "running: the service refuses a change unless --override-lact (a test only)" : "not running");
+        so_par(&o);
+        if (rc) { so_t(&o, C_ORANGE, "The service would REFUSE this:"); so_par(&o); so_t(&o, C_DEF, msg); so_par(&o); }
+        else if (!p.n) { so_t(&o, C_DEF, p.note[0] ? p.note : "nothing to write"); so_par(&o); }
+        else {
+            so_t(&o, C_DEF, "The service would ask NVIDIA's driver (NVML), in this order:");
+            so_par(&o);
+            for (i = 0; i < p.n; i++) { bn_op_text(&p.op[i], t, sizeof t); snprintf(msg, sizeof msg, "  %d. %s", i + 1, t); so_m(&o, C_VALUE, msg); so_par(&o); }
+            so_t(&o, C_DEF, "Then it reads the offsets and the power limit back. A clock lock cannot be read back (NVML has no call for it). If a "
+                            "value does not read as written, it puts the earlier values back (never one outside its limits) and says so.");
+            so_par(&o);
+            if (p.note[0]) { so_note(&o, p.note); so_par(&o); }
+        }
+        so_note(&o, "This command changes nothing. To make a change: sysreport-search burner apply (the same values; it shows a warning "
+                    "for every change and asks first), or Try a setting on the SRS Burner tab.");
+    }
+    return rc ? 1 : 0;
+}
+
 int gtune_plan(FILE *f, int json, const char *pci, const bp_want *w, int wake)
 {
     gtune_status *st = calloc(1, sizeof *st);
@@ -1245,6 +1438,7 @@ int gtune_plan(FILE *f, int json, const char *pci, const bp_want *w, int wake)
         return 2;
     }
     u = &st->gpu[idx];
+    if (gtune_is_nvidia(u)) { rc = nv_plan_show(f, json, st, u, w); free(st); return rc; }   /* (3.0) through the service's NVML values */
     n = bc_cards(t_root(), cards, BC_MAXGPU, wake);
     for (i = 0; i < n; i++) if (!strcmp(cards[i].pci, u->pci)) g = &cards[i];
     if (!g) { fprintf(stderr, "burner plan: the card at PCI %s could not be read again\n", u->pci); free(st); return 2; }
@@ -1486,11 +1680,20 @@ int gtune_badge(const gtune_status *st, int idx, char *b, size_t n)
     size_t o = 0;
     int mod = 0;
     if (n) b[0] = 0;
+#define ADD(...) do { if (o < n) o += (size_t)snprintf(b + o, n - o, __VA_ARGS__); } while (0)
+    if (g && !g->asleep && gtune_is_nvidia(g) && g->nv == 1) {   /* (3.0) NVIDIA: NVML's values against factory (offsets 0, the default power limit) */
+        if (g->nv_core != GTN_NONE && g->nv_core) { ADD("%sclock %+d MHz", mod ? ", " : "", g->nv_core); mod = 1; }
+        if (g->nv_mem != GTN_NONE && g->nv_mem) { ADD("%smemory %+d MHz", mod ? ", " : "", g->nv_mem); mod = 1; }
+        if (g->cap_w != GTN_NONE && g->cap_default_w != GTN_NONE && g->cap_w != g->cap_default_w) { ADD("%spower %d W (factory %d W)", mod ? ", " : "", g->cap_w, g->cap_default_w); mod = 1; }
+        if (g->nv_lock[0] != GTN_NONE) { ADD("%sclock locked %d .. %d MHz (by SRS)", mod ? ", " : "", g->nv_lock[0], g->nv_lock[1]); mod = 1; }
+        if (!mod) snprintf(b, n, "Factory settings");
+        return mod;
+    }
     if (!g || g->asleep || g->od != 1) {
-        snprintf(b, n, "not known (%s)", !g ? "no card" : g->asleep ? "the card is asleep" : "no OverDrive table to compare");
+        snprintf(b, n, "not known (%s)", !g ? "no card" : g->asleep ? "the card is asleep" : gtune_is_nvidia(g) ? "SRS's GPU service cannot read this NVIDIA card" :
+                 "no OverDrive table to compare");
         return -1;
     }
-#define ADD(...) do { if (o < n) o += (size_t)snprintf(b + o, n - o, __VA_ARGS__); } while (0)
     if (g->vo_mv != GTN_NONE && g->vo_mv) { ADD("%svoltage %+d mV", mod ? ", " : "", g->vo_mv); mod = 1; }
     if (g->sclk_off_mhz != GTN_NONE && g->sclk_off_mhz) { ADD("%sclock %+d MHz", mod ? ", " : "", g->sclk_off_mhz); mod = 1; }
     if (g->cap_w != GTN_NONE && g->cap_default_w != GTN_NONE && g->cap_w != g->cap_default_w) {
@@ -1533,6 +1736,62 @@ int gtune_start_get(const gtune_gpu *g, int v[GTV_N])
     int i;
     for (i = 0; i < GTV_N; i++) v[i] = g->svc_start_known ? g->svc_start[i] : GTN_NONE;
     return g->svc_start_known;
+}
+
+int gtune_nv_start_want(const gtune_gpu *g, bp_want *w)
+{
+    memset(w, 0, sizeof *w);
+    if (!g->svc_start_known || !gtune_is_nvidia(g)) return 0;
+    if (g->svc_start[GTV_SCLK] != GTN_NONE && g->svc_start[GTV_SCLK] != g->nv_core) { w->has_sclk = 1; w->sclk_off_mhz = g->svc_start[GTV_SCLK]; }
+    if (g->svc_start_nv[0] != GTN_NONE && g->svc_start_nv[0] != g->nv_mem) { w->has_nvmem = 1; w->nvmem_off_mhz = g->svc_start_nv[0]; }
+    if (g->svc_start[GTV_POWER] != GTN_NONE && g->svc_start[GTV_POWER] != g->cap_w) { w->has_power = 1; w->power_w = g->svc_start[GTV_POWER]; }
+    if (g->svc_start_nv[1] != g->nv_lock[0] || g->svc_start_nv[2] != g->nv_lock[1]) {
+        if (g->svc_start_nv[1] == GTN_NONE) w->unlock = 1;
+        else { w->has_lock = 1; w->lock_min_mhz = g->svc_start_nv[1]; w->lock_max_mhz = g->svc_start_nv[2]; }
+    }
+    if (w->has_sclk && w->sclk_off_mhz > (g->nv_core_cap != GTN_NONE ? g->nv_core_cap : BN_CORE_SUGGESTED_MHZ)) w->past_suggested_cap = 1;   /* the card's own earlier value */
+    return 1;
+}
+
+void gtune_nv_reasons(long long m, char *b, size_t n)
+{
+    /* NVML's clock event reasons (nvml.h): 0x1 GPU idle, 0x2 application clocks, 0x4 software power cap, 0x8 hardware slowdown,
+       0x10 sync boost, 0x20 software thermal slowdown, 0x40 hardware thermal slowdown, 0x80 hardware power brake */
+    static const struct { long long bit; const char *w; } r[] = { { 0x4, "power (the power limit)" }, { 0x20, "temperature" }, { 0x40, "temperature (hardware)" },
+                                                                 { 0x80, "power (the power supply's brake)" }, { 0x8, "a hardware slowdown" },
+                                                                 { 0x2, "a clock setting (applications clocks)" }, { 0x10, "sync boost" }, { 0x1, "idle" } };
+    size_t o = 0, k;
+    if (n) b[0] = 0;
+    if (m < 0) return;
+    for (k = 0; k < sizeof r / sizeof r[0]; k++)
+        if ((m & r[k].bit) && o < n) o += (size_t)snprintf(b + o, n - o, "%s%s", o ? ", " : "", r[k].w);
+}
+
+int gtune_nv_curve(const gtune_status *st, int idx, double *mv, double *mhz, int max, int *shaped, char *why, size_t n)
+{
+    const gtune_gpu *g = idx >= 0 && idx < st->ngpu ? &st->gpu[idx] : NULL;
+    char req[200], *line = NULL;
+    const char *res, *pts, *e;
+    int i, got = 0;
+    *shaped = -1;
+    if (n) why[0] = 0;
+    if (!g || !gtune_is_nvidia(g)) { snprintf(why, n, "not an NVIDIA card"); return -1; }
+    if (st->svc.state != GSD_RUNNING || !st->svc.socket[0] || !st->svc.has_nvidia) { snprintf(why, n, "SRS's GPU service is not running, or has no NVIDIA support"); return -1; }
+    snprintf(req, sizeof req, "{\"method\":\"gpu_vf_snapshot\",\"pci\":\"%s\"}\n", g->pci);
+    if (bd_send(st->svc.socket, req, 10000, &line) || !line) { free(line); snprintf(why, n, "SRS's GPU service gave no answer"); return -1; }
+    if (!js_true(js_key(line, "ok"))) { js_text(js_key(line, "error"), why, n); free(line); return -1; }
+    res = js_key(line, "result");
+    e = js_key(res, "shaped");
+    *shaped = js_true(e) ? 1 : e && !strncmp(js_ws(e), "false", 5) ? 0 : -1;
+    pts = js_key(res, "points");
+    for (i = 0; got < max && (e = js_at(pts, i)); i++) {
+        double v = -1, c = -1;
+        const char *a = js_key(e, "voltage_mv"), *b = js_key(e, "clock_mhz");
+        if (a && tj_decimal(js_ws(a), &v) != js_ws(a) && b && tj_decimal(js_ws(b), &c) != js_ws(b) && v > 0 && c > 0) { mv[got] = v; mhz[got] = c; got++; }
+    }
+    free(line);
+    if (!got) { snprintf(why, n, "the service gave no points"); return -1; }
+    return got;
 }
 
 /* ------------------------------------------------------------------ the LACT fingerprint (design 4.7) */
@@ -1676,6 +1935,7 @@ int gtune_send(const gtune_status *st, int idx, const bp_want *w, const char *se
     int rc, i;
     memset(r, 0, sizeof *r);
     for (i = 0; i < GTV_N; i++) r->before[i] = r->after[i] = GTN_NONE;
+    for (i = 0; i < 3; i++) r->nv_before[i] = r->nv_after[i] = GTN_NONE;
     if (!g) { res_code(r, "no-card", "no graphics card"); return 2; }
     if (gtune_agreement_get(NULL, 0) != BURNER_AGREEMENT_VERSION) {
         res_code(r, "no-agreement-user", "this user has not accepted the GPU tuning agreement");
@@ -1686,19 +1946,45 @@ int gtune_send(const gtune_status *st, int idx, const bp_want *w, const char *se
         res_code(r, "no-service", why[0] ? why : "SRS's GPU service is not running");
         return 2;
     }
-    if (!w->reset && !w->has_vo && !w->has_sclk && !w->has_mclk && !w->has_power) { r->ok = 1; snprintf(r->note, sizeof r->note, "nothing to change"); return 0; }
+    if (!w->reset && !w->has_vo && !w->has_sclk && !w->has_mclk && !w->has_power && !w->has_nvmem && !w->has_lock && !w->unlock) {
+        r->ok = 1; snprintf(r->note, sizeof r->note, "nothing to change"); return 0;
+    }
     if (session && (strlen(session) != 32 || strspn(session, "0123456789abcdef") != 32)) { res_code(r, "bad-request", "not a tuning session's name"); return 2; }
+    /* (3.0, NVIDIA) a clock lock (or its removal) is a request of its own: with other values, those go first, then the lock */
+    if (!w->reset && (w->has_lock || w->unlock) && (w->has_vo || w->has_sclk || w->has_mclk || w->has_power || w->has_nvmem)) {
+        bp_want a = *w, k;
+        gtune_result r2;
+        int rc1;
+        a.has_lock = a.unlock = 0;
+        memset(&k, 0, sizeof k);
+        k.has_lock = w->has_lock; k.lock_min_mhz = w->lock_min_mhz; k.lock_max_mhz = w->lock_max_mhz; k.unlock = w->unlock; k.override_lact = w->override_lact;
+        if ((rc1 = gtune_send(st, idx, &a, session, r))) return rc1;
+        if ((rc1 = gtune_send(st, idx, &k, session, &r2))) {
+            int keep[GTV_N];
+            memcpy(keep, r->before, sizeof keep);
+            *r = r2;
+            memcpy(r->before, keep, sizeof keep);
+            snprintf(r->note, sizeof r->note, "the other values were changed; the clock lock was not");
+            return rc1;
+        }
+        memcpy(r->after, r2.after, sizeof r->after);
+        memcpy(r->nv_after, r2.nv_after, sizeof r->nv_after);
+        r->changed = r->changed || r2.changed;
+        return 0;
+    }
     /* the request: the card by its PCI address and its four ids (the service compares them), the values, the flags */
     l = (size_t)snprintf(req, sizeof req, "{\"method\":\"%s\",\"pci\":\"%s\",\"vendor_id\":\"0x%04x\",\"device_id\":\"0x%04x\","
                          "\"subsystem_vendor_id\":\"0x%04x\",\"subsystem_device_id\":\"0x%04x\"",
-                         w->reset ? "gpu_reset_defaults" : "gpu_apply_settings", g->pci, g->vendor_id & 0xffff, g->device_id & 0xffff,
-                         g->sub_vendor & 0xffff, g->sub_device & 0xffff);
+                         w->reset ? "gpu_reset_defaults" : w->has_lock ? "gpu_apply_locked_core_clock" : w->unlock ? "gpu_reset_locked_core_clock" :
+                         "gpu_apply_settings", g->pci, g->vendor_id & 0xffff, g->device_id & 0xffff, g->sub_vendor & 0xffff, g->sub_device & 0xffff);
 #define ADD(...) do { if (l < sizeof req) l += (size_t)snprintf(req + l, sizeof req - l, __VA_ARGS__); } while (0)
-    if (!w->reset) {
+    if (!w->reset && w->has_lock) ADD(",\"core_lock_min_mhz\":%d,\"core_lock_max_mhz\":%d", w->lock_min_mhz, w->lock_max_mhz);
+    else if (!w->reset && !w->unlock) {
         if (w->has_vo) ADD(",\"voltage_offset_mv\":%d", w->vo_mv);
         if (w->has_sclk) ADD(",\"sclk_offset_mhz\":%d", w->sclk_off_mhz);
         if (w->has_mclk) ADD(",\"mclk_max_mhz\":%d", w->mclk_max_mhz);
         if (w->has_power) ADD(",\"power_limit_w\":%d", w->power_w);
+        if (w->has_nvmem) ADD(",\"memory_offset_mhz\":%d", w->nvmem_off_mhz);
         if (w->past_suggested_cap) ADD(",\"past_suggested_cap\":true");
         if (w->above_factory_power) ADD(",\"above_factory_power\":true");
     }
@@ -1728,6 +2014,12 @@ int gtune_send(const gtune_status *st, int idx, const bp_want *w, const char *se
         const char *res = js_key(line, "result");
         res_values(js_key(res, "before"), r->before);
         res_values(js_key(res, "after"), r->after);
+        js_num(js_key(js_key(res, "before"), "memory_offset_mhz"), &r->nv_before[0]);   /* (3.0, NVIDIA; null on AMD) */
+        js_num(js_key(js_key(res, "before"), "core_lock_min_mhz"), &r->nv_before[1]);
+        js_num(js_key(js_key(res, "before"), "core_lock_max_mhz"), &r->nv_before[2]);
+        js_num(js_key(js_key(res, "after"), "memory_offset_mhz"), &r->nv_after[0]);
+        js_num(js_key(js_key(res, "after"), "core_lock_min_mhz"), &r->nv_after[1]);
+        js_num(js_key(js_key(res, "after"), "core_lock_max_mhz"), &r->nv_after[2]);
         r->changed = js_true(js_key(res, "changed"));
         js_text(js_key(res, "note"), r->note, sizeof r->note);
     }
@@ -2395,6 +2687,7 @@ int gtune_fan_send(const gtune_status *st, int idx, int kind, const bf_pt *p, in
     int rc, i;
     memset(r, 0, sizeof *r);
     for (i = 0; i < GTV_N; i++) r->before[i] = r->after[i] = GTN_NONE;
+    for (i = 0; i < 3; i++) r->nv_before[i] = r->nv_after[i] = GTN_NONE;
     if (!g) { res_code(r, "no-card", "no graphics card"); return 2; }
     if (gtune_agreement_get(NULL, 0) != BURNER_AGREEMENT_VERSION) { res_code(r, "no-agreement-user", "this user has not accepted the GPU tuning agreement"); return 2; }
     if (st->svc.state != GSD_RUNNING || !st->svc.socket[0]) {

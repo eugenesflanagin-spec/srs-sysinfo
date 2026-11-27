@@ -123,12 +123,16 @@ static const char *HELP =
     "        the one-time GPU tuning agreement (at your own risk: damage, warranty, your responsibility); type\n"
     "        I ACCEPT on a terminal. Until then SRS offers no tuning control\n"
     "  burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W]\n"
-    "               [--override-lact] [--confirm WHAT=VALUE]... [--yes]\n"
+    "               [--memory-offset MHZ] [--clock-lock MIN:MAX | --clock-unlock] [--override-lact] [--confirm WHAT=VALUE]... [--yes]\n"
     "        try a setting through SRS's GPU service (srs-burnerd): a warning for every change, the typed number\n"
-    "        past a rated limit (power above factory, clock above +500 MHz), then one request to the service\n"
+    "        past a rated limit (power above factory, clock above +500 MHz), then one request to the service.\n"
+    "        NVIDIA (UNTESTED on real cards): core and memory clock offsets, a power limit at or below factory, a clock lock\n"
+    "  burner curve [--pci ADDR] [--json]\n"
+    "        an NVIDIA card's voltage / clock curve, as SRS's GPU service reads it; read only (UNTESTED on real cards)\n"
     "  burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]\n"
     "        go back to how it was / to factory settings / to LACT's settings (LACT's own command, as you)\n"
     "  burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--factory]\n"
+    "              [--memory-offset MHZ] [--clock-lock MIN:MAX | --clock-unlock]\n"
     "              [--override-lact] [--past-suggested-cap] [--above-factory-power] [--wake] [--json]\n"
     "        what SRS's GPU service would write for these values, in its own order and by its own checks\n"
     "        (driver range, undervolt floor, clock ceiling, factory power limit, LACT); changes nothing\n"    "  burner events [--pci ADDR] [--json]\n"
@@ -1595,16 +1599,42 @@ static int plan_int(const char *opt, const char *s, long lo, long hi, int *out)
 }
 
 /* burner plan ...: what SRS's GPU service would write for these values (gtune_plan, burner_plan.c). Changes nothing. */
+/* 3.0, NVIDIA (untested on real cards): --memory-offset MHZ, --clock-lock MIN:MAX, --clock-unlock. 1 = taken, 0 = not one of
+   them, -1 = a wrong value (said) */
+static int nv_opt(int argc, char **argv, int *i, bp_want *w, const char *cmd)
+{
+    const char *a = argv[*i];
+    if (!strcmp(a, "--clock-unlock")) { w->unlock = 1; return 1; }
+    if (strcmp(a, "--memory-offset") && strcmp(a, "--clock-lock")) return 0;
+    if (*i + 1 >= argc) { fprintf(stderr, "burner %s: %s needs a value\n", cmd, a); return -1; }
+    if (!strcmp(a, "--memory-offset")) { if (!plan_int(a, argv[++*i], -10000, 10000, &w->nvmem_off_mhz)) return -1; w->has_nvmem = 1; return 1; }
+    {
+        char *e, *e2;
+        const char *v = argv[++*i];
+        long lo = strtol(v, &e, 10), hi;
+        if (e == v || *e != ':' || (hi = strtol(e + 1, &e2, 10), e2 == e + 1) || *e2 || lo < 1 || hi < 1 || lo > 100000 || hi > 100000) {
+            fprintf(stderr, "burner %s: --clock-lock takes MIN:MAX in MHz, as in --clock-lock 210:2520 (got '%s')\n", cmd, v);
+            return -1;
+        }
+        w->has_lock = 1; w->lock_min_mhz = (int)lo; w->lock_max_mhz = (int)hi;
+    }
+    return 1;
+}
+#define NV_ANY(w) ((w).has_nvmem || (w).has_lock || (w).unlock)
+
 static int cmd_burner_plan(int argc, char **argv)
 {
     static const char usage[] =
         "usage: sysreport-search burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ]\n"
-        "                                    [--power-limit W] [--factory] [--override-lact] [--past-suggested-cap]\n"
+        "                                    [--power-limit W] [--memory-offset MHZ] [--clock-lock MIN:MAX | --clock-unlock]\n"
+        "                                    [--factory] [--override-lact] [--past-suggested-cap]\n"
         "                                    [--above-factory-power] [--wake] [--json]\n"
         "  --voltage-offset MV   the voltage offset (0 or less: an undervolt), as amdgpu's OverDrive takes it\n"
         "  --sclk-offset MHZ     the core clock offset (RDNA 4)\n"
         "  --mclk MHZ            the highest memory clock\n"
         "  --power-limit W       the power limit in watts\n"
+        "  --memory-offset MHZ   NVIDIA (untested): the memory clock offset; --sclk-offset is the core clock offset there\n"
+        "  --clock-lock MIN:MAX  NVIDIA (untested): lock the core clock between MIN and MAX MHz; --clock-unlock removes it\n"
         "  --factory             back to factory settings (no value with it)\n"
         "  --override-lact       as a request that says \"test anyway\" while LACT runs\n"
         "  --past-suggested-cap  as a request whose user confirmed a clock offset above the suggested cap (+500 MHz)\n"
@@ -1617,7 +1647,7 @@ static int cmd_burner_plan(int argc, char **argv)
         "Exit codes: 0 the service would write this (or nothing needs writing), 1 it would refuse, 2 a wrong option or no card.";
     bp_want w;
     char pci[16] = "";
-    int i, json = 0, wake = 0;
+    int i, r, json = 0, wake = 0;
     memset(&w, 0, sizeof w);
     for (i = 3; i < argc; i++) {
         const char *a = argv[i];
@@ -1628,6 +1658,7 @@ static int cmd_burner_plan(int argc, char **argv)
         else if (!strcmp(a, "--override-lact")) w.override_lact = 1;
         else if (!strcmp(a, "--past-suggested-cap")) w.past_suggested_cap = 1;
         else if (!strcmp(a, "--above-factory-power")) w.above_factory_power = 1;
+        else if ((r = nv_opt(argc, argv, &i, &w, "plan"))) { if (r < 0) return 2; }
         else if (i + 1 >= argc && (!strcmp(a, "--pci") || !strcmp(a, "--voltage-offset") || !strcmp(a, "--sclk-offset") || !strcmp(a, "--mclk") || !strcmp(a, "--power-limit"))) {
             fprintf(stderr, "burner plan: %s needs a value\n", a); return 2;
         } else if (!strcmp(a, "--pci")) {
@@ -1638,8 +1669,9 @@ static int cmd_burner_plan(int argc, char **argv)
         else if (!strcmp(a, "--power-limit")) { if (!plan_int(a, argv[++i], 1, 100000, &w.power_w)) return 2; w.has_power = 1; }
         else { fprintf(stderr, "burner plan: unknown option '%s'\n%s\n", a, usage); return 2; }
     }
-    if (!w.reset && !w.has_vo && !w.has_sclk && !w.has_mclk && !w.has_power) { fprintf(stderr, "burner plan: name a value to plan (or --factory)\n%s\n", usage); return 2; }
-    if (w.reset && (w.has_vo || w.has_sclk || w.has_mclk || w.has_power)) return usage_error("burner plan: --factory takes no values");
+    if (!w.reset && !w.has_vo && !w.has_sclk && !w.has_mclk && !w.has_power && !NV_ANY(w)) { fprintf(stderr, "burner plan: name a value to plan (or --factory)\n%s\n", usage); return 2; }
+    if (w.reset && (w.has_vo || w.has_sclk || w.has_mclk || w.has_power || NV_ANY(w))) return usage_error("burner plan: --factory takes no values");
+    if (w.has_lock && w.unlock) return usage_error("burner plan: --clock-lock or --clock-unlock, not both");
     return gtune_plan(stdout, json, pci, &w, wake);
 }
 
@@ -1785,7 +1817,7 @@ static int burner_change(gtune_status *st, int idx, bp_want *w, int yes, char co
     if (!w->reset) {   /* every named OverDrive value is sent, also one the card's file shows already: the file shows the
                           driver's STAGED table, which may never have been committed. Only an equal power limit is left out */
         bw_drop_equal_power(g, w);
-        if (!w->has_vo && !w->has_sclk && !w->has_mclk && !w->has_power) {
+        if (!w->has_vo && !w->has_sclk && !w->has_mclk && !w->has_power && !w->has_nvmem && !w->has_lock && !w->unlock) {
             printf("Nothing to change: the card already has this power limit (read from the card's firmware).\n");
             return 0;
         }
@@ -1939,11 +1971,17 @@ static int cmd_burner_apply(int argc, char **argv)
 {
     static const char usage[] =
         "usage: sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ]\n"
-        "                                     [--power-limit W] [--override-lact] [--confirm WHAT=VALUE]... [--yes] [--wake]\n"
+        "                                     [--power-limit W] [--memory-offset MHZ] [--clock-lock MIN:MAX | --clock-unlock]\n"
+        "                                     [--override-lact] [--confirm WHAT=VALUE]... [--yes] [--wake]\n"
         "  --voltage-offset MV  the voltage offset (0 or less: an undervolt; never below the service's floor)\n"
         "  --sclk-offset MHZ    the core clock offset (RDNA 4)\n"
         "  --mclk MHZ           the highest memory clock\n"
-        "  --power-limit W      the power limit in watts (never above the card's own maximum)\n"
+        "  --power-limit W      the power limit in watts (never above the card's own maximum; on NVIDIA never above factory)\n"
+        "  NVIDIA cards (UNTESTED - no NVIDIA card was ever used; please report what you see): --sclk-offset is the core\n"
+        "  clock offset (above +150 MHz it asks for the typed number, never above +300 MHz), and\n"
+        "  --memory-offset MHZ   the memory clock offset (never above +1000 MHz)\n"
+        "  --clock-lock MIN:MAX  lock the core clock between MIN and MAX MHz (inside the clocks the card supports)\n"
+        "  --clock-unlock        remove the core clock lock\n"
         "  --override-lact      while LACT runs: \"test anyway\" (only if the administrator allows it; LACT puts its own\n"
         "                       values back at its next apply)\n"
         "  --confirm WHAT=VALUE the typed confirmation past a rated limit, one per item: power=W when the new power\n"
@@ -1972,6 +2010,7 @@ static int cmd_burner_apply(int argc, char **argv)
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) { puts(usage); return 0; }
         if ((r = burner_opt(argc, argv, &i, &o, "apply")) < 0) return 2;
         if (r) continue;
+        if ((r = nv_opt(argc, argv, &i, &w, "apply"))) { if (r < 0) return 2; continue; }
         if (i + 1 >= argc && (!strcmp(a, "--voltage-offset") || !strcmp(a, "--sclk-offset") || !strcmp(a, "--mclk") || !strcmp(a, "--power-limit"))) {
             fprintf(stderr, "burner apply: %s needs a value\n", a); return 2;
         } else if (!strcmp(a, "--voltage-offset")) { if (!plan_int(a, argv[++i], -2000, 2000, &w.vo_mv)) return 2; w.has_vo = 1; }
@@ -1980,9 +2019,15 @@ static int cmd_burner_apply(int argc, char **argv)
         else if (!strcmp(a, "--power-limit")) { if (!plan_int(a, argv[++i], 1, 100000, &w.power_w)) return 2; w.has_power = 1; }
         else { fprintf(stderr, "burner apply: unknown option '%s'\n%s\n", a, usage); return 2; }
     }
-    if (!w.has_vo && !w.has_sclk && !w.has_mclk && !w.has_power) { fprintf(stderr, "burner apply: name a value to change\n%s\n", usage); return 2; }
+    if (!w.has_vo && !w.has_sclk && !w.has_mclk && !w.has_power && !NV_ANY(w)) { fprintf(stderr, "burner apply: name a value to change\n%s\n", usage); return 2; }
+    if (w.has_lock && w.unlock) { fprintf(stderr, "burner apply: --clock-lock or --clock-unlock, not both\n"); return 2; }
     w.override_lact = o.override_lact;
     if (!(st = burner_card(&o, &idx, "apply"))) return 2;
+    if (NV_ANY(w) && !gtune_is_nvidia(&st->gpu[idx])) {
+        fprintf(stderr, "burner apply: --memory-offset, --clock-lock and --clock-unlock are NVIDIA settings; this card is not an NVIDIA card. Nothing was sent.\n");
+        free(st);
+        return 2;
+    }
     rc = burner_change(st, idx, &w, o.yes, o.confirm, o.nconfirm, "apply", "Apply");
     free(st);
     return rc;
@@ -2052,6 +2097,23 @@ static int cmd_burner_restore(int argc, char **argv)
         free(st);
         return rc ? 1 : 0;
     }
+    if (!strcmp(mode, "start") && gtune_is_nvidia(&st->gpu[idx])) {   /* (3.0, NVIDIA) the values that differ, and SRS's clock lock */
+        bp_want nw;
+        if (!gtune_nv_start_want(&st->gpu[idx], &nw)) {
+            printf("SRS has not changed this card since the PC started, so there is no \"how it was\" to go back to.\n");
+            free(st);
+            return 0;
+        }
+        if (!nw.has_sclk && !nw.has_nvmem && !nw.has_power && !nw.has_lock && !nw.unlock) {
+            printf("The card is already as it was before SRS's first change since the PC started. Nothing to do.\n");
+            free(st);
+            return 0;
+        }
+        nw.override_lact = o.override_lact;
+        rc = burner_change(st, idx, &nw, o.yes, o.confirm, o.nconfirm, "restore start", "Go back to how it was");
+        free(st);
+        return rc;
+    }
     if (!strcmp(mode, "start")) {
         int v[GTV_N];
         if (!gtune_start_get(&st->gpu[idx], v)) {
@@ -2077,6 +2139,62 @@ static int cmd_burner_restore(int argc, char **argv)
     }
     free(st);
     return rc;
+}
+
+/* burner curve [--pci ADDR] [--json]: an NVIDIA card's voltage / clock curve, as SRS's GPU service reads it (3.0; READ only,
+   untested on real cards) */
+static int cmd_burner_curve(int argc, char **argv)
+{
+    static const char usage[] =
+        "usage: sysreport-search burner curve [--pci ADDR] [--json]\n"
+        "\n"
+        "An NVIDIA card's voltage / clock curve (each point: a voltage and the clock the card runs at it), as SRS's GPU\n"
+        "service (srs-burnerd) reads it through the NVIDIA driver's undocumented NVAPI calls. It only reads: SRS has no\n"
+        "way to change the curve. UNTESTED on real cards - no NVIDIA card was ever used; please report what you see.\n"
+        "  --pci ADDR   the card (default: the first NVIDIA card)\n"
+        "  --json       the points as JSON\n"
+        "Exit codes: 0 shown, 1 the curve could not be read, 2 a wrong option or no NVIDIA card.";
+    gtune_status *st;
+    char pci[16] = "", why[400];
+    double mv[255], mhz[255];
+    int i, json = 0, idx = -1, n, shaped;
+    for (i = 3; i < argc; i++) {
+        const char *a = argv[i];
+        if (!strcmp(a, "--help") || !strcmp(a, "-h")) { puts(usage); return 0; }
+        else if (!strcmp(a, "--json") || !strcmp(a, "-J")) json = 1;
+        else if (!strcmp(a, "--pci")) {
+            if (i + 1 >= argc || !pci_addr_ok(argv[++i], pci, sizeof pci)) { fprintf(stderr, "burner curve: --pci needs a PCI address such as 0000:01:00.0\n"); return 2; }
+        } else { fprintf(stderr, "burner curve: unknown option '%s'\n%s\n", a, usage); return 2; }
+    }
+    if (!(st = calloc(1, sizeof *st))) return 2;
+    gtune_read(st, 0);
+    if (pci[0]) idx = gtune_find_pci(st, pci);
+    else for (i = 0; i < st->ngpu && idx < 0; i++) if (gtune_is_nvidia(&st->gpu[i])) idx = i;
+    if (idx < 0 || !gtune_is_nvidia(&st->gpu[idx])) {
+        fprintf(stderr, "burner curve: %s\n", idx < 0 && pci[0] ? "no graphics card at that PCI address" : "no NVIDIA card (the curve is an NVIDIA card's)");
+        free(st);
+        return 2;
+    }
+    n = gtune_nv_curve(st, idx, mv, mhz, 255, &shaped, why, sizeof why);
+    if (n < 0) {
+        if (json) printf("{\"pci\":\"%s\",\"points\":null,\"error\":", st->gpu[idx].pci), srs_json_str(stdout, why), printf("}\n");
+        else printf("The voltage / clock curve of the card at PCI %s cannot be shown: %s\n", st->gpu[idx].pci, why);
+        free(st);
+        return 1;
+    }
+    if (json) {
+        printf("{\"pci\":\"%s\",\"untested\":true,\"read_only\":true,\"shaped\":%s,\"points\":[", st->gpu[idx].pci, shaped == 1 ? "true" : shaped == 0 ? "false" : "null");
+        for (i = 0; i < n; i++) printf("%s{\"voltage_mv\":%.1f,\"clock_mhz\":%.1f}", i ? "," : "", mv[i], mhz[i]);
+        printf("]}\n");
+    } else {
+        printf("Voltage / clock curve of %s (PCI %s) - read only; NVIDIA support is UNTESTED on real cards\n\n", st->gpu[idx].name, st->gpu[idx].pci);
+        printf("  %10s  %10s\n", "Voltage", "Clock");
+        for (i = 0; i < n; i++) printf("  %7.1f mV  %6.0f MHz\n", mv[i], mhz[i]);
+        if (shaped == 1) printf("\nAnother program shaped this curve (its points carry offsets of their own): SRS writes no clock offset while it is so.\n");
+        printf("\nSRS has no way to change this curve in this version.\n");
+    }
+    free(st);
+    return 0;
 }
 
 /* burner events [--pci ADDR] [--json]: the reset watch of SRS's GPU service (3.0 phase 5). Read-only */
@@ -3910,6 +4028,7 @@ static int cmd_gpu_tune(int argc, char **argv)
         "       sysreport-search burner apply ...    (try a setting, through SRS's GPU service; apply --help)\n"
         "       sysreport-search burner restore start|stock|lact   (go back; restore --help)\n"
         "       sysreport-search burner events       (the GPU resets SRS's GPU service has seen; events --help)\n"
+        "       sysreport-search burner curve        (an NVIDIA card's voltage / clock curve, read only; untested; curve --help)\n"
         "       sysreport-search burner search undervolt ...   (Find a safe undervolt, step by step; search --help)\n"
         "       sysreport-search burner history      (the searches that ran; history --help)\n"
         "       sysreport-search burner profile ...  (profiles: list, save, import a result, apply, Save for LACT, import from\n"
@@ -3950,6 +4069,7 @@ static int cmd_gpu_tune(int argc, char **argv)
     if (!strcmp(argv[2], "agree")) return cmd_burner_agree(argc, argv);
     if (!strcmp(argv[2], "apply")) return cmd_burner_apply(argc, argv);
     if (!strcmp(argv[2], "restore")) return cmd_burner_restore(argc, argv);
+    if (!strcmp(argv[2], "curve")) return cmd_burner_curve(argc, argv);
     if (!strcmp(argv[2], "events")) return cmd_burner_events(argc, argv);
     if (!strcmp(argv[2], "fan")) return cmd_burner_fan(argc, argv);
     if (!strcmp(argv[2], "live")) return cmd_burner_live(argc, argv);

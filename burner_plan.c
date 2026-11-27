@@ -119,6 +119,9 @@ int bp_make(const bc_card *g, const bp_limits *L, const bp_want *w, int lact_run
     p->want_vo = p->want_sclk = p->want_mclk = p->want_power_w = BC_NONE;
     *code = NULL;
     if (n) msg[0] = 0;
+    if (w->has_nvmem || w->has_lock || w->unlock)   /* (3.0: the NVIDIA settings; burner_nvplan.c plans those) */
+        REFUSE("not-supported", "the memory clock offset and the clock lock are NVIDIA settings; this card is %s (driver %s)", g->vendor,
+               g->driver[0] ? g->driver : "none");
     if (!w->reset && !w->has_vo && !w->has_sclk && !w->has_mclk && !w->has_power)
         REFUSE("bad-request", "the request names no value to change");
     if (w->reset && (w->has_vo || w->has_sclk || w->has_mclk || w->has_power))

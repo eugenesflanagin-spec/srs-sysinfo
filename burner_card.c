@@ -304,6 +304,7 @@ static int cards_scan(const char *root, bc_card *out, int max, int wake, int dee
         g->r_vo[0] = g->r_vo[1] = g->r_sclk[0] = g->r_sclk[1] = g->r_mclk[0] = g->r_mclk[1] = BC_NONE;
         g->edge_c = g->junction_c = g->power_w = g->clock_mhz = g->vddgfx_mv = g->fan_rpm = -1;
         g->cap_uw = -1;
+        bc_nv_clear(g);
         g->asleep = !wake && is_asleep(dev);
         got++;
         if (g->asleep || !deep) continue;   /* reading its sensors or its OverDrive table would wake it */
@@ -311,6 +312,10 @@ static int cards_scan(const char *root, bc_card *out, int max, int wake, int dee
         snprintf(p, sizeof p, "%s/pp_od_clk_voltage", dev);
         if ((od = bc_slurp(p, 16384, &err))) { bc_od_parse(g, od); free(od); }
         else if (err == EACCES || err == EPERM) g->od = BC_OD_UNREADABLE;
+        /* NVIDIA (3.0): only inside srs-burnerd (the hook is NULL elsewhere), only an awake card of the nvidia driver -
+           never an AMD card (libnvidia-ml.so.1 can be another program's stand-in, ZLUDA's for example); a sleeping card only
+           when the request asked to wake it (NVML would wake it) */
+        if (bc_nv_fill && g->vendor_id == 0x10de && !strcmp(g->driver, "nvidia") && !g->asleep) bc_nv_fill(g);
     }
     return got;
 }
@@ -342,6 +347,31 @@ static int process_named_how(const char *root, const char *prefix, int nocase)
         if (!isdigit((unsigned char)e->d_name[0])) continue;
         snprintf(p, sizeof p, "%s/%.40s/comm", dir, e->d_name);
         if (bc_line(p, comm, sizeof comm) && !(nocase ? strncasecmp : strncmp)(comm, prefix, strlen(prefix))) hit = 1;
+    }
+    closedir(d);
+    return hit;
+}
+
+/* 3.0, NVIDIA: another NVIDIA tuning tool runs - GreenWithEnvy (its program is named "gwe"; exact name, so an image
+   viewer such as gwenview does not count) or NVIDIA's own settings window (nvidia-settings). 1 = one runs (name: which),
+   0 = none, -1 = the process list cannot be read */
+int bc_nv_tool_running(const char *root, char *name, size_t n)
+{
+    static const char *const tools[][2] = { { "gwe", "GreenWithEnvy (gwe)" }, { "nvidia-settings", "NVIDIA's settings window (nvidia-settings)" } };
+    char dir[300], p[400], comm[32];
+    DIR *d;
+    struct dirent *e;
+    int hit = 0;
+    size_t k;
+    if (n) name[0] = 0;
+    snprintf(dir, sizeof dir, "%s/proc", root);
+    if (!(d = opendir(dir))) return -1;
+    while (!hit && (e = readdir(d))) {
+        if (!isdigit((unsigned char)e->d_name[0])) continue;
+        snprintf(p, sizeof p, "%s/%.40s/comm", dir, e->d_name);
+        if (!bc_line(p, comm, sizeof comm)) continue;
+        for (k = 0; k < sizeof tools / sizeof tools[0]; k++)
+            if (!strcmp(comm, tools[k][0])) { hit = 1; if (n) snprintf(name, n, "%s", tools[k][1]); break; }
     }
     closedir(d);
     return hit;
@@ -471,6 +501,18 @@ static int at_w(int dirfd, const char *name)
     return w <= 1000000 ? (int)w : BC_NONE;
 }
 
+void (*bc_nv_fill)(bc_card *c);
+
+void bc_nv_clear(bc_card *c)
+{
+    c->nv = 0;
+    c->nv_why[0] = c->nv_name[0] = 0;
+    c->nv_core_off = c->nv_r_core[0] = c->nv_r_core[1] = BC_NONE;
+    c->nv_mem_off = c->nv_r_mem[0] = c->nv_r_mem[1] = BC_NONE;
+    c->nv_clk_min = c->nv_clk_max = c->nv_lock_min = c->nv_lock_max = BC_NONE;
+    c->nv_reasons = ~0ULL;
+}
+
 int bc_read_dirs(const bc_dirs *d, bc_card *c)
 {
     char *ue, *od;
@@ -498,7 +540,12 @@ int bc_read_dirs(const bc_dirs *d, bc_card *c)
     c->od = BC_OD_NONE;
     c->cap_w = c->cap_min_w = c->cap_max_w = c->cap_default_w = BC_NONE;
     c->cap_uw = -1;
+    bc_nv_clear(c);
     if (c->asleep) return 0;
+    if (c->vendor_id == 0x10de) {   /* NVIDIA (3.0): no OverDrive table, no hwmon power limit - NVML (srs-burnerd only) */
+        if (bc_nv_fill && !strcmp(c->driver, "nvidia")) bc_nv_fill(c);
+        return 0;
+    }
     if ((od = at_slurp(d->dev, "pp_od_clk_voltage", 16384))) { bc_od_parse(c, od); free(od); }
     c->cap_w = at_w(d->hw, "power1_cap");
     c->cap_min_w = at_w(d->hw, "power1_cap_min");

@@ -7,12 +7,14 @@
 #include "burnerd_req.h"
 #include "burnerd_watch.h"
 #include "burner_plan.h"
+#include "burner_nvplan.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 static int fails, checks;
+static void nvplan_tests(const bc_card *base, const bp_limits *L);   /* (3.0, NVIDIA: below) */
 
 static void req(const char *line, const char *want_err, int method, const char *pci, int wake)
 {
@@ -226,6 +228,10 @@ static void plan_tests(void)
     plan(&r3, &L, W(w.has_vo = 1, w.vo_mv = -50), 0, NULL, "foreign-value");
     nv = g; nv.vendor = "nvidia"; snprintf(nv.driver, sizeof nv.driver, "nvidia");
     plan(&nv, &L, W(w.has_power = 1, w.power_w = 250), 0, NULL, "not-supported");
+    plan(&g, &L, W(w.has_nvmem = 1, w.nvmem_off_mhz = 100), 0, NULL, "not-supported");   /* (3.0) NVIDIA values on the AMD card */
+    plan(&g, &L, W(w.has_lock = 1, w.lock_min_mhz = 1000, w.lock_max_mhz = 2000), 0, NULL, "not-supported");
+    plan(&g, &L, W(w.unlock = 1), 0, NULL, "not-supported");
+    nvplan_tests(&nv, &L);
     /* the limits file */
     checks++;
     if (bp_limits_parse("# c\n\nvoltage_floor_mv = -130\nsclk_ceiling_mhz=300\n", &L2, why, sizeof why) || L2.floor_mv != -130 || L2.ceiling_mhz != 300 ||
@@ -280,6 +286,127 @@ static void plan_tests(void)
 #undef W
 }
 
+/* 3.0, NVIDIA: the pure planner (burner_nvplan.c). want_ops: the steps as "M500|C100|L210-2520|U|UM|P400" ("" = none); NULL =
+   refused with code */
+static void nvplan(const bc_card *g, const bp_limits *L, const bp_want *w, int lact, const char *want_ops, const char *code)
+{
+    bn_plan p;
+    const char *c = NULL;
+    char m[600], ops[200] = "";
+    size_t l = 0;
+    int rc = bn_make(g, L, w, lact, &p, &c, m, sizeof m), k;
+    checks++;
+    for (k = 0; !rc && k < p.n; k++) {
+        const bn_op *o = &p.op[k];
+        l += (size_t)snprintf(ops + l, sizeof ops - l, "%s", l ? "|" : "");
+        if (o->op == BN_OP_MEM) l += (size_t)snprintf(ops + l, sizeof ops - l, "M%d", o->a);
+        else if (o->op == BN_OP_CORE) l += (size_t)snprintf(ops + l, sizeof ops - l, "C%d", o->a);
+        else if (o->op == BN_OP_LOCK) l += (size_t)snprintf(ops + l, sizeof ops - l, "L%d-%d", o->a, o->b);
+        else if (o->op == BN_OP_UNLOCK) l += (size_t)snprintf(ops + l, sizeof ops - l, "U");
+        else if (o->op == BN_OP_UNLOCK_MEM) l += (size_t)snprintf(ops + l, sizeof ops - l, "UM");
+        else l += (size_t)snprintf(ops + l, sizeof ops - l, "P%d", o->a);
+    }
+    if (code ? (!rc || strcmp(c, code)) : (rc || strcmp(ops, want_ops))) {
+        printf("  FAIL  NVIDIA plan: %s %s (wanted %s)\n", rc ? c : "allowed", rc ? m : ops, code ? code : want_ops);
+        fails++;
+    }
+}
+
+static void nvplan_tests(const bc_card *base, const bp_limits *L)
+{
+    bc_card g = *base, h;
+    bp_limits L2 = *L, L3 = *L;
+    bp_want w;
+    bn_plan r;
+    char sk[300];
+    bn_limits N;
+#define NW(...) (memset(&w, 0, sizeof w), __VA_ARGS__, &w)
+    bc_nv_clear(&g);
+    g.vo_mv = g.sclk_off_mhz = g.mclk_max_mhz = BC_NONE;
+    g.nv = 1; g.nv_core_off = 0; g.nv_r_core[0] = -1000; g.nv_r_core[1] = 1000; g.nv_mem_off = 0; g.nv_r_mem[0] = -2000; g.nv_r_mem[1] = 3000;
+    g.nv_clk_min = 210; g.nv_clk_max = 3105;
+    g.cap_w = 450; g.cap_min_w = 150; g.cap_max_w = 600; g.cap_default_w = 450;
+    nvplan(&g, L, NW(w.has_sclk = 1, w.sclk_off_mhz = 100, w.has_nvmem = 1, w.nvmem_off_mhz = 500, w.has_power = 1, w.power_w = 400), 0, "M500|C100|P400", NULL);
+    nvplan(&g, L, NW(w.has_sclk = 1, w.sclk_off_mhz = 150), 0, "C150", NULL);
+    nvplan(&g, L, NW(w.has_sclk = 1, w.sclk_off_mhz = 151), 0, NULL, "needs-confirmation");
+    nvplan(&g, L, NW(w.has_sclk = 1, w.sclk_off_mhz = 300, w.past_suggested_cap = 1), 0, "C300", NULL);
+    nvplan(&g, L, NW(w.has_sclk = 1, w.sclk_off_mhz = 301, w.past_suggested_cap = 1), 0, NULL, "above-ceiling");
+    nvplan(&g, L, NW(w.has_sclk = 1, w.sclk_off_mhz = -1000), 0, "C-1000", NULL);
+    nvplan(&g, L, NW(w.has_sclk = 1, w.sclk_off_mhz = -1001), 0, NULL, "out-of-range");
+    nvplan(&g, L, NW(w.has_nvmem = 1, w.nvmem_off_mhz = 1000), 0, "M1000", NULL);
+    nvplan(&g, L, NW(w.has_nvmem = 1, w.nvmem_off_mhz = 1001), 0, NULL, "above-ceiling");
+    nvplan(&g, L, NW(w.has_nvmem = 1, w.nvmem_off_mhz = -2001), 0, NULL, "out-of-range");
+    nvplan(&g, L, NW(w.has_power = 1, w.power_w = 451, w.above_factory_power = 1), 0, NULL, "above-factory");
+    nvplan(&g, L, NW(w.has_power = 1, w.power_w = 150), 0, "P150", NULL);
+    nvplan(&g, L, NW(w.has_power = 1, w.power_w = 450), 0, "", NULL);                   /* equal: not written */
+    nvplan(&g, L, NW(w.has_power = 1, w.power_w = 149), 0, NULL, "out-of-range");
+    nvplan(&g, L, NW(w.has_lock = 1, w.lock_min_mhz = 210, w.lock_max_mhz = 3105), 0, "L210-3105", NULL);
+    nvplan(&g, L, NW(w.has_lock = 1, w.lock_min_mhz = 209, w.lock_max_mhz = 1000), 0, NULL, "out-of-range");
+    nvplan(&g, L, NW(w.has_lock = 1, w.lock_min_mhz = 2000, w.lock_max_mhz = 3106), 0, NULL, "out-of-range");
+    nvplan(&g, L, NW(w.has_lock = 1, w.lock_min_mhz = 2000, w.lock_max_mhz = 1000), 0, NULL, "bad-request");
+    nvplan(&g, L, NW(w.has_lock = 1, w.lock_min_mhz = 1000, w.lock_max_mhz = 2000, w.unlock = 1), 0, NULL, "bad-request");
+    nvplan(&g, L, NW(w.unlock = 1), 0, "U", NULL);
+    nvplan(&g, L, NW(w.reset = 1), 0, "U|UM|M0|C0|P450", NULL);
+    nvplan(&g, L, NW(w.reset = 1, w.has_sclk = 1), 0, NULL, "bad-request");
+    nvplan(&g, L, NW(w.has_vo = 1, w.vo_mv = -50), 0, NULL, "not-supported");
+    nvplan(&g, L, NW(w.has_mclk = 1, w.mclk_max_mhz = 1500), 0, NULL, "not-supported");
+    nvplan(&g, L, NW(w.has_sclk = 1, w.sclk_off_mhz = 50), 1, NULL, "lact-running");     /* LACT runs: refused */
+    nvplan(&g, L, NW(w.has_sclk = 1, w.sclk_off_mhz = 50, w.override_lact = 1), 1, NULL, "lact-running");   /* root has not allowed it */
+    L3.allow_lact_override = 1;
+    nvplan(&g, &L3, NW(w.has_sclk = 1, w.sclk_off_mhz = 50, w.override_lact = 1), 1, "C50", NULL);
+    nvplan(&g, L, NW(w.reset = 1), 1, NULL, "lact-running");                             /* the reset too, as for AMD */
+    h = g; h.nv = -1; snprintf(h.nv_why, sizeof h.nv_why, "no NVML");
+    nvplan(&h, L, NW(w.has_power = 1, w.power_w = 300), 0, NULL, "nvml-unavailable");
+    h = g; h.asleep = 1;
+    nvplan(&h, L, NW(w.has_power = 1, w.power_w = 300), 0, NULL, "asleep");
+    h = g; h.nv_core_off = BC_NONE;
+    nvplan(&h, L, NW(w.has_sclk = 1, w.sclk_off_mhz = 50), 0, NULL, "no-range");
+    h = g; h.cap_default_w = BC_NONE;
+    nvplan(&h, L, NW(w.has_power = 1, w.power_w = 300), 0, NULL, "no-range");
+    h = g; h.nv_clk_min = BC_NONE;
+    nvplan(&h, L, NW(w.has_lock = 1, w.lock_min_mhz = 1000, w.lock_max_mhz = 2000), 0, NULL, "no-range");
+    h = g; snprintf(h.driver, sizeof h.driver, "nouveau");
+    nvplan(&h, L, NW(w.has_power = 1, w.power_w = 300), 0, NULL, "not-supported");
+    /* a lower clock ceiling in the limits file makes the NVIDIA ceiling stricter, never looser */
+    L2.ceiling_mhz = 120;
+    bn_limits_of(&L2, &N);
+    checks++;
+    if (N.core_ceiling != 120 || N.core_cap != 120 || N.mem_ceiling != 1000) { printf("  FAIL  NVIDIA limits with a 120 MHz ceiling: %d %d %d\n", N.core_ceiling, N.core_cap, N.mem_ceiling); fails++; }
+    nvplan(&g, &L2, NW(w.has_sclk = 1, w.sclk_off_mhz = 121, w.past_suggested_cap = 1), 0, NULL, "above-ceiling");
+    L2.ceiling_mhz = 5000;
+    bn_limits_of(&L2, &N);
+    checks++;
+    if (N.core_ceiling != BN_CORE_CEILING_MHZ || N.core_cap != BN_CORE_SUGGESTED_MHZ) { printf("  FAIL  a higher clock ceiling loosened the NVIDIA one\n"); fails++; }
+    /* the follow-up after a failure: the earlier values inside the limits, a value outside them skipped */
+    {
+        bc_card before = g, now = g;
+        bn_plan p;
+        const char *c;
+        char m[300];
+        before.cap_w = 500;                                   /* another program's power above factory: never written back */
+        before.nv_core_off = 40;
+        now.nv_core_off = 120; now.cap_w = 300;
+        bn_make(&g, L, NW(w.has_sclk = 1, w.sclk_off_mhz = 120, w.has_power = 1, w.power_w = 300, w.past_suggested_cap = 0), 0, &p, &c, m, sizeof m);
+        bn_restore(&now, &before, L, &p, &r, sk, sizeof sk);
+        checks++;
+        if (r.n != 1 || r.op[0].op != BN_OP_CORE || r.op[0].a != 40 || !strstr(sk, "power limit +500 (above-factory)")) {
+            printf("  FAIL  NVIDIA restore: %d steps, skipped %s\n", r.n, sk); fails++;
+        }
+        before.nv_lock_min = BC_NONE;
+        bn_make(&g, L, NW(w.has_lock = 1, w.lock_min_mhz = 1000, w.lock_max_mhz = 2000), 0, &p, &c, m, sizeof m);
+        bn_restore(&now, &before, L, &p, &r, sk, sizeof sk);
+        checks++;
+        if (r.n != 1 || r.op[0].op != BN_OP_UNLOCK) { printf("  FAIL  NVIDIA restore of a lock with none before: %d steps\n", r.n); fails++; }
+        before.nv_lock_min = 500; before.nv_lock_max = 2500;
+        bn_restore(&now, &before, L, &p, &r, sk, sizeof sk);
+        checks++;
+        if (r.n != 1 || r.op[0].op != BN_OP_LOCK || r.op[0].a != 500 || r.op[0].b != 2500) { printf("  FAIL  NVIDIA restore of SRS's earlier lock\n"); fails++; }
+    }
+    checks++;
+    if (!bn_power_ok(400, 399) || !bn_power_ok(400, 401) || bn_power_ok(400, 398) || bn_power_ok(400, BC_NONE)) { printf("  FAIL  bn_power_ok\n"); fails++; }
+#undef NW
+}
+
 int main(void)
 {
     static char big[BD_MAX_LINE + 10];
@@ -328,8 +455,8 @@ int main(void)
     {
         static const char *const writes[] = { "apply_profile", "stop_profile",
             "set_boot_profile_now", "replay_boot_profile", "tuning_session_start", "session_begin", "gpu_restore_start",
-            "gpu_apply_vf_offsets", "gpu_apply_locked_core_clock", "set_amd_vddgfx_floor", "set_amd_sclk_ceiling", "apply_runtime_spec",
-            "gpu_vf_snapshot", "client_identity", NULL };
+            "gpu_apply_vf_offsets", "set_amd_vddgfx_floor", "set_amd_sclk_ceiling", "apply_runtime_spec",
+            "client_identity", "gpu_apply_curve", NULL };   /* (3.0: gpu_vf_snapshot and gpu_apply_locked_core_clock are built; the curve WRITE is not) */
         int i;
         for (i = 0; writes[i]; i++) {
             char line[160];
@@ -337,6 +464,36 @@ int main(void)
             req(line, "unknown method", 0, NULL, 0);
         }
     }
+    /* 3.0, NVIDIA: the curve is only read; the clock lock and its removal; the memory clock offset */
+    {
+        bd_request q;
+        char e[300];
+        const char *lk = "{\"method\":\"gpu_apply_locked_core_clock\"," ID ",\"core_lock_min_mhz\":1000,\"core_lock_max_mhz\":2520}";
+        checks++;
+        if (bd_parse(lk, strlen(lk), &q, e, sizeof e) || q.method != BDM_APPLY_LOCK || !q.want.has_lock || q.want.lock_min_mhz != 1000 || q.want.lock_max_mhz != 2520 || q.want.unlock) {
+            printf("  FAIL  the clock lock request: %s\n", e); fails++;
+        }
+        lk = "{\"method\":\"gpu_reset_locked_core_clock\"," ID "}";
+        checks++;
+        if (bd_parse(lk, strlen(lk), &q, e, sizeof e) || q.method != BDM_RESET_LOCK || !q.want.unlock || q.want.has_lock) { printf("  FAIL  the unlock request: %s\n", e); fails++; }
+        lk = "{\"method\":\"gpu_apply_settings\"," ID ",\"memory_offset_mhz\":-400,\"sclk_offset_mhz\":50}";
+        checks++;
+        if (bd_parse(lk, strlen(lk), &q, e, sizeof e) || !q.want.has_nvmem || q.want.nvmem_off_mhz != -400 || !q.want.has_sclk) { printf("  FAIL  memory_offset_mhz: %s\n", e); fails++; }
+    }
+    wreq("{\"method\":\"gpu_apply_locked_core_clock\"," ID ",\"core_lock_min_mhz\":1000}", "core_lock_max_mhz is required", 0);
+    wreq("{\"method\":\"gpu_apply_locked_core_clock\"," ID ",\"core_lock_max_mhz\":1000}", "core_lock_min_mhz is required", 0);
+    wreq("{\"method\":\"gpu_apply_locked_core_clock\"," ID ",\"core_lock_min_mhz\":0,\"core_lock_max_mhz\":1000}", "1 .. 100000", 0);
+    wreq("{\"method\":\"gpu_apply_locked_core_clock\"," ID ",\"core_lock_min_mhz\":1000,\"core_lock_max_mhz\":2000,\"past_suggested_cap\":true}", "unknown request field", 0);
+    wreq("{\"method\":\"gpu_reset_locked_core_clock\"," ID ",\"core_lock_min_mhz\":1000}", "unknown request field", 0);
+    wreq("{\"method\":\"gpu_reset_locked_core_clock\",\"pci\":\"0000:03:00.0\"}", "vendor_id is required", 0);
+    wreq("{\"method\":\"gpu_apply_clock_offsets\"," ID "}", "needs sclk_offset_mhz", 0);
+    wreq("{\"method\":\"gpu_apply_clock_offsets\"," ID ",\"memory_offset_mhz\":10001}", "-10000 .. 10000", 0);
+    wreq("{\"method\":\"gpu_apply_clock_offsets\"," ID ",\"memory_offset_mhz\":1.5}", "whole number", 0);
+    wreq("{\"method\":\"gpu_apply_memory_clock\"," ID ",\"memory_offset_mhz\":100}", "unknown request field", 0);
+    wreq("{\"method\":\"set_boot_profile\"," ID ",\"name\":\"x\",\"memory_offset_mhz\":100}", "unknown request field", 0);
+    req("{\"method\":\"gpu_vf_snapshot\",\"pci\":\"0000:01:00.0\"}", NULL, BDM_VF_SNAPSHOT, "0000:01:00.0", 0);
+    req("{\"method\":\"gpu_vf_snapshot\"}", "pci is required", 0, NULL, 0);
+    req("{\"method\":\"gpu_vf_snapshot\",\"pci\":\"0000:01:00.0\",\"wake\":true}", "unknown request field: wake", 0, NULL, 0);
     /* 3.0, the fan: the card, the curve with its typed temperature, zero RPM; never "test anyway" */
     wreq("{\"method\":\"gpu_apply_fan_curve\"," ID ",\"fan_curve\":\"35:30,47:34,60:58,72:81,85:100\",\"fan_full_c\":85}", NULL, BDM_APPLY_FAN_CURVE);
     req("{\"method\":\"gpu_apply_fan_curve\"," ID ",\"fan_curve\":\"35:30,47:34,60:58,72:81,85:100\"}", "fan_full_c is required", 0, NULL, 0);

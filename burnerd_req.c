@@ -137,11 +137,11 @@ static const struct { int id; const char *name; const char *fields[16]; const ch
     { BDM_GPU_TELEMETRY, "gpu_telemetry", { "pci", "wake", NULL }, NULL },
     { BDM_RESET_EVENTS, "gpu_reset_events", { "pci", "since_boot_s", NULL }, NULL },
     { BDM_APPLY_VOLTAGE, "gpu_apply_voltage_offset", { ID_FIELDS, "voltage_offset_mv", "override_lact", "session", NULL }, "voltage_offset_mv" },
-    { BDM_APPLY_CLOCK, "gpu_apply_clock_offsets", { ID_FIELDS, "sclk_offset_mhz", "override_lact", "past_suggested_cap", "session", NULL }, "sclk_offset_mhz" },
+    { BDM_APPLY_CLOCK, "gpu_apply_clock_offsets", { ID_FIELDS, "sclk_offset_mhz", "memory_offset_mhz", "override_lact", "past_suggested_cap", "session", NULL }, NULL },
     { BDM_APPLY_MEMORY, "gpu_apply_memory_clock", { ID_FIELDS, "mclk_max_mhz", "override_lact", "session", NULL }, "mclk_max_mhz" },
     { BDM_APPLY_POWER, "gpu_apply_power_limit", { ID_FIELDS, "power_limit_w", "override_lact", "above_factory_power", "session", NULL }, "power_limit_w" },
     { BDM_APPLY_SETTINGS, "gpu_apply_settings", { ID_FIELDS, "voltage_offset_mv", "sclk_offset_mhz", "mclk_max_mhz", "power_limit_w",
-                                                   "override_lact", "past_suggested_cap", "above_factory_power", "session", NULL }, NULL },
+                                                   "memory_offset_mhz", "override_lact", "past_suggested_cap", "above_factory_power", "session", NULL }, NULL },
     { BDM_RESET_DEFAULTS, "gpu_reset_defaults", { ID_FIELDS, "override_lact", "session", NULL }, NULL },
     { BDM_SESSION_BEGIN, "tuning_session_begin", { ID_FIELDS, "override_lact", "accept_no_return", NULL }, NULL },
     { BDM_SESSION_HEARTBEAT, "tuning_session_heartbeat", { "session", NULL }, "session" },
@@ -153,6 +153,10 @@ static const struct { int id; const char *name; const char *fields[16]; const ch
     { BDM_APPLY_FAN_CURVE, "gpu_apply_fan_curve", { ID_FIELDS, "fan_curve", "fan_full_c", "session", NULL }, "fan_curve" },
     { BDM_APPLY_ZERO_RPM, "gpu_apply_zero_rpm", { ID_FIELDS, "zero_rpm", "zero_rpm_stop_c", "session", NULL }, "zero_rpm" },
     { BDM_RESET_FAN, "gpu_reset_fan", { ID_FIELDS, "session", NULL }, NULL },
+    /* NVIDIA (3.0): the curve is only read; the clock lock and its removal */
+    { BDM_VF_SNAPSHOT, "gpu_vf_snapshot", { "pci", NULL }, NULL },
+    { BDM_APPLY_LOCK, "gpu_apply_locked_core_clock", { ID_FIELDS, "core_lock_min_mhz", "core_lock_max_mhz", "override_lact", "session", NULL }, "core_lock_min_mhz" },
+    { BDM_RESET_LOCK, "gpu_reset_locked_core_clock", { ID_FIELDS, "override_lact", "session", NULL }, NULL },
 };
 
 /* "0x1002": 0x and exactly four hex digits, as gpu_capabilities gives the ids */
@@ -258,7 +262,8 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
         FAIL("unknown method: %s (this srs-burnerd knows status, gpu_capabilities, gpu_telemetry, gpu_reset_events, "
              "gpu_apply_voltage_offset, gpu_apply_clock_offsets, gpu_apply_memory_clock, gpu_apply_power_limit, gpu_apply_settings, "
              "gpu_reset_defaults, tuning_session_begin, tuning_session_heartbeat, tuning_session_end, set_boot_profile, "
-             "clear_boot_profile, apply_boot_profile, gpu_apply_fan_curve, gpu_apply_zero_rpm and gpu_reset_fan)", w);
+             "clear_boot_profile, apply_boot_profile, gpu_apply_fan_curve, gpu_apply_zero_rpm, gpu_reset_fan, gpu_vf_snapshot, "
+             "gpu_apply_locked_core_clock and gpu_reset_locked_core_clock)", w);
     }
     rq->method = methods[m].id;
     rq->fan_full_c = rq->zero_stop_c = BF_NONE;
@@ -289,6 +294,13 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
         } else if (!strcmp(x->key, "sclk_offset_mhz")) {
             if (!int_field(x, -10000, 10000, &rq->want.sclk_off_mhz)) FAIL("the field sclk_offset_mhz must be a whole number of MHz (-10000 .. 10000)");
             rq->want.has_sclk = 1;
+        } else if (!strcmp(x->key, "memory_offset_mhz")) {
+            if (!int_field(x, -10000, 10000, &rq->want.nvmem_off_mhz)) FAIL("the field memory_offset_mhz must be a whole number of MHz (-10000 .. 10000)");
+            rq->want.has_nvmem = 1;
+        } else if (!strcmp(x->key, "core_lock_min_mhz") || !strcmp(x->key, "core_lock_max_mhz")) {
+            int *dst = x->key[10] == 'm' && x->key[11] == 'i' ? &rq->want.lock_min_mhz : &rq->want.lock_max_mhz;
+            if (!int_field(x, 1, 100000, dst)) FAIL("the field %s must be a whole number of MHz (1 .. 100000)", x->key);
+            rq->want.has_lock = 1;
         } else if (!strcmp(x->key, "mclk_max_mhz")) {
             if (!int_field(x, 1, 100000, &rq->want.mclk_max_mhz)) FAIL("the field mclk_max_mhz must be a whole number of MHz (1 .. 100000)");
             rq->want.has_mclk = 1;
@@ -343,12 +355,22 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
             for (i = 0; i < nf; i++) if (!strcmp(f[i].key, methods[m].needs)) break;
             if (i == nf) FAIL("the field %s is required", methods[m].needs);
         }
-        if ((rq->method == BDM_APPLY_SETTINGS || rq->method == BDM_BOOT_SET) && !rq->want.has_vo && !rq->want.has_sclk && !rq->want.has_mclk && !rq->want.has_power)
-            FAIL("%s needs at least one of voltage_offset_mv, sclk_offset_mhz, mclk_max_mhz, power_limit_w", methods[m].name);
+        if ((rq->method == BDM_APPLY_SETTINGS || rq->method == BDM_BOOT_SET) && !rq->want.has_vo && !rq->want.has_sclk && !rq->want.has_mclk &&
+            !rq->want.has_power && !rq->want.has_nvmem)
+            FAIL("%s needs at least one of voltage_offset_mv, sclk_offset_mhz, mclk_max_mhz, power_limit_w%s", methods[m].name,
+                 rq->method == BDM_APPLY_SETTINGS ? ", memory_offset_mhz" : "");
+        if (rq->method == BDM_APPLY_CLOCK && !rq->want.has_sclk && !rq->want.has_nvmem)
+            FAIL("gpu_apply_clock_offsets needs sclk_offset_mhz (the core clock offset) or memory_offset_mhz (NVIDIA: the memory clock offset)");
+        if (rq->method == BDM_APPLY_LOCK) {
+            for (i = 0; i < nf; i++) if (!strcmp(f[i].key, "core_lock_max_mhz")) break;
+            if (i == nf) FAIL("the field core_lock_max_mhz is required");
+        }
+        rq->want.unlock = rq->method == BDM_RESET_LOCK;
         rq->want.reset = rq->method == BDM_RESET_DEFAULTS;   /* a change never wakes a sleeping card: it is refused */
         if (rq->method == BDM_APPLY_FAN_CURVE && rq->fan_full_c == BF_NONE)
             FAIL("the field fan_full_c is required: the temperature where the curve reaches full speed, as the user typed it to confirm the curve");
     }
+    if (rq->method == BDM_VF_SNAPSHOT && !rq->has_pci) FAIL("the field pci is required: gpu_vf_snapshot reads one card's curve");
     if (rq->method == BDM_SESSION_END && !rq->restore) FAIL("the field restore is required: \"start\" or \"keep\"");
     if (BDM_IS_SESSION(rq->method) && rq->method != BDM_SESSION_BEGIN && !rq->has_session) FAIL("the field session is required");
     return 0;

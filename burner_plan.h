@@ -80,6 +80,11 @@ typedef struct {
     int reset;                      /* back to factory settings (no value may be given with it) */
     int override_lact, past_suggested_cap, above_factory_power;
     int rewrite;                    /* internal (bp_restore): write a value even when the card reads it already */
+    /* NVIDIA only (3.0, burner_nvplan.h; this AMD planner refuses them). On an NVIDIA card has_sclk / sclk_off_mhz is the
+       graphics (core) clock offset; has_vo and has_mclk do not exist there */
+    int has_nvmem, nvmem_off_mhz;   /* the memory clock offset, MHz */
+    int has_lock, lock_min_mhz, lock_max_mhz;   /* lock the graphics clock between these two (MHz) */
+    int unlock;                     /* remove the graphics clock lock */
 } bp_want;
 
 enum { BPF_OD,                      /* the card's pp_od_clk_voltage */

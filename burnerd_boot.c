@@ -485,6 +485,11 @@ static void a_set(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         bd_error(o, "wrong-card", "the card at that PCI address is not the one the request names (its four PCI ids differ); nothing was kept");
         return;
     }
+    if (cards[found].vendor_id == 0x10de) {   /* (3.0) NVIDIA support is untested: never applied on its own at start-up */
+        bd_error(o, "not-supported", "a start-up profile is for AMD cards only in this version: SRS's NVIDIA support is untested on real cards, "
+                                     "and SRS never applies untested settings by itself when the PC starts. Nothing was kept");
+        return;
+    }
     if (w.has_vo && w.vo_mv < BP_SUGGESTED_FLOOR_MV) {
         snprintf(msg, sizeof msg, "a start-up profile's voltage offset is never deeper than the suggested floor (%d mV); %+d mV was asked. Nothing was kept",
                  BP_SUGGESTED_FLOOR_MV, w.vo_mv);

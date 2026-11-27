@@ -37,7 +37,8 @@
 typedef struct {
     double boot_s;                  /* when it came in: seconds since the PC started (CLOCK_BOOTTIME) */
     long long mono_ms;              /* the same on the service's own clock (CLOCK_MONOTONIC) */
-    char kind[16];                  /* "gpu-reset" (recovered), "gpu-wedged" (needs recovery), "card-removed", "events-lost" */
+    char kind[16];                  /* "gpu-reset" (recovered), "gpu-wedged" (needs recovery), "card-removed", "events-lost",
+                                       "gpu-lost" (3.0: NVML said an NVIDIA card was lost or needs a reset) */
     char pci[16];                   /* the card ("0000:03:00.0"); "" = every card (events-lost) */
     char detail[40];                /* the WEDGED value ("none", "rebind,bus-reset"), "" when none */
     char task[24];                  /* the program the kernel names (TASK=), "" when none */
@@ -71,6 +72,11 @@ long long rw_quiet_left_ms(const char *pci);
 /* the events kept (oldest first) for this card (NULL or "" = all; events that name no card always count) since
    since_boot_s (seconds since the PC started; 0 = all). Returns how many (at most max) */
 int rw_events(rw_event *out, int max, const char *pci, double since_boot_s);
+/* 3.0, NVIDIA: the service's NVML calls answered "the GPU is lost" or "a reset is required" for this card. Recorded as an
+   event of kind "gpu-lost" (detail "NVML"), with the same quiet wait as a reset. The NVIDIA driver sends no DRM reset
+   event that SRS knows of, and SRS does not read the kernel log (NVIDIA's Xid lines), so this is the only NVIDIA reset
+   signal the service has: a hang that NVML does not report is not seen */
+void rw_note_lost(const char *pci, const char *what);
 /* tests only (burnerd_unit.c, the fuzz target): forget every event */
 void rw_forget(void);
 

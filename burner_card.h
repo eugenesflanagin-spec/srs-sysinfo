@@ -41,7 +41,30 @@ typedef struct {
     int cap_w, cap_min_w, cap_max_w, cap_default_w;   /* power limit (hwmon), whole watts */
     long long cap_uw;               /* the power limit exactly as the driver gives it (microwatts); -1 = none */
     double edge_c, junction_c, power_w, clock_mhz, vddgfx_mv, fan_rpm;   /* live; -1 = not available */
+    /* NVIDIA (3.0): filled ONLY inside srs-burnerd, through NVML (burner_nvml.c, the bc_nv_fill hook below), for a card
+       with vendor 0x10de and driver "nvidia" that is awake; the window and the command line get these values from the
+       service's gpu_capabilities answer, never from NVML themselves. The power limit goes into cap_* above (NVML's
+       management limit, its constraints and its default, in whole watts; cap_uw = the exact value in microwatts).
+       sclk_off_mhz / r_sclk are NOT used for NVIDIA: the graphics clock offset has its own fields. No serial number and
+       no UUID is ever kept here (the UUID is compared inside burner_nvml.c only) */
+    int nv;                         /* 1 = NVML read this card and its PCI ids matched the kernel's; 0 = not asked (not an NVIDIA
+                                       card, asleep, or not inside the service); -1 = NVML could not: nv_why says why */
+    char nv_why[200];
+    char nv_name[64];               /* NVML's name of the card */
+    int nv_core_off, nv_r_core[2];  /* the graphics (core) clock offset, MHz, P-state 0, and NVML's range for it */
+    int nv_mem_off, nv_r_mem[2];    /* the memory clock offset, MHz, P-state 0, and NVML's range */
+    int nv_clk_min, nv_clk_max;     /* the lowest and highest graphics clock NVML lists as supported (a clock lock stays inside) */
+    int nv_lock_min, nv_lock_max;   /* the clock lock SRS's GPU service set on this card in this boot (its own record: NVML cannot
+                                       read a lock back); BC_NONE = none it knows of */
+    unsigned long long nv_reasons;  /* NVML's clock event reasons now (what limits the clock), ~0ULL = not known */
 } bc_card;
+
+/* srs-burnerd only (3.0, NVIDIA): called by bc_cards and bc_read_dirs for every card with vendor 0x10de, driver
+   "nvidia", that is awake, after its kernel files were read; fills the nv fields above. NULL (the default: the window,
+   the command line, the fuzz target, the unit tests) = nothing is asked, nv stays 0 */
+extern void (*bc_nv_fill)(bc_card *c);
+/* the nv fields of c set to "not asked" (nv 0, every number BC_NONE) */
+void bc_nv_clear(bc_card *c);
 
 /* the cards under ROOT/sys/class/drm that have a PCI device, in card-number order; returns how many (at most max) */
 int bc_cards(const char *root, bc_card *out, int max, int wake);
@@ -72,6 +95,9 @@ int bc_coolercontrol_enabled(const char *root);
    case). 1 = runs, 0 = not, -1 = the process list cannot be read (the callers refuse). The voltage / clock / power gate
    (and its "test anyway") keeps bc_lact_running: the socket alone */
 int bc_lact_fan_running(const char *root);
+/* 3.0, NVIDIA: GreenWithEnvy ("gwe") or nvidia-settings runs (exact process names). 1 = one runs (name says which, in
+   plain words), 0 = none, -1 = the process list cannot be read (the callers refuse) */
+int bc_nv_tool_running(const char *root, char *name, size_t n);
 /* the OverDrive table text -> the fields of c (exposed for the parser tests) */
 void bc_od_parse(bc_card *c, const char *text);
 /* is s a PCI address in the kernel's form, such as 0000:03:00.0 (hex digits, lower or upper case) */

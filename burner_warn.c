@@ -54,6 +54,99 @@ static void lact_part(const gtune_gpu *g, int lact_running, bw_list *l)
                  "--i-accept-the-risk. Or quit LACT's service first.");
 }
 
+/* (3.0) the last line of every NVIDIA warning */
+#define NV_UNTESTED "NVIDIA support in SRS is UNTESTED on real cards: no NVIDIA card was ever used to build or test it. Please report " \
+                    "what you see. This value has not been checked on your card."
+
+/* 3.0: an NVIDIA card's warnings (core and memory clock offsets, the power limit - never above factory -, the clock lock).
+   The same four parts as the AMD ones: what can go wrong and be damaged, warranty, your responsibility, how to undo */
+static int nv_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_list *l)
+{
+    bw_item *it;
+    char single[60] = "";
+    int cap = lim(g->nv_core_cap, 150);
+    if (w->has_nvmem && (it = next(l))) {
+        snprintf(it->key, sizeof it->key, "memory");
+        snprintf(it->title, sizeof it->title, "Change the memory clock offset to %+d MHz?", w->nvmem_off_mhz);
+        if (g->nv_mem != GTN_NONE) snprintf(it->sub, sizeof it->sub, "(memory clock offset %+d MHz; now %+d MHz)", w->nvmem_off_mhz, g->nv_mem);
+        snprintf(it->body, sizeof it->body,
+                 "- What can go wrong: video memory that runs too fast often shows no error at all - it gets SLOWER, because it "
+                 "re-sends data it got wrong. It can also show wrong colours or dots on the screen (artefacts), crash programs "
+                 "and games, freeze the screen or restart the PC, and unsaved work can be lost.\n"
+                 "- Damage: a faster memory clock makes the card draw more power and run hotter, which can overheat or damage "
+                 "the graphics card.\n- %s\n- %s\n- %s", WARRANTY, YOURS, UNDO);
+        snprintf(it->foot, sizeof it->foot, NV_UNTESTED);
+        snprintf(single, sizeof single, "%+d MHz", w->nvmem_off_mhz);
+    }
+    if (w->has_sclk && (it = next(l))) {
+        snprintf(it->key, sizeof it->key, "clock");
+        if (w->sclk_off_mhz > cap) {
+            snprintf(it->title, sizeof it->title, "%+d MHz is above the suggested limit for NVIDIA cards (%+d MHz).", w->sclk_off_mhz, cap);
+            snprintf(it->typed, sizeof it->typed, "%d", w->sclk_off_mhz);
+            snprintf(it->typed_ask, sizeof it->typed_ask, "This is above the suggested limit. Type %d to confirm:", w->sclk_off_mhz);
+            it->danger = 1;
+            l->past_cap = 1;
+        } else snprintf(it->title, sizeof it->title, "Change the core clock offset to %+d MHz?", w->sclk_off_mhz);
+        if (g->nv_core != GTN_NONE) snprintf(it->sub, sizeof it->sub, "(core clock offset %+d MHz; now %+d MHz)", w->sclk_off_mhz, g->nv_core);
+        snprintf(it->body, sizeof it->body,
+                 "%s- What can go wrong: a higher clock can make the card unstable. The screen can freeze, programs and games can "
+                 "crash, the PC can restart, unsaved work can be lost, and results can be silently wrong.\n"
+                 "- Damage: a faster clock makes the card draw more power and run hotter, which can lead to overheating or "
+                 "damage of the graphics card or its power cables.\n- %s\n- %s\n- %s",
+                 w->sclk_off_mhz > cap ? "Clock offsets this high have frozen and reset cards.\n\n" : "", WARRANTY, YOURS, UNDO);
+        snprintf(it->foot, sizeof it->foot, NV_UNTESTED);
+        snprintf(single, sizeof single, "%+d MHz", w->sclk_off_mhz);
+    }
+    if ((w->has_lock || w->unlock) && (it = next(l))) {
+        snprintf(it->key, sizeof it->key, "lock");
+        if (w->unlock) {
+            snprintf(it->title, sizeof it->title, "Remove the core clock lock?");
+            snprintf(it->body, sizeof it->body,
+                     "The card's own clock control comes back (NVIDIA's reset of the locked clocks). This direction is safe. It also "
+                     "removes a lock another program set: NVML cannot tell whose lock it is.\n\n%s", UNDO);
+            snprintf(single, sizeof single, "(remove the lock)");
+        } else {
+            snprintf(it->title, sizeof it->title, "Lock the core clock between %d and %d MHz?", w->lock_min_mhz, w->lock_max_mhz);
+            if (g->nv_clk[0] != GTN_NONE) snprintf(it->sub, sizeof it->sub, "(the card supports %d .. %d MHz)", g->nv_clk[0], g->nv_clk[1]);
+            snprintf(it->body, sizeof it->body,
+                     "The card keeps its core clock inside these two numbers. A lowest clock near the top holds the card at a high "
+                     "clock even when it has little to do: it draws more power and runs hotter at idle. A highest clock below the "
+                     "card's own top makes it slower and cooler (that direction is safe). SRS never locks above the card's own "
+                     "highest clock.\n"
+                     "- What can go wrong: a card held at a high clock can be less stable, and programs can crash.\n"
+                     "- Damage: more heat and power over a long time can wear the card and its power stages.\n- %s\n- %s\n"
+                     "- To undo: \"Remove the lock\", \"Go back to how it was\" or \"Go back to factory settings\" (each removes it), or "
+                     "switch the PC fully off and on.\n\nNVML cannot read a clock lock back: SRS shows the lock it set itself.", WARRANTY, YOURS);
+            snprintf(single, sizeof single, "%d .. %d MHz", w->lock_min_mhz, w->lock_max_mhz);
+        }
+        snprintf(it->foot, sizeof it->foot, NV_UNTESTED);
+    }
+    if (w->has_power && (it = next(l))) {
+        int fac = g->cap_default_w, raise = g->cap_w == GTN_NONE || w->power_w > g->cap_w;
+        snprintf(it->key, sizeof it->key, "power");
+        snprintf(it->title, sizeof it->title, "%s the power limit to %d W?", raise ? "Raise" : "Lower", w->power_w);
+        if (fac != GTN_NONE) snprintf(it->sub, sizeof it->sub, "(factory %d W; now %d W)", fac, g->cap_w);
+        if (raise)
+            snprintf(it->body, sizeof it->body,
+                     "The card will be allowed to draw more power than now and will run hotter, up to its factory limit. On NVIDIA "
+                     "cards SRS never sets a power limit above factory.\n"
+                     "- This can overheat or damage the graphics card, its power cables and connectors, and the power supply, if "
+                     "they are not fit for the card's factory power. A PCIe 8-pin (6+2) cable is rated for 150 W, the slot for 75 W, "
+                     "a 12V-2x6 cable for 600 W. Each plug should have its own cable from the power supply, fully pushed in.\n"
+                     "- %s\n- %s\n- %s", WARRANTY, YOURS, UNDO);
+        else
+            snprintf(it->body, sizeof it->body, "The card will be slower and cooler. This direction is safe.\n\nTo undo: \"Go back to how it was\" or "
+                     "\"Go back to factory settings\" on this tab, or sysreport-search burner restore stock.");
+        if (fac != GTN_NONE && w->power_w > fac) it->danger = 1;   /* (the service refuses it anyway: above-factory) */
+        snprintf(it->foot, sizeof it->foot, NV_UNTESTED);
+        snprintf(single, sizeof single, "%d W", w->power_w);
+    }
+    lact_part(g, lact_running, l);
+    if (l->n == 1) snprintf(l->apply, sizeof l->apply, "Apply %s", single);
+    else if (l->n > 1) snprintf(l->apply, sizeof l->apply, "Apply %d changes", l->n);
+    return l->n;
+}
+
 int bw_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_list *l)
 {
     bw_item *it;
@@ -61,6 +154,7 @@ int bw_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_list *l)
     int sfloor = lim(g->svc_suggest_floor_mv, BP_SUGGESTED_FLOOR_MV);
     int cap = lim(g->svc_suggest_cap_mhz, BP_SUGGESTED_CAP_MHZ);
     memset(l, 0, sizeof *l);
+    if (gtune_is_nvidia(g)) return nv_build(g, w, lact_running, l);
 
     if (w->has_mclk && (it = next(l))) {
         snprintf(it->key, sizeof it->key, "memory");
@@ -194,6 +288,16 @@ int bw_factory(const gtune_gpu *g, int lact_running, bw_list *l)
     snprintf(it->title, sizeof it->title, "Go back to factory settings?");
     if (g->cap_default_w != GTN_NONE) snprintf(p, sizeof p, "the factory power limit (%d W)", g->cap_default_w);
     else snprintf(p, sizeof p, "the power limit as it is (the driver does not report its factory value)");
+    if (gtune_is_nvidia(g)) {   /* (3.0) NVIDIA: NVML's own resets, one step at a time */
+        snprintf(it->body, sizeof it->body,
+                 "SRS's GPU service asks NVIDIA's driver (NVML) to remove the core clock lock and a memory clock lock, to set the core "
+                 "and memory clock offsets back to 0, and then sets %s. Every step is tried, also when one of them is refused.\n\n"
+                 "This direction is safe. It is never undone by SRS. If LACT or another program set the card's values, it may "
+                 "put its own back at its next apply.\n\n" NV_UNTESTED, p);
+        lact_part(g, lact_running, l);
+        snprintf(l->apply, sizeof l->apply, "Go back to factory settings");
+        return 1;
+    }
     snprintf(it->body, sizeof it->body,
              "SRS's GPU service asks the card's driver to put the voltage offset, the core clock offset, the memory clock and the "
              "card's own fan settings back to the driver's defaults, and then sets %s.\n\n"
@@ -283,8 +387,9 @@ static const struct { const char *code, *words; } refusals[] = {
     { "above-ceiling", "The core clock offset is above SRS's clock ceiling. Moving the ceiling needs the administrator password and a "
                        "strong warning (srs-burnerd --set-limit sclk-ceiling=MHZ --i-accept-the-risk)." },
     { "needs-confirmation", "The change goes past a rated limit and was not confirmed (the new number was not typed)." },
-    { "other-service", "Another GPU tuning program (Tux Burner's service or CoreCtrl's helper; for the fan also CoolerControl) is "
-                       "running. Two programs must not change the same card; stop the other one first." },
+    { "other-service", "Another GPU tuning program (Tux Burner's service or CoreCtrl's helper; for the fan also CoolerControl; for an "
+                       "NVIDIA card also GreenWithEnvy or nvidia-settings) is running. Two programs must not change the same card; stop the "
+                       "other one first." },
     /* 3.0: the fan */
     { "lact-fan", "LACT is running or set to start with the PC: LACT controls this card's fan, so SRS never changes the fan - also not "
                   "with \"Test anyway\". Change the fan in LACT, or stop LACT's service and turn it off at start-up first." },
@@ -297,6 +402,16 @@ static const struct { const char *code, *words; } refusals[] = {
     { "fan-staged", "A fan curve change did not finish on this card and left fan curve points waiting in the driver (or the fan curve "
                     "the driver shows is outside SRS's fan rules). SRS commits no voltage or clock change on it, and no power limit above "
                     "the factory one, until the fan is put back: use \"Fans back to automatic\" or \"Go back to factory settings\"." },
+    /* 3.0: NVIDIA (untested on real cards) */
+    { "nvml-unavailable", "SRS's GPU service cannot use NVIDIA's management library (NVML) for this card: it is not installed, it did not "
+                          "start, or it names another card at this address. The service's words say which. Nothing was changed." },
+    { "above-factory", "On NVIDIA cards SRS never sets a power limit above the card's factory limit (NVIDIA support is untested on real "
+                       "cards). It only lowers the limit or puts it back." },
+    { "curve-shaped", "Another program shaped this NVIDIA card's voltage / clock curve (some points carry offsets of their own). A core or "
+                      "memory clock offset written now could wipe that shape, so SRS writes no offset. \"Go back to factory settings\" "
+                      "resets it; a power limit change still works." },
+    { "curve-unavailable", "The card's voltage / clock curve cannot be read on this PC (the NVIDIA driver's NVAPI library is missing, or "
+                           "does not offer the calls SRS reads). Nothing else is affected." },
     { "busy", "Another change to a graphics card is still in progress. Try again in a moment." },
     { "session-active", "Another tuning session is open on this card: another SRS window (or a search) is changing it, and only it may "
                         "change the card now. Change it there or close it. Right after a window crashed, wait until its start values are "

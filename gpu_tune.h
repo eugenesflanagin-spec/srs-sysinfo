@@ -85,6 +85,18 @@ typedef struct {
     char svc_auto_return[16];       /* would a tuning session begun now have its automatic return: "yes", "test-anyway" (only
                                        when begun with "test anyway"), "no" (svc_auto_why says why), "" = not known */
     char svc_auto_why[1200];
+    /* NVIDIA (3.0; UNTESTED on real cards): only from SRS's GPU service (its gpu_capabilities "nvidia" block): SRS's
+       window and command line never load NVIDIA's libraries themselves. The power limit goes into cap_* above */
+    int nv;                         /* 1 = the service reads this card through NVML; -1 = it cannot (nv_why); 0 = not known */
+    char nv_why[240], nv_name[64];
+    int nv_core, nv_r_core[2];      /* the core clock offset (MHz) and NVML's range */
+    int nv_mem, nv_r_mem[2];        /* the memory clock offset (MHz) and NVML's range */
+    int nv_clk[2];                  /* the lowest and highest supported core clock (a clock lock stays inside) */
+    int nv_lock[2];                 /* the core clock lock SRS's service set in this boot (GTN_NONE = none it knows of) */
+    int nv_core_ceiling, nv_core_cap, nv_mem_ceiling;   /* SRS's NVIDIA limits, as the service reports them */
+    int nv_writable;                /* the service lists the card as writable */
+    long long nv_reasons;           /* NVML's clock event reasons now (-1 = not known) */
+    int svc_start_nv[3];            /* "how it was" on an NVIDIA card: [0] memory clock offset, [1..2] SRS's lock (GTN_NONE = none) */
     /* LACT's saved values for this card: the active profile, else the base section */
     int lact_have;
     int lact_vo, lact_sclk, lact_mclk_max, lact_cap_w;
@@ -102,6 +114,7 @@ typedef struct {
     int proto_major, proto_minor;
     int test_build;                 /* the service is srs-burnerd's test build (tests only) */
     char missing[200];              /* abilities tuning will need that this service does not have yet, "" = none */
+    int has_nvidia;                 /* the service lists nvidia-tuning-v1 (3.0) */
     int gpu_count;
     /* 3.0 phase 5: the open tuning session (one at a time), the last automatic return, the reset watch */
     int sess_have, sess_yours, sess_owner, sess_age_s, sess_timeout_s, sess_quiet_s, sess_return_in_s;
@@ -195,6 +208,7 @@ typedef struct {
     char words[700];                /* the same in plain words (burner_warn.c bw_refusal_words), "" on success */
     int before[GTV_N], after[GTV_N];   /* as the service read the card (GTN_NONE = not given) */
     int changed;                    /* the service wrote something */
+    int nv_before[3], nv_after[3];  /* NVIDIA (3.0): the memory clock offset and SRS's clock lock (min, max), GTN_NONE = none */
     char note[900];                 /* the service's remark (what the commit sent along, ...) */
 } gtune_result;
 
@@ -221,6 +235,19 @@ int  gtune_lact_name_taken(const char *name, const char *pci, char *key, size_t 
 /* "how it was": the card's values right before SRS's first change since the PC started (this boot), as SRS's GPU service
    keeps them (gpu_capabilities "start_values"). 1 = known (v[GTV_*]), 0 = not known */
 int  gtune_start_get(const gtune_gpu *g, int v[GTV_N]);
+
+/* ------------------------------------------------------------------ 3.0: NVIDIA (UNTESTED on real cards) */
+/* is this an NVIDIA card (vendor 0x10de)? */
+int  gtune_is_nvidia(const gtune_gpu *g);
+/* "Go back to how it was" on an NVIDIA card, as one change: the start values that differ from the card now (core and memory
+   clock offsets, power limit, SRS's clock lock: put back, or removed when there was none). 1 = known (w filled; it may
+   name nothing), 0 = not known */
+int  gtune_nv_start_want(const gtune_gpu *g, bp_want *w);
+/* the NVIDIA card's voltage / clock curve, READ only (the service's gpu_vf_snapshot). Returns the number of points (at most
+   max: mv[], mhz[]), -1 = not readable (why); *shaped 1 = another program shaped it, 0 = not, -1 = not known */
+int  gtune_nv_curve(const gtune_status *st, int idx, double *mv, double *mhz, int max, int *shaped, char *why, size_t n);
+/* NVML's clock event reasons as "power, temperature" ("" = none, or not known) */
+void gtune_nv_reasons(long long mask, char *b, size_t n);
 
 /* "burner events": the reset watch of SRS's GPU service (gpu_reset_events), as text or the service's JSON; pci "" = all
    cards. 0 = shown, 1 = the service could not be asked */

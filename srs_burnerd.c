@@ -58,6 +58,9 @@
 #include "burnerd_session.h"
 #include "burnerd_boot.h"
 #include "burnerd_watch.h"
+#include "burnerd_nvidia.h"
+#include "burner_card.h"
+#include "burner_nvml.h"
 #include "srs.h"
 
 #include <errno.h>
@@ -92,6 +95,8 @@
 #define BD_WRITE_STUCK_MS 20000     /* a change that takes longer than this counts as stuck (watchdog) */
 #define BD_STOP_WAIT_MS 15000       /* at SIGTERM a running change may finish for this long */
 #define BD_LOG_EVERY_MS 10000       /* at most one refusal line per user in this time */
+/* 3.0, NVIDIA: the unit's drop-in that "--setup" writes on a PC with an NVIDIA card (and removes otherwise, and at --remove) */
+#define BD_NV_DROPIN "/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf"
 #define BD_IDLE_MS 10000            /* a connection that sends nothing for this long is closed */
 #define BD_SEND_MS 5000
 #define BD_MAX_UIDS 16
@@ -107,6 +112,8 @@ typedef struct {
     int heartbeat_ms, quiet_ms;     /* the tuning session's waits (the test build may shorten them; 0 = the defaults) */
     long long stale_ms, giveup_ms;  /* ... and how old a session record may be at the start, how long a return is retried */
     int return_pause_ms;            /* (the test build: SRS_BURNERD_TEST_RETURN_PAUSE_MS) */
+    char dropin[240];               /* 3.0, NVIDIA: the unit's drop-in --setup writes on a PC with an NVIDIA card ("" = none) */
+    char nvml_lib[240], nvapi_lib[240];   /* the test build only: the stand-in NVML / NVAPI ("" = nothing is loaded) */
     long owner_uid;                 /* who must own the settings file and its folder: root (tests: see paths_init) */
     long peer_uid;                  /* tests only: the caller's user id as the service shall see it; -1 = the real one */
 } bd_paths;
@@ -150,6 +157,7 @@ static int paths_init(char *why, size_t n)
         if (!access(systemctl_paths[k], X_OK)) { snprintf(P.systemctl, sizeof P.systemctl, "%s", systemctl_paths[k]); break; }
     P.idle_ms = BD_IDLE_MS;
     snprintf(P.state, sizeof P.state, "%s", BD_STATE);
+    snprintf(P.dropin, sizeof P.dropin, "%s", BD_NV_DROPIN);
     P.owner_uid = 0;
     P.peer_uid = -1;
     why[0] = 0;
@@ -192,6 +200,13 @@ static int paths_init(char *why, size_t n)
             {
                 const char *rp = getenv("SRS_BURNERD_TEST_RETURN_PAUSE_MS");
                 if (rp && atoi(rp) >= 1 && atoi(rp) <= 30000) P.return_pause_ms = atoi(rp);
+            }
+            {   /* 3.0, NVIDIA: the stand-in libraries (tests/nvml_stub.c) and the drop-in's place - never the system's */
+                const char *nl = getenv("SRS_BURNERD_TEST_NVML_LIB"), *na = getenv("SRS_BURNERD_TEST_NVAPI_LIB"), *di = getenv("SRS_BURNERD_TEST_DROPIN");
+                if (nl && nl[0] == '/' && strlen(nl) < sizeof P.nvml_lib) snprintf(P.nvml_lib, sizeof P.nvml_lib, "%s", nl);
+                if (na && na[0] == '/' && strlen(na) < sizeof P.nvapi_lib) snprintf(P.nvapi_lib, sizeof P.nvapi_lib, "%s", na);
+                P.dropin[0] = 0;
+                if (di && di[0] == '/' && strlen(di) < sizeof P.dropin && strncmp(di, "/etc/", 5)) snprintf(P.dropin, sizeof P.dropin, "%s", di);
             }
         }
         /* the test runs as a normal user, so the settings file belongs to it, not to root: by default that user
@@ -717,6 +732,11 @@ static int serve(void)
             fprintf(stderr, "<3>srs-burnerd: the reset watch is not available: %s. Writes still wait 15 s after the service starts before an "
                             "automatic return, but a GPU reset is not seen\n", why);
         bs_configure(&bc);
+        /* 3.0, NVIDIA: NVML is asked only for an NVIDIA card the card reader finds (bc_nv_fill), loaded only then; the
+           test build loads only its stand-in (none named: nothing) */
+        bn_configure(P.test, P.test ? P.nvml_lib : NULL, P.test ? P.nvapi_lib : NULL);
+        bn_lost = rw_note_lost;
+        bc_nv_fill = bd_nv_fill;
         bs_load();
         bd_write_fan_load(P.root);   /* (3.0 phase 10 triple check: fan-staged survives a restart in the same boot) */
         bb_set_allowed(uid_listed);
@@ -726,7 +746,7 @@ static int serve(void)
     logf_("SRS %s, GPU tuning service (changes locked until the agreement is accepted); listening on %s%s%s%s", SRS_VERSION, own ? P.socket : "the socket from systemd",
           P.test ? " (TEST BUILD, made-up /sys at " : "", P.test ? P.root : "", P.test ? ")" : "");
     if (P.test) logf_("ready");
-    sd_notify_("READY=1\nSTATUS=serving: 4 read, 6 write, 3 session and 3 start-up profile requests (AMD), limits from " BD_CONFDIR "/" BD_LIMITS_NAME);
+    sd_notify_("READY=1\nSTATUS=serving: 5 read, 8 write, 3 session, 3 start-up profile and 3 fan requests (AMD; NVIDIA untested), limits from " BD_CONFDIR "/" BD_LIMITS_NAME);
     while (!stop_now) {
         struct pollfd pf = { lfd, POLLIN, 0 };
         struct timespec ts, *tp = NULL;
@@ -894,6 +914,60 @@ static const char *const sc_on[] = { "enable", "--now", "--", "srs-burnerd.socke
 static const char *const sc_off[] = { "disable", "--now", "--", "srs-burnerd.socket", NULL };
 static const char *const sc_stop[] = { "stop", "--", "srs-burnerd.service", NULL };
 
+/* 3.0, NVIDIA: the unit's drop-in. NVML talks to the NVIDIA driver through its device files (/dev/nvidiactl, /dev/nvidiaN),
+   which the unit's PrivateDevices=yes hides, and the driver lets only CAP_SYS_ADMIN change clocks and power limits
+   [check: on a real NVIDIA card]. Written ONLY on a PC where --setup finds an NVIDIA card (vendor 0x10de, driver nvidia):
+   an AMD-only PC keeps the unit exactly as shipped */
+static const char nv_dropin[] =
+    "# srs-burnerd.service: drop-in for NVIDIA cards (SRS 3.0; NVIDIA support is UNTESTED on real cards).\n"
+    "# Written by \"srs-burnerd --setup\" because this PC has an NVIDIA card; removed by \"srs-burnerd --remove\", and by\n"
+    "# --setup on a PC without one. NVIDIA's management library (NVML) needs the NVIDIA device files, which the unit's\n"
+    "# PrivateDevices=yes hides: here the whole /dev becomes visible again, but the device policy lets the service open\n"
+    "# only the pseudo devices (null, zero, random, ...) and the NVIDIA device files listed. The NVIDIA driver lets only a\n"
+    "# process with CAP_SYS_ADMIN change clocks and power limits, so the service gets that ONE capability (every other\n"
+    "# setting of the unit stays). See man 8 srs-burnerd, NVIDIA.\n"
+    "[Service]\n"
+    "PrivateDevices=no\n"
+    "DevicePolicy=closed\n"
+    "DeviceAllow=/dev/nvidiactl rw\n"
+    "DeviceAllow=/dev/nvidia0 rw\nDeviceAllow=/dev/nvidia1 rw\nDeviceAllow=/dev/nvidia2 rw\nDeviceAllow=/dev/nvidia3 rw\n"
+    "DeviceAllow=/dev/nvidia4 rw\nDeviceAllow=/dev/nvidia5 rw\nDeviceAllow=/dev/nvidia6 rw\nDeviceAllow=/dev/nvidia7 rw\n"
+    "CapabilityBoundingSet=CAP_SYS_ADMIN\n";
+
+static int nv_card_here(void)   /* an NVIDIA card with the nvidia driver under /sys (the hook is not set here: NVML is not asked) */
+{
+    bc_card cards[BC_MAXGPU];
+    int n = bc_cards(P.root, cards, BC_MAXGPU, 0), i;
+    for (i = 0; i < n; i++) if (cards[i].vendor_id == 0x10de && !strcmp(cards[i].driver, "nvidia")) return 1;
+    return 0;
+}
+
+static const char *const sc_reload[] = { "daemon-reload", NULL };
+
+/* 0 = the drop-in is as this PC needs it (written, removed or not needed); -1 = it could not be written or removed */
+static int nv_dropin_sync(int want)
+{
+    struct stat st;
+    char dir[260], *sl;
+    int have;
+    if (!P.dropin[0]) return 0;   /* (the test build without a drop-in place named) */
+    have = !lstat(P.dropin, &st);
+    if (want) {
+        snprintf(dir, sizeof dir, "%s", P.dropin);
+        if ((sl = strrchr(dir, '/')) && sl != dir) { *sl = 0; if (mkdir(dir, 0755) && errno != EEXIST) { fprintf(stderr, "srs-burnerd: cannot make %s: %s\n", dir, strerror(errno)); return -1; } }
+        if (write_atomic(P.dropin, nv_dropin, strlen(nv_dropin))) return -1;
+        if (!have) printf("This PC has an NVIDIA card: the service's unit gets the NVIDIA device files and one capability (%s).\n"
+                          "NVIDIA support is UNTESTED on real cards - please report what you see.\n", P.dropin);
+    } else if (have) {
+        if (unlink(P.dropin)) { fprintf(stderr, "srs-burnerd: cannot remove %s: %s\n", P.dropin, strerror(errno)); return -1; }
+        snprintf(dir, sizeof dir, "%s", P.dropin);
+        if ((sl = strrchr(dir, '/')) && sl != dir) { *sl = 0; rmdir(dir); }
+        printf("The NVIDIA drop-in of the service's unit is removed (%s).\n", P.dropin);
+    } else return 0;
+    if (run_systemctl(sc_reload)) fprintf(stderr, "srs-burnerd: systemctl daemon-reload failed: the unit's NVIDIA drop-in takes effect after it\n");
+    return 0;
+}
+
 static int do_setup(const char *name, int accept)
 {
     unsigned uids[BD_MAX_UIDS];
@@ -917,6 +991,7 @@ static int do_setup(const char *name, int accept)
     if (accept == BD_AGREEMENT_VERSION) agr = accept;
     else if (agr != BD_AGREEMENT_VERSION) agr = 0;   /* an older (or unknown) version is not kept: it unlocks nothing */
     if (write_config(uids, n, agr)) return 1;
+    if (nv_dropin_sync(nv_card_here())) return 1;
     if (!stat(P.tb_socket, &st))
         printf("Note: Tux Burner's service is running too (%s). Two GPU services must not change the same card, so "
                "srs-burnerd refuses every change while it runs. To stop it: sudo systemctl disable --now tux-burnerd.service\n", P.tb_socket);
@@ -984,6 +1059,7 @@ static int do_remove(const char *name)
     if (unlink(P.config) && errno != ENOENT) { fprintf(stderr, "srs-burnerd: cannot remove %s: %s\n", P.config, strerror(errno)); return 1; }
     rmdir(P.confdir);   /* only when empty: a limits file stays (it is the administrator's own choice) */
     boot_record_drop((unsigned)-1);
+    nv_dropin_sync(0);
     printf("SRS's GPU service (srs-burnerd) is switched off and its settings are removed (a start-up profile too).\n");
     return 0;
 }
@@ -1108,10 +1184,13 @@ static void usage(FILE *f)
         "the socket %s. It reads the cards' settings, ranges and live readings, and it is the only part of SRS that\n"
         "changes an AMD card's voltage offset, core clock offset, memory clock and power limit: inside the driver's\n"
         "range and its own limits, never while LACT runs unless asked to test anyway, read back after every change.\n"
+        "NVIDIA cards (UNTESTED on real cards): core and memory clock offsets, a power limit at or below factory and a\n"
+        "clock lock, through NVIDIA's NVML (loaded only for an NVIDIA card); the voltage / clock curve is only read.\n"
         "Changes stay locked until the GPU tuning agreement is accepted.\n"
         "\n"
         "  (no option)        serve; systemd starts it through srs-burnerd.socket\n"
-        "  --setup            allow a user and switch the service on (as root: pkexec %s --setup)\n"
+        "  --setup            allow a user and switch the service on (as root: pkexec %s --setup); on a PC with an\n"
+        "                     NVIDIA card it also writes the unit's NVIDIA drop-in (device files, CAP_SYS_ADMIN)\n"
         "      --user NAME    the user to allow (default: the user who ran pkexec or sudo)\n"
         "      --accept-agreement=V\n"
         "                     accept the GPU tuning agreement (V = %d, the version this build shows): unlocks changes\n"
@@ -1162,9 +1241,11 @@ int main(int argc, char **argv)
     if (agreement) { print_agreement(stdout); printf("\nTo accept it: pkexec %s --setup --accept-agreement=%d\n", BD_PROGRAM, BD_AGREEMENT_VERSION); return 0; }
     if (paths_init(why, sizeof why)) { fprintf(stderr, "srs-burnerd: %s\n", why); return 2; }
     if (paths) {
-        printf("socket    %s\nsettings  %s\nlimits    %s\nstate     %s\nresets    %s\nsystem    %s\nsystemctl %s\nbuild     %s\n", P.socket, P.config, P.limits,
+        printf("socket    %s\nsettings  %s\nlimits    %s\nstate     %s\nresets    %s\nsystem    %s\nsystemctl %s\nnvidia    %s (drop-in %s)\nbuild     %s\n", P.socket, P.config, P.limits,
                P.state[0] ? P.state : "(none: kept in memory only)", P.test ? P.uevents : "the kernel's device events (netlink uevent)",
-               P.root[0] ? P.root : "the real /sys", P.systemctl[0] ? P.systemctl : "(not found)", P.test ? "TEST" : "release");
+               P.root[0] ? P.root : "the real /sys", P.systemctl[0] ? P.systemctl : "(not found)",
+               P.test ? (P.nvml_lib[0] ? P.nvml_lib : "(no stand-in NVML: nothing is loaded)") : "libnvidia-ml.so.1, libnvidia-api.so.1 (only for an NVIDIA card)",
+               P.dropin[0] ? P.dropin : "none", P.test ? "TEST" : "release");
         return 0;
     }
     if (limits) return do_limits();

@@ -8,6 +8,7 @@
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "burnerd_session.h"
+#include "burner_nvplan.h"
 #include "burnerd_watch.h"
 #include "burnerd_req.h"
 #include "burner_plan.h"
@@ -27,7 +28,10 @@
 
 enum { BS_NONE, BS_ACTIVE, BS_ORPHANED, BS_RETURN_DUE, BS_RETURNING };
 
-typedef struct { int vo, sclk, mclk, cap_w; } bs_values;
+/* the values a session or "how it was" keeps. AMD: vo, sclk (the core clock offset), mclk (the highest memory clock), cap_w.
+   NVIDIA (3.0, untested on real hardware): sclk = the core clock offset, nvmem = the memory clock offset, cap_w, and the
+   clock lock SRS's service had set (lmin / lmax, BC_NONE = none it knew of: NVML cannot read a lock back) */
+typedef struct { int vo, sclk, mclk, cap_w, nvmem, lmin, lmax, nvidia; } bs_values;
 
 typedef struct {
     int state;
@@ -115,7 +119,12 @@ static void vtext(const bs_values *v, char *b, size_t n)
     V(v->sclk, "%score clock offset %+d MHz");
     V(v->mclk, "%smemory clock %d MHz");
     V(v->cap_w, "%spower limit %d W");
+    V(v->nvmem, "%smemory clock offset %+d MHz");
 #undef V
+    if (v->nvidia && l < n) {
+        if (v->lmin != BC_NONE) l += (size_t)snprintf(b + l, n - l, "%score clock lock %d .. %d MHz (SRS's)", l ? ", " : "", v->lmin, v->lmax);
+        else l += (size_t)snprintf(b + l, n - l, "%sno core clock lock of SRS", l ? ", " : "");
+    }
     if (!l) snprintf(b, n, "no values known");
 }
 
@@ -126,10 +135,31 @@ static void vjson(bd_buf *o, const char *key, const bs_values *v)
     bd_jint(o, "sclk_offset_mhz", v->sclk); bd_puts(o, ",");
     bd_jint(o, "mclk_max_mhz", v->mclk); bd_puts(o, ",");
     bd_jint(o, "power_limit_w", v->cap_w);
+    if (v->nvidia) {   /* (3.0) an NVIDIA card's own values; an AMD card's answer is as before */
+        bd_puts(o, ",");
+        bd_jint(o, "memory_offset_mhz", v->nvmem); bd_puts(o, ",");
+        bd_jint(o, "core_lock_min_mhz", v->lmin); bd_puts(o, ",");
+        bd_jint(o, "core_lock_max_mhz", v->lmax);
+    }
     bd_puts(o, "}");
 }
 
-static void values_of(const bc_card *g, bs_values *v) { v->vo = g->vo_mv; v->sclk = g->sclk_off_mhz; v->mclk = g->mclk_max_mhz; v->cap_w = g->cap_w; }
+static void values_of(const bc_card *g, bs_values *v)
+{
+    if (!strcmp(g->vendor, "nvidia")) {   /* (3.0) NVML's values, and SRS's own record of its clock lock */
+        v->vo = v->mclk = BC_NONE;
+        v->sclk = g->nv_core_off;
+        v->cap_w = g->cap_w;
+        v->nvmem = g->nv_mem_off;
+        v->lmin = g->nv_lock_min;
+        v->lmax = g->nv_lock_max;
+        v->nvidia = 1;
+        return;
+    }
+    v->vo = g->vo_mv; v->sclk = g->sclk_off_mhz; v->mclk = g->mclk_max_mhz; v->cap_w = g->cap_w;
+    v->nvmem = v->lmin = v->lmax = BC_NONE;
+    v->nvidia = 0;
+}
 
 /* ------------------------------------------------------------------ the state folder */
 static void file_name(char *b, size_t n, const char *what, const char *pci)
@@ -240,7 +270,7 @@ static int rec_parse(char *buf, rec *r, char *why, size_t wn)
 {
     char *line, *save = NULL;
     memset(r, 0, sizeof *r);
-    r->v.vo = r->v.sclk = r->v.mclk = r->v.cap_w = BC_NONE;
+    r->v.vo = r->v.sclk = r->v.mclk = r->v.cap_w = r->v.nvmem = r->v.lmin = r->v.lmax = BC_NONE;
     for (line = strtok_r(buf, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
         char k[24], val[80], *e;
         long x;
@@ -293,7 +323,9 @@ static int rec_parse(char *buf, rec *r, char *why, size_t wn)
             r->have_ids = 1;
         } else {
             int *dst = !strcmp(k, "voltage_offset_mv") ? &r->v.vo : !strcmp(k, "sclk_offset_mhz") ? &r->v.sclk :
-                       !strcmp(k, "mclk_max_mhz") ? &r->v.mclk : !strcmp(k, "power_limit_w") ? &r->v.cap_w : (int *)-1;
+                       !strcmp(k, "mclk_max_mhz") ? &r->v.mclk : !strcmp(k, "power_limit_w") ? &r->v.cap_w :
+                       !strcmp(k, "memory_offset_mhz") ? &r->v.nvmem : !strcmp(k, "core_lock_min_mhz") ? &r->v.lmin :
+                       !strcmp(k, "core_lock_max_mhz") ? &r->v.lmax : (int *)-1;
             if (dst == (int *)-1) { snprintf(why, wn, "the line %.23s is not known", k); return -1; }
             errno = 0;
             x = strtol(val, &e, 10);
@@ -302,6 +334,12 @@ static int rec_parse(char *buf, rec *r, char *why, size_t wn)
         }
     }
     if (!r->boot[0] || !r->pci[0] || !r->have_ids) { snprintf(why, wn, "the boot, the card or its ids are missing"); return -1; }
+    r->v.nvidia = r->vid == 0x10de;
+    if (!r->v.nvidia && (r->v.nvmem != BC_NONE || r->v.lmin != BC_NONE || r->v.lmax != BC_NONE)) { snprintf(why, wn, "NVIDIA values for a card that is not NVIDIA's"); return -1; }
+    if ((r->v.lmin == BC_NONE) != (r->v.lmax == BC_NONE) || (r->v.lmin != BC_NONE && (r->v.lmin < 1 || r->v.lmax < r->v.lmin))) {
+        snprintf(why, wn, "the clock lock is not valid");
+        return -1;
+    }
     return 0;
 }
 
@@ -318,6 +356,8 @@ static size_t rec_text(char *b, size_t n, const char *head, const char *token, u
     if (v->sclk != BC_NONE) ADD("sclk_offset_mhz = %d\n", v->sclk);
     if (v->mclk != BC_NONE) ADD("mclk_max_mhz = %d\n", v->mclk);
     if (v->cap_w != BC_NONE) ADD("power_limit_w = %d\n", v->cap_w);
+    if (v->nvmem != BC_NONE) ADD("memory_offset_mhz = %d\n", v->nvmem);
+    if (v->lmin != BC_NONE) ADD("core_lock_min_mhz = %d\ncore_lock_max_mhz = %d\n", v->lmin, v->lmax);
 #undef ADD
     return l;
 }
@@ -748,12 +788,42 @@ static int mark_returning(void *arg)
    return names only the values that differ), the two typed confirmations implied, "test anyway" only as the session
    has it. Values SRS cannot change on this card at all (no range, the older table) cannot differ by SRS's doing and
    are not counted. 0 = every value could be put back; -1 = not: why lists each, *code the first refusal's code */
+static int return_check_nv(const bc_card *g, const bs_values *v, const bp_limits *L, int lact, int override, char *why, size_t n, const char **code)
+{
+    static const char *const what[4] = { "the memory clock offset", "the core clock offset", "the core clock lock", "the power limit" };
+    size_t o = 0;
+    int k, bad = 0;
+    why[0] = 0;
+    *code = NULL;
+    for (k = 0; k < 4; k++) {
+        bp_want w;
+        bn_plan p;
+        const char *c = NULL;
+        char m[700];
+        memset(&w, 0, sizeof w);
+        if (k == 0) { if (v->nvmem == BC_NONE) continue; w.has_nvmem = 1; w.nvmem_off_mhz = v->nvmem; }
+        else if (k == 1) { if (v->sclk == BC_NONE) continue; w.has_sclk = 1; w.sclk_off_mhz = v->sclk; }
+        else if (k == 2) { if (v->lmin == BC_NONE) w.unlock = 1; else { w.has_lock = 1; w.lock_min_mhz = v->lmin; w.lock_max_mhz = v->lmax; } }
+        else { if (v->cap_w == BC_NONE) continue; w.has_power = 1; w.power_w = v->cap_w; w.rewrite = 1; }
+        w.past_suggested_cap = 1;
+        w.override_lact = override;
+        if (!bn_make(g, L, &w, lact, &p, &c, m, sizeof m)) continue;
+        if (!strcmp(c, "no-range") || !strcmp(c, "not-supported")) continue;
+        if (!*code) *code = c;
+        bad = 1;
+        if (!strcmp(c, "lact-running")) { snprintf(why, n, "LACT is running (%s)", m); return -1; }
+        if (o < n) o += (size_t)snprintf(why + o, n - o, "%s%s: %s", o ? "; " : "", what[k], m);
+    }
+    return bad ? -1 : 0;
+}
+
 static int return_check(const bc_card *g, const bs_values *v, const bp_limits *L, int lact, int override, char *why, size_t n, const char **code)
 {
     static const char *const what[4] = { "the memory clock", "the core clock offset", "the voltage offset", "the power limit" };
     const int val[4] = { v->mclk, v->sclk, v->vo, v->cap_w };
     size_t o = 0;
     int k, bad = 0;
+    if (v->nvidia) return return_check_nv(g, v, L, lact, override, why, n, code);
     why[0] = 0;
     *code = NULL;
     for (k = 0; k < 4; k++) {
@@ -807,17 +877,25 @@ static int do_return(const bs_session *s, char *out, size_t on, const char **cod
     if (g->vendor_id != s->vid || g->device_id != s->did || g->sub_vendor != s->svid || g->sub_device != s->sdid)
         FAILR("wrong-card", "the card at PCI %s is not the card the session began on", s->pci);
     if (g->asleep) WAITR("asleep", "the card is asleep (powered down by the kernel), and the GPU service does not wake a card to change it");
-    if (strcmp(g->vendor, "amd") || g->od != BC_OD_OFFSETS) WAITR("table-unreadable", "the card's OverDrive table cannot be read now");
+    if (s->start.nvidia) {   /* (3.0, NVIDIA) its values come through NVML; a moment without NVML is a passing reason */
+        if (strcmp(g->vendor, "nvidia") || g->nv != 1) WAITR("nvml-unavailable", "the card cannot be read through NVML now (%s)", g->nv_why[0] ? g->nv_why : "not asked");
+    } else if (strcmp(g->vendor, "amd") || g->od != BC_OD_OFFSETS) WAITR("table-unreadable", "the card's OverDrive table cannot be read now");
     values_of(g, &now);
     memset(&rq, 0, sizeof rq);
 #define D(start, cur, has, field, what) do { if ((start) != BC_NONE) { \
         if ((cur) == BC_NONE) WAITR("read-back-now", "its %s cannot be read now", what); \
         if ((start) != (cur)) { rq.want.has = 1; rq.want.field = (start); diff = 1; } } } while (0)
     D(s->start.mclk, now.mclk, has_mclk, mclk_max_mhz, "memory clock");
+    D(s->start.nvmem, now.nvmem, has_nvmem, nvmem_off_mhz, "memory clock offset");
     D(s->start.sclk, now.sclk, has_sclk, sclk_off_mhz, "core clock offset");
     D(s->start.vo, now.vo, has_vo, vo_mv, "voltage offset");
     D(s->start.cap_w, now.cap_w, has_power, power_w, "power limit");
 #undef D
+    if (s->start.nvidia && (s->start.lmin != now.lmin || s->start.lmax != now.lmax)) {   /* the lock SRS set since: back as it was */
+        if (s->start.lmin == BC_NONE) rq.want.unlock = 1;
+        else { rq.want.has_lock = 1; rq.want.lock_min_mhz = s->start.lmin; rq.want.lock_max_mhz = s->start.lmax; }
+        diff = 1;
+    }
     if (!diff) { snprintf(out, on, "the card already had the start values (%s); nothing was written", st); return 0; }
     rq.method = BDM_APPLY_SETTINGS;
     snprintf(rq.pci, sizeof rq.pci, "%s", s->pci);
@@ -1053,8 +1131,15 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         goto out;
     }
     if (g->asleep) { bd_error(o, "asleep", "the card is asleep (powered down by the kernel); the GPU service does not wake a card for a session"); goto out; }
-    if (strcmp(g->vendor, "amd") || strcmp(g->driver, "amdgpu") || g->od != BC_OD_OFFSETS) {
-        bd_error(o, "not-supported", "a tuning session needs an AMD card whose OverDrive table SRS can read (RDNA 3 / RDNA 4, amdgpu)");
+    if (!strcmp(g->vendor, "nvidia") && !strcmp(g->driver, "nvidia")) {   /* (3.0) an NVIDIA card: its values through NVML */
+        if (g->nv != 1) {
+            snprintf(msg, sizeof msg, "a tuning session needs the card's values, and NVML cannot give them: %s", g->nv_why[0] ? g->nv_why : "not asked");
+            bd_error(o, "nvml-unavailable", msg);
+            goto out;
+        }
+    } else if (strcmp(g->vendor, "amd") || strcmp(g->driver, "amdgpu") || g->od != BC_OD_OFFSETS) {
+        bd_error(o, "not-supported", "a tuning session needs an AMD card whose OverDrive table SRS can read (RDNA 3 / RDNA 4, amdgpu), or an NVIDIA "
+                                     "card NVML can read");
         goto out;
     }
     /* the dry run (design 7.v item 3, Fable review 2026-11-25): would the automatic return of these start values pass the
@@ -1300,7 +1385,7 @@ void bs_card_json(bd_buf *o, const bc_card *g, unsigned uid)
     /* would a tuning session begun now have its automatic return (the same dry run as tuning_session_begin)? "yes";
        "test-anyway" = only when begun with "test anyway" (LACT runs, root allows it); "no" (why says why); null = this
        card has no tuning session at all */
-    if (!strcmp(g->vendor, "amd") && !strcmp(g->driver, "amdgpu") && g->od == BC_OD_OFFSETS && !g->asleep) {
+    if (((!strcmp(g->vendor, "amd") && !strcmp(g->driver, "amdgpu") && g->od == BC_OD_OFFSETS) || (!strcmp(g->vendor, "nvidia") && g->nv == 1)) && !g->asleep) {
         bd_gates gt;
         bs_values v;
         const char *c1, *c2;

@@ -9,6 +9,8 @@
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "burnerd_api.h"
 #include "burnerd_boot.h"
+#include "burnerd_nvidia.h"
+#include "burner_nvplan.h"
 #include "burner_card.h"
 #include "burnerd_req.h"
 #include "burnerd_session.h"
@@ -24,11 +26,13 @@
 #include <time.h>
 #include <unistd.h>
 
-/* what this service can do (the same words as Tux Burner where the behaviour is the same). Not yet: NVIDIA (a later
-   phase of 3.0). fan-curve-v1 (3.0): gpu_apply_fan_curve, gpu_apply_zero_rpm, gpu_reset_fan. The profiles themselves are the user's files; the service keeps only the start-up one */
+/* what this service can do (the same words as Tux Burner where the behaviour is the same). fan-curve-v1 (3.0):
+   gpu_apply_fan_curve, gpu_apply_zero_rpm, gpu_reset_fan. nvidia-tuning-v1 (3.0, protocol 1.5; untested on real hardware):
+   an NVIDIA card's offsets, power limit (never above factory) and clock lock through NVML, and its curve READ
+   (gpu_vf_snapshot). The profiles themselves are the user's files; the service keeps only the start-up one */
 static const char *const caps[] = { "srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1", "amd-tuning-v1", "amd-lact-gate-v1",
                                     "amd-sclk-ceiling-v1", "amd-limits-file-v1", "gpu-reset-defaults-v1", "tuning-session-v1",
-                                    "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1", "fan-curve-v1" };
+                                    "gpu-reset-events-v1", "start-values-v1", "boot-profile-v1", "fan-curve-v1", "nvidia-tuning-v1" };
 
 /* ------------------------------------------------------------------ the answer buffer */
 static void put(bd_buf *o, const char *s, size_t l)
@@ -257,6 +261,48 @@ static void can_change(bd_buf *o, const bc_card *g)
     puts_(o, "]");
 }
 
+/* 3.0: an NVIDIA card's block in gpu_capabilities (NVML's values, SRS's NVIDIA limits); untested on real hardware */
+static void nv_card_json(bd_buf *o, const bc_card *g, const bd_gates *gt, int can)
+{
+    bn_limits N;
+    int r[2];
+    bn_limits_of(&gt->limits, &N);
+    puts_(o, ",\"nvidia\":{\"untested\":true,\"nvml\":");
+    jstr(o, g->asleep ? "not-read" : g->nv == 1 ? "ok" : g->nv < 0 ? "unavailable" : "not-asked");
+    puts_(o, ",\"why\":");
+    if (g->nv < 0 && g->nv_why[0]) jstr(o, g->nv_why); else puts_(o, "null");
+    puts_(o, ",\"name\":");
+    if (g->nv == 1 && g->nv_name[0]) jstr(o, g->nv_name); else puts_(o, "null");
+    puts_(o, ",\"core_offset\":{");
+    jint(o, "current_mhz", g->nv_core_off); puts_(o, ","); jpair(o, "range_mhz", g->nv_r_core);
+    puts_(o, "},\"memory_offset\":{");
+    jint(o, "current_mhz", g->nv_mem_off); puts_(o, ","); jpair(o, "range_mhz", g->nv_r_mem);
+    puts_(o, "},\"clock_lock\":{");
+    r[0] = g->nv_clk_min; r[1] = g->nv_clk_max;
+    jpair(o, "range_mhz", r); puts_(o, ",");
+    jint(o, "srs_min_mhz", g->nv_lock_min); puts_(o, ","); jint(o, "srs_max_mhz", g->nv_lock_max);
+    puts_(o, ",\"readable\":false},\"limited_by_mask\":");
+    if (g->nv == 1 && g->nv_reasons != ~0ULL) putf(o, "%llu", g->nv_reasons); else puts_(o, "null");
+    puts_(o, ",\"can_change\":[");
+    if (g->nv == 1 && !g->asleep && can) {
+        int first = 1;
+#define NI(cond, w) do { if (cond) { putf(o, "%s\"%s\"", first ? "" : ",", w); first = 0; } } while (0)
+        NI(g->nv_core_off != BC_NONE && g->nv_r_core[0] != BC_NONE, "core_offset");
+        NI(g->nv_mem_off != BC_NONE && g->nv_r_mem[0] != BC_NONE, "memory_offset");
+        NI(g->cap_w != BC_NONE && g->cap_min_w != BC_NONE && g->cap_default_w != BC_NONE, "power_limit");
+        NI(g->nv_clk_min != BC_NONE, "clock_lock");
+        NI(1, "factory_reset");
+#undef NI
+    }
+    puts_(o, "],\"limits\":");
+    if (gt->limits_ok)
+        putf(o, "{\"core_offset_ceiling_mhz\":%d,\"core_offset_suggested_cap_mhz\":%d,\"memory_offset_ceiling_mhz\":%d,"
+                "\"power_ceiling\":\"the card's default (factory) limit, as NVML reports it\",\"curve\":\"read only\",\"allow_lact_override\":%s}",
+             N.core_ceiling, N.core_cap, N.mem_ceiling, gt->limits.allow_lact_override ? "true" : "false");
+    else puts_(o, "null");
+    puts_(o, "}");
+}
+
 static void a_capabilities(bd_buf *o, bd_ctx *ctx, const bc_card *cards, int n, const bd_request *rq)
 {
     const char *root = ctx->root, *code;
@@ -282,7 +328,7 @@ static void a_capabilities(bd_buf *o, bd_ctx *ctx, const bc_card *cards, int n, 
         puts_(o, ",\"overdrive\":");
         jstr(o, g->asleep ? "not-read" : od_word(g->od));
         puts_(o, ",\"tuning\":");
-        jstr(o, amd && od && can ? "writable" : "read-only");
+        jstr(o, ((amd && od) || (!strcmp(g->vendor, "nvidia") && !strcmp(g->driver, "nvidia") && g->nv == 1 && !g->asleep)) && can ? "writable" : "read-only");
         can_change(o, g);
         puts_(o, ",\"voltage_offset\":{");
         jint(o, "current_mv", g->vo_mv); puts_(o, ","); jpair(o, "range_mv", g->r_vo);
@@ -307,7 +353,8 @@ static void a_capabilities(bd_buf *o, bd_ctx *ctx, const bc_card *cards, int n, 
             puts_(o, "null,\"limits_error\":");
             jstr(o, gt.limits_why);
         } else puts_(o, "null");
-        if (amd && od) {   /* "how it was" (for Go back to how it was), the tuning session, the quiet wait after a reset */
+        if (!strcmp(g->vendor, "nvidia")) nv_card_json(o, g, &gt, can);
+        if ((amd && od) || (!strcmp(g->vendor, "nvidia") && g->nv == 1)) {   /* "how it was" (for Go back to how it was), the tuning session, the quiet wait after a reset */
             long long q = g->pci[0] ? rw_quiet_left_ms(g->pci) : 0;
             bs_card_json(o, g, ctx->uid);
             putf(o, ",\"reset_wait_s\":%lld", (q + 999) / 1000);
@@ -391,6 +438,7 @@ void bd_answer(bd_ctx *ctx, const char *line, size_t len, bd_buf *o)
     else if (BDM_IS_FAN(rq.method)) bd_write_fan(ctx, &rq, o);
     else if (BDM_IS_SESSION(rq.method)) bs_answer(ctx, &rq, o);
     else if (BDM_IS_BOOT(rq.method)) bb_answer(ctx, &rq, o);
+    else if (rq.method == BDM_VF_SNAPSHOT) bd_nv_snapshot(ctx, &rq, o);
     else {
         bc_card cards[BC_MAXGPU];
         int n = bc_cards(ctx->root, cards, BC_MAXGPU, rq.wake);

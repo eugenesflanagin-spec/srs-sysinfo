@@ -357,7 +357,7 @@ refused bad-request "subsystem_device_id is required" "one id missing: refused b
 ask '{"method":"gpu_apply_voltage_offset","gpu_index":0,"voltage_offset_mv":-100}' >"$TMP/a.json"
 refused bad-request "unknown request field: gpu_index" "Tux Burner's gpu_index: unknown (a card is named by address and ids)"
 ask "{\"method\":\"gpu_apply_voltage_offset\",\"pci\":\"0000:01:00.0\",\"vendor_id\":\"0x10de\",\"device_id\":\"0x2684\",\"subsystem_vendor_id\":\"0x1eae\",\"subsystem_device_id\":\"0x8811\",\"voltage_offset_mv\":-100}" >"$TMP/a.json"
-refused not-supported "only on AMD cards" "the NVIDIA card, correctly named: refused (not handled in this build)"
+refused not-supported "no single voltage offset" "the NVIDIA card, correctly named: a voltage offset refused (NVIDIA has none; tests/burnerd-nvidia-test.sh)"
 ask "{\"method\":\"gpu_apply_voltage_offset\",$ID0,\"voltage_offset_mv\":-100,\"path\":\"/sys/kernel/x\"}" >"$TMP/a.json"
 refused bad-request "unknown request field: path" "a request cannot carry a path"
 
@@ -554,8 +554,8 @@ for m in apply_profile stop_profile gpu_apply_vf_offsets; do
     ask "{\"method\":\"$m\"}" >"$TMP/a.json"; js "$TMP/a.json" "d['ok'] is False and d['error'].startswith('unknown method')" || bad "$m is not refused"
 done
 ask '{"method":"status"}' >"$TMP/s.json"
-js "$TMP/s.json" 'not any(c in d["result"]["capabilities"] for c in ["nvidia-tuning-v1"]) and all(c in d["result"]["capabilities"] for c in ["tuning-session-v1", "gpu-reset-events-v1", "boot-profile-v1", "fan-curve-v1"])' \
-    && ok "NVIDIA: its methods are unknown and its ability not listed (later); the session, the reset watch, the start-up profile and the fan are (tests/burnerd-session-test.sh, tests/burner-profile-test.sh, tests/burner-fan-test.sh)" || bad "a later ability is claimed"
+js "$TMP/s.json" 'all(c in d["result"]["capabilities"] for c in ["nvidia-tuning-v1", "tuning-session-v1", "gpu-reset-events-v1", "boot-profile-v1", "fan-curve-v1"])' \
+    && ok "the curve write (gpu_apply_vf_offsets) is unknown; NVIDIA (nvidia-tuning-v1, tests/burnerd-nvidia-test.sh), the session, the reset watch, the start-up profile and the fan are listed (tests/burnerd-session-test.sh, tests/burner-profile-test.sh, tests/burner-fan-test.sh)" || bad "an ability is missing"
 ask '{"method":"set_boot_profile","pci":"0000:03:00.0","vendor_id":"0x1002","device_id":"0x7550","subsystem_vendor_id":"0x1eae","subsystem_device_id":"0x8811","name":"x","voltage_offset_mv":-50}' >"$TMP/a.json"
 js "$TMP/a.json" "d['ok'] is False and d['code'] in ('state-unwritable', 'no-agreement')" && ok "set_boot_profile without a state folder (or the agreement): refused, nothing kept" || { bad "set_boot_profile"; cat "$TMP/a.json"; }
 

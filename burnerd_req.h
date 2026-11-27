@@ -21,8 +21,9 @@
 
 /* the methods of this version. Four only read; six change an AMD card (design 2.10, phase 3); three hold a tuning
    session (phase 5); three keep the start-up profile (3.0 profiles); three change the card's fan (3.0: the OverDrive fan
-   curve and zero RPM, never while LACT runs or is set to start - they take no "test anyway"). Every other method of the
-   design (NVIDIA, ...) is an unknown method here and is refused like any other unknown name */
+   curve and zero RPM, never while LACT runs or is set to start - they take no "test anyway"); one reads an NVIDIA card's curve and
+   two lock / unlock its core clock (3.0). Every other method of the design (a curve write, ...) is an unknown method here and is
+   refused like any other unknown name */
 enum { BDM_NONE, BDM_STATUS, BDM_GPU_CAPABILITIES, BDM_GPU_TELEMETRY,
        BDM_RESET_EVENTS,            /* gpu_reset_events           [pci] [since_boot_s]: the reset watch's events (phase 5) */
        BDM_APPLY_VOLTAGE,           /* gpu_apply_voltage_offset   voltage_offset_mv */
@@ -44,8 +45,15 @@ enum { BDM_NONE, BDM_STATUS, BDM_GPU_CAPABILITIES, BDM_GPU_TELEMETRY,
                                                                  fan_full_c = the temperature where it reaches 100 % (the number
                                                                  the user typed to confirm it) */
        BDM_APPLY_ZERO_RPM,          /* gpu_apply_zero_rpm         zero_rpm true | false [zero_rpm_stop_c] */
-       BDM_RESET_FAN };             /* gpu_reset_fan              the card's own fan curve and zero-RPM setting back ("r") */
-#define BDM_IS_WRITE(m) ((m) >= BDM_APPLY_VOLTAGE && (m) <= BDM_RESET_DEFAULTS)
+       BDM_RESET_FAN,               /* gpu_reset_fan              the card's own fan curve and zero-RPM setting back ("r") */
+       /* NVIDIA (3.0, protocol 1.5; burnerd_nvidia.c - untested on real hardware). The offsets go through
+          gpu_apply_clock_offsets / gpu_apply_settings (sclk_offset_mhz = the core clock offset, memory_offset_mhz), the power
+          limit through gpu_apply_power_limit / gpu_apply_settings, back to factory through gpu_reset_defaults. There is NO
+          curve write (Tux Burner's gpu_apply_vf_offsets is an unknown method here): the curve is only read */
+       BDM_VF_SNAPSHOT,             /* gpu_vf_snapshot            pci: the voltage / clock curve, READ only */
+       BDM_APPLY_LOCK,              /* gpu_apply_locked_core_clock core_lock_min_mhz, core_lock_max_mhz */
+       BDM_RESET_LOCK };            /* gpu_reset_locked_core_clock the clock lock removed (NVML's reset) */
+#define BDM_IS_WRITE(m) (((m) >= BDM_APPLY_VOLTAGE && (m) <= BDM_RESET_DEFAULTS) || (m) == BDM_APPLY_LOCK || (m) == BDM_RESET_LOCK)
 #define BDM_IS_SESSION(m) ((m) >= BDM_SESSION_BEGIN && (m) <= BDM_SESSION_END)
 #define BDM_IS_BOOT(m) ((m) >= BDM_BOOT_SET && (m) <= BDM_BOOT_APPLY)
 #define BDM_IS_FAN(m) ((m) >= BDM_APPLY_FAN_CURVE && (m) <= BDM_RESET_FAN)

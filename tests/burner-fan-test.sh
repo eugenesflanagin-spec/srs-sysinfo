@@ -143,7 +143,7 @@ echo "== guard: the test seams are set before anything runs"
 
 echo "== srs-burnerd: the fan methods, their checks and their writes"
 ask '{"method":"status"}' >"$TMP/a.json"
-js "$TMP/a.json" '"fan-curve-v1" in d["result"]["capabilities"] and d["result"]["protocol_minor"] == 4' && ok "status lists fan-curve-v1 (protocol 1.4)" || { bad "capability"; cat "$TMP/a.json"; }
+js "$TMP/a.json" '"fan-curve-v1" in d["result"]["capabilities"] and d["result"]["protocol_minor"] >= 4' && ok "status lists fan-curve-v1 (protocol 1.4 or later)" || { bad "capability"; cat "$TMP/a.json"; }
 w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85,\"override_lact\":true"
 js "$TMP/a.json" "d['ok'] is False and d['code'] == 'bad-request' and 'unknown request field: override_lact' in d['error']" && [ -z "$(writes)" ] && ok "override_lact is not a field of the fan (no \"test anyway\" for the fan): refused" || { bad "override_lact taken"; cat "$TMP/a.json"; }
 w gpu_apply_zero_rpm '"zero_rpm":true,"override_lact":true'; js "$TMP/a.json" "d['code'] == 'bad-request'" && ok "  ... nor of zero RPM" || bad "zero rpm override"
