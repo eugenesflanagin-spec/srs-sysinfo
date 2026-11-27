@@ -1,4 +1,4 @@
-.TH SRS-BURNERD 8 "2026-11-25" "srs-sysinfo 2.99.0" "System Administration"
+.TH SRS-BURNERD 8 "2026-11-27" "srs-sysinfo 2.99.0" "System Administration"
 .\" srs-burnerd.8 - SRS Burner's GPU service.
 .\" SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 .SH NAME
@@ -508,6 +508,68 @@ card's firmware runs the curve or its own automatic control; the service does no
 .PP
 Not yet: tested on a made-up card only. SRS has never changed a real card's fan, and the real system service's write
 access to the three fan files is not checked yet. Other cards (RDNA 3 too) may have bugs \(em please report them.
+.SH NVIDIA
+From protocol 1.5 (ability nvidia-tuning-v1) the service also changes an NVIDIA card: the core clock offset and the
+memory clock offset (P-state 0), the power limit (never above the card's default limit) and a core clock lock, and it
+READS the card's voltage / clock curve.
+.B This is UNTESTED: no NVIDIA card was ever used to build or test it;
+every test runs against a stand-in library (tests/nvml_stub.c). Every answer for an NVIDIA card carries
+"untested": true. Please report what you see on a real card.
+.PP
+.B How.
+NVIDIA cards have no tuning files under /sys. The service uses NVIDIA's management library NVML
+(libnvidia-ml.so.1) and, for the curve only, the driver's NVAPI (libnvidia-api.so.1; undocumented calls, taken as
+facts from Tux Burner). Both are loaded at run time with dlopen, by their sonames only; the service is not linked
+to them, and needs neither to install or start. They are loaded only for a card the service itself found under
+/sys/class/drm with vendor 0x10de and the driver "nvidia", awake: on a PC without an NVIDIA card nothing NVIDIA is
+ever loaded (on AMD PCs a library of that name can be another program's stand-in, ZLUDA's for example). Without
+NVML the card's gpu_capabilities say "nvml": "unavailable" with the reason, and nothing else changes. The test
+build loads only an absolute stand-in named by SRS_BURNERD_TEST_NVML_LIB / SRS_BURNERD_TEST_NVAPI_LIB (with
+SRS_TESTING=1), and nothing at all without one; the release build ignores both.
+.PP
+.B Checks.
+Every check of WHAT IT CHECKS BEFORE EVERY CHANGE that is not about the OverDrive table (the agreement, the limits
+file, one writer, the tuning session, the quiet wait, Tux Burner's service and CoreCtrl's helper, the card by PCI
+address and four ids, held open, its sleep state before every write, the LACT gate with "test anyway"), and:
+GreenWithEnvy (a process named exactly gwe) or nvidia-settings running: other-service; NVML's own PCI ids for that
+address must be the kernel's (wrong-card / nvml-unavailable), and NVML must still answer for the same card right
+before every write (its UUID, compared in memory, never logged, answered or saved; NVML's serial number is never
+asked for); SRS's NVIDIA limits, fixed in this version: the core clock offset inside NVML's range and at most +300
+MHz (or the limits file's lower clock ceiling), above +150 MHz only with "past_suggested_cap": true; the memory
+clock offset inside NVML's range and at most +1000 MHz; the power limit inside NVML's constraints and never above
+the default limit (above-factory, whatever the request says); a lock only inside the graphics clocks NVML lists as
+supported, never above the card's highest; no voltage offset and no highest memory clock (not-supported). An offset
+is refused while another program shaped the curve (its points carry offsets of their own: curve-shaped), because a
+coarse offset write can wipe that shape; when the curve cannot be read the answer says so and the change goes on.
+.PP
+.B Writes and read-back.
+One NVML call each, in this order: memory clock offset, core clock offset, the lock (or its removal), the power
+limit last. A value equal to the card's is not written again (a lock always is). Afterwards the offsets and the
+power limit are read back through NVML (the power limit within 1 W). A clock lock cannot be read back - NVML has no
+call for it - so the service keeps its own record of the lock it set, in memory and in its state folder
+(nv-lock-PCI, with the boot's id: a restart keeps it, a reboot drops it); "lock_read_back": false. A failure puts
+back what NVML took (only values inside the limits; a lock back to the service's earlier one, or removed). Back to
+factory (gpu_reset_defaults): remove the clock lock, remove a memory clock lock, both offsets 0, the default power
+limit - every step is tried, also after one is refused, and it is never undone. When NVML answers that the GPU is
+lost or needs a reset, nothing more is written to the card (not even the earlier values) and a "gpu-lost" event
+goes to THE RESET WATCH (the quiet wait). The NVIDIA driver sends no reset uevent the service knows of and the
+service reads no kernel log, so a hang that NVML does not report is not seen.
+.PP
+.B Sessions.
+A tuning session on an NVIDIA card keeps the offsets, the power limit and the service's own lock as its start values;
+the automatic return puts them back (and removes a lock the service set since). The start-up profile is refused for
+NVIDIA cards (not-supported): untested settings are never applied by the service on its own.
+.PP
+.B The unit.
+srs-burnerd.service as installed hides the device files (PrivateDevices=yes) and has no capability, so NVML cannot
+work in it. On a PC with an NVIDIA card, \-\-setup writes the drop-in
+.I /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf
+(PrivateDevices=no, DevicePolicy=closed, DeviceAllow= for /dev/nvidiactl and /dev/nvidia0 .. 7 only, and
+CapabilityBoundingSet=CAP_SYS_ADMIN, which the NVIDIA driver checks before it changes clocks or the power limit
+[to be checked on a real card]) and runs systemctl daemon-reload; \-\-remove removes it, and so does \-\-setup on
+a PC without an NVIDIA card. Everything else in the unit stays. Not checked without an NVIDIA card: whether NVML
+needs more (MemoryDenyWriteExecute=, the system call filter). If NVML did not start ("nvml": "unavailable", "NVML did
+not start"), run \-\-setup again on the PC with the card.
 .SH THE RESET WATCH
 The service learns of GPU resets from the kernel's own device events (uevents, received on a netlink socket of the
 kernel's group): in Linux 7.4, after amdgpu has recovered a card from a reset of one ring (queue), a soft reset of
@@ -545,10 +607,11 @@ a refusal has
 Read requests:
 .TP
 .B status
-version, protocol (1.4), abilities
+version, protocol (1.5), abilities
 .RB ( srs-burnerd-v1 ", " gpu-capabilities-v1 ", " gpu-telemetry-v1 ", " amd-tuning-v1 ", "
 .BR amd-lact-gate-v1 ", " amd-sclk-ceiling-v1 ", " amd-limits-file-v1 ", " gpu-reset-defaults-v1 ", "
-.BR tuning-session-v1 ", " gpu-reset-events-v1 ", " start-values-v1 ", " boot-profile-v1 ", " fan-curve-v1 ),
+.BR tuning-session-v1 ", " gpu-reset-events-v1 ", " start-values-v1 ", " boot-profile-v1 ", " fan-curve-v1 ", "
+.BR nvidia-tuning-v1 ),
 the start-up profile
 .RB ( """boot_profile""" ", null when none) and " """unclean_shutdown"""
 (null, or the earlier boot that ended without a clean stop after a change by SRS),
@@ -662,6 +725,24 @@ card meanwhile). While an apply runs the three are answered busy. New refusal co
 (a start-up voltage offset deeper than \-110 mV) and
 .B not-yours
 (another user's start-up profile).
+.PP
+NVIDIA (protocol 1.5; see NVIDIA; untested on real cards): gpu_capabilities gives an NVIDIA card an "nvidia" block
+(untested, nvml ok / unavailable with why, name, core_offset and memory_offset with NVML's ranges, clock_lock with the
+supported clocks and the service's own lock, limited_by_mask, can_change, limits); the power limit is in power_limit.
+.TP
+.B gpu_vf_snapshot
+"pci": the card's voltage / clock curve, read only (shaped, points); curve-unavailable without NVAPI. There is no
+curve write: gpu_apply_vf_offsets is an unknown method.
+.TP
+.B gpu_apply_locked_core_clock
+core_lock_min_mhz, core_lock_max_mhz: lock the core clock.
+.TP
+.B gpu_reset_locked_core_clock
+remove the core clock lock.
+.PP
+gpu_apply_clock_offsets and gpu_apply_settings take memory_offset_mhz for an NVIDIA card (sclk_offset_mhz is its core
+clock offset); gpu_reset_defaults resets an NVIDIA card as said in NVIDIA. New codes: nvml-unavailable, above-factory,
+curve-shaped, curve-unavailable.
 .PP
 The fan (protocol 1.4; see THE FAN):
 .B gpu_apply_fan_curve
@@ -795,6 +876,12 @@ with a code
 and the sentence to show, which names the fix. Every change that was made is logged with the user's number,
 the card and the writes.
 .SH FILES
+.TP
+.I /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf
+the unit's NVIDIA drop-in (only on a PC with an NVIDIA card; see NVIDIA)
+.TP
+.I /var/lib/srs-burnerd/nv-lock-PCI
+the core clock lock the service set on an NVIDIA card in this boot (NVML cannot read it back)
 .TP
 .I /usr/lib/srs/srs-burnerd
 the program (a fixed, root-owned path; never in a home folder or an AppImage)

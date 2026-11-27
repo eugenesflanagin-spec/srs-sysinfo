@@ -158,6 +158,14 @@ the desktop says so) and never waking a card that is asleep; its fold draws the 
 apply\fR 'NAME' \fB\-\-until\-exit \-\-yes \-\-\fR %command%); it never edits Steam's or a launcher's files.
 The live strip, the chart, the CSV and the launch options only read. Tested on a made-up card only: SRS has never
 changed a real card's fan. Other cards (RDNA 3 too) may have bugs \(em please report them.
+.PP
+\fBSRS Burner on NVIDIA cards\fR (3.0). \fBUntested: no NVIDIA card was ever used to build or test it\fR \(em a
+yellow line under the card's name says so, and every warning. Try a setting shows the core clock offset (at most +300
+MHz, the number typed above +150 MHz), the memory clock offset (at most +1000 MHz) and the power limit (never above
+factory), the NVIDIA limits, \fBLock the core clock...\fR / \fBRemove the lock...\fR and the read-only \fBVoltage /
+clock curve...\fR; the same warnings and ways back as for AMD cards. Everything goes through \fBsrs\-burnerd\fR(8) and
+NVIDIA's NVML, which only the service loads. The searches, the fan, profiles and the start-up profile are for AMD cards
+in this version. Please report what you see on a real NVIDIA card.
 .SH OPTIONS
 .TP
 .BI \-\-gui\-open= PANEL

@@ -48,7 +48,7 @@ and a few more), so `sysreport-search --list` shows **560** in all.
 | `sysreport-search` | CLI: `-save` reports in SIV's text format, device-ID lookup, report search, burner, benchmarks |
 | `srs-root` | optional helper (one `pkexec` prompt) that caches root-only data: dmidecode, SPD, SMART, ACPI tables, MSRs, PCI config space, and (2.4) the AMD memory controller registers, the VBIOS image, GPIO pins, RAPL power, EBDA and UEFI tables |
 | `srs-sysreport` | writes a full text report folder (`~/sysreports/...`) that `srs-gui`'s Find searches |
-| `srs-burnerd` | (3.0, in `/usr/lib/srs`) SRS Burner's GPU service: a small root service the SRS Burner tab asks about the cards and the **only** part of SRS that changes a card's settings (AMD; inside strict limits; at your own risk); never switched on by installing SRS, changes locked until you accept its agreement (see below) |
+| `srs-burnerd` | (3.0, in `/usr/lib/srs`) SRS Burner's GPU service: a small root service the SRS Burner tab asks about the cards and the **only** part of SRS that changes a card's settings (AMD; NVIDIA untested; inside strict limits; at your own risk); never switched on by installing SRS, changes locked until you accept its agreement (see below) |
 
 ## Using it
 
@@ -295,6 +295,13 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     runs (`burner profile apply NAME --until-exit --yes -- %command%`); SRS never edits Steam's or a launcher's files.
     All three were tested on a made-up card only; SRS has never changed a real card's fan, and how a real card's
     firmware follows a curve between and above its points is not checked yet.
+    **New in 3.0: NVIDIA cards - UNTESTED, no NVIDIA card was ever used.** Through `srs-burnerd` and NVIDIA's own
+    library (NVML, loaded at run time only for an NVIDIA card; SRS is not linked to it and never needs it): the core
+    clock offset (at most +300 MHz, the number typed above +150 MHz), the memory clock offset (at most +1000 MHz), the
+    power limit (**never above factory**) and a core clock lock, with the same warnings, agreement and ways back as for
+    AMD; the voltage / clock curve is only shown (`burner curve`). A yellow line on the tab and every warning say it is
+    untested. Tested only against a stand-in for NVML and NVAPI; **if you have an NVIDIA card and try it, please
+    report what you see.** The searches, the fan, profiles and the start-up profile stay AMD-only in this version.
   - **NVIDIA CUDA toolkit (optional)** - SRS explains what it is for, asks once before the first
     CUDA run when its runtime compiler (NVRTC) is missing (Install / Not now / Don't ask again),
     and offers it any time under **Options -> NVIDIA CUDA toolkit for GPU tests...** or
@@ -468,7 +475,10 @@ nobody set up, nobody gets in, not even root). Without the service the SRS Burne
 as before. Details: `man 8 srs-burnerd` and the User Guide's SRS Burner chapter. **Tested only on made-up cards**
 (a stand-in for the amdgpu driver that records every write) and against Tux Burner's service on the same requests;
 it has not yet run as a real systemd service or written to a real card, so the first real use may show bugs -
-please report what you see, and which card it was.
+please report what you see, and which card it was. **NVIDIA cards (3.0):** the service also changes an NVIDIA card's
+clock offsets, power limit (never above factory) and clock lock through NVML, and reads its curve; on a PC with an
+NVIDIA card `--setup` adds a drop-in to the service's unit (the NVIDIA device files and one capability,
+`CAP_SYS_ADMIN`). **Untested on any real NVIDIA card** - only against a stand-in library.
 
 ## Command line
 

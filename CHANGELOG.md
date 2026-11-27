@@ -909,6 +909,57 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     not tried. Other cards (RDNA 3 too) may have bugs - please report them. A curve LACT set that is outside SRS's
     fan rules marks the card `fan-staged` at every start of the service; while LACT runs only *Go back to factory
     settings* clears it then.
+- **NVIDIA cards (3.0) - UNTESTED: no NVIDIA card was ever used to build or test this; please report what you see.**
+  SRS's GPU service `srs-burnerd` now also changes an NVIDIA card, through NVIDIA's own management library (NVML,
+  `libnvidia-ml.so.1`), with the same agreement, the same per-change warnings and the same ways back as for AMD
+  cards. **At your own risk; a change can crash programs or the PC, and warranty may not cover it.**
+  - **What it changes:** the **core clock offset** (inside NVML's range, at most **+300 MHz**; above **+150 MHz**
+    you type the number), the **memory clock offset** (at most **+1000 MHz**), the **power limit** (from the card's
+    lowest to its **factory** limit - **never above factory** on NVIDIA cards) and a **core clock lock** (between two
+    clocks the card supports; *Remove the lock* takes it off). **What it only shows:** the card's **voltage / clock
+    curve** (read through the driver's NVAPI; SRS has no way to change it). These limits are fixed in this version.
+  - **Never needed, never loaded on other PCs:** NVML and NVAPI are loaded only while SRS's GPU service runs, and only
+    for an NVIDIA card it found itself (vendor 0x10de, the `nvidia` driver, awake). SRS is not linked to them and needs
+    neither to install or start; on a PC without an NVIDIA card nothing NVIDIA is loaded (a library of that name can be
+    another program's stand-in on AMD PCs, ZLUDA's for example). Without NVML the NVIDIA card says why, plainly, and
+    nothing else changes. SRS's window and command line never load NVIDIA's libraries: they ask the service.
+  - **The checks before every NVIDIA change**, besides every one of the AMD path that fits (the agreement, the limits
+    file, the tuning session, the quiet wait, Tux Burner's service and CoreCtrl's helper, the card by PCI address and
+    ids, never woken, the LACT gate with "test anyway"): GreenWithEnvy or nvidia-settings running refuses it; NVML must
+    name the same card as the kernel (its PCI ids) and still the same card right before every write (its UUID, which
+    SRS never shows, logs or saves; no serial number is ever read); no clock offset while another program shaped the
+    card's curve (it could wipe that shape); the offsets and the power limit are read back. **A clock lock cannot be
+    read back** (NVML has no call for it): the service keeps its own record of the lock it set, for this start of the
+    PC. When NVML says the card was lost or needs a reset, nothing more is written to it (a `gpu-lost` reset event and
+    the quiet wait).
+  - **The ways back:** *Go back to factory settings* (`burner restore stock`) removes the clock lock and a memory clock
+    lock, sets both offsets to 0 and the factory power limit - every step on its own, never undone; *Go back to how it
+    was* (`burner restore start`) and the tuning session's automatic return put back the values before SRS's first
+    change and remove a lock SRS set since.
+  - **The window:** on the SRS Burner tab an NVIDIA card gets a yellow line - *NVIDIA tuning in this version has not
+    been tested on real hardware - untested: no NVIDIA card was ever used* - its own rows (core and memory clock
+    offsets, power limit; no voltage offset), the NVIDIA limits, **Lock the core clock...**, **Remove the lock...** and
+    **Voltage / clock curve...**; every warning ends with the untested line.
+  - **The command line:** `burner apply --memory-offset MHZ`, `--clock-lock MIN:MAX`, `--clock-unlock`
+    (`--sclk-offset` is the core clock offset on NVIDIA), the same in `burner plan`; `burner restore start|stock`;
+    new `burner curve [--json]` (read only). `burner status` shows NVML's values and the NVIDIA limits.
+  - **The service:** protocol **1.5**, ability `nvidia-tuning-v1`; new requests `gpu_vf_snapshot` (read),
+    `gpu_apply_locked_core_clock`, `gpu_reset_locked_core_clock`, the field `memory_offset_mhz`; new codes
+    `nvml-unavailable`, `above-factory`, `curve-shaped`, `curve-unavailable`. Tux Burner's curve write
+    (`gpu_apply_vf_offsets`) stays an unknown method. On a PC with an NVIDIA card `srs-burnerd --setup` writes a drop-in
+    for the service's unit (`/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf`: the NVIDIA device files under
+    `DevicePolicy=closed` and the one capability `CAP_SYS_ADMIN` the NVIDIA driver asks for); `--remove` removes it; an
+    AMD-only PC never gets it. See `man 8 srs-burnerd`, NVIDIA.
+  - **Not on NVIDIA cards in this version:** the searches (planned), the fan, a curve change, profiles, the start-up
+    profile and Save for LACT, a power limit above factory.
+  - **Tested only against a stand-in:** a scripted stand-in for NVML and NVAPI (`tests/nvml_stub.c`: NVML's ranges and
+    values, refused calls, *no permission*, the reset, a card that is lost, wrong ids, a shaped curve, every struct's
+    version) on a made-up NVIDIA card, with `srs-burnerd`'s test build, the command line and the window under a virtual
+    display (`make test-nvidia`; `tests/burnerd-nvidia-test.sh` is part of `make test-burnerd`); the unit's drop-in was
+    only parsed (`systemd-analyze verify`). **Still to be checked on a real NVIDIA card:** that NVML works in the
+    service's unit with the drop-in, that the offsets, the power limit and the lock behave as NVML documents them, the
+    memory offset's unit, the undocumented curve calls, and a real card at the limits. **If you have an NVIDIA card,
+    please report what you see** (which card, which driver, what SRS showed).
 - **Profiles, Save for LACT, import from Tux Burner and a start-up profile (3.0) - at your own risk.** The SRS
   Burner tab gets a fourth view, **Profiles**, and the command line `sysreport-search burner profile ...` and
   `burner startup ...`.

@@ -62,11 +62,12 @@ sysreport-search gpu [--device N] [--seconds S] [--only fp32,fp16,fp64,int32,rea
 sysreport-search gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR] [--fp32|--fp64] [--load compute|vram] [--probe-reps N] [--limit C] [--accept-high-limit] [--list] [--yes] [--json] [--json-live] [--watch-kernel]
 sysreport-search gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]
 sysreport-search burner status [--json] [--pci ADDR | --all] [--wake]          (gpu-tune = burner)
-sysreport-search burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--factory] [--override-lact] [--past-suggested-cap] [--above-factory-power] [--wake] [--json]
+sysreport-search burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--memory-offset MHZ] [--clock-lock MIN:MAX | --clock-unlock] [--factory] [--override-lact] [--past-suggested-cap] [--above-factory-power] [--wake] [--json]
 sysreport-search burner agree [--show | --withdraw]                               (3.0)
-sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--override-lact] [--confirm WHAT=VALUE]... [--yes] [--wake]
+sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--memory-offset MHZ] [--clock-lock MIN:MAX | --clock-unlock] [--override-lact] [--confirm WHAT=VALUE]... [--yes] [--wake]
 sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]
 sysreport-search burner events [--pci ADDR] [--json]                               (3.0)
+sysreport-search burner curve [--pci ADDR] [--json]                                (3.0, NVIDIA, read only, untested)
 sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--confirm to=MV] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
 sysreport-search burner search overclock [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--margin MHZ] [--drop PCT] [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
 sysreport-search burner search efficiency [--pci ADDR] [--start W] [--step W] [--to W] [--keep PCT] [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
@@ -201,12 +202,16 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         the one-time GPU tuning agreement (at your own risk: damage, warranty, your responsibility); type
         I ACCEPT on a terminal. Until then SRS offers no tuning control
   burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W]
-               [--override-lact] [--confirm WHAT=VALUE]... [--yes]
+               [--memory-offset MHZ] [--clock-lock MIN:MAX | --clock-unlock] [--override-lact] [--confirm WHAT=VALUE]... [--yes]
         try a setting through SRS's GPU service (srs-burnerd): a warning for every change, the typed number
-        past a rated limit (power above factory, clock above +500 MHz), then one request to the service
+        past a rated limit (power above factory, clock above +500 MHz), then one request to the service.
+        NVIDIA (UNTESTED on real cards): core and memory clock offsets, a power limit at or below factory, a clock lock
+  burner curve [--pci ADDR] [--json]
+        an NVIDIA card's voltage / clock curve, as SRS's GPU service reads it; read only (UNTESTED on real cards)
   burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]
         go back to how it was / to factory settings / to LACT's settings (LACT's own command, as you)
   burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--factory]
+              [--memory-offset MHZ] [--clock-lock MIN:MAX | --clock-unlock]
               [--override-lact] [--past-suggested-cap] [--above-factory-power] [--wake] [--json]
         what SRS's GPU service would write for these values, in its own order and by its own checks
         (driver range, undervolt floor, clock ceiling, factory power limit, LACT); changes nothing
@@ -697,7 +702,8 @@ warnings.
 | `--sclk-offset MHZ` | The core clock offset (RDNA 4). Never above the ceiling (+1000 MHz); above +500 MHz only with `--past-suggested-cap` |
 | `--mclk MHZ` | The highest memory clock, inside the driver's range |
 | `--power-limit W` | The power limit in watts, inside the card's range (never above its maximum); above the factory limit only with `--above-factory-power` |
-| `--factory` | Back to factory settings (the driver's own reset `r`, `c`, then the factory power limit); takes no values |
+| `--memory-offset MHZ`, `--clock-lock MIN:MAX`, `--clock-unlock` | **NVIDIA (untested on real cards):** the memory clock offset, the core clock lock, its removal; on an NVIDIA card the plan lists the NVML calls in the service's order (memory offset, core offset, lock, power limit last) by SRS's NVIDIA limits, from the values the GPU service read through NVML (SRS's command line never loads NVML itself); `--json` then has `vendor` `nvidia`, `untested`, `limits` and `calls` |
+| `--factory` | Back to factory settings (the driver's own reset `r`, `c`, then the factory power limit; NVIDIA: NVML's resets, offsets 0, the default power limit); takes no values |
 | `--override-lact` | As a request that says "test anyway" while LACT runs (without it, LACT running = refused) |
 | `--past-suggested-cap`, `--above-factory-power` | As a request whose user confirmed a clock offset past +500 MHz / a power limit above factory |
 | `--pci ADDR`, `--wake` | The card (default: the first with tuning controls); also read a sleeping card |
@@ -768,6 +774,9 @@ Changes the values you name **through SRS's GPU service**, after the same warnin
 | `--sclk-offset MHZ` | The core clock offset (RDNA 4). Never above the ceiling (+1000 MHz); above +500 MHz the number is typed |
 | `--mclk MHZ` | The highest memory clock, inside the driver's range and not below the card's lowest |
 | `--power-limit W` | The power limit in watts. **Never above the card's own maximum** (SRS offers no way past it); above the factory limit the number is typed |
+| `--memory-offset MHZ` | **NVIDIA (untested on real cards):** the memory clock offset, inside NVML's range, never above +1000 MHz. On an NVIDIA card `--sclk-offset` is the core clock offset: never above +300 MHz, the number typed above +150 MHz; `--power-limit` never above the factory limit; `--voltage-offset` and `--mclk` are refused (NVIDIA has neither) |
+| `--clock-lock MIN:MAX` | **NVIDIA (untested):** lock the core clock between MIN and MAX MHz, inside the clocks the card supports (a warning; no typed number). NVML cannot read a lock back: `burner status` shows the lock SRS set |
+| `--clock-unlock` | **NVIDIA (untested):** remove the core clock lock (NVML's reset; it removes another program's lock too) |
 | `--override-lact` | While LACT runs: "test anyway" (only if the administrator allows it) |
 | `--confirm WHAT=VALUE` | The typed confirmation for one item, as many as needed (`--confirm power=350 --confirm clock=650`). WHAT is `power`, `clock` or `voltage`; a bare number, another WHAT or two for one item is a wrong option (exit 2) |
 | `--yes` | Do not ask the last question |
@@ -801,17 +810,53 @@ its state folder, so it wrote nothing (`state-unwritable`).
 $ sysreport-search burner apply --voltage-offset -80
 $ sysreport-search burner apply --power-limit 330 --confirm power=330 --yes
 $ sysreport-search burner apply --sclk-offset 650 --confirm clock=650 --yes
+$ sysreport-search burner apply --pci 0000:01:00.0 --memory-offset 500 --power-limit 380 --yes     # NVIDIA (untested)
+$ sysreport-search burner apply --pci 0000:01:00.0 --sclk-offset 200 --confirm clock=200 --yes      # NVIDIA: typed past +150
+$ sysreport-search burner apply --pci 0000:01:00.0 --clock-lock 210:2520 --yes                     # NVIDIA: the clock lock
 ```
+
+On an NVIDIA card (**untested on real cards - no NVIDIA card was ever used; please report what you see**) the same
+command goes through the same steps, with NVIDIA's warnings (each ends with the untested line). A clock lock with
+other values is sent as two requests: the values first, then the lock. The refusals add: NVML cannot be used for
+this card (`nvml-unavailable`) · a power limit above factory (`above-factory`) · another program shaped the card's
+curve, so no offset is written (`curve-shaped`) · GreenWithEnvy or nvidia-settings runs (`other-service`).
 
 #### `burner restore` - go back (3.0)
 
 | Command | What it does |
 |---|---|
-| `burner restore start` | **Go back to how it was**: the values the card had right before SRS's first change since the PC started (kept by SRS's GPU service), with the same warnings and confirmations as `apply` (a power limit above factory is typed again). Every noted value is sent, also one the card's file already shows (only an unchanged power limit is left out); before SRS's first change there is nothing to go back to (exit 0, it says so). A value outside SRS's limits - such as LACT's -121 mV below the -110 mV floor - is not written back; SRS says so and puts the others back |
-| `burner restore stock` (or `factory`) | **Go back to factory settings**: the driver's own reset, then the factory power limit (a short question; `--yes` skips it) |
+| `burner restore start` | **Go back to how it was**: the values the card had right before SRS's first change since the PC started (kept by SRS's GPU service; on an NVIDIA card the offsets, the power limit and SRS's clock lock - removed when there was none), with the same warnings and confirmations as `apply` (a power limit above factory is typed again). Every noted value is sent, also one the card's file already shows (only an unchanged power limit is left out); before SRS's first change there is nothing to go back to (exit 0, it says so). A value outside SRS's limits - such as LACT's -121 mV below the -110 mV floor - is not written back; SRS says so and puts the others back |
+| `burner restore stock` (or `factory`) | **Go back to factory settings**: the driver's own reset, then the factory power limit (a short question; `--yes` skips it). NVIDIA (untested): NVML's resets one step at a time - the clock lock and a memory clock lock removed, both offsets 0, the default power limit; every step is tried |
 | `burner restore lact` | **Go back to LACT's settings**: only while LACT runs. SRS runs LACT's own command as you, `lact cli profile set -- NAME` (NAME = the profile LACT's file names as in force; with none named, SRS refuses and runs nothing - it never guesses a name), from `/usr/bin` or `/usr/local/bin`. SRS never edits LACT's file and never restarts its service |
 
 Exit codes as for `apply`.
+
+#### `burner curve` - an NVIDIA card's voltage / clock curve (3.0)
+
+**Untested on real cards** (no NVIDIA card was ever used). Prints an NVIDIA card's voltage / clock curve - at each
+voltage, the clock the card runs - as SRS's GPU service reads it through the NVIDIA driver's undocumented NVAPI calls
+(`gpu_vf_snapshot`). **It only reads:** SRS has no way to change the curve in this version. When another program
+shaped the curve (its points carry offsets of their own), it says so: SRS then writes no clock offset.
+
+| Option | Meaning |
+|---|---|
+| `--pci ADDR` | The card (default: the first NVIDIA card) |
+| `--json` | The points as JSON: `pci`, `untested`, `read_only`, `shaped` (`true` / `false` / `null`), `points` (`voltage_mv`, `clock_mhz`) |
+
+**Exit codes:** 0 shown; 1 the curve could not be read (no GPU service, no NVML or NVAPI - the reason is printed);
+2 a wrong option or no NVIDIA card.
+
+```
+$ sysreport-search burner curve
+Voltage / clock curve of NVIDIA GeForce RTX 4090 (stub) (PCI 0000:01:00.0) - read only; NVIDIA support is UNTESTED on real cards
+
+     Voltage       Clock
+    700.0 mV     900 MHz
+    730.0 mV    1050 MHz
+  ...
+```
+
+(The card above is the tests' made-up one.)
 
 #### `burner events` - the GPU resets SRS's GPU service has seen (3.0)
 
@@ -2421,15 +2466,19 @@ unknown field or method is refused by name):
 
 | Request | Answer |
 |---|---|
-| `{"method":"status"}` | `service`, `version`, `build`, `protocol_major` 1, `protocol_minor` 4, `capabilities` (`srs-burnerd-v1`, `gpu-capabilities-v1`, `gpu-telemetry-v1`, `amd-tuning-v1`, `amd-lact-gate-v1`, `amd-sclk-ceiling-v1`, `amd-limits-file-v1`, `gpu-reset-defaults-v1`, `tuning-session-v1`, `gpu-reset-events-v1`, `start-values-v1`, `boot-profile-v1`, `fan-curve-v1`), `mode` (`tuning` / `read-only`), `agreement_version`, `agreement_accepted`, `writes_locked` (`null`, or `code` and `why`); `session`, `last_return`, `reset_watch` (`source`, `listening`, `why_not`, `events_seen`, `resets`, `events_lost`, `quiet_wait_s`, `writes_wait_s`, and - an added field, protocol 1.2 unchanged - `start_id`: a new random id each time the service starts, so a client sees a restart even when the counts were 0 before and after; an older service has none). Added in the same way (new in 3.0): `last_return` has `session_id`, the public id of the session that return was of (16 hex digits; `tuning_session_begin` answers it as `id`; it is never the secret session name), so a client can tell its own return's outcome from another session's. Protocol 1.3 (the start-up profile): `boot_profile` (`null`, or `name`, `pci`, the four ids, `values`, `state` `on` / `off`, `why_off`, `yours`, `done_this_boot`, `last`) and `unclean_shutdown` (`null`, or `boot`: this start of the service found that boot ended without a clean stop while SRS had changed a card) |
+| `{"method":"status"}` | `service`, `version`, `build`, `protocol_major` 1, `protocol_minor` 5, `capabilities` (`srs-burnerd-v1`, `gpu-capabilities-v1`, `gpu-telemetry-v1`, `amd-tuning-v1`, `amd-lact-gate-v1`, `amd-sclk-ceiling-v1`, `amd-limits-file-v1`, `gpu-reset-defaults-v1`, `tuning-session-v1`, `gpu-reset-events-v1`, `start-values-v1`, `boot-profile-v1`, `fan-curve-v1`, `nvidia-tuning-v1`), `mode` (`tuning` / `read-only`), `agreement_version`, `agreement_accepted`, `writes_locked` (`null`, or `code` and `why`); `session`, `last_return`, `reset_watch` (`source`, `listening`, `why_not`, `events_seen`, `resets`, `events_lost`, `quiet_wait_s`, `writes_wait_s`, and - an added field, protocol 1.2 unchanged - `start_id`: a new random id each time the service starts, so a client sees a restart even when the counts were 0 before and after; an older service has none). Added in the same way (new in 3.0): `last_return` has `session_id`, the public id of the session that return was of (16 hex digits; `tuning_session_begin` answers it as `id`; it is never the secret session name), so a client can tell its own return's outcome from another session's. Protocol 1.3 (the start-up profile): `boot_profile` (`null`, or `name`, `pci`, the four ids, `values`, `state` `on` / `off`, `why_off`, `yours`, `done_this_boot`, `last`) and `unclean_shutdown` (`null`, or `boot`: this start of the service found that boot ended without a clean stop while SRS had changed a card) |
 | `{"method":"gpu_capabilities"}` (optional `"pci":"0000:03:00.0"`, `"wake":true`) | `gpu_count`, `lact_running`, and per card: identity (PCI address and ids), `overdrive`, `tuning` (`writable` / `read-only`), `can_change`, the values now on the card with the driver's ranges, the power limit with its range and factory value, and for AMD cards with an OverDrive table the `limits` (floor -110, suggested -110, ceiling +1000, suggested cap +500, or the limits file's values; `null` with `limits_error` when that file cannot be used) |
 | `{"method":"gpu_telemetry"}` (optional `pci`, `wake`) | per card: edge and hotspot temperature, power draw, core clock, core voltage, fan speed |
+| (NVIDIA cards in `gpu_capabilities`, protocol 1.5) | an `nvidia` block: `untested` true, `nvml` (`ok`, `unavailable` with `why`, `not-read` for a sleeping card, `not-asked`), `name`, `core_offset` and `memory_offset` (`current_mhz`, `range_mhz` from NVML), `clock_lock` (`range_mhz`: the supported clocks; `srs_min_mhz` / `srs_max_mhz`: the lock SRS set in this boot; `readable` false), `limited_by_mask` (NVML's clock event reasons), `can_change`, `limits` (`core_offset_ceiling_mhz` 300, `core_offset_suggested_cap_mhz` 150, `memory_offset_ceiling_mhz` 1000, `power_ceiling` the default limit, `curve` read only); the power limit is in `power_limit` (NVML's management limit, its constraints and its default) |
+| `{"method":"gpu_vf_snapshot","pci":"..."}` | an NVIDIA card's voltage / clock curve, READ only (NVAPI): `shaped`, `points` (`index`, `type`, `voltage_based`, `voltage_mv`, `clock_mhz`, `base_clock_mhz`, `offset_mhz`); `curve-unavailable` without NVAPI. There is no curve write: Tux Burner's `gpu_apply_vf_offsets` is an unknown method |
+| `gpu_apply_locked_core_clock` (`core_lock_min_mhz`, `core_lock_max_mhz`) | NVIDIA: lock the core clock (inside the supported clocks); SRS keeps its own record (`/var/lib/srs-burnerd/nv-lock-PCI`, this boot): NVML cannot read a lock back |
+| `gpu_reset_locked_core_clock` | NVIDIA: remove the core clock lock (NVML's reset) |
 | `gpu_apply_voltage_offset` (`voltage_offset_mv`) | change the voltage offset |
-| `gpu_apply_clock_offsets` (`sclk_offset_mhz`, `past_suggested_cap`) | change the core clock offset (RDNA 4) |
+| `gpu_apply_clock_offsets` (`sclk_offset_mhz`, `past_suggested_cap`; NVIDIA also `memory_offset_mhz`) | change the core clock offset (RDNA 4; NVIDIA: the core and / or memory clock offset, P-state 0) |
 | `gpu_apply_memory_clock` (`mclk_max_mhz`) | change the highest memory clock |
 | `gpu_apply_power_limit` (`power_limit_w`, `above_factory_power`) | change the power limit |
-| `gpu_apply_settings` (any of the four, and the flags) | change several at once, in one commit |
-| `gpu_reset_defaults` | back to factory settings (`r`, `c`, factory power limit; `r` puts the card's own fan settings back too) |
+| `gpu_apply_settings` (any of the four, and the flags; NVIDIA: `sclk_offset_mhz`, `memory_offset_mhz`, `power_limit_w`) | change several at once, in one commit (NVIDIA: one NVML call each, memory offset, core offset, power limit last) |
+| `gpu_reset_defaults` | back to factory settings (`r`, `c`, factory power limit; `r` puts the card's own fan settings back too). NVIDIA: the clock lock and a memory clock lock removed, both offsets 0, the default power limit - every step tried, never undone |
 | `gpu_apply_fan_curve` (`fan_curve` `"T:S,..."` with every point, `fan_full_c`) | set the fan curve (3.0, protocol 1.4): SRS's fan rules (`fan-unsafe`, also while zero RPM is on with a stop temperature above 50 C or not known), `fan_full_c` must be the curve's first 100 % temperature, the number the user typed (`not-confirmed`; missing: `bad-request`); hwmon `pwm1_enable` not 2 (RDNA 3, a fixed speed): `other-service`. The card is marked `fan-staged` (on disk) before the first point; `state-unwritable` when that cannot be written. Writes `P T S` for each point, then `c`, in `gpu_od/fan_ctrl/fan_curve`; reads it back. The answer's `note`: "the driver took this fan curve and committed it (above its last point the curve asks for full speed; how a real card's firmware follows a curve between and above its points is not checked yet)" |
 | `gpu_apply_zero_rpm` (`zero_rpm` true/false, optional `zero_rpm_stop_c`) | zero RPM on or off, the stop temperature 50 C or lower inside the driver's range (`fan-unsafe`, `out-of-range`); on without `zero_rpm_stop_c` needs the card's own stop temperature known and 50 C or lower (`fan-unsafe`); `c` in `fan_zero_rpm_enable`. A failed change that was committed is put back - but never zero RPM on with a stop temperature above 50 C or not known: then zero RPM is put off |
 | `gpu_reset_fan` | the card's own fan curve and zero-RPM setting back: `r` in `fan_curve`, `fan_zero_rpm_enable`, `fan_zero_rpm_stop_temperature` (also when the curve file cannot be read as amdgpu prints it: `r` takes no numbers) |
@@ -2475,11 +2524,26 @@ one outside the limits). `gpu_reset_defaults` is never undone. One change at a t
 other values of the driver's table the commit sent along, such as `mclk_min_mhz`; `{}` without a commit; the `note`
 names them too). `sysreport-search burner plan --json` has the same `also_committed`.
 
+**NVIDIA (3.0, protocol 1.5; UNTESTED on real cards).** NVML (`libnvidia-ml.so.1`) and NVAPI (`libnvidia-api.so.1`) are
+loaded at run time, never linked, and only for a card the service found under `/sys/class/drm` with vendor `0x10de`,
+the `nvidia` driver, awake - never on a PC without one. An NVIDIA change passes every check above that is not about
+the OverDrive table, then: GreenWithEnvy (`gwe`) or `nvidia-settings` running = `other-service`; NVML's PCI ids for
+that address must be the kernel's (`wrong-card` / `nvml-unavailable`), and NVML must still answer for the same card
+(UUID, never shown) right before every write; SRS's NVIDIA limits (core offset at most +300 MHz with
+`past_suggested_cap` above +150, memory offset at most +1000 MHz, power limit never above the default limit -
+`above-factory` -, a lock inside the supported clocks); no voltage offset or highest memory clock (`not-supported`);
+the LACT gate as for AMD; no offset while another program shaped the curve (`curve-shaped`). Read back: the offsets and
+the power limit (within 1 W); a lock cannot be read back (`lock_read_back` false). A failure puts back what NVML took
+(inside the limits); a card NVML reports lost or needing a reset gets nothing more and a `gpu-lost` reset event (the
+quiet wait). The answers carry `vendor` `nvidia` and `untested` true. No start-up profile for NVIDIA cards
+(`not-supported`). NVML is never asked for a serial number.
+
 A refusal is `{"ok":false,"error":"<a sentence>","code":"..."}` with the codes `not-set-up`, `not-allowed`,
 `bad-settings`, `bad-request`, `no-card`, `too-long`, `busy`, and for changes `no-agreement`, `bad-limits`,
 `other-service`, `wrong-card`, `asleep` (a sleeping card is not woken to be changed, also when it starts to sleep
 during a change), `not-supported`, `lact-running`, `no-range`, `out-of-range`, `below-floor`,
-`overvolt`, `above-ceiling`, `needs-confirmation`, `foreign-value`, `write-failed`, `read-back`, and for the fan
+`overvolt`, `above-ceiling`, `needs-confirmation`, `foreign-value`, `write-failed`, `read-back`, for NVIDIA
+`nvml-unavailable`, `above-factory`, `curve-shaped`, `curve-unavailable`, and for the fan
 `lact-fan`, `fan-unsafe`, `not-confirmed`, `unsupported` (no OverDrive fan files) and `fan-staged` (a fan curve
 change did not finish and left points staged that `r` could not undo, or the service found the card's curve outside
 SRS's fan rules at its start - never for the curve it saw right after its own `r` on that card, kept in
@@ -2494,7 +2558,9 @@ option, or not run as root.
 
 For developers: `make test-burnerd` runs its tests on its test build (compiled with `-DSRS_BURNERD_TEST`,
 never packaged), which alone reads `SRS_TESTING=1`, `SRS_TEST_SYSFS_ROOT`, `SRS_BURNERD_SOCKET`,
-`SRS_BURNERD_CONFIG`, `SRS_BURNERD_SYSTEMCTL` and `SRS_BURNERD_TEST_IDLE_MS`, and refuses to run without them;
+`SRS_BURNERD_CONFIG`, `SRS_BURNERD_SYSTEMCTL` and `SRS_BURNERD_TEST_IDLE_MS` (3.0: also `SRS_BURNERD_TEST_NVML_LIB`,
+`SRS_BURNERD_TEST_NVAPI_LIB` - an absolute stand-in library, `tests/nvml_stub.c`; with none named nothing NVIDIA is loaded - and
+`SRS_BURNERD_TEST_DROPIN`), and refuses to run without them;
 the write tests run it on a made-up amdgpu driver (`tests/fake_sysfs.c`) that records every write, and compare it
 with Tux Burner's service on the same requests (`make test-conformance TUX_BURNERD=...` against a live one).
 `make fuzz-burnerd [FUZZ_SECONDS=60]` fuzzes the request reader and the write path with libFuzzer.

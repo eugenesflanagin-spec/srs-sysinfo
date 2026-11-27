@@ -1222,7 +1222,13 @@ that differ follow. SRS never writes LACT's file, so LACT or somebody else chang
 | "The GPU service is from SRS ...; this window is SRS ..." | SRS was updated but the running service is the old one. Restart it as shown |
 | "This card has no OverDrive controls SRS can use here." | An AMD card whose driver shows no tuning table: OverDrive is switched on with the kernel option `amdgpu.ppfeaturemask` |
 | "This card uses the older OverDrive table ..." | An older AMD card (before RDNA 3) that lists clock and voltage points instead of offsets. Not supported yet |
-| "NVIDIA cards have no settings SRS can read by itself." | NVIDIA support in SRS's GPU service comes in a later version |
+| "NVIDIA Support: UNTESTED - no NVIDIA card was ever used to build or test it" | Said on every NVIDIA card: SRS's NVIDIA support (core and memory clock offsets, a power limit at or below factory, a clock lock, the curve shown read only) was tested only against a stand-in library. Please report what you see |
+| "NVIDIA cards are read and changed only through SRS's GPU service ..." | SRS's window and command line never load NVIDIA's libraries; the GPU service is not running or not set up, so the NVIDIA card's values are not shown. Set the service up (as above) |
+| "SRS's GPU service cannot read this NVIDIA card: ..." (`nvml-unavailable`) | The reason follows: NVIDIA's library (NVML, part of the NVIDIA driver) is not installed; NVML did not start (most often the service was set up before the NVIDIA card was in the PC - run `pkexec /usr/lib/srs/srs-burnerd --setup` again, which adds the unit's NVIDIA drop-in); or NVML names another card at that address than the kernel. Nothing else in SRS is affected |
+| "... above this card's factory limit ... never sets a power limit above factory ..." (`above-factory`) | On NVIDIA cards SRS only lowers the power limit or puts it back to factory (untested on real cards) |
+| "... the card's voltage / clock curve is shaped by another program ..." (`curve-shaped`) | Another tool set the curve point by point; a clock offset could wipe that, so SRS writes none. Use that tool, or *Go back to factory settings*; the power limit still works |
+| "GreenWithEnvy (gwe) is running" / "NVIDIA's settings window (nvidia-settings) is running" (`other-service`) | Two programs must not change one card: quit it first |
+| "Limited By" (NVIDIA) | NVML's clock event reasons: *power (the power limit)*, *temperature*, *a hardware slowdown*, *idle* ... |
 | "... holds a value this request does not set and that is outside SRS's limits ..." (`foreign-value`) | The driver's commit sends its whole table of staged values to the card, not only yours, so SRS commits nothing while another value in it is outside its limits - for example LACT's -121 mV, below the -110 mV floor. Change that value too in the same request (for example a voltage offset of -110 mV or higher), or use back to factory settings. A power limit alone still works (it needs no commit) |
 | "... the card's OverDrive fan settings differ from the start of this change ..." (`foreign-value`) | Another program (a fan tool, LACT's fan control) changed one of the card's fan settings while SRS was writing; the driver's commit would have sent it to the card, so SRS did not commit and put its own values back. The answer names the setting with its old and new value. Close the fan tool and try again. A fan setting that cannot be read is refused the same way |
 | "LACT is running or set to start with the PC: LACT controls this card's fan ..." (`lact-fan`) | SRS never changes the fan while LACT runs or is set to start - also not with *Test anyway*. Change the fan in LACT, or stop LACT's service and turn it off at start-up first (that also ends LACT's own settings for the card) |
@@ -1293,6 +1299,8 @@ RX 9070 XT (with LACT) its status was read and showed the same settings as LACT.
 yet run as a real system service and has never written to a real card. The fan, the live strip, *limited by*,
 the chart, the CSV and the launch options were tested on a made-up card only; no real card's fan has been changed by
 SRS. Other AMD generations, NVIDIA, Intel and laptops with two graphics cards may show something odd; please report it.
+NVIDIA cards: tested only against a stand-in library for NVML and NVAPI - no NVIDIA card was ever used; if you try it
+on one, please report what you see.
 
 ---
 ## GPU Compute: Vulkan vs HIP vs CUDA vs OpenCL  
