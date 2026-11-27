@@ -137,8 +137,10 @@ clock lock and power limit; that a memory offset is written before the curve; th
 the curve's READ calls (SRS never asks for the write call); matching the NVAPI card by its PCI bus number. NVML's own
 types and calls were taken from NVIDIA's published interface as the `nvml-wrapper-sys` Rust bindings Tux Burner uses carry
 it (MIT / Apache-2.0; facts only, nothing copied). Changes: NVML loaded by SRS's own prototypes, only for an NVIDIA card
-the service found; the card named by PCI address and its ids compared with NVML's; SRS's own limits (the power limit
-never above factory); the lock kept as SRS's own record; no curve write; no index fallback for the curve. **Untested on
+the service found, and used only when its file is root's and its driver version is the loaded kernel module's; the
+card named by PCI address and its ids compared with NVML's; SRS's own limits (the power limit never above factory, in
+NVML's exact milliwatts); the lock kept as SRS's own record, written before the lock is set; no curve write; no index
+fallback for the curve, and no curve when two cards share a PCI bus number. **Untested on
 real hardware: no NVIDIA card was ever used** - only a stand-in library (`tests/nvml_stub.c`). SRS ships none of the
 programs below.
 

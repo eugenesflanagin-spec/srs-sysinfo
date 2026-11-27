@@ -102,7 +102,8 @@ a program, turning startup apps off and on (never deleting anything for good), s
 stopping services, and disconnecting a session - each only when you click, and each asks first before it ends, stops or turns off anything.
 The Big Top's GPU tabs only read. SRS's window never writes to a graphics card itself. SRS 3.0 adds a small root
 service for GPU tuning, `srs-burnerd`: **the one part of SRS that changes hardware settings** - an AMD card's
-voltage offset, clocks and power limit, only inside the driver's range and its own limits, and only after the
+voltage offset, clocks and power limit, and (untested: no NVIDIA card was ever used) an NVIDIA card's clock offsets,
+power limit and clock lock, only inside the driver's range and its own limits, and only after the
 "at your own risk" agreement is accepted. The SRS Burner tab's **Try a setting** page and `burner apply` ask it for
 a change only after you confirmed the warning for that change ([9.23](#923-srs-burner-gpu-tuning)). Installing
 SRS never switches the service on.
@@ -1946,6 +1947,10 @@ what was tried; in short, not tried on real hardware so far:
   late), how far a real card's memory clock really goes, what the desktop and other programs do while most of the
   free video memory is taken, whether the driver's free-memory figure is right on a real card, the memory error
   counters on a card that has them, and the stop at the memory's own temperature.
+- SRS Burner on **NVIDIA cards** (3.0, [9.23](#923-srs-burner-gpu-tuning)): **untested - never run on any NVIDIA
+  card.** The service, the command line and the page were tested only against a stand-in for NVIDIA's NVML and
+  NVAPI libraries; the unit's NVIDIA drop-in was only parsed, never run, and `CAP_SYS_ADMIN` was never used. If you
+  have an NVIDIA card, please report what you see.
 
 **Things to know about the GPU tests:**
 
@@ -3594,11 +3599,11 @@ checks, with the warnings - and writes nothing. It is what *Show what would chan
 
 *Who may ask.* It answers only the users on its list (in `/etc/srs-burner/srs-burnerd.conf`); with nobody on the
 list it answers nobody, not even root. It looks at the list again before every answer, so taking a user off works
-at once. Removing the SRS package switches the service off; the list stays in `/etc/srs-burner/` until you delete
-it. It never wakes a card the kernel has powered down - not to look at it, and not to change it (a change to a
+at once. Removing the SRS package switches the service off (and removes the NVIDIA drop-in, if any); the list stays
+in `/etc/srs-burner/` until you delete it. It never wakes a card the kernel has powered down - not to look at it, and not to change it (a change to a
 sleeping card is refused). It runs with **no special rights** beyond
-being root (no capabilities; on a PC with an NVIDIA card set-up adds the NVIDIA device files and one capability -
-see *NVIDIA cards* below), no network (it only hears the kernel's own device messages, for the reset watch), and
+being root (no capabilities; on a PC with an NVIDIA card set-up adds the NVIDIA device files, and one capability,
+`CAP_SYS_ADMIN`, only once the agreement is accepted - see *NVIDIA cards* below), no network (it only hears the kernel's own device messages, for the reset watch), and
 a read-only view of the disk except the card's device files and its own folder `/var/lib/srs-burnerd`. Full
 details: `man 8 srs-burnerd`.
 
@@ -4509,7 +4514,7 @@ page showed and what happened. Until somebody has, treat it as a test.
 1. Set up the GPU service once, on the PC with the NVIDIA card (the same command as for AMD:
    `pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1`). On a PC with an NVIDIA card set-up also adds a
    small drop-in to the service's unit (below, *What set-up adds*). If you set the service up before you put the
-   NVIDIA card in, run set-up again.
+   NVIDIA card in, run set-up again (an accepted agreement is kept).
 2. Open the **SRS Burner** tab, **Try a setting**. Pick the NVIDIA card in the card list if the PC has two cards.
    The rows are: core clock offset, memory clock offset, power limit (the voltage offset row says NVIDIA cards
    have none). The **Limits** box shows SRS's NVIDIA limits.
@@ -4518,7 +4523,8 @@ page showed and what happened. Until somebody has, treat it as a test.
    **+150 MHz** on the core clock offset you type the number to confirm it.
 4. **Lock the core clock...** asks for the lowest and the highest core clock (inside the clocks the card
    supports), then shows its warning. **Remove the lock...** gives the card its own clock control back.
-5. **Voltage / clock curve...** draws the curve (read only).
+5. **Voltage / clock curve...** draws the curve (read only; it needs the accepted agreement too, because the service
+   reads it through the driver's undocumented calls, as root).
 6. **Go back to how it was** and **Go back to factory settings** work as for AMD (below).
 
 ![The warning past the suggested limit: the typed number, the untested line (made-up card)](images/burner-nvidia-clock.png)
@@ -4537,24 +4543,51 @@ A lower clock ceiling in the limits file (`srs-burnerd --set-limit sclk-ceiling=
 limit stricter too; nothing makes it looser.
 
 *The ways back.* **Go back to factory settings** asks NVIDIA's driver to remove the clock lock (and a memory clock
-lock another program set), to set both offsets to 0, and then sets the factory power limit - each step on its own,
-so one that is refused does not stop the others; it is never undone. **Go back to how it was** puts back the values
-the card had before SRS's first change since the PC started (the offsets, the power limit) and removes a clock lock
-SRS set since. **If the window or the command line stops answering** during a tuning session, the service puts
-the start values back by itself after the quiet wait, as for AMD - also its clock lock. Switching the PC fully off
-and on starts the card at factory settings.
+lock another program set), to set both offsets to 0, and then sets the factory power limit (exactly the number NVML
+gives, read again right before that step) - each step on its own, so one that is refused does not stop the others.
+If the card has no clock lock that NVML can reset (it answers that it does not support one), that step is *nothing
+to remove*: a note, not a failure - unless SRS itself set a lock on the card, then it is a failure. **Go back to how
+it was** puts back the values the card had before SRS's first change since the PC started (the offsets, the power
+limit) and removes a clock lock SRS set since. A start power limit **above factory** (another program set it) is
+not written back, because SRS never sets one above factory on an NVIDIA card; SRS says so and puts the rest back.
+The removal of SRS's clock lock is sent even when the other values were refused. **If the window or the command
+line stops answering** during a tuning session, the service puts the start values back by itself after the quiet
+wait, as for AMD - also its clock lock. If the card's factory limit changed during the session so that the start
+power limit is above it now, that one value is left out (the service says so: *the power limit of X W was left out:
+it is above this card's factory limit now*) and the rest goes back. A card whose start power limit is already above
+factory when the session begins gets no automatic return unless you type NO RETURN, as for an AMD value outside the
+limits.
+
+These ways back try every step and undo none: if one step fails, the others still run, and the service says
+*... did not fully work: ... Nothing is undone (each step that worked moves the card back)* with what the card
+reads now. **GreenWithEnvy** or **nvidia-settings** running does not stop *Go back to factory settings* or the
+automatic return (an nvidia-settings window that is merely open must not keep the card on tuned values): they go
+ahead and say *... was running; ... went ahead anyway (it only moves the card back)*. *Go back to how it was* by
+hand, like every other change, is still refused while they run. Switching the PC fully off and on starts the card at
+factory settings (as NVIDIA's driver documents it; not checked on a real card).
 
 ![Lock the core clock: the warning (made-up card)](images/burner-nvidia-lock.png)
 
 *In detail - how SRS talks to an NVIDIA card.* NVIDIA cards have no tuning files under `/sys`. SRS's GPU service
 uses **NVML**, NVIDIA's own management library (`libnvidia-ml.so.1`, part of the NVIDIA driver), and reads the
 curve through the driver's **NVAPI** library (`libnvidia-api.so.1`; those calls are undocumented, taken as facts
-from Tux Burner). Both are loaded only while SRS runs, and only for an NVIDIA card the service found itself with the
-`nvidia` driver: SRS is not linked to them, does not need them to install or start, and on a PC without an NVIDIA
-card never loads them at all (on AMD PCs a library of that name can be another program's stand-in - ZLUDA's, for
+from Tux Burner). The service loads them only for an NVIDIA card it found itself (vendor 0x10de, the `nvidia`
+driver): SRS is not linked to them, does not need them to install or start, and on a PC without an NVIDIA card the
+service never loads them at all (on AMD PCs a library of that name can be another program's stand-in - ZLUDA's, for
 example - and SRS never touches it). Without NVML the NVIDIA card says so plainly (*SRS's GPU service cannot read
-this NVIDIA card: ...*) and nothing else changes. SRS's window and command line never load NVIDIA's libraries
-themselves: they ask the service.
+this NVIDIA card: ...*) and nothing else changes. For tuning, SRS's window and command line never load NVIDIA's
+libraries: they ask the service. (The Big Top's GPU tabs and `gpu-top` read an NVIDIA card through NVML themselves,
+read only, and also only on a PC with a real NVIDIA card: [6.13](#613-the-big-top-live-pc-and-gpu-activity).)
+
+The service uses NVML only when it is the NVIDIA driver's own: the library file it loaded and its folder must
+belong to root and only root may change them, and the driver version NVML reports must be the one of the NVIDIA
+kernel module that is loaded (`/sys/module/nvidia/version`). Otherwise the service closes it again and the card
+says why - for example another program's `libnvidia-ml.so.1` (ZLUDA's, or a CUDA "compat" copy), or a driver that
+was updated without a restart of the PC. NVAPI's file is checked the same way. To be plain: these checks run *after*
+the library is loaded, so its own start-up code has already run by then. What keeps another program's library out
+is that only root controls where the service looks for libraries, and that it loads NVML only for an NVIDIA card it
+found itself. When NVML cannot be loaded or started, the service waits 5 seconds before it tries again (not at every
+question).
 
 Before every change the service checks, besides everything it checks for AMD (the agreement, the limits, the tuning
 session, the quiet wait, another GPU service): that **NVML names the same card** at that PCI address as the kernel
@@ -4563,26 +4596,71 @@ logs or saves; SRS never reads a serial number), that **GreenWithEnvy** (`gwe`) 
 running (two programs must not change one card), and that **no other program shaped the card's curve** (a curve
 whose points carry offsets of their own: an offset written now could wipe that shape, so SRS writes no offset then
 and says so; the power limit still works). The **LACT gate** is the same as for AMD (LACT can manage NVIDIA cards
-too). After the writes it reads the offsets and the power limit back. **A clock lock cannot be read back** - NVML
-has no call for it - so the service keeps its own record of the lock it set (for this start of the PC) and the page
-shows that; a lock another program set cannot be seen. When NVML answers that the card was **lost** or needs a
-reset, the service writes nothing more to it and waits the quiet wait (the reset watch lists it as *gpu-lost*);
+too). A change of several steps is one NVML call per step, and **before every step** the service looks again: is
+the card awake, did the reset watch see a reset, did gwe, nvidia-settings, Tux Burner's service, CoreCtrl's helper
+or LACT start meanwhile, is NVML still talking to the same card; before the power step it reads the factory limit
+again and refuses watts that are now above it. (On AMD cards the other tools are looked at again right before the
+commit and the power write.) Going back - to factory, the automatic return, or a set-back after a failure - skips
+the look at the other tools, because it only moves the card back.
+
+After the writes it reads the offsets and the power limit back. An offset may read back up to 15 MHz from what SRS
+wrote, never above SRS's limit - a driver may round to its own step (a guess; not seen on a real card) - and the
+answer then says the driver rounded it. *Another program may be changing this card* is said only when the card
+reads something other than what was written. A card found asleep during a change is not read again through NVML
+(that would wake it). **A clock lock cannot be read back** - NVML has no call for it - so the service keeps its own
+record of the lock it set (for this start of the PC) and the page shows that; a lock another program set cannot be
+seen. The service writes that record to its state folder *before* it sets the lock: if the record cannot be
+written, no lock is set (removing a lock always works). A record that does not fit the card's clocks, or one from
+an earlier start of the PC, is not believed and is dropped.
+
+Power on NVIDIA cards is kept in milliwatts. SRS shows whole watts, rounded **down** (the lowest limit is rounded
+up), and "never above factory" compares the exact numbers. Numbers that cannot be true (below 1 W, above 99999 W, a
+clock of 0 or above 100000 MHz) are not believed and show as *not readable*. When NVML answers that the card was **lost** or needs a
+reset, the service writes nothing more to it and waits the quiet wait (the reset watch lists it as *gpu-lost*, once per card in 5 seconds);
 SRS does not read NVIDIA's kernel log lines (Xid), so a hang NVML does not report is not seen.
 
 *What set-up adds on a PC with an NVIDIA card.* The service's unit, as installed, hides the device files and gives
-the service no capability, so NVML could not work in it. On a PC with an NVIDIA card, `srs-burnerd --setup` writes
-`/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf`: the NVIDIA device files (`/dev/nvidiactl`,
-`/dev/nvidia0` .. `7`; every other device stays closed to the service) and one capability, `CAP_SYS_ADMIN`, which
-the NVIDIA driver asks for before it changes clocks or the power limit (as NVIDIA's open kernel module's source
-reads; not yet checked on a real card). Everything else stays as it is.
-`--remove` removes it, and so does `--setup` on a PC without an NVIDIA card. An AMD-only PC never gets it.
+the service no capability, so NVML could not work in it. On a PC with an NVIDIA card (and only there),
+`srs-burnerd --setup` writes a *drop-in*,
+`/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf`, in one of two forms:
+
+- **Before the GPU tuning agreement is accepted:** only the NVIDIA device files (`/dev/nvidiactl`, `/dev/nvidia0`
+  .. `7`; every other device stays closed to the service, except harmless ones such as `/dev/null`). The service
+  can **read** the card through NVML, and it has no capability at all.
+- **Once the agreement is accepted** (`--setup --accept-agreement=1`): also one capability,
+  `CAP_SYS_ADMIN` (see the [Glossary](GLOSSARY.md)), which the NVIDIA driver asks for before it changes clocks or the
+  power limit (as NVIDIA's open kernel module's source reads; not yet checked on a real card), and the one system
+  call the service needs to drop it again (`capset`).
+
+A set-up that does not keep the agreement writes the first form again: the capability is taken away. Set-up writes
+the file only when it changes, and then runs `systemctl daemon-reload` and `systemctl try-restart
+srs-burnerd.service`, so a running service gets it at once. If the file cannot be written or removed, set-up prints
+a WARNING and goes on. `--remove` removes it first, `--setup` on a PC without an NVIDIA card removes it, and so does
+removing SRS's package. An AMD-only PC never gets it. Everything else in the unit stays as it is. At its start the
+service drops `CAP_SYS_ADMIN` again by itself when it finds no NVIDIA card or no accepted agreement, so a drop-in
+left from a card you took out gives it nothing.
+
+*What this costs.* In plain words, `CAP_SYS_ADMIN` is the widest of root's split-off powers (it covers many
+administration actions). On an AMD-only PC the service has no capability at all. With the second form it has this
+one: the unit's other rules stay (no network, a read-only disk, the system call filter), but the service is less
+tightly locked in than on an AMD PC (`systemd-analyze security`: 1.1 without the drop-in, 1.6 with it). Whether to
+keep it is your choice:
+
+- to take it away: `sudo /usr/lib/srs/srs-burnerd --remove`; or delete the file and run
+  `sudo systemctl daemon-reload && sudo systemctl try-restart srs-burnerd.service` (NVIDIA tuning then stops
+  working; `--setup` writes the file again);
+- to keep the NVIDIA card read-only in SRS: do not accept the agreement (the first form).
 
 *What it does not do on NVIDIA cards (in this version):* the searches (*Find for me*) - planned for a later
-version; changing the curve; the fan; profiles, the start-up profile and *Save for LACT* (they are for AMD cards
-in this version; an untested setting is never applied by itself when the PC starts); a power limit above factory.
+version; changing the curve; the fan; profiles (and with them the launch options), the start-up profile and *Save
+for LACT* (they are for AMD cards in this version; an untested setting is never applied by itself when the PC
+starts); a power limit above factory. The window hides the AMD-only line about the exact clock floor / ceiling and
+memory fast timings on an NVIDIA card.
 
 *Options (NVIDIA, command line).* `sysreport-search burner apply --sclk-offset MHZ` (the core clock offset),
-`--memory-offset MHZ`, `--power-limit W`, `--clock-lock MIN:MAX`, `--clock-unlock`; `burner restore start|stock`;
+`--memory-offset MHZ`, `--power-limit W`, `--clock-lock MIN:MAX`, `--clock-unlock`; values and a clock lock are sent
+as two requests (the values first): if only the lock is refused, `apply` says *The other values WERE changed and
+stay on the card: it reads ... Only the clock lock was not set.* (exit 1); `burner restore start|stock`;
 `burner plan` with the same options shows what the service would ask NVIDIA's driver, and changes nothing;
 `burner curve` prints the curve ([CLI reference](CLI-REFERENCE.md#burner-curve---an-nvidia-cards-voltage--clock-curve-30)).
 
@@ -4593,7 +4671,11 @@ in this version; an untested setting is never applied by itself when the PC star
 - If the card's row says *SRS's GPU service cannot read this NVIDIA card*, the reason follows: no NVIDIA driver
   (NVML) installed, NVML did not start (most often: set-up was run before the NVIDIA card was in the PC - run it
   again), or NVML names another card than the kernel does.
-- A card the kernel has powered down is not read (NVML would wake it); start a program on it first.
+- A card the kernel has powered down is not read (NVML would wake it); start a program on it first, or use
+  `sysreport-search burner status --wake`.
+- *The voltage / clock curve cannot be shown* also when another NVIDIA card sits on the same PCI bus number in
+  another PCI domain (NVAPI tells cards apart by the bus number only, so the curve could be the other card's). An
+  offset change still works then; its note says the curve could not be checked.
 - The memory clock offset is in NVML's own unit; other tools may show another number for the same setting (a
   data rate; not checked on a real card). SRS shows NVML's number.
 
@@ -4601,11 +4683,12 @@ in this version; an untested setting is never applied by itself when the PC star
 not planned: on RDNA 4 cards, the RX 9000 series, the driver takes no fixed speed, only a curve.)
 
 **Glossary for this page:** *agreement*, *autostart entry*, *badge (modified from stock)*, *bandwidth (video memory)*,
-*bandwidth probe*, *ceiling*, *checked / not checked*, *clock lock*, *curve shaped by another program*, *drop-in*, *checked with*, *closing check*, *CoolerControl*, *EDC*,
+*bandwidth probe*, *CAP_SYS_ADMIN*, *ceiling*, *checked / not checked*, *checked with*, *clock lock*, *closing check*,
+*CoolerControl*, *curve shaped by another program*, *drop-in*, *EDC*,
 *factory power limit*, *fan curve*, *fan rules*, *fan-staged*, *final check*, *Find best VRAM speed*, *floor*,
 *full-speed temperature*, *hotspot temperature*, *how it was*, *LACT fingerprint*, *LACT gate*, *launch options*,
-*limited by*, *limits file*, *live strip*, *marker*, *memory clock*, *memory error counters*,
-*memory-counters-unclear*, *memory clock offset*, *minimum gain*, *no verdict*, *NVAPI*, *NVML*, *partial suggestion*, *pause at the suggested cap*, *probe
+*limited by*, *limits file*, *live strip*, *marker*, *memory clock*, *memory clock offset*, *memory error counters*,
+*memory-counters-unclear*, *minimum gain*, *no verdict*, *NVAPI*, *NVML*, *partial suggestion*, *pause at the suggested cap*, *P-state 0*, *probe
 copies*, *profile*, *quiet wait*, *rated limit*, *read-back*, *reset watch*, *run record / result record*, *safety
 margin*, *sample set*, *Save for LACT*, *search*, *speed drop*, *srs-burnerd*, *staged change*, *start values*,
 *start-up profile*, *step*, *step that never finished*, *suggested cap*, *suggested floor*, *tier*, *tuning session*,
@@ -4645,13 +4728,18 @@ the driver leaves on the card after a reset. Other AMD generations, NVIDIA, Inte
 may show something odd or have bugs; if you see it, please open an issue with what the page showed and which
 card it was. **NVIDIA cards: tested only against a stand-in library.** No NVIDIA card was ever used. The service,
 the command line and the page were tested against a stand-in for NVML and NVAPI that I wrote from NVML's
-published interface and from Tux Burner's facts: its ranges and values, refused calls (also *no permission*), a reset
-of every step, a card that falls off the bus, a card whose ids do not match, a curve shaped by another program,
-and every struct's version; the unit's drop-in was only parsed (`systemd-analyze verify`), never run. Still to be
-checked by somebody with an NVIDIA card: that NVML works in the service's unit with the drop-in (device files,
-`CAP_SYS_ADMIN`, the memory and system call rules), that the offsets, the power limit and the lock read and write
-as NVML documents them, the unit of the memory clock offset, the undocumented curve calls on a real driver, and how
-a real card behaves at the limits. **If you try it on an NVIDIA card, please report what you see.** **The fan, the live strip, *limited by*, the chart, the CSV and the launch options** were tested on
+published interface and from Tux Burner's facts: its ranges and values, refused calls (also *no permission*),
+back to factory with one step refused, a card that falls off the bus, a card whose ids do not match, a curve shaped
+by another program, every struct's version, a second NVIDIA card (also on the same bus number in another PCI
+domain), odd answers (huge numbers, ranges that make no sense, long texts), another program or tool starting in the
+middle of a change, a state folder that cannot be written, an NVML of the wrong driver version or in a folder that is not root's, and
+the release build's way of finding NVML by name (with a test name of its own, so no real library can be reached).
+The unit with the drop-in (its form with `CAP_SYS_ADMIN`) was only parsed (`systemd-analyze verify`), never run; dropping the capability at
+the start was tried only in the test build, which has none. Still to be checked by somebody with an NVIDIA card:
+that NVML works in the service's unit with the drop-in (device files, `CAP_SYS_ADMIN`, the unit's
+`MemoryDenyWriteExecute=` and system call filter), that the offsets, the power limit and the lock read and write as
+NVML documents them, whether the driver rounds offsets to a step of its own, the unit of the memory clock offset,
+the undocumented curve calls on a real driver, and how a real card behaves at the limits. **If you try it on an NVIDIA card, please report what you see.** **The fan, the live strip, *limited by*, the chart, the CSV and the launch options** were tested on
 the made-up card only (a made-up RX 9070 XT whose fan files behave like the real driver's and record every write, a
 made-up LACT and CoolerControl, a launch line run by a shell with a stand-in game) and the window under a virtual
 display. **No real card's fan was ever changed** - on my own PC LACT and CoolerControl both run, so SRS refuses
@@ -4951,6 +5039,8 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 | `~/.local/share/srs/burner-samples/` | The sample sets kept with **Keep these samples as...** in the SRS Burner tab's chart (3.0): one `NAME.csv` each, new files only. A CSV made with **Export CSV...** goes where you choose. |
 | `~/.config/autostart/srs-burner-startup.desktop` | Only while a **start-up profile** is chosen: asks SRS's GPU service after login to apply it (once per boot). Removed by Stop using at start-up. |
 | `/var/lib/srs-burnerd/boot-profile`, `/var/lib/srs-burnerd/tuned`, `/var/lib/srs-burnerd/fan-staged`, `/var/lib/srs-burnerd/fan-own` | Kept by SRS's GPU service (root's only): the start-up profile, the note that SRS changed a card in this boot (with the clean stop at shutdown) for its unclean-shutdown guard, the cards marked `fan-staged` in this boot, and each card's own fan curve as it showed right after *Fans back to automatic*. `srs-burnerd --remove` deletes the start-up profile and the note; the two fan records stay (they only make SRS more careful) until the folder is deleted. |
+| `/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf` | Only on a PC with an NVIDIA card (3.0, untested on real cards): the GPU service unit's NVIDIA *drop-in*. It gives the service the NVIDIA device files, and `CAP_SYS_ADMIN` only once the GPU tuning agreement is accepted ([9.23](#923-srs-burner-gpu-tuning), *NVIDIA cards*). Written by `srs-burnerd --setup`; removed by `srs-burnerd --remove` and by removing the package. |
+| `/var/lib/srs-burnerd/nv-lock-PCI` | Kept by SRS's GPU service (root's only): the core clock lock it set on an NVIDIA card in this start of the PC (NVML cannot read a lock back). Written before the lock is set; dropped when the lock is removed and at the next start of the PC. |
 | `~/.config/plasma-workspace/env/disabled/`, `~/.config/autostart-scripts/disabled/` | Plasma login scripts and autostart scripts turned off in Startup Apps (moved, never deleted). |
 | `~/.config/srs/lineups/*.srslineup` | Your own tab lineups ([6.7](#67-arranging-the-tabs-and-lineups)), the same format as Export lineup. |
 | `~/.cache/srs/empty-items.txt` | The items that had nothing to show on this PC at the last check (hidden from the tabs and lists). Made only by Options -> **Check now** or **Check daily** ([10](#10-options)); delete it to show those items again. |
@@ -5215,6 +5305,12 @@ post. Or save only the items you need: `sysreport-search '-save=[processors][sen
   `sudo systemctl disable srs-root@$USER.service`
 - **Before uninstalling**, if you chose a start-up profile: `sysreport-search burner startup off` (or Stop using at
   start-up on the Profiles page); `sudo /usr/lib/srs/srs-burnerd --remove` also deletes what the GPU service kept.
+- **Before uninstalling**, if you set up the GPU service: `sudo /usr/lib/srs/srs-burnerd --remove` switches it off
+  and deletes its settings, the start-up profile and, on a PC with an NVIDIA card, the unit's NVIDIA drop-in
+  (`/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf`). Removing the package (Arch, Debian / Ubuntu,
+  Fedora / openSUSE) also removes that drop-in, but not the settings: if you removed the package first, delete the
+  folder `/etc/srs-burner` by hand. With the generic tarball, delete the drop-in by hand too, then run
+  `sudo systemctl daemon-reload`.
 - **Your data** (optional). Look before you delete: `~/.local/share/srs/lact-backups/` holds the
   copies of LACT's settings file that SRS kept before its changes, `~/.local/share/srs/power.db` is
   the Power & Cost history, `~/.local/state/srs` holds the searches' records, `~/.config/srs/gpu-profiles`

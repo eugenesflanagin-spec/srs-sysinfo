@@ -1137,6 +1137,15 @@ current, temperature, other, nothing, or not reported) - only that card's sensor
 every few seconds so that it can - with a voltage / clock chart, kept sample sets to compare, and a CSV export
 (`burner csv RUN` for a search's steps).)
 
+**NVIDIA cards (3.0, untested: no NVIDIA card was ever used - tested only against a stand-in library; please report
+what you see).** On an NVIDIA card the page shows what SRS's GPU service reads through NVIDIA's own library (NVML):
+the core and memory clock offsets, the power limit, the clock lock SRS set (NVML cannot read a lock back) and what
+limits the card now, and SRS's NVIDIA limits: core clock offset at most +300 MHz (the number typed above +150 MHz),
+memory clock offset at most +1000 MHz, the power limit never above factory. Try a setting changes those values and
+the lock, and shows the voltage / clock curve read only. The searches, the fan, profiles, the start-up profile and
+*Save for LACT* are for AMD cards only in this version. For tuning, SRS's window and command line never load NVML:
+they ask the service. (The Big Top's GPU tabs and `gpu-top` read an NVIDIA card through NVML themselves, read only.)
+
 Open it: **Benchmarks & Stress -> SRS Burner (GPU Tuning) -> Report** (the tab right after Stress & Burnin; it opens
 on Try a setting), Menu -> Benchmarks & Stress -> **SRS Burner (GPU Tuning)...**, `srs-gui --gui-open=gputune`, or on
 the command line `sysreport-search burner status` (or `gpu-tune status`). The page is read once when it opens; press **Refresh** (F5) to read it
@@ -1150,7 +1159,8 @@ again. It does not refresh by itself, so that it never keeps a graphics card awa
 | **Modified From Stock** | (3.0) *MODIFIED FROM STOCK: voltage -110 mV, clock +300 MHz, power 374 W (factory 304 W)*, in orange, whenever the card's voltage offset, core clock offset or power limit differs from the driver's defaults - whoever set it; *(set by LACT)* when LACT's saved values are on the card. *no - factory settings* otherwise. Read from the card, so it is right after a crash; it cannot be switched off. The factory memory clock is not known to SRS, so it is not judged. The same line is in the GPU Information item and on the Try a setting page (an orange bar, and an orange dot on the tab) |
 | **GPU Service** | SRS's GPU service (`srs-burnerd`): *not installed* / *installed, not set up (or not running)* / *srs-burnerd 2.99.0 running (changes allowed, inside its limits)* / *... (changes locked: the agreement is not accepted)* / *... (changes locked: its limits file cannot be used)* / *running, but it does not serve this user* / *running, but not set up for any user* / a version this SRS cannot use |
 | **LACT** | Running or not; when it runs and a profile is selected, the profile's name |
-| **Settings Back End** | *SRS's GPU service (srs-burnerd), AMD OverDrive* when the service knows this AMD card (with *, changes locked* while its changes are locked). Missing otherwise |
+| **Settings Back End** | *SRS's GPU service (srs-burnerd), AMD OverDrive* when the service knows this AMD card (with *, changes locked* while its changes are locked); *SRS's GPU service (srs-burnerd), NVIDIA NVML* when the service read this NVIDIA card through NVML (untested on real cards). Missing otherwise |
+| **NVIDIA Support** | (NVIDIA cards only, orange) *UNTESTED - no NVIDIA card was ever used to build or test it (only a stand-in library). Please report what you see* |
 
 **Now On The Card**
 
@@ -1160,6 +1170,10 @@ again. It does not refresh by itself, so that it never keeps a graphics card awa
 | **Core Clock Offset** | MHz added to (or taken off) the GPU's top speed. `+300 MHz` = an overclock of 300 MHz (RDNA 4 cards) |
 | **Core Clock (Highest)** | RDNA 3 cards have no offset: their table gives the highest core clock in MHz instead |
 | **Memory Clock (Highest)** | The top speed of the video memory in MHz (AMD) |
+| **Core Clock Offset** (NVIDIA) | MHz added to (or taken off) the card's core clock at every voltage, as NVML reads it (P-state 0). Untested on real cards |
+| **Memory Clock Offset** (NVIDIA) | MHz added to (or taken off) the video memory's speed, in NVML's own unit (other tools may show another number for the same setting; not checked on a real card) |
+| **Core Clock Lock** (NVIDIA) | *A .. B MHz (set by SRS in this start of the PC; NVML cannot read a lock back)*, or *none set by SRS (NVML cannot say whether another program set one)* |
+| **Limited By** (NVIDIA) | What holds the card's clock back now (NVML's clock event reasons), or *nothing right now* |
 | **Power Limit** | The most watts the card is allowed to draw |
 | **Set By** | Shown when LACT runs: either "LACT profile "name" (the card is at LACT's saved values)", or in orange that the card is **not** at LACT's saved values right now |
 
@@ -1175,6 +1189,19 @@ moment the page was read (from the card's sensors; missing lines mean the card d
 | **Highest Allowed Core Clock Offset** | The *ceiling*: the highest clock offset the service will ever write (default +1000 MHz) |
 | **Suggested Core Clock Offset Cap** | Past this (default +500 MHz) a change needs your typed confirmation; the service refuses a request that does not say you gave it |
 | **Driver Range, Voltage Offset / Core Clock Offset / Memory Clock / Power Limit** | The lowest and highest value the card's driver itself accepts, and for the power limit the factory setting. **This is what the driver accepts, not what is safe**: a card can hang far inside this range |
+
+**Limits (NVIDIA, untested)** - on an NVIDIA card, instead of the block above:
+
+| Line | Meaning |
+|---|---|
+| **Highest Allowed Core Clock Offset** | *+300 MHz (SRS's NVIDIA ceiling)*: fixed in this version; a lower clock ceiling in the limits file lowers it, nothing raises it |
+| **Suggested Core Clock Offset Cap** | *+150 MHz (going past it asks you to type the number)* |
+| **Highest Allowed Memory Clock Offset** | *+1000 MHz* |
+| **Highest Allowed Power Limit** | *N W: the factory limit (SRS never sets more on an NVIDIA card)*. Whole watts, rounded down from NVML's milliwatts |
+| **Voltage / Clock Curve** | *shown only (sysreport-search burner curve); SRS does not change it* |
+| **NVML Range, Core Clock Offset / Memory Clock Offset** | The lowest and highest offset NVML says the card accepts. What the driver accepts, not what is safe |
+| **Supported Core Clocks (lock)** | The lowest and highest core clock NVML lists as supported: a clock lock stays inside them |
+| **NVML Range, Power Limit** | The lowest and highest power limit NVML accepts, and the factory setting |
 
 **LACT's Saved Values** - shown when LACT's settings file has values for this card: the voltage offset, core
 clock offset, highest memory clock and power limit of LACT's **active profile** (or of its base settings when
@@ -1223,11 +1250,17 @@ that differ follow. SRS never writes LACT's file, so LACT or somebody else chang
 | "This card has no OverDrive controls SRS can use here." | An AMD card whose driver shows no tuning table: OverDrive is switched on with the kernel option `amdgpu.ppfeaturemask` |
 | "This card uses the older OverDrive table ..." | An older AMD card (before RDNA 3) that lists clock and voltage points instead of offsets. Not supported yet |
 | "NVIDIA Support: UNTESTED - no NVIDIA card was ever used to build or test it" | Said on every NVIDIA card: SRS's NVIDIA support (core and memory clock offsets, a power limit at or below factory, a clock lock, the curve shown read only) was tested only against a stand-in library. Please report what you see |
-| "NVIDIA cards are read and changed only through SRS's GPU service ..." | SRS's window and command line never load NVIDIA's libraries; the GPU service is not running or not set up, so the NVIDIA card's values are not shown. Set the service up (as above) |
-| "SRS's GPU service cannot read this NVIDIA card: ..." (`nvml-unavailable`) | The reason follows: NVIDIA's library (NVML, part of the NVIDIA driver) is not installed; NVML did not start (most often the service was set up before the NVIDIA card was in the PC - run `pkexec /usr/lib/srs/srs-burnerd --setup` again, which adds the unit's NVIDIA drop-in); or NVML names another card at that address than the kernel. Nothing else in SRS is affected |
+| "NVIDIA cards are tuned only through SRS's GPU service ..." | For tuning, SRS's window and command line never load NVML: they ask the service (the Big Top's GPU tabs and `gpu-top` read an NVIDIA card through NVML themselves, read only). The GPU service is not running or not set up, so the NVIDIA card's values are not shown. Set the service up (as above) |
+| "SRS's GPU service cannot read this NVIDIA card: ..." (`nvml-unavailable`) | The reason follows: NVIDIA's library (NVML, part of the NVIDIA driver) is not installed; NVML did not start (most often the service was set up before the NVIDIA card was in the PC - run `pkexec /usr/lib/srs/srs-burnerd --setup` again (an accepted agreement is kept), which adds the unit's NVIDIA drop-in); NVML names another card at that address than the kernel; the NVML found is not a file (in a folder) that only root may change; or its driver version is not the loaded NVIDIA driver's (another program's copy, such as ZLUDA's, or a driver updated without a restart of the PC - restart the PC). Nothing else in SRS is affected |
 | "... above this card's factory limit ... never sets a power limit above factory ..." (`above-factory`) | On NVIDIA cards SRS only lowers the power limit or puts it back to factory (untested on real cards) |
 | "... the card's voltage / clock curve is shaped by another program ..." (`curve-shaped`) | Another tool set the curve point by point; a clock offset could wipe that, so SRS writes none. Use that tool, or *Go back to factory settings*; the power limit still works |
-| "GreenWithEnvy (gwe) is running" / "NVIDIA's settings window (nvidia-settings) is running" (`other-service`) | Two programs must not change one card: quit it first |
+| "GreenWithEnvy (gwe) is running" / "NVIDIA's settings window (nvidia-settings) is running" (`other-service`) | Two programs must not change one card: quit it first. *Go back to factory settings* and the automatic return still go ahead (they only move the card back) and say "... was running; ... went ahead anyway" |
+| "... started during the change" | Another tuning tool (gwe, nvidia-settings, Tux Burner's service, CoreCtrl's helper, LACT) started between two steps of a change: that step was not written, and what the change had already written was put back. Quit that tool and try again |
+| "... did not fully work: ... Nothing is undone (each step that worked moves the card back)" | Back to factory settings, the automatic return or *Go back to how it was* on an NVIDIA card: one step failed, the others were still tried. The line says what NVML reads now; try again, or switch the PC fully off and on |
+| "the power limit of N W was left out: it is above this card's factory limit now ..." | The automatic return on an NVIDIA card: the start power limit is above the factory limit now, and SRS never sets one there; the rest was put back |
+| "... could not write its record of the lock to its state folder ..." (`write-failed`) / "... has no state folder it can write ..." (`state-unwritable`) | NVML cannot read a clock lock back, so SRS sets no lock it cannot keep a record of. The service's state folder (`/var/lib/srs-burnerd`) is full, read-only or missing. Removing a lock still works |
+| "the voltage / clock curve is read ... only after the GPU tuning agreement was accepted ..." (`no-agreement`) | The curve is read through the driver's undocumented calls, as root: accept the agreement first (`pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1`) |
+| "another NVIDIA card has the same PCI bus number in another PCI domain ..." (`curve-unavailable`) | NVAPI tells cards apart by the bus number only, so SRS shows no curve (it could be the other card's). An offset change still works; its note says the curve could not be checked |
 | "Limited By" (NVIDIA) | NVML's clock event reasons: *power (the power limit)*, *temperature*, *a hardware slowdown*, *idle* ... |
 | "... holds a value this request does not set and that is outside SRS's limits ..." (`foreign-value`) | The driver's commit sends its whole table of staged values to the card, not only yours, so SRS commits nothing while another value in it is outside its limits - for example LACT's -121 mV, below the -110 mV floor. Change that value too in the same request (for example a voltage offset of -110 mV or higher), or use back to factory settings. A power limit alone still works (it needs no commit) |
 | "... the card's OverDrive fan settings differ from the start of this change ..." (`foreign-value`) | Another program (a fan tool, LACT's fan control) changed one of the card's fan settings while SRS was writing; the driver's commit would have sent it to the card, so SRS did not commit and put its own values back. The answer names the setting with its old and new value. Close the fan tool and try again. A fan setting that cannot be read is refused the same way |
@@ -1268,6 +1301,7 @@ driver ranges `-200 .. 0 mV`, `-500 .. +1000 MHz`, `212 .. 374 W` (factory setti
 | The card's name | `/usr/share/libdrm/amdgpu.ids`, else `pci.ids` |
 | SRS's GPU service | its socket `/run/srs-burnerd.sock`, asked two read questions: `status` and `gpu_capabilities` (installed = `/usr/lib/srs/srs-burnerd` or `/usr/local/lib/srs/srs-burnerd` is there) |
 | Modified From Stock | the values above against `0 mV`, `0 MHz` and `power1_cap_default` |
+| NVIDIA cards (3.0, untested) | the GPU service's `gpu_capabilities` answer, which it reads through NVML (`libnvidia-ml.so.1`, loaded only inside the service and only for an NVIDIA card it found itself) |
 | Your Agreement | `~/.config/srs/SRSDEF.ini`, `GPU Tuning Agreement = 1, DATE` |
 | LACT | running = the file `/run/lactd.sock` exists (3.0: the socket alone); saved values from `/etc/lact/config.yaml` |
 
@@ -1276,7 +1310,9 @@ two read questions. A change goes only from the Try a setting page or `burner ap
 and the confirmed warning, as one request to the service. The service itself is the one part of SRS that changes a card (3.0): the card's
 `pp_od_clk_voltage` and `power1_cap` only, after its checks (agreement, card identity, LACT, driver range, floor,
 ceiling, power never above the card's maximum), in a fixed order, with every value read back - see
-`man 8 srs-burnerd`. SRS never contacts LACT's service and never edits LACT's settings file.
+`man 8 srs-burnerd`. On an NVIDIA card (untested) it changes the card through NVML instead, one call per value,
+after the NVIDIA checks (power never above factory) - see *NVIDIA* in the same man page. SRS never contacts LACT's
+service and never edits LACT's settings file.
 
 **Background.** A graphics chip is shipped with more voltage than most samples need, so that every chip of
 the series works. Taking some of it away (*undervolting*) makes the card cooler, quieter and thriftier at

@@ -296,12 +296,14 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     All three were tested on a made-up card only; SRS has never changed a real card's fan, and how a real card's
     firmware follows a curve between and above its points is not checked yet.
     **New in 3.0: NVIDIA cards - UNTESTED, no NVIDIA card was ever used.** Through `srs-burnerd` and NVIDIA's own
-    library (NVML, loaded at run time only for an NVIDIA card; SRS is not linked to it and never needs it): the core
+    library (NVML, loaded by the service at run time only for an NVIDIA card; for tuning the window and the command
+    line never load it, they ask the service; SRS is not linked to it and never needs it): the core
     clock offset (at most +300 MHz, the number typed above +150 MHz), the memory clock offset (at most +1000 MHz), the
     power limit (**never above factory**) and a core clock lock, with the same warnings, agreement and ways back as for
     AMD; the voltage / clock curve is only shown (`burner curve`). A yellow line on the tab and every warning say it is
     untested. Tested only against a stand-in for NVML and NVAPI; **if you have an NVIDIA card and try it, please
-    report what you see.** The searches, the fan, profiles and the start-up profile stay AMD-only in this version.
+    report what you see.** The searches, the fan, changing the curve, profiles (and with them the launch options), the
+    start-up profile, Save for LACT and a power limit above factory stay AMD-only in this version.
   - **NVIDIA CUDA toolkit (optional)** - SRS explains what it is for, asks once before the first
     CUDA run when its runtime compiler (NVRTC) is missing (Install / Not now / Don't ask again),
     and offers it any time under **Options -> NVIDIA CUDA toolkit for GPU tests...** or
@@ -434,7 +436,8 @@ Its root part is a small service, `srs-burnerd`, that the SRS Burner (GPU Tuning
 about the cards. It is the only part of SRS that ever changes a graphics card's settings, and it holds every
 safety limit: from 3.0 it changes an AMD card's **voltage offset, core clock offset, memory clock and
 power limit**, its **fan curve and zero RPM** (never while LACT or CoolerControl runs or is set to start), and can
-put it back to factory settings. The SRS Burner tab's **Try a setting** page and
+put it back to factory settings; and (untested: no NVIDIA card was ever used) an NVIDIA card's clock offsets, power
+limit and clock lock. The SRS Burner tab's **Try a setting** page and
 `sysreport-search burner apply / restore` (3.0) ask it for a change after a warning for every change; each
 user accepts the agreement once more for themselves (Unlock GPU tuning... or `burner agree`). It also
 holds the window's **tuning session**: it notes what the driver's table showed before the window's first change and,
@@ -476,10 +479,20 @@ as before. Details: `man 8 srs-burnerd` and the User Guide's SRS Burner chapter.
 (a stand-in for the amdgpu driver that records every write) and against Tux Burner's service on the same requests;
 it has not yet run as a real systemd service or written to a real card, so the first real use may show bugs -
 please report what you see, and which card it was. **NVIDIA cards (3.0):** the service also changes an NVIDIA card's
-clock offsets, power limit (never above factory) and clock lock through NVML, and reads its curve; on a PC with an
-NVIDIA card `--setup` adds a drop-in to the service's unit (the NVIDIA device files and one capability,
-`CAP_SYS_ADMIN`, which the NVIDIA driver asks for as its open kernel module's source reads - not yet checked on a real
-card). **Untested on any real NVIDIA card** - only against a stand-in library.
+clock offsets, power limit (never above factory) and clock lock through NVML, and reads its curve. On a PC with an
+NVIDIA card (only there) `--setup` adds a drop-in to the service's unit,
+`/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf`: the NVIDIA device files, and - only once the GPU
+tuning agreement is accepted - one capability, `CAP_SYS_ADMIN`, which the NVIDIA driver asks for before a change (as
+its open kernel module's source reads - not yet checked on a real card). **What that costs:** `CAP_SYS_ADMIN` is the
+widest of root's split-off powers. On an AMD-only PC the service has no capability at all; with it, the service is
+less tightly locked in (its other rules stay: no network, a read-only disk, the system call filter;
+`systemd-analyze security` 1.1 without the drop-in, 1.6 with it). The service drops it again at its start when it
+finds no NVIDIA card or no accepted agreement. To take it away: `sudo /usr/lib/srs/srs-burnerd --remove`, or delete
+the file and run `sudo systemctl daemon-reload && sudo systemctl try-restart srs-burnerd.service` (NVIDIA tuning then
+stops working); to keep the card read-only, do not accept the agreement. `--remove` and removing the package delete
+the drop-in. NVML is used only when it is the loaded NVIDIA driver's own (a root-owned file, the same driver version
+as the kernel module). **Untested on any real NVIDIA card** - only against a stand-in library; please report what
+you see.
 
 ## Command line
 
@@ -545,7 +558,7 @@ Tuning)** reads the card's files in `/sys`, asks SRS's GPU service `srs-burnerd`
 card itself (nor does `burner plan`). Its **Try a setting** page and `burner apply / restore` (3.0) send one change
 request to `srs-burnerd` only after your one-time agreement and the confirmed warning for that change (Cancel is
 the default everywhere); "Go back to LACT's settings" runs LACT's own command as you. `srs-burnerd` itself is the one
-part of SRS that changes a card's settings: only AMD cards, only inside the driver's range and its own limits, only
+part of SRS that changes a card's settings: AMD cards, and (untested) NVIDIA cards, only inside the driver's range and its own limits, only
 after the administrator accepted the agreement for it, never while LACT runs unless asked as a test. **IR Blaster**
 (2.5) sends infrared only when you press Send or Learn (the command line asks first); it writes only
 IR Remote's codes file, keeping a one-time `.before-srs` copy.
@@ -647,6 +660,8 @@ window page has two entries with the same Alt+letter.
 | `burner_card.c` | the OverDrive / hwmon / LACT reader shared by the window and srs-burnerd (3.0); never reads a card the kernel has powered down unless asked to wake it |
 | `srs_burnerd.c`, `burnerd_api.c`, `burnerd_req.c`, `burnerd_write.c`, `burnerd_session.c`, `burnerd_watch.c`, `srs-burnerd.socket`, `srs-burnerd.service.in` | srs-burnerd, SRS Burner's GPU service (3.0): socket server and allowed users, the agreement and limits files, `--set-limit`, the read answers, the strict request reader, the write path (one writer, identity check, write order, read-back, putting values back), the tuning session with its automatic return and "how it was", the reset watch (the kernel's device events); its systemd units |
 | `burner_plan.c` | the checks and the write order of a change (driver range, floor, ceiling, suggested cap, factory power limit, LACT gate), shared by srs-burnerd and `burner plan` (3.0) |
+| `burner_nvml.c`, `burner_nvplan.c`, `burnerd_nvidia.c` (and their `.h`) | NVIDIA cards (3.0, **untested on real cards**): NVML and NVAPI loaded at run time inside srs-burnerd only for an NVIDIA card it found itself, and used only when they are the loaded NVIDIA driver's own (a root-owned file, the same driver version as the kernel module); SRS's NVIDIA limits and write order (shared with `burner plan`); the NVIDIA change with its checks before every step, the clock lock record and the two ways back |
+| `tests/nvml_stub.c`, `tests/burnerd-nvidia-test.sh`, `tests/burnerd-nvidia-scenarios-test.sh`, `tests/burner-nvidia-gui-test.sh`, `tests/nvidia-test-lib.sh`, `tests/nvidia-maps.sh`, `tests/nvml_release_harness.c` | `make test-nvidia` (the two service tests are also in `make test-burnerd`): the NVIDIA path against a stand-in NVML / NVAPI that can also play a second card (`NVML_STUB_STATE2`) and follows scenarios written in C; what happens between two NVML calls of one change; the drop-in's two forms and its failure paths; the release build's way of finding NVML by name through a test link with a name of its own; the window's NVIDIA panel under Xvfb; checks that no real NVIDIA, CUDA or ZLUDA library was ever loaded. No NVIDIA card was used |
 | `tests/burnerd-test.sh`, `tests/burnerd_unit.c`, `tests/burnerd_fuzz.c`, `tests/burnerd_corpus/`, `tests/burnerd-client.py` | `make test-burnerd`: srs-burnerd's test build on a made-up `/sys` and a scratch socket as the normal user (refusals, setup / remove with a stand-in systemctl, socket activation, notify), the release build ignoring every test switch, the request reader's checks, a fuzz replay under ASan + UBSan; `make fuzz-burnerd` runs libFuzzer |
 | `tests/gpu-burn-json-test.sh`, `tests/kmsg_fixtures/` | `gpu-burn --json` / `--watch-kernel` on lavapipe, the fake GPU runtime and made-up kernel log lines (no GPU) |
 | `tests/gpu-tune-test.sh`, `tests/fake-srs-burnerd.py` | GPU Tuning against a made-up `/sys`, srs-burnerd's test build and a fake service for the odd answers (no GPU, no real service, nothing written), Xvfb GUI check; `make test-asan` runs its command-line part under AddressSanitizer + UBSan |
@@ -736,7 +751,9 @@ service `srs-burnerd` (3.0) is **based on** the service of **Tux Burner**
 (<https://github.com/eugenesflanagin-spec/tux-burner>, GPL-3.0-or-later, the author's own fork of PenguinBurner
 by jpietek): its socket rules, request rules and answer shape are ported to C, with the changes listed in CREDITS. SRS Burner's **Find a safe overclock**, **Find best efficiency** and **Find best VRAM speed** (3.0) run on the runner of Find a safe undervolt; the three searches themselves (the speed-drop rule, the pause at +500 MHz, the work-per-watt table, the bandwidth rule) and GPU Burnin's VRAM pattern load are SRS's own (Tux Burner has no AMD overclock or efficiency search). SRS Burner's **Find a safe undervolt** (3.0) is **based on** Tux Burner's
 Auto-UV ladder (`auto_uv/amd_sweep.py`, `run_ladder`), rewritten in C. Tux Burner is Copyright (C) 2026 Eugene
-Flanagin, a fork of PenguinBurner by jpietek, GPL-3.0-or-later. GPU Tuning reads the settings file of **LACT** by Ilya Zlobintsev (MIT,
+Flanagin, a fork of PenguinBurner by jpietek, GPL-3.0-or-later. The NVIDIA backend (3.0, untested on real cards) is SRS's own C
+code based on facts from Tux Burner's `gpu/backend.rs` and `gpu/nvapi.rs` (no code copied); NVML and NVAPI are parts of
+NVIDIA's driver, loaded at run time, not shipped. GPU Tuning reads the settings file of **LACT** by Ilya Zlobintsev (MIT,
 <https://github.com/ilya-zlobintsev/LACT>). `gpu-burn --watch-kernel`
 looks for the amdgpu driver's reset messages and NVIDIA's documented Xid lines. Details:
 [CREDITS.md](CREDITS.md).

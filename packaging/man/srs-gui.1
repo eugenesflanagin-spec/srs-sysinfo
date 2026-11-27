@@ -1,4 +1,4 @@
-.TH SRS-GUI 1 "2026-11-24" "srs-sysinfo 2.99.0" "User Commands"
+.TH SRS-GUI 1 "2026-11-27" "srs-sysinfo 2.99.0" "User Commands"
 .SH NAME
 srs-gui \- SRS system information viewer (GTK 3)
 .SH SYNOPSIS
@@ -163,9 +163,13 @@ changed a real card's fan. Other cards (RDNA 3 too) may have bugs \(em please re
 yellow line under the card's name says so, and every warning. Try a setting shows the core clock offset (at most +300
 MHz, the number typed above +150 MHz), the memory clock offset (at most +1000 MHz) and the power limit (never above
 factory), the NVIDIA limits, \fBLock the core clock...\fR / \fBRemove the lock...\fR and the read-only \fBVoltage /
-clock curve...\fR; the same warnings and ways back as for AMD cards. Everything goes through \fBsrs\-burnerd\fR(8) and
-NVIDIA's NVML, which only the service loads. The searches, the fan, profiles and the start-up profile are for AMD cards
-in this version. Please report what you see on a real NVIDIA card.
+clock curve...\fR (it needs the accepted GPU tuning agreement); the same warnings and ways back as for AMD cards
+(\fBGo back to how it was\fR leaves out a start power limit above factory and says so). The AMD-only line about the
+exact clock floor / ceiling and memory fast timings is not shown for an NVIDIA card. Every change goes through
+\fBsrs\-burnerd\fR(8) and NVIDIA's NVML: for tuning, the window never loads NVML itself, it asks the service (the Big
+Top's GPU tabs read an NVIDIA card through NVML themselves, read only). The searches, the fan, changing the curve,
+profiles (and with them the launch options), the start-up profile, \fBSave for LACT\fR and a power limit above factory
+are for AMD cards only in this version. Please report what you see on a real NVIDIA card.
 .SH OPTIONS
 .TP
 .BI \-\-gui\-open= PANEL
