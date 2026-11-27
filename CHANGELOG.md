@@ -902,6 +902,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     exits at once ends the session at once. SRS only shows the text and never edits Steam's or a launcher's files.
   - **Try a setting's Limits box** now sits below the settings: beside them the page made the window wider than
     1600 pixels (1734); now 1493.
+  - The GPU reading of the tray title and of Stress & Burnin skips a card the kernel has powered down (reading it
+    woke the card). A start-up profile is skipped, not turned off, while its card is marked `fan-staged`.
   - Tested on a made-up RX 9070 XT only (fan files as the driver shows them, a made-up LACT and CoolerControl, every
     write recorded; the launch line run by a shell); no real card's fan has been changed by SRS, and a real Steam was
     not tried. Other cards (RDNA 3 too) may have bugs - please report them. A curve LACT set that is outside SRS's
