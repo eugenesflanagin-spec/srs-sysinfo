@@ -540,7 +540,19 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         if (!be_fw_decode(t, raw, sizeof raw, ver, sizeof ver) && (strlen(raw) != 10 || strncmp(raw, "0x", 2) || strspn(ver, "0123456789.") != strlen(ver))) abort();
         r = be_debugfs_parse(t, "0000:03:00.0", &a, &b);
         if ((r != 0 && r != 1) || (a != 0 && a != 1) || (b != 0 && b != 1) || (!r && (a || b))) abort();
-        if (!be_dri_name_pci(t, pci, sizeof pci) && !bc_pci_ok(pci)) abort();
+        {   /* 3.0 phase 12 triple check: the debug folder's names, an I2C bus in a path, the text cleaner, the firmware date */
+            char drm[16], ad[48], *cl = strdup(t), fd[16];
+            const unsigned char *q;
+            int fr;
+            if (!be_dri_folder(t, drm, sizeof drm, pci, sizeof pci) && !(drm[0] ? (!strncmp(drm, "card", 4) || !strncmp(drm, "renderD", 7)) : bc_pci_ok(pci))) abort();
+            if (be_i2c_path(t, ad, sizeof ad) && strncmp(ad, "i2c-", 4)) abort();
+            if (!cl) abort();
+            be_clean_text(cl);
+            for (q = (const unsigned char *)cl; *q; q++) if (*q < 0x20 || *q == 0x7f || (q[0] == 0xc2 && q[1] >= 0x80 && q[1] < 0xa0)) abort();
+            free(cl);
+            fr = be_fw_date((time_t)(size >= 4 ? (long long)(data[0] | data[1] << 8 | data[2] << 16) * (data[3] + 1) : 0), 1795737600, fd, sizeof fd);
+            if (fr != BE_FW_BEFORE && fr != BE_FW_AFTER && fr != BE_FW_WINDOW && fr != BE_FW_NODATE) abort();
+        }
         ip[0] = size ? data[0] % 120 - 10 : 14; ip[1] = size > 1 ? data[1] % 3 : 0; ip[2] = size > 2 ? data[2] % 12 : 3;
         be_fw_name(ip, size > 3 ? data[3] << 8 | (size > 4 ? data[4] : 0) : 0x7550, size > 5 ? data[5] : 0xc0, fwn, sizeof fwn);
         if (fwn[0] && (strncmp(fwn, "amdgpu/smu_", 11) || strstr(fwn, "..") || strchr(fwn + 7, '/'))) abort();
@@ -555,7 +567,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         put_file("sys/class/hwmon/hwmon9/name", "fuzzchip\n", 9);
         put_file("sys/class/hwmon/hwmon9/temp1_label", size && data[0] & 1 ? "VRM\n" : (const char *)data, size && data[0] & 1 ? 4 : size);
         put_file("sys/class/hwmon/hwmon9/temp1_input", (const char *)data, size);
-        put_file("sys/kernel/debug/dri/0/name", (const char *)data, size);
+        put_file("sys/kernel/debug/dri/0/name", (const char *)data, size);   /* (never read since the phase 12 triple check) */
         put_file(".cache/srs/root/dri-debugfs.txt", (const char *)data, size);
         be_vrm_read(root, v);
         if (v->ncards < 0 || v->ncards > BE_MAXCARDS || v->nsens < 0 || v->nsens > BE_MAXSENS) abort();
@@ -563,12 +575,13 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             const be_card *c = &v->c[n];
             const char *f[3] = { c->fw_raw, c->fw_ver, c->fw_name };
             int j;
-            if (c->nbus < 0 || c->nbus > BE_MAXBUS || c->fw_after < -1 || c->fw_after > 1 || c->fact < BE_FACT_NONE || c->fact > BE_FACT_NOT_AMD) abort();
+            if (c->nbus < 0 || c->nbus > BE_MAXBUS || c->fw_after < -2 || c->fw_after > 2 || c->fact < BE_FACT_NONE || c->fact > BE_FACT_NOT_AMD) abort();
             for (j = 0; j < 3; j++) if (c->ip[j] < -1 || c->ip[j] > 99) abort();
             for (j = 0; j < 3; j++) { const char *q; for (q = f[j]; *q; q++) if ((unsigned char)*q < 0x20 || (unsigned char)*q == 0x7f) abort(); }
             if (!be_fact_text(c)) abort();
         }
         for (n = 0; n < v->nsens; n++) { const char *q; for (q = v->s[n].label; *q; q++) if ((unsigned char)*q < 0x20 || (unsigned char)*q == 0x7f) abort(); if (!be_label_vrm(v->s[n].label)) abort(); }
+        if (v->nskip < 0 || v->nskip > BE_MAXSENS) abort();
         be_clk_read(root, root, k);
         if (k->ncards < 0 || k->ncards > BE_MAXCARDS || k->debugfs < -1 || k->debugfs > 1) abort();
         for (n = 0; n < k->ncards; n++) if (k->c[n].has_min < -1 || k->c[n].has_min > 1 || k->c[n].has_minmax < -1 || k->c[n].has_minmax > 1) abort();

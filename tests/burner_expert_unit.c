@@ -1,7 +1,9 @@
 /* tests/burner_expert_unit.c - SRS Burner's expert pages (burner_expert.c), the pure parts alone: the firmware version,
- * the firmware file's name (and the kicker rule), the VRM label rule, the firmware date and the November 2025 line, srs-root's
- * list of the debug folder, the debug folder's name file, the made-up root only with SRS_TESTING=1, and the VRM warning's
- * text. No card, no file, no device.
+ * the firmware file's name (and the kicker rule), the VRM label rule, the firmware date against the November 2025 change
+ * (3.0 phase 12 triple check: the line is 2025-12-01, the day it was put back; the days in between, and a date no such file
+ * can have, give no before / after), srs-root's list of the debug folder, the debug folder's folder names, an I2C bus in a
+ * sysfs path, kernel text made safe (UTF-8, no C0 / C1 controls), the made-up root only with SRS_TESTING=1, and the VRM
+ * warning's text. No card, no file, no device.
  *
  *   tests/burner_expert_unit
  *
@@ -22,6 +24,7 @@ static int fails;
 int main(void)
 {
     char raw[24], ver[24], b[200], pci[16];
+
     int ip[3], a, m, i;
     const char *h, *t;
 
@@ -48,9 +51,22 @@ int main(void)
     CHECK(be_label_vrm("VRM") && be_label_vrm("VRM HS") && be_label_vrm("vrm east") && be_label_vrm("CPU VRM"), "labels with VRM, any case");
     CHECK(!be_label_vrm("VR MOS") && !be_label_vrm("CPU") && !be_label_vrm("") && !be_label_vrm(NULL) && !be_label_vrm("VR"), "other labels");
 
-    CHECK(be_fw_date(1763510399, b, sizeof b) == 0 && !strcmp(b, "2025-11-18"), "2025-11-18 23:59:59 UTC: before the change");
-    CHECK(be_fw_date(1763510400, b, sizeof b) == 1 && !strcmp(b, "2025-11-19"), "2025-11-19 00:00:00 UTC: on the day of the change");
-    CHECK(be_fw_date(1792627200, b, sizeof b) == 1 && !strcmp(b, "2026-10-22"), "2026-10-22: after");
+    {
+        time_t now = 1795737600;   /* 2026-11-27 */
+        CHECK(be_fw_date(1763510399, now, b, sizeof b) == BE_FW_BEFORE && !strcmp(b, "2025-11-18"), "2025-11-18 23:59:59 UTC: before the change");
+        CHECK(be_fw_date(1763510400, now, b, sizeof b) == BE_FW_WINDOW && !strcmp(b, "2025-11-19"), "2025-11-19 00:00:00 UTC (the change): not known - undone and put back later");
+        CHECK(be_fw_date(1764028800, now, b, sizeof b) == BE_FW_WINDOW && !strcmp(b, "2025-11-25"), "2025-11-25 (linux-firmware 20251125, the undo window): not known");
+        CHECK(be_fw_date(1764547199, now, b, sizeof b) == BE_FW_WINDOW && !strcmp(b, "2025-11-30"), "2025-11-30 23:59:59: still not known");
+        CHECK(be_fw_date(1764547200, now, b, sizeof b) == BE_FW_AFTER && !strcmp(b, "2025-12-01"), "2025-12-01 00:00:00 UTC (put back): after");
+        CHECK(be_fw_date(1792627200, now, b, sizeof b) == BE_FW_AFTER && !strcmp(b, "2026-10-22"), "2026-10-22: after");
+        CHECK(be_fw_date(0, now, b, sizeof b) == BE_FW_NODATE && !strcmp(b, "1970-01-01"), "the clock's zero (1970-01-01): no usable date");
+        CHECK(be_fw_date(1, now, b, sizeof b) == BE_FW_NODATE, "1970-01-01 00:00:01: no usable date");
+        CHECK(be_fw_date(1735689599, now, b, sizeof b) == BE_FW_NODATE && !strcmp(b, "2024-12-31"), "2024-12-31: before 2025, no usable date");
+        CHECK(be_fw_date(1735689600, now, b, sizeof b) == BE_FW_BEFORE && !strcmp(b, "2025-01-01"), "2025-01-01: a usable date, before");
+        CHECK(be_fw_date(4070908800, now, b, sizeof b) == BE_FW_NODATE && !strcmp(b, "2099-01-01"), "2099-01-01 (in the future): no usable date");
+        CHECK(be_fw_date(now + 86400, now, b, sizeof b) == BE_FW_AFTER && be_fw_date(now + 86401, now, b, sizeof b) == BE_FW_NODATE, "up to a day ahead of the clock: still usable");
+        CHECK(be_fw_date(-5, now, b, sizeof b) == BE_FW_NODATE, "a date before 1970: no usable date");
+    }
 
     CHECK(be_debugfs_parse("# x\n0000:03:00.0 amdgpu_soft_min_sclk\n0000:03:00.0 amdgpu_soft_min_max_sclk\n", "0000:03:00.0", &a, &m) == 1 && a == 1 && m == 1,
           "srs-root's list: both files");
@@ -62,9 +78,36 @@ int main(void)
           "a note line and another card: not looked at");
     CHECK(be_debugfs_parse("", "0000:03:00.0", &a, &m) == 0 && be_debugfs_parse(NULL, "0000:03:00.0", &a, &m) == 0, "empty or none");
 
-    CHECK(!be_dri_name_pci("amdgpu dev=0000:03:00.0 unique=0000:03:00.0\n", pci, sizeof pci) && !strcmp(pci, "0000:03:00.0"), "the debug folder's name file");
-    CHECK(be_dri_name_pci("amdgpu dev=03:00.0 unique=x", pci, sizeof pci) && !pci[0], "a short address: none");
-    CHECK(be_dri_name_pci("dev=", pci, sizeof pci) && be_dri_name_pci(NULL, pci, sizeof pci), "nothing after dev=");
+    {
+        char drm[16];
+        CHECK(!be_dri_folder("0", drm, sizeof drm, pci, sizeof pci) && !strcmp(drm, "card0") && !pci[0], "debug folder 0: card0 (its minor number)");
+        CHECK(!be_dri_folder("63", drm, sizeof drm, pci, sizeof pci) && !strcmp(drm, "card63"), "63: card63");
+        CHECK(be_dri_folder("64", drm, sizeof drm, pci, sizeof pci) && !drm[0], "64: neither (no primary or render minor)");
+        CHECK(!be_dri_folder("128", drm, sizeof drm, pci, sizeof pci) && !strcmp(drm, "renderD128"), "128: renderD128");
+        CHECK(be_dri_folder("192", drm, sizeof drm, pci, sizeof pci) && be_dri_folder("1000", drm, sizeof drm, pci, sizeof pci), "192, 1000: neither");
+        CHECK(!be_dri_folder("0000:03:00.0", drm, sizeof drm, pci, sizeof pci) && !strcmp(pci, "0000:03:00.0") && !drm[0], "a PCI address folder");
+        CHECK(be_dri_folder("zz:zz:zz.z", drm, sizeof drm, pci, sizeof pci) && be_dri_folder("`id`:11:11.1", drm, sizeof drm, pci, sizeof pci) &&
+              be_dri_folder("", drm, sizeof drm, pci, sizeof pci) && be_dri_folder(NULL, drm, sizeof drm, pci, sizeof pci) && be_dri_folder("-1", drm, sizeof drm, pci, sizeof pci),
+              "not hex, a command, empty, NULL, a sign: neither");
+    }
+    {
+        char ad[48];
+        CHECK(be_i2c_path("/sys/devices/pci0000:00/0000:00:14.0/i2c-0/0-0040/hwmon/hwmon9", ad, sizeof ad) && !strcmp(ad, "i2c-0"), "a chip under i2c-0: on an I2C bus");
+        CHECK(be_i2c_path("/sys/devices/pci0000:00/0000:00:01.1/0000:03:00.0/i2c-12/12-0020/hwmon/hwmon4", ad, sizeof ad) && !strcmp(ad, "i2c-12"), "under a card's i2c-12");
+        CHECK(!be_i2c_path("/sys/devices/platform/asus-ec-sensors/hwmon/hwmon7", ad, sizeof ad) && !ad[0], "a platform (EC) chip: not on I2C");
+        CHECK(!be_i2c_path("/sys/devices/platform/i2c-designware.0/hwmon/hwmon1", ad, sizeof ad) && !be_i2c_path("/sys/devices/x/i2c-/hwmon", ad, sizeof ad) &&
+              !be_i2c_path(NULL, ad, sizeof ad), "i2c-designware.0, i2c- alone, NULL: not an adapter folder");
+        CHECK(be_i2c_path("/x/i2c-3", ad, sizeof ad) && !strcmp(ad, "i2c-3"), "an adapter folder at the end");
+    }
+    {
+        char t1[64] = "VRM \x1b[31mred\x7f", t2[64] = "a\xc2\x9b" "b\xc2\x85" "c", t3[64] = "ok \xc3\xa9t\xc3\xa9", t4[64] = "bad \xff\xe9 \xed\xa0\x80 \xc0\xaf \xe2\x82";
+        be_clean_text(t1); be_clean_text(t2); be_clean_text(t3); be_clean_text(t4);
+        CHECK(!strcmp(t1, "VRM ?[31mred?"), "C0 controls and DEL: '?'");
+        CHECK(!strcmp(t2, "a?b?c"), "C1 controls (U+009B, U+0085): '?'");
+        CHECK(!strcmp(t3, "ok \xc3\xa9t\xc3\xa9"), "real UTF-8 (été) stays");
+        CHECK(!strcmp(t4, "bad ?? ??? ?? ??"), "not UTF-8 (stray bytes, a surrogate, overlong, cut short): '?' each");
+        be_clean_text(NULL);
+    }
 
     unsetenv("SRS_TESTING");
     setenv("SRS_TEST_SYSFS_ROOT", "/tmp/made-up", 1);

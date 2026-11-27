@@ -10,9 +10,13 @@
  *   - it asks nothing of SRS's GPU service (srs-burnerd) and has no write code of any kind. There is no VRM store.
  * It reads only: the kernel's files under /sys (drm, hwmon, DMI, PCI ids, the amdgpu IP list and firmware versions, the
  * NAMES of the I2C adapters the driver made - a sysfs text, the adapters themselves are never opened), the firmware files'
- * dates under /lib/firmware (stat only, never read), /proc/sys/kernel/osrelease, the names in the kernel's debug folder
- * (/sys/kernel/debug, root only: stat only) and the list srs-root left in the user's cache (~/.cache/srs/root/
- * dri-debugfs.txt, written by an earlier Run as root; this file never starts srs-root).
+ * dates under /lib/firmware (stat only, never read), /proc/sys/kernel/osrelease, /proc/stat (when this start of the PC
+ * was), the folder names in the kernel's debug folder (/sys/kernel/debug, root only; the two patch files stat only,
+ * nothing inside a folder is opened) and the list srs-root left in the user's cache (~/.cache/srs/root/dri-debugfs.txt and
+ * collected.txt, written by an earlier Run as root; plain files only, never through a link; this file never starts
+ * srs-root). A hwmon chip on an I2C bus (its folder lies under an i2c-N adapter) or on a graphics card is NOT read at all:
+ * reading its sensors would make its driver talk over the bus; only its folder names and its driver's name are noted.
+ * A card's sleep state is asked again just before its sensor readings.
  *
  * Tests: with SRS_TESTING=1, SRS_TEST_SYSFS_ROOT names a folder that stands for "/" (be_root); without SRS_TESTING=1 it
  * is ignored. tests/burner-expert-test.sh traces every program with strace to prove no /dev/i2c* is ever opened and no
@@ -67,15 +71,24 @@ int  be_fw_decode(const char *text, char *raw, size_t rn, char *ver, size_t vn);
 void be_fw_name(const int ip[3], unsigned device, unsigned revision, char *out, size_t n);
 /* is a hwmon label one of a voltage regulator's (contains "VRM", any case)? 1 = yes */
 int  be_label_vrm(const char *label);
-/* a file's change date -> "YYYY-MM-DD" (UTC) and whether it is on or after 2025-11-19, the day linux-firmware's commit
-   b8ee4087 changed smu_14_0_3.bin (1 = on or after, 0 = before) */
-int  be_fw_date(time_t mtime, char *out, size_t n);
+/* a file's change date -> "YYYY-MM-DD" (UTC), and where it lies against linux-firmware's change of smu_14_0_3.bin (commit
+   b8ee4087, 2025-11-19; undone and put back on 2025-12-01): BE_FW_AFTER = on or after 2025-12-01, BE_FW_BEFORE = before
+   2025-11-19, BE_FW_WINDOW = in between (its date cannot tell), BE_FW_NODATE = a date no such file can have (before 2025,
+   the clock's zero, more than a day after now): no before / after at all. now = time(NULL) (0 = not checked) */
+enum { BE_FW_BEFORE = 0, BE_FW_AFTER = 1, BE_FW_WINDOW = 2, BE_FW_NODATE = -2 };
+int  be_fw_date(time_t mtime, time_t now, char *out, size_t n);
+/* kernel text made safe to show: valid UTF-8, no control characters (C0, DEL, the C1 range U+0080..U+009F); each bad byte
+   or character becomes '?'. In place */
+void be_clean_text(char *s);
+/* does a sysfs path (made-up root stripped) pass through an I2C adapter's folder ("/i2c-4/")? 1 = yes, adapter = "i2c-4" */
+int  be_i2c_path(const char *path, char *adapter, size_t n);
 /* srs-root's list of the debug folder (dri-debugfs.txt): lines "PCI NAME" for the two files of fpsflow's debugfs.patch
    (amdgpu_soft_min_sclk, amdgpu_soft_min_max_sclk) and "PCI -" for an amdgpu card without them; '#' lines are notes.
    For pci: 1 = srs-root looked at that card (*min / *minmax = 1 when the file is there, else 0); 0 = not in the list */
 int  be_debugfs_parse(const char *text, const char *pci, int *min, int *minmax);
-/* the debug folder's "name" file ("amdgpu dev=0000:03:00.0 unique=0000:03:00.0") -> the PCI address; 0 = found */
-int  be_dri_name_pci(const char *text, char *pci, size_t n);
+/* a folder of the kernel's debug folder dri/: "0".."63" = drm "card<N>", "128".."191" = "renderD<N>" (drm gets it), or a
+   PCI address "0000:03:00.0" (pci gets it); 0 = one of them, -1 = neither */
+int  be_dri_folder(const char *name, char *drm, size_t dn, char *pci, size_t pn);
 
 /* ------------------------------------------------------------------ Power stages (VRM) */
 #define BE_MAXCARDS 8
@@ -97,7 +110,7 @@ typedef struct {
     char fw_name[64];             /* the firmware file amdgpu asks for ("amdgpu/smu_14_0_3.bin"), "" = not known */
     char fw_file[320];            /* where SRS found it (the kernel's search order), "" = not found */
     char fw_date[16];             /* that file's date, "" = not found */
-    int fw_after;                 /* 1 = dated on or after the November 2025 change, 0 = before, -1 = not known */
+    int fw_after;                 /* BE_FW_* of that date; -1 = no file found */
     int fact;                     /* BE_FACT_* */
     int nbus;                     /* the I2C adapters the driver made for its firmware ("AMDGPU SMU 0"): their NAMES only */
     char bus[BE_MAXBUS][48], bus_dev[BE_MAXBUS][16];
@@ -110,12 +123,22 @@ typedef struct {
     double value;                 /* in the unit below; the sensor's own reading */
     const char *unit;             /* "C", "RPM", "V", "A", "W" */
 } be_sensor;
+typedef struct {                  /* a hwmon chip on an I2C bus or on a graphics card: NOTHING of it is read */
+    char hwmon[16];               /* "hwmon9" */
+    char driver[40];              /* its driver's name (the "driver" link), "" = none */
+    char device[40];              /* its device folder ("0-0040"), "" = not known */
+    char adapter[48];             /* the I2C adapter it is on ("i2c-0"), "" = none */
+    int why;                      /* 1 = on an I2C bus, 2 = part of a graphics card */
+} be_skip;
 typedef struct {
     int ncards;
     be_card c[BE_MAXCARDS];
+    int rdna4;                    /* a card with the RDNA 4 facts (BE_FACT_RDNA4) is there */
     char board_vendor[80], board_name[96];   /* DMI, "" = not shown */
     int nsens;
     be_sensor s[BE_MAXSENS];      /* the motherboard's (and other non-GPU chips') sensors labelled VRM */
+    int nskip;
+    be_skip skip[BE_MAXSENS];     /* the chips left alone (on an I2C bus, on a graphics card) */
 } be_vrm;
 /* read everything the VRM page shows (root: be_root()). Never fails: what is not there stays empty */
 void be_vrm_read(const char *root, be_vrm *v);
@@ -173,6 +196,8 @@ void be_pwr_render(struct srs_out *o, const be_pwr *p);
 
 /* ------------------------------------------------------------------ JSON (the command line's --json) */
 void be_vrm_json(FILE *f, const be_vrm *v, int expert_on);
+/* "burner vrm --json" with the expert pages off: the warning (first member) and "error": "expert-pages-off" */
+void be_vrm_json_off(FILE *f);
 void be_clk_json(FILE *f, const be_clk *k);
 void be_pwr_json(FILE *f, const be_pwr *p);
 

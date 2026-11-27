@@ -6,8 +6,14 @@
 # srs-root's list in the made-up home. And BAIT: ROOT/dev/i2c-0, -4 and -5 as plain files that SRS must never open
 # (the tests trace every program with strace).
 #
-# Variants (environment): EX_FW=new|old|updates|custom|none  EX_DBG=closed|patched|stock|none  EX_ROOTDATA=0|1
-# EX_KICKER=1 (card0 is a 0x7551 rev c8 card: the "kicker" firmware file)  EX_BTIME=<this start of the PC, seconds; default now>
+# Variants (environment): EX_FW=new|old|updates|custom|none|window|epoch|future|y2024  EX_DBG=closed|patched|stock|many|none
+# EX_ROOTDATA=0|1  EX_KICKER=1 (card0 is a 0x7551 rev c8 card: the "kicker" firmware file)  EX_IP2=1 (card0 has the
+# firmware block 14.0.2: smu_14_0_2.bin)  EX_BTIME=<this start of the PC, seconds; default now>
+# 3.0 phase 12 triple check: EX_I2CHW=1 adds hwmon chips that must NOT be read - an mp2975 regulator controller on the
+# board's I2C bus (sys/devices/.../i2c-0/0-0040, labels "VRM temp" and "VRM vout", as reviewer 2 built it) and a chip on
+# card0's own I2C adapter (i2c-4/4-0020) - plus card0's own amdgpu hwmon in /sys/class/hwmon; EX_ODD=1 gives the board
+# a VRM sensor whose label is not UTF-8 and holds a C1 control byte (0x9b); EX_DBG=many has card0's debug folder under its
+# minor number, its render number and its PCI name, and two folders whose names are not addresses
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 ex_src=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -22,7 +28,7 @@ ex_fixture() {
     printf '0x1234\n' >"$D/subsystem_vendor"; printf '0x5678\n' >"$D/subsystem_device"
     printf 'DRIVER=amdgpu\nPCI_SLOT_NAME=0000:03:00.0\n' >"$D/uevent"; printf 'active\n' >"$D/power/runtime_status"
     printf '0x00685000\n' >"$D/fw_version/smc_fw_version"
-    printf '14\n' >"$D/ip_discovery/die/0/MP1/0/major"; printf '0\n' >"$D/ip_discovery/die/0/MP1/0/minor"; printf '3\n' >"$D/ip_discovery/die/0/MP1/0/revision"
+    printf '14\n' >"$D/ip_discovery/die/0/MP1/0/major"; printf '0\n' >"$D/ip_discovery/die/0/MP1/0/minor"; printf '%s\n' "$([ "${EX_IP2:-0}" = 1 ] && echo 2 || echo 3)" >"$D/ip_discovery/die/0/MP1/0/revision"
     cp "$F/gpu_metrics" "$F/pp_power_profile_mode" "$F/pp_dpm_sclk" "$F/pp_dpm_mclk" "$F/power_dpm_force_performance_level" "$D/"
     cp "$F"/hwmon/*/* "$D/hwmon/hwmon3/" 2>/dev/null
     printf 'AMDGPU SMU 0\n' >"$D/i2c-4/name"; printf 'AMDGPU SMU 1\n' >"$D/i2c-5/name"
@@ -59,8 +65,13 @@ ex_fixture() {
                  mkdir -p "$R/lib/firmware/updates/amdgpu"; printf 'X' >"$R/lib/firmware/updates/amdgpu/smu_14_0_3.bin"; touch -d '2025-06-20 10:00 UTC' "$R/lib/firmware/updates/amdgpu/smu_14_0_3.bin" ;;
         custom) mkdir -p "$R/opt/fw/amdgpu"; printf '/opt/fw\n' >"$R/sys/module/firmware_class/parameters/path"
                 printf 'X' >"$R/opt/fw/amdgpu/smu_14_0_3.bin.xz"; touch -d '2025-01-02 10:00 UTC' "$R/opt/fw/amdgpu/smu_14_0_3.bin.xz" ;;
+        window) printf 'X' >"$R/lib/firmware/amdgpu/smu_14_0_3.bin.zst"; touch -d '2025-11-25 08:00 UTC' "$R/lib/firmware/amdgpu/smu_14_0_3.bin.zst" ;;
+        epoch) printf 'X' >"$R/lib/firmware/amdgpu/smu_14_0_3.bin.zst"; touch -d '1970-01-01 00:00:00 UTC' "$R/lib/firmware/amdgpu/smu_14_0_3.bin.zst" ;;
+        future) printf 'X' >"$R/lib/firmware/amdgpu/smu_14_0_3.bin.zst"; touch -d '2099-01-01 00:00 UTC' "$R/lib/firmware/amdgpu/smu_14_0_3.bin.zst" ;;
+        y2024) printf 'X' >"$R/lib/firmware/amdgpu/smu_14_0_3.bin.zst"; touch -d '2024-06-01 00:00 UTC' "$R/lib/firmware/amdgpu/smu_14_0_3.bin.zst" ;;
         none) ;;
     esac
+    if [ "${EX_IP2:-0}" = 1 ]; then printf 'X' >"$R/lib/firmware/amdgpu/smu_14_0_2.bin.zst"; touch -d '2026-10-22 07:33 UTC' "$R/lib/firmware/amdgpu/smu_14_0_2.bin.zst"; fi
     if [ "${EX_KICKER:-0}" = 1 ]; then printf 'X' >"$R/lib/firmware/amdgpu/smu_14_0_3_kicker.bin.zst"; touch -d '2026-10-22 07:33 UTC' "$R/lib/firmware/amdgpu/smu_14_0_3_kicker.bin.zst"; fi
     printf 'X' >"$R/lib/firmware/amdgpu/smu_13_0_0.bin"; touch -d '2026-10-22 07:33 UTC' "$R/lib/firmware/amdgpu/smu_13_0_0.bin"
     # DMI and the motherboard's sensors
@@ -70,12 +81,37 @@ ex_fixture() {
     printf 'asusec\n' >"$P/name"; printf 'VRM\n' >"$P/temp1_label"; printf '45000\n' >"$P/temp1_input"
     printf 'CPU\n' >"$P/temp2_label"; printf '50000\n' >"$P/temp2_input"; printf 'VRM HS\n' >"$P/fan2_label"; printf '1200\n' >"$P/fan2_input"
     printf 'nvme\n' >"$R/sys/class/hwmon/hwmon8/name"; printf 'Composite\n' >"$R/sys/class/hwmon/hwmon8/temp1_label"; printf '33850\n' >"$R/sys/class/hwmon/hwmon8/temp1_input"
+    if [ "${EX_ODD:-0}" = 1 ]; then printf 'VRM \351tage\233\n' >"$P/in1_label"; printf '1100\n' >"$P/in1_input"; fi
+    if [ "${EX_I2CHW:-0}" = 1 ]; then
+        # an I2C regulator controller (never read: reading its sensors would make its driver talk over the bus)
+        I=$R/sys/devices/pci0000:00/0000:00:14.0/i2c-0/0-0040
+        mkdir -p "$I/hwmon/hwmon9" "$R/sys/bus/i2c/drivers/mp2975"
+        ln -s ../../../../../bus/i2c/drivers/mp2975 "$I/driver"; ln -s ../.. "$I/hwmon/hwmon9/device"
+        printf 'mp2975\n' >"$I/hwmon/hwmon9/name"; printf 'VRM temp\n' >"$I/hwmon/hwmon9/temp1_label"; printf '61000\n' >"$I/hwmon/hwmon9/temp1_input"
+        printf 'VRM vout\n' >"$I/hwmon/hwmon9/in1_label"; printf '1100\n' >"$I/hwmon/hwmon9/in1_input"
+        ln -s ../../devices/pci0000:00/0000:00:14.0/i2c-0/0-0040/hwmon/hwmon9 "$R/sys/class/hwmon/hwmon9"
+        # a chip on card0's own I2C adapter
+        I=$D/i2c-4/4-0020
+        mkdir -p "$I/hwmon/hwmon10" "$R/sys/bus/i2c/drivers/ir35217"
+        ln -s ../../../../../../bus/i2c/drivers/ir35217 "$I/driver"; ln -s ../.. "$I/hwmon/hwmon10/device"
+        printf 'ir35217\n' >"$I/hwmon/hwmon10/name"; printf 'VRM gfx\n' >"$I/hwmon/hwmon10/temp1_label"; printf '55000\n' >"$I/hwmon/hwmon10/temp1_input"
+        ln -s ../../devices/pci0000:00/0000:00:01.1/0000:03:00.0/i2c-4/4-0020/hwmon/hwmon10 "$R/sys/class/hwmon/hwmon10"
+        # card0's own sensors in /sys/class/hwmon (the card's part: not listed, not read here)
+        printf 'amdgpu\n' >"$D/hwmon/hwmon3/name"
+        ln -s ../../devices/pci0000:00/0000:00:01.1/0000:03:00.0/hwmon/hwmon3 "$R/sys/class/hwmon/hwmon3"
+    fi
     # the kernel's debug folder
     case ${EX_DBG:-closed} in
         closed) mkdir -p "$R/sys/kernel/debug/dri/0"; chmod 000 "$R/sys/kernel/debug" ;;
         patched) mkdir -p "$R/sys/kernel/debug/dri/0" "$R/sys/kernel/debug/dri/0000:03:00.0"; printf 'amdgpu dev=0000:03:00.0 unique=0000:03:00.0\n' >"$R/sys/kernel/debug/dri/0/name"
                  : >"$R/sys/kernel/debug/dri/0/amdgpu_firmware_info"; : >"$R/sys/kernel/debug/dri/0/amdgpu_soft_min_sclk"; : >"$R/sys/kernel/debug/dri/0/amdgpu_soft_min_max_sclk"; chmod 000 "$R/sys/kernel/debug/dri/0/amdgpu_soft_min_sclk" "$R/sys/kernel/debug/dri/0/amdgpu_soft_min_max_sclk" ;;
         stock) mkdir -p "$R/sys/kernel/debug/dri/0"; printf 'amdgpu dev=0000:03:00.0 unique=0000:03:00.0\n' >"$R/sys/kernel/debug/dri/0/name"; : >"$R/sys/kernel/debug/dri/0/amdgpu_firmware_info" ;;
+        many) for N in 0 128 0000:03:00.0 'zz:zz:zz.z' '`id`:11:11.1'; do
+                  mkdir -p "$R/sys/kernel/debug/dri/$N"; printf 'amdgpu dev=0000:03:00.0 unique=0000:03:00.0\n' >"$R/sys/kernel/debug/dri/$N/name"
+                  : >"$R/sys/kernel/debug/dri/$N/amdgpu_firmware_info"; : >"$R/sys/kernel/debug/dri/$N/amdgpu_soft_min_sclk"; : >"$R/sys/kernel/debug/dri/$N/amdgpu_soft_min_max_sclk"
+                  chmod 000 "$R/sys/kernel/debug/dri/$N/name" "$R/sys/kernel/debug/dri/$N/amdgpu_soft_min_sclk" "$R/sys/kernel/debug/dri/$N/amdgpu_soft_min_max_sclk"
+              done
+              mkdir -p "$R/sys/class/drm/renderD128"; ln -s ../../../devices/pci0000:00/0000:00:01.1/0000:03:00.0 "$R/sys/class/drm/renderD128/device" ;;
         none) ;;
     esac
     rm -rf "$H/.cache/srs/root"

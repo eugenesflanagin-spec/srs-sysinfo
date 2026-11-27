@@ -216,6 +216,13 @@ static int is_asleep(const char *dev)
 static int cards_scan(const char *root, bc_card *out, int max, int wake, int deep);
 int bc_cards(const char *root, bc_card *out, int max, int wake) { return cards_scan(root, out, max, wake, 1); }
 int bc_cards_ids(const char *root, bc_card *out, int max) { return cards_scan(root, out, max, 0, 0); }
+int bc_card_asleep(const char *root, const char *card)
+{
+    char dev[400];
+    if (!card || !card[0] || strchr(card, '/') || strstr(card, "..")) return 1;
+    devdir(root ? root : "", card, dev, sizeof dev);
+    return is_asleep(dev);
+}
 
 /* 3.0 phase 10 triple check: one card by its PCI address, its ids and sleep state only - no sensor, no OverDrive table,
    nothing of any other card beyond its ids (the live strip reads the selected card alone; its sensors with bc_live) */

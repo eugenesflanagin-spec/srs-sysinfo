@@ -45,7 +45,7 @@ static const int tabs[] = { 230, 900 };
 /* ------------------------------------------------------------------ Power stages (VRM) */
 void be_vrm_render(srs_out *o, const be_vrm *v)
 {
-    char b[1200];
+    char b[2400];
     int i, k;
     so_tabs(o, tabs, 2);
     so_head(o, "Power stages (VRM) - detection only");
@@ -70,6 +70,8 @@ void be_vrm_render(srs_out *o, const be_vrm *v)
             if (c->fw_ver[0]) snprintf(b, sizeof b, "%s (%s)", c->fw_ver, c->fw_raw); else snprintf(b, sizeof b, "not shown by the driver");
             so_kv(o, "Running firmware", C_VALUE, b);
             if (!c->fw_name[0]) snprintf(b, sizeof b, "not known (the firmware block's version is not shown)");
+            else if (c->fw_file[0] && c->fw_after == BE_FW_NODATE)
+                snprintf(b, sizeof b, "%s - found at %s, dated %s (a date no such file can have: no usable date)", c->fw_name, c->fw_file, c->fw_date);
             else if (c->fw_file[0]) snprintf(b, sizeof b, "%s - found at %s, dated %s", c->fw_name, c->fw_file, c->fw_date);
             else snprintf(b, sizeof b, "%s - not found under /lib/firmware", c->fw_name);
             so_kv(o, "Firmware file", C_VALUE, b);
@@ -91,21 +93,43 @@ void be_vrm_render(srs_out *o, const be_vrm *v)
         }
         so_kv(o, "Regulator controller", C_GRAY, "not known to SRS (finding out would mean asking the chip, which SRS never does)");
         if (c->fact == BE_FACT_RDNA4) {
+            /* 3.0 phase 12 triple check: the verdict claims no more than its sources - the threshold is the day the change
+               was put back (2025-12-01), a date in between or one no such file can have gives no before / after, 14.0.2
+               has its own words (its update was not separately confirmed), and the running firmware's version is named
+               but cannot decide it (SRS knows no checked version number for the change) */
             static const char caveat[] = " A file's date is when it was packaged or copied, not how old the firmware inside it is, "
                                          "and the copy the kernel loaded at start-up may be another one (for example from the "
                                          "initramfs). SRS cannot confirm it without asking the chip, which it never does.";
-            if (c->fw_after == 1)
-                snprintf(b, sizeof b, "On this card generation the GPU firmware has closed the path to the regulator chips since late 2025. "
-                                      "Your firmware file is dated %s, after that change, which suggests that the firmware on this "
-                                      "system has the change too: then no program can reach the regulator chips through this card's "
-                                      "driver.%s", c->fw_date, caveat);
-            else if (c->fw_after == 0)
-                snprintf(b, sizeof b, "Your firmware file is dated %s, before the November 2025 change. SRS does not test whether the "
-                                      "path is open - that would mean talking to the chips - and it never does.%s", c->fw_date, caveat);
+            char run[240], what[300];
+            int is2 = c->ip[2] == 2;
+            if (c->fw_ver[0]) snprintf(run, sizeof run, " The running firmware is %s; SRS knows no checked version number for the change, "
+                                                         "so that number cannot settle it.", c->fw_ver);
+            else run[0] = 0;
+            if (is2) snprintf(what, sizeof what, "For this firmware block (14.0.2) linux-firmware updated the file in the same batch as the RX "
+                                                 "9070 series' change of November 2025 (put back on 2025-12-01), but that it closes the path to "
+                                                 "the regulator chips was not separately confirmed.");
+            else snprintf(what, sizeof what, "On RX 9070 series cards (firmware block 14.0.3), linux-firmware's change of November 2025 (put "
+                                             "back on 2025-12-01) is reported to close the path to the regulator chips.");
+            if (c->fw_after == BE_FW_AFTER)
+                snprintf(b, sizeof b, "%s Your firmware file is dated %s, after that, which suggests that the firmware on this system has "
+                                      "the %s too%s%s%s", what, c->fw_date, is2 ? "update" : "change",
+                         is2 ? "; whether it closes the path on this card is not confirmed." : ": then no program can reach the regulator "
+                                                                                                "chips through this card's driver.", run, caveat);
+            else if (c->fw_after == BE_FW_BEFORE)
+                snprintf(b, sizeof b, "%s Your firmware file is dated %s, before it. SRS does not test whether the path is open - that would "
+                                      "mean talking to the chips - and it never does.%s%s", what, c->fw_date, run, caveat);
+            else if (c->fw_after == BE_FW_WINDOW)
+                snprintf(b, sizeof b, "%s Your firmware file is dated %s, between the change (2025-11-19) and the day it was put back after "
+                                      "being undone (2025-12-01), so its date does not tell whether it has the change. SRS does not test "
+                                      "it - that would mean talking to the chips - and it never does.%s%s", what, c->fw_date, run, caveat);
+            else if (c->fw_after == BE_FW_NODATE)
+                snprintf(b, sizeof b, "%s Your firmware file's date (%s) is one no such file can have (before 2025, or later than today), so "
+                                      "SRS cannot tell from it whether this system has the %s.%s SRS cannot confirm it without asking the "
+                                      "chip, which it never does.", what, c->fw_date, is2 ? "update" : "change", run);
             else
-                snprintf(b, sizeof b, "SRS could not find the firmware file to date it. On firmware from late 2025 on, the path to the "
-                                      "regulator chips is closed. SRS cannot confirm which firmware runs without asking the chip, which "
-                                      "it never does.");
+                snprintf(b, sizeof b, "%s SRS could not find the firmware file to date it, so it cannot say whether this system's firmware "
+                                      "has the %s.%s SRS cannot confirm which firmware runs without asking the chip, which it never does.",
+                         what, is2 ? "update" : "change", run);
             para(o, C_ORANGE, 0, "In plain words:", b);
         }
         para(o, C_GRAY, 0, "What is known:", be_fact_text(c));
@@ -117,6 +141,20 @@ void be_vrm_render(srs_out *o, const be_vrm *v)
     so_kv(o, "Board", C_VALUE, b);
     if (!v->nsens) so_kv(o, "VRM sensors", C_GRAY, "none of this PC's sensors is labelled VRM (on many boards they need an extra "
                                                    "driver, such as asus-ec-sensors on many ASUS boards)");
+    if (v->nskip) {   /* on an I2C bus or on a graphics card: nothing of them was read */
+        size_t l = 0;
+        b[0] = 0;
+        for (i = 0; i < v->nskip && l < sizeof b - 120; i++) {
+            const be_skip *k2 = &v->skip[i];
+            l += (size_t)snprintf(b + l, sizeof b - l, "%s%s (%s, %s%s)", i ? ", " : "", k2->driver[0] ? k2->driver : "a chip", k2->hwmon,
+                                  k2->why == 1 ? "on an I2C bus" : "on a graphics card", k2->adapter[0] ? (k2->why == 1 ? ": " : "") : "");
+            if (k2->why == 1 && k2->adapter[0] && l < sizeof b) { l--; l += (size_t)snprintf(b + l, sizeof b - l, "%s)", k2->adapter); }
+        }
+        if (l < sizeof b)
+            snprintf(b + l, sizeof b - l, " - this page reads nothing of %s: reading %s sensors would make %s talk over the bus %s on",
+                     v->nskip > 1 ? "them" : "it", v->nskip > 1 ? "their" : "its", v->nskip > 1 ? "their drivers" : "its driver", v->nskip > 1 ? "they are" : "it is");
+        so_kv(o, "Not read", C_GRAY, b);
+    }
     for (i = 0; i < v->nsens; i++) {
         const be_sensor *s = &v->s[i];
         snprintf(b, sizeof b, !strcmp(s->unit, "RPM") ? "%.0f %s (%s, read only)" : !strcmp(s->unit, "C") ? "%.1f %s (%s, read only)" :
@@ -137,9 +175,13 @@ void be_vrm_render(srs_out *o, const be_vrm *v)
                             "limits step in. Thermal protection still works - the card still slows down when it gets too hot - but the "
                             "power and current limits no longer protect the card, its power cables and connectors, or the power "
                             "supply.");
-    para(o, C_DEF, 0, NULL, "SRS does not offer this. The risk of permanent damage is high, current GPU firmware has closed the path, "
-                            "and a mistake cannot always be undone. SRS contains no code that writes to a regulator, and keeps no "
-                            "regulator settings anywhere.");
+    if (v->rdna4)   /* only with a card the RDNA 4 facts are about, and only as reported */
+        para(o, C_DEF, 0, NULL, "SRS does not offer this. The risk of permanent damage is high, a mistake cannot always be undone, and on "
+                                "RX 9070 series cards firmware from late 2025 on is reported to have closed the path. SRS contains no code "
+                                "that writes to a regulator, and keeps no regulator settings anywhere.");
+    else
+        para(o, C_DEF, 0, NULL, "SRS does not offer this. The risk of permanent damage is high, and a mistake cannot always be undone. SRS "
+                                "contains no code that writes to a regulator, and keeps no regulator settings anywhere.");
 }
 
 /* ------------------------------------------------------------------ Exact clock floor / ceiling */
@@ -186,8 +228,8 @@ void be_clk_render(srs_out *o, const be_clk *k)
     else if (!amd) so_kv(o, "Graphics cards", C_GRAY, "no AMD card: nothing to look for");
     so_par(o);
     if (unknown) para(o, C_DEF, 0, "Not known?", "the kernel's debug folder can be read only by root. Run as root (in the menu, one "
-                                               "password) lets SRS look once; it lists only these two file names and reads nothing else "
-                                               "there. This page never asks for root itself.");
+                                               "password) lets SRS look once. For this page it only notes whether these two files are "
+                                               "there; it never opens them. This page never asks for root itself.");
     so_note(o, "The two names are those of fpsflow's debugfs.patch (gitlab.com/fpsflow/power_limit_removal, commit 508533d, as "
                "read in November 2026); they were not checked against a running patched kernel.");
 }

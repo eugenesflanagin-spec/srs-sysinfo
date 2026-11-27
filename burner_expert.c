@@ -2,9 +2,12 @@
  * details. READ ONLY - see burner_expert.h for what this file never does (no /dev/i2c*, no I2C or SMBus, no module
  * load, no program start, no write, never wakes a card, nothing asked of srs-burnerd).
  *
- * Every file is opened with open(O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC) and read once; a path is always ROOT plus
- * a fixed name under /sys, /proc/sys, /lib/firmware or the user's cache, never a device file. The firmware files are
- * only stat()ed, never read.
+ * Every file is looked at with lstat() first and opened only when it is a plain file (never a symbolic link, a device, a
+ * FIFO), then with open(O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC | O_NOFOLLOW) and checked again (fstat: the same plain
+ * file), and read once; a path is always ROOT plus a fixed name under /sys, /proc or the user's cache, never a device
+ * file (3.0 phase 12 triple check: a link planted in ~/.cache/srs/root could point at /dev/i2c-N). The firmware files
+ * are only stat()ed, never read (they may be links: linux-firmware ships some as links). Every text kept from the kernel
+ * is made valid UTF-8 with no control characters (C0, DEL, C1): be_clean_text.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "burner_expert.h"
@@ -109,19 +112,77 @@ const char *be_root(void)
 /* ------------------------------------------------------------------ small readers */
 /* a small file, whole (malloc, NUL-terminated); NULL = missing or unreadable. Never a device: O_NONBLOCK, and only a
    regular file (sysfs and procfs files are regular files) */
+/* a plain file only: lstat first (no link, no device, no FIFO), O_NOFOLLOW, and fstat says it is the same plain file */
+static int open_plain(const char *path)
+{
+    struct stat ls, st;
+    int fd;
+    if (lstat(path, &ls) || !S_ISREG(ls.st_mode)) return -1;
+    if ((fd = open(path, O_RDONLY | O_CLOEXEC | O_NOCTTY | O_NONBLOCK | O_NOFOLLOW)) < 0) return -1;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_dev != ls.st_dev || st.st_ino != ls.st_ino) { close(fd); return -1; }
+    return fd;
+}
+
 static char *slurp(const char *path, size_t max)
 {
-    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOCTTY | O_NONBLOCK);
-    struct stat st;
+    int fd = open_plain(path);
     char *b;
     ssize_t r;
     size_t got = 0;
     if (fd < 0) return NULL;
-    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || !(b = malloc(max + 1))) { close(fd); return NULL; }
+    if (!(b = malloc(max + 1))) { close(fd); return NULL; }
     while (got < max && (r = read(fd, b + got, max - got)) > 0) got += (size_t)r;
     close(fd);
     b[got] = 0;
     return b;
+}
+
+/* the length of the UTF-8 character at s (1-4), 0 = not a valid one (overlong, a surrogate, past U+10FFFF, cut short) */
+static int u8len(const unsigned char *s)
+{
+    if (s[0] < 0x80) return 1;
+    if (s[0] >= 0xc2 && s[0] <= 0xdf) return (s[1] & 0xc0) == 0x80 ? 2 : 0;
+    if (s[0] >= 0xe0 && s[0] <= 0xef) {
+        if ((s[1] & 0xc0) != 0x80 || (s[2] & 0xc0) != 0x80) return 0;
+        if (s[0] == 0xe0 && s[1] < 0xa0) return 0;   /* overlong */
+        if (s[0] == 0xed && s[1] >= 0xa0) return 0;  /* a surrogate */
+        return 3;
+    }
+    if (s[0] >= 0xf0 && s[0] <= 0xf4) {
+        if ((s[1] & 0xc0) != 0x80 || (s[2] & 0xc0) != 0x80 || (s[3] & 0xc0) != 0x80) return 0;
+        if (s[0] == 0xf0 && s[1] < 0x90) return 0;
+        if (s[0] == 0xf4 && s[1] >= 0x90) return 0;
+        return 4;
+    }
+    return 0;
+}
+
+void be_clean_text(char *s)
+{
+    unsigned char *r = (unsigned char *)s, *w = (unsigned char *)s;
+    if (!s) return;
+    while (*r) {
+        int l = u8len(r);
+        if (l == 1 && (*r < 0x20 || *r == 0x7f)) { *w++ = '?'; r++; }                   /* C0 controls, DEL */
+        else if (!l) { *w++ = '?'; r++; }                                                /* not UTF-8 */
+        else if (l == 2 && r[0] == 0xc2 && r[1] < 0xa0) { *w++ = '?'; r += 2; }        /* C1 controls U+0080..U+009F */
+        else { memmove(w, r, (size_t)l); w += l; r += l; }
+    }
+    *w = 0;
+}
+
+/* src into out (n bytes), cut at a character's start, never inside one */
+static void copy_text(char *out, size_t n, const char *src)
+{
+    size_t l;
+    if (!n) return;
+    l = strlen(src);
+    if (l >= n) {
+        l = n - 1;
+        while (l && ((unsigned char)src[l] & 0xc0) == 0x80) l--;   /* src[l] is not a continuation byte: cut before it */
+    }
+    memcpy(out, src, l);
+    out[l] = 0;
 }
 
 static int line_of(const char *path, char *out, size_t n)
@@ -133,9 +194,8 @@ static int line_of(const char *path, char *out, size_t n)
     e = p + strcspn(p, "\r\n");
     while (e > p && (e[-1] == ' ' || e[-1] == '\t')) e--;
     *e = 0;
-    /* printable only: a name or label from a driver could hold anything */
-    for (e = p; *e; e++) if ((unsigned char)*e < 0x20 || (unsigned char)*e == 0x7f) *e = '?';
-    snprintf(out, n, "%s", p);
+    be_clean_text(p);   /* a name or label from a driver could hold anything */
+    copy_text(out, n, p);
     free(b);
     return 1;
 }
@@ -201,13 +261,58 @@ static long long days_civil(int y, int m, int d)
     return era * 146097 + doe - 719468;
 }
 
-int be_fw_date(time_t mtime, char *out, size_t n)
+int be_fw_date(time_t mtime, time_t now, char *out, size_t n)
 {
     struct tm tm;
+    long long t = (long long)mtime;
     if (n) out[0] = 0;
-    if (!gmtime_r(&mtime, &tm)) return -1;
+    if (!gmtime_r(&mtime, &tm)) return BE_FW_NODATE;
     snprintf(out, n, "%04d-%02d-%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
-    return (long long)mtime >= days_civil(2025, 11, 19) * 86400LL ? 1 : 0;
+    /* a date no such file can have (before 2025, the clock's zero, later than a day from now): no before / after */
+    if (t < days_civil(2025, 1, 1) * 86400LL || (now > 0 && t > (long long)now + 86400)) return BE_FW_NODATE;
+    if (t >= days_civil(2025, 12, 1) * 86400LL) return BE_FW_AFTER;     /* on or after the day the change was put back */
+    if (t >= days_civil(2025, 11, 19) * 86400LL) return BE_FW_WINDOW;   /* changed, undone and put back in between: not known */
+    return BE_FW_BEFORE;
+}
+
+int be_i2c_path(const char *path, char *adapter, size_t n)
+{
+    const char *p = path;
+    if (n) adapter[0] = 0;
+    if (!path) return 0;
+    while ((p = strstr(p, "/i2c-"))) {
+        const char *q = p + 5;
+        size_t l;
+        if (isdigit((unsigned char)*q)) {
+            while (isdigit((unsigned char)*q)) q++;
+            if (*q == '/' || !*q) {
+                l = (size_t)(q - p - 1);
+                if (n) snprintf(adapter, n, "%.*s", (int)(l < 40 ? l : 40), p + 1);
+                return 1;
+            }
+        }
+        p += 5;
+    }
+    return 0;
+}
+
+int be_dri_folder(const char *name, char *drm, size_t dn, char *pci, size_t pn)
+{
+    char *end;
+    long v;
+    if (dn) drm[0] = 0;
+    if (pn) pci[0] = 0;
+    if (!name || !*name) return -1;
+    if (strspn(name, "0123456789") == strlen(name) && strlen(name) <= 3) {
+        errno = 0;
+        v = strtol(name, &end, 10);
+        if (errno || *end) return -1;
+        if (v >= 0 && v < 64) { snprintf(drm, dn, "card%ld", v); return 0; }          /* a primary node's minor number */
+        if (v >= 128 && v < 192) { snprintf(drm, dn, "renderD%ld", v); return 0; }    /* a render node's */
+        return -1;
+    }
+    if (strlen(name) == 12 && bc_pci_ok(name)) { snprintf(pci, pn, "%s", name); return 0; }
+    return -1;
 }
 
 /* is s (up to its first blank) a PCI address 0000:03:00.0 */
@@ -248,15 +353,6 @@ int be_debugfs_parse(const char *text, const char *pci, int *min, int *minmax)
     return seen;
 }
 
-int be_dri_name_pci(const char *text, char *pci, size_t n)
-{
-    const char *p;
-    if (n) pci[0] = 0;
-    if (!text) return -1;
-    for (p = text; (p = strstr(p, "dev=")); p += 4)
-        if (pci_word(p + 4, pci, n)) return 0;
-    return -1;
-}
 
 /* ------------------------------------------------------------------ the fact table */
 /* chip families by PCI device id (AMD): public device ids of the kernel's amdgpu driver and the PCI ids list */
@@ -283,12 +379,13 @@ const char *be_fact_text(const be_card *c)
     switch (c->fact) {
     case BE_FACT_RDNA4:
         return "Cards of this generation (RDNA 4) reach their regulator chips only through the GPU's own firmware: the "
-               "driver passes each I2C message to the firmware, which drives the wires. The firmware files smu_14_0_3.bin "
-               "and smu_14_0_2.bin were changed in November 2025 (linux-firmware commits b8ee4087 and 4a2eda3f, in the "
-               "packages from 20251125 on) so that the firmware no longer passes this traffic on. It was reported as a "
-               "bug (the amdgpu bug tracker, issue 4735), undone, and put back on 2025-12-01 with the words \"it turns out "
-               "this was intended behavior\". The report and the commits name smu_14_0_3.bin (RX 9070 series cards); "
-               "smu_14_0_2.bin got the same update, which was not separately confirmed. fpsflow's public notes for RDNA 4 "
+               "driver passes each I2C message to the firmware, which drives the wires. The firmware file smu_14_0_3.bin "
+               "(RX 9070 series cards) was changed in November 2025 (linux-firmware commit b8ee4087, in the packages from "
+               "20251125 on) so that the firmware no longer passes this traffic on. It was reported as a bug (the amdgpu "
+               "bug tracker, issue 4735), undone, and put back on 2025-12-01 with the words \"it turns out this was "
+               "intended behavior\". smu_14_0_2.bin was updated in the same batch (commit 4a2eda3f), but that it closes the "
+               "path too was not separately confirmed. SRS knows no checked firmware version number at which the change "
+               "came, so the running firmware's version cannot settle it either. fpsflow's public notes for RDNA 4 "
                "expect MPS MP2868A regulator controllers on these cards and say that a small number of board designs use "
                "other controllers, without naming them. Which controller YOUR card has is not known to SRS: finding out "
                "would mean asking the chip over I2C, which SRS never does.";
@@ -336,7 +433,7 @@ static void fw_find(const char *root, be_card *c)
             snprintf(p, sizeof p, "%s/%s%s", dirs[d], c->fw_name, suf[s]);
             if (!stat(p, &st) && S_ISREG(st.st_mode)) {
                 snprintf(c->fw_file, sizeof c->fw_file, "%s", p + strlen(root));
-                c->fw_after = be_fw_date(st.st_mtime, c->fw_date, sizeof c->fw_date);
+                c->fw_after = be_fw_date(st.st_mtime, time(NULL), c->fw_date, sizeof c->fw_date);
                 return;
             }
         }
@@ -384,11 +481,9 @@ static int metrics_of(const char *root, const char *card, gt_metrics *m, unsigne
     char p[400];
     int fd;
     ssize_t r;
-    struct stat st;
     snprintf(p, sizeof p, "%s/sys/class/drm/%s/device/gpu_metrics", root, card);
     memset(m, 0, sizeof *m);
-    if ((fd = open(p, O_RDONLY | O_CLOEXEC | O_NOCTTY | O_NONBLOCK)) < 0) return -1;
-    if (fstat(fd, &st) || !S_ISREG(st.st_mode)) { close(fd); return -1; }
+    if ((fd = open_plain(p)) < 0) return -1;
     r = read(fd, buf, bn);
     close(fd);
     if (r <= 0) return -1;
@@ -404,17 +499,69 @@ static int sens_cmp(const void *a, const void *b)
     return r ? r : strcmp(x->label, y->label);
 }
 
+/* is the hwmon chip at path (its folder, resolved) on an I2C bus or part of a graphics card? Then NOTHING inside its folder
+   is read - a reading would make its driver talk over that bus (an I2C or PMBus driver may even write the chip's page
+   register): only the folder names and its driver's name (the "driver" link) are noted. 1 = left alone */
+static int chip_alone(const char *root, const char *rroot, const be_vrm *v, const char *hw, be_skip *sk)
+{
+    char p[700], rp[PATH_MAX], cp[PATH_MAX], drv[PATH_MAX], ad[48] = "";
+    const char *rel;
+    size_t rl = strlen(rroot);
+    int i, why = 0;
+    ssize_t n;
+    snprintf(p, sizeof p, "%s/sys/class/hwmon/%s", root, hw);
+    if (!realpath(p, rp)) return 1;   /* cannot tell where it is: leave it alone */
+    rel = rl && !strncmp(rp, rroot, rl) ? rp + rl : rp;
+    if (be_i2c_path(rel, ad, sizeof ad)) why = 1;
+    memset(sk, 0, sizeof *sk);
+    for (i = 0; !why && i < v->ncards; i++) {
+        size_t l;
+        snprintf(p, sizeof p, "%s/sys/class/drm/%s/device", root, v->c[i].card);
+        if (!realpath(p, cp)) continue;
+        l = strlen(cp);
+        if (!strncmp(rp, cp, l) && rp[l] == '/') {
+            if (!strncmp(rp + l, "/hwmon/", 7) && !strchr(rp + l + 7, '/')) return 1;   /* the card's own sensors: the card's part above */
+            why = 2;
+        }
+    }
+    if (!why) return 0;
+    snprintf(sk->hwmon, sizeof sk->hwmon, "%s", hw);
+    snprintf(sk->adapter, sizeof sk->adapter, "%s", ad);
+    sk->why = why;
+    {   /* the device folder's name: the hwmon folder's parent's parent (.../0-0040/hwmon/hwmon9) */
+        char t[PATH_MAX], *a;
+        snprintf(t, sizeof t, "%s", rp);
+        if ((a = strrchr(t, '/'))) { *a = 0; if ((a = strrchr(t, '/')) && !strcmp(a, "/hwmon")) { *a = 0; if ((a = strrchr(t, '/'))) copy_text(sk->device, sizeof sk->device, a + 1); } }
+    }
+    snprintf(p, sizeof p, "%s/sys/class/hwmon/%s/device/driver", root, hw);
+    if ((n = readlink(p, drv, sizeof drv - 1)) > 0) {
+        drv[n] = 0;
+        copy_text(sk->driver, sizeof sk->driver, strrchr(drv, '/') ? strrchr(drv, '/') + 1 : drv);
+    }
+    be_clean_text(sk->driver);
+    be_clean_text(sk->device);
+    return 1;
+}
+
 static void vrm_sensors(const char *root, be_vrm *v)
 {
     static const struct { const char *kind, *unit; double div; } K[] = {
         { "temp", "C", 1000 }, { "fan", "RPM", 1 }, { "in", "V", 1000 }, { "curr", "A", 1000 }, { "power", "W", 1000000 } };
-    char dir[300], p[700], chip[40], lb[64];
+    char dir[300], p[700], chip[40], lb[64], rroot[PATH_MAX] = "";
     DIR *d, *h;
     struct dirent *e, *f;
     snprintf(dir, sizeof dir, "%s/sys/class/hwmon", root);
+    if (root[0] && !realpath(root, rroot)) rroot[0] = 0;
     if (!(d = opendir(dir))) return;
     while ((e = readdir(d)) && v->nsens < BE_MAXSENS) {
         if (strncmp(e->d_name, "hwmon", 5) || strlen(e->d_name) > 12) continue;
+        {   /* 3.0 phase 12 triple check: an I2C-attached chip (or one on a graphics card) first, before any of its files */
+            be_skip sk;
+            if (chip_alone(root, rroot, v, e->d_name, &sk)) {
+                if (sk.hwmon[0] && v->nskip < BE_MAXSENS) v->skip[v->nskip++] = sk;
+                continue;
+            }
+        }
         snprintf(p, sizeof p, "%s/%s/name", dir, e->d_name);
         if (!line_of(p, chip, sizeof chip)) continue;
         /* the graphics cards' own sensors are the cards' part above */
@@ -438,8 +585,8 @@ static void vrm_sensors(const char *root, be_vrm *v)
             if (!long_of(p, &val)) continue;
             {
                 be_sensor *s = &v->s[v->nsens++];
-                snprintf(s->chip, sizeof s->chip, "%s", chip);
-                snprintf(s->label, sizeof s->label, "%s", lb);
+                copy_text(s->chip, sizeof s->chip, chip);
+                copy_text(s->label, sizeof s->label, lb);
                 snprintf(s->kind, sizeof s->kind, "%s", K[k].kind);
                 s->value = (double)val / K[k].div;
                 s->unit = K[k].unit;
@@ -449,6 +596,11 @@ static void vrm_sensors(const char *root, be_vrm *v)
     }
     closedir(d);
     qsort(v->s, (size_t)v->nsens, sizeof v->s[0], sens_cmp);   /* a stable order: chip, kind, label */
+    {   /* and the chips left alone, by folder number */
+        int a, b;
+        for (a = 1; a < v->nskip; a++)
+            for (b = a; b > 0 && atoi(v->skip[b - 1].hwmon + 5) > atoi(v->skip[b].hwmon + 5); b--) { be_skip t = v->skip[b]; v->skip[b] = v->skip[b - 1]; v->skip[b - 1] = t; }
+    }
 }
 
 void be_vrm_read(const char *root, be_vrm *v)
@@ -494,6 +646,13 @@ void be_vrm_read(const char *root, be_vrm *v)
             be_fw_name(c->ip, c->device, c->revision, c->fw_name, sizeof c->fw_name);
             fw_find(root, c);
             buses_of(root, c);
+            if (bc_card_asleep(root, c->card)) {   /* asleep since the list was made: its readings are not read, the rest is dropped */
+                c->asleep = 1;
+                c->ip[0] = c->ip[1] = c->ip[2] = -1;
+                c->fw_raw[0] = c->fw_ver[0] = c->fw_name[0] = c->fw_file[0] = c->fw_date[0] = 0;
+                c->fw_after = -1;
+                c->nbus = 0;
+            }
             if (!c->asleep) {
                 gt_metrics m;
                 unsigned char buf[4096];
@@ -509,6 +668,7 @@ void be_vrm_read(const char *root, be_vrm *v)
             }
         }
         c->fact = fact_of(c);
+        if (c->fact == BE_FACT_RDNA4) v->rdna4 = 1;
     }
     snprintf(p, sizeof p, "%s/sys/class/dmi/id/board_vendor", root);
     line_of(p, v->board_vendor, sizeof v->board_vendor);
@@ -545,10 +705,16 @@ void be_clk_read(const char *root, const char *home, be_clk *k)
         struct dirent *e;
         k->debugfs = 1;
         while ((e = readdir(d))) {
-            char pci[16] = "", nm[300];
-            if (e->d_name[0] == '.' || strlen(e->d_name) > 40) continue;
-            snprintf(p, sizeof p, "%s/%s/name", dbg, e->d_name);
-            if (!line_of(p, nm, sizeof nm) || be_dri_name_pci(nm, pci, sizeof pci)) pci_word(e->d_name, pci, sizeof pci);
+            /* the folder's own name says which card it is: a minor number (0 = card0, 128 = renderD128) through
+               /sys/class/drm, or a PCI address. Nothing inside it is opened (3.0 phase 12 triple check: not even its
+               "name" file); the two files are only stat()ed */
+            char pci[16] = "", drm[16] = "", rp[PATH_MAX];
+            if (e->d_name[0] == '.' || strlen(e->d_name) > 40 || be_dri_folder(e->d_name, drm, sizeof drm, pci, sizeof pci)) continue;
+            if (drm[0]) {
+                const char *b;
+                snprintf(p, sizeof p, "%s/sys/class/drm/%s/device", root, drm);
+                if (!realpath(p, rp) || !(b = strrchr(rp, '/')) || !pci_word(b + 1, pci, sizeof pci)) continue;
+            }
             if (!pci[0]) continue;
             for (i = 0; i < k->ncards; i++) {
                 be_clk_card *c = &k->c[i];
@@ -575,7 +741,7 @@ void be_clk_read(const char *root, const char *home, be_clk *k)
         line_of(p, k->rootdata_date, sizeof k->rootdata_date);
         /* older than this start of the PC (/proc/stat btime)? A kernel installed since then may differ */
         snprintf(p, sizeof p, "%s/.cache/srs/root/dri-debugfs.txt", home);
-        if (!stat(p, &st)) {
+        if (!lstat(p, &st) && S_ISREG(st.st_mode)) {
             snprintf(dbg, sizeof dbg, "%s/proc/stat", root);
             if ((stt = slurp(dbg, 65536))) {
                 const char *bt = strstr(stt, "\nbtime ");
@@ -620,7 +786,8 @@ static void starred(const char *path, char *out, size_t n, int word)
                 s[strcspn(s, "*: \t")] = 0;
             }
             for (q = s; *q; q++) if ((unsigned char)*q < 0x20 || (unsigned char)*q == 0x7f) *q = ' ';
-            snprintf(out, n, "%s", s);
+            be_clean_text(s);
+            copy_text(out, n, s);
             break;
         }
         *e = save;
@@ -647,6 +814,7 @@ void be_pwr_read(const char *root, be_pwr *pw)
         c->throttle = c->indep_throttle = -1;
         for (k = 0; k < 2; k++) c->p_cap[k] = c->p_def[k] = c->p_min[k] = c->p_max[k] = c->p_now[k] = -1;
         if (!c->amd || c->asleep) continue;   /* never woken; NVIDIA / Intel: not in this version */
+        if (bc_card_asleep(root, c->card)) { c->asleep = 1; continue; }   /* asleep since the list was made: not read */
         c->read = 1;
         dev_dir(root, c->card, dev, sizeof dev);
         snprintf(p, sizeof p, "%s/hwmon", dev);
@@ -676,6 +844,17 @@ void be_pwr_read(const char *root, be_pwr *pw)
                 snprintf(p, sizeof p, "%s/temp%d_emergency", hw, k); c->t_emerg[t] = num_div(p, 1000);
                 c->ntemp++;
             }
+        }
+        if (bc_card_asleep(root, c->card)) {   /* asleep in the meantime: the rest is not read (what was read is dropped) */
+            be_pwr_card keep = *c;
+            memset(c, 0, sizeof *c);
+            memcpy(c->card, keep.card, sizeof c->card);
+            memcpy(c->pci, keep.pci, sizeof c->pci);
+            c->amd = 1;
+            c->asleep = 1;
+            c->throttle = c->indep_throttle = -1;
+            for (k = 0; k < 2; k++) c->p_cap[k] = c->p_def[k] = c->p_min[k] = c->p_max[k] = c->p_now[k] = -1;
+            continue;
         }
         snprintf(p, sizeof p, "%s/power_dpm_force_performance_level", dev);
         line_of(p, c->perf_level, sizeof c->perf_level);
@@ -718,19 +897,31 @@ static void js(FILE *f, const char *s)
 }
 static void jnum(FILE *f, double v) { if (v < 0) fputs("null", f); else fprintf(f, "%.3f", v); }
 
+/* {"warning":"<the whole warning>" - the object's first member */
+static void json_warn(FILE *f)
+{
+    char b[8192];
+    const char *h, *t;
+    size_t o = 0;
+    int i;
+    fputs("{\"warning\":", f);
+    o += (size_t)snprintf(b + o, sizeof b - o, "%s. %s.", BE_WARN_TITLE, BE_WARN_HEAD);
+    for (i = 0; (t = be_warn_par(i, &h)) && o < sizeof b; i++) o += (size_t)snprintf(b + o, sizeof b - o, " %s %s", h, t);
+    if (o < sizeof b) snprintf(b + o, sizeof b - o, " %s", BE_WARN_LAST);
+    js(f, b);
+}
+
+void be_vrm_json_off(FILE *f)
+{
+    json_warn(f);
+    fputs(",\"page\":\"vrm\",\"expert_pages\":false,\"error\":\"expert-pages-off\",\"message\":\"The expert GPU pages are off, so nothing "
+          "is shown. Turn them on with: sysreport-search burner expert on\"}\n", f);
+}
+
 void be_vrm_json(FILE *f, const be_vrm *v, int expert_on)
 {
     int i, k;
-    fputs("{\"warning\":", f);
-    {
-        char b[8192];
-        const char *h, *t;
-        size_t o = 0;
-        o += (size_t)snprintf(b + o, sizeof b - o, "%s. %s.", BE_WARN_TITLE, BE_WARN_HEAD);
-        for (i = 0; (t = be_warn_par(i, &h)) && o < sizeof b; i++) o += (size_t)snprintf(b + o, sizeof b - o, " %s %s", h, t);
-        if (o < sizeof b) snprintf(b + o, sizeof b - o, " %s", BE_WARN_LAST);
-        js(f, b);
-    }
+    json_warn(f);
     fprintf(f, ",\"page\":\"vrm\",\"expert_pages\":%s,\"read_only\":true,\"i2c_traffic\":\"none\",\"cards\":[", expert_on ? "true" : "false");
     for (i = 0; i < v->ncards; i++) {
         const be_card *c = &v->c[i];
@@ -745,7 +936,10 @@ void be_vrm_json(FILE *f, const be_vrm *v, int expert_on)
         fputs(",\"firmware_file\":", f); if (c->fw_name[0]) js(f, c->fw_name); else fputs("null", f);
         fputs(",\"firmware_found\":", f); if (c->fw_file[0]) js(f, c->fw_file); else fputs("null", f);
         fputs(",\"firmware_date\":", f); if (c->fw_date[0]) js(f, c->fw_date); else fputs("null", f);
-        fprintf(f, ",\"firmware_after_nov_2025\":%s", c->fw_after == 1 ? "true" : c->fw_after == 0 ? "false" : "null");
+        /* true: dated on or after 2025-12-01; false: before 2025-11-19; null: not found, between the two (not known), or a date no
+           such file can have (before 2025, the clock's zero, in the future: firmware_date_usable false) */
+        fprintf(f, ",\"firmware_after_nov_2025\":%s,\"firmware_date_usable\":%s", c->fw_after == BE_FW_AFTER ? "true" : c->fw_after == BE_FW_BEFORE ? "false" : "null",
+                c->fw_after == BE_FW_NODATE ? "false" : c->fw_date[0] ? "true" : "null");
         fprintf(f, ",\"facts\":\"%s\",\"fact_text\":", c->fact == BE_FACT_RDNA4 ? "rdna4" : c->fact == BE_FACT_RDNA4_KICKER ? "rdna4-kicker" : c->fact == BE_FACT_ASLEEP ? "asleep" :
                 c->fact == BE_FACT_NOT_AMD ? "not-amd" : "none");
         js(f, be_fact_text(c));
@@ -765,6 +959,14 @@ void be_vrm_json(FILE *f, const be_vrm *v, int expert_on)
         fprintf(f, "%s{\"chip\":", i ? "," : ""); js(f, v->s[i].chip);
         fputs(",\"label\":", f); js(f, v->s[i].label);
         fprintf(f, ",\"kind\":\"%s\",\"value\":%.3f,\"unit\":\"%s\"}", v->s[i].kind, v->s[i].value, v->s[i].unit);
+    }
+    fputs("],\"not_read\":[", f);   /* chips on an I2C bus or on a graphics card: nothing of them is read */
+    for (i = 0; i < v->nskip; i++) {
+        fprintf(f, "%s{\"hwmon\":", i ? "," : ""); js(f, v->skip[i].hwmon);
+        fputs(",\"driver\":", f); if (v->skip[i].driver[0]) js(f, v->skip[i].driver); else fputs("null", f);
+        fputs(",\"device\":", f); if (v->skip[i].device[0]) js(f, v->skip[i].device); else fputs("null", f);
+        fputs(",\"bus\":", f); if (v->skip[i].adapter[0]) js(f, v->skip[i].adapter); else fputs("null", f);
+        fprintf(f, ",\"why\":\"%s\"}", v->skip[i].why == 1 ? "on an I2C bus" : "part of a graphics card");
     }
     fputs("]}}\n", f);
 }
