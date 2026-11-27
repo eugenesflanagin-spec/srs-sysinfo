@@ -137,6 +137,7 @@ gui() {
     done
     wait "$GPID" 2>/dev/null; GPID=
     grep -q "script: end\|script: quit\|script: done" "$TMP/gui-$tag.log" 2>/dev/null || { bad "$tag: the script did not finish"; tail -20 "$TMP/gui-$tag.out"; tail -20 "$TMP/gui-$tag.log"; }
+    srs_glib_check "$TMP/gui-$tag.out" "$tag" || fail=1   # (3.0 phase 12 triple check: tests/private-bus.sh)
     leakcheck "after the window ($tag)"
 }
 sect() { awk -v n="$2" '/^> /{k++} k==n' "$1"; }

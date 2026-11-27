@@ -148,6 +148,7 @@ gui() {
     env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d "${var}_SCRIPT=$TMP/script-$tag" "${var}_LOG=$TMP/gui-$tag.log" \
         timeout 180 nice -n 19 ${GUIWRAP:-} "$GUI" --gui-new --gui-open=gputune >"$TMP/gui-$tag.out" 2>&1
     grep -q "script: end\|script: quit\|script: done" "$TMP/gui-$tag.log" 2>/dev/null || { bad "$tag: the script did not finish"; tail -20 "$TMP/gui-$tag.out"; tail -20 "$TMP/gui-$tag.log"; }
+    srs_glib_check "$TMP/gui-$tag.out" "$tag" || fail=1   # (3.0 phase 12 triple check: tests/private-bus.sh)
     leakcheck "after the window ($tag)"
 }
 sect() { awk -v n="$2" '/^> /{k++} k==n' "$1"; }

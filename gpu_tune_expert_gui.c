@@ -10,9 +10,16 @@
  * the content stays hidden and the warning is shown first. OK draws the content. Closing the warning any other way
  * (Escape, the window's close button, the window going away) does NOT show the page: the tab goes back to the page it
  * was on before (or to Try a setting). It is never remembered and has no "don't show again". No other page shows it.
+ * Its one button, OK, is NOT the default and stays greyed for the first 2 seconds ("OK (in 2 s)"), and it never takes the
+ * keyboard focus by itself: a key that is held down, or pressed by accident (Enter, Space), cannot close the warning
+ * unread (3.0 phase 12 triple check).
  *
- * Tests only (SRS_TESTING=1 with a made-up /sys, SRS_TEST_SYSFS_ROOT): SRS_TEST_EXPERT_SCRIPT=FILE drives the row, the
- * pages and the dialogs, SRS_TEST_EXPERT_LOG=FILE gets what they show (tests/burner-expert-gui-test.sh).
+ * The setting is re-read from SRSDEF.ini when the tab comes on screen, on every page switch to an expert page, before the
+ * VRM page is drawn, and when the file changes: "burner expert off" in a terminal hides the row in a window that is open.
+ *
+ * Tests only (SRS_TESTING=1 with a made-up /sys, SRS_TEST_SYSFS_ROOT - absolute, as be_root takes it):
+ * SRS_TEST_EXPERT_SCRIPT=FILE drives the row, the pages and the dialogs, SRS_TEST_EXPERT_LOG=FILE gets what they show
+ * (tests/burner-expert-gui-test.sh).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "gpu_tune_gui.h"
@@ -51,13 +58,43 @@ static GPtrArray *g_ex;               /* every live set of expert pages */
 static GPtrArray *g_tracked;          /* widgets shown only while the expert pages are on (the menu entry) */
 static int g_warn_n;                  /* warnings shown so far (the tests count them) */
 static GtkWidget *g_dlg;              /* the dialog open now: the warning, or the Show expert GPU pages question */
+static gint64 g_dlg_t0;               /* when the warning appeared (the tests measure the OK delay) */
 static FILE *g_tlog;
+static GFileMonitor *g_mon;           /* SRSDEF.ini: "burner expert off" in a terminal is noticed by an open window */
 static void script_start(ex *E);
+static void show_rows(void);
 
 int gtune_expert_on(void)
 {
     if (g_on < 0) g_on = gtune_expert_get(NULL, 0) == BE_EXPERT_VERSION;
     return g_on;
+}
+
+/* read the setting again (the command line may have changed it); a change shows or hides the row at once */
+static int expert_refresh(void)
+{
+    int now = gtune_expert_get(NULL, 0) == BE_EXPERT_VERSION;
+    if (now != g_on) {
+        g_on = now;
+        if (g_tlog) { fprintf(g_tlog, "setting: read again, the expert pages are %s now\n", now ? "on" : "off"); fflush(g_tlog); }
+        show_rows();
+    }
+    return g_on;
+}
+static void on_ini_changed(GFileMonitor *m, GFile *f, GFile *o, GFileMonitorEvent ev, gpointer d)
+{
+    (void)m; (void)f; (void)o; (void)ev; (void)d;
+    expert_refresh();
+}
+static void watch_ini(void)
+{
+    char path[1100];
+    GFile *f;
+    if (g_mon) return;
+    f = g_file_new_for_path(gtune_ini_path(path, sizeof path));
+    g_mon = g_file_monitor_file(f, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
+    g_object_unref(f);
+    if (g_mon) g_signal_connect(g_mon, "changed", G_CALLBACK(on_ini_changed), NULL);
 }
 
 /* ------------------------------------------------------------------ SRS text into a text view */
@@ -76,7 +113,11 @@ static void x_text(srs_out *o, int c, int bold, int mono, const char *s)
         if (bold) g_object_set(t, "weight", PANGO_WEIGHT_BOLD, NULL);
         if (mono) g_object_set(t, "family", "monospace", NULL);
     }
-    gtk_text_buffer_insert_with_tags(g->b, &g->end, s, -1, t, NULL);
+    {   /* kernel text (a DMI name, a sensor label) may hold bytes that are not UTF-8: GTK would drop the piece */
+        char *v = g_utf8_make_valid(s, -1);
+        gtk_text_buffer_insert_with_tags(g->b, &g->end, v, -1, t, NULL);
+        g_free(v);
+    }
 }
 static void x_tab(srs_out *o) { gx *g = o->ctx; gtk_text_buffer_insert(g->b, &g->end, "\t", -1); }
 static void x_par(srs_out *o) { gx *g = o->ctx; gtk_text_buffer_insert(g->b, &g->end, "\n", -1); }
@@ -154,19 +195,62 @@ static GtkWidget *wlabel(const char *markup, int wrap)
     return l;
 }
 
+/* OK is greyed for the first WARN_OK_DELAY_S seconds and says so; then it can be pressed. Never the default, never focused
+   by SRS: a key held down or pressed by accident cannot close the warning unread */
+#define WARN_OK_DELAY_S 2
+typedef struct { GtkWidget *ok; int left; guint id; } okwait;
+static void ok_label(okwait *w)
+{
+    char b[40];
+    if (w->left > 0) snprintf(b, sizeof b, "_OK (in %d s)", w->left); else snprintf(b, sizeof b, "_OK");
+    gtk_button_set_label(GTK_BUTTON(w->ok), b);
+    gtk_button_set_use_underline(GTK_BUTTON(w->ok), TRUE);
+}
+static gboolean ok_tick(gpointer d)
+{
+    okwait *w = d;
+    if (--w->left > 0) { ok_label(w); return G_SOURCE_CONTINUE; }
+    w->left = 0;
+    w->id = 0;
+    ok_label(w);
+    gtk_widget_set_sensitive(w->ok, TRUE);   /* (the focus stays where it is: OK never takes it by itself) */
+    if (g_tlog) { fprintf(g_tlog, "warning: OK can be pressed now (%lld ms after the warning appeared)\n", (long long)((g_get_monotonic_time() - g_dlg_t0) / 1000)); fflush(g_tlog); }
+    return G_SOURCE_REMOVE;
+}
+static void ok_gone(GtkWidget *d, gpointer p)
+{
+    okwait *w = p;
+    (void)d;
+    if (w->id) g_source_remove(w->id);
+    g_free(w);
+}
+
 /* GTK_RESPONSE_OK only when OK was pressed */
 static int warn_run(ex *E)
 {
-    GtkWidget *top = gtk_widget_get_toplevel(E->stack), *d, *ca, *hb, *icon, *vb, *sw, *pb, *ok, *l;
+    GtkWidget *top = gtk_widget_get_toplevel(E->stack), *d, *dp, *ca, *hb, *icon, *vb, *sw, *pb, *ok, *l;
     const char *h, *t;
     char *mk;
-    int i, r;
+    int i, r, dw = 860, dh = 700, minh = 420;
+    okwait *w;
     d = gtk_dialog_new();
     gtk_window_set_title(GTK_WINDOW(d), BE_WARN_TITLE);
     if (GTK_IS_WINDOW(top)) gtk_window_set_transient_for(GTK_WINDOW(d), GTK_WINDOW(top));
     gtk_window_set_modal(GTK_WINDOW(d), TRUE);
     gtk_window_set_destroy_with_parent(GTK_WINDOW(d), TRUE);
-    gtk_window_set_default_size(GTK_WINDOW(d), 860, 700);
+    {   /* a small screen: the dialog fits, its text scrolls, OK stays reachable */
+        GdkDisplay *dsp = gtk_widget_get_display(GTK_IS_WINDOW(top) ? top : d);
+        GdkMonitor *mo = dsp ? (GTK_IS_WINDOW(top) && gtk_widget_get_window(top) ? gdk_display_get_monitor_at_window(dsp, gtk_widget_get_window(top))
+                                                                              : gdk_display_get_primary_monitor(dsp)) : NULL;
+        GdkRectangle wa;
+        if (!mo && dsp && gdk_display_get_n_monitors(dsp) > 0) mo = gdk_display_get_monitor(dsp, 0);
+        if (mo) {
+            gdk_monitor_get_workarea(mo, &wa);
+            if (wa.width > 0 && wa.width - 40 < dw) dw = MAX(wa.width - 40, 320);
+            if (wa.height > 0 && wa.height - 60 < dh) { dh = MAX(wa.height - 60, 300); minh = MAX(dh - 420, 80); }   /* (the rest: about 400 px) */
+        }
+    }
+    gtk_window_set_default_size(GTK_WINDOW(d), dw, dh);
     gtk_widget_set_name(d, "srs-vrm-warning");
     ca = gtk_dialog_get_content_area(GTK_DIALOG(d));
     gtk_container_set_border_width(GTK_CONTAINER(ca), 18);
@@ -184,7 +268,7 @@ static int warn_run(ex *E)
     gtk_box_pack_start(GTK_BOX(ca), hb, FALSE, FALSE, 0);
     sw = gtk_scrolled_window_new(NULL, NULL);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sw), 420);
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sw), minh);
     gtk_widget_set_margin_top(sw, 12);
     pb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
     gtk_container_set_border_width(GTK_CONTAINER(pb), 6);
@@ -198,17 +282,27 @@ static int warn_run(ex *E)
     g_free(mk);
     gtk_container_add(GTK_CONTAINER(sw), pb);
     gtk_box_pack_start(GTK_BOX(ca), sw, TRUE, TRUE, 0);
-    ok = gtk_dialog_add_button(GTK_DIALOG(d), "_OK", GTK_RESPONSE_OK);   /* the ONLY button */
+    ok = gtk_dialog_add_button(GTK_DIALOG(d), "_OK", GTK_RESPONSE_OK);   /* the ONLY button: not the default, greyed at first */
     gtk_widget_set_size_request(ok, 140, -1);
-    gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
+    gtk_widget_set_can_default(ok, FALSE);
+    gtk_widget_set_sensitive(ok, FALSE);
+    w = g_new0(okwait, 1);
+    w->ok = ok;
+    w->left = WARN_OK_DELAY_S;
+    ok_label(w);
+    g_signal_connect(d, "destroy", G_CALLBACK(ok_gone), w);
     gtk_widget_show_all(d);
-    gtk_widget_grab_focus(ok);
+    gtk_window_set_focus(GTK_WINDOW(d), NULL);
+    g_dlg_t0 = g_get_monotonic_time();
+    w->id = g_timeout_add(1000, ok_tick, w);
     g_warn_n++;
     if (g_tlog) { fprintf(g_tlog, "warning: shown (%d)\n", g_warn_n); fflush(g_tlog); }
     g_dlg = d;
+    dp = d;
+    g_object_add_weak_pointer(G_OBJECT(d), (gpointer *)&dp);
     r = gtk_dialog_run(GTK_DIALOG(d));
     if (g_dlg == d) g_dlg = NULL;
-    if (r != GTK_RESPONSE_NONE) gtk_widget_destroy(d);   /* (NONE: it was destroyed with its window already) */
+    if (dp) { g_object_remove_weak_pointer(G_OBJECT(dp), (gpointer *)&dp); gtk_widget_destroy(dp); }   /* (gone: destroyed with its window) */
     if (g_tlog) { fprintf(g_tlog, "warning: answered %s\n", r == GTK_RESPONSE_OK ? "OK" : "without OK (closed)"); fflush(g_tlog); }
     return r;
 }
@@ -229,7 +323,10 @@ static gboolean warn_idle(gpointer d)
     r = warn_run(E);
     E->pending = 0;
     if (E->dead) { g_free(E); return G_SOURCE_REMOVE; }
-    if (r == GTK_RESPONSE_OK && gtk_widget_get_mapped(E->page[XP_VRM])) {
+    if (r == GTK_RESPONSE_OK && gtk_widget_get_mapped(E->page[XP_VRM]) && !expert_refresh()) {
+        /* turned off meanwhile (here or in a terminal): nothing is drawn; show_rows has left the page */
+        if (gtk_widget_get_mapped(E->page[XP_VRM])) gtk_stack_set_visible_child_name(GTK_STACK(E->stack), "tune");
+    } else if (r == GTK_RESPONSE_OK && gtk_widget_get_mapped(E->page[XP_VRM])) {
         E->ack = 1;
         fill(E, XP_VRM);
         gtk_widget_hide(E->vrm_veil);
@@ -264,7 +361,11 @@ static void page_map(GtkWidget *w, gpointer d)
 {
     ex *E = d;
     int i;
-    for (i = XP_CLK; i < XP_N; i++) if (E->page[i] == w) fill(E, i);
+    if (!expert_refresh()) return;   /* off: on_child sends the tab back to Try a setting; nothing is read */
+    for (i = XP_CLK; i < XP_N; i++) if (E->page[i] == w) {
+        fill(E, i);
+        if (g_tlog) { fprintf(g_tlog, "page: %s read and drawn\n", xp_name[i]); fflush(g_tlog); }
+    }
 }
 static void page_unmap(GtkWidget *w, gpointer d)
 {
@@ -291,7 +392,7 @@ static void on_child(GObject *o, GParamSpec *ps, gpointer d)
     const char *n = gtk_stack_get_visible_child_name(GTK_STACK(E->stack));
     (void)o; (void)ps;
     if (!n) return;
-    if (is_xp(n) >= 0 && !gtune_expert_on()) {   /* off: the expert pages cannot be reached at all */
+    if (is_xp(n) >= 0 && !expert_refresh()) {   /* off: the expert pages cannot be reached at all */
         gtk_stack_set_visible_child_name(GTK_STACK(E->stack), "tune");
         return;
     }
@@ -338,7 +439,10 @@ void gtune_expert_track(GtkWidget *w)
 
 /* the stack (the tab) goes: its "destroy" handlers run before its pages are taken away, so every handler that holds E
    is disconnected first (the stack's page switch, the pages' map / unmap, the row's buttons) - nothing can call into E
-   while the tab is taken apart. E itself is freed now, or when its warning has ended */
+   while the tab is taken apart. The row may be taken apart BEFORE the stack (it is packed first): SRS holds its own
+   reference on the row and its three buttons (gtune_expert_new), so they are still valid objects here, and lets go of
+   them now (3.0 phase 12 triple check: without it, a use-after-free at every close of the tab). E itself is freed now,
+   or when its warning has ended */
 static void on_destroy(GtkWidget *w, gpointer d)
 {
     ex *E = d;
@@ -351,10 +455,16 @@ static void on_destroy(GtkWidget *w, gpointer d)
     for (i = 0; i < XP_N; i++) {
         g_signal_handlers_disconnect_by_data(E->page[i], E);
         g_signal_handlers_disconnect_by_data(E->b[i], E);
+        g_object_unref(E->b[i]);
+        E->b[i] = NULL;
     }
+    g_object_unref(E->row);
+    E->row = NULL;
     if (g_tlog) { fprintf(g_tlog, "tab: its expert pages are gone\n"); fflush(g_tlog); }
     if (!E->pending) g_free(E);   /* else when its warning has ended */
 }
+
+static void stack_map(GtkWidget *w, gpointer d) { (void)w; (void)d; expert_refresh(); }
 
 static GtkWidget *page_new(ex *E, int i)
 {
@@ -399,7 +509,7 @@ GtkWidget *gtune_expert_new(GtkWidget *stack)
     E->stack = stack;
     snprintf(E->cur, sizeof E->cur, "%s", gtk_stack_get_visible_child_name(GTK_STACK(stack)) ? gtk_stack_get_visible_child_name(GTK_STACK(stack)) : "tune");
     for (i = 0; i < XP_N; i++) gtk_stack_add_named(GTK_STACK(stack), page_new(E, i), xp_name[i]);   /* no title: no button on the first row */
-    E->row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    E->row = g_object_ref_sink(gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6));   /* SRS's own reference (on_destroy) */
     gtk_widget_set_margin_start(E->row, 8);
     gtk_widget_set_margin_top(E->row, 2);
     gtk_widget_set_margin_bottom(E->row, 2);
@@ -407,7 +517,7 @@ GtkWidget *gtune_expert_new(GtkWidget *stack)
     gtk_style_context_add_class(gtk_widget_get_style_context(l), "dim-label");
     gtk_box_pack_start(GTK_BOX(E->row), l, FALSE, FALSE, 4);
     for (i = 0; i < XP_N; i++) {
-        E->b[i] = gtk_toggle_button_new_with_label(xp_title[i]);
+        E->b[i] = g_object_ref_sink(gtk_toggle_button_new_with_label(xp_title[i]));   /* SRS's own reference (on_destroy) */
         gtk_widget_set_tooltip_text(E->b[i], xp_tip[i]);
         g_signal_connect(E->b[i], "toggled", G_CALLBACK(on_row), E);
         gtk_box_pack_start(GTK_BOX(E->row), E->b[i], FALSE, FALSE, 0);
@@ -417,6 +527,8 @@ GtkWidget *gtune_expert_new(GtkWidget *stack)
     gtk_widget_set_visible(E->row, gtune_expert_on());
     g_signal_connect(stack, "notify::visible-child-name", G_CALLBACK(on_child), E);
     g_signal_connect(stack, "destroy", G_CALLBACK(on_destroy), E);
+    g_signal_connect(stack, "map", G_CALLBACK(stack_map), E);   /* the tab comes on screen: read the setting again */
+    watch_ini();
     if (!g_ex) g_ex = g_ptr_array_new();
     g_ptr_array_add(g_ex, E);
     script_start(E);
@@ -439,17 +551,37 @@ void gtune_expert_switcher(GtkWidget *ss)
 static void (*g_menu_hook)(const char *tool);
 void gtune_expert_menu_hook(void (*fn)(const char *tool)) { g_menu_hook = fn; }
 
-int gtune_expert_go(const char *page)
+/* is E's tab the one its notebook shows now (or not in a notebook at all)? */
+static int tab_current(ex *E)
 {
-    ex *E;
-    if (!gtune_expert_on() || is_xp(page) < 0 || !g_ex || !g_ex->len) return -1;
-    E = g_ptr_array_index(g_ex, g_ex->len - 1);   /* the newest SRS Burner tab */
+    GtkWidget *w = E->stack, *p;
+    while (w && (p = gtk_widget_get_parent(w)) && !GTK_IS_NOTEBOOK(p)) w = p;
+    if (!w || !(p = gtk_widget_get_parent(w))) return 1;
+    return gtk_notebook_get_nth_page(GTK_NOTEBOOK(p), gtk_notebook_get_current_page(GTK_NOTEBOOK(p))) == w;
+}
+int gtune_expert_go_in(GtkWidget *win, const char *page)
+{
+    ex *E = NULL, *any = NULL;
+    guint i;
+    if (!expert_refresh() || is_xp(page) < 0 || !g_ex || !g_ex->len) return -1;
+    /* the SRS Burner tab the caller just raised: in that window, the tab its notebook shows (else that window's newest);
+       without a window, the one on screen (else the newest) */
+    for (i = g_ex->len; i-- > 0 && !E; ) {
+        ex *x = g_ptr_array_index(g_ex, i);
+        if (win && gtk_widget_get_toplevel(x->stack) != win) continue;
+        if (!any) any = x;
+        if (tab_current(x) && (win || gtk_widget_get_mapped(x->stack))) E = x;
+    }
+    if (!E) E = any;
+    if (!E) return -1;
     gtk_stack_set_visible_child_name(GTK_STACK(E->stack), page);
+    if (g_tlog) { guint k = 0; g_ptr_array_find(g_ex, E, &k); fprintf(g_tlog, "go: SRS Burner tab %u of %u to %s\n", k + 1, g_ex->len, page); fflush(g_tlog); }
     return 0;
 }
+int gtune_expert_go(const char *page) { return gtune_expert_go_in(NULL, page); }
 
 /* ------------------------------------------------------------------ Options > Show expert GPU pages */
-typedef struct { GtkWidget *ok, *tick, *entry; } en_t;
+typedef struct { GtkWidget *d, *ok, *tick, *entry, *hint; } en_t;
 static void en_check(GtkWidget *w, gpointer d)
 {
     en_t *u = d;
@@ -458,15 +590,31 @@ static void en_check(GtkWidget *w, gpointer d)
                                     !strcmp(gtk_entry_get_text(GTK_ENTRY(u->entry)), BURNER_AGREEMENT_WORDS));
 }
 
+/* Enter in the I ACCEPT field: Show the expert pages when the tick and the words are right; otherwise it only says what
+   is missing (it never cancels: Cancel is the dialog's default only for Enter elsewhere) */
+static void en_activate(GtkEntry *e, gpointer d)
+{
+    en_t *u = d;
+    (void)e;
+    if (gtk_widget_is_sensitive(u->ok)) gtk_dialog_response(GTK_DIALOG(u->d), GTK_RESPONSE_OK);
+    else {
+        gtk_label_set_text(GTK_LABEL(u->hint), "Not yet: tick the box above and type " BURNER_AGREEMENT_WORDS " exactly (capital letters), "
+                                               "then press Enter or Show the expert pages.");
+        gtk_widget_show(u->hint);
+        if (g_tlog) { fprintf(g_tlog, "enable: Enter in the field - not yet (nothing cancelled)\n"); fflush(g_tlog); }
+    }
+}
+
 int gtune_expert_enable(GtkWindow *parent)
 {
-    GtkWidget *d, *ca, *sw, *box, *row, *cancel, *l;
+    GtkWidget *d, *dp, *ca, *sw, *box, *row, *cancel, *l;
     en_t u;
     const char *head, *t;
     char *mk;
     int i, ok;
     if (gtune_expert_on()) return 1;
     d = gtk_dialog_new_with_buttons(BE_EXPERT_TITLE, parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT, NULL, NULL);
+    u.d = d;
     cancel = gtk_dialog_add_button(GTK_DIALOG(d), "_Cancel", GTK_RESPONSE_CANCEL);
     u.ok = gtk_dialog_add_button(GTK_DIALOG(d), "_Show the expert pages", GTK_RESPONSE_OK);
     gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_CANCEL);
@@ -498,23 +646,31 @@ int gtune_expert_enable(GtkWindow *parent)
     u.tick = gtk_check_button_new_with_mnemonic("I have _read this and I accept the risk.");
     u.entry = gtk_entry_new();
     gtk_entry_set_width_chars(GTK_ENTRY(u.entry), 12);
-    gtk_entry_set_activates_default(GTK_ENTRY(u.entry), TRUE);
+    gtk_entry_set_activates_default(GTK_ENTRY(u.entry), FALSE);   /* its own Enter: en_activate */
     gtk_widget_set_margin_top(u.tick, 10);
     gtk_box_pack_start(GTK_BOX(box), u.tick, FALSE, FALSE, 0);
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_pack_start(GTK_BOX(row), gtk_label_new("Type " BURNER_AGREEMENT_WORDS " to show the expert pages:"), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row), u.entry, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 4);
+    u.hint = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(u.hint), 0);
+    gtk_label_set_line_wrap(GTK_LABEL(u.hint), TRUE);
+    gtk_box_pack_start(GTK_BOX(box), u.hint, FALSE, FALSE, 0);
     gtk_container_add(GTK_CONTAINER(sw), box);
     gtk_box_pack_start(GTK_BOX(ca), sw, TRUE, TRUE, 0);
     g_signal_connect(u.tick, "toggled", G_CALLBACK(en_check), &u);
     g_signal_connect(u.entry, "changed", G_CALLBACK(en_check), &u);
+    g_signal_connect(u.entry, "activate", G_CALLBACK(en_activate), &u);
     en_check(NULL, &u);
     gtk_widget_show_all(d);
+    gtk_widget_hide(u.hint);
     g_dlg = d;
+    dp = d;
+    g_object_add_weak_pointer(G_OBJECT(d), (gpointer *)&dp);
     ok = gtk_dialog_run(GTK_DIALOG(d)) == GTK_RESPONSE_OK;
     if (g_dlg == d) g_dlg = NULL;
-    gtk_widget_destroy(d);
+    if (dp) { g_object_remove_weak_pointer(G_OBJECT(dp), (gpointer *)&dp); gtk_widget_destroy(dp); }   /* (gone: destroyed with its window) */
     if (ok && gtune_expert_set()) {
         GtkWidget *m = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR, GTK_BUTTONS_CLOSE,
                                               "SRS could not write its settings file (SRSDEF.ini). The expert pages stay off.");
@@ -603,6 +759,15 @@ static void tdump(ex *E)
         fprintf(g_tlog, "\n");
         g_list_free(l);
     }
+    {
+        guint j;
+        fprintf(g_tlog, "  tabs:");
+        for (j = 0; g_ex && j < g_ex->len; j++) {
+            ex *x = g_ptr_array_index(g_ex, j);
+            fprintf(g_tlog, " [%u %s]", j + 1, gtk_stack_get_visible_child_name(GTK_STACK(x->stack)) ? gtk_stack_get_visible_child_name(GTK_STACK(x->stack)) : "?");
+        }
+        fprintf(g_tlog, "\n");
+    }
     fprintf(g_tlog, "  vrm: mapped=%d body=%s veil=%s ack=%d pending=%d\n  warnings: %d\n  dialog: %s\n", gtk_widget_get_mapped(E->page[XP_VRM]),
             gtk_widget_get_visible(E->vrm_body) ? "shown" : "hidden", gtk_widget_get_visible(E->vrm_veil) ? "shown" : "hidden", E->ack, E->pending,
             g_warn_n, g_dlg ? gtk_window_get_title(GTK_WINDOW(g_dlg)) : "none");
@@ -634,6 +799,16 @@ static void tdialog(void)
     def = gtk_window_get_default_widget(GTK_WINDOW(g_dlg));
     fprintf(g_tlog, "dialog: %s\n  modal: %d\n  buttons: %d\n  default: %s\n  size: %d x %d\n", gtk_window_get_title(GTK_WINDOW(g_dlg)),
             gtk_window_get_modal(GTK_WINDOW(g_dlg)), nb, def && GTK_IS_BUTTON(def) ? gtk_button_get_label(GTK_BUTTON(def)) : "(none)", w, h);
+    {
+        GtkWidget *okb = gtk_dialog_get_widget_for_response(GTK_DIALOG(g_dlg), GTK_RESPONSE_OK), *fw = gtk_window_get_focus(GTK_WINDOW(g_dlg));
+        GtkAllocation a;
+        if (okb) {
+            gtk_widget_get_allocation(okb, &a);
+            fprintf(g_tlog, "  ok: %s, %s, can-default %d, focus %s, at %d,%d %dx%d (window %d x %d)\n", gtk_button_get_label(GTK_BUTTON(okb)),
+                    gtk_widget_is_sensitive(okb) ? "can be pressed" : "greyed", gtk_widget_get_can_default(okb), fw == okb ? "on OK" : fw ? "elsewhere" : "none",
+                    a.x, a.y, a.width, a.height, gtk_widget_get_allocated_width(g_dlg), gtk_widget_get_allocated_height(g_dlg));
+        }
+    }
     gtk_container_forall(GTK_CONTAINER(g_dlg), tdump_w, g_tlog);
     fprintf(g_tlog, "end dialog\n");
 }
@@ -660,8 +835,26 @@ static gboolean script_tick(gpointer d)
         fflush(g_tlog);
         return G_SOURCE_CONTINUE;
     }
+    if (!strcmp(cmd, "wait-ok")) {   /* the next line runs once the warning's OK can be pressed (at most 6 s); not a step of its own */
+        static int tries;
+        GtkWidget *b = g_dlg ? gtk_dialog_get_widget_for_response(GTK_DIALOG(g_dlg), GTK_RESPONSE_OK) : NULL;
+        if (b && !gtk_widget_is_sensitive(b) && tries++ < 20) { g_tl--; return G_SOURCE_CONTINUE; }
+        fprintf(g_tlog, "wait-ok: %s (%lld ms after the warning appeared)\n", b && gtk_widget_is_sensitive(b) ? "OK can be pressed" : "OK still greyed",
+                (long long)((g_get_monotonic_time() - g_dlg_t0) / 1000));
+        tries = 0;
+        fflush(g_tlog);
+        return G_SOURCE_CONTINUE;
+    }
+    if (!strcmp(cmd, "pause")) {   /* nothing for a1 ms; not a step of its own */
+        static gint64 until;
+        if (!until) until = g_get_monotonic_time() + (gint64)atoi(a1) * 1000;
+        if (g_get_monotonic_time() < until) { g_tl--; return G_SOURCE_CONTINUE; }
+        until = 0;
+        return G_SOURCE_CONTINUE;
+    }
     fprintf(g_tlog, "> %s\n", l);
-    if (!E && strcmp(cmd, "menu-entry") && strcmp(cmd, "dialog") && strcmp(cmd, "press-ok") && strcmp(cmd, "quit") && strcmp(cmd, "menu-items")) {
+    if (!E && strcmp(cmd, "menu-entry") && strcmp(cmd, "dialog") && strcmp(cmd, "press-ok") && strcmp(cmd, "quit") && strcmp(cmd, "menu-items") &&
+        strcmp(cmd, "key") && strcmp(cmd, "withdraw-file")) {
         fprintf(g_tlog, "state: no SRS Burner tab\n");
         fflush(g_tlog);
         return G_SOURCE_CONTINUE;
@@ -705,9 +898,55 @@ static gboolean script_tick(gpointer d)
     } else if (!strcmp(cmd, "hide-window") || !strcmp(cmd, "show-window")) {
         GtkWidget *t = gtk_widget_get_toplevel(E->stack);
         if (!strcmp(cmd, "hide-window")) gtk_widget_hide(t); else gtk_widget_show(t);
-    } else if (!strcmp(cmd, "press-ok")) {
+    } else if (!strcmp(cmd, "press-ok")) {   /* a click on OK (refused like a real click while it is greyed) */
         GtkWidget *b = g_dlg ? gtk_dialog_get_widget_for_response(GTK_DIALOG(g_dlg), GTK_RESPONSE_OK) : NULL;
-        if (!b) fprintf(g_tlog, "press-ok: no OK button\n"); else gtk_button_clicked(GTK_BUTTON(b));
+        if (!b) fprintf(g_tlog, "press-ok: no OK button\n");
+        else if (!gtk_widget_is_sensitive(b)) fprintf(g_tlog, "press-ok: OK is greyed (%lld ms after the warning appeared)\n", (long long)((g_get_monotonic_time() - g_dlg_t0) / 1000));
+        else gtk_button_clicked(GTK_BUTTON(b));
+    } else if (!strcmp(cmd, "key")) {   /* a key pressed on the dialog (Return, space, KP_Enter, Escape), as the keyboard sends it */
+        guint kv = gdk_keyval_from_name(a1);
+        if (!g_dlg || !gtk_widget_get_window(g_dlg) || kv == GDK_KEY_VoidSymbol) fprintf(g_tlog, "key: no dialog or no such key\n");
+        else {
+            GdkKeymapKey *kk = NULL;
+            gint nk = 0, j;
+            GdkDisplay *dsp = gtk_widget_get_display(g_dlg);
+            gdk_keymap_get_entries_for_keyval(gdk_keymap_get_for_display(dsp), kv, &kk, &nk);
+            for (j = 0; j < 2; j++) {
+                GdkEvent *ev = gdk_event_new(j ? GDK_KEY_RELEASE : GDK_KEY_PRESS);
+                ev->key.window = g_object_ref(gtk_widget_get_window(g_dlg));
+                ev->key.send_event = TRUE;
+                ev->key.time = GDK_CURRENT_TIME;
+                ev->key.keyval = kv;
+                ev->key.hardware_keycode = nk ? (guint16)kk[0].keycode : 0;
+                gdk_event_set_device(ev, gdk_seat_get_keyboard(gdk_display_get_default_seat(dsp)));
+                gtk_main_do_event(ev);
+                gdk_event_free(ev);
+                if (!g_dlg) break;   /* the dialog went */
+            }
+            g_free(kk);
+            fprintf(g_tlog, "key: %s sent - the dialog is %s\n", a1, g_dlg ? "still up" : "gone");
+        }
+    } else if (!strcmp(cmd, "dialog-focus")) {   /* the keyboard focus into the dialog's a1-th text field */
+        GtkWidget *w = g_dlg ? find_nth(g_dlg, is_entry, atoi(a1)) : NULL;
+        if (!w) fprintf(g_tlog, "dialog-focus: nothing\n"); else { gtk_widget_grab_focus(w); fprintf(g_tlog, "dialog-focus: the field has the focus\n"); }
+    } else if (!strcmp(cmd, "destroy-window")) {   /* the main window goes away (as when it is closed) while a dialog may be up */
+        GtkWidget *t = gtk_widget_get_toplevel(E->stack);
+        fprintf(g_tlog, "destroy-window: the window goes\n");
+        fflush(g_tlog);
+        if (GTK_IS_WINDOW(t)) gtk_widget_destroy(t);
+    } else if (!strcmp(cmd, "withdraw-file")) {   /* what "burner expert off" in a terminal does: only the file changes */
+        fprintf(g_tlog, "withdraw-file: %s\n", gtune_expert_withdraw() ? "not written" : "SRSDEF.ini has no Expert GPU Pages now");
+    } else if (!strcmp(cmd, "second-tab")) {   /* tests: a second set of expert pages, in a window of its own */
+        GtkWidget *win = gtk_window_new(GTK_WINDOW_TOPLEVEL), *nb = gtk_notebook_new(), *pg = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0), *st = gtk_stack_new(), *r;
+        gtk_stack_add_named(GTK_STACK(st), gtk_label_new("tune"), "tune");
+        r = gtune_expert_new(st);
+        gtk_box_pack_start(GTK_BOX(pg), r, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(pg), st, TRUE, TRUE, 0);
+        gtk_notebook_append_page(GTK_NOTEBOOK(nb), pg, gtk_label_new("SRS Burner 2"));
+        gtk_container_add(GTK_CONTAINER(win), nb);
+        gtk_window_set_default_size(GTK_WINDOW(win), 600, 300);
+        gtk_widget_show_all(win);
+        fprintf(g_tlog, "second-tab: %u sets of expert pages\n", g_ex ? g_ex->len : 0);
     } else if (!strcmp(cmd, "escape")) { if (g_dlg) g_signal_emit_by_name(g_dlg, "close"); else fprintf(g_tlog, "escape: no dialog\n"); }
     else if (!strcmp(cmd, "close-dialog")) {   /* the window manager's close button */
         if (g_dlg) {
@@ -752,7 +991,7 @@ static void script_start(ex *E)
     const char *s = getenv("SRS_TEST_EXPERT_SCRIPT"), *lg = getenv("SRS_TEST_EXPERT_LOG"), *t = getenv("SRS_TESTING");
     char *txt = NULL;
     (void)E;
-    if (g_ts || !s || !lg || !t || strcmp(t, "1") || !getenv("SRS_TEST_SYSFS_ROOT")) return;   /* only in a test, on a made-up /sys */
+    if (g_ts || !s || !lg || !t || strcmp(t, "1") || !be_root()[0]) return;   /* only in a test, on a made-up /sys (as be_root takes it) */
     if (!g_file_get_contents(s, &txt, NULL, NULL) || !(g_tlog = fopen(lg, "w"))) { g_free(txt); return; }
     g_ts = g_strsplit(txt, "\n", -1);
     g_free(txt);

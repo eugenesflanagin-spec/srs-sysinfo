@@ -443,6 +443,7 @@ if [ -n "$GUI" ] && [ -x "$GUI" ] && command -v Xvfb >/dev/null; then
         env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_BURNER_SCRIPT="$TMP/script-$1" SRS_TEST_BURNER_LOG="$TMP/gui-$1.log" \
             timeout 120 "$GUI" --gui-new --gui-open=gputune >"$TMP/gui-$1.out" 2>&1
         grep -q "script: end\|script: quit" "$TMP/gui-$1.log" 2>/dev/null || { bad "$1: the script did not finish"; tail -20 "$TMP/gui-$1.out"; tail -20 "$TMP/gui-$1.log"; }
+        srs_glib_check "$TMP/gui-$1.out" "$1" || fail=1   # (3.0 phase 12 triple check: tests/private-bus.sh)
     }
     sect() { awk -v n="$2" '/^> /{k++} k==n' "$1"; }   # the output of the script's n-th command
     # every dialog the scripts opened: the default button is Cancel (or Close)
@@ -876,6 +877,7 @@ EOF
         python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["session"] and d["session"]["state"] == "open" and d["session"]["yours"] else 1)' "$TMP/k1.json" \
             && ok "burner status: the window's session is open" || { bad "session not open"; head -c 600 "$TMP/k1.json"; }
         kill -9 "$GPID" 2>/dev/null; wait "$GPID" 2>/dev/null; GPID=
+        srs_glib_check "$TMP/gui-kill.out" "kill" || fail=1
         : >"$WLOG"
         # wait for the return's commit (vo -60, then c: up to 30 s on a busy PC), then a moment for any write that should not come
         for i in $(seq 1 300); do grep -q "vo -60" "$WLOG" && [ "$(sed -n '/vo -60/,$p' "$WLOG" | wc -l)" -ge 2 ] && break; sleep 0.1; done

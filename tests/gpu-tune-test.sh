@@ -462,6 +462,7 @@ if [ -n "$GUI" ] && [ -x "$GUI" ] && command -v Xvfb >/dev/null; then
         sleep 0.3
         [ -n "${SRS_SHOT_DIR:-}" ] && command -v import >/dev/null && import -display "$d" -window root "$SRS_SHOT_DIR/gpu-tuning-$tag.png" 2>/dev/null
         kill $G 2>/dev/null; wait $G 2>/dev/null
+        srs_glib_check "$TMP/gui-$tag.log" "the window ($tag)" || fail=1   # (3.0 phase 12 triple check: tests/private-bus.sh)
     }
     for th in light dark; do
         gui $th $([ $th = dark ] && echo 1 || echo 0)
@@ -487,6 +488,7 @@ if [ -n "$GUI" ] && [ -x "$GUI" ] && command -v Xvfb >/dev/null; then
     [ -n "${SRS_SHOT_DIR:-}" ] && command -v import >/dev/null && import -display "$d" -window root "$SRS_SHOT_DIR/gpu-tuning-absent.png" 2>/dev/null
     kill $G 2>/dev/null; wait $G 2>/dev/null
     [ -s "$TMP/gui-absent.txt" ] || { echo "        (the tab did not open; the GUI's last lines:)"; tail -5 "$TMP/gui-absent.log" | sed 's/^/        /'; }
+    srs_glib_check "$TMP/gui-absent.log" "the window (no GPU service)" || fail=1
     has "$TMP/gui-absent.txt" "SRS's GPU service (srs-burnerd) is not on this system." "no GPU service: the tab says so (as in 2.6/2.7, reading works)"
     has "$TMP/gui-absent.txt" "Voltage Offset" "and still shows the card's values"
     has "$TMP/gui-absent.txt" "after=Stress & Burnin" "the Basic lineup has the tab too, right after Stress & Burnin"
@@ -494,6 +496,7 @@ if [ -n "$GUI" ] && [ -x "$GUI" ] && command -v Xvfb >/dev/null; then
     fake amd || exit 1
     env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_ALIGN_DUMP="$TMP/align.tsv" SRS_TEST_ALIGN_IDS=gpu-tuning \
         timeout 60 "$GUI" --gui-new >"$TMP/gui-align.log" 2>&1
+    srs_glib_check "$TMP/gui-align.log" "the window (columns)" || fail=1
     if python3 -I "$HERE/columns-test.py" "$TMP/align.tsv" >"$TMP/align.out" 2>&1 && grep -q "^OK  *gpu-tuning" "$TMP/align.out"; then ok "every column of the page lines up ($(tail -1 "$TMP/align.out"))"
     else bad "columns"; cat "$TMP/align.out" | head -5; fi
     svc_stop

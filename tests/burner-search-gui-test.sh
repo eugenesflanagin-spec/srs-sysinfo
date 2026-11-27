@@ -111,6 +111,7 @@ gui() {   # gui TAG: the window with $TMP/script-TAG; its log in $TMP/gui-TAG.lo
     env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_SEARCH_SCRIPT="$TMP/script-$1" SRS_TEST_SEARCH_LOG="$TMP/gui-$1.log" \
         timeout 180 nice -n 19 "$GUI" --gui-new --gui-open=gputune >"$TMP/gui-$1.out" 2>&1
     grep -q "script: end\|script: quit" "$TMP/gui-$1.log" 2>/dev/null || { bad "$1: the script did not finish"; tail -20 "$TMP/gui-$1.out"; tail -20 "$TMP/gui-$1.log"; }
+    srs_glib_check "$TMP/gui-$1.out" "$1" || fail=1   # (3.0 phase 12 triple check: tests/private-bus.sh)
     leakcheck "after the window ($1)"
 }
 sect() { awk -v n="$2" '/^> /{k++} k==n' "$1"; }
@@ -508,6 +509,7 @@ printf 'show\nwait-pause\ndialog-type 600\ndialog-press ok\nwait-end\ndump\nquit
       timeout 120 nice -n 19 "$GUI" --gui-new --gui-open=gputune >"$TMP/gui-twoB.out" 2>&1 ) & BP=$!
 SRS_TEST_SEARCH_PAGE=overclock SRS_TEST_SEARCH_PAUSE_S=90 gui twoA
 wait "$BP"
+srs_glib_check "$TMP/gui-twoB.out" "twoB" || fail=1
 grep -q "pause: typed 600" "$TMP/gui-twoB.log" && ok "window B, opened during the pause, shows the question by itself and answers it" || { bad "window B"; tail -8 "$TMP/gui-twoB.log"; }
 sect "$TMP/gui-twoA.log" 11 >"$TMP/f5"; sect "$TMP/gui-twoA.log" 12 >"$TMP/f6"
 grep -q "dialog: none" "$TMP/f5" && ok "  ... window A's open question closed by itself when the pause ended" || { bad "  ... A's dialog stayed open"; cat "$TMP/f5"; }

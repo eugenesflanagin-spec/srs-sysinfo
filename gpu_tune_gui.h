@@ -54,9 +54,11 @@ GtkWidget *gtune_expert_new(GtkWidget *stack);
 int  gtune_expert_on(void);                     /* Options > Show expert GPU pages is on */
 int  gtune_expert_enable(GtkWindow *parent);    /* the agreement again with one more paragraph and I ACCEPT; 1 = on now */
 void gtune_expert_disable(void);
-/* the menu's and --gui-open's way in: the newest SRS Burner tab goes to page ("vrm", "clock-limits", "power-details"); the
+/* the menu's and --gui-open's way in: the SRS Burner tab just raised goes to page ("vrm", "clock-limits", "power-details"):
+   in window win the tab its notebook shows (else that window's newest); win NULL: the one on screen, else the newest. The
    VRM page's warning then comes as on every visit. 0 = done, -1 = the expert pages are off (nothing happens) */
-int  gtune_expert_go(const char *page);
+int  gtune_expert_go_in(GtkWidget *win, const char *page);
+int  gtune_expert_go(const char *page);   /* = gtune_expert_go_in(NULL, page) */
 /* the first row's switcher: the expert pages' empty buttons are hidden (call after gtk_stack_switcher_set_stack) */
 void gtune_expert_switcher(GtkWidget *switcher);
 /* tests: the window's menu handler, so a test script can activate the menu entry "gputune-vrm" exactly as the menu does */

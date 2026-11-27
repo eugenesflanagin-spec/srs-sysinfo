@@ -120,6 +120,7 @@ gui() {   # gui TAG [ENV=V...]: the window with $TMP/script-TAG (Profiles) and $
         SRS_TEST_BURNER_SCRIPT="$TMP/try-$tag" SRS_TEST_BURNER_LOG="$TMP/try-$tag.log" "$@" \
         timeout 120 nice -n 19 "$GUI" --gui-new --gui-open=gputune >"$TMP/gui-$tag.out" 2>&1
     grep -q "script: end\|script: quit" "$TMP/gui-$tag.log" "$TMP/try-$tag.log" 2>/dev/null || { bad "$tag: the script did not finish"; tail -20 "$TMP/gui-$tag.out"; tail -20 "$TMP/gui-$tag.log"; }
+    srs_glib_check "$TMP/gui-$tag.out" "$tag" || fail=1   # (3.0 phase 12 triple check: tests/private-bus.sh)
     leakcheck "after the window ($tag)"
 }
 sect() { awk -v n="$2" '/^> /{k++} k==n' "$1"; }

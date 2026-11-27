@@ -84,3 +84,14 @@ if [ "${XDG_RUNTIME_DIR:-}" = "/run/user/$(id -u)" ] || [ -z "${XDG_RUNTIME_DIR:
     echo "private-bus.sh: XDG_RUNTIME_DIR is '${XDG_RUNTIME_DIR:-}' - refusing to run a test on a private bus with the real (or no) runtime folder" >&2
     exit 2
 fi
+# 3.0 phase 12 triple check: srs_glib_check FILE WHAT - a window's standard error must hold no GLib / GTK "CRITICAL" or
+# "WARNING" line (a use-after-free at every close of the SRS Burner tab showed only there, and the tests had not looked).
+# One line is known and allowed: libayatana-appindicator's own notice that it is deprecated (printed by the library when
+# SRS loads it for the tray, not by SRS). Prints ok / FAIL; returns 1 on a hit.
+srs_glib_check() {
+    local f=$1 what=$2 hits
+    [ -f "$f" ] || { printf '  FAIL  %s: no standard error file %s\n' "$what" "$f"; return 1; }
+    hits=$(grep -E '(CRITICAL|WARNING) \*\*' "$f" | grep -vE 'libayatana-appindicator-WARNING \*\*: [0-9:.]+: libayatana-appindicator is deprecated\. Please use libayatana-appindicator-glib in newly written code\.$')
+    if [ -n "$hits" ]; then printf '  FAIL  %s: GLib / GTK CRITICAL or WARNING in the window'"'"'s standard error:\n' "$what"; printf '%s\n' "$hits" | head -6 | sed 's/^/        /'; return 1; fi
+    printf '  ok    %s: no GLib / GTK CRITICAL or WARNING in the window'"'"'s standard error\n' "$what"
+}

@@ -194,6 +194,7 @@ static swin *g_classic;   /* the classic main window when it was opened from the
 static int g_home_open;   /* the new main window exists */
 
 static void open_item(const char *id);   /* new main window: show the item's page, else a classic panel */
+static void open_expert_vrm(void);   /* 3.0: the expert VRM page in the tab open_item raised */
 static void home_open(int as_main);
 static void home_refresh_data(void);
 static int item_retired(const char *id);
@@ -1326,7 +1327,7 @@ static void on_menu_tool(GtkMenuItem *mi, gpointer data)
     else if (!strcmp(t, "lists")) lists_update_dialog();
     else if (!strcmp(t, "gputop")) gpu_top_window_open(g_main ? GTK_WINDOW(g_main->win) : NULL);
     else if (!strcmp(t, "gputune")) open_item("gpu-tuning");   /* 2.6.0: GPU Tuning; 3.0: SRS Burner (GPU Tuning) */
-    else if (!strcmp(t, "gputune-vrm")) { open_item("gpu-tuning"); gtune_expert_go("vrm"); }   /* 3.0: the expert VRM page (its warning first) */
+    else if (!strcmp(t, "gputune-vrm")) open_expert_vrm();   /* 3.0: the expert VRM page (its warning first) */
     else if (!strcmp(t, "traysettings")) perf_tray_settings_dialog(g_main ? GTK_WINDOW(g_main->win) : NULL);
     else if (!strcmp(t, "home")) home_open(0);
     else if (!strcmp(t, "classic")) open_main(0);
@@ -7475,6 +7476,14 @@ static void open_item(const char *id)
     gtk_window_present(GTK_WINDOW(g_home->w->win));
 }
 
+/* 3.0: the expert VRM page (menu entry, --gui-open=gputune-vrm): the SRS Burner tab open_item raised goes to it - in the
+   new window that window's shown tab, not just the newest one (phase 12 triple check); its warning comes first */
+static void open_expert_vrm(void)
+{
+    open_item("gpu-tuning");
+    gtune_expert_go_in(g_home ? g_home->w->win : NULL, "vrm");
+}
+
 static void on_go_cat(GtkButton *b, gpointer d) { (void)b; home_go(GPOINTER_TO_INT(d)); }
 
 static void on_launch(GtkButton *b, gpointer d)
@@ -8731,7 +8740,7 @@ int main(int argc, char **argv)
             else if (!strcmp(t, "power-cost") && g_home) home_go(CAT_POWER);
             else if (!strcmp(t, "gputop")) gpu_top_window_open(g_main ? GTK_WINDOW(g_main->win) : NULL);
             else if (!strcmp(t, "gputune")) open_item("gpu-tuning");   /* --gui-open=gputune: the SRS Burner (GPU Tuning) tab */
-            else if (!strcmp(t, "gputune-vrm")) { open_item("gpu-tuning"); gtune_expert_go("vrm"); }   /* 3.0: the VRM page, warning first */
+            else if (!strcmp(t, "gputune-vrm")) open_expert_vrm();   /* 3.0: the VRM page, warning first */
             else if (!strcmp(t, "traysettings")) perf_tray_settings_dialog(g_main ? GTK_WINDOW(g_main->win) : NULL);
             else open_item(t);
         }
