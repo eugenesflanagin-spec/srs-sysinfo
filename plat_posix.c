@@ -22,7 +22,8 @@ static int SRS_CDECL name_cmp(const void *a, const void *b) { return strcmp(*(ch
 
 int plat_listdir(const char *dir, char ***names)
 {
-    DIR *d = opendir(dir);
+    char tp[1200];
+    DIR *d = opendir(plat_test_path(dir, tp, sizeof tp));
     struct dirent *e;
     char **v = NULL;
     int n = 0;
@@ -89,12 +90,36 @@ const char *plat_home(void) { return getenv("HOME"); }
 char plat_sep(void) { return '/'; }
 int  plat_is_wine(void) { return 0; }
 
+const char *plat_test_root(void)
+{
+    const char *t = getenv("SRS_TESTING"), *r = getenv("SRS_TEST_SYSFS_ROOT");
+    if (!t || strcmp(t, "1") || !r || r[0] != '/' || strlen(r) >= 200) return "";
+    return r;
+}
+
+const char *plat_test_path(const char *path, char *buf, size_t n)
+{
+    static const char *const pre[] = { "/sys/class/hwmon", "/sys/class/drm", NULL };
+    const char *r = plat_test_root();
+    int i;
+    if (!r[0] || !path) return path;
+    for (i = 0; pre[i]; i++) {
+        size_t l = strlen(pre[i]);
+        if (!strncmp(path, pre[i], l) && (path[l] == 0 || path[l] == '/')) {
+            snprintf(buf, n, "%s%s", r, path);
+            return buf;
+        }
+    }
+    return path;
+}
+
 int plat_run_capture(const char *const argv[], char *out, size_t outsz)
 {
     int fd[2], st;
     size_t got = 0;
     pid_t pid;
     out[0] = 0;
+    if (plat_test_root()[0]) return -1;   /* a test on a made-up "/": no program of this PC is started (srs.h) */
     if (pipe(fd)) return -1;
     if ((pid = fork()) < 0) { close(fd[0]); close(fd[1]); return -1; }
     if (pid == 0) {

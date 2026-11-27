@@ -27,11 +27,11 @@ static int at(const char *dir, const char *f, char *b, size_t sz) { return rd_fm
 static unsigned athex(const char *dir, const char *f) { char b[64]; return at(dir, f, b, sizeof b) ? (unsigned)strtoul(b, NULL, 16) : 0; }
 static void link_base(const char *dir, const char *f, char *b, size_t sz)
 {
-    char p[1100], t[1024];
+    char p[1100], t[1024], tp[1200];
     ssize_t n;
     snprintf(p, sizeof p, "%s/%s", dir, f);
     *b = 0;
-    if ((n = readlink(p, t, sizeof t - 1)) > 0) { t[n] = 0; snprintf(b, sz, "%s", bname(t)); }
+    if ((n = readlink(plat_test_path(p, tp, sizeof tp), t, sizeof t - 1)) > 0) { t[n] = 0; snprintf(b, sz, "%s", bname(t)); }
 }
 static int is_pci_slot(const char *s, size_t l)
 {

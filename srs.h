@@ -114,6 +114,13 @@ const char *plat_sysfs(void);                            /* "/sys" or "Z:\sys" o
 const char *plat_home(void);
 char plat_sep(void);
 int  plat_run_capture(const char *const argv[], char *out, size_t outsz); /* exit status, -1 can't run */
+/* 3.0 phase 12 triple check - tests on a made-up "/" (SRS_TESTING=1 and an absolute SRS_TEST_SYSFS_ROOT, as the expert
+   pages take it) never reach this PC's own devices through the report engine: plat_run_capture starts no program (lspci,
+   drm_info, modinfo, systemctl ... answer as if they were missing), and plat_test_path() puts the made-up root in front of
+   /sys/class/hwmon and /sys/class/drm (rd_str, rd_all, dir_list, path_exists and the power sources use it). Otherwise
+   path itself. plat_test_root(): that root, "" = the real system */
+const char *plat_test_root(void);
+const char *plat_test_path(const char *path, char *buf, size_t n);
 int  plat_is_wine(void);
 int  plat_setupapi_devices(enum srs_bus bus, srs_dev **out);              /* Windows only, else -1 */
 int  plat_setupapi_info(enum srs_bus bus, const char *id, srs_info *out); /* Windows only, else -1 */

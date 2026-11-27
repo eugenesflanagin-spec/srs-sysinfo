@@ -12,6 +12,7 @@
  * /dev/port, /dev/tpm*, i2c devices or SMN registers. */
 #define _GNU_SOURCE
 #include "sec.h"
+#include "srs.h"   /* plat_test_path (tests on a made-up "/") */
 #include "runenv.h"
 #include "mem_timings.h"
 
@@ -56,8 +57,8 @@ static long long fsize(const char *path) { struct stat st; return stat(path, &st
 
 static int link_base(const char *path, char *b, size_t sz)
 {
-    char t[1024];
-    ssize_t n = readlink(path, t, sizeof t - 1);
+    char t[1024], tp[1200];
+    ssize_t n = readlink(plat_test_path(path, tp, sizeof tp), t, sizeof t - 1);
     const char *s;
     b[0] = 0;
     if (n <= 0) return 0;

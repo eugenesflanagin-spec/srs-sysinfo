@@ -12,6 +12,7 @@
 #define _DEFAULT_SOURCE
 #endif
 #include "power_src.h"
+#include "srs.h"   /* plat_test_path: tests on a made-up "/" (3.0 phase 12 triple check) */
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -24,9 +25,19 @@
 #include <time.h>
 #include <unistd.h>
 
+/* the made-up root of a test in front of /sys/class/drm and /sys/class/hwmon (srs.h plat_test_path; "" in normal use) */
+static const char *T(const char *path)
+{
+    static _Thread_local char ring[4][1200];
+    static _Thread_local int k;
+    k = (k + 1) & 3;
+    return plat_test_path(path, ring[k], sizeof ring[k]);
+}
+
 static int rd_str(const char *path, char *out, int sz)
 {
-    FILE *f = fopen(path, "r");
+    char tp[1200];
+    FILE *f = fopen(plat_test_path(path, tp, sizeof tp), "r");
     int n;
     out[0] = 0;
     if (!f) return 0;
@@ -79,7 +90,8 @@ static psrc_chan *add(psrc_chan *arr, int *n, const char *path, const char *labe
 /* hwmon chips with the CPU socket energy counters: zenergy (out-of-tree) or amd_energy */
 static int cpu_from_hwmon(psrc *s, const char *drv)
 {
-    DIR *d = opendir("/sys/class/hwmon");
+    char tp[1200];
+    DIR *d = opendir(plat_test_path("/sys/class/hwmon", tp, sizeof tp));
     struct dirent *e;
     int found = 0;
     if (!d) return 0;
@@ -171,7 +183,7 @@ static void cpu_detect(psrc *s)
 
 static void gpu_detect(psrc *s)
 {
-    DIR *d = opendir("/sys/class/drm");
+    DIR *d = opendir(T("/sys/class/drm"));
     struct dirent *e;
     if (!d) return;
     while ((e = readdir(d))) {
@@ -183,7 +195,7 @@ static void gpu_detect(psrc *s)
         ssize_t n;
         if (strncmp(e->d_name, "card", 4) || strchr(e->d_name, '-')) continue;
         snprintf(p, sizeof p, "/sys/class/drm/%s/device/driver", e->d_name);
-        n = readlink(p, drv, sizeof drv - 1);
+        n = readlink(T(p), drv, sizeof drv - 1);
         if (n <= 0) continue;
         drv[n] = 0;
         dn = strrchr(drv, '/') ? strrchr(drv, '/') + 1 : drv;
@@ -202,12 +214,12 @@ static void gpu_detect(psrc *s)
         }
         snprintf(rt, sizeof rt, "/sys/class/drm/%s/device/power/runtime_status", e->d_name);
         snprintf(p, sizeof p, "/sys/class/drm/%s/device/gpu_busy_percent", e->d_name);
-        if (access(p, R_OK) == 0 && s->nbusy < PSRC_CH) {
+        if (access(T(p), R_OK) == 0 && s->nbusy < PSRC_CH) {
             snprintf(s->busy_rt[s->nbusy], sizeof s->busy_rt[0], "%s", rt);
             snprintf(s->busy_path[s->nbusy++], sizeof s->busy_path[0], "%s", p);
         }
         snprintf(base, sizeof base, "/sys/class/drm/%s/device/hwmon", e->d_name);
-        if (!(h = opendir(base))) {
+        if (!(h = opendir(T(base)))) {
             if (!strcmp(dn, "amdgpu") || !strcmp(dn, "nouveau") || !strcmp(dn, "xe")) s->dgpu_unread = 1;
             continue;
         }
@@ -216,8 +228,8 @@ static void gpu_detect(psrc *s)
             if (strncmp(he->d_name, "hwmon", 5)) continue;
             /* which files exist, without reading them (a read could wake a suspended card) */
             snprintf(hp, sizeof hp, "%s/%s/power1_average", base, he->d_name);
-            if (access(hp, R_OK) != 0) snprintf(hp, sizeof hp, "%s/%s/power1_input", base, he->d_name);
-            if (access(hp, R_OK) == 0 && (!strcmp(dn, "amdgpu") || !strcmp(dn, "nouveau"))) {
+            if (access(T(hp), R_OK) != 0) snprintf(hp, sizeof hp, "%s/%s/power1_input", base, he->d_name);
+            if (access(T(hp), R_OK) == 0 && (!strcmp(dn, "amdgpu") || !strcmp(dn, "nouveau"))) {
                 psrc_chan *c;
                 snprintf(txt, sizeof txt, "%s %s (%s)", dn, strstr(hp, "average") ? "PPT power1_average" : "power1_input", e->d_name);
                 if ((c = add(s->gpu, &s->ngpu, hp, txt, 0, 1500, 0))) snprintf(c->rt, sizeof c->rt, "%s", rt);
@@ -230,7 +242,7 @@ static void gpu_detect(psrc *s)
                 continue;
             }
             snprintf(hp, sizeof hp, "%s/%s/energy1_input", base, he->d_name);
-            if (access(hp, R_OK) == 0 && (!strcmp(dn, "i915") || !strcmp(dn, "xe"))) {
+            if (access(T(hp), R_OK) == 0 && (!strcmp(dn, "i915") || !strcmp(dn, "xe"))) {
                 psrc_chan *c;
                 snprintf(txt, sizeof txt, "%s energy1_input (%s)", dn, e->d_name);
                 if ((c = add(s->gpu, &s->ngpu, hp, txt, 1, 1500, 0))) snprintf(c->rt, sizeof c->rt, "%s", rt);
@@ -337,7 +349,8 @@ double psrc_boot_wall(void)
 /* ---------------------------------------------------------------- default parts */
 static int count_hwmon(const char *name)
 {
-    DIR *d = opendir("/sys/class/hwmon");
+    char tp[1200];
+    DIR *d = opendir(plat_test_path("/sys/class/hwmon", tp, sizeof tp));
     struct dirent *e;
     int n = 0;
     if (!d) return 0;
@@ -353,7 +366,7 @@ static int count_hwmon(const char *name)
 
 static int count_fans(void)
 {
-    DIR *d = opendir("/sys/class/hwmon");
+    DIR *d = opendir(T("/sys/class/hwmon"));
     struct dirent *e;
     int n = 0;
     if (!d) return 0;
@@ -401,7 +414,7 @@ static void count_disks(int *nvme, int *hdd, int *ssd)
 
 static int count_monitors(void)
 {
-    DIR *d = opendir("/sys/class/drm");
+    DIR *d = opendir(T("/sys/class/drm"));
     struct dirent *e;
     int n = 0;
     if (!d) return 0;

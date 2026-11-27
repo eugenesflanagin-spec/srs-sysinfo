@@ -8,6 +8,7 @@
  * Strictly read-only: pwm / pwm_enable are only read; no i2c, hidraw, /dev/port or IPMI access. */
 #define _GNU_SOURCE
 #include "sec.h"
+#include "srs.h"   /* plat_test_path (tests on a made-up "/") */
 
 #include <ctype.h>
 #include <fnmatch.h>
@@ -629,15 +630,15 @@ static int collect(chip **out, int energy)
     if (!cs) { dir_free(names, n); return 0; }
     for (i = 0; i < n; i++) {
         chip *c = &cs[nc];
-        char p[400], *rp;
+        char p[400], tp[1200], *rp;
         if (strncmp(names[i], "hwmon", 5)) continue;
         snprintf(c->hw, sizeof c->hw, "%s", names[i]);
         snprintf(c->dir, sizeof c->dir, HWMON "/%s", names[i]);
         c->num = atoi(names[i] + 5);
         if (!hw_str(c->dir, "name", c->name, sizeof c->name)) snprintf(c->name, sizeof c->name, "%s", names[i]);
         snprintf(p, sizeof p, "%s/device", c->dir);
-        rp = realpath(p, NULL);
-        if (!rp) { snprintf(p, sizeof p, "%s", c->dir); rp = realpath(p, NULL); }
+        rp = realpath(plat_test_path(p, tp, sizeof tp), NULL);   /* (a test's made-up "/": srs.h) */
+        if (!rp) { snprintf(p, sizeof p, "%s", c->dir); rp = realpath(plat_test_path(p, tp, sizeof tp), NULL); }
         snprintf(c->dev, sizeof c->dev, "%s", rp ? rp : "");
         free(rp);
         c->sio = is_sio_name(c->name);
@@ -1850,7 +1851,10 @@ static void s_ldn_info(srs_out *o)
     } else {
         const char *b;
         snprintf(p, sizeof p, "%s/device", dir);
-        rp = realpath(p, NULL);
+        {
+            char tp[1200];
+            rp = realpath(plat_test_path(p, tp, sizeof tp), NULL);
+        }
         if (rp) { snprintf(dev, sizeof dev, "%s", rp); free(rp); }
         b = strrchr(dev, '/');
         so_kv(o, "Chip", C_BLACK, name);

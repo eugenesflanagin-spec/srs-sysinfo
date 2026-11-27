@@ -527,7 +527,8 @@ static void trim(char *s)
 
 int rd_str(const char *path, char *buf, size_t sz)
 {
-    FILE *f = fopen(path, "rb");
+    char tp[1200];
+    FILE *f = fopen(plat_test_path(path, tp, sizeof tp), "rb");
     buf[0] = 0;
     if (!f) return 0;
     if (!fgets(buf, (int)sz, f)) { fclose(f); buf[0] = 0; return 0; }
@@ -538,7 +539,8 @@ int rd_str(const char *path, char *buf, size_t sz)
 
 int rd_all(const char *path, char **out)
 {
-    FILE *f = fopen(path, "rb");
+    char tp[1200];
+    FILE *f = fopen(plat_test_path(path, tp, sizeof tp), "rb");
     size_t n = 0, cap = 4096;
     char *b;
     *out = NULL;
@@ -594,7 +596,7 @@ int run_out(char **out, const char *const argv[])
 
 int dir_list(const char *dir, char ***names) { return plat_listdir(dir, names); }
 void dir_free(char **names, int n) { if (n > 0) plat_freelist(names, n); }
-int path_exists(const char *path) { struct stat st; return stat(path, &st) == 0; }
+int path_exists(const char *path) { struct stat st; char tp[1200]; return stat(plat_test_path(path, tp, sizeof tp), &st) == 0; }
 
 /* Root-only data comes from srs-root's cache. Normal runs read ~/.cache/srs/root. When srs-gui /
    sysreport-search itself runs as root (sudo), HOME is usually /root, so also look in the invoking

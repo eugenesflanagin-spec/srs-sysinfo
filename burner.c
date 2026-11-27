@@ -3,6 +3,7 @@
 #include "burner.h"
 #include "bench_gpu.h"   /* gpu_busy(): the CPU burner does not start while a GPU burn-in / benchmark runs */
 #include "sec.h"
+#include "srs.h"           /* plat_test_path (tests on a made-up "/") */
 #include "bench.h"           /* sha256_hex, crypto_have_shani: the SHA-256 load */
 #include "bench_compute.h"   /* cp_burn_*: the Matrix multiply load */
 
@@ -573,7 +574,8 @@ static void gpu_sample(burn_sample *s)
             int fd;
             ssize_t r;
             snprintf(p, sizeof p, "/sys/class/drm/%s/device/power/runtime_status", c[i]);
-            if ((fd = open(p, O_RDONLY | O_CLOEXEC | O_NONBLOCK)) >= 0) {
+            char tp[1200];
+            if ((fd = open(plat_test_path(p, tp, sizeof tp), O_RDONLY | O_CLOEXEC | O_NONBLOCK)) >= 0) {
                 r = read(fd, rs, sizeof rs - 1);
                 close(fd);
                 rs[r > 0 ? r : 0] = 0;

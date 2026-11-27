@@ -109,6 +109,10 @@ const char *plat_home(void)
 }
 
 /* Run a Linux helper (wine only): wine can start a native ELF through CreateProcess. */
+/* srs.h: tests on a made-up "/" are a Linux matter; Windows reads its own system as always */
+const char *plat_test_root(void) { return ""; }
+const char *plat_test_path(const char *path, char *buf, size_t n) { (void)buf; (void)n; return path; }
+
 int plat_run_capture(const char *const argv[], char *out, size_t outsz)
 {
     char cmd[2048], exe[512];

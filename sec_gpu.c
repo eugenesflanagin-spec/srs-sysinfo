@@ -39,8 +39,8 @@ static int starts(const char *s, const char *p) { return strncmp(s, p, strlen(p)
 
 static void base_name(const char *path, char *b, size_t sz)
 {
-    char l[1024];
-    ssize_t n = readlink(path, l, sizeof l - 1);
+    char l[1024], tp[1200];
+    ssize_t n = readlink(plat_test_path(path, tp, sizeof tp), l, sizeof l - 1);
     const char *p;
     b[0] = 0;
     if (n <= 0) return;
