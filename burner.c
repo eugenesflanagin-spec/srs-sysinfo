@@ -568,6 +568,18 @@ static void gpu_sample(burn_sample *s)
         long v;
         int nh, j;
         if (strncmp(c[i], "card", 4) || strchr(c[i], '-')) continue;
+        {   /* (3.0 phase 10 triple check) a card the kernel powered down is not read: reading it would wake it */
+            char rs[32] = "";
+            int fd;
+            ssize_t r;
+            snprintf(p, sizeof p, "/sys/class/drm/%s/device/power/runtime_status", c[i]);
+            if ((fd = open(p, O_RDONLY | O_CLOEXEC | O_NONBLOCK)) >= 0) {
+                r = read(fd, rs, sizeof rs - 1);
+                close(fd);
+                rs[r > 0 ? r : 0] = 0;
+                if (strncmp(rs, "active", 6) && strncmp(rs, "unsupported", 11)) continue;
+            }
+        }
         snprintf(p, sizeof p, "/sys/class/drm/%s/device/gpu_busy_percent", c[i]);
         if (!rd_long(p, &v)) continue;
         s->gpu_load = (double)v;

@@ -435,8 +435,10 @@ static int fan_dirty_save(void)
     if (!bs_state_disk()) return 0;
     o += (size_t)snprintf(b + o, sizeof b - o, "boot = %s\n", bs_boot_id());
     if (fan_dirty_all) o += (size_t)snprintf(b + o, sizeof b - o, "all = 1\n");
+    /* only SRS's own unfinished changes (FD_SRS): a curve found outside the rules is judged afresh at every start, so a mark
+       for it never outlives the curve */
     for (i = 0; i < BD_FAN_DIRTY_MAX && o < sizeof b; i++)
-        if (fan_dirty[i][0]) { any = 1; o += (size_t)snprintf(b + o, sizeof b - o, "card = %s %d\n", fan_dirty[i], fan_dirty_kind[i]); }
+        if (fan_dirty[i][0] && fan_dirty_kind[i] == FD_SRS) { any = 1; o += (size_t)snprintf(b + o, sizeof b - o, "card = %s %d\n", fan_dirty[i], fan_dirty_kind[i]); }
     if (!any) { bs_state_drop("fan-staged"); return 0; }
     return o < sizeof b ? bs_state_put("fan-staged", b) : -1;
 }

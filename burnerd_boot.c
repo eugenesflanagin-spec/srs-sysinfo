@@ -448,7 +448,8 @@ static int mark_applying(void *arg)   /* bd_write, under the write lock, right b
 static int passing(const char *code)
 {
     static const char *const p[] = { "busy", "reset-wait", "asleep", "lact-running", "other-service", "session-active", "session-returning",
-                                     "no-agreement", "bad-limits", "state-unwritable", NULL };
+                                     "no-agreement", "bad-limits", "state-unwritable",
+                                     "fan-staged", NULL };   /* (3.0 phase 10 triple check: until the fan is put back - skipped, never turned off) */
     int i;
     for (i = 0; p[i]; i++) if (!strcmp(code, p[i])) return 1;
     return 0;

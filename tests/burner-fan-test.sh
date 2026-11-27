@@ -378,6 +378,25 @@ printf '99999999-2222-3333-4444-555555555555\n' >"$R/proc/sys/kernel/random/boot
 w gpu_apply_voltage_offset '"voltage_offset_mv":-60'; js "$TMP/a.json" "d['ok'] is True" && ok "  ... also after a reboot (the own curve is kept across boots)" || { bad "own after reboot"; cat "$TMP/a.json"; }
 fixture; printf 'OD_FAN_CURVE:\n0: 25C 15%%\n1: 45C 30%%\n2: 65C 50%%\n3: 85C 75%%\n4: 100C 100%%\n' >"$F0/fan_curve"; start
 w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; js "$TMP/a.json" "d['ok'] is True" && ok "a curve SRS cannot judge (no OD_RANGE): not marked by the start check" || { bad "no range marked"; cat "$TMP/a.json"; }
+# a start-up profile on a card marked at the start: skipped this time (fan-staged passes), never turned off
+fixture; curvefile "$OUTSIDE" >"$F0/fan_curve"; cp "$F0/fan_curve" "$F0/fan_curve.factory"; start
+ask "{\"method\":\"set_boot_profile\",$ID0,\"name\":\"uv\",\"voltage_offset_mv\":-50}" >"$TMP/bp.json"
+printf '22222222-2222-3333-4444-555555555555\n' >"$R/proc/sys/kernel/random/boot_id"; restart; : >"$LOG"   # (the next start of the PC)
+ask '{"method":"apply_boot_profile"}' >"$TMP/a.json"
+js "$TMP/a.json" "d['ok'] is True and d['result']['outcome'] == 'skipped' and d['result']['code'] == 'fan-staged'" && [ -z "$(writes)" ] && ok "a start-up profile on a card marked at the start: skipped this time (fan-staged), nothing written" || { bad "boot fan-staged"; cat "$TMP/bp.json" "$TMP/a.json"; }
+w gpu_reset_fan; ask '{"method":"apply_boot_profile"}' >"$TMP/a.json"
+js "$TMP/a.json" "d['result']['outcome'] == 'applied'" && ok "  ... still on: after Fans back to automatic it is applied" || { bad "boot after reset"; cat "$TMP/a.json"; }
+# fail closed: a fan-staged record that cannot be trusted marks every card; Fans back to automatic clears that card only
+fixture; start
+printf 'boot = 11111111-2222-3333-4444-555555555555\ncard = 0000:03:00.0 1\n' >"$STATE/fan-staged"; chmod 644 "$STATE/fan-staged"
+restart; : >"$LOG"
+w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; refused fan-staged "a fan-staged record others may write (mode 0644): not trusted, every card counts as marked"
+grep -q 'cannot be trusted' "$TMP/daemon.log" && ok "  ... said in the service's log" || bad "  ... log"
+w gpu_reset_fan; w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; js "$TMP/a.json" "d['ok'] is True" && ok "  ... Fans back to automatic clears this card" || { bad "untrusted cleared"; cat "$TMP/a.json"; }
+# the mark cannot be written: the curve is refused before a point is written
+fixture; start; chmod 500 "$STATE"; : >"$LOG"
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; chmod 700 "$STATE"
+js "$TMP/a.json" "d['ok'] is False and d['code'] == 'state-unwritable'" && [ -z "$(writes)" ] && ok "the state folder cannot be written: a curve is refused (state-unwritable) before any point, the answer one whole JSON line" || { bad "pre-mark unwritable: $(writes)"; cat "$TMP/a.json"; }
 # the return of a session whose start had a power limit above factory, on a card SRS left fan-staged: the fan back first
 fixture; FAULT=suspend-after-3 start; FAULT=
 w gpu_apply_power_limit '"power_limit_w":310,"above_factory_power":true'
@@ -567,6 +586,37 @@ sh -c "$(printf '%s' "$LINE" | sed "s|^sysreport-search|$SRS|; s|%command%|$OUTG
 fixture; : >"$R/run/lactd.sock"; start
 sh -c "$(printf '%s' "$LINE" | sed "s|^sysreport-search|$SRS|; s|%command%|$OUTG|")" </dev/null >"$TMP/so" 2>"$TMP/se"; rc=$?
 [ $rc = 0 ] && [ "$(cat "$TMP/so")" = "GAME-OUT" ] && grep -q "Not sent\|NOT applied" "$TMP/se" && ok "  ... also when nothing is applied (LACT): the reason goes to standard error" || { bad "stdout clean lact: $(cat "$TMP/so")"; cat "$TMP/se"; }
+# a second game while the first runs: NOT applied (one tuning session at a time), and it still starts
+SLOW2="$TMP/slow2.sh"; printf '#!/bin/sh\nsleep 3\nexit 0\n' >"$SLOW2"; chmod +x "$SLOW2"
+fixture; start
+sh -c "$(printf '%s' "$LINE" | sed "s|^sysreport-search|$SRS|; s|%command%|$SLOW2|")" </dev/null >"$TMP/o1" 2>&1 & G1=$!
+for i in $(seq 1 50); do grep -q "is on the card while" "$TMP/o1" 2>/dev/null && break; sleep 0.1; done
+sh -c "$(printf '%s' "$LINE" | sed "s|^sysreport-search|$SRS|; s|%command%|$OUTG|")" </dev/null >"$TMP/so" 2>"$TMP/se"; rc=$?
+wait $G1
+[ $rc = 0 ] && [ "$(cat "$TMP/so")" = "GAME-OUT" ] && grep -q "was NOT applied" "$TMP/se" && grep -q "the card is back on what it had before" "$TMP/o1" \
+    && ok "a second game while the first runs: NOT applied (one session at a time), it still starts; the first ends normally" || { bad "second game: $rc"; cat "$TMP/se"; cat "$TMP/o1"; }
+# the wrapper killed (SIGKILL) while the game runs: the game goes on; the service puts the card back after the heartbeat limit and the quiet wait
+SLOW3="$TMP/slow3.sh"; printf '#!/bin/sh\nsleep 14\nexit 0\n' >"$SLOW3"; chmod +x "$SLOW3"
+fixture; start
+python3 -I - "$SRS" "$SLOW3" "$TMP/o" "$TMP/gamepid" <<'PY2'
+import os, signal, subprocess, sys, time
+srs, game, log, gp = sys.argv[1:5]
+with open(log, "wb") as lf:
+    p = subprocess.Popen([srs, "burner", "profile", "apply", "Game (quiet) 1", "--until-exit", "--yes", "--", game], stdin=subprocess.DEVNULL, stdout=lf, stderr=lf)
+    for i in range(80):
+        time.sleep(0.1)
+        if b"is on the card while" in open(log, "rb").read(): break
+    time.sleep(0.5)
+    kids = [int(x) for x in open("/proc/%d/task/%d/children" % (p.pid, p.pid)).read().split()]
+    p.send_signal(signal.SIGKILL); p.wait()
+    open(gp, "w").write(str(kids[0]) if kids else "")
+PY2
+GP=$(cat "$TMP/gamepid"); sleep 1
+[ -n "$GP" ] && kill -0 "$GP" 2>/dev/null && [ "$(sed -n '/^OD_VDDGFX_OFFSET:/{n;p}' "$D0/pp_od_clk_voltage.committed")" = "-50mV" ] && ok "the wrapper killed (SIGKILL): the game goes on, the profile still on (-50 mV)" || bad "sigkill wrapper: game $GP"
+for i in $(seq 1 100); do [ "$(sed -n '/^OD_VDDGFX_OFFSET:/{n;p}' "$D0/pp_od_clk_voltage.committed")" = "0mV" ] && break; sleep 0.2; done
+[ "$(sed -n '/^OD_VDDGFX_OFFSET:/{n;p}' "$D0/pp_od_clk_voltage.committed")" = "0mV" ] && ok "  ... the service puts the card back by itself (0 mV) after its heartbeat limit and quiet wait" || bad "  ... not put back"
+[ -n "$GP" ] && kill "$GP" 2>/dev/null
+
 # the service gone while the game runs: the wrapper does not claim the card goes back by itself
 SLOW="$TMP/slow.sh"; printf '#!/bin/sh\nsleep 2\nexit 0\n' >"$SLOW"; chmod +x "$SLOW"
 fixture; start
