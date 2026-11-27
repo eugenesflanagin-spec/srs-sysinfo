@@ -234,6 +234,15 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         answer the pause of a running overclock search
   burner history [--json]
         the searches that ran, newest first; only reads
+  burner fan [status] | curve T:S,... [--confirm fan=C] | zero-rpm on|off [--stop C] | auto  [--yes]
+        the card's OverDrive fan curve and zero RPM, through SRS's GPU service: every point at least 15 %,
+        full speed at 85 C or lower; never while LACT or CoolerControl runs or is set to start; never pwm1
+  burner live [--seconds N] [--csv FILE|-]   /   burner csv RUN [--out FILE]
+        the live values and what limits the card (power, current, temperature); a search's steps as CSV;
+        only read
+  burner launch-options NAME
+        prints the launch line for a game (burner profile apply NAME --until-exit --yes -- %command%);
+        never edits Steam's or a launcher's files
   cuda-toolkit [--check|--install|--ask-again|--never-ask]
         the optional NVIDIA CUDA toolkit (its runtime compiler, NVRTC): whether it is installed, what it
         is for, the install command for this distribution; --install runs that command after you type
@@ -555,6 +564,12 @@ sysreport-search burner profile rename OLD NEW | tier NAME efficiency|balanced|p
 sysreport-search burner profile save-for-lact NAME [--lact-name LACTNAME] [--yes]
 sysreport-search burner profile import-tux-burner [--dir FOLDER] [--yes]      (also: burner import-tux-burner)
 sysreport-search burner startup status | on NAME [--yes] | off | run [--delay S]
+sysreport-search burner profile apply NAME --until-exit --yes -- COMMAND [ARG...]
+sysreport-search burner fan [status] [--json] | curve T:S,... [--confirm fan=C] [--yes] | curve --suggest
+                            | zero-rpm on|off [--stop C] [--yes] | auto [--yes]           [--pci ADDR on each]
+sysreport-search burner live [--pci ADDR] [--seconds N] [--interval-ms MS] [--csv FILE|-]
+sysreport-search burner csv RUN|FILE [--out FILE|-]
+sysreport-search burner launch-options NAME
 ```
 
 `burner` is the 3.0 name; `gpu-tune` is the same command and keeps working.
@@ -1221,6 +1236,7 @@ terminal and without it nothing is written or sent).
 | `save NAME --from-card` | A new profile from the card's values now (all four, also a power limit another program raised: applying it later asks for the typed number); *not checked* |
 | `save NAME --voltage-offset MV ...` | A new profile from typed values (only those named); *not checked*. `--tier`, `--pci`, `--replace` (overwrite a profile of that name; over your start-up profile it turns the start-up profile off first, because the new values are not checked). Typed values are command line only: the window has no such button |
 | `import-result RUN\|FILE` | A search's **result record** (Find a safe undervolt, Find a safe overclock, Find best efficiency, Find best VRAM speed; only the value that search finds - a clock offset above +500 MHz only when its record says the number was typed at the pause, a power limit only at or below the card's own factory limit, a memory clock only above the memory clock its search started from and exactly one step below its `best_mhz`) (`~/.local/share/srs/burner-results/RUN.json`; `burner history` names the runs) becomes a profile with **only the value the search found** (`other_values_during_search` is never set by it), *checked* when its final check passed. The other values the card had during the search are kept as **checked with** (`checked_with` in the file, and in the note). It prints the profile and asks. A result that names a value its search does not find is refused, and so is an undervolt deeper than −110 mV. `--name` (default: the search's name and the run's time, for example `overclock 20261126 101010`) |
+| `apply NAME --until-exit --yes -- COMMAND` | The launch-option helper's line: the profile on the card while COMMAND runs, then back (see `burner launch-options` below) |
 | `apply NAME` | The profile's values as one change, exactly as `burner apply` (the same warnings, `--confirm WHAT=VALUE` past a rated limit, `--override-lact`, the agreement, the sandbox reason first). The card must be the profile's (PCI address and all four ids): `--pci` is not taken. For a *checked* profile the warning's last line says how it was checked ("From a checked profile. Checked: ... No test proves a value stable in every program.") instead of "This value has not been checked on your card." - but only when the card's values that the profile does not name fit what it was *checked with*: if the card's voltage offset is **lower**, its core clock offset or memory clock **higher**, or its power limit **different** than during the search, SRS says so plainly and this apply counts as **not checked** (with every warning of an unchecked change). Example: after an undervolt profile of −90 mV, an overclock profile found at 0 mV is not checked. A checked profile without `checked_with` (made by an earlier SRS 3.0 test build) counts as not checked |
 | `rename OLD NEW`, `tier NAME T`, `delete NAME` | The file only. Renaming or deleting the start-up profile turns the start-up profile off first (a rename onto a name that exists is refused before that, so it stays on) |
 | `save-for-lact NAME` | Writes a **new** file `~/.local/share/srs/lact-export/LACTNAME.yaml` (`XDG_DATA_HOME`) with a `profiles:` entry for LACT (`power_cap`, `max_memory_clock`, `gpu_clock_offsets: 0:`, `voltage_offset` - only the values the profile names, never a fan or performance-level setting), under the card's key as LACT's file has it (else `VVVV:DDDD-SSSS:ssss-PCI`). Default name `srs-<profile>-<YYYYMMDD>`; `--lact-name` 1 to 64 of `a-z A-Z 0-9 - _ .` (written in quotes, so `true` or `123` stays a name). SRS tests every value as if LACT did not run and with no confirmation. Refused (exit 1, nothing written): a value outside the card's ranges, below SRS's floor or above its ceiling, a raised voltage, **a power limit above factory, a clock offset above the suggested cap (+500 MHz)** - a file cannot carry a typed confirmation - a card that is asleep (its ranges cannot be read); a name LACT's `/etc/lact/config.yaml` already has (every name is compared, and the file is read again right before writing), a LACT file that cannot be read or is not written the way LACT writes it (Windows line ends, tabs, flow style, several documents: SRS cannot tell its names), an existing file of that name. A card that is not in this PC: exit 2. A value outside SRS's limits that another program left in the card's table, and that the profile does not name, is refused too (LACT would keep it beside the profile's own): put it inside the limits first, or name it in the profile. A copy of LACT's file is kept first (`lact-backups`). **SRS never writes LACT's file and never restarts LACT.** To use it: keep a copy of `/etc/lact/config.yaml`, add the entry under `profiles:` as the administrator, choose the profile in LACT. **Not yet tried with a real LACT: keep the copy, and if LACT does not start or does not show the profile, put the copy back** |
@@ -1262,6 +1278,102 @@ service cannot note in its state folder that it changes a card, it refuses every
 service cannot write there is kept and written as soon as it can (until then the next start turns the profile off
 again); `burner startup off` then says that the record could not be removed yet (exit 1) - the profile is off
 meanwhile, ask again later.
+
+#### `burner fan` - the fan curve and zero RPM (3.0)
+
+```
+sysreport-search burner fan [status] [--json] [--pci ADDR]
+sysreport-search burner fan curve T:S,T:S,... [--confirm fan=C] [--yes] [--pci ADDR]
+sysreport-search burner fan curve --suggest [--pci ADDR]
+sysreport-search burner fan zero-rpm on|off [--stop C] [--yes] [--pci ADDR]
+sysreport-search burner fan auto [--yes] [--pci ADDR]
+```
+
+The card's OverDrive fan settings (amdgpu's `gpu_od/fan_ctrl`, on RDNA 3 and RDNA 4 cards), through SRS's GPU service
+only (`gpu_apply_fan_curve`, `gpu_apply_zero_rpm`, `gpu_reset_fan`).
+
+> **A fan curve that is too slow can overheat the graphics card.** A curve slower than the card's own lets it run
+> hotter; hotter chips age faster, and a card that runs hot for a long time can be damaged (its chip, video memory,
+> power stages). The maker may refuse warranty for damage from running outside factory settings, and a fan curve of
+> your own is outside them. This is your decision and your responsibility. **To undo:** `burner fan auto`, `burner
+> restore stock`, or switch the PC fully off and on.
+
+| Command | What it does |
+|---|---|
+| `status` (the default) | Read only: the curve the card's file shows (`T C S %` per point, the hotspot temperature), the driver's range, zero RPM and its stop temperature, the fan now (RPM and %), SRS's fan rules, and whether SRS may change the fan now (and why not). `--json`: `fan_curve` (`T:S,...`), `range`, `zero_rpm`, `zero_rpm_stop_c`, `zero_rpm_stop_range`, `fan_rpm`, `fan_percent`, `lact_running`, `lact_enabled`, `coolercontrol_running`, `coolercontrol_enabled`, `srs_may_change`, `why_not`, `rules`. The driver does not say whether the card's firmware runs this curve or its own automatic control: SRS does not claim either |
+| `curve T:S,...` | Set the curve: **every** point of the card's curve (five on current cards), temperature C : speed %, comma between, no spaces. Checked by SRS first and by the GPU service again (`fan-unsafe`): every point at least **15 %** and inside the driver's range; on or above a line from 15 % at 40 C to **100 % at 85 C**; temperatures rising, speeds never falling; the **last point 100 % at 85 C or lower** (full speed from there up). It prints the warning, then needs the **typed full-speed temperature** (the curve's first 100 % point): on a terminal it asks, without one `--confirm fan=C` is required; then `yes` (or `--yes`) |
+| `curve --suggest` | Print a curve that keeps the rules on this card (`35:30,47:34,60:58,72:81,85:100` on an RX 9070 XT). Changes nothing |
+| `zero-rpm on\|off [--stop C]` | Fans may stop when the card is cool (on) or always spin (off); `--stop C` the temperature below which they may stop: **50 C or lower**, inside the driver's range. The warning, then `yes` / `--yes` |
+| `auto` | The card's own fan curve and zero-RPM setting back (`r` in each file) |
+
+**Never while LACT runs or is set to start** (its socket, or a `lactd.service` link under
+`/etc/systemd/system/*.wants/`), **nor while CoolerControl runs or is set to start** (a process named
+`coolercontrol*`, or a `coolercontrold.service` link): there is no `--override-lact` for the fan. Never on a card
+that is asleep (`--wake` is refused). SRS writes only `fan_curve`, `fan_zero_rpm_enable` and
+`fan_zero_rpm_stop_temperature`, never hwmon `pwm1` / `pwm1_enable` (read-only on RDNA 4), `fan_minimum_pwm`,
+`fan_target_temperature` or the acoustic thresholds. A fan commit sends the driver's whole OverDrive table, so a value
+outside SRS's limits in it refuses the change (`foreign-value`). If a curve did not reach the card as asked, the
+service puts the card's own automatic fan back; if even that cannot be written, it refuses every other commit on
+that card (`fan-staged`) until `burner fan auto` or `burner restore stock`. The command line opens no tuning session:
+while an SRS window of yours holds one, change the fan there. `burner restore start` and a session's automatic
+return do not change the fan; `burner restore stock` does. Profiles carry no fan settings.
+
+Exit codes: 0 shown or done; 1 the service refused or it failed; 2 nothing was sent (a wrong option, a curve outside
+the rules, no agreement, no terminal, cancelled, LACT or CoolerControl, the card asleep, no GPU service).
+
+#### `burner live`, `burner csv` - live values, limited by, and CSV (3.0)
+
+```
+sysreport-search burner live [--pci ADDR] [--seconds N] [--interval-ms MS] [--csv FILE|-]
+sysreport-search burner csv RUN|FILE [--out FILE|-]
+```
+
+Read only: they never change the card, never ask SRS's GPU service to change anything, and never wake a card that is
+asleep.
+
+| Command / option | What it does |
+|---|---|
+| `live` | One line per sample: core clock, GPU voltage, hotspot (or edge) and memory temperature, power, fan RPM and %, and **limited by** - what the card's firmware says holds it back now, from its `gpu_metrics` file (`indep_throttle_status`): `power` (PPT, SPL, FPPT, SPPT), `current` (TDC, EDC, APCC), `temperature` (TEMP_*, VRHOT, PROCHOT), `other (the firmware's own reasons)`, `nothing holds it back`, or `not reported` (no file, a layout SRS does not know, or one without the field); the firmware's names in brackets. As SRS's window shows it in its live strip |
+| `--seconds N`, `--interval-ms MS` | How long (1 to 86400 s, default 1: one line) and how often (100 to 60000 ms, default 1000) |
+| `--csv FILE` | The samples as CSV into a **new** file (an existing file or a link is never written over); `-` = standard output. Columns: `seconds,clock_mhz,voltage_mv,hotspot_c,edge_c,memory_c,power_w,fan_rpm,fan_percent,limited_by,firmware_reasons` (empty = not reported) |
+| `csv RUN` | A search's run record (`~/.local/state/srs/burner-runs/RUN.json`; `burner history` names the runs; or a record's path) as CSV, one line per step and per load of the final check: `run,search,value_mv` (`value_mhz`, `value_w`), `final_check,verdict,failure,seconds,gflops,errors,hottest_c,power_w,clock_mhz,watts,bandwidth_gbs,detail` |
+| `--out FILE` | A new file (never written over); default and `-` = standard output |
+
+A text that starts with `= + - @` is written with a `'` in front (a spreadsheet does not read it as a formula); a
+text with a comma or a quote is quoted. Exit codes (`live`): 0 done, 1 no such card, 2 a wrong option or the file
+could not be made; (`csv`): 0 written, 1 not found or not a run record, 2 a wrong option or the file could not be made.
+
+#### `burner launch-options` - the launch-option helper (3.0)
+
+```
+sysreport-search burner launch-options NAME
+sysreport-search burner profile apply NAME --until-exit --yes -- COMMAND [ARG...]
+```
+
+`launch-options` **only prints** the text for a game's launch options; it never edits Steam's or any launcher's
+files:
+
+```
+Steam (Properties > Launch options):
+  sysreport-search burner profile apply 'NAME' --until-exit --yes -- %command%
+Other launchers (a wrapper or command prefix before the game's command):
+  sysreport-search burner profile apply 'NAME' --until-exit --yes --
+```
+
+From an AppImage (`$APPIMAGE` names a file) the line starts the AppImage instead of `sysreport-search`. A profile
+name with a quote, `;`, `$` or a leading `-` or `.` is refused (exit 2), as is a profile that does not exist.
+
+`profile apply NAME --until-exit --yes -- COMMAND` is the line itself: it applies the profile as `burner profile
+apply` does (the same checks) **in a tuning session of its own**, starts COMMAND, sends the session's heartbeat while
+it runs, and when it ends puts back what the driver's table showed before (`tuning_session_end` with `restore
+start`). If this program dies meanwhile, SRS's GPU service puts that back by itself after its quiet wait. **COMMAND
+always runs:** when the profile is not applied (no agreement, LACT runs, a value past a rated limit, no service, a
+refusal) it runs on the card's present values, the reason goes to standard error, and a session that was begun is
+ended at once. SIGINT, SIGTERM and SIGHUP are passed on to COMMAND. `--confirm` and `--override-lact` are refused
+with `--until-exit` (a launch line is for a profile inside the rated limits, with LACT not running); a command after
+`--` without `--until-exit` is refused. Exit code: COMMAND's own (128 + N when signal N ended it, 127 when it could
+not be started); 2 for a wrong option (then COMMAND is not started). **Not yet tried with a real Steam** (only run
+by a shell).
 
 Examples:
 
@@ -2226,8 +2338,8 @@ pkexec /usr/lib/srs/srs-burnerd --set-limit voltage-floor=MV | sclk-ceiling=MHZ 
 
 A small service that runs as root in the background and that the SRS Burner (GPU Tuning) tab and `burner status` ask about
 the cards. It is the **only** part of SRS that changes a graphics card's settings: from 3.0 an AMD card's
-voltage offset, core clock offset, highest memory clock and power limit, and back to factory settings - inside the
-driver's range and its own limits. Installing SRS never switches it on, and **its changes stay locked until the GPU
+voltage offset, core clock offset, highest memory clock and power limit, its fan curve and zero RPM, and back to
+factory settings - inside the driver's range and its own limits. Installing SRS never switches it on, and **its changes stay locked until the GPU
 tuning agreement is accepted**. Full details: `man 8 srs-burnerd`.
 
 > **At your own risk.** A change can freeze the screen, crash programs, restart the PC, lose unsaved work and give
@@ -2259,7 +2371,7 @@ unknown field or method is refused by name):
 
 | Request | Answer |
 |---|---|
-| `{"method":"status"}` | `service`, `version`, `build`, `protocol_major` 1, `protocol_minor` 3, `capabilities` (`srs-burnerd-v1`, `gpu-capabilities-v1`, `gpu-telemetry-v1`, `amd-tuning-v1`, `amd-lact-gate-v1`, `amd-sclk-ceiling-v1`, `amd-limits-file-v1`, `gpu-reset-defaults-v1`, `tuning-session-v1`, `gpu-reset-events-v1`, `start-values-v1`, `boot-profile-v1`), `mode` (`tuning` / `read-only`), `agreement_version`, `agreement_accepted`, `writes_locked` (`null`, or `code` and `why`); `session`, `last_return`, `reset_watch` (`source`, `listening`, `why_not`, `events_seen`, `resets`, `events_lost`, `quiet_wait_s`, `writes_wait_s`, and - an added field, protocol 1.2 unchanged - `start_id`: a new random id each time the service starts, so a client sees a restart even when the counts were 0 before and after; an older service has none). Added in the same way (new in 3.0): `last_return` has `session_id`, the public id of the session that return was of (16 hex digits; `tuning_session_begin` answers it as `id`; it is never the secret session name), so a client can tell its own return's outcome from another session's. Protocol 1.3 (the start-up profile): `boot_profile` (`null`, or `name`, `pci`, the four ids, `values`, `state` `on` / `off`, `why_off`, `yours`, `done_this_boot`, `last`) and `unclean_shutdown` (`null`, or `boot`: this start of the service found that boot ended without a clean stop while SRS had changed a card) |
+| `{"method":"status"}` | `service`, `version`, `build`, `protocol_major` 1, `protocol_minor` 4, `capabilities` (`srs-burnerd-v1`, `gpu-capabilities-v1`, `gpu-telemetry-v1`, `amd-tuning-v1`, `amd-lact-gate-v1`, `amd-sclk-ceiling-v1`, `amd-limits-file-v1`, `gpu-reset-defaults-v1`, `tuning-session-v1`, `gpu-reset-events-v1`, `start-values-v1`, `boot-profile-v1`, `fan-curve-v1`), `mode` (`tuning` / `read-only`), `agreement_version`, `agreement_accepted`, `writes_locked` (`null`, or `code` and `why`); `session`, `last_return`, `reset_watch` (`source`, `listening`, `why_not`, `events_seen`, `resets`, `events_lost`, `quiet_wait_s`, `writes_wait_s`, and - an added field, protocol 1.2 unchanged - `start_id`: a new random id each time the service starts, so a client sees a restart even when the counts were 0 before and after; an older service has none). Added in the same way (new in 3.0): `last_return` has `session_id`, the public id of the session that return was of (16 hex digits; `tuning_session_begin` answers it as `id`; it is never the secret session name), so a client can tell its own return's outcome from another session's. Protocol 1.3 (the start-up profile): `boot_profile` (`null`, or `name`, `pci`, the four ids, `values`, `state` `on` / `off`, `why_off`, `yours`, `done_this_boot`, `last`) and `unclean_shutdown` (`null`, or `boot`: this start of the service found that boot ended without a clean stop while SRS had changed a card) |
 | `{"method":"gpu_capabilities"}` (optional `"pci":"0000:03:00.0"`, `"wake":true`) | `gpu_count`, `lact_running`, and per card: identity (PCI address and ids), `overdrive`, `tuning` (`writable` / `read-only`), `can_change`, the values now on the card with the driver's ranges, the power limit with its range and factory value, and for AMD cards with an OverDrive table the `limits` (floor -110, suggested -110, ceiling +1000, suggested cap +500, or the limits file's values; `null` with `limits_error` when that file cannot be used) |
 | `{"method":"gpu_telemetry"}` (optional `pci`, `wake`) | per card: edge and hotspot temperature, power draw, core clock, core voltage, fan speed |
 | `gpu_apply_voltage_offset` (`voltage_offset_mv`) | change the voltage offset |
@@ -2267,14 +2379,19 @@ unknown field or method is refused by name):
 | `gpu_apply_memory_clock` (`mclk_max_mhz`) | change the highest memory clock |
 | `gpu_apply_power_limit` (`power_limit_w`, `above_factory_power`) | change the power limit |
 | `gpu_apply_settings` (any of the four, and the flags) | change several at once, in one commit |
-| `gpu_reset_defaults` | back to factory settings (`r`, `c`, factory power limit) |
+| `gpu_reset_defaults` | back to factory settings (`r`, `c`, factory power limit; `r` puts the card's own fan settings back too) |
+| `gpu_apply_fan_curve` (`fan_curve` `"T:S,..."` with every point, `fan_full_c`) | set the fan curve (3.0, protocol 1.4): SRS's fan rules (`fan-unsafe`), `fan_full_c` must be the curve's first 100 % temperature, the number the user typed (`not-confirmed`; missing: `bad-request`). Writes `P T S` for each point, then `c`, in `gpu_od/fan_ctrl/fan_curve`; reads it back |
+| `gpu_apply_zero_rpm` (`zero_rpm` true/false, optional `zero_rpm_stop_c`) | zero RPM on or off, the stop temperature 50 C or lower inside the driver's range (`fan-unsafe`, `out-of-range`); `c` in `fan_zero_rpm_enable` |
+| `gpu_reset_fan` | the card's own fan curve and zero-RPM setting back: `r` in `fan_curve`, `fan_zero_rpm_enable`, `fan_zero_rpm_stop_temperature` |
 | `set_boot_profile` (the card's `pci` and four ids, `name`, any of the four values; no flags) | keep the start-up profile (3.0, protocol 1.3): refused (nothing kept) without the agreement, with a limits file that cannot be used, with no state folder, for another card, a voltage offset deeper than the suggested floor (−110 mV, `below-suggested-floor`), and any value the planner would refuse without a confirmation flag (a power limit above factory or a clock offset above the suggested cap: `needs-confirmation`); `name` 1 to 48 of letters, digits, space and `- _ . + ( )`, shown only. Another user's start-up profile: `not-yours`; while an apply runs: `busy`. Outcome `set`. It is applied from the next boot on |
 | `clear_boot_profile` (no fields) | forget the start-up profile (its user or root). Outcome `cleared`, or `none` when none was kept |
 | `apply_boot_profile` (no fields) | apply it now, as an ordinary change with every check and no flag: at most once per boot; `lact-skipped` while LACT runs or is enabled; `skipped` for a refusal that passes; turned `off` after an unclean shutdown, a GPU reset the kernel reports in a boot in which it was applied, an apply that never ended, a failed apply, a refusal that would not pass, another card. Answer: `outcome` (`none`, `applied`, `skipped`, `lact-skipped`, `already`, `off`, `failed`), `code` (the reason of a skip or refusal; `gpu-reset` with `applied` = written, but turned off because a reset was reported meanwhile), `message`, the change's own answer as `write`, and `boot_profile` |
 
 Every change request names its card with `pci`, `vendor_id`, `device_id`, `subsystem_vendor_id` and
 `subsystem_device_id` (as `gpu_capabilities` gives them, for example `"vendor_id":"0x1002"`) and may carry
-`"override_lact": true` (honoured only when the administrator set `allow-lact-override=1`). Numbers are plain whole
+`"override_lact": true` (honoured only when the administrator set `allow-lact-override=1`) - except the three fan
+requests, which take no `override_lact` at all (an unknown field) and are refused while LACT runs or is set to
+start (`lact-fan`) and while CoolerControl runs or is set to start (`other-service`). Numbers are plain whole
 numbers; the flags are `true` or `false`. A change is refused, and nothing written, unless every check passes:
 agreement accepted and limits file usable; Tux Burner's service (socket) and CoreCtrl's helper (process) not
 running; the card and its ids (read through its held-open folder, again before the commit); not asleep (checked
@@ -2286,8 +2403,8 @@ driver's table inside the same limits, because the commit (`c`) sends the driver
 card's table - for example LACT's -121 mV, below the -110 mV floor - every voltage, clock or memory-clock change that
 does not set that value is refused; a power limit alone (no commit) still works. The OverDrive fan settings
 (`gpu_od/fan_ctrl`: `fan_curve`, `fan_minimum_pwm`, the acoustic limits, the target temperature, zero RPM) are part
-of the same table and the commit sends them too; SRS never sets them, so it reads them at the start of a change and
-again right before every commit (afresh after `r`) and does not commit if one changed or cannot be read
+of the same table and the commit sends them too; a voltage, clock or power change never sets them (only the three fan
+requests do), so it reads them at the start of a change and again right before every commit (afresh after `r`) and does not commit if one changed or cannot be read
 (`foreign-value`, each file named with its old and new value). A fan value staged before the change started cannot
 be told from the committed one (the driver shows only its staged table). The writes follow the order memory clock, core clock, voltage, commit, power limit. The
 driver stages the first three and its file shows the staged table, so every named value is staged and committed, and
@@ -2309,7 +2426,10 @@ A refusal is `{"ok":false,"error":"<a sentence>","code":"..."}` with the codes `
 `bad-settings`, `bad-request`, `no-card`, `too-long`, `busy`, and for changes `no-agreement`, `bad-limits`,
 `other-service`, `wrong-card`, `asleep` (a sleeping card is not woken to be changed, also when it starts to sleep
 during a change), `not-supported`, `lact-running`, `no-range`, `out-of-range`, `below-floor`,
-`overvolt`, `above-ceiling`, `needs-confirmation`, `foreign-value`, `write-failed`, `read-back`. A card
+`overvolt`, `above-ceiling`, `needs-confirmation`, `foreign-value`, `write-failed`, `read-back`, and for the fan
+`lact-fan`, `fan-unsafe`, `not-confirmed`, `unsupported` (no OverDrive fan files) and `fan-staged` (a fan curve
+change did not finish and left points staged that `r` could not undo: every other commit on that card is refused
+until `gpu_reset_fan` or `gpu_reset_defaults`; kept in memory, a restart of the service forgets it). A card
 counts as asleep unless its `power/runtime_status` reads `active` (also when the file cannot be read).
 
 Exit codes: 0 done; 1 it could not be done (also a limit past its default without `--i-accept-the-risk`); 2 a wrong

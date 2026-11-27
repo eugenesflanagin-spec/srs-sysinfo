@@ -137,8 +137,9 @@ and in its note).
 .B The OverDrive fan settings
 (the files in gpu_od/fan_ctrl: fan_curve, acoustic_limit_rpm_threshold, acoustic_target_rpm_threshold,
 fan_minimum_pwm, fan_target_temperature, fan_zero_rpm_enable, fan_zero_rpm_stop_temperature, those the card has)
-are part of the same table, and the commit sends them too. SRS never sets them and has no limits for them yet, so
-it reads them at the start of a change and again right before every commit (after
+are part of the same table, and the commit sends them too. A voltage, clock or power change never sets them (only
+the three fan requests do, see THE FAN), so it reads them at the start of a change and again right before every
+commit (after
 .B r
 afresh, because
 .B r
@@ -150,6 +151,10 @@ staged
 .B before
 the change started cannot be told from the one the card runs (the driver shows only its staged table), so the
 commit sends it along; close fan tools (LACT's fan control, for example) while changing a card's settings.
+While a fan curve change of SRS left fan curve points staged that it could not undo (see THE FAN), every voltage,
+clock or memory-clock change on that card is refused
+.RB ( fan-staged );
+"back to factory" still works and clears it.
 .PP
 Then it writes, one request at a time (one lock for the whole request), in this order: memory clock
 .RB ( "m 1 MHZ" ),
@@ -419,6 +424,58 @@ another program) are not put back until the next start. Known gap: if the admini
 in a boot (a clean stop), nothing starts it again, and the PC then freezes, that freeze is not seen. Not yet
 checked on a real PC: that a real shutdown writes the clean stop, when the autostart entry runs on KDE Plasma and
 GNOME, and that the kernel's reset reports reach the service.
+.SH THE FAN
+From protocol 1.4 (ability fan-curve-v1) the service changes an AMD card's OverDrive fan settings: the fan curve
+(gpu_od/fan_ctrl/fan_curve, every point a hotspot temperature and a fan speed), zero RPM (fan_zero_rpm_enable) and
+its stop temperature (fan_zero_rpm_stop_temperature). It writes only these three files, as the driver's own
+commands ("P T S" per point, "N", then
+.BR c ;
+.B r
+to put the card's own settings back), and never hwmon pwm1 or pwm1_enable (read-only on RDNA 4: the driver has no
+fixed fan speed there), fan_minimum_pwm, fan_target_temperature or the acoustic thresholds (writing those switches the
+card back to its automatic mode). Every check of a change applies (agreement, limits file, tuning session, quiet wait,
+no other GPU service, the card's identity, checked again before every commit, a card that is asleep is not woken),
+and these, with no override:
+.IP \(bu 2
+LACT runs (/run/lactd.sock) or is set to start (a lactd.service link under /etc/systemd/system/*.wants):
+.BR lact-fan .
+LACT controls the fan then; allow_lact_override does not change this.
+.IP \(bu 2
+CoolerControl runs (a process whose name starts with coolercontrol: its daemon, helper or window) or is set to start
+(a coolercontrold.service link), or the process list cannot be read:
+.BR other-service .
+.IP \(bu 2
+SRS's fan rules
+.RB ( fan-unsafe ):
+every point of the card's curve given, each inside the driver's range (OD_RANGE) and at least 15 %; temperatures
+rising, speeds never falling; every point on or above a line that is 15 % up to 40 C and rises straight to 100 % at
+85 C; the last point 100 % at 85 C or lower (from there up the fans run at full speed: the hard fallback lives in the
+curve the card's firmware runs, not in a watcher that stops with SRS). A zero-RPM stop temperature of 50 C or lower,
+inside the driver's range.
+.IP \(bu 2
+A curve's request carries fan_full_c, the temperature where it reaches 100 %, as the user typed it
+.RB ( not-confirmed
+otherwise).
+.IP \(bu 2
+A fan commit sends the driver's WHOLE OverDrive table: every other value in it must be inside SRS's limits, before
+the first write and again right before every commit, and the fan files the request does not set must not change
+meanwhile
+.RB ( foreign-value ).
+.PP
+The curve is written point by point, its staged file must show exactly those points, then
+.B c
+commits it; the power limit is read again (a commit can reset it) and written back if it moved; the curve is read
+back. If a curve did not reach the card as asked, the service writes
+.B r
+in fan_curve (the card's own automatic fan control, committed with the table) when the table may be committed. When
+even that cannot be written (the card went to sleep or was reset in the middle, or another program's value is in the
+table), it stages the earlier points back where it can and, unless that left a curve inside the rules, marks the card
+.BR fan-staged :
+every other commit on it is refused until gpu_reset_fan or gpu_reset_defaults works. The mark is kept in memory only:
+a restart of the service forgets it (the driver keeps its staged table until the PC restarts).
+The fan is not part of a tuning session's start values or its automatic return, nor of the start-up profile; "back
+to factory" (gpu_reset_defaults) puts the card's own fan settings back too. The driver does not say whether the
+card's firmware runs the curve or its own automatic control; the service does not claim either.
 .SH THE RESET WATCH
 The service learns of GPU resets from the kernel's own device events (uevents, received on a netlink socket of the
 kernel's group): in Linux 7.4, after amdgpu has recovered a card from a reset of one ring (queue), a soft reset of
@@ -456,10 +513,10 @@ a refusal has
 Read requests:
 .TP
 .B status
-version, protocol (1.3), abilities
+version, protocol (1.4), abilities
 .RB ( srs-burnerd-v1 ", " gpu-capabilities-v1 ", " gpu-telemetry-v1 ", " amd-tuning-v1 ", "
 .BR amd-lact-gate-v1 ", " amd-sclk-ceiling-v1 ", " amd-limits-file-v1 ", " gpu-reset-defaults-v1 ", "
-.BR tuning-session-v1 ", " gpu-reset-events-v1 ", " start-values-v1 ", " boot-profile-v1 ),
+.BR tuning-session-v1 ", " gpu-reset-events-v1 ", " start-values-v1 ", " boot-profile-v1 ", " fan-curve-v1 ),
 the start-up profile
 .RB ( """boot_profile""" ", null when none) and " """unclean_shutdown"""
 (null, or the earlier boot that ended without a clean stop after a change by SRS),
@@ -521,7 +578,7 @@ An answer lists every write, the values before and after, and whether anything c
 .PP
 Requests are read strictly: one flat object, only the fields the method knows, no field twice, nothing
 after the object. An unknown field or method is refused by name (so a typo can never be read as "not
-given"). Not in this build (unknown methods): fan curve, NVIDIA changes.
+given"). Not in this build (unknown methods): NVIDIA changes.
 .PP
 Tuning session requests:
 .B tuning_session_begin
@@ -573,6 +630,38 @@ card meanwhile). While an apply runs the three are answered busy. New refusal co
 (a start-up voltage offset deeper than \-110 mV) and
 .B not-yours
 (another user's start-up profile).
+.PP
+The fan (protocol 1.4; see THE FAN):
+.B gpu_apply_fan_curve
+(the card's
+.B pci
+and four ids,
+.B fan_curve
+"T:S,..." with every point of the card's curve,
+.B fan_full_c
+the temperature where it reaches 100 % as the user typed it, optional
+.BR session ),
+.B gpu_apply_zero_rpm
+.RB ( zero_rpm " true or false, optional " zero_rpm_stop_c ", " session )
+and
+.B gpu_reset_fan
+(the card,
+.BR session ).
+None of them takes
+.B override_lact
+(an unknown field). New refusal codes:
+.B lact-fan
+(LACT runs or is set to start),
+.B fan-unsafe
+(outside SRS's fan rules),
+.B not-confirmed
+(fan_full_c is not the curve's full-speed temperature),
+.B unsupported
+(the card has no OverDrive fan files) and
+.B fan-staged
+(see THE FAN);
+.B other-service
+also when CoolerControl runs or is set to start.
 .PP
 At most 8 connections are served at once, at most 4 of one user; a connection with no request for 10
 seconds is closed. If every connection being served hangs in one answer for 10 seconds, the service stops
@@ -682,11 +771,14 @@ the program (a fixed, root-owned path; never in a home folder or an AppImage)
 the systemd units (not enabled by the package). The service runs with no capabilities at all, no network,
 a read-only file system except, for card0 .. card15, the card's
 .I pp_od_clk_voltage
+, its three OverDrive fan files
+.IR gpu_od/fan_ctrl/fan_curve ", " fan_zero_rpm_enable " and " fan_zero_rpm_stop_temperature ,
 and its
 .I hwmon
 folder (systemd resolves /sys/class/drm/cardN/device once at the start to the card's folder in the PCI tree; the
 whole hwmon folder is writable, also its fan files, because the hwmonN number cannot be named in advance; the
-service writes only power1_cap there). The rest of the card's folder (config, remove, reset, rom, gpu_od), the
+service writes only power1_cap there, never pwm1). The rest of the card's folder (config, remove, reset, rom, the
+other files of gpu_od), the
 rest of /sys \(em the other PCI devices, the CPU, memory, ACPI, PNP, PMU, platform and virtual folders \(em and
 the kernel's tunables under /proc stay read-only (a card added later is writable only after the service starts
 again), no access to home folders, a system-call filter, and

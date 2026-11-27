@@ -849,6 +849,44 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
       fake back end, not on lavapipe or a real card; how much a real card's bandwidth spreads at one memory clock is
       not measured.
 
+- **The fan, the live strip, "limited by", the voltage / clock chart, CSV export and launch options (3.0) - the fan
+  curve at your own risk: a curve that is too slow can overheat the graphics card.**
+  - **The fan** (Try a setting's new **Fan** box; `sysreport-search burner fan ...`). The card's OverDrive fan curve
+    (every point: hotspot temperature and fan speed) and **zero RPM** (fans may stop when the card is cool, and the
+    stop temperature), through SRS's GPU service only (new requests `gpu_apply_fan_curve`, `gpu_apply_zero_rpm`,
+    `gpu_reset_fan`; protocol 1.4, ability `fan-curve-v1`). **Fan curve...** shows a large warning (damage, warranty,
+    your responsibility, how to undo) and needs the **full-speed temperature typed**; **Fans may stop when cool...**
+    and **Fans back to automatic...** show their own short warning; Cancel is the default everywhere.
+    - **SRS's fan rules**, checked by SRS and again by the service (`fan-unsafe`): every point at least **15 %** and
+      inside the driver's range; on or above a line from 15 % at 40 C to **100 % at 85 C**; never slower when hotter;
+      the **last point 100 % at 85 C or lower** - the hard fallback lives in the curve the card's firmware runs; a
+      zero-RPM stop temperature of **50 C or lower**. A curve is always written whole.
+    - **Never while LACT runs or is set to start** (LACT owns the fan then) **or while CoolerControl runs or is set to
+      start** - with no "test anyway" at all. Never the fan speed file `pwm1` / `pwm1_enable` (read-only on RDNA 4
+      cards), the minimum fan speed or the target temperature; the service's unit makes exactly the three fan files
+      it writes writable. A fan commit sends the driver's whole table, so the usual whole-table check applies. If a
+      curve does not reach the card as asked, the card's own automatic fan control is put back; if even that is not
+      possible, every other commit on that card is refused (`fan-staged`) until the fan or the card is put back.
+    - *Go back to how it was* and the automatic return do not change the fan; *Go back to factory settings* does.
+      Profiles, the start-up profile and Save for LACT carry no fan settings. The driver does not say whether the
+      firmware runs the curve or its automatic control, so SRS does not claim it; the badge does not judge the fan.
+  - **The live strip** (under every page of the tab; `burner live`): clock, voltage, hotspot / edge / memory
+    temperature, power, fan and **limited by** - what the card's firmware says holds it back now (power, current,
+    temperature, other, nothing; *not reported* when the card does not say). Once a second while the tab is on
+    screen; a card that is asleep is not read or woken. Its fold draws the **voltage against the clock**, keeps
+    sets of readings under a name (`~/.local/share/srs/burner-samples/`) to compare with later ones, and **exports
+    CSV**. `burner csv RUN` turns a search's steps into CSV. Files are always new (never written over), and a text a
+    spreadsheet would read as a formula stays text. All of this only reads.
+  - **Launch options** (Profiles > **Launch options...**; `burner launch-options NAME`): the text for a game's launch
+    options, `sysreport-search burner profile apply 'NAME' --until-exit --yes -- %command%` (new: `--until-exit`
+    keeps the profile on the card in a tuning session while the game runs and puts back what the card had when it
+    ends; the game always starts, also when the profile is not applied, and its exit code is passed on). SRS only
+    shows the text and never edits Steam's or a launcher's files.
+  - **Try a setting's Limits box** now sits below the settings: beside them the page made the window wider than
+    1600 pixels (1734); now 1493.
+  - Tested on a made-up RX 9070 XT only (fan files as the driver shows them, a made-up LACT and CoolerControl, every
+    write recorded; the launch line run by a shell); no real card's fan has been changed by SRS, and a real Steam was
+    not tried. Other cards (RDNA 3 too) may have bugs - please report them.
 - **Profiles, Save for LACT, import from Tux Burner and a start-up profile (3.0) - at your own risk.** The SRS
   Burner tab gets a fourth view, **Profiles**, and the command line `sysreport-search burner profile ...` and
   `burner startup ...`.

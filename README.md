@@ -281,6 +281,18 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     finished. After a normal shutdown it stays on. **Stop using at start-up** makes the service forget it (the card
     itself is not changed by that). Tested only on made-up cards so far; a real shutdown, a real login on KDE Plasma
     and GNOME and a real GPU reset are still to be checked.
+    **New in 3.0: the fan** (Try a setting's *Fan* box; `burner fan ...`) - the card's OverDrive fan curve and
+    zero RPM, set only through `srs-burnerd` and only inside SRS's fan rules (every point at least 15 %, on or above
+    a line rising to 100 % at 85 C, full speed from the last point at 85 C or lower; a zero-RPM stop temperature of
+    50 C or lower), after a large warning and the typed full-speed temperature. **Never while LACT or CoolerControl
+    runs or is set to start** (no "test anyway" for the fan); never the fan speed file `pwm1`. **A fan curve that is
+    too slow can overheat the card; at your own risk, and warranty may not cover it.** **New in 3.0: the live strip**
+    (under every page of the tab; `burner live`, read only) - clock, voltage, temperatures, power, fan and what limits
+    the card now (*limited by*), with a voltage / clock chart, kept sample sets to compare and a CSV export (`burner
+    csv RUN` for a search's steps). **New in 3.0: launch options** (Profiles > *Launch options...*; `burner
+    launch-options NAME`) - the text to paste into a game's launch options so a profile is on the card while the game
+    runs (`burner profile apply NAME --until-exit --yes -- %command%`); SRS never edits Steam's or a launcher's files.
+    All three were tested on a made-up card only; SRS has never changed a real card's fan.
   - **NVIDIA CUDA toolkit (optional)** - SRS explains what it is for, asks once before the first
     CUDA run when its runtime compiler (NVRTC) is missing (Install / Not now / Don't ask again),
     and offers it any time under **Options -> NVIDIA CUDA toolkit for GPU tests...** or
@@ -412,7 +424,8 @@ disable it. By hand: `sudo systemctl enable --now srs-root@$USER.service` (or `d
 Its root part is a small service, `srs-burnerd`, that the SRS Burner (GPU Tuning) tab and `sysreport-search burner` ask
 about the cards. It is the only part of SRS that ever changes a graphics card's settings, and it holds every
 safety limit: from 3.0 it changes an AMD card's **voltage offset, core clock offset, memory clock and
-power limit** and can put it back to factory settings. The SRS Burner tab's **Try a setting** page and
+power limit**, its **fan curve and zero RPM** (never while LACT or CoolerControl runs or is set to start), and can
+put it back to factory settings. The SRS Burner tab's **Try a setting** page and
 `sysreport-search burner apply / restore` (3.0) ask it for a change after a warning for every change; each
 user accepts the agreement once more for themselves (Unlock GPU tuning... or `burner agree`). It also
 holds the window's **tuning session**: it notes what the driver's table showed before the window's first change and,

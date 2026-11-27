@@ -1123,7 +1123,15 @@ voltage or the core clock), and it can crash the PC too. The report does not sho
 values, applies one through Try a setting's warnings, saves one for LACT as a new file of SRS's own (never LACT's
 file), imports Tux Burner's saved AMD profiles, and can choose one checked profile to be applied once after each
 login (a profile from a search is checked only with the other values the card had during that search, *checked
-with*; applied on top of other values it counts as not checked, and then it cannot be a start-up profile) - the start-up profile, off by default; this report shows it.)
+with*; applied on top of other values it counts as not checked, and then it cannot be a start-up profile) - the start-up profile, off by default; this report shows it - and shows the text for a game's launch options
+(`burner launch-options NAME`: the profile on the card while the game runs, then back; SRS only shows the text and
+never edits Steam's or a launcher's files). **Try a setting** also has a **Fan** box (3.0; `burner fan ...`): the
+card's OverDrive fan curve and zero RPM, set only inside SRS's fan rules (every point at least 15 %, on or above a
+line rising to 100 % at 85 C, full speed from the last point at 85 C or lower), with a large warning and the typed
+full-speed temperature, and **never while LACT or CoolerControl runs or is set to start**. Under every page a **live
+strip** (3.0, read only; `burner live`) shows the card's clock, voltage, temperatures, power, fan and what limits it
+now (*limited by*: power, current, temperature, other, nothing, or not reported), with a voltage / clock chart, kept
+sample sets to compare, and a CSV export (`burner csv RUN` for a search's steps).)
 
 Open it: **Benchmarks & Stress -> SRS Burner (GPU Tuning) -> Report** (the tab right after Stress & Burnin; it opens
 on Try a setting), Menu -> Benchmarks & Stress -> **SRS Burner (GPU Tuning)...**, `srs-gui --gui-open=gputune`, or on
@@ -1273,8 +1281,9 @@ Burner's service instead; SRS Burner replaces it.
 Tested on one real card only: this page was built and tested with made-up system files, a test build of the
 GPU service (on a made-up amdgpu driver that records every write) and a fake service; on the author's Radeon
 RX 9070 XT (with LACT) its status was read and showed the same settings as LACT. The GPU service itself has not
-yet run as a real system service and has never written to a real card. Other AMD
-generations, NVIDIA, Intel and laptops with two graphics cards may show something odd; please report it.
+yet run as a real system service and has never written to a real card. The fan, the live strip, *limited by*,
+the chart, the CSV and the launch options were tested on a made-up card only; no real card's fan has been changed by
+SRS. Other AMD generations, NVIDIA, Intel and laptops with two graphics cards may show something odd; please report it.
 
 ---
 ## GPU Compute: Vulkan vs HIP vs CUDA vs OpenCL  

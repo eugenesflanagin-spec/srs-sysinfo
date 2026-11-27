@@ -117,8 +117,19 @@ was applied, or an apply that never ended; a Tux Burner profile made for another
 settings file is only read. **Tested on one PC, and there only on made-up cards and files:** the profiles, Save for
 LACT, the import and every guard of the start-up profile ran on the made-up card with the service's test build; no
 real start-up apply, no real LACT import of a file SRS wrote and no real Tux Burner profile have been tried, nor a
-real shutdown (is it seen as clean?), a real login on KDE Plasma and GNOME, or a real GPU reset. SRS ships
-none of the programs below.
+real shutdown (is it seen as clean?), a real login on KDE Plasma and GNOME, or a real GPU reset.
+**The fan, the live strip, "limited by", the voltage / clock chart, CSV export and the launch-option helper** (3.0;
+`burner_fan.c`, `burner_live.c`, `gpu_tune_live_gui.c`, the fan part of `burnerd_write.c` and `gpu_tune_gui.c`,
+`sysreport-search burner fan / live / csv / launch-options`) are SRS's own C code; no third-party code was added.
+Facts only: the OverDrive fan files (`gpu_od/fan_ctrl/fan_curve`, `fan_zero_rpm_enable`,
+`fan_zero_rpm_stop_temperature`), their text, their ranges, that a point write switches the staged table to the
+manual curve and that `c` / `r` commit the driver's whole table, and that hwmon `pwm1` cannot be set on RDNA 4 cards,
+were read in the Linux kernel's `amdgpu_pm.c` and `smu_v14_0_2_ppt.c` and in the documentation they carry; "limited
+by" reads the firmware's throttler bits (`SMU_THROTTLER_*` of the kernel's `amdgpu_smu.h`) through the Big Top's
+existing gpu_metrics decoder (from amdgpu_top, MIT, credited below), sorted into SRS's own four words. The launch
+options use Steam's documented `%command%` placeholder; SRS never edits Steam's or a launcher's files. **Tested on one
+PC, on a made-up card only:** no real card's fan has been changed by SRS, and a real Steam has not started a launch
+line yet. SRS ships none of the programs below.
 
 | What | Used for | Licence / terms |
 |---|---|---|

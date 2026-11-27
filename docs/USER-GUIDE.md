@@ -3182,9 +3182,14 @@ speed is added, the top memory speed and the most watts it may draw. It has seve
   the memory is. It ends at the first wrong value or when the memory stops getting faster, and suggests one step
   below the fastest. It changes only the memory clock. **It can crash the PC, memory clocked too fast can give
   wrong data without any message, and overclocking the memory can void the warranty.**
+- **The fan** (on Try a setting, new in 3.0): the card's fan curve and whether the fans may stop when it is cool -
+  inside SRS's safety rules, with a large warning, and **never while LACT or CoolerControl runs**.
+- **The live strip** (under every page, new in 3.0): the card's clock, voltage, temperatures, power, fan and **what
+  holds it back now** ("limited by"), with a voltage / clock chart and a CSV export. It only reads.
 - **Profiles** (new in 3.0): named sets of values for your card - from a search result, from the card's values, or
   imported from Tux Burner - to apply again later (with the same warnings), to hand to LACT as a new file, or to use
-  at start-up (off unless you choose it; only a checked profile).
+  at start-up (off unless you choose it; only a checked profile), or to put into a game's launch options (SRS only shows
+  the text).
 - **Report**: what the card is set to right now, with its limits, SRS's own GPU service (`srs-burnerd`) and
   **LACT**, the program many people use for these settings. It only shows (new in 2.6).
 
@@ -3205,7 +3210,8 @@ the card is not at its factory settings - whoever changed it.
 Open: **Benchmarks & Stress -> SRS Burner (GPU Tuning)** (the tab right after Stress & Burnin), Menu -> Benchmarks &
 Stress -> **SRS Burner (GPU Tuning)...**, or `srs-gui --gui-open=gputune`. Command line: `sysreport-search burner
 status`, `burner agree`, `burner apply`, `burner restore`, `burner plan`, `burner events`, `burner search undervolt`,
-`burner history`, `burner profile ...` and `burner startup ...` (`gpu-tune` is the same command)
+`burner history`, `burner profile ...`, `burner startup ...`, `burner fan ...`, `burner live`, `burner csv` and
+`burner launch-options` (`gpu-tune` is the same command)
 ([CLI reference](CLI-REFERENCE.md#burner---srs-burner-gpu-tuning)).
 
 **The words first.**
@@ -3218,7 +3224,7 @@ status`, `burner agree`, `burner apply`, `burner restore`, `burner plan`, `burne
 | **Core clock offset** | How many MHz are added to the GPU's top speed |
 | **Power limit** | The most watts the card may draw. The **factory power limit** is the one it comes with |
 | **OverDrive** | The AMD driver's switch-board for these settings (one text file in `/sys`) |
-| **SRS Burner** | SRS 3.0's own GPU tuning: this tab, its GPU service and, later, its searches and profiles |
+| **SRS Burner** | SRS 3.0's own GPU tuning: this tab, its GPU service, its searches and profiles, the fan, the live strip and the launch options |
 | **GPU service (`srs-burnerd`)** | SRS Burner's small helper that runs as root in the background. The tab asks it about the cards and sends it your changes. It is the only part of SRS that writes to a card, and it holds the safety limits |
 | **Agreement** | The "GPU tuning is at your own risk" text. You accept it once for yourself (Unlock GPU tuning...), and an administrator accepts it once for the service |
 | **Staged change** | A value you set on a row but did not apply yet. Nothing is written until Apply |
@@ -3226,6 +3232,10 @@ status`, `burner agree`, `burner apply`, `burner restore`, `burner plan`, `burne
 | **Floor / ceiling** | The deepest undervolt (**-110 mV**) and the highest clock offset (+1000 MHz) the service will ever write |
 | **Modified from stock** | The orange bar: the card's voltage offset, clock offset or power limit is not at the driver's default |
 | **LACT** | The usual Linux program for everyday GPU settings and fan curves |
+| **Fan curve** | The fan speed (%) the card's firmware gives at each hotspot temperature: a few points, with straight lines between them |
+| **Zero RPM** | The fans may stop while the card is cool, below the *stop temperature* |
+| **Limited by** | What the card's firmware says holds it back right now: power, current, temperature, other - or nothing |
+| **CoolerControl** | Another Linux program that can drive fans, also a graphics card's |
 | **Tuning session** | While the window changes your card, the GPU service remembers what the card had before (the *start values*). If the window dies, the service puts them back by itself |
 | **Quiet wait** | Before the service writes anything after a crash or a GPU reset, it waits until the card has been quiet for 15 s |
 | **GPU reset** | The driver noticed the GPU stopped answering and restarted it. Programs using the GPU (games, the desktop) may crash. A sign that a setting went too far |
@@ -3256,7 +3266,8 @@ status`, `burner agree`, `burner apply`, `burner restore`, `burner plan`, `burne
    The sliders stop at SRS's limits: the voltage at the floor (-110 mV) and 0 (no positive offset), the clock at the
    ceiling (+1000 MHz, the suggested +500 MHz marked), the memory clock inside the driver's range, and **the power
    limit at the card's own maximum** - there is nothing above it, and SRS never suggests more power (*F* marks
-   the factory limit). The line under the rows counts what is staged.
+   the factory limit). The line under the rows counts what is staged. The **Limits** box (the floor, the suggested
+   floor, the suggested cap, the ceiling, the factory and highest power limit) sits **below** the settings.
 
    **Apply this value** (voltage, clock and memory rows): moving a control ticks it. Tick it **without** moving the
    control to send the value the row shows. Why: the card's file shows the driver's *staged* values, and another
@@ -4131,11 +4142,15 @@ open an issue with what the page showed and which card it was.
 - The window **never writes to the card itself.** A change is **one request** to the GPU service, sent only after
   you accepted the agreement and confirmed the warning for that change; the service checks everything again.
 - SRS never contacts LACT's service and never edits LACT's file; *Go back to LACT's settings* runs LACT's own
-  command as you.
+  command as you. It never touches CoolerControl or its settings either: it only looks whether it runs or is set to
+  start.
+- The live strip, *limited by*, the chart, the CSV export and *Launch options...* only read; they never ask the GPU
+  service to change anything. SRS never edits Steam's or a launcher's files.
 - SRS writes small files of its own in your home folder: your agreement (`~/.config/srs/SRSDEF.ini`), before a
   change a copy of LACT's settings file (`~/.local/share/srs/lact-backups/`, only when it differs from the last
   copy), and for the searches (*Find a safe undervolt*, *Find a safe overclock*, *Find best efficiency*, *Find best VRAM speed*) their run records, the marker and the lock in `~/.local/state/srs/` and its
-  result records in `~/.local/share/srs/burner-results/`. *How it was* and the tuning session are kept by the GPU service (`/var/lib/srs-burnerd`); the file
+  result records in `~/.local/share/srs/burner-results/`, and the chart's kept sample sets in
+  `~/.local/share/srs/burner-samples/` (a CSV you export goes where you choose). *How it was* and the tuning session are kept by the GPU service (`/var/lib/srs-burnerd`); the file
   `~/.local/state/srs/burner-start-*.txt` of earlier 3.0 builds is not used any more.
 - A value it cannot know is left empty ("not available", "kept by SRS's GPU service"), not guessed.
 
@@ -4250,10 +4265,161 @@ On the command line: `burner profile list`, `show`, `save NAME --from-card`, `sa
 `rename`, `tier`, `delete`, `save-for-lact NAME`, `import-tux-burner`, and `burner startup status | on NAME | off`
 ([CLI reference](CLI-REFERENCE.md#burner---srs-burner-gpu-tuning)).
 
-**Not in this build yet:** the fan curve and NVIDIA changes. They come in later 3.0 builds. GPU Burnin's VRAM pattern
-load is not in the Stress & Burnin window yet either (command line and the VRAM search only).
+**The fan** (new in 3.0; on Try a setting, under the go-back buttons).
 
-**Glossary for this page:** *agreement*, *autostart entry*, *badge (modified from stock)*, *bandwidth (video
+**In plain words:** the **Fan** box shows the card's **fan curve** - at which temperature the fans run how fast -
+whether the fans may **stop when the card is cool** (zero RPM), and how fast they spin now. Three buttons change
+it: **Fan curve...**, **Fans may stop when cool...** and **Fans back to automatic...**. SRS keeps every curve inside
+its own safety rules, so a curve can never leave the card without cooling. **SRS never touches the fan while LACT or
+CoolerControl runs or is set to start** - they may drive the same fan.
+
+![The Fan box on Try a setting (made-up card)](images/burner-fan.png)
+
+> **A fan curve that is too slow can overheat the graphics card.** The fans decide how hot the card gets. SRS
+> checks every curve against its own rules before anything is written, and the card's firmware still protects
+> itself (it slows down, and at its limit it switches off) - but a curve slower than the card's own lets the card
+> run hotter, and hotter chips age faster: a card that runs hot for a long time **can be damaged** (its chip, its
+> video memory, its power stages, and the parts near it that take its heat). Dust, a blocked case or a fan that has
+> failed make every curve less safe: check that the fans really spin. **Warranty:** the maker of your card may
+> refuse warranty for damage caused by running it outside its factory settings, and a fan curve of your own is
+> outside them. **This is your decision and your responsibility:** SRS cannot see your case, the room temperature
+> or the state of your fans. **To undo:** *Fans back to automatic* (or `sysreport-search burner fan auto`); *Go
+> back to factory settings* puts the card's own fan settings back too; switching the PC fully off and on starts the
+> card with its own fan control (unless another program, such as LACT, sets its own).
+
+*Step by step (the fan curve).*
+
+1. Press **Fan curve...**. The dialog shows the warning above first (Cancel is the default; Enter cancels), then the
+   curve the card's file shows now, the driver's range and SRS's rules.
+2. Each **point** is a hotspot temperature and a fan speed. The dialog starts from the card's own curve when that
+   keeps SRS's rules, else from a curve SRS suggests. Change the numbers; the line under them says at once whether
+   SRS would set the curve, and if not, which rule it breaks.
+3. Type the temperature from which the fans run at **full speed** (the curve's first 100 % point, for example `80`).
+   Only then can you press **Set this fan curve**. SRS's GPU service checks everything again and writes all the
+   points, then commits them; it reads the curve back.
+
+![The fan curve dialog: the large warning, the points, the typed full-speed temperature (Cancel is the default)](images/burner-fan-curve.png)
+
+**SRS's fan rules** (the GPU service refuses a curve that breaks one, code `fan-unsafe`):
+
+| Rule | Why |
+|---|---|
+| Every point at least **15 %** (and inside the driver's range) | A safe minimum: the card's own curve starts at 15 % too |
+| Every point **on or above a line** that is 15 % up to 40 C and rises straight to **100 % at 85 C** | A curve can never be "quiet until it is too late": at 60 C at least 53 %, at 70 C at least 72 % |
+| The **last point is 100 % at 85 C or lower** | The hard fallback: from there up the fans run at full speed. It lives in the curve the card's firmware runs, so it keeps working even if SRS is closed |
+| Temperatures rise from point to point, speeds never fall | Hotter never means slower |
+| Every point of the card's curve is given (five on current cards) | No half curve is ever sent |
+| A zero-RPM stop temperature of **50 C or lower** (inside the driver's range) | The fans never stay off while the card is warm |
+
+**Fans may stop when cool...** turns zero RPM on or off (when on, the fans stand still while the card is cooler than
+the stop temperature and start again when it gets warmer: quiet when the card has little to do, warmer then), and
+can set the stop temperature. **Fans back to automatic...** puts the card's own fan curve and zero-RPM setting back
+(the values the driver started with). Both show their short warning first; Cancel is the default.
+
+*If it does not work.* The buttons are greyed, with the reason beside them, when: **LACT runs or is set to start
+with the PC** (LACT controls the fan then; there is no *Test anyway* for the fan), **CoolerControl runs or is set to
+start** (it can drive the same fan), the card's driver offers no OverDrive fan curve (amdgpu has one on RDNA 3 and
+RDNA 4 cards), the card is asleep, or SRS's GPU service cannot change anything now (as for every change). The GPU
+service also refuses a fan change while another program left a value outside SRS's limits in the card's table
+(`foreign-value`; a fan change is committed with the driver's whole table), or when the curve was not confirmed with
+the typed temperature (`not-confirmed`). If a curve does not reach the card as asked, the service puts the card's
+own automatic fan control back; when even that is not possible (the card went to sleep or was reset in the middle),
+it puts the earlier points back where it can and **commits nothing else on that card** (`fan-staged`) until you use
+*Fans back to automatic* or *Go back to factory settings*.
+
+*Good to know.*
+
+- **Go back to how it was and the tuning session's automatic return do not change the fan**; *Go back to factory
+  settings* does. Profiles, the start-up profile and Save for LACT carry no fan settings.
+- The driver shows the curve's points, but **not whether the card's firmware runs that curve or its own automatic
+  control** - SRS says what the file shows and nothing more. The orange *MODIFIED FROM STOCK* bar does not judge the
+  fan.
+- SRS writes only three of the card's fan files (the curve, zero RPM and its stop temperature) and **never** the
+  fan speed file `pwm1` (on current AMD cards it is read-only for every program) or the "minimum fan speed" and
+  "target temperature" settings (writing them switches the card back to its automatic mode).
+- The curve is on the **hotspot** temperature, as the card measures it.
+
+On the command line: `burner fan status`, `burner fan curve 35:30,47:34,60:58,72:81,85:100 --confirm fan=85`,
+`burner fan curve --suggest`, `burner fan zero-rpm on|off [--stop C]`, `burner fan auto`
+([CLI reference](CLI-REFERENCE.md#burner-fan---the-fan-curve-and-zero-rpm-30)).
+
+*Options (the fan).*
+
+| Option | Default | What |
+|---|---|---|
+| Fan curve points | the card's curve (or SRS's suggestion) | Temperature (C) and speed (%) of every point, inside the driver's range and SRS's rules |
+| Full-speed temperature | - | Typed to confirm: the curve's first 100 % point |
+| Fans may stop when cool | as the card has it | Zero RPM on or off |
+| Stop temperature | as the card has it | 50 C or lower, inside the driver's range (30 to 80 C on an RX 9070 XT) |
+
+**The live strip, "limited by", the chart and the CSV** (new in 3.0; read only).
+
+**In plain words:** a line under every page of the tab shows the card **now** - clock, voltage, hotspot / edge /
+memory temperature, power, fan speed - and **what holds the card back** right now. A fold under it draws the voltage
+against the clock, keeps sets of these readings to compare, and saves them as a CSV file. None of it changes the
+card.
+
+![The live strip and its chart fold (made-up card)](images/burner-live.png)
+
+- **The live strip** reads the card's files once a second while the tab is on screen. A card that is asleep is not
+  read (and not woken): the strip says so.
+- **Limited by** is what the card's firmware reports in its metrics file: **power** (a power limit), **current**,
+  **temperature** (also a hot power stage), **other** (the firmware's own reasons), or **nothing holds it back**.
+  When the card does not report it (no metrics file, a layout SRS does not know, or one without that field) the
+  strip says **not reported** - never "nothing". It answers "would more watts even help?". Hold the mouse over the
+  line for the firmware's own names (for example `PPT0, TEMP_HOTSPOT`).
+- **The chart** (*Voltage and clock chart...*): one dot per second, the core clock across, the GPU voltage up. The
+  driver shows no voltage / clock curve of AMD cards, so this is the card's own behaviour under the load it had.
+  **Keep these samples as...** saves this window's readings under a name, as a new file of yours
+  (`~/.local/share/srs/burner-samples/NAME.csv`); **Compare with** draws a kept set in orange beside the live dots -
+  for example before and after an undervolt, under the same load.
+- **Export CSV...** saves this window's readings (time, clock, voltage, temperatures, power, fan, limited by) into a
+  new file you choose. A file that exists is never written over, and a text that a spreadsheet would read as a
+  formula is written so that it stays text. A search's steps go to CSV on the command line: `burner csv RUN`.
+
+![The live strip alone](images/burner-live-strip.png)
+
+On the command line: `burner live [--seconds N] [--interval-ms MS] [--csv FILE]` and `burner csv RUN [--out FILE]`
+([CLI reference](CLI-REFERENCE.md#burner-live-burner-csv---live-values-limited-by-and-csv-30)).
+
+*Options (live strip and CSV).*
+
+| Option | Default | What |
+|---|---|---|
+| Compare with | (none) | A sample set kept earlier |
+| `burner live --seconds N` / `--interval-ms MS` | 1 s / 1000 ms | How long, and how often (100 ms to 60 s) |
+| `burner live --csv FILE` / `burner csv RUN --out FILE` | - / standard output | A new file (never written over); `-` = standard output |
+
+**Launch options** (new in 3.0). **Launch options...** on the Profiles page shows the text to put into a game's
+launch options so that the chosen profile is on the card **while the game runs** and the card goes back afterwards.
+For Steam (the game's *Properties > Launch options*):
+
+    sysreport-search burner profile apply 'NAME' --until-exit --yes -- %command%
+
+and for other launchers (a wrapper or command prefix before the game's command) the same without `%command%`.
+**SRS only shows the text** (*Copy the Steam line* puts it on the clipboard): it never edits Steam's or any
+launcher's files - you paste it yourself.
+
+![Launch options...: the text to copy; SRS edits no launcher's files](images/burner-launch.png)
+
+What the line does: it applies the profile exactly as `burner profile apply` does (the same checks) in a tuning
+session of its own, starts the game, keeps the session open while the game runs, and when the game ends puts back
+what the card had before. If SRS stops unexpectedly, SRS's GPU service puts that back by itself after its quiet
+wait. **The game always starts:** when the profile cannot be applied - LACT runs, a value is past a rated limit
+(that needs the typed number, which a launch line cannot give), the agreement is missing, the service is not there -
+the game runs on the card's present values and the reason goes to the game's log (standard error). The game's own
+exit code is passed on. A profile name SRS cannot quote safely (a quote, `;` or `$`, or one starting with `-` or `.`)
+is refused. From an AppImage the line starts the AppImage itself.
+
+Command line: `burner launch-options NAME` prints the same text, and `burner profile apply NAME --until-exit --yes --
+COMMAND...` is the line itself ([CLI reference](CLI-REFERENCE.md#burner-launch-options---the-launch-option-helper-30)).
+**Not tried with a real Steam yet** (only with a shell): if the game does not start, remove the launch options.
+
+**Not in this build yet:** NVIDIA changes. They come in a later 3.0 build. GPU Burnin's VRAM pattern load is not in
+the Stress & Burnin window yet either (command line and the VRAM search only). A fixed fan speed is not offered: on
+current AMD cards the driver takes no fixed speed, only a curve.
+
+**Glossary for this page:** *agreement*, *autostart entry*, *CoolerControl*, *fan curve*, *fan rules*, *fan-staged*, *full-speed temperature*, *launch options*, *limited by*, *live strip*, *sample set*, *zero RPM*, *badge (modified from stock)*, *bandwidth (video
 memory)*, *bandwidth probe*, *ceiling*, *checked / not checked*, *checked with*, *closing check*, *EDC*, *factory
 power limit*, *final check*, *Find best VRAM speed*, *floor*, *hotspot temperature*, *how it was*, *LACT gate*, *LACT
 fingerprint*, *limits file*, *marker*, *memory clock*, *memory error counters*, *memory-counters-unclear*, *minimum
@@ -4293,7 +4459,14 @@ clean (otherwise the start-up profile would turn itself off after every shutdown
 autostart entry really runs on KDE Plasma and GNOME, that the kernel's GPU reset reports reach the service, and what
 the driver leaves on the card after a reset. Other AMD generations, NVIDIA, Intel and laptops with two graphics cards
 may show something odd or have bugs; if you see it, please open an issue with what the page showed and which
-card it was.
+card it was. **The fan, the live strip, *limited by*, the chart, the CSV and the launch options** were tested on
+the made-up card only (a made-up RX 9070 XT whose fan files behave like the real driver's and record every write, a
+made-up LACT and CoolerControl, a launch line run by a shell with a stand-in game) and the window under a virtual
+display. **No real card's fan was ever changed** - on my own PC LACT and CoolerControl both run, so SRS refuses
+every fan change there as it is. Still to be checked on a real card: that the GPU service may write the fan files
+under its real system service, how the firmware follows a curve between and beyond its points, the zero-RPM stop
+temperature on a real card, *limited by* on a loaded card, RDNA 3 cards' fan files, and a real Steam starting a
+launch line.
 
 ## 10. Options
 

@@ -1852,7 +1852,7 @@ GtkWidget *gtune_tool_new(void (*changed)(int modified, gpointer data), gpointer
     grid = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
     gtk_container_set_border_width(GTK_CONTAINER(grid), 8);
     G->fan_lbl = lbl("", 0, 1);
-    gtk_widget_set_tooltip_text(G->fan_lbl, "As the card's files show it (gpu_od/fan_ctrl; the curve is on the hotspot temperature). The driver does "
+    gtk_widget_set_tooltip_text(G->fan_lbl, "As the card's OverDrive fan files show it (the curve is on the hotspot temperature). The driver does "
                                             "not say whether the card's firmware runs this curve now or its own automatic control.");
     gtk_box_pack_start(GTK_BOX(grid), G->fan_lbl, FALSE, FALSE, 0);
     h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);

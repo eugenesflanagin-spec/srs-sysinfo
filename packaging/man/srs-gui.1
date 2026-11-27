@@ -139,12 +139,26 @@ Processor \(-> Hypervisor (\fBWhere SRS is running\fR, with the lists of what is
 Flatpak or a strict snap, Run as root, Refresh root data at boot and Start with the desktop are not
 available, and SRS Burner (GPU Tuning) shows the card's values but changes nothing: its GPU service
 \fBsrs\-burnerd\fR(8) is a root service outside the sandbox. Tested on made-up machines only.
+.PP
+\fBSRS Burner's fan, live strip and launch options\fR (3.0). Try a setting has a \fBFan\fR box: the card's
+OverDrive fan curve, zero RPM and the fan now, with \fBFan curve...\fR (a large warning, every point inside SRS's
+fan rules - at least 15 %, on or above a line rising to 100 % at 85 C, full speed from the last point at 85 C or
+lower - and the full\-speed temperature typed before Set can be pressed; Cancel is the default), \fBFans may stop
+when cool...\fR and \fBFans back to automatic...\fR, all sent through \fBsrs\-burnerd\fR(8). \fBA fan curve that is
+too slow can overheat the card.\fR The buttons are greyed, with the reason, while LACT or CoolerControl runs or is
+set to start. The Limits box sits below the settings. Under every page of the tab a \fBlive strip\fR shows the card's
+clock, voltage, temperatures, power, fan and what limits it now (limited by: power, current, temperature, other,
+nothing, or not reported), read once a second while the tab is on screen and never waking a card that is asleep;
+its fold draws the voltage against the clock, keeps and compares sample sets and exports CSV. The Profiles page's
+\fBLaunch options...\fR shows the text to paste into a game's launch options (\fBsysreport\-search burner profile
+apply\fR 'NAME' \fB\-\-until\-exit \-\-yes \-\-\fR %command%); it never edits Steam's or a launcher's files.
+The live strip, the chart, the CSV and the launch options only read. Tested on a made-up card only.
 .SH OPTIONS
 .TP
 .BI \-\-gui\-open= PANEL
 Open the named items or tools at start: in the main window an item opens on its page, in the
 classic view as its own panel. For example
-.BR sensors ", " processors ", " burnin ", " stress ", " bench ", " ipi ", " latency ", " pi ", " crypto ", " prime ", " cachemem ", " storagebench ", " oslatency ", " compute ", " work ", " netbench ", " gpubench ", " gpuburn ", " gpucompare ", " gputune " (the SRS Burner (GPU Tuning) tab: Try a setting, Find a safe undervolt and its report), " cudatoolkit ", " lists ", " acpieval ", " idlookup ", " find ", " gputop " (The Big Top), " traysettings " (Task Manager Settings).
+.BR sensors ", " processors ", " burnin ", " stress ", " bench ", " ipi ", " latency ", " pi ", " crypto ", " prime ", " cachemem ", " storagebench ", " oslatency ", " compute ", " work ", " netbench ", " gpubench ", " gpuburn ", " gpucompare ", " gputune " (the SRS Burner (GPU Tuning) tab: Try a setting with its Fan box, the searches, Profiles with Launch options..., the report, and the live strip under every page), " cudatoolkit ", " lists ", " acpieval ", " idlookup ", " find ", " gputop " (The Big Top), " traysettings " (Task Manager Settings).
 .TP
 .B \-\-gui\-tray
 start in the system tray.
@@ -274,6 +288,11 @@ SRS Burner's profiles (3.0): one NAME.json each (0600, folder 0700).
 .TP
 .I ~/.local/share/srs/lact\-export/
 the files Save for LACT... wrote: a LACT profile each, for you to add to LACT yourself (LACT's own file is never written).
+.TP
+.I ~/.local/share/srs/burner\-samples/
+the sample sets kept with Keep these samples as... in the SRS Burner tab's live strip (3.0): one NAME.csv each, new
+files only (never written over), drawn beside the live samples by Compare with. A CSV made with Export CSV... goes
+where you choose, also as a new file only.
 .TP
 .I ~/.config/autostart/srs\-burner\-startup.desktop
 only while a start\-up profile is chosen: about 30 s after login it asks SRS's GPU service to apply it, once per start
