@@ -70,7 +70,7 @@ int main(int argc, char **argv)
     puts("== SRS's fan rules: a safe minimum, the floor line, full speed at 85 C or lower");
     CHECK(bf_floor_pct(25) == 15 && bf_floor_pct(40) == 15 && bf_floor_pct(41) == 17 && bf_floor_pct(60) == 53 && bf_floor_pct(70) == 72 &&
           bf_floor_pct(84) == 99 && bf_floor_pct(85) == 100 && bf_floor_pct(100) == 100, "the floor line: 15 % up to 40 C, 53 % at 60 C, 72 % at 70 C, 100 % from 85 C (rounded up)");
-    CHECK(!check("25:15,39:19,56:60,70:85,80:100", why, sizeof why), "the card's own (factory) curve keeps the rules");
+    CHECK(!check("25:15,39:19,56:60,70:85,80:100", why, sizeof why), "the curve one RX 9070 XT showed (LACT may have set it; not known to be the factory curve) keeps the rules");
     CHECK(!check("35:30,47:34,60:58,72:81,85:100", why, sizeof why), "SRS's suggestion keeps them");
     CHECK(check("25:14,39:19,56:60,70:85,80:100", why, sizeof why) == -1 && strstr(why, "outside the driver's range"), "14 % (below the driver's 15 %): refused");
     CHECK(check("35:30,47:34,70:40,72:81,85:100", why, sizeof why) == -1 && strstr(why, "too slow") && strstr(why, "72 %"), "40 % at 70 C (the line: 72 %): too slow");

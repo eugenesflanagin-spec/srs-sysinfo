@@ -292,6 +292,8 @@ static const struct { const char *code, *words; } refusals[] = {
                     "full speed at 85 C or lower, a zero-RPM stop temperature of 50 C or lower), which keep the card from overheating." },
     { "not-confirmed", "The fan curve was not confirmed: the temperature where it reaches full speed was not typed." },
     { "unsupported", "This card's driver does not offer that setting." },
+    { "fan-staged", "A fan curve change did not finish on this card and left fan curve points waiting in the driver. SRS commits nothing "
+                    "else on it until the fan is put back: use \"Fans back to automatic\" or \"Go back to factory settings\"." },
     { "busy", "Another change to a graphics card is still in progress. Try again in a moment." },
     { "session-active", "Another tuning session is open on this card: another SRS window (or a search) is changing it, and only it may "
                         "change the card now. Change it there or close it. Right after a window crashed, wait until its start values are "

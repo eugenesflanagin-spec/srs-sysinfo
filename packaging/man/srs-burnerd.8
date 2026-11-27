@@ -154,7 +154,9 @@ commit sends it along; close fan tools (LACT's fan control, for example) while c
 While a fan curve change of SRS left fan curve points staged that it could not undo (see THE FAN), every voltage,
 clock or memory-clock change on that card is refused
 .RB ( fan-staged );
-"back to factory" still works and clears it.
+"back to factory" still works and clears it, and a tuning session's automatic return first writes "r" in fan_curve
+(the card's own automatic fan) when the fan may be written and the table may be committed, else it waits and tries
+again like a return refused for a passing reason. The mark is kept in memory only: a restart of the service forgets it.
 .PP
 Then it writes, one request at a time (one lock for the whole request), in this order: memory clock
 .RB ( "m 1 MHZ" ),

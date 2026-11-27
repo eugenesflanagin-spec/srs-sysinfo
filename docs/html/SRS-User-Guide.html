@@ -7858,10 +7858,10 @@ another program, such as LACT, sets its own).</p>
 above first (Cancel is the default; Enter cancels), then the curve the
 card's file shows now, the driver's range and SRS's rules.</li>
 <li>Each <strong>point</strong> is a hotspot temperature and a fan
-speed. The dialog starts from the card's own curve when that keeps SRS's
-rules, else from a curve SRS suggests. Change the numbers; the line
-under them says at once whether SRS would set the curve, and if not,
-which rule it breaks.</li>
+speed. The dialog starts from the curve the card's file shows now when
+that keeps SRS's rules, else from a curve SRS suggests. Change the
+numbers; the line under them says at once whether SRS would set the
+curve, and if not, which rule it breaks.</li>
 <li>Type the temperature from which the fans run at <strong>full
 speed</strong> (the curve's first 100 % point, for example
 <code>80</code>). Only then can you press <strong>Set this fan
@@ -7883,7 +7883,8 @@ that breaks one, code <code>fan-unsafe</code>):</p>
 <tr>
 <td>Every point at least <strong>15 %</strong> (and inside the driver's
 range)</td>
-<td>A safe minimum: the card's own curve starts at 15 % too</td>
+<td>A safe minimum (15 % is also the lowest the driver allowed on the
+one card this was read from)</td>
 </tr>
 <tr>
 <td>Every point <strong>on or above a line</strong> that is 15 % up to
@@ -7937,7 +7938,11 @@ back; when even that is not possible (the card went to sleep or was
 reset in the middle), it puts the earlier points back where it can and
 <strong>commits nothing else on that card</strong>
 (<code>fan-staged</code>) until you use <em>Fans back to automatic</em>
-or <em>Go back to factory settings</em>.</p>
+or <em>Go back to factory settings</em>. A tuning session's automatic
+return puts the card's own automatic fan back first, by itself, as soon
+as the card is awake and its table may be committed (it waits and tries
+again meanwhile). The mark is kept by the running service only: a
+restart of the service forgets it.</p>
 <p><em>Good to know.</em></p>
 <ul>
 <li><strong>Go back to how it was and the tuning session's automatic
@@ -42588,6 +42593,16 @@ one line per step and per load of the final check:
 <td><code>--out FILE</code></td>
 <td>A new file (never written over); default and <code>-</code> =
 standard output</td>
+</tr>
+<tr>
+<td>the voltage / clock chart</td>
+<td>Window only: the fold of the SRS Burner tab's live strip draws the
+core clock against the GPU voltage, with a kept sample set beside it
+(<em>Keep these samples as...</em>,
+<code>~/.local/share/srs/burner-samples/NAME.csv</code>, the same
+columns as <code>--csv</code>). On the command line
+<code>burner live --csv FILE</code> gives the same samples for a chart
+of your own; SRS's own sample sets can be read as CSV too</td>
 </tr>
 </tbody>
 </table>

@@ -1338,6 +1338,7 @@ asleep.
 | `--csv FILE` | The samples as CSV into a **new** file (an existing file or a link is never written over); `-` = standard output. Columns: `seconds,clock_mhz,voltage_mv,hotspot_c,edge_c,memory_c,power_w,fan_rpm,fan_percent,limited_by,firmware_reasons` (empty = not reported) |
 | `csv RUN` | A search's run record (`~/.local/state/srs/burner-runs/RUN.json`; `burner history` names the runs; or a record's path) as CSV, one line per step and per load of the final check: `run,search,value_mv` (`value_mhz`, `value_w`), `final_check,verdict,failure,seconds,gflops,errors,hottest_c,power_w,clock_mhz,watts,bandwidth_gbs,detail` |
 | `--out FILE` | A new file (never written over); default and `-` = standard output |
+| the voltage / clock chart | Window only: the fold of the SRS Burner tab's live strip draws the core clock against the GPU voltage, with a kept sample set beside it (*Keep these samples as...*, `~/.local/share/srs/burner-samples/NAME.csv`, the same columns as `--csv`). On the command line `burner live --csv FILE` gives the same samples for a chart of your own; SRS's own sample sets can be read as CSV too |
 
 A text that starts with `= + - @` is written with a `'` in front (a spreadsheet does not read it as a formula); a
 text with a comma or a quote is quoted. Exit codes (`live`): 0 done, 1 no such card, 2 a wrong option or the file

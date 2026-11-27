@@ -37,7 +37,7 @@
 
 #define BF_NONE INT_MIN             /* a number the file does not give */
 #define BF_MAX_PTS 8
-#define BF_MIN_PCT 15               /* no point of a curve SRS writes is slower (the card's own default curve starts at 15 %) */
+#define BF_MIN_PCT 15               /* no point of a curve SRS writes is slower (the curve one RX 9070 XT showed - LACT may have set it - starts at 15 %; 15 % is also the driver's lowest there) */
 #define BF_FLOOR_FROM_C 40          /* the floor line: BF_MIN_PCT up to here ... */
 #define BF_FULL_C 85                /* ... then up in a straight line to 100 % here: the curve's last point is 100 % at or below it */
 #define BF_ZERO_STOP_MAX_C 50       /* the highest zero-RPM stop temperature SRS writes */

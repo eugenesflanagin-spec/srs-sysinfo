@@ -4291,7 +4291,7 @@ CoolerControl runs or is set to start** - they may drive the same fan.
 
 1. Press **Fan curve...**. The dialog shows the warning above first (Cancel is the default; Enter cancels), then the
    curve the card's file shows now, the driver's range and SRS's rules.
-2. Each **point** is a hotspot temperature and a fan speed. The dialog starts from the card's own curve when that
+2. Each **point** is a hotspot temperature and a fan speed. The dialog starts from the curve the card's file shows now when that
    keeps SRS's rules, else from a curve SRS suggests. Change the numbers; the line under them says at once whether
    SRS would set the curve, and if not, which rule it breaks.
 3. Type the temperature from which the fans run at **full speed** (the curve's first 100 % point, for example `80`).
@@ -4304,7 +4304,7 @@ CoolerControl runs or is set to start** - they may drive the same fan.
 
 | Rule | Why |
 |---|---|
-| Every point at least **15 %** (and inside the driver's range) | A safe minimum: the card's own curve starts at 15 % too |
+| Every point at least **15 %** (and inside the driver's range) | A safe minimum (15 % is also the lowest the driver allowed on the one card this was read from) |
 | Every point **on or above a line** that is 15 % up to 40 C and rises straight to **100 % at 85 C** | A curve can never be "quiet until it is too late": at 60 C at least 53 %, at 70 C at least 72 % |
 | The **last point is 100 % at 85 C or lower** | The hard fallback: from there up the fans run at full speed. It lives in the curve the card's firmware runs, so it keeps working even if SRS is closed |
 | Temperatures rise from point to point, speeds never fall | Hotter never means slower |
@@ -4325,7 +4325,9 @@ service also refuses a fan change while another program left a value outside SRS
 the typed temperature (`not-confirmed`). If a curve does not reach the card as asked, the service puts the card's
 own automatic fan control back; when even that is not possible (the card went to sleep or was reset in the middle),
 it puts the earlier points back where it can and **commits nothing else on that card** (`fan-staged`) until you use
-*Fans back to automatic* or *Go back to factory settings*.
+*Fans back to automatic* or *Go back to factory settings*. A tuning session's automatic return puts the card's own
+automatic fan back first, by itself, as soon as the card is awake and its table may be committed (it waits and tries
+again meanwhile). The mark is kept by the running service only: a restart of the service forgets it.
 
 *Good to know.*
 

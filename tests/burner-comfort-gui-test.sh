@@ -197,7 +197,7 @@ has "$TMP/f2" "A fan curve that is too slow can overheat the graphics card." "  
 has "$TMP/f2" "Warranty." "  ... warranty"
 has "$TMP/f2" "This is your decision and your responsibility." "  ... responsibility"
 has "$TMP/f2" "LACT and CoolerControl." "  ... LACT and CoolerControl"
-has "$TMP/f2" "This curve keeps SRS's fan rules. Full speed from 80 C (hotspot) up." "  ... it starts from the card's own curve (it keeps the rules)"
+has "$TMP/f2" "This curve keeps SRS's fan rules. Full speed from 80 C (hotspot) up." "  ... it starts from the curve the card's file shows (it keeps the rules)"
 has "$TMP/f2" "button: _Set this fan curve (greyed)" "  ... Set is greyed until the number is typed"
 has "$TMP/f3" "button: _Set this fan curve (greyed)" "  ... 79 typed (the curve reaches full speed at 80 C): still greyed"
 grep -q "button: _Set this fan curve$" "$TMP/f4" && ok "  ... 80 typed: Set can be pressed" || { bad "  ... 80 typed"; cat "$TMP/f4"; }

@@ -419,6 +419,8 @@ static void fan_dirty_set(const char *pci, int on)
     if (on) snprintf(fan_dirty[free_i >= 0 ? free_i : 0], sizeof fan_dirty[0], "%s", pci);
 }
 
+static int fan_auto_back(const wr_card *w, const bp_limits *L);   /* below, with the fan */
+
 /* the checks every change begins with (the write lock is held): the agreement and the limits, the tuning session's gate
    (*gated set once it passed), the quiet wait after a reset, no other GPU service (Tux Burner's, CoreCtrl's helper), the
    card found among the service's own list, held open, and its identity. 0 = go on; -1 = refused (the answer is in o) */
@@ -503,6 +505,10 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     L.first = 1;
     if (bd_write_lock(BD_LOCK_WAIT_MS)) { bd_error(o, "busy", "another change to a graphics card is still in progress; try again in a moment"); return; }
     if (pre_write(ctx, rq, o, &gt, &W, &before, &gated)) goto out;
+    /* the automatic return of a session (internal) first puts the card's own automatic fan back ("r" in fan_curve), when
+       the fan may be written and the table may be committed: the safest fan state, and the staged curve is gone */
+    if (ctx->internal && !want.reset && fan_dirty_has(before.pci) && (want.has_vo || want.has_sclk || want.has_mclk) && fan_auto_back(&W, &gt.limits))
+        fan_dirty_set(before.pci, 0);
     if (!want.reset && fan_dirty_has(before.pci) && (want.has_vo || want.has_sclk || want.has_mclk)) {
         bd_error(o, "fan-staged", "a fan curve change of SRS did not finish on this card and left fan curve points staged in the driver's table; "
                                   "a commit now would send that unchecked curve to the card, so SRS commits nothing on it until the fan is "
@@ -789,6 +795,32 @@ static int fan_commit_ok(const wr_card *w, const bp_limits *L, const bc_fan *fan
         rc = -3;
     }
     return rc;
+}
+
+/* the session's automatic return on a card marked fan-staged: "r" in fan_curve, only when the fan may be written (no
+   LACT, no CoolerControl, awake) and the driver's table may be committed. 1 = done (the card's own fan is back) */
+static int fan_auto_back(const wr_card *w, const bp_limits *L)
+{
+    bc_fan *f0 = malloc(sizeof *f0);
+    bd_buf tmp = { 0 };
+    wr_log R;
+    bp_carry c[BP_MAX_CARRY];
+    char why[600];
+    int nc = 0, fc, ok = 0;
+    const char *root = w->ctx && w->ctx->root ? w->ctx->root : "";
+    if (!f0) return 0;
+    memset(&R, 0, sizeof R);
+    R.o = &tmp;
+    R.first = 1;
+    if (!bc_lact_running(root) && !bc_lact_enabled(root) && !bc_coolercontrol_running(root) && !bc_coolercontrol_enabled(root) &&
+        !bc_dirs_asleep(&w->d) && (fc = fan_dir(w)) >= 0) {
+        bc_read_fan(&w->d, f0);
+        if (!fan_commit_ok(w, L, f0, BDM_APPLY_FAN_CURVE, 0, &nc, c, why, sizeof why) && !fan_write(w, fc, "fan_curve", "r", &R)) ok = 1;
+        close(fc);
+    }
+    bd_buf_free(&tmp);
+    free(f0);
+    return ok;
 }
 
 /* the fan state as JSON ("fan_before" / "fan_after") */

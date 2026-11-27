@@ -58,6 +58,7 @@ F0=$D0/gpu_od/fan_ctrl
 LOG=$TMP/writes.log
 UEV=$TMP/uevents
 KMSG=$TMP/kmsg
+# the curve one real RX 9070 XT showed (read only; LACT owns that fan, so it is not known to be the factory curve)
 FACTORY_CURVE='0: 25C 15%\n1: 39C 19%\n2: 56C 60%\n3: 70C 85%\n4: 80C 100%\n'
 curvefile() { printf 'OD_FAN_CURVE:\n%bOD_RANGE:\nFAN_CURVE(hotspot temp): 25C 100C\nFAN_CURVE(fan speed): 15%% 100%%\n' "$1"; }
 # fixture [METRICS]   the card at 0 mV / 0 MHz / 1375 MHz / 290 W, its fan as the driver starts it; METRICS = the
@@ -252,6 +253,18 @@ fixture; FAULT=suspend-after-2 start; FAULT=
 w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; printf 'active\n' >"$D0/power/runtime_status"
 w gpu_reset_defaults; js "$TMP/a.json" "d['ok'] is True" && ok "  ... Go back to factory settings also clears it" || { bad "factory while staged"; cat "$TMP/a.json"; }
 w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; js "$TMP/a.json" "d['ok'] is True" && ok "  ... (then a voltage change works)" || { bad "voltage after factory"; cat "$TMP/a.json"; }
+fixture; FAULT=suspend-after-4 start; FAULT=
+ask "{\"method\":\"tuning_session_begin\",$ID0}" >"$TMP/sb.json"
+TOK=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"]["session"])' "$TMP/sb.json")
+w gpu_apply_voltage_offset "\"voltage_offset_mv\":-50,\"session\":\"$TOK\""
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85,\"session\":\"$TOK\""
+js "$TMP/a.json" "d['ok'] is False and 'fan-staged' in d['error']" && ok "in a session: -50 mV, then a curve the card's sleep cuts off after two points (marked fan-staged)" || { bad "session fan-staged setup"; cat "$TMP/a.json"; }
+printf 'active\n' >"$D0/power/runtime_status"; : >"$LOG"
+ask "{\"method\":\"tuning_session_end\",\"session\":\"$TOK\",\"restore\":\"start\"}" >"$TMP/se.json"
+for i in $(seq 1 60); do ask '{"method":"status"}' >"$TMP/st.json"; js "$TMP/st.json" 'd["result"]["session"] is None' && break; sleep 0.2; done
+[ "$(writes)" = "gpu_od/fan_ctrl/fan_curve	r|pp_od_clk_voltage	vo 0|pp_od_clk_voltage	c" ] && js "$TMP/st.json" 'd["result"]["last_return"]["ok"] is True' \
+    && ok "  ... the session's return first puts the card's own fan back (\"r\"), then 0 mV: no staged curve is ever committed by it" || { bad "return with fan-staged: $(writes)"; cat "$TMP/st.json"; }
+w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; js "$TMP/a.json" "d['ok'] is True" && ok "  ... and the mark is gone (a voltage change works)" || { bad "after return"; cat "$TMP/a.json"; }
 fixture; FAULT=change-id-after-3 start; FAULT=
 w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"
 js "$TMP/a.json" "d['ok'] is False and 'no longer reads as the card' in d['error']" && ! writes | tr '|' '\n' | grep -qP 'fan_curve\tc$' && ok "another card at the same address before the commit: no commit" || { bad "change-id"; cat "$TMP/a.json"; writes; }
@@ -345,6 +358,12 @@ grep -q "is on the card while" "$TMP/o" && grep -q "the card is back on what it 
 fixture; : >"$R/run/lactd.sock"; start
 sh -c "$CMDLINE" </dev/null >"$TMP/o" 2>&1; rc=$?
 [ $rc = 7 ] && [ -z "$(writes)" ] && grep -q "was NOT applied" "$TMP/o" && ok "LACT running: nothing is applied, the game still runs (exit 7), and it says why" || { bad "until-exit lact: $rc"; cat "$TMP/o"; writes; }
+LONG="$TMP/long.sh"
+printf '#!/bin/sh\nsleep 12\nsed -n "/^OD_VDDGFX_OFFSET:/{n;p}" "%s/pp_od_clk_voltage.committed" >"%s/during-long"\nexit 3\n' "$D0" "$TMP" >"$LONG"; chmod +x "$LONG"
+fixture; start
+sh -c "$(printf '%s' "$LINE" | sed "s|^sysreport-search|$SRS|; s|%command%|$LONG|")" </dev/null >"$TMP/o" 2>&1; rc=$?
+[ $rc = 3 ] && [ "$(cat "$TMP/during-long" 2>/dev/null)" = "-50mV" ] && [ "$(sed -n '/^OD_VDDGFX_OFFSET:/{n;p}' "$D0/pp_od_clk_voltage.committed")" = "0mV" ] && ! grep -q "ended the tuning session while the program ran" "$TMP/o" \
+    && ok "a game that runs 12 s (longer than the service's 8 s heartbeat limit here): the heartbeat keeps the session, -50 mV until its end, then 0 mV" || { bad "long game: rc $rc during $(cat "$TMP/during-long" 2>/dev/null)"; cat "$TMP/o"; }
 fixture; FAULT=reject-vo start; FAULT=
 sh -c "$CMDLINE" </dev/null >"$TMP/o" 2>&1; rc=$?
 for i in $(seq 1 50); do ask '{"method":"status"}' >"$TMP/st.json"; js "$TMP/st.json" 'd["result"]["session"] is None' && break; sleep 0.1; done

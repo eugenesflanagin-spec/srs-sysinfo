@@ -3623,6 +3623,11 @@ static int cmd_burner_fan(int argc, char **argv)
         free(st);
         return 0;
     }
+    if (srs_runenv_get()->sandbox && !gtune_can_write(st, idx, why, sizeof why)) {   /* first, as burner apply: no agreement asked for what cannot work */
+        fprintf(stderr, "burner fan: nothing can be changed now: %s\nNothing was sent.\n", why);
+        free(st);
+        return 2;
+    }
     if (gtune_agreement_get(NULL, 0) != BURNER_AGREEMENT_VERSION) {
         fprintf(stderr, "burner fan: you have not accepted the GPU tuning agreement yet: sysreport-search burner agree\nNothing was sent.\n");
         free(st);
