@@ -46,6 +46,17 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+/* (3.0 phase 10 triple check) gpu_top.c, linked for burner_live.c's "limited by", names the PCI ids list of lists.c;
+   clang's fuzzer build keeps that function although nothing here calls it. The fuzz target reads no ids list: none */
+const char *srs_ids_path(const char *file, char *out, size_t n, const char **src);
+const char *srs_ids_path(const char *file, char *out, size_t n, const char **src)
+{
+    (void)file;
+    if (n) out[0] = 0;
+    if (src) *src = NULL;
+    return NULL;
+}
+
 static char root[300];
 /* inputs that named the placeholder session (its own session opened first, the placeholder replaced by the real name),
    and how many of them were answered with "ok": true. The replay fails if there were some and none was answered ok:

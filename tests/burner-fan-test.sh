@@ -471,7 +471,7 @@ fixture; printf '1\n' >"$H0/pwm1_enable"; start
 P fan status >"$TMP/o" 2>&1; grep -q "pwm1_enable = 1" "$TMP/o" && ok "pwm1_enable = 1 (manual): fan status says the firmware does not follow a curve" || { bad "status pwm manual"; cat "$TMP/o"; }
 P fan curve "$GOOD" --confirm fan=85 --yes >"$TMP/o" 2>&1; [ $? = 2 ] && grep -q "fixed speed" "$TMP/o" && [ -z "$(writes)" ] && ok "  ... a curve: refused before sending" || { bad "cli pwm manual"; cat "$TMP/o"; }
 
-P search vram --step 0 >"$TMP/o" 2>&1; [ $? = 2 ] && grep -q "\-\-step 0 is not a step" "$TMP/o" && ok "burner search vram --step 0: refused in plain words (not the default step)" || { bad "step 0"; cat "$TMP/o"; }
+P search vram --step 0 >"$TMP/o" 2>&1; [ $? = 2 ] && grep -qF -- "--step 0 is not a step" "$TMP/o" && ok "burner search vram --step 0: refused in plain words (not the default step)" || { bad "step 0"; cat "$TMP/o"; }
 
 echo "== burner live: the live values and \"limited by\" (read only)"
 fixture; start

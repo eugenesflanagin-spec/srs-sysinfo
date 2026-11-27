@@ -8008,11 +8008,15 @@ driver's staged values with it). When the service starts it also looks
 at each card's fan curve once: a curve outside SRS's fan rules marks the
 card the same way (the service cannot tell a curve another program set
 from points left staged), until <em>Fans back to automatic</em> or
-<em>Go back to factory settings</em>. On a card marked because a change
-of SRS's did not finish, a tuning session's automatic return first puts
-the card's own automatic fan back, by itself, as soon as the card is
-awake, LACT and CoolerControl do not run and its table may be committed
-(it waits and tries again meanwhile).</p>
+<em>Go back to factory settings</em>. The curve a card shows right after
+SRS put its own automatic fan back is noted as that card's own (kept
+across restarts of the PC) and never marks it again, so a card whose
+factory curve is outside the rules needs <em>Fans back to automatic</em>
+once; a curve SRS cannot judge (no range shown) does not mark it. On a
+card marked because a change of SRS's did not finish, a tuning session's
+automatic return first puts the card's own automatic fan back, by
+itself, as soon as the card is awake, LACT and CoolerControl do not run
+and its table may be committed (it waits and tries again meanwhile).</p>
 <p><em>If LACT or CoolerControl own the fan.</em> If LACT sets your
 card's fan, or CoolerControl runs on your PC, the Fan box stays greyed.
 That is intended: leave the fan to that program and set the curve there.
@@ -8109,18 +8113,19 @@ alt="The live strip and its chart fold: live samples and a kept set (made-up car
 <ul>
 <li><strong>The live strip</strong> reads the chosen card's sensor files
 once a second while the tab is on screen - that card only, and only its
-sensors (no other card, not its OverDrive table). A card that is asleep
-is not read (and not woken): the strip says so. Every reading keeps an
-awake card from going to sleep for a few seconds, so a card that
-<strong>may sleep</strong> (its power control is "auto" and no screen is
-connected to it, as a second card or a laptop's graphics card often is)
-is read only every few seconds - its sleep delay plus one second - and
-the strip says <em>Now: paused so the card can sleep (no screen on it):
-read once every N s</em> in between; once it sleeps it is not read at
-all. Nothing is read while the tab is not on screen, or while the window
-is minimised where the desktop tells programs so (X11 does; Wayland does
-not tell a program that it is minimised). A reading that a sensor cannot
-mean (a broken value) is not shown.</li>
+sensors (no other card, not its OverDrive table; all cards are looked at
+once, when the tab opens). A card that is asleep is not read (and not
+woken): the strip says so. Every reading keeps an awake card from going
+to sleep for a few seconds, so a card that <strong>may sleep</strong>
+(its power control is "auto" and no screen is connected to it, as a
+second card or a laptop's graphics card often is) is read only every few
+seconds - its sleep delay plus one second - and the strip says <em>Now:
+paused so the card can sleep (no screen on it): read once every N s</em>
+in between; once it sleeps it is not read at all. Nothing is read while
+the tab is not on screen, or while the window is minimised where the
+desktop tells programs so (X11 does; Wayland does not tell a program
+that it is minimised). A reading that a sensor cannot mean (a broken
+value) is not shown.</li>
 <li><strong>Limited by</strong> is what the card's firmware reports in
 its metrics file: <strong>power</strong> (a power limit),
 <strong>current</strong>, <strong>temperature</strong> (also a hot power
@@ -9229,12 +9234,16 @@ using at start-up.</td>
 <tr>
 <td><code>/var/lib/srs-burnerd/boot-profile</code>,
 <code>/var/lib/srs-burnerd/tuned</code>,
-<code>/var/lib/srs-burnerd/fan-staged</code></td>
+<code>/var/lib/srs-burnerd/fan-staged</code>,
+<code>/var/lib/srs-burnerd/fan-own</code></td>
 <td>Kept by SRS's GPU service (root's only): the start-up profile, the
 note that SRS changed a card in this boot (with the clean stop at
-shutdown) for its unclean-shutdown guard, and the cards marked
-<code>fan-staged</code> in this boot. <code>srs-burnerd --remove</code>
-deletes them.</td>
+shutdown) for its unclean-shutdown guard, the cards marked
+<code>fan-staged</code> in this boot, and each card's own fan curve as
+it showed right after <em>Fans back to automatic</em>.
+<code>srs-burnerd --remove</code> deletes the start-up profile and the
+note; the two fan records stay (they only make SRS more careful) until
+the folder is deleted.</td>
 </tr>
 <tr>
 <td><code>~/.config/plasma-workspace/env/disabled/</code>,
@@ -42767,13 +42776,17 @@ committed on it (a power limit at or below it still works) until
 mark is kept in the service's state folder with the boot's id: a restart
 of the service keeps it, a restart of the PC clears it. At its start the
 service also marks a card whose fan curve is outside SRS's fan rules (it
-cannot tell a curve another program set from points left staged). The
-command line opens no tuning session: while an SRS window of yours holds
-one, change the fan there. <code>burner restore start</code> and a
-session's automatic return do not change the fan - with one exception:
-on a card marked <code>fan-staged</code> by an SRS change that did not
-finish, the automatic return first puts the card's own automatic fan
-back, because it could not commit anything otherwise.
+cannot tell a curve another program set from points left staged) - not
+for the card's own curve, as it showed right after SRS's <code>r</code>
+(noted and kept across restarts of the PC, so
+<code>burner fan auto</code> clears it for good), and not for a curve
+without a range. The command line opens no tuning session: while an SRS
+window of yours holds one, change the fan there.
+<code>burner restore start</code> and a session's automatic return do
+not change the fan - with one exception: on a card marked
+<code>fan-staged</code> by an SRS change that did not finish, the
+automatic return first puts the card's own automatic fan back, because
+it could not commit anything otherwise.
 <code>burner restore stock</code> puts the card's own fan settings back.
 Profiles carry no fan settings.</p>
 <p><strong>If LACT or CoolerControl own the fan:</strong> leave the fan
@@ -42798,13 +42811,14 @@ id="cli-reference--burner-live-burner-csv---live-values-limited-by-and-csv-30"><
 sysreport-search burner csv RUN|FILE [--out FILE|-]</code></pre>
 <p>Read only: they never change the card, never ask SRS's GPU service to
 change anything, and never wake a card that is asleep.
-<code>burner live</code> reads only the chosen card's sensors (no other
-card, no OverDrive table). A card that may sleep (its
-<code>power/control</code> is <code>auto</code> and no screen is
-connected to it) is read only every autosuspend delay + 1 s, so an idle
-card can fall asleep between two readings; it then prints "paused so the
-card can sleep - one reading every N s instead of every M s" on standard
-error. A reading a sensor cannot mean is left empty.</p>
+<code>burner live</code> finds the card once when it starts; each sample
+then reads only that card's sensors (no other card, no OverDrive table).
+A card that may sleep (its <code>power/control</code> is
+<code>auto</code> and no screen is connected to it) is read only every
+autosuspend delay + 1 s, so an idle card can fall asleep between two
+readings; it then prints "paused so the card can sleep - one reading
+every N s instead of every M s" on standard error. A reading a sensor
+cannot mean is left empty.</p>
 <table>
 <thead>
 <tr>
@@ -45218,7 +45232,9 @@ sleep during a change), <code>not-supported</code>,
 <code>not-confirmed</code>, <code>unsupported</code> (no OverDrive fan
 files) and <code>fan-staged</code> (a fan curve change did not finish
 and left points staged that <code>r</code> could not undo, or the
-service found the card's curve outside SRS's fan rules at its start:
+service found the card's curve outside SRS's fan rules at its start -
+never for the curve it saw right after its own <code>r</code> on that
+card, kept in <code>/var/lib/srs-burnerd/fan-own</code> across boots:
 every voltage, clock or memory-clock change and every power limit above
 the factory one on that card is refused until a successful
 <code>r</code> - <code>gpu_reset_fan</code> or
@@ -46404,14 +46420,15 @@ href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 <li><strong>fan-staged</strong> - SRS's GPU service's refusal while a
 fan curve change of SRS did not finish and left points staged in the
 driver's table that it could not undo (or while the card's fan curve was
-outside SRS's fan rules when the service started): a commit would send
-them, so every voltage, clock or memory-clock change on that card, and
-every power limit above the factory one, is refused until <em>Fans back
-to automatic</em> or <em>Go back to factory settings</em>. Kept in the
-service's state folder: a restart of the service keeps it, a restart of
-the PC clears it. On a card marked because an SRS change did not finish,
-a tuning session's automatic return first puts the card's own automatic
-fan back. <em>See: <a
+outside SRS's fan rules when the service started - not the card's own
+curve SRS saw after <em>Fans back to automatic</em>): a commit would
+send them, so every voltage, clock or memory-clock change on that card,
+and every power limit above the factory one, is refused until <em>Fans
+back to automatic</em> or <em>Go back to factory settings</em>. Kept in
+the service's state folder: a restart of the service keeps it, a restart
+of the PC clears it. On a card marked because an SRS change did not
+finish, a tuning session's automatic return first puts the card's own
+automatic fan back. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
