@@ -170,12 +170,25 @@ exact clock floor / ceiling and memory fast timings is not shown for an NVIDIA c
 Top's GPU tabs read an NVIDIA card through NVML themselves, read only). The searches, the fan, changing the curve,
 profiles (and with them the launch options), the start-up profile, \fBSave for LACT\fR and a power limit above factory
 are for AMD cards only in this version. Please report what you see on a real NVIDIA card.
+.PP
+\fBSRS Burner's expert pages\fR (3.0, \fBread only\fR). Off by default: \fBOptions \(-> Show expert GPU pages in SRS
+Burner\fR shows the GPU tuning agreement again with one more paragraph and asks for I ACCEPT; then a second row,
+\fBExpert pages (read only)\fR, appears on the SRS Burner tab (and the menu entry Benchmarks & Stress \(-> SRS Burner:
+Power stages (VRM), expert...). \fBPower stages (VRM)\fR is detection only: \fBeach time it is opened\fR - from its
+tab, the menu, \fB\-\-gui\-open=gputune\-vrm\fR, another tab or the tray - a large warning with one button, \fBOK\fR,
+comes first, and the page appears only after OK (closed any other way, the page is not shown); it is never
+remembered. It shows the card's firmware version and file date, the firmware's I2C buses by name, the regulators'
+temperatures and the board's sensors labelled VRM, with the public facts about the GPU firmware closing the path to
+the regulator chips; it never opens /dev/i2c*, sends no I2C or SMBus traffic and loads no module. \fBExact clock
+floor / ceiling\fR says whether the kernel has fpsflow's debugfs.patch (two root-only debug files, by name only).
+\fBDriver power details\fR shows what limits the card, its power limits, temperatures and the full gpu_metrics. None
+of the three changes anything. Tested on made-up system files only.
 .SH OPTIONS
 .TP
 .BI \-\-gui\-open= PANEL
 Open the named items or tools at start: in the main window an item opens on its page, in the
 classic view as its own panel. For example
-.BR sensors ", " processors ", " burnin ", " stress ", " bench ", " ipi ", " latency ", " pi ", " crypto ", " prime ", " cachemem ", " storagebench ", " oslatency ", " compute ", " work ", " netbench ", " gpubench ", " gpuburn ", " gpucompare ", " gputune " (the SRS Burner (GPU Tuning) tab: Try a setting with its Fan box, the searches, Profiles with Launch options..., the report, and the live strip under every page), " cudatoolkit ", " lists ", " acpieval ", " idlookup ", " find ", " gputop " (The Big Top), " traysettings " (Task Manager Settings).
+.BR sensors ", " processors ", " burnin ", " stress ", " bench ", " ipi ", " latency ", " pi ", " crypto ", " prime ", " cachemem ", " storagebench ", " oslatency ", " compute ", " work ", " netbench ", " gpubench ", " gpuburn ", " gpucompare ", " gputune " (the SRS Burner (GPU Tuning) tab: Try a setting with its Fan box, the searches, Profiles with Launch options..., the report, and the live strip under every page), " gputune\-vrm " (3.0: that tab on its expert page Power stages (VRM), after its large warning with one button, OK - only while Options > Show expert GPU pages in SRS Burner is on), " cudatoolkit ", " lists ", " acpieval ", " idlookup ", " find ", " gputop " (The Big Top), " traysettings " (Task Manager Settings).
 .TP
 .B \-\-gui\-tray
 start in the system tray.

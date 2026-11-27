@@ -141,7 +141,23 @@ the service found, and used only when its file is root's and its driver version 
 card named by PCI address and its ids compared with NVML's; SRS's own limits (the power limit never above factory, in
 NVML's exact milliwatts); the lock kept as SRS's own record, written before the lock is set; no curve write; no index
 fallback for the curve, and no curve when two cards share a PCI bus number. **Untested on
-real hardware: no NVIDIA card was ever used** - only a stand-in library (`tests/nvml_stub.c`). SRS ships none of the
+real hardware: no NVIDIA card was ever used** - only a stand-in library (`tests/nvml_stub.c`). **The expert pages**
+(3.0; `burner_expert.c`, `burner_expert_out.c`, `gpu_tune_expert_gui.c`, `sysreport-search burner vrm / expert`) are
+SRS's own C code and only read. Facts only, with their sources named on the pages: the history of
+`amdgpu/smu_14_0_3.bin` and `smu_14_0_2.bin` in linux-firmware (<https://gitlab.com/kernel-firmware/linux-firmware>:
+commits b8ee4087, 4a2eda3f, 5698af42, 9db3ba0d; packages 20251111 and 20251125) and the title and description of the
+amdgpu bug report 4735 (<https://gitlab.freedesktop.org/drm/amd/-/issues/4735>); from fpsflow's public notes and
+patches (<https://gitlab.com/fpsflow/power_limit_removal>, GPL-3.0, commit 508533d, read for a study in November 2026;
+no text or code of it is in SRS): that its RDNA 4 scripts expect MPS MP2868A regulator controllers and that a few boards
+use others, the method it uses (the regulator made to under-report current), and the names of the two debug files its
+`debugfs.patch` adds (`amdgpu_soft_min_sclk`, `amdgpu_soft_min_max_sclk`) and that the same patch raises the driver's
+highest clock level to 160 % of the game clock; from the Linux kernel's amdgpu driver: the firmware file names
+(`smu_X_Y_Z.bin` from the power-management block's IP version, the "kicker" variant for two device and revision
+pairs), `fw_version` and `ip_discovery` in sysfs, and the kernel's firmware search order (`firmware_class.path`,
+`/lib/firmware/updates`, the compressed forms); the card names from the PCI ID Repository (below). The board's VRM
+sensors are whatever the board's hwmon driver labels "VRM" (for example the kernel's `asus-ec-sensors`; nothing is
+taken from any driver). No code of any regulator tool, and nothing of any closed Windows tool, is in SRS; SRS has no
+regulator write code at all. **Tested on made-up system files only.** SRS ships none of the
 programs below.
 
 | What | Used for | Licence / terms |

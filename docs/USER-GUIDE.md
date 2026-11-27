@@ -473,6 +473,7 @@ With **Run as root** (read-only, files in `~/.cache/srs/root/`):
 | The EBDA pointer and, if there is one, its contents (memory below 1 MB) | `ebda.txt`, `ebda.bin` | System EBDA |
 | The graphics driver's own copy of each AMD VBIOS (the GPU's ROM is not touched) | `vbios-<pci address>.bin` | GPU VBIOS status |
 | The kernel's GPIO table | `gpio.txt` | I/O GPIO |
+| Whether the two debug files of a kernel patch for an exact clock floor / ceiling are there - their **names** only, the files are never read (3.0) | `dri-debugfs.txt` | SRS Burner's expert page *Exact clock floor / ceiling* |
 | The RAPL energy counters, read twice one second apart (AMD) | `rapl.txt` | MSR Setup (package and core watts) |
 | The UEFI System Table pointers and the firmware-update table (ESRT) details | `efi-systab.txt`, `esrt.txt` | Firmware |
 
@@ -3198,6 +3199,9 @@ one or on every one of them (the Fan box and the live strip):
   the text).
 - **Report**: what the card is set to right now, with its limits, SRS's own GPU service (`srs-burnerd`) and
   **LACT**, the program many people use for these settings. It only shows (new in 2.6).
+- **Expert pages** (new in 3.0, off until you turn them on in Options): **Power stages (VRM)** - detection only,
+  with a large warning every time you open it -, **Exact clock floor / ceiling** and **Driver power details**. They
+  only read (see *Expert pages* below).
 
 **SRS's window never writes to a graphics card itself.** A change goes to SRS's small GPU service, which checks it
 again against every safety limit and only then writes it. An orange **MODIFIED FROM STOCK** bar tells you whenever
@@ -3216,8 +3220,8 @@ the card is not at its factory settings - whoever changed it.
 Open: **Benchmarks & Stress -> SRS Burner (GPU Tuning)** (the tab right after Stress & Burnin), Menu -> Benchmarks &
 Stress -> **SRS Burner (GPU Tuning)...**, or `srs-gui --gui-open=gputune`. Command line: `sysreport-search burner
 status`, `burner agree`, `burner apply`, `burner restore`, `burner plan`, `burner events`, `burner search undervolt`,
-`burner history`, `burner profile ...`, `burner startup ...`, `burner fan ...`, `burner live`, `burner csv` and
-`burner launch-options` (`gpu-tune` is the same command)
+`burner history`, `burner profile ...`, `burner startup ...`, `burner fan ...`, `burner live`, `burner csv`,
+`burner launch-options`, `burner expert ...` and `burner vrm` (`gpu-tune` is the same command)
 ([CLI reference](CLI-REFERENCE.md#burner---srs-burner-gpu-tuning)).
 
 **The words first.**
@@ -4680,6 +4684,134 @@ stay on the card: it reads ... Only the clock lock was not set.* (exit 1); `burn
 - The memory clock offset is in NVML's own unit; other tools may show another number for the same setting (a
   data rate; not checked on a real card). SRS shows NVML's number.
 
+**Expert pages (new in 3.0): Power stages (VRM), Exact clock floor / ceiling, Driver power details.**
+
+*In plain words.* Three extra pages for people who want to see more of what the graphics driver and the card's
+firmware report. **They only read.** Nothing on them changes anything - there is no button that could. They are
+off until you turn them on.
+
+- **Power stages (VRM)** explains the *voltage regulator*: the power stages on the card that feed the GPU, and what
+  the kernel shows about them. It sends nothing to them - see the box below.
+- **Exact clock floor / ceiling** says whether your kernel has a patch that adds an exact lowest and highest core
+  clock. SRS does not ship that patch and does not use it.
+- **Driver power details** shows which limit holds the card back right now, its power limits, temperatures and the
+  driver's temperature marks, and every value of the firmware's readings.
+
+> **The VRM page shows a large warning every time you open it.** Before the page appears, a big window explains what
+> the VRM is, that this page never talks to the VRM controller, and why tools that do are dangerous (they can
+> damage the card, its cables and the power supply, and void the warranty). It has one button, **OK**; the page
+> appears only after OK. It comes back on **every** visit - from the tab, the menu, the command line, after another
+> tab or the tray - and there is no "don't show again". If you close it any other way (Escape, the close button),
+> the page is not shown and the tab goes back to where you were.
+
+![The warning before the VRM page: one button, OK (made-up card)](images/burner-expert-vrm-warning.png)
+
+*Step by step.*
+
+1. **Menu -> Options -> Show expert GPU pages in SRS Burner**. SRS shows the GPU tuning agreement again with one
+   more paragraph about the expert pages. Tick *I have read this and I accept the risk*, type **I ACCEPT** and press
+   **Show the expert pages** (Cancel is the default). Command line: `sysreport-search burner expert on`.
+2. On the **SRS Burner** tab a second row appears: **Expert pages (read only): Power stages (VRM) - Clock floor /
+   ceiling - Driver power details**. The menu also gets **Benchmarks & Stress -> SRS Burner: Power stages (VRM),
+   expert...**.
+3. Pick a page. For **Power stages (VRM)** read the warning and press **OK**.
+4. To hide them again, untick the option (or `burner expert off`).
+
+![Show expert GPU pages: the agreement again with one more paragraph, Cancel the default](images/burner-expert-enable.png)
+
+*What the VRM page shows.*
+
+![The Power stages (VRM) page after OK (made-up card and board)](images/burner-expert-vrm.png)
+
+| Line | What it means |
+|---|---|
+| **Card** | The card's name from the PCI ids list, and its ids |
+| **Firmware block (SMU)** | The version of the card's power-management block, as the driver lists it (`ip_discovery`), for example 14.0.3 on an RX 9070 series card |
+| **Running firmware** | The power-management firmware the card runs now (`fw_version/smc_fw_version`), for example 104.80.0 |
+| **Firmware file** | The file the driver asks for (`amdgpu/smu_14_0_3.bin`), where SRS found it in the order the kernel looks (an override in `/lib/firmware/updates` first) and that file's date. SRS only looks at the date; it never reads the file |
+| **Regulator temperatures** | The regulators' temperatures (graphics, SoC, memory), when the firmware reports them; not read while the card is asleep |
+| **Firmware I2C buses** | The I2C buses the driver made for the firmware ("AMDGPU SMU 0"), by name. SRS never opens them |
+| **Regulator controller** | Always *not known to SRS*: finding out would mean asking the chip, which SRS never does |
+| **In plain words** | RDNA 4 cards only: what the firmware file's date suggests (below) |
+| **What is known** | The public facts, with their sources |
+| **Motherboard** | The board's name, and its sensors labelled VRM (for example from the `asus-ec-sensors` driver), read only |
+
+**What is known about RDNA 4 cards.** On these cards the driver passes each I2C message for the regulator chips to
+the GPU's firmware, which drives the wires. In November 2025 the firmware file `smu_14_0_3.bin` (RX 9070 series)
+was changed so that it no longer passes this traffic on (linux-firmware, in the packages from 20251125 on); it was
+reported as a bug (amdgpu bug report 4735), undone, and put back on 1 December 2025 as "intended behavior".
+`smu_14_0_2.bin` got the same update, which was not separately confirmed. So on current firmware no program can
+reach the regulator chips through the card's driver. **Your** firmware file's date only *suggests* which firmware
+your system runs: a file's date is when it was packaged or copied, and the kernel may have loaded another copy at
+start-up. SRS says so, and it cannot confirm it without asking the chip - which it never does. A card that uses the
+*kicker* firmware file gets no closed / open verdict (that file did not get the November 2025 change), and nor does
+any other card. fpsflow's public notes for RDNA 4 expect MPS MP2868A regulator controllers and say a few board
+designs use others; which one **your** card has is not known to SRS.
+
+**What the method is, and why SRS does not offer it.** Tools that change the regulator tell it to report less
+current than really flows. The firmware then thinks the card draws less power than it does, so it can draw more
+before its power and current limits step in. Thermal protection still works, but the power and current limits no
+longer protect the card, its cables and connectors, or the power supply. SRS does not offer this: the risk of
+permanent damage is high, current firmware has closed the path, and a mistake cannot always be undone. **SRS
+contains no code that writes to a regulator, and keeps no regulator settings anywhere.**
+
+*The other two pages.*
+
+![Exact clock floor / ceiling: not known without root (made-up card)](images/burner-expert-clock.png)
+
+**Exact clock floor / ceiling.** The stock amdgpu driver lets SRS move the core clock *offset*, but has no exact
+lowest and highest core clock in MHz. fpsflow's kernel patch `debugfs.patch` adds two files for it in the kernel's
+debug folder (root only): `amdgpu_soft_min_sclk` and `amdgpu_soft_min_max_sclk`. The page says, per AMD card,
+**patched kernel** (one or both files are there), **not patched**, or **not known** - the debug folder can be read
+only by root, so SRS looks there itself only when it can, and otherwise uses the list **Run as root** made (the two
+names only; a list from before this start of the PC is marked, because a kernel installed since may differ). The
+page never asks for root itself, and never reads or writes the two files. Good to know: as fpsflow's patch reads,
+the same patch also raises the driver's own highest clock level to 160 % of the card's game clock for everything.
+SRS ships no kernel patches; writing these files is a decision for a later version.
+
+![Driver power details (made-up card)](images/burner-expert-power.png)
+
+**Driver power details.** For each awake AMD card: **Limited by now** (power, current, temperature, other, or
+nothing; with the firmware's own names) and the firmware's limiter bits; the **power limit** with its factory value,
+the driver's range and what the card draws now; each **temperature** with the driver's critical and emergency
+marks; the **performance level**, the **power profile**, the active **clock levels**; and **every value of the
+firmware's readings** (`gpu_metrics`). A card that is asleep is not woken up to be read; NVIDIA and Intel cards are not
+shown here in this version.
+
+*Options (the command line).*
+
+| Command | What it does |
+|---|---|
+| `burner expert` / `burner expert status` | Whether the expert pages are on for you |
+| `burner expert on` / `off` | Turn them on (the agreement again, type I ACCEPT; needs a terminal) or off |
+| `burner vrm [--json]` | Power stages (VRM). **Prints the large warning first, every time**, then the page (with `--json`: the warning on standard error first, and as the JSON object's first member). Refused (exit 2), after the warning, while the expert pages are off |
+| `burner expert clock-limits [--json]` | Exact clock floor / ceiling |
+| `burner expert power-details [--json] [--pci ADDR]` | Driver power details, of every card or one |
+| `srs-gui --gui-open=gputune-vrm` | Opens the SRS Burner tab on the VRM page - after the warning |
+
+*Good to know (expert pages).*
+
+- **What these pages never do:** open any I2C device (`/dev/i2c-*`), send I2C or SMBus traffic, load a kernel module,
+  start a program (no `modprobe`, no `srs-root`, no password prompt), write a file, ask SRS's GPU service anything, or
+  wake a sleeping card. The tests check this for every page, every command and the whole window by tracing every
+  system call, with bait `/dev/i2c` files in made-up system files. (The older, separate option *Read DIMM voltages
+  from their PMIC chips* does read the memory modules' power chips over SMBus during Run as root, if you turned it on
+  - see [5.4](#54-what-srs-root-reads-since-24-and-the-opt-ins). It has nothing to do with these pages.)
+- The VRM page's text is never kept: it is drawn after OK and wiped when you leave the page. It is not part of the
+  tab's Report, Copy or Save Report.
+- Minimising the window or switching to another desktop does not close the page, so it is not meant to count as a
+  new visit (not checked on every desktop); hiding SRS to the tray, another tab or another page does.
+- Which regulator controller a card or a board has is never guessed: SRS has no list of board or card controllers it
+  could check, and finding out from the chip is exactly what it never does.
+
+**Tested on (expert pages).** Made-up system files only: a made-up RX 9070 series card with a real card's
+`gpu_metrics` and sensor files, a "kicker" card, a sleeping RDNA 3 card, an NVIDIA card, firmware files dated by hand
+(new, old, an override, another firmware folder, none), a made-up board with VRM sensors, and the kernel's debug folder
+open, closed and absent; the window under a virtual display. **Not yet checked on a real PC:** what a real driver shows
+in `fw_version` and `ip_discovery` on other cards, a real patched kernel's debug files, a list made by a real Run as
+root, real VRM sensors of board drivers, RDNA 3 and older cards, other boards and NVIDIA cards. If a page shows
+something odd, please open an issue with what it showed and which card and board it was.
+
 **Not in this build yet:** GPU Burnin's VRAM pattern load is not in the Stress & Burnin window yet (command line and the VRAM search only). (A fixed fan speed is not offered and
 not planned: on RDNA 4 cards, the RX 9000 series, the driver takes no fixed speed, only a curve.)
 
@@ -4694,7 +4826,9 @@ copies*, *profile*, *quiet wait*, *rated limit*, *read-back*, *reset watch*, *ru
 margin*, *sample set*, *Save for LACT*, *search*, *speed drop*, *srs-burnerd*, *staged change*, *start values*,
 *start-up profile*, *step*, *step that never finished*, *suggested cap*, *suggested floor*, *tier*, *tuning session*,
 *typed confirmation*, *unclean shutdown*, *untested (NVIDIA)*, *voltage / clock curve*, *VRAM pattern*, *vram-incomplete*, *work per watt*, *write order*, *zero
-RPM* - see the [Glossary](GLOSSARY.md).
+RPM*; for the expert pages also *debugfs*, *expert GPU pages*, *firmware block (SMU)*, *firmware file date*, *I2C / SMBus*,
+*kicker firmware*, *patched kernel*, *power-management firmware (PMFW)*, *regulator controller*, *VRM* - see the
+[Glossary](GLOSSARY.md).
 
 **Tested on made-up cards and one real card read-only.** I built and tested this page and the service with
 made-up system files, a made-up amdgpu driver that behaves like the real one and records every write, a test
@@ -4783,6 +4917,7 @@ saved in `~/.config/srs/SRSDEF.ini` and apply at once to every open window.
 | **NVIDIA CUDA toolkit for GPU tests...** | What the optional NVIDIA CUDA toolkit is for, whether it (its runtime compiler, NVRTC) is installed, the install command for your Linux, **Install...** and **Ask me again** - see [9.20](#920-the-nvidia-cuda-toolkit-optional). | |
 | **Read DIMM voltages from their PMIC chips (SMBus; from the next Run as root)** | Run as root also reads the set voltages of each DDR5 module's power chip for Memory Timings. Asks first; see [5.4](#54-what-srs-root-reads-since-24-and-the-opt-ins) (2.4). | off |
 | **Read the embedded controller (expert, read-only; from the next Run as root)** | Run as root also copies the embedded controller's 256 registers (ACPI Embedded Controller item). Asks first; see [5.4](#54-what-srs-root-reads-since-24-and-the-opt-ins) (2.4). | off |
+| **Show expert GPU pages in SRS Burner (read only: they just look; asks first)** (3.0) | Adds the second row **Expert pages** to the SRS Burner tab: Power stages (VRM, detection only, with a large warning every time it is opened), Exact clock floor / ceiling and Driver power details, and the menu entry *SRS Burner: Power stages (VRM), expert...*. They only read. Asks first: the GPU tuning agreement again with one more paragraph, and I ACCEPT typed - see [9.23](#923-srs-burner-gpu-tuning), *Expert pages*. Stored as `Expert GPU Pages` | off |
 | **Customize Task Manager (Performance tab, tray meters)...** | The **Task Manager Settings**: update speeds of the Performance tab, the tray meters and The Big Top, the first page, CPU units, the live tray meters (off by default), keep running in the tray, start at login and the summon shortcut - see [11.1](#111-live-tray-meters-and-the-task-manager-settings) (2.5). | |
 | **Load test terms (warranty)...** | The "use at your own risk" terms of the stress tests and benchmarks: read them again, agree, or withdraw your agreement - see [9.0](#90-use-at-your-own-risk). | |
 | **Hide to Tray** | Hide all SRS windows now. | |
@@ -5079,6 +5214,7 @@ hand is fine while SRS is closed.
 | `Read DIMM PMIC` | `1` / `0` | Options -> Read DIMM voltages from their PMIC chips (2.4) |
 | `Read EC` | `1` / `0` | Options -> Read the embedded controller (2.4) |
 | `Accepted ACPI Evaluation` | `1` / `0` | The ACPI method evaluation warning accepted ([9.22](#922-acpi-method-evaluation-experts)) (2.4) |
+| `Expert GPU Pages` | `1, <date>` | Options -> Show expert GPU pages in SRS Burner: on, with the version of its paragraph and the day it was accepted; no key = off (3.0) |
 | `Accepted Load Test Terms` | `1` / `0` | The load test terms agreed (the terms' version), `0` = not yet or withdrawn ([9.0](#90-use-at-your-own-risk)) |
 | `Tray Close Notice Off` | `1` / `0` | The one-time "still running in the tray" notice was seen |
 | `Colour Find Text` | 6 hex digits, e.g. `FFFF00` | Find highlight colour |

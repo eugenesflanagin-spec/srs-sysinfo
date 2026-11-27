@@ -75,6 +75,8 @@ sysreport-search burner search vram [--pci ADDR] [--start MHZ] [--step MHZ] [--t
 sysreport-search burner search continue --confirm to=MHZ | --no                   (3.0)
 sysreport-search burner search stop | forget-crash [undervolt|overclock|efficiency|vram] [--pci ADDR] [--yes]           (3.0)
 sysreport-search burner history [--json]                                           (3.0)
+sysreport-search burner expert [status | on | off] | expert clock-limits | power-details [--json] [--pci ADDR]   (3.0, read only)
+sysreport-search burner vrm [--json]                                               (3.0, detection only; prints its warning first)
 sysreport-search cuda-toolkit [--check|--install|--ask-again|--never-ask]
 sysreport-search update-lists [--list] [--yes]
 sysreport-search ir [--status|--list|--send REMOTE BUTTON|--send-code HEX|--learn [--save REMOTE BUTTON]|--probe|--reset|--export FILE|--import FILE] [--repeat N] [--dry-run] [--yes]
@@ -248,6 +250,12 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
   burner launch-options NAME
         prints the launch line for a game (burner profile apply NAME --until-exit --yes -- %command%);
         never edits Steam's or a launcher's files
+  burner expert [status | on | off]   /   burner expert clock-limits | power-details [--json]
+        the expert GPU pages, read only (off until "burner expert on": the agreement again, I ACCEPT): the
+        exact clock floor / ceiling of a patched kernel, the driver's power details
+  burner vrm [--json]
+        Power stages (VRM), detection only: prints a large warning FIRST, every time; never sends anything to
+        the regulator chips (no I2C, no SMBus, no module load)
   cuda-toolkit [--check|--install|--ask-again|--never-ask]
         the optional NVIDIA CUDA toolkit (its runtime compiler, NVRTC): whether it is installed, what it
         is for, the install command for this distribution; --install runs that command after you type
@@ -270,7 +278,7 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         count the primes up to the limit, checked against the known count (default 1e9, all threads);
         asks first, --yes starts at once
 
-srs-gui only: --gui-open=ITEM[,ITEM|stressburn|burnin|stress|bench|ipi|latency|pi|crypto|prime|cachemem|storagebench|oslatency|compute|work|netbench|gpubench|gpuburn|gpucompare|gputune|cudatoolkit|loadterms|sensors|idlookup|find]
+srs-gui only: --gui-open=ITEM[,ITEM|stressburn|burnin|stress|bench|ipi|latency|pi|crypto|prime|cachemem|storagebench|oslatency|compute|work|netbench|gpubench|gpuburn|gpucompare|gputune|gputune-vrm|cudatoolkit|loadterms|sensors|idlookup|find]
         open those panels / tools at start (also SRS_OPEN=...), --gui-tray start in the tray
         --gui-classic start in the classic SIV-style main window, --gui-new in the new one
         --gui-open=power-cost the Power & Cost page; --power-recorder record its history with no window
@@ -575,6 +583,8 @@ sysreport-search burner fan [status] [--json] | curve T:S,... [--confirm fan=C] 
 sysreport-search burner live [--pci ADDR] [--seconds N] [--interval-ms MS] [--csv FILE|-]
 sysreport-search burner csv RUN|FILE [--out FILE|-]
 sysreport-search burner launch-options NAME
+sysreport-search burner expert [status | on | off] | clock-limits [--json] | power-details [--json] [--pci ADDR]
+sysreport-search burner vrm [--json]
 ```
 
 `burner` is the 3.0 name; `gpu-tune` is the same command and keeps working.
@@ -1567,6 +1577,53 @@ on the made-up card only: a made-up RX 9070 XT whose fan files behave like the r
 service with a curve left staged, a launch line run by a shell with a stand-in game. No real card's fan was ever
 changed; a real Steam has not started a launch line yet.
 
+#### `burner expert`, `burner vrm` - the expert GPU pages, read only (3.0)
+
+```
+sysreport-search burner expert [status | on | off]
+sysreport-search burner vrm [--json]                       (the same as: burner expert vrm)
+sysreport-search burner expert clock-limits [--json]
+sysreport-search burner expert power-details [--json] [--pci ADDR]
+```
+
+**In plain words:** the three expert pages of the SRS Burner tab on the command line. **They only read**: they
+change nothing, send nothing to the GPU service and wake no sleeping card. They are off until you turn them on.
+
+| Command | What it does |
+|---|---|
+| `expert` / `expert status` | Whether the expert GPU pages are on for you (and since when) |
+| `expert on` | Shows the GPU tuning agreement again with one more paragraph about the expert pages and asks you to type `I ACCEPT` (needs a terminal; without one: exit 2, nothing stored). Stored for you in `SRSDEF.ini` (`Expert GPU Pages = 1, <date>`); the window's Options -> Show expert GPU pages in SRS Burner does the same |
+| `expert off` | Turns them off (the key is removed; the GPU tuning agreement stays) |
+| `vrm` | **Power stages (VRM), detection only.** Prints its **large warning first, every time** - also when the expert pages are off and it then refuses - and then the page: per card the name, the firmware block (`ip_discovery`), the running firmware (`fw_version/smc_fw_version`), the firmware file the driver asks for and its date (looked up in the kernel's order, `stat` only), the regulators' temperatures (`gpu_metrics`, awake cards only), the firmware's I2C buses by name, the facts with their sources (RDNA 4: the firmware closed the path to the regulator chips in November 2025; your file's date only suggests which firmware runs); the board (DMI) and its sensors labelled VRM (hwmon). The regulator controller is always *not known to SRS* |
+| `expert clock-limits` | **Exact clock floor / ceiling.** Whether the kernel has fpsflow's `debugfs.patch`: its two debug files `amdgpu_soft_min_sclk` and `amdgpu_soft_min_max_sclk`, per AMD card - looked at directly when the kernel's debug folder opens (as root, or where it is open), else from Run as root's list (`~/.cache/srs/root/dri-debugfs.txt`: names only; a list from before this start of the PC is marked). Never reads or writes the two files |
+| `expert power-details` | **Driver power details** of each awake AMD card (or only `--pci ADDR`): what limits it now and the firmware's limiter bits, the power limits (now, factory, range, draw), temperatures with the driver's critical and emergency marks, performance level, power profile, active clock levels and the full `gpu_metrics` |
+| `--json` | The page as one JSON object. `vrm --json`: the warning goes to standard error first, and is the object's first member (`"warning"`); also `"read_only": true`, `"i2c_traffic": "none"`, each card's `"firmware_i2c_buses"` with `"opened": false` |
+
+**What these commands never do:** open any `/dev/i2c*` device, send I2C or SMBus traffic, load a kernel module,
+start a program (no `modprobe`, `srs-root`, `pkexec`), open a file for writing, connect to a socket (no question to
+SRS's GPU service), or wake a sleeping card. `tests/burner-expert-test.sh` checks every one of them with `strace` on
+made-up system files that hold bait `/dev/i2c-*` files, with a positive control.
+
+**Exit codes:** 0 shown (or done); 1 `expert on`: other words than I ACCEPT typed (nothing stored); 2 the expert
+pages are off (the page is refused - `vrm` after its warning), no terminal for `expert on`, no card at `--pci`, or a
+wrong option (a wrong option is refused before the warning).
+
+Examples:
+
+```
+$ sysreport-search burner expert on
+$ sysreport-search burner vrm
+$ sysreport-search burner vrm --json 2>/dev/null | python3 -m json.tool
+$ sysreport-search burner expert clock-limits
+$ sysreport-search burner expert power-details --pci 0000:03:00.0
+$ sysreport-search burner expert off
+```
+
+**Tested on made-up system files only** (a made-up RX 9070 series card with a real card's `gpu_metrics` and sensor
+files, a "kicker" card, a sleeping RDNA 3 card, an NVIDIA card, firmware files dated by hand, a made-up board with VRM
+sensors, the debug folder open, closed and absent). Not yet checked on a real PC: other cards' `fw_version` and
+`ip_discovery`, a real patched kernel, a list made by a real Run as root, real board VRM sensors.
+
 The service itself, its options and its requests: see the section `srs-burnerd` below.
 
 ### `ir` - IR Blaster: learn and send infrared codes
@@ -2347,6 +2404,7 @@ or one of these tool names:
 | `gpubench` | GPU Benchmark |
 | `gpucompare` | GPU Compute: Vulkan vs HIP vs CUDA vs OpenCL |
 | `gputune` | The SRS Burner (GPU Tuning) tab on Benchmarks & Stress (2.6; 3.0: seven pages - Try a setting, Undervolt, Overclock, Efficiency, VRAM speed, Profiles, Report); the item name `gpu-tuning` does the same |
+| `gputune-vrm` | (3.0) The SRS Burner tab on its expert page **Power stages (VRM)** - after its large warning (OK only), as on every visit; nothing happens while the expert GPU pages are off (Options -> Show expert GPU pages in SRS Burner) |
 | `cudatoolkit` | The **Options -> NVIDIA CUDA toolkit for GPU tests...** window |
 | `lists` | Update hardware lists (asks first) (2.4) |
 | `acpieval` | ACPI method evaluation (the one-time warning first, if not accepted yet) (2.4) |

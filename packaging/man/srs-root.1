@@ -1,4 +1,4 @@
-.TH SRS-ROOT 1 "2026-11-24" "srs-sysinfo 2.99.0" "User Commands"
+.TH SRS-ROOT 1 "2026-11-27" "srs-sysinfo 2.99.0" "User Commands"
 .SH NAME
 srs-root \- collect root-only hardware data for srs-gui
 .SH SYNOPSIS
@@ -43,6 +43,10 @@ and
 (each AMD GPU driver's own VBIOS copy from debugfs; the GPU's ROM is not touched),
 .I gpio.txt
 (the kernel's debugfs GPIO table),
+.I dri\-debugfs.txt
+(3.0: for each amdgpu card, whether the two debug files of fpsflow's debugfs.patch, amdgpu_soft_min_sclk and
+amdgpu_soft_min_max_sclk, are there - their names only, tested with \-e; the files are never opened, read or written;
+for SRS Burner's expert page Exact clock floor / ceiling),
 .I efi\-systab.txt
 and
 .I esrt.txt

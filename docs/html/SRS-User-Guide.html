@@ -861,6 +861,13 @@ not touched)</td>
 <td>I/O GPIO</td>
 </tr>
 <tr>
+<td>Whether the two debug files of a kernel patch for an exact clock
+floor / ceiling are there - their <strong>names</strong> only, the files
+are never read (3.0)</td>
+<td><code>dri-debugfs.txt</code></td>
+<td>SRS Burner's expert page <em>Exact clock floor / ceiling</em></td>
+</tr>
+<tr>
 <td>The RAPL energy counters, read twice one second apart (AMD)</td>
 <td><code>rapl.txt</code></td>
 <td>MSR Setup (package and core watts)</td>
@@ -5557,6 +5564,11 @@ only shows the text).</li>
 limits, SRS's own GPU service (<code>srs-burnerd</code>) and
 <strong>LACT</strong>, the program many people use for these settings.
 It only shows (new in 2.6).</li>
+<li><strong>Expert pages</strong> (new in 3.0, off until you turn them
+on in Options): <strong>Power stages (VRM)</strong> - detection only,
+with a large warning every time you open it -, <strong>Exact clock floor
+/ ceiling</strong> and <strong>Driver power details</strong>. They only
+read (see <em>Expert pages</em> below).</li>
 </ul>
 <p><strong>SRS's window never writes to a graphics card itself.</strong>
 A change goes to SRS's small GPU service, which checks it again against
@@ -5591,9 +5603,10 @@ line: <code>sysreport-search burner status</code>,
 <code>burner events</code>, <code>burner search undervolt</code>,
 <code>burner history</code>, <code>burner profile ...</code>,
 <code>burner startup ...</code>, <code>burner fan ...</code>,
-<code>burner live</code>, <code>burner csv</code> and
-<code>burner launch-options</code> (<code>gpu-tune</code> is the same
-command) (<a href="#cli-reference--burner---srs-burner-gpu-tuning">CLI
+<code>burner live</code>, <code>burner csv</code>,
+<code>burner launch-options</code>, <code>burner expert ...</code> and
+<code>burner vrm</code> (<code>gpu-tune</code> is the same command) (<a
+href="#cli-reference--burner---srs-burner-gpu-tuning">CLI
 reference</a>).</p>
 <p><strong>The words first.</strong></p>
 <table>
@@ -8580,6 +8593,264 @@ curve could not be checked.</li>
 another number for the same setting (a data rate; not checked on a real
 card). SRS shows NVML's number.</li>
 </ul>
+<p><strong>Expert pages (new in 3.0): Power stages (VRM), Exact clock
+floor / ceiling, Driver power details.</strong></p>
+<p><em>In plain words.</em> Three extra pages for people who want to see
+more of what the graphics driver and the card's firmware report.
+<strong>They only read.</strong> Nothing on them changes anything -
+there is no button that could. They are off until you turn them on.</p>
+<ul>
+<li><strong>Power stages (VRM)</strong> explains the <em>voltage
+regulator</em>: the power stages on the card that feed the GPU, and what
+the kernel shows about them. It sends nothing to them - see the box
+below.</li>
+<li><strong>Exact clock floor / ceiling</strong> says whether your
+kernel has a patch that adds an exact lowest and highest core clock. SRS
+does not ship that patch and does not use it.</li>
+<li><strong>Driver power details</strong> shows which limit holds the
+card back right now, its power limits, temperatures and the driver's
+temperature marks, and every value of the firmware's readings.</li>
+</ul>
+<blockquote>
+<p><strong>The VRM page shows a large warning every time you open
+it.</strong> Before the page appears, a big window explains what the VRM
+is, that this page never talks to the VRM controller, and why tools that
+do are dangerous (they can damage the card, its cables and the power
+supply, and void the warranty). It has one button, <strong>OK</strong>;
+the page appears only after OK. It comes back on <strong>every</strong>
+visit - from the tab, the menu, the command line, after another tab or
+the tray - and there is no "don't show again". If you close it any other
+way (Escape, the close button), the page is not shown and the tab goes
+back to where you were.</p>
+</blockquote>
+<p><img src="../images/burner-expert-vrm-warning.png"
+alt="The warning before the VRM page: one button, OK (made-up card)" /></p>
+<p><em>Step by step.</em></p>
+<ol type="1">
+<li><strong>Menu -&gt; Options -&gt; Show expert GPU pages in SRS
+Burner</strong>. SRS shows the GPU tuning agreement again with one more
+paragraph about the expert pages. Tick <em>I have read this and I accept
+the risk</em>, type <strong>I ACCEPT</strong> and press <strong>Show the
+expert pages</strong> (Cancel is the default). Command line:
+<code>sysreport-search burner expert on</code>.</li>
+<li>On the <strong>SRS Burner</strong> tab a second row appears:
+<strong>Expert pages (read only): Power stages (VRM) - Clock floor /
+ceiling - Driver power details</strong>. The menu also gets
+<strong>Benchmarks &amp; Stress -&gt; SRS Burner: Power stages (VRM),
+expert...</strong>.</li>
+<li>Pick a page. For <strong>Power stages (VRM)</strong> read the
+warning and press <strong>OK</strong>.</li>
+<li>To hide them again, untick the option (or
+<code>burner expert off</code>).</li>
+</ol>
+<p><img src="../images/burner-expert-enable.png"
+alt="Show expert GPU pages: the agreement again with one more paragraph, Cancel the default" /></p>
+<p><em>What the VRM page shows.</em></p>
+<p><img src="../images/burner-expert-vrm.png"
+alt="The Power stages (VRM) page after OK (made-up card and board)" /></p>
+<table>
+<thead>
+<tr>
+<th>Line</th>
+<th>What it means</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Card</strong></td>
+<td>The card's name from the PCI ids list, and its ids</td>
+</tr>
+<tr>
+<td><strong>Firmware block (SMU)</strong></td>
+<td>The version of the card's power-management block, as the driver
+lists it (<code>ip_discovery</code>), for example 14.0.3 on an RX 9070
+series card</td>
+</tr>
+<tr>
+<td><strong>Running firmware</strong></td>
+<td>The power-management firmware the card runs now
+(<code>fw_version/smc_fw_version</code>), for example 104.80.0</td>
+</tr>
+<tr>
+<td><strong>Firmware file</strong></td>
+<td>The file the driver asks for (<code>amdgpu/smu_14_0_3.bin</code>),
+where SRS found it in the order the kernel looks (an override in
+<code>/lib/firmware/updates</code> first) and that file's date. SRS only
+looks at the date; it never reads the file</td>
+</tr>
+<tr>
+<td><strong>Regulator temperatures</strong></td>
+<td>The regulators' temperatures (graphics, SoC, memory), when the
+firmware reports them; not read while the card is asleep</td>
+</tr>
+<tr>
+<td><strong>Firmware I2C buses</strong></td>
+<td>The I2C buses the driver made for the firmware ("AMDGPU SMU 0"), by
+name. SRS never opens them</td>
+</tr>
+<tr>
+<td><strong>Regulator controller</strong></td>
+<td>Always <em>not known to SRS</em>: finding out would mean asking the
+chip, which SRS never does</td>
+</tr>
+<tr>
+<td><strong>In plain words</strong></td>
+<td>RDNA 4 cards only: what the firmware file's date suggests
+(below)</td>
+</tr>
+<tr>
+<td><strong>What is known</strong></td>
+<td>The public facts, with their sources</td>
+</tr>
+<tr>
+<td><strong>Motherboard</strong></td>
+<td>The board's name, and its sensors labelled VRM (for example from the
+<code>asus-ec-sensors</code> driver), read only</td>
+</tr>
+</tbody>
+</table>
+<p><strong>What is known about RDNA 4 cards.</strong> On these cards the
+driver passes each I2C message for the regulator chips to the GPU's
+firmware, which drives the wires. In November 2025 the firmware file
+<code>smu_14_0_3.bin</code> (RX 9070 series) was changed so that it no
+longer passes this traffic on (linux-firmware, in the packages from
+20251125 on); it was reported as a bug (amdgpu bug report 4735), undone,
+and put back on 1 December 2025 as "intended behavior".
+<code>smu_14_0_2.bin</code> got the same update, which was not
+separately confirmed. So on current firmware no program can reach the
+regulator chips through the card's driver. <strong>Your</strong>
+firmware file's date only <em>suggests</em> which firmware your system
+runs: a file's date is when it was packaged or copied, and the kernel
+may have loaded another copy at start-up. SRS says so, and it cannot
+confirm it without asking the chip - which it never does. A card that
+uses the <em>kicker</em> firmware file gets no closed / open verdict
+(that file did not get the November 2025 change), and nor does any other
+card. fpsflow's public notes for RDNA 4 expect MPS MP2868A regulator
+controllers and say a few board designs use others; which one
+<strong>your</strong> card has is not known to SRS.</p>
+<p><strong>What the method is, and why SRS does not offer it.</strong>
+Tools that change the regulator tell it to report less current than
+really flows. The firmware then thinks the card draws less power than it
+does, so it can draw more before its power and current limits step in.
+Thermal protection still works, but the power and current limits no
+longer protect the card, its cables and connectors, or the power supply.
+SRS does not offer this: the risk of permanent damage is high, current
+firmware has closed the path, and a mistake cannot always be undone.
+<strong>SRS contains no code that writes to a regulator, and keeps no
+regulator settings anywhere.</strong></p>
+<p><em>The other two pages.</em></p>
+<p><img src="../images/burner-expert-clock.png"
+alt="Exact clock floor / ceiling: not known without root (made-up card)" /></p>
+<p><strong>Exact clock floor / ceiling.</strong> The stock amdgpu driver
+lets SRS move the core clock <em>offset</em>, but has no exact lowest
+and highest core clock in MHz. fpsflow's kernel patch
+<code>debugfs.patch</code> adds two files for it in the kernel's debug
+folder (root only): <code>amdgpu_soft_min_sclk</code> and
+<code>amdgpu_soft_min_max_sclk</code>. The page says, per AMD card,
+<strong>patched kernel</strong> (one or both files are there),
+<strong>not patched</strong>, or <strong>not known</strong> - the debug
+folder can be read only by root, so SRS looks there itself only when it
+can, and otherwise uses the list <strong>Run as root</strong> made (the
+two names only; a list from before this start of the PC is marked,
+because a kernel installed since may differ). The page never asks for
+root itself, and never reads or writes the two files. Good to know: as
+fpsflow's patch reads, the same patch also raises the driver's own
+highest clock level to 160 % of the card's game clock for everything.
+SRS ships no kernel patches; writing these files is a decision for a
+later version.</p>
+<p><img src="../images/burner-expert-power.png"
+alt="Driver power details (made-up card)" /></p>
+<p><strong>Driver power details.</strong> For each awake AMD card:
+<strong>Limited by now</strong> (power, current, temperature, other, or
+nothing; with the firmware's own names) and the firmware's limiter bits;
+the <strong>power limit</strong> with its factory value, the driver's
+range and what the card draws now; each <strong>temperature</strong>
+with the driver's critical and emergency marks; the <strong>performance
+level</strong>, the <strong>power profile</strong>, the active
+<strong>clock levels</strong>; and <strong>every value of the firmware's
+readings</strong> (<code>gpu_metrics</code>). A card that is asleep is
+not woken up to be read; NVIDIA and Intel cards are not shown here in
+this version.</p>
+<p><em>Options (the command line).</em></p>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>burner expert</code> / <code>burner expert status</code></td>
+<td>Whether the expert pages are on for you</td>
+</tr>
+<tr>
+<td><code>burner expert on</code> / <code>off</code></td>
+<td>Turn them on (the agreement again, type I ACCEPT; needs a terminal)
+or off</td>
+</tr>
+<tr>
+<td><code>burner vrm [--json]</code></td>
+<td>Power stages (VRM). <strong>Prints the large warning first, every
+time</strong>, then the page (with <code>--json</code>: the warning on
+standard error first, and as the JSON object's first member). Refused
+(exit 2), after the warning, while the expert pages are off</td>
+</tr>
+<tr>
+<td><code>burner expert clock-limits [--json]</code></td>
+<td>Exact clock floor / ceiling</td>
+</tr>
+<tr>
+<td><code>burner expert power-details [--json] [--pci ADDR]</code></td>
+<td>Driver power details, of every card or one</td>
+</tr>
+<tr>
+<td><code>srs-gui --gui-open=gputune-vrm</code></td>
+<td>Opens the SRS Burner tab on the VRM page - after the warning</td>
+</tr>
+</tbody>
+</table>
+<p><em>Good to know (expert pages).</em></p>
+<ul>
+<li><strong>What these pages never do:</strong> open any I2C device
+(<code>/dev/i2c-*</code>), send I2C or SMBus traffic, load a kernel
+module, start a program (no <code>modprobe</code>, no
+<code>srs-root</code>, no password prompt), write a file, ask SRS's GPU
+service anything, or wake a sleeping card. The tests check this for
+every page, every command and the whole window by tracing every system
+call, with bait <code>/dev/i2c</code> files in made-up system files.
+(The older, separate option <em>Read DIMM voltages from their PMIC
+chips</em> does read the memory modules' power chips over SMBus during
+Run as root, if you turned it on
+<ul>
+<li>see <a
+href="#user-guide--54-what-srs-root-reads-since-24-and-the-opt-ins">5.4</a>. It has
+nothing to do with these pages.)</li>
+</ul></li>
+<li>The VRM page's text is never kept: it is drawn after OK and wiped
+when you leave the page. It is not part of the tab's Report, Copy or
+Save Report.</li>
+<li>Minimising the window or switching to another desktop does not close
+the page, so it is not meant to count as a new visit (not checked on
+every desktop); hiding SRS to the tray, another tab or another page
+does.</li>
+<li>Which regulator controller a card or a board has is never guessed:
+SRS has no list of board or card controllers it could check, and finding
+out from the chip is exactly what it never does.</li>
+</ul>
+<p><strong>Tested on (expert pages).</strong> Made-up system files only:
+a made-up RX 9070 series card with a real card's
+<code>gpu_metrics</code> and sensor files, a "kicker" card, a sleeping
+RDNA 3 card, an NVIDIA card, firmware files dated by hand (new, old, an
+override, another firmware folder, none), a made-up board with VRM
+sensors, and the kernel's debug folder open, closed and absent; the
+window under a virtual display. <strong>Not yet checked on a real
+PC:</strong> what a real driver shows in <code>fw_version</code> and
+<code>ip_discovery</code> on other cards, a real patched kernel's debug
+files, a list made by a real Run as root, real VRM sensors of board
+drivers, RDNA 3 and older cards, other boards and NVIDIA cards. If a
+page shows something odd, please open an issue with what it showed and
+which card and board it was.</p>
 <p><strong>Not in this build yet:</strong> GPU Burnin's VRAM pattern
 load is not in the Stress &amp; Burnin window yet (command line and the
 VRAM search only). (A fixed fan speed is not offered and not planned: on
@@ -8612,8 +8883,13 @@ finished</em>, <em>suggested cap</em>, <em>suggested floor</em>,
 <em>tier</em>, <em>tuning session</em>, <em>typed confirmation</em>,
 <em>unclean shutdown</em>, <em>untested (NVIDIA)</em>, <em>voltage /
 clock curve</em>, <em>VRAM pattern</em>, <em>vram-incomplete</em>,
-<em>work per watt</em>, <em>write order</em>, <em>zero RPM</em> - see
-the <a href="#glossary">Glossary</a>.</p>
+<em>work per watt</em>, <em>write order</em>, <em>zero RPM</em>; for the
+expert pages also <em>debugfs</em>, <em>expert GPU pages</em>,
+<em>firmware block (SMU)</em>, <em>firmware file date</em>, <em>I2C /
+SMBus</em>, <em>kicker firmware</em>, <em>patched kernel</em>,
+<em>power-management firmware (PMFW)</em>, <em>regulator
+controller</em>, <em>VRM</em> - see the <a
+href="#glossary">Glossary</a>.</p>
 <p><strong>Tested on made-up cards and one real card read-only.</strong>
 I built and tested this page and the service with made-up system files,
 a made-up amdgpu driver that behaves like the real one and records every
@@ -8898,6 +9174,19 @@ next Run as root)</strong></td>
 (ACPI Embedded Controller item). Asks first; see <a
 href="#user-guide--54-what-srs-root-reads-since-24-and-the-opt-ins">5.4</a>
 (2.4).</td>
+<td>off</td>
+</tr>
+<tr>
+<td><strong>Show expert GPU pages in SRS Burner (read only: they just
+look; asks first)</strong> (3.0)</td>
+<td>Adds the second row <strong>Expert pages</strong> to the SRS Burner
+tab: Power stages (VRM, detection only, with a large warning every time
+it is opened), Exact clock floor / ceiling and Driver power details, and
+the menu entry <em>SRS Burner: Power stages (VRM), expert...</em>. They
+only read. Asks first: the GPU tuning agreement again with one more
+paragraph, and I ACCEPT typed - see <a
+href="#user-guide--923-srs-burner-gpu-tuning">9.23</a>, <em>Expert pages</em>.
+Stored as <code>Expert GPU Pages</code></td>
 <td>off</td>
 </tr>
 <tr>
@@ -9833,6 +10122,13 @@ read as 100 (2.4)</td>
 <td><code>1</code> / <code>0</code></td>
 <td>The ACPI method evaluation warning accepted (<a
 href="#user-guide--922-acpi-method-evaluation-experts">9.22</a>) (2.4)</td>
+</tr>
+<tr>
+<td><code>Expert GPU Pages</code></td>
+<td><code>1, &lt;date&gt;</code></td>
+<td>Options -&gt; Show expert GPU pages in SRS Burner: on, with the
+version of its paragraph and the day it was accepted; no key = off
+(3.0)</td>
 </tr>
 <tr>
 <td><code>Accepted Load Test Terms</code></td>
@@ -36807,6 +37103,23 @@ profile and <em>Save for LACT</em> are for AMD cards only in this
 version. For tuning, SRS's window and command line never load NVML: they
 ask the service. (The Big Top's GPU tabs and <code>gpu-top</code> read
 an NVIDIA card through NVML themselves, read only.)</p>
+<p><strong>Expert pages (3.0, read only; off until Options -&gt; Show
+expert GPU pages in SRS Burner).</strong> A second row of tabs beside
+this report: <strong>Power stages (VRM)</strong> - detection only, after
+a large warning with one button, OK, <strong>every</strong> time it is
+opened (<code>burner vrm</code> prints the same warning first): the
+card's GPU firmware version and file date, the firmware's I2C buses by
+name, the regulators' temperatures, the board's sensors labelled VRM,
+and the public facts about the GPU firmware closing the path to the
+regulator chips in late 2025; it never opens an I2C device, sends no I2C
+or SMBus traffic and loads no module. <strong>Exact clock floor /
+ceiling</strong> says whether the kernel has fpsflow's
+<code>debugfs.patch</code> (two debug files, by name only).
+<strong>Driver power details</strong> shows what limits the card now,
+its power limits, temperatures with the driver's marks and the full
+<code>gpu_metrics</code>. None of them is part of this report. See the
+<a href="#user-guide--923-srs-burner-gpu-tuning">User Guide,
+9.23</a>, <em>Expert pages</em>.</p>
 <p>Open it: <strong>Benchmarks &amp; Stress -&gt; SRS Burner (GPU
 Tuning) -&gt; Report</strong> (the tab right after Stress &amp; Burnin;
 it opens on Try a setting), Menu -&gt; Benchmarks &amp; Stress -&gt;
@@ -40848,6 +41161,8 @@ sysreport-search burner search vram [--pci ADDR] [--start MHZ] [--step MHZ] [--t
 sysreport-search burner search continue --confirm to=MHZ | --no                   (3.0)
 sysreport-search burner search stop | forget-crash [undervolt|overclock|efficiency|vram] [--pci ADDR] [--yes]           (3.0)
 sysreport-search burner history [--json]                                           (3.0)
+sysreport-search burner expert [status | on | off] | expert clock-limits | power-details [--json] [--pci ADDR]   (3.0, read only)
+sysreport-search burner vrm [--json]                                               (3.0, detection only; prints its warning first)
 sysreport-search cuda-toolkit [--check|--install|--ask-again|--never-ask]
 sysreport-search update-lists [--list] [--yes]
 sysreport-search ir [--status|--list|--send REMOTE BUTTON|--send-code HEX|--learn [--save REMOTE BUTTON]|--probe|--reset|--export FILE|--import FILE] [--repeat N] [--dry-run] [--yes]
@@ -41016,6 +41331,12 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
   burner launch-options NAME
         prints the launch line for a game (burner profile apply NAME --until-exit --yes -- %command%);
         never edits Steam&#39;s or a launcher&#39;s files
+  burner expert [status | on | off]   /   burner expert clock-limits | power-details [--json]
+        the expert GPU pages, read only (off until &quot;burner expert on&quot;: the agreement again, I ACCEPT): the
+        exact clock floor / ceiling of a patched kernel, the driver&#39;s power details
+  burner vrm [--json]
+        Power stages (VRM), detection only: prints a large warning FIRST, every time; never sends anything to
+        the regulator chips (no I2C, no SMBus, no module load)
   cuda-toolkit [--check|--install|--ask-again|--never-ask]
         the optional NVIDIA CUDA toolkit (its runtime compiler, NVRTC): whether it is installed, what it
         is for, the install command for this distribution; --install runs that command after you type
@@ -41038,7 +41359,7 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         count the primes up to the limit, checked against the known count (default 1e9, all threads);
         asks first, --yes starts at once
 
-srs-gui only: --gui-open=ITEM[,ITEM|stressburn|burnin|stress|bench|ipi|latency|pi|crypto|prime|cachemem|storagebench|oslatency|compute|work|netbench|gpubench|gpuburn|gpucompare|gputune|cudatoolkit|loadterms|sensors|idlookup|find]
+srs-gui only: --gui-open=ITEM[,ITEM|stressburn|burnin|stress|bench|ipi|latency|pi|crypto|prime|cachemem|storagebench|oslatency|compute|work|netbench|gpubench|gpuburn|gpucompare|gputune|gputune-vrm|cudatoolkit|loadterms|sensors|idlookup|find]
         open those panels / tools at start (also SRS_OPEN=...), --gui-tray start in the tray
         --gui-classic start in the classic SIV-style main window, --gui-new in the new one
         --gui-open=power-cost the Power &amp; Cost page; --power-recorder record its history with no window</code></pre>
@@ -41541,7 +41862,9 @@ sysreport-search burner fan [status] [--json] | curve T:S,... [--confirm fan=C] 
                             | zero-rpm on|off [--stop C] [--yes] | auto [--yes]           [--pci ADDR on each]
 sysreport-search burner live [--pci ADDR] [--seconds N] [--interval-ms MS] [--csv FILE|-]
 sysreport-search burner csv RUN|FILE [--out FILE|-]
-sysreport-search burner launch-options NAME</code></pre>
+sysreport-search burner launch-options NAME
+sysreport-search burner expert [status | on | off] | clock-limits [--json] | power-details [--json] [--pci ADDR]
+sysreport-search burner vrm [--json]</code></pre>
 <p><code>burner</code> is the 3.0 name; <code>gpu-tune</code> is the
 same command and keeps working.</p>
 <blockquote>
@@ -43807,6 +44130,117 @@ CoolerControl, a made-up GPU reset in the middle of a curve, a restart
 of the service with a curve left staged, a launch line run by a shell
 with a stand-in game. No real card's fan was ever changed; a real Steam
 has not started a launch line yet.</p>
+<h4
+id="cli-reference--burner-expert-burner-vrm---the-expert-gpu-pages-read-only-30"><code>burner expert</code>,
+<code>burner vrm</code> - the expert GPU pages, read only (3.0)</h4>
+<pre><code>sysreport-search burner expert [status | on | off]
+sysreport-search burner vrm [--json]                       (the same as: burner expert vrm)
+sysreport-search burner expert clock-limits [--json]
+sysreport-search burner expert power-details [--json] [--pci ADDR]</code></pre>
+<p><strong>In plain words:</strong> the three expert pages of the SRS
+Burner tab on the command line. <strong>They only read</strong>: they
+change nothing, send nothing to the GPU service and wake no sleeping
+card. They are off until you turn them on.</p>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>expert</code> / <code>expert status</code></td>
+<td>Whether the expert GPU pages are on for you (and since when)</td>
+</tr>
+<tr>
+<td><code>expert on</code></td>
+<td>Shows the GPU tuning agreement again with one more paragraph about
+the expert pages and asks you to type <code>I ACCEPT</code> (needs a
+terminal; without one: exit 2, nothing stored). Stored for you in
+<code>SRSDEF.ini</code>
+(<code>Expert GPU Pages = 1, &lt;date&gt;</code>); the window's Options
+-&gt; Show expert GPU pages in SRS Burner does the same</td>
+</tr>
+<tr>
+<td><code>expert off</code></td>
+<td>Turns them off (the key is removed; the GPU tuning agreement
+stays)</td>
+</tr>
+<tr>
+<td><code>vrm</code></td>
+<td><strong>Power stages (VRM), detection only.</strong> Prints its
+<strong>large warning first, every time</strong> - also when the expert
+pages are off and it then refuses - and then the page: per card the
+name, the firmware block (<code>ip_discovery</code>), the running
+firmware (<code>fw_version/smc_fw_version</code>), the firmware file the
+driver asks for and its date (looked up in the kernel's order,
+<code>stat</code> only), the regulators' temperatures
+(<code>gpu_metrics</code>, awake cards only), the firmware's I2C buses
+by name, the facts with their sources (RDNA 4: the firmware closed the
+path to the regulator chips in November 2025; your file's date only
+suggests which firmware runs); the board (DMI) and its sensors labelled
+VRM (hwmon). The regulator controller is always <em>not known to
+SRS</em></td>
+</tr>
+<tr>
+<td><code>expert clock-limits</code></td>
+<td><strong>Exact clock floor / ceiling.</strong> Whether the kernel has
+fpsflow's <code>debugfs.patch</code>: its two debug files
+<code>amdgpu_soft_min_sclk</code> and
+<code>amdgpu_soft_min_max_sclk</code>, per AMD card - looked at directly
+when the kernel's debug folder opens (as root, or where it is open),
+else from Run as root's list
+(<code>~/.cache/srs/root/dri-debugfs.txt</code>: names only; a list from
+before this start of the PC is marked). Never reads or writes the two
+files</td>
+</tr>
+<tr>
+<td><code>expert power-details</code></td>
+<td><strong>Driver power details</strong> of each awake AMD card (or
+only <code>--pci ADDR</code>): what limits it now and the firmware's
+limiter bits, the power limits (now, factory, range, draw), temperatures
+with the driver's critical and emergency marks, performance level, power
+profile, active clock levels and the full <code>gpu_metrics</code></td>
+</tr>
+<tr>
+<td><code>--json</code></td>
+<td>The page as one JSON object. <code>vrm --json</code>: the warning
+goes to standard error first, and is the object's first member
+(<code>"warning"</code>); also <code>"read_only": true</code>,
+<code>"i2c_traffic": "none"</code>, each card's
+<code>"firmware_i2c_buses"</code> with <code>"opened": false</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>What these commands never do:</strong> open any
+<code>/dev/i2c*</code> device, send I2C or SMBus traffic, load a kernel
+module, start a program (no <code>modprobe</code>,
+<code>srs-root</code>, <code>pkexec</code>), open a file for writing,
+connect to a socket (no question to SRS's GPU service), or wake a
+sleeping card. <code>tests/burner-expert-test.sh</code> checks every one
+of them with <code>strace</code> on made-up system files that hold bait
+<code>/dev/i2c-*</code> files, with a positive control.</p>
+<p><strong>Exit codes:</strong> 0 shown (or done); 1
+<code>expert on</code>: other words than I ACCEPT typed (nothing
+stored); 2 the expert pages are off (the page is refused -
+<code>vrm</code> after its warning), no terminal for
+<code>expert on</code>, no card at <code>--pci</code>, or a wrong option
+(a wrong option is refused before the warning).</p>
+<p>Examples:</p>
+<pre><code>$ sysreport-search burner expert on
+$ sysreport-search burner vrm
+$ sysreport-search burner vrm --json 2&gt;/dev/null | python3 -m json.tool
+$ sysreport-search burner expert clock-limits
+$ sysreport-search burner expert power-details --pci 0000:03:00.0
+$ sysreport-search burner expert off</code></pre>
+<p><strong>Tested on made-up system files only</strong> (a made-up RX
+9070 series card with a real card's <code>gpu_metrics</code> and sensor
+files, a "kicker" card, a sleeping RDNA 3 card, an NVIDIA card, firmware
+files dated by hand, a made-up board with VRM sensors, the debug folder
+open, closed and absent). Not yet checked on a real PC: other cards'
+<code>fw_version</code> and <code>ip_discovery</code>, a real patched
+kernel, a list made by a real Run as root, real board VRM sensors.</p>
 <p>The service itself, its options and its requests: see the section
 <code>srs-burnerd</code> below.</p>
 <h3 id="cli-reference--ir---ir-blaster-learn-and-send-infrared-codes"><code>ir</code> -
@@ -44848,19 +45282,19 @@ anything else gives 14. A process killed by a signal it cannot catch has
 no exit code of its own: treat that as a crash of the test.</p>
 <p>The result object (one line; shown wrapped here, with example
 values):</p>
-<div class="sourceCode" id="cli-reference--cb55"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb55-1"><a href="#cli-reference--cb55-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;tool&quot;</span><span class="fu">:</span><span class="st">&quot;srs gpu-burn&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;2.6.0&quot;</span><span class="fu">,</span><span class="dt">&quot;result&quot;</span><span class="fu">:</span><span class="st">&quot;fail&quot;</span><span class="fu">,</span><span class="dt">&quot;exit&quot;</span><span class="fu">:</span><span class="dv">14</span><span class="fu">,</span></span>
-<span id="cli-reference--cb55-2"><a href="#cli-reference--cb55-2" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reason&quot;</span><span class="fu">:</span><span class="st">&quot;kernel log: the GPU stopped answering, ring timeout (gfx_0.0.0, in kwin_wayland), then GPU reset (MODE1, video memory wiped)&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb55-3"><a href="#cli-reference--cb55-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;end&quot;</span><span class="fu">:</span><span class="st">&quot;completed&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;vulkan&quot;</span><span class="fu">,</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb55-4"><a href="#cli-reference--cb55-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;seconds&quot;</span><span class="fu">:</span><span class="fl">61.3</span><span class="fu">,</span><span class="dt">&quot;planned_seconds&quot;</span><span class="fu">:</span><span class="dv">60</span><span class="fu">,</span><span class="dt">&quot;precision&quot;</span><span class="fu">:</span><span class="st">&quot;fp32&quot;</span><span class="fu">,</span><span class="dt">&quot;limit_c&quot;</span><span class="fu">:</span><span class="dv">100</span><span class="fu">,</span></span>
-<span id="cli-reference--cb55-5"><a href="#cli-reference--cb55-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span></span>
-<span id="cli-reference--cb55-6"><a href="#cli-reference--cb55-6" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span></span>
-<span id="cli-reference--cb55-7"><a href="#cli-reference--cb55-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;devices&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;done&quot;</span><span class="fu">,</span><span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span><span class="dt">&quot;matrix&quot;</span><span class="fu">:</span><span class="dv">4096</span><span class="fu">,</span></span>
-<span id="cli-reference--cb55-8"><a href="#cli-reference--cb55-8" aria-hidden="true" tabindex="-1"></a>             <span class="dt">&quot;temperature_limit_active&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span><span class="dt">&quot;note&quot;</span><span class="fu">:</span><span class="st">&quot;&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cli-reference--cb55-9"><a href="#cli-reference--cb55-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_watch&quot;</span><span class="fu">:</span><span class="st">&quot;on&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb55-10"><a href="#cli-reference--cb55-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.1</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;ring-timeout&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;gfx_0.0.0&quot;</span><span class="fu">,</span><span class="dt">&quot;process&quot;</span><span class="fu">:</span><span class="st">&quot;kwin_wayland&quot;</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">,</span></span>
-<span id="cli-reference--cb55-11"><a href="#cli-reference--cb55-11" aria-hidden="true" tabindex="-1"></a>                  <span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.9</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;gpu-reset&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;MODE1&quot;</span><span class="fu">,</span><span class="dt">&quot;vram_lost&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cli-reference--cb55-12"><a href="#cli-reference--cb55-12" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events_other_cards&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_other&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cli-reference--cb57"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb57-1"><a href="#cli-reference--cb57-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;tool&quot;</span><span class="fu">:</span><span class="st">&quot;srs gpu-burn&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;2.6.0&quot;</span><span class="fu">,</span><span class="dt">&quot;result&quot;</span><span class="fu">:</span><span class="st">&quot;fail&quot;</span><span class="fu">,</span><span class="dt">&quot;exit&quot;</span><span class="fu">:</span><span class="dv">14</span><span class="fu">,</span></span>
+<span id="cli-reference--cb57-2"><a href="#cli-reference--cb57-2" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reason&quot;</span><span class="fu">:</span><span class="st">&quot;kernel log: the GPU stopped answering, ring timeout (gfx_0.0.0, in kwin_wayland), then GPU reset (MODE1, video memory wiped)&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb57-3"><a href="#cli-reference--cb57-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;end&quot;</span><span class="fu">:</span><span class="st">&quot;completed&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;vulkan&quot;</span><span class="fu">,</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb57-4"><a href="#cli-reference--cb57-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;seconds&quot;</span><span class="fu">:</span><span class="fl">61.3</span><span class="fu">,</span><span class="dt">&quot;planned_seconds&quot;</span><span class="fu">:</span><span class="dv">60</span><span class="fu">,</span><span class="dt">&quot;precision&quot;</span><span class="fu">:</span><span class="st">&quot;fp32&quot;</span><span class="fu">,</span><span class="dt">&quot;limit_c&quot;</span><span class="fu">:</span><span class="dv">100</span><span class="fu">,</span></span>
+<span id="cli-reference--cb57-5"><a href="#cli-reference--cb57-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span></span>
+<span id="cli-reference--cb57-6"><a href="#cli-reference--cb57-6" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span></span>
+<span id="cli-reference--cb57-7"><a href="#cli-reference--cb57-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;devices&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;done&quot;</span><span class="fu">,</span><span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span><span class="dt">&quot;matrix&quot;</span><span class="fu">:</span><span class="dv">4096</span><span class="fu">,</span></span>
+<span id="cli-reference--cb57-8"><a href="#cli-reference--cb57-8" aria-hidden="true" tabindex="-1"></a>             <span class="dt">&quot;temperature_limit_active&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span><span class="dt">&quot;note&quot;</span><span class="fu">:</span><span class="st">&quot;&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cli-reference--cb57-9"><a href="#cli-reference--cb57-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_watch&quot;</span><span class="fu">:</span><span class="st">&quot;on&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb57-10"><a href="#cli-reference--cb57-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.1</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;ring-timeout&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;gfx_0.0.0&quot;</span><span class="fu">,</span><span class="dt">&quot;process&quot;</span><span class="fu">:</span><span class="st">&quot;kwin_wayland&quot;</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">,</span></span>
+<span id="cli-reference--cb57-11"><a href="#cli-reference--cb57-11" aria-hidden="true" tabindex="-1"></a>                  <span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.9</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;gpu-reset&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;MODE1&quot;</span><span class="fu">,</span><span class="dt">&quot;vram_lost&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cli-reference--cb57-12"><a href="#cli-reference--cb57-12" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events_other_cards&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_other&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">}</span></span></code></pre></div>
 <table>
 <thead>
 <tr>
@@ -45385,6 +45819,13 @@ item)</td>
 3.0: seven pages - Try a setting, Undervolt, Overclock, Efficiency, VRAM
 speed, Profiles, Report); the item name <code>gpu-tuning</code> does the
 same</td>
+</tr>
+<tr>
+<td><code>gputune-vrm</code></td>
+<td>(3.0) The SRS Burner tab on its expert page <strong>Power stages
+(VRM)</strong> - after its large warning (OK only), as on every visit;
+nothing happens while the expert GPU pages are off (Options -&gt; Show
+expert GPU pages in SRS Burner)</td>
 </tr>
 <tr>
 <td><code>cudatoolkit</code></td>
@@ -47101,7 +47542,9 @@ power supply, used by the parts; always less than the power at the wall.
 <li><strong>debugfs</strong> - a kernel file system
 (<code>/sys/kernel/debug</code>) for developer information, readable by
 root only; srs-root copies the GPU driver's VBIOS copy and the GPIO
-table from it. <em>See: <a href="#sections-graphics">graphics</a>, <a
+table from it, and (3.0) lists whether two files of a kernel patch are
+there (their names only, for SRS Burner's expert page). <em>See: <a
+href="#sections-graphics">graphics</a>, <a
 href="#sections-buses-1">buses-1</a>.</em></li>
 <li><strong>Device lost</strong> - the GPU stopped answering and its
 driver reset it; SRS ends a GPU test cleanly when it happens. <em>See:
@@ -47347,6 +47790,14 @@ went: 0 means success. <code>gpu-burn --json</code> uses 0 and 10 to 15
 to say exactly how a GPU test ended. <em>See: <a
 href="#cli-reference--gpu-burn---gpu-burnin">CLI reference</a>, <a
 href="#user-guide--918-gpu-burnin">User Guide 9.18</a>.</em></li>
+<li><strong>Expert GPU pages</strong> - three read-only pages of SRS
+Burner (3.0): Power stages (VRM), Exact clock floor / ceiling and Driver
+power details. Off until you turn them on (Options -&gt; Show expert GPU
+pages in SRS Burner, or <code>burner expert on</code>), which shows the
+GPU tuning agreement again with one more paragraph and asks for I
+ACCEPT. They change nothing. <em>See: <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>EXPO</strong> - AMD Extended Profiles for Overclocking;
 faster memory settings stored in the SPD. <em>See: <a
 href="#sections-machine">machine</a>.</em></li>
@@ -47499,6 +47950,19 @@ href="#sections-network">network</a>.</em></li>
 <li><strong>FireWire (IEEE 1394)</strong> - An older high-speed bus used
 for camcorders and pro audio. <em>See: <a
 href="#sections-buses-1">buses-1</a>.</em></li>
+<li><strong>Firmware block (SMU)</strong> - on an AMD graphics card, the
+part of the chip that runs the power-management firmware. The driver
+lists its version (for example 14.0.3 on RX 9070 series cards) in
+<code>/sys/class/drm/cardN/device/ip_discovery</code>; the version names
+the firmware file the driver loads (<code>amdgpu/smu_14_0_3.bin</code>).
+<em>See: <a href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
+<li><strong>Firmware file date</strong> - the date of the firmware file
+on disk (when it was packaged or copied), not the age of the firmware
+inside it. SRS Burner's VRM page uses it only as a hint of which
+firmware a system runs, and says so. <em>See: <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>Fixture</strong> - a saved data dump used to test a program
 without the real hardware. <em>See: <a
 href="#sections-srs-items">srs-items</a>.</em></li>
@@ -47924,6 +48388,13 @@ reference</a>, <a href="#user-guide--918-gpu-burnin">User Guide
 usually a driver; the Linux counterpart of a Windows driver. <em>See: <a
 href="#sections-linux-os">linux-os</a>, <a
 href="#sections-srs-items">srs-items</a>.</em></li>
+<li><strong>Kicker firmware</strong> - a variant of an AMD GPU firmware
+file (<code>smu_14_0_3_kicker.bin</code>) that the amdgpu driver loads
+instead of the plain one for a few device and revision pairs. It did not
+get the November 2025 change that closed the path to the regulator
+chips, so the VRM page gives such a card no closed / open verdict.
+<em>See: <a href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>KMS (kernel mode setting)</strong> - The part of DRM that
 sets screen resolutions and refresh rates. <em>See: <a
 href="#sections-graphics">graphics</a>.</em></li>
@@ -48488,6 +48959,15 @@ one step below the best bandwidth so far, never the start; labelled
 search's suggestion and SRS's profiles do not take it. <em>See: <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
+<li><strong>Patched kernel (exact clock floor / ceiling)</strong> - a
+Linux kernel built with fpsflow's <code>debugfs.patch</code>, which adds
+two root-only debug files (<code>amdgpu_soft_min_sclk</code>,
+<code>amdgpu_soft_min_max_sclk</code>) for an exact lowest and highest
+core clock, and also raises the driver's highest clock level for
+everything. SRS ships no kernel patches; its expert page only says
+whether the two files are there. <em>See: <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>pkexec</strong> - runs one command as root after polkit has
 asked for the administrator password. SRS uses it for srs-root and for
 acting on another user's process; polkit also guards starting and
@@ -48636,6 +49116,13 @@ root hub to a device, for example 2.3.4. <em>See: <a
 href="#sections-buses-2">buses-2</a>.</em></li>
 <li><strong>Power cap</strong> - the power limit firmware holds a chip
 to. <em>See: <a href="#sections-srs-items">srs-items</a>.</em></li>
+<li><strong>Power-management firmware (PMFW)</strong> - the firmware an
+AMD graphics card's SMU runs: it sets clocks, voltages, fans and the
+power and current limits. Its running version is in
+<code>fw_version/smc_fw_version</code> (for example
+<code>0x00685000</code> = 104.80.0). <em>See: <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>PPI</strong> - Physical Presence Interface; how the
 operating system asks the firmware to clear or enable the TPM at the
 next boot. <em>See: <a href="#sections-machine">machine</a>.</em></li>
@@ -48795,6 +49282,12 @@ kept busy instead of waiting for memory. GPU Burnin uses it since 2.4.
 <li><strong>Regular expression (regex)</strong> - a search pattern, e.g.
 <code>nvme[0-9]</code> matches nvme0, nvme1 and so on. <em>See: <a
 href="#sections-srs-items">srs-items</a>.</em></li>
+<li><strong>Regulator controller (VRM controller)</strong> - the small
+chip that steers a VRM's power stages and measures the current through
+them. It listens on an I2C or SMBus wire. SRS never talks to it; which
+one a card or board has is shown as <em>not known to SRS</em>. <em>See:
+<a href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>Report descriptor</strong> - The HID record that tells the
 PC which buttons, axes and LEDs a device has. <em>See: <a
 href="#sections-buses-1">buses-1</a>.</em></li>
@@ -49619,6 +50112,13 @@ and the <em>closing check</em>, or a "pass" came without them. No
 finding about the card, so no verdict ("the VRAM pattern load did not
 read all of the filled memory back (no verdict)"). Longer steps help.
 <em>See: <a href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
+<li><strong>VRM (voltage regulator module), power stages</strong> - the
+power stages that turn the power supply's 12 V into the low voltage a
+chip runs on: on a graphics card for the GPU and its memory, on the
+motherboard for the processor. SRS Burner's VRM page only detects and
+explains; it shows a large warning every time it is opened. <em>See: <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
 <li><strong>VROC</strong> - Virtual RAID on CPU: Intel's RAID for NVMe

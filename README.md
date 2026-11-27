@@ -304,6 +304,15 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     untested. Tested only against a stand-in for NVML and NVAPI; **if you have an NVIDIA card and try it, please
     report what you see.** The searches, the fan, changing the curve, profiles (and with them the launch options), the
     start-up profile, Save for LACT and a power limit above factory stay AMD-only in this version.
+    **New in 3.0: expert pages, read only** (off until **Options -> Show expert GPU pages in SRS Burner**, which shows
+    the agreement again and asks for I ACCEPT; `burner expert on`): **Power stages (VRM)** - detection only, with a
+    **large warning (one button, OK) every time it is opened** (`burner vrm` prints it first, every time): the card's
+    GPU firmware version and file date, the firmware's I2C buses by name, the regulators' temperatures and the
+    board's sensors labelled VRM, with the public facts about the GPU firmware closing the path to the regulator chips
+    in late 2025; it never opens an I2C device, sends no I2C or SMBus traffic and loads no module, and SRS has no
+    regulator write code. **Exact clock floor / ceiling** says whether the kernel has fpsflow's `debugfs.patch` (by the
+    two files' names only); **Driver power details** shows what limits the card, its power limits, temperatures and
+    the full `gpu_metrics`. Tested on made-up system files only.
   - **NVIDIA CUDA toolkit (optional)** - SRS explains what it is for, asks once before the first
     CUDA run when its runtime compiler (NVRTC) is missing (Install / Not now / Don't ask again),
     and offers it any time under **Options -> NVIDIA CUDA toolkit for GPU tests...** or
@@ -342,7 +351,9 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
 same way on a made-up card (no real GPU Burnin in their searches); GPU Burnin's **VRAM pattern load** (3.0) ran only
 on lavapipe (32 MiB of the PC's memory: two clean runs, and one with three wrong values put in on purpose, which it
 found), before its latest changes; the stop at the first wrong value, the closing check and the fill one part at a
-time ran only through a fake back end in the PC's memory; none has touched a real card yet. The 2.6 GPU Compute comparison speed-ups were measured on that one RX 9070 XT (one
+time ran only through a fake back end in the PC's memory; none has touched a real card yet. The **expert pages** (3.0) were
+tested on made-up system files only (a made-up card, board, firmware files, debug folder and Run as root list); what
+a real driver, a real patched kernel and real board sensors show is still to be checked. The 2.6 GPU Compute comparison speed-ups were measured on that one RX 9070 XT (one
     10 s run before and one after, numbers above and in EVIDENCE.md); other GPUs were not measured. GPU Burnin ends by itself on a
     driver error, a GPU that stops answering, a piece of work that takes far too long, or a
     temperature at the limit (default 100 °C); it never changes clocks, voltages or fans.
@@ -520,6 +531,8 @@ you see.
     srs-gui burner apply [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--confirm WHAT=VALUE]... [--yes]
                      try a setting through srs-burnerd: a warning for every change, the typed number past a rated limit
     srs-gui burner restore start|stock|lact [--yes]   go back to how it was / factory settings / LACT's settings
+    srs-gui burner vrm [--json]          Power stages (VRM), detection only: a large warning first, every time (expert pages)
+    srs-gui burner expert [status|on|off] | clock-limits | power-details [--json]   the expert GPU pages, read only
     srs-gui gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]
     srs-gui cuda-toolkit [--check|--install|--ask-again|--never-ask]   the optional NVIDIA CUDA toolkit
     srs-gui update-lists [--list] [--yes]   newest pci.ids / usb.ids / pnp.ids into ~/.local/share/srs/lists
