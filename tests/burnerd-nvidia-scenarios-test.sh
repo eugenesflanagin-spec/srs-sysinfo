@@ -276,6 +276,41 @@ ask "{\"method\":\"gpu_apply_clock_offsets\",$IDN,\"memory_offset_mhz\":300}" >"
 js "$TMP/a1.json" 'd["ok"] is True' && js "$TMP/a2.json" 'd["ok"] is True' && [ "$(nvget core_off)" = 30 ] && [ "$(nvget mem_off)" = 300 ] && ok "both changes made, one at a time" || bad "two writers: $(st)"
 stop
 
+echo "== the session's return puts SRS's earlier lock back (not just 'removes a lock')"
+stop; fixture; rm -rf "$STATE"; mkdir -p "$STATE"; chmod 700 "$STATE"
+startu SRS_BURNERD_TEST_HEARTBEAT_MS=400 SRS_BURNERD_TEST_QUIET_MS=300 || exit 1
+mark; w gpu_apply_locked_core_clock '"core_lock_min_mhz":210,"core_lock_max_mhz":2520'
+rm -f "$TMP/hold.out"; $CL hold "$SOCK" "$TMP/hold.out" 0 "{\"method\":\"tuning_session_begin\",$IDN}" \
+    "{\"method\":\"gpu_apply_locked_core_clock\",$IDN,\"core_lock_min_mhz\":1000,\"core_lock_max_mhz\":2000,\"session\":\"@TOKEN@\"}" &
+HPID=$!
+for i in $(seq 1 60); do n=$(grep -c '"ok":true' "$TMP/hold.out" 2>/dev/null); [ "${n:-0}" -ge 2 ] && break; sleep 0.1; done
+[ "$(nvget locked)" = 1000-2000 ] && ok "the session locked 1000 .. 2000 MHz over SRS's earlier 210 .. 2520" || bad "session lock: $(st)"
+kill -9 "$HPID"; wait "$HPID" 2>/dev/null; HPID=
+for i in $(seq 1 60); do [ "$(nvget locked)" = 210-2520 ] && break; sleep 0.1; done
+[ "$(nvget locked)" = 210-2520 ] && grep -q "min = 210" "$STATE"/nv-lock-* && ok "the client killed: the return put SRS's earlier lock back (210 .. 2520), and its record" || bad "return to earlier lock: $(st)"
+
+if [ -n "$CLI" ]; then
+echo "== the command line: bad options, no service, AMD-only features on the NVIDIA card - nothing is sent"
+stop; fixture; startu || exit 1
+P="--pci 0000:01:00.0"
+for args in "--clock-lock 2000:1000" "--clock-lock abc" "--clock-lock 1000:" "--memory-offset 99999999999" "--memory-offset 1e3" \
+            "--clock-lock 1000:2000 --clock-unlock" "--voltage-offset -50" "--power-limit 451 --confirm power=451"; do
+    mark; "$CLI" burner apply $P $args --yes </dev/null >"$TMP/o.txt" 2>&1; rc=$?
+    [ $rc = 2 ] && [ "$(nsets)" = 0 ] || { bad "burner apply $args: exit $rc, NVML: $(sets)"; cat "$TMP/o.txt"; }
+done; ok "eight bad option sets (inverted or broken locks, huge or odd numbers, a voltage offset, power above factory): exit 2, nothing sent"
+for args in "profile save nvtest $P" "startup set nvtest $P --yes" "find undervolt $P --yes"; do
+    mark; "$CLI" burner $args </dev/null >"$TMP/o.txt" 2>&1; rc=$?
+    [ $rc != 0 ] && [ "$(nsets)" = 0 ] || { bad "burner $args: exit $rc, NVML: $(sets)"; cat "$TMP/o.txt"; }
+done; ok "profiles, the start-up profile and the searches on the NVIDIA card: refused (AMD cards only in this version), nothing sent"
+stop
+"$CLI" burner apply $P --sclk-offset 10 --yes </dev/null >"$TMP/o.txt" 2>&1; rc=$?
+[ $rc = 2 ] && ok "no service: burner apply ends with exit 2 (nothing sent)" || { bad "apply with no service: exit $rc"; cat "$TMP/o.txt"; }
+timeout 30 "$CLI" burner curve $P </dev/null >"$TMP/o.txt" 2>&1; rc=$?
+[ $rc != 0 ] && [ $rc != 124 ] && ok "no service: burner curve ends with an error (exit $rc), it does not hang" || { bad "curve with no service: exit $rc"; cat "$TMP/o.txt"; }
+timeout 30 "$CLI" burner status $P </dev/null >"$TMP/o.txt" 2>&1; rc=$?
+[ $rc != 124 ] && ok "no service: burner status answers (exit $rc), it does not hang" || bad "status with no service hung"
+fi
+
 echo "== safety"
 cat "$LOG" >>"$TMP/all-writes.log" 2>/dev/null
 grep -q BLOCKED "$TMP/all-writes.log" 2>/dev/null && { bad "a write to a REAL /sys, /proc/sys or /dev path was tried"; grep BLOCKED "$TMP/all-writes.log"; } || ok "no write to a real /sys, /proc/sys or /dev path was ever tried"
