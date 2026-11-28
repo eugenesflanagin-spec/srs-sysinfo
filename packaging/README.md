@@ -24,10 +24,15 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
    RPM spec and the man pages get it automatically at build time.
 2. **Update `CHANGELOG.md`.** Rename `## Unreleased` to `## 1.2.0 - YYYY-MM-DD`
    (the date is used in the package changelogs).
-3. **Write the release notes** (optional) in `packaging/release-notes/v1.2.0.md`.
+3. **Write the release notes** in `packaging/release-notes/v1.2.0.md`, in plain
+   words, with the "Tested on one PC" part and the list of untested hardware.
    Its first `# ` line becomes the release title. If there is no such file,
    the `## 1.2.0` section of `CHANGELOG.md` is used instead. Name the `.deb`
    files with a dot, as GitHub shows them: `srs-sysinfo_1.2.0-1.deb13_amd64.deb`.
+   The first step of the workflow (`release-info.sh check`) stops when the
+   notes are 100,000 characters or longer (GitHub takes at most about 125,000,
+   and its release step runs last, after every build) and when the changelog
+   heading still says `unreleased`.
 4. **Commit and push** to `main`.
 5. **Push the tag:**
    ```sh
