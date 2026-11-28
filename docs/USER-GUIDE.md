@@ -2847,7 +2847,11 @@ the filled memory back ends early, without a verdict.
 
 How much it fills: on a graphics card 70 % of what the driver reports free, or half of the video memory when the
 driver gives no free figure. On an integrated GPU (its "video memory" is the PC's RAM) at most 512 MiB. On a software
-renderer 32 MiB. A driver that says nothing is free: the run does not start. The first fill goes to the GPU one part
+renderer 32 MiB. A driver that says nothing is free: the run does not start. A graphics card with less than 1 GiB to
+fill (for example while a game holds nearly all of its memory): the run does not start either, because so small a fill
+can sit in the GPU's own cache and the memory chips would not be checked (3.0). If the driver refuses the bandwidth
+probe's 256 MiB buffer and only a smaller one fits, the report gives no bandwidth for the same reason (the verdict
+stands). The first fill goes to the GPU one part
 at a time, so the desktop is not held up by one long piece of work.
 
 Why the bandwidth matters: graphics memory re-sends data that arrived wrong without telling anybody, so memory

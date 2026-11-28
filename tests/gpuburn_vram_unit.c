@@ -69,6 +69,7 @@ static struct {
     int vram_calls, closing_calls;
     int delay_dev;                /* 3.0 RTM M11: this device's first piece takes delay_ms of wall time (a piece still in */
     double delay_ms;              /* flight when another device ends the run) */
+    size_t probe_max;             /* 3.0 RTM L57: the probe's prep refuses a buffer larger than this (0 = any) */
     int refuse_dev;               /* 3.0 RTM L56: this device's fill is refused (prep: GBP_UNSUPPORTED, as no free memory); -2 = all */
 } F;
 struct gb_ctx {
@@ -118,6 +119,7 @@ static int f_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double *
         *maxreps = (unsigned)F.parts;
         return GBP_OK;
     }
+    if (kind == GK_PROBE && F.probe_max && n > F.probe_max) return GBP_ERROR;
     if (kind == GK_PROBE) { *work = 2.0 * (4 << 20); *maxreps = (unsigned)F.probe_maxreps; return GBP_OK; }
     return GBP_UNSUPPORTED;
 }
@@ -293,6 +295,13 @@ int main(int argc, char **argv)
         } else CHECK(0, "a scratch folder for the made-up hwmon");
     }
 
+    puts("== a probe buffer that had to shrink below 256 MiB gives no bandwidth (3.0 RTM L57)");
+    reset(8, 0.5);
+    F.probe_max = (size_t)64 << 20;
+    rc = go(2, 0, 0, &res);
+    CHECK(rc == 0 && d->state == GBS_DONE && d->closing && d->bw < 0 && d->probe_small && d->probe_mb == 64 && strstr(last_hist, "bandwidth not measured (buffer small enough"),
+          "the driver refuses 256 and 128 MiB: PASS stands, no bandwidth (probe %d MiB): %.120s", d->probe_mb, last_hist);
+
     puts("== the probe's copies per timed run (gpu-burn --probe-reps)");
     reset(8, 0.5);
     rc = go(2, 37, 0, &res);
@@ -437,6 +446,11 @@ int main(int argc, char **argv)
         CHECK(gb_vram_fill_bytes(1, 1, 0, 16 * G, 0, cap, &why) == 0 && strstr(why, "no free video memory"), "the driver says nothing is free: refused");
         CHECK(gb_vram_fill_bytes(0, 1, 10 * G, 16 * G, 2 * G, cap, &why) == 2 * G, "a size the caller names is taken (2 GiB, also on an integrated GPU)");
         CHECK(gb_vram_fill_bytes(1, 1, 100 * G, 128 * G, 0, cap, &why) == cap, "never more than the load holds (64 parts of 512 MiB)");
+        CHECK(gb_vram_fill_bytes(1, 1, 1.2 * G, 16 * G, 0, cap, &why) == 0 && strstr(why, "less than 1 GiB") && strstr(why, "cache"),
+              "a graphics card with 1.2 GiB free (70 %% = 0.84 GiB): refused, the GPU's cache could hold it (3.0 RTM L57)");
+        CHECK(gb_vram_fill_bytes(1, 1, 120.0 * 1048576, 16 * G, 0, cap, &why) == 0, "  ... with 120 MiB free (a game holding the rest): refused");
+        CHECK(gb_vram_fill_bytes(1, 1, 2 * G, 16 * G, 0, cap, &why) >= 1 * G && gb_vram_fill_bytes(1, 0, 0, 2 * G, 0, cap, &why) == 1 * G,
+              "  ... 2 GiB free: 1.4 GiB; a 2 GiB card without a free figure: 1 GiB (just enough)");
         CHECK(gb_vram_fill_bytes(1, 1, 1000, 16 * G, 0, cap, &why) == 0 && strstr(why, "nothing") == NULL && strstr(why, "to fill"), "less than 16 KiB: nothing to fill");
     }
     printf(fails ? "gpuburn_vram_unit: %d FAILED\n" : "gpuburn_vram_unit: all ok\n", fails);

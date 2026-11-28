@@ -381,6 +381,11 @@ static int prep_vram(gb_ctx *c, size_t want, double *work, unsigned *maxreps)
     }
     if (!c->nparts) { snprintf(c->err, sizeof c->err, "%s", c->g.err[0] ? c->g.err : "no video memory could be had"); return GBP_ERROR; }
     total = (size_t)c->nparts * part;
+    /* the driver can give fewer parts than asked: a graphics card still needs a fill larger than its cache (3.0 RTM L57) */
+    if (c->g.info.dtype == GPU_DISCRETE && (double)total < (double)GB_VRAM_MIN_DISCRETE_MB * 1048576.0) {
+        snprintf(c->err, sizeof c->err, "%s", GB_VRAM_TOO_LITTLE);
+        return GBP_UNSUPPORTED;
+    }
     c->bytes = total;
     /* the first fill: every part gets its first pattern, one submission per part (3.0 phase 9 triple check: one submission
        of up to 64 parts could take seconds under the 5 s watchdog and hold up the desktop) */

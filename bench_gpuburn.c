@@ -407,6 +407,13 @@ static void worker_vram(worker *w, gb_ctx *ctx)
     pb = (size_t)(w->info.is_cpu ? 4 : GPU_BURN_PROBE_MB) << 20;
     while ((rc = w->ops->prep(ctx, GK_PROBE, GP_FP32, GV_OWN, pb, &work, &maxreps)) && rc != GBP_HUNG && rc != GBP_LOST && pb > ((size_t)16 << 20)) pb /= 2;
     if (rc) { vram_fail(w, ctx, rc, "the bandwidth probe could not be prepared"); return; }
+    if (!w->info.is_cpu && pb < ((size_t)GPU_BURN_PROBE_MB << 20)) {   /* 3.0 RTM L57: a buffer this small can sit in the GPU's cache */
+        pthread_mutex_lock(&w->mu);
+        w->d.probe_small = 1;
+        w->d.probe_mb = (int)(pb >> 20);
+        pthread_mutex_unlock(&w->mu);
+        return;   /* the verdict stands (the patterns and the closing check); no bandwidth */
+    }
     if ((rc = w->ops->run(ctx, 1, &secs, &wrong))) { vram_fail(w, ctx, rc, rc_text(rc)); return; }
     pthread_mutex_lock(&w->mu);
     w->d.errors += wrong;
@@ -592,6 +599,8 @@ static void gburn_render_vram(srs_out *o, bx *x)
         so_kvf(o, "Pattern speed", C_VALUE, "%.1f GB/s average (read and write)", d->gflops_avg);
         if (d->bw > 0) so_kvf(o, "Bandwidth", C_VALUE, "%.1f GB/s: the median of %d timed runs of %d copies of %d MiB inside video memory (the last copy of "
                               "each run compared with its source)", d->bw, d->probe_runs, d->probe_reps, d->probe_mb);
+        else if (d->probe_small) so_kvf(o, "Bandwidth", C_ORANGE, "not measured: the copy buffer had to shrink to %d MiB (the driver refused "
+                                         "%d MiB), small enough to fit in the GPU's cache, so it would not be a memory figure", d->probe_mb, GPU_BURN_PROBE_MB);
         else so_kv(o, "Bandwidth", C_ORANGE, "not measured (the run did not reach its bandwidth probe)");
         so_kvf(o, "Highest temperatures", C_VALUE, "edge %s, junction (hotspot) %s, memory %s", a, b, m);
         so_kvf(o, "Highest power, clock, fan", C_VALUE, "%s, %s, %s", pw, ck, fn);
@@ -937,7 +946,8 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
             snprintf(params, sizeof params, "load=vram backend=%s device=%s%s seconds=%.0f limit=%.0fC fill=%.0fMiB", gb_name[backend], x->s.dev[0].device,
                      nw > 1 ? " (+more)" : "", c.seconds, c.limit_c, x->s.dev[0].fill_mb);
             char bw[48];   /* 3.0 RTM L55: no probe = "not measured", as in the report (it said "-1.0 GB/s") */
-            if (x->s.dev[0].bw > 0) snprintf(bw, sizeof bw, "%.1f GB/s", x->s.dev[0].bw); else snprintf(bw, sizeof bw, "not measured");
+            if (x->s.dev[0].bw > 0) snprintf(bw, sizeof bw, "%.1f GB/s", x->s.dev[0].bw);
+            else snprintf(bw, sizeof bw, "%s", x->s.dev[0].probe_small ? "not measured (buffer small enough for the GPU's cache)" : "not measured");
             snprintf(res, sizeof res, "%s %ld wrong values, %ld parts checked, bandwidth %s%s%.200s", rc == 2 || x->outside[0] ? "FAIL" : rc == 0 ? "PASS" :
                      rc == 1 ? "STOPPED" : "ENDED EARLY", errs, its, bw, x->abort_msg[0] ? "; " : "", x->abort_msg);
         } else {

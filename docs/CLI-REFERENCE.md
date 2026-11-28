@@ -2150,7 +2150,10 @@ started (bad option, not confirmed, back end not installed, no device, Stress & 
 - a driver that gives no such figure: half of the video memory;
 - an integrated GPU (its "video memory" is the PC's RAM) or a device of another kind: the same, but at most 512 MiB;
 - a software renderer: a fixed 32 MiB of the PC's memory;
-- a driver that says nothing is free: the run does not start (exit 12).
+- a driver that says nothing is free: the run does not start (exit 12);
+- a graphics card with less than 1 GiB to fill (for example a game holds nearly all of its memory), or whose driver
+  gives fewer parts than that: the run does not start (exit 12) - a smaller fill can sit in the GPU's own cache
+  (64 to 128 MB on current cards), so the memory chips would not be checked (3.0).
 
 The first fill is one GPU submission per part, so no single piece of work holds the desktop up. Then, in pieces of
 about 20 ms, each part is read back - **every value is compared with what was written there the pass before** - and
@@ -2162,7 +2165,9 @@ the time they need is kept free at the end. A run too short to read every part b
 (`"end":"incomplete"`, exit 13). The last fifth of the run (0.2 to 5 s) is the **bandwidth probe**: seven timed runs
 of copies of a 256 MiB buffer inside video memory (4 MiB on a software renderer), and their median in GB/s. Only the
 copies are timed: the compare of each run's last copy with its source is a GPU submission of its own. A probe that
-cannot be prepared ends the run (exit 13), and a run can end a little before its planned seconds.
+cannot be prepared ends the run (exit 13), and a run can end a little before its planned seconds. When the driver
+refuses the 256 MiB buffer, smaller ones are tried; one below 256 MiB on a graphics card measures **no bandwidth**
+(`"bandwidth_gbs":null`; the report says the buffer could fit in the GPU's cache): the verdict of the patterns stands (3.0).
 
 Graphics memory re-sends data that arrived wrong without an error, so memory clocked too fast can pass with 0 wrong
 values and only get slower: compare the bandwidth between memory clocks (that is what `burner search vram` does).
