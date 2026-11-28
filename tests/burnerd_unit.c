@@ -115,7 +115,12 @@ static void plan_tests(void)
     g.vo_mv = -121;
     plan(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 1001, w.past_suggested_cap = 1), 0, NULL, "out-of-range");
     plan(&g, &L, W(w.has_power = 1, w.power_w = 305), 0, NULL, "needs-confirmation");
+    plan(&g, &L, W(w.has_power = 1, w.power_w = 305, w.above_factory_power = 1), 0, NULL, "foreign-value");   /* RTM M30: -121 mV in the table */
+    g.vo_mv = -50;
     plan(&g, &L, W(w.has_power = 1, w.power_w = 305, w.above_factory_power = 1), 0, "305000000", NULL);
+    { bp_want x; memset(&x, 0, sizeof x); x.has_power = 1; x.power_w = 305; x.rewrite = x.above_factory_power = 1; g.vo_mv = -121;   /* the service's own write-back: exempt */
+      plan(&g, &L, &x, 0, "305000000", NULL); }
+    g.vo_mv = -121;
     plan(&g, &L, W(w.has_power = 1, w.power_w = 375, w.above_factory_power = 1), 0, NULL, "out-of-range");
     plan(&g, &L, W(w.has_power = 1, w.power_w = 374), 0, NULL, "needs-confirmation");   /* above factory: confirmed or refused, even unchanged */
     plan(&g, &L, W(w.has_power = 1, w.power_w = 374, w.above_factory_power = 1), 0, "", NULL);   /* the value it has: nothing written */
@@ -146,7 +151,7 @@ static void plan_tests(void)
     card9070(&g);
     plan(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 200), 0, NULL, "foreign-value");
     plan(&g, &L, W(w.has_mclk = 1, w.mclk_max_mhz = 1400), 0, NULL, "foreign-value");
-    plan(&g, &L, W(w.has_power = 1, w.power_w = 250), 0, "250000000", NULL);           /* no commit: still works */
+    plan(&g, &L, W(w.has_power = 1, w.power_w = 250), 0, NULL, "foreign-value");       /* RTM M30 (owner, 2026-11-28): refused too */
     plan(&g, &L, W(w.has_vo = 1, w.vo_mv = -100, w.has_sclk = 1, w.sclk_off_mhz = 200), 0, "s 200|vo -100|c", NULL);   /* it sets the voltage itself */
     plan(&g, &L, W(w.reset = 1), 0, "r|c|304000000", NULL);                         /* r replaces the whole table */
     {
