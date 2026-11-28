@@ -533,6 +533,7 @@ ask "{\"method\":\"tuning_session_end\",\"session\":\"$TOK\",\"restore\":\"start
 for i in $(seq 1 60); do ask '{"method":"status"}' >"$TMP/st.json"; js "$TMP/st.json" 'd["result"]["session"] is None' && break; sleep 0.2; done
 [ "$(writes)" = "gpu_od/fan_ctrl/fan_curve	r|hwmon/hwmon4/power1_cap	290000000|pp_od_clk_voltage	vo 0|pp_od_clk_voltage	c|hwmon/hwmon4/power1_cap	290000000" ] && [ "$(cat "$H0/power1_cap")" = 290000000 ] \
     && ok "RTM review L92: the return's fan \"r\" moved the power limit (304 W): written back to 290 W at once, then 0 mV (and its commit checked the same way)" || { bad "L92: $(writes)"; cat "$TMP/st.json"; }
+js "$TMP/st.json" 'd["result"]["last_return"]["message"].startswith("the card\x27s own automatic fan was put back first")' && ok "  ... and the return's outcome names that fan commit" || { bad "  ... L92 outcome"; cat "$TMP/st.json"; }
 # L49: Fans back to automatic while a start-up profile is on and its note cannot be written
 fixture; start
 ask "{\"method\":\"set_boot_profile\",$ID0,\"name\":\"uv\",\"voltage_offset_mv\":-50}" >"$TMP/bp.json"

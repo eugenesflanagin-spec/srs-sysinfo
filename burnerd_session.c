@@ -877,6 +877,8 @@ static int do_return(const bs_session *s, char *out, size_t on, const char **cod
     char vt[200], st[200], code[32] = "", msg[1300], tok[BD_TOKEN_LEN + 1], pw_left[260] = "";
     int n, i, ok = 0, diff = 0;
     static const char *const left = " The card was left as it is";
+    static const char *const fan_first = "the card's own automatic fan was put back first (\"r\" in its fan curve: a commit of the driver's "
+                                         "table, which reached the card); then ";
     *code_out = NULL;
     *unspent = 0;
     n = bc_cards(C.root, cards, BC_MAXGPU, 0);   /* never woken */
@@ -942,7 +944,7 @@ static int do_return(const bs_session *s, char *out, size_t on, const char **cod
     if (ctx.log[0]) slog(ok ? 5 : 3, "%s", ctx.log);
     vtext(&now, vt, sizeof vt);
     if (!ok && !ctx.writes_started && passing(code)) {   /* refused before anything was written, for a reason that passes */
-        snprintf(out, on, "%s", msg);
+        snprintf(out, on, "%s%s", ctx.fan_back ? fan_first : "", msg);
         *code_out = passing(code);
         return 1;
     }
@@ -956,12 +958,12 @@ static int do_return(const bs_session *s, char *out, size_t on, const char **cod
         return 1;
     }
     if (!ok) {
-        snprintf(out, on, "the start values (%s) were NOT put back: the GPU service's own checks refused it, or it failed (%s): %s. Nothing more is "
-                          "tried (the card read %s before the attempt)", st, code[0] ? code : "?", msg, vt);
+        snprintf(out, on, "%sthe start values (%s) were NOT put back: the GPU service's own checks refused it, or it failed (%s): %s. Nothing more is "
+                          "tried (the card read %s before the attempt)", ctx.fan_back ? fan_first : "", st, code[0] ? code : "?", msg, vt);
         *code_out = code[0] ? (!strcmp(code, "lact-running") ? "lact-running" : !strcmp(code, "foreign-value") ? "foreign-value" : "return-failed") : "return-failed";
         return -1;
     }
-    snprintf(out, on, "the start values were put back: %s (the card read %s before)%s", st, vt, pw_left);
+    snprintf(out, on, "%sthe start values were put back: %s (the card read %s before)%s", ctx.fan_back ? fan_first : "", st, vt, pw_left);
     return 0;
 #undef FAILR
 #undef WAITR

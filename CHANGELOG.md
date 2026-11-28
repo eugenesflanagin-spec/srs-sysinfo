@@ -1334,8 +1334,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     what the reset moved it to.
   - A tuning session's automatic return that first puts a `fan-staged` card's own fan back (`r`, which commits the
     driver's table) now checks the power limit right after that commit and writes the earlier one back if it moved,
-    and the return's outcome counts that commit as written (before, a return refused after it was reported as
-    "nothing written").
+    and the return's outcome names that commit, also when the return is then refused (before, such an outcome said
+    only that nothing was written); a passing refusal after it still waits and tries again.
   - NVIDIA (untested on real cards): when NVML answers an error for a step but that value (an offset or the power
     limit) reads differently from before afterwards, SRS puts it back too, with the steps NVML took, and says so; a
     refused step that reads as before is still not rewritten.

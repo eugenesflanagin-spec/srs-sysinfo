@@ -1298,8 +1298,8 @@ gt_dev *gt_open(int index, const gt_opts *opts, char *err, size_t errlen)
         pc_setup(d);
         add_sensor_section(d);
     } else if (d->info.dev.vendor == GT_VENDOR_NVIDIA) {
-        /* NVML only for a real NVIDIA card (PCI vendor 0x10de): libnvidia-ml.so.1 on this kind of system may be
-           ZLUDA's stand-in on an AMD card */
+        /* NVML only for a real NVIDIA card (PCI vendor 0x10de) on NVIDIA's own driver (gt_nv_open checks both; RTM review
+           L63): libnvidia-ml.so.1 on this kind of system may be ZLUDA's stand-in */
         gt_nv_open(d, err, errlen);   /* without NVML the sysfs data still shows */
         if (err) err[0] = 0;
     }

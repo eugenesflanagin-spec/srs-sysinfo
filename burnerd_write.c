@@ -763,8 +763,9 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         fan_dirty_set(before.pci, FD_NONE);
         fan_own_note(&W.d, &before);
         /* RTM review L92: that "r" committed the whole table and reached the card - said in the outcome even if the return is
-           refused below - and SMU 14 can move the power limit with a commit: checked and written back as after any commit */
-        ctx->writes_started = ctx->writes_reached = 1;
+           refused below (ctx->fan_back) - and SMU 14 can move the power limit with a commit: checked and written back as after
+           any commit */
+        ctx->fan_back = 1;
         if (!reread(&W, &now)) {
             if (before.cap_w != BC_NONE && now.cap_w != before.cap_w) {
                 bd_buf tmp = { 0 };
