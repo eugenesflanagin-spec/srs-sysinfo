@@ -44,7 +44,8 @@ void so_note(srs_out *o, const char *s) { (void)o; (void)s; }
 void so_siv_header(srs_out *o, const char *what) { (void)o; (void)what; }
 void so_board_footer(srs_out *o) { (void)o; }
 void bench_save_render(const char *name, void (*fn)(srs_out *, void *), void *ctx, srs_out *o) { (void)name; (void)fn; (void)ctx; (void)o; }
-void bench_history_add(const char *test, const char *params, const char *result) { (void)test; (void)params; (void)result; }
+static char last_hist[600];   /* the last history line (3.0 RTM L55) */
+void bench_history_add(const char *test, const char *params, const char *result) { (void)test; (void)params; snprintf(last_hist, sizeof last_hist, "%s", result); }
 const char *bench_build_tag(void) { return "test"; }
 int burn_active(void) { return 0; }
 int burn_gpu_pid_set(void) { return 0; }
@@ -221,6 +222,7 @@ int main(int argc, char **argv)
     CHECK(F.closing_calls >= 1, "the closing check compared without writing (%d check-only calls)", F.closing_calls);
     CHECK(d->bw > 0 && d->probe_runs == GPU_BURN_PROBE_RUNS && d->probe_reps >= 1 && d->probe_reps == F.probe_reps_seen,
           "then the bandwidth probe: %.1f GB/s, %d timed runs of %d copies", d->bw, d->probe_runs, d->probe_reps);
+    CHECK(!strncmp(last_hist, "PASS 0 wrong values, ", 21) && strstr(last_hist, " GB/s") && !strstr(last_hist, "-1"), "the history line: %s", last_hist);
 
     puts("== the first wrong value ends the run at once (3.0 phase 9 triple check)");
     reset(8, 0.5);
@@ -230,6 +232,8 @@ int main(int argc, char **argv)
     CHECK(rc == 2 && res.end == GBE_ERRORS && d->state == GBS_FAILED && d->errors == 1, "one wrong word in part 3 after its 2nd read-back: FAIL, exactly 1 wrong value");
     CHECK(mono() - t0 < 4 && d->bw < 0, "  ... ended at once (%.1f s of a 10 s run), no bandwidth", mono() - t0);
     CHECK(strstr(d->note, "ended at the first one") != NULL, "  ... its note says so: %s", d->note);
+    CHECK(!strncmp(last_hist, "FAIL 1 wrong values, ", 21) && strstr(last_hist, "bandwidth not measured") && !strstr(last_hist, "GB/s"),
+          "  ... the history line says the bandwidth was not measured (3.0 RTM L55): %.90s", last_hist);
     reset(8, 0.5);
     F.inj_dev = 0; F.inj_part = 6; F.inj_closing = 1; F.inj_word = 2047;
     rc = go(2, 0, 0, &res);

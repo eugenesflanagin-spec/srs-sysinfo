@@ -889,8 +889,10 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
         if (c.load == GPUBURN_LOAD_VRAM) {   /* 3.0: the VRAM pattern load */
             snprintf(params, sizeof params, "load=vram backend=%s device=%s%s seconds=%.0f limit=%.0fC fill=%.0fMiB", gb_name[backend], x->s.dev[0].device,
                      nw > 1 ? " (+more)" : "", c.seconds, c.limit_c, x->s.dev[0].fill_mb);
-            snprintf(res, sizeof res, "%s %ld wrong values, %ld parts checked, bandwidth %.1f GB/s%s%.200s", rc == 2 || x->outside[0] ? "FAIL" : rc == 0 ? "PASS" :
-                     rc == 1 ? "STOPPED" : "ENDED EARLY", errs, its, x->s.dev[0].bw, x->abort_msg[0] ? "; " : "", x->abort_msg);
+            char bw[48];   /* 3.0 RTM L55: no probe = "not measured", as in the report (it said "-1.0 GB/s") */
+            if (x->s.dev[0].bw > 0) snprintf(bw, sizeof bw, "%.1f GB/s", x->s.dev[0].bw); else snprintf(bw, sizeof bw, "not measured");
+            snprintf(res, sizeof res, "%s %ld wrong values, %ld parts checked, bandwidth %s%s%.200s", rc == 2 || x->outside[0] ? "FAIL" : rc == 0 ? "PASS" :
+                     rc == 1 ? "STOPPED" : "ENDED EARLY", errs, its, bw, x->abort_msg[0] ? "; " : "", x->abort_msg);
         } else {
         snprintf(params, sizeof params, "backend=%s device=%s%s precision=%s seconds=%.0f limit=%.0fC n=%d", gb_name[backend], x->s.dev[0].device,
                  nw > 1 ? " (+more)" : "", c.prec == GP_FP64 ? "FP64" : "FP32", c.seconds, c.limit_c, x->s.dev[0].n);
