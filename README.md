@@ -276,9 +276,9 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     Burner...** reads its saved AMD profiles (never "checked", no power limit taken over, none made for another card model). **Use at start-up...**
     (off by default; checked profiles only, none past a rated limit; a large warning and a tick box): SRS's GPU
     service applies it once after each login, never while the PC starts, skips it while LACT runs or is set to start
-    (on a PC where LACT starts with the system: every time), and turns it off by itself after a freeze or hard reset
-    that followed a change by SRS, a GPU reset the kernel reports after it was applied, or an apply that never
-    finished. After a normal shutdown it stays on. **Stop using at start-up** makes the service forget it (the card
+    (on a PC where LACT starts with the system: every time), skips it once (it stays on) after a freeze or hard
+    reset that followed a change by SRS, and turns it off by itself after a GPU reset the kernel reports after it was
+    applied, or an apply that never finished. After a normal shutdown it stays on. **Stop using at start-up** makes the service forget it (the card
     itself is not changed by that). Tested only on made-up cards so far; a real shutdown, a real login on KDE Plasma
     and GNOME and a real GPU reset are still to be checked.
     **New in 3.0: the fan** (Try a setting's *Fan* box; `burner fan ...`) - the card's OverDrive fan curve and
@@ -668,7 +668,7 @@ window page has two entries with the same Alt+letter.
 | `kmsg_watch.c` | `gpu-burn --watch-kernel`: reads the kernel log for GPU resets during a run (read only; the pattern table for amdgpu, NVIDIA Xid, i915 / xe) |
 | `gpu_tune.c` | SRS Burner (GPU Tuning), the window's and command line's part (it never writes to a card): the card's OverDrive settings from `/sys` (through `burner_card.c`), two read requests to srs-burnerd's socket and the one change request (`gtune_send`, after the confirmed warnings), the window's tuning session (`gtune_session_*`, 3.0) and `gpu_reset_events`, the user's agreement, the "Modified from stock" badge, "how it was" (from the service), LACT's state, saved values and the LACT fingerprint; `burner status / plan / agree / apply / restore / events` |
 | `burner_profile.c`, `gpu_tune_profile_gui.c` | SRS Burner's profiles (3.0): the profile files, a search result or a Tux Burner profile made into one, LACT's names and the new LACT file of Save for LACT, the start-up profile's autostart entry (no GTK, fuzzed); the tab's Profiles page; `burner profile ...`, `burner startup ...` |
-| `burnerd_boot.c` | srs-burnerd's start-up profile (3.0): kept by the service, applied once per boot only when its user's desktop session asks, skipped while LACT runs or is enabled, turned off after an unclean shutdown that followed a change, an apply that never ended or failed, another card |
+| `burnerd_boot.c` | srs-burnerd's start-up profile (3.0): kept by the service, applied once per boot only when its user's desktop session asks, skipped while LACT runs or is enabled, skipped once (staying on) after an unclean shutdown that followed a change, turned off after an apply that never ended or failed, a GPU reset after it was applied, another card |
 | `tests/burner-profile-test.sh`, `tests/burner_profile_unit.c`, `tests/burner-profile-gui-test.sh` | `make test-profiles`: the profile readers and writers, `burner profile` / `burner startup` with srs-burnerd's test build on the made-up card (service restarts, new made-up boots, a made-up LACT and Tux Burner files), and the Profiles page under Xvfb |
 | `gpu_tune_gui.c`, `burner_warn.c`, `burner_agree.h` | the SRS Burner tab's Try a setting page (3.0: staged rows, Show what would change, Apply with its dialogs, the go-back buttons, the badge); the per-change warnings and the refusals in plain words (shared with the CLI); the agreement text (shared with srs-burnerd) |
 | `burner_card.c` | the OverDrive / hwmon / LACT reader shared by the window and srs-burnerd (3.0); never reads a card the kernel has powered down unless asked to wake it |

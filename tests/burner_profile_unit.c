@@ -216,7 +216,7 @@ int main(void)
     {
         static const char rec[] = "# x\nuid = 1000\npci = 0000:0c:00.0\nids = 1002 7550 1234 5678\nname = uv found\nvo = -60\nsclk = -\nmclk = -\npower = -\n"
                                   "state = on\nwhy = -\ndone_boot = 0123abcd-0000-4000-8000-000000000001\napplying = -\nlast = -\nset_at = 1764000000\n";
-        char r2[sizeof rec + 40];
+        char r2[sizeof rec + 80];
         CHECK(!bb_record_ok(rec, why, sizeof why), "a start-up record the service writes");
         snprintf(r2, sizeof r2, "%s", rec);
         memcpy(strstr(r2, "vo = -60"), "vo = -61", 8);
@@ -226,6 +226,15 @@ int main(void)
         CHECK(!bb_record_ok(r2, why, sizeof why), "with the boot it was applied in (a record of this SRS)");
         snprintf(r2, sizeof r2, "%sapplied_boot = ../x\n", rec);
         CHECK(bb_record_ok(r2, why, sizeof why) == -1, "an applied_boot that is not a boot id");
+        /* RTM review (skip once after an unclean shutdown): the boot in which the apply is skipped */
+        snprintf(r2, sizeof r2, "%sskip_boot = 0123abcd-0000-4000-8000-000000000002\n", rec);
+        CHECK(!bb_record_ok(r2, why, sizeof why), "with the boot in which it is skipped once (skip_boot)");
+        snprintf(r2, sizeof r2, "%sskip_boot = -\n", rec);
+        CHECK(!bb_record_ok(r2, why, sizeof why), "skip_boot - (no skip)");
+        snprintf(r2, sizeof r2, "%sskip_boot = ../x\n", rec);
+        CHECK(bb_record_ok(r2, why, sizeof why) == -1, "a skip_boot that is not a boot id");
+        snprintf(r2, sizeof r2, "%sskip_boot = -\nskip_boot = -\n", rec);
+        CHECK(bb_record_ok(r2, why, sizeof why) == -1, "skip_boot twice");
         snprintf(r2, sizeof r2, "%s", rec);
         memcpy(strstr(r2, "uid = 1000"), "uid = -100", 10);
         CHECK(bb_record_ok(r2, why, sizeof why) == -1, "a negative user id");

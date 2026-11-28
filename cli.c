@@ -3583,7 +3583,9 @@ static int startup_status(void)
         printf("Start-up profile: \"%s\" for the card at PCI %s: %s\n", sv->boot_name, sv->boot_pci, vals);
         printf("  State      %s\n", sv->boot_on ? "ON: applied once after each start, after login (skipped while LACT runs or is set to start)" : "TURNED OFF");
         if (!sv->boot_on && sv->boot_why[0]) printf("  Why off    %s\n             Turn it on again only when you know why: sysreport-search burner startup on \"%s\"\n", sv->boot_why, sv->boot_name);
-        printf("  This boot  %s\n", sv->boot_done ? "done (applied, or chosen in this boot)" : "not applied yet");
+        printf("  This boot  %s\n", sv->boot_skipped ? "SKIPPED once: the last time SRS had changed the card, the PC went down without shutting down;\n"
+                                                      "             it stays on and is applied again after the next start that follows a clean shutdown" :
+                                   sv->boot_done ? "done (applied, or chosen in this boot)" : "not applied yet");
         if (sv->boot_last[0]) printf("  Last       %s\n", sv->boot_last);
         if (!sv->boot_yours) printf("  (It is another user's start-up profile.)\n");
         printf("  Autostart  %s\n", bpf_autostart_exists() ? "your desktop asks for it after login (~/.config/autostart/srs-burner-startup.desktop)"
@@ -3591,7 +3593,8 @@ static int startup_status(void)
     }
     if (sv->boot_have && sv->boot_on && startup_lact_note(lnote, sizeof lnote)) printf("  Note       %s\n", lnote);
     if (sv->unclean) printf("Note: when SRS's GPU service started, it found that the PC went down without shutting down after SRS had changed\n"
-                            "the graphics card (a hard reset, a freeze or a power cut).\n");
+                            "the graphics card (a hard reset, a freeze or a power cut). A start-up profile that is on is skipped once, in this\n"
+                            "start of the PC, and stays on.\n");
     free(st);
     return 0;
 }
@@ -3615,10 +3618,13 @@ static int cmd_burner_startup(int argc, char **argv)
         "  run      what the autostart entry runs: wait S seconds (default 30), then ask the service to apply it; if\n"
         "           the service cannot be asked yet or is busy, it asks again for about 30 s\n"
         "The service skips it while LACT runs or is set to start (on such a PC it is never applied: use burner profile\n"
-        "save-for-lact), and turns it off by itself after a PC that went down without shutting down, a GPU reset the\n"
-        "kernel reports after it was applied, an apply that never finished, or an apply that failed or was refused.\n"
-        "After a NORMAL shutdown or restart it stays on: if it misbehaves, turn it off before you log in to the desktop\n"
-        "(a text console: Ctrl+Alt+F3, log in, sysreport-search burner startup off).\n"
+        "save-for-lact). After a PC that went down without shutting down (a freeze, a hard reset, a power cut) while SRS\n"
+        "had changed the card, it is SKIPPED once, in the next start, and stays on: the start after that applies it again\n"
+        "when the one before shut down cleanly. It turns itself off after a GPU reset the kernel reports after it was\n"
+        "applied, an apply that never finished, or an apply that failed or was refused. After a NORMAL shutdown or\n"
+        "restart it stays on. If it misbehaves (a PC that freezes after every apply would freeze every second start),\n"
+        "turn it off before you log in to the desktop (a text console: Ctrl+Alt+F3, log in, sysreport-search burner\n"
+        "startup off).\n"
         "Exit codes: 0 done (run: also skipped, off, nothing kept, or not asked because your agreement is missing),\n"
         "1 the service refused or it failed (run: also when the service could not be asked for about 30 s), 2 SRS did\n"
         "not ask (a wrong option, cancelled, not found, not checked, past a rated limit, no agreement, no terminal,\n"

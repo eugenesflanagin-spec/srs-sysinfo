@@ -16,7 +16,9 @@
  *       2. unclean shutdown: the service notes, before its first write of a boot, that it changed a card in this
  *          boot ("tuned", with the boot's id), and notes a clean stop when systemd stops it. A note of an EARLIER boot
  *          without a clean stop means the PC went down without shutting down while SRS had changed a card: the
- *          start-up profile is TURNED OFF (until the user turns it on again) and the reason is shown;
+ *          start-up profile is SKIPPED in this boot (once; the reason is shown) and STAYS ON - the next boot that
+ *          follows a clean one applies it again (the owner's decision of 2026-11-28, RTM review; it was turned off
+ *          before). The skip is kept in the record ("skip_boot"), so a restart of the service in that boot skips too;
  *       3. a start-up apply that began and never ended (the service noted "applying" before its first write; a
  *          crash, a hang, a hard reset in the middle) TURNS IT OFF too, and so does a GPU reset of its card that
  *          the kernel reports in a boot in which it was applied, an apply that failed, or a
@@ -38,7 +40,8 @@
 #include "burnerd_req.h"
 
 /* at the service's start (after bs_configure): reads the "tuned" note and the start-up profile; an earlier boot that
-   did not stop cleanly while SRS had changed a card, or an apply that never ended, turns the start-up profile off */
+   did not stop cleanly while SRS had changed a card skips the start-up profile in this boot (it stays on); an apply
+   that never ended turns it off */
 void bb_load(void);
 /* at a clean stop (systemd's SIGTERM): notes it, so the next boot knows this one shut down cleanly */
 void bb_clean_stop(void);
@@ -54,7 +57,7 @@ void bb_note_reset(const char *pci);
 void bb_set_allowed(int (*fn)(unsigned uid));
 /* set_boot_profile / clear_boot_profile / apply_boot_profile */
 void bb_answer(bd_ctx *ctx, const bd_request *rq, bd_buf *o);
-/* status: ,"boot_profile":{..}|null,"unclean_shutdown":{..}|null */
+/* status: ,"boot_profile":{..}|null,"unclean_shutdown":{}|null (no boot id) */
 void bb_status_json(bd_buf *o, unsigned uid);
 /* srs-burnerd --remove: the start-up profile goes with the settings. 0 = gone (or there was none) */
 int  bb_remove(void);

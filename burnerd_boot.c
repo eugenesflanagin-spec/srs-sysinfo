@@ -4,14 +4,16 @@
  * a record that is not root's alone or not well formed is removed loudly and never trusted):
  *   "boot-profile"  the start-up profile: uid, pci, ids, name, the four values ("-" = not set), state on/off, why it
  *                   is off, the boot it was last applied in (or set in: a new start-up profile applies from the next
- *                   start on), "applying" (the boot of an apply that began writing), the last outcome;
+ *                   start on), "applying" (the boot of an apply that began writing), "skip_boot" (the boot in which
+ *                   the apply is skipped because the boot before it went down without a clean stop), the last outcome;
  *   "tuned"         "boot = ID" and "clean = 0|1": SRS changed a card in that boot, and whether the service was then
  *                   stopped cleanly (systemd's stop at shutdown). Read at the next start: another boot with clean = 0
  *                   = the PC went down without shutting down while SRS had changed a card.
  *
  * Tux Burner's phase 6 branch (Copyright (C) 2026 Eugene Flanagin, a fork of PenguinBurner by jpietek,
  * GPL-3.0-or-later; supervisor.rs, BootReplayOutcome::LactSkipped) skips its boot replay while LACT runs; that rule
- * is ported (facts, rewritten in C); the rest is new: the service never applies by itself, an unclean shutdown or an
+ * is ported (facts, rewritten in C); the rest is new: the service never applies by itself, an unclean shutdown skips
+ * the next start's apply once (the profile stays on: the owner's decision of 2026-11-28; it was turned off before), an
  * apply that never ended turns the start-up profile off, at most one apply per boot.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
@@ -46,6 +48,9 @@ typedef struct {
     char done_boot[64];             /* the boot it was applied (or set) in: no second apply in that boot */
     char applied_boot[64];          /* the boot it was last really applied in (a GPU reset of its card in that boot turns it off) */
     char applying[64];              /* an apply of that boot began writing and has not ended */
+    char skip_boot[64];             /* RTM review (owner's decision 2026-11-28): the boot in which the apply is SKIPPED once, because
+                                       the boot before it went down without a clean stop after SRS had changed a card; the
+                                       profile stays on and applies again at the next start that follows a clean one */
     char last[400];                 /* the last outcome, in words */
     long long set_at;               /* when it was chosen (seconds since 1970) */
 } bb_rec;
@@ -56,11 +61,13 @@ static int busy;                    /* an apply runs now */
 static int reset_in_apply;          /* the kernel reported a GPU reset of the record's card while that apply ran */
 static int off_unsaved;             /* the record is turned off in memory, but that could not be written to the state folder:
                                        it is written again at every request, and until then no note says "clean" */
+static int skip_unsaved;            /* this boot's skip (skip_boot) is in memory only: the earlier boot's "tuned" note is kept
+                                       (so a restart of the service in this boot skips again) until the record is written */
 static int (*allowed_cb)(unsigned uid);   /* is this user still on the service's list? NULL = everybody (tests of this file alone) */
 static int tuned_noted;             /* this boot's "tuned" note is written */
 static int tuned_failed_logged;
-static int unclean_seen;            /* this start found an earlier boot without a clean stop while SRS had changed a card */
-static char unclean_boot[64];
+static int unclean_seen;            /* this start found an earlier boot without a clean stop while SRS had changed a card (its
+                                       boot id is never shown, logged or answered: RTM review L77 / L87) */
 
 static void blog(int prio, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void blog(int prio, const char *fmt, ...)
@@ -90,11 +97,11 @@ static int rec_text(const bb_rec *r, char *b, size_t n)
     int i;
     for (i = 0; i < 4; i++) { if (r->v[i] == BC_NONE) snprintf(v[i], sizeof v[i], "-"); else snprintf(v[i], sizeof v[i], "%d", r->v[i]); }
     return snprintf(b, n, "# srs-burnerd's start-up profile (written by the service; do not edit)\nuid = %u\npci = %s\nids = %04x %04x %04x %04x\n"
-                    "name = %s\nvo = %s\nsclk = %s\nmclk = %s\npower = %s\nstate = %s\nwhy = %s\ndone_boot = %s\napplied_boot = %s\napplying = %s\nlast = %s\n"
-                    "set_at = %lld\n",
+                    "name = %s\nvo = %s\nsclk = %s\nmclk = %s\npower = %s\nstate = %s\nwhy = %s\ndone_boot = %s\napplied_boot = %s\napplying = %s\nskip_boot = %s\n"
+                    "last = %s\nset_at = %lld\n",
                     r->uid, r->pci, r->vid & 0xffff, r->did & 0xffff, r->svid & 0xffff, r->sdid & 0xffff, r->name, v[0], v[1], v[2], v[3],
                     r->on ? "on" : "off", r->why[0] ? r->why : "-", r->done_boot[0] ? r->done_boot : "-", r->applied_boot[0] ? r->applied_boot : "-",
-                    r->applying[0] ? r->applying : "-",
+                    r->applying[0] ? r->applying : "-", r->skip_boot[0] ? r->skip_boot : "-",
                     r->last[0] ? r->last : "-", r->set_at) >= (int)n ? -1 : 0;
 }
 
@@ -154,6 +161,7 @@ static int rec_parse(char *buf, bb_rec *r, char *why, size_t n)
         else if (!strcmp(k, "why")) { SEEN(9); snprintf(r->why, sizeof r->why, "%s", strcmp(v, "-") ? v : ""); }
         else if (!strcmp(k, "done_boot")) { SEEN(10); if (strcmp(v, "-") && !boot_word(v)) goto bad; snprintf(r->done_boot, sizeof r->done_boot, "%s", strcmp(v, "-") ? v : ""); }
         else if (!strcmp(k, "applied_boot")) { SEEN(14); if (strcmp(v, "-") && !boot_word(v)) goto bad; snprintf(r->applied_boot, sizeof r->applied_boot, "%s", strcmp(v, "-") ? v : ""); }
+        else if (!strcmp(k, "skip_boot")) { SEEN(15); if (strcmp(v, "-") && !boot_word(v)) goto bad; snprintf(r->skip_boot, sizeof r->skip_boot, "%s", strcmp(v, "-") ? v : ""); }
         else if (!strcmp(k, "applying")) { SEEN(11); if (strcmp(v, "-") && !boot_word(v)) goto bad; snprintf(r->applying, sizeof r->applying, "%s", strcmp(v, "-") ? v : ""); }
         else if (!strcmp(k, "last")) { SEEN(12); snprintf(r->last, sizeof r->last, "%s", strcmp(v, "-") ? v : ""); }
         else if (!strcmp(k, "set_at")) { SEEN(13); { char *e; errno = 0; r->set_at = strtoll(v, &e, 10); if (errno || *e || e == v) goto bad; } }
@@ -187,6 +195,11 @@ static int rec_save(void)   /* under blk */
     char b[2048];
     if (rec_text(&R, b, sizeof b)) return -1;
     if (bs_state_put(REC_NAME, b)) { blog(3, "the start-up profile record cannot be written to the state folder: %s", strerror(errno)); return -1; }
+    if (skip_unsaved) {   /* this boot's skip is on disk now: the earlier boot's note that kept it is no longer needed */
+        skip_unsaved = 0;
+        bs_state_drop(TUNED_NAME);
+        blog(5, "the skip of the start-up profile in this start of the PC is written to the state folder now");
+    }
     return 0;
 }
 
@@ -217,6 +230,8 @@ static void live(void)
     /* a turn-off that could not be written (a full or read-only disk) is written as soon as the folder takes it */
     if (!R.have || R.on) off_unsaved = 0;
     else if (off_unsaved && !busy && !rec_save()) { off_unsaved = 0; blog(5, "the turn-off of the start-up profile \"%s\" is written to the state folder now", R.name); }
+    if (!R.have) skip_unsaved = 0;
+    else if (skip_unsaved && !busy) (void)rec_save();   /* (rec_save clears skip_unsaved and drops the earlier note) */
     if (!R.have || busy || R.uid == 0 || !allowed_cb || allowed_cb(R.uid)) return;
     blog(4, "the start-up profile \"%s\" was chosen by user %u, who may no longer use this service: it is removed", R.name, R.uid);
     bs_state_drop(REC_NAME);
@@ -231,21 +246,20 @@ void bb_forget_all(void)
 {
     pthread_mutex_lock(&blk);
     memset(&R, 0, sizeof R);
-    busy = reset_in_apply = tuned_noted = tuned_failed_logged = unclean_seen = off_unsaved = 0;
-    unclean_boot[0] = 0;
+    busy = reset_in_apply = tuned_noted = tuned_failed_logged = unclean_seen = off_unsaved = skip_unsaved = 0;
     pthread_mutex_unlock(&blk);
 }
 
 void bb_load(void)
 {
-    char buf[2048], why[300];
+    char buf[2048], why[300], tuned_boot[64] = "";
     const char *boot = bs_boot_id();
     int g, drop_tuned = 0;
     pthread_mutex_lock(&blk);
     memset(&R, 0, sizeof R);
     tuned_noted = 0;
     unclean_seen = 0;
-    off_unsaved = 0;
+    off_unsaved = skip_unsaved = 0;
     if (!bs_state_disk()) { pthread_mutex_unlock(&blk); return; }
     /* 1. the "tuned" note */
     g = bs_state_get(TUNED_NAME, buf, sizeof buf, why, sizeof why);
@@ -263,9 +277,9 @@ void bb_load(void)
         else if (strcmp(tb, boot)) {
             if (!clean) {
                 unclean_seen = 1;
-                snprintf(unclean_boot, sizeof unclean_boot, "%s", tb);
-                blog(4, "the last time SRS changed a graphics card (boot %s), the PC went down without a clean stop of this service (a hard reset, "
-                        "a freeze, a power cut?)", tb);
+                snprintf(tuned_boot, sizeof tuned_boot, "%s", tb);
+                blog(4, "the last time SRS changed a graphics card (in an earlier start of the PC), the PC went down without a clean stop of this "
+                        "service (a hard reset, a freeze, a power cut?)");
             }
             drop_tuned = 1;   /* only once the turn-off below is on disk */
         } else {   /* the same boot: the service was restarted; the card may still hold SRS's values */
@@ -293,12 +307,24 @@ void bb_load(void)
             turn_off("the start-up apply of an earlier start began and never ended (the PC, or SRS's GPU service, stopped in the middle of it)",
                      "turned off at the service's start: an earlier start-up apply never ended");
         } else if (unclean_seen && R.on) {
-            char w[300];
-            snprintf(w, sizeof w, "the PC went down without shutting down (a hard reset, a freeze or a power cut) after SRS had changed the graphics card "
-                                  "(boot %.40s)", unclean_boot);
-            if (turn_off(w, "turned off at the service's start: the PC did not shut down cleanly")) {
-                drop_tuned = 0;   /* the record on disk still says "on": the note stays, so the next start turns it off again */
-                blog(3, "the note \"tuned\" of that boot is kept, so the next start of the service turns the start-up profile off again");
+            /* RTM review, the owner's decision (2026-11-28): SKIP ONCE and stay on. This start does not apply it (and says
+               why); the next start that follows a clean one applies it again. A failed apply, a GPU reset after the apply,
+               another card, an apply that never ended still turn it off. No boot id in the words (L77) */
+            char t[64];
+            int was_applied = R.applied_boot[0] && !strcmp(R.applied_boot, tuned_boot);
+            now_text(t, sizeof t);
+            snprintf(R.skip_boot, sizeof R.skip_boot, "%s", boot);
+            snprintf(R.last, sizeof R.last, "%s: skipped in this start of the PC: the last time SRS had changed the graphics card%s, the PC went down "
+                     "without shutting down (a hard reset, a freeze or a power cut). It stays on and is applied again after the next start "
+                     "that follows a clean shutdown", t, was_applied ? " (with this start-up profile applied)" : "");
+            one_line(R.last);
+            blog(4, "the start-up profile \"%s\" is SKIPPED in this start of the PC (it stays on): the PC went down without a clean stop after SRS "
+                    "had changed the card%s", R.name, was_applied ? ", in a start in which this start-up profile had been applied" : "");
+            if (rec_save()) {
+                skip_unsaved = 1;
+                drop_tuned = 0;   /* the record on disk does not say "skipped": the note stays, so a restart in this boot skips again */
+                blog(3, "the skip could not be written to the state folder: the note \"tuned\" of that start is kept, so a restart of the "
+                        "service skips it again");
             }
         }
     }
@@ -316,6 +342,9 @@ void bb_clean_stop(void)
            the next start turns it off (as after an unclean shutdown) instead of applying it again */
         blog(3, "the turn-off of the start-up profile could not be written to the state folder: this stop is not noted as clean, so "
                 "the next start turns the start-up profile off");
+    } else if (skip_unsaved) {
+        blog(3, "the skip of the start-up profile could not be written to the state folder: the earlier start's note is kept, so the next "
+                "start skips the start-up profile once more");
     } else if (tuned_noted && bs_state_disk()) {
         snprintf(t, sizeof t, "boot = %s\nclean = 1\n", bs_boot_id());
         if (bs_state_put(TUNED_NAME, t)) blog(3, "the clean stop could not be noted in the state folder: the next start will count this as a shutdown "
@@ -330,9 +359,10 @@ int bb_note_tuned(void)
     int rc = 0;
     pthread_mutex_lock(&blk);
     live();
-    if (off_unsaved) {
-        /* the profile is off in memory only, and an EARLIER boot's note may be what turns it off at the next start
-           (bb_load kept it): that note is not replaced by this boot's. Nothing is applied in this boot anyway */
+    if (off_unsaved || skip_unsaved) {
+        /* the profile is off (or skipped) in memory only, and an EARLIER boot's note may be what turns it off (skips it)
+           at the next start (bb_load kept it): that note is not replaced by this boot's. Nothing is applied in this boot
+           anyway; a change by hand in it leaves the earlier note, so the next start skips again (never less careful) */
     } else if (!tuned_noted && bs_state_disk()) {
         snprintf(t, sizeof t, "boot = %s\nclean = 0\n", bs_boot_id());
         if (!bs_state_put(TUNED_NAME, t)) tuned_noted = 1;
@@ -389,8 +419,9 @@ static void rec_json(bd_buf *o, const bb_rec *r, unsigned uid)
     bd_jint(o, "power_limit_w", r->v[3]);
     bd_putf(o, "},\"state\":\"%s\",\"why_off\":", r->on ? "on" : "off");
     bd_jstr(o, r->why);
-    bd_putf(o, ",\"yours\":%s,\"done_this_boot\":%s,\"last\":", r->uid == uid ? "true" : "false",
-            r->done_boot[0] && !strcmp(r->done_boot, bs_boot_id()) ? "true" : "false");
+    bd_putf(o, ",\"yours\":%s,\"done_this_boot\":%s,\"skipped_this_boot\":%s,\"last\":", r->uid == uid ? "true" : "false",
+            r->done_boot[0] && !strcmp(r->done_boot, bs_boot_id()) ? "true" : "false",
+            r->skip_boot[0] && !strcmp(r->skip_boot, bs_boot_id()) ? "true" : "false");
     bd_jstr(o, r->last);
     bd_puts(o, "}");
 }
@@ -402,8 +433,7 @@ void bb_status_json(bd_buf *o, unsigned uid)
     bd_puts(o, ",\"boot_profile\":");
     if (R.have) rec_json(o, &R, uid); else bd_puts(o, "null");
     bd_puts(o, ",\"unclean_shutdown\":");
-    if (unclean_seen) { bd_puts(o, "{\"boot\":"); bd_jstr(o, unclean_boot); bd_puts(o, "}"); }
-    else bd_puts(o, "null");
+    bd_puts(o, unclean_seen ? "{}" : "null");   /* (RTM review L87: no boot id - a UUID - in the answer) */
     pthread_mutex_unlock(&blk);
 }
 
@@ -584,6 +614,13 @@ static void a_apply(bd_ctx *ctx, bd_buf *o)
     if (!may(ctx, &R)) { pthread_mutex_unlock(&blk); bd_error(o, "not-yours", "the start-up profile is another user's; only that user (or root) may have it applied"); return; }
     if (!R.on) { snprintf(msg, sizeof msg, "the start-up profile is turned off: %s", R.why); pthread_mutex_unlock(&blk); outcome(o, ctx->uid, "off", NULL, msg, NULL); return; }
     if (!boot[0] || !bs_state_disk()) { pthread_mutex_unlock(&blk); outcome(o, ctx->uid, "skipped", "state-unwritable", "the GPU service's state folder cannot be used, so it cannot guard a start-up apply; skipped", NULL); return; }
+    if (R.skip_boot[0] && !strcmp(R.skip_boot, boot)) {
+        pthread_mutex_unlock(&blk);
+        outcome(o, ctx->uid, "skipped", "unclean-shutdown", "not applied in this start of the PC: the last time SRS had changed the graphics card, the PC "
+                "went down without shutting down (a hard reset, a freeze or a power cut). The start-up profile stays on and is applied again "
+                "after the next start that follows a clean shutdown; nothing was changed", NULL);
+        return;
+    }
     if (R.done_boot[0] && !strcmp(R.done_boot, boot)) { pthread_mutex_unlock(&blk); outcome(o, ctx->uid, "already", NULL, "already done in this boot (or chosen in it): at most once per boot", NULL); return; }
     /* from here on this apply holds the record ("busy": set, clear and a second apply are answered "busy"), and the
        lock is NOT held while files under /sys, /run and /etc are read: a read that hangs does not stall status

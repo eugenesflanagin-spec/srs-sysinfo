@@ -8,7 +8,7 @@
  * (tuning_session_begin / _heartbeat / _end, burnerd_session.c: its start values are put back by the service itself
  * when the client goes silent); three keep the start-up profile (set_boot_profile / clear_boot_profile /
  * apply_boot_profile, burnerd_boot.c: applied only when its user's desktop session asks, once per boot, never while LACT
- * runs, turned off after an unclean shutdown or an apply that never ended). The reset watch (burnerd_watch.c) hears the kernel's device events for GPU resets. No request can change a limit, name a file or a
+ * runs, skipped once after an unclean shutdown, turned off after an apply that never ended). The reset watch (burnerd_watch.c) hears the kernel's device events for GPU resets. No request can change a limit, name a file or a
  * command: limits change only through --set-limit, run as root (pkexec: the administrator password is the proof that
  * a person asked, design 2.6).
  *

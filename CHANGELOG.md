@@ -1135,9 +1135,10 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     30 s after login (`burner startup run`; it asks again for about 30 s if the service is not there yet). The
     service applies it at most once per boot as an ordinary change with every check and never "test anyway";
     **skips** it while LACT runs or is set to start - on a PC where LACT starts with the system that is every time,
-    and SRS says so: use Save for LACT there; and **turns it off by itself** - until you turn it on again, saying
-    why - after the PC went down without shutting down (a freeze, a hard reset, a power cut) after SRS had changed
-    the card, when the kernel reports a reset of the graphics card in a start of the PC in which it was applied,
+    and SRS says so: use Save for LACT there; **skips it once** after the PC went down without shutting down (a
+    freeze, a hard reset, a power cut) after SRS had changed the card - it stays on and the start after a clean one
+    applies it again (release review, 2026-11-28; it was turned off before); and **turns it off by itself** - until
+    you turn it on again, saying why - when the kernel reports a reset of the graphics card in a start of the PC in which it was applied,
     after a start-up apply that began and never finished, after an apply that failed or was refused for a reason
     that would not pass, and when another card is at its address. **After a normal shutdown or restart it stays
     on** (also after a short press of the power button): if it misbehaves, turn it off before you log in to the
@@ -1253,6 +1254,20 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   - The RPM spec lists `srs-burnerd`, `srs-burnerd.socket` and `srs-burnerd.service` under `%files`; the lines had
     ended up inside `%install`, so the Fedora and openSUSE packages (and with them the whole GitHub release) would
     not have been built. Checked by parsing the spec only (`rpmspec -P`); no package was built.
+  - **The start-up profile after an unclean shutdown is skipped once and stays on** (the owner's decision of
+    2026-11-28; it was turned off before). When the PC went down without shutting down (a freeze, a hard reset, a
+    power cut) after SRS had changed the card, the next start does not apply it: `burner startup run` says
+    `skipped: not applied in this start of the PC ...` (code `unclean-shutdown`), `burner startup status` shows
+    "This boot  SKIPPED once", and the last outcome says why (also whether the start-up profile had been applied in
+    the start that went down). The start after a clean shutdown applies it again; a start in which SRS changed no
+    card does not count. The skip is kept in the service's record (a new `skip_boot` line), so a restart of the
+    service in that start skips too; while the record cannot be written, the earlier start's note is kept and
+    skips again. A failed apply, a GPU reset after the apply, an apply that never ended and another card still
+    turn it off. Consequence, said in the warning and the guide: values that freeze the PC after every apply freeze
+    it every second start until you turn the start-up profile off.
+  - The earlier start's boot id (a UUID) is no longer written into the service's log, the start-up profile's
+    reason or last outcome, or the status answer (`unclean_shutdown` is now `{}`); it stays only in the service's
+    own root-only state files.
 
 ## 2.7.0 - 2026-11-24
 

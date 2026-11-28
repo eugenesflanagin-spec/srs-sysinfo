@@ -396,8 +396,11 @@ it is skipped
 before its first write of a boot the service notes in
 .I /var/lib/srs-burnerd/tuned
 that it changed a card, and when systemd stops it cleanly it notes the clean stop: a note of an EARLIER boot without
-a clean stop (a freeze, a hard reset, a power cut after SRS changed a card) turns the start-up profile OFF until its
-user turns it on again; so does a GPU reset (or a GPU that needs recovery) that the kernel reports for its card in a
+a clean stop (a freeze, a hard reset, a power cut after SRS changed a card) SKIPS the start-up profile in this boot
+\(em once: it stays on, the record keeps the skip (skip_boot, so a restart of the service in that boot skips too),
+the answer and the record's last outcome say why, and the next boot that follows a clean one applies it again (the
+owner's decision of 2026-11-28; earlier 3.0 builds turned it off). It is turned OFF until its user turns it on again
+by a GPU reset (or a GPU that needs recovery) that the kernel reports for its card in a
 boot in which it was applied (see THE RESET WATCH; a reset the kernel does not report is not seen), and a start-up
 apply that began writing and never ended (the record's
 .B applying
@@ -702,7 +705,9 @@ version, protocol (1.5), abilities
 .BR nvidia-tuning-v1 ),
 the start-up profile
 .RB ( """boot_profile""" ", null when none) and " """unclean_shutdown"""
-(null, or the earlier boot that ended without a clean stop after a change by SRS),
+(null, or {} when an earlier boot ended without a clean stop after a change by SRS; no boot id is given or logged;
+the start-up profile then says
+.BR """skipped_this_boot""" ": true),"
 .B """mode"""
 .RB ( tuning " or " read-only ),
 the agreement version and whether it is accepted,

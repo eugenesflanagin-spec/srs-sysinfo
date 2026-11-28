@@ -2,7 +2,7 @@
 # tests/burner-profile-test.sh - SRS Burner's profiles (SRS 3.0): "burner profile list / show / save / import-result /
 # apply / rename / tier / delete / save-for-lact / import-tux-burner" and the start-up profile ("burner startup on / off
 # / status / run") with srs-burnerd's TEST build on a made-up card: the guards of the start-up profile (once per boot,
-# LACT running or set to start, a PC that went down without shutting down, an apply that never ended, another card),
+# LACT running or set to start, a PC that went down without shutting down (skipped once, stays on), an apply that never ended, another card),
 # service restarts (a clean stop, a kill), and that nothing reaches the card before a confirmation.
 #
 #   tests/burner-profile-test.sh SYSREPORT-SEARCH SRS-BURNERD-TEST-BUILD FAKE-SYSFS.SO
@@ -352,17 +352,50 @@ has "$TMP/b5" "State      ON" "  ... a skip does not turn it off"
 S startup run --delay 0 >"$TMP/b6" 2>&1
 grep -q "applied" "$TMP/b6" && [ "$(writes)" = "vo -60|c" ] && ok "LACT gone: applied at the next login of this boot" || { bad "after lact"; cat "$TMP/b6"; }
 
-echo "== the start-up profile: a PC that went down without shutting down turns it off"
-svc_kill; boot 0123abcd-0000-4000-8000-000000000004; svc_start
+echo "== the start-up profile: a PC that went down without shutting down SKIPS it once; it stays on (owner's decision 2026-11-28)"
+B3=0123abcd-0000-4000-8000-000000000003 B4=0123abcd-0000-4000-8000-000000000004
+st_json() {   # st_json FILE: the service's status answer
+    python3 -I - "$SOCK" >"$1" 2>&1 <<'PYEOF'
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX); s.settimeout(30); s.connect(sys.argv[1]); s.sendall(b'{"method":"status"}\n')
+print(json.dumps(json.loads(s.makefile().readline())["result"]))
+PYEOF
+}
+svc_kill; boot "$B4"; svc_start
 S startup status >"$TMP/c1" 2>&1
-has "$TMP/c1" "TURNED OFF" "after a kill of the service (no clean stop) and a new boot: turned off"
-has "$TMP/c1" "went down without shutting down" "  ... and why"
+has "$TMP/c1" "State      ON" "after a kill of the service (no clean stop) and a new boot: still ON (not turned off)"
+has "$TMP/c1" "SKIPPED once" "  ... this boot: skipped once, and why"
 has "$TMP/c1" "found that the PC went down without shutting down" "  ... the status notes the unclean shutdown"
+hasnt "$TMP/c1" "$B3" "  ... no boot id (a UUID) in the status text (RTM review L77 / L87)"
+grep -q "^skip_boot = $B4$" "$STATE/boot-profile" && grep -q '^state = on$' "$STATE/boot-profile" && grep -q '^why = -$' "$STATE/boot-profile" && ! grep "^last = " "$STATE/boot-profile" | grep -q "$B3" \
+    && ok "  ... the record: on, the skip of this boot kept (skip_boot), no reason to be off" || { bad "skip record"; cat "$STATE/boot-profile"; }
+[ ! -e "$STATE/tuned" ] && ok "  ... the earlier boot's note is gone once the skip is on disk" || { bad "the tuned note stays"; cat "$STATE/tuned"; }
+st_json "$TMP/c1.json"
+js "$TMP/c1.json" 'd["unclean_shutdown"] == {} and d["boot_profile"]["state"] == "on" and d["boot_profile"]["skipped_this_boot"] is True and d["boot_profile"]["done_this_boot"] is False and d["boot_profile"]["why_off"] == ""' \
+    && ok "  ... the status answer: unclean_shutdown {} (no boot id), skipped_this_boot true, still on" || { bad "status JSON after an unclean shutdown"; cat "$TMP/c1.json"; }
+grep -q "the PC went down without a clean stop of this service" "$TMP/burnerd.log" && ! grep -q "$B3" "$TMP/burnerd.log" && grep -q "is SKIPPED in this start of the PC (it stays on)" "$TMP/burnerd.log" \
+    && ok "  ... said in the service's log, without the boot id" || { bad "log lines"; grep -n "clean stop\|SKIPPED\|$B3" "$TMP/burnerd.log" | tail -5; }
 : >"$WLOG"
 S startup run --delay 0 >"$TMP/c2" 2>&1; rc=$?
-[ $rc = 0 ] && grep -q "^burner startup run: off" "$TMP/c2" && [ -z "$(writes)" ] && ok "run: off, nothing written - until the user turns it on again" || { bad "run off: exit $rc"; cat "$TMP/c2"; }
-grep -q "turned OFF until its user turns it on again" "$TMP/burnerd.log" && ok "  ... said loudly in the service's log" || bad "  ... no log line"
-S startup on "uv found" --yes >/dev/null 2>&1 && grep -q '^state = on$' "$STATE/boot-profile" && ok "turned on again by the user" || bad "re-enable"
+[ $rc = 0 ] && grep -q "^burner startup run: skipped: not applied in this start of the PC" "$TMP/c2" && grep -q "stays on" "$TMP/c2" && [ -z "$(writes)" ] \
+    && ok "run: skipped (unclean-shutdown), nothing written, it stays on" || { bad "run skipped: exit $rc, writes $(writes)"; cat "$TMP/c2"; }
+svc_stop; svc_start; : >"$WLOG"   # a restart of the service inside the skipped boot
+S startup run --delay 0 >"$TMP/c3" 2>&1
+grep -q "^burner startup run: skipped" "$TMP/c3" && [ -z "$(writes)" ] && ok "  ... a restart of the service in that boot: still skipped (the skip is on disk)" || { bad "restart in the skipped boot: writes $(writes)"; cat "$TMP/c3"; }
+svc_stop; boot 0123abcd-0000-4000-8000-0000000000a1; svc_start; : >"$WLOG"   # a clean shutdown, a new boot
+S startup run --delay 0 >"$TMP/c4" 2>&1
+grep -q "^burner startup run: applied" "$TMP/c4" && [ "$(writes)" = "vo -60|c" ] && ok "the next start after a clean shutdown: applied again (vo -60, c)" || { bad "after the skip: writes $(writes)"; cat "$TMP/c4"; }
+svc_kill; boot 0123abcd-0000-4000-8000-0000000000a2; svc_start; : >"$WLOG"
+S startup run --delay 0 >"$TMP/c5" 2>&1
+grep -q "^burner startup run: skipped" "$TMP/c5" && [ -z "$(writes)" ] && [ "$(grep '^state = ' "$STATE/boot-profile")" = "state = on" ] && ok "unclean again: skipped again, still on" || { bad "second unclean: writes $(writes)"; cat "$TMP/c5"; }
+S apply --voltage-offset -20 --yes >/dev/null 2>&1   # a change by hand in the skipped boot, then the PC goes down again
+svc_kill; boot 0123abcd-0000-4000-8000-0000000000a3; svc_start; : >"$WLOG"
+S startup run --delay 0 >"$TMP/c6" 2>&1
+grep -q "^burner startup run: skipped" "$TMP/c6" && [ -z "$(writes)" ] && ok "  ... a change by hand in the skipped boot and another unclean end: skipped once more (never turned off by it)" || { bad "third unclean: writes $(writes)"; cat "$TMP/c6"; }
+svc_kill; boot 0123abcd-0000-4000-8000-0000000000a4; svc_start; : >"$WLOG"
+S startup run --delay 0 >"$TMP/c7" 2>&1
+grep -q "^burner startup run: applied" "$TMP/c7" && [ "$(writes)" = "vo -60|c" ] && ok "  ... an unclean end of a boot in which SRS changed nothing: not counted, applied (as before)" || { bad "unclean without a change: writes $(writes)"; cat "$TMP/c7"; }
+S startup on "uv found" --yes >/dev/null 2>&1 && grep -q '^state = on$' "$STATE/boot-profile" && ok "choosing it again keeps it on" || bad "re-choose"
 
 echo "== an apply that never ended, another card"
 svc_stop; boot 0123abcd-0000-4000-8000-000000000005
@@ -607,12 +640,18 @@ nb=$((nb + 1)); boot "0123abcd-0000-4000-8000-0000000000$nb"; : >"$UEV"
 chmod 500 "$STATE"; svc_start; : >"$WLOG"
 S startup run --delay 0 >"$TMP/w5" 2>&1
 [ -z "$(writes)" ] && ! grep -q "^burner startup run: applied" "$TMP/w5" && ok "an unclean shutdown found while the state folder cannot be written: nothing is applied in that start" || { bad "unclean + read-only state: writes $(writes)"; cat "$TMP/w5"; }
+grep -q "^burner startup run: skipped" "$TMP/w5" && [ "$(bootstate)" = on ] && ! grep -q "^skip_boot = 0123abcd-0000-4000-8000-0000000000$nb$" "$STATE/boot-profile" \
+    && ok "  ... skipped in memory (the record could not be written; it says on and has no skip)" || { bad "unclean + read-only state: the skip"; cat "$TMP/w5" "$STATE/boot-profile"; }
+svc_stop; svc_start; : >"$WLOG"   # a restart while the folder still cannot be written (the skip is not on disk)
+S startup run --delay 0 >"$TMP/w5b" 2>&1
+grep -q "^burner startup run: skipped" "$TMP/w5b" && [ -z "$(writes)" ] && grep -q "clean = 0" "$STATE/tuned" && ok "  ... a restart of the service in that boot: the kept note of the earlier boot skips it again" || { bad "restart, skip lost: writes $(writes)"; cat "$TMP/w5b" "$STATE/tuned"; }
 chmod 700 "$STATE"   # the folder takes writes again while the service still runs; then a change in this boot
 S restore stock --yes >"$TMP/w6" 2>&1; rc=$?
-[ $rc = 0 ] && [ "$(bootstate)" = off ] && ok "  ... the turn-off is written as soon as the folder takes it (at the next request), before this boot's own note" || { bad "the turn-off was not written: exit $rc"; cat "$TMP/w6" "$STATE/boot-profile"; }
+[ $rc = 0 ] && [ "$(bootstate)" = on ] && grep -q "^skip_boot = 0123abcd-0000-4000-8000-0000000000$nb$" "$STATE/boot-profile" && grep -q "^boot = 0123abcd-0000-4000-8000-0000000000$nb$" "$STATE/tuned" \
+    && ok "  ... the skip is written as soon as the folder takes it (at the next request), before this boot's own note replaces the earlier one" || { bad "the skip was not written: exit $rc"; cat "$TMP/w6" "$STATE/boot-profile" "$STATE/tuned"; }
 newboot; : >"$WLOG"
 S startup run --delay 0 >"$TMP/w7" 2>&1
-[ "$(bootstate)" = off ] && grep -q "^burner startup run: off" "$TMP/w7" && [ -z "$(writes)" ] && ok "  ... so after a change, a CLEAN stop and a new boot it is still off and nothing is applied (the kept note was not lost)" || { bad "the turn-off was lost: writes $(writes)"; cat "$TMP/w7" "$STATE/boot-profile"; ls -l "$STATE"; tail -5 "$TMP/burnerd.log"; }
+[ "$(bootstate)" = on ] && grep -q "^burner startup run: applied" "$TMP/w7" && [ "$(writes)" = "vo -60|c" ] && ok "  ... so after a change, a CLEAN stop and a new boot it is applied again (skipped only once)" || { bad "after the skip with a read-only folder: writes $(writes)"; cat "$TMP/w7" "$STATE/boot-profile"; ls -l "$STATE"; tail -5 "$TMP/burnerd.log"; }
 S startup on "uv again" --yes >/dev/null 2>&1
 chmod 500 "$STATE"
 S startup off >"$TMP/w8" 2>&1; rc=$?

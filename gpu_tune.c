@@ -330,6 +330,7 @@ static void svc_read(gtune_status *st, int wake)
             sv->boot_on = !strcmp(st_, "on");
             sv->boot_yours = js_true(js_key(bp, "yours"));
             sv->boot_done = js_true(js_key(bp, "done_this_boot"));
+            sv->boot_skipped = js_true(js_key(bp, "skipped_this_boot"));
             js_text(js_key(bp, "why_off"), sv->boot_why, sizeof sv->boot_why);
             js_text(js_key(bp, "last"), sv->boot_last, sizeof sv->boot_last);
             for (k = 0; k < 4; k++) { id[0] = 0; js_text(js_key(bp, ik[k]), id, sizeof id); *ids[k] = (unsigned)strtoul(id, NULL, 16); }
@@ -338,7 +339,7 @@ static void svc_read(gtune_status *st, int wake)
             js_num(js_key(v, "mclk_max_mhz"), &sv->boot_v[GTV_MCLK]);
             js_num(js_key(v, "power_limit_w"), &sv->boot_v[GTV_POWER]);
         }
-        if (us && *js_ws(us) == '{') { sv->unclean = 1; js_text(js_key(us, "boot"), sv->unclean_boot, sizeof sv->unclean_boot); }
+        if (us && *js_ws(us) == '{') sv->unclean = 1;
     }
     caps = js_key(res, "capabilities");
     sv->has_nvidia = js_has(caps, "nvidia-tuning-v1");
@@ -846,7 +847,7 @@ static void render_session(srs_out *o, const gtune_status *st, int idx)
         else so_kvf(o, "  Start-Up Profile", C_RED, "\"%s\" is TURNED OFF: %s", sv->boot_name, sv->boot_why[0] ? sv->boot_why : "(no reason given)");
     } else if (sv->state == GSD_RUNNING && g->od == 1) so_kv(o, "  Start-Up Profile", C_VALUE, "none (nothing is applied when the PC starts)");
     if (sv->unclean) so_kv(o, "  Unclean Shutdown", C_ORANGE, "when the GPU service started, it found that the PC went down without shutting down after SRS had "
-                                                             "changed a graphics card");
+                                                             "changed a graphics card (a start-up profile that is on is skipped once, in this start, and stays on)");
 }
 
 static void render_card(srs_out *o, const gtune_status *st, int idx)
@@ -2203,7 +2204,7 @@ int gtune_boot_apply(const gtune_status *st, gtune_boot_answer *a)
     /* the LACT fingerprint, as before every change - but only when this request can change the card: not when the
        service will answer "off", "already" or "lact-skipped" (no change is noted for a boot without one). A copy that
        cannot be made does not stop the request: the copy is SRS's own record, not a guard */
-    if (st->svc.boot_have && st->svc.boot_on && !st->svc.boot_done && !gtune_lact_startup()) gtune_lact_backup();
+    if (st->svc.boot_have && st->svc.boot_on && !st->svc.boot_done && !st->svc.boot_skipped && !gtune_lact_startup()) gtune_lact_backup();
     return boot_ask(st, "{\"method\":\"apply_boot_profile\"}\n", BD_WRITE_WAIT_MS, a, 1);
 }
 

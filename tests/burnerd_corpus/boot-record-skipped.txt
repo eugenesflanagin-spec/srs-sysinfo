@@ -1,0 +1,17 @@
+# x
+uid = 4294967294
+pci = 0000:03:00.0
+ids = 1002 7550 1eae 8811
+name = uv found
+vo = -60
+sclk = -
+mclk = -
+power = -
+state = on
+why = -
+done_boot = 0123abcd-0000-4000-8000-000000000001
+applied_boot = 0123abcd-0000-4000-8000-000000000001
+applying = -
+skip_boot = 0123abcd-0000-4000-8000-000000000002
+last = -
+set_at = 1764000000

@@ -128,13 +128,13 @@ typedef struct {
     long rw_seen, rw_resets, rw_lost;
     char rw_source[120], rw_why[200];
     /* 3.0: the start-up profile the service keeps (status "boot_profile"), and whether this start of the service found
-       that the PC went down without shutting down after SRS had changed a card ("unclean_shutdown") */
-    int boot_have, boot_on, boot_yours, boot_done;
+       that the PC went down without shutting down after SRS had changed a card ("unclean_shutdown"; RTM review: no boot id).
+       boot_skipped: the service skips the start-up profile in this start because of that (it stays on) */
+    int boot_have, boot_on, boot_yours, boot_done, boot_skipped;
     char boot_name[64], boot_pci[16], boot_why[400], boot_last[400];
     unsigned boot_vid, boot_did, boot_svid, boot_sdid;
     int boot_v[GTV_N];
     int unclean;
-    char unclean_boot[64];
 } gtune_svc;
 
 typedef struct {

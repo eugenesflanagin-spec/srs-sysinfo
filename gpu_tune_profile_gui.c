@@ -249,7 +249,7 @@ static void refresh(pgui *P)
     if (!srs_runenv_get()->sandbox && sv->state == GSD_RUNNING && sv->unclean) {
         size_t l = strlen(stline);
         snprintf(stline + l, sizeof stline - l, "\nNote: SRS's GPU service found, when it started, that the PC went down without shutting down after SRS had changed the "
-                 "graphics card.");
+                 "graphics card. A start-up profile that is on is skipped once, in this start of the PC, and stays on.");
     }
     gtk_label_set_text(GTK_LABEL(P->startup), stline);
     cls(P->startup, "burner-orange", sv->boot_have && !sv->boot_on);

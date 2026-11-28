@@ -4255,9 +4255,15 @@ The rules (the first is kept by SRS's window and command line, the rest by the s
   marked `fan-staged` (until *Fans back to automatic*): it then
   stays on and is skipped until that is put right (`burner startup status` shows the last outcome). A skip is tried
   again at the next login of the same boot.
+- **Skipped once after the PC went down without shutting down** (a freeze, a hard reset, a power cut) after SRS had
+  changed the card: the next start does not apply it, and the Profiles page and `burner startup status` say why
+  ("This boot: SKIPPED once"). It **stays on**: the start after that applies it again when the one before it shut
+  down cleanly. A start in which SRS changed no card does not count, however it ended. So a profile whose values
+  freeze the PC after every apply freezes it **every second start** until you turn it off: if the PC froze, turn it
+  off (see *To undo*) unless you know the freeze had another cause. (The owner's decision of 2026-11-28; earlier 3.0
+  builds turned it off.)
 - **Turned off by itself** - nothing is applied until you choose **Use at start-up...** again, and the Profiles page
-  and `burner startup status` say why - when the PC went down without shutting down (a freeze, a hard reset, a power
-  cut) after SRS had changed the card, when the kernel reports a reset of the graphics card (or a card that needs
+  and `burner startup status` say why - when the kernel reports a reset of the graphics card (or a card that needs
   recovery) in a start of the PC in which the profile had been applied, when an earlier start-up apply began and
   never finished, when an apply failed
   or was refused for a reason that would not pass by itself (a value outside the limits now, a value another program
@@ -4270,8 +4276,8 @@ The rules (the first is kept by SRS's window and command line, the rest by the s
 - **To undo:** **Stop using at start-up** (or `sysreport-search burner startup off`): the service forgets it and the
   autostart entry is removed (the entry also when the service cannot be asked). **This does not change the card:**
   to get the card back at once, use *Go back to factory settings* (`burner restore stock`) or restart the PC. If the
-  PC froze and you had to **hold the power button or press reset**, the start-up profile is off at the next start.
-  If you could still shut down or restart normally (also with a short press of the power button), it is **still
+  PC froze and you had to **hold the power button or press reset**, the start-up profile is skipped at the next start
+  (only that one: it stays on). If you could still shut down or restart normally (also with a short press of the power button), it is **still
   on**: turn it off yourself before you log in to the desktop - from a text console (Ctrl+Alt+F3, log in,
   `sysreport-search burner startup off`) - or remove `~/.config/autostart/srs-burner-startup.desktop`. With
   automatic login you have only the delay after login (about 30 s) to do this. Until the profile is applied, the
