@@ -1,7 +1,7 @@
 # srs-burnerd.service - SRS Burner's GPU service. Started by srs-burnerd.socket on the first request; never enabled
 # by installing SRS. It reads the cards' settings and changes an AMD card's voltage offset, clock offset, memory clock
-# and power limit (inside the driver's range and its own limits, only after the GPU tuning agreement was accepted); an
-# NVIDIA card's clock offsets, power limit (never above factory) and clock lock through NVML, with the drop-in below
+# and power limit, and its fan curve and zero-RPM setting (inside the driver's range and its own limits, only after the
+# GPU tuning agreement was accepted); an NVIDIA card's clock offsets, power limit (never above factory) and clock lock through NVML, with the drop-in below
 # (UNTESTED on real NVIDIA cards).
 # @LIBDIR@ is filled in by "make install-system" (the service's fixed, root-owned path). See man 8 srs-burnerd.
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
@@ -19,10 +19,12 @@ WatchdogSec=30
 Restart=on-failure
 RestartSec=2
 UMask=0077
-# Hardening. Capabilities: NONE (on a PC with an NVIDIA card and an accepted agreement the drop-in below adds one). The service writes only two kinds of file, the card's
-# pp_od_clk_voltage and hwmon power1_cap; both are owned by root with mode 0644, so root may write them without
-# CAP_DAC_OVERRIDE, and the amdgpu driver's store functions make no capability check of their own (amdgpu_pm.c,
-# Linux 7.4). (Not yet confirmed on a running unit.) It reads /sys, /proc
+# Hardening. Capabilities: NONE (on a PC with an NVIDIA card and an accepted agreement the drop-in below adds one). The
+# service writes only these files of an AMD card: its OverDrive table pp_od_clk_voltage, hwmon power1_cap and three
+# OverDrive fan files (gpu_od/fan_ctrl/fan_curve, fan_zero_rpm_enable and fan_zero_rpm_stop_temperature, see
+# ReadWritePaths= below). All of them are owned by root with mode 0644 (the fan files checked with stat on an
+# RX 9070 XT, Linux 7.4), so root may write them without CAP_DAC_OVERRIDE, and the amdgpu driver's store functions make
+# no capability check of their own (amdgpu_pm.c, Linux 7.4). (Not yet confirmed on a running unit.) It reads /sys, /proc
 # (LACT's process name, the boot's id) and its two files in /etc/srs-burner; besides the cards it writes only its state
 # folder: /etc stays read-only (set-up and --set-limit run outside this unit, through pkexec).
 NoNewPrivileges=yes

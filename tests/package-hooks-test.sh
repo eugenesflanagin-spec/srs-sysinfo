@@ -4,6 +4,7 @@
 # upgrade) a set-up service is switched off with "srs-burnerd --remove" (the list of allowed users with the accepted
 # agreement, the start-up profile and the NVIDIA drop-in go), the hook says when SRS changed a card in this start of
 # the PC, and what stays (the limits file, the service's notes) and how to delete it; "apt purge" deletes both.
+# Also: the unit the packages ship names every file the service writes (RTM review L38).
 #
 #   tests/package-hooks-test.sh SRS-BURNERD-TEST-BUILD
 #
@@ -172,6 +173,15 @@ if command -v shellcheck >/dev/null; then
     shellcheck -s sh -S warning "$TOP/packaging/debian/srs-sysinfo.prerm" "$TOP/packaging/debian/srs-sysinfo.postrm" "$TMP/hooks/rpm-preun.sh" >"$TMP/sc" 2>&1 \
         && shellcheck -s bash -S warning "$TOP/packaging/arch/srs-sysinfo.install" >>"$TMP/sc" 2>&1 && ok "shellcheck: no warnings" || { bad "shellcheck"; cat "$TMP/sc"; }
 fi
+
+# the unit the packages ship says what the service writes (RTM review L38): its header names the fan, and the hardening
+# note lists the three fan files with pp_od_clk_voltage and power1_cap (it said "only two kinds of file")
+U=$TOP/srs-burnerd.service.in
+hdr=$(sed -n '1,8p' "$U"); hard=$(sed -n '/^# Hardening\./,/^NoNewPrivileges=/p' "$U")
+grep -q "fan curve and zero-RPM setting" <<<"$hdr" && ! grep -qi "two kinds of file" "$U" \
+    && grep -q "pp_od_clk_voltage" <<<"$hard" && grep -q "power1_cap" <<<"$hard" && grep -q "fan_curve" <<<"$hard" \
+    && grep -q "fan_zero_rpm_enable" <<<"$hard" && grep -q "fan_zero_rpm_stop_temperature" <<<"$hard" \
+    && ok "srs-burnerd.service: its header and hardening note name every file it writes (the three fan files too)" || bad "srs-burnerd.service's header or hardening note leaves the fan files out"
 
 [ $fail = 0 ] && echo "package-hooks-test: PASS" || echo "package-hooks-test: FAIL"
 exit $fail
