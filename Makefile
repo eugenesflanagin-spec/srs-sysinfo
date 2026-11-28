@@ -250,7 +250,12 @@ test-asan: $(CORE) plat_posix.c $(SECS) $(HDRS) $(SECHDRS) $(DIST)/test/srs-burn
 # dialog under Xvfb, against a stand-in service that records every request and against srs-burnerd's TEST build on the
 # made-up driver (tests/burner-try-test.sh: private runtime folder, private bus, no portal; never the real /sys or
 # service). SRS_SHOT_DIR=docs/images also saves the guide's screenshots (from the made-up card only).
-test-burner-try: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
+# RTM review L60 / L43: the gate of the pages' test scripts alone, without a window (no card file read, no socket)
+$(DIST)/test/gui-hooks-unit: tests/gui_hooks_unit.c gpu_tune_gui_dlg.h gpu_tune.c gpu_tune.h
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. $(shell pkg-config --cflags gtk+-3.0) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/gui_hooks_unit.c gpu_tune.c -lm -ldl
+test-burner-try: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIST)/test/gui-hooks-unit
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 tests/gui-hooks-test.sh $(DIST)/test/gui-hooks-unit
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) BURNERD_TEST_BIN=$(DIST)/test/srs-burnerd-test FAKE_SYSFS_SO=$(DIST)/test/fake-sysfs.so ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 tests/burner-try-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui
 
 # SRS Burner's "Find a safe undervolt" (3.0 phase 6): the deciding part alone (tests/burner_search_unit.c), whole searches

@@ -95,6 +95,11 @@ static void now_text(lgui *L, const bl_sample *s)
     }
 #undef ADD
     gtk_label_set_text(GTK_LABEL(L->now), t);
+    if (L->pci[0] && L->unread) {   /* (L61) */
+        gtk_widget_set_tooltip_text(L->now, "SRS reads the card at this PCI address again every second. A card that comes back at a different "
+                                            "address (on a PC with several cards): close the SRS Burner tab and open it again.");
+        return;
+    }
     gtk_widget_set_tooltip_text(L->now, s->reasons[0] ? s->reasons : "\"Limited by\" is what the card's firmware says holds it back now (its gpu_metrics): "
                                                                      "power, current, temperature, other, nothing - or not reported. Read only.");
 }
