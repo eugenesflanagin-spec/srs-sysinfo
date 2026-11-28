@@ -467,6 +467,12 @@ tuning session for the whole search, every step a change through all its checks,
     pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1  accepts the GPU tuning agreement: unlocks changes
     pkexec /usr/lib/srs/srs-burnerd --remove                      switches it off again
 
+Removing the SRS package does the same `--remove` for you: it switches the service off and deletes the list of
+allowed users and the accepted agreement (and a start-up profile). If you install SRS again, run `--setup` and
+accept the agreement again. A limits file (`/etc/srs-burner`) and the service's notes (`/var/lib/srs-burnerd`) stay
+until you delete them; the removal says so. If SRS changed the card since the PC started, the card keeps those
+values until the PC restarts.
+
 > **GPU tuning is at your own risk.** Changing a card's voltage, clocks or power limit can freeze the screen,
 > crash programs and games, restart the PC, lose unsaved work and give wrong results without an error. A raised
 > power limit, or anything that makes the card draw more power or run hotter, can **overheat or permanently damage
@@ -719,6 +725,7 @@ SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Pub
 later (GPL-3.0-or-later); the full text is in [LICENSE](LICENSE). SRS 3.0 and newer carry this licence.
 SRS 2.7 and earlier releases were published under GPL-2.0-or-later and stay under it. The change was made
 because SRS 3.0 brings in the GPU tuning of Tux Burner, which is GPL-3.0-or-later.
+Three files of SRS's GPU service `srs-burnerd` (`srs_burnerd.c`, `burnerd_req.c`, `burnerd_api.c`) are **GPL-3.0-only** - GPL version 3 only, not "or any later version" - because they are ported from PenguinBurner's daemon, whose own label (its `burnerd/Cargo.toml`) says GPL-3.0-only; so the program `srs-burnerd` as a whole can be shared under GPL version 3 only. They can become GPL-3.0-or-later like the rest of SRS if PenguinBurner's author confirms that licence for the daemon.
 
 Device names come from the hwdata project's `pci.ids` / `usb.ids` / `pnp.ids`, which are not
 part of SRS; Update hardware lists (2.4) downloads newer copies from the PCI ID Repository
@@ -768,7 +775,7 @@ file, wording and udev rule follow IR Remote (MIT, the same author as SRS). Deta
 GPU Tuning (2.6) is SRS's own C code; it ships and copies nothing from the programs it reads. SRS's GPU
 service `srs-burnerd` (3.0) is **based on** the service of **Tux Burner**
 (<https://github.com/eugenesflanagin-spec/tux-burner>, GPL-3.0-or-later, the author's own fork of PenguinBurner
-by jpietek): its socket rules, request rules and answer shape are ported to C, with the changes listed in CREDITS. SRS Burner's **Find a safe overclock**, **Find best efficiency** and **Find best VRAM speed** (3.0) run on the runner of Find a safe undervolt; the three searches themselves (the speed-drop rule, the pause at +500 MHz, the work-per-watt table, the bandwidth rule) and GPU Burnin's VRAM pattern load are SRS's own (Tux Burner has no AMD overclock or efficiency search). SRS Burner's **Find a safe undervolt** (3.0) is **based on** Tux Burner's
+by jpietek): its socket rules, request rules and answer shape are ported to C, with the changes listed in CREDITS; those three files are GPL-3.0-only (see Licence). SRS Burner's **Find a safe overclock**, **Find best efficiency** and **Find best VRAM speed** (3.0) run on the runner of Find a safe undervolt; the three searches themselves (the speed-drop rule, the pause at +500 MHz, the work-per-watt table, the bandwidth rule) and GPU Burnin's VRAM pattern load are SRS's own (Tux Burner has no AMD overclock or efficiency search). SRS Burner's **Find a safe undervolt** (3.0) is **based on** Tux Burner's
 Auto-UV ladder (`auto_uv/amd_sweep.py`, `run_ladder`), rewritten in C. Tux Burner is Copyright (C) 2026 Eugene
 Flanagin, a fork of PenguinBurner by jpietek, GPL-3.0-or-later. The NVIDIA backend (3.0, untested on real cards) is SRS's own C
 code based on facts from Tux Burner's `gpu/backend.rs` and `gpu/nvapi.rs` (no code copied); NVML and NVAPI are parts of

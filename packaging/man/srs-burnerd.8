@@ -1161,9 +1161,13 @@ soname of its own, so no system library can be reached.
 The SRS User Guide, chapter "SRS Burner (GPU Tuning)", in
 .IR /usr/share/doc/srs-sysinfo/SRS-User-Guide.pdf .
 .SH COPYRIGHT
-SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
-Based on Tux Burner's service (Copyright (C) 2026 Eugene Flanagin, a fork of PenguinBurner by jpietek;
-both GPL-3.0-or-later): its socket rules, request rules and answer shape, its amdgpu write path (range
+SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later, except three files of this
+program (srs_burnerd.c, burnerd_req.c, burnerd_api.c), which are GPL-3.0-only: GPL version 3 only, not "or any
+later version", because they are ported from PenguinBurner's daemon, whose own label (its burnerd/Cargo.toml) says
+GPL-3.0-only. So srs-burnerd as a whole can be shared under GPL version 3 only. The three files can become
+GPL-3.0-or-later if PenguinBurner's author confirms that licence for the daemon.
+Based on Tux Burner's service (Copyright (C) 2026 Eugene Flanagin, GPL-3.0-or-later, a fork of PenguinBurner by
+jpietek): its socket rules, request rules and answer shape, its amdgpu write path (range
 check, floor, overvolt refusal, clock ceiling, commit and power-limit check, read-back), its LACT gate and
 its write order, ported to C for SRS, with the changes listed in CREDITS.md. The NVIDIA part (3.0, untested on
 real cards) is SRS's own C code based on facts from Tux Burner's gpu/backend.rs and gpu/nvapi.rs (which NVML calls

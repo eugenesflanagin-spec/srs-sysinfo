@@ -1,13 +1,18 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* burnerd_req.c - srs-burnerd's strict request reader (see burnerd_req.h).
  *
  * Based on Tux Burner's service (tux-burnerd, from PenguinBurner's daemon): its request rules (unknown request fields
  * are refused, "request method is required"), ported to C for SRS. Tux Burner is Copyright (C) 2026 Eugene Flanagin,
- * a fork of PenguinBurner by jpietek; both GPL-3.0-or-later. Changes from it: one flat object only (no nested values),
- * a field may not appear twice, nothing may follow the object, a NUL byte or U+0000 is refused; a write names its card
+ * a fork of PenguinBurner by jpietek (Tux Burner: GPL-3.0-or-later; PenguinBurner's daemon: GPL-3.0-only). Changes
+ * from it: one flat object only (no nested values), a field may not appear twice, nothing may follow the object, a NUL byte or U+0000 is refused; a write names its card
  * by PCI address and all four PCI ids (not an index); numbers must be plain whole numbers; "override_lact" and the
  * two confirmations must be true or false (null is not "false"); there are no requests that change a limit.
  *
- * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-only (this file; the rest of SRS is
+ * GPL-3.0-or-later). This file is ported from PenguinBurner's daemon by way of Tux Burner, and PenguinBurner 0.8.3's
+ * daemon (its burnerd/Cargo.toml) says GPL-3.0-only, the strictest of its labels, so this file keeps that licence:
+ * GPL version 3 only, not "or any later version". It can become GPL-3.0-or-later like the rest of SRS if
+ * PenguinBurner's author confirms that licence for the daemon. */
 #include "burnerd_req.h"
 #include "burner_card.h"
 

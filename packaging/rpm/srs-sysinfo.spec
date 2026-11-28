@@ -2,9 +2,11 @@ Name:           srs-sysinfo
 Version:        1.1.0
 Release:        1%{?dist}
 Summary:        Linux system information viewer inspired by SIV64X
-# SRS itself is GPL-3.0-or-later; MIT: the amdgpu_top-derived GPU view and IR Remote's parts; 0BSD: the
-# elksmart-comm protocol in IR Blaster; CC-BY-4.0: the NREL ZIP-code rates and Ember CO2 data (CREDITS.md)
-License:        GPL-3.0-or-later AND MIT AND 0BSD AND CC-BY-4.0
+# SRS itself is GPL-3.0-or-later; GPL-3.0-only: the three files of the GPU service srs-burnerd ported from
+# PenguinBurner's daemon (srs_burnerd.c, burnerd_req.c, burnerd_api.c); MIT: the amdgpu_top-derived GPU view and
+# IR Remote's parts; 0BSD: the elksmart-comm protocol in IR Blaster; CC-BY-4.0: the NREL ZIP-code rates and Ember
+# CO2 data (CREDITS.md)
+License:        GPL-3.0-or-later AND GPL-3.0-only AND MIT AND 0BSD AND CC-BY-4.0
 URL:            https://github.com/eugenesflanagin-spec/srs-sysinfo
 Source0:        %{url}/archive/refs/tags/v%{version}.tar.gz#/%{name}-%{version}.tar.gz
 Source1:        srs-gui.1

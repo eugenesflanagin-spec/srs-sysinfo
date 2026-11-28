@@ -15,9 +15,11 @@ pkgrel=1
 pkgdesc="Linux system information viewer inspired by SIV64X (independent, not affiliated with SIV): GTK3 GUI, 558 report items, user guide, CPU and GPU burn-in, benchmarks"
 arch=('x86_64')
 url="https://github.com/eugenesflanagin-spec/srs-sysinfo"
-# SRS itself is GPL-3.0-or-later; MIT = the amdgpu_top-derived GPU view and IR Remote's parts, 0BSD = the
-# elksmart-comm protocol in IR Blaster, CC-BY-4.0 = the NREL ZIP-code rates and Ember CO2 data (see CREDITS.md)
-license=('GPL-3.0-or-later' 'MIT' '0BSD' 'CC-BY-4.0')
+# SRS itself is GPL-3.0-or-later; GPL-3.0-only = the three files of the GPU service srs-burnerd ported from
+# PenguinBurner's daemon (srs_burnerd.c, burnerd_req.c, burnerd_api.c); MIT = the amdgpu_top-derived GPU view and
+# IR Remote's parts, 0BSD = the elksmart-comm protocol in IR Blaster, CC-BY-4.0 = the NREL ZIP-code rates and Ember
+# CO2 data (see CREDITS.md)
+license=('GPL-3.0-or-later' 'GPL-3.0-only' 'MIT' '0BSD' 'CC-BY-4.0')
 depends=('bash' 'gtk3' 'glib2' 'glibc' 'pango' 'cairo' 'sqlite' 'hicolor-icon-theme' 'hwdata' 'systemd')
 optdepends=(
   'libayatana-appindicator: system tray icon (like the SIV Icon Tray)'

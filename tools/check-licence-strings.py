@@ -103,11 +103,18 @@ UMIO = r"MIT licence, Copyright \(c\) 2023 Umio Yasuno"
 # break the line anywhere ("by\n * jpietek")
 _J = r"(?:\s+\*)?\s+"
 JPIETEK = _J.join(["fork", "of", "PenguinBurner", "by", "jpietek"])
+# the three files ported from PenguinBurner's daemon are GPL-3.0-only (the owner's decision of 2026-11-28, RTM review
+# L71: the strictest label of PenguinBurner 0.8.3's daemon, its burnerd/Cargo.toml); every other file of SRS is
+# GPL-3.0-or-later, so no other file may say GPL-3.0-only of itself
+ONLY_FILES = ("srs_burnerd.c", "burnerd_req.c", "burnerd_api.c")
+SPDX_ONLY = r"\A/\* SPDX-License-Identifier: GPL-3\.0-only \*/\n"
+ONLY_HEADER = r"SRS\s+is\s+Copyright\s+\(C\)\s+2026\s+by\s+Eugene\s+Flanagin\.\s+Licensed\s+under\s+GPL-3\.0-only\s+\(this\s+file;"
+ONLY_ELSEWHERE = re.compile(r"SPDX-License-Identifier:\s*GPL-3\.0-only|Licensed\s+under\s+GPL-3\.0-only\s+\(this\s+file")
 REQUIRED = [
     ("README.md", OWN_LINE, "copyright line"),
     ("CREDITS.md", OWN_LINE, "copyright line"),
-    ("packaging/arch/PKGBUILD", r"^license=\('GPL-3\.0-or-later'[ )]", "license="),
-    ("packaging/rpm/srs-sysinfo.spec", r"^License:\s+GPL-3\.0-or-later( AND |$)", "License:"),
+    ("packaging/arch/PKGBUILD", r"^license=\('GPL-3\.0-or-later' 'GPL-3\.0-only'[ )]", "license= (GPL-3.0-or-later, and GPL-3.0-only for three files)"),
+    ("packaging/rpm/srs-sysinfo.spec", r"^License:\s+GPL-3\.0-or-later AND GPL-3\.0-only( AND |$)", "License: (GPL-3.0-or-later AND GPL-3.0-only ...)"),
     ("packaging/debian/copyright", r"^Files: \*\nCopyright: [^\n]*\nLicense: GPL-3\+$", "Files: * stanza"),
     ("packaging/debian/copyright", r"common-licenses/GPL-3\b", "path of the licence text"),
     ("packaging/appimage/io.github.eugenesflanagin_spec.srs_sysinfo.metainfo.xml", r"<project_license>GPL-3\.0-or-later</project_license>", "project_license"),
@@ -156,6 +163,24 @@ REQUIRED = [
      "the Tux Burner / PenguinBurner row"),
     ("packaging/debian/copyright", r"^Files: srs_burnerd\.c burnerd_req\.c burnerd_api\.c\nCopyright: jpietek and the PenguinBurner contributors",
      "stanza of the files ported from PenguinBurner"),
+    # L71: those three files are GPL-3.0-only, and every place that gives SRS's licence says so
+    ("srs_burnerd.c", SPDX_ONLY, "SPDX line GPL-3.0-only (first line)"),
+    ("burnerd_req.c", SPDX_ONLY, "SPDX line GPL-3.0-only (first line)"),
+    ("burnerd_api.c", SPDX_ONLY, "SPDX line GPL-3.0-only (first line)"),
+    ("srs_burnerd.c", ONLY_HEADER, "copyright line with GPL-3.0-only (this file)"),
+    ("burnerd_req.c", ONLY_HEADER, "copyright line with GPL-3.0-only (this file)"),
+    ("burnerd_api.c", ONLY_HEADER, "copyright line with GPL-3.0-only (this file)"),
+    ("packaging/debian/copyright", r"^Files: srs_burnerd\.c burnerd_req\.c burnerd_api\.c\n(?:[^\n]*\n){0,3}?License: GPL-3$",
+     "License: GPL-3 (version 3 only) in the stanza of the ported files"),
+    ("packaging/debian/copyright", r"^License: GPL-3\n This program[^\n]*\n[^\n]*\n the Free Software Foundation, version 3 of the License\.$",
+     "the GPL-3 (version 3 only) licence paragraph"),
+    ("CREDITS.md", r"\*\*`srs_burnerd\.c`, `burnerd_req\.c` and `burnerd_api\.c` are GPL-3\.0-only\*\*", "GPL-3.0-only of the three ported files"),
+    ("CREDITS.md", r"^Three files of SRS's GPU service `srs-burnerd` \(`srs_burnerd\.c`, `burnerd_req\.c`, `burnerd_api\.c`\) are \*\*GPL-3\.0-only\*\*",
+     "the GPL-3.0-only sentence under the copyright line"),
+    ("README.md", r"^Three files of SRS's GPU service `srs-burnerd` \(`srs_burnerd\.c`, `burnerd_req\.c`, `burnerd_api\.c`\) are \*\*GPL-3\.0-only\*\*",
+     "the GPL-3.0-only sentence of the Licence section"),
+    ("packaging/man/srs-burnerd.8", r"^SRS is Copyright \(C\) 2026 by Eugene Flanagin\. Licensed under GPL-3\.0-or-later, except three files of this\n"
+     r"program \(srs_burnerd\.c, burnerd_req\.c, burnerd_api\.c\), which are GPL-3\.0-only", "COPYRIGHT section: the three GPL-3.0-only files"),
 ]
 # sha256 of the FSF's gpl-3.0.txt (the current text with https links, and the older one with http links)
 GPL3_SHA256 = {
@@ -228,8 +253,15 @@ def scan(rel, text):
         why = next((r for pat, rx, r in ALLOW if fnmatch.fnmatchcase(rel, pat) and re.search(rx, ctx, re.I | re.S)), None)
         shown = " ".join(text[a:b].split())[:150]
         (allowed if why else bad).append((rel, line_no, " ".join(m.group(0).split()), shown, why))
+    # GPL-3.0-only of a file itself: only the three files ported from PenguinBurner's daemon (L71)
+    if rel not in ONLY_FILES:
+        for m in ONLY_ELSEWHERE.finditer(text, 0, end):
+            line_no = text.count("\n", 0, m.start()) + 1
+            bad.append((rel, line_no, "GPL-3.0-only outside srs_burnerd.c, burnerd_req.c and burnerd_api.c", " ".join(m.group(0).split())[:150], None))
     # an SRS header line that names another licence than GPL-3.0-or-later
     for m in OWN_HEADER.finditer(text, 0, end):
+        if rel in ONLY_FILES and re.match(r"GPL-3\.0-only\s+\(this\s+file;", text[m.end():]):
+            continue
         line_no = text.count("\n", 0, m.start()) + 1
         a = text.rfind("\n", 0, m.start()) + 1
         b = text.find("\n", m.end())
@@ -311,6 +343,16 @@ MUTATIONS = [
      _replace("PenguinBurner by jpietek", "PenguinBurner"), "missing"),
     ("PenguinBurner stanza removed from debian/copyright", "packaging/debian/copyright",
      _replace("Copyright: jpietek and the PenguinBurner contributors", "Copyright: 2026 Eugene Flanagin"), "missing"),
+    ("SPDX line of a ported file set to or-later", "srs_burnerd.c",
+     _replace("SPDX-License-Identifier: GPL-3.0-only", "SPDX-License-Identifier: GPL-3.0-or-later"), "missing"),
+    ("copyright line of a ported file set to or-later", "burnerd_api.c",
+     _replace("Licensed under GPL-3.0-only (this file;", "Licensed under GPL-3.0-or-later (this file;"), "missing"),
+    ("GPL-3.0-only claimed by another file", "runenv.c", _append("/* SPDX-License-Identifier: GPL-3.0-only */"), "stale"),
+    ("Arch package without GPL-3.0-only", "packaging/arch/PKGBUILD", _replace("'GPL-3.0-or-later' 'GPL-3.0-only'", "'GPL-3.0-or-later'"), "missing"),
+    ("RPM package without GPL-3.0-only", "packaging/rpm/srs-sysinfo.spec",
+     _replace("GPL-3.0-or-later AND GPL-3.0-only AND", "GPL-3.0-or-later AND"), "missing"),
+    ("ported files' Debian stanza as GPL-3+", "packaging/debian/copyright",
+     _replace("License: GPL-3\nComment: These three files", "License: GPL-3+\nComment: These three files"), "missing"),
 ]
 
 

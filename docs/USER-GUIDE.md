@@ -1804,6 +1804,7 @@ and disclaimer. In the main window: **Menu -> About SRS**, or the first tab of t
 The licence in plain words: SRS is free software; you may use, study, change and share it under the GNU
 General Public License version 3 or any later version (GPL-3.0-or-later), and it comes without any
 warranty. That is the licence from SRS 3.0 on; SRS 2.7 and earlier releases were GPL-2.0-or-later.
+Three files of SRS's GPU service `srs-burnerd` (`srs_burnerd.c`, `burnerd_req.c`, `burnerd_api.c`) are **GPL-3.0-only** - GPL version 3 only, not "or any later version" - because they are ported from PenguinBurner's daemon, whose own label (its `burnerd/Cargo.toml`) says GPL-3.0-only; so the program `srs-burnerd` as a whole can be shared under GPL version 3 only. They can become GPL-3.0-or-later like the rest of SRS if PenguinBurner's author confirms that licence for the daemon.
 The full text is in the file `LICENSE`; the credits for the work of others are in `CREDITS.md`.
 **Help** shows help text and the command-line qualifiers.
 Their buttons: Linux, DNS Names, Lookup (data files), USB Dev, About, Help; the Lookup panel adds
