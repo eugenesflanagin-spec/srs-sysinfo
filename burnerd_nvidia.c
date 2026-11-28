@@ -544,20 +544,39 @@ void bd_nv_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o, const bd_gates *g
             memset(&R, 0, sizeof R);
             R.o = &tmp;
             R.first = 1;   /* (the set-back looks at the other tools no more: it only puts back what SRS changed) */
-            done.n = staged;   /* only what NVML took (a refused step changed nothing) */
-            bn_restore(&after, &before, &gt->limits, &done, &back, skipped, sizeof skipped);
-            for (j = 0; j < back.n; j++) {
-                char w[300];
-                if (lock_step(ctx, d, dv, before.pci, &back.op[j], &R, w, sizeof w)) { bad = 1; snprintf(rwhy, sizeof rwhy, "%s", w); break; }
-            }
+            done.n = staged;   /* only what NVML took (a refused step changed nothing; RTM review L62 left open, see the design note) */
+            if (after_read) {
+                bn_restore(&after, &before, &gt->limits, &done, &back, skipped, sizeof skipped);
+                for (j = 0; j < back.n; j++) {
+                    char w[300];
+                    if (lock_step(ctx, d, dv, before.pci, &back.op[j], &R, w, sizeof w)) { bad = 1; snprintf(rwhy, sizeof rwhy, "%s", w); break; }
+                }
+            } else back.n = 0;
             bd_buf_free(&tmp);
             {
                 bc_card fin = after;
-                char left[300] = "";
-                if (dv && !L.asleep && !R.asleep && !bn_reread(dv, &fin)) nv_mismatch(&back, &fin, &NL, left, sizeof left, NULL, 0);
+                char left[300] = "", taken[400] = "";
+                size_t tl = 0;
+                int fin_read = 0;
+                for (j = 0; j < staged && tl < sizeof taken; j++) {
+                    char t[80];
+                    bn_op_text(&plan.op[j], t, sizeof t);
+                    tl += (size_t)snprintf(taken + tl, sizeof taken - tl, "%s%s", tl ? ", " : "", t);
+                }
+                if (dv && after_read && !L.asleep && !R.asleep && !bn_reread(dv, &fin)) { fin_read = 1; nv_mismatch(&back, &fin, &NL, left, sizeof left, NULL, 0); }
                 /* (3.0 phase 11 triple check: "another program" only where the card read something else than was written) */
                 l = (size_t)snprintf(msg, sizeof msg, "the card did not take the whole change: %s.%s", why, failed == 1 ? " Another program may be changing this card." : "");
-                if (back.n && !bad && !left[0]) ADD(" The earlier values were put back.");
+                if (!after_read) {
+                    /* RTM review M15: the card was found asleep (or cannot be read) part way: SRS writes nothing more to it and
+                       cannot see what it runs, so the steps already taken stay - said, never left out */
+                    if (taken[0])
+                        ADD(" Already taken, and NOT put back: %s. %s Once the card is awake, use Go back to how it was (sysreport-search burner "
+                            "restore start) or Go back to factory settings (burner restore stock); an open tuning session's automatic return "
+                            "tries to put the start values back by itself.", taken,
+                            L.asleep || R.asleep ? "SRS never writes to a card that is asleep (or whose power state cannot be read), and NVML is not "
+                                                   "asked about it (that would wake it)." : "SRS cannot read the card through NVML now, so it cannot tell what to put back.");
+                } else if (back.n && !bad && fin_read && !left[0]) ADD(" The earlier values were put back.");
+                else if (back.n && !bad && !fin_read) ADD(" The earlier values were written back, but the card cannot be read again to check them.");
                 else if (back.n) ADD(" Putting the earlier values back did not fully work: %s%s%s.", rwhy, rwhy[0] && left[0] ? "; " : "", left);
                 if (skipped[0]) ADD(" Not put back, because SRS never writes a value outside its limits: %s.", skipped);
             }

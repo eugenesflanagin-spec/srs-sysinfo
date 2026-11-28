@@ -47,6 +47,7 @@ mark; w gpu_apply_settings '"sclk_offset_mhz":50,"memory_offset_mhz":200'
 errok '"asleep" in d["error"]' "the card goes to sleep after the first write: the second is refused"
 [ "$(sets)" = "nvmlDeviceSetClockOffsets type 2 pstate 0 offset 200" ] && ok "  ... one write only; nothing is written to the sleeping card (not even the set-back)" || bad "  ... NVML calls: $(sets)"
 sed -n '/POST-HOOK wrote/,$p' "$NVLOG" | tail -n +3 | grep -q "^nvmlDevice" && { bad "  ... NVML was asked about the sleeping card afterwards (it would wake it)"; sed -n '/POST-HOOK wrote/,$p' "$NVLOG" | head; } || ok "  ... and NVML is not asked about it again afterwards (the read-back would wake it)"
+js "$TMP/a.json" '"NOT put back" in d["error"] and "memory clock offset" in d["error"]' && ok "  ... the memory offset that stays is named as NOT put back (RTM review M15)" || { bad "  ... the step that stays is not said"; head -c 900 "$TMP/a.json"; echo; }
 printf 'active\n' >"$DRM/card1/device/power/runtime_status"
 
 echo "== M6 l: a GPU reset (or lost events) reported during the change stops the next write"

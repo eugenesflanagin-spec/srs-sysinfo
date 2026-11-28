@@ -1279,6 +1279,9 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     are part of a later fix round.)
   - NVIDIA (untested on real cards): when the service cannot read its own capabilities at its start, it drops
     CAP_SYS_ADMIN anyway and says so (before: an unreadable `/proc/self/task` counted as "no capability", fail open).
+  - NVIDIA (untested on real cards): a change that stops part way because the card is found asleep (or cannot be
+    read) now names the steps already taken and says they were NOT put back (SRS writes nothing to a sleeping card),
+    with the way back; before, the answer did not mention them.
 
 ## 2.7.0 - 2026-11-24
 
