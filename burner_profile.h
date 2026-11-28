@@ -144,6 +144,9 @@ const char *bpf_tux_dir(int i, char *b, size_t n);
    (errno). Nothing in the folder is changed */
 typedef struct { char file[256]; int ok; char why[300]; bpf_profile p; } bpf_tux_item;
 int  bpf_tux_scan(const char *dir, bpf_tux_item *out, int max);
+/* how many .json files the last bpf_tux_scan left out because the folder holds more than max (the first max by name
+   are read; RTM review L76) */
+int  bpf_tux_more(void);
 /* a name for p that no saved profile and none of batch[0..nb) has ("NAME", "NAME 2" .. "NAME 9"): 0 = p->name set;
    1 = imported before (a saved profile has the same origin file; *had = its name); -1 = no free name */
 int  bpf_unique_name(bpf_profile *p, const bpf_profile *batch, int nb, char *had, size_t hn);

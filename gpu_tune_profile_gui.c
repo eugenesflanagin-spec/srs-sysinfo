@@ -835,7 +835,16 @@ static void on_tux(GtkButton *b, gpointer d)
             bpf_values_text(&p, vals, sizeof vals);
             snprintf(line, sizeof line, "%s -> profile \"%s\": %s; tier %s%s%s", it[q].file, p.name, vals, bpf_tier_label(p.tier), p.note[0] ? ". " : "", p.note);
             dpar(box, "Import:", line, 0);
+            if (p.v[BPV_VO] != BPF_NONE && P->st->gpu[g].svc_floor_mv != GTN_NONE && p.v[BPV_VO] < P->st->gpu[g].svc_floor_mv) {   /* (as the CLI: RTM review L76) */
+                snprintf(line, sizeof line, "%+d mV is below SRS's undervolt floor (%+d mV): SRS's GPU service will refuse to apply it.", p.v[BPV_VO], P->st->gpu[g].svc_floor_mv);
+                dpar(box, "Note:", line, 0);
+            }
             in[ni++] = p;
+        }
+        if (bpf_tux_more()) {   /* (RTM review L76) */
+            snprintf(line, sizeof line, "%d more .json file%s in this folder %s not read: SRS reads at most %d (the first by name).", bpf_tux_more(),
+                     bpf_tux_more() == 1 ? "" : "s", bpf_tux_more() == 1 ? "was" : "were", BPF_MAX);
+            dpar(box, "", line, 1);
         }
     }
     if (!any) dpar(box, "", "No Tux Burner folder was found (~/.config/TuxBurner/auto-uv-profiles or ~/.config/PenguinBurner/auto-uv-profiles).", 0);
@@ -848,9 +857,16 @@ static void on_tux(GtkButton *b, gpointer d)
     }
     gtk_widget_set_sensitive(g_object_get_data(G_OBJECT(dl), "ok"), ni > 0);
     if (dlg_run(P, dl) == GTK_RESPONSE_OK && ni) {
-        for (k = 0; k < ni; k++) if (!bpf_save(&in[k], 0, why, sizeof why)) done++;
+        char nw[900] = "";   /* (RTM review L76: which ones could not be written, and why - as the CLI says it) */
+        size_t nl = 0;
+        for (k = 0; k < ni; k++) {
+            if (!bpf_save(&in[k], 0, why, sizeof why)) { done++; continue; }
+            if (nl < sizeof nw - 1) nl += (size_t)snprintf(nw + nl, sizeof nw - nl, " \"%s\": %s.", in[k].name, why);
+        }
+        if (nl >= sizeof nw - 1) snprintf(nw + sizeof nw - 5, 5, "...");
         refresh(P);
-        say(P, done < ni, "Imported %d of %d profile%s. Nothing in Tux Burner's folder and nothing on the card was changed.", done, ni, ni == 1 ? "" : "s");
+        say(P, done < ni, "Imported %d of %d profile%s. Nothing in Tux Burner's folder and nothing on the card was changed.%s%s", done, ni, ni == 1 ? "" : "s",
+            nw[0] ? " Not written:" : "", nw);
     } else say(P, 0, ni ? "Cancelled. Nothing was imported." : "Nothing to import.");
     gtk_widget_destroy(dl);
     g_free(it);

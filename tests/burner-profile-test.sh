@@ -285,6 +285,10 @@ has "$TMP/t2" "imported before" "a second import: imported before, skipped"
 mkdir -p "$TMP/tbd"; cp "$TB/auto-uv-profile-amd-other.json" "$TMP/tbd/"
 S profile import-tux-burner --dir "$TMP/tbd" --yes >"$TMP/t3" 2>&1
 has "$TMP/t3" "Folder $TMP/tbd" "--dir: reads that folder"
+mkdir -p "$TMP/tbm"; for i in $(seq 100 302); do printf '{"profile_id":' >"$TMP/tbm/auto-uv-profile-x$i.json"; done
+S profile import-tux-burner --dir "$TMP/tbm" </dev/null >"$TMP/t4" 2>&1
+grep -q "3 more .json files in this folder were not read: SRS reads at most 200 (the first by name)" "$TMP/t4" && grep -q "auto-uv-profile-x299.json" "$TMP/t4" && ! grep -q "auto-uv-profile-x300.json" "$TMP/t4" \
+    && ok "a folder with 203 files: the first 200 by name are read, and it says that 3 more were not (RTM review L76)" || { bad "tux 203 files"; tail -5 "$TMP/t4"; }
 
 echo "== the start-up profile: choosing it"
 : >"$WLOG"

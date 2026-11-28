@@ -3468,6 +3468,9 @@ static int prof_tux(int argc, char **argv, int yes)
                 printf("      Note: %+d mV is below SRS's undervolt floor (%+d mV): SRS's GPU service will refuse to apply it.\n", p.v[BPV_VO], st->gpu[g].svc_floor_mv);
             in[ni++] = p;
         }
+        if (bpf_tux_more())   /* (RTM review L76) */
+            printf("    %d more .json file%s in this folder %s not read: SRS reads at most %d (the first by name).\n", bpf_tux_more(),
+                   bpf_tux_more() == 1 ? "" : "s", bpf_tux_more() == 1 ? "was" : "were", BPF_MAX);
         free(it);
     }
     {   /* Tux Burner's own limits are not taken over: shown only */

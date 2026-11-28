@@ -1058,28 +1058,50 @@ int bpf_autostart_write(const char *exe, int delay_s, char *why, size_t n)
 
 /* ------------------------------------------------------------------ importing from Tux Burner, shared by the CLI and the window */
 static int cmp_item(const void *a, const void *b) { return strcmp(((const bpf_tux_item *)a)->file, ((const bpf_tux_item *)b)->file); }
+static int cmp_fname(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+static int tux_more;
+
+int bpf_tux_more(void) { return tux_more; }
 
 int bpf_tux_scan(const char *dir, bpf_tux_item *out, int max)
 {
     DIR *d = opendir(dir);
     struct dirent *e;
+    char **names = NULL;
+    size_t nn = 0, cap = 0, i;
     int k = 0;
+    tux_more = 0;
     if (!d) return -1;
-    while ((e = readdir(d)) && k < max) {
-        char path[1200], *t;
+    /* RTM review L76: every name first, sorted, then the first max of them - which files are left out is not readdir's
+       order, and how many is said (bpf_tux_more) */
+    while ((e = readdir(d))) {
         size_t l = strlen(e->d_name);
+        if (l < 6 || e->d_name[0] == '.' || strcmp(e->d_name + l - 5, ".json") || l >= sizeof out->file) continue;
+        if (nn == cap) {
+            char **g = realloc(names, (cap = cap ? cap * 2 : 64) * sizeof *names);
+            if (!g) break;
+            names = g;
+        }
+        if (!(names[nn] = strdup(e->d_name))) break;
+        nn++;
+    }
+    closedir(d);
+    if (nn) qsort(names, nn, sizeof *names, cmp_fname);
+    for (i = 0; i < nn; i++) {
+        char path[1200], *t;
         bpf_tux_item *it = &out[k];
-        if (l < 6 || e->d_name[0] == '.' || strcmp(e->d_name + l - 5, ".json") || l >= sizeof it->file) continue;
+        if (k >= max) { tux_more++; free(names[i]); continue; }
         memset(it, 0, sizeof *it);
-        snprintf(it->file, sizeof it->file, "%s", e->d_name);
-        snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
-        if (!(t = bpf_slurp(path, BPF_MAX_FILE, NULL))) { snprintf(it->why, sizeof it->why, "cannot be read"); k++; continue; }
+        snprintf(it->file, sizeof it->file, "%s", names[i]);
+        snprintf(path, sizeof path, "%s/%s", dir, names[i]);
+        free(names[i]);
+        k++;
+        if (!(t = bpf_slurp(path, BPF_MAX_FILE, NULL))) { snprintf(it->why, sizeof it->why, "cannot be read"); continue; }
         it->ok = bpf_from_tux(t, &it->p, it->why, sizeof it->why) == 0;
         free(t);
         if (it->ok) snprintf(it->p.origin, sizeof it->p.origin, "%s", path);
-        k++;
     }
-    closedir(d);
+    free(names);
     qsort(out, (size_t)k, sizeof *out, cmp_item);
     return k;
 }
