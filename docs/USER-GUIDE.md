@@ -4287,7 +4287,7 @@ The rules (the first is kept by SRS's window and command line, the rest by the s
   with what to do) and the service's log lists what was written and set back; `burner startup run` then exits 1.
   Choosing **Use at start-up...** again shows first why it was turned off. A reset later in a boot in which the
   profile was applied still turns it off when it was chosen again in that boot (a rename, Stop using / Use at
-  start-up). Only resets the kernel reports, and the service sees, count: a screen
+  start-up), also after a restart of the service in that boot (not after a restart of the PC). Only resets the kernel reports, and the service sees, count: a screen
   that froze without such a report and was ended with a normal shutdown does **not** turn it off.
 - **While it is on**, the service must be able to note in its own folder that it changes a card (that note is how a
   freeze is found at the next start). If it cannot (a full or read-only disk), it refuses every change except *Go

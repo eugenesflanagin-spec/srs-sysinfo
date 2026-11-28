@@ -600,6 +600,18 @@ grep -q "^applied_boot = 0123abcd-0000-4000-8000-0000000000$nb$" "$STATE/boot-pr
 sleep 0.5; reset_ev "$PCI"
 waitstate off && ok "  ... a GPU reset later in that boot: TURNED OFF (before: the guard was blind for the rest of the boot)" || { bad "L78: the reset did not turn it off"; cat "$STATE/boot-profile"; }
 sleep 0.5
+S startup on "uv again" --yes >/dev/null 2>&1
+newboot; S startup run --delay 0 >"$TMP/l78b" 2>&1
+grep -q "^burner startup run: applied" "$TMP/l78b" || { bad "L78 restart: the apply"; cat "$TMP/l78b"; }
+grep -q "^boot = 0123abcd-0000-4000-8000-0000000000$nb$" "$STATE/applied-card" && [ "$(stat -c %a "$STATE/applied-card")" = 600 ] \
+    && ok "the start-up apply notes the card in the state folder (applied-card, 0600, with this boot's id)" || { bad "L78 note file"; ls -l "$STATE"; cat "$STATE/applied-card"; }
+S startup off >/dev/null 2>&1
+svc_stop; : >"$UEV"; svc_start   # a restart of the service in the same boot, after the record was cleared
+S startup on "uv again" --yes >/dev/null 2>&1
+grep -q "^applied_boot = 0123abcd-0000-4000-8000-0000000000$nb$" "$STATE/boot-profile" && ok "  ... cleared, the service restarted in that boot, chosen again: the guard still knows the apply" || { bad "L78 after a restart"; cat "$STATE/boot-profile"; }
+sleep 0.5; reset_ev "$PCI"
+waitstate off && ok "  ... and a GPU reset then turns it off (the owner's call 2026-11-28: kept across a restart of the service)" || { bad "L78: reset after a restart"; cat "$STATE/boot-profile"; }
+sleep 0.5
 S startup on "uv again" </dev/null >"$TMP/g4" 2>&1
 has "$TMP/g4" "TURNED the start-up profile \"uv again\" OFF: the kernel reported a reset" "turning it on again shows first why the service turned it off"
 S startup on "uv again" --yes >/dev/null 2>&1

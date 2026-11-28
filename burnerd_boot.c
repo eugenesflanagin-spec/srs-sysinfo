@@ -35,6 +35,7 @@
 
 #define REC_NAME "boot-profile"
 #define TUNED_NAME "tuned"
+#define APPLIED_NAME "applied-card"   /* RTM review L78: the card a start-up apply wrote to in this boot (bound to the boot id) */
 
 typedef struct {
     int have;
@@ -71,17 +72,45 @@ static int unclean_seen;            /* this start found an earlier boot without 
 static struct {                     /* RTM review L78: the card a start-up apply wrote to in this boot. It outlives the record
                                        (a rename, Stop using / Use at start-up again clear and choose it anew while the card
                                        still runs the applied values), so a GPU reset later in this boot still turns the
-                                       start-up profile off. In memory only: a restart of the service after the record was
-                                       cleared loses it (bb_load takes it from a record that still has it) */
+                                       start-up profile off. Kept in the state folder too ("applied-card", with the boot id:
+                                       the owner's call of 2026-11-28 - a restart of the service in this boot keeps it, the
+                                       next boot does not use it) */
     char boot[64], pci[16];
     unsigned vid, did, svid, sdid;
 } applied_card;
 
+static void blog(int prio, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static int boot_word(const char *s);
+
 static void applied_note(const bb_rec *r, const char *boot)   /* under blk */
 {
+    char t[200];
     snprintf(applied_card.boot, sizeof applied_card.boot, "%s", boot);
     snprintf(applied_card.pci, sizeof applied_card.pci, "%s", r->pci);
     applied_card.vid = r->vid; applied_card.did = r->did; applied_card.svid = r->svid; applied_card.sdid = r->sdid;
+    snprintf(t, sizeof t, "boot = %s\npci = %s\nids = %04x %04x %04x %04x\n", boot, r->pci, r->vid & 0xffff, r->did & 0xffff, r->svid & 0xffff,
+             r->sdid & 0xffff);
+    if (bs_state_put(APPLIED_NAME, t))
+        blog(4, "the note that a start-up apply wrote to the card in this boot could not be written to the state folder: a restart of the "
+                "service in this boot would forget it");
+}
+
+/* under blk, at the service's start: this boot's note (another boot's, or one not well formed, is removed) */
+static void applied_load(const char *boot)
+{
+    char buf[400], why[300], pci[16] = "", tb[64] = "", *line, *save = NULL;
+    unsigned ids[4];
+    int have_ids = 0, g = bs_state_get(APPLIED_NAME, buf, sizeof buf, why, sizeof why);
+    if (g <= 0) { if (g < 0) { blog(3, "%s; it is removed", why); bs_state_drop(APPLIED_NAME); } return; }
+    for (line = strtok_r(buf, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        if (!strncmp(line, "boot = ", 7) && boot_word(line + 7)) snprintf(tb, sizeof tb, "%s", line + 7);
+        else if (!strncmp(line, "pci = ", 6) && bc_pci_ok(line + 6)) snprintf(pci, sizeof pci, "%s", line + 6);
+        else if (!strncmp(line, "ids = ", 6) && strlen(line + 6) == 19 && sscanf(line + 6, "%4x %4x %4x %4x", &ids[0], &ids[1], &ids[2], &ids[3]) == 4) have_ids = 1;
+    }
+    if (!tb[0] || !pci[0] || !have_ids || strcmp(tb, boot)) { bs_state_drop(APPLIED_NAME); return; }   /* (another boot's: not used) */
+    snprintf(applied_card.boot, sizeof applied_card.boot, "%s", tb);
+    snprintf(applied_card.pci, sizeof applied_card.pci, "%s", pci);
+    applied_card.vid = ids[0]; applied_card.did = ids[1]; applied_card.svid = ids[2]; applied_card.sdid = ids[3];
 }
 
 static void blog(int prio, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
@@ -312,6 +341,7 @@ void bb_load(void)
             }
         }
     }
+    applied_load(boot);   /* (RTM review L78) */
     /* 2. the start-up profile */
     g = bs_state_get(REC_NAME, buf, sizeof buf, why, sizeof why);
     if (g < 0 || (g > 0 && rec_parse(buf, &R, why, sizeof why))) {
@@ -418,6 +448,8 @@ int bb_remove(void)
     pthread_mutex_lock(&blk);
     bs_state_drop(REC_NAME);
     bs_state_drop(TUNED_NAME);
+    bs_state_drop(APPLIED_NAME);
+    memset(&applied_card, 0, sizeof applied_card);
     memset(&R, 0, sizeof R);
     pthread_mutex_unlock(&blk);
     return 0;
