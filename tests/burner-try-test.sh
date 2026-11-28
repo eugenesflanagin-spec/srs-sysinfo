@@ -932,6 +932,24 @@ EOF
         svc_stop
     else echo "  skip  the killed-window run (BURNERD_TEST_BIN and FAKE_SYSFS_SO not given)"; fi
 
+    # RTM review L60 / L43: a page's test script runs only with an ABSOLUTE made-up root (a relative one is ignored by the
+    # card readers, so the page would read the real card). A relative root: no script of any page runs (no log is made)
+    printf 'dump\nquit\n' >"$TMP/script-rel"
+    rm -f "$TMP"/rel-*.log
+    ( cd "$TMP" && env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_SYSFS_ROOT=root \
+        SRS_TEST_BURNER_SCRIPT="$TMP/script-rel" SRS_TEST_BURNER_LOG="$TMP/rel-try.log" SRS_TEST_SEARCH_SCRIPT="$TMP/script-rel" SRS_TEST_SEARCH_LOG="$TMP/rel-search.log" \
+        SRS_TEST_PROFILE_SCRIPT="$TMP/script-rel" SRS_TEST_PROFILE_LOG="$TMP/rel-prof.log" SRS_TEST_LIVE_SCRIPT="$TMP/script-rel" SRS_TEST_LIVE_LOG="$TMP/rel-live.log" \
+        timeout 12 "$GUI" --gui-new --gui-open=gputune >"$TMP/gui-rel.out" 2>&1 )
+    [ -z "$(command ls "$TMP"/rel-*.log 2>/dev/null)" ] && ok "L60 / L43: a relative SRS_TEST_SYSFS_ROOT - no test script of Try a setting, the searches, Profiles or the live strip ran" ||
+        bad "L60: a test script ran with a relative root: $(command ls "$TMP"/rel-*.log)"
+    rm -f "$TMP"/rel-*.log
+    ( cd "$TMP" && env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_BURNERD_SOCKET=bd.sock \
+        SRS_TEST_BURNER_SCRIPT="$TMP/script-rel" SRS_TEST_BURNER_LOG="$TMP/rel-try.log" SRS_TEST_SEARCH_SCRIPT="$TMP/script-rel" SRS_TEST_SEARCH_LOG="$TMP/rel-search.log" \
+        SRS_TEST_PROFILE_SCRIPT="$TMP/script-rel" SRS_TEST_PROFILE_LOG="$TMP/rel-prof.log" \
+        timeout 12 "$GUI" --gui-new --gui-open=gputune >"$TMP/gui-rel2.out" 2>&1 )
+    [ -z "$(command ls "$TMP"/rel-*.log 2>/dev/null)" ] && ok "  ... and a relative service socket: no script of a page that talks to the service ran" ||
+        bad "L43: a test script ran with a relative socket: $(command ls "$TMP"/rel-*.log)"
+
     # inside a made-up Flatpak sandbox (the VM / sandbox notice): the page shows the card, says why nothing can be changed,
     # names the GPU service as out of reach, and sends nothing
     fake tuning || exit 1

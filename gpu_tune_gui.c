@@ -31,12 +31,14 @@
 #include "burner_profile.h"
 #include "burner_warn.h"
 #include "gpu_tune.h"
+#include "gpu_tune_gui_dlg.h"
 #include "gpu_tune_run.h"
 #include "runenv.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 enum { R_VO, R_SCLK, R_MCLK, R_POWER, R_N };
 #define LIM_HINT "Changing a limit needs the administrator password and a strong warning: pkexec /usr/lib/srs/srs-burnerd --set-limit " \
@@ -1927,8 +1929,8 @@ static void script_start(bgui *G)
 {
     const char *s = getenv("SRS_TEST_BURNER_SCRIPT"), *lg = getenv("SRS_TEST_BURNER_LOG"), *t = getenv("SRS_TESTING");
     char *txt = NULL;
-    /* only in a test: never with the real /sys or the real service socket */
-    if (!s || !lg || !t || strcmp(t, "1") || !getenv("SRS_TEST_SYSFS_ROOT") || !getenv("SRS_BURNERD_SOCKET")) return;
+    /* only in a test: never with the real /sys or the real service socket (RTM review L60: an absolute made-up root) */
+    if (!s || !lg || !t || strcmp(t, "1") || !gtd_test_hooks_ok(1)) return;
     if (!g_file_get_contents(s, &txt, NULL, NULL) || !(g_tlog = fopen(lg, "w"))) { g_free(txt); return; }
     g_tscript = g_strsplit(txt, "\n", -1);
     g_free(txt);

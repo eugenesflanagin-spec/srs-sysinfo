@@ -30,6 +30,7 @@
 #include "gpu_tune_gui.h"
 #include "burner_search.h"
 #include "gpu_tune.h"
+#include "gpu_tune_gui_dlg.h"
 #include "gpu_tune_run.h"
 #include "runenv.h"
 
@@ -815,18 +816,11 @@ static gboolean on_draw(GtkWidget *w, cairo_t *cr, gpointer d)
 }
 
 /* ------------------------------------------------------------------ dialogs */
+/* (RTM review M7 / M14: gtd_run - a dialog destroyed with its window answers Cancel and is not touched again) */
 static int dlg_run(sgui *S, GtkWidget *d)
 {
-    int r;
-    GtkWidget *c = g_object_get_data(G_OBJECT(d), "cancel");
-    gtk_widget_show_all(d);
-    if (c) gtk_widget_grab_focus(c);
-    g_sdlg = d;
-    S->hold++;
-    r = gtk_dialog_run(GTK_DIALOG(d));
-    S->hold--;
-    g_sdlg = NULL;
-    gtk_widget_destroy(d);
+    int r = gtd_run(&d, &S->hold, &g_sdlg);
+    gtd_end(&d);
     return S->dead ? GTK_RESPONSE_CANCEL : r;
 }
 static GtkWidget *dlg_new(sgui *S, const char *title, const char *ok, GtkWidget **box)
@@ -910,16 +904,11 @@ static void pause_ask(sgui *S)
     g_signal_connect(e, "changed", G_CALLBACK(pause_typed), dl);
     gtk_widget_set_sensitive(gtk_dialog_get_widget_for_response(GTK_DIALOG(dl), GTK_RESPONSE_OK), FALSE);
     S->pause_open = 1;
-    gtk_widget_show_all(dl);
-    g_sdlg = dl;
-    S->hold++;
-    gtk_widget_grab_focus(g_object_get_data(G_OBJECT(dl), "cancel"));
-    r = gtk_dialog_run(GTK_DIALOG(dl));
-    snprintf(typed, sizeof typed, "%s", gtk_entry_get_text(GTK_ENTRY(e)));
-    S->hold--;
-    g_sdlg = NULL;
-    gtk_widget_destroy(dl);
-    if (S->dead) return;
+    typed[0] = 0;
+    r = gtd_run(&dl, &S->hold, &g_sdlg);   /* (M7 / M14: the dialog destroyed with its window - dl is NULL, Cancel) */
+    if (dl) snprintf(typed, sizeof typed, "%s", gtk_entry_get_text(GTK_ENTRY(e)));
+    gtd_end(&dl);
+    if (S->dead) { if (g_slog) { fprintf(g_slog, "pause: closed with the window, nothing sent\n"); fflush(g_slog); } return; }
     S->pause_open = 0;
     /* 3.0 phase 8 triple check: "sent" - the search decides (the first confirmation stands; a decline it has not read yet
        wins), and its own pause_end event then sets the page's line */
@@ -1172,6 +1161,13 @@ static gboolean script_tick(gpointer d)
     else if (!strcmp(cmd, "wait-step")) g_swait = 2;
     else if (!strcmp(cmd, "wait-follow")) { g_swait = 4; g_swait_n = 0; }
     else if (!strcmp(cmd, "shot")) shot(g_sdlg ? g_sdlg : gtk_widget_get_toplevel(S->page), a1);
+    else if (!strcmp(cmd, "destroy-window")) {   /* (M7 / M14) the main window goes (as the tray's Quit SRS does it) while a dialog may be up */
+        GtkWidget *t = gtk_widget_get_toplevel(S->page);
+        fprintf(g_slog, "destroy-window: the window goes\n");
+        fflush(g_slog);
+        if (GTK_IS_WINDOW(t)) gtk_widget_destroy(t);
+        return G_SOURCE_REMOVE;
+    }
     else if (!strcmp(cmd, "quit")) { fprintf(g_slog, "script: quit\n"); fflush(g_slog); exit(0); }
     else fprintf(g_slog, "script: unknown command %s\n", cmd);
     fflush(g_slog);
@@ -1182,7 +1178,7 @@ static void script_start(sgui *S)
 {
     const char *s = getenv("SRS_TEST_SEARCH_SCRIPT"), *lg = getenv("SRS_TEST_SEARCH_LOG"), *t = getenv("SRS_TESTING");
     char *txt = NULL;
-    if (!s || !lg || !t || strcmp(t, "1") || !getenv("SRS_TEST_SYSFS_ROOT") || !getenv("SRS_BURNERD_SOCKET")) return;
+    if (!s || !lg || !t || strcmp(t, "1") || !gtd_test_hooks_ok(1)) return;   /* (RTM review L60 / L43: a made-up /sys, not the real socket) */
     if (!g_file_get_contents(s, &txt, NULL, NULL) || !(g_slog = fopen(lg, "w"))) { g_free(txt); return; }
     g_sscript = g_strsplit(txt, "\n", -1);
     g_free(txt);

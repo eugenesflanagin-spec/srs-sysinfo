@@ -308,6 +308,31 @@ if command -v strace >/dev/null; then
     else ok "  ... the whole window (strace) opened none of its hwmon, pp_od_clk_voltage, gpu_metrics or gpu_od files"; fi
 else echo "  skip  the asleep card under strace (no strace)"; fi
 
+# gone KIND TAG WHAT EXPECT: (RTM review M7 / M14) the main window destroyed under a dialog (as the tray's Quit SRS does it):
+# the run ends by itself (exit 0), the log says EXPECT. Freed memory is filled (MALLOC_PERTURB_) and a GLib critical aborts
+# (G_DEBUG=fatal-criticals), so a touch of the freed dialog, its fields or the freed page shows (GSETTINGS_BACKEND=memory:
+# the file chooser keeps its own settings, and the private bus has no dconf)
+gone() {
+    local var=SRS_TEST_BURNER kind=$1 tag=$2 rc
+    [ "$kind" = live ] && var=SRS_TEST_LIVE
+    [ "$kind" = prof ] && var=SRS_TEST_PROFILE
+    leakcheck "before the window ($tag)"
+    env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d G_DEBUG=fatal-criticals MALLOC_PERTURB_=165 GSETTINGS_BACKEND=memory "${var}_SCRIPT=$TMP/script-$tag" "${var}_LOG=$TMP/gui-$tag.log" \
+        timeout 60 nice -n 19 ${GUIWRAP:-} "$GUI" --gui-new --gui-open=gputune >"$TMP/gui-$tag.out" 2>&1; rc=$?
+    grep -q "^destroy-window: the window goes" "$TMP/gui-$tag.log" && grep -qF -- "$4" "$TMP/gui-$tag.log" && [ $rc = 0 ] && ok "$3" ||
+        { bad "$3 (exit $rc)"; tail -5 "$TMP/gui-$tag.log" | sed 's/^/        /'; tail -5 "$TMP/gui-$tag.out" | sed 's/^/        /'; }
+    srs_glib_check "$TMP/gui-$tag.out" "$tag (G_DEBUG=fatal-criticals)" || fail=1
+    leakcheck "after the window ($tag)"
+}
+echo "== RTM review M7 / M14: the window goes away under the live strip's dialogs - Cancel, nothing touched afterwards"
+mkcard; start
+printf '%s\n' open "click keep" wait-dialog dialog destroy-window >"$TMP/script-gonekeep"
+gone live gonekeep "Keep these samples as...: the window destroyed under the dialog - nothing kept, no crash" "keep: closed with the window, nothing kept"
+printf '%s\n' open "click csv" wait-dialog dialog destroy-window >"$TMP/script-gonecsv"
+gone live gonecsv "Export CSV...: the file chooser goes with the window - nothing exported, no crash" "csv: closed with the window, nothing exported"
+[ -z "$(command ls "$HOME"/srs-live-*.csv 2>/dev/null)" ] && ok "  ... no CSV file was made" || bad "a CSV appeared: $(command ls "$HOME"/srs-live-*.csv)"
+grep -q "^dialog: Export the live values as CSV" "$TMP/gui-gonecsv.log" && ok "  ... (the file chooser was up when the window went)" || bad "no file chooser: $(cat "$TMP/gui-gonecsv.log")"
+
 echo "== Profiles: Launch options... (it only shows the text)"
 mkcard; start
 nice -n 19 "$SRS" burner profile save 'Game 1' --voltage-offset -50 --yes </dev/null >"$TMP/ps" 2>&1 || { bad "profile save"; cat "$TMP/ps"; }
