@@ -17,6 +17,9 @@
  * card's own behaviour under whatever load it had: compare two sets taken under the same load (for example before and
  * after an undervolt).
  *
+ * A card that cannot be read for a moment (a GPU reset, a re-enumeration) is said so and read again on the next ticks,
+ * at the same pace; the strip does not give it up (RTM review L61).
+ *
  * Tests (tests/burner-comfort-gui-test.sh): SRS_TEST_LIVE_SCRIPT=FILE drives it and SRS_TEST_LIVE_LOG=FILE gets what it
  * shows; only with SRS_TESTING=1 and a made-up /sys (an absolute SRS_TEST_SYSFS_ROOT: gpu_tune_gui_dlg.h).
  *
@@ -46,6 +49,7 @@ typedef struct {
     struct timespec t0;
     int filling, dead;
     int hold;                       /* dialogs running now: the strip's memory is kept until they are closed (M7 / M14) */
+    int unread;                     /* the card at pci could not be read the last time (L61: tried again, not given up) */
     long long last_ms;              /* when the card was last read (monotonic ms; 0 = not yet) */
     int gap_ms;                     /* > 0: the card may sleep, readings this far apart (bl_sleep_gap_ms) */
 } lgui;
@@ -75,6 +79,7 @@ static void now_text(lgui *L, const bl_sample *s)
     size_t o = 0;
 #define ADD(...) do { if (o < sizeof t) o += (size_t)snprintf(t + o, sizeof t - o, __VA_ARGS__); } while (0)
     if (!L->pci[0]) ADD("Now: no graphics card");
+    else if (L->unread) ADD("Now: the card cannot be read at the moment (PCI %s) - SRS tries again", L->pci);
     else if (s->asleep) ADD("Now: the card is asleep (powered down to save energy) - not read, not woken");
     else if (L->gap_ms && s->t_s < 0) ADD("Now: paused so the card can sleep (no screen on it): read once every %.0f s", L->gap_ms / 1000.0);
     else {
@@ -113,7 +118,13 @@ static void take(lgui *L)
     }
     L->last_ms = now_ms;
     s.t_s = (double)(n.tv_sec - L->t0.tv_sec) + (n.tv_nsec - L->t0.tv_nsec) / 1e9;
-    if (bl_read(gtune_test_root(), L->pci, &s)) { L->pci[0] = 0; memset(&s, 0, sizeof s); now_text(L, &s); return; }
+    if (bl_read(gtune_test_root(), L->pci, &s)) {   /* (L61: the card is kept and read again on the next ticks) */
+        L->unread = 1;
+        memset(&s, 0, sizeof s);
+        now_text(L, &s);
+        return;
+    }
+    L->unread = 0;
     now_text(L, &s);
     if (s.asleep) return;
     if (L->ns < BL_MAXS) L->s[L->ns++] = s;

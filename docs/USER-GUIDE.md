@@ -4456,7 +4456,9 @@ file. None of it changes the card.
   *Now: paused so the card can sleep (no screen on it): read once every N s* in between; once it sleeps it is not
   read at all. Nothing is read while the tab is not on screen, or while the window is minimised where the desktop
   tells programs so (X11 does; Wayland does not tell a program that it is minimised). A reading that a sensor
-  cannot mean (a broken value) is not shown.
+  cannot mean (a broken value) is not shown. A card that cannot be read for a moment (for example during a GPU reset)
+  shows *Now: the card cannot be read at the moment (PCI ...) - SRS tries again*; the strip keeps trying at the same
+  pace and shows the values again once the card answers.
 - **Limited by** is what the card's firmware reports in its metrics file: **power** (a power limit), **current**,
   **temperature** (also a hot power stage), **other** (the firmware's own reasons), or **nothing holds it back**.
   When the card does not report it (no metrics file, a layout SRS does not know, one without that field, or one

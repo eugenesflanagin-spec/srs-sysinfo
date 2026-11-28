@@ -308,6 +308,24 @@ if command -v strace >/dev/null; then
     else ok "  ... the whole window (strace) opened none of its hwmon, pp_od_clk_voltage, gpu_metrics or gpu_od files"; fi
 else echo "  skip  the asleep card under strace (no strace)"; fi
 
+echo "== RTM review L61: a card the strip cannot read for a moment is said so and read again (not given up)"
+mkcard; start
+rm -f "$TMP/l61-gone" "$TMP/l61-back"
+printf '%s\n' sample dump "wait-file $TMP/l61-gone" sample dump "wait-file $TMP/l61-back" sample dump quit >"$TMP/script-l61"
+(   # the card "drops off" (its PCI address is not found) after the first dump and is back after the second
+    for i in $(seq 1 900); do
+        c=$(grep -c '^now:' "$TMP/gui-l61.log" 2>/dev/null)
+        if [ "${c:-0}" -ge 1 ] && [ ! -e "$TMP/l61-gone" ]; then sed -i 's/^PCI_SLOT_NAME=.*/PCI_SLOT_NAME=0000:09:00.0/' "$D0/uevent"; : >"$TMP/l61-gone"; fi
+        if [ "${c:-0}" -ge 2 ] && [ ! -e "$TMP/l61-back" ]; then sed -i 's/^PCI_SLOT_NAME=.*/PCI_SLOT_NAME=0000:03:00.0/' "$D0/uevent"; : >"$TMP/l61-back"; break; fi
+        sleep 0.1
+    done ) & CPID=$!
+gui live l61
+kill "$CPID" 2>/dev/null; wait "$CPID" 2>/dev/null
+dumpn "$TMP/gui-l61.log" 1 >"$TMP/l1"; dumpn "$TMP/gui-l61.log" 2 >"$TMP/l2"; dumpn "$TMP/gui-l61.log" 3 >"$TMP/l3"
+grep -qE "^now: Now:  [0-9]+ MHz" "$TMP/l1" && ok "the strip reads the card" || { bad "l61 first reading"; cat "$TMP/l1"; }
+has "$TMP/l2" "now: Now: the card cannot be read at the moment (PCI 0000:03:00.0) - SRS tries again" "the card not found at its PCI address: said so, not \"no graphics card\""
+grep -qE "^now: Now:  [0-9]+ MHz" "$TMP/l3" && ok "  ... and read again once it is back (the strip did not give it up)" || { bad "l61: not read again"; cat "$TMP/l3"; }
+
 # gone KIND TAG WHAT EXPECT: (RTM review M7 / M14) the main window destroyed under a dialog (as the tray's Quit SRS does it):
 # the run ends by itself (exit 0), the log says EXPECT. Freed memory is filled (MALLOC_PERTURB_) and a GLib critical aborts
 # (G_DEBUG=fatal-criticals), so a touch of the freed dialog, its fields or the freed page shows (GSETTINGS_BACKEND=memory:
