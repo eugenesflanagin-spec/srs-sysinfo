@@ -2285,7 +2285,9 @@ Runs the same tests (matrix multiply FP32 / FP16 / FP64 with SRS's own kernel an
 library - hipBLAS, cuBLAS, CLBlast -, FP32 / FP64 multiply-add chain, video memory copy, upload,
 download, kernel launch round trip) through every chosen back end that is installed, on the same
 GPU, and prints one table: `*` = fastest in the row, (N%) = that column compared with Vulkan.
-CUDA that is really ZLUDA is labelled "CUDA (ZLUDA)"; every OpenCL driver is its own column; a
+CUDA that is really ZLUDA is labelled "CUDA (ZLUDA)" (3.0: on a PC without an NVIDIA graphics card only
+ZLUDA's `libcuda` / `libnvrtc` / `libcublas` are ever loaded, never NVIDIA's own; the same in `gpu-burn`, also
+for `--list` and the automatic back end choice); every OpenCL driver is its own column; a
 back end that is not installed shows "not installed" and a hint. It **asks first**; `--yes`
 (`-y`) starts at once; without a terminal and without `--yes` it does not start (exit code 2).
 HIP, CUDA and OpenCL start their runtimes only after that. Ctrl+C stops it. CUDA runs SRS's
@@ -2746,7 +2748,8 @@ Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DD
 | `SRS_DATA_DIR` | Folder holding `power-zip-rates.tsv` for the offline US ZIP price lookup (default: next to the program, then `/usr/share/srs-sysinfo`) |
 | `SRS_DOC_DIR` | Folder holding `SRS-User-Guide.pdf` / `html/` for `guide`, F1 and the Guide button (default `/usr/share/doc/srs-sysinfo`) |
 | `SRS_VULKAN_LIB` | GPU Benchmarks: open this file instead of `libvulkan.so.1` (a name that does not exist = "not installed"; for tests) |
-| `SRS_HIP_LIB`, `SRS_CUDA_LIB`, `SRS_OPENCL_LIB` | GPU Burnin and the GPU Compute comparison: open this file instead of the ROCm / HIP, CUDA or OpenCL library (a name that does not exist = "not installed"; for tests) |
+| `SRS_HIP_LIB`, `SRS_CUDA_LIB`, `SRS_OPENCL_LIB` | GPU Burnin and the GPU Compute comparison: open this file instead of the ROCm / HIP, CUDA or OpenCL library (a name that does not exist = "not installed"; for tests). A CUDA library named here is loaded as named, also on a PC without an NVIDIA card |
+| `SRS_TEST_CUDA_DIRS` | Tests only (with `SRS_TESTING=1`): the only folders in which the CUDA back end looks for `libcuda` / `libnvrtc` / `libcublas` (colon-separated), with `SRS_PCI_SYSFS` as the PCI device list that says whether the PC has an NVIDIA card (3.0) |
 | `SRS_HIP_RTC`, `SRS_CUDA_RTC`, `SRS_HIP_BLAS`, `SRS_CUDA_BLAS`, `SRS_CLBLAST_LIB` | Same, for the runtime compiler (hipRTC / NVRTC), the GEMM library (hipBLAS / cuBLAS) and CLBlast (for tests: `tests/gpu-stub-test.sh` runs against a fake runtime) |
 | `SRS_CTK_DRY_RUN=1` | `cuda-toolkit --install` and the GUI's toolkit install show what they would run and run nothing (for tests) |
 | `SRS_CTK_TOOL_DIRS` | Only together with `SRS_CTK_DRY_RUN=1`: look for the package manager, `sudo` and `pkexec` in these folders (colon-separated) instead of `/usr/bin`, `/usr/sbin`, `/bin`, `/sbin` (for tests: fake tools that are never run). Ignored otherwise |

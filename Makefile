@@ -226,7 +226,7 @@ fuzz-burnerd: tests/burnerd_fuzz.c $(BURNERDLIB) $(BURNERDHDR) $(SEARCHLIB) $(SE
 # 2.4: also the pages fed by made-up data (Memory Timings, the root-cache pages), Update hardware lists from file://
 # URLs (no network) and srs-root's --acpi-eval input checks; none of them needs root, a GPU runtime or the network.
 BENCHTESTS := tests/bench-test.sh tests/bench-os-test.sh tests/bench-compute-test.sh tests/bench-work-test.sh tests/bench-net-test.sh \
-              tests/bench-gpu-test.sh tests/gpu-stub-test.sh tests/gpu-burn-json-test.sh tests/gpucompare-child-test.sh tests/cuda-toolkit-test.sh \
+              tests/bench-gpu-test.sh tests/gpu-stub-test.sh tests/gpu-burn-json-test.sh tests/gpucompare-child-test.sh tests/cuda-toolkit-test.sh tests/cuda-libs-test.sh \
               tests/mem-timings-test.sh tests/pm-cpu-test.sh tests/lists-test.sh tests/root-pages-test.sh tests/srs-root-args-test.sh \
               tests/gpu-top-test.sh tests/gpu-tune-test.sh tests/burner-try-test.sh tests/autostart-test.sh tests/perf-tray-test.sh tests/perf-view-test.sh tests/ir-test.sh tests/all-threads-only-test.sh tests/bench-lock-test.sh tests/runenv-test.sh
 # no test may reach the real GPU service socket (GPU Tuning reads srs-burnerd's): every test gets a socket path that does

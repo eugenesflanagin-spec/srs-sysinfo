@@ -1962,6 +1962,18 @@ what was tried; in short, not tried on real hardware so far:
   "install ROCm"); the others still run.
 - If your CUDA library is really ZLUDA (CUDA calls translated to an AMD GPU), the column is
   labelled "CUDA (ZLUDA)".
+- **Which CUDA libraries SRS loads (3.0).** The CUDA back end uses three libraries: the driver
+  library `libcuda`, the runtime compiler `libnvrtc` (only a fallback) and the matrix library
+  `libcublas`. On a PC **without an NVIDIA graphics card** SRS never loads NVIDIA's own copies of
+  them (they can be installed next to ZLUDA, for example by `nvidia-utils` or the CUDA toolkit): it
+  first finds the file each name stands for and loads it, by its full path, only when it is
+  ZLUDA's. NVIDIA's are then simply not used: CUDA shows "not loaded - NVIDIA's CUDA driver library
+  ... is installed, but this PC has no NVIDIA graphics card", or, when only NVIDIA's NVRTC or
+  cuBLAS is in the way, that row says "no NVRTC" / "not available". Opening GPU Burnin or the GPU
+  Compute comparison only **looks** for the files; ZLUDA's `libcuda` is loaded when CUDA is used
+  (the device list after your Yes, a run, `gpu-burn --list`). With an NVIDIA card in the PC the
+  libraries load as before. (This rule was tested with made-up libraries and a made-up PCI list;
+  on a real NVIDIA PC it was not checked.)
 - Every OpenCL driver is its own column, for example "OpenCL (ROCm)" and "OpenCL (Rusticl)" on the
   same GPU; CPU drivers (PoCL) are marked CPU.
 - Speeds are only comparable between alike SRS builds and the same GPU driver / runtime versions.
@@ -3005,7 +3017,8 @@ is cut into short pieces, a GPU that fails ends its column cleanly, Stop ends th
 this benchmark never changes clocks, voltages or fans. The result is saved to
 `~/.cache/srs/bench-gpucompare.txt` and added to the [Benchmark History](#910-benchmark-history).
 HIP, CUDA on NVIDIA and OpenCL were not run on real hardware by the author (CUDA through ZLUDA was,
-on one card) - see the note at the start of this chapter.
+on one card) - see the note at the start of this chapter. Which CUDA libraries SRS loads, and when,
+is under "Things to know about the GPU tests" at the start of this chapter (3.0: on a PC without an NVIDIA card only ZLUDA's).
 
 ### 9.20 The NVIDIA CUDA toolkit (optional)
 
@@ -3020,7 +3033,8 @@ installing it can break or remove ZLUDA.
 
 **When SRS asks.** The first time you press **Run** in GPU Burnin (back end CUDA) or the GPU
 Compute comparison (CUDA ticked) - and only when it matters: there is an NVIDIA card or a CUDA
-library (also ZLUDA) and NVRTC is not installed. The question explains the above, shows what was
+library (also ZLUDA) and NVRTC is not installed. (3.0: on a PC without an NVIDIA card SRS uses only
+ZLUDA's NVRTC, never NVIDIA's - so there the toolkit's NVRTC is installed but not used.) The question explains the above, shows what was
 found, the exact install command and its size, and has three buttons:
 
 - **Install...** - see "Installing" below. The question still counts as asked: if you then cancel,

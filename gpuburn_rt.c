@@ -9,7 +9,8 @@
  * same source only when the driver refuses the PTX. HIP has no such portable form: hipModuleLoadData wants
  * a code object for the exact GPU (gfx1201, gfx1100, ...), one per GPU generation, megabytes each and
  * changing with every ROCm release, so HIP keeps compiling with hipRTC.
- * If libcuda turns out to be ZLUDA (CUDA calls translated to an AMD GPU), the column says so.
+ * If libcuda turns out to be ZLUDA (CUDA calls translated to an AMD GPU), the column says so. 3.0 RTM M12: on a PC
+ * without an NVIDIA graphics card only ZLUDA's CUDA libraries are loaded, never NVIDIA's own (see cu_load below).
  * Not tested on real hardware by the author: the binding is checked with dlsym only. All calls for one
  * context must come from the thread that opened it. */
 #ifndef _GNU_SOURCE
@@ -27,6 +28,8 @@
 #include <dlfcn.h>
 #include <pthread.h>
 #include <limits.h>
+#include <dirent.h>
+#include <glob.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <fcntl.h>
@@ -44,6 +47,7 @@ typedef struct {
     char miss[96], libpath[PATH_MAX];
     void *lib, *rtc, *blas;
     int zluda, have_rtc, have_blas;
+    char refused[PATH_MAX], refused2[PATH_MAX];   /* CUDA (3.0 RTM M12): NVIDIA's libcuda / libnvrtc or libcublas found but not loaded */
     /* runtime */
     int (*Init)(unsigned);
     int (*DeviceGetCount)(int *);
@@ -125,6 +129,164 @@ static int file_has(const char *path, const char *needle)
     return hit;
 }
 
+/* ---------------------------------------------------------------- 3.0 RTM M12: which CUDA library file may be loaded
+   On a PC without an NVIDIA graphics card SRS never loads NVIDIA's own libcuda, libnvrtc or libcublas (nvidia-utils or
+   the CUDA toolkit can be installed next to ZLUDA, or instead of it). Each name is first looked up as a file, the way the
+   dynamic loader looks (LD_LIBRARY_PATH, the folders of /etc/ld.so.conf, the system folders), WITHOUT loading it; the
+   file is loaded - by that full path, so what was checked is what is loaded - only when it is ZLUDA's. With an NVIDIA
+   card in the PC (vendor 0x10de, a display controller) the names are loaded as before. Tests (SRS_TESTING=1 only):
+   SRS_TEST_CUDA_DIRS = the ONLY folders searched (colon-separated), SRS_PCI_SYSFS = a made-up PCI device tree. */
+static const char *const cu_rt[] = { "libcuda.so.1", "libcuda.so", NULL };
+static const char *const cu_rtc[] = { "libnvrtc.so.13", "libnvrtc.so.12", "libnvrtc.so.11.2", "libnvrtc.so", NULL };
+static const char *const cu_blas[] = { "libcublas.so.13", "libcublas.so.12", "libcublas.so.11", "libcublas.so", NULL };
+
+static int test_on(void) { const char *t = getenv("SRS_TESTING"); return t && !strcmp(t, "1"); }
+static const char *cu_test_dirs(void) { const char *d = getenv("SRS_TEST_CUDA_DIRS"); return test_on() && d && *d ? d : NULL; }
+
+static int rd_first(const char *path, char *b, size_t n)
+{
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    ssize_t k;
+    if (fd < 0) return 0;
+    k = read(fd, b, n - 1);
+    close(fd);
+    if (k < 0) k = 0;
+    b[k] = 0;
+    return k > 0;
+}
+
+/* an NVIDIA (vendor 0x10de) display controller (class 0x03xxxx) on the PCI bus */
+static int cu_nvidia_gpu(void)
+{
+    const char *root = test_on() && getenv("SRS_PCI_SYSFS") && *getenv("SRS_PCI_SYSFS") ? getenv("SRS_PCI_SYSFS") : "/sys/bus/pci/devices";
+    DIR *d;
+    struct dirent *e;
+    int hit = 0;
+    if (!(d = opendir(root))) return 0;
+    while (!hit && (e = readdir(d))) {
+        char p[PATH_MAX], v[32], c[32];
+        if (e->d_name[0] == '.') continue;
+        snprintf(p, sizeof p, "%s/%s/vendor", root, e->d_name);
+        if (!rd_first(p, v, sizeof v) || strtoul(v, NULL, 16) != 0x10de) continue;
+        snprintf(p, sizeof p, "%s/%s/class", root, e->d_name);
+        if (rd_first(p, c, sizeof c) && (strtoul(c, NULL, 16) >> 16) == 0x03) hit = 1;
+    }
+    closedir(d);
+    return hit;
+}
+
+/* an ELF file of this program's own kind (class, byte order, machine): the loader skips the others, for example a
+   32-bit libcuda in /usr/lib32, which /etc/ld.so.conf can name before /usr/lib */
+static int elf_ours(const char *path)
+{
+    static unsigned char me[20];
+    static int have;
+    unsigned char h[20];
+    int fd;
+    if (!have) {
+        if ((fd = open("/proc/self/exe", O_RDONLY | O_CLOEXEC)) < 0) return 0;
+        have = read(fd, me, sizeof me) == (ssize_t)sizeof me && !memcmp(me, "\177ELF", 4);
+        close(fd);
+        if (!have) return 0;
+    }
+    if ((fd = open(path, O_RDONLY | O_CLOEXEC)) < 0) return 0;
+    if (read(fd, h, sizeof h) != (ssize_t)sizeof h) { close(fd); return 0; }
+    close(fd);
+    return !memcmp(h, "\177ELF", 4) && h[4] == me[4] && h[5] == me[5] && h[18] == me[18] && h[19] == me[19];
+}
+
+/* name in one folder: a regular file of our ELF kind */
+static int in_dir(const char *dir, size_t dl, const char *name, char *out, size_t on)
+{
+    struct stat st;
+    if (!dl || dir[0] != '/') return 0;   /* an empty or relative entry would be the current folder */
+    if ((size_t)snprintf(out, on, "%.*s/%s", (int)dl, dir, name) >= on) return 0;
+    return !stat(out, &st) && S_ISREG(st.st_mode) && elf_ours(out);
+}
+static int in_list(const char *list, const char *seps, const char *name, char *out, size_t on)
+{
+    const char *p = list;
+    while (p && *p) {
+        size_t l = strcspn(p, seps);
+        if (in_dir(p, l, name, out, on)) return 1;
+        p += l;
+        p += strspn(p, seps);
+    }
+    return 0;
+}
+/* the folders of an ld.so.conf file, its "include" files too (two levels) */
+static int in_conf(const char *conf, int depth, const char *name, char *out, size_t on)
+{
+    FILE *f;
+    char line[1024];
+    int hit = 0;
+    if (depth > 2 || !(f = fopen(conf, "re"))) return 0;
+    while (!hit && fgets(line, sizeof line, f)) {
+        char *s = line, *x;
+        if ((x = strchr(s, '#'))) *x = 0;
+        s += strspn(s, " \t");
+        s[strcspn(s, "\r\n")] = 0;
+        for (x = s + strlen(s); x > s && (x[-1] == ' ' || x[-1] == '\t'); ) *--x = 0;
+        if (!*s) continue;
+        if (!strncmp(s, "include", 7) && (s[7] == ' ' || s[7] == '\t')) {
+            glob_t g;
+            char pat[PATH_MAX];
+            size_t k;
+            s += 7;
+            s += strspn(s, " \t");
+            snprintf(pat, sizeof pat, "%s%s", s[0] == '/' ? "" : "/etc/", s);
+            if (!glob(pat, 0, NULL, &g)) for (k = 0; !hit && k < g.gl_pathc; k++) hit = in_conf(g.gl_pathv[k], depth + 1, name, out, on);
+            globfree(&g);
+        } else hit = in_list(s, " \t,:", name, out, on);
+    }
+    fclose(f);
+    return hit;
+}
+/* the file the dynamic loader would take for this name, found without loading it */
+static int cu_find(const char *name, char *out, size_t on)
+{
+    const char *t = cu_test_dirs();
+    if (strchr(name, '/')) { snprintf(out, on, "%s", name); return access(name, R_OK) == 0; }
+    if (t) return in_list(t, ":", name, out, on);   /* tests: only the made-up folders */
+    return in_list(getenv("LD_LIBRARY_PATH"), ":;", name, out, on) || in_conf("/etc/ld.so.conf", 0, name, out, on) ||
+           in_list("/lib64:/usr/lib64:/lib:/usr/lib", ":", name, out, on);
+}
+/* ZLUDA's library? Its path says so, or the file carries ZLUDA's own names ("ZLUDA_..." in libcuda, "zluda_..." in all
+   of its libraries, libcublas included); NVIDIA's libraries carry neither */
+static int is_zluda_file(const char *path)
+{
+    char rp[PATH_MAX];
+    const char *p = realpath(path, rp) ? rp : path;
+    return strcasestr(p, "zluda") || file_has(p, "ZLUDA_") || file_has(p, "zluda_");
+}
+/* the first of names whose file may be loaded (ZLUDA's on any PC, any with an NVIDIA card: nv = 1), its full path in
+   path; refused (if not yet set) = the first file found that may not be loaded */
+static int cu_pick(const char *const *names, int nv, char *path, size_t pn, char *refused, size_t rn)
+{
+    int i;
+    for (i = 0; names[i]; i++) {
+        char f[PATH_MAX];
+        if (!cu_find(names[i], f, sizeof f)) continue;
+        if (nv || is_zluda_file(f)) { snprintf(path, pn, "%s", f); return 1; }
+        if (refused && rn && !refused[0]) snprintf(refused, rn, "%s", f);
+    }
+    return 0;
+}
+/* load one of the CUDA libraries under the rule above (test_only: the test mode, which loads none of them unless the
+   test names its own folders) */
+static void *cu_load(const char *const *names, int test_only, char *path, size_t pn, char *refused, size_t rn)
+{
+    char f[PATH_MAX];
+    void *h;
+    int dirs = cu_test_dirs() != NULL, nv;
+    if (test_only && !dirs) return NULL;
+    nv = cu_nvidia_gpu();
+    if (nv && !dirs) return open_one(names, path, pn);   /* an NVIDIA card: by name, as before */
+    if (!cu_pick(names, nv, f, sizeof f, refused, rn)) return NULL;
+    if ((h = dlopen(f, RTLD_NOW | RTLD_LOCAL)) && path) snprintf(path, pn, "%s", f);
+    return h;
+}
+
 #define SYM(lib, field, hipn, cun) \
     do { const char *nm_ = r->cuda ? (cun) : (hipn); \
          if (nm_ && !(*(void **)&r->field = dlsym(lib, nm_)) && !r->miss[0]) snprintf(r->miss, sizeof r->miss, "%s", nm_); } while (0)
@@ -137,9 +299,6 @@ static int rt_bind_once(int cuda)
     const char *const hip_rt[] = { "libamdhip64.so.7", "libamdhip64.so.6", "libamdhip64.so", "/opt/rocm/lib/libamdhip64.so", NULL };
     const char *const hip_rtc[] = { "libhiprtc.so.7", "libhiprtc.so.6", "libhiprtc.so", "/opt/rocm/lib/libhiprtc.so", NULL };
     const char *const hip_blas[] = { "libhipblas.so.3", "libhipblas.so.2", "libhipblas.so", "/opt/rocm/lib/libhipblas.so", NULL };
-    const char *const cu_rt[] = { "libcuda.so.1", "libcuda.so", NULL };
-    const char *const cu_rtc[] = { "libnvrtc.so.13", "libnvrtc.so.12", "libnvrtc.so.11.2", "libnvrtc.so", NULL };
-    const char *const cu_blas[] = { "libcublas.so.13", "libcublas.so.12", "libcublas.so.11", "libcublas.so", NULL };
     const char *only[2] = { NULL, NULL }, *envc, *tm = getenv("SRS_TESTING");
     /* 3.0 phase 11 triple check: in a test (SRS_TESTING=1) or the software-only mode, ONLY the libraries the test names
        (SRS_CUDA_LIB / SRS_HIP_LIB, _RTC, _BLAS) are loaded - never the system's libcuda (ZLUDA's on an AMD PC), HIP, NVRTC
@@ -149,7 +308,8 @@ static int rt_bind_once(int cuda)
     r->tried = 1;
     r->cuda = cuda;
     if (env && *env) { only[0] = env; r->lib = open_one(only, r->libpath, sizeof r->libpath); }
-    else if (!test_only) r->lib = open_one(cuda ? cu_rt : hip_rt, r->libpath, sizeof r->libpath);
+    else if (cuda) r->lib = cu_load(cu_rt, test_only, r->libpath, sizeof r->libpath, r->refused, sizeof r->refused);   /* 3.0 RTM M12 */
+    else if (!test_only) r->lib = open_one(hip_rt, r->libpath, sizeof r->libpath);
     if (!r->lib) return 0;
     SYM(r->lib, Init, "hipInit", "cuInit");
     SYM(r->lib, DeviceGetCount, "hipGetDeviceCount", "cuDeviceGetCount");
@@ -184,7 +344,7 @@ static int rt_bind_once(int cuda)
         if (dladdr((void *)r->Init, &di) && di.dli_fname) {
             char rp[PATH_MAX];
             const char *p = realpath(di.dli_fname, rp) ? rp : di.dli_fname;
-            r->zluda = file_has(p, "ZLUDA_") || strstr(p, "zluda") != NULL;
+            r->zluda = is_zluda_file(p);
         }
     }
     only[0] = NULL;
@@ -192,7 +352,8 @@ static int rt_bind_once(int cuda)
        GEMM library (a name that does not exist = "not installed"), so a test never loads the real ones */
     envc = getenv(cuda ? "SRS_CUDA_RTC" : "SRS_HIP_RTC");
     if (envc && *envc) { only[0] = envc; r->rtc = open_one(only, NULL, 0); }
-    else if (!test_only) r->rtc = open_one(cuda ? cu_rtc : hip_rtc, NULL, 0);
+    else if (cuda) r->rtc = cu_load(cu_rtc, test_only, NULL, 0, r->refused2, sizeof r->refused2);   /* only after libcuda was allowed */
+    else if (!test_only) r->rtc = open_one(hip_rtc, NULL, 0);
     if (r->rtc) {
         char save[96];
         snprintf(save, sizeof save, "%.90s", r->miss);
@@ -208,7 +369,8 @@ static int rt_bind_once(int cuda)
     }
     envc = getenv(cuda ? "SRS_CUDA_BLAS" : "SRS_HIP_BLAS");
     if (envc && *envc) { only[0] = envc; r->blas = open_one(only, NULL, 0); }
-    else if (!test_only) r->blas = open_one(cuda ? cu_blas : hip_blas, NULL, 0);
+    else if (cuda) r->blas = cu_load(cu_blas, test_only, NULL, 0, r->refused2, sizeof r->refused2);
+    else if (!test_only) r->blas = open_one(hip_blas, NULL, 0);
     if (r->blas) {
         char save[96];
         snprintf(save, sizeof save, "%.90s", r->miss);
@@ -262,12 +424,10 @@ int gb_cuda_probe(gb_cuda_state *st, int recheck)
     pthread_mutex_lock(&g_bind_mu);
     rt_bind_once(1);
     if (recheck && r->ok && !r->have_rtc) {
-        const char *const cu_rtc[] = { "libnvrtc.so.13", "libnvrtc.so.12", "libnvrtc.so.11.2", "libnvrtc.so", NULL };
         const char *envc = getenv("SRS_CUDA_RTC"), *only[2] = { envc, NULL };
         char save[96];
         if (r->rtc) { dlclose(r->rtc); r->rtc = NULL; }
-        const char *tm2 = getenv("SRS_TESTING");
-        r->rtc = envc && *envc ? open_one(only, NULL, 0) : (tm2 && !strcmp(tm2, "1")) || gb_software_only(0) ? NULL : open_one(cu_rtc, NULL, 0);
+        r->rtc = envc && *envc ? open_one(only, NULL, 0) : cu_load(cu_rtc, test_on() || gb_software_only(0), NULL, 0, r->refused2, sizeof r->refused2);
         if (r->rtc) {
             snprintf(save, sizeof save, "%.90s", r->miss);
             r->miss[0] = 0;
@@ -312,11 +472,22 @@ static void version_text(int cuda, int v, char *b, size_t n)
     else snprintf(b, n, "%d.%d.%d", v / 10000000, (v / 100000) % 100, v % 100000);
 }
 
+/* why there is no runtime: not installed, or (CUDA, 3.0 RTM M12) NVIDIA's libcuda is there but this PC has no NVIDIA card */
+static const char *rt_missing(int cuda, const char *refused, char *b, size_t n)
+{
+    if (cuda && refused && refused[0])
+        snprintf(b, n, "not loaded - NVIDIA's CUDA driver library (%.200s) is installed, but this PC has no NVIDIA graphics card "
+                       "(SRS loads NVIDIA's CUDA libraries only for an NVIDIA card; ZLUDA's are used on any PC)", refused);
+    else snprintf(b, n, "%s", gb_hint[cuda ? GB_CUDA : GB_HIP]);
+    return b;
+}
+
 static int rt_available_x(int cuda, char *hint, size_t hn)
 {
     rt_api *r = &g_rt[cuda];
+    char mb[400];
     if (!rt_bind(cuda)) {
-        if (hint) snprintf(hint, hn, "%s", r->lib ? "the runtime library is too old or damaged" : gb_hint[cuda ? GB_CUDA : GB_HIP]);
+        if (hint) snprintf(hint, hn, "%s", r->lib ? "the runtime library is too old or damaged" : rt_missing(cuda, r->refused, mb, sizeof mb));
         return 0;
     }
     if (hint) hint[0] = 0;
@@ -328,7 +499,7 @@ static int rt_list_x(int cuda, gb_info *out, int max, char *why, size_t wn)
     rt_api *r = &g_rt[cuda];
     int n = 0, i, e, ver = 0, dver = 0;
     char eb[160], vr[48], vd[48];
-    if (!rt_bind(cuda)) { snprintf(why, wn, "%s", gb_hint[cuda ? GB_CUDA : GB_HIP]); return -1; }
+    if (!rt_bind(cuda)) { char mb[400]; snprintf(why, wn, "%s", r->lib ? "the runtime library is too old or damaged" : rt_missing(cuda, r->refused, mb, sizeof mb)); return -1; }
     if ((e = r->Init(0))) { snprintf(why, wn, "%s could not start: %s", cuda ? "CUDA" : "HIP", err_text(r, e, eb, sizeof eb)); return -1; }
     if ((e = r->DeviceGetCount(&n))) { snprintf(why, wn, "%s", err_text(r, e, eb, sizeof eb)); return -1; }
     if (n <= 0) { snprintf(why, wn, "no %s device found", cuda ? "CUDA" : "ROCm / HIP"); return 0; }
@@ -364,7 +535,24 @@ static int rt_list_x(int cuda, gb_info *out, int max, char *why, size_t wn)
 }
 
 static int hip_available(char *h, size_t n) { return rt_available_x(0, h, n); }
-static int cuda_available(char *h, size_t n) { return rt_available_x(1, h, n); }
+/* 3.0 RTM M12: opening GPU Burnin or the GPU Compute comparison asks every back end whether it is there. For CUDA
+   on a PC without an NVIDIA card that is answered by LOOKING for an allowed libcuda file (ZLUDA's), not by loading it:
+   it is loaded when CUDA is used (the device list, a run). With an NVIDIA card, an SRS_CUDA_LIB the user named, or once
+   CUDA was loaded, as before (dlopen + dlsym, no cuInit) */
+static int cuda_available(char *h, size_t n)
+{
+    rt_api *r = &g_rt[1];
+    const char *env = getenv("SRS_CUDA_LIB");
+    int test_only = test_on() || gb_software_only(0), dirs = cu_test_dirs() != NULL, nv, ok;
+    char f[PATH_MAX], refused[PATH_MAX] = "", mb[400];
+    if (r->tried || (env && *env) || (test_only && !dirs)) return rt_available_x(1, h, n);
+    if ((nv = cu_nvidia_gpu()) && !dirs) return rt_available_x(1, h, n);
+    pthread_mutex_lock(&g_bind_mu);
+    ok = cu_pick(cu_rt, nv, f, sizeof f, refused, sizeof refused);
+    pthread_mutex_unlock(&g_bind_mu);
+    if (h) snprintf(h, n, "%s", ok ? "" : rt_missing(1, refused, mb, sizeof mb));
+    return ok;
+}
 static int hip_list(gb_info *o, int m, char *w, size_t n) { return rt_list_x(0, o, m, w, n); }
 static int cuda_list(gb_info *o, int m, char *w, size_t n) { return rt_list_x(1, o, m, w, n); }
 
@@ -397,7 +585,7 @@ static int rt_open(rt_api *r, gb_ctx **cp, const gb_info *d, char *why, size_t w
     gb_ctx *c;
     int e, dev = d->index;
     char eb[160];
-    if (!rt_bind(r->cuda)) { snprintf(why, wn, "%s", gb_hint[r->cuda ? GB_CUDA : GB_HIP]); return -1; }
+    if (!rt_bind(r->cuda)) { char mb[400]; snprintf(why, wn, "%s", r->lib ? "the runtime library is too old or damaged" : rt_missing(r->cuda, r->refused, mb, sizeof mb)); return -1; }
     if ((e = r->Init(0))) { snprintf(why, wn, "%s", err_text(r, e, eb, sizeof eb)); return -1; }
     if (!(c = calloc(1, sizeof *c))) { snprintf(why, wn, "out of memory"); return -1; }
     c->r = r;
