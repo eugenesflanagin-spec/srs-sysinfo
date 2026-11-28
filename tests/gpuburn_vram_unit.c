@@ -69,6 +69,7 @@ static struct {
     int vram_calls, closing_calls;
     int delay_dev;                /* 3.0 RTM M11: this device's first piece takes delay_ms of wall time (a piece still in */
     double delay_ms;              /* flight when another device ends the run) */
+    int delay_lost;               /* 3.0 RTM L54: that delayed piece answers GBP_LOST (the device was lost: a GPU reset) */
     size_t probe_max;             /* 3.0 RTM L57: the probe's prep refuses a buffer larger than this (0 = any) */
     int refuse_dev;               /* 3.0 RTM L56: this device's fill is refused (prep: GBP_UNSUPPORTED, as no free memory); -2 = all */
 } F;
@@ -151,7 +152,7 @@ static int f_run(gb_ctx *c, unsigned reps, double *secs, long *wrong)
         }
         *secs = reps * F.part_ms / 1000.0;
         nap(reps * F.part_ms);
-        if (c->dev == F.delay_dev && !c->delayed) { c->delayed = 1; nap(F.delay_ms); }
+        if (c->dev == F.delay_dev && !c->delayed) { c->delayed = 1; nap(F.delay_ms); if (F.delay_lost) return GBP_LOST; }
     }
     return GBP_OK;
 }
@@ -342,6 +343,16 @@ int main(int argc, char **argv)
             rc = go(10, 0, 0, &res);
             CHECK(rc == -2 && res.end == GBE_TEMP && strstr(d->note, "edge temperature could not be read 4 times in a row") && mono() - t0 < 4,
                   "the edge sensor fails every read from the 2nd tick on: ended (GBE_TEMP) after %.1f s: %s", mono() - t0, d->note);
+            /* the sensor stops answering because the GPU was lost (a reset): the device's own answer, 2 s in, replaces the
+               sensor stop - a reset must not read as a temperature stop (exit 15, "not a verdict") */
+            mk_hwmon(root, "0000:0c:00.0", 50000, -1);
+            snprintf(ud, sizeof ud, "%s|", hw);
+            reset(8, 0.5);
+            F.delay_dev = 0; F.delay_ms = 2000; F.delay_lost = 1;
+            cb_ticks = 0; g_cb = cb_swap; g_ud = ud;
+            rc = go(10, 0, 0, &res);
+            CHECK(rc == -2 && res.end == GBE_LOST && !strstr(res.reason, "could not be read"),
+                  "sensor lost at about 1.5 s, the GPU answers \"lost\" at 2 s: the run's end is the lost device (end %d: %.80s)", res.end, res.reason);
             /* unreadable at the start (a folder where the file is: reads fail, as on a card asleep), 101 C from the 2nd tick on */
             snprintf(ud, sizeof ud, "rm -f '%s' && mkdir '%s'", hw, hw);
             if (!system(ud)) {

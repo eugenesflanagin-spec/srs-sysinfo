@@ -223,6 +223,8 @@ typedef struct run {
     _Atomic int user;                 /* stop was the user's */
     char abort_msg[240];              /* first safety message */
     int end;                          /* GBE_* of that first message */
+    int soft;                         /* that first end was a temperature sensor that stopped answering (3.0 RTM L54): a GPU
+                                         reset or hang makes the sensors fail first, so the GPU's own answer replaces it */
     pthread_mutex_t mu;
     double t0, deadline;
     gpuburn_cfg c;                    /* the settings the workers read; on the heap, so a worker left behind never reads freed stack */
@@ -231,7 +233,19 @@ typedef struct run {
 static void abort_run(run_t *r, int end, const char *msg)
 {
     pthread_mutex_lock(&r->mu);
-    if (!r->abort_msg[0]) { snprintf(r->abort_msg, sizeof r->abort_msg, "%s", msg); r->end = end; }
+    if (!r->abort_msg[0] || (r->soft && (end == GBE_HUNG || end == GBE_LOST || end == GBE_RUNTIME || end == GBE_ERRORS))) {
+        snprintf(r->abort_msg, sizeof r->abort_msg, "%s", msg);
+        r->end = end;
+        r->soft = 0;
+    }
+    pthread_mutex_unlock(&r->mu);
+    atomic_store(&r->stop, 1);
+}
+/* the end for a temperature sensor that stopped answering: kept only until the GPU itself reports something worse */
+static void abort_run_sensor(run_t *r, const char *msg)
+{
+    pthread_mutex_lock(&r->mu);
+    if (!r->abort_msg[0]) { snprintf(r->abort_msg, sizeof r->abort_msg, "%s", msg); r->end = GBE_TEMP; r->soft = 1; }
     pthread_mutex_unlock(&r->mu);
     atomic_store(&r->stop, 1);
 }
@@ -856,7 +870,7 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
                 snprintf(m, sizeof m, "the GPU's %s temperature could not be read %d times in a row (it could be read before); ended, "
                          "since the temperature limit cannot work without it", gpu_hw_lost(k->hw, c.load == GPUBURN_LOAD_VRAM), HW_LOST_READS);
                 w_note(k, GBS_ABORTED, "%s", m);
-                abort_run(run, GBE_TEMP, m);
+                abort_run_sensor(run, m);
             }
             if (k->d.no_temp && (hot >= 0 || (c.load == GPUBURN_LOAD_VRAM && sn.mem_c >= 0))) {   /* a sensor that could not be read at the start answers now */
                 pthread_mutex_lock(&k->mu);
