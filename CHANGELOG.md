@@ -1300,6 +1300,26 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   - *Fans back to automatic* works while a start-up profile is on and the service cannot write its note (a full or
     read-only disk), like *Go back to factory settings*: it was refused, although the `fan-staged` message names it
     as the way out.
+  - A commit (`c` or `r`, also a fan commit) that the driver took and then answered with an error is now treated as
+    one that **may have reached the card**: the amdgpu driver sends the table to the card first and can report an
+    error of the step after it, and its file shows the staged values either way. SRS puts the earlier values back
+    with a commit and reads them back (only values inside its limits), keeps the note of how the card was, and says
+    that the commit's result is not known. Before, it said "Nothing was committed, so the card runs what it ran
+    before" and only staged the earlier values, so the card could stay on the value tried while every report said it
+    was back. When the card is asleep or cannot be read by then, the answer says the earlier values were not put back
+    (before, it gave the misleading reason "outside the limits").
+  - **A power-limit change alone is now refused while the card's table shows a value outside SRS's limits, and on a
+    card marked `fan-staged` - raising or lowering** (the owner's decision of 2026-11-28; before, a power limit
+    alone always worked there, and on a `fan-staged` card one at or below the factory limit did). Why: a power-limit
+    write needs no commit, but on some kernels it may also send the driver's staged values to the card (Linux 7.4
+    sends only the committed ones; other kernels and SMU 13 were not checked), and SRS cannot tell a value another
+    program only staged from one the card already runs. The refusal (`foreign-value` or `fan-staged`) says why and
+    what to do: bring that value inside SRS's limits in the program that set it (LACT, for example), or *Go back to
+    factory settings*, or *Fans back to automatic*. Consequence: on a card where LACT keeps an undervolt below SRS's
+    floor (-121 mV on the owner's card), SRS no longer changes the power limit either. The table and the fan
+    settings are read again right before the power-limit write; *Go back to factory settings* and the service's own
+    write-back of a power limit are not affected; a tuning session's automatic return that only puts a power limit
+    back puts the card's own fan back first on a `fan-staged` card, as it did above factory.
   - GPU Top (the window, `gpu-top` and the performance monitor) loads NVIDIA's library (`libnvidia-ml.so.1`) only
     for an NVIDIA card on NVIDIA's own driver, as SRS's GPU service does; before, any card with NVIDIA's PCI vendor
     id was enough, so an NVIDIA card on `nouveau` or passed to a virtual machine (`vfio-pci`) loaded it - on a PC

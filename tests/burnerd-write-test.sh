@@ -364,21 +364,27 @@ refused bad-request "unknown request field: path" "a request cannot carry a path
 echo "== row: read back, and what reached the card (the driver shows its STAGED table; only the commit counts)"; row 8
 fixture -50; start FAKE_SYSFS_FAULT=reject-commit || exit 1
 w gpu_apply_voltage_offset '"voltage_offset_mv":-100'
-js "$TMP/a.json" "d['ok'] is False and d['code'] == 'write-failed' and 'did not reach the card' in d['error'] and 'Nothing was committed' in d['error'] and 'set back' in d['error']" && [ "$(writes)" = "vo -100|c|vo -50" ] && [ "$(vo)" = "-50mV" ] && [ "$(cvo)" = "-50mV" ] \
-    && ok "the driver refuses the commit: write-failed, the staged -100 mV is set back to -50 mV (staged, not committed: vo -100, c, vo -50); the card still runs -50 mV" || { bad "rejected commit"; cat "$TMP/a.json"; cat "$LOG"; }
+js "$TMP/a.json" "d['ok'] is False and d['code'] == 'write-failed' and 'may have reached the card' in d['error'] and 'did not fully work' in d['error']" && [ "$(writes)" = "vo -100|c|vo -50|c" ] && [ "$(vo)" = "-50mV" ] && [ "$(cvo)" = "-50mV" ] \
+    && ok "the driver refuses the commit after it was handed over (RTM review M29): handled as committed - -50 mV is staged AND committed again (vo -100, c, vo -50, c), the answer says the commit may have reached the card and that the put-back failed too" || { bad "rejected commit"; cat "$TMP/a.json"; cat "$LOG"; }
 grep -q "FAILED" "$TMP/daemon.log" && ok "... and the service's log has the failure" || bad "no FAILED log line"
 fixture; : >"$LOG"
 w gpu_apply_voltage_offset '"voltage_offset_mv":-100'
-js "$TMP/a.json" "d['ok'] is False and 'set back' in d['error']" && [ "$(writes)" = "vo -100|c|vo -121" ] && [ "$(vo)" = "-121mV" ] && [ "$(cvo)" = "-121mV" ] \
-    && ok "LACT's -121 mV staged before: staged back exactly (no commit, no new value on the card), so SRS's -100 mV does not wait for LACT's next commit" || { bad "stage back -121"; cat "$TMP/a.json"; cat "$LOG"; }
+js "$TMP/a.json" "d['ok'] is False and 'may have reached the card' in d['error'] and 'Not put back, because SRS never writes a value outside its limits' in d['error']" && [ "$(writes)" = "vo -100|c" ] && [ "$(cvo)" = "-121mV" ] \
+    && ok "LACT's -121 mV (below this test's floor) shown before: the failed commit may have reached the card, and -121 mV is NOT written back (SRS never writes a value outside its limits) - said" || { bad "stage back -121"; cat "$TMP/a.json"; cat "$LOG"; }
+fixture -50; start FAKE_SYSFS_FAULT=commit-then-fails-once || exit 1
+w gpu_apply_voltage_offset '"voltage_offset_mv":-100'
+js "$TMP/a.json" "d['ok'] is False and d['code'] == 'write-failed' and 'may have reached the card' in d['error'] and 'The earlier values were put back (staged, committed and read back)' in d['error']" && [ "$(writes)" = "vo -100|c|vo -50|c" ] && [ "$(cvo)" = "-50mV" ] \
+    && ok "RTM review M29: the commit REACHES the card and the driver still reports an error (amdgpu uploads first): -50 mV is put back with a commit and read back - the card does not stay on -100 mV" || { bad "M29 commit then error: $(writes) committed $(cvo)"; cat "$TMP/a.json"; }
+ask "{\"method\":\"gpu_capabilities\"}" >"$TMP/c.json"
+js "$TMP/c.json" 'd["result"]["gpus"][0]["start_values"]["voltage_offset_mv"] == -50' && ok "  ... \"how it was\" (-50 mV) is kept: the change may have reached the card" || { bad "  ... M29 note"; cat "$TMP/c.json"; }
 fixture; start FAKE_SYSFS_FAULT=reject-sclk || exit 1
 w gpu_apply_settings '"mclk_max_mhz":1400,"sclk_offset_mhz":200,"voltage_offset_mv":-50'
 js "$TMP/a.json" "d['ok'] is False and d['code'] == 'write-failed' and 'the driver refused \"s 200\"' in d['error']" && [ "$(writes)" = "m 1 1400|s 200|m 1 1375" ] && grep -q "^1: 1375MHz" "$D0/pp_od_clk_voltage" \
     && ok "a staging line fails mid-plan (s): nothing committed, the memory clock already staged is set back (m 1 1400, s 200 refused, m 1 1375)" || { bad "mid-plan stage failure"; cat "$TMP/a.json"; cat "$LOG"; }
-fixture; start FAKE_SYSFS_FAULT=reject-commit,suspend-after-2 || exit 1
+fixture -50; start FAKE_SYSFS_FAULT=reject-commit,suspend-after-2 || exit 1
 w gpu_apply_voltage_offset '"voltage_offset_mv":-100'
-js "$TMP/a.json" "d['ok'] is False and 'may still wait in the driver' in d['error']" && [ "$(writes)" = "vo -100|c" ] && [ "$(cvo)" = "-121mV" ] \
-    && ok "the commit fails and the card then goes to sleep: nothing is written to it any more, and the answer says a staged value may still wait in the driver" || { bad "stage-back impossible"; cat "$TMP/a.json"; cat "$LOG"; }
+js "$TMP/a.json" "d['ok'] is False and 'may have reached the card' in d['error'] and 'were NOT put back' in d['error'] and 'is asleep' in d['error'] and 'outside the limits' not in d['error']" && [ "$(writes)" = "vo -100|c" ] && [ "$(cvo)" = "-50mV" ] \
+    && ok "the commit fails and the card then goes to sleep: nothing is written to it any more, and the answer says the change may have reached the card and was not put back" || { bad "stage-back impossible"; cat "$TMP/a.json"; cat "$LOG"; }
 fixture -100; start FAKE_SYSFS_FAULT=suspend-after-1 || exit 1
 w gpu_apply_settings '"mclk_max_mhz":1400,"sclk_offset_mhz":200'
 js "$TMP/a.json" "d['ok'] is False and 'going to sleep' in d['error']" && [ "$(writes)" = "m 1 1400" ] && ok "the sleep state is checked before every write: the card goes to sleep after the first one, nothing more is written" || { bad "sleep re-check"; cat "$TMP/a.json"; cat "$LOG"; }
@@ -386,7 +392,7 @@ fixture -100; start FAKE_SYSFS_FAULT=change-id-after-1 || exit 1
 w gpu_apply_settings '"mclk_max_mhz":1400,"sclk_offset_mhz":200'
 js "$TMP/a.json" "d['ok'] is False and 'no longer reads as the card the request names' in d['error']" && [ "$(writes)" = "m 1 1400|s 200|m 1 1375|s 300" ] \
     && ok "the ids are read again (through the card's held-open folder) right before the commit: another card there = no commit, staged values set back" || { bad "id re-check"; cat "$TMP/a.json"; cat "$LOG"; }
-fixture; start FAKE_SYSFS_FAULT=ignore-cap || exit 1
+fixture -50; start FAKE_SYSFS_FAULT=ignore-cap || exit 1
 w gpu_apply_power_limit '"power_limit_w":250'
 js "$TMP/a.json" "d['ok'] is False and d['code'] == 'read-back' and 'power limit reads 374 W (written: 250 W)' in d['error']" && [ "$(writes)" = "250000000" ] && [ "$(cap)" = 374000000 ] \
     && ok "a power limit the driver does not keep: read-back error; it still reads 374 W, so nothing is written back" || { bad "power read-back"; cat "$TMP/a.json"; cat "$LOG"; }
@@ -394,20 +400,20 @@ fixture; start FAKE_SYSFS_FAULT=reject-cap || exit 1
 w gpu_apply_settings '"voltage_offset_mv":-100,"power_limit_w":250'
 js "$TMP/a.json" "d['ok'] is False and 'Not put back, because SRS never writes a value outside its limits' in d['error'] and 'below the undervolt floor' in d['error']" && [ "$(writes)" = "vo -100|c|250000000" ] && [ "$(cvo)" = "-100mV" ] \
     && ok "committed, then the power limit fails: the earlier -121 mV (LACT's, below SRS's floor) is NOT written back, and the answer says so" || { bad "restore below the floor"; cat "$TMP/a.json"; cat "$LOG"; }
-fixture; start FAKE_SYSFS_FAULT=reject-cap || exit 1
+fixture -50; start FAKE_SYSFS_FAULT=reject-cap || exit 1
 w gpu_apply_power_limit '"power_limit_w":250'
 js "$TMP/a.json" "d['ok'] is False and d['code'] == 'write-failed' and 'still reads 374 W, as before' in d['error']" && [ "$(writes)" = "250000000" ] && [ "$(cap)" = 374000000 ] \
     && ok "a power limit alone, refused (the limit did not move): read again, it still reads 374 W, nothing written back, and the answer says so" || { bad "power alone refused"; cat "$TMP/a.json"; cat "$LOG"; }
-fixture; start FAKE_SYSFS_FAULT=reject-cap,suspend-after-1 || exit 1
+fixture -50; start FAKE_SYSFS_FAULT=reject-cap,suspend-after-1 || exit 1
 w gpu_apply_power_limit '"power_limit_w":250'
 js "$TMP/a.json" "d['ok'] is False and 'cannot be read again, so SRS cannot say what the card runs now (it was 374 W before)' in d['error'] and 'runs what it ran before' not in d['error']" && [ "$(writes)" = "250000000" ] \
     && ok "... and when the card cannot be read after the refusal (it went to sleep): the answer says so, never 'runs what it ran before', nothing written back" || { bad "power refused, unreadable"; cat "$TMP/a.json"; cat "$LOG"; }
-fixture; start FAKE_SYSFS_FAULT=cap-moves-then-fails-once || exit 1
+fixture -50; start FAKE_SYSFS_FAULT=cap-moves-then-fails-once || exit 1
 w gpu_apply_power_limit '"power_limit_w":250'
 js "$TMP/a.json" "d['ok'] is False and d['code'] == 'write-failed' and 'moved the power limit anyway: it read 304 W afterwards (it was 374 W)' in d['error'] and 'wrote the earlier 374 W back, and it reads 373 W again' in d['error']" \
     && [ "$(writes)" = "250000000|374000000" ] && [ "$(cap)" = 373000000 ] \
     && ok "a refused power limit that moved anyway (the driver sets the firmware's limit, 304 W, before the step that fails): read again, the earlier 374 W written back (it reads 373 W: whole percent)" || { bad "power moved, restored"; cat "$TMP/a.json"; cat "$LOG"; }
-fixture; start FAKE_SYSFS_FAULT=cap-moves-then-fails || exit 1
+fixture -50; start FAKE_SYSFS_FAULT=cap-moves-then-fails || exit 1
 w gpu_apply_power_limit '"power_limit_w":250'
 js "$TMP/a.json" "d['ok'] is False and 'Writing the earlier 374 W back failed too' in d['error'] and 'now reads 304 W' in d['error'] and 'runs what it ran before' not in d['error']" \
     && [ "$(writes)" = "250000000|374000000" ] && [ "$(cap)" = 304000000 ] \
@@ -421,7 +427,7 @@ w gpu_apply_voltage_offset '"voltage_offset_mv":-100'
 js "$TMP/a.json" "d['ok'] is False and 'writing it back failed' in d['error']" && ok "... and when that write-back fails: an error, never ignored (Tux Burner only logged it)" || { bad "failed cap write-back"; cat "$TMP/a.json"; }
 fixture; start FAKE_SYSFS_FAULT=reject-commit || exit 1
 w gpu_reset_defaults
-js "$TMP/a.json" "d['ok'] is False and 'is not undone' in d['error'] and 'may be staged values' in d['error']" && [ "$(writes)" = "r" ] \
+js "$TMP/a.json" "d['ok'] is False and 'is not undone' in d['error'] and 'may or may not have reached the card' in d['error']" && [ "$(writes)" = "r" ] \
     && ok "back to factory fails at r: it is not undone (no tuned values written back), the answer says what the file shows" || { bad "failed reset"; cat "$TMP/a.json"; cat "$LOG"; }
 fixture; start FAKE_SYSFS_FAULT=reject-cap || exit 1
 w gpu_reset_defaults
@@ -449,7 +455,7 @@ ask "{\"method\":\"gpu_apply_power_limit\",$ID2,\"power_limit_w\":200}" >"$TMP/a
 js "$TMP/a.json" "d['ok'] is False and d['code'] == 'no-range'" && ok "... its power limit (no power1_cap files) is refused" || { bad "RDNA 3 power"; cat "$TMP/a.json"; }
 
 echo "== row: factory power limit: above it the request must say the user confirmed it"
-fixture
+fixture -50
 w gpu_apply_power_limit '"power_limit_w":305'; refused needs-confirmation "above_factory_power" "305 W (factory 304) without the confirmation: refused, the damage named"
 js "$TMP/a.json" "'power cables and connectors' in d['error'] and 'power supply' in d['error']" && ok "... the refusal names the cables, connectors and power supply" || bad "power refusal text"
 w gpu_apply_power_limit '"power_limit_w":305,"above_factory_power":true'; wrote "305000000" "with the confirmation: written (it reads 304 W: one percent step, taken)"
@@ -458,14 +464,21 @@ w gpu_apply_power_limit '"power_limit_w":305,"above_factory_power":true'; wrote 
 echo "== the whole table: a commit sends every value the driver holds, so every value must be inside SRS's limits"; row 1; row 2
 fixture   # the owner's card: LACT's -121 mV in the table, below the -110 mV floor
 w gpu_apply_clock_offsets '"sclk_offset_mhz":200'; refused foreign-value "voltage offset -121 mV (below SRS's undervolt floor of -110 mV)" "a clock-only change while LACT's -121 mV sits in the table: refused (foreign-value), the value and the rule named, nothing written"
-js "$TMP/a.json" "'does not commit it' in d['error'] and 'a power limit alone still works' in d['error']" && ok "... the answer says SRS will not commit it, and that a power limit alone still works" || { bad "foreign-value text"; cat "$TMP/a.json"; }
+js "$TMP/a.json" "'does not commit it' in d['error'] and 'a power-limit change is refused too' in d['error']" && ok "... the answer says SRS will not commit it, and that a power-limit change is refused too while it is there" || { bad "foreign-value text"; cat "$TMP/a.json"; }
 w gpu_apply_memory_clock '"mclk_max_mhz":1400'; refused foreign-value "-121 mV" "a memory clock change: refused the same way"
-w gpu_apply_power_limit '"power_limit_w":250'; wrote "250000000" "a power limit alone (no commit): still works"
+# RTM review M30 / L46 (the owner's decision of 2026-11-28): a power limit alone is refused too while such a value is in the table - lowering
+# from above factory (374 W -> 250 W, factory 304 W) and raising alike; with nothing outside the limits it is written as before
+w gpu_apply_power_limit '"power_limit_w":250'; refused foreign-value "power-limit write may also send" "M30: lowering the power limit from above factory (374 -> 250 W) while -121 mV is in the table: refused (foreign-value), nothing written"
+js "$TMP/a.json" "'LACT' in d['error'] and 'Go back to factory settings' in d['error']" && ok "  ... the answer names the reason and what to do (fix it in the program that set it, or factory settings)" || { bad "  ... M30 words"; cat "$TMP/a.json"; }
+printf '290000000\n' >"$H0/power1_cap"; : >"$LOG"
+w gpu_apply_power_limit '"power_limit_w":300'; refused foreign-value "power-limit write may also send" "M30: raising the power limit (290 -> 300 W) while -121 mV is in the table: refused too"
+printf '374000000\n' >"$H0/power1_cap"; : >"$LOG"
 : >"$LOG"; w gpu_apply_settings '"voltage_offset_mv":-100,"sclk_offset_mhz":200'; wrote "s 200|vo -100|c" "a request that sets the voltage offset inside the limits too: written (the -121 mV is replaced, not committed)"
 fixture -50; : >"$LOG"
 w gpu_apply_clock_offsets '"sclk_offset_mhz":200'; wrote "s 200|c" "the voltage offset inside the limits (-50 mV): a clock-only change is written"
 js "$TMP/a.json" "d['result']['also_committed'] == {'voltage_offset_mv': -50, 'mclk_max_mhz': 1375, 'mclk_min_mhz': 1375} and 'also sent' in d['result']['note'] and 'voltage offset -50 mV' in d['result']['note']" \
     && ok "... and the answer lists what the commit sent along (also_committed: -50 mV, memory clock 1375 / 1375), in the note too" || { bad "also_committed"; cat "$TMP/a.json"; }
+: >"$LOG"; w gpu_apply_power_limit '"power_limit_w":250'; wrote "250000000" "M30: nothing outside the limits in the table: a power limit alone (lowered from above factory, 374 -> 250 W) is written as before"
 : >"$LOG"; w gpu_apply_power_limit '"power_limit_w":260'
 js "$TMP/a.json" "d['ok'] is True and d['result']['also_committed'] == {}" && ok "... a power limit alone commits nothing: also_committed is empty" || { bad "also_committed power"; cat "$TMP/a.json"; }
 fixture -50; start FAKE_SYSFS_FOREIGN="1:vo -150" || exit 1

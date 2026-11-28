@@ -299,7 +299,7 @@ w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"
 js "$TMP/a.json" "d['ok'] is False and 'fan-staged' in d['error']" && ok "the card goes to sleep after two points: no commit, no \"r\" (asleep); the card is marked (fan-staged)" || { bad "suspend mid-curve"; cat "$TMP/a.json"; writes; }
 printf 'active\n' >"$D0/power/runtime_status"; : >"$LOG"
 w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; refused fan-staged "  ... awake again: a voltage change (whose commit would send the staged points) is refused, nothing written"
-w gpu_apply_power_limit '"power_limit_w":280'; js "$TMP/a.json" "d['ok'] is True" && ok "  ... a power limit alone (no commit) still works" || { bad "power while staged"; cat "$TMP/a.json"; }
+w gpu_apply_power_limit '"power_limit_w":280'; refused fan-staged "  ... RTM review M30 / L46 (owner's decision): a power limit alone, lowered (290 -> 280 W), is refused too, nothing written"
 w gpu_reset_fan; js "$TMP/a.json" "d['ok'] is True" && ok "  ... Fans back to automatic (\"r\") works and clears the mark" || { bad "reset while staged"; cat "$TMP/a.json"; }
 w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; js "$TMP/a.json" "d['ok'] is True" && ok "  ... after it, the voltage change goes through" || { bad "voltage after reset"; cat "$TMP/a.json"; }
 fixture; FAULT=suspend-after-2 start; FAULT=
@@ -327,7 +327,7 @@ restart; : >"$LOG"
 w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; refused fan-staged "  ... after a RESTART of the service, a voltage change is still refused (the half-old, half-new curve is never committed)"
 grep -q 'marked fan-staged (kept from before' "$TMP/daemon.log" && ok "  ... the service's log says the mark was kept" || bad "  ... log"
 w gpu_apply_power_limit '"power_limit_w":310'; refused fan-staged "  ... a power limit ABOVE the factory 304 W is refused too"
-w gpu_apply_power_limit '"power_limit_w":300'; js "$TMP/a.json" "d['ok'] is True" && ok "  ... one at or below it works" || { bad "power 300 staged"; cat "$TMP/a.json"; }
+w gpu_apply_power_limit '"power_limit_w":300'; refused fan-staged "  ... and one at or below it too (M30 / L46: every power-limit write counts)"
 w gpu_reset_fan; js "$TMP/a.json" "d['ok'] is True" && [ ! -f "$STATE/fan-staged" ] && ok "  ... Fans back to automatic clears it, on disk too" || { bad "reset clears file"; cat "$TMP/a.json"; ls "$STATE"; }
 restart
 w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; js "$TMP/a.json" "d['ok'] is True" && ok "  ... and after another restart the voltage change goes through" || { bad "voltage after clear+restart"; cat "$TMP/a.json"; }
@@ -418,6 +418,17 @@ ask "{\"method\":\"tuning_session_end\",\"session\":\"$TOK\",\"restore\":\"start
 for i in $(seq 1 60); do ask '{"method":"status"}' >"$TMP/st.json"; js "$TMP/st.json" 'd["result"]["session"] is None' && break; sleep 0.2; done
 writes | grep -qE '^gpu_od/fan_ctrl/fan_curve	r\|hwmon/hwmon4/power1_cap	3(0[5-9]|1[0-9])[0-9]{6}$' && js "$TMP/st.json" 'd["result"]["last_return"]["ok"] is True' \
     && ok "a return that only puts back a power limit ABOVE factory on a fan-staged card: the fan back first (\"r\"), then 310 W (one rule for both)" || { bad "power-only return: $(writes)"; cat "$TMP/st.json"; }
+# M30 / L46: the same for a return that LOWERS the power limit (its start 280 W, below factory; the session raised it to 300 W)
+fixture; printf '280000000\n' >"$H0/power1_cap"; FAULT=suspend-after-3 start; FAULT=
+ask "{\"method\":\"tuning_session_begin\",$ID0}" >"$TMP/sb.json"
+TOK=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"]["session"])' "$TMP/sb.json")
+w gpu_apply_power_limit "\"power_limit_w\":300,\"session\":\"$TOK\""
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85,\"session\":\"$TOK\""
+printf 'active\n' >"$D0/power/runtime_status"; : >"$LOG"
+ask "{\"method\":\"tuning_session_end\",\"session\":\"$TOK\",\"restore\":\"start\"}" >"$TMP/se.json"
+for i in $(seq 1 60); do ask '{"method":"status"}' >"$TMP/st.json"; js "$TMP/st.json" 'd["result"]["session"] is None' && break; sleep 0.2; done
+[ "$(writes)" = "gpu_od/fan_ctrl/fan_curve	r|hwmon/hwmon4/power1_cap	280000000" ] && js "$TMP/st.json" 'd["result"]["last_return"]["ok"] is True' \
+    && ok "  ... and a return that LOWERS the power limit (300 -> 280 W) on a fan-staged card: the fan back first too (M30 / L46)" || { bad "lowering return: $(writes)"; cat "$TMP/st.json"; }
 # burner live reads the chosen card alone: an awake second card's files are never opened
 if command -v strace >/dev/null; then
     fixture; D1=$R/sys/class/drm/card1/device; H1=$D1/hwmon/hwmon5
@@ -501,6 +512,11 @@ w gpu_apply_zero_rpm '"zero_rpm":true,"zero_rpm_stop_c":45'; wait $BG
 js "$TMP/a.json" "d['ok'] is False and d['code'] == 'other-service' and 'CoreCtrl' in d['error']" && ! writes | tr '|' '\n' | grep -qP 'fan_zero_rpm_enable\tc$' \
     && ok "  ... CoreCtrl's helper starting while zero RPM is written: no commit either (other-service)" || { bad "L94 corectrl: $(writes)"; cat "$TMP/a.json"; }
 rm -rf "$R/proc/4251"
+# M29: the zero-RPM commit reaches the card and the driver still reports an error: put back WITH a commit
+fixture; FAULT=commit-then-fails-once start; FAULT=
+w gpu_apply_zero_rpm '"zero_rpm":false'
+js "$TMP/a.json" "d['ok'] is False and 'may have reached the card' in d['error'] and 'and committed' in d['error']" && [ "$(writes)" = "gpu_od/fan_ctrl/fan_zero_rpm_enable	0|gpu_od/fan_ctrl/fan_zero_rpm_enable	c|gpu_od/fan_ctrl/fan_zero_rpm_enable	1|gpu_od/fan_ctrl/fan_zero_rpm_enable	c" ] && [ "$(sed -n 2p "$F0/fan_zero_rpm_enable.committed")" = 1 ] \
+    && ok "RTM review M29: a zero-RPM commit that reached the card and still reported an error: the earlier \"on\" is put back with a commit (the card does not stay on \"off\")" || { bad "M29 fan: $(writes)"; cat "$TMP/a.json"; cat "$F0/fan_zero_rpm_enable.committed"; }
 # L49: Fans back to automatic while a start-up profile is on and its note cannot be written
 fixture; start
 ask "{\"method\":\"set_boot_profile\",$ID0,\"name\":\"uv\",\"voltage_offset_mv\":-50}" >"$TMP/bp.json"

@@ -381,7 +381,8 @@ static const struct { const char *code, *words; } refusals[] = {
     { "foreign-value", "A commit sends the driver's whole table to the card, and another value in that table is outside SRS's limits "
                        "(or another program changed the table while SRS was writing), so the GPU service does not commit. Usually it is a "
                        "value another program such as LACT set - for example an undervolt below SRS's floor. Include that value, inside "
-                       "the limits, in the same change, or use \"Go back to factory settings\". A power-limit change alone still works." },
+                       "the limits, in the same change, or use \"Go back to factory settings\". A power-limit change is refused too while "
+                       "such a value is there (on some kernels a power-limit write may send the driver's staged values as well)." },
     { "asleep", "The card is asleep (powered down by the kernel to save energy). The GPU service does not wake a card to change it. "
                 "Use the card (start a program on it) and try again." },
     { "out-of-range", "The value is outside what the card's driver accepts for this card." },
@@ -404,9 +405,9 @@ static const struct { const char *code, *words; } refusals[] = {
                     "a card is not left without cooling." },
     { "not-confirmed", "The fan curve was not confirmed: the temperature where it reaches full speed was not typed." },
     { "unsupported", "This card's driver does not offer that setting." },
-    { "fan-staged", "A fan curve change did not finish on this card and left fan curve points waiting in the driver (or the fan curve "
-                    "the driver shows is outside SRS's fan rules). SRS commits no voltage or clock change on it, and no power limit above "
-                    "the factory one, until the fan is put back: use \"Fans back to automatic\" or \"Go back to factory settings\"." },
+    { "fan-staged", "A fan change (a fan curve or zero RPM) did not finish on this card and left fan values waiting in the driver (or "
+                    "the fan curve the driver shows is outside SRS's fan rules). SRS commits no voltage or clock change on it and changes "
+                    "no power limit, until the fan is put back: use \"Fans back to automatic\" or \"Go back to factory settings\"." },
     /* 3.0: NVIDIA (untested on real cards) */
     { "nvml-unavailable", "SRS's GPU service cannot use NVIDIA's management library (NVML) for this card: it is not installed, it did not "
                           "start, or it names another card at this address. The service's words say which. Nothing was changed." },

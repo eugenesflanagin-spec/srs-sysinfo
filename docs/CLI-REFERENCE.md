@@ -833,7 +833,7 @@ would refuse the change: SRS checks first).
 
 **The refusals, in plain words** (the service's code in brackets): another value in the card's table is outside
 SRS's limits, usually LACT's undervolt below the floor - set that value inside the limits in the same change, or go
-back to factory settings; a power-limit change alone still works (`foreign-value`) · LACT is running
+back to factory settings; a power-limit change alone is refused too while it is there (`foreign-value`) · LACT is running
 (`lact-running`) · the card is asleep; use it and try again (`asleep`) · the service's own agreement is not accepted;
 the administrator unlocks it with `--accept-agreement=1` (`no-agreement`) · outside the driver's range
 (`out-of-range`) · below the floor / above the ceiling: moving a limit needs the administrator password
@@ -1424,8 +1424,9 @@ curve did not reach the card as asked, the service puts the card's own automatic
 written, the card is marked `fan-staged`. A zero-RPM change marks the card before its first write too (the stop
 temperature is staged before on / off, so an interrupted change never leaves "on" beside an earlier stop
 temperature above 50 C) and the mark goes when the change worked or its earlier values were staged back. While a
-card is marked `fan-staged` no voltage or clock change and no power limit above the factory one is
-committed on it (a power limit at or below it still works) until `burner fan auto` or `burner restore stock`. The
+card is marked `fan-staged` no voltage or clock change and no power-limit change (raising or lowering: on some
+kernels a power-limit write may send the staged values too) is made on it until `burner fan auto` or `burner
+restore stock`. The
 mark is kept in the service's state folder with the boot's id: a restart of the service keeps it, a restart of the PC
 clears it. At its start the service also marks a card whose fan curve is outside SRS's fan rules (it cannot tell a
 curve another program set from points left staged) - not for the card's own curve, as it showed right after SRS's
@@ -2618,17 +2619,17 @@ power never above the card's maximum, and `above_factory_power` above its factor
 driver's table inside the same limits, because the commit (`c`) sends the driver's whole staged table to the card
 (code `foreign-value`, also checked again right before the commit). So while a value outside SRS's limits sits in the
 card's table - for example LACT's -121 mV, below the -110 mV floor - every voltage, clock or memory-clock change that
-does not set that value is refused; a power limit alone (no commit) still works. The OverDrive fan settings
+does not set that value is refused, and so is a power-limit change alone (`foreign-value`; the owner's decision of 2026-11-28: on some kernels a power-limit write may also send the driver's staged values - Linux 7.4 sends only the committed ones, other kernels were not checked - and SRS cannot tell a staged value from one the card already runs; checked again right before the power-limit write; the service's own write-back of a power limit is not blocked). The OverDrive fan settings
 (`gpu_od/fan_ctrl`: `fan_curve`, `fan_minimum_pwm`, the acoustic limits, the target temperature, zero RPM) are part
 of the same table and the commit sends them too; a voltage, clock or power change never sets them (only the three fan
 requests do), so it reads them at the start of a change and again right before every commit (afresh after `r`) and does not commit if one changed or cannot be read
 (`foreign-value`, each file named with its old and new value). A fan value staged before the change started cannot
 be told from the committed one (the driver shows only its staged table). The writes follow the order memory clock, core clock, voltage, commit, power limit. The
 driver stages the first three and its file shows the staged table, so every named value is staged and committed, and
-the commit's answer counts; a refused stage or commit leaves the card as it was, and the staged lines are set back
+a refused stage leaves the card as it was, and the staged lines are set back
 (staging only; a refused line too, since the driver assigns a memory clock before refusing it; exactly what the file
 showed before, also a value below the floor such as LACT's -121 mV, which is only staged, never committed). Only SRS's own lines are set back: a value another program staged on one of them meanwhile is replaced
-too (the answer says so), the other lines and the fan settings are left alone. A refused power limit is read again,
+too (the answer says so), the other lines and the fan settings are left alone. A commit (`c` / `r`, also a fan commit) that reached the driver and then failed may have reached the card (amdgpu uploads the table before the step whose error it can return): it is handled as committed - the earlier values inside the limits are put back with a commit and read back, "how it was" is kept, the answer says the commit's result is not known. A refused power limit is read again,
 since amdgpu sets the firmware's own limit before the step that can fail: if it moved, the earlier value is written
 back (through the same checks) and the answer says what the card reads. An equal power limit
 is not written. Every value is read back (a power limit above factory may read up to one step lower: SMU 14 keeps it
@@ -2686,8 +2687,8 @@ during a change), `not-supported`, `lact-running`, `no-range`, `out-of-range`, `
 `lact-fan`, `fan-unsafe`, `not-confirmed`, `unsupported` (no OverDrive fan files) and `fan-staged` (a fan curve
 change did not finish and left points staged that `r` could not undo, or the service found the card's curve outside
 SRS's fan rules at its start - never for the curve it saw right after its own `r` on that card, kept in
-`/var/lib/srs-burnerd/fan-own` across boots: every voltage, clock or memory-clock change and every power limit above the factory
-one on that card is refused until a successful `r` - `gpu_reset_fan` or `gpu_reset_defaults` - or a whole curve inside
+`/var/lib/srs-burnerd/fan-own` across boots: every voltage, clock or memory-clock change and every power-limit change (raising or lowering)
+on that card is refused until a successful `r` - `gpu_reset_fan` or `gpu_reset_defaults` - or a whole curve inside
 the rules that reads back as committed; kept in the state folder with the boot's id, so a restart of the service
 keeps it and a reboot drops it; a record that cannot be trusted marks every card). A card
 counts as asleep unless its `power/runtime_status` reads `active` (also when the file cannot be read).

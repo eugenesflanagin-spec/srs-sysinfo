@@ -58,8 +58,9 @@ def V(x, **kw):   # an SRS request for card0
 
 R_RESET = ("SRS uses the driver's own reset (r, which on SMU 14 commits at once and also resets the OverDrive fan settings and the power "
            "percentage; then c and the factory power limit; design table 5, row 9); Tux Burner writes the stock values one by one")
-R_STAGEBACK = ("after a failed commit SRS stages the values the file showed before back (staging only, no commit), so its own value does not "
-               "wait in the driver for the next commit by any program; Tux Burner leaves it staged")
+R_STAGEBACK = ("after a commit the driver refused SRS puts the values the file showed before back WITH a commit and reads them back (amdgpu "
+               "can send the table to the card before it reports the error, so the failed commit may have reached the card: RTM review M29); "
+               "Tux Burner leaves it staged")
 R_ALLOW = "\"override_lact\" counts in SRS only when root allowed it (allow_lact_override = 1 in limits.conf; owner's rule, pending OK)"
 R_CAP = "the suggested clock cap (+500 MHz): SRS's service requires \"past_suggested_cap\": true (design 2.9); Tux Burner leaves the question to its window"
 R_FACT = "above the factory power limit SRS's service requires \"above_factory_power\": true (owner's rule, stricter than the design); Tux Burner leaves it to its window"

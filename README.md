@@ -481,7 +481,8 @@ no overvolt; the **core clock ceiling +1000 MHz** and, past **+500 MHz**, that y
 never above the card's own maximum** and, above the factory limit, that you confirmed it; and, because the
 driver's commit sends its **whole** table of staged values, that **every other value in that table** is inside the
 same limits (so while LACT's -121 mV, below the floor, sits in a card's table, SRS changes no voltage or clock on it
-unless the same change sets the voltage inside the limits; a power limit alone still works). It writes in a fixed
+unless the same change sets the voltage inside the limits, and no power limit either: on some kernels a power-limit
+write may also send the staged values; owner's decision of 2026-11-28). It writes in a fixed
 order (every OverDrive value staged and committed; the driver's answer to the commit counts), reads every value
 back and puts the earlier values back if the card did not take a change (never a value outside its limits). While
 LACT runs it changes nothing, unless an administrator allowed "test anyway" (`--set-limit allow-lact-override=1`). The limits change only with `pkexec /usr/lib/srs/srs-burnerd --set-limit ...` (a strong

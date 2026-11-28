@@ -238,8 +238,8 @@ int bp_make(const bc_card *g, const bp_limits *L, const bp_want *w, int lact_run
             p->n = p->nc = 0;
             REFUSE("foreign-value", "the card's OverDrive table holds a value this request does not set and that is outside SRS's limits: %s. "
                    "A commit sends the driver's whole table to the card, so SRS does not commit it, and every voltage or clock change needs "
-                   "a commit. Set that value inside the limits in the same request, or put the card back to factory settings; a power "
-                   "limit alone still works (another program, LACT for example, may have set it)", bad);
+                   "a commit. Set that value inside the limits in the same request, or put the card back to factory settings (another "
+                   "program, LACT for example, may have set it); while it is there a power-limit change is refused too", bad);
         }
     }
     if (!p->n) snprintf(p->note, sizeof p->note, "the card already has this power limit; nothing is written");

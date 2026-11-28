@@ -134,8 +134,13 @@ changed one of SRS's) meanwhile, nothing is committed and SRS's own lines are st
 while a value outside SRS's limits sits in the card's table \(em for example LACT's \-121 mV, below the \-110 mV
 floor \(em every voltage, clock or memory-clock change that does not set that value is refused; set it inside the
 limits in the same request, or use back to factory settings.
-.B Power-limit changes still work
-(they need no commit). A successful answer lists the other values the commit sent along
+.B A power-limit change alone is refused too
+.RB ( foreign-value ;
+the owner's decision of 2026-11-28): it needs no commit, but on some kernels a power-limit write may also send the
+driver's staged values (Linux 7.4 sends only the committed ones; other kernels were not checked), and the service
+cannot tell a value another program staged from one the card already runs. The table and the fan files are read
+again right before the power-limit write. The service's own write-back of a power limit (after a commit, or a set
+back) is not blocked by it. A successful answer lists the other values the commit sent along
 .RB ( also_committed ,
 and in its note).
 .B The OverDrive fan settings
@@ -156,7 +161,8 @@ staged
 the change started cannot be told from the one the card runs (the driver shows only its staged table), so the
 commit sends it along; close fan tools (LACT's fan control, for example) while changing a card's settings.
 While a card is marked fan-staged (see THE FAN), every voltage, clock or memory-clock change on it is refused, and
-so is a power limit above the factory one (one at or below it still works)
+so is every power-limit change, raising or lowering (on some kernels a power-limit write may send the staged
+table too; the owner's decision of 2026-11-28)
 .RB ( fan-staged );
 "back to factory" still works and clears it. On a card marked because a fan change of SRS's did not finish, a
 tuning session's automatic return first writes "r" in fan_curve (the card's own automatic fan; logged) when the fan
@@ -175,8 +181,8 @@ power limit last (a commit can reset it on some cards). The amdgpu driver
 .B stages
 the first three in its table, and the file shows that staged table, not what the card runs; only the commit
 reaches the card. So every value a request names is staged and committed (even one the file already shows),
-and the commit's own answer is what counts. If a staging write or the commit is refused, nothing reached the
-card: the service stages the values the file showed before back (staging only, no commit) so its own values do
+and the commit's own answer is what counts. If a staging write is refused (or a commit never reaches the
+driver), nothing reached the card: the service stages the values the file showed before back (staging only, no commit) so its own values do
 not wait in the driver for the next commit by any program, and says if that did not work (a value it staged may
 then still wait there). A refused line is set back too (the driver assigns a memory clock before it refuses
 one); the file, which shows the staged table, decides what is written back and whether that worked. Only the
@@ -185,6 +191,11 @@ replaces that value too, and the answer says so; the other lines and the fan set
 Setting back stages exactly what the file showed before, also a value outside SRS's limits (for example LACT's
 \-121 mV, below the \-110 mV floor): it is only staged, never committed, and it is what the driver held before
 the change.
+A commit (c or r, also in a fan file) that was handed to the driver and then failed may have reached the card
+anyway: amdgpu uploads the table before the step whose error it can return, and the file shows the staged table
+either way. It is handled as committed: the start values' note is kept, the earlier values inside the limits are
+put back with a commit and read back, and the answer says the commit's result is not known (on a card that is
+asleep or cannot be read by then, nothing more is written and the answer says so).
 If the driver refuses a power limit (it needs no commit), the service reads the power limit again: amdgpu sets
 the firmware's own limit before the step that can fail, so the limit may have moved anyway. If it moved, the
 earlier value is written back (through the same checks; it is the card's own earlier value, inside its range)
@@ -503,7 +514,7 @@ after it) when the table may be committed. When even that cannot be written (the
 the middle, or another program's value is in the table), it stages the earlier points back where it can (not once
 LACT or CoolerControl run) and the card stays
 .BR fan-staged :
-every voltage, clock or memory-clock change on it, and every power limit above the factory one, is refused until a
+every voltage, clock or memory-clock change on it, and every power-limit change, is refused until a
 successful "r" (gpu_reset_fan, gpu_reset_defaults) or a whole curve inside the rules that reads back as committed.
 A zero-RPM change works the same way: the card is marked before its first write, the stop temperature (when given)
 is staged before on / off, so an interrupted change never leaves "on" staged beside an earlier stop temperature

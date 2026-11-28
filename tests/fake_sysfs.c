@@ -43,7 +43,10 @@
  * card at the same address), cap-moves-then-fails (a power1_cap write first sets the limit to power1_cap_default -
  * this fake's stand-in for the firmware's message limit - and then fails with EIO, as smu_v14_0_2_set_ppt_limit can:
  * it sets the message limit before the step that fails), cap-moves-then-fails-once (only the first power1_cap write
- * does that; later ones work), reject-write-N (the N-th write, counted from 1, fails with EINVAL and changes nothing).
+ * does that; later ones work), commit-then-fails (a commit, or "r", IS made - the table reaches the card - and the
+ * write still fails with EINVAL, as amdgpu does when the readjust after its upload fails: amdgpu_pm.c runs the commit,
+ * then the power-state task, and returns that task's error), commit-then-fails-once (only the first commit does that;
+ * later ones work), reject-write-N (the N-th write, counted from 1, fails with EINVAL and changes nothing).
  * FAKE_SYSFS_DELAY_MS slows every write down (one-writer and SIGTERM tests).
  * FAKE_SYSFS_FOREIGN="N:COMMAND" is another program staging COMMAND (such as "vo -150" or "m 0 1450") in the card's
  * OverDrive table after the service's N-th write (0 = before its first), through the same driver rules; it is logged
@@ -110,6 +113,13 @@ static int fault(const char *f)
         if (s) s++;
     }
     return 0;
+}
+
+/* commit-then-fails(-once): after a commit that was made, is an error reported anyway? */
+static int commit_err(void)
+{
+    static int once;
+    return fault("commit-then-fails") || (fault("commit-then-fails-once") && !once++);
 }
 
 static void logline(const char *path, const char *text, size_t tl, const char *result)
@@ -385,6 +395,7 @@ static int od_write(const char *path, const char *buf, size_t len)
                 hwmon_file(path, "power1_cap_default", dflt, sizeof dflt);
                 if (cap[0] && (d = slurp(dflt))) { spit(cap, d); free(d); }
             }
+            if (commit_err()) rc = EINVAL;
         }
     } else if (!strcmp(cmd, "r")) {   /* the factory table, staged, then committed at once (fallthrough in the driver) */
         char fp[600], *f;
@@ -416,6 +427,7 @@ static int od_write(const char *path, const char *buf, size_t len)
                 if (strtoll(c, NULL, 10) > strtoll(d, NULL, 10)) spit(cap, d);
                 free(c); free(d);
             }
+            if (commit_err()) rc = EINVAL;
         }
     } else if (!strncmp(cmd, "vo ", 3)) {
         a = strtol(cmd + 3, NULL, 10);
@@ -480,7 +492,7 @@ static int fan_write_file(const char *path, const char *buf, size_t len)
             hwmon_file(od, "power1_cap_default", dflt, sizeof dflt);
             if (cap[0] && (d = slurp(dflt))) { spit(cap, d); free(d); }
         }
-        return 0;
+        return commit_err() ? EINVAL : 0;
     }
     if (!(t = slurp(path))) return EIO;
     if (!strcmp(name, "fan_curve")) {

@@ -3410,7 +3410,7 @@ checks before it sends anything, so most refusals come before a request is even 
 
 | What you see | What it means, and what to do |
 |---|---|
-| *Another value in the card's table is outside SRS's limits* (`foreign-value`) | The driver's commit sends its whole table to the card. A value you did not set - usually LACT's undervolt below SRS's floor - would go along, so SRS committed nothing. Include that value, inside the limits, in the same change (the row offers *Stage -110 mV (nearest allowed)*), or go back to factory settings. A power-limit change alone still works |
+| *Another value in the card's table is outside SRS's limits* (`foreign-value`) | The driver's commit sends its whole table to the card. A value you did not set - usually LACT's undervolt below SRS's floor - would go along, so SRS committed nothing. Include that value, inside the limits, in the same change (the row offers *Stage -110 mV (nearest allowed)*), or go back to factory settings. A power-limit change alone is refused too while it is there |
 | *LACT is running and controls this card* (`lact-running`) | Quit LACT's service first, or - if the administrator allows tests while LACT runs - tick *Test anyway* |
 | *The card is asleep* (`asleep`) | The kernel powered it down to save energy; SRS never wakes a card to change it. Use the card (start a program on it) and try again |
 | *The GPU service's changes are locked* (`no-agreement`) | The administrator has not accepted the agreement for the service: `pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1` (1 = the agreement's version) |
@@ -3420,7 +3420,7 @@ checks before it sends anything, so most refusals come before a request is even 
 | *LACT controls this card's fan* (`lact-fan`) | LACT runs or is set to start: SRS never changes the fan then, also not with *Test anyway*. Change the fan in LACT, or see *If LACT or CoolerControl own the fan* below |
 | *SRS does not set this fan curve / zero RPM* (`fan-unsafe`) | It breaks one of SRS's fan rules (below), or zero RPM would be on with a stop temperature above 50 C or not known. Nothing was changed; the answer names the rule |
 | *The fan curve was not confirmed* (`not-confirmed`) | The typed full-speed temperature does not match the curve. Type the temperature where the curve reaches 100 % |
-| *A fan change did not finish* (`fan-staged`) | Fan curve points or zero-RPM values may wait in the driver; a commit would send them, so SRS commits no voltage or clock change (and no power limit above factory) on this card. Use *Fans back to automatic* or *Go back to factory settings*. Also shown when the curve the driver shows is outside SRS's fan rules |
+| *A fan change did not finish* (`fan-staged`) | Fan curve points or zero-RPM values may wait in the driver; a commit would send them, so SRS commits no voltage or clock change (and changes no power limit) on this card. Use *Fans back to automatic* or *Go back to factory settings*. Also shown when the curve the driver shows is outside SRS's fan rules |
 | *Another change is still in progress* (`busy`) | Try again in a moment |
 | *Another tuning session is open on this card* (`session-active`) | Another SRS window (or a search) is changing this card; only it may change it now. Change it there, or close it. Right after a window crashed, wait until its start values are back (about 35 s; longer while the service cannot write them - at most 1 hour) |
 | *The tuning session is being given up* (`session-returning`) | A window stopped answering; the service is about to put its start values back (or waits until it can: LACT runs, the card sleeps, a GPU reset). Wait for it; `burner status` says what it waits for |
@@ -3554,7 +3554,11 @@ nothing is written):
    meanwhile. **What this means for you:** while a value outside SRS's limits sits in the card's table - on my card,
    LACT's -121 mV, below the -110 mV floor - SRS refuses every voltage, clock or memory-clock change that does not
    set that value too. Set the voltage offset inside the limits in the same change, or use back to factory
-   settings. **Power-limit changes still work** (they need no commit). A successful answer lists the other values
+   settings. **A power-limit change alone is refused too** while such a value is there (the owner's decision of
+   2026-11-28): it needs no commit, but on some kernels a power-limit write may also send the driver's staged values
+   to the card (Linux 7.4 sends only the committed ones; other kernels were not checked), and SRS cannot tell a value
+   another program only staged from one the card already runs. So on a card where LACT keeps -121 mV, change the
+   power limit in LACT, or bring the voltage inside SRS's limits first. A successful answer lists the other values
    that went along. **The card's OverDrive fan settings** (fan curve, minimum fan speed, zero RPM and the others) are
    part of the same table and go to the card with every commit too. SRS never changes them, so it reads them at the
    start of a change and again right before the commit; if another program changed one in between (or one cannot be
@@ -3566,13 +3570,19 @@ nothing is written):
 offset, voltage offset, commit, power limit last (on some cards a commit resets the power limit, so the service
 checks it after the commit and writes it back). The driver first *stages* the three OverDrive values and only the
 commit puts them on the card - and the driver's file shows the staged values, not what the card runs. So the
-service stages and commits every value you ask for, and trusts the driver's answer to the commit. If the driver
-refuses a value or the commit, **nothing reached the card**; the service puts the staged values back to what they
-were (without committing; also a refused one - the driver can keep part of a refused memory clock), so its values do not wait in the driver for somebody else's commit, and tells you if
-that did not work. It puts back exactly what the driver held before, even LACT's -121 mV on my card (below the
-floor): that is only staged, never committed, so nothing new reaches the card. Only SRS's own values are put back;
-if another program changed one of them in the meantime, putting it back replaces that program's value too, and the
-answer says so. If the driver refuses a **power limit**, SRS reads the power limit again - the driver sets the
+service stages and commits every value you ask for. If the driver refuses a value before the commit, **nothing
+reached the card**; the service puts the staged values back to what they were (without committing; also a refused
+one - the driver can keep part of a refused memory clock), so its values do not wait in the driver for somebody
+else's commit, and tells you if that did not work. It puts back exactly what the driver held before, even LACT's
+-121 mV on my card (below the floor): that is only staged, never committed, so nothing new reaches the card. Only
+SRS's own values are put back; if another program changed one of them in the meantime, putting it back replaces
+that program's value too, and the answer says so. **If the driver reports an error for the commit itself**, the
+change **may have reached the card anyway**: the amdgpu driver sends the table to the card first and can report an
+error of the step after that, and its file shows the same staged values either way. So SRS treats it as a change
+that reached the card: it puts the earlier values back **with a commit** and reads them back (only values inside its
+limits - LACT's -121 mV would not be written back, and the answer says so), keeps the note of how the card was, and
+the answer says that the commit's result is not known. The same holds for a fan commit. If the card is asleep (or
+cannot be read) by then, nothing more is written to it and the answer says the earlier values were not put back. If the driver refuses a **power limit**, SRS reads the power limit again - the driver sets the
 card's own firmware limit before the step that can fail, so it may have moved - and if it moved, SRS writes the
 earlier value back and tells you what the card reads now. Then it **reads every value back** (above the factory power limit the driver keeps whole
 percent of the firmware's own limit, which it does not show - often the factory limit - so 330 W on a 304 W card can
@@ -4368,8 +4378,8 @@ committed); and a zero-RPM change that is cut off, or whose earlier values canno
 below. If a curve does not reach
 the card as asked, the service puts the card's own automatic fan control back; when even that is not possible (the
 card went to sleep or was reset in the middle), it puts the earlier points back where it can and **commits no
-voltage or clock change on that card, and no power limit above the factory one** (`fan-staged`; a power limit at or
-below it still works) until you use *Fans back to automatic* or *Go back to factory settings*. The service keeps
+voltage or clock change on that card, and changes no power limit** (`fan-staged`; raising or lowering: on some
+kernels a power-limit write may send the staged values too) until you use *Fans back to automatic* or *Go back to factory settings*. The service keeps
 this mark in its own folder, so a restart of the service keeps it; a restart of the PC clears it (and the driver's
 staged values with it). When the service starts it also looks at each card's fan curve once (a card that is asleep then: at its first
 change, a fan change included): a curve outside SRS's fan rules marks the card the same way (the service cannot tell a curve another program set from points left
