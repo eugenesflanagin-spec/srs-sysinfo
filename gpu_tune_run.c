@@ -1398,6 +1398,11 @@ static int idle_watch(gtr_ctx *x, double max_s, int (*done)(gtr_ctx *), bs_step_
            read again afterwards: one unreadable read ended the pause, the reads after it worked, and the wait counted as
            "no answer in time" */
         cs = card_state(x->pci);
+        {   /* (test switch SRS_TEST_PAUSE_UNREADABLE_ONCE: one read of the card's folder, a second into the first wait, counts
+               as unreadable - the reads before and after it work) */
+            static int once;
+            if (!once && testing() && getenv("SRS_TEST_PAUSE_UNREADABLE_ONCE") && mono_s() - t0 > 1.0) { once = 1; cs = -1; }
+        }
         if (!cs) gone = 1;
         else if (cs < 0) unread = 1;
         if (kw_count(x) > k0 || seen > 0 || x->svc_restarted || gone || unread) { bad = 1; break; }

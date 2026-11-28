@@ -286,6 +286,8 @@ int main(void)
               !e.have_suggestion && e.have_partial && e.partial == -30, "search_end after Stop: a partial suggestion, never the suggestion");
         CHECK(bs_event_parse("{\"event\":\"step_back\",\"t_s\":9,\"run\":\"u1\",\"value\":-50,\"ok\":false,\"detail\":\"busy\"}", &e) && e.kind == BSE_BACK && !e.ok &&
               !strcmp(e.detail, "busy"), "step_back that failed: ok false and why");
+        CHECK(bs_event_parse("{\"event\":\"step_back\",\"t_s\":9,\"run\":\"u1\",\"value\":-40,\"ok\":false,\"skipped\":true,\"detail\":\"x\"}", &e) && e.kind == BSE_BACK && !e.ok &&
+              e.skipped, "step_back left out on purpose (RTM review L85): skipped true");
         CHECK(!bs_event_parse("{\"event\":\"nonsense\"}", &e) && !bs_event_parse("{\"event\":\"sample\"", &e) && !bs_event_parse("[1,2]", &e) && !bs_event_parse("", &e),
               "unknown, broken or empty lines are not events");
         CHECK(bs_record_parse("{\"format\":\"srs-burner-run\",\"run\":\"u1\",\"kind\":\"undervolt\",\"started\":\"2026-11-25T10:00:00\",\"card\":{\"pci\":\"0000:03:00.0\"},"

@@ -383,6 +383,8 @@ T plan --pci 0000:03:00.0 --power-limit 250 >"$TMP/u5d" 2>&1; rc=$?
 mv "$TMP/cap_default.keep" "$H/power1_cap_default"
 "$BIN" burner status >"$TMP/u5b" 2>&1 && T status >"$TMP/u5c" 2>&1 && diff -q "$TMP/u5b" "$TMP/u5c" >/dev/null && ok "burner status = gpu-tune status" || bad "burner status differs from gpu-tune status"
 T --help >"$TMP/u6" 2>&1;                [ $? = 0 ] && grep -q "never changes" "$TMP/u6" && grep -q "srs-burnerd" "$TMP/u6" && ok "--help" || bad "--help"
+# RTM review L34: the top-level help names the profiles and the start-up profile
+"$BIN" --help >"$TMP/u6t" 2>&1; grep -q "^  burner profile list | show NAME" "$TMP/u6t" && grep -q "^  burner startup status | on NAME \[--yes\] | off | run" "$TMP/u6t" && ok "the top-level --help has burner profile and burner startup" || { bad "top-level help: no profile / startup"; grep -n "burner" "$TMP/u6t" | head -30; }
 E=$TMP/empty; mkdir -p "$E/sys/class/drm"
 SRS_TEST_SYSFS_ROOT=$E T status >"$TMP/u7" 2>&1; [ $? = 1 ] && grep -q "no graphics card found" "$TMP/u7" && ok "no graphics card: exit 1, says so" || bad "no graphics card"
 

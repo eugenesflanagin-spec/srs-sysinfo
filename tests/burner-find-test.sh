@@ -317,12 +317,18 @@ printf 'change@/devices/pci0000:00/0000:00:01.1/0000:03:00.0/drm/card0|ACTION=ch
 join
 expect "a GPU reset while the card waits on +500 MHz: a failure; +500 is not good any more, suggested +425 MHz (last good +475)" 0 failure service-reset 425 True
 js "$REC" 'd["first_fail"] == 500 and d["last_good"] == 475 and "waited at the suggested cap" in d["steps"][3]["detail"]' && ok "  ... recorded as a failure at +500 MHz, found while waiting at the cap" || { bad "  ... reset record"; cat "$REC"; }
-# RTM review L86: the card's folder cannot be read for a moment during the pause (then it can again): no verdict
+# RTM review L86: the card's folder cannot be read ONCE during the pause (the test switch SRS_TEST_PAUSE_UNREADABLE_ONCE;
+# the reads before and after it work): no verdict
 # (card-unreadable) - not "No answer in time" seconds after the question
 fixture 450; start
-bgsearch overclock "" --to 600
+SRS_TEST_PAUSE_UNREADABLE_ONCE=1 bgsearch overclock "" --to 600
 waitpause || bad "no pause"
-sleep 0.5; chmod 000 "$R/sys/class/drm"; sleep 0.7; chmod 755 "$R/sys/class/drm"
+# RTM review L31: "stop --help" prints the help and stops nothing; "stop junk" is a wrong option
+nice -n 19 "$SRS" burner search stop --help >"$TMP/sh" 2>&1; rc=$?
+nice -n 19 "$SRS" burner search stop junk >"$TMP/sj" 2>&1; rc2=$?
+sleep 0.5
+[ $rc = 0 ] && grep -q "^usage:" "$TMP/sh" && [ $rc2 = 2 ] && grep -q "unknown option 'junk'" "$TMP/sj" && kill -0 "$RPID" 2>/dev/null && [ -f "$RUNS/f$N.pause" ] \
+    && ok "burner search stop --help (exit 0, the usage) and stop junk (exit 2) during the pause: the search still waits" || { bad "stop --help stopped the search: $rc / $rc2"; cat "$TMP/sh" "$TMP/sj" | tail -3; }
 join
 expect "one unreadable read of the card's folder during the pause: no verdict (card-unreadable)" 1 no-verdict card-unreadable none False
 ! grep -q "No answer in time" "$TMP/out.$N" && js "$REC" '"waited at the suggested cap" in d["steps"][-1]["detail"] and "could not read the card" in d["steps"][-1]["detail"] and d["card_returned"] is True' \
