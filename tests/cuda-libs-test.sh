@@ -9,7 +9,8 @@
 # libcuda (the "CUDA (ZLUDA)" back end the owner uses on purpose). With an NVIDIA card the names load as before.
 #
 # SAFETY: no real library is looked up or loaded. The harness (tests/cuda_libs_harness.c, gpuburn_rt.c alone) runs with
-# SRS_TESTING=1 and SRS_TEST_CUDA_DIRS = made-up folders (the ONLY folders searched then), SRS_PCI_SYSFS = a made-up PCI
+# SRS_TESTING=1 and SRS_TEST_CUDA_DIRS = made-up folders (the ONLY folders searched then) or SRS_TEST_CUDA_CONF = a made-up
+# ld.so.conf (replaces /etc/ld.so.conf and the system folders; LD_LIBRARY_PATH then points at made-up folders), SRS_PCI_SYSFS = a made-up PCI
 # tree; the "libraries" are copies of the fake GPU runtime (tests/gpu_stub.c), ZLUDA's ones with ZLUDA's marker added.
 # Every run is traced three ways: dl_iterate_phdr in the harness (what is mapped), LD_DEBUG=libs ("calling init" of a
 # real GPU library = FAIL) and, when strace is installed, strace -f -e trace=open,openat,openat2: no open of any libcuda /
@@ -56,7 +57,7 @@ h() {
     [ -n "$STRACE" ] && pre=("$STRACE" -f -qq -e trace=open,openat,openat2 -o "$TMP/st.$n")
     OUT=$(env -i PATH="$PATH" HOME="$HOME" SRS_TESTING=1 SRS_TEST_CUDA_DIRS="$1" SRS_PCI_SYSFS="$2" STUB_LOG="$TMP/stub.$n" \
           LD_DEBUG=libs LD_DEBUG_OUTPUT="$TMP/ld.$n" ${EXTRA:-} "${pre[@]}" "$TMP/h" "$3" 2>&1)
-    LOADED=$(sed -n 's/^LOADED|//p' <<<"$OUT" | sed "s|^$F/||" | sort | tr '\n' ' ')
+    LOADED=$(sed -n 's/^LOADED|//p' <<<"$OUT" | sed "s|^$F/||" | LC_ALL=C sort | tr '\n' ' ')
     local real
     real=$(cat "$TMP/ld.$n".* 2>/dev/null | grep "calling init" | grep -iE "$REAL" | grep -v "$F/")
     [ -n "$real" ] && bad "run $n: a real GPU library was initialised: $real"
@@ -66,15 +67,15 @@ h() {
     fi
     return 0
 }
-inits() { cat "$TMP/ld.$n".* 2>/dev/null | grep "calling init" | grep -o "$F/[a-z]*/[a-z.0-9]*" | sed "s|^$F/||" | sort -u | tr '\n' ' '; }
+inits() { cat "$TMP/ld.$n".* 2>/dev/null | grep "calling init" | grep -o "$F/[a-z]*/[a-z.0-9]*" | sed "s|^$F/||" | LC_ALL=C sort -u | tr '\n' ' '; }
 
 echo "== a PC without an NVIDIA card, only NVIDIA's libraries installed"
 h "$F/nv" "$TMP/pci-amd" avail
-grep -q '^AVAIL|0|not loaded - NVIDIA.s CUDA driver library .*f/nv/libcuda.so.1) is installed, but this PC has no NVIDIA graphics card' <<<"$OUT" \
+grep -q '^AVAIL|0|not loaded - no NVIDIA graphics card, and NVIDIA.s own libcuda is used only for one (ZLUDA.s on any PC); found: .*f/nv/libcuda.so.1$' <<<"$OUT" \
     && ok "opening the window: CUDA not available, says why (NVIDIA's libcuda, no NVIDIA card)" || bad "avail: $OUT"
 [ -z "$LOADED" ] && [ -z "$(inits)" ] && ok "  ... nothing loaded" || bad "  ... loaded: $LOADED / $(inits)"
 h "$F/nv" "$TMP/pci-amd" list
-grep -q '^LIST|-1|||not loaded - NVIDIA' <<<"$OUT" && [ -z "$LOADED" ] && [ -z "$(inits)" ] && ok "the device list (Yes / gpu-burn --list / Auto): refused, nothing loaded" || bad "list: $OUT / $LOADED"
+grep -q '^LIST|-1|||not loaded - no NVIDIA graphics card' <<<"$OUT" && [ -z "$LOADED" ] && [ -z "$(inits)" ] && ok "the device list (Yes / gpu-burn --list / Auto): refused, nothing loaded" || bad "list: $OUT / $LOADED"
 h "$F/nv" "$TMP/pci-amd" probe
 grep -q '^PROBE|0|0|0|$' <<<"$OUT" && [ -z "$LOADED" ] && ok "the CUDA toolkit check: no libcuda, nothing loaded" || bad "probe: $OUT / $LOADED"
 
@@ -97,6 +98,24 @@ grep -q '^LIST|[1-9][0-9]*|CUDA (ZLUDA)|.*no NVRTC|' <<<"$OUT" && ok "the device
 echo "== a file of the right name that is not a library of ours comes first"
 h "$F/junk:$F/zl" "$TMP/pci-amd" list
 grep -q '^LIST|[1-9]' <<<"$OUT" && [ "$LOADED" = "zl/libcublas.so.13 zl/libcuda.so.1 zl/libnvrtc.so.13 " ] && ok "skipped (as the loader skips it); ZLUDA's taken" || bad "junk: $OUT / $LOADED"
+
+echo "== NVIDIA's copies in an earlier folder do not hide ZLUDA's in a later one"
+h "$F/nv:$F/zl" "$TMP/pci-amd" list
+grep -q '^LIST|[1-9][0-9]*|CUDA (ZLUDA)|' <<<"$OUT" && [ "$LOADED" = "zl/libcublas.so.13 zl/libcuda.so.1 zl/libnvrtc.so.13 " ] && [ "$(inits)" = "zl/libcublas.so.13 zl/libcuda.so.1 zl/libnvrtc.so.13 " ] \
+    && ok "ZLUDA's three taken from the later folder; NVIDIA's never initialised" || bad "nv before zl: $OUT / [$LOADED]"
+
+echo "== the loader's own lookup: LD_LIBRARY_PATH, then an ld.so.conf with a comment, an include and a 32-bit copy first"
+mkdir -p "$F/badclass" "$TMP/conf.d"
+cp "$F/zl/libcuda.so.1" "$F/badclass/libcuda.so.1"; printf '\001' | dd of="$F/badclass/libcuda.so.1" bs=1 seek=4 conv=notrunc 2>/dev/null   # ELF class 32
+printf '# made-up ld.so.conf\ninclude %s/conf.d/*.conf\n%s/zl\n' "$TMP" "$F" > "$TMP/ld.so.conf"
+printf '%s/badclass %s/none   # two folders on one line\n' "$F" "$F" > "$TMP/conf.d/a.conf"
+EXTRA="SRS_TEST_CUDA_CONF=$TMP/ld.so.conf"
+h "" "$TMP/pci-amd" list
+grep -q '^LIST|[1-9]' <<<"$OUT" && [ "$LOADED" = "zl/libcublas.so.13 zl/libcuda.so.1 zl/libnvrtc.so.13 " ] && ok "the include's folders first (the 32-bit libcuda there skipped), then the conf's own: ZLUDA's taken" || bad "conf: $OUT / [$LOADED]"
+EXTRA="SRS_TEST_CUDA_CONF=$TMP/ld.so.conf LD_LIBRARY_PATH=$F/none:relative:$F/zlcuda"
+h "" "$TMP/pci-amd" list
+EXTRA=
+grep -q '^LIST|[1-9]' <<<"$OUT" && [ "$LOADED" = "zl/libcublas.so.13 zl/libnvrtc.so.13 zlcuda/libcuda.so.1 " ] && ok "LD_LIBRARY_PATH before the conf (a relative entry ignored): libcuda from it, the others from the conf" || bad "LD_LIBRARY_PATH: $OUT / [$LOADED]"
 
 echo "== a PC with an NVIDIA graphics card: NVIDIA's libraries are loaded"
 h "$F/nv" "$TMP/pci-nv" avail

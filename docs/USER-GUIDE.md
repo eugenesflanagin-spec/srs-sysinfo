@@ -1967,8 +1967,9 @@ what was tried; in short, not tried on real hardware so far:
   `libcublas`. On a PC **without an NVIDIA graphics card** SRS never loads NVIDIA's own copies of
   them (they can be installed next to ZLUDA, for example by `nvidia-utils` or the CUDA toolkit): it
   first finds the file each name stands for and loads it, by its full path, only when it is
-  ZLUDA's. NVIDIA's are then simply not used: CUDA shows "not loaded - NVIDIA's CUDA driver library
-  ... is installed, but this PC has no NVIDIA graphics card", or, when only NVIDIA's NVRTC or
+  ZLUDA's (a ZLUDA copy in a later folder is found past an NVIDIA one). NVIDIA's are then simply not
+  used: CUDA shows "not loaded - no NVIDIA graphics card, and NVIDIA's own libcuda is used only for
+  one (ZLUDA's on any PC); found: ...", or, when only NVIDIA's NVRTC or
   cuBLAS is in the way, that row says "no NVRTC" / "not available". Opening GPU Burnin or the GPU
   Compute comparison only **looks** for the files; ZLUDA's `libcuda` is loaded when CUDA is used
   (the device list after your Yes, a run, `gpu-burn --list`). With an NVIDIA card in the PC the

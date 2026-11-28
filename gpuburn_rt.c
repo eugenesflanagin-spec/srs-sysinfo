@@ -195,13 +195,30 @@ static int elf_ours(const char *path)
     return !memcmp(h, "\177ELF", 4) && h[4] == me[4] && h[5] == me[5] && h[18] == me[18] && h[19] == me[19];
 }
 
-/* name in one folder: a regular file of our ELF kind */
+/* what the lookup takes (set by cu_pick, under g_bind_mu): any file of our ELF kind, or (sel) only an allowed one - ZLUDA's,
+   or any with an NVIDIA card (nv) - noting the first refused one; a refused NVIDIA copy in an earlier folder does not hide
+   ZLUDA's copy of the same name in a later one */
+static struct { int sel, nv; char *refused; size_t rn; } g_cu;
+
+/* ZLUDA's library? Its path says so, or the file carries ZLUDA's own names ("ZLUDA_..." in libcuda, "zluda_..." in all
+   of its libraries, libcublas included); NVIDIA's libraries carry neither */
+static int is_zluda_file(const char *path)
+{
+    char rp[PATH_MAX];
+    const char *p = realpath(path, rp) ? rp : path;
+    return strcasestr(p, "zluda") || file_has(p, "ZLUDA_") || file_has(p, "zluda_");
+}
+
+/* name in one folder: a regular file of our ELF kind (and allowed, when the lookup selects) */
 static int in_dir(const char *dir, size_t dl, const char *name, char *out, size_t on)
 {
     struct stat st;
     if (!dl || dir[0] != '/') return 0;   /* an empty or relative entry would be the current folder */
     if ((size_t)snprintf(out, on, "%.*s/%s", (int)dl, dir, name) >= on) return 0;
-    return !stat(out, &st) && S_ISREG(st.st_mode) && elf_ours(out);
+    if (stat(out, &st) || !S_ISREG(st.st_mode) || !elf_ours(out)) return 0;
+    if (!g_cu.sel || g_cu.nv || is_zluda_file(out)) return 1;
+    if (g_cu.refused && g_cu.rn && !g_cu.refused[0]) snprintf(g_cu.refused, g_cu.rn, "%s", out);
+    return 0;
 }
 static int in_list(const char *list, const char *seps, const char *name, char *out, size_t on)
 {
@@ -242,35 +259,31 @@ static int in_conf(const char *conf, int depth, const char *name, char *out, siz
     fclose(f);
     return hit;
 }
+/* tests (SRS_TESTING=1): SRS_TEST_CUDA_CONF = a made-up ld.so.conf that replaces /etc/ld.so.conf AND the system folders */
+static const char *cu_test_conf(void) { const char *d = getenv("SRS_TEST_CUDA_CONF"); return test_on() && d && *d ? d : NULL; }
+static int cu_test_lookup(void) { return cu_test_dirs() || cu_test_conf(); }
 /* the file the dynamic loader would take for this name, found without loading it */
 static int cu_find(const char *name, char *out, size_t on)
 {
-    const char *t = cu_test_dirs();
+    const char *t = cu_test_dirs(), *tc = cu_test_conf();
     if (strchr(name, '/')) { snprintf(out, on, "%s", name); return access(name, R_OK) == 0; }
     if (t) return in_list(t, ":", name, out, on);   /* tests: only the made-up folders */
-    return in_list(getenv("LD_LIBRARY_PATH"), ":;", name, out, on) || in_conf("/etc/ld.so.conf", 0, name, out, on) ||
-           in_list("/lib64:/usr/lib64:/lib:/usr/lib", ":", name, out, on);
-}
-/* ZLUDA's library? Its path says so, or the file carries ZLUDA's own names ("ZLUDA_..." in libcuda, "zluda_..." in all
-   of its libraries, libcublas included); NVIDIA's libraries carry neither */
-static int is_zluda_file(const char *path)
-{
-    char rp[PATH_MAX];
-    const char *p = realpath(path, rp) ? rp : path;
-    return strcasestr(p, "zluda") || file_has(p, "ZLUDA_") || file_has(p, "zluda_");
+    if (in_list(getenv("LD_LIBRARY_PATH"), ":;", name, out, on)) return 1;
+    if (tc) return in_conf(tc, 0, name, out, on);   /* tests: only the made-up ld.so.conf */
+    return in_conf("/etc/ld.so.conf", 0, name, out, on) || in_list("/lib64:/usr/lib64:/lib:/usr/lib", ":", name, out, on);
 }
 /* the first of names whose file may be loaded (ZLUDA's on any PC, any with an NVIDIA card: nv = 1), its full path in
    path; refused (if not yet set) = the first file found that may not be loaded */
 static int cu_pick(const char *const *names, int nv, char *path, size_t pn, char *refused, size_t rn)
 {
-    int i;
-    for (i = 0; names[i]; i++) {
+    int i, hit = 0;
+    g_cu.sel = 1; g_cu.nv = nv; g_cu.refused = refused; g_cu.rn = rn;
+    for (i = 0; names[i] && !hit; i++) {
         char f[PATH_MAX];
-        if (!cu_find(names[i], f, sizeof f)) continue;
-        if (nv || is_zluda_file(f)) { snprintf(path, pn, "%s", f); return 1; }
-        if (refused && rn && !refused[0]) snprintf(refused, rn, "%s", f);
+        if (cu_find(names[i], f, sizeof f)) { snprintf(path, pn, "%s", f); hit = 1; }
     }
-    return 0;
+    g_cu.sel = 0; g_cu.refused = NULL; g_cu.rn = 0;
+    return hit;
 }
 /* load one of the CUDA libraries under the rule above (test_only: the test mode, which loads none of them unless the
    test names its own folders) */
@@ -278,7 +291,7 @@ static void *cu_load(const char *const *names, int test_only, char *path, size_t
 {
     char f[PATH_MAX];
     void *h;
-    int dirs = cu_test_dirs() != NULL, nv;
+    int dirs = cu_test_lookup(), nv;
     if (test_only && !dirs) return NULL;
     nv = cu_nvidia_gpu();
     if (nv && !dirs) return open_one(names, path, pn);   /* an NVIDIA card: by name, as before */
@@ -476,8 +489,8 @@ static void version_text(int cuda, int v, char *b, size_t n)
 static const char *rt_missing(int cuda, const char *refused, char *b, size_t n)
 {
     if (cuda && refused && refused[0])
-        snprintf(b, n, "not loaded - NVIDIA's CUDA driver library (%.200s) is installed, but this PC has no NVIDIA graphics card "
-                       "(SRS loads NVIDIA's CUDA libraries only for an NVIDIA card; ZLUDA's are used on any PC)", refused);
+        snprintf(b, n, "not loaded - no NVIDIA graphics card, and NVIDIA's own libcuda is used only for one (ZLUDA's on any PC); "
+                       "found: %.200s", refused);
     else snprintf(b, n, "%s", gb_hint[cuda ? GB_CUDA : GB_HIP]);
     return b;
 }
@@ -543,7 +556,7 @@ static int cuda_available(char *h, size_t n)
 {
     rt_api *r = &g_rt[1];
     const char *env = getenv("SRS_CUDA_LIB");
-    int test_only = test_on() || gb_software_only(0), dirs = cu_test_dirs() != NULL, nv, ok;
+    int test_only = test_on() || gb_software_only(0), dirs = cu_test_lookup(), nv, ok;
     char f[PATH_MAX], refused[PATH_MAX] = "", mb[400];
     if (r->tried || (env && *env) || (test_only && !dirs)) return rt_available_x(1, h, n);
     if ((nv = cu_nvidia_gpu()) && !dirs) return rt_available_x(1, h, n);
