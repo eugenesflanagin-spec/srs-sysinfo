@@ -191,11 +191,15 @@ static int scratch(char *root, size_t n)
     snprintf(root, n, "%s/srsgvu.XXXXXX", getenv("TMPDIR") && *getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
     return mkdtemp(root) != NULL;
 }
+static gpuburn_cb g_cb;   /* the live callback of the next go() (3.0 RTM L54: it changes the made-up sensor files mid-run) */
+static void *g_ud;
 static int go(double seconds, int probe_reps, int all, gpuburn_result *res)
 {
     gpuburn_cfg c;
     char why[300];
     gpuburn_cfg_default(&c);
+    c.cb = g_cb; c.ud = g_ud;
+    g_cb = NULL; g_ud = NULL;
     c.backend = GB_VULKAN;
     c.load = GPUBURN_LOAD_VRAM;
     c.seconds = seconds;
@@ -203,6 +207,22 @@ static int go(double seconds, int probe_reps, int all, gpuburn_result *res)
     if (all) c.device = GPUBURN_ALL;
     c.res = res;
     return bench_gpuburn(&c, NULL, NULL, why, sizeof why);
+}
+
+/* 3.0 RTM L54: at the 2nd tick the sensor file named by ud (path|new content) is replaced: removed when the content is
+   empty, else written (a folder in its place is removed first) */
+static int cb_ticks;
+static void cb_swap(const gpuburn_snap *s, void *ud)
+{
+    char p[500], cmd[700];
+    const char *bar = strchr((const char *)ud, '|');
+    FILE *f;
+    (void)s;
+    if (++cb_ticks != 2 || !bar) return;
+    snprintf(p, sizeof p, "%.*s", (int)(bar - (const char *)ud), (const char *)ud);
+    snprintf(cmd, sizeof cmd, "rm -rf '%s'", p);
+    if (system(cmd)) return;
+    if (bar[1] && (f = fopen(p, "w"))) { fputs(bar + 1, f); fclose(f); }
 }
 
 static double mono(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
@@ -299,6 +319,34 @@ int main(int argc, char **argv)
     F.ndev = 2; F.refuse_dev = -2;
     rc = go(2, 0, 1, &res);
     CHECK(rc == -2 && res.end == GBE_NOTSTARTED && res.snap.dev[0].not_started && res.snap.dev[1].not_started, "both refused: not started (rc %d, end %d)", rc, res.end);
+
+    puts("== a temperature sensor that stops answering ends the run; one that answers late is watched (3.0 RTM L54)");
+    {
+        char root[300], hw[400], ud[600];
+        if (scratch(root, sizeof root) && mk_hwmon(root, "0000:0c:00.0", 50000, -1)) {
+            snprintf(hw, sizeof hw, "%s/sys/bus/pci/devices/0000:0c:00.0/hwmon/hwmon0/temp1_input", root);
+            setenv("SRS_TEST_SYSFS_ROOT", root, 1);
+            snprintf(ud, sizeof ud, "%s|", hw);   /* the edge sensor (50 C, read at the start) is gone from the 2nd tick on */
+            reset(8, 0.5);
+            cb_ticks = 0; g_cb = cb_swap; g_ud = ud;
+            t0 = mono();
+            rc = go(10, 0, 0, &res);
+            CHECK(rc == -2 && res.end == GBE_TEMP && strstr(d->note, "edge temperature could not be read 4 times in a row") && mono() - t0 < 4,
+                  "the edge sensor fails every read from the 2nd tick on: ended (GBE_TEMP) after %.1f s: %s", mono() - t0, d->note);
+            /* unreadable at the start (a folder where the file is: reads fail, as on a card asleep), 101 C from the 2nd tick on */
+            snprintf(ud, sizeof ud, "rm -f '%s' && mkdir '%s'", hw, hw);
+            if (!system(ud)) {
+                snprintf(ud, sizeof ud, "%s|101000\n", hw);
+                reset(8, 0.5);
+                cb_ticks = 0; g_cb = cb_swap; g_ud = ud;
+                rc = go(10, 0, 0, &res);
+                CHECK(rc == -2 && res.end == GBE_TEMP && strstr(d->note, "edge temperature reached 101") && !d->no_temp,
+                      "a sensor unreadable at the start and 101 C later: watched, ended at the limit (%s)", d->note);
+            } else CHECK(0, "the unreadable sensor fixture");
+            unsetenv("SRS_TEST_SYSFS_ROOT");
+        } else CHECK(0, "a scratch folder for the made-up hwmon");
+        rm_rf(root);
+    }
 
     puts("== wrong values always win (3.0 RTM M11)");
     {

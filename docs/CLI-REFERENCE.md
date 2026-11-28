@@ -2184,7 +2184,7 @@ question before a run says how much it fills and that the desktop can stutter. T
 | 12 | Could not start: no device, the back end is not installed, `--pci` names no device of that back end, the GPU could not be opened | `not-started` |
 | 13 | Ended early: the GPU did not answer in time, the device was lost, or the GPU runtime reported an error. With `--load vram` also: the run was too short to read every part of the fill back and do the closing check (`"end":"incomplete"`, no verdict), or its bandwidth probe could not be prepared | `ended-early` |
 | 14 | A GPU reset or ring timeout appeared in the kernel log during the run (`--watch-kernel`), even if the numbers were right | `fail` |
-| 15 | Ended early at the temperature limit: a cooling limit, **not** a verdict about stability | `ended-early` |
+| 15 | Ended early at the temperature limit: a cooling limit, **not** a verdict about stability. Also (3.0) when a temperature sensor that could be read stops answering 4 times in a row: the limit cannot work without it | `ended-early` |
 | 2 | A wrong option (also `--json` without `--yes`); no JSON is printed | |
 
 Wrong results **and** a reset in the kernel log give 11 (the kernel events are in the JSON all the same); a

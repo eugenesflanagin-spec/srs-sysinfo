@@ -63,9 +63,11 @@ void gpuburn_cfg_default(gpuburn_cfg *c)
 }
 
 /* ---------------------------------------------------------------- sensors */
+#define HW_LOST_READS 4           /* a temperature that could be read before and then fails this many reads in a row is lost */
 struct gpu_hw {
     char dir[320];
     int t_edge, t_junc, t_mem;     /* tempN number, 0 = none */
+    int seen[3], fails[3];         /* edge, junction, memory: read at least once / failed reads in a row since (3.0 RTM L54) */
     char pow[16];                  /* power1_average / power1_input / "" */
     int freq, fan;
 };
@@ -122,9 +124,12 @@ gpu_hw *gpu_hw_open(const char *pci)
     if (!dir[0] || !(h = calloc(1, sizeof *h))) return NULL;
     snprintf(h->dir, sizeof h->dir, "%s", dir);
     for (i = 1; i <= 8; i++) {
-        char f[24], lb[32];
+        char f[24], lb[32], fp[400];
         snprintf(f, sizeof f, "temp%d_input", i);
-        if (!hw_long(h->dir, f, &v)) continue;
+        /* 3.0 RTM L54: a sensor whose file is there is watched also when it cannot be read at this moment (a runtime-suspended
+           card can refuse hwmon reads until it wakes up): it was dropped for the whole run */
+        snprintf(fp, sizeof fp, "%s/%s", h->dir, f);
+        if (access(fp, F_OK)) continue;
         snprintf(f, sizeof f, "temp%d_label", i);
         hw_str(h->dir, f, lb, sizeof lb);
         if (!strcmp(lb, "edge")) h->t_edge = i;
@@ -139,18 +144,40 @@ gpu_hw *gpu_hw_open(const char *pci)
     return h;
 }
 
-void gpu_hw_read(gpu_hw *h, gpu_sensors *s)
+/* one temperature: degrees, or -1; counts the failed reads in a row of a sensor that was read before */
+static double hw_temp(gpu_hw *h, int n, int k)
 {
     long v;
     char f[24];
+    if (!n) return -1;
+    snprintf(f, sizeof f, "temp%d_input", n);
+    if (hw_long(h->dir, f, &v)) { h->seen[k] = 1; h->fails[k] = 0; return (double)v / 1000.0; }
+    if (h->seen[k]) h->fails[k]++;
+    return -1;
+}
+
+void gpu_hw_read(gpu_hw *h, gpu_sensors *s)
+{
+    long v;
     s->edge_c = s->junction_c = s->mem_c = s->power_w = s->clock_mhz = s->fan_rpm = -1;
     if (!h) return;
-    if (h->t_edge) { snprintf(f, sizeof f, "temp%d_input", h->t_edge); if (hw_long(h->dir, f, &v)) s->edge_c = (double)v / 1000.0; }
-    if (h->t_junc) { snprintf(f, sizeof f, "temp%d_input", h->t_junc); if (hw_long(h->dir, f, &v)) s->junction_c = (double)v / 1000.0; }
-    if (h->t_mem) { snprintf(f, sizeof f, "temp%d_input", h->t_mem); if (hw_long(h->dir, f, &v)) s->mem_c = (double)v / 1000.0; }
+    s->edge_c = hw_temp(h, h->t_edge, 0);
+    s->junction_c = hw_temp(h, h->t_junc, 1);
+    s->mem_c = hw_temp(h, h->t_mem, 2);
     if (h->pow[0] && hw_long(h->dir, h->pow, &v)) s->power_w = (double)v / 1e6;
     if (h->freq && hw_long(h->dir, "freq1_input", &v)) s->clock_mhz = (double)v / 1e6;
     if (h->fan && hw_long(h->dir, "fan1_input", &v)) s->fan_rpm = (double)v;
+}
+
+/* 3.0 RTM L54: the name of a temperature that could be read before and has now failed HW_LOST_READS reads in a row
+   ("edge", "hotspot (junction)", "memory"; the memory only when mem is set), else NULL */
+static const char *gpu_hw_lost(const gpu_hw *h, int mem)
+{
+    static const char *const nm[3] = { "edge", "hotspot (junction)", "memory" };
+    int k;
+    if (!h) return NULL;
+    for (k = 0; k < (mem ? 3 : 2); k++) if (h->fails[k] >= HW_LOST_READS) return nm[k];
+    return NULL;
 }
 
 void gpu_hw_close(gpu_hw *h) { free(h); }
@@ -813,6 +840,19 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
                 snprintf(m, sizeof m, "the GPU's memory temperature reached %.0f °C (limit %.0f °C); ended to protect it", sn.mem_c, c.limit_c);
                 w_note(k, GBS_ABORTED, "%s", m);
                 abort_run(run, GBE_TEMP, m);
+            } else if (!atomic_load(&run->stop) && gpu_hw_lost(k->hw, c.load == GPUBURN_LOAD_VRAM)) {
+                /* 3.0 RTM L54: a sensor that worked and then fails every read: the limit cannot work any more, so the run ends
+                   (a failed read gave -1, below every limit, and the run went on unwatched) */
+                char m[240];
+                snprintf(m, sizeof m, "the GPU's %s temperature could not be read %d times in a row (it could be read before); ended, "
+                         "since the temperature limit cannot work without it", gpu_hw_lost(k->hw, c.load == GPUBURN_LOAD_VRAM), HW_LOST_READS);
+                w_note(k, GBS_ABORTED, "%s", m);
+                abort_run(run, GBE_TEMP, m);
+            }
+            if (k->d.no_temp && (hot >= 0 || (c.load == GPUBURN_LOAD_VRAM && sn.mem_c >= 0))) {   /* a sensor that could not be read at the start answers now */
+                pthread_mutex_lock(&k->mu);
+                k->d.no_temp = 0;
+                pthread_mutex_unlock(&k->mu);
             }
             if (!atomic_load(&k->done)) alldone = 0;
         }

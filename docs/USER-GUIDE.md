@@ -2891,6 +2891,9 @@ desktop can stutter. GPU Burnin then ends by itself when:
 - the GPU reaches the **temperature limit** (default 100 °C, 50-110; the hotspot / junction temperature
   when the card reports one, else the edge temperature; with the VRAM pattern load also the memory's own
   temperature, when the card reports one);
+- a temperature sensor that could be read **stops answering** (4 reads in a row, about 1 second): the limit cannot work
+  without it, so the run ends the same way as at the limit (3.0). A sensor that cannot be read when the run starts (a
+  card that is asleep can refuse at first) is still watched as soon as it answers;
 - the driver reports **any error**, or the GPU **stops answering** (device lost);
 - one piece of work takes **more than 2 seconds** (each should take about 20 ms);
 - you press **Stop**.
