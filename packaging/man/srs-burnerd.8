@@ -608,8 +608,10 @@ limit last. A value equal to the card's is not written again (a lock always is).
 power limit are read back through NVML (the power limit within 1 W). An offset may read back up to 15 MHz from what
 was written (a driver that rounds to its own step; a guess, untested), never above SRS's ceiling; the answer's note
 then says the driver rounded it. "Another program may be changing this card" is said only when the card reads
-something else than was written. A card found asleep during a change is not read through NVML again (that would wake
-it). A clock lock cannot be read back - NVML has no call for it - so the service keeps its own record of the lock it
+something else than was written. When a step fails, the steps NVML took are put back; the step NVML refused is
+put back too when its value (an offset or the power limit) reads differently from before the change - a driver may
+apply a value and still answer an error (untested) - and is never rewritten when it reads as before. A card found
+asleep during a change is not read through NVML again (that would wake it). A clock lock cannot be read back - NVML has no call for it - so the service keeps its own record of the lock it
 set, in memory and in its state folder (nv-lock-PCI, with the boot's id: a restart keeps it, a reboot drops it);
 "lock_read_back": false. The record is written BEFORE the lock: if it cannot be written, the lock is refused before
 NVML is asked (write-failed), and with no state folder at all the request is refused before anything is written

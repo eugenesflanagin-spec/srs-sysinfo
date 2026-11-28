@@ -26,6 +26,8 @@
  *   refuse_code = 4               (4 = NO_PERMISSION, as a service without CAP_SYS_ADMIN would get [check])
  *   ignore = NAME,NAME            these changes are accepted and NOT stored (set_core, set_mem, set_power): a read-back
  *                                 mismatch
+ *   apply_fail = NAME,NAME        these changes ARE stored and still answer refuse_code (a driver that applies a value and
+ *                                 reports an error: RTM review L62), once each - the name is taken off the list
  *   lost_after = N                after N changes every call answers GPU_IS_LOST (15): the card fell off the bus
  *   nudge_core = N                a change of the core offset reads N MHz higher than asked (a driver that rounds)
  *   curve = flat | shaped | none  the NVAPI voltage/clock curve: every point offset alike, one point offset on its own
@@ -92,7 +94,7 @@ typedef struct {
     int nclocks, max_graphics;
     int lock_min, lock_max;         /* -1 = none */
     int mem_locked;
-    char refuse[200], ignore[200];
+    char refuse[200], ignore[200], apply_fail[200];
     int refuse_code, lost_after, changes, nudge_core;
     char curve[16];
     int curve_points;
@@ -164,7 +166,7 @@ static void parse(const char *p)   /* (mu held) "key = value" lines of file p in
         UNUM("power_default_mw", S.power_default_mw);
         NUM("max_graphics_mhz", S.max_graphics); NUM("refuse_code", S.refuse_code); NUM("lost_after", S.lost_after);
         NUM("changes", S.changes); NUM("nudge_core", S.nudge_core); NUM("curve_points", S.curve_points);
-        STR("refuse", S.refuse); STR("ignore", S.ignore); STR("curve", S.curve); STR("driver_version", S.drv);
+        STR("refuse", S.refuse); STR("ignore", S.ignore); STR("apply_fail", S.apply_fail); STR("curve", S.curve); STR("driver_version", S.drv);
         NUM("post_after", S.post_after); NUM("post_kill", S.post_kill); STR("post_path", S.post_path); STR("post_text", S.post_text);
         NUM("post_append", S.post_append); NUM("post_sleep_ms", S.post_sleep_ms);
         else if (!strcmp(k, "graphics_clocks")) {
@@ -230,6 +232,7 @@ static void save(void)   /* (mu held) the state back, for the test to read */
     fprintf(f, "mem_locked = %s\n", S.mem_locked ? "set" : "none");
     if (S.refuse[0]) fprintf(f, "refuse = %s\n", S.refuse);
     if (S.ignore[0]) fprintf(f, "ignore = %s\n", S.ignore);
+    fprintf(f, "apply_fail = %s\n", S.apply_fail);
     fprintf(f, "refuse_code = %d\nlost_after = %d\nchanges = %d\nnudge_core = %d\ncurve = %s\ncurve_points = %d\n", S.refuse_code, S.lost_after,
             S.changes, S.nudge_core, S.curve, S.curve_points);
     if (strcmp(S.drv, "999.99")) fprintf(f, "driver_version = %s\n", S.drv);
@@ -272,6 +275,14 @@ static int listed(const char *list, const char *name)
         p += l;
     }
     return 0;
+}
+
+/* (mu held) apply_fail: this change was stored and answers an error anyway, once (the name taken off the list) */
+static int applied_fail(const char *what)
+{
+    if (!listed(S.apply_fail, what)) return 0;
+    S.apply_fail[0] = 0;
+    return 1;
 }
 
 /* (mu held) 0 = go on; else the answer: the card is lost, or this call is scripted to fail */
@@ -424,6 +435,7 @@ int nvmlDeviceSetClockOffsets(nvdev d, nv_off *o)
                 if (o->type == 0) S.core_off = o->off + (o->off ? S.nudge_core : 0);
                 else S.mem_off = o->off;
             }
+            if (applied_fail(o->type == 0 ? "set_core" : "set_mem")) rc = S.refuse_code;
             save();
         }
     }
@@ -452,6 +464,7 @@ int nvmlDeviceSetPowerManagementLimit(nvdev d, unsigned mw)
         else {
             S.changes++;
             if (!listed(S.ignore, "set_power")) S.power_mw = mw;
+            if (applied_fail("set_power")) rc = S.refuse_code;
             save();
         }
     }

@@ -176,6 +176,16 @@ static void nv_values(bd_buf *o, const char *key, const bc_card *g)
 static const char *mhz_t(int v, char *b, size_t n) { if (v == BC_NONE) snprintf(b, n, "not readable"); else snprintf(b, n, "%+d MHz", v); return b; }
 static const char *w_t(int v, char *b, size_t n) { if (v == BC_NONE) snprintf(b, n, "not readable"); else snprintf(b, n, "%d W", v); return b; }
 
+/* RTM review L62: does the kind of a step read differently now than before the change? (offsets and the power limit;
+   a clock lock cannot be read back through NVML: never counted) */
+static int nv_moved(const bn_op *op, const bc_card *before, const bc_card *now)
+{
+    if (op->op == BN_OP_CORE) return now->nv_core_off != BC_NONE && now->nv_core_off != before->nv_core_off;
+    if (op->op == BN_OP_MEM) return now->nv_mem_off != BC_NONE && now->nv_mem_off != before->nv_mem_off;
+    if (op->op == BN_OP_POWER) return now->cap_w != BC_NONE && now->cap_w != before->cap_w;
+    return 0;
+}
+
 static void nv_text(const bc_card *g, char *b, size_t n)
 {
     char x[24], y[24], z[24];
@@ -540,11 +550,17 @@ void bd_nv_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o, const bd_gates *g
             bn_plan back, done = plan;
             nv_log R;
             bd_buf tmp = { 0 };
-            int j, bad = 0;
+            int j, bad = 0, refused_moved = 0;
             memset(&R, 0, sizeof R);
             R.o = &tmp;
             R.first = 1;   /* (the set-back looks at the other tools no more: it only puts back what SRS changed) */
-            done.n = staged;   /* only what NVML took (a refused step changed nothing; RTM review L62 left open, see the design note) */
+            done.n = staged;   /* what NVML took ... */
+            /* ... and RTM review L62: the step NVML refused, when that kind reads differently from before now (a driver may
+               apply a value and still answer an error; the power limit is put back only then, never rewritten blindly) */
+            if (staged < plan.n && L.last_reached && after_read && nv_moved(&plan.op[staged], &before, &after)) {
+                done.n = staged + 1;
+                refused_moved = 1;
+            }
             if (after_read) {
                 bn_restore(&after, &before, &gt->limits, &done, &back, skipped, sizeof skipped);
                 for (j = 0; j < back.n; j++) {
@@ -566,6 +582,11 @@ void bd_nv_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o, const bd_gates *g
                 if (dv && after_read && !L.asleep && !R.asleep && !bn_reread(dv, &fin)) { fin_read = 1; nv_mismatch(&back, &fin, &NL, left, sizeof left, NULL, 0); }
                 /* (3.0 phase 11 triple check: "another program" only where the card read something else than was written) */
                 l = (size_t)snprintf(msg, sizeof msg, "the card did not take the whole change: %s.%s", why, failed == 1 ? " Another program may be changing this card." : "");
+                if (refused_moved) {
+                    char t[80];
+                    bn_op_text(&plan.op[staged], t, sizeof t);
+                    ADD(" NVML answered an error for %s, but that value reads differently from before now, so SRS put it back too.", t);
+                }
                 if (!after_read) {
                     /* RTM review M15: the card was found asleep (or cannot be read) part way: SRS writes nothing more to it and
                        cannot see what it runs, so the steps already taken stay - said, never left out */

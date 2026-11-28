@@ -136,6 +136,12 @@ echo "== L8: 'another program may be changing this card' only where the card rea
 nvstate refuse=set_power refuse_code=3
 mark; w gpu_apply_settings '"sclk_offset_mhz":50,"power_limit_w":350'
 errok '"Another program" not in d["error"] and "earlier values were put back" in d["error"]' "NVML says NOT_SUPPORTED: no 'another program' sentence"
+! sets | grep -q "SetPowerManagementLimit 450000" && [ "$(nvget power_mw)" = 450000 ] && ok "  ... the refused power step (power reads as before) is not rewritten (RTM review L62)" || bad "  ... L62 NOT_SUPPORTED: $(sets) $(st)"
+echo "== RTM review L62: a step NVML answers with an error although it applied the value is put back too"
+nvstate apply_fail=set_power refuse_code=3
+mark; w gpu_apply_settings '"sclk_offset_mhz":50,"power_limit_w":350'
+errok '"reads differently from before now, so SRS put it back too" in d["error"] and "earlier values were put back" in d["error"]' "the power limit was applied (350 W) and NVML still answered NOT_SUPPORTED: put back as well"
+[ "$(nvget power_mw)" = 450000 ] && [ "$(nvget core_off)" = 0 ] && sets | grep -q "SetPowerManagementLimit 450000" && ok "  ... the card is back on 450 W and +0 MHz (NVML: $(sets))" || bad "  ... L62: $(sets) $(st)"
 nvstate ignore=set_core
 mark; w gpu_apply_settings '"memory_offset_mhz":100,"sclk_offset_mhz":60'
 errok 'd["code"] == "read-back" and "Another program may be changing this card" in d["error"]' "a value that reads back otherwise: the sentence is there"

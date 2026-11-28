@@ -1336,6 +1336,9 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     driver's table) now checks the power limit right after that commit and writes the earlier one back if it moved,
     and the return's outcome counts that commit as written (before, a return refused after it was reported as
     "nothing written").
+  - NVIDIA (untested on real cards): when NVML answers an error for a step but that value (an offset or the power
+    limit) reads differently from before afterwards, SRS puts it back too, with the steps NVML took, and says so; a
+    refused step that reads as before is still not rewritten.
 
 ## 2.7.0 - 2026-11-24
 
