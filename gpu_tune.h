@@ -241,6 +241,9 @@ int  gtune_export_check(const gtune_status *st, int idx, const bp_want *w, char 
    key of another card at the same address (RTM review L74). 0 = no (also: no LACT file); 1 = yes; -1 = SRS cannot tell
    (why): the file cannot be read, or is not written the way LACT writes it */
 int  gtune_lact_name_taken(const char *name, const char *want, char *key, size_t kn, int *other, char *why, size_t wn);
+/* the owner's decision of 2026-11-28: the fan block of the card's entry (key want) in LACT's MAIN settings, read again
+   now (read only; bpf_lact_fan_block). 1 = copied into out; 0 = none (also: no LACT file); -1 = SRS cannot tell */
+int  gtune_lact_fan(const char *want, char *out, size_t n);
 
 /* "how it was": the card's values right before SRS's first change since the PC started (this boot), as SRS's GPU service
    keeps them (gpu_capabilities "start_values"). 1 = known (v[GTV_*]), 0 = not known */

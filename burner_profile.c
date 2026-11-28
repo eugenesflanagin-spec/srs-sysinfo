@@ -929,6 +929,53 @@ int bpf_lact_has(const char *yaml, const char *name, const char *want, char *gpu
     return has;
 }
 
+int bpf_lact_fan_block(const char *yaml, const char *want, char *out, size_t n)
+{
+    static const char *const fan_keys[] = { "fan_control_enabled", "fan_control_settings", "pmfw_options", NULL };
+    const char *p = yaml;
+    int top = -1, sub = -1, card = -1, child = -1, copy = 0, copied = 0;
+    size_t l = 0;
+    if (n) out[0] = 0;
+    if (!yaml || !want || !want[0] || n < 2) return -1;
+    if (bpf_lact_has(yaml, NULL, NULL, NULL, 0, NULL) < 0) return -1;   /* (YAML this small reader could misread: nothing copied) */
+    while (*p) {
+        size_t ll = strcspn(p, "\n");
+        char line[600], key[200];
+        const char *val;
+        int in = 0;
+        if (ll >= sizeof line - 1) return -1;
+        memcpy(line, p, ll);
+        line[ll] = 0;
+        p += ll + (p[ll] == '\n');
+        while (line[in] == ' ') in++;
+        if (!line[in] || line[in] == '#') continue;
+        if (card >= 0) {   /* inside this card's entry of the main "gpus:" */
+            if (in <= card) break;   /* its entry ended */
+            if (child < 0) child = in;
+            if (in < child) return -1;
+            if (in == child && line[in] != '-') {
+                int k;
+                if (!line_key(line, &in, key, sizeof key, &val)) return -1;
+                for (copy = 0, k = 0; fan_keys[k]; k++) if (!strcmp(key, fan_keys[k])) copy = 1;
+            }
+            if (copy) {   /* exactly as found, at the entry's indentation in the new file (8 spaces) */
+                int w = snprintf(out + l, n - l, "        %s\n", line + child);
+                if (w < 0 || (size_t)w >= n - l) return -1;
+                l += (size_t)w;
+                copied = 1;
+            }
+            continue;
+        }
+        if (!line_key(line, &in, key, sizeof key, &val)) continue;
+        if (in == 0) { top = !strcmp(key, "gpus") ? 2 : 0; sub = -1; continue; }
+        if (top != 2) continue;
+        if (sub < 0) sub = in;
+        if (in == sub && !a_casecmp(key, want)) card = in;
+    }
+    if (!copied) out[0] = 0;
+    return copied;
+}
+
 void bpf_lact_key(const bpf_profile *p, char *b, size_t n)
 {
     snprintf(b, n, "%04X:%04X-%04X:%04X-%s", p->vid & 0xffff, p->did & 0xffff, p->svid & 0xffff, p->sdid & 0xffff, p->pci);
@@ -949,7 +996,7 @@ void bpf_lact_default_name(const bpf_profile *p, const char *yyyymmdd, char *b, 
     snprintf(b, n, "srs-%.40s-%s", s, yyyymmdd);
 }
 
-int bpf_lact_fragment(const bpf_profile *p, const char *lact_name, const char *gpu_key, const char *when, char *out, size_t n)
+int bpf_lact_fragment(const bpf_profile *p, const char *lact_name, const char *gpu_key, const char *fan, const char *when, char *out, size_t n)
 {
     size_t l;
     char vals[300], chk[700];
@@ -970,20 +1017,27 @@ int bpf_lact_fragment(const bpf_profile *p, const char *lact_name, const char *g
         "# show the profile, put the copy back.\n"
         "# Only the values named here are set. While this profile is chosen LACT uses ONLY these\n"
         "# values for this card (in LACT 0.10.1 a profile's \"gpus:\" replaces the main one; not yet\n"
-        "# tried with a real LACT): the fan settings, power limit and other values of LACT's main\n"
-        "# settings or of another LACT profile are NOT taken over - add them to this entry yourself if\n"
-        "# you want them. This entry has no fan line, so LACT does not control the fan while it is\n"
-        "# chosen (fan_control_enabled is false when left out): the card's own automatic fan curve\n"
-        "# runs. When this file\n"
-        "# was made, SRS tested these values against this card's ranges and SRS's own limits (no\n"
-        "# undervolt below the floor, no raised voltage, no power limit above factory, no clock\n"
+        "# tried with a real LACT): the power limit and other values of LACT's main settings or of\n"
+        "# another LACT profile are NOT taken over - add them to this entry yourself if you want them.\n"
+        "%s"
+        "# When this file was made, SRS tested these values against this card's ranges and SRS's own limits\n"
+        "# (no undervolt below the floor, no raised voltage, no power limit above factory, no clock\n"
         "# offset above the suggested limit). They can still make the card unstable or let it run\n"
         "# hotter: at your own risk (the warnings of SRS Burner apply).\n"
         "profiles:\n"
         "  '%s':\n"
         "    gpus:\n"
         "      %s:\n",
-        when, p->name, p->pci, vals, chk, lact_name, lact_name, gpu_key);
+        when, p->name, p->pci, vals, chk, lact_name,
+        fan && fan[0] ?
+        "# The fan settings (fan_control_enabled, fan_control_settings, pmfw_options) are copied\n"
+        "# unchanged from LACT's main settings for this card, so choosing this profile keeps the fan\n"
+        "# as it is now. SRS did not change or check them.\n" :
+        "# LACT's main settings have no fan settings for this card, so this entry has none: while\n"
+        "# it is chosen LACT does not control the fan (fan_control_enabled is false when left out)\n"
+        "# and the card's own automatic fan curve runs.\n",
+        lact_name, gpu_key);
+    if (l < n && fan && fan[0]) l += (size_t)snprintf(out + l, n - l, "%s", fan);   /* (the owner's decision of 2026-11-28) */
     if (l >= n) return -1;
     if (p->v[BPV_POWER] != BPF_NONE) l += (size_t)snprintf(out + l, n - l, "        power_cap: %d.0\n", p->v[BPV_POWER]);
     if (l < n && p->v[BPV_MCLK] != BPF_NONE) l += (size_t)snprintf(out + l, n - l, "        max_memory_clock: %d\n", p->v[BPV_MCLK]);

@@ -169,8 +169,14 @@ void bpf_lact_default_name(const bpf_profile *p, const char *yyyymmdd, char *b, 
    like "true", "null" or "123" stays text for LACT) */
 int  bpf_lact_name_ok(const char *name);
 /* the text of the new file: comments (what it is, how to use it, that SRS changed nothing of LACT's) and a
-   "profiles:" entry named lact_name with this card's values only. 0 = written; -1 = too long or no value */
-int  bpf_lact_fragment(const bpf_profile *p, const char *lact_name, const char *gpu_key, const char *when, char *out, size_t n);
+   "profiles:" entry named lact_name with this card's values, after the fan block fan (bpf_lact_fan_block; NULL or ""
+   = none, and the comment says LACT then leaves the fan to the card). 0 = written; -1 = too long or no value */
+int  bpf_lact_fragment(const bpf_profile *p, const char *lact_name, const char *gpu_key, const char *fan, const char *when, char *out, size_t n);
+/* the owner's decision of 2026-11-28: the fan block of the card's entry in LACT's MAIN "gpus:" (the key want, compared
+   whole, any case): its fan_control_enabled, fan_control_settings and pmfw_options lines EXACTLY as found, at the
+   indentation of the new entry (8 spaces), for bpf_lact_fragment's fan. SRS never makes up fan values. 1 = copied;
+   0 = that entry has none (or there is no entry); -1 = SRS cannot tell (YAML this reader could misread, too long) */
+int  bpf_lact_fan_block(const char *yaml, const char *want, char *out, size_t n);
 
 /* the start-up profile's autostart entry (~/.config/autostart/srs-burner-startup.desktop, XDG_CONFIG_HOME): SRS writes
    it when the start-up profile is turned on and removes it when it is turned off. At login it runs

@@ -3169,8 +3169,8 @@ static int prof_lact(int argc, char **argv, int yes)
     bpf_profile p;
     gtune_status *st;
     const char *name, *lname = NULL;
-    char why[300], lwhy[400], key[200], want[200], ln[80], d[400], path[600], when[40], day[16], *frag;
-    int i, idx, other = 0;
+    char why[300], lwhy[400], key[200], want[200], ln[80], d[400], path[600], when[40], day[16], fan[4000], *frag;
+    int i, idx, other = 0, fr;
     if (!prof_name_arg("save-for-lact", argc, argv, 4, &name)) return 2;
     for (i = 5; i < argc; i++) {
         if (!strcmp(argv[i], "--lact-name")) { if (i + 1 >= argc) { fprintf(stderr, "burner profile save-for-lact: --lact-name needs a value\n"); return 2; } lname = argv[++i]; }
@@ -3193,6 +3193,12 @@ static int prof_lact(int argc, char **argv, int yes)
         return 1;
     }
     if (!key[0]) snprintf(key, sizeof key, "%s", want);
+    /* the owner's decision of 2026-11-28: the fan block of LACT's main settings for this card, copied unchanged */
+    if ((fr = gtune_lact_fan(key, fan, sizeof fan)) < 0) {
+        fprintf(stderr, "burner profile save-for-lact: SRS cannot read the fan settings of this card in /etc/lact/config.yaml (not written the way LACT\n"
+                        "writes it, or too long), so it cannot copy them. Nothing was written.\n");
+        return 1;
+    }
     /* SRS's own tests, as if LACT did not run and with no confirmation: a value SRS itself would not write, a power limit
        above factory and a clock offset above the suggested limit are not handed to LACT either */
     if (!(st = calloc(1, sizeof *st))) return 2;
@@ -3215,10 +3221,14 @@ static int prof_lact(int argc, char **argv, int yes)
     free(st);
     now_iso_cli(when, sizeof when);
     if (!(frag = malloc(8192))) return 2;
-    if (bpf_lact_fragment(&p, ln, key, when, frag, 8192)) { free(frag); fprintf(stderr, "burner profile save-for-lact: the entry cannot be made\n"); return 2; }
+    if (bpf_lact_fragment(&p, ln, key, fr ? fan : NULL, when, frag, 8192)) { free(frag); fprintf(stderr, "burner profile save-for-lact: the entry cannot be made\n"); return 2; }
     snprintf(path, sizeof path, "%s/%s.yaml", bpf_lact_dir(d, sizeof d, 0), ln);
     printf("Save for LACT: SRS writes a NEW file of its own with a LACT profile named \"%s\":\n  %s\n"
            "SRS does not change LACT's settings file and does not restart LACT. The file holds:\n\n%s\n", ln, path, frag);
+    printf("Fan: %s\n\n", fr ? "the fan settings of LACT's main settings for this card (fan_control_enabled, fan_control_settings, pmfw_options) are\n"
+                               "copied unchanged, so choosing this profile in LACT keeps the fan as it is now" :
+                               "LACT's main settings have none for this card, so the entry has none: while it is chosen LACT leaves the fan to\n"
+                               "the card (its own automatic fan curve)");
     if (other)   /* (RTM review L74) */
         printf("Note: LACT's settings file also has an entry for ANOTHER card at PCI %s (other ids - an earlier card in that slot?). SRS does\n"
                "not use it: the entry above is for this card's own ids (%s).\n\n", p.pci, key);

@@ -2237,6 +2237,18 @@ int gtune_lact_name_taken(const char *name, const char *want, char *key, size_t 
     return r;
 }
 
+int gtune_lact_fan(const char *want, char *out, size_t n)
+{
+    size_t yl = 0;
+    int err = 0, r;
+    char *yaml = gtune_sys_file("/etc/lact/config.yaml", 1024 * 1024, &yl, &err);
+    if (n) out[0] = 0;
+    if (!yaml) return !err || err == ENOENT ? 0 : -1;
+    r = bpf_lact_fan_block(yaml, want, out, n);
+    free(yaml);
+    return r;
+}
+
 /* ------------------------------------------------------------------ "burner events" (3.0 phase 5) */
 int gtune_events(FILE *f, int json, const char *pci)
 {

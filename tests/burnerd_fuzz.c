@@ -407,7 +407,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
                     if (bpf_parse(fmt, &q, w, sizeof w) || strcmp(q.name, p.name) || memcmp(q.v, p.v, sizeof q.v) || q.tier != p.tier || q.checked != p.checked ||
                         q.with_have != p.with_have || memcmp(q.with, p.with, sizeof q.with)) abort();   /* (and "checked with": 3.0 phase 8 triple check) */
                 }
-                if (!bpf_lact_fragment(&p, "srs-fuzz", "1002:7550-1EAE:8811-0000:03:00.0", "now", fmt, 8192)) {
+                if (!bpf_lact_fragment(&p, "srs-fuzz", "1002:7550-1EAE:8811-0000:03:00.0", NULL, "now", fmt, 8192)) {
                     /* SRS's own entry: the name in quotes, and SRS's reader of LACT's file finds exactly that name in it */
                     if (!strstr(fmt, "profiles:\n  'srs-fuzz':\n")) abort();
                     if (bpf_lact_has(fmt, "srs-fuzz", "1002:7550-1EAE:8811-0000:03:00.0", key, sizeof key, NULL) != 1 || bpf_lact_has(fmt, "srs-fuz", NULL, NULL, 0, NULL) != 0) abort();

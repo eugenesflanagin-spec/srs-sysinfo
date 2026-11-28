@@ -215,7 +215,7 @@ S profile save-for-lact "uv found" --lact-name uv-test --yes >"$TMP/x1" 2>&1; rc
     && ok "no LACT file: written, LACT's key for the card, only the profile's value (no power limit, no fan setting)" || { bad "lact write: exit $rc"; cat "$TMP/x1"; cat "$LX/uv-test.yaml"; }
 grep -q "^# Passed SRS's final check: .*final check 10 min.* - only together with: core clock offset +0 MHz, memory clock 1258 MHz, power limit 304 W; with other values it is not checked\$" "$LX/uv-test.yaml" \
     && ok "  ... \"passed SRS's final check\" only together with the values it was checked with (RTM review M21)" || { bad "  ... the checked line"; grep -n "final check" "$LX/uv-test.yaml"; }
-grep -q "While this profile is chosen LACT uses ONLY these" "$LX/uv-test.yaml" && grep -q "LACT does not control the fan while it is" "$LX/uv-test.yaml" && ! grep -q "everything else stays as LACT has it" "$LX/uv-test.yaml" \
+grep -q "While this profile is chosen LACT uses ONLY these" "$LX/uv-test.yaml" && grep -q "it is chosen LACT does not control the fan" "$LX/uv-test.yaml" && grep -q "^Fan: LACT's main settings have none for this card" "$TMP/x1" && ! grep -q "everything else stays as LACT has it" "$LX/uv-test.yaml" \
     && ok "  ... it no longer promises that LACT keeps its other settings beside the entry (RTM review M22)" || { bad "  ... the LACT wording"; grep -n "^#" "$LX/uv-test.yaml"; }
 python3 -I -c 'import sys
 t = open(sys.argv[1]).read(); body = "\n".join(l for l in t.splitlines() if not l.startswith("#"))
@@ -242,10 +242,26 @@ S profile save-for-lact "uv found" --lact-name unread --yes >"$TMP/x6" 2>&1; rc=
 [ $rc = 1 ] && grep -q "cannot be read" "$TMP/x6" && [ ! -e "$LX/unread.yaml" ] && ok "LACT's file there but unreadable: refused (SRS cannot check the name)" || { bad "lact unreadable: exit $rc"; cat "$TMP/x6"; }
 chmod 644 "$R/etc/lact/config.yaml"
 # RTM review L74: LACT never removes an entry - an earlier card of another model in the same slot, listed after this card's
-printf 'version: 5\ndaemon:\n  log_level: info\ngpus:\n  1002:7550-1234:5678-%s:\n    power_cap: 304.0\n  1002:744C-1234:5678-%s:\n    power_cap: 300.0\nprofiles:\n  Game:\n    gpus: {}\n' "$PCI" "$PCI" >"$R/etc/lact/config.yaml"
+printf 'version: 5\ndaemon:\n  log_level: info\ngpus:\n  1002:7550-1234:5678-%s:\n    power_cap: 304.0\n  1002:744C-1234:5678-%s:\n    fan_control_enabled: true\n    fan_control_settings:\n      mode: static\n    power_cap: 300.0\nprofiles:\n  Game:\n    gpus: {}\n' "$PCI" "$PCI" >"$R/etc/lact/config.yaml"
 S profile save-for-lact "uv found" --lact-name stale-key --yes >"$TMP/x7" 2>&1; rc=$?
 [ $rc = 0 ] && grep -q '^      1002:7550-1234:5678-0000:0c:00.0:$' "$LX/stale-key.yaml" && ! grep -q '744C' "$LX/stale-key.yaml" && grep -q "LACT's settings file also has an entry for ANOTHER card at PCI $PCI" "$TMP/x7" \
     && ok "LACT's file also keeps another card's key at the same address (listed last): the entry uses THIS card's key, and says so (RTM review L74)" || { bad "lact stale key: exit $rc"; cat "$TMP/x7"; }
+! grep -v '^#' "$LX/stale-key.yaml" | grep -q 'fan_control\|mode: static' && grep -q "^Fan: LACT's main settings have none for this card" "$TMP/x7" \
+    && ok "  ... the other card's fan settings are not copied; this card's entry has none, and that is said (the owner's decision 2026-11-28)" || { bad "  ... fan of another card"; cat "$LX/stale-key.yaml"; }
+# the owner's decision of 2026-11-28: the fan block of LACT's main settings for this card is copied unchanged
+printf 'version: 7\ndaemon:\n  log_level: info\ngpus:\n  1002:7550-1234:5678-%s:\n    fan_control_enabled: true\n    fan_control_settings:\n      mode: curve\n      static_speed: 1.0\n      temperature_key: junction\n      interval_ms: 500\n      curve:\n        25: 0.15\n        56: 0.6\n        80: 1.0\n      spindown_delay_ms: 4000\n      change_threshold: 2\n    pmfw_options:\n      acoustic_target: 1989\n      minimum_pwm: 15\n      zero_rpm: true\n      zero_rpm_threshold: 30\n    power_cap: 374.0\n    voltage_offset: -125\nprofiles:\n  Game:\n    gpus: {}\n' "$PCI" >"$R/etc/lact/config.yaml"
+S profile save-for-lact "uv found" --lact-name with-fan --yes >"$TMP/x8" 2>&1; rc=$?
+python3 -I - "$LX/with-fan.yaml" "$R/etc/lact/config.yaml" <<'PYEOF' && [ $rc = 0 ] && grep -q "^Fan: the fan settings of LACT's main settings for this card (fan_control_enabled, fan_control_settings, pmfw_options) are" "$TMP/x8" \
+    && ok "LACT's main settings have a fan block for this card: copied unchanged into the entry (curve, mode, zero-RPM), nothing else of LACT's, and said" || { bad "lact fan copy: exit $rc"; cat "$TMP/x8"; }
+import sys
+e = [l for l in open(sys.argv[1]).read().splitlines() if not l.startswith("#")]
+m = open(sys.argv[2]).read().splitlines()
+fan = m[m.index("    fan_control_enabled: true"):m.index("    power_cap: 374.0")]
+i = e.index("        fan_control_enabled: true")
+assert e[i:i + len(fan)] == ["    " + l for l in fan], e
+assert e[i + len(fan):] == ["        voltage_offset: -60"], e   # the profile's value after it; not LACT's power limit or voltage
+PYEOF
+lact_cfg
 lact_cfg
 
 echo "== import from Tux Burner (read only; made-up files in Tux Burner's shape)"

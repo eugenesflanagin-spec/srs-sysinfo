@@ -520,7 +520,7 @@ static void on_delete(GtkButton *b, gpointer d)
 }
 
 /* Save for LACT: the entry SRS would write, for the dialog */
-typedef struct { pgui *P; bpf_profile p; GtkWidget *e, *path, *text, *err, *ok; char key[200], want[200]; int other; } lact_dlg;
+typedef struct { pgui *P; bpf_profile p; GtkWidget *e, *path, *text, *err, *ok; char key[200], want[200], fan[4000]; int other, has_fan; } lact_dlg;
 static void lact_preview(GtkEditable *ed, gpointer d)
 {
     lact_dlg *L = d;
@@ -549,7 +549,7 @@ static void lact_preview(GtkEditable *ed, gpointer d)
         else snprintf(shown, sizeof shown, "%s", path);
         gtk_label_set_text(GTK_LABEL(L->path), shown);
     }
-    if (bpf_lact_fragment(&L->p, bpf_lact_name_ok(n) ? n : "name", L->key, when, frag, 8192)) frag[0] = 0;
+    if (bpf_lact_fragment(&L->p, bpf_lact_name_ok(n) ? n : "name", L->key, L->has_fan ? L->fan : NULL, when, frag, 8192)) frag[0] = 0;
     gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(L->text)), frag, -1);
     gtk_label_set_text(GTK_LABEL(L->err), e);
     gtk_widget_set_visible(L->err, e[0] != 0);
@@ -588,6 +588,12 @@ static void on_lact(GtkButton *b, gpointer d)
     bpf_lact_key(&L.p, L.want, sizeof L.want);
     if (gtune_lact_name_taken(NULL, L.want, L.key, sizeof L.key, &L.other, why, sizeof why) < 0) { say(P, 1, "%s. Nothing was written.", why); return; }
     if (!L.key[0]) snprintf(L.key, sizeof L.key, "%s", L.want);
+    /* the owner's decision of 2026-11-28: the fan block of LACT's main settings for this card, copied unchanged */
+    if ((L.has_fan = gtune_lact_fan(L.key, L.fan, sizeof L.fan)) < 0) {
+        say(P, 1, "SRS cannot read the fan settings of this card in /etc/lact/config.yaml (not written the way LACT writes it, or too long), "
+                  "so it cannot copy them. Nothing was written.");
+        return;
+    }
     localtime_r(&t, &tm);
     strftime(day, sizeof day, "%Y%m%d", &tm);
     bpf_lact_default_name(&L.p, day, ln, sizeof ln);
@@ -595,6 +601,10 @@ static void on_lact(GtkButton *b, gpointer d)
     dpar(box, "", "SRS writes a NEW file of its own with a LACT profile of these values. It does not change LACT's settings file and does "
                   "not restart LACT: you add the profile to LACT yourself (the file says how), and LACT then applies it. Not yet tried with a "
                   "real LACT: keep a copy of LACT's settings file, and put it back if LACT does not start or does not show the profile.", 0);
+    dpar(box, "Fan:", L.has_fan ? "the fan settings of LACT's main settings for this card (fan_control_enabled, fan_control_settings, pmfw_options) "
+                                  "are copied unchanged, so choosing this profile in LACT keeps the fan as it is now." :
+                                  "LACT's main settings have none for this card, so the entry has none: while it is chosen LACT leaves the fan to "
+                                  "the card (its own automatic fan curve).", 0);
     if (L.other) {   /* (RTM review L74) */
         snprintf(why, sizeof why, "LACT's settings file also has an entry for ANOTHER card at PCI %s (other ids - an earlier card in that slot?). "
                                   "SRS does not use it: this entry is for this card's own ids (%s).", L.p.pci, L.key);
@@ -631,7 +641,7 @@ static void on_lact(GtkButton *b, gpointer d)
     }
     strftime(when, sizeof when, "%Y-%m-%d %H:%M", &tm);
     frag = g_malloc(8192);
-    if (bpf_lact_fragment(&L.p, ln, L.key, when, frag, 8192)) { g_free(frag); say(P, 1, "Not written: the entry cannot be made."); return; }
+    if (bpf_lact_fragment(&L.p, ln, L.key, L.has_fan ? L.fan : NULL, when, frag, 8192)) { g_free(frag); say(P, 1, "Not written: the entry cannot be made."); return; }
     k = gtune_lact_backup();   /* a copy of LACT's file as it is now (the LACT fingerprint), as before every change */
     snprintf(path, sizeof path, "%s/%s.yaml", bpf_lact_dir(dir, sizeof dir, 1), ln);
     if (bpf_write_file(path, frag, 1)) say(P, 1, "Not written: %s %s.", path, errno == EEXIST ? "exists already" : strerror(errno));
