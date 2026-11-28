@@ -269,8 +269,9 @@ if [ -n "$CLI" ]; then
     export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config
     mkdir -p "$XDG_CONFIG_HOME/srs"; printf '[SRSDEF]\nGPU Tuning Agreement=1, 2026-11-26\n' >| "$XDG_CONFIG_HOME/srs/SRSDEF.ini"
     mark; "$CLI" burner restore start --pci 0000:01:00.0 --yes </dev/null >"$TMP/rs.txt" 2>&1; rc=$?
-    [ $rc = 0 ] && grep -q "500 W, above this card's factory limit" "$TMP/rs.txt" && [ "$(nvget core_off)" = 0 ] && [ "$(nvget power_mw)" = 400000 ] \
-        && ok "burner restore start: the offset goes back, the 500 W is not written back (said), the card keeps 400 W" || { bad "restore start above factory: exit $rc"; cat "$TMP/rs.txt"; }
+    # (RTM review L33: exit 1 - not fully back on how it was, said plainly)
+    [ $rc = 1 ] && grep -q "500 W, above this card's factory limit" "$TMP/rs.txt" && grep -q "Not fully back" "$TMP/rs.txt" && [ "$(nvget core_off)" = 0 ] && [ "$(nvget power_mw)" = 400000 ] \
+        && ok "burner restore start: the offset goes back, the 500 W is not written back (said), the card keeps 400 W; exit 1 (not fully back)" || { bad "restore start above factory: exit $rc"; cat "$TMP/rs.txt"; }
 fi
 
 echo "== the start-up profile: refused for NVIDIA"

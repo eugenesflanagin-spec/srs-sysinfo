@@ -3455,7 +3455,8 @@ the number; scripts pass `--yes` and one `--confirm WHAT=VALUE` per item that ne
 `--power-limit 330 --confirm power=330 --yes`, `--sclk-offset 650 --confirm clock=650`): each number confirms only its
 own item. Without a terminal and without those, nothing is sent (exit code 2, also when the service would refuse the
 change). Every value you name is sent, also one the card already shows; only an unchanged power limit is left out. `burner restore start | stock | lact` are the three ways
-back. Your agreement first: `burner agree`. Details: [CLI reference](CLI-REFERENCE.md#burner---srs-burner-gpu-tuning).
+back (`restore start` ends with exit code 1, *Not fully back*, when a start value outside SRS's limits - such as
+LACT's -121 mV - could not be written back). Your agreement first: `burner agree`. Details: [CLI reference](CLI-REFERENCE.md#burner---srs-burner-gpu-tuning).
 
 **The Report view** shows, for every graphics card in the PC:
 

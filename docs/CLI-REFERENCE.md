@@ -250,6 +250,13 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
   burner launch-options NAME
         prints the launch line for a game (burner profile apply NAME --until-exit --yes -- %command%);
         never edits Steam's or a launcher's files
+  burner profile list | show NAME | save NAME ... | import-result RUN | apply NAME [...] | rename | tier | delete
+                 | save-for-lact NAME | import-tux-burner        (burner profile --help names every option)
+        named sets of values for one card; only apply changes the card (the same warnings as burner apply;
+        --until-exit -- COMMAND holds it while a game runs)
+  burner startup status | on NAME [--yes] | off | run
+        the start-up profile: ONE checked profile SRS's GPU service applies again after each start of the PC
+        (after you log in); off by default. burner startup off turns it off
   burner expert [status | on | off]   /   burner expert clock-limits [--json]
   burner expert power-details [--json] [--pci ADDR]
         the expert GPU pages, read only (off until "burner expert on": the agreement again, I ACCEPT): the
@@ -829,7 +836,8 @@ window of yours holds one on the card, `apply` and `restore` are refused with th
 
 **Exit codes:** 0 done (or nothing to change); 1 the service refused or the change failed; 2 nothing was sent (a
 wrong option, no agreement, no terminal and no `--yes` / `--confirm`, cancelled, no GPU service, or the service
-would refuse the change: SRS checks first).
+would refuse the change: SRS checks first - and when that check cannot be made, because the card cannot be read
+again, nothing is sent either).
 
 **The refusals, in plain words** (the service's code in brackets): another value in the card's table is outside
 SRS's limits, usually LACT's undervolt below the floor - set that value inside the limits in the same change, or go
@@ -873,7 +881,7 @@ never above SRS's limit; the note then says the driver rounded it.
 
 | Command | What it does |
 |---|---|
-| `burner restore start` | **Go back to how it was**: the values the card had right before SRS's first change since the PC started (kept by SRS's GPU service; on an NVIDIA card the offsets, the power limit and SRS's clock lock - removed when there was none), with the same warnings and confirmations as `apply` (on an AMD card a power limit above factory is typed again). On an NVIDIA card a start power limit above factory (another program's) is not written back, because SRS never sets one above factory there; SRS says so and puts the rest back. The removal of SRS's clock lock is sent even when the other values were refused. On an NVIDIA card every step is tried and none is undone. Every noted value is sent, also one the card's file already shows (only an unchanged power limit is left out); before SRS's first change there is nothing to go back to (exit 0, it says so). A value outside SRS's limits - such as LACT's -121 mV below the -110 mV floor - is not written back; SRS says so and puts the others back |
+| `burner restore start` | **Go back to how it was**: the values the card had right before SRS's first change since the PC started (kept by SRS's GPU service; on an NVIDIA card the offsets, the power limit and SRS's clock lock - removed when there was none), with the same warnings and confirmations as `apply` (on an AMD card a power limit above factory is typed again). On an NVIDIA card a start power limit above factory (another program's) is not written back, because SRS never sets one above factory there; SRS says so and puts the rest back. The removal of SRS's clock lock is sent even when the other values were refused. On an NVIDIA card every step is tried and none is undone. Every noted value is sent, also one the card's file already shows (only an unchanged power limit is left out); before SRS's first change there is nothing to go back to (exit 0, it says so). A value outside SRS's limits - such as LACT's -121 mV below the -110 mV floor - is not written back; SRS says so and puts the others back, and then ends with **exit 1** and *Not fully back* (the card is not on how it was; the same for the NVIDIA start power limit above factory) |
 | `burner restore stock` (or `factory`) | **Go back to factory settings**: the driver's own reset, then the factory power limit (a short question; `--yes` skips it). NVIDIA (untested): NVML's resets one step at a time - the clock lock and a memory clock lock removed, both offsets 0, the default power limit (NVML's exact number); every step is tried and none is undone (*... did not fully work: ... Nothing is undone (each step that worked moves the card back)*). A lock that NVML cannot reset on this card is *nothing to remove* (a note), unless SRS set one. GreenWithEnvy or nvidia-settings running does not stop it |
 | `burner restore lact` | **Go back to LACT's settings**: only while LACT runs. SRS runs LACT's own command as you, `lact cli profile set -- NAME` (NAME = the profile LACT's file names as in force; with none named, SRS refuses and runs nothing - it never guesses a name), from `/usr/bin` or `/usr/local/bin`. SRS never edits LACT's file and never restarts its service |
 
@@ -1040,7 +1048,7 @@ are removed at a search's start. The run record is written when the session open
 | `--plan` | Show the values and limits; change nothing (no file or folder is made; it also works while a search runs) |
 | `--yes` | No last question (the warning is still printed); without a terminal it is required |
 | `--events` | One JSON line per event on standard output (the window's event stream; see below). The warning is printed on standard error |
-| `stop` | Ask the running search to stop (SIGTERM): it ends its step at once; its session puts the start values back (the service waits for quiet first after a reset). Only a search that holds the lock is asked; the lock file's process id is cleared when a search ends, so an old id is never signalled |
+| `stop` | Ask the running search to stop (SIGTERM): it ends its step at once; its session puts the start values back (the service waits for quiet first after a reset). Only a search that holds the lock is asked; the lock file's process id is cleared when a search ends, so an old id is never signalled. `stop` takes nothing after it: `stop --help` prints the help and stops nothing, any other word is a wrong option (exit 2, nothing stopped) |
 | `forget-crash` | Forget a step that never finished (it warns: that value was not proven safe). It takes the search lock first: while a search runs it removes nothing (exit 1). Exit 2 when you kept a step (did not forget it) |
 
 Exit codes: **0** a suggestion was found (checked or not) and the card reads its start values again, **1** the search

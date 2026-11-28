@@ -168,6 +168,13 @@ static const char *HELP =
     "  burner launch-options NAME\n"
     "        prints the launch line for a game (burner profile apply NAME --until-exit --yes -- %command%);\n"
     "        never edits Steam's or a launcher's files\n"
+    "  burner profile list | show NAME | save NAME ... | import-result RUN | apply NAME [...] | rename | tier | delete\n"
+    "                 | save-for-lact NAME | import-tux-burner        (burner profile --help names every option)\n"
+    "        named sets of values for one card; only apply changes the card (the same warnings as burner apply;\n"
+    "        --until-exit -- COMMAND holds it while a game runs)\n"
+    "  burner startup status | on NAME [--yes] | off | run\n"
+    "        the start-up profile: ONE checked profile SRS's GPU service applies again after each start of the PC\n"
+    "        (after you log in); off by default. burner startup off turns it off\n"
     "  burner expert [status | on | off]   /   burner expert clock-limits [--json]\n"
     "  burner expert power-details [--json] [--pci ADDR]\n"
     "        the expert GPU pages, read only (off until \"burner expert on\": the agreement again, I ACCEPT): the\n"
@@ -2024,8 +2031,9 @@ static int burner_change(gtune_status *st, int idx, bp_want *w, int yes, char co
         char *mb = NULL;
         size_t ml = 0;
         bp_want pw = *w;
+        int prc = 2;
         if ((mf = open_memstream(&mb, &ml))) {
-            int prc = gtune_plan(mf, 0, g->pci, &pw, 0);
+            prc = gtune_plan(mf, 0, g->pci, &pw, 0);
             fclose(mf);
             if (prc == 1) {   /* exit 2: nothing was sent (as every "nothing was sent" case) */
                 fputs(mb, stdout);
@@ -2034,6 +2042,11 @@ static int burner_change(gtune_status *st, int idx, bp_want *w, int yes, char co
                 return 2;
             }
             free(mb);
+        }
+        if (prc) {   /* RTM review L32: the check could not be made (the card could not be read again, no memory): not sent */
+            fprintf(stderr, "burner %s: the change could not be checked the way SRS's GPU service checks it (the card could not be read\n"
+                            "again), so nothing was sent. Nothing was changed.\n", cmd);
+            return 2;
         }
     }
     if (!(txt = malloc(32768))) return 2;
@@ -2232,6 +2245,14 @@ static int cmd_burner_apply(int argc, char **argv)
 }
 
 /* burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes] */
+/* RTM review L33: restore start left a start value out (below SRS's floor, or an NVIDIA power limit above factory): the
+   rest was put back, but the card is NOT on how it was - exit 1, said plainly, so a script does not read "done" */
+static int restore_partly(void)
+{
+    printf("\nNot fully back: a start value SRS cannot write back was left out (see above), so the card is NOT on how it was.\n");
+    return 1;
+}
+
 static int cmd_burner_restore(int argc, char **argv)
 {
     static const char usage[] =
@@ -2243,7 +2264,8 @@ static int cmd_burner_restore(int argc, char **argv)
         "          profile LACT's file names as in force); only while LACT runs and names one (SRS never guesses a name).\n"
         "          SRS never edits LACT's file and never restarts its service\n"
         "  --override-lact, --confirm WHAT=VALUE, --yes, --pci ADDR: as for burner apply\n"
-        "Exit codes: 0 done (or nothing to do), 1 refused or failed, 2 nothing was sent (also: the service would refuse it).";
+        "Exit codes: 0 done (or nothing to do), 1 refused or failed (also restore start: a start value SRS cannot write back\n"
+        "was left out, so the card is NOT fully back on how it was), 2 nothing was sent (also: the service would refuse it).";
     burner_opts o;
     bp_want w;
     gtune_status *st;
@@ -2307,15 +2329,15 @@ static int cmd_burner_restore(int argc, char **argv)
         if (!nw.has_sclk && !nw.has_nvmem && !nw.has_power && !nw.has_lock && !nw.unlock) {
             if (!skipped[0]) printf("The card is already as it was before SRS's first change since the PC started. Nothing to do.\n");
             free(st);
-            return 0;
+            return skipped[0] ? restore_partly() : 0;   /* (RTM review L33: not back, though nothing else needed writing) */
         }
         nw.override_lact = o.override_lact;
         rc = burner_change(st, idx, &nw, o.yes, o.confirm, o.nconfirm, "restore start", "Go back to how it was");
         free(st);
-        return rc;
+        return rc == 0 && skipped[0] ? restore_partly() : rc;
     }
     if (!strcmp(mode, "start")) {
-        int v[GTV_N];
+        int v[GTV_N], skipped = 0;
         if (!gtune_start_get(&st->gpu[idx], v)) {
             printf("SRS has not changed this card since the PC started, so there is no \"how it was\" to go back to.\n");
             free(st);
@@ -2324,15 +2346,17 @@ static int cmd_burner_restore(int argc, char **argv)
         {   /* a voltage below SRS's floor (another program's, such as LACT's -121 mV) cannot be written back: the rest is */
             const gtune_gpu *g = &st->gpu[idx];
             int floor = g->svc_floor_mv != GTN_NONE ? g->svc_floor_mv : BP_DEFAULT_FLOOR_MV;
-            if (v[GTV_VO] != GTN_NONE && v[GTV_VO] < floor)
+            if (v[GTV_VO] != GTN_NONE && v[GTV_VO] < floor) {
                 printf("The voltage offset was %+d mV, below SRS's floor (%+d mV): SRS cannot write it back. Use restore lact (if LACT set it)\n"
                        "or restore stock. The other values are put back.\n\n", v[GTV_VO], floor);
-            else if (v[GTV_VO] != GTN_NONE) { w.has_vo = 1; w.vo_mv = v[GTV_VO]; }
+                skipped = 1;
+            } else if (v[GTV_VO] != GTN_NONE) { w.has_vo = 1; w.vo_mv = v[GTV_VO]; }
         }
         if (v[GTV_SCLK] != GTN_NONE) { w.has_sclk = 1; w.sclk_off_mhz = v[GTV_SCLK]; }
         if (v[GTV_MCLK] != GTN_NONE) { w.has_mclk = 1; w.mclk_max_mhz = v[GTV_MCLK]; }
         if (v[GTV_POWER] != GTN_NONE) { w.has_power = 1; w.power_w = v[GTV_POWER]; }
         rc = burner_change(st, idx, &w, o.yes, o.confirm, o.nconfirm, "restore start", "Go back to how it was");
+        if (rc == 0 && skipped) rc = restore_partly();
     } else {
         w.reset = 1;
         rc = burner_change(st, idx, &w, o.yes, o.confirm, o.nconfirm, "restore stock", "Go back to factory settings");
@@ -2542,6 +2566,13 @@ static int cmd_burner_search(int argc, char **argv)
     if (!strcmp(argv[3], "stop")) {
         int pid;
         char run[64];
+        /* RTM review L31: "stop" takes nothing after it. --help prints the usage and stops nothing; any other word is a
+           wrong option (exit 2) - before, "stop --help" asked the running search to stop */
+        if (argc > 4) {
+            if (!strcmp(argv[4], "--help") || !strcmp(argv[4], "-h")) { puts(usage); return 0; }
+            fprintf(stderr, "burner search stop: unknown option '%s' (stop takes nothing after it). Nothing was stopped.\n", argv[4]);
+            return 2;
+        }
         if (!gtr_running(&pid, run, sizeof run)) { printf("No search is running.\n"); return 1; }
         if (gtr_stop()) { fprintf(stderr, "burner search stop: the search (process %d) could not be asked to stop\n", pid); return 1; }
         printf("Asked the search %s (process %d) to stop. It ends its step at once; its tuning session puts the card back on its start values.\n", run, pid);

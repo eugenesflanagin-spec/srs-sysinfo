@@ -318,7 +318,8 @@ sent 'd["voltage_offset_mv"] == -60 and d["sclk_offset_mhz"] == 0 and d["power_l
 # "how it was" with another program's -121 mV (below SRS's floor): not written back, the rest is
 printf '{"voltage_offset_mv": -121, "sclk_offset_mhz": 300, "mclk_max_mhz": null, "power_limit_w": 304}\n' >| "$LOG.start"
 S restore start --yes >"$TMP/c1b" 2>&1; rc=$?
-[ $rc = 0 ] && grep -q "below SRS's floor (-110 mV): SRS cannot write it back" "$TMP/c1b" && ok "restore start with -121 mV noted: says it cannot write it back, puts the rest back" || { bad "restore start -121: exit $rc"; cat "$TMP/c1b"; }
+# (RTM review L33: exit 1 - the card is not fully back on how it was, and it says so)
+[ $rc = 1 ] && grep -q "below SRS's floor (-110 mV): SRS cannot write it back" "$TMP/c1b" && grep -q "Not fully back" "$TMP/c1b" && ok "restore start with -121 mV noted: says it cannot write it back, puts the rest back, exit 1 (not fully back)" || { bad "restore start -121: exit $rc"; cat "$TMP/c1b"; }
 sent '"voltage_offset_mv" not in d and d.get("sclk_offset_mhz") == 300' "and the request has the clock, not the -121 mV"
 S restore stock </dev/null >"$TMP/c2" 2>&1; rc=$?
 [ $rc = 2 ] && grep -q "Go back to factory settings?" "$TMP/c2" && ok "restore stock without --yes: asks, not sent" || { bad "restore stock no yes: exit $rc"; cat "$TMP/c2"; }
