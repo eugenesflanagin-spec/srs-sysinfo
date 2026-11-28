@@ -6,9 +6,10 @@ install_pkgs() {
   . /etc/os-release; echo "### $PRETTY_NAME"
   if [ "$KIND" = arch ]; then
     # the archlinux image has NoExtract for usr/share/doc/*, which would drop the guide
-    sed -i -E '/^NoExtract/ s#[[:space:]]usr/share/doc/\*##' /etc/pacman.conf
+    # (and usr/share/man/*, which would drop srs-burnerd.8 that test.sh checks)
+    sed -i -E '/^NoExtract/ { s#[[:space:]]usr/share/doc/\*##; s#[[:space:]]usr/share/man/\*## }' /etc/pacman.conf
     grep -q '^NoExtract.*usr/share/doc/\*' /etc/pacman.conf && { fail "could not remove NoExtract usr/share/doc"; finish; }
-    echo "note: removed usr/share/doc/* from NoExtract in /etc/pacman.conf (image drops docs)"
+    echo "note: removed usr/share/doc/* and usr/share/man/* from NoExtract in /etc/pacman.conf (image drops docs)"
     pacman -Syu --noconfirm >/tmp/upgrade.log 2>&1 || { tail -30 /tmp/upgrade.log; fail "pacman -Syu"; finish; }
     pacman -U --noconfirm /pkgs/*.pkg.tar.zst >/tmp/install.log 2>&1 || { tail -30 /tmp/install.log; fail "pacman -U"; finish; }
     pacman -Q srs-sysinfo
