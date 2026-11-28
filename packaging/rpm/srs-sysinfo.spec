@@ -119,10 +119,6 @@ export CFLAGS="$CFLAGS -fPIE" LDFLAGS="$LDFLAGS -pie"
 rm -rf %{buildroot}%{_datadir}/licenses
 %if "%{_unitdir}" != "/usr/lib/systemd/system"
 install -Dm644 %{buildroot}/usr/lib/systemd/system/srs-root@.service %{buildroot}%{_unitdir}/srs-root@.service
-%{_unitdir}/srs-burnerd.socket
-%{_unitdir}/srs-burnerd.service
-%dir %{_prefix}/lib/srs
-%{_prefix}/lib/srs/srs-burnerd
 install -Dm644 %{buildroot}/usr/lib/systemd/system/srs-burnerd.socket %{buildroot}%{_unitdir}/srs-burnerd.socket
 install -Dm644 %{buildroot}/usr/lib/systemd/system/srs-burnerd.service %{buildroot}%{_unitdir}/srs-burnerd.service
 rm -rf %{buildroot}/usr/lib/systemd
@@ -160,6 +156,10 @@ fi
 %{_bindir}/srs-sysreport
 %{_bindir}/sysreport-search
 %{_unitdir}/srs-root@.service
+%{_unitdir}/srs-burnerd.socket
+%{_unitdir}/srs-burnerd.service
+%dir %{_prefix}/lib/srs
+%{_prefix}/lib/srs/srs-burnerd
 %{_datadir}/applications/srs-gui.desktop
 %{_datadir}/applications/srs-burnin.desktop
 %{_datadir}/applications/srs-benchmark.desktop
