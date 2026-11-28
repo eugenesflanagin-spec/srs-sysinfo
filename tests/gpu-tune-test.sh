@@ -376,6 +376,11 @@ T plan --factory --voltage-offset -50 >"$TMP/u5" 2>&1; [ $? = 2 ] && ok "plan --
 T plan --voltage-offset 1e2 >"$TMP/u5" 2>&1; [ $? = 2 ] && grep -q "whole number" "$TMP/u5" && ok "plan --voltage-offset 1e2: not a whole number (exit 2)" || bad "plan 1e2"
 T plan --voltage-offset -60 >"$TMP/u5" 2>&1; rc=$?
 { [ $rc = 0 ] || [ $rc = 1 ]; } && grep -q "NOTHING IS WRITTEN" "$TMP/u5" && grep -q "changes nothing" "$TMP/u5" && ok "plan --voltage-offset -60: shown (exit $rc), says nothing is written" || { bad "plan: exit $rc"; cat "$TMP/u5"; }
+# RTM review L35: a card that does not report its factory power limit - the plan says so, never -2147483648 W
+mv "$H/power1_cap_default" "$TMP/cap_default.keep"
+T plan --pci 0000:03:00.0 --power-limit 250 >"$TMP/u5d" 2>&1; rc=$?
+{ [ $rc = 0 ] || [ $rc = 1 ]; } && grep -q "factory not reported" "$TMP/u5d" && ! grep -q -- "-2147483648" "$TMP/u5d" && ok "plan --power-limit 250 on a card without power1_cap_default: \"factory not reported\", no -2147483648" || { bad "plan without a factory limit: exit $rc"; cat "$TMP/u5d"; }
+mv "$TMP/cap_default.keep" "$H/power1_cap_default"
 "$BIN" burner status >"$TMP/u5b" 2>&1 && T status >"$TMP/u5c" 2>&1 && diff -q "$TMP/u5b" "$TMP/u5c" >/dev/null && ok "burner status = gpu-tune status" || bad "burner status differs from gpu-tune status"
 T --help >"$TMP/u6" 2>&1;                [ $? = 0 ] && grep -q "never changes" "$TMP/u6" && grep -q "srs-burnerd" "$TMP/u6" && ok "--help" || bad "--help"
 E=$TMP/empty; mkdir -p "$E/sys/class/drm"

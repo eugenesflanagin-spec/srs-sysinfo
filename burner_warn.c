@@ -130,7 +130,8 @@ static int nv_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_l
         int fac = g->cap_default_w, raise = g->cap_w == GTN_NONE || w->power_w > g->cap_w;
         snprintf(it->key, sizeof it->key, "power");
         snprintf(it->title, sizeof it->title, "%s the power limit to %d W?", raise ? "Raise" : "Lower", w->power_w);
-        if (fac != GTN_NONE) snprintf(it->sub, sizeof it->sub, "(factory %d W; now %d W)", fac, g->cap_w);
+        if (fac != GTN_NONE && g->cap_w != GTN_NONE) snprintf(it->sub, sizeof it->sub, "(factory %d W; now %d W)", fac, g->cap_w);
+        else if (fac != GTN_NONE) snprintf(it->sub, sizeof it->sub, "(factory %d W; now not reported)", fac);   /* (RTM review L35) */
         if (raise)
             snprintf(it->body, sizeof it->body,
                      "The card will be allowed to draw more power than now and will run hotter, up to its factory limit. On NVIDIA "
@@ -223,12 +224,16 @@ int bw_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_list *l)
     }
     if (w->has_power && (it = next(l))) {
         int fac = g->cap_default_w, raise = g->cap_w == GTN_NONE || w->power_w > g->cap_w, above = fac == GTN_NONE || w->power_w > fac;
+        char cmax[120];   /* (RTM review L35: a highest limit the card does not report is said so, never -2147483648 W) */
+        if (g->cap_max_w != GTN_NONE) snprintf(cmax, sizeof cmax, "The card's firmware allows no more than %d W; SRS offers no way past that.", g->cap_max_w);
+        else snprintf(cmax, sizeof cmax, "The card does not report its highest power limit; its firmware still allows no more than that.");
         snprintf(it->key, sizeof it->key, "power");
         if (raise) snprintf(it->title, sizeof it->title, "Raise the power limit to %d W?", w->power_w);
         else snprintf(it->title, sizeof it->title, "Lower the power limit to %d W?", w->power_w);
         if (fac != GTN_NONE && w->power_w > fac)
             snprintf(it->sub, sizeof it->sub, "(factory %d W; this is %d %% above factory)", fac, (int)((w->power_w - fac) * 100.0 / fac + 0.5));
-        else if (fac != GTN_NONE) snprintf(it->sub, sizeof it->sub, "(factory %d W; now %d W)", fac, g->cap_w);
+        else if (fac != GTN_NONE && g->cap_w != GTN_NONE) snprintf(it->sub, sizeof it->sub, "(factory %d W; now %d W)", fac, g->cap_w);
+        else if (fac != GTN_NONE) snprintf(it->sub, sizeof it->sub, "(factory %d W; now not reported)", fac);   /* (RTM review L35) */
         if (raise)
             snprintf(it->body, sizeof it->body,
                      "The card will be allowed to draw more power and will run hotter.\n"
@@ -241,8 +246,7 @@ int bw_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_list *l)
                      "cooling can take.\n"
                      "- To undo: \"Go back to factory settings\" on this tab, or sysreport-search burner restore stock, or switch "
                      "the PC fully off and on (the card then starts at factory settings, unless another program such as LACT "
-                     "applies its own; a start-up profile never holds a power limit above factory).\n\n"
-                     "The card's firmware allows no more than %d W; SRS offers no way past that.", g->cap_max_w);
+                     "applies its own; a start-up profile never holds a power limit above factory).\n\n%s", cmax);
         else
             snprintf(it->body, sizeof it->body,
                      "The card will be slower and cooler. This direction is safe.%s\n\n"

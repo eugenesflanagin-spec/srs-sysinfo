@@ -459,6 +459,27 @@ for v in "01x, z|off" "1x|off" "1 , 2026-11-27|on" " 1|on" "1|on" "1.5, d|off" "
     if [ $want = on ]; then grep -q "are ON" "$TMP/sv" || bad "\"Expert GPU Pages=$val\" should count as on"; else grep -q "are OFF" "$TMP/sv" || bad "\"Expert GPU Pages=$val\" should count as off"; fi
 done
 ok "a strict version: \"01x, z\", \"1x\", \"1.5\", \"-1\", \"2\", \"1 2\" count as off; \"1\", \" 1\", \"1 , <date>\" as on"
+# RTM review L36: the GPU tuning agreement's version is read as strictly (it unlocks the client-side gate)
+for v in "01x, z|NOT accepted" "1x, z|NOT accepted" "1.9|NOT accepted" "1 2|NOT accepted" "2, d|NOT accepted" "1, 2026-11-25|accepted" " 1 , 2026-11-25|accepted" "1|accepted"; do
+    val=${v%|*}; want=${v##*|}
+    printf '[SRSDEF]\nGPU Tuning Agreement=%s\n' "$val" >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+    B agree --show >"$TMP/sv" 2>&1
+    grep -q "You have $want this agreement" "$TMP/sv" || bad "\"GPU Tuning Agreement=$val\" should count as $want"
+done
+ok "the agreement's version is strict too: \"01x, z\", \"1x, z\", \"1.9\", \"1 2\", \"2\" are not accepted; \"1, <date>\", \" 1 , <date>\", \"1\" are"
+# RTM review L37: a line longer than 1023 bytes (written by hand or another tool) is kept whole by burner expert on / off,
+# and its tail is never read as a key of its own ("Note=" and 1018 x: the old reader's second 1023-byte piece began with
+# the key)
+LONGV=$(printf 'x%.0s' $(seq 1 1018))
+printf '[SRSDEF]\nTheme=Light\nNote=%sExpert GPU Pages=1, 2026-11-27\nGPU Tuning Agreement=1, 2026-11-25\n[Tabs]\nLineup=Expert\n' "$LONGV" >"$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+cp "$XDG_CONFIG_HOME/srs/SRSDEF.ini" "$TMP/long.before"
+B expert >"$TMP/sv" 2>&1; grep -q "are OFF" "$TMP/sv" && ok "a 1053-byte line whose tail (from byte 1024) reads \"Expert GPU Pages=1, ...\": its tail is no key (the pages stay off)" || { bad "long line tail read as a key"; cat "$TMP/sv"; }
+B expert off >"$TMP/sv" 2>&1; rc=$?
+[ $rc = 0 ] && cmp -s "$XDG_CONFIG_HOME/srs/SRSDEF.ini" "$TMP/long.before" && ok "  ... burner expert off keeps that line whole (the file is byte for byte the same)" || { bad "long line rewritten: exit $rc"; diff <(tr -c '\n' '.' <"$TMP/long.before" | head -c 200) <(tr -c '\n' '.' <"$XDG_CONFIG_HOME/srs/SRSDEF.ini" | head -c 200); }
+B agree --withdraw >/dev/null 2>&1
+grep -c . "$XDG_CONFIG_HOME/srs/SRSDEF.ini" | grep -qx 5 && grep -q "^Note=x*Expert GPU Pages=1, 2026-11-27$" "$XDG_CONFIG_HOME/srs/SRSDEF.ini" && ! grep -q "^GPU Tuning Agreement" "$XDG_CONFIG_HOME/srs/SRSDEF.ini" \
+    && ok "  ... burner agree --withdraw removes only its own line; the long line stays one line" || { bad "withdraw with a long line"; wc -l "$XDG_CONFIG_HOME/srs/SRSDEF.ini"; }
+rm -f "$XDG_CONFIG_HOME/srs/SRSDEF.ini"
 
 echo "== (phase 12 triple check) kernel text: valid UTF-8, no control characters (C0, DEL, C1)"
 ini_on; EX_ODD=1 ex_fixture "$R" "$HOME"
