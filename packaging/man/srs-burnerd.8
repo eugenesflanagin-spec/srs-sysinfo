@@ -158,7 +158,7 @@ commit sends it along; close fan tools (LACT's fan control, for example) while c
 While a card is marked fan-staged (see THE FAN), every voltage, clock or memory-clock change on it is refused, and
 so is a power limit above the factory one (one at or below it still works)
 .RB ( fan-staged );
-"back to factory" still works and clears it. On a card marked because a fan curve change of SRS's did not finish, a
+"back to factory" still works and clears it. On a card marked because a fan change of SRS's did not finish, a
 tuning session's automatic return first writes "r" in fan_curve (the card's own automatic fan; logged) when the fan
 may be written and the table may be committed, else it waits and tries again like a return refused for a passing
 reason. The mark is kept in the state folder with the boot's id: a restart of the service keeps it, a reboot drops it.
@@ -417,7 +417,10 @@ While a start-up profile is on, the note in
 must be written before a change: if it cannot be (a full or read-only disk), the service refuses every change
 .RB ( state-unwritable )
 except
-.BR gpu_reset_defaults ,
+.B gpu_reset_defaults
+and
+.B gpu_reset_fan
+(they only put the card's own settings back),
 because a freeze after that change would not turn the start-up profile off. A turn-off that cannot be written to
 the state folder is kept in memory and written at the next request the folder takes; until then no stop is noted as
 clean, so the next start turns the start-up profile off again instead of applying it. The same holds for
@@ -462,7 +465,10 @@ set to start (a coolercontrold.service link in one of those places), or the proc
 .BR other-service .
 .IP \(bu 2
 Both are checked again right before every commit: if one starts in the middle, nothing is committed and the service
-writes nothing more to the fan.
+writes nothing more to the fan, not even a set-back. Tux Burner's service and CoreCtrl's helper are checked again
+there too, as before every other commit
+.RB ( other-service ;
+not for gpu_reset_fan, a set-back or the automatic return, which only move the fan back).
 .IP \(bu 2
 SRS's fan rules
 .RB ( fan-unsafe ):
@@ -498,7 +504,16 @@ the middle, or another program's value is in the table), it stages the earlier p
 LACT or CoolerControl run) and the card stays
 .BR fan-staged :
 every voltage, clock or memory-clock change on it, and every power limit above the factory one, is refused until a
-successful "r" (gpu_reset_fan, gpu_reset_defaults) or a whole curve inside the rules that reads back as committed. The
+successful "r" (gpu_reset_fan, gpu_reset_defaults) or a whole curve inside the rules that reads back as committed.
+A zero-RPM change works the same way: the card is marked before its first write, the stop temperature (when given)
+is staged before on / off, so an interrupted change never leaves "on" staged beside an earlier stop temperature
+above 50 C; right before its
+.B c
+both files must show SRS's values
+.RB ( foreign-value
+otherwise); the mark goes when the change worked or its earlier values were staged back. gpu_reset_fan writes
+.B r
+in fan_curve, then fan_zero_rpm_stop_temperature, then fan_zero_rpm_enable. The
 mark is kept in the state folder (fan-staged, with the boot's id): a restart of the service keeps it; a reboot drops
 it (and the driver's staged table with it); a record that cannot be trusted marks every card. At its start the
 service also reads each awake card's fan curve once (a card asleep then: at its first change; never woken): a curve

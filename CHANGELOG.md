@@ -1286,6 +1286,20 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     fan change (zero RPM or Fans back to automatic): before, only voltage, clock and power changes did the check, so
     zero RPM could commit (with the driver's whole table) a staged fan curve outside SRS's fan rules. Zero RPM is
     now refused on such a card (`fan-staged`); *Fans back to automatic* still works and clears it.
+  - Zero RPM: the stop temperature is now staged BEFORE "on" (and *Fans back to automatic* puts the stop temperature
+    back before zero RPM itself), so a change cut off in the middle - the service killed, a refused write - never
+    leaves "on" waiting in the driver beside an earlier stop temperature above 50 C. Like a fan curve, a zero-RPM
+    change marks the card `fan-staged` before its first write (on disk) and takes the mark off when it worked or its
+    earlier values were staged back; right before its commit it reads both values again and commits nothing when
+    another program changed one (`foreign-value`; before, a stop temperature staged meanwhile was committed and only
+    found by the read-back). The `fan-staged` message now says "a fan change of SRS (a fan curve or zero RPM)".
+  - When LACT or CoolerControl starts in the middle of a zero-RPM change, SRS writes nothing more to the fan, also no
+    set-back (as for a curve already).
+  - Fan changes check Tux Burner's service and CoreCtrl's helper again right before every commit, as voltage and
+    clock changes do (`other-service`); not for *Fans back to automatic* or a set-back, which only move the fan back.
+  - *Fans back to automatic* works while a start-up profile is on and the service cannot write its note (a full or
+    read-only disk), like *Go back to factory settings*: it was refused, although the `fan-staged` message names it
+    as the way out.
 
 ## 2.7.0 - 2026-11-24
 

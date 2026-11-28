@@ -3417,7 +3417,7 @@ checks before it sends anything, so most refusals come before a request is even 
 | *LACT controls this card's fan* (`lact-fan`) | LACT runs or is set to start: SRS never changes the fan then, also not with *Test anyway*. Change the fan in LACT, or see *If LACT or CoolerControl own the fan* below |
 | *SRS does not set this fan curve / zero RPM* (`fan-unsafe`) | It breaks one of SRS's fan rules (below), or zero RPM would be on with a stop temperature above 50 C or not known. Nothing was changed; the answer names the rule |
 | *The fan curve was not confirmed* (`not-confirmed`) | The typed full-speed temperature does not match the curve. Type the temperature where the curve reaches 100 % |
-| *A fan curve change did not finish* (`fan-staged`) | Fan curve points may wait in the driver; a commit would send them, so SRS commits no voltage or clock change (and no power limit above factory) on this card. Use *Fans back to automatic* or *Go back to factory settings*. Also shown when the curve the driver shows is outside SRS's fan rules |
+| *A fan change did not finish* (`fan-staged`) | Fan curve points or zero-RPM values may wait in the driver; a commit would send them, so SRS commits no voltage or clock change (and no power limit above factory) on this card. Use *Fans back to automatic* or *Go back to factory settings*. Also shown when the curve the driver shows is outside SRS's fan rules |
 | *Another change is still in progress* (`busy`) | Try again in a moment |
 | *Another tuning session is open on this card* (`session-active`) | Another SRS window (or a search) is changing this card; only it may change it now. Change it there, or close it. Right after a window crashed, wait until its start values are back (about 35 s; longer while the service cannot write them - at most 1 hour) |
 | *The tuning session is being given up* (`session-returning`) | A window stopped answering; the service is about to put its start values back (or waits until it can: LACT runs, the card sleeps, a GPU reset). Wait for it; `burner status` says what it waits for |
@@ -4272,7 +4272,7 @@ The rules (the first is kept by SRS's window and command line, the rest by the s
   that froze without such a report and was ended with a normal shutdown does **not** turn it off.
 - **While it is on**, the service must be able to note in its own folder that it changes a card (that note is how a
   freeze is found at the next start). If it cannot (a full or read-only disk), it refuses every change except *Go
-  back to factory settings*.
+  back to factory settings* and *Fans back to automatic* (they only put the card's own settings back).
 - **To undo:** **Stop using at start-up** (or `sysreport-search burner startup off`): the service forgets it and the
   autostart entry is removed (the entry also when the service cannot be asked). **This does not change the card:**
   to get the card back at once, use *Go back to factory settings* (`burner restore stock`) or restart the PC. If the
@@ -4356,7 +4356,13 @@ automatic: the card's firmware does not follow a curve then; SRS only reads that
 service also refuses a fan change while another program left a value outside SRS's limits in the card's table
 (`foreign-value`; a fan change is committed with the driver's whole table), or when the curve was not confirmed with
 the typed temperature (`not-confirmed`). It checks LACT and CoolerControl again right before every commit: if one
-of them starts in the middle, nothing is committed and SRS writes nothing more to the fan. If a curve does not reach
+of them starts in the middle, nothing is committed and SRS writes nothing more to the fan (not even the earlier
+values). Tux Burner's service and CoreCtrl's helper are checked again there too, as for every other change (not for
+*Fans back to automatic*, which only moves the fan back). Zero RPM is handled as carefully as a curve: SRS stages the
+stop temperature before "on", so a change cut off in the middle never leaves "on" waiting beside an older, warmer
+stop temperature; right before its commit it reads both values again (another program's value there: nothing is
+committed); and a zero-RPM change that is cut off, or whose earlier values cannot be staged back, marks the card as
+below. If a curve does not reach
 the card as asked, the service puts the card's own automatic fan control back; when even that is not possible (the
 card went to sleep or was reset in the middle), it puts the earlier points back where it can and **commits no
 voltage or clock change on that card, and no power limit above the factory one** (`fan-staged`; a power limit at or

@@ -186,7 +186,7 @@ w gpu_apply_zero_rpm '"zero_rpm":true,"zero_rpm_stop_c":20'; refused out-of-rang
 w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; : >"$LOG"
 w gpu_reset_fan
 js "$TMP/a.json" "d['ok'] is True and d['result']['fan_after']['fan_curve'] == '25:15,39:19,56:60,70:85,80:100' and d['result']['fan_after']['zero_rpm'] is True and d['result']['fan_after']['zero_rpm_stop_c'] == 30" \
-    && [ "$(writes)" = "gpu_od/fan_ctrl/fan_curve	r|gpu_od/fan_ctrl/fan_zero_rpm_enable	r|gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature	r" ] \
+    && [ "$(writes)" = "gpu_od/fan_ctrl/fan_curve	r|gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature	r|gpu_od/fan_ctrl/fan_zero_rpm_enable	r" ] \
     && ok "gpu_reset_fan: \"r\" in the three files - the card's own curve and zero-RPM setting are back" || { bad "reset fan: $(writes)"; cat "$TMP/a.json"; }
 nodeny
 
@@ -248,7 +248,7 @@ PY2
 w gpu_reset_fan; js "$TMP/a.json" "d['ok'] is True" && writes | grep -q "fan_curve	r" && ok "a fan curve file SRS cannot read (20 points): Fans back to automatic (\"r\", no numbers) still works" || { bad "reset unparsable"; cat "$TMP/a.json"; writes; }
 fixture; FAULT=reject-write-3 start; FAULT=
 w gpu_reset_fan
-js "$TMP/a.json" "d['ok'] is False and 'put the card\'s own automatic fan control back' in d['error']" && [ "$(writes)" = "gpu_od/fan_ctrl/fan_curve	r|gpu_od/fan_ctrl/fan_zero_rpm_enable	r|gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature	r|gpu_od/fan_ctrl/fan_curve	r" ] \
+js "$TMP/a.json" "d['ok'] is False and 'put the card\'s own automatic fan control back' in d['error']" && [ "$(writes)" = "gpu_od/fan_ctrl/fan_curve	r|gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature	r|gpu_od/fan_ctrl/fan_zero_rpm_enable	r|gpu_od/fan_ctrl/fan_curve	r" ] \
     && ok "a reset whose third \"r\" fails: its recovery \"r\" is not stopped by the zero-RPM file it already put back (BDM_RESET_FAN)" || { bad "reset recovery: $(writes)"; cat "$TMP/a.json"; }
 fixture; FAULT=reject-fan,commit-resets-cap start; FAULT=
 w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"
@@ -459,6 +459,56 @@ fixture; FOREIGN="1:fan fan_zero_rpm_stop_temperature 70" start; FOREIGN=
 w gpu_apply_zero_rpm '"zero_rpm":false'
 js "$TMP/a.json" "d['ok'] is False and d['code'] == 'foreign-value'" && ok "zero RPM off while another program stages a stop temperature (70 C): not committed (the stop file is not SRS's here)" || { bad "zero foreign stop"; cat "$TMP/a.json"; writes; }
 
+echo "== RTM review: zero RPM marked and ordered (M9), re-read before its commit (L93), LACT mid-change (L48), Tux Burner / CoreCtrl (L40, L94)"
+# M9: the card shows zero RPM OFF with a stop temperature of 80 C (allowed: off); "on, stop 45" - the service killed after its first write
+fixture; printf 'FAN_ZERO_RPM_ENABLE:\n0\nOD_RANGE:\nZERO_RPM_ENABLE: 0 1\n' >"$F0/fan_zero_rpm_enable"; printf 'FAN_ZERO_RPM_STOP_TEMPERATURE:\n80\nOD_RANGE:\nZERO_RPM_STOP_TEMPERATURE: 30 80\n' >"$F0/fan_zero_rpm_stop_temperature"
+DELAY=400 start; DELAY=
+( w gpu_apply_zero_rpm '"zero_rpm":true,"zero_rpm_stop_c":45' ) & BG=$!
+for i in $(seq 1 100); do [ -s "$LOG" ] && break; sleep 0.02; done
+kill -9 "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; DPID=; wait $BG 2>/dev/null
+[ "$(writes)" = "gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature	45" ] && [ "$(sed -n 2p "$F0/fan_zero_rpm_enable")" = 0 ] \
+    && ok "zero RPM on with stop 45 over a stop of 80 C: the stop temperature is staged FIRST, so a service killed after one write leaves \"off\" beside it, never \"on\" beside 80 C" || { bad "M9 order: $(writes)"; cat "$F0/fan_zero_rpm_enable"; }
+grep -q '^card = 0000:03:00.0 1$' "$STATE/fan-staged" 2>/dev/null && ok "  ... the card was marked fan-staged before that first write (on disk)" || { bad "  ... M9 mark"; cat "$STATE/fan-staged" 2>/dev/null; }
+restart; : >"$LOG"
+w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; refused fan-staged "  ... after the restart a voltage change (whose commit would send the staged zero-RPM value) is refused"
+js "$TMP/a.json" "'fan curve or zero RPM' in d['error']" && ok "  ... in words that name zero RPM too" || { bad "  ... M9 words"; cat "$TMP/a.json"; }
+w gpu_reset_fan; w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; js "$TMP/a.json" "d['ok'] is True" && ok "  ... Fans back to automatic clears it" || { bad "  ... M9 clear"; cat "$TMP/a.json"; }
+fixture; start
+w gpu_apply_zero_rpm '"zero_rpm":true,"zero_rpm_stop_c":45'; js "$TMP/a.json" "d['ok'] is True" && [ ! -f "$STATE/fan-staged" ] && ok "  ... a zero-RPM change that worked leaves no mark" || { bad "  ... M9 no mark"; cat "$TMP/a.json"; ls "$STATE"; }
+# L93: another program stages 80 C on the stop temperature between SRS's last write and its commit
+fixture; FOREIGN="2:fan fan_zero_rpm_stop_temperature 80" start; FOREIGN=
+w gpu_apply_zero_rpm '"zero_rpm":true,"zero_rpm_stop_c":45'
+js "$TMP/a.json" "d['ok'] is False and d['code'] == 'foreign-value' and 'do not show what SRS staged' in d['error']" && ! writes | tr '|' '\n' | grep -qP 'fan_zero_rpm_enable\tc$' \
+    && ok "a stop temperature of 80 C staged by another program right before the commit: SRS reads its values again first - not committed (foreign-value)" || { bad "L93: $(writes)"; cat "$TMP/a.json"; }
+[ ! -f "$STATE/fan-staged" ] && ok "  ... its own lines were staged back, so no mark is left" || { bad "  ... L93 mark"; cat "$STATE/fan-staged"; }
+# L48: LACT starts while zero RPM is written: no set-back write to the fan after that
+fixture; DELAY=300 start; DELAY=
+( sleep 0.45; : >"$R/run/lactd.sock" ) & BG=$!
+w gpu_apply_zero_rpm '"zero_rpm":true,"zero_rpm_stop_c":45'; wait $BG
+js "$TMP/a.json" "d['ok'] is False and d['code'] == 'lact-fan' and 'writes nothing more to the fan' in d['error']" && [ "$(writes)" = "gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature	45|gpu_od/fan_ctrl/fan_zero_rpm_enable	1" ] \
+    && ok "LACT starts while zero RPM is written: no commit and no set-back either - nothing more is written to the fan" || { bad "L48: $(writes)"; cat "$TMP/a.json"; }
+grep -q '^card = 0000:03:00.0 1$' "$STATE/fan-staged" 2>/dev/null && ok "  ... and the card stays marked (fan-staged): SRS's values wait in the driver" || { bad "  ... L48 mark"; ls "$STATE"; }
+# L40 / L94: Tux Burner's service or CoreCtrl's helper starting in the middle of a fan change: no commit
+fixture; DELAY=300 start; DELAY=
+( sleep 0.7; : >"$R/run/tux-burnerd.sock" ) & BG=$!
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; wait $BG
+js "$TMP/a.json" "d['ok'] is False and d['code'] == 'other-service' and 'Tux Burner' in d['error']" && ! writes | tr '|' '\n' | grep -qP 'fan_curve\tc$' \
+    && ok "Tux Burner's service starts while the points are written: checked again right before the commit - no commit (other-service)" || { bad "L40 tux: $(writes)"; cat "$TMP/a.json"; }
+writes | tr '|' '\n' | grep -qP 'fan_curve\tr$' && ok "  ... the set-back (the card's own automatic fan, \"r\") is not blocked by it" || { bad "  ... L40 set-back: $(writes)"; cat "$TMP/a.json"; }
+fixture; DELAY=300 start; DELAY=
+( sleep 0.45; mkdir -p "$R/proc/4251"; printf 'corectrl_helper\n' >"$R/proc/4251/comm" ) & BG=$!
+w gpu_apply_zero_rpm '"zero_rpm":true,"zero_rpm_stop_c":45'; wait $BG
+js "$TMP/a.json" "d['ok'] is False and d['code'] == 'other-service' and 'CoreCtrl' in d['error']" && ! writes | tr '|' '\n' | grep -qP 'fan_zero_rpm_enable\tc$' \
+    && ok "  ... CoreCtrl's helper starting while zero RPM is written: no commit either (other-service)" || { bad "L94 corectrl: $(writes)"; cat "$TMP/a.json"; }
+rm -rf "$R/proc/4251"
+# L49: Fans back to automatic while a start-up profile is on and its note cannot be written
+fixture; start
+ask "{\"method\":\"set_boot_profile\",$ID0,\"name\":\"uv\",\"voltage_offset_mv\":-50}" >"$TMP/bp.json"
+printf '33333333-2222-3333-4444-555555555555\n' >"$R/proc/sys/kernel/random/boot_id"; restart; chmod 500 "$STATE"; : >"$LOG"
+w gpu_apply_zero_rpm '"zero_rpm":false'; js "$TMP/a.json" "d['ok'] is False and d['code'] == 'state-unwritable'" && [ -z "$(writes)" ] && ok "a start-up profile on and its note cannot be written: zero RPM is refused (state-unwritable)" || { bad "L49 zero: $(writes)"; cat "$TMP/bp.json" "$TMP/a.json"; }
+w gpu_reset_fan; js "$TMP/a.json" "d['ok'] is True" && writes | grep -qP 'fan_curve\tr' && ok "  ... Fans back to automatic still works (the way out the fan-staged message names)" || { bad "L49 reset: $(writes)"; cat "$TMP/a.json"; }
+chmod 700 "$STATE"
+
 echo "== burner fan (command line)"
 fixture; start
 P() { nice -n 19 "$SRS" burner "$@" </dev/null; }
@@ -480,7 +530,7 @@ P fan curve "$GOOD" --confirm fan=85 --yes >"$TMP/o" 2>&1; rc=$?
 P fan zero-rpm off --yes >"$TMP/o" 2>&1; [ $? = 0 ] && grep -q "Fans may stop when cool (zero RPM)" "$TMP/o" && [ "$(writes)" = "gpu_od/fan_ctrl/fan_zero_rpm_enable	0|gpu_od/fan_ctrl/fan_zero_rpm_enable	c" ] && ok "zero-rpm off --yes" || { bad "cli zero off"; cat "$TMP/o"; }
 P fan zero-rpm on --stop 60 --yes >"$TMP/o" 2>&1; [ $? = 2 ] && grep -q "above the highest zero-RPM stop temperature" "$TMP/o" && ok "zero-rpm on --stop 60: refused before sending" || { bad "cli zero 60"; cat "$TMP/o"; }
 : >"$LOG"
-P fan auto --yes >"$TMP/o" 2>&1; [ $? = 0 ] && [ "$(writes)" = "gpu_od/fan_ctrl/fan_curve	r|gpu_od/fan_ctrl/fan_zero_rpm_enable	r|gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature	r" ] && ok "fan auto --yes: the card's own settings back" || { bad "cli auto"; cat "$TMP/o"; writes; }
+P fan auto --yes >"$TMP/o" 2>&1; [ $? = 0 ] && [ "$(writes)" = "gpu_od/fan_ctrl/fan_curve	r|gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature	r|gpu_od/fan_ctrl/fan_zero_rpm_enable	r" ] && ok "fan auto --yes: the card's own settings back" || { bad "cli auto"; cat "$TMP/o"; writes; }
 nodeny
 fixture; : >"$R/run/lactd.sock"; start
 P fan status >"$TMP/o" 2>&1; grep -q "SRS may change it now: no - LACT is running" "$TMP/o" && ok "LACT running: fan status says SRS may not change it, and why" || { bad "status lact"; cat "$TMP/o"; }
