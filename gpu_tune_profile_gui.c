@@ -520,7 +520,7 @@ static void on_delete(GtkButton *b, gpointer d)
 }
 
 /* Save for LACT: the entry SRS would write, for the dialog */
-typedef struct { pgui *P; bpf_profile p; GtkWidget *e, *path, *text, *err, *ok; char key[200]; } lact_dlg;
+typedef struct { pgui *P; bpf_profile p; GtkWidget *e, *path, *text, *err, *ok; char key[200], want[200]; int other; } lact_dlg;
 static void lact_preview(GtkEditable *ed, gpointer d)
 {
     lact_dlg *L = d;
@@ -536,7 +536,7 @@ static void lact_preview(GtkEditable *ed, gpointer d)
     snprintf(path, sizeof path, "%s/%s.yaml", bpf_lact_dir(dir, sizeof dir, 0), n);
     if (!bpf_lact_name_ok(n)) snprintf(e, sizeof e, "A LACT name SRS writes has 1 to 64 of a-z A-Z 0-9 - _ . (not starting with - or .).");
     /* LACT's own file, read again at every change of the name (read only): every name it has is compared */
-    if (!e[0] && (i = gtune_lact_name_taken(n, L->p.pci, lkey, sizeof lkey, lwhy, sizeof lwhy))) {
+    if (!e[0] && (i = gtune_lact_name_taken(n, L->want, lkey, sizeof lkey, NULL, lwhy, sizeof lwhy))) {
         if (i < 0) snprintf(e, sizeof e, "%.280s.", lwhy);
         else snprintf(e, sizeof e, "LACT already has a profile named \"%s\": SRS never writes over one of LACT's profiles.", n);
     }
@@ -585,8 +585,9 @@ static void on_lact(GtkButton *b, gpointer d)
             return;
         }
     }
-    if (gtune_lact_name_taken(NULL, L.p.pci, L.key, sizeof L.key, why, sizeof why) < 0) { say(P, 1, "%s. Nothing was written.", why); return; }
-    if (!L.key[0]) bpf_lact_key(&L.p, L.key, sizeof L.key);
+    bpf_lact_key(&L.p, L.want, sizeof L.want);
+    if (gtune_lact_name_taken(NULL, L.want, L.key, sizeof L.key, &L.other, why, sizeof why) < 0) { say(P, 1, "%s. Nothing was written.", why); return; }
+    if (!L.key[0]) snprintf(L.key, sizeof L.key, "%s", L.want);
     localtime_r(&t, &tm);
     strftime(day, sizeof day, "%Y%m%d", &tm);
     bpf_lact_default_name(&L.p, day, ln, sizeof ln);
@@ -594,6 +595,11 @@ static void on_lact(GtkButton *b, gpointer d)
     dpar(box, "", "SRS writes a NEW file of its own with a LACT profile of these values. It does not change LACT's settings file and does "
                   "not restart LACT: you add the profile to LACT yourself (the file says how), and LACT then applies it. Not yet tried with a "
                   "real LACT: keep a copy of LACT's settings file, and put it back if LACT does not start or does not show the profile.", 0);
+    if (L.other) {   /* (RTM review L74) */
+        snprintf(why, sizeof why, "LACT's settings file also has an entry for ANOTHER card at PCI %s (other ids - an earlier card in that slot?). "
+                                  "SRS does not use it: this entry is for this card's own ids (%s).", L.p.pci, L.key);
+        dpar(box, "Note:", why, 0);
+    }
     L.e = entry(box, "LACT profile name", ln);
     dpar(box, "File:", "", 0);
     L.path = lbl("", 0);
@@ -618,7 +624,7 @@ static void on_lact(GtkButton *b, gpointer d)
     gtk_widget_destroy(dl);
     if (!bpf_lact_name_ok(ln)) { say(P, 1, "Not written: \"%s\" is not a LACT name SRS writes.", ln); return; }
     /* LACT's file once more, now (it may have got that name while the dialog was open) */
-    if ((k = gtune_lact_name_taken(ln, L.p.pci, NULL, 0, why, sizeof why))) {
+    if ((k = gtune_lact_name_taken(ln, L.want, NULL, 0, NULL, why, sizeof why))) {
         if (k < 0) say(P, 1, "Not written: %s.", why);
         else say(P, 1, "Not written: LACT already has a profile named \"%s\".", ln);
         return;

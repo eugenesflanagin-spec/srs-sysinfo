@@ -213,6 +213,10 @@ S profile save-for-lact "uv found" --lact-name uv-test --yes >"$TMP/x1" 2>&1; rc
 [ $rc = 0 ] && [ -f "$LX/uv-test.yaml" ] && grep -q "^  'uv-test':\$" "$LX/uv-test.yaml" && grep -q '^      1002:7550-1234:5678-0000:0c:00.0:$' "$LX/uv-test.yaml" \
     && grep -q '^        voltage_offset: -60$' "$LX/uv-test.yaml" && ! grep -q 'power_cap\|fan_control' "$LX/uv-test.yaml" \
     && ok "no LACT file: written, LACT's key for the card, only the profile's value (no power limit, no fan setting)" || { bad "lact write: exit $rc"; cat "$TMP/x1"; cat "$LX/uv-test.yaml"; }
+grep -q "^# Passed SRS's final check: .*final check 10 min.* - only together with: core clock offset +0 MHz, memory clock 1258 MHz, power limit 304 W; with other values it is not checked\$" "$LX/uv-test.yaml" \
+    && ok "  ... \"passed SRS's final check\" only together with the values it was checked with (RTM review M21)" || { bad "  ... the checked line"; grep -n "final check" "$LX/uv-test.yaml"; }
+grep -q "while this profile is chosen LACT uses ONLY" "$LX/uv-test.yaml" && ! grep -q "everything else stays as LACT has it" "$LX/uv-test.yaml" \
+    && ok "  ... it no longer promises that LACT keeps its other settings beside the entry (RTM review M22)" || { bad "  ... the LACT wording"; grep -n "^#" "$LX/uv-test.yaml"; }
 python3 -I -c 'import sys
 t = open(sys.argv[1]).read(); body = "\n".join(l for l in t.splitlines() if not l.startswith("#"))
 assert body.startswith("profiles:\n  \x27uv-test\x27:\n    gpus:\n") ' "$LX/uv-test.yaml" 2>/dev/null && ok "  ... the entry is a \"profiles:\" block under comments" || bad "  ... shape"
@@ -237,6 +241,12 @@ chmod 000 "$R/etc/lact/config.yaml"
 S profile save-for-lact "uv found" --lact-name unread --yes >"$TMP/x6" 2>&1; rc=$?
 [ $rc = 1 ] && grep -q "cannot be read" "$TMP/x6" && [ ! -e "$LX/unread.yaml" ] && ok "LACT's file there but unreadable: refused (SRS cannot check the name)" || { bad "lact unreadable: exit $rc"; cat "$TMP/x6"; }
 chmod 644 "$R/etc/lact/config.yaml"
+# RTM review L74: LACT never removes an entry - an earlier card of another model in the same slot, listed after this card's
+printf 'version: 5\ndaemon:\n  log_level: info\ngpus:\n  1002:7550-1234:5678-%s:\n    power_cap: 304.0\n  1002:744C-1234:5678-%s:\n    power_cap: 300.0\nprofiles:\n  Game:\n    gpus: {}\n' "$PCI" "$PCI" >"$R/etc/lact/config.yaml"
+S profile save-for-lact "uv found" --lact-name stale-key --yes >"$TMP/x7" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q '^      1002:7550-1234:5678-0000:0c:00.0:$' "$LX/stale-key.yaml" && ! grep -q '744C' "$LX/stale-key.yaml" && grep -q "LACT's settings file also has an entry for ANOTHER card at PCI $PCI" "$TMP/x7" \
+    && ok "LACT's file also keeps another card's key at the same address (listed last): the entry uses THIS card's key, and says so (RTM review L74)" || { bad "lact stale key: exit $rc"; cat "$TMP/x7"; }
+lact_cfg
 
 echo "== import from Tux Burner (read only; made-up files in Tux Burner's shape)"
 TB=$HOME/.config/TuxBurner/auto-uv-profiles; mkdir -p "$TB"

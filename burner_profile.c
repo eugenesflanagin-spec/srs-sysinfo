@@ -214,6 +214,31 @@ void bpf_with_text(const bpf_profile *p, char *b, size_t n)
     if (!l) snprintf(b, n, "no other value SRS could read");
 }
 
+void bpf_checked_text(const bpf_profile *p, char *b, size_t n)
+{
+    static const char *const what[BPV_N] = { "voltage offset", "core clock offset", "memory clock", "power limit" };
+    char wt[300], nul[160] = "";
+    size_t l = 0;
+    int i;
+    if (!n) return;
+    if (!p->checked) { snprintf(b, n, "no (it did not pass SRS's final check, or was never put to it)"); return; }
+    if (!p->with_have) {
+        snprintf(b, n, "no (it does not say which other values the card had during the search that checked it - an earlier SRS made it -, "
+                       "so SRS cannot tell what \"checked\" covers)");
+        return;
+    }
+    for (i = 0; i < BPV_N; i++)
+        if (p->v[i] == BPF_NONE && p->with[i] == BPF_NONE && l < sizeof nul)
+            l += (size_t)snprintf(nul + l, sizeof nul - l, "%s%s", l ? ", " : "", what[i]);
+    bpf_with_text(p, wt, sizeof wt);
+    snprintf(b, n, "%s - only together with: %s%s%s; with other values it is not checked", p->checked_by, wt,
+             nul[0] ? " (the search could not read the card's " : "", nul[0] ? nul : "");
+    if (nul[0] && strlen(b) + 2 < n) {   /* close the bracket before "; with other values" */
+        char *x = strstr(b, "; with other values");
+        if (x) { memmove(x + 1, x, strlen(x) + 1); *x = ')'; }
+    }
+}
+
 int bpf_checked_for(const bpf_profile *p, const int card[BPV_N], unsigned skip, char *why, size_t n)
 {
     static const char *const what[BPV_N] = { "voltage offset", "core clock offset", "memory clock", "power limit" };
@@ -229,7 +254,15 @@ int bpf_checked_for(const bpf_profile *p, const int card[BPV_N], unsigned skip, 
     for (i = 0; i < BPV_N; i++) {
         int c = card[i], w = p->with[i], bad;
         char a[24], b[24];
-        if (p->v[i] != BPF_NONE || w == BPF_NONE || (skip & (1u << i))) continue;
+        if (p->v[i] != BPF_NONE || (skip & (1u << i))) continue;
+        if (w == BPF_NONE) {
+            /* RTM review L75: the search could not read it (null) - unknown, not "anything goes". Only a value SRS cannot
+               read now either (a card without that control) passes */
+            if (c == BPF_NONE) continue;
+            snprintf(a, sizeof a, i <= BPV_SCLK ? "%+d %s" : "%d %s", c, unit[i]);
+            W("the search that checked it could not read the card's %s, so SRS cannot tell whether \"checked\" covers the %s it has now", what[i], a);
+            return 0;
+        }
         if (c == BPF_NONE) { W("SRS cannot read the card's %s, and the profile was checked with %d %s", what[i], w, unit[i]); return 0; }
         bad = i == BPV_VO ? c < w : i == BPV_POWER ? c != w : c > w;
         if (!bad) continue;
@@ -843,11 +876,12 @@ static int line_key(const char *line, int *ind, char *k, size_t kn, const char *
     return 1;
 }
 
-int bpf_lact_has(const char *yaml, const char *name, const char *pci, char *gpu_key, size_t kn)
+int bpf_lact_has(const char *yaml, const char *name, const char *want, char *gpu_key, size_t kn, int *other)
 {
-    const char *p = yaml;
+    const char *p = yaml, *wa = want ? strrchr(want, '-') : NULL;   /* (wa: the PCI address part of the wanted key) */
     int top = -1, sub = -1, seen = 0, has = 0;   /* top: 1 = in "profiles:", 2 = in "gpus:"; sub: the indentation of their keys */
     if (gpu_key && kn) gpu_key[0] = 0;
+    if (other) *other = 0;
     if (!yaml) return -1;
     /* LACT writes plain block-style YAML with Unix line ends. Anything else (Windows line ends, tabs, several documents,
        flow-style "profiles: {Game: ...}", complex keys, escapes in a quoted key, anchors) is YAML this small reader could
@@ -883,9 +917,12 @@ int bpf_lact_has(const char *yaml, const char *name, const char *pci, char *gpu_
         if (in != sub) continue;
         if (key[0] == '&' || key[0] == '*' || key[0] == '!' || !strcmp(key, "<<") || strlen(key) >= sizeof key - 1) return -1;
         if (top == 1 && name && !strcmp(key, name)) has = 1;
-        if (top == 2 && gpu_key && pci && pci[0]) {
-            size_t a = strlen(key), b = strlen(pci);
-            if (a > b && !a_casecmp(key + a - b, pci) && key[a - b - 1] == '-') snprintf(gpu_key, kn, "%s", key);
+        if (top == 2 && want && want[0]) {
+            /* RTM review L74: only the key of THIS card (its four ids and its address, any case). LACT never removes an
+               entry: a key with the same address but other ids is an earlier card in that slot - never taken, only noted */
+            const char *ka = strrchr(key, '-');
+            if (!a_casecmp(key, want)) { if (gpu_key && kn) snprintf(gpu_key, kn, "%s", key); }
+            else if (ka && wa && !a_casecmp(ka, wa) && other) *other = 1;
         }
     }
     if (!seen && !strstr(yaml, "daemon:")) return -1;
@@ -915,9 +952,10 @@ void bpf_lact_default_name(const bpf_profile *p, const char *yyyymmdd, char *b, 
 int bpf_lact_fragment(const bpf_profile *p, const char *lact_name, const char *gpu_key, const char *when, char *out, size_t n)
 {
     size_t l;
-    char vals[300];
+    char vals[300], chk[700];
     if (!bpf_count(p) || !bpf_lact_name_ok(lact_name) || !gpu_key || !gpu_key[0] || strpbrk(gpu_key, "'\"\n\r#")) return -1;
     bpf_values_text(p, vals, sizeof vals);
+    bpf_checked_text(p, chk, sizeof chk);   /* (RTM review M21: never an unqualified pass - only with what it was checked with) */
     l = (size_t)snprintf(out, n,
         "# A LACT profile made by SRS (SRS Burner, \"Save for LACT\") on %s.\n"
         "# SRS profile \"%s\", card at PCI %s:\n"
@@ -930,7 +968,12 @@ int bpf_lact_fragment(const bpf_profile *p, const char *lact_name, const char *g
         "#   3. choose the profile \"%s\" in LACT.\n"
         "# Not yet tried with a real LACT: keep the copy, and if LACT does not start or does not\n"
         "# show the profile, put the copy back.\n"
-        "# Only the values named here are set; everything else stays as LACT has it. When this file\n"
+        "# Only the values named here are set. As far as SRS knows (LACT keeps each of its profiles as\n"
+        "# a whole set; not yet tried with a real LACT), while this profile is chosen LACT uses ONLY\n"
+        "# these values for this card: the fan settings, power limit and other values of LACT's main\n"
+        "# settings or of another LACT profile are NOT taken over - add them to this entry yourself if\n"
+        "# you want them. This entry has no fan line: SRS does not know whether LACT then keeps its\n"
+        "# fan control or leaves the fan to the card's own automatic curve. When this file\n"
         "# was made, SRS tested these values against this card's ranges and SRS's own limits (no\n"
         "# undervolt below the floor, no raised voltage, no power limit above factory, no clock\n"
         "# offset above the suggested limit). They can still make the card unstable or let it run\n"
@@ -939,7 +982,7 @@ int bpf_lact_fragment(const bpf_profile *p, const char *lact_name, const char *g
         "  '%s':\n"
         "    gpus:\n"
         "      %s:\n",
-        when, p->name, p->pci, vals, p->checked ? p->checked_by : "no (it did not pass SRS's final check, or was never put to it)", lact_name, lact_name, gpu_key);
+        when, p->name, p->pci, vals, chk, lact_name, lact_name, gpu_key);
     if (l >= n) return -1;
     if (p->v[BPV_POWER] != BPF_NONE) l += (size_t)snprintf(out + l, n - l, "        power_cap: %d.0\n", p->v[BPV_POWER]);
     if (l < n && p->v[BPV_MCLK] != BPF_NONE) l += (size_t)snprintf(out + l, n - l, "        max_memory_clock: %d\n", p->v[BPV_MCLK]);

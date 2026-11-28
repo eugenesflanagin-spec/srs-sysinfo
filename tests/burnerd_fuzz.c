@@ -410,7 +410,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
                 if (!bpf_lact_fragment(&p, "srs-fuzz", "1002:7550-1EAE:8811-0000:03:00.0", "now", fmt, 8192)) {
                     /* SRS's own entry: the name in quotes, and SRS's reader of LACT's file finds exactly that name in it */
                     if (!strstr(fmt, "profiles:\n  'srs-fuzz':\n")) abort();
-                    if (bpf_lact_has(fmt, "srs-fuzz", "0000:03:00.0", key, sizeof key) != 1 || bpf_lact_has(fmt, "srs-fuz", NULL, NULL, 0) != 0) abort();
+                    if (bpf_lact_has(fmt, "srs-fuzz", "1002:7550-1EAE:8811-0000:03:00.0", key, sizeof key, NULL) != 1 || bpf_lact_has(fmt, "srs-fuz", NULL, NULL, 0, NULL) != 0) abort();
                 }
             }
             if (!bpf_from_result(t, NULL, &p, w, sizeof w)) {
@@ -440,10 +440,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             }
             bpf_tux_power(t);
             /* LACT's settings file: yes / no / cannot tell; Windows line ends are always "cannot tell" */
-            nn = bpf_lact_has(t, "Game", "0000:03:00.0", key, sizeof key);
+            nn = bpf_lact_has(t, "Game", "1002:7550-1EAE:8811-0000:03:00.0", key, sizeof key, NULL);
             if (nn < -1 || nn > 1 || strlen(key) >= sizeof key) abort();
             if (strchr(t, '\r') && nn != -1) abort();
-            if (bpf_lact_has(t, NULL, NULL, NULL, 0) == 1) abort();   /* no name asked for: never "it has it" */
+            if (bpf_lact_has(t, NULL, NULL, NULL, 0, NULL) == 1) abort();   /* no name asked for: never "it has it" */
             bb_record_ok(t, w, sizeof w);
             free(fmt);
         }

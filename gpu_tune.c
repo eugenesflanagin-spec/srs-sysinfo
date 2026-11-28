@@ -2217,19 +2217,20 @@ char *gtune_sys_file(const char *path, size_t max, size_t *len, int *err)
     return t_slurp(t_path(p, sizeof p, "%s", path), max, len, err);
 }
 
-int gtune_lact_name_taken(const char *name, const char *pci, char *key, size_t kn, char *why, size_t wn)
+int gtune_lact_name_taken(const char *name, const char *want, char *key, size_t kn, int *other, char *why, size_t wn)
 {
     size_t yl = 0;
     int err = 0, r;
     char *yaml = gtune_sys_file("/etc/lact/config.yaml", 1024 * 1024, &yl, &err);
     if (key && kn) key[0] = 0;
+    if (other) *other = 0;
     if (wn) why[0] = 0;
     if (!yaml) {
         if (!err || err == ENOENT) return 0;   /* no LACT file: no name is taken */
         snprintf(why, wn, "LACT's settings file /etc/lact/config.yaml is there but cannot be read, so SRS cannot check that the name is new");
         return -1;
     }
-    r = bpf_lact_has(yaml, name, pci, key, kn);
+    r = bpf_lact_has(yaml, name, want, key, kn, other);
     free(yaml);
     if (r < 0) snprintf(why, wn, "/etc/lact/config.yaml is not written the way LACT writes its settings file (or is not LACT's), so SRS cannot "
                                  "tell which profile names it has");
@@ -2439,12 +2440,13 @@ int gtune_export_check(const gtune_status *st, int idx, const bp_want *w, char *
     if (!bp_make(g, &L, &x, 0, &p, &c, m, sizeof m)) return 0;
     snprintf(code, cn, "%s", c ? c : "refused");
     /* "foreign-value": the profile's own values passed, but the card's table holds NOW a value the profile does not name
-       and that is outside SRS's limits (LACT's own, usually). LACT would keep it next to the profile's values, and SRS
-       itself would refuse this change on this card as it is: refused like every other refusal */
+       and that is outside SRS's limits (LACT's own, usually). SRS does not know whether LACT keeps it next to the
+       profile's values (RTM review M22: LACT's profiles look like whole sets, not tried), and SRS itself would refuse
+       this change on this card as it is: refused like every other refusal (never less careful) */
     if (c && !strcmp(c, "foreign-value")) {
-        snprintf(msg, mn, "%.700s. LACT would keep that value beside the profile's own, and SRS would refuse the same change on the card as it is "
-                          "now. Put that value inside SRS's limits first (in LACT, or with Go back to factory settings), or save a "
-                          "profile that names it too", m);
+        snprintf(msg, mn, "%.700s. SRS does not know whether LACT would keep that value beside the profile's own (then the card would run a "
+                          "combination SRS refuses), and SRS would refuse the same change on the card as it is now. Put that value inside "
+                          "SRS's limits first (in LACT, or with Go back to factory settings), or save a profile that names it too", m);
         return 1;
     }
     if (c && !strcmp(c, "needs-confirmation") && x.has_sclk && x.sclk_off_mhz > L.suggested_cap_mhz)

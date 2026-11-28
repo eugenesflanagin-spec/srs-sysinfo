@@ -236,10 +236,11 @@ int  gtune_plan_check(const gtune_status *st, int idx, const bp_want *w, char *c
    factory, no clock offset above the suggested cap. A card that is asleep cannot be tested (its ranges are not read).
    0 = every value passed; 1 = refused (code, msg); 2 = the card is not there */
 int  gtune_export_check(const gtune_status *st, int idx, const bp_want *w, char *code, size_t cn, char *msg, size_t mn);
-/* LACT's settings file, read again now (read only): has it a profile named name? key: LACT's own "gpus:" key of the
-   card at pci ("" = it has none). 0 = no (also: no LACT file); 1 = yes; -1 = SRS cannot tell (why): the file cannot be
-   read, or is not written the way LACT writes it */
-int  gtune_lact_name_taken(const char *name, const char *pci, char *key, size_t kn, char *why, size_t wn);
+/* LACT's settings file, read again now (read only): has it a profile named name? key: LACT's own spelling of the
+   "gpus:" key want (bpf_lact_key of the profile: ids and PCI address; "" = it has none); *other (may be NULL): it has a
+   key of another card at the same address (RTM review L74). 0 = no (also: no LACT file); 1 = yes; -1 = SRS cannot tell
+   (why): the file cannot be read, or is not written the way LACT writes it */
+int  gtune_lact_name_taken(const char *name, const char *want, char *key, size_t kn, int *other, char *why, size_t wn);
 
 /* "how it was": the card's values right before SRS's first change since the PC started (this boot), as SRS's GPU service
    keeps them (gpu_capabilities "start_values"). 1 = known (v[GTV_*]), 0 = not known */
