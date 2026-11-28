@@ -4,7 +4,7 @@
 SRS is GPL-3.0-or-later from 3.0 on (releases up to 2.7 stay GPL-2.0-or-later). This script fails when one
 of SRS's own files still names version 2 of the GPL as SRS's licence, when one of the places that must
 name the new licence (LICENSE, the packages incl. the snap and the Flatpak, the metainfo, About, --version)
-does not, and when a notice of somebody else's work (amdgpu_top, elksmart-comm, LSA) has gone missing.
+does not, and when a notice of somebody else's work (amdgpu_top, elksmart-comm, LSA, PenguinBurner by jpietek) has gone missing.
 
 What may still say "GPL-2...":
   * history: CHANGELOG.md from the first 2.x heading down, and the release notes of the 1.x / 2.x releases;
@@ -99,6 +99,10 @@ OWN_LINE = (r"SRS is Copyright \(C\) 2026 by Eugene Flanagin\. Licensed under th
             r" \(GPL-3\.0-or-later\)\.")
 MAN_SEC = r"^\.SH COPYRIGHT\n[^\n]*GPL\\-3\.0\\-or\\-later"
 UMIO = r"MIT licence, Copyright \(c\) 2023 Umio Yasuno"
+# the credit to jpietek in the files derived from PenguinBurner by way of Tux Burner (RTM review L73); a C comment may
+# break the line anywhere ("by\n * jpietek")
+_J = r"(?:\s+\*)?\s+"
+JPIETEK = _J.join(["fork", "of", "PenguinBurner", "by", "jpietek"])
 REQUIRED = [
     ("README.md", OWN_LINE, "copyright line"),
     ("CREDITS.md", OWN_LINE, "copyright line"),
@@ -139,6 +143,19 @@ REQUIRED = [
     ("CREDITS.md", r"### MIT licence - amdgpu_top[^\n]*\n(?:[^\n]*\n){1,4}?Copyright \(c\) 2023 Umio Yasuno", "MIT licence text of amdgpu_top"),
     ("CREDITS.md", r"### 0BSD licence - elksmart-comm", "0BSD licence text of elksmart-comm"),
     ("CREDITS.md", r"GPL-2\.0-or-later \(LSA\); in SRS under GPL-3\.0-or-later", "licence column of the Cache & Memory row"),
+    # PenguinBurner by jpietek (by way of Tux Burner): the ported service files and the ones based on Tux Burner keep the
+    # credit in their headers; CREDITS has the row, debian/copyright the stanza of the ported files
+    ("srs_burnerd.c", JPIETEK, "PenguinBurner / jpietek credit (ported from server.rs)"),
+    ("burnerd_req.c", JPIETEK, "PenguinBurner / jpietek credit (ported from api.rs)"),
+    ("burnerd_api.c", JPIETEK, "PenguinBurner / jpietek credit (ported from api.rs / gpu_rpc.rs)"),
+    ("burnerd_write.c", JPIETEK, "PenguinBurner / jpietek credit (based on Tux Burner)"),
+    ("burner_plan.c", JPIETEK, "PenguinBurner / jpietek credit (based on Tux Burner)"),
+    ("gpu_tune_run.c", JPIETEK, "PenguinBurner / jpietek credit (based on Tux Burner)"),
+    ("burner_search.c", JPIETEK, "PenguinBurner / jpietek credit (based on Tux Burner)"),
+    ("CREDITS.md", r"^\| Tux Burner by Eugene Flanagin [^\n]*a fork of PenguinBurner by jpietek \(<https://github\.com/jpietek/PenguinBurner>\)",
+     "the Tux Burner / PenguinBurner row"),
+    ("packaging/debian/copyright", r"^Files: srs_burnerd\.c burnerd_req\.c burnerd_api\.c\nCopyright: jpietek and the PenguinBurner contributors",
+     "stanza of the files ported from PenguinBurner"),
 ]
 # sha256 of the FSF's gpl-3.0.txt (the current text with https links, and the older one with http links)
 GPL3_SHA256 = {
@@ -289,6 +306,11 @@ MUTATIONS = [
      _replace("install -Dm644 LICENSE", "install -Dm644 README.md"), "missing"),
     ("old licence in the store workflow", ".github/workflows/release.yml", _append("# snap licence: GPLv2 or later"), "stale"),
     ("old SRS header line in runenv.c", "runenv.c", _replace("Licensed under GPL-3.0-or-later", "Licensed under GPL-2.0-or-later"), "stale"),
+    ("jpietek credit removed from srs_burnerd.c", "srs_burnerd.c", _replace("a fork of PenguinBurner by jpietek", "a fork"), "missing"),
+    ("jpietek credit removed from burner_search.c (a credit broken over two lines)", "burner_search.c",
+     _replace("PenguinBurner by jpietek", "PenguinBurner"), "missing"),
+    ("PenguinBurner stanza removed from debian/copyright", "packaging/debian/copyright",
+     _replace("Copyright: jpietek and the PenguinBurner contributors", "Copyright: 2026 Eugene Flanagin"), "missing"),
 ]
 
 
