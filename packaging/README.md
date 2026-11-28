@@ -56,7 +56,7 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
    - copy the changed lines of `packaging/arch/PKGBUILD` into the AUR `PKGBUILD`:
      the `license=` array (`'GPL-3.0-or-later' 'MIT' '0BSD' 'CC-BY-4.0'`), the
      `optdepends` texts (polkit and the GPU service), `install=srs-sysinfo.install`
-     and the `package()` lines (`srs-burnerd.8` with its version stamp, `CREDITS.md`);
+     and the `package()` lines (all five man pages with their version stamp, `CREDITS.md`);
    - copy `packaging/arch/srs-sysinfo.install` into `~/aur/srs-sysinfo/` and
      `git add` it: without it, removing the package would leave the GPU service's
      socket switched on and its settings and NVIDIA drop-in behind;

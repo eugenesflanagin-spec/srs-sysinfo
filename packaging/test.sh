@@ -77,6 +77,10 @@ for u in srs-burnerd.socket srs-burnerd.service; do
   f=$(ls /usr/lib/systemd/system/$u /lib/systemd/system/$u 2>/dev/null | head -1)
   [ -n "$f" ] && echo "OK unit: $f" || fail "missing unit $u"
 done
+for m in man1/srs-gui.1 man1/sysreport-search.1 man1/srs-sysreport.1 man1/srs-root.1; do
+  ls /usr/share/man/$m* >/dev/null 2>&1 && zcat -f /usr/share/man/$m* 2>/dev/null | head -1 | grep -q "\"srs-sysinfo ${VER}\"" \
+    && echo "OK man page $m (srs-sysinfo ${VER})" || fail "man page $m missing or not stamped ${VER}"
+done
 ls /usr/share/man/man8/srs-burnerd.8* >/dev/null 2>&1 && echo "OK man page: $(ls /usr/share/man/man8/srs-burnerd.8*)" || fail "missing srs-burnerd.8"
 zcat -f /usr/share/man/man8/srs-burnerd.8* 2>/dev/null | head -1 | grep -q "\"srs-sysinfo ${VER}\"" && echo "OK srs-burnerd.8 says srs-sysinfo ${VER}" \
   || fail "srs-burnerd.8 does not say srs-sysinfo ${VER}: $(zcat -f /usr/share/man/man8/srs-burnerd.8* 2>/dev/null | head -1)"
