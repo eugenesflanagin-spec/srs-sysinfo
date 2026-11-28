@@ -2198,7 +2198,7 @@ question before a run says how much it fills and that the desktop can stutter. T
 | 11 | FAIL: wrong results were found (with `--load vram`: wrong values read back from video memory) | `fail` |
 | 12 | Could not start: no device, the back end is not installed, `--pci` names no device of that back end, the GPU could not be opened | `not-started` |
 | 13 | Ended early: the GPU did not answer in time, the device was lost, or the GPU runtime reported an error. With `--load vram` also: the run was too short to read every part of the fill back and do the closing check (`"end":"incomplete"`, no verdict), or its bandwidth probe could not be prepared | `ended-early` |
-| 14 | A GPU reset or ring timeout appeared in the kernel log during the run (`--watch-kernel`), even if the numbers were right | `fail` |
+| 14 | A GPU reset or ring timeout appeared in the kernel log during the run (`--watch-kernel`), even if the numbers were right (a `parser-error` line alone does not count) | `fail` |
 | 15 | Ended early at the temperature limit: a cooling limit, **not** a verdict about stability | `ended-early` |
 | 2 | A wrong option (also `--json` without `--yes`); no JSON is printed | |
 
@@ -2236,7 +2236,7 @@ The result object (one line; shown wrapped here, with example values):
 | `devices` | The same per device (`--device all`); `state` is `done`, `stopped`, `failed`, `ended-early` or `not-started` |
 | `kernel_watch` | `off` (not asked for), `on`, or `unreadable` with a `kernel_watch_note` saying why. **`unreadable` = not watched**: the exit code and `result` then come from the test's own numbers alone, exactly as without `--watch-kernel`. A program that needs the watch must check for `"kernel_watch":"on"`, not only for exit 0 |
 | `kernel_events` | With `--watch-kernel`: what the kernel log said about **this** card during the run. `kind` is `ring-timeout`, `gpu-reset`, `gpu-reset-done`, `device-lost`, `parser-error`, `nvidia-xid` or `gpu-hang`; `t_s` = seconds after the watch began; `process` = the program the driver blamed, when it said |
-| `kernel_events_other_cards` | Events about another graphics card (not counted) |
+| `kernel_events_other_cards` | How many kernel-log lines were about another graphics card (each line of a reset counts; they do not fail this run) |
 | `kernel_other` | Driver error lines seen that SRS does not know as a reset (shown, not counted) |
 
 A `--json-live` line: `{"event":"sample","t_s":12.5,"planned_seconds":60,"iterations":3620,"errors":0,
@@ -2250,7 +2250,10 @@ the test runs **and for 5 seconds after the load ends**, because the moment the 
 for hangs. It knows these lines: amdgpu's `ring ... timeout`, `GPU reset begin` / `succeeded`, `MODE1 reset`,
 `VRAM is lost`, `device lost from bus`, `Failed to initialize parser`; NVIDIA's `NVRM: Xid` reports; and, best
 effort, i915's `GPU HANG` / `Resetting` and xe's `Engine reset`. A line that names another card's PCI address
-is not counted. A line that names no card (older kernels) cannot be ruled out and is counted. Each card's lines
+is not counted. A line that names no card (older kernels) cannot be ruled out and is counted. **`Failed to
+initialize parser` is listed (`parser-error`) but does not fail the run (3.0 RTM review):** it is a program that
+keeps using the GPU context an *earlier* reset took away (amdgpu writes it at every try, with no card address), not
+a reset of this run - a program left open after a reset no longer fails every later run (and every step of a search). Each card's lines
 are counted without a cap (3.0), so a flood of another card's lines cannot hide this card's. SRS keeps only the
 newest lines; when all of this card's lines were pushed out by newer ones, the reason still names this card's first
 line (kept apart) and how many there were: "... - N kernel-log lines for this card (older lines no longer kept)".
@@ -2781,5 +2784,5 @@ Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DD
 | `SRS_TEST_RUNENV_ROOT` | Test switch (the virtual machine / sandbox notice): a made-up `/` from which SRS reads `/proc/cpuinfo`, the DMI names, `/.flatpak-info`, the snap's `meta/snap.yaml`, a file `cpuid-hv` (the hypervisor's CPUID signature), `environ` (instead of the real environment) and `exe` (instead of `/proc/self/exe`). **Works only together with `SRS_TESTING=1`**; without it the switch is ignored, so a stray value in somebody's environment never makes SRS report a made-up machine (for tests: `tests/runenv-test.sh`, `tests/burner-try-test.sh`) |
 | `SRS_TEST_VRAM_WRONG=N` | Tests only (3.0): GPU Burnin's VRAM pattern load puts N (1 to 16) known wrong values (the inverse of the pattern there) into one part of the filled memory, once - the run must count exactly N and stop. With `SRS_TEST_VRAM_WRONG_PART=K` into part K (default: the part checked next), `SRS_TEST_VRAM_WRONG_WORD=W` from word W of that part (default 13; the others 1024 words apart), `SRS_TEST_VRAM_WRONG_PASS=P` once the part was read back P times (default: before its next read-back), or `closing` (just before the closing check). Honoured only with `SRS_TESTING=1` and on a software renderer (lavapipe), never on a GPU |
 | `SRS_TEST_VRAM_PART_KB=K` | Tests only (3.0): GPU Burnin's VRAM pattern load cuts its fill into parts of K KiB (a multiple of 16, at least 16), so a small fill has several parts. Honoured only with `SRS_TESTING=1` and on a software renderer (lavapipe), never on a GPU |
-| `SRS_TEST_KMSG`, `SRS_TEST_KWATCH_TAIL_S` | `gpu-burn --watch-kernel`: read this text file instead of `/dev/kmsg`, and watch this many seconds after the load instead of 5 (for tests) |
+| `SRS_TEST_KMSG`, `SRS_TEST_KWATCH_TAIL_S` | `gpu-burn --watch-kernel`: read this text file instead of `/dev/kmsg`, and watch this many seconds after the load instead of 5 (for tests). **Both work only together with `SRS_TESTING=1`** (`SRS_TEST_KWATCH_TAIL_S` since the 3.0 RTM review: a search's step test inherits the environment, and a stray value changed every step's watch) |
 | `SUDO_USER`, `PKEXEC_UID` | Used to find whose root-data cache to use when run as root |

@@ -34,6 +34,11 @@
 #   nonl                 the result line without its final newline
 #   toolline             passes, then a line that merely contains "tool" and "fail"
 #   domain               a ring timeout of the card 10000:03:00.0 (a 5-digit PCI domain) into the made-up kernel log, passes
+#   kmsgparser [N]       N (default 3) lines "Failed to initialize parser -125!" with no card address (a program that keeps
+#                        using the GPU context an earlier reset took away) into the made-up kernel log, then passes (RTM
+#                        review M27)
+#   stagesclk N          the made-up card's core clock offset N MHz is STAGED (not committed), as another program would,
+#                        then it passes (RTM review L85)
 #   rostate / roruns     makes the user's state folder / the runs folder read-only (chmod 500), then passes
 #   drift                the made-up card's voltage offset changes to 0 mV behind the search's back (staged and
 #                        committed table), then passes: the pass cannot be confirmed
@@ -174,6 +179,17 @@ case "$act" in
     domain)
         sample 0.5
         printf '3,9002,9000000000,-;amdgpu 10000:03:00.0: [drm] *ERROR* ring gfx_0.0.0 timeout, signaled seq=1, emitted seq=3\n' >>"$SRS_TEST_KMSG"
+        run_load; result pass 0 completed 0 ""; exit 0 ;;
+    kmsgparser)
+        sample 0.5
+        [ "$n" -gt 0 ] 2>/dev/null || n=3
+        for ((k = 0; k < n; k++)); do
+            printf '3,%s,9000000000,-;[drm:amdgpu_cs_ioctl [amdgpu]] *ERROR* Failed to initialize parser -125!\n' "$((7000 + k))" >>"$SRS_TEST_KMSG"
+        done
+        run_load; result pass 0 completed 0 ""; exit 0 ;;
+    stagesclk)
+        f=$FAKE_SYSFS_ROOT/sys/class/drm/card0/device/pp_od_clk_voltage
+        [ -f "$f" ] && sed -i "/^OD_SCLK_OFFSET:/{n;s/.*/${n}Mhz/}" "$f"
         run_load; result pass 0 completed 0 ""; exit 0 ;;
     drift)
         for f in "$FAKE_SYSFS_ROOT"/sys/class/drm/card0/device/pp_od_clk_voltage "$FAKE_SYSFS_ROOT"/sys/class/drm/card0/device/pp_od_clk_voltage.committed; do

@@ -1257,8 +1257,9 @@ static void gpuburn_cb_cli(const gpuburn_snap *s, void *ud)
 static int gpuburn_kernel_verdict(void *ud, int rc, const char *pci, char *msg, size_t n)
 {
     gbj_ctx *x = ud;
-    const char *t = getenv("SRS_TEST_KWATCH_TAIL_S");   /* tests: a shorter wait */
-    double tail = t && *t ? atof(t) : 5.0;
+    /* (tests: a shorter wait - only in a test, SRS_TESTING=1, as every other seam; RTM review L84: a search's step test
+       inherits the environment, and this changed every step's watch after the load) */
+    double tail = kw_tail_s();
     int ticks = rc == -1 ? 0 : (int)(tail * 10);        /* nothing ran: nothing to wait for */
     if (!x->k) return 0;
     if (x->tty && !x->nl) { fputc('\n', stderr); x->nl = 1; }
@@ -1267,7 +1268,9 @@ static int gpuburn_kernel_verdict(void *ud, int rc, const char *pci, char *msg, 
     while (ticks-- > 0 && !g_gpu_cancel) { struct timespec ts = { 0, 100000000L }; nanosleep(&ts, NULL); kw_poll(x->k); }
     kw_poll(x->k);
     x->judged = 1;
-    x->kev = (int)kw_count_card(x->k, pci);   /* uncapped: another card's flood of lines cannot hide this card's */
+    /* uncapped: another card's flood of lines cannot hide this card's. Only reset lines count (RTM review M27): a program's
+       lost GPU context from an earlier reset ("Failed to initialize parser") is listed, not this run's failure */
+    x->kev = (int)kw_count_card_resets(x->k, pci);
     kw_summary(x->k, pci, x->ksum, sizeof x->ksum);
     if (x->kev) {
         fprintf(stderr, "gpu-burn: FAIL - %s\n", x->ksum);
@@ -1571,7 +1574,7 @@ static int cmd_gpu_burn(int argc, char **argv)
     if (jx.tty && !jx.nl) fputc('\n', stderr);
     if (jx.k && !jx.judged) {   /* nothing ran (not started): no wait, but what the log said so far still counts */
         kw_poll(jx.k);
-        jx.kev = (int)kw_count_card(jx.k, res.pci);
+        jx.kev = (int)kw_count_card_resets(jx.k, res.pci);
         kw_summary(jx.k, res.pci, jx.ksum, sizeof jx.ksum);
         if (jx.kev) fprintf(stderr, "gpu-burn: FAIL - %s\n", jx.ksum);
     }

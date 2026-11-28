@@ -317,6 +317,16 @@ printf 'change@/devices/pci0000:00/0000:00:01.1/0000:03:00.0/drm/card0|ACTION=ch
 join
 expect "a GPU reset while the card waits on +500 MHz: a failure; +500 is not good any more, suggested +425 MHz (last good +475)" 0 failure service-reset 425 True
 js "$REC" 'd["first_fail"] == 500 and d["last_good"] == 475 and "waited at the suggested cap" in d["steps"][3]["detail"]' && ok "  ... recorded as a failure at +500 MHz, found while waiting at the cap" || { bad "  ... reset record"; cat "$REC"; }
+# RTM review L86: the card's folder cannot be read for a moment during the pause (then it can again): no verdict
+# (card-unreadable) - not "No answer in time" seconds after the question
+fixture 450; start
+bgsearch overclock "" --to 600
+waitpause || bad "no pause"
+sleep 0.5; chmod 000 "$R/sys/class/drm"; sleep 0.7; chmod 755 "$R/sys/class/drm"
+join
+expect "one unreadable read of the card's folder during the pause: no verdict (card-unreadable)" 1 no-verdict card-unreadable none False
+! grep -q "No answer in time" "$TMP/out.$N" && js "$REC" '"waited at the suggested cap" in d["steps"][-1]["detail"] and "could not read the card" in d["steps"][-1]["detail"] and d["card_returned"] is True' \
+    && ok "  ... said as a finding while it waited at the cap, not as no answer; the card back on +450 MHz" || { bad "  ... unreadable pause"; show; python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["steps"][-1])' "$REC"; }
 fixture 450; start
 bgsearch overclock "" --to 600
 waitpause || bad "no pause"
