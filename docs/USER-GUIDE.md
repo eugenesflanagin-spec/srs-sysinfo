@@ -3311,7 +3311,10 @@ status`, `burner agree`, `burner apply`, `burner restore`, `burner plan`, `burne
    dialog, so Enter never applies anything.
 6. **The answer.** After you press **Apply** the change goes to the GPU service, which checks it again, writes it
    and reads every value back. SRS shows what the card reads now, or - if the service said no - why, in plain
-   words, with the service's own sentence under it. The page then reads the card again.
+   words, with the service's own sentence under it. The page then reads the card again. While one of the page's
+   dialogs is open, the page does **not** read the card again - not even when a search ends or SRS's GPU service gave
+   the window's tuning session up meanwhile; it does so once the dialog is closed. So a change you confirmed goes only
+   to the card it was confirmed for, also on a PC with several cards.
 
    ![A refusal, in plain words (here: LACT's undervolt below SRS's floor sits in the card's table)](images/burner-refused.png)
 

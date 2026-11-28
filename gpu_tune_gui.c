@@ -21,7 +21,11 @@
  *
  * Tests (tests/burner-try-test.sh): SRS_TEST_BURNER_SCRIPT=FILE drives the page and its dialogs line by line and
  * SRS_TEST_BURNER_LOG=FILE gets what they show (texts, buttons, the default button, staged values); it works only with
- * SRS_TESTING=1, a made-up /sys (SRS_TEST_SYSFS_ROOT) and a test socket (SRS_BURNERD_SOCKET), never on the real system.
+ * SRS_TESTING=1, a made-up /sys (an absolute SRS_TEST_SYSFS_ROOT) and a test socket (SRS_BURNERD_SOCKET, not the real
+ * service's), never on the real system (gpu_tune_gui_dlg.h).
+ * RTM review M13: the page's status (the card, its values) is read again only while none of its dialogs runs; a re-read
+ * asked for meanwhile (the session's heartbeat, a search that ended, the window's Refresh) waits until the dialog - and
+ * the change it confirmed - is done, so a confirmed change always goes to the card it was confirmed for.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
@@ -74,11 +78,13 @@ typedef struct {
     int prof_v[4];            /* ... and those values (GTN_NONE = not set) */
     bpf_profile prof;         /* ... and that profile ("checked with": 3.0 phase 8 triple check) */
     int hold, freeing;        /* dialogs running now (the page is kept until they are closed); freeing is scheduled */
+    int refresh_pending;      /* a re-read was asked for while a dialog ran: it is done when the last one is closed (M13) */
     void (*changed)(int modified, gpointer data);
     gpointer data;
 } bgui;
 
 static GtkWidget *g_dlg;      /* the dialog that is open now (tests read it) */
+static FILE *g_tlog;          /* (tests) the script's log */
 #define BS_HEARTBEAT_S 5      /* the window's session heartbeat (srs-burnerd gives a session up after 20 s without one) */
 
 static void refresh(bgui *G);
@@ -176,22 +182,42 @@ static void maybe_free(bgui *G)
     if (G->dead && !G->hold && !G->busy && !G->freeing) { G->freeing = 1; g_idle_add(free_idle, G); }
 }
 
-/* run a dialog; while it runs the page is kept even if its tab is closed. Cancel when the page went away meanwhile */
+/* RTM review M13: while a dialog of the page runs - or a step that opens one dialog after another and then sends the
+   change (Apply..., the fan dialogs) - the page is held: it is kept even if its tab is closed, and its status (G->st,
+   G->idx) is not read again. A re-read asked for meanwhile is done when the last hold ends (refresh_later) */
+static void page_hold(bgui *G) { G->hold++; }
+static void page_release(bgui *G)
+{
+    if (--G->hold > 0) return;
+    if (G->dead) { maybe_free(G); return; }
+    if (G->refresh_pending && !G->busy) refresh(G);   /* (a change that runs now re-reads when it is done) */
+}
+static void refresh_later(bgui *G)
+{
+    if (G->hold > 0) {
+        G->refresh_pending = 1;
+        if (g_tlog) { fprintf(g_tlog, "refresh: waits until the dialog is closed\n"); fflush(g_tlog); }
+        return;
+    }
+    if (!G->busy) refresh(G);
+}
+/* the page still shows the card a dialog was opened for */
+static int card_still(const bgui *G, const char *pci)
+{
+    return !G->dead && G->st && G->idx >= 0 && !strcmp(G->st->gpu[G->idx].pci, pci);
+}
+
+/* run a dialog (gtd_run: a dialog destroyed with its window answers Cancel); while it runs the page is held. Cancel when
+   the page went away meanwhile */
 static int dlg_run(bgui *G, GtkWidget *d)
 {
-    int r;
-    GtkWidget *c = g_object_get_data(G_OBJECT(d), "cancel"), *keep = d;
-    gtk_widget_show_all(d);
-    if (c) gtk_widget_grab_focus(c);
-    g_object_add_weak_pointer(G_OBJECT(d), (gpointer *)&keep);
-    g_dlg = d;
-    G->hold++;
-    r = gtk_dialog_run(GTK_DIALOG(d));
-    G->hold--;
-    if (g_dlg == d) g_dlg = NULL;
-    if (keep) { g_object_remove_weak_pointer(G_OBJECT(d), (gpointer *)&keep); gtk_widget_destroy(d); }
-    if (G->dead) { maybe_free(G); return GTK_RESPONSE_CANCEL; }
-    return r;
+    int r, dead;
+    page_hold(G);
+    r = gtd_run(&d, NULL, &g_dlg);
+    gtd_end(&d);
+    dead = G->dead;
+    page_release(G);   /* (when the page is gone: its memory is freed from an idle callback, after this returns) */
+    return dead ? GTK_RESPONSE_CANCEL : r;
 }
 
 /* a block of text: "\n\n" starts a paragraph, a line "- ..." is a point */
@@ -459,7 +485,7 @@ static gboolean job_done(gpointer p)
     }
     g_free(j->st);
     g_free(j);
-    if (!G->dead) refresh(G);
+    if (!G->dead) refresh_later(G);   /* (a dialog of the page open meanwhile, e.g. the read-only curve: after it - M13) */
     return G_SOURCE_REMOVE;
 }
 
@@ -499,7 +525,7 @@ static gboolean hb_tick(gpointer d)
     if (gtune_session_heartbeat(G->st, &G->S)) {
         snprintf(G->ended, sizeof G->ended, "SRS's GPU service ended this window's tuning session: %s", G->S.msg);
         G->hb = 0;
-        if (!G->busy) refresh(G);
+        refresh_later(G);   /* (not under an open dialog: M13) */
         return G_SOURCE_REMOVE;
     }
     return G_SOURCE_CONTINUE;
@@ -695,33 +721,24 @@ static void on_fan_curve(GtkButton *b, gpointer d)
         gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 4);
     }
     fan_check(NULL, &c);
-    G->hold++;   /* (the points are read after the dialog closes: keep the page) */
+    page_hold(G);   /* the points are read after the dialog closes, then sent: the page and its card stay (M13) */
     {
-        GtkWidget *keep = dl;
+        char pci[sizeof G->pci];
         int full = 0;
         bf_pt q[BF_MAX_PTS];
-        /* dlg_run destroys the dialog: read the points when OK is pressed, from the response signal */
-        g_object_add_weak_pointer(G_OBJECT(dl), (gpointer *)&keep);
-        gtk_widget_show_all(dl);
-        gtk_widget_grab_focus(g_object_get_data(G_OBJECT(dl), "cancel"));
-        {
-            GtkWidget *sw = gtk_widget_get_ancestor(box, GTK_TYPE_SCROLLED_WINDOW);
-            if (sw) g_idle_add(scroll_top, g_object_ref(sw));
-        }
-        g_dlg = dl;
-        r = gtk_dialog_run(GTK_DIALOG(dl));
-        if (g_dlg == dl) g_dlg = NULL;
-        if (keep) {
+        GtkWidget *sw = gtk_widget_get_ancestor(box, GTK_TYPE_SCROLLED_WINDOW);
+        snprintf(pci, sizeof pci, "%s", G->st->gpu[G->idx].pci);
+        if (sw) g_idle_add(scroll_top, g_object_ref(sw));
+        r = gtd_run(&dl, NULL, &g_dlg);   /* (a dialog destroyed with its window: dl is NULL, Cancel) */
+        if (r == GTK_RESPONSE_OK) {
             fan_pts(&c, q);
             full = bf_full_c(q, c.n);
-            g_object_remove_weak_pointer(G_OBJECT(dl), (gpointer *)&keep);
-            gtk_widget_destroy(dl);
         }
-        G->hold--;
-        if (G->dead) { maybe_free(G); return; }
-        if (r == GTK_RESPONSE_OK && keep && !bf_check_curve(&G->fan.curve, q, c.n, why, sizeof why) && gtune_fan_curve_ok(&G->fan, why, sizeof why))
+        gtd_end(&dl);
+        if (r == GTK_RESPONSE_OK && card_still(G, pci) && !bf_check_curve(&G->fan.curve, q, c.n, why, sizeof why) && gtune_fan_curve_ok(&G->fan, why, sizeof why))
             start_fan_job(G, GTF_CURVE, q, c.n, full, 0, BF_NONE);
     }
+    page_release(G);
 }
 
 typedef struct { GtkWidget *on, *stop, *use_stop; } fanzero_t;
@@ -784,25 +801,20 @@ static void on_fan_zero(GtkButton *b, gpointer d)
     gtk_box_pack_start(GTK_BOX(row), z.use_stop, FALSE, FALSE, 0);
     if (z.stop) gtk_box_pack_start(GTK_BOX(row), z.stop, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
-    G->hold++;
+    page_hold(G);   /* the fields are read after the dialog closes, then sent: the page and its card stay (M13) */
     {
-        GtkWidget *keep = dl;
-        g_object_add_weak_pointer(G_OBJECT(dl), (gpointer *)&keep);
-        gtk_widget_show_all(dl);
-        gtk_widget_grab_focus(g_object_get_data(G_OBJECT(dl), "cancel"));
-        g_dlg = dl;
-        r = gtk_dialog_run(GTK_DIALOG(dl));
-        if (g_dlg == dl) g_dlg = NULL;
-        on = keep ? gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(z.on)) : 0;
-        if (keep && z.stop && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(z.use_stop))) stop = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(z.stop));
-        if (keep) { g_object_remove_weak_pointer(G_OBJECT(dl), (gpointer *)&keep); gtk_widget_destroy(dl); }
-        G->hold--;
-        if (G->dead) { maybe_free(G); return; }
-        if (r == GTK_RESPONSE_OK && keep) {
+        char pci[sizeof G->pci];
+        snprintf(pci, sizeof pci, "%s", G->st->gpu[G->idx].pci);
+        r = gtd_run(&dl, NULL, &g_dlg);   /* (a dialog destroyed with its window: dl is NULL, Cancel) */
+        on = r == GTK_RESPONSE_OK ? gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(z.on)) : 0;
+        if (r == GTK_RESPONSE_OK && z.stop && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(z.use_stop))) stop = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(z.stop));
+        gtd_end(&dl);
+        if (r == GTK_RESPONSE_OK && card_still(G, pci)) {
             if (bf_check_zero(&G->fan.zero, G->fan.stop_state == 1 ? &G->fan.stop : NULL, on, stop, why, sizeof why)) info(G, "Fans may stop when cool", "SRS does not set this", why, NULL, 1);
             else start_fan_job(G, GTF_ZERO, NULL, 0, 0, on, stop);
         }
     }
+    page_release(G);
 }
 
 static void on_fan_auto(GtkButton *b, gpointer d)
@@ -817,7 +829,13 @@ static void on_fan_auto(GtkButton *b, gpointer d)
     dl = dlg_new(G, "Fans back to automatic", "_Back to automatic", &ok);
     box = dlg_box(dl);
     fan_warning(box, BW_FAN_AUTO);
-    if (dlg_run(G, dl) == GTK_RESPONSE_OK) start_fan_job(G, GTF_AUTO, NULL, 0, 0, 0, BF_NONE);
+    page_hold(G);   /* (M13: the card it was confirmed for) */
+    {
+        char pci[sizeof G->pci];
+        snprintf(pci, sizeof pci, "%s", G->st->gpu[G->idx].pci);
+        if (dlg_run(G, dl) == GTK_RESPONSE_OK && card_still(G, pci)) start_fan_job(G, GTF_AUTO, NULL, 0, 0, 0, BF_NONE);
+    }
+    page_release(G);
 }
 
 /* ------------------------------------------------------------------ the rows */
@@ -1132,6 +1150,7 @@ static void refresh(bgui *G)
     const gtune_gpu *g;
     char b[1400], why[400], date[40];
     int mod, can, agreed, i, have_start, sv[GTV_N];
+    G->refresh_pending = 0;
     gtune_read(st, 0);
     g_free(G->st);
     G->st = st;
@@ -1361,7 +1380,7 @@ static void on_show(GtkButton *b, gpointer d)
     want_from_rows(G, &w);
     dl = dlg_new(G, "Show what would change", NULL, NULL);
     box = dlg_box(dl);
-    if (!w.has_vo && !w.has_sclk && !w.has_mclk && !w.has_power) {
+    if (!w.has_vo && !w.has_sclk && !w.has_mclk && !w.has_power && !w.has_nvmem) {   /* (RTM review L59: NVIDIA's memory clock offset too) */
         heading(box, "Nothing would change", 0, 1);
         add_text(box, "No setting is staged. Move a control to stage a change, or tick \"Apply this value\" on a row to send the value "
                       "it shows (the card's file shows the driver's staged values, which may not be committed yet).", 0);
@@ -1431,13 +1450,16 @@ static int no_return_ok(bgui *G, const char *why)
     return r == GTK_RESPONSE_OK;
 }
 
-/* Apply...: the service's own checks first (a change it would refuse is not sent), then the warnings */
-static void apply_want(bgui *G, bp_want *w, const char *title, const char *lead)
+/* Apply...: the service's own checks first (a change it would refuse is not sent), then the warnings. The page is held
+   from the first question to the start of the change (M13): nothing re-reads the card under the dialogs, and the change
+   goes only to the card the user confirmed it for */
+static void apply_held(bgui *G, bp_want *w, const char *title, const char *lead)
 {
     bw_list l;
-    char code[32], msg[1400];
+    char code[32], msg[1400], pci[sizeof G->pci];
     int ov = 0;
     const gtune_gpu *g = &G->st->gpu[G->idx];
+    snprintf(pci, sizeof pci, "%s", g->pci);
     if (!w->reset) bw_drop_equal_power(g, w);   /* every named OverDrive value is sent; only an equal power limit is not */
     if (!w->has_vo && !w->has_sclk && !w->has_mclk && !w->has_power && !w->has_nvmem && !w->has_lock && !w->unlock && !w->reset) return;
     if (w->reset) bw_factory(g, G->st->lact.running, &l);
@@ -1468,15 +1490,25 @@ static void apply_want(bgui *G, bp_want *w, const char *title, const char *lead)
         return;
     }
     if (!confirm(G, title, &l, lead, &ov)) return;   /* Cancel: nothing is sent */
+    if (!card_still(G, pci)) return;                 /* (M13: never another card than the one confirmed) */
+    g = &G->st->gpu[G->idx];
     w->override_lact = ov;
     {   /* the window's first change begins its session: no automatic return possible = typed confirmation, else nothing is sent */
         int nr = 0;
         if (!G->S.open && !strcmp(g->svc_auto_return, "no")) {
             if (!no_return_ok(G, g->svc_auto_why)) return;
+            if (!card_still(G, pci)) return;
             nr = 1;
         }
         start_job(G, w, 0, nr);
     }
+}
+static void apply_want(bgui *G, bp_want *w, const char *title, const char *lead)
+{
+    if (G->idx < 0) return;
+    page_hold(G);
+    apply_held(G, w, title, lead);
+    page_release(G);
 }
 
 static void on_apply(GtkButton *b, gpointer d)
@@ -1581,14 +1613,20 @@ static void on_nv_lock(GtkButton *b, gpointer d)
     g_object_ref(s1);   /* (dlg_run destroys the dialog: the two fields are read after it) */
     g_object_ref(s2);
     memset(&w, 0, sizeof w);
-    if (dlg_run(G, dl) == GTK_RESPONSE_OK && !G->dead) {
-        w.has_lock = 1;
-        w.lock_min_mhz = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(s1));
-        w.lock_max_mhz = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(s2));
+    page_hold(G);   /* (M13: the lock goes to the card it was asked for) */
+    {
+        char pci[sizeof G->pci];
+        snprintf(pci, sizeof pci, "%s", g->pci);
+        if (dlg_run(G, dl) == GTK_RESPONSE_OK && card_still(G, pci)) {
+            w.has_lock = 1;
+            w.lock_min_mhz = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(s1));
+            w.lock_max_mhz = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(s2));
+        }
     }
     g_object_unref(s1);
     g_object_unref(s2);
     if (w.has_lock) apply_want(G, &w, "Lock the core clock", NULL);
+    page_release(G);
 }
 
 static void on_nv_unlock(GtkButton *b, gpointer d)
@@ -1685,11 +1723,10 @@ static void on_lact(GtkButton *b, gpointer d)
     snprintf(t, sizeof t, "SRS runs LACT's own command as you (lact cli profile set -- %s), so that LACT applies its profile \"%s\" again. "
              "SRS does not change LACT's file and does not restart LACT's service.", G->st->lact.profile, G->st->lact.profile);
     add_text(box, t, 0);
-    if (dlg_run(G, dl) == GTK_RESPONSE_OK) start_job(G, NULL, 1, 0);
+    if (dlg_run(G, dl) == GTK_RESPONSE_OK && !G->busy) start_job(G, NULL, 1, 0);
 }
 
 /* ------------------------------------------------------------------ tests: a script drives the page and its dialogs */
-static FILE *g_tlog;
 static char **g_tscript;
 static int g_tline;
 static int g_tclick;   /* a click the script queued has not run yet: the next command waits for it */
@@ -1840,6 +1877,7 @@ static gboolean script_tick(gpointer d)
     if (g_twait_profile && !g_tstaged) return G_SOURCE_CONTINUE;
     g_twait_profile = 0;
     if (!(l = g_tscript[g_tline])) { fprintf(g_tlog, "script: end\n"); fflush(g_tlog); exit(0); }
+    if (!strncmp(l, "wait-file ", 10) && access(l + 10, F_OK)) return G_SOURCE_CONTINUE;   /* the test made a change of its own yet? */
     g_tline++;
     if (!*l || *l == '#') return G_SOURCE_CONTINUE;
     sscanf(l, "%31s %199s %199[^\n]", cmd, a1, a2);
@@ -1847,6 +1885,8 @@ static gboolean script_tick(gpointer d)
     if (!strcmp(cmd, "dump")) tdump_page(G);
     else if (!strcmp(cmd, "dialog")) tdump_dialog();
     else if (!strcmp(cmd, "refresh")) refresh(G);
+    else if (!strcmp(cmd, "wait-file")) fprintf(g_tlog, "wait-file: there\n");
+    else if (!strcmp(cmd, "tool-refresh")) gtune_tool_refresh(G->page);   /* (M13) as the window's Refresh and an ended search ask */
     else if (!strcmp(cmd, "report")) {   /* the tab's report beside this page (gui_gtk.c draws it): its badge line */
         GtkWidget *st = gtk_widget_get_parent(G->page), *rp = st && GTK_IS_STACK(st) ? gtk_stack_get_child_by_name(GTK_STACK(st), "report") : NULL;
         GtkWidget *tv = rp && GTK_IS_BIN(rp) ? gtk_bin_get_child(GTK_BIN(rp)) : NULL;
@@ -1958,11 +1998,11 @@ int gtune_tool_end_session(GtkWidget *page)
     if (G->hb) { g_source_remove(G->hb); G->hb = 0; }
     gtune_session_end(G->st, &G->S, 0);
     session_keep(G);
-    refresh(G);
+    refresh_later(G);   /* (not under an open dialog of the page: M13) */
     return 1;
 }
 
-static gboolean idle_apply(gpointer d) { bgui *G = d; if (!G->dead && !G->busy) on_apply(NULL, G); return G_SOURCE_REMOVE; }
+static gboolean idle_apply(gpointer d) { bgui *G = d; if (!G->dead && !G->busy && !G->hold) on_apply(NULL, G); return G_SOURCE_REMOVE; }
 
 int gtune_tool_stage(GtkWidget *page, const char *pci, const int v[4], int open_apply, const void *profv, char *why, size_t n)
 {
@@ -1974,6 +2014,7 @@ int gtune_tool_stage(GtkWidget *page, const char *pci, const int v[4], int open_
     int i;
     if (!G || G->dead) { snprintf(why, n, "the Try a setting page is not there"); return -1; }
     if (G->busy) { snprintf(why, n, "a change on Try a setting is still running: wait until it is done"); return -1; }
+    if (G->hold) { snprintf(why, n, "a dialog of Try a setting is open: close it first"); return -1; }   /* (M13) */
     if (!G->st || G->idx < 0 || strcmp(G->pci, pci)) { snprintf(why, n, "Try a setting does not show this profile's card (PCI %s)", pci); return -1; }
     if (gtune_agreement_get(NULL, 0) != BURNER_AGREEMENT_VERSION) { snprintf(why, n, "accept the GPU tuning agreement first (Unlock GPU tuning... on Try a setting)"); return -1; }
     if (!gtune_can_write(G->st, G->idx, w, sizeof w)) { snprintf(why, n, "nothing can be changed now: %s", w); return -1; }
@@ -2006,7 +2047,7 @@ int gtune_tool_stage(GtkWidget *page, const char *pci, const int v[4], int open_
 void gtune_tool_refresh(GtkWidget *page)
 {
     bgui *G = page ? g_object_get_data(G_OBJECT(page), "bgui") : NULL;
-    if (G && !G->busy) refresh(G);
+    if (G && !G->dead) refresh_later(G);   /* (while a dialog of the page runs: when it is closed - M13) */
 }
 
 GtkWidget *gtune_tool_new(void (*changed)(int modified, gpointer data), gpointer data)
