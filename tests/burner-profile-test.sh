@@ -416,8 +416,8 @@ has "$TMP/e1" "began and never ended" "a record whose apply began and never ende
 S startup on "uv found" --yes >/dev/null 2>&1
 svc_stop; boot 0123abcd-0000-4000-8000-000000000006; printf '0x9999\n' >"$D0/subsystem_device"; svc_start
 : >"$WLOG"
-S startup run --delay 0 >"$TMP/e2" 2>&1
-grep -q "off" "$TMP/e2" && grep -q "another card" "$TMP/e2" && [ -z "$(writes)" ] && ok "another card at the address: not written, turned off" || { bad "other card"; cat "$TMP/e2"; }
+S startup run --delay 0 >"$TMP/e2" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "off" "$TMP/e2" && grep -q "another card" "$TMP/e2" && [ -z "$(writes)" ] && ok "another card at the address: not written, turned off (exit 1: turned off by this run, RTM review M23)" || { bad "other card"; cat "$TMP/e2"; }
 printf '0x5678\n' >"$D0/subsystem_device"
 python3 -I -c 'import os; os.rename("'"$STATE"'/boot-profile", "'"$STATE"'/boot-profile.x")'
 printf 'uid = 1\nnonsense\n' >"$STATE/boot-profile"; chmod 600 "$STATE/boot-profile"
@@ -458,11 +458,28 @@ newboot FAKE_SYSFS_FAULT=reject-commit
 S startup run --delay 0 >"$TMP/h4" 2>&1; rc=$?
 [ $rc = 1 ] && grep -q "^burner startup run: failed: the start-up apply failed (write-failed)" "$TMP/h4" && [ "$(bootstate)" = off ] && ok "a commit the driver rejects (writes began): failed, turned off - never recorded as applied" || { bad "reject-commit: exit $rc"; cat "$TMP/h4"; cat "$STATE/boot-profile"; }
 grep -q '^applying = -$' "$STATE/boot-profile" && grep -q '^last = .*failed' "$STATE/boot-profile" && ok "  ... the record says so (no \"applying\" left behind)" || { bad "record after failure"; cat "$STATE/boot-profile"; }
+S startup status >"$TMP/h4s" 2>&1
+grep -q "Why off    the start-up apply failed (write-failed); the earlier values were NOT (fully) put back: use Go back to factory settings" "$TMP/h4s" \
+    && ok "  ... status says what became of the card (every commit refused: the earlier values NOT put back, what to do), not only \"failed\" (RTM review M23)" || { bad "  ... status after a rejected commit"; cat "$TMP/h4s"; }
+grep -q "start-up profile \"uv found\" (user $(id -u)) FAILED and is turned off: user $(id -u): gpu_apply_settings on card0 (PCI $PCI) FAILED: .*; writes: .*; set back: " "$TMP/burnerd.log" \
+    && ok "  ... and the service's log has the change's own line: what was written and what was set back" || { bad "  ... the log line"; grep -n "start-up profile" "$TMP/burnerd.log" | tail -3; }
+S startup on "uv found" --yes >/dev/null 2>&1
+newboot FAKE_SYSFS_FAULT=commit-then-fails-once
+S startup run --delay 0 >"$TMP/h4b" 2>&1; rc=$?
+S startup status >"$TMP/h4bs" 2>&1
+[ $rc = 1 ] && grep -q "Why off    the start-up apply failed (write-failed); the earlier values were put back (and read back)" "$TMP/h4bs" \
+    && ok "a commit that reached the card and then failed (put back with a second commit): status says the earlier values were put back" || { bad "commit-then-fails-once: exit $rc"; cat "$TMP/h4b" "$TMP/h4bs"; }
+S startup on "uv found" --yes >/dev/null 2>&1
+newboot FAKE_SYSFS_FAULT=commit-then-fails
+S startup run --delay 0 >"$TMP/h4c" 2>&1; rc=$?
+S startup status >"$TMP/h4cs" 2>&1
+[ $rc = 1 ] && grep -q "Why off    the start-up apply failed (write-failed); the earlier values were NOT (fully) put back: use Go back to factory settings" "$TMP/h4cs" \
+    && ok "  ... and when putting them back failed too: status says they were NOT put back, and what to do" || { bad "commit-then-fails: exit $rc"; cat "$TMP/h4c" "$TMP/h4cs"; }
 S startup on "uv found" --yes >/dev/null 2>&1
 newboot
 fixture 0 1100 1250 304   # a core clock offset another program left in the table, outside the driver's range
-S startup run --delay 0 >"$TMP/h5" 2>&1
-grep -q "^burner startup run: off: the start-up apply was refused (foreign-value)" "$TMP/h5" && [ -z "$(writes)" ] && [ "$(bootstate)" = off ] && ok "a value another program left in the card's table (foreign-value, before any write): turned off, nothing written" || { bad "foreign"; cat "$TMP/h5"; }
+S startup run --delay 0 >"$TMP/h5" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "^burner startup run: off: the start-up apply was refused (foreign-value)" "$TMP/h5" && [ -z "$(writes)" ] && [ "$(bootstate)" = off ] && ok "a value another program left in the card's table (foreign-value, before any write): turned off, nothing written" || { bad "foreign"; cat "$TMP/h5"; }
 fixture 0 0 1250 304
 S startup on "uv found" --yes >/dev/null 2>&1
 newboot FAKE_SYSFS_DELAY_MS=4000
@@ -473,8 +490,8 @@ svc_kill; wait $HP
 nb=$((nb + 1)); boot "0123abcd-0000-4000-8000-0000000000$nb"; svc_start
 S startup status >"$TMP/h7" 2>&1
 has "$TMP/h7" "began and never ended" "the service killed in the middle of a start-up apply, then a new boot: turned off (an apply that never ended)"
-S startup run --delay 0 >"$TMP/h8" 2>&1
-grep -q "^burner startup run: off" "$TMP/h8" && [ -z "$(writes)" ] && ok "  ... nothing applied until it is turned on again" || { bad "after kill"; cat "$TMP/h8"; }
+S startup run --delay 0 >"$TMP/h8" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "^burner startup run: off" "$TMP/h8" && [ -z "$(writes)" ] && ok "  ... nothing applied until it is turned on again (off already: exit 0)" || { bad "after kill"; cat "$TMP/h8"; }
 
 echo "== triple check: at login \"checked\" must hold for the card as it is then (startup run asks the service only then)"
 fixture 0 0 1250 304
@@ -551,6 +568,7 @@ IDS='"pci":"0000:0c:00.0","vendor_id":"0x1002","device_id":"0x7550","subsystem_v
 
 echo "== triple check: a GPU reset the kernel reports after the start-up apply turns the start-up profile off"
 fixture 0 0 1250 304
+newboot   # (a boot in which no start-up apply wrote to the card: RTM review L78 counts one before it was chosen again)
 S startup on "uv again" --yes >/dev/null 2>&1
 reset_ev "$PCI"; sleep 0.4
 [ "$(bootstate)" = on ] && ok "a reset in the boot it was only CHOSEN in (not applied): it stays on" || bad "reset after choosing turned it off"
@@ -568,6 +586,16 @@ has "$TMP/g2" "the kernel reported a reset of the graphics card" "  ... and why"
 newboot; : >"$WLOG"
 S startup run --delay 0 >"$TMP/g3" 2>&1
 grep -q "^burner startup run: off" "$TMP/g3" && [ -z "$(writes)" ] && ok "after a CLEAN shutdown and a new boot: still off, nothing written (before: applied again at every boot)" || { bad "next boot after a reset"; cat "$TMP/g3"; }
+echo "== RTM review L78: chosen again in the boot it was applied in (Stop using / Use at start-up, a rename): a later reset still turns it off"
+S startup on "uv again" --yes >/dev/null 2>&1
+newboot; S startup run --delay 0 >"$TMP/l78a" 2>&1
+grep -q "^burner startup run: applied" "$TMP/l78a" || { bad "L78: the apply"; cat "$TMP/l78a"; }
+S startup off >/dev/null 2>&1; S startup on "uv again" --yes >/dev/null 2>&1
+grep -q "^applied_boot = 0123abcd-0000-4000-8000-0000000000$nb$" "$STATE/boot-profile" && [ "$(bootstate)" = on ] \
+    && ok "off and on again after the apply in this boot: the new record knows the card was applied to in this boot" || { bad "L78 record"; cat "$STATE/boot-profile"; }
+sleep 0.5; reset_ev "$PCI"
+waitstate off && ok "  ... a GPU reset later in that boot: TURNED OFF (before: the guard was blind for the rest of the boot)" || { bad "L78: the reset did not turn it off"; cat "$STATE/boot-profile"; }
+sleep 0.5
 S startup on "uv again" </dev/null >"$TMP/g4" 2>&1
 has "$TMP/g4" "TURNED the start-up profile \"uv again\" OFF: the kernel reported a reset" "turning it on again shows first why the service turned it off"
 S startup on "uv again" --yes >/dev/null 2>&1

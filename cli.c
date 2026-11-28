@@ -3697,7 +3697,9 @@ static int cmd_burner_startup(int argc, char **argv)
             }
         }
         printf("burner startup run: %s: %s\n", a.outcome, a.msg);
-        return !strcmp(a.outcome, "failed") ? 1 : 0;
+        /* exit 1: a failed apply, and (RTM review M23) one this run turned off (outcome "off" with a code: refused, another
+           card); a start-up profile that was off already says so and exits 0 */
+        return !strcmp(a.outcome, "failed") || (!strcmp(a.outcome, "off") && a.code[0]) ? 1 : 0;
     }
     if (!strcmp(sub, "on")) {
         bpf_profile p;

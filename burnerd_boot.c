@@ -68,6 +68,21 @@ static int tuned_noted;             /* this boot's "tuned" note is written */
 static int tuned_failed_logged;
 static int unclean_seen;            /* this start found an earlier boot without a clean stop while SRS had changed a card (its
                                        boot id is never shown, logged or answered: RTM review L77 / L87) */
+static struct {                     /* RTM review L78: the card a start-up apply wrote to in this boot. It outlives the record
+                                       (a rename, Stop using / Use at start-up again clear and choose it anew while the card
+                                       still runs the applied values), so a GPU reset later in this boot still turns the
+                                       start-up profile off. In memory only: a restart of the service after the record was
+                                       cleared loses it (bb_load takes it from a record that still has it) */
+    char boot[64], pci[16];
+    unsigned vid, did, svid, sdid;
+} applied_card;
+
+static void applied_note(const bb_rec *r, const char *boot)   /* under blk */
+{
+    snprintf(applied_card.boot, sizeof applied_card.boot, "%s", boot);
+    snprintf(applied_card.pci, sizeof applied_card.pci, "%s", r->pci);
+    applied_card.vid = r->vid; applied_card.did = r->did; applied_card.svid = r->svid; applied_card.sdid = r->sdid;
+}
 
 static void blog(int prio, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void blog(int prio, const char *fmt, ...)
@@ -247,6 +262,7 @@ void bb_forget_all(void)
     pthread_mutex_lock(&blk);
     memset(&R, 0, sizeof R);
     busy = reset_in_apply = tuned_noted = tuned_failed_logged = unclean_seen = off_unsaved = skip_unsaved = 0;
+    memset(&applied_card, 0, sizeof applied_card);
     pthread_mutex_unlock(&blk);
 }
 
@@ -260,6 +276,7 @@ void bb_load(void)
     tuned_noted = 0;
     unclean_seen = 0;
     off_unsaved = skip_unsaved = 0;
+    memset(&applied_card, 0, sizeof applied_card);
     if (!bs_state_disk()) { pthread_mutex_unlock(&blk); return; }
     /* 1. the "tuned" note */
     g = bs_state_get(TUNED_NAME, buf, sizeof buf, why, sizeof why);
@@ -302,6 +319,7 @@ void bb_load(void)
         bs_state_drop(REC_NAME);
         memset(&R, 0, sizeof R);
     } else if (R.have) {
+        if (R.applied_boot[0] && !strcmp(R.applied_boot, boot)) applied_note(&R, boot);   /* (a restart of the service in the boot of an apply: L78) */
         if (R.applying[0]) {
             /* (if this cannot be written, "applying" is still on disk: the next start turns it off again) */
             turn_off("the start-up apply of an earlier start began and never ended (the PC, or SRS's GPU service, stopped in the middle of it)",
@@ -553,6 +571,11 @@ static void a_set(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     R.v[3] = w.has_power ? w.power_w : BC_NONE;
     R.on = 1;
     snprintf(R.done_boot, sizeof R.done_boot, "%s", bs_boot_id());   /* from the next start on: nothing is applied now */
+    if (applied_card.boot[0] && !strcmp(applied_card.boot, bs_boot_id()) && !strcmp(applied_card.pci, R.pci) && applied_card.vid == R.vid &&
+        applied_card.did == R.did && applied_card.svid == R.svid && applied_card.sdid == R.sdid)
+        /* RTM review L78: a start-up apply wrote to this card in this boot (before a rename, Stop using / Use at start-up):
+           it still runs those values, so a GPU reset of it later in this boot still turns the start-up profile off */
+        snprintf(R.applied_boot, sizeof R.applied_boot, "%s", bs_boot_id());
     R.set_at = (long long)time(NULL);
     {
         char t[64];
@@ -595,6 +618,40 @@ static void a_clear(bd_ctx *ctx, bd_buf *o)
     off_unsaved = 0;
     pthread_mutex_unlock(&blk);
     outcome(o, ctx->uid, "cleared", NULL, "no start-up profile is kept any more (nothing on the card was changed)", NULL);
+}
+
+/* RTM review M23: the service's own error text out of a change's answer ({"ok":false,"error":"...","code":...}), one line */
+static void answer_error(const char *ans, char *b, size_t n)
+{
+    const char *p = ans ? strstr(ans, "\"error\":\"") : NULL;
+    size_t l = 0;
+    if (!n) return;
+    b[0] = 0;
+    if (!p) return;
+    for (p += 9; *p && *p != '"' && l + 1 < n; p++) {
+        if (*p == '\\' && p[1] == 'u' && p[2] && p[3] && p[4] && p[5]) { b[l++] = ' '; p += 5; continue; }   /* (a control character) */
+        if (*p == '\\' && p[1]) p++;
+        b[l++] = *p;
+    }
+    b[l] = 0;
+    one_line(b);
+}
+
+/* ... and what it says became of the card after a failed change that had begun writing (the wording of bd_write), in
+   a few words for the record's reason and last outcome: status, the Profiles page and the report show them */
+static const char *back_words(const char *err)
+{
+    if (!err[0]) return "SRS cannot say from here whether the earlier values were put back: see the GPU service's log (journalctl -u srs-burnerd)";
+    if (strstr(err, "NOT put back") || strstr(err, "did not fully work") || strstr(err, "Not put back"))
+        return "the earlier values were NOT (fully) put back: use Go back to factory settings (sysreport-search burner restore stock) or restart "
+               "the PC; the GPU service's log has the details";
+    if (strstr(err, "Setting the staged values back did not work"))
+        return "nothing was committed, but a value SRS staged may still wait in the driver: use Go back to factory settings (sysreport-search "
+               "burner restore stock) or restart the PC";
+    if (strstr(err, "The earlier values were put back")) return "the earlier values were put back (and read back)";
+    if (strstr(err, "Nothing was committed")) return "nothing was committed: the card runs what it ran before";
+    if (strstr(err, "nothing to put back")) return "the card's file shows nothing to put back";
+    return "SRS cannot say from here whether the earlier values were put back: see the GPU service's log (journalctl -u srs-burnerd)";
 }
 
 static void a_apply(bd_ctx *ctx, bd_buf *o)
@@ -698,9 +755,11 @@ static void a_apply(bd_ctx *ctx, bd_buf *o)
     reset_in_apply = 0;
     R.applying[0] = 0;
     now_text(t, sizeof t);
+    if (ok || c2.writes_started) applied_note(&r, boot);   /* (L78) */
     if (ok && reset_seen) {   /* written, but the kernel reported a GPU reset of this card meanwhile */
         snprintf(R.done_boot, sizeof R.done_boot, "%s", boot);
         snprintf(R.applied_boot, sizeof R.applied_boot, "%s", boot);
+        snprintf(ctx->log, sizeof ctx->log, "start-up profile \"%s\" (user %u) applied, then turned off (a GPU reset meanwhile): %s", r.name, ctx->uid, c2.log);
         snprintf(l, sizeof l, "%s: applied, then turned off: the kernel reported a GPU reset during the start-up apply", t);
         turn_off("the kernel reported a reset of the graphics card while the start-up profile was being applied", l);
         pthread_mutex_unlock(&blk);
@@ -712,7 +771,9 @@ static void a_apply(bd_ctx *ctx, bd_buf *o)
         snprintf(R.last, sizeof R.last, "applied %s", t);
         rec_save();
         pthread_mutex_unlock(&blk);
-        snprintf(ctx->log, sizeof ctx->log, "start-up profile \"%s\" applied to the card at PCI %s for user %u", r.name, r.pci, ctx->uid);
+        /* (RTM review M23: with the change's own log line - the writes and their read-back) */
+        snprintf(ctx->log, sizeof ctx->log, "start-up profile \"%s\" applied to the card at PCI %s for user %u%s%s", r.name, r.pci, ctx->uid,
+                 c2.log[0] ? ": " : "", c2.log);
         outcome(o, ctx->uid, "applied", NULL, "the start-up profile was applied", wb.b);
     } else if (!c2.writes_started && passing(code)) {
         snprintf(R.last, sizeof R.last, "%s: skipped (%s); tried again at the next login of this boot", t, code);
@@ -720,13 +781,22 @@ static void a_apply(bd_ctx *ctx, bd_buf *o)
         pthread_mutex_unlock(&blk);
         outcome(o, ctx->uid, "skipped", code, "not applied this time; nothing was changed", wb.b);
     } else {
-        char w[300];
+        char w[400], err[1400];
         snprintf(R.done_boot, sizeof R.done_boot, "%s", boot);
-        if (c2.writes_started) { snprintf(R.applied_boot, sizeof R.applied_boot, "%s", boot); snprintf(w, sizeof w, "the start-up apply failed (%s)", code[0] ? code : "error"); }
+        if (c2.writes_started) {
+            /* RTM review M23: what became of the card goes into the reason and the last outcome (status, the Profiles page,
+               the report show them; the answer goes to an autostart job nobody sees), the change's own log line - its
+               writes and what was set back - into the service's log */
+            answer_error(wb.b, err, sizeof err);
+            snprintf(R.applied_boot, sizeof R.applied_boot, "%s", boot);
+            snprintf(w, sizeof w, "the start-up apply failed (%s); %s", code[0] ? code : "error", back_words(err));
+        }
         else snprintf(w, sizeof w, "the start-up apply was refused (%s) and would be refused again", code[0] ? code : "error");
         snprintf(l, sizeof l, "%s: %s; turned off", t, w);
         turn_off(w, l);
         pthread_mutex_unlock(&blk);
+        if (c2.log[0]) snprintf(ctx->log, sizeof ctx->log, "start-up profile \"%s\" (user %u) %s: %s", r.name, ctx->uid,
+                                c2.writes_started ? "FAILED and is turned off" : "refused and turned off", c2.log);
         outcome(o, ctx->uid, c2.writes_started ? "failed" : "off", code, w, wb.b);
     }
     bd_buf_free(&wb);
