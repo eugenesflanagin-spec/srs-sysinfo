@@ -1238,8 +1238,11 @@ back. A card that drives your monitor, or whose runtime power management is off,
 it is always read in full (before this rule, those cards' panels went blank at the desktop). A
 graphics chip built into the processor (an APU) is never put to sleep this way.
 
-**NVIDIA cards** are read through NVIDIA's own library (NVML, `libnvidia-ml.so.1`), loaded only when
-an NVIDIA card is present. GRBM, GRBM2, GPU Metrics and the PowerPlay Table say "Not available on
+**NVIDIA cards** are read through NVIDIA's own library (NVML, `libnvidia-ml.so.1`), loaded only for
+an NVIDIA card that runs on NVIDIA's own driver (`nvidia`) - not for one on `nouveau`, on `vfio-pci` (passed to a
+virtual machine) or on no driver, and never for an AMD card (on an AMD PC that library can be ZLUDA's stand-in). Such
+a card shows what the kernel's files offer. The card's unique id (UUID) is not shown, so a copy of Device Info can
+be posted without it. GRBM, GRBM2, GPU Metrics and the PowerPlay Table say "Not available on
 NVIDIA cards."; the process table shows Name, PID, VRAM, GFX, Decode and Encode. **Intel and other
 cards** show what the kernel's files offer.
 

@@ -535,7 +535,8 @@ $ sysreport-search big-top -J -n 5 --interval 500
 
 Libraries, each loaded at run time only when needed (none is needed to build SRS):
 `libdrm_amdgpu.so.1` (AMD device info and GRBM), `libdrm.so.2` (`--drm-info`) and
-`libnvidia-ml.so.1` (only when an NVIDIA card, PCI vendor 0x10de, is present; never on an AMD-only PC).
+`libnvidia-ml.so.1` (only for an NVIDIA card, PCI vendor 0x10de, bound to NVIDIA's `nvidia` driver - not for one on
+`nouveau`, `vfio-pci` or no driver; never on an AMD-only PC). The card's UUID is not shown.
 
 Exit code 0: printed; 1: no GPU found or a GPU could not be opened; 2: a bad option or value, two
 views at once, `--tui` with `--json`, a `--device` that does not exist, or `--device N` on a sleeping

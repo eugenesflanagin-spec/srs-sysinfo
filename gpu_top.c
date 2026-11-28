@@ -412,9 +412,7 @@ int gt_device_list(gt_device *list, int max)
                 snprintf(g->driver, sizeof g->driver, "%s", b);
             } else if (g->vendor == GT_VENDOR_AMD && g->render[0]) {
                 snprintf(g->driver, sizeof g->driver, "amdgpu");
-            } else if (g->vendor == GT_VENDOR_NVIDIA) {
-                snprintf(g->driver, sizeof g->driver, "nvidia");
-            }
+            }   /* (RTM review L63: no driver link on an NVIDIA card is no driver - never taken for "nvidia") */
         }
         g->active = 1;
         if (gt_readf(b, sizeof b, dev, "power/runtime_status") == 0 && strncmp(b, "active", 6)) g->active = 0;

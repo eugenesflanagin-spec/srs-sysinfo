@@ -1300,6 +1300,12 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   - *Fans back to automatic* works while a start-up profile is on and the service cannot write its note (a full or
     read-only disk), like *Go back to factory settings*: it was refused, although the `fan-staged` message names it
     as the way out.
+  - GPU Top (the window, `gpu-top` and the performance monitor) loads NVIDIA's library (`libnvidia-ml.so.1`) only
+    for an NVIDIA card on NVIDIA's own driver, as SRS's GPU service does; before, any card with NVIDIA's PCI vendor
+    id was enough, so an NVIDIA card on `nouveau` or passed to a virtual machine (`vfio-pci`) loaded it - on a PC
+    with ZLUDA that is ZLUDA's stand-in. A card without a driver link no longer counts as on `nvidia`.
+  - GPU Top no longer shows the NVIDIA card's UUID in Device Info (window and `gpu-top` text), matching the rule
+    that SRS shows no serial numbers or UUIDs of the GPU (the GPU service never did).
 
 ## 2.7.0 - 2026-11-24
 

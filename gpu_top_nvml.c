@@ -1,8 +1,11 @@
 /* gpu_top_nvml.c - GPU Top, NVIDIA back end: NVML (libnvidia-ml.so.1), loaded at run time with dlopen.
  * Own prototypes for the few NVML calls used; no NVIDIA headers or libraries are needed to build.
  *
- * NVML is opened only for a device whose PCI vendor is 0x10de (gpu_top.c checks it before calling here):
- * on AMD systems libnvidia-ml.so.1 can be ZLUDA's stand-in, which must not be loaded for an AMD card.
+ * NVML is opened only for a device whose PCI vendor is 0x10de AND whose bound driver is "nvidia" (RTM review L63: the
+ * same rule as SRS's GPU service, burner_card.c): on AMD systems libnvidia-ml.so.1 can be ZLUDA's stand-in, which must
+ * not be loaded for an AMD card, nor for an NVIDIA card on nouveau, vfio-pci or no driver at all.
+ * The card's UUID is never shown (RTM review L64: no serials or UUIDs in SRS's displays; the GPU service never shows it
+ * either).
  * GRBM-style per-block counters have no NVML equivalent: stat.pc_ok stays 0.
  * Tests: with SRS_TEST_GPU_ROOT set, SRS_TEST_NVML_LIB=/abs/path/libnvml_stub.so (tests/nvml_stub.c) is loaded instead,
  * and nothing at all without it.
@@ -57,13 +60,17 @@ int gt_nv_open(gt_dev *d, char *err, size_t errlen)
 {
     struct gt_nv *nv;
     const char *lib = getenv("SRS_TEST_NVML_LIB");
-    int (*init)(void), (*by_pci)(const char *, nvdev *), (*uuid)(nvdev, char *, unsigned), (*drv)(char *, unsigned),
+    int (*init)(void), (*by_pci)(const char *, nvdev *), (*drv)(char *, unsigned),
         (*vbios)(nvdev, char *, unsigned), (*bus)(nvdev, unsigned *), (*cores)(nvdev, unsigned *);
     gt_info *in = &d->info;
     gt_section *s;
     char b[128];
     unsigned u, u2;
     if (in->dev.vendor_id != 0x10de) return -1;   /* never for anything but a real NVIDIA card */
+    if (strcmp(in->dev.driver, "nvidia")) {      /* ... on NVIDIA's own driver (RTM review L63) */
+        if (err) snprintf(err, errlen, "the card is not on NVIDIA's driver (%s), so NVML is not loaded", in->dev.driver[0] ? in->dev.driver : "no driver");
+        return -1;
+    }
     /* tests (a made-up sysfs): only the stub, never the system's library */
     if (gt_testing() && !(lib && lib[0] == '/')) { if (err) snprintf(err, errlen, "test root without SRS_TEST_NVML_LIB"); return -1; }
     if (!gt_testing()) lib = NULL;
@@ -90,7 +97,6 @@ int gt_nv_open(gt_dev *d, char *err, size_t errlen)
     if (!SYM(thr, "nvmlDeviceGetCurrentClocksEventReasons")) SYM(thr, "nvmlDeviceGetCurrentClocksThrottleReasons");
     SYM(procs_c, "nvmlDeviceGetComputeRunningProcesses_v2"); SYM(procs_g, "nvmlDeviceGetGraphicsRunningProcesses_v2");
     SYM(pstate, "nvmlDeviceGetPerformanceState");
-    *(void **)&uuid = dlsym(nv->h, "nvmlDeviceGetUUID");
     *(void **)&drv = dlsym(nv->h, "nvmlSystemGetDriverVersion");
     *(void **)&vbios = dlsym(nv->h, "nvmlDeviceGetVbiosVersion");
     *(void **)&bus = dlsym(nv->h, "nvmlDeviceGetMemoryBusWidth");
@@ -122,7 +128,6 @@ int gt_nv_open(gt_dev *d, char *err, size_t errlen)
     gt_kv_add(s, "Device Name", "[%s]", in->dev.name);
     gt_kv_add(s, "PCI (domain:bus:dev.func)", "%s", in->dev.pci);
     gt_kv_add(s, "DeviceID.RevID", "0x%X.0x%X", in->dev.device_id, in->dev.revision_id);
-    if (uuid && uuid(nv->dev, b, sizeof b) == 0) gt_kv_add(s, "UUID", "%s", b);
     s = gt_sect_new(in, "GPU");
     gt_kv_add(s, "GPU Type", "dGPU");
     gt_kv_add(s, "Driver", "nvidia %s", in->driver_version);

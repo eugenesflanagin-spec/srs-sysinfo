@@ -242,6 +242,20 @@ G --tui -J >/dev/null 2>&1; [ $? = 2 ] && ok "--tui with -J: exit 2" || bad "--t
 G --help | grep -q "amdgpu_top" && ok "--help" || bad "--help"
 SRS_TEST_NVML_LIB= G --list >/dev/null 2>&1 && SRS_TEST_NVML_LIB= G --dump --device 0 > "$TMP/nonv" 2>&1
 has "$TMP/nonv" "NVIDIA GPU 10de:2684" "test root without the stub: NVML not loaded, sysfs data only"
+# RTM review L64: the NVIDIA card's UUID is never shown (the stub answers one)
+G --dump --device 0 > "$TMP/nvdump" 2>&1; grep -q "CUDA Cores" "$TMP/nvdump" && ! grep -qi "uuid\|GPU-0000" "$TMP/nvdump" && ok "NVIDIA Device Info from the stub, without the card's UUID" || { bad "UUID shown or no NVML data"; grep -i "uuid\|cuda" "$TMP/nvdump"; }
+G --dump --device 0 -J > "$TMP/nvdump.json" 2>&1; ! grep -qi "uuid\|GPU-0000" "$TMP/nvdump.json" && ok "  ... nor in the JSON" || bad "  ... UUID in the JSON"
+# RTM review L63: an NVIDIA card on another driver (nouveau, vfio-pci) or none: NVML is never loaded (the stub logs every call)
+for drvname in nouveau vfio-pci none; do
+    FIX2=$TMP/multi-$drvname; rm -rf "$FIX2"; cp -a "$FIX" "$FIX2"
+    NVD=$FIX2/sys/devices/pci0000:00/0000:00:01.2/0000:01:00.0
+    if [ $drvname = none ]; then rm -f "$NVD/srs-driver"; else printf '%s\n' $drvname >"$NVD/srs-driver"; fi
+    : >"$TMP/nvlog-$drvname"
+    SRS_TEST_GPU_ROOT=$FIX2 NVML_STUB_LOG=$TMP/nvlog-$drvname G --dump --device 0 > "$TMP/nv-$drvname" 2>&1
+    [ ! -s "$TMP/nvlog-$drvname" ] && ! grep -q "CUDA Cores" "$TMP/nv-$drvname" && ok "an NVIDIA card on $drvname: libnvidia-ml (here the stub) is not loaded, not one NVML call" || { bad "NVML loaded for $drvname"; head -3 "$TMP/nvlog-$drvname"; }
+done
+: >"$TMP/nvlog-nvidia"; NVML_STUB_LOG=$TMP/nvlog-nvidia G --dump --device 0 >/dev/null 2>&1
+[ -s "$TMP/nvlog-nvidia" ] && ok "  ... positive control: on the nvidia driver the stub is loaded and logs its calls" || bad "  ... positive control: no stub log"
 empty=$TMP/empty; mkdir -p "$empty/sys/bus/pci/devices"
 SRS_TEST_GPU_ROOT=$empty G --list >/dev/null 2>&1; [ $? = 1 ] && ok "no GPU: exit 1" || bad "no GPU exit"
 
