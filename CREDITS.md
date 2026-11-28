@@ -227,6 +227,7 @@ The benchmarks are SRS's own code, written from published sources.
 
 | What | Source | Licence / terms |
 |---|---|---|
+| CPU Benchmark (Dhrystone, Whetstone) and the Whetstone load of Stress & Burnin | Dhrystone 2.1 (R. P. Weicker, 1988): its published C source's structure and names (`Rec_Type`, `Ptr_Glob`, `Proc_1` .. `Proc_8`, `Func_1` .. `Func_3`), its globals made per thread so every CPU runs its own copy; Whetstone (H. J. Curnow and B. A. Wichmann, 1976): the published benchmark, double precision, in MWIPS | published benchmarks, freely distributed; credited; rewritten for SRS (`bench.c`, `burner.c`) |
 | SRS Pi | the Chudnovsky series (D. V. and G. V. Chudnovsky, 1988) and the Gauss-Legendre / Brent-Salamin AGM (1976); reference checksums computed once with [mpmath](https://mpmath.org) | published methods; mpmath (BSD licence) is not part of SRS |
 | Crypto | FIPS 197 (AES) and FIPS 180-4 (SHA-256), with their published test vectors | U.S. government standards |
 | Prime Sieve | the sieve of Eratosthenes; known prime counts pi(10^n) | published facts |

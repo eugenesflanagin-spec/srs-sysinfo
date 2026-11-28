@@ -731,6 +731,10 @@ QTuxTimings (drizzt) / TuxTimings (Death4two) - facts only, no code copied.
 It reads through the ryzen_smu driver (leogx9r, amkillam fork), and ACPI method evaluation uses the
 acpi_call kernel module; neither is shipped. Details: [CREDITS.md](CREDITS.md).
 
+The CPU Benchmark and the Whetstone load of Stress & Burnin are SRS's own code of two published benchmarks:
+Dhrystone 2.1 by R. P. Weicker (1988; its C source's structure and names, globals made per thread) and Whetstone
+by H. J. Curnow and B. A. Wichmann (1976; double precision, MWIPS).
+
 The new benchmarks are SRS's own code, written from published sources: the Chudnovsky series
 (D. V. and G. V. Chudnovsky, 1988), the Gauss-Legendre / Brent-Salamin AGM (1976), FIPS 197 (AES),
 FIPS 180-4 (SHA-256) and the sieve of Eratosthenes; CPU Compute uses the register-blocked
