@@ -196,7 +196,8 @@ int main(void)
     CHECK(!bpf_lact_fragment(&p, "srs-uv-20261125", key, "2026-11-25 10:00", buf, sizeof buf), "the entry");
     CHECK(strstr(buf, "profiles:\n  'srs-uv-20261125':\n    gpus:\n      1002:7550-1234:5678-0000:0c:00.0:\n        power_cap: 250.0\n        voltage_offset: -60\n") != NULL,
           "a profiles: entry with only the profile's values");
-    CHECK(!strstr(buf, "fan_control") && !strstr(buf, "performance_level"), "no fan or performance-level setting (LACT keeps its own)");
+    CHECK(strstr(buf, "\nprofiles:\n") && !strstr(strstr(buf, "\nprofiles:\n"), "fan_control") && !strstr(buf, "performance_level"),
+          "no fan or performance-level setting in the entry (its comment says LACT then leaves the fan to the card)");
     CHECK(bpf_lact_fragment(&p, "bad name", key, "x", buf, sizeof buf) == -1 && bpf_lact_fragment(&p, "-x", key, "x", buf, sizeof buf) == -1, "bad LACT names refused");
     CHECK(bpf_lact_fragment(&p, "ok", "a\"b", "x", buf, sizeof buf) == -1, "a key with a quote refused");
     CHECK(!bpf_lact_fragment(&p, "true", key, "x", buf, sizeof buf) && strstr(buf, "\n  'true':\n") && !bpf_lact_fragment(&p, "123", key, "x", buf, sizeof buf) &&

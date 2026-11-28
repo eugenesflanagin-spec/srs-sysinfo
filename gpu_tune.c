@@ -2440,12 +2440,13 @@ int gtune_export_check(const gtune_status *st, int idx, const bp_want *w, char *
     if (!bp_make(g, &L, &x, 0, &p, &c, m, sizeof m)) return 0;
     snprintf(code, cn, "%s", c ? c : "refused");
     /* "foreign-value": the profile's own values passed, but the card's table holds NOW a value the profile does not name
-       and that is outside SRS's limits (LACT's own, usually). SRS does not know whether LACT keeps it next to the
-       profile's values (RTM review M22: LACT's profiles look like whole sets, not tried), and SRS itself would refuse
-       this change on this card as it is: refused like every other refusal (never less careful) */
+       and that is outside SRS's limits (LACT's own, usually). LACT 0.10.1 does not take it from its other settings into
+       the profile (a profile's gpus: replaces the main one: RTM review M22), but SRS does not know whether the card
+       keeps it when LACT switches, and SRS itself would refuse this change on this card as it is: refused like every
+       other refusal (never less careful) */
     if (c && !strcmp(c, "foreign-value")) {
-        snprintf(msg, mn, "%.700s. SRS does not know whether LACT would keep that value beside the profile's own (then the card would run a "
-                          "combination SRS refuses), and SRS would refuse the same change on the card as it is now. Put that value inside "
+        snprintf(msg, mn, "%.700s. SRS does not know whether the card keeps that value beside the profile's own when LACT switches to it (then "
+                          "the card would run a combination SRS refuses), and SRS would refuse the same change on the card as it is now. Put that value inside "
                           "SRS's limits first (in LACT, or with Go back to factory settings), or save a profile that names it too", m);
         return 1;
     }

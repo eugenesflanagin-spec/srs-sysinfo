@@ -211,11 +211,11 @@ S profile save-for-lact "uv found" --lact-name uv-test </dev/null >"$TMP/x0" 2>&
 [ $rc = 2 ] && [ ! -e "$LX/uv-test.yaml" ] && grep -q "does not change LACT's settings file" "$TMP/x0" && ok "it shows the file and asks (no terminal, no --yes: nothing written)" || { bad "lact ask: exit $rc"; cat "$TMP/x0"; }
 S profile save-for-lact "uv found" --lact-name uv-test --yes >"$TMP/x1" 2>&1; rc=$?
 [ $rc = 0 ] && [ -f "$LX/uv-test.yaml" ] && grep -q "^  'uv-test':\$" "$LX/uv-test.yaml" && grep -q '^      1002:7550-1234:5678-0000:0c:00.0:$' "$LX/uv-test.yaml" \
-    && grep -q '^        voltage_offset: -60$' "$LX/uv-test.yaml" && ! grep -q 'power_cap\|fan_control' "$LX/uv-test.yaml" \
+    && grep -q '^        voltage_offset: -60$' "$LX/uv-test.yaml" && ! grep -v '^#' "$LX/uv-test.yaml" | grep -q 'power_cap\|fan_control' \
     && ok "no LACT file: written, LACT's key for the card, only the profile's value (no power limit, no fan setting)" || { bad "lact write: exit $rc"; cat "$TMP/x1"; cat "$LX/uv-test.yaml"; }
 grep -q "^# Passed SRS's final check: .*final check 10 min.* - only together with: core clock offset +0 MHz, memory clock 1258 MHz, power limit 304 W; with other values it is not checked\$" "$LX/uv-test.yaml" \
     && ok "  ... \"passed SRS's final check\" only together with the values it was checked with (RTM review M21)" || { bad "  ... the checked line"; grep -n "final check" "$LX/uv-test.yaml"; }
-grep -q "while this profile is chosen LACT uses ONLY" "$LX/uv-test.yaml" && ! grep -q "everything else stays as LACT has it" "$LX/uv-test.yaml" \
+grep -q "While this profile is chosen LACT uses ONLY these" "$LX/uv-test.yaml" && grep -q "LACT does not control the fan while it is" "$LX/uv-test.yaml" && ! grep -q "everything else stays as LACT has it" "$LX/uv-test.yaml" \
     && ok "  ... it no longer promises that LACT keeps its other settings beside the entry (RTM review M22)" || { bad "  ... the LACT wording"; grep -n "^#" "$LX/uv-test.yaml"; }
 python3 -I -c 'import sys
 t = open(sys.argv[1]).read(); body = "\n".join(l for l in t.splitlines() if not l.startswith("#"))
@@ -867,7 +867,7 @@ lx "uv again" asleep "the card asleep (its ranges cannot be read)"
 printf 'active\n' >"$D0/power/runtime_status"
 fixture 0 1100 1250 304; lact_cfg; lact_run   # a core clock offset outside the range sits in the card's table (LACT's, say)
 S profile save-for-lact "uv again" --lact-name foreign --yes >"$TMP/L2" 2>&1; rc=$?
-[ $rc = 1 ] && grep -q "SRS does not write these values into a LACT entry (foreign-value)" "$TMP/L2" && grep -q "LACT would keep that value beside the profile's own" "$TMP/L2" && [ ! -e "$LX/foreign.yaml" ] \
+[ $rc = 1 ] && grep -q "SRS does not write these values into a LACT entry (foreign-value)" "$TMP/L2" && grep -q "SRS does not know whether the card keeps that value beside the profile's own when LACT switches to it" "$TMP/L2" && [ ! -e "$LX/foreign.yaml" ] \
     && ok "a value outside SRS's limits that the profile does not name sits in the card's table: refused too (foreign-value), with the way out" || { bad "export with a foreign value: exit $rc"; cat "$TMP/L2"; }
 fixture 0 0 1250 304; lact_cfg
 for n in true null 123; do

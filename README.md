@@ -272,8 +272,8 @@ during that search - *checked with*: applied on top of other values, it counts a
 start-up profile then). **Apply...** puts a profile on Try a setting,
     whose Apply dialog asks as for any change. **Save for LACT...** writes a NEW file of SRS's own with a LACT profile
     of the values (SRS never writes LACT's file or restarts LACT; a name LACT has, a power limit above factory and a
-    clock offset above the suggested cap are refused; while that LACT profile is chosen LACT most likely uses only these
-    values, not its own fan curve or power limit; not yet tried with a real LACT). **Import from Tux
+    clock offset above the suggested cap are refused; while that LACT profile is chosen LACT uses only these values, not
+    its own fan curve or power limit, and leaves the fan to the card; not yet tried with a real LACT). **Import from Tux
     Burner...** reads its saved AMD profiles (never "checked", no power limit taken over, none made for another card model). **Use at start-up...**
     (off by default; checked profiles only, none past a rated limit; a large warning and a tick box): SRS's GPU
     service applies it once after each login, never while the PC starts, skips it while LACT runs or is set to start
