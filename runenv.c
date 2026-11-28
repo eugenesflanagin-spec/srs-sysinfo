@@ -364,7 +364,8 @@ const char *const *srs_runenv_sandbox_limits(void)
         "GPU tests use the graphics drivers of the Flatpak runtime: Vulkan works; ROCm / HIP, CUDA and OpenCL are usually not there",
         "SRS Burner (GPU Tuning) shows the card's values but changes nothing: Try a setting and Find a safe undervolt need SRS's GPU "
         "service (srs-burnerd), a root service outside the sandbox that SRS does not use from in here; the Flatpak does not have it",
-        "For everything, install the SRS package for your distribution or use the AppImage",
+        "For everything, install the SRS package for your distribution. The AppImage shows everything too, but GPU tuning "
+        "needs the package's GPU service (the AppImage has none)",
         NULL };
     static const char *const snap[] = {
         "Not yet tested on a real snap install: this list is what strict confinement is expected to hide",
@@ -381,7 +382,8 @@ const char *const *srs_runenv_sandbox_limits(void)
         "GPU tests use the graphics drivers the snap brings: Vulkan works; ROCm / HIP, CUDA and OpenCL are usually not there",
         "SRS Burner (GPU Tuning) shows the card's values but changes nothing: Try a setting and Find a safe undervolt need SRS's GPU "
         "service (srs-burnerd), a root service outside the sandbox that SRS does not use from in here; the snap does not have it",
-        "For everything, install the SRS package for your distribution or use the AppImage",
+        "For everything, install the SRS package for your distribution. The AppImage shows everything too, but GPU tuning "
+        "needs the package's GPU service (the AppImage has none)",
         NULL };
     const srs_runenv *e = srs_runenv_get();
     return e->sandbox == SRS_SB_FLATPAK ? flatpak : e->sandbox == SRS_SB_SNAP ? snap : NULL;

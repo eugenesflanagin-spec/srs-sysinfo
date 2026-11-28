@@ -5452,7 +5452,7 @@ post. Or save only the items you need: `sysreport-search '-save=[processors][sen
 | Problem | What to do |
 |---|---|
 | The Overview says "Not checked yet" for drive health, or a tab shows **Needs root data...** | Run **Menu -> Run as root (srs-root)...** once (or press **Needs root data...**). The drive health line turns green or red after that. |
-| The Overview says "Running in a virtual machine" or "Running inside a ... sandbox" | That is information, not an error: press **What is limited** ([6.16](#616-in-a-virtual-machine-or-a-sandbox)). In a sandbox, use the package for your distribution or the AppImage to see everything. |
+| The Overview says "Running in a virtual machine" or "Running inside a ... sandbox" | That is information, not an error: press **What is limited** ([6.16](#616-in-a-virtual-machine-or-a-sandbox)). In a sandbox, use the package for your distribution to see everything (the AppImage shows everything too, but GPU tuning in SRS Burner needs the package's GPU service). |
 | Flatpak or snap: pages are empty, Run as root is missing | The sandbox hides them ([3.7](#37-any-distribution---flatpak), [3.8](#38-ubuntu-and-others---snap)). Snap: run the four `snap connect` lines first. |
 | A line on the Overview is grey ("Unknown") | SRS found nothing to check, for example no CPU or GPU temperature sensor. Look at the Sensors page; see "Sensors page is nearly empty" below. |
 | DIMM lines, serials, SMART or SPD tabs are empty or say to run srs-root | Run **Menu -> Run as root** once (needs `polkit` for the password prompt), or `sudo srs-root`. Install `dmidecode`, `smartmontools`, `nvme-cli`, `i2c-tools` for full data. |
