@@ -1312,6 +1312,8 @@ static void gbj_result(const gpuburn_cfg *c, const gpuburn_result *r, int code, 
                 d0 ? d0->fill_parts : 0);
         /* 3.0 phase 9 triple check: whole passes over the fill and the closing check (a pass needs both), the first device's */
         fprintf(f, "\"passes\":%ld,\"closing_check\":%s,", d0 ? d0->passes : 0, d0 && d0->closing ? "true" : "false");
+        /* 3.0 RTM L57: a graphics card with less than 1 GiB filled: only part of its video memory was tested */
+        fprintf(f, "\"partial_fill\":%s,", d0 && d0->partial ? "true" : "false");
         if (d0 && d0->bw > 0 && r->snap.ndev == 1) fprintf(f, "\"bandwidth_gbs\":%.2f,\"probe_mb\":%d,\"probe_runs\":%d,\"probe_reps\":%d,\"max\":", d0->bw, d0->probe_mb, d0->probe_runs, d0->probe_reps);
         else fputs("\"bandwidth_gbs\":null,\"max\":", f);   /* (no probe, or several GPUs: their bandwidths are per device below) */
     } else
@@ -1328,7 +1330,8 @@ static void gbj_result(const gpuburn_cfg *c, const gpuburn_result *r, int code, 
                 c->load == GPUBURN_LOAD_VRAM ? 0.0 : d->gflops_avg, d->n, d->no_temp ? "false" : "true");   /* (the VRAM load: its speed is GB/s, below) */
         gbj_max(f, &d->max);
         if (c->load == GPUBURN_LOAD_VRAM) {
-            fprintf(f, ",\"pattern_gbs_avg\":%.1f,\"passes\":%ld,\"closing_check\":%s,", d->gflops_avg, d->passes, d->closing ? "true" : "false");
+            fprintf(f, ",\"pattern_gbs_avg\":%.1f,\"passes\":%ld,\"closing_check\":%s,\"fill_mb\":%.0f,\"partial_fill\":%s,", d->gflops_avg, d->passes,
+                    d->closing ? "true" : "false", d->fill_mb, d->partial ? "true" : "false");
             gbj_num(f, "bandwidth_gbs", d->bw, 2);
         }
         fputs(",\"note\":", f);

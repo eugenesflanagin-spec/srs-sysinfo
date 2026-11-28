@@ -41,6 +41,7 @@ typedef struct {
     char kind[24];             /* "GPU", "CPU", "software renderer" */
     double mem_bytes;          /* device memory, 0 = unknown */
     int is_cpu;                /* a CPU / software device: tests allowed, but marked CPU */
+    int discrete;              /* a graphics card of its own (Vulkan's device type; 0 = integrated, other or unknown) */
     int has_lib;               /* a vendor GEMM library was found (hipBLAS / cuBLAS / CLBlast) */
     int fp16, fp64;            /* the device can do them (1) / does not say (0) */
     int zluda;                 /* CUDA call translated to AMD by ZLUDA */

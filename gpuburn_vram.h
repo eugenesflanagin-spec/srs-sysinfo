@@ -13,10 +13,12 @@
 #define GB_VRAM_FREE_PCT 70         /* a graphics card: 70 % of what the driver reports free */
 #define GB_VRAM_SMALL_MB 512        /* an integrated GPU (its "video memory" is the PC's RAM) or a device of another kind:
                                        at most this much, unless the caller names a size */
-#define GB_VRAM_MIN_DISCRETE_MB 1024 /* a graphics card: at least this much, else the load does not start - a smaller fill can
+#define GB_VRAM_MIN_DISCRETE_MB 512 /* a graphics card: at least this much, else the load does not start - a smaller fill can
                                        sit in the GPU's cache (64 - 128 MB on current cards), so the memory chips would not be
                                        checked (3.0 RTM L57) */
-#define GB_VRAM_TOO_LITTLE "the driver reports too little free video memory on this graphics card: less than 1 GiB to fill, " \
+#define GB_VRAM_FULL_DISCRETE_MB 1024 /* below this (and from GB_VRAM_MIN_DISCRETE_MB) it runs, but the result says plainly that
+                                        only part of the video memory was tested, and how much (owner decision, 3.0 RTM L57) */
+#define GB_VRAM_TOO_LITTLE "the driver reports too little free video memory on this graphics card: less than 512 MiB to fill, " \
                            "which the GPU's own cache could hold, so the memory chips would not be checked (close programs that use video memory)"
 
 /* the pattern of word w (counted over the whole fill) for one pass: the SAME function as pat() in
@@ -43,7 +45,8 @@ static inline uint32_t gb_vram_first_mode(int i) { return ((uint32_t)i + 2u * ((
 /* how many bytes the VRAM load fills. want_b > 0: the caller's size (as asked). Else a graphics card (discrete):
    GB_VRAM_FREE_PCT of what the driver reports free (have_free), or half of the video memory heap when the driver gives
    no free figure; an integrated GPU or a device of another kind: the same, but at most GB_VRAM_SMALL_MB. A graphics card
-   gets at least GB_VRAM_MIN_DISCRETE_MB, else the load is refused (3.0 RTM L57). cap_b: the most
+   gets at least GB_VRAM_MIN_DISCRETE_MB, else the load is refused (3.0 RTM L57; below GB_VRAM_FULL_DISCRETE_MB the run says
+   that only part of the memory was tested). cap_b: the most
    the load can hold (its parts). Returns the bytes (a multiple of 16384, at least 16384), or 0 = refuse: the driver
    reports no free video memory (*why), or nothing to fill */
 static inline double gb_vram_fill_bytes(int discrete, int have_free, double free_b, double heap_b, double want_b, double cap_b, const char **why)

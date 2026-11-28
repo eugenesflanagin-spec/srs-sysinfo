@@ -243,6 +243,13 @@ int main(void)
         in.json = "{\"tool\":\"srs gpu-burn\",\"result\":\"ended-early\",\"exit\":15,\"end\":\"temperature-limit\",\"reason\":\"the GPU's hotspot (junction) temperature reached 95 C (limit 95 C)\"}";
         bs_judge(&in, &o);
         CHECK(o.verdict == BSV_NOVERDICT && strstr(o.detail, "hotspot (junction)"), "the temperature limit says which temperature (hotspot / junction)");
+        memset(&in, 0, sizeof in); in.exit_code = 0;   /* 3.0 RTM L57: a step with less than 1 GiB filled on a graphics card */
+        in.json = "{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"end\":\"completed\",\"errors\":0,\"fill_mb\":700,\"partial_fill\":true}";
+        bs_judge(&in, &o);
+        CHECK(strstr(o.detail, "only 700 MiB of the video memory was tested"), "a partial fill: the step says only 700 MiB of the video memory was tested");
+        in.json = "{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"end\":\"completed\",\"errors\":0,\"fill_mb\":7000,\"partial_fill\":false}";
+        bs_judge(&in, &o);
+        CHECK(!strstr(o.detail, "video memory was tested"), "a full fill: no such note");
         memset(&in, 0, sizeof in); in.exit_code = 15;   /* 3.0 RTM L54: exit 15 for a sensor that stopped answering */
         in.json = "{\"tool\":\"srs gpu-burn\",\"result\":\"ended-early\",\"exit\":15,\"end\":\"temperature-limit\",\"reason\":\"a temperature sensor stopped answering (the GPU was not reported too hot): its edge temperature could not be read 4 times in a row\"}";
         bs_judge(&in, &o);

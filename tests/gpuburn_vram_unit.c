@@ -71,6 +71,7 @@ static struct {
     double delay_ms;              /* flight when another device ends the run) */
     int delay_lost;               /* 3.0 RTM L54: that delayed piece answers GBP_LOST (the device was lost: a GPU reset) */
     size_t probe_max;             /* 3.0 RTM L57: the probe's prep refuses a buffer larger than this (0 = any) */
+    int discrete;                 /* 3.0 RTM L57: the fake devices are graphics cards of their own (with 8 GiB) */
     int refuse_dev;               /* 3.0 RTM L56: this device's fill is refused (prep: GBP_UNSUPPORTED, as no free memory); -2 = all */
 } F;
 struct gb_ctx {
@@ -92,6 +93,8 @@ static int f_list(gb_info *o, int max, char *w, size_t wn)
         snprintf(o[i].device, sizeof o[i].device, "Fake GPU %d", i);
         snprintf(o[i].pci, sizeof o[i].pci, i ? "0000:0d:00.0" : "0000:0c:00.0");
         snprintf(o[i].kind, sizeof o[i].kind, "GPU");
+        o[i].discrete = F.discrete;
+        o[i].mem_bytes = F.discrete ? 8.0 * 1073741824.0 : 0;
     }
     return F.ndev;
 }
@@ -303,6 +306,16 @@ int main(int argc, char **argv)
     CHECK(rc == 0 && d->state == GBS_DONE && d->closing && d->bw < 0 && d->probe_small && d->probe_mb == 64 && strstr(last_hist, "bandwidth not measured (buffer small enough"),
           "the driver refuses 256 and 128 MiB: PASS stands, no bandwidth (probe %d MiB): %.120s", d->probe_mb, last_hist);
 
+    puts("== a graphics card with less than 1 GiB filled: the result says only part was tested, and how much (3.0 RTM L57)");
+    reset(8, 0.5);
+    F.words = 65536; F.discrete = 1;   /* 8 parts of 256 KiB = 2 MiB of an 8 GiB card */
+    rc = go(2, 0, 0, &res);
+    CHECK(rc == 0 && d->partial && d->fill_mb > 1.9 && d->fill_mb < 2.1 && strstr(last_hist, "; only 2 MiB of the video memory tested (less than 1 GiB free)"),
+          "PASS, partial, the history line says so: %.140s", last_hist);
+    reset(8, 0.5);
+    rc = go(2, 0, 0, &res);
+    CHECK(rc == 0 && !d->partial && !strstr(last_hist, "only"), "  ... an integrated GPU or another kind of device (not a graphics card of its own): no such note");
+
     puts("== the probe's copies per timed run (gpu-burn --probe-reps)");
     reset(8, 0.5);
     rc = go(2, 37, 0, &res);
@@ -457,11 +470,12 @@ int main(int argc, char **argv)
         CHECK(gb_vram_fill_bytes(1, 1, 0, 16 * G, 0, cap, &why) == 0 && strstr(why, "no free video memory"), "the driver says nothing is free: refused");
         CHECK(gb_vram_fill_bytes(0, 1, 10 * G, 16 * G, 2 * G, cap, &why) == 2 * G, "a size the caller names is taken (2 GiB, also on an integrated GPU)");
         CHECK(gb_vram_fill_bytes(1, 1, 100 * G, 128 * G, 0, cap, &why) == cap, "never more than the load holds (64 parts of 512 MiB)");
-        CHECK(gb_vram_fill_bytes(1, 1, 1.2 * G, 16 * G, 0, cap, &why) == 0 && strstr(why, "less than 1 GiB") && strstr(why, "cache"),
-              "a graphics card with 1.2 GiB free (70 %% = 0.84 GiB): refused, the GPU's cache could hold it (3.0 RTM L57)");
+        CHECK(gb_vram_fill_bytes(1, 1, 700.0 * 1048576, 16 * G, 0, cap, &why) == 0 && strstr(why, "less than 512 MiB") && strstr(why, "cache"),
+              "a graphics card with 700 MiB free (70 %% = 490 MiB): refused, the GPU's cache could hold it (3.0 RTM L57)");
         CHECK(gb_vram_fill_bytes(1, 1, 120.0 * 1048576, 16 * G, 0, cap, &why) == 0, "  ... with 120 MiB free (a game holding the rest): refused");
-        CHECK(gb_vram_fill_bytes(1, 1, 2 * G, 16 * G, 0, cap, &why) >= 1 * G && gb_vram_fill_bytes(1, 0, 0, 2 * G, 0, cap, &why) == 1 * G,
-              "  ... 2 GiB free: 1.4 GiB; a 2 GiB card without a free figure: 1 GiB (just enough)");
+        CHECK(gb_vram_fill_bytes(1, 1, 800.0 * 1048576, 16 * G, 0, cap, &why) >= 512.0 * 1048576 && gb_vram_fill_bytes(1, 0, 0, 1 * G, 0, cap, &why) == 512.0 * 1048576 &&
+              gb_vram_fill_bytes(1, 1, 1.2 * G, 16 * G, 0, cap, &why) > 0,
+              "  ... 800 MiB free: 560 MiB; a 1 GiB card without a free figure: 512 MiB (just enough); 1.2 GiB free: 0.84 GiB taken (run as a part)");
         CHECK(gb_vram_fill_bytes(1, 1, 1000, 16 * G, 0, cap, &why) == 0 && strstr(why, "nothing") == NULL && strstr(why, "to fill"), "less than 16 KiB: nothing to fill");
     }
     printf(fails ? "gpuburn_vram_unit: %d FAILED\n" : "gpuburn_vram_unit: all ok\n", fails);

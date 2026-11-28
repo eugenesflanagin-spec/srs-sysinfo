@@ -2848,9 +2848,11 @@ the filled memory back ends early, without a verdict.
 
 How much it fills: on a graphics card 70 % of what the driver reports free, or half of the video memory when the
 driver gives no free figure. On an integrated GPU (its "video memory" is the PC's RAM) at most 512 MiB. On a software
-renderer 32 MiB. A driver that says nothing is free: the run does not start. A graphics card with less than 1 GiB to
+renderer 32 MiB. A driver that says nothing is free: the run does not start. A graphics card with less than 512 MiB to
 fill (for example while a game holds nearly all of its memory): the run does not start either, because so small a fill
-can sit in the GPU's own cache and the memory chips would not be checked (3.0). If the driver refuses the bandwidth
+can sit in the GPU's own cache and the memory chips would not be checked (3.0). From 512 MiB to 1 GiB it runs, but the
+result says plainly that **only part of the video memory was tested**, and how much (for example "PASS (only 700
+MiB)" and "700 MiB of 16304 MiB"); the same note is in Benchmark History and in the VRAM search's step results. If the driver refuses the bandwidth
 probe's 256 MiB buffer and only a smaller one fits, the report gives no bandwidth for the same reason (the verdict
 stands). The first fill goes to the GPU one part
 at a time, so the desktop is not held up by one long piece of work.

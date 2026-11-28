@@ -10,6 +10,7 @@
 #include "bench_gpu.h"
 #include "bench_gpuburn.h"
 #include "burner.h"
+#include "gpuburn_vram.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -352,6 +353,8 @@ static void worker_vram(worker *w, gb_ctx *ctx)
     w->d.fill_parts = (int)parts;
     w->d.fill_mb = work / 2.0 * parts / 1048576.0;
     w->d.variant = GV_OWN;
+    w->d.vram_mb = w->info.mem_bytes > 0 ? w->info.mem_bytes / 1048576.0 : 0;
+    w->d.partial = w->info.discrete && w->d.fill_mb < GB_VRAM_FULL_DISCRETE_MB;   /* (it said "video memory filled" for any size) */
     pthread_mutex_unlock(&w->mu);
     /* one part first: how long one takes */
     if ((rc = w->ops->run(ctx, 1, &secs, &wrong))) { vram_fail(w, ctx, rc, rc_text(rc)); return; }
@@ -569,6 +572,16 @@ typedef struct {
 
 static void fmt_temp(char *b, size_t n, double t) { if (t < 0) snprintf(b, n, "not available"); else snprintf(b, n, "%.0f °C", t); }
 
+/* 3.0 RTM L57: what a fill of less than 1 GiB on a graphics card tested, in plain words */
+static void gb_partial_text(const gpuburn_dev *d, char *b, size_t n)
+{
+    if (d->vram_mb > 0)
+        snprintf(b, n, "only part of the video memory was tested: %.0f MiB of %.0f MiB (less than 1 GiB was free to fill); wrong values "
+                       "elsewhere in the memory would not be seen - close programs that use video memory for a fuller test", d->fill_mb, d->vram_mb);
+    else snprintf(b, n, "only part of the video memory was tested: %.0f MiB (less than 1 GiB was free to fill); wrong values elsewhere in the "
+                        "memory would not be seen - close programs that use video memory for a fuller test", d->fill_mb);
+}
+
 /* 3.0: the VRAM pattern load's report */
 static void gburn_render_vram(srs_out *o, bx *x)
 {
@@ -584,6 +597,7 @@ static void gburn_render_vram(srs_out *o, bx *x)
         int col = d->state == GBS_FAILED ? C_RED : d->state == GBS_ABORTED ? C_ORANGE : d->state == GBS_STOPPED ? C_ORANGE : C_GREEN;
         snprintf(res, sizeof res, "%s", d->state == GBS_FAILED ? "FAIL" : d->not_started ? "COULD NOT START" : d->state == GBS_ABORTED ? "ENDED EARLY" : d->state == GBS_STOPPED ? (d->errors ? "FAIL (stopped)" : "stopped, 0 wrong values") : x->outside[0] ? "FAIL (kernel log)" : "PASS");
         if (x->outside[0] && col == C_GREEN) col = C_RED;
+        if (d->partial && !strcmp(res, "PASS")) { snprintf(res, sizeof res, "PASS (only %.0f MiB)", d->fill_mb); col = C_ORANGE; }
         snprintf(er, sizeof er, "%ld", d->errors);
         snprintf(it, sizeof it, "%ld", d->iterations);
         if (d->bw > 0) snprintf(sp, sizeof sp, "%.1f GB/s", d->bw); else snprintf(sp, sizeof sp, "not measured");
@@ -605,7 +619,12 @@ static void gburn_render_vram(srs_out *o, bx *x)
         so_head(o, d->device);
         so_kv(o, "Back end", C_VALUE, d->label);
         so_kv(o, "Software", C_VALUE, d->runtime);
-        so_kvf(o, "Video memory filled", C_VALUE, "%.0f MiB in %d part%s", d->fill_mb, d->fill_parts, d->fill_parts == 1 ? "" : "s");
+        so_kvf(o, "Video memory filled", d->partial ? C_ORANGE : C_VALUE, "%.0f MiB in %d part%s", d->fill_mb, d->fill_parts, d->fill_parts == 1 ? "" : "s");
+        if (d->partial) {
+            char pt[300];
+            gb_partial_text(d, pt, sizeof pt);
+            so_kv(o, "Only part tested", C_ORANGE, pt);
+        }
         so_kvf(o, "Time", C_VALUE, "%.0f s of %.0f s planned", d->elapsed, x->s.total);
         so_kvf(o, "Wrong values", d->errors ? C_RED : C_GREEN, "%ld wrong value%s read back in %ld checked parts", d->errors, d->errors == 1 ? "" : "s", d->iterations);
         so_kvf(o, "Passes", d->closing ? C_VALUE : C_ORANGE, "%ld whole pass%s over the fill, %s", d->passes, d->passes == 1 ? "" : "es",
@@ -972,6 +991,10 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
         }
         if (x->outside[0]) { size_t k = strlen(res); snprintf(res + k, sizeof res - k, "; %.200s", x->outside); }
         if (nostartmsg[0]) { size_t k = strlen(res); snprintf(res + k, sizeof res - k, "; %.150s", nostartmsg); }
+        if (c.load == GPUBURN_LOAD_VRAM && x->s.dev[0].partial) {
+            size_t k = strlen(res);
+            snprintf(res + k, sizeof res - k, "; only %.0f MiB of the video memory tested (less than 1 GiB free)", x->s.dev[0].fill_mb);
+        }
         bench_history_add("gpuburn", params, res);
     }
     if (c.res) {
@@ -983,6 +1006,7 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
     }
     if (rc == -2 && why) snprintf(why, wn, "%s", x->abort_msg[0] ? x->abort_msg : "the run ended early");
     else if (rc >= 0 && nostartmsg[0] && why) snprintf(why, wn, "%s", nostartmsg);   /* the GUI and CLI show it next to the verdict */
+    else if (rc >= 0 && c.load == GPUBURN_LOAD_VRAM && x->s.dev[0].partial && why) gb_partial_text(&x->s.dev[0], why, wn);
     if (abandoned) {   /* a worker is still inside the driver: keep what it can touch and keep the GPU claimed */
         gpu_claim_hung();   /* the next GPU test then says what is wrong instead of "GPU Burnin is running" */
         free(x);

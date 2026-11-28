@@ -62,6 +62,7 @@ static int vk_list(gb_info *out, int max, char *why, size_t wn)
         snprintf(o->kind, sizeof o->kind, "%s", d[i].dtype == GPU_CPU ? "software renderer" : "GPU");
         o->mem_bytes = d[i].vram_bytes;
         o->is_cpu = d[i].dtype == GPU_CPU;
+        o->discrete = d[i].dtype == GPU_DISCRETE;
         o->fp16 = d[i].fp16;
         o->fp64 = d[i].fp64;
     }

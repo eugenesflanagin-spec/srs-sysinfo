@@ -356,7 +356,20 @@ static void out_set(bs_step_out *o, int v, const char *f, const char *fmt, const
     snprintf(o->detail, sizeof o->detail, fmt, arg ? arg : "");
 }
 
+static void judge_core(const bs_step_in *in, bs_step_out *o);
+/* 3.0 RTM L57: a VRAM step on a graphics card with less than 1 GiB filled says that only part of the memory was tested */
 void bs_judge(const bs_step_in *in, bs_step_out *o)
+{
+    judge_core(in, o);
+    if (in->json && tj_key(in->json, "tool") && tj_true(tj_key(in->json, "partial_fill"))) {
+        double mb = num_d(tj_key(in->json, "fill_mb"));
+        size_t l = strlen(o->detail);
+        if (mb > 0) snprintf(o->detail + l, sizeof o->detail - l, "%sonly %.0f MiB of the video memory was tested (less than 1 GiB was free)", l ? "; " : "", mb);
+        else snprintf(o->detail + l, sizeof o->detail - l, "%sonly part of the video memory was tested (less than 1 GiB was free)", l ? "; " : "");
+    }
+}
+
+static void judge_core(const bs_step_in *in, bs_step_out *o)
 {
     const char *j = in->json, *mx;
     char res[24] = "", end[24] = "", reason[240] = "";

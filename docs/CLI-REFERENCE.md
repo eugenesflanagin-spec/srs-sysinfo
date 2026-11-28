@@ -2151,9 +2151,12 @@ started (bad option, not confirmed, back end not installed, no device, Stress & 
 - an integrated GPU (its "video memory" is the PC's RAM) or a device of another kind: the same, but at most 512 MiB;
 - a software renderer: a fixed 32 MiB of the PC's memory;
 - a driver that says nothing is free: the run does not start (exit 12);
-- a graphics card with less than 1 GiB to fill (for example a game holds nearly all of its memory), or whose driver
+- a graphics card with less than 512 MiB to fill (for example a game holds nearly all of its memory), or whose driver
   gives fewer parts than that: the run does not start (exit 12) - a smaller fill can sit in the GPU's own cache
-  (64 to 128 MB on current cards), so the memory chips would not be checked (3.0).
+  (64 to 128 MB on current cards), so the memory chips would not be checked (3.0);
+- a graphics card with 512 MiB to 1 GiB to fill: it runs, but only part of the video memory is tested - the JSON has
+  `"partial_fill":true` (also per device, with its `fill_mb`), the report and the history line say how much, and
+  `gpu-burn: note - only part of the video memory was tested: ...` is printed (3.0).
 
 The first fill is one GPU submission per part, so no single piece of work holds the desktop up. Then, in pieces of
 about 20 ms, each part is read back - **every value is compared with what was written there the pass before** - and
