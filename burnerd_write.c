@@ -799,24 +799,8 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     }
     lact = bc_lact_running(ctx->root);
     if (bp_make(&before, &gt.limits, &want, lact, &plan, &code, msg, sizeof msg)) { bd_error(o, code, msg); goto out; }
-    /* RTM review M30 / L46: a power-limit change with no commit of SRS's is refused while the table holds a value outside
-       SRS's limits, as every commit is (bp_make checks that only for plans that commit) */
-    if (plan.n && !plan.commit && !want.reset) {
-        bp_plan none;
-        int k = 0;
-        char bad[600];
-        memset(&none, 0, sizeof none);
-        none.want_vo = none.want_sclk = none.want_mclk = none.want_power_w = BC_NONE;
-        if (bp_carried(&before, &gt.limits, &none, 0, &k, NULL, bad, sizeof bad)) {
-            snprintf(msg, sizeof msg, "the card's OverDrive table shows a value outside SRS's limits: %s. On some kernels a power-limit write "
-                     "may also send the driver's staged (not yet committed) values to the card (Linux 7.4 does not; other kernels were not "
-                     "checked), and SRS cannot tell a staged value from one the card already runs, so it does not change the power limit "
-                     "while such a value is there. Commit or reset that value in the program that set it (LACT, for example), or use Go back "
-                     "to factory settings, first. Nothing was changed", bad);
-            bd_error(o, "foreign-value", msg);
-            goto out;
-        }
-    }
+    /* (RTM review M30 / L46: a power-limit change alone while the table shows a value outside SRS's limits is refused by bp_make
+       itself - foreign-value - and checked again right before the power write in run_plan) */
     /* the start-up profile's guard: SRS changes a card in this boot, noted before the first write (and before a return
        spends its one attempt). While a start-up profile is on and the note cannot be written, an unclean shutdown after
        this change would not be seen, so nothing is written - except "back to factory settings", which must always work */

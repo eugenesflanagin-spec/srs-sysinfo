@@ -241,6 +241,24 @@ int bp_make(const bc_card *g, const bp_limits *L, const bp_want *w, int lact_run
                    "a commit. Set that value inside the limits in the same request, or put the card back to factory settings (another "
                    "program, LACT for example, may have set it); while it is there a power-limit change is refused too", bad);
         }
+    } else if (p->n && !w->rewrite) {
+        /* RTM review M30 / L46 (the owner's decision of 2026-11-28): a power limit alone is refused too while the table shows
+           a value outside SRS's limits - on some kernels a power-limit write may send the staged table. Here, so that every
+           planner (the service, "burner plan", the window's and the profiles' pre-checks) says the same; not for the
+           service's own write-backs (rewrite: power_back, bp_restore) */
+        bp_plan none;
+        int k = 0;
+        char bad[600];
+        memset(&none, 0, sizeof none);
+        none.want_vo = none.want_sclk = none.want_mclk = none.want_power_w = BC_NONE;
+        if (bp_carried(g, L, &none, 0, &k, NULL, bad, sizeof bad)) {
+            p->n = p->nc = 0;
+            REFUSE("foreign-value", "the card's OverDrive table shows a value outside SRS's limits: %s. On some kernels a power-limit write may also send the "
+                   "driver's staged (not yet committed) values to the card (Linux 7.4 does not; other kernels were not checked), and SRS "
+                   "cannot tell a value another program only staged from one the card already runs, so it does not change the power limit "
+                   "while such a value is there. Bring that value inside SRS's limits in the program that set it (LACT, for example), or "
+                   "reset it there, or use Go back to factory settings, first. Nothing was changed", bad);
+        }
     }
     if (!p->n) snprintf(p->note, sizeof p->note, "the card already has this power limit; nothing is written");
     else if (p->want_power_w != BC_NONE && g->cap_default_w != BC_NONE && p->want_power_w > g->cap_default_w)

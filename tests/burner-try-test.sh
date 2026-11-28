@@ -800,7 +800,10 @@ dialog-press Apply 300 W
 dialog-press Close
 quit
 EOF
+    # (RTM review M30: a power limit alone is refused while -121 mV is in the table, so this case runs with -60 mV there)
+    sed -i 's/^-121mV$/-60mV/' "$D0/pp_od_clk_voltage"
     gui lact2
+    sed -i 's/^-60mV$/-121mV/' "$D0/pp_od_clk_voltage"
     sect "$TMP/gui-lact2.log" 4 >"$TMP/l6"
     has "$TMP/l6" "tick: _Test anyway (this change only; LACT puts its own values back) [x]" "allowed: Test anyway, ticked by hand"
     sent 'd["power_limit_w"] == 300 and d["override_lact"] is True and "above_factory_power" not in d' "the request carries override_lact (and no above_factory_power: 300 W is below factory)"

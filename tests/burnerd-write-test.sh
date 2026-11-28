@@ -622,6 +622,10 @@ if [ -n "$CLI" ]; then
     w gpu_apply_clock_offsets '"sclk_offset_mhz":200'
     [ $rc = 1 ] && js "$TMP/plan.json" "d['refused']['code'] == 'foreign-value' and '-121 mV' in d['refused']['error']" && js "$TMP/a.json" "d['code'] == 'foreign-value'" \
         && ok "LACT's -121 mV in the table: the plan says foreign-value for a clock-only change (exit 1), and the service refuses it too" || { bad "plan foreign-value: exit $rc"; cat "$TMP/plan.json"; }
+    SRS_BURNERD_SOCKET=$SOCK "$CLI" burner plan --pci 0000:03:00.0 --power-limit 250 --json >"$TMP/plan.json" 2>&1; rc=$?
+    w gpu_apply_power_limit '"power_limit_w":250'
+    [ $rc = 1 ] && js "$TMP/plan.json" "d['refused']['code'] == 'foreign-value' and 'power-limit write may also send' in d['refused']['error']" && js "$TMP/a.json" "d['code'] == 'foreign-value'" \
+        && ok "RTM review M30: the plan says foreign-value for a power limit alone too (exit 1), as the service does" || { bad "plan M30: exit $rc"; cat "$TMP/plan.json"; }
     fixture -50
     SRS_BURNERD_SOCKET=$SOCK "$CLI" burner plan --pci 0000:03:00.0 --sclk-offset 200 --json >"$TMP/plan.json" 2>&1; rc=$?
     [ $rc = 0 ] && js "$TMP/plan.json" "d['also_committed'] == {'voltage_offset_mv': -50, 'mclk_max_mhz': 1375, 'mclk_min_mhz': 1375}" \

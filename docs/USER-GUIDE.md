@@ -4411,7 +4411,7 @@ count.
 *Good to know.*
 
 - **Go back to how it was and the tuning session's automatic return do not change the fan** - with one exception: on
-  a card marked `fan-staged` (a fan curve change of SRS's that did not finish), the automatic return first puts the
+  a card marked `fan-staged` (a fan change of SRS's that did not finish), the automatic return first puts the
   card's own automatic fan back, because it could not commit anything otherwise. *Go back to factory settings*
   puts the card's own fan settings back too. Profiles, the start-up profile and Save for LACT carry no fan settings.
 - The driver shows the curve's points, but **not whether the card's firmware runs that curve or its own automatic

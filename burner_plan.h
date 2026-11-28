@@ -34,8 +34,8 @@
  * the plan is refused ("foreign-value") and the service checks again right before its commit (bp_carried). While
  * such a value sits in the table (the owner's card: LACT's -121 mV, below the -110 mV floor), every OverDrive change
  * that does not set it is refused; so is a power limit alone (RTM review M30 / L46, the owner's decision of 2026-11-28:
- * on some kernels a power-limit write may send the staged table too; checked in burnerd_write.c, not here, so the
- * service's own power write-backs are not blocked). The memory clock's lowest
+ * on some kernels a power-limit write may send the staged table too; not for the service's own write-backs, which
+ * set "rewrite"). The memory clock's lowest
  * value ("0:") is read too: amdgpu assigns a highest memory clock BEFORE it refuses one below the lowest, so the
  * refused value would stay in its staged table; the planner refuses it first. The OverDrive fan settings
  * (gpu_od/fan_ctrl) are in the same table and the commit sends them too; this planner never sets them (only the fan

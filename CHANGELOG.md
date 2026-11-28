@@ -1320,6 +1320,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     settings are read again right before the power-limit write; *Go back to factory settings* and the service's own
     write-back of a power limit are not affected; a tuning session's automatic return that only puts a power limit
     back puts the card's own fan back first on a `fan-staged` card, as it did above factory.
+    `burner plan`, the window's check before sending and the profile checks say the same as the service (the rule
+    lives in the planner; the service's own write-backs of a power limit are exempt).
   - GPU Top (the window, `gpu-top` and the performance monitor) loads NVIDIA's library (`libnvidia-ml.so.1`) only
     for an NVIDIA card on NVIDIA's own driver, as SRS's GPU service does; before, any card with NVIDIA's PCI vendor
     id was enough, so an NVIDIA card on `nouveau` or passed to a virtual machine (`vfio-pci`) loaded it - on a PC
