@@ -341,7 +341,7 @@ int main(int argc, char **argv)
             cb_ticks = 0; g_cb = cb_swap; g_ud = ud;
             t0 = mono();
             rc = go(10, 0, 0, &res);
-            CHECK(rc == -2 && res.end == GBE_TEMP && strstr(d->note, "edge temperature could not be read 4 times in a row") && mono() - t0 < 4,
+            CHECK(rc == -2 && res.end == GBE_TEMP && strstr(d->note, "a temperature sensor stopped answering (the GPU was not reported too hot): its edge temperature could not be read 4 times in a row") && mono() - t0 < 4,
                   "the edge sensor fails every read from the 2nd tick on: ended (GBE_TEMP) after %.1f s: %s", mono() - t0, d->note);
             /* the sensor stops answering because the GPU was lost (a reset): the device's own answer, 2 s in, replaces the
                sensor stop - a reset must not read as a temperature stop (exit 15, "not a verdict") */

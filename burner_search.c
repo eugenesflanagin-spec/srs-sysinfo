@@ -442,9 +442,11 @@ void bs_judge(const bs_step_in *in, bs_step_out *o)
     }
     /* 3.0 phase 9 triple check: the memory error counters could not be compared (after every finding above) */
     if (in->mem_unclear) { out_set(o, BSV_NOVERDICT, "memory-counters-unclear", "SRS cannot tell whether the memory found errors during the step: %s", in->mem_unclear); return; }
-    if (ex == 15) {
-        out_set(o, BSV_NOVERDICT, "temperature-limit", "the card reached the temperature limit (%s): a cooling limit, not a stability verdict",
-                reason[0] ? reason : "no details");
+    if (ex == 15) {   /* (3.0 RTM L54: also a temperature sensor that stopped answering - its reason says so) */
+        if (strstr(reason, "temperature sensor stopped answering"))
+            out_set(o, BSV_NOVERDICT, "temperature-limit", "the test ended because %s: not a stability verdict", reason);
+        else out_set(o, BSV_NOVERDICT, "temperature-limit", "the card reached the temperature limit (%s): a cooling limit, not a stability verdict",
+                     reason[0] ? reason : "no details");
         return;
     }
     if (ex == 12) { out_set(o, BSV_NOVERDICT, "not-started", "the test could not start: %s", reason[0] ? reason : "(no details)"); return; }

@@ -867,8 +867,8 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
                 /* 3.0 RTM L54: a sensor that worked and then fails every read: the limit cannot work any more, so the run ends
                    (a failed read gave -1, below every limit, and the run went on unwatched) */
                 char m[240];
-                snprintf(m, sizeof m, "the GPU's %s temperature could not be read %d times in a row (it could be read before); ended, "
-                         "since the temperature limit cannot work without it", gpu_hw_lost(k->hw, c.load == GPUBURN_LOAD_VRAM), HW_LOST_READS);
+                snprintf(m, sizeof m, "a temperature sensor stopped answering (the GPU was not reported too hot): its %s temperature could not "
+                         "be read %d times in a row; ended, since the temperature limit cannot work without it", gpu_hw_lost(k->hw, c.load == GPUBURN_LOAD_VRAM), HW_LOST_READS);
                 w_note(k, GBS_ABORTED, "%s", m);
                 abort_run_sensor(run, m);
             }

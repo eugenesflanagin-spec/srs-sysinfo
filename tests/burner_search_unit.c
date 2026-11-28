@@ -243,6 +243,11 @@ int main(void)
         in.json = "{\"tool\":\"srs gpu-burn\",\"result\":\"ended-early\",\"exit\":15,\"end\":\"temperature-limit\",\"reason\":\"the GPU's hotspot (junction) temperature reached 95 C (limit 95 C)\"}";
         bs_judge(&in, &o);
         CHECK(o.verdict == BSV_NOVERDICT && strstr(o.detail, "hotspot (junction)"), "the temperature limit says which temperature (hotspot / junction)");
+        memset(&in, 0, sizeof in); in.exit_code = 15;   /* 3.0 RTM L54: exit 15 for a sensor that stopped answering */
+        in.json = "{\"tool\":\"srs gpu-burn\",\"result\":\"ended-early\",\"exit\":15,\"end\":\"temperature-limit\",\"reason\":\"a temperature sensor stopped answering (the GPU was not reported too hot): its edge temperature could not be read 4 times in a row\"}";
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_NOVERDICT && strstr(o.detail, "a temperature sensor stopped answering") && !strstr(o.detail, "reached the temperature limit"),
+              "exit 15 for a lost sensor: no verdict, and it does not say \"reached the temperature limit\"");
         CHECK(!strcmp(bs_failure_words("other-card-reset"), "a GPU reset of another card (no verdict)") && strstr(bs_failure_words("service-gone"), "stopped running"),
               "the new failure words have labels");
         memset(&in, 0, sizeof in); in.exit_code = 0; in.json = J("pass", 0, "completed", 0);
