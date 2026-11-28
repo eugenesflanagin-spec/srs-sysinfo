@@ -452,7 +452,7 @@ static int read_count(gb_ctx *c, long *wrong)
     if ((rc = begin(c))) return rc;
     gvk_copy(&c->g, &c->cnt, &c->cntrb, 64);
     if ((rc = shot(c, &s))) return rc;
-    *wrong += ((const uint32_t *)c->cntrb.map)[0];
+    *wrong += gb_vram_count(((const uint32_t *)c->cntrb.map)[0], ((const uint32_t *)c->cntrb.map)[1]);   /* [1]: the carry (vram_pat; 0 for cmp) */
     return GBP_OK;
 }
 

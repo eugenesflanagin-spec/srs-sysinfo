@@ -6,6 +6,7 @@
 #ifndef GPUBURN_VRAM_H
 #define GPUBURN_VRAM_H
 
+#include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -53,6 +54,14 @@ static inline double gb_vram_fill_bytes(int discrete, int have_free, double free
     w = (double)((unsigned long long)(w / 16384.0)) * 16384.0;
     if (w < 16384.0) { *why = "the driver reports no video memory to fill"; return 0; }
     return w;
+}
+
+/* the wrong-value count of one submission from the shader's two counter words: cnt[0] and the carry of its overflow,
+   cnt[1] (3.0 RTM L58: one word wrapped when a piece read back about 2^32 wrong words). Saturates where long is 32 bits */
+static inline long gb_vram_count(uint32_t lo, uint32_t hi)
+{
+    unsigned long long v = ((unsigned long long)hi << 32) | lo;
+    return v > (unsigned long long)LONG_MAX ? LONG_MAX : (long)v;
 }
 
 #endif

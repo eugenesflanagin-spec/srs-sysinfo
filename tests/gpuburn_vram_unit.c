@@ -405,7 +405,8 @@ int main(int argc, char **argv)
         static const char *const want[] = {
             "if (mode == 0u) return w * 2654435761u + seed;", "if (mode == 1u) return ~(w * 2654435761u + seed);",
             "if (mode == 2u) return ((w ^ (seed >> 31)) & 1u) != 0u ? 0xAAAAAAAAu : 0x55555555u;", "return 1u << ((w + (seed >> 27)) & 31u);",
-            "if (pc.check != 2u) m[i] = pat4(w, pc.seed1, pc.mode1);" };
+            "if (pc.check != 2u) m[i] = pat4(w, pc.seed1, pc.mode1);",
+            "if (prev + bad < prev) atomicAdd(cnt[1], 1u);" };
         char p[600], *t = NULL, *h = NULL;
         size_t n = 0;
         FILE *f;
@@ -414,10 +415,16 @@ int main(int argc, char **argv)
         if ((f = fopen(p, "r"))) { t = calloc(1, 65536); n = fread(t, 1, 65535, f); fclose(f); }
         snprintf(p, sizeof p, "%s/gpuburn_vram.h", src);
         if ((f = fopen(p, "r"))) { h = calloc(1, 65536); if (fread(h, 1, 65535, f) == 0) ok = 0; fclose(f); }
-        for (i = 0; t && h && i < 5; i++) if (!strstr(t, want[i]) || (i < 4 && !strstr(h, want[i]))) { ok = 0; printf("        not in both: %s\n", want[i]); }
-        CHECK(t && h && n && ok, "shaders/gpu/vram_pat.comp and gpuburn_vram.h have the same four pattern lines; the shader writes nothing with check 2");
+        for (i = 0; t && h && i < 6; i++) if (!strstr(t, want[i]) || (i < 4 && !strstr(h, want[i]))) { ok = 0; printf("        not in both: %s\n", want[i]); }
+        CHECK(t && h && n && ok, "shaders/gpu/vram_pat.comp and gpuburn_vram.h have the same four pattern lines; the shader writes nothing with check 2; "
+              "it carries the counter's overflow into cnt[1] (3.0 RTM L58)");
         free(t); free(h);
     }
+
+    puts("== the wrong-value count of one submission (gb_vram_count, 3.0 RTM L58)");
+    CHECK(gb_vram_count(5, 0) == 5 && gb_vram_count(0xFFFFFFFFu, 0) == 4294967295L, "one word: as it is (4294967295 stays 4294967295)");
+    CHECK(gb_vram_count(0, 1) == (sizeof(long) >= 8 ? 4294967296L : LONG_MAX) && gb_vram_count(3, 2) > 0,
+          "a wrapped count with its carry: 2^32 (not 0, which read as no wrong value)");
 
     puts("== the fill size (gb_vram_fill_bytes)");
     {

@@ -2,7 +2,7 @@
 // Every 32-bit word w (counted over the whole fill: pc.base is the part's first word) holds pat(w, seed, mode), a
 // pattern that changes from pass to pass: an address hash, its inverse, a checkerboard, a walking one. With pc.check
 // = 1 every word is first compared with the pattern the pass before wrote (pc.seed0 / pc.mode0) and each word that
-// differs is counted in cnt[0]; then the new pattern (pc.seed1 / pc.mode1) is written. With pc.check = 0 the words are
+// differs is counted in cnt[0] (its carry in cnt[1]); then the new pattern (pc.seed1 / pc.mode1) is written. With pc.check = 0 the words are
 // only written (the first fill); with pc.check = 2 they are only compared (the closing check before the bandwidth probe:
 // the last pattern of every part is read back too). The host keeps the seeds and modes, so every value read back is
 // checked. pat() is the same function as gb_vram_pat() in gpuburn_vram.h (tests/gpuburn_vram_unit.c compares them): the
@@ -38,5 +38,8 @@ void main()
         }
         if (pc.check != 2u) m[i] = pat4(w, pc.seed1, pc.mode1);
     }
-    if (bad != 0u) atomicAdd(cnt[0], bad);
+    if (bad != 0u) {   // cnt[1] carries the overflow of cnt[0] (3.0 RTM L58: a piece can check about 2^32 words)
+        uint prev = atomicAdd(cnt[0], bad);
+        if (prev + bad < prev) atomicAdd(cnt[1], 1u);
+    }
 }
