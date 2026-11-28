@@ -247,6 +247,13 @@ static int vram_fail(worker *w, gb_ctx *ctx, int rc, const char *what)
     char why[240];
     snprintf(why, sizeof why, "%s%s%s", what, what[0] ? ": " : "", rc == GBP_UNSUPPORTED && !w->ops->error(ctx)[0] ? "this back end has no VRAM pattern load" : w->ops->error(ctx));
     w_note(w, GBS_ABORTED, "%s", why);
+    if (!what[0] && w->many && rc != GBP_HUNG && rc != GBP_LOST) {   /* All GPUs: a fill this device cannot get marks it, the others go on
+                                                                        (3.0 RTM L56: it ended the whole run as not started) */
+        pthread_mutex_lock(&w->mu);
+        w->d.not_started = 1;
+        pthread_mutex_unlock(&w->mu);
+        return rc;
+    }
     abort_run(w->run, rc == GBP_HUNG || rc == GBP_LOST ? rc_end(rc) : rc == GBP_UNSUPPORTED || !what[0] ? GBE_NOTSTARTED : GBE_RUNTIME, why);
     return rc;
 }

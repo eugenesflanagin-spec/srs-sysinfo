@@ -2899,7 +2899,7 @@ If a GPU driver call never comes back at all (a hung driver), SRS waits 15 secon
 then ends the run with "the GPU driver did not come back" and leaves the GPU alone; restart SRS
 (or the PC) before the next GPU test; until then the next GPU test, and CPU Burnin, say so ("a GPU
 call did not return earlier; restart SRS"). With **All GPUs**, a card that cannot start (for example
-it cannot do FP64) is marked **COULD NOT START** in the table and the others go on; the verdict
+it cannot do FP64, or with the VRAM pattern load it has no free video memory to fill) is marked **COULD NOT START** in the table and the others go on; the verdict
 (PASS / FAIL) comes from the cards that ran, with a note saying how many could not start (if none
 could start, the run says that); a bigger matrix that does not fit in a small card's
 memory just keeps the size that worked. **Wrong results always win (3.0):** a card that got a wrong result

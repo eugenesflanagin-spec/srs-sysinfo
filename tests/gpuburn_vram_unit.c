@@ -69,6 +69,7 @@ static struct {
     int vram_calls, closing_calls;
     int delay_dev;                /* 3.0 RTM M11: this device's first piece takes delay_ms of wall time (a piece still in */
     double delay_ms;              /* flight when another device ends the run) */
+    int refuse_dev;               /* 3.0 RTM L56: this device's fill is refused (prep: GBP_UNSUPPORTED, as no free memory); -2 = all */
 } F;
 struct gb_ctx {
     int dev, kind;
@@ -103,6 +104,7 @@ static int f_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double *
     (void)prec; (void)variant; (void)n;
     f_release(c);
     c->kind = kind;
+    if (kind == GK_VRAM && (F.refuse_dev == -2 || c->dev == F.refuse_dev)) return GBP_UNSUPPORTED;
     if (kind == GK_VRAM) {
         for (i = 0; i < F.parts; i++) {
             c->m[i] = malloc(F.words * 4);
@@ -158,7 +160,7 @@ static void reset(int parts, double part_ms)
 {
     memset(&F, 0, sizeof F);
     F.parts = parts; F.ndev = 1; F.words = 2048; F.part_ms = part_ms;
-    F.inj_dev = F.inj_part = -1; F.probe_maxreps = 256; F.delay_dev = -1;
+    F.inj_dev = F.inj_part = -1; F.probe_maxreps = 256; F.delay_dev = -1; F.refuse_dev = -1;
 }
 /* a made-up hwmon for the fake device at pci under root: edge and memory temperatures in millidegrees (-1 = no file) */
 static int mk_hwmon(const char *root, const char *pci, long edge, long mem)
@@ -286,6 +288,17 @@ int main(int argc, char **argv)
     rc = go(4, 0, 1, &res);
     CHECK(rc == 2 && res.end == GBE_ERRORS && res.snap.ndev == 2 && res.snap.dev[1].state == GBS_FAILED && res.snap.dev[1].errors == 1,
           "device 1 FAILED with 1 wrong value; the run's result is FAIL (device 0: state %d)", res.snap.dev[0].state);
+
+    puts("== All GPUs: a fill one device cannot get marks only that device (3.0 RTM L56)");
+    reset(8, 0.5);
+    F.ndev = 2; F.refuse_dev = 1;
+    rc = go(2, 0, 1, &res);
+    CHECK(rc == 0 && res.snap.dev[1].not_started && !res.snap.dev[0].not_started && res.snap.dev[0].state == GBS_DONE && res.snap.dev[0].bw > 0,
+          "device 1 refused its fill: COULD NOT START; device 0 ran to the end and PASSED (rc %d, device 0 state %d)", rc, res.snap.dev[0].state);
+    reset(8, 0.5);
+    F.ndev = 2; F.refuse_dev = -2;
+    rc = go(2, 0, 1, &res);
+    CHECK(rc == -2 && res.end == GBE_NOTSTARTED && res.snap.dev[0].not_started && res.snap.dev[1].not_started, "both refused: not started (rc %d, end %d)", rc, res.end);
 
     puts("== wrong values always win (3.0 RTM M11)");
     {
