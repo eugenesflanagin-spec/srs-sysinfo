@@ -15,6 +15,20 @@ Files: debian/*
 Copyright: 2026 Eugene Flanagin <eflanagin@pm.me>
 License: GPL-3+
 
+Files: srs_burnerd.c burnerd_req.c burnerd_api.c
+Copyright: jpietek and the PenguinBurner contributors (PenguinBurner, https://github.com/jpietek/PenguinBurner);
+ 2026 Eugene Flanagin <eflanagin@pm.me> (Tux Burner, https://github.com/eugenesflanagin-spec/tux-burner, and the C port)
+License: GPL-3+
+Comment: These three files of SRS's GPU service are ported to C from Tux Burner's service tux-burnerd
+ (burnerd/src/server.rs, api.rs and gpu_rpc.rs), which Tux Burner took over from PenguinBurner 0.8.3's
+ daemon, so they are a derived work of PenguinBurner too; their headers say so and CREDITS.md lists the
+ changes. PenguinBurner's own packaging (its debian/copyright "Files: *", PKGBUILD, RPM spec, AppStream
+ metainfo and pyproject.toml) names GPL-3.0-or-later for the whole project, the daemon included; only its
+ daemon's burnerd/Cargo.toml says GPL-3.0-only (see CREDITS.md). The other files of the service
+ (burnerd_write.c, burner_plan.c, burnerd_session.c, burnerd_boot.c, burnerd_nvidia.c and the search
+ runner) follow parts that Tux Burner added itself and that PenguinBurner 0.8.3 does not have, or facts
+ only, and are under "Files: *".
+
 Files: gpu_top.c gpu_top.h gpu_top_amd.c gpu_top_nvml.c gpu_top_gui.c gpu_top_gui.h gpu_top_int.h gpu_top_metrics.inc
 Copyright: 2023 Umio Yasuno (amdgpu_top, libdrm_amdgpu_sys);
  2026 Eugene Flanagin <eflanagin@pm.me> (the C reimplementation)
