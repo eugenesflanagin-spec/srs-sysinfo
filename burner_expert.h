@@ -71,6 +71,10 @@ int  be_fw_decode(const char *text, char *raw, size_t rn, char *ver, size_t vn);
 void be_fw_name(const int ip[3], unsigned device, unsigned revision, char *out, size_t n);
 /* is a hwmon label one of a voltage regulator's (contains "VRM", any case)? 1 = yes */
 int  be_label_vrm(const char *label);
+/* RTM review L45: is a hwmon chip that is not left alone a device OTHER than the motherboard - on USB (its resolved
+   device path has a USB bus folder, "/usbN/") or a power supply's driver by name ("corsairpsu")? 1 = yes. A power supply
+   labels its own regulator's temperature "vrm temp": not the board's VRM. From the path and the name only (no file read) */
+int  be_sensor_elsewhere(const char *devpath, const char *chip);
 /* a file's change date -> "YYYY-MM-DD" (UTC), and where it lies against linux-firmware's change of smu_14_0_3.bin (commit
    b8ee4087, 2025-11-19; undone and put back on 2025-12-01): BE_FW_AFTER = on or after 2025-12-01, BE_FW_BEFORE = before
    2025-11-19, BE_FW_WINDOW = in between (its date cannot tell), BE_FW_NODATE = a date no such file can have (before 2025,
@@ -122,6 +126,7 @@ typedef struct {
     char kind[8];                 /* "temp", "fan", "in", "curr", "power" */
     double value;                 /* in the unit below; the sensor's own reading */
     const char *unit;             /* "C", "RPM", "V", "A", "W" */
+    int elsewhere;                /* RTM review L45: another device's (USB, a power supply), not the motherboard's */
 } be_sensor;
 typedef struct {                  /* a hwmon chip on an I2C bus or on a graphics card: NOTHING of it is read */
     char hwmon[16];               /* "hwmon9" */

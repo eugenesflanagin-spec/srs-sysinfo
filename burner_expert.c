@@ -249,6 +249,23 @@ int be_label_vrm(const char *label)
     return 0;
 }
 
+int be_sensor_elsewhere(const char *devpath, const char *chip)
+{
+    static const char *const psu[] = { "corsairpsu", NULL };   /* mainline corsair-psu (USB HID): temp1 "vrm temp" */
+    const char *p = devpath;
+    int i;
+    for (i = 0; chip && psu[i]; i++) if (!strcmp(chip, psu[i])) return 1;
+    while (p && (p = strstr(p, "/usb"))) {
+        const char *q = p + 4;
+        if (isdigit((unsigned char)*q)) {
+            while (isdigit((unsigned char)*q)) q++;
+            if (*q == '/') return 1;
+        }
+        p += 4;
+    }
+    return 0;
+}
+
 /* days since 1970-01-01 of a civil date (proleptic Gregorian) */
 static long long days_civil(int y, int m, int d)
 {
@@ -494,7 +511,7 @@ static int metrics_of(const char *root, const char *card, gt_metrics *m, unsigne
 static int sens_cmp(const void *a, const void *b)
 {
     const be_sensor *x = a, *y = b;
-    int r = strcmp(x->chip, y->chip);
+    int r = x->elsewhere != y->elsewhere ? x->elsewhere - y->elsewhere : strcmp(x->chip, y->chip);   /* the board's first */
     if (!r) r = strcmp(x->kind, y->kind);
     return r ? r : strcmp(x->label, y->label);
 }
@@ -502,18 +519,19 @@ static int sens_cmp(const void *a, const void *b)
 /* is the hwmon chip at path (its folder, resolved) on an I2C bus or part of a graphics card? Then NOTHING inside its folder
    is read - a reading would make its driver talk over that bus (an I2C or PMBus driver may even write the chip's page
    register): only the folder names and its driver's name (the "driver" link) are noted. 1 = left alone */
-static int chip_alone(const char *root, const char *rroot, const be_vrm *v, const char *hw, be_skip *sk)
+static int chip_alone(const char *root, const char *rroot, const be_vrm *v, const char *hw, be_skip *sk, char *where, size_t wn)
 {
     char p[700], rp[PATH_MAX], cp[PATH_MAX], drv[PATH_MAX], ad[48] = "";
     const char *rel;
     size_t rl = strlen(rroot);
     int i, why = 0;
     ssize_t n;
+    if (wn) where[0] = 0;
+    memset(sk, 0, sizeof *sk);   /* (RTM review M8: first - every "left alone" return below leaves it empty or filled, never unset) */
     snprintf(p, sizeof p, "%s/sys/class/hwmon/%s", root, hw);
-    if (!realpath(p, rp)) return 1;   /* cannot tell where it is: leave it alone */
+    if (!realpath(p, rp)) return 1;   /* cannot tell where it is (gone since the folder was listed, a dangling link): leave it alone, not listed */
     rel = rl && !strncmp(rp, rroot, rl) ? rp + rl : rp;
     if (be_i2c_path(rel, ad, sizeof ad)) why = 1;
-    memset(sk, 0, sizeof *sk);
     for (i = 0; !why && i < v->ncards; i++) {
         size_t l;
         snprintf(p, sizeof p, "%s/sys/class/drm/%s/device", root, v->c[i].card);
@@ -524,7 +542,7 @@ static int chip_alone(const char *root, const char *rroot, const be_vrm *v, cons
             why = 2;
         }
     }
-    if (!why) return 0;
+    if (!why) { snprintf(where, wn, "%s", rel); return 0; }   /* (where it sits, for L45: the board's or another device's) */
     snprintf(sk->hwmon, sizeof sk->hwmon, "%s", hw);
     snprintf(sk->adapter, sizeof sk->adapter, "%s", ad);
     sk->why = why;
@@ -547,7 +565,7 @@ static void vrm_sensors(const char *root, be_vrm *v)
 {
     static const struct { const char *kind, *unit; double div; } K[] = {
         { "temp", "C", 1000 }, { "fan", "RPM", 1 }, { "in", "V", 1000 }, { "curr", "A", 1000 }, { "power", "W", 1000000 } };
-    char dir[300], p[700], chip[40], lb[64], rroot[PATH_MAX] = "";
+    char dir[300], p[700], chip[40], lb[64], rroot[PATH_MAX] = "", where[PATH_MAX];
     DIR *d, *h;
     struct dirent *e, *f;
     snprintf(dir, sizeof dir, "%s/sys/class/hwmon", root);
@@ -556,8 +574,8 @@ static void vrm_sensors(const char *root, be_vrm *v)
     while ((e = readdir(d)) && v->nsens < BE_MAXSENS) {
         if (strncmp(e->d_name, "hwmon", 5) || strlen(e->d_name) > 12) continue;
         {   /* 3.0 phase 12 triple check: an I2C-attached chip (or one on a graphics card) first, before any of its files */
-            be_skip sk;
-            if (chip_alone(root, rroot, v, e->d_name, &sk)) {
+            be_skip sk = { 0 };
+            if (chip_alone(root, rroot, v, e->d_name, &sk, where, sizeof where)) {
                 if (sk.hwmon[0] && v->nskip < BE_MAXSENS) v->skip[v->nskip++] = sk;
                 continue;
             }
@@ -590,12 +608,13 @@ static void vrm_sensors(const char *root, be_vrm *v)
                 snprintf(s->kind, sizeof s->kind, "%s", K[k].kind);
                 s->value = (double)val / K[k].div;
                 s->unit = K[k].unit;
+                s->elsewhere = be_sensor_elsewhere(where, chip);
             }
         }
         closedir(h);
     }
     closedir(d);
-    qsort(v->s, (size_t)v->nsens, sizeof v->s[0], sens_cmp);   /* a stable order: chip, kind, label */
+    qsort(v->s, (size_t)v->nsens, sizeof v->s[0], sens_cmp);   /* a stable order: the board's, then other devices'; chip, kind, label */
     {   /* and the chips left alone, by folder number */
         int a, b;
         for (a = 1; a < v->nskip; a++)
@@ -958,7 +977,8 @@ void be_vrm_json(FILE *f, const be_vrm *v, int expert_on)
     for (i = 0; i < v->nsens; i++) {
         fprintf(f, "%s{\"chip\":", i ? "," : ""); js(f, v->s[i].chip);
         fputs(",\"label\":", f); js(f, v->s[i].label);
-        fprintf(f, ",\"kind\":\"%s\",\"value\":%.3f,\"unit\":\"%s\"}", v->s[i].kind, v->s[i].value, v->s[i].unit);
+        fprintf(f, ",\"kind\":\"%s\",\"value\":%.3f,\"unit\":\"%s\",\"on_board\":%s}", v->s[i].kind, v->s[i].value, v->s[i].unit,
+                v->s[i].elsewhere ? "false" : "true");   /* (RTM review L45: false = another device's, a USB device or a power supply) */
     }
     fputs("],\"not_read\":[", f);   /* chips on an I2C bus or on a graphics card: nothing of them is read */
     for (i = 0; i < v->nskip; i++) {
