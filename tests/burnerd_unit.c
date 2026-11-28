@@ -154,7 +154,7 @@ static void plan_tests(void)
         char m[900], t[300];
         checks++;
         if (!bp_make(&g, &L, W(w.has_sclk = 1, w.sclk_off_mhz = 200), 0, &p, &c, m, sizeof m) || !strstr(m, "voltage offset -121 mV") ||
-            !strstr(m, "below SRS's undervolt floor of -110 mV") || !strstr(m, "does not commit") || !strstr(m, "power limit alone still works") || p.n) {
+            !strstr(m, "below SRS's undervolt floor of -110 mV") || !strstr(m, "does not commit") || !strstr(m, "a power-limit change is refused too") || p.n) {
             printf("  FAIL  the foreign-value refusal names the value and the rule: %s\n", m); fails++;
         }
         g.vo_mv = -50;
