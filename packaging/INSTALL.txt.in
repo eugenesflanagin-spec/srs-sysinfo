@@ -59,12 +59,18 @@ Install system-wide (recommended: /usr/local)
   --setup also writes a drop-in for the unit, /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf: the
   NVIDIA device files, and the capability CAP_SYS_ADMIN only once the agreement is accepted (man 8 srs-burnerd,
   NVIDIA). --remove deletes it.
+  The service's own messages always name /usr/lib/srs/srs-burnerd (the path the packages use), for example
+  "To switch it off again: pkexec /usr/lib/srs/srs-burnerd --remove". Installed as above, type
+  /usr/local/lib/srs/srs-burnerd instead.
 
 Uninstall: if you set up the GPU service, first run
     pkexec /usr/local/lib/srs/srs-burnerd --remove
   (switches it off and deletes its settings, the start-up profile and the NVIDIA drop-in). A tarball has no
   remove hook, so if you skipped that step delete /etc/srs-burner and
   /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf by hand, then: sudo systemctl daemon-reload.
+  Either way two things stay until you delete them: a limits file in /etc/srs-burner (if you set one with
+  --set-limit) and the service's notes in /var/lib/srs-burnerd: sudo rm -r /etc/srs-burner /var/lib/srs-burnerd
+  If SRS changed the graphics card since the PC was started, the card keeps those values until the PC restarts.
   Then remove the same files from /usr/local and /etc/systemd/system (see the file list in this tarball).
 
 Licence: SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General

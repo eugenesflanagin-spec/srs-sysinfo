@@ -1,0 +1,14 @@
+#!/bin/sh
+# srs-sysinfo.postrm - "apt purge srs-sysinfo" also deletes what SRS's GPU service (srs-burnerd) left behind: the folder
+# /etc/srs-burner (a limits file an administrator set; the list of allowed users is already gone, see
+# srs-sysinfo.prerm) and its notes in /var/lib/srs-burnerd. A plain "apt remove" keeps both. Tests:
+# tests/package-hooks-test.sh.
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+set -e
+srs_conf=/etc/srs-burner
+srs_state=/var/lib/srs-burnerd
+if [ "$1" = purge ]; then
+  rm -rf "$srs_conf" "$srs_state"
+fi
+#DEBHELPER#
+exit 0

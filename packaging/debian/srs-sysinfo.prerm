@@ -1,18 +1,60 @@
 #!/bin/sh
-# srs-sysinfo.prerm - switch SRS's GPU service (srs-burnerd) off when the package is removed, like the RPM
-# (%systemd_preun) and Arch (srs-sysinfo.install) packages. Installing never switches it on. The list of allowed users,
-# /etc/srs-burner/srs-burnerd.conf, is not a package file and stays (srs-burnerd --remove deletes it). The unit's NVIDIA
-# drop-in (3.0, written by srs-burnerd --setup only on a PC with an NVIDIA card) is SRS's own file and is removed here.
+# srs-sysinfo.prerm - switch SRS's GPU service (srs-burnerd) off when the package is removed (not on an upgrade), like
+# the RPM (%preun) and Arch (srs-sysinfo.install) packages. Installing never switches it on. If the service was set up,
+# it runs "srs-burnerd --remove", which deletes the list of allowed users with the accepted agreement, the start-up
+# profile and the unit's NVIDIA drop-in, and warns about an open tuning session. Before that it says when SRS changed a
+# graphics card in this start of the PC (the card keeps those values until the PC restarts); afterwards what stays (a
+# limits file in /etc/srs-burner, the service's notes in /var/lib/srs-burnerd) and how to delete it. "apt purge"
+# deletes both folders (srs-sysinfo.postrm). Tests: tests/package-hooks-test.sh.
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 set -e
-if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
-  deb-systemd-invoke stop srs-burnerd.socket srs-burnerd.service >/dev/null 2>&1 || true
-  deb-systemd-helper disable srs-burnerd.socket >/dev/null 2>&1 || true
-fi
-if [ "$1" = remove ] && [ -e /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf ]; then
-  rm -f /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf
-  rmdir /etc/systemd/system/srs-burnerd.service.d 2>/dev/null || true
-  [ -d /run/systemd/system ] && systemctl daemon-reload >/dev/null 2>&1 || true
+srs_prog=/usr/lib/srs/srs-burnerd
+srs_conf=/etc/srs-burner
+srs_state=/var/lib/srs-burnerd
+srs_dropin=/etc/systemd/system/srs-burnerd.service.d
+srs_bootid=/proc/sys/kernel/random/boot_id
+srs_systemd=/run/systemd/system
+if [ "$1" = remove ]; then
+  # SRS changed a card since this PC started: its note "tuned" names this start (an open session warns by itself)
+  if [ ! -e "$srs_state/session" ] && [ -r "$srs_bootid" ] && [ -r "$srs_state/tuned" ] &&
+     grep -qx "boot = $(cat "$srs_bootid")" "$srs_state/tuned" 2>/dev/null; then
+    echo "srs-sysinfo: NOTE: SRS changed a graphics card's settings since this PC was started. The card keeps the values"
+    echo "  it has now (for example a kept trial or a start-up profile) until the PC restarts; nothing puts them back once"
+    echo "  SRS is removed. Restart the PC to get the card's factory settings (or LACT's) back."
+  fi
+  if [ -e "$srs_conf/srs-burnerd.conf" ] || [ -e "$srs_state/boot-profile" ] || [ -e "$srs_state/session" ] ||
+     [ -e "$srs_dropin/50-srs-nvidia.conf" ]; then
+    if [ -x "$srs_prog" ]; then
+      echo "srs-sysinfo: SRS's GPU service was set up on this PC. Switching it off and removing its settings (srs-burnerd --remove):"
+      "$srs_prog" --remove || echo "srs-sysinfo: srs-burnerd --remove did not finish (see above); the package removal goes on."
+    fi
+  fi
+  # the same steps without the program, in case it is missing or --remove stopped early
+  if [ -d "$srs_systemd" ]; then
+    deb-systemd-invoke stop srs-burnerd.socket srs-burnerd.service >/dev/null 2>&1 || true
+    deb-systemd-helper disable srs-burnerd.socket >/dev/null 2>&1 || true
+  fi
+  if [ -e "$srs_dropin/50-srs-nvidia.conf" ]; then
+    rm -f "$srs_dropin/50-srs-nvidia.conf"
+    rmdir "$srs_dropin" 2>/dev/null || true
+    echo "srs-sysinfo: the GPU service's NVIDIA drop-in was removed ($srs_dropin/50-srs-nvidia.conf)."
+    if [ -d "$srs_systemd" ]; then systemctl daemon-reload >/dev/null 2>&1 || true; fi
+  fi
+  if [ -e "$srs_conf/srs-burnerd.conf" ]; then
+    rm -f "$srs_conf/srs-burnerd.conf"
+    echo "srs-sysinfo: the GPU service's list of allowed users was removed ($srs_conf/srs-burnerd.conf)."
+  fi
+  rm -f "$srs_state/boot-profile" "$srs_state/tuned" "$srs_state/session" 2>/dev/null || true
+  rmdir "$srs_conf" 2>/dev/null || true
+  if [ -d "$srs_conf" ]; then
+    echo "srs-sysinfo: kept: $srs_conf (a limits file an administrator set with --set-limit). Delete it if you like:"
+    echo "  sudo rm -r $srs_conf   (or: sudo apt purge srs-sysinfo)"
+  fi
+  if [ -d "$srs_state" ] && [ -n "$(ls -A "$srs_state" 2>/dev/null)" ]; then
+    echo "srs-sysinfo: kept: $srs_state (the GPU service's notes: how each card was before SRS's first change in this"
+    echo "  start of the PC, fan notes). Nothing reads them without SRS. Delete them if you like: sudo rm -r $srs_state"
+    echo "  (or: sudo apt purge srs-sysinfo)"
+  fi
 fi
 #DEBHELPER#
 exit 0

@@ -5229,7 +5229,7 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 | `~/.local/share/srs/lact-export/` | Files written by **Save for LACT...**: a LACT profile each, for you to add to LACT yourself. LACT's own file is never written. |
 | `~/.local/share/srs/burner-samples/` | The sample sets kept with **Keep these samples as...** in the SRS Burner tab's chart (3.0): one `NAME.csv` each, new files only. A CSV made with **Export CSV...** goes where you choose. |
 | `~/.config/autostart/srs-burner-startup.desktop` | Only while a **start-up profile** is chosen: asks SRS's GPU service after login to apply it (once per boot). Removed by Stop using at start-up. |
-| `/var/lib/srs-burnerd/boot-profile`, `/var/lib/srs-burnerd/tuned`, `/var/lib/srs-burnerd/fan-staged`, `/var/lib/srs-burnerd/fan-own` | Kept by SRS's GPU service (root's only): the start-up profile, the note that SRS changed a card in this boot (with the clean stop at shutdown) for its unclean-shutdown guard, the cards marked `fan-staged` in this boot, and each card's own fan curve as it showed right after *Fans back to automatic*. `srs-burnerd --remove` deletes the start-up profile and the note; the two fan records stay (they only make SRS more careful) until the folder is deleted. |
+| `/var/lib/srs-burnerd/boot-profile`, `/var/lib/srs-burnerd/tuned`, `/var/lib/srs-burnerd/fan-staged`, `/var/lib/srs-burnerd/fan-own` | Kept by SRS's GPU service (root's only): the start-up profile, the note that SRS changed a card in this boot (with the clean stop at shutdown) for its unclean-shutdown guard, the cards marked `fan-staged` in this boot, and each card's own fan curve as it showed right after *Fans back to automatic*. `srs-burnerd --remove` (also run when the package is removed) deletes the start-up profile and the note; the two fan records stay (they only make SRS more careful) until the folder is deleted ([19](#19-uninstall)). |
 | `/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf` | Only on a PC with an NVIDIA card (3.0, untested on real cards): the GPU service unit's NVIDIA *drop-in*. It gives the service the NVIDIA device files, and `CAP_SYS_ADMIN` only once the GPU tuning agreement is accepted ([9.23](#923-srs-burner-gpu-tuning), *NVIDIA cards*). Written by `srs-burnerd --setup`; removed by `srs-burnerd --remove` and by removing the package. |
 | `/var/lib/srs-burnerd/nv-lock-PCI` | Kept by SRS's GPU service (root's only): the core clock lock it set on an NVIDIA card in this start of the PC (NVML cannot read a lock back). Written before the lock is set; dropped when the lock is removed and at the next start of the PC. |
 | `~/.config/plasma-workspace/env/disabled/`, `~/.config/autostart-scripts/disabled/` | Plasma login scripts and autostart scripts turned off in Startup Apps (moved, never deleted). |
@@ -5497,12 +5497,20 @@ post. Or save only the items you need: `sysreport-search '-save=[processors][sen
   `sudo systemctl disable srs-root@$USER.service`
 - **Before uninstalling**, if you chose a start-up profile: `sysreport-search burner startup off` (or Stop using at
   start-up on the Profiles page); `sudo /usr/lib/srs/srs-burnerd --remove` also deletes what the GPU service kept.
-- **Before uninstalling**, if you set up the GPU service: `sudo /usr/lib/srs/srs-burnerd --remove` switches it off
-  and deletes its settings, the start-up profile and, on a PC with an NVIDIA card, the unit's NVIDIA drop-in
-  (`/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf`). Removing the package (Arch, Debian / Ubuntu,
-  Fedora / openSUSE) also removes that drop-in, but not the settings: if you removed the package first, delete the
-  folder `/etc/srs-burner` by hand. With the generic tarball, delete the drop-in by hand too, then run
-  `sudo systemctl daemon-reload`.
+- **The GPU service**, if you set it up: removing the package (Arch, Debian / Ubuntu, Fedora / openSUSE; not an
+  update) runs `srs-burnerd --remove` for you. That switches the service off and deletes its list of allowed users
+  with the accepted agreement, the start-up profile and, on a PC with an NVIDIA card, the unit's NVIDIA drop-in
+  (`/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf`). If you install SRS again, you set the service up
+  and accept the agreement again. Two things stay, and the removal says so: a limits file you set with `--set-limit`
+  (in `/etc/srs-burner`) and the service's notes in `/var/lib/srs-burnerd` (how each card was before SRS's first
+  change, fan notes). Delete them if you like: `sudo rm -r /etc/srs-burner /var/lib/srs-burnerd` (on Debian / Ubuntu
+  `sudo apt purge srs-sysinfo` does it).
+- **The graphics card keeps SRS's values until the PC restarts.** If SRS changed the card since the PC was started (a
+  kept trial, a start-up profile), removing SRS does not put the card back - the removal says so. Restart the PC to get
+  the card's factory settings (or LACT's) back.
+- **Generic tarball:** it has no removal step of its own. Run `sudo /usr/local/lib/srs/srs-burnerd --remove` (or the
+  path you installed it to) before you delete the files, or delete `/etc/srs-burner`, `/var/lib/srs-burnerd` and the
+  drop-in by hand, then run `sudo systemctl daemon-reload`.
 - **Your data** (optional). Look before you delete: `~/.local/share/srs/lact-backups/` holds the
   copies of LACT's settings file that SRS kept before its changes, `~/.local/share/srs/power.db` is
   the Power & Cost history, `~/.local/state/srs` holds the searches' records, `~/.config/srs/gpu-profiles`

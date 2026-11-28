@@ -398,6 +398,12 @@ check-licence:
 	python3 tools/check-licence-strings.py
 	python3 tools/check-licence-strings.py --self-test
 
+# the package removal hooks of SRS's GPU service (Arch install hook, Debian prerm / postrm, RPM %preun), run as copies
+# with every system path moved into a scratch folder and the service's TEST build (RTM review M25)
+test-hooks: $(DIST)/test/srs-burnerd-test
+	tests/package-hooks-test.sh $(DIST)/test/srs-burnerd-test
+.PHONY: test-hooks
+
 # every menu and window page of the GUI: no two entries with the same Alt+letter
 check-mnemonics:
 	python3 tools/check-mnemonics.py
