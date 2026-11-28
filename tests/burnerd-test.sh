@@ -42,6 +42,8 @@ js() { python3 -I -c 'import json,sys
 d = json.loads(open(sys.argv[1], "rb").read().decode("utf-8", "strict").split("\n")[0])
 sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2" 2>/dev/null; }
 jsok() { js "$1" "$2" && ok "$3" || { bad "$3 ($2)"; head -c 1200 "$1"; echo; }; }
+# RTM review L53: the test client itself reads the answer of a service that hung up before the request was sent
+python3 -I "$HERE/burnerd-client-test.py" || fail=1
 
 # ---------------------------------------------------------------- the made-up machine
 R=$TMP/root
