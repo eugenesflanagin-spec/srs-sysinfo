@@ -12,7 +12,8 @@ below). They are extras: the release does not wait for them, and `build-all.sh` 
 Every package is built in a fresh Docker container of its distro, then
 installed with that distro's own package manager in a second fresh container
 and checked by `test.sh` (programs start, version is right, user guide is
-installed, menu entries are valid). The AppImage is built in an Ubuntu 22.04
+installed, menu entries are valid, the GPU service `srs-burnerd` is installed but
+not switched on, and removing the package runs its hook without an error). The AppImage is built in an Ubuntu 22.04
 container and started in fresh Debian 12 and Fedora 44 containers (see
 [The AppImage](#the-appimage) below).
 
@@ -43,9 +44,23 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
    A few minutes later the `flatpak-release` job adds two more files, `-x86_64.flatpak` and its
    `.flatpak.sha256` (12 files then; `SHA256SUMS` lists only the first 9). If the `flatpak` job
    failed, the release is complete without them and the run shows red.
-8. **Update the AUR package** as before (`~/aur/srs-sysinfo`: new `pkgver`,
-   `updpkgsums`, `makepkg --printsrcinfo > .SRCINFO`, push). The workflow does
-   not touch the AUR.
+8. **Update the AUR package** (`~/aur/srs-sysinfo`; the workflow does not touch
+   the AUR). `packaging/arch/PKGBUILD` is the CI copy of the AUR file: everything
+   except `source=`, `pkgver` and the checksum must be the same. Since 3.0 that is
+   more than a new `pkgver`:
+   - copy the changed lines of `packaging/arch/PKGBUILD` into the AUR `PKGBUILD`:
+     the `license=` array (`'GPL-3.0-or-later' 'MIT' '0BSD' 'CC-BY-4.0'`), the
+     `optdepends` texts (polkit and the GPU service), `install=srs-sysinfo.install`
+     and the `package()` lines (`srs-burnerd.8` with its version stamp, `CREDITS.md`);
+   - copy `packaging/arch/srs-sysinfo.install` into `~/aur/srs-sysinfo/` and
+     `git add` it: without it, removing the package would leave the GPU service's
+     socket switched on and its settings and NVIDIA drop-in behind;
+   - set the new `pkgver` and `pkgrel=1`, run `updpkgsums`, then
+     `makepkg --printsrcinfo > .SRCINFO`;
+   - before you push, check `.SRCINFO`: it must say `license = GPL-3.0-or-later`
+     and `install = srs-sysinfo.install`, and `git status` must list
+     `srs-sysinfo.install` as tracked;
+   - build it once (`makepkg -f`), then commit and push.
 
 ## Test run without a release
 

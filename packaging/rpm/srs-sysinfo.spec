@@ -94,7 +94,12 @@ stress tester, a GPU burn-in, Dhrystone/Whetstone, memory-latency, CPU,
 GPU and other benchmarks, a
 command-line report search (sysreport-search), a full text system report
 (srs-sysreport) and an optional root-only data collector (srs-root, run
-through pkexec or the srs-root@.service boot unit).
+through pkexec or the srs-root@.service boot unit). It also ships srs-burnerd,
+SRS's GPU service (the only part of SRS that changes GPU settings, inside
+strict limits and at your own risk), which is not enabled by the package:
+"pkexec /usr/lib/srs/srs-burnerd --setup" switches it on, and its changes stay
+locked until the GPU tuning agreement is accepted (--setup
+--accept-agreement=1).
 
 A built-in user guide (PDF and HTML, in /usr/share/doc/srs-sysinfo) explains
 every window, option and item; F1 or the Guide button in each panel opens it

@@ -74,6 +74,9 @@ package() {
   # srs-burnerd (the GPU service) and its units are installed, NOT enabled: only "pkexec /usr/lib/srs/srs-burnerd
   # --setup" switches it on, and its changes stay locked until --setup --accept-agreement=1
   install -Dm644 packaging/man/srs-burnerd.8 "$pkgdir/usr/share/man/man8/srs-burnerd.8"
+  # the man page's version and month, as the Debian and RPM builds stamp them (packaging/lib-version.sh)
+  . packaging/lib-version.sh
+  stamp_man "$pkgver" "$(release_date "$pkgver" CHANGELOG.md)" "$pkgdir/usr/share/man/man8/srs-burnerd.8"
   # the MIT and 0BSD notices of the third-party parts are in CREDITS.md
   install -Dm644 CREDITS.md "$pkgdir/usr/share/licenses/$pkgname/CREDITS.md"
 }
