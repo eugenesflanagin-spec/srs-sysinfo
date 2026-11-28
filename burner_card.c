@@ -444,11 +444,12 @@ static char *at_slurp(int dirfd, const char *name, size_t max)
     int fd = openat(dirfd, name, O_RDONLY | O_CLOEXEC | O_NOCTTY | O_NONBLOCK | O_NOFOLLOW);
     char *b;
     size_t n = 0;
-    ssize_t r;
+    ssize_t r = 0;
     if (fd < 0) return NULL;
     if (!(b = malloc(max + 1))) { close(fd); return NULL; }
     while (n < max && (r = read(fd, b + n, max - n)) > 0) n += (size_t)r;
     close(fd);
+    if (r < 0) { free(b); return NULL; }   /* RTM review L90: a read error is "not read", never an empty file (every caller fails closed) */
     b[n] = 0;
     return b;
 }

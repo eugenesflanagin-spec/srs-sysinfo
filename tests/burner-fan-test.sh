@@ -517,6 +517,22 @@ fixture; FAULT=commit-then-fails-once start; FAULT=
 w gpu_apply_zero_rpm '"zero_rpm":false'
 js "$TMP/a.json" "d['ok'] is False and 'may have reached the card' in d['error'] and 'and committed' in d['error']" && [ "$(writes)" = "gpu_od/fan_ctrl/fan_zero_rpm_enable	0|gpu_od/fan_ctrl/fan_zero_rpm_enable	c|gpu_od/fan_ctrl/fan_zero_rpm_enable	1|gpu_od/fan_ctrl/fan_zero_rpm_enable	c" ] && [ "$(sed -n 2p "$F0/fan_zero_rpm_enable.committed")" = 1 ] \
     && ok "RTM review M29: a zero-RPM commit that reached the card and still reported an error: the earlier \"on\" is put back with a commit (the card does not stay on \"off\")" || { bad "M29 fan: $(writes)"; cat "$TMP/a.json"; cat "$F0/fan_zero_rpm_enable.committed"; }
+# L90: the OverDrive table opens but cannot be read (here: a folder, read gives EISDIR): a fan commit is not judged "inside the limits"
+fixture; mv "$D0/pp_od_clk_voltage" "$TMP/od.keep"; mkdir "$D0/pp_od_clk_voltage"; start
+w gpu_apply_zero_rpm '"zero_rpm":false'
+js "$TMP/a.json" "d['ok'] is False and 'cannot be read as SRS knows it' in d['error']" && [ -z "$(writes)" ] && ok "RTM review L90: an OverDrive table that opens but cannot be read: no fan commit (never judged as an empty table), nothing written" || { bad "L90: $(writes)"; cat "$TMP/a.json"; }
+rmdir "$D0/pp_od_clk_voltage"; mv "$TMP/od.keep" "$D0/pp_od_clk_voltage"
+# L92: the return's "r" on a fan-staged card commits the table; a commit that moves the power limit (SMU 14) is written back right then
+fixture; FAULT=suspend-after-5,commit-resets-cap start; FAULT=
+ask "{\"method\":\"tuning_session_begin\",$ID0}" >"$TMP/sb.json"
+TOK=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"]["session"])' "$TMP/sb.json")
+w gpu_apply_voltage_offset "\"voltage_offset_mv\":-50,\"session\":\"$TOK\""
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85,\"session\":\"$TOK\""
+printf 'active\n' >"$D0/power/runtime_status"; : >"$LOG"
+ask "{\"method\":\"tuning_session_end\",\"session\":\"$TOK\",\"restore\":\"start\"}" >"$TMP/se.json"
+for i in $(seq 1 60); do ask '{"method":"status"}' >"$TMP/st.json"; js "$TMP/st.json" 'd["result"]["session"] is None' && break; sleep 0.2; done
+[ "$(writes)" = "gpu_od/fan_ctrl/fan_curve	r|hwmon/hwmon4/power1_cap	290000000|pp_od_clk_voltage	vo 0|pp_od_clk_voltage	c|hwmon/hwmon4/power1_cap	290000000" ] && [ "$(cat "$H0/power1_cap")" = 290000000 ] \
+    && ok "RTM review L92: the return's fan \"r\" moved the power limit (304 W): written back to 290 W at once, then 0 mV (and its commit checked the same way)" || { bad "L92: $(writes)"; cat "$TMP/st.json"; }
 # L49: Fans back to automatic while a start-up profile is on and its note cannot be written
 fixture; start
 ask "{\"method\":\"set_boot_profile\",$ID0,\"name\":\"uv\",\"voltage_offset_mv\":-50}" >"$TMP/bp.json"

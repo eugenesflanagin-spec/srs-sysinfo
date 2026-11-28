@@ -165,7 +165,8 @@ so is every power-limit change, raising or lowering (on some kernels a power-lim
 table too; the owner's decision of 2026-11-28)
 .RB ( fan-staged );
 "back to factory" still works and clears it. On a card marked because a fan change of SRS's did not finish, a
-tuning session's automatic return first writes "r" in fan_curve (the card's own automatic fan; logged) when the fan
+tuning session's automatic return first writes "r" in fan_curve (the card's own automatic fan; logged; that commit
+counts as a write in the return's outcome, and a power limit it moved is written back at once) when the fan
 may be written and the table may be committed, else it waits and tries again like a return refused for a passing
 reason. The mark is kept in the state folder with the boot's id: a restart of the service keeps it, a reboot drops it.
 .PP

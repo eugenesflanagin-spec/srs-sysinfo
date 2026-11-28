@@ -4388,7 +4388,9 @@ own (kept across restarts of the PC) and never marks it again, so a card whose f
 needs *Fans back to automatic* once; a curve SRS cannot judge (no range shown) does not mark it. On a card marked because a change of
 SRS's did not finish, a tuning session's automatic return first puts the card's own automatic fan back, by itself,
 as soon as the card is awake, LACT and CoolerControl do not run and its table may be committed (it waits and tries
-again meanwhile).
+again meanwhile); that commit can move the power limit on some cards, so SRS checks it right after and writes the
+earlier value back. A fan commit is also refused while the card's OverDrive table cannot be read: SRS must see
+everything that commit would send.
 
 *If LACT or CoolerControl own the fan.* If LACT sets your card's fan, or CoolerControl runs on your PC, the Fan box
 stays greyed. That is intended: leave the fan to that program and set the curve there. Only if you want SRS to set

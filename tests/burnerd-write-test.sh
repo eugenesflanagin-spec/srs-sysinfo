@@ -429,6 +429,11 @@ fixture; start FAKE_SYSFS_FAULT=reject-commit || exit 1
 w gpu_reset_defaults
 js "$TMP/a.json" "d['ok'] is False and 'is not undone' in d['error'] and 'may or may not have reached the card' in d['error']" && [ "$(writes)" = "r" ] \
     && ok "back to factory fails at r: it is not undone (no tuned values written back), the answer says what the file shows" || { bad "failed reset"; cat "$TMP/a.json"; cat "$LOG"; }
+# RTM review L91: back to factory without a power write (the factory value outside min .. max): no power write-back after its commit
+fixture; printf '380000000\n' >"$H0/power1_cap_default"; start FAKE_SYSFS_FAULT=commit-resets-cap || exit 1
+w gpu_reset_defaults
+js "$TMP/a.json" "d['ok'] is True and 'the reset moved the power limit from 374 W to 380 W' in d['result']['note']" && [ "$(writes)" = "r|c" ] \
+    && ok "back to factory whose factory power limit is outside the range: the limit the reset set (380 W) is not overwritten with the earlier 374 W, and the note says it moved" || { bad "L91: $(writes)"; cat "$TMP/a.json"; }
 fixture; start FAKE_SYSFS_FAULT=reject-cap || exit 1
 w gpu_reset_defaults
 js "$TMP/a.json" "d['ok'] is False and 'is not undone' in d['error']" && [ "$(writes)" = "r|c|304000000" ] && [ "$(cvo)" = "0mV" ] \

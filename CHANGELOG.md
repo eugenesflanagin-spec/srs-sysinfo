@@ -1326,6 +1326,16 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     with ZLUDA that is ZLUDA's stand-in. A card without a driver link no longer counts as on `nvidia`.
   - GPU Top no longer shows the NVIDIA card's UUID in Device Info (window and `gpu-top` text), matching the rule
     that SRS shows no serial numbers or UUIDs of the GPU (the GPU service never did).
+  - A fan change is refused while the card's OverDrive table opens but cannot be read: before, a read error counted
+    as an empty table and the fan commit was judged "inside the limits" without anything to judge. Every file the
+    service reads through the card's held folder now counts a read error as "not read".
+  - *Go back to factory settings* on a card whose factory power limit is not reported inside its range no longer
+    writes the earlier power limit back after the reset's commit (the reset decides it); the answer's note says
+    what the reset moved it to.
+  - A tuning session's automatic return that first puts a `fan-staged` card's own fan back (`r`, which commits the
+    driver's table) now checks the power limit right after that commit and writes the earlier one back if it moved,
+    and the return's outcome counts that commit as written (before, a return refused after it was reported as
+    "nothing written").
 
 ## 2.7.0 - 2026-11-24
 
