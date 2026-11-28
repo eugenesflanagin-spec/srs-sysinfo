@@ -3002,6 +3002,47 @@ static void until_sig(int sig, siginfo_t *si, void *uc)
     if (si && si->si_code == SI_KERNEL) return;   /* the terminal's: the program got it too */
     g_until_sig = sig;
 }
+/* RTM review M4: the session's end with its start values back, and what it says (standard error). wait = 0 before the
+   program starts (the program is not kept waiting for an outcome), 1 after it ended (a postponed return is waited for).
+   The cases are kept apart: the service answered with an error (the return FAILED: it does not try again, the card may
+   still run the profile - said with the service's words and the way back), the service returns by itself (postponed,
+   or it has ended the session already), and no answer at all (then it puts the card back by itself if it runs again
+   within 10 minutes). Returns 0 when the card is confirmed back */
+static int until_end(gtune_status *st, gtune_session *s, int wait)
+{
+    int rc = gtune_session_end(st, s, 1);
+    char m[1700] = "";
+    if (!rc && !s->pending) { fprintf(stderr, "srs: the card is back on what it had before the profile.\n"); return 0; }
+    if (!rc || (rc == 1 && (!strcmp(s->code, "no-session") || !strcmp(s->code, "session-returning")))) {
+        /* the service puts the start values back by itself: after its quiet wait (pending), or it has ended the session
+           already (it gave it up: its own return) */
+        if (!wait) {
+            if (!rc && s->pending_s > 0)
+                fprintf(stderr, "srs: SRS's GPU service puts the card back by itself after its quiet wait (in about %d s); burner status shows the outcome.\n", s->pending_s);
+            else fprintf(stderr, "srs: SRS's GPU service puts the card back by itself%s; burner status shows the outcome.\n",
+                         !rc ? " after its quiet wait" : " (it has ended the tuning session already)");
+            return 1;
+        }
+        if (gtune_session_outcome(st, s->pci, s->sid, (!rc ? s->pending_s : 0) + 60, m, sizeof m) == 1) {
+            fprintf(stderr, "srs: the card is back on what it had before the profile.\n");
+            return 0;
+        }
+        fprintf(stderr, "srs: putting the card back is not confirmed: %s\n", m[0] ? m : "no outcome in time (see burner status)");
+        return 1;
+    }
+    if (rc == 1 && strcmp(s->code, "timeout")) {   /* answered with an error: the return was made and failed, or refused */
+        fprintf(stderr, "srs: putting the card back FAILED (%s): %s\n"
+                        "srs: the card may still run the profile, and SRS's GPU service does not try again. Put it back with:\n"
+                        "srs:   sysreport-search burner restore start   (how it was)   or   burner restore stock   (factory settings)\n",
+                s->code[0] ? s->code : "no code", s->msg[0] ? s->msg : "it gave no reason");
+        return 1;
+    }
+    fprintf(stderr, "srs: the tuning session could not be ended now (SRS's GPU service did not answer): the card may still run the profile.\n"
+                    "srs: if the service runs again within 10 minutes it puts the card back by itself after its quiet wait; later it\n"
+                    "srs: does not. Check with: sysreport-search burner status (burner restore start puts back how it was).\n");
+    return 1;
+}
+
 static int prof_until_exit(const char *name, burner_opts *o, char **cmd)
 {
     gtune_session s;
@@ -3024,7 +3065,9 @@ static int prof_until_exit(const char *name, burner_opts *o, char **cmd)
     applied = rc == 0 && s.open;
     if (!applied && s.open) {   /* the session began, the change did not go through: end it at once, putting back what the card had */
         gtune_status *st2 = calloc(1, sizeof *st2);
-        if (st2) { gtune_read(st2, 0); gtune_session_end(st2, &s, 1); free(st2); }
+        /* (RTM review M4: the outcome is said - the change may have reached the card, and its return can fail too) */
+        if (st2) { gtune_read(st2, 0); until_end(st2, &s, 0); free(st2); }
+        else fprintf(stderr, "srs: out of memory: the tuning session was not ended; SRS's GPU service puts the card back by itself after its quiet wait.\n");
     }
     if (!applied) fprintf(stderr, "srs: profile \"%s\" was NOT applied (see above); %s runs on the card's present values.\n", name, cmd[0]);
     else fprintf(stderr, "srs: profile \"%s\" is on the card while %s runs; when it ends SRS puts back what the card had before.\n", name, cmd[0]);
@@ -3075,14 +3118,8 @@ static int prof_until_exit(const char *name, burner_opts *o, char **cmd)
     }
     if (applied && s.open) {   /* the program ended: the session's start values back */
         if (!st && (st = calloc(1, sizeof *st))) gtune_read(st, 0);
-        if (st && !gtune_session_end(st, &s, 1)) {
-            char m[1700] = "";
-            if (s.pending && gtune_session_outcome(st, s.pci, s.sid, s.pending_s + 60, m, sizeof m) != 1)
-                fprintf(stderr, "srs: putting the card back is not confirmed: %s\n", m[0] ? m : "no outcome in time (see burner status)");
-            else fprintf(stderr, "srs: the card is back on what it had before the profile.\n");
-        } else fprintf(stderr, "srs: the tuning session could not be ended now (SRS's GPU service did not answer): the card may still run the profile.\n"
-                               "srs: if the service runs again within 10 minutes it puts the card back by itself after its quiet wait; later it\n"
-                               "srs: does not. Check with: sysreport-search burner status (burner restore start puts back how it was).\n");
+        if (st) until_end(st, &s, 1);
+        else fprintf(stderr, "srs: out of memory: the tuning session was not ended; SRS's GPU service puts the card back by itself after its quiet wait.\n");
     }
     free(st);
     sigaction(SIGINT, &old_int, NULL);
@@ -3533,6 +3570,9 @@ static int cmd_burner_profile(int argc, char **argv)
     if (argc < 4 || !strcmp(argv[3], "--help") || !strcmp(argv[3], "-h")) { puts(usage); return argc < 4 ? 2 : 0; }
     sub = argv[3];
     for (i = 4; i < argc; i++) {
+        /* RTM review M3: what follows "--" is the program of apply --until-exit and its own arguments (a game's "-h 1080"
+           or "--help"): never read as SRS's options, so it can never keep the program from starting */
+        if (!strcmp(argv[i], "--")) break;
         if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { puts(usage); return 0; }
         if (!strcmp(argv[i], "--yes") || !strcmp(argv[i], "-y")) yes = 1;
     }

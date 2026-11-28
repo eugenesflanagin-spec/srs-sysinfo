@@ -4503,7 +4503,8 @@ wait. **The game always starts:** when the profile cannot be applied - LACT runs
 (that needs the typed number, which a launch line cannot give), the agreement is missing, the service is not there -
 the game runs on the card's present values and the reason is printed on standard error (it lands in the game's
 log). Everything the line prints goes to standard error, so the game's own output stays its own. The game's own
-exit code is passed on. A signal sent to the line alone (Steam stopping the game) is passed on to the game; Ctrl-C
+exit code is passed on. Everything after `--` belongs to the game: its own options, even `-h` or `--help`, go to the
+game and never to SRS. A signal sent to the line alone (Steam stopping the game) is passed on to the game; Ctrl-C
 in a terminal reaches the game once. A profile whose name starts with `-` or `.` cannot be used in a launch line
 (other unsafe characters cannot be in a profile name at all). From an AppImage the line starts the AppImage itself
 (only when SRS runs from inside that AppImage); a path that is not a plain word is put in single quotes, so a
@@ -4521,6 +4522,9 @@ folder such as `R&D (x)` works - only a path with a single quote, a `%` or a con
 - **If SRS's GPU service is gone while the game runs**, the card may still run the profile when the game ends: when
   the service runs again within 10 minutes it puts the card back after its quiet wait; later it does not. Check
   with `burner status`, and use `burner restore start` to put back how it was.
+- **If the service answers that putting the card back failed**, the line says *putting the card back FAILED* with
+  the service's own words. The service does not try again then: the card may still run the profile, so put it back
+  with `burner restore start` (how it was) or `burner restore stock` (factory settings).
 
 Command line: `burner launch-options NAME` prints the same text, and `burner profile apply NAME --until-exit --yes --
 COMMAND...` is the line itself ([CLI reference](CLI-REFERENCE.md#burner-launch-options---the-launch-option-helper-30)).

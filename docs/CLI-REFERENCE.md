@@ -1517,7 +1517,10 @@ start`). If this program is killed meanwhile, SRS's GPU service puts that back b
 service, a refusal) it runs on the card's present values, the reason is printed on standard error, and a session that
 was begun is ended at once. Everything this line prints goes to standard error, never to COMMAND's standard output.
 SIGINT, SIGTERM and SIGHUP sent to this program alone are passed on to COMMAND once; one the terminal sends to both
-(Ctrl-C) is not sent a second time.
+(Ctrl-C) is not sent a second time. Everything after `--` belongs to COMMAND: a game's own `-h 1080` or `--help` is
+passed to it and never read as SRS's `--help` (3.0 RTM review). The heartbeat goes to the service every 5 s whatever an
+earlier status answer said: one slow status answer while the game loads no longer stops it (before, the service then
+gave the session up and put the start values back in the middle of the game).
 
 Cases to know: a launcher that starts the real game and exits at once ends the session at once (the card goes back
 while the real game runs - put the line in front of the game's own program); a second game while the first runs is
@@ -1525,7 +1528,11 @@ while the real game runs - put the line in front of the game's own program); a s
 card's values from before; after COMMAND ends this program can wait up to the quiet wait plus 60 s for the outcome,
 so Steam may show the game as running a little longer; if SRS's GPU service is gone while COMMAND runs, the card may
 still run the profile - when the service runs again within 10 minutes it puts the card back after its quiet wait,
-later it does not (check `burner status`, use `burner restore start`). `--confirm` and `--override-lact` are refused
+later it does not (check `burner status`, use `burner restore start`). When the service **answers** that putting the
+card back failed, the line says `putting the card back FAILED (CODE): ...` with the service's own words and the way
+back (`burner restore start` or `burner restore stock`): the service does not try again then. The same is said when
+the profile was not applied but its session had begun (its end is reported too; the program is not kept waiting for
+an outcome then). `--confirm` and `--override-lact` are refused
 with `--until-exit` (a launch line is for a profile inside the rated limits, with LACT not running); a command after
 `--` without `--until-exit` is refused. Exit code: COMMAND's own (128 + N when signal N ended it, 127 when it could
 not be started); 2 for a wrong option (then COMMAND is not started). **Not yet tried with a real Steam** (only run

@@ -34,6 +34,9 @@ to LOG, and answers with made-up data. It touches no GPU and no real service. MO
               may name it with "session"; a change without the name while one is open is refused, session-active, as
               srs-burnerd does) and "how it was" (the card's values before its first change that was not refused;
               LOG.start, a JSON object, sets it instead); gpu_capabilities gives both (start_values, session).
+              RTM review M4 / M5 (tuning): FAKE_SLOW_STATUS_IN_SESSION=1 - while a tuning session is open, every
+              "status" is answered only after 1.5 s (longer than SRS waits for it); FAKE_END_FAIL=CODE - an end with the start values back
+              ("restore": "start") is answered with an error of that code (the session is over: no second try).
     locked    like tuning, but its changes are locked (no-agreement): every change is refused with that code
 
 In every mode but tuning and locked, any request other than "status" and "gpu_capabilities" is logged and refused: the
@@ -223,6 +226,11 @@ def main():
             return {"ok": False, "error": "a request must be one JSON object", "code": "bad-request"}
         method = req.get("method")
         if method == "status":
+            if tuning and os.environ.get("FAKE_SLOW_STATUS_IN_SESSION") == "1":
+                with lock:
+                    slow = STATE["session"] is not None
+                if slow:
+                    threading.Event().wait(1.5)
             return {"ok": True, "result": {
                 "service": "something-else" if mode == "foreign" else "srs-burnerd",
                 "version": "2.99.0@CUT@" if mode == "hostile" else "2.98.0" if mode == "otherver" else "2.99.0", "build": "2.99.0",
@@ -260,6 +268,9 @@ def main():
                     return {"ok": False, "code": "no-session", "error": "no tuning session of that name is open"}
                 if method == "tuning_session_end":
                     STATE["session"] = None
+                    if os.environ.get("FAKE_END_FAIL") and req.get("restore") == "start":
+                        return {"ok": False, "code": os.environ["FAKE_END_FAIL"],
+                                "error": "the fake service could not put the start values back: the voltage offset write failed"}
                     return {"ok": True, "result": {"restore": req.get("restore"), "pending": False}}
                 return {"ok": True, "result": {"state": "open"}}
         if tuning:

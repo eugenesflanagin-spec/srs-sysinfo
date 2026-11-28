@@ -2289,11 +2289,16 @@ int gtune_events(FILE *f, int json, const char *pci)
 }
 
 /* ------------------------------------------------------------------ the window's tuning session (3.0 phase 5) */
-static int sess_ask(const gtune_status *st, gtune_session *s, const char *req, int wait_ms, char **line)
+/* need_running: only begin asks for a status snapshot that found the service running (a service of another protocol, or
+   one that refuses this user, never gets a session). A heartbeat and an end go to the socket whatever the snapshot says
+   (RTM review M5: a snapshot taken during one slow status answer, or in the half minute after one, stopped every
+   heartbeat, and the service then gave the session up and put the start values back in the middle of a game);
+   bd_send itself says when nothing answers */
+static int sess_ask(const gtune_status *st, gtune_session *s, const char *req, int wait_ms, char **line, int need_running)
 {
     int rc;
     *line = NULL;
-    if (st->svc.state != GSD_RUNNING || !st->svc.socket[0]) {
+    if ((need_running && st->svc.state != GSD_RUNNING) || !st->svc.socket[0]) {
         snprintf(s->code, sizeof s->code, "no-service");
         snprintf(s->msg, sizeof s->msg, "SRS's GPU service is not running");
         return 2;
@@ -2327,7 +2332,7 @@ int gtune_session_begin(const gtune_status *st, int idx, gtune_session *s, int o
              "\"subsystem_vendor_id\":\"0x%04x\",\"subsystem_device_id\":\"0x%04x\"%s%s}\n", g->pci, g->vendor_id & 0xffff, g->device_id & 0xffff,
              g->sub_vendor & 0xffff, g->sub_device & 0xffff, override_lact ? ",\"override_lact\":true" : "",
              accept_no_return ? ",\"accept_no_return\":true" : "");
-    if ((rc = sess_ask(st, s, req, BD_WRITE_WAIT_MS, &line))) return rc;
+    if ((rc = sess_ask(st, s, req, BD_WRITE_WAIT_MS, &line, 1))) return rc;
     js_text(js_key(js_key(line, "result"), "session"), s->token, sizeof s->token);
     js_text(js_key(js_key(line, "result"), "id"), s->sid, sizeof s->sid);   /* the public id (an older service: none) */
     if (strspn(s->sid, "0123456789abcdef") != strlen(s->sid)) s->sid[0] = 0;
@@ -2358,7 +2363,7 @@ int gtune_session_heartbeat(const gtune_status *st, gtune_session *s)
     s->answered = 0;
     if (!s->open) return 1;
     snprintf(req, sizeof req, "{\"method\":\"tuning_session_heartbeat\",\"session\":\"%s\"}\n", s->token);
-    rc = sess_ask(st, s, req, BD_WAIT_MS * 3, &line);
+    rc = sess_ask(st, s, req, BD_WAIT_MS * 3, &line, 0);
     if (!rc && line) {   /* answered: the session is open (its state word, when the service gives one, says so too) */
         char state[16] = "";
         js_text(js_key(js_key(line, "result"), "state"), state, sizeof state);
@@ -2375,7 +2380,7 @@ int gtune_session_end(const gtune_status *st, gtune_session *s, int restore_star
     int rc;
     if (!s->open) return 0;
     snprintf(req, sizeof req, "{\"method\":\"tuning_session_end\",\"session\":\"%s\",\"restore\":\"%s\"}\n", s->token, restore_start ? "start" : "keep");
-    rc = sess_ask(st, s, req, restore_start ? BD_WRITE_WAIT_MS : BD_WAIT_MS * 3, &line);
+    rc = sess_ask(st, s, req, restore_start ? BD_WRITE_WAIT_MS : BD_WAIT_MS * 3, &line, 0);
     s->pending = 0;
     if (!rc && line && js_true(js_key(js_key(line, "result"), "pending"))) {   /* the service returns by itself after its quiet wait */
         s->pending = 1;
