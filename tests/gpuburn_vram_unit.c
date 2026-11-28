@@ -66,12 +66,14 @@ static struct {
     size_t inj_word;
     int probe_reps_seen, probe_maxreps;
     int vram_calls, closing_calls;
+    int delay_dev;                /* 3.0 RTM M11: this device's first piece takes delay_ms of wall time (a piece still in */
+    double delay_ms;              /* flight when another device ends the run) */
 } F;
 struct gb_ctx {
     int dev, kind;
     uint32_t *m[FMAXP], seed[FMAXP], mode[FMAXP];
     unsigned checks[FMAXP];
-    int vnext, injected;
+    int vnext, injected, delayed;
 };
 static void nap(double ms) { struct timespec t = { (time_t)(ms / 1000), (long)((ms - (time_t)(ms / 1000) * 1000) * 1e6) }; nanosleep(&t, NULL); }
 static int f_av(char *h, size_t n) { (void)h; (void)n; return 1; }
@@ -144,6 +146,7 @@ static int f_run(gb_ctx *c, unsigned reps, double *secs, long *wrong)
         }
         *secs = reps * F.part_ms / 1000.0;
         nap(reps * F.part_ms);
+        if (c->dev == F.delay_dev && !c->delayed) { c->delayed = 1; nap(F.delay_ms); }
     }
     return GBP_OK;
 }
@@ -154,7 +157,36 @@ static void reset(int parts, double part_ms)
 {
     memset(&F, 0, sizeof F);
     F.parts = parts; F.ndev = 1; F.words = 2048; F.part_ms = part_ms;
-    F.inj_dev = F.inj_part = -1; F.probe_maxreps = 256;
+    F.inj_dev = F.inj_part = -1; F.probe_maxreps = 256; F.delay_dev = -1;
+}
+/* a made-up hwmon for the fake device at pci under root: edge and memory temperatures in millidegrees (-1 = no file) */
+static int mk_hwmon(const char *root, const char *pci, long edge, long mem)
+{
+    char p[400], f[480], cmd[600];
+    FILE *o;
+    snprintf(p, sizeof p, "%s/sys/bus/pci/devices/%s/hwmon/hwmon0", root, pci);
+    snprintf(cmd, sizeof cmd, "mkdir -p '%s'", p);
+    if (system(cmd)) return 0;
+    if (edge >= 0) {
+        snprintf(f, sizeof f, "%s/temp1_input", p); if ((o = fopen(f, "w"))) { fprintf(o, "%ld\n", edge); fclose(o); }
+        snprintf(f, sizeof f, "%s/temp1_label", p); if ((o = fopen(f, "w"))) { fputs("edge\n", o); fclose(o); }
+    }
+    if (mem >= 0) {
+        snprintf(f, sizeof f, "%s/temp3_input", p); if ((o = fopen(f, "w"))) { fprintf(o, "%ld\n", mem); fclose(o); }
+        snprintf(f, sizeof f, "%s/temp3_label", p); if ((o = fopen(f, "w"))) { fputs("mem\n", o); fclose(o); }
+    }
+    return 1;
+}
+static void rm_rf(const char *root)
+{
+    char cmd[400];
+    snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);
+    if (system(cmd)) printf("  (could not remove %s)\n", root);
+}
+static int scratch(char *root, size_t n)
+{
+    snprintf(root, n, "%s/srsgvu.XXXXXX", getenv("TMPDIR") && *getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
+    return mkdtemp(root) != NULL;
 }
 static int go(double seconds, int probe_reps, int all, gpuburn_result *res)
 {
@@ -250,6 +282,29 @@ int main(int argc, char **argv)
     rc = go(4, 0, 1, &res);
     CHECK(rc == 2 && res.end == GBE_ERRORS && res.snap.ndev == 2 && res.snap.dev[1].state == GBS_FAILED && res.snap.dev[1].errors == 1,
           "device 1 FAILED with 1 wrong value; the run's result is FAIL (device 0: state %d)", res.snap.dev[0].state);
+
+    puts("== wrong values always win (3.0 RTM M11)");
+    {
+        char root[300];
+        if (scratch(root, sizeof root) && mk_hwmon(root, "0000:0c:00.0", 101000, -1) && mk_hwmon(root, "0000:0d:00.0", 50000, -1)) {
+            setenv("SRS_TEST_SYSFS_ROOT", root, 1);
+            /* device 0 is at the temperature limit (ended at the first tick, 250 ms); device 1's first piece is still in flight
+               (700 ms) and reads back a wrong value */
+            reset(8, 0.5);
+            F.ndev = 2; F.inj_dev = 1; F.inj_part = 0; F.inj_after = 0; F.inj_word = 9; F.delay_dev = 1; F.delay_ms = 700;
+            rc = go(5, 0, 1, &res);
+            CHECK(rc == 2 && res.end == GBE_ERRORS && res.snap.dev[1].state == GBS_FAILED && res.snap.dev[1].errors == 1 && res.snap.dev[0].state == GBS_ABORTED,
+                  "All GPUs: temperature stop on device 0, a wrong value on device 1 after it: FAIL (rc %d, end %d; device 1 state %d)", rc, res.end, res.snap.dev[1].state);
+            /* one device, hot, with a wrong value in its piece in flight: the temperature branch (every tick) keeps FAILED */
+            reset(8, 0.5);
+            F.inj_dev = 0; F.inj_part = 0; F.inj_after = 0; F.inj_word = 9; F.delay_dev = 0; F.delay_ms = 700;
+            rc = go(5, 0, 0, &res);
+            CHECK(rc == 2 && d->state == GBS_FAILED && strstr(d->note, "wrong value") && !strstr(d->note, "temperature"),
+                  "one hot device with a wrong value read back after the stop: FAIL, its note stays the wrong value (state %d: %s)", d->state, d->note);
+            unsetenv("SRS_TEST_SYSFS_ROOT");
+        } else CHECK(0, "a scratch folder for the made-up hwmon");
+        rm_rf(root);
+    }
 
     puts("== the pattern (gpuburn_vram.h, the same as shaders/gpu/vram_pat.comp)");
     {

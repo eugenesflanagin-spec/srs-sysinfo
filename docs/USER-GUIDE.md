@@ -2902,7 +2902,9 @@ call did not return earlier; restart SRS"). With **All GPUs**, a card that canno
 it cannot do FP64) is marked **COULD NOT START** in the table and the others go on; the verdict
 (PASS / FAIL) comes from the cards that ran, with a note saying how many could not start (if none
 could start, the run says that); a bigger matrix that does not fit in a small card's
-memory just keeps the size that worked.
+memory just keeps the size that worked. **Wrong results always win (3.0):** a card that got a wrong result
+makes the whole run FAIL and stays FAIL in the table, also when another card (or the same one) ended the run first,
+for example at the temperature limit.
 
 **GPU Burnin never changes clocks, voltages or fans** - it only reads them (only SRS's GPU service changes GPU
 settings, [9.23](#923-srs-burner-gpu-tuning)). GPU Burnin does not start

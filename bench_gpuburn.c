@@ -209,11 +209,15 @@ static void abort_run(run_t *r, int end, const char *msg)
     atomic_store(&r->stop, 1);
 }
 
+/* a device's state and note; a device that read back wrong values (GBS_FAILED) keeps its state and note (3.0 RTM M11: the
+   temperature branch of the controller runs again on every tick while the card is hot, and wrote "ended early" over it) */
 static void w_note(worker *w, int state, const char *fmt, const char *a)
 {
     pthread_mutex_lock(&w->mu);
-    w->d.state = state;
-    if (fmt) snprintf(w->d.note, sizeof w->d.note, fmt, a ? a : "");
+    if (w->d.state != GBS_FAILED) {
+        w->d.state = state;
+        if (fmt) snprintf(w->d.note, sizeof w->d.note, fmt, a ? a : "");
+    }
     pthread_mutex_unlock(&w->mu);
 }
 
@@ -855,8 +859,10 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
                 continue;
             }
             if (d->errors && d->state != GBS_ABORTED) d->state = GBS_FAILED;
-            if (d->errors) rc = rc == -2 ? rc : 2;
-            if (d->state == GBS_ABORTED && rc != 2) rc = -2;
+            /* wrong values always win: FAIL, whichever device comes first and whatever ended the run (3.0 RTM M11: a device
+               ended by the temperature limit before the one with wrong values made the run "ended early") */
+            if (d->errors) rc = 2;
+            else if (d->state == GBS_ABORTED && rc != 2) rc = -2;
         }
         if (nostart == nw) {   /* none of them could start: that is a failed start, with the first reason */
             rc = -2;

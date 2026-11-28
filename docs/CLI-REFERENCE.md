@@ -2180,7 +2180,7 @@ question before a run says how much it fills and that the desktop can stutter. T
 |---|---|---|
 | 0 | PASS: no wrong result, and (with `--watch-kernel`) no GPU reset seen. **Also 0 when `--watch-kernel` was asked for but the kernel log could not be read**: then `"kernel_watch":"unreadable"`, and a caller **must treat the run as not watched** (see below) | `pass` |
 | 10 | Stopped by a signal (Ctrl+C, or SIGTERM from the program that started it); no errors so far | `stopped` |
-| 11 | FAIL: wrong results were found (with `--load vram`: wrong values read back from video memory) | `fail` |
+| 11 | FAIL: wrong results were found (with `--load vram`: wrong values read back from video memory). Wrong results always win (3.0): also when another device (`--device all`) or the same one ended the run first, for example at the temperature limit | `fail` |
 | 12 | Could not start: no device, the back end is not installed, `--pci` names no device of that back end, the GPU could not be opened | `not-started` |
 | 13 | Ended early: the GPU did not answer in time, the device was lost, or the GPU runtime reported an error. With `--load vram` also: the run was too short to read every part of the fill back and do the closing check (`"end":"incomplete"`, no verdict), or its bandwidth probe could not be prepared | `ended-early` |
 | 14 | A GPU reset or ring timeout appeared in the kernel log during the run (`--watch-kernel`), even if the numbers were right | `fail` |
