@@ -21,7 +21,7 @@
 typedef struct {
     gb_cuda_state cu;          /* libcuda / ZLUDA / NVRTC (gpuburn_rt.c) */
     int nvidia_gpu;            /* an NVIDIA display device on the PCI bus */
-    int relevant;              /* worth offering: (an NVIDIA GPU or a libcuda) and no NVRTC */
+    int relevant;              /* worth offering: an NVIDIA GPU and no NVRTC (3.0: without an NVIDIA card NVIDIA's NVRTC is never used) */
 } ctk_state;
 
 enum { CTK_PM_NONE, CTK_PM_PACMAN, CTK_PM_APT, CTK_PM_DNF, CTK_PM_ZYPPER };
@@ -51,6 +51,7 @@ const char *ctk_explain(void);        /* what the toolkit is, plain words first 
 const char *ctk_zluda_warning(void);  /* why installing it is risky with ZLUDA */
 const char *ctk_later_hint(void);     /* "You can install it later from ..." */
 void ctk_status_text(const ctk_state *s, const ctk_plan *p, char *b, size_t n);
+const char *ctk_not_offered(const ctk_state *s);   /* 3.0: why the toolkit is not offered (no NVIDIA card), or NULL */
 
 /* SRSDEF.ini [SRSDEF] "Ask CUDA Toolkit": 1 = the GUI may ask (default), 0 = the user said don't ask again */
 int ctk_ask_get(void);

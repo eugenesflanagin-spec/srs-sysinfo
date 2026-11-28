@@ -260,7 +260,7 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
   cuda-toolkit [--check|--install|--ask-again|--never-ask]
         the optional NVIDIA CUDA toolkit (its runtime compiler, NVRTC): whether it is installed, what it
         is for, the install command for this distribution; --install runs that command after you type
-        yes (needs a terminal; warns and asks twice when ZLUDA is in use). SRS's CUDA tests are built
+        yes (needs a terminal; warns and asks twice when ZLUDA is in use; not offered without an NVIDIA card). SRS's CUDA tests are built
         in, so it is optional. --ask-again / --never-ask: whether the GUI may ask about it
   gpu-top [--list|--dump|--gpu-metrics|--drm-info|--pp-table|--process|--xdna|--smi|--tui] [-J] [--device N [--wake]]
           [--pc] [--interval MS] [-n COUNT]       (big-top is the same command)
@@ -2345,8 +2345,8 @@ installed and the install command for your Linux, and can run it.
 
 | Option | Meaning |
 |---|---|
-| `--check` | (default) The explanation; NVIDIA card found or not; the CUDA library (NVIDIA's, ZLUDA, none); NVRTC installed (version, file) or not; the install command and its size (or instructions); a red-flag warning when ZLUDA is in use; whether the GUI will ask |
-| `--install` | Checks first (no install command for this Linux, pacman's database locked, no network, no `sudo` / `pkexec`), needs a terminal, shows the exact command and the full paths of the programs it uses, and runs it with `sudo` only after you type `yes` - with ZLUDA you must type `yes` twice. Then reports the result and looks for NVRTC again |
+| `--check` | (default) The explanation; NVIDIA card found or not (without one: "Install: not offered", and why); the CUDA library (NVIDIA's, ZLUDA, none); NVRTC installed (version, file) or not; the install command and its size (or instructions); a red-flag warning when ZLUDA is in use; whether the GUI will ask |
+| `--install` | Checks first (no install command for this Linux, pacman's database locked, no network, no `sudo` / `pkexec`), needs a terminal, shows the exact command and the full paths of the programs it uses, and runs it with `sudo` only after you type `yes` - with ZLUDA you must type `yes` twice. Then reports the result and looks for NVRTC again. Without an NVIDIA graphics card (3.0) it does not start (exit 1): SRS never uses NVIDIA's NVRTC there, and with ZLUDA, ZLUDA provides its own CUDA libraries |
 | `--ask-again` | Let the GUI ask again before the next CUDA run (`Ask CUDA Toolkit=1` in `~/.config/srs/SRSDEF.ini`) |
 | `--never-ask` | The GUI never asks, and `gpu-burn` / `gpu-compare` print no toolkit note (`Ask CUDA Toolkit=0`, the GUI's "Don't ask again") |
 

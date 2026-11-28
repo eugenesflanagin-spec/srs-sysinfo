@@ -221,12 +221,13 @@ Print the command-line help or the version and exit (these are shared with
 The NVIDIA CUDA toolkit is NVIDIA's free set of developer tools for NVIDIA graphics cards; SRS can
 use one small part of it, the runtime compiler (NVRTC). Since 2.3 SRS's CUDA tests are built in
 (PTX), so it is optional: NVRTC is used only when the driver refuses them. The first time GPU
-Burnin or the GPU Compute comparison runs CUDA without NVRTC, SRS asks once (\fBInstall...\fR,
+Burnin or the GPU Compute comparison runs CUDA without NVRTC on a PC with an NVIDIA graphics card, SRS asks once (\fBInstall...\fR,
 \fBNot now\fR, \fBDon't ask again\fR); it can be installed later from \fBOptions \(-> NVIDIA CUDA
 toolkit for GPU tests...\fR, which shows the state and the exact install command (Arch: pacman -S
 --needed cuda; Debian/Ubuntu: apt-get install libnvrtc12 or libnvrtc11.2; others: instructions)
 and runs it in a terminal window with sudo (or pkexec) only after you confirm. With ZLUDA it is
-not recommended (it can break or remove ZLUDA): SRS warns and asks twice.
+not recommended (it can break or remove ZLUDA): SRS warns and asks twice. Without an NVIDIA card it is not
+offered at all (SRS never uses NVIDIA's NVRTC there; ZLUDA provides its own CUDA libraries).
 .SH USER GUIDE
 Every tab and panel has a \fBGuide\fR button (also \fBF1\fR, and "Open guide for this item"
 in its right-click menu) that opens the user guide at that item's section: in

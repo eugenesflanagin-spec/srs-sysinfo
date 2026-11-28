@@ -3042,9 +3042,10 @@ uses the compiler when the graphics driver refuses the pre-built tests. The tool
 installing it can break or remove ZLUDA.
 
 **When SRS asks.** The first time you press **Run** in GPU Burnin (back end CUDA) or the GPU
-Compute comparison (CUDA ticked) - and only when it matters: there is an NVIDIA card or a CUDA
-library (also ZLUDA) and NVRTC is not installed. (3.0: on a PC without an NVIDIA card SRS uses only
-ZLUDA's NVRTC, never NVIDIA's - so there the toolkit's NVRTC is installed but not used.) The question explains the above, shows what was
+Compute comparison (CUDA ticked) - and only when it matters: there is an NVIDIA graphics card and
+NVRTC is not installed. **Without an NVIDIA card it is not offered at all (3.0):** SRS never uses
+NVIDIA's NVRTC there, and with ZLUDA, ZLUDA provides its own CUDA libraries - the Options window then
+says "not offered" and why, its Install button is greyed, and `cuda-toolkit --install` does not start. The question explains the above, shows what was
 found, the exact install command and its size, and has three buttons:
 
 - **Install...** - see "Installing" below. The question still counts as asked: if you then cancel,
@@ -3102,7 +3103,8 @@ locked by another update (pacman's `db.lck`); the computer has no network connec
 a refused one, or an error of the package manager (no internet, a locked database, a conflict with
 an installed package, a "no" answer).
 
-**ZLUDA (AMD cards).** Installing NVIDIA's toolkit is **not recommended** with ZLUDA: on Arch the
+**ZLUDA (AMD cards).** On a PC with only AMD cards SRS does not offer the toolkit (see above). On a PC with an
+NVIDIA card too, installing NVIDIA's toolkit is still **not recommended** with ZLUDA: on Arch the
 `cuda` package puts NVIDIA's own cuBLAS on the library path, where it can take the place of
 ZLUDA's (and NVIDIA's cuBLAS does not work on an AMD card), and anything that brings NVIDIA's
 driver libraries (`nvidia-utils`) removes ZLUDA, which conflicts with them. SRS's built-in CUDA
