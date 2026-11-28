@@ -531,6 +531,19 @@ wait "$APID" 2>/dev/null
 [ "$(writes)" = "m 1 1400|s 100|vo -60|c" ] && [ "$(cvo)" = "-60mV" ] && ok "SIGTERM during the second write: all four writes and the commit happened before the service ended" || { bad "SIGTERM mid-plan: $(writes)"; cat "$TMP/daemon.log"; }
 start || exit 1
 
+echo "== SIGHUP in the middle of a change: ignored, the change goes on and the service keeps running (RTM review M28)"
+fixture; start FAKE_SYSFS_DELAY_MS=300 || exit 1
+$CL ask "$SOCK" "{\"method\":\"gpu_apply_settings\",$ID0,\"mclk_max_mhz\":1400,\"sclk_offset_mhz\":100,\"voltage_offset_mv\":-60}" >"$TMP/hup.json" 2>&1 &
+APID=$!
+sleep 0.5
+kill -HUP "$DPID"
+wait "$APID" 2>/dev/null
+sleep 0.2
+if kill -0 "$DPID" 2>/dev/null && js "$TMP/hup.json" 'd["ok"] is True' && [ "$(writes)" = "m 1 1400|s 100|vo -60|c" ] && grep -q "SIGHUP: ignored" "$TMP/daemon.log" && $CL ask "$SOCK" '{"method":"status"}' | grep -q '"ok":true'
+then ok "SIGHUP during the second write: the change ended as asked, the service still runs and answers (before: SIGHUP ended it at once)"
+else bad "SIGHUP mid-plan: $(writes)"; head -c 600 "$TMP/hup.json"; echo; tail -3 "$TMP/daemon.log"; fi
+stop; start || exit 1
+
 echo "== another GPU tool that starts in the middle of a change: nothing committed (3.0 phase 11 triple check)"
 for tool in lact tux; do
     fixture; start FAKE_SYSFS_DELAY_MS=300 || exit 1

@@ -658,6 +658,11 @@ static void admit(int c, pthread_attr_t *at)
 }
 
 static void on_signal(int s) { (void)s; stop_now = 1; }
+/* RTM review M28: SIGHUP had no handler, so it ended the service at once - in the middle of a change too, with no clean
+   stop. It is taken and ignored (logged): there is nothing to reload, the settings and the limits are read again at
+   every request, and a stop is SIGTERM's job (systemd's) */
+static volatile sig_atomic_t hup_seen;
+static void on_hup(int s) { (void)s; hup_seen = 1; }
 
 /* is the pool still working? Not when every connection being served has been stuck in one answer (a sysfs read that
    hangs) for BD_STUCK_MS and nothing was answered in that time: then the watchdog is not fed, and systemd restarts us */
@@ -689,14 +694,17 @@ static int active_count(void)
 static int nv_card_here(void);
 
 /* the service's effective capabilities, from /proc/self/task/ * /status (CapEff of EVERY thread, or-ed together);
-   *threads = how many threads there are. 0 = none or not readable */
-static unsigned long long cap_eff(int *threads)
+   *threads = how many threads there are; *known = 0 when /proc/self/task cannot be opened or no thread's CapEff line could
+   be read (RTM review L65: "not readable" is no longer taken for "none"). 0 = none, or not known */
+static unsigned long long cap_eff(int *threads, int *known)
 {
     char line[200], p[300];
     unsigned long long v = 0;
     DIR *d = opendir("/proc/self/task");
     struct dirent *e;
+    int seen = 0;
     *threads = 0;
+    *known = 0;
     if (!d) return 0;
     while ((e = readdir(d))) {
         FILE *f;
@@ -704,10 +712,11 @@ static unsigned long long cap_eff(int *threads)
         (*threads)++;
         snprintf(p, sizeof p, "/proc/self/task/%.40s/status", e->d_name);
         if (!(f = fopen(p, "re"))) continue;
-        while (fgets(line, sizeof line, f)) if (!strncmp(line, "CapEff:", 7)) { v |= strtoull(line + 7, NULL, 16); break; }
+        while (fgets(line, sizeof line, f)) if (!strncmp(line, "CapEff:", 7)) { v |= strtoull(line + 7, NULL, 16); seen++; break; }
         fclose(f);
     }
     closedir(d);
+    *known = seen > 0 && seen == *threads;
     return v;
 }
 
@@ -716,19 +725,22 @@ static unsigned long long cap_eff(int *threads)
    permitted and inheritable sets cleared with capset (raw system call; the drop-in allows capset for this), and the
    bounding set tried with PR_CAPBSET_DROP (that needs CAP_SETPCAP, which the unit does not give, so it is best effort:
    NoNewPrivileges= and an empty ambient set keep it from coming back through a program it starts). The outcome is
-   read back from /proc/self/status. The test build tries it when SRS_BURNERD_TEST_CAPDROP=1 (it has no capabilities) */
+   read back from /proc/self/status. The test build tries it when SRS_BURNERD_TEST_CAPDROP=1 (it has no capabilities).
+   RTM review L65: when the capabilities cannot be read, the drop is tried anyway (fail closed) and that is logged; a
+   capset refused then (the plain unit filters it: there is nothing to drop) is only a note */
 static void cap_drop_unneeded(void)
 {
     unsigned uids[BD_MAX_UIDS];
     char why[300];
-    int agr = 0, card, force = 0, nth = 0, nth2 = 0;
-    unsigned long long before = cap_eff(&nth), after;
+    int agr = 0, card, force = 0, nth = 0, nth2 = 0, known = 0, known2 = 0, err = 0;
+    unsigned long long before = cap_eff(&nth, &known), after;
     struct __user_cap_header_struct hd;
     struct __user_cap_data_struct dt[2];
 #ifdef SRS_BURNERD_TEST
-    { const char *t = getenv("SRS_BURNERD_TEST_CAPDROP"); force = t && !strcmp(t, "1"); }
+    { const char *t = getenv("SRS_BURNERD_TEST_CAPDROP"); force = t && !strcmp(t, "1");
+      t = getenv("SRS_BURNERD_TEST_CAP_UNKNOWN"); if (t && !strcmp(t, "1")) known = 0; }
 #endif
-    if (!(before & (1ULL << CAP_SYS_ADMIN)) && !force) return;   /* nothing to give up (an AMD-only PC: no capability at all) */
+    if (known && !(before & (1ULL << CAP_SYS_ADMIN)) && !force) return;   /* nothing to give up (an AMD-only PC: no capability at all) */
     card = nv_card_here();
     if (card && load_allowed(uids, BD_MAX_UIDS, &agr, why, sizeof why) >= 0 && agr == BD_AGREEMENT_VERSION) return;   /* needed */
     (void)prctl(PR_CAPBSET_DROP, CAP_SYS_ADMIN, 0, 0, 0);
@@ -736,11 +748,18 @@ static void cap_drop_unneeded(void)
     memset(dt, 0, sizeof dt);
     hd.version = _LINUX_CAPABILITY_VERSION_3;
     hd.pid = 0;
-    if (syscall(SYS_capset, &hd, dt)) fprintf(stderr, "<4>srs-burnerd: %s, but CAP_SYS_ADMIN could not be dropped (capset: %s)\n",
-                                              card ? "the GPU tuning agreement is not accepted" : "no NVIDIA card with the nvidia driver was found", strerror(errno));
-    after = cap_eff(&nth2);
+    if (syscall(SYS_capset, &hd, dt)) err = errno;
+    after = cap_eff(&nth2, &known2);
+    if (!known) {
+        logf_("%s: the service's capabilities cannot be read (/proc/self/task), so CAP_SYS_ADMIN was dropped anyway (capset: %s; read afterwards: %s)",
+              card ? "the GPU tuning agreement is not accepted" : "no NVIDIA card with the nvidia driver was found", err ? strerror(err) : "done",
+              !known2 ? "not readable either" : after & (1ULL << CAP_SYS_ADMIN) ? "STILL held" : "not held");
+        return;
+    }
+    if (err) fprintf(stderr, "<4>srs-burnerd: %s, but CAP_SYS_ADMIN could not be dropped (capset: %s)\n",
+                     card ? "the GPU tuning agreement is not accepted" : "no NVIDIA card with the nvidia driver was found", strerror(err));
     logf_("%s: CAP_SYS_ADMIN %s (effective capabilities of all %d thread%s %llx before, %llx now)", card ? "the GPU tuning agreement is not accepted" :
-          "no NVIDIA card with the nvidia driver was found", after & (1ULL << CAP_SYS_ADMIN) ? "is STILL held" : "dropped", nth2, nth2 == 1 ? "" : "s", before, after);
+          "no NVIDIA card with the nvidia driver was found", !known2 ? "dropped (it cannot be read back)" : after & (1ULL << CAP_SYS_ADMIN) ? "is STILL held" : "dropped", nth2, nth2 == 1 ? "" : "s", before, after);
 }
 
 static int serve(void)
@@ -763,7 +782,8 @@ static int serve(void)
     if (lfd < 0) { if ((lfd = bind_own(&dev, &ino)) < 0) return 1; own = 1; }
     if (wd && (!wp || atol(wp) == (long)getpid())) wd_ms = atoll(wd) / 2000;   /* ping at half the watchdog time */
     /* SIGTERM / SIGINT / SIGHUP stay blocked everywhere and are let in only inside ppoll() below, so a signal that
-       comes between the stop_now test and the wait is not lost. Connection threads inherit the blocked set */
+       comes between the stop_now test and the wait is not lost. Connection threads inherit the blocked set. SIGTERM and
+       SIGINT stop the service in order; SIGHUP is ignored (logged) */
     sigemptyset(&block);
     sigaddset(&block, SIGTERM);
     sigaddset(&block, SIGINT);
@@ -776,6 +796,8 @@ static int serve(void)
     sa.sa_handler = on_signal;
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
+    sa.sa_handler = on_hup;
+    sigaction(SIGHUP, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
     pthread_attr_init(&at);
     pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
@@ -831,7 +853,10 @@ static int serve(void)
             ts.tv_nsec = (long)(t % 1000) * 1000000L;
             tp = &ts;
         }
-        if (ppoll(&pf, 1, tp, &open_mask) <= 0) continue;
+        if (ppoll(&pf, 1, tp, &open_mask) <= 0) {
+            if (hup_seen) { hup_seen = 0; logf_("SIGHUP: ignored (nothing to reload: the settings and the limits are read again at every request; stop the service with SIGTERM)"); }
+            continue;
+        }
         if ((c = accept4(lfd, NULL, NULL, SOCK_CLOEXEC)) < 0) continue;
         admit(c, &at);
     }
@@ -980,6 +1005,7 @@ static int setup_user(const char *name, uid_t *uid, char *nm, size_t n)
     if (!name && !(env && *env)) { fprintf(stderr, "srs-burnerd: say which user may use the service: --user NAME\n"); return -1; }
     if (!pw) { fprintf(stderr, "srs-burnerd: there is no user %s\n", name ? name : env); return -1; }
     if (!pw->pw_uid) { fprintf(stderr, "srs-burnerd: root is allowed anyway; name the desktop user with --user NAME\n"); return -1; }
+    if (pw->pw_uid == (uid_t)-1) { fprintf(stderr, "srs-burnerd: the user %s has the user id 4294967295, which is no user id; nothing was changed\n", pw->pw_name); return -1; }
     *uid = pw->pw_uid;
     snprintf(nm, n, "%s", pw->pw_name);
     return 0;
@@ -1187,12 +1213,39 @@ static void boot_record_drop(unsigned uid)
     if (uid == (unsigned)-1) { snprintf(p, sizeof p, "%s/tuned", P.state); unlink(p); }
 }
 
+/* RTM review L89: --remove stops the service. An open tuning session (or one whose automatic return is due or running)
+   would otherwise end silently: the card keeps the values SRS was trying, nothing puts the start values back, and a
+   later --setup within the session's time could revive the session and write to the card unattended. So it is said
+   loudly (the card, what it means, the way back: a restart of the PC) and the session's record goes with the other
+   state. Read from the record on disk (root's, in the state folder; the service writes it whole). 1 = there was one */
+static int session_warn_drop(void)
+{
+    char p[300], b[4096], pci[16] = "", *l;
+    int fd, ret = 0;
+    ssize_t r;
+    if (!P.state[0]) return 0;
+    snprintf(p, sizeof p, "%s/session", P.state);
+    if ((fd = open(p, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)) < 0) return 0;
+    r = read(fd, b, sizeof b - 1);
+    close(fd);
+    b[r > 0 ? r : 0] = 0;
+    if ((l = strstr(b, "\npci = "))) sscanf(l + 7, "%15[0-9a-fA-F:.]", pci);
+    ret = strstr(b, "\nreturning = 1") ? 2 : 1;
+    fprintf(stderr, "srs-burnerd: WARNING: a tuning session of SRS was open%s on the graphics card%s%s%s. Stopping the service ends it: the card\n"
+                    "keeps the values SRS was trying, and its start values are NOT put back (the service would have done that by itself).\n"
+                    "Restart the PC to get the card back to its factory settings (or LACT's). The session's record is removed, so a later\n"
+                    "--setup does not write to the card by itself.\n", ret == 2 ? " (its automatic return had begun)" : "", pci[0] ? " at PCI " : "",
+            pci[0] ? pci : "", pci[0] ? "" : " (its address cannot be read)");
+    if (unlink(p) && errno != ENOENT) fprintf(stderr, "srs-burnerd: cannot remove %s: %s\n", p, strerror(errno));
+    return ret;
+}
+
 static int do_remove(const char *name)
 {
     unsigned uids[BD_MAX_UIDS];
     char why[300], nm[64];
     uid_t uid;
-    int n, i, k = 0;
+    int n, i, k = 0, open_session;
     if (name) {   /* take one user off the list; the last one switches the service off */
         int agr;
         if (setup_user(name, &uid, nm, sizeof nm)) return 2;
@@ -1211,10 +1264,12 @@ static int do_remove(const char *name)
     if (nv_dropin_sync(0, 0)) fprintf(stderr, "srs-burnerd: WARNING: the unit's NVIDIA drop-in (%s) could not be removed; delete it by hand, then: systemctl daemon-reload\n", P.dropin);
     if (run_systemctl(sc_off)) fprintf(stderr, "srs-burnerd: systemctl disable --now srs-burnerd.socket failed\n");
     if (run_systemctl(sc_stop)) fprintf(stderr, "srs-burnerd: systemctl stop srs-burnerd.service failed\n");
+    open_session = session_warn_drop();   /* after the stop: a service that stops keeps an open session's record on disk */
     if (unlink(P.config) && errno != ENOENT) { fprintf(stderr, "srs-burnerd: cannot remove %s: %s\n", P.config, strerror(errno)); return 1; }
     rmdir(P.confdir);   /* only when empty: a limits file stays (it is the administrator's own choice) */
     boot_record_drop((unsigned)-1);
-    printf("SRS's GPU service (srs-burnerd) is switched off and its settings are removed (a start-up profile too).\n");
+    printf("SRS's GPU service (srs-burnerd) is switched off and its settings are removed (a start-up profile too).%s\n",
+           open_session ? " A tuning session was open: the card keeps the values SRS was trying until the PC restarts (see the warning above)." : "");
     return 0;
 }
 

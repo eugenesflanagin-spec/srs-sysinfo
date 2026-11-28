@@ -1268,6 +1268,17 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   - The earlier start's boot id (a UUID) is no longer written into the service's log, the start-up profile's
     reason or last outcome, or the status answer (`unclean_shutdown` is now `{}`); it stays only in the service's
     own root-only state files.
+  - SRS's GPU service ignores SIGHUP (one line in its log): it had no handler, so `kill -HUP` or a closed terminal
+    ended it at once, also in the middle of a change and without its clean stop. There is nothing to reload (the
+    settings and the limits are read again at every request); SIGTERM still stops it in order.
+  - `srs-burnerd --setup` and the settings file agree on user ids: every id up to 4294967294 is read (before: one
+    above 2147483647 made the service refuse everybody, `bad-settings`); 4294967295 is refused at `--setup`.
+  - `srs-burnerd --remove` with a tuning session still open says so in a WARNING (the card keeps the values SRS was
+    trying, its start values are not put back; restart the PC) and removes the session's record, so a later
+    `--setup` does not write to the card by itself. (The package removal hooks do not run `--remove`; their texts
+    are part of a later fix round.)
+  - NVIDIA (untested on real cards): when the service cannot read its own capabilities at its start, it drops
+    CAP_SYS_ADMIN anyway and says so (before: an unreadable `/proc/self/task` counted as "no capability", fail open).
 
 ## 2.7.0 - 2026-11-24
 

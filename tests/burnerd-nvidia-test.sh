@@ -465,6 +465,9 @@ printf 'allowed_uids = %s\nagreement = 1\n' "$ME" >| "$CONF"
 rm -rf "$DRM/card1"
 start SRS_BURNERD_TEST_CAPDROP=1 || exit 1; stop
 grep -q "no NVIDIA card with the nvidia driver was found: CAP_SYS_ADMIN dropped" "$TMP/daemon.log" && ok "a drop-in left from a card that was taken out: CAP_SYS_ADMIN is dropped at the start" || { bad "no capability drop without card"; cat "$TMP/daemon.log"; }
+start SRS_BURNERD_TEST_CAP_UNKNOWN=1 || exit 1; stop   # RTM review L65: capabilities that cannot be read are not taken for "none"
+grep -q "no NVIDIA card with the nvidia driver was found: the service's capabilities cannot be read (/proc/self/task), so CAP_SYS_ADMIN was dropped anyway" "$TMP/daemon.log" \
+    && ok "capabilities that cannot be read: the drop is tried anyway and said (before: skipped, fails open)" || { bad "unknown capabilities: no drop"; cat "$TMP/daemon.log"; }
 echo "== --remove: the drop-in first"
 fixture
 SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" --accept-agreement=1 >/dev/null 2>&1

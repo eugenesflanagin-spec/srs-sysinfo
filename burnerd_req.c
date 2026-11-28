@@ -409,13 +409,15 @@ int bd_parse_settings(char *buf, unsigned *uids, int max, int *agreement, const 
             return -1;
         }
         for (v++; ; ) {
-            unsigned long u;
+            unsigned long long u;
             v += strspn(v, " \t,");
             if (!*v || *v == '#') break;
             if (*v < '0' || *v > '9') { snprintf(why, n, "allowed_uids in %s must be user numbers", file); return -1; }
             errno = 0;
-            u = strtoul(v, &e, 10);
-            if (errno || u > 2147483647UL || (*e && *e != ',' && *e != ' ' && *e != '\t' && *e != '#')) {
+            /* RTM review L88: every user id up to 4294967294 (as the session and start-up records read them; --setup
+               writes any uid_t, and a directory service may hand out ids at or above 2^31); 4294967295 is (uid_t)-1 */
+            u = strtoull(v, &e, 10);
+            if (errno || u > 4294967294ULL || (*e && *e != ',' && *e != ' ' && *e != '\t' && *e != '#')) {
                 snprintf(why, n, "allowed_uids in %s must be user numbers", file);
                 return -1;
             }

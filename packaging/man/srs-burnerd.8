@@ -210,7 +210,7 @@ is never undone: if part of it fails, the answer says what the card's file shows
 One change at a time: a second change waits up to 5 seconds and is then refused (code
 .BR busy ).
 A change that hangs in the kernel for 20 seconds stops the service from feeding the systemd watchdog, so systemd
-restarts it. At SIGTERM a running change is finished first (up to 15 seconds), never cut off half-way.
+restarts it. At SIGTERM (or SIGINT) a running change is finished first (up to 15 seconds), never cut off half-way. SIGHUP is ignored (one line in the journal): there is nothing to reload, the settings and the limits are read again at every request.
 .SH TUNING SESSIONS AND THE AUTOMATIC RETURN
 A program that changes a card for a while (SRS's window from its first Apply, a search from its start) first
 begins a
@@ -640,7 +640,7 @@ folder goes too when it is empty). An AMD-only PC never gets it. Everything else
 At its start the service drops CAP_SYS_ADMIN again (capset of its effective, permitted and inheritable sets; the
 bounding set is dropped only if the kernel lets it, because that needs CAP_SETPCAP, which the unit does not give, and
 NoNewPrivileges= keeps it from coming back) when it finds no NVIDIA card with the nvidia driver, or no accepted
-agreement in its settings file. So a drop-in left from a card that was taken out gives nothing. The log says so. (Not yet checked in a running
+agreement in its settings file. So a drop-in left from a card that was taken out gives nothing. The log says so. When its capabilities cannot be read (/proc/self/task), it drops anyway and says that too. (Not yet checked in a running
 unit: the tests run without privileges and without the system call filter.)
 .PP
 .B What CAP_SYS_ADMIN costs.
@@ -925,6 +925,11 @@ Switch the service off
 .RB ( "systemctl disable \-\-now srs-burnerd.socket" ", " "systemctl stop srs-burnerd.service" )
 and delete its settings file (a limits file stays) and the start-up profile it kept
 .RI ( boot-profile ", " tuned ).
+When a tuning session was open (its record
+.I session
+is in the state folder after the stop), it prints a WARNING: the card keeps the values SRS was trying, its start
+values are NOT put back, a restart of the PC brings back its factory settings (or LACT's); the session's record is
+removed, so a later \-\-setup does not write to the card by itself.
 First of all it removes the unit's NVIDIA drop-in
 .RI ( /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf ,
 and its folder when that is empty) and runs

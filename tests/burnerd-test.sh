@@ -151,6 +151,13 @@ allow "$ME, $OTHER"; SRS_BURNERD_STATE=$BPS "$BIN" --remove --user "$(id -un)" >
 SRS_BURNERD_STATE=$BPS "$BIN" --remove >"$TMP/rm" 2>&1; rc=$?
 [ $rc = 0 ] && [ ! -e "$CONF" ] && ok "--remove: exit 0, settings file gone" || { bad "--remove: exit $rc"; cat "$TMP/rm"; }
 [ ! -e "$BPS/boot-profile" ] && [ ! -e "$BPS/tuned" ] && grep -q "start-up profile the service kept" "$TMP/rm" && ok "--remove: the start-up profile and the tuned note are gone too" || { bad "--remove start-up profile"; ls "$BPS"; cat "$TMP/rm"; }
+if grep -q "WARNING: a tuning session" "$TMP/rm"; then bad "--remove without an open session warned of one"; else ok "--remove without an open session: no session warning"; fi
+"$BIN" --setup --user "$(id -un)" >/dev/null 2>&1; : >"$SCLOG"   # RTM review L89: --remove with a tuning session open
+printf '# srs-burnerd tuning session\nuid = %s\npci = 0000:03:00.0\n' "$ME" >"$BPS/session"; chmod 600 "$BPS/session"
+SRS_BURNERD_STATE=$BPS "$BIN" --remove >"$TMP/rm2" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "WARNING: a tuning session of SRS was open on the graphics card at PCI 0000:03:00.0" "$TMP/rm2" && grep -q "start values are NOT put back" "$TMP/rm2" \
+    && grep -q "Restart the PC" "$TMP/rm2" && [ ! -e "$BPS/session" ] && grep -qx "fake-systemctl.sh stop -- srs-burnerd.service" "$SCLOG" \
+    && ok "--remove with a tuning session open: said loudly (the card, start values not put back, restart the PC), the session's record removed after the stop" || { bad "--remove with a session: exit $rc"; cat "$TMP/rm2"; ls "$BPS"; }
 grep -qx "fake-systemctl.sh disable --now -- srs-burnerd.socket" "$SCLOG" && grep -qx "fake-systemctl.sh stop -- srs-burnerd.service" "$SCLOG" && ok "it switched the socket off and stopped the service" || { bad "systemctl calls on --remove"; cat "$SCLOG"; }
 allow "$ME, $OTHER"
 "$BIN" --remove --user "$(id -un)" >/dev/null 2>&1

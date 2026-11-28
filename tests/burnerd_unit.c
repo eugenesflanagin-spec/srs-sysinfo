@@ -757,6 +757,21 @@ int main(void)
     od("OD_VDDGFX_OFFSET:\n99999999999999999999mV\n", BC_OD_NONE, N, N, N, N);
     od("garbage\n\n\n:::\nOD_\n", BC_OD_NONE, N, N, N, N);
 
+    {   /* RTM review L88: the settings file takes every user id --setup can write (up to 4294967294) */
+        char b1[] = "allowed_uids = 1000, 2147483648, 4294967294\nagreement = 1\n", b2[] = "allowed_uids = 4294967295\n",
+             b3[] = "allowed_uids = 18446744073709551616\n", b4[] = "allowed_uids = 0\n";
+        unsigned u[8];
+        int ag = 0, k;
+        checks++;
+        k = bd_parse_settings(b1, u, 8, &ag, "x", err, sizeof err);
+        if (k != 3 || u[0] != 1000 || u[1] != 2147483648U || u[2] != 4294967294U || ag != 1) { printf("  FAIL  settings: user ids at and above 2^31 (%d: %s)\n", k, err); fails++; }
+        checks++;
+        ag = 0;
+        if (bd_parse_settings(b2, u, 8, &ag, "x", err, sizeof err) != -1 || bd_parse_settings(b3, u, 8, &ag, "x", err, sizeof err) != -1) { printf("  FAIL  settings: 4294967295 and beyond refused\n"); fails++; }
+        checks++;
+        ag = 0;
+        if (bd_parse_settings(b4, u, 8, &ag, "x", err, sizeof err) != 1 || u[0] != 0) { printf("  FAIL  settings: user 0\n"); fails++; }
+    }
     printf("%s: %d checks, %d failed\n", fails ? "SOME FAILED" : "ALL OK", checks, fails);
     return fails ? 1 : 0;
 }

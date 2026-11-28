@@ -3592,7 +3592,7 @@ first.
 | `... --set-limit voltage-floor=default` (or `sclk-ceiling=default`) | Puts a limit back |
 | `pkexec /usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1` | Allows "Test anyway" while LACT runs (off by default). A strong warning, and nothing changes without `--i-accept-the-risk` |
 | `/usr/lib/srs/srs-burnerd --limits` / `--agreement` | Shows the limits in force / the agreement |
-| `pkexec /usr/lib/srs/srs-burnerd --remove` | Switches the service off and removes its list of users and the start-up profile it kept. With `--user NAME`: only that user, and that user's start-up profile (the running service drops it too) |
+| `pkexec /usr/lib/srs/srs-burnerd --remove` | Switches the service off and removes its list of users and the start-up profile it kept. With `--user NAME`: only that user, and that user's start-up profile (the running service drops it too). If a tuning session was still open (a window or a search was trying a setting), it says so in a WARNING: the card keeps the values that were being tried and they are **not** put back - restart the PC to get the card back to its factory settings. Close SRS's window or let the search end first |
 
 *Seeing a plan without changing anything:* `sysreport-search burner plan --voltage-offset -100` (or `--sclk-offset`,
 `--mclk`, `--power-limit`, `--factory`) prints exactly what the service would write, in its order and by its
