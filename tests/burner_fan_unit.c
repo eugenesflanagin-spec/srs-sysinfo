@@ -318,9 +318,10 @@ int main(int argc, char **argv)
               bl_launch_text("/a%command%/SRS.AppImage", "x", st, sizeof st, wr, sizeof wr, why, sizeof why) == -1 &&
               bl_launch_text("/a\tb/SRS.AppImage", "x", st, sizeof st, wr, sizeof wr, why, sizeof why) == -1, "  ... with ', % or a tab: refused");
         {
-            char ex[300], fpath[700];
+            char ex[300], fpath[4200];
             FILE *ff;
-            snprintf(fpath, sizeof fpath, "%s/other-%d.AppImage", scr, (int)getpid());
+            char sabs[4096];   /* (PATH_MAX for realpath; an absolute path: $APPIMAGE is only ever used when absolute, and make passes a relative DIST) */
+            snprintf(fpath, sizeof fpath, "%s/other-%d.AppImage", realpath(scr, sabs) ? sabs : scr, (int)getpid());
             if ((ff = fopen(fpath, "w"))) fclose(ff);
             setenv("APPIMAGE", fpath, 1);
             setenv("APPDIR", src, 1);   /* this test program does not run from inside it */
