@@ -613,7 +613,7 @@ static void fan_check(GtkWidget *w, gpointer d)
         m = g_strdup_printf("Type %d (the temperature from which the curve asks for full speed) to confirm:", full);
         gtk_label_set_text(GTK_LABEL(c->ask), m);
         g_free(m);
-        m = g_strdup_printf("This curve keeps SRS's fan rules. Full speed from %d C (hotspot) up.", full);
+        m = g_strdup_printf("This curve keeps SRS's fan rules. From %d C (hotspot) up the curve asks for full speed (not checked on a real card).", full);
     } else {
         m = g_strdup_printf("SRS does not set this curve: %s.", why);
         gtk_label_set_text(GTK_LABEL(c->ask), "Type the temperature where the curve reaches full speed:");
@@ -743,14 +743,30 @@ static void on_fan_zero(GtkButton *b, gpointer d)
     gtk_box_pack_start(GTK_BOX(box), z.on, FALSE, FALSE, 6);
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     z.use_stop = gtk_check_button_new_with_label("Set the stop temperature (C):");
-    z.stop = gtk_spin_button_new_with_range(G->fan.stop_state == 1 && G->fan.stop.lo != BF_NONE ? G->fan.stop.lo : 30,
-                                            G->fan.stop_state == 1 && G->fan.stop.hi != BF_NONE && G->fan.stop.hi < BF_ZERO_STOP_MAX_C ? G->fan.stop.hi : BF_ZERO_STOP_MAX_C, 1);
-    if (G->fan.stop_state == 1) gtk_spin_button_set_value(GTK_SPIN_BUTTON(z.stop), G->fan.stop.v);
-    gtk_widget_set_tooltip_text(z.stop, "Below it the fans may stop. SRS sets 50 C or lower only, inside the driver's range.");
-    gtk_widget_set_sensitive(row, G->fan.stop_state == 1);
+    /* RTM review L50: a driver whose lowest stop temperature is above SRS's 50 C allows no stop temperature SRS sets: no spin
+       button (its range would be empty), zero RPM cannot be turned on here, off works */
+    {
+        int no_low = G->fan.stop_state == 1 && G->fan.stop.lo != BF_NONE && G->fan.stop.lo > BF_ZERO_STOP_MAX_C;
+        z.stop = no_low ? NULL :
+                 gtk_spin_button_new_with_range(G->fan.stop_state == 1 && G->fan.stop.lo != BF_NONE ? G->fan.stop.lo : 30,
+                                                G->fan.stop_state == 1 && G->fan.stop.hi != BF_NONE && G->fan.stop.hi < BF_ZERO_STOP_MAX_C ? G->fan.stop.hi : BF_ZERO_STOP_MAX_C, 1);
+        if (no_low) {
+            char *t = g_strdup_printf("This card's driver allows no zero-RPM stop temperature of %d C or lower (its lowest is %d C), so SRS does not "
+                                      "turn zero RPM on: it sets %d C or lower only. Off works.", BF_ZERO_STOP_MAX_C, G->fan.stop.lo, BF_ZERO_STOP_MAX_C);
+            GtkWidget *note = lbl(t, 0, 1);
+            g_free(t);
+            gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(z.on), FALSE);
+            gtk_widget_set_sensitive(z.on, FALSE);
+            gtk_widget_set_sensitive(z.use_stop, FALSE);
+            gtk_box_pack_start(GTK_BOX(box), note, FALSE, FALSE, 0);
+        }
+    }
+    if (z.stop && G->fan.stop_state == 1) gtk_spin_button_set_value(GTK_SPIN_BUTTON(z.stop), G->fan.stop.v);
+    if (z.stop) gtk_widget_set_tooltip_text(z.stop, "Below it the fans may stop. SRS sets 50 C or lower only, inside the driver's range.");
+    gtk_widget_set_sensitive(row, G->fan.stop_state == 1 && z.stop);
     /* 3.0 phase 10 triple check: a card whose own stop temperature is above SRS's 50 C (the spin button cannot show it):
        the box is ticked and shows the highest SRS sets, so that number - not the card's - goes with "on"; said in words */
-    if (G->fan.stop_state == 1 && G->fan.stop.v != BF_NONE && G->fan.stop.v > BF_ZERO_STOP_MAX_C) {
+    if (z.stop && G->fan.stop_state == 1 && G->fan.stop.v != BF_NONE && G->fan.stop.v > BF_ZERO_STOP_MAX_C) {
         char *t = g_strdup_printf("The card's own stop temperature is %d C, above the highest SRS sets (%d C): with zero RPM on, SRS sets the "
                                   "stop temperature below too.", G->fan.stop.v, BF_ZERO_STOP_MAX_C);
         GtkWidget *note = lbl(t, 0, 1);
@@ -764,7 +780,7 @@ static void on_fan_zero(GtkButton *b, gpointer d)
         gtk_box_pack_start(GTK_BOX(box), note, FALSE, FALSE, 0);
     }
     gtk_box_pack_start(GTK_BOX(row), z.use_stop, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(row), z.stop, FALSE, FALSE, 0);
+    if (z.stop) gtk_box_pack_start(GTK_BOX(row), z.stop, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 0);
     G->hold++;
     {
@@ -776,7 +792,7 @@ static void on_fan_zero(GtkButton *b, gpointer d)
         r = gtk_dialog_run(GTK_DIALOG(dl));
         if (g_dlg == dl) g_dlg = NULL;
         on = keep ? gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(z.on)) : 0;
-        if (keep && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(z.use_stop))) stop = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(z.stop));
+        if (keep && z.stop && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(z.use_stop))) stop = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(z.stop));
         if (keep) { g_object_remove_weak_pointer(G_OBJECT(dl), (gpointer *)&keep); gtk_widget_destroy(dl); }
         G->hold--;
         if (G->dead) { maybe_free(G); return; }

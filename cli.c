@@ -3993,7 +3993,7 @@ static int cmd_burner_fan(int argc, char **argv)
         char t[BF_POINTS_TEXT], ww[300];
         bf_suggest(&f.curve, pts, &np);
         if (f.curve_state != 1 || !np) { fprintf(stderr, "burner fan curve --suggest: %s\n", f.curve_state != 1 ? "this card shows no fan curve SRS can set" : "no curve keeps SRS's rules inside this card's range"); free(st); return 2; }
-        printf("%s\n  (%s; full speed from %d C up). Nothing was changed. To set it: burner fan curve %s\n", bf_points_text(pts, np, t, sizeof t),
+        printf("%s\n  (%s; from %d C up the curve asks for full speed - not checked on a real card). Nothing was changed. To set it: burner fan curve %s\n", bf_points_text(pts, np, t, sizeof t),
                bf_points_words(pts, np, ww, sizeof ww), bf_full_c(pts, np), t);
         free(st);
         return 0;
@@ -4019,7 +4019,7 @@ static int cmd_burner_fan(int argc, char **argv)
         if (bf_check_curve(&f.curve, pts, np, why, sizeof why)) { fprintf(stderr, "burner fan curve: SRS does not set this curve: %s.\nNothing was sent.\n", why); free(st); return 2; }
         if (!gtune_fan_curve_ok(&f, why, sizeof why)) { fprintf(stderr, "burner fan curve: SRS does not set a curve now: %s.\nNothing was sent.\n", why); free(st); return 2; }
         full = bf_full_c(pts, np);
-        printf("Set the fan curve of %s (PCI %s) to: %s\nFull speed from %d C (hotspot) up.\n\n", st->gpu[idx].name, st->gpu[idx].pci, bf_points_words(pts, np, ww, sizeof ww), full);
+        printf("Set the fan curve of %s (PCI %s) to: %s\nFrom %d C (hotspot) up the curve asks for full speed (not checked on a real card).\n\n", st->gpu[idx].name, st->gpu[idx].pci, bf_points_words(pts, np, ww, sizeof ww), full);
     } else if (kind == GTF_ZERO) {
         if (f.zero_state != 1 || bf_check_zero(&f.zero, f.stop_state == 1 ? &f.stop : NULL, zero_on, zero_stop, why, sizeof why)) {
             fprintf(stderr, "burner fan zero-rpm: %s.\nNothing was sent.\n", f.zero_state != 1 ? "this card's driver offers no zero-RPM setting" : why);

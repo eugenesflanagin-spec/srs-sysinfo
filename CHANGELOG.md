@@ -1339,6 +1339,16 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   - NVIDIA (untested on real cards): when NVML answers an error for a step but that value (an offset or the power
     limit) reads differently from before afterwards, SRS puts it back too, with the steps NVML took, and says so; a
     refused step that reads as before is still not rewritten.
+  - Honest fan words: zero RPM no longer promises that the fans "start again when it gets warmer" or "never stay
+    off while the card is warm" - when they start again is decided by the card's firmware, which has a start
+    temperature of its own that the driver does not show and SRS cannot set (not checked on a real card); the
+    warning, the guide, the glossary, the CLI reference and sysreport-search(1) say so. The curve dialog, `burner fan
+    curve` and `--suggest` say "from N C (hotspot) up the curve asks for full speed (not checked on a real card)"
+    instead of stating full speed as fact; the untested list adds the zero-RPM start temperature and the sixth fan
+    curve point the firmware's table holds but the driver does not show. The fan-curve screenshot is retaken.
+  - The zero-RPM dialog on a card whose driver allows no stop temperature of 50 C or lower (its lowest is above 50 C)
+    says so, greys "on" and shows no stop-temperature field (before: an empty number field, GTK criticals and a
+    misleading "0 C is outside the driver's range"); off works.
 
 ## 2.7.0 - 2026-11-24
 

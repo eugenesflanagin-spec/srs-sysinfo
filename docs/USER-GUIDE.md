@@ -4309,7 +4309,9 @@ On the command line: `burner profile list`, `show`, `save NAME --from-card`, `sa
 whether the fans may **stop when the card is cool** (zero RPM), and how fast they spin now. Three buttons change
 it: **Fan curve...**, **Fans may stop when cool...** and **Fans back to automatic...**. SRS only sets curves that
 keep its own safety rules, which are made so that a card is not left without cooling. How a real card's firmware
-follows a curve between and above its points has not been checked on a real card yet. **SRS never touches the fan
+follows a curve between and above its points, and when the fans start again after a zero-RPM stop, have not been
+checked on a real card yet. The firmware's table also holds a sixth fan curve point that the driver does not show
+(it shows and accepts five); what it holds and whether the firmware uses it is not known. **SRS never touches the fan
 while LACT or CoolerControl runs or is set to start** - they may drive the same fan.
 
 ![The Fan box on Try a setting (made-up card)](images/burner-fan.png)
@@ -4349,11 +4351,12 @@ while LACT or CoolerControl runs or is set to start** - they may drive the same 
 | The **last point is 100 % at 85 C or lower** | The hard fallback: from there up the curve asks for full speed. It lives in the curve the card's firmware runs, not in SRS |
 | Temperatures rise from point to point, speeds never fall | Hotter never means slower |
 | Every point of the card's curve is given (five on current cards) | No half curve is ever sent |
-| A zero-RPM stop temperature of **50 C or lower** (inside the driver's range) - also the card's own one when zero RPM is turned on without a new one | The fans never stay off while the card is warm. A card that shows no stop temperature (or whose file cannot be read) cannot have zero RPM turned on; off always works |
+| A zero-RPM stop temperature of **50 C or lower** (inside the driver's range) - also the card's own one when zero RPM is turned on without a new one | Below the stop temperature the fans may stop; a low one keeps that to a cool card. When they start again is decided by the card's firmware (it has a start temperature of its own that the driver does not show and SRS cannot set; not checked on a real card). A card that shows no stop temperature (or whose file cannot be read) cannot have zero RPM turned on; off always works |
 | **No curve while zero RPM is on** with a stop temperature above 50 C, or one that is not known | The fans could stand still while the curve asks for its safe minimum. Turn zero RPM off, or set its stop temperature to 50 C or lower, first |
 
-**Fans may stop when cool...** turns zero RPM on or off (when on, the fans stand still while the card is cooler than
-the stop temperature and start again when it gets warmer: quiet when the card has little to do, warmer then), and
+**Fans may stop when cool...** turns zero RPM on or off (when on, the fans may stand still while the card is cooler
+than the stop temperature: quiet when the card has little to do, warmer then; when they start again is decided by
+the card's firmware, which has a start temperature of its own that SRS cannot set - not checked on a real card), and
 can set the stop temperature. When the card's own stop temperature is above 50 C (another program may have set it),
 the dialog ticks *Set the stop temperature* and shows 50, and says so: that number goes with "on". **Fans back to
 automatic...** puts the card's own fan curve and zero-RPM setting back (the values the driver started with). Both

@@ -1443,7 +1443,12 @@ CoolerControl's window. That also ends everything else that program did - LACT's
 settings for the card, CoolerControl's control of your CPU and case fans. There is no "test anyway" for the fan.
 
 **Tested on a made-up card only:** SRS has never changed a real card's fan, and the real system service's write
-access to the three fan files is not checked yet. Other cards (RDNA 3 too) may have bugs - please report them.
+access to the three fan files is not checked yet. Not checked either: how the firmware follows a curve between and
+above its points ("from N C up the curve asks for full speed" is what the curve asks, not a measured fact), when the
+fans start again after a zero-RPM stop (the firmware has a start temperature of its own that the driver does not show
+and SRS cannot set), and the sixth fan curve point the firmware's table holds but the driver does not show (it shows
+and accepts five; what it holds and whether the firmware uses it is not known). Other cards (RDNA 3 too) may have
+bugs - please report them.
 
 Exit codes: 0 shown or done; 1 the service refused or it failed; 2 nothing was sent (a wrong option, a curve outside
 the rules, no agreement, no terminal, cancelled, LACT or CoolerControl, the card asleep, no GPU service).

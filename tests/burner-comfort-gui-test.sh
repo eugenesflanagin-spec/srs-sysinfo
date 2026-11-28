@@ -199,7 +199,7 @@ has "$TMP/f2" "A fan curve that is too slow can overheat the graphics card." "  
 has "$TMP/f2" "Warranty." "  ... warranty"
 has "$TMP/f2" "This is your decision and your responsibility." "  ... responsibility"
 has "$TMP/f2" "LACT and CoolerControl." "  ... LACT and CoolerControl"
-has "$TMP/f2" "This curve keeps SRS's fan rules. Full speed from 80 C (hotspot) up." "  ... it starts from the curve the card's file shows (it keeps the rules)"
+has "$TMP/f2" "This curve keeps SRS's fan rules. From 80 C (hotspot) up the curve asks for full speed (not checked on a real card)." "  ... it starts from the curve the card's file shows (it keeps the rules)"
 has "$TMP/f2" "button: _Set this fan curve (greyed)" "  ... Set is greyed until the number is typed"
 has "$TMP/f3" "button: _Set this fan curve (greyed)" "  ... 79 typed (the curve reaches full speed at 80 C): still greyed"
 grep -q "button: _Set this fan curve$" "$TMP/f4" && ok "  ... 80 typed: Set can be pressed" || { bad "  ... 80 typed"; cat "$TMP/f4"; }
@@ -208,7 +208,7 @@ grep -q "Last change: done (the fan)" "$TMP/f5" && grep -q "The fan curve was se
 has "$TMP/f6" "Fans may stop when cool (zero RPM)." "the zero-RPM dialog has its warning"
 has "$TMP/f7" "fan: fan curve (hotspot): 25 C 15 %, 39 C 19 %, 56 C 60 %, 70 C 85 %, 80 C 100 %; fans may stop when cool: on (below 30 C)" "back to automatic: the card's own settings"
 FC=gpu_od/fan_ctrl/fan_curve FZ=gpu_od/fan_ctrl/fan_zero_rpm_enable FS=gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature
-WANT="$FC	0 25 15|$FC	1 39 19|$FC	2 56 60|$FC	3 70 85|$FC	4 80 100|$FC	c|$FZ	0|$FZ	c|$FC	r|$FZ	r|$FS	r"
+WANT="$FC	0 25 15|$FC	1 39 19|$FC	2 56 60|$FC	3 70 85|$FC	4 80 100|$FC	c|$FZ	0|$FZ	c|$FC	r|$FS	r|$FZ	r"
 [ "$(writes)" = "$WANT" ] && ok "the made-up driver's record: the five points and c, zero RPM 0 and c, then r r r - only fan files" || bad "writes: $(writes)"
 ! grep -qE 'DENIED|BLOCKED|pwm1|pp_od_clk_voltage|power1_cap' "$LOG" && ok "  ... no other file opened for writing (never pwm1, no OverDrive line, no power limit)" || bad "  ... $(grep -E 'DENIED|BLOCKED|pwm1|pp_od|power1' "$LOG" | head -3)"
 
@@ -236,6 +236,16 @@ has "$TMP/z1" "fan-why: Fan curve is greyed: zero RPM is on with a stop temperat
 has "$TMP/z2" "tick: Set the stop temperature (C): [x]" "the zero-RPM dialog ticks \"Set the stop temperature\" by itself"
 has "$TMP/z2" "entry: '50'" "  ... and shows 50 C (the highest SRS sets), not the card's 70"
 has "$TMP/z2" "The card's own stop temperature is 70 C, above the highest SRS sets (50 C)" "  ... and says so"
+[ -z "$(writes)" ] && ok "  ... Cancel: nothing written" || bad "writes: $(writes)"
+echo "== RTM review L50: a driver whose lowest stop temperature is above 50 C"
+mkcard; printf 'FAN_ZERO_RPM_STOP_TEMPERATURE:\n70\nOD_RANGE:\nZERO_RPM_STOP_TEMPERATURE: 55 80\n' >"$F0/fan_zero_rpm_stop_temperature"; start; : >"$LOG"
+printf 'dump\nclick fan-zero\ndialog\ndialog-press Cancel\nquit\n' >"$TMP/script-z55"
+gui try z55
+sect "$TMP/gui-z55.log" 3 >"$TMP/z55"
+has "$TMP/z55" "allows no zero-RPM stop temperature of 50 C or lower (its lowest is 55 C), so SRS does not turn zero RPM on" "the zero-RPM dialog says the driver allows no stop temperature SRS sets (no empty spin button)"
+has "$TMP/z55" "tick: Fans may stop when the card is cool (zero RPM) [ ] (greyed)" "  ... \"on\" is greyed (off works)"
+! grep -q "entry: " "$TMP/z55" && ok "  ... no stop-temperature entry" || bad "  ... an entry is shown"
+! grep -qE "Gtk-CRITICAL|Gtk-WARNING|GLib-CRITICAL" "$TMP/gui-z55.out" 2>/dev/null && ok "  ... no GTK criticals" || bad "  ... GTK criticals"
 [ -z "$(writes)" ] && ok "  ... Cancel: nothing written" || bad "writes: $(writes)"
 
 echo "== the live strip, its chart, a kept set, the CSV (read only)"

@@ -479,9 +479,10 @@ static const struct { const char *head, *text; } fan_curve_w[] = {
       "start: they may drive the same fan, and two programs must not set it." },
 };
 static const struct { const char *head, *text; } fan_zero_w[] = {
-    { "Fans may stop when cool (zero RPM).", "When it is on, the fans stand still while the card is cooler than the stop temperature and "
-      "start again when it gets warmer: quiet when the card has little to do, and the card runs warmer then. SRS sets a stop temperature "
-      "of 50 C or lower only. The card's firmware still starts the fans when it needs them." },
+    { "Fans may stop when cool (zero RPM).", "When it is on, the fans may stand still while the card is cooler than the stop temperature: "
+      "quiet when the card has little to do, and the card runs warmer then. When they start again is decided by the card's firmware: it "
+      "has a start temperature of its own that the driver does not show and SRS cannot set (not checked on a real card). SRS sets a stop "
+      "temperature of 50 C or lower only." },
     { "To undo:", "Change it back here, or Fans back to automatic, or Go back to factory settings." },
 };
 static const struct { const char *head, *text; } fan_auto_w[] = {
