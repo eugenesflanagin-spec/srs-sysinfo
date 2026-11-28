@@ -4777,7 +4777,7 @@ off until you turn them on.
 | **Regulator controller** | Always *not known to SRS*: finding out would mean asking the chip, which SRS never does |
 | **In plain words** | RDNA 4 cards only: what the firmware file's date suggests (below) |
 | **What is known** | The public facts, with their sources |
-| **Motherboard** | The board's name, and its sensors labelled VRM (for example from the `asus-ec-sensors` driver), read only. A sensor another device's driver labels VRM - one on USB, or a power supply's (`corsair-psu` calls its own regulator's temperature "vrm temp") - is shown after them under *Not the motherboard's*, marked *another device*: it is not the board's VRM |
+| **Motherboard** | The board's name, and its sensors labelled VRM (for example from the `asus-ec-sensors` driver), read only. A sensor chip **on USB** is **not read** either - reading it would be a request to that device - and is listed under *Not read* as *on USB - not read (detection only)*; for example a power supply's (`corsair-psu` calls its own regulator's temperature "vrm temp": not the board's VRM). A power supply's driver found elsewhere would be shown after the board's sensors under *Not the motherboard's*, marked *another device* |
 | **Not read** | Sensor chips that sit on an **I2C bus** (for example a regulator controller such as an MP2975 with its own Linux driver, or memory modules' temperature chips), or on a graphics card. Reading their values would make their driver talk to the chip over that bus, so this page reads **nothing** of them - not even their labels. It only lists them by their driver's name and where they are |
 
 **What is known about RDNA 4 cards.** On these cards the driver passes each I2C message for the regulator chips to

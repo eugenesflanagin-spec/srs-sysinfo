@@ -516,7 +516,7 @@ static int sens_cmp(const void *a, const void *b)
     return r ? r : strcmp(x->label, y->label);
 }
 
-/* is the hwmon chip at path (its folder, resolved) on an I2C bus or part of a graphics card? Then NOTHING inside its folder
+/* is the hwmon chip at path (its folder, resolved) on an I2C bus, on USB or part of a graphics card? Then NOTHING inside its folder
    is read - a reading would make its driver talk over that bus (an I2C or PMBus driver may even write the chip's page
    register): only the folder names and its driver's name (the "driver" link) are noted. 1 = left alone */
 static int chip_alone(const char *root, const char *rroot, const be_vrm *v, const char *hw, be_skip *sk, char *where, size_t wn)
@@ -532,6 +532,7 @@ static int chip_alone(const char *root, const char *rroot, const be_vrm *v, cons
     if (!realpath(p, rp)) return 1;   /* cannot tell where it is (gone since the folder was listed, a dangling link): leave it alone, not listed */
     rel = rl && !strncmp(rp, rroot, rl) ? rp + rl : rp;
     if (be_i2c_path(rel, ad, sizeof ad)) why = 1;
+    else if (be_sensor_elsewhere(rel, NULL)) why = 3;   /* (the owner's call, 2026-11-28: a chip on USB is not read either - a reading is a USB request) */
     for (i = 0; !why && i < v->ncards; i++) {
         size_t l;
         snprintf(p, sizeof p, "%s/sys/class/drm/%s/device", root, v->c[i].card);
@@ -986,7 +987,7 @@ void be_vrm_json(FILE *f, const be_vrm *v, int expert_on)
         fputs(",\"driver\":", f); if (v->skip[i].driver[0]) js(f, v->skip[i].driver); else fputs("null", f);
         fputs(",\"device\":", f); if (v->skip[i].device[0]) js(f, v->skip[i].device); else fputs("null", f);
         fputs(",\"bus\":", f); if (v->skip[i].adapter[0]) js(f, v->skip[i].adapter); else fputs("null", f);
-        fprintf(f, ",\"why\":\"%s\"}", v->skip[i].why == 1 ? "on an I2C bus" : "part of a graphics card");
+        fprintf(f, ",\"why\":\"%s\"}", v->skip[i].why == 1 ? "on an I2C bus" : v->skip[i].why == 3 ? "on USB" : "part of a graphics card");
     }
     fputs("]}}\n", f);
 }

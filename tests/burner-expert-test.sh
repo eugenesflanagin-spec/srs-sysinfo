@@ -350,28 +350,25 @@ assert [(x["hwmon"], x["driver"], x["device"], x["bus"], x["why"]) for x in n] =
 assert all("VRM temp" != s["label"] and "VRM gfx" != s["label"] for s in d["board"]["sensors"])
 ' "$TMP/i2.json" && ok "  ... the JSON: board.not_read lists both, with driver, device, bus and why" || { bad "  ... the JSON not_read"; head -c 600 "$TMP/i2.json"; }
 
-echo "== (RTM review L45) a power supply's (or another USB device's) sensor labelled VRM: shown as another device's, not the board's"
+echo "== (RTM review L45, the owner's call 2026-11-28) a chip on USB - a power supply's, another USB device's: listed, NEVER read"
 EX_PSU=1 ex_fixture "$R" "$HOME"
-B vrm >"$TMP/p1" 2>&1
-hasj "$TMP/p1" "Not the motherboard's: the driver of another device - one on USB, or a power supply's - also labels a sensor VRM" "the other devices' sensors come with a note: not the motherboard's VRM"
-has "$TMP/p1" "38.2 C (corsairpsu, another device, read only)" "  ... the power supply's \"vrm temp\" (corsairpsu) is marked as another device's"
-has "$TMP/p1" "31.0 C (madeupfan, another device, read only)" "  ... and a USB device's (by its path)"
-has "$TMP/p1" "45.0 C (asusec, read only)" "  ... the board's EC sensor is still the board's"
-python3 -I -c '
-import sys
-t = open(sys.argv[1]).read()
-assert t.index("(asusec, read only)") < t.index("Not the motherboard") < t.index("corsairpsu")
-' "$TMP/p1" && ok "  ... the board's first, then the note, then the other devices'" || bad "  ... the order"
+T usb vrm >"$TMP/p1" 2>&1
+hasj "$TMP/p1" "corsair-psu (hwmon13, on USB - not read (detection only))" "the power supply on USB (corsair-psu) is listed as not read"
+hasj "$TMP/p1" "a chip (hwmon14, on USB - not read (detection only))" "  ... and the other USB device"
+hasnt "$TMP/p1" "vrm temp" "  ... its label is not shown (not read)"
+hasnt "$TMP/p1" "38.2" "  ... nor its reading"
+hasnt "$TMP/p1" "VRM pump" "  ... nor the USB device's label"
+has "$TMP/p1" "45.0 C (asusec, read only)" "  ... the board's EC sensor is still read"
+grep -E '"[^"]*(/usb1/|/usb3/|hwmon13|hwmon14)[^"]*"' "$TMP/st-usb.txt" | grep -E 'open(at)?\(' >"$TMP/hits" && [ -s "$TMP/hits" ] && bad "  ... a file of a USB chip was opened: $(head -1 "$TMP/hits")" || ok "  ... strace: no file of either USB chip was opened (not its name, labels or readings)"
+proof usb "burner vrm (USB chips)" "$R/sys/class/hwmon/hwmon7/temp1_input"
 B vrm --json >"$TMP/p1.json" 2>/dev/null
 python3 -I -c '
 import json, sys
 d = json.load(open(sys.argv[1]))
-s = {x["chip"]: x["on_board"] for x in d["board"]["sensors"]}
-assert s == {"asusec": True, "corsairpsu": False, "madeupfan": False}, s
-' "$TMP/p1.json" && ok "  ... the JSON: on_board true for the board's chip, false for the power supply and the USB device" || { bad "  ... on_board in the JSON"; head -c 800 "$TMP/p1.json"; }
-ex_fixture "$R" "$HOME"
-B vrm >"$TMP/p2" 2>&1
-hasnt "$TMP/p2" "Not the motherboard's" "  ... without such a device: no note"
+assert [s["chip"] for s in d["board"]["sensors"]] == ["asusec", "asusec"], d["board"]["sensors"]
+n = [(x["hwmon"], x["driver"], x["why"]) for x in d["board"]["not_read"]]
+assert n == [("hwmon13", "corsair-psu", "on USB"), ("hwmon14", None, "on USB")], n
+' "$TMP/p1.json" && ok "  ... the JSON: no USB sensor in board.sensors, both in board.not_read (why: on USB)" || { bad "  ... the JSON"; head -c 900 "$TMP/p1.json"; }
 
 echo "== (phase 12 triple check) the firmware file's date: the undo window, dates no such file can have, 14.0.2, none"
 for v in "window|2025-11-25|between the change (2025-11-19) and the day it was put back after being undone (2025-12-01), so its date does not tell whether it has the change|null|true" \

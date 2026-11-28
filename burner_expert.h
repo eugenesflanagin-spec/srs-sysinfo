@@ -128,12 +128,12 @@ typedef struct {
     const char *unit;             /* "C", "RPM", "V", "A", "W" */
     int elsewhere;                /* RTM review L45: another device's (USB, a power supply), not the motherboard's */
 } be_sensor;
-typedef struct {                  /* a hwmon chip on an I2C bus or on a graphics card: NOTHING of it is read */
+typedef struct {                  /* a hwmon chip on an I2C bus, on USB or on a graphics card: NOTHING of it is read */
     char hwmon[16];               /* "hwmon9" */
     char driver[40];              /* its driver's name (the "driver" link), "" = none */
     char device[40];              /* its device folder ("0-0040"), "" = not known */
     char adapter[48];             /* the I2C adapter it is on ("i2c-0"), "" = none */
-    int why;                      /* 1 = on an I2C bus, 2 = part of a graphics card */
+    int why;                      /* 1 = on an I2C bus, 2 = part of a graphics card, 3 = on USB (a reading would be a USB request) */
 } be_skip;
 typedef struct {
     int ncards;

@@ -15,7 +15,7 @@
 # links (RTM review M8); EX_ODD=1 gives the board
 # a VRM sensor whose label is not UTF-8 and holds a C1 control byte (0x9b); EX_DBG=many has card0's debug folder under its
 # minor number, its render number and its PCI name, and two folders whose names are not addresses; EX_PSU=1 adds a power
-# supply on USB (corsairpsu, "vrm temp") and a made-up USB device with a "VRM pump" label (RTM review L45)
+# supply on USB (corsairpsu, "vrm temp") and a made-up USB device with a "VRM pump" label (RTM review L45: never read)
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 ex_src=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -107,9 +107,10 @@ ex_fixture() {
     fi
     if [ "${EX_PSU:-0}" = 1 ]; then
         # RTM review L45: other devices' sensors labelled VRM - a power supply on USB (corsair-psu labels temp1 "vrm temp")
-        # and a made-up USB device: shown apart from the board's, as another device's
+        # and a made-up USB device: chips on USB are NOT read (the owner's call, 2026-11-28), only listed
         I=$R/sys/devices/pci0000:00/0000:00:14.0/usb1/1-4/1-4:1.0/0003:1B1C:1C08.0001
-        mkdir -p "$I/hwmon/hwmon13"; ln -s ../.. "$I/hwmon/hwmon13/device"
+        mkdir -p "$I/hwmon/hwmon13" "$R/sys/bus/hid/drivers/corsair-psu"; ln -s ../.. "$I/hwmon/hwmon13/device"
+        ln -s ../../../../../../../bus/hid/drivers/corsair-psu "$I/driver"
         printf 'corsairpsu\n' >"$I/hwmon/hwmon13/name"; printf 'vrm temp\n' >"$I/hwmon/hwmon13/temp1_label"; printf '38250\n' >"$I/hwmon/hwmon13/temp1_input"
         ln -s ../../devices/pci0000:00/0000:00:14.0/usb1/1-4/1-4:1.0/0003:1B1C:1C08.0001/hwmon/hwmon13 "$R/sys/class/hwmon/hwmon13"
         I=$R/sys/devices/pci0000:00/0000:00:14.0/usb3/3-1/3-1:1.0

@@ -150,7 +150,8 @@ void be_vrm_render(srs_out *o, const be_vrm *v)
         for (i = 0; i < v->nskip && l < sizeof b - 120; i++) {
             const be_skip *k2 = &v->skip[i];
             l += (size_t)snprintf(b + l, sizeof b - l, "%s%s (%s, %s%s)", i ? ", " : "", k2->driver[0] ? k2->driver : "a chip", k2->hwmon,
-                                  k2->why == 1 ? "on an I2C bus" : "on a graphics card", k2->adapter[0] ? (k2->why == 1 ? ": " : "") : "");
+                                  k2->why == 1 ? "on an I2C bus" : k2->why == 3 ? "on USB - not read (detection only)" : "on a graphics card",
+                                  k2->adapter[0] ? (k2->why == 1 ? ": " : "") : "");
             if (k2->why == 1 && k2->adapter[0] && l < sizeof b) { l--; l += (size_t)snprintf(b + l, sizeof b - l, "%s)", k2->adapter); }
         }
         if (l < sizeof b)

@@ -309,8 +309,8 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     the agreement again and asks for I ACCEPT; `burner expert on`): **Power stages (VRM)** - detection only, with a
     **large warning (one button, OK, greyed for its first 2 seconds) every time it is opened** (`burner vrm` prints
     it first, every time): the card's GPU firmware version and file date, the firmware's I2C buses by name, the
-    regulators' temperatures and the board's sensors labelled VRM (a sensor chip on an I2C bus is not read at all; a
-    USB device's or a power supply's is shown apart, as another device's),
+    regulators' temperatures and the board's sensors labelled VRM (a sensor chip on an I2C bus or on USB is not read
+    at all),
     with the public facts about the RX 9070 series' GPU firmware being reported to close the path to the regulator
     chips in late 2025; it never opens an I2C device, sends no I2C or SMBus traffic and loads no module, and SRS has
     no regulator write code. **Exact clock floor / ceiling** says whether the kernel has fpsflow's `debugfs.patch` (by the

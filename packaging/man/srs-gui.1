@@ -179,7 +179,7 @@ tab, the menu, \fB\-\-gui\-open=gputune\-vrm\fR, another tab or the tray - a lar
 comes first, and the page appears only after OK (closed any other way, the page is not shown); OK is greyed for its
 first 2 seconds and is never the default, so a held or stray Enter or Space cannot close it unread; it is never
 remembered. It shows the card's firmware version and file date, the firmware's I2C buses by name, the regulators'
-temperatures and the board's sensors labelled VRM (a sensor chip on an I2C bus is not read at all; a USB device's or a power supply's is shown apart as another device's), with the public
+temperatures and the board's sensors labelled VRM (a sensor chip on an I2C bus or on USB is not read at all), with the public
 facts about the RX 9070 series' GPU firmware being reported to close the path to the regulator chips; it never opens
 /dev/i2c*, sends no I2C or SMBus traffic and loads no module. While the expert pages are off,
 \fB\-\-gui\-open=gputune\-vrm\fR opens the SRS Burner tab on Try a setting (no expert page, no warning). \fBExact clock
