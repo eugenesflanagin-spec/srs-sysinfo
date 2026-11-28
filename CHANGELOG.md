@@ -1282,6 +1282,10 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   - NVIDIA (untested on real cards): a change that stops part way because the card is found asleep (or cannot be
     read) now names the steps already taken and says they were NOT put back (SRS writes nothing to a sleeping card),
     with the way back; before, the answer did not mention them.
+  - A card that was asleep when SRS's GPU service started is checked at its first change also when that change is a
+    fan change (zero RPM or Fans back to automatic): before, only voltage, clock and power changes did the check, so
+    zero RPM could commit (with the driver's whole table) a staged fan curve outside SRS's fan rules. Zero RPM is
+    now refused on such a card (`fan-staged`); *Fans back to automatic* still works and clears it.
 
 ## 2.7.0 - 2026-11-24
 

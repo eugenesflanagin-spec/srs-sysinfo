@@ -365,6 +365,15 @@ open(sys.argv[1], "w").write("OD_FAN_CURVE:\n0: 45C 30%\n1: 60C 58%\n2: 56C 60%\
 PY2
 printf 'active\n' >"$D0/power/runtime_status"
 w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; refused fan-staged "  ... a card asleep at the start (not woken for the check) is checked at its first change"
+# RTM review M6 / L47: the same card whose first change is a FAN change (zero RPM: its "c" sends the whole table)
+fixture; printf 'suspended\n' >"$D0/power/runtime_status"; start
+python3 -I - "$F0/fan_curve" <<'PY2'
+import sys
+open(sys.argv[1], "w").write("OD_FAN_CURVE:\n0: 45C 30%\n1: 60C 58%\n2: 56C 60%\n3: 70C 85%\n4: 80C 100%\nOD_RANGE:\nFAN_CURVE(hotspot temp): 25C 100C\nFAN_CURVE(fan speed): 15% 100%\n")
+PY2
+printf 'active\n' >"$D0/power/runtime_status"
+w gpu_apply_zero_rpm '"zero_rpm":false'; refused fan-staged "  ... and when its first change is zero RPM (whose commit sends the whole table): checked too, refused (fan-staged), nothing written"
+w gpu_reset_fan; js "$TMP/a.json" "d['ok'] is True" && ok "  ... Fans back to automatic still works on it and clears it" || { bad "  ... reset after zero-rpm first check"; cat "$TMP/a.json"; }
 
 # the card's OWN curve (seen right after SRS's "r") outside the rules: marked once, cleared for good by Fans back to automatic
 OUTSIDE='0: 25C 15%\n1: 45C 30%\n2: 65C 50%\n3: 85C 75%\n4: 100C 100%\n'

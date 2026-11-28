@@ -1172,6 +1172,9 @@ void bd_write_fan(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         bd_error(o, "asleep", "the card is powered down by the kernel (or its power state cannot be read); SRS never wakes it for a change. Nothing was changed");
         goto out;
     }
+    /* RTM review M6 / L47: a card that was asleep when the service started is checked at its first change - a fan change
+       too (as bd_write does): a zero-RPM commit sends the whole table, so a staged curve outside SRS's rules must be seen */
+    if (!strcmp(before.vendor, "amd") && !fan_checked_has(before.pci)) fan_start_check(&W.d, &before);
     if (!(raw0 = malloc(2 * sizeof *raw0))) { bd_error(o, "write-failed", "out of memory; nothing was changed"); goto out; }
     raw1 = raw0 + 1;
     fan_read(&W, &f0, raw0);

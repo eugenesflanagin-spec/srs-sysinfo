@@ -4362,8 +4362,8 @@ card went to sleep or was reset in the middle), it puts the earlier points back 
 voltage or clock change on that card, and no power limit above the factory one** (`fan-staged`; a power limit at or
 below it still works) until you use *Fans back to automatic* or *Go back to factory settings*. The service keeps
 this mark in its own folder, so a restart of the service keeps it; a restart of the PC clears it (and the driver's
-staged values with it). When the service starts it also looks at each card's fan curve once: a curve outside SRS's
-fan rules marks the card the same way (the service cannot tell a curve another program set from points left
+staged values with it). When the service starts it also looks at each card's fan curve once (a card that is asleep then: at its first
+change, a fan change included): a curve outside SRS's fan rules marks the card the same way (the service cannot tell a curve another program set from points left
 staged), until *Fans back to automatic* or *Go back to factory settings*. The curve a card shows right after SRS put its own automatic fan back is noted as that card's
 own (kept across restarts of the PC) and never marks it again, so a card whose factory curve is outside the rules
 needs *Fans back to automatic* once; a curve SRS cannot judge (no range shown) does not mark it. On a card marked because a change of
