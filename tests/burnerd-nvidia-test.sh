@@ -486,7 +486,11 @@ SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" >/dev/null 2>&1;
 SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" >"$TMP/su" 2>&1
 [ ! -e "$DROP" ] && grep -q "drop-in of the service's unit is removed" "$TMP/su" && ok "--setup on a PC without an NVIDIA card (any more) removes it" || { bad "drop-in kept"; cat "$TMP/su"; }
 for f in "$HERE/../packaging/arch/srs-sysinfo.install" "$HERE/../packaging/debian/srs-sysinfo.prerm" "$HERE/../packaging/rpm/srs-sysinfo.spec"; do
-    grep -q "rm -f /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf" "$f" || bad "$(basename "$f") does not remove the drop-in"
+    # (RTM review M25: the hooks name their paths once, srs_dropin=..., and run srs-burnerd --remove first; they are
+    #  run as copies in tests/package-hooks-test.sh)
+    { grep -q "rm -f /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf" "$f" ||
+      { grep -qx " *srs_dropin=/etc/systemd/system/srs-burnerd.service.d" "$f" && grep -qF 'rm -f "$srs_dropin/50-srs-nvidia.conf"' "$f"; }; } \
+        || bad "$(basename "$f") does not remove the drop-in"
 done; ok "the package remove hooks (Arch, Debian, RPM) remove the drop-in"
 mkdir -p "$TMP/etc/srs-burner"; printf 'allowed_uids = %s\nagreement = 1\n' "$ME" >| "$CONF"; chmod 644 "$CONF"
 
