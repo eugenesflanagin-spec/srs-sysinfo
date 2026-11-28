@@ -230,6 +230,13 @@ T status --json >/dev/null 2>&1
 grep -qx '{"method":"gpu_capabilities"}' "$LOG" && ok "with a sleeping card the service is still asked (it leaves sleeping cards alone itself)" || bad "requests: $(sort -u "$LOG" | tr '\n' ' ')"
 : >"$LOG"; T status --wake --json >/dev/null 2>&1
 grep -qx '{"method":"gpu_capabilities","wake":true}' "$LOG" && ok "--wake asks the service to wake it too" || bad "--wake request: $(sort -u "$LOG" | tr '\n' ' ')"
+# RTM review H1: a command that can send a change never takes --wake (SRS never wakes a card to change it): exit 2 at the
+# option, before anything is read or asked, nothing sent
+for c in "apply --pci 0000:00:02.0 --voltage-offset -50 --yes --wake" "restore start --pci 0000:00:02.0 --yes --wake" "restore stock --wake --yes" "profile apply some-name --wake --yes"; do
+    : >"$LOG"; T $c >"$TMP/wk" 2>&1; r=$?
+    if [ $r -eq 2 ] && grep -qF -- "--wake is not taken: SRS never wakes a card to change it" "$TMP/wk" && [ ! -s "$LOG" ]; then ok "burner $c: refused (exit 2, nothing asked or sent)"
+    else bad "burner $c: exit $r, $(head -c 300 "$TMP/wk"), requests: $(sort -u "$LOG" | tr '\n' ' ')"; fi
+done
 svc_stop
 printf 'active\n' >"$DRM/card3/device/power/runtime_status"; rm -f "$DRM/card3/device/pp_od_clk_voltage"
 

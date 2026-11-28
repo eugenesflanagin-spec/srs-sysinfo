@@ -64,7 +64,7 @@ sysreport-search gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [
 sysreport-search burner status [--json] [--pci ADDR | --all] [--wake]          (gpu-tune = burner)
 sysreport-search burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--memory-offset MHZ] [--clock-lock MIN:MAX | --clock-unlock] [--factory] [--override-lact] [--past-suggested-cap] [--above-factory-power] [--wake] [--json]
 sysreport-search burner agree [--show | --withdraw]                               (3.0)
-sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--memory-offset MHZ] [--clock-lock MIN:MAX | --clock-unlock] [--override-lact] [--confirm WHAT=VALUE]... [--yes] [--wake]
+sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--memory-offset MHZ] [--clock-lock MIN:MAX | --clock-unlock] [--override-lact] [--confirm WHAT=VALUE]... [--yes]
 sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]
 sysreport-search burner events [--pci ADDR] [--json]                               (3.0)
 sysreport-search burner curve [--pci ADDR] [--json]                                (3.0, NVIDIA, read only, untested)
@@ -549,7 +549,7 @@ sysreport-search burner plan [--pci ADDR] [--voltage-offset MV] [--sclk-offset M
                              [--factory] [--override-lact] [--past-suggested-cap] [--above-factory-power] [--wake] [--json]
 sysreport-search burner agree [--show | --withdraw]
 sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W]
-                              [--override-lact] [--confirm WHAT=VALUE]... [--yes] [--wake]
+                              [--override-lact] [--confirm WHAT=VALUE]... [--yes]
 sysreport-search burner restore start|stock|lact [--pci ADDR] [--override-lact] [--confirm WHAT=VALUE]... [--yes]
 sysreport-search burner events [--pci ADDR] [--json]
 sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV]
@@ -816,7 +816,8 @@ Changes the values you name **through SRS's GPU service**, after the same warnin
 | `--override-lact` | While LACT runs: "test anyway" (only if the administrator allows it) |
 | `--confirm WHAT=VALUE` | The typed confirmation for one item, as many as needed (`--confirm power=350 --confirm clock=650`). WHAT is `power`, `clock` or `voltage`; a bare number, another WHAT or two for one item is a wrong option (exit 2) |
 | `--yes` | Do not ask the last question |
-| `--pci ADDR`, `--wake` | The card; also read a sleeping one (the service still refuses to change a sleeping card) |
+| `--pci ADDR` | The card (default: the first with tuning controls) |
+| `--wake` | **Not taken** (exit 2, nothing sent): SRS never wakes a card to change it. Reading a sleeping card can wake it, and the change would then reach a card that was asleep a moment ago. The same holds for `burner restore` and `burner profile apply`; the commands that only read the card (`burner status`, `burner plan`, `burner profile save`, `burner search forget-crash`) still take `--wake` |
 
 Before the first change since the PC started, **SRS's GPU service** notes the card's values as **how it was**
 (earlier 3.0 builds kept a file in your state folder, which is not used any more), for `burner restore start`. Before

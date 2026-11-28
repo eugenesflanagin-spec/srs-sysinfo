@@ -1243,6 +1243,16 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
 - `packaging/build-flatpak.sh` never empties an output folder it did not make (it refuses `/`, the home folder,
   the repository, and a non-empty folder without its marker file), fails when `srs-burnerd` is in the app, and also
   swaps in a quoted `sha256:` (the placeholder is quoted: 64 unquoted zeros are a number in YAML).
+- **Release review fixes (2026-11-28), part 1: the GPU service, its write paths, NVIDIA and the fan.**
+  - `burner apply`, `burner restore` and `burner profile apply` no longer take `--wake` (exit 2, nothing asked or
+    sent): reading a sleeping card can wake it, and the change would then reach a card that was asleep a moment
+    before, against the rule that SRS never wakes a card to change it (as `burner fan` already refused it).
+    `burner status`, `burner plan`, `burner profile save` and `burner search forget-crash`, which only read the card,
+    keep `--wake`. The CLI reference no longer says both that `--wake` reads (and so may wake) the card and that the
+    service then still refuses it.
+  - The RPM spec lists `srs-burnerd`, `srs-burnerd.socket` and `srs-burnerd.service` under `%files`; the lines had
+    ended up inside `%install`, so the Fedora and openSUSE packages (and with them the whole GitHub release) would
+    not have been built. Checked by parsing the spec only (`rpmspec -P`); no package was built.
 
 ## 2.7.0 - 2026-11-24
 

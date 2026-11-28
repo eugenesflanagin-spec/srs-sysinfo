@@ -2114,8 +2114,18 @@ static int burner_opt(int argc, char **argv, int *i, burner_opts *o, const char 
     const char *a = argv[*i];
     if (!strcmp(a, "--yes") || !strcmp(a, "-y")) o->yes = 1;
     else if (!strcmp(a, "--override-lact")) o->override_lact = 1;
-    else if (!strcmp(a, "--wake")) o->wake = 1;
-    else if (!strcmp(a, "--pci") || !strcmp(a, "--confirm")) {
+    else if (!strcmp(a, "--wake")) {
+        /* RTM review H1: a command that can send a change never takes --wake. Reading a sleeping card can wake it (on many
+           kernels a read of its files resumes it), and the change would then go to a card that was asleep a moment ago:
+           SRS never wakes a card to change it (as burner fan). The read-only commands keep it (status, plan, profile save,
+           search forget-crash, which changes no card) */
+        if (!strcmp(cmd, "apply") || !strcmp(cmd, "restore") || !strcmp(cmd, "profile apply")) {
+            fprintf(stderr, "burner %s: --wake is not taken: SRS never wakes a card to change it. A card that is asleep (powered down to\n"
+                            "save energy) is not changed; use it (or open GPU Top) so it wakes up, then try again. Nothing was sent.\n", cmd);
+            return -1;
+        }
+        o->wake = 1;
+    } else if (!strcmp(a, "--pci") || !strcmp(a, "--confirm")) {
         if (*i + 1 >= argc) { fprintf(stderr, "burner %s: %s needs a value\n", cmd, a); return -1; }
         if (!strcmp(a, "--pci")) {
             if (!pci_addr_ok(argv[++*i], o->pci, sizeof o->pci)) { fprintf(stderr, "burner %s: --pci needs a PCI address such as 0000:03:00.0\n", cmd); return -1; }
@@ -2160,7 +2170,7 @@ static int cmd_burner_apply(int argc, char **argv)
     static const char usage[] =
         "usage: sysreport-search burner apply [--pci ADDR] [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ]\n"
         "                                     [--power-limit W] [--memory-offset MHZ] [--clock-lock MIN:MAX | --clock-unlock]\n"
-        "                                     [--override-lact] [--confirm WHAT=VALUE]... [--yes] [--wake]\n"
+        "                                     [--override-lact] [--confirm WHAT=VALUE]... [--yes]\n"
         "  --voltage-offset MV  the voltage offset (0 or less: an undervolt; never below the service's floor)\n"
         "  --sclk-offset MHZ    the core clock offset (RDNA 4)\n"
         "  --mclk MHZ           the highest memory clock\n"
