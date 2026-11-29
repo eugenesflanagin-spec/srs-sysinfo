@@ -1372,11 +1372,11 @@ static int run_axis(const char *run)
 GtkWidget *gtune_search_new(GtkWidget *tool, int axis)
 {
     sgui *S = g_new0(sgui, 1);
-    static const char *const tg[BS_AX_N][6] = {   /* the tab's test dump names buttons by these */
-        { "!search-forget", "!search-saved", "!search-start", "!search-stop", "!search-history", "!search-pause" },
-        { "!overclock-forget", "!overclock-saved", "!overclock-start", "!overclock-stop", "!overclock-history", "!overclock-pause" },
-        { "!efficiency-forget", "!efficiency-saved", "!efficiency-start", "!efficiency-stop", "!efficiency-history", "!efficiency-pause" },
-        { "!vram-forget", "!vram-saved", "!vram-start", "!vram-stop", "!vram-history", "!vram-pause" } };
+    static const char *const tg[BS_AX_N][7] = {   /* the tab's test dump names buttons by these */
+        { "!search-forget", "!search-saved", "!search-start", "!search-stop", "!search-history", "!search-pause", "!search-lact" },
+        { "!overclock-forget", "!overclock-saved", "!overclock-start", "!overclock-stop", "!overclock-history", "!overclock-pause", "!overclock-lact" },
+        { "!efficiency-forget", "!efficiency-saved", "!efficiency-start", "!efficiency-stop", "!efficiency-history", "!efficiency-pause", "!efficiency-lact" },
+        { "!vram-forget", "!vram-saved", "!vram-start", "!vram-stop", "!vram-history", "!vram-pause", "!vram-lact" } };
     GtkWidget *sw = gtk_scrolled_window_new(NULL, NULL), *v = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8), *l, *h, *fr, *grid, *ex, *tv, *s2;
     static const char *const scols[SC_N] = { "Value", "Result", "Seconds", "Hottest", "Power", "Speed" };
     static const char *const hcols[HC_N] = { "Started", "Card", "Range", "Result" };
@@ -1549,6 +1549,7 @@ GtkWidget *gtune_search_new(GtkWidget *tool, int axis)
     }
     cls(S->lact_note, "burner-orange", 1);
     S->lact_tick = gtk_check_button_new_with_label("Test anyway while LACT runs (this search only; LACT puts its own values back)");
+    g_object_set_data(G_OBJECT(S->lact_tick), "target", (gpointer)tg[S->ax][6]);   /* the tab's test dump names buttons by this */
     g_signal_connect(S->lact_tick, "toggled", G_CALLBACK(on_opt), S);
     gtk_box_pack_start(GTK_BOX(S->lact_box), S->lact_note, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(S->lact_box), S->lact_tick, FALSE, FALSE, 0);
