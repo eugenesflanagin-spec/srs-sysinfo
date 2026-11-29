@@ -48751,8 +48751,10 @@ suggestion (10 minutes of GPU Burnin in 60 s load / 15 s pause cycles by
 default; for the VRAM search the VRAM pattern load, and the bandwidth is
 not judged there). Only a suggestion that passed it is <em>checked</em>;
 one that failed is withdrawn, and so is one whose final check saw a GPU
-reset SRS could not pin on this card or a restart of the GPU service.
-<em>See: <a href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+reset SRS could not pin on this card or a restart of the GPU service. A
+suggestion is also withdrawn without a final check when the reset
+watches were still not quiet 5 minutes after the failure (3.0). <em>See:
+<a href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
 <li><strong>Find a safe overclock</strong> - SRS Burner's search for the
