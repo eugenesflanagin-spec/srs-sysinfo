@@ -18,6 +18,18 @@
 static int checks, fails;
 #define CHECK(c, what) do { checks++; if (!(c)) { printf("  FAIL  %s (line %d)\n", what, __LINE__); fails++; } } while (0)
 
+/* a copy of text with the first "old" replaced by "new" of the same length (for one broken field in a good file) */
+static const char *swap(const char *text, const char *old, const char *new)
+{
+    static char two[2][4096];   /* two in turn: swap(swap(...)) reads one and writes the other */
+    static int k;
+    char *b = two[k ^= 1], *at;
+    snprintf(b, sizeof two[0], "%s", text);
+    if (strlen(old) != strlen(new) || !(at = strstr(b, old))) { printf("  FAIL  the test's own text: \"%s\" not found\n", old); fails++; return b; }
+    memcpy(at, new, strlen(new));
+    return b;
+}
+
 static const char result[] =
     "{\"format\":\"srs-burner-result\",\"format_version\":1,\"kind\":\"undervolt\",\"run\":\"undervolt-20261125-101010-w1\","
     "\"card\":{\"pci\":\"0000:0c:00.0\",\"vendor_id\":\"0x1002\",\"device_id\":\"0x7550\",\"subsystem_vendor_id\":\"0x1234\",\"subsystem_device_id\":\"0x5678\",\"name\":\"Made-Up\"},"
@@ -89,6 +101,14 @@ int main(void)
                               "\"subsystem_vendor_id\":\"0x1234\",\"subsystem_device_id\":\"0x5678\"},\"values\":{\"power_limit_w\":250},\"checked\":true}", "x", &p, why, sizeof why) == -1,
               "a result that names only a power limit is refused (no search of SRS finds one)");
         CHECK(bpf_from_result(result, "a/b", &p, why, sizeof why) == -1, "a bad name for it");
+        /* Gemini p4 G2: a name given for the result is checked as given, never first cut to 48 characters (the window's
+           name field takes 64) */
+        CHECK(bpf_from_result(result, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", &p, why, sizeof why) == -1 && strstr(why, "at most 48 characters"),
+              "a given name of 49 characters is refused (before: saved cut to 48)");
+        CHECK(bpf_from_result(result, "Undervolt found on the made-up card, checked 600 s, margin 20", &p, why, sizeof why) == -1 && strstr(why, "at most 48 characters"),
+              "a given name of 61 characters is refused, and says why");
+        CHECK(!bpf_from_result(result, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab", &p, why, sizeof why) && strlen(p.name) == 48 && p.name[47] == 'b',
+              "a given name of 48 characters is kept whole");
     }
 
     /* the file format both ways */
@@ -105,6 +125,28 @@ int main(void)
           "\"checked\" without a \"checked by\" text is not believed");
     CHECK(bpf_parse("{\"format\":\"srs-burner-profile\",\"format_version\":1,\"name\":\"x\",\"card\":{\"pci\":\"0000:0c:00.0/../x\",\"vendor_id\":\"0x1002\",\"device_id\":\"0x7550\","
                     "\"subsystem_vendor_id\":\"0x1234\",\"subsystem_device_id\":\"0x5678\"},\"values\":{\"voltage_offset_mv\":-90}}", &q, why, sizeof why) == -1, "a PCI address with a path");
+    {   /* Gemini p4 G1: a PCI address and the four ids are hex digits in every place (sscanf %x and strtoul let spaces,
+           + and - signs and a second 0x through), in a profile file and in a search result alike */
+        static const char prof[] = "{\"format\":\"srs-burner-profile\",\"format_version\":1,\"name\":\"x\",\"card\":{\"pci\":\"0000:0c:00.0\",\"vendor_id\":\"0x1002\","
+                                   "\"device_id\":\"0x7550\",\"subsystem_vendor_id\":\"0x1234\",\"subsystem_device_id\":\"0x5678\"},\"values\":{\"voltage_offset_mv\":-90}}";
+        static const char *const badpci[] = { "-001:-1:-1.0", "+000:+c:+0.0", "0x00:0c:00.0", " 000: c:00.0", "0000:0c:0 .0", "0000:0g:00.0", "0000-0c:00.0", NULL };
+        static const char *const badid[] = { "0x+123", "0x-000", "0x  12", "0x 123", "0x0x12", "0x12 3", "0x12g3", "0X1002", NULL };
+        char m[120];
+        int i;
+        CHECK(!bpf_parse(prof, &q, why, sizeof why) && !bpf_from_result(result, "x", &p, why, sizeof why), "the two good texts these checks break one field of");
+        for (i = 0; badpci[i]; i++) {
+            snprintf(m, sizeof m, "the PCI address \"%s\" is refused, in a profile and in a result", badpci[i]);
+            CHECK(bpf_parse(swap(prof, "0000:0c:00.0", badpci[i]), &q, why, sizeof why) == -1 && strstr(why, "PCI address is missing or wrong") &&
+                  bpf_from_result(swap(result, "0000:0c:00.0", badpci[i]), "x", &p, why, sizeof why) == -1 && strstr(why, "PCI address is missing or wrong"), m);
+        }
+        for (i = 0; badid[i]; i++) {
+            snprintf(m, sizeof m, "the PCI id \"%s\" is refused, in a profile and in a result", badid[i]);
+            CHECK(bpf_parse(swap(prof, "0x7550", badid[i]), &q, why, sizeof why) == -1 && strstr(why, "four PCI ids are missing or wrong") &&
+                  bpf_from_result(swap(result, "0x7550", badid[i]), "x", &p, why, sizeof why) == -1 && strstr(why, "four PCI ids are missing or wrong"), m);
+        }
+        CHECK(!bpf_parse(swap(swap(prof, "0000:0c:00.0", "00AB:0C:1F.7"), "0x7550", "0x75Ff"), &q, why, sizeof why) && !strcmp(q.pci, "00AB:0C:1F.7") && q.did == 0x75ff,
+              "upper-case hex digits are still read (as before)");
+    }
     CHECK(bpf_parse("{\"format\":\"srs-burner-profile\",\"format_version\":1,\"name\":\"x\",\"card\":{\"pci\":\"0000:0c:00.0\",\"vendor_id\":\"0x1002\",\"device_id\":\"0x7550\","
                     "\"subsystem_vendor_id\":\"0x1234\",\"subsystem_device_id\":\"0x5678\"},\"values\":{\"voltage_offset_mv\":-90},\"tier\":\"turbo\"}", &q, why, sizeof why) == -1, "an unknown tier");
     CHECK(bpf_parse("{\"format\":\"srs-burner-profile\" trailing", &q, why, sizeof why) == -1, "broken JSON");
