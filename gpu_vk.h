@@ -272,6 +272,7 @@ const char *gvk_result_str(vki_Result r);     /* "the GPU stopped answering (dev
 /* open device idx (index into gpu_list order); software_only (or env SRS_GPU_SOFTWARE_ONLY=1) refuses
    any device that is not a CPU (software) renderer. 0 ok, -1 why says why */
 int  gvk_open(gvk_dev *g, int idx, int software_only, char *why, size_t wn);
+int  gvk_open_pci(gvk_dev *g, int idx, const char *pci, int software_only, char *why, size_t wn);   /* the same, checked by PCI address */
 void gvk_close(gvk_dev *g);
 int  gvk_buf_new(gvk_dev *g, gvk_buf *b, size_t bytes, int home);
 void gvk_buf_free(gvk_dev *g, gvk_buf *b);

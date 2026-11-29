@@ -95,6 +95,8 @@ typedef struct {
     int end;                         /* GBE_* */
     int backend;                     /* the GB_* back end that ran, -1 = none */
     char pci[16];                    /* the first device's PCI address, "" when the back end does not tell */
+    char pcis[GPUBURN_MAXDEV * 17];  /* every device of the run, separated by commas (All GPUs; 3.0 Codex review run 3 F16: the
+                                        kernel-log verdict and the JSON's kernel events cover each of them) */
     char reason[300];                /* why it ended early or could not start ("" = ran to the end) */
     gpuburn_snap snap;               /* the final numbers of every device */
 } gpuburn_result;

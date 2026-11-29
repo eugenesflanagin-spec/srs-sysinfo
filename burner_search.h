@@ -171,6 +171,9 @@ typedef struct {
     int svc_restarted;              /* its reset count went down: the service restarted during the step (no verdict) */
     int svc_gone;                   /* the service stopped answering the connection (no verdict; nothing can put the card back) */
     int kmsg_events;                /* the runner's own kernel-log events for this card during the step */
+    const char *kmsg_gap;           /* NULL, or why the runner's kernel-log reader missed lines during the step (the log
+                                       overran it, a read error): a reset may be among them, so no verdict ("kernel-log-gap";
+                                       3.0 Codex review run 3 F8) */
     int stopped;                    /* the user stopped the search */
     int session_lost;               /* SRS's GPU service ended the search's tuning session (it then returns by itself) */
     int card_unknown;               /* SRS could not read the card's folder under /sys (not ENOENT: no file descriptor left,
@@ -215,7 +218,7 @@ typedef struct {
                                        power-implausible (3.0 phase 8 triple check: power readings that do not fit the
                                        row's limit, or cover too little of the step); phase 9: vram-errors, memory-errors,
                                        bandwidth-flat, bandwidth-fell, no-bandwidth, probe-changed; triple check:
-                                       vram-incomplete, memory-counters-unclear */
+                                       vram-incomplete, memory-counters-unclear; Codex review run 3: kernel-log-gap */
     char detail[300];               /* plain words */
     long errors, iterations;
     double seconds, gflops;         /* the step test's own numbers (-1 = not given) */

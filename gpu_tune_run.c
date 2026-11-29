@@ -101,7 +101,9 @@ static void pci_file(const char *pci, char *b, size_t n)
 }
 
 /* a whole file, written to a new name, synced, then renamed over the old one (and the folder synced): a reader never
-   sees half a file, and the marker is on the disk before the step begins */
+   sees half a file, and the marker is on the disk before the step begins. 0 = done; -1 = not written (errno), nothing
+   in place; -2 = in place, but its folder could not be synced (errno), so a hard reset may still lose the rename (3.0
+   Codex review run 3 F20: that was taken for done, and a step whose marker was not on the disk could freeze the PC) */
 static int write_synced(const char *path, const char *body)
 {
     char tmp[600], dir[600], *sl;
@@ -119,7 +121,12 @@ static int write_synced(const char *path, const char *body)
     if (!rc && rename(tmp, path)) { e = errno; rc = -1; }
     if (rc) { unlink(tmp); errno = e; return -1; }   /* errno: the reason, not that of close or unlink (3.0 triple check) */
     snprintf(dir, sizeof dir, "%s", path);
-    if ((sl = strrchr(dir, '/'))) { *sl = 0; if ((fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) >= 0) { fsync(fd); close(fd); } }
+    if ((sl = strrchr(dir, '/'))) {
+        *sl = 0;
+        if ((fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) < 0) return -2;
+        if (fsync(fd)) { e = errno; close(fd); errno = e; return -2; }
+        close(fd);
+    }
     return 0;
 }
 
@@ -547,6 +554,12 @@ typedef struct {
                                         every later step (gpu-burn --probe-reps), so every step's probe is the same */
     int vram_sent;                   /* a memory clock was sent (the first one may not be above the card's present one) */
     int mem_c;                       /* the card's memory temperature at the start (C; -1 = it reports none) */
+    /* 3.0 Codex review run 3 F7 / F8: the search's own kernel-log cursor, taken before the first write: the reset lines and
+       the lost lines judged so far. A step, a pause and the quiet wait judge everything after it (also what came while a
+       value was being set or the step test was starting), and only then move it on */
+    long k_seen, k_lost_seen;
+    int quiet_max_s;                 /* the quiet wait after a failure waits at most this long (300 s; a test's own) */
+    int not_quiet;                   /* F2: the reset watches were not quiet within it: nothing more is written */
 } gtr_ctx;
 
 /* (3.0 phase 9: every axis named, so a new one can never fall through to the voltage offset) */
@@ -633,9 +646,11 @@ static void say(gtr_ctx *x, const char *fmt, ...)
 static int mark_put(gtr_ctx *x, int v, int ended)
 {
     char p[500];
+    int r;
     if (ended == GTR_ENDED_LOCKUP || ended == GTR_ENDED_PAUSED) now_iso(x->mark_when, sizeof x->mark_when);
-    if (marker_write(x->pci, (int)(x->a - bs_axes), v, x->mark_when, ended)) {
+    if ((r = marker_write(x->pci, (int)(x->a - bs_axes), v, x->mark_when, ended))) {
         int e = errno;
+        if (r == -2) x->mark_v = v;   /* (it is in the folder, only not known to be on the disk: removed as any marker at the end) */
         if (!x->io_failed) {
             x->io_failed = 1;
             snprintf(x->io_why, sizeof x->io_why, "the step marker %s could not be written (%s), so a lock-up at %s would not be remembered",
@@ -758,6 +773,21 @@ static long kw_count(gtr_ctx *x)
     kw_poll(x->k);
     return kw_count_card_resets(x->k, x->pci);
 }
+/* the kernel log was judged up to now (F7): the cursor moves on */
+static void kw_judged(gtr_ctx *x)
+{
+    if (!x->k) return;
+    x->k_seen = kw_count(x);
+    x->k_lost_seen = kw_lost(x->k);
+}
+/* lines the reader lost since the cursor (F8): NULL = none, else in words */
+static const char *kw_gap(gtr_ctx *x, char *b, size_t n)
+{
+    long l = x->k ? kw_lost(x->k) - x->k_lost_seen : 0;
+    if (l <= 0) return NULL;
+    snprintf(b, n, "%ld kernel-log line%s lost: the log overran SRS's reader, or it could not be read", l, l == 1 ? "" : "s");
+    return b;
+}
 
 /* the service's reset count now (one status request): the new resets since the last good read (0 when unchanged or not
    readable: x->svc_unread). Another start id, or a reset count or an event count lower than the last good one = the
@@ -827,12 +857,15 @@ static int gpu_count(void)
 }
 
 /* wait until both reset watches were quiet for the quiet time (at most max_s); the heartbeat goes on. Stop ends it at
-   once: SRS's GPU service itself writes nothing during its own quiet wait after a reset (the return then waits there) */
-static void quiet_wait(gtr_ctx *x, const char *why, int max_s)
+   once: SRS's GPU service itself writes nothing during its own quiet wait after a reset (the return then waits there).
+   1 = quiet; 0 = not quiet (the time was over, Stop, the service gone). 3.0 Codex review run 3 F2: the caller writes
+   nothing after a 0 - it stepped back and ran the final check after 300 s of faults */
+static int quiet_wait(gtr_ctx *x, const char *why, int max_s)
 {
     double t0 = mono_s(), last = t0, last_svc = t0;
-    long k0 = kw_count(x), k;
+    long k0 = kw_count(x), k, l0 = x->k ? kw_lost(x->k) : 0, l;
     char q[400];
+    int quiet = 0;
     emit(x, "quiet_wait", ",\"seconds\":%d,\"text\":%s", x->quiet_ms / 1000, jq(q, sizeof q, why));
     svc_poll(x);
     while (mono_s() - t0 < max_s && !g_stop && !x->svc_gone) {
@@ -843,9 +876,12 @@ static void quiet_wait(gtr_ctx *x, const char *why, int max_s)
             if (svc_poll(x) > 0 || x->svc_restarted != rs) last = mono_s();
         }
         if ((k = kw_count(x)) != k0) { k0 = k; last = mono_s(); }
-        if ((mono_s() - last) * 1000 >= x->quiet_ms) return;
+        if (x->k && (l = kw_lost(x->k)) != l0) { l0 = l; last = mono_s(); }   /* (lost lines may have been a reset: not quiet, F8) */
+        if ((mono_s() - last) * 1000 >= x->quiet_ms) { quiet = 1; break; }
         nap_ms(200);
     }
+    kw_judged(x);   /* (what came in the wait belongs to the failure before it, F7) */
+    return quiet;
 }
 
 /* a refusal because of a limit (the floor, the driver's range, the ceiling): the search reached its end, not a failure */
@@ -1110,7 +1146,7 @@ static int confirm_step(gtr_ctx *x, int v, char *why, size_t n)
 /* one load run of the step test at value v (already set); fills in and judges *s */
 static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int final, st_rec *s)
 {
-    char buf[24][64], *av[26], q2[700], *last = NULL, *lb, cwhy[300];
+    char buf[24][64], *av[26], q2[700], *last = NULL, *lb, cwhy[300], kgap[160];
     size_t ll = 0, lcap = 8192;
     int pfd[2], pid, status = 0, reaped = 0, sig = 0, ex = -1, gone = 0, termed = 0, mine = 0, others = 0, unclear = 0, skipping = 0, ras_ok0, ras_r0, ras_r1;
     const char *ras_why0 = NULL, *ras_why1 = NULL;
@@ -1143,7 +1179,9 @@ static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int f
     x->watts_last_t = -1;
     since = x->svc_last >= 0 ? x->svc_last_boot : boot_s();
     svc_seen = svc_poll(x);
-    k0 = kw_count(x);
+    /* 3.0 Codex review run 3 F7: from the search's cursor, not from now - a ring timeout while the value was being set
+       counted for no step */
+    k0 = x->k_seen;
     /* (3.0 phase 9: the memory error counters before the step; triple check: against the last good read of the search) */
     /* (only the VRAM search judges them: on the other axes the tracker was never started - an advisor finding) */
     ras_ok0 = x->ax == BS_AX_VRAM ? ras_read(x, &ras0) : 0;
@@ -1280,6 +1318,8 @@ static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int f
     in.svc_restarted = x->svc_restarted;
     in.svc_gone = x->svc_gone;
     in.kmsg_events = (int)(kw_count(x) - k0);
+    in.kmsg_gap = kw_gap(x, kgap, sizeof kgap);   /* (F8: lines the reader lost: no verdict) */
+    kw_judged(x);
     in.stopped = termed == 3;
     in.session_lost = x->sess_lost;
     in.json = last;
@@ -1386,8 +1426,9 @@ static void run_step(gtr_ctx *x, int v, int seconds, int index, int total, int f
 static int idle_watch(gtr_ctx *x, double max_s, int (*done)(gtr_ctx *), bs_step_out *out)
 {
     double t0 = mono_s(), last_svc = t0, since = x->svc_last >= 0 ? x->svc_last_boot : boot_s();
-    long k0 = kw_count(x), seen = 0;
+    long k0 = x->k_seen, seen = 0;   /* (from the search's cursor, F7) */
     int bad = 0, rc = 0, gone = 0, unread = 0;
+    char kgap[160];
     x->svc_restarted = 0;
     x->svc_unread = 0;
     while (mono_s() - t0 < max_s && !g_stop && !x->svc_gone) {
@@ -1405,12 +1446,12 @@ static int idle_watch(gtr_ctx *x, double max_s, int (*done)(gtr_ctx *), bs_step_
         }
         if (!cs) gone = 1;
         else if (cs < 0) unread = 1;
-        if (kw_count(x) > k0 || seen > 0 || x->svc_restarted || gone || unread) { bad = 1; break; }
+        if (kw_count(x) > k0 || kw_gap(x, kgap, sizeof kgap) || seen > 0 || x->svc_restarted || gone || unread) { bad = 1; break; }
         if (done && (rc = done(x))) break;
         nap_ms(250);
     }
     seen += svc_poll(x);
-    if (!bad && (seen > 0 || x->svc_restarted || x->svc_gone)) bad = 1;
+    if (!bad && (seen > 0 || x->svc_restarted || x->svc_gone || kw_count(x) > k0 || kw_gap(x, kgap, sizeof kgap))) bad = 1;
     memset(out, 0, sizeof *out);
     out->failure = "";
     out->verdict = BSV_PASS;
@@ -1424,6 +1465,7 @@ static int idle_watch(gtr_ctx *x, double max_s, int (*done)(gtr_ctx *), bs_step_
         in.card_gone = gone || !cs;
         in.card_unknown = unread || cs < 0;
         in.kmsg_events = (int)(kw_count(x) - k0);
+        in.kmsg_gap = kw_gap(x, kgap, sizeof kgap);
         in.svc_resets = mine;
         in.svc_other = others;
         in.svc_unclear = unclear;
@@ -1432,6 +1474,7 @@ static int idle_watch(gtr_ctx *x, double max_s, int (*done)(gtr_ctx *), bs_step_
         bs_judge(&in, out);
         if (out->verdict != BSV_PASS) rc = 0;
     }
+    kw_judged(x);
     return rc;
 }
 
@@ -1573,7 +1616,7 @@ static int cap_pause(gtr_ctx *x, int next, int held, bs_step_out *out)
     if (held != BS_NONE && mark_put(x, held, GTR_ENDED_PAUSED)) return GTR_ANS_LOST;   /* (written over any marker of held) */
     snprintf(body, sizeof body, "{\"format\":\"srs-burner-pause\",\"run\":\"%s\",\"pid\":%d,\"next\":%d,\"to\":%d,\"cap\":%d,\"wait_s\":%d}\n", x->run,
              (int)getpid(), next, last, x->cap, x->pause_s);
-    wrote = !write_synced(x->pausep, body);
+    wrote = write_synced(x->pausep, body) != -1;   /* (the window's note: in place is enough) */
     snprintf(text, sizeof text, "The search has reached the suggested cap (%s). Clock offsets above it have frozen and reset cards in testing. "
              "To let the search go on, up to %s at most, type %d now (Try a setting asks for the same typed number above the cap). Without "
              "it the search ends here, with what it has found so far. It waits %d minutes.", vu(x, x->cap), vu(x, last), last, (x->pause_s + 59) / 60);
@@ -1786,7 +1829,7 @@ static int write_records(gtr_ctx *x, const char *started, const char *ending, co
         j_i(f, "first_fail", first_fail);
         j_s(f, "run_record", x->recp);
         fputs("}\n", f);
-        if ((t = jb_close(&j))) { gtr_results_dir(d, sizeof d); if (!write_synced(x->resp, t)) res_ok = 1; else res_errno = errno; free(t); }
+        if ((t = jb_close(&j))) { gtr_results_dir(d, sizeof d); if (write_synced(x->resp, t) != -1) res_ok = 1; else res_errno = errno; free(t); }
     }
     if ((f = jb_open(&j))) {
         fprintf(f, "{\"format\":\"srs-burner-run\",\"format_version\":1");
@@ -1837,7 +1880,7 @@ static int write_records(gtr_ctx *x, const char *started, const char *ending, co
         j_s(f, "events_log", x->evp); j_s(f, "text_log", x->logp);
         j_s(f, "result_file", res_ok ? x->resp : "");
         fputs("}\n", f);
-        if ((t = jb_close(&j))) { if (write_synced(x->recp, t)) rc |= GTR_REC_FAILED, rec_errno = errno; free(t); }
+        if ((t = jb_close(&j))) { if (write_synced(x->recp, t) == -1) rc |= GTR_REC_FAILED, rec_errno = errno; free(t); }
         else rc |= GTR_REC_FAILED;
     } else rc |= GTR_REC_FAILED;
     if (have_sug && !res_ok) {
@@ -1970,16 +2013,24 @@ int gtr_search(const gtr_opts *o)
     x->txt_fd = -1;
     x->grace_s = 30;
     x->quiet_ms = BS_QUIET_S * 1000;
+    x->quiet_max_s = 300;
     if (testing()) {
         const char *gs = getenv("SRS_TEST_SEARCH_GRACE_S"), *qm = getenv("SRS_TEST_SEARCH_QUIET_MS"), *ss = getenv("SRS_TEST_STEP_STUCK_S");
         if (gs && *gs) x->grace_s = atoi(gs);
         if (qm && *qm) x->quiet_ms = atoi(qm);
+        if (getenv("SRS_TEST_SEARCH_QUIET_MAX_S") && *getenv("SRS_TEST_SEARCH_QUIET_MAX_S")) x->quiet_max_s = atoi(getenv("SRS_TEST_SEARCH_QUIET_MAX_S"));
         if (ss && *ss) x->stuck_seam_s = atof(ss);
         if (getenv("SRS_TEST_SEARCH_PAUSE_S") && *getenv("SRS_TEST_SEARCH_PAUSE_S")) x->pause_s = atoi(getenv("SRS_TEST_SEARCH_PAUSE_S"));
         /* a test runs the real step test only on a software renderer with a made-up kernel log */
         if (!(getenv("SRS_TEST_STEP_CMD") && *getenv("SRS_TEST_STEP_CMD")) &&
             !(getenv("SRS_GPU_SOFTWARE_ONLY") && !strcmp(getenv("SRS_GPU_SOFTWARE_ONLY"), "1") && getenv("SRS_TEST_KMSG")))
             return refuse("test mode: the real step test runs only with SRS_GPU_SOFTWARE_ONLY=1 and SRS_TEST_KMSG");
+        /* 3.0 Codex review run 3 F14: a search in test mode (a scripted step test, or a load on the software renderer with a
+           made-up kernel log) only on a made-up /sys and through a test socket - never on the real card and the real
+           service, where a scripted pass would move the card's settings without testing it */
+        if (!o->plan_only && !(getenv("SRS_TEST_SYSFS_ROOT") && *getenv("SRS_TEST_SYSFS_ROOT") == '/' &&
+                               getenv("SRS_BURNERD_SOCKET") && *getenv("SRS_BURNERD_SOCKET") == '/'))
+            return refuse("test mode: a search runs only on a made-up /sys (SRS_TEST_SYSFS_ROOT) through a test socket (SRS_BURNERD_SOCKET)");
     }
     if (o->run_id[0]) {
         if (strspn(o->run_id, "abcdefghijklmnopqrstuvwxyz0123456789-") != strlen(o->run_id) || strlen(o->run_id) > 60) return refuse("not a run name");
@@ -2125,6 +2176,24 @@ int gtr_search(const gtr_opts *o)
     if (bs_check(&x->c, &x->b, o->deep_ok, why, sizeof why)) BAIL(why);
     x->nval = bs_plan(&x->c, x->vals, BS_MAX_STEPS);
     if (x->nval <= 0) BAIL("there is no value to test");
+    {   /* the plan as a number (F6): the card, its values now, the values to test and the limits (FNV-1a) */
+        unsigned long h = 2166136261ul;
+        const char *pc;
+        int k2, nums[24];
+        for (pc = x->pci; *pc; pc++) h = (h ^ (unsigned char)*pc) * 16777619ul;
+        nums[0] = x->ax; nums[1] = x->nval; nums[2] = x->b.now; nums[3] = x->b.origin; nums[4] = x->b.crash; nums[5] = x->b.floor;
+        nums[6] = x->b.driver_lo; nums[7] = x->b.driver_hi; nums[8] = x->cap; nums[9] = x->b.suggest_floor;
+        for (k2 = 0; k2 < 10; k2++) h = (h ^ (unsigned)nums[k2]) * 16777619ul;
+        for (k2 = 0; k2 < GTV_N; k2++) h = (h ^ (unsigned)x->start_v[k2]) * 16777619ul;
+        for (k2 = 0; k2 < x->nval; k2++) h = (h ^ (unsigned)x->vals[k2]) * 16777619ul;
+        if (!h) h = 1;
+        if (o->plan_only) {
+            if (o->plan_pci) snprintf(o->plan_pci, 16, "%s", x->pci);
+            if (o->plan_sig) *o->plan_sig = h;
+        } else if (o->bind_sig && h != o->bind_sig)
+            BAIL("the card or its values changed since the plan above was shown (another card, or another program changed this one), so "
+                 "the search does not start. Nothing was changed. Start it again to see the new plan");
+    }
     if (o->plan_only) {
         char v1[16], v2[16];
         printf("%s on %s (PCI %s)\n", x->a->title, x->name, x->pci);
@@ -2230,11 +2299,20 @@ int gtr_search(const gtr_opts *o)
     unlink(x->decp);
     if (probe_dir(gtr_results_dir(d, sizeof d), why, sizeof why)) NOFILES("%s: a result could not be kept", why);
     snprintf(x->resp, sizeof x->resp, "%s/%s.json", d, x->run);
+    {   /* 3.0 Codex review run 3 F23: a run's name is used once. A name used before (--run-id) would mix two searches in one
+           event log, and an older checked result (burner-results/RUN.json) would stay beside the new run record, where
+           "profile import-result RUN" takes it. Its files are not touched (this search holds the lock: no other one races) */
+        struct stat rs;
+        const char *const used[] = { x->recp, x->evp, x->logp, x->resp };
+        size_t u;
+        for (u = 0; u < sizeof used / sizeof used[0]; u++)
+            if (!lstat(used[u], &rs)) NOFILES("a search named %s ran already (%s is there): give this one another name (--run-id), nothing was changed", x->run, used[u]);
+    }
     {
-        int fd = open(x->evp, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0600);
+        int fd = open(x->evp, O_WRONLY | O_CREAT | O_EXCL | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0600);
         if (fd >= 0 && !(x->ev = fdopen(fd, "a"))) close(fd);
         if (!x->ev) NOFILES("the event log %s cannot be opened (%s)", x->evp, strerror(errno));
-        x->txt_fd = open(x->logp, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0600);
+        x->txt_fd = open(x->logp, O_WRONLY | O_CREAT | O_EXCL | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0600);
         if (x->txt_fd < 0) NOFILES("the log of GPU Burnin's messages %s cannot be opened (%s)", x->logp, strerror(errno));
     }
     memset(&sa, 0, sizeof sa);
@@ -2248,6 +2326,7 @@ int gtr_search(const gtr_opts *o)
     /* the runner's own kernel-log reader (in a test only the made-up log) */
     if (testing() && !getenv("SRS_TEST_KMSG")) snprintf(x->kwhy, sizeof x->kwhy, "test mode without SRS_TEST_KMSG: the kernel log is not read");
     else if (!(x->k = kw_open(x->kwhy, sizeof x->kwhy))) { /* said in the start event and the record */ }
+    kw_judged(x);   /* the search's kernel-log cursor, before the session and the first write (F7) */
     svc_poll(x);   /* the reset watch's baseline */
     {
         gtune_svc_count c;
@@ -2412,7 +2491,15 @@ int gtr_search(const gtr_opts *o)
     if (g_stop) say(x, "Stopped. SRS's GPU service puts the start values back now (if it saw a GPU reset a moment ago, it waits for quiet first).");
     /* ---- after a failure: quiet, then back to the last good value (not after Stop: the session's return below puts the
        start values back, and SRS's GPU service writes nothing during its own quiet wait after a reset) */
-    if (!strcmp(ending, "failure") && !g_stop && !x->svc_gone) quiet_wait(x, "after a failure nothing is written until the reset watches were quiet", 300);
+    if (!strcmp(ending, "failure") && !g_stop && !x->svc_gone &&
+        !quiet_wait(x, "after a failure nothing is written until the reset watches were quiet", x->quiet_max_s) && !g_stop && !x->svc_gone) {
+        /* 3.0 Codex review run 3 F2: still not quiet after the longest wait - SRS writes nothing more (no step back, no final
+           check); the session's return puts the start values back (SRS's GPU service waits for its own quiet first) */
+        x->not_quiet = 1;
+        emit(x, "note", ",\"text\":%s", jq(q, sizeof q, "the reset watches were not quiet after the failure: no step back and no final check"));
+        say(x, "The reset watches were still not quiet %d s after the failure (a GPU reset or ring timeout came again and again), so SRS writes "
+               "nothing more: no step back and no final check. The session's return puts the start values back.", x->quiet_max_s);
+    }
     if (x->other_changed && x->S.open && !x->sess_lost && !x->svc_gone && !g_stop && x->cur != BS_NONE && have_good && x->cur != last_good) {
         /* RTM review L85: another program changed or staged one of the card's other values; a step back is a commit, and every
            commit sends the whole table - that value too. So no step back: the session's return below writes every start value */
@@ -2420,7 +2507,7 @@ int gtr_search(const gtr_opts *o)
              jq(q, sizeof q, "another program changed or staged another of the card's values; a step back would commit it too"));
         say(x, "No step back to %s: another program changed or staged another of the card's values, and a step back would commit it too. "
                "The session's return puts every start value back at the end", vu(x, last_good));
-    } else if (x->S.open && !x->sess_lost && !x->svc_gone && !g_stop && x->cur != BS_NONE && have_good && x->cur != last_good && card_present(x)) {
+    } else if (x->S.open && !x->not_quiet && !x->sess_lost && !x->svc_gone && !g_stop && x->cur != BS_NONE && have_good && x->cur != last_good && card_present(x)) {
         int sr = set_value(x, last_good, code, sizeof code, msg, sizeof msg, 120);
         if (!sr) unmark(x);   /* confirmed off the failing value: on one that passed */
         emit(x, "step_back", ",\"value\":%d,\"ok\":%s,\"detail\":%s", last_good, sr ? "false" : "true", jq(q, sizeof q, sr ? msg : ""));
@@ -2471,7 +2558,8 @@ int gtr_search(const gtr_opts *o)
             snprintf(why, sizeof why, "the search ended without a verdict (%s), so it has no full suggestion", bs_failure_words(failure));
         else snprintf(why, sizeof why, "the search ended without a verdict (%s), so it suggests nothing", bs_failure_words(failure));
     }
-    if (have_sug && x->c.final_s > 0 && !g_stop && !x->sess_lost && !x->svc_gone && !x->other_changed && x->S.open && card_present(x)) {
+    if (have_sug && x->c.final_s > 0 && x->not_quiet) snprintf(final_result, sizeof final_result, "not run (the reset watches were not quiet after the failure)");
+    else if (have_sug && x->c.final_s > 0 && !g_stop && !x->sess_lost && !x->svc_gone && !x->other_changed && x->S.open && card_present(x)) {
         int done = 0, cyc = 0, total = (x->c.final_s + x->c.final_on_s - 1) / x->c.final_on_s, fresh = x->mark_v == BS_NONE, sr;
         snprintf(final_result, sizeof final_result, "not finished");
         if (mark(x, sug)) snprintf(final_result, sizeof final_result, "not run (the step marker could not be written)");
@@ -2516,7 +2604,7 @@ int gtr_search(const gtr_opts *o)
                 snprintf(final_result, sizeof final_result, "FAILED after %d s: %s", done, bs_failure_words(lf->failure));
                 have_sug = 0;   /* the suggestion itself failed: it is withdrawn */
                 snprintf(why, sizeof why, "the final check of %s failed (%s), so the search suggests nothing", vu(x, sug), bs_failure_words(lf->failure));
-                quiet_wait(x, "after a failure nothing is written until the reset watches were quiet", 300);
+                quiet_wait(x, "after a failure nothing is written until the reset watches were quiet", x->quiet_max_s);   /* (nothing is written after it) */
             } else if (lf && (!strcmp(lf->failure, "unknown-card-reset") || !strcmp(lf->failure, "service-restarted"))) {
                 /* the owner's decision (design 7.r, 2026-11-25): a reset SRS cannot rule out as this card's, or a restart of
                    the service that may have hidden one, during the final check WITHDRAWS the suggestion */
@@ -2529,7 +2617,7 @@ int gtr_search(const gtr_opts *o)
                 say(x, "The final check of %s ended without a verdict (%s). The suggestion is withdrawn: %s.", vu(x, sug),
                     bs_failure_words(lf->failure), reset ? "SRS cannot rule out that the reset was this card's" :
                     "SRS's GPU service restarted, so a reset of this card could have been missed");
-                if (reset) quiet_wait(x, "after a GPU reset nothing is written until the reset watches were quiet", 300);
+                if (reset) quiet_wait(x, "after a GPU reset nothing is written until the reset watches were quiet", x->quiet_max_s);
             } else {
                 if (lf && lf->verdict == BSV_PASS) unmark(x);   /* stopped between two loads */
                 snprintf(final_result, sizeof final_result, "not finished after %d s (%s)", done, lf ? bs_failure_words(lf->failure) : "stopped");

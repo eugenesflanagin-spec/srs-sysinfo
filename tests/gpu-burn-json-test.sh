@@ -251,6 +251,21 @@ python3 -I -c 'import json,sys
 L = [json.loads(l) for l in sys.argv[1].strip().splitlines()]
 assert len(L) >= 3 and any(x.get("event") == "sample" and x["errors"] > 0 for x in L[:-1])' "$OUT" 2>/dev/null && ok "the live lines show the errors as they are found" || bad "live lines with errors"
 
+echo "== Codex review run 3 F12: a time or a limit that is no number is refused before anything starts"
+# (without --yes: on a build without the fix these stop at "needs --yes" - nothing can start a load either way)
+for c in "--seconds nan|--seconds must be 1..86400" "--seconds inf|--seconds must be 1..86400" "--limit nan|--limit must be 50..110" "--limit 90x|--limit must be 50..110"; do
+    IFS='|' read -r opt msg <<<"$c"
+    env "${BASE[@]}" timeout 20 "$BIN" gpu-burn --json $opt >"$TMP/nan.out" 2>"$TMP/nan.err"; rc=$?
+    [ $rc = 2 ] && grep -q -- "$msg" "$TMP/nan.err" && ok "gpu-burn $opt: refused (exit 2: $msg)" || { bad "gpu-burn $opt: exit $rc"; cat "$TMP/nan.err"; }
+done
+# burn starts at once: --memory 99 (refused after the time) and --cpus none (nothing to run, after the limit) keep a build
+# without the fix from starting anything
+for c in "--seconds nan --memory 99|--seconds must be" "--limit nan --cpus none|--limit must be 50..110" "--cool -1 --memory 99|--cool must be 0 or more"; do
+    IFS='|' read -r opt msg <<<"$c"
+    timeout 20 "$BIN" burn $opt >"$TMP/nan.out" 2>"$TMP/nan.err"; rc=$?
+    [ $rc = 2 ] && grep -q -- "$msg" "$TMP/nan.err" "$TMP/nan.out" && ok "burn $opt: refused (exit 2)" || { bad "burn $opt: exit $rc"; cat "$TMP/nan.err"; }
+done
+
 srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
 exit $fail

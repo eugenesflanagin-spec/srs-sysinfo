@@ -985,7 +985,8 @@ card has that sensor, else the edge), stopped (10), could not start (12), a wron
 service ending the session, a reset of **another** card (`other-card-reset`) or one SRS cannot pin on this card
 on a PC with two or more graphics cards (no answer from `gpu_reset_events`, the service's list of its last 64 was
 full, or it gave back fewer events than it had counted: `unknown-card-reset`), the service restarting (its
-`start_id` changed, or its reset or event count went down: `service-restarted`) or no longer answering the
+`start_id` changed, or its reset or event count went down: `service-restarted`), the search's own kernel-log reader
+missing lines (the log overran it, or it could not be read: `kernel-log-gap`), or no longer answering the
 connection (`service-gone`: noticed within about 15 s, then the step test gets up to 15 s to end, so the search ends
 within about 30 s; it tries the session's end once more, and if the service still does not answer it says that
 nothing can put the card back until the service runs again; a restart of the PC gives factory values, or LACT's if LACT applies its own at start-up). After Stop or the temperature limit the end may give a **partial suggestion**
@@ -1013,7 +1014,8 @@ the driver shows only its staged table. The search never sends a change without 
 back - if it cannot say, it says that nothing else will put them back. SRS could not read the card's folder under
 `/sys` (an error such as no file descriptor left, not "the folder is gone"): no verdict (`card-unreadable`). A file of
 the search that cannot be written during the search (the marker before a step, the event log, the run record) ends
-it without a verdict (`files-unwritable`) and nothing is suggested, not even a partial suggestion. The **final
+it without a verdict (`files-unwritable`) and nothing is suggested, not even a partial suggestion. The marker counts as
+written only when its folder was synced to the disk too (a hard reset right after could lose it otherwise). The **final
 check** ends the suggestion's chances the same way a step would: a failure (or a test stuck after SIGKILL) withdraws
 it; a reset SRS cannot pin on this card (`unknown-card-reset`) or a restart of the service (`service-restarted`)
 during a load or a pause withdraws it too (no result record, exit 1, said plainly); only another
@@ -1021,8 +1023,10 @@ card's reset (`other-card-reset`) keeps it, as "not checked". A value the servic
 search like its last value. `/dev/kmsg` is readable by a normal user only with `kernel.dmesg_restrict = 0`; otherwise
 the search says so at the start.
 
-After the first failure nothing is written until both reset watches were quiet for 15 s; the card steps back to the
-last value that passed; the suggestion (that value + the margin, never deeper than the suggested floor −110 mV, never
+After the first failure nothing is written until both reset watches were quiet for 15 s (SRS waits at most 5
+minutes; when they are still not quiet then - a reset or ring timeout again and again - it writes nothing more: no step
+back and no final check, the final check reads "not run (the reset watches were not quiet after the failure)", and the
+session's `restore start` puts the start values back); the card steps back to the last value that passed; the suggestion (that value + the margin, never deeper than the suggested floor −110 mV, never
 above 0 mV) gets the final check; then the session ends with `restore start`: the card ends on the values it had when
 the search began (if the service answers that the return is pending - a reset a moment ago, or it has just started -
 the search waits for its outcome). **Stop** does not wait for quiet itself: the step is ended at once, there is no
@@ -1059,7 +1063,8 @@ are removed at a search's start. The run record is written when the session open
 | `--override-lact` | While LACT runs: test anyway (only when the administrator allows it) |
 | `--without-service-watch` | Search although SRS's GPU service's reset watch does not listen (`burner events` shows it). **Less safe**: the service cannot wait for quiet after a GPU reset before it writes or puts the card back, and the search sees resets only in the kernel log and the test's own checks; it says so at the start. Without this option such a search does not start (exit 2). The window never offers it |
 | `--plan` | Show the values and limits; change nothing (no file or folder is made; it also works while a search runs) |
-| `--yes` | No last question (the warning is still printed); without a terminal it is required |
+| `--yes` | No last question (the warning is still printed); without a terminal it is required. Without `--events` the plan is shown first, and the search that runs is the plan that was shown: the same card (also without `--pci`) and the same values - when the card or its values changed meanwhile (another card picked, another program changed this one), it does not start (exit 2, nothing changed) |
+| `--run-id NAME` | The run's name (letters, digits, `-`; the window names its runs). A name used before - its run record, event log, messages or result is still there - is refused (exit 2, nothing changed), so an older checked result can never sit beside a newer run of the same name |
 | `--events` | One JSON line per event on standard output (the window's event stream; see below). The warning is printed on standard error |
 | `stop` | Ask the running search to stop (SIGTERM): it ends its step at once; its session puts the start values back (the service waits for quiet first after a reset). Only a search that holds the lock is asked; the lock file's process id is cleared when a search ends, so an old id is never signalled. `stop` takes nothing after it: `stop --help` prints the help and stops nothing, any other word is a wrong option (exit 2, nothing stopped) |
 | `forget-crash` | Forget a step that never finished (it warns: that value was not proven safe). It takes the search lock first: while a search runs it removes nothing (exit 1). Exit 2 when you kept a step (did not forget it) |
@@ -1083,7 +1088,7 @@ partial_suggestion, checked, returned, service_gone, text, start_value, end_valu
 it changed nothing). `step_back` has `ok` and, when it failed, `detail`. Every line has `event`, `t_s`
 (seconds since the start) and `run`. Failure words: compute-errors, kernel-reset, service-reset, no-answer,
 device-lost, runtime-error, timeout, crash, card-gone, temperature-limit, stopped, not-started, setup-error,
-session-ended, refused, apply-failed, other-card-reset, unknown-card-reset, service-restarted, service-gone, stuck,
+session-ended, refused, apply-failed, other-card-reset, unknown-card-reset, service-restarted, kernel-log-gap, service-gone, stuck,
 session-unconfirmed, card-unreadable, files-unwritable; for the overclock and the efficiency search also speed-drop,
 no-speed, no-power, power-implausible; for the VRAM search also vram-errors, memory-errors, bandwidth-flat,
 bandwidth-fell, no-bandwidth, probe-changed, vram-incomplete, memory-counters-unclear (its `step_result` lines carry
@@ -1723,6 +1728,10 @@ dongle, not confirmed (or no terminal and no `--yes`), nothing learned, or the d
 
 ## Load and benchmark commands (make the CPU busy)
 
+**Numbers in options** (`--seconds`, `--limit`, `--cool`, sizes; 3.0): the whole value must be one number. Text such as
+`nan`, `inf` or `10x` is refused like a number out of range (exit 2); before 3.0 `--limit nan` was taken and switched
+the temperature stop off, and `--seconds nan` never ended.
+
 `burn` starts at once: it is the burn-in itself, and you choose its threads, time and temperature
 limit on the command line. **Every benchmark asks first** - `bench`, `ipi`, `latency`, `pi`,
 `crypto`, `prime` and the ones below - on the terminal (stderr): what it runs, about how long, how
@@ -1770,7 +1779,7 @@ crypto: not started
 | `--disk-dir DIR` | Folder for the sync and disk files. They have no name there and are gone when the run ends. | `~/.cache/srs` |
 | `--limit C` | Stop if the hottest CPU sensor reaches C degrees Celsius: 50-100, or 101-110 with `--accept-high-limit` (2.4; any other value exits 2 without starting) | 90 |
 | `--accept-high-limit` | Allow a `--limit` of 101-110 °C. Above 100 °C many CPUs and GPUs are already at or near their own maximum; using it means you accept that risk (the window asks the same once, Yes / No) | off |
-| `--cool S` | Rest between cycles, seconds | 0 |
+| `--cool S` | Rest between cycles, seconds (0 or more; a negative value exits 2, 3.0) | 0 |
 | `--cycles N` | Number of burn + cool cycles | 1 |
 
 Output: a start line, then one line per second (example values):
@@ -2244,7 +2253,7 @@ The result object (one line; shown wrapped here, with example values):
  "kernel_watch":"on",
  "kernel_events":[{"t_s":41.1,"kind":"ring-timeout","pci":"0000:03:00.0","detail":"gfx_0.0.0","process":"kwin_wayland","text":"..."},
                   {"t_s":41.9,"kind":"gpu-reset","pci":"0000:03:00.0","detail":"MODE1","vram_lost":true,"text":"..."}],
- "kernel_events_other_cards":0,"kernel_other":[]}
+ "kernel_events_other_cards":0,"kernel_records_lost":0,"kernel_other":[]}
 ```
 
 | Field | Meaning |
@@ -2259,8 +2268,9 @@ The result object (one line; shown wrapped here, with example values):
 | `max` | The highest sensor readings of the run; `null` for a sensor the card does not have |
 | `devices` | The same per device (`--device all`); `state` is `done`, `stopped`, `failed`, `ended-early` or `not-started` |
 | `kernel_watch` | `off` (not asked for), `on`, or `unreadable` with a `kernel_watch_note` saying why. **`unreadable` = not watched**: the exit code and `result` then come from the test's own numbers alone, exactly as without `--watch-kernel`. A program that needs the watch must check for `"kernel_watch":"on"`, not only for exit 0 |
-| `kernel_events` | With `--watch-kernel`: what the kernel log said about **this** card during the run. `kind` is `ring-timeout`, `gpu-reset`, `gpu-reset-done`, `device-lost`, `parser-error`, `nvidia-xid` or `gpu-hang`; `t_s` = seconds after the watch began; `process` = the program the driver blamed, when it said |
+| `kernel_events` | With `--watch-kernel`: what the kernel log said about **this** card during the run (with `--device all`: about any of the run's GPUs). `kind` is `ring-timeout`, `gpu-reset`, `gpu-reset-done`, `device-lost`, `parser-error`, `nvidia-xid` or `gpu-hang`; `t_s` = seconds after the watch began; `process` = the program the driver blamed, when it said |
 | `kernel_events_other_cards` | How many kernel-log lines were about another graphics card (each line of a reset counts; they do not fail this run) |
+| `kernel_records_lost` | Kernel-log lines the watch could not read (the log overran it because the kernel wrote faster than it was read, a read error, or a line too long). A reset among them would not have been seen; the run says so on standard error ("note - N kernel-log lines lost"), but the exit code stays the test's own. A search step with lost lines gets no verdict (`kernel-log-gap`) |
 | `kernel_other` | Driver error lines seen that SRS does not know as a reset (shown, not counted) |
 
 A `--json-live` line: `{"event":"sample","t_s":12.5,"planned_seconds":60,"iterations":3620,"errors":0,
@@ -2274,7 +2284,10 @@ the test runs **and for 5 seconds after the load ends**, because the moment the 
 for hangs. It knows these lines: amdgpu's `ring ... timeout`, `GPU reset begin` / `succeeded`, `MODE1 reset`,
 `VRAM is lost`, `device lost from bus`, `Failed to initialize parser`; NVIDIA's `NVRM: Xid` reports; and, best
 effort, i915's `GPU HANG` / `Resetting` and xe's `Engine reset`. A line that names another card's PCI address
-is not counted. A line that names no card (older kernels) cannot be ruled out and is counted. **`Failed to
+is not counted. A line that names no card (older kernels) cannot be ruled out and is counted - also right after another
+card's line (only a follow-up line - a program's lost context, a reset's "succeeded" - is taken as that card's).
+With `--device all` the lines of **every** GPU of the run count (3.0: only the first GPU's did). Program names and
+the text kept from a line have the PC's host name and anything shaped like a UUID masked with X, as in saved reports. **`Failed to
 initialize parser` is listed (`parser-error`) but does not fail the run (3.0):** it is a program that
 keeps using the GPU context an *earlier* reset took away (amdgpu writes it at every try, with no card address), not
 a reset of this run - a program left open after a reset no longer fails every later run (and every step of a search). Each card's lines

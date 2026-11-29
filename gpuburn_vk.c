@@ -73,7 +73,7 @@ static int vk_open(gb_ctx **cp, const gb_info *d, int software_only, char *why, 
 {
     gb_ctx *c = calloc(1, sizeof *c);
     if (!c) { snprintf(why, wn, "out of memory"); return -1; }
-    if (gvk_open(&c->g, d->index, software_only, why, wn)) { free(c); return -1; }
+    if (gvk_open_pci(&c->g, d->index, d->pci, software_only, why, wn)) { free(c); return -1; }   /* (F10: the listed device, by PCI) */
     *cp = c;
     return 0;
 }

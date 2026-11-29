@@ -15,6 +15,9 @@
 #   gone                 the made-up card disappears from FAKE_SYSFS_ROOT, then it waits (as a lost GPU would)
 #   svcreset             a GPU reset event for the card into SRS's GPU service's test feed (FAKE_UEVENTS), then passes
 #   kmsg                 a ring timeout line for the card into the made-up kernel log (SRS_TEST_KMSG), then passes
+#   kmsgflood N          (Codex review run 3 F2) a ring timeout, then one more every 0.4 s for N s (a helper in a session
+#                        of its own; its PID in FAKE_STEP_PIDS), then passes
+#   kmsglong             (Codex review run 3 F8) one kernel line of 9000 characters (the runner's reader drops it), passes
 #   kmsgother N          N ring timeout lines of ANOTHER card (0000:0c:00.0) into the made-up kernel log, then passes
 #   svcother [N]         N (default 1) GPU reset events of ANOTHER card (0000:0c:00.0) into the service's test feed, then passes
 #   ctlreason            exit 13 with a reason of 250 control characters (each one is six characters once escaped)
@@ -141,6 +144,18 @@ case "$act" in
         sample 0.5
         printf 'change@/devices/pci0000:00/0000:00:01.1/%s/drm/card0|ACTION=change|DEVPATH=/devices/pci0000:00/0000:00:01.1/%s/drm/card0|SUBSYSTEM=drm|WEDGED=none|PID=4242|TASK=kwin_wayland|SEQNUM=%s\n' \
             "$pci" "$pci" "$RANDOM" >>"$FAKE_UEVENTS"
+        run_load; result pass 0 completed 0 ""; exit 0 ;;
+    kmsgflood)   # (Codex review run 3 F2) a ring timeout, then one more every 0.4 s for N s from a helper, then passes
+        # (the helper first, in a session of its own: the runner ends the step test's whole process group at the first line;
+        # its cmdline names fake-step, so the test's cleanup finds it by its PID)
+        setsid bash -c 'end=$((SECONDS + $1)); while [ "$SECONDS" -lt "$end" ]; do
+              printf "3,9002,9000000000,-;amdgpu %s: [drm] *ERROR* ring gfx_0.0.0 timeout, signaled seq=1, emitted seq=3\n" "$2" >>"$3"; sleep 0.4; done' fake-step-flood "${n:-10}" "$pci" "$SRS_TEST_KMSG" </dev/null >/dev/null 2>&1 &
+        [ -n "${FAKE_STEP_PIDS:-}" ] && echo "$!" >>"$FAKE_STEP_PIDS"
+        sample 0.5
+        run_load; result pass 0 completed 0 ""; exit 0 ;;
+    kmsglong)   # (Codex review run 3 F8) a kernel line far longer than the runner's reader takes (it drops it: lost), then passes
+        sample 0.5
+        printf '3,9003,9000000000,-;amdgpu %s: [drm] *ERROR* %s\n' "$pci" "$(head -c 9000 /dev/zero | tr '\0' x)" >>"$SRS_TEST_KMSG"
         run_load; result pass 0 completed 0 ""; exit 0 ;;
     kmsg)
         sample 0.5

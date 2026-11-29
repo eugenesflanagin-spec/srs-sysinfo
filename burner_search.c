@@ -326,6 +326,7 @@ const char *bs_failure_words(const char *f)
         { "other-card-reset", "a GPU reset of another card (no verdict)" },
         { "unknown-card-reset", "a GPU reset SRS could not pin on this card (no verdict)" },
         { "service-restarted", "SRS's GPU service restarted (no verdict)" },
+        { "kernel-log-gap", "the kernel log overran or could not be read, so a GPU reset may have been missed (no verdict)" },
         { "service-gone", "SRS's GPU service stopped running (no verdict)" },
         { "stuck", "the test did not end even after SIGKILL (stuck in the graphics driver)" },
         { "card-unreadable", "SRS could not read the card's folder (no verdict)" },
@@ -441,6 +442,8 @@ static void judge_core(const bs_step_in *in, bs_step_out *o)
     /* the runner ended the test itself for these: its signal or its deadline is not this card's crash or hang */
     if (in->svc_gone) { out_set(o, BSV_NOVERDICT, "service-gone", "SRS's GPU service stopped running during the step; nothing can put the card back until it runs again", NULL); return; }
     if (in->svc_restarted) { out_set(o, BSV_NOVERDICT, "service-restarted", "SRS's GPU service restarted during the step, so its reset watch missed what came before", NULL); return; }
+    /* 3.0 Codex review run 3 F8: the search's own kernel-log reader missed lines (as a restarted service missed events) */
+    if (in->kmsg_gap) { out_set(o, BSV_NOVERDICT, "kernel-log-gap", "SRS's reader of the kernel log missed lines during the step (%s), so a GPU reset among them would not have been seen", in->kmsg_gap); return; }
     if (in->svc_unclear) { out_set(o, BSV_NOVERDICT, "unknown-card-reset", "SRS's GPU service saw a GPU reset during the step that SRS could not pin on this card: no verdict", NULL); return; }
     if (in->svc_other) { out_set(o, BSV_NOVERDICT, "other-card-reset", "SRS's GPU service saw a GPU reset of another card during the step: no verdict for this card", NULL); return; }
     if (in->timed_out) { out_set(o, BSV_FAIL, "timeout", "the test did not finish in time and was ended (the GPU may have hung)", NULL); return; }

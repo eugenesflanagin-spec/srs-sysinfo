@@ -12,6 +12,7 @@
 #include "burner.h"
 #include "gpuburn_vram.h"
 
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -356,6 +357,9 @@ static void worker_vram(worker *w, gb_ctx *ctx)
     w->d.vram_mb = w->info.mem_bytes > 0 ? w->info.mem_bytes / 1048576.0 : 0;
     w->d.partial = w->info.discrete && w->d.fill_mb < GB_VRAM_FULL_DISCRETE_MB;   /* (it said "video memory filled" for any size) */
     pthread_mutex_unlock(&w->mu);
+    /* 3.0 Codex review run 3 F17: Stop, or the temperature limit, during the first fill sends no more GPU work (the fill
+       itself is one bounded submission per part and is not cut short) */
+    if (atomic_load(&r->stop)) return;
     /* one part first: how long one takes */
     if ((rc = w->ops->run(ctx, 1, &secs, &wrong))) { vram_fail(w, ctx, rc, rc_text(rc)); return; }
     pthread_mutex_lock(&w->mu);
@@ -424,6 +428,9 @@ static void worker_vram(worker *w, gb_ctx *ctx)
     pb = (size_t)(w->info.is_cpu ? 4 : GPU_BURN_PROBE_MB) << 20;
     while ((rc = w->ops->prep(ctx, GK_PROBE, GP_FP32, GV_OWN, pb, &work, &maxreps)) && rc != GBP_HUNG && rc != GBP_LOST && pb > ((size_t)16 << 20)) pb /= 2;
     if (rc) { vram_fail(w, ctx, rc, "the bandwidth probe could not be prepared"); return; }
+    /* 3.0 Codex review run 3 F18: the size the back end PREPARED (work = 2 x the buffer), not the size asked for: Vulkan
+       shrinks a buffer larger than the device's largest storage buffer without an error */
+    if (work / 2.0 < (double)pb) pb = work > 0 ? (size_t)(work / 2.0) : 0;
     if (!w->info.is_cpu && pb < ((size_t)GPU_BURN_PROBE_MB << 20)) {   /* 3.0 RTM L57: a buffer this small can sit in the GPU's cache */
         pthread_mutex_lock(&w->mu);
         w->d.probe_small = 1;
@@ -567,6 +574,7 @@ typedef struct {
     gpuburn_cfg c;
     char when[32], abort_msg[240];
     char outside[300];                /* c.verdict's sentence: a failure the test's own numbers do not show ("" = none) */
+    char pcis[GPUBURN_MAXDEV * 17];   /* every device of the run (F16) */
     int rc;
 } bx;
 
@@ -773,6 +781,12 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
     time_t now = time(NULL);
     if (why && wn) why[0] = 0;
     if (burn_active() || burn_gpu_pid_set()) { if (why) snprintf(why, wn, "Stress & Burnin is running (or its GPU part is still ending); start the GPU Burnin when it has finished"); return -1; }
+    /* 3.0 Codex review run 3 F12: a time or a temperature limit that is no number (NaN, infinite) is refused - every
+       comparison with NaN is false, so the clamps below let it through: no temperature stop, a run that never ends */
+    if (!isfinite(c.seconds) || !isfinite(c.limit_c)) {
+        if (why) snprintf(why, wn, "the run's %s is not a number", !isfinite(c.seconds) ? "time" : "temperature limit");
+        return -1;
+    }
     if (c.seconds < 1) c.seconds = 1;
     if (c.seconds > 86400) c.seconds = 86400;
     if (c.limit_c < 40 || c.limit_c > 130) c.limit_c = 100;
@@ -968,7 +982,13 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
     x->rc = rc;
     /* the caller's last word before anything is saved (gpu-burn --watch-kernel: the kernel log, watched a few seconds
        longer). 2.6.0 saved the report and the history line first, so a run that failed on a GPU reset was kept as PASS */
-    if (c.verdict && !c.verdict(c.ud, rc, w[0].info.pci, x->outside, sizeof x->outside)) x->outside[0] = 0;
+    {   /* (3.0 Codex review run 3 F16: every device of the run, not only the first - All GPUs passed with a reset of the second) */
+        size_t o2 = 0;
+        x->pcis[0] = 0;
+        for (i = 0; i < nw; i++)
+            if (w[i].info.pci[0] && o2 < sizeof x->pcis) o2 += (size_t)snprintf(x->pcis + o2, sizeof x->pcis - o2, "%s%s", o2 ? "," : "", w[i].info.pci);
+    }
+    if (c.verdict && !c.verdict(c.ud, rc, x->pcis, x->outside, sizeof x->outside)) x->outside[0] = 0;
     bench_save_render("gpuburn", gburn_render, x, o);
     {
         char params[400], res[500];
@@ -1001,6 +1021,7 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
         c.res->backend = backend;
         c.res->end = rc == 0 ? GBE_NONE : rc == 1 ? GBE_USER : rc == 2 ? GBE_ERRORS : run->end ? run->end : GBE_RUNTIME;
         snprintf(c.res->pci, sizeof c.res->pci, "%s", w[0].info.pci);
+        snprintf(c.res->pcis, sizeof c.res->pcis, "%s", x->pcis);
         snprintf(c.res->reason, sizeof c.res->reason, "%s", x->abort_msg);
         c.res->snap = x->s;
     }

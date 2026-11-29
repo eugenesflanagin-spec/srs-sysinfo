@@ -7,9 +7,26 @@
 #endif
 #include <strings.h>
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* a number option (seconds, a temperature limit, a size): the whole text one finite number, else -1, which every range
+   check of the options refuses. 3.0 Codex review run 3 F12: atof() took "nan" (every comparison with NaN is false, so
+   --limit nan turned the temperature stop off and --seconds nan never ended), "inf" and "10x". (The Windows build has
+   none of these commands: unused there) */
+#ifdef __GNUC__
+__attribute__((unused))
+#endif
+static double opt_num(const char *v)
+{
+    char *e;
+    double d;
+    if (!v || !*v) return -1;
+    d = strtod(v, &e);
+    return e != v && !*e && isfinite(d) ? d : -1;
+}
 #ifdef _WIN32
 #include <io.h>
 #define ISATTY_STDOUT() _isatty(_fileno(stdout))
@@ -426,7 +443,7 @@ static const char g_hot_help[] = "--accept-high-limit  allow a --limit of 101..1
                                  "                     their own maximum; you accept the risk of running there";
 static int limit_ok(const char *cmd, double lim, int accept)
 {
-    if (lim < 50 || lim > 110) { fprintf(stderr, "%s: --limit must be 50..110 (C)\n", cmd); return 0; }
+    if (!(lim >= 50 && lim <= 110)) { fprintf(stderr, "%s: --limit must be 50..110 (C)\n", cmd); return 0; }   /* (also NaN: F12) */
     if (lim > 100 && !accept) {
         fprintf(stderr, "%s: a --limit over 100 C needs --accept-high-limit (above 100 C many CPUs and GPUs are already at or near "
                         "their own maximum; using it means you accept that risk)\n", cmd);
@@ -470,10 +487,10 @@ static int cmd_burn(int argc, char **argv)
         }
         if (!strcmp(a, "--threads") && v) { threads = atoi(v); i++; }
         else if (!strcmp(a, "--cpus") && v) { cpus = v; i++; }
-        else if (!strcmp(a, "--seconds") && v) { c.burn_s = atof(v); i++; }
-        else if (!strcmp(a, "--cool") && v) { c.cool_s = atof(v); i++; }
+        else if (!strcmp(a, "--seconds") && v) { c.burn_s = opt_num(v); i++; }
+        else if (!strcmp(a, "--cool") && v) { c.cool_s = opt_num(v); i++; }
         else if (!strcmp(a, "--cycles") && v) { c.cycles = atoi(v); i++; }
-        else if (!strcmp(a, "--limit") && v) { c.temp_limit_c = atof(v); i++; }
+        else if (!strcmp(a, "--limit") && v) { c.temp_limit_c = opt_num(v); i++; }
         else if (!strcmp(a, "--accept-high-limit")) hot = 1;
         else if (!strcmp(a, "--mode") && v) { c.mode = !strcmp(v, "swap") ? BURN_SWAP : BURN_SAME; i++; }
         else if (!strcmp(a, "--load") && v) {
@@ -493,6 +510,7 @@ static int cmd_burn(int argc, char **argv)
                                 "[--cool S] [--cycles N] [--memory N [--memory-mb MB]] [--sync N] [--disk N [--disk-mb MB]] [--disk-dir DIR]");
     }
     if (c.burn_s <= 0 || c.burn_s > 750.0 * 3600) return usage_error("--seconds must be 1..2700000");
+    if (c.cool_s < 0) return usage_error("--cool must be 0 or more (seconds)");
     if (c.mem_workers < 0 || c.mem_workers > 32 || c.sync_workers < 0 || c.sync_workers > 16 || c.disk_workers < 0 || c.disk_workers > 16)
         return usage_error("--memory must be 0..32, --sync and --disk 0..16");
     if (c.mem_mb < 0 || c.disk_mb < 0) return usage_error("--memory-mb and --disk-mb must be 1 or more");
@@ -614,7 +632,7 @@ static int cmd_bench(int argc, char **argv)
         if (!strcmp(a, "--yes") || !strcmp(a, "-y")) { yes = 1; continue; }
         if (need && !v) { fprintf(stderr, "%s: %s needs a value\n", cmd, a); return 2; }
         if (need) i++;
-        if (!strcmp(a, "--seconds") && need) secs = atof(v);
+        if (!strcmp(a, "--seconds") && need) secs = opt_num(v);
         else if (!strcmp(a, "--cpus") && need) cpus = atoi(v);
         else if (!strcmp(a, "--rounds") && need) rounds = atoi(v);
         else if (!strcmp(a, "--max") && need) mb = atol(v);
@@ -704,7 +722,7 @@ static int cmd_cachemem(int argc, char **argv)
         if (need && !v) { fprintf(stderr, "cachemem: %s needs a value\n", a); return 2; }
         if (need) i++;
         if (!strcmp(a, "--threads")) c.threads = atoi(v);
-        else if (!strcmp(a, "--seconds")) c.seconds = atof(v);
+        else if (!strcmp(a, "--seconds")) c.seconds = opt_num(v);
         else if (!strcmp(a, "--mem-mib")) c.mem_mib = atol(v);
         else if (!strcmp(a, "--mib")) c.mb = 1048576.0;
         else if (!strcmp(a, "--yes") || !strcmp(a, "-y")) yes = 1;
@@ -773,8 +791,8 @@ static int cmd_storage(int argc, char **argv)
         if (need && !v) { fprintf(stderr, "storage: %s needs a value\n", a); return 2; }
         if (need) i++;
         if (!strcmp(a, "--dir")) c.dir = v;
-        else if (!strcmp(a, "--size")) c.size_mb = atof(v);
-        else if (!strcmp(a, "--seconds")) c.secs = atof(v);
+        else if (!strcmp(a, "--size")) c.size_mb = opt_num(v);
+        else if (!strcmp(a, "--seconds")) c.secs = opt_num(v);
         else if (!strcmp(a, "--profile")) {
             if (!strcmp(v, "light")) c.profile = 1;
             else if (!strcmp(v, "standard")) c.profile = 0;
@@ -830,7 +848,7 @@ static int cmd_os_latency(int argc, char **argv)
         if (need && !v) { fprintf(stderr, "os-latency: %s needs a value\n", a); return 2; }
         if (need) i++;
         if (!strcmp(a, "--samples")) c.samples = atol(v);
-        else if (!strcmp(a, "--tick-seconds")) c.jitter_secs = atof(v);
+        else if (!strcmp(a, "--tick-seconds")) c.jitter_secs = opt_num(v);
         else if (!strcmp(a, "--only")) {
             char buf[256], *t, *sp;
             snprintf(buf, sizeof buf, "%s", v);
@@ -884,7 +902,7 @@ static int cmd_compute(int argc, char **argv)
         if (need && !v) { fprintf(stderr, "compute: %s needs a value\n", a); return 2; }
         if (need) i++;
         if (!strcmp(a, "--threads")) c.threads = atoi(v);
-        else if (!strcmp(a, "--seconds")) c.seconds = atof(v);
+        else if (!strcmp(a, "--seconds")) c.seconds = opt_num(v);
         else if (!strcmp(a, "--single")) c.single_only = 1;
         else if (!strcmp(a, "--all-threads-only")) c.multi_only = 1;
         else if (!strcmp(a, "--yes") || !strcmp(a, "-y")) yes = 1;
@@ -969,7 +987,7 @@ static int cmd_work(int argc, char **argv)
         if (need && !v) { fprintf(stderr, "work: %s needs a value\n", a); return 2; }
         if (need) i++;
         if (!strcmp(a, "--threads")) c.threads = atoi(v);
-        else if (!strcmp(a, "--seconds")) c.seconds = atof(v);
+        else if (!strcmp(a, "--seconds")) c.seconds = opt_num(v);
         else if (!strcmp(a, "--part-kib")) c.part_kib = atol(v);
         else if (!strcmp(a, "--single")) c.single_only = 1;
         else if (!strcmp(a, "--all-threads-only")) c.multi_only = 1;
@@ -1023,10 +1041,10 @@ static int cmd_net(int argc, char **argv)
         if (need) i++;
         if (!strcmp(a, "--local")) { c.local = 1; chose = 1; }
         else if (!strcmp(a, "--internet")) { c.internet = 1; chose = 1; }
-        else if (!strcmp(a, "--seconds")) c.secs = atof(v);
+        else if (!strcmp(a, "--seconds")) c.secs = opt_num(v);
         else if (!strcmp(a, "--streams")) c.streams = atoi(v);
         else if (!strcmp(a, "--samples")) c.samples = atoi(v);
-        else if (!strcmp(a, "--max-mb")) c.max_mb = atof(v);
+        else if (!strcmp(a, "--max-mb")) c.max_mb = opt_num(v);
         else if (!strcmp(a, "--server")) c.server = v;
         else if (!strcmp(a, "--hosts")) c.hosts = v;
         else if (!strcmp(a, "-4")) c.ipv = 4;
@@ -1110,8 +1128,8 @@ static int cmd_gpu(int argc, char **argv)
         if (need && !v) { fprintf(stderr, "gpu: %s needs a value\n", a); return 2; }
         if (need) i++;
         if (!strcmp(a, "--device")) { if (!gpu_parse_device("gpu", v, &c.device)) return 2; }
-        else if (!strcmp(a, "--seconds")) c.seconds = atof(v);
-        else if (!strcmp(a, "--mem-mib")) c.mem_mib = atof(v);
+        else if (!strcmp(a, "--seconds")) c.seconds = opt_num(v);
+        else if (!strcmp(a, "--mem-mib")) c.mem_mib = opt_num(v);
         else if (!strcmp(a, "--list")) list = 1;
         else if (!strcmp(a, "--yes") || !strcmp(a, "-y")) yes = 1;
         else if (!strcmp(a, "--only")) {
@@ -1273,6 +1291,9 @@ static int gpuburn_kernel_verdict(void *ud, int rc, const char *pci, char *msg, 
        lost GPU context from an earlier reset ("Failed to initialize parser") is listed, not this run's failure */
     x->kev = (int)kw_count_card_resets(x->k, pci);
     kw_summary(x->k, pci, x->ksum, sizeof x->ksum);
+    if (kw_lost(x->k) > 0)   /* (F8: said plainly; a search's own reader gives such a step no verdict) */
+        fprintf(stderr, "gpu-burn: note - %ld kernel-log line%s lost (the log overran the watch, or it could not be read): a GPU reset among "
+                        "them would not have been seen\n", kw_lost(x->k), kw_lost(x->k) == 1 ? "" : "s");
     if (x->kev) {
         fprintf(stderr, "gpu-burn: FAIL - %s\n", x->ksum);
         kw_print_card(stderr, x->k, pci);   /* (kmsg_watch.c: unit-tested) */
@@ -1354,10 +1375,11 @@ static void gbj_result(const gpuburn_cfg *c, const gpuburn_result *r, int code, 
     if (watch) {
         const kw_event *ev;
         const char *const *other;
-        int n = kw_events(k, &ev), no = kw_others(k, &other), first = 1, elsewhere = (int)(kw_count_all(k) - kw_count_card(k, r->pci));
+        const char *set = r->pcis[0] ? r->pcis : r->pci;   /* (All GPUs: every device of the run, F16) */
+        int n = kw_events(k, &ev), no = kw_others(k, &other), first = 1, elsewhere = (int)(kw_count_all(k) - kw_count_card(k, set));
         fputs(",\"kernel_events\":[", f);
         for (i = 0; i < n; i++) {
-            if (!kw_event_for(&ev[i], r->pci)) continue;   /* another card's trouble is not this run's (counted, uncapped, above) */
+            if (!kw_event_for(&ev[i], set)) continue;   /* another card's trouble is not this run's (counted, uncapped, above) */
             fprintf(f, "%s{\"t_s\":%.1f,\"kind\":\"%s\",\"pci\":", first ? "" : ",", ev[i].t_s, ev[i].kind);
             first = 0;
             if (ev[i].pci[0]) gbj_str(f, ev[i].pci); else fputs("null", f);
@@ -1368,7 +1390,8 @@ static void gbj_result(const gpuburn_cfg *c, const gpuburn_result *r, int code, 
             gbj_str(f, ev[i].text);
             fputc('}', f);
         }
-        fprintf(f, "],\"kernel_events_other_cards\":%d,\"kernel_other\":[", elsewhere);
+        /* (3.0 Codex review run 3 F8: kernel lines the watch lost - the log overran it, or it could not be read) */
+        fprintf(f, "],\"kernel_events_other_cards\":%d,\"kernel_records_lost\":%ld,\"kernel_other\":[", elsewhere, kw_lost(k));
         for (i = 0; i < no; i++) { if (i) fputc(',', f); gbj_str(f, other[i]); }
         fputc(']', f);
     }
@@ -1450,8 +1473,8 @@ static int cmd_gpu_burn(int argc, char **argv)
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) { puts(usage); help_risk(); return 0; }
         if (need && !v) { fprintf(stderr, "gpu-burn: %s needs a value\n", a); return 2; }
         if (need) i++;
-        if (!strcmp(a, "--seconds")) c.seconds = atof(v);
-        else if (!strcmp(a, "--limit") || !strcmp(a, "--limit-c")) c.limit_c = atof(v);
+        if (!strcmp(a, "--seconds")) c.seconds = opt_num(v);
+        else if (!strcmp(a, "--limit") || !strcmp(a, "--limit-c")) c.limit_c = opt_num(v);
         else if (!strcmp(a, "--fp32")) c.prec = GP_FP32;
         else if (!strcmp(a, "--fp64")) c.prec = GP_FP64;
         else if (!strcmp(a, "--load")) {   /* 3.0: the VRAM pattern load */
@@ -1579,8 +1602,8 @@ static int cmd_gpu_burn(int argc, char **argv)
     if (jx.tty && !jx.nl) fputc('\n', stderr);
     if (jx.k && !jx.judged) {   /* nothing ran (not started): no wait, but what the log said so far still counts */
         kw_poll(jx.k);
-        jx.kev = (int)kw_count_card_resets(jx.k, res.pci);
-        kw_summary(jx.k, res.pci, jx.ksum, sizeof jx.ksum);
+        jx.kev = (int)kw_count_card_resets(jx.k, res.pcis[0] ? res.pcis : res.pci);
+        kw_summary(jx.k, res.pcis[0] ? res.pcis : res.pci, jx.ksum, sizeof jx.ksum);
         if (jx.kev) fprintf(stderr, "gpu-burn: FAIL - %s\n", jx.ksum);
     }
     kev = jx.kev;
@@ -2738,8 +2761,16 @@ static int cmd_burner_search(int argc, char **argv)
     if (o.plan_only) return gtr_search(&o) == 0 ? 0 : 2;
     if (!o.events) {   /* the plan first, so the warning names the numbers; then the warning, then the question */
         gtr_opts p = o;
+        char ppci[16] = "";
+        unsigned long sig = 0;
         p.plan_only = 1;
+        p.plan_pci = ppci;
+        p.plan_sig = &sig;
         if (gtr_search(&p)) return 2;
+        /* 3.0 Codex review run 3 F6: what was confirmed is what runs - the card the plan named (without --pci the search
+           picked it, and would pick again after the question), and the same plan (the card's values unchanged) */
+        if (!o.pci[0] && ppci[0]) snprintf(o.pci, sizeof o.pci, "%s", ppci);
+        o.bind_sig = sig;
     }
     burner_print_search_warning(o.events ? stderr : stdout, axis);   /* always (with --events on standard error: standard output is the event stream) */
     if (!yes) {
@@ -4460,7 +4491,7 @@ static int cmd_gpu_compare(int argc, char **argv)
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) { puts(usage); help_risk(); return 0; }
         if (need && !v) { fprintf(stderr, "gpu-compare: %s needs a value\n", a); return 2; }
         if (need) i++;
-        if (!strcmp(a, "--seconds")) c.seconds = atof(v);
+        if (!strcmp(a, "--seconds")) c.seconds = opt_num(v);
         else if (!strcmp(a, "--device")) { if (!gpu_parse_device("gpu-compare", v, &c.device)) return 2; }
         else if (!strcmp(a, "--yes") || !strcmp(a, "-y")) yes = 1;
         else if (!strcmp(a, "--backends") || !strcmp(a, "--backend")) {
@@ -4566,7 +4597,7 @@ static int cmd_bench2(int argc, char **argv)
             if (!strcmp(a, "--all-threads-only")) { all_only = 1; continue; }
             if (!v) return usage_error("crypto: option needs a value");
             if (!strcmp(a, "--threads")) threads = atoi(v);
-            else if (!strcmp(a, "--seconds")) secs = atof(v);
+            else if (!strcmp(a, "--seconds")) secs = opt_num(v);
             else return usage_error("crypto: unknown option");
             i++;
         }
@@ -4812,7 +4843,7 @@ static int cmd_ir(int argc, char **argv)
         else if (!strcmp(a, "--save")) { IR_NEED(2); save_r = argv[++i]; save_b = argv[++i]; }
         else if (!strcmp(a, "--repeat") || !strcmp(a, "-r")) { IR_NEED(1); repeat = atoi(argv[++i]); if (repeat < 1 || repeat > 100) { fprintf(stderr, "ir: --repeat needs 1..100\n"); return 2; } }
         else if (!strcmp(a, "--frequency") || !strcmp(a, "-f")) { IR_NEED(1); freq = strtoul(argv[++i], NULL, 10); if (freq < 10000 || freq > 100000) { fprintf(stderr, "ir: --frequency needs 10000..100000 (Hz)\n"); return 2; } }
-        else if (!strcmp(a, "--timeout") || !strcmp(a, "-t")) { IR_NEED(1); timeout = atof(argv[++i]); if (timeout < 1 || timeout > 600) { fprintf(stderr, "ir: --timeout needs 1..600 (s)\n"); return 2; } }
+        else if (!strcmp(a, "--timeout") || !strcmp(a, "-t")) { IR_NEED(1); timeout = opt_num(argv[++i]); if (timeout < 1 || timeout > 600) { fprintf(stderr, "ir: --timeout needs 1..600 (s)\n"); return 2; } }
         else if (!strcmp(a, "--nec") || !strcmp(a, "-n")) nec = 1;
         else if (!strcmp(a, "--dry-run")) dry = 1;
         else if (!strcmp(a, "--huffman")) huff = 1;

@@ -378,7 +378,11 @@ int gpu_default_device(const gpu_dev *d, int n)
 }
 
 /* ---------------------------------------------------------------- device */
-int gvk_open(gvk_dev *g, int idx, int software_only, char *why, size_t wn)
+int gvk_open(gvk_dev *g, int idx, int software_only, char *why, size_t wn) { return gvk_open_pci(g, idx, NULL, software_only, why, wn); }
+
+/* pci (NULL or "" = any): the device must be the one at that PCI address - looked up again in THIS instance's list
+   (3.0 Codex review run 3 F10: a device list taken earlier can be in another order now, after a hot-plug) */
+int gvk_open_pci(gvk_dev *g, int idx, const char *pci, int software_only, char *why, size_t wn)
 {
     vki_PhysicalDevice pd[GPU_MAXDEV];
     vki_ExtensionProperties *ext;
@@ -407,6 +411,18 @@ int gvk_open(gvk_dev *g, int idx, int software_only, char *why, size_t wn)
         uint32_t i;
         for (i = 0; i < n; i++) { uint32_t a, b; int q; free(describe(pd[i], &all[i], &a, &q, &b)); }
         idx = gpu_default_device(all, (int)n);
+    }
+    if (pci && *pci) {
+        gpu_dev one;
+        uint32_t i, a, b;
+        int q, at = -1;
+        for (i = 0; i < n && at < 0; i++) {
+            memset(&one, 0, sizeof one);
+            free(describe(pd[i], &one, &a, &q, &b));
+            if (!strcmp(one.pci, pci)) at = (int)i;   /* (both made by describe: the same lower-case form) */
+        }
+        if (at < 0) { snprintf(why, wn, "Vulkan does not list the GPU at PCI %s any more", pci); goto fail; }
+        idx = at;
     }
     if (idx < 0 || (uint32_t)idx >= n) { snprintf(why, wn, "there is no Vulkan device %d (found %u)", idx, n); goto fail; }
     g->phys = pd[idx];
@@ -713,6 +729,13 @@ int gvk_submit(gvk_dev *g, double *secs)
             snprintf(g->err, sizeof g->err, "the GPU did not finish its work within %.0f s; the run was ended and the GPU left alone", g->watchdog_s);
             return -2;
         }
+    }
+    if (r && r != VKI_ERROR_DEVICE_LOST) {
+        /* 3.0 Codex review run 3 F13: the wait itself failed (out of memory) after the work was submitted - it may still be
+           running, so nothing may be destroyed or freed afterwards (as after the watchdog) */
+        g->abandoned = 1;
+        snprintf(g->err, sizeof g->err, "waiting for the GPU's work failed: %s (%d); the GPU was left alone", gvk_result_str(r), (int)r);
+        return -2;
     }
     if (r) goto fail;
     if (secs) *secs = gvk_now() - t0;
