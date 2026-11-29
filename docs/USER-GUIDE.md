@@ -1963,6 +1963,19 @@ what was tried; in short, not tried on real hardware so far:
   "install ROCm"); the others still run.
 - If your CUDA library is really ZLUDA (CUDA calls translated to an AMD GPU), the column is
   labelled "CUDA (ZLUDA)".
+- **Which CUDA libraries SRS loads (3.0).** The CUDA back end uses three libraries: the driver
+  library `libcuda`, the runtime compiler `libnvrtc` (only a fallback) and the matrix library
+  `libcublas`. On a PC **without an NVIDIA graphics card** SRS never loads NVIDIA's own copies of
+  them (they can be installed next to ZLUDA, for example by `nvidia-utils` or the CUDA toolkit): it
+  first finds the file each name stands for and loads it, by its full path, only when it is
+  ZLUDA's (a ZLUDA copy in a later folder is found past an NVIDIA one). NVIDIA's are then simply not
+  used: CUDA shows "not loaded - no NVIDIA graphics card, and NVIDIA's own libcuda is used only for
+  one (ZLUDA's on any PC); found: ...", or, when only NVIDIA's NVRTC or
+  cuBLAS is in the way, that row says "no NVRTC" / "not available". Opening GPU Burnin or the GPU
+  Compute comparison only **looks** for the files; ZLUDA's `libcuda` is loaded when CUDA is used
+  (the device list after your Yes, a run, `gpu-burn --list`). With an NVIDIA card in the PC the
+  libraries load as before. (This rule was tested with made-up libraries and a made-up PCI list;
+  on a real NVIDIA PC it was not checked.)
 - Every OpenCL driver is its own column, for example "OpenCL (ROCm)" and "OpenCL (Rusticl)" on the
   same GPU; CPU drivers (PoCL) are marked CPU.
 - Speeds are only comparable between alike SRS builds and the same GPU driver / runtime versions.
@@ -2836,7 +2849,13 @@ the filled memory back ends early, without a verdict.
 
 How much it fills: on a graphics card 70 % of what the driver reports free, or half of the video memory when the
 driver gives no free figure. On an integrated GPU (its "video memory" is the PC's RAM) at most 512 MiB. On a software
-renderer 32 MiB. A driver that says nothing is free: the run does not start. The first fill goes to the GPU one part
+renderer 32 MiB. A driver that says nothing is free: the run does not start. A graphics card with less than 512 MiB to
+fill (for example while a game holds nearly all of its memory): the run does not start either, because so small a fill
+can sit in the GPU's own cache and the memory chips would not be checked (3.0). From 512 MiB to 1 GiB it runs, but the
+result says plainly that **only part of the video memory was tested**, and how much (for example "PASS (only 700
+MiB)" and "700 MiB of 16304 MiB"); the same note is in Benchmark History and in the VRAM search's step results. If the driver refuses the bandwidth
+probe's 256 MiB buffer and only a smaller one fits, the report gives no bandwidth for the same reason (the verdict
+stands). The first fill goes to the GPU one part
 at a time, so the desktop is not held up by one long piece of work.
 
 Why the bandwidth matters: graphics memory re-sends data that arrived wrong without telling anybody, so memory
@@ -2880,6 +2899,10 @@ desktop can stutter. GPU Burnin then ends by itself when:
 - the GPU reaches the **temperature limit** (default 100 °C, 50-110; the hotspot / junction temperature
   when the card reports one, else the edge temperature; with the VRAM pattern load also the memory's own
   temperature, when the card reports one);
+- a temperature sensor that could be read **stops answering** (4 reads in a row, about 1 second): the limit cannot work
+  without it, so the run ends the same way as at the limit (3.0) - the result says "a temperature sensor stopped
+  answering (the GPU was not reported too hot)", so you can tell the two apart. A sensor that cannot be read when the run starts (a
+  card that is asleep can refuse at first) is still watched as soon as it answers;
 - the driver reports **any error**, or the GPU **stops answering** (device lost);
 - one piece of work takes **more than 2 seconds** (each should take about 20 ms);
 - you press **Stop**.
@@ -2888,10 +2911,12 @@ If a GPU driver call never comes back at all (a hung driver), SRS waits 15 secon
 then ends the run with "the GPU driver did not come back" and leaves the GPU alone; restart SRS
 (or the PC) before the next GPU test; until then the next GPU test, and CPU Burnin, say so ("a GPU
 call did not return earlier; restart SRS"). With **All GPUs**, a card that cannot start (for example
-it cannot do FP64) is marked **COULD NOT START** in the table and the others go on; the verdict
+it cannot do FP64, or with the VRAM pattern load it has no free video memory to fill) is marked **COULD NOT START** in the table and the others go on; the verdict
 (PASS / FAIL) comes from the cards that ran, with a note saying how many could not start (if none
 could start, the run says that); a bigger matrix that does not fit in a small card's
-memory just keeps the size that worked.
+memory just keeps the size that worked. **Wrong results always win (3.0):** a card that got a wrong result
+makes the whole run FAIL and stays FAIL in the table, also when another card (or the same one) ended the run first,
+for example at the temperature limit.
 
 **GPU Burnin never changes clocks, voltages or fans** - it only reads them (only SRS's GPU service changes GPU
 settings, [9.23](#923-srs-burner-gpu-tuning)). GPU Burnin does not start
@@ -3006,7 +3031,8 @@ is cut into short pieces, a GPU that fails ends its column cleanly, Stop ends th
 this benchmark never changes clocks, voltages or fans. The result is saved to
 `~/.cache/srs/bench-gpucompare.txt` and added to the [Benchmark History](#910-benchmark-history).
 HIP, CUDA on NVIDIA and OpenCL were not run on real hardware by the author (CUDA through ZLUDA was,
-on one card) - see the note at the start of this chapter.
+on one card) - see the note at the start of this chapter. Which CUDA libraries SRS loads, and when,
+is under "Things to know about the GPU tests" at the start of this chapter (3.0: on a PC without an NVIDIA card only ZLUDA's).
 
 ### 9.20 The NVIDIA CUDA toolkit (optional)
 
@@ -3020,8 +3046,10 @@ uses the compiler when the graphics driver refuses the pre-built tests. The tool
 installing it can break or remove ZLUDA.
 
 **When SRS asks.** The first time you press **Run** in GPU Burnin (back end CUDA) or the GPU
-Compute comparison (CUDA ticked) - and only when it matters: there is an NVIDIA card or a CUDA
-library (also ZLUDA) and NVRTC is not installed. The question explains the above, shows what was
+Compute comparison (CUDA ticked) - and only when it matters: there is an NVIDIA graphics card and
+NVRTC is not installed. **Without an NVIDIA card it is not offered at all (3.0):** SRS never uses
+NVIDIA's NVRTC there, and with ZLUDA, ZLUDA provides its own CUDA libraries - the Options window then
+says "not offered" and why, its Install button is greyed, and `cuda-toolkit --install` does not start. The question explains the above, shows what was
 found, the exact install command and its size, and has three buttons:
 
 - **Install...** - see "Installing" below. The question still counts as asked: if you then cancel,
@@ -3079,7 +3107,8 @@ locked by another update (pacman's `db.lck`); the computer has no network connec
 a refused one, or an error of the package manager (no internet, a locked database, a conflict with
 an installed package, a "no" answer).
 
-**ZLUDA (AMD cards).** Installing NVIDIA's toolkit is **not recommended** with ZLUDA: on Arch the
+**ZLUDA (AMD cards).** On a PC with only AMD cards SRS does not offer the toolkit (see above). On a PC with an
+NVIDIA card too, installing NVIDIA's toolkit is still **not recommended** with ZLUDA: on Arch the
 `cuda` package puts NVIDIA's own cuBLAS on the library path, where it can take the place of
 ZLUDA's (and NVIDIA's cuBLAS does not work on an AMD card), and anything that brings NVIDIA's
 driver libraries (`nvidia-utils`) removes ZLUDA, which conflicts with them. SRS's built-in CUDA

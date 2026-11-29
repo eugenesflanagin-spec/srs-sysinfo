@@ -62,6 +62,7 @@ static int vk_list(gb_info *out, int max, char *why, size_t wn)
         snprintf(o->kind, sizeof o->kind, "%s", d[i].dtype == GPU_CPU ? "software renderer" : "GPU");
         o->mem_bytes = d[i].vram_bytes;
         o->is_cpu = d[i].dtype == GPU_CPU;
+        o->discrete = d[i].dtype == GPU_DISCRETE;
         o->fp16 = d[i].fp16;
         o->fp64 = d[i].fp64;
     }
@@ -381,6 +382,11 @@ static int prep_vram(gb_ctx *c, size_t want, double *work, unsigned *maxreps)
     }
     if (!c->nparts) { snprintf(c->err, sizeof c->err, "%s", c->g.err[0] ? c->g.err : "no video memory could be had"); return GBP_ERROR; }
     total = (size_t)c->nparts * part;
+    /* the driver can give fewer parts than asked: a graphics card still needs a fill larger than its cache (3.0 RTM L57) */
+    if (c->g.info.dtype == GPU_DISCRETE && (double)total < (double)GB_VRAM_MIN_DISCRETE_MB * 1048576.0) {
+        snprintf(c->err, sizeof c->err, "%s", GB_VRAM_TOO_LITTLE);
+        return GBP_UNSUPPORTED;
+    }
     c->bytes = total;
     /* the first fill: every part gets its first pattern, one submission per part (3.0 phase 9 triple check: one submission
        of up to 64 parts could take seconds under the 5 s watchdog and hold up the desktop) */
@@ -452,7 +458,7 @@ static int read_count(gb_ctx *c, long *wrong)
     if ((rc = begin(c))) return rc;
     gvk_copy(&c->g, &c->cnt, &c->cntrb, 64);
     if ((rc = shot(c, &s))) return rc;
-    *wrong += ((const uint32_t *)c->cntrb.map)[0];
+    *wrong += gb_vram_count(((const uint32_t *)c->cntrb.map)[0], ((const uint32_t *)c->cntrb.map)[1]);   /* [1]: the carry (vram_pat; 0 for cmp) */
     return GBP_OK;
 }
 

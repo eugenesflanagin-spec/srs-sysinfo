@@ -260,7 +260,7 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
   cuda-toolkit [--check|--install|--ask-again|--never-ask]
         the optional NVIDIA CUDA toolkit (its runtime compiler, NVRTC): whether it is installed, what it
         is for, the install command for this distribution; --install runs that command after you type
-        yes (needs a terminal; warns and asks twice when ZLUDA is in use). SRS's CUDA tests are built
+        yes (needs a terminal; warns and asks twice when ZLUDA is in use; not offered without an NVIDIA card). SRS's CUDA tests are built
         in, so it is optional. --ask-again / --never-ask: whether the GUI may ask about it
   gpu-top [--list|--dump|--gpu-metrics|--drm-info|--pp-table|--process|--xdna|--smi|--tui] [-J] [--device N [--wake]]
           [--pc] [--interval MS] [-n COUNT]       (big-top is the same command)
@@ -2150,7 +2150,13 @@ started (bad option, not confirmed, back end not installed, no device, Stress & 
 - a driver that gives no such figure: half of the video memory;
 - an integrated GPU (its "video memory" is the PC's RAM) or a device of another kind: the same, but at most 512 MiB;
 - a software renderer: a fixed 32 MiB of the PC's memory;
-- a driver that says nothing is free: the run does not start (exit 12).
+- a driver that says nothing is free: the run does not start (exit 12);
+- a graphics card with less than 512 MiB to fill (for example a game holds nearly all of its memory), or whose driver
+  gives fewer parts than that: the run does not start (exit 12) - a smaller fill can sit in the GPU's own cache
+  (64 to 128 MB on current cards), so the memory chips would not be checked (3.0);
+- a graphics card with 512 MiB to 1 GiB to fill: it runs, but only part of the video memory is tested - the JSON has
+  `"partial_fill":true` (also per device, with its `fill_mb`), the report and the history line say how much, and
+  `gpu-burn: note - only part of the video memory was tested: ...` is printed (3.0).
 
 The first fill is one GPU submission per part, so no single piece of work holds the desktop up. Then, in pieces of
 about 20 ms, each part is read back - **every value is compared with what was written there the pass before** - and
@@ -2162,7 +2168,9 @@ the time they need is kept free at the end. A run too short to read every part b
 (`"end":"incomplete"`, exit 13). The last fifth of the run (0.2 to 5 s) is the **bandwidth probe**: seven timed runs
 of copies of a 256 MiB buffer inside video memory (4 MiB on a software renderer), and their median in GB/s. Only the
 copies are timed: the compare of each run's last copy with its source is a GPU submission of its own. A probe that
-cannot be prepared ends the run (exit 13), and a run can end a little before its planned seconds.
+cannot be prepared ends the run (exit 13), and a run can end a little before its planned seconds. When the driver
+refuses the 256 MiB buffer, smaller ones are tried; one below 256 MiB on a graphics card measures **no bandwidth**
+(`"bandwidth_gbs":null`; the report says the buffer could fit in the GPU's cache): the verdict of the patterns stands (3.0).
 
 Graphics memory re-sends data that arrived wrong without an error, so memory clocked too fast can pass with 0 wrong
 values and only get slower: compare the bandwidth between memory clocks (that is what `burner search vram` does).
@@ -2180,11 +2188,11 @@ question before a run says how much it fills and that the desktop can stutter. T
 |---|---|---|
 | 0 | PASS: no wrong result, and (with `--watch-kernel`) no GPU reset seen. **Also 0 when `--watch-kernel` was asked for but the kernel log could not be read**: then `"kernel_watch":"unreadable"`, and a caller **must treat the run as not watched** (see below) | `pass` |
 | 10 | Stopped by a signal (Ctrl+C, or SIGTERM from the program that started it); no errors so far | `stopped` |
-| 11 | FAIL: wrong results were found (with `--load vram`: wrong values read back from video memory) | `fail` |
+| 11 | FAIL: wrong results were found (with `--load vram`: wrong values read back from video memory). Wrong results always win (3.0): also when another device (`--device all`) or the same one ended the run first, for example at the temperature limit | `fail` |
 | 12 | Could not start: no device, the back end is not installed, `--pci` names no device of that back end, the GPU could not be opened | `not-started` |
 | 13 | Ended early: the GPU did not answer in time, the device was lost, or the GPU runtime reported an error. With `--load vram` also: the run was too short to read every part of the fill back and do the closing check (`"end":"incomplete"`, no verdict), or its bandwidth probe could not be prepared | `ended-early` |
 | 14 | A GPU reset or ring timeout appeared in the kernel log during the run (`--watch-kernel`), even if the numbers were right | `fail` |
-| 15 | Ended early at the temperature limit: a cooling limit, **not** a verdict about stability | `ended-early` |
+| 15 | Ended early for temperature safety, **not** a verdict about stability. Two cases: the temperature limit was reached (a cooling limit), or (3.0) a temperature sensor that could be read stopped answering 4 times in a row, so the limit could no longer work - the GPU was not reported too hot; `reason` then begins "a temperature sensor stopped answering". The JSON `end` is `temperature-limit` in both | `ended-early` |
 | 2 | A wrong option (also `--json` without `--yes`); no JSON is printed | |
 
 Wrong results **and** a reset in the kernel log give 11 (the kernel events are in the JSON all the same); a
@@ -2285,7 +2293,9 @@ Runs the same tests (matrix multiply FP32 / FP16 / FP64 with SRS's own kernel an
 library - hipBLAS, cuBLAS, CLBlast -, FP32 / FP64 multiply-add chain, video memory copy, upload,
 download, kernel launch round trip) through every chosen back end that is installed, on the same
 GPU, and prints one table: `*` = fastest in the row, (N%) = that column compared with Vulkan.
-CUDA that is really ZLUDA is labelled "CUDA (ZLUDA)"; every OpenCL driver is its own column; a
+CUDA that is really ZLUDA is labelled "CUDA (ZLUDA)" (3.0: on a PC without an NVIDIA graphics card only
+ZLUDA's `libcuda` / `libnvrtc` / `libcublas` are ever loaded, never NVIDIA's own; the same in `gpu-burn`, also
+for `--list` and the automatic back end choice); every OpenCL driver is its own column; a
 back end that is not installed shows "not installed" and a hint. It **asks first**; `--yes`
 (`-y`) starts at once; without a terminal and without `--yes` it does not start (exit code 2).
 HIP, CUDA and OpenCL start their runtimes only after that. Ctrl+C stops it. CUDA runs SRS's
@@ -2338,8 +2348,8 @@ installed and the install command for your Linux, and can run it.
 
 | Option | Meaning |
 |---|---|
-| `--check` | (default) The explanation; NVIDIA card found or not; the CUDA library (NVIDIA's, ZLUDA, none); NVRTC installed (version, file) or not; the install command and its size (or instructions); a red-flag warning when ZLUDA is in use; whether the GUI will ask |
-| `--install` | Checks first (no install command for this Linux, pacman's database locked, no network, no `sudo` / `pkexec`), needs a terminal, shows the exact command and the full paths of the programs it uses, and runs it with `sudo` only after you type `yes` - with ZLUDA you must type `yes` twice. Then reports the result and looks for NVRTC again |
+| `--check` | (default) The explanation; NVIDIA card found or not (without one: "Install: not offered", and why); the CUDA library (NVIDIA's, ZLUDA, none); NVRTC installed (version, file) or not; the install command and its size (or instructions); a red-flag warning when ZLUDA is in use; whether the GUI will ask |
+| `--install` | Checks first (no install command for this Linux, pacman's database locked, no network, no `sudo` / `pkexec`), needs a terminal, shows the exact command and the full paths of the programs it uses, and runs it with `sudo` only after you type `yes` - with ZLUDA you must type `yes` twice. Then reports the result and looks for NVRTC again. Without an NVIDIA graphics card (3.0) it does not start (exit 1): SRS never uses NVIDIA's NVRTC there, and with ZLUDA, ZLUDA provides its own CUDA libraries |
 | `--ask-again` | Let the GUI ask again before the next CUDA run (`Ask CUDA Toolkit=1` in `~/.config/srs/SRSDEF.ini`) |
 | `--never-ask` | The GUI never asks, and `gpu-burn` / `gpu-compare` print no toolkit note (`Ask CUDA Toolkit=0`, the GUI's "Don't ask again") |
 
@@ -2746,7 +2756,9 @@ Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DD
 | `SRS_DATA_DIR` | Folder holding `power-zip-rates.tsv` for the offline US ZIP price lookup (default: next to the program, then `/usr/share/srs-sysinfo`) |
 | `SRS_DOC_DIR` | Folder holding `SRS-User-Guide.pdf` / `html/` for `guide`, F1 and the Guide button (default `/usr/share/doc/srs-sysinfo`) |
 | `SRS_VULKAN_LIB` | GPU Benchmarks: open this file instead of `libvulkan.so.1` (a name that does not exist = "not installed"; for tests) |
-| `SRS_HIP_LIB`, `SRS_CUDA_LIB`, `SRS_OPENCL_LIB` | GPU Burnin and the GPU Compute comparison: open this file instead of the ROCm / HIP, CUDA or OpenCL library (a name that does not exist = "not installed"; for tests) |
+| `SRS_HIP_LIB`, `SRS_CUDA_LIB`, `SRS_OPENCL_LIB` | GPU Burnin and the GPU Compute comparison: open this file instead of the ROCm / HIP, CUDA or OpenCL library (a name that does not exist = "not installed"; for tests). A CUDA library named here is loaded as named, also on a PC without an NVIDIA card |
+| `SRS_TEST_CUDA_DIRS` | Tests only (with `SRS_TESTING=1`): the only folders in which the CUDA back end looks for `libcuda` / `libnvrtc` / `libcublas` (colon-separated), with `SRS_PCI_SYSFS` as the PCI device list that says whether the PC has an NVIDIA card (3.0) |
+| `SRS_TEST_CUDA_CONF` | Tests only (with `SRS_TESTING=1`): a made-up `ld.so.conf` that replaces `/etc/ld.so.conf` and the system folders in that lookup (`LD_LIBRARY_PATH` still comes first) (3.0) |
 | `SRS_HIP_RTC`, `SRS_CUDA_RTC`, `SRS_HIP_BLAS`, `SRS_CUDA_BLAS`, `SRS_CLBLAST_LIB` | Same, for the runtime compiler (hipRTC / NVRTC), the GEMM library (hipBLAS / cuBLAS) and CLBlast (for tests: `tests/gpu-stub-test.sh` runs against a fake runtime) |
 | `SRS_CTK_DRY_RUN=1` | `cuda-toolkit --install` and the GUI's toolkit install show what they would run and run nothing (for tests) |
 | `SRS_CTK_TOOL_DIRS` | Only together with `SRS_CTK_DRY_RUN=1`: look for the package manager, `sudo` and `pkexec` in these folders (colon-separated) instead of `/usr/bin`, `/usr/sbin`, `/bin`, `/sbin` (for tests: fake tools that are never run). Ignored otherwise |

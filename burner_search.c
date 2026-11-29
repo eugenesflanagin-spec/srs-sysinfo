@@ -356,7 +356,20 @@ static void out_set(bs_step_out *o, int v, const char *f, const char *fmt, const
     snprintf(o->detail, sizeof o->detail, fmt, arg ? arg : "");
 }
 
+static void judge_core(const bs_step_in *in, bs_step_out *o);
+/* 3.0 RTM L57: a VRAM step on a graphics card with less than 1 GiB filled says that only part of the memory was tested */
 void bs_judge(const bs_step_in *in, bs_step_out *o)
+{
+    judge_core(in, o);
+    if (in->json && tj_key(in->json, "tool") && tj_true(tj_key(in->json, "partial_fill"))) {
+        double mb = num_d(tj_key(in->json, "fill_mb"));
+        size_t l = strlen(o->detail);
+        if (mb > 0) snprintf(o->detail + l, sizeof o->detail - l, "%sonly %.0f MiB of the video memory was tested (less than 1 GiB was free)", l ? "; " : "", mb);
+        else snprintf(o->detail + l, sizeof o->detail - l, "%sonly part of the video memory was tested (less than 1 GiB was free)", l ? "; " : "");
+    }
+}
+
+static void judge_core(const bs_step_in *in, bs_step_out *o)
 {
     const char *j = in->json, *mx;
     char res[24] = "", end[24] = "", reason[240] = "";
@@ -442,9 +455,11 @@ void bs_judge(const bs_step_in *in, bs_step_out *o)
     }
     /* 3.0 phase 9 triple check: the memory error counters could not be compared (after every finding above) */
     if (in->mem_unclear) { out_set(o, BSV_NOVERDICT, "memory-counters-unclear", "SRS cannot tell whether the memory found errors during the step: %s", in->mem_unclear); return; }
-    if (ex == 15) {
-        out_set(o, BSV_NOVERDICT, "temperature-limit", "the card reached the temperature limit (%s): a cooling limit, not a stability verdict",
-                reason[0] ? reason : "no details");
+    if (ex == 15) {   /* (3.0 RTM L54: also a temperature sensor that stopped answering - its reason says so) */
+        if (strstr(reason, "temperature sensor stopped answering"))
+            out_set(o, BSV_NOVERDICT, "temperature-limit", "the test ended because %s: not a stability verdict", reason);
+        else out_set(o, BSV_NOVERDICT, "temperature-limit", "the card reached the temperature limit (%s): a cooling limit, not a stability verdict",
+                     reason[0] ? reason : "no details");
         return;
     }
     if (ex == 12) { out_set(o, BSV_NOVERDICT, "not-started", "the test could not start: %s", reason[0] ? reason : "(no details)"); return; }

@@ -92,7 +92,18 @@ void ctk_detect(ctk_state *s, int recheck)
     memset(s, 0, sizeof *s);
     gb_cuda_probe(&s->cu, recheck);
     s->nvidia_gpu = nvidia_on_pci();
-    s->relevant = (s->nvidia_gpu || s->cu.libcuda) && !s->cu.nvrtc;
+    /* 3.0 RTM (M12 follow-up): only with an NVIDIA graphics card - without one SRS never uses NVIDIA's NVRTC */
+    s->relevant = s->nvidia_gpu && !s->cu.nvrtc;
+}
+
+/* why the toolkit is not offered on this PC (NULL = it is offered) */
+const char *ctk_not_offered(const ctk_state *s)
+{
+    if (s->nvidia_gpu) return NULL;
+    return s->cu.zluda ? "not offered: this PC has no NVIDIA graphics card. ZLUDA provides its own CUDA libraries, and SRS uses NVIDIA's "
+                         "runtime compiler (NVRTC) only with an NVIDIA card, so installing the toolkit here would not be used (and could break ZLUDA)."
+                       : "not offered: this PC has no NVIDIA graphics card. SRS uses NVIDIA's CUDA libraries, the runtime compiler (NVRTC) "
+                         "included, only with an NVIDIA card, so installing the toolkit here would not be used.";
 }
 
 /* ---------------------------------------------------------------- the install command */
@@ -296,7 +307,8 @@ void ctk_status_text(const ctk_state *s, const ctk_plan *p, char *b, size_t n)
         if (s->cu.nvrtc_major) ADD("Runtime compiler (NVRTC): installed, version %d.%d (%s)\n", s->cu.nvrtc_major, s->cu.nvrtc_minor, s->cu.nvrtc_lib);
         else ADD("Runtime compiler (NVRTC): installed (%s)\n", s->cu.nvrtc_lib);
     } else ADD("Runtime compiler (NVRTC): not installed%s\n", s->cu.libcuda ? " - SRS uses its built-in CUDA tests" : "");
-    if (p) {
+    if (!s->cu.nvrtc && ctk_not_offered(s)) ADD("Install: %s\n", ctk_not_offered(s));
+    else if (p) {
         if (p->manual) ADD("Install on %s: by hand (see below)\n", p->distro);
         else {
             ADD("Install on %s: %s %s\n  (%s)\n", p->distro, ctk_root_tool() ? ctk_root_tool() : "sudo", p->cmd, p->size);

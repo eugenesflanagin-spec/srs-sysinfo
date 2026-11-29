@@ -63,7 +63,7 @@ ctk() {
     shift
     n=$((n + 1))
     local run=(env -u SRS_GPU_SOFTWARE_ONLY PATH="$FAKE" SHELL=/bin/sh SRS_CTK_DRY_RUN=1 SRS_CTK_TOOL_DIRS="$FAKE" SRS_OS_RELEASE="$TMP/os-release" \
-        SRS_PCI_SYSFS="$TMP/nopci" SRS_CTK_ROUTE="$TMP/route" SRS_CTK_PACMAN_LOCK="$TMP/no-db.lck" SRS_CUDA_LIB="$STUB" SRS_CUDA_RTC=/nonexistent/libnvrtc.so \
+        SRS_PCI_SYSFS="$TMP/pci" SRS_CTK_ROUTE="$TMP/route" SRS_CTK_PACMAN_LOCK="$TMP/no-db.lck" SRS_CUDA_LIB="$STUB" SRS_CUDA_RTC=/nonexistent/libnvrtc.so \
         SRS_CUDA_BLAS="$STUB" SRS_HIP_LIB=/nonexistent/libamdhip64.so SRS_HIP_RTC=/nonexistent/libhiprtc.so SRS_HIP_BLAS=/nonexistent/libhipblas.so \
         SRS_OPENCL_LIB=/nonexistent/libOpenCL.so SRS_CLBLAST_LIB=/nonexistent/libclblast.so \
         VK_DRIVER_FILES=/nonexistent VK_ICD_FILENAMES=/nonexistent LD_DEBUG=libs LD_DEBUG_OUTPUT="$TMP/ld.$n" "${extra[@]}")
@@ -81,7 +81,7 @@ ctk() {
 echo "== detection"
 ctk -- cuda-toolkit --check
 grep -q "CUDA driver library (libcuda): found" <<<"$OUT" && grep -q "Runtime compiler (NVRTC): not installed - SRS uses its built-in CUDA tests" <<<"$OUT" && ok "libcuda without NVRTC: found / not installed" || bad "status: $OUT"
-grep -q "NVIDIA graphics card: none found" <<<"$OUT" && ! grep -q WARNING <<<"$OUT" && ok "no NVIDIA card in the fake PCI tree, no ZLUDA warning" || bad "pci / zluda: $OUT"
+grep -q "NVIDIA graphics card: found" <<<"$OUT" && ! grep -q WARNING <<<"$OUT" && ok "an NVIDIA card in the fake PCI tree (the default of these runs), no ZLUDA warning" || bad "pci / zluda: $OUT"
 grep -q "The NVIDIA CUDA toolkit is NVIDIA's free set of developer tools" <<<"$OUT" && grep -q "runtime compiler (NVRTC)" <<<"$OUT" && ok "the plain-English explanation is shown" || bad "explanation missing"
 grep -q "You can install it later from Options > NVIDIA CUDA toolkit for GPU tests..." <<<"$OUT" && ok "the 'install later' hint names the Options entry" || bad "later hint missing"
 ctk SRS_CUDA_RTC="$STUB" -- cuda-toolkit --check
@@ -90,6 +90,22 @@ ctk SRS_CUDA_LIB="$TMP/zluda/libcuda.so.1" -- cuda-toolkit --check
 grep -q "libcuda): ZLUDA" <<<"$OUT" && grep -q "WARNING: This computer uses ZLUDA. Installing the NVIDIA CUDA toolkit is NOT recommended" <<<"$OUT" && ok "ZLUDA: detected and warned about" || bad "zluda: $OUT"
 ctk SRS_CUDA_LIB=/nonexistent/libcuda.so SRS_PCI_SYSFS="$TMP/pci" -- cuda-toolkit --check
 grep -q "NVIDIA graphics card: found" <<<"$OUT" && grep -q "libcuda): not installed" <<<"$OUT" && ok "NVIDIA card without a driver library: found / not installed" || bad "pci nvidia: $OUT"
+
+echo "== no NVIDIA graphics card: the toolkit is not offered (3.0: NVIDIA's NVRTC is never used there)"
+ctk SRS_PCI_SYSFS="$TMP/nopci" -- cuda-toolkit --check
+grep -q "NVIDIA graphics card: none found" <<<"$OUT" && grep -q "Install: not offered: this PC has no NVIDIA graphics card. SRS uses NVIDIA's CUDA libraries" <<<"$OUT" \
+    && ! grep -q "Install on \|install it later" <<<"$OUT" && ok "not offered, says why in plain words; no install command, no 'install later' hint" || bad "nopci: $OUT"
+ctk SRS_PCI_SYSFS="$TMP/nopci" SRS_CUDA_LIB="$TMP/zluda/libcuda.so.1" -- cuda-toolkit --check
+grep -q "libcuda): ZLUDA" <<<"$OUT" && grep -q "not offered: this PC has no NVIDIA graphics card. ZLUDA provides its own CUDA libraries" <<<"$OUT" && ! grep -q "WARNING" <<<"$OUT" \
+    && ok "ZLUDA without an NVIDIA card: not offered, ZLUDA provides its own CUDA libraries" || bad "nopci zluda: $OUT"
+ctk SRS_PCI_SYSFS="$TMP/nopci" SRS_CUDA_LIB="$TMP/zluda/libcuda.so.1" -- cuda-toolkit --install </dev/null
+[ $RC = 1 ] && grep -q "cuda-toolkit: not started - not offered: this PC has no NVIDIA graphics card" <<<"$OUT" && ok "--install without an NVIDIA card: not started, says why" || bad "nopci install: rc=$RC $OUT"
+if [ -x /usr/bin/script ]; then
+    ctk --tty 'yes\nyes\n' SRS_PCI_SYSFS="$TMP/nopci" SRS_CUDA_LIB="$TMP/zluda/libcuda.so.1" -- cuda-toolkit --install
+    grep -q "not started - not offered" <<<"$OUT" && ! grep -q "would run" <<<"$OUT" && ok "  ... also in a terminal with yes typed twice: nothing would run" || bad "nopci tty: $OUT"
+fi
+ctk SRS_PCI_SYSFS="$TMP/nopci" STUB_LOG=/dev/null -- gpu-compare --backends cuda --seconds 0.1 --yes
+[ $RC = 0 ] && ! grep -q "note: the NVIDIA CUDA runtime compiler" <<<"$OUT" && ok "a CUDA run without an NVIDIA card: no toolkit note" || bad "nopci note: rc=$RC $(tail -3 <<<"$OUT")"
 
 echo "== the install command per distribution (built, never run)"
 ctk -- cuda-toolkit --check
@@ -226,7 +242,7 @@ if [ -x "$GUI" ] && command -v Xvfb >/dev/null && command -v xwininfo >/dev/null
         local open=$1; shift
         GLOG=$TMP/gui.$open.log
         env -u WAYLAND_DISPLAY DISPLAY="$d" GDK_BACKEND=x11 G_DEBUG=fatal-criticals NO_AT_BRIDGE=1 PATH="$FAKE:/usr/bin" SRS_CTK_DRY_RUN=1 \
-            SRS_CTK_TOOL_DIRS="$FAKE" SRS_OS_RELEASE="$TMP/os-release" SRS_PCI_SYSFS="$TMP/nopci" SRS_CTK_ROUTE="$TMP/route" SRS_CTK_PACMAN_LOCK="$TMP/no-db.lck" \
+            SRS_CTK_TOOL_DIRS="$FAKE" SRS_OS_RELEASE="$TMP/os-release" SRS_PCI_SYSFS="$TMP/${GPCI:-pci}" SRS_CTK_ROUTE="$TMP/route" SRS_CTK_PACMAN_LOCK="$TMP/no-db.lck" \
             SRS_CUDA_LIB="$TMP/zluda/libcuda.so.1" SRS_CUDA_RTC=/nonexistent SRS_CUDA_BLAS=/nonexistent SRS_HIP_LIB=/nonexistent SRS_HIP_RTC=/nonexistent \
             SRS_HIP_BLAS=/nonexistent SRS_OPENCL_LIB=/nonexistent \
             SRS_CLBLAST_LIB=/nonexistent VK_DRIVER_FILES=/nonexistent VK_ICD_FILENAMES=/nonexistent SRS_GPU_SOFTWARE_ONLY=1 LD_DEBUG=libs LD_DEBUG_OUTPUT="$TMP/ldg.$open" "$@" \
@@ -242,8 +258,11 @@ if [ -x "$GUI" ] && command -v Xvfb >/dev/null && command -v xwininfo >/dev/null
     else bad "the toolkit window did not open: $(tail -3 "$GLOG")"; fi
     stop cudatoolkit
     gui cudaask
-    seen "NVIDIA CUDA toolkit - SRS" 60 && ok "the question before a CUDA run opens (ZLUDA, no NVRTC, asking on)" || bad "the question did not open: $(tail -3 "$GLOG")"
+    seen "NVIDIA CUDA toolkit - SRS" 60 && ok "the question before a CUDA run opens (ZLUDA and an NVIDIA card, no NVRTC, asking on)" || bad "the question did not open: $(tail -3 "$GLOG")"
     [ -n "${SRS_SHOT_DIR:-}" ] && command -v xwd >/dev/null && { sleep 1; xwd -display "$d" -name "NVIDIA CUDA toolkit - SRS" -out "$SRS_SHOT_DIR/cuda-toolkit-ask.xwd" 2>/dev/null; }
+    stop cudaask
+    GPCI=nopci gui cudaask
+    if seen "SRS[^\"]*" 60 && ! seen "NVIDIA CUDA toolkit - SRS" 8; then ok "no NVIDIA card (ZLUDA only): no question (3.0)"; else bad "asked without an NVIDIA card"; fi
     stop cudaask
     printf '[SRSDEF]\nAsk CUDA Toolkit=0\n' > "$XDG_CONFIG_HOME/srs/SRSDEF.ini"
     gui cudaask

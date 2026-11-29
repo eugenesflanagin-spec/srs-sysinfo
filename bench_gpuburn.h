@@ -61,6 +61,11 @@ typedef struct {
     double bw;                       /* the bandwidth probe: the median of its timed runs (GB/s; -1 = none: stopped, or it failed) */
     int probe_mb, probe_runs;        /* its buffer (MiB) and how many timed runs were measured */
     int probe_reps;                  /* copies in each timed run (the same in every step of a search: gpuburn_cfg.probe_reps) */
+    int partial;                     /* 3.0 RTM L57: a graphics card with less than 1 GiB filled: only part of its video memory
+                                        (fill_mb of vram_mb MiB; vram_mb 0 = unknown) was tested - said in the result */
+    double vram_mb;
+    int probe_small;                 /* 3.0 RTM L57: the probe's buffer had to shrink below GPU_BURN_PROBE_MB (probe_mb MiB): small
+                                        enough to fit in a GPU's cache, so no bandwidth was measured */
     long passes;                     /* whole pattern passes over the fill (every part read back and written anew) */
     int closing;                     /* 1 = the closing check ran: every part's last pattern was read back too. A VRAM run
                                         passes only with passes >= 1 and closing = 1 (3.0 phase 9 triple check) */

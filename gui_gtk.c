@@ -5405,6 +5405,7 @@ static void ctk_install(GtkWindow *parent)
     ctk_detect(&st, 1);
     ctk_plan_install(&pl);
     if (st.cu.nvrtc) { ctk_msg(parent, GTK_MESSAGE_INFO, "The runtime compiler (NVRTC) is already installed.", NULL); return; }
+    if (ctk_not_offered(&st)) { ctk_msg(parent, GTK_MESSAGE_INFO, "The NVIDIA CUDA toolkit is not offered on this PC", ctk_not_offered(&st)); return; }
     if (pl.manual) { ctk_msg(parent, GTK_MESSAGE_INFO, "Install it by hand on this Linux", pl.manual_text); return; }
     t = ctk_find_terminal(term, sizeof term);
     if (st.cu.zluda && !t) {
@@ -5466,7 +5467,7 @@ static void ctk_fill(GtkWidget *box, const ctk_state *st, const ctk_plan *pl)
     ctk_status_text(st, pl, b, sizeof b);
     gtk_box_pack_start(GTK_BOX(box), ctk_label(b, 0), FALSE, FALSE, 4);
     if (pl->manual) gtk_box_pack_start(GTK_BOX(box), ctk_label(pl->manual_text, 0), FALSE, FALSE, 4);
-    if (st->cu.zluda) gtk_box_pack_start(GTK_BOX(box), ctk_label(ctk_zluda_warning(), 1), FALSE, FALSE, 4);
+    if (st->cu.zluda && !ctk_not_offered(st)) gtk_box_pack_start(GTK_BOX(box), ctk_label(ctk_zluda_warning(), 1), FALSE, FALSE, 4);
 }
 
 /* Options > NVIDIA CUDA toolkit for GPU tests... */
@@ -5489,7 +5490,7 @@ static void ctk_dialog(GtkWindow *parent)
         gtk_box_pack_start(GTK_BOX(box), ctk_label(ctk_ask_get() ? "SRS asks about it once, the first time a CUDA test starts."
                                                                  : "SRS does not ask about it (you chose \"Don't ask again\").", 0), FALSE, FALSE, 4);
         /* MNEMONIC-MENU: cuda-toolkit-dialog */
-        gtk_widget_set_sensitive(gtk_dialog_add_button(GTK_DIALOG(d), st.cu.zluda ? "_Install anyway..." : "_Install...", 1), !st.cu.nvrtc && !pl.manual);
+        gtk_widget_set_sensitive(gtk_dialog_add_button(GTK_DIALOG(d), st.cu.zluda ? "_Install anyway..." : "_Install...", 1), !st.cu.nvrtc && !pl.manual && !ctk_not_offered(&st));
         ask = gtk_dialog_add_button(GTK_DIALOG(d), "_Ask me again", 2);
         gtk_dialog_add_button(GTK_DIALOG(d), "_Close", GTK_RESPONSE_CLOSE);
         /* MNEMONIC-END */

@@ -178,7 +178,7 @@ static const char *HELP =
     "  cuda-toolkit [--check|--install|--ask-again|--never-ask]\n"
     "        the optional NVIDIA CUDA toolkit (its runtime compiler, NVRTC): whether it is installed, what it\n"
     "        is for, the install command for this distribution; --install runs that command after you type\n"
-    "        yes (needs a terminal; warns and asks twice when ZLUDA is in use). SRS's CUDA tests are built\n"
+    "        yes (needs a terminal; warns and asks twice when ZLUDA is in use; not offered without an NVIDIA card). SRS's CUDA tests are built\n"
     "        in, so it is optional. --ask-again / --never-ask: whether the GUI may ask about it\n"
     "  gpu-top [--list|--dump|--gpu-metrics|--drm-info|--pp-table|--process|--xdna|--smi|--tui] [-J] [--device N [--wake]]\n"
     "          [--pc] [--interval MS] [-n COUNT]       (big-top is the same command)\n"
@@ -1312,6 +1312,8 @@ static void gbj_result(const gpuburn_cfg *c, const gpuburn_result *r, int code, 
                 d0 ? d0->fill_parts : 0);
         /* 3.0 phase 9 triple check: whole passes over the fill and the closing check (a pass needs both), the first device's */
         fprintf(f, "\"passes\":%ld,\"closing_check\":%s,", d0 ? d0->passes : 0, d0 && d0->closing ? "true" : "false");
+        /* 3.0 RTM L57: a graphics card with less than 1 GiB filled: only part of its video memory was tested */
+        fprintf(f, "\"partial_fill\":%s,", d0 && d0->partial ? "true" : "false");
         if (d0 && d0->bw > 0 && r->snap.ndev == 1) fprintf(f, "\"bandwidth_gbs\":%.2f,\"probe_mb\":%d,\"probe_runs\":%d,\"probe_reps\":%d,\"max\":", d0->bw, d0->probe_mb, d0->probe_runs, d0->probe_reps);
         else fputs("\"bandwidth_gbs\":null,\"max\":", f);   /* (no probe, or several GPUs: their bandwidths are per device below) */
     } else
@@ -1328,7 +1330,8 @@ static void gbj_result(const gpuburn_cfg *c, const gpuburn_result *r, int code, 
                 c->load == GPUBURN_LOAD_VRAM ? 0.0 : d->gflops_avg, d->n, d->no_temp ? "false" : "true");   /* (the VRAM load: its speed is GB/s, below) */
         gbj_max(f, &d->max);
         if (c->load == GPUBURN_LOAD_VRAM) {
-            fprintf(f, ",\"pattern_gbs_avg\":%.1f,\"passes\":%ld,\"closing_check\":%s,", d->gflops_avg, d->passes, d->closing ? "true" : "false");
+            fprintf(f, ",\"pattern_gbs_avg\":%.1f,\"passes\":%ld,\"closing_check\":%s,\"fill_mb\":%.0f,\"partial_fill\":%s,", d->gflops_avg, d->passes,
+                    d->closing ? "true" : "false", d->fill_mb, d->partial ? "true" : "false");
             gbj_num(f, "bandwidth_gbs", d->bw, 2);
         }
         fputs(",\"note\":", f);
@@ -4594,13 +4597,14 @@ static int cmd_cuda_toolkit(int argc, char **argv)
     printf("NVIDIA CUDA toolkit (optional)\n\n%s\n\n%s", ctk_explain(), b);
     if (pl.manual) printf("How to install: %s\n", pl.manual_text);
     else if (pl.manual_text[0]) printf("Note: %s\n", pl.manual_text);
-    if (st.cu.zluda) printf("\nWARNING: %s\n", ctk_zluda_warning());
+    if (st.cu.zluda && !ctk_not_offered(&st)) printf("\nWARNING: %s\n", ctk_zluda_warning());
     printf("The GUI %s about it the first time a CUDA test starts.\n", ctk_ask_get() ? "asks" : "does not ask (\"Don't ask again\"; --ask-again turns it back on)");
     if (strcmp(mode, "--install")) {
-        if (!st.cu.nvrtc) printf("%s\n", ctk_later_hint());
+        if (!st.cu.nvrtc && !ctk_not_offered(&st)) printf("%s\n", ctk_later_hint());
         return 0;
     }
     if (st.cu.nvrtc) { printf("\nThe runtime compiler is already installed: nothing to do.\n"); return 0; }
+    if (ctk_not_offered(&st)) { fprintf(stderr, "\ncuda-toolkit: not started - %s\n", ctk_not_offered(&st)); return 1; }
     if (pl.manual) { fprintf(stderr, "\ncuda-toolkit: SRS has no install command for %s; follow the steps above.\n", pl.distro); return 1; }
     if (ctk_precheck(&pl, 1, why, sizeof why)) { fprintf(stderr, "\ncuda-toolkit: not started - %s\n", why); return 1; }
     if (!isatty(0) || !isatty(2)) {

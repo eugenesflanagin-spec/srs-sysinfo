@@ -10,6 +10,7 @@
 #include "bench_gpu.h"
 #include "bench_gpuburn.h"
 #include "burner.h"
+#include "gpuburn_vram.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -63,9 +64,11 @@ void gpuburn_cfg_default(gpuburn_cfg *c)
 }
 
 /* ---------------------------------------------------------------- sensors */
+#define HW_LOST_READS 4           /* a temperature that could be read before and then fails this many reads in a row is lost */
 struct gpu_hw {
     char dir[320];
     int t_edge, t_junc, t_mem;     /* tempN number, 0 = none */
+    int seen[3], fails[3];         /* edge, junction, memory: read at least once / failed reads in a row since (3.0 RTM L54) */
     char pow[16];                  /* power1_average / power1_input / "" */
     int freq, fan;
 };
@@ -122,9 +125,12 @@ gpu_hw *gpu_hw_open(const char *pci)
     if (!dir[0] || !(h = calloc(1, sizeof *h))) return NULL;
     snprintf(h->dir, sizeof h->dir, "%s", dir);
     for (i = 1; i <= 8; i++) {
-        char f[24], lb[32];
+        char f[24], lb[32], fp[400];
         snprintf(f, sizeof f, "temp%d_input", i);
-        if (!hw_long(h->dir, f, &v)) continue;
+        /* 3.0 RTM L54: a sensor whose file is there is watched also when it cannot be read at this moment (a runtime-suspended
+           card can refuse hwmon reads until it wakes up): it was dropped for the whole run */
+        snprintf(fp, sizeof fp, "%s/%s", h->dir, f);
+        if (access(fp, F_OK)) continue;
         snprintf(f, sizeof f, "temp%d_label", i);
         hw_str(h->dir, f, lb, sizeof lb);
         if (!strcmp(lb, "edge")) h->t_edge = i;
@@ -139,18 +145,40 @@ gpu_hw *gpu_hw_open(const char *pci)
     return h;
 }
 
-void gpu_hw_read(gpu_hw *h, gpu_sensors *s)
+/* one temperature: degrees, or -1; counts the failed reads in a row of a sensor that was read before */
+static double hw_temp(gpu_hw *h, int n, int k)
 {
     long v;
     char f[24];
+    if (!n) return -1;
+    snprintf(f, sizeof f, "temp%d_input", n);
+    if (hw_long(h->dir, f, &v)) { h->seen[k] = 1; h->fails[k] = 0; return (double)v / 1000.0; }
+    if (h->seen[k]) h->fails[k]++;
+    return -1;
+}
+
+void gpu_hw_read(gpu_hw *h, gpu_sensors *s)
+{
+    long v;
     s->edge_c = s->junction_c = s->mem_c = s->power_w = s->clock_mhz = s->fan_rpm = -1;
     if (!h) return;
-    if (h->t_edge) { snprintf(f, sizeof f, "temp%d_input", h->t_edge); if (hw_long(h->dir, f, &v)) s->edge_c = (double)v / 1000.0; }
-    if (h->t_junc) { snprintf(f, sizeof f, "temp%d_input", h->t_junc); if (hw_long(h->dir, f, &v)) s->junction_c = (double)v / 1000.0; }
-    if (h->t_mem) { snprintf(f, sizeof f, "temp%d_input", h->t_mem); if (hw_long(h->dir, f, &v)) s->mem_c = (double)v / 1000.0; }
+    s->edge_c = hw_temp(h, h->t_edge, 0);
+    s->junction_c = hw_temp(h, h->t_junc, 1);
+    s->mem_c = hw_temp(h, h->t_mem, 2);
     if (h->pow[0] && hw_long(h->dir, h->pow, &v)) s->power_w = (double)v / 1e6;
     if (h->freq && hw_long(h->dir, "freq1_input", &v)) s->clock_mhz = (double)v / 1e6;
     if (h->fan && hw_long(h->dir, "fan1_input", &v)) s->fan_rpm = (double)v;
+}
+
+/* 3.0 RTM L54: the name of a temperature that could be read before and has now failed HW_LOST_READS reads in a row
+   ("edge", "hotspot (junction)", "memory"; the memory only when mem is set), else NULL */
+static const char *gpu_hw_lost(const gpu_hw *h, int mem)
+{
+    static const char *const nm[3] = { "edge", "hotspot (junction)", "memory" };
+    int k;
+    if (!h) return NULL;
+    for (k = 0; k < (mem ? 3 : 2); k++) if (h->fails[k] >= HW_LOST_READS) return nm[k];
+    return NULL;
 }
 
 void gpu_hw_close(gpu_hw *h) { free(h); }
@@ -196,6 +224,8 @@ typedef struct run {
     _Atomic int user;                 /* stop was the user's */
     char abort_msg[240];              /* first safety message */
     int end;                          /* GBE_* of that first message */
+    int soft;                         /* that first end was a temperature sensor that stopped answering (3.0 RTM L54): a GPU
+                                         reset or hang makes the sensors fail first, so the GPU's own answer replaces it */
     pthread_mutex_t mu;
     double t0, deadline;
     gpuburn_cfg c;                    /* the settings the workers read; on the heap, so a worker left behind never reads freed stack */
@@ -204,16 +234,32 @@ typedef struct run {
 static void abort_run(run_t *r, int end, const char *msg)
 {
     pthread_mutex_lock(&r->mu);
-    if (!r->abort_msg[0]) { snprintf(r->abort_msg, sizeof r->abort_msg, "%s", msg); r->end = end; }
+    if (!r->abort_msg[0] || (r->soft && (end == GBE_HUNG || end == GBE_LOST || end == GBE_RUNTIME || end == GBE_ERRORS))) {
+        snprintf(r->abort_msg, sizeof r->abort_msg, "%s", msg);
+        r->end = end;
+        r->soft = 0;
+    }
+    pthread_mutex_unlock(&r->mu);
+    atomic_store(&r->stop, 1);
+}
+/* the end for a temperature sensor that stopped answering: kept only until the GPU itself reports something worse */
+static void abort_run_sensor(run_t *r, const char *msg)
+{
+    pthread_mutex_lock(&r->mu);
+    if (!r->abort_msg[0]) { snprintf(r->abort_msg, sizeof r->abort_msg, "%s", msg); r->end = GBE_TEMP; r->soft = 1; }
     pthread_mutex_unlock(&r->mu);
     atomic_store(&r->stop, 1);
 }
 
+/* a device's state and note; a device that read back wrong values (GBS_FAILED) keeps its state and note (3.0 RTM M11: the
+   temperature branch of the controller runs again on every tick while the card is hot, and wrote "ended early" over it) */
 static void w_note(worker *w, int state, const char *fmt, const char *a)
 {
     pthread_mutex_lock(&w->mu);
-    w->d.state = state;
-    if (fmt) snprintf(w->d.note, sizeof w->d.note, fmt, a ? a : "");
+    if (w->d.state != GBS_FAILED) {
+        w->d.state = state;
+        if (fmt) snprintf(w->d.note, sizeof w->d.note, fmt, a ? a : "");
+    }
     pthread_mutex_unlock(&w->mu);
 }
 
@@ -243,6 +289,13 @@ static int vram_fail(worker *w, gb_ctx *ctx, int rc, const char *what)
     char why[240];
     snprintf(why, sizeof why, "%s%s%s", what, what[0] ? ": " : "", rc == GBP_UNSUPPORTED && !w->ops->error(ctx)[0] ? "this back end has no VRAM pattern load" : w->ops->error(ctx));
     w_note(w, GBS_ABORTED, "%s", why);
+    if (!what[0] && w->many && rc != GBP_HUNG && rc != GBP_LOST) {   /* All GPUs: a fill this device cannot get marks it, the others go on
+                                                                        (3.0 RTM L56: it ended the whole run as not started) */
+        pthread_mutex_lock(&w->mu);
+        w->d.not_started = 1;
+        pthread_mutex_unlock(&w->mu);
+        return rc;
+    }
     abort_run(w->run, rc == GBP_HUNG || rc == GBP_LOST ? rc_end(rc) : rc == GBP_UNSUPPORTED || !what[0] ? GBE_NOTSTARTED : GBE_RUNTIME, why);
     return rc;
 }
@@ -300,6 +353,8 @@ static void worker_vram(worker *w, gb_ctx *ctx)
     w->d.fill_parts = (int)parts;
     w->d.fill_mb = work / 2.0 * parts / 1048576.0;
     w->d.variant = GV_OWN;
+    w->d.vram_mb = w->info.mem_bytes > 0 ? w->info.mem_bytes / 1048576.0 : 0;
+    w->d.partial = w->info.discrete && w->d.fill_mb < GB_VRAM_FULL_DISCRETE_MB;   /* (it said "video memory filled" for any size) */
     pthread_mutex_unlock(&w->mu);
     /* one part first: how long one takes */
     if ((rc = w->ops->run(ctx, 1, &secs, &wrong))) { vram_fail(w, ctx, rc, rc_text(rc)); return; }
@@ -369,6 +424,13 @@ static void worker_vram(worker *w, gb_ctx *ctx)
     pb = (size_t)(w->info.is_cpu ? 4 : GPU_BURN_PROBE_MB) << 20;
     while ((rc = w->ops->prep(ctx, GK_PROBE, GP_FP32, GV_OWN, pb, &work, &maxreps)) && rc != GBP_HUNG && rc != GBP_LOST && pb > ((size_t)16 << 20)) pb /= 2;
     if (rc) { vram_fail(w, ctx, rc, "the bandwidth probe could not be prepared"); return; }
+    if (!w->info.is_cpu && pb < ((size_t)GPU_BURN_PROBE_MB << 20)) {   /* 3.0 RTM L57: a buffer this small can sit in the GPU's cache */
+        pthread_mutex_lock(&w->mu);
+        w->d.probe_small = 1;
+        w->d.probe_mb = (int)(pb >> 20);
+        pthread_mutex_unlock(&w->mu);
+        return;   /* the verdict stands (the patterns and the closing check); no bandwidth */
+    }
     if ((rc = w->ops->run(ctx, 1, &secs, &wrong))) { vram_fail(w, ctx, rc, rc_text(rc)); return; }
     pthread_mutex_lock(&w->mu);
     w->d.errors += wrong;
@@ -510,6 +572,16 @@ typedef struct {
 
 static void fmt_temp(char *b, size_t n, double t) { if (t < 0) snprintf(b, n, "not available"); else snprintf(b, n, "%.0f °C", t); }
 
+/* 3.0 RTM L57: what a fill of less than 1 GiB on a graphics card tested, in plain words */
+static void gb_partial_text(const gpuburn_dev *d, char *b, size_t n)
+{
+    if (d->vram_mb > 0)
+        snprintf(b, n, "only part of the video memory was tested: %.0f MiB of %.0f MiB (less than 1 GiB was free to fill); wrong values "
+                       "elsewhere in the memory would not be seen - close programs that use video memory for a fuller test", d->fill_mb, d->vram_mb);
+    else snprintf(b, n, "only part of the video memory was tested: %.0f MiB (less than 1 GiB was free to fill); wrong values elsewhere in the "
+                        "memory would not be seen - close programs that use video memory for a fuller test", d->fill_mb);
+}
+
 /* 3.0: the VRAM pattern load's report */
 static void gburn_render_vram(srs_out *o, bx *x)
 {
@@ -525,6 +597,7 @@ static void gburn_render_vram(srs_out *o, bx *x)
         int col = d->state == GBS_FAILED ? C_RED : d->state == GBS_ABORTED ? C_ORANGE : d->state == GBS_STOPPED ? C_ORANGE : C_GREEN;
         snprintf(res, sizeof res, "%s", d->state == GBS_FAILED ? "FAIL" : d->not_started ? "COULD NOT START" : d->state == GBS_ABORTED ? "ENDED EARLY" : d->state == GBS_STOPPED ? (d->errors ? "FAIL (stopped)" : "stopped, 0 wrong values") : x->outside[0] ? "FAIL (kernel log)" : "PASS");
         if (x->outside[0] && col == C_GREEN) col = C_RED;
+        if (d->partial && !strcmp(res, "PASS")) { snprintf(res, sizeof res, "PASS (only %.0f MiB)", d->fill_mb); col = C_ORANGE; }
         snprintf(er, sizeof er, "%ld", d->errors);
         snprintf(it, sizeof it, "%ld", d->iterations);
         if (d->bw > 0) snprintf(sp, sizeof sp, "%.1f GB/s", d->bw); else snprintf(sp, sizeof sp, "not measured");
@@ -546,7 +619,12 @@ static void gburn_render_vram(srs_out *o, bx *x)
         so_head(o, d->device);
         so_kv(o, "Back end", C_VALUE, d->label);
         so_kv(o, "Software", C_VALUE, d->runtime);
-        so_kvf(o, "Video memory filled", C_VALUE, "%.0f MiB in %d part%s", d->fill_mb, d->fill_parts, d->fill_parts == 1 ? "" : "s");
+        so_kvf(o, "Video memory filled", d->partial ? C_ORANGE : C_VALUE, "%.0f MiB in %d part%s", d->fill_mb, d->fill_parts, d->fill_parts == 1 ? "" : "s");
+        if (d->partial) {
+            char pt[300];
+            gb_partial_text(d, pt, sizeof pt);
+            so_kv(o, "Only part tested", C_ORANGE, pt);
+        }
         so_kvf(o, "Time", C_VALUE, "%.0f s of %.0f s planned", d->elapsed, x->s.total);
         so_kvf(o, "Wrong values", d->errors ? C_RED : C_GREEN, "%ld wrong value%s read back in %ld checked parts", d->errors, d->errors == 1 ? "" : "s", d->iterations);
         so_kvf(o, "Passes", d->closing ? C_VALUE : C_ORANGE, "%ld whole pass%s over the fill, %s", d->passes, d->passes == 1 ? "" : "es",
@@ -554,6 +632,8 @@ static void gburn_render_vram(srs_out *o, bx *x)
         so_kvf(o, "Pattern speed", C_VALUE, "%.1f GB/s average (read and write)", d->gflops_avg);
         if (d->bw > 0) so_kvf(o, "Bandwidth", C_VALUE, "%.1f GB/s: the median of %d timed runs of %d copies of %d MiB inside video memory (the last copy of "
                               "each run compared with its source)", d->bw, d->probe_runs, d->probe_reps, d->probe_mb);
+        else if (d->probe_small) so_kvf(o, "Bandwidth", C_ORANGE, "not measured: the copy buffer had to shrink to %d MiB (the driver refused "
+                                         "%d MiB), small enough to fit in the GPU's cache, so it would not be a memory figure", d->probe_mb, GPU_BURN_PROBE_MB);
         else so_kv(o, "Bandwidth", C_ORANGE, "not measured (the run did not reach its bandwidth probe)");
         so_kvf(o, "Highest temperatures", C_VALUE, "edge %s, junction (hotspot) %s, memory %s", a, b, m);
         so_kvf(o, "Highest power, clock, fan", C_VALUE, "%s, %s, %s", pw, ck, fn);
@@ -802,6 +882,19 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
                 snprintf(m, sizeof m, "the GPU's memory temperature reached %.0f °C (limit %.0f °C); ended to protect it", sn.mem_c, c.limit_c);
                 w_note(k, GBS_ABORTED, "%s", m);
                 abort_run(run, GBE_TEMP, m);
+            } else if (!atomic_load(&run->stop) && gpu_hw_lost(k->hw, c.load == GPUBURN_LOAD_VRAM)) {
+                /* 3.0 RTM L54: a sensor that worked and then fails every read: the limit cannot work any more, so the run ends
+                   (a failed read gave -1, below every limit, and the run went on unwatched) */
+                char m[240];
+                snprintf(m, sizeof m, "a temperature sensor stopped answering (the GPU was not reported too hot): its %s temperature could not "
+                         "be read %d times in a row; ended, since the temperature limit cannot work without it", gpu_hw_lost(k->hw, c.load == GPUBURN_LOAD_VRAM), HW_LOST_READS);
+                w_note(k, GBS_ABORTED, "%s", m);
+                abort_run_sensor(run, m);
+            }
+            if (k->d.no_temp && (hot >= 0 || (c.load == GPUBURN_LOAD_VRAM && sn.mem_c >= 0))) {   /* a sensor that could not be read at the start answers now */
+                pthread_mutex_lock(&k->mu);
+                k->d.no_temp = 0;
+                pthread_mutex_unlock(&k->mu);
             }
             if (!atomic_load(&k->done)) alldone = 0;
         }
@@ -855,8 +948,10 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
                 continue;
             }
             if (d->errors && d->state != GBS_ABORTED) d->state = GBS_FAILED;
-            if (d->errors) rc = rc == -2 ? rc : 2;
-            if (d->state == GBS_ABORTED && rc != 2) rc = -2;
+            /* wrong values always win: FAIL, whichever device comes first and whatever ended the run (3.0 RTM M11: a device
+               ended by the temperature limit before the one with wrong values made the run "ended early") */
+            if (d->errors) rc = 2;
+            else if (d->state == GBS_ABORTED && rc != 2) rc = -2;
         }
         if (nostart == nw) {   /* none of them could start: that is a failed start, with the first reason */
             rc = -2;
@@ -883,8 +978,11 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
         if (c.load == GPUBURN_LOAD_VRAM) {   /* 3.0: the VRAM pattern load */
             snprintf(params, sizeof params, "load=vram backend=%s device=%s%s seconds=%.0f limit=%.0fC fill=%.0fMiB", gb_name[backend], x->s.dev[0].device,
                      nw > 1 ? " (+more)" : "", c.seconds, c.limit_c, x->s.dev[0].fill_mb);
-            snprintf(res, sizeof res, "%s %ld wrong values, %ld parts checked, bandwidth %.1f GB/s%s%.200s", rc == 2 || x->outside[0] ? "FAIL" : rc == 0 ? "PASS" :
-                     rc == 1 ? "STOPPED" : "ENDED EARLY", errs, its, x->s.dev[0].bw, x->abort_msg[0] ? "; " : "", x->abort_msg);
+            char bw[48];   /* 3.0 RTM L55: no probe = "not measured", as in the report (it said "-1.0 GB/s") */
+            if (x->s.dev[0].bw > 0) snprintf(bw, sizeof bw, "%.1f GB/s", x->s.dev[0].bw);
+            else snprintf(bw, sizeof bw, "%s", x->s.dev[0].probe_small ? "not measured (buffer small enough for the GPU's cache)" : "not measured");
+            snprintf(res, sizeof res, "%s %ld wrong values, %ld parts checked, bandwidth %s%s%.200s", rc == 2 || x->outside[0] ? "FAIL" : rc == 0 ? "PASS" :
+                     rc == 1 ? "STOPPED" : "ENDED EARLY", errs, its, bw, x->abort_msg[0] ? "; " : "", x->abort_msg);
         } else {
         snprintf(params, sizeof params, "backend=%s device=%s%s precision=%s seconds=%.0f limit=%.0fC n=%d", gb_name[backend], x->s.dev[0].device,
                  nw > 1 ? " (+more)" : "", c.prec == GP_FP64 ? "FP64" : "FP32", c.seconds, c.limit_c, x->s.dev[0].n);
@@ -893,6 +991,10 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
         }
         if (x->outside[0]) { size_t k = strlen(res); snprintf(res + k, sizeof res - k, "; %.200s", x->outside); }
         if (nostartmsg[0]) { size_t k = strlen(res); snprintf(res + k, sizeof res - k, "; %.150s", nostartmsg); }
+        if (c.load == GPUBURN_LOAD_VRAM && x->s.dev[0].partial) {
+            size_t k = strlen(res);
+            snprintf(res + k, sizeof res - k, "; only %.0f MiB of the video memory tested (less than 1 GiB free)", x->s.dev[0].fill_mb);
+        }
         bench_history_add("gpuburn", params, res);
     }
     if (c.res) {
@@ -904,6 +1006,7 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
     }
     if (rc == -2 && why) snprintf(why, wn, "%s", x->abort_msg[0] ? x->abort_msg : "the run ended early");
     else if (rc >= 0 && nostartmsg[0] && why) snprintf(why, wn, "%s", nostartmsg);   /* the GUI and CLI show it next to the verdict */
+    else if (rc >= 0 && c.load == GPUBURN_LOAD_VRAM && x->s.dev[0].partial && why) gb_partial_text(&x->s.dev[0], why, wn);
     if (abandoned) {   /* a worker is still inside the driver: keep what it can touch and keep the GPU claimed */
         gpu_claim_hung();   /* the next GPU test then says what is wrong instead of "GPU Burnin is running" */
         free(x);

@@ -44,7 +44,8 @@ void so_note(srs_out *o, const char *s) { (void)o; (void)s; }
 void so_siv_header(srs_out *o, const char *what) { (void)o; (void)what; }
 void so_board_footer(srs_out *o) { (void)o; }
 void bench_save_render(const char *name, void (*fn)(srs_out *, void *), void *ctx, srs_out *o) { (void)name; (void)fn; (void)ctx; (void)o; }
-void bench_history_add(const char *test, const char *params, const char *result) { (void)test; (void)params; (void)result; }
+static char last_hist[600];   /* the last history line (3.0 RTM L55) */
+void bench_history_add(const char *test, const char *params, const char *result) { (void)test; (void)params; snprintf(last_hist, sizeof last_hist, "%s", result); }
 const char *bench_build_tag(void) { return "test"; }
 int burn_active(void) { return 0; }
 int burn_gpu_pid_set(void) { return 0; }
@@ -66,12 +67,18 @@ static struct {
     size_t inj_word;
     int probe_reps_seen, probe_maxreps;
     int vram_calls, closing_calls;
+    int delay_dev;                /* 3.0 RTM M11: this device's first piece takes delay_ms of wall time (a piece still in */
+    double delay_ms;              /* flight when another device ends the run) */
+    int delay_lost;               /* 3.0 RTM L54: that delayed piece answers GBP_LOST (the device was lost: a GPU reset) */
+    size_t probe_max;             /* 3.0 RTM L57: the probe's prep refuses a buffer larger than this (0 = any) */
+    int discrete;                 /* 3.0 RTM L57: the fake devices are graphics cards of their own (with 8 GiB) */
+    int refuse_dev;               /* 3.0 RTM L56: this device's fill is refused (prep: GBP_UNSUPPORTED, as no free memory); -2 = all */
 } F;
 struct gb_ctx {
     int dev, kind;
     uint32_t *m[FMAXP], seed[FMAXP], mode[FMAXP];
     unsigned checks[FMAXP];
-    int vnext, injected;
+    int vnext, injected, delayed;
 };
 static void nap(double ms) { struct timespec t = { (time_t)(ms / 1000), (long)((ms - (time_t)(ms / 1000) * 1000) * 1e6) }; nanosleep(&t, NULL); }
 static int f_av(char *h, size_t n) { (void)h; (void)n; return 1; }
@@ -86,6 +93,8 @@ static int f_list(gb_info *o, int max, char *w, size_t wn)
         snprintf(o[i].device, sizeof o[i].device, "Fake GPU %d", i);
         snprintf(o[i].pci, sizeof o[i].pci, i ? "0000:0d:00.0" : "0000:0c:00.0");
         snprintf(o[i].kind, sizeof o[i].kind, "GPU");
+        o[i].discrete = F.discrete;
+        o[i].mem_bytes = F.discrete ? 8.0 * 1073741824.0 : 0;
     }
     return F.ndev;
 }
@@ -100,6 +109,7 @@ static int f_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double *
     (void)prec; (void)variant; (void)n;
     f_release(c);
     c->kind = kind;
+    if (kind == GK_VRAM && (F.refuse_dev == -2 || c->dev == F.refuse_dev)) return GBP_UNSUPPORTED;
     if (kind == GK_VRAM) {
         for (i = 0; i < F.parts; i++) {
             c->m[i] = malloc(F.words * 4);
@@ -113,6 +123,7 @@ static int f_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double *
         *maxreps = (unsigned)F.parts;
         return GBP_OK;
     }
+    if (kind == GK_PROBE && F.probe_max && n > F.probe_max) return GBP_ERROR;
     if (kind == GK_PROBE) { *work = 2.0 * (4 << 20); *maxreps = (unsigned)F.probe_maxreps; return GBP_OK; }
     return GBP_UNSUPPORTED;
 }
@@ -144,6 +155,7 @@ static int f_run(gb_ctx *c, unsigned reps, double *secs, long *wrong)
         }
         *secs = reps * F.part_ms / 1000.0;
         nap(reps * F.part_ms);
+        if (c->dev == F.delay_dev && !c->delayed) { c->delayed = 1; nap(F.delay_ms); if (F.delay_lost) return GBP_LOST; }
     }
     return GBP_OK;
 }
@@ -154,13 +166,46 @@ static void reset(int parts, double part_ms)
 {
     memset(&F, 0, sizeof F);
     F.parts = parts; F.ndev = 1; F.words = 2048; F.part_ms = part_ms;
-    F.inj_dev = F.inj_part = -1; F.probe_maxreps = 256;
+    F.inj_dev = F.inj_part = -1; F.probe_maxreps = 256; F.delay_dev = -1; F.refuse_dev = -1;
 }
+/* a made-up hwmon for the fake device at pci under root: edge and memory temperatures in millidegrees (-1 = no file) */
+static int mk_hwmon(const char *root, const char *pci, long edge, long mem)
+{
+    char p[400], f[480], cmd[600];
+    FILE *o;
+    snprintf(p, sizeof p, "%s/sys/bus/pci/devices/%s/hwmon/hwmon0", root, pci);
+    snprintf(cmd, sizeof cmd, "mkdir -p '%s'", p);
+    if (system(cmd)) return 0;
+    if (edge >= 0) {
+        snprintf(f, sizeof f, "%s/temp1_input", p); if ((o = fopen(f, "w"))) { fprintf(o, "%ld\n", edge); fclose(o); }
+        snprintf(f, sizeof f, "%s/temp1_label", p); if ((o = fopen(f, "w"))) { fputs("edge\n", o); fclose(o); }
+    }
+    if (mem >= 0) {
+        snprintf(f, sizeof f, "%s/temp3_input", p); if ((o = fopen(f, "w"))) { fprintf(o, "%ld\n", mem); fclose(o); }
+        snprintf(f, sizeof f, "%s/temp3_label", p); if ((o = fopen(f, "w"))) { fputs("mem\n", o); fclose(o); }
+    }
+    return 1;
+}
+static void rm_rf(const char *root)
+{
+    char cmd[400];
+    snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);
+    if (system(cmd)) printf("  (could not remove %s)\n", root);
+}
+static int scratch(char *root, size_t n)
+{
+    snprintf(root, n, "%s/srsgvu.XXXXXX", getenv("TMPDIR") && *getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
+    return mkdtemp(root) != NULL;
+}
+static gpuburn_cb g_cb;   /* the live callback of the next go() (3.0 RTM L54: it changes the made-up sensor files mid-run) */
+static void *g_ud;
 static int go(double seconds, int probe_reps, int all, gpuburn_result *res)
 {
     gpuburn_cfg c;
     char why[300];
     gpuburn_cfg_default(&c);
+    c.cb = g_cb; c.ud = g_ud;
+    g_cb = NULL; g_ud = NULL;
     c.backend = GB_VULKAN;
     c.load = GPUBURN_LOAD_VRAM;
     c.seconds = seconds;
@@ -168,6 +213,22 @@ static int go(double seconds, int probe_reps, int all, gpuburn_result *res)
     if (all) c.device = GPUBURN_ALL;
     c.res = res;
     return bench_gpuburn(&c, NULL, NULL, why, sizeof why);
+}
+
+/* 3.0 RTM L54: at the 2nd tick the sensor file named by ud (path|new content) is replaced: removed when the content is
+   empty, else written (a folder in its place is removed first) */
+static int cb_ticks;
+static void cb_swap(const gpuburn_snap *s, void *ud)
+{
+    char p[500], cmd[700];
+    const char *bar = strchr((const char *)ud, '|');
+    FILE *f;
+    (void)s;
+    if (++cb_ticks != 2 || !bar) return;
+    snprintf(p, sizeof p, "%.*s", (int)(bar - (const char *)ud), (const char *)ud);
+    snprintf(cmd, sizeof cmd, "rm -rf '%s'", p);
+    if (system(cmd)) return;
+    if (bar[1] && (f = fopen(p, "w"))) { fputs(bar + 1, f); fclose(f); }
 }
 
 static double mono(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
@@ -189,6 +250,7 @@ int main(int argc, char **argv)
     CHECK(F.closing_calls >= 1, "the closing check compared without writing (%d check-only calls)", F.closing_calls);
     CHECK(d->bw > 0 && d->probe_runs == GPU_BURN_PROBE_RUNS && d->probe_reps >= 1 && d->probe_reps == F.probe_reps_seen,
           "then the bandwidth probe: %.1f GB/s, %d timed runs of %d copies", d->bw, d->probe_runs, d->probe_reps);
+    CHECK(!strncmp(last_hist, "PASS 0 wrong values, ", 21) && strstr(last_hist, " GB/s") && !strstr(last_hist, "-1"), "the history line: %s", last_hist);
 
     puts("== the first wrong value ends the run at once (3.0 phase 9 triple check)");
     reset(8, 0.5);
@@ -198,6 +260,8 @@ int main(int argc, char **argv)
     CHECK(rc == 2 && res.end == GBE_ERRORS && d->state == GBS_FAILED && d->errors == 1, "one wrong word in part 3 after its 2nd read-back: FAIL, exactly 1 wrong value");
     CHECK(mono() - t0 < 4 && d->bw < 0, "  ... ended at once (%.1f s of a 10 s run), no bandwidth", mono() - t0);
     CHECK(strstr(d->note, "ended at the first one") != NULL, "  ... its note says so: %s", d->note);
+    CHECK(!strncmp(last_hist, "FAIL 1 wrong values, ", 21) && strstr(last_hist, "bandwidth not measured") && !strstr(last_hist, "GB/s"),
+          "  ... the history line says the bandwidth was not measured (3.0 RTM L55): %.90s", last_hist);
     reset(8, 0.5);
     F.inj_dev = 0; F.inj_part = 6; F.inj_closing = 1; F.inj_word = 2047;
     rc = go(2, 0, 0, &res);
@@ -235,6 +299,23 @@ int main(int argc, char **argv)
         } else CHECK(0, "a scratch folder for the made-up hwmon");
     }
 
+    puts("== a probe buffer that had to shrink below 256 MiB gives no bandwidth (3.0 RTM L57)");
+    reset(8, 0.5);
+    F.probe_max = (size_t)64 << 20;
+    rc = go(2, 0, 0, &res);
+    CHECK(rc == 0 && d->state == GBS_DONE && d->closing && d->bw < 0 && d->probe_small && d->probe_mb == 64 && strstr(last_hist, "bandwidth not measured (buffer small enough"),
+          "the driver refuses 256 and 128 MiB: PASS stands, no bandwidth (probe %d MiB): %.120s", d->probe_mb, last_hist);
+
+    puts("== a graphics card with less than 1 GiB filled: the result says only part was tested, and how much (3.0 RTM L57)");
+    reset(8, 0.5);
+    F.words = 65536; F.discrete = 1;   /* 8 parts of 256 KiB = 2 MiB of an 8 GiB card */
+    rc = go(2, 0, 0, &res);
+    CHECK(rc == 0 && d->partial && d->fill_mb > 1.9 && d->fill_mb < 2.1 && strstr(last_hist, "; only 2 MiB of the video memory tested (less than 1 GiB free)"),
+          "PASS, partial, the history line says so: %.140s", last_hist);
+    reset(8, 0.5);
+    rc = go(2, 0, 0, &res);
+    CHECK(rc == 0 && !d->partial && !strstr(last_hist, "only"), "  ... an integrated GPU or another kind of device (not a graphics card of its own): no such note");
+
     puts("== the probe's copies per timed run (gpu-burn --probe-reps)");
     reset(8, 0.5);
     rc = go(2, 37, 0, &res);
@@ -250,6 +331,78 @@ int main(int argc, char **argv)
     rc = go(4, 0, 1, &res);
     CHECK(rc == 2 && res.end == GBE_ERRORS && res.snap.ndev == 2 && res.snap.dev[1].state == GBS_FAILED && res.snap.dev[1].errors == 1,
           "device 1 FAILED with 1 wrong value; the run's result is FAIL (device 0: state %d)", res.snap.dev[0].state);
+
+    puts("== All GPUs: a fill one device cannot get marks only that device (3.0 RTM L56)");
+    reset(8, 0.5);
+    F.ndev = 2; F.refuse_dev = 1;
+    rc = go(2, 0, 1, &res);
+    CHECK(rc == 0 && res.snap.dev[1].not_started && !res.snap.dev[0].not_started && res.snap.dev[0].state == GBS_DONE && res.snap.dev[0].bw > 0,
+          "device 1 refused its fill: COULD NOT START; device 0 ran to the end and PASSED (rc %d, device 0 state %d)", rc, res.snap.dev[0].state);
+    reset(8, 0.5);
+    F.ndev = 2; F.refuse_dev = -2;
+    rc = go(2, 0, 1, &res);
+    CHECK(rc == -2 && res.end == GBE_NOTSTARTED && res.snap.dev[0].not_started && res.snap.dev[1].not_started, "both refused: not started (rc %d, end %d)", rc, res.end);
+
+    puts("== a temperature sensor that stops answering ends the run; one that answers late is watched (3.0 RTM L54)");
+    {
+        char root[300], hw[400], ud[600];
+        if (scratch(root, sizeof root) && mk_hwmon(root, "0000:0c:00.0", 50000, -1)) {
+            snprintf(hw, sizeof hw, "%s/sys/bus/pci/devices/0000:0c:00.0/hwmon/hwmon0/temp1_input", root);
+            setenv("SRS_TEST_SYSFS_ROOT", root, 1);
+            snprintf(ud, sizeof ud, "%s|", hw);   /* the edge sensor (50 C, read at the start) is gone from the 2nd tick on */
+            reset(8, 0.5);
+            cb_ticks = 0; g_cb = cb_swap; g_ud = ud;
+            t0 = mono();
+            rc = go(10, 0, 0, &res);
+            CHECK(rc == -2 && res.end == GBE_TEMP && strstr(d->note, "a temperature sensor stopped answering (the GPU was not reported too hot): its edge temperature could not be read 4 times in a row") && mono() - t0 < 4,
+                  "the edge sensor fails every read from the 2nd tick on: ended (GBE_TEMP) after %.1f s: %s", mono() - t0, d->note);
+            /* the sensor stops answering because the GPU was lost (a reset): the device's own answer, 2 s in, replaces the
+               sensor stop - a reset must not read as a temperature stop (exit 15, "not a verdict") */
+            mk_hwmon(root, "0000:0c:00.0", 50000, -1);
+            snprintf(ud, sizeof ud, "%s|", hw);
+            reset(8, 0.5);
+            F.delay_dev = 0; F.delay_ms = 2000; F.delay_lost = 1;
+            cb_ticks = 0; g_cb = cb_swap; g_ud = ud;
+            rc = go(10, 0, 0, &res);
+            CHECK(rc == -2 && res.end == GBE_LOST && !strstr(res.reason, "could not be read"),
+                  "sensor lost at about 1.5 s, the GPU answers \"lost\" at 2 s: the run's end is the lost device (end %d: %.80s)", res.end, res.reason);
+            /* unreadable at the start (a folder where the file is: reads fail, as on a card asleep), 101 C from the 2nd tick on */
+            snprintf(ud, sizeof ud, "rm -f '%s' && mkdir '%s'", hw, hw);
+            if (!system(ud)) {
+                snprintf(ud, sizeof ud, "%s|101000\n", hw);
+                reset(8, 0.5);
+                cb_ticks = 0; g_cb = cb_swap; g_ud = ud;
+                rc = go(10, 0, 0, &res);
+                CHECK(rc == -2 && res.end == GBE_TEMP && strstr(d->note, "edge temperature reached 101") && !d->no_temp,
+                      "a sensor unreadable at the start and 101 C later: watched, ended at the limit (%s)", d->note);
+            } else CHECK(0, "the unreadable sensor fixture");
+            unsetenv("SRS_TEST_SYSFS_ROOT");
+        } else CHECK(0, "a scratch folder for the made-up hwmon");
+        rm_rf(root);
+    }
+
+    puts("== wrong values always win (3.0 RTM M11)");
+    {
+        char root[300];
+        if (scratch(root, sizeof root) && mk_hwmon(root, "0000:0c:00.0", 101000, -1) && mk_hwmon(root, "0000:0d:00.0", 50000, -1)) {
+            setenv("SRS_TEST_SYSFS_ROOT", root, 1);
+            /* device 0 is at the temperature limit (ended at the first tick, 250 ms); device 1's first piece is still in flight
+               (700 ms) and reads back a wrong value */
+            reset(8, 0.5);
+            F.ndev = 2; F.inj_dev = 1; F.inj_part = 0; F.inj_after = 0; F.inj_word = 9; F.delay_dev = 1; F.delay_ms = 700;
+            rc = go(5, 0, 1, &res);
+            CHECK(rc == 2 && res.end == GBE_ERRORS && res.snap.dev[1].state == GBS_FAILED && res.snap.dev[1].errors == 1 && res.snap.dev[0].state == GBS_ABORTED,
+                  "All GPUs: temperature stop on device 0, a wrong value on device 1 after it: FAIL (rc %d, end %d; device 1 state %d)", rc, res.end, res.snap.dev[1].state);
+            /* one device, hot, with a wrong value in its piece in flight: the temperature branch (every tick) keeps FAILED */
+            reset(8, 0.5);
+            F.inj_dev = 0; F.inj_part = 0; F.inj_after = 0; F.inj_word = 9; F.delay_dev = 0; F.delay_ms = 700;
+            rc = go(5, 0, 0, &res);
+            CHECK(rc == 2 && d->state == GBS_FAILED && strstr(d->note, "wrong value") && !strstr(d->note, "temperature"),
+                  "one hot device with a wrong value read back after the stop: FAIL, its note stays the wrong value (state %d: %s)", d->state, d->note);
+            unsetenv("SRS_TEST_SYSFS_ROOT");
+        } else CHECK(0, "a scratch folder for the made-up hwmon");
+        rm_rf(root);
+    }
 
     puts("== the pattern (gpuburn_vram.h, the same as shaders/gpu/vram_pat.comp)");
     {
@@ -285,7 +438,8 @@ int main(int argc, char **argv)
         static const char *const want[] = {
             "if (mode == 0u) return w * 2654435761u + seed;", "if (mode == 1u) return ~(w * 2654435761u + seed);",
             "if (mode == 2u) return ((w ^ (seed >> 31)) & 1u) != 0u ? 0xAAAAAAAAu : 0x55555555u;", "return 1u << ((w + (seed >> 27)) & 31u);",
-            "if (pc.check != 2u) m[i] = pat4(w, pc.seed1, pc.mode1);" };
+            "if (pc.check != 2u) m[i] = pat4(w, pc.seed1, pc.mode1);",
+            "if (prev + bad < prev) atomicAdd(cnt[1], 1u);" };
         char p[600], *t = NULL, *h = NULL;
         size_t n = 0;
         FILE *f;
@@ -294,10 +448,16 @@ int main(int argc, char **argv)
         if ((f = fopen(p, "r"))) { t = calloc(1, 65536); n = fread(t, 1, 65535, f); fclose(f); }
         snprintf(p, sizeof p, "%s/gpuburn_vram.h", src);
         if ((f = fopen(p, "r"))) { h = calloc(1, 65536); if (fread(h, 1, 65535, f) == 0) ok = 0; fclose(f); }
-        for (i = 0; t && h && i < 5; i++) if (!strstr(t, want[i]) || (i < 4 && !strstr(h, want[i]))) { ok = 0; printf("        not in both: %s\n", want[i]); }
-        CHECK(t && h && n && ok, "shaders/gpu/vram_pat.comp and gpuburn_vram.h have the same four pattern lines; the shader writes nothing with check 2");
+        for (i = 0; t && h && i < 6; i++) if (!strstr(t, want[i]) || (i < 4 && !strstr(h, want[i]))) { ok = 0; printf("        not in both: %s\n", want[i]); }
+        CHECK(t && h && n && ok, "shaders/gpu/vram_pat.comp and gpuburn_vram.h have the same four pattern lines; the shader writes nothing with check 2; "
+              "it carries the counter's overflow into cnt[1] (3.0 RTM L58)");
         free(t); free(h);
     }
+
+    puts("== the wrong-value count of one submission (gb_vram_count, 3.0 RTM L58)");
+    CHECK(gb_vram_count(5, 0) == 5 && gb_vram_count(0xFFFFFFFFu, 0) == 4294967295L, "one word: as it is (4294967295 stays 4294967295)");
+    CHECK(gb_vram_count(0, 1) == (sizeof(long) >= 8 ? 4294967296L : LONG_MAX) && gb_vram_count(3, 2) > 0,
+          "a wrapped count with its carry: 2^32 (not 0, which read as no wrong value)");
 
     puts("== the fill size (gb_vram_fill_bytes)");
     {
@@ -310,6 +470,12 @@ int main(int argc, char **argv)
         CHECK(gb_vram_fill_bytes(1, 1, 0, 16 * G, 0, cap, &why) == 0 && strstr(why, "no free video memory"), "the driver says nothing is free: refused");
         CHECK(gb_vram_fill_bytes(0, 1, 10 * G, 16 * G, 2 * G, cap, &why) == 2 * G, "a size the caller names is taken (2 GiB, also on an integrated GPU)");
         CHECK(gb_vram_fill_bytes(1, 1, 100 * G, 128 * G, 0, cap, &why) == cap, "never more than the load holds (64 parts of 512 MiB)");
+        CHECK(gb_vram_fill_bytes(1, 1, 700.0 * 1048576, 16 * G, 0, cap, &why) == 0 && strstr(why, "less than 512 MiB") && strstr(why, "cache"),
+              "a graphics card with 700 MiB free (70 %% = 490 MiB): refused, the GPU's cache could hold it (3.0 RTM L57)");
+        CHECK(gb_vram_fill_bytes(1, 1, 120.0 * 1048576, 16 * G, 0, cap, &why) == 0, "  ... with 120 MiB free (a game holding the rest): refused");
+        CHECK(gb_vram_fill_bytes(1, 1, 800.0 * 1048576, 16 * G, 0, cap, &why) >= 512.0 * 1048576 && gb_vram_fill_bytes(1, 0, 0, 1 * G, 0, cap, &why) == 512.0 * 1048576 &&
+              gb_vram_fill_bytes(1, 1, 1.2 * G, 16 * G, 0, cap, &why) > 0,
+              "  ... 800 MiB free: 560 MiB; a 1 GiB card without a free figure: 512 MiB (just enough); 1.2 GiB free: 0.84 GiB taken (run as a part)");
         CHECK(gb_vram_fill_bytes(1, 1, 1000, 16 * G, 0, cap, &why) == 0 && strstr(why, "nothing") == NULL && strstr(why, "to fill"), "less than 16 KiB: nothing to fill");
     }
     printf(fails ? "gpuburn_vram_unit: %d FAILED\n" : "gpuburn_vram_unit: all ok\n", fails);

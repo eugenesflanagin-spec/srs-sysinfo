@@ -41,6 +41,7 @@ typedef struct {
     char kind[24];             /* "GPU", "CPU", "software renderer" */
     double mem_bytes;          /* device memory, 0 = unknown */
     int is_cpu;                /* a CPU / software device: tests allowed, but marked CPU */
+    int discrete;              /* a graphics card of its own (Vulkan's device type; 0 = integrated, other or unknown) */
     int has_lib;               /* a vendor GEMM library was found (hipBLAS / cuBLAS / CLBlast) */
     int fp16, fp64;            /* the device can do them (1) / does not say (0) */
     int zluda;                 /* CUDA call translated to AMD by ZLUDA */
@@ -122,7 +123,9 @@ int gb_cuda_probe(gb_cuda_state *st, int recheck);
 /* the test mode is on: the caller asked for it (so) or SRS_GPU_SOFTWARE_ONLY=1 is set. Every open() checks this,
    so a test run can never start a real GPU runtime. The rule before the user's Yes: available() and gb_cuda_probe may
    dlopen / dlsym a library (no hipInit / cuInit / OpenCL platform query); gb_cuda_probe also loads nothing in the test
-   mode unless SRS_CUDA_LIB names the library */
+   mode unless SRS_CUDA_LIB names the library. 3.0 RTM M12: on a PC without an NVIDIA graphics card CUDA's available()
+   only looks for the file (nothing is loaded), and only ZLUDA's libcuda / libnvrtc / libcublas are ever loaded
+   (gpuburn_rt.c) */
 int gb_software_only(int so);
 
 /* which device of back end b is the one at PCI address pci (any back end), else -1 */
