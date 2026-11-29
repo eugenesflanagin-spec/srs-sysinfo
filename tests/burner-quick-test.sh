@@ -409,6 +409,10 @@ lact_clean keep
 L=$TMP/gui-keep.log
 has "$L" "Voltage offset: -40 mV -> -60 mV" "the dialog shows LACT's value now -> new"
 has "$L" "its profile \"Made-Up Quiet\" (the one in force)" "  ... in the profile LACT has in force"
+has "$L" "Core clock offset: +100 MHz -> +100 MHz (unchanged, LACT re-applies it)" "  ... and all four values LACT applies, the unticked ones too (third Fable check M2)"
+has "$L" "Memory clock (highest): 1258 MHz -> 1258 MHz (unchanged, LACT re-applies it)" "  ... the memory clock"
+has "$L" "Power limit: 290 W -> 290 W (unchanged, LACT re-applies it)" "  ... the power limit"
+has "$L" "LACT then applies all four values below to the card again, also the ones you did not tick." "  ... and says so"
 has "$L" "dialog: Keep these settings?" "after Apply: Keep these settings?"
 has "$L" "LACT puts the old values back in" "  ... with LACT's countdown"
 has "$L" "output: Kept: LACT keeps the new values in its profile \"Made-Up Quiet\"" "Keep: LACT keeps them"
@@ -458,6 +462,25 @@ gui refused
 lact_clean refused
 has "$TMP/gui-refused.log" "LACT refused: Could not apply settings: made-up refusal" "LACT refuses: its own words, nothing kept"
 grep -q '"confirm_pending_config"' "$TMP/lactd.log" && bad "  ... SRS sent confirm or revert after LACT refused its change" || ok "  ... and no revert after a refused change (nothing of SRS's waits in LACT: third Fable check L2)"
+
+echo "== Apply through LACT: LACT's own unticked values must be inside SRS's limits too (third Fable check M2)"
+lactd --vo -150
+printf '%s\n' "tick power" "set power 280" "click lact" sleep dump quit >"$TMP/script-m2vo"
+gui m2vo
+lact_clean m2vo
+has "$TMP/gui-m2vo.log" "LACT would apply its own voltage offset again (-150 mV, a row you did not tick), and SRS does not hand that to LACT" "LACT's own -150 mV (unticked) past SRS's floor: refused, naming the value"
+grep -q '"set_gpu_config"' "$TMP/lactd.log" && bad "  ... SRS sent the change anyway" || ok "  ... nothing was sent"
+lactd --power 350
+printf '%s\n' "tick vo" "set vo -60" "click lact" sleep dump quit >"$TMP/script-m2pw"
+gui m2pw
+lact_clean m2pw
+has "$TMP/gui-m2pw.log" "LACT would apply its own power limit again (350 W, a row you did not tick)" "LACT's own 350 W (unticked) above factory: refused, naming the value"
+grep -q '"set_gpu_config"' "$TMP/lactd.log" && bad "  ... SRS sent the change anyway" || ok "  ... nothing was sent"
+lactd --power 350
+printf '%s\n' "tick vo" "set vo -60" "tick power" "set power 300" "click lact" wait-dialog dialog "dialog-press cancel" wait-no-dialog sleep dump quit >"$TMP/script-m2ok"
+gui m2ok
+has "$TMP/gui-m2ok.log" "Power limit: 350 W -> 300 W" "  ... ticked with a value inside the limits: the dialog opens (LACT's 350 W -> 300 W)"
+has "$TMP/gui-m2ok.log" "Apply through LACT: cancelled. Nothing was changed." "  ... (cancelled: nothing sent)"
 
 echo "== Apply through LACT: a confirmation or revert LACT refuses (third Fable check M1)"
 lactd --timer 3 --confirm-error

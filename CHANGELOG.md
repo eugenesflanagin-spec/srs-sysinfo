@@ -1676,7 +1676,11 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     owns and keeps the values (no conflict, no Test anyway). SRS checks the values against its own limits first (as
     Save for LACT: the card's ranges, the floor and ceiling, no raised voltage, no power limit above factory, no clock
     offset above the suggested cap), shows LACT's value now and the new one per field and the LACT profile in force,
-    with the same warnings as Apply; then it asks LACT's own daemon over its socket (LACT 0.10.x only: `system_info`,
+    with the same warnings as Apply. LACT applies its whole settings block again, so the dialog shows **all four**
+    values LACT will apply, now -> new, the unticked ones marked "unchanged, LACT re-applies it" (and where the card
+    differs now), and SRS refuses - nothing sent - when any of the four, LACT's own unticked ones too, is outside its
+    limits, naming the value ("LACT would apply its own voltage offset again (-150 mV, a row you did not tick) ...")
+    (third Fable check M2, the owner's default); the warnings cover what changes on the card. Then it asks LACT's own daemon over its socket (LACT 0.10.x only: `system_info`,
     `list_devices`, `list_profiles`, `get_gpu_config`, then `set_gpu_config` with the card's whole settings and only
     `voltage_offset`, `gpu_clock_offsets` "0", `max_memory_clock` and `power_cap` changed - the fan block and every
     other field byte for byte). LACT applies them and waits for a confirmation: SRS asks **Keep these settings?** with

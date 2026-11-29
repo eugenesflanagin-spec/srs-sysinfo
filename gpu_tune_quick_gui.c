@@ -1108,6 +1108,7 @@ static void tick_req(GtkToggleButton *t, gpointer ok)
     g_list_free(c);
     gtk_widget_set_sensitive(GTK_WIDGET(ok), all);
 }
+static void card_vals(const gtune_gpu *g, int cv[Q_N]) { cv[Q_VO] = g->vo_mv; cv[Q_SCLK] = g->sclk_off_mhz; cv[Q_MCLK] = g->mclk_max_mhz; cv[Q_POWER] = g->cap_w; }
 static const char *lv_words(char *b, size_t n, int v, const char *unit, int sign) { return fv(b, n, v == LA_NONE ? GTN_NONE : v, unit, sign); }
 static void on_lact_apply(GtkButton *b, gpointer d)
 {
@@ -1122,7 +1123,9 @@ static void on_lact_apply(GtkButton *b, gpointer d)
     char *cfg = NULL;
     GtkWidget *dl, *box, *tb, *ok;
     static const char *const words[Q_N] = { "Voltage offset", "Core clock offset", "Memory clock (highest)", "Power limit" };
+    static const char *const lwords[Q_N] = { "voltage offset", "core clock offset", "memory clock (highest)", "power limit" };
     static const char *const units[Q_N] = { "mV", "MHz", "MHz", "W" };
+    int cv[Q_N];
     (void)b;
     if (!g) { say(Q, "Apply through LACT: no graphics card SRS can tune is found."); return; }
     if (gtune_agreement_get(NULL, 0) != BURNER_AGREEMENT_VERSION) { say(Q, "Apply through LACT: accept the GPU tuning agreement first (Unlock GPU tuning...)."); return; }
@@ -1152,17 +1155,58 @@ static void on_lact_apply(GtkButton *b, gpointer d)
         return;
     }
     for (i = 0; i < LA_N; i++) { lv[i] = v[i] == GTN_NONE ? LA_NONE : v[i]; nv[i] = v[i] == GTN_NONE ? L.v[i] : v[i]; }
+    card_vals(g, cv);
+    {   /* (third Fable check M2, the owner's default) set_gpu_config makes LACT apply its WHOLE block again (handler.rs:
+           the new config, all of it), so ALL FOUR values LACT would apply - the ticked rows' new ones and LACT's own for
+           the others - must be inside SRS's limits (the floor and ceiling, no power above factory, ...), or nothing is sent */
+        int all[4], k, bad = -1;
+        bp_want mw;
+        for (k = 0; k < Q_N; k++) all[k] = nv[k] == LA_NONE ? GTN_NONE : nv[k];
+        want_of(all, &mw);
+        if (gtune_export_check(Q->st, Q->idx, &mw, code, sizeof code, why, sizeof why)) {
+            for (k = 0; k < Q_N && bad < 0; k++) {   /* which of LACT's own values (the ticked ones passed above) */
+                int one[4];
+                bp_want ow;
+                char c2[32], w2[1200];
+                if (v[k] != GTN_NONE || L.v[k] == LA_NONE) continue;
+                memcpy(one, v, sizeof one);
+                one[k] = L.v[k];
+                want_of(one, &ow);
+                if (gtune_export_check(Q->st, Q->idx, &ow, c2, sizeof c2, w2, sizeof w2)) { bad = k; snprintf(code, sizeof code, "%s", c2); snprintf(why, sizeof why, "%s", w2); }
+            }
+            if (bad >= 0)
+                say(Q, "Apply through LACT: LACT would apply its own %s again (%s, a row you did not tick), and SRS does not hand that to LACT "
+                       "(%s): %s. Nothing was sent. Tick that row with a value inside SRS's limits, or change it in LACT first.", lwords[bad],
+                    fv(a, sizeof a, L.v[bad], units[bad], bad < 2), code, why);
+            else say(Q, "Apply through LACT: the four values LACT would apply together are outside SRS's limits (%s): %s. Nothing was sent.", code, why);
+            la_free(&L);
+            return;
+        }
+    }
     if (la_config_with(L.config, lv, &cfg)) { say(Q, "Apply through LACT: LACT's settings for this card are not in a form SRS can change. Nothing was changed."); la_free(&L); return; }
     dl = dlg_new(Q, "Apply through LACT", "_Apply through LACT", &box);
     snprintf(t, sizeof t, "LACT %s keeps these values in %s for %s. LACT owns them afterwards: no conflict with LACT, no \"Test anyway\". "
-             "SRS changes only these fields; the fan and every other setting of LACT stay as they are.", L.version,
+             "SRS changes only the ticked fields in LACT's settings; the fan and every other setting of LACT stay as they are. LACT then "
+             "applies all four values below to the card again, also the ones you did not tick.", L.version,
              L.profile[0] ? (snprintf(why, sizeof why, "its profile \"%s\" (the one in force)", L.profile), why) : "its main settings (no profile chosen)",
              L.name[0] ? L.name : g->name);
     dpar(box, "", t, 0);
-    for (i = 0; i < Q_N; i++) {
-        if (v[i] == GTN_NONE) continue;
-        snprintf(t, sizeof t, "%s: %s -> %s", words[i], lv_words(a, sizeof a, L.v[i], units[i], i < 2), fv(c, sizeof c, v[i], units[i], i < 2));
-        dpar(box, "", t, 0);
+    for (i = 0; i < Q_N; i++) {   /* (M2) all four, current -> new; a mark where the card differs now */
+        char mark[80] = "";
+        if (nv[i] != LA_NONE && cv[i] != GTN_NONE && cv[i] != nv[i]) snprintf(mark, sizeof mark, " (the card has %s now)", fv(e, sizeof e, cv[i], units[i], i < 2));
+        if (v[i] != GTN_NONE)
+            snprintf(t, sizeof t, "%s: %s -> %s%s", words[i], lv_words(a, sizeof a, L.v[i], units[i], i < 2), fv(c, sizeof c, v[i], units[i], i < 2), mark);
+        else if (L.v[i] != LA_NONE)
+            snprintf(t, sizeof t, "%s: %s -> %s (unchanged, LACT re-applies it)%s", words[i], lv_words(a, sizeof a, L.v[i], units[i], i < 2),
+                     lv_words(c, sizeof c, L.v[i], units[i], i < 2), mark);
+        else snprintf(t, sizeof t, "%s: not in LACT's settings (LACT leaves the card's value, %s now)", words[i], fv(c, sizeof c, cv[i], units[i], i < 2));
+        dpar(box, "", t, mark[0] != 0);
+    }
+    {   /* the same warnings as Apply... for what changes on the card: the ticked rows, and LACT's own values where the card
+           differs from them now */
+        int k, ch[4];
+        for (k = 0; k < Q_N; k++) ch[k] = v[k] != GTN_NONE ? v[k] : L.v[k] != LA_NONE && cv[k] != GTN_NONE && cv[k] != L.v[k] ? L.v[k] : GTN_NONE;
+        want_of(ch, &w);
     }
     bw_drop_equal_power(g, &w);
     if (bw_build(g, &w, 0, &bl)) {   /* the same warnings as Apply..., each with its own tick */
@@ -1280,8 +1324,8 @@ static void on_lact_apply(GtkButton *b, gpointer d)
         la_free(&L2);
         refresh(Q);
         if ((g = gpu(Q))) {
-            int cv[Q_N], diff = 0;
-            cv[Q_VO] = g->vo_mv; cv[Q_SCLK] = g->sclk_off_mhz; cv[Q_MCLK] = g->mclk_max_mhz; cv[Q_POWER] = g->cap_w;
+            int diff = 0;
+            card_vals(g, cv);
             for (i = 0; i < Q_N; i++) {
                 int want = now_new ? nv[i] : L.v[i];
                 if (want != LA_NONE && cv[i] != GTN_NONE && cv[i] != want) diff = 1;
