@@ -2678,8 +2678,24 @@ int gtr_search(const gtr_opts *o)
         if (x->svc_gone) { /* said below */ }
         else if (svc_last_try) say(x, "SRS's GPU service answers again: it %s", end_ok ? "put the start values back" : er ? "did not confirm the return to the start values" :
                                    oc == 0 ? "could NOT put the start values back - check the card (burner status)" : "has not finished putting the start values back yet");
-        else if (er) say(x, "SRS's GPU service did not confirm the return to the start values (%s). While it runs, it puts them back by itself "
-                            "once this search has ended (about 20 s, then its quiet wait)", x->S.msg);
+        /* Fable release check L1: an error answer is told apart from no answer, as cli.c until_end does. After the
+           service's own attempt failed (its text says "were NOT put back"; finish() in burnerd_session.c has dropped the
+           session) nothing tries again; "puts them back by itself" is said only when that can still be true */
+        else if (er && (strstr(x->S.msg, "were NOT put back") || !strcmp(x->S.code, "return-failed") || !strcmp(x->S.code, "no-card") ||
+                        !strcmp(x->S.code, "wrong-card") || !strcmp(x->S.code, "foreign-value") || !strcmp(x->S.code, "lact-running")))
+            say(x, "SRS's GPU service could NOT put the start values back (%s): %s. It does not try again, and nothing else will put them "
+                   "back by itself: check the card (burner status) and put them back yourself (Try a setting, Go back to how it was..., or "
+                   "sysreport-search burner restore start)", x->S.code[0] ? x->S.code : "no code", x->S.msg);
+        else if (er && (!strcmp(x->S.code, "no-session") || !strcmp(x->S.code, "session-returning")))
+            say(x, "SRS's GPU service had already ended the search's tuning session itself (%s); burner status shows whether the start "
+                   "values were put back", x->S.msg);
+        else if (er && !strcmp(x->S.code, "timeout"))
+            say(x, "SRS's GPU service gave no answer in time to the return of the start values (%s). If it got the request, it is putting "
+                   "them back now; if not, it puts them back by itself once this search has ended (about 20 s, then its quiet wait). "
+                   "Check the card (burner status)", x->S.msg);
+        else if (er) say(x, "SRS's GPU service did not take the return of the start values (%s: %s). If it still holds the search's session, it "
+                            "puts them back by itself once this search has ended (about 20 s, then its quiet wait); if not, nothing will. "
+                            "Check the card (burner status)", x->S.code[0] ? x->S.code : "no code", x->S.msg);
         else if (oc == 0) say(x, "SRS's GPU service could NOT put the start values back: %s. Check the card (burner status)", om);
         else if (oc < 0) say(x, "%s; burner status shows the outcome", om);
     } else if (x->sess_lost && !x->svc_gone) {   /* the service ended the session itself: it returns by itself; its outcome is waited for */

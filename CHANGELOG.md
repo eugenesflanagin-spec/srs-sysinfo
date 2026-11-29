@@ -1546,6 +1546,12 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     instead of being saved cut short.
   - srs-root: the small file it uses for the memory-controller (SMN) reads is made inside its root-only collecting
     folder, so it is removed even when srs-root is stopped part-way; before, it was left in /tmp.
+  - The searches: when SRS's GPU service answers the return of the start values at the end with an error (its one
+    attempt failed), the search now says "SRS's GPU service could NOT put the start values back (...). It does not
+    try again, and nothing else will put them back by itself: check the card (burner status)" and how to put them back.
+    Before, that line said the service would still put them back by itself after the search, which it does not (the
+    summary below it already said so). No answer in time, a session the service had ended already and any other
+    refusal each get their own plain line.
 
 ### Known limits and what was not tested
 

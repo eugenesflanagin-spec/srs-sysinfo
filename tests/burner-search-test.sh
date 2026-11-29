@@ -354,6 +354,16 @@ grep -q '"ended":"unconfirmed"' "$MK" 2>/dev/null && "$SRS" burner status 2>/dev
 fixture; start; waitfree   # (the service again: it gives the search's old session up and returns it)
 "$SRS" burner search forget-crash --yes >/dev/null 2>&1 && [ ! -e "$MK" ] || bad "  ... forget-crash after the service came back"
 
+echo "== (Fable release check L1) the return at the search's end FAILS: the search never says the service still puts the card back"
+fixture; FAKE_SYSFS_FAULT=reject-write-3 start   # (writes 1-2: -30 mV and its commit; write 3: the return's "vo 0", refused)
+search "-30 exit 11\n"
+[ "$RC" = 1 ] && [ "$(vo)" = "-30mV" ] && js "$REC" 'd["card_returned"] is False' && ok "the return's write refused by the driver: the card stays on -30 mV, not confirmed back (exit 1)" || { bad "failed return: exit $RC, card $(vo)"; show; }
+grep -q "SRS's GPU service could NOT put the start values back (return-failed): .*were NOT put back.*It does not try again, and nothing else will put them back by itself: check the card (burner status)" "$TMP/out.$N" &&
+    ok "  ... it says the service could NOT put them back, does not try again, and to check burner status" || { bad "  ... wording of the failed return"; grep "GPU service" "$TMP/out.$N" | tail -3; }
+! grep -q "puts them back by itself" "$TMP/out.$N" && ! grep -q "puts them back by itself" "$RUNS/t$N.jsonl" &&
+    ok "  ... neither its text nor its saved event log says the service puts them back by itself" || { bad "  ... a \"puts them back by itself\" line after a failed return"; grep -h "puts them back by itself" "$TMP/out.$N" "$RUNS/t$N.jsonl" | head -2; }
+"$SRS" burner search forget-crash --yes >/dev/null 2>&1
+
 echo "== Stop while SRS's GPU service is gone: the marker's note says the search was STOPPED, not that the PC locked up"
 fixture; start
 printf '' >| "$TMP/plan"
