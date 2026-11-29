@@ -232,6 +232,7 @@ gboolean as_can_undo(char **describe)
 }
 
 static gboolean run_systemctl(const char *const *args, char **out, char **err);
+static void migrate_trash(void);
 
 gboolean as_undo(char **describe, char **err)
 {
@@ -282,6 +283,7 @@ out:
     g_free(g);
     g_free(lf);
     g_key_file_free(kf);
+    migrate_trash();   /* undoing a Restore of SRS 2.7 or older put its entry back into the old .srs-trash: move it on */
     return ok;
 }
 

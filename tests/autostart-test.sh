@@ -156,6 +156,15 @@ grep -qF "=$TR/mine.desktop" "$XDG_STATE_HOME/srs/autostart-undo.log" && ! grep 
 [ -f "$U/oldrem.desktop" ] && [ ! -e "$TR/oldrem.desktop" ] && ok "Restore works from the new folder" || bad "restore after migration"
 rm -f "$OT/link.desktop"; rmdir "$OT/sub"
 "$A" trash >/dev/null
+# a Restore made by 2.7 (its undo entry names the old trash path) and the old folder already gone: Undo must not leave
+# the entry in a new .srs-trash
+"$A" remove xdg:mine.desktop >/dev/null && "$A" restore mine.desktop >/dev/null || bad "remove + restore mine (for 2.7's restore)"
+sed -i "s|=$TR/mine.desktop\$|=$OT/mine.desktop|" "$XDG_STATE_HOME/srs/autostart-undo.log"
+[ ! -e "$OT" ] && grep -qF "=$OT/mine.desktop" "$XDG_STATE_HOME/srs/autostart-undo.log" && ok "(set-up) 2.7's Restore in the undo log, no old folder" || bad "set-up: 2.7 restore"
+"$A" undo >/dev/null || bad "undo of 2.7's restore"
+[ -f "$TR/mine.desktop" ] && [ ! -e "$OT" ] && [ ! -e "$U/mine.desktop" ] && ok "Undo of 2.7's Restore: the entry is back among the removed ones in the new folder, no .srs-trash" || bad "undo of 2.7's restore: $(ls -A "$U" "$TR" 2>&1 | tr '\n' ' ')"
+"$A" restore mine.desktop >/dev/null || bad "restore mine again"
+"$A" trash >/dev/null
 [ ! -e "$OT" ] && ok "the old folder is removed once it is empty" || bad "migration: empty old folder kept"
 mkdir -p "$TMP/elsewhere" && ln -s "$TMP/elsewhere" "$OT" && printf '[Desktop Entry]\nName=X\n' >"$TMP/elsewhere/x.desktop"
 "$A" trash >/dev/null
