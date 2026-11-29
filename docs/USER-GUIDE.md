@@ -3434,7 +3434,7 @@ changes; *Go back to how it was* before you close it, if you do not want them.
 | Button | What it does |
 |---|---|
 | **Go back to how it was...** | Puts back the values the card had right before SRS's first change since the PC started (SRS's GPU service notes them then, per card, and keeps them until the PC restarts). Greyed until SRS has made a change: before that there is nothing to go back to. It sends every noted value, also one the card's file already shows (only an unchanged power limit is left out), with the same warnings as Apply. A value outside SRS's limits - for example LACT's -121 mV below the -110 mV floor - cannot be written back; the dialog says so and puts the others back |
-| **Go back to factory settings...** | The driver's own reset (voltage, clock, memory clock and the card's own fan settings), then the factory power limit. Asks first; never undone by SRS |
+| **Go back to factory settings...** | The driver's own reset (voltage, clock, memory clock and the card's own fan settings), then the factory power limit. While LACT or CoolerControl controls the fan: the voltage and core clock offsets to 0 and the factory power limit only - the fan and the memory clock stay as they are (said). Asks first; never undone by SRS |
 | **Go back to LACT's settings...** | Only while LACT runs. SRS runs LACT's own command as you (`lact cli profile set -- NAME`, NAME = the profile LACT's file names as in force), so LACT applies its profile again. When LACT's file names no profile (its base settings apply), the button is greyed and the reason is shown beside it: SRS never guesses a profile name. SRS never edits LACT's file and never restarts its service |
 
 While LACT runs, the GPU service refuses **Go back to how it was** and **Go back to factory settings** like any other
@@ -3613,7 +3613,8 @@ nothing is written):
    settings. **A power-limit change alone is refused too** while such a value is there: it needs no commit, but on some kernels a power-limit write may also send the driver's staged values
    to the card (Linux 7.4 sends only the committed ones; other kernels were not checked), and SRS cannot tell a value
    another program only staged from one the card already runs. So on a card where LACT keeps -121 mV, change the
-   power limit in LACT, or bring the voltage inside SRS's limits first. A successful answer lists the other values
+   power limit in LACT, or bring the voltage inside SRS's limits first. (A tuning session's *automatic return* is not
+refused this way: putting your start values back must always work.) A successful answer lists the other values
    that went along. **The card's OverDrive fan settings** (fan curve, minimum fan speed, zero RPM and the others) are
    part of the same table and go to the card with every commit too. SRS never changes them, so it reads them at the
    start of a change and again right before the commit; if another program changed one in between (or one cannot be
@@ -3636,8 +3637,14 @@ change **may have reached the card anyway**: the amdgpu driver sends the table t
 error of the step after that, and its file shows the same staged values either way. So SRS treats it as a change
 that reached the card: it puts the earlier values back **with a commit** and reads them back (only values inside its
 limits - LACT's -121 mV would not be written back, and the answer says so), keeps the note of how the card was, and
-the answer says that the commit's result is not known. The same holds for a fan commit. If the card is asleep (or
-cannot be read) by then, nothing more is written to it and the answer says the earlier values were not put back. If the driver refuses a **power limit**, SRS reads the power limit again - the driver sets the
+the answer says that the commit's result is not known. A commit can also move the power limit (on my card the
+driver can put it back to its factory value): after putting the values back SRS reads the power limit again and
+writes the earlier one back if it moved - the answer says "put back" only when the power limit reads as before too,
+and otherwise says what it reads now. The same holds for a fan commit. If the card is asleep (or
+cannot be read) by then, nothing more is written to it and the answer says the earlier values were not put back.
+For the tuning session's **automatic return** "the earlier values" would be the values you were trying, so SRS
+never puts those back: while the card still shows your start values staged it commits them once more, and if that
+fails too it writes nothing more and the outcome says your start values may or may not have reached the card. If the driver refuses a **power limit**, SRS reads the power limit again - the driver sets the
 card's own firmware limit before the step that can fail, so it may have moved - and if it moved, SRS writes the
 earlier value back and tells you what the card reads now. Then it **reads every value back** (above the factory power limit the driver keeps whole
 percent of the firmware's own limit, which it does not show - often the factory limit - so 330 W on a 304 W card can
@@ -4394,7 +4401,8 @@ while LACT or CoolerControl runs or is set to start** - they may drive the same 
 > refuse warranty for damage caused by running it outside its factory settings, and a fan curve of your own is
 > outside them. **This is your decision and your responsibility:** SRS cannot see your case, the room temperature
 > or the state of your fans. **To undo:** *Fans back to automatic* (or `sysreport-search burner fan auto`); *Go
-> back to factory settings* puts the card's own fan settings back too; switching the PC fully off and on starts the
+> back to factory settings* puts the card's own fan settings back too (not while LACT or CoolerControl controls the
+> fan: then it leaves the fan alone); switching the PC fully off and on starts the
 > card with its own fan control (unless another program, such as LACT, sets its own).
 
 *Step by step (the fan curve).*
@@ -4482,8 +4490,16 @@ count.
 - **Go back to how it was and the tuning session's automatic return do not change the fan** - with one exception: on
   a card marked `fan-staged` (a fan change of SRS's that did not finish), the automatic return first puts the
   card's own automatic fan back, because it could not commit anything otherwise. *Go back to factory settings*
-  puts the card's own fan settings back too. Profiles and the start-up profile carry no fan settings. Save for LACT
+  puts the card's own fan settings back too - **except while LACT or CoolerControl controls the fan** (running or
+  set to start): SRS changes a fan only when neither does, so then it does not use the driver's own reset (which
+  resets the fan as well). It sets the voltage offset and the core clock offset to 0, writes the factory power
+  limit, leaves the fan as that program set it, and leaves the memory clock as it is (only the driver's own reset
+  knows its factory value). The answer says plainly what was **not** reset (the fan, the memory clock - on RDNA 3
+  also the core clock limits) and why. To reset those too: quit LACT or CoolerControl (and turn its service off),
+  then use *Go back to factory settings* again. Profiles and the start-up profile carry no fan settings. Save for LACT
   copies the fan settings LACT already has for the card, unchanged, and adds none of its own.
+- **Fans back to automatic** resets each fan file the card has with "r". A zero-RPM file that is there but cannot
+  be read is left alone and named in the answer - it never says "the card's own fan settings are back" then.
 - The driver shows the curve's points, but **not whether the card's firmware runs that curve or its own automatic
   control** - SRS says what the file shows and nothing more. The orange *MODIFIED FROM STOCK* bar does not judge the
   fan.
@@ -4746,7 +4762,8 @@ the service no capability, so NVML could not work in it. On a PC with an NVIDIA 
 A set-up that does not keep the agreement writes the first form again: the capability is taken away. Set-up writes
 the file only when it changes, and then runs `systemctl daemon-reload` and `systemctl try-restart
 srs-burnerd.service`, so a running service gets it at once. If the file cannot be written or removed, set-up prints
-a WARNING and goes on. `--remove` removes it first, `--setup` on a PC without an NVIDIA card removes it, and so does
+a WARNING and goes on. If `daemon-reload` or the restart fails, set-up prints a WARNING too, and the next set-up runs
+them again even though the file is already right - so running the set-up once more repairs it. `--remove` removes it first, `--setup` on a PC without an NVIDIA card removes it, and so does
 removing SRS's package. An AMD-only PC never gets it. Everything else in the unit stays as it is. At its start the
 service drops `CAP_SYS_ADMIN` again by itself when it finds no NVIDIA card or no accepted agreement, so a drop-in
 left from a card you took out gives it nothing (not yet checked in a running unit: SRS's tests run without

@@ -30,8 +30,10 @@ enum { BS_NONE, BS_ACTIVE, BS_ORPHANED, BS_RETURN_DUE, BS_RETURNING };
 
 /* the values a session or "how it was" keeps. AMD: vo, sclk (the core clock offset), mclk (the highest memory clock), cap_w.
    NVIDIA (3.0, untested on real hardware): sclk = the core clock offset, nvmem = the memory clock offset, cap_w, and the
-   clock lock SRS's service had set (lmin / lmax, BC_NONE = none it knew of: NVML cannot read a lock back) */
-typedef struct { int vo, sclk, mclk, cap_w, nvmem, lmin, lmax, nvidia; } bs_values;
+   clock lock SRS's service had set (lmin / lmax, BC_NONE = none it knew of: NVML cannot read a lock back). cap_mw: NVIDIA's
+   power limit exactly, in milliwatts (NVML keeps it so: 250.5 W set by nvidia-smi is not 250 W; RTM fix p1-F21), BC_NONE =
+   not known (AMD keeps whole watts) */
+typedef struct { int vo, sclk, mclk, cap_w, nvmem, lmin, lmax, nvidia, cap_mw; } bs_values;
 
 typedef struct {
     int state;
@@ -118,7 +120,9 @@ static void vtext(const bs_values *v, char *b, size_t n)
     V(v->vo, "%svoltage offset %+d mV");
     V(v->sclk, "%score clock offset %+d MHz");
     V(v->mclk, "%smemory clock %d MHz");
-    V(v->cap_w, "%spower limit %d W");
+    if (v->cap_w != BC_NONE && v->cap_mw != BC_NONE && v->cap_mw % 1000 && l < n)   /* (p1-F21: 250.5 W is said as such) */
+        l += (size_t)snprintf(b + l, n - l, "%spower limit %d.%03d W", l ? ", " : "", v->cap_mw / 1000, v->cap_mw % 1000);
+    else V(v->cap_w, "%spower limit %d W");
     V(v->nvmem, "%smemory clock offset %+d MHz");
 #undef V
     if (v->nvidia && l < n) {
@@ -154,10 +158,11 @@ static void values_of(const bc_card *g, bs_values *v)
         v->lmin = g->nv_lock_min;
         v->lmax = g->nv_lock_max;
         v->nvidia = 1;
+        v->cap_mw = g->cap_w != BC_NONE && g->cap_uw >= 0 && g->cap_uw / 1000000 == g->cap_w ? (int)(g->cap_uw / 1000) : BC_NONE;
         return;
     }
     v->vo = g->vo_mv; v->sclk = g->sclk_off_mhz; v->mclk = g->mclk_max_mhz; v->cap_w = g->cap_w;
-    v->nvmem = v->lmin = v->lmax = BC_NONE;
+    v->nvmem = v->lmin = v->lmax = v->cap_mw = BC_NONE;
     v->nvidia = 0;
 }
 
@@ -213,8 +218,10 @@ static int get_file(const char *path, char *buf, size_t n, char *why, size_t wn)
         snprintf(why, wn, "%s is not a plain file that only the service may read and write", path);
         return -1;
     }
-    while (got < n - 1 && (r = read(fd, buf + got, n - 1 - got)) > 0) got += (size_t)r;
+    r = 0;
+    while (got < n - 1 && ((r = read(fd, buf + got, n - 1 - got)) > 0 || (r < 0 && errno == EINTR))) if (r > 0) got += (size_t)r;
     close(fd);
+    if (r < 0) { snprintf(why, wn, "%s cannot be read (%s)", path, strerror(errno)); return -1; }   /* (triage #34: never a cut-short record) */
     if (got >= n - 1) { snprintf(why, wn, "%s is too long", path); return -1; }
     buf[got] = 0;
     if (memchr(buf, 0, got)) { snprintf(why, wn, "%s holds a NUL byte", path); return -1; }
@@ -270,7 +277,7 @@ static int rec_parse(char *buf, rec *r, char *why, size_t wn)
 {
     char *line, *save = NULL;
     memset(r, 0, sizeof *r);
-    r->v.vo = r->v.sclk = r->v.mclk = r->v.cap_w = r->v.nvmem = r->v.lmin = r->v.lmax = BC_NONE;
+    r->v.vo = r->v.sclk = r->v.mclk = r->v.cap_w = r->v.nvmem = r->v.lmin = r->v.lmax = r->v.cap_mw = BC_NONE;
     for (line = strtok_r(buf, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
         char k[24], val[80], *e;
         long x;
@@ -321,6 +328,11 @@ static int rec_parse(char *buf, rec *r, char *why, size_t wn)
         } else if (!strcmp(k, "ids")) {
             if (sscanf(val, "%4x:%4x:%4x:%4x", &r->vid, &r->did, &r->svid, &r->sdid) != 4) { snprintf(why, wn, "the card's ids are not valid"); return -1; }
             r->have_ids = 1;
+        } else if (!strcmp(k, "power_limit_mw")) {   /* (RTM fix p1-F21, NVIDIA; an older record has none) */
+            errno = 0;
+            x = strtol(val, &e, 10);
+            if (errno || *e || e == val || x < 1 || x > 99999000) { snprintf(why, wn, "the value of power_limit_mw is not valid"); return -1; }
+            r->v.cap_mw = (int)x;
         } else {
             int *dst = !strcmp(k, "voltage_offset_mv") ? &r->v.vo : !strcmp(k, "sclk_offset_mhz") ? &r->v.sclk :
                        !strcmp(k, "mclk_max_mhz") ? &r->v.mclk : !strcmp(k, "power_limit_w") ? &r->v.cap_w :
@@ -335,7 +347,8 @@ static int rec_parse(char *buf, rec *r, char *why, size_t wn)
     }
     if (!r->boot[0] || !r->pci[0] || !r->have_ids) { snprintf(why, wn, "the boot, the card or its ids are missing"); return -1; }
     r->v.nvidia = r->vid == 0x10de;
-    if (!r->v.nvidia && (r->v.nvmem != BC_NONE || r->v.lmin != BC_NONE || r->v.lmax != BC_NONE)) { snprintf(why, wn, "NVIDIA values for a card that is not NVIDIA's"); return -1; }
+    if (r->v.cap_mw != BC_NONE && (r->v.cap_w == BC_NONE || r->v.cap_mw / 1000 != r->v.cap_w)) r->v.cap_mw = BC_NONE;   /* (not one value: whole watts count) */
+    if (!r->v.nvidia && (r->v.nvmem != BC_NONE || r->v.lmin != BC_NONE || r->v.lmax != BC_NONE || r->v.cap_mw != BC_NONE)) { snprintf(why, wn, "NVIDIA values for a card that is not NVIDIA's"); return -1; }
     if ((r->v.lmin == BC_NONE) != (r->v.lmax == BC_NONE) || (r->v.lmin != BC_NONE && (r->v.lmin < 1 || r->v.lmax < r->v.lmin))) {
         snprintf(why, wn, "the clock lock is not valid");
         return -1;
@@ -356,6 +369,7 @@ static size_t rec_text(char *b, size_t n, const char *head, const char *token, u
     if (v->sclk != BC_NONE) ADD("sclk_offset_mhz = %d\n", v->sclk);
     if (v->mclk != BC_NONE) ADD("mclk_max_mhz = %d\n", v->mclk);
     if (v->cap_w != BC_NONE) ADD("power_limit_w = %d\n", v->cap_w);
+    if (v->cap_w != BC_NONE && v->cap_mw != BC_NONE) ADD("power_limit_mw = %d\n", v->cap_mw);
     if (v->nvmem != BC_NONE) ADD("memory_offset_mhz = %d\n", v->nvmem);
     if (v->lmin != BC_NONE) ADD("core_lock_min_mhz = %d\ncore_lock_max_mhz = %d\n", v->lmin, v->lmax);
 #undef ADD
@@ -713,6 +727,13 @@ int bs_write_gate(const bd_ctx *ctx, const bd_request *rq, const char **code, ch
         if (ctx->uid != S.uid && ctx->uid != 0) { *code = "not-yours"; snprintf(msg, n, "this tuning session belongs to another user"); rc = -1; }
         else if (S.state != BS_ACTIVE) { *code = "session-returning"; returning_words(msg, n); rc = -1; }
         else if (strcmp(rq->pci, S.pci)) { *code = "wrong-card"; snprintf(msg, n, "this tuning session is for the card at PCI %s, not %s", S.pci, rq->pci); rc = -1; }
+        else if (rq->vendor_id != S.vid || rq->device_id != S.did || rq->sub_vendor != S.svid || rq->sub_device != S.sdid) {
+            /* (triage #4: another card model at the same address since the session began - its start values are not this card's) */
+            *code = "wrong-card";
+            snprintf(msg, n, "the card at PCI %s is not the card this tuning session began on (its ids differ); nothing was changed. End the session "
+                     "and begin a new one", S.pci);
+            rc = -1;
+        }
         else heartbeat_now();   /* a change that names the session counts as its heartbeat */
     } else if (rq->has_session || !strcmp(rq->pci, S.pci)) {
         if (S.state != BS_ACTIVE && !strcmp(rq->pci, S.pci)) { *code = "session-returning"; returning_words(msg, n); }
@@ -882,8 +903,22 @@ static int do_return(const bs_session *s, char *out, size_t on, const char **cod
     static const char *const left = " The card was left as it is";
     static const char *const fan_first = "the card's own automatic fan was put back first (\"r\" in its fan curve: a commit of the driver's "
                                          "table, which reached the card); then ";
+    static const char *const fan_first_unknown = "the GPU service first wrote \"r\" in the card's fan curve (the card's own automatic fan: a "
+                                                 "commit of the driver's whole table); the driver answered it with an error after it was "
+                                                 "handed over, so it may or may not have reached the card (RTM fix F1 L3); then ";
     *code_out = NULL;
     *unspent = 0;
+    /* RTM fix p1-F14 / p2-F9: a barrier. The session is RETURNING now (set under slk), so no new change passes
+       bs_write_gate; one that passed it before holds the write lock until its last read-back. Waiting for that lock here
+       means the card is read below only after such a change ended - else the return could find the start values,
+       answer "nothing was written", and the change would then put its trial values on the card (bd_write takes the lock
+       again itself: it is not held across) */
+    if (bd_write_lock(5000)) {
+        snprintf(out, on, "another change to the card is still in progress; nothing was written");
+        *code_out = "busy";
+        return 1;
+    }
+    bd_write_unlock();
     n = bc_cards(C.root, cards, BC_MAXGPU, 0);   /* never woken */
     for (i = 0; i < n; i++) if (!strcmp(cards[i].pci, s->pci)) g = &cards[i];
     vtext(&s->start, st, sizeof st);
@@ -908,6 +943,17 @@ static int do_return(const bs_session *s, char *out, size_t on, const char **cod
     D(s->start.vo, now.vo, has_vo, vo_mv, "voltage offset");
     D(s->start.cap_w, now.cap_w, has_power, power_w, "power limit");
 #undef D
+    /* RTM fix p1-F21 / p2-F12 (NVIDIA): the start power limit exactly, in milliwatts - 250.5 W set by nvidia-smi is put back
+       as 250.5 W, never as 250 W called "put back" */
+    if (s->start.nvidia && s->start.cap_mw != BC_NONE && now.cap_mw != BC_NONE && s->start.cap_mw != now.cap_mw) {
+        rq.want.has_power = 1;
+        rq.want.power_w = s->start.cap_w;
+        diff = 1;
+    }
+    if (rq.want.has_power && s->start.nvidia && s->start.cap_mw != BC_NONE) rq.want.power_mw = s->start.cap_mw;
+    /* RTM fix F1 L4 (the decision of 2026-11-28): the return is exempt from the power-limit-alone refusal (M30 / L46), as the
+       service's own write-backs are - putting the start values back must always work */
+    if (rq.want.has_power) rq.want.rewrite = 1;
     if (s->start.nvidia && (s->start.lmin != now.lmin || s->start.lmax != now.lmax)) {   /* the lock SRS set since: back as it was */
         if (s->start.lmin == BC_NONE) rq.want.unlock = 1;
         else { rq.want.has_lock = 1; rq.want.lock_min_mhz = s->start.lmin; rq.want.lock_max_mhz = s->start.lmax; }
@@ -916,7 +962,8 @@ static int do_return(const bs_session *s, char *out, size_t on, const char **cod
     /* 3.0 phase 11 triple check: on an NVIDIA card a start power limit that is above the card's factory limit NOW (the
        default NVML reports changed during the session) is left out - SRS never writes one there - and the rest is put back,
        as "Go back to how it was" by hand does; before, the whole return was refused and the card kept the session's values */
-    if (s->start.nvidia && rq.want.has_power && bn_above_factory(g, rq.want.power_w)) {
+    if (s->start.nvidia && rq.want.has_power && (bn_above_factory(g, rq.want.power_w) ||
+                                                 (rq.want.power_mw > 0 && g->nv_default_mw > 0 && rq.want.power_mw > g->nv_default_mw))) {
         rq.want.has_power = 0;
         snprintf(pw_left, sizeof pw_left, "; the power limit of %d W was left out: it is above this card's factory limit now (%d W), and SRS never sets "
                  "a power limit above factory on an NVIDIA card", s->start.cap_w, g->cap_default_w);
@@ -947,7 +994,7 @@ static int do_return(const bs_session *s, char *out, size_t on, const char **cod
     if (ctx.log[0]) slog(ok ? 5 : 3, "%s", ctx.log);
     vtext(&now, vt, sizeof vt);
     if (!ok && !ctx.writes_started && passing(code)) {   /* refused before anything was written, for a reason that passes */
-        snprintf(out, on, "%s%s", ctx.fan_back ? fan_first : "", msg);
+        snprintf(out, on, "%s%s", ctx.fan_back == 2 ? fan_first_unknown : ctx.fan_back ? fan_first : "", msg);
         *code_out = passing(code);
         return 1;
     }
@@ -962,11 +1009,11 @@ static int do_return(const bs_session *s, char *out, size_t on, const char **cod
     }
     if (!ok) {
         snprintf(out, on, "%sthe start values (%s) were NOT put back: the GPU service's own checks refused it, or it failed (%s): %s. Nothing more is "
-                          "tried (the card read %s before the attempt)", ctx.fan_back ? fan_first : "", st, code[0] ? code : "?", msg, vt);
+                          "tried (the card read %s before the attempt)", ctx.fan_back == 2 ? fan_first_unknown : ctx.fan_back ? fan_first : "", st, code[0] ? code : "?", msg, vt);
         *code_out = code[0] ? (!strcmp(code, "lact-running") ? "lact-running" : !strcmp(code, "foreign-value") ? "foreign-value" : "return-failed") : "return-failed";
         return -1;
     }
-    snprintf(out, on, "%sthe start values were put back: %s (the card read %s before)%s", ctx.fan_back ? fan_first : "", st, vt, pw_left);
+    snprintf(out, on, "%sthe start values were put back: %s (the card read %s before)%s", ctx.fan_back == 2 ? fan_first_unknown : ctx.fan_back ? fan_first : "", st, vt, pw_left);
     return 0;
 #undef FAILR
 #undef WAITR

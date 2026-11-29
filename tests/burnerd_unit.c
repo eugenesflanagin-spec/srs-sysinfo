@@ -424,6 +424,32 @@ static void nvplan_tests(const bc_card *base, const bp_limits *L)
         checks++;
         if (!okp) { printf("  FAIL  NVIDIA back to factory does not write NVML's exact default (320600 mW)\n"); fails++; }
     }
+    {   /* RTM fix p1-F21 / p2-F12: the service's own exact milliwatts (power_mw) - written as they are, also when the whole
+           watts read the same; never above NVML's exact default; a power_mw that is not the same watts is not used */
+        bn_plan p;
+        const char *c;
+        char m[300];
+        int rc;
+        h.cap_w = 250; h.cap_uw = 250000000LL;   /* the card: 250.000 W */
+        rc = bn_make(&h, L, NW(w.has_power = 1, w.power_w = 250, w.power_mw = 250500), 0, &p, &c, m, sizeof m);
+        checks++;
+        if (rc || p.n != 1 || p.op[0].op != BN_OP_POWER || p.op[0].a != 250 || p.op[0].b != 250500) { printf("  FAIL  p1-F21: 250.5 W (250 W shown) is not written as 250500 mW\n"); fails++; }
+        rc = bn_make(&h, L, NW(w.has_power = 1, w.power_w = 320, w.power_mw = 320900), 0, &p, &c, m, sizeof m);
+        checks++;
+        if (!rc || strcmp(c, "above-factory")) { printf("  FAIL  p1-F21: 320.9 W (above the exact default 320.6 W) is not refused\n"); fails++; }
+        rc = bn_make(&h, L, NW(w.has_power = 1, w.power_w = 260, w.power_mw = 250500), 0, &p, &c, m, sizeof m);
+        checks++;
+        if (rc || p.n != 1 || p.op[0].b != 0) { printf("  FAIL  p1-F21: a power_mw of other watts is used\n"); fails++; }
+        {   /* bn_restore puts the earlier milliwatts back */
+            bc_card before = h, now = h;
+            before.cap_w = 250; before.cap_uw = 250500000LL;
+            now.cap_w = 240; now.cap_uw = 240000000LL;
+            bn_make(&h, L, NW(w.has_power = 1, w.power_w = 240), 0, &p, &c, m, sizeof m);
+            bn_restore(&now, &before, L, &p, &r, sk, sizeof sk);
+            checks++;
+            if (r.n != 1 || r.op[0].op != BN_OP_POWER || r.op[0].b != 250500) { printf("  FAIL  p1-F21: the put-back writes %d mW, not 250500\n", r.n ? r.op[0].b : -1); fails++; }
+        }
+    }
     /* the read-back tolerance: within 15 MHz, never rounded up past the ceiling */
     checks++;
     if (!bn_offset_ok(100, 105, 300) || !bn_offset_ok(100, 85, 300) || bn_offset_ok(100, 116, 300) || bn_offset_ok(300, 305, 300) || !bn_offset_ok(300, 295, 300) ||

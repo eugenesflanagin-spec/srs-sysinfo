@@ -82,6 +82,8 @@ typedef struct {
     int reset;                      /* back to factory settings (no value may be given with it) */
     int override_lact, past_suggested_cap, above_factory_power;
     int rewrite;                    /* internal (bp_restore): write a value even when the card reads it already */
+    int power_mw;                   /* internal, NVIDIA only (RTM fix p1-F21): the power limit exactly, in milliwatts (0 = power_w
+                                       whole); set only by the service itself (the session's return, a put-back), never by a request */
     /* NVIDIA only (3.0, burner_nvplan.h; this AMD planner refuses them). On an NVIDIA card has_sclk / sclk_off_mhz is the
        graphics (core) clock offset; has_vo and has_mclk do not exist there */
     int has_nvmem, nvmem_off_mhz;   /* the memory clock offset, MHz */

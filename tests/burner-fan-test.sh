@@ -524,6 +524,37 @@ fixture; FAULT=commit-then-fails-once start; FAULT=
 w gpu_apply_zero_rpm '"zero_rpm":false'
 js "$TMP/a.json" "d['ok'] is False and 'may have reached the card' in d['error'] and 'and committed' in d['error']" && [ "$(writes)" = "gpu_od/fan_ctrl/fan_zero_rpm_enable	0|gpu_od/fan_ctrl/fan_zero_rpm_enable	c|gpu_od/fan_ctrl/fan_zero_rpm_enable	1|gpu_od/fan_ctrl/fan_zero_rpm_enable	c" ] && [ "$(sed -n 2p "$F0/fan_zero_rpm_enable.committed")" = 1 ] \
     && ok "RTM review M29: a zero-RPM commit that reached the card and still reported an error: the earlier \"on\" is put back with a commit (the card does not stay on \"off\")" || { bad "M29 fan: $(writes)"; cat "$TMP/a.json"; cat "$F0/fan_zero_rpm_enable.committed"; }
+# RTM fix F1 M1 (the fan path): that commit also moved the power limit (SMU 14), and so does the put-back's own commit: 290 W is
+# written back after each
+fixture; FAULT=commit-then-fails-once,commit-resets-cap start; FAULT=
+w gpu_apply_zero_rpm '"zero_rpm":false'
+ZE=gpu_od/fan_ctrl/fan_zero_rpm_enable PC=hwmon/hwmon4/power1_cap
+js "$TMP/a.json" "d['ok'] is False and 'earlier zero-RPM setting was put back' in d['error'] and 'SRS wrote the earlier 290 W back' in d['error']" \
+    && [ "$(writes)" = "$ZE	0|$ZE	c|$PC	290000000|$ZE	1|$ZE	c|$PC	290000000" ] && [ "$(cat "$H0/power1_cap")" = 290000000 ] \
+    && ok "RTM fix F1 M1: a zero-RPM commit error that moved the power limit 290 -> 304 W: 290 W written back after it and after the put-back's commit; said" || { bad "F1 M1 fan: $(writes) cap $(cat "$H0/power1_cap")"; cat "$TMP/a.json"; }
+# RTM fix F1 L6: Fans back to automatic - the first "r" moves the power limit, the next "r" is refused, and writing the power limit
+# back fails too: the moved power limit is said even though the request had already failed
+fixture; FAULT=commit-resets-cap,reject-cap,reject-write-2,reject-write-4 start; FAULT=
+w gpu_reset_fan
+js "$TMP/a.json" "d['ok'] is False and 'changed the power limit from 290 W to 304 W and it could not be put back' in d['error']" \
+    && ok "RTM fix F1 L6: Fans back to automatic fails part way and the power limit the first \"r\" moved cannot be written back: said, not dropped" || { bad "F1 L6: $(writes)"; cat "$TMP/a.json"; }
+# RTM fix p1-F22: Fans back to automatic when a fan file is there but cannot be read: never "the card's own fan settings are back"
+fixture; chmod 000 "$F0/fan_zero_rpm_enable"; start
+w gpu_reset_fan
+js "$TMP/a.json" "d['ok'] is False and 'fan_zero_rpm_enable cannot be read' in d['error'] and 'own fan settings are back' not in json.dumps(d)" \
+    && [ "$(writes)" = "gpu_od/fan_ctrl/fan_curve	r|gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature	r" ] \
+    && ok "RTM fix p1-F22: fan_zero_rpm_enable unreadable: the two readable files are reset, the answer names the one that is not (no full-success note)" || { bad "p1-F22: $(writes)"; cat "$TMP/a.json"; }
+chmod 644 "$F0/fan_zero_rpm_enable"
+# RTM fix p1-F7 (the decision of 2026-11-28): Go back to factory settings while CoolerControl controls the fan: the fan is left
+# alone - no "r" (it resets the fan too) - the offsets go back line by line, and the answer says so
+fixture; printf 'OD_SCLK_OFFSET:\n150Mhz\nOD_MCLK:\n0: 97Mhz\n1: 1375MHz\nOD_RANGE:\nSCLK_OFFSET:    -500Mhz       1000Mhz\nMCLK:      97Mhz       1500Mhz\nVDDGFX_OFFSET:    -200mv          0mv\nOD_VDDGFX_OFFSET:\n-60mV\n' >"$D0/pp_od_clk_voltage"
+mkdir -p "$R/proc/4245"; printf 'coolercontrold\n' >"$R/proc/4245/comm"; curvefile '0: 30C 20%\n1: 45C 35%\n2: 60C 60%\n3: 70C 80%\n4: 80C 100%\n' >"$F0/fan_curve"; start
+w gpu_reset_defaults
+js "$TMP/a.json" "d['ok'] is True and 'NOT reset: the fan, the memory clock. CoolerControl controls' in d['result']['note'] and 'To reset the rest too: quit CoolerControl (and turn its service off), then use Go back to factory settings (sysreport-search burner restore stock) again' in d['result']['note']" \
+    && [ "$(writes)" = "pp_od_clk_voltage	vo 0|pp_od_clk_voltage	s 0|pp_od_clk_voltage	c|hwmon/hwmon4/power1_cap	304000000" ] \
+    && [ "$(curve "$F0/fan_curve.committed")" = "0: 30C 20%|1: 45C 35%|2: 60C 60%|3: 70C 80%|4: 80C 100%" ] \
+    && ok "RTM fix p1-F7: back to factory while CoolerControl runs: vo 0, s 0, c, factory power - no \"r\", CoolerControl's fan curve stays; the answer names what was NOT reset (fan, memory clock) and how to reset it (quit CoolerControl, then back to factory again)" || { bad "p1-F7: $(writes)"; cat "$TMP/a.json"; curve "$F0/fan_curve.committed"; }
+rm -rf "$R/proc/4245"
 # L90: the OverDrive table opens but cannot be read (here: a folder, read gives EISDIR): a fan commit is not judged "inside the limits"
 fixture; mv "$D0/pp_od_clk_voltage" "$TMP/od.keep"; mkdir "$D0/pp_od_clk_voltage"; start
 w gpu_apply_zero_rpm '"zero_rpm":false'
@@ -541,6 +572,35 @@ for i in $(seq 1 60); do ask '{"method":"status"}' >"$TMP/st.json"; js "$TMP/st.
 [ "$(writes)" = "gpu_od/fan_ctrl/fan_curve	r|hwmon/hwmon4/power1_cap	290000000|pp_od_clk_voltage	vo 0|pp_od_clk_voltage	c|hwmon/hwmon4/power1_cap	290000000" ] && [ "$(cat "$H0/power1_cap")" = 290000000 ] \
     && ok "RTM review L92: the return's fan \"r\" moved the power limit (304 W): written back to 290 W at once, then 0 mV (and its commit checked the same way)" || { bad "L92: $(writes)"; cat "$TMP/st.json"; }
 js "$TMP/st.json" 'd["result"]["last_return"]["message"].startswith("the card\x27s own automatic fan was put back first")' && ok "  ... and the return's outcome names that fan commit" || { bad "  ... L92 outcome"; cat "$TMP/st.json"; }
+# RTM fix F1 L3: the return's fan "r" is answered with an error after it was handed over (it may have reached the card): the
+# attempt is spent and said - no second "r" after every quiet wait
+fixture; FAULT=suspend-after-5 start; FAULT=
+ask "{\"method\":\"tuning_session_begin\",$ID0}" >"$TMP/sb.json"
+TOK=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"]["session"])' "$TMP/sb.json")
+w gpu_apply_voltage_offset "\"voltage_offset_mv\":-50,\"session\":\"$TOK\""
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85,\"session\":\"$TOK\""
+printf 'active\n' >"$D0/power/runtime_status"; : >"$LOG"
+FAULT=reject-commit restart; FAULT=
+for i in $(seq 1 120); do ask '{"method":"status"}' >"$TMP/st.json"; js "$TMP/st.json" 'd["result"]["session"] is None and d["result"]["last_return"] is not None' && break; sleep 0.2; done
+sleep 2.5   # (two more quiet waits: a waiting return would write "r" again)
+n=$(writes | tr '|' '\n' | grep -cP 'fan_curve\tr$')
+[ "$n" = 1 ] && js "$TMP/st.json" 'd["result"]["last_return"]["ok"] is False and d["result"]["last_return"]["message"].startswith("the GPU service first wrote") and "may or may not have reached the card" in d["result"]["last_return"]["message"]' \
+    && ok "RTM fix F1 L3: the return's fan \"r\" errors after it was handed over: one \"r\" only, the attempt is spent, and the outcome says it may have reached the card" \
+    || { bad "F1 L3: $n x r, $(writes)"; cat "$TMP/st.json"; }
+# the owner's answer of 2026-11-29: the automatic return of a power-limit-only change is not refused on a fan-staged card either
+fixture; start
+ask "{\"method\":\"tuning_session_begin\",$ID0}" >"$TMP/sb.json"
+TOK=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"]["session"])' "$TMP/sb.json")
+w gpu_apply_power_limit "\"power_limit_w\":280,\"session\":\"$TOK\""
+python3 -I - "$F0/fan_curve" <<'PY2'
+import sys
+open(sys.argv[1], "w").write("OD_FAN_CURVE:\n0: 45C 30%\n1: 60C 58%\n2: 56C 60%\n3: 70C 85%\n4: 80C 100%\nOD_RANGE:\nFAN_CURVE(hotspot temp): 25C 100C\nFAN_CURVE(fan speed): 15% 100%\n")
+PY2
+: >"$LOG"; restart   # (the same boot: the session is taken up again, and the curve outside the rules marks the card fan-staged)
+for i in $(seq 1 120); do ask '{"method":"status"}' >"$TMP/st.json"; js "$TMP/st.json" 'd["result"]["session"] is None and d["result"]["last_return"] is not None' && break; sleep 0.2; done
+js "$TMP/st.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(writes)" = "hwmon/hwmon4/power1_cap	290000000" ] && [ "$(cat "$H0/power1_cap")" = 290000000 ] && grep -q "is marked fan-staged\|outside SRS's fan rules" "$TMP/daemon.log" \
+    && ok "a power-limit-only return on a card marked fan-staged (a curve outside the rules found at the start): the start 290 W is put back, not refused" \
+    || { bad "fan-staged power-only return: $(writes)"; cat "$TMP/st.json"; }
 # L49: Fans back to automatic while a start-up profile is on and its note cannot be written
 fixture; start
 ask "{\"method\":\"set_boot_profile\",$ID0,\"name\":\"uv\",\"voltage_offset_mv\":-50}" >"$TMP/bp.json"

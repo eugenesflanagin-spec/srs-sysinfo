@@ -150,11 +150,12 @@ int bn_make(const bc_card *g, const bp_limits *L, const bp_want *w, int lact_run
                    "and does not change it", w->power_w);
         if (w->power_w < g->cap_min_w || w->power_w > g->cap_max_w)
             REFUSE("out-of-range", "power limit %d W is outside the card's range (%d .. %d W)", w->power_w, g->cap_min_w, g->cap_max_w);
-        if (bn_above_factory(g, w->power_w))   /* (3.0 phase 11 triple check: against NVML's exact default, in milliwatts) */
+        int mw = w->power_mw > 0 && w->power_mw / 1000 == w->power_w ? w->power_mw : 0;   /* (RTM fix p1-F21: exact milliwatts) */
+        if (bn_above_factory(g, w->power_w) || (mw && g->nv_default_mw > 0 && mw > g->nv_default_mw))   /* (3.0 phase 11 triple check: against NVML's exact default, in milliwatts) */
             REFUSE("above-factory", "power limit %d W is above this card's factory limit (%d W). On NVIDIA cards SRS never sets a power limit "
                    "above factory in this version (it is untested on real NVIDIA cards); it only lowers the limit or puts it back",
                    w->power_w, g->cap_default_w);
-        if (w->power_w != g->cap_w || w->rewrite) add(p, BN_OP_POWER, w->power_w, 0);
+        if (w->power_w != g->cap_w || w->rewrite || (mw && g->cap_uw >= 0 && mw != g->cap_uw / 1000)) add(p, BN_OP_POWER, w->power_w, mw);
         p->want_power_w = w->power_w;
     }
     return 0;
@@ -195,7 +196,9 @@ int bn_restore(const bc_card *now, const bc_card *before, const bp_limits *L, co
             ONE(1, (x.has_lock = 1, x.lock_min_mhz = before->nv_lock_min, x.lock_max_mhz = before->nv_lock_max), "core clock lock from", before->nv_lock_min);
         } else if (r->n < BN_MAX_OPS) { r->op[r->n].op = BN_OP_UNLOCK; r->op[r->n].a = r->op[r->n].b = 0; r->n++; }
     }
-    ONE(pw && before->cap_w != BC_NONE, (x.has_power = 1, x.power_w = before->cap_w), "power limit", before->cap_w);
+    ONE(pw && before->cap_w != BC_NONE, (x.has_power = 1, x.power_w = before->cap_w,
+                                         x.power_mw = before->cap_uw >= 0 && before->cap_uw / 1000000 == before->cap_w ? (int)(before->cap_uw / 1000) : 0),
+        "power limit", before->cap_w);   /* (RTM fix p1-F21: exactly as it was, in milliwatts) */
     if (pw && before->cap_w != BC_NONE && r->n && r->op[r->n - 1].op == BN_OP_POWER) r->want_power_w = before->cap_w;
 #undef ONE
 #undef SKIP
