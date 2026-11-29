@@ -318,7 +318,8 @@ sent 'd["voltage_offset_mv"] == -60 and d["sclk_offset_mhz"] == 0 and d["power_l
 # "how it was" with another program's -121 mV (below SRS's floor): not written back, the rest is
 printf '{"voltage_offset_mv": -121, "sclk_offset_mhz": 300, "mclk_max_mhz": null, "power_limit_w": 304}\n' >| "$LOG.start"
 S restore start --yes >"$TMP/c1b" 2>&1; rc=$?
-[ $rc = 0 ] && grep -q "below SRS's floor (-110 mV): SRS cannot write it back" "$TMP/c1b" && ok "restore start with -121 mV noted: says it cannot write it back, puts the rest back" || { bad "restore start -121: exit $rc"; cat "$TMP/c1b"; }
+# (RTM review L33: exit 1 - the card is not fully back on how it was, and it says so)
+[ $rc = 1 ] && grep -q "below SRS's floor (-110 mV): SRS cannot write it back" "$TMP/c1b" && grep -q "Not fully back" "$TMP/c1b" && ok "restore start with -121 mV noted: says it cannot write it back, puts the rest back, exit 1 (not fully back)" || { bad "restore start -121: exit $rc"; cat "$TMP/c1b"; }
 sent '"voltage_offset_mv" not in d and d.get("sclk_offset_mhz") == 300' "and the request has the clock, not the -121 mV"
 S restore stock </dev/null >"$TMP/c2" 2>&1; rc=$?
 [ $rc = 2 ] && grep -q "Go back to factory settings?" "$TMP/c2" && ok "restore stock without --yes: asks, not sent" || { bad "restore stock no yes: exit $rc"; cat "$TMP/c2"; }
@@ -350,6 +351,33 @@ env PATH="$TMP/sysbin:/usr/bin:/bin" "$BIN" burner restore lact --yes >"$TMP/c7"
 env PATH="$TMP/nolact" "$BIN" burner restore lact --yes >"$TMP/c7b" 2>&1; rc=$?
 [ $rc = 1 ] && grep -q "no stand-in named lact on PATH" "$TMP/c7b" && cmp -s "$TMP/lact-run.log" "$TMP/lact-run.keep" && ok "no stand-in on PATH: nothing run, says so" || { bad "no stand-in: exit $rc"; cat "$TMP/c7b"; }
 lact_off
+echo "== burner profile apply --until-exit with the stand-in (RTM review M3 / M4 / M5)"
+cp "$D0/pp_od_clk_voltage" "$TMP/keep.od"; cp "$H0/power1_cap" "$TMP/keep.cap"
+agree_file
+S profile save until1 --voltage-offset -80 --yes >"$TMP/u0" 2>&1 || { bad "profile save until1"; cat "$TMP/u0"; }
+# M3: the game's own arguments after -- (a Source-engine "-h 1080", a --help) are the game's: it starts
+fake tuning || exit 1
+S profile apply until1 --until-exit --yes -- sh -c 'echo ran >"$1"; exit 5' sh "$TMP/m3ran" -h 1080 --help >"$TMP/u1" 2>&1; rc=$?
+[ $rc = 5 ] && [ "$(cat "$TMP/m3ran" 2>/dev/null)" = ran ] && ! grep -q "^usage:" "$TMP/u1" && grep -q '"method":"tuning_session_end"' "$LOG" \
+    && ok "M3: -h and --help after -- belong to the game: the game ran (exit 5), no usage printed" || { bad "M3: exit $rc"; cat "$TMP/u1"; }
+# M5: while the session is open the service answers "status" too late (1.5 s): the heartbeat and the end still go out
+fake tuning FAKE_SLOW_STATUS_IN_SESSION=1 || exit 1
+S profile apply until1 --until-exit --yes -- sh -c 'sleep 7' >"$TMP/u2" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q '"method":"tuning_session_heartbeat"' "$LOG" && grep -q '"method":"tuning_session_end".*"restore":"start"' "$LOG" && grep -q "the card is back on what it had before the profile" "$TMP/u2" \
+    && ok "M5: a slow status answer during the game does not stop the heartbeat; the session is ended with the start values back" || { bad "M5: exit $rc"; cat "$TMP/u2"; grep session "$LOG"; }
+# M4: the service ANSWERS that putting the card back failed: said so, with its words and the way back - not "did not answer"
+fake tuning FAKE_END_FAIL=return-failed || exit 1
+S profile apply until1 --until-exit --yes -- sh -c 'exit 3' >"$TMP/u3" 2>&1; rc=$?
+[ $rc = 3 ] && grep -q "putting the card back FAILED (return-failed): the fake service could not put the start values back" "$TMP/u3" && grep -q "burner restore start" "$TMP/u3" \
+    && ! grep -q "did not answer" "$TMP/u3" && ok "M4: a failed return is reported as FAILED with the service's words and the way back (exit 3 is the game's)" || { bad "M4: exit $rc"; cat "$TMP/u3"; }
+# M4: the change refused after the session began: its end is said too (here the end fails as well)
+fake tuning FAKE_END_FAIL=return-failed || exit 1
+refuse_next write-failed "the made-up driver refused the voltage offset"
+S profile apply until1 --until-exit --yes -- sh -c 'exit 4' >"$TMP/u4" 2>&1; rc=$?
+[ $rc = 4 ] && grep -q "was NOT applied" "$TMP/u4" && grep -q "putting the card back FAILED (return-failed)" "$TMP/u4" \
+    && ok "M4: a change that did not go through, then a failed end: both said, the game still runs (exit 4)" || { bad "M4 early: exit $rc"; cat "$TMP/u4"; }
+cp "$TMP/keep.od" "$D0/pp_od_clk_voltage"; cp "$TMP/keep.cap" "$H0/power1_cap"
+
 echo "== the LACT fingerprint (design 4.7): a copy of LACT's settings file before a change; a line when it changed afterwards"
 lact_on
 fake tuning FAKE_ALLOW_LACT=1 || exit 1

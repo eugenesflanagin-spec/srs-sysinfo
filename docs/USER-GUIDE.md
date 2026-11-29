@@ -2936,7 +2936,9 @@ filled memory back - 14 a GPU reset, 15 the temperature limit). Add **`--watch-k
 SRS also watches the kernel log (the system's own diary) while the test runs and for 5 seconds after it.
 That matters because a GPU that is pushed too far often does not fail *inside* the test: the driver notices
 that the GPU stopped answering, restarts it (a *GPU reset*), and the program that crashes is the desktop,
-while the test's own numbers look fine. With the watch on, such a reset fails the run. If the kernel log
+while the test's own numbers look fine. With the watch on, such a reset fails the run. (A line *Failed to
+initialize parser* is only listed: it is a program still using what an earlier reset took away, not a reset of this
+run.) If the kernel log
 cannot be read on your system, SRS says so instead of pretending that nothing happened (the JSON then has
 `"kernel_watch":"unreadable"` and the exit code is the test's own: treat such a run as not watched). A run
 that fails on the kernel log is also saved as FAIL in the report file and in Benchmark History. `--pci 0000:03:00.0`
@@ -3485,7 +3487,8 @@ the number; scripts pass `--yes` and one `--confirm WHAT=VALUE` per item that ne
 `--power-limit 330 --confirm power=330 --yes`, `--sclk-offset 650 --confirm clock=650`): each number confirms only its
 own item. Without a terminal and without those, nothing is sent (exit code 2, also when the service would refuse the
 change). Every value you name is sent, also one the card already shows; only an unchanged power limit is left out. `burner restore start | stock | lact` are the three ways
-back. Your agreement first: `burner agree`. Details: [CLI reference](CLI-REFERENCE.md#burner---srs-burner-gpu-tuning).
+back (`restore start` ends with exit code 1, *Not fully back*, when a start value outside SRS's limits - such as
+LACT's -121 mV - could not be written back). Your agreement first: `burner agree`. Details: [CLI reference](CLI-REFERENCE.md#burner---srs-burner-gpu-tuning).
 
 **The Report view** shows, for every graphics card in the PC:
 
@@ -3780,7 +3783,15 @@ the driver's range) ends the search like reaching its last value: the suggestion
 
 *The kernel log.* GPU Burnin and the search read `/dev/kmsg`. A normal user may read it only when the system allows
 it (`kernel.dmesg_restrict = 0`; some distributions set it to 1). Otherwise the search says so at the start, and
-GPU resets are seen through the GPU service's reset watch and the test's own checks.
+GPU resets are seen through the GPU service's reset watch and the test's own checks. A line *Failed to initialize
+parser* in the kernel log is shown but does not fail a step, a pause or the quiet wait: after a real GPU reset, a
+program you left open keeps writing it until you close it, and that is no new reset.
+
+*Another program changes the card during the search.* After each step SRS checks that the card's **other** values
+(the ones the search does not change) still read what they read at the start. When another program changed or
+*staged* one (set it without applying it yet), the step gets no verdict and the search ends. SRS then does **not**
+step back to the last value that passed: every commit sends the driver's whole table, so a step back would send the
+other program's value to the card too. The search's tuning session puts every start value back instead.
 
 *After a failure.* Nothing is written until both reset watches were quiet for 15 s (SRS waits at most 5 minutes;
 the GPU service never writes inside its own 15 s quiet wait). Then the card goes back to the
@@ -3918,7 +3929,8 @@ search never goes past +500 MHz by itself:
 - With **no answer in 10 minutes** the search ends at the cap - with the suggestion from the values up to there and
   its final check. That is the normal, careful ending.
 - While it waits, SRS keeps watching the card. A GPU reset during the wait counts as a failure of the value the
-  card was waiting on.
+  card was waiting on. If SRS cannot read the card's folder for a moment during the wait, the search ends with **no
+  verdict** (*SRS could not read the card's folder*) - not as if nobody had answered.
 - On the command line the search asks on its own terminal - only when both its input and its output are the
   terminal it runs in the foreground of (with its output going to a file it prints the hint below instead). Anything
   typed before the question is thrown away right before it is asked. Type the number and Enter to go on; **Enter
@@ -4533,7 +4545,8 @@ wait. **The game always starts:** when the profile cannot be applied - LACT runs
 (that needs the typed number, which a launch line cannot give), the agreement is missing, the service is not there -
 the game runs on the card's present values and the reason is printed on standard error (it lands in the game's
 log). Everything the line prints goes to standard error, so the game's own output stays its own. The game's own
-exit code is passed on. A signal sent to the line alone (Steam stopping the game) is passed on to the game; Ctrl-C
+exit code is passed on. Everything after `--` belongs to the game: its own options, even `-h` or `--help`, go to the
+game and never to SRS. A signal sent to the line alone (Steam stopping the game) is passed on to the game; Ctrl-C
 in a terminal reaches the game once. A profile whose name starts with `-` or `.` cannot be used in a launch line
 (other unsafe characters cannot be in a profile name at all). From an AppImage the line starts the AppImage itself
 (only when SRS runs from inside that AppImage); a path that is not a plain word is put in single quotes, so a
@@ -4551,6 +4564,9 @@ folder such as `R&D (x)` works - only a path with a single quote, a `%` or a con
 - **If SRS's GPU service is gone while the game runs**, the card may still run the profile when the game ends: when
   the service runs again within 10 minutes it puts the card back after its quiet wait; later it does not. Check
   with `burner status`, and use `burner restore start` to put back how it was.
+- **If the service answers that putting the card back failed**, the line says *putting the card back FAILED* with
+  the service's own words. The service does not try again then: the card may still run the profile, so put it back
+  with `burner restore start` (how it was) or `burner restore stock` (factory settings).
 
 Command line: `burner launch-options NAME` prints the same text, and `burner profile apply NAME --until-exit --yes --
 COMMAND...` is the line itself ([CLI reference](CLI-REFERENCE.md#burner-launch-options---the-launch-option-helper-30)).

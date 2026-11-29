@@ -178,6 +178,14 @@ fixture; start
 search "-40 kmsgother 40\n-60 kmsg\n"
 expect "40 other-card lines at -40 mV pass; this card's ring timeout at -60 mV fails it" 0 failure kernel-reset -30 True -50
 
+echo "== the kernel log: a program's lost GPU context (\"Failed to initialize parser\") is no reset of this step (RTM review M27)"
+fixture; start
+search "-50 kmsgparser 3\n"
+expect "three parser lines (no card address) during -50 mV: the step passes, the search completes" 0 completed "" -60 True
+fixture; start
+search "-60 kmsg\n-30 later kmsgparser 5\n"
+expect "a real reset at -60 mV fails it; parser lines during the final check at -30 mV do not fail the check" 0 failure kernel-reset -30 True -50
+
 echo "== SRS's GPU service sees a reset of ANOTHER card: no verdict for that step (decision (c)), not a failure"
 fixture; start
 search "-50 svcother\n"
@@ -566,6 +574,14 @@ fixture; start
 search "-30 drift\n" --to -30 --final-check 0
 js "$REC" 'd["steps"][0]["verdict"] == "none" and d["steps"][0]["failure"] == "session-unconfirmed" and "not the tested -30 mV" in d["steps"][0]["detail"] and d["suggestion"] is None' && [ "$RC" = 1 ] &&
     ok "the card read 0 mV after a step that passed at -30 mV: no pass (session-unconfirmed), nothing suggested" || { bad "drift: exit $RC"; recf "$REC"; }
+# RTM review L85: another program STAGES a core clock offset (+150 MHz) during -50 mV: no verdict, and no step back to
+# -40 mV - that commit would send the staged +150 MHz to the card; the session's return writes every start value
+fixture; start
+search "-50 stagesclk 150\n"
+expect "a core clock offset of +150 MHz staged by another program during -50 mV: no verdict (session-unconfirmed)" 1 no-verdict session-unconfirmed none False
+[ "$(vos)" = "vo -30 vo -40 vo -50 vo 0" ] && grep -q '"event":"step_back".*"skipped":true' "$RUNS/t$N.jsonl" && grep -q "No step back to -40 mV: another program changed or staged" "$TMP/out.$N" \
+    && ok "  ... no step back (vo -30, -40, -50, then the session's return vo 0): it says why" || { bad "  ... step back after a staged value: $(vos)"; show; }
+[ "$(sed -n '/^OD_SCLK_OFFSET:/{n;p}' "$D0/pp_od_clk_voltage.committed")" = "0Mhz" ] && js "$REC" 'd["card_returned"] is True' && ok "  ... the card ends on +0 MHz (the return wrote the start values)" || bad "  ... sclk at the end: $(sed -n '/^OD_SCLK_OFFSET:/{n;p}' "$D0/pp_od_clk_voltage.committed")"
 
 echo "== the service's reset watch does not listen: no search, unless --without-service-watch (M2)"
 fixture; SRS_BURNERD_TEST_UEVENTS=/nonexistent/srs-test-uevents start

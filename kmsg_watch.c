@@ -27,9 +27,12 @@ struct kw {
     int nev, nother;
     kw_event ev[KW_MAXEV];       /* the newest events (the oldest is dropped when it is full) */
     long total, noaddr;          /* every event taken; those that name no card (they count for every card) */
+    long soft_total, soft_noaddr;   /* ... of them, the lines that are no reset themselves (a program's lost GPU context:
+                                       "Failed to initialize parser"; RTM review M27) */
     int ncard;
-    struct { char pci[16]; long n; kw_event first; } card[KW_MAXCARDS];   /* the events of each card, never capped, and its
-                                                                            first one (kept when newer lines push it out) */
+    struct { char pci[16]; long n, soft; kw_event first; } card[KW_MAXCARDS];   /* the events of each card, never capped (and
+                                                                            how many of them are such lines), and its first
+                                                                            one (kept when newer lines push it out) */
     kw_event first_noaddr;       /* the first event that named no card (noaddr > 0) */
     char other[KW_MAXOTHER][200];
     const char *otherp[KW_MAXOTHER];
@@ -156,19 +159,23 @@ static const char *msg_of(const char *l)
     return p;
 }
 
-/* the uncapped counters: one more event of this card (pci "" = it names none). Returns where its first event is kept
-   when this is the first one (filled in by the caller), else NULL */
-static kw_event *count(kw *k, const char *pci)
+/* the uncapped counters: one more event of this card (pci "" = it names none); soft = a line that is no reset itself (a
+   program's lost GPU context), counted apart too. Returns where its first event is kept when this is the first one
+   (filled in by the caller), else NULL */
+static kw_event *count(kw *k, const char *pci, int soft)
 {
     int i;
     k->total++;
+    k->soft_total += soft;
     if (!pci[0] || k->ncard >= KW_MAXCARDS) {   /* none named, or more cards than counted one by one: it counts for every card */
-        for (i = 0; pci[0] && i < k->ncard; i++) if (!strcmp(k->card[i].pci, pci)) { k->card[i].n++; return NULL; }
+        for (i = 0; pci[0] && i < k->ncard; i++) if (!strcmp(k->card[i].pci, pci)) { k->card[i].n++; k->card[i].soft += soft; return NULL; }
+        k->soft_noaddr += soft;
         return k->noaddr++ ? NULL : &k->first_noaddr;
     }
-    for (i = 0; i < k->ncard; i++) if (!strcmp(k->card[i].pci, pci)) { k->card[i].n++; return NULL; }
+    for (i = 0; i < k->ncard; i++) if (!strcmp(k->card[i].pci, pci)) { k->card[i].n++; k->card[i].soft += soft; return NULL; }
     snprintf(k->card[k->ncard].pci, sizeof k->card[0].pci, "%s", pci);
     k->card[k->ncard].n = 1;
+    k->card[k->ncard].soft = soft;
     return &k->card[k->ncard++].first;
 }
 
@@ -208,7 +215,7 @@ static void take_line(kw *k, const char *raw)
             if (!strncmp(k->ev[i].kind, "gpu-reset", 9) && (!pci[0] || !k->ev[i].pci[0] || !strcmp(pci, k->ev[i].pci))) {
                 kw_event *f;
                 k->ev[i].vram_lost = 1;
-                if ((f = count(k, k->ev[i].pci))) *f = k->ev[i];
+                if ((f = count(k, k->ev[i].pci, 0))) *f = k->ev[i];
                 return;
             }
     }
@@ -223,14 +230,14 @@ static void take_line(kw *k, const char *raw)
             if (!r->detail[0]) snprintf(r->detail, sizeof r->detail, "%s", detail);
             /* 3.0 triple check: one event, but the line is counted - a second reset within 10 s is not lost, and a quiet
                wait that counts this card's lines ends 15 s after the LAST one */
-            { kw_event *f = count(k, r->pci); if (f) *f = *r; }
+            { kw_event *f = count(k, r->pci, 0); if (f) *f = *r; }
             return;
         }
     }
     /* a line that names no card (a program's lost context after a reset) belongs to the card of the event just before it */
     if (!pci[0] && last && last->pci[0] && kw_now() - k->t0 - last->t_s <= 10) snprintf(pci, sizeof pci, "%s", last->pci);
     if (k->nev >= KW_MAXEV) { memmove(k->ev, k->ev + 1, sizeof k->ev[0] * (KW_MAXEV - 1)); k->nev--; }   /* keep the newest */
-    first = count(k, pci);
+    first = count(k, pci, !strcmp(kind, "parser-error"));
     e = &k->ev[k->nev++];
     memset(e, 0, sizeof *e);
     e->t_s = kw_now() - k->t0;
@@ -335,6 +342,27 @@ long kw_count_card(const kw *k, const char *pci)
 }
 
 long kw_count_all(const kw *k) { return k ? k->total : 0; }
+
+long kw_count_card_resets(const kw *k, const char *pci)
+{
+    long c;
+    int i;
+    if (!k) return 0;
+    if (!pci || !pci[0]) return k->total - k->soft_total;
+    c = k->noaddr - k->soft_noaddr;
+    for (i = 0; i < k->ncard; i++) if (pci_match(k->card[i].pci, pci)) c += k->card[i].n - k->card[i].soft;
+    return c;
+}
+
+double kw_tail_s(void)
+{
+    const char *ts = getenv("SRS_TESTING"), *t = getenv("SRS_TEST_KWATCH_TAIL_S");
+    double v;
+    char *e;
+    if (!ts || strcmp(ts, "1") || !t || !*t) return 5.0;   /* the seam only in a test (SRS_TESTING=1), as every other one */
+    v = strtod(t, &e);
+    return e != t && v >= 0 && v <= 600 ? v : 5.0;
+}
 
 const kw_event *kw_first_card(const kw *k, const char *pci)
 {

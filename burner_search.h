@@ -312,6 +312,8 @@ typedef struct {
     char ending[24];                /* search_end: completed, failure, limit, no-verdict, not-started ("" = not given) */
     int service_gone;               /* search_end: SRS's GPU service stopped running: nothing can put the card back */
     int ok;                         /* step_back, session_end: it worked */
+    int skipped;                    /* step_back: left out on purpose - another program changed or staged another of the
+                                       card's values, and a step back would commit it too (RTM review L85) */
     int partial, have_partial;      /* search_end: the partial suggestion after Stop or the temperature limit (7.s (d)):
                                        NOT checked by the final check, and not a suggestion (have_suggestion stays 0) */
     int start_value, end_value;     /* search_end: what the card read at the start and at the end (BS_NONE = not known) */

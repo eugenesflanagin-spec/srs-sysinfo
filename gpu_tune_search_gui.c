@@ -517,6 +517,9 @@ static void on_event(sgui *S, const bs_event *e)
         break;
     case BSE_BACK:
         if (e->ok) snprintf(t, sizeof t, "Stepped back to %s, the last value that passed.", sv(S->ax, v, sizeof v, e->value));
+        else if (e->skipped)   /* (RTM review L85: on purpose, not a failure) */
+            snprintf(t, sizeof t, "No step back to %s: another program changed or staged another of the card's values, and a step back would "
+                     "send it to the card too. The search's tuning session puts every start value back at the end.", sv(S->ax, v, sizeof v, e->value));
         else snprintf(t, sizeof t, "Could NOT step back to %s (%s). The search's tuning session puts the start values back at the end.",
                       sv(S->ax, v, sizeof v, e->value), e->detail[0] ? e->detail : "no reason given");
         gtk_label_set_text(GTK_LABEL(S->status), t);

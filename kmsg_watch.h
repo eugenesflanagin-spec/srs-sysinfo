@@ -47,6 +47,14 @@ int kw_event_for(const kw_event *e, const char *pci);
    pci "" or NULL = every event. kw_count_all: every event of every card */
 long kw_count_card(const kw *k, const char *pci);
 long kw_count_all(const kw *k);
+/* the same count without the lines that are no reset themselves: "Failed to initialize parser" is a program that keeps
+   using the GPU context an EARLIER reset took away (amdgpu logs it at every try, older kernels with no card address).
+   It is shown, but it is not this run's reset: the verdicts (gpu-burn --watch-kernel, a search's steps, pauses and
+   quiet waits) count only this (RTM review M27) */
+long kw_count_card_resets(const kw *k, const char *pci);
+/* the seconds gpu-burn --watch-kernel watches after the load (5; a test's SRS_TEST_KWATCH_TAIL_S only with
+   SRS_TESTING=1, RTM review L84) */
+double kw_tail_s(void);
 /* the first event of this card since the watch began (kept apart, so newer lines of other cards cannot push it out;
    one that named no card counts for every card), NULL = none. kw_kept_card: how many of the kept events are this
    card's (fewer than kw_count_card when older ones were pushed out) */

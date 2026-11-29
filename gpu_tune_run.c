@@ -513,6 +513,10 @@ typedef struct {
                                         written: the search ends without a verdict (3.0 triple check) */
     char io_why[400];
     int card_unread;                 /* the card's folder could not be read (not "gone": unknown; no verdict) */
+    int other_changed;               /* confirm_step found another of the card's values not on its start value (or not
+                                        readable): another program changed or staged it, so the search makes no commit of
+                                        its own any more - no step back; the session's return writes every start value
+                                        (RTM review L85) */
     /* 3.0 phase 8: the other axes */
     int ax;                          /* BS_AX_*: which ONE value this search changes (set_value sends no other) */
     int cap;                         /* the clock: the suggested cap (never above +500 MHz); BS_NONE on the other axes */
@@ -745,12 +749,14 @@ static int ras_read(gtr_ctx *x, long long *sum)
 }
 
 /* the kernel log's events of this card (or of no card) so far: an uncapped count (kmsg_watch.c), so another card's
-   flood of lines cannot hide this card's */
+   flood of lines cannot hide this card's. Only reset lines (RTM review M27): a program that keeps using the GPU context
+   an earlier reset took away logs "Failed to initialize parser" at every try - that is no reset of this step, and it
+   kept every later step, pause and quiet wait from ever being quiet */
 static long kw_count(gtr_ctx *x)
 {
     if (!x->k) return 0;
     kw_poll(x->k);
-    return kw_count_card(x->k, x->pci);
+    return kw_count_card_resets(x->k, x->pci);
 }
 
 /* the service's reset count now (one status request): the new resets since the last good read (0 when unchanged or not
@@ -1085,6 +1091,7 @@ static int confirm_step(gtr_ctx *x, int v, char *why, size_t n)
         for (k = 0; k < GTV_N && vo != GTN_NONE; k++) {
             if (k == own || x->start_v[k] == GTN_NONE) continue;
             if (cv[k] == x->start_v[k] || (k == GTV_POWER && cv[k] != GTN_NONE && bp_power_ok(x->start_v[k], cv[k], x->factory_w, x->max_w))) continue;
+            x->other_changed = 1;   /* (RTM review L85: the step back would commit it too) */
             if (cv[k] == GTN_NONE) snprintf(why, n, "the card's %s could not be read after the step (it was %d %s when the search began)", nm[k], x->start_v[k], un[k]);
             else snprintf(why, n, "the card's %s read %d %s after the step, not the %d %s it had when the search began: another program changed or "
                           "staged it, and the next commit would send it to the card", nm[k], cv[k], un[k], x->start_v[k], un[k]);
@@ -1380,13 +1387,25 @@ static int idle_watch(gtr_ctx *x, double max_s, int (*done)(gtr_ctx *), bs_step_
 {
     double t0 = mono_s(), last_svc = t0, since = x->svc_last >= 0 ? x->svc_last_boot : boot_s();
     long k0 = kw_count(x), seen = 0;
-    int bad = 0, rc = 0;
+    int bad = 0, rc = 0, gone = 0, unread = 0;
     x->svc_restarted = 0;
     x->svc_unread = 0;
     while (mono_s() - t0 < max_s && !g_stop && !x->svc_gone) {
+        int cs;
         heartbeat(x);
         if (mono_s() - last_svc >= 2) { last_svc = mono_s(); seen += svc_poll(x); }   /* every 2 s, as during a step */
-        if (kw_count(x) > k0 || seen > 0 || x->svc_restarted || !card_present(x)) { bad = 1; break; }
+        /* RTM review L86: what the card's folder showed is remembered here - gone, or unreadable (no verdict) - and not
+           read again afterwards: one unreadable read ended the pause, the reads after it worked, and the wait counted as
+           "no answer in time" */
+        cs = card_state(x->pci);
+        {   /* (test switch SRS_TEST_PAUSE_UNREADABLE_ONCE: one read of the card's folder, a second into the first wait, counts
+               as unreadable - the reads before and after it work) */
+            static int once;
+            if (!once && testing() && getenv("SRS_TEST_PAUSE_UNREADABLE_ONCE") && mono_s() - t0 > 1.0) { once = 1; cs = -1; }
+        }
+        if (!cs) gone = 1;
+        else if (cs < 0) unread = 1;
+        if (kw_count(x) > k0 || seen > 0 || x->svc_restarted || gone || unread) { bad = 1; break; }
         if (done && (rc = done(x))) break;
         nap_ms(250);
     }
@@ -1400,9 +1419,10 @@ static int idle_watch(gtr_ctx *x, double max_s, int (*done)(gtr_ctx *), bs_step_
         int mine = 0, others = 0, unclear = 0;
         memset(&in, 0, sizeof in);
         svc_attribute(x, seen, since, &mine, &others, &unclear);
+        int cs = card_state(x->pci);
         in.pause = 1;
-        in.card_gone = !card_state(x->pci);
-        in.card_unknown = card_state(x->pci) < 0;
+        in.card_gone = gone || !cs;
+        in.card_unknown = unread || cs < 0;
         in.kmsg_events = (int)(kw_count(x) - k0);
         in.svc_resets = mine;
         in.svc_other = others;
@@ -1578,7 +1598,7 @@ static int cap_pause(gtr_ctx *x, int next, int held, bs_step_out *out)
     unlink(x->ansp);
     unlink(x->decp);
     if (out->verdict != BSV_PASS) {
-        emit(x, "pause_end", ",\"confirmed\":false,\"text\":%s", jq(q, sizeof q, "the wait ended with a finding of the reset watches"));
+        emit(x, "pause_end", ",\"confirmed\":false,\"text\":%s", jq(q, sizeof q, out->verdict == BSV_FAIL ? "the wait ended with a finding of the reset watches or the card's folder" : "the wait ended without a verdict (see the step's result)"));
         return -1;   /* the marker stays: the card is on held, and something happened there */
     }
     if (g_stop || x->svc_gone || r == GTR_ANS_LOST || x->sess_lost) {
@@ -2393,7 +2413,14 @@ int gtr_search(const gtr_opts *o)
     /* ---- after a failure: quiet, then back to the last good value (not after Stop: the session's return below puts the
        start values back, and SRS's GPU service writes nothing during its own quiet wait after a reset) */
     if (!strcmp(ending, "failure") && !g_stop && !x->svc_gone) quiet_wait(x, "after a failure nothing is written until the reset watches were quiet", 300);
-    if (x->S.open && !x->sess_lost && !x->svc_gone && !g_stop && x->cur != BS_NONE && have_good && x->cur != last_good && card_present(x)) {
+    if (x->other_changed && x->S.open && !x->sess_lost && !x->svc_gone && !g_stop && x->cur != BS_NONE && have_good && x->cur != last_good) {
+        /* RTM review L85: another program changed or staged one of the card's other values; a step back is a commit, and every
+           commit sends the whole table - that value too. So no step back: the session's return below writes every start value */
+        emit(x, "step_back", ",\"value\":%d,\"ok\":false,\"skipped\":true,\"detail\":%s", last_good,
+             jq(q, sizeof q, "another program changed or staged another of the card's values; a step back would commit it too"));
+        say(x, "No step back to %s: another program changed or staged another of the card's values, and a step back would commit it too. "
+               "The session's return puts every start value back at the end", vu(x, last_good));
+    } else if (x->S.open && !x->sess_lost && !x->svc_gone && !g_stop && x->cur != BS_NONE && have_good && x->cur != last_good && card_present(x)) {
         int sr = set_value(x, last_good, code, sizeof code, msg, sizeof msg, 120);
         if (!sr) unmark(x);   /* confirmed off the failing value: on one that passed */
         emit(x, "step_back", ",\"value\":%d,\"ok\":%s,\"detail\":%s", last_good, sr ? "false" : "true", jq(q, sizeof q, sr ? msg : ""));
@@ -2444,7 +2471,7 @@ int gtr_search(const gtr_opts *o)
             snprintf(why, sizeof why, "the search ended without a verdict (%s), so it has no full suggestion", bs_failure_words(failure));
         else snprintf(why, sizeof why, "the search ended without a verdict (%s), so it suggests nothing", bs_failure_words(failure));
     }
-    if (have_sug && x->c.final_s > 0 && !g_stop && !x->sess_lost && !x->svc_gone && x->S.open && card_present(x)) {
+    if (have_sug && x->c.final_s > 0 && !g_stop && !x->sess_lost && !x->svc_gone && !x->other_changed && x->S.open && card_present(x)) {
         int done = 0, cyc = 0, total = (x->c.final_s + x->c.final_on_s - 1) / x->c.final_on_s, fresh = x->mark_v == BS_NONE, sr;
         snprintf(final_result, sizeof final_result, "not finished");
         if (mark(x, sug)) snprintf(final_result, sizeof final_result, "not run (the step marker could not be written)");

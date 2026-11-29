@@ -250,6 +250,13 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
   burner launch-options NAME
         prints the launch line for a game (burner profile apply NAME --until-exit --yes -- %command%);
         never edits Steam's or a launcher's files
+  burner profile list | show NAME | save NAME ... | import-result RUN | apply NAME [...] | rename | tier | delete
+                 | save-for-lact NAME | import-tux-burner        (burner profile --help names every option)
+        named sets of values for one card; only apply changes the card (the same warnings as burner apply;
+        --until-exit -- COMMAND holds it while a game runs)
+  burner startup status | on NAME [--yes] | off | run
+        the start-up profile: ONE checked profile SRS's GPU service applies again after each start of the PC
+        (after you log in); off by default. burner startup off turns it off
   burner expert [status | on | off]   /   burner expert clock-limits [--json]
   burner expert power-details [--json] [--pci ADDR]
         the expert GPU pages, read only (off until "burner expert on": the agreement again, I ACCEPT): the
@@ -829,7 +836,8 @@ window of yours holds one on the card, `apply` and `restore` are refused with th
 
 **Exit codes:** 0 done (or nothing to change); 1 the service refused or the change failed; 2 nothing was sent (a
 wrong option, no agreement, no terminal and no `--yes` / `--confirm`, cancelled, no GPU service, or the service
-would refuse the change: SRS checks first).
+would refuse the change: SRS checks first - and when that check cannot be made, because the card cannot be read
+again, nothing is sent either).
 
 **The refusals, in plain words** (the service's code in brackets): another value in the card's table is outside
 SRS's limits, usually LACT's undervolt below the floor - set that value inside the limits in the same change, or go
@@ -873,7 +881,7 @@ never above SRS's limit; the note then says the driver rounded it.
 
 | Command | What it does |
 |---|---|
-| `burner restore start` | **Go back to how it was**: the values the card had right before SRS's first change since the PC started (kept by SRS's GPU service; on an NVIDIA card the offsets, the power limit and SRS's clock lock - removed when there was none), with the same warnings and confirmations as `apply` (on an AMD card a power limit above factory is typed again). On an NVIDIA card a start power limit above factory (another program's) is not written back, because SRS never sets one above factory there; SRS says so and puts the rest back. The removal of SRS's clock lock is sent even when the other values were refused. On an NVIDIA card every step is tried and none is undone. Every noted value is sent, also one the card's file already shows (only an unchanged power limit is left out); before SRS's first change there is nothing to go back to (exit 0, it says so). A value outside SRS's limits - such as LACT's -121 mV below the -110 mV floor - is not written back; SRS says so and puts the others back |
+| `burner restore start` | **Go back to how it was**: the values the card had right before SRS's first change since the PC started (kept by SRS's GPU service; on an NVIDIA card the offsets, the power limit and SRS's clock lock - removed when there was none), with the same warnings and confirmations as `apply` (on an AMD card a power limit above factory is typed again). On an NVIDIA card a start power limit above factory (another program's) is not written back, because SRS never sets one above factory there; SRS says so and puts the rest back. The removal of SRS's clock lock is sent even when the other values were refused. On an NVIDIA card every step is tried and none is undone. Every noted value is sent, also one the card's file already shows (only an unchanged power limit is left out); before SRS's first change there is nothing to go back to (exit 0, it says so). A value outside SRS's limits - such as LACT's -121 mV below the -110 mV floor - is not written back; SRS says so and puts the others back, and then ends with **exit 1** and *Not fully back* (the card is not on how it was; the same for the NVIDIA start power limit above factory) |
 | `burner restore stock` (or `factory`) | **Go back to factory settings**: the driver's own reset, then the factory power limit (a short question; `--yes` skips it). NVIDIA (untested): NVML's resets one step at a time - the clock lock and a memory clock lock removed, both offsets 0, the default power limit (NVML's exact number); every step is tried and none is undone (*... did not fully work: ... Nothing is undone (each step that worked moves the card back)*). A lock that NVML cannot reset on this card is *nothing to remove* (a note), unless SRS set one. GreenWithEnvy or nvidia-settings running does not stop it |
 | `burner restore lact` | **Go back to LACT's settings**: only while LACT runs. SRS runs LACT's own command as you, `lact cli profile set -- NAME` (NAME = the profile LACT's file names as in force; with none named, SRS refuses and runs nothing - it never guesses a name), from `/usr/bin` or `/usr/local/bin`. SRS never edits LACT's file and never restarts its service |
 
@@ -1040,7 +1048,7 @@ are removed at a search's start. The run record is written when the session open
 | `--plan` | Show the values and limits; change nothing (no file or folder is made; it also works while a search runs) |
 | `--yes` | No last question (the warning is still printed); without a terminal it is required |
 | `--events` | One JSON line per event on standard output (the window's event stream; see below). The warning is printed on standard error |
-| `stop` | Ask the running search to stop (SIGTERM): it ends its step at once; its session puts the start values back (the service waits for quiet first after a reset). Only a search that holds the lock is asked; the lock file's process id is cleared when a search ends, so an old id is never signalled |
+| `stop` | Ask the running search to stop (SIGTERM): it ends its step at once; its session puts the start values back (the service waits for quiet first after a reset). Only a search that holds the lock is asked; the lock file's process id is cleared when a search ends, so an old id is never signalled. `stop` takes nothing after it: `stop --help` prints the help and stops nothing, any other word is a wrong option (exit 2, nothing stopped) |
 | `forget-crash` | Forget a step that never finished (it warns: that value was not proven safe). It takes the search lock first: while a search runs it removes nothing (exit 1). Exit 2 when you kept a step (did not forget it) |
 
 Exit codes: **0** a suggestion was found (checked or not) and the card reads its start values again, **1** the search
@@ -1517,7 +1525,10 @@ start`). If this program is killed meanwhile, SRS's GPU service puts that back b
 service, a refusal) it runs on the card's present values, the reason is printed on standard error, and a session that
 was begun is ended at once. Everything this line prints goes to standard error, never to COMMAND's standard output.
 SIGINT, SIGTERM and SIGHUP sent to this program alone are passed on to COMMAND once; one the terminal sends to both
-(Ctrl-C) is not sent a second time.
+(Ctrl-C) is not sent a second time. Everything after `--` belongs to COMMAND: a game's own `-h 1080` or `--help` is
+passed to it and never read as SRS's `--help` (3.0 RTM review). The heartbeat goes to the service every 5 s whatever an
+earlier status answer said: one slow status answer while the game loads no longer stops it (before, the service then
+gave the session up and put the start values back in the middle of the game).
 
 Cases to know: a launcher that starts the real game and exits at once ends the session at once (the card goes back
 while the real game runs - put the line in front of the game's own program); a second game while the first runs is
@@ -1525,7 +1536,11 @@ while the real game runs - put the line in front of the game's own program); a s
 card's values from before; after COMMAND ends this program can wait up to the quiet wait plus 60 s for the outcome,
 so Steam may show the game as running a little longer; if SRS's GPU service is gone while COMMAND runs, the card may
 still run the profile - when the service runs again within 10 minutes it puts the card back after its quiet wait,
-later it does not (check `burner status`, use `burner restore start`). `--confirm` and `--override-lact` are refused
+later it does not (check `burner status`, use `burner restore start`). When the service **answers** that putting the
+card back failed, the line says `putting the card back FAILED (CODE): ...` with the service's own words and the way
+back (`burner restore start` or `burner restore stock`): the service does not try again then. The same is said when
+the profile was not applied but its session had begun (its end is reported too; the program is not kept waiting for
+an outcome then). `--confirm` and `--override-lact` are refused
 with `--until-exit` (a launch line is for a profile inside the rated limits, with LACT not running); a command after
 `--` without `--until-exit` is refused. Exit code: COMMAND's own (128 + N when signal N ended it, 127 when it could
 not be started); 2 for a wrong option (then COMMAND is not started). **Not yet tried with a real Steam** (only run
@@ -2191,7 +2206,7 @@ question before a run says how much it fills and that the desktop can stutter. T
 | 11 | FAIL: wrong results were found (with `--load vram`: wrong values read back from video memory). Wrong results always win (3.0): also when another device (`--device all`) or the same one ended the run first, for example at the temperature limit | `fail` |
 | 12 | Could not start: no device, the back end is not installed, `--pci` names no device of that back end, the GPU could not be opened | `not-started` |
 | 13 | Ended early: the GPU did not answer in time, the device was lost, or the GPU runtime reported an error. With `--load vram` also: the run was too short to read every part of the fill back and do the closing check (`"end":"incomplete"`, no verdict), or its bandwidth probe could not be prepared | `ended-early` |
-| 14 | A GPU reset or ring timeout appeared in the kernel log during the run (`--watch-kernel`), even if the numbers were right | `fail` |
+| 14 | A GPU reset or ring timeout appeared in the kernel log during the run (`--watch-kernel`), even if the numbers were right (a `parser-error` line alone does not count) | `fail` |
 | 15 | Ended early for temperature safety, **not** a verdict about stability. Two cases: the temperature limit was reached (a cooling limit), or (3.0) a temperature sensor that could be read stopped answering 4 times in a row, so the limit could no longer work - the GPU was not reported too hot; `reason` then begins "a temperature sensor stopped answering". The JSON `end` is `temperature-limit` in both | `ended-early` |
 | 2 | A wrong option (also `--json` without `--yes`); no JSON is printed | |
 
@@ -2229,7 +2244,7 @@ The result object (one line; shown wrapped here, with example values):
 | `devices` | The same per device (`--device all`); `state` is `done`, `stopped`, `failed`, `ended-early` or `not-started` |
 | `kernel_watch` | `off` (not asked for), `on`, or `unreadable` with a `kernel_watch_note` saying why. **`unreadable` = not watched**: the exit code and `result` then come from the test's own numbers alone, exactly as without `--watch-kernel`. A program that needs the watch must check for `"kernel_watch":"on"`, not only for exit 0 |
 | `kernel_events` | With `--watch-kernel`: what the kernel log said about **this** card during the run. `kind` is `ring-timeout`, `gpu-reset`, `gpu-reset-done`, `device-lost`, `parser-error`, `nvidia-xid` or `gpu-hang`; `t_s` = seconds after the watch began; `process` = the program the driver blamed, when it said |
-| `kernel_events_other_cards` | Events about another graphics card (not counted) |
+| `kernel_events_other_cards` | How many kernel-log lines were about another graphics card (each line of a reset counts; they do not fail this run) |
 | `kernel_other` | Driver error lines seen that SRS does not know as a reset (shown, not counted) |
 
 A `--json-live` line: `{"event":"sample","t_s":12.5,"planned_seconds":60,"iterations":3620,"errors":0,
@@ -2243,7 +2258,10 @@ the test runs **and for 5 seconds after the load ends**, because the moment the 
 for hangs. It knows these lines: amdgpu's `ring ... timeout`, `GPU reset begin` / `succeeded`, `MODE1 reset`,
 `VRAM is lost`, `device lost from bus`, `Failed to initialize parser`; NVIDIA's `NVRM: Xid` reports; and, best
 effort, i915's `GPU HANG` / `Resetting` and xe's `Engine reset`. A line that names another card's PCI address
-is not counted. A line that names no card (older kernels) cannot be ruled out and is counted. Each card's lines
+is not counted. A line that names no card (older kernels) cannot be ruled out and is counted. **`Failed to
+initialize parser` is listed (`parser-error`) but does not fail the run (3.0 RTM review):** it is a program that
+keeps using the GPU context an *earlier* reset took away (amdgpu writes it at every try, with no card address), not
+a reset of this run - a program left open after a reset no longer fails every later run (and every step of a search). Each card's lines
 are counted without a cap (3.0), so a flood of another card's lines cannot hide this card's. SRS keeps only the
 newest lines; when all of this card's lines were pushed out by newer ones, the reason still names this card's first
 line (kept apart) and how many there were: "... - N kernel-log lines for this card (older lines no longer kept)".
@@ -2778,5 +2796,5 @@ Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DD
 | `SRS_TEST_RUNENV_ROOT` | Test switch (the virtual machine / sandbox notice): a made-up `/` from which SRS reads `/proc/cpuinfo`, the DMI names, `/.flatpak-info`, the snap's `meta/snap.yaml`, a file `cpuid-hv` (the hypervisor's CPUID signature), `environ` (instead of the real environment) and `exe` (instead of `/proc/self/exe`). **Works only together with `SRS_TESTING=1`**; without it the switch is ignored, so a stray value in somebody's environment never makes SRS report a made-up machine (for tests: `tests/runenv-test.sh`, `tests/burner-try-test.sh`) |
 | `SRS_TEST_VRAM_WRONG=N` | Tests only (3.0): GPU Burnin's VRAM pattern load puts N (1 to 16) known wrong values (the inverse of the pattern there) into one part of the filled memory, once - the run must count exactly N and stop. With `SRS_TEST_VRAM_WRONG_PART=K` into part K (default: the part checked next), `SRS_TEST_VRAM_WRONG_WORD=W` from word W of that part (default 13; the others 1024 words apart), `SRS_TEST_VRAM_WRONG_PASS=P` once the part was read back P times (default: before its next read-back), or `closing` (just before the closing check). Honoured only with `SRS_TESTING=1` and on a software renderer (lavapipe), never on a GPU |
 | `SRS_TEST_VRAM_PART_KB=K` | Tests only (3.0): GPU Burnin's VRAM pattern load cuts its fill into parts of K KiB (a multiple of 16, at least 16), so a small fill has several parts. Honoured only with `SRS_TESTING=1` and on a software renderer (lavapipe), never on a GPU |
-| `SRS_TEST_KMSG`, `SRS_TEST_KWATCH_TAIL_S` | `gpu-burn --watch-kernel`: read this text file instead of `/dev/kmsg`, and watch this many seconds after the load instead of 5 (for tests) |
+| `SRS_TEST_KMSG`, `SRS_TEST_KWATCH_TAIL_S` | `gpu-burn --watch-kernel`: read this text file instead of `/dev/kmsg`, and watch this many seconds after the load instead of 5 (for tests). **Both work only together with `SRS_TESTING=1`** (`SRS_TEST_KWATCH_TAIL_S` since the 3.0 RTM review: a search's step test inherits the environment, and a stray value changed every step's watch) |
 | `SUDO_USER`, `PKEXEC_UID` | Used to find whose root-data cache to use when run as root |

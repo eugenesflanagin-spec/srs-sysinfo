@@ -804,6 +804,7 @@ int bs_event_parse(const char *line, bs_event *e)
     tj_text(tj_key(line, "ending"), e->ending, sizeof e->ending);
     tj_text(tj_key(line, "card_session"), e->card_session, sizeof e->card_session);
     e->ok = tj_true(tj_key(line, "ok"));
+    e->skipped = tj_true(tj_key(line, "skipped"));
     e->service_gone = tj_true(tj_key(line, "service_gone"));
     if (tj_num(tj_key(line, "partial_suggestion"), &e->partial)) e->have_partial = 1; else e->partial = BS_NONE;
     tj_text(tj_key(line, "kind"), e->search, sizeof e->search);

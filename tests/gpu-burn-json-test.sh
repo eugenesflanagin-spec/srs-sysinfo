@@ -222,13 +222,20 @@ FIX=$SRC/tests/kmsg_fixtures
 KW=(SRS_TESTING=1 SRS_TEST_KWATCH_TAIL_S=0.3)
 sed "s/0000:03:00\\.0/$SPCI/g" "$FIX/amdgpu-ring-timeout.txt" >"$TMP/kmsg.mine"
 run hk-other "${KW[@]}" SRS_TEST_KMSG=$FIX/amdgpu-ring-timeout.txt -- --backend hip --seconds 1 --yes --json --watch-kernel
-want 0 "a reset of ANOTHER card (0000:03:00.0) does not fail this run" 'd["exit"] == 0 and d["kernel_events"] == [] and d["kernel_events_other_cards"] == 4 and d["pci"] == "'$SPCI'"'
+# (kernel_events_other_cards counts the other card's LINES since the 3.0 triple check - every line of a reset counts, so a
+# quiet wait follows the last one: the fixture's seven lines; this test still expected the four events, fixed in the RTM review)
+want 0 "a reset of ANOTHER card (0000:03:00.0) does not fail this run" 'd["exit"] == 0 and d["kernel_events"] == [] and d["kernel_events_other_cards"] == 7 and d["pci"] == "'$SPCI'"'
 run hk-mine "${KW[@]}" SRS_TEST_KMSG=$TMP/kmsg.mine -- --backend hip --seconds 1 --yes --json --watch-kernel
 want 14 "the same lines for THIS card: exit 14" 'd["exit"] == 14 and len(d["kernel_events"]) == 4 and d["kernel_events_other_cards"] == 0'
 run hk-xid "${KW[@]}" SRS_TEST_KMSG=$FIX/nvidia-xid.txt -- --backend hip --seconds 1 --yes --json --watch-kernel
 want 0 "an NVIDIA Xid of another card does not fail this run" 'd["exit"] == 0 and d["kernel_events_other_cards"] == 1'
 run hk-old "${KW[@]}" SRS_TEST_KMSG=$FIX/old-format.txt -- --backend hip --seconds 1 --yes --json --watch-kernel
 want 14 "a ring timeout that names no card cannot be ruled out: exit 14" 'd["exit"] == 14 and d["kernel_events"][0]["kind"] == "ring-timeout" and d["kernel_events_other_cards"] == 2'
+# RTM review M27: a program's lost GPU context from an EARLIER reset ("Failed to initialize parser", no card address) is
+# listed, but it is no reset of this run: exit 0
+grep "Failed to initialize parser" "$FIX/amdgpu-ring-timeout.txt" >"$TMP/kmsg.parser"; grep "Failed to initialize parser" "$FIX/amdgpu-ring-timeout.txt" >>"$TMP/kmsg.parser"
+run hk-parser "${KW[@]}" SRS_TEST_KMSG=$TMP/kmsg.parser -- --backend hip --seconds 1 --yes --json --watch-kernel
+want 0 "two parser lines and no reset: exit 0, the lines are listed (parser-error)" 'd["exit"] == 0 and d["result"] == "pass" and [e["kind"] for e in d["kernel_events"]] == ["parser-error", "parser-error"]'
 run hk-wrong "${KW[@]}" STUB_CMP_WRONG_AFTER=6 SRS_TEST_KMSG=$TMP/kmsg.mine -- --backend hip --seconds 1 --yes --json --watch-kernel
 want 11 "wrong results AND a reset: exit 11 stays, the kernel events are listed" 'd["exit"] == 11 and d["errors"] > 0 and len(d["kernel_events"]) == 4'
 run hk-err "${KW[@]}" STUB_LAUNCH_ERR_AFTER=40 SRS_TEST_KMSG=$TMP/kmsg.mine -- --backend hip --seconds 5 --yes --json --watch-kernel

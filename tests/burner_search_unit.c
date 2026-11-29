@@ -298,6 +298,8 @@ int main(void)
               !e.have_suggestion && e.have_partial && e.partial == -30, "search_end after Stop: a partial suggestion, never the suggestion");
         CHECK(bs_event_parse("{\"event\":\"step_back\",\"t_s\":9,\"run\":\"u1\",\"value\":-50,\"ok\":false,\"detail\":\"busy\"}", &e) && e.kind == BSE_BACK && !e.ok &&
               !strcmp(e.detail, "busy"), "step_back that failed: ok false and why");
+        CHECK(bs_event_parse("{\"event\":\"step_back\",\"t_s\":9,\"run\":\"u1\",\"value\":-40,\"ok\":false,\"skipped\":true,\"detail\":\"x\"}", &e) && e.kind == BSE_BACK && !e.ok &&
+              e.skipped, "step_back left out on purpose (RTM review L85): skipped true");
         CHECK(!bs_event_parse("{\"event\":\"nonsense\"}", &e) && !bs_event_parse("{\"event\":\"sample\"", &e) && !bs_event_parse("[1,2]", &e) && !bs_event_parse("", &e),
               "unknown, broken or empty lines are not events");
         CHECK(bs_record_parse("{\"format\":\"srs-burner-run\",\"run\":\"u1\",\"kind\":\"undervolt\",\"started\":\"2026-11-25T10:00:00\",\"card\":{\"pci\":\"0000:03:00.0\"},"
@@ -396,6 +398,45 @@ int main(void)
             kd = kw_classify("NVRM: Xid (PCI:0000:01:00): 79, GPU has fallen off the bus", pci, sizeof pci, det, sizeof det);
             CHECK(kd && !strcmp(pci, "0000:01:00"), "kw_classify: NVIDIA's address without a function number still works");
         }
+        /* RTM review M27: "Failed to initialize parser" (a program that keeps using the GPU context an earlier reset took
+           away; no card address) is shown, but it is no reset: kw_count_card_resets leaves it out */
+        if ((f = fopen(path, "w"))) {
+            for (i = 0; i < 4; i++) fprintf(f, "3,%d,1,-;[drm:amdgpu_cs_ioctl [amdgpu]] *ERROR* Failed to initialize parser -125!\n", 50 + i);
+            fclose(f);
+        }
+        k = kw_open(why, sizeof why);
+        if (k) {
+            const kw_event *ev;
+            int ne;
+            kw_poll(k);
+            ne = kw_events(k, &ev);
+            CHECK(ne == 4 && !strcmp(ev[0].kind, "parser-error") && kw_count_card(k, "0000:03:00.0") == 4, "four parser lines: kept and counted as lines (shown)");
+            CHECK(kw_count_card_resets(k, "0000:03:00.0") == 0 && kw_count_card_resets(k, NULL) == 0, "... but not one of them is a reset (the verdicts count 0)");
+            kw_close(k);
+        } else CHECK(0, "the parser log opens");
+        if ((f = fopen(path, "a"))) {   /* a real reset after them: counted (also its parser line that follows it) */
+            fprintf(f, "3,60,1,-;amdgpu 0000:03:00.0: [drm] *ERROR* ring gfx_0.0.0 timeout, signaled seq=1, emitted seq=3\n");
+            fprintf(f, "3,61,1,-;[drm:amdgpu_cs_ioctl [amdgpu]] *ERROR* Failed to initialize parser -125!\n");
+            fprintf(f, "3,62,1,-;amdgpu 0000:0c:00.0: [drm] *ERROR* ring sdma0 timeout, signaled seq=1, emitted seq=3\n");
+            fclose(f);
+        }
+        k = kw_open(why, sizeof why);
+        if (k) {
+            kw_poll(k);
+            CHECK(kw_count_card_resets(k, "0000:03:00.0") == 1 && kw_count_card(k, "0000:03:00.0") == 6,
+                  "a ring timeout after them: 1 reset line of this card (6 lines in all: the parser lines are shown)");
+            CHECK(kw_count_card_resets(k, "0000:0c:00.0") == 1 && kw_count_card_resets(k, "") == 2, "another card's ring timeout is that card's; every card: 2");
+            kw_close(k);
+        } else CHECK(0, "the parser log opens again");
+        /* RTM review L84: the tail after the load is the test's only in a test (SRS_TESTING=1) */
+        setenv("SRS_TEST_KWATCH_TAIL_S", "0.3", 1);
+        CHECK(kw_tail_s() > 0.29 && kw_tail_s() < 0.31, "SRS_TESTING=1: the test's tail (0.3 s)");
+        unsetenv("SRS_TESTING");
+        CHECK(kw_tail_s() == 5.0, "without SRS_TESTING=1 the test switch does nothing: 5 s");
+        setenv("SRS_TESTING", "1", 1);
+        setenv("SRS_TEST_KWATCH_TAIL_S", "x", 1);
+        CHECK(kw_tail_s() == 5.0, "a tail that is no number: 5 s");
+        unsetenv("SRS_TEST_KWATCH_TAIL_S");
         unlink(path);
         rmdir(dir);
         unsetenv("SRS_TEST_KMSG");

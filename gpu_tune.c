@@ -953,7 +953,8 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
         if (g->nv_r_mem[0] != GTN_NONE) { range(b, sizeof b, g->nv_r_mem, "MHz", 1); so_kv(o, "  NVML Range, Memory Clock Offset", C_VALUE, b); }
         if (g->nv_clk[0] != GTN_NONE) { range(b, sizeof b, g->nv_clk, "MHz", 0); so_kv(o, "  Supported Core Clocks (lock)", C_VALUE, b); }
         if (g->cap_min_w != GTN_NONE && g->cap_max_w != GTN_NONE)
-            so_kvf(o, "  NVML Range, Power Limit", C_VALUE, "%d .. %d W (factory setting %d W)", g->cap_min_w, g->cap_max_w, g->cap_default_w);
+            so_kvf(o, "  NVML Range, Power Limit", C_VALUE, g->cap_default_w != GTN_NONE ? "%d .. %d W (factory setting %d W)" : "%d .. %d W (factory setting not reported)",
+                   g->cap_min_w, g->cap_max_w, g->cap_default_w);
         so_par(o);
     }
     if (g->od == 1) {
@@ -1519,7 +1520,12 @@ int gtune_plan(FILE *f, int json, const char *pci, const bp_want *w, int wake)
         if (w->has_mclk) { plan_val(b1, sizeof b1, w->mclk_max_mhz, "MHz", 0); plan_val(b2, sizeof b2, g->mclk_max_mhz, "MHz", 0); so_kvf(&o, "Memory Clock", C_VALUE, "%s (now %s)", b1, b2); }
         if (w->has_sclk) { plan_val(b1, sizeof b1, w->sclk_off_mhz, "MHz", 1); plan_val(b2, sizeof b2, g->sclk_off_mhz, "MHz", 1); so_kvf(&o, "Core Clock Offset", C_VALUE, "%s (now %s)", b1, b2); }
         if (w->has_vo) { plan_val(b1, sizeof b1, w->vo_mv, "mV", 1); plan_val(b2, sizeof b2, g->vo_mv, "mV", 1); so_kvf(&o, "Voltage Offset", C_VALUE, "%s (now %s)", b1, b2); }
-        if (w->has_power) { plan_val(b1, sizeof b1, w->power_w, "W", 0); plan_val(b2, sizeof b2, g->cap_w, "W", 0); so_kvf(&o, "Power Limit", C_VALUE, "%s (now %s, factory %d W)", b1, b2, g->cap_default_w); }
+        if (w->has_power) {   /* (RTM review L35: a factory limit the card does not report is said so, never -2147483648 W) */
+            char b3[40];
+            plan_val(b1, sizeof b1, w->power_w, "W", 0); plan_val(b2, sizeof b2, g->cap_w, "W", 0);
+            if (g->cap_default_w != BC_NONE) snprintf(b3, sizeof b3, "%d W", g->cap_default_w); else snprintf(b3, sizeof b3, "not reported");
+            so_kvf(&o, "Power Limit", C_VALUE, "%s (now %s, factory %s)", b1, b2, b3);
+        }
         so_par(&o);
         if (rc) {
             so_t(&o, C_ORANGE, "The service would REFUSE this:");
@@ -1589,7 +1595,6 @@ static const char *key_line(const char *k, const char *key)
     while (*e == ' ' || *e == '\t') e++;
     return *e == '=' ? e + 1 : NULL;
 }
-static const char *agree_line(const char *k) { return key_line(k, AGREE_KEY); }
 
 /* "<version>, <date>" or "<version>": the version (digits only, then blanks and a comma or the end), else 0 (3.0 phase 12
    triple check: "01x, z" is no version) */
@@ -1610,15 +1615,17 @@ static int ver_strict(const char *val, char *date, size_t n)
     return v > 0 ? (int)v : 0;
 }
 
-/* "KEY = <version>, <date>" of [SRSDEF]: the version (0 = none), date the date */
+/* "KEY = <version>, <date>" of [SRSDEF]: the version (0 = none), date the date. Whole lines of any length (RTM review
+   L37: a line read in 1023-byte pieces had a tail that was looked at as a line of its own) */
 static int ver_get(const char *key, char *date, size_t n)
 {
-    char path[1100], l[1024];
+    char path[1100], *l = NULL;
+    size_t cap = 0;
     FILE *f;
     int in = 0, v = 0;
     if (date && n) date[0] = 0;
     if (!(f = fopen(ini_path(path, sizeof path), "r"))) return 0;
-    while (fgets(l, sizeof l, f)) {
+    while (getline(&l, &cap, f) >= 0) {
         char *k = l;
         const char *val;
         l[strcspn(l, "\r\n")] = 0;
@@ -1630,44 +1637,32 @@ static int ver_get(const char *key, char *date, size_t n)
             if (date && n) snprintf(date, n, "%s", v ? d : "");
         }
     }
+    free(l);
     fclose(f);
     return v;
 }
 
+/* "GPU Tuning Agreement = <version>, <date>": read as strictly as the expert key (RTM review L36: "1x, z" or "1.9" counted
+   as version 1 = accepted) */
 int gtune_agreement_get(char *date, size_t n)
 {
-    char path[1100], l[1024];
-    FILE *f;
-    int in = 0, v = 0;
-    if (date && n) date[0] = 0;
-    if (!(f = fopen(ini_path(path, sizeof path), "r"))) return 0;
-    while (fgets(l, sizeof l, f)) {
-        char *k = l;
-        const char *val;
-        l[strcspn(l, "\r\n")] = 0;
-        while (*k == ' ' || *k == '\t') k++;
-        if (*k == '[') { in = !strncmp(k, "[SRSDEF]", 8); continue; }
-        if (in && (val = agree_line(k))) {   /* "1, 2026-11-25" */
-            char d[40] = "";
-            int ver = 0;
-            if (sscanf(val, " %d , %39s", &ver, d) >= 1 && ver > 0) {
-                v = ver;
-                if (date && n) snprintf(date, n, "%s", d);
-            } else v = 0;
-        }
-    }
-    fclose(f);
+    int v = ver_get(AGREE_KEY, date, n);
+    if (v != BURNER_AGREEMENT_VERSION && date && n) date[0] = 0;
     return v == BURNER_AGREEMENT_VERSION ? v : 0;   /* an older text counts as not accepted */
 }
 
-/* rewrite SRSDEF.ini with the key set to value (NULL = removed); every other line kept as it is */
+/* rewrite SRSDEF.ini with the key set to value (NULL = removed); every other line kept as it is. RTM review L37: whole
+   lines of any length are copied as they are (no newline put into a long one, no key test on its tail), and the file is
+   replaced only when every read and write worked - else the old file stays and -1 */
 static int ini_write(const char *key, const char *value);
 static int agree_write(const char *value) { return ini_write(AGREE_KEY, value); }
 static int ini_write(const char *key, const char *value)
 {
-    char path[1100], tmp[1200], dir[1100], l[1024], *sl;
+    char path[1100], tmp[1200], dir[1100], *l = NULL, *sl;
+    size_t cap = 0;
+    ssize_t len;
     FILE *f, *o;
-    int in = 0, done = 0, seen = 0, fd;
+    int in = 0, done = 0, seen = 0, fd, bad = 0;
     ini_path(path, sizeof path);
     {   /* 3.0 phase 12 triple check: a settings file that is a symbolic link (or not a plain file) is never replaced */
         struct stat ls;
@@ -1688,7 +1683,7 @@ static int ini_write(const char *key, const char *value)
     if ((fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644)) < 0) return -1;
     if (!(o = fdopen(fd, "w"))) { close(fd); unlink(tmp); return -1; }
     if ((f = fopen(path, "r"))) {
-        while (fgets(l, sizeof l, f)) {
+        while ((len = getline(&l, &cap, f)) >= 0) {
             char *k = l;
             while (*k == ' ' || *k == '\t') k++;
             if (*k == '[') {
@@ -1700,16 +1695,19 @@ static int ini_write(const char *key, const char *value)
                 done = 1;
                 continue;
             }
-            fputs(l, o);
-            if (l[0] && l[strlen(l) - 1] != '\n') fputc('\n', o);
+            if (len > 0 && fwrite(l, 1, (size_t)len, o) != (size_t)len) bad = 1;
+            if (len > 0 && l[len - 1] != '\n') fputc('\n', o);   /* the last line without its newline */
         }
+        if (ferror(f)) bad = 1;
         fclose(f);
-    }
+    } else if (errno != ENOENT) bad = 1;   /* a file that is there but cannot be read is never replaced */
+    free(l);
     if (!done && value) {
         if (!seen) fprintf(o, "[SRSDEF]\n");
         fprintf(o, "%s=%s\n", key, value);
     }
-    if (fclose(o) || rename(tmp, path)) { unlink(tmp); return -1; }
+    if (fflush(o) || ferror(o)) bad = 1;
+    if (fclose(o) || bad || rename(tmp, path)) { unlink(tmp); return -1; }
     return 0;
 }
 
@@ -2289,11 +2287,16 @@ int gtune_events(FILE *f, int json, const char *pci)
 }
 
 /* ------------------------------------------------------------------ the window's tuning session (3.0 phase 5) */
-static int sess_ask(const gtune_status *st, gtune_session *s, const char *req, int wait_ms, char **line)
+/* need_running: only begin asks for a status snapshot that found the service running (a service of another protocol, or
+   one that refuses this user, never gets a session). A heartbeat and an end go to the socket whatever the snapshot says
+   (RTM review M5: a snapshot taken during one slow status answer, or in the half minute after one, stopped every
+   heartbeat, and the service then gave the session up and put the start values back in the middle of a game);
+   bd_send itself says when nothing answers */
+static int sess_ask(const gtune_status *st, gtune_session *s, const char *req, int wait_ms, char **line, int need_running)
 {
     int rc;
     *line = NULL;
-    if (st->svc.state != GSD_RUNNING || !st->svc.socket[0]) {
+    if ((need_running && st->svc.state != GSD_RUNNING) || !st->svc.socket[0]) {
         snprintf(s->code, sizeof s->code, "no-service");
         snprintf(s->msg, sizeof s->msg, "SRS's GPU service is not running");
         return 2;
@@ -2327,7 +2330,7 @@ int gtune_session_begin(const gtune_status *st, int idx, gtune_session *s, int o
              "\"subsystem_vendor_id\":\"0x%04x\",\"subsystem_device_id\":\"0x%04x\"%s%s}\n", g->pci, g->vendor_id & 0xffff, g->device_id & 0xffff,
              g->sub_vendor & 0xffff, g->sub_device & 0xffff, override_lact ? ",\"override_lact\":true" : "",
              accept_no_return ? ",\"accept_no_return\":true" : "");
-    if ((rc = sess_ask(st, s, req, BD_WRITE_WAIT_MS, &line))) return rc;
+    if ((rc = sess_ask(st, s, req, BD_WRITE_WAIT_MS, &line, 1))) return rc;
     js_text(js_key(js_key(line, "result"), "session"), s->token, sizeof s->token);
     js_text(js_key(js_key(line, "result"), "id"), s->sid, sizeof s->sid);   /* the public id (an older service: none) */
     if (strspn(s->sid, "0123456789abcdef") != strlen(s->sid)) s->sid[0] = 0;
@@ -2358,7 +2361,7 @@ int gtune_session_heartbeat(const gtune_status *st, gtune_session *s)
     s->answered = 0;
     if (!s->open) return 1;
     snprintf(req, sizeof req, "{\"method\":\"tuning_session_heartbeat\",\"session\":\"%s\"}\n", s->token);
-    rc = sess_ask(st, s, req, BD_WAIT_MS * 3, &line);
+    rc = sess_ask(st, s, req, BD_WAIT_MS * 3, &line, 0);
     if (!rc && line) {   /* answered: the session is open (its state word, when the service gives one, says so too) */
         char state[16] = "";
         js_text(js_key(js_key(line, "result"), "state"), state, sizeof state);
@@ -2375,7 +2378,7 @@ int gtune_session_end(const gtune_status *st, gtune_session *s, int restore_star
     int rc;
     if (!s->open) return 0;
     snprintf(req, sizeof req, "{\"method\":\"tuning_session_end\",\"session\":\"%s\",\"restore\":\"%s\"}\n", s->token, restore_start ? "start" : "keep");
-    rc = sess_ask(st, s, req, restore_start ? BD_WRITE_WAIT_MS : BD_WAIT_MS * 3, &line);
+    rc = sess_ask(st, s, req, restore_start ? BD_WRITE_WAIT_MS : BD_WAIT_MS * 3, &line, 0);
     s->pending = 0;
     if (!rc && line && js_true(js_key(js_key(line, "result"), "pending"))) {   /* the service returns by itself after its quiet wait */
         s->pending = 1;
@@ -2660,7 +2663,10 @@ int gtune_fan_read(const gtune_status *st, int idx, gtune_fan *f)
     f->lact_enabled = bc_lact_enabled(t_root());
     f->cc_running = bc_coolercontrol_running(t_root());
     f->cc_enabled = bc_coolercontrol_enabled(t_root());
-    if (g->asleep) { f->asleep = 1; return 0; }   /* never woken for this */
+    /* never woken for this. RTM review L42: the snapshot g may be old (the page's last refresh, a read before a change that
+       waited, a read before the "Type yes" prompt), so the card's runtime state is looked at again right before the fan
+       files are opened, as the expert pages do (3.0 phase 12) */
+    if (g->asleep || bc_card_asleep(t_root(), g->card)) { f->asleep = 1; return 0; }
     {
         static const struct { const char *file, *head, *key; int which; } F[] = {
             { "fan_curve", NULL, NULL, 0 },
@@ -2714,7 +2720,7 @@ int gtune_fan_can(const gtune_status *st, int idx, const gtune_fan *f, char *why
     if (n) why[0] = 0;
     if (idx < 0 || idx >= st->ngpu) { snprintf(why, n, "no graphics card"); return 0; }
     if (strcmp(st->gpu[idx].vendor, "amd")) { snprintf(why, n, "SRS changes the fan of AMD cards only"); return 0; }
-    if (st->gpu[idx].asleep) { snprintf(why, n, "the card is powered down (asleep); SRS never wakes it for a change"); return 0; }
+    if (st->gpu[idx].asleep || (f && f->asleep)) { snprintf(why, n, "the card is powered down (asleep); SRS never wakes it for a change"); return 0; }
     if (f->curve_state != 1) {
         snprintf(why, n, f->curve_state < 0 ? "the card's fan curve file cannot be read as amdgpu prints it" :
                  "this card's driver offers no OverDrive fan curve (amdgpu on RDNA 3 and RDNA 4 cards has one)");
