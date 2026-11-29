@@ -139,15 +139,19 @@ void be_vrm_render(srs_out *o, const be_vrm *v)
     if (v->board_vendor[0] || v->board_name[0]) snprintf(b, sizeof b, "%s %s", v->board_vendor, v->board_name);
     else snprintf(b, sizeof b, "not shown (no DMI board data)");
     so_kv(o, "Board", C_VALUE, b);
-    if (!v->nsens) so_kv(o, "VRM sensors", C_GRAY, "none of this PC's sensors is labelled VRM (on many boards they need an extra "
-                                                   "driver, such as asus-ec-sensors on many ASUS boards)");
+    for (i = k = 0; i < v->nsens; i++) if (!v->s[i].elsewhere) k++;   /* the board's own (RTM review L45: not another device's) */
+    if (!k) so_kv(o, "VRM sensors", C_GRAY, v->nsens ? "none of the motherboard's sensors is labelled VRM (on many boards they need an extra driver, "
+                                                      "such as asus-ec-sensors on many ASUS boards); another device's are below" :
+                                           "none of this PC's sensors is labelled VRM (on many boards they need an extra "
+                                           "driver, such as asus-ec-sensors on many ASUS boards)");
     if (v->nskip) {   /* on an I2C bus or on a graphics card: nothing of them was read */
         size_t l = 0;
         b[0] = 0;
         for (i = 0; i < v->nskip && l < sizeof b - 120; i++) {
             const be_skip *k2 = &v->skip[i];
             l += (size_t)snprintf(b + l, sizeof b - l, "%s%s (%s, %s%s)", i ? ", " : "", k2->driver[0] ? k2->driver : "a chip", k2->hwmon,
-                                  k2->why == 1 ? "on an I2C bus" : "on a graphics card", k2->adapter[0] ? (k2->why == 1 ? ": " : "") : "");
+                                  k2->why == 1 ? "on an I2C bus" : k2->why == 3 ? "on USB - not read (detection only)" : "on a graphics card",
+                                  k2->adapter[0] ? (k2->why == 1 ? ": " : "") : "");
             if (k2->why == 1 && k2->adapter[0] && l < sizeof b) { l--; l += (size_t)snprintf(b + l, sizeof b - l, "%s)", k2->adapter); }
         }
         if (l < sizeof b)
@@ -157,8 +161,12 @@ void be_vrm_render(srs_out *o, const be_vrm *v)
     }
     for (i = 0; i < v->nsens; i++) {
         const be_sensor *s = &v->s[i];
-        snprintf(b, sizeof b, !strcmp(s->unit, "RPM") ? "%.0f %s (%s, read only)" : !strcmp(s->unit, "C") ? "%.1f %s (%s, read only)" :
-                 "%.3f %s (%s, read only)", s->value, s->unit, s->chip);
+        if (s->elsewhere && (!i || !v->s[i - 1].elsewhere))   /* (sorted: the board's first) */
+            para(o, C_GRAY, 0, "Not the motherboard's:", "the driver of another device - one on USB, or a power supply's - also labels a "
+                                                          "sensor VRM. That is the device's own regulator (in a power supply, its own "
+                                                          "power stage), not the motherboard's VRM: do not judge the board's power stages by it.");
+        snprintf(b, sizeof b, !strcmp(s->unit, "RPM") ? "%.0f %s (%s%s, read only)" : !strcmp(s->unit, "C") ? "%.1f %s (%s%s, read only)" :
+                 "%.3f %s (%s%s, read only)", s->value, s->unit, s->chip, s->elsewhere ? ", another device" : "");
         {
             char k2[80];
             snprintf(k2, sizeof k2, "VRM sensor: %s", s->label);

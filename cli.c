@@ -3243,8 +3243,8 @@ static int prof_lact(int argc, char **argv, int yes)
     bpf_profile p;
     gtune_status *st;
     const char *name, *lname = NULL;
-    char why[300], lwhy[400], key[200], ln[80], d[400], path[600], when[40], day[16], *frag;
-    int i, idx;
+    char why[300], lwhy[400], key[200], want[200], ln[80], d[400], path[600], when[40], day[16], fan[4000], *frag;
+    int i, idx, other = 0, fr;
     if (!prof_name_arg("save-for-lact", argc, argv, 4, &name)) return 2;
     for (i = 5; i < argc; i++) {
         if (!strcmp(argv[i], "--lact-name")) { if (i + 1 >= argc) { fprintf(stderr, "burner profile save-for-lact: --lact-name needs a value\n"); return 2; } lname = argv[++i]; }
@@ -3256,7 +3256,8 @@ static int prof_lact(int argc, char **argv, int yes)
     if (lname) snprintf(ln, sizeof ln, "%s", lname); else bpf_lact_default_name(&p, day, ln, sizeof ln);
     if (!bpf_lact_name_ok(ln)) { fprintf(stderr, "burner profile save-for-lact: '%s' is not a LACT name SRS writes (1 to 64 of a-z A-Z 0-9 - _ ., not starting with - or .)\n", ln); return 2; }
     /* LACT's own file: read only, to refuse a name it has and to take its key for this card */
-    if ((i = gtune_lact_name_taken(ln, p.pci, key, sizeof key, lwhy, sizeof lwhy)) < 0) {
+    bpf_lact_key(&p, want, sizeof want);
+    if ((i = gtune_lact_name_taken(ln, want, key, sizeof key, &other, lwhy, sizeof lwhy)) < 0) {
         fprintf(stderr, "burner profile save-for-lact: %s. Nothing was written.\n", lwhy);
         return 1;
     }
@@ -3265,7 +3266,13 @@ static int prof_lact(int argc, char **argv, int yes)
                         "choose another name with --lact-name. Nothing was written.\n", ln);
         return 1;
     }
-    if (!key[0]) bpf_lact_key(&p, key, sizeof key);
+    if (!key[0]) snprintf(key, sizeof key, "%s", want);
+    /* the owner's decision of 2026-11-28: the fan block of LACT's main settings for this card, copied unchanged */
+    if ((fr = gtune_lact_fan(key, fan, sizeof fan)) < 0) {
+        fprintf(stderr, "burner profile save-for-lact: SRS cannot read the fan settings of this card in /etc/lact/config.yaml (not written the way LACT\n"
+                        "writes it, or too long), so it cannot copy them. Nothing was written.\n");
+        return 1;
+    }
     /* SRS's own tests, as if LACT did not run and with no confirmation: a value SRS itself would not write, a power limit
        above factory and a clock offset above the suggested limit are not handed to LACT either */
     if (!(st = calloc(1, sizeof *st))) return 2;
@@ -3288,13 +3295,20 @@ static int prof_lact(int argc, char **argv, int yes)
     free(st);
     now_iso_cli(when, sizeof when);
     if (!(frag = malloc(8192))) return 2;
-    if (bpf_lact_fragment(&p, ln, key, when, frag, 8192)) { free(frag); fprintf(stderr, "burner profile save-for-lact: the entry cannot be made\n"); return 2; }
+    if (bpf_lact_fragment(&p, ln, key, fr ? fan : NULL, when, frag, 8192)) { free(frag); fprintf(stderr, "burner profile save-for-lact: the entry cannot be made\n"); return 2; }
     snprintf(path, sizeof path, "%s/%s.yaml", bpf_lact_dir(d, sizeof d, 0), ln);
     printf("Save for LACT: SRS writes a NEW file of its own with a LACT profile named \"%s\":\n  %s\n"
            "SRS does not change LACT's settings file and does not restart LACT. The file holds:\n\n%s\n", ln, path, frag);
+    printf("Fan: %s\n\n", fr ? "the fan settings of LACT's main settings for this card (fan_control_enabled, fan_control_settings, pmfw_options) are\n"
+                               "copied unchanged, so choosing this profile in LACT keeps the fan as it is now" :
+                               "LACT's main settings have none for this card, so the entry has none: while it is chosen LACT leaves the fan to\n"
+                               "the card (its own automatic fan curve)");
+    if (other)   /* (RTM review L74) */
+        printf("Note: LACT's settings file also has an entry for ANOTHER card at PCI %s (other ids - an earlier card in that slot?). SRS does\n"
+               "not use it: the entry above is for this card's own ids (%s).\n\n", p.pci, key);
     if (!prof_yes(yes, "Write this file? Type yes (anything else cancels): ", "profile save-for-lact")) { free(frag); return 2; }
     /* LACT's file once more, now (it may have got that name while the question was open) */
-    if ((i = gtune_lact_name_taken(ln, p.pci, NULL, 0, lwhy, sizeof lwhy))) {
+    if ((i = gtune_lact_name_taken(ln, want, NULL, 0, NULL, lwhy, sizeof lwhy))) {
         if (i < 0) fprintf(stderr, "burner profile save-for-lact: %s. Nothing was written.\n", lwhy);
         else fprintf(stderr, "burner profile save-for-lact: LACT has a profile named \"%s\" now. Nothing was written.\n", ln);
         free(frag);
@@ -3538,6 +3552,9 @@ static int prof_tux(int argc, char **argv, int yes)
                 printf("      Note: %+d mV is below SRS's undervolt floor (%+d mV): SRS's GPU service will refuse to apply it.\n", p.v[BPV_VO], st->gpu[g].svc_floor_mv);
             in[ni++] = p;
         }
+        if (bpf_tux_more())   /* (RTM review L76) */
+            printf("    %d more .json file%s in this folder %s not read: SRS reads at most %d (the first by name).\n", bpf_tux_more(),
+                   bpf_tux_more() == 1 ? "" : "s", bpf_tux_more() == 1 ? "was" : "were", BPF_MAX);
         free(it);
     }
     {   /* Tux Burner's own limits are not taken over: shown only */
@@ -3770,7 +3787,9 @@ static int cmd_burner_startup(int argc, char **argv)
             }
         }
         printf("burner startup run: %s: %s\n", a.outcome, a.msg);
-        return !strcmp(a.outcome, "failed") ? 1 : 0;
+        /* exit 1: a failed apply, and (RTM review M23) one this run turned off (outcome "off" with a code: refused, another
+           card); a start-up profile that was off already says so and exits 0 */
+        return !strcmp(a.outcome, "failed") || (!strcmp(a.outcome, "off") && a.code[0]) ? 1 : 0;
     }
     if (!strcmp(sub, "on")) {
         bpf_profile p;

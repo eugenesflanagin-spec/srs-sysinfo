@@ -146,23 +146,62 @@ int main(void)
         static const char y[] = "version: 5\ndaemon:\n  log_level: info\ngpus:\n  1002:7550-1234:5678-0000:0c:00.0:\n    power_cap: 304.0\n"
                                 "profiles:\n  Game:\n    gpus:\n      1002:7550-1234:5678-0000:0c:00.0:\n        voltage_offset: -121\n"
                                 "  'quoted name':\n    gpus: {}\n  \"x:y\":\n    gpus: {}\ncurrent_profile: Game\n";
-        CHECK(bpf_lact_has(y, "Game", "0000:0c:00.0", key, sizeof key) == 1 && bpf_lact_has(y, "quoted name", NULL, NULL, 0) == 1 &&
-              bpf_lact_has(y, "x:y", NULL, NULL, 0) == 1, "LACT's profile names are found (quoted ones too)");
-        CHECK(bpf_lact_has(y, "game", NULL, NULL, 0) == 0 && bpf_lact_has(y, "gpus", NULL, NULL, 0) == 0 && bpf_lact_has(y, "power_cap", NULL, NULL, 0) == 0 &&
-              bpf_lact_has(y, "current_profile", NULL, NULL, 0) == 0, "another case, and keys that are not profile names: not found");
-        CHECK(bpf_lact_has(y, NULL, "0000:0c:00.0", key, sizeof key) == 0 && !strcmp(key, "1002:7550-1234:5678-0000:0c:00.0"), "the card's key as LACT's file has it");
-        CHECK(bpf_lact_has("profiles: {}\n", "Game", "0000:0c:00.0", key, sizeof key) == 0, "no profiles ({})");
-        CHECK(bpf_lact_has("version: 5\ndaemon:\n  x: 1\n", "Game", NULL, NULL, 0) == 0, "LACT's file without profiles: none");
-        CHECK(bpf_lact_has("hello world\n", "Game", "0000:0c:00.0", key, sizeof key) == -1, "not LACT's file");
+        CHECK(bpf_lact_has(y, "Game", "1002:7550-1234:5678-0000:0c:00.0", key, sizeof key, NULL) == 1 && bpf_lact_has(y, "quoted name", NULL, NULL, 0, NULL) == 1 &&
+              bpf_lact_has(y, "x:y", NULL, NULL, 0, NULL) == 1, "LACT's profile names are found (quoted ones too)");
+        CHECK(bpf_lact_has(y, "game", NULL, NULL, 0, NULL) == 0 && bpf_lact_has(y, "gpus", NULL, NULL, 0, NULL) == 0 && bpf_lact_has(y, "power_cap", NULL, NULL, 0, NULL) == 0 &&
+              bpf_lact_has(y, "current_profile", NULL, NULL, 0, NULL) == 0, "another case, and keys that are not profile names: not found");
+        CHECK(bpf_lact_has(y, NULL, "1002:7550-1234:5678-0000:0c:00.0", key, sizeof key, NULL) == 0 && !strcmp(key, "1002:7550-1234:5678-0000:0c:00.0"), "the card's key as LACT's file has it");
+        {   /* RTM review L74: LACT never removes an entry - an earlier card of another model in the same slot */
+            static const char y2[] = "version: 5\ndaemon:\n  log_level: info\ngpus:\n  1002:744C-1234:5678-0000:0c:00.0:\n    power_cap: 300.0\n"
+                                     "  1002:7550-1234:5678-0000:0C:00.0:\n    power_cap: 304.0\n  1002:7480-1234:5678-0000:0c:00.0:\n    power_cap: 200.0\nprofiles:\n  A:\n    gpus: {}\n";
+            int other = 0;
+            CHECK(bpf_lact_has(y2, NULL, "1002:7550-1234:5678-0000:0c:00.0", key, sizeof key, &other) == 0 && !strcmp(key, "1002:7550-1234:5678-0000:0C:00.0") && other,
+                  "only this card's own key (all four ids, any case), never the last key with the same address; the other card's is noted");
+            CHECK(bpf_lact_has(y2, NULL, "1002:7551-1234:5678-0000:0c:00.0", key, sizeof key, &other) == 0 && !key[0] && other,
+                  "  ... a card LACT has no key for: none taken (SRS writes its own), the other cards noted");
+            CHECK(bpf_lact_has(y2, NULL, "1002:7550-1234:5678-0000:0d:00.0", key, sizeof key, &other) == 0 && !key[0] && !other, "  ... another address: nothing");
+        }
+        {   /* the owner's decision of 2026-11-28: the fan block of LACT's MAIN settings for this card, copied unchanged */
+            static const char y3[] =
+                "version: 7\ndaemon:\n  log_level: info\ngpus:\n"
+                "  1002:744C-1234:5678-0000:0c:00.0:\n    fan_control_enabled: true\n    fan_control_settings:\n      mode: static\n      static_speed: 0.9\n"
+                "  1002:7550-1234:5678-0000:0c:00.0:\n    fan_control_enabled: true\n    fan_control_settings:\n      mode: curve\n      temperature_key: junction\n"
+                "      curve:\n        25: 0.15\n        80: 1.0\n      spindown_delay_ms: 4000\n    pmfw_options:\n      minimum_pwm: 15\n      zero_rpm: true\n"
+                "      zero_rpm_threshold: 30\n    power_cap: 374.0\n    voltage_offset: -125\n    custom_power_profile_mode_hueristics:\n    - - 0\n      - 1\n"
+                "profiles:\n  Game:\n    gpus:\n      1002:7550-1234:5678-0000:0c:00.0:\n        fan_control_enabled: false\n";
+            static const char want[] =
+                "        fan_control_enabled: true\n        fan_control_settings:\n          mode: curve\n          temperature_key: junction\n          curve:\n"
+                "            25: 0.15\n            80: 1.0\n          spindown_delay_ms: 4000\n        pmfw_options:\n          minimum_pwm: 15\n          zero_rpm: true\n"
+                "          zero_rpm_threshold: 30\n";
+            char fan[4000], fr[8192];
+            CHECK(bpf_lact_fan_block(y3, "1002:7550-1234:5678-0000:0C:00.0", fan, sizeof fan) == 1 && !strcmp(fan, want),
+                  "the fan block of THIS card's entry in the main settings: fan_control_enabled, fan_control_settings (curve, mode), pmfw_options (zero-RPM), exactly as found");
+            CHECK(!strstr(fan, "static_speed") && !strstr(fan, "power_cap") && !strstr(fan, "hueristics") && !strstr(fan, "false"),
+                  "  ... never another card's block, never a non-fan value, never a profile's");
+            CHECK(bpf_lact_fan_block(y3, "1002:7551-1234:5678-0000:0c:00.0", fan, sizeof fan) == 0 && !fan[0], "no entry for the card: nothing (SRS never makes up fan values)");
+            CHECK(bpf_lact_fan_block("version: 7\ndaemon:\n  x: 1\ngpus:\n  1002:7550-1234:5678-0000:0c:00.0:\n    power_cap: 300.0\n", "1002:7550-1234:5678-0000:0c:00.0",
+                                     fan, sizeof fan) == 0, "an entry without fan settings: nothing");
+            CHECK(bpf_lact_fan_block("daemon:\n  x: 1\ngpus:\n\t1002:7550:\n", "1002:7550", fan, sizeof fan) == -1, "YAML the reader could misread: cannot tell");
+            CHECK(bpf_lact_fan_block(y3, "1002:7550-1234:5678-0000:0c:00.0", fan, sizeof fan) == 1 && !bpf_from_result(result, "cw", &p, why, sizeof why) &&
+                  !bpf_lact_fragment(&p, "srs-fan", "1002:7550-1234:5678-0000:0c:00.0", fan, "now", fr, sizeof fr) &&
+                  strstr(fr, "      1002:7550-1234:5678-0000:0c:00.0:\n        fan_control_enabled: true\n        fan_control_settings:\n          mode: curve\n") &&
+                  strstr(fr, "          zero_rpm_threshold: 30\n        voltage_offset: -60\n") && strstr(fr, "copied\n# unchanged from LACT's main settings") &&
+                  bpf_lact_has(fr, "srs-fan", NULL, NULL, 0, NULL) == 1, "  ... the entry: the fan block first, then the profile's values; its comment says so; read back");
+            CHECK(!bpf_lact_fragment(&p, "srs-fan", "1002:7550-1234:5678-0000:0c:00.0", NULL, "now", fr, sizeof fr) && strstr(fr, "have no fan settings for this card") &&
+                  !strstr(strstr(fr, "\nprofiles:\n"), "fan_control"), "  ... without one: no fan line, and the comment says LACT then leaves the fan to the card");
+        }
+        CHECK(bpf_lact_has("profiles: {}\n", "Game", "1002:7550-1234:5678-0000:0c:00.0", key, sizeof key, NULL) == 0, "no profiles ({})");
+        CHECK(bpf_lact_has("version: 5\ndaemon:\n  x: 1\n", "Game", NULL, NULL, 0, NULL) == 0, "LACT's file without profiles: none");
+        CHECK(bpf_lact_has("hello world\n", "Game", "1002:7550-1234:5678-0000:0c:00.0", key, sizeof key, NULL) == -1, "not LACT's file");
         /* fail closed: YAML LACT does not write and this reader could misread */
-        CHECK(bpf_lact_has("profiles: {Game: {}}\n", "Game", NULL, NULL, 0) == -1, "flow style: cannot tell");
-        CHECK(bpf_lact_has("version: 5\r\ndaemon:\r\n  x: 1\r\nprofiles:\r\n  Game:\r\n    gpus: {}\r\n", "Game", NULL, NULL, 0) == -1, "Windows line ends: cannot tell");
-        CHECK(bpf_lact_has("daemon:\n  x: 1\nprofiles:\n\tGame:\n", "Game", NULL, NULL, 0) == -1, "a tab as indentation: cannot tell");
-        CHECK(bpf_lact_has("---\ndaemon:\n  x: 1\nprofiles:\n  A:\n    gpus: {}\n", "Game", NULL, NULL, 0) == -1, "a document marker: cannot tell");
-        CHECK(bpf_lact_has("daemon:\n  x: 1\nprofiles:\n  \"Ga\\x6de\":\n    gpus: {}\n", "Game", NULL, NULL, 0) == -1, "an escape in a quoted key: cannot tell");
-        CHECK(bpf_lact_has("daemon:\n  x: 1\nprofiles:\n  ? Game\n  : {}\n", "Game", NULL, NULL, 0) == -1, "a complex key: cannot tell");
-        CHECK(bpf_lact_has("daemon:\n  x: 1\nprofiles: *p\n", "Game", NULL, NULL, 0) == -1, "an alias: cannot tell");
-        CHECK(bpf_lact_has("daemon:\n  x: 1\nprofiles:\n    A:\n      gpus: {}\n  Game:\n", "Game", NULL, NULL, 0) == -1, "indentation that goes back: cannot tell");
+        CHECK(bpf_lact_has("profiles: {Game: {}}\n", "Game", NULL, NULL, 0, NULL) == -1, "flow style: cannot tell");
+        CHECK(bpf_lact_has("version: 5\r\ndaemon:\r\n  x: 1\r\nprofiles:\r\n  Game:\r\n    gpus: {}\r\n", "Game", NULL, NULL, 0, NULL) == -1, "Windows line ends: cannot tell");
+        CHECK(bpf_lact_has("daemon:\n  x: 1\nprofiles:\n\tGame:\n", "Game", NULL, NULL, 0, NULL) == -1, "a tab as indentation: cannot tell");
+        CHECK(bpf_lact_has("---\ndaemon:\n  x: 1\nprofiles:\n  A:\n    gpus: {}\n", "Game", NULL, NULL, 0, NULL) == -1, "a document marker: cannot tell");
+        CHECK(bpf_lact_has("daemon:\n  x: 1\nprofiles:\n  \"Ga\\x6de\":\n    gpus: {}\n", "Game", NULL, NULL, 0, NULL) == -1, "an escape in a quoted key: cannot tell");
+        CHECK(bpf_lact_has("daemon:\n  x: 1\nprofiles:\n  ? Game\n  : {}\n", "Game", NULL, NULL, 0, NULL) == -1, "a complex key: cannot tell");
+        CHECK(bpf_lact_has("daemon:\n  x: 1\nprofiles: *p\n", "Game", NULL, NULL, 0, NULL) == -1, "an alias: cannot tell");
+        CHECK(bpf_lact_has("daemon:\n  x: 1\nprofiles:\n    A:\n      gpus: {}\n  Game:\n", "Game", NULL, NULL, 0, NULL) == -1, "indentation that goes back: cannot tell");
         {   /* no cap on how many names are compared (it was 64), and a name of 64 characters is found whole */
             static char big[20000], n64[65];
             size_t o = (size_t)snprintf(big, sizeof big, "daemon:\n  x: 1\nprofiles:\n");
@@ -171,11 +210,11 @@ int main(void)
             memset(n64, 'n', 64);
             n64[64] = 0;
             o += (size_t)snprintf(big + o, sizeof big - o, "  %s:\n    gpus: {}\n", n64);
-            CHECK(bpf_lact_has(big, "p149", NULL, NULL, 0) == 1 && bpf_lact_has(big, n64, NULL, NULL, 0) == 1 && bpf_lact_has(big, "p150", NULL, NULL, 0) == 0,
+            CHECK(bpf_lact_has(big, "p149", NULL, NULL, 0, NULL) == 1 && bpf_lact_has(big, n64, NULL, NULL, 0, NULL) == 1 && bpf_lact_has(big, "p150", NULL, NULL, 0, NULL) == 0,
                   "the 150th profile and a 64-character name are found");
             memset(big, 'a', 700);
             big[700] = 0;
-            CHECK(bpf_lact_has(big, "Game", NULL, NULL, 0) == -1, "a line too long to read: cannot tell");
+            CHECK(bpf_lact_has(big, "Game", NULL, NULL, 0, NULL) == -1, "a line too long to read: cannot tell");
         }
     }
     /* the LACT entry */
@@ -183,18 +222,19 @@ int main(void)
     p.v[BPV_POWER] = 250;
     bpf_lact_key(&p, key, sizeof key);
     CHECK(!strcmp(key, "1002:7550-1234:5678-0000:0c:00.0"), "LACT's key for the card");
-    CHECK(!bpf_lact_fragment(&p, "srs-uv-20261125", key, "2026-11-25 10:00", buf, sizeof buf), "the entry");
+    CHECK(!bpf_lact_fragment(&p, "srs-uv-20261125", key, NULL, "2026-11-25 10:00", buf, sizeof buf), "the entry");
     CHECK(strstr(buf, "profiles:\n  'srs-uv-20261125':\n    gpus:\n      1002:7550-1234:5678-0000:0c:00.0:\n        power_cap: 250.0\n        voltage_offset: -60\n") != NULL,
           "a profiles: entry with only the profile's values");
-    CHECK(!strstr(buf, "fan_control") && !strstr(buf, "performance_level"), "no fan or performance-level setting (LACT keeps its own)");
-    CHECK(bpf_lact_fragment(&p, "bad name", key, "x", buf, sizeof buf) == -1 && bpf_lact_fragment(&p, "-x", key, "x", buf, sizeof buf) == -1, "bad LACT names refused");
-    CHECK(bpf_lact_fragment(&p, "ok", "a\"b", "x", buf, sizeof buf) == -1, "a key with a quote refused");
-    CHECK(!bpf_lact_fragment(&p, "true", key, "x", buf, sizeof buf) && strstr(buf, "\n  'true':\n") && !bpf_lact_fragment(&p, "123", key, "x", buf, sizeof buf) &&
-          strstr(buf, "\n  '123':\n") && !bpf_lact_fragment(&p, "null", key, "x", buf, sizeof buf) && strstr(buf, "\n  'null':\n"),
+    CHECK(strstr(buf, "\nprofiles:\n") && !strstr(strstr(buf, "\nprofiles:\n"), "fan_control") && !strstr(buf, "performance_level"),
+          "no fan or performance-level setting in the entry (its comment says LACT then leaves the fan to the card)");
+    CHECK(bpf_lact_fragment(&p, "bad name", key, NULL, "x", buf, sizeof buf) == -1 && bpf_lact_fragment(&p, "-x", key, NULL, "x", buf, sizeof buf) == -1, "bad LACT names refused");
+    CHECK(bpf_lact_fragment(&p, "ok", "a\"b", NULL, "x", buf, sizeof buf) == -1, "a key with a quote refused");
+    CHECK(!bpf_lact_fragment(&p, "true", key, NULL, "x", buf, sizeof buf) && strstr(buf, "\n  'true':\n") && !bpf_lact_fragment(&p, "123", key, NULL, "x", buf, sizeof buf) &&
+          strstr(buf, "\n  '123':\n") && !bpf_lact_fragment(&p, "null", key, NULL, "x", buf, sizeof buf) && strstr(buf, "\n  'null':\n"),
           "names YAML would read as true, a number or null are written in quotes (text for LACT)");
     CHECK(!strstr(buf, "allow these values") && strstr(buf, "SRS tested these values") && strstr(buf, "Not yet tried with a real LACT"),
           "the file's comment says what was tested, and that a real LACT was not tried");
-    CHECK(bpf_lact_has(buf, "null", NULL, NULL, 0) == 1, "SRS's own entry is read back by its reader");
+    CHECK(bpf_lact_has(buf, "null", NULL, NULL, 0, NULL) == 1, "SRS's own entry is read back by its reader");
     bpf_lact_default_name(&p, "20261125", buf, sizeof buf);
     CHECK(!strcmp(buf, "srs-uv-found-20261125") && bpf_lact_name_ok(buf), "the default LACT name");
 
@@ -295,6 +335,38 @@ int main(void)
                          "\"tier\":null,\"checked\":true,\"checked_by\":\"SRS GPU Burnin\"}", &w, why, sizeof why) && w.checked && !w.with_have,
               "a checked profile of an earlier build (no \"checked with\"): read, checked, nothing recorded");
         CHECK(!bpf_checked_for(&w, card, 0, why, sizeof why) && strstr(why, "earlier SRS"), "  ... and its \"checked\" does not hold for any apply (SRS cannot tell what it covers)");
+        {   /* RTM review M21: the LACT entry's "checked" line - never an unqualified pass */
+            char fr[8192];
+            CHECK(!bpf_lact_fragment(&w, "srs-x", "1002:7550-1234:5678-0000:0c:00.0", NULL, "now", fr, sizeof fr) && strstr(fr, "# Passed SRS's final check: no (it does not say which other values"),
+                  "  ... and the LACT entry of that profile says \"no (it does not say ...)\", not \"passed\"");
+            CHECK(!bpf_from_result(result, "cw", &w, why, sizeof why) && !bpf_lact_fragment(&w, "srs-x", "1002:7550-1234:5678-0000:0c:00.0", NULL, "now", fr, sizeof fr) &&
+                  strstr(fr, "only together with: core clock offset +0 MHz, memory clock 1250 MHz, power limit 374 W; with other values it is not checked"),
+                  "a checked profile's LACT entry: passed ONLY together with the values it was checked with");
+        }
+        {   /* RTM review L75: a "checked with" value the search could not read (null) is not known - not "anything goes" */
+            static const char nulls[] =
+                "{\"format\":\"srs-burner-profile\",\"format_version\":1,\"name\":\"x\",\"card\":{\"pci\":\"0000:0c:00.0\",\"vendor_id\":\"0x1002\","
+                "\"device_id\":\"0x7550\",\"subsystem_vendor_id\":\"0x1234\",\"subsystem_device_id\":\"0x5678\"},\"values\":{\"voltage_offset_mv\":-60},"
+                "\"checked_with\":{\"sclk_offset_mhz\":0,\"mclk_max_mhz\":1250,\"power_limit_w\":null},\"tier\":null,\"checked\":true,\"checked_by\":\"SRS GPU Burnin\"}";
+            static const char empty[] =
+                "{\"format\":\"srs-burner-profile\",\"format_version\":1,\"name\":\"x\",\"card\":{\"pci\":\"0000:0c:00.0\",\"vendor_id\":\"0x1002\","
+                "\"device_id\":\"0x7550\",\"subsystem_vendor_id\":\"0x1234\",\"subsystem_device_id\":\"0x5678\"},\"values\":{\"voltage_offset_mv\":-60},"
+                "\"checked_with\":{},\"tier\":null,\"checked\":true,\"checked_by\":\"SRS GPU Burnin\"}";
+            char fr[8192];
+            card[BPV_VO] = -60; card[BPV_SCLK] = 0; card[BPV_MCLK] = 1250; card[BPV_POWER] = 374;
+            CHECK(!bpf_parse(nulls, &w, why, sizeof why) && w.with_have && w.with[BPV_POWER] == BPF_NONE, "a power limit its search could not read (null): read");
+            CHECK(!bpf_checked_for(&w, card, 0, why, sizeof why) && strstr(why, "could not read the card's power limit") && strstr(why, "374 W"),
+                  "  ... and with a power limit the card has now: NOT checked (it could be any)");
+            card[BPV_POWER] = BPF_NONE;
+            CHECK(bpf_checked_for(&w, card, 0, why, sizeof why), "  ... a card that cannot show a power limit now either (no such control): checked");
+            card[BPV_POWER] = 374;
+            CHECK(bpf_checked_for(&w, card, 1u << BPV_POWER, why, sizeof why), "  ... a value that is not compared: checked");
+            CHECK(!bpf_lact_fragment(&w, "srs-x", "1002:7550-1234:5678-0000:0c:00.0", NULL, "now", fr, sizeof fr) &&
+                  strstr(fr, "only together with: core clock offset +0 MHz, memory clock 1250 MHz (the search could not read the card's power limit); with other values"),
+                  "  ... its LACT entry names the value its search could not read");
+            CHECK(!bpf_parse(empty, &w, why, sizeof why) && w.with_have && !bpf_checked_for(&w, card, 0, why, sizeof why) && strstr(why, "could not read"),
+                  "\"checked_with\":{} on a card that shows its values: NOT checked (before: checked for every combination)");
+        }
         CHECK(bpf_parse("{\"format\":\"srs-burner-profile\",\"format_version\":1,\"name\":\"x\",\"card\":{\"pci\":\"0000:0c:00.0\",\"vendor_id\":\"0x1002\","
                         "\"device_id\":\"0x7550\",\"subsystem_vendor_id\":\"0x1234\",\"subsystem_device_id\":\"0x5678\"},\"values\":{\"voltage_offset_mv\":-60},"
                         "\"checked_with\":{\"power_limit_w\":\"lots\"},\"tier\":null,\"checked\":true,\"checked_by\":\"x\"}", &w, why, sizeof why) == -1,

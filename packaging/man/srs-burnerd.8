@@ -417,8 +417,13 @@ by a GPU reset (or a GPU that needs recovery) that the kernel reports for its ca
 boot in which it was applied (see THE RESET WATCH; a reset the kernel does not report is not seen), and a start-up
 apply that began writing and never ended (the record's
 .B applying
-line, written and synced right before the first write), an apply that failed, a refusal that would not pass by itself,
-and another card at its address. A refusal that passes (busy, a reset a moment ago, the card asleep, a tuning session,
+line, written and synced right before the first write), an apply that failed (its reason and last outcome then say
+what became of the card: the earlier values put back, nothing committed, or NOT (fully) put back; the log line has
+the change's writes and what was set back), a refusal that would not pass by itself,
+and another card at its address. A start\-up apply in a boot counts for the reset watch also when the start\-up
+profile is chosen again later in that boot, also after a restart of the service in that boot (the note
+.I /var/lib/srs-burnerd/applied-card
+holds the boot's id and the card; another boot's is not used and is removed). A refusal that passes (busy, a reset a moment ago, the card asleep, a tuning session,
 another GPU tool, no agreement, the limits file, a state folder that cannot be written) only skips this time, at
 every login until it is put right. A record that is not root's alone or not well
 formed is removed with an error line and never trusted. A record of a user who is no longer on the list of allowed

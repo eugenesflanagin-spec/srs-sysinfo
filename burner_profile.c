@@ -214,6 +214,31 @@ void bpf_with_text(const bpf_profile *p, char *b, size_t n)
     if (!l) snprintf(b, n, "no other value SRS could read");
 }
 
+void bpf_checked_text(const bpf_profile *p, char *b, size_t n)
+{
+    static const char *const what[BPV_N] = { "voltage offset", "core clock offset", "memory clock", "power limit" };
+    char wt[300], nul[160] = "";
+    size_t l = 0;
+    int i;
+    if (!n) return;
+    if (!p->checked) { snprintf(b, n, "no (it did not pass SRS's final check, or was never put to it)"); return; }
+    if (!p->with_have) {
+        snprintf(b, n, "no (it does not say which other values the card had during the search that checked it - an earlier SRS made it -, "
+                       "so SRS cannot tell what \"checked\" covers)");
+        return;
+    }
+    for (i = 0; i < BPV_N; i++)
+        if (p->v[i] == BPF_NONE && p->with[i] == BPF_NONE && l < sizeof nul)
+            l += (size_t)snprintf(nul + l, sizeof nul - l, "%s%s", l ? ", " : "", what[i]);
+    bpf_with_text(p, wt, sizeof wt);
+    snprintf(b, n, "%s - only together with: %s%s%s; with other values it is not checked", p->checked_by, wt,
+             nul[0] ? " (the search could not read the card's " : "", nul[0] ? nul : "");
+    if (nul[0] && strlen(b) + 2 < n) {   /* close the bracket before "; with other values" */
+        char *x = strstr(b, "; with other values");
+        if (x) { memmove(x + 1, x, strlen(x) + 1); *x = ')'; }
+    }
+}
+
 int bpf_checked_for(const bpf_profile *p, const int card[BPV_N], unsigned skip, char *why, size_t n)
 {
     static const char *const what[BPV_N] = { "voltage offset", "core clock offset", "memory clock", "power limit" };
@@ -229,7 +254,15 @@ int bpf_checked_for(const bpf_profile *p, const int card[BPV_N], unsigned skip, 
     for (i = 0; i < BPV_N; i++) {
         int c = card[i], w = p->with[i], bad;
         char a[24], b[24];
-        if (p->v[i] != BPF_NONE || w == BPF_NONE || (skip & (1u << i))) continue;
+        if (p->v[i] != BPF_NONE || (skip & (1u << i))) continue;
+        if (w == BPF_NONE) {
+            /* RTM review L75: the search could not read it (null) - unknown, not "anything goes". Only a value SRS cannot
+               read now either (a card without that control) passes */
+            if (c == BPF_NONE) continue;
+            snprintf(a, sizeof a, i <= BPV_SCLK ? "%+d %s" : "%d %s", c, unit[i]);
+            W("the search that checked it could not read the card's %s, so SRS cannot tell whether \"checked\" covers the %s it has now", what[i], a);
+            return 0;
+        }
         if (c == BPF_NONE) { W("SRS cannot read the card's %s, and the profile was checked with %d %s", what[i], w, unit[i]); return 0; }
         bad = i == BPV_VO ? c < w : i == BPV_POWER ? c != w : c > w;
         if (!bad) continue;
@@ -843,11 +876,12 @@ static int line_key(const char *line, int *ind, char *k, size_t kn, const char *
     return 1;
 }
 
-int bpf_lact_has(const char *yaml, const char *name, const char *pci, char *gpu_key, size_t kn)
+int bpf_lact_has(const char *yaml, const char *name, const char *want, char *gpu_key, size_t kn, int *other)
 {
-    const char *p = yaml;
+    const char *p = yaml, *wa = want ? strrchr(want, '-') : NULL;   /* (wa: the PCI address part of the wanted key) */
     int top = -1, sub = -1, seen = 0, has = 0;   /* top: 1 = in "profiles:", 2 = in "gpus:"; sub: the indentation of their keys */
     if (gpu_key && kn) gpu_key[0] = 0;
+    if (other) *other = 0;
     if (!yaml) return -1;
     /* LACT writes plain block-style YAML with Unix line ends. Anything else (Windows line ends, tabs, several documents,
        flow-style "profiles: {Game: ...}", complex keys, escapes in a quoted key, anchors) is YAML this small reader could
@@ -883,13 +917,63 @@ int bpf_lact_has(const char *yaml, const char *name, const char *pci, char *gpu_
         if (in != sub) continue;
         if (key[0] == '&' || key[0] == '*' || key[0] == '!' || !strcmp(key, "<<") || strlen(key) >= sizeof key - 1) return -1;
         if (top == 1 && name && !strcmp(key, name)) has = 1;
-        if (top == 2 && gpu_key && pci && pci[0]) {
-            size_t a = strlen(key), b = strlen(pci);
-            if (a > b && !a_casecmp(key + a - b, pci) && key[a - b - 1] == '-') snprintf(gpu_key, kn, "%s", key);
+        if (top == 2 && want && want[0]) {
+            /* RTM review L74: only the key of THIS card (its four ids and its address, any case). LACT never removes an
+               entry: a key with the same address but other ids is an earlier card in that slot - never taken, only noted */
+            const char *ka = strrchr(key, '-');
+            if (!a_casecmp(key, want)) { if (gpu_key && kn) snprintf(gpu_key, kn, "%s", key); }
+            else if (ka && wa && !a_casecmp(ka, wa) && other) *other = 1;
         }
     }
     if (!seen && !strstr(yaml, "daemon:")) return -1;
     return has;
+}
+
+int bpf_lact_fan_block(const char *yaml, const char *want, char *out, size_t n)
+{
+    static const char *const fan_keys[] = { "fan_control_enabled", "fan_control_settings", "pmfw_options", NULL };
+    const char *p = yaml;
+    int top = -1, sub = -1, card = -1, child = -1, copy = 0, copied = 0;
+    size_t l = 0;
+    if (n) out[0] = 0;
+    if (!yaml || !want || !want[0] || n < 2) return -1;
+    if (bpf_lact_has(yaml, NULL, NULL, NULL, 0, NULL) < 0) return -1;   /* (YAML this small reader could misread: nothing copied) */
+    while (*p) {
+        size_t ll = strcspn(p, "\n");
+        char line[600], key[200];
+        const char *val;
+        int in = 0;
+        if (ll >= sizeof line - 1) return -1;
+        memcpy(line, p, ll);
+        line[ll] = 0;
+        p += ll + (p[ll] == '\n');
+        while (line[in] == ' ') in++;
+        if (!line[in] || line[in] == '#') continue;
+        if (card >= 0) {   /* inside this card's entry of the main "gpus:" */
+            if (in <= card) break;   /* its entry ended */
+            if (child < 0) child = in;
+            if (in < child) return -1;
+            if (in == child && line[in] != '-') {
+                int k;
+                if (!line_key(line, &in, key, sizeof key, &val)) return -1;
+                for (copy = 0, k = 0; fan_keys[k]; k++) if (!strcmp(key, fan_keys[k])) copy = 1;
+            }
+            if (copy) {   /* exactly as found, at the entry's indentation in the new file (8 spaces) */
+                int w = snprintf(out + l, n - l, "        %s\n", line + child);
+                if (w < 0 || (size_t)w >= n - l) return -1;
+                l += (size_t)w;
+                copied = 1;
+            }
+            continue;
+        }
+        if (!line_key(line, &in, key, sizeof key, &val)) continue;
+        if (in == 0) { top = !strcmp(key, "gpus") ? 2 : 0; sub = -1; continue; }
+        if (top != 2) continue;
+        if (sub < 0) sub = in;
+        if (in == sub && !a_casecmp(key, want)) card = in;
+    }
+    if (!copied) out[0] = 0;
+    return copied;
 }
 
 void bpf_lact_key(const bpf_profile *p, char *b, size_t n)
@@ -912,12 +996,13 @@ void bpf_lact_default_name(const bpf_profile *p, const char *yyyymmdd, char *b, 
     snprintf(b, n, "srs-%.40s-%s", s, yyyymmdd);
 }
 
-int bpf_lact_fragment(const bpf_profile *p, const char *lact_name, const char *gpu_key, const char *when, char *out, size_t n)
+int bpf_lact_fragment(const bpf_profile *p, const char *lact_name, const char *gpu_key, const char *fan, const char *when, char *out, size_t n)
 {
     size_t l;
-    char vals[300];
+    char vals[300], chk[700];
     if (!bpf_count(p) || !bpf_lact_name_ok(lact_name) || !gpu_key || !gpu_key[0] || strpbrk(gpu_key, "'\"\n\r#")) return -1;
     bpf_values_text(p, vals, sizeof vals);
+    bpf_checked_text(p, chk, sizeof chk);   /* (RTM review M21: never an unqualified pass - only with what it was checked with) */
     l = (size_t)snprintf(out, n,
         "# A LACT profile made by SRS (SRS Burner, \"Save for LACT\") on %s.\n"
         "# SRS profile \"%s\", card at PCI %s:\n"
@@ -930,16 +1015,29 @@ int bpf_lact_fragment(const bpf_profile *p, const char *lact_name, const char *g
         "#   3. choose the profile \"%s\" in LACT.\n"
         "# Not yet tried with a real LACT: keep the copy, and if LACT does not start or does not\n"
         "# show the profile, put the copy back.\n"
-        "# Only the values named here are set; everything else stays as LACT has it. When this file\n"
-        "# was made, SRS tested these values against this card's ranges and SRS's own limits (no\n"
-        "# undervolt below the floor, no raised voltage, no power limit above factory, no clock\n"
+        "# Only the values named here are set. While this profile is chosen LACT uses ONLY these\n"
+        "# values for this card (in LACT 0.10.1 a profile's \"gpus:\" replaces the main one; not yet\n"
+        "# tried with a real LACT): the power limit and other values of LACT's main settings or of\n"
+        "# another LACT profile are NOT taken over - add them to this entry yourself if you want them.\n"
+        "%s"
+        "# When this file was made, SRS tested these values against this card's ranges and SRS's own limits\n"
+        "# (no undervolt below the floor, no raised voltage, no power limit above factory, no clock\n"
         "# offset above the suggested limit). They can still make the card unstable or let it run\n"
         "# hotter: at your own risk (the warnings of SRS Burner apply).\n"
         "profiles:\n"
         "  '%s':\n"
         "    gpus:\n"
         "      %s:\n",
-        when, p->name, p->pci, vals, p->checked ? p->checked_by : "no (it did not pass SRS's final check, or was never put to it)", lact_name, lact_name, gpu_key);
+        when, p->name, p->pci, vals, chk, lact_name,
+        fan && fan[0] ?
+        "# The fan settings (fan_control_enabled, fan_control_settings, pmfw_options) are copied\n"
+        "# unchanged from LACT's main settings for this card, so choosing this profile keeps the fan\n"
+        "# as it is now. SRS did not change or check them.\n" :
+        "# LACT's main settings have no fan settings for this card, so this entry has none: while\n"
+        "# it is chosen LACT does not control the fan (fan_control_enabled is false when left out)\n"
+        "# and the card's own automatic fan curve runs.\n",
+        lact_name, gpu_key);
+    if (l < n && fan && fan[0]) l += (size_t)snprintf(out + l, n - l, "%s", fan);   /* (the owner's decision of 2026-11-28) */
     if (l >= n) return -1;
     if (p->v[BPV_POWER] != BPF_NONE) l += (size_t)snprintf(out + l, n - l, "        power_cap: %d.0\n", p->v[BPV_POWER]);
     if (l < n && p->v[BPV_MCLK] != BPF_NONE) l += (size_t)snprintf(out + l, n - l, "        max_memory_clock: %d\n", p->v[BPV_MCLK]);
@@ -1015,28 +1113,50 @@ int bpf_autostart_write(const char *exe, int delay_s, char *why, size_t n)
 
 /* ------------------------------------------------------------------ importing from Tux Burner, shared by the CLI and the window */
 static int cmp_item(const void *a, const void *b) { return strcmp(((const bpf_tux_item *)a)->file, ((const bpf_tux_item *)b)->file); }
+static int cmp_fname(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+static int tux_more;
+
+int bpf_tux_more(void) { return tux_more; }
 
 int bpf_tux_scan(const char *dir, bpf_tux_item *out, int max)
 {
     DIR *d = opendir(dir);
     struct dirent *e;
+    char **names = NULL;
+    size_t nn = 0, cap = 0, i;
     int k = 0;
+    tux_more = 0;
     if (!d) return -1;
-    while ((e = readdir(d)) && k < max) {
-        char path[1200], *t;
+    /* RTM review L76: every name first, sorted, then the first max of them - which files are left out is not readdir's
+       order, and how many is said (bpf_tux_more) */
+    while ((e = readdir(d))) {
         size_t l = strlen(e->d_name);
+        if (l < 6 || e->d_name[0] == '.' || strcmp(e->d_name + l - 5, ".json") || l >= sizeof out->file) continue;
+        if (nn == cap) {
+            char **g = realloc(names, (cap = cap ? cap * 2 : 64) * sizeof *names);
+            if (!g) break;
+            names = g;
+        }
+        if (!(names[nn] = strdup(e->d_name))) break;
+        nn++;
+    }
+    closedir(d);
+    if (nn) qsort(names, nn, sizeof *names, cmp_fname);
+    for (i = 0; i < nn; i++) {
+        char path[1200], *t;
         bpf_tux_item *it = &out[k];
-        if (l < 6 || e->d_name[0] == '.' || strcmp(e->d_name + l - 5, ".json") || l >= sizeof it->file) continue;
+        if (k >= max) { tux_more++; free(names[i]); continue; }
         memset(it, 0, sizeof *it);
-        snprintf(it->file, sizeof it->file, "%s", e->d_name);
-        snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
-        if (!(t = bpf_slurp(path, BPF_MAX_FILE, NULL))) { snprintf(it->why, sizeof it->why, "cannot be read"); k++; continue; }
+        snprintf(it->file, sizeof it->file, "%s", names[i]);
+        snprintf(path, sizeof path, "%s/%s", dir, names[i]);
+        free(names[i]);
+        k++;
+        if (!(t = bpf_slurp(path, BPF_MAX_FILE, NULL))) { snprintf(it->why, sizeof it->why, "cannot be read"); continue; }
         it->ok = bpf_from_tux(t, &it->p, it->why, sizeof it->why) == 0;
         free(t);
         if (it->ok) snprintf(it->p.origin, sizeof it->p.origin, "%s", path);
-        k++;
     }
-    closedir(d);
+    free(names);
     qsort(out, (size_t)k, sizeof *out, cmp_item);
     return k;
 }

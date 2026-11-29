@@ -11,9 +11,11 @@
 # firmware block 14.0.2: smu_14_0_2.bin)  EX_BTIME=<this start of the PC, seconds; default now>
 # 3.0 phase 12 triple check: EX_I2CHW=1 adds hwmon chips that must NOT be read - an mp2975 regulator controller on the
 # board's I2C bus (sys/devices/.../i2c-0/0-0040, labels "VRM temp" and "VRM vout", as reviewer 2 built it) and a chip on
-# card0's own I2C adapter (i2c-4/4-0020) - plus card0's own amdgpu hwmon in /sys/class/hwmon; EX_ODD=1 gives the board
+# card0's own I2C adapter (i2c-4/4-0020) - plus card0's own amdgpu hwmon in /sys/class/hwmon and four dangling hwmon
+# links (RTM review M8); EX_ODD=1 gives the board
 # a VRM sensor whose label is not UTF-8 and holds a C1 control byte (0x9b); EX_DBG=many has card0's debug folder under its
-# minor number, its render number and its PCI name, and two folders whose names are not addresses
+# minor number, its render number and its PCI name, and two folders whose names are not addresses; EX_PSU=1 adds a power
+# supply on USB (corsairpsu, "vrm temp") and a made-up USB device with a "VRM pump" label (RTM review L45: never read)
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 ex_src=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -99,6 +101,22 @@ ex_fixture() {
         # card0's own sensors in /sys/class/hwmon (the card's part: not listed, not read here)
         printf 'amdgpu\n' >"$D/hwmon/hwmon3/name"
         ln -s ../../devices/pci0000:00/0000:00:01.1/0000:03:00.0/hwmon/hwmon3 "$R/sys/class/hwmon/hwmon3"
+        # RTM review M8: hwmon links whose device is gone (unplugged, rebound between the folder list and the look) - left
+        # alone and NOT listed (before: the "not read" list got a stale or uninitialised entry)
+        for N in 1 2 11 12; do ln -s ../../devices/pci0000:00/0000:00:08.1/gone-$N/hwmon/hwmon$N "$R/sys/class/hwmon/hwmon$N"; done
+    fi
+    if [ "${EX_PSU:-0}" = 1 ]; then
+        # RTM review L45: other devices' sensors labelled VRM - a power supply on USB (corsair-psu labels temp1 "vrm temp")
+        # and a made-up USB device: chips on USB are NOT read (the owner's call, 2026-11-28), only listed
+        I=$R/sys/devices/pci0000:00/0000:00:14.0/usb1/1-4/1-4:1.0/0003:1B1C:1C08.0001
+        mkdir -p "$I/hwmon/hwmon13" "$R/sys/bus/hid/drivers/corsair-psu"; ln -s ../.. "$I/hwmon/hwmon13/device"
+        ln -s ../../../../../../../bus/hid/drivers/corsair-psu "$I/driver"
+        printf 'corsairpsu\n' >"$I/hwmon/hwmon13/name"; printf 'vrm temp\n' >"$I/hwmon/hwmon13/temp1_label"; printf '38250\n' >"$I/hwmon/hwmon13/temp1_input"
+        ln -s ../../devices/pci0000:00/0000:00:14.0/usb1/1-4/1-4:1.0/0003:1B1C:1C08.0001/hwmon/hwmon13 "$R/sys/class/hwmon/hwmon13"
+        I=$R/sys/devices/pci0000:00/0000:00:14.0/usb3/3-1/3-1:1.0
+        mkdir -p "$I/hwmon/hwmon14"; ln -s ../.. "$I/hwmon/hwmon14/device"
+        printf 'madeupfan\n' >"$I/hwmon/hwmon14/name"; printf 'VRM pump\n' >"$I/hwmon/hwmon14/temp1_label"; printf '31000\n' >"$I/hwmon/hwmon14/temp1_input"
+        ln -s ../../devices/pci0000:00/0000:00:14.0/usb3/3-1/3-1:1.0/hwmon/hwmon14 "$R/sys/class/hwmon/hwmon14"
     fi
     # the kernel's debug folder
     case ${EX_DBG:-closed} in

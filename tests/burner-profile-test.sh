@@ -211,8 +211,12 @@ S profile save-for-lact "uv found" --lact-name uv-test </dev/null >"$TMP/x0" 2>&
 [ $rc = 2 ] && [ ! -e "$LX/uv-test.yaml" ] && grep -q "does not change LACT's settings file" "$TMP/x0" && ok "it shows the file and asks (no terminal, no --yes: nothing written)" || { bad "lact ask: exit $rc"; cat "$TMP/x0"; }
 S profile save-for-lact "uv found" --lact-name uv-test --yes >"$TMP/x1" 2>&1; rc=$?
 [ $rc = 0 ] && [ -f "$LX/uv-test.yaml" ] && grep -q "^  'uv-test':\$" "$LX/uv-test.yaml" && grep -q '^      1002:7550-1234:5678-0000:0c:00.0:$' "$LX/uv-test.yaml" \
-    && grep -q '^        voltage_offset: -60$' "$LX/uv-test.yaml" && ! grep -q 'power_cap\|fan_control' "$LX/uv-test.yaml" \
+    && grep -q '^        voltage_offset: -60$' "$LX/uv-test.yaml" && ! grep -v '^#' "$LX/uv-test.yaml" | grep -q 'power_cap\|fan_control' \
     && ok "no LACT file: written, LACT's key for the card, only the profile's value (no power limit, no fan setting)" || { bad "lact write: exit $rc"; cat "$TMP/x1"; cat "$LX/uv-test.yaml"; }
+grep -q "^# Passed SRS's final check: .*final check 10 min.* - only together with: core clock offset +0 MHz, memory clock 1258 MHz, power limit 304 W; with other values it is not checked\$" "$LX/uv-test.yaml" \
+    && ok "  ... \"passed SRS's final check\" only together with the values it was checked with (RTM review M21)" || { bad "  ... the checked line"; grep -n "final check" "$LX/uv-test.yaml"; }
+grep -q "While this profile is chosen LACT uses ONLY these" "$LX/uv-test.yaml" && grep -q "it is chosen LACT does not control the fan" "$LX/uv-test.yaml" && grep -q "^Fan: LACT's main settings have none for this card" "$TMP/x1" && ! grep -q "everything else stays as LACT has it" "$LX/uv-test.yaml" \
+    && ok "  ... it no longer promises that LACT keeps its other settings beside the entry (RTM review M22)" || { bad "  ... the LACT wording"; grep -n "^#" "$LX/uv-test.yaml"; }
 python3 -I -c 'import sys
 t = open(sys.argv[1]).read(); body = "\n".join(l for l in t.splitlines() if not l.startswith("#"))
 assert body.startswith("profiles:\n  \x27uv-test\x27:\n    gpus:\n") ' "$LX/uv-test.yaml" 2>/dev/null && ok "  ... the entry is a \"profiles:\" block under comments" || bad "  ... shape"
@@ -237,6 +241,28 @@ chmod 000 "$R/etc/lact/config.yaml"
 S profile save-for-lact "uv found" --lact-name unread --yes >"$TMP/x6" 2>&1; rc=$?
 [ $rc = 1 ] && grep -q "cannot be read" "$TMP/x6" && [ ! -e "$LX/unread.yaml" ] && ok "LACT's file there but unreadable: refused (SRS cannot check the name)" || { bad "lact unreadable: exit $rc"; cat "$TMP/x6"; }
 chmod 644 "$R/etc/lact/config.yaml"
+# RTM review L74: LACT never removes an entry - an earlier card of another model in the same slot, listed after this card's
+printf 'version: 5\ndaemon:\n  log_level: info\ngpus:\n  1002:7550-1234:5678-%s:\n    power_cap: 304.0\n  1002:744C-1234:5678-%s:\n    fan_control_enabled: true\n    fan_control_settings:\n      mode: static\n    power_cap: 300.0\nprofiles:\n  Game:\n    gpus: {}\n' "$PCI" "$PCI" >"$R/etc/lact/config.yaml"
+S profile save-for-lact "uv found" --lact-name stale-key --yes >"$TMP/x7" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q '^      1002:7550-1234:5678-0000:0c:00.0:$' "$LX/stale-key.yaml" && ! grep -q '744C' "$LX/stale-key.yaml" && grep -q "LACT's settings file also has an entry for ANOTHER card at PCI $PCI" "$TMP/x7" \
+    && ok "LACT's file also keeps another card's key at the same address (listed last): the entry uses THIS card's key, and says so (RTM review L74)" || { bad "lact stale key: exit $rc"; cat "$TMP/x7"; }
+! grep -v '^#' "$LX/stale-key.yaml" | grep -q 'fan_control\|mode: static' && grep -q "^Fan: LACT's main settings have none for this card" "$TMP/x7" \
+    && ok "  ... the other card's fan settings are not copied; this card's entry has none, and that is said (the owner's decision 2026-11-28)" || { bad "  ... fan of another card"; cat "$LX/stale-key.yaml"; }
+# the owner's decision of 2026-11-28: the fan block of LACT's main settings for this card is copied unchanged
+printf 'version: 7\ndaemon:\n  log_level: info\ngpus:\n  1002:7550-1234:5678-%s:\n    fan_control_enabled: true\n    fan_control_settings:\n      mode: curve\n      static_speed: 1.0\n      temperature_key: junction\n      interval_ms: 500\n      curve:\n        25: 0.15\n        56: 0.6\n        80: 1.0\n      spindown_delay_ms: 4000\n      change_threshold: 2\n    pmfw_options:\n      acoustic_target: 1989\n      minimum_pwm: 15\n      zero_rpm: true\n      zero_rpm_threshold: 30\n    power_cap: 374.0\n    voltage_offset: -125\nprofiles:\n  Game:\n    gpus: {}\n' "$PCI" >"$R/etc/lact/config.yaml"
+S profile save-for-lact "uv found" --lact-name with-fan --yes >"$TMP/x8" 2>&1; rc=$?
+python3 -I - "$LX/with-fan.yaml" "$R/etc/lact/config.yaml" <<'PYEOF' && [ $rc = 0 ] && grep -q "^Fan: the fan settings of LACT's main settings for this card (fan_control_enabled, fan_control_settings, pmfw_options) are" "$TMP/x8" \
+    && ok "LACT's main settings have a fan block for this card: copied unchanged into the entry (curve, mode, zero-RPM), nothing else of LACT's, and said" || { bad "lact fan copy: exit $rc"; cat "$TMP/x8"; }
+import sys
+e = [l for l in open(sys.argv[1]).read().splitlines() if not l.startswith("#")]
+m = open(sys.argv[2]).read().splitlines()
+fan = m[m.index("    fan_control_enabled: true"):m.index("    power_cap: 374.0")]
+i = e.index("        fan_control_enabled: true")
+assert e[i:i + len(fan)] == ["    " + l for l in fan], e
+assert e[i + len(fan):] == ["        voltage_offset: -60"], e   # the profile's value after it; not LACT's power limit or voltage
+PYEOF
+lact_cfg
+lact_cfg
 
 echo "== import from Tux Burner (read only; made-up files in Tux Burner's shape)"
 TB=$HOME/.config/TuxBurner/auto-uv-profiles; mkdir -p "$TB"
@@ -275,6 +301,10 @@ has "$TMP/t2" "imported before" "a second import: imported before, skipped"
 mkdir -p "$TMP/tbd"; cp "$TB/auto-uv-profile-amd-other.json" "$TMP/tbd/"
 S profile import-tux-burner --dir "$TMP/tbd" --yes >"$TMP/t3" 2>&1
 has "$TMP/t3" "Folder $TMP/tbd" "--dir: reads that folder"
+mkdir -p "$TMP/tbm"; for i in $(seq 100 302); do printf '{"profile_id":' >"$TMP/tbm/auto-uv-profile-x$i.json"; done
+S profile import-tux-burner --dir "$TMP/tbm" </dev/null >"$TMP/t4" 2>&1
+grep -q "3 more .json files in this folder were not read: SRS reads at most 200 (the first by name)" "$TMP/t4" && grep -q "auto-uv-profile-x299.json" "$TMP/t4" && ! grep -q "auto-uv-profile-x300.json" "$TMP/t4" \
+    && ok "a folder with 203 files: the first 200 by name are read, and it says that 3 more were not (RTM review L76)" || { bad "tux 203 files"; tail -5 "$TMP/t4"; }
 
 echo "== the start-up profile: choosing it"
 : >"$WLOG"
@@ -406,8 +436,8 @@ has "$TMP/e1" "began and never ended" "a record whose apply began and never ende
 S startup on "uv found" --yes >/dev/null 2>&1
 svc_stop; boot 0123abcd-0000-4000-8000-000000000006; printf '0x9999\n' >"$D0/subsystem_device"; svc_start
 : >"$WLOG"
-S startup run --delay 0 >"$TMP/e2" 2>&1
-grep -q "off" "$TMP/e2" && grep -q "another card" "$TMP/e2" && [ -z "$(writes)" ] && ok "another card at the address: not written, turned off" || { bad "other card"; cat "$TMP/e2"; }
+S startup run --delay 0 >"$TMP/e2" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "off" "$TMP/e2" && grep -q "another card" "$TMP/e2" && [ -z "$(writes)" ] && ok "another card at the address: not written, turned off (exit 1: turned off by this run, RTM review M23)" || { bad "other card"; cat "$TMP/e2"; }
 printf '0x5678\n' >"$D0/subsystem_device"
 python3 -I -c 'import os; os.rename("'"$STATE"'/boot-profile", "'"$STATE"'/boot-profile.x")'
 printf 'uid = 1\nnonsense\n' >"$STATE/boot-profile"; chmod 600 "$STATE/boot-profile"
@@ -448,11 +478,28 @@ newboot FAKE_SYSFS_FAULT=reject-commit
 S startup run --delay 0 >"$TMP/h4" 2>&1; rc=$?
 [ $rc = 1 ] && grep -q "^burner startup run: failed: the start-up apply failed (write-failed)" "$TMP/h4" && [ "$(bootstate)" = off ] && ok "a commit the driver rejects (writes began): failed, turned off - never recorded as applied" || { bad "reject-commit: exit $rc"; cat "$TMP/h4"; cat "$STATE/boot-profile"; }
 grep -q '^applying = -$' "$STATE/boot-profile" && grep -q '^last = .*failed' "$STATE/boot-profile" && ok "  ... the record says so (no \"applying\" left behind)" || { bad "record after failure"; cat "$STATE/boot-profile"; }
+S startup status >"$TMP/h4s" 2>&1
+grep -q "Why off    the start-up apply failed (write-failed); the earlier values were NOT (fully) put back: use Go back to factory settings" "$TMP/h4s" \
+    && ok "  ... status says what became of the card (every commit refused: the earlier values NOT put back, what to do), not only \"failed\" (RTM review M23)" || { bad "  ... status after a rejected commit"; cat "$TMP/h4s"; }
+grep -q "start-up profile \"uv found\" (user $(id -u)) FAILED and is turned off: user $(id -u): gpu_apply_settings on card0 (PCI $PCI) FAILED: .*; writes: .*; set back: " "$TMP/burnerd.log" \
+    && ok "  ... and the service's log has the change's own line: what was written and what was set back" || { bad "  ... the log line"; grep -n "start-up profile" "$TMP/burnerd.log" | tail -3; }
+S startup on "uv found" --yes >/dev/null 2>&1
+newboot FAKE_SYSFS_FAULT=commit-then-fails-once
+S startup run --delay 0 >"$TMP/h4b" 2>&1; rc=$?
+S startup status >"$TMP/h4bs" 2>&1
+[ $rc = 1 ] && grep -q "Why off    the start-up apply failed (write-failed); the earlier values were put back (and read back)" "$TMP/h4bs" \
+    && ok "a commit that reached the card and then failed (put back with a second commit): status says the earlier values were put back" || { bad "commit-then-fails-once: exit $rc"; cat "$TMP/h4b" "$TMP/h4bs"; }
+S startup on "uv found" --yes >/dev/null 2>&1
+newboot FAKE_SYSFS_FAULT=commit-then-fails
+S startup run --delay 0 >"$TMP/h4c" 2>&1; rc=$?
+S startup status >"$TMP/h4cs" 2>&1
+[ $rc = 1 ] && grep -q "Why off    the start-up apply failed (write-failed); the earlier values were NOT (fully) put back: use Go back to factory settings" "$TMP/h4cs" \
+    && ok "  ... and when putting them back failed too: status says they were NOT put back, and what to do" || { bad "commit-then-fails: exit $rc"; cat "$TMP/h4c" "$TMP/h4cs"; }
 S startup on "uv found" --yes >/dev/null 2>&1
 newboot
 fixture 0 1100 1250 304   # a core clock offset another program left in the table, outside the driver's range
-S startup run --delay 0 >"$TMP/h5" 2>&1
-grep -q "^burner startup run: off: the start-up apply was refused (foreign-value)" "$TMP/h5" && [ -z "$(writes)" ] && [ "$(bootstate)" = off ] && ok "a value another program left in the card's table (foreign-value, before any write): turned off, nothing written" || { bad "foreign"; cat "$TMP/h5"; }
+S startup run --delay 0 >"$TMP/h5" 2>&1; rc=$?
+[ $rc = 1 ] && grep -q "^burner startup run: off: the start-up apply was refused (foreign-value)" "$TMP/h5" && [ -z "$(writes)" ] && [ "$(bootstate)" = off ] && ok "a value another program left in the card's table (foreign-value, before any write): turned off, nothing written" || { bad "foreign"; cat "$TMP/h5"; }
 fixture 0 0 1250 304
 S startup on "uv found" --yes >/dev/null 2>&1
 newboot FAKE_SYSFS_DELAY_MS=4000
@@ -463,8 +510,8 @@ svc_kill; wait $HP
 nb=$((nb + 1)); boot "0123abcd-0000-4000-8000-0000000000$nb"; svc_start
 S startup status >"$TMP/h7" 2>&1
 has "$TMP/h7" "began and never ended" "the service killed in the middle of a start-up apply, then a new boot: turned off (an apply that never ended)"
-S startup run --delay 0 >"$TMP/h8" 2>&1
-grep -q "^burner startup run: off" "$TMP/h8" && [ -z "$(writes)" ] && ok "  ... nothing applied until it is turned on again" || { bad "after kill"; cat "$TMP/h8"; }
+S startup run --delay 0 >"$TMP/h8" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "^burner startup run: off" "$TMP/h8" && [ -z "$(writes)" ] && ok "  ... nothing applied until it is turned on again (off already: exit 0)" || { bad "after kill"; cat "$TMP/h8"; }
 
 echo "== triple check: at login \"checked\" must hold for the card as it is then (startup run asks the service only then)"
 fixture 0 0 1250 304
@@ -541,6 +588,7 @@ IDS='"pci":"0000:0c:00.0","vendor_id":"0x1002","device_id":"0x7550","subsystem_v
 
 echo "== triple check: a GPU reset the kernel reports after the start-up apply turns the start-up profile off"
 fixture 0 0 1250 304
+newboot   # (a boot in which no start-up apply wrote to the card: RTM review L78 counts one before it was chosen again)
 S startup on "uv again" --yes >/dev/null 2>&1
 reset_ev "$PCI"; sleep 0.4
 [ "$(bootstate)" = on ] && ok "a reset in the boot it was only CHOSEN in (not applied): it stays on" || bad "reset after choosing turned it off"
@@ -558,6 +606,28 @@ has "$TMP/g2" "the kernel reported a reset of the graphics card" "  ... and why"
 newboot; : >"$WLOG"
 S startup run --delay 0 >"$TMP/g3" 2>&1
 grep -q "^burner startup run: off" "$TMP/g3" && [ -z "$(writes)" ] && ok "after a CLEAN shutdown and a new boot: still off, nothing written (before: applied again at every boot)" || { bad "next boot after a reset"; cat "$TMP/g3"; }
+echo "== RTM review L78: chosen again in the boot it was applied in (Stop using / Use at start-up, a rename): a later reset still turns it off"
+S startup on "uv again" --yes >/dev/null 2>&1
+newboot; S startup run --delay 0 >"$TMP/l78a" 2>&1
+grep -q "^burner startup run: applied" "$TMP/l78a" || { bad "L78: the apply"; cat "$TMP/l78a"; }
+S startup off >/dev/null 2>&1; S startup on "uv again" --yes >/dev/null 2>&1
+grep -q "^applied_boot = 0123abcd-0000-4000-8000-0000000000$nb$" "$STATE/boot-profile" && [ "$(bootstate)" = on ] \
+    && ok "off and on again after the apply in this boot: the new record knows the card was applied to in this boot" || { bad "L78 record"; cat "$STATE/boot-profile"; }
+sleep 0.5; reset_ev "$PCI"
+waitstate off && ok "  ... a GPU reset later in that boot: TURNED OFF (before: the guard was blind for the rest of the boot)" || { bad "L78: the reset did not turn it off"; cat "$STATE/boot-profile"; }
+sleep 0.5
+S startup on "uv again" --yes >/dev/null 2>&1
+newboot; S startup run --delay 0 >"$TMP/l78b" 2>&1
+grep -q "^burner startup run: applied" "$TMP/l78b" || { bad "L78 restart: the apply"; cat "$TMP/l78b"; }
+grep -q "^boot = 0123abcd-0000-4000-8000-0000000000$nb$" "$STATE/applied-card" && [ "$(stat -c %a "$STATE/applied-card")" = 600 ] \
+    && ok "the start-up apply notes the card in the state folder (applied-card, 0600, with this boot's id)" || { bad "L78 note file"; ls -l "$STATE"; cat "$STATE/applied-card"; }
+S startup off >/dev/null 2>&1
+svc_stop; : >"$UEV"; svc_start   # a restart of the service in the same boot, after the record was cleared
+S startup on "uv again" --yes >/dev/null 2>&1
+grep -q "^applied_boot = 0123abcd-0000-4000-8000-0000000000$nb$" "$STATE/boot-profile" && ok "  ... cleared, the service restarted in that boot, chosen again: the guard still knows the apply" || { bad "L78 after a restart"; cat "$STATE/boot-profile"; }
+sleep 0.5; reset_ev "$PCI"
+waitstate off && ok "  ... and a GPU reset then turns it off (the owner's call 2026-11-28: kept across a restart of the service)" || { bad "L78: reset after a restart"; cat "$STATE/boot-profile"; }
+sleep 0.5
 S startup on "uv again" </dev/null >"$TMP/g4" 2>&1
 has "$TMP/g4" "TURNED the start-up profile \"uv again\" OFF: the kernel reported a reset" "turning it on again shows first why the service turned it off"
 S startup on "uv again" --yes >/dev/null 2>&1
@@ -825,7 +895,7 @@ lx "uv again" asleep "the card asleep (its ranges cannot be read)"
 printf 'active\n' >"$D0/power/runtime_status"
 fixture 0 1100 1250 304; lact_cfg; lact_run   # a core clock offset outside the range sits in the card's table (LACT's, say)
 S profile save-for-lact "uv again" --lact-name foreign --yes >"$TMP/L2" 2>&1; rc=$?
-[ $rc = 1 ] && grep -q "SRS does not write these values into a LACT entry (foreign-value)" "$TMP/L2" && grep -q "LACT would keep that value beside the profile's own" "$TMP/L2" && [ ! -e "$LX/foreign.yaml" ] \
+[ $rc = 1 ] && grep -q "SRS does not write these values into a LACT entry (foreign-value)" "$TMP/L2" && grep -q "SRS does not know whether the card keeps that value beside the profile's own when LACT switches to it" "$TMP/L2" && [ ! -e "$LX/foreign.yaml" ] \
     && ok "a value outside SRS's limits that the profile does not name sits in the card's table: refused too (foreign-value), with the way out" || { bad "export with a foreign value: exit $rc"; cat "$TMP/L2"; }
 fixture 0 0 1250 304; lact_cfg
 for n in true null 123; do

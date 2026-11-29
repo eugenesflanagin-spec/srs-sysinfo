@@ -105,6 +105,10 @@ void bpf_with_text(const bpf_profile *p, char *b, size_t n);
    does not name is as safe as then: the voltage offset NOT LOWER (no deeper undervolt), the core clock offset and the
    memory clock NOT HIGHER, the power limit THE SAME. 1 = it holds; 0 = it does not (why says why, in plain words) */
 int  bpf_checked_for(const bpf_profile *p, const int card[BPV_N], unsigned skip, char *why, size_t n);
+/* RTM review M21: "checked" for a hand-over to another program (the LACT entry), where SRS cannot compare the card's
+   other values: "<checked by> - only together with: <checked with>; with other values it is not checked", or "no (...)"
+   when it is not checked or does not say what it was checked with */
+void bpf_checked_text(const bpf_profile *p, char *b, size_t n);
 /* a search result record (srs-burner-result 1) -> a profile named name: ONLY the value the search found (the voltage
    offset of an undervolt search, the core clock offset of an overclock search - above the suggested cap only when the
    record says the number was typed at its pause - or the power limit of an efficiency search, which must be below the
@@ -140,6 +144,9 @@ const char *bpf_tux_dir(int i, char *b, size_t n);
    (errno). Nothing in the folder is changed */
 typedef struct { char file[256]; int ok; char why[300]; bpf_profile p; } bpf_tux_item;
 int  bpf_tux_scan(const char *dir, bpf_tux_item *out, int max);
+/* how many .json files the last bpf_tux_scan left out because the folder holds more than max (the first max by name
+   are read; RTM review L76) */
+int  bpf_tux_more(void);
 /* a name for p that no saved profile and none of batch[0..nb) has ("NAME", "NAME 2" .. "NAME 9"): 0 = p->name set;
    1 = imported before (a saved profile has the same origin file; *had = its name); -1 = no free name */
 int  bpf_unique_name(bpf_profile *p, const bpf_profile *batch, int nb, char *had, size_t hn);
@@ -147,11 +154,13 @@ int  bpf_unique_name(bpf_profile *p, const bpf_profile *batch, int nb, char *had
 const char *bpf_startup_warning(void);
 
 /* LACT's settings file (YAML as LACT writes it, read only): has its top-level "profiles:" one named name (NULL = only
-   the key is wanted)? gpu_key: LACT's own "gpus:" key of the card at pci ("" when it has none). 1 = yes; 0 = no;
+   the key is wanted)? gpu_key: LACT's own spelling of the "gpus:" key want (bpf_lact_key: the card's four ids and its
+   PCI address; compared whole, any case), "" when it has none; *other (may be NULL) = 1 when LACT's file has a key with
+   the same PCI address but other ids (an earlier card in that slot: never used, RTM review L74). 1 = yes; 0 = no;
    -1 = SRS cannot tell, so nothing must be written: not LACT's file, or YAML that LACT does not write and this small
    reader could misread (Windows line ends, tabs, flow style, several documents, escapes or anchors in a key, a line
    too long). Every name is compared, however many there are */
-int  bpf_lact_has(const char *yaml, const char *name, const char *pci, char *gpu_key, size_t kn);
+int  bpf_lact_has(const char *yaml, const char *name, const char *want, char *gpu_key, size_t kn, int *other);
 /* LACT's key for a card: "1002:7550-1EAE:8811-0000:03:00.0" (as LACT writes it) */
 void bpf_lact_key(const bpf_profile *p, char *b, size_t n);
 /* a LACT name SRS offers: "srs-<slug of the profile>-<YYYYMMDD>" */
@@ -160,8 +169,14 @@ void bpf_lact_default_name(const bpf_profile *p, const char *yyyymmdd, char *b, 
    like "true", "null" or "123" stays text for LACT) */
 int  bpf_lact_name_ok(const char *name);
 /* the text of the new file: comments (what it is, how to use it, that SRS changed nothing of LACT's) and a
-   "profiles:" entry named lact_name with this card's values only. 0 = written; -1 = too long or no value */
-int  bpf_lact_fragment(const bpf_profile *p, const char *lact_name, const char *gpu_key, const char *when, char *out, size_t n);
+   "profiles:" entry named lact_name with this card's values, after the fan block fan (bpf_lact_fan_block; NULL or ""
+   = none, and the comment says LACT then leaves the fan to the card). 0 = written; -1 = too long or no value */
+int  bpf_lact_fragment(const bpf_profile *p, const char *lact_name, const char *gpu_key, const char *fan, const char *when, char *out, size_t n);
+/* the owner's decision of 2026-11-28: the fan block of the card's entry in LACT's MAIN "gpus:" (the key want, compared
+   whole, any case): its fan_control_enabled, fan_control_settings and pmfw_options lines EXACTLY as found, at the
+   indentation of the new entry (8 spaces), for bpf_lact_fragment's fan. SRS never makes up fan values. 1 = copied;
+   0 = that entry has none (or there is no entry); -1 = SRS cannot tell (YAML this reader could misread, too long) */
+int  bpf_lact_fan_block(const char *yaml, const char *want, char *out, size_t n);
 
 /* the start-up profile's autostart entry (~/.config/autostart/srs-burner-startup.desktop, XDG_CONFIG_HOME): SRS writes
    it when the start-up profile is turned on and removes it when it is turned off. At login it runs

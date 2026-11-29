@@ -520,7 +520,7 @@ static void on_delete(GtkButton *b, gpointer d)
 }
 
 /* Save for LACT: the entry SRS would write, for the dialog */
-typedef struct { pgui *P; bpf_profile p; GtkWidget *e, *path, *text, *err, *ok; char key[200]; } lact_dlg;
+typedef struct { pgui *P; bpf_profile p; GtkWidget *e, *path, *text, *err, *ok; char key[200], want[200], fan[4000]; int other, has_fan; } lact_dlg;
 static void lact_preview(GtkEditable *ed, gpointer d)
 {
     lact_dlg *L = d;
@@ -536,7 +536,7 @@ static void lact_preview(GtkEditable *ed, gpointer d)
     snprintf(path, sizeof path, "%s/%s.yaml", bpf_lact_dir(dir, sizeof dir, 0), n);
     if (!bpf_lact_name_ok(n)) snprintf(e, sizeof e, "A LACT name SRS writes has 1 to 64 of a-z A-Z 0-9 - _ . (not starting with - or .).");
     /* LACT's own file, read again at every change of the name (read only): every name it has is compared */
-    if (!e[0] && (i = gtune_lact_name_taken(n, L->p.pci, lkey, sizeof lkey, lwhy, sizeof lwhy))) {
+    if (!e[0] && (i = gtune_lact_name_taken(n, L->want, lkey, sizeof lkey, NULL, lwhy, sizeof lwhy))) {
         if (i < 0) snprintf(e, sizeof e, "%.280s.", lwhy);
         else snprintf(e, sizeof e, "LACT already has a profile named \"%s\": SRS never writes over one of LACT's profiles.", n);
     }
@@ -549,7 +549,7 @@ static void lact_preview(GtkEditable *ed, gpointer d)
         else snprintf(shown, sizeof shown, "%s", path);
         gtk_label_set_text(GTK_LABEL(L->path), shown);
     }
-    if (bpf_lact_fragment(&L->p, bpf_lact_name_ok(n) ? n : "name", L->key, when, frag, 8192)) frag[0] = 0;
+    if (bpf_lact_fragment(&L->p, bpf_lact_name_ok(n) ? n : "name", L->key, L->has_fan ? L->fan : NULL, when, frag, 8192)) frag[0] = 0;
     gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(L->text)), frag, -1);
     gtk_label_set_text(GTK_LABEL(L->err), e);
     gtk_widget_set_visible(L->err, e[0] != 0);
@@ -585,8 +585,15 @@ static void on_lact(GtkButton *b, gpointer d)
             return;
         }
     }
-    if (gtune_lact_name_taken(NULL, L.p.pci, L.key, sizeof L.key, why, sizeof why) < 0) { say(P, 1, "%s. Nothing was written.", why); return; }
-    if (!L.key[0]) bpf_lact_key(&L.p, L.key, sizeof L.key);
+    bpf_lact_key(&L.p, L.want, sizeof L.want);
+    if (gtune_lact_name_taken(NULL, L.want, L.key, sizeof L.key, &L.other, why, sizeof why) < 0) { say(P, 1, "%s. Nothing was written.", why); return; }
+    if (!L.key[0]) snprintf(L.key, sizeof L.key, "%s", L.want);
+    /* the owner's decision of 2026-11-28: the fan block of LACT's main settings for this card, copied unchanged */
+    if ((L.has_fan = gtune_lact_fan(L.key, L.fan, sizeof L.fan)) < 0) {
+        say(P, 1, "SRS cannot read the fan settings of this card in /etc/lact/config.yaml (not written the way LACT writes it, or too long), "
+                  "so it cannot copy them. Nothing was written.");
+        return;
+    }
     localtime_r(&t, &tm);
     strftime(day, sizeof day, "%Y%m%d", &tm);
     bpf_lact_default_name(&L.p, day, ln, sizeof ln);
@@ -594,6 +601,15 @@ static void on_lact(GtkButton *b, gpointer d)
     dpar(box, "", "SRS writes a NEW file of its own with a LACT profile of these values. It does not change LACT's settings file and does "
                   "not restart LACT: you add the profile to LACT yourself (the file says how), and LACT then applies it. Not yet tried with a "
                   "real LACT: keep a copy of LACT's settings file, and put it back if LACT does not start or does not show the profile.", 0);
+    dpar(box, "Fan:", L.has_fan ? "the fan settings of LACT's main settings for this card (fan_control_enabled, fan_control_settings, pmfw_options) "
+                                  "are copied unchanged, so choosing this profile in LACT keeps the fan as it is now." :
+                                  "LACT's main settings have none for this card, so the entry has none: while it is chosen LACT leaves the fan to "
+                                  "the card (its own automatic fan curve).", 0);
+    if (L.other) {   /* (RTM review L74) */
+        snprintf(why, sizeof why, "LACT's settings file also has an entry for ANOTHER card at PCI %s (other ids - an earlier card in that slot?). "
+                                  "SRS does not use it: this entry is for this card's own ids (%s).", L.p.pci, L.key);
+        dpar(box, "Note:", why, 0);
+    }
     L.e = entry(box, "LACT profile name", ln);
     dpar(box, "File:", "", 0);
     L.path = lbl("", 0);
@@ -618,14 +634,14 @@ static void on_lact(GtkButton *b, gpointer d)
     gtd_end(&dl);
     if (!bpf_lact_name_ok(ln)) { say(P, 1, "Not written: \"%s\" is not a LACT name SRS writes.", ln); return; }
     /* LACT's file once more, now (it may have got that name while the dialog was open) */
-    if ((k = gtune_lact_name_taken(ln, L.p.pci, NULL, 0, why, sizeof why))) {
+    if ((k = gtune_lact_name_taken(ln, L.want, NULL, 0, NULL, why, sizeof why))) {
         if (k < 0) say(P, 1, "Not written: %s.", why);
         else say(P, 1, "Not written: LACT already has a profile named \"%s\".", ln);
         return;
     }
     strftime(when, sizeof when, "%Y-%m-%d %H:%M", &tm);
     frag = g_malloc(8192);
-    if (bpf_lact_fragment(&L.p, ln, L.key, when, frag, 8192)) { g_free(frag); say(P, 1, "Not written: the entry cannot be made."); return; }
+    if (bpf_lact_fragment(&L.p, ln, L.key, L.has_fan ? L.fan : NULL, when, frag, 8192)) { g_free(frag); say(P, 1, "Not written: the entry cannot be made."); return; }
     k = gtune_lact_backup();   /* a copy of LACT's file as it is now (the LACT fingerprint), as before every change */
     snprintf(path, sizeof path, "%s/%s.yaml", bpf_lact_dir(dir, sizeof dir, 1), ln);
     if (bpf_write_file(path, frag, 1)) say(P, 1, "Not written: %s %s.", path, errno == EEXIST ? "exists already" : strerror(errno));
@@ -829,7 +845,16 @@ static void on_tux(GtkButton *b, gpointer d)
             bpf_values_text(&p, vals, sizeof vals);
             snprintf(line, sizeof line, "%s -> profile \"%s\": %s; tier %s%s%s", it[q].file, p.name, vals, bpf_tier_label(p.tier), p.note[0] ? ". " : "", p.note);
             dpar(box, "Import:", line, 0);
+            if (p.v[BPV_VO] != BPF_NONE && P->st->gpu[g].svc_floor_mv != GTN_NONE && p.v[BPV_VO] < P->st->gpu[g].svc_floor_mv) {   /* (as the CLI: RTM review L76) */
+                snprintf(line, sizeof line, "%+d mV is below SRS's undervolt floor (%+d mV): SRS's GPU service will refuse to apply it.", p.v[BPV_VO], P->st->gpu[g].svc_floor_mv);
+                dpar(box, "Note:", line, 0);
+            }
             in[ni++] = p;
+        }
+        if (bpf_tux_more()) {   /* (RTM review L76) */
+            snprintf(line, sizeof line, "%d more .json file%s in this folder %s not read: SRS reads at most %d (the first by name).", bpf_tux_more(),
+                     bpf_tux_more() == 1 ? "" : "s", bpf_tux_more() == 1 ? "was" : "were", BPF_MAX);
+            dpar(box, "", line, 1);
         }
     }
     if (!any) dpar(box, "", "No Tux Burner folder was found (~/.config/TuxBurner/auto-uv-profiles or ~/.config/PenguinBurner/auto-uv-profiles).", 0);
@@ -842,9 +867,16 @@ static void on_tux(GtkButton *b, gpointer d)
     }
     gtk_widget_set_sensitive(g_object_get_data(G_OBJECT(dl), "ok"), ni > 0);
     if (dlg_run(P, &dl) == GTK_RESPONSE_OK && ni) {
-        for (k = 0; k < ni; k++) if (!bpf_save(&in[k], 0, why, sizeof why)) done++;
+        char nw[900] = "";   /* (RTM review L76: which ones could not be written, and why - as the CLI says it) */
+        size_t nl = 0;
+        for (k = 0; k < ni; k++) {
+            if (!bpf_save(&in[k], 0, why, sizeof why)) { done++; continue; }
+            if (nl < sizeof nw - 1) nl += (size_t)snprintf(nw + nl, sizeof nw - nl, " \"%s\": %s.", in[k].name, why);
+        }
+        if (nl >= sizeof nw - 1) snprintf(nw + sizeof nw - 5, 5, "...");
         refresh(P);
-        say(P, done < ni, "Imported %d of %d profile%s. Nothing in Tux Burner's folder and nothing on the card was changed.", done, ni, ni == 1 ? "" : "s");
+        say(P, done < ni, "Imported %d of %d profile%s. Nothing in Tux Burner's folder and nothing on the card was changed.%s%s", done, ni, ni == 1 ? "" : "s",
+            nw[0] ? " Not written:" : "", nw);
     } else say(P, 0, ni ? "Cancelled. Nothing was imported." : "Nothing to import.");
     gtd_end(&dl);
     g_free(it);

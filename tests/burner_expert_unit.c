@@ -49,6 +49,10 @@ int main(void)
     be_fw_name(ip, 0x7550, 0xc0, b, sizeof b); CHECK(!b[0], "an IP version out of range: no name");
 
     CHECK(be_label_vrm("VRM") && be_label_vrm("VRM HS") && be_label_vrm("vrm east") && be_label_vrm("CPU VRM"), "labels with VRM, any case");
+    CHECK(be_sensor_elsewhere("/sys/devices/pci0000:00/0000:00:14.0/usb1/1-4/1-4:1.0/0003:1B1C:1C08.0001/hwmon/hwmon5", "x") &&
+          be_sensor_elsewhere("/sys/devices/platform/nct6775.656/hwmon/hwmon2", "corsairpsu"), "a USB device (by its path) and a power supply's driver: another device (L45)");
+    CHECK(!be_sensor_elsewhere("/sys/devices/platform/asus-ec-sensors/hwmon/hwmon7", "asusec") && !be_sensor_elsewhere("/sys/devices/usbx/hwmon/hwmon1", "x") &&
+          !be_sensor_elsewhere("/sys/devices/platform/usb/hwmon/hwmon1", "nct6799") && !be_sensor_elsewhere(NULL, NULL), "the board's chips (and no USB bus folder): the board's");
     CHECK(!be_label_vrm("VR MOS") && !be_label_vrm("CPU") && !be_label_vrm("") && !be_label_vrm(NULL) && !be_label_vrm("VR"), "other labels");
 
     {
