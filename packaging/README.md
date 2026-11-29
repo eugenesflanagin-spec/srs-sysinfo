@@ -118,10 +118,12 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
      the `license=` array (`'GPL-3.0-or-later' 'GPL-3.0-only' 'MIT' '0BSD' 'CC-BY-4.0'`, the same as
      the CI file; GPL-3.0-only is the GPU service srs-burnerd's three files), the whole `optdepends`
      list (the CI file has the AUR's `libdrm`, `elksmart-comm-git` and the NVML words of `nvidia-utils`,
-     plus the newer polkit text and the GPU service), `install=srs-sysinfo.install`
-     and the `package()` lines (all five man pages with their version stamp, `CREDITS.md`);
+     plus the newer polkit text and the GPU service), `install=srs-sysinfo.install`, the `check()`
+     line `make check-licence` and the `package()` lines (all five man pages with their version
+     stamp, `CREDITS.md`), with the comments above `license=` and in `package()`;
      afterwards `diff <(sed '/^source=\|^sha256sums=\|^pkgver=/d' packaging/arch/PKGBUILD)
-     <(sed '/^source=\|^sha256sums=\|^pkgver=/d' ~/aur/srs-sysinfo/PKGBUILD)` shows only comments;
+     <(sed '/^source=\|^sha256sums=\|^pkgver=/d' ~/aur/srs-sysinfo/PKGBUILD)` shows only the CI
+     file's opening comment ("CI copy of the AUR PKGBUILD ...");
    - copy `packaging/arch/srs-sysinfo.install` into `~/aur/srs-sysinfo/` and
      `git add` it: without it, removing the package would leave the GPU service's
      socket switched on and its settings and NVIDIA drop-in behind;
