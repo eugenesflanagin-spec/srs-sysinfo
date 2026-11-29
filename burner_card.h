@@ -104,6 +104,27 @@ int bc_corectrl_running(const char *root);
    systemd/system; an unreadable folder counts as set to start). The name is matched in any case. SRS's GPU service never changes a fan while either is so: CoolerControl may drive it */
 int bc_coolercontrol_running(const char *root);
 int bc_coolercontrol_enabled(const char *root);
+/* 3.0 RTM (owner F6): does CoolerControl's own settings file set a fan of a graphics card? Many people run CoolerControl
+   only for their case fans and use the card's temperature as a source; CoolerControl writes a device's fan only when its
+   [device-settings.<uid>] section sets a channel. bc_cc_parse reads the text of config.toml (a small, strict, line-based
+   reader: comments, bare and quoted keys, [devices] uid = "name", [device-settings.<uid>] sections and their keys, values
+   that span lines in [ ]; nothing else of TOML). 1 = a [device-settings.<uid>] section sets at least one key and the uid
+   is a graphics card in [devices] (a name such as amdgpu, radeon, nvidia, geforce, gpu - any case) or is not listed there
+   at all (then SRS cannot tell: counted as a card); gpus gets the names ("amdgpu"); 0 = no such section; -1 = the text
+   cannot be read this way (why). No network, no API: the file only */
+int bc_cc_parse(const char *text, size_t len, char *gpus, size_t gn, char *why, size_t wn);
+/* the same for <root>/etc/coolercontrol/config.toml (root only, mode 0600: only SRS's GPU service can read it). A link,
+   not a plain file, larger than 1 MiB, or writable by another user than root (or the reader itself) is -1 */
+#define BC_CC_CONFIG "/etc/coolercontrol/config.toml"
+int bc_cc_config(const char *root, char *gpus, size_t gn, char *why, size_t wn);
+/* the rule of SRS's GPU service for the fan: BC_CC_NONE = CoolerControl does not run and is not set to start;
+   BC_CC_READS = it runs (or is set to start) but its settings set no graphics card's fan (it only reads the card's
+   temperature, at most): the fan may be changed; BC_CC_OWNS = its settings set a graphics card's fan (for EVERY card:
+   SRS cannot tell which card a CoolerControl device is); BC_CC_UNKNOWN = the process list or its settings cannot be read
+   (the fan is not changed, as before 3.0's RTM). msg says it in plain words ("" for NONE) */
+enum { BC_CC_NONE, BC_CC_READS, BC_CC_OWNS, BC_CC_UNKNOWN };
+int bc_coolercontrol_fan(const char *root, char *msg, size_t n, char *gpus, size_t gn);   /* gpus (may be NULL): the device names (OWNS) */
+const char *bc_cc_word(int state);   /* "none", "reads-only", "controls", "unknown" (the service's status words) */
 /* 3.0 phase 10 triple check, for the fan only: LACT runs - its socket, or a process whose name starts with "lact" (any
    case). 1 = runs, 0 = not, -1 = the process list cannot be read (the callers refuse). The voltage / clock / power gate
    (and its "test anyway") keeps bc_lact_running: the socket alone */

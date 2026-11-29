@@ -135,6 +135,10 @@ typedef struct {
     unsigned boot_vid, boot_did, boot_svid, boot_sdid;
     int boot_v[GTV_N];
     int unclean;
+    /* 3.0 RTM (owner F6): CoolerControl and the graphics cards' fans as the service decides it (status "coolercontrol"; only
+       the service can read CoolerControl's settings, mode 0600): "none", "reads-only", "controls", "unknown"; "" = not said
+       (an older service, or no answer: the fan stays blocked while CoolerControl runs) */
+    char cc_state[16], cc_devices[200], cc_text[1200];
 } gtune_svc;
 
 typedef struct {
@@ -372,6 +376,9 @@ typedef struct {
     double rpm;                     /* fan1_input, -1 = none */
     int lact_running, lact_enabled; /* LACT's service runs / is set to start: SRS never changes the fan then */
     int cc_running, cc_enabled;     /* CoolerControl runs / is set to start (-1: the process list cannot be read) */
+    int cc_owns;                    /* 3.0 RTM (owner F6): ... and controls a graphics card's fan, as SRS's GPU service says (1 also
+                                       when the service did not say: only its "reads-only" lets SRS change the fan) */
+    char cc_why[1200];              /* why (the service's words, or why SRS cannot tell) */
 } gtune_fan;
 /* the card's fan files, read only (a card that is asleep is not read: everything 0, asleep 1). 0 = read; -1 = no such card */
 int  gtune_fan_read(const gtune_status *st, int idx, gtune_fan *f);
@@ -384,6 +391,10 @@ int  gtune_fan_can(const gtune_status *st, int idx, const gtune_fan *f, char *wh
    factory power limit - and leaves the fan and the memory clock (an RDNA 3 card's core clock limits too) as they are.
    0 = no (the driver's own reset "r", which resets the fan too), also for an NVIDIA card or one without fan files */
 int  gtune_reset_keeps_fan(const gtune_status *st, int idx);
+/* 3.0 RTM (owner F6): does CoolerControl control a graphics card's fan, as SRS's GPU service says (only it can read
+   CoolerControl's settings)? 1 = yes, or SRS cannot tell (why); 0 = no (it does not run, or the service says it sets no
+   graphics card's fan) */
+int  gtune_cc_owns_fan(const gtune_status *st, char *why, size_t n);
 /* may SRS set a fan CURVE on it now, beyond gtune_fan_can (3.0 phase 10 triple check)? No while zero RPM is on with a stop
    temperature above 50 C or not known, nor while hwmon pwm1_enable is not automatic (RDNA 3: a fan program's fixed
    speed). 1 = yes; 0 = no, why */

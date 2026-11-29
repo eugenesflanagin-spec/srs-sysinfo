@@ -1,0 +1,27 @@
+# a made-up CoolerControl config.toml (fuzz seed, owner F6)
+[devices]
+"9f3c0a1e5b" = "amdgpu"
+4b9cd1bc5f = "NVIDIA GeForce RTX 4080"
+'a7e2d4c6b8' = "nct6798"
+
+[legacy690]
+
+[device-settings]
+
+[device-settings."a7e2d4c6b8"]
+fan1 = { profile_uid = "5c8e" }
+
+[device-settings.4b9cd1bc5f]
+fan1 = { speed_fixed = 55 }
+
+[[profiles]]
+uid = "5c8e"
+name = "Case fans [quiet] # not a comment"
+speed_profile = [
+    [20.0, 30],
+    [60.0, 70], # a comment
+]
+temp_source = { temp_name = "temp2", device_uid = "9f3c0a1e5b" }
+
+[settings]
+apply_on_boot = true

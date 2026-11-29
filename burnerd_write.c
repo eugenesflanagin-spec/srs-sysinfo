@@ -1267,10 +1267,11 @@ static void fan_read(const wr_card *w, fan_now *f, bc_fan *raw)
 }
 
 /* LACT or CoolerControl own the fan now (running or set to start; LACT: its socket or a lact* process, CoolerControl: a
-   coolercontrol* process in any case; a /proc that cannot be read counts as running). 0 = neither; else *code / msg */
+   coolercontrol* process in any case whose settings set a graphics card's fan, or cannot be read - owner F6; a /proc that
+   cannot be read counts as running). 0 = neither; else *code / msg */
 static int fan_owner(const char *root, const char **code, char *msg, size_t n)
 {
-    int lact = bc_lact_fan_running(root), lact_on = bc_lact_enabled(root), cc = bc_coolercontrol_running(root), cc_on = bc_coolercontrol_enabled(root);
+    int lact = bc_lact_fan_running(root), lact_on = bc_lact_enabled(root), cc;
     if (lact || lact_on) {
         *code = "lact-fan";
         snprintf(msg, n, "LACT %s: LACT controls this card's fan, so SRS's GPU service never changes the fan - also not with \"test anyway\". "
@@ -1279,15 +1280,14 @@ static int fan_owner(const char *root, const char **code, char *msg, size_t n)
                  lact ? "is running" : "is set to start with the PC");
         return 1;
     }
-    if (cc || cc_on) {
+    /* 3.0 RTM (owner F6): CoolerControl owns a graphics card's fan only when its own settings set one (bc_coolercontrol_fan);
+       settings it cannot read, or a process list it cannot read, keep the block. The same rule for every caller: a fan
+       change, the re-check right before its commit, and "back to factory settings" (p1-F7) */
+    if ((cc = bc_coolercontrol_fan(root, msg, n, NULL, 0)) == BC_CC_OWNS || cc == BC_CC_UNKNOWN) {
         *code = "other-service";
-        snprintf(msg, n, "%s", cc < 0 ? "the GPU service cannot read the list of running programs (/proc), so it cannot tell whether CoolerControl runs" :
-                 "CoolerControl is running or set to start with the PC (its service, or its window): it can drive this card's fan, and two programs "
-                 "must not set the same fan. SRS's GPU service does not change the fan while it is so (leave the fan to CoolerControl, or quit "
-                 "CoolerControl and turn its service off: sudo systemctl disable --now coolercontrold.service - that also ends its control of "
-                 "your other fans)");
         return 1;
     }
+    if (n) msg[0] = 0;
     return 0;
 }
 

@@ -236,8 +236,26 @@ has "$TMP/l2" "click: fan-curve is greyed or hidden" "  ... (a click does nothin
 mkcard; mkdir -p "$R/proc/77"; printf 'coolercontrold\n' >"$R/proc/77/comm"; start
 printf 'dump\nquit\n' >"$TMP/script-cc"
 gui try cc
-has "$TMP/gui-cc.log" "fan-why: The fan buttons are greyed: CoolerControl is running or set to start" "CoolerControl running: greyed, said"
+has "$TMP/gui-cc.log" "fan-why: The fan buttons are greyed: CoolerControl is running, and SRS could not read CoolerControl's settings" "CoolerControl running, no settings file SRS can read: greyed, said (owner F6: as before)"
 [ -z "$(writes)" ] && ok "nothing was written while LACT or CoolerControl ran" || bad "writes: $(writes)"
+# owner F6: the window takes the service's word (only it can read CoolerControl's settings)
+ccconf() {   # ccconf [GPU-SETTING-LINE]   a made-up /etc/coolercontrol/config.toml (mode 600) under the made-up root
+    mkdir -p "$R/etc/coolercontrol"
+    printf '[devices]\n"9f3c0a1e5b" = "amdgpu"\n"a7e2d4c6b8" = "nct6798"\n\n[device-settings."a7e2d4c6b8"]\nfan1 = { speed_fixed = 40 }\n%s\n[[profiles]]\nuid = "5c8e"\ntemp_source = { temp_name = "temp2", device_uid = "9f3c0a1e5b" }\n' \
+        "${1:+[device-settings.\"9f3c0a1e5b\"]
+$1
+}" >"$R/etc/coolercontrol/config.toml"
+    chmod 600 "$R/etc/coolercontrol/config.toml"
+}
+mkcard; mkdir -p "$R/proc/77"; printf 'coolercontrold\n' >"$R/proc/77/comm"; ccconf; start
+printf 'dump\nquit\n' >"$TMP/script-ccread"; gui try ccread
+has "$TMP/gui-ccread.log" "fan-buttons: curve=1 zero=1 auto=1" "owner F6: CoolerControl runs but its settings only drive a case-fan chip and read the card's temperature: the fan buttons are on"
+mkcard; mkdir -p "$R/proc/77"; printf 'coolercontrold\n' >"$R/proc/77/comm"; ccconf 'fan1 = { profile_uid = "5c8e" }'; start
+printf 'dump\nquit\n' >"$TMP/script-ccown"; gui try ccown
+has "$TMP/gui-ccown.log" "fan-buttons: curve=0 zero=0 auto=0" "owner F6: its settings set the amdgpu device's fan1: the fan buttons are greyed"
+has "$TMP/gui-ccown.log" "controls a graphics card's fan (device settings for amdgpu" "  ... and the page says CoolerControl controls a graphics card's fan (device settings for amdgpu)"
+[ -z "$(writes)" ] && ok "  ... nothing was written" || bad "writes: $(writes)"
+rm -rf "$R/etc/coolercontrol"
 
 echo "== zero RPM above 50 C on the card: the dialog sets 50 C with it, the curve is greyed (phase 10 triple check)"
 mkcard; printf 'FAN_ZERO_RPM_STOP_TEMPERATURE:\n70\nOD_RANGE:\nZERO_RPM_STOP_TEMPERATURE: 30 80\n' >"$F0/fan_zero_rpm_stop_temperature"; start; : >"$LOG"

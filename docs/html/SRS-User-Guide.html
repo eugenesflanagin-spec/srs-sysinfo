@@ -5685,8 +5685,9 @@ give wrong data without any message, and overclocking the memory can
 void the warranty.</strong></li>
 <li><strong>The fan</strong> (on Try a setting, new in 3.0): the card's
 fan curve and whether the fans may stop when it is cool - inside SRS's
-safety rules, with a large warning, and <strong>never while LACT or
-CoolerControl runs or is set to start</strong>.</li>
+safety rules, with a large warning, and <strong>never while LACT runs or
+is set to start, or while CoolerControl's settings control a graphics
+card's fan</strong>.</li>
 <li><strong>The live strip</strong> (under every page, new in 3.0): the
 card's clock, voltage, temperatures, power, fan and <strong>what holds
 it back now</strong> ("limited by"), with a voltage / clock chart and a
@@ -5847,8 +5848,9 @@ current, temperature, other - or nothing</td>
 </tr>
 <tr>
 <td><strong>CoolerControl</strong></td>
-<td>Another Linux program that can drive fans, also a graphics
-card's</td>
+<td>Another Linux program that can drive fans, also a graphics card's.
+SRS leaves a card's fan to it only when its settings control a graphics
+card</td>
 </tr>
 <tr>
 <td><strong>Tuning session</strong></td>
@@ -6286,9 +6288,10 @@ warning: <strong>Limits and LACT...</strong> (below)</td>
 (<code>other-service</code>)</td>
 <td>Tux Burner's service or CoreCtrl's helper; two programs must not
 change one card. For a fan change also CoolerControl (running, its
-window open, or set to start), or a fan program that holds an RDNA 3
-card's fan at a fixed speed (hwmon <code>pwm1_enable</code> not
-automatic)</td>
+window open, or set to start) when its settings control a graphics
+card's fan or cannot be read ("SRS could not read CoolerControl's
+settings ..."), or a fan program that holds an RDNA 3 card's fan at a
+fixed speed (hwmon <code>pwm1_enable</code> not automatic)</td>
 </tr>
 <tr>
 <td><em>LACT controls this card's fan</em> (<code>lact-fan</code>)</td>
@@ -7914,8 +7917,10 @@ after you accepted the agreement and confirmed the warning for that
 change; the service checks everything again.</li>
 <li>SRS never contacts LACT's service and never edits LACT's file;
 <em>Go back to LACT's settings</em> runs LACT's own command as you. It
-never touches CoolerControl or its settings either: it only looks
-whether it runs or is set to start.</li>
+never changes CoolerControl or its settings either: it looks whether it
+runs or is set to start, and SRS's GPU service (root) reads
+CoolerControl's settings file to see whether it controls a graphics
+card's fan.</li>
 <li>The live strip, <em>limited by</em>, the chart, the CSV export and
 <em>Launch options...</em> only read; they never ask the GPU service to
 change anything. SRS never edits Steam's or a launcher's files.</li>
@@ -8261,8 +8266,30 @@ a zero-RPM stop, have not been checked on a real card yet. The
 firmware's table also holds a sixth fan curve point that the driver does
 not show (it shows and accepts five); what it holds and whether the
 firmware uses it is not known. <strong>SRS never touches the fan while
-LACT or CoolerControl runs or is set to start</strong> - they may drive
-the same fan.</p>
+LACT runs or is set to start, or while CoolerControl controls a graphics
+card's fan</strong> - they may drive the same fan.</p>
+<p><em>SRS and CoolerControl.</em> In plain words: SRS works alongside
+CoolerControl. Most people let CoolerControl run their CPU and case fans
+and use the graphics card only as a temperature source; then SRS can
+still set the card's fan. SRS leaves a graphics card's fan to
+CoolerControl <strong>only when CoolerControl's own settings control a
+GPU device</strong>: SRS's GPU service reads
+<code>/etc/coolercontrol/config.toml</code> (only root can read it) and
+looks for a device setting (<code>[device-settings.&lt;id&gt;]</code>
+with a fan or other channel) of a device CoolerControl lists as a
+graphics card (<code>amdgpu</code>, an NVIDIA or Radeon name, or a
+device it does not list). CoolerControl's settings do not say which card
+such a device is, so with more than one graphics card such a setting
+keeps SRS off the fans of <strong>all</strong> of them. When the
+settings cannot be read (no file, no permission, a newer layout SRS's
+small reader does not take), SRS cannot tell, so it leaves the fan alone
+and says "SRS could not read CoolerControl's settings (...)" with the
+reason. SRS never switches CoolerControl off and never changes its
+settings - CoolerControl also runs your case fans.
+<code>burner status</code> shows a <strong>CoolerControl</strong> line:
+"running, does not control this card's fan (it only reads its
+temperature)" or "running, controls a graphics card's fan (device
+settings for amdgpu)".</p>
 <p><img src="../images/burner-fan.png"
 alt="The Fan box on Try a setting (made-up card)" /></p>
 <blockquote>
@@ -8382,68 +8409,73 @@ default.</p>
 <p><em>If it does not work.</em> The buttons are greyed, with the reason
 beside them, when: <strong>LACT runs or is set to start with the
 PC</strong> (LACT controls the fan then; there is no <em>Test
-anyway</em> for the fan), <strong>CoolerControl runs or is set to
-start</strong> (it can drive the same fan; also an open CoolerControl
-window counts), the card's driver offers no OverDrive fan curve (amdgpu
-has one on RDNA 3 and RDNA 4 cards), the card is asleep, or SRS's GPU
-service cannot change anything now (as for every change). Only
-<strong>Fan curve...</strong> is greyed ("Fan curve is greyed: ...")
-while zero RPM is on above 50 C, or when a fan program holds an RDNA 3
-card's fan at a fixed speed (hwmon <code>pwm1_enable</code> is not 2,
-automatic: the card's firmware does not follow a curve then; SRS only
-reads that file, never writes it). The GPU service also refuses a fan
-change while another program left a value outside SRS's limits in the
-card's table (<code>foreign-value</code>; a fan change is committed with
-the driver's whole table), or when the curve was not confirmed with the
-typed temperature (<code>not-confirmed</code>). It checks LACT and
-CoolerControl again right before every commit: if one of them starts in
-the middle, nothing is committed and SRS writes nothing more to the fan
-(not even the earlier values). Tux Burner's service and CoreCtrl's
-helper are checked again there too, as for every other change (not for
-<em>Fans back to automatic</em>, which only moves the fan back). Zero
-RPM is handled as carefully as a curve: SRS stages the stop temperature
-before "on", so a change cut off in the middle never leaves "on" waiting
-beside an older, warmer stop temperature; right before its commit it
-reads both values again (another program's value there: nothing is
-committed); and a zero-RPM change that is cut off, or whose earlier
-values cannot be staged back, marks the card as below. If a curve does
-not reach the card as asked, the service puts the card's own automatic
-fan control back; when even that is not possible (the card went to sleep
-or was reset in the middle), it puts the earlier points back where it
-can and <strong>commits no voltage or clock change on that card, and
-changes no power limit</strong> (<code>fan-staged</code>; raising or
-lowering: on some kernels a power-limit write may send the staged values
-too) until you use <em>Fans back to automatic</em> or <em>Go back to
-factory settings</em> (while LACT or CoolerControl controls the fan
-neither clears it: quit that program first, or use its own reset). Only
-a tuning session's automatic return of a power limit alone is still
-written on such a card, because putting start values back must always
-work. The service keeps this mark in its own folder, so a restart of the
-service keeps it; a restart of the PC clears it (and the driver's staged
-values with it). When the service starts it also looks at each card's
-fan curve once (a card that is asleep then: at its first change, a fan
-change included): a curve outside SRS's fan rules marks the card the
-same way (the service cannot tell a curve another program set from
-points left staged), until <em>Fans back to automatic</em> or <em>Go
-back to factory settings</em>. The curve a card shows right after SRS
-put its own automatic fan back is noted as that card's own (kept across
-restarts of the PC) and never marks it again, so a card whose factory
-curve is outside the rules needs <em>Fans back to automatic</em> once; a
-curve SRS cannot judge (no range shown) does not mark it. On a card
-marked because a change of SRS's did not finish, a tuning session's
-automatic return first puts the card's own automatic fan back, by
-itself, as soon as the card is awake, LACT and CoolerControl do not run
-and its table may be committed (it waits and tries again meanwhile);
-that commit can move the power limit on some cards, so SRS checks it
-right after and writes the earlier value back. A fan commit is also
-refused while the card's OverDrive table cannot be read: SRS must see
-everything that commit would send.</p>
+anyway</em> for the fan), <strong>CoolerControl runs or is set to start
+and its settings control a graphics card's fan, or cannot be
+read</strong> (see <em>SRS and CoolerControl</em> above; also an open
+CoolerControl window counts as running), the card's driver offers no
+OverDrive fan curve (amdgpu has one on RDNA 3 and RDNA 4 cards), the
+card is asleep, or SRS's GPU service cannot change anything now (as for
+every change). Only <strong>Fan curve...</strong> is greyed ("Fan curve
+is greyed: ...") while zero RPM is on above 50 C, or when a fan program
+holds an RDNA 3 card's fan at a fixed speed (hwmon
+<code>pwm1_enable</code> is not 2, automatic: the card's firmware does
+not follow a curve then; SRS only reads that file, never writes it). The
+GPU service also refuses a fan change while another program left a value
+outside SRS's limits in the card's table (<code>foreign-value</code>; a
+fan change is committed with the driver's whole table), or when the
+curve was not confirmed with the typed temperature
+(<code>not-confirmed</code>). It checks LACT and CoolerControl again
+right before every commit: if one of them starts in the middle, nothing
+is committed and SRS writes nothing more to the fan (not even the
+earlier values). Tux Burner's service and CoreCtrl's helper are checked
+again there too, as for every other change (not for <em>Fans back to
+automatic</em>, which only moves the fan back). Zero RPM is handled as
+carefully as a curve: SRS stages the stop temperature before "on", so a
+change cut off in the middle never leaves "on" waiting beside an older,
+warmer stop temperature; right before its commit it reads both values
+again (another program's value there: nothing is committed); and a
+zero-RPM change that is cut off, or whose earlier values cannot be
+staged back, marks the card as below. If a curve does not reach the card
+as asked, the service puts the card's own automatic fan control back;
+when even that is not possible (the card went to sleep or was reset in
+the middle), it puts the earlier points back where it can and
+<strong>commits no voltage or clock change on that card, and changes no
+power limit</strong> (<code>fan-staged</code>; raising or lowering: on
+some kernels a power-limit write may send the staged values too) until
+you use <em>Fans back to automatic</em> or <em>Go back to factory
+settings</em> (while LACT or CoolerControl controls the fan neither
+clears it: quit that program first, or use its own reset). Only a tuning
+session's automatic return of a power limit alone is still written on
+such a card, because putting start values back must always work. The
+service keeps this mark in its own folder, so a restart of the service
+keeps it; a restart of the PC clears it (and the driver's staged values
+with it). When the service starts it also looks at each card's fan curve
+once (a card that is asleep then: at its first change, a fan change
+included): a curve outside SRS's fan rules marks the card the same way
+(the service cannot tell a curve another program set from points left
+staged), until <em>Fans back to automatic</em> or <em>Go back to factory
+settings</em>. The curve a card shows right after SRS put its own
+automatic fan back is noted as that card's own (kept across restarts of
+the PC) and never marks it again, so a card whose factory curve is
+outside the rules needs <em>Fans back to automatic</em> once; a curve
+SRS cannot judge (no range shown) does not mark it. On a card marked
+because a change of SRS's did not finish, a tuning session's automatic
+return first puts the card's own automatic fan back, by itself, as soon
+as the card is awake, LACT and CoolerControl do not run and its table
+may be committed (it waits and tries again meanwhile); that commit can
+move the power limit on some cards, so SRS checks it right after and
+writes the earlier value back. A fan commit is also refused while the
+card's OverDrive table cannot be read: SRS must see everything that
+commit would send.</p>
 <p><em>If LACT or CoolerControl own the fan.</em> If LACT sets your
-card's fan, or CoolerControl runs on your PC, the Fan box stays greyed.
-That is intended: leave the fan to that program and set the curve there.
-Only if you want SRS to set it instead: stop that program and turn it
-off at start-up (<code>sudo systemctl disable --now lactd.service</code>
-or <code>sudo systemctl disable --now coolercontrold.service</code>) and
+card's fan, or CoolerControl's settings control a graphics card's fan,
+the Fan box stays greyed. That is intended: leave the fan to that
+program and set the curve there. For CoolerControl it is enough to
+remove the graphics card's fan settings in CoolerControl (its case fans
+stay as they are). Only if you want SRS to set it instead: stop that
+program and turn it off at start-up
+(<code>sudo systemctl disable --now lactd.service</code> or
+<code>sudo systemctl disable --now coolercontrold.service</code>) and
 close CoolerControl's window. Be aware that this also ends everything
 else that program did - LACT's own voltage, clock and fan settings for
 the card, CoolerControl's control of your CPU and case fans. There is no
@@ -38280,13 +38312,16 @@ service and turn it off at start-up first (that also ends LACT's own
 settings for the card)</td>
 </tr>
 <tr>
-<td>"CoolerControl is running or set to start ..."
+<td>"CoolerControl is running ... and controls a graphics card's fan" or
+"... SRS could not read CoolerControl's settings ..."
 (<code>other-service</code>)</td>
-<td>CoolerControl (its service, or its open window) can drive the same
-fan. Leave the fan to it, or quit it and turn its service off (that also
-ends its control of your other fans). The same code for Tux Burner's
-service, CoreCtrl's helper, and - for a fan curve - a fan program
-holding an RDNA 3 card's fan at a fixed speed (hwmon
+<td>CoolerControl's settings set a graphics card's fan (or cannot be
+read), so it can drive the same fan. Leave the fan to it, remove the
+graphics card's fan settings in CoolerControl, or quit it and turn its
+service off (that also ends its control of your other fans). A
+CoolerControl that only runs case fans does not block the fan. The same
+code for Tux Burner's service, CoreCtrl's helper, and - for a fan curve
+- a fan program holding an RDNA 3 card's fan at a fixed speed (hwmon
 <code>pwm1_enable</code> not automatic)</td>
 </tr>
 <tr>
@@ -44533,8 +44568,16 @@ runs or is set to start</strong> (a process whose name starts with
 <code>coolercontrol</code> in any case - its daemon, helper or window -,
 or a <code>coolercontrold.service</code> link in those places; a unit
 file merely installed does not count; a <code>/proc</code> that cannot
-be read counts as running): there is no <code>--override-lact</code> for
-the fan. The service checks both again right before every commit; if one
+be read counts as running) <strong>and its settings control a graphics
+card's fan</strong> (SRS's GPU service reads
+<code>/etc/coolercontrol/config.toml</code>: a
+<code>[device-settings.&lt;uid&gt;]</code> section with a channel for a
+device it lists as a graphics card, or does not list; one such setting
+blocks every card; settings it cannot read count as controlling, "SRS
+could not read CoolerControl's settings ..."; a CoolerControl that only
+runs case fans does not block the fan; <code>burner status</code> has a
+CoolerControl line): there is no <code>--override-lact</code> for the
+fan. The service checks both again right before every commit; if one
 starts in the middle, nothing is committed (<code>lact-fan</code>,
 <code>other-service</code>) and SRS writes nothing more to the fan, not
 even a set-back. It also checks Tux Burner's service and CoreCtrl's
@@ -47315,8 +47358,11 @@ its socket, a <code>lact*</code> process in any case, or a
 <code>/etc</code>, <code>/run</code> or <code>/usr/lib</code>
 <code>systemd/system</code>) and while CoolerControl runs or is set to
 start (<code>other-service</code>: a <code>coolercontrol*</code> process
-in any case, or a <code>coolercontrold.service</code> link there) -
-checked again right before every fan commit. Numbers are plain whole
+in any case, or a <code>coolercontrold.service</code> link there) and
+its settings control a graphics card's fan or cannot be read
+(<code>status</code> reports
+<code>"coolercontrol":{"state":"none|reads-only|controls|unknown", "devices":...,"text":...}</code>)
+- checked again right before every fan commit. Numbers are plain whole
 numbers; the flags are <code>true</code> or <code>false</code>. A change
 is refused, and nothing written, unless every check passes: agreement
 accepted and limits file usable; Tux Burner's service (socket) and
@@ -48271,14 +48317,21 @@ from the right one. GPU Burnin counts them: any error means the card is
 not stable as set up (overclock, undervolt, heat, power) or faulty.
 <em>See: <a href="#sections-tools">tools</a>.</em></li>
 <li><strong>CoolerControl</strong> - another Linux program that can
-drive fans, also a graphics card's. SRS Burner never changes a card's
-fan while CoolerControl runs or is set to start (it looks for a process
-whose name starts with <code>coolercontrol</code>, in any case - also
-its open window - or a <code>coolercontrold.service</code> link in a
-<code>*.wants</code> folder), so two programs never set the same fan. To
-let SRS set the fan you would have to turn CoolerControl's service off,
-which also ends its control of your other fans. SRS never reads or
-changes CoolerControl's settings. <em>See: <a
+drive fans, also a graphics card's. SRS works alongside it: SRS Burner
+leaves a card's fan alone only while CoolerControl runs or is set to
+start (a process whose name starts with <code>coolercontrol</code>, in
+any case - also its open window - or a
+<code>coolercontrold.service</code> link in a <code>*.wants</code>
+folder) <strong>and</strong> its settings
+(<code>/etc/coolercontrol/config.toml</code>, read by SRS's GPU service)
+control a graphics card's fan - a device setting of a device it lists as
+a graphics card. With more than one card such a setting keeps SRS off
+all of them (CoolerControl does not say which card a device is). When
+the settings cannot be read, SRS cannot tell and leaves the fan alone
+too ("SRS could not read CoolerControl's settings"). A CoolerControl
+that only runs case fans and reads the card's temperature does not stop
+SRS. SRS never changes CoolerControl's settings and never switches it
+off. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>

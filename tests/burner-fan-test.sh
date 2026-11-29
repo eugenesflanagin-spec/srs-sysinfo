@@ -220,6 +220,86 @@ w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; refused other
 fixture; mkdir -p "$R/usr/lib/systemd/system"; : >"$R/usr/lib/systemd/system/coolercontrold.service"; : >"$R/usr/lib/systemd/system/lactd.service"; start
 w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; js "$TMP/a.json" "d['ok'] is True" && ok "  ... their unit files merely installed (no *.wants link): not \"set to start\"" || { bad "unit file only"; cat "$TMP/a.json"; }
 
+echo "== srs-burnerd (owner F6): CoolerControl blocks the fan only when its own settings set a graphics card's fan"
+# a made-up /etc/coolercontrol/config.toml under the made-up root (the real one is never read): two GPU uids named
+# "amdgpu", a case-fan chip whose fans CoolerControl drives, a profile that only READS the card's temperature
+ccconf() {   # ccconf [GPU-SETTING-LINES]   the settings file, mode 600; the lines are added as a GPU device's settings
+    mkdir -p "$R/etc/coolercontrol"
+    cat >"$R/etc/coolercontrol/config.toml" <<EOF
+# CoolerControl configuration (made up for SRS's tests)
+[devices]
+"9f3c0a1e5b" = "amdgpu"
+4b9cd1bc5f = "amdgpu"   # (a second card's uid)
+"a7e2d4c6b8" = "nct6798"
+'c1d2e3f4a5' = "k10temp"
+
+[legacy690]
+
+[device-settings]
+
+[device-settings."a7e2d4c6b8"]
+fan1 = { profile_uid = "5c8e" }
+fan2 = { speed_fixed = 40 }
+${1:+
+[device-settings.4b9cd1bc5f]
+$1}
+[[profiles]]
+uid = "5c8e"
+name = "Case fans [quiet]"
+p_type = "Graph"
+speed_profile = [
+    [20.0, 30],
+    [60.0, 70], # a comment inside the list
+]
+temp_source = { temp_name = "temp2", device_uid = "9f3c0a1e5b" }
+
+[settings]
+apply_on_boot = true
+EOF
+    chmod 600 "$R/etc/coolercontrol/config.toml"
+}
+ccstate() { ask '{"method":"status"}' >"$TMP/s.json"; js "$TMP/s.json" "d['result']['coolercontrol']['state'] == '$1'"; }
+fixture; mkdir -p "$R/proc/4246"; printf 'coolercontrold\n' >"$R/proc/4246/comm"; ccconf; start
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"
+js "$TMP/a.json" "d['ok'] is True" && [ "$(writes)" = "$FIRST" ] && ccstate reads-only &&
+    ok "CoolerControl running, its settings set only a case-fan chip and read the card's temperature: the curve is set; status says reads-only" || { bad "cc reads only: $(writes)"; cat "$TMP/a.json" "$TMP/s.json"; }
+js "$TMP/s.json" "'does not control this card' in d['result']['coolercontrol']['text']" && ok "  ... in plain words" || { bad "  ... reads-only text"; cat "$TMP/s.json"; }
+nice -n 19 "$SRS" burner status </dev/null >"$TMP/o" 2>&1; nice -n 19 "$SRS" burner fan </dev/null >"$TMP/o2" 2>&1
+grep -q "CoolerControl.*running, does not control this card's fan (it only reads its temperature)" "$TMP/o" && grep -q "SRS may change it now: yes" "$TMP/o2" &&
+    ok "  ... burner status: \"CoolerControl: running, does not control this card's fan\"; burner fan: SRS may change it" || { bad "  ... status line"; grep -i cooler "$TMP/o" "$TMP/o2"; }
+fixture; mkdir -p "$R/proc/4246"; printf 'coolercontrold\n' >"$R/proc/4246/comm"; ccconf 'fan1 = { profile_uid = "5c8e" }'; start
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; refused other-service "an amdgpu device's settings set fan1: refused (other-service), nothing written"
+js "$TMP/a.json" "'controls a graphics card' in d['error'] and 'device settings for amdgpu' in d['error'] and 'no graphics card in this PC' in d['error']" && ccstate controls &&
+    ok "  ... the answer names the amdgpu device settings and that no card's fan is changed; status says controls" || { bad "  ... controls text"; cat "$TMP/a.json"; }
+w gpu_reset_fan; refused other-service "  ... \"back to automatic\" too"
+nice -n 19 "$SRS" burner status </dev/null >"$TMP/o" 2>&1; nice -n 19 "$SRS" burner fan </dev/null >"$TMP/o2" 2>&1
+grep -q "CoolerControl.*running, controls a graphics card's fan (device settings for amdgpu)" "$TMP/o" && grep -q "SRS may change it now: no - CoolerControl is running and controls a graphics card's fan" "$TMP/o2" &&
+    ok "  ... burner status: \"running, controls a graphics card's fan (device settings for amdgpu)\"; burner fan says no, with the service's words" || { bad "  ... controls line"; grep -i cooler "$TMP/o" "$TMP/o2"; }
+fixture; mkdir -p "$R/proc/4246"; printf 'coolercontrold\n' >"$R/proc/4246/comm"; ccconf; chmod 000 "$R/etc/coolercontrol/config.toml"; start
+w gpu_apply_zero_rpm '"zero_rpm":false'; refused other-service "its settings cannot be read (mode 000): refused, as before"
+js "$TMP/a.json" "'could not read CoolerControl' in d['error']" && ccstate unknown && ok "  ... \"SRS could not read CoolerControl's settings\", status unknown" || { bad "  ... unreadable text"; cat "$TMP/a.json"; }
+chmod 600 "$R/etc/coolercontrol/config.toml"
+fixture; mkdir -p "$R/proc/4246"; printf 'coolercontrold\n' >"$R/proc/4246/comm"; start
+w gpu_apply_zero_rpm '"zero_rpm":false'; refused other-service "no settings file at all while CoolerControl runs: refused, as before"
+fixture; mkdir -p "$R/proc/4246"; printf 'coolercontrold\n' >"$R/proc/4246/comm"; ccconf; printf 'speed = """\nmany lines\n"""\n' >>"$R/etc/coolercontrol/config.toml"; start
+w gpu_apply_zero_rpm '"zero_rpm":false'; refused other-service "a settings file SRS's reader does not take (a multi-line string): refused"
+js "$TMP/a.json" "'line ' in d['error']" && ok "  ... with the line named" || { bad "  ... parse text"; cat "$TMP/a.json"; }
+fixture; mkdir -p "$R/proc/4246"; printf 'coolercontrold\n' >"$R/proc/4246/comm"; ccconf; chmod 666 "$R/etc/coolercontrol/config.toml"; start
+w gpu_apply_zero_rpm '"zero_rpm":false'; refused other-service "a settings file other users may change: not trusted, refused"
+fixture; ccconf 'fan1 = { profile_uid = "5c8e" }'; start
+w gpu_apply_zero_rpm '"zero_rpm":false'; js "$TMP/a.json" "d['ok'] is True" && ccstate none && ok "the same settings while CoolerControl neither runs nor is set to start: allowed (status none)" || { bad "cc off"; cat "$TMP/a.json"; }
+# two cards: SRS cannot tell which card a CoolerControl uid is, so one GPU device setting blocks the fan of both
+fixture; cp -r "$D0" "$TMP/dev1"; mkdir -p "$R/sys/class/drm/card1"; mv "$TMP/dev1" "$R/sys/class/drm/card1/device"
+printf 'DRIVER=amdgpu\nPCI_SLOT_NAME=0000:0c:00.0\n' >"$R/sys/class/drm/card1/device/uevent"
+mkdir -p "$R/proc/4246"; printf 'coolercontrold\n' >"$R/proc/4246/comm"; ccconf 'fan1 = { speed_fixed = 55 }'; start
+w gpu_apply_zero_rpm '"zero_rpm":false'; refused other-service "two cards, one amdgpu device setting: the first card's fan is refused"
+ask "{\"method\":\"gpu_apply_zero_rpm\",${ID0/0000:03:00.0/0000:0c:00.0},\"zero_rpm\":false}" >"$TMP/a.json"; refused other-service "  ... and the second card's too"
+ccconf; start
+w gpu_apply_zero_rpm '"zero_rpm":false'; js "$TMP/a.json" "d['ok'] is True" && ok "  ... with no GPU device setting: allowed again" || { bad "two cards none"; cat "$TMP/a.json"; }
+fixture; : >"$R/run/lactd.sock"; mkdir -p "$R/proc/4246"; printf 'coolercontrold\n' >"$R/proc/4246/comm"; ccconf; start
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; refused lact-fan "LACT's rule is unchanged: LACT running beside a reads-only CoolerControl still blocks the fan (lact-fan)"
+[ -f "$R/etc/coolercontrol/config.toml" ] && [ "$(stat -c %a "$R/etc/coolercontrol/config.toml")" = 600 ] && ok "CoolerControl's settings file is only read (still there, mode 600)" || bad "the settings file changed"
+
 echo "== srs-burnerd: zero RPM's stop temperature, the first point, a fixed fan speed (phase 10 triple check)"
 setstop() { printf 'FAN_ZERO_RPM_STOP_TEMPERATURE:\n%s\nOD_RANGE:\nZERO_RPM_STOP_TEMPERATURE: 30 80\n' "$1" >"$F0/fan_zero_rpm_stop_temperature"; cp "$F0/fan_zero_rpm_stop_temperature" "$F0/fan_zero_rpm_stop_temperature.committed" 2>/dev/null; }
 fixture; start; setstop 70
@@ -550,6 +630,12 @@ js "$TMP/a.json" "d['ok'] is True and 'NOT reset: the fan, the memory clock. Coo
     && [ "$(writes)" = "pp_od_clk_voltage	vo 0|pp_od_clk_voltage	s 0|pp_od_clk_voltage	c|hwmon/hwmon4/power1_cap	304000000" ] \
     && [ "$(curve "$F0/fan_curve.committed")" = "0: 30C 20%|1: 45C 35%|2: 60C 60%|3: 70C 80%|4: 80C 100%" ] \
     && ok "RTM fix p1-F7: back to factory while CoolerControl runs: vo 0, s 0, c, factory power - no \"r\", CoolerControl's fan curve stays; the answer names what was NOT reset (fan, memory clock) and how to reset it (quit CoolerControl, then back to factory again)" || { bad "p1-F7: $(writes)"; cat "$TMP/a.json"; curve "$F0/fan_curve.committed"; }
+# owner F6: the same rule - CoolerControl runs, but its settings set no graphics card's fan: the driver's own reset ("r")
+fixture; printf 'OD_SCLK_OFFSET:\n150Mhz\nOD_MCLK:\n0: 97Mhz\n1: 1375MHz\nOD_RANGE:\nSCLK_OFFSET:    -500Mhz       1000Mhz\nMCLK:      97Mhz       1500Mhz\nVDDGFX_OFFSET:    -200mv          0mv\nOD_VDDGFX_OFFSET:\n-60mV\n' >"$D0/pp_od_clk_voltage"
+mkdir -p "$R/proc/4245"; printf 'coolercontrold\n' >"$R/proc/4245/comm"; ccconf; start
+w gpu_reset_defaults
+js "$TMP/a.json" "d['ok'] is True and 'CoolerControl controls' not in json.dumps(d)" && writes | tr '|' '\n' | grep -qP '^pp_od_clk_voltage\tr$' && ! writes | grep -q 'vo 0' \
+    && ok "owner F6: back to factory while CoolerControl only reads the card's temperature: the driver's own reset (r), as without CoolerControl" || { bad "F6 factory reads-only: $(writes)"; cat "$TMP/a.json"; }
 rm -rf "$R/proc/4245"
 # L90: the OverDrive table opens but cannot be read (here: a folder, read gives EISDIR): a fan commit is not judged "inside the limits"
 fixture; mv "$D0/pp_od_clk_voltage" "$TMP/od.keep"; mkdir "$D0/pp_od_clk_voltage"; start

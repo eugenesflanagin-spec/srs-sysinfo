@@ -1573,6 +1573,20 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     `srs-burnerd --set-limit`) moves it. Before, a search that stopped at -110 mV looked broken.
   - The LACT refusals of Try a setting, the searches and the service now name Limits and LACT... (Allow testing while
     LACT runs) beside the command.
+  - **The fan and CoolerControl (owner's report):** SRS no longer refuses every graphics-card fan change just because
+    CoolerControl runs. Many people run CoolerControl only for their case fans and use the card as a temperature
+    source. SRS's GPU service now reads CoolerControl's own settings (`/etc/coolercontrol/config.toml`, root only, with
+    a small, strict line reader - no network, no API) and leaves a card's fan to CoolerControl only when a
+    `[device-settings.<uid>]` section sets a channel of a device it lists as a graphics card (`amdgpu`, an NVIDIA or
+    Radeon name, `gpu`, or a device it does not list). CoolerControl does not say which card a device is, so with
+    several cards one such setting keeps SRS off the fans of all of them. Settings that cannot be read (missing, a
+    link, changeable by other users, a layout the reader does not take) keep the old block and say "SRS could not
+    read CoolerControl's settings (...)". The same rule for every fan change, the check right before its commit and
+    *Go back to factory settings*. `status` reports it (`coolercontrol`: none / reads-only / controls / unknown), and
+    the window and the command line follow only that answer: they never relax it on their side. `burner status` has
+    a CoolerControl line ("running, does not control this card's fan (it only reads its temperature)" or "running,
+    controls a graphics card's fan (device settings for amdgpu)"). LACT's rules are unchanged. SRS never changes
+    CoolerControl or switches it off.
 
 ### Known limits and what was not tested
 

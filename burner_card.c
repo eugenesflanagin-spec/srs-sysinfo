@@ -445,6 +445,268 @@ int bc_lact_fan_running(const char *root)
 }
 int bc_coolercontrol_enabled(const char *root) { return unit_enabled(root, "coolercontrold.service"); }
 
+/* ------------------------------------------------------------------ 3.0 RTM (owner F6): CoolerControl's own settings */
+#define CC_KEY_MAX 160
+#define CC_MAX_DEV 128
+typedef struct { char uid[CC_KEY_MAX], name[96]; int has_name, has_set; } cc_ent;
+
+static const char *cc_ws(const char *s, const char *end) { while (s < end && (*s == ' ' || *s == '\t' || *s == '\r')) s++; return s; }
+
+/* one key: bare (letters, digits, _ and -) or quoted ("basic", with \ escapes taken as the next letter; 'literal'). 0 = read */
+static int cc_key(const char **p, const char *end, char *out, size_t on)
+{
+    const char *s = *p;
+    size_t l = 0;
+    if (s < end && (*s == '"' || *s == '\'')) {
+        char q = *s++;
+        while (s < end && *s != q && *s != '\n') {
+            char c = *s++;
+            if (q == '"' && c == '\\') { if (s >= end || *s == '\n') return -1; c = *s++; }
+            if (l + 1 >= on) return -1;
+            out[l++] = c;
+        }
+        if (s >= end || *s != q) return -1;
+        s++;
+    } else {
+        while (s < end && (isalnum((unsigned char)*s) || *s == '_' || *s == '-')) {
+            if (l + 1 >= on) return -1;
+            out[l++] = *s++;
+        }
+        if (!l) return -1;
+    }
+    out[l] = 0;
+    *p = s;
+    return 0;
+}
+
+/* a dotted key (a.b."c"): its first three parts in k, how many parts in *np */
+static int cc_dotted(const char **p, const char *end, char k[3][CC_KEY_MAX], int *np)
+{
+    char more[CC_KEY_MAX];
+    int n = 0;
+    for (;;) {
+        *p = cc_ws(*p, end);
+        if (cc_key(p, end, n < 3 ? k[n] : more, CC_KEY_MAX)) return -1;
+        n++;
+        *p = cc_ws(*p, end);
+        if (*p < end && **p == '.' && n < 64) { (*p)++; continue; }
+        break;
+    }
+    *np = n;
+    return 0;
+}
+
+/* a value, to the end of its line or of the last line of a [ ] or { } that spans lines. Strings are skipped whole (a """ or
+   ''' string is not read: -1); # outside a string starts a comment. When the whole value is one string, *isstr = 1 and
+   str gets it (as written). 0 = read, *p at the line's end */
+static int cc_value(const char **p, const char *end, char *str, size_t sn, int *isstr)
+{
+    const char *s = *p;
+    int depth = 0, strings = 0, other = 0;
+    if (sn) str[0] = 0;
+    *isstr = 0;
+    for (;;) {
+        char c;
+        if (s >= end || *s == '\n') {
+            if (!depth) break;
+            if (s >= end) return -1;   /* a [ or { still open at the end of the file */
+            s++;
+            continue;
+        }
+        c = *s;
+        if (c == ' ' || c == '\t' || c == '\r') { s++; continue; }
+        if (c == '#') { while (s < end && *s != '\n') s++; continue; }
+        if (c == '"' || c == '\'') {
+            const char *b;
+            if (end - s >= 3 && s[1] == c && s[2] == c) return -1;
+            b = ++s;
+            while (s < end && *s != c && *s != '\n') {
+                if (c == '"' && *s == '\\') { s++; if (s >= end || *s == '\n') return -1; }
+                s++;
+            }
+            if (s >= end || *s != c) return -1;
+            if (!depth && !strings && sn) {
+                size_t l = (size_t)(s - b) < sn ? (size_t)(s - b) : sn - 1;
+                memcpy(str, b, l);
+                str[l] = 0;
+            }
+            if (!depth) strings++;
+            s++;
+            continue;
+        }
+        if (!depth) other++;   /* (counted before the bracket opens) */
+        if (c == '[' || c == '{') depth++;
+        else if ((c == ']' || c == '}') && --depth < 0) return -1;
+        s++;
+    }
+    if (!strings && !other) return -1;   /* key = (nothing) */
+    *isstr = strings == 1 && !other;
+    *p = s;
+    return 0;
+}
+
+static int cc_gpu_name(const char *n)
+{
+    static const char *const w[] = { "amdgpu", "radeon", "nvidia", "geforce", "quadro", "gpu", "nouveau", "i915", "intel arc" };
+    size_t i, k, l = strlen(n);
+    for (i = 0; i < sizeof w / sizeof w[0]; i++) {
+        size_t wl = strlen(w[i]);
+        for (k = 0; k + wl <= l; k++) if (!strncasecmp(n + k, w[i], wl)) return 1;
+    }
+    return 0;
+}
+
+static cc_ent *cc_find(cc_ent *e, int *ne, const char *uid)
+{
+    int i;
+    for (i = 0; i < *ne; i++) if (!strcmp(e[i].uid, uid)) return &e[i];
+    if (*ne >= CC_MAX_DEV) return NULL;
+    memset(&e[*ne], 0, sizeof e[*ne]);
+    snprintf(e[*ne].uid, sizeof e[*ne].uid, "%s", uid);
+    return &e[(*ne)++];
+}
+
+int bc_cc_parse(const char *text, size_t len, char *gpus, size_t gn, char *why, size_t wn)
+{
+    const char *s = text, *end = text + len, *ln = text;
+    cc_ent *e = calloc(CC_MAX_DEV, sizeof *e), *cur = NULL;
+    char k[3][CC_KEY_MAX], str[96];
+    int ne = 0, sect = 0, np, isstr, i, found = 0, rc = 0;
+    size_t gl = 0;
+    if (gn) gpus[0] = 0;
+    if (wn) why[0] = 0;
+    if (!e) { snprintf(why, wn, "out of memory"); return -1; }
+#define CC_FAIL(...) do { int _ln = 1; const char *_q; for (_q = text; _q < ln; _q++) _ln += *_q == '\n'; char _m[200]; \
+                          snprintf(_m, sizeof _m, __VA_ARGS__); snprintf(why, wn, "line %d: %s", _ln, _m); rc = -1; goto out; } while (0)
+    while (s < end) {
+        ln = s;
+        s = cc_ws(s, end);
+        if (s >= end) break;
+        if (*s == '\n') { s++; continue; }
+        if (!*s) CC_FAIL("a zero byte");
+        if (*s == '#') { while (s < end && *s != '\n') s++; continue; }
+        if (*s == '[') {   /* [table] or [[array of tables]] */
+            int arr = s + 1 < end && s[1] == '[';
+            s += arr ? 2 : 1;
+            if (cc_dotted(&s, end, k, &np)) CC_FAIL("a section name SRS cannot read");
+            s = cc_ws(s, end);
+            if (s >= end || *s != ']' || (arr && (s + 1 >= end || s[1] != ']'))) CC_FAIL("a section name without its ]");
+            s += arr ? 2 : 1;
+            s = cc_ws(s, end);
+            if (s < end && *s == '#') while (s < end && *s != '\n') s++;
+            if (s < end && *s != '\n') CC_FAIL("text after a section name");
+            sect = 0;
+            cur = NULL;
+            if (!arr && np == 1 && !strcmp(k[0], "devices")) sect = 1;
+            else if (np >= 2 && !strcmp(k[0], "device-settings")) {   /* a device's settings (a deeper section is a channel's) */
+                sect = 2;
+                if (!(cur = cc_find(e, &ne, k[1]))) CC_FAIL("more than %d devices", CC_MAX_DEV);
+                if (np >= 3) cur->has_set = 1;
+            }
+            continue;
+        }
+        if (cc_dotted(&s, end, k, &np)) CC_FAIL("a line that is not key = value");
+        s = cc_ws(s, end);
+        if (s >= end || *s != '=') CC_FAIL("a key without =");
+        s++;
+        s = cc_ws(s, end);
+        if (cc_value(&s, end, str, sizeof str, &isstr)) CC_FAIL("a value SRS cannot read (only one-line strings, numbers, true / false, "
+                                                                 "and [ ] or { } are read)");
+        if (sect == 1) {
+            cc_ent *d;
+            if (np != 1 || !isstr) CC_FAIL("[devices]: a line that is not uid = \"name\"");
+            if (!(d = cc_find(e, &ne, k[0]))) CC_FAIL("more than %d devices", CC_MAX_DEV);
+            snprintf(d->name, sizeof d->name, "%s", str);
+            d->has_name = 1;
+        } else if (sect == 2 && cur) cur->has_set = 1;   /* any key of a device's settings: a channel CoolerControl sets */
+    }
+    for (i = 0; i < ne; i++) {
+        const char *nm = e[i].has_name ? e[i].name : "a device CoolerControl does not list";
+        if (!e[i].has_set || (e[i].has_name && !cc_gpu_name(e[i].name))) continue;
+        found = 1;
+        if (gn && !strstr(gpus, nm) && gl < gn) gl += (size_t)snprintf(gpus + gl, gn - gl, "%s%s", gl ? ", " : "", nm);
+    }
+    rc = found;
+out:
+#undef CC_FAIL
+    free(e);
+    return rc;
+}
+
+int bc_cc_config(const char *root, char *gpus, size_t gn, char *why, size_t wn)
+{
+    char p[600], *b;
+    struct stat st;
+    ssize_t r = 0;
+    size_t n = 0;
+    int fd, rc;
+    if (gn) gpus[0] = 0;
+    if (wn) why[0] = 0;
+    snprintf(p, sizeof p, "%s" BC_CC_CONFIG, root ? root : "");
+    if ((fd = open(p, O_RDONLY | O_CLOEXEC | O_NOCTTY | O_NONBLOCK | O_NOFOLLOW)) < 0) {
+        snprintf(why, wn, "%s: %s", BC_CC_CONFIG, errno == ENOENT ? "it is not there" : errno == ELOOP ? "it is a link" : strerror(errno));
+        return -1;
+    }
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode)) { close(fd); snprintf(why, wn, "%s is not a plain file", BC_CC_CONFIG); return -1; }
+    if (st.st_size > 1024 * 1024) { close(fd); snprintf(why, wn, "%s is larger than 1 MiB", BC_CC_CONFIG); return -1; }
+    if ((st.st_uid != 0 && st.st_uid != geteuid()) || (st.st_mode & 022)) {
+        close(fd);
+        snprintf(why, wn, "%s can be changed by another user than root, so SRS does not trust it", BC_CC_CONFIG);
+        return -1;
+    }
+    if (!(b = malloc((size_t)st.st_size + 1))) { close(fd); snprintf(why, wn, "out of memory"); return -1; }
+    while (n < (size_t)st.st_size && (r = read(fd, b + n, (size_t)st.st_size - n)) > 0) n += (size_t)r;
+    close(fd);
+    if (r < 0) { free(b); snprintf(why, wn, "%s cannot be read: %s", BC_CC_CONFIG, strerror(errno)); return -1; }
+    b[n] = 0;
+    rc = bc_cc_parse(b, n, gpus, gn, why, wn);
+    if (rc < 0) {
+        char w2[300];
+        snprintf(w2, sizeof w2, "%s, %s", BC_CC_CONFIG, why);
+        snprintf(why, wn, "%s", w2);
+    }
+    free(b);
+    return rc;
+}
+
+const char *bc_cc_word(int state)
+{
+    return state == BC_CC_NONE ? "none" : state == BC_CC_READS ? "reads-only" : state == BC_CC_OWNS ? "controls" : "unknown";
+}
+
+int bc_coolercontrol_fan(const char *root, char *msg, size_t n, char *gpus_out, size_t gon)
+{
+    static const char *const off = "leave the fan to CoolerControl, or quit CoolerControl and turn its service off: sudo systemctl disable "
+                                   "--now coolercontrold.service - that also ends its control of your other fans";
+    int run = bc_coolercontrol_running(root), on = run > 0 ? 1 : bc_coolercontrol_enabled(root), r;
+    char gpus[200], why[400];
+    const char *how = run > 0 ? "is running" : "is set to start with the PC";
+    if (n) msg[0] = 0;
+    if (gon) gpus_out[0] = 0;
+    if (!run && !on) return BC_CC_NONE;
+    if (run < 0) {
+        snprintf(msg, n, "the GPU service cannot read the list of running programs (/proc), so it cannot tell whether CoolerControl runs");
+        return BC_CC_UNKNOWN;
+    }
+    r = bc_cc_config(root, gpus, sizeof gpus, why, sizeof why);
+    if (!r) {
+        snprintf(msg, n, "CoolerControl %s, but its settings (%s) set no fan of a graphics card: it does not control this card's fan (it only "
+                 "reads its temperature, at most)", how, BC_CC_CONFIG);
+        return BC_CC_READS;
+    }
+    if (r > 0) {
+        if (gon) snprintf(gpus_out, gon, "%s", gpus);
+        snprintf(msg, n, "CoolerControl %s and controls a graphics card's fan (device settings for %s in %s), and two programs must not set "
+                 "the same fan. CoolerControl's settings do not say which card a device is, so while they set the fan of a graphics card, "
+                 "SRS's GPU service changes the fan of no graphics card in this PC (%s; or remove the graphics card's fan settings in "
+                 "CoolerControl)", how, gpus, BC_CC_CONFIG, off);
+        return BC_CC_OWNS;
+    }
+    snprintf(msg, n, "CoolerControl %s, and SRS could not read CoolerControl's settings (%s), so it cannot tell whether CoolerControl "
+             "controls a graphics card's fan: SRS's GPU service does not change the fan while it is so (%s)", how, why, off);
+    return BC_CC_UNKNOWN;
+}
+
 int bc_corectrl_running(const char *root) { return process_named(root, "corectrl_helper"); }
 
 /* ------------------------------------------------------------------ one card through open folders (the writer) */

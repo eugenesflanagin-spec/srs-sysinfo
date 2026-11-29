@@ -1439,7 +1439,11 @@ only (`gpu_apply_fan_curve`, `gpu_apply_zero_rpm`, `gpu_reset_fan`).
 in any case, or a `lactd.service` link in a `*.wants` folder under `/etc/systemd/system`, `/run/systemd/system` or
 `/usr/lib/systemd/system`), **nor while CoolerControl runs or is set to start** (a process whose name starts with
 `coolercontrol` in any case - its daemon, helper or window -, or a `coolercontrold.service` link in those places; a
-unit file merely installed does not count; a `/proc` that cannot be read counts as running): there is no
+unit file merely installed does not count; a `/proc` that cannot be read counts as running) **and its settings
+control a graphics card's fan** (SRS's GPU service reads `/etc/coolercontrol/config.toml`: a `[device-settings.<uid>]`
+section with a channel for a device it lists as a graphics card, or does not list; one such setting blocks every
+card; settings it cannot read count as controlling, "SRS could not read CoolerControl's settings ..."; a CoolerControl
+that only runs case fans does not block the fan; `burner status` has a CoolerControl line): there is no
 `--override-lact` for the fan. The service checks both again right before every commit; if one starts in the middle,
 nothing is committed (`lact-fan`, `other-service`) and SRS writes nothing more to the fan, not even a set-back. It
 also checks Tux Burner's service and CoreCtrl's helper again there, as before every other commit (`other-service`;
@@ -2672,7 +2676,9 @@ Every change request names its card with `pci`, `vendor_id`, `device_id`, `subsy
 requests, which take no `override_lact` at all (an unknown field) and are refused while LACT runs or is set to
 start (`lact-fan`: its socket, a `lact*` process in any case, or a `lactd.service` link in a `*.wants` folder under
 `/etc`, `/run` or `/usr/lib` `systemd/system`) and while CoolerControl runs or is set to start (`other-service`: a
-`coolercontrol*` process in any case, or a `coolercontrold.service` link there) - checked again right before every
+`coolercontrol*` process in any case, or a `coolercontrold.service` link there) and its settings control a graphics
+card's fan or cannot be read (`status` reports `"coolercontrol":{"state":"none|reads-only|controls|unknown",
+"devices":...,"text":...}`) - checked again right before every
 fan commit. Numbers are plain whole
 numbers; the flags are `true` or `false`. A change is refused, and nothing written, unless every check passes:
 agreement accepted and limits file usable; Tux Burner's service (socket) and CoreCtrl's helper (process) not

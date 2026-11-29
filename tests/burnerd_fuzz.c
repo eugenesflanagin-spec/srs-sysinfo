@@ -170,6 +170,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             for (k = 0; k < 4; k++) { const char *q; for (q = f[k]; *q; q++) if ((unsigned char)*q < 0x20 || (unsigned char)*q >= 0x7f || *q == '"' || *q == '\\') abort(); }
         }
     }
+    {   /* 3.0 RTM (owner F6): the same bytes as CoolerControl's config.toml (bc_cc_parse, NULs inside too): 1, 0 or -1, a
+           refusal always says why, the names it gives are short */
+        char gpus[200], why[400];
+        int r = bc_cc_parse((const char *)data, size, gpus, sizeof gpus, why, sizeof why);
+        if (r < -1 || r > 1 || (r < 0 && !why[0]) || (r > 0 && !gpus[0]) || strlen(gpus) >= sizeof gpus || strlen(why) >= sizeof why) abort();
+    }
     {   /* 3.0, NVIDIA: the clock lock record's reader, and the NVIDIA planner on a card and a request made of the input's
            bytes - an allowed plan never asks NVML for a value outside NVML's ranges or SRS's NVIDIA limits: the core offset
            at most the ceiling (and past the suggested cap only when confirmed), the memory offset at most its ceiling, the

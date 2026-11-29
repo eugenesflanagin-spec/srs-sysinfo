@@ -489,8 +489,28 @@ LACT controls the fan then; allow_lact_override does not change this (the voltag
 the socket alone).
 .IP \(bu 2
 CoolerControl runs (a process whose name starts with coolercontrol in any case: its daemon, helper or window) or is
-set to start (a coolercontrold.service link in one of those places), or the process list cannot be read:
+set to start (a coolercontrold.service link in one of those places) AND its settings control a graphics card's fan,
+or they cannot be read, or the process list cannot be read:
 .BR other-service .
+The service reads
+.I /etc/coolercontrol/config.toml
+(root only) with a small, strict, line-based reader: a
+.RI [device\-settings. uid ]
+section that sets any key (a channel such as fan1) for a uid that
+.I [devices]
+names as a graphics card (amdgpu, radeon, nvidia, geforce, quadro, gpu, nouveau, i915, intel arc \(em any case) or does
+not list at all controls a graphics card's fan. CoolerControl's settings do not say which card a uid is, so one such
+setting blocks the fan of every card. A missing file, a link, a file other users may change, one larger than 1 MiB
+or one the reader does not take (multi-line strings, for example) counts as controlling ("SRS could not read
+CoolerControl's settings ..."). A CoolerControl that only drives other devices and reads the card's temperature
+does not block the fan. Nothing of CoolerControl is changed; no network, no API.
+.B status
+reports it as
+.B coolercontrol
+.RB { state :
+none, reads\-only, controls or unknown;
+.BR devices ;
+.BR text }.
 .IP \(bu 2
 Both are checked again right before every commit: if one starts in the middle, nothing is committed and the service
 writes nothing more to the fan, not even a set-back. Tux Burner's service and CoreCtrl's helper are checked again
@@ -554,7 +574,7 @@ gpu_reset_defaults does not use the driver's own reset then; quit that program f
 The fan is not part of a tuning session's start values or its automatic return, nor of the start-up profile \(em
 except that on a card marked by an unfinished change of SRS's the automatic return first writes "r" in fan_curve;
 "back to factory" (gpu_reset_defaults) puts the card's own fan settings back too \(em except while LACT or
-CoolerControl controls the fan (running or set to start): then the driver's own reset ("r", which resets the fan too)
+CoolerControl controls the fan (LACT running or set to start; CoolerControl by the rule above): then the driver's own reset ("r", which resets the fan too)
 is not used. The voltage offset and the core clock offset are set to 0 and committed, the factory power limit is
 written, the fan stays as that program set it, and the memory clock (and an RDNA 3 card's core clock limits) stay as
 they are, because only the driver's own reset knows their factory values; the answer says which values were NOT

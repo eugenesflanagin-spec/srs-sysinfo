@@ -320,6 +320,14 @@ static void svc_read(gtune_status *st, int wake, const char *wake_pci)
             js_num(js_key(rw, "quiet_wait_s"), &sv->rw_quiet_s);
         }
     }
+    {   /* 3.0 RTM (owner F6): CoolerControl and the cards' fans, as the service decides it */
+        const char *cc = js_key(res, "coolercontrol");
+        if (cc && *js_ws(cc) == '{') {
+            js_text(js_key(cc, "state"), sv->cc_state, sizeof sv->cc_state);
+            js_text(js_key(cc, "devices"), sv->cc_devices, sizeof sv->cc_devices);
+            js_text(js_key(cc, "text"), sv->cc_text, sizeof sv->cc_text);
+        }
+    }
     {   /* 3.0: the start-up profile and the unclean-shutdown note */
         const char *bp = js_key(res, "boot_profile"), *us = js_key(res, "unclean_shutdown");
         for (i = 0; i < GTV_N; i++) sv->boot_v[i] = GTN_NONE;
@@ -781,6 +789,22 @@ static void render_programs(srs_out *o, const gtune_status *st)
     else if (L->running) snprintf(b, sizeof b, "running%s", L->config_read ? ", no profile selected (its base settings apply)" : "");
     else snprintf(b, sizeof b, "%s", L->config_read ? "not running (settings file found)" : "not running");
     so_kv(o, "LACT", L->running ? C_ORANGE : C_GRAY, b);
+    {   /* 3.0 RTM (owner F6): CoolerControl, only when it runs or is set to start (here, or as the service sees it) */
+        int run = bc_coolercontrol_running(t_root()), on = bc_coolercontrol_enabled(t_root()), said = sv->state == GSD_RUNNING && sv->cc_state[0];
+        const char *how = run > 0 ? "running" : run < 0 ? "may be running (the list of running programs cannot be read)" : on ? "set to start" : "running";
+        if (run || on || (said && strcmp(sv->cc_state, "none"))) {
+            if (said && !strcmp(sv->cc_state, "reads-only") && run >= 0)
+                snprintf(b, sizeof b, "%s, does not control this card's fan (it only reads its temperature)", how);
+            else if (said && !strcmp(sv->cc_state, "controls"))
+                snprintf(b, sizeof b, "%s, controls a graphics card's fan (device settings for %s): SRS changes no graphics card's fan", how,
+                         sv->cc_devices[0] ? sv->cc_devices : "a graphics card");
+            else if (said && !strcmp(sv->cc_state, "unknown"))
+                snprintf(b, sizeof b, "%s; SRS could not read CoolerControl's settings, so SRS changes no graphics card's fan", how);
+            else snprintf(b, sizeof b, "%s; SRS's GPU service did not say whether it controls a graphics card's fan, so SRS changes no graphics "
+                          "card's fan", how);
+            so_kv(o, "CoolerControl", said && !strcmp(sv->cc_state, "reads-only") && run >= 0 ? C_VALUE : C_ORANGE, b);
+        }
+    }
 }
 
 static int od_or_amd(const gtune_gpu *g) { return g->od == 1 || !strcmp(g->vendor, "amd") || g->nv == 1; }   /* (3.0: or an NVIDIA card the service reads) */
@@ -2751,8 +2775,30 @@ int gtune_reset_keeps_fan(const gtune_status *st, int idx)
     t_path(p, sizeof p, "/sys/class/drm/%s/device/gpu_od/fan_ctrl", g->card);
     if (stat(p, &sb) || !S_ISDIR(sb.st_mode)) return 0;   /* (the service's fan_dir: no fan files, nothing to keep) */
     if (bc_lact_fan_running(t_root()) || bc_lact_enabled(t_root())) return 1;   /* (-1, cannot tell, counts as running) */
-    if (bc_coolercontrol_running(t_root()) || bc_coolercontrol_enabled(t_root())) return 2;
+    if (gtune_cc_owns_fan(st, NULL, 0)) return 2;
     return 0;
+}
+
+/* 3.0 RTM (owner F6): only SRS's GPU service can read CoolerControl's settings (root, mode 0600), so the window and the
+   command line take its word: the fan may be changed only when it says "reads-only" (CoolerControl runs but sets no
+   graphics card's fan). Its "controls" or "unknown", or no word from it while CoolerControl runs here, keep the fan
+   blocked - never relaxed on this side alone */
+int gtune_cc_owns_fan(const gtune_status *st, char *why, size_t n)
+{
+    int run = bc_coolercontrol_running(t_root()), on = bc_coolercontrol_enabled(t_root());
+    const gtune_svc *sv = &st->svc;
+    int said = sv->state == GSD_RUNNING && sv->cc_state[0];
+    if (n) why[0] = 0;
+    if (!run && !on && (!said || !strcmp(sv->cc_state, "none") || !strcmp(sv->cc_state, "reads-only"))) return 0;
+    if (run >= 0 && said && !strcmp(sv->cc_state, "reads-only")) return 0;
+    if (said && sv->cc_text[0] && (!strcmp(sv->cc_state, "controls") || !strcmp(sv->cc_state, "unknown"))) snprintf(why, n, "%s", sv->cc_text);
+    else if (run < 0) snprintf(why, n, "SRS cannot read the list of running programs, so it cannot tell whether CoolerControl runs");
+    else snprintf(why, n, "CoolerControl %s, and SRS's GPU service %s whether CoolerControl's settings set a graphics card's fan (only the "
+                  "service can read them), so SRS does not change the fan: CoolerControl can drive this card's fan, and two programs must "
+                  "not set the same fan. Leave the fan to CoolerControl, or quit it and turn its service off first (that also ends its "
+                  "control of your other fans)", run > 0 ? "is running" : on ? "is set to start with the PC" : "runs (says SRS's GPU service)",
+                  sv->state == GSD_RUNNING ? "did not say" : "cannot be asked");
+    return 1;
 }
 
 int gtune_fan_read(const gtune_status *st, int idx, gtune_fan *f)
@@ -2773,6 +2819,7 @@ int gtune_fan_read(const gtune_status *st, int idx, gtune_fan *f)
     f->lact_enabled = bc_lact_enabled(t_root());
     f->cc_running = bc_coolercontrol_running(t_root());
     f->cc_enabled = bc_coolercontrol_enabled(t_root());
+    f->cc_owns = gtune_cc_owns_fan(st, f->cc_why, sizeof f->cc_why);   /* (owner F6: the service's word) */
     /* never woken for this. RTM review L42: the snapshot g may be old (the page's last refresh, a read before a change that
        waited, a read before the "Type yes" prompt), so the card's runtime state is looked at again right before the fan
        files are opened, as the expert pages do (3.0 phase 12) */
@@ -2842,11 +2889,8 @@ int gtune_fan_can(const gtune_status *st, int idx, const gtune_fan *f, char *why
                  f->lact_running < 0 ? "may be running (the list of running programs cannot be read)" : f->lact_running ? "is running" : "is set to start with the PC");
         return 0;
     }
-    if (f->cc_running || f->cc_enabled) {
-        snprintf(why, n, f->cc_running < 0 ? "SRS cannot read the list of running programs, so it cannot tell whether CoolerControl runs" :
-                 "CoolerControl is running or set to start (its service, or its window): it can drive this card's fan, and two programs must "
-                 "not set the same fan. Leave the fan to CoolerControl, or quit it and turn its service off first (that also ends its control "
-                 "of your other fans)");
+    if (f->cc_owns) {   /* (owner F6: only while CoolerControl's settings set a graphics card's fan, or cannot be read) */
+        snprintf(why, n, "%s", f->cc_why[0] ? f->cc_why : "CoolerControl may control this card's fan, so SRS does not change it");
         return 0;
     }
     if (!gtune_can_write(st, idx, why, n)) return 0;

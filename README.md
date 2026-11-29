@@ -287,8 +287,9 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     zero RPM, set only through `srs-burnerd` and only inside SRS's fan rules (every point at least 15 %, on or above
     a line rising to 100 % at 85 C, the first point at 40 C or lower, the last point 100 % at 85 C or lower - from
     there up the curve asks for full speed; a zero-RPM stop temperature of 50 C or lower), after a large warning and
-    the typed full-speed temperature. **Never while LACT or CoolerControl
-    runs or is set to start** (no "test anyway" for the fan); never the fan speed file `pwm1`. **A fan curve that is
+    the typed full-speed temperature. **Never while LACT runs or is set to start, or while CoolerControl's settings
+    control a graphics card's fan** (SRS's GPU service reads them; a CoolerControl that only runs case fans and reads
+    the card's temperature does not stop SRS; unreadable settings count as controlling; no "test anyway" for the fan); never the fan speed file `pwm1`. **A fan curve that is
     too slow can overheat the card; at your own risk, and warranty may not cover it.** **New in 3.0: the live strip**
     (under every page of the tab; `burner live`, read only) - clock, voltage, temperatures, power, fan and what limits
     the card now (*limited by*), with a voltage / clock chart, kept sample sets to compare and a CSV export (`burner
@@ -450,7 +451,7 @@ disable it. By hand: `sudo systemctl enable --now srs-root@$USER.service` (or `d
 Its root part is a small service, `srs-burnerd`, that the SRS Burner (GPU Tuning) tab and `sysreport-search burner` ask
 about the cards. It is the only part of SRS that ever changes a graphics card's settings, and it holds every
 safety limit: from 3.0 it changes an AMD card's **voltage offset, core clock offset, memory clock and
-power limit**, its **fan curve and zero RPM** (never while LACT or CoolerControl runs or is set to start), and can
+power limit**, its **fan curve and zero RPM** (never while LACT runs or is set to start, or while CoolerControl's settings - which it reads - control a graphics card's fan), and can
 put it back to factory settings; and (untested: no NVIDIA card was ever used) an NVIDIA card's clock offsets, power
 limit and clock lock. The SRS Burner tab's **Try a setting** page and
 `sysreport-search burner apply / restore` (3.0) ask it for a change after a warning for every change; each

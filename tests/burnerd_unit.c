@@ -803,6 +803,34 @@ int main(void)
         ag = 0;
         if (bd_parse_settings(b4, u, 8, &ag, "x", err, sizeof err) != 1 || u[0] != 0) { printf("  FAIL  settings: user 0\n"); fails++; }
     }
+    {   /* 3.0 RTM (owner F6): CoolerControl's config.toml reader (bc_cc_parse) */
+        static const struct { const char *t; int want; const char *names, *why; } C[] = {
+            { "", 0, "", "" },
+            { "# only a comment\n[devices]\n\"g1\" = \"amdgpu\"\n[[profiles]]\ntemp_source = { temp_name = \"temp2\", device_uid = \"g1\" }\n", 0, "", "" },
+            { "[devices]\n\"g1\" = \"amdgpu\"\n[device-settings.\"g1\"]\nfan1 = { profile_uid = \"x\" }\n", 1, "amdgpu", "" },
+            { "[device-settings.g1]\nfan1 = { speed_fixed = 40 }\n[devices]\ng1 = \"AMDGPU\"\n", 1, "AMDGPU", "" },   /* (the order does not matter; any case) */
+            { "[devices]\n\"n1\" = \"NVIDIA GeForce RTX 4080\"\n[device-settings.n1]\nfan1 = { speed_fixed = 40 }\n", 1, "NVIDIA GeForce RTX 4080", "" },
+            { "[devices]\n'c1' = \"nct6798\"\n[device-settings.'c1']\nfan1 = { speed_fixed = 40 }\nfan2 = { profile_uid = \"x\" }\n", 0, "", "" },
+            { "[device-settings.u9]\nfan1 = { speed_fixed = 40 }\n", 1, "a device CoolerControl does not list", "" },   /* (not listed: counted) */
+            { "[devices]\n\"g1\" = \"amdgpu\"\n[device-settings.g1]\n", 0, "", "" },   /* (a section with no key sets nothing) */
+            { "[devices]\n\"g1\" = \"amdgpu\"\n[device-settings.g1.fan1]\nprofile_uid = \"x\"\n", 1, "amdgpu", "" },   /* (a channel as a sub-table) */
+            { "[devices]\ng1 = \"amdgpu\"\n[x]\nlist = [\n  [1, 2],\n  \"a ] b\", # ]\n]\n[device-settings.g1]\nfan1 = { speed_fixed = 40 } # set\n", 1, "amdgpu", "" },
+            { "[devices]\n\"g1\" = 3\n", -1, "", "line 2" },
+            { "[devices\n", -1, "", "line 1" },
+            { "a = \"\"\"\nx\n\"\"\"\n", -1, "", "line 1" },
+            { "a = [1, 2\n", -1, "", "line 1" },
+            { "just words\n", -1, "", "line 1" },
+            { "[devices]\n\"g1\" = \"amdgpu\" trailing\n", -1, "", "line 2" },
+        };
+        size_t i;
+        for (i = 0; i < sizeof C / sizeof C[0]; i++) {
+            char g[200], w[400];
+            int r = bc_cc_parse(C[i].t, strlen(C[i].t), g, sizeof g, w, sizeof w);
+            checks++;
+            if (r != C[i].want || strcmp(g, C[i].names) || (C[i].why[0] && !strstr(w, C[i].why)))
+                { printf("  FAIL  coolercontrol config %zu: %d '%s' (%s), wanted %d '%s'\n", i, r, g, w, C[i].want, C[i].names); fails++; }
+        }
+    }
     printf("%s: %d checks, %d failed\n", fails ? "SOME FAILED" : "ALL OK", checks, fails);
     return fails ? 1 : 0;
 }

@@ -231,6 +231,18 @@ static void a_status(bd_buf *o, bd_ctx *ctx)
     bs_status_json(o, ctx->uid);
     bb_status_json(o, ctx->uid);
     reset_watch_json(o, NULL);
+    {   /* 3.0 RTM (owner F6): CoolerControl and the graphics cards' fans, as the service decides it (only it can read
+           CoolerControl's settings file, mode 0600): "none", "reads-only" (the fan may be changed), "controls", "unknown" */
+        char ccm[1200], ccg[200];
+        int cc = bc_coolercontrol_fan(ctx->root ? ctx->root : "", ccm, sizeof ccm, ccg, sizeof ccg);
+        puts_(o, ",\"coolercontrol\":{\"state\":");
+        jstr(o, bc_cc_word(cc));
+        puts_(o, ",\"devices\":");
+        jstr(o, ccg);
+        puts_(o, ",\"text\":");
+        jstr(o, ccm);
+        puts_(o, "}");
+    }
     puts_(o, ",\"profile\":null");
     if (ctx->test_build) puts_(o, ",\"test_build\":true");
     puts_(o, "}}\n");
