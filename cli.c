@@ -1780,8 +1780,10 @@ static int cmd_burner_agree(int argc, char **argv)
         "Accepting is stored for you (SRSDEF.ini \"GPU Tuning Agreement\"); the window's Unlock GPU tuning... does the same.\n"
         "SRS's GPU service also needs the administrator's acceptance once: pkexec /usr/lib/srs/srs-burnerd --setup " BURNER_ACCEPT_OPT "\n"
         "Exit codes: 0 accepted (or shown), 1 not accepted (other words typed), 2 no terminal or a wrong option.";
-    char date[40], line[80];
+    char date[40], line[80], ctext[2400], res[1800];
     int show = 0, withdraw = 0, i, v;
+    gtune_status *cst;
+    gtune_conflicts confl;
     for (i = 3; i < argc; i++) {
         if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { puts(usage); return 0; }
         else if (!strcmp(argv[i], "--show")) show = 1;
@@ -1796,11 +1798,22 @@ static int cmd_burner_agree(int argc, char **argv)
         return 0;
     }
     burner_print_agreement();
+    /* (3.0, owner F4) the programs that conflict with SRS's GPU service: named here; their services are switched off only
+       after I ACCEPT (one pkexec systemctl disable --now) */
+    memset(&confl, 0, sizeof confl);
+    if ((cst = calloc(1, sizeof *cst))) { gtune_read(cst, 0); gtune_conflicts_read(cst, &confl); free(cst); }
+    gtune_conflicts_text(&confl, ctext, sizeof ctext);
+    if (ctext[0]) printf("\nPROGRAMS THAT CONFLICT WITH GPU TUNING\n%s", ctext);
     if (show) {
         printf("\nYou have %s this agreement%s%s.\n", v ? "accepted" : "NOT accepted", v && date[0] ? " on " : "", v ? date : "");
         return 0;
     }
-    if (v) { printf("\nYou accepted this agreement%s%s. Nothing to do (--withdraw takes it back).\n", date[0] ? " on " : "", date); return 0; }
+    if (v) {
+        printf("\nYou accepted this agreement%s%s. Nothing to do (--withdraw takes it back).\n", date[0] ? " on " : "", date);
+        if (confl.nunit) printf("To switch the programs above off: sudo systemctl disable --now %s (or Switch them off... on the SRS Burner "
+                                "tab's Try a setting page).\n", confl.units);
+        return 0;
+    }
     if (!isatty(0)) {
         fprintf(stderr, "\nburner agree: not accepted - this needs a terminal, where you type " BURNER_AGREEMENT_WORDS ". Run\n"
                         "  sysreport-search burner agree\nin a terminal, or press Unlock GPU tuning... on the SRS Burner tab.\n");
@@ -1812,6 +1825,11 @@ static int cmd_burner_agree(int argc, char **argv)
     }
     if (gtune_agreement_set()) { fprintf(stderr, "burner agree: SRSDEF.ini could not be written; not accepted\n"); return 2; }
     puts("Accepted. SRS's window and command line now offer GPU tuning (each change still shows its warning first).");
+    if (confl.nunit) {   /* the agreement stays saved whatever this gives */
+        printf("Switching off: systemctl disable --now %s (the administrator password is asked once)\n", confl.units);
+        gtune_switch_off_run(&confl, res, sizeof res);
+        printf("%s\n", res);
+    }
     return 0;
 }
 

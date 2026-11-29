@@ -1596,6 +1596,25 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     this out from its own limits and reports it (`burner status`: *Deepest Suggested Voltage Offset*); a floor moved
     back up turns a deeper start-up profile off at its next apply. With the default floor nothing changes: −110 mV.
     Try a setting keeps its tick for a value deeper than −110 mV.
+  - **Programs that conflict with GPU tuning** (the owner's request: SRS 3.0 replaces Tux Burner, and the two cannot
+    run together). Unlock GPU tuning... and `sysreport-search burner agree` name, above the tick box, the programs
+    that must not change a card at the same time as SRS: Tux Burner's service `tux-burnerd` (also when it is only
+    installed and enabled, not running), CoreCtrl's helper and, with an NVIDIA card, GreenWithEnvy or
+    nvidia-settings. Only after the tick and I ACCEPT, SRS switches their services off with ONE `pkexec systemctl
+    disable --now -- UNITS` (full paths, no shell; systemctl itself when SRS runs as root) and says per unit whether
+    it is off. If the password is not given, the agreement is still saved and SRS says the programs still run and
+    changes stay refused; the Try a setting page then shows an orange line with **Switch them off...**, which does
+    the same step on its own after a question. `srs-burnerd --setup --accept-agreement=1` switches an enabled or
+    running `tux-burnerd.service` (and `tux-burnerd.socket`) off too, one line per unit ("Tux Burner's GPU service was
+    switched off (systemctl disable --now tux-burnerd.service): SRS 3.0 replaces it. Tux Burner's files are kept.");
+    without the agreement it only says so. Nothing is deleted or masked - Tux Burner's files and profiles stay, so
+    Import from Tux Burner... still reads them. LACT and CoolerControl are never switched off: SRS works alongside
+    them and only names them; the CoolerControl line takes SRS's GPU service's answer (it "does not control this
+    card's fan", or it "controls a graphics card's fan: SRS leaves that fan to CoolerControl"). The other-service
+    refusal points to Switch them off... Tests: the window and the command line with stand-ins for pkexec and
+    systemctl (nothing found: no section and no call; Tux Burner found: the text and exactly one call after I ACCEPT,
+    none without it; the password not given; LACT and CoolerControl never in the call; Tux Burner's files unchanged;
+    the CoolerControl line for each answer of the service) and the set-up path.
 
 ### Known limits and what was not tested
 

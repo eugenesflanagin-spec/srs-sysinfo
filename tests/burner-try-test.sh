@@ -99,7 +99,7 @@ export PATH=$TMP/bin:$PATH
 svc_stop() { [ -n "$DPID" ] && { kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; }; DPID=; rm -f "$SOCK"; }
 fake() {   # fake MODE [ENV=V...]: the recording stand-in for SRS's GPU service
     svc_stop
-    : >"$LOG"; rm -f "$LOG.refuse" "$LOG.start"
+    : >"$LOG"; rm -f "$LOG.refuse" "$LOG.start" "$LOG.cc"
     env "${@:2}" python3 -I "$HERE/fake-srs-burnerd.py" "$SOCK" "$LOG" "$1" >"$TMP/daemon.out" 2>&1 &
     DPID=$!
     for i in $(seq 1 50); do grep -q ready "$TMP/daemon.out" 2>/dev/null && return 0; sleep 0.1; done
@@ -166,6 +166,68 @@ S status >"$TMP/st.txt" 2>&1
 grep -q "MODIFIED FROM STOCK: voltage -60 mV" "$TMP/st.txt" && ok "burner status: the badge line" || bad "status badge: $(grep -i modified "$TMP/st.txt")"
 grep "Your Agreement" "$TMP/st.txt" | grep -q "accepted (GPU tuning at your own risk)" && ! grep "Your Agreement" "$TMP/st.txt" | grep -qE '20[0-9][0-9]-[01][0-9]' && ok "the report (as saved) says the agreement is accepted, without its date" || bad "report agreement line: $(grep 'Your Agreement' "$TMP/st.txt")"
 nothing_sent "agree and status"
+
+echo "== (3.0, owner F4) burner agree: the programs that conflict with GPU tuning; switched off only after I ACCEPT"
+# the stand-ins: pkexec (it runs only the systemctl stand-in) and systemctl, honoured only with SRS_TESTING=1 and the made-up root
+export SRS_TEST_PKEXEC=$HERE/fake-pkexec.sh SRS_TEST_SYSTEMCTL=$HERE/fake-systemctl.sh FAKE_PKEXEC_SYSTEMCTL=$HERE/fake-systemctl.sh
+export FAKE_PKEXEC_LOG=$TMP/pkexec.log FAKE_SYSTEMCTL_LOG=$TMP/sc.log FAKE_SYSTEMCTL_DIR=$TMP/scdir
+mkdir -p "$TMP/scdir"; : >"$TMP/pkexec.log"
+cp "$XDG_CONFIG_HOME/srs/SRSDEF.ini" "$TMP/srsdef.f4"
+tux_on() {   # Tux Burner installed by hand: its program and profiles, its unit file; enabled and running (the systemctl stand-in)
+    mkdir -p "$R/var/opt/tux-burner/libexec" "$R/var/lib/tux-burner/profiles" "$R/etc/systemd/system"
+    printf 'x\n' >"$R/var/opt/tux-burner/libexec/tux-burnerd"; printf '{"name":"mine"}\n' >"$R/var/lib/tux-burner/profiles/mine.json"
+    printf '[Service]\nExecStart=/var/opt/tux-burner/libexec/tux-burnerd\n' >"$R/etc/systemd/system/tux-burnerd.service"
+    printf 'tux-burnerd.service\n' >"$TMP/scdir/enabled"; printf 'tux-burnerd.service\n' >"$TMP/scdir/active"
+}
+tux_off() { rm -rf "$R/var/opt" "$R/var/lib/tux-burner" "$R/etc/systemd/system/tux-burnerd.service"; : >"$TMP/scdir/enabled"; : >"$TMP/scdir/active"; }
+tuxfp() { (cd "$R" && find var/opt/tux-burner var/lib/tux-burner etc/systemd/system -type f -print0 | sort -z | xargs -0 sha256sum) | sha256sum; }
+no_agree_file
+tty "I ACCEPT" agree; rc=$?
+[ $rc = 0 ] && ! grep -q "CONFLICT WITH GPU TUNING" "$TMP/tty.out" && [ ! -s "$TMP/pkexec.log" ] &&
+    ok "F4: nothing conflicts: no section, no systemctl call" || { bad "F4 nothing found: exit $rc"; cat "$TMP/tty.out" "$TMP/pkexec.log"; }
+tux_on; TFP=$(tuxfp); no_agree_file
+tty "i accept" agree; rc=$?
+[ $rc = 1 ] && grep -q "To tune your graphics card, SRS needs these programs switched off:" "$TMP/tty.out" && grep -q "^- Tux Burner (its service tux-burnerd.service is installed)" "$TMP/tty.out" &&
+    grep -q "When you type I ACCEPT, SRS switches their services off (systemctl disable --now tux-burnerd.service). Their files and settings are kept; you can switch them on again with systemctl enable --now tux-burnerd.service." "$TMP/tty.out" &&
+    [ ! -s "$TMP/pkexec.log" ] && ok "F4: Tux Burner installed: the section is shown; other words typed: no systemctl call" || { bad "F4 tux, wrong words: exit $rc"; cat "$TMP/tty.out" "$TMP/pkexec.log"; }
+tty "I ACCEPT" agree; rc=$?
+[ $rc = 0 ] && [ "$(wc -l <"$TMP/pkexec.log")" = 1 ] && grep -qx "$HERE/fake-systemctl.sh disable --now -- tux-burnerd.service" "$TMP/pkexec.log" &&
+    grep -q "tux-burnerd.service: switched off (not running, does not start with the PC)." "$TMP/tty.out" && grep -q "^GPU Tuning Agreement=1, 20" "$XDG_CONFIG_HOME/srs/SRSDEF.ini" &&
+    ok "F4: I ACCEPT: the agreement stored, then exactly ONE pkexec systemctl disable --now -- tux-burnerd.service, the result per unit" || { bad "F4 tux, I ACCEPT: exit $rc"; cat "$TMP/tty.out" "$TMP/pkexec.log"; }
+[ "$(tuxfp)" = "$TFP" ] && ok "F4: ... Tux Burner's program, profiles and unit file are all still there, unchanged" || bad "F4: a Tux Burner file changed or went"
+tux_on; no_agree_file; : >"$TMP/pkexec.log"
+FAKE_PKEXEC_EXIT=126 tty "I ACCEPT" agree; rc=$?
+[ $rc = 0 ] && grep -q "^GPU Tuning Agreement=1, 20" "$XDG_CONFIG_HOME/srs/SRSDEF.ini" && grep -q "Not changed: the administrator password was not given" "$TMP/tty.out" &&
+    grep -q "refuses every change while they run" "$TMP/tty.out" && grep -qx "tux-burnerd.service" "$TMP/scdir/active" &&
+    ok "F4: the password not given (pkexec 126): the agreement is still saved, and it says the program still runs and changes stay refused" || { bad "F4 cancel: exit $rc"; cat "$TMP/tty.out"; }
+lact_on; mkdir -p "$R/proc/4343"; printf 'coolercontrold\n' >"$R/proc/4343/comm"; tux_on; no_agree_file; : >"$TMP/pkexec.log"
+tty "I ACCEPT" agree; rc=$?
+[ $rc = 0 ] && grep -q "LACT runs: SRS works alongside it and never switches it off" "$TMP/tty.out" && grep -q "CoolerControl runs: SRS works alongside it and never switches it off" "$TMP/tty.out" &&
+    [ "$(wc -l <"$TMP/pkexec.log")" = 1 ] && ! grep -qi "lact\|cooler" "$TMP/pkexec.log" &&
+    ok "F4: LACT and CoolerControl run: each named in one line, never in the systemctl call" || { bad "F4 lact/cc: exit $rc"; cat "$TMP/tty.out" "$TMP/pkexec.log"; }
+lact_off; rm -rf "$R/proc/4343"; tux_off
+# (owner F4 + F6) the CoolerControl line takes the service's answer (status "coolercontrol"; only the service can read
+# CoolerControl's settings): "controls" = SRS leaves that fan to CoolerControl, "reads-only" = it does not control this card's fan
+mkdir -p "$R/proc/4343"; printf 'coolercontrold\n' >"$R/proc/4343/comm"
+printf 'controls\namdgpu\n' >|"$LOG.cc"
+S agree --show >"$TMP/f4cc1" 2>&1
+grep -qF "CoolerControl runs: SRS works alongside it and never switches it off (it may drive your case fans). It controls a graphics card's fan (device settings for amdgpu): SRS leaves that fan to CoolerControl." "$TMP/f4cc1" &&
+    ok "F4 + F6: the service says CoolerControl's settings set a graphics card's fan: the line says SRS leaves that fan to CoolerControl" || { bad "F4 + F6 controls"; cat "$TMP/f4cc1"; }
+printf 'reads-only\n' >|"$LOG.cc"
+S agree --show >"$TMP/f4cc2" 2>&1
+grep -qF "CoolerControl runs: SRS works alongside it and never switches it off (it may drive your case fans). It does not control this card's fan" "$TMP/f4cc2" &&
+    ! grep -qF "SRS leaves that fan to CoolerControl" "$TMP/f4cc2" && ! grep -qF "SRS leaves that card's fan" "$TMP/f4cc2" &&
+    ok "F4 + F6: the service says CoolerControl only reads: the line says it does not control this card's fan" || { bad "F4 + F6 reads-only"; cat "$TMP/f4cc2"; }
+printf 'unknown\n' >|"$LOG.cc"
+S agree --show >"$TMP/f4cc3" 2>&1
+grep -qF "SRS's GPU service could not read CoolerControl's settings, so SRS leaves the graphics cards' fans to CoolerControl." "$TMP/f4cc3" &&
+    ok "F4 + F6: the service could not read CoolerControl's settings: the line says SRS leaves the fans to CoolerControl" || { bad "F4 + F6 unknown"; cat "$TMP/f4cc3"; }
+rm -rf "$R/proc/4343"
+printf 'none\n' >|"$LOG.cc"
+S agree --show >"$TMP/f4cc4" 2>&1
+! grep -q "CoolerControl" "$TMP/f4cc4" && ok "F4 + F6: CoolerControl neither runs nor is set to start (the service: none): no line" || { bad "F4 + F6 none"; cat "$TMP/f4cc4"; }
+rm -f "$LOG.cc"
+cp "$TMP/srsdef.f4" "$XDG_CONFIG_HOME/srs/SRSDEF.ini"
 
 echo "== apply asks for the agreement on a terminal (design 4.3); a refused first change leaves no \"how it was\""
 cp "$XDG_CONFIG_HOME/srs/SRSDEF.ini" "$TMP/srsdef.keep"; no_agree_file
@@ -637,10 +699,108 @@ EOF
     [ ! -s "$PKL" ] && ok "F1: ... pkexec was not called" || bad "F1: pkexec calls: $(cat "$PKL")"
 
     printf '%s\n' dump quit >"$TMP/script-lim5"
+    PK_KEEP=$SRS_TEST_PKEXEC; unset SRS_TEST_PKEXEC   # (F4 exports the test pkexec for the whole run)
     gui lim5
+    export SRS_TEST_PKEXEC=$PK_KEEP
     has "$TMP/gui-lim5.log" "limits-button: 0" "F1: without srs-burnerd installed (and no test pkexec): Limits and LACT... is greyed"
     defaults_cancel "$TMP/gui-lim1.log" "F1 lim1"; defaults_cancel "$TMP/gui-lim2.log" "F1 lim2"; defaults_cancel "$TMP/gui-lim3.log" "F1 lim3"
     nothing_sent "the F1 Limits and LACT runs"
+    # (3.0, owner F4) the agreement names the programs that conflict with GPU tuning; their services go off only after I ACCEPT
+    fixture -60 0 1250 304
+    fake tuning || exit 1
+    no_agree_file
+    : >"$TMP/pkexec.log"
+    printf 'click unlock\ndialog\ndialog-press Cancel\ndump\nquit\n' >"$TMP/script-f4none"
+    gui f4none
+    L=$TMP/gui-f4none.log
+    hasnt "$L" "Programs that conflict with GPU tuning" "F4: nothing conflicts: the agreement has no such section"
+    has "$L" "  conflicts: hidden" "F4: ... and the page shows no Switch them off..."
+    tux_on; TFP=$(tuxfp)
+    cat >"$TMP/script-f4" <<EOF
+dump
+click unlock
+dialog
+shot $SHOTS/burner-agreement-conflicts.png
+dialog-press Cancel
+click unlock
+dialog-tick 0
+dialog-type 0 I ACCEPT
+dialog-press Unlock GPU tuning
+wait-dialog
+dialog
+dialog-press Close
+dump
+quit
+EOF
+    : >"$TMP/pkexec.log"
+    gui f4
+    L=$TMP/gui-f4.log
+    sect "$L" 1 >"$TMP/f4a"
+    has "$TMP/f4a" "  conflicts: shown - Tux Burner is on this PC: SRS 3.0 replaces it" "F4: Tux Burner installed: the page shows the line and Switch them off..."
+    sect "$L" 3 >"$TMP/f4b"
+    has "$TMP/f4b" "text: Programs that conflict with GPU tuning" "F4: the agreement has the section"
+    has "$TMP/f4b" "To tune your graphics card, SRS needs these programs switched off:" "F4: ... in plain words"
+    has "$TMP/f4b" "Tux Burner (its service tux-burnerd.service is installed)" "F4: ... naming Tux Burner and how it was found"
+    has "$TMP/f4b" "When you type I ACCEPT, SRS switches their services off (systemctl disable --now tux-burnerd.service)" "F4: ... and what I ACCEPT does"
+    grep -q "^switch-off: argv" <(sect "$L" 5) && bad "F4: Cancel ran systemctl" || ok "F4: Cancel: no systemctl call"
+    [ "$(grep -c '^switch-off: argv' "$L")" = 1 ] && grep -qx "switch-off: argv $HERE/fake-pkexec.sh $HERE/fake-systemctl.sh disable --now -- tux-burnerd.service" "$L" &&
+        [ "$(wc -l <"$TMP/pkexec.log")" = 1 ] && ok "F4: tick + I ACCEPT: exactly one call, pkexec systemctl disable --now -- tux-burnerd.service (full paths, no shell)" || { bad "F4 GUI argv"; grep "switch-off" "$L"; cat "$TMP/pkexec.log"; }
+    sect "$L" 11 >"$TMP/f4c"
+    has "$TMP/f4c" "The agreement is saved." "F4: the result says the agreement is saved"
+    has "$TMP/f4c" "tux-burnerd.service: switched off (not running, does not start with the PC)." "F4: ... and the result per unit"
+    sect "$L" 13 >"$TMP/f4d"
+    has "$TMP/f4d" "tune: 1" "F4: unlocked"
+    has "$TMP/f4d" "  conflicts: hidden" "F4: ... and, Tux Burner's service off, no Switch them off... any more"
+    [ "$(tuxfp)" = "$TFP" ] && ok "F4: Tux Burner's files are all still there" || bad "F4 GUI: a Tux Burner file changed or went"
+    tux_on; no_agree_file; : >"$TMP/pkexec.log"
+    cat >"$TMP/script-f4cancel" <<EOF
+click unlock
+dialog-tick 0
+dialog-type 0 I ACCEPT
+dialog-press Unlock GPU tuning
+wait-dialog
+dialog
+dialog-press Close
+dump
+click conflicts-off
+dialog
+dialog-press Switch them off
+wait-dialog
+dialog
+dialog-press Close
+dump
+quit
+EOF
+    FAKE_PKEXEC_EXIT=126 gui f4cancel
+    L=$TMP/gui-f4cancel.log
+    sect "$L" 6 >"$TMP/f4e"
+    has "$TMP/f4e" "Not changed: the administrator password was not given" "F4: the password not given: said plainly"
+    has "$TMP/f4e" "The agreement is saved." "F4: ... the agreement is still saved"
+    has "$TMP/f4e" "refuses every change while they run" "F4: ... and changes stay refused until they are off"
+    sect "$L" 8 >"$TMP/f4f"
+    has "$TMP/f4f" "tune: 1" "F4: ... unlocked all the same"
+    has "$TMP/f4f" "  conflicts: shown" "F4: ... Switch them off... offered on the page"
+    sect "$L" 10 >"$TMP/f4g"
+    has "$TMP/f4g" "dialog: Switch them off" "F4: Switch them off... asks first"
+    has "$TMP/f4g" "default: _Cancel" "F4: ... Cancel is the default"
+    [ "$(grep -c '^switch-off: argv' "$L")" = 2 ] && ok "F4: ... and tries the one call again (still no password: two calls in all)" || bad "F4 switch-off again: $(grep -c '^switch-off: argv' "$L") calls"
+    grep -q "^GPU Tuning Agreement=1, 20" "$XDG_CONFIG_HOME/srs/SRSDEF.ini" && ok "F4: the agreement is stored" || bad "F4: agreement not stored after a cancelled pkexec"
+    tux_off
+    # (owner F4 + F6) the agreement's CoolerControl line takes the service's answer (only it can read CoolerControl's settings)
+    mkdir -p "$R/proc/4344"; printf 'coolercontrold\n' >"$R/proc/4344/comm"; no_agree_file
+    printf 'controls\namdgpu\n' >|"$LOG.cc"
+    printf 'click unlock\ndialog\ndialog-press Cancel\nquit\n' >"$TMP/script-f4cc"
+    gui f4cc
+    sect "$TMP/gui-f4cc.log" 2 >"$TMP/f4h"
+    has "$TMP/f4h" "CoolerControl runs: SRS works alongside it and never switches it off (it may drive your case fans). It controls a graphics card's fan (device settings for amdgpu): SRS leaves that fan to CoolerControl." \
+        "F4 + F6: the service says CoolerControl's settings set a graphics card's fan: the agreement says SRS leaves that fan to CoolerControl"
+    printf 'reads-only\n' >|"$LOG.cc"
+    gui f4cc
+    sect "$TMP/gui-f4cc.log" 2 >"$TMP/f4i"
+    has "$TMP/f4i" "It does not control this card's fan (SRS's GPU service read its settings: it only reads the card's temperature)" \
+        "F4 + F6: the service says CoolerControl only reads: the agreement says it does not control this card's fan"
+    hasnt "$TMP/f4i" "SRS leaves that fan to CoolerControl" "F4 + F6: ... and not that SRS leaves the fan to it"
+    rm -rf "$R/proc/4344" "$LOG.cc"
 
     agree_file
     cat >"$TMP/script-try" <<EOF

@@ -1455,7 +1455,8 @@ static int nv_plan_show(FILE *f, int json, const gtune_status *st, const gtune_g
     rc = bn_make(&c, &L, w, lact, &p, &code, msg, sizeof msg);
     if (!rc && !stat(t_path(t, sizeof t, "/run/tux-burnerd.sock"), &(struct stat){ 0 })) {
         rc = -1; code = "other-service";
-        snprintf(msg, sizeof msg, "Tux Burner's service (tux-burnerd) is running too; the service refuses every change while it runs");
+        snprintf(msg, sizeof msg, "Tux Burner's service (tux-burnerd) is running too; the service refuses every change while it runs. "
+                                  "Switch it off with Switch them off... on the SRS Burner tab's Try a setting page (its files are kept)");
     }
     if (!rc && bc_nv_tool_running(t_root(), tool, sizeof tool)) {
         rc = -1; code = "other-service";
@@ -1566,7 +1567,8 @@ int gtune_plan(FILE *f, int json, const char *pci, const bp_want *w, int wake)
             rc = -1;
             code = "other-service";
             snprintf(msg, sizeof msg, "Tux Burner's service (tux-burnerd) is running too; the service refuses every change while it runs. "
-                                      "Stop it first: sudo systemctl disable --now tux-burnerd.service");
+                                      "SRS 3.0 replaces Tux Burner: switch it off with Switch them off... on the SRS Burner tab's Try a setting "
+                                      "page (its files are kept), or: sudo systemctl disable --now tux-burnerd.service");
         } else if (!rc && bc_corectrl_running(t_root())) {
             int cc = bc_corectrl_running(t_root());
             rc = -1;
@@ -2988,4 +2990,209 @@ int gtune_fan_send(const gtune_status *st, int idx, int kind, const bf_pt *p, in
     r->ok = 1;
     free(line);
     return 0;
+}
+
+/* ------------------------------------------------------------------ 3.0, owner F4: programs that conflict with SRS's GPU service */
+/* the test seams (SRS_TEST_PKEXEC / SRS_TEST_SYSTEMCTL: stand-ins) only with SRS_TESTING=1 and an absolute made-up root */
+static int conf_seams(void) { const char *t = getenv("SRS_TESTING"); return t && !strcmp(t, "1") && t_root()[0]; }
+static const char *conf_prog(const char *test_env, const char *a, const char *b)
+{
+    const char *e = conf_seams() ? getenv(test_env) : NULL;
+    if (e && e[0] == '/') return e;
+    if (conf_seams() || getenv("SRS_TESTING")) return NULL;   /* a test never runs the real pkexec or systemctl */
+    if (!access(a, X_OK)) return a;
+    if (!access(b, X_OK)) return b;
+    return NULL;
+}
+static const char *conf_systemctl(void) { return conf_prog("SRS_TEST_SYSTEMCTL", "/usr/bin/systemctl", "/bin/systemctl"); }
+static const char *conf_pkexec(void) { return conf_prog("SRS_TEST_PKEXEC", "/usr/bin/pkexec", "/bin/pkexec"); }
+
+static void conf_add(char *b, size_t n, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+static void conf_add(char *b, size_t n, const char *fmt, ...)
+{
+    size_t l = strlen(b);
+    va_list ap;
+    if (l >= n) return;
+    va_start(ap, fmt);
+    vsnprintf(b + l, n - l, fmt, ap);
+    va_end(ap);
+}
+static void conf_unit(gtune_conflicts *c, const char *u)
+{
+    if (c->nunit >= GTC_MAXUNIT) return;
+    snprintf(c->unit[c->nunit++], sizeof c->unit[0], "%s", u);
+    conf_add(c->units, sizeof c->units, "%s%s", c->units[0] ? " " : "", u);
+}
+
+/* systemctl VERB --quiet -- UNIT as this user (no root needed for these two questions); 1 = yes, 0 = no, -1 = cannot ask */
+static int conf_ask(const char *verb, const char *unit)
+{
+    const char *sc = conf_systemctl();
+    pid_t pid;
+    int st;
+    if (!sc) return -1;
+    if ((pid = fork()) < 0) return -1;
+    if (!pid) {
+        int dn = open("/dev/null", O_RDWR | O_CLOEXEC);
+        if (dn >= 0) { dup2(dn, 0); dup2(dn, 1); dup2(dn, 2); }
+        execl(sc, sc, verb, "--quiet", "--", unit, (char *)NULL);
+        _exit(127);
+    }
+    while (waitpid(pid, &st, 0) < 0) if (errno != EINTR) return -1;
+    return WIFEXITED(st) ? WEXITSTATUS(st) == 0 : -1;
+}
+
+void gtune_conflicts_read(const gtune_status *st, gtune_conflicts *c)
+{
+    char how[200], tool[80];
+    int tb, i, nv = 0;
+    memset(c, 0, sizeof *c);
+    tb = bc_tux_burner_found(t_root(), how, sizeof how);
+    if (tb == 1) {   /* installed, not seen running: a unit counts while it is enabled or running (or systemctl cannot say) */
+        static const char *const tu[] = { "tux-burnerd.socket", "tux-burnerd.service" };
+        size_t k;
+        for (k = 0; k < 2; k++)
+            if (bc_unit_there(t_root(), tu[k]) && (conf_ask("is-enabled", tu[k]) != 0 || conf_ask("is-active", tu[k]) != 0)) conf_unit(c, tu[k]);
+        if (!c->nunit)
+            conf_add(c->alongside, sizeof c->alongside, "Tux Burner is installed, but its service is switched off, so nothing needs switching "
+                     "off. Its files and profiles are kept (Import from Tux Burner... reads them).\n");
+    } else if (tb == 2) {   /* it runs */
+        if (bc_unit_there(t_root(), "tux-burnerd.socket")) conf_unit(c, "tux-burnerd.socket");
+        conf_unit(c, "tux-burnerd.service");
+    }
+    if (c->nunit) {
+        conf_add(c->list, sizeof c->list, "- Tux Burner (%s): SRS 3.0 replaces Tux Burner, and the two GPU services cannot run together.\n", how);
+        c->n++;
+    } else if (tb == 3)
+        conf_add(c->alongside, sizeof c->alongside, "Tux Burner's files are in /var/opt/tux-burner, but no service of it is set up or running, so "
+                 "nothing needs switching off. Its files and profiles are kept (Import from Tux Burner... reads them).\n");
+    if (bc_corectrl_running(t_root()) == 1) {
+        conf_add(c->list, sizeof c->list, "- CoreCtrl (its helper corectrl_helper runs): it has no service SRS can switch off - quit CoreCtrl, "
+                 "and take it out of the programs that start when you log in.\n");
+        c->n++;
+        c->quit = 1;
+    }
+    for (i = 0; st && i < st->ngpu; i++) if (gtune_is_nvidia(&st->gpu[i])) nv = 1;
+    if (nv && bc_nv_tool_running(t_root(), tool, sizeof tool) == 1) {
+        conf_add(c->list, sizeof c->list, "- %s: it changes NVIDIA cards too - quit it while SRS tunes your card.\n", tool[0] ? tool : "an NVIDIA tuning tool");
+        c->n++;
+        c->quit = 1;
+    }
+    /* never switched off: SRS works alongside them */
+    if (bc_lact_running(t_root()))
+        conf_add(c->alongside, sizeof c->alongside, "LACT runs: SRS works alongside it and never switches it off. While LACT runs, SRS's GPU service "
+                 "changes nothing on a card unless the administrator allows Test anyway; Save for LACT... gives LACT a profile of your values.\n");
+    {   /* CoolerControl: the service's answer (owner F6, status "coolercontrol"; only the service can read CoolerControl's
+           settings) says whether it controls a graphics card's fan - the same rule as gtune_cc_owns_fan: "reads-only" counts only
+           while the list of running programs can be read; no answer = the rule as it is */
+        int run = bc_coolercontrol_running(t_root()), on = bc_coolercontrol_enabled(t_root());
+        const gtune_svc *sv = st ? &st->svc : NULL;
+        const char *cs = sv && sv->state == GSD_RUNNING ? sv->cc_state : "";
+        if (run == 1 || on == 1 || (cs[0] && strcmp(cs, "none"))) {
+            char tail[400];
+            if (!strcmp(cs, "reads-only") && run >= 0)
+                snprintf(tail, sizeof tail, "It does not control this card's fan (SRS's GPU service read its settings: it only reads the "
+                         "card's temperature), so it does not keep SRS off the fan.");
+            else if (!strcmp(cs, "controls"))
+                snprintf(tail, sizeof tail, "It controls a graphics card's fan (device settings for %.200s): SRS leaves that fan to CoolerControl.",
+                         sv->cc_devices[0] ? sv->cc_devices : "a graphics card");
+            else if (!strcmp(cs, "unknown"))
+                snprintf(tail, sizeof tail, "SRS's GPU service could not read CoolerControl's settings, so SRS leaves the graphics cards' fans "
+                         "to CoolerControl.");
+            else snprintf(tail, sizeof tail, "While CoolerControl may drive a graphics card's fan, SRS leaves that card's fan to CoolerControl.");
+            conf_add(c->alongside, sizeof c->alongside, "CoolerControl %s: SRS works alongside it and never switches it off (it may drive your "
+                     "case fans). %s\n", run == 1 ? "runs" : on == 1 ? "is set to start with the PC" : "runs (says SRS's GPU service)", tail);
+        }
+    }
+}
+
+void gtune_conflicts_text(const gtune_conflicts *c, char *b, size_t n)
+{
+    if (!n) return;
+    b[0] = 0;
+    if (c->n) {
+        conf_add(b, n, "To tune your graphics card, SRS needs these programs switched off:\n%s", c->list);
+        if (c->nunit)
+            conf_add(b, n, "When you type I ACCEPT, SRS switches their services off (systemctl disable --now %s). Their files and settings are "
+                     "kept; you can switch them on again with systemctl enable --now %s.\n", c->units, c->units);
+        if (c->quit) conf_add(b, n, "%s programs without a service SRS can switch off yourself: SRS's GPU service refuses every change while "
+                              "they run.\n", c->nunit ? "Quit the" : "Quit these");
+    }
+    if (c->alongside[0]) conf_add(b, n, "%s%s", b[0] ? "\n" : "", c->alongside);
+}
+
+int gtune_switch_off_argv(const gtune_conflicts *c, const char **argv, int max, char *why, size_t n)
+{
+    const char *pk = conf_pkexec(), *sc = conf_systemctl();
+    int k = 0, i;
+    if (n) why[0] = 0;
+    if (!c->nunit) { snprintf(why, n, "there is no service to switch off"); return -1; }
+    if (!sc) { snprintf(why, n, "systemctl was not found"); return -1; }
+    if (geteuid() != 0) {   /* (as root: systemctl itself, no pkexec) */
+        if (!pk) { snprintf(why, n, "pkexec was not found, so SRS cannot ask for the administrator password: switch them off with "
+                            "sudo systemctl disable --now %s", c->units); return -1; }
+        argv[k++] = pk;
+    }
+    if (k + 5 + c->nunit > max) { snprintf(why, n, "too many units"); return -1; }
+    argv[k++] = sc; argv[k++] = "disable"; argv[k++] = "--now"; argv[k++] = "--";
+    for (i = 0; i < c->nunit; i++) argv[k++] = c->unit[i];
+    argv[k] = NULL;
+    return 0;
+}
+
+int gtune_switch_off_result(const gtune_conflicts *c, int ran, int wait_status, const char *err, char *out, size_t n)
+{
+    int i, all = 1, code = ran && WIFEXITED(wait_status) ? WEXITSTATUS(wait_status) : -1;
+    if (!n) return 1;
+    out[0] = 0;
+    if (ran && geteuid() != 0 && (code == 126 || code == 127)) {
+        snprintf(out, n, "Not changed: the administrator password was not given, so %s %s still on as before. SRS's GPU service refuses "
+                 "every change while they run: press Switch them off... on the SRS Burner tab's Try a setting page to try again, or run "
+                 "sudo systemctl disable --now %s.", c->units, c->nunit > 1 ? "are" : "is", c->units);
+        return 2;
+    }
+    for (i = 0; i < c->nunit; i++) {
+        int act = conf_ask("is-active", c->unit[i]), en = conf_ask("is-enabled", c->unit[i]);
+        if (act == 0 && en == 0) conf_add(out, n, "%s: switched off (not running, does not start with the PC).\n", c->unit[i]);
+        else {
+            all = 0;
+            conf_add(out, n, "%s: NOT switched off (%s).\n", c->unit[i], act == 1 && en == 1 ? "it still runs and still starts with the PC" :
+                     act == 1 ? "it still runs" : en == 1 ? "it still starts with the PC" : "systemctl cannot say");
+        }
+    }
+    if (!all) {
+        char e[300] = "";
+        if (err && *err) { snprintf(e, sizeof e, "%s", err); e[strcspn(e, "\n")] = 0; }
+        conf_add(out, n, "%s%s%sThose programs are still running or set to start: SRS's GPU service refuses every change until they are off. "
+                 "Switch them off... on the SRS Burner tab's Try a setting page tries again (or sudo systemctl disable --now %s).",
+                 e[0] ? "systemctl said: " : "", e, e[0] ? ". " : "", c->units);
+        return 1;
+    }
+    conf_add(out, n, "Their files and settings are kept; systemctl enable --now %s switches them on again.", c->units);
+    return 0;
+}
+
+int gtune_switch_off_run(const gtune_conflicts *c, char *out, size_t n)
+{
+    const char *argv[GTC_MAXUNIT + 8];
+    char why[300], err[600] = "";
+    int ep[2], st = 0, r;
+    pid_t pid;
+    ssize_t k;
+    size_t el = 0;
+    if (gtune_switch_off_argv(c, argv, (int)(sizeof argv / sizeof argv[0]), why, sizeof why)) { snprintf(out, n, "Not switched off: %s.", why); return -1; }
+    fflush(NULL);
+    if (pipe2(ep, O_CLOEXEC)) { snprintf(out, n, "Not switched off: %s.", strerror(errno)); return -1; }
+    if ((pid = fork()) < 0) { close(ep[0]); close(ep[1]); snprintf(out, n, "Not switched off: %s.", strerror(errno)); return -1; }
+    if (!pid) {
+        dup2(ep[1], 2);
+        execv(argv[0], (char *const *)argv);
+        _exit(127);
+    }
+    close(ep[1]);
+    while ((k = read(ep[0], err + el, sizeof err - 1 - el)) > 0 || (k < 0 && errno == EINTR)) if (k > 0) el += (size_t)k;
+    close(ep[0]);
+    err[el] = 0;
+    while ((r = waitpid(pid, &st, 0)) < 0 && errno == EINTR) { }
+    return gtune_switch_off_result(c, r == pid, st, err, out, n);
 }

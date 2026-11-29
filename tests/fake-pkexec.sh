@@ -1,13 +1,32 @@
 #!/bin/sh
-# tests/fake-pkexec.sh - a stand-in for pkexec in SRS's tests (SRS_TEST_PKEXEC, only with SRS_TESTING=1 and a made-up root):
-# it RUNS NOTHING. It writes the words it was given, one call per line, to $FAKE_PKEXEC_LOG, prints a line as srs-burnerd
-# would, and exits with $FAKE_PKEXEC_EXIT (default 0; 126 = "not authorised", 127 = the password prompt was dismissed, as
-# pkexec does).
+# tests/fake-pkexec.sh - a stand-in for pkexec in SRS's tests (SRS_TEST_PKEXEC, honoured only with SRS_TESTING=1 and a
+# made-up root). It never runs a real program. It writes the words it was given, one call per line, to $FAKE_PKEXEC_LOG,
+# then:
+#  - FAKE_PKEXEC_EXIT=N (not 0): exits N at once, as pkexec does when the password is not given (126 = "not authorised",
+#    127 = the password prompt was dismissed), with pkexec's own line on stderr;
+#  - its first word is srs-burnerd (owner F1, Limits and LACT...: srs-burnerd --set-limit NAME=VALUE): runs nothing and
+#    prints a line as srs-burnerd would;
+#  - its first word is systemctl (owner F4, the conflicting programs: systemctl disable --now -- UNITS): runs it only when
+#    it is the test's stand-in $FAKE_PKEXEC_SYSTEMCTL (so the stand-in's state changes as a real call would);
+#  - anything else is refused (exit 99).
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 [ -n "${FAKE_PKEXEC_LOG:-}" ] && printf '%s\n' "$*" >> "$FAKE_PKEXEC_LOG"
 code=${FAKE_PKEXEC_EXIT:-0}
-if [ "$code" = 0 ]; then echo "srs-burnerd's limits (fake pkexec): $3. The service uses them from its next request."
-elif [ "$code" = 126 ] || [ "$code" = 127 ]; then echo "Error executing command as another user: Not authorized" >&2
-else echo "srs-burnerd: the fake pkexec was told to fail ($code)" >&2; fi
-exit "$code"
+if [ "$code" != 0 ]; then
+    if [ "$code" = 126 ] || [ "$code" = 127 ]; then echo "Error executing command as another user: Not authorized" >&2
+    else echo "fake-pkexec: told to fail ($code)" >&2; fi
+    exit "$code"
+fi
+case "${1##*/}" in
+    srs-burnerd)
+        echo "srs-burnerd's limits (fake pkexec): $3. The service uses them from its next request."
+        exit 0 ;;
+    *systemctl*)
+        if [ -n "${FAKE_PKEXEC_SYSTEMCTL:-}" ] && [ "$1" = "$FAKE_PKEXEC_SYSTEMCTL" ]; then
+            shift
+            exec "$FAKE_PKEXEC_SYSTEMCTL" "$@"
+        fi ;;
+esac
+echo "fake-pkexec: REFUSED (not the test's stand-in): $1" >&2
+exit 99

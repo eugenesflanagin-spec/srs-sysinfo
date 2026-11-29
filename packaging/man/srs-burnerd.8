@@ -973,7 +973,18 @@ it prints the GPU tuning agreement and leaves changes locked. Must run as root; 
 .BR "pkexec /usr/lib/srs/srs-burnerd \-\-setup" ,
 which allows the user who typed it. Running it again for another user adds that user; an accepted agreement
 is kept, and the user added later may change settings under that acceptance (the service keeps one acceptance
-for every listed user; SRS's window and command line still ask that user to accept the agreement for themselves). If Tux Burner's service is running too, it says so. On a PC with an NVIDIA card (only there) it also
+for every listed user; SRS's window and command line still ask that user to accept the agreement for themselves).
+(3.0) SRS 3.0 replaces Tux Burner, and the two services cannot run together: when
+.B tux\-burnerd.service
+(or a
+.BR tux\-burnerd.socket )
+is enabled or running, \-\-setup with \-\-accept\-agreement switches it off with one
+.B "systemctl disable \-\-now"
+and prints one line per unit, for example "Tux Burner's GPU service was switched off (systemctl disable \-\-now
+tux\-burnerd.service): SRS 3.0 replaces it. Tux Burner's files are kept." Without \-\-accept\-agreement it only says
+so. Nothing of Tux Burner's is deleted or masked (its profiles stay readable for SRS's import), and LACT and
+CoolerControl are never switched off. If CoreCtrl's helper runs, it says so (CoreCtrl has no service to switch off).
+On a PC with an NVIDIA card (only there) it also
 writes the unit's NVIDIA drop-in, in the form the agreement calls for (see NVIDIA: the device files only, or with
 CAP_SYS_ADMIN once the agreement is accepted), and when the file changed runs
 .B "systemctl daemon-reload"

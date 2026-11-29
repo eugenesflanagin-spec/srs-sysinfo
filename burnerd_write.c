@@ -754,8 +754,9 @@ static int pre_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o, bd_gates *gt,
     }
     snprintf(p, sizeof p, "%s/run/tux-burnerd.sock", ctx->root);
     if (!stat(p, &sb)) {
-        bd_error(o, "other-service", "Tux Burner's service (tux-burnerd) is running too. Two GPU services must not change the same card; "
-                                     "stop it first: sudo systemctl disable --now tux-burnerd.service");
+        bd_error(o, "other-service", "Tux Burner's service (tux-burnerd) is running too. Two GPU services must not change the same card, and "
+                                     "SRS 3.0 replaces Tux Burner: switch it off with Switch them off... on the SRS Burner tab's Try a "
+                                     "setting page (its files are kept), or: sudo systemctl disable --now tux-burnerd.service");
         return -1;
     }
     if ((rc = bc_corectrl_running(ctx->root))) {

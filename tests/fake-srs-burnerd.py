@@ -236,7 +236,7 @@ def main():
                     slow = STATE["session"] is not None
                 if slow:
                     threading.Event().wait(1.5)
-            return {"ok": True, "result": {
+            res = {
                 "service": "something-else" if mode == "foreign" else "srs-burnerd",
                 "version": SRS_VERSION + "@CUT@" if mode == "hostile" else "2.98.0" if mode == "otherver" else SRS_VERSION, "build": SRS_VERSION,
                 "protocol_major": 2 if mode == "old" else 1, "protocol_minor": 2 if tuning else 0,
@@ -244,7 +244,12 @@ def main():
                 "mode": "@HOSTILE@" if mode == "hostile" else "tuning" if mode == "tuning" else "read-only",
                 "writes_locked": {"code": "no-agreement", "why": "changes are locked: the GPU tuning agreement has not been accepted for "
                                   "this service"} if mode == "locked" else None,
-                "session": None, "profile": None}}
+                "session": None, "profile": None}
+            if os.path.exists(log + ".cc"):   # (owner F4 / F6) the service's CoolerControl answer, as srs-burnerd's status gives it:
+                with open(log + ".cc", encoding="utf-8") as f:   # STATE DEVICES (one line each) - the test sets it while this runs
+                    cc = f.read().split("\n")
+                res["coolercontrol"] = {"state": cc[0], "devices": cc[1] if len(cc) > 1 else "", "text": ""}
+            return {"ok": True, "result": res}
         if method == "gpu_capabilities":
             if tuning:   # 3.0 phase 5: "how it was" and the session, per card
                 start = STATE["start"]

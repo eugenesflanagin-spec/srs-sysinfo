@@ -407,4 +407,34 @@ void gtune_fan_words(const gtune_fan *f, char *b, size_t n);
 enum { GTF_CURVE, GTF_ZERO, GTF_AUTO };
 int  gtune_fan_send(const gtune_status *st, int idx, int kind, const bf_pt *p, int np, int full_c, int zero_on, int zero_stop,
                     const char *session, gtune_result *r);
+/* ------------------------------------------------------------------ 3.0, owner F4: programs that conflict with SRS's GPU
+   service. Tux Burner's service (SRS 3.0 replaces it), CoreCtrl's helper and, with an NVIDIA card, GreenWithEnvy /
+   nvidia-settings: while one runs, srs-burnerd refuses every change (other-service). At the agreement step (Unlock GPU
+   tuning..., burner agree) SRS names them and, once I ACCEPT is typed, switches off the services among them with ONE
+   "[pkexec] systemctl disable --now -- UNITS" (full paths, no shell; no pkexec when SRS runs as root). Files and settings
+   are kept; nothing is removed. LACT and CoolerControl are never switched off: SRS works alongside them (named only) */
+#define GTC_MAXUNIT 4
+typedef struct {
+    int n;                          /* conflicting programs found (each one line in list) */
+    int nunit;                      /* the services among them SRS can switch off */
+    char unit[GTC_MAXUNIT][32];     /* ... their systemd units ("tux-burnerd.socket", "tux-burnerd.service") */
+    char units[140];                /* ... the same, space separated */
+    int quit;                       /* one of them has no service SRS can switch off: quit it */
+    char list[1400];                /* "- Tux Burner (...): ...\n" one line each */
+    char alongside[1400];           /* LACT, CoolerControl, a Tux Burner folder without a service: one line each, only when there */
+} gtune_conflicts;
+void gtune_conflicts_read(const gtune_status *st, gtune_conflicts *c);
+/* the agreement step's section, plain words ("" when nothing conflicts and nothing runs alongside) */
+void gtune_conflicts_text(const gtune_conflicts *c, char *b, size_t n);
+/* the one call's argument list: [pkexec] systemctl disable --now -- UNITS (pointers into c and static strings; NULL-ended).
+   0 = built; -1 = nothing to switch off, or pkexec / systemctl not found (why) */
+int  gtune_switch_off_argv(const gtune_conflicts *c, const char **argv, int max, char *why, size_t n);
+/* after the call: the result per unit in plain words (systemctl is-active / is-enabled asked as this user, no root needed).
+   ran = the call could be started, wait_status as waitpid gives it, err = its error output (may be NULL).
+   0 = every unit is off; 1 = not all (said, with "changes stay refused until they are off"); 2 = pkexec was cancelled or not
+   authorised ("not changed: the administrator password was not given") */
+int  gtune_switch_off_result(const gtune_conflicts *c, int ran, int wait_status, const char *err, char *out, size_t n);
+/* the whole step for the command line (blocking: pkexec asks on the terminal). Returns as gtune_switch_off_result, -1 =
+   could not start (out says why) */
+int  gtune_switch_off_run(const gtune_conflicts *c, char *out, size_t n);
 #endif

@@ -1225,6 +1225,10 @@ SRS will not change what LACT has saved.
 **Changing Settings** - whether something can be changed now, in plain words: **The GPU Service** (*can change this
 card, inside its limits*, or why not), **Your Agreement** (*accepted* - without the date, as the report may be saved and shared - or how to accept it: Unlock GPU
 tuning... on the Try a setting page, or `sysreport-search burner agree`), and what to do about anything missing.
+The agreement step also names the programs that conflict with GPU tuning (Tux Burner's service, CoreCtrl's helper,
+GreenWithEnvy / nvidia-settings with an NVIDIA card) and, only after I ACCEPT, switches their services off with one
+`pkexec systemctl disable --now` (files kept); while one is still enabled or running, Try a setting shows an orange line
+with **Switch them off...** (3.0).
 With the GPU service running (3.0) more lines, as the service reports them (and the two search lines):
 
 | Line | Meaning |
@@ -1268,6 +1272,7 @@ that differ follow. SRS never writes LACT's file, so LACT or somebody else chang
 | "... above this card's factory limit ... never sets a power limit above factory ..." (`above-factory`) | On NVIDIA cards SRS only lowers the power limit or puts it back to factory (untested on real cards) |
 | "... the card's voltage / clock curve is shaped by another program ..." (`curve-shaped`) | Another tool set the curve point by point; a clock offset could wipe that, so SRS writes none. Use that tool, or *Go back to factory settings*; the power limit still works |
 | "GreenWithEnvy (gwe) is running" / "NVIDIA's settings window (nvidia-settings) is running" (`other-service`) | Two programs must not change one card: quit it first. *Go back to factory settings* and the automatic return still go ahead (they only move the card back) and say "... was running; ... went ahead anyway" |
+| "Tux Burner's service (tux-burnerd) is running too ... switch it off with Switch them off..." / CoreCtrl's helper (`other-service`) | Two GPU services must not change one card, and SRS 3.0 replaces Tux Burner. **Switch them off...** on the Try a setting page (or the agreement step: Unlock GPU tuning... / `burner agree`, after I ACCEPT) runs one `pkexec systemctl disable --now` for Tux Burner's service and keeps its files and profiles; CoreCtrl has no service SRS can switch off: quit it. LACT and CoolerControl are never switched off: the agreement only names them (CoolerControl with the GPU service's answer: it "does not control this card's fan", or it "controls a graphics card's fan: SRS leaves that fan to CoolerControl") |
 | "... started during the change" | Another tuning tool (gwe, nvidia-settings, Tux Burner's service, CoreCtrl's helper, LACT) started between two steps of a change: that step was not written, and what the change had already written was put back. Quit that tool and try again |
 | "... did not fully work: ... Nothing is undone (each step that worked moves the card back)" | Back to factory settings, the automatic return or *Go back to how it was* on an NVIDIA card: one step failed, the others were still tried. The line says what NVML reads now; try again, or switch the PC fully off and on |
 | "the power limit of N W was left out: it is above this card's factory limit now ..." | The automatic return on an NVIDIA card: the start power limit is above the factory limit now, and SRS never sets one there; the rest was put back |

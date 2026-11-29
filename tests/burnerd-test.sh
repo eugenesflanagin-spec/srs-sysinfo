@@ -143,6 +143,38 @@ mkdir -p "$R/run"; : >"$R/run/tux-burnerd.sock"
 "$BIN" --setup --user "$(id -un)" >"$TMP/su4" 2>&1
 grep -q "Tux Burner's service is running too" "$TMP/su4" && ok "--setup notices Tux Burner's service" || bad "Tux Burner note"
 rm -f "$R/run/tux-burnerd.sock"
+echo "== (3.0, owner F4) --setup --accept-agreement switches Tux Burner's service off - disable --now only, its files stay"
+TBD=$TMP/tb-systemctl; mkdir -p "$TBD" "$R/var/opt/tux-burner/libexec" "$R/var/lib/tux-burner/profiles" "$R/etc/systemd/system"
+printf 'tux-burnerd.service\n' >"$TBD/enabled"; printf 'tux-burnerd.service\n' >"$TBD/active"
+printf 'x\n' >"$R/var/opt/tux-burner/libexec/tux-burnerd"; printf '{"name":"mine"}\n' >"$R/var/lib/tux-burner/profiles/mine.json"
+printf '[Service]\nExecStart=/var/opt/tux-burner/libexec/tux-burnerd\n' >"$R/etc/systemd/system/tux-burnerd.service"
+tbfp() { (cd "$R" && find var/opt/tux-burner var/lib/tux-burner etc/systemd/system -print0 | sort -z | xargs -0 sha256sum 2>/dev/null; find var/opt/tux-burner var/lib/tux-burner etc/systemd/system | sort) | sha256sum; }
+TBFP=$(tbfp); : >"$SCLOG"
+FAKE_SYSTEMCTL_DIR=$TBD "$BIN" --setup --user "$(id -un)" >"$TMP/tb0" 2>&1; rc=$?
+[ $rc = 0 ] && ! grep -q "disable --now -- tux" "$SCLOG" && grep -q "Note: Tux Burner's GPU service (tux-burnerd.service) is enabled or running" "$TMP/tb0" && grep -qx "tux-burnerd.service" "$TBD/enabled" &&
+    ok "F4: --setup without the agreement: Tux Burner's service is only named (switched off when the agreement is accepted)" || { bad "F4 setup without agreement: exit $rc"; cat "$TMP/tb0" "$SCLOG"; }
+: >"$SCLOG"
+FAKE_SYSTEMCTL_DIR=$TBD "$BIN" --setup --user "$(id -un)" --accept-agreement=1 >"$TMP/tb1" 2>&1; rc=$?
+[ $rc = 0 ] && grep -qx "Tux Burner's GPU service was switched off (systemctl disable --now tux-burnerd.service): SRS 3.0 replaces it. Tux Burner's files are kept." "$TMP/tb1" &&
+    grep -qx "fake-systemctl.sh disable --now -- tux-burnerd.service" "$SCLOG" && [ "$(grep -c ' disable ' "$SCLOG")" = 1 ] && ! grep -q "tux-burnerd.service" "$TBD/enabled" &&
+    ok "F4: --setup --accept-agreement=1: Tux Burner's service enabled and running is switched off (one disable --now) and says so in one line" || { bad "F4 setup: exit $rc"; cat "$TMP/tb1" "$SCLOG"; }
+[ "$(tbfp)" = "$TBFP" ] && ok "F4: ... and every file of Tux Burner's (program, profiles, unit file) is still there, unchanged" || bad "F4: a Tux Burner file changed or went"
+! grep -Eq " (mask|kill|reset-failed|lactd|coolercontrold)" "$SCLOG" && ok "F4: ... no other systemctl verb (no mask, no kill), and never LACT or CoolerControl" || { bad "F4 systemctl verbs"; cat "$SCLOG"; }
+printf 'tux-burnerd.socket\ntux-burnerd.service\n' >"$TBD/enabled"; : >"$TBD/active"; : >"$SCLOG"
+FAKE_SYSTEMCTL_DIR=$TBD "$BIN" --setup --user "$(id -un)" --accept-agreement=1 >"$TMP/tb2" 2>&1
+grep -qx "fake-systemctl.sh disable --now -- tux-burnerd.socket tux-burnerd.service" "$SCLOG" &&
+    grep -qx "Tux Burner's GPU service socket was switched off (systemctl disable --now tux-burnerd.socket): SRS 3.0 replaces it. Tux Burner's files are kept." "$TMP/tb2" &&
+    grep -qx "Tux Burner's GPU service was switched off (systemctl disable --now tux-burnerd.service): SRS 3.0 replaces it. Tux Burner's files are kept." "$TMP/tb2" &&
+    ok "F4: a socket unit too: both in one call, one line per unit" || { bad "F4 socket unit"; cat "$TMP/tb2" "$SCLOG"; }
+: >"$SCLOG"
+FAKE_SYSTEMCTL_DIR=$TBD "$BIN" --setup --user "$(id -un)" --accept-agreement=1 >"$TMP/tb3" 2>&1
+! grep -q "disable --now -- tux" "$SCLOG" && ! grep -q "Tux Burner" "$TMP/tb3" && ok "F4: already off (neither enabled nor running): nothing is done or said" || { bad "F4 already off"; cat "$TMP/tb3"; }
+printf 'tux-burnerd.service\n' >"$TBD/active"; : >"$TBD/fail-disable"
+FAKE_SYSTEMCTL_DIR=$TBD "$BIN" --setup --user "$(id -un)" --accept-agreement=1 >"$TMP/tb4" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "Tux Burner's GPU service (tux-burnerd.service) could not be switched off (systemctl disable --now tux-burnerd.service failed)" "$TMP/tb4" &&
+    ok "F4: switching it off failed: said plainly, the set-up itself still done" || { bad "F4 disable failed: exit $rc"; cat "$TMP/tb4"; }
+[ "$(tbfp)" = "$TBFP" ] && ok "F4: after every set-up, Tux Burner's files are all still there" || bad "F4: Tux Burner files changed"
+rm -rf "$TBD" "$R/var" "$R/etc"; allow "$ME"   # (the agreement accepted above is not kept for the tests below)
 FP0=$(fingerprint)
 : >"$SCLOG"
 BPS=$TMP/bp-state; mkdir -p "$BPS"; chmod 700 "$BPS"

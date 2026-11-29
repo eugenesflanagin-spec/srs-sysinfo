@@ -792,6 +792,16 @@ tuning... (which does the same). It is stored for you in SRSDEF.ini
 (`GPU Tuning Agreement = 1, DATE`); a new text gets a new version and asks again. Without a terminal it refuses and
 says how (exit 2): an agreement is never given by a script.
 
+(3.0) Under the text it lists the **programs that conflict with GPU tuning** when there are any ("PROGRAMS THAT
+CONFLICT WITH GPU TUNING": Tux Burner's service, CoreCtrl's helper, GreenWithEnvy or nvidia-settings with an NVIDIA
+card; LACT and CoolerControl are only named, never switched off - the CoolerControl line gives the GPU service's
+answer from CoolerControl's settings: "It does not control this card's fan", or "It controls a graphics card's fan
+(device settings for amdgpu): SRS leaves that fan to CoolerControl"). After **I ACCEPT** the agreement is stored first,
+then SRS runs ONE `pkexec systemctl disable --now -- UNITS` for the services among them (pkexec asks for the
+password on the terminal) and prints per unit whether it is off; if the password is not given, the agreement stays
+stored and it says that changes stay refused until they are off. Their files and settings are kept (`systemctl
+enable --now UNIT` switches one on again).
+
 | Option | Meaning |
 |---|---|
 | `--show` | Only show the text and whether you accepted it |
@@ -992,7 +1002,8 @@ lines), GPU Burnin's set-up taking more than half of the step (`load-too-short`)
 connection (`service-gone`: noticed within about 15 s, then the step test gets up to 15 s to end, so the search ends
 within about 30 s; it tries the session's end once more, and if the service still does not answer it says that
 nothing can put the card back until the service runs again; a restart of the PC gives factory values, or LACT's if LACT applies its own at start-up). After Stop or the temperature limit the end may give a **partial suggestion**
-(`partial_suggestion`: the deepest value that passed + the margin, never deeper than −110 mV), labelled partial and
+(`partial_suggestion`: the deepest value that passed + the margin, never deeper than −110 mV - or than the floor, when the
+administrator moved it deeper), labelled partial and
 not checked by the final check; it is never the `suggestion`, no result record is written for it, and the exit
 code stays 1. This also holds when Stop (or the temperature limit) comes after the steps - in the quiet wait after a
 failure, the step back or the final check - before the final check that was asked for has passed, and (new in

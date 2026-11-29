@@ -30,10 +30,29 @@ show)
         printf 'Id=%s\nDescription=Fake %s\nWantedBy=default.target\nUnitFileState=%s\nFragmentPath=/fake/%s\nExecStart={ path=/usr/bin/true ; argv[]=/usr/bin/true --fake ; }\nActiveState=inactive\n' "$a" "$a" "$st" "$a"
     done
     exit 0 ;;
-enable)
-    grep -qx "$2" "$dir/enabled" 2>/dev/null || echo "$2" >> "$dir/enabled"; exit 0 ;;
-disable)
-    if [ -f "$dir/enabled" ]; then grep -vx "$2" "$dir/enabled" > "$dir/enabled.new"; mv "$dir/enabled.new" "$dir/enabled"; fi; exit 0 ;;
+enable|disable)
+    # (3.0 F4) every unit named, options (--now, --quiet, --) skipped; --now also starts / stops it ($dir/active)
+    verb=$1; shift; now=0
+    for a in "$@"; do [ "$a" = --now ] && now=1; done
+    [ "$verb" = disable ] && [ -f "$dir/fail-disable" ] && { echo "Failed to disable: fake failure" >&2; exit 1; }
+    for a in "$@"; do
+        case "$a" in -*) continue ;; esac
+        if [ "$verb" = enable ]; then
+            grep -qx "$a" "$dir/enabled" 2>/dev/null || echo "$a" >> "$dir/enabled"
+        else
+            if [ -f "$dir/enabled" ]; then grep -vx "$a" "$dir/enabled" > "$dir/enabled.new"; mv "$dir/enabled.new" "$dir/enabled"; fi
+            if [ $now = 1 ] && [ -f "$dir/active" ]; then grep -vx "$a" "$dir/active" > "$dir/active.new"; mv "$dir/active.new" "$dir/active"; fi
+        fi
+    done
+    exit 0 ;;
+is-enabled|is-active)
+    # (3.0 F4) exit 0 when one of the units is listed in $dir/enabled (is-enabled) or $dir/active (is-active)
+    f=$dir/enabled; [ "$1" = is-active ] && f=$dir/active; shift
+    for a in "$@"; do
+        case "$a" in -*) continue ;; esac
+        grep -qx "$a" "$f" 2>/dev/null && exit 0
+    done
+    exit 1 ;;
 start|stop|restart|terminate-session)
     [ -f "$dir/fail" ] && { echo "Failed to $1 $2: fake failure" >&2; exit 1; }
     exit 0 ;;

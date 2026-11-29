@@ -38,7 +38,7 @@
 #include "gpu_tune_gui_dlg.h"
 #include "gpu_tune_run.h"
 #include "runenv.h"
-#include "perf_autostart.h"   /* srs_spawn_pumped (owner F1: the limit changes through pkexec) */
+#include "perf_autostart.h"   /* srs_spawn_pumped (owner F1: the limit changes through pkexec; owner F4: the one pkexec systemctl call) */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -68,6 +68,7 @@ typedef struct {
     GtkWidget *nvl, *nvbox, *nv_lock_lbl, *b_nv_lock, *b_nv_unlock, *b_nv_curve, *fanbox;   /* 3.0: NVIDIA (untested on real cards) */
     GtkWidget *amd_only;      /* the AMD-only "greyed" line under the settings (hidden for an NVIDIA card: 3.0 phase 11 triple check) */
     gtune_fan fan;
+    GtkWidget *confl_box, *confl_lbl, *b_confl;   /* 3.0, owner F4: programs that conflict with SRS's GPU service, Switch them off... */
     brow row[R_N];
     gtune_status *st;
     gtune_session S;          /* this window's tuning session: begun before its first change, a heartbeat every 5 s */
@@ -385,12 +386,66 @@ static void unlock_activate(GtkEntry *e, gpointer d)
     }
 }
 
+/* 3.0, owner F4: the services of the programs that conflict with SRS's GPU service switched off - ONE "pkexec systemctl
+   disable --now -- UNITS" (as root: systemctl itself; full paths, no shell), the main loop turning meanwhile (the tuning
+   session's heartbeat); then the result per unit in plain words. lead: what to say first ("" = nothing). Never more than
+   disable and stop: no file of those programs is removed */
+static void conflicts_switch_off(bgui *G, const gtune_conflicts *c, const char *title, const char *lead)
+{
+    const char *argv[GTC_MAXUNIT + 8];
+    char why[300], res[1800], all[2200], *so = NULL, *se = NULL;
+    int st = 0, ran, rc, i;
+    if (gtune_switch_off_argv(c, argv, (int)(sizeof argv / sizeof argv[0]), why, sizeof why)) {
+        snprintf(all, sizeof all, "%s%sNot switched off: %s.", lead, lead[0] ? " " : "", why);
+        info(G, title, "The programs could not be switched off", all, NULL, 1);
+        return;
+    }
+    if (g_tlog) {
+        fprintf(g_tlog, "switch-off: argv");
+        for (i = 0; argv[i]; i++) fprintf(g_tlog, " %s", argv[i]);
+        fprintf(g_tlog, "\n");
+        fflush(g_tlog);
+    }
+    page_hold(G);
+    ran = srs_spawn_pumped((char **)argv, 0, &so, &se, &st, NULL);
+    rc = gtune_switch_off_result(c, ran, st, se, res, sizeof res);
+    g_free(so);
+    g_free(se);
+    if (g_tlog) { fprintf(g_tlog, "switch-off: result %d\n", rc); fflush(g_tlog); }
+    snprintf(all, sizeof all, "%s%s%s", lead, lead[0] ? "\n\n" : "", res);
+    if (!G->dead)
+        info(G, title, rc == 0 ? "The programs are switched off" : rc == 2 ? "Not changed: the administrator password was not given" :
+             "Not every program could be switched off", all, NULL, rc != 0);
+    page_release(G);
+}
+
+/* the page's Switch them off... button: the same step on its own, after a question (Cancel is the default) */
+static void on_conflicts_off(GtkButton *b, gpointer d)
+{
+    bgui *G = d;
+    gtune_conflicts c;
+    char t[2400];
+    GtkWidget *ok = NULL, *dl;
+    (void)b;
+    gtune_conflicts_read(G->st, &c);
+    if (!c.nunit) { if (!G->dead) refresh(G); return; }
+    dl = dlg_new(G, "Switch them off", "_Switch them off", &ok);
+    heading(dlg_box(dl), "Switch off the programs that conflict with GPU tuning?", 1, 1);
+    gtune_conflicts_text(&c, t, sizeof t);
+    add_text(dlg_box(dl), t, 0);
+    add_text(dlg_box(dl), "This asks for the administrator password once.", 0);
+    if (dlg_run(G, dl) == GTK_RESPONSE_OK) conflicts_switch_off(G, &c, "Switch them off", "");
+    if (!G->dead) refresh(G);
+}
+
 static void on_unlock(GtkButton *b, gpointer d)
 {
     bgui *G = d;
     GtkWidget *ok = NULL, *dl = dlg_new(G, "Unlock GPU tuning", "_Unlock GPU tuning", &ok), *box = dlg_box(dl), *row;
     unlock_t u;
+    gtune_conflicts confl;
     const char *head, *t;
+    char ctext[2400];
     int i;
     (void)b;
     heading(box, BURNER_AGREEMENT_TITLE, 1, 1);
@@ -401,6 +456,16 @@ static void on_unlock(GtkButton *b, gpointer d)
         g_free(mk);
         gtk_widget_set_margin_top(l, 6);
         gtk_box_pack_start(GTK_BOX(box), l, FALSE, FALSE, 0);
+    }
+    gtune_conflicts_read(G->st, &confl);   /* (3.0, owner F4) the programs SRS needs switched off, above the tick box */
+    gtune_conflicts_text(&confl, ctext, sizeof ctext);
+    if (ctext[0]) {
+        GtkWidget *cl = dlbl(NULL);
+        cls(cl, "burner-section", 1);
+        gtk_label_set_text(GTK_LABEL(cl), "Programs that conflict with GPU tuning");
+        gtk_widget_set_margin_top(cl, 10);
+        gtk_box_pack_start(GTK_BOX(box), cl, FALSE, FALSE, 0);
+        add_text(box, ctext, 0);
     }
     u.d = dl;
     u.ok = ok;
@@ -425,6 +490,9 @@ static void on_unlock(GtkButton *b, gpointer d)
     unlock_check(NULL, &u);
     if (dlg_run(G, dl) == GTK_RESPONSE_OK) {
         if (gtune_agreement_set()) info(G, "Unlock GPU tuning", "The agreement could not be saved", "SRS could not write its settings file (SRSDEF.ini). GPU tuning stays locked.", NULL, 1);
+        /* (3.0, owner F4) only after the tick and I ACCEPT: the conflicting services off, in one call. The agreement stays saved
+           whatever that call gives */
+        else if (confl.nunit && !G->dead) conflicts_switch_off(G, &confl, "Unlock GPU tuning", "The agreement is saved.");
     }
     if (!G->dead) refresh(G);
 }
@@ -1425,6 +1493,18 @@ static void refresh(bgui *G)
     else snprintf(b, sizeof b, "LACT: not running");
     gtk_label_set_text(GTK_LABEL(G->lact), b);
     cls(G->lact, "burner-orange", st->lact.running);
+    {   /* 3.0, owner F4: a program that conflicts with SRS's GPU service, and a service of it SRS can switch off */
+        gtune_conflicts c;
+        gtune_conflicts_read(st, &c);
+        if (c.nunit && !srs_runenv_get()->sandbox) {
+            char *t = g_strdup_printf("Tux Burner is on this PC: SRS 3.0 replaces it, and SRS's GPU service refuses every change while "
+                                      "its service runs. Switch them off... switches it off (systemctl disable --now %s); its files and "
+                                      "profiles are kept.", c.units);
+            gtk_label_set_text(GTK_LABEL(G->confl_lbl), t);
+            g_free(t);
+        }
+        gtk_widget_set_visible(G->confl_box, c.nunit && !srs_runenv_get()->sandbox);
+    }
 
     agreed = gtune_agreement_get(date, sizeof date);
     if (srs_runenv_get()->sandbox) {   /* the VM / sandbox notice: no agreement to offer for something that cannot work here */
@@ -2068,6 +2148,8 @@ static void tdump_page(bgui *G)
                 gtk_widget_get_sensitive(G->b_nv_lock), gtk_widget_get_sensitive(G->b_nv_unlock), gtk_widget_get_sensitive(G->b_nv_curve));
     fprintf(g_tlog, "  fan-box: %s\n", gtk_widget_get_visible(G->fanbox) ? "shown" : "hidden");
     fprintf(g_tlog, "  amd-only-line: %s\n", gtk_widget_get_visible(G->amd_only) ? "shown" : "hidden");
+    fprintf(g_tlog, "  conflicts: %s%s\n", gtk_widget_get_visible(G->confl_box) ? "shown - " : "hidden",   /* (3.0, owner F4) */
+            gtk_widget_get_visible(G->confl_box) ? gtk_label_get_text(GTK_LABEL(G->confl_lbl)) : "");
     for (i = 0; i < R_N; i++) fprintf(g_tlog, "  row-title %d: %s\n", i, gtk_label_get_text(GTK_LABEL(G->row[i].titlel)));
     fprintf(g_tlog, "end page\n");
 }
@@ -2127,7 +2209,7 @@ static gboolean script_tick(gpointer d)
     g_twait_profile = 0;
     if (!(l = g_tscript[g_tline])) { fprintf(g_tlog, "script: end\n"); fflush(g_tlog); exit(0); }
     if (!strncmp(l, "wait-file ", 10) && access(l + 10, F_OK)) return G_SOURCE_CONTINUE;   /* the test made a change of its own yet? */
-    if (!strcmp(l, "wait-dialog") && !g_dlg) return G_SOURCE_CONTINUE;   /* (owner F1) until a dialog is open (after a pkexec run) */
+    if (!strcmp(l, "wait-dialog") && !g_dlg) return G_SOURCE_CONTINUE;   /* (owner F1 / F4) until a dialog is open (after a pkexec run) */
     {   /* 3.0 RTM final fixes (F2 L4 / L52): a screenshot of a window that has no size yet (1 x 1) waits for it, up to about
            6 s (20 ticks), instead of saying "nothing to draw" - a "shot" right after the first "dump" came too early once */
         static int shot_waits, settled;
@@ -2173,7 +2255,7 @@ static gboolean script_tick(gpointer d)
                        !strcmp(a1, "include-voltage") ? G->row[R_VO].inc : !strcmp(a1, "include-clock") ? G->row[R_SCLK].inc :
                        !strcmp(a1, "include-memory") ? G->row[R_MCLK].inc : !strcmp(a1, "fan-curve") ? G->b_fan_curve :
                        !strcmp(a1, "fan-zero") ? G->b_fan_zero : !strcmp(a1, "fan-auto") ? G->b_fan_auto :
-                       !strcmp(a1, "nv-lock") ? G->b_nv_lock : !strcmp(a1, "nv-unlock") ? G->b_nv_unlock : !strcmp(a1, "nv-curve") ? G->b_nv_curve : NULL;
+                       !strcmp(a1, "conflicts-off") ? G->b_confl : !strcmp(a1, "nv-lock") ? G->b_nv_lock : !strcmp(a1, "nv-unlock") ? G->b_nv_unlock : !strcmp(a1, "nv-curve") ? G->b_nv_curve : NULL;
         if (!b) fprintf(g_tlog, "click: no button %s\n", a1);
         else if (!gtk_widget_is_sensitive(b) || !gtk_widget_get_visible(b)) fprintf(g_tlog, "click: %s is greyed or hidden\n", a1);
         else { g_tclick = 1; g_idle_add(idle_click, b); }   /* from its own source: the dialog it opens runs while this script goes on */
@@ -2390,6 +2472,19 @@ GtkWidget *gtune_tool_new(void (*changed)(int modified, gpointer data), gpointer
     G->lactl = lbl("", 0, 1);
     cls(G->lactl, "burner-red", 1);
     gtk_box_pack_start(GTK_BOX(v), G->lactl, FALSE, FALSE, 0);
+    /* 3.0, owner F4: programs that conflict with SRS's GPU service (Tux Burner's service): the line and Switch them off... */
+    G->confl_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    G->confl_lbl = lbl("", 0, 1);
+    cls(G->confl_lbl, "burner-orange", 1);
+    G->b_confl = btn("Switch them off...", "!burner-conflicts-off", "Switch off the services of the programs that conflict with SRS's GPU "
+                     "service (systemctl disable --now, one administrator password). Their files and settings are kept.", G_CALLBACK(on_conflicts_off), G);
+    gtk_widget_set_valign(G->b_confl, GTK_ALIGN_CENTER);
+    gtk_box_pack_start(GTK_BOX(G->confl_box), G->confl_lbl, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(G->confl_box), G->b_confl, FALSE, FALSE, 0);
+    gtk_widget_set_no_show_all(G->confl_box, TRUE);
+    gtk_widget_show(G->confl_lbl);
+    gtk_widget_show(G->b_confl);
+    gtk_box_pack_start(GTK_BOX(v), G->confl_box, FALSE, FALSE, 2);
 
     /* MNEMONIC-MENU: benchmarks-page (the SRS Burner tab's Try a setting page shares the window with the tab bar and the launchers:
        only S is free, so the other buttons have no Alt+letter) */

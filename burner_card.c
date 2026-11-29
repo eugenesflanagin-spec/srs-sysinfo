@@ -866,3 +866,36 @@ void bc_read_fan(const bc_dirs *d, bc_fan *f)
     if (fc >= 0) close(fc);
     if (od >= 0) close(od);
 }
+
+/* ------------------------------------------------------------------ 3.0, owner F4: Tux Burner on the same PC */
+/* a systemd unit file UNIT is there (a file or link under /etc, /run, /usr/lib or /lib systemd/system), or it is enabled (a
+   link in a *.wants folder: unit_enabled) */
+int bc_unit_there(const char *root, const char *unit)
+{
+    static const char *const dirs[] = { "/etc/systemd/system", "/run/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system" };
+    char p[500];
+    struct stat sb;
+    size_t k;
+    for (k = 0; k < sizeof dirs / sizeof dirs[0]; k++) {
+        snprintf(p, sizeof p, "%s%s/%s", root, dirs[k], unit);
+        if (!lstat(p, &sb)) return 1;
+    }
+    return unit_enabled(root, unit);
+}
+
+/* SRS 3.0 replaces Tux Burner, and the two GPU services cannot run together. This only LOOKS whether Tux Burner is there
+   (lstat / stat, the process names): no file of Tux Burner's is opened, changed or removed (SRS imports its profiles) */
+int bc_tux_burner_found(const char *root, char *how, size_t n)
+{
+    char p[500];
+    struct stat sb;
+    if (n) how[0] = 0;
+    snprintf(p, sizeof p, "%s/run/tux-burnerd.sock", root);
+    if (!stat(p, &sb)) { snprintf(how, n, "its service runs: its socket /run/tux-burnerd.sock is there"); return 2; }
+    if (process_named(root, "tux-burnerd") == 1) { snprintf(how, n, "its service runs: a process named tux-burnerd"); return 2; }
+    if (bc_unit_there(root, "tux-burnerd.service")) { snprintf(how, n, "its service tux-burnerd.service is installed"); return 1; }
+    if (bc_unit_there(root, "tux-burnerd.socket")) { snprintf(how, n, "its socket unit tux-burnerd.socket is installed"); return 1; }
+    snprintf(p, sizeof p, "%s/var/opt/tux-burner", root);
+    if (!lstat(p, &sb)) { snprintf(how, n, "it is installed in /var/opt/tux-burner"); return 3; }
+    return 0;
+}

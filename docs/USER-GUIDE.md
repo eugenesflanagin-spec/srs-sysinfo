@@ -3279,6 +3279,10 @@ one or on every one of them (the Fan box and the live strip):
 - **Expert pages** (new in 3.0, off until you turn them on in Options): **Power stages (VRM)** - detection only,
   with a large warning every time you open it -, **Exact clock floor / ceiling** and **Driver power details**. They
   only read (see *Expert pages* below).
+- **Programs that conflict with GPU tuning** (new in 3.0): when you unlock GPU tuning, SRS names the programs that
+  must not change the card at the same time (Tux Burner's service, CoreCtrl's helper, GreenWithEnvy) and, after I
+  ACCEPT, switches their services off with one administrator password; their files are kept (see *Programs that
+  conflict with GPU tuning* under step 1 below).
 
 **SRS's window never writes to a graphics card itself.** A change goes to SRS's small GPU service, which checks it
 again against every safety limit and only then writes it. An orange **MODIFIED FROM STOCK** bar tells you whenever
@@ -3350,6 +3354,39 @@ status`, `burner agree`, `burner apply`, `burner restore`, `burner plan`, `burne
    command line: `sysreport-search burner agree`.
 
    ![The agreement (Cancel is the default; Unlock stays grey until the box is ticked and I ACCEPT is typed)](images/burner-agreement.png)
+
+   **Programs that conflict with GPU tuning** (new in 3.0).
+
+   *In plain words:* a few other programs change graphics card settings too. Two such programs must never change
+   one card at the same time, so SRS's GPU service refuses every change while one of them runs. When you unlock
+   GPU tuning, SRS names them above the tick box and, once you type I ACCEPT, switches their services off for you.
+
+   - **Which ones:** Tux Burner's service `tux-burnerd` (SRS 3.0 replaces Tux Burner; found when its service runs,
+     or its unit file is installed and enabled), CoreCtrl's helper and, with an NVIDIA card, GreenWithEnvy (or
+     nvidia-settings). The dialog says "To tune your graphics card, SRS needs these programs switched off: ..." with
+     what each one is.
+   - **What happens after I ACCEPT:** the agreement is saved first. Then SRS runs **one** `pkexec systemctl disable
+     --now` with the services found (for Tux Burner `tux-burnerd.service`, and `tux-burnerd.socket` if it has one) -
+     the normal administrator password prompt - and says per service whether it is off. CoreCtrl and GreenWithEnvy
+     have no service SRS can switch off: quit them yourself. If the password is not given, the agreement stays
+     saved, and SRS says plainly that the programs still run and that changes stay refused until they are off.
+   - **Their files are kept.** Only `disable --now`: nothing is deleted, and Tux Burner's profiles stay where
+     *Import from Tux Burner...* reads them. To switch one on again: `sudo systemctl enable --now tux-burnerd.service`.
+   - **Switch them off...** - while such a service is still enabled or running, the Try a setting page shows an
+     orange line with this button. It does the same one step on its own, after a question (Cancel is the default).
+   - **LACT and CoolerControl are not switched off:** SRS works alongside them, and the dialog only names them
+     when they run. While LACT runs, SRS changes nothing on a card unless an administrator allows *Test anyway*
+     (**Limits and LACT...**); *Save for LACT...* hands your values to LACT as a profile. CoolerControl also drives
+     the case fans, so switching it off would stop them; SRS leaves a graphics card's fan to CoolerControl while
+     CoolerControl's settings can control it. The CoolerControl line gives the answer of SRS's GPU service (only it
+     can read CoolerControl's settings): "It does not control this card's fan" (it does not keep SRS off the fan), or "It
+     controls a graphics card's fan (device settings for amdgpu): SRS leaves that fan to CoolerControl" (see *SRS
+     and CoolerControl*).
+   - **On the command line:** `sysreport-search burner agree` shows the same text, and after I ACCEPT runs the same
+     one call (pkexec asks for the password in the terminal). An administrator's `srs-burnerd --setup
+     --accept-agreement=1` switches Tux Burner's service off too and prints one line per unit.
+
+   ![The agreement with a program that conflicts with GPU tuning (Tux Burner, made-up)](images/burner-agreement-conflicts.png)
 
 2. **Stage a change.** Each setting has a row: what it does in one line, a slider with its range printed at both
    ends, a number box, the value **now** and the **new** one (orange, with a star). Move a slider or type a number.
@@ -3497,7 +3534,7 @@ checks before it sends anything, so most refusals come before a request is even 
 | *The GPU service's changes are locked* (`no-agreement`) | The administrator has not accepted the agreement for the service: `pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1` (1 = the agreement's version) |
 | *Outside what the card's driver accepts* (`out-of-range`) | The value is outside the driver's own range for this card |
 | *Below SRS's undervolt floor* / *above SRS's clock ceiling* (`below-floor`, `above-ceiling`) | Moving a limit needs the administrator password and a strong warning: **Limits and LACT...** (below) |
-| *Another GPU tuning program is running* (`other-service`) | Tux Burner's service or CoreCtrl's helper; two programs must not change one card. For a fan change also CoolerControl (running, its window open, or set to start) when its settings control a graphics card's fan or cannot be read ("SRS could not read CoolerControl's settings ..."), or a fan program that holds an RDNA 3 card's fan at a fixed speed (hwmon `pwm1_enable` not automatic) |
+| *Another GPU tuning program is running* (`other-service`) | Tux Burner's service or CoreCtrl's helper; two programs must not change one card. Tux Burner: **Switch them off...** on the Try a setting page (or `pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1`) switches its service off and keeps its files; CoreCtrl: quit it. For a fan change also CoolerControl (running, its window open, or set to start) when its settings control a graphics card's fan or cannot be read ("SRS could not read CoolerControl's settings ..."), or a fan program that holds an RDNA 3 card's fan at a fixed speed (hwmon `pwm1_enable` not automatic) |
 | *LACT controls this card's fan* (`lact-fan`) | LACT runs or is set to start: SRS never changes the fan then, also not with *Test anyway*. Change the fan in LACT, or see *If LACT or CoolerControl own the fan* below |
 | *SRS does not set this fan curve / zero RPM* (`fan-unsafe`) | It breaks one of SRS's fan rules (below), or zero RPM would be on with a stop temperature above 50 C or not known. Nothing was changed; the answer names the rule |
 | *The fan curve was not confirmed* (`not-confirmed`) | The typed full-speed temperature does not match the curve. Type the temperature where the curve reaches 100 % |
@@ -3603,7 +3640,10 @@ checks and writes. That way every safety limit lives in one place that no other 
    agreement**. The service now reads; its **changes stay locked**.
 3. Only if you want SRS to be able to change settings: read the agreement (`/usr/lib/srs/srs-burnerd
    --agreement`), then accept it: `pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1`. Until you do this the service
-   only reads.
+   only reads. (3.0) When Tux Burner's service (`tux-burnerd.service`, and its `tux-burnerd.socket` if it has one) is
+   enabled or running, this also switches it off (`systemctl disable --now`) and prints one line per unit, for example
+   "Tux Burner's GPU service was switched off (systemctl disable --now tux-burnerd.service): SRS 3.0 replaces it.
+   Tux Burner's files are kept." Without `--accept-agreement` it only says so. Nothing of Tux Burner's is deleted.
 4. Press **Refresh** on the SRS Burner (GPU Tuning) tab: the **GPU Service** line says *running (changes allowed, inside its
    limits)* or *running (changes locked: ...)*, and **Limits** shows the floor and ceiling.
 
@@ -3752,7 +3792,9 @@ changes locked, the service is from another SRS version and needs a restart, ...
 
 *Tux Burner.* SRS 2.6 and 2.7 asked Tux Burner's service here. SRS 3.0 brings its own instead (SRS Burner
 replaces Tux Burner), so the page no longer asks Tux Burner at all. If Tux Burner's service is still
-running, `srs-burnerd --setup` mentions it and the service refuses every change until it is stopped.
+enabled or running, the agreement step switches it off once you type I ACCEPT (see *Programs that conflict with GPU
+tuning* above; also **Switch them off...** on the page and `srs-burnerd --setup --accept-agreement=1`); until then the
+service refuses every change. Tux Burner's files and profiles are kept, so *Import from Tux Burner...* still reads them.
 
 **Find a safe undervolt** (new in 3.0).
 
@@ -3861,7 +3903,8 @@ the floor with **Limits and LACT...** on *Try a setting* (or `pkexec /usr/lib/sr
 voltage-floor=MV`), with a strong warning first. Find a safe overclock says the same about SRS's clock ceiling.
 
 *A partial suggestion.* After **Stop** or the temperature limit, the result may show a **partial suggestion**: the
-deepest value that passed plus the 20 mV margin (never deeper than −110 mV), labelled *partial - not checked by the
+deepest value that passed plus the 20 mV margin (never deeper than −110 mV, or than the floor when the administrator
+moved it deeper), labelled *partial - not checked by the
 final check*. That is so also when you press Stop after the steps - in the wait after a failure or during the final
 check - before the final check has passed, and when the GPU service ended the search's session (or stopped
 running: then there is none at all) before the final check could pass. It is not the search's suggestion: the search did not finish, so no value was proven to be the
@@ -5093,14 +5136,14 @@ not planned: on RDNA 4 cards, the RX 9000 series, the driver takes no fixed spee
 
 **Glossary for this page:** *agreement*, *autostart entry*, *badge (modified from stock)*, *bandwidth (video memory)*,
 *bandwidth probe*, *CAP_SYS_ADMIN*, *ceiling*, *checked / not checked*, *checked with*, *clock lock*, *closing check*,
-*CoolerControl*, *curve shaped by another program*, *drop-in*, *EDC*,
+*conflicting GPU tuning program*, *CoolerControl*, *curve shaped by another program*, *drop-in*, *EDC*,
 *factory power limit*, *fan curve*, *fan rules*, *fan-staged*, *final check*, *Find best VRAM speed*, *floor*,
-*full-speed temperature*, *hotspot temperature*, *how it was*, *kernel-log-gap*, *LACT fingerprint*, *LACT gate*, *launch options*,
-*limited by*, *limits file*, *live strip*, *load-too-short*, *marker*, *memory clock*, *memory clock offset*, *memory error counters*,
+*full-speed temperature*, *hotspot temperature*, *how it was*, *I ACCEPT*, *kernel-log-gap*, *LACT fingerprint*, *LACT gate*, *launch options*,
+*limited by*, *Limits and LACT...*, *limits file*, *live strip*, *load-too-short*, *marker*, *memory clock*, *memory clock offset*, *memory error counters*,
 *memory-counters-unclear*, *minimum gain*, *no verdict*, *NVAPI*, *NVML*, *partial suggestion*, *pause at the suggested cap*, *P-state 0*, *probe
 copies*, *profile*, *quiet wait*, *rated limit*, *read-back*, *reset watch*, *run record / result record*, *safety
 margin*, *sample set*, *Save for LACT*, *search*, *speed drop*, *srs-burnerd*, *staged change*, *start values*,
-*start-up profile*, *step*, *step that never finished*, *suggested cap*, *suggested floor*, *tier*, *tuning session*,
+*start-up profile*, *step*, *step that never finished*, *suggested cap*, *suggested floor*, *Switch them off...*, *Test anyway (LACT)*, *tier*, *tuning session*,
 *typed confirmation*, *unclean shutdown*, *untested (NVIDIA)*, *voltage / clock curve*, *VRAM pattern*, *vram-incomplete*, *work per watt*, *write order*, *zero
 RPM*; for the expert pages also *debugfs*, *expert GPU pages*, *firmware block (SMU)*, *firmware file date*, *I2C / SMBus*,
 *kicker firmware*, *patched kernel*, *power-management firmware (PMFW)*, *regulator controller*, *VRM* - see the

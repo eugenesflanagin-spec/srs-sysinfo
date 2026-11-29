@@ -168,5 +168,13 @@ typedef struct {
 /* every fan file, read through the card's held-open folder (no link followed); a card that is not awake is not read
    (every file then counts as unreadable) */
 void bc_read_fan(const bc_dirs *d, bc_fan *f);
+/* 3.0, owner F4: a systemd unit file UNIT is there (under /etc, /run, /usr/lib or /lib systemd/system) or enabled (a link in
+   a *.wants folder). 1 = yes */
+int bc_unit_there(const char *root, const char *unit);
+/* 3.0, owner F4: Tux Burner is on this PC. 2 = its service runs (the socket /run/tux-burnerd.sock, or a process named
+   tux-burnerd), 1 = its service (or socket) unit is installed, 3 = only its folder /var/opt/tux-burner is there (no service
+   of it set up), 0 = none of these; how says which, in plain words. It only looks (lstat / stat): nothing of Tux Burner's is
+   opened, changed or removed */
+int bc_tux_burner_found(const char *root, char *how, size_t n);
 
 #endif
