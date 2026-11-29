@@ -32,6 +32,13 @@ echo "== srs-root.sh parses"
 bash -n "$SCRIPT" 2>"${TMPDIR:-/tmp}/srs-root-n.$$" && ok "bash -n srs-root.sh" || bad "bash -n: $(cat "${TMPDIR:-/tmp}/srs-root-n.$$")"
 rm -f "${TMPDIR:-/tmp}/srs-root-n.$$"
 
+echo "== temporary files stay in the root-only collecting folder (RTM Gemini p4 G3)"
+# a bare mktemp puts the file in TMPDIR or /tmp, where the exit trap (rm -rf of the collecting folder) never removes it after HUP/INT/TERM
+grep -nE 'mktemp( *\)|$| -[a-z]+ *\))' "$SCRIPT" >/dev/null && bad "a mktemp without a template (lands in TMPDIR): $(grep -nE 'mktemp( *\)|$| -[a-z]+ *\))' "$SCRIPT" | head -1)" ||
+    ok "every mktemp names its folder"
+grep -q 'tmp=$(mktemp "$new/smn.XXXXXX")' "$SCRIPT" && ok "the SMN request file is made in \$new (removed by the exit trap)" || bad "the SMN request file is not made in \$new"
+awk '/^new=\$\(mktemp -d/ { n = NR } /mktemp "\$new\/smn/ { s = NR } END { exit !(n && s > n) }' "$SCRIPT" && ok "... and only after \$new is made" || bad "the SMN request file is made before \$new exists"
+
 echo "== the two patterns, taken from srs-root.sh"
 MRE=$(sed -n 's/^ *\[\[ \$m =~ \(.*\) \]\] || { echo "srs-root: not an ACPI method path.*/\1/p' "$SCRIPT")
 ARE=$(sed -n 's/^ *\[\[ \$a =~ \(.*\) \]\] || { echo "srs-root: argument not allowed.*/\1/p' "$SCRIPT")

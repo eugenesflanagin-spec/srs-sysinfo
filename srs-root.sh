@@ -237,7 +237,7 @@ rm -f umc.txt
 if [ "$vend" = AuthenticAMD ] && { { [ "${fam:-0}" = 25 ] && [ "${mod:-0}" -ge 96 ] && [ "${mod:-0}" -le 127 ]; } ||
                                    { [ "${fam:-0}" = 26 ] && [ "${mod:-0}" -ge 64 ] && [ "${mod:-0}" -le 79 ]; }; }; then
   if [ -w "$SMN" ]; then
-    tmp=$(mktemp)
+    tmp=$(mktemp "$new/smn.XXXXXX")   # in the root-only collecting folder, so the exit trap removes it (RTM Gemini p4 G3)
     smn_rd() {   # one address -> 8 hex digits; the 4-byte request goes out in one write() through dd
       local a=$1
       printf "\\x$(printf %02x $((a & 255)))\\x$(printf %02x $(((a >> 8) & 255)))\\x$(printf %02x $(((a >> 16) & 255)))\\x$(printf %02x $(((a >> 24) & 255)))" > "$tmp"
