@@ -204,7 +204,7 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
       the window's check before sending and the profile checks say the same as the service (the rule lives in the
       planner). A successful answer lists the other values
       the commit sent along (`also_committed`, and in its note); `burner plan` shows them. The OverDrive fan
-      settings belong to the same table and are committed too (they are checked since the follow-ups below).
+      settings belong to the same table and are committed too (they are checked too, below).
     - **A refused memory clock can stay in the driver.** amdgpu assigns a highest memory clock before it refuses one
       below the lowest (the developer's card: lowest and highest both 1375 MHz), so a refused `m 1 N` changed the staged
       table while the answer said nothing was staged. The planner now reads the lowest memory clock (`OD_MCLK` `0:`)
@@ -229,7 +229,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   - **The fan settings, a refused power limit and the unit:**
     - **The fan settings go along with every commit.** amdgpu's `c` also sends the card's OverDrive fan settings
       (`gpu_od/fan_ctrl`: fan curve, acoustic limits, minimum fan speed, target temperature, zero RPM), which SRS
-      never read. SRS still never sets them, but the service now reads them at the start of a change and again right
+      never read. This write path never sets them (only the fan requests do, see *The fan* below); the service reads
+      them at the start of a change and again right
       before every commit (afresh after `r`, which commits the factory ones); if one changed in between - another
       program staged a fan value - or cannot be read, nothing is committed (`foreign-value`, each file named with its
       old and new value) and SRS's own lines are staged back. A fan value staged before the change started cannot be
@@ -364,7 +365,7 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     user's was changed).
 - **A crashed window puts the card back by itself: tuning sessions, automatic return and the reset watch
   (3.0).** If SRS's window dies in the middle of tuning - a crash, a freeze, a kill - the card no longer stays on
-  the last value it tried. SRS's GPU service notices, waits until the card is quiet, and puts back what the driver's
+  the last value it tried. SRS's GPU service notices, waits until no GPU reset has been reported for 15 s, and puts back what the driver's
   table showed when the window began changing it - or, when its own checks would refuse that, says so before the
   first change and asks you to type NO RETURN.
   - **The tuning session.** Before the window's first change, the window opens a *tuning session* with
@@ -1016,8 +1017,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   - Tested on a made-up RX 9070 XT only (fan files as the driver shows them, a made-up LACT and CoolerControl, every
     write recorded; the launch line run by a shell); no real card's fan has been changed by SRS, and a real Steam was
     not tried. Other cards (RDNA 3 too) may have bugs - please report them. A curve LACT set that is outside SRS's
-    fan rules marks the card `fan-staged` at every start of the service; while LACT runs only *Go back to factory
-    settings* clears it then.
+    fan rules marks the card `fan-staged` at every start of the service; while LACT controls the fan, SRS does not
+    change it (see *Go back to factory settings* above).
 - **NVIDIA cards (3.0) - UNTESTED: no NVIDIA card was ever used to build or test this; please report what you see.**
   SRS's GPU service `srs-burnerd` now also changes an NVIDIA card, through NVIDIA's own management library (NVML,
   `libnvidia-ml.so.1`), with the same agreement, the same per-change warnings and the same ways back as for AMD
@@ -1395,7 +1396,7 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     still watched once it answers; a sensor that could be read and then fails 4 reads in a row (about 1 s) ends the run
     like the limit (exit 15), with the plain reason "a temperature sensor stopped answering (the GPU was not reported
     too hot)" - unless the GPU then reports a lost device, a hang, a runtime error or wrong values, which replace it as
-    the run's end (a GPU reset makes the sensors fail first). In 2.7 the run went on without a temperature watch.
+    the run's end (a GPU reset makes the sensors fail first). In 2.7 a sensor that stopped answering left the run going without a temperature watch.
   - **`gpu-burn --watch-kernel`:** the kernel-log line "Failed to initialize parser" (a program still using a GPU
     context that an earlier reset took away; amdgpu writes it at every try) is listed but does not count as a GPU
     reset: no exit 14 for it alone.
