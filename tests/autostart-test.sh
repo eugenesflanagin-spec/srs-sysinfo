@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # tests/autostart-test.sh - the Startup Apps page's core (perf_autostart.c): everything that starts at login is listed with
 # the reason it is hidden or will not start, and add / disable / enable / edit / remove / restore / undo / system overrides
-# change only the user's own files, atomically, keeping comments and translations, with one .srs-bak of a file the user had.
+# change only the user's own files, atomically, keeping comments and translations, with one .srs-bak of a file the user had
+# (3.0: in ~/.local/share/srs/autostart-originals; those of 2.7 and older move there from the autostart folder).
 #
 #   tests/autostart-test.sh [SYSREPORT-SEARCH]      (the argument is accepted for make test-bench and not used)
 #
@@ -29,6 +30,7 @@ printf 'fake-agent.service\n' > "$TMP/fake/enabled"
 A=$TMP/ash
 U=$XDG_CONFIG_HOME/autostart
 TR=$XDG_DATA_HOME/srs/autostart-removed   # 3.0: removed entries (2.7 and older: $U/.srs-trash)
+OR=$XDG_DATA_HOME/srs/autostart-originals   # 3.0: the originals kept once (2.7 and older: $U/NAME.desktop.srs-bak)
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
@@ -72,7 +74,7 @@ grep -qx 'Hidden=true' "$U/plain.desktop" && ok "  ... Hidden=true" || bad "  ..
 grep -qx 'X-SRS-Override=true' "$U/plain.desktop" && ok "  ... marked X-SRS-Override" || bad "  ... X-SRS-Override"
 grep -qx '# a comment that must survive' "$U/plain.desktop" && ok "  ... comment kept" || bad "  ... comment kept"
 grep -qx 'Name\[de\]=Einfache Systemanwendung' "$U/plain.desktop" && ok "  ... translation kept" || bad "  ... translation kept"
-[ ! -e "$U/plain.desktop.srs-bak" ] && ok "  ... no .srs-bak for a file SRS made" || bad "  ... unexpected .srs-bak"
+[ ! -e "$U/plain.desktop.srs-bak" ] && [ ! -e "$OR/plain.desktop.srs-bak" ] && ok "  ... no .srs-bak for a file SRS made" || bad "  ... unexpected .srs-bak"
 ls "$U"/*.tmp >/dev/null 2>&1 && bad "temporary file left behind" || ok "no temporary file left"
 has "$(row xdg:plain.desktop)" "on=0|starts=0" "re-read: off"
 "$A" enable xdg:plain.desktop || bad "enable plain"
@@ -86,10 +88,11 @@ has "$(row xdg:gnomeoff.desktop)" "on=1|starts=1" "re-read: gnomeoff on"
 echo "== the user's own copy of a system entry: changed in place, one .srs-bak"
 "$A" disable xdg:copied.desktop || bad "disable copied"
 grep -qx 'Hidden=true' "$U/copied.desktop" && ok "Hidden=true in the user's copy" || bad "Hidden=true in the user's copy"
-grep -qx 'Exec=true --users-copy' "$U/copied.desktop.srs-bak" && ok ".srs-bak keeps the original" || bad ".srs-bak keeps the original"
+grep -qx 'Exec=true --users-copy' "$OR/copied.desktop.srs-bak" && ok ".srs-bak keeps the original" || bad ".srs-bak keeps the original"
+[ ! -e "$U/copied.desktop.srs-bak" ] && ok "  ... in ~/.local/share/srs/autostart-originals (3.0), not in the autostart folder" || bad "  ... a .srs-bak in the autostart folder"
 "$A" enable xdg:copied.desktop || bad "enable copied"
 [ -f "$U/copied.desktop" ] && grep -qx 'Hidden=false' "$U/copied.desktop" && ok "the user's copy is never deleted, Hidden=false" || bad "user's copy kept"
-grep -qx 'Hidden=true' "$U/copied.desktop.srs-bak" && bad ".srs-bak overwritten" || ok ".srs-bak written once only"
+grep -qx 'Hidden=true' "$OR/copied.desktop.srs-bak" && bad ".srs-bak overwritten" || ok ".srs-bak written once only"
 
 echo "== add, edit, remove, restore, undo"
 K=$("$A" add 'Test Tool' 'true --tool %U' 4 1) || bad "add"
@@ -171,6 +174,41 @@ mkdir -p "$TMP/elsewhere" && ln -s "$TMP/elsewhere" "$OT" && printf '[Desktop En
 [ -L "$OT" ] && [ -f "$TMP/elsewhere/x.desktop" ] && [ ! -e "$TR/x.desktop" ] && ok "an old folder that is a symbolic link is not followed" || bad "migration: old folder as a link"
 rm -f "$OT"
 
+echo "== originals of SRS 2.7 and older (~/.config/autostart/NAME.desktop.srs-bak) move to the originals folder"
+# what 2.7 left beside the entries: an original of an entry SRS changed, one whose name the new folder already has, and a
+# symbolic link named like one (to a file outside: never followed or moved)
+printf '[Desktop Entry]\nType=Application\nName=Old Changed\nExec=true --changed-by-srs\n' >"$U/oldbak.desktop"
+printf '[Desktop Entry]\nType=Application\nName=Old Original\nExec=true --old-original\n' >"$U/oldbak.desktop.srs-bak"
+printf '[Desktop Entry]\nType=Application\nName=Both Changed\nExec=true --both-now\n' >"$U/both.desktop"
+printf '[Desktop Entry]\nType=Application\nName=Both Old\nExec=true --both-old\n' >"$U/both.desktop.srs-bak"
+printf '[Desktop Entry]\nType=Application\nName=Both New\nExec=true --both-new\n' >"$OR/both.desktop.srs-bak"
+printf 'outside original, never to be moved\n' >"$TMP/outside.bak"
+ln -s "$TMP/outside.bak" "$U/link.desktop.srs-bak"
+"$A" list >/dev/null
+[ -f "$OR/oldbak.desktop.srs-bak" ] && [ ! -e "$U/oldbak.desktop.srs-bak" ] && grep -qx 'Exec=true --old-original' "$OR/oldbak.desktop.srs-bak" \
+    && ok "listing the entries moves 2.7's original to the originals folder, name and text kept" || bad "originals migration: $(ls -A "$U" "$OR" | tr '\n' ' ')"
+grep -qx 'Exec=true --both-old' "$U/both.desktop.srs-bak" && grep -qx 'Exec=true --both-new' "$OR/both.desktop.srs-bak" && [ "$(ls "$OR" | grep -c '^both')" = 1 ] \
+    && ok "a name the originals folder already has: the old copy stays where it is, nothing replaced or renamed" || bad "originals migration: name taken"
+[ -L "$U/link.desktop.srs-bak" ] && [ ! -e "$OR/link.desktop.srs-bak" ] && [ "$(cat "$TMP/outside.bak")" = "outside original, never to be moved" ] \
+    && ok "a symbolic link stays where it is, its target untouched" || bad "originals migration: symbolic link"
+hasnt "$("$A" list)" "srs-bak" "no .srs-bak is listed as an entry"
+grep -q "original" <<<"$("$A" default-what xdg:oldbak.desktop)" && "$A" default xdg:oldbak.desktop && grep -qx 'Exec=true --old-original' "$U/oldbak.desktop" \
+    && [ -f "$OR/oldbak.desktop.srs-bak" ] && ok "Restore Default after the move: 2.7's original back, the copy kept" || bad "Restore Default after the move"
+"$A" undo >/dev/null && grep -qx 'Exec=true --changed-by-srs' "$U/oldbak.desktop" && ok "  ... and Undo takes it back" || bad "undo of Restore Default after the move"
+"$A" default xdg:both.desktop && grep -qx 'Exec=true --both-new' "$U/both.desktop" && ok "Restore Default with both copies: the originals folder's copy" || bad "Restore Default, both copies"
+# an autostart folder that is itself a symbolic link (a dotfiles manager): left alone, so 2.7's original stays beside the
+# entry - and is still found there, and counts as kept
+C2=$TMP/cfg2; mkdir -p "$C2" "$TMP/real-autostart" && ln -s "$TMP/real-autostart" "$C2/autostart"
+printf '[Desktop Entry]\nType=Application\nName=Linked Changed\nExec=true --linked-now\n' >"$TMP/real-autostart/linked.desktop"
+printf '[Desktop Entry]\nType=Application\nName=Linked Old\nExec=true --linked-old\n' >"$TMP/real-autostart/linked.desktop.srs-bak"
+XDG_CONFIG_HOME=$C2 "$A" list >/dev/null
+[ -f "$TMP/real-autostart/linked.desktop.srs-bak" ] && [ ! -e "$OR/linked.desktop.srs-bak" ] && ok "an autostart folder that is a symbolic link: its originals are not moved" || bad "linked folder: moved"
+XDG_CONFIG_HOME=$C2 "$A" default xdg:linked.desktop && grep -qx 'Exec=true --linked-old' "$TMP/real-autostart/linked.desktop" \
+    && ok "  ... Restore Default still finds the original beside the entry" || bad "Restore Default, old place"
+XDG_CONFIG_HOME=$C2 "$A" edit xdg:linked.desktop 'Linked Edited' 'true --linked-edited' 0 >/dev/null && [ ! -e "$OR/linked.desktop.srs-bak" ] \
+    && grep -qx 'Exec=true --linked-old' "$TMP/real-autostart/linked.desktop.srs-bak" && ok "  ... and it counts as kept: a later change makes no second copy" || bad "second copy made"
+rm -f "$U/link.desktop.srs-bak" "$U/both.desktop.srs-bak" "$U/both.desktop" "$U/oldbak.desktop" "$OR/oldbak.desktop.srs-bak"
+
 echo "== systemd user units and Plasma scripts"
 "$A" disable systemd:fake-agent.service || bad "disable unit"
 grep -q 'fake-systemctl.sh --user disable -- fake-agent.service' "$TMP/fake/log" && ok "systemctl --user disable called" || bad "systemctl disable"
@@ -194,10 +232,10 @@ grep -q "Remove SRS's copy" <<<"$("$A" default-what xdg:plain.desktop)" && ok "s
 "$A" default xdg:plain.desktop >/dev/null
 [ "$("$A" default-what xdg:plain.desktop)" = none ] && ok "plain system entry: nothing to restore" || bad "default-what none"
 "$A" edit xdg:mine.desktop 'Renamed Mine' 'true --mine' 3 || bad "edit mine"
-[ -f "$U/mine.desktop.srs-bak" ] && grep -qx 'Name=Renamed Mine' "$U/mine.desktop" && ok "user entry changed, .srs-bak kept" || bad "mine edit"
+[ -f "$OR/mine.desktop.srs-bak" ] && [ ! -e "$U/mine.desktop.srs-bak" ] && grep -qx 'Name=Renamed Mine' "$U/mine.desktop" && ok "user entry changed, .srs-bak kept (in the originals folder)" || bad "mine edit"
 grep -q "original" <<<"$("$A" default-what xdg:mine.desktop)" && ok "user entry with an original: Restore Default offered" || bad "default-what mine"
 "$A" default xdg:mine.desktop || bad "default mine"
-grep -qx 'Name=My Own App' "$U/mine.desktop" && [ -f "$U/mine.desktop.srs-bak" ] && ok "Restore Default: original back, .srs-bak kept" || bad "default mine result"
+grep -qx 'Name=My Own App' "$U/mine.desktop" && [ -f "$OR/mine.desktop.srs-bak" ] && ok "Restore Default: original back, .srs-bak kept" || bad "default mine result"
 "$A" default systemd:fake-agent.service || bad "default unit"
 grep -q 'fake-systemctl.sh --user preset -- fake-agent.service' "$TMP/fake/log" && ok "systemd unit: systemctl --user preset" || bad "preset"
 

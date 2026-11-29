@@ -9,7 +9,8 @@
  * Changes are per user only: nothing under /etc (or any system directory) is ever written, and
  * nothing needs root. Files are written atomically (temporary file, fsync, rename) with GKeyFile
  * keeping comments and translations; the first change to a file the user already had keeps a copy
- * "<name>.desktop.srs-bak" once. "Remove" moves a user entry to $XDG_DATA_HOME/srs/autostart-removed
+ * "<name>.desktop.srs-bak" once, in $XDG_DATA_HOME/srs/autostart-originals (3.0; up to 2.7 beside the entry, moved from there
+ * like the removed entries). "Remove" moves a user entry to $XDG_DATA_HOME/srs/autostart-removed
  * (restorable). Every change is recorded in $XDG_STATE_HOME/srs/autostart-undo.log so Undo works
  * across restarts.
  *
@@ -84,7 +85,8 @@ char *as_trash_name(const char *file);
 gboolean as_restore(const char *file, char **err);
 
 /* Restore Default: what it would do for this entry (NULL = nothing to restore): a system entry's user copy is removed,
-   a user entry gets its original back (<file>.srs-bak, or the old manager's startup-backup/<id>.orig), a systemd unit
+   a user entry gets its original back (autostart-originals/<file>.srs-bak, the same beside the entry when it could not be
+   moved, or the old manager's startup-backup/<id>.orig), a systemd unit
    gets systemctl --user preset. Undo-logged like every change. */
 const char *as_default_what(const as_entry *e);
 gboolean as_restore_default(const as_entry *e, char **err);

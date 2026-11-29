@@ -1482,7 +1482,7 @@ are hidden or turned off; the filter box narrows the list.
   folder is deleted). The first time such copies exist, a bar says how many.
 - **Restore Default** (asks first; Undo takes it back) - puts the selected entry back the way it was
   shipped: a system entry loses your per-user copy (SRS's or your own), your own entry gets its
-  original back (its `.srs-bak`, or the old Startup manager's saved original), and a systemd user
+  original back (its `.srs-bak` copy, or the old Startup manager's saved original), and a systemd user
   service is set the way its vendor preset says (`systemctl --user preset`). Greyed when the entry has
   no other default.
 - **Open File Location** (folder icon) and **Copy Command** (copy icon), the refresh button, and
@@ -1498,7 +1498,10 @@ desktop portals or accessibility asks: the next login may not start properly wit
 **How it changes files, safely:** a system entry is changed through a per-user copy marked
 `X-SRS-Override=true` (turning it back on deletes that copy if it changes nothing else); every file is
 written in full to a temporary file first and then put in place, keeping comments and translations;
-the first change to a file you already had keeps the original as `<name>.desktop.srs-bak`; systemd
+the first change to a file you already had keeps the original once, as `<name>.desktop.srs-bak` in
+`~/.local/share/srs/autostart-originals` (3.0; up to 2.7 it was kept beside the entry in `~/.config/autostart`, and SRS
+moves it the first time Startup Apps lists or changes the entries - plain files only, never one whose name is
+already there, nothing followed through a symbolic link); systemd
 user services use `systemctl --user enable` / `disable` (from the next login); Plasma scripts move to
 `env/disabled` (never deleted). After every action the list is read again and a bar says what really
 happened - or that it did not take.
@@ -5341,7 +5344,7 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 | `~/.config/autostart/*.desktop` with `X-SRS-Added` / `X-SRS-Override` | Startup entries you added in Startup Apps (or with the old Startup manager), and your per-user copies that turn a system entry off (same name as the system file) ([6.14.4](#6144-startup-apps)). |
 | `~/.config/srs/startup-backup/` | Only if you used SRS 2.2-2.4: what the old Startup manager moved out of the way or changed (`NAME.desktop.YYYYMMDD-HHMMSS`, `NAME.desktop.orig`). Startup Apps' **Restore Removed...** lists these and brings them back as copies; nothing there is deleted. |
 | `~/.local/share/srs/autostart-removed/` | Entries removed in **Startup Apps** ([6.14.4](#6144-startup-apps)); **Restore Removed...** brings them back. Up to 2.7 they were in `~/.config/autostart/.srs-trash/`; SRS 3.0 moves them here the first time Startup Apps lists or changes them, and removes the old folder when it is empty. |
-| `~/.config/autostart/<name>.desktop.srs-bak` | The original of an autostart file of yours, kept once the first time Startup Apps changed it. |
+| `~/.local/share/srs/autostart-originals/<name>.desktop.srs-bak` | The original of an autostart file of yours, kept once the first time Startup Apps changed it; **Restore Default** puts it back ([6.14.4](#6144-startup-apps)). Up to 2.7 it was `~/.config/autostart/<name>.desktop.srs-bak`; SRS 3.0 moves it here the first time Startup Apps lists or changes the entries (a copy that cannot be moved - its name is already taken here, or the autostart folder is a symbolic link - stays there and is still used). |
 | `~/.config/irremote/remotes.json`, `remotes.json.before-srs` | IR Blaster's codes, shared with the IR Remote app, and the one-time copy of that file from before SRS first changed it ([6.15](#615-ir-blaster)) (2.5). |
 | `~/.local/state/srs/autostart-undo.log` | Startup Apps' Undo history (the last 50 changes; it survives a restart). |
 | `~/.local/state/srs/burner-runs/` | **Find a safe undervolt**, **Find a safe overclock**, **Find best efficiency**, **Find best VRAM speed** (3.0, [9.23](#923-srs-burner-gpu-tuning)): each search's run record (`RUN.json`, every step), its event log (`RUN.jsonl`) and GPU Burnin's messages (`RUN.log`); while an overclock search waits at the suggested cap, `RUN.pause`, and the answer `RUN.answer` (a confirmation) or `RUN.decline` (a decline). Leftover pause and answer files are removed at the next search's start. `burner history` lists them. |

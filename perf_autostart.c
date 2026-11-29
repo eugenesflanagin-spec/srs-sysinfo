@@ -41,6 +41,18 @@ static char *user_dir(void) { return g_build_filename(g_get_user_config_dir(), "
  * where security scanners (an autostart check) took the files for suspicious autostart entries; migrate_trash() moves them */
 static char *trash_dir(void) { return g_build_filename(g_get_user_data_dir(), "srs", "autostart-removed", NULL); }
 static char *old_trash_dir(void) { return g_build_filename(g_get_user_config_dir(), "autostart", ".srs-trash", NULL); }
+/* the originals of the user's own entries, kept once before SRS first changed them (3.0, the assistant's call queued for the
+ * owner): $XDG_DATA_HOME/srs/autostart-originals/<name>.desktop.srs-bak, beside the removed entries. Up to 2.7 the copy sat next
+ * to the entry in ~/.config/autostart, where the same scanners could flag it; migrate_bak() moves them, original_of() still
+ * reads the old place for a copy that could not be moved */
+static char *bak_dir(void) { return g_build_filename(g_get_user_data_dir(), "srs", "autostart-originals", NULL); }
+static char *bak_path(const char *id)
+{
+    char *d = bak_dir(), *n = g_strdup_printf("%s.srs-bak", id), *p = g_build_filename(d, n, NULL);
+    g_free(d);
+    g_free(n);
+    return p;
+}
 static char *env_dir(void) { return g_build_filename(g_get_user_config_dir(), "plasma-workspace", "env", NULL); }
 static char *scripts_dir(void) { return g_build_filename(g_get_user_config_dir(), "autostart-scripts", NULL); }
 static char *state_file(const char *name) { return g_build_filename(g_get_user_state_dir(), "srs", name, NULL); }
@@ -287,23 +299,28 @@ out:
     return ok;
 }
 
-/* first change to a file the user already had (not one SRS wrote): keep <file>.srs-bak once */
+/* first change to a file the user already had (not one SRS wrote): keep its original once, as <name>.srs-bak in the
+   originals folder (an older copy beside the entry, of 2.7 or older, that could not be moved counts as kept) */
 static void backup_once(const char *path)
 {
-    char *bak = g_strdup_printf("%s.srs-bak", path), *data = NULL;
+    char *base = g_path_get_basename(path), *bak = bak_path(base), *old = g_strdup_printf("%s.srs-bak", path), *bd = bak_dir(), *data = NULL;
     gsize len;
     GKeyFile *kf;
-    if (!exists(path) || exists(bak)) { g_free(bak); return; }
+    if (!exists(path) || exists(bak) || exists(old)) goto out;
     kf = load_kf(path);
-    if (kf && (kbool(kf, "X-SRS-Added", FALSE) || kbool(kf, "X-SRS-Override", FALSE))) { g_key_file_free(kf); g_free(bak); return; }
+    if (kf && (kbool(kf, "X-SRS-Added", FALSE) || kbool(kf, "X-SRS-Override", FALSE))) { g_key_file_free(kf); goto out; }
     if (kf) g_key_file_free(kf);
-    if (g_file_get_contents(path, &data, &len, NULL)) {
+    if (g_mkdir_with_parents(bd, 0700) == 0 && g_file_get_contents(path, &data, &len, NULL)) {
         char *e = NULL;
         write_atomic(bak, data, len, &e);
         g_free(e);
     }
+out:
     g_free(data);
+    g_free(base);
     g_free(bak);
+    g_free(old);
+    g_free(bd);
 }
 
 /* ------------------------------------------------------------------ running programs (see perf_autostart.h) */
@@ -854,7 +871,9 @@ static gint by_name(gconstpointer a, gconstpointer b)
 
 as_list *as_load(void)
 {
-    as_list *l = g_new0(as_list, 1);
+    as_list *l;
+    migrate_trash();   /* (removed entries and originals of 2.7 and older out of ~/.config/autostart) */
+    l = g_new0(as_list, 1);
     const char *cd = getenv("XDG_CURRENT_DESKTOP");
     char **desk = g_strsplit(cd ? cd : "", ":", -1), *ed = env_dir(), *sd = scripts_dir();
     l->desktop = g_strdup(cd && *cd ? cd : "unknown desktop");
@@ -1086,6 +1105,7 @@ gboolean as_set_enabled(const as_entry *e, gboolean on, char **err) { return as_
 
 /* move one regular file NAME from the folder ofd to the folder nfd under the same name (or NAME-N.desktop when that is
  * taken); never follows a symbolic link. Returns the new name or NULL (the file then stays where it is). */
+static int move_at(int ofd, const char *name, int nfd, const char *to);
 static char *move_one(int ofd, int nfd, const char *name)
 {
     struct stat st;
@@ -1098,7 +1118,15 @@ static char *move_one(int ofd, int nfd, const char *name)
         to = g_strdup_printf("%s-%d%s", base, n, g_str_has_suffix(name, ".desktop") ? ".desktop" : "");
         g_free(base);
     }
-    if (renameat(ofd, name, nfd, to) == 0) return to;
+    if (!move_at(ofd, name, nfd, to)) return to;
+    g_free(to);
+    return NULL;
+}
+
+/* move the regular file NAME of the folder ofd to TO in the folder nfd (never over a file there): 0 = moved */
+static int move_at(int ofd, const char *name, int nfd, const char *to)
+{
+    if (renameat(ofd, name, nfd, to) == 0) return 0;
     if (errno == EXDEV) {   /* another file system: copy (no link followed, never over a file), then remove the old one */
         int in = openat(ofd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC), out = -1, good = 0;
         if (in >= 0) out = openat(nfd, to, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
@@ -1120,11 +1148,10 @@ static char *move_one(int ofd, int nfd, const char *name)
             if (!good) unlinkat(nfd, to, 0);
         }
         if (in >= 0) close(in);
-        if (good && unlinkat(ofd, name, 0) == 0) return to;
+        if (good && unlinkat(ofd, name, 0) == 0) return 0;
         if (good) unlinkat(nfd, to, 0);   /* the old one could not be removed: keep it there, not two copies */
     }
-    g_free(to);
-    return NULL;
+    return -1;
 }
 
 /* the undo log names trash files by path: point the moved ones at their new place, so Undo still finds them */
@@ -1170,6 +1197,37 @@ out:
 /* before every use of the removed entries (a quick open that fails when there is no old folder): move the removed entries of SRS 2.7 and older from
  * ~/.config/autostart/.srs-trash to the new folder, keeping their names; the old folder is removed only when it is empty
  * (anything that is not a plain file, a symbolic link for example, stays and is never followed) */
+/* the originals SRS 2.7 and older kept beside the entries (~/.config/autostart/<name>.desktop.srs-bak): moved to the
+ * originals folder under the same name. Plain files only (a symbolic link is never followed and stays); a name already
+ * there is never renamed or overwritten (the name is how Restore Default finds it): that copy stays where it is, and
+ * original_of() still reads it there. An autostart folder that is itself a symbolic link is left alone the same way */
+static void migrate_bak(void)
+{
+    char *ud = user_dir(), *bd = NULL;
+    int ufd = open(ud, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC), bfd = -1, any = 0;
+    DIR *d;
+    struct dirent *de;
+    if (ufd < 0) goto out;
+    if (!(d = fdopendir(ufd))) { close(ufd); goto out; }
+    while ((de = readdir(d))) {
+        struct stat st;
+        size_t l = strlen(de->d_name);
+        if (de->d_name[0] == '.' || l <= 8 || strcmp(de->d_name + l - 8, ".srs-bak")) continue;
+        if (fstatat(dirfd(d), de->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode)) continue;
+        if (bfd < 0) {
+            bd = bak_dir();
+            if (g_mkdir_with_parents(bd, 0700) != 0 || (bfd = open(bd, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) < 0) break;
+        }
+        if (fstatat(bfd, de->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT) continue;   /* taken: left where it is */
+        if (!move_at(dirfd(d), de->d_name, bfd, de->d_name)) any = 1;
+    }
+    closedir(d);   /* closes ufd */
+    if (bfd >= 0) { if (any) fsync(bfd); close(bfd); }
+out:
+    g_free(ud);
+    g_free(bd);
+}
+
 static void migrate_trash(void)
 {
     char *od = old_trash_dir(), *nd = trash_dir();
@@ -1177,6 +1235,7 @@ static void migrate_trash(void)
     DIR *d;
     struct dirent *de;
     GHashTable *moved;
+    migrate_bak();   /* (3.0: the originals kept beside the entries move on the same occasions) */
     if (ofd < 0) goto out;   /* none (the usual case), or a symbolic link: left alone */
     if (g_mkdir_with_parents(nd, 0700) != 0 || (nfd = open(nd, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) < 0) { close(ofd); goto out; }
     if (!(d = fdopendir(ofd))) { close(ofd); close(nfd); goto out; }
@@ -1362,10 +1421,14 @@ out:
 
 /* ------------------------------------------------------------------ Restore Default */
 
-/* the original of a user entry: <file>.srs-bak (this page) or the old 2.2 manager's startup-backup/<id>.orig */
+/* the original of a user entry: <name>.srs-bak in the originals folder (this page, 3.0), the same beside the entry (2.7 and
+   older, when it could not be moved) or the old 2.2 manager's startup-backup/<id>.orig */
 static char *original_of(const as_entry *e)
 {
-    char *p = g_strdup_printf("%s.srs-bak", e->path ? e->path : "");
+    char *p = bak_path(e->id ? e->id : "");
+    if (e->id && exists(p)) return p;
+    g_free(p);
+    p = g_strdup_printf("%s.srs-bak", e->path ? e->path : "");
     if (e->path && exists(p)) return p;
     g_free(p);
     p = g_build_filename(g_get_user_config_dir(), "srs", "startup-backup", NULL);
