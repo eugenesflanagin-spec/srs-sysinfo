@@ -77,13 +77,18 @@ $(DIST)/linux-aarch64/sysreport-search: $(CORE) plat_posix.c $(SECS) $(HDRS) $(S
 	@mkdir -p $(@D)
 	$(CCA64) $(BASE) $(LINUX) -s -o $@ $(CORE) plat_posix.c $(SECS) -lm -ldl
 
-$(DIST)/win/srs64.res.o: srs.rc srs.ico srs.manifest
-	@mkdir -p $(@D)
-	$(WINDRES64) srs.rc -O coff -o $@
+# the Windows images' version resource follows SRS_VERSION in srs.h (major, minor, patch as numbers; srs.rc makes the text)
+SRS_VER  := $(shell sed -n 's/^\#define SRS_VERSION "\([0-9.]*\)".*/\1/p' srs.h)
+RCVER    := $(subst ., ,$(SRS_VER))
+RCDEFS   := -DSRS_RC_MAJ=$(word 1,$(RCVER)) -DSRS_RC_MIN=$(word 2,$(RCVER)) -DSRS_RC_PAT=$(word 3,$(RCVER))
 
-$(DIST)/win/srs32.res.o: srs.rc srs.ico srs.manifest
+$(DIST)/win/srs64.res.o: srs.rc srs.h srs.ico srs.manifest
 	@mkdir -p $(@D)
-	$(WINDRES32) srs.rc -O coff -o $@
+	$(WINDRES64) $(RCDEFS) srs.rc -O coff -o $@
+
+$(DIST)/win/srs32.res.o: srs.rc srs.h srs.ico srs.manifest
+	@mkdir -p $(@D)
+	$(WINDRES32) $(RCDEFS) srs.rc -O coff -o $@
 
 $(DIST)/win/SRS64X.exe: $(WINSRC) $(HDRS) $(DIST)/win/srs64.res.o
 	$(MINGW64) $(BASE) -DSRS_NO_MAIN -o $@ $(WINSRC) $(DIST)/win/srs64.res.o $(PE64) $(WINLIBS)
