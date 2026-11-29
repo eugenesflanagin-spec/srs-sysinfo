@@ -454,7 +454,7 @@ static void s_siv_setup(srs_out *o)
         { "Start In Tray", "0", "Start hidden in the tray" },
         { "Theme", "Light", "Light / Dark / System (follow the desktop)" },
         { "Update Interval", "0", "Live panel refresh in ms (0 = each panel's own rate, -1 = paused)" },
-        { "Redact Reports", "0", "Mask serials, UUIDs, MACs and the host name in saved reports" },
+        { "Redact Reports", "1", "Mask serials, UUIDs, MACs and the host name in saved reports and copied text" },
     };
     static const int tabs[] = { 30, 180, 340 };
     char v[512];

@@ -33,10 +33,10 @@ static const char *HELP =
 #ifdef SRS_HAVE_SECTIONS
     "\n"
     "System information items (SIV syntax; quote the argument in zsh/fish, [..] is a glob):\n"
-    "  -save[=[item][item:arg]...][=FILE|STDOUT] [--redact]\n"
+    "  -save[=[item][item:arg]...][=FILE|STDOUT] [--no-redact | --redact]\n"
     "        render items as text (no items = SIV's default set, [all] = every item)\n"
-    "        --redact masks serial numbers, UUIDs, MAC addresses (vendor prefix kept),\n"
-    "        boot/machine IDs and the host name, for reports you share\n"
+    "        identifiers are masked by default (serial numbers, UUIDs, MAC addresses with the\n"
+    "        vendor prefix kept, boot/machine IDs, the host name); --no-redact keeps them\n"
     "  --list\n"
     "        every item: id, category, bucket (linux/absent/windows-only), group, title\n"
     "  guide [ITEM] [--print]\n"
@@ -5384,16 +5384,21 @@ int srs_cli_main(int argc, char **argv)
 {
     opts o;
     const char *cmd;
+    int redact_opt = -1;   /* -1 = neither --redact nor --no-redact given */
     memset(&o, 0, sizeof o);
     o.max = 20;
     o.color = "auto";
     o.mode = "tree";
-    {   /* --redact may appear anywhere (SIV-style "-save=..." is a single argument) */
+    {   /* --redact / --no-redact may appear anywhere (SIV-style "-save=..." is a single argument). 3.0 (owner): a saved
+           report is redacted unless --no-redact is given; --redact also masks the other commands' section output */
         int i, j;
         for (i = j = 1; i < argc; i++) {
-            if (!strcmp(argv[i], "--redact")) {
+            if (!strcmp(argv[i], "--redact") || !strcmp(argv[i], "--no-redact")) {
+                int want = argv[i][2] == 'r';
+                if (redact_opt >= 0 && redact_opt != want) return usage_error("--redact and --no-redact do not go together");
+                redact_opt = want;
 #ifdef SRS_HAVE_SECTIONS
-                srs_redact = 1;
+                srs_redact = want;
 #endif
                 continue;
             }
@@ -5417,6 +5422,7 @@ int srs_cli_main(int argc, char **argv)
         } else if (*a) {
             file = a;
         }
+        srs_redact = redact_opt != 0;   /* 3.0 (owner): redacted by default; --no-redact keeps the identifiers */
         return srs_save(items, file);
     }
 #ifdef __linux__

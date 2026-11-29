@@ -5019,7 +5019,7 @@ saved in `~/.config/srs/SRSDEF.ini` and apply at once to every open window.
 | **Start hidden in tray** | Start with no window, just the tray icon. | off |
 | **Start with the desktop (autostart)** | Writes `~/.config/autostart/srs-gui.desktop`, which runs `srs-gui --gui-tray` at login. Untick to remove it. | off |
 | **Refresh root data at boot** | See [5.3](#53-refresh-root-data-at-boot). | off |
-| **Redact identifiers in saved reports and copied text** | Save Report / Save All Items, the **Copy** button and right-click **Copy** / Ctrl+C mask serial numbers, UUIDs, MAC addresses (vendor half kept), boot / machine IDs and the host name - see [17](#17-privacy-before-you-share-a-report). The panels still show everything. | off |
+| **Redact identifiers in saved reports and copied text** | Save Report / Save All Items, the **Copy** button and right-click **Copy** / Ctrl+C mask serial numbers, UUIDs, MAC addresses (vendor half kept), boot / machine IDs and the host name - see [17](#17-privacy-before-you-share-a-report). The panels still show everything. On by default since 3.0 (also when an older SRS saved your settings with it off); untick it to save or copy everything. | on |
 | **Start in classic view** | Start SRS in the SIV-style main window instead of the window with the sidebar ([6.6](#66-classic-view-the-siv-style-windows)). | off |
 | **Sortable tables in the main window** | Click a column heading to sort a table ([6.8](#68-sortable-tables)). Off: tables are plain text as in 2.0. | on |
 | **Tab bar** | **One row that scrolls**, **Wrapped rows** or **Side list** ([6.7](#67-arranging-the-tabs-and-lineups)). Main window only, like the next five. | One row |
@@ -5208,9 +5208,10 @@ In the classic view:
 ### 13.1 Save Report and Save All Items (SIV-format text)
 
 - **Menu -> Save Report...** (or **Ctrl+S**) saves SIV's default set of items as text.
-  Default file name: `srs-<hostname>.txt` (`srs-report.txt` when **Options -> Redact identifiers in
-  saved reports** is on).
-- **Menu -> Save All Items...** saves every one of the 560 items. Default name: `srs-<hostname>-all.txt`.
+  Default file name: `srs-report.txt` while **Options -> Redact identifiers in saved reports** is on
+  (the default since 3.0), `srs-<hostname>.txt` when you untick it.
+- **Menu -> Save All Items...** saves every one of the 560 items. Default name: `srs-report-all.txt`
+  (`srs-<hostname>-all.txt` with Redact off).
   On the author's PC this is about 52,000 lines and takes about 12 seconds.
 
 The same from the command line ([CLI-REFERENCE.md](CLI-REFERENCE.md)):
@@ -5220,11 +5221,15 @@ sysreport-search -save                         # default items to the screen
 sysreport-search -save=report.txt              # ... to a file
 sysreport-search '-save=[cpuid][sensors]'      # chosen items
 sysreport-search '-save=[all]=everything.txt'  # every item to a file
-sysreport-search '-save=[all]=share.txt' --redact   # every item, identifiers masked
+sysreport-search '-save=[all]=mine.txt' --no-redact   # every item, identifiers kept
 ```
 
-File layout: a header line with program, version, host, date and the item list, then each item
-starting with a line `[id]  [category]`:
+Saved reports are redacted by default (3.0): identifiers are masked as in
+[17](#17-privacy-before-you-share-a-report). `--no-redact` (or unticking **Options -> Redact**) keeps them.
+
+File layout: a header line with program, version, host, date and the item list (a redacted report has
+a second line that says what was removed and how to keep it), then each item starting with a line
+`[id]  [category]`:
 
 ```
 srs-gui - System Report Search V2.6.0 MYPC 2026-10-26 08:18:54  [[cache][sensors]]
@@ -5335,7 +5340,8 @@ hand is fine while SRS is closed.
 | `Colour Find Text` | 6 hex digits, e.g. `FFFF00` | Find highlight colour |
 | `Highlight Matches` | `1` / `0` | Find highlighting |
 | `Font Name` | text | Kept for SIV compatibility; not used for drawing |
-| `Redact Reports` | `1` / `0` | Options -> Redact identifiers in saved reports and copied text |
+| `Redact Reports` | `1` / `0` | Options -> Redact identifiers in saved reports and copied text (3.0: on by default) |
+| `Redact Reports Default` | `3` | Written by 3.0 and later: `Redact Reports` is your own choice. Without it (a file from an earlier SRS), Redact is switched on once |
 | `Classic View` | `1` / `0` | Options -> Start in classic view |
 | `Sortable Tables` | `1` / `0` | Options -> Sortable tables in the main window |
 | `All Items As Tabs` | `true` / `false` | Options -> Show every item as a tab |
@@ -5483,22 +5489,25 @@ publicly:
   Speculation Control; the classic Linux panel).
 - The **boot ID**, machine ID and your PC's host name.
 
-**Redact before you share.** Save the report with identifiers masked:
+**Redacted by default (3.0).** A saved report masks these identifiers unless you ask otherwise:
 
 ```
-sysreport-search '-save=[all]=for-forum.txt' --redact
+sysreport-search '-save=[all]=for-forum.txt'                 # identifiers masked (the default)
+sysreport-search '-save=[all]=my-own-copy.txt' --no-redact   # everything kept, for yourself
 ```
 
-or tick **Menu -> Options -> Redact identifiers in saved reports and copied text** and use **Save
-Report** / **Save All Items**. With the option on, the **Copy** button and right-click **Copy** (or
+In the window, **Menu -> Options -> Redact identifiers in saved reports and copied text** is on by
+default (also when an earlier SRS saved your settings with it off); untick it to save everything with
+**Save Report** / **Save All Items**. With the option on, the **Copy** button and right-click **Copy** (or
 Ctrl+C on a selection) mask the same things, so text you paste into a forum post is safe too. Serial numbers, UUIDs, WWNs, the GPU / Thunderbolt unique IDs, the boot and machine IDs and
 the host name become `XXXX` (same length, so columns stay aligned); MAC addresses keep their
 vendor half (`04:7c:16:XX:XX:XX`), which is useful for telling network chips apart. The report's
-first line ends with `(identifiers redacted)`. Published constants such as GPT partition-type GUIDs
+first line ends with `(identifiers redacted)`, and its second line says what was removed and how to keep
+it (`--no-redact`, or untick the option). Published constants such as GPT partition-type GUIDs
 are not masked.
 
 The **System CMOS** item (2.4) shows the CMOS RAM, which can hold the BIOS password check value: with
-Redact on, its bytes (and every hexdump line in copied text) become `XX`. The ACPI evaluation log
+Redact on (the default), its bytes (and every hexdump line in copied text) become `XX`. The ACPI evaluation log
 (`~/.cache/srs/root/acpi-calls.txt`) is not part of any report.
 
 The **Power & Cost** history (`~/.local/share/srs/power.db`) is not part of any report; it says when

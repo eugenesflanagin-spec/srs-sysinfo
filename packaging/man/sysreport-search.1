@@ -21,10 +21,12 @@ regular-expression search across a report's sections with highlighted matches.
 \fBdevices\fR [\fB\-\-bus\fR pci|usb|all]
 resolve every local PCI/USB device.
 .TP
-\fB\-save\fR[=[\fIitem\fR][\fIitem\fR:\fIarg\fR]...][=\fIFILE\fR|STDOUT] [\fB\-\-redact\fR]
+\fB\-save\fR[=[\fIitem\fR][\fIitem\fR:\fIarg\fR]...][=\fIFILE\fR|STDOUT] [\fB\-\-no\-redact\fR | \fB\-\-redact\fR]
 render report items as text (no items = the default set, [all] = every item).
-\fB\-\-redact\fR masks serial numbers, UUIDs, MAC addresses (vendor half kept),
-boot/machine IDs and the host name, for reports you share.
+Identifiers are masked by default (serial numbers, UUIDs, MAC addresses with the vendor half kept,
+boot/machine IDs and the host name), and the report's second line says so;
+\fB\-\-no\-redact\fR keeps them (the complete report, as before 3.0).
+\fB\-\-redact\fR still works; both at once are refused.
 Quote the argument in zsh or fish ([..] is a glob there).
 In a virtual machine or inside a Flatpak or Snap sandbox the report says so right under its first line; the item \fB[hypervisor]\fR names it and lists what is limited.
 .TP

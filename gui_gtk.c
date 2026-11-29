@@ -86,7 +86,11 @@ static char g_findcol[16] = "#FFFF00", g_ini[1100], g_host[256] = "localhost", g
 static int g_highlight = 1, g_hide_unused;
 /* SIV lives in the Icon Tray: tray options (SRSDEF.ini) */
 static int g_opt_tray = 1, g_opt_close_tray = 0, g_opt_min_tray = 1, g_opt_start_tray = 0;
-static int g_opt_redact = 0;   /* Options > Redact identifiers in saved reports */
+/* Options > Redact identifiers in saved reports and copied text. 3.0 (owner): on by default. Every SRSDEF.ini that an
+   earlier SRS wrote holds "Redact Reports=0" (all options are saved together), so the stored value only counts once
+   "Redact Reports Default" (written by 3.0 on) is in the file too: the new default reaches existing settings once */
+static int g_opt_redact = 1;
+#define REDACT_DEFAULT_MARK 3
 /* 2.7: Options > Text size (SRSDEF.ini "Text Size", percent): every text in SRS's windows, Ctrl + Plus / Minus / 0 */
 static const int g_text_steps[] = { 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300 };
 #define TEXT_NSTEPS ((int)(sizeof g_text_steps / sizeof g_text_steps[0]))
@@ -967,6 +971,12 @@ static void settings_load(void)
                 int v = g_key_file_get_integer(kf, "SRSDEF", keys[k], &e2);
                 if (!e2) *vars[k] = v; else g_error_free(e2);
             }
+            {   /* an SRSDEF.ini from before 3.0: its "Redact Reports=0" was never a choice for 3.0's default */
+                GError *e2 = NULL;
+                int m = g_key_file_get_integer(kf, "SRSDEF", "Redact Reports Default", &e2);
+                if (e2 || m < REDACT_DEFAULT_MARK) g_opt_redact = 1;
+                if (e2) g_error_free(e2);
+            }
         }
         g_free(c);
         g_free(gc);
@@ -1010,6 +1020,7 @@ static void settings_save(void)
     g_key_file_set_integer(kf, "SRSDEF", "Minimize To Tray", g_opt_min_tray);
     g_key_file_set_integer(kf, "SRSDEF", "Start In Tray", g_opt_start_tray);
     g_key_file_set_integer(kf, "SRSDEF", "Redact Reports", g_opt_redact);
+    g_key_file_set_integer(kf, "SRSDEF", "Redact Reports Default", REDACT_DEFAULT_MARK);
     g_key_file_set_integer(kf, "SRSDEF", "Read DIMM PMIC", g_opt_pmic);
     g_key_file_set_integer(kf, "SRSDEF", "Accepted ACPI Evaluation", g_acpi_ok);
     g_key_file_set_integer(kf, "SRSDEF", "Read EC", g_opt_ec);
@@ -8672,6 +8683,14 @@ int main(int argc, char **argv)
     if (argc > 1 && !strcmp(argv[1], "--tray")) { static char gt[] = "--gui-tray"; argv[1] = gt; }   /* srs-gui --tray = --gui-tray */
     if (argc > 1 && strncmp(argv[1], "--g", 3)) return srs_cli_main(argc, argv);   /* CLI mode, like SIV64X -save */
     if (argc > 1 && !strcmp(argv[1], "--gui-scan-empty")) return scan_empty_main();   /* child of the main window */
+    if (getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1") && getenv("SRS_TEST_SETTINGS_REDACT")) {
+        /* tests only (3.0, owner: reports redacted by default): the Redact option as SRSDEF.ini gives it, then the file
+           saved as any change of an option saves it; no window, no display needed */
+        settings_load();
+        printf("SRS-TEST: redact reports = %d\n", g_opt_redact);
+        settings_save();
+        return 0;
+    }
     gethostname(g_host, sizeof g_host);
     /* GTK_THEME (e.g. adw-gtk3-dark) would override the in-app theme choice: remember it for
        "Follow desktop", then let the Theme option drive Adwaita light / dark for this process */

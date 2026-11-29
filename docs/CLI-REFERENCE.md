@@ -39,8 +39,8 @@ So `srs-gui -save` and `sysreport-search -save` do the same thing.
 sysreport-search -h | --help
 sysreport-search --version
 sysreport-search --list
-sysreport-search -save[=FILE] [--redact]
-sysreport-search '-save=[item][item]...[=FILE]' [--redact]
+sysreport-search -save[=FILE] [--no-redact | --redact]
+sysreport-search '-save=[item][item]...[=FILE]' [--no-redact | --redact]
 sysreport-search guide [ITEM] [--print]
 sysreport-search id VVVV[:DDDD[:SSSS:ssss]][:RR] [--bus pci|usb] [--mode tree|scan|info]
 sysreport-search find PATTERN [--report DIR] [-i] [-F] [--max N] [--color auto|always|never]
@@ -120,10 +120,10 @@ SIV-style search for the native system report (srs-sysreport).
         resolve every local PCI/USB device
 
 System information items (SIV syntax; quote the argument in zsh/fish, [..] is a glob):
-  -save[=[item][item:arg]...][=FILE|STDOUT] [--redact]
+  -save[=[item][item:arg]...][=FILE|STDOUT] [--no-redact | --redact]
         render items as text (no items = SIV's default set, [all] = every item)
-        --redact masks serial numbers, UUIDs, MAC addresses (vendor prefix kept),
-        boot/machine IDs and the host name, for reports you share
+        identifiers are masked by default (serial numbers, UUIDs, MAC addresses with the
+        vendor prefix kept, boot/machine IDs, the host name); --no-redact keeps them
   --list
         every item: id, category, bucket (linux/absent/windows-only), group, title
   guide [ITEM] [--print]
@@ -349,14 +349,17 @@ What each item shows: [Section Reference](SECTIONS/README.md).
 - Some items take an argument after a colon, the same as the panel buttons:
   `[processor:4]` (CPU-4), `[cache:2]`, `[volumes:/]`, `[ntfs:/]`.
 - An unknown id prints `No such item` for that item (exit code still 0).
-- `--redact` (anywhere on the command line) masks identifiers for reports you share: serial
+- **Redacted by default (3.0).** A saved report masks identifiers, so it is safe to share as it is: serial
   numbers (board, system, chassis, DIMM, disk, NVMe, USB, monitor), UUIDs (file systems,
   partitions, the system UUID, the root file system in the kernel command line), MAC addresses
   (the vendor half is kept: `04:7c:16:XX:XX:XX`), WWNs, the GPU and Thunderbolt unique IDs, the
   boot and machine IDs, and the host name. Letters and digits become `X` and the length is kept, so
-  columns stay aligned; the header says `(identifiers redacted)`. Published constants such as
-  GPT partition-type GUIDs are left as they are. Without `--redact` the report is complete, as in SIV.
-  IP addresses and Wi-Fi network names are not masked.
+  columns stay aligned; the first line ends with `(identifiers redacted)` and the second line says
+  what was removed and how to keep it. Published constants such as GPT partition-type GUIDs are left
+  as they are. IP addresses and Wi-Fi network names are not masked.
+- `--no-redact` (anywhere on the command line) keeps every identifier: the report is complete, as
+  in SIV and as SRS saved it before 3.0. `--redact` still works (it is the default for `-save`; on
+  other commands that print items it masks them too). Both at once: exit 2, nothing saved.
 - Saving never starts the burner or a benchmark. Benchmark items print their last stored result.
 - Root-only values come from `~/.cache/srs/root` (run `srs-root` first). Run as root
   (`sudo sysreport-search -save`) it uses the invoking user's cache, or collects one first.
@@ -368,13 +371,15 @@ sysreport-search -save | less
 sysreport-search '-save=[cpuid][cache]=cpu.txt'
 srs-gui '-save=[sensors]'
 sysreport-search '-save=[all]=full-report.txt'
-sysreport-search '-save=[all]=for-forum.txt' --redact
+sysreport-search '-save=[all]=for-forum.txt'               # identifiers masked (the default)
+sysreport-search '-save=[all]=my-own-copy.txt' --no-redact   # everything, for yourself
 ```
 
 Output starts with a header and then each item:
 
 ```
-srs-gui - System Report Search V2.6.0 MYPC 2026-10-26 08:28:53  [[cpuid][cache]]
+srs-gui - System Report Search V3.0.0 XXXX 2026-10-26 08:28:53  [[cpuid][cache]]  (identifiers redacted)
+Identifiers removed for sharing: host name, serial numbers, MAC addresses (vendor half kept), UUIDs, boot and machine IDs. To keep them: add --no-redact to the -save command, or untick Menu > Options > Redact identifiers in the window.
 
 [cpuid]  [hardware]
 ...

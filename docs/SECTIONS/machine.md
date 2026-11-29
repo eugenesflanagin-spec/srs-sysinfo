@@ -1795,7 +1795,7 @@ direct hardware access), and decodes the standard bytes.
 - **Standard IBM AT bytes** - 0x0E diagnostic status, 0x0F shutdown status, 0x10 floppy drives,
   0x15-0x16 base memory, 0x17-0x18 extended memory (the AT field; it cannot show more than 64 MB),
   0x2E-0x2F checksum (and whether it matches), 0x32 century.
-- **CMOS RAM contents** - a hexdump with CMOS addresses. With **Redact Reports** on, the bytes are
+- **CMOS RAM contents** - a hexdump with CMOS addresses. With **Redact Reports** on (the default since 3.0), the bytes are
   masked as `XX` in reports and copied text, because CMOS can hold the BIOS password check value.
 - Notes: the bytes not listed belong to the BIOS maker and are not decoded; the clock registers are
   on [CMOS / RTC status](#cmos--rtc-status).

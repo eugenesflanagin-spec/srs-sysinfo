@@ -352,7 +352,7 @@ hasnt "$TMP/l6" "LACT is running and owns" "no LACT line when it is not running"
 rm -f "$R/etc/lact/config.yaml"
 
 echo "== the [gpu-tuning] item (what the tab shows)"
-"$BIN" '-save=[gpu-tuning]=STDOUT' >"$TMP/item" 2>&1
+"$BIN" '-save=[gpu-tuning]=STDOUT' --no-redact >"$TMP/item" 2>&1
 has "$TMP/item" "SRS Burner (GPU Tuning) - status" "the item renders"
 has "$TMP/item" "Made-Up Radeon RX Test" "with the AMD card"
 has "$TMP/item" "NVIDIA cards are tuned only through SRS's GPU service" "and every other card"
@@ -407,7 +407,7 @@ for tun in "" glibc.malloc.mmap_threshold=65536; do
     jsok "$TMP/nvonly.json" 'd["gpu"]["vendor"] == "nvidia" and d["service"]["state"] == "running" and d["service"]["serves_this_card"] is True' "and the JSON is whole: the NVIDIA card, listed by the service"
     SRS_TEST_SYSFS_ROOT=$NV env ${tun:+GLIBC_TUNABLES=$tun} "$BIN" gpu-tune status >"$TMP/nvonly.txt" 2>&1; rc=$?
     [ $rc = 0 ] && grep -Eq "GPU Service +srs-burnerd 2\.99\.0 running" "$TMP/nvonly.txt" && ok "the text form too" || bad "NVIDIA-only text: exit $rc"
-    SRS_TEST_SYSFS_ROOT=$NV env ${tun:+GLIBC_TUNABLES=$tun} "$BIN" '-save=[gpu-tuning]=STDOUT' >"$TMP/nvonly.item" 2>&1; rc=$?
+    SRS_TEST_SYSFS_ROOT=$NV env ${tun:+GLIBC_TUNABLES=$tun} "$BIN" '-save=[gpu-tuning]=STDOUT' --no-redact >"$TMP/nvonly.item" 2>&1; rc=$?
     [ $rc = 0 ] && grep -q "srs-burnerd 2.99.0 running" "$TMP/nvonly.item" && ok "the [gpu-tuning] item too" || bad "NVIDIA-only item: exit $rc"
 done
 # 3.0: hostile NVIDIA answers (the "nvidia" block and the curve): the reader keeps every number and text inside its fields

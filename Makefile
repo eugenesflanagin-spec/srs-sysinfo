@@ -403,6 +403,15 @@ check-licence:
 	python3 tools/check-licence-strings.py
 	python3 tools/check-licence-strings.py --self-test
 
+# saved system reports (3.0): redacted by default, --no-redact keeps the identifiers, the header says so, the window's
+# Options > Redact on by default also over an older SRSDEF.ini (tests/redact-test.sh: read-only items, a made-up CMOS
+# image, this PC's identifiers compared inside a throw-away folder and never printed), and the virtual machine / sandbox
+# notice of a saved report on made-up machines (tests/runenv-test.sh, RTM review L83). No GPU, no service, no load.
+test-reports: native
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/redact-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/runenv-test.sh $(NATIVE)/sysreport-search
+.PHONY: test-reports
+
 # the packaging scripts that can run here: the package removal hooks of SRS's GPU service (Arch install hook, Debian
 # prerm / postrm, RPM %preun), run as copies with every system path moved into a scratch folder and the service's TEST
 # build (RTM review M25), and the release workflow's first check (release-info.sh check: notes length, "unreleased"; M26)

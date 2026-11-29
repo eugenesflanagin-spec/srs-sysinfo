@@ -264,7 +264,7 @@ grep -q "GPU timestamps\|host clock" <<<"$out" && ok "result says how it was tim
 grep -qiE "$(printf 'clea%s-room|ai%sa' n d)" <<<"$out" && bad "forbidden wording in the result"
 [ -s "$HOME/.cache/srs/bench-gpu.txt" ] && ok "result file written" || bad "no bench-gpu.txt"
 grep -q $'\tgpu\t' "$HOME/.cache/srs/bench-history.tsv" 2>/dev/null && ok "history line added" || bad "no history line"
-grep -E "MYPC|$(hostname)" "$HOME/.cache/srs/bench-gpu.txt" >/dev/null 2>&1 && echo "  note  host name appears in the saved file (header line, redacted by -save --redact)"
+grep -E "MYPC|$(hostname)" "$HOME/.cache/srs/bench-gpu.txt" >/dev/null 2>&1 && echo "  note  host name appears in the saved file (header line; -save redacts it by default)"
 out=$("$H" benchstop 2>&1)
 grep -q '^RC|1|' <<<"$out" && grep -q "Stopped before the end" <<<"$out" && ok "Stop: return 1, result says stopped" || bad "benchstop: $(tail -3 <<<"$out")"
 

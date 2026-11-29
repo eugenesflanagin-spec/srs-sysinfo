@@ -26,7 +26,7 @@ echo "== known table 0x540104 ($NC cores here)"
 mk "$TMP/a" 0x540104 't[2]=140;t[3]=55.5;t[11]=61.2;t[271]=1.25;t[275]=1.2
 for i in range(8): t[301+i]=1.0+i/100; t[309+i]=40+i; t[317+i]=4.5+i/10
 t[317+7]=0.0'
-O=$(SRS_RSMU_DIR=$TMP/a timeout 60 "$BIN" '-save=[cpu-volts][amd-thm-0][cpu-speeds]=STDOUT' 2>&1)
+O=$(SRS_RSMU_DIR=$TMP/a timeout 60 "$BIN" '-save=[cpu-volts][amd-thm-0][cpu-speeds]=STDOUT' --no-redact 2>&1)
 if [ "$NC" -ge 1 ] && [ "$NC" -le 8 ]; then
     has "$O" "VCORE (SMU telemetry)       1.250 V" "VCORE from index 271"
     has "$O" "VID (voltage requested)     1.200 V" "VID from index 275"
@@ -41,16 +41,16 @@ else
 fi
 echo "== unknown version 0x540108, and values out of range"
 mk "$TMP/b" 0x540108 't[271]=1.25'
-O=$(SRS_RSMU_DIR=$TMP/b timeout 60 "$BIN" '-save=[cpu-volts]=STDOUT' 2>&1)
+O=$(SRS_RSMU_DIR=$TMP/b timeout 60 "$BIN" '-save=[cpu-volts]=STDOUT' --no-redact 2>&1)
 has "$O" "not known for PM table version 0x540108" "an unknown table version says so"
 hasnt "$O" "VCORE (SMU telemetry)" "and shows no SMU numbers"
 mk "$TMP/c" 0x540104 't[3]=-5;t[11]=900;t[271]=9'
-O=$(SRS_RSMU_DIR=$TMP/c timeout 60 "$BIN" '-save=[cpu-volts]=STDOUT' 2>&1)
+O=$(SRS_RSMU_DIR=$TMP/c timeout 60 "$BIN" '-save=[cpu-volts]=STDOUT' --no-redact 2>&1)
 if [ "$NC" -ge 1 ] && [ "$NC" -le 8 ]; then
     has "$O" "PM table values out of range" "a table whose values make no sense is refused"
 fi
 echo "== no ryzen_smu"
-O=$(SRS_RSMU_DIR=$TMP/none timeout 60 "$BIN" '-save=[cpu-volts]=STDOUT' 2>&1)
+O=$(SRS_RSMU_DIR=$TMP/none timeout 60 "$BIN" '-save=[cpu-volts]=STDOUT' --no-redact 2>&1)
 has "$O" "needs the ryzen_smu driver" "without the driver: says what is needed"
 srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
 [ $fail = 0 ] && echo "ALL OK" || echo "pm-cpu-test: FAILED"
