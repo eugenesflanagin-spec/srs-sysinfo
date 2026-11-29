@@ -44,19 +44,31 @@ static bw_item *next(bw_list *l)
     return it;
 }
 
+/* (3.0 RTM, owner F7) the words about LACT, ONE text for Try a setting's "Test anyway" and the search pages' "Test anyway
+   while LACT runs" (no copy drift): allowed = the administrator allows the test; search = the words of a search page (the
+   tick's name, one search, where Limits and LACT... is) */
+#define BW_LACT_TEST "LACT is running and controls this card. This is a test only: LACT puts its own values back at its next apply."
+void bw_lact_words(int allowed, int search, char *out, size_t n)
+{
+    if (allowed && search)
+        snprintf(out, n, BW_LACT_TEST " Tick \"Test anyway while LACT runs\" to start the search with it. It counts for this one "
+                 "search and is never remembered.");
+    else if (allowed)
+        snprintf(out, n, BW_LACT_TEST " Tick \"Test anyway\" to go ahead. It counts for this one change and is never remembered.");
+    else
+        snprintf(out, n, "LACT is running and controls this card, so SRS's GPU service refuses every change while it "
+                 "runs%s. A test while LACT runs (\"Test anyway\") is switched off for this service. The administrator can allow it "
+                 "(strong warning, password) with Limits and LACT... on %s (Allow testing while LACT runs), or in a terminal: "
+                 "pkexec /usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1 --i-accept-the-risk. Or quit LACT's service first.",
+                 search ? ", and a search does not start" : "", search ? "the Try a setting page" : "this page");
+}
+
 static void lact_part(const gtune_gpu *g, int lact_running, bw_list *l)
 {
     l->lact_running = lact_running;
     l->lact_allowed = g->svc_allow_lact;
     if (!lact_running) return;
-    if (g->svc_allow_lact)
-        snprintf(l->lact, sizeof l->lact, "LACT is running and controls this card. This is a test only: LACT puts its own values back "
-                 "at its next apply. Tick \"Test anyway\" to go ahead. It counts for this one change and is never remembered.");
-    else
-        snprintf(l->lact, sizeof l->lact, "LACT is running and controls this card, so SRS's GPU service refuses every change while it "
-                 "runs. A test while LACT runs (\"Test anyway\") is switched off for this service. The administrator can allow it "
-                 "(strong warning, password) with Limits and LACT... on this page (Allow testing while LACT runs), or in a terminal: "
-                 "pkexec /usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1 --i-accept-the-risk. Or quit LACT's service first.");
+    bw_lact_words(g->svc_allow_lact, 0, l->lact, sizeof l->lact);
 }
 
 /* (3.0) the last line of every NVIDIA warning */

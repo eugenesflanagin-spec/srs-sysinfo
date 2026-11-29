@@ -29,6 +29,7 @@
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "gpu_tune_gui.h"
+#include "burner_warn.h"
 #include "burner_search.h"
 #include "gpu_tune.h"
 #include "gpu_tune_gui_dlg.h"
@@ -75,6 +76,11 @@ typedef struct {
     char ended_run[64];             /* the run this page followed to its end (the lock is held a moment longer) */
     char seen_run[64];              /* the running search the page has shown (followed, or named as another one) */
     int total, value, seconds, final_s_override;
+    /* (3.0 RTM, owner F7) why Start is greyed must always show: blocked = the page's orange line names a reason (refresh);
+       nums_update never turns Start on past it. While LACT runs and the administrator allows tests, the page offers
+       "Test anyway while LACT runs" (lact_offer) and Start needs it ticked; the search then gets --override-lact */
+    int blocked, lact_offer;
+    GtkWidget *lact_box, *lact_note, *lact_tick;
     GtkTreeIter cur;
     int have_cur;
     /* the plot */
@@ -257,7 +263,8 @@ static void nums_update(sgui *S)
                  fin, (n * c.seconds + c.final_s + 59) / 60, (n * c.seconds + c.final_s + 59) / 60 == 1 ? "" : "s", tl, sv(S->ax, v4, sizeof v4, g->vo_mv));
     } else snprintf(t, sizeof t, "This search cannot run with these numbers: %s.", why);
     gtk_label_set_text(GTK_LABEL(S->nums), t);
-    gtk_widget_set_sensitive(S->b_start, ok && n > 0 && !S->following && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->saved)));
+    gtk_widget_set_sensitive(S->b_start, ok && n > 0 && !S->following && !S->blocked && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->saved)) &&
+                                         (!S->lact_offer || gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->lact_tick))));
 }
 static void on_opt(GtkWidget *w, gpointer d) { (void)w; nums_update(d); }
 
@@ -290,7 +297,7 @@ static void refresh(sgui *S)
 {
     gtune_status *st = g_new0(gtune_status, 1);
     const gtune_gpu *g;
-    char t[900], why[400], when[40];
+    char t[900], why[900], when[40];
     int cv, ended;
     gtune_read(st, 0);
     g_free(S->st);
@@ -327,16 +334,30 @@ static void refresh(sgui *S)
     } else { gtk_widget_set_visible(S->crash, FALSE); gtk_widget_set_visible(S->b_forget, FALSE); }
     why[0] = 0;
     if (!S->following) {
+        /* LACT runs (the window sees its socket, or the service's automatic-return answer is "test-anyway") */
+        int lact = st->lact.running || (g && !strcmp(g->svc_auto_return, "test-anyway"));
+        S->lact_offer = 0;
         if (g && srs_runenv_get()->sandbox && !gtune_can_write(st, S->idx, why, sizeof why)) { /* inside a sandbox: why says it, before the agreement */ }
         else if (!gtune_agreement_get(NULL, 0)) snprintf(why, sizeof why, "Accept the GPU tuning agreement first (Try a setting: Unlock GPU tuning...).");
         else if (g && !gtune_can_write(st, S->idx, why, sizeof why)) { /* why says it */ }
+        else if (g && lact && !g->svc_allow_lact) bw_lact_words(0, 1, why, sizeof why);   /* (owner F7: where to allow it) */
+        else if (g && lact && strcmp(g->svc_auto_return, "yes") && strcmp(g->svc_auto_return, "test-anyway"))
+            snprintf(why, sizeof why, "No automatic return for this card now, not even as a test while LACT runs (%s): a search needs it, so it "
+                     "does not start. Go back to factory settings first (Try a setting, with Test anyway).",
+                     g->svc_auto_why[0] ? g->svc_auto_why : "SRS's GPU service could not put its values back");
+        else if (g && lact) S->lact_offer = 1;   /* the tick: Start only with it (owner F7) */
         else if (g && strcmp(g->svc_auto_return, "yes"))
             snprintf(why, sizeof why, "No automatic return for this card now (%s): a search needs it, so it does not start. Go back to factory "
                      "settings first.", g->svc_auto_why[0] ? g->svc_auto_why : "SRS's GPU service could not put its values back");
-        else if (st->lact.running) snprintf(why, sizeof why, "LACT is running and controls this card. A search while LACT runs is only possible "
-                                            "from the command line with --override-lact, when the administrator allows it.");
+        S->blocked = why[0] != 0;
         gtk_label_set_text(GTK_LABEL(S->why), why);
         gtk_widget_set_visible(S->why, why[0] != 0);
+        if (!S->lact_offer && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->lact_tick))) {   /* never kept past its moment */
+            g_signal_handlers_block_by_func(S->lact_tick, G_CALLBACK(on_opt), S);
+            gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S->lact_tick), FALSE);
+            g_signal_handlers_unblock_by_func(S->lact_tick, G_CALLBACK(on_opt), S);
+        }
+        gtk_widget_set_visible(S->lact_box, S->lact_offer);
     }
     if (g && S->ax == BS_AX_CLOCK && g->r_sclk[1] != GTN_NONE && !S->following) {   /* 0 .. the service's ceiling (the pause asks at the cap) */
         int hi = g->svc_ceiling_mhz != GTN_NONE ? g->svc_ceiling_mhz : 1000;
@@ -400,6 +421,7 @@ static void refresh(sgui *S)
                          bs_axes[ax].title, run);
                 gtk_label_set_text(GTK_LABEL(S->why), t);
                 gtk_widget_set_visible(S->why, TRUE);
+                S->blocked = 1;   /* (owner F7: a number changed now does not turn Start on) */
                 gtk_widget_set_sensitive(S->b_start, FALSE);
             }
         }
@@ -991,7 +1013,7 @@ static void on_start(GtkButton *b, gpointer d)
     const char *argv[24];
     bs_cfg c;
     deep_t du;
-    int i, n = 0, out_fd, deep;
+    int i, n = 0, out_fd, deep, ov;
     time_t now = time(NULL);
     struct tm tm;
     GError *err = NULL;
@@ -1002,11 +1024,16 @@ static void on_start(GtkButton *b, gpointer d)
         if (!S->following) {
             gtk_label_set_text(GTK_LABEL(S->why), "Another search is running (one search at a time): its own page shows it. Stop it first, or wait.");
             gtk_widget_set_visible(S->why, TRUE);
+            S->blocked = 1;
+            gtk_widget_set_sensitive(S->b_start, FALSE);
         }
         return;
     }
     refresh(S);
-    if (!gtk_widget_get_sensitive(S->b_start)) return;
+    if (!gtk_widget_get_sensitive(S->b_start)) return;   /* (refresh showed why: the orange line, owner F7) */
+    /* (owner F7) while LACT runs: only with the tick, which the administrator allows; the service decides again at
+       every request (the session's begin and each change carry "override_lact") */
+    ov = S->lact_offer && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->lact_tick));
     cfg_from_page(S, &c);
     dl = dlg_new(S, S->A->title, "Start the search", &box);
     {
@@ -1018,6 +1045,7 @@ static void on_start(GtkButton *b, gpointer d)
     }
     dpar(box, "", gtk_label_get_text(GTK_LABEL(S->nums)), 0);
     for (i = 0; (t = bs_warning_par(S->ax, i, &head)); i++) dpar(box, head, t, i == 0);
+    if (ov) dpar(box, "LACT is running.", "This search is a test while LACT runs (Test anyway): LACT puts its own values back at its next apply.", 1);
     deep = S->ax == BS_AX_VOLTAGE && c.stop < BS_DEEP_CONFIRM_MV;
     if (deep) {   /* the typed value, as the command line's --confirm to=MV */
         char tx[700];
@@ -1073,7 +1101,14 @@ static void on_start(GtkButton *b, gpointer d)
     snprintf(a[3], sizeof a[3], "%d", c.final_s); argv[n++] = "--final-check"; argv[n++] = a[3];
     if (S->o_step) { snprintf(a[4], sizeof a[4], "%d", c.step); argv[n++] = "--step"; argv[n++] = a[4]; }
     if (deep) { snprintf(a[5], sizeof a[5], "to=%d", c.stop); argv[n++] = "--confirm"; argv[n++] = a[5]; }   /* (the value was typed above) */
+    if (ov) argv[n++] = "--override-lact";   /* (owner F7: the tick; the runner and the service check it again) */
     argv[n] = NULL;
+    if (g_slog) {   /* (tests) */
+        fprintf(g_slog, "start argv:");
+        for (i = 1; argv[i]; i++) fprintf(g_slog, " %s", argv[i]);
+        fprintf(g_slog, "\n");
+        fflush(g_slog);
+    }
     g_child.done = 0;
 #if GLIB_CHECK_VERSION(2, 74, 0)
 #define SEARCH_SPAWN_FLAGS (G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDIN_FROM_DEV_NULL)
@@ -1093,6 +1128,7 @@ static void on_start(GtkButton *b, gpointer d)
     g_free(exe);
     if (g_slog) { fprintf(g_slog, "start: %s\n", run); fflush(g_slog); }
     follow(S, run);
+    if (ov) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S->lact_tick), FALSE);   /* for this one search: never remembered */
 }
 
 static void on_stop(GtkButton *b, gpointer d)
@@ -1136,6 +1172,9 @@ static void tdump(sgui *S)
         gtk_spin_button_get_range(GTK_SPIN_BUTTON(S->o_step), &lo, &hi);
         fprintf(g_slog, "step: %d (lowest %d, highest %d)\n", spin(S->o_step), (int)lo, (int)hi);
     }
+    fprintf(g_slog, "lact tick: %s\n", !gtk_widget_get_visible(S->lact_box) ? "hidden" :
+            gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->lact_tick)) ? "shown, ticked" : "shown, not ticked");
+    if (gtk_widget_get_visible(S->lact_box)) fprintf(g_slog, "lact note: %s\n", gtk_label_get_text(GTK_LABEL(S->lact_note)));
     fprintf(g_slog, "start: %s, stop: %s\n", gtk_widget_get_sensitive(S->b_start) ? "on" : "greyed", gtk_widget_get_sensitive(S->b_stop) ? "on" : "greyed");
     for (more = gtk_tree_model_get_iter_first(GTK_TREE_MODEL(S->steps), &it); more; more = gtk_tree_model_iter_next(GTK_TREE_MODEL(S->steps), &it)) {
         char *c[SC_N];
@@ -1214,6 +1253,10 @@ static gboolean script_tick(gpointer d)
         else if (w) gtk_spin_button_set_value(GTK_SPIN_BUTTON(w), atof(a2));
         else fprintf(g_slog, "set: no such option %s\n", a1);
     } else if (!strcmp(cmd, "tick")) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S->saved), !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->saved)));
+    else if (!strcmp(cmd, "tick-lact")) {   /* (owner F7) "Test anyway while LACT runs", as a click: only when it is shown */
+        if (!gtk_widget_get_visible(S->lact_box)) fprintf(g_slog, "tick-lact: the box is hidden\n");
+        else gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S->lact_tick), !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->lact_tick)));
+    }
     else if (!strcmp(cmd, "click")) {
         GtkWidget *b = !strcmp(a1, "start") ? S->b_start : !strcmp(a1, "stop") ? S->b_stop : !strcmp(a1, "forget") ? S->b_forget : !strcmp(a1, "history") ? S->b_hist :
                        !strcmp(a1, "pause") ? S->b_pause : NULL;
@@ -1497,6 +1540,19 @@ GtkWidget *gtune_search_new(GtkWidget *tool, int axis)
     S->why = lbl("", 1);
     cls(S->why, "burner-orange", 1);
     gtk_box_pack_start(GTK_BOX(v), S->why, FALSE, FALSE, 0);
+    /* (owner F7) "Test anyway while LACT runs": shown only while LACT runs and the administrator allows tests then */
+    S->lact_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    {
+        char lw[700];
+        bw_lact_words(1, 1, lw, sizeof lw);   /* the one text Try a setting's "Test anyway" uses too */
+        S->lact_note = lbl(lw, 1);
+    }
+    cls(S->lact_note, "burner-orange", 1);
+    S->lact_tick = gtk_check_button_new_with_label("Test anyway while LACT runs (this search only; LACT puts its own values back)");
+    g_signal_connect(S->lact_tick, "toggled", G_CALLBACK(on_opt), S);
+    gtk_box_pack_start(GTK_BOX(S->lact_box), S->lact_note, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(S->lact_box), S->lact_tick, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(v), S->lact_box, FALSE, FALSE, 0);
     h = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     S->saved = gtk_check_button_new_with_label("I have saved my work and closed other programs");
     g_object_set_data(G_OBJECT(S->saved), "target", (gpointer)tg[S->ax][1]);   /* the tab's test dump names buttons by this */
@@ -1549,6 +1605,8 @@ GtkWidget *gtune_search_new(GtkWidget *tool, int axis)
     gtk_widget_set_no_show_all(S->crash, TRUE);
     gtk_widget_set_no_show_all(S->b_forget, TRUE);
     gtk_widget_set_no_show_all(S->why, TRUE);
+    gtk_widget_set_no_show_all(S->lact_box, TRUE);
+    gtk_widget_set_visible(S->lact_box, FALSE);
     gtk_widget_set_no_show_all(S->runbox, TRUE);
     gtk_widget_set_visible(S->runbox, FALSE);
     gtk_widget_set_no_show_all(S->b_pause, TRUE);

@@ -1573,6 +1573,17 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     `srs-burnerd --set-limit`) moves it. Before, a search that stopped at -110 mV looked broken.
   - The LACT refusals of Try a setting, the searches and the service now name Limits and LACT... (Allow testing while
     LACT runs) beside the command.
+  - **A search while LACT runs, from the window** (owner's report: with tests allowed, Try a setting offered Test
+    anyway but the search pages only said "only possible from the command line", and Start did nothing). When the
+    administrator allows tests while LACT runs, the four search pages show the same warning as Try a setting's Test
+    anyway (one text) and a box **Test anyway while LACT runs**; Start the search... works only with it ticked, the
+    Start dialog says it once more, and the search runs with `--override-lact` (its tuning session is begun with
+    "test anyway", so the automatic return uses it too; SRS's GPU service still decides at every request). The tick
+    counts for one search. Without the administrator's permission the page says the search does not start and names
+    Limits and LACT... on Try a setting (no more "Go back to factory settings first" for LACT). The service's
+    automatic-return answer no longer reads "LACT is running (LACT is running ...)". Changing a number on a search
+    page no longer turns Start on past the orange line that says why it cannot start (Start looked usable and did
+    nothing); whenever Start is grey, the page shows why.
   - **The fan and CoolerControl (owner's report):** SRS no longer refuses every graphics-card fan change just because
     CoolerControl runs. Many people run CoolerControl only for their case fans and use the card as a temperature
     source. SRS's GPU service now reads CoolerControl's own settings (`/etc/coolercontrol/config.toml`, root only, with

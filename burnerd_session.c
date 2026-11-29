@@ -847,7 +847,7 @@ static int return_check_nv(const bc_card *g, const bs_values *v, const bp_limits
         if (!strcmp(c, "no-range") || !strcmp(c, "not-supported")) continue;
         if (!*code) *code = c;
         bad = 1;
-        if (!strcmp(c, "lact-running")) { snprintf(why, n, "LACT is running (%s)", m); return -1; }
+        if (!strcmp(c, "lact-running")) { snprintf(why, n, "%s", m); return -1; }   /* (the planner's words, as they are: owner F7) */
         if (o < n) o += (size_t)snprintf(why + o, n - o, "%s%s: %s", o ? "; " : "", what[k], m);
     }
     return bad ? -1 : 0;
@@ -879,7 +879,8 @@ static int return_check(const bc_card *g, const bs_values *v, const bp_limits *L
         if (!strcmp(c, "no-range") || !strcmp(c, "not-supported")) continue;
         if (!*code) *code = c;
         bad = 1;
-        if (!strcmp(c, "lact-running")) { snprintf(why, n, "LACT is running (%s)", m); return -1; }   /* the same for every value */
+        if (!strcmp(c, "lact-running")) { snprintf(why, n, "%s", m); return -1; }   /* the same for every value (the planner's words say
+                                                                                         "LACT is running ..." already: owner F7) */
         if (o < n) o += (size_t)snprintf(why + o, n - o, "%s%s: %s", o ? "; " : "", what[k], m);
     }
     return bad ? -1 : 0;

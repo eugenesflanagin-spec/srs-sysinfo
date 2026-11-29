@@ -6652,7 +6652,9 @@ change asked as a test ("Test anyway"; LACT puts its own values back at
 its next apply) goes ahead only if the administrator allowed such tests:
 <strong>Limits and LACT...</strong> on <em>Try a setting</em>, or
 <code>pkexec /usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1 --i-accept-the-risk</code>
-(off by default).</li>
+(off by default). A search asks for it with the page's <strong>Test
+anyway while LACT runs</strong> box (<a
+href="#user-guide--searching-while-lact-runs">While LACT runs</a>).</li>
 <li><strong>The driver's own range</strong> for the value. If the driver
 does not report a range, the change is refused.</li>
 <li><strong>The floor:</strong> no voltage offset below -110 mV, and
@@ -7214,9 +7216,38 @@ was...</em> or <em>Go back to factory settings...</em> on <em>Try a
 setting</em>, or <code>burner restore start</code> /
 <code>restore stock</code> - or another user); the GPU service could not
 put the card back by itself (for example while LACT's −121 mV sits in
-the driver's table: go back to factory settings first); LACT runs (the
-command line can test anyway with <code>--override-lact</code> when the
-administrator allows it); the values are outside the limits.</p>
+the driver's table: go back to factory settings first); LACT runs and
+the administrator does not allow tests while it runs (see <em>While LACT
+runs</em>, below); the values are outside the limits. Whenever
+<strong>Start the search...</strong> is grey, the page says why - in the
+orange line above it, in the numbers (<em>This search cannot run with
+these numbers</em>), or by the box beside it that is not ticked yet;
+changing a number never turns Start on past that line.</p>
+<p><a id="user-guide--searching-while-lact-runs"></a></p>
+<p><em>While LACT runs.</em> LACT controls the card's voltage, clocks
+and power, so SRS's GPU service changes nothing while it runs - unless
+the administrator allows tests then (<strong>Limits and LACT...</strong>
+on <em>Try a setting</em>: <em>Allow testing while LACT runs</em>; or
+<code>pkexec /usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1 --i-accept-the-risk</code>).</p>
+<ul>
+<li><strong>Not allowed</strong> (the default): the page says <em>LACT
+is running and controls this card, so SRS's GPU service refuses every
+change while it runs, and a search does not start</em> and names
+<strong>Limits and LACT...</strong> on the <em>Try a setting</em> page,
+where the administrator can allow it. Or quit LACT's service first.</li>
+<li><strong>Allowed:</strong> the page shows the same warning as <em>Try
+a setting</em>'s <em>Test anyway</em> - <em>This is a test only: LACT
+puts its own values back at its next apply</em> - and a box <strong>Test
+anyway while LACT runs</strong>. <strong>Start the search...</strong>
+stays grey until you tick it; the Start dialog says once more that this
+search is a test while LACT runs. The search then runs with "test
+anyway" (on the command line: <code>--override-lact</code>): its tuning
+session is begun with it, so the automatic return uses it too, and SRS's
+GPU service decides again at every request. The tick counts for this one
+search and is never remembered.</li>
+<li>After the search LACT may put its own values back at its next apply;
+the search's result is still kept.</li>
+</ul>
 <p><a id="user-guide--searching-past-110-mv"></a></p>
 <p><em>Searching past −110 mV (the suggested floor).</em></p>
 <p><em>In plain words:</em> by default a search stops at −110 mV, and
@@ -7837,8 +7868,9 @@ for every later step. A card whose driver does not show its present
 memory clock is not searched.</p>
 <p><em>If it does not start:</em> the same reasons as for the undervolt
 (<em>When a search does not start</em>, above). The most common ones:
-LACT runs (a search while LACT runs needs <em>test anyway</em>, command
-line only, when the administrator allows it); or another program left a
+LACT runs (a search while LACT runs needs <em>Test anyway while LACT
+runs</em> ticked, which the page offers only when the administrator
+allows it: <em>While LACT runs</em>, above); or another program left a
 value outside SRS's limits in the card's table (for example LACT's −121
 mV, below the −110 mV floor) - then SRS's GPU service could not put the
 card back by itself if the search died. Either way the search does not
@@ -51119,9 +51151,16 @@ its next apply. Off by default; an administrator allows it with
 <strong>Limits and LACT...</strong> (Allow testing while LACT runs) or
 <code>srs-burnerd --set-limit allow-lact-override=1</code>, after a
 strong warning. Even then you tick it for each change; it is never
-remembered. <em>See: <a
-href="#user-guide--923-srs-burner-gpu-tuning">User Guide
-9.23</a>.</em></li>
+remembered. On the search pages (Find a safe undervolt, overclock, best
+efficiency, best VRAM speed) the same box is called <strong>Test anyway
+while LACT runs</strong>, with the same warning: Start the search...
+works only with it ticked, and it counts for that one search (on the
+command line: <code>--override-lact</code>). Without the administrator's
+permission a search page says the search does not start and names Limits
+and LACT... <em>See: <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide 9.23</a>, <a
+href="#user-guide--searching-while-lact-runs">While LACT
+runs</a>.</em></li>
 <li><strong>The Big Top</strong> - SRS's live window (2.5; Ctrl+G): a
 Performance tab that works like a task manager for the whole PC, and GPU
 tabs modelled on amdgpu_top. <em>See: <a

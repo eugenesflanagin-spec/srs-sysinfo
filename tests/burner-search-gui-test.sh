@@ -159,6 +159,7 @@ has "$TMP/r1" "Values: 0 mV to -110 mV in 10 mV steps (12 steps), 60 s of GPU Bu
 has "$TMP/r1" "never deeper than -110 mV" "the suggestion is never deeper than -110 mV"
 has "$TMP/r1" "Final check: 10 minutes of load" "a 10-minute final check by default"
 has "$TMP/r1" "start: greyed" "Start is greyed until \"I have saved my work\" is ticked"
+has "$TMP/r1" "lact tick: hidden" "LACT is not running: no \"Test anyway while LACT runs\" tick (owner F7)"
 widthok "$TMP/r1" "the empty undervolt page"
 sect "$L" 7 >"$TMP/r2"
 has "$TMP/r2" "Values: -30 mV to -80 mV in 10 mV steps (6 steps), 1 s of GPU Burnin each" "Options change the numbers"
@@ -209,6 +210,46 @@ chmod 700 "$XDG_STATE_HOME/srs/burner-runs"
 sect "$TMP/gui-ro.log" 5 >"$TMP/ro1"
 has "$TMP/ro1" "status: The search did not start (nothing was changed by it): SRS cannot write in $XDG_STATE_HOME/srs/burner-runs" "a runs folder that cannot be written: the page says the search did not start, and why"
 [ "$(cut -f2 "$LOG" | grep -c '^vo')" = 0 ] && ok "... nothing was written" || bad "... a write: $(cut -f2 "$LOG" | paste -sd' ')"
+
+echo "== LACT runs (owner F7): the administrator does not allow tests - the refusal points to Limits and LACT..., no tick"
+# LACT "runs": its socket in the made-up /run (the one thing the service and the window look at); the limits file beside
+# the service's settings file (the test build's limits.conf)
+LIMF=$TMP/etc/limits.conf
+: >"$LOG"; printf '' >| "$TMP/plan"; : >"$R/run/lactd.sock"; rm -f "$LIMF"
+printf 'show\ntick\nset to -80\ndump\nclick start\ndump\nquit\n' >"$TMP/script-lactno"
+gui lactno
+sect "$TMP/gui-lactno.log" 4 >"$TMP/ln1"
+has "$TMP/ln1" "why: LACT is running and controls this card, so SRS's GPU service refuses every change while it runs, and a search does not start." "LACT runs, not allowed: the page says the search does not start"
+has "$TMP/ln1" "with Limits and LACT... on the Try a setting page (Allow testing while LACT runs)" "... and points to Limits and LACT... (not \"only from the command line\")"
+has "$TMP/ln1" "lact tick: hidden" "... no \"Test anyway while LACT runs\" tick"
+has "$TMP/ln1" "start: greyed" "... Start stays greyed after a number was changed (it never turns on past the orange line)"
+grep -q "only possible from the command line\|Go back to factory\|LACT is running (LACT" "$TMP/gui-lactno.log" && bad "LACT not allowed: the old words are still shown" || ok "... neither \"only from the command line\" nor \"Go back to factory settings\", and no doubled \"LACT is running (LACT is running\""
+has "$TMP/gui-lactno.log" "click: start is greyed or hidden" "... Start cannot be pressed"
+[ "$(cut -f2 "$LOG" | grep -c '^vo')" = 0 ] && ok "... nothing was written" || bad "LACT not allowed: a write: $(cut -f2 "$LOG" | paste -sd' ')"
+
+echo "== LACT runs (owner F7): the administrator allows tests - the tick, Start only with it, the search gets --override-lact"
+printf 'allow_lact_override = 1\n' >| "$LIMF"; chmod 644 "$LIMF"
+: >"$LOG"; printf '' >| "$TMP/plan"
+printf 'show\ntick\nset seconds 1\nset final-seconds 0\nset start -30\nset to -50\ndump\ntick-lact\ndump\nclick start\ndialog\ndialog-press ok\nwait-end\ndump\nquit\n' >"$TMP/script-lactyes"
+gui lactyes
+L=$TMP/gui-lactyes.log
+sect "$L" 7 >"$TMP/ly1"
+has "$TMP/ly1" "lact tick: shown, not ticked" "LACT runs, allowed: the \"Test anyway while LACT runs\" tick is shown, not ticked"
+has "$TMP/ly1" "lact note: LACT is running and controls this card. This is a test only: LACT puts its own values back at its next apply. Tick \"Test anyway while LACT runs\" to start the search with it." "... with Try a setting's warning (one text)"
+has "$TMP/ly1" "start: greyed" "... Start greyed until it is ticked (the reason beside it)"
+grep -q "^why: ." "$TMP/ly1" && bad "LACT allowed: an orange refusal line: $(grep '^why:' "$TMP/ly1")" || ok "... no refusal line (no \"No automatic return\", no \"Go back to factory settings\")"
+sect "$L" 9 >"$TMP/ly2"
+has "$TMP/ly2" "lact tick: shown, ticked" "ticked"
+has "$TMP/ly2" "start: on" "... Start can be pressed"
+sect "$L" 11 >"$TMP/ly3"
+has "$TMP/ly3" "LACT is running. This search is a test while LACT runs (Test anyway)" "the Start dialog repeats it in one line"
+has "$L" "start argv: burner search undervolt --yes" "the window started the search"
+grep "^start argv:" "$L" | grep -q -- " --override-lact" && ok "... with --override-lact" || bad "no --override-lact: $(grep '^start argv:' "$L")"
+sect "$L" 14 >"$TMP/ly4"
+has "$TMP/ly4" "Suggested: -30 mV (NOT checked)" "the search ran to its end while LACT runs (-50 passed, -30 suggested)"
+has "$TMP/ly4" "lact tick: shown, not ticked" "... the tick counted for that one search (never remembered)"
+[ "$(cut -f2 "$LOG" | grep -o '^vo -*[0-9]*' | paste -sd' ')" = "vo -30 vo -40 vo -50 vo 0" ] && ok "through SRS's GPU service with \"test anyway\": each step, then the start value (the tuning session's return while LACT runs)" || bad "LACT allowed: writes: $(cut -f2 "$LOG" | paste -sd' ')"
+rm -f "$R/run/lactd.sock" "$LIMF"
 
 echo "== runs the page follows: a step back that failed, a line longer than any buffer, a search that did not start"
 # holder RUN LINES WAIT-FOR MORE: holds the search lock as a running search does, writes LINES into the run's event log,

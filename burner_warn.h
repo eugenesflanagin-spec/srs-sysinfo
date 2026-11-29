@@ -67,6 +67,10 @@ int  bw_factory(const gtune_gpu *g, int lact_running, bw_list *out);
 /* the same, for a card whose fan LACT (keep_fan 1) or CoolerControl (2) controls: says what is reset and what is not
    (gtune_reset_keeps_fan; 0 = as bw_factory) */
 int  bw_factory_fan(const gtune_gpu *g, int lact_running, int keep_fan, bw_list *out);
+/* (3.0 RTM, owner F7) the one text about LACT for Try a setting's "Test anyway" (search 0) and a search page's "Test anyway
+   while LACT runs" (search 1): allowed = the administrator allows a test while LACT runs; else where to allow it (Limits and
+   LACT...). At most 700 bytes */
+void bw_lact_words(int allowed, int search, char *out, size_t n);
 /* the warnings as plain text for a terminal (the CLI), wrapped at width */
 void bw_text(const bw_list *l, char *b, size_t n, int width);
 /* does what the user typed match item it (spaces around it ignored; "+650" = "650" for a clock offset)? */
