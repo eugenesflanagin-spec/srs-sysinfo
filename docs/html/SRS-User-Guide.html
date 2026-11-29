@@ -5716,9 +5716,11 @@ read (see <em>Expert pages</em> below).</li>
 <li><strong>Programs that conflict with GPU tuning</strong> (new in
 3.0): when you unlock GPU tuning, SRS names the programs that must not
 change the card at the same time (Tux Burner's service, CoreCtrl's
-helper, GreenWithEnvy) and, after I ACCEPT, switches their services off
-with one administrator password; their files are kept (see <em>Programs
-that conflict with GPU tuning</em> under step 1 below).</li>
+helper, GreenWithEnvy) and, after I ACCEPT, switches Tux Burner's
+service off with one administrator password (its files are kept);
+CoreCtrl and GreenWithEnvy it only names - you quit them yourself (see
+<em>Programs that conflict with GPU tuning</em> under step 1
+below).</li>
 </ul>
 <p><strong>SRS's window never writes to a graphics card itself.</strong>
 A change goes to SRS's small GPU service, which checks it again against
@@ -5970,7 +5972,8 @@ alt="The agreement (Cancel is the default; Unlock stays grey until the box is ti
 settings too. Two such programs must never change one card at the same
 time, so SRS's GPU service refuses every change while one of them runs.
 When you unlock GPU tuning, SRS names them above the tick box and, once
-you type I ACCEPT, switches their services off for you.</p>
+you type I ACCEPT, switches Tux Burner's service off for you; CoreCtrl
+and GreenWithEnvy you quit yourself.</p>
 <ul>
 <li><strong>Which ones:</strong> Tux Burner's service
 <code>tux-burnerd</code> (SRS 3.0 replaces Tux Burner; found when its
@@ -5988,15 +5991,28 @@ CoreCtrl and GreenWithEnvy have no service SRS can switch off: quit them
 yourself. If the password is not given, the agreement stays saved, and
 SRS says plainly that the programs still run and that changes stay
 refused until they are off.</li>
+<li><strong>SRS looks again afterwards.</strong> When systemctl says the
+service is off but Tux Burner is still there, SRS does not say it is
+off: a <code>tux-burnerd</code> process that systemctl did not start
+(and so did not stop) - <em>Tux Burner still runs ... Quit it (sudo
+pkill -x tux-burnerd)</em> -, or only its socket file
+<code>/run/tux-burnerd.sock</code> left behind with no process - it goes
+at the next restart of the PC, or remove it with
+<code>sudo rm /run/tux-burnerd.sock</code>. Until then SRS's GPU service
+still refuses every change.
+<code>srs-burnerd --setup --accept-agreement=1</code> says the
+same.</li>
 <li><strong>Their files are kept.</strong> Only
 <code>disable --now</code>: nothing is deleted, and Tux Burner's
 profiles stay where <em>Import from Tux Burner...</em> reads them. To
 switch one on again:
 <code>sudo systemctl enable --now tux-burnerd.service</code>.</li>
-<li><strong>Switch them off...</strong> - while such a service is still
-enabled or running, the Try a setting page shows an orange line with
-this button. It does the same one step on its own, after a question
-(Cancel is the default).</li>
+<li><strong>Switch them off...</strong> - once GPU tuning is unlocked,
+while such a service is still enabled or running, the Try a setting page
+shows an orange line with this button. It does the same one step on its
+own, after a question (Cancel is the default). Before the agreement is
+accepted the line is not shown: Unlock GPU tuning... names the programs
+and switches them off after I ACCEPT.</li>
 <li><strong>LACT and CoolerControl are not switched off:</strong> SRS
 works alongside them, and the dialog only names them when they run.
 While LACT runs, SRS changes nothing on a card unless an administrator
@@ -8437,14 +8453,23 @@ device it does not list). CoolerControl's settings do not say which card
 such a device is, so with more than one graphics card such a setting
 keeps SRS off the fans of <strong>all</strong> of them. When the
 settings cannot be read (no file, no permission, a newer layout SRS's
-small reader does not take), SRS cannot tell, so it leaves the fan alone
-and says "SRS could not read CoolerControl's settings (...)" with the
-reason. SRS never switches CoolerControl off and never changes its
-settings - CoolerControl also runs your case fans.
-<code>burner status</code> shows a <strong>CoolerControl</strong> line:
-"running, does not control this card's fan (it only reads its
-temperature)" or "running, controls a graphics card's fan (device
-settings for amdgpu)".</p>
+small reader does not take - also a channel setting written right under
+a bare <code>[device-settings]</code> heading or as
+<code>device-settings....</code> at the top of the file, which
+CoolerControl itself does not write, or a file with no
+<code>[devices]</code> list, such as an empty or cut-off one), SRS
+cannot tell, so it leaves the fan alone and says "SRS could not read
+CoolerControl's settings (...)" with the reason. SRS never switches
+CoolerControl off and never changes its settings - CoolerControl also
+runs your case fans. <code>burner status</code> shows a
+<strong>CoolerControl</strong> line: "running, does not control this
+card's fan (it only reads its temperature)" or "running, controls a
+graphics card's fan (device settings for amdgpu)". SRS reads
+CoolerControl's <strong>saved settings file</strong>, not the running
+program, so a hand edit of the file while CoolerControl runs is seen
+only after CoolerControl saves it: change the card's fan in
+CoolerControl's own window (it saves at once), or restart CoolerControl
+after a hand edit.</p>
 <p><img src="../images/burner-fan.png"
 alt="The Fan box on Try a setting (made-up card)" /></p>
 <blockquote>
@@ -38123,9 +38148,10 @@ the Try a setting page, or <code>sysreport-search burner agree</code>),
 and what to do about anything missing. The agreement step also names the
 programs that conflict with GPU tuning (Tux Burner's service, CoreCtrl's
 helper, GreenWithEnvy / nvidia-settings with an NVIDIA card) and, only
-after I ACCEPT, switches their services off with one
-<code>pkexec systemctl disable --now</code> (files kept); while one is
-still enabled or running, Try a setting shows an orange line with
+after I ACCEPT, switches Tux Burner's service off with one
+<code>pkexec systemctl disable --now</code> (files kept; CoreCtrl and
+GreenWithEnvy are only named - quit them yourself); while one is still
+enabled or running, Try a setting shows an orange line with
 <strong>Switch them off...</strong> (3.0). With the GPU service running
 (3.0) more lines, as the service reports them (and the two search
 lines):</p>
@@ -51069,12 +51095,13 @@ href="#sections-storage">storage</a>.</em></li>
 memory is moved to swap. <em>See: <a
 href="#sections-srs-items">srs-items</a>.</em></li>
 <li><strong>Switch them off...</strong> - the button on SRS Burner's Try
-a setting page (3.0) beside an orange line while a program that
-conflicts with GPU tuning (Tux Burner's service) is still enabled or
-running: after a question (Cancel is the default) it switches that
-service off with one <code>pkexec systemctl disable --now</code> and
-says per service whether it is off. Its files and profiles are kept. See
-<em>Conflicting GPU tuning program</em>. <em>See: <a
+a setting page (3.0), once GPU tuning is unlocked, beside an orange line
+while a program that conflicts with GPU tuning (Tux Burner's service) is
+still enabled or running: after a question (Cancel is the default) it
+switches that service off with one
+<code>pkexec systemctl disable --now</code> and says per service whether
+it is off. Its files and profiles are kept. See <em>Conflicting GPU
+tuning program</em>. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
