@@ -281,12 +281,19 @@ int bp_carried(const bc_card *t, const bp_limits *L, const bp_plan *p, int stage
 #define INR(v, r) (HAVE(r) && (v) >= (r)[0] && (v) <= (r)[1])
     /* SRS's own values: right before the commit they must show as staged */
     if (staged) {
-        if (p->want_mclk != BC_NONE && t->mclk_max_mhz != p->want_mclk)
-            BAD("the memory clock reads %d MHz, SRS staged %d MHz (another program changed the table)", t->mclk_max_mhz, p->want_mclk);
-        if (p->want_sclk != BC_NONE && t->sclk_off_mhz != p->want_sclk)
-            BAD("the core clock offset reads %+d MHz, SRS staged %+d MHz (another program changed the table)", t->sclk_off_mhz, p->want_sclk);
-        if (p->want_vo != BC_NONE && t->vo_mv != p->want_vo)
-            BAD("the voltage offset reads %+d mV, SRS staged %+d mV (another program changed the table)", t->vo_mv, p->want_vo);
+        /* (RTM review L41: a line that is gone from the table is said as such, never as -2147483648) */
+        if (p->want_mclk != BC_NONE && t->mclk_max_mhz != p->want_mclk) {
+            if (t->mclk_max_mhz == BC_NONE) BAD("the memory clock line is gone from the table, SRS staged %d MHz (another program changed the table)", p->want_mclk);
+            else BAD("the memory clock reads %d MHz, SRS staged %d MHz (another program changed the table)", t->mclk_max_mhz, p->want_mclk);
+        }
+        if (p->want_sclk != BC_NONE && t->sclk_off_mhz != p->want_sclk) {
+            if (t->sclk_off_mhz == BC_NONE) BAD("the core clock offset line is gone from the table, SRS staged %+d MHz (another program changed the table)", p->want_sclk);
+            else BAD("the core clock offset reads %+d MHz, SRS staged %+d MHz (another program changed the table)", t->sclk_off_mhz, p->want_sclk);
+        }
+        if (p->want_vo != BC_NONE && t->vo_mv != p->want_vo) {
+            if (t->vo_mv == BC_NONE) BAD("the voltage offset line is gone from the table, SRS staged %+d mV (another program changed the table)", p->want_vo);
+            else BAD("the voltage offset reads %+d mV, SRS staged %+d mV (another program changed the table)", t->vo_mv, p->want_vo);
+        }
     }
     if (p->want_vo == BC_NONE && t->vo_mv != BC_NONE) {
         if (!HAVE(t->r_vo)) BAD("voltage offset %+d mV (the driver reports no range for it)", t->vo_mv);

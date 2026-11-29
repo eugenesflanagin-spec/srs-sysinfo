@@ -406,6 +406,13 @@ w gpu_reset_fan; w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; js "$TMP/
 fixture; start; chmod 500 "$STATE"; : >"$LOG"
 w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; chmod 700 "$STATE"
 js "$TMP/a.json" "d['ok'] is False and d['code'] == 'state-unwritable'" && [ -z "$(writes)" ] && ok "the state folder cannot be written: a curve is refused (state-unwritable) before any point, the answer one whole JSON line" || { bad "pre-mark unwritable: $(writes)"; cat "$TMP/a.json"; }
+# RTM review L41: the card falls asleep right after the fan's last write, so its power limit cannot be read after the commit:
+# the answer says "not reported", never -2147483648 W
+fixture; FAULT=suspend-after-3 start; FAULT=
+w gpu_reset_fan
+python3 -I -c 'import sys; t=open(sys.argv[1]).read(); sys.exit(0 if "2147483648" not in t and "not reported" in t else 1)' "$TMP/a.json" \
+    && ok "RTM review L41: Fans back to automatic on a card that falls asleep after its last write: the power limit is \"not reported\" (no -2147483648 W)" || { bad "L41 asleep power text"; cat "$TMP/a.json"; }
+printf 'active\n' >"$D0/power/runtime_status"
 # the return of a session whose start had a power limit above factory, on a card SRS left fan-staged: the fan back first
 fixture; FAULT=suspend-after-3 start; FAULT=
 w gpu_apply_power_limit '"power_limit_w":310,"above_factory_power":true'

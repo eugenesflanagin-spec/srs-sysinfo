@@ -202,10 +202,37 @@ static void values(bd_buf *o, const char *key, const bc_card *g)
     bd_puts(o, "}");
 }
 
+/* RTM review L41: a value the card does not report (BC_NONE: an RDNA 3 card has no core clock offset, a power limit that
+   cannot be read again) is left out of the text, never printed as -2147483648 */
 static void values_text(const bc_card *g, char *b, size_t n)
 {
-    snprintf(b, n, "voltage offset %d mV, core clock offset %d MHz, memory clock %d MHz, power limit %d W",
-             g->vo_mv, g->sclk_off_mhz, g->mclk_max_mhz, g->cap_w);
+    size_t o = 0;
+    if (n) b[0] = 0;
+#define VT(v, ...) do { if ((v) != BC_NONE && o < n) { o += (size_t)snprintf(b + o, n - o, "%s", o ? ", " : ""); \
+                        if (o < n) o += (size_t)snprintf(b + o, n - o, __VA_ARGS__); } } while (0)
+    VT(g->vo_mv, "voltage offset %d mV", g->vo_mv);
+    VT(g->sclk_off_mhz, "core clock offset %d MHz", g->sclk_off_mhz);
+    VT(g->mclk_max_mhz, "memory clock %d MHz", g->mclk_max_mhz);
+    VT(g->cap_w, "power limit %d W", g->cap_w);
+#undef VT
+    if (!o && n) snprintf(b, n, "no value SRS can read");
+}
+
+/* (RTM review L41) a power limit for a message: "N W", or "not reported" when it cannot be read */
+static const char *w_txt(int v, char *b, size_t n)
+{
+    if (v == BC_NONE) snprintf(b, n, "not reported"); else snprintf(b, n, "%d W", v);
+    return b;
+}
+
+/* (RTM review L41) how WHAT ("the commit") moved the power limit: "the commit VERB the power limit from A W to B W",
+   or, when it cannot be read any more, "after the commit the power limit is not reported (it was A W)" */
+static const char *moved_txt(const char *what, const char *verb, int was, int now, char *b, size_t n)
+{
+    char x[24], y[24];
+    if (now == BC_NONE) snprintf(b, n, "after %s the power limit is not reported (it was %s)", what, w_txt(was, x, sizeof x));
+    else snprintf(b, n, "%s %s the power limit from %s to %s", what, verb, w_txt(was, x, sizeof x), w_txt(now, y, sizeof y));
+    return b;
 }
 
 /* what the card reads that the plan did not ask for ("" = all as planned) */
@@ -352,10 +379,11 @@ static int run_plan(const wr_card *w, const bd_request *rq, const bc_card *g, co
             bc_card now;
             if (reread(w, &now)) { snprintf(why, n, "the card cannot be read after the commit"); RET(-1); }
             if (now.cap_w != g->cap_w) {   /* SMU 14: a commit can put the power limit back to its default */
-                char m[400];
+                char m[400], mv[160];
                 int pb = power_back(w, L, g, &now, Lg, m, sizeof m);
-                if (pb == 1) snprintf(why, n, "the commit changed the power limit from %d W to %d W, and %d W cannot be written back (%s)", g->cap_w, now.cap_w, g->cap_w, m);
-                else if (pb == 2) snprintf(why, n, "the commit changed the power limit and writing it back failed (%s)", m);
+                moved_txt("the commit", "changed", g->cap_w, now.cap_w, mv, sizeof mv);
+                if (pb == 1) snprintf(why, n, "%s, and %d W cannot be written back (%s)", mv, g->cap_w, m);
+                else if (pb == 2) snprintf(why, n, "%s, and writing it back failed (%s)", mv, m);
                 else if (pb) snprintf(why, n, "the commit changed the power limit and it does not read back as before (%d W)", g->cap_w);
                 if (pb) RET(-1);
             }
@@ -777,8 +805,9 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                 R.o = &tmp;
                 R.first = 1;
                 pb = power_back(&W, &gt.limits, &before, &now, &R, m, sizeof m);
-                snprintf(fan_back_log + fl, sizeof fan_back_log - fl, "; that commit moved the power limit from %d W to %d W, %s", before.cap_w,
-                         now.cap_w, pb ? "and it could not be written back" : "written back");
+                char mv[160];
+                snprintf(fan_back_log + fl, sizeof fan_back_log - fl, "; %s, %s", moved_txt("that commit", "moved", before.cap_w, now.cap_w, mv, sizeof mv),
+                         pb ? "and it could not be written back" : "written back");
                 bd_buf_free(&tmp);
                 if (reread(&W, &now)) now = before;
             }
@@ -857,11 +886,11 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
 #define ADD(...) do { if (l < sizeof msg) l += (size_t)snprintf(msg + l, sizeof msg - l, __VA_ARGS__); } while (0)
         if (!committed && !want.reset && L.power_failed) {   /* a power limit alone, refused: it may have moved anyway */
             bc_card now = after;
-            char m[400];
+            char m[400], wx[24];
             int pb;
             l = (size_t)snprintf(msg, sizeof msg, "the power limit was not set: %s.", why);
             if (!after_read || after.cap_w == BC_NONE)
-                ADD(" The power limit cannot be read again, so SRS cannot say what the card runs now (it was %d W before).", before.cap_w);
+                ADD(" The power limit cannot be read again, so SRS cannot say what the card runs now (it was %s before).", w_txt(before.cap_w, wx, sizeof wx));
             else if (after.cap_w == before.cap_w && (after.cap_uw < 0 || before.cap_uw < 0 || after.cap_uw == before.cap_uw))
                 ADD(" The power limit still reads %d W, as before: the card runs what it ran before.", before.cap_w);
             else {   /* amdgpu sets the firmware's message limit before the step that failed */
@@ -931,8 +960,9 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     if (want.reset && committed) { fan_dirty_set(before.pci, FD_NONE); fan_own_note(&W.d, &before); }   /* "r" put the card's own fan settings back too */
     if (want.reset && plan.want_power_w == BC_NONE && after_read && after.cap_w != before.cap_w) {   /* (RTM review L91) */
         size_t nl = strlen(plan.note);
-        snprintf(plan.note + nl, sizeof plan.note - nl, "%sthe reset moved the power limit from %d W to %d W (the driver set it; SRS wrote none)",
-                 nl ? "; " : "", before.cap_w, after.cap_w);
+        char mv[160];
+        snprintf(plan.note + nl, sizeof plan.note - nl, "%s%s (the driver set it; SRS wrote none)", nl ? "; " : "",
+                 moved_txt("the reset", "moved", before.cap_w, after.cap_w, mv, sizeof mv));
     }
     values(o, "before", &before);
     values(o, "after", &after);
@@ -1457,7 +1487,8 @@ void bd_write_fan(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         bc_card now = after;
         char m[400];
         int pb = power_back(&W, &gt.limits, &before, &now, &L, m, sizeof m);
-        if (pb && !failed) { failed = 1; snprintf(why, sizeof why, "the commit changed the power limit from %d W to %d W and it could not be put back (%s)", before.cap_w, after.cap_w, m[0] ? m : "it does not read as before"); }
+        char mv[160];
+        if (pb && !failed) { failed = 1; snprintf(why, sizeof why, "%s and it could not be put back (%s)", moved_txt("the commit", "changed", before.cap_w, after.cap_w, mv, sizeof mv), m[0] ? m : "it does not read as before"); }
     }
     /* the read-back */
     fan_read(&W, &f1, raw1);
@@ -1500,9 +1531,11 @@ void bd_write_fan(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                     bc_card now = after;
                     char m[400];
                     int pb = power_back(&W, &gt.limits, &before, &now, &R, m, sizeof m);
-                    if (!pb) ADD(" That commit had moved the power limit to %d W; SRS wrote the earlier %d W back.", after.cap_w, before.cap_w);
-                    else ADD(" That commit moved the power limit from %d W to %d W, and SRS could not put it back (%s): check it on this page.",
-                             before.cap_w, after.cap_w, m[0] ? m : "it does not read as before");
+                    char mv[160];
+                    moved_txt("that commit", "moved", before.cap_w, after.cap_w, mv, sizeof mv);
+                    if (!pb) ADD(" %c%s; SRS wrote the earlier %d W back.", mv[0] == 'a' ? 'A' : 'T', mv + 1, before.cap_w);
+                    else ADD(" %c%s, and SRS could not put it back (%s): check it on this page.", mv[0] == 'a' ? 'A' : 'T', mv + 1,
+                             m[0] ? m : "it does not read as before");
                 }
             } else {
                 ADD(" SRS could not put the card's own automatic fan control back (%s): a fan curve point SRS staged may wait in the driver "

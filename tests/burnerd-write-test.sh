@@ -429,6 +429,11 @@ fixture; start FAKE_SYSFS_FAULT=reject-commit || exit 1
 w gpu_reset_defaults
 js "$TMP/a.json" "d['ok'] is False and 'is not undone' in d['error'] and 'may or may not have reached the card' in d['error']" && [ "$(writes)" = "r" ] \
     && ok "back to factory fails at r: it is not undone (no tuned values written back), the answer says what the file shows" || { bad "failed reset"; cat "$TMP/a.json"; cat "$LOG"; }
+# RTM review L41: an RDNA 3 card has no core clock offset (and here no power limit): "the card's file now shows" leaves out
+# what the card does not report, never -2147483648
+ask "{\"method\":\"gpu_reset_defaults\",$ID2}" >"$TMP/a.json"
+js "$TMP/a.json" "d['ok'] is False and 'file now shows: voltage offset' in d['error'] and 'core clock offset' not in d['error'] and '2147483648' not in d['error']" \
+    && ok "RTM review L41: back to factory fails on the RDNA 3 card: the file's values without the ones it does not report (no -2147483648)" || { bad "L41 values text"; cat "$TMP/a.json"; }
 # RTM review L91: back to factory without a power write (the factory value outside min .. max): no power write-back after its commit
 fixture; printf '380000000\n' >"$H0/power1_cap_default"; start FAKE_SYSFS_FAULT=commit-resets-cap || exit 1
 w gpu_reset_defaults
