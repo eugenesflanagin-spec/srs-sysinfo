@@ -160,7 +160,7 @@ has "$TMP/p1" "row vo: -40 (-110 .. 0)" "the voltage row: the card's value, rang
 has "$TMP/p1" "row sclk: 100 (-500 .. 1000)" "the clock row: the driver's range up to the ceiling"
 has "$TMP/p1" "row mclk: 1258 (97 .. 1500)" "the memory clock row"
 has "$TMP/p1" "row power: 290 (212 .. 374)" "the power row: up to the card's maximum"
-has "$TMP/p1" "Tick \"I have saved my work and closed other programs\" first. [fix: Tick it]" "a search that cannot start says why, with its fix next to it"
+has "$TMP/p1" "Tick \"I have saved my work and closed other programs\" first. [fix: Tick \"I have saved my work\"]" "a search that cannot start says why, with its fix next to it (the button says which box it ticks)"
 has "$TMP/p1" "lact tick: hidden" "no LACT: no LACT tick"
 has "$TMP/p1" "durations: stress 60 s, step 60 s, final 10 min" "the durations: the search pages' defaults"
 widthok "$TMP/p1" "the Quick tune page"
@@ -238,7 +238,7 @@ printf '%s\n' "tick saved" dump "click fix" sleep dump quit >"$TMP/script-lact2"
 gui lact2
 blk "$TMP/gui-lact2.log" dump 1 >"$TMP/l1"
 has "$TMP/l1" "lact tick: shown, not ticked" "LACT runs and it is allowed: the tick is shown"
-has "$TMP/l1" "LACT is running: tick \"Test anyway while LACT runs\" first. [fix: Tick it]" "  ... a search says so, with the fix"
+has "$TMP/l1" "LACT is running: tick \"Test anyway while LACT runs\" first. [fix: Tick \"Test anyway while LACT runs\"]" "  ... a search says so, with the fix (named by the box it ticks)"
 blk "$TMP/gui-lact2.log" dump 2 >"$TMP/l2"
 has "$TMP/l2" "lact tick: shown, ticked" "  ... the fix ticks it"
 
@@ -262,6 +262,14 @@ one_click() {
     [ "$(vo)" = "-40mV" ] && ok "$1: the card is back on its start value (-40 mV)" || bad "$1: the card is on $(vo)"
 }
 lact_off; limits ''
+echo "== the window destroyed under a search page's Start dialog that Quick tune opened (third Fable check L9)"
+: >"$TMP/step.log"
+printf '%s\n' "tick saved" "click find-vo" wait-dialog dialog "destroy" >"$TMP/script-gone2"
+gui gone2
+has "$TMP/gui-gone2.log" "script: quit (the window destroyed under Find a safe undervolt" "the window went under the Start dialog"
+grep -q "Gtk-CRITICAL\|Gtk-WARNING\|GLib-GObject-CRITICAL" "$TMP/gui-gone2.out" && bad "  ... GTK warnings after it: $(grep -m3 'CRITICAL\|WARNING' "$TMP/gui-gone2.out")" || ok "  ... no GTK warning, no crash: Quick tune and the search page leave their gone widgets alone"
+[ ! -s "$TMP/step.log" ] && ok "  ... and no search started" || bad "  ... a search ran: $(cat "$TMP/step.log")"
+
 echo "== the one-click path: Find best voltage, to its end"
 one_click one
 blk "$TMP/gui-one.log" dump 3 >"$TMP/o3"
@@ -322,6 +330,11 @@ echo "== the one-click path with LACT running and the administrator allowing Tes
 lact_on; limits 'allow_lact_override = 1
 '
 one_click onelact lact
+has "$TMP/o1" "lact tick: shown, not ticked" "onelact: \"Test anyway while LACT runs\" counts for this one run: unticked once it started (third Fable check M3)"
+ok "onelact: the run got --override-lact from the search page's own Start (the runner refuses to start while LACT runs without it, and this one ran to its end)"
+printf '%s\n' "tick saved" "tick lact" "click find-vo" wait-dialog "dialog-press cancel" wait-no-dialog sleep dump quit >"$TMP/script-lactcancel"
+gui lactcancel
+has "$TMP/gui-lactcancel.log" "lact tick: shown, not ticked" "  ... and after a cancelled Start too: never remembered"
 lact_off; limits ''
 
 echo "== Apply goes through Try a setting's own Apply dialog (the same warnings and typed confirmations)"

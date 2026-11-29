@@ -1672,6 +1672,7 @@ int gtune_search_begin(GtkWidget *page, int start, int to, int seconds, int fina
     keep[0] = spin(S->o_secs); keep[1] = spin(S->o_start); keep[2] = spin(S->o_to); keep[3] = spin(S->o_final);
     keep_ov = S->final_s_override;
     rc = search_begin(S, start, to, seconds, final_s, lact, tag, run, rn, why, wn, &lt, &was);
+    if (S->dead) return rc;   /* (L9) its boxes are gone: nothing to put back */
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(S->o_secs), keep[0]);
     if (!S->following) {   /* (a running search's page shows its own numbers) */
         gtk_spin_button_set_value(GTK_SPIN_BUTTON(S->o_start), keep[1]);
@@ -1711,6 +1712,10 @@ static int search_begin(sgui *S, int start, int to, int seconds, int final_s, in
     }
     snprintf(S->run_tag, sizeof S->run_tag, "%s", tag && *tag ? tag : "");
     on_start(NULL, S);   /* the page's own Start: its dialog (the warning, the typed value), its argv, its follow */
+    if (S->dead) {   /* (third Fable check L9) the window went under the Start dialog (the tray's Quit): its widgets are gone */
+        snprintf(why, wn, "the window was closed");
+        return S->following ? 0 : 1;
+    }
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S->saved), was);
     if (lt && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->lact_tick)))   /* (cancelled: never remembered) */
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S->lact_tick), FALSE);

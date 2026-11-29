@@ -1652,7 +1652,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     driver's highest memory clock, down to about half of factory power - so one click and the search page's own
     Start dialog start it. Test... is the same search with one value and no final check (a memory clock test steps
     from the card's memory clock up to the value). A search that cannot start says why next to the row, with the one
-    button that fixes it (Tick it, Limits and LACT..., Unlock GPU tuning...); no button is greyed without a reason.
+    button that fixes it (*Tick "I have saved my work"*, *Tick "Test anyway while LACT runs"* - each tick button
+    says which box it ticks -, Limits and LACT..., Unlock GPU tuning...); no button is greyed without a reason.
     While it runs: step N of M, the value, the time left, the hottest temperature, passes and failures so far, and
     Stop; at the end one plain sentence and **Use in plan**, **Apply now...**, **Save into LACT...**, **Save as
     profile...** (shown only when there is a value to use). A test's run id carries "test" (the plan's stress test
@@ -1662,7 +1663,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     search result and the search pages' history leave it out, `burner profile import-result` refuses it, and
     `burner history` lists it as a Quick tune test with no suggestion (`--json`: `quick_tune`, `suggestion` null);
     the runner still writes the record (gtr_run_is_test: the window's own AXIS-test- / AXIS-plan- run names). Ticks: *Allow values past the suggested floor (your floor: X mV)* (typed floor), *Test anyway while
-    LACT runs* (only when the administrator allows it), *I have saved my work*; **Limits and LACT...** beside them.
+    LACT runs* (only when the administrator allows it; it counts for ONE test or search, as on the search pages, and
+    is unticked when the run starts or its Start is cancelled: third Fable check M3), *I have saved my work*; **Limits and LACT...** beside them.
     Durations: stress test seconds, search seconds per step, final check minutes (60 s, 60 s, 10 min). Buttons:
     **Preview** (what the service would write; nothing sent), **Apply...**, **Stress test the plan...**, **Save as
     profile...**, **Export to LACT...**, **Apply through LACT...**, **Load current values** and the two go-back
@@ -1720,7 +1722,9 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     settings - `SRS_TESTING` set to anything else, a made-up root or a test socket alone - uses neither socket, and
     the real `/run/lactd.sock` only when it is a socket owned by root, as LACT's own is; `tests/lact_api_unit.c`, in
     `make test-quick` and `test-burner-try`, checks every mix, the owner check and the reader without a window). Try a setting's test script shows its own page
-    first (Quick tune is the tab's first page now). Tests: `tests/burner-quick-test.sh` (also in `make
+    first (Quick tune is the tab's first page now). *Save into LACT...* stops when the result's value no longer fits
+    its row, instead of going on with what was ticked before (L8); the window destroyed under a search page's Start
+    dialog that Quick tune opened leaves the gone widgets of both pages alone (L9). Tests: `tests/burner-quick-test.sh` (also in `make
     test-burner-try`; `make test-quick` alone): the page on the made-up card, each row's Test... and Find best...
     opening the right search page's Start with the right numbers, Preview sends nothing, the deep tick needs the typed
     floor, the LACT tick only while LACT runs and the administrator allows it, a one-click search to its end with LACT

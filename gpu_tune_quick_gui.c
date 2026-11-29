@@ -426,10 +426,10 @@ static int run_blocked(qgui *Q, char *why, size_t n, int *fx)
 
 static const char *fx_label(int fx)
 {
-    switch (fx) {
-    case FX_TICK_LACT: return "Tick it";
-    case FX_TICK_DEEP: return "Tick it...";
-    case FX_TICK_SAVED: return "Tick it";
+    switch (fx) {   /* (third Fable check: the coordinator's call, queued for the owner) each says exactly which box it ticks */
+    case FX_TICK_LACT: return "Tick \"Test anyway while LACT runs\"";
+    case FX_TICK_DEEP: return "Tick \"Allow values past the suggested floor\"...";
+    case FX_TICK_SAVED: return "Tick \"I have saved my work\"";
     case FX_LIMITS: return "Limits and LACT...";
     case FX_UNLOCK: return "Unlock GPU tuning...";
     case FX_PAGE: return "Open the search page";
@@ -695,6 +695,13 @@ static void start_run(qgui *Q, int ri, int kind)
         bs_axes[ax].title, bs_axes[ax].what, s, t, secs, fin ? ", then the final check" : "");
     rc = gtune_search_begin(Q->search[ax], s, t, secs, fin, ticked(Q->saved), lact_test(Q) && ticked(Q->lact), kind == 1 ? "test" : kind == 2 ? "plan" : NULL,
                             run, sizeof run, why, sizeof why);
+    if (Q->dead) return;   /* (third Fable check L9) the window went under the search page's Start dialog: its widgets are gone */
+    if (ticked(Q->lact)) {   /* (M3) "Test anyway while LACT runs" counts for this one run, as on the search pages: never remembered */
+        Q->setting++;
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(Q->lact), FALSE);
+        Q->setting--;
+        rows_check(Q);
+    }
     if (rc == 0) { follow(Q, ax, ri, kind, run); say(Q, "Started (%s). Stop ends it at once; the card then goes back to the values it had.", run); }
     else if (rc == 1) say(Q, "Cancelled. Nothing was changed.");
     else {
@@ -876,19 +883,21 @@ static void on_limits(GtkButton *b, gpointer d)
 }
 
 /* ------------------------------------------------------------------ the result: Use in plan, Apply now, profile, LACT */
-static void use_value(qgui *Q, int ri, int value)
+/* 0 = the value is in the plan (ticked); -1 = refused (said) */
+static int use_value(qgui *Q, int ri, int value)
 {
     qrow *r = &Q->row[ri];
     char a[32];
-    if (!r->ok || value < r->lo || value > r->hi) { say(Q, "%s is outside what the plan allows for this row now.", fv(a, sizeof a, value, r->unit, r->sign)); return; }
+    if (!r->ok || value < r->lo || value > r->hi) { say(Q, "%s is outside what the plan allows for this row now.", fv(a, sizeof a, value, r->unit, r->sign)); return -1; }
     Q->setting++;
     gtk_spin_button_set_value(GTK_SPIN_BUTTON(r->spin), value);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(r->tick), TRUE);
     Q->setting--;
     rows_check(Q);
     say(Q, "%s is in the plan (row \"%s\", ticked). Nothing was sent.", fv(a, sizeof a, value, r->unit, r->sign), r->title);
+    return 0;
 }
-static void on_use(GtkButton *b, gpointer d) { qgui *Q = d; (void)b; use_value(Q, Q->res_ri, Q->res_value); }
+static void on_use(GtkButton *b, gpointer d) { qgui *Q = d; (void)b; (void)use_value(Q, Q->res_ri, Q->res_value); }
 static void on_applynow(GtkButton *b, gpointer d)
 {
     qgui *Q = d;
@@ -918,7 +927,10 @@ static void on_lactsave(GtkButton *b, gpointer d)
 {
     qgui *Q = d;
     (void)b;
-    use_value(Q, Q->res_ri, Q->res_value);
+    if (use_value(Q, Q->res_ri, Q->res_value)) {   /* (third Fable check L8) never on with what was ticked before */
+        say(Q, "Save into LACT: nothing was sent (the value could not be put into the plan).");
+        return;
+    }
     on_lact_apply(NULL, Q);
 }
 
@@ -960,7 +972,7 @@ static void on_hist_row(GtkTreeView *tv, GtkTreePath *path, GtkTreeViewColumn *c
         else snprintf(q, sizeof q, "Put %s - the suggestion of %s (%s) - into the plan? Nothing is sent: Apply... does that, with every warning.",
                       fv(a, sizeof a, rec.suggestion, A->unit, A->sign), A->title, rec.checked ? "checked" : "not checked");
         dpar(box, "", q, 0);
-        if (dlg_run(Q, &dl) == GTK_RESPONSE_OK && i < Q_N) use_value(Q, i, rec.suggestion);
+        if (dlg_run(Q, &dl) == GTK_RESPONSE_OK && i < Q_N) (void)use_value(Q, i, rec.suggestion);
         else say(Q, "Cancelled. The plan is as it was.");
         gtd_end(&dl);
     }
@@ -1629,6 +1641,13 @@ static gboolean script_tick(gpointer d)
             fprintf(g_qlog, "shot: %s\n", a1);
         } else fprintf(g_qlog, "shot: nothing to draw\n");
     }
+    else if (!strcmp(cmd, "destroy")) {   /* the window goes under an open dialog, as the tray's Quit can (third Fable check L9) */
+        GtkWidget *tw = gtk_widget_get_toplevel(Q->page);
+        fprintf(g_qlog, "script: quit (the window destroyed under %s)\n", dl ? gtk_window_get_title(GTK_WINDOW(dl)) : "no dialog");
+        fflush(g_qlog);
+        if (GTK_IS_WINDOW(tw)) gtk_widget_destroy(tw);
+        return G_SOURCE_REMOVE;
+    }
     else if (!strcmp(cmd, "quit")) { fprintf(g_qlog, "script: quit\n"); fflush(g_qlog); exit(0); }
     else fprintf(g_qlog, "script: unknown command %s\n", cmd);
     fflush(g_qlog);
@@ -1899,7 +1918,8 @@ GtkWidget *gtune_quick_new(GtkWidget *tool, GtkWidget *const search[4], GtkWidge
         GtkWidget *rb = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
         Q->b_use = qbtn("Use in plan", "Put this value into its row of the plan (ticked). Nothing is sent.", G_CALLBACK(on_use), Q);
         Q->b_applynow = qbtn("Apply now...", "Apply this value through Try a setting's Apply dialog (every warning).", G_CALLBACK(on_applynow), Q);
-        Q->b_lactsave = qbtn("Save into LACT...", "Put this value into the plan and apply it through LACT (LACT keeps it).", G_CALLBACK(on_lactsave), Q);
+        Q->b_lactsave = qbtn("Save into LACT...", "Put this value into the plan (its row ticked) and apply the plan's ticked rows through LACT, as Apply "
+                             "through LACT... does (LACT keeps them). Nothing goes when the value does not fit its row now.", G_CALLBACK(on_lactsave), Q);
         Q->b_saveprof = qbtn("Save as profile...", "Save this result as a profile (checked when its final check passed).", G_CALLBACK(on_saveprof), Q);
         gtk_box_pack_start(GTK_BOX(rb), Q->b_use, FALSE, FALSE, 0);
         gtk_box_pack_start(GTK_BOX(rb), Q->b_applynow, FALSE, FALSE, 0);
