@@ -103,7 +103,11 @@ static int la_call(const char *req, char **ans, char *why, size_t wn)
             cap *= 2;
         }
         r = recv(fd, b + len, cap - len - 1, 0);
-        if (r <= 0) { if (len) { b[len] = 0; close(fd); *ans = b; return 0; } snprintf(why, wn, "LACT's service closed the connection without an answer"); break; }
+        if (r <= 0) {   /* (third Fable check L4) LACT ends every answer with its newline: without it the answer is cut off */
+            if (len) snprintf(why, wn, "LACT's answer was cut off (the connection closed before its end)");
+            else snprintf(why, wn, "LACT's service closed the connection without an answer");
+            break;
+        }
         len += (size_t)r;
         b[len] = 0;
         if ((nl = memchr(b, '\n', len))) { *nl = 0; close(fd); *ans = b; return 0; }
@@ -113,19 +117,26 @@ static int la_call(const char *req, char **ans, char *why, size_t wn)
     return -1;
 }
 
-/* the answer's data, when its status is "ok" (else NULL; why = LACT's own words when it gave some) */
+/* the answer's data, when its status is "ok" (else NULL; why = LACT's own words when it gave some). LACT 0.10.1 answers
+   {"status":"ok","data":...} or {"status":"error","data":{"description":"...","source":{...} or null}} (lact-schema
+   response.rs: serde_error::Error); the answer must be ONE whole JSON object (third Fable check L4) */
 static const char *la_data(const char *ans, char *why, size_t wn)
 {
-    char st[16] = "", msg[400] = "";
-    const char *d;
-    if (!ans || !tj_text(tj_key(ans, "status"), st, sizeof st)) { snprintf(why, wn, "LACT's answer is not one SRS understands (another LACT version?)"); return NULL; }
+    char st[16] = "", msg[400] = "", inner[400] = "";
+    const char *d, *e, *src;
+    int depth;
+    if (!ans || *tj_ws(ans) != '{' || !(e = tj_skip(ans, 0)) || *tj_ws(e) || !tj_text(tj_key(ans, "status"), st, sizeof st)) {
+        snprintf(why, wn, "LACT's answer is not one SRS understands (another LACT version?)");
+        return NULL;
+    }
     d = tj_key(ans, "data");
     if (strcmp(st, "ok") || !d) {
-        if (d && !tj_text(d, msg, sizeof msg)) {   /* an error object: its words, as plain as LACT gives them */
-            const char *m = tj_key(d, "message");
-            if (!m || !tj_text(m, msg, sizeof msg)) snprintf(msg, sizeof msg, "%.300s", d);
-        }
-        snprintf(why, wn, "LACT refused: %s", msg[0] ? msg : st);
+        /* (third Fable check L3) an error object: its "description", and the innermost "source"'s description (the cause) */
+        if (d && !tj_text(d, msg, sizeof msg) && !tj_text(tj_key(d, "description"), msg, sizeof msg)) snprintf(msg, sizeof msg, "%.300s", d);
+        for (src = d ? tj_key(d, "source") : NULL, depth = 0; src && *tj_ws(src) == '{' && depth < 16; src = tj_key(src, "source"), depth++)
+            if (!tj_text(tj_key(src, "description"), inner, sizeof inner)) break;
+        if (inner[0] && strcmp(inner, msg)) snprintf(why, wn, "LACT refused: %s: %s", msg[0] ? msg : st, inner);
+        else snprintf(why, wn, "LACT refused: %s", msg[0] ? msg : st);
         return NULL;
     }
     return d;
@@ -271,11 +282,15 @@ int la_confirm(int keep, char *why, size_t n)
     char *ans = NULL, w[600];
     const char *d;
     int rc;
-    if (la_call(keep ? "{\"command\":\"confirm_pending_config\",\"args\":\"confirm\"}" : "{\"command\":\"confirm_pending_config\",\"args\":\"revert\"}",
+    /* (third Fable check H1) ConfirmPendingConfig(ConfirmCommand) is a newtype variant, and ConfirmCommand is
+       #[serde(tag = "command")]: its args are an OBJECT, {"command":"confirm"} - LACT 0.10.1 refuses a bare word
+       ("invalid type: string, expected internally tagged enum ConfirmCommand") */
+    if (la_call(keep ? "{\"command\":\"confirm_pending_config\",\"args\":{\"command\":\"confirm\"}}"
+                     : "{\"command\":\"confirm_pending_config\",\"args\":{\"command\":\"revert\"}}",
                 &ans, why, n)) return -1;
     d = la_data(ans, w, sizeof w);
     if (d) rc = 0;
-    else if (strcasestr(w, "no pending")) { rc = 1; snprintf(why, n, "%s", w); }   /* the timer ran out first */
+    else if (strcasestr(w, "No pending config changes")) { rc = 1; snprintf(why, n, "%s", w); }   /* the timer ran out first */
     else { rc = -1; snprintf(why, n, "%s", w); }
     free(ans);
     return rc;

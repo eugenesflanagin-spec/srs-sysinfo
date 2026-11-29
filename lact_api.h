@@ -2,17 +2,23 @@
 /* lact_api.h - "Apply through LACT" (SRS 3.0, owner's Quick tune request): SRS asks LACT's own daemon (lactd) to take
  * the plan's values, so LACT owns and keeps them - no conflict with LACT and no "Test anyway" needed.
  *
- * LACT's daemon API, as LACT 0.10.1 answers it (a read-only probe on the owner's PC, 2026-11-29): one JSON line per
- * request on its socket /run/lactd.sock - {"command": NAME, "args": {...}} - and one JSON line back,
- * {"status": "ok", "data": ...} (or "error"). SRS sends only these: system_info (the version: SRS talks to LACT 0.10.x
+ * LACT's daemon API, as LACT 0.10.1 answers it (a read-only probe on the owner's PC, 2026-11-29) and as its source
+ * declares it (tag v0.10.1: lact-schema request.rs, response.rs, config.rs; lact-daemon server.rs, handler.rs): one JSON
+ * line per request on its socket /run/lactd.sock and one JSON line back, ended by its newline (an answer without it is
+ * cut off: an error). Request is #[serde(tag = "command", content = "args")]: {"command":"system_info"} with no args,
+ * {"command":"get_gpu_config","args":{"id":ID}}, and confirm_pending_config, a newtype variant of ConfirmCommand
+ * (#[serde(tag = "command")]): {"command":"confirm_pending_config","args":{"command":"confirm"}} (or "revert") - an
+ * object, never a bare word, which LACT refuses ("Failed to deserialize"). The answer is {"status":"ok","data":...} or
+ * {"status":"error","data":{"description":"...","source":{...} or null}} (serde_error::Error): SRS shows the
+ * description and the innermost source's. SRS sends only these: system_info (the version: SRS talks to LACT 0.10.x
  * only), list_devices (LACT's id of the card: VENDOR:DEVICE-SUBVENDOR:SUBDEVICE-PCI address), list_profiles (the profile
  * in force), get_gpu_config (the card's whole settings in that profile), set_gpu_config (the same settings with ONLY the
  * plan's fields changed: voltage_offset, gpu_clock_offsets "0", max_memory_clock, power_cap - the fan block and every
  * other field are passed on byte for byte) and confirm_pending_config (confirm or revert). LACT applies a new setting
  * and puts the old one back by itself after its own timer (apply_settings_timer) unless it is confirmed: SRS confirms
  * ONLY when the user clicks Keep, and reverts on Cancel, on closing the dialog and when the time runs out.
- * The shape of set_gpu_config (its args {id, config} and its reply, the timer in seconds) was NOT seen by the probe:
- * a reply SRS does not expect counts as a refusal, and SRS then sends revert.
+ * set_gpu_config's args are {"id": ID, "config": GpuConfig} and its answer is LACT's apply_settings_timer in seconds
+ * (handler.rs edit_gpu_config); a reply SRS does not expect counts as a refusal, and SRS then sends revert.
  * SRS never writes LACT's settings file, never restarts lactd, never sends a fan setting.
  *
  * Tests: with SRS_TESTING=1 the real socket is NEVER used: only SRS_TEST_LACTD_SOCKET (an absolute path that is not the

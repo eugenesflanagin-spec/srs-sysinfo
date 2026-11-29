@@ -138,6 +138,8 @@ widthok() {
     [ -n "$w" ] && [ "$w" -gt 0 ] && [ "$w" -le 1600 ] && [ -n "$m" ] && [ "$m" -le 1600 ] && ok "$2: the window is $w pixels wide (smallest $m), at most 1600" || bad "$2: window width '$w', smallest '$m'"
 }
 nreq() { grep -c '"request"' "$TMP/lactd.log" 2>/dev/null || true; }
+# every line SRS sent was read by the strict stand-in (LACT 0.10.1's serde shapes): none refused
+lact_clean() { if grep -q '"refused"' "$TMP/lactd.log"; then bad "$1: the stand-in (as LACT 0.10.1) could not read a request of SRS: $(grep '"refused"' "$TMP/lactd.log")"; else ok "$1: every request of SRS was read as LACT 0.10.1 reads it"; fi; }
 
 echo "== the page builds with the made-up card; Preview sends nothing"
 printf '%s\n' dump "tick vo" "set vo -60" "tick power" "set power 280" "click preview" wait-dialog dialog "dialog-press cancel" wait-no-dialog dump "tick saved" sleep "shot-page $SHOTS/burner-quick.png" quit >"$TMP/script-page"
@@ -333,11 +335,77 @@ has "$L" "Type 350" "  ... above factory: the typed confirmation, as on Try a se
 has "$L" "Cancel (default)" "  ... Cancel is the default"
 [ ! -s "$LOG" ] && ok "  ... Cancel: nothing was written" || bad "  ... writes: $(cut -f2 "$LOG" | paste -sd' ')"
 
+echo "== the stand-in lactd reads every request as LACT 0.10.1's serde does (third Fable check H1)"
+lactd --timer 2
+python3 -I - "$TMP/lactd.sock" "$TMP/lactd.log" <<'PY' && ok "the stand-in refuses the old confirm shape (args \"confirm\") with LACT's own answer, takes {\"command\":\"confirm\"}, and refuses other wrong shapes" || bad "the stand-in is not strict: see above"
+import json, socket, sys, time
+sock, logp = sys.argv[1], sys.argv[2]
+def call(line):
+    c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); c.settimeout(5); c.connect(sock); c.sendall(line.encode() + b"\n")
+    b = b""
+    while not b.endswith(b"\n"):
+        d = c.recv(65536)
+        assert d, ("no newline", line, b)
+        b += d
+    c.close()
+    assert b.count(b"\n") == 1 and b" " not in b.split(b'"description"')[0], ("one compact line", b)
+    return json.loads(b)
+def refused(line, words):
+    a = call(line)
+    assert a["status"] == "error" and a["data"]["description"] == "Failed to deserialize", (line, a)
+    assert words in a["data"]["source"]["description"] and a["data"]["source"]["source"] is None, (line, a)
+cfg = call('{"command":"get_gpu_config","args":{"id":"1002:7550-1234:5678-0000:0c:00.0"}}')["data"]
+cfg["voltage_offset"] = -50
+assert call(json.dumps({"command": "set_gpu_config", "args": {"id": "1002:7550-1234:5678-0000:0c:00.0", "config": cfg}}, separators=(",", ":"))) == {"status": "ok", "data": 2}
+# SRS 3.0's old line (before the fix): LACT 0.10.1 cannot read it - nothing is confirmed, its timer puts the old values back
+refused('{"command":"confirm_pending_config","args":"confirm"}', 'invalid type: string "confirm", expected internally tagged enum ConfirmCommand')
+refused('{"command":"confirm_pending_config","args":"revert"}', 'expected internally tagged enum ConfirmCommand')
+time.sleep(2.6)
+log = [json.loads(l) for l in open(logp)]
+assert {"timer": "reverted"} in log and not any(r.get("saved") for r in log), log
+assert call('{"command":"get_gpu_config","args":{"id":"1002:7550-1234:5678-0000:0c:00.0"}}')["data"]["voltage_offset"] == -40
+# the right line is taken
+assert call(json.dumps({"command": "set_gpu_config", "args": {"id": "1002:7550-1234:5678-0000:0c:00.0", "config": cfg}}, separators=(",", ":")))["status"] == "ok"
+assert call('{"command":"confirm_pending_config","args":{"command":"confirm"}}') == {"status": "ok", "data": None}
+assert call('{"command":"confirm_pending_config","args":{"command":"confirm"}}') == {"status": "error", "data": {"description": "No pending config changes", "source": None}}
+# other shapes LACT's serde refuses
+refused('{"command":"confirm_pending_config","args":{"command":"keep"}}', "unknown variant `keep`")
+refused('{"command":"confirm_pending_config"}', "missing field `args`")
+refused('{"command":"get_gpu_config","args":"1002:7550-1234:5678-0000:0c:00.0"}', "expected struct variant")
+refused('{"command":"get_gpu_config"}', "missing field `args`")
+refused('{"command":"get_gpu_config","args":{}}', "missing field `id`")
+refused('{"command":"system_info","args":{}}', "expected unit")
+refused('{"command":"list_profiles","args":{"include_state":"no"}}', "expected a boolean")
+refused('{"args":{}}', "missing field `command`")
+refused('{"command":"set_gpu_config_now","args":{}}', "unknown variant `set_gpu_config_now`")
+refused('not json', "at line 1 column")
+for k, v in (("voltage_offset", -60.0), ("voltage_offset", True), ("max_memory_clock", "1258"), ("power_cap", "290")):
+    bad = dict(cfg); bad[k] = v
+    refused(json.dumps({"command": "set_gpu_config", "args": {"id": "1002:7550-1234:5678-0000:0c:00.0", "config": bad}}), "invalid type")
+bad = dict(cfg); bad["gpu_clock_offsets"] = {"zero": 100}
+refused(json.dumps({"command": "set_gpu_config", "args": {"id": "1002:7550-1234:5678-0000:0c:00.0", "config": bad}}), "Invalid key")
+# LACT's own answers: an unknown card, nothing pending
+assert call('{"command":"get_gpu_config","args":{"id":"1002:0000-0000:0000-0000:00:00.0"}}') == {"status": "ok", "data": None}
+a = call(json.dumps({"command": "set_gpu_config", "args": {"id": "1002:0000-0000:0000-0000:00:00.0", "config": cfg}}, separators=(",", ":")))
+assert a["data"]["description"] == "Controller '1002:0000-0000:0000-0000:00:00.0' not found", a
+PY
+lactd --pending
+python3 -I - "$TMP/lactd.sock" <<'PY' && ok "  ... and, as LACT, refuses a change while another program's change waits for its confirmation" || bad "  ... the pending refusal"
+import json, socket, sys
+c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); c.settimeout(5); c.connect(sys.argv[1])
+c.sendall(b'{"command":"set_gpu_config","args":{"id":"1002:7550-1234:5678-0000:0c:00.0","config":{"voltage_offset":-50}}}\n')
+b = b""
+while not b.endswith(b"\n"): b += c.recv(65536)
+assert json.loads(b) == {"status": "error", "data": {"description": "There is an unconfirmed configuration change pending", "source": None}}, b
+PY
+lactd_stop
+
 echo "== Apply through LACT (a stand-in lactd, made-up values)"
 lact_on
 lactd --timer 30
 printf '%s\n' "tick vo" "set vo -60" "click lact" wait-dialog dialog "dialog-press ok" wait-dialog dialog sleep sleep "dialog-press ok" wait-no-dialog sleep dump quit >"$TMP/script-keep"
 gui keep
+lact_clean keep
 L=$TMP/gui-keep.log
 has "$L" "Voltage offset: -40 mV -> -60 mV" "the dialog shows LACT's value now -> new"
 has "$L" "its profile \"Made-Up Quiet\" (the one in force)" "  ... in the profile LACT has in force"
@@ -352,7 +420,7 @@ i = cmds.index("set_gpu_config")
 assert cmds[:4] == ["system_info", "list_devices", "list_profiles", "get_gpu_config"], cmds
 assert cmds[i + 1] == "confirm_pending_config", cmds
 conf = [r["request"] for r in rq if "request" in r and r["request"]["command"] == "confirm_pending_config"][0]
-assert conf["args"] == "confirm", conf
+assert conf["args"] == {"command": "confirm"}, conf
 new = [r["request"]["args"]["config"] for r in rq if "request" in r and r["request"]["command"] == "set_gpu_config"][0]
 assert new["voltage_offset"] == -60 and new["gpu_clock_offsets"] == {"0": 100} and new["power_cap"] == 290.0, new
 assert new["fan_control_settings"]["curve"] == {"30": 0.2, "50": 0.35, "70": 0.6, "85": 1.0} and new["pmfw_options"]["acoustic_target"] == 1500, new
@@ -366,6 +434,7 @@ hasnt "$L" "does NOT show" "  ... LACT and the card show the new values: no mism
 lactd --timer 30
 printf '%s\n' "tick vo" "set vo -70" "click lact" wait-dialog "dialog-press ok" wait-dialog dialog "dialog-press cancel" wait-no-dialog sleep dump quit >"$TMP/script-revert"
 gui revert
+lact_clean revert
 has "$TMP/gui-revert.log" "output: Not kept. SRS asked LACT to put the old values back" "not kept: SRS reverts"
 has "$TMP/gui-revert.log" "output: LACT is back on its old values." "  ... and LACT reads back its old values"
 has "$TMP/gui-revert.log" "output: The card now: voltage offset -40 mV" "  ... the card too"
@@ -373,19 +442,21 @@ python3 -I - "$TMP/lactd.log" <<'PY' && ok "  ... lactd got revert, never confir
 import json, sys
 rq = [json.loads(l)["request"] for l in open(sys.argv[1]) if '"request"' in l]
 c = [r["args"] for r in rq if r["command"] == "confirm_pending_config"]
-assert c == ["revert"], c
+assert c == [{"command": "revert"}], c
 PY
 
 lactd --timer 3
 printf '%s\n' "tick vo" "set vo -70" "click lact" wait-dialog "dialog-press ok" wait-dialog wait-no-dialog sleep dump quit >"$TMP/script-late"
 gui late
+lact_clean late
 has "$TMP/gui-late.log" "output: Not kept in time. SRS asked LACT to put the old values back" "no click in time: not kept"
-grep -q '"confirm"' "$TMP/lactd.log" && bad "  ... SRS confirmed without a click" || ok "  ... never confirmed without the click"
+grep -q '"command": "confirm"}' "$TMP/lactd.log" && bad "  ... SRS confirmed without a click" || ok "  ... never confirmed without the click"
 
 lactd --refuse-set
 printf '%s\n' "tick vo" "set vo -70" "click lact" wait-dialog "dialog-press ok" wait-no-dialog sleep dump quit >"$TMP/script-refused"
 gui refused
-has "$TMP/gui-refused.log" "LACT refused: Could not apply settings (made-up refusal)" "LACT refuses: its own words, nothing kept"
+lact_clean refused
+has "$TMP/gui-refused.log" "LACT refused: Could not apply settings: made-up refusal" "LACT refuses: its own words, nothing kept"
 
 lactd --version 0.11.0
 printf '%s\n' "tick vo" "set vo -70" "click lact" sleep dump quit >"$TMP/script-ver"

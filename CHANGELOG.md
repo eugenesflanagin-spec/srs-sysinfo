@@ -1680,14 +1680,21 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     `list_devices`, `list_profiles`, `get_gpu_config`, then `set_gpu_config` with the card's whole settings and only
     `voltage_offset`, `gpu_clock_offsets` "0", `max_memory_clock` and `power_cap` changed - the fan block and every
     other field byte for byte). LACT applies them and waits for a confirmation: SRS asks **Keep these settings?** with
-    the seconds left and sends `confirm_pending_config` "confirm" ONLY on the click; *Put the old ones back*, closing
-    the dialog or the time running out send "revert" (or LACT reverts by itself). LACT is read once more right before the
+    the seconds left and sends `confirm_pending_config` with `{"command":"confirm"}` ONLY on the click; *Put the old ones
+    back*, closing the dialog or the time running out send `{"command":"revert"}` (or LACT reverts by itself). (Third
+    Fable check H1: the first build sent the bare word `"confirm"`, which LACT 0.10.1's serde refuses - its
+    ConfirmCommand is an internally tagged enum, an object - so LACT's timer put every change back; the stand-in LACT
+    took the wrong shape, so the tests passed.) LACT's error words are read from its `description` and the innermost
+    `source` (L3), and an answer without its final newline or not one whole JSON object is an error, not an answer (L4). LACT is read once more right before the
     change (a profile or settings changed while the dialog was open: nothing is sent), and afterwards LACT and the card are
     read back and compared: the message says what they show, and plainly when it is not what was kept or put back.
     LACT not reachable, not letting the user in (its `admin_group`), switching profiles by itself, another version,
     or an answer SRS does not expect: a plain message, nothing kept. SRS never writes LACT's settings file and never
-    restarts lactd. **Tested only against a stand-in LACT** (`tests/fake-lactd.py`, made-up values): the first real
-    use is the owner's, with LACT's own revert timer as the backup.
+    restarts lactd. **Tested only against a stand-in LACT** (`tests/fake-lactd.py`, made-up values) that follows LACT
+    0.10.1's source: it reads every request line as LACT's serde types do (request.rs, config.rs: the tag and args
+    of each command, struct and newtype variants, the type of every field of the card's settings) and answers an
+    unreadable line with LACT's own "Failed to deserialize" before it looks at anything pending; the test proves it
+    refuses SRS's old confirm line. The first real use is the owner's, with LACT's own revert timer as the backup.
   - Under the hood: `gtune_search_begin` starts a search page's own Start from another page; `gtune_tool_press` presses
     Try a setting's own buttons; `gtune_profiles_offer` opens the Profiles page's Save and Save for LACT dialogs for
     values that are not a profile yet; `lact_api.c` is the LACT client (its test seam: `SRS_TEST_LACTD_SOCKET`, only
