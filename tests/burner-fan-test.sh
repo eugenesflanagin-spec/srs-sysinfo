@@ -550,10 +550,10 @@ chmod 644 "$F0/fan_zero_rpm_enable"
 fixture; printf 'OD_SCLK_OFFSET:\n150Mhz\nOD_MCLK:\n0: 97Mhz\n1: 1375MHz\nOD_RANGE:\nSCLK_OFFSET:    -500Mhz       1000Mhz\nMCLK:      97Mhz       1500Mhz\nVDDGFX_OFFSET:    -200mv          0mv\nOD_VDDGFX_OFFSET:\n-60mV\n' >"$D0/pp_od_clk_voltage"
 mkdir -p "$R/proc/4245"; printf 'coolercontrold\n' >"$R/proc/4245/comm"; curvefile '0: 30C 20%\n1: 45C 35%\n2: 60C 60%\n3: 70C 80%\n4: 80C 100%\n' >"$F0/fan_curve"; start
 w gpu_reset_defaults
-js "$TMP/a.json" "d['ok'] is True and 'the fan was left as it is: CoolerControl controls' in d['result']['note'] and 'memory clock was left as it is' in d['result']['note']" \
+js "$TMP/a.json" "d['ok'] is True and 'NOT reset: the fan, the memory clock. CoolerControl controls' in d['result']['note'] and 'To reset the rest too: quit CoolerControl (and turn its service off), then use Go back to factory settings (sysreport-search burner restore stock) again' in d['result']['note']" \
     && [ "$(writes)" = "pp_od_clk_voltage	vo 0|pp_od_clk_voltage	s 0|pp_od_clk_voltage	c|hwmon/hwmon4/power1_cap	304000000" ] \
     && [ "$(curve "$F0/fan_curve.committed")" = "0: 30C 20%|1: 45C 35%|2: 60C 60%|3: 70C 80%|4: 80C 100%" ] \
-    && ok "RTM fix p1-F7: back to factory while CoolerControl runs: vo 0, s 0, c, factory power - no \"r\", CoolerControl's fan curve stays; said" || { bad "p1-F7: $(writes)"; cat "$TMP/a.json"; curve "$F0/fan_curve.committed"; }
+    && ok "RTM fix p1-F7: back to factory while CoolerControl runs: vo 0, s 0, c, factory power - no \"r\", CoolerControl's fan curve stays; the answer names what was NOT reset (fan, memory clock) and how to reset it (quit CoolerControl, then back to factory again)" || { bad "p1-F7: $(writes)"; cat "$TMP/a.json"; curve "$F0/fan_curve.committed"; }
 rm -rf "$R/proc/4245"
 # L90: the OverDrive table opens but cannot be read (here: a folder, read gives EISDIR): a fan commit is not judged "inside the limits"
 fixture; mv "$D0/pp_od_clk_voltage" "$TMP/od.keep"; mkdir "$D0/pp_od_clk_voltage"; start
@@ -587,6 +587,20 @@ n=$(writes | tr '|' '\n' | grep -cP 'fan_curve\tr$')
 [ "$n" = 1 ] && js "$TMP/st.json" 'd["result"]["last_return"]["ok"] is False and d["result"]["last_return"]["message"].startswith("the GPU service first wrote") and "may or may not have reached the card" in d["result"]["last_return"]["message"]' \
     && ok "RTM fix F1 L3: the return's fan \"r\" errors after it was handed over: one \"r\" only, the attempt is spent, and the outcome says it may have reached the card" \
     || { bad "F1 L3: $n x r, $(writes)"; cat "$TMP/st.json"; }
+# the owner's answer of 2026-11-29: the automatic return of a power-limit-only change is not refused on a fan-staged card either
+fixture; start
+ask "{\"method\":\"tuning_session_begin\",$ID0}" >"$TMP/sb.json"
+TOK=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"]["session"])' "$TMP/sb.json")
+w gpu_apply_power_limit "\"power_limit_w\":280,\"session\":\"$TOK\""
+python3 -I - "$F0/fan_curve" <<'PY2'
+import sys
+open(sys.argv[1], "w").write("OD_FAN_CURVE:\n0: 45C 30%\n1: 60C 58%\n2: 56C 60%\n3: 70C 85%\n4: 80C 100%\nOD_RANGE:\nFAN_CURVE(hotspot temp): 25C 100C\nFAN_CURVE(fan speed): 15% 100%\n")
+PY2
+: >"$LOG"; restart   # (the same boot: the session is taken up again, and the curve outside the rules marks the card fan-staged)
+for i in $(seq 1 120); do ask '{"method":"status"}' >"$TMP/st.json"; js "$TMP/st.json" 'd["result"]["session"] is None and d["result"]["last_return"] is not None' && break; sleep 0.2; done
+js "$TMP/st.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(writes)" = "hwmon/hwmon4/power1_cap	290000000" ] && [ "$(cat "$H0/power1_cap")" = 290000000 ] && grep -q "is marked fan-staged\|outside SRS's fan rules" "$TMP/daemon.log" \
+    && ok "a power-limit-only return on a card marked fan-staged (a curve outside the rules found at the start): the start 290 W is put back, not refused" \
+    || { bad "fan-staged power-only return: $(writes)"; cat "$TMP/st.json"; }
 # L49: Fans back to automatic while a start-up profile is on and its note cannot be written
 fixture; start
 ask "{\"method\":\"set_boot_profile\",$ID0,\"name\":\"uv\",\"voltage_offset_mv\":-50}" >"$TMP/bp.json"

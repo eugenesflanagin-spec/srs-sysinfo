@@ -863,7 +863,10 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
             before = now;   /* the card as it is now: the return's plan starts from here */
         }
     }
-    if (!want.reset && fan_dirty_has(before.pci) && staged_refuses) {
+    /* (the owner's answer of 2026-11-29: the automatic return of a power-limit-only change is not refused on a fan-staged card
+       either - the same rule as its M30 / L46 exemption: putting start values back must always work. A return that commits
+       - voltage, clock, memory clock - stays refused: its commit would send the staged fan values) */
+    if (!want.reset && fan_dirty_has(before.pci) && staged_refuses && !(ctx->internal && !want.has_vo && !want.has_sclk && !want.has_mclk)) {
         int found = fan_dirty_kind_of(before.pci) == FD_FOUND, vc = want.has_vo || want.has_sclk || want.has_mclk;
         snprintf(msg, sizeof msg, "%s; a commit now would send that curve to the card, so SRS commits %s on it until the fan is put back: Fans back "
                  "to automatic (sysreport-search burner fan auto) or Go back to factory settings (burner restore stock) - while LACT or CoolerControl "
@@ -1054,8 +1057,9 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                                  why, state, committed ? "" : L.commit_unknown ? " (the driver reported an error for the reset after it was handed over: "
                                  "amdgpu can send the table to the card before it reports one, so the reset may or may not have reached the card)" :
                                  " (the reset was not committed; these may be staged values)");
-            if (keep_fan) ADD(" The fan was left as it is: %s controls it, so the driver's own reset was not used (the voltage and core clock offsets "
-                              "were set line by line, the memory clock left as it is).", keep_fan == 1 ? "LACT" : "CoolerControl");
+            if (keep_fan) ADD(" NOT reset in any case: the fan and the memory clock - %s controls the fan, so the driver's own reset was not used (the "
+                              "voltage and core clock offsets were set line by line). To reset them too: quit %s, then use Go back to factory "
+                              "settings again.", keep_fan == 1 ? "LACT" : "CoolerControl", keep_fan == 1 ? "LACT" : "CoolerControl");
         } else if (ctx->internal) {
             /* RTM fix F1 M2: the session's automatic return committed (or its commit may have reached the card, and the one
                more try above did not work). Its "before" is the trial state the return is there to remove, so nothing of it
@@ -1073,6 +1077,8 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
             if (gone) ADD(" The card %s now, so SRS wrote nothing more to it.", after_read ? "is asleep (powered down by the kernel)" : "cannot be read");
             else ADD(" SRS writes nothing more: the values the card had before this return are the session's trial values, and putting those back "
                      "would undo the return. The card's file now shows: %s.", wx);
+            ADD(" To be sure of the card's state: Go back to how it was (sysreport-search burner restore start) or Go back to factory settings "
+                "(sysreport-search burner restore stock), or restart the PC.");
             if (ps == 1 || ps == -1) ADD(" %c%s.", pmsg[0] >= 'a' && pmsg[0] <= 'z' ? pmsg[0] - 'a' + 'A' : pmsg[0], pmsg + 1);
         } else {   /* committed (or a commit that may have reached the card), then something failed: the earlier values back,
                       inside the limits only, with a commit */
@@ -1133,10 +1139,14 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         char note[1200], ct[400];
         size_t l = (size_t)snprintf(note, sizeof note, "%s", plan.note);
         if (keep_fan && l < sizeof note)   /* (RTM fix p1-F7) */
-            l += (size_t)snprintf(note + l, sizeof note - l, "%sthe fan was left as it is: %s controls this card's fan, and SRS changes a fan only when "
-                                  "LACT and CoolerControl do not. So the driver's own reset (which resets the fan too) was not used: the voltage and "
-                                  "core clock offsets were set to 0 and committed, and the memory clock was left as it is (its factory value is known "
-                                  "only to the driver's own reset)", l ? "; " : "", keep_fan == 1 ? "LACT" : "CoolerControl");
+            l += (size_t)snprintf(note + l, sizeof note - l, "%sNOT reset: the fan%s%s. %s controls this card's fan, and SRS changes a fan "
+                                  "only when LACT and CoolerControl do not, so the driver's own reset (which resets the fan too, and is the only thing "
+                                  "that knows the factory memory clock) was not used: the voltage%s offset%s set to 0 and committed%s. To reset the rest "
+                                  "too: quit %s (and turn its service off), then use Go back to factory settings (sysreport-search burner restore "
+                                  "stock) again", l ? "; " : "", before.mclk_max_mhz != BC_NONE ? ", the memory clock" : "",
+                                  before.sclk_max_mhz != BC_NONE ? ", the core clock limits" : "", keep_fan == 1 ? "LACT" : "CoolerControl",
+                                  before.sclk_off_mhz != BC_NONE ? " and core clock" : "", before.sclk_off_mhz != BC_NONE ? "s were" : " was",
+                                  plan.want_power_w != BC_NONE ? ", and the factory power limit was written" : "", keep_fan == 1 ? "LACT" : "CoolerControl");
         if (retried && l < sizeof note)   /* (RTM fix F1 M2) */
             l += (size_t)snprintf(note + l, sizeof note - l, "%sthe driver answered the first commit with an error (it may or may not have reached the "
                                   "card), so the start values, still staged, were committed once more and read back", l ? "; " : "");

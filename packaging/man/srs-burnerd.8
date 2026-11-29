@@ -164,8 +164,9 @@ commit sends it along; close fan tools (LACT's fan control, for example) while c
 While a card is marked fan-staged (see THE FAN), every voltage, clock or memory-clock change on it is refused, and
 so is every power-limit change, raising or lowering (on some kernels a power-limit write may send the staged
 table too)
-.RB ( fan-staged );
-"back to factory" still works and clears it. On a card marked because a fan change of SRS's did not finish, a
+.RB ( fan-staged )
+\(em except a tuning session's automatic return of a power limit alone (putting start values back must always
+work); "back to factory" still works and clears it (not while LACT or CoolerControl controls the fan). On a card marked because a fan change of SRS's did not finish, a
 tuning session's automatic return first writes "r" in fan_curve (the card's own automatic fan; logged; that commit
 is named in the return's outcome, also when the return is refused after it; a power limit it moved is written back at
 once) when the fan
@@ -556,7 +557,8 @@ except that on a card marked by an unfinished change of SRS's the automatic retu
 CoolerControl controls the fan (running or set to start): then the driver's own reset ("r", which resets the fan too)
 is not used. The voltage offset and the core clock offset are set to 0 and committed, the factory power limit is
 written, the fan stays as that program set it, and the memory clock (and an RDNA 3 card's core clock limits) stay as
-they are, because only the driver's own reset knows their factory values; the answer says so. On a card marked
+they are, because only the driver's own reset knows their factory values; the answer says which values were NOT
+reset and why, and how to reset them too (quit that program, then back to factory settings again). On a card marked
 fan-staged it is then refused (that commit would send the staged fan values). gpu_reset_fan works also when the
 curve file cannot be read as amdgpu prints it ("r" takes no numbers); a zero-RPM file that is there but cannot be read
 is not reset, and the answer names it (never "the card's own fan settings are back"). The driver does not say whether the

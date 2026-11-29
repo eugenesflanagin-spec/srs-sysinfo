@@ -651,7 +651,7 @@ begin; w gpu_apply_voltage_offset "\"voltage_offset_mv\":-60,\"session\":\"$TOK\
 stop; mark; start $FAST FAKE_SYSFS_FAULT=commit-then-fails || exit 1
 waitfor 12 'd["result"]["session"] is None and d["result"]["last_return"] is not None'
 [ "$(since)" = "vo -100|c|c" ] && ! since | grep -q "vo -60" \
-    && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is False and "NOT put back" in d["result"]["last_return"]["message"] and "trial values" in d["result"]["last_return"]["message"] and "may or may not have reached" in d["result"]["last_return"]["message"]' \
+    && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is False and "NOT put back" in d["result"]["last_return"]["message"] and "trial values" in d["result"]["last_return"]["message"] and "may or may not have reached" in d["result"]["last_return"]["message"] and "restore start" in d["result"]["last_return"]["message"] and "restore stock" in d["result"]["last_return"]["message"]' \
     && ok "... and when the second commit errors too: nothing more is written (no vo -60), the outcome says the start values may or may not have reached the card" \
     || { bad "F1 M2 twice: $(since)"; cat "$TMP/s.json"; }
 
