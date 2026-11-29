@@ -55,8 +55,8 @@ static void lact_part(const gtune_gpu *g, int lact_running, bw_list *l)
     else
         snprintf(l->lact, sizeof l->lact, "LACT is running and controls this card, so SRS's GPU service refuses every change while it "
                  "runs. A test while LACT runs (\"Test anyway\") is switched off for this service. The administrator can allow it "
-                 "(strong warning, password): pkexec /usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1 "
-                 "--i-accept-the-risk. Or quit LACT's service first.");
+                 "(strong warning, password) with Limits and LACT... on this page (Allow testing while LACT runs), or in a terminal: "
+                 "pkexec /usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1 --i-accept-the-risk. Or quit LACT's service first.");
 }
 
 /* (3.0) the last line of every NVIDIA warning */
@@ -393,7 +393,9 @@ static const struct { const char *code, *words; } refusals[] = {
                            "or run sysreport-search burner agree in a terminal." },
     { "lact-running", "LACT is running and controls this card, so the GPU service left the card alone. Quit LACT's service first, or "
                       "- if the administrator allows tests while LACT runs - tick \"Test anyway\" (LACT puts its own values back at "
-                      "its next apply)." },
+                      "its next apply). The administrator allows those tests with Limits and LACT... on the Try a setting page "
+                      "(Allow testing while LACT runs), or: pkexec /usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1 "
+                      "--i-accept-the-risk." },
     { "foreign-value", "A commit sends the driver's whole table to the card, and another value in that table is outside SRS's limits "
                        "(or another program changed the table while SRS was writing), so the GPU service does not commit. Usually it is a "
                        "value another program such as LACT set - for example an undervolt below SRS's floor. Include that value, inside "

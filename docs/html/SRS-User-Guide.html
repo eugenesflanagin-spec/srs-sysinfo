@@ -5697,6 +5697,10 @@ from Tux Burner - to apply again later (with the same warnings), to hand
 to LACT as a new file, or to use at start-up (off unless you choose it;
 only a checked profile), or to put into a game's launch options (SRS
 only shows the text).</li>
+<li><strong>Limits and LACT...</strong> (in the Limits box of Try a
+setting, new in 3.0): see SRS's safety limits and, with the
+administrator password, move them or allow <em>Test anyway</em> while
+LACT runs (see <em>Limits and LACT...</em> below).</li>
 <li><strong>Report</strong>: what the card is set to right now, with its
 limits, SRS's own GPU service (<code>srs-burnerd</code>) and
 <strong>LACT</strong>, the program many people use for these settings.
@@ -6250,7 +6254,9 @@ alone is refused too while it is there</td>
 <td><em>LACT is running and controls this card</em>
 (<code>lact-running</code>)</td>
 <td>Quit LACT's service first, or - if the administrator allows tests
-while LACT runs - tick <em>Test anyway</em></td>
+while LACT runs - tick <em>Test anyway</em>. The administrator allows
+them with <strong>Limits and LACT...</strong> (Allow testing while LACT
+runs)</td>
 </tr>
 <tr>
 <td><em>The card is asleep</em> (<code>asleep</code>)</td>
@@ -6272,8 +6278,8 @@ change it. Use the card (start a program on it) and try again</td>
 <tr>
 <td><em>Below SRS's undervolt floor</em> / <em>above SRS's clock
 ceiling</em> (<code>below-floor</code>, <code>above-ceiling</code>)</td>
-<td>Moving a limit needs the administrator password and a strong warning
-(below)</td>
+<td>Moving a limit needs the administrator password and a strong
+warning: <strong>Limits and LACT...</strong> (below)</td>
 </tr>
 <tr>
 <td><em>Another GPU tuning program is running</em>
@@ -6565,6 +6571,7 @@ command or a limit.</li>
 <li><strong>LACT:</strong> while LACT runs, a change is refused. A
 change asked as a test ("Test anyway"; LACT puts its own values back at
 its next apply) goes ahead only if the administrator allowed such tests:
+<strong>Limits and LACT...</strong> on <em>Try a setting</em>, or
 <code>pkexec /usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1 --i-accept-the-risk</code>
 (off by default).</li>
 <li><strong>The driver's own range</strong> for the value. If the driver
@@ -6667,6 +6674,75 @@ the card's OverDrive fan settings) and then the factory power limit; it
 is never undone - if part of it fails, the answer says what the card
 shows. If the service is stopped in the middle of a change, it finishes
 that change first.</p>
+<p><strong>Limits and LACT...</strong> (new in 3.0)</p>
+<p><em>In plain words:</em> SRS's GPU service has three safety settings
+that only an administrator may move. The button <strong>Limits and
+LACT...</strong> in the <em>Limits</em> box of <em>Try a setting</em>
+shows them, says where they come from (the service, its limits file, or
+the defaults) and lets you change them. You need the administrator
+password; SRS never stores it.</p>
+<table>
+<thead>
+<tr>
+<th>Limit</th>
+<th>What it means</th>
+<th>Default</th>
+<th>Can be set to</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Undervolt floor</strong></td>
+<td>The deepest voltage offset the service ever writes; a search never
+goes past it</td>
+<td>-110 mV</td>
+<td>-500 .. 0 mV (-500 mV is the hard stop)</td>
+</tr>
+<tr>
+<td><strong>Core clock ceiling</strong></td>
+<td>The highest core clock offset the service ever writes</td>
+<td>+1000 MHz</td>
+<td>0 .. +5000 MHz</td>
+</tr>
+<tr>
+<td><strong>Allow testing while LACT runs (Test anyway)</strong></td>
+<td>Whether <em>Test anyway</em> may change a card while LACT controls
+it (LACT puts its own values back at its next apply)</td>
+<td>off</td>
+<td>on / off</td>
+</tr>
+</tbody>
+</table>
+<p><em>How it works:</em> change the values (each number has a
+<strong>Default</strong> button) and press <strong>Next...</strong>.</p>
+<ul>
+<li><strong>Past a default</strong> - a floor below -110 mV, a ceiling
+above +1000 MHz, or Test anyway switched on: SRS shows the service's own
+strong warning for each one (the same text as
+<code>srs-burnerd --set-limit</code> prints), then asks you to tick
+<em>I have read this and I accept the risk</em> and type <strong>I
+ACCEPT</strong> exactly, in capital letters. Enter in that field works
+only when both are right; otherwise it says what is missing. Cancel is
+the default.</li>
+<li><strong>Stricter, or back to the default:</strong> a normal
+confirmation.</li>
+<li>Then the system's own password prompt (pkexec) appears once for each
+changed limit. If you close it, the dialog says "not changed: the
+administrator password was not given" and tries no further limits. The
+page reads the limits again afterwards; the service uses them from its
+next request.</li>
+<li><strong>Back to the defaults:</strong> press
+<strong>Default</strong> for each number, untick Test anyway, then
+<strong>Next...</strong>.</li>
+<li>The window never writes the limits file itself: it runs
+<code>srs-burnerd --set-limit</code> (when SRS itself runs as root,
+without pkexec). Inside a Flatpak or Snap the button is greyed (there is
+no administrator prompt there).</li>
+</ul>
+<p><em>In a terminal:</em>
+<code>pkexec /usr/lib/srs/srs-burnerd --set-limit voltage-floor=-130 --i-accept-the-risk</code>
+(also <code>sclk-ceiling=MHZ</code>, <code>allow-lact-override=1</code>,
+or <code>NAME=default</code>; see the table below).</p>
 <p><em>Options</em> (administrator):</p>
 <table>
 <thead>
@@ -6923,6 +6999,17 @@ service would forget it), or the search's own folders
 (<code>~/.local/state/srs</code>, its <code>burner-runs</code>,
 <code>~/.local/share/srs/burner-results</code>) cannot take a file. The
 page then says <em>The search did not start</em> and why.</p>
+<p><em>When the search reaches SRS's floor</em> (new in 3.0). A search
+never goes past SRS's undervolt floor (-110 mV unless the administrator
+moved it). When it gets there - the last value it may test passed, or
+the next one was refused as below the floor - the result says so
+plainly, for example <em>it reached SRS's floor of -110 mV (the deepest
+undervolt SRS's GPU service writes), so it went no deeper</em>. That is
+the end of the range, not a fault. An administrator can move the floor
+with <strong>Limits and LACT...</strong> on <em>Try a setting</em> (or
+<code>pkexec /usr/lib/srs/srs-burnerd --set-limit voltage-floor=MV</code>),
+with a strong warning first. Find a safe overclock says the same about
+SRS's clock ceiling.</p>
 <p><em>A partial suggestion.</em> After <strong>Stop</strong> or the
 temperature limit, the result may show a <strong>partial
 suggestion</strong>: the deepest value that passed plus the 20 mV margin
@@ -7281,6 +7368,12 @@ final check</td>
 <td><em>ended at the suggested cap (going past it was not
 confirmed)</em></td>
 <td>The pause got no answer, or you ended it there</td>
+</tr>
+<tr>
+<td><em>... it reached SRS's ceiling of +1000 MHz</em></td>
+<td>The search got to SRS's clock ceiling (new in 3.0): the end of the
+range, not a fault. An administrator moves it with <strong>Limits and
+LACT...</strong></td>
 </tr>
 <tr>
 <td><em>No suggestion: ... leaves no overclock to suggest</em></td>
@@ -48120,11 +48213,12 @@ href="#sections-buses-1">buses-1</a>, <a
 href="#user-guide--615-ir-blaster">User Guide 6.15</a>.</em></li>
 <li><strong>Ceiling (clock ceiling)</strong> - the highest core clock
 offset SRS's GPU service will write (+1000 MHz by default;
-<code>srs-burnerd --set-limit sclk-ceiling=...</code> moves it, past the
-default only with a strong warning). Past the <em>suggested cap</em>
-(+500 MHz) a change also needs your typed confirmation. On NVIDIA cards
-(untested) the ceiling is fixed at +300 MHz: the limits file can only
-lower it. <em>See: <a
+<strong>Limits and LACT...</strong> on Try a setting, or
+<code>srs-burnerd --set-limit sclk-ceiling=...</code>, moves it, past
+the default only with a strong warning and the typed I ACCEPT). Past the
+<em>suggested cap</em> (+500 MHz) a change also needs your typed
+confirmation. On NVIDIA cards (untested) the ceiling is fixed at +300
+MHz: the limits file can only lower it. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
@@ -48846,11 +48940,14 @@ meaningless. <em>See: <a
 href="#sections-sensors">sensors</a>.</em></li>
 <li><strong>Floor (voltage floor)</strong> - the lowest value a program
 will write. SRS's GPU service (<code>srs-burnerd</code>) has a floor for
-the GPU voltage offset (-110 mV by default;
-<code>srs-burnerd --set-limit voltage-floor=...</code> moves it, past
-the default only with a strong warning): a deeper undervolt is refused.
-Its opposite for the clock offset is the <em>ceiling</em> (+1000 MHz).
-<em>See: <a href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+the GPU voltage offset (-110 mV by default, -500 mV at most;
+<strong>Limits and LACT...</strong> on Try a setting, or
+<code>srs-burnerd --set-limit voltage-floor=...</code>, moves it, past
+the default only with a strong warning and the typed I ACCEPT): a deeper
+undervolt is refused, and a search that gets there says that it reached
+SRS's floor. Its opposite for the clock offset is the <em>ceiling</em>
+(+1000 MHz). <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
 <li><strong>fontconfig</strong> - the Linux library that finds fonts and
@@ -50742,6 +50839,15 @@ not a stability verdict: in a search it gives <em>no verdict</em>.
 <em>See: <a href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
+<li><strong>Test anyway (LACT)</strong> - a change SRS's GPU service
+makes while LACT runs, as a test only: LACT puts its own values back at
+its next apply. Off by default; an administrator allows it with
+<strong>Limits and LACT...</strong> (Allow testing while LACT runs) or
+<code>srs-burnerd --set-limit allow-lact-override=1</code>, after a
+strong warning. Even then you tick it for each change; it is never
+remembered. <em>See: <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
 <li><strong>The Big Top</strong> - SRS's live window (2.5; Ctrl+G): a
 Performance tab that works like a task manager for the whole PC, and GPU
 tabs modelled on amdgpu_top. <em>See: <a
@@ -50934,6 +51040,11 @@ href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 less voltage than the factory set. Less heat, power and fan noise at the
 same speed; too much makes it unstable. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
+<li><strong>Undervolt floor</strong> - see <em>Floor (voltage
+floor)</em>: the deepest GPU voltage offset SRS's GPU service writes
+(-110 mV by default). <em>See: <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
 <li><strong>Untested (NVIDIA)</strong> - SRS's NVIDIA support was built

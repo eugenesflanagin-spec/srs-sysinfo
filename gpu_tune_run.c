@@ -2091,9 +2091,12 @@ int gtr_search(const gtr_opts *o)
         BAIL(!strcmp(g->svc_session, "returning") ? "SRS's GPU service is putting this card back after an earlier session; wait for it" :
              "a tuning session holds this card (an SRS window's Try a setting, or another user). Close it first");
     if (x->st->lact.running && !(o->override_lact && g->svc_allow_lact))
-        BAIL(o->override_lact ? "LACT is running and the administrator does not allow tests while it runs (allow_lact_override)"
+        BAIL(o->override_lact ? "LACT is running and the administrator does not allow tests while it runs (allow_lact_override). "
+                                "The administrator allows them with Limits and LACT... on the Try a setting page (Allow testing while LACT "
+                                "runs), or: pkexec /usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1 --i-accept-the-risk"
                               : "LACT is running and controls this card. A search while LACT runs needs --override-lact (test anyway), "
-                                "which the administrator must allow");
+                                "which the administrator must allow (Limits and LACT... on the Try a setting page, or pkexec "
+                                "/usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1 --i-accept-the-risk)");
     if (!(o->plan_only && running) && strcmp(g->svc_auto_return, "yes") && !(o->override_lact && !strcmp(g->svc_auto_return, "test-anyway"))) {
         snprintf(why, sizeof why, "SRS's GPU service could not put this card back by itself if the search died (%s). A search needs that automatic "
                  "return, so it does not start. Go back to factory settings (or to values inside SRS's limits) first",

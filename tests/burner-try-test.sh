@@ -908,6 +908,7 @@ EOF
     has "$TMP/l3" "This direction is safe" "says it is the safe direction"
     has "$TMP/l3" "LACT is running" "and the LACT paragraph"
     has "$TMP/l3" "switched off for this service" "\"Test anyway\" not allowed by the administrator: said so"
+    has "$TMP/l3" "with Limits and LACT... on this page (Allow testing while LACT runs)" "(owner F3) ... and it points to Limits and LACT... as well as the command"
     has "$TMP/l3" "button: _Apply 300 W (greyed)" "so Apply cannot be pressed"
     sect "$L" 12 >"$TMP/l4"; has "$TMP/l4" "Go back to LACT's settings?" "LACT: asks first"; has "$TMP/l4" "default: _Cancel" "default Cancel"
     sect "$L" 14 >"$TMP/l5"; has "$TMP/l5" "LACT applied its settings again" "LACT's command ran"

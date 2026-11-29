@@ -1571,6 +1571,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     refused as below the floor / above the ceiling - now says so in its result: "it reached SRS's floor of -110 mV
     (the deepest undervolt SRS's GPU service writes), so it went no deeper", and that Limits and LACT... (or
     `srs-burnerd --set-limit`) moves it. Before, a search that stopped at -110 mV looked broken.
+  - The LACT refusals of Try a setting, the searches and the service now name Limits and LACT... (Allow testing while
+    LACT runs) beside the command.
 
 ### Known limits and what was not tested
 

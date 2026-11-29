@@ -3489,11 +3489,11 @@ checks before it sends anything, so most refusals come before a request is even 
 | What you see | What it means, and what to do |
 |---|---|
 | *Another value in the card's table is outside SRS's limits* (`foreign-value`) | The driver's commit sends its whole table to the card. A value you did not set - usually LACT's undervolt below SRS's floor - would go along, so SRS committed nothing. Include that value, inside the limits, in the same change (the row offers *Stage -110 mV (nearest allowed)*), or go back to factory settings. A power-limit change alone is refused too while it is there |
-| *LACT is running and controls this card* (`lact-running`) | Quit LACT's service first, or - if the administrator allows tests while LACT runs - tick *Test anyway* |
+| *LACT is running and controls this card* (`lact-running`) | Quit LACT's service first, or - if the administrator allows tests while LACT runs - tick *Test anyway*. The administrator allows them with **Limits and LACT...** (Allow testing while LACT runs) |
 | *The card is asleep* (`asleep`) | The kernel powered it down to save energy; SRS never wakes a card to change it. Use the card (start a program on it) and try again |
 | *The GPU service's changes are locked* (`no-agreement`) | The administrator has not accepted the agreement for the service: `pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1` (1 = the agreement's version) |
 | *Outside what the card's driver accepts* (`out-of-range`) | The value is outside the driver's own range for this card |
-| *Below SRS's undervolt floor* / *above SRS's clock ceiling* (`below-floor`, `above-ceiling`) | Moving a limit needs the administrator password and a strong warning (below) |
+| *Below SRS's undervolt floor* / *above SRS's clock ceiling* (`below-floor`, `above-ceiling`) | Moving a limit needs the administrator password and a strong warning: **Limits and LACT...** (below) |
 | *Another GPU tuning program is running* (`other-service`) | Tux Burner's service or CoreCtrl's helper; two programs must not change one card. For a fan change also CoolerControl (running, its window open, or set to start), or a fan program that holds an RDNA 3 card's fan at a fixed speed (hwmon `pwm1_enable` not automatic) |
 | *LACT controls this card's fan* (`lact-fan`) | LACT runs or is set to start: SRS never changes the fan then, also not with *Test anyway*. Change the fan in LACT, or see *If LACT or CoolerControl own the fan* below |
 | *SRS does not set this fan curve / zero RPM* (`fan-unsafe`) | It breaks one of SRS's fan rules (below), or zero RPM would be on with a stop temperature above 50 C or not known. Nothing was changed; the answer names the rule |
@@ -3620,8 +3620,8 @@ nothing is written):
    effect. It checks before every single write that the card is not going to sleep. A request can never name a
    file, a command or a limit.
 4. **LACT:** while LACT runs, a change is refused. A change asked as a test ("Test anyway"; LACT puts its own
-   values back at its next apply) goes ahead only if the administrator allowed such tests:
-   `pkexec /usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1 --i-accept-the-risk` (off by default).
+   values back at its next apply) goes ahead only if the administrator allowed such tests: **Limits and LACT...** on
+   *Try a setting*, or `pkexec /usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1 --i-accept-the-risk` (off by default).
 5. **The driver's own range** for the value. If the driver does not report a range, the change is refused.
 6. **The floor:** no voltage offset below -110 mV, and never a positive one (no overvolt).
 7. **The ceiling:** no core clock offset above +1000 MHz; above +500 MHz only when you confirmed it.

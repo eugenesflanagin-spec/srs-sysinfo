@@ -180,11 +180,13 @@ int bp_make(const bc_card *g, const bp_limits *L, const bp_want *w, int lact_run
         REFUSE("lact-running", "LACT is running and controls this card's voltage, clock and power settings, so SRS leaves them alone. "
                "To try it anyway (a test only: LACT puts its own values back at its next apply), send the request again with "
                "\"override_lact\": true (the window asks \"Test anyway\"; the command line: --override-lact)%s",
-               L->allow_lact_override ? "" : "; that answer must first be allowed by the administrator: pkexec /usr/lib/srs/srs-burnerd "
-                                             "--set-limit allow-lact-override=1 --i-accept-the-risk");
+               L->allow_lact_override ? "" : "; that answer must first be allowed by the administrator: Limits and LACT... on SRS's "
+                                             "Try a setting page, or pkexec /usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1 "
+                                             "--i-accept-the-risk");
     if (lact_running && !L->allow_lact_override)
         REFUSE("lact-running", "LACT is running and controls this card's settings. \"override_lact\" (test anyway) is switched off for this "
-               "service: the administrator allows it with pkexec /usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1 --i-accept-the-risk");
+               "service: the administrator allows it with Limits and LACT... on SRS's Try a setting page, or pkexec "
+               "/usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1 --i-accept-the-risk");
 
     if (w->reset) {
         /* the driver's own factory table, then the factory power limit last (a commit can reset it anyway) */
