@@ -215,6 +215,8 @@ typedef struct {
     pthread_t t;
     gpu_hw *hw;
     double wsum, tsum;               /* all work (flop) and GPU seconds, for the average */
+    double load_s;                   /* the compute load: seconds of sustained load after the set-up (opening the GPU, sizing
+                                        the work); 0 when it never got there (3.0 RTM final fixes, Codex run 3 F15) */
     _Atomic int done;                /* written by the worker, read by the controller */
     int started, abandoned;          /* the thread runs / it never came back from a driver call */
     int many;                        /* one of several devices (All GPUs): a device that cannot start does not end the others */
@@ -473,7 +475,7 @@ static void *worker_main(void *arg)
     run_t *r = w->run;
     gb_ctx *ctx = NULL;
     char why[240] = "";
-    double work = 0, secs = 0;
+    double work = 0, secs = 0, t_load;
     unsigned maxreps = 1, reps = 1;
     int n = 128, variant = GV_OWN, rc;
     long wrong = 0;
@@ -531,6 +533,7 @@ static void *worker_main(void *arg)
     w->d.n = n;
     w->d.variant = variant;
     pthread_mutex_unlock(&w->mu);
+    t_load = now_s();   /* (F15: the sustained load starts here; the set-up before it is not counted) */
     while (!rc && !atomic_load(&r->stop) && now_s() < r->deadline) {
         double t = now_s(), gf;
         rc = w->ops->run(ctx, reps, &secs, &wrong);
@@ -553,6 +556,9 @@ static void *worker_main(void *arg)
         pthread_mutex_unlock(&w->mu);
         if (secs > PIECE_S * 2 && reps > 1) reps = (unsigned)((double)reps * PIECE_S / secs) + 1;
     }
+    pthread_mutex_lock(&w->mu);
+    w->load_s = now_s() - t_load;
+    pthread_mutex_unlock(&w->mu);
     if (rc) {
         snprintf(why, sizeof why, "%s: %s", rc_text(rc), w->ops->error(ctx));
         w_note(w, GBS_ABORTED, "%s", why);
@@ -574,6 +580,8 @@ typedef struct {
     gpuburn_cfg c;
     char when[32], abort_msg[240];
     char outside[300];                /* c.verdict's sentence: a failure the test's own numbers do not show ("" = none) */
+    char noverdict[300];              /* why a run whose own numbers passed gets no verdict ("" = none; 3.0 RTM final fixes:
+                                         the set-up ate the run, F15, or c.verdict's lost kernel-log lines, F8) */
     char pcis[GPUBURN_MAXDEV * 17];   /* every device of the run (F16) */
     int rc;
 } bx;
@@ -603,8 +611,9 @@ static void gburn_render_vram(srs_out *o, bx *x)
         const gpuburn_dev *d = &x->s.dev[i];
         char res[48], er[24], it[24], sp[32], nm[64];
         int col = d->state == GBS_FAILED ? C_RED : d->state == GBS_ABORTED ? C_ORANGE : d->state == GBS_STOPPED ? C_ORANGE : C_GREEN;
-        snprintf(res, sizeof res, "%s", d->state == GBS_FAILED ? "FAIL" : d->not_started ? "COULD NOT START" : d->state == GBS_ABORTED ? "ENDED EARLY" : d->state == GBS_STOPPED ? (d->errors ? "FAIL (stopped)" : "stopped, 0 wrong values") : x->outside[0] ? "FAIL (kernel log)" : "PASS");
+        snprintf(res, sizeof res, "%s", d->state == GBS_FAILED ? "FAIL" : d->not_started ? "COULD NOT START" : d->state == GBS_ABORTED ? "ENDED EARLY" : d->state == GBS_STOPPED ? (d->errors ? "FAIL (stopped)" : "stopped, 0 wrong values") : x->outside[0] ? "FAIL (kernel log)" : x->noverdict[0] ? "NO VERDICT" : "PASS");
         if (x->outside[0] && col == C_GREEN) col = C_RED;
+        else if (x->noverdict[0] && col == C_GREEN) col = C_ORANGE;
         if (d->partial && !strcmp(res, "PASS")) { snprintf(res, sizeof res, "PASS (only %.0f MiB)", d->fill_mb); col = C_ORANGE; }
         snprintf(er, sizeof er, "%ld", d->errors);
         snprintf(it, sizeof it, "%ld", d->iterations);
@@ -615,6 +624,7 @@ static void gburn_render_vram(srs_out *o, bx *x)
     so_par(o);
     so_tabs(o, tabs2, 1);
     if (x->outside[0]) { so_kvf(o, "Result of the run", C_RED, "FAIL - %s", x->outside); so_par(o); }
+    else if (x->noverdict[0]) { so_kvf(o, "Result of the run", C_ORANGE, "NO VERDICT - %s", x->noverdict); so_par(o); }
     for (i = 0; i < x->s.ndev; i++) {
         const gpuburn_dev *d = &x->s.dev[i];
         char a[32], b[32], m[32], pw[32] = "not available", ck[32] = "not available", fn[32] = "not available";
@@ -678,8 +688,9 @@ static void gburn_render(srs_out *o, void *ctx)
         const gpuburn_dev *d = &x->s.dev[i];
         char res[48], er[24], it[24], sp[32], nm[64];
         int col = d->state == GBS_FAILED ? C_RED : d->state == GBS_ABORTED ? C_ORANGE : d->state == GBS_STOPPED ? C_ORANGE : C_GREEN;
-        snprintf(res, sizeof res, "%s", d->state == GBS_FAILED ? "FAIL" : d->not_started ? "COULD NOT START" : d->state == GBS_ABORTED ? "ENDED EARLY" : d->state == GBS_STOPPED ? (d->errors ? "FAIL (stopped)" : "stopped, 0 errors") : x->outside[0] ? "FAIL (kernel log)" : "PASS");
+        snprintf(res, sizeof res, "%s", d->state == GBS_FAILED ? "FAIL" : d->not_started ? "COULD NOT START" : d->state == GBS_ABORTED ? "ENDED EARLY" : d->state == GBS_STOPPED ? (d->errors ? "FAIL (stopped)" : "stopped, 0 errors") : x->outside[0] ? "FAIL (kernel log)" : x->noverdict[0] ? "NO VERDICT" : "PASS");
         if (x->outside[0] && col == C_GREEN) col = C_RED;   /* its own numbers were right; the kernel log says otherwise */
+        else if (x->noverdict[0] && col == C_GREEN) col = C_ORANGE;   /* right numbers, but no verdict (F8, F15) */
         snprintf(er, sizeof er, "%ld", d->errors);
         snprintf(it, sizeof it, "%ld", d->iterations);
         snprintf(sp, sizeof sp, "%.0f GFLOPS", d->gflops_avg);
@@ -690,6 +701,9 @@ static void gburn_render(srs_out *o, void *ctx)
     so_tabs(o, tabs2, 1);
     if (x->outside[0]) {   /* said before the details, in red: a saved report must never read as a pass */
         so_kvf(o, "Result of the run", C_RED, "FAIL - %s", x->outside);
+        so_par(o);
+    } else if (x->noverdict[0]) {   /* nor as a pass when it has no verdict */
+        so_kvf(o, "Result of the run", C_ORANGE, "NO VERDICT - %s", x->noverdict);
         so_par(o);
     }
     for (i = 0; i < x->s.ndev; i++) {
@@ -979,6 +993,29 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
        ended by it first (3.0 phase 9 triple check) */
     if (c.load == GPUBURN_LOAD_VRAM && run->end == GBE_ERRORS) rc = 2;
     if (!rc && atomic_load(&run->user)) rc = 1;
+    /* 3.0 RTM final fixes (Codex run 3 F15, the assistant's call queued for the owner): the compute load's set-up (opening
+       the GPU, sizing the work) counts inside --seconds; a run whose sustained load was under half of it - the set-up ate
+       the time - has no verdict (as a VRAM load too short to read its fill back), never a PASS */
+    if (rc == 0 && c.load != GPUBURN_LOAD_VRAM) {
+        double least = -1;
+        for (i = 0; i < nw; i++) {
+            double l;
+            /* (a software renderer - only the tests burn one, SRS_GPU_SOFTWARE_ONLY - is left out: its set-up is the CPU
+               compiling the shaders, and its result is no verdict about a GPU anyway) */
+            if (!w[i].started || w[i].abandoned || x->s.dev[i].not_started || w[i].info.is_cpu) continue;
+            pthread_mutex_lock(&w[i].mu);
+            l = w[i].load_s;
+            pthread_mutex_unlock(&w[i].mu);
+            if (least < 0 || l < least) least = l;
+        }
+        if (least >= 0 && least < c.seconds / 2) {
+            snprintf(x->noverdict, sizeof x->noverdict, "the set-up (opening the GPU, sizing the work) took most of the run: only %.1f s of the "
+                     "%.0f s were sustained load, under half - run it longer", least, c.seconds);
+            rc = -2;
+            run->end = GBE_INCOMPLETE;
+            snprintf(x->abort_msg, sizeof x->abort_msg, "%.239s", x->noverdict);
+        }
+    }
     x->rc = rc;
     /* the caller's last word before anything is saved (gpu-burn --watch-kernel: the kernel log, watched a few seconds
        longer). 2.6.0 saved the report and the history line first, so a run that failed on a GPU reset was kept as PASS */
@@ -988,7 +1025,16 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
         for (i = 0; i < nw; i++)
             if (w[i].info.pci[0] && o2 < sizeof x->pcis) o2 += (size_t)snprintf(x->pcis + o2, sizeof x->pcis - o2, "%s%s", o2 ? "," : "", w[i].info.pci);
     }
-    if (c.verdict && !c.verdict(c.ud, rc, x->pcis, x->outside, sizeof x->outside)) x->outside[0] = 0;
+    if (c.verdict) {
+        int v = c.verdict(c.ud, rc, x->pcis, x->outside, sizeof x->outside);
+        if (v == 2 && rc == 0) {   /* no verdict, said (3.0 RTM final fixes, F8: kernel-log lines lost): not a PASS */
+            snprintf(x->noverdict, sizeof x->noverdict, "%s", x->outside);
+            rc = x->rc = -2;
+            run->end = GBE_INCOMPLETE;
+            snprintf(x->abort_msg, sizeof x->abort_msg, "%.239s", x->noverdict);
+        }
+        if (v != 1) x->outside[0] = 0;
+    }
     bench_save_render("gpuburn", gburn_render, x, o);
     {
         char params[400], res[500];
@@ -1002,11 +1048,11 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
             if (x->s.dev[0].bw > 0) snprintf(bw, sizeof bw, "%.1f GB/s", x->s.dev[0].bw);
             else snprintf(bw, sizeof bw, "%s", x->s.dev[0].probe_small ? "not measured (buffer small enough for the GPU's cache)" : "not measured");
             snprintf(res, sizeof res, "%s %ld wrong values, %ld parts checked, bandwidth %s%s%.200s", rc == 2 || x->outside[0] ? "FAIL" : rc == 0 ? "PASS" :
-                     rc == 1 ? "STOPPED" : "ENDED EARLY", errs, its, bw, x->abort_msg[0] ? "; " : "", x->abort_msg);
+                     rc == 1 ? "STOPPED" : x->noverdict[0] ? "NO VERDICT" : "ENDED EARLY", errs, its, bw, x->abort_msg[0] ? "; " : "", x->abort_msg);
         } else {
         snprintf(params, sizeof params, "backend=%s device=%s%s precision=%s seconds=%.0f limit=%.0fC n=%d", gb_name[backend], x->s.dev[0].device,
                  nw > 1 ? " (+more)" : "", c.prec == GP_FP64 ? "FP64" : "FP32", c.seconds, c.limit_c, x->s.dev[0].n);
-        snprintf(res, sizeof res, "%s %ld errors, %ld multiplications, %.0f GFLOPS%s%.200s", rc == 2 || x->outside[0] ? "FAIL" : rc == 0 ? "PASS" : rc == 1 ? "STOPPED" : "ENDED EARLY",
+        snprintf(res, sizeof res, "%s %ld errors, %ld multiplications, %.0f GFLOPS%s%.200s", rc == 2 || x->outside[0] ? "FAIL" : rc == 0 ? "PASS" : rc == 1 ? "STOPPED" : x->noverdict[0] ? "NO VERDICT" : "ENDED EARLY",
                  errs, its, gf, x->abort_msg[0] ? "; " : "", x->abort_msg);
         }
         if (x->outside[0]) { size_t k = strlen(res); snprintf(res + k, sizeof res - k, "; %.200s", x->outside); }

@@ -243,6 +243,19 @@ run hk-wrong "${KW[@]}" STUB_CMP_WRONG_AFTER=6 SRS_TEST_KMSG=$TMP/kmsg.mine -- -
 want 11 "wrong results AND a reset: exit 11 stays, the kernel events are listed" 'd["exit"] == 11 and d["errors"] > 0 and len(d["kernel_events"]) == 4'
 run hk-err "${KW[@]}" STUB_LAUNCH_ERR_AFTER=40 SRS_TEST_KMSG=$TMP/kmsg.mine -- --backend hip --seconds 5 --yes --json --watch-kernel
 want 14 "a runtime error AND a reset: exit 14 (the reset explains it)" 'd["exit"] == 14 and d["end"] == "runtime-error" and d["reason"].startswith("kernel log: ")'
+# 3.0 RTM final fixes (Codex run 3 F8, the assistant's call queued for the owner): lines the watch lost (here one line
+# longer than its reader takes) leave a run that would have passed WITHOUT a verdict - exit 13, end incomplete - never PASS
+python3 -I -c 'print("4,1,1,-;" + "x" * 9000)' >"$TMP/kmsg.long"
+run hk-lost "${KW[@]}" SRS_TEST_KMSG=$TMP/kmsg.long -- --backend hip --seconds 1 --yes --json --watch-kernel
+want 13 "F8: a kernel line the watch lost during a run that passed: exit 13, no verdict (end incomplete), said why" 'd["exit"] == 13 and d["result"] == "ended-early" and d["end"] == "incomplete" and d["kernel_records_lost"] >= 1 and d["reason"].startswith("kernel log lines were lost - a GPU fault could have been missed") and d["errors"] == 0'
+run hk-lost-plain "${KW[@]}" SRS_TEST_KMSG=$TMP/kmsg.long -- --backend hip --seconds 1 --yes --watch-kernel
+[ "$RC" = 1 ] && grep -q "ended early - kernel log lines were lost - a GPU fault could have been missed" "$ERR" && ! grep -qE '^SRS test stub GPU +PASS' <<<"$OUT" && grep -q "^Result of the run *NO VERDICT - kernel log lines were lost" <<<"$OUT" \
+    && ok "  ... without --json: exit 1, it says why, the report says NO VERDICT (no PASS)" || { bad "  ... plain lost-lines run: exit $RC"; tail -3 "$ERR"; }
+cat "$TMP/kmsg.long" "$TMP/kmsg.mine" >"$TMP/kmsg.lostmine"
+run hk-lost-mine "${KW[@]}" SRS_TEST_KMSG=$TMP/kmsg.lostmine -- --backend hip --seconds 1 --yes --json --watch-kernel
+want 14 "  ... lost lines AND this card's reset: exit 14 stays" 'd["exit"] == 14 and d["kernel_records_lost"] >= 1'
+run hk-lost-wrong "${KW[@]}" STUB_CMP_WRONG_AFTER=6 SRS_TEST_KMSG=$TMP/kmsg.long -- --backend hip --seconds 1 --yes --json --watch-kernel
+want 11 "  ... lost lines AND wrong results: exit 11 stays" 'd["exit"] == 11 and d["errors"] > 0'
 
 echo "== fake HIP: --json-live with wrong results"
 run hip-live STUB_CMP_WRONG_AFTER=6 -- --backend hip --seconds 2 --yes --json-live

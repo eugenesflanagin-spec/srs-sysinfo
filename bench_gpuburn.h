@@ -87,8 +87,9 @@ enum { GBE_NONE,          /* ran to the end */
        GBE_HUNG,          /* the GPU did not answer in time */
        GBE_LOST,          /* device lost */
        GBE_RUNTIME,       /* the GPU runtime reported an error */
-       GBE_INCOMPLETE };  /* 3.0, the VRAM load: the run was too short to read every part of the fill back (and the closing
-                             check): no verdict, no bandwidth */
+       GBE_INCOMPLETE };  /* 3.0, no verdict: the VRAM load was too short to read every part of the fill back (and the closing
+                             check; no bandwidth then); 3.0 RTM final fixes: the compute load's set-up took more than half of
+                             the run (F15), or c.verdict said kernel-log lines were lost (F8) */
 
 typedef struct {
     int rc;                          /* what bench_gpuburn returned */
@@ -128,7 +129,10 @@ typedef struct {
        history line are written (ud as for cb; rc is what bench_gpuburn is about to return, pci the first device's
        address). A return of 1 with a sentence in msg means something outside the test's own numbers (a GPU reset in
        the kernel log) makes the run a failure: the saved report and the history line then say FAIL with that
-       sentence, never PASS. bench_gpuburn's return value and *res are not changed by it. Not asked when nothing ran. */
+       sentence, never PASS. bench_gpuburn's return value and *res are not changed by it. Not asked when nothing ran.
+       3.0 RTM final fixes (F8): a return of 2 with a sentence, for a run that would have passed (rc 0), means the run has
+       NO verdict (kernel-log lines were lost): bench_gpuburn then returns -2 with that sentence (res->end GBE_INCOMPLETE) and
+       the report and history line say NO VERDICT. */
     int (*verdict)(void *ud, int rc, const char *pci, char *msg, size_t n);
 } gpuburn_cfg;
 

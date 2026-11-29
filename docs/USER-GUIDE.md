@@ -2962,15 +2962,19 @@ of this chapter.
 searches for the lowest stable voltage one step at a time - can run
 `sysreport-search gpu-burn --yes --json`: the result then comes as one line of JSON (a plain-text format
 programs can read), and the exit code says exactly what happened (0 PASS, 10 stopped, 11 wrong results,
-12 could not start, 13 ended early - with the VRAM pattern load also a run too short to read all of the
-filled memory back - 14 a GPU reset, 15 the temperature limit or a temperature sensor that stopped answering). Add **`--watch-kernel`** and
+12 could not start, 13 ended early or no verdict - with the VRAM pattern load also a run too short to read all of the
+filled memory back; with the matrix load also a run whose set-up (opening the GPU, sizing the work) took more than
+half of its time, so less than half of it was real load (3.0); a run that would have passed while the kernel-log
+watch lost lines (below) - 14 a GPU reset, 15 the temperature limit or a temperature sensor that stopped answering). Add **`--watch-kernel`** and
 SRS also watches the kernel log (the system's own diary) while the test runs and for 5 seconds after it.
 That matters because a GPU that is pushed too far often does not fail *inside* the test: the driver notices
 that the GPU stopped answering, restarts it (a *GPU reset*), and the program that crashes is the desktop,
 while the test's own numbers look fine. With the watch on, such a reset fails the run. (A line *Failed to
 initialize parser* is only listed: it is a program still using what an earlier reset took away, not a reset of this
 run.) With **All GPUs** a reset of any of the run's GPUs fails it. If the kernel wrote faster than SRS could read
-(the log *overran*), SRS says how many lines it lost - a reset among them would not have been seen. SRS masks the
+(the log *overran*), SRS says how many lines it lost - a reset among them would not have been seen - and a run that
+would have passed then has **no verdict** (exit 13; *kernel log lines were lost - a GPU fault could have been missed*),
+never a PASS (3.0). SRS masks the
 PC's name and anything that looks like a UUID in the kernel lines it keeps. If the kernel log
 cannot be read on your system, SRS says so instead of pretending that nothing happened (the JSON then has
 `"kernel_watch":"unreadable"` and the exit code is the test's own: treat such a run as not watched). A run
@@ -3832,7 +3836,9 @@ GPU resets are seen through the GPU service's reset watch and the test's own che
 parser* in the kernel log is shown but does not fail a step, a pause or the quiet wait: after a real GPU reset, a
 program you left open keeps writing it until you close it, and that is no new reset. A reset or ring timeout that
 the kernel logs while a value is being set counts for that value's step. When SRS's reader lost lines of the
-kernel log during a step (the log overran it), the step gets no verdict: a reset may have been among them.
+kernel log during a step (the log overran it), or GPU Burnin's own watch did, the step gets no verdict: a reset may
+have been among them. A step whose GPU Burnin set-up took more than half of its time (opening the GPU, sizing the
+work) gets no verdict either - too little real load (*load-too-short*): make the steps longer.
 
 *Another program changes the card during the search.* After each step SRS checks that the card's **other** values
 (the ones the search does not change) still read what they read at the start. When another program changed or
@@ -3843,7 +3849,8 @@ other program's value to the card too. The search's tuning session puts every st
 *After a failure.* Nothing is written until both reset watches were quiet for 15 s (SRS waits at most 5 minutes;
 the GPU service never writes inside its own 15 s quiet wait). When they are still not quiet after 5 minutes - the card
 keeps resetting or timing out - SRS writes nothing more: no step back and no final check (the result says the final
-check was not run), and the tuning session puts the start values back. Otherwise the card goes back to the
+check was not run), **the suggestion is withdrawn** (SRS cannot tell whether that value is stable; nothing is
+suggested, also when no final check was asked for), and the tuning session puts the start values back. Otherwise the card goes back to the
 **last value that passed**; the **suggestion** is that value plus the **20 mV** margin (toward factory), never
 deeper than **−110 mV** and never above 0 mV; the **final check** runs the suggestion for 10 minutes of load in 60 s
 load / 15 s pause cycles (the moment a card goes from load to idle is a known moment for hangs). Only after the final
@@ -4994,8 +5001,8 @@ not planned: on RDNA 4 cards, the RX 9000 series, the driver takes no fixed spee
 *bandwidth probe*, *CAP_SYS_ADMIN*, *ceiling*, *checked / not checked*, *checked with*, *clock lock*, *closing check*,
 *CoolerControl*, *curve shaped by another program*, *drop-in*, *EDC*,
 *factory power limit*, *fan curve*, *fan rules*, *fan-staged*, *final check*, *Find best VRAM speed*, *floor*,
-*full-speed temperature*, *hotspot temperature*, *how it was*, *LACT fingerprint*, *LACT gate*, *launch options*,
-*limited by*, *limits file*, *live strip*, *marker*, *memory clock*, *memory clock offset*, *memory error counters*,
+*full-speed temperature*, *hotspot temperature*, *how it was*, *kernel-log-gap*, *LACT fingerprint*, *LACT gate*, *launch options*,
+*limited by*, *limits file*, *live strip*, *load-too-short*, *marker*, *memory clock*, *memory clock offset*, *memory error counters*,
 *memory-counters-unclear*, *minimum gain*, *no verdict*, *NVAPI*, *NVML*, *partial suggestion*, *pause at the suggested cap*, *P-state 0*, *probe
 copies*, *profile*, *quiet wait*, *rated limit*, *read-back*, *reset watch*, *run record / result record*, *safety
 margin*, *sample set*, *Save for LACT*, *search*, *speed drop*, *srs-burnerd*, *staged change*, *start values*,

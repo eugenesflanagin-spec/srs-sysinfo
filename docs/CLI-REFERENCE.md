@@ -971,7 +971,7 @@ session (every check of the service; the session puts the start values back if t
 the voltage offset** - never the power limit, the clocks or the fans.
 
 A step **fails** on: wrong results (GPU Burnin exit 11, or errors counted with exit 0); the GPU stopped answering,
-device lost or a runtime error (exit 13; for the VRAM search an exit 13 with `"end":"incomplete"` is `vram-incomplete`, no verdict); a GPU reset or ring timeout in the kernel log seen by GPU Burnin (exit 14)
+device lost or a runtime error (exit 13; an exit 13 with `"end":"incomplete"` is no verdict instead: `kernel-log-gap` when GPU Burnin's own kernel-log watch lost lines, `vram-incomplete` for the VRAM search, else `load-too-short` - the compute load's set-up took more than half of the step); a GPU reset or ring timeout in the kernel log seen by GPU Burnin (exit 14)
 or by the search's own reader of `/dev/kmsg` (it counts each card's lines without a cap, so a flood of another card's
 lines cannot hide this card's); a reset of **this** card reported by the service's reset watch, or a lost kernel
 event (polled every 2 s; which card a reset was about comes from `gpu_reset_events`; on a PC with **one** graphics
@@ -986,7 +986,8 @@ service ending the session, a reset of **another** card (`other-card-reset`) or 
 on a PC with two or more graphics cards (no answer from `gpu_reset_events`, the service's list of its last 64 was
 full, or it gave back fewer events than it had counted: `unknown-card-reset`), the service restarting (its
 `start_id` changed, or its reset or event count went down: `service-restarted`), the search's own kernel-log reader
-missing lines (the log overran it, or it could not be read: `kernel-log-gap`), or no longer answering the
+missing lines (the log overran it, or it could not be read: `kernel-log-gap`; also when GPU Burnin's own watch lost
+lines), GPU Burnin's set-up taking more than half of the step (`load-too-short`), or no longer answering the
 connection (`service-gone`: noticed within about 15 s, then the step test gets up to 15 s to end, so the search ends
 within about 30 s; it tries the session's end once more, and if the service still does not answer it says that
 nothing can put the card back until the service runs again; a restart of the PC gives factory values, or LACT's if LACT applies its own at start-up). After Stop or the temperature limit the end may give a **partial suggestion**
@@ -1025,8 +1026,9 @@ the search says so at the start.
 
 After the first failure nothing is written until both reset watches were quiet for 15 s (SRS waits at most 5
 minutes; when they are still not quiet then - a reset or ring timeout again and again - it writes nothing more: no step
-back and no final check, the final check reads "not run (the reset watches were not quiet after the failure)", and the
-session's `restore start` puts the start values back); the card steps back to the last value that passed; the suggestion (that value + the margin, never deeper than the suggested floor −110 mV, never
+back and no final check, the final check reads "not run (the reset watches were not quiet after the failure) - the
+suggestion is withdrawn", **the suggestion is withdrawn** (no result record, exit 1 - also with `--final-check 0`; 3.0
+RTM final fixes: it was kept, not checked), and the session's `restore start` puts the start values back); the card steps back to the last value that passed; the suggestion (that value + the margin, never deeper than the suggested floor −110 mV, never
 above 0 mV) gets the final check; then the session ends with `restore start`: the card ends on the values it had when
 the search began (if the service answers that the return is pending - a reset a moment ago, or it has just started -
 the search waits for its outcome). **Stop** does not wait for quiet itself: the step is ended at once, there is no
@@ -1089,7 +1091,7 @@ it changed nothing). `step_back` has `ok` and, when it failed, `detail`. Every l
 (seconds since the start) and `run`. Failure words: compute-errors, kernel-reset, service-reset, no-answer,
 device-lost, runtime-error, timeout, crash, card-gone, temperature-limit, stopped, not-started, setup-error,
 session-ended, refused, apply-failed, other-card-reset, unknown-card-reset, service-restarted, kernel-log-gap, service-gone, stuck,
-session-unconfirmed, card-unreadable, files-unwritable; for the overclock and the efficiency search also speed-drop,
+session-unconfirmed, card-unreadable, files-unwritable, load-too-short; for the overclock and the efficiency search also speed-drop,
 no-speed, no-power, power-implausible; for the VRAM search also vram-errors, memory-errors, bandwidth-flat,
 bandwidth-fell, no-bandwidth, probe-changed, vram-incomplete, memory-counters-unclear (its `step_result` lines carry
 `bandwidth_gbs`, `probe_mb` and `probe_reps`, its `sample` lines `bandwidth_gbs`).
@@ -2180,7 +2182,7 @@ voltages or fans.** It never burns a software renderer such as llvmpipe as a GPU
 
 With `--device all`, a card that cannot start is marked in the table and a `note -` line says how many;
 the exit code comes from the cards that ran (all of them failing to start = 1, ended early).
-Exit code 0 = PASS, 1 = FAIL (errors found), stopped, or ended early by a safety rule, 2 = not
+Exit code 0 = PASS, 1 = FAIL (errors found), stopped, ended early by a safety rule, or no verdict (see exit 13 below), 2 = not
 started (bad option, not confirmed, back end not installed, no device, Stress & Burnin running).
 
 **The VRAM pattern load (`--load vram`, 3.0).** Most of the free video memory is filled with changing patterns
@@ -2230,7 +2232,7 @@ question before a run says how much it fills and that the desktop can stutter. T
 | 10 | Stopped by a signal (Ctrl+C, or SIGTERM from the program that started it); no errors so far | `stopped` |
 | 11 | FAIL: wrong results were found (with `--load vram`: wrong values read back from video memory). Wrong results always win (3.0): also when another device (`--device all`) or the same one ended the run first, for example at the temperature limit | `fail` |
 | 12 | Could not start: no device, the back end is not installed, `--pci` names no device of that back end, the GPU could not be opened | `not-started` |
-| 13 | Ended early: the GPU did not answer in time, the device was lost, or the GPU runtime reported an error. With `--load vram` also: the run was too short to read every part of the fill back and do the closing check (`"end":"incomplete"`, no verdict), or its bandwidth probe could not be prepared | `ended-early` |
+| 13 | Ended early: the GPU did not answer in time, the device was lost, or the GPU runtime reported an error. With `--load vram` also: the run was too short to read every part of the fill back and do the closing check (`"end":"incomplete"`, no verdict), or its bandwidth probe could not be prepared. **No verdict** (3.0 RTM final fixes, `"end":"incomplete"`) for a run whose own numbers passed when: the compute load's set-up (opening the GPU, sizing the work) took more than half of `--seconds`, so less than half was sustained load ("the set-up ... took most of the run: only N s of the M s were sustained load, under half - run it longer"; not on a software renderer); or, with `--watch-kernel`, the watch lost kernel-log lines ("kernel log lines were lost - a GPU fault could have been missed (N lines)"). Wrong results (11) and a reset (14) still win | `ended-early` |
 | 14 | A GPU reset or ring timeout appeared in the kernel log during the run (`--watch-kernel`), even if the numbers were right (a `parser-error` line alone does not count) | `fail` |
 | 15 | Ended early for temperature safety, **not** a verdict about stability. Two cases: the temperature limit was reached (a cooling limit), or (3.0) a temperature sensor that could be read stopped answering 4 times in a row, so the limit could no longer work - the GPU was not reported too hot; `reason` then begins "a temperature sensor stopped answering". The JSON `end` is `temperature-limit` in both | `ended-early` |
 | 2 | A wrong option (also `--json` without `--yes`); no JSON is printed | |
@@ -2260,7 +2262,7 @@ The result object (one line; shown wrapped here, with example values):
 |---|---|
 | `result`, `exit` | The verdict and the exit code (table above) |
 | `reason` | Why it ended early, could not start or failed, in plain words; empty after a clean PASS |
-| `end` | How the test itself ended: `completed`, `stopped`, `compute-errors`, `not-started`, `temperature-limit`, `no-answer`, `device-lost`, `runtime-error`, `incomplete` (3.0, `--load vram`: too short to read every part back; no verdict) |
+| `end` | How the test itself ended: `completed`, `stopped`, `compute-errors`, `not-started`, `temperature-limit`, `no-answer`, `device-lost`, `runtime-error`, `incomplete` (no verdict: 3.0, `--load vram`: too short to read every part back; 3.0 RTM final fixes: the compute load's set-up took more than half of the run, or `--watch-kernel` lost kernel-log lines - `reason` says which) |
 | `backend`, `device`, `pci` | What ran and where (`null` when nothing ran or the back end gives no PCI address, as a software renderer) |
 | `seconds`, `planned_seconds` | How long it ran, and how long it was asked to |
 | `iterations`, `errors`, `gflops_avg` | Matrix multiplications done, wrong results, average speed - summed over the devices. With `--load vram`: the parts checked, the wrong values read back, and `gflops_avg` 0 |
@@ -2270,7 +2272,7 @@ The result object (one line; shown wrapped here, with example values):
 | `kernel_watch` | `off` (not asked for), `on`, or `unreadable` with a `kernel_watch_note` saying why. **`unreadable` = not watched**: the exit code and `result` then come from the test's own numbers alone, exactly as without `--watch-kernel`. A program that needs the watch must check for `"kernel_watch":"on"`, not only for exit 0 |
 | `kernel_events` | With `--watch-kernel`: what the kernel log said about **this** card during the run (with `--device all`: about any of the run's GPUs). `kind` is `ring-timeout`, `gpu-reset`, `gpu-reset-done`, `device-lost`, `parser-error`, `nvidia-xid` or `gpu-hang`; `t_s` = seconds after the watch began; `process` = the program the driver blamed, when it said |
 | `kernel_events_other_cards` | How many kernel-log lines were about another graphics card (each line of a reset counts; they do not fail this run) |
-| `kernel_records_lost` | Kernel-log lines the watch could not read (the log overran it because the kernel wrote faster than it was read, a read error, or a line too long). A reset among them would not have been seen; the run says so on standard error ("note - N kernel-log lines lost"), but the exit code stays the test's own. A search step with lost lines gets no verdict (`kernel-log-gap`) |
+| `kernel_records_lost` | Kernel-log lines the watch could not read (the log overran it because the kernel wrote faster than it was read, a read error, or a line too long). A reset among them would not have been seen: the run says so on standard error ("note - N kernel-log lines lost"), and a run that would have passed ends **without a verdict** (3.0 RTM final fixes): exit 13, `"result":"ended-early"`, `"end":"incomplete"`, `reason` "kernel log lines were lost - a GPU fault could have been missed (N lines)" (without `--json`: exit 1, "ended early - ..." and NO VERDICT in the report and the history). Wrong results (11) and a reset (14) keep their codes. A search step with lost lines gets no verdict (`kernel-log-gap`) |
 | `kernel_other` | Driver error lines seen that SRS does not know as a reset (shown, not counted) |
 
 A `--json-live` line: `{"event":"sample","t_s":12.5,"planned_seconds":60,"iterations":3620,"errors":0,

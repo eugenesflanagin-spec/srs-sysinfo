@@ -218,7 +218,9 @@ typedef struct {
                                        power-implausible (3.0 phase 8 triple check: power readings that do not fit the
                                        row's limit, or cover too little of the step); phase 9: vram-errors, memory-errors,
                                        bandwidth-flat, bandwidth-fell, no-bandwidth, probe-changed; triple check:
-                                       vram-incomplete, memory-counters-unclear; Codex review run 3: kernel-log-gap */
+                                       vram-incomplete, memory-counters-unclear; Codex review run 3: kernel-log-gap (also GPU
+                                       Burnin's own watch's lost lines), load-too-short (the compute load's set-up took more
+                                       than half of the step) */
     char detail[300];               /* plain words */
     long errors, iterations;
     double seconds, gflops;         /* the step test's own numbers (-1 = not given) */

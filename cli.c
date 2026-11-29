@@ -1300,6 +1300,12 @@ static int gpuburn_kernel_verdict(void *ud, int rc, const char *pci, char *msg, 
         snprintf(msg, n, "%s", x->ksum);
         return 1;
     }
+    /* 3.0 RTM final fixes (F8, the assistant's call queued for the owner): a run that would have passed while the watch lost
+       lines is no clean PASS - it ends without a verdict (exit 13 with --json, "end":"incomplete"; 1 without) */
+    if (kw_lost(x->k) > 0 && rc == 0) {
+        snprintf(msg, n, "kernel log lines were lost - a GPU fault could have been missed (%ld line%s)", kw_lost(x->k), kw_lost(x->k) == 1 ? "" : "s");
+        return 2;
+    }
     return 0;
 }
 
@@ -1448,12 +1454,14 @@ static int cmd_gpu_burn(int argc, char **argv)
         "  --json-live   --json, plus one JSON line every half second while it runs\n"
         "  --watch-kernel  also watch the kernel log (/dev/kmsg, read only) during the run and for 5 s after it:\n"
         "                a GPU reset or a ring timeout there fails the run, even when it hit another program\n"
-        "                (the desktop) and the test's own numbers were right\n"
+        "                (the desktop) and the test's own numbers were right; kernel-log lines it lost (the log\n"
+        "                overran it) leave a run that would have passed without a verdict\n"
         "GPU Burnin never changes clocks, voltages or fans. Ctrl+C stops it.\n"
-        "Exit codes: 0 PASS, 1 stopped / compute errors / ended early, 2 not started or a wrong option.\n"
+        "Exit codes: 0 PASS, 1 stopped / compute errors / ended early / no verdict, 2 not started or a wrong option.\n"
         "With --json: 0 PASS, 10 stopped, 11 FAIL (compute errors, or wrong values read back from video memory),\n"
-        "12 could not start, 13 ended early (the GPU did not answer, device lost, runtime error; --load vram: too\n"
-        "short to read every part back), 14 a GPU reset\n"
+        "12 could not start, 13 ended early or no verdict (the GPU did not answer, device lost, runtime error;\n"
+        "--load vram: too short to read every part back; the set-up took more than half of --seconds; --watch-kernel:\n"
+        "kernel-log lines lost), 14 a GPU reset\n"
         "or ring timeout in the kernel log (--watch-kernel), 15 ended early at the temperature limit (or a temperature sensor\n"
         "stopped answering); 2 a wrong option.";
     srs_out o;

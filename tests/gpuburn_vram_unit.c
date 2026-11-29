@@ -38,13 +38,22 @@ static int fails;
 void so_tabs(srs_out *o, const int *px, int n) { (void)o; (void)px; (void)n; }
 void so_par(srs_out *o) { (void)o; }
 void so_kv(srs_out *o, const char *k, int color, const char *v) { (void)o; (void)k; (void)color; (void)v; }
-void so_kvf(srs_out *o, const char *k, int color, const char *fmt, ...) { (void)o; (void)k; (void)color; (void)fmt; }
+static char last_result[400];   /* the report's "Result of the run" line (3.0 RTM final fixes: FAIL / NO VERDICT) */
+void so_kvf(srs_out *o, const char *k, int color, const char *fmt, ...)
+{
+    va_list ap;
+    (void)o; (void)color;
+    if (strcmp(k, "Result of the run")) return;
+    va_start(ap, fmt);
+    vsnprintf(last_result, sizeof last_result, fmt, ap);
+    va_end(ap);
+}
 void so_row(srs_out *o, int n, const char *const *cells, const int *colors) { (void)o; (void)n; (void)cells; (void)colors; }
 void so_head(srs_out *o, const char *title) { (void)o; (void)title; }
 void so_note(srs_out *o, const char *s) { (void)o; (void)s; }
 void so_siv_header(srs_out *o, const char *what) { (void)o; (void)what; }
 void so_board_footer(srs_out *o) { (void)o; }
-void bench_save_render(const char *name, void (*fn)(srs_out *, void *), void *ctx, srs_out *o) { (void)name; (void)fn; (void)ctx; (void)o; }
+void bench_save_render(const char *name, void (*fn)(srs_out *, void *), void *ctx, srs_out *o) { (void)name; last_result[0] = 0; fn(o, ctx); }
 static char last_hist[600];   /* the last history line (3.0 RTM L55) */
 void bench_history_add(const char *test, const char *params, const char *result) { (void)test; (void)params; snprintf(last_hist, sizeof last_hist, "%s", result); }
 const char *bench_build_tag(void) { return "test"; }
@@ -76,6 +85,7 @@ static struct {
     int refuse_dev;               /* 3.0 RTM L56: this device's fill is refused (prep: GBP_UNSUPPORTED, as no free memory); -2 = all */
     size_t probe_clamp;           /* Codex run 3 F18: the probe's prep GIVES at most this (as Vulkan's largest storage buffer; 0 = any) */
     double prep_ms;               /* Codex run 3 F17: the first fill takes this long (wall time) */
+    double gemm_prep_ms;          /* 3.0 RTM final fixes (F15): the compute load's set-up takes this long (wall time) */
 } F;
 struct gb_ctx {
     int dev, kind;
@@ -127,6 +137,12 @@ static int f_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double *
         *maxreps = (unsigned)F.parts;
         return GBP_OK;
     }
+    if (kind == GK_GEMM) {   /* the compute load (3.0 RTM final fixes, F15): one 10 ms multiplication per rep */
+        if (F.gemm_prep_ms > 0) nap(F.gemm_prep_ms);
+        *work = 1e9;
+        *maxreps = 64;
+        return GBP_OK;
+    }
     if (kind == GK_PROBE && F.probe_max && n > F.probe_max) return GBP_ERROR;
     if (kind == GK_PROBE) {   /* (the size asked for, or less with probe_clamp: work = 2 x the buffer it GAVE) */
         size_t got = F.probe_clamp && n > F.probe_clamp ? F.probe_clamp : n;
@@ -140,6 +156,7 @@ static int f_run(gb_ctx *c, unsigned reps, double *secs, long *wrong)
 {
     *wrong = 0;
     if (c->kind == GK_PROBE) { F.probe_reps_seen = (int)reps; *secs = reps * 0.0001; return GBP_OK; }
+    if (c->kind == GK_GEMM) { *secs = reps * 0.010; nap(reps * 10.0); return GBP_OK; }
     {
         int only = (reps & GB_VRAM_CHECK_ONLY) != 0;
         unsigned r;
@@ -211,7 +228,31 @@ static void *g_ud;
 static volatile int g_cancel;          /* Codex run 3 F17: Stop for the next go() (set before it starts) */
 static char g_vpci[GPUBURN_MAXDEV * 17];   /* Codex run 3 F16: what the kernel-log verdict was asked about */
 static int g_vcalls;
-static int verdict_rec(void *ud, int rc, const char *pci, char *msg, size_t n) { (void)ud; (void)rc; (void)msg; (void)n; snprintf(g_vpci, sizeof g_vpci, "%s", pci ? pci : "(null)"); g_vcalls++; return 0; }
+static int g_vret;                    /* what verdict_rec answers (3.0 RTM final fixes: 2 = no verdict, F8) */
+static int g_vrc;                     /* the rc it was asked with */
+static int verdict_rec(void *ud, int rc, const char *pci, char *msg, size_t n)
+{
+    (void)ud;
+    snprintf(g_vpci, sizeof g_vpci, "%s", pci ? pci : "(null)");
+    g_vcalls++;
+    g_vrc = rc;
+    if (g_vret == 2 && rc == 0) { snprintf(msg, n, "kernel log lines were lost - a GPU fault could have been missed (3 lines)"); return 2; }
+    if (g_vret == 1) { snprintf(msg, n, "kernel log: GPU reset"); return 1; }
+    return 0;
+}
+/* 3.0 RTM final fixes (F15): the compute (matrix) load, one GPU */
+static int go_compute(double seconds, gpuburn_result *res)
+{
+    gpuburn_cfg c;
+    char why[300];
+    gpuburn_cfg_default(&c);
+    c.verdict = verdict_rec;
+    c.backend = GB_VULKAN;
+    c.seconds = seconds;
+    c.n_max = 128;
+    c.res = res;
+    return bench_gpuburn(&c, NULL, &g_cancel, why, sizeof why);
+}
 static int go(double seconds, int probe_reps, int all, gpuburn_result *res)
 {
     gpuburn_cfg c;
@@ -441,6 +482,31 @@ int main(int argc, char **argv)
     reset(8, 0.5);
     rc = go(2, 0, 0, &res);
     CHECK(!strcmp(g_vpci, "0000:0c:00.0"), "  ... one GPU: that one (%s)", g_vpci);
+
+    puts("== no verdict instead of a PASS (3.0 RTM final fixes: Codex run 3 F8 and F15)");
+    reset(8, 0.5);
+    rc = go_compute(2, &res);
+    CHECK(rc == 0 && res.end == GBE_NONE && !strncmp(last_hist, "PASS ", 5) && !last_result[0], "the compute load, a quick set-up: PASS (%s)", last_hist);
+    reset(8, 0.5);
+    F.gemm_prep_ms = 1500;   /* the set-up takes 1.5 s of a 2 s run */
+    rc = go_compute(2, &res);
+    CHECK(rc == -2 && res.end == GBE_INCOMPLETE && strstr(res.reason, "set-up") && strstr(res.reason, "under half") && g_vrc == -2,
+          "F15: a set-up of 1.5 s in a 2 s run: no verdict (rc %d, end %d: %s)", rc, res.end, res.reason);
+    CHECK(!strncmp(last_hist, "NO VERDICT ", 11) && !strncmp(last_result, "NO VERDICT - the set-up", 23), "  ... the history line and the saved report say NO VERDICT, never PASS (%s | %s)", last_hist, last_result);
+    reset(8, 0.5);
+    g_vret = 2;
+    rc = go_compute(2, &res);
+    CHECK(rc == -2 && res.end == GBE_INCOMPLETE && strstr(res.reason, "kernel log lines were lost") && !strncmp(last_hist, "NO VERDICT ", 11) &&
+          strstr(last_result, "NO VERDICT - kernel log lines were lost"), "F8: the verdict says lines were lost on a run that passed: no verdict (rc %d, end %d; %s)", rc, res.end, last_hist);
+    reset(8, 0.5);
+    F.inj_dev = 0; F.inj_part = 3; F.inj_after = 2; F.inj_word = 777;
+    rc = go(10, 0, 0, &res);
+    CHECK(rc == 2 && res.end == GBE_ERRORS && !strncmp(last_hist, "FAIL ", 5), "  ... wrong values with lost lines: FAIL stays (rc %d)", rc);
+    reset(8, 0.5);
+    g_vret = 1;
+    rc = go(2, 0, 0, &res);
+    CHECK(rc == 0 && !strncmp(last_hist, "FAIL ", 5) && !strncmp(last_result, "FAIL - kernel log", 17), "  ... a reset in the kernel log: FAIL as before (%s)", last_hist);
+    g_vret = 0;
     {   /* F12: no number as the time or the temperature limit is refused (alarm: before the fix the run never ended) */
         gpuburn_cfg c;
         char why[300] = "";

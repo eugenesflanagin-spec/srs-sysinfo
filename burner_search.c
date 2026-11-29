@@ -343,6 +343,7 @@ const char *bs_failure_words(const char *f)
         { "no-bandwidth", "the test reported no bandwidth, so the bandwidth rule cannot be applied (no verdict)" },
         { "probe-changed", "the bandwidth probe used another buffer size than before, so it cannot be compared (no verdict)" },
         { "vram-incomplete", "the VRAM pattern load did not read all of the filled memory back (no verdict)" },
+        { "load-too-short", "the test's set-up took more than half of the step, too little load for a verdict (no verdict)" },
         { "memory-counters-unclear", "the memory error counters could not be compared (no verdict)" },
     };
     size_t i;
@@ -428,7 +429,16 @@ static void judge_core(const bs_step_in *in, bs_step_out *o)
     if (in->svc_resets > 0) { out_set(o, BSV_FAIL, "service-reset", "SRS's GPU service saw a GPU reset during the step (the kernel's device event)", NULL); return; }
     if (ex == 13) {
         /* 3.0 phase 9 triple check: the VRAM load ran too short to read every part back - no finding about the card */
-        if (!strcmp(end, "incomplete")) { out_set(o, BSV_NOVERDICT, "vram-incomplete", "the test ended before it had read all of the filled video memory back: %s", reason[0] ? reason : "(no details)"); return; }
+        if (!strcmp(end, "incomplete")) {
+            /* 3.0 RTM final fixes: GPU Burnin's own no-verdict endings - its kernel-log watch lost lines (F8), the compute
+               load's set-up took more than half of the step (F15), the VRAM load too short to read its fill back */
+            if (j && num_l(tj_key(j, "kernel_records_lost")) > 0)
+                out_set(o, BSV_NOVERDICT, "kernel-log-gap", "GPU Burnin's own kernel-log watch missed lines during the step (%s)", reason[0] ? reason : "lines lost");
+            else if (in->vram_load)
+                out_set(o, BSV_NOVERDICT, "vram-incomplete", "the test ended before it had read all of the filled video memory back: %s", reason[0] ? reason : "(no details)");
+            else out_set(o, BSV_NOVERDICT, "load-too-short", "the test's set-up took most of the step, so it ran too little load for a verdict: %s", reason[0] ? reason : "(no details)");
+            return;
+        }
         if (!strcmp(end, "device-lost")) out_set(o, BSV_FAIL, "device-lost", "the GPU runtime reported device lost: %s", reason[0] ? reason : "(no details)");
         else if (!strcmp(end, "no-answer")) out_set(o, BSV_FAIL, "no-answer", "the GPU stopped answering: %s", reason[0] ? reason : "(no details)");
         else out_set(o, BSV_FAIL, "runtime-error", "the test ended early with an error: %s", reason[0] ? reason : "(no details)");

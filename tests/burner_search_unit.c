@@ -947,6 +947,19 @@ int main(void)
         in.json = "{\"tool\":\"srs gpu-burn\",\"result\":\"ended-early\",\"exit\":13,\"end\":\"incomplete\",\"reason\":\"the run was too short\",\"errors\":0,\"fill_parts\":22,\"iterations\":9,\"passes\":0}";
         bs_judge(&in, &o);
         CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "vram-incomplete"), "  ... gpu-burn's own early end for it (exit 13, end incomplete): no verdict, not a runtime error");
+        /* 3.0 RTM final fixes: GPU Burnin's other no-verdict endings (exit 13, end incomplete) - never a runtime error */
+        memset(&in, 0, sizeof in); in.exit_code = 13;
+        in.json = "{\"tool\":\"srs gpu-burn\",\"result\":\"ended-early\",\"exit\":13,\"end\":\"incomplete\",\"reason\":\"kernel log lines were lost - a GPU fault could have been missed (2 lines)\",\"errors\":0,\"kernel_watch\":\"on\",\"kernel_records_lost\":2}";
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "kernel-log-gap") && strstr(o.detail, "GPU Burnin's own kernel-log watch"), "F8: GPU Burnin's own watch lost lines (exit 13, end incomplete): no verdict (kernel-log-gap)");
+        in.vram_load = 1;
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "kernel-log-gap"), "  ... also in a VRAM step (not vram-incomplete)");
+        memset(&in, 0, sizeof in); in.exit_code = 13;
+        in.json = "{\"tool\":\"srs gpu-burn\",\"result\":\"ended-early\",\"exit\":13,\"end\":\"incomplete\",\"reason\":\"the set-up (opening the GPU, sizing the work) took most of the run: only 0.4 s of the 60 s were sustained load, under half - run it longer\",\"errors\":0}";
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "load-too-short") && strstr(o.detail, "0.4 s of the 60 s") && strstr(bs_failure_words("load-too-short"), "no verdict"),
+              "F15: a compute step whose set-up took more than half of it (exit 13, end incomplete): no verdict (load-too-short), not vram-incomplete");
         memset(&in, 0, sizeof in); in.json = "{\"tool\":\"srs gpu-burn\",\"result\":\"pass\",\"exit\":0,\"errors\":0,\"fill_parts\":22,\"iterations\":9,\"passes\":0,\"closing_check\":false}"; in.vram_load = 1;
         bs_judge(&in, &o);
         CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "vram-incomplete"), "  ... also in a final-check load (no bandwidth rule there)");
