@@ -1022,10 +1022,10 @@ static void on_start(GtkButton *b, gpointer d)
     if (gtr_running(NULL, NULL, 0)) {   /* (3.0 phase 8 triple check: said, not a button that does nothing) */
         refresh(S);
         if (!S->following) {
+            /* (Start stays as it is: the lock may still be this page's own ended search for a moment, which no tick looks at
+               again - a greyed Start would stay greyed; the next click checks again and says why) */
             gtk_label_set_text(GTK_LABEL(S->why), "Another search is running (one search at a time): its own page shows it. Stop it first, or wait.");
             gtk_widget_set_visible(S->why, TRUE);
-            S->blocked = 1;
-            gtk_widget_set_sensitive(S->b_start, FALSE);
         }
         return;
     }
