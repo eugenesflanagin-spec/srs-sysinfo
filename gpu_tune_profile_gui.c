@@ -68,6 +68,8 @@ static void cls(GtkWidget *w, const char *c, int on)
 }
 static GtkWindow *top(pgui *P) { GtkWidget *t = gtk_widget_get_toplevel(P->page); return GTK_IS_WINDOW(t) ? GTK_WINDOW(t) : NULL; }
 static void say(pgui *P, int orange, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+static char g_psaid[2000];          /* (owner, Quick tune) the page's last message: gtune_profiles_offer hands it on */
+static int g_psaid_orange;
 static void say(pgui *P, int orange, const char *fmt, ...)
 {
     char b[2000];
@@ -75,6 +77,8 @@ static void say(pgui *P, int orange, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(b, sizeof b, fmt, ap);
     va_end(ap);
+    snprintf(g_psaid, sizeof g_psaid, "%s", b);
+    g_psaid_orange = orange;
     if (P->dead) {   /* (RTM review M14: the page went with its window under a dialog - its label is gone) */
         if (g_plog) { fprintf(g_plog, "message (the page is gone, not shown): %s\n", b); fflush(g_plog); }
         return;
@@ -320,12 +324,12 @@ static void on_apply(GtkButton *b, gpointer d)
     say(P, 0, "\"%s\" is staged on Try a setting; its Apply dialog shows every warning. Nothing is sent before Apply there.", P->pv[k].name);
 }
 
+static void save_dialog(pgui *P, bpf_profile *pp, int g, const char *lead, const char *t);
 static void on_save(GtkButton *b, gpointer d)
 {
     pgui *P = d;
     bpf_profile p;
-    GtkWidget *dl, *box, *e, *tc;
-    char name[80], why[300], vals[300], t[40];
+    char t[40];
     int g = P->st ? gtune_pick(P->st) : -1, i;
     time_t now = time(NULL);
     struct tm tm;
@@ -341,14 +345,27 @@ static void on_save(GtkButton *b, gpointer d)
     if (P->st->gpu[g].cap_w != GTN_NONE) p.v[BPV_POWER] = P->st->gpu[g].cap_w;
     snprintf(p.source, sizeof p.source, "card");
     snprintf(p.checked_by, sizeof p.checked_by, "not checked (the card's values when it was saved)");
-    bpf_values_text(&p, vals, sizeof vals);
     localtime_r(&now, &tm);
     strftime(t, sizeof t, "card %Y%m%d %H%M", &tm);
+    save_dialog(P, &p, g, "SRS saves the values the card has now as a new profile (a file of yours; nothing on the card changes).", t);
+}
+/* the Save dialog for the values of *pp (the card g): the name, the tier; then the file */
+static void save_dialog(pgui *P, bpf_profile *pp, int g, const char *lead, const char *t)
+{
+    bpf_profile p = *pp;
+    GtkWidget *dl, *box, *e, *tc;
+    char name[80], why[300], vals[300];
+    int i;
+    bpf_values_text(&p, vals, sizeof vals);
     dl = dlg_new(P, "Save current values as a profile", "Save", 0, &box);
-    dpar(box, "", "SRS saves the values the card has now as a new profile (a file of yours; nothing on the card changes).", 0);
+    dpar(box, "", lead, 0);
     dpar(box, "Card:", P->st->gpu[g].name, 0);
     dpar(box, "Values:", vals, 0);
-    dpar(box, "", "It is NOT checked: only a search result whose final check passed is. It can be applied with every warning, but not used at start-up.", 1);
+    if (p.checked) {   /* (Quick tune: a search result whose final check passed - and what it was checked with) */
+        char ck[700];
+        bpf_checked_text(&p, ck, sizeof ck);
+        dpar(box, "Checked:", ck, 0);
+    } else dpar(box, "", "It is NOT checked: only a search result whose final check passed is. It can be applied with every warning, but not used at start-up.", 1);
     e = entry(box, "Name", t);
     tc = gtk_combo_box_text_new();
     for (i = BPT_NONE; i <= BPT_PERFORMANCE; i++) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(tc), i == BPT_NONE ? "No tier" : bpf_tier_label(i));
@@ -557,20 +574,27 @@ static void lact_preview(GtkEditable *ed, gpointer d)
     g_free(frag);
 }
 
+static void lact_dialog(pgui *P, const bpf_profile *prof);
 static void on_lact(GtkButton *b, gpointer d)
 {
     pgui *P = d;
-    int k = sel(P), g;
+    int k = sel(P);
+    (void)b;
+    if (k < 0) return;
+    lact_dialog(P, &P->pv[k]);
+}
+/* Save for LACT for the values of *prof (a profile of the list, or Quick tune's plan) */
+static void lact_dialog(pgui *P, const bpf_profile *prof)
+{
+    int k, g;
     lact_dlg L;
     GtkWidget *dl, *box, *sw;
     char day[16], ln[80], why[1200], code[32], dir[400], path[600], when[40], *frag;
     time_t t = time(NULL);
     struct tm tm;
-    (void)b;
-    if (k < 0) return;
     memset(&L, 0, sizeof L);
     L.P = P;
-    L.p = P->pv[k];
+    L.p = *prof;
     if ((g = card_of(P, &L.p)) < 0) { say(P, 1, "\"%s\" is for a card that is not in this PC, so SRS cannot check its values against the card's ranges. Nothing was written.", L.p.name); return; }
     {   /* SRS's own tests, as if LACT did not run and with no confirmation: a value SRS itself would not write, a power
            limit above factory and a clock offset above the suggested limit are not handed to LACT either */
@@ -1064,6 +1088,7 @@ GtkWidget *gtune_profiles_new(GtkWidget *tool)
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sw), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_container_add(GTK_CONTAINER(sw), v);
     P->page = sw;
+    g_object_set_data(G_OBJECT(sw), "pgui", P);   /* (owner, Quick tune: gtune_profiles_offer) */
     l = lbl("A profile is a named set of values for one graphics card (any of voltage offset, core clock offset, memory clock, power limit) "
             "with a tier label and how it was checked. Your profiles are files of yours; nothing on the card changes until you Apply one - "
             "and then you see the same warnings as on Try a setting. \"Checked\" means it passed SRS's final check (a search result); "
@@ -1121,4 +1146,31 @@ GtkWidget *gtune_profiles_new(GtkWidget *tool)
     buttons_update(P);
     script_start(P);
     return sw;
+}
+
+/* ------------------------------------------------------------------ (owner, Quick tune) the same dialogs for its plan */
+GtkWidget *gtune_profiles_dialog(void) { return g_pdlg; }
+
+int gtune_profiles_offer(GtkWidget *profiles, const char *what, const void *profv, char *msg, size_t n)
+{
+    pgui *P = profiles ? g_object_get_data(G_OBJECT(profiles), "pgui") : NULL;
+    const bpf_profile *prof = profv;
+    bpf_profile p;
+    int g;
+    if (n) msg[0] = 0;
+    if (!P || P->dead || !prof) { snprintf(msg, n, "the Profiles page is not there"); return 1; }
+    if (P->hold) { snprintf(msg, n, "a dialog of the Profiles page is open: close it first"); return 1; }
+    if (!bpf_count(prof)) { snprintf(msg, n, "the plan has no value ticked: tick \"change\" on a row first"); return 1; }
+    restat(P);
+    p = *prof;
+    g_psaid[0] = 0;
+    g_psaid_orange = 0;
+    if (!strcmp(what, "lact")) lact_dialog(P, &p);
+    else if (!strcmp(what, "save")) {
+        if ((g = card_of(P, &p)) < 0) { snprintf(msg, n, "the plan's card (PCI %s) is not in this PC", p.pci); return 1; }
+        save_dialog(P, &p, g, "SRS saves the values of Quick tune's plan as a new profile (a file of yours; nothing on the card changes).", "quick plan");
+        refresh(P);
+    } else { snprintf(msg, n, "the Profiles page has no such dialog"); return 1; }
+    snprintf(msg, n, "%s", g_psaid[0] ? g_psaid : "Cancelled. Nothing was saved.");
+    return g_psaid[0] && !g_psaid_orange && strncmp(g_psaid, "Cancelled", 9) ? 0 : 1;
 }

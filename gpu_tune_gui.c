@@ -2348,6 +2348,13 @@ static gboolean script_tick(gpointer d)
     return G_SOURCE_CONTINUE;
 }
 
+static gboolean script_show(gpointer d)
+{
+    bgui *G = d;
+    GtkWidget *st = G->dead ? NULL : gtk_widget_get_parent(G->page);
+    if (st && GTK_IS_STACK(st)) gtk_stack_set_visible_child(GTK_STACK(st), G->page);
+    return G_SOURCE_REMOVE;
+}
 static void script_start(bgui *G)
 {
     const char *s = getenv("SRS_TEST_BURNER_SCRIPT"), *lg = getenv("SRS_TEST_BURNER_LOG"), *t = getenv("SRS_TESTING");
@@ -2358,6 +2365,7 @@ static void script_start(bgui *G)
     g_tscript = g_strsplit(txt, "\n", -1);
     g_free(txt);
     g_timeout_add(300, script_tick, G);
+    g_idle_add(script_show, G);   /* (owner, Quick tune is the tab's first page now) the page its script drives is shown */
 }
 
 #define LOCKED_TEXT "GPU tuning is locked. Changing a graphics card's voltage, clocks or power limit can freeze the PC, lose work and, above " \
@@ -2426,6 +2434,29 @@ int gtune_tool_stage(GtkWidget *page, const char *pci, const int v[4], int open_
     if (open_apply) g_idle_add(idle_apply, G);   /* the page's own Apply...: its warning dialog, nothing sent before Apply in it */
     return 0;
 }
+
+int gtune_tool_press(GtkWidget *page, const char *what, char *why, size_t n)
+{
+    bgui *G = page ? g_object_get_data(G_OBJECT(page), "bgui") : NULL;
+    GtkWidget *b;
+    if (!G || G->dead) { snprintf(why, n, "the Try a setting page is not there"); return -1; }
+    b = !strcmp(what, "start") ? G->b_start : !strcmp(what, "factory") ? G->b_factory : !strcmp(what, "limits") ? G->b_limits :
+        !strcmp(what, "lact") ? G->b_lact : !strcmp(what, "unlock") ? G->b_unlock : NULL;
+    if (!b) { snprintf(why, n, "Try a setting has no such button"); return -1; }
+    if (G->busy) { snprintf(why, n, "a change on Try a setting is still running: wait until it is done"); return -1; }
+    if (G->hold) { snprintf(why, n, "a dialog of Try a setting is open: close it first"); return -1; }
+    if (!gtk_widget_get_visible(b) || !gtk_widget_is_sensitive(b)) {
+        const char *w = G->why && gtk_widget_get_visible(G->why) ? gtk_label_get_text(GTK_LABEL(G->why)) : "";
+        if (b == G->b_lact && G->lact_why && gtk_widget_get_visible(G->lact_why)) w = gtk_label_get_text(GTK_LABEL(G->lact_why));
+        snprintf(why, n, "%s", w && *w ? w : !gtune_agreement_get(NULL, 0) ? "accept the GPU tuning agreement first (Unlock GPU tuning... on Try a setting)" :
+                 "it cannot be used now (Try a setting greys it)");
+        return -1;
+    }
+    gtk_button_clicked(GTK_BUTTON(b));
+    return 0;
+}
+
+GtkWidget *gtune_tool_dialog(void) { return g_dlg; }
 
 void gtune_tool_refresh(GtkWidget *page)
 {

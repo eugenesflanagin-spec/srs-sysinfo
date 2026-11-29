@@ -31,14 +31,44 @@ int  gtune_tool_end_session(GtkWidget *page);
    and why. 0 = staged; -1 = not (why: another card, no agreement, a value outside what the page allows, a change running) */
 int  gtune_tool_stage(GtkWidget *page, const char *pci, const int v[4], int open_apply, const void *prof, char *why, size_t n);
 
+/* (owner, Quick tune) press one of Try a setting's own buttons, exactly as a click there: "start" (Go back to how it
+   was), "factory" (Go back to factory settings), "limits" (Limits and LACT...), "lact" (Go back to LACT's settings), "unlock" (Unlock GPU tuning...).
+   Its dialogs, warnings and confirmations are the page's own. 0 = pressed; -1 = not (why: greyed - with the page's own
+   reason when it shows one -, hidden, a change or a dialog of the page running) */
+int  gtune_tool_press(GtkWidget *page, const char *what, char *why, size_t n);
+/* the dialog of Try a setting that is open now (NULL = none): Quick tune's test script reads and answers it */
+GtkWidget *gtune_tool_dialog(void);
+
 /* the tab's "Profiles" page (gpu_tune_profile_gui.c): the profiles, Apply... (staged on Try a setting, whose Apply
    dialog then asks), Save current values as..., Import a search result..., Rename..., the tier, Delete..., Save for
    LACT..., Use at start-up... / Stop using at start-up, Import from Tux Burner...; tool = the Try a setting page */
 GtkWidget *gtune_profiles_new(GtkWidget *tool);
+/* (owner, Quick tune) the Profiles page's own dialogs for values that are not a saved profile yet: "save" = its Save as
+   a profile dialog (the name, the tier; nothing on the card changes), "lact" = its Save for LACT... dialog (SRS's own
+   checks, the file and every line shown, LACT's file never written). prof: the values (bpf_profile, BPF_NONE = not set)
+   and the card they are for. msg gets what the page said. 0 = done; 1 = cancelled or refused (msg says why) */
+int  gtune_profiles_offer(GtkWidget *profiles, const char *what, const void *prof, char *msg, size_t n);
+/* the dialog of the Profiles page that is open now (NULL = none): Quick tune's test script reads and answers it */
+GtkWidget *gtune_profiles_dialog(void);
 
 /* the tab's "Find a safe undervolt" page (3.0 phase 6, gpu_tune_search_gui.c): it runs the search runner as its own
    process and follows its event log; tool = the Try a setting page beside it (its session ends before a search) */
 GtkWidget *gtune_search_new(GtkWidget *tool, int axis);   /* axis: burner_search.h BS_AX_* - one page per search (3.0 phase 8) */
+/* (owner, Quick tune) start the search of this page with these numbers, as if typed in its boxes: start, to (the last
+   value), seconds per step, final check in seconds; saved = the caller's own "I have saved my work" was ticked; lact =
+   "Test anyway while LACT runs" was ticked there (used only where the page itself offers it); tag (NULL = none): a word in
+   the run's id ("test", "plan"), so the history tells a test from a search. The page's boxes are put back afterwards.
+   The page's own Start dialog
+   then asks - the warning, the typed value past -110 mV -, the page runs the runner with its own argv and follows it.
+   0 = the search started (run = its id); 1 = cancelled in the dialog (nothing changed); -1 = it cannot start (why: the
+   page's own reason, or a number its boxes do not take) */
+int  gtune_search_begin(GtkWidget *page, int start, int to, int seconds, int final_s, int saved, int lact, const char *tag,
+                        char *run, size_t rn, char *why, size_t wn);
+/* is this page following a run now? 1 = yes (status: its status line); 0 = no (status: its last status line, why: the
+   reason it shows next to Start, "" = none) */
+int  gtune_search_state(GtkWidget *page, char *status, size_t sn, char *why, size_t wn);
+/* the dialog of a search page that is open now (NULL = none): Quick tune's test script reads and answers it */
+GtkWidget *gtune_search_dialog(void);
 
 /* 3.0: the tab's live strip under every page (gpu_tune_live_gui.c): the card's live values and "limited by" once a second
    while the tab is on screen, and a fold with the voltage / clock chart, sample sets to compare and the CSV export. Read

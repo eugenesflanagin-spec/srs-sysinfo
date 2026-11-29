@@ -221,7 +221,13 @@ and a few more), so `sysreport-search --list` shows **560** in all.
     power limit), the driver's ranges, live readings, **LACT**'s state and saved values, the state and limits of
     SRS's own GPU service `srs-burnerd`, and an orange **"Modified from stock"** badge whenever the card is not at
     its driver's defaults, whoever set it. AMD RDNA 4 and RDNA 3 cards are read from the kernel's files with no other
-    program. **New in 3.0: Try a setting** - after a one-time agreement (GPU tuning is at your own risk), one staged
+    program. **New in 3.0: Quick tune** (where the tab opens) - the card now and one plan on one screen, as on Tux
+    Burner's tuning page: a row each for the voltage offset, core clock offset, VRAM speed and power limit with
+    **Test...** (one value under load, then back) and **Find best...** (the matching search, one click and one
+    confirmation, with the reason and its fix next to the button when it cannot start), Preview, Apply..., Stress
+    test the plan..., profiles, Export to LACT... and **Apply through LACT...** (LACT keeps the values; SRS
+    confirms only on your click; tested only against a stand-in LACT). It uses the pages below, so every warning
+    stays. **Try a setting** - after a one-time agreement (GPU tuning is at your own risk), one staged
     row per setting, **Show what would change**, and **Apply...** with a warning for every change (what can be
     damaged, warranty, your responsibility, how to undo), the typed number above the factory power limit and above
     the suggested clock cap, and three ways back (how it was, factory settings, LACT's settings). The sliders stop

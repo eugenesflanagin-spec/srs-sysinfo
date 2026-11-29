@@ -3241,10 +3241,14 @@ present and on). If you are not sure what a method does, do not run it.
 ### 9.23 SRS Burner (GPU Tuning)
 
 **In plain words:** one tab for your graphics card's **tuning settings** - how much voltage is taken off, how much
-speed is added, the top memory speed and the most watts it may draw. It has seven views, and two things that are on
+speed is added, the top memory speed and the most watts it may draw. It has eight views, and two things that are on
 one or on every one of them (the Fan box and the live strip):
 
-- **Try a setting** (where the tab opens; new in 3.0): change one or more of these settings and go back again -
+- **Quick tune** (where the tab opens; new in 3.0 - **start here**): one screen with the card now on the left and
+  your plan on the right - one row per setting, each with **Test...** (try one value under load) and **Find best...**
+  (let SRS search for you), plus Preview, Apply, profiles and LACT. It uses the views below, so every warning and
+  every question stays the same (see *Quick tune (start here)* below).
+- **Try a setting** (new in 3.0): change one or more of these settings and go back again -
   **at your own risk**, after a one-time agreement, with a warning for every change. Nothing changes until you press
   **Apply** and confirm.
 - **Find a safe undervolt** (tab **Undervolt**, new in 3.0): SRS finds out for you how far the voltage can go down on *your* card -
@@ -3305,6 +3309,103 @@ status`, `burner agree`, `burner apply`, `burner restore`, `burner plan`, `burne
 `burner history`, `burner profile ...`, `burner startup ...`, `burner fan ...`, `burner live`, `burner csv`,
 `burner launch-options`, `burner expert ...` and `burner vrm` (`gpu-tune` is the same command)
 ([CLI reference](CLI-REFERENCE.md#burner---srs-burner-gpu-tuning)).
+
+**Quick tune (start here)** (new in 3.0).
+
+![Quick tune on a made-up card: the card now on the left, the plan on the right with Test... and Find best... on every row, the buttons, the output and the history](images/burner-quick.png)
+
+*In plain words:* Quick tune puts everything on one screen, the way Tux Burner's tuning page did. On the **left** you
+see what the card runs now. On the **right** is **your plan**: one row for each setting - **Voltage offset (mV)**,
+**Core clock offset (MHz)**, **VRAM speed (memory clock, MHz)** and **Power limit (W)**. For each row you can:
+
+- type a value and tick **change** to make it part of the plan (like Tux Burner's *[set]*);
+- press **Test...** to try just that value under load, for the *Stress test* time, and then go back;
+- press **Find best...** to let SRS search for the best value, starting from the value in the box.
+
+Nothing changes on the card until you press a button **and** confirm its dialog. Quick tune is a front for the other
+views: Apply uses Try a setting's Apply dialog, Test and Find best use the search views' own Start dialog, and the
+profile and LACT buttons use the Profiles view's dialogs. **The warnings, the typed numbers and the safety limits are
+exactly the same.**
+
+*In more detail.*
+
+- **Card now** (it only reads): the voltage offset, the core clock offset, the highest memory clock, the power limit
+  with the factory limit and the card's maximum, the fan, the temperatures and a live line (clock, voltage, power).
+  Then one line each for SRS's GPU service, LACT, CoolerControl, programs that conflict with GPU tuning, and SRS's
+  limits (the undervolt floor and the clock ceiling).
+- **Each row** has a box that only goes as far as SRS's limits and the driver's range allow: the voltage to the floor
+  (−110 mV unless the administrator moved it), the clock to the ceiling (+1000 MHz), the memory clock in the driver's
+  range, the power limit up to the card's own maximum.
+- **Under each row** a line says what *Find best...* would do ("Find best: −40 mV to −110 mV, 60 s per step, 10 min
+  final check"). **When it cannot start, the line says why in orange and shows the one button that fixes it** -
+  for example *Tick it* for "I have saved my work", *Limits and LACT...*, or *Unlock GPU tuning...*. No button is
+  greyed without a reason.
+- **Find best...** starts the matching search with sensible defaults: it starts at the value in the box and goes to
+  the far end SRS allows - the voltage down to −110 mV (or the administrator's deeper floor once you ticked *Allow
+  values past the suggested floor*), the clock up to the suggested cap (+500 MHz), the memory clock up to the driver's
+  highest, the power limit down to about half of factory. The search view's own Start dialog shows the warning; one
+  confirmation and it runs. The voltage row uses *Find a safe undervolt*, the clock row *Find a safe overclock*, the
+  memory row *Find best VRAM speed*, the power row *Find best efficiency*.
+- **Test...** runs the same search with one value only (no final check): the card gets that value, GPU Burnin loads
+  it with every check a search has, and afterwards the card goes back to what it had. A memory clock test steps from
+  the card's memory clock now up to your value (at least three steps); a power limit test never tests more than the
+  card's present or factory limit.
+- **While a test or search runs** Quick tune shows the step (for example "Step 3 of 7: −60 mV - about 4 min 10 s
+  left. Passed so far: 2, failed: 0. Hottest: 71 C") and **Stop**. One test or search at a time.
+- **At the end** one plain sentence says what came out ("Find a safe undervolt suggests −50 mV (it passed the final
+  check). The card is back on the values it had before."), with **Use in plan**, **Apply now...**, **Save into
+  LACT...** (while LACT runs) and **Save as profile...**.
+- **History** (bottom right): every test and search, newest first; a test is listed as *Test* with its value and
+  whether it passed. Double-click a search with a suggestion, or a test that passed (or press Enter on it), to put its
+  value into the plan.
+- **Output** (bottom left): plain messages of what Quick tune did, with the time.
+
+*The buttons and ticks.*
+
+| Control | What it does |
+|---|---|
+| **Preview** | Shows exactly what SRS's GPU service would write for the ticked rows. **Nothing is sent.** |
+| **Apply...** | Puts the ticked rows on Try a setting and opens its Apply dialog: every warning, the typed number past a rated limit, Cancel the default |
+| **Stress test the plan...** | After Apply: loads the card as it is, with all its values, for the stress test time (GPU Burnin, every check of a search), then leaves it on those values |
+| **Save as profile...** | The ticked rows as a profile of yours (the Profiles view's dialog). A search result saved from the end of a search stays *checked* when its final check passed |
+| **Export to LACT...** | A new file with a LACT profile of the ticked rows (Save for LACT). LACT's own file is never written |
+| **Apply through LACT...** | Only while LACT runs: LACT takes the ticked rows and keeps them (see *Working with LACT* below) |
+| **Load current values** | Puts the card's values now into the boxes and unticks every row |
+| **Go back to how it was... / Go back to factory settings...** | Try a setting's own buttons, with their own dialogs |
+| **Allow values past the suggested floor (your floor: X mV)** | Only when the administrator moved the floor below −110 mV: you type the floor once, then the voltage box goes down to it. Every search and Apply past −110 mV still asks again |
+| **Test anyway while LACT runs** | Only while LACT runs **and** the administrator allows it. Tests and searches may then change the card although LACT controls it |
+| **I have saved my work and closed other programs** | Needed for Test..., Find best... and Stress test the plan... |
+| **Limits and LACT...** | Try a setting's dialog for SRS's limits (administrator password) |
+| **Durations** | *Stress test* seconds (Test... and Stress test the plan..., default 60 s), *Search* seconds per step (default 60 s), *Final check* minutes (default 10; 0 = none, the result then says "not checked") |
+
+**Working with LACT: test anyway, apply through LACT, export.** LACT keeps its own values and puts them back whenever
+it applies its settings. So there are three ways to work with it:
+
+- **Test anyway while LACT runs** (only when the administrator allows it): SRS changes the card *for a test*. **LACT
+  puts its own values back at its next apply** - a test result is not kept by LACT. Use it to try values; keep the
+  good one with *Apply through LACT...* or *Export to LACT...*.
+- **Apply through LACT...** (new in 3.0): SRS asks LACT itself to take the ticked rows, so **LACT owns and keeps
+  them** - no conflict and no *Test anyway*. First SRS checks the values against its own limits, as for Save for LACT:
+  the card's ranges, the undervolt floor, the clock ceiling, no raised voltage, **no power limit above factory** and
+  no clock offset above the suggested cap (a value past them is refused before LACT is asked). Then a dialog shows,
+  for each value, LACT's value now and the new one ("Voltage offset: −40 mV -> −60 mV"), the LACT profile they go
+  into (the one LACT has in force, or its main settings) and the same warnings as Apply. After you confirm, LACT
+  applies them and starts its own timer: SRS asks **"Keep these settings?"** with the seconds left, and keeps them
+  **only when you click Keep these settings**. *Put the old ones back*, closing the dialog or letting the time run
+  out puts LACT's old values back. Just before LACT is asked, SRS reads LACT once more: if its profile or settings changed
+  while the dialog was open, nothing is sent. Afterwards SRS reads LACT and the card again, shows both, and says plainly
+  when they do not show the values you kept (or LACT's old ones after Put the old ones back). SRS changes only these
+  four fields; the fan and all other LACT settings stay exactly as they were, and SRS never writes LACT's settings
+  file or restarts LACT. If LACT cannot be reached, does not let you in (LACT allows the users of its
+  `admin_group`), switches profiles by itself, or is not version 0.10, SRS says so and changes nothing.
+  **Apply through LACT was tested only against a stand-in LACT**, not yet against a real one: the first real use is
+  yours, with LACT's own revert timer as the backup.
+- **Export to LACT...**: a new file of SRS's own with a LACT profile of the ticked rows, to add to LACT yourself (see
+  *Save for LACT* under Profiles).
+
+*Words.* **Plan**: the ticked rows of Quick tune, the values you want. **Test...**: one value under load, then back.
+**Find best...**: the matching search, from the value in the box. **Apply through LACT**: LACT takes the values and
+keeps them; SRS confirms only on your click.
 
 **The words first.**
 

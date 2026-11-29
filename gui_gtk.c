@@ -31,6 +31,7 @@
 #include "power.h"
 #include "gpu_top_gui.h"
 #include "gpu_tune_gui.h"
+#include "gpu_tune_quick_gui.h"
 #include "burner_search.h"
 #include "gui_ir.h"
 #include "ir.h"
@@ -7325,7 +7326,7 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
     gtk_widget_set_tooltip_text(src, s);
     gtk_box_pack_start(GTK_BOX(bar), src, TRUE, TRUE, 4);
     tb = bar;   /* the buttons follow on the same row; their texts shorten in a narrow window (tool_btn) */
-    /* MNEMONIC-MENU: benchmarks-page, tools-page, item-tab (the tab bar shares the window with the launchers; Reset view has
+    /* MNEMONIC-MENU: benchmarks-page, tools-page, item-tab, quick-tune (the tab bar shares the window with the launchers; Reset view has
        no Alt+letter: there are not enough letters, and sorting is done with the mouse) */
     if (it && it->needs_root && !so_root_file("collected.txt"))
         tb_add(tb, tool_btn(t, "dialog-password-symbolic", "Needs root data...", "!root",
@@ -7352,7 +7353,7 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
         tb_add(tb, tool_btn(t, NULL, "_Zero", "!zero", "Start the minimum and maximum columns again from now"));
         tb_add(tb, tool_btn(t, NULL, "_Hide unused", "!hide", "Hide or show sensors that read nothing (press again to show them)"));
     }   /* MNEMONIC-END */
-    /* MNEMONIC-MENU: benchmarks-page, tools-page, item-tab */
+    /* MNEMONIC-MENU: benchmarks-page, tools-page, item-tab, quick-tune */
     t->reset_btn = tool_btn(t, "view-sort-ascending-symbolic", "Reset view", "!resetview",
                             "Put the tables back in the item's own order. Click a column heading to sort by it: "
                             "first click smallest or A first (\u25B2), second click largest or Z first (\u25BC).");
@@ -7383,22 +7384,32 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
         } else if (!strcmp(id, "gpu-tuning")) {   /* 3.0: SRS Burner: Try a setting (shown first) and the read-only report */
             GtkWidget *st = gtk_stack_new(), *ss = gtk_stack_switcher_new(), *xrow;
             gtk_stack_set_homogeneous(GTK_STACK(st), FALSE);
+            GtkWidget *srch[BS_AX_N], *prof;
             t->tool = gtune_tool_new(gtune_tab_changed, t);
-            gtk_stack_add_titled(GTK_STACK(st), t->tool, "tune", "Try a setting");
             /* the four searches (3.0 phases 6, 8, 9): one word each on the tab (the full name heads each page). Seven tabs with
                "Safe undervolt", "Safe overclock", "Best efficiency" and "Best VRAM speed" made the window 1704 pixels wide; with
                these and the buttons as wide as their names (.srs-burner-tabs) it is 1493 */
-            gtk_stack_add_titled(GTK_STACK(st), gtune_search_new(t->tool, BS_AX_VOLTAGE), "search", "Undervolt");     /* Find a safe undervolt */
-            gtk_stack_add_titled(GTK_STACK(st), gtune_search_new(t->tool, BS_AX_CLOCK), "overclock", "Overclock");  /* Find a safe overclock */
-            gtk_stack_add_titled(GTK_STACK(st), gtune_search_new(t->tool, BS_AX_POWER), "efficiency", "Efficiency");  /* Find best efficiency */
-            gtk_stack_add_titled(GTK_STACK(st), gtune_search_new(t->tool, BS_AX_VRAM), "vram", "VRAM speed");  /* Find best VRAM speed */
-            gtk_stack_add_titled(GTK_STACK(st), gtune_profiles_new(t->tool), "profiles", "Profiles");   /* 3.0: profiles, Save for LACT, start-up */
+            srch[BS_AX_VOLTAGE] = gtune_search_new(t->tool, BS_AX_VOLTAGE);   /* Find a safe undervolt */
+            srch[BS_AX_CLOCK] = gtune_search_new(t->tool, BS_AX_CLOCK);       /* Find a safe overclock */
+            srch[BS_AX_POWER] = gtune_search_new(t->tool, BS_AX_POWER);       /* Find best efficiency */
+            srch[BS_AX_VRAM] = gtune_search_new(t->tool, BS_AX_VRAM);         /* Find best VRAM speed */
+            prof = gtune_profiles_new(t->tool);                               /* 3.0: profiles, Save for LACT, start-up */
+            /* (owner, after the RTM build) Quick tune first: the card now, one plan with Test... and Find best... per setting - a
+               front end for the pages below, which stay as they are */
+            gtk_stack_add_titled(GTK_STACK(st), gtune_quick_new(t->tool, srch, prof), "quick", "Quick tune");
+            gtk_stack_add_titled(GTK_STACK(st), t->tool, "tune", "Try a setting");
+            gtk_stack_add_titled(GTK_STACK(st), srch[BS_AX_VOLTAGE], "search", "Undervolt");
+            gtk_stack_add_titled(GTK_STACK(st), srch[BS_AX_CLOCK], "overclock", "Overclock");
+            gtk_stack_add_titled(GTK_STACK(st), srch[BS_AX_POWER], "efficiency", "Efficiency");
+            gtk_stack_add_titled(GTK_STACK(st), srch[BS_AX_VRAM], "vram", "VRAM speed");
+            gtk_stack_add_titled(GTK_STACK(st), prof, "profiles", "Profiles");
             gtk_stack_add_titled(GTK_STACK(st), sw, "report", "Report");
             xrow = gtune_expert_new(st);   /* 3.0: the expert pages' own second row (hidden unless Options > Show expert GPU pages) */
             gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(ss), GTK_STACK(st));
             gtune_expert_switcher(ss);     /* (their pages have no title: no empty buttons on the first row) */
             gtk_style_context_add_class(gtk_widget_get_style_context(ss), "srs-burner-tabs");
-            gtk_widget_set_tooltip_text(ss, "Try a setting (where the tab opens): the \"Modified from stock\" badge, the agreement, one row per "
+            gtk_widget_set_tooltip_text(ss, "Quick tune (where the tab opens): the card now and one plan, with Test... and Find best... for every "
+                                            "setting, Preview, Apply..., profiles and LACT. Try a setting: the \"Modified from stock\" badge, the agreement, one row per "
                                             "setting, Apply with a warning for every change, and the go-back buttons. Undervolt and "
                                             "Overclock (Find a safe undervolt, Find a safe overclock): a search step by step with GPU Burnin, its live table, plot, result and "
                                             "history. Efficiency (Find best efficiency): a table of lower power limits, the best work per watt. VRAM "
@@ -7904,7 +7915,7 @@ static GtkWidget *build_cat_page(int cat)
         gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(fb), g_launch_compact ? 20 : 32);
         gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(fb), 0);
         gtk_style_context_add_class(gtk_widget_get_style_context(fb), g_launch_compact ? "srs-health-compact" : "srs-health");
-        if (cat == CAT_BENCH) {   /* MNEMONIC-MENU: benchmarks-page (one Alt+letter each, also unlike the tab bar's) */
+        if (cat == CAT_BENCH) {   /* MNEMONIC-MENU: benchmarks-page, quick-tune (one Alt+letter each, also unlike the tab bar's) */
             grid_add3(fb, launcher("CPU Benchmark", "Dhrystone and Whetstone scores per CPU, in ten modes. Compare before and after a BIOS, kernel or cooling change.",
                 "Busy for a few seconds to a minute, only while you press Run.", "_Benchmark...", "bench", "Open the Benchmark window. Nothing runs until you press Run and confirm."));
             grid_add3(fb, launcher("CPU IPI Delay", "How long the cores take to hand data to each other (core-to-core latency), as a table and heat map.",

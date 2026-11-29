@@ -1,0 +1,63 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* lact_api.h - "Apply through LACT" (SRS 3.0, owner's Quick tune request): SRS asks LACT's own daemon (lactd) to take
+ * the plan's values, so LACT owns and keeps them - no conflict with LACT and no "Test anyway" needed.
+ *
+ * LACT's daemon API, as LACT 0.10.1 answers it (a read-only probe on the owner's PC, 2026-11-29): one JSON line per
+ * request on its socket /run/lactd.sock - {"command": NAME, "args": {...}} - and one JSON line back,
+ * {"status": "ok", "data": ...} (or "error"). SRS sends only these: system_info (the version: SRS talks to LACT 0.10.x
+ * only), list_devices (LACT's id of the card: VENDOR:DEVICE-SUBVENDOR:SUBDEVICE-PCI address), list_profiles (the profile
+ * in force), get_gpu_config (the card's whole settings in that profile), set_gpu_config (the same settings with ONLY the
+ * plan's fields changed: voltage_offset, gpu_clock_offsets "0", max_memory_clock, power_cap - the fan block and every
+ * other field are passed on byte for byte) and confirm_pending_config (confirm or revert). LACT applies a new setting
+ * and puts the old one back by itself after its own timer (apply_settings_timer) unless it is confirmed: SRS confirms
+ * ONLY when the user clicks Keep, and reverts on Cancel, on closing the dialog and when the time runs out.
+ * The shape of set_gpu_config (its args {id, config} and its reply, the timer in seconds) was NOT seen by the probe:
+ * a reply SRS does not expect counts as a refusal, and SRS then sends revert.
+ * SRS never writes LACT's settings file, never restarts lactd, never sends a fan setting.
+ *
+ * Tests: with SRS_TESTING=1 the real socket is NEVER used: only SRS_TEST_LACTD_SOCKET (an absolute path that is not the
+ * real socket), and only with a made-up root (SRS_TEST_SYSFS_ROOT, as the other test seams). tests/fake-lactd.py
+ * answers as LACT 0.10 does, with made-up values.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+#ifndef LACT_API_H
+#define LACT_API_H
+
+#include <stddef.h>
+
+#define LA_SOCKET "/run/lactd.sock"
+#define LA_NONE (-2147483647 - 1)   /* not set (the same value as GTN_NONE) */
+enum { LA_VO, LA_SCLK, LA_MCLK, LA_POWER, LA_N };   /* the order of gpu_tune.h GTV_* */
+
+typedef struct {
+    char version[32];               /* LACT's version ("0.10.1") */
+    char id[96];                    /* LACT's id of the card */
+    char name[96];                  /* LACT's name of the card */
+    char profile[96];               /* the profile in force ("" = LACT's main settings) */
+    int auto_switch;                /* LACT switches profiles by itself */
+    char *config;                   /* the card's settings (get_gpu_config's data, JSON; malloc) */
+    int v[LA_N];                    /* ... the four values SRS knows in it (LA_NONE = not in it) */
+} la_card;
+
+/* the socket SRS may talk to (path), or -1 (why): in a test only the test socket */
+int  la_socket(char *path, size_t n, char *why, size_t wn);
+/* LACT's id of a card: "1002:7550-1234:5678-0000:0c:00.0" (hex in capitals, as LACT writes it) */
+void la_card_id(unsigned vid, unsigned did, unsigned svid, unsigned sdid, const char *pci, char *b, size_t n);
+/* read the card from LACT: the version (0.10.x only), the id, the profile, the settings. 0 = read; -1 = not (why: not
+   reachable, not allowed, another version, the card not in LACT's list, an answer SRS does not understand) */
+int  la_read(const char *id, la_card *c, char *why, size_t n);
+void la_free(la_card *c);
+/* the settings with the plan's values (v[LA_*], LA_NONE = leave it) put in, every other byte kept: *out (malloc).
+   0 = made; -1 = the settings are not a JSON object SRS can change */
+int  la_config_with(const char *config, const int v[LA_N], char **out);
+/* the four values in a settings object (LA_NONE = not there) */
+void la_config_values(const char *config, int v[LA_N]);
+/* send the new settings (set_gpu_config). 0 = LACT applied them and waits *timer_s seconds for a confirmation (-1 = it
+   did not say); -1 = refused (why: LACT's own words); SRS then sent revert itself */
+int  la_set(const char *id, const char *config, int *timer_s, char *why, size_t n);
+/* keep = 1: confirm (LACT keeps them); 0: revert (LACT puts the old ones back). 0 = done; 1 = there was nothing pending
+   (LACT's timer ran out first: the old values are back); -1 = failed (why) */
+int  la_confirm(int keep, char *why, size_t n);
+/* "is LACT 0.10.x": the only versions SRS talks to */
+int  la_version_ok(const char *version);
+#endif

@@ -70,6 +70,7 @@ typedef struct {
     long off;
     int following, ended, gone_polls, dead, hold;
     int trial_kept;                 /* Start ended Try a setting's session ("keep"): the card is on the values tried there */
+    char run_tag[12];               /* (owner, Quick tune) a word in the next run's id ("test", "plan"): its history tells them apart */
     guint timer;
     guint watch;                    /* 3.0 phase 8 triple check: while it follows nothing, a search started elsewhere (the
                                        command line) is looked for every second: its page follows it, another page says so */
@@ -1081,7 +1082,7 @@ static void on_start(GtkButton *b, gpointer d)
         return;
     }
     localtime_r(&now, &tm);
-    snprintf(run, sizeof run, "%s-%04d%02d%02d-%02d%02d%02d-w%d", S->A->id, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, (int)getpid() % 100000);
+    snprintf(run, sizeof run, "%s%s%s-%04d%02d%02d-%02d%02d%02d-w%d", S->A->id, S->run_tag[0] ? "-" : "", S->run_tag, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, (int)getpid() % 100000);
     snprintf(g_child.start_txt, sizeof g_child.start_txt, "%s/%s.start.txt", gtr_runs_dir(dir, sizeof dir), run);
     /* 3.0 triple check: the folder of the search's files must take a file - before Try a setting's session is ended. The
        file stays open: it becomes the search's output (L44) */
@@ -1622,4 +1623,98 @@ GtkWidget *gtune_search_new(GtkWidget *tool, int axis)
         if (bs_axis_find(pg && *pg ? pg : "undervolt") == S->ax) script_start(S);
     }
     return sw;
+}
+
+/* ------------------------------------------------------------------ (owner, Quick tune) the same Start, from another page */
+static int search_begin(sgui *S, int start, int to, int seconds, int final_s, int lact, const char *tag, char *run, size_t rn,
+                        char *why, size_t wn, int *ltp, int *wasp);
+GtkWidget *gtune_search_dialog(void) { return g_sdlg; }
+
+int gtune_search_state(GtkWidget *page, char *status, size_t sn, char *why, size_t wn)
+{
+    sgui *S = page ? g_object_get_data(G_OBJECT(page), "sgui") : NULL;
+    if (sn) status[0] = 0;
+    if (wn) why[0] = 0;
+    if (!S || S->dead) return 0;
+    snprintf(status, sn, "%s", gtk_label_get_text(GTK_LABEL(S->status)));
+    if (gtk_widget_get_visible(S->why)) snprintf(why, wn, "%s", gtk_label_get_text(GTK_LABEL(S->why)));
+    return S->following;
+}
+
+/* one box set as if typed, and read back: a box quietly clamps a number outside its range, so a value it does not take is
+   said instead of being changed */
+static int box_set(GtkWidget *w, int v, const char *what, char *why, size_t n)
+{
+    double lo, hi;
+    if (!w) return 0;
+    gtk_spin_button_get_range(GTK_SPIN_BUTTON(w), &lo, &hi);
+    if (v < lo || v > hi) { snprintf(why, n, "the %s (%d) is outside what this search takes now (%.0f to %.0f)", what, v, lo, hi); return -1; }
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(w), v);
+    if (spin(w) != v) { snprintf(why, n, "the %s (%d) is not a value this search's box takes", what, v); return -1; }
+    return 0;
+}
+
+int gtune_search_begin(GtkWidget *page, int start, int to, int seconds, int final_s, int saved, int lact, const char *tag,
+                       char *run, size_t rn, char *why, size_t wn)
+{
+    sgui *S = page ? g_object_get_data(G_OBJECT(page), "sgui") : NULL;
+    int was, lt = 0, rc, keep[4], keep_ov;
+    if (rn) run[0] = 0;
+    if (wn) why[0] = 0;
+    if (!S || S->dead) { snprintf(why, wn, "the search page is not there"); return -1; }
+    if (S->following) { snprintf(why, wn, "this search is running already: its progress is shown, Stop ends it"); return -1; }
+    if (g_sdlg) { snprintf(why, wn, "a dialog of a search page is open: close it first"); return -1; }
+    if (!saved) { snprintf(why, wn, "tick \"I have saved my work and closed other programs\" first"); return -1; }
+    refresh(S);   /* the page's own ranges and reasons, for this card now */
+    if (S->following) { snprintf(why, wn, "a search is running already: its progress is shown, Stop ends it"); return -1; }
+    /* the page's own boxes are put back afterwards: Quick tune's numbers are for this one Start */
+    keep[0] = spin(S->o_secs); keep[1] = spin(S->o_start); keep[2] = spin(S->o_to); keep[3] = spin(S->o_final);
+    keep_ov = S->final_s_override;
+    rc = search_begin(S, start, to, seconds, final_s, lact, tag, run, rn, why, wn, &lt, &was);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(S->o_secs), keep[0]);
+    if (!S->following) {   /* (a running search's page shows its own numbers) */
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(S->o_start), keep[1]);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(S->o_to), keep[2]);
+    }
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(S->o_final), keep[3]);
+    S->final_s_override = keep_ov;
+    S->run_tag[0] = 0;
+    nums_update(S);
+    return rc;
+}
+static int search_begin(sgui *S, int start, int to, int seconds, int final_s, int lact, const char *tag, char *run, size_t rn,
+                        char *why, size_t wn, int *ltp, int *wasp)
+{
+    int was, lt = 0;
+    if (box_set(S->o_secs, seconds, "seconds per step", why, wn) || box_set(S->o_start, start, "first value", why, wn) ||
+        box_set(S->o_to, to, "last value", why, wn)) return -1;
+    if (final_s % 60 && gtd_test_hooks_ok(1)) S->final_s_override = final_s;   /* (tests: seconds, as the page's own test script sets them) */
+    else { S->final_s_override = -1; if (box_set(S->o_final, final_s / 60, "final check (minutes)", why, wn)) return -1; }
+    was = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->saved));
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S->saved), TRUE);   /* (the caller's own tick, with the same words) */
+    refresh(S);
+    if (lact && S->lact_offer && !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->lact_tick))) {
+        /* (owner F7) the caller's "Test anyway while LACT runs" - only where this page offers it itself (LACT runs and the
+           administrator allows it); on_start passes --override-lact and unticks it after this one search */
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S->lact_tick), TRUE);
+        lt = 1;
+    }
+    *ltp = lt;
+    *wasp = was;
+    if (!gtk_widget_get_sensitive(S->b_start)) {
+        if (gtk_widget_get_visible(S->why) && *gtk_label_get_text(GTK_LABEL(S->why))) snprintf(why, wn, "%s", gtk_label_get_text(GTK_LABEL(S->why)));
+        else snprintf(why, wn, "%s", gtk_label_get_text(GTK_LABEL(S->nums)));
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S->saved), was);
+        if (lt) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S->lact_tick), FALSE);
+        return -1;
+    }
+    snprintf(S->run_tag, sizeof S->run_tag, "%s", tag && *tag ? tag : "");
+    on_start(NULL, S);   /* the page's own Start: its dialog (the warning, the typed value), its argv, its follow */
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S->saved), was);
+    if (lt && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->lact_tick)))   /* (cancelled: never remembered) */
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S->lact_tick), FALSE);
+    if (S->following) { snprintf(run, rn, "%s", S->run); return 0; }
+    if (gtk_widget_get_visible(S->why) && *gtk_label_get_text(GTK_LABEL(S->why))) { snprintf(why, wn, "%s", gtk_label_get_text(GTK_LABEL(S->why))); return -1; }
+    snprintf(why, wn, "cancelled in the Start dialog: nothing was changed");
+    return 1;
 }

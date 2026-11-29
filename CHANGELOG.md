@@ -1639,6 +1639,63 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     systemctl (nothing found: no section and no call; Tux Burner found: the text and exactly one call after I ACCEPT,
     none without it; the password not given; LACT and CoolerControl never in the call; Tux Burner's files unchanged;
     the CoolerControl line for each answer of the service) and the set-up path.
+  - **New: Quick tune, the first page of SRS Burner** (the owner, after testing the RTM build: "an easier to understand
+    setup to test different GPU limits, like Tux Burner", "for every item like VRAM, GPU clock testing etc", and "we
+    just need to get the auto testing to an easier working status"). One screen, after Tux Burner's tuning page:
+    **Card now** on the left (the voltage offset, core clock offset, highest memory clock, power limit with factory and
+    maximum, fan, temperatures, a live line, and one line each for SRS's GPU service, LACT, CoolerControl, conflicting
+    programs and SRS's limits) and **Your plan** on the right: one row each for the voltage offset, core clock
+    offset, VRAM speed (memory clock) and power limit, with a box ranged to SRS's limits and the driver's range, a
+    **change** tick, **Test...** and **Find best...**. Find best... starts the matching search (Find a safe undervolt,
+    Find a safe overclock, Find best VRAM speed, Find best efficiency) from the row's value with the pages' defaults -
+    to −110 mV (or the administrator's deeper floor once its tick is typed), to the suggested cap +500 MHz, to the
+    driver's highest memory clock, down to about half of factory power - so one click and the search page's own
+    Start dialog start it. Test... is the same search with one value and no final check (a memory clock test steps
+    from the card's memory clock up to the value). A search that cannot start says why next to the row, with the one
+    button that fixes it (Tick it, Limits and LACT..., Unlock GPU tuning...); no button is greyed without a reason.
+    While it runs: step N of M, the value, the time left, the hottest temperature, passes and failures so far, and
+    Stop; at the end one plain sentence and **Use in plan**, **Apply now...**, **Save into LACT...**, **Save as
+    profile...** (shown only when there is a value to use). A test's run id carries "test" (the plan's stress test
+    "plan"), so the history lists it as a test with its value and whether it passed; the search page's boxes are put
+    back after a Start from Quick tune. Ticks: *Allow values past the suggested floor (your floor: X mV)* (typed floor), *Test anyway while
+    LACT runs* (only when the administrator allows it), *I have saved my work*; **Limits and LACT...** beside them.
+    Durations: stress test seconds, search seconds per step, final check minutes (60 s, 60 s, 10 min). Buttons:
+    **Preview** (what the service would write; nothing sent), **Apply...**, **Stress test the plan...**, **Save as
+    profile...**, **Export to LACT...**, **Apply through LACT...**, **Load current values** and the two go-back
+    buttons. An output box and a history of every test and search (double-click a suggestion: *Use in plan*). It is
+    a front end only: Apply goes through Try a setting's own Apply dialog, Test and Find best through the search
+    pages' own Start (their dialogs, the typed value past −110 mV, the runner's argv and every detector, the
+    put-back), the profile and LACT file dialogs are the Profiles page's own, the go-back buttons and Limits and
+    LACT... are Try a setting's own. One search or test at a time. AMD cards only (NVIDIA: Try a setting).
+  - **New: Apply through LACT...** (the owner: "keep the ability to manually adjust settings like lact. Make it where
+    it can override lact, change lacts values"). While LACT runs, Quick tune can write the plan INTO LACT, so LACT
+    owns and keeps the values (no conflict, no Test anyway). SRS checks the values against its own limits first (as
+    Save for LACT: the card's ranges, the floor and ceiling, no raised voltage, no power limit above factory, no clock
+    offset above the suggested cap), shows LACT's value now and the new one per field and the LACT profile in force,
+    with the same warnings as Apply; then it asks LACT's own daemon over its socket (LACT 0.10.x only: `system_info`,
+    `list_devices`, `list_profiles`, `get_gpu_config`, then `set_gpu_config` with the card's whole settings and only
+    `voltage_offset`, `gpu_clock_offsets` "0", `max_memory_clock` and `power_cap` changed - the fan block and every
+    other field byte for byte). LACT applies them and waits for a confirmation: SRS asks **Keep these settings?** with
+    the seconds left and sends `confirm_pending_config` "confirm" ONLY on the click; *Put the old ones back*, closing
+    the dialog or the time running out send "revert" (or LACT reverts by itself). LACT is read once more right before the
+    change (a profile or settings changed while the dialog was open: nothing is sent), and afterwards LACT and the card are
+    read back and compared: the message says what they show, and plainly when it is not what was kept or put back.
+    LACT not reachable, not letting the user in (its `admin_group`), switching profiles by itself, another version,
+    or an answer SRS does not expect: a plain message, nothing kept. SRS never writes LACT's settings file and never
+    restarts lactd. **Tested only against a stand-in LACT** (`tests/fake-lactd.py`, made-up values): the first real
+    use is the owner's, with LACT's own revert timer as the backup.
+  - Under the hood: `gtune_search_begin` starts a search page's own Start from another page; `gtune_tool_press` presses
+    Try a setting's own buttons; `gtune_profiles_offer` opens the Profiles page's Save and Save for LACT dialogs for
+    values that are not a profile yet; `lact_api.c` is the LACT client (its test seam: `SRS_TEST_LACTD_SOCKET`, only
+    with `SRS_TESTING=1` and a made-up root, never the real socket). Try a setting's test script shows its own page
+    first (Quick tune is the tab's first page now). Tests: `tests/burner-quick-test.sh` (also in `make
+    test-burner-try`; `make test-quick` alone): the page on the made-up card, each row's Test... and Find best...
+    opening the right search page's Start with the right numbers, Preview sends nothing, the deep tick needs the typed
+    floor, the LACT tick only while LACT runs and the administrator allows it, a one-click search to its end with LACT
+    running, Apply through Try a setting's dialog with its typed confirmation, and Apply through LACT (confirm only after
+    the click, revert when not kept, no click in time, a refused change, another version, SRS's limits first, LACT
+    not reachable). Guide: *Quick tune (start here)* first in the SRS Burner chapter, with *Working with LACT: test
+    anyway, apply through LACT, export* and a new screenshot of the made-up card; glossary, README, release notes.
 
 ### Known limits and what was not tested
 

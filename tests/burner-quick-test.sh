@@ -1,0 +1,390 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+. "$(dirname "$0")/private-bus.sh"   # a private D-Bus session bus, never the desktop's
+# tests/burner-quick-test.sh - the SRS Burner tab's "Quick tune" page (SRS 3.0, the owner's request after the RTM build)
+# under Xvfb, on a made-up card with srs-burnerd's TEST build and the scripted step test (tests/fake-step.sh: nothing is
+# loaded): the page builds and shows the card now; each row's Test... and Find best... open the right search page's own
+# Start dialog with the right numbers, and a whole one-click Find best runs through the runner (its argv, its put-back);
+# Preview sends nothing; the deep tick needs the typed floor; the LACT tick appears only while LACT runs AND the
+# administrator allows it, and the one-click path then runs with it; Apply goes through Try a setting's own Apply dialog
+# (the same warnings and typed confirmations); a reason with its fix button next to a search that cannot start; and
+# "Apply through LACT" against a STAND-IN lactd on a scratch socket (tests/fake-lactd.py, made-up values): the change,
+# then confirm only after the click, revert when not kept, a refused change, LACT not reachable, another LACT version,
+# SRS's limits first. SRS_SHOT_DIR=docs/images also saves the guide's screenshot (made-up card only).
+#
+#   tests/burner-quick-test.sh SYSREPORT-SEARCH SRS-GUI SRS-BURNERD-TEST-BUILD FAKE-SYSFS.SO
+#
+# SAFETY: as tests/burner-search-gui-test.sh: made-up /sys and kernel log, the service's test build on a scratch socket
+# with the recording fake amdgpu, the step stand-in that loads nothing, Xvfb on its own display, a PRIVATE D-Bus bus, a
+# private runtime folder, a throw-away HOME. LACT's real socket is never used (SRS_TEST_LACTD_SOCKET names a scratch one;
+# without it SRS refuses in test mode); LACT itself is never run.
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+set -u
+if command -v dbus-run-session >/dev/null && [ "${XDG_RUNTIME_DIR:-}" = "/run/user/$(id -u)" ]; then echo "ABORT: the private bus has the real runtime folder"; exit 2; fi
+SRS=${1:-}; GUI=${2:-}; BIN=${3:-${BURNERD_TEST_BIN:-}}; SHIM=${4:-${FAKE_SYSFS_SO:-}}
+[ -x "$SRS" ] && [ -x "$GUI" ] && [ -x "$BIN" ] && [ -f "$SHIM" ] || { echo "usage: $0 SYSREPORT-SEARCH SRS-GUI SRS-BURNERD-TEST-BUILD FAKE-SYSFS.SO"; exit 2; }
+command -v Xvfb >/dev/null || { echo "  skip  no Xvfb"; exit 0; }
+abs() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
+SRS=$(abs "$SRS"); GUI=$(abs "$GUI"); BIN=$(abs "$BIN"); SHIM=$(abs "$SHIM")
+HERE=$(cd "$(dirname "$0")" && pwd)
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/srsq.XXXXXX") || exit 2
+[ ${#TMP} -le 60 ] || { rm -rf "$TMP"; TMP=$(mktemp -d /tmp/srsq.XXXXXX) || exit 2; }
+chmod 700 "$TMP"
+DPID= XPID= LPID=
+cleanup() {
+    [ -n "${SRS_TEST_KEEP_LOGS:-}" ] && mkdir -p "$SRS_TEST_KEEP_LOGS" && cp "$TMP"/gui-*.log "$TMP"/gui-*.out "$TMP"/lactd.log "$TMP"/step.log "$TMP"/ocr.txt "$TMP"/shots/*.png "$SRS_TEST_KEEP_LOGS"/ 2>/dev/null
+    [ -n "$LPID" ] && kill "$LPID" 2>/dev/null
+    [ -n "$DPID" ] && kill "$DPID" 2>/dev/null
+    [ -n "$XPID" ] && kill "$XPID" 2>/dev/null
+    set -- ${LPID:-} ${DPID:-} ${XPID:-}; [ $# -gt 0 ] && wait "$@" 2>/dev/null
+    chmod -R u+rwX "$TMP" 2>/dev/null
+    rm -rf "$TMP"
+}
+trap cleanup EXIT
+fail=0
+ok()  { printf '  ok    %s\n' "$*"; }
+bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
+has() { grep -qF -- "$2" "$1" && ok "$3" || { bad "$3 (no '$2')"; sed 's/^/        /' "$1" | head -50; }; }
+hasnt() { grep -qF -- "$2" "$1" && { bad "$3 ('$2' is there)"; sed 's/^/        /' "$1" | head -30; } || ok "$3"; }
+
+# ---------------------------------------------------------------- leak watch: the real desktop's helpers and mounts
+ME=$(id -u)
+helpers() { ps -u "$ME" -o pid=,args= | awk '{ n = $2; sub(".*/", "", n) } n ~ /^(gvfsd|xdg-[a-z-]*portal|xdg-permission-store|kwalletd|gnome-keyring)/ { print $1, n }' | sort; }
+mounts() { awk -v p="/run/user/$ME" '$5 ~ "^"p { print $5 }' /proc/self/mountinfo | sort; }
+helpers >"$TMP/helpers.before"; mounts >"$TMP/mounts.before"
+leakcheck() {
+    helpers >"$TMP/helpers.now"; mounts >"$TMP/mounts.now"
+    local nh; nh=$(comm -13 "$TMP/helpers.before" "$TMP/helpers.now")
+    if [ -n "$nh" ] || ! cmp -s "$TMP/mounts.before" "$TMP/mounts.now"; then
+        bad "$1: a desktop helper started or a mount changed - STOP and fix the isolation first: ${nh:-}"
+        exit 1
+    fi
+}
+
+export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state
+export XDG_RUNTIME_DIR=$TMP/runtime GTK_USE_PORTAL=0 GIO_USE_VFS=local
+unset WAYLAND_DISPLAY
+mkdir -p "$XDG_CONFIG_HOME/srs" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+[ "$XDG_RUNTIME_DIR" = "/run/user/$ME" ] && { echo "ABORT: the runtime folder would be the real one"; exit 2; }
+. "$HERE/private-runtime.sh" "$TMP"
+printf '[SRSDEF]\nTheme=Light\nGPU Tuning Agreement=1, 2026-11-25\n[Tabs]\nLineup=Expert\n' >| "$XDG_CONFIG_HOME/srs/SRSDEF.ini"
+
+# ---------------------------------------------------------------- the made-up card and the service's test build
+R=$TMP/root
+D0=$R/sys/class/drm/card0/device
+H0=$D0/hwmon/hwmon3
+PCI=0000:0c:00.0
+LOG=$TMP/writes.log
+mkdir -p "$D0/power" "$H0" "$R/proc/sys/kernel/random" "$R/run" "$R/usr/share/libdrm"
+printf '0x1002\n' >"$D0/vendor"; printf '0x7550\n' >"$D0/device"; printf '0x1234\n' >"$D0/subsystem_vendor"; printf '0x5678\n' >"$D0/subsystem_device"
+printf '0xc0\n' >"$D0/revision"; printf 'DRIVER=amdgpu\nPCI_SLOT_NAME=%s\n' "$PCI" >"$D0/uevent"; printf 'active\n' >"$D0/power/runtime_status"
+od() { printf 'OD_SCLK_OFFSET:\n%sMhz\nOD_MCLK:\n0: 97Mhz\n1: 1258MHz\nOD_RANGE:\nSCLK_OFFSET:    -500Mhz       1000Mhz\nMCLK:      97Mhz       1500Mhz\nVDDGFX_OFFSET:    -200mv          0mv\nOD_VDDGFX_OFFSET:\n%smV\n' "$2" "$1" >"$D0/pp_od_clk_voltage"; rm -f "$D0/pp_od_clk_voltage.committed"; }
+od -40 100
+printf 'amdgpu\n' >"$H0/name"
+printf '290000000\n' >"$H0/power1_cap"; printf '212000000\n' >"$H0/power1_cap_min"; printf '374000000\n' >"$H0/power1_cap_max"; printf '304000000\n' >"$H0/power1_cap_default"
+printf 'edge\n' >"$H0/temp1_label"; printf '41000\n' >"$H0/temp1_input"
+printf '# List of AMDGPU IDs\n1.0.0\n7550,\tC0,\tMade-Up Radeon RX Test\n' >"$R/usr/share/libdrm/amdgpu.ids"
+printf '22222222-3333-4444-5555-666666666666\n' >"$R/proc/sys/kernel/random/boot_id"
+: >"$LOG"
+SOCK=$TMP/bd.sock CONF=$TMP/etc/srs-burner/srs-burnerd.conf LIM=$TMP/etc/srs-burner/limits.conf STATE=$TMP/state UEV=$TMP/uevents KMSG=$TMP/kmsg
+mkdir -p "$TMP/etc/srs-burner" "$STATE"; chmod 755 "$TMP/etc/srs-burner"; chmod 700 "$STATE"; : >"$UEV"; : >"$KMSG"
+printf 'allowed_uids = %s\nagreement = 1\n' "$ME" >| "$CONF"; chmod 644 "$CONF"
+limits() { printf '%s' "$1" >| "$LIM"; chmod 644 "$LIM"; }
+limits ''
+export SRS_TESTING=1 SRS_TEST_SYSFS_ROOT=$R SRS_BURNERD_SOCKET=$SOCK SRS_BURNERD_CONFIG=$CONF SRS_BURNERD_STATE=$STATE SRS_BURNERD_TEST_UEVENTS=$UEV
+export SRS_TEST_STEP_CMD=$HERE/fake-step.sh FAKE_STEP_PLAN=$TMP/plan FAKE_STEP_LOG=$TMP/step.log FAKE_STEP_PIDS=$TMP/step.pids FAKE_SYSFS_ROOT=$R FAKE_UEVENTS=$UEV
+export SRS_TEST_KMSG=$KMSG SRS_TEST_SEARCH_QUIET_MS=1200 SRS_TEST_SEARCH_GRACE_S=3
+export SRS_TEST_LACTD_SOCKET=$TMP/lactd.sock
+: >"$TMP/plan"
+env SRS_BURNERD_TEST_HEARTBEAT_MS=8000 SRS_BURNERD_TEST_QUIET_MS=1000 LD_PRELOAD="$SHIM" FAKE_SYSFS_LOG="$LOG" "$BIN" >"$TMP/daemon.log" 2>&1 & DPID=$!
+for i in $(seq 1 100); do [ -S "$SOCK" ] && grep -q ready "$TMP/daemon.log" && break; sleep 0.05; done
+[ -S "$SOCK" ] && ok "srs-burnerd's test build on a scratch socket, the made-up card" || { bad "the service did not start"; cat "$TMP/daemon.log"; exit 1; }
+sleep 1.1
+vo() { f=$D0/pp_od_clk_voltage.committed; [ -f "$f" ] || f=$D0/pp_od_clk_voltage; sed -n '/^OD_VDDGFX_OFFSET:/{n;p}' "$f"; }
+# LACT "runs" for SRS: its socket file and a process named lactd under the made-up root (LACT itself never runs)
+lact_on() {
+    mkdir -p "$R/proc/4242" "$R/etc/lact"; printf 'lactd\n' >"$R/proc/4242/comm"; : >"$R/run/lactd.sock"
+    printf 'version: 7\ndaemon:\n  admin_group: wheel\napply_settings_timer: 5\ngpus:\n  1002:7550-1234:5678-%s:\n    power_cap: 290.0\n    voltage_offset: -40\nprofiles:\n  Made-Up Quiet:\n    gpus:\n      1002:7550-1234:5678-%s:\n        power_cap: 290.0\n        voltage_offset: -40\ncurrent_profile: Made-Up Quiet\n' "$PCI" "$PCI" >"$R/etc/lact/config.yaml"
+}
+lact_off() { rm -rf "$R/proc/4242" "$R/run/lactd.sock" "$R/etc/lact"; }
+# the stand-in lactd on a scratch socket (made-up values); FAKE LACT's request log in $TMP/lactd.log
+lactd() { lactd_stop; : >"$TMP/lactd.log"; python3 -I "$HERE/fake-lactd.py" "$TMP/lactd.sock" "$TMP/lactd.log" --card "$D0" "$@" >"$TMP/lactd.out" 2>&1 & LPID=$!
+          for i in $(seq 1 100); do [ -S "$TMP/lactd.sock" ] && break; sleep 0.05; done; }
+lactd_stop() { [ -n "$LPID" ] && { kill "$LPID" 2>/dev/null; wait "$LPID" 2>/dev/null; }; LPID=; rm -f "$TMP/lactd.sock"; }
+
+echo "== Xvfb and the private bus"
+Xvfb -displayfd 3 -screen 0 1600x1300x24 -nolisten tcp 3>"$TMP/xvfb.fd" >"$TMP/xvfb.log" 2>&1 & XPID=$!
+for i in $(seq 1 100); do [ -s "$TMP/xvfb.fd" ] && break; kill -0 "$XPID" 2>/dev/null || break; sleep 0.1; done
+dn=$(head -n1 "$TMP/xvfb.fd" 2>/dev/null | tr -cd '0-9')
+[ -n "$dn" ] || { bad "Xvfb did not start"; cat "$TMP/xvfb.log"; exit 1; }
+d=:$dn
+SHOTS=$TMP/shots; mkdir -p "$SHOTS"
+gui() {   # gui TAG: the window with $TMP/script-TAG; its log in $TMP/gui-TAG.log
+    leakcheck "before the window ($1)"
+    env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_QUICK_SCRIPT="$TMP/script-$1" SRS_TEST_QUICK_LOG="$TMP/gui-$1.log" \
+        timeout 240 nice -n 19 "$GUI" --gui-new --gui-open=gputune >"$TMP/gui-$1.out" 2>&1
+    grep -q "script: end\|script: quit" "$TMP/gui-$1.log" 2>/dev/null || { bad "$1: the script did not finish"; tail -20 "$TMP/gui-$1.out"; tail -30 "$TMP/gui-$1.log"; }
+    srs_glib_check "$TMP/gui-$1.out" "$1" || fail=1
+    leakcheck "after the window ($1)"
+}
+sect() { awk -v n="$2" '/^> /{k++} k==n' "$1"; }
+# blk FILE CMD N: what the Nth script line "CMD" printed (up to the next script line)
+blk() { awk -v c="> $2" -v n="$3" '/^> /{on = ($0 == c && ++k == n); if (on) next} on' "$1"; }
+widthok() {
+    local w m
+    w=$(sed -n 's/^window width: \([0-9]*\) (smallest \([0-9]*\), natural [0-9]*)$/\1/p' "$1" | tail -1)
+    m=$(sed -n 's/^window width: [0-9]* (smallest \([0-9]*\), natural [0-9]*)$/\1/p' "$1" | tail -1)
+    [ -n "$w" ] && [ "$w" -gt 0 ] && [ "$w" -le 1600 ] && [ -n "$m" ] && [ "$m" -le 1600 ] && ok "$2: the window is $w pixels wide (smallest $m), at most 1600" || bad "$2: window width '$w', smallest '$m'"
+}
+nreq() { grep -c '"request"' "$TMP/lactd.log" 2>/dev/null || true; }
+
+echo "== the page builds with the made-up card; Preview sends nothing"
+printf '%s\n' dump "tick vo" "set vo -60" "tick power" "set power 280" "click preview" wait-dialog dialog "dialog-press cancel" wait-no-dialog dump "tick saved" sleep "shot-page $SHOTS/burner-quick.png" quit >"$TMP/script-page"
+gui page
+L=$TMP/gui-page.log
+blk "$L" dump 1 >"$TMP/p1"
+has "$TMP/p1" "card: Made-Up Radeon RX Test  (card0, PCI 0000:0c:00.0)" "the page names the made-up card"
+has "$TMP/p1" "now: Voltage offset: -40 mV" "card now: the voltage offset"
+has "$TMP/p1" "now: Core clock offset: +100 MHz" "card now: the core clock offset"
+has "$TMP/p1" "now: Memory clock (highest): 1258 MHz" "card now: the memory clock"
+has "$TMP/p1" "now: Power limit: 290 W (factory 304 W, the card's maximum 374 W)" "card now: the power limit with factory and maximum"
+has "$TMP/p1" "now: GPU service: running" "card now: the GPU service line"
+has "$TMP/p1" "now: LACT: not running" "card now: the LACT line"
+has "$TMP/p1" "now: CoolerControl:" "card now: the CoolerControl line"
+has "$TMP/p1" "now: Conflicting programs: none" "card now: the conflicting programs line"
+has "$TMP/p1" "now: SRS's limits: undervolt floor -110 mV (suggested -110 mV), clock ceiling +1000 MHz" "card now: SRS's limits"
+has "$TMP/p1" "row vo: -40 (-110 .. 0)" "the voltage row: the card's value, ranged to the floor"
+has "$TMP/p1" "row sclk: 100 (-500 .. 1000)" "the clock row: the driver's range up to the ceiling"
+has "$TMP/p1" "row mclk: 1258 (97 .. 1500)" "the memory clock row"
+has "$TMP/p1" "row power: 290 (212 .. 374)" "the power row: up to the card's maximum"
+has "$TMP/p1" "Tick \"I have saved my work and closed other programs\" first. [fix: Tick it]" "a search that cannot start says why, with its fix next to it"
+has "$TMP/p1" "lact tick: hidden" "no LACT: no LACT tick"
+has "$TMP/p1" "durations: stress 60 s, step 60 s, final 10 min" "the durations: the search pages' defaults"
+widthok "$TMP/p1" "the Quick tune page"
+blk "$L" dialog 1 >"$TMP/p2"
+has "$TMP/p2" "dialog: Preview (nothing is written)" "Preview: its own dialog"
+has "$TMP/p2" "Voltage Offset  -60 mV (now -40 mV)" "  ... what the service would write: the voltage offset"
+has "$TMP/p2" "Power Limit  280 W (now 290 W, factory 304 W)" "  ... and the power limit"
+has "$L" "output: Preview: shown what would be written. Nothing was sent." "  ... and it says nothing was sent"
+[ ! -s "$LOG" ] && ok "Preview wrote nothing to the card (the fake amdgpu's log is empty)" || { bad "Preview wrote: $(cut -f2 "$LOG" | paste -sd' ')"; }
+grep -q "tuning_session_begin\|gpu_apply" "$TMP/daemon.log" && bad "Preview sent a change or a session to the service" || ok "  ... and asked SRS's GPU service for no change or session"
+
+[ "${SRS_QUICK_ONLY:-}" = page ] && { [ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"; exit $fail; }   # (a quick look at the page alone)
+echo "== each row's Test... and Find best... open the right search page's own Start dialog, with the right numbers"
+printf '%s\n' "tick saved" "set vo -50" "click test-vo" wait-dialog dialog "dialog-press cancel" wait-no-dialog \
+    "click find-vo" wait-dialog dialog "dialog-press cancel" wait-no-dialog \
+    "click find-sclk" wait-dialog dialog "dialog-press cancel" wait-no-dialog \
+    "set mclk 1308" "click test-mclk" wait-dialog dialog "dialog-press cancel" wait-no-dialog \
+    "click find-mclk" wait-dialog dialog "dialog-press cancel" wait-no-dialog \
+    "set power 280" "click find-power" wait-dialog dialog "dialog-press cancel" wait-no-dialog \
+    "set power 300" "click test-power" sleep dump quit >"$TMP/script-rows"
+gui rows
+L=$TMP/gui-rows.log
+blk "$L" dialog 1 >"$TMP/r1"
+has "$TMP/r1" "dialog: Find a safe undervolt" "Test... of the voltage: Find a safe undervolt's own Start dialog"
+has "$TMP/r1" "Values: -50 mV to -50 mV" "  ... one value: -50 mV"
+has "$TMP/r1" "button: Cancel (default)" "  ... its default button is Cancel"
+blk "$L" dialog 2 >"$TMP/r2"
+has "$TMP/r2" "Values: -50 mV to -110 mV in 10 mV steps" "Find best voltage: from the row's value to the suggested floor"
+blk "$L" dialog 3 >"$TMP/r3"
+has "$TMP/r3" "dialog: Find a safe overclock" "Find best clock: Find a safe overclock"
+has "$TMP/r3" "+100 MHz to +500 MHz" "  ... from the card's offset up to the suggested cap"
+blk "$L" dialog 4 >"$TMP/r4"
+has "$TMP/r4" "dialog: Find best VRAM speed" "Test... of the memory clock: Find best VRAM speed"
+has "$TMP/r4" "1258 MHz to 1308 MHz" "  ... from the card's memory clock now up to the typed one"
+blk "$L" dialog 5 >"$TMP/r5"
+has "$TMP/r5" "Memory clocks: 1258 MHz to 1483 MHz in 25 MHz steps" "Find best VRAM speed: up to the driver's highest (in whole steps)"
+blk "$L" dialog 6 >"$TMP/r6"
+has "$TMP/r6" "dialog: Find best efficiency" "Find best power: Find best efficiency"
+has "$TMP/r6" "Power limits: 280 W down to 215 W" "  ... from the row's value down to about half of factory (the card's lowest here)"
+has "$L" "Tests and searches of the power limit run only at or below 290 W" "Test... of more power than now / factory: refused next to the row, with why"
+[ ! -s "$TMP/step.log" ] && ok "no step test ran" || bad "a step ran: $(cat "$TMP/step.log")"
+[ ! -s "$LOG" ] && ok "  ... and nothing was written" || bad "  ... writes: $(cut -f2 "$LOG" | paste -sd' ')"
+
+echo "== the deep tick needs the typed floor"
+limits 'voltage_floor_mv = -150
+'
+printf '%s\n' refresh dump "tick deep" wait-dialog dialog "dialog-press ok" "dialog-type -140" "dialog-press ok" "dialog-type -150" "dialog-press ok" wait-no-dialog dump \
+    "tick deep" dump quit >"$TMP/script-deep"
+gui deep
+L=$TMP/gui-deep.log
+blk "$L" dump 1 >"$TMP/d1"
+has "$TMP/d1" "deep: Allow values past the suggested floor (your floor: -150 mV) [ ]" "the deep tick names the administrator's floor"
+has "$TMP/d1" "row vo: -40 (-110 .. 0)" "  ... without it the plan stops at -110 mV"
+blk "$L" dialog 1 >"$TMP/d2"
+has "$TMP/d2" "Type -150 to allow values down to it:" "ticking it asks for the floor, typed"
+has "$TMP/d2" "button: _Cancel (default)" "  ... Cancel is the default"
+has "$L" "dialog-press: ok is greyed" "  ... OK is greyed until the floor is typed"
+blk "$L" dump 2 >"$TMP/d3"
+has "$TMP/d3" "row vo: -40 (-150 .. 0)" "typed: the plan goes down to the floor"
+blk "$L" dump 3 >"$TMP/d4"
+has "$TMP/d4" "row vo: -40 (-110 .. 0)" "untick: back to -110 mV"
+limits ''
+
+echo "== the LACT tick appears only while LACT runs and the administrator allows Test anyway"
+lact_on
+printf '%s\n' "tick saved" dump quit >"$TMP/script-lact1"
+gui lact1
+has "$TMP/gui-lact1.log" "lact tick: hidden" "LACT runs, not allowed: no LACT tick"
+has "$TMP/gui-lact1.log" "does not allow \"Test anyway\" while it runs" "  ... the reason next to Find best..."
+has "$TMP/gui-lact1.log" "[fix: Limits and LACT...]" "  ... with Limits and LACT... as its fix"
+has "$TMP/gui-lact1.log" "apply through lact: shown" "  ... Apply through LACT... is offered"
+limits 'allow_lact_override = 1
+'
+printf '%s\n' "tick saved" dump "click fix" sleep dump quit >"$TMP/script-lact2"
+gui lact2
+blk "$TMP/gui-lact2.log" dump 1 >"$TMP/l1"
+has "$TMP/l1" "lact tick: shown, not ticked" "LACT runs and it is allowed: the tick is shown"
+has "$TMP/l1" "LACT is running: tick \"Test anyway while LACT runs\" first. [fix: Tick it]" "  ... a search says so, with the fix"
+blk "$TMP/gui-lact2.log" dump 2 >"$TMP/l2"
+has "$TMP/l2" "lact tick: shown, ticked" "  ... the fix ticks it"
+
+# one_click TAG [lact]: Find best voltage in one click and one confirmation, to its end (-70 passes, -80 fails: -50 mV)
+one_click() {
+    : >"$LOG"; : >"$TMP/step.log"; printf -- '-80 exit 11\n' >| "$TMP/plan"
+    od -40 100
+    export SRS_TEST_QUICK_FINAL_S=2
+    if [ "${2:-}" = lact ]; then printf '%s\n' "tick saved" "tick lact" "set step 1" "click find-vo" wait-dialog dialog "dialog-press ok" wait-run dump wait-end dump quit >"$TMP/script-$1"
+    else printf '%s\n' "tick saved" "set step 1" "click find-vo" wait-dialog dialog "dialog-press ok" wait-run dump wait-end dump "click use" sleep dump quit >"$TMP/script-$1"; fi
+    gui "$1"
+    unset SRS_TEST_QUICK_FINAL_S
+    L=$TMP/gui-$1.log
+    has "$L" "dialog: Find a safe undervolt" "$1: one click opens the search's own Start dialog"
+    blk "$L" dump 1 >"$TMP/o1"
+    has "$TMP/o1" "progress: running:" "$1: while it runs, the progress line"
+    blk "$L" dump 2 >"$TMP/o2"
+    has "$TMP/o2" "Find a safe undervolt suggests -50 mV" "$1: at the end, the result in one sentence (-70 passed, -80 failed: -50 mV)"
+    has "$TMP/o2" "[use: on]" "$1:   ... with Use in plan"
+    grep -q -- "-40 .*-50 .*-60 .*-70 .*-80" <(cut -d' ' -f1 "$TMP/step.log" | paste -sd' ') && ok "$1: the runner stepped -50, -60, -70, -80 (and the final check)" || bad "$1: steps: $(cut -d' ' -f1 "$TMP/step.log" | paste -sd' ')"
+    [ "$(vo)" = "-40mV" ] && ok "$1: the card is back on its start value (-40 mV)" || bad "$1: the card is on $(vo)"
+}
+lact_off; limits ''
+echo "== the one-click path: Find best voltage, to its end"
+one_click one
+blk "$TMP/gui-one.log" dump 3 >"$TMP/o3"
+has "$TMP/o3" "row vo: -50 (-110 .. 0) change [x]" "one: Use in plan puts -50 mV into the plan, ticked"
+echo "== Test... and Stress test the plan... to their end; the history tells them from searches"
+: >"$LOG"; : >"$TMP/step.log"; : >| "$TMP/plan"
+od -40 100
+printf '%s\n' "tick saved" "set stress 5" "set vo -50" "click test-vo" wait-dialog "dialog-press ok" wait-run wait-end dump \
+    "set vo -40" "tick vo" "click stress" wait-dialog "dialog-press ok" wait-run wait-end dump \
+    "history-use 0" sleep "history-use 1" wait-dialog dialog "dialog-press ok" wait-no-dialog dump quit >"$TMP/script-runs"
+gui runs
+L=$TMP/gui-runs.log
+blk "$L" dump 1 >"$TMP/t1"
+has "$TMP/t1" "result: Test of -50 mV: passed. The card is back on the values it had before. [use: on]" "Test...: one value under load, passed, the card back, Use in plan offered"
+has "$TMP/t1" "history 0: Test (voltage offset) | -50 mV passed" "  ... the history calls it a test, with the tested value (not a search's suggestion)"
+[ "$(cut -d' ' -f1 "$TMP/step.log" | paste -sd' ')" = "-50 -40" ] && ok "  ... the runner tested -50 mV only (no final check), then -40 mV for the plan" || bad "  ... steps: $(cut -d' ' -f1 "$TMP/step.log" | paste -sd' ')"
+blk "$L" dump 2 >"$TMP/t2"
+has "$TMP/t2" "result: The plan's stress test at -40 mV: passed." "Stress test the plan...: the card as it is, passed"
+has "$TMP/t2" "[use: hidden]" "  ... it suggests nothing: no Use in plan"
+has "$TMP/t2" "history 0: Stress test of the plan (voltage offset)" "  ... the history calls it the plan's stress test"
+has "$L" "output: This run has no suggestion to use." "the history: the plan's stress test has nothing to put into the plan"
+has "$L" "the value that passed its test - into the plan?" "  ... a passed test offers its own value"
+blk "$L" dump 3 >"$TMP/t3"
+has "$TMP/t3" "row vo: -50 (-110 .. 0) change [x]" "  ... and puts it into the plan, ticked"
+[ "$(vo)" = "-40mV" ] && ok "the card is back on -40 mV" || bad "the card is on $(vo)"
+
+echo "== the one-click path with LACT running and the administrator allowing Test anyway"
+lact_on; limits 'allow_lact_override = 1
+'
+one_click onelact lact
+lact_off; limits ''
+
+echo "== Apply goes through Try a setting's own Apply dialog (the same warnings and typed confirmations)"
+lact_off; limits ''
+: >"$LOG"
+printf '%s\n' "tick power" "set power 350" "click apply" wait-dialog dialog "dialog-press cancel" wait-no-dialog quit >"$TMP/script-apply"
+gui apply
+L=$TMP/gui-apply.log
+has "$L" "350" "the Apply dialog names the new power limit"
+has "$L" "Type 350" "  ... above factory: the typed confirmation, as on Try a setting"
+has "$L" "Cancel (default)" "  ... Cancel is the default"
+[ ! -s "$LOG" ] && ok "  ... Cancel: nothing was written" || bad "  ... writes: $(cut -f2 "$LOG" | paste -sd' ')"
+
+echo "== Apply through LACT (a stand-in lactd, made-up values)"
+lact_on
+lactd --timer 30
+printf '%s\n' "tick vo" "set vo -60" "click lact" wait-dialog dialog "dialog-press ok" wait-dialog dialog sleep sleep "dialog-press ok" wait-no-dialog sleep dump quit >"$TMP/script-keep"
+gui keep
+L=$TMP/gui-keep.log
+has "$L" "Voltage offset: -40 mV -> -60 mV" "the dialog shows LACT's value now -> new"
+has "$L" "its profile \"Made-Up Quiet\" (the one in force)" "  ... in the profile LACT has in force"
+has "$L" "dialog: Keep these settings?" "after Apply: Keep these settings?"
+has "$L" "LACT puts the old values back in" "  ... with LACT's countdown"
+has "$L" "output: Kept: LACT keeps the new values in its profile \"Made-Up Quiet\"" "Keep: LACT keeps them"
+python3 -I - "$TMP/lactd.log" <<'PY' && ok "lactd got: system_info, list_devices, list_profiles, get_gpu_config, set_gpu_config (only voltage_offset changed, the fan block kept), then confirm" || bad "the request sequence: $(cat "$TMP/lactd.log")"
+import json, sys
+rq = [json.loads(l) for l in open(sys.argv[1])]
+cmds = [r["request"]["command"] for r in rq if "request" in r]
+i = cmds.index("set_gpu_config")
+assert cmds[:4] == ["system_info", "list_devices", "list_profiles", "get_gpu_config"], cmds
+assert cmds[i + 1] == "confirm_pending_config", cmds
+conf = [r["request"] for r in rq if "request" in r and r["request"]["command"] == "confirm_pending_config"][0]
+assert conf["args"] == "confirm", conf
+new = [r["request"]["args"]["config"] for r in rq if "request" in r and r["request"]["command"] == "set_gpu_config"][0]
+assert new["voltage_offset"] == -60 and new["gpu_clock_offsets"] == {"0": 100} and new["power_cap"] == 290.0, new
+assert new["fan_control_settings"]["curve"] == {"30": 0.2, "50": 0.35, "70": 0.6, "85": 1.0} and new["pmfw_options"]["acoustic_target"] == 1500, new
+assert not any("timer" in r for r in rq), rq
+PY
+has "$L" "output: LACT now: voltage offset -60 mV" "read back from LACT"
+has "$L" "output: The card now: voltage offset -60 mV" "  ... and from the card (the stand-in wrote the made-up card as LACT would)"
+hasnt "$L" "does NOT show" "  ... LACT and the card show the new values: no mismatch"
+[ ! -s "$LOG" ] && ok "SRS's own GPU service wrote nothing (LACT owns the change)" || bad "the service wrote: $(cut -f2 "$LOG" | paste -sd' ')"
+
+lactd --timer 30
+printf '%s\n' "tick vo" "set vo -70" "click lact" wait-dialog "dialog-press ok" wait-dialog dialog "dialog-press cancel" wait-no-dialog sleep dump quit >"$TMP/script-revert"
+gui revert
+has "$TMP/gui-revert.log" "output: Not kept. SRS asked LACT to put the old values back" "not kept: SRS reverts"
+has "$TMP/gui-revert.log" "output: LACT is back on its old values." "  ... and LACT reads back its old values"
+has "$TMP/gui-revert.log" "output: The card now: voltage offset -40 mV" "  ... the card too"
+python3 -I - "$TMP/lactd.log" <<'PY' && ok "  ... lactd got revert, never confirm" || bad "  ... the sequence: $(cat "$TMP/lactd.log")"
+import json, sys
+rq = [json.loads(l)["request"] for l in open(sys.argv[1]) if '"request"' in l]
+c = [r["args"] for r in rq if r["command"] == "confirm_pending_config"]
+assert c == ["revert"], c
+PY
+
+lactd --timer 3
+printf '%s\n' "tick vo" "set vo -70" "click lact" wait-dialog "dialog-press ok" wait-dialog wait-no-dialog sleep dump quit >"$TMP/script-late"
+gui late
+has "$TMP/gui-late.log" "output: Not kept in time. SRS asked LACT to put the old values back" "no click in time: not kept"
+grep -q '"confirm"' "$TMP/lactd.log" && bad "  ... SRS confirmed without a click" || ok "  ... never confirmed without the click"
+
+lactd --refuse-set
+printf '%s\n' "tick vo" "set vo -70" "click lact" wait-dialog "dialog-press ok" wait-no-dialog sleep dump quit >"$TMP/script-refused"
+gui refused
+has "$TMP/gui-refused.log" "LACT refused: Could not apply settings (made-up refusal)" "LACT refuses: its own words, nothing kept"
+
+lactd --version 0.11.0
+printf '%s\n' "tick vo" "set vo -70" "click lact" sleep dump quit >"$TMP/script-ver"
+gui ver
+has "$TMP/gui-ver.log" "this LACT version (0.11.0) is not supported yet" "another LACT version: refused, plainly"
+[ "$(nreq)" = 1 ] && ok "  ... after one question (its version): nothing else was sent" || bad "  ... requests: $(cat "$TMP/lactd.log")"
+
+lactd
+printf '%s\n' "tick power" "set power 350" "click lact" sleep "tick power" "tick sclk" "set sclk 600" "click lact" sleep dump quit >"$TMP/script-limits"
+gui limits
+has "$TMP/gui-limits.log" "SRS does not hand these values to LACT" "SRS's limits first: a power limit above factory is not handed to LACT"
+[ "$(grep -c 'SRS does not hand these values to LACT' "$TMP/gui-limits.log")" -ge 2 ] && ok "  ... nor a clock offset past the suggested cap" || bad "  ... the clock past the cap was not refused"
+[ "$(nreq)" = 0 ] && ok "  ... and LACT was not asked at all" || bad "  ... requests: $(cat "$TMP/lactd.log")"
+
+lactd_stop
+printf '%s\n' "tick vo" "set vo -70" "click lact" sleep dump quit >"$TMP/script-gone"
+gui gone
+has "$TMP/gui-gone.log" "LACT's service does not answer" "LACT not reachable: a plain message, nothing changed"
+lact_off
+
+kill "$XPID" 2>/dev/null; wait "$XPID" 2>/dev/null; XPID=
+[ -s "$SHOTS/burner-quick.png" ] && ok "the screenshot burner-quick.png was drawn" || bad "screenshot burner-quick.png missing"
+if command -v tesseract >/dev/null && [ -s "$SHOTS/burner-quick.png" ]; then
+    hn=$(cat /proc/sys/kernel/hostname)
+    tesseract "$SHOTS/burner-quick.png" - 2>/dev/null >"$TMP/ocr.txt"
+    grep -qiw -- "$hn" "$TMP/ocr.txt" && bad "the computer's name is in the screenshot" || ok "the screenshot does not show this computer's name (OCR)"
+    grep -q "Made-Up Radeon RX Test" "$TMP/ocr.txt" && ok "the screenshot shows the made-up card" || bad "the screenshot does not show the made-up card"
+else echo "  skip  OCR (no tesseract)"; fi
+if [ -n "${SRS_SHOT_DIR:-}" ]; then cp "$SHOTS"/*.png "$SRS_SHOT_DIR"/ && ok "screenshots copied to $SRS_SHOT_DIR"; fi
+srs_rt_check || fail=1
+[ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
+exit $fail
