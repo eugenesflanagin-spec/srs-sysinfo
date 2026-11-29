@@ -3024,12 +3024,18 @@ static void conf_unit(gtune_conflicts *c, const char *u)
     conf_add(c->units, sizeof c->units, "%s%s", c->units[0] ? " " : "", u);
 }
 
-/* systemctl VERB --quiet -- UNIT as this user (no root needed for these two questions); 1 = yes, 0 = no, -1 = cannot ask */
+/* systemctl VERB --quiet -- UNIT as this user (no root needed for these two questions); 1 = yes, 0 = no, -1 = cannot ask.
+   (Second Fable check L4) the window asks from its main thread: the answer comes within CONF_ASK_MS or not at all (a stuck
+   systemctl - a hung D-Bus - is killed and counts as "cannot say", which keeps the unit in the list: the safe side), and
+   the page's refreshes take an answer of the last CONF_CACHE_MS (conf_ask_cached); the result after a switch-off always
+   asks again (conf_ask) and drops the remembered answers */
+#define CONF_ASK_MS 3000
+#define CONF_CACHE_MS 10000
 static int conf_ask(const char *verb, const char *unit)
 {
     const char *sc = conf_systemctl();
     pid_t pid;
-    int st;
+    int st, waited = 0;
     if (!sc) return -1;
     if ((pid = fork()) < 0) return -1;
     if (!pid) {
@@ -3038,8 +3044,40 @@ static int conf_ask(const char *verb, const char *unit)
         execl(sc, sc, verb, "--quiet", "--", unit, (char *)NULL);
         _exit(127);
     }
-    while (waitpid(pid, &st, 0) < 0) if (errno != EINTR) return -1;
+    for (;;) {
+        pid_t r = waitpid(pid, &st, WNOHANG);
+        if (r == pid) break;
+        if (r < 0 && errno != EINTR) return -1;
+        if (waited >= CONF_ASK_MS) {   /* it does not answer: ended, and "cannot say" */
+            kill(pid, SIGKILL);
+            while (waitpid(pid, &st, 0) < 0 && errno == EINTR) { }
+            return -1;
+        }
+        { struct timespec ts = { 0, 10 * 1000000L }; nanosleep(&ts, NULL); }
+        waited += 10;
+    }
     return WIFEXITED(st) ? WEXITSTATUS(st) == 0 : -1;
+}
+static struct { char key[80]; int ans; long long at_ms; } conf_cache[4];
+static long long conf_now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
+static void conf_cache_drop(void) { memset(conf_cache, 0, sizeof conf_cache); }
+static int conf_ask_cached(const char *verb, const char *unit)
+{
+    char key[80];
+    long long now = conf_now_ms();
+    size_t i, old = 0;
+    int a;
+    snprintf(key, sizeof key, "%s %s", verb, unit);
+    for (i = 0; i < sizeof conf_cache / sizeof conf_cache[0]; i++) {
+        if (conf_cache[i].key[0] && !strcmp(conf_cache[i].key, key) && now - conf_cache[i].at_ms < CONF_CACHE_MS) return conf_cache[i].ans;
+        if (conf_cache[i].at_ms < conf_cache[old].at_ms) old = i;
+    }
+    a = conf_ask(verb, unit);
+    for (i = 0; i < sizeof conf_cache / sizeof conf_cache[0]; i++) if (!strcmp(conf_cache[i].key, key)) old = i;
+    snprintf(conf_cache[old].key, sizeof conf_cache[old].key, "%s", key);
+    conf_cache[old].ans = a;
+    conf_cache[old].at_ms = now;
+    return a;
 }
 
 void gtune_conflicts_read(const gtune_status *st, gtune_conflicts *c)
@@ -3052,7 +3090,7 @@ void gtune_conflicts_read(const gtune_status *st, gtune_conflicts *c)
         static const char *const tu[] = { "tux-burnerd.socket", "tux-burnerd.service" };
         size_t k;
         for (k = 0; k < 2; k++)
-            if (bc_unit_there(t_root(), tu[k]) && (conf_ask("is-enabled", tu[k]) != 0 || conf_ask("is-active", tu[k]) != 0)) conf_unit(c, tu[k]);
+            if (bc_unit_there(t_root(), tu[k]) && (conf_ask_cached("is-enabled", tu[k]) != 0 || conf_ask_cached("is-active", tu[k]) != 0)) conf_unit(c, tu[k]);
         if (!c->nunit)
             conf_add(c->alongside, sizeof c->alongside, "Tux Burner is installed, but its service is switched off, so nothing needs switching "
                      "off. Its files and profiles are kept (Import from Tux Burner... reads them).\n");
@@ -3145,6 +3183,7 @@ int gtune_switch_off_result(const gtune_conflicts *c, int ran, int wait_status, 
     int i, all = 1, code = ran && WIFEXITED(wait_status) ? WEXITSTATUS(wait_status) : -1;
     if (!n) return 1;
     out[0] = 0;
+    conf_cache_drop();   /* (L4: after a switch-off the page asks systemctl again) */
     if (ran && geteuid() != 0 && (code == 126 || code == 127)) {
         snprintf(out, n, "Not changed: the administrator password was not given, so %s %s still on as before. SRS's GPU service refuses "
                  "every change while they run: press Switch them off... on the SRS Burner tab's Try a setting page to try again, or run "

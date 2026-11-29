@@ -220,6 +220,14 @@ tty "I ACCEPT" agree; rc=$?
     ok "M3: only a leftover socket file: said so, with how it goes (the next restart, or sudo rm)" || { bad "M3 socket: exit $rc"; cat "$TMP/tty.out" "$TMP/pkexec.log"; }
 [ -e "$R/run/tux-burnerd.sock" ] && ok "M3: ... SRS removed nothing" || bad "M3: the socket file went"
 rm -f "$R/run/tux-burnerd.sock"
+# (second Fable check L4) a systemctl that never answers: each question ends after 3 s and counts as "cannot say" - the
+# unit stays named (the safe side) - instead of a window frozen for good
+tux_on; : >"$TMP/scdir/hang"; no_agree_file; : >"$TMP/pkexec.log"
+t0=$(date +%s); tty "i accept" agree; rc=$?; t1=$(date +%s)
+rm -f "$TMP/scdir/hang"
+[ $rc = 1 ] && grep -q "^- Tux Burner (its service tux-burnerd.service is installed)" "$TMP/tty.out" && [ $((t1 - t0)) -ge 3 ] && [ $((t1 - t0)) -lt 20 ] && [ ! -s "$TMP/pkexec.log" ] &&
+    ok "L4: systemctl does not answer: given up after 3 s ($((t1 - t0)) s in all), Tux Burner's service still named (cannot say = counted), nothing switched off" || { bad "L4 hang: exit $rc, $((t1 - t0)) s"; cat "$TMP/tty.out"; }
+tux_off
 # (owner F4 + F6) the CoolerControl line takes the service's answer (status "coolercontrol"; only the service can read
 # CoolerControl's settings): "controls" = SRS leaves that fan to CoolerControl, "reads-only" = it does not control this card's fan
 mkdir -p "$R/proc/4343"; printf 'coolercontrold\n' >"$R/proc/4343/comm"

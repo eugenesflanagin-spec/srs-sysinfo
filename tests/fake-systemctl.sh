@@ -46,7 +46,9 @@ enable|disable)
     done
     exit 0 ;;
 is-enabled|is-active)
-    # (3.0 F4) exit 0 when one of the units is listed in $dir/enabled (is-enabled) or $dir/active (is-active)
+    # (3.0 F4) exit 0 when one of the units is listed in $dir/enabled (is-enabled) or $dir/active (is-active);
+    # $dir/hang: it never answers (a stuck systemctl; second Fable check L4) - exec, so ending it ends the wait too
+    [ -f "$dir/hang" ] && exec sleep 30
     f=$dir/enabled; [ "$1" = is-active ] && f=$dir/active; shift
     for a in "$@"; do
         case "$a" in -*) continue ;; esac
