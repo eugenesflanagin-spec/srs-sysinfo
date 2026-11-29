@@ -1226,8 +1226,8 @@ SRS will not change what LACT has saved.
 card, inside its limits*, or why not), **Your Agreement** (*accepted* - without the date, as the report may be saved and shared - or how to accept it: Unlock GPU
 tuning... on the Try a setting page, or `sysreport-search burner agree`), and what to do about anything missing.
 The agreement step also names the programs that conflict with GPU tuning (Tux Burner's service, CoreCtrl's helper,
-GreenWithEnvy / nvidia-settings with an NVIDIA card) and, only after I ACCEPT, switches their services off with one
-`pkexec systemctl disable --now` (files kept); while one is still enabled or running, Try a setting shows an orange line
+GreenWithEnvy / nvidia-settings with an NVIDIA card) and, only after I ACCEPT, switches Tux Burner's service off with one
+`pkexec systemctl disable --now` (files kept; CoreCtrl and GreenWithEnvy are only named - quit them yourself); while one is still enabled or running, Try a setting shows an orange line
 with **Switch them off...** (3.0).
 With the GPU service running (3.0) more lines, as the service reports them (and the two search lines):
 

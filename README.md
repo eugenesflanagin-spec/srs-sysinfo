@@ -482,8 +482,8 @@ values until the PC restarts.
 **Programs that conflict with GPU tuning** (3.0): Tux Burner's service `tux-burnerd` (SRS 3.0 replaces Tux Burner),
 CoreCtrl's helper and, with an NVIDIA card, GreenWithEnvy or nvidia-settings must not change a card at the same time
 as SRS, so the service refuses every change while one runs. Unlock GPU tuning... (and `burner agree`) names them
-above the tick box and, only after I ACCEPT, switches their services off with one `pkexec systemctl disable --now`
-(for Tux Burner `tux-burnerd.service`, and `tux-burnerd.socket` if it has one); CoreCtrl and GreenWithEnvy have no
+above the tick box and, only after I ACCEPT, switches Tux Burner's service off with one `pkexec systemctl disable --now`
+(`tux-burnerd.service`, and `tux-burnerd.socket` if it has one); CoreCtrl and GreenWithEnvy have no
 service to switch off, so you quit them. Nothing is deleted: Tux Burner's files and profiles stay (Import from Tux
 Burner... still reads them), and `systemctl enable --now tux-burnerd.service` switches it on again. If the password
 is not given, the agreement stays saved and the page shows **Switch them off...** to try again. `--setup

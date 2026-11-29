@@ -1615,7 +1615,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     run together). Unlock GPU tuning... and `sysreport-search burner agree` name, above the tick box, the programs
     that must not change a card at the same time as SRS: Tux Burner's service `tux-burnerd` (also when it is only
     installed and enabled, not running), CoreCtrl's helper and, with an NVIDIA card, GreenWithEnvy or
-    nvidia-settings. Only after the tick and I ACCEPT, SRS switches their services off with ONE `pkexec systemctl
+    nvidia-settings. Only after the tick and I ACCEPT, SRS switches Tux Burner's services off (CoreCtrl and
+    GreenWithEnvy are only named: you quit them) with ONE `pkexec systemctl
     disable --now -- UNITS` (full paths, no shell; systemctl itself when SRS runs as root) and says per unit whether
     it is off. If the password is not given, the agreement is still saved and SRS says the programs still run and
     changes stay refused; the Try a setting page then shows an orange line with **Switch them off...**, which does

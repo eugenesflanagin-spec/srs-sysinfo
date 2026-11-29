@@ -3281,8 +3281,9 @@ one or on every one of them (the Fan box and the live strip):
   only read (see *Expert pages* below).
 - **Programs that conflict with GPU tuning** (new in 3.0): when you unlock GPU tuning, SRS names the programs that
   must not change the card at the same time (Tux Burner's service, CoreCtrl's helper, GreenWithEnvy) and, after I
-  ACCEPT, switches their services off with one administrator password; their files are kept (see *Programs that
-  conflict with GPU tuning* under step 1 below).
+  ACCEPT, switches Tux Burner's service off with one administrator password (its files are kept); CoreCtrl and
+  GreenWithEnvy it only names - you quit them yourself (see *Programs that conflict with GPU tuning* under step 1
+  below).
 
 **SRS's window never writes to a graphics card itself.** A change goes to SRS's small GPU service, which checks it
 again against every safety limit and only then writes it. An orange **MODIFIED FROM STOCK** bar tells you whenever
@@ -3359,7 +3360,8 @@ status`, `burner agree`, `burner apply`, `burner restore`, `burner plan`, `burne
 
    *In plain words:* a few other programs change graphics card settings too. Two such programs must never change
    one card at the same time, so SRS's GPU service refuses every change while one of them runs. When you unlock
-   GPU tuning, SRS names them above the tick box and, once you type I ACCEPT, switches their services off for you.
+   GPU tuning, SRS names them above the tick box and, once you type I ACCEPT, switches Tux Burner's service off for
+   you; CoreCtrl and GreenWithEnvy you quit yourself.
 
    - **Which ones:** Tux Burner's service `tux-burnerd` (SRS 3.0 replaces Tux Burner; found when its service runs,
      or its unit file is installed and enabled), CoreCtrl's helper and, with an NVIDIA card, GreenWithEnvy (or
