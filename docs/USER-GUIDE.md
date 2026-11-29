@@ -3072,7 +3072,7 @@ version and file) or not, and the install command for your Linux. Buttons: **Ins
 when NVRTC is already there or your Linux has no command), **Ask me again** (undoes "Don't ask
 again") and **Close**. After an install the window checks again at once; no restart is needed.
 
-![Options -> NVIDIA CUDA toolkit for GPU tests... on a PC with ZLUDA](images/cuda-toolkit.png)
+![Options -> NVIDIA CUDA toolkit for GPU tests... on a PC with ZLUDA and no NVIDIA card: not offered](images/cuda-toolkit.png)
 
 **Installing.** Nothing is installed without your click, and SRS shows the exact command first:
 

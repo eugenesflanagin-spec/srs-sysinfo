@@ -254,8 +254,13 @@ if [ -x "$GUI" ] && command -v Xvfb >/dev/null && command -v xwininfo >/dev/null
     rm -f "$XDG_CONFIG_HOME/srs/SRSDEF.ini"
     gui cudatoolkit
     if seen "NVIDIA CUDA toolkit - SRS" 60; then ok "Options > NVIDIA CUDA toolkit... opens its window"
-        [ -n "${SRS_SHOT_DIR:-}" ] && command -v xwd >/dev/null && { sleep 1; xwd -display "$d" -name "NVIDIA CUDA toolkit - SRS" -out "$SRS_SHOT_DIR/cuda-toolkit.xwd" 2>/dev/null; }
     else bad "the toolkit window did not open: $(tail -3 "$GLOG")"; fi
+    stop cudatoolkit
+    # the guide's screenshot: a PC with ZLUDA and no NVIDIA card (the common case), where the toolkit is not offered (3.0)
+    GPCI=nopci gui cudatoolkit
+    if seen "NVIDIA CUDA toolkit - SRS" 60; then ok "Options > NVIDIA CUDA toolkit... without an NVIDIA card opens its window (Install not offered)"
+        [ -n "${SRS_SHOT_DIR:-}" ] && command -v xwd >/dev/null && { sleep 1; xwd -display "$d" -name "NVIDIA CUDA toolkit - SRS" -out "$SRS_SHOT_DIR/cuda-toolkit.xwd" 2>/dev/null; }
+    else bad "the toolkit window did not open without an NVIDIA card: $(tail -3 "$GLOG")"; fi
     stop cudatoolkit
     gui cudaask
     seen "NVIDIA CUDA toolkit - SRS" 60 && ok "the question before a CUDA run opens (ZLUDA and an NVIDIA card, no NVRTC, asking on)" || bad "the question did not open: $(tail -3 "$GLOG")"

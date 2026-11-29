@@ -5487,8 +5487,9 @@ static void ctk_dialog(GtkWindow *parent)
         box = gtk_dialog_get_content_area(GTK_DIALOG(d));
         gtk_container_set_border_width(GTK_CONTAINER(box), 12);
         ctk_fill(box, &st, &pl);
-        gtk_box_pack_start(GTK_BOX(box), ctk_label(ctk_ask_get() ? "SRS asks about it once, the first time a CUDA test starts."
-                                                                 : "SRS does not ask about it (you chose \"Don't ask again\").", 0), FALSE, FALSE, 4);
+        gtk_box_pack_start(GTK_BOX(box), ctk_label(ctk_not_offered(&st) ? "SRS does not ask about it on this PC (it asks only on a PC with an NVIDIA graphics card)."
+                                                   : ctk_ask_get() ? "SRS asks about it once, the first time a CUDA test starts."
+                                                   : "SRS does not ask about it (you chose \"Don't ask again\").", 0), FALSE, FALSE, 4);
         /* MNEMONIC-MENU: cuda-toolkit-dialog */
         gtk_widget_set_sensitive(gtk_dialog_add_button(GTK_DIALOG(d), st.cu.zluda ? "_Install anyway..." : "_Install...", 1), !st.cu.nvrtc && !pl.manual && !ctk_not_offered(&st));
         ask = gtk_dialog_add_button(GTK_DIALOG(d), "_Ask me again", 2);
