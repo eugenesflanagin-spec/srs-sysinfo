@@ -65,7 +65,7 @@ ctk() {
     while [ "$1" != -- ]; do extra+=("$1"); shift; done
     shift
     n=$((n + 1))
-    local run=(env -u SRS_GPU_SOFTWARE_ONLY PATH="$FAKE" SHELL=/bin/sh SRS_CTK_DRY_RUN=1 SRS_CTK_TOOL_DIRS="$FAKE" SRS_OS_RELEASE="$TMP/os-release" \
+    local run=(env -u SRS_GPU_SOFTWARE_ONLY PATH="$FAKE" SHELL=/bin/sh SRS_TESTING=1 SRS_CTK_DRY_RUN=1 SRS_CTK_TOOL_DIRS="$FAKE" SRS_OS_RELEASE="$TMP/os-release" \
         SRS_PCI_SYSFS="$TMP/pci" SRS_CTK_ROUTE="$TMP/route" SRS_CTK_PACMAN_LOCK="$TMP/no-db.lck" SRS_CUDA_LIB="$STUB" SRS_CUDA_RTC=/nonexistent/libnvrtc.so \
         SRS_CUDA_BLAS="$STUB" SRS_HIP_LIB=/nonexistent/libamdhip64.so SRS_HIP_RTC=/nonexistent/libhiprtc.so SRS_HIP_BLAS=/nonexistent/libhipblas.so \
         SRS_OPENCL_LIB=/nonexistent/libOpenCL.so SRS_CLBLAST_LIB=/nonexistent/libclblast.so \
@@ -93,6 +93,21 @@ ctk SRS_CUDA_LIB="$TMP/zluda/libcuda.so.1" -- cuda-toolkit --check
 grep -q "libcuda): ZLUDA" <<<"$OUT" && grep -q "WARNING: This computer uses ZLUDA. Installing the NVIDIA CUDA toolkit is NOT recommended" <<<"$OUT" && ok "ZLUDA: detected and warned about" || bad "zluda: $OUT"
 ctk SRS_CUDA_LIB=/nonexistent/libcuda.so SRS_PCI_SYSFS="$TMP/pci" -- cuda-toolkit --check
 grep -q "NVIDIA graphics card: found" <<<"$OUT" && grep -q "libcuda): not installed" <<<"$OUT" && ok "NVIDIA card without a driver library: found / not installed" || bad "pci nvidia: $OUT"
+
+echo "== the made-up PCI tree is a test seam: without SRS_TESTING=1 it is never read (3.0 RTM final fixes)"
+if command -v strace >/dev/null; then
+    mkdir -p "$TMP/pci-seam/0000:07:00.0"
+    env -i PATH=/usr/bin:/bin HOME="$HOME" XDG_CONFIG_HOME="$XDG_CONFIG_HOME" SRS_PCI_SYSFS="$TMP/pci-seam" SRS_CUDA_LIB=/nonexistent/libcuda.so \
+        SRS_CUDA_RTC=/nonexistent/libnvrtc.so SRS_CUDA_BLAS=/nonexistent SRS_HIP_LIB=/nonexistent SRS_OPENCL_LIB=/nonexistent VK_DRIVER_FILES=/nonexistent \
+        timeout 120 strace -f -qq -e trace=openat,open -o "$TMP/seam.off" "$BIN" cuda-toolkit --check >/dev/null 2>&1
+    env -i PATH=/usr/bin:/bin HOME="$HOME" XDG_CONFIG_HOME="$XDG_CONFIG_HOME" SRS_TESTING=1 SRS_PCI_SYSFS="$TMP/pci-seam" SRS_CUDA_LIB=/nonexistent/libcuda.so \
+        SRS_CUDA_RTC=/nonexistent/libnvrtc.so SRS_CUDA_BLAS=/nonexistent SRS_HIP_LIB=/nonexistent SRS_OPENCL_LIB=/nonexistent VK_DRIVER_FILES=/nonexistent \
+        timeout 120 strace -f -qq -e trace=openat,open -o "$TMP/seam.on" "$BIN" cuda-toolkit --check >/dev/null 2>&1
+    if grep -q "$TMP/pci-seam" "$TMP/seam.on" 2>/dev/null; then
+        ! grep -q "$TMP/pci-seam" "$TMP/seam.off" && ok "SRS_PCI_SYSFS without SRS_TESTING=1: the made-up tree is never opened (with SRS_TESTING=1 it is: positive control)" \
+            || bad "SRS_PCI_SYSFS honoured without SRS_TESTING=1: $(grep -m2 "$TMP/pci-seam" "$TMP/seam.off")"
+    else bad "positive control: with SRS_TESTING=1 the made-up tree was not opened (the check above proves nothing)"; fi
+else echo "  skip  no strace"; fi
 
 echo "== no NVIDIA graphics card: the toolkit is not offered (3.0: NVIDIA's NVRTC is never used there)"
 ctk SRS_PCI_SYSFS="$TMP/pci-vfio" -- cuda-toolkit --check
@@ -247,7 +262,7 @@ if [ -x "$GUI" ] && command -v Xvfb >/dev/null && command -v xwininfo >/dev/null
     gui() {   # gui OPEN-LIST ENV...: start the GUI, wait for a window title, leave GPID / GLOG
         local open=$1; shift
         GLOG=$TMP/gui.$open.log
-        env -u WAYLAND_DISPLAY DISPLAY="$d" GDK_BACKEND=x11 G_DEBUG=fatal-criticals NO_AT_BRIDGE=1 PATH="$FAKE:/usr/bin" SRS_CTK_DRY_RUN=1 \
+        env -u WAYLAND_DISPLAY DISPLAY="$d" GDK_BACKEND=x11 G_DEBUG=fatal-criticals NO_AT_BRIDGE=1 PATH="$FAKE:/usr/bin" SRS_TESTING=1 SRS_CTK_DRY_RUN=1 \
             SRS_CTK_TOOL_DIRS="$FAKE" SRS_OS_RELEASE="$TMP/os-release" SRS_PCI_SYSFS="$TMP/${GPCI:-pci}" SRS_CTK_ROUTE="$TMP/route" SRS_CTK_PACMAN_LOCK="$TMP/no-db.lck" \
             SRS_CUDA_LIB="$TMP/zluda/libcuda.so.1" SRS_CUDA_RTC=/nonexistent SRS_CUDA_BLAS=/nonexistent SRS_HIP_LIB=/nonexistent SRS_HIP_RTC=/nonexistent \
             SRS_HIP_BLAS=/nonexistent SRS_OPENCL_LIB=/nonexistent \

@@ -14,7 +14,7 @@
  *   Fedora, openSUSE, others: NVRTC is only in NVIDIA's own CUDA repository (cuda-nvrtc-<version> packages), which SRS
  *                         does not add by itself: instructions and the link to NVIDIA's download page instead.
  * Not run by any test: package managers. The tests use a fake PATH, a fake /etc/os-release (SRS_OS_RELEASE), a fake
- * PCI tree (SRS_PCI_SYSFS), a fake route table (SRS_CTK_ROUTE), a fake lock file (SRS_CTK_PACMAN_LOCK) and
+ * PCI tree (SRS_PCI_SYSFS, only with SRS_TESTING=1), a fake route table (SRS_CTK_ROUTE), a fake lock file (SRS_CTK_PACMAN_LOCK) and
  * SRS_CTK_DRY_RUN=1 (with SRS_CTK_TOOL_DIRS = the folder of fake tools, read only in a dry run).
  * What runs as root: only a package manager, sudo and pkexec found in /usr/bin, /usr/sbin, /bin or /sbin, run by that full
  * path; PATH is never searched for them (a planted ~/.local/bin/pacman would otherwise run as root after the password).
@@ -68,10 +68,12 @@ static int rd_line(const char *path, char *b, size_t n)
 }
 
 /* an NVIDIA (vendor 0x10de) display controller (class 0x03xxxx) bound to NVIDIA's driver "nvidia" (3.0 RTM final fixes,
-   triage #38: the same rule as gpuburn_rt.c's, so the toolkit is offered exactly where SRS would use NVRTC) */
+   triage #38: the same rule as gpuburn_rt.c's, so the toolkit is offered exactly where SRS would use NVRTC). The made-up PCI
+   tree SRS_PCI_SYSFS is a test seam: honoured only with SRS_TESTING=1, like the other test switches (3.0 RTM final fixes) */
 static int nvidia_on_pci(void)
 {
-    const char *root = getenv("SRS_PCI_SYSFS");
+    const char *t = getenv("SRS_TESTING");
+    const char *root = t && !strcmp(t, "1") ? getenv("SRS_PCI_SYSFS") : NULL;
     DIR *d;
     struct dirent *e;
     int hit = 0;
