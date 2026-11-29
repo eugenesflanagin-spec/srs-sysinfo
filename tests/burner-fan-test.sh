@@ -121,7 +121,7 @@ restart() {
     run_service
 }
 run_service() {
-    env SRS_BURNERD_TEST_HEARTBEAT_MS=8000 SRS_BURNERD_TEST_QUIET_MS=1000 LD_PRELOAD="$SHIM" FAKE_SYSFS_LOG="$LOG" ${FAULT:+"FAKE_SYSFS_FAULT=$FAULT"} ${FOREIGN:+"FAKE_SYSFS_FOREIGN=$FOREIGN"} ${DELAY:+"FAKE_SYSFS_DELAY_MS=$DELAY"} "$BIN" >>"$TMP/daemon.log" 2>&1 &
+    env SRS_BURNERD_TEST_HEARTBEAT_MS=8000 SRS_BURNERD_TEST_QUIET_MS=1000 LD_PRELOAD="$SHIM" FAKE_SYSFS_LOG="$LOG" ${FAULT:+"FAKE_SYSFS_FAULT=$FAULT"} ${FOREIGN:+"FAKE_SYSFS_FOREIGN=$FOREIGN"} ${DELAY:+"FAKE_SYSFS_DELAY_MS=$DELAY"} ${CREATE:+"FAKE_SYSFS_CREATE=$CREATE"} "$BIN" >>"$TMP/daemon.log" 2>&1 &
     DPID=$!
     for i in $(seq 1 100); do [ -S "$SOCK" ] && grep -q "srs-burnerd: ready" "$TMP/daemon.log" 2>/dev/null && return 0; sleep 0.05; done
     bad "the service did not start"; cat "$TMP/daemon.log"; exit 1
@@ -461,13 +461,12 @@ js "$TMP/a.json" "d['ok'] is False and d['code'] == 'write-failed'" && ! writes 
 sleep 1.2; : >"$LOG"
 w gpu_apply_voltage_offset '"voltage_offset_mv":-50'; refused fan-staged "  ... the card is marked: a voltage change after the quiet wait is refused"
 w gpu_reset_fan; js "$TMP/a.json" "d['ok'] is True" && ok "  ... Fans back to automatic works and clears it" || { bad "reset after reset"; cat "$TMP/a.json"; }
-fixture; DELAY=300 start; DELAY=
-( sleep 0.7; : >"$R/run/lactd.sock" ) & BG=$!
-w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; wait $BG
+# (3.0 RTM final fixes F2 M4: the other program appears after the service's first write, by the fake driver - no sleep margin)
+fixture; CREATE="1:run/lactd.sock" start; CREATE=
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"
 js "$TMP/a.json" "d['ok'] is False and d['code'] == 'lact-fan'" && ! writes | tr '|' '\n' | grep -qP 'fan_curve\tc$' && ok "LACT starts while the points are written: checked again right before the commit - no commit (lact-fan)" || { bad "lact mid fan: $(writes)"; cat "$TMP/a.json"; }
-fixture; DELAY=300 start; DELAY=
-( sleep 0.7; mkdir -p "$R/proc/4250"; printf 'coolercontrold\n' >"$R/proc/4250/comm" ) & BG=$!
-w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; wait $BG
+fixture; CREATE="1:proc/4250/comm=coolercontrold" start; CREATE=
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"
 js "$TMP/a.json" "d['ok'] is False and d['code'] == 'other-service'" && ! writes | tr '|' '\n' | grep -qP 'fan_curve\tc$' && ok "  ... CoolerControl starting then: no commit either (other-service)" || { bad "cc mid fan: $(writes)"; cat "$TMP/a.json"; }
 
 fixture; FAULT=change-id-after-3 start; FAULT=
@@ -500,23 +499,20 @@ js "$TMP/a.json" "d['ok'] is False and d['code'] == 'foreign-value' and 'do not 
     && ok "a stop temperature of 80 C staged by another program right before the commit: SRS reads its values again first - not committed (foreign-value)" || { bad "L93: $(writes)"; cat "$TMP/a.json"; }
 [ ! -f "$STATE/fan-staged" ] && ok "  ... its own lines were staged back, so no mark is left" || { bad "  ... L93 mark"; cat "$STATE/fan-staged"; }
 # L48: LACT starts while zero RPM is written: no set-back write to the fan after that
-fixture; DELAY=300 start; DELAY=
-( sleep 0.45; : >"$R/run/lactd.sock" ) & BG=$!
-w gpu_apply_zero_rpm '"zero_rpm":true,"zero_rpm_stop_c":45'; wait $BG
+fixture; CREATE="1:run/lactd.sock" start; CREATE=
+w gpu_apply_zero_rpm '"zero_rpm":true,"zero_rpm_stop_c":45'
 js "$TMP/a.json" "d['ok'] is False and d['code'] == 'lact-fan' and 'writes nothing more to the fan' in d['error']" && [ "$(writes)" = "gpu_od/fan_ctrl/fan_zero_rpm_stop_temperature	45|gpu_od/fan_ctrl/fan_zero_rpm_enable	1" ] \
     && ok "LACT starts while zero RPM is written: no commit and no set-back either - nothing more is written to the fan" || { bad "L48: $(writes)"; cat "$TMP/a.json"; }
 grep -q '^card = 0000:03:00.0 1$' "$STATE/fan-staged" 2>/dev/null && ok "  ... and the card stays marked (fan-staged): SRS's values wait in the driver" || { bad "  ... L48 mark"; ls "$STATE"; }
 # L40 / L94: Tux Burner's service or CoreCtrl's helper starting in the middle of a fan change: no commit
-fixture; DELAY=300 start; DELAY=
-( sleep 0.7; : >"$R/run/tux-burnerd.sock" ) & BG=$!
-w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"; wait $BG
+fixture; CREATE="1:run/tux-burnerd.sock" start; CREATE=
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85"
 js "$TMP/a.json" "d['ok'] is False and d['code'] == 'other-service' and 'Tux Burner' in d['error']" && ! writes | tr '|' '\n' | grep -qP 'fan_curve\tc$' \
     && ok "Tux Burner's service starts while the points are written: checked again right before the commit - no commit (other-service)" || { bad "L40 tux: $(writes)"; cat "$TMP/a.json"; }
 writes | tr '|' '\n' | grep -qP 'fan_curve\tr$' && ok "  ... the set-back (the card's own automatic fan, \"r\") is not blocked by it" || { bad "  ... L40 set-back: $(writes)"; cat "$TMP/a.json"; }
-fixture; DELAY=300 start; DELAY=
-( sleep 0.45; mkdir -p "$R/proc/4251"; printf 'corectrl_helper\n' >"$R/proc/4251/comm" ) & BG=$!
-w gpu_apply_zero_rpm '"zero_rpm":true,"zero_rpm_stop_c":45'; wait $BG
-js "$TMP/a.json" "d['ok'] is False and d['code'] == 'other-service' and 'CoreCtrl' in d['error']" && ! writes | tr '|' '\n' | grep -qP 'fan_zero_rpm_enable\tc$' \
+fixture; CREATE="1:proc/4251/comm=corectrl_helper" start; CREATE=
+w gpu_apply_zero_rpm '"zero_rpm":true,"zero_rpm_stop_c":45'
+js "$TMP/a.json" "d['ok'] is False and d['code'] == 'other-service' and 'CoreCtrl' in d['error']" && ! writes | tr '|' '\n' | grep -qP 'fan_zero_rpm_enable\tc$' && [ -n "$(writes)" ] \
     && ok "  ... CoreCtrl's helper starting while zero RPM is written: no commit either (other-service)" || { bad "L94 corectrl: $(writes)"; cat "$TMP/a.json"; }
 rm -rf "$R/proc/4251"
 # M29: the zero-RPM commit reaches the card and the driver still reports an error: put back WITH a commit
@@ -724,36 +720,40 @@ sh -c "$(printf '%s' "$LINE" | sed "s|^sysreport-search|$SRS|; s|%command%|$SLOW
 DPID=
 [ $rc = 0 ] && grep -q "did not answer" "$TMP/o" && grep -q "within 10 minutes" "$TMP/o" && ! grep -q "puts the card back by itself after its quiet wait\.$" "$TMP/o" && ok "the service gone while the game runs: it says the card may still run the profile, and when it goes back" || { bad "service gone words: $rc"; cat "$TMP/o"; }
 # Ctrl-C on a terminal reaches the game once (the terminal sends it to both; SRS does not send it again)
-INTG="$TMP/intgame.sh"; printf '#!/bin/sh\nn=0\ntrap '"'"'n=$((n+1))'"'"' INT\ni=0\nwhile [ $i -lt 30 ]; do sleep 0.1; i=$((i+1)); done\necho $n >"%s/ints"\nexit 0\n' "$TMP" >"$INTG"; chmod +x "$INTG"
-fixture; start; rm -f "$TMP/ints"
-python3 -I - "$SRS" "$INTG" <<'PY2' >"$TMP/o" 2>&1
-import os, pty, sys, time, select
-srs, game = sys.argv[1], sys.argv[2]
+# (3.0 RTM final fixes F2 M1: a test started with SIGINT ignored - any "cmd &" from a script - passed that on to the game,
+# whose trap then cannot be set, so the checks failed in background runs. Python puts SIGINT back to default first; the
+# game writes int-ready once its trap is set, and the signal is sent only then - no sleep margin)
+INTG="$TMP/intgame.sh"; printf '#!/bin/sh\nn=0\ntrap '"'"'n=$((n+1))'"'"' INT\necho ready >"%s/int-ready"\ni=0\nwhile [ $i -lt 30 ]; do sleep 0.1; i=$((i+1)); done\necho $n >"%s/ints"\nexit 0\n' "$TMP" "$TMP" >"$INTG"; chmod +x "$INTG"
+fixture; start; rm -f "$TMP/ints" "$TMP/int-ready"
+python3 -I - "$SRS" "$INTG" "$TMP/int-ready" <<'PY2' >"$TMP/o" 2>&1
+import os, pty, signal, sys, time, select
+srs, game, ready = sys.argv[1], sys.argv[2], sys.argv[3]
+signal.signal(signal.SIGINT, signal.SIG_DFL)
 pid, fd = pty.fork()
 if pid == 0:
     os.execv(srs, [srs, "burner", "profile", "apply", "Game (quiet) 1", "--until-exit", "--yes", "--", game])
-end = time.time() + 15; sent = False; out = b""
+end = time.time() + 30; sent = False; out = b""
 while time.time() < end:
     r, _, _ = select.select([fd], [], [], 0.1)
     if r:
         try: out += os.read(fd, 4096)
         except OSError: break
-    if not sent and b"is on the card while" in out: time.sleep(0.5); os.write(fd, b"\x03"); sent = True
+    if not sent and os.path.exists(ready): os.write(fd, b"\x03"); sent = True
     p, st = os.waitpid(pid, os.WNOHANG)
     if p: break
 print(out.decode("utf-8", "replace"))
 PY2
 [ "$(cat "$TMP/ints" 2>/dev/null)" = 1 ] && ok "Ctrl-C on a terminal: the game gets SIGINT once, not twice" || { bad "ctrl-c count: $(cat "$TMP/ints" 2>/dev/null)"; cat "$TMP/o"; }
-fixture; start; rm -f "$TMP/ints"
-python3 -I - "$SRS" "$INTG" "$TMP/o" <<'PY2'
-import signal, subprocess, sys, time
-srs, game, log = sys.argv[1:4]
+fixture; start; rm -f "$TMP/ints" "$TMP/int-ready"
+python3 -I - "$SRS" "$INTG" "$TMP/o" "$TMP/int-ready" <<'PY2'
+import os, signal, subprocess, sys, time
+srs, game, log, ready = sys.argv[1:5]
+signal.signal(signal.SIGINT, signal.SIG_DFL)
 with open(log, "wb") as lf:
     p = subprocess.Popen([srs, "burner", "profile", "apply", "Game (quiet) 1", "--until-exit", "--yes", "--", game], stdin=subprocess.DEVNULL, stdout=lf, stderr=lf)
-    for i in range(50):
-        time.sleep(0.1)
-        if b"is on the card while" in open(log, "rb").read(): break
-    time.sleep(0.3)
+    for i in range(300):
+        if os.path.exists(ready): break
+        time.sleep(0.05)
     p.send_signal(signal.SIGINT)   # (kill(): SI_USER - to the wrapper alone)
     p.wait(timeout=30)
 PY2
