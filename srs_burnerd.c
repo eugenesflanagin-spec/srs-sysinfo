@@ -290,8 +290,11 @@ static int load_allowed(unsigned *uids, int max, int *agreement, char *why, size
         return count;
     }
     pthread_mutex_unlock(&cfg_lock);
-    while (got < sizeof buf - 1 && (r = read(fd, buf + got, sizeof buf - 1 - got)) > 0) got += (size_t)r;
+    r = 0;
+    while (got < sizeof buf - 1 && ((r = read(fd, buf + got, sizeof buf - 1 - got)) > 0 || (r < 0 && errno == EINTR))) if (r > 0) got += (size_t)r;
     close(fd);
+    /* (triage #34: a read error is not the end of the file - a cut-short "allowed_uids = 1000" could read as another user) */
+    if (r < 0) { snprintf(why, n, "the settings file %s cannot be read", P.config); return -1; }
     if (got >= sizeof buf - 1) { snprintf(why, n, "the settings file %s is too long", P.config); return -1; }
     buf[got] = 0;
     count = bd_parse_settings(buf, uids, max, &agr, P.config, why, n);
@@ -332,8 +335,10 @@ static int load_limits(bp_limits *L, char *why, size_t n)
         snprintf(why, n, "the limits file %s must belong to root and be writable by root only", P.limits);
         return -1;
     }
-    while (got < sizeof buf - 1 && (r = read(fd, buf + got, sizeof buf - 1 - got)) > 0) got += (size_t)r;
+    r = 0;
+    while (got < sizeof buf - 1 && ((r = read(fd, buf + got, sizeof buf - 1 - got)) > 0 || (r < 0 && errno == EINTR))) if (r > 0) got += (size_t)r;
     close(fd);
+    if (r < 0) { snprintf(why, n, "the limits file %s cannot be read", P.limits); return -1; }   /* (triage #34: fail closed) */
     if (got >= sizeof buf - 1) { snprintf(why, n, "the limits file %s is too long", P.limits); return -1; }
     buf[got] = 0;
     if (memchr(buf, 0, got)) { snprintf(why, n, "the limits file %s holds a NUL byte", P.limits); return -1; }
@@ -868,10 +873,12 @@ static int serve(void)
     sd_notify_("STOPPING=1");
     close(lfd);
     bs_stop_thread();   /* a return that runs now ends first (it holds the write lock); an open session stays on disk */
-    rw_stop();
-    /* a change that runs now is finished (or set back) first: it is never cut off half-way by the exit */
+    /* a change that runs now is finished (or set back) first: it is never cut off half-way by the exit - with the reset
+       watch still listening, so a GPU reset during that drain still stops its next write (triage #24: before, the watch
+       was stopped first) */
     if (bd_write_quiesce(BD_STOP_WAIT_MS)) logf_("a change to a graphics card did not end within %d s; stopping anyway", BD_STOP_WAIT_MS / 1000);
     else bb_clean_stop();   /* a clean stop (systemd stops the service at shutdown): the next boot's start-up profile may apply */
+    rw_stop();
     if (own) {   /* remove our socket file, if it is still the one we made */
         struct stat st;
         if (!lstat(P.socket, &st) && S_ISSOCK(st.st_mode) && st.st_dev == dev && st.st_ino == ino) unlink(P.socket);
@@ -1104,10 +1111,30 @@ static int same_file(const char *path, const char *body)
     return got == l && !memcmp(buf, body, l);
 }
 
+/* RTM fix p2-F20: a daemon-reload (or the restart) after the drop-in changed failed - noted in the drop-in's folder (a
+   dot file: systemd reads only *.conf there), so that the next --setup, which finds the drop-in as it should be, runs them
+   again instead of returning at once with the running unit still on its old settings */
+static void reload_note(const char *dir, int on)
+{
+    char m[320];
+    int fd;
+    snprintf(m, sizeof m, "%s/.srs-burnerd-reload-pending", dir);
+    if (!on) { unlink(m); return; }
+    if ((fd = open(m, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW | O_NOCTTY, 0600)) >= 0) { fsync(fd); close(fd); }
+}
+static int reload_noted(const char *dir)
+{
+    char m[320];
+    struct stat st;
+    snprintf(m, sizeof m, "%s/.srs-burnerd-reload-pending", dir);
+    return !lstat(m, &st) && S_ISREG(st.st_mode);
+}
+
 /* the drop-in as this PC needs it: want 0 = none (no NVIDIA card), 1 = the NVIDIA device files only (the agreement is
    not accepted), 2 = the device files and CAP_SYS_ADMIN (accepted). Written, or removed, ONLY when that changes the file
    (3.0 phase 11 triple check: an unchanged drop-in means no daemon-reload and no restart of a running service); then
-   systemctl daemon-reload, and try-restart when restart is set. 0 = as needed; -1 = it could not be written or removed */
+   systemctl daemon-reload, and try-restart when restart is set. 0 = as needed; -1 = it could not be written or removed;
+   -2 = written, but the reload or the restart failed (noted: the next --setup runs them again) */
 static int nv_dropin_sync(int want, int restart)
 {
     struct stat st;
@@ -1119,7 +1146,11 @@ static int nv_dropin_sync(int want, int restart)
     snprintf(dir, sizeof dir, "%s", P.dropin);
     if ((sl = strrchr(dir, '/')) && sl != dir) *sl = 0;
     if (want) {
-        if (have && same_file(P.dropin, body)) return 0;
+        if (have && same_file(P.dropin, body)) {
+            if (!reload_noted(dir)) return 0;
+            printf("The unit's NVIDIA drop-in is in place, but the systemctl daemon-reload (or restart) after it failed last time: done again now.\n");
+            goto reload;
+        }
         if (dropin_dir(dir) || write_file_in(dir, P.dropin, body, strlen(body))) return -1;
         if (want == 2) printf("This PC has an NVIDIA card: the service's unit gets the NVIDIA device files and one capability, CAP_SYS_ADMIN (the GPU\n"
                               "tuning agreement is accepted) - %s. NVIDIA support is UNTESTED on real cards - please report what you see.\n", P.dropin);
@@ -1134,9 +1165,16 @@ static int nv_dropin_sync(int want, int restart)
         if ((fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) >= 0) { fsync(fd); close(fd); }
         printf("The NVIDIA drop-in of the service's unit is removed (%s).\n", P.dropin);
     } else return 0;
-    if (run_systemctl(sc_reload)) fprintf(stderr, "srs-burnerd: systemctl daemon-reload failed: the unit's NVIDIA drop-in takes effect after it\n");
-    else if (restart && run_systemctl(sc_retry)) fprintf(stderr, "srs-burnerd: systemctl try-restart srs-burnerd.service failed: the running service keeps "
-                                                                  "its old settings until it starts again\n");
+reload:
+    if (run_systemctl(sc_reload)) {
+        fprintf(stderr, "srs-burnerd: systemctl daemon-reload failed: the unit's NVIDIA drop-in takes effect after it (run the set-up again, or "
+                        "systemctl daemon-reload)\n");
+        if (want) { reload_note(dir, 1); return -2; }
+    } else if (restart && run_systemctl(sc_retry)) {
+        fprintf(stderr, "srs-burnerd: systemctl try-restart srs-burnerd.service failed: the running service keeps its old settings until it starts "
+                        "again\n");
+        if (want) { reload_note(dir, 1); return -2; }
+    } else if (want) reload_note(dir, 0);
     return 0;
 }
 
@@ -1144,7 +1182,11 @@ static int nv_dropin_sync(int want, int restart)
 static void nv_dropin_for(int agr)
 {
     int want = nv_card_here() ? (agr == BD_AGREEMENT_VERSION ? 2 : 1) : 0;
-    if (nv_dropin_sync(want, 1))
+    int rc = nv_dropin_sync(want, 1);
+    if (rc == -2)
+        fprintf(stderr, "srs-burnerd: WARNING: the unit's NVIDIA drop-in (%s) is in place, but systemd has not taken it up yet; the set-up goes on. "
+                        "SRS's GPU service cannot use the NVIDIA card as set until it has: run the set-up again (it repeats the reload)\n", P.dropin);
+    else if (rc)
         fprintf(stderr, "srs-burnerd: WARNING: the unit's NVIDIA drop-in (%s) could not be %s; the set-up goes on. %s\n", P.dropin, want ? "written" : "removed",
                 want ? "SRS's GPU service cannot use the NVIDIA card until it is (run the set-up again)." :
                        "Delete it by hand, then: systemctl daemon-reload");

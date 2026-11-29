@@ -454,6 +454,14 @@ SRS_BURNERD_TEST_DROPIN=$TMP/nonexistent-parent/srs-burnerd.service.d/50-srs-nvi
 printf '#!/bin/sh\necho "$*" >>"%s"\ncase "$1" in daemon-reload) exit 1 ;; esac\nexit 0\n' "$TMP/systemctl2.log" >"$TMP/failing-systemctl.sh"; chmod 755 "$TMP/failing-systemctl.sh"
 SRS_BURNERD_SYSTEMCTL=$TMP/failing-systemctl.sh SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" --accept-agreement=1 >"$TMP/su" 2>&1; rc=$?
 [ $rc = 0 ] && grep -q "daemon-reload failed" "$TMP/su" && grep -qx 'CapabilityBoundingSet=CAP_SYS_ADMIN' "$DROP" && ok "systemctl daemon-reload fails: said (the drop-in takes effect after it), set-up goes on" || { bad "failing daemon-reload: exit $rc"; cat "$TMP/su"; }
+grep -q "WARNING: the unit's NVIDIA drop-in .* is in place, but systemd has not taken it up yet" "$TMP/su" && ok "  ... with a WARNING that names it (RTM fix p2-F20)" || { bad "  ... no warning for the failed reload"; cat "$TMP/su"; }
+: >"$TMP/systemctl.log"
+SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" --accept-agreement=1 >"$TMP/su" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "daemon-reload" "$TMP/systemctl.log" && grep -q "try-restart -- srs-burnerd.service" "$TMP/systemctl.log" && grep -q "failed last time: done again now" "$TMP/su" \
+    && ok "RTM fix p2-F20: the set-up run again with the drop-in already in place repeats the failed daemon-reload (and the restart)" || { bad "p2-F20 repair: exit $rc"; cat "$TMP/su" "$TMP/systemctl.log"; }
+: >"$TMP/systemctl.log"
+SRS_BURNERD_TEST_DROPIN=$DROP "$BIN" --setup --user "$(id -un)" --accept-agreement=1 >"$TMP/su" 2>&1
+! grep -q "daemon-reload\|try-restart" "$TMP/systemctl.log" && ok "  ... once it worked, a further set-up does not reload or restart again" || { bad "  ... reload repeated"; cat "$TMP/systemctl.log"; }
 echo "== the capability at the service's start: dropped without an NVIDIA card or without the agreement"
 fixture
 printf 'allowed_uids = %s\nagreement = 1\n' "$ME" >| "$CONF"
