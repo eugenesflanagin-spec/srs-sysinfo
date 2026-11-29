@@ -20,13 +20,13 @@ TOOLS=(
   "appimagetool-x86_64.AppImage|https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage|ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
   "runtime-x86_64|https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64|2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
 )
-# ID databases for systems without the hwdata package, from hwdata v0.412 (pinned to the
+# ID databases for systems without the hwdata package, from hwdata v0.413 (pinned to the
 # tag's commit). srs-gui prefers the system's own /usr/share/hwdata when it exists.
-HWDATA=https://raw.githubusercontent.com/vcrhonek/hwdata/816a9490ffcdad1929e0e53f79c500e1aeadd492
+HWDATA=https://raw.githubusercontent.com/vcrhonek/hwdata/1cf7032160ad57e2eaad36c4f23eede1edd8203b
 IDS=(
-  "pci.ids|$HWDATA/pci.ids|4f020f031d1f2d011b2a656a191519a056cb9744229551aed2cf7f90dfc2e18a"
+  "pci.ids|$HWDATA/pci.ids|3af2de60a0cb598912d4ede5314fcb36a59593d08fba4f7f26ca4d4e53a7b9ea"
   "usb.ids|$HWDATA/usb.ids|34b2b2289508a866cf38b96e54b37ac52c0ab7ce8361a56116af24e3fd094421"
-  "pnp.ids|$HWDATA/pnp.ids|92c667650db4b8762032d9092d8b61420883d42c1d1b6e5f715f5da84c02359e"
+  "pnp.ids|$HWDATA/pnp.ids|9827492e10f12e44e6b73dd372501cef31dffac783644cc6d4adc8b7fe656852"
 )
 UPDATE_INFO="gh-releases-zsync|eugenesflanagin-spec|srs-sysinfo|latest|srs-sysinfo-*x86_64.AppImage.zsync"
 

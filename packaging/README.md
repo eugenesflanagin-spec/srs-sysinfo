@@ -62,26 +62,54 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
      - the committed `packaging/man/*` `.TH` lines (they say 2.99.0; every build stamps the real version and
        month, so they may stay);
    - **after the tag:** the Flatpak manifest's `sha256` (its address already names `v3.0.0`), and the AUR
-     files (step 8);
+     files (step 9);
    - **stays 2.99.0 on purpose:** test data only - `tests/burner_search_unit.c` (a made-up gpu-burn
      result), `tests/burner-profile-test.sh` (a made-up result record) and `tests/burnerd_corpus/*.json`.
-4. **Commit and push** to `main`.
-5. **Push the tag:**
+4. **Refresh the device lists** (the PCI, USB and PnP names; every final release ships the newest
+   ones). The AppImage brings its own copies, pinned in `packaging/build-appimage.sh`; the
+   distribution packages, the Flatpak (GNOME runtime) and the snap (Ubuntu's `hwdata`) use the
+   system's, and every copy of SRS can fetch newer ones itself (**Update hardware lists**).
+   - find the newest hwdata tag and its commit (the `^{}` line is the commit the tag points to):
+     ```sh
+     git ls-remote --tags https://github.com/vcrhonek/hwdata | grep -v '\^{}' | sort -V -k2 | tail -1
+     git ls-remote https://github.com/vcrhonek/hwdata 'refs/tags/vX.Y^{}'
+     ```
+   - download the three lists from that commit into an empty folder and compute their sums yourself
+     (never copy a sum from anywhere else):
+     ```sh
+     C=<commit>; D=$(mktemp -d); cd "$D"
+     for f in pci.ids usb.ids pnp.ids; do
+       curl -fsSL -o $f https://raw.githubusercontent.com/vcrhonek/hwdata/$C/$f
+     done
+     sha256sum *.ids; grep -m1 Version pci.ids; grep -m1 Version usb.ids
+     ```
+   - in `packaging/build-appimage.sh` put the commit into `HWDATA=`, the three sums into `IDS=(...)`
+     and the tag into the comment above them;
+   - the in-app list check (read-only: each list's version and which copy is used):
+     `sysreport-search update-lists --list` on this PC; for the AppImage's own copies, after its
+     build (`build-all.sh`, or `build-appimage.sh` + `test-appimage.sh`),
+     `./srs-sysinfo-VER-x86_64.AppImage --appimage-extract 'usr/share/hwdata/*'` and
+     `grep -m1 Version squashfs-root/usr/share/hwdata/pci.ids squashfs-root/usr/share/hwdata/usb.ids`;
+   - the Windows images' copies (`dist/win/*.ids`, not part of the release) come from this PC's
+     hwdata package, or from the folder above: `make -B data HWDATA_DIR="$D"`;
+   - say it in the CHANGELOG ("device name lists updated to hwdata vX.Y").
+5. **Commit and push** to `main`.
+6. **Push the tag:**
    ```sh
    git tag v1.2.0
    git push origin v1.2.0
    ```
-6. **Watch it run:** on GitHub, open the **Actions** tab and click the
+7. **Watch it run:** on GitHub, open the **Actions** tab and click the
    "Release packages" run (or `gh run watch`). It takes about 10 to 15 minutes.
    If the tag does not match `SRS_VERSION`, it stops in the first step.
-7. **Check the release** on the **Releases** page: 5 packages, the
+8. **Check the release** on the **Releases** page: 5 packages, the
    `-linux-x86_64.tar.gz`, the `-x86_64.AppImage` and its `.AppImage.zsync`,
    `SRS-User-Guide.pdf` and `SHA256SUMS` (10 files).
    The release is only created if every build and every install test passed.
    A few minutes later the `flatpak-release` job adds two more files, `-x86_64.flatpak` and its
    `.flatpak.sha256` (12 files then; `SHA256SUMS` lists only the first 9). If the `flatpak` job
    failed, the release is complete without them and the run shows red.
-8. **Update the AUR package** (`~/aur/srs-sysinfo`; the workflow does not touch
+9. **Update the AUR package** (`~/aur/srs-sysinfo`; the workflow does not touch
    the AUR). `packaging/arch/PKGBUILD` is the CI copy of the AUR file: everything
    except `source=`, `pkgver` and the checksum must be the same. Since 3.0 that is
    more than a new `pkgver`:
@@ -195,7 +223,8 @@ How it is made:
    The boot-time unit and the extra menu entries are left out; the man pages,
    the user guide (PDF + HTML), the icon, `srs-gui.desktop` and the AppStream
    file `appimage/io.github.eugenesflanagin_spec.srs_sysinfo.metainfo.xml` go in.
-2. `pci.ids`, `usb.ids` and `pnp.ids` from the hwdata project (pinned) go into
+2. `pci.ids`, `usb.ids` and `pnp.ids` from the hwdata project (pinned to hwdata v0.413 in
+   `build-appimage.sh`, refreshed at every release: step 4 above) go into
    `usr/share/hwdata`. SRS uses the system's own copy first and this one only
    when the system has none.
 3. **linuxdeploy** with **linuxdeploy-plugin-gtk** copies GTK 3 and every other

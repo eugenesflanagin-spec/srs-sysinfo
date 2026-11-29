@@ -117,9 +117,11 @@ $(DIST)/test/test_power: tests/test_power.c power_model.c power_db.c power_model
 	@mkdir -p $(@D)
 	$(CC) $(BASE) -D_DEFAULT_SOURCE $(shell pkg-config --cflags sqlite3) -o $@ tests/test_power.c power_model.c power_db.c $(shell pkg-config --libs sqlite3) -lm
 
-# ship the open data files beside the Windows images, the way SIV ships PCIDEVS.txt
+# ship the open data files beside the Windows images, the way SIV ships PCIDEVS.txt; from this PC's hwdata package,
+# or (release step 4 in packaging/README.md) from a folder with the newest hwdata lists: make -B data HWDATA_DIR=...
+HWDATA_DIR ?= /usr/share/hwdata
 data: $(DIST)/win/pci.ids $(DIST)/win/usb.ids
-$(DIST)/win/%.ids: /usr/share/hwdata/%.ids
+$(DIST)/win/%.ids: $(HWDATA_DIR)/%.ids
 	@mkdir -p $(@D)
 	cp $< $@
 
