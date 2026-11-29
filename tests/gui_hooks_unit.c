@@ -10,6 +10,8 @@
 #include "gpu_tune_gui_dlg.h"
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
 
 static int fails;
 #define CHECK(c, what) do { if (c) printf("  ok    %s\n", what); else { printf("  FAIL  %s (line %d)\n", what, __LINE__); fails++; } } while (0)
@@ -51,6 +53,28 @@ int main(int argc, char **argv)
     CHECK(gtd_test_hooks_ok(1) == 0 || access(GTD_RELEASE_SOCKET, F_OK), "  ... the same path written another way (when it exists here): no script");
     set("1", root, "bd.sock");
     CHECK(gtd_test_hooks_ok(1) == 0, "  ... a relative socket: no script");
+    {   /* 3.0 RTM final fixes (F2 L1, review L42): gtune_fan_read looks at the card's sleep state again before it opens the fan
+           files - a snapshot that says "awake" (an old page refresh) of a card that is asleep now: nothing is read. A made-up
+           card under SCRATCH-DIR/root only (its fan_curve file exists, so a read would show as curve_state 1) */
+        static gtune_status st;
+        gtune_fan f;
+        char d[700], p[800];
+        FILE *o;
+        snprintf(d, sizeof d, "%s/sys/class/drm/card0/device", root);
+        snprintf(p, sizeof p, "mkdir -p '%s/power' '%s/gpu_od/fan_ctrl' '%s/proc'", d, d, root);
+        if (system(p)) { printf("  FAIL  the made-up card could not be made\n"); fails++; }
+        snprintf(p, sizeof p, "%s/gpu_od/fan_ctrl/fan_curve", d);
+        if ((o = fopen(p, "w"))) { fputs("OD_FAN_CURVE:\n0: 40C 30%\nOD_RANGE:\nFAN_CURVE(hotspot temp): 25C 100C\nFAN_CURVE(fan speed): 15% 100%\n", o); fclose(o); }
+        snprintf(p, sizeof p, "%s/power/runtime_status", d);
+        set("1", root, sock);
+        st.ngpu = 1;
+        snprintf(st.gpu[0].card, sizeof st.gpu[0].card, "card0");
+        st.gpu[0].asleep = 0;   /* the stale snapshot */
+        if ((o = fopen(p, "w"))) { fputs("active\n", o); fclose(o); }
+        CHECK(gtune_fan_read(&st, 0, &f) == 0 && !f.asleep && f.curve_state == 1, "L42 positive control: an awake card's fan curve is read");
+        if ((o = fopen(p, "w"))) { fputs("suspended\n", o); fclose(o); }
+        CHECK(gtune_fan_read(&st, 0, &f) == 0 && f.asleep == 1 && f.curve_state == 0, "L42: the snapshot says awake, the card is asleep now: its fan files are not read (not woken)");
+    }
     printf(fails ? "gui_hooks_unit: %d FAILED\n" : "gui_hooks_unit: all passed\n", fails);
     return fails != 0;
 }

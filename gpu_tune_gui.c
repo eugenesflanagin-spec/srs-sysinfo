@@ -1878,6 +1878,14 @@ static gboolean script_tick(gpointer d)
     g_twait_profile = 0;
     if (!(l = g_tscript[g_tline])) { fprintf(g_tlog, "script: end\n"); fflush(g_tlog); exit(0); }
     if (!strncmp(l, "wait-file ", 10) && access(l + 10, F_OK)) return G_SOURCE_CONTINUE;   /* the test made a change of its own yet? */
+    {   /* 3.0 RTM final fixes (F2 L4 / L52): a screenshot of a window that has no size yet (1 x 1) waits for it, up to about
+           6 s (20 ticks), instead of saying "nothing to draw" - a "shot" right after the first "dump" came too early once */
+        static int shot_waits;
+        GtkWidget *sw = !strncmp(l, "shot ", 5) ? (g_dlg ? g_dlg : gtk_widget_get_toplevel(G->page))
+                        : !strncmp(l, "shot-page ", 10) ? gtk_bin_get_child(GTK_BIN(gtk_bin_get_child(GTK_BIN(G->page)))) : NULL;
+        if (sw && (gtk_widget_get_allocated_width(sw) <= 1 || gtk_widget_get_allocated_height(sw) <= 1) && shot_waits < 20) { shot_waits++; return G_SOURCE_CONTINUE; }
+        shot_waits = 0;
+    }
     g_tline++;
     if (!*l || *l == '#') return G_SOURCE_CONTINUE;
     sscanf(l, "%31s %199s %199[^\n]", cmd, a1, a2);

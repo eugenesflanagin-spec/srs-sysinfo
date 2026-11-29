@@ -251,9 +251,9 @@ test-asan: $(CORE) plat_posix.c $(SECS) $(HDRS) $(SECHDRS) $(DIST)/test/srs-burn
 # made-up driver (tests/burner-try-test.sh: private runtime folder, private bus, no portal; never the real /sys or
 # service). SRS_SHOT_DIR=docs/images also saves the guide's screenshots (from the made-up card only).
 # RTM review L60 / L43: the gate of the pages' test scripts alone, without a window (no card file read, no socket)
-$(DIST)/test/gui-hooks-unit: tests/gui_hooks_unit.c gpu_tune_gui_dlg.h gpu_tune.c gpu_tune.h
+$(DIST)/test/gui-hooks-unit: tests/gui_hooks_unit.c gpu_tune_gui_dlg.h gpu_tune.c gpu_tune.h burner_card.c burner_card.h burner_fan.c burner_fan.h
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. $(shell pkg-config --cflags gtk+-3.0) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/gui_hooks_unit.c gpu_tune.c -lm -ldl
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. $(shell pkg-config --cflags gtk+-3.0) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/gui_hooks_unit.c gpu_tune.c burner_card.c burner_fan.c -lm -ldl
 test-burner-try: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIST)/test/gui-hooks-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 tests/gui-hooks-test.sh $(DIST)/test/gui-hooks-unit
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) BURNERD_TEST_BIN=$(DIST)/test/srs-burnerd-test FAKE_SYSFS_SO=$(DIST)/test/fake-sysfs.so ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 tests/burner-try-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui
@@ -295,6 +295,8 @@ $(DIST)/test/gpuburn-vram-unit: tests/gpuburn_vram_unit.c bench_gpuburn.c bench_
 test-vram: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIST)/test/burner-search-unit $(DIST)/test/gpuburn-vram-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burner-search-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/gpuburn-vram-unit .
+	@# 3.0 RTM final fixes (F2 L2, L58): the committed SPIR-V is what shaders/gpu/*.comp compile to (vram_pat's carry included)
+	@if command -v glslangValidator >/dev/null; then shaders/gpu/build.sh --check; else echo "  skip  shaders/gpu/build.sh --check (no glslangValidator)"; fi
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burner-vram-test.sh $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 test-vram-load: native
 	tests/gpu-burn-vram-test.sh $(NATIVE)/sysreport-search
