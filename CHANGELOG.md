@@ -1735,6 +1735,11 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     the click, revert when not kept, no click in time, a refused change, another version, SRS's limits first, LACT
     not reachable). Guide: *Quick tune (start here)* first in the SRS Burner chapter, with *Working with LACT: test
     anyway, apply through LACT, export* and a new screenshot of the made-up card; glossary, README, release notes.
+    (Third Fable check L10: srs-gui(1) names Quick tune as the page the tab opens on, with a paragraph on it;
+    sysreport-search(1)'s `burner history` and `import-result` say how a Quick tune test is listed and that it is
+    refused as a search result; the guide says that LACT re-applies all four values and that the tick counts for one
+    run; the guide, glossary, tools section, README and release notes say "tested only against a stand-in that
+    follows LACT 0.10.1's source".)
 
 ### Known limits and what was not tested
 

@@ -140,6 +140,17 @@ Flatpak or a strict snap, Run as root, Refresh root data at boot and Start with 
 available, and SRS Burner (GPU Tuning) shows the card's values but changes nothing: its GPU service
 \fBsrs\-burnerd\fR(8) is a root service outside the sandbox. Tested on made-up machines only.
 .PP
+\fBSRS Burner's Quick tune\fR (3.0) is the page the SRS Burner tab opens on (NVIDIA cards: Try a setting): the card
+now on the left and a plan on the right, one row each for the voltage offset, core clock offset, VRAM speed and power
+limit, with \fBTest...\fR (one value under load, then back) and \fBFind best...\fR (the matching search from the
+row's value). It is a front end: Apply... uses Try a setting's own Apply dialog, Test... and Find best... the search
+pages' own Start dialog, and the profile and LACT file buttons the Profiles page's dialogs, so the warnings, typed
+numbers and limits are theirs; its \(lqTest anyway while LACT runs\(rq tick counts for one run, as on the search
+pages. \fBApply through LACT...\fR (while LACT 0.10 runs) hands the ticked rows to LACT's own service: LACT applies
+all four values again (the unticked ones as LACT has them), SRS refuses when any of the four is outside its limits,
+and LACT keeps them only after \fBKeep these settings\fR and LACT's \(lqok\(rq; tested only against a stand-in that
+follows LACT 0.10.1's source.
+.PP
 \fBSRS Burner's fan, live strip and launch options\fR (3.0). Try a setting has a \fBFan\fR box: the card's
 OverDrive fan curve, zero RPM and the fan now, with \fBFan curve...\fR (a large warning, every point inside SRS's
 fan rules - at least 15 %, on or above a line rising to 100 % at 85 C, the first point at 40 C or lower, the
@@ -191,7 +202,7 @@ of the three changes anything. Tested on made-up system files only.
 .BI \-\-gui\-open= PANEL
 Open the named items or tools at start: in the main window an item opens on its page, in the
 classic view as its own panel. For example
-.BR sensors ", " processors ", " burnin ", " stress ", " bench ", " ipi ", " latency ", " pi ", " crypto ", " prime ", " cachemem ", " storagebench ", " oslatency ", " compute ", " work ", " netbench ", " gpubench ", " gpuburn ", " gpucompare ", " gputune " (the SRS Burner (GPU Tuning) tab: Try a setting with its Fan box, the searches, Profiles with Launch options..., the report, and the live strip under every page), " gputune\-vrm " (3.0: that tab on its expert page Power stages (VRM), after its large warning with one button, OK - only while Options > Show expert GPU pages in SRS Burner is on), " cudatoolkit ", " lists ", " acpieval ", " idlookup ", " find ", " gputop " (The Big Top), " traysettings " (Task Manager Settings).
+.BR sensors ", " processors ", " burnin ", " stress ", " bench ", " ipi ", " latency ", " pi ", " crypto ", " prime ", " cachemem ", " storagebench ", " oslatency ", " compute ", " work ", " netbench ", " gpubench ", " gpuburn ", " gpucompare ", " gputune " (the SRS Burner (GPU Tuning) tab, which opens on Quick tune (NVIDIA cards: on Try a setting): Quick tune, Try a setting with its Fan box, the searches, Profiles with Launch options..., the report, and the live strip under every page), " gputune\-vrm " (3.0: that tab on its expert page Power stages (VRM), after its large warning with one button, OK - only while Options > Show expert GPU pages in SRS Burner is on), " cudatoolkit ", " lists ", " acpieval ", " idlookup ", " find ", " gputop " (The Big Top), " traysettings " (Task Manager Settings).
 .TP
 .B \-\-gui\-tray
 start in the system tray.

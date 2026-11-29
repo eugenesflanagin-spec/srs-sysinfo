@@ -3244,7 +3244,8 @@ present and on). If you are not sure what a method does, do not run it.
 speed is added, the top memory speed and the most watts it may draw. It has eight views, and two things that are on
 one or on every one of them (the Fan box and the live strip):
 
-- **Quick tune** (where the tab opens; new in 3.0 - **start here**): one screen with the card now on the left and
+- **Quick tune** (where the tab opens - with an NVIDIA card the tab opens on Try a setting, as Quick tune is for AMD
+  cards in this version; new in 3.0 - **start here**): one screen with the card now on the left and
   your plan on the right - one row per setting, each with **Test...** (try one value under load) and **Find best...**
   (let SRS search for you), plus Preview, Apply, profiles and LACT. It uses the views below, so every warning and
   every question stays the same (see *Quick tune (start here)* below).
@@ -3325,7 +3326,7 @@ see what the card runs now. On the **right** is **your plan**: one row for each 
 Nothing changes on the card until you press a button **and** confirm its dialog. Quick tune is a front for the other
 views: Apply uses Try a setting's Apply dialog, Test and Find best use the search views' own Start dialog, and the
 profile and LACT buttons use the Profiles view's dialogs. **The warnings, the typed numbers and the safety limits are
-exactly the same.**
+exactly the same.** The *Test anyway while LACT runs* tick counts for one test or search, as on the search views.
 
 *In more detail.*
 
@@ -3338,8 +3339,8 @@ exactly the same.**
   range, the power limit up to the card's own maximum.
 - **Under each row** a line says what *Find best...* would do ("Find best: −40 mV to −110 mV, 60 s per step, 10 min
   final check"). **When it cannot start, the line says why in orange and shows the one button that fixes it** -
-  for example *Tick it* for "I have saved my work", *Limits and LACT...*, or *Unlock GPU tuning...*. No button is
-  greyed without a reason.
+  for example *Tick "I have saved my work"* (the button says which box it ticks), *Limits and LACT...*, or *Unlock
+  GPU tuning...*. No button is greyed without a reason.
 - **Find best...** starts the matching search with sensible defaults: it starts at the value in the box and goes to
   the far end SRS allows - the voltage down to −110 mV (or the administrator's deeper floor once you ticked *Allow
   values past the suggested floor*), the clock up to the suggested cap (+500 MHz), the memory clock up to the driver's
@@ -3370,11 +3371,11 @@ exactly the same.**
 | **Stress test the plan...** | After Apply: loads the card as it is, with all its values, for the stress test time (GPU Burnin, every check of a search), then leaves it on those values |
 | **Save as profile...** | The ticked rows as a profile of yours (the Profiles view's dialog). A search result saved from the end of a search stays *checked* when its final check passed |
 | **Export to LACT...** | A new file with a LACT profile of the ticked rows (Save for LACT). LACT's own file is never written |
-| **Apply through LACT...** | Only while LACT runs: LACT takes the ticked rows and keeps them (see *Working with LACT* below) |
+| **Apply through LACT...** | Only while LACT runs: LACT takes the ticked rows and keeps them; it applies all four values again (see *Working with LACT* below) |
 | **Load current values** | Puts the card's values now into the boxes and unticks every row |
 | **Go back to how it was... / Go back to factory settings...** | Try a setting's own buttons, with their own dialogs |
 | **Allow values past the suggested floor (your floor: X mV)** | Only when the administrator moved the floor below −110 mV: you type the floor once, then the voltage box goes down to it. Every search and Apply past −110 mV still asks again |
-| **Test anyway while LACT runs** | Only while LACT runs **and** the administrator allows it. Tests and searches may then change the card although LACT controls it |
+| **Test anyway while LACT runs** | Only while LACT runs **and** the administrator allows it. The next test or search may then change the card although LACT controls it; the tick counts for that one run and is cleared when it starts |
 | **I have saved my work and closed other programs** | Needed for Test..., Find best... and Stress test the plan... |
 | **Limits and LACT...** | Try a setting's dialog for SRS's limits (administrator password) |
 | **Durations** | *Stress test* seconds (Test... and Stress test the plan..., default 60 s), *Search* seconds per step (default 60 s), *Final check* minutes (default 10; 0 = none, the result then says "not checked") |
@@ -3388,19 +3389,28 @@ it applies its settings. So there are three ways to work with it:
 - **Apply through LACT...** (new in 3.0): SRS asks LACT itself to take the ticked rows, so **LACT owns and keeps
   them** - no conflict and no *Test anyway*. First SRS checks the values against its own limits, as for Save for LACT:
   the card's ranges, the undervolt floor, the clock ceiling, no raised voltage, **no power limit above factory** and
-  no clock offset above the suggested cap (a value past them is refused before LACT is asked). Then a dialog shows,
-  for each value, LACT's value now and the new one ("Voltage offset: −40 mV -> −60 mV"), the LACT profile they go
-  into (the one LACT has in force, or its main settings) and the same warnings as Apply. After you confirm, LACT
-  applies them and starts its own timer: SRS asks **"Keep these settings?"** with the seconds left, and keeps them
-  **only when you click Keep these settings**. *Put the old ones back*, closing the dialog or letting the time run
-  out puts LACT's old values back. Just before LACT is asked, SRS reads LACT once more: if its profile or settings changed
-  while the dialog was open, nothing is sent. Afterwards SRS reads LACT and the card again, shows both, and says plainly
-  when they do not show the values you kept (or LACT's old ones after Put the old ones back). SRS changes only these
-  four fields; the fan and all other LACT settings stay exactly as they were, and SRS never writes LACT's settings
-  file or restarts LACT. If LACT cannot be reached, does not let you in (LACT allows the users of its
-  `admin_group`), switches profiles by itself, or is not version 0.10, SRS says so and changes nothing.
-  **Apply through LACT was tested only against a stand-in LACT**, not yet against a real one: the first real use is
-  yours, with LACT's own revert timer as the backup.
+  no clock offset above the suggested cap (a value past them is refused before LACT is asked). **LACT applies all
+  four values to the card again** - the ticked ones with their new values, the others as LACT has them - so the
+  dialog shows **all four**, LACT's value now and the new one ("Voltage offset: −40 mV -> −60 mV", "Power limit:
+  290 W -> 290 W (unchanged, LACT re-applies it)", with "the card has X now" where the card differs), and SRS
+  refuses, sending nothing, when any of the four - also one of LACT's own that you did not tick - is outside its
+  limits ("LACT would apply its own voltage offset again (−150 mV, a row you did not tick) ..."). The dialog also
+  names the LACT profile they go into (the one LACT has in force, or its main settings) and shows the same warnings
+  as Apply. After you confirm, LACT applies them and starts its own timer: SRS asks **"Keep these settings?"** with
+  the seconds left, and keeps them **only when you click Keep these settings and LACT answers "ok"**. *Put the old
+  ones back*, closing the dialog or letting the time run out puts LACT's old values back. If LACT does not take the
+  confirmation (or the revert), SRS says so, waits until LACT's own timer has ended and then says what LACT really
+  shows. Just before LACT is asked, SRS reads LACT once more: if its profile or settings changed while the dialog
+  was open, nothing is sent. Afterwards SRS reads LACT and the card again, shows both, and says plainly when they do
+  not show the values you kept (or LACT's old ones after Put the old ones back). SRS changes only these four fields
+  in LACT's settings; the fan and all other LACT settings stay exactly as they were, and SRS never writes LACT's
+  settings file or restarts LACT. If LACT cannot be reached, does not let you in (LACT allows the users of its
+  `admin_group`), switches profiles by itself, is not version 0.10, has its confirmation timer off
+  (`apply_settings_timer: 0`), or has an unconfirmed change of another program waiting, SRS says so and changes
+  nothing; it also waits, as SRS's own changes do, while another user's tuning session is open, after a GPU reset
+  and while SRS's GPU service puts a session's start values back. **Apply through LACT was tested only against a
+  stand-in that follows LACT 0.10.1's source** (it reads every request the way LACT's own types do), not yet
+  against a real LACT: the first real use is yours, with LACT's own revert timer as the backup.
 - **Export to LACT...**: a new file of SRS's own with a LACT profile of the ticked rows, to add to LACT yourself (see
   *Save for LACT* under Profiles).
 

@@ -1108,7 +1108,8 @@ own GPU tuning: its **Try a setting** page, beside this report, changes a card's
 Its first page, **Quick tune** (3.0), puts the card now and one plan on one screen - a row each for the voltage
 offset, core clock offset, VRAM speed and power limit, with **Test...** and **Find best...** - and uses the other pages
 for every change, test and search (the same warnings and limits); **Apply through LACT...** hands the plan to LACT,
-which keeps it (confirmed only on your click; tested only against a stand-in LACT).
+which keeps it (LACT applies all four values again, so SRS checks all four; confirmed only on your click; tested only
+against a stand-in that follows LACT 0.10.1's source).
 Its **Find a safe undervolt** page (3.0; `sysreport-search burner search undervolt`) tests one voltage offset
 after another with GPU Burnin through that service and suggests the deepest value that passed plus a 20 mV margin -
 it can crash the PC or the graphics driver, so save your work first. Its **Find a safe overclock** page (3.0; tab
