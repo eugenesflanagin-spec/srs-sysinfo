@@ -251,9 +251,9 @@ test-asan: $(CORE) plat_posix.c $(SECS) $(HDRS) $(SECHDRS) $(DIST)/test/srs-burn
 # made-up driver (tests/burner-try-test.sh: private runtime folder, private bus, no portal; never the real /sys or
 # service). SRS_SHOT_DIR=docs/images also saves the guide's screenshots (from the made-up card only).
 # RTM review L60 / L43: the gate of the pages' test scripts alone, without a window (no card file read, no socket)
-$(DIST)/test/gui-hooks-unit: tests/gui_hooks_unit.c gpu_tune_gui_dlg.h gpu_tune.c gpu_tune.h
+$(DIST)/test/gui-hooks-unit: tests/gui_hooks_unit.c gpu_tune_gui_dlg.h gpu_tune.c gpu_tune.h burner_card.c burner_card.h burner_fan.c burner_fan.h
 	@mkdir -p $(@D)
-	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. $(shell pkg-config --cflags gtk+-3.0) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/gui_hooks_unit.c gpu_tune.c -lm -ldl
+	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. $(shell pkg-config --cflags gtk+-3.0) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/gui_hooks_unit.c gpu_tune.c burner_card.c burner_fan.c -lm -ldl
 test-burner-try: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIST)/test/gui-hooks-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 tests/gui-hooks-test.sh $(DIST)/test/gui-hooks-unit
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) BURNERD_TEST_BIN=$(DIST)/test/srs-burnerd-test FAKE_SYSFS_SO=$(DIST)/test/fake-sysfs.so ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 tests/burner-try-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui
@@ -295,6 +295,8 @@ $(DIST)/test/gpuburn-vram-unit: tests/gpuburn_vram_unit.c bench_gpuburn.c bench_
 test-vram: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIST)/test/burner-search-unit $(DIST)/test/gpuburn-vram-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burner-search-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/gpuburn-vram-unit .
+	@# 3.0 RTM final fixes (F2 L2, L58): the committed SPIR-V is what shaders/gpu/*.comp compile to (vram_pat's carry included)
+	@if command -v glslangValidator >/dev/null; then shaders/gpu/build.sh --check; else echo "  skip  shaders/gpu/build.sh --check (no glslangValidator)"; fi
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burner-vram-test.sh $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 test-vram-load: native
 	tests/gpu-burn-vram-test.sh $(NATIVE)/sysreport-search
@@ -318,10 +320,17 @@ test-comfort: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(
 # command line and the window's NVIDIA panel, against a scripted stand-in for NVML and NVAPI (tests/nvml_stub.c) on a made-up
 # NVIDIA card (tests/burnerd-nvidia-test.sh is also part of make test-burnerd; tests/burner-nvidia-gui-test.sh: Xvfb, a
 # private bus; SRS_SHOT_DIR=docs/images saves the guide's screenshots). No real NVIDIA library is ever loaded, no GPU load.
+# 3.0 RTM final fixes (F2 M3): the tests that keep NVIDIA's libraries from loading and the CUDA paths run here too, not only in
+# test-bench (which times real work): which CUDA library files may load (M12, made-up folders), GPU Top's NVML rules (L63 /
+# L64, the NVML stand-in), the CUDA toolkit check (made-up PCI tree, package managers faked, never run), GPU Burnin on the
+# fake GPU runtime (tests/gpu_stub.c: the CUDA refusal texts, no leaked context) and gpu-burn's JSON and --watch-kernel
+# (M27) on the fake HIP runtime - their lavapipe part skipped (SRS_TEST_SKIP_LAVAPIPE=1). No GPU, no real GPU library, no load.
+NVTESTS := tests/cuda-libs-test.sh tests/gpu-top-test.sh tests/cuda-toolkit-test.sh tests/gpu-stub-test.sh tests/gpu-burn-json-test.sh
 test-nvidia: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-nvidia-test.sh $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(NATIVE)/sysreport-search $(NATIVE)/srs-burnerd
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-nvidia-scenarios-test.sh $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(NATIVE)/sysreport-search
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burner-nvidia-gui-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
+	@for t in $(NVTESTS); do echo "== $$t"; SRS_TEST_SKIP_LAVAPIPE=1 SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) BURNERD_TEST_BIN=$(DIST)/test/srs-burnerd-test FAKE_SYSFS_SO=$(DIST)/test/fake-sysfs.so ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 $$t $(NATIVE)/sysreport-search || exit 1; done
 
 # SRS Burner's profiles and the start-up profile (3.0): the readers and writers alone (tests/burner_profile_unit.c, ASan +
 # UBSan), then "burner profile ..." and "burner startup ..." against srs-burnerd's TEST build on the made-up card
@@ -402,6 +411,15 @@ check-guide:
 check-licence:
 	python3 tools/check-licence-strings.py
 	python3 tools/check-licence-strings.py --self-test
+
+# saved system reports (3.0): redacted by default, --no-redact keeps the identifiers, the header says so, the window's
+# Options > Redact on by default also over an older SRSDEF.ini (tests/redact-test.sh: read-only items, a made-up CMOS
+# image, this PC's identifiers compared inside a throw-away folder and never printed), and the virtual machine / sandbox
+# notice of a saved report on made-up machines (tests/runenv-test.sh, RTM review L83). No GPU, no service, no load.
+test-reports: native
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/redact-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/runenv-test.sh $(NATIVE)/sysreport-search
+.PHONY: test-reports
 
 # the packaging scripts that can run here: the package removal hooks of SRS's GPU service (Arch install hook, Debian
 # prerm / postrm, RPM %preun), run as copies with every system path moved into a scratch folder and the service's TEST

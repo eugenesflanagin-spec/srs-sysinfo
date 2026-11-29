@@ -41,11 +41,13 @@ for n in libcuda.so.1 libnvrtc.so.13 libcublas.so.13; do
 done
 cp "$F/zl/libcuda.so.1" "$F/zlcuda/libcuda.so.1"                                 # ZLUDA's libcuda alone
 printf 'not a library\n' > "$F/junk/libcuda.so.1"                                # not an ELF of ours: the loader would skip it
-mk_pci() { mkdir -p "$1/$2"; echo "$3" > "$1/$2/vendor"; echo "$4" > "$1/$2/class"; }
+mk_pci() { mkdir -p "$1/$2"; echo "$3" > "$1/$2/vendor"; echo "$4" > "$1/$2/class"; [ -n "${5:-}" ] && ln -sfn "../../../bus/pci/drivers/$5" "$1/$2/driver"; return 0; }
 mk_pci "$TMP/pci-amd" 0000:03:00.0 0x1002 0x030000
 mk_pci "$TMP/pci-amd" 0000:03:00.1 0x1002 0x040300
 mk_pci "$TMP/pci-amd" 0000:05:00.0 0x10de 0x0c0330          # an NVIDIA USB controller is not a graphics card
-mk_pci "$TMP/pci-nv" 0000:01:00.0 0x10de 0x030000
+mk_pci "$TMP/pci-nv" 0000:01:00.0 0x10de 0x030000 nvidia
+mk_pci "$TMP/pci-vfio" 0000:03:00.0 0x1002 0x030000 amdgpu
+mk_pci "$TMP/pci-vfio" 0000:01:00.0 0x10de 0x030000 vfio-pci   # an NVIDIA card passed to a virtual machine (triage #38)
 
 STRACE=$(command -v strace || true)
 REAL='libcuda|libnvcuda|libnvrtc|libcublas|libnvidia|zluda'
@@ -122,6 +124,13 @@ h "$F/nv" "$TMP/pci-nv" avail
 grep -q '^AVAIL|1|' <<<"$OUT" && ok "CUDA available" || bad "avail: $OUT"
 h "$F/nv" "$TMP/pci-nv" list
 grep -q '^LIST|[1-9][0-9]*|CUDA|' <<<"$OUT" && [ "$LOADED" = "nv/libcublas.so.13 nv/libcuda.so.1 nv/libnvrtc.so.13 " ] && ok "the device list: CUDA, NVIDIA's libcuda, libnvrtc and libcublas" || bad "list: $OUT / $LOADED"
+
+echo "== an NVIDIA card bound to vfio-pci (or nouveau), not to NVIDIA's driver: counts as no NVIDIA card (3.0 RTM final fixes, triage #38)"
+h "$F/nv:$F/zl" "$TMP/pci-vfio" list
+grep -q '^LIST|[1-9][0-9]*|CUDA (ZLUDA)|' <<<"$OUT" && [ "$LOADED" = "zl/libcublas.so.13 zl/libcuda.so.1 zl/libnvrtc.so.13 " ] && [ "$(inits)" = "zl/libcublas.so.13 zl/libcuda.so.1 zl/libnvrtc.so.13 " ] \
+    && ok "only ZLUDA's copies are taken; NVIDIA's (in an earlier folder) never initialised" || bad "vfio: $OUT / [$LOADED]"
+h "$F/nv" "$TMP/pci-vfio" avail
+grep -q '^AVAIL|0|not loaded - no NVIDIA graphics card' <<<"$OUT" && [ -z "$LOADED" ] && ok "  ... with only NVIDIA's libraries: not available, nothing loaded" || bad "vfio avail: $OUT / $LOADED"
 
 echo "== nothing installed / the test mode without made-up folders"
 h "$F/none" "$TMP/pci-amd" avail

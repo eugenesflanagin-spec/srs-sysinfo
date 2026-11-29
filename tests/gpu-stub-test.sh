@@ -57,6 +57,21 @@ run_cli() {
 count() { sed -n "s/^launch $1 //p;s/^$1 //p" <<<"$LOG" | head -1; }
 no_abort() { ! grep -q "NULL FUNCTION HANDLE\|core dumped\|Segmentation" <<<"$OUT" && [ "$RC" != 134 ] && [ "$RC" != 139 ]; }
 
+echo "== the Vulkan loader skips NVIDIA's Vulkan driver without an NVIDIA card (3.0 RTM final fixes F1; a stand-in libvulkan that only records)"
+# the stand-in's constructor writes what the loader would read (it has no vk* function, so SRS then says the loader is too
+# old): nothing real is loaded, no Vulkan driver at all
+printf '#include <stdio.h>\n#include <stdlib.h>\n__attribute__((constructor)) static void rec(void) { FILE *f = fopen(getenv("VKREC_OUT"), "w"); const char *v = getenv("VK_LOADER_DRIVERS_DISABLE"); if (f) { fprintf(f, "%%s\\n", v ? v : "(unset)"); fclose(f); } }\n' >"$TMP/vkrec.c"
+if gcc -O1 -shared -fPIC -o "$TMP/vkrec.so" "$TMP/vkrec.c" 2>"$TMP/vkrec.log"; then
+    mkdir -p "$TMP/vk-nv/0000:01:00.0" "$TMP/vk-none"; echo 0x10de >"$TMP/vk-nv/0000:01:00.0/vendor"; echo 0x030000 >"$TMP/vk-nv/0000:01:00.0/class"
+    ln -sfn ../../../bus/pci/drivers/nvidia "$TMP/vk-nv/0000:01:00.0/driver"
+    vkrec() { rm -f "$TMP/vkrec.out"; env -u VK_LOADER_DRIVERS_DISABLE -u VK_LOADER_DRIVERS_SELECT -u VK_DRIVER_FILES -u VK_ICD_FILENAMES SRS_TESTING=1 SRS_VULKAN_LIB="$TMP/vkrec.so" VKREC_OUT="$TMP/vkrec.out" \
+                    SRS_CUDA_LIB=/nonexistent SRS_HIP_LIB=/nonexistent SRS_OPENCL_LIB=/nonexistent "$@" timeout 30 "$BIN" gpu-burn --backend vulkan --list >/dev/null 2>&1; cat "$TMP/vkrec.out" 2>/dev/null; }
+    [ "$(vkrec SRS_PCI_SYSFS="$TMP/vk-none")" = "*nvidia*" ] && ok "no NVIDIA card: VK_LOADER_DRIVERS_DISABLE=*nvidia* before the loader is opened" || bad "no NVIDIA card: [$(vkrec SRS_PCI_SYSFS="$TMP/vk-none")]"
+    [ "$(vkrec SRS_PCI_SYSFS="$TMP/vk-nv")" = "(unset)" ] && ok "  ... an NVIDIA card on NVIDIA's driver: left alone" || bad "  ... NVIDIA card: [$(vkrec SRS_PCI_SYSFS="$TMP/vk-nv")]"
+    [ "$(vkrec SRS_PCI_SYSFS="$TMP/vk-none" VK_LOADER_DRIVERS_DISABLE='*radeon*')" = "*radeon*" ] && [ "$(vkrec SRS_PCI_SYSFS="$TMP/vk-none" VK_DRIVER_FILES=/nonexistent)" = "(unset)" ] \
+        && ok "  ... the user's own driver choice (VK_LOADER_DRIVERS_DISABLE, VK_DRIVER_FILES) is kept" || bad "  ... user's choice overridden"
+else bad "the stand-in libvulkan does not build: $(head -3 "$TMP/vkrec.log")"; fi
+
 echo "== the CUDA kernels built into SRS as PTX (gpu_kernels_ptx.inc), checked offline: no GPU, no ptxas needed"
 INC=$SRC/gpu_kernels_ptx.inc
 cat > "$TMP/ptxdump.c" <<'C'
@@ -123,10 +138,24 @@ for be in cuda hip; do
         if [ $RC = 0 ] && no_abort && [ "$(count rtccompile)" -gt 0 ] && [ "$(count ptxload)" = 0 ] && [ "$(count blas)" -gt 0 ] && ! grep -q "failed" <<<"$OUT"; then ok "cuda compare, PTX refused: NVRTC fallback ran every row"
         else bad "cuda compare, PTX refused: rc=$RC $LOG $(grep -E 'failed|not available' <<<"$OUT" | head -3)"; fi
 
-        echo "== cuda, gpu-compare: the driver refuses the built-in PTX and there is no NVRTC"
-        run_cli STUB_PTX_FAIL=1 SRS_CUDA_RTC=/nonexistent/libnvrtc.so -- gpu-compare --backends cuda --seconds 0.1 --yes
+        echo "== cuda, gpu-compare: the driver refuses the built-in PTX and there is no NVRTC (a made-up PCI tree: with / without an NVIDIA card)"
+        mkdir -p "$TMP/pci-nv/0000:01:00.0" "$TMP/pci-none"; echo 0x10de >"$TMP/pci-nv/0000:01:00.0/vendor"; echo 0x030000 >"$TMP/pci-nv/0000:01:00.0/class"
+        ln -sfn ../../../bus/pci/drivers/nvidia "$TMP/pci-nv/0000:01:00.0/driver"
+        run_cli SRS_TESTING=1 SRS_PCI_SYSFS="$TMP/pci-nv" STUB_PTX_FAIL=1 SRS_CUDA_RTC=/nonexistent/libnvrtc.so -- gpu-compare --backends cuda --seconds 0.1 --yes
         if [ $RC = 0 ] && no_abort && grep -q "the CUDA driver refused the built-in kernels (stub error (error 218)) and libnvrtc is not installed: see Options > NVIDIA CUDA toolkit" <<<"$OUT" && [ "$(count blas)" = 0 ]
-        then ok "cuda compare, PTX refused + no NVRTC: not available with both reasons, library not run unchecked"; else bad "cuda compare, PTX refused + no NVRTC: rc=$RC $(grep -E 'not available|failed' <<<"$OUT" | head -3)"; fi
+        then ok "cuda compare, PTX refused + no NVRTC, an NVIDIA card: not available with both reasons and the toolkit named, library not run unchecked"; else bad "cuda compare, PTX refused + no NVRTC (NVIDIA card): rc=$RC $(grep -E 'not available|failed' <<<"$OUT" | head -3)"; fi
+        run_cli SRS_TESTING=1 SRS_PCI_SYSFS="$TMP/pci-none" STUB_PTX_FAIL=1 SRS_CUDA_RTC=/nonexistent/libnvrtc.so -- gpu-compare --backends cuda --seconds 0.1 --yes
+        if [ $RC = 0 ] && no_abort && grep -q "the CUDA driver refused the built-in kernels (stub error (error 218)): update the driver (NVIDIA's compiler is used only with an NVIDIA card)" <<<"$OUT" \
+            && ! grep -q "NVIDIA CUDA toolkit" <<<"$OUT" && [ "$(count blas)" = 0 ]
+        then ok "  ... no NVIDIA card (RTM final fixes F3 M7): says to update the driver, never sends you to the toolkit (not offered there)"; else bad "  ... no NVIDIA card: rc=$RC $(grep -E 'toolkit' <<<"$OUT" | head -3)"; fi
+        cp "$STUB" "$TMP/stubz.so"; printf 'ZLUDA_marker\0' >>"$TMP/stubz.so"   # (ZLUDA's marker inside; no "zluda" in the path)
+        run_cli SRS_TESTING=1 SRS_PCI_SYSFS="$TMP/pci-none" SRS_CUDA_LIB="$TMP/stubz.so" STUB_PTX_FAIL=1 SRS_CUDA_RTC=/nonexistent/libnvrtc.so -- gpu-compare --backends cuda --seconds 0.1 --yes
+        grep -q "refused the built-in kernels (stub error (error 218)): update ZLUDA (NVIDIA's compiler is used only with an NVIDIA card)" <<<"$OUT" && ! grep -q "NVIDIA CUDA toolkit" <<<"$OUT" \
+            && ok "  ... ZLUDA without an NVIDIA card: says to update ZLUDA" || bad "  ... ZLUDA: rc=$RC $(grep -E 'refused|toolkit' <<<"$OUT" | head -3)"
+        echo "== cuda: an event that cannot be made when the run opens (RTM final fixes p2-F23): the context is not leaked"
+        run_cli STUB_EVENT_FAIL_AFTER=1 -- gpu-burn --backend cuda --seconds 1 --yes
+        if no_abort && [ "$(count ctxcreate)" -ge 1 ] && [ "$(count ctxcreate)" = "$(count ctxdestroy)" ] && [ "$(count evcreate)" = "$(count evdestroy)" ]
+        then ok "cuda burn, the second event refused: every context made ($(count ctxcreate)) and every event made ($(count evcreate)) is destroyed again"; else bad "event fail: rc=$RC ctx $(count ctxcreate)/$(count ctxdestroy) ev $(count evcreate)/$(count evdestroy) $(tail -2 <<<"$OUT")"; fi
 
         echo "== cuda, gpu-compare: PTX refused and NVRTC rejects the kernels"
         run_cli STUB_PTX_FAIL=1 STUB_RTC_FAIL=1 -- gpu-compare --backends cuda --seconds 0.1 --yes

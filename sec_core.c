@@ -775,8 +775,13 @@ int srs_save(const char *items, const char *file)
     else if (!(f = fopen(file, "w"))) { perror(file); return 2; }
     snprintf(host, sizeof host, "%s", srs_redact_host());
     strftime(tbuf, sizeof tbuf, "%Y-%m-%d %H:%M:%S", localtime(&now));
-    fprintf(f, "srs-gui - System Report Search V%s %s %s  [%s]%s\n\n", SRS_VERSION, host, tbuf, items ? items : "default",
+    fprintf(f, "srs-gui - System Report Search V%s %s %s  [%s]%s\n", SRS_VERSION, host, tbuf, items ? items : "default",
             srs_redact ? "  (identifiers redacted)" : "");
+    if (srs_redact)   /* 3.0 (owner): redacted by default, so the report says what was removed and how to keep it */
+        fputs("Identifiers removed for sharing: host name, serial numbers, MAC addresses (vendor half kept), UUIDs, boot and "
+              "machine IDs. To keep them: add --no-redact to the -save command, or untick Menu > Options > Redact identifiers "
+              "in the window.\n", f);
+    fputc('\n', f);
     for (i = 0; i < 2; i++) {   /* a report from a virtual machine or a sandbox says so before anything else */
         const char *nt = srs_runenv_notice(i);
         if (nt) fprintf(f, "%s%s\n", nt, " (item [hypervisor])");

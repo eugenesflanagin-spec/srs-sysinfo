@@ -78,21 +78,21 @@ printf '%s\n' 'SUBSYSTEM=="usb", ATTRS{idVendor}=="045c", TAG+="uaccess"' >"$RUL
 SRS_TEST_IR=noperm run --status
 has "The udev rule is installed ($RULES_ETC/70-elksmart-ir.rules)" && has "unplug and replug" && has "Rule     $RULES_ETC/70-elksmart-ir.rules" \
     && ok "rule in /etc (Copy Install Command): found, says replug" || bad "rule in etc: $OUT"
-OUT=$(SRS_TEST_IR=noperm timeout 20 "$BIN" '-save=[ir-blaster]' 2>&1)
+OUT=$(SRS_TEST_IR=noperm timeout 20 "$BIN" '-save=[ir-blaster]' --no-redact 2>&1)
 grep -qE "Permission rule +$RULES_ETC/70-elksmart-ir.rules" <<<"$OUT" && ok "report: Permission rule shows the /etc copy" || bad "report rule: $OUT"
 rm "$RULES_ETC/70-elksmart-ir.rules"; printf 'x\n' >"$RULES_USR/70-elksmart-ir.rules"
-OUT=$(timeout 20 "$BIN" '-save=[ir-blaster]' 2>&1)
+OUT=$(timeout 20 "$BIN" '-save=[ir-blaster]' --no-redact 2>&1)
 grep -qE "Permission rule +$RULES_USR/70-elksmart-ir.rules" <<<"$OUT" && ok "report: the package's rule" || bad "report usr rule: $OUT"
 printf 'x\n' >"$RULES_ETC/70-elksmart-ir.rules"
-OUT=$(timeout 20 "$BIN" '-save=[ir-blaster]' 2>&1)
+OUT=$(timeout 20 "$BIN" '-save=[ir-blaster]' --no-redact 2>&1)
 grep -qE "Permission rule +$RULES_ETC/" <<<"$OUT" && ok "both: the /etc copy is the one in effect" || bad "report both: $OUT"
 rm -f "$RULES_ETC/70-elksmart-ir.rules" "$RULES_USR/70-elksmart-ir.rules"
 
 echo "== the [ir-blaster] item (read-only)"
 : >"$SRS_TEST_IR_LOG"
-OUT=$(SRS_TEST_IR=absent timeout 20 "$BIN" '-save=[ir-blaster]' 2>&1)
+OUT=$(SRS_TEST_IR=absent timeout 20 "$BIN" '-save=[ir-blaster]' --no-redact 2>&1)
 grep -qF "Not connected" <<<"$OUT" && grep -qF "plug one in" <<<"$OUT" && ok "absent: Status Not connected" || bad "item absent: $OUT"
-OUT=$(timeout 20 "$BIN" '-save=[ir-blaster]' 2>&1)
+OUT=$(timeout 20 "$BIN" '-save=[ir-blaster]' --no-redact 2>&1)
 grep -qF "Ready" <<<"$OUT" && [ ! -s "$SRS_TEST_IR_LOG" ] && ok "fake: Ready, and the item wrote nothing to the dongle" || bad "item fake: $OUT"
 [ ! -e "$CODES" ] && ok "the item does not create the codes file" || bad "the item created $CODES"
 timeout 20 "$BIN" --list | grep -qE '^ir-blaster +hardware +linux +bus +IR Blaster' && ok "listed: ir-blaster in group bus" || bad "--list"

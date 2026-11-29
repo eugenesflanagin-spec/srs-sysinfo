@@ -61,7 +61,10 @@ echo "== guard: the test seams are set before anything runs"
 
 # ---------------------------------------------------------------- part 1: Vulkan on lavapipe
 LVP=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
-if [ -f "$LVP" ]; then
+# SRS_TEST_SKIP_LAVAPIPE=1 (3.0 RTM final fixes F2 M3: the gate runs, as in make test-asan): part 1 is skipped, the fake
+# HIP part (the --watch-kernel checks of M27 with a known card among them) still runs
+if [ -f "$LVP" ] && [ -n "${SRS_TEST_SKIP_LAVAPIPE:-}" ]; then echo "  skip  the Vulkan part on lavapipe (SRS_TEST_SKIP_LAVAPIPE is set)"
+elif [ -f "$LVP" ]; then
     BASE=(VK_DRIVER_FILES=$LVP VK_ICD_FILENAMES=$LVP VK_LOADER_LAYERS_DISABLE='~implicit~' LP_NUM_THREADS=1 SRS_GPU_SOFTWARE_ONLY=1 SRS_TEST_GB_NMAX=64
           SRS_CUDA_LIB=/nonexistent/libcuda.so SRS_CUDA_RTC=/nonexistent/libnvrtc.so SRS_HIP_LIB=/nonexistent/libamdhip64.so SRS_HIP_BLAS=/nonexistent
           SRS_OPENCL_LIB=/nonexistent/libOpenCL.so SRS_CLBLAST_LIB=/nonexistent/libclblast.so)

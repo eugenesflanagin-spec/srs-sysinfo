@@ -39,8 +39,8 @@ So `srs-gui -save` and `sysreport-search -save` do the same thing.
 sysreport-search -h | --help
 sysreport-search --version
 sysreport-search --list
-sysreport-search -save[=FILE] [--redact]
-sysreport-search '-save=[item][item]...[=FILE]' [--redact]
+sysreport-search -save[=FILE] [--no-redact | --redact]
+sysreport-search '-save=[item][item]...[=FILE]' [--no-redact | --redact]
 sysreport-search guide [ITEM] [--print]
 sysreport-search id VVVV[:DDDD[:SSSS:ssss]][:RR] [--bus pci|usb] [--mode tree|scan|info]
 sysreport-search find PATTERN [--report DIR] [-i] [-F] [--max N] [--color auto|always|never]
@@ -120,10 +120,10 @@ SIV-style search for the native system report (srs-sysreport).
         resolve every local PCI/USB device
 
 System information items (SIV syntax; quote the argument in zsh/fish, [..] is a glob):
-  -save[=[item][item:arg]...][=FILE|STDOUT] [--redact]
+  -save[=[item][item:arg]...][=FILE|STDOUT] [--no-redact | --redact]
         render items as text (no items = SIV's default set, [all] = every item)
-        --redact masks serial numbers, UUIDs, MAC addresses (vendor prefix kept),
-        boot/machine IDs and the host name, for reports you share
+        identifiers are masked by default (serial numbers, UUIDs, MAC addresses with the
+        vendor prefix kept, boot/machine IDs, the host name); --no-redact keeps them
   --list
         every item: id, category, bucket (linux/absent/windows-only), group, title
   guide [ITEM] [--print]
@@ -192,8 +192,9 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         100 C), on a driver error or a GPU that stops answering; never changes clocks, voltages
         or fans (default 60 s); asks first, --yes starts at once. --json / --json-live: the result
         as JSON for programs, with exit codes 0 PASS, 10 stopped, 11 FAIL, 12 could not start, 13 ended
-        early, 14 GPU reset in the kernel log, 15 temperature limit. --watch-kernel: a GPU reset or ring
-        timeout in the kernel log during the run fails it, also when it hit another program
+        early, 14 GPU reset in the kernel log, 15 temperature limit or a temperature sensor that stopped
+        answering. --watch-kernel: a GPU reset or ring timeout in the kernel log during the run fails it,
+        also when it hit another program
         --load vram: VRAM pattern (checked) - most of the free video memory filled with changing
         patterns and read back, every value compared (it stops at the first wrong value: FAIL), then
         a bandwidth probe (the median of timed runs of copies); Vulkan only
@@ -349,14 +350,17 @@ What each item shows: [Section Reference](SECTIONS/README.md).
 - Some items take an argument after a colon, the same as the panel buttons:
   `[processor:4]` (CPU-4), `[cache:2]`, `[volumes:/]`, `[ntfs:/]`.
 - An unknown id prints `No such item` for that item (exit code still 0).
-- `--redact` (anywhere on the command line) masks identifiers for reports you share: serial
+- **Redacted by default (3.0).** A saved report masks identifiers, so it is safe to share as it is: serial
   numbers (board, system, chassis, DIMM, disk, NVMe, USB, monitor), UUIDs (file systems,
   partitions, the system UUID, the root file system in the kernel command line), MAC addresses
   (the vendor half is kept: `04:7c:16:XX:XX:XX`), WWNs, the GPU and Thunderbolt unique IDs, the
   boot and machine IDs, and the host name. Letters and digits become `X` and the length is kept, so
-  columns stay aligned; the header says `(identifiers redacted)`. Published constants such as
-  GPT partition-type GUIDs are left as they are. Without `--redact` the report is complete, as in SIV.
-  IP addresses and Wi-Fi network names are not masked.
+  columns stay aligned; the first line ends with `(identifiers redacted)` and the second line says
+  what was removed and how to keep it. Published constants such as GPT partition-type GUIDs are left
+  as they are. IP addresses and Wi-Fi network names are not masked.
+- `--no-redact` (anywhere on the command line) keeps every identifier: the report is complete, as
+  in SIV and as SRS saved it before 3.0. `--redact` still works (it is the default for `-save`; on
+  other commands that print items it masks them too). Both at once: exit 2, nothing saved.
 - Saving never starts the burner or a benchmark. Benchmark items print their last stored result.
 - Root-only values come from `~/.cache/srs/root` (run `srs-root` first). Run as root
   (`sudo sysreport-search -save`) it uses the invoking user's cache, or collects one first.
@@ -368,13 +372,15 @@ sysreport-search -save | less
 sysreport-search '-save=[cpuid][cache]=cpu.txt'
 srs-gui '-save=[sensors]'
 sysreport-search '-save=[all]=full-report.txt'
-sysreport-search '-save=[all]=for-forum.txt' --redact
+sysreport-search '-save=[all]=for-forum.txt'               # identifiers masked (the default)
+sysreport-search '-save=[all]=my-own-copy.txt' --no-redact   # everything, for yourself
 ```
 
 Output starts with a header and then each item:
 
 ```
-srs-gui - System Report Search V2.6.0 MYPC 2026-10-26 08:28:53  [[cpuid][cache]]
+srs-gui - System Report Search V3.0.0 XXXX 2026-10-26 08:28:53  [[cpuid][cache]]  (identifiers redacted)
+Identifiers removed for sharing: host name, serial numbers, MAC addresses (vendor half kept), UUIDs, boot and machine IDs. To keep them: add --no-redact to the -save command, or untick Menu > Options > Redact identifiers in the window.
 
 [cpuid]  [hardware]
 ...
@@ -535,8 +541,10 @@ With no view option it runs `--tui` on a terminal and `--smi` otherwise.
 `--tui` and `--json` do not go together. **Sleeping cards are not opened:** a card that is asleep
 (runtime suspended, typically a laptop's second GPU) is skipped with "asleep (runtime suspended) - not
 read", so the command never wakes it. `--device N` alone on a sleeping card exits with 2 and says to
-add `--wake`; `--device N --wake` wakes it and reads it. An awake card that no program uses is also
+add `--wake`; `--device N --wake` wakes it and reads it. An awake AMD card that no program uses is also
 left free to fall asleep: values that would keep it awake are not read (the same rule as the window).
+An awake NVIDIA card is read through NVML at every update while GPU Top watches it, which can keep it
+from falling asleep; close GPU Top (or watch another card) to let it sleep.
 
 ```
 $ sysreport-search gpu-top --list
@@ -652,7 +660,7 @@ real passed-through card.
 | `--json` (`-J`) | One JSON object for the card (with `--all`: a list of them) |
 | `--pci ADDR` | The card at this PCI address, as in `0000:03:00.0`. Default: the first card with tuning controls, else the first card |
 | `--all` | Every graphics card |
-| `--wake` | Also read a card that is asleep (a second card the kernel powered down to save energy), and ask the GPU service to read it too. Reading wakes it; without `--wake` such a card is only named |
+| `--wake` | Also read a card that is asleep (a second card the kernel powered down to save energy), and ask the GPU service to read it too. Reading wakes it; without `--wake` such a card is only named. With `--pci ADDR` only that card is woken (by SRS and by the service); without `--pci` (or with `--all`) every sleeping card is |
 
 Exit code 0: shown; 1: no graphics card found; 2: a wrong option, or `--pci` names no card.
 
@@ -752,10 +760,10 @@ warnings.
 | `--mclk MHZ` | The highest memory clock, inside the driver's range |
 | `--power-limit W` | The power limit in watts, inside the card's range (never above its maximum); above the factory limit only with `--above-factory-power` |
 | `--memory-offset MHZ`, `--clock-lock MIN:MAX`, `--clock-unlock` | **NVIDIA (untested on real cards):** the memory clock offset, the core clock lock, its removal; on an NVIDIA card the plan lists the NVML calls in the service's order (memory offset, core offset, lock, power limit last) by SRS's NVIDIA limits, from the values the GPU service read through NVML (for tuning, SRS's command line never loads NVML: it asks the service); `--json` then has `vendor` `nvidia`, `untested`, `limits` and `calls`. With a clock lock and other values, `burner apply` sends the values first and the lock as a second request, so the power limit is then written before the lock, not after it as the plan lists |
-| `--factory` | Back to factory settings (the driver's own reset `r`, `c`, then the factory power limit; NVIDIA: NVML's resets, offsets 0, the default power limit); takes no values |
+| `--factory` | Back to factory settings (the driver's own reset `r`, `c`, then the factory power limit; NVIDIA: NVML's resets, offsets 0, the default power limit); takes no values. While LACT or CoolerControl controls the card's fan: `vo 0`, `s 0`, `c`, the factory power limit - no `r`, the fan and the memory clock stay as they are; the plan says so (JSON: `fan_left_as_is`, else `null`), and so does the confirmation of `burner restore stock` and of the window's *Go back to factory settings* |
 | `--override-lact` | As a request that says "test anyway" while LACT runs (without it, LACT running = refused) |
 | `--past-suggested-cap`, `--above-factory-power` | As a request whose user confirmed a clock offset past +500 MHz / a power limit above factory |
-| `--pci ADDR`, `--wake` | The card (default: the first with tuning controls); also read a sleeping card |
+| `--pci ADDR`, `--wake` | The card (default: the first with tuning controls); also read a sleeping card (with `--pci`, only that card is woken) |
 | `--json` | `{"nothing_written":true,"card":...,"pci":...,"lact_running":...,"service":...,"limits":{...,"from":...},"refused":null or {"code","error"},"writes":[{"file","text"}],"note":...}` |
 
 The limits come from the running service; without it from `/etc/srs-burner/limits.conf`; without that the
@@ -2374,7 +2382,7 @@ installed and the install command for your Linux, and can run it.
 
 | Option | Meaning |
 |---|---|
-| `--check` | (default) The explanation; NVIDIA card found or not (without one: "Install: not offered", and why); the CUDA library (NVIDIA's, ZLUDA, none); NVRTC installed (version, file) or not; the install command and its size (or instructions); a red-flag warning when ZLUDA is in use; whether the GUI will ask |
+| `--check` | (default) The explanation; NVIDIA card found or not (only a card that uses NVIDIA's driver `nvidia` counts - one passed to a virtual machine on `vfio-pci`, or on `nouveau`, does not, as for GPU Burnin's CUDA; without one: "Install: not offered", and why); the CUDA library (NVIDIA's, ZLUDA, none); NVRTC installed (version, file) or not; the install command and its size (or instructions); a red-flag warning when ZLUDA is in use; whether the GUI will ask |
 | `--install` | Checks first (no install command for this Linux, pacman's database locked, no network, no `sudo` / `pkexec`), needs a terminal, shows the exact command and the full paths of the programs it uses, and runs it with `sudo` only after you type `yes` - with ZLUDA you must type `yes` twice. Then reports the result and looks for NVRTC again. Without an NVIDIA graphics card (3.0) it does not start (exit 1): SRS never uses NVIDIA's NVRTC there, and with ZLUDA, ZLUDA provides its own CUDA libraries |
 | `--ask-again` | Let the GUI ask again before the next CUDA run (`Ask CUDA Toolkit=1` in `~/.config/srs/SRSDEF.ini`) |
 | `--never-ask` | The GUI never asks, and `gpu-burn` / `gpu-compare` print no toolkit note (`Ask CUDA Toolkit=0`, the GUI's "Don't ask again") |

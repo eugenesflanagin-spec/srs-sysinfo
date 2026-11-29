@@ -177,18 +177,23 @@ static int bd_send(const char *sock, const char *req, int wait_ms, char **reply)
     return 0;
 }
 
-/* Ask the service one of its two read questions (status, gpu_capabilities). Returns as bd_send; -4 counts as -3 */
-static int bd_ask(const char *sock, int question, int wake, char **reply)
+/* Ask the service one of its two read questions (status, gpu_capabilities). Returns as bd_send; -4 counts as -3.
+   wake with a card named (wake_pci, 3.0 RTM final fixes p1-F12 / p2-F15): the service wakes that card only and answers
+   for it alone; without one the question is the same as before (every card, a sleeping one woken too) */
+static int bd_ask_pci(const char *sock, int question, int wake, const char *wake_pci, char **reply)
 {
-    char req[80];
+    char req[128];
     int rc;
     *reply = NULL;
     if (question == BDQ_STATUS) snprintf(req, sizeof req, "{\"method\":\"status\"}\n");
+    else if (question == BDQ_CAPABILITIES && wake && wake_pci && bc_pci_ok(wake_pci))
+        snprintf(req, sizeof req, "{\"method\":\"gpu_capabilities\",\"wake\":true,\"pci\":\"%s\"}\n", wake_pci);
     else if (question == BDQ_CAPABILITIES) snprintf(req, sizeof req, "{\"method\":\"gpu_capabilities\"%s}\n", wake ? ",\"wake\":true" : "");
     else return -3;
     rc = bd_send(sock, req, BD_WAIT_MS, reply);
     return rc == -4 ? -3 : rc;
 }
+static int bd_ask(const char *sock, int question, int wake, char **reply) { return bd_ask_pci(sock, question, wake, NULL, reply); }
 
 /* the abilities that changing settings will need, which this version's service does not have yet (design 2.10) */
 static const struct { const char *cap, *words; } svc_needs[] = {
@@ -210,7 +215,7 @@ static void svc_find_program(gtune_svc *s)
     snprintf(s->program, sizeof s->program, "%s", where[0]);   /* named in the set-up command all the same */
 }
 
-static void svc_read(gtune_status *st, int wake)
+static void svc_read(gtune_status *st, int wake, const char *wake_pci)
 {
     static long long quiet_until;   /* after an answer that did not come: leave the service alone for a while */
     gtune_svc *sv = &st->svc;
@@ -362,7 +367,7 @@ static void svc_read(gtune_status *st, int wake)
     sv->state = GSD_RUNNING;
     /* the service's view of each card, matched to SRS's cards by PCI address. The service itself leaves a sleeping
        card alone unless asked to wake it (--wake), so one question covers every card */
-    if (bd_ask(sv->socket, BDQ_CAPABILITIES, wake, &line)) { quiet_until = now_ms() + 30000; return; }
+    if (bd_ask_pci(sv->socket, BDQ_CAPABILITIES, wake, wake_pci, &line)) { quiet_until = now_ms() + 30000; return; }
     if (!js_true(js_key(line, "ok"))) { free(line); return; }
     res = js_key(line, "result");
     js_num(js_key(res, "gpu_count"), &sv->gpu_count);
@@ -479,10 +484,10 @@ static void card_name(gtune_gpu *g)
     }
 }
 
-static void cards_read(gtune_status *st, int wake)
+static void cards_read(gtune_status *st, int wake, const char *wake_pci)
 {
     bc_card c[GTN_MAXGPU];
-    int n = bc_cards(t_root(), c, GTN_MAXGPU, wake), i;
+    int n = bc_cards_wake(t_root(), c, GTN_MAXGPU, wake, wake_pci), i;
     for (i = 0; i < n; i++) {
         gtune_gpu *g = &st->gpu[st->ngpu++];
         memset(g, 0, sizeof *g);
@@ -623,7 +628,8 @@ static void lact_read(gtune_status *st)
 }
 
 /* ------------------------------------------------------------------ everything */
-void gtune_read(gtune_status *st, int wake)
+void gtune_read(gtune_status *st, int wake) { gtune_read_pci(st, wake, NULL); }
+void gtune_read_pci(gtune_status *st, int wake, const char *wake_pci)
 {
     memset(st, 0, sizeof *st);
     /* SRS's own GUI tests (their private bus, the all-items column dump) show this page too. Unless such a test brings
@@ -635,8 +641,8 @@ void gtune_read(gtune_status *st, int wake)
         snprintf(st->svc.msg, sizeof st->svc.msg, "test mode: the real graphics card, SRS's GPU service and LACT are not read");
         return;
     }
-    cards_read(st, wake);
-    svc_read(st, wake);
+    cards_read(st, wake, wake_pci);
+    svc_read(st, wake, wake_pci);
     lact_read(st);
 }
 
@@ -1431,10 +1437,11 @@ int gtune_plan(FILE *f, int json, const char *pci, const bp_want *w, int wake)
     bp_plan p;
     const char *code = NULL, *lim_from = "the defaults (the service was not asked and has no limits file)";
     char msg[1200], why[300], path[300], b1[40], b2[40];
-    int n, i, idx, lact, rc, locked = 0;
+    int n, i, idx, lact, rc, locked = 0, keep = 0;
+    char keepmsg[600] = "";
     const gtune_gpu *u;
     if (!st) return 2;
-    gtune_read(st, wake);
+    gtune_read_pci(st, wake, pci);
     idx = pci && pci[0] ? gtune_find_pci(st, pci) : gtune_pick(st);
     if (idx < 0) {
         fprintf(stderr, "burner plan: %s\n", pci && pci[0] ? "no graphics card at that PCI address (see gpu-tune status --all)" : "no graphics card found");
@@ -1443,7 +1450,7 @@ int gtune_plan(FILE *f, int json, const char *pci, const bp_want *w, int wake)
     }
     u = &st->gpu[idx];
     if (gtune_is_nvidia(u)) { rc = nv_plan_show(f, json, st, u, w); free(st); return rc; }   /* (3.0) through the service's NVML values */
-    n = bc_cards(t_root(), cards, BC_MAXGPU, wake);
+    n = bc_cards_wake(t_root(), cards, BC_MAXGPU, wake, u->pci);   /* (the picked card only is woken) */
     for (i = 0; i < n; i++) if (!strcmp(cards[i].pci, u->pci)) g = &cards[i];
     if (!g) { fprintf(stderr, "burner plan: the card at PCI %s could not be read again\n", u->pci); free(st); return 2; }
     {   /* the service's own sleep test for a write: only "active" counts as awake (also unreadable = asleep) */
@@ -1454,6 +1461,24 @@ int gtune_plan(FILE *f, int json, const char *pci, const bp_want *w, int wake)
     locked = plan_limits(st, u, &L, why, sizeof why, &lim_from);
     lact = bc_lact_running(t_root());
     rc = bp_make(g, &L, w, lact, &p, &code, msg, sizeof msg);
+    if (!rc && w->reset && (keep = gtune_reset_keeps_fan(st, idx))) {
+        /* 3.0 RTM final fixes (p1-F7): the service's own rule (burnerd_write.c) - while LACT or CoolerControl controls the
+           fan, no driver reset ("r", it resets the fan too): the offsets line by line, one commit, the factory power limit */
+        bp_plan k = p;
+        int j;
+        k.n = 0;
+        k.nc = 0;
+        if (g->vo_mv != BC_NONE && g->r_vo[0] != BC_NONE && g->r_vo[0] <= 0 && g->r_vo[1] >= 0) { snprintf(k.w[k.n].text, sizeof k.w[k.n].text, "vo 0"); k.w[k.n++].file = BPF_OD; }
+        if (g->sclk_off_mhz != BC_NONE && g->r_sclk[0] != BC_NONE && g->r_sclk[0] <= 0 && g->r_sclk[1] >= 0) { snprintf(k.w[k.n].text, sizeof k.w[k.n].text, "s 0"); k.w[k.n++].file = BPF_OD; }
+        if (k.n) { snprintf(k.w[k.n].text, sizeof k.w[k.n].text, "c"); k.w[k.n++].file = BPF_OD; }
+        for (j = 0; j < p.n; j++) if (p.w[j].file == BPF_POWER && k.n < BP_MAX_WRITES) k.w[k.n++] = p.w[j];
+        k.note[0] = 0;
+        snprintf(keepmsg, sizeof keepmsg, "%s controls this card's fan, so the driver's own reset (\"r\", which resets the fan too) is not used: the "
+                 "voltage and core clock offsets are set back line by line and the factory power limit is written. The fan and the memory "
+                 "clock (on newer cards also the lowest and highest core clock) stay as they are. The commit sends the driver's table as it "
+                 "is, so the service refuses (fan-staged) while that table holds fan values SRS cannot vouch for.", keep == 1 ? "LACT" : "CoolerControl");
+        p = k;
+    }
     {   /* the service's other refusal that does not depend on the values: another GPU service (burnerd_write.c) */
         struct stat sb;
         char tp[300];
@@ -1502,6 +1527,8 @@ int gtune_plan(FILE *f, int json, const char *pci, const bp_want *w, int wake)
         for (i = 0; !rc && i < p.nc; i++) { fprintf(f, "%s", i ? "," : ""); j_int(f, p.carry[i].key, p.carry[i].value); }
         fputs("},", f);
         j_kstr(f, "note", rc ? "" : p.note);
+        fputs(",\"fan_left_as_is\":", f);   /* (p1-F7) why the fan and the memory clock stay as they are, or null */
+        if (!rc && keepmsg[0]) j_str(f, keepmsg); else fputs("null", f);
         fputs("}\n", f);
     } else {
         srs_out o;
@@ -1556,6 +1583,7 @@ int gtune_plan(FILE *f, int json, const char *pci, const bp_want *w, int wake)
                 so_par(&o);
             }
             if (p.note[0]) { so_note(&o, p.note); so_par(&o); }
+            if (keepmsg[0]) { so_t(&o, C_ORANGE, keepmsg); so_par(&o); }
         }
         if (w->has_power && g->cap_default_w != BC_NONE && w->power_w > g->cap_default_w) {
             so_t(&o, C_ORANGE, "Above the factory power limit: this can overheat or damage the graphics card, its power cables and connectors, "
@@ -1785,7 +1813,7 @@ int gtune_badge_pci(const char *pci, char *b, size_t n)
     if (n) b[0] = 0;
     if (!pci || !*pci || (!t_root()[0] && (getenv("SRS_TEST_PRIVATE_BUS") || getenv("SRS_TEST_ALIGN_DUMP")))) return -1;
     if (!(st = calloc(1, sizeof *st))) return -1;
-    cards_read(st, 0);   /* the card's own files and LACT's file only: the GPU service is not asked */
+    cards_read(st, 0, NULL);   /* the card's own files and LACT's file only: the GPU service is not asked */
     lact_read(st);
     idx = gtune_find_pci(st, pci);
     m = idx < 0 ? -1 : gtune_badge(st, idx, b, n);
@@ -2255,7 +2283,7 @@ int gtune_events(FILE *f, int json, const char *pci)
     const char *res, *ev, *e, *rw;
     int rc, i, x;
     if (!st) return 1;
-    svc_read(st, 0);
+    svc_read(st, 0, NULL);
     if (st->svc.state != GSD_RUNNING) {
         fprintf(stderr, "burner events: SRS's GPU service cannot be asked (%s)\n", st->svc.msg[0] ? st->svc.msg :
                 st->svc.state == GSD_ABSENT ? "it is not set up or not running" : "it does not answer");
@@ -2622,7 +2650,7 @@ int gtune_session_outcome(const gtune_status *st, const char *pci, const char *s
     for (;;) {
         memset(&t->svc, 0, sizeof t->svc);
         t->testmode = st->testmode;
-        svc_read(t, 0);
+        svc_read(t, 0, NULL);
         if (t->svc.state == GSD_RUNNING && (!t->svc.sess_have || strcmp(t->svc.sess_pci, pci))) {
             /* the outcome of THIS session's return: the card's last return, and (when both sides name it) the same session
                id. None (the service restarted and forgot it), or another session's: SRS cannot say (3.0 triple check:
@@ -2659,6 +2687,19 @@ int gtune_factory_w(const char *pci, unsigned vid, unsigned did, unsigned svid, 
 
 /* ------------------------------------------------------------------ 3.0: the fan (read only here) */
 const char *gtune_test_root(void) { return t_root(); }
+
+int gtune_reset_keeps_fan(const gtune_status *st, int idx)
+{
+    const gtune_gpu *g = idx >= 0 && idx < st->ngpu ? &st->gpu[idx] : NULL;
+    char p[600];
+    struct stat sb;
+    if (!g || gtune_is_nvidia(g)) return 0;
+    t_path(p, sizeof p, "/sys/class/drm/%s/device/gpu_od/fan_ctrl", g->card);
+    if (stat(p, &sb) || !S_ISDIR(sb.st_mode)) return 0;   /* (the service's fan_dir: no fan files, nothing to keep) */
+    if (bc_lact_fan_running(t_root()) || bc_lact_enabled(t_root())) return 1;   /* (-1, cannot tell, counts as running) */
+    if (bc_coolercontrol_running(t_root()) || bc_coolercontrol_enabled(t_root())) return 2;
+    return 0;
+}
 
 int gtune_fan_read(const gtune_status *st, int idx, gtune_fan *f)
 {

@@ -1462,7 +1462,7 @@ static void apply_held(bgui *G, bp_want *w, const char *title, const char *lead)
     snprintf(pci, sizeof pci, "%s", g->pci);
     if (!w->reset) bw_drop_equal_power(g, w);   /* every named OverDrive value is sent; only an equal power limit is not */
     if (!w->has_vo && !w->has_sclk && !w->has_mclk && !w->has_power && !w->has_nvmem && !w->has_lock && !w->unlock && !w->reset) return;
-    if (w->reset) bw_factory(g, G->st->lact.running, &l);
+    if (w->reset) bw_factory_fan(g, G->st->lact.running, gtune_reset_keeps_fan(G->st, G->idx), &l);
     else if (!bw_build(g, w, G->st->lact.running, &l)) return;
     if (!w->reset && G->prof_checked[0]) {   /* exactly a checked profile's values, nothing more and nothing moved since */
         int same = (w->has_vo ? w->vo_mv : GTN_NONE) == G->prof_v[0] && (w->has_sclk ? w->sclk_off_mhz : GTN_NONE) == G->prof_v[1] &&
@@ -1878,6 +1878,17 @@ static gboolean script_tick(gpointer d)
     g_twait_profile = 0;
     if (!(l = g_tscript[g_tline])) { fprintf(g_tlog, "script: end\n"); fflush(g_tlog); exit(0); }
     if (!strncmp(l, "wait-file ", 10) && access(l + 10, F_OK)) return G_SOURCE_CONTINUE;   /* the test made a change of its own yet? */
+    {   /* 3.0 RTM final fixes (F2 L4 / L52): a screenshot of a window that has no size yet (1 x 1) waits for it, up to about
+           6 s (20 ticks), instead of saying "nothing to draw" - a "shot" right after the first "dump" came too early once */
+        static int shot_waits, settled;
+        GtkWidget *sw = !strncmp(l, "shot ", 5) ? (g_dlg ? g_dlg : gtk_widget_get_toplevel(G->page))
+                        : !strncmp(l, "shot-page ", 10) ? gtk_bin_get_child(GTK_BIN(gtk_bin_get_child(GTK_BIN(G->page)))) : NULL;
+        if (sw && (gtk_widget_get_allocated_width(sw) <= 1 || gtk_widget_get_allocated_height(sw) <= 1) && shot_waits < 20) { shot_waits++; return G_SOURCE_CONTINUE; }
+        /* a window that has just got its size may still be in the middle of its first layout (drawing it then is a GTK
+           critical): one more tick after a wait */
+        if (sw && shot_waits && !settled) { settled = 1; return G_SOURCE_CONTINUE; }
+        shot_waits = settled = 0;
+    }
     g_tline++;
     if (!*l || *l == '#') return G_SOURCE_CONTINUE;
     sscanf(l, "%31s %199s %199[^\n]", cmd, a1, a2);

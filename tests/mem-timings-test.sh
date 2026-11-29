@@ -50,7 +50,7 @@ done
   echo "10: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00    ................"
   echo "20: 00 dc 00 00 00 dc 00 78 00 00 00 00 00 00 00 00    .?...?.x........"
   echo "30: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00    ................"; } > "$ROOT/pmic-0051.txt"
-page() { SRS_RSMU_DIR=${RSMU:-$TMP/rsmu} SRS_SPD_DIR=$TMP/spd SRS_AOD_SYSFS=${AODMOD:-$TMP/no-aod-module} timeout 60 "$BIN" '-save=[mem-tweak]=STDOUT' 2>&1; }
+page() { SRS_RSMU_DIR=${RSMU:-$TMP/rsmu} SRS_SPD_DIR=$TMP/spd SRS_AOD_SYSFS=${AODMOD:-$TMP/no-aod-module} timeout 60 "$BIN" '-save=[mem-tweak]=STDOUT' --no-redact 2>&1; }
 has() { grep -qE "$1" <<<"$OUT"; }
 OUT=$(page)
 has '^Memory speed +6000 MT/s \(MEMCLK 3000 MHz\)' && ok "Memory speed 6000 MT/s (MEMCLK 3000 MHz)" || bad "Memory speed line: $(grep 'Memory speed' <<<"$OUT")"

@@ -75,6 +75,7 @@ Uninstall: if you set up the GPU service, first run
 
 Licence: SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General
 Public License v3.0 or later (GPL-3.0-or-later); the text is in the file LICENSE.
+(Three files of the GPU service srs-burnerd are GPL-3.0-only; see CREDITS.md.)
 Credits for the work of others: usr/share/doc/srs-sysinfo/CREDITS.md.
 
 Arch Linux users: use the .pkg.tar.zst from the release or the AUR package srs-sysinfo instead.

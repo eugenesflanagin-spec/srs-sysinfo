@@ -42,7 +42,8 @@ static const char explain[] =
     "the graphics card understands while SRS is running.\n\n"
     "Since SRS 2.3 the CUDA tests come pre-built (as PTX, NVIDIA's portable GPU code), so most people do not need the "
     "toolkit: GPU Burnin and every CUDA row of the GPU Compute comparison run without it. SRS only uses the compiler "
-    "when the graphics driver refuses the pre-built tests; then the CUDA rows say \"not available\" until it is installed.\n\n"
+    "when the graphics driver of an NVIDIA graphics card refuses the pre-built tests; then the CUDA rows say \"not available\" "
+    "until it is installed. Without an NVIDIA card (ZLUDA) SRS never uses it: if ZLUDA refuses the tests, update ZLUDA.\n\n"
     "It can be large (on Arch Linux the whole toolkit: about 2.4 GB to download, 5.2 GB on disk). On AMD computers that "
     "use ZLUDA (which runs CUDA programs on AMD graphics cards), installing it can break or remove ZLUDA.";
 
@@ -66,7 +67,8 @@ static int rd_line(const char *path, char *b, size_t n)
     return 1;
 }
 
-/* an NVIDIA (vendor 0x10de) display controller (class 0x03xxxx) */
+/* an NVIDIA (vendor 0x10de) display controller (class 0x03xxxx) bound to NVIDIA's driver "nvidia" (3.0 RTM final fixes,
+   triage #38: the same rule as gpuburn_rt.c's, so the toolkit is offered exactly where SRS would use NVRTC) */
 static int nvidia_on_pci(void)
 {
     const char *root = getenv("SRS_PCI_SYSFS");
@@ -81,7 +83,17 @@ static int nvidia_on_pci(void)
         snprintf(p, sizeof p, "%s/%s/vendor", root, e->d_name);
         if (!rd_line(p, v, sizeof v) || strtoul(v, NULL, 16) != 0x10de) continue;
         snprintf(p, sizeof p, "%s/%s/class", root, e->d_name);
-        if (rd_line(p, c, sizeof c) && (strtoul(c, NULL, 16) >> 16) == 0x03) hit = 1;
+        if (!rd_line(p, c, sizeof c) || (strtoul(c, NULL, 16) >> 16) != 0x03) continue;
+        {
+            char lk[600], l[600];
+            const char *b;
+            ssize_t k;
+            snprintf(lk, sizeof lk, "%s/%s/driver", root, e->d_name);
+            if ((k = readlink(lk, l, sizeof l - 1)) <= 0) continue;
+            l[k] = 0;
+            b = strrchr(l, '/');
+            if (!strcmp(b ? b + 1 : l, "nvidia")) hit = 1;
+        }
     }
     closedir(d);
     return hit;
@@ -299,7 +311,7 @@ void ctk_status_text(const ctk_state *s, const ctk_plan *p, char *b, size_t n)
     size_t l = 0;
 #define ADD(...) do { l += (size_t)snprintf(b + l, l < n ? n - l : 0, __VA_ARGS__); if (l >= n) l = n - 1; } while (0)
     b[0] = 0;
-    ADD("NVIDIA graphics card: %s\n", s->nvidia_gpu ? "found" : "none found");
+    ADD("NVIDIA graphics card: %s\n", s->nvidia_gpu ? "found" : "none found (none that uses NVIDIA's driver)");
     if (!s->cu.libcuda) ADD("CUDA driver library (libcuda): not installed\n");
     else ADD("CUDA driver library (libcuda): %s%s\n", s->cu.zluda ? "ZLUDA (CUDA translated to an AMD graphics card)" : "found",
              s->cu.runtime_ok ? "" : ", but too old or damaged");

@@ -26,7 +26,8 @@ fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
 skip() { printf '  skip  %s\n' "$*"; }
-page() { OUT=$(timeout 60 "$BIN" "-save=[$1]=STDOUT" "${@:2}" 2>&1); }
+# (3.0: a saved report is redacted by default; the pages are checked as they are unless a check passes --redact)
+page() { local r=--no-redact; [[ " ${*:2} " == *" --redact "* ]] && r=; OUT=$(timeout 60 "$BIN" "-save=[$1]=STDOUT" "${@:2}" $r 2>&1); }
 has() { grep -qE "$1" <<<"$OUT"; }
 # write bytes given as hex pairs: hexbytes "55 AA 01" > file
 hexbytes() { local h; for h in "$@"; do printf "\\x$h"; done; }

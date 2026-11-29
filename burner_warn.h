@@ -58,6 +58,9 @@ void bw_checked(bw_list *l, const char *checked_by);
 void bw_unchecked_with(bw_list *l, const char *why);
 /* "Go back to factory settings?": one item, no typed confirmation (design 5, row 9: level A) */
 int  bw_factory(const gtune_gpu *g, int lact_running, bw_list *out);
+/* the same, for a card whose fan LACT (keep_fan 1) or CoolerControl (2) controls: says what is reset and what is not
+   (gtune_reset_keeps_fan; 0 = as bw_factory) */
+int  bw_factory_fan(const gtune_gpu *g, int lact_running, int keep_fan, bw_list *out);
 /* the warnings as plain text for a terminal (the CLI), wrapped at width */
 void bw_text(const bw_list *l, char *b, size_t n, int width);
 /* does what the user typed match item it (spaces around it ignored; "+650" = "650" for a clock offset)? */

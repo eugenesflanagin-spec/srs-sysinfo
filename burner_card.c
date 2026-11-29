@@ -126,12 +126,19 @@ void bc_od_parse(bc_card *g, const char *text)
     if (g->od != BC_OD_OFFSETS) g->sclk_max_mhz = g->sclk_min_mhz = g->r_sclk_abs[0] = g->r_sclk_abs[1] = BC_NONE;
 }
 
-static int uw_to_w(const char *path)
+/* microwatts to whole watts. how: 0 = nearest (the limit now), -1 = down (the highest and the factory limit), +1 = up (the
+   lowest): a limit SRS shows or checks against is never wider than the driver's (3.0 RTM final fixes, triage #13; amdgpu
+   prints whole watts, so only an odd driver or a made-up file has a fraction; the NVIDIA reader rounds the same way) */
+static int uw_round(long long v, int how)
 {
-    long long v, w;
-    if (!bc_long(path, &v) || v < 0 || v > 4000000000000LL) return BC_NONE;
-    w = (v + 500000) / 1000000;
+    long long w = how < 0 ? v / 1000000 : how > 0 ? (v + 999999) / 1000000 : (v + 500000) / 1000000;
     return w <= 1000000 ? (int)w : BC_NONE;
+}
+static int uw_to_w(const char *path, int how)
+{
+    long long v;
+    if (!bc_long(path, &v) || v < 0 || v > 4000000000000LL) return BC_NONE;
+    return uw_round(v, how);
 }
 
 /* the card's hwmon folder ("" = none); name (may be NULL) gets its last part, such as hwmon4 */
@@ -183,14 +190,14 @@ static void hwmon_read(bc_card *g, const char *dev)
     hwmon_dir(dev, dir, sizeof dir, g->hwmon, sizeof g->hwmon);
     read_live(g, dir);
     if (!dir[0]) return;
-    snprintf(p, sizeof p, "%s/power1_cap", dir);         g->cap_w = uw_to_w(p);
+    snprintf(p, sizeof p, "%s/power1_cap", dir);         g->cap_w = uw_to_w(p, 0);
     {
         long long v;
         if (g->cap_w != BC_NONE && bc_long(p, &v)) g->cap_uw = v;
     }
-    snprintf(p, sizeof p, "%s/power1_cap_min", dir);     g->cap_min_w = uw_to_w(p);
-    snprintf(p, sizeof p, "%s/power1_cap_max", dir);     g->cap_max_w = uw_to_w(p);
-    snprintf(p, sizeof p, "%s/power1_cap_default", dir); g->cap_default_w = uw_to_w(p);
+    snprintf(p, sizeof p, "%s/power1_cap_min", dir);     g->cap_min_w = uw_to_w(p, 1);
+    snprintf(p, sizeof p, "%s/power1_cap_max", dir);     g->cap_max_w = uw_to_w(p, -1);
+    snprintf(p, sizeof p, "%s/power1_cap_default", dir); g->cap_default_w = uw_to_w(p, -1);
 }
 
 static int card_cmp(const void *a, const void *b) { return atoi((const char *)a + 4) - atoi((const char *)b + 4); }
@@ -213,9 +220,10 @@ static int is_asleep(const char *dev)
     return a;
 }
 
-static int cards_scan(const char *root, bc_card *out, int max, int wake, int deep);
-int bc_cards(const char *root, bc_card *out, int max, int wake) { return cards_scan(root, out, max, wake, 1); }
-int bc_cards_ids(const char *root, bc_card *out, int max) { return cards_scan(root, out, max, 0, 0); }
+static int cards_scan(const char *root, bc_card *out, int max, int wake, int deep, const char *wake_pci);
+int bc_cards(const char *root, bc_card *out, int max, int wake) { return cards_scan(root, out, max, wake, 1, NULL); }
+int bc_cards_wake(const char *root, bc_card *out, int max, int wake, const char *wake_pci) { return cards_scan(root, out, max, wake, 1, wake_pci); }
+int bc_cards_ids(const char *root, bc_card *out, int max) { return cards_scan(root, out, max, 0, 0, NULL); }
 int bc_card_asleep(const char *root, const char *card)
 {
     char dev[400];
@@ -229,7 +237,7 @@ int bc_card_asleep(const char *root, const char *card)
 int bc_find_card(const char *root, const char *pci, bc_card *out)
 {
     bc_card cards[BC_MAXGPU];
-    int n = cards_scan(root, cards, BC_MAXGPU, 0, 0), i;
+    int n = cards_scan(root, cards, BC_MAXGPU, 0, 0, NULL), i;
     for (i = 0; i < n; i++) if (!strcmp(cards[i].pci, pci)) { *out = cards[i]; return 0; }
     return -1;
 }
@@ -262,7 +270,7 @@ int bc_can_sleep(const char *root, const bc_card *c, int *ms)
     return !connected;
 }
 
-static int cards_scan(const char *root, bc_card *out, int max, int wake, int deep)
+static int cards_scan(const char *root, bc_card *out, int max, int wake, int deep, const char *wake_pci)
 {
     char dir[300], names[32][16], p[520], dev[400];
     DIR *d;
@@ -313,7 +321,8 @@ static int cards_scan(const char *root, bc_card *out, int max, int wake, int dee
         g->edge_c = g->junction_c = g->power_w = g->clock_mhz = g->vddgfx_mv = g->fan_rpm = -1;
         g->cap_uw = -1;
         bc_nv_clear(g);
-        g->asleep = !wake && is_asleep(dev);
+        /* (the ids and uevent above never wake a card) only the named card is woken when one is named */
+        g->asleep = !(wake && (!wake_pci || !wake_pci[0] || !strcasecmp(g->pci, wake_pci))) && is_asleep(dev);
         got++;
         if (g->asleep || !deep) continue;   /* reading its sensors or its OverDrive table would wake it */
         hwmon_read(g, dev);
@@ -502,12 +511,11 @@ int bc_dirs_asleep(const bc_dirs *d)
     return a;
 }
 
-static int at_w(int dirfd, const char *name)
+static int at_w(int dirfd, const char *name, int how)
 {
-    long long v, w;
+    long long v;
     if (dirfd < 0 || !at_long(dirfd, name, &v) || v < 0 || v > 4000000000000LL) return BC_NONE;
-    w = (v + 500000) / 1000000;
-    return w <= 1000000 ? (int)w : BC_NONE;
+    return uw_round(v, how);
 }
 
 void (*bc_nv_fill)(bc_card *c);
@@ -557,10 +565,10 @@ int bc_read_dirs(const bc_dirs *d, bc_card *c)
         return 0;
     }
     if ((od = at_slurp(d->dev, "pp_od_clk_voltage", 16384))) { bc_od_parse(c, od); free(od); }
-    c->cap_w = at_w(d->hw, "power1_cap");
-    c->cap_min_w = at_w(d->hw, "power1_cap_min");
-    c->cap_max_w = at_w(d->hw, "power1_cap_max");
-    c->cap_default_w = at_w(d->hw, "power1_cap_default");
+    c->cap_w = at_w(d->hw, "power1_cap", 0);
+    c->cap_min_w = at_w(d->hw, "power1_cap_min", 1);
+    c->cap_max_w = at_w(d->hw, "power1_cap_max", -1);
+    c->cap_default_w = at_w(d->hw, "power1_cap_default", -1);
     if (c->cap_w != BC_NONE && at_long(d->hw, "power1_cap", &v)) c->cap_uw = v;
     return 0;
 }

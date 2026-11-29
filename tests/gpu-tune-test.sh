@@ -148,8 +148,8 @@ real() {   # real: srs-burnerd's TEST build on the made-up /sys, this user allow
 }
 svc_stop() { [ -n "$DPID" ] && { kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; }; DPID=; rm -f "$SOCK"; }
 only_reads() {   # only_reads WHAT: the fake service's log holds nothing but status and gpu_capabilities
-    if [ -s "$LOG" ] && ! grep -v -x -e '{"method":"status"}' -e '{"method":"gpu_capabilities"}' -e '{"method":"gpu_capabilities","wake":true}' "$LOG" | grep -q .; then ok "$1 sent only status and gpu_capabilities ($(wc -l <"$LOG") requests)"
-    else bad "$1 sent something else to the service:"; grep -v -x -e '{"method":"status"}' -e '{"method":"gpu_capabilities"}' -e '{"method":"gpu_capabilities","wake":true}' "$LOG" | head -5; fi
+    if [ -s "$LOG" ] && ! grep -v -x -e '{"method":"status"}' -e '{"method":"gpu_capabilities"}' -e '{"method":"gpu_capabilities","wake":true}' -e '{"method":"gpu_capabilities","wake":true,"pci":"[0-9a-f:.]*"}' "$LOG" | grep -q .; then ok "$1 sent only status and gpu_capabilities ($(wc -l <"$LOG") requests)"
+    else bad "$1 sent something else to the service:"; grep -v -x -e '{"method":"status"}' -e '{"method":"gpu_capabilities"}' -e '{"method":"gpu_capabilities","wake":true}' -e '{"method":"gpu_capabilities","wake":true,"pci":"[0-9a-f:.]*"}' "$LOG" | head -5; fi
 }
 fingerprint() { (cd "$R" && find . -type f -print0 | sort -z | xargs -0 sha256sum; find . | sort) | sha256sum; }
 FP0=$(fingerprint)
@@ -204,6 +204,15 @@ jsok "$TMP/s1.json" 'd["can_write"] is False and "not installed" in d["why_not"]
 jsok "$TMP/s1.json" 'd["live"] == {"edge_c": 27, "junction_c": 31, "power_w": 33, "clock_mhz": 63, "vddgfx_mv": 700, "fan_rpm": 589}' "JSON: live readings"
 jsok "$TMP/s1.json" '"tux_burner" not in d' "JSON: no tux_burner part any more"
 
+echo "== power limits with a fraction of a watt (3.0 RTM final fixes, triage #13): the range is never wider than the driver's"
+cp "$H/power1_cap_min" "$H/power1_cap_max" "$H/power1_cap_default" "$TMP/"
+printf '212400000\n' >"$H/power1_cap_min"; printf '374600000\n' >"$H/power1_cap_max"; printf '304600000\n' >"$H/power1_cap_default"
+T status --json >"$TMP/frac.json" 2>&1
+jsok "$TMP/frac.json" 'd["ranges"]["power_cap_w"] == [213, 374]' "212.4 .. 374.6 W reads as 213 .. 374 W (the lowest rounded up, the highest down)"
+T status >"$TMP/frac" 2>&1
+grep -Eq "Driver Range, Power Limit +213 \.\. 374 W \(factory setting 304 W\)" "$TMP/frac" && ok "  ... and the factory setting 304.6 W reads as 304 W (down: never above factory)" || bad "factory rounding: $(grep 'Driver Range, Power' "$TMP/frac")"
+cp "$TMP/power1_cap_min" "$TMP/power1_cap_max" "$TMP/power1_cap_default" "$H/"
+
 echo "== the other cards"
 T status --all >"$TMP/all" 2>&1
 has "$TMP/all" "NVIDIA cards are tuned only through SRS's GPU service" "NVIDIA: says so (tuned only through the GPU service)"; has "$TMP/all" "For tuning, SRS's window and command line never load NVML" "  ... for tuning the window and the command line never load NVML (the Big Top reads through it, said)"; has "$TMP/all" "UNTESTED" "NVIDIA: untested, said"
@@ -225,11 +234,28 @@ T status --pci 0000:00:02.0 --json >"$TMP/sl.json" 2>&1
 jsok "$TMP/sl.json" 'd["gpu"]["asleep"] is True and "asleep" in d["why_not"]' "JSON: asleep"
 T status --pci 0000:00:02.0 --wake --json >"$TMP/sl2.json" 2>&1
 jsok "$TMP/sl2.json" 'd["gpu"]["asleep"] is False' "--wake reads it"
+# 3.0 RTM final fixes (p1-F12 / p2-F15): --pci ADDR --wake wakes THAT card only. Two sleeping cards (card2 with an OverDrive
+# table, card3); --pci names card2 in capitals: card2's table is opened (the positive control), card3's never
+if command -v strace >/dev/null; then
+    printf 'suspended\n' >"$DRM/card2/device/power/runtime_status"
+    strace -f -qq -e trace=openat,open -o "$TMP/wk1.strace" "$BIN" gpu-tune status --pci 0000:0A:00.0 --wake --json >"$TMP/wk1.json" 2>&1
+    w2=$(grep -cF "$DRM/card2/device/pp_od_clk_voltage" "$TMP/wk1.strace"); w3=$(grep -cF "$DRM/card3/device/pp_od_clk_voltage" "$TMP/wk1.strace")
+    js "$TMP/wk1.json" 'd["gpu"]["card"] == "card2" and d["gpu"]["asleep"] is False' && [ "$w2" -ge 1 ] && [ "$w3" = 0 ] \
+        && ok "--pci 0000:0A:00.0 --wake with two sleeping cards: the named card is read (woken), the other sleeping card's files are never opened" \
+        || { bad "--pci --wake scope: card2 table opened $w2, card3 table opened $w3"; head -c 400 "$TMP/wk1.json"; echo; }
+    strace -f -qq -e trace=openat,open -o "$TMP/wk2.strace" "$BIN" gpu-tune status --all --wake --json >/dev/null 2>&1
+    [ "$(grep -cF "$DRM/card3/device/pp_od_clk_voltage" "$TMP/wk2.strace")" -ge 1 ] && [ "$(grep -cF "$DRM/card2/device/pp_od_clk_voltage" "$TMP/wk2.strace")" -ge 1 ] \
+        && ok "  ... --all --wake still wakes every sleeping card (as documented)" || bad "  ... --all --wake did not read both sleeping cards"
+    printf 'active\n' >"$DRM/card2/device/power/runtime_status"
+else echo "  skip  --pci --wake scope (no strace)"; fi
 fake amd || exit 1
 T status --json >/dev/null 2>&1
 grep -qx '{"method":"gpu_capabilities"}' "$LOG" && ok "with a sleeping card the service is still asked (it leaves sleeping cards alone itself)" || bad "requests: $(sort -u "$LOG" | tr '\n' ' ')"
 : >"$LOG"; T status --wake --json >/dev/null 2>&1
 grep -qx '{"method":"gpu_capabilities","wake":true}' "$LOG" && ok "--wake asks the service to wake it too" || bad "--wake request: $(sort -u "$LOG" | tr '\n' ' ')"
+: >"$LOG"; T status --pci 0000:00:02.0 --wake --json >/dev/null 2>&1
+grep -qx '{"method":"gpu_capabilities","wake":true,"pci":"0000:00:02.0"}' "$LOG" && ! grep -qx '{"method":"gpu_capabilities","wake":true}' "$LOG" \
+    && ok "--pci ADDR --wake asks the service to wake that card only (the request names it)" || bad "--pci --wake request: $(sort -u "$LOG" | tr '\n' ' ')"
 # RTM review H1: a command that can send a change never takes --wake (SRS never wakes a card to change it): exit 2 at the
 # option, before anything is read or asked, nothing sent
 for c in "apply --pci 0000:00:02.0 --voltage-offset -50 --yes --wake" "restore start --pci 0000:00:02.0 --yes --wake" "restore stock --wake --yes" "profile apply some-name --wake --yes"; do
@@ -239,6 +265,22 @@ for c in "apply --pci 0000:00:02.0 --voltage-offset -50 --yes --wake" "restore s
 done
 svc_stop
 printf 'active\n' >"$DRM/card3/device/power/runtime_status"; rm -f "$DRM/card3/device/pp_od_clk_voltage"
+
+echo "== srs-burnerd's test build: gpu_capabilities with wake and a pci wakes that card only (3.0 RTM final fixes p1-F12)"
+if [ -n "$BD" ] && [ -x "$BD" ] && command -v strace >/dev/null; then
+    svc_stop; allow "$(id -u)"
+    printf 'suspended\n' >"$DRM/card2/device/power/runtime_status"; printf 'suspended\n' >"$DRM/card3/device/power/runtime_status"; : >"$DRM/card3/device/pp_od_clk_voltage"
+    SRS_TESTING=1 SRS_BURNERD_SOCKET=$SOCK SRS_BURNERD_CONFIG=$BDCONF strace -f -qq -e trace=openat,open -o "$TMP/svc.strace" "$BD" >"$TMP/burnerd.log" 2>&1 &
+    SPID=$!
+    for i in $(seq 1 100); do [ -S "$SOCK" ] && break; sleep 0.05; done
+    python3 -I "$HERE/burnerd-client.py" ask "$SOCK" '{"method":"gpu_capabilities","wake":true,"pci":"0000:0a:00.0"}' >"$TMP/svcwk.json" 2>&1
+    pkill -TERM -P "$SPID" 2>/dev/null; wait "$SPID" 2>/dev/null; rm -f "$SOCK"
+    s2=$(grep -cF "$DRM/card2/device/pp_od_clk_voltage" "$TMP/svc.strace"); s3=$(grep -cF "$DRM/card3/device/pp_od_clk_voltage" "$TMP/svc.strace")
+    js "$TMP/svcwk.json" 'd["ok"] and [g["card"] for g in d["result"]["gpus"]] == ["card2"] and d["result"]["gpus"][0]["asleep"] is False' && [ "$s2" -ge 1 ] && [ "$s3" = 0 ] \
+        && ok "the service, wake + pci 0000:0a:00.0, two sleeping cards: that card is read, the other sleeping card's files are never opened" \
+        || { bad "service wake scope: card2 table opened $s2, card3 table opened $s3"; head -c 400 "$TMP/svcwk.json"; echo; }
+    printf 'active\n' >"$DRM/card2/device/power/runtime_status"; printf 'active\n' >"$DRM/card3/device/power/runtime_status"; rm -f "$DRM/card3/device/pp_od_clk_voltage"
+else echo "  skip  the service's wake scope (no srs-burnerd test build or no strace)"; fi
 
 echo "== the service is installed but not set up"
 installed
@@ -352,7 +394,7 @@ hasnt "$TMP/l6" "LACT is running and owns" "no LACT line when it is not running"
 rm -f "$R/etc/lact/config.yaml"
 
 echo "== the [gpu-tuning] item (what the tab shows)"
-"$BIN" '-save=[gpu-tuning]=STDOUT' >"$TMP/item" 2>&1
+"$BIN" '-save=[gpu-tuning]=STDOUT' --no-redact >"$TMP/item" 2>&1
 has "$TMP/item" "SRS Burner (GPU Tuning) - status" "the item renders"
 has "$TMP/item" "Made-Up Radeon RX Test" "with the AMD card"
 has "$TMP/item" "NVIDIA cards are tuned only through SRS's GPU service" "and every other card"
@@ -375,6 +417,18 @@ T export-lact >"$TMP/u6" 2>&1; grep -q "burner profile save-for-lact" "$TMP/u6" 
 T plan --yes >"$TMP/u5" 2>&1; [ $? = 2 ] && grep -q "unknown option '--yes'" "$TMP/u5" && ok "plan --yes: there is nothing to say yes to (exit 2)" || bad "plan --yes"
 T plan >"$TMP/u5" 2>&1; [ $? = 2 ] && grep -q "name a value" "$TMP/u5" && ok "plan without a value: exit 2" || bad "plan without a value"
 T plan --factory --voltage-offset -50 >"$TMP/u5" 2>&1; [ $? = 2 ] && ok "plan --factory with a value: exit 2" || bad "plan --factory with a value"
+# 3.0 RTM final fixes (p1-F7, the service's rule): while CoolerControl (or LACT) controls the fan, back to factory resets line
+# by line - no "r" - and the fan and the memory clock stay; the plan and the confirmation say so
+T plan --pci 0000:03:00.0 --factory --json >"$TMP/f0.json" 2>&1
+jsok "$TMP/f0.json" '[x["text"] for x in d["writes"]][0] == "r" and d["fan_left_as_is"] is None' "plan --factory, no fan owner: the driver's own reset (r)"
+mkdir -p "$DRM/card0/device/gpu_od/fan_ctrl" "$R/proc/4250"; printf 'coolercontrold\n' >"$R/proc/4250/comm"
+T plan --pci 0000:03:00.0 --factory --json >"$TMP/f1.json" 2>&1
+jsok "$TMP/f1.json" '[x["text"] for x in d["writes"]] == ["vo 0", "s 0", "c", "304000000"] and "CoolerControl controls this card" in d["fan_left_as_is"] and "memory" in d["fan_left_as_is"]' \
+    "plan --factory while CoolerControl controls the fan: vo 0, s 0, c, the factory power limit - no r; says the fan and the memory clock stay"
+T plan --pci 0000:03:00.0 --factory >"$TMP/f1" 2>&1
+has "$TMP/f1" "The fan and the memory clock" "  ... the text plan says so too"
+! grep -q "echo 'r'" "$TMP/f1" && ok "  ... and shows no 'r'" || bad "  ... the text plan still shows r"
+rm -rf "$DRM/card0/device/gpu_od" "$R/proc/4250"   # (the confirmation of restore stock: tests/burner-try-test.sh)
 T plan --voltage-offset 1e2 >"$TMP/u5" 2>&1; [ $? = 2 ] && grep -q "whole number" "$TMP/u5" && ok "plan --voltage-offset 1e2: not a whole number (exit 2)" || bad "plan 1e2"
 T plan --voltage-offset -60 >"$TMP/u5" 2>&1; rc=$?
 { [ $rc = 0 ] || [ $rc = 1 ]; } && grep -q "NOTHING IS WRITTEN" "$TMP/u5" && grep -q "changes nothing" "$TMP/u5" && ok "plan --voltage-offset -60: shown (exit $rc), says nothing is written" || { bad "plan: exit $rc"; cat "$TMP/u5"; }
@@ -407,7 +461,7 @@ for tun in "" glibc.malloc.mmap_threshold=65536; do
     jsok "$TMP/nvonly.json" 'd["gpu"]["vendor"] == "nvidia" and d["service"]["state"] == "running" and d["service"]["serves_this_card"] is True' "and the JSON is whole: the NVIDIA card, listed by the service"
     SRS_TEST_SYSFS_ROOT=$NV env ${tun:+GLIBC_TUNABLES=$tun} "$BIN" gpu-tune status >"$TMP/nvonly.txt" 2>&1; rc=$?
     [ $rc = 0 ] && grep -Eq "GPU Service +srs-burnerd 2\.99\.0 running" "$TMP/nvonly.txt" && ok "the text form too" || bad "NVIDIA-only text: exit $rc"
-    SRS_TEST_SYSFS_ROOT=$NV env ${tun:+GLIBC_TUNABLES=$tun} "$BIN" '-save=[gpu-tuning]=STDOUT' >"$TMP/nvonly.item" 2>&1; rc=$?
+    SRS_TEST_SYSFS_ROOT=$NV env ${tun:+GLIBC_TUNABLES=$tun} "$BIN" '-save=[gpu-tuning]=STDOUT' --no-redact >"$TMP/nvonly.item" 2>&1; rc=$?
     [ $rc = 0 ] && grep -q "srs-burnerd 2.99.0 running" "$TMP/nvonly.item" && ok "the [gpu-tuning] item too" || bad "NVIDIA-only item: exit $rc"
 done
 # 3.0: hostile NVIDIA answers (the "nvidia" block and the curve): the reader keeps every number and text inside its fields

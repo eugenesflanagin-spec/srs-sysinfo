@@ -57,6 +57,11 @@
  * "fan NAME VALUE" stages a fan setting instead: the value line of gpu_od/fan_ctrl/NAME becomes VALUE (for fan_curve
  * "fan fan_curve P T S" sets point P to T C and S %), nothing committed.
  *
+ * FAKE_SYSFS_CREATE="N:RELPATH[=TEXT]" (3.0 RTM final fixes F2 M4) is another program appearing after the service's N-th
+ * write: RELPATH (under FAKE_SYSFS_ROOT; no "..", not absolute) is created with TEXT and a newline (empty without "="),
+ * its parent folders too - for example "1:run/lactd.sock" or "2:proc/4251/comm=corectrl_helper". Logged with the result
+ * "foreign ok", so a test's list of the service's own writes leaves it out. No sleep, no timing margin.
+ *
  * Test code only (built by make test-burnerd into DIST/test); never installed, never shipped.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
@@ -687,6 +692,24 @@ static void foreign(const char *path, int kind, int done)
     logline(od, c + 1, strlen(c + 1), rc ? "foreign EINVAL" : "foreign ok");
 }
 
+/* FAKE_SYSFS_CREATE="N:RELPATH[=TEXT]": after the service's N-th write, RELPATH appears under the made-up root */
+static void foreign_create(int done)
+{
+    static int used;
+    const char *f = getenv("FAKE_SYSFS_CREATE"), *c, *r = root();
+    char rel[400], full[900], *eq, *sl;
+    if (used || !f || !r || !(c = strchr(f, ':')) || atoi(f) != done) return;
+    used = 1;
+    snprintf(rel, sizeof rel, "%s", c + 1);
+    if ((eq = strchr(rel, '='))) *eq++ = 0;
+    if (!rel[0] || rel[0] == '/' || strstr(rel, "..")) return;   /* only inside the made-up root */
+    snprintf(full, sizeof full, "%s/%s", r, rel);
+    for (sl = full + strlen(r) + 1; (sl = strchr(sl, '/')); sl++) { *sl = 0; inside++; mkdir(full, 0755); inside--; *sl = '/'; }
+    if (eq) { char t[300]; snprintf(t, sizeof t, "%s\n", eq); spit_create(full, t); }
+    else spit_create(full, "");
+    logline(full, "create", 6, "foreign ok");
+}
+
 ssize_t write(int fd, const void *buf, size_t n)
 {
     int k, rc;
@@ -713,6 +736,7 @@ ssize_t write(int fd, const void *buf, size_t n)
     logline(path, buf, n, rc ? strerror(rc) : "ok");
     writes_done++;
     foreign(path, tracked[k].kind, writes_done);
+    foreign_create(writes_done);
     {   /* suspend-after-N: the card goes to sleep after N writes */
         static int count;
         const char *f = getenv("FAKE_SYSFS_FAULT"), *at = f ? strstr(f, "suspend-after-") : NULL;

@@ -43,7 +43,7 @@ machine() {
     printf '%s\n' "$5" > "$R/sys/class/dmi/id/product_name"
     : > "$R/environ"
 }
-page() { OUT=$(SRS_TESTING=1 SRS_TEST_RUNENV_ROOT=$R timeout 60 "$BIN" "-save=[$1]=STDOUT" 2>/dev/null); }   # stderr dropped: a loader notice (LD_PRELOAD of another word size) is not part of the report
+page() { OUT=$(SRS_TESTING=1 SRS_TEST_RUNENV_ROOT=$R timeout 60 "$BIN" "-save=[$1]=STDOUT" --no-redact "${@:2}" 2>/dev/null); }   # (3.0: --no-redact keeps the header layout the checks count lines of)   # stderr dropped: a loader notice (LD_PRELOAD of another word size) is not part of the report
 # vm NAME EXPECTED-NAME ...machine args: the Hypervisor item names the virtual machine
 vm() {
     local n=$1 want=$2; shift 2
@@ -88,6 +88,10 @@ page overview
     && ok "classic Overview: the notice is the first line" || bad "overview line 1: $(sed -n 7p <<<"$OUT")"
 [ "$(sed -n 3p <<<"$OUT")" = "Running in a virtual machine (QEMU / KVM): some readings show the virtual hardware or nothing - see what is limited (item [hypervisor])" ] \
     && [ -z "$(sed -n 4p <<<"$OUT")" ] && ok "saved report: the notice right under the header, then a blank line" || bad "report line 3: $(sed -n 3p <<<"$OUT")"
+OUT=$(SRS_TESTING=1 SRS_TEST_RUNENV_ROOT=$R timeout 60 "$BIN" "-save=[overview]=STDOUT" 2>/dev/null)   # 3.0: redacted by default
+grep -q '^Identifiers removed for sharing' <<<"$(sed -n 2p <<<"$OUT")" && [ -z "$(sed -n 3p <<<"$OUT")" ] \
+    && [ "$(sed -n 4p <<<"$OUT")" = "Running in a virtual machine (QEMU / KVM): some readings show the virtual hardware or nothing - see what is limited (item [hypervisor])" ] \
+    && [ -z "$(sed -n 5p <<<"$OUT")" ] && ok "saved report, redacted (the default): header, the redaction note, a blank line, then the notice" || bad "redacted report lines 2-5: $(sed -n 2,5p <<<"$OUT" | cut -c1-60 | tr '\n' '|')"
 
 vm qemu-tcg    'QEMU, emulated processor'   1 "TCGTCGTCGTCG" "QEMU"                  "Standard PC (i440FX + PIIX, 1996)"
 vm vmware      'VMware'                     1 "VMwareVMware" "VMware, Inc."          "VMware Virtual Platform"
@@ -136,7 +140,7 @@ page hypervisor
 has '^Virtual machine +yes: Xen$' && ok "xen-domu: an empty capabilities file is a guest" || bad "xen-domu: $(grep '^Virtual machine' <<<"$OUT")"
 # the made-up root only counts together with SRS_TESTING=1
 machine no-flag 1 "KVMKVMKVM" "QEMU" "Standard PC (Q35 + ICH9, 2009)"
-OUT=$(SRS_TEST_RUNENV_ROOT=$R timeout 60 "$BIN" "-save=[hypervisor]=STDOUT" 2>/dev/null)
+OUT=$(SRS_TEST_RUNENV_ROOT=$R timeout 60 "$BIN" "-save=[hypervisor]=STDOUT" --no-redact 2>/dev/null)
 if grep -qw hypervisor /proc/cpuinfo; then ok "(this PC is itself a virtual machine: the SRS_TESTING check is skipped)"
 else has '^Virtual machine +no: ' && ok "SRS_TEST_RUNENV_ROOT without SRS_TESTING=1 is ignored" || bad "seam without SRS_TESTING: $(grep '^Virtual machine' <<<"$OUT")"; fi
 machine xen-pv 0 "" "" ""; mkdir -p "$R/sys/hypervisor"; echo xen > "$R/sys/hypervisor/type"

@@ -447,7 +447,8 @@ void bd_answer(bd_ctx *ctx, const char *line, size_t len, bd_buf *o)
     else if (rq.method == BDM_VF_SNAPSHOT) bd_nv_snapshot(ctx, &rq, o);
     else {
         bc_card cards[BC_MAXGPU];
-        int n = bc_cards(ctx->root, cards, BC_MAXGPU, rq.wake);
+        /* 3.0 RTM final fixes (p1-F12 / p2-F15): "wake" with a "pci" wakes that card only (NVML included), never the others */
+        int n = bc_cards_wake(ctx->root, cards, BC_MAXGPU, rq.wake, rq.has_pci ? rq.pci : NULL);
         if (rq.method == BDM_GPU_CAPABILITIES) a_capabilities(o, ctx, cards, n, &rq);
         else a_telemetry(o, cards, n, &rq);
     }

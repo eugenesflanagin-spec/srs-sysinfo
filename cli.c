@@ -33,10 +33,10 @@ static const char *HELP =
 #ifdef SRS_HAVE_SECTIONS
     "\n"
     "System information items (SIV syntax; quote the argument in zsh/fish, [..] is a glob):\n"
-    "  -save[=[item][item:arg]...][=FILE|STDOUT] [--redact]\n"
+    "  -save[=[item][item:arg]...][=FILE|STDOUT] [--no-redact | --redact]\n"
     "        render items as text (no items = SIV's default set, [all] = every item)\n"
-    "        --redact masks serial numbers, UUIDs, MAC addresses (vendor prefix kept),\n"
-    "        boot/machine IDs and the host name, for reports you share\n"
+    "        identifiers are masked by default (serial numbers, UUIDs, MAC addresses with the\n"
+    "        vendor prefix kept, boot/machine IDs, the host name); --no-redact keeps them\n"
     "  --list\n"
     "        every item: id, category, bucket (linux/absent/windows-only), group, title\n"
     "  guide [ITEM] [--print]\n"
@@ -106,8 +106,9 @@ static const char *HELP =
     "        100 C), on a driver error or a GPU that stops answering; never changes clocks, voltages\n"
     "        or fans (default 60 s); asks first, --yes starts at once. --json / --json-live: the result\n"
     "        as JSON for programs, with exit codes 0 PASS, 10 stopped, 11 FAIL, 12 could not start, 13 ended\n"
-    "        early, 14 GPU reset in the kernel log, 15 temperature limit. --watch-kernel: a GPU reset or ring\n"
-    "        timeout in the kernel log during the run fails it, also when it hit another program\n"
+    "        early, 14 GPU reset in the kernel log, 15 temperature limit or a temperature sensor that stopped\n"
+    "        answering. --watch-kernel: a GPU reset or ring timeout in the kernel log during the run fails it,\n"
+    "        also when it hit another program\n"
     "        --load vram: VRAM pattern (checked) - most of the free video memory filled with changing\n"
     "        patterns and read back, every value compared (it stops at the first wrong value: FAIL), then\n"
     "        a bandwidth probe (the median of timed runs of copies); Vulkan only\n"
@@ -1430,7 +1431,8 @@ static int cmd_gpu_burn(int argc, char **argv)
         "With --json: 0 PASS, 10 stopped, 11 FAIL (compute errors, or wrong values read back from video memory),\n"
         "12 could not start, 13 ended early (the GPU did not answer, device lost, runtime error; --load vram: too\n"
         "short to read every part back), 14 a GPU reset\n"
-        "or ring timeout in the kernel log (--watch-kernel), 15 ended early at the temperature limit; 2 a wrong option.";
+        "or ring timeout in the kernel log (--watch-kernel), 15 ended early at the temperature limit (or a temperature sensor\n"
+        "stopped answering); 2 a wrong option.";
     srs_out o;
     gpuburn_cfg c;
     gpuburn_result res;
@@ -1661,6 +1663,7 @@ static int cmd_burner_plan(int argc, char **argv)
         "  --past-suggested-cap  as a request whose user confirmed a clock offset above the suggested cap (+500 MHz)\n"
         "  --above-factory-power as a request whose user confirmed a power limit above the factory limit\n"
         "  --pci ADDR            the card (default: the first card with tuning controls); --wake also reads a sleeping card\n"
+        "                        (with --pci only that card is woken; without it every sleeping card)\n"
         "  --json                the plan as JSON\n"
         "It shows the writes SRS's GPU service (srs-burnerd) would make, in the service's own order (memory clock,\n"
         "core clock, voltage, commit, power limit last) and by the service's own checks, with the limits the service\n"
@@ -2015,7 +2018,7 @@ static int burner_change(gtune_status *st, int idx, bp_want *w, int yes, char co
             return 0;
         }
     }
-    n = w->reset ? bw_factory(g, st->lact.running, &l) : bw_build(g, w, st->lact.running, &l);
+    n = w->reset ? bw_factory_fan(g, st->lact.running, gtune_reset_keeps_fan(st, idx), &l) : bw_build(g, w, st->lact.running, &l);
     if (!w->reset && g_change_checked) bw_checked(&l, g_change_checked);   /* burner profile apply of a checked profile */
     else if (!w->reset && g_unchecked_why[0]) bw_unchecked_with(&l, g_unchecked_why);
     w->past_suggested_cap = l.past_cap;
@@ -2171,7 +2174,7 @@ static gtune_status *burner_card(const burner_opts *o, int *idx, const char *cmd
 {
     gtune_status *st = calloc(1, sizeof *st);
     if (!st) return NULL;
-    gtune_read(st, o->wake);
+    gtune_read_pci(st, o->wake, o->pci);   /* --pci ADDR --wake wakes that card only */
     *idx = o->pci[0] ? gtune_find_pci(st, o->pci) : gtune_pick(st);
     if (*idx < 0) {
         fprintf(stderr, "burner %s: %s\n", cmd, o->pci[0] ? "no graphics card at that PCI address (see burner status --all)" :
@@ -4417,7 +4420,7 @@ static int cmd_gpu_tune(int argc, char **argv)
     }
     if (all && pci[0]) return usage_error("gpu-tune: --all and --pci do not go together");
     if (!(st = calloc(1, sizeof *st))) return 2;
-    gtune_read(st, wake);
+    gtune_read_pci(st, wake, pci);   /* --pci ADDR --wake wakes that card only; --wake alone (or --all) every sleeping card */
     if (!st->ngpu) {
         fprintf(stderr, "gpu-tune: %s\n", st->testmode ? "test mode without a made-up /sys - the real graphics card, SRS's GPU service and LACT are not read"
                                                          : "no graphics card found (nothing under /sys/class/drm with a PCI device)");
@@ -5384,16 +5387,21 @@ int srs_cli_main(int argc, char **argv)
 {
     opts o;
     const char *cmd;
+    int redact_opt = -1;   /* -1 = neither --redact nor --no-redact given */
     memset(&o, 0, sizeof o);
     o.max = 20;
     o.color = "auto";
     o.mode = "tree";
-    {   /* --redact may appear anywhere (SIV-style "-save=..." is a single argument) */
+    {   /* --redact / --no-redact may appear anywhere (SIV-style "-save=..." is a single argument). 3.0 (owner): a saved
+           report is redacted unless --no-redact is given; --redact also masks the other commands' section output */
         int i, j;
         for (i = j = 1; i < argc; i++) {
-            if (!strcmp(argv[i], "--redact")) {
+            if (!strcmp(argv[i], "--redact") || !strcmp(argv[i], "--no-redact")) {
+                int want = argv[i][2] == 'r';
+                if (redact_opt >= 0 && redact_opt != want) return usage_error("--redact and --no-redact do not go together");
+                redact_opt = want;
 #ifdef SRS_HAVE_SECTIONS
-                srs_redact = 1;
+                srs_redact = want;
 #endif
                 continue;
             }
@@ -5417,6 +5425,7 @@ int srs_cli_main(int argc, char **argv)
         } else if (*a) {
             file = a;
         }
+        srs_redact = redact_opt != 0;   /* 3.0 (owner): redacted by default; --no-redact keeps the identifiers */
         return srs_save(items, file);
     }
 #ifdef __linux__

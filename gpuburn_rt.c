@@ -155,7 +155,22 @@ static int rd_first(const char *path, char *b, size_t n)
     return k > 0;
 }
 
-/* an NVIDIA (vendor 0x10de) display controller (class 0x03xxxx) on the PCI bus */
+/* is the PCI device folder dev bound to the kernel driver named drv (its "driver" link ends in /drv)? */
+static int pci_bound_to(const char *dev, const char *drv)
+{
+    char p[PATH_MAX], l[PATH_MAX];
+    const char *b;
+    ssize_t k;
+    snprintf(p, sizeof p, "%s/driver", dev);
+    if ((k = readlink(p, l, sizeof l - 1)) <= 0) return 0;
+    l[k] = 0;
+    b = strrchr(l, '/');
+    return !strcmp(b ? b + 1 : l, drv);
+}
+
+/* an NVIDIA (vendor 0x10de) display controller (class 0x03xxxx) on the PCI bus, bound to NVIDIA's own driver "nvidia"
+   (3.0 RTM final fixes, triage #38: a card on vfio-pci or nouveau cannot run NVIDIA's CUDA, so it does not count - as for
+   NVML, L63; the CUDA toolkit check uses the same rule) */
 static int cu_nvidia_gpu(void)
 {
     const char *root = test_on() && getenv("SRS_PCI_SYSFS") && *getenv("SRS_PCI_SYSFS") ? getenv("SRS_PCI_SYSFS") : "/sys/bus/pci/devices";
@@ -169,7 +184,9 @@ static int cu_nvidia_gpu(void)
         snprintf(p, sizeof p, "%s/%s/vendor", root, e->d_name);
         if (!rd_first(p, v, sizeof v) || strtoul(v, NULL, 16) != 0x10de) continue;
         snprintf(p, sizeof p, "%s/%s/class", root, e->d_name);
-        if (rd_first(p, c, sizeof c) && (strtoul(c, NULL, 16) >> 16) == 0x03) hit = 1;
+        if (!rd_first(p, c, sizeof c) || (strtoul(c, NULL, 16) >> 16) != 0x03) continue;
+        snprintf(p, sizeof p, "%s/%s", root, e->d_name);
+        if (pci_bound_to(p, "nvidia")) hit = 1;
     }
     closedir(d);
     return hit;
@@ -558,7 +575,11 @@ static int cuda_available(char *h, size_t n)
     const char *env = getenv("SRS_CUDA_LIB");
     int test_only = test_on() || gb_software_only(0), dirs = cu_test_lookup(), nv, ok;
     char f[PATH_MAX], refused[PATH_MAX] = "", mb[400];
-    if (r->tried || (env && *env) || (test_only && !dirs)) return rt_available_x(1, h, n);
+    int tried;
+    pthread_mutex_lock(&g_bind_mu);   /* (triage #50: read under the lock that rt_bind and cu_pick write it under) */
+    tried = r->tried;
+    pthread_mutex_unlock(&g_bind_mu);
+    if (tried || (env && *env) || (test_only && !dirs)) return rt_available_x(1, h, n);
     if ((nv = cu_nvidia_gpu()) && !dirs) return rt_available_x(1, h, n);
     pthread_mutex_lock(&g_bind_mu);
     ok = cu_pick(cu_rt, nv, f, sizeof f, refused, sizeof refused);
@@ -606,7 +627,14 @@ static int rt_open(rt_api *r, gb_ctx **cp, const gb_info *d, char *why, size_t w
     if (r->cuda) {
         if ((e = r->DeviceGet(&dev, d->index)) || (e = r->CtxCreate(&c->cuctx, 0, dev))) { snprintf(why, wn, "%s", err_text(r, e, eb, sizeof eb)); free(c); return -1; }
     } else if ((e = r->SetDevice(dev))) { snprintf(why, wn, "%s", err_text(r, e, eb, sizeof eb)); free(c); return -1; }
-    if ((e = r->EventCreate(&c->ev0, 0)) || (e = r->EventCreate(&c->ev1, 0))) { snprintf(why, wn, "%s", err_text(r, e, eb, sizeof eb)); free(c); return -1; }
+    if ((e = r->EventCreate(&c->ev0, 0)) || (e = r->EventCreate(&c->ev1, 0))) {
+        /* 3.0 RTM final fixes (p2-F23): the first event and the CUDA context go too - every retry used to leak a context */
+        snprintf(why, wn, "%s", err_text(r, e, eb, sizeof eb));
+        if (c->ev0) r->EventDestroy(c->ev0);
+        if (r->cuda && c->cuctx) r->CtxDestroy(c->cuctx);
+        free(c);
+        return -1;
+    }
     *cp = c;
     return 0;
 }
@@ -702,8 +730,13 @@ static int build_module(gb_ctx *c, int fp64)
         mod = NULL;
         snprintf(ptxerr, sizeof ptxerr, "%.150s", err_text(r, e, eb, sizeof eb));
         if (!r->have_rtc) {
-            snprintf(c->err, sizeof c->err, "the CUDA driver refused the built-in kernels (%.50s) and libnvrtc is not installed: "
-                     "see Options > NVIDIA CUDA toolkit", ptxerr);
+            /* 3.0 RTM final fixes (F3 M7): without an NVIDIA card the toolkit is not offered and NVIDIA's NVRTC never used,
+               so the advice is to update ZLUDA (or the CUDA library in use), not the toolkit window */
+            if (!cu_nvidia_gpu())
+                snprintf(c->err, sizeof c->err, "the CUDA driver refused the built-in kernels (%.50s): update %s (NVIDIA's compiler "
+                         "is used only with an NVIDIA card)", ptxerr, r->zluda ? "ZLUDA" : "the driver");
+            else snprintf(c->err, sizeof c->err, "the CUDA driver refused the built-in kernels (%.50s) and libnvrtc is not installed: "
+                          "see Options > NVIDIA CUDA toolkit", ptxerr);
             return GBP_UNSUPPORTED;
         }
         if (rtc_build(c, fp64, 0, 0, &mod, ptxerr)) goto out;   /* no hint in the text is for NVRTC (no __AMDGCN__), no option */

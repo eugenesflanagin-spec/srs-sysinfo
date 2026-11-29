@@ -50,6 +50,9 @@ printf 'Iface\tDestination\tGateway\nenp1s0\t00000000\t0101A8C0\n' > "$TMP/route
 : > "$TMP/noroute"
 mkdir -p "$TMP/pci/0000:01:00.0" "$TMP/nopci"
 echo 0x10de > "$TMP/pci/0000:01:00.0/vendor"; echo 0x030000 > "$TMP/pci/0000:01:00.0/class"
+ln -sfn ../../../bus/pci/drivers/nvidia "$TMP/pci/0000:01:00.0/driver"   # (3.0 RTM final fixes #38: bound to NVIDIA's driver)
+mkdir -p "$TMP/pci-vfio/0000:01:00.0"; cp "$TMP/pci/0000:01:00.0/vendor" "$TMP/pci/0000:01:00.0/class" "$TMP/pci-vfio/0000:01:00.0/"
+ln -sfn ../../../bus/pci/drivers/vfio-pci "$TMP/pci-vfio/0000:01:00.0/driver"
 osr() { printf 'NAME="%s"\nID=%s\nID_LIKE="%s"\nPRETTY_NAME="%s"\n' "$2" "$1" "$3" "$2" > "$TMP/os-release"; }
 osr arch "Arch Linux" ""
 
@@ -92,6 +95,9 @@ ctk SRS_CUDA_LIB=/nonexistent/libcuda.so SRS_PCI_SYSFS="$TMP/pci" -- cuda-toolki
 grep -q "NVIDIA graphics card: found" <<<"$OUT" && grep -q "libcuda): not installed" <<<"$OUT" && ok "NVIDIA card without a driver library: found / not installed" || bad "pci nvidia: $OUT"
 
 echo "== no NVIDIA graphics card: the toolkit is not offered (3.0: NVIDIA's NVRTC is never used there)"
+ctk SRS_PCI_SYSFS="$TMP/pci-vfio" -- cuda-toolkit --check
+grep -q "NVIDIA graphics card: none found (none that uses NVIDIA's driver)" <<<"$OUT" && grep -q "Install: not offered" <<<"$OUT" \
+    && ok "an NVIDIA card bound to vfio-pci (a virtual machine's): counts as none, not offered (the same rule as GPU Burnin's, RTM final fixes #38)" || bad "vfio: $OUT"
 ctk SRS_PCI_SYSFS="$TMP/nopci" -- cuda-toolkit --check
 grep -q "NVIDIA graphics card: none found" <<<"$OUT" && grep -q "Install: not offered: this PC has no NVIDIA graphics card. SRS uses NVIDIA's CUDA libraries" <<<"$OUT" \
     && ! grep -q "Install on \|install it later" <<<"$OUT" && ok "not offered, says why in plain words; no install command, no 'install later' hint" || bad "nopci: $OUT"
