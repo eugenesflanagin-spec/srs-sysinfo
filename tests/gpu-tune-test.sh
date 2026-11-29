@@ -29,6 +29,9 @@ BIN=$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")
 BD=${BURNERD_TEST_BIN:-}
 [ -n "$BD" ] && BD=$(cd "$(dirname "$BD")" && pwd)/$(basename "$BD")
 HERE=$(cd "$(dirname "$0")" && pwd)
+VER=$(sed -n 's/^#define SRS_VERSION "\([^"]*\)".*/\1/p' "$HERE/../srs.h")   # this tree's version (srs.h), so the test follows the release bump
+[ -n "$VER" ] || { echo "cannot read SRS_VERSION from $HERE/../srs.h"; exit 2; }
+VERRE=${VER//./\\.}   # the same for grep -E
 TMP=$(mktemp -d)
 chmod 700 "$TMP"
 DPID= XPID=
@@ -297,7 +300,7 @@ jsok "$TMP/s2b.json" 'd["service"]["state"] == "not-running"' "a plain file wher
 echo "== the service runs (srs-burnerd's test build on the made-up /sys)"
 if real; then
     T status >"$TMP/s3" 2>&1
-    grep -Eq "GPU Service +srs-burnerd 2\.99\.0 running \(changes locked: the agreement is not accepted, TEST BUILD\)" "$TMP/s3" && ok "version, changes locked (no agreement), test build" || bad "service line: $(grep 'GPU Service' "$TMP/s3" | head -1)"
+    grep -Eq "GPU Service +srs-burnerd $VERRE running \(changes locked: the agreement is not accepted, TEST BUILD\)" "$TMP/s3" && ok "version, changes locked (no agreement), test build" || bad "service line: $(grep 'GPU Service' "$TMP/s3" | head -1)"
     grep -Eq "Settings Back End +SRS's GPU service \(srs-burnerd\), AMD OverDrive, changes locked" "$TMP/s3" && ok "back end: SRS's GPU service" || bad "back end line"
     grep -Eq "Lowest Allowed Voltage Offset +-110 mV \(the GPU service's floor, its default\)" "$TMP/s3" && ok "the voltage floor from the service" || bad "floor line"
     grep -Eq "Deepest Suggested Voltage Offset +-110 mV" "$TMP/s3" && ok "the suggested floor from the service" || bad "suggested floor"
@@ -307,7 +310,7 @@ if real; then
     has "$TMP/s3" "--accept-agreement=1" "says how changes are unlocked"
     hasnt "$TMP/s3" "The GPU service is from SRS" "same SRS version: no version warning"
     T status --json >"$TMP/s3.json" 2>&1
-    jsok "$TMP/s3.json" 'd["service"]["state"] == "running" and d["service"]["version"] == "2.99.0" and d["service"]["protocol"] == "1.5" and d["service"]["mode"] == "read-only" and d["service"]["test_build"] is True and d["service"]["serves_this_card"] is True' "JSON: running, version, protocol, read-only"
+    jsok "$TMP/s3.json" 'd["service"]["state"] == "running" and d["service"]["version"] == "'"$VER"'" and d["service"]["protocol"] == "1.5" and d["service"]["mode"] == "read-only" and d["service"]["test_build"] is True and d["service"]["serves_this_card"] is True' "JSON: running, version, protocol, read-only"
     jsok "$TMP/s3.json" 'd["service"]["missing_capabilities"] == []' "JSON: every ability is there (the AMD tuning of phase 3, the reset watch and the session of phase 5)"
     jsok "$TMP/s3.json" 'd["how_it_was"] is None and d["session"] is None and d["last_return"] is None and d["reset_watch"]["listening"] is False and d["reset_watch"]["why_not"]' "JSON: no \"how it was\" yet, no session, no return; the test build without a feed of kernel events says its reset watch is off, and why"
     jsok "$TMP/s3.json" 'd["limits"] == {"voltage_floor_mv": -110, "voltage_floor_source": "default", "suggest_floor_mv": -110, "sclk_ceiling_mhz": 1000, "sclk_ceiling_source": "default", "sclk_suggested_cap_mhz": 500} and d["gpu"]["backend"] == "srs-burnerd-amd"' "JSON: the limits from the service"
@@ -336,7 +339,7 @@ T status --all --json >/dev/null 2>&1; T status >/dev/null 2>&1
 only_reads "SRS"
 fake otherver || exit 1
 T status >"$TMP/ov" 2>&1
-has "$TMP/ov" "The GPU service is from SRS 2.98.0; this window is SRS 2.99.0." "another SRS version: says so, with the restart command"
+has "$TMP/ov" "The GPU service is from SRS 2.98.0; this window is SRS $VER." "another SRS version: says so, with the restart command"
 fake nocard || exit 1
 T status --json >"$TMP/nc.json" 2>&1
 jsok "$TMP/nc.json" 'd["service"]["state"] == "running" and d["service"]["serves_this_card"] is False and "no controls for this card" in d["why_not"]' "a service with no card: said plainly"
@@ -460,9 +463,9 @@ for tun in "" glibc.malloc.mmap_threshold=65536; do
     [ $rc = 0 ] && ok "NVIDIA-only PC, service running${tun:+, $tun}: exit 0" || { bad "NVIDIA-only PC${tun:+, $tun}: exit $rc"; head -5 "$TMP/nvonly.err"; }
     jsok "$TMP/nvonly.json" 'd["gpu"]["vendor"] == "nvidia" and d["service"]["state"] == "running" and d["service"]["serves_this_card"] is True' "and the JSON is whole: the NVIDIA card, listed by the service"
     SRS_TEST_SYSFS_ROOT=$NV env ${tun:+GLIBC_TUNABLES=$tun} "$BIN" gpu-tune status >"$TMP/nvonly.txt" 2>&1; rc=$?
-    [ $rc = 0 ] && grep -Eq "GPU Service +srs-burnerd 2\.99\.0 running" "$TMP/nvonly.txt" && ok "the text form too" || bad "NVIDIA-only text: exit $rc"
+    [ $rc = 0 ] && grep -Eq "GPU Service +srs-burnerd $VERRE running" "$TMP/nvonly.txt" && ok "the text form too" || bad "NVIDIA-only text: exit $rc"
     SRS_TEST_SYSFS_ROOT=$NV env ${tun:+GLIBC_TUNABLES=$tun} "$BIN" '-save=[gpu-tuning]=STDOUT' --no-redact >"$TMP/nvonly.item" 2>&1; rc=$?
-    [ $rc = 0 ] && grep -q "srs-burnerd 2.99.0 running" "$TMP/nvonly.item" && ok "the [gpu-tuning] item too" || bad "NVIDIA-only item: exit $rc"
+    [ $rc = 0 ] && grep -qF "srs-burnerd $VER running" "$TMP/nvonly.item" && ok "the [gpu-tuning] item too" || bad "NVIDIA-only item: exit $rc"
 done
 # 3.0: hostile NVIDIA answers (the "nvidia" block and the curve): the reader keeps every number and text inside its fields
 fake nvhostile || exit 1
@@ -490,7 +493,7 @@ fake hostile || exit 1
 T status --json >"$TMP/h.json" 2>&1; rc=$?
 [ $rc = 0 ] && ok "a service with quotes, backslashes, control characters and non-UTF-8 bytes in its words: exit 0" || bad "hostile service: exit $rc"
 jstrict "$TMP/h.json" 'd["service"]["mode"] == "a\"b\\c d�e�"' && ok "the mode word is escaped (the tab was already made a space), bad bytes become U+FFFD" || { bad "hostile mode word"; cat "$TMP/jstrict.err"; head -c 600 "$TMP/h.json"; echo; }
-jstrict "$TMP/h.json" 'd["service"]["version"] == "2.99.0x�"' && ok "a letter cut in the middle becomes U+FFFD" || { bad "cut letter"; cat "$TMP/jstrict.err"; }
+jstrict "$TMP/h.json" 'd["service"]["version"] == "'"$VER"'x�"' && ok "a letter cut in the middle becomes U+FFFD" || { bad "cut letter"; cat "$TMP/jstrict.err"; }
 T status --all --json >"$TMP/h2.json" 2>&1
 jstrict "$TMP/h2.json" 'len(d) == 5' && ok "--all --json is valid too" || { bad "hostile --all"; cat "$TMP/jstrict.err"; }
 only_reads "SRS (hostile service)"
@@ -515,7 +518,7 @@ if [ -n "$GUI" ] && [ -x "$GUI" ] && command -v Xvfb >/dev/null; then
     case "${DBUS_SESSION_BUS_ADDRESS:-}" in *"$TMP"*|*nonexistent*|*/srs-bus-rt.*|unix:path=/tmp/dbus-*|unix:abstract=*) ok "the session bus is a private one" ;; *) echo "  note  bus address: ${DBUS_SESSION_BUS_ADDRESS:-unset}" ;; esac
     mkdir -p "$XDG_CONFIG_HOME/srs"
     lact_on; lact_cfg "current_profile: '123'"
-    if real; then svc_words="srs-burnerd 2.99.0 running (changes locked: the agreement is not accepted, TEST BUILD)"; else fake amd || exit 1; svc_words="srs-burnerd 2.99.0 running (read-only)"; fi
+    if real; then svc_words="srs-burnerd $VER running (changes locked: the agreement is not accepted, TEST BUILD)"; else fake amd || exit 1; svc_words="srs-burnerd $VER running (read-only)"; fi
     # its own free display (-displayfd; 3.0 triple check: no longer a random fixed number that could be taken)
     Xvfb -displayfd 3 -screen 0 1500x1100x24 -nolisten tcp 3>"$TMP/xvfb.fd" >"$TMP/xvfb.log" 2>&1 & XPID=$!
     for i in $(seq 1 100); do [ -s "$TMP/xvfb.fd" ] && break; kill -0 "$XPID" 2>/dev/null || break; sleep 0.1; done
