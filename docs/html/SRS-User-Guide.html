@@ -438,10 +438,12 @@ installs on any distribution that has Flatpak, but the sandbox hides
 parts of the PC, so <strong>SRS shows less than the package for your
 distribution or the AppImage</strong>. Pick it when you want a sandboxed
 install, not when you want everything.</p>
-<p>From 3.0.0 on, releases have
-<code>srs-sysinfo-&lt;version&gt;-x86_64.flatpak</code> (2.7.0 has none,
-and there was no 2.7.1; put the release's version in place of
-<code>&lt;version&gt;</code>):</p>
+<p>From 3.0.0 on, the release workflow is set up to add
+<code>srs-sysinfo-&lt;version&gt;-x86_64.flatpak</code> to each release,
+but that part has not run on GitHub yet: if a release has no
+<code>.flatpak</code> file, it did not work that time. 2.7.0 has none,
+and there was no 2.7.1. With the file (put the release's version in
+place of <code>&lt;version&gt;</code>):</p>
 <pre><code>flatpak install --user ./srs-sysinfo-&lt;version&gt;-x86_64.flatpak
 flatpak run io.github.eugenesflanagin_spec.srs_sysinfo
 flatpak run --command=sysreport-search io.github.eugenesflanagin_spec.srs_sysinfo --version</code></pre>
@@ -2898,11 +2900,14 @@ first. A command whose program cannot be found asks "Add this command
 anyway?".</li>
 <li><strong>Remove</strong> - the button's name says what it does for
 the selected entry: <strong>Remove</strong> for your own entry (it moves
-to <code>~/.config/autostart/.srs-trash</code>, from where
-<strong>Restore Removed...</strong> brings it back); <strong>Disable for
-Me</strong> for a system entry (a per-user copy turns it off for you
-only); <strong>Disable</strong> for a systemd user service or a
-script.</li>
+to <code>~/.local/share/srs/autostart-removed</code>, from where
+<strong>Restore Removed...</strong> brings it back; 3.0: outside the
+autostart folder, so no security scanner takes it for an autostart
+entry. Entries removed with SRS 2.7 or older, in
+<code>~/.config/autostart/.srs-trash</code>, are moved there by
+themselves); <strong>Disable for Me</strong> for a system entry (a
+per-user copy turns it off for you only); <strong>Disable</strong> for a
+systemd user service or a script.</li>
 <li><strong>Properties...</strong> (or double-click) - name, command,
 delay and <strong>Start at login</strong>. System entries are changed
 through your own copy.</li>
@@ -2917,10 +2922,10 @@ such copies exist, a bar says how many.</li>
 <li><strong>Restore Default</strong> (asks first; Undo takes it back) -
 puts the selected entry back the way it was shipped: a system entry
 loses your per-user copy (SRS's or your own), your own entry gets its
-original back (its <code>.srs-bak</code>, or the old Startup manager's
-saved original), and a systemd user service is set the way its vendor
-preset says (<code>systemctl --user preset</code>). Greyed when the
-entry has no other default.</li>
+original back (its <code>.srs-bak</code> copy, or the old Startup
+manager's saved original), and a systemd user service is set the way its
+vendor preset says (<code>systemctl --user preset</code>). Greyed when
+the entry has no other default.</li>
 <li><strong>Open File Location</strong> (folder icon) and <strong>Copy
 Command</strong> (copy icon), the refresh button, and <strong>Run New
 Task...</strong> (<a href="#user-guide--6147-run-new-task">6.14.7</a>).</li>
@@ -2939,8 +2944,13 @@ changed through a per-user copy marked <code>X-SRS-Override=true</code>
 (turning it back on deletes that copy if it changes nothing else); every
 file is written in full to a temporary file first and then put in place,
 keeping comments and translations; the first change to a file you
-already had keeps the original as
-<code>&lt;name&gt;.desktop.srs-bak</code>; systemd user services use
+already had keeps the original once, as
+<code>&lt;name&gt;.desktop.srs-bak</code> in
+<code>~/.local/share/srs/autostart-originals</code> (3.0; up to 2.7 it
+was kept beside the entry in <code>~/.config/autostart</code>, and SRS
+moves it the first time Startup Apps lists or changes the entries -
+plain files only, never one whose name is already there, nothing
+followed through a symbolic link); systemd user services use
 <code>systemctl --user enable</code> / <code>disable</code> (from the
 next login); Plasma scripts move to <code>env/disabled</code> (never
 deleted). After every action the list is read again and a bar says what
@@ -5206,18 +5216,29 @@ lowest stable voltage one step at a time - can run
 <code>sysreport-search gpu-burn --yes --json</code>: the result then
 comes as one line of JSON (a plain-text format programs can read), and
 the exit code says exactly what happened (0 PASS, 10 stopped, 11 wrong
-results, 12 could not start, 13 ended early - with the VRAM pattern load
-also a run too short to read all of the filled memory back - 14 a GPU
-reset, 15 the temperature limit or a temperature sensor that stopped
-answering). Add <strong><code>--watch-kernel</code></strong> and SRS
-also watches the kernel log (the system's own diary) while the test runs
-and for 5 seconds after it. That matters because a GPU that is pushed
-too far often does not fail <em>inside</em> the test: the driver notices
-that the GPU stopped answering, restarts it (a <em>GPU reset</em>), and
-the program that crashes is the desktop, while the test's own numbers
-look fine. With the watch on, such a reset fails the run. (A line
-<em>Failed to initialize parser</em> is only listed: it is a program
-still using what an earlier reset took away, not a reset of this run.)
+results, 12 could not start, 13 ended early or no verdict - with the
+VRAM pattern load also a run too short to read all of the filled memory
+back; with the matrix load also a run whose set-up (opening the GPU,
+sizing the work) took more than half of its time, so less than half of
+it was real load (3.0); a run that would have passed while the
+kernel-log watch lost lines (below) - 14 a GPU reset, 15 the temperature
+limit or a temperature sensor that stopped answering). Add
+<strong><code>--watch-kernel</code></strong> and SRS also watches the
+kernel log (the system's own diary) while the test runs and for 5
+seconds after it. That matters because a GPU that is pushed too far
+often does not fail <em>inside</em> the test: the driver notices that
+the GPU stopped answering, restarts it (a <em>GPU reset</em>), and the
+program that crashes is the desktop, while the test's own numbers look
+fine. With the watch on, such a reset fails the run. (A line <em>Failed
+to initialize parser</em> is only listed: it is a program still using
+what an earlier reset took away, not a reset of this run.) With
+<strong>All GPUs</strong> a reset of any of the run's GPUs fails it. If
+the kernel wrote faster than SRS could read (the log <em>overran</em>),
+SRS says how many lines it lost - a reset among them would not have been
+seen - and a run that would have passed then has <strong>no
+verdict</strong> (exit 13; <em>kernel log lines were lost - a GPU fault
+could have been missed</em>), never a PASS (3.0). SRS masks the PC's
+name and anything that looks like a UUID in the kernel lines it keeps.
 If the kernel log cannot be read on your system, SRS says so instead of
 pretending that nothing happened (the JSON then has
 <code>"kernel_watch":"unreadable"</code> and the exit code is the test's
@@ -6933,7 +6954,14 @@ are seen through the GPU service's reset watch and the test's own
 checks. A line <em>Failed to initialize parser</em> in the kernel log is
 shown but does not fail a step, a pause or the quiet wait: after a real
 GPU reset, a program you left open keeps writing it until you close it,
-and that is no new reset.</p>
+and that is no new reset. A reset or ring timeout that the kernel logs
+while a value is being set counts for that value's step. When SRS's
+reader lost lines of the kernel log during a step (the log overran it),
+or GPU Burnin's own watch did, the step gets no verdict: a reset may
+have been among them. A step whose GPU Burnin set-up took more than half
+of its time (opening the GPU, sizing the work) gets no verdict either -
+too little real load (<em>load-too-short</em>): make the steps
+longer.</p>
 <p><em>Another program changes the card during the search.</em> After
 each step SRS checks that the card's <strong>other</strong> values (the
 ones the search does not change) still read what they read at the start.
@@ -6945,10 +6973,16 @@ other program's value to the card too. The search's tuning session puts
 every start value back instead.</p>
 <p><em>After a failure.</em> Nothing is written until both reset watches
 were quiet for 15 s (SRS waits at most 5 minutes; the GPU service never
-writes inside its own 15 s quiet wait). Then the card goes back to the
-<strong>last value that passed</strong>; the <strong>suggestion</strong>
-is that value plus the <strong>20 mV</strong> margin (toward factory),
-never deeper than <strong>−110 mV</strong> and never above 0 mV; the
+writes inside its own 15 s quiet wait). When they are still not quiet
+after 5 minutes - the card keeps resetting or timing out - SRS writes
+nothing more: no step back and no final check (the result says the final
+check was not run), <strong>the suggestion is withdrawn</strong> (SRS
+cannot tell whether that value is stable; nothing is suggested, also
+when no final check was asked for), and the tuning session puts the
+start values back. Otherwise the card goes back to the <strong>last
+value that passed</strong>; the <strong>suggestion</strong> is that
+value plus the <strong>20 mV</strong> margin (toward factory), never
+deeper than <strong>−110 mV</strong> and never above 0 mV; the
 <strong>final check</strong> runs the suggestion for 10 minutes of load
 in 60 s load / 15 s pause cycles (the moment a card goes from load to
 idle is a known moment for hangs). Only after the final check passed
@@ -9231,20 +9265,20 @@ program</em>, <em>drop-in</em>, <em>EDC</em>, <em>factory power
 limit</em>, <em>fan curve</em>, <em>fan rules</em>, <em>fan-staged</em>,
 <em>final check</em>, <em>Find best VRAM speed</em>, <em>floor</em>,
 <em>full-speed temperature</em>, <em>hotspot temperature</em>, <em>how
-it was</em>, <em>LACT fingerprint</em>, <em>LACT gate</em>, <em>launch
-options</em>, <em>limited by</em>, <em>limits file</em>, <em>live
-strip</em>, <em>marker</em>, <em>memory clock</em>, <em>memory clock
-offset</em>, <em>memory error counters</em>,
-<em>memory-counters-unclear</em>, <em>minimum gain</em>, <em>no
-verdict</em>, <em>NVAPI</em>, <em>NVML</em>, <em>partial
-suggestion</em>, <em>pause at the suggested cap</em>, <em>P-state
-0</em>, <em>probe copies</em>, <em>profile</em>, <em>quiet wait</em>,
-<em>rated limit</em>, <em>read-back</em>, <em>reset watch</em>, <em>run
-record / result record</em>, <em>safety margin</em>, <em>sample
-set</em>, <em>Save for LACT</em>, <em>search</em>, <em>speed drop</em>,
-<em>srs-burnerd</em>, <em>staged change</em>, <em>start values</em>,
-<em>start-up profile</em>, <em>step</em>, <em>step that never
-finished</em>, <em>suggested cap</em>, <em>suggested floor</em>,
+it was</em>, <em>kernel-log-gap</em>, <em>LACT fingerprint</em>,
+<em>LACT gate</em>, <em>launch options</em>, <em>limited by</em>,
+<em>limits file</em>, <em>live strip</em>, <em>load-too-short</em>,
+<em>marker</em>, <em>memory clock</em>, <em>memory clock offset</em>,
+<em>memory error counters</em>, <em>memory-counters-unclear</em>,
+<em>minimum gain</em>, <em>no verdict</em>, <em>NVAPI</em>,
+<em>NVML</em>, <em>partial suggestion</em>, <em>pause at the suggested
+cap</em>, <em>P-state 0</em>, <em>probe copies</em>, <em>profile</em>,
+<em>quiet wait</em>, <em>rated limit</em>, <em>read-back</em>, <em>reset
+watch</em>, <em>run record / result record</em>, <em>safety margin</em>,
+<em>sample set</em>, <em>Save for LACT</em>, <em>search</em>, <em>speed
+drop</em>, <em>srs-burnerd</em>, <em>staged change</em>, <em>start
+values</em>, <em>start-up profile</em>, <em>step</em>, <em>step that
+never finished</em>, <em>suggested cap</em>, <em>suggested floor</em>,
 <em>tier</em>, <em>tuning session</em>, <em>typed confirmation</em>,
 <em>unclean shutdown</em>, <em>untested (NVIDIA)</em>, <em>voltage /
 clock curve</em>, <em>VRAM pattern</em>, <em>vram-incomplete</em>,
@@ -10169,15 +10203,24 @@ Removed...</strong> lists these and brings them back as copies; nothing
 there is deleted.</td>
 </tr>
 <tr>
-<td><code>~/.config/autostart/.srs-trash/</code></td>
-<td>Entries removed in <strong>Startup Apps</strong> (2.5, <a
+<td><code>~/.local/share/srs/autostart-removed/</code></td>
+<td>Entries removed in <strong>Startup Apps</strong> (<a
 href="#user-guide--6144-startup-apps">6.14.4</a>); <strong>Restore
-Removed...</strong> brings them back.</td>
+Removed...</strong> brings them back. Up to 2.7 they were in
+<code>~/.config/autostart/.srs-trash/</code>; SRS 3.0 moves them here
+the first time Startup Apps lists or changes them, and removes the old
+folder when it is empty.</td>
 </tr>
 <tr>
-<td><code>~/.config/autostart/&lt;name&gt;.desktop.srs-bak</code></td>
+<td><code>~/.local/share/srs/autostart-originals/&lt;name&gt;.desktop.srs-bak</code></td>
 <td>The original of an autostart file of yours, kept once the first time
-Startup Apps changed it.</td>
+Startup Apps changed it; <strong>Restore Default</strong> puts it back
+(<a href="#user-guide--6144-startup-apps">6.14.4</a>). Up to 2.7 it was
+<code>~/.config/autostart/&lt;name&gt;.desktop.srs-bak</code>; SRS 3.0
+moves it here the first time Startup Apps lists or changes the entries
+(a copy that cannot be moved - its name is already taken here, or the
+autostart folder is a symbolic link - stays there and is still
+used).</td>
 </tr>
 <tr>
 <td><code>~/.config/irremote/remotes.json</code>,
@@ -24188,8 +24231,8 @@ StaticHostname, PrettyHostname, Chassis (desktop, laptop, vm...),
 Deployment and Location, when set.</p>
 <p><strong>Healthy / typical values.</strong> On the author's PC:
 NetBIOS Name MYPC, no DNS domain, Full DNS Name MYPC, user
-<code>user</code>, legacy name <code>MYPC\user</code>, User ID 1000,
-Chassis desktop.</p>
+<code>alex</code> (the login name; an example here), legacy name
+<code>MYPC\alex</code>, User ID 1000, Chassis desktop.</p>
 <p><strong>Unusual values and what they suggest.</strong>
 <code>/etc/hostname</code> different from DNS Host Name: the name was
 changed without a reboot, or something (DHCP, a VM tool) set a temporary
@@ -26176,7 +26219,8 @@ columns.</li>
 masked".</li>
 </ul>
 <p><strong>Healthy / typical values.</strong> You should see
-<code>HOME=/home/user</code>, <code>LANG=en_US.UTF-8</code>,
+<code>HOME=/home/alex</code> (your own login name),
+<code>LANG=en_US.UTF-8</code>,
 <code>PATH=/usr/local/bin:/usr/bin...</code>,
 <code>XDG_CURRENT_DESKTOP=KDE</code>,
 <code>XDG_SESSION_TYPE=wayland</code>. The author's PC also has tuning
@@ -26368,8 +26412,8 @@ system search lists.</li>
 </ul>
 <p><strong>Healthy / typical values.</strong> Author's PC: every path
 ticked; RUNTIME is <code>/run/user/1000</code>. DOCUMENTS, DOWNLOAD,
-MUSIC, PICTURES and VIDEOS all point to <code>/home/user/</code>, and
-there is an extra PROJECTS folder.</p>
+MUSIC, PICTURES and VIDEOS all point to <code>/home/alex/</code> (your
+home folder), and there is an extra PROJECTS folder.</p>
 <p><strong>Unusual values and what they suggest.</strong> An empty box
 next to a user folder: <code>user-dirs.dirs</code> points to a folder
 that was deleted or renamed. Apps may save into your home folder
@@ -27435,9 +27479,10 @@ it: <code>sddm</code>, <code>sshd</code>, <code>login</code>,
 <code>krdp</code> user service. Active ones are shown in orange so you
 notice them.</li>
 </ul>
-<p><strong>Healthy / typical values.</strong> Author's PC: session 1
-<code>user wayland user active no - sddm-autologin tty3</code>, session
-2 <code>user unspecified manager active no - systemd-user</code>.
+<p><strong>Healthy / typical values.</strong> Author's PC (login name
+shown as <code>alex</code>): session 1
+<code>alex wayland user active no - sddm-autologin tty3</code>, session
+2 <code>alex unspecified manager active no - systemd-user</code>.
 <code>sshd.service active / enabled</code>; all others
 <code>inactive / not-found</code>.</p>
 <p><strong>Unusual values and what they suggest.</strong> A session with
@@ -28222,8 +28267,9 @@ ageing), <code>ENCRYPT_METHOD</code> (password hash type),
 <li>Note: <code>/etc/shadow</code> (the password hashes) is never
 read.</li>
 </ul>
-<p><strong>Healthy / typical values.</strong> Author's PC:
-<code>user 1000 1000 ... /home/user /bin/fish</code>, one test account,
+<p><strong>Healthy / typical values.</strong> Author's PC (login name
+shown as <code>alex</code>):
+<code>alex 1000 1000 ... /home/alex /bin/fish</code>, one test account,
 and 215 system accounts (<code>root</code>, <code>daemon</code>,
 <code>systemd-*</code>, <code>polkitd</code>, <code>sddm</code>...).
 Policy: <code>UID_MIN 1000</code>, <code>ENCRYPT_METHOD YESCRYPT</code>,
@@ -43199,15 +43245,18 @@ changes <strong>only the voltage offset</strong> - never the power
 limit, the clocks or the fans.</p>
 <p>A step <strong>fails</strong> on: wrong results (GPU Burnin exit 11,
 or errors counted with exit 0); the GPU stopped answering, device lost
-or a runtime error (exit 13; for the VRAM search an exit 13 with
-<code>"end":"incomplete"</code> is <code>vram-incomplete</code>, no
-verdict); a GPU reset or ring timeout in the kernel log seen by GPU
-Burnin (exit 14) or by the search's own reader of <code>/dev/kmsg</code>
-(it counts each card's lines without a cap, so a flood of another card's
-lines cannot hide this card's); a reset of <strong>this</strong> card
-reported by the service's reset watch, or a lost kernel event (polled
-every 2 s; which card a reset was about comes from
-<code>gpu_reset_events</code>; on a PC with <strong>one</strong>
+or a runtime error (exit 13; an exit 13 with
+<code>"end":"incomplete"</code> is no verdict instead:
+<code>kernel-log-gap</code> when GPU Burnin's own kernel-log watch lost
+lines, <code>vram-incomplete</code> for the VRAM search, else
+<code>load-too-short</code> - the compute load's set-up took more than
+half of the step); a GPU reset or ring timeout in the kernel log seen by
+GPU Burnin (exit 14) or by the search's own reader of
+<code>/dev/kmsg</code> (it counts each card's lines without a cap, so a
+flood of another card's lines cannot hide this card's); a reset of
+<strong>this</strong> card reported by the service's reset watch, or a
+lost kernel event (polled every 2 s; which card a reset was about comes
+from <code>gpu_reset_events</code>; on a PC with <strong>one</strong>
 graphics card, a reset SRS cannot pin on a card counts as this card's);
 no result within the planned seconds + 35 s (a hang: the test is ended);
 a test that does not end even after SIGKILL (<code>stuck</code>: stuck
@@ -43228,7 +43277,11 @@ PC with two or more graphics cards (no answer from
 full, or it gave back fewer events than it had counted:
 <code>unknown-card-reset</code>), the service restarting (its
 <code>start_id</code> changed, or its reset or event count went down:
-<code>service-restarted</code>) or no longer answering the connection
+<code>service-restarted</code>), the search's own kernel-log reader
+missing lines (the log overran it, or it could not be read:
+<code>kernel-log-gap</code>; also when GPU Burnin's own watch lost
+lines), GPU Burnin's set-up taking more than half of the step
+(<code>load-too-short</code>), or no longer answering the connection
 (<code>service-gone</code>: noticed within about 15 s, then the step
 test gets up to 15 s to end, so the search ends within about 30 s; it
 tries the session's end once more, and if the service still does not
@@ -43275,28 +43328,38 @@ descriptor left, not "the folder is gone"): no verdict
 (<code>card-unreadable</code>). A file of the search that cannot be
 written during the search (the marker before a step, the event log, the
 run record) ends it without a verdict (<code>files-unwritable</code>)
-and nothing is suggested, not even a partial suggestion. The
-<strong>final check</strong> ends the suggestion's chances the same way
-a step would: a failure (or a test stuck after SIGKILL) withdraws it; a
-reset SRS cannot pin on this card (<code>unknown-card-reset</code>) or a
-restart of the service (<code>service-restarted</code>) during a load or
-a pause withdraws it too (no result record, exit 1, said plainly); only
-another card's reset (<code>other-card-reset</code>) keeps it, as "not
-checked". A value the service refuses because of a limit
+and nothing is suggested, not even a partial suggestion. The marker
+counts as written only when its folder was synced to the disk too (a
+hard reset right after could lose it otherwise). The <strong>final
+check</strong> ends the suggestion's chances the same way a step would:
+a failure (or a test stuck after SIGKILL) withdraws it; a reset SRS
+cannot pin on this card (<code>unknown-card-reset</code>) or a restart
+of the service (<code>service-restarted</code>) during a load or a pause
+withdraws it too (no result record, exit 1, said plainly); only another
+card's reset (<code>other-card-reset</code>) keeps it, as "not checked".
+A value the service refuses because of a limit
 (<code>below-floor</code>, <code>out-of-range</code>,
 <code>above-ceiling</code>) ends the search like its last value.
 <code>/dev/kmsg</code> is readable by a normal user only with
 <code>kernel.dmesg_restrict = 0</code>; otherwise the search says so at
 the start.</p>
 <p>After the first failure nothing is written until both reset watches
-were quiet for 15 s; the card steps back to the last value that passed;
-the suggestion (that value + the margin, never deeper than the suggested
-floor −110 mV, never above 0 mV) gets the final check; then the session
-ends with <code>restore start</code>: the card ends on the values it had
-when the search began (if the service answers that the return is pending
-- a reset a moment ago, or it has just started - the search waits for
-its outcome). <strong>Stop</strong> does not wait for quiet itself: the
-step is ended at once, there is no step back and no final check, and the
+were quiet for 15 s (SRS waits at most 5 minutes; when they are still
+not quiet then - a reset or ring timeout again and again - it writes
+nothing more: no step back and no final check, the final check reads
+"not run (the reset watches were not quiet after the failure) - the
+suggestion is withdrawn", <strong>the suggestion is withdrawn</strong>
+(no result record, exit 1 - also with <code>--final-check 0</code>; 3.0
+RTM final fixes: it was kept, not checked), and the session's
+<code>restore start</code> puts the start values back); the card steps
+back to the last value that passed; the suggestion (that value + the
+margin, never deeper than the suggested floor −110 mV, never above 0 mV)
+gets the final check; then the session ends with
+<code>restore start</code>: the card ends on the values it had when the
+search began (if the service answers that the return is pending - a
+reset a moment ago, or it has just started - the search waits for its
+outcome). <strong>Stop</strong> does not wait for quiet itself: the step
+is ended at once, there is no step back and no final check, and the
 session's <code>restore start</code> puts the start values back (the
 service waits its own 15 s of quiet first after a reset). Before every
 step a marker is written to disk (<code>fsync</code>); it is removed
@@ -43404,7 +43467,19 @@ made; it also works while a search runs)</td>
 <tr>
 <td><code>--yes</code></td>
 <td>No last question (the warning is still printed); without a terminal
-it is required</td>
+it is required. Without <code>--events</code> the plan is shown first,
+and the search that runs is the plan that was shown: the same card (also
+without <code>--pci</code>) and the same values - when the card or its
+values changed meanwhile (another card picked, another program changed
+this one), it does not start (exit 2, nothing changed)</td>
+</tr>
+<tr>
+<td><code>--run-id NAME</code></td>
+<td>The run's name (letters, digits, <code>-</code>; the window names
+its runs). A name used before - its run record, event log, messages or
+result is still there - is refused (exit 2, nothing changed), so an
+older checked result can never sit beside a newer run of the same
+name</td>
 </tr>
 <tr>
 <td><code>--events</code></td>
@@ -43464,13 +43539,14 @@ has no <code>returned</code>: it changed nothing).
 compute-errors, kernel-reset, service-reset, no-answer, device-lost,
 runtime-error, timeout, crash, card-gone, temperature-limit, stopped,
 not-started, setup-error, session-ended, refused, apply-failed,
-other-card-reset, unknown-card-reset, service-restarted, service-gone,
-stuck, session-unconfirmed, card-unreadable, files-unwritable; for the
-overclock and the efficiency search also speed-drop, no-speed, no-power,
-power-implausible; for the VRAM search also vram-errors, memory-errors,
-bandwidth-flat, bandwidth-fell, no-bandwidth, probe-changed,
-vram-incomplete, memory-counters-unclear (its <code>step_result</code>
-lines carry <code>bandwidth_gbs</code>, <code>probe_mb</code> and
+other-card-reset, unknown-card-reset, service-restarted, kernel-log-gap,
+service-gone, stuck, session-unconfirmed, card-unreadable,
+files-unwritable, load-too-short; for the overclock and the efficiency
+search also speed-drop, no-speed, no-power, power-implausible; for the
+VRAM search also vram-errors, memory-errors, bandwidth-flat,
+bandwidth-fell, no-bandwidth, probe-changed, vram-incomplete,
+memory-counters-unclear (its <code>step_result</code> lines carry
+<code>bandwidth_gbs</code>, <code>probe_mb</code> and
 <code>probe_reps</code>, its <code>sample</code> lines
 <code>bandwidth_gbs</code>).</p>
 <p>A search is confirmed back on its start values when the session's
@@ -44925,6 +45001,12 @@ bad option or value, or two actions at once.</p>
 <hr />
 <h2 id="cli-reference--load-and-benchmark-commands-make-the-cpu-busy">Load and
 benchmark commands (make the CPU busy)</h2>
+<p><strong>Numbers in options</strong> (<code>--seconds</code>,
+<code>--limit</code>, <code>--cool</code>, sizes; 3.0): the whole value
+must be one number. Text such as <code>nan</code>, <code>inf</code> or
+<code>10x</code> is refused like a number out of range (exit 2); before
+3.0 <code>--limit nan</code> was taken and switched the temperature stop
+off, and <code>--seconds nan</code> never ended.</p>
 <p><code>burn</code> starts at once: it is the burn-in itself, and you
 choose its threads, time and temperature limit on the command line.
 <strong>Every benchmark asks first</strong> - <code>bench</code>,
@@ -45054,7 +45136,8 @@ accept that risk (the window asks the same once, Yes / No)</td>
 </tr>
 <tr>
 <td><code>--cool S</code></td>
-<td>Rest between cycles, seconds</td>
+<td>Rest between cycles, seconds (0 or more; a negative value exits 2,
+3.0)</td>
 <td>0</td>
 </tr>
 <tr>
@@ -45731,9 +45814,10 @@ line</td>
 <p>With <code>--device all</code>, a card that cannot start is marked in
 the table and a <code>note -</code> line says how many; the exit code
 comes from the cards that ran (all of them failing to start = 1, ended
-early). Exit code 0 = PASS, 1 = FAIL (errors found), stopped, or ended
-early by a safety rule, 2 = not started (bad option, not confirmed, back
-end not installed, no device, Stress &amp; Burnin running).</p>
+early). Exit code 0 = PASS, 1 = FAIL (errors found), stopped, ended
+early by a safety rule, or no verdict (see exit 13 below), 2 = not
+started (bad option, not confirmed, back end not installed, no device,
+Stress &amp; Burnin running).</p>
 <p><strong>The VRAM pattern load (<code>--load vram</code>,
 3.0).</strong> Most of the free video memory is filled with changing
 patterns (an address hash, its inverse, a checkerboard, a walking one)
@@ -45846,7 +45930,16 @@ be opened</td>
 the GPU runtime reported an error. With <code>--load vram</code> also:
 the run was too short to read every part of the fill back and do the
 closing check (<code>"end":"incomplete"</code>, no verdict), or its
-bandwidth probe could not be prepared</td>
+bandwidth probe could not be prepared. <strong>No verdict</strong> (3.0
+RTM final fixes, <code>"end":"incomplete"</code>) for a run whose own
+numbers passed when: the compute load's set-up (opening the GPU, sizing
+the work) took more than half of <code>--seconds</code>, so less than
+half was sustained load ("the set-up ... took most of the run: only N s
+of the M s were sustained load, under half - run it longer"; not on a
+software renderer); or, with <code>--watch-kernel</code>, the watch lost
+kernel-log lines ("kernel log lines were lost - a GPU fault could have
+been missed (N lines)"). Wrong results (11) and a reset (14) still
+win</td>
 <td><code>ended-early</code></td>
 </tr>
 <tr>
@@ -45893,7 +45986,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--c
 <span id="cli-reference--cb57-9"><a href="#cli-reference--cb57-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_watch&quot;</span><span class="fu">:</span><span class="st">&quot;on&quot;</span><span class="fu">,</span></span>
 <span id="cli-reference--cb57-10"><a href="#cli-reference--cb57-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.1</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;ring-timeout&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;gfx_0.0.0&quot;</span><span class="fu">,</span><span class="dt">&quot;process&quot;</span><span class="fu">:</span><span class="st">&quot;kwin_wayland&quot;</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">,</span></span>
 <span id="cli-reference--cb57-11"><a href="#cli-reference--cb57-11" aria-hidden="true" tabindex="-1"></a>                  <span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.9</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;gpu-reset&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;MODE1&quot;</span><span class="fu">,</span><span class="dt">&quot;vram_lost&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cli-reference--cb57-12"><a href="#cli-reference--cb57-12" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events_other_cards&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_other&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">}</span></span></code></pre></div>
+<span id="cli-reference--cb57-12"><a href="#cli-reference--cb57-12" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events_other_cards&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_records_lost&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_other&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">}</span></span></code></pre></div>
 <table>
 <thead>
 <tr>
@@ -45917,9 +46010,11 @@ after a clean PASS</td>
 <code>stopped</code>, <code>compute-errors</code>,
 <code>not-started</code>, <code>temperature-limit</code>,
 <code>no-answer</code>, <code>device-lost</code>,
-<code>runtime-error</code>, <code>incomplete</code> (3.0,
-<code>--load vram</code>: too short to read every part back; no
-verdict)</td>
+<code>runtime-error</code>, <code>incomplete</code> (no verdict: 3.0,
+<code>--load vram</code>: too short to read every part back; 3.0 RTM
+final fixes: the compute load's set-up took more than half of the run,
+or <code>--watch-kernel</code> lost kernel-log lines -
+<code>reason</code> says which)</td>
 </tr>
 <tr>
 <td><code>backend</code>, <code>device</code>, <code>pci</code></td>
@@ -45983,8 +46078,9 @@ only for exit 0</td>
 <tr>
 <td><code>kernel_events</code></td>
 <td>With <code>--watch-kernel</code>: what the kernel log said about
-<strong>this</strong> card during the run. <code>kind</code> is
-<code>ring-timeout</code>, <code>gpu-reset</code>,
+<strong>this</strong> card during the run (with
+<code>--device all</code>: about any of the run's GPUs).
+<code>kind</code> is <code>ring-timeout</code>, <code>gpu-reset</code>,
 <code>gpu-reset-done</code>, <code>device-lost</code>,
 <code>parser-error</code>, <code>nvidia-xid</code> or
 <code>gpu-hang</code>; <code>t_s</code> = seconds after the watch began;
@@ -45994,6 +46090,21 @@ only for exit 0</td>
 <td><code>kernel_events_other_cards</code></td>
 <td>How many kernel-log lines were about another graphics card (each
 line of a reset counts; they do not fail this run)</td>
+</tr>
+<tr>
+<td><code>kernel_records_lost</code></td>
+<td>Kernel-log lines the watch could not read (the log overran it
+because the kernel wrote faster than it was read, a read error, or a
+line too long). A reset among them would not have been seen: the run
+says so on standard error ("note - N kernel-log lines lost"), and a run
+that would have passed ends <strong>without a verdict</strong> (3.0 RTM
+final fixes): exit 13, <code>"result":"ended-early"</code>,
+<code>"end":"incomplete"</code>, <code>reason</code> "kernel log lines
+were lost - a GPU fault could have been missed (N lines)" (without
+<code>--json</code>: exit 1, "ended early - ..." and NO VERDICT in the
+report and the history). Wrong results (11) and a reset (14) keep their
+codes. A search step with lost lines gets no verdict
+(<code>kernel-log-gap</code>)</td>
 </tr>
 <tr>
 <td><code>kernel_other</code></td>
@@ -46022,7 +46133,12 @@ lines: amdgpu's <code>ring ... timeout</code>,
 <code>GPU HANG</code> / <code>Resetting</code> and xe's
 <code>Engine reset</code>. A line that names another card's PCI address
 is not counted. A line that names no card (older kernels) cannot be
-ruled out and is counted.
+ruled out and is counted - also right after another card's line (only a
+follow-up line - a program's lost context, a reset's "succeeded" - is
+taken as that card's). With <code>--device all</code> the lines of
+<strong>every</strong> GPU of the run count (3.0: only the first GPU's
+did). Program names and the text kept from a line have the PC's host
+name and anything shaped like a UUID masked with X, as in saved reports.
 <strong><code>Failed to initialize parser</code> is listed
 (<code>parser-error</code>) but does not fail the run (3.0):</strong> it
 is a program that keeps using the GPU context an <em>earlier</em> reset
@@ -49158,6 +49274,16 @@ systems only root may read it (<code>kernel.dmesg_restrict=1</code>).
 <em>See: <a href="#cli-reference--gpu-burn---gpu-burnin">CLI
 reference</a>, <a href="#user-guide--918-gpu-burnin">User Guide
 9.18</a>.</em></li>
+<li><strong>kernel-log-gap</strong> - the failure word of an SRS Burner
+search step during which a reader of the <em>kernel log</em> lost lines
+(the log overran it, a read error, a line too long): SRS's own reader,
+or GPU Burnin's own watch (3.0). A GPU reset among the lost lines would
+not have been seen, so the step has no verdict ("the kernel log overran
+or could not be read, so a GPU reset may have been missed (no
+verdict)"). A plain <code>gpu-burn --watch-kernel</code> run that would
+have passed ends without a verdict the same way (exit 13). <em>See: <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide 9.23</a>, <a
+href="#cli-reference">CLI reference</a>.</em></li>
 <li><strong>Kernel module</strong> - a loadable piece of the kernel,
 usually a driver; the Linux counterpart of a Windows driver. <em>See: <a
 href="#sections-linux-os">linux-os</a>, <a
@@ -49306,6 +49432,15 @@ href="#sections-tools">tools</a>.</em></li>
 <li><strong>lm-sensors</strong> - The standard Linux sensor package; its
 config files (/etc/sensors3.conf, /etc/sensors.d) rename, scale or hide
 readings. <em>See: <a href="#sections-sensors">sensors</a>.</em></li>
+<li><strong>load-too-short</strong> - the failure word of an SRS Burner
+search step whose GPU Burnin matrix load spent more than half of the
+step on its set-up (opening the GPU, sizing the work), so less than half
+was real load: no finding about the card, no verdict ("the test's set-up
+took more than half of the step, too little load for a verdict (no
+verdict)"). Longer steps help. A plain <code>gpu-burn</code> run like
+that ends without a verdict too (exit 13 with <code>--json</code>)
+(3.0). <em>See: <a href="#user-guide--923-srs-burner-gpu-tuning">User
+Guide 9.23</a>, <a href="#cli-reference">CLI reference</a>.</em></li>
 <li><strong>Load average</strong> - the average number of tasks running
 or waiting for a CPU over 1, 5 and 15 minutes. <em>See: <a
 href="#sections-linux-os">linux-os</a>.</em></li>
