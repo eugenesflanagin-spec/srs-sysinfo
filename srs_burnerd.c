@@ -1160,6 +1160,7 @@ static int nv_dropin_sync(int want, int restart)
     } else if (have) {
         int fd;
         if (unlink(P.dropin)) { fprintf(stderr, "srs-burnerd: cannot remove %s: %s\n", P.dropin, strerror(errno)); return -1; }
+        reload_note(dir, 0);   /* (a note of an earlier failed reload must not keep the folder) */
         rmdir(dir);   /* (only when empty: another drop-in of the administrator's stays) */
         if ((sl = strrchr(dir, '/')) && sl != dir) *sl = 0;
         if ((fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) >= 0) { fsync(fd); close(fd); }

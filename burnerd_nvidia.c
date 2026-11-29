@@ -276,7 +276,10 @@ static int one(const bd_ctx *ctx, const bc_dirs *d, bn_dev *dv, const char *pci,
     else if (L->recheck && other_tool_now(ctx->root, L->override_lact, err, sizeof err)) rc = EBUSY;
     /* (RTM fix F2 M5: a one-off NVML error at the step's own lookup - nothing of the step written yet - is asked once more
        right away, so that one passing error does not leave a step of the automatic return untried; never for a lost card) */
-    else if (!bn_same(dv, &lost, err, sizeof err) && (lost || !bn_same(dv, &lost, err, sizeof err))) { rc = ENODEV; if (lost) L->lost = 1; }
+    else if (!bn_same(dv, &lost, err, sizeof err) && (lost || !strncmp(err, "NVML now answers for another card", 33) || !bn_same(dv, &lost, err, sizeof err))) {
+        rc = ENODEV;   /* (another card is never asked a second time) */
+        if (lost) L->lost = 1;
+    }
     else if (op.op == BN_OP_POWER && power_now(dv, &op, L->reset, err, sizeof err)) rc = ERANGE;
     else {
         reached = 1;

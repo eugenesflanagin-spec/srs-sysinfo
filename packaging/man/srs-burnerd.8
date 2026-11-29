@@ -548,7 +548,8 @@ outside SRS's rules (not the all-zero curve RDNA 3 shows before one is set) mark
 service cannot tell a curve another program set from points left staged. The curve a card shows right after a
 successful "r" of the service is noted as that card's own (fan-own, kept across boots) and never marks it, nor does a
 curve without a range. (A curve LACT set that is outside the rules therefore marks the card at every start of the
-service; while LACT runs gpu_reset_fan is refused, so only gpu_reset_defaults clears it then.)
+service. While LACT or CoolerControl runs or is set to start, neither clears it: gpu_reset_fan is refused and
+gpu_reset_defaults does not use the driver's own reset then; quit that program first, or use its own reset.)
 The fan is not part of a tuning session's start values or its automatic return, nor of the start-up profile \(em
 except that on a card marked by an unfinished change of SRS's the automatic return first writes "r" in fan_curve;
 "back to factory" (gpu_reset_defaults) puts the card's own fan settings back too \(em except while LACT or

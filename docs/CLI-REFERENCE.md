@@ -2728,7 +2728,7 @@ during a change), `not-supported`, `lact-running`, `no-range`, `out-of-range`, `
 change did not finish and left points staged that `r` could not undo, or the service found the card's curve outside
 SRS's fan rules at its start - never for the curve it saw right after its own `r` on that card, kept in
 `/var/lib/srs-burnerd/fan-own` across boots: every voltage, clock or memory-clock change and every power-limit change (raising or lowering)
-on that card is refused until a successful `r` - `gpu_reset_fan` or `gpu_reset_defaults` - or a whole curve inside
+on that card is refused until a successful `r` - `gpu_reset_fan` or `gpu_reset_defaults`; neither is possible while LACT or CoolerControl controls the fan, so quit that program first - or a whole curve inside
 the rules that reads back as committed; kept in the state folder with the boot's id, so a restart of the service
 keeps it and a reboot drops it; a record that cannot be trusted marks every card). A card
 counts as asleep unless its `power/runtime_status` reads `active` (also when the file cannot be read).

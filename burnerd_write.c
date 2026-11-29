@@ -281,17 +281,18 @@ static int power_back(const wr_card *w, const bp_limits *L, const bc_card *was, 
 
 /* RTM fix F1 M1 / p1-F24: after a change that committed (or whose commit may have reached the card, M29) and was then put
    back, the power limit must read as in `was` again: SMU 14 can move it with any commit, and the put-back's own commit
-   compares with the card as it read after the failed one. *fin = the card now (read again here). 0 = it reads as before
-   (or nothing is known to compare); 1 = it had moved and was written back (m says so); -1 = it is not as before (m: what
-   it reads and why it was not written back) */
+   compares with the card as it read after the failed one. *fin = the card now (read again here, always first). 0 = it
+   reads as before (or nothing is known to compare); 1 = it had moved and was written back (m says so); -1 = it is not as
+   before (m: what it reads and why it was not written back); -2 = the card cannot be read now (*fin is not usable: the
+   caller says so and never "put back") */
 static int power_settle(const wr_card *w, const bp_limits *L, const bc_card *was, bc_card *fin, wr_log *R, char *m, size_t n)
 {
     char mv[160], pm[400], wx[24];
     bc_card now;
     int pb;
     if (n) m[0] = 0;
+    if (reread(w, fin) || fin->asleep) { snprintf(m, n, "the card cannot be read again (its power limit was %s)", w_txt(was->cap_w, wx, sizeof wx)); return -2; }
     if (was->cap_w == BC_NONE) return 0;
-    if (reread(w, fin) || fin->asleep) { fin->cap_w = BC_NONE; snprintf(m, n, "the power limit cannot be read again (it was %s)", w_txt(was->cap_w, wx, sizeof wx)); return -1; }
     if (bp_power_ok(was->cap_w, fin->cap_w, fin->cap_default_w, fin->cap_max_w)) return 0;
     moved_txt("the commit", "moved", was->cap_w, fin->cap_w, mv, sizeof mv);
     if (fin->cap_w == BC_NONE) { snprintf(m, n, "%s", mv); return -1; }
@@ -865,7 +866,8 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     if (!want.reset && fan_dirty_has(before.pci) && staged_refuses) {
         int found = fan_dirty_kind_of(before.pci) == FD_FOUND, vc = want.has_vo || want.has_sclk || want.has_mclk;
         snprintf(msg, sizeof msg, "%s; a commit now would send that curve to the card, so SRS commits %s on it until the fan is put back: Fans back "
-                 "to automatic (sysreport-search burner fan auto) or Go back to factory settings (burner restore stock). Nothing was changed",
+                 "to automatic (sysreport-search burner fan auto) or Go back to factory settings (burner restore stock) - while LACT or CoolerControl "
+                 "controls the fan neither does it, so quit that program first, or use its own reset. Nothing was changed",
                  found ? "the fan curve this card's driver shows is outside SRS's fan rules (SRS's GPU service found it so when it started, or at "
                          "the card's first change since then; it cannot tell a curve another program set from points left staged)" :
                          "a fan change of SRS (a fan curve or zero RPM) did not finish on this card and left fan values staged in the driver's table",
@@ -1004,9 +1006,13 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         back.want_vo = back.want_sclk = back.want_mclk = back.want_power_w = BC_NONE;
 #define ADD(...) do { if (l < sizeof msg) l += (size_t)snprintf(msg + l, sizeof msg - l, __VA_ARGS__); } while (0)
         if (!committed && !want.reset && L.power_failed) {   /* a power limit alone, refused: it may have moved anyway */
-            bc_card now = after;
+            /* RTM fix F1 M2 (the power-limit-only return): "before" is the session's trial limit then - never written back; the
+               return's own start value is written once more instead (through the same checks), and what the card reads is said */
+            bc_card now = after, tgt = before;
             char m[400], wx[24];
+            const char *wd = ctx->internal ? "start" : "earlier", *bk = ctx->internal ? " once more" : " back";
             int pb;
+            if (ctx->internal && plan.want_power_w != BC_NONE) { tgt.cap_w = plan.want_power_w; tgt.cap_uw = -1; }
             l = (size_t)snprintf(msg, sizeof msg, "the power limit was not set: %s.", why);
             if (!after_read || after.cap_w == BC_NONE)
                 ADD(" The power limit cannot be read again, so SRS cannot say what the card runs now (it was %s before).", w_txt(before.cap_w, wx, sizeof wx));
@@ -1014,16 +1020,16 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                 ADD(" The power limit still reads %d W, as before: the card runs what it ran before.", before.cap_w);
             else {   /* amdgpu sets the firmware's message limit before the step that failed */
                 ADD(" The driver had moved the power limit anyway: it read %d W afterwards (it was %d W).", after.cap_w, before.cap_w);
-                pb = power_back(&W, &gt.limits, &before, &now, &R, m, sizeof m);
-                if (!pb) ADD(" SRS wrote the earlier %d W back, and it reads %d W again.", before.cap_w, now.cap_w);
-                else if (pb == 1) ADD(" SRS did not write the earlier %d W back (%s): the card runs at %d W now.", before.cap_w, m, after.cap_w);
+                pb = power_back(&W, &gt.limits, &tgt, &now, &R, m, sizeof m);
+                if (!pb) ADD(" SRS wrote the %s %d W%s, and it reads %d W%s.", wd, tgt.cap_w, bk, now.cap_w, ctx->internal ? "" : " again");
+                else if (pb == 1) ADD(" SRS did not write the %s %d W%s (%s): the card runs at %d W now.", wd, tgt.cap_w, bk, m, after.cap_w);
                 else if (pb == 2) {
                     if (reread(&W, &fin) || fin.cap_w == BC_NONE) snprintf(state, sizeof state, "nothing (it cannot be read)");
                     else snprintf(state, sizeof state, "%d W", fin.cap_w);
-                    ADD(" Writing the earlier %d W back failed too (%s); the power limit now reads %s.", before.cap_w, m, state);
+                    ADD(" Writing the %s %d W%s failed too (%s); the power limit now reads %s.", wd, tgt.cap_w, bk, m, state);
                 }
-                else if (now.cap_w == BC_NONE) ADD(" SRS wrote the earlier %d W back, but the power limit cannot be read again.", before.cap_w);
-                else ADD(" SRS wrote the earlier %d W back, but it reads %d W: the card runs at %d W now.", before.cap_w, now.cap_w, now.cap_w);
+                else if (now.cap_w == BC_NONE) ADD(" SRS wrote the %s %d W%s, but the power limit cannot be read again.", wd, tgt.cap_w, bk);
+                else ADD(" SRS wrote the %s %d W%s, but it reads %d W: the card runs at %d W now.", wd, tgt.cap_w, bk, now.cap_w, now.cap_w);
             }
         } else if (!committed && !want.reset && !L.commit_unknown) {   /* nothing reached the card: only the staged table is set back */
             char over[200];
@@ -1058,7 +1064,8 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
             char pmsg[500] = "", wx[200];
             int gone = !after_read || after.asleep, ps = 0;
             if (!gone && plan.want_power_w == BC_NONE) ps = power_settle(&W, &gt.limits, &before, &fin, &R, pmsg, sizeof pmsg);
-            else if (reread(&W, &fin)) fin = after;
+            else if (!gone && (reread(&W, &fin) || fin.asleep)) ps = -2;
+            if (ps == -2) { gone = 1; after_read = 0; }   /* (never the values from before as "what the file shows now") */
             values_text(&fin, wx, sizeof wx);
             l = (size_t)snprintf(msg, sizeof msg, "%s.%s", why, committed ? "" : " The driver reported this error after the commit was handed to it: amdgpu "
                                  "can send the table to the card before it reports an error, so the start values may or may not have reached the card - "
@@ -1066,7 +1073,7 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
             if (gone) ADD(" The card %s now, so SRS wrote nothing more to it.", after_read ? "is asleep (powered down by the kernel)" : "cannot be read");
             else ADD(" SRS writes nothing more: the values the card had before this return are the session's trial values, and putting those back "
                      "would undo the return. The card's file now shows: %s.", wx);
-            if (ps) ADD(" %c%s.", pmsg[0] >= 'a' && pmsg[0] <= 'z' ? pmsg[0] - 'a' + 'A' : pmsg[0], pmsg + 1);
+            if (ps == 1 || ps == -1) ADD(" %c%s.", pmsg[0] >= 'a' && pmsg[0] <= 'z' ? pmsg[0] - 'a' + 'A' : pmsg[0], pmsg + 1);
         } else {   /* committed (or a commit that may have reached the card), then something failed: the earlier values back,
                       inside the limits only, with a commit */
             int gone = !after_read || after.asleep;   /* asleep (or unreadable) now: nothing more is written, nothing is planned from it */
@@ -1077,8 +1084,9 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
             /* RTM fix F1 M1 / p1-F24: whatever was or was not put back, the power limit must read as before again (a commit of
                this change, or of the put-back, can move it on SMU 14) - never "put back" while it does not */
             if (!gone) ps = power_settle(&W, &gt.limits, &before, &fin, &R, pmsg, sizeof pmsg);
-            else fin = after;
-            if (back.n) mismatch(&back, &fin, left, sizeof left);
+            if (ps == -2) { gone = 1; after_read = 0; }   /* unreadable after the put-back: nothing is said to be put back */
+            if (gone) fin = after;
+            else if (back.n) mismatch(&back, &fin, left, sizeof left);
             vals_ok = back.n && !rwhy[0] && !left[0];
             if (!committed)   /* RTM review M29 */
                 l = (size_t)snprintf(msg, sizeof msg, "%s. The driver reported this error after the commit was handed to it: amdgpu can send the "
@@ -1086,7 +1094,10 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                                      "from the file, which shows the staged table either way. So it is handled as committed.", why);
             else l = (size_t)snprintf(msg, sizeof msg, "the card did not take the whole change: %s.%s", why,
                                       L.cap_moved ? "" : " Another program may be changing this card.");   /* (not when SRS's own commit moved the limit) */
-            if (gone)
+            if (gone && ps == -2 && back.n)
+                ADD(" SRS wrote the earlier values back, but the card cannot be read again afterwards, so they are NOT known to be put back. Use "
+                    "Go back to how it was (sysreport-search burner restore start) or Go back to factory settings (burner restore stock).");
+            else if (gone)
                 ADD(" The card %s now, so SRS wrote nothing more to it: the earlier values were NOT put back. Once it is awake, use Go back to "
                     "how it was (sysreport-search burner restore start) or Go back to factory settings (burner restore stock).",
                     after_read ? "is asleep (powered down by the kernel)" : "cannot be read");
@@ -1095,8 +1106,8 @@ void bd_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                                   committed ? "" : " (staged, committed and read back)", pmsg);
             else if (!back.n && !committed && !skipped[0] && ps >= 0) ADD(" The file shows nothing to put back.");
             else if (back.n) ADD(" Putting the earlier values back did not fully work: %s%s%s.", rwhy, rwhy[0] && left[0] ? "; " : "", left);
-            else if (ps < 0) ADD(" The power limit was NOT put back: %s.", pmsg);
-            if (ps > 0 || (ps < 0 && back.n && !vals_ok)) ADD(" %c%s.", pmsg[0] >= 'a' && pmsg[0] <= 'z' ? pmsg[0] - 'a' + 'A' : pmsg[0], pmsg + 1);
+            else if (ps == -1) ADD(" The power limit was NOT put back: %s.", pmsg);
+            if (ps > 0 || (ps == -1 && back.n && !vals_ok)) ADD(" %c%s.", pmsg[0] >= 'a' && pmsg[0] <= 'z' ? pmsg[0] - 'a' + 'A' : pmsg[0], pmsg + 1);
             if (skipped[0]) ADD(" Not put back, because SRS never writes a value outside its limits: %s.", skipped);
         }
 #undef ADD

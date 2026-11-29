@@ -489,6 +489,16 @@ S startup run --delay 0 >"$TMP/h4b" 2>&1; rc=$?
 S startup status >"$TMP/h4bs" 2>&1
 [ $rc = 1 ] && grep -q "Why off    the start-up apply failed (write-failed); the earlier values were put back (and read back)" "$TMP/h4bs" \
     && ok "a commit that reached the card and then failed (put back with a second commit): status says the earlier values were put back" || { bad "commit-then-fails-once: exit $rc"; cat "$TMP/h4b" "$TMP/h4bs"; }
+# RTM fix F1 M1: that commit also moved the power limit (to the factory value, here made 290 W) and it cannot be written back: the
+# record never says "put back"
+S startup on "uv found" --yes >/dev/null 2>&1
+printf '290000000\n' >"$H0/power1_cap_default"
+newboot FAKE_SYSFS_FAULT=commit-then-fails-once,commit-resets-cap,reject-cap
+S startup run --delay 0 >"$TMP/h4p" 2>&1; rc=$?
+S startup status >"$TMP/h4ps" 2>&1
+[ $rc = 1 ] && grep -q "Why off    the start-up apply failed (write-failed); the earlier values were NOT (fully) put back" "$TMP/h4ps" && ! grep -q "were put back (and read back)" "$TMP/h4ps" \
+    && ok "RTM fix F1 M1: the commit also moved the power limit and it cannot be written back: the start-up record says NOT (fully) put back" || { bad "F1 M1 start-up record: exit $rc"; cat "$TMP/h4p" "$TMP/h4ps"; }
+printf '304000000\n' >"$H0/power1_cap"; printf '304000000\n' >"$H0/power1_cap_default"
 S startup on "uv found" --yes >/dev/null 2>&1
 newboot FAKE_SYSFS_FAULT=commit-then-fails
 S startup run --delay 0 >"$TMP/h4c" 2>&1; rc=$?

@@ -655,6 +655,14 @@ waitfor 12 'd["result"]["session"] is None and d["result"]["last_return"] is not
     && ok "... and when the second commit errors too: nothing more is written (no vo -60), the outcome says the start values may or may not have reached the card" \
     || { bad "F1 M2 twice: $(since)"; cat "$TMP/s.json"; }
 
+fresh; start $FAST || exit 1
+begin; w gpu_apply_power_limit "\"power_limit_w\":250,\"session\":\"$TOK\""
+stop; mark; start $FAST FAKE_SYSFS_FAULT=cap-moves-then-fails-once || exit 1
+waitfor 12 'd["result"]["session"] is None and d["result"]["last_return"] is not None'
+! since | grep -q "^250000000\||250000000" && [ "$(cap)" = 290000000 ] && [ "$(since)" = "290000000|290000000" ] \
+    && ok "a power-limit-only return whose write moved the limit and failed: the START value (290 W) is written once more - never the trial 250 W" \
+    || { bad "F1 M2 power-only: $(since) cap $(cap)"; cat "$TMP/s.json"; }
+
 echo "== RTM fix F1 L4: the return of a power limit alone is exempt from the power-limit-alone refusal (M30 / L46)"
 fresh; start $FAST || exit 1; sleep 1.6   # (past the quiet wait after the service's start: the return runs at once)
 begin; w gpu_apply_power_limit "\"power_limit_w\":250,\"session\":\"$TOK\""
