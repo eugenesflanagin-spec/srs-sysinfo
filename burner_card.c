@@ -571,7 +571,7 @@ int bc_cc_parse(const char *text, size_t len, char *gpus, size_t gn, char *why, 
     const char *s = text, *end = text + len, *ln = text;
     cc_ent *e = calloc(CC_MAX_DEV, sizeof *e), *cur = NULL;
     char k[3][CC_KEY_MAX], str[96];
-    int ne = 0, sect = 0, np, isstr, i, found = 0, rc = 0;
+    int ne = 0, sect = 0, np, isstr, i, found = 0, rc = 0, top = 1;
     size_t gl = 0;
     if (gn) gpus[0] = 0;
     if (wn) why[0] = 0;
@@ -597,7 +597,9 @@ int bc_cc_parse(const char *text, size_t len, char *gpus, size_t gn, char *why, 
             if (s < end && *s != '\n') CC_FAIL("text after a section name");
             sect = 0;
             cur = NULL;
+            top = 0;
             if (!arr && np == 1 && !strcmp(k[0], "devices")) sect = 1;
+            else if (np == 1 && !strcmp(k[0], "device-settings")) sect = 3;   /* the bare header: in every real file (M1) */
             else if (np >= 2 && !strcmp(k[0], "device-settings")) {   /* a device's settings (a deeper section is a channel's) */
                 sect = 2;
                 if (!(cur = cc_find(e, &ne, k[1]))) CC_FAIL("more than %d devices", CC_MAX_DEV);
@@ -612,6 +614,11 @@ int bc_cc_parse(const char *text, size_t len, char *gpus, size_t gn, char *why, 
         s = cc_ws(s, end);
         if (cc_value(&s, end, str, sizeof str, &isstr)) CC_FAIL("a value SRS cannot read (only one-line strings, numbers, true / false, "
                                                                  "and [ ] or { } are read)");
+        /* (Fable check 2, M1) a channel setting written another valid TOML way - a key under the bare [device-settings] header,
+           or "device-settings.<uid>..." at the top of the file - is not placed by this reader: "unknown" (the block stays),
+           never "reads-only". The bare header alone (in every real file) is fine */
+        if (sect == 3) CC_FAIL("a setting right under [device-settings] (SRS reads only [device-settings.<uid>] sections)");
+        if (top && !strcmp(k[0], "device-settings")) CC_FAIL("device-settings at the top of the file (SRS reads only [device-settings.<uid>] sections)");
         if (sect == 1) {
             cc_ent *d;
             if (np != 1 || !isstr) CC_FAIL("[devices]: a line that is not uid = \"name\"");

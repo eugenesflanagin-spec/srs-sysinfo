@@ -4566,8 +4566,9 @@ SRS's GPU service reads `/etc/coolercontrol/config.toml` (only root can read it)
 (`[device-settings.<id>]` with a fan or other channel) of a device CoolerControl lists as a graphics card (`amdgpu`,
 an NVIDIA or Radeon name, or a device it does not list). CoolerControl's settings do not say which card such a device
 is, so with more than one graphics card such a setting keeps SRS off the fans of **all** of them. When the settings
-cannot be read (no file, no permission, a newer layout SRS's small reader does not take), SRS cannot tell, so it
-leaves the fan alone and says "SRS could not read CoolerControl's settings (...)" with the reason. SRS never switches
+cannot be read (no file, no permission, a newer layout SRS's small reader does not take - also a channel setting
+written right under a bare `[device-settings]` heading or as `device-settings....` at the top of the file, which
+CoolerControl itself does not write), SRS cannot tell, so it leaves the fan alone and says "SRS could not read CoolerControl's settings (...)" with the reason. SRS never switches
 CoolerControl off and never changes its settings - CoolerControl also runs your case fans. `burner status` shows a
 **CoolerControl** line: "running, does not control this card's fan (it only reads its temperature)" or "running,
 controls a graphics card's fan (device settings for amdgpu)".

@@ -831,6 +831,13 @@ int main(void)
             { "a = [1, 2\n", -1, "", "line 1" },
             { "just words\n", -1, "", "line 1" },
             { "[devices]\n\"g1\" = \"amdgpu\" trailing\n", -1, "", "line 2" },
+            /* (Fable check 2, M1) the same setting written other valid TOML ways: unknown (the block stays), never reads-only */
+            { "[devices]\nabc = \"amdgpu\"\n[device-settings]\nabc = { fan1 = { speed_fixed = 50 } }\n", -1, "", "line 4" },
+            { "[devices]\nabc = \"amdgpu\"\n[device-settings]\nabc.fan1 = { speed_fixed = 50 }\n", -1, "", "line 4" },
+            { "device-settings.abc.fan1 = { speed_fixed = 50 }\n[devices]\nabc = \"amdgpu\"\n", -1, "", "line 1" },
+            { "device-settings = { abc = { fan1 = { speed_fixed = 50 } } }\n[devices]\nabc = \"amdgpu\"\n", -1, "", "line 1" },
+            { "[devices]\nabc = \"amdgpu\"\n[device-settings]\n[device-settings.c1]\nfan1 = { speed_fixed = 40 }\n[devices2]\nx = 1\n", 1, "a device CoolerControl does not list", "" },
+            { "[devices]\nabc = \"amdgpu\"\nn = \"nct6798\"\n\n[device-settings]\n\n[device-settings.n]\nfan1 = { speed_fixed = 40 }\n", 0, "", "" },   /* (the bare header alone, as in every real file) */
         };
         size_t i;
         for (i = 0; i < sizeof C / sizeof C[0]; i++) {
