@@ -540,6 +540,44 @@ EOF
     defaults_cancel "$L" "unlock"
     nothing_sent "the whole unlock run"
 
+    # U1 (the owner, on the RTM build): Enter in the I ACCEPT field used to close the dialog through its default (Cancel)
+    # without a word. Now it unlocks when the tick and the words are right, and otherwise only says what is missing
+    fixture -60 0 1250 304
+    fake tuning || exit 1
+    no_agree_file
+    cat >"$TMP/script-unlock-enter" <<EOF
+click unlock
+dialog-focus 0
+key Return
+dialog
+dialog-tick 0
+dialog-type 0 accept
+dialog-focus 0
+key Return
+dialog
+dialog-type 0 I ACCEPT
+dialog-focus 0
+key Return
+dump
+quit
+EOF
+    gui unlock-enter
+    L=$TMP/gui-unlock-enter.log
+    [ "$(grep -c '^unlock: Enter in the field - not yet (nothing cancelled)' "$L")" = 2 ] &&
+        ok "U1: Enter in the field with the box not ticked, then with \"accept\" typed: not yet, nothing cancelled (twice)" || bad "U1: Enter not yet: $(grep -E '^(unlock|key):' "$L")"
+    sect "$L" 4 >"$TMP/ue4"
+    has "$TMP/ue4" "dialog: Unlock GPU tuning" "U1: ... the agreement is still open after Enter"
+    has "$TMP/ue4" "text: Not yet: tick the box above and type I ACCEPT exactly (capital letters), then press Enter or Unlock GPU tuning." "U1: ... and says what is missing"
+    has "$TMP/ue4" "default: _Cancel" "U1: ... Cancel stays the default button"
+    has "$TMP/ue4" "text: Type I ACCEPT (in capital letters) to unlock:" "U1: ... the dialog says capital letters"
+    sect "$L" 9 >"$TMP/ue9"
+    has "$TMP/ue9" "button: _Unlock GPU tuning (greyed)" "U1: lower-case \"accept\" is not the words: Unlock stays greyed (exact match)"
+    has "$TMP/ue9" "Not yet: tick the box above" "U1: ... and Enter says so"
+    sect "$L" 13 >"$TMP/ue13"
+    has "$TMP/ue13" "tune: 1" "U1: ticked, I ACCEPT typed, Enter in the field: unlocked"
+    grep -q "^GPU Tuning Agreement=1, 20" "$XDG_CONFIG_HOME/srs/SRSDEF.ini" && ok "U1: ... and the agreement is stored" || bad "U1: agreement not stored after Enter"
+    nothing_sent "the U1 unlock run"
+
     agree_file
     cat >"$TMP/script-try" <<EOF
 dump

@@ -3338,8 +3338,11 @@ status`, `burner agree`, `burner apply`, `burner restore`, `burner plan`, `burne
 
 1. **Unlock (once).** Until you accept the agreement, the page shows the card, the badge and **Unlock GPU
    tuning...**. That button shows the agreement: what can go wrong, warranty, your responsibility, how to undo.
-   Tick *I have read this and I accept the risk* **and** type `I ACCEPT`; only then can you press **Unlock GPU
-   tuning**. **Cancel** is the default (Enter cancels). On the command line: `sysreport-search burner agree`.
+   Tick *I have read this and I accept the risk* **and** type `I ACCEPT` exactly, in capital letters; only then can
+   you press **Unlock GPU tuning**. **Cancel** is the default button. Enter in the I ACCEPT field unlocks too, but
+   only once the box is ticked and the words are right - otherwise it never cancels: it says what is missing ("Not
+   yet: tick the box above and type I ACCEPT exactly (capital letters) ..."). Enter anywhere else cancels. On the
+   command line: `sysreport-search burner agree`.
 
    ![The agreement (Cancel is the default; Unlock stays grey until the box is ticked and I ACCEPT is typed)](images/burner-agreement.png)
 

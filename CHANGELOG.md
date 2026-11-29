@@ -1552,6 +1552,11 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     Before, that line said the service would still put them back by itself after the search, which it does not (the
     summary below it already said so). No answer in time, a session the service had ended already and any other
     refusal each get their own plain line.
+  - Unlock GPU tuning: Enter in the I ACCEPT field no longer closes the agreement without a word (it pressed the
+    default button, Cancel, so the page stayed locked and nothing said why). Enter there now unlocks once the box is
+    ticked and I ACCEPT is typed exactly; otherwise it says "Not yet: tick the box above and type I ACCEPT exactly
+    (capital letters), then press Enter or Unlock GPU tuning." and never cancels. The dialog says "Type I ACCEPT (in
+    capital letters) to unlock:". The words must still match exactly; Cancel stays the default button.
 
 ### Known limits and what was not tested
 

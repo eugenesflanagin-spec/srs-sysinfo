@@ -357,13 +357,29 @@ static void info(bgui *G, const char *title, const char *head, const char *text,
 }
 
 /* ------------------------------------------------------------------ the agreement (Unlock GPU tuning...) */
-typedef struct { GtkWidget *ok, *tick, *entry; } unlock_t;
+typedef struct { GtkWidget *d, *ok, *tick, *entry, *hint; } unlock_t;
 static void unlock_check(GtkWidget *w, gpointer d)
 {
     unlock_t *u = d;
     (void)w;
     gtk_widget_set_sensitive(u->ok, gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(u->tick)) &&
                                     !strcmp(gtk_entry_get_text(GTK_ENTRY(u->entry)), BURNER_AGREEMENT_WORDS));
+}
+
+/* (RTM, the owner's test: Enter in the I ACCEPT field closed the dialog through its default, Cancel, without a word) Enter
+   in the field unlocks when the tick and the words are right; otherwise it only says what is missing and never cancels
+   (as the expert pages' dialog, gpu_tune_expert_gui.c en_activate). The words must match exactly, capital letters too */
+static void unlock_activate(GtkEntry *e, gpointer d)
+{
+    unlock_t *u = d;
+    (void)e;
+    if (gtk_widget_is_sensitive(u->ok)) gtk_dialog_response(GTK_DIALOG(u->d), GTK_RESPONSE_OK);
+    else {
+        gtk_label_set_text(GTK_LABEL(u->hint), "Not yet: tick the box above and type " BURNER_AGREEMENT_WORDS " exactly (capital letters), "
+                                               "then press Enter or Unlock GPU tuning.");
+        gtk_widget_show(u->hint);
+        if (g_tlog) { fprintf(g_tlog, "unlock: Enter in the field - not yet (nothing cancelled)\n"); fflush(g_tlog); }
+    }
 }
 
 static void on_unlock(GtkButton *b, gpointer d)
@@ -383,19 +399,26 @@ static void on_unlock(GtkButton *b, gpointer d)
         gtk_widget_set_margin_top(l, 6);
         gtk_box_pack_start(GTK_BOX(box), l, FALSE, FALSE, 0);
     }
+    u.d = dl;
     u.ok = ok;
     u.tick = gtk_check_button_new_with_mnemonic("I have _read this and I accept the risk.");
     u.entry = gtk_entry_new();
     gtk_entry_set_width_chars(GTK_ENTRY(u.entry), 12);
-    gtk_entry_set_activates_default(GTK_ENTRY(u.entry), TRUE);
+    gtk_entry_set_activates_default(GTK_ENTRY(u.entry), FALSE);   /* its own Enter: unlock_activate */
     gtk_widget_set_margin_top(u.tick, 10);
     gtk_box_pack_start(GTK_BOX(box), u.tick, FALSE, FALSE, 0);
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_box_pack_start(GTK_BOX(row), lbl("Type " BURNER_AGREEMENT_WORDS " to unlock:", 0, 0), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), lbl("Type " BURNER_AGREEMENT_WORDS " (in capital letters) to unlock:", 0, 0), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(row), u.entry, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 4);
+    u.hint = gtk_label_new("");
+    gtk_label_set_xalign(GTK_LABEL(u.hint), 0);
+    gtk_label_set_line_wrap(GTK_LABEL(u.hint), TRUE);
+    gtk_widget_set_no_show_all(u.hint, TRUE);   /* (shown only by unlock_activate: gtd_run shows the rest of the dialog) */
+    gtk_box_pack_start(GTK_BOX(box), u.hint, FALSE, FALSE, 0);
     g_signal_connect(u.tick, "toggled", G_CALLBACK(unlock_check), &u);
     g_signal_connect(u.entry, "changed", G_CALLBACK(unlock_check), &u);
+    g_signal_connect(u.entry, "activate", G_CALLBACK(unlock_activate), &u);
     unlock_check(NULL, &u);
     if (dlg_run(G, dl) == GTK_RESPONSE_OK) {
         if (gtune_agreement_set()) info(G, "Unlock GPU tuning", "The agreement could not be saved", "SRS could not write its settings file (SRSDEF.ini). GPU tuning stays locked.", NULL, 1);
@@ -1961,6 +1984,32 @@ static gboolean script_tick(gpointer d)
         }
     } else if (!strcmp(cmd, "dialog-enter")) {   /* Enter: the default button */
         if (g_dlg) gtk_window_activate_default(GTK_WINDOW(g_dlg));
+    } else if (!strcmp(cmd, "dialog-focus")) {   /* (U1) the keyboard focus into the dialog's a1-th text field */
+        GtkWidget *w = g_dlg ? find_nth(g_dlg, is_entry, atoi(a1)) : NULL;
+        if (!w) fprintf(g_tlog, "dialog-focus: nothing\n"); else { gtk_widget_grab_focus(w); fprintf(g_tlog, "dialog-focus: the field has the focus\n"); }
+    } else if (!strcmp(cmd, "key")) {   /* (U1) a key pressed on the dialog (Return, KP_Enter, Escape), as the keyboard sends it */
+        guint kv = gdk_keyval_from_name(a1);
+        if (!g_dlg || !gtk_widget_get_window(g_dlg) || kv == GDK_KEY_VoidSymbol) fprintf(g_tlog, "key: no dialog or no such key\n");
+        else {
+            GdkKeymapKey *kk = NULL;
+            gint nk = 0, j;
+            GdkDisplay *dsp = gtk_widget_get_display(g_dlg);
+            gdk_keymap_get_entries_for_keyval(gdk_keymap_get_for_display(dsp), kv, &kk, &nk);
+            for (j = 0; j < 2; j++) {
+                GdkEvent *ev = gdk_event_new(j ? GDK_KEY_RELEASE : GDK_KEY_PRESS);
+                ev->key.window = g_object_ref(gtk_widget_get_window(g_dlg));
+                ev->key.send_event = TRUE;
+                ev->key.time = GDK_CURRENT_TIME;
+                ev->key.keyval = kv;
+                ev->key.hardware_keycode = nk ? (guint16)kk[0].keycode : 0;
+                gdk_event_set_device(ev, gdk_seat_get_keyboard(gdk_display_get_default_seat(dsp)));
+                gtk_main_do_event(ev);
+                gdk_event_free(ev);
+                if (!g_dlg) break;   /* the dialog went */
+            }
+            g_free(kk);
+            fprintf(g_tlog, "key: %s sent - the dialog is %s\n", a1, g_dlg ? "still up" : "gone");
+        }
     } else if (!strcmp(cmd, "shot")) shot(g_dlg ? g_dlg : gtk_widget_get_toplevel(G->page), a1);
     else if (!strcmp(cmd, "shot-page")) shot(gtk_bin_get_child(GTK_BIN(gtk_bin_get_child(GTK_BIN(G->page)))), a1);
     else if (!strcmp(cmd, "quit")) { fprintf(g_tlog, "script: quit\n"); fflush(g_tlog); exit(0); }
