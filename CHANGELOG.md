@@ -1672,7 +1672,10 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     a front end only: Apply goes through Try a setting's own Apply dialog, Test and Find best through the search
     pages' own Start (their dialogs, the typed value past −110 mV, the runner's argv and every detector, the
     put-back), the profile and LACT file dialogs are the Profiles page's own, the go-back buttons and Limits and
-    LACT... are Try a setting's own. One search or test at a time. AMD cards only (NVIDIA: Try a setting).
+    LACT... are Try a setting's own. One search or test at a time. AMD cards only (NVIDIA: Try a setting, where the tab
+    opens with an NVIDIA card: third Fable check L11). After Apply... or Apply now..., Quick tune's output says how
+    Try a setting's Apply ended (done and what the card reads, not made and why, cancelled) (L11); Stress test the
+    plan... on a card without a voltage offset says so instead of a meaningless number (L11).
   - **New: Apply through LACT...** (the owner: "keep the ability to manually adjust settings like lact. Make it where
     it can override lact, change lacts values"). While LACT runs, Quick tune can write the plan INTO LACT, so LACT
     owns and keeps the values (no conflict, no Test anyway). SRS checks the values against its own limits first (as

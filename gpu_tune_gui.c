@@ -40,6 +40,7 @@
 #include "runenv.h"
 #include "perf_autostart.h"   /* srs_spawn_pumped (owner F1: the limit changes through pkexec; owner F4: the one pkexec systemctl call) */
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -86,6 +87,19 @@ typedef struct {
 } bgui;
 
 static GtkWidget *g_dlg;      /* the dialog that is open now (tests read it) */
+/* (third Fable check L11) the outcome of the page's last Apply... (done, not made and why, cancelled, refused before
+   sending), numbered: Quick tune says it in its own output after it staged values here (gtune_tool_outcome) */
+static unsigned g_tout_seq;
+static char g_tout[900];
+static void tool_outcome(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void tool_outcome(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(g_tout, sizeof g_tout, fmt, ap);
+    va_end(ap);
+    g_tout_seq++;
+}
 static FILE *g_tlog;          /* (tests) the script's log */
 #define BS_HEARTBEAT_S 5      /* the window's session heartbeat (srs-burnerd gives a session up after 20 s without one) */
 
@@ -770,6 +784,8 @@ static gboolean job_done(gpointer p)
         fmt(p[1], sizeof p[1], v[GTV_SCLK], "MHz", 1);
         fmt(p[2], sizeof p[2], v[GTV_MCLK], "MHz", 0);
         fmt(p[3], sizeof p[3], v[GTV_POWER], "W", 0);
+        tool_outcome("%s: the card reads now voltage offset %s, core clock offset %s, memory clock %s, power limit %s",
+                     j->w.reset ? "back at factory settings" : j->r.changed ? "the change was made" : "nothing needed changing", p[0], p[1], p[2], p[3]);
         {
             char *t = g_strdup_printf("The card reads now: voltage offset %s, core clock offset %s, memory clock %s, power limit %s.\n\n"
                                       "To undo: \"Go back to how it was\" or \"Go back to factory settings\".", p[0], p[1], p[2], p[3]);
@@ -786,6 +802,8 @@ static gboolean job_done(gpointer p)
         char *s = j->r.error[0] ? g_strdup_printf("The service said: %s", j->r.error) : NULL;
         snprintf(a, sizeof a, "Last change: not made (%s).", j->r.code);
         gtk_label_set_text(GTK_LABEL(G->msg), a);
+        if (j->fan < 0) tool_outcome("%s (%s): %s", j->r.unknown ? "not known whether the card changed" : j->rc == 2 ? "nothing was sent" : "the change was not made",
+                                     j->r.code, t);
         info(G, "The change was not made", j->r.unknown ? "Not known whether the card changed" : j->rc == 2 ? "Nothing was sent" :
              "The GPU service did not make the change", t, s, 1);
         g_free(t);
@@ -1822,17 +1840,18 @@ static void apply_held(bgui *G, bp_want *w, const char *title, const char *lead)
         char *s = g_strdup_printf("The service said: %s", msg);
         info(G, title, "The GPU service would refuse this change, so nothing was sent", bw_refusal_words(code), s, 1);
         g_free(s);
+        tool_outcome("not sent: the GPU service would refuse it (%s)", bw_refusal_words(code));
         return;
     }
-    if (!confirm(G, title, &l, lead, &ov)) return;   /* Cancel: nothing is sent */
-    if (!card_still(G, pci)) return;                 /* (M13: never another card than the one confirmed) */
+    if (!confirm(G, title, &l, lead, &ov)) { tool_outcome("cancelled in its dialog: nothing was sent"); return; }   /* Cancel: nothing is sent */
+    if (!card_still(G, pci)) { tool_outcome("not sent: the card changed while its dialog was open"); return; }   /* (M13) */
     g = &G->st->gpu[G->idx];
     w->override_lact = ov;
     {   /* the window's first change begins its session: no automatic return possible = typed confirmation, else nothing is sent */
         int nr = 0;
         if (!G->S.open && !strcmp(g->svc_auto_return, "no")) {
-            if (!no_return_ok(G, g->svc_auto_why)) return;
-            if (!card_still(G, pci)) return;
+            if (!no_return_ok(G, g->svc_auto_why)) { tool_outcome("cancelled (no automatic return was confirmed): nothing was sent"); return; }
+            if (!card_still(G, pci)) { tool_outcome("not sent: the card changed while its dialog was open"); return; }
             nr = 1;
         }
         start_job(G, w, 0, nr);
@@ -2360,6 +2379,7 @@ static gboolean script_show(gpointer d)
     if (G->dead) return G_SOURCE_REMOVE;
     if (!st || !GTK_IS_STACK(st) || !gtk_widget_get_visible(G->page) || !(vis = gtk_stack_get_visible_child_name(GTK_STACK(st))))
         return ++tries < 100 ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;   /* (the tab is not built or shown yet: look again) */
+    if (g_tlog) { fprintf(g_tlog, "tab: opened on %s\n", vis); fflush(g_tlog); }   /* (L11: an NVIDIA card's tab opens on Try a setting) */
     if (!strcmp(vis, "quick")) gtk_stack_set_visible_child(GTK_STACK(st), G->page);
     return G_SOURCE_REMOVE;
 }
@@ -2466,6 +2486,12 @@ int gtune_tool_press(GtkWidget *page, const char *what, char *why, size_t n)
 }
 
 GtkWidget *gtune_tool_dialog(void) { return g_dlg; }
+
+unsigned gtune_tool_outcome(char *text, size_t n)
+{
+    if (text && n) snprintf(text, n, "%s", g_tout);
+    return g_tout_seq;
+}
 
 int gtune_tool_busy(GtkWidget *page)
 {

@@ -154,6 +154,7 @@ printf '%s\n' dump "shot-page $SHOTS/burner-nvidia.png" "set clock 200" "click a
     "dialog-type 0 200" "dialog-press Apply" dialog "dialog-press Close" dump quit >"$TMP/script-page"
 gui page
 L=$TMP/gui-page.log
+has "$L" "tab: opened on tune" "the SRS Burner tab opens on Try a setting with an NVIDIA card (Quick tune is for AMD cards: third Fable check L11)"
 sect "$L" 1 >"$TMP/p1"
 has "$TMP/p1" "card: NVIDIA GeForce RTX 4090 (stub)  (card0, PCI 0000:01:00.0)" "the card: NVML's name, as the service read it"
 has "$TMP/p1" "nvidia-line: NVIDIA tuning in this version has not been tested on real hardware - untested: no NVIDIA card was ever used" "the yellow line: untested, no NVIDIA card was ever used"

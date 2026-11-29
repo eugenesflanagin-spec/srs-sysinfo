@@ -595,6 +595,7 @@ quit
 EOF
     gui unlock
     L=$TMP/gui-unlock.log
+    has "$L" "tab: opened on quick" "the SRS Burner tab opens on Quick tune with an AMD card (its script then shows Try a setting)"
     sect "$L" 1 >"$TMP/u1"
     has "$TMP/u1" "locked: 1" "locked before the agreement"
     has "$TMP/u1" "tune: 0" "no setting rows before the agreement"

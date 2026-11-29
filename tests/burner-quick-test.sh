@@ -340,13 +340,14 @@ lact_off; limits ''
 echo "== Apply goes through Try a setting's own Apply dialog (the same warnings and typed confirmations)"
 lact_off; limits ''
 : >"$LOG"
-printf '%s\n' "tick power" "set power 350" "click apply" wait-dialog dialog "dialog-press cancel" wait-no-dialog quit >"$TMP/script-apply"
+printf '%s\n' "tick power" "set power 350" "click apply" wait-dialog dialog "dialog-press cancel" wait-no-dialog sleep sleep sleep quit >"$TMP/script-apply"
 gui apply
 L=$TMP/gui-apply.log
 has "$L" "350" "the Apply dialog names the new power limit"
 has "$L" "Type 350" "  ... above factory: the typed confirmation, as on Try a setting"
 has "$L" "Cancel (default)" "  ... Cancel is the default"
 [ ! -s "$LOG" ] && ok "  ... Cancel: nothing was written" || bad "  ... writes: $(cut -f2 "$LOG" | paste -sd' ')"
+has "$L" "output: Try a setting's Apply: cancelled in its dialog: nothing was sent." "  ... and Quick tune's output says how it ended (third Fable check L11)"
 
 echo "== the stand-in lactd reads every request as LACT 0.10.1's serde does (third Fable check H1)"
 lactd --timer 2

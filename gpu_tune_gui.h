@@ -40,6 +40,10 @@ int  gtune_tool_press(GtkWidget *page, const char *what, char *why, size_t n);
 GtkWidget *gtune_tool_dialog(void);
 /* (third Fable check L5) 1 = a change of Try a setting is still running (its worker thread): nothing else may change the card */
 int  gtune_tool_busy(GtkWidget *page);
+/* (third Fable check L11) the outcome of Try a setting's last Apply... in words ("the change was made: the card reads now
+   ...", "cancelled in its dialog: nothing was sent", "the change was not made (CODE): ..."), and its number (it grows with
+   each outcome): Quick tune says it after Apply... / Apply now... */
+unsigned gtune_tool_outcome(char *text, size_t n);
 
 /* the tab's "Profiles" page (gpu_tune_profile_gui.c): the profiles, Apply... (staged on Try a setting, whose Apply
    dialog then asks), Save current values as..., Import a search result..., Rename..., the tier, Delete..., Save for

@@ -96,6 +96,9 @@ struct qgui {
     char res_run[64];
     int dead, hold;
     int lact_busy;                  /* a LACT request (or the wait for LACT's timer) runs: the test script waits */
+    guint out_t;                    /* (third Fable check L11) waiting for the outcome of Try a setting's Apply... */
+    unsigned out_seq;
+    time_t out_until;
 };
 
 static GtkWidget *g_qdlg;           /* the page's own dialog that is open now (tests read it) */
@@ -773,12 +776,31 @@ static void on_preview(GtkButton *b, gpointer d)
     gtd_end(&dl);
 }
 
+/* (third Fable check L11) the outcome of Try a setting's Apply... (done, not made, cancelled), said here too */
+static gboolean outcome_tick(gpointer d)
+{
+    qgui *Q = d;
+    char t[900];
+    if (Q->dead) { Q->out_t = 0; return G_SOURCE_REMOVE; }
+    if (gtune_tool_outcome(t, sizeof t) != Q->out_seq) {
+        say(Q, "Try a setting's Apply: %s.", t);
+        Q->out_t = 0;
+        refresh(Q);
+        return G_SOURCE_REMOVE;
+    }
+    if (time(NULL) > Q->out_until) { Q->out_t = 0; return G_SOURCE_REMOVE; }   /* (its dialog never opened, or was left open for long) */
+    return G_SOURCE_CONTINUE;
+}
 /* values on Try a setting, and ITS Apply dialog */
 static void apply_values(qgui *Q, const int v[4], const char *what)
 {
     char why[600];
+    unsigned seq = gtune_tool_outcome(NULL, 0);
     if (gtune_tool_stage(Q->tool, Q->pci, v, 1, NULL, why, sizeof why)) { say(Q, "%s cannot be applied now: %s.", what, why); return; }
     say(Q, "%s: Try a setting's Apply dialog shows every warning and asks; nothing is sent before Apply there.", what);
+    Q->out_seq = seq;
+    Q->out_until = time(NULL) + 30 * 60;
+    if (!Q->out_t) Q->out_t = g_timeout_add(500, outcome_tick, Q);
 }
 static void on_apply(GtkButton *b, gpointer d)
 {
@@ -795,6 +817,11 @@ static void on_stress(GtkButton *b, gpointer d)
     int v[4], i;
     (void)b;
     if (!g) return;
+    if (g->vo_mv == GTN_NONE) {   /* (third Fable check L11) it runs at the card's own voltage offset */
+        say(Q, "Stress test the plan... cannot run: this card has no voltage offset SRS can use (the plan's stress test runs at the card's own "
+               "voltage offset).");
+        return;
+    }
     plan_values(Q, v);
     for (i = 0; i < Q_N; i++)
         if (v[i] != GTN_NONE && v[i] != Q->row[i].now) {
@@ -1674,6 +1701,7 @@ static void on_destroy(GtkWidget *w, gpointer d)
     g_qscript = NULL;
     if (Q->timer) { g_source_remove(Q->timer); Q->timer = 0; }
     if (Q->tick_t) { g_source_remove(Q->tick_t); Q->tick_t = 0; }
+    if (Q->out_t) { g_source_remove(Q->out_t); Q->out_t = 0; }
     g_object_unref(Q->hist);
     g_timeout_add(200, free_idle, Q);   /* (after its last dialog); a search goes on: it is its own process */
 }
@@ -1701,6 +1729,13 @@ static GtkWidget *dur(GtkWidget *grid, int y, const char *label, const char *uni
     gtk_grid_attach(GTK_GRID(grid), lbl(unit, 0), 2, y, 1, 1);
     g_signal_connect(s, "value-changed", G_CALLBACK(on_opt), Q);
     return s;
+}
+
+int gtune_quick_for_nvidia(GtkWidget *quick)
+{
+    qgui *Q = quick ? g_object_get_data(G_OBJECT(quick), "qgui") : NULL;
+    const gtune_gpu *g = Q && !Q->dead ? gpu(Q) : NULL;
+    return g && gtune_is_nvidia(g);
 }
 
 GtkWidget *gtune_quick_new(GtkWidget *tool, GtkWidget *const search[4], GtkWidget *profiles)

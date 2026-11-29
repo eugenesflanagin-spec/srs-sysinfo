@@ -7384,7 +7384,7 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
         } else if (!strcmp(id, "gpu-tuning")) {   /* 3.0: SRS Burner: Try a setting (shown first) and the read-only report */
             GtkWidget *st = gtk_stack_new(), *ss = gtk_stack_switcher_new(), *xrow;
             gtk_stack_set_homogeneous(GTK_STACK(st), FALSE);
-            GtkWidget *srch[BS_AX_N], *prof;
+            GtkWidget *srch[BS_AX_N], *prof, *quick;
             t->tool = gtune_tool_new(gtune_tab_changed, t);
             /* the four searches (3.0 phases 6, 8, 9): one word each on the tab (the full name heads each page). Seven tabs with
                "Safe undervolt", "Safe overclock", "Best efficiency" and "Best VRAM speed" made the window 1704 pixels wide; with
@@ -7396,7 +7396,8 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
             prof = gtune_profiles_new(t->tool);                               /* 3.0: profiles, Save for LACT, start-up */
             /* (owner, after the RTM build) Quick tune first: the card now, one plan with Test... and Find best... per setting - a
                front end for the pages below, which stay as they are */
-            gtk_stack_add_titled(GTK_STACK(st), gtune_quick_new(t->tool, srch, prof), "quick", "Quick tune");
+            quick = gtune_quick_new(t->tool, srch, prof);
+            gtk_stack_add_titled(GTK_STACK(st), quick, "quick", "Quick tune");
             gtk_stack_add_titled(GTK_STACK(st), t->tool, "tune", "Try a setting");
             gtk_stack_add_titled(GTK_STACK(st), srch[BS_AX_VOLTAGE], "search", "Undervolt");
             gtk_stack_add_titled(GTK_STACK(st), srch[BS_AX_CLOCK], "overclock", "Overclock");
@@ -7404,11 +7405,13 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
             gtk_stack_add_titled(GTK_STACK(st), srch[BS_AX_VRAM], "vram", "VRAM speed");
             gtk_stack_add_titled(GTK_STACK(st), prof, "profiles", "Profiles");
             gtk_stack_add_titled(GTK_STACK(st), sw, "report", "Report");
+            /* (third Fable check L11) Quick tune is for AMD cards in this version: with an NVIDIA card the tab opens on Try a setting */
+            if (gtune_quick_for_nvidia(quick)) gtk_stack_set_visible_child_name(GTK_STACK(st), "tune");
             xrow = gtune_expert_new(st);   /* 3.0: the expert pages' own second row (hidden unless Options > Show expert GPU pages) */
             gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(ss), GTK_STACK(st));
             gtune_expert_switcher(ss);     /* (their pages have no title: no empty buttons on the first row) */
             gtk_style_context_add_class(gtk_widget_get_style_context(ss), "srs-burner-tabs");
-            gtk_widget_set_tooltip_text(ss, "Quick tune (where the tab opens): the card now and one plan, with Test... and Find best... for every "
+            gtk_widget_set_tooltip_text(ss, "Quick tune (where the tab opens; with an NVIDIA card: Try a setting): the card now and one plan, with Test... and Find best... for every "
                                             "setting, Preview, Apply..., profiles and LACT. Try a setting: the \"Modified from stock\" badge, the agreement, one row per "
                                             "setting, Apply with a warning for every change, and the go-back buttons. Undervolt and "
                                             "Overclock (Find a safe undervolt, Find a safe overclock): a search step by step with GPU Burnin, its live table, plot, result and "

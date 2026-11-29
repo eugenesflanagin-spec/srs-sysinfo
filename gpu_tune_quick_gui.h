@@ -15,5 +15,8 @@
 /* the page. tool = Try a setting, search[4] = the search pages (burner_search.h BS_AX_* order: undervolt, overclock,
    efficiency, VRAM speed), profiles = the Profiles page: all in the same stack */
 GtkWidget *gtune_quick_new(GtkWidget *tool, GtkWidget *const search[4], GtkWidget *profiles);
+/* (third Fable check L11) 1 = the page's card is an NVIDIA card (Quick tune is for AMD cards in this version): the tab
+   then opens on Try a setting */
+int gtune_quick_for_nvidia(GtkWidget *quick);
 
 #endif
