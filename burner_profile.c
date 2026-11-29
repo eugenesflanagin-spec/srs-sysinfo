@@ -668,8 +668,10 @@ int bpf_from_result(const char *text, const char *name, bpf_profile *p, char *wh
         const char *ov = tj_key(text, "other_values_during_search");
         if (ov && with_read(ov, p, why, n)) return -1;
     }
-    if (name && name[0]) snprintf(p->name, sizeof p->name, "%s", name);
-    else {
+    if (name && name[0]) {   /* the name given is checked as given (RTM Gemini p4 G2: it was cut to 48 characters first) */
+        if (!bpf_name_ok(name, why, n)) return -1;
+        snprintf(p->name, sizeof p->name, "%s", name);
+    } else {
         char stamp[16] = "";
         tj_text(tj_key(text, "run"), run, sizeof run);
         for (i = 0, k = 0; run[i] && k < 14; i++) if (a_digit((unsigned char)run[i])) stamp[k++] = run[i];

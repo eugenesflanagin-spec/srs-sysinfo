@@ -101,6 +101,14 @@ int main(void)
                               "\"subsystem_vendor_id\":\"0x1234\",\"subsystem_device_id\":\"0x5678\"},\"values\":{\"power_limit_w\":250},\"checked\":true}", "x", &p, why, sizeof why) == -1,
               "a result that names only a power limit is refused (no search of SRS finds one)");
         CHECK(bpf_from_result(result, "a/b", &p, why, sizeof why) == -1, "a bad name for it");
+        /* Gemini p4 G2: a name given for the result is checked as given, never first cut to 48 characters (the window's
+           name field takes 64) */
+        CHECK(bpf_from_result(result, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", &p, why, sizeof why) == -1 && strstr(why, "at most 48 characters"),
+              "a given name of 49 characters is refused (before: saved cut to 48)");
+        CHECK(bpf_from_result(result, "Undervolt found on the made-up card, checked 600 s, margin 20", &p, why, sizeof why) == -1 && strstr(why, "at most 48 characters"),
+              "a given name of 61 characters is refused, and says why");
+        CHECK(!bpf_from_result(result, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab", &p, why, sizeof why) && strlen(p.name) == 48 && p.name[47] == 'b',
+              "a given name of 48 characters is kept whole");
     }
 
     /* the file format both ways */
