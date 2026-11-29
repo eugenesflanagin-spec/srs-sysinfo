@@ -963,6 +963,54 @@ EOF
         svc_stop
     else echo "  skip  the killed-window run (BURNERD_TEST_BIN and FAKE_SYSFS_SO not given)"; fi
 
+    # RTM review M13: the card is not read again while the Apply dialog is up (here: a re-read asked for from outside, as
+    # the window's Refresh or an ended search ask, while the card moved to another PCI address and the service now serves
+    # a card there - as on a PC with two cards). The confirmed change goes to the card it was confirmed for - never to the
+    # card the page would find now - and the re-read follows the dialog
+    fixture -60 0 1250 304
+    fake tuning || exit 1
+    agree_file
+    rm -f "$TMP/m13-moved"
+    cat >"$TMP/script-m13" <<EOF
+set voltage -80
+click apply
+dialog
+wait-file $TMP/m13-moved
+tool-refresh
+dump
+dialog-press Apply
+dialog
+dialog-press Close
+dump
+quit
+EOF
+    rm -f "$TMP/m13-dpid"
+    (   # the card "moves" once the Apply dialog is up, and the stand-in service serves the card at the new address
+        for i in $(seq 1 900); do
+            if grep -q '^dialog: Apply' "$TMP/gui-m13.log" 2>/dev/null; then
+                sed -i 's/^PCI_SLOT_NAME=.*/PCI_SLOT_NAME=0000:0d:00.0/' "$D0/uevent"
+                { fake tuning FAKE_PCI=0000:0d:00.0; } 2>/dev/null && echo "$DPID" >"$TMP/m13-dpid"
+                : >"$TMP/m13-moved"; break
+            fi
+            sleep 0.1
+        done ) & CPID=$!
+    gui m13
+    kill "$CPID" 2>/dev/null; wait "$CPID" 2>/dev/null
+    [ -s "$TMP/m13-dpid" ] && DPID=$(cat "$TMP/m13-dpid")   # (the stand-in the helper started: stopped by svc_stop as usual)
+    L=$TMP/gui-m13.log
+    has "$L" "refresh: waits until the dialog is closed" "M13: a re-read asked for under the Apply dialog waits until it is closed"
+    sect "$L" 6 >"$TMP/m13a"
+    has "$TMP/m13a" "card: Made-Up Radeon RX Test" "  ... meanwhile the page still shows the confirmed card"
+    has "$TMP/m13a" "PCI 0000:0c:00.0" "  ... at its PCI address (0000:0c:00.0)"
+    grep -E '"method":"(tuning_session_begin|gpu_apply_settings|gpu_reset_defaults)"' "$LOG" | grep -q '0000:0d:00.0' &&
+        bad "  ... a session or change request named the card the page would find now (0000:0d:00.0): $(grep -m1 '0000:0d:00.0' "$LOG")" ||
+        ok "  ... no session or change request named another card than the confirmed one (0000:0d:00.0 is not asked to change)"
+    sect "$L" 10 >"$TMP/m13b"
+    has "$TMP/m13b" "PCI 0000:0d:00.0" "  ... after the dialog the page is read again (the card at its new address)"
+    fixture -60 0 1250 304
+
+    # (RTM review L60 / L43: the test-script gate of the pages is checked without a window - tests/gui-hooks-test.sh)
+
     # inside a made-up Flatpak sandbox (the VM / sandbox notice): the page shows the card, says why nothing can be changed,
     # names the GPU service as out of reach, and sends nothing
     fake tuning || exit 1

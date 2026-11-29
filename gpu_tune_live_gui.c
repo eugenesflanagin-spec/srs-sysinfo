@@ -17,14 +17,18 @@
  * card's own behaviour under whatever load it had: compare two sets taken under the same load (for example before and
  * after an undervolt).
  *
+ * A card that cannot be read for a moment (a GPU reset, a re-enumeration) is said so and read again on the next ticks,
+ * at the same pace; the strip does not give it up (RTM review L61).
+ *
  * Tests (tests/burner-comfort-gui-test.sh): SRS_TEST_LIVE_SCRIPT=FILE drives it and SRS_TEST_LIVE_LOG=FILE gets what it
- * shows; only with SRS_TESTING=1 and a made-up /sys (SRS_TEST_SYSFS_ROOT).
+ * shows; only with SRS_TESTING=1 and a made-up /sys (an absolute SRS_TEST_SYSFS_ROOT: gpu_tune_gui_dlg.h).
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "gpu_tune_gui.h"
 #include "burner_live.h"
 #include "gpu_tune.h"
+#include "gpu_tune_gui_dlg.h"
 
 #include <errno.h>
 #include <math.h>
@@ -44,13 +48,16 @@ typedef struct {
     guint timer;
     struct timespec t0;
     int filling, dead;
+    int hold;                       /* dialogs running now: the strip's memory is kept until they are closed (M7 / M14) */
+    int unread;                     /* the card at pci could not be read the last time (L61: tried again, not given up) */
     long long last_ms;              /* when the card was last read (monotonic ms; 0 = not yet) */
     int gap_ms;                     /* > 0: the card may sleep, readings this far apart (bl_sleep_gap_ms) */
 } lgui;
 
 static FILE *g_llog;
 static char **g_lscript;
-static int g_lline;
+static int g_lline, g_lclick, g_lwait;
+static GtkWidget *g_ldlg;           /* (tests) the dialog that is open now */
 
 static const char *samples_dir(char *b, size_t n)
 {
@@ -72,6 +79,7 @@ static void now_text(lgui *L, const bl_sample *s)
     size_t o = 0;
 #define ADD(...) do { if (o < sizeof t) o += (size_t)snprintf(t + o, sizeof t - o, __VA_ARGS__); } while (0)
     if (!L->pci[0]) ADD("Now: no graphics card");
+    else if (L->unread) ADD("Now: the card cannot be read at the moment (PCI %s) - SRS tries again", L->pci);
     else if (s->asleep) ADD("Now: the card is asleep (powered down to save energy) - not read, not woken");
     else if (L->gap_ms && s->t_s < 0) ADD("Now: paused so the card can sleep (no screen on it): read once every %.0f s", L->gap_ms / 1000.0);
     else {
@@ -87,6 +95,11 @@ static void now_text(lgui *L, const bl_sample *s)
     }
 #undef ADD
     gtk_label_set_text(GTK_LABEL(L->now), t);
+    if (L->pci[0] && L->unread) {   /* (L61) */
+        gtk_widget_set_tooltip_text(L->now, "SRS reads the card at this PCI address again every second. A card that comes back at a different "
+                                            "address (on a PC with several cards): close the SRS Burner tab and open it again.");
+        return;
+    }
     gtk_widget_set_tooltip_text(L->now, s->reasons[0] ? s->reasons : "\"Limited by\" is what the card's firmware says holds it back now (its gpu_metrics): "
                                                                      "power, current, temperature, other, nothing - or not reported. Read only.");
 }
@@ -110,7 +123,13 @@ static void take(lgui *L)
     }
     L->last_ms = now_ms;
     s.t_s = (double)(n.tv_sec - L->t0.tv_sec) + (n.tv_nsec - L->t0.tv_nsec) / 1e9;
-    if (bl_read(gtune_test_root(), L->pci, &s)) { L->pci[0] = 0; memset(&s, 0, sizeof s); now_text(L, &s); return; }
+    if (bl_read(gtune_test_root(), L->pci, &s)) {   /* (L61: the card is kept and read again on the next ticks) */
+        L->unread = 1;
+        memset(&s, 0, sizeof s);
+        now_text(L, &s);
+        return;
+    }
+    L->unread = 0;
     now_text(L, &s);
     if (s.asleep) return;
     if (L->ns < BL_MAXS) L->s[L->ns++] = s;
@@ -291,15 +310,15 @@ static void on_keep(GtkButton *b, gpointer d)
     gtk_box_pack_start(GTK_BOX(box), e, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(gtk_dialog_get_content_area(GTK_DIALOG(dl))), box, TRUE, TRUE, 0);
     gtk_dialog_set_default_response(GTK_DIALOG(dl), GTK_RESPONSE_CANCEL);
-    gtk_widget_show_all(dl);
-    if (gtk_dialog_run(GTK_DIALOG(dl)) == GTK_RESPONSE_OK) {
+    if (gtd_run(&dl, &L->hold, &g_ldlg) == GTK_RESPONSE_OK && !L->dead) {   /* (M7 / M14: gone with its window = Cancel) */
         char *n = g_strdup(gtk_entry_get_text(GTK_ENTRY(e)));
-        gtk_widget_destroy(dl);
+        gtd_end(&dl);
         keep_as(L, n);
         g_free(n);
         return;
     }
-    gtk_widget_destroy(dl);
+    gtd_end(&dl);
+    if (L->dead && g_llog) { fprintf(g_llog, "keep: closed with the window, nothing kept\n"); fflush(g_llog); }
 }
 
 static void export_to(lgui *L, const char *path)
@@ -331,14 +350,17 @@ static void on_csv(GtkButton *b, gpointer d)
     strftime(name, sizeof name, "srs-live-%Y%m%d-%H%M%S.csv", &tm);
     gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dl), name);
     gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(dl), g_get_home_dir());
-    if (gtk_dialog_run(GTK_DIALOG(dl)) == GTK_RESPONSE_ACCEPT) {
+    gtk_window_set_modal(GTK_WINDOW(dl), TRUE);
+    gtk_window_set_destroy_with_parent(GTK_WINDOW(dl), TRUE);   /* (M7 / M14: it goes with its window, and so it answers Cancel) */
+    if (gtd_run(&dl, &L->hold, &g_ldlg) == GTK_RESPONSE_ACCEPT && !L->dead) {
         char *p = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dl));
-        gtk_widget_destroy(dl);
+        gtd_end(&dl);
         if (p) export_to(L, p);
         g_free(p);
         return;
     }
-    gtk_widget_destroy(dl);
+    gtd_end(&dl);
+    if (L->dead && g_llog) { fprintf(g_llog, "csv: closed with the window, nothing exported\n"); fflush(g_llog); }
 }
 
 /* ------------------------------------------------------------------ tests */
@@ -364,14 +386,18 @@ static void on_map(GtkWidget *w, gpointer d)
 }
 
 static gboolean show_again(gpointer t) { gtk_widget_show(t); return G_SOURCE_REMOVE; }
+static gboolean idle_click(gpointer b) { g_lclick = 0; gtk_button_clicked(GTK_BUTTON(b)); return G_SOURCE_REMOVE; }
 
 static gboolean script_tick(gpointer d)
 {
     lgui *L = d;
     char *l, cmd[32] = "", a1[300] = "";
     if (!g_lscript || L->dead) return G_SOURCE_REMOVE;
-    if (!gtk_widget_get_mapped(L->box)) return G_SOURCE_CONTINUE;
+    if (!gtk_widget_get_mapped(L->box) || g_lclick) return G_SOURCE_CONTINUE;
+    if (g_lwait && !g_ldlg && ++g_lwait < 100) return G_SOURCE_CONTINUE;   /* wait-dialog: a dialog is up (30 s at most) */
+    g_lwait = 0;
     if (!(l = g_lscript[g_lline])) { fprintf(g_llog, "script: end\n"); fflush(g_llog); exit(0); }
+    if (!strncmp(l, "wait-file ", 10) && access(l + 10, F_OK)) return G_SOURCE_CONTINUE;   /* the test made a change of its own yet? */
     g_lline++;
     if (!*l || *l == '#') return G_SOURCE_CONTINUE;
     sscanf(l, "%31s %299[^\n]", cmd, a1);
@@ -403,6 +429,21 @@ static gboolean script_tick(gpointer d)
         gtk_widget_hide(t);
         g_timeout_add((guint)atoi(a1), show_again, t);
     }
+    else if (!strcmp(cmd, "click")) {   /* (M7 / M14) keep | csv: the button, from its own source (its dialog runs while the script goes on) */
+        GtkWidget *b = !strcmp(a1, "keep") ? L->b_keep : !strcmp(a1, "csv") ? L->b_csv : NULL;
+        if (!b) fprintf(g_llog, "click: no button %s\n", a1);
+        else { g_lclick = 1; g_idle_add(idle_click, b); }
+    }
+    else if (!strcmp(cmd, "wait-dialog")) g_lwait = 1;
+    else if (!strcmp(cmd, "wait-file")) fprintf(g_llog, "wait-file: there\n");
+    else if (!strcmp(cmd, "dialog")) fprintf(g_llog, "dialog: %s\n", g_ldlg ? gtk_window_get_title(GTK_WINDOW(g_ldlg)) : "none");
+    else if (!strcmp(cmd, "destroy-window")) {   /* the main window goes (as the tray's Quit SRS does it) while a dialog may be up */
+        GtkWidget *t = gtk_widget_get_toplevel(L->box);
+        fprintf(g_llog, "destroy-window: the window goes\n");
+        fflush(g_llog);
+        if (GTK_IS_WINDOW(t)) gtk_widget_destroy(t);
+        return G_SOURCE_REMOVE;
+    }
     else if (!strcmp(cmd, "shot")) shot(gtk_widget_get_toplevel(L->box), a1);
     else if (!strcmp(cmd, "shot-strip")) shot(L->box, a1);
     else if (!strcmp(cmd, "quit")) { fprintf(g_llog, "script: quit\n"); fflush(g_llog); exit(0); }
@@ -411,15 +452,24 @@ static gboolean script_tick(gpointer d)
     return G_SOURCE_CONTINUE;
 }
 
+/* the strip's memory goes when no dialog of it runs any more (M7 / M14: a dialog may still be up when the window goes) */
+static gboolean free_idle(gpointer d)
+{
+    lgui *L = d;
+    if (L->hold) return G_SOURCE_CONTINUE;
+    g_free(L->s);
+    g_free(L->set);
+    g_free(L);
+    return G_SOURCE_REMOVE;
+}
 static void on_destroy(GtkWidget *w, gpointer d)
 {
     lgui *L = d;
     (void)w;
     L->dead = 1;
-    if (L->timer) g_source_remove(L->timer);
-    g_free(L->s);
-    g_free(L->set);
-    g_free(L);
+    g_lscript = NULL;   /* (tests) the script's timer stops */
+    if (L->timer) { g_source_remove(L->timer); L->timer = 0; }
+    g_timeout_add(200, free_idle, L);
 }
 
 GtkWidget *gtune_live_new(void)
@@ -480,7 +530,7 @@ GtkWidget *gtune_live_new(void)
     {
         const char *s = getenv("SRS_TEST_LIVE_SCRIPT"), *lg = getenv("SRS_TEST_LIVE_LOG"), *t = getenv("SRS_TESTING");
         char *txt = NULL;
-        if (s && lg && t && !strcmp(t, "1") && getenv("SRS_TEST_SYSFS_ROOT") && g_file_get_contents(s, &txt, NULL, NULL) && (g_llog = fopen(lg, "w"))) {
+        if (s && lg && t && !strcmp(t, "1") && gtd_test_hooks_ok(0) && g_file_get_contents(s, &txt, NULL, NULL) && (g_llog = fopen(lg, "w"))) {
             g_lscript = g_strsplit(txt, "\n", -1);
             g_timeout_add(300, script_tick, L);
         }

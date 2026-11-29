@@ -564,6 +564,19 @@ has "$TMP/w3" "Suggested: memory clock 2608 MHz (checked by the final check)" " 
     && ok "  ... only the memory clock was written, in 30 MHz steps (2518 .. 2638, the final check at 2608, back to 2518)" || bad "writes: $(cut -f1,2 "$LOG" | paste -sd' ')"
 has "$TMP/w4" "in 40 MHz steps" "  ... a larger step (40 MHz) is taken by the field"
 widthok "$TMP/w3" "the VRAM page at 2518 MHz with its result"
+echo "== RTM review M7 / M14: the window goes away while the Start dialog is up - Cancel, nothing started, no crash"
+# (as the tray's Quit SRS does it: the dialog is destroyed with its window. Freed memory is filled - MALLOC_PERTURB_ - and a
+#  GLib critical aborts, so a touch of the freed dialog shows)
+printf '%s\n' show tick "click start" dialog destroy-window >"$TMP/script-gone"
+leakcheck "before the window (gone)"
+env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d G_DEBUG=fatal-criticals MALLOC_PERTURB_=165 GSETTINGS_BACKEND=memory SRS_TEST_SEARCH_PAGE=vram \
+    SRS_TEST_SEARCH_SCRIPT="$TMP/script-gone" SRS_TEST_SEARCH_LOG="$TMP/gui-gone.log" timeout 60 nice -n 19 "$GUI" --gui-new --gui-open=gputune >"$TMP/gui-gone.out" 2>&1; rc=$?
+L=$TMP/gui-gone.log
+grep -q "^  button: Start the search" "$L" && grep -q "^destroy-window: the window goes" "$L" && grep -q "^start: cancelled" "$L" && [ $rc = 0 ] &&
+    ok "the main window destroyed under the Start dialog: answered Cancel, the window ended normally" || { bad "gone: exit $rc"; tail -6 "$L" | sed 's/^/        /'; tail -5 "$TMP/gui-gone.out" | sed 's/^/        /'; }
+grep -q "^start: [0-9a-z]" "$L" && ! grep -q "^start: cancelled" "$L" && bad "  ... a search was started" || ok "  ... no search was started"
+srs_glib_check "$TMP/gui-gone.out" "gone (G_DEBUG=fatal-criticals)" || fail=1
+leakcheck "after the window (gone)"
 kill "$XPID" 2>/dev/null; wait "$XPID" 2>/dev/null; XPID=   # (waited for: 3.0 triple check)
 n=0; for f in burner-overclock burner-overclock-pause burner-overclock-result burner-efficiency burner-efficiency-result burner-vram burner-vram-result; do [ -s "$SHOTS/$f.png" ] && n=$((n + 1)) || bad "screenshot $f.png missing"; done
 [ $n = 7 ] && ok "7 screenshots of the overclock, efficiency and VRAM pages drawn"

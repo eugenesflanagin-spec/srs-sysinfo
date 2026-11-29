@@ -316,6 +316,30 @@ has "$TMP/b1" "start=0 stop=0" "Flatpak: Use at start-up / Stop greyed"
 has "$TMP/b1" "Flatpak sandbox" "Flatpak: the reason is shown"
 [ -z "$(writes)" ] && ok "Flatpak: nothing reached the card" || bad "writes: $(writes)"
 
+echo "== RTM review M7 / M14: the window goes away while a Profiles dialog is up - Cancel, nothing saved, no crash"
+# (as the tray's Quit SRS does it: the dialog is destroyed with its window. Freed memory is filled - MALLOC_PERTURB_ - and a
+#  GLib critical aborts, so a touch of the freed dialog, its name field or the page's message line shows)
+# gone TAG WHAT EXPECT
+gone() {
+    local rc
+    leakcheck "before the window ($1)"
+    env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d G_DEBUG=fatal-criticals MALLOC_PERTURB_=165 GSETTINGS_BACKEND=memory \
+        SRS_TEST_PROFILE_SCRIPT="$TMP/script-$1" SRS_TEST_PROFILE_LOG="$TMP/gui-$1.log" timeout 60 nice -n 19 "$GUI" --gui-new --gui-open=gputune >"$TMP/gui-$1.out" 2>&1; rc=$?
+    grep -q "^  button: " "$TMP/gui-$1.log" && grep -q "^destroy-window: the window goes" "$TMP/gui-$1.log" && grep -qF -- "$3" "$TMP/gui-$1.log" && [ $rc = 0 ] && ok "$2" ||
+        { bad "$2 (exit $rc)"; tail -6 "$TMP/gui-$1.log" | sed 's/^/        /'; tail -5 "$TMP/gui-$1.out" | sed 's/^/        /'; }
+    srs_glib_check "$TMP/gui-$1.out" "$1 (G_DEBUG=fatal-criticals)" || fail=1
+    leakcheck "after the window ($1)"
+}
+PROF=$XDG_CONFIG_HOME/srs/gpu-profiles
+np=$(command ls "$PROF" 2>/dev/null | wc -l)
+printf '%s\n' show "click save" dialog destroy-window >"$TMP/script-gonesave"
+gone gonesave "Save current values as a profile...: the window destroyed under the dialog - Cancel, the page's gone message line not written" \
+    "message (the page is gone, not shown): Cancelled. Nothing was saved."
+printf '%s\n' show "select uv found" "click rename" dialog destroy-window >"$TMP/script-gonerename"
+gone gonerename "Rename...: the window destroyed under the dialog - its name field is not read" "destroy-window: the window goes"
+[ "$(command ls "$PROF" 2>/dev/null | wc -l)" = "$np" ] && ok "  ... no profile was saved or renamed" || bad "the profiles changed: $(command ls "$PROF")"
+[ -z "$(writes)" ] && ok "  ... nothing reached the card" || bad "writes: $(writes)"
+
 kill "$XPID" 2>/dev/null; wait "$XPID" 2>/dev/null; XPID=
 n=0; for f in burner-profiles burner-profile-apply burner-profile-lact burner-profile-startup burner-profiles-startup burner-profile-tux; do [ -s "$SHOTS/$f.png" ] && n=$((n + 1)) || bad "screenshot $f.png missing"; done
 [ $n = 6 ] && ok "6 screenshots drawn"

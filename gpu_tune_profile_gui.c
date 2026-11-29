@@ -24,6 +24,7 @@
 #include "burner_profile.h"
 #include "burner_warn.h"
 #include "gpu_tune.h"
+#include "gpu_tune_gui_dlg.h"
 #include "burner_live.h"
 #include "gpu_tune_run.h"
 #include "runenv.h"
@@ -74,23 +75,22 @@ static void say(pgui *P, int orange, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(b, sizeof b, fmt, ap);
     va_end(ap);
+    if (P->dead) {   /* (RTM review M14: the page went with its window under a dialog - its label is gone) */
+        if (g_plog) { fprintf(g_plog, "message (the page is gone, not shown): %s\n", b); fflush(g_plog); }
+        return;
+    }
     gtk_label_set_text(GTK_LABEL(P->msg), b);
     cls(P->msg, "burner-orange", orange);
     gtk_widget_set_visible(P->msg, b[0] != 0);
 }
 
-/* ------------------------------------------------------------------ dialogs (default button: Cancel) */
-static int dlg_run(pgui *P, GtkWidget *d)
+/* ------------------------------------------------------------------ dialogs (default button: Cancel)
+   RTM review M7 / M14: gtd_run watches the caller's pointer *dl - a dialog destroyed with its window sets it to NULL and
+   answers Cancel. The caller reads the dialog's fields only after OK (the dialog is still there then), and ends it with
+   gtd_end(&dl), which destroys it only if it is still there */
+static int dlg_run(pgui *P, GtkWidget **dl)
 {
-    int r;
-    GtkWidget *c = g_object_get_data(G_OBJECT(d), "cancel");
-    gtk_widget_show_all(d);
-    if (c) gtk_widget_grab_focus(c);
-    g_pdlg = d;
-    P->hold++;
-    r = gtk_dialog_run(GTK_DIALOG(d));
-    P->hold--;
-    g_pdlg = NULL;
+    int r = gtd_run(dl, &P->hold, &g_pdlg);
     return P->dead ? GTK_RESPONSE_CANCEL : r;
 }
 static GtkWidget *dlg_new(pgui *P, const char *title, const char *ok, int danger, GtkWidget **box)
@@ -354,11 +354,11 @@ static void on_save(GtkButton *b, gpointer d)
     for (i = BPT_NONE; i <= BPT_PERFORMANCE; i++) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(tc), i == BPT_NONE ? "No tier" : bpf_tier_label(i));
     gtk_combo_box_set_active(GTK_COMBO_BOX(tc), 0);
     gtk_box_pack_start(GTK_BOX(box), tc, FALSE, FALSE, 2);
-    if (dlg_run(P, dl) != GTK_RESPONSE_OK) { gtk_widget_destroy(dl); say(P, 0, "Cancelled. Nothing was saved."); return; }
+    if (dlg_run(P, &dl) != GTK_RESPONSE_OK) { gtd_end(&dl); say(P, 0, "Cancelled. Nothing was saved."); return; }
     snprintf(name, sizeof name, "%s", gtk_entry_get_text(GTK_ENTRY(e)));
     p.tier = gtk_combo_box_get_active(GTK_COMBO_BOX(tc));
     if (p.tier < 0) p.tier = BPT_NONE;
-    gtk_widget_destroy(dl);
+    gtd_end(&dl);
     snprintf(p.name, sizeof p.name, "%.48s", name);
     if (!bpf_name_ok(name, why, sizeof why) || bpf_save(&p, 0, why, sizeof why)) { say(P, 1, "Not saved: %s.", why); return; }
     refresh(P);
@@ -440,7 +440,7 @@ static void on_result(GtkButton *b, gpointer d)
     R.ok = g_object_get_data(G_OBJECT(dl), "ok");
     g_signal_connect(R.cb, "changed", G_CALLBACK(res_preview), &R);
     gtk_combo_box_set_active(GTK_COMBO_BOX(R.cb), 0);
-    k = dlg_run(P, dl);
+    k = dlg_run(P, &dl);
     if (k == GTK_RESPONSE_OK) {   /* the result chosen now, read again */
         char *ch = gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(R.cb)), name[80];
         snprintf(name, sizeof name, "%s", gtk_entry_get_text(GTK_ENTRY(R.ne)));
@@ -455,7 +455,7 @@ static void on_result(GtkButton *b, gpointer d)
         }
         free(t);
     } else say(P, 0, "Cancelled. Nothing was saved.");
-    gtk_widget_destroy(dl);
+    gtd_end(&dl);
     for (i = 0; i < n; i++) g_free(names[i]);
 }
 
@@ -473,9 +473,9 @@ static void on_rename(GtkButton *b, gpointer d)
     dpar(box, "", startup_named(P, &P->pv[k]) ? "This is your start-up profile: renaming it turns the start-up profile off (choose Use at start-up... again afterwards)." :
                   "Only the name changes; nothing on the card changes.", startup_named(P, &P->pv[k]));
     e = entry(box, "New name", old);
-    if (dlg_run(P, dl) != GTK_RESPONSE_OK) { gtk_widget_destroy(dl); return; }
+    if (dlg_run(P, &dl) != GTK_RESPONSE_OK) { gtd_end(&dl); return; }
     snprintf(name, sizeof name, "%s", gtk_entry_get_text(GTK_ENTRY(e)));
-    gtk_widget_destroy(dl);
+    gtd_end(&dl);
     if (!bpf_name_ok(name, why, sizeof why)) { say(P, 1, "Not renamed: %s.", why); return; }
     /* the new name first: the start-up profile is not turned off for a rename that cannot be done */
     if (!bpf_same_file(old, name) && bpf_exists(name)) { say(P, 1, "Not renamed: a profile named \"%s\" exists already. Nothing was changed.", name); return; }
@@ -511,8 +511,8 @@ static void on_delete(GtkButton *b, gpointer d)
     dpar(box, "Profile:", name, 0);
     restat(P);
     if (startup_named(P, &P->pv[k])) dpar(box, "", "This is your start-up profile: it is turned off first.", 1);
-    if (dlg_run(P, dl) != GTK_RESPONSE_OK) { gtk_widget_destroy(dl); return; }
-    gtk_widget_destroy(dl);
+    if (dlg_run(P, &dl) != GTK_RESPONSE_OK) { gtd_end(&dl); return; }
+    gtd_end(&dl);
     if (startup_off_if(P, &P->pv[k]) < 0) return;
     if (bpf_delete(name, why, sizeof why)) say(P, 1, "Not deleted: %s.", why);
     else say(P, 0, "Deleted \"%s\". Nothing on the card was changed.", name);
@@ -613,9 +613,9 @@ static void on_lact(GtkButton *b, gpointer d)
     g_signal_connect(L.e, "changed", G_CALLBACK(lact_preview), &L);
     gtk_widget_set_no_show_all(L.err, TRUE);
     lact_preview(NULL, &L);
-    if (dlg_run(P, dl) != GTK_RESPONSE_OK) { gtk_widget_destroy(dl); say(P, 0, "Cancelled. Nothing was written."); return; }
+    if (dlg_run(P, &dl) != GTK_RESPONSE_OK) { gtd_end(&dl); say(P, 0, "Cancelled. Nothing was written."); return; }
     snprintf(ln, sizeof ln, "%s", gtk_entry_get_text(GTK_ENTRY(L.e)));
-    gtk_widget_destroy(dl);
+    gtd_end(&dl);
     if (!bpf_lact_name_ok(ln)) { say(P, 1, "Not written: \"%s\" is not a LACT name SRS writes.", ln); return; }
     /* LACT's file once more, now (it may have got that name while the dialog was open) */
     if ((k = gtune_lact_name_taken(ln, L.p.pci, NULL, 0, why, sizeof why))) {
@@ -714,8 +714,8 @@ static void on_start(GtkButton *b, gpointer d)
     ok = g_object_get_data(G_OBJECT(dl), "ok");
     gtk_widget_set_sensitive(ok, FALSE);
     g_signal_connect(tick, "toggled", G_CALLBACK(on_tick), ok);
-    if (dlg_run(P, dl) != GTK_RESPONSE_OK || !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(tick))) { gtk_widget_destroy(dl); say(P, 0, "Cancelled. Nothing was sent."); return; }
-    gtk_widget_destroy(dl);
+    if (dlg_run(P, &dl) != GTK_RESPONSE_OK || !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(tick))) { gtd_end(&dl); say(P, 0, "Cancelled. Nothing was sent."); return; }
+    gtd_end(&dl);
     for (i = 0; i < GTV_N; i++) v[i] = p.v[i] == BPF_NONE ? GTN_NONE : p.v[i];
     if ((rc = gtune_boot_set(P->st, g, p.name, v, &a))) { say(P, 1, "%s%s", rc == 2 ? "Not sent: " : "SRS's GPU service refused: ", a.msg); return; }
     exe = realpath("/proc/self/exe", NULL);
@@ -780,11 +780,11 @@ static void on_launch(GtkButton *b, gpointer d)
              "would need the typed number), nothing is applied and the game runs on the card's present values.", 0);
         dpar(box, "SRS only shows this text.", "It never edits Steam's or any launcher's files: you paste it yourself.", 0);
     }
-    if (dlg_run(P, dl) == GTK_RESPONSE_OK) {
+    if (dlg_run(P, &dl) == GTK_RESPONSE_OK) {
         gtk_clipboard_set_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD), steam, -1);
         say(P, 0, "The Steam launch line is on the clipboard: %s", steam);
     }
-    gtk_widget_destroy(dl);
+    gtd_end(&dl);
 }
 
 static void on_tux(GtkButton *b, gpointer d)
@@ -841,12 +841,12 @@ static void on_tux(GtkButton *b, gpointer d)
         free(f);
     }
     gtk_widget_set_sensitive(g_object_get_data(G_OBJECT(dl), "ok"), ni > 0);
-    if (dlg_run(P, dl) == GTK_RESPONSE_OK && ni) {
+    if (dlg_run(P, &dl) == GTK_RESPONSE_OK && ni) {
         for (k = 0; k < ni; k++) if (!bpf_save(&in[k], 0, why, sizeof why)) done++;
         refresh(P);
         say(P, done < ni, "Imported %d of %d profile%s. Nothing in Tux Burner's folder and nothing on the card was changed.", done, ni, ni == 1 ? "" : "s");
     } else say(P, 0, ni ? "Cancelled. Nothing was imported." : "Nothing to import.");
-    gtk_widget_destroy(dl);
+    gtd_end(&dl);
     g_free(it);
     g_free(in);
 }
@@ -969,6 +969,13 @@ static gboolean script_tick(gpointer d)
         } else gtk_dialog_response(GTK_DIALOG(g_pdlg), GTK_RESPONSE_CANCEL);
     } else if (!strcmp(cmd, "dialog-enter")) { if (g_pdlg) gtk_window_activate_default(GTK_WINDOW(g_pdlg)); }
     else if (!strcmp(cmd, "shot")) shot(g_pdlg ? g_pdlg : gtk_widget_get_toplevel(P->page), a1);
+    else if (!strcmp(cmd, "destroy-window")) {   /* (M7 / M14) the main window goes (as the tray's Quit SRS does it) while a dialog may be up */
+        GtkWidget *t = gtk_widget_get_toplevel(P->page);
+        fprintf(g_plog, "destroy-window: the window goes\n");
+        fflush(g_plog);
+        if (GTK_IS_WINDOW(t)) gtk_widget_destroy(t);
+        return G_SOURCE_REMOVE;
+    }
     else if (!strcmp(cmd, "quit")) { fprintf(g_plog, "script: quit\n"); fflush(g_plog); exit(0); }
     else if (!strcmp(cmd, "end")) { fprintf(g_plog, "script: done (the window stays)\n"); fflush(g_plog); g_pscript = NULL; return G_SOURCE_REMOVE; }
     else fprintf(g_plog, "script: unknown command %s\n", cmd);
@@ -979,7 +986,7 @@ static void script_start(pgui *P)
 {
     const char *s = getenv("SRS_TEST_PROFILE_SCRIPT"), *lg = getenv("SRS_TEST_PROFILE_LOG"), *t = getenv("SRS_TESTING");
     char *txt = NULL;
-    if (!s || !lg || !t || strcmp(t, "1") || !getenv("SRS_TEST_SYSFS_ROOT") || !getenv("SRS_BURNERD_SOCKET")) return;
+    if (!s || !lg || !t || strcmp(t, "1") || !gtd_test_hooks_ok(1)) return;   /* (RTM review L60 / L43: a made-up /sys, not the real socket) */
     if (!g_file_get_contents(s, &txt, NULL, NULL) || !(g_plog = fopen(lg, "w"))) { g_free(txt); return; }
     g_pscript = g_strsplit(txt, "\n", -1);
     g_free(txt);

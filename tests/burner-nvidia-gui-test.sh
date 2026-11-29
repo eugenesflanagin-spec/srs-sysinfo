@@ -42,6 +42,7 @@ fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
 has() { grep -qF -- "$2" "$1" && ok "$3" || { bad "$3 (no '$2')"; sed 's/^/        /' "$1" | head -40; }; }
+hasnt() { grep -qF -- "$2" "$1" && { bad "$3 (found '$2')"; sed 's/^/        /' "$1" | head -30; } || ok "$3"; }
 
 # ---------------------------------------------------------------- leak watch: the real desktop's helpers and mounts
 ME=$(id -u)
@@ -176,6 +177,15 @@ has "$TMP/p2" "Warranty" "  ... warranty"
 has "$TMP/p2" "your decision and your responsibility" "  ... responsibility"
 [ "$(nvget core_off)" = 200 ] && ok "the typed 200 and Apply: the stand-in card has +200 MHz" || { bad "core after apply: $(nvget core_off)"; tail -40 "$L"; }
 grep -q "SERIAL-ASKED" "$NVLOG" && bad "the serial number was asked for" || ok "NVML's serial number is never asked for"
+
+echo "== RTM review L59: Show what would change with only the memory clock offset staged"
+printf '%s\n' "set memory 100" dump "click show" dialog "dialog-press Close" quit >"$TMP/script-show"
+gui show
+L=$TMP/gui-show.log
+sect "$L" 2 >"$TMP/s1"; sect "$L" 4 >"$TMP/s2"
+has "$TMP/s1" "pending: * 1 change not applied" "the memory clock offset alone staged: 1 change not applied"
+hasnt "$TMP/s2" "Nothing would change" "  ... Show what would change does not say that nothing would change"
+has "$TMP/s2" "What SRS's GPU service would do (nothing is written now)" "  ... it shows what the service would do"
 
 echo "== the clock lock, the curve, back to factory"
 printf '%s\n' "click nv-lock" dialog "dialog-press Next" dialog "shot $SHOTS/burner-nvidia-lock.png" "dialog-press Apply" dialog "dialog-press Close" dump \

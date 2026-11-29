@@ -322,6 +322,49 @@ if command -v strace >/dev/null; then
     else ok "  ... the whole window (strace) opened none of its hwmon, pp_od_clk_voltage, gpu_metrics or gpu_od files"; fi
 else echo "  skip  the asleep card under strace (no strace)"; fi
 
+echo "== RTM review L61: a card the strip cannot read for a moment is said so and read again (not given up)"
+mkcard; start
+rm -f "$TMP/l61-gone" "$TMP/l61-back"
+printf '%s\n' sample dump "wait-file $TMP/l61-gone" sample dump "wait-file $TMP/l61-back" sample dump quit >"$TMP/script-l61"
+(   # the card "drops off" (its PCI address is not found) after the first dump and is back after the second
+    for i in $(seq 1 900); do
+        c=$(grep -c '^now:' "$TMP/gui-l61.log" 2>/dev/null)
+        if [ "${c:-0}" -ge 1 ] && [ ! -e "$TMP/l61-gone" ]; then sed -i 's/^PCI_SLOT_NAME=.*/PCI_SLOT_NAME=0000:09:00.0/' "$D0/uevent"; : >"$TMP/l61-gone"; fi
+        if [ "${c:-0}" -ge 2 ] && [ ! -e "$TMP/l61-back" ]; then sed -i 's/^PCI_SLOT_NAME=.*/PCI_SLOT_NAME=0000:03:00.0/' "$D0/uevent"; : >"$TMP/l61-back"; break; fi
+        sleep 0.1
+    done ) & CPID=$!
+gui live l61
+kill "$CPID" 2>/dev/null; wait "$CPID" 2>/dev/null
+dumpn "$TMP/gui-l61.log" 1 >"$TMP/l1"; dumpn "$TMP/gui-l61.log" 2 >"$TMP/l2"; dumpn "$TMP/gui-l61.log" 3 >"$TMP/l3"
+grep -qE "^now: Now:  [0-9]+ MHz" "$TMP/l1" && ok "the strip reads the card" || { bad "l61 first reading"; cat "$TMP/l1"; }
+has "$TMP/l2" "now: Now: the card cannot be read at the moment (PCI 0000:03:00.0) - SRS tries again" "the card not found at its PCI address: said so, not \"no graphics card\""
+grep -qE "^now: Now:  [0-9]+ MHz" "$TMP/l3" && ok "  ... and read again once it is back (the strip did not give it up)" || { bad "l61: not read again"; cat "$TMP/l3"; }
+
+# gone KIND TAG WHAT EXPECT: (RTM review M7 / M14) the main window destroyed under a dialog (as the tray's Quit SRS does it):
+# the run ends by itself (exit 0), the log says EXPECT. Freed memory is filled (MALLOC_PERTURB_) and a GLib critical aborts
+# (G_DEBUG=fatal-criticals), so a touch of the freed dialog, its fields or the freed page shows (GSETTINGS_BACKEND=memory:
+# the file chooser keeps its own settings, and the private bus has no dconf)
+gone() {
+    local var=SRS_TEST_BURNER kind=$1 tag=$2 rc
+    [ "$kind" = live ] && var=SRS_TEST_LIVE
+    [ "$kind" = prof ] && var=SRS_TEST_PROFILE
+    leakcheck "before the window ($tag)"
+    env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d G_DEBUG=fatal-criticals MALLOC_PERTURB_=165 GSETTINGS_BACKEND=memory "${var}_SCRIPT=$TMP/script-$tag" "${var}_LOG=$TMP/gui-$tag.log" \
+        timeout 60 nice -n 19 ${GUIWRAP:-} "$GUI" --gui-new --gui-open=gputune >"$TMP/gui-$tag.out" 2>&1; rc=$?
+    grep -q "^destroy-window: the window goes" "$TMP/gui-$tag.log" && grep -qF -- "$4" "$TMP/gui-$tag.log" && [ $rc = 0 ] && ok "$3" ||
+        { bad "$3 (exit $rc)"; tail -5 "$TMP/gui-$tag.log" | sed 's/^/        /'; tail -5 "$TMP/gui-$tag.out" | sed 's/^/        /'; }
+    srs_glib_check "$TMP/gui-$tag.out" "$tag (G_DEBUG=fatal-criticals)" || fail=1
+    leakcheck "after the window ($tag)"
+}
+echo "== RTM review M7 / M14: the window goes away under the live strip's dialogs - Cancel, nothing touched afterwards"
+mkcard; start
+printf '%s\n' open "click keep" wait-dialog dialog destroy-window >"$TMP/script-gonekeep"
+gone live gonekeep "Keep these samples as...: the window destroyed under the dialog - nothing kept, no crash" "keep: closed with the window, nothing kept"
+printf '%s\n' open "click csv" wait-dialog dialog destroy-window >"$TMP/script-gonecsv"
+gone live gonecsv "Export CSV...: the file chooser goes with the window - nothing exported, no crash" "csv: closed with the window, nothing exported"
+[ -z "$(command ls "$HOME"/srs-live-*.csv 2>/dev/null)" ] && ok "  ... no CSV file was made" || bad "a CSV appeared: $(command ls "$HOME"/srs-live-*.csv)"
+grep -q "^dialog: Export the live values as CSV" "$TMP/gui-gonecsv.log" && ok "  ... (the file chooser was up when the window went)" || bad "no file chooser: $(cat "$TMP/gui-gonecsv.log")"
+
 echo "== Profiles: Launch options... (it only shows the text)"
 mkcard; start
 nice -n 19 "$SRS" burner profile save 'Game 1' --voltage-offset -50 --yes </dev/null >"$TMP/ps" 2>&1 || { bad "profile save"; cat "$TMP/ps"; }
