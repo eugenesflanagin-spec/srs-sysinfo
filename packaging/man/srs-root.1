@@ -69,6 +69,24 @@ USB-attached disks are skipped for SMART unless
 .B SRS_SMART_USB=1
 is set.
 .PP
+It loads kernel modules where a read needs them (with
+.BR modprobe (8),
+failures ignored):
+.B msr
+at every collection, because the MSR reads go through
+.IR /dev/cpu/N/msr ,
+which only that module provides;
+.B i2c\-dev
+only with Read DIMM PMIC=1, because i2cdump reads the PMICs through the
+.I /dev/i2c\-N
+nodes it provides;
+.B ec_sys
+only with Read EC=1 (see above); and
+.B acpi_call
+only for \-\-acpi\-eval.
+msr, i2c\-dev and acpi_call stay loaded afterwards; srs-root does not unload them
+(ec_sys is unloaded again if srs-root loaded it).
+.PP
 .B srs-gui
 runs it through
 .BR pkexec (1)

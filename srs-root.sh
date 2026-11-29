@@ -6,6 +6,9 @@
 # ryzen_smu: an address is written to its smn file, which only selects what to read), the EBDA (/dev/mem below 1 MB),
 # and copies of the kernel's debugfs GPIO table and amdgpu VBIOS copy, and (3.0) the NAMES of two amdgpu debug files a
 # kernel patch adds (dri-debugfs.txt; the files themselves are never read). Nothing is written to devices.
+# Kernel modules it loads (modprobe, left loaded): msr at every run (the MSR reads need /dev/cpu/N/msr), i2c-dev only
+# with the Read DIMM PMIC option (i2cdump needs /dev/i2c-N), acpi_call only for --acpi-eval; ec_sys (Read EC, with
+# write_support=0) is unloaded again if srs-root loaded it.
 # `srs-root --user NAME` collects for NAME (used by the srs-root@NAME.service boot unit).
 #
 # 2.6.0, how the data gets to the user (root writes nothing inside the user's home):
