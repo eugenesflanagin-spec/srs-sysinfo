@@ -572,6 +572,21 @@ for i in $(seq 1 60); do ask '{"method":"status"}' >"$TMP/st.json"; js "$TMP/st.
 [ "$(writes)" = "gpu_od/fan_ctrl/fan_curve	r|hwmon/hwmon4/power1_cap	290000000|pp_od_clk_voltage	vo 0|pp_od_clk_voltage	c|hwmon/hwmon4/power1_cap	290000000" ] && [ "$(cat "$H0/power1_cap")" = 290000000 ] \
     && ok "RTM review L92: the return's fan \"r\" moved the power limit (304 W): written back to 290 W at once, then 0 mV (and its commit checked the same way)" || { bad "L92: $(writes)"; cat "$TMP/st.json"; }
 js "$TMP/st.json" 'd["result"]["last_return"]["message"].startswith("the card\x27s own automatic fan was put back first")' && ok "  ... and the return's outcome names that fan commit" || { bad "  ... L92 outcome"; cat "$TMP/st.json"; }
+# RTM fix F1 L3: the return's fan "r" is answered with an error after it was handed over (it may have reached the card): the
+# attempt is spent and said - no second "r" after every quiet wait
+fixture; FAULT=suspend-after-5 start; FAULT=
+ask "{\"method\":\"tuning_session_begin\",$ID0}" >"$TMP/sb.json"
+TOK=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["result"]["session"])' "$TMP/sb.json")
+w gpu_apply_voltage_offset "\"voltage_offset_mv\":-50,\"session\":\"$TOK\""
+w gpu_apply_fan_curve "\"fan_curve\":\"$GOOD\",\"fan_full_c\":85,\"session\":\"$TOK\""
+printf 'active\n' >"$D0/power/runtime_status"; : >"$LOG"
+FAULT=reject-commit restart; FAULT=
+for i in $(seq 1 120); do ask '{"method":"status"}' >"$TMP/st.json"; js "$TMP/st.json" 'd["result"]["session"] is None and d["result"]["last_return"] is not None' && break; sleep 0.2; done
+sleep 2.5   # (two more quiet waits: a waiting return would write "r" again)
+n=$(writes | tr '|' '\n' | grep -cP 'fan_curve\tr$')
+[ "$n" = 1 ] && js "$TMP/st.json" 'd["result"]["last_return"]["ok"] is False and d["result"]["last_return"]["message"].startswith("the GPU service first wrote") and "may or may not have reached the card" in d["result"]["last_return"]["message"]' \
+    && ok "RTM fix F1 L3: the return's fan \"r\" errors after it was handed over: one \"r\" only, the attempt is spent, and the outcome says it may have reached the card" \
+    || { bad "F1 L3: $n x r, $(writes)"; cat "$TMP/st.json"; }
 # L49: Fans back to automatic while a start-up profile is on and its note cannot be written
 fixture; start
 ask "{\"method\":\"set_boot_profile\",$ID0,\"name\":\"uv\",\"voltage_offset_mv\":-50}" >"$TMP/bp.json"
