@@ -822,7 +822,8 @@ Auto-UV ladder (`auto_uv/amd_sweep.py`, `run_ladder`), rewritten in C. Tux Burne
 Flanagin, a fork of PenguinBurner by jpietek, GPL-3.0-or-later. The NVIDIA backend (3.0, untested on real cards) is SRS's own C
 code based on facts from Tux Burner's `gpu/backend.rs` and `gpu/nvapi.rs` (no code copied); NVML and NVAPI are parts of
 NVIDIA's driver, loaded at run time, not shipped. GPU Tuning reads the settings file of **LACT** by Ilya Zlobintsev (MIT,
-<https://github.com/ilya-zlobintsev/LACT>). `gpu-burn --watch-kernel`
+<https://github.com/ilya-zlobintsev/LACT>), and Apply through LACT talks to LACT's service in the request and answer
+shapes of LACT 0.10.1's source (facts only, no code copied). `gpu-burn --watch-kernel`
 looks for the amdgpu driver's reset messages and NVIDIA's documented Xid lines. Details:
 [CREDITS.md](CREDITS.md).
 

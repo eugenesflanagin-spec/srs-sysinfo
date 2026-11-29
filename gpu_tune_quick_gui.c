@@ -1325,7 +1325,8 @@ static void on_lact_apply(GtkButton *b, gpointer d)
     if (rc == -2 || rc == -3) {   /* not known whether LACT took it: its own timer puts it back; the read-back tells */
         if (!Q->dead) say(Q, "Apply through LACT: %s. %s", why, rc == -3 ? "SRS asked LACT to put its old values back." :
                           "SRS sends nothing more: if LACT took the change, its own timer puts the old values back.");
-        if (!Q->dead) { q_wait_timer(Q, timer, sent_us); waited = 1; }
+        /* (no answer: LACT's timer may have started only when its apply ended, after SRS gave up - counted from now) */
+        if (!Q->dead) { q_wait_timer(Q, timer, rc == -2 ? g_get_monotonic_time() : sent_us); waited = 1; }
     } else if (timer == 0) {   /* (L1) LACT 0.10.1 has no "kept at once": a 0 s timer puts the old values back at once */
         if (!Q->dead) say(Q, "LACT's confirmation timer is off (apply_settings_timer: 0), so LACT put the old values back at once: nothing was "
                              "kept. Set the timer (5 s or more) in LACT's settings.");

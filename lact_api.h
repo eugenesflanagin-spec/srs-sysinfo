@@ -18,7 +18,10 @@
  * and puts the old one back by itself after its own timer (apply_settings_timer) unless it is confirmed: SRS confirms
  * ONLY when the user clicks Keep, and reverts on Cancel, on closing the dialog and when the time runs out.
  * set_gpu_config's args are {"id": ID, "config": GpuConfig} and its answer is LACT's apply_settings_timer in seconds
- * (handler.rs edit_gpu_config); a reply SRS does not expect counts as a refusal, and SRS then sends revert.
+ * (handler.rs edit_gpu_config); LACT then applies its WHOLE block to the card again (all four values, the ones SRS did
+ * not change too), so Quick tune shows and checks all four. SRS sends revert only after LACT took SRS's own change
+ * ("ok"): after LACT's error answer, no answer or an answer SRS does not understand it sends nothing more and LACT's
+ * own timer puts the old values back (see la_set).
  * SRS never writes LACT's settings file, never restarts lactd, never sends a fan setting.
  *
  * Tests: with SRS_TESTING=1 and a made-up root (SRS_TEST_SYSFS_ROOT, as the other test seams) only SRS_TEST_LACTD_SOCKET
