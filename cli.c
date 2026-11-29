@@ -3066,6 +3066,14 @@ static int prof_import_result(int argc, char **argv, int yes)
         }
         snprintf(path, sizeof path, "%s/%s%s", gtr_results_dir(d, sizeof d), src, strstr(src, ".json") ? "" : ".json");
     }
+    {   /* (owner) a Quick tune Test... or plan stress test is not a search: it has no suggestion to keep */
+        const char *base = strrchr(path, '/');
+        if (gtr_run_is_test(base ? base + 1 : path)) {
+            fprintf(stderr, "burner profile import-result: %s is a Quick tune test, not a search: it has no suggestion. Save its value from Quick "
+                            "tune (Save as profile...) instead.\n", src);
+            return 2;
+        }
+    }
     if (!(t = bpf_slurp(path, BPF_MAX_FILE, NULL))) { fprintf(stderr, "burner profile import-result: %s cannot be read\n", path); return 2; }
     if (bpf_from_result(t, name, &p, why, sizeof why)) { free(t); fprintf(stderr, "burner profile import-result: %s: %s\n", path, why); return 2; }
     free(t);

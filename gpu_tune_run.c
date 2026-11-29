@@ -85,6 +85,18 @@ static const char *state_dir(char *b, size_t n) { return base_dir(b, n, "XDG_STA
 const char *gtr_runs_dir(char *b, size_t n) { return base_dir(b, n, "XDG_STATE_HOME", ".local/state", "burner-runs"); }
 const char *gtr_results_dir(char *b, size_t n) { return base_dir(b, n, "XDG_DATA_HOME", ".local/share", "burner-results"); }
 
+int gtr_run_is_test(const char *run)
+{
+    int i;
+    for (i = 0; run && i < BS_AX_N; i++) {   /* only the window's own names: AXIS-test-DATE..., AXIS-plan-DATE... */
+        size_t l = strlen(bs_axes[i].id);
+        if (strncmp(run, bs_axes[i].id, l)) continue;
+        if (!strncmp(run + l, "-test-", 6)) return 1;
+        if (!strncmp(run + l, "-plan-", 6)) return 2;
+    }
+    return 0;
+}
+
 const char *gtr_events_path(const char *run, char *b, size_t n)
 {
     char d[400];
@@ -2933,7 +2945,8 @@ int gtr_history(FILE *f, int json)
             fputs(",\"card\":", f); srs_json_str(f, r[i].card);
             fprintf(f, ",\"start\":%d,\"stop\":%d,\"step\":%d,\"seconds\":%d,\"steps_done\":%d", r[i].start, r[i].stop, r[i].step, r[i].seconds, r[i].steps_done);
             if (r[i].have_good) fprintf(f, ",\"last_good\":%d", r[i].last_good); else fputs(",\"last_good\":null", f);
-            if (r[i].have_suggestion) fprintf(f, ",\"suggestion\":%d", r[i].suggestion); else fputs(",\"suggestion\":null", f);
+            if (r[i].have_suggestion && !gtr_run_is_test(r[i].run)) fprintf(f, ",\"suggestion\":%d", r[i].suggestion); else fputs(",\"suggestion\":null", f);
+            fprintf(f, ",\"quick_tune\":%s", gtr_run_is_test(r[i].run) == 1 ? "\"test\"" : gtr_run_is_test(r[i].run) == 2 ? "\"plan-stress-test\"" : "null");
             if (r[i].have_partial) fprintf(f, ",\"partial_suggestion\":%d", r[i].partial); else fputs(",\"partial_suggestion\":null", f);
             fprintf(f, ",\"checked\":%s,\"ending\":", r[i].checked ? "true" : "false");
             srs_json_str(f, r[i].ending);
@@ -2956,8 +2969,18 @@ int gtr_history(FILE *f, int json)
             if ((l = (int)strlen(range[i])) > w) w = l;   /* the column as wide as its longest range */
         }
         fprintf(f, "%-19s  %-10s  %-12s  %-*s  %s\n", "Started", "Search", "Card", w, "Range", "Result");
-        for (i = 0; i < n; i++)
-            fprintf(f, "%-19.19s  %-10s  %-12s  %-*s  %s\n", r[i].started, r[i].kind, r[i].card, w, range[i], r[i].summary);
+        for (i = 0; i < n; i++) {
+            int qt = gtr_run_is_test(r[i].run);
+            if (qt) {   /* (owner) a Quick tune test: its one value passed or not - never a search's suggestion */
+                char v[16];
+                int rax = bs_axis_find(r[i].kind) >= 0 ? bs_axis_find(r[i].kind) : BS_AX_VOLTAGE;
+                char res[200];
+                snprintf(res, sizeof res, "Quick tune %s at %s %s: %s (not a search: no suggestion)", qt == 1 ? "test" : "stress test of the plan",
+                         bs_val(rax, r[i].start, v, sizeof v), bs_axes[rax].unit,
+                         r[i].have_good && r[i].last_good == r[i].start ? "passed" : r[i].failure[0] ? "FAILED" : "no verdict");
+                fprintf(f, "%-19.19s  %-10s  %-12s  %-*s  %s\n", r[i].started, qt == 1 ? "test" : "plan test", r[i].card, w, range[i], res);
+            } else fprintf(f, "%-19.19s  %-10s  %-12s  %-*s  %s\n", r[i].started, r[i].kind, r[i].card, w, range[i], r[i].summary);
+        }
         free(range);
         fprintf(f, "\nRun records and logs: %s\n", gtr_runs_dir(d, sizeof d));
     }

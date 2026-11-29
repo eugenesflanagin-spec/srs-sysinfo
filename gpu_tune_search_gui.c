@@ -278,6 +278,7 @@ static void hist_fill(sgui *S)
     for (i = 0; i < n; i++) {
         GtkTreeIter it;
         char range[60], st[24], a[24], b[24];
+        if (gtr_run_is_test(r[i].run)) continue;   /* (owner) Quick tune's tests are in its own history, not offered as searches */
         snprintf(st, sizeof st, "%.16s", r[i].started);
         if (strlen(st) > 10) st[10] = ' ';
         {   /* (every search's runs are listed; each in its own unit) */

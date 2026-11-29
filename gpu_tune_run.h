@@ -162,6 +162,11 @@ const char *gtr_results_dir(char *b, size_t n);
 int  gtr_history_list(bs_record *out, int max);
 /* "burner history" as text or JSON (a list of the records' summaries). 0 = shown */
 int  gtr_history(FILE *f, int json);
+/* (owner, Quick tune) a run that is not a search: Quick tune's Test... (its id is AXIS-test-...: 1) or Stress test the
+   plan... (AXIS-plan-...: 2); 0 = a search. Its result record has a search's "suggestion" (the tested value plus the margin), so it is
+   never offered as a search result or a profile (Profiles' Import a search result, burner profile import-result) and the
+   search pages' history leaves it out; burner history and Quick tune's own history list it as a test */
+int  gtr_run_is_test(const char *run);
 /* the event log of a run (its path), for the window to follow */
 const char *gtr_events_path(const char *run, char *b, size_t n);
 

@@ -2348,11 +2348,19 @@ static gboolean script_tick(gpointer d)
     return G_SOURCE_CONTINUE;
 }
 
+/* (owner, Quick tune is the tab's first page now) the page this script drives is shown - once, while the tab still shows
+   the page it opens on (Quick tune). Not when another page's script runs in the same window: that script shows its own
+   page itself (Profiles' "show"; its Apply... switches to this page), and taking the tab away from it would stop it */
 static gboolean script_show(gpointer d)
 {
     bgui *G = d;
+    static int tries;
     GtkWidget *st = G->dead ? NULL : gtk_widget_get_parent(G->page);
-    if (st && GTK_IS_STACK(st)) gtk_stack_set_visible_child(GTK_STACK(st), G->page);
+    const char *vis;
+    if (G->dead) return G_SOURCE_REMOVE;
+    if (!st || !GTK_IS_STACK(st) || !gtk_widget_get_visible(G->page) || !(vis = gtk_stack_get_visible_child_name(GTK_STACK(st))))
+        return ++tries < 100 ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;   /* (the tab is not built or shown yet: look again) */
+    if (!strcmp(vis, "quick")) gtk_stack_set_visible_child(GTK_STACK(st), G->page);
     return G_SOURCE_REMOVE;
 }
 static void script_start(bgui *G)
@@ -2365,7 +2373,8 @@ static void script_start(bgui *G)
     g_tscript = g_strsplit(txt, "\n", -1);
     g_free(txt);
     g_timeout_add(300, script_tick, G);
-    g_idle_add(script_show, G);   /* (owner, Quick tune is the tab's first page now) the page its script drives is shown */
+    if (!getenv("SRS_TEST_PROFILE_SCRIPT") && !getenv("SRS_TEST_SEARCH_SCRIPT") && !getenv("SRS_TEST_QUICK_SCRIPT"))
+        g_timeout_add(100, script_show, G);   /* (owner, Quick tune is the tab's first page now) the page its script drives is shown */
 }
 
 #define LOCKED_TEXT "GPU tuning is locked. Changing a graphics card's voltage, clocks or power limit can freeze the PC, lose work and, above " \

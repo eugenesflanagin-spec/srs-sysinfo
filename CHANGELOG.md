@@ -1657,7 +1657,11 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     Stop; at the end one plain sentence and **Use in plan**, **Apply now...**, **Save into LACT...**, **Save as
     profile...** (shown only when there is a value to use). A test's run id carries "test" (the plan's stress test
     "plan"), so the history lists it as a test with its value and whether it passed; the search page's boxes are put
-    back after a Start from Quick tune. Ticks: *Allow values past the suggested floor (your floor: X mV)* (typed floor), *Test anyway while
+    back after a Start from Quick tune. A test (or the plan's stress test) is never offered as a search result (the
+    owner's answer): its record has a search's suggestion (the tested value plus the margin), so Profiles -> Import a
+    search result and the search pages' history leave it out, `burner profile import-result` refuses it, and
+    `burner history` lists it as a Quick tune test with no suggestion (`--json`: `quick_tune`, `suggestion` null);
+    the runner still writes the record (gtr_run_is_test: the window's own AXIS-test- / AXIS-plan- run names). Ticks: *Allow values past the suggested floor (your floor: X mV)* (typed floor), *Test anyway while
     LACT runs* (only when the administrator allows it), *I have saved my work*; **Limits and LACT...** beside them.
     Durations: stress test seconds, search seconds per step, final check minutes (60 s, 60 s, 10 min). Buttons:
     **Preview** (what the service would write; nothing sent), **Apply...**, **Stress test the plan...**, **Save as

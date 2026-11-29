@@ -286,6 +286,36 @@ blk "$L" dump 3 >"$TMP/t3"
 has "$TMP/t3" "row vo: -50 (-110 .. 0) change [x]" "  ... and puts it into the plan, ticked"
 [ "$(vo)" = "-40mV" ] && ok "the card is back on -40 mV" || bad "the card is on $(vo)"
 
+echo "== (owner) a Test... is never offered as a search result or a profile"
+tr=$(ls "$XDG_DATA_HOME/srs/burner-results" 2>/dev/null | grep -- '^undervolt-test-' | head -1)
+[ -n "$tr" ] && ok "the runner keeps a test's result record ($tr)" || bad "no test result record: $(ls "$XDG_DATA_HOME/srs/burner-results" 2>&1)"
+"$SRS" burner profile import-result "${tr%.json}" --yes >"$TMP/imp.out" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "is a Quick tune test, not a search: it has no suggestion" "$TMP/imp.out" && ! ls "$XDG_CONFIG_HOME/srs/gpu-profiles" 2>/dev/null | grep -q . \
+    && ok "burner profile import-result refuses it (exit 2), no profile made" || { bad "import-result of a test: exit $rc"; cat "$TMP/imp.out"; }
+"$SRS" burner history >"$TMP/hist.out" 2>&1
+grep -q "test .*Quick tune test at -50 mV: passed (not a search: no suggestion)" "$TMP/hist.out" && ok "burner history lists it as a Quick tune test, with no suggestion" || { bad "burner history"; cat "$TMP/hist.out"; }
+"$SRS" burner history --json >"$TMP/hist.json" 2>&1
+python3 -I - "$TMP/hist.json" <<'PY' && ok "  ... and in --json: quick_tune \"test\", suggestion null" || bad "  ... --json: $(head -c 600 "$TMP/hist.json")"
+import json, sys
+h = json.load(open(sys.argv[1]))
+t = [r for r in h if r["run"].startswith("undervolt-test-")]
+assert t and all(r["quick_tune"] == "test" and r["suggestion"] is None for r in t), t
+assert all(r["quick_tune"] is None for r in h if r["run"].startswith("undervolt-2")), h
+PY
+printf '%s\n' show "click result" dialog "dialog-press cancel" quit >"$TMP/script-imp"
+leakcheck "before the window (imp)"
+env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_PROFILE_SCRIPT="$TMP/script-imp" SRS_TEST_PROFILE_LOG="$TMP/gui-imp.log" \
+    timeout 120 nice -n 19 "$GUI" --gui-new --gui-open=gputune >"$TMP/gui-imp.out" 2>&1
+leakcheck "after the window (imp)"
+grep -q "It sets: voltage offset -50 mV" "$TMP/gui-imp.log" && ! grep -q "It sets: voltage offset -30 mV" "$TMP/gui-imp.log" \
+    && ok "Profiles > Import a search result: the search's result first, the test's (which would read -30 mV) is not offered" \
+    || { bad "the Import dialog offered the test"; grep -n "It sets\|Checked" "$TMP/gui-imp.log"; }
+printf '%s\n' show dump quit >"$TMP/script-shist"
+env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_SEARCH_SCRIPT="$TMP/script-shist" SRS_TEST_SEARCH_LOG="$TMP/gui-shist.log" \
+    timeout 120 nice -n 19 "$GUI" --gui-new --gui-open=gputune >"$TMP/gui-shist.out" 2>&1
+grep -q "history rows: 1$" "$TMP/gui-shist.log" && grep -q "history first: suggested -50 mV" "$TMP/gui-shist.log" \
+    && ok "Find a safe undervolt's own history leaves the test and the plan's stress test out (one search listed)" || { bad "the search page's history"; grep -n "history" "$TMP/gui-shist.log"; }
+
 echo "== the one-click path with LACT running and the administrator allowing Test anyway"
 lact_on; limits 'allow_lact_override = 1
 '

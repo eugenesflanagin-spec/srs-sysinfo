@@ -3357,7 +3357,8 @@ exactly the same.**
   LACT...** (while LACT runs) and **Save as profile...**.
 - **History** (bottom right): every test and search, newest first; a test is listed as *Test* with its value and
   whether it passed. Double-click a search with a suggestion, or a test that passed (or press Enter on it), to put its
-  value into the plan.
+  value into the plan. A test is never offered as a search result: Profiles' *Import a search result* and the search
+  views' own history leave it out (it has no suggestion of its own), and `burner history` calls it a Quick tune test.
 - **Output** (bottom left): plain messages of what Quick tune did, with the time.
 
 *The buttons and ticks.*

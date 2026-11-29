@@ -437,7 +437,8 @@ static void on_result(GtkButton *b, gpointer d)
     if ((dd = opendir(gtr_results_dir(R.dir, sizeof R.dir)))) {
         while ((e = readdir(dd)) && n < 64) {
             size_t l = strlen(e->d_name);
-            if (l > 5 && e->d_name[0] != '.' && !strcmp(e->d_name + l - 5, ".json")) names[n++] = g_strndup(e->d_name, l - 5);
+            if (l > 5 && e->d_name[0] != '.' && !strcmp(e->d_name + l - 5, ".json") && !gtr_run_is_test(e->d_name))   /* (never a Quick tune test) */
+                names[n++] = g_strndup(e->d_name, l - 5);
         }
         closedir(dd);
     }

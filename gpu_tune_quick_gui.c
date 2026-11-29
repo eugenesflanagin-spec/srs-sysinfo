@@ -498,7 +498,7 @@ static void on_blk_fix(GtkButton *b, gpointer d) { qgui *Q = d; (void)b; do_fix(
 /* the kind of a run from its id: 1 = a Test, 2 = the plan's stress test (Quick tune's tags), 0 = a search */
 static int run_kind(const char *run)
 {
-    return strstr(run, "-test-") ? 1 : strstr(run, "-plan-") ? 2 : 0;
+    return gtr_run_is_test(run);   /* (gpu_tune_run.c: the one rule) */
 }
 static void hist_fill(qgui *Q)
 {

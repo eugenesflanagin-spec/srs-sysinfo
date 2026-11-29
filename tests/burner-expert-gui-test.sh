@@ -149,8 +149,8 @@ gui off gputune
 L=$TMP/gui-off.log
 sect "$L" 1 >"$TMP/o1"
 has "$TMP/o1" "  row: hidden" "off: the Expert pages row is not shown"
-has "$TMP/o1" "  first-row: [Try a setting] [Undervolt] [Overclock] [Efficiency] [VRAM speed] [Profiles] [Report]" "off: the first row as before"
-has "$TMP/o1" "  visible: tune" "off: the tab opens on Try a setting"
+has "$TMP/o1" "  first-row: [Quick tune] [Try a setting] [Undervolt] [Overclock] [Efficiency] [VRAM speed] [Profiles] [Report]" "off: the first row as before, with Quick tune first (owner, after the RTM build)"
+has "$TMP/o1" "  visible: quick" "off: the tab opens on Quick tune (its first page)"
 sect "$L" 3 >"$TMP/o3"
 has "$TMP/o3" "  visible: tune" "off: a switch to the VRM page (as Find or --gui-open would) bounces back to Try a setting"
 has "$TMP/o3" "  warnings: 0" "  ... and no warning, no page"
@@ -205,7 +205,7 @@ has "$TMP/v1" "  row-button vrm: Power stages (VRM)" "  ... Power stages (VRM)"
 has "$TMP/v1" "  row-button clock-limits: Clock floor / ceiling" "  ... Clock floor / ceiling"
 has "$TMP/v1" "  row-button power-details: Driver power details" "  ... Driver power details"
 has "$TMP/v1" "  warnings: 0" "  ... no warning on Try a setting"
-has "$TMP/v1" "  first-row: [Try a setting] [Undervolt] [Overclock] [Efficiency] [VRAM speed] [Profiles] [Report]" "the first row: its seven pages only (no empty buttons for the expert pages)"
+has "$TMP/v1" "  first-row: [Quick tune] [Try a setting] [Undervolt] [Overclock] [Efficiency] [VRAM speed] [Profiles] [Report]" "the first row: its eight pages only (no empty buttons for the expert pages)"
 w=$(sed -n 's/^window width: \([0-9]*\) (smallest \([0-9]*\), natural [0-9]*)$/\1 \2/p' "$TMP/v1" | tail -1)
 w0=$(sed -n 's/^window width: [0-9]* (smallest \([0-9]*\), natural [0-9]*)$/\1/p' "$TMP/gui-off.log" | head -1)
 [ -n "$w0" ] && [ "${w#* }" = "$w0" ] && ok "  ... the second row makes the window no wider (smallest $w0 pixels with and without it)" || echo "        (smallest width without the row: ${w0:-?}, with it: ${w#* })"
@@ -345,7 +345,7 @@ printf '%s\n' second-tab dump "menu-entry vrm" wait-dialog dump wait-ok press-ok
 GUIENV=G_DEBUG=fatal-criticals gui two gputune
 L=$TMP/gui-two.log
 sect "$L" 1 >"$TMP/w1"; has "$TMP/w1" "second-tab: 2 sets of expert pages" "a second set of expert pages in another window (the newest)"
-sect "$L" 2 >"$TMP/w2"; has "$TMP/w2" "  tabs: [1 tune] [2 tune]" "  ... both on Try a setting"
+sect "$L" 2 >"$TMP/w2"; has "$TMP/w2" "  tabs: [1 quick] [2 tune]" "  ... each on the page it opens on (the window's tab on Quick tune, the test's second set on its only page)"
 grep -q "^go: SRS Burner tab 1 of 2 to vrm" "$L" && ok "the menu entry: the main window's tab (the one it raised) goes to the VRM page, not the newest set" || bad "menu entry: $(grep '^go:' "$L")"
 sect "$L" 4 >"$TMP/w4"; has "$TMP/w4" "  tabs: [1 vrm] [2 tune]" "  ... the other window's set stays on Try a setting"; has "$TMP/w4" "  warnings: 1" "  ... and the warning comes for it"
 

@@ -5840,7 +5840,11 @@ profile...</strong>.</li>
 <li><strong>History</strong> (bottom right): every test and search,
 newest first; a test is listed as <em>Test</em> with its value and
 whether it passed. Double-click a search with a suggestion, or a test
-that passed (or press Enter on it), to put its value into the plan.</li>
+that passed (or press Enter on it), to put its value into the plan. A
+test is never offered as a search result: Profiles' <em>Import a search
+result</em> and the search views' own history leave it out (it has no
+suggestion of its own), and <code>burner history</code> calls it a Quick
+tune test.</li>
 <li><strong>Output</strong> (bottom left): plain messages of what Quick
 tune did, with the time.</li>
 </ul>
@@ -44593,7 +44597,13 @@ in MHz), the result. <code>--json</code> gives a list of objects
 <code>partial_suggestion</code>, <code>checked</code>,
 <code>ending</code> (also <code>unfinished</code>: a search that runs,
 or one that ended without its last record - a lock-up),
-<code>failure</code>, <code>summary</code>). It only reads. Exit 0.</p>
+<code>failure</code>, <code>summary</code>, <code>quick_tune</code>). A
+run of Quick tune's <strong>Test...</strong> (<code>quick_tune</code>
+"test", search column <code>test</code>) or <strong>Stress test the
+plan...</strong> ("plan-stress-test") is listed as such - "Quick tune
+test at -50 mV: passed (not a search: no suggestion)" - with
+<code>suggestion</code> null: it is never offered as a search result. It
+only reads. Exit 0.</p>
 <h4
 id="cli-reference--burner-profile---srs-burners-profiles-30"><code>burner profile</code>
 - SRS Burner's profiles (3.0)</h4>
@@ -44656,7 +44666,8 @@ or below the card's own factory limit, a memory clock only above the
 memory clock its search started from and exactly one step below its
 <code>best_mhz</code>)
 (<code>~/.local/share/srs/burner-results/RUN.json</code>;
-<code>burner history</code> names the runs) becomes a profile with
+<code>burner history</code> names the runs; a Quick tune Test... or plan
+stress test is refused: it is not a search) becomes a profile with
 <strong>only the value the search found</strong>
 (<code>other_values_during_search</code> is never set by it),
 <em>checked</em> when its final check passed. The other values the card
