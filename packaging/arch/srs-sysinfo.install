@@ -39,7 +39,7 @@ pre_remove() {
   fi
   if [ -e "$srs_conf/srs-burnerd.conf" ]; then
     rm -f "$srs_conf/srs-burnerd.conf"
-    echo "srs-sysinfo: the GPU service's list of allowed users was removed ($srs_conf/srs-burnerd.conf)."
+    echo "srs-sysinfo: the GPU service's list of allowed users and the accepted agreement were removed ($srs_conf/srs-burnerd.conf)."
   fi
   rm -f "$srs_state/boot-profile" "$srs_state/tuned" "$srs_state/session" 2>/dev/null || true
   rmdir "$srs_conf" 2>/dev/null || true

@@ -192,8 +192,9 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         100 C), on a driver error or a GPU that stops answering; never changes clocks, voltages
         or fans (default 60 s); asks first, --yes starts at once. --json / --json-live: the result
         as JSON for programs, with exit codes 0 PASS, 10 stopped, 11 FAIL, 12 could not start, 13 ended
-        early, 14 GPU reset in the kernel log, 15 temperature limit. --watch-kernel: a GPU reset or ring
-        timeout in the kernel log during the run fails it, also when it hit another program
+        early, 14 GPU reset in the kernel log, 15 temperature limit or a temperature sensor that stopped
+        answering. --watch-kernel: a GPU reset or ring timeout in the kernel log during the run fails it,
+        also when it hit another program
         --load vram: VRAM pattern (checked) - most of the free video memory filled with changing
         patterns and read back, every value compared (it stops at the first wrong value: FAIL), then
         a bandwidth probe (the median of timed runs of copies); Vulkan only

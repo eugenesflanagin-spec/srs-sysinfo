@@ -106,8 +106,9 @@ static const char *HELP =
     "        100 C), on a driver error or a GPU that stops answering; never changes clocks, voltages\n"
     "        or fans (default 60 s); asks first, --yes starts at once. --json / --json-live: the result\n"
     "        as JSON for programs, with exit codes 0 PASS, 10 stopped, 11 FAIL, 12 could not start, 13 ended\n"
-    "        early, 14 GPU reset in the kernel log, 15 temperature limit. --watch-kernel: a GPU reset or ring\n"
-    "        timeout in the kernel log during the run fails it, also when it hit another program\n"
+    "        early, 14 GPU reset in the kernel log, 15 temperature limit or a temperature sensor that stopped\n"
+    "        answering. --watch-kernel: a GPU reset or ring timeout in the kernel log during the run fails it,\n"
+    "        also when it hit another program\n"
     "        --load vram: VRAM pattern (checked) - most of the free video memory filled with changing\n"
     "        patterns and read back, every value compared (it stops at the first wrong value: FAIL), then\n"
     "        a bandwidth probe (the median of timed runs of copies); Vulkan only\n"
@@ -1430,7 +1431,8 @@ static int cmd_gpu_burn(int argc, char **argv)
         "With --json: 0 PASS, 10 stopped, 11 FAIL (compute errors, or wrong values read back from video memory),\n"
         "12 could not start, 13 ended early (the GPU did not answer, device lost, runtime error; --load vram: too\n"
         "short to read every part back), 14 a GPU reset\n"
-        "or ring timeout in the kernel log (--watch-kernel), 15 ended early at the temperature limit; 2 a wrong option.";
+        "or ring timeout in the kernel log (--watch-kernel), 15 ended early at the temperature limit (or a temperature sensor\n"
+        "stopped answering); 2 a wrong option.";
     srs_out o;
     gpuburn_cfg c;
     gpuburn_result res;
