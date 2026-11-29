@@ -20,8 +20,10 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
 ## Making a release
 
 1. **Set the version.** Change `SRS_VERSION` in `srs.h` (for example to `1.2.0`).
-   That is the only place the version is written. The Debian changelog, the
-   RPM spec and the man pages get it automatically at build time.
+   That is the only place the build reads it: the Debian changelog, the RPM
+   spec and the man pages get it automatically at build time. Some examples
+   and metadata still name the version and are changed by hand - see the
+   list under step 3.
 2. **Update `CHANGELOG.md`.** Rename `## Unreleased` to `## 1.2.0 - YYYY-MM-DD`
    (the date is used in the package changelogs).
 3. **Write the release notes** in `packaging/release-notes/v1.2.0.md`, in plain
