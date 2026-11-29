@@ -111,10 +111,11 @@ words, the `TuxBurner` / `PenguinBurner` folders under the home folder), the nam
 wrote (`integrations/lact/export.py`: `power_cap`, `max_memory_clock`, `gpu_clock_offsets`, `voltage_offset`, the
 card's key) and Tux Burner's rule that a boot replay is skipped while LACT runs (its `supervisor.rs`, `LactSkipped`).
 Changes: SRS's profile file is its own format; an imported profile is never "checked" and never carries a power limit;
-the LACT entry names only the profile's values (Tux Burner also wrote fan and performance-level settings) and is a new
+the LACT entry names the profile's values and, unchanged, the fan settings LACT's own main settings hold for that
+card (SRS makes up no fan value; Tux Burner wrote its own fan and performance-level settings), and is a new
 file of SRS's own, never LACT's; the start-up profile is never applied by the service on its own nor while the PC
-starts, but once after login, and is turned off after an unclean shutdown, a GPU reset the kernel reports after it
-was applied, or an apply that never ended; a Tux Burner profile made for another card model is not imported. LACT's
+starts, but once after login; it is skipped once (and stays on) after an unclean shutdown, and is turned off after a
+GPU reset the kernel reports after it was applied, or an apply that never ended; a Tux Burner profile made for another card model is not imported. LACT's
 settings file is only read. **Tested on one PC, and there only on made-up cards and files:** the profiles, Save for
 LACT, the import and every guard of the start-up profile ran on the made-up card with the service's test build; no
 real start-up apply, no real LACT import of a file SRS wrote and no real Tux Burner profile have been tried, nor a

@@ -200,7 +200,8 @@ and a few more), so `sysreport-search --list` shows **560** in all.
     memory filled with changing patterns, every value read back and compared (it stops at the first wrong value:
     FAIL; a pass needs one whole pass over the fill and a closing check of every part), then a bandwidth probe (the
     median of seven timed runs of copies inside video memory). The temperature limit also watches the memory's own
-    sensor when the card has one; on an integrated GPU it fills at most 512 MiB.
+    sensor when the card has one; on an integrated GPU it fills at most 512 MiB. On a graphics card it needs at least
+    512 MiB to fill, and below 1 GiB the result says that only part of the video memory was tested.
   - **GPU Compute: Vulkan vs HIP vs CUDA vs OpenCL** - the same matrix multiply (own kernel and
     hipBLAS / cuBLAS / CLBlast), multiply-add, copy, upload / download and launch tests through every
     installed back end on the same GPU, side by side, fastest marked, % of Vulkan; "CUDA (ZLUDA)"
@@ -316,9 +317,9 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     no regulator write code. **Exact clock floor / ceiling** says whether the kernel has fpsflow's `debugfs.patch` (by the
     two files' names only); **Driver power details** shows what limits the card, its power limits, temperatures and
     the full `gpu_metrics`. Tested on made-up system files only.
-  - **NVIDIA CUDA toolkit (optional)** - SRS explains what it is for, asks once before the first
-    CUDA run when its runtime compiler (NVRTC) is missing (Install / Not now / Don't ask again),
-    and offers it any time under **Options -> NVIDIA CUDA toolkit for GPU tests...** or
+  - **NVIDIA CUDA toolkit (optional)** - SRS explains what it is for and, on a PC with an NVIDIA graphics card (without one
+    it is not offered), asks once before the first CUDA run when its runtime compiler (NVRTC) is missing
+    (Install / Not now / Don't ask again), and offers it any time under **Options -> NVIDIA CUDA toolkit for GPU tests...** or
     `sysreport-search cuda-toolkit`: the exact command for your Linux, run in a terminal only after
     you confirm, with the package manager, sudo and pkexec only from the system folders (by full
     path, never from PATH); with ZLUDA it warns that the toolkit can break or remove ZLUDA and asks twice.
@@ -356,7 +357,7 @@ on lavapipe (32 MiB of the PC's memory: two clean runs, and one with three wrong
 found), before its latest changes; the stop at the first wrong value, the closing check and the fill one part at a
 time ran only through a fake back end in the PC's memory; none has touched a real card yet. The **expert pages** (3.0) were
 tested on made-up system files only (a made-up card, board, firmware files, debug folder and Run as root list); what
-a real driver, a real patched kernel and real board sensors show is still to be checked. The 2.6 GPU Compute comparison speed-ups were measured on that one RX 9070 XT (one
+a real driver, a real patched kernel and real board sensors show is still to be checked. Also not tried for real (3.0): a real NVIDIA PC and NVIDIA's real `libnvidia-ml`, `libcuda`, `libnvrtc` and `libcublas` (only made-up stand-ins; how SRS finds ZLUDA's CUDA library was tried on made-up folders only - please report it if SRS no longer finds ZLUDA), the CUDA toolkit offer on a PC with an NVIDIA card, a real LACT importing an entry SRS saved for it, GPU Burnin's new checks on a real card (the VRAM load's 512 MiB floor and "only part tested" note, the stop when a temperature sensor stops answering), and installing or removing the packages on a real system (the removal steps ran as copies on made-up folders); the full list is in the release notes and the [CHANGELOG](CHANGELOG.md) (Known limits). The 2.6 GPU Compute comparison speed-ups were measured on that one RX 9070 XT (one
     10 s run before and one after, numbers above and in EVIDENCE.md); other GPUs were not measured. GPU Burnin ends by itself on a
     driver error, a GPU that stops answering, a piece of work that takes far too long, or a
     temperature at the limit (default 100 °C); it never changes clocks, voltages or fans.
@@ -703,6 +704,10 @@ window page has two entries with the same Alt+letter.
 | `cuda_toolkit.c` | the optional NVIDIA CUDA toolkit: detection, explanation, install command per distribution, "don't ask again", checks before an install |
 | `tests/gpu-stub-test.sh`, `tests/gpu_stub.c` | HIP / CUDA / OpenCL back ends against a fake runtime (no GPU), and the built-in PTX checked offline |
 | `tests/cuda-toolkit-test.sh` | the NVIDIA CUDA toolkit question and install with fake package managers (nothing installed), Xvfb GUI check |
+| `tests/cuda-libs-test.sh`, `tests/cuda_libs_harness.c` | which CUDA library files SRS may load and when (NVIDIA's own only with an NVIDIA card, ZLUDA's found by file), on made-up folders; no real library is loaded |
+| `gpu_tune_gui_dlg.h`, `tests/gui_hooks_unit.c` | the one way the SRS Burner pages run a dialog (safe when the window goes while it is up) and the gate of their test scripts; the unit test checks that gate without a window |
+| `tests/package-hooks-test.sh` | the three packages' removal steps for SRS's GPU service (Arch install hook, Debian prerm / postrm, RPM `%preun`) on made-up folders (nothing installed or removed) |
+| `tests/release-info-test.sh` | the release workflow's first check (`packaging/release-info.sh`): release notes too long, a changelog heading that still says "unreleased" |
 | `bench_work.c` | Everyday Work benchmark (compression via dlopen, sorting, checksums, text, interpreter) |
 | `bench_os.c` | OS Latency benchmark (system calls, context switches, wake-ups, timers, page faults, file metadata) |
 | `bench_pi.c`, `bench_crypto.c`, `bench_prime.c` | SRS Pi (big numbers, NTT, Chudnovsky / AGM), AES-128 / SHA-256, prime sieve |

@@ -1014,7 +1014,9 @@ vram` (Vulkan only; in the window it is the test each step of SRS Burner's *Find
 free video memory is filled with changing patterns (an address hash, its inverse, a checkerboard, a walking one). How
 much: on a graphics card 70 % of what the driver reports free; half of the video memory when the driver gives no
 such figure; on an integrated GPU at most 512 MiB (its "video memory" is the PC's RAM); on a software renderer 32 MiB.
-A driver that says nothing is free: the run does not start. The first fill is one GPU submission per part. Part by
+A driver that says nothing is free: the run does not start. On a graphics card less than 512 MiB to fill does not
+start either (exit 12: a smaller fill can sit in the GPU's cache); from 512 MiB to 1 GiB it runs and the result says
+that only part of the video memory was tested (*partial fill*, JSON `partial_fill`). The first fill is one GPU submission per part. Part by
 part, every value is read back and compared with what was written there the pass before, and the part gets the next
 pattern. **It stops at the first wrong value: FAIL.** Before the end every part is read back once more without a new
 pattern (the *closing check*). **PASS = 0 wrong values after at least one whole pass and the closing check**; a run
@@ -1150,7 +1152,7 @@ they ask the service. (The Big Top's GPU tabs and `gpu-top` read an NVIDIA card 
 SRS Burner tab: **Power stages (VRM)** - detection only, after a large warning with one button, OK (greyed for its
 first 2 seconds), **every** time it is opened (`burner vrm` prints the same warning first): the card's GPU firmware
 version and file date, the firmware's I2C buses by name, the regulators' temperatures, the board's sensors labelled
-VRM (a sensor chip on an I2C bus is not read at all), and the public facts about the RX 9070 series' GPU firmware
+VRM (a sensor chip on an I2C bus or on USB is not read at all), and the public facts about the RX 9070 series' GPU firmware
 being reported to close the path to the regulator chips in late 2025; it never opens an I2C device, sends no I2C or
 SMBus traffic and loads no module. **Exact clock floor / ceiling** says whether the kernel has fpsflow's
 `debugfs.patch` (two debug files, by name only). **Driver power details** shows what limits the card now, its power
@@ -1284,7 +1286,7 @@ that differ follow. SRS never writes LACT's file, so LACT or somebody else chang
 | "... below the card's lowest memory clock ..." | The highest memory clock asked for is below the card's lowest one (the `0:` line under `OD_MCLK`). The driver would refuse it, but only after keeping it in its staged table, so SRS does not send it |
 | "another user's tuning session is open on this card ..." (`session-active`) | A window or a search of another user is changing this card; only it may change it now |
 | "... putting the start values of a tuning session ... back ..." (`session-returning`) | A window stopped answering; the service puts its start values back after the quiet wait (later while it cannot write them: LACT runs, the card sleeps, a GPU reset - at most 1 hour). Wait, then press Refresh |
-| "the GPU was just reset ..." (`reset-wait`) | The kernel reported a reset of this card less than 15 s ago; the service changes nothing until it has been quiet for 15 s. A reset is a sign the last setting went too far |
+| "the GPU was just reset ..." (`reset-wait`) | The kernel reported a reset of this card less than 15 s ago; the service changes nothing until no GPU reset has been reported for 15 s. A reset is a sign the last setting went too far |
 | "This card is asleep ..." | A second graphics card that the kernel powered down to save energy. Neither SRS nor its service wakes it just to read it; `sysreport-search burner status --wake` reads it anyway. The service does not wake it to change it either: a change to a sleeping card is refused |
 
 **Healthy / typical values.** On a card nobody has tuned: voltage offset `0 mV`, core clock offset `0 MHz`,
@@ -1455,9 +1457,9 @@ healthy result has every row filled in and no errors.
   CPU. The row needs a quiet PC (it measures tens of microseconds).
 - CUDA (ZLUDA) rows: since 2.3 they run from SRS's built-in kernels (PTX); the CUDA column's
   software line says "own kernels built in (PTX), no NVRTC". "not available ... the CUDA driver
-  refused the built-in kernels ... see Options > NVIDIA CUDA toolkit": that driver or ZLUDA version
-  does not take them, and NVRTC is not installed - install NVRTC (User Guide 9.20) and please report
-  the driver or ZLUDA version.
+  refused the built-in kernels ...": that driver or ZLUDA version does not take them, and NVRTC is not
+  installed. With an NVIDIA graphics card, install NVRTC (User Guide 9.20); without one (ZLUDA) the toolkit is
+  not offered and would not be used - update ZLUDA. Either way, please report the driver or ZLUDA version.
 - "FP64 matrix multiply, vendor library: not available: cuBLAS on this driver does not support FP64
   matrix multiply" with ZLUDA: ZLUDA's cuBLAS has no FP64 matrix multiply (it answers "not supported",
   cuBLAS error 15). Expected, not a fault; every other CUDA row runs. A library that says "not supported"

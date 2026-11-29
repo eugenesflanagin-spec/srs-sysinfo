@@ -1890,7 +1890,8 @@ what was tried; in short, not tried on real hardware so far:
   test), every result checked. Untested:
   every other real GPU use (AMD, NVIDIA, Intel) and the temperature, power, clock and fan read-outs
   for NVIDIA and Intel. The built-in CUDA kernels were never run on NVIDIA hardware. The NVIDIA CUDA
-  toolkit install (Options) was tested with fake package managers only.
+  toolkit install (Options) was tested with fake package managers only, and its "not offered" case (a PC
+  without an NVIDIA card) with made-up PCI lists only; the offer was not tried on a PC with an NVIDIA card.
 - Memory Timings ([6.12](#612-memory-timings)): checked on one Ryzen 7 7800X3D with DDR5-6000 EXPO. The
   Ryzen 9000 PM table layout (clocks and SoC voltages) is not checked. **Intel memory timings are
   experimental**: no Intel PC was available, the decoding was checked with made-up register values only.
@@ -1923,7 +1924,7 @@ what was tried; in short, not tried on real hardware so far:
   `045c:0132` (plain protocol), and one TV: status, Test, Send, Repeat and Learn worked. The
   `045c:0184`, `045c:0195` and `045c:0134` models and the compressed (Huffman) protocol were checked
   against elksmart-comm's packets only, never on a real dongle.
-- SRS Burner (GPU Tuning) (2.6, [9.23](#923-srs-burner-gpu-tuning)) and `gpu-burn --json` / `--watch-kernel`
+- SRS Burner (GPU Tuning) (the read-only part, 2.6, [9.23](#923-srs-burner-gpu-tuning)) and `gpu-burn --json` / `--watch-kernel`
   ([9.18](#918-gpu-burnin)): built and tested on made-up system files, a stand-in for the GPU service,
   a software renderer, a fake GPU runtime and made-up kernel log lines. On a real card
   (Radeon RX 9070 XT) `gpu-tune status` was read and matched what LACT shows, and `gpu-burn --json
@@ -1959,6 +1960,19 @@ what was tried; in short, not tried on real hardware so far:
   card.** The service, the command line and the page were tested only against a stand-in for NVIDIA's NVML and
   NVAPI libraries; the unit's NVIDIA drop-in was only parsed, never run, and `CAP_SYS_ADMIN` was never used. If you
   have an NVIDIA card, please report what you see.
+- **NVIDIA's real libraries** (3.0): NVIDIA's own `libnvidia-ml`, `libcuda`, `libnvrtc` and `libcublas` were never
+  loaded (only made-up stand-ins), and no real NVIDIA PC was used. The rule that SRS loads NVIDIA's CUDA libraries
+  only on a PC with an NVIDIA card, and how it finds ZLUDA's CUDA library (LD_LIBRARY_PATH, /etc/ld.so.conf and the
+  system folders), were tried on made-up folders and a made-up PCI list only: if SRS no longer finds ZLUDA on your
+  PC, please report it.
+- **GPU Burnin's 3.0 checks** ([9.18](#918-gpu-burnin)): the VRAM load's 512 MiB floor and its "only part tested"
+  note, and the stop when a temperature sensor stops answering, ran only with made-up sensors and a stand-in for the
+  GPU, not on a real card.
+- **LACT and CoolerControl in real use** (3.0): a real LACT importing an entry SRS saved for it (*Save for LACT*;
+  what LACT does with it was read in LACT 0.10.1's source, not tried), and SRS's fan and LACT rules beside a real
+  LACT or CoolerControl, were not tried.
+- **Installing and removing the packages** (3.0): the removal steps that switch SRS's GPU service off and delete its
+  list of allowed users were tried with copies of the hooks on made-up folders, not on a real system.
 
 **Things to know about the GPU tests:**
 
@@ -2935,7 +2949,7 @@ searches for the lowest stable voltage one step at a time - can run
 `sysreport-search gpu-burn --yes --json`: the result then comes as one line of JSON (a plain-text format
 programs can read), and the exit code says exactly what happened (0 PASS, 10 stopped, 11 wrong results,
 12 could not start, 13 ended early - with the VRAM pattern load also a run too short to read all of the
-filled memory back - 14 a GPU reset, 15 the temperature limit). Add **`--watch-kernel`** and
+filled memory back - 14 a GPU reset, 15 the temperature limit or a temperature sensor that stopped answering). Add **`--watch-kernel`** and
 SRS also watches the kernel log (the system's own diary) while the test runs and for 5 seconds after it.
 That matters because a GPU that is pushed too far often does not fail *inside* the test: the driver notices
 that the GPU stopped answering, restarts it (a *GPU reset*), and the program that crashes is the desktop,
@@ -3008,9 +3022,9 @@ an update (or a rollback) of that runtime.
   Since 2.3 SRS's CUDA kernels are **built in** (pre-compiled as PTX), so every CUDA row runs
   without the NVIDIA runtime compiler (NVRTC), which ZLUDA does not have. The CUDA column's
   **software** line says "own kernels built in (PTX)". Only when the graphics driver refuses the
-  built-in kernels do the CUDA rows say "not available" and point to
-  [Options -> NVIDIA CUDA toolkit](#920-the-nvidia-cuda-toolkit-optional) (then please report your
-  driver or ZLUDA version). ZLUDA's cuBLAS has no FP64 matrix multiply, so with ZLUDA the **FP64
+  built-in kernels do the CUDA rows say "not available": on a PC with an NVIDIA graphics card they point to
+  [Options -> NVIDIA CUDA toolkit](#920-the-nvidia-cuda-toolkit-optional); without one (ZLUDA) the toolkit is
+  not offered and would not be used, so update ZLUDA (either way, please report your driver or ZLUDA version). ZLUDA's cuBLAS has no FP64 matrix multiply, so with ZLUDA the **FP64
   matrix multiply, vendor library** row says "not available: cuBLAS on this driver does not support
   FP64 matrix multiply" - expected, not a fault. On the author's Radeon RX 9070 XT with ZLUDA every
   other CUDA row ran (2026-10-29: own-kernel FP32 matrix multiply 5377 GFLOPS, cuBLAS FP32 16392, cuBLAS FP16 77046, own-kernel FP64 860 GFLOPS).
@@ -3063,7 +3077,7 @@ found, the exact install command and its size, and has three buttons:
 - **Don't ask again** - never asked again (stored as `Ask CUDA Toolkit=0` in SRSDEF.ini).
 
 After **Not now** or **Don't ask again** SRS says once: *You can install it later from Options >
-NVIDIA CUDA toolkit for GPU tests...*. With ZLUDA the question says the toolkit is **not
+NVIDIA CUDA toolkit for GPU tests...*. With ZLUDA on a PC that also has an NVIDIA card the question says the toolkit is **not
 recommended**, shows the warning in red, and the button reads **Install anyway...**.
 
 **Options -> NVIDIA CUDA toolkit for GPU tests...** shows the same explanation and the state:
@@ -3125,7 +3139,7 @@ ZLUDA.
 `--install` runs it after you type `yes` (in a terminal only; twice with ZLUDA);
 `--never-ask` / `--ask-again` set the "Don't ask again" choice. The command line never asks on its
 own: after a CUDA run without NVRTC it prints a one-line note with the menu path and the command
-(not after "Don't ask again").
+(only on a PC with an NVIDIA graphics card, and not after "Don't ask again").
 
 **GPU words used in 9.17-9.20.**
 
@@ -3285,7 +3299,7 @@ status`, `burner agree`, `burner apply`, `burner restore`, `burner plan`, `burne
 | **Limited by** | What the card's firmware says holds it back right now: power, current, temperature, other - or nothing |
 | **CoolerControl** | Another Linux program that can drive fans, also a graphics card's |
 | **Tuning session** | While the window changes your card, the GPU service remembers what the card had before (the *start values*). If the window dies, the service puts them back by itself |
-| **Quiet wait** | Before the service writes anything after a crash or a GPU reset, it waits until the card has been quiet for 15 s |
+| **Quiet wait** | Before the service writes anything after a crash or a GPU reset, it waits until no GPU reset has been reported for 15 s (the card may be busy meanwhile: this is not a wait for an idle card) |
 | **GPU reset** | The driver noticed the GPU stopped answering and restarted it. Programs using the GPU (games, the desktop) may crash. A sign that a setting went too far |
 | **Reset watch** | The GPU service listens for the kernel's "this card was reset" messages, so it never writes to a card that was just reset |
 | **Search** | *Find a safe undervolt*, *Find a safe overclock*, *Find best VRAM speed*: SRS tries one value after another and tests each one, until one fails (or stops getting faster). *Find best efficiency* tests a few lower power limits and compares them |
@@ -3358,7 +3372,7 @@ status`, `burner agree`, `burner apply`, `burner restore`, `burner plan`, `burne
 *In plain words.* A setting that goes too far can freeze the desktop or crash SRS's window. Then nobody is left to
 put the card back - so SRS's GPU service does it. Before your first change, the window tells the service "I am
 changing this card now"; the service notes what the driver's table showed at that moment. While the window is open it
-says "still here" every 5 seconds. If that stops for 20 seconds, the service waits until the card has been quiet for
+says "still here" every 5 seconds. If that stops for 20 seconds, the service waits until no GPU reset has been reported for
 another 15 seconds, and then puts those values back by itself - if its own safety checks allow it. When they would
 not, SRS tells you **before** your first change and asks you to type NO RETURN.
 
@@ -3566,7 +3580,9 @@ checks and writes. That way every safety limit lives in one place that no other 
    limits)* or *running (changes locked: ...)*, and **Limits** shows the floor and ceiling.
 
 To switch it off again: `pkexec /usr/lib/srs/srs-burnerd --remove`. To let another user in, that user runs
-the set-up command too; `--remove --user NAME` takes one user off the list.
+the set-up command too; `--remove --user NAME` takes one user off the list. A user added later works under the
+administrator's acceptance of the agreement that is already there (the service has one acceptance for every listed user);
+SRS's window and command line still ask that user to accept the agreement for themselves.
 
 *What it does before every change* (in this order; the first check that fails refuses the whole change, and
 nothing is written):
@@ -3644,7 +3660,7 @@ first.
 | `... --set-limit voltage-floor=default` (or `sclk-ceiling=default`) | Puts a limit back |
 | `pkexec /usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1` | Allows "Test anyway" while LACT runs (off by default). A strong warning, and nothing changes without `--i-accept-the-risk` |
 | `/usr/lib/srs/srs-burnerd --limits` / `--agreement` | Shows the limits in force / the agreement |
-| `pkexec /usr/lib/srs/srs-burnerd --remove` | Switches the service off and removes its list of users and the start-up profile it kept. With `--user NAME`: only that user, and that user's start-up profile (the running service drops it too). If a tuning session was still open (a window or a search was trying a setting), it says so in a WARNING: the card keeps the values that were being tried and they are **not** put back - restart the PC to get the card back to its factory settings. Close SRS's window or let the search end first |
+| `pkexec /usr/lib/srs/srs-burnerd --remove` | Switches the service off and removes its list of allowed users with the accepted agreement and the start-up profile it kept (after it, `--setup` and the agreement are needed again). Removing the package does the same. With `--user NAME`: only that user, and that user's start-up profile (the running service drops it too). If a tuning session was still open (a window or a search was trying a setting), it says so in a WARNING: the card keeps the values that were being tried and they are **not** put back - restart the PC to get the card back to its factory settings. Close SRS's window or let the search end first |
 
 *Seeing a plan without changing anything:* `sysreport-search burner plan --voltage-offset -100` (or `--sclk-offset`,
 `--mclk`, `--power-limit`, `--factory`) prints exactly what the service would write, in its order and by its
@@ -4259,7 +4275,7 @@ also says *not checked*, with the reason, when the card's other values are not t
 | **Save current values as...** | A new profile from the values the card has right now - all four, also a power limit another program raised (applying it later asks for the typed number). *Not checked* |
 | **Import a search result...** | A search result (**Find a safe undervolt**, **Find a safe overclock**, **Find best efficiency**, **Find best VRAM speed**) becomes a profile. It shows exactly what it sets - **only the value the search found**; the other values the card had during the search (for example a power limit LACT had raised) are **not** set by it, but they are kept and shown as what it was *checked with*. *Checked* when the search's final check passed. A result that names a value its search does not find is refused, and so is an undervolt deeper than −110 mV; a VRAM result is taken only when its memory clock is above the one its search started from and exactly one step below the step with the best bandwidth |
 | **Rename...**, the tier list, **Delete...** | Only the profile's file changes. Renaming or deleting your start-up profile turns the start-up profile off first (the page asks the service again right before, and a rename onto a name that exists is refused before anything is turned off) |
-| **Save for LACT...** | Writes a **new file of SRS's own**, `~/.local/share/srs/lact-export/NAME.yaml`, with a LACT profile of these values (default name `srs-<profile>-<date>`). The dialog shows the path and every line first. **SRS never writes LACT's own settings file and never restarts LACT**: a name LACT's file already has is refused (Write this file stays grey; every name is compared, and LACT's file is read again right before writing), and so is a LACT file that cannot be read or is not written the way LACT writes it (SRS could not tell its names then). **SRS tests every value first, as if LACT did not run**: a value outside the card's ranges or SRS's floor and ceiling, a raised voltage, **a power limit above factory and a clock offset above the suggested cap (+500 MHz) are refused** - a file cannot carry a typed confirmation, and SRS never hands another program more power. A card that is asleep or not in this PC cannot be tested, so nothing is written; and while the card's table holds a value outside SRS's limits that the profile does not name (SRS does not know whether the card keeps it beside the profile's own when LACT switches to it), nothing is written either. The entry is under this card's own key (its four ids and its PCI address); an entry LACT keeps for another card that was once in the same slot is never used (the dialog says so). Its comment says whether the profile passed SRS's final check and **only together with which other values** (*checked with*): with other values in LACT it is not checked. **While that profile is chosen, LACT uses only these values for the card** (in LACT 0.10.1 a profile's `gpus:` replaces the main one; not tried with a real LACT): your LACT fan curve, power limit and other settings are not taken over unless you add them to the entry. **The fan settings of LACT's main settings for this card** (`fan_control_enabled`, `fan_control_settings` with its mode and curve, `pmfw_options` with the zero-RPM values) **are copied into the entry unchanged**, so choosing the profile keeps the fan as it is; SRS never makes up fan values and does not check them. When LACT's main settings have none for this card, the entry has none, and the dialog and the file say that LACT then leaves the fan to the card (its own automatic fan curve). Another card's fan settings are never copied. To use it: keep a copy of `/etc/lact/config.yaml`, add the lines under `profiles:` to it as the administrator, then choose the profile in LACT (the file's comments say the same). **Not yet tried with a real LACT: keep the copy, and if LACT does not start or does not show the profile, put the copy back.** SRS keeps a copy of LACT's file first, as before every change |
+| **Save for LACT...** | Writes a **new file of SRS's own**, `~/.local/share/srs/lact-export/NAME.yaml`, with a LACT profile of these values (default name `srs-<profile>-<date>`). The dialog shows the path and every line first. **SRS never writes LACT's own settings file and never restarts LACT**: a name LACT's file already has is refused (Write this file stays grey; every name is compared, and LACT's file is read again right before writing), and so is a LACT file that cannot be read or is not written the way LACT writes it (SRS could not tell its names then). **SRS tests every value first, as if LACT did not run**: a value outside the card's ranges or SRS's floor and ceiling, a raised voltage, **a power limit above factory and a clock offset above the suggested cap (+500 MHz) are refused** - a file cannot carry a typed confirmation, and SRS never hands another program more power. A card that is asleep or not in this PC cannot be tested, so nothing is written; and while the card's table holds a value outside SRS's limits that the profile does not name (SRS does not know whether the card keeps it beside the profile's own when LACT switches to it), nothing is written either. The entry is under this card's own key (its four ids and its PCI address); an entry LACT keeps for another card that was once in the same slot is never used (the dialog says so). Its comment says whether the profile passed SRS's final check and **only together with which other values** (*checked with*): with other values in LACT it is not checked. **While that profile is chosen, LACT uses only these values for the card** (in LACT 0.10.1 a profile's `gpus:` replaces the main one; not tried with a real LACT): your other LACT settings for the card (its power limit, for example) are not taken over unless you add them to the entry. **The fan settings of LACT's main settings for this card** (`fan_control_enabled`, `fan_control_settings` with its mode and curve, `pmfw_options` with the zero-RPM values) **are copied into the entry unchanged**, so choosing the profile keeps the fan as it is; SRS never makes up fan values and does not check them. When LACT's main settings have none for this card, the entry has none, and the dialog and the file say that LACT then leaves the fan to the card (its own automatic fan curve). Another card's fan settings are never copied. To use it: keep a copy of `/etc/lact/config.yaml`, add the lines under `profiles:` to it as the administrator, then choose the profile in LACT (the file's comments say the same). **Not yet tried with a real LACT: keep the copy, and if LACT does not start or does not show the profile, put the copy back.** SRS keeps a copy of LACT's file first, as before every change |
 | **Use at start-up...** / **Stop using at start-up** | The start-up profile, below |
 | **Import from Tux Burner...** | Reads Tux Burner's saved profiles (`~/.config/TuxBurner/auto-uv-profiles/`, or the older `PenguinBurner` folder) and shows what it would import: each **AMD** profile becomes an SRS profile with its voltage offset, core clock offset and memory clock, its tier, and Tux Burner's own words as a note. It is **not checked** (SRS did not check it), and its power limit is **not** taken over (the note says what it was). **Skipped:** a profile made for another card model than the one at its PCI address now (Tux Burner's file names the model; one that does not is skipped too), and one with a raised voltage. A number with a fraction is cut toward 0, never to a deeper undervolt. NVIDIA curve profiles cannot be imported yet. Nothing in Tux Burner's folder changes; Tux Burner's own limits are shown, not taken over. At most 200 files per folder are read (the first by name); the dialog says how many more were not read, a value below SRS's undervolt floor gets a note, and a profile that could not be saved is named with the reason |
 
@@ -4288,7 +4304,7 @@ command line; SRS's GPU service itself is unchanged.
 
 ![Apply... from a profile: Try a setting's warning, Cancel the default](images/burner-profile-apply.png)
 
-![Save for LACT: the new file, every line shown first](images/burner-profile-lact.png)
+![Save for LACT: the new file, every line shown first, and the Fan line (here: LACT has no fan settings for the card)](images/burner-profile-lact.png)
 
 **The start-up profile** (new in 3.0, **off** unless you choose it). **Use at start-up...** makes SRS's GPU service
 apply one profile again **after every start of the PC - once, after you have logged in and the desktop is up**,
@@ -4466,7 +4482,8 @@ count.
 - **Go back to how it was and the tuning session's automatic return do not change the fan** - with one exception: on
   a card marked `fan-staged` (a fan change of SRS's that did not finish), the automatic return first puts the
   card's own automatic fan back, because it could not commit anything otherwise. *Go back to factory settings*
-  puts the card's own fan settings back too. Profiles, the start-up profile and Save for LACT carry no fan settings.
+  puts the card's own fan settings back too. Profiles and the start-up profile carry no fan settings. Save for LACT
+  copies the fan settings LACT already has for the card, unchanged, and adds none of its own.
 - The driver shows the curve's points, but **not whether the card's firmware runs that curve or its own automatic
   control** - SRS says what the file shows and nothing more. The orange *MODIFIED FROM STOCK* bar does not judge the
   fan.
@@ -4910,7 +4927,7 @@ shown here in this version.
 - Minimising the window or switching to another desktop is not meant to count as a new visit (not tested under a
   desktop's window manager). Hiding SRS to the tray, another tab or another page always is.
 - The sensors the page does read (the board's, through drivers such as `asus-ec-sensors`) are values the board's
-  controller chip has already measured; chips on an I2C bus are left alone (see *Not read* above). That the kernel's
+  controller chip has already measured; chips on an I2C bus or on USB are left alone (see *Not read* above). That the kernel's
   files for the card's firmware version and IP list do not touch the card when it is awake is an assumption from how
   the driver works; it was not checked in the kernel's source. A card that falls asleep while the page reads is checked
   once more just before its sensor readings.
@@ -4972,7 +4989,7 @@ with the service's test build stopped cleanly, killed, restarted and started in 
 kernel reset reports and a made-up LACT running or set to start; the Tux Burner import with made-up files in Tux
 Burner's shape. A real start-up apply after a real login, a real LACT importing a file SRS wrote, and real Tux
 Burner profiles are still to be checked. Also still to be checked on a real PC: that a normal shutdown is seen as
-clean (otherwise the start-up profile would turn itself off after every shutdown that followed a change), when the
+clean (otherwise the start-up profile would be skipped at the start after every shutdown that followed a change), when the
 autostart entry really runs on KDE Plasma and GNOME, that the kernel's GPU reset reports reach the service, and what
 the driver leaves on the card after a reset. Other AMD generations, NVIDIA, Intel and laptops with two graphics cards
 may show something odd or have bugs; if you see it, please open an issue with what the page showed and which
@@ -5289,7 +5306,7 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 | `~/.local/share/srs/lact-export/` | Files written by **Save for LACT...**: a LACT profile each, for you to add to LACT yourself. LACT's own file is never written. |
 | `~/.local/share/srs/burner-samples/` | The sample sets kept with **Keep these samples as...** in the SRS Burner tab's chart (3.0): one `NAME.csv` each, new files only. A CSV made with **Export CSV...** goes where you choose. |
 | `~/.config/autostart/srs-burner-startup.desktop` | Only while a **start-up profile** is chosen: asks SRS's GPU service after login to apply it (once per boot). Removed by Stop using at start-up. |
-| `/var/lib/srs-burnerd/boot-profile`, `/var/lib/srs-burnerd/tuned`, `/var/lib/srs-burnerd/fan-staged`, `/var/lib/srs-burnerd/fan-own` | Kept by SRS's GPU service (root's only): the start-up profile, the note that SRS changed a card in this boot (with the clean stop at shutdown) for its unclean-shutdown guard, the cards marked `fan-staged` in this boot, and each card's own fan curve as it showed right after *Fans back to automatic*. `srs-burnerd --remove` (also run when the package is removed) deletes the start-up profile and the note; the two fan records stay (they only make SRS more careful) until the folder is deleted ([19](#19-uninstall)). |
+| `/var/lib/srs-burnerd/boot-profile`, `/var/lib/srs-burnerd/tuned`, `/var/lib/srs-burnerd/applied-card`, `/var/lib/srs-burnerd/fan-staged`, `/var/lib/srs-burnerd/fan-own` | Kept by SRS's GPU service (root's only): the start-up profile, the note that SRS changed a card in this boot (with the clean stop at shutdown) for its unclean-shutdown guard, the card a start-up apply wrote to in this start of the PC (dropped at the next start), the cards marked `fan-staged` in this boot, and each card's own fan curve as it showed right after *Fans back to automatic*. `srs-burnerd --remove` (also run when the package is removed) deletes the start-up profile, the note `tuned` and an open tuning session's record `session`; the two fan records stay (they only make SRS more careful) until the folder is deleted ([19](#19-uninstall)). |
 | `/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf` | Only on a PC with an NVIDIA card (3.0, untested on real cards): the GPU service unit's NVIDIA *drop-in*. It gives the service the NVIDIA device files, and `CAP_SYS_ADMIN` only once the GPU tuning agreement is accepted ([9.23](#923-srs-burner-gpu-tuning), *NVIDIA cards*). Written by `srs-burnerd --setup`; removed by `srs-burnerd --remove` and by removing the package. |
 | `/var/lib/srs-burnerd/nv-lock-PCI` | Kept by SRS's GPU service (root's only): the core clock lock it set on an NVIDIA card in this start of the PC (NVML cannot read a lock back). Written before the lock is set; dropped when the lock is removed and at the next start of the PC. |
 | `~/.config/plasma-workspace/env/disabled/`, `~/.config/autostart-scripts/disabled/` | Plasma login scripts and autostart scripts turned off in Startup Apps (moved, never deleted). |
@@ -5539,8 +5556,8 @@ post. Or save only the items you need: `sysreport-search '-save=[processors][sen
 | I cannot find an item | Type part of its name or its id into the search box (**Ctrl+F**), or look under **All N items** on the page. |
 | `-save=[...]` gives "no matches found" in zsh | Quote it: `sysreport-search '-save=[cpuid]'` (the brackets are a pattern in zsh). |
 | Ping item hangs a moment | It waits for your router to answer. Normal. |
-| The CUDA rows say "the CUDA driver refused the built-in kernels ... see Options > NVIDIA CUDA toolkit" | Your graphics driver (or ZLUDA version) does not take SRS's pre-built CUDA tests. Install the runtime compiler from **Options -> NVIDIA CUDA toolkit for GPU tests...** (not recommended with ZLUDA: update ZLUDA instead), see [9.20](#920-the-nvidia-cuda-toolkit-optional). |
-| SRS asks about the NVIDIA CUDA toolkit | Only once, before the first CUDA run, when it is not installed. **Not now** or **Don't ask again** is fine for most people; the CUDA tests are built in. |
+| The CUDA rows say "the CUDA driver refused the built-in kernels ..." | Your graphics driver (or ZLUDA version) does not take SRS's pre-built CUDA tests. With an NVIDIA graphics card: install the runtime compiler from **Options -> NVIDIA CUDA toolkit for GPU tests...**, see [9.20](#920-the-nvidia-cuda-toolkit-optional). Without one (ZLUDA): the toolkit is not offered and would not be used - update ZLUDA, and please report its version. |
+| SRS asks about the NVIDIA CUDA toolkit | Only once, before the first CUDA run, when it is not installed, and only on a PC with an NVIDIA graphics card. **Not now** or **Don't ask again** is fine for most people; the CUDA tests are built in. |
 | The CUDA toolkit install says the package database is locked | Another install or update is running. Let it finish, then use **Install...** again. |
 | OpenCL FP64 rows say "this OpenCL driver has no FP64" | That driver (often Mesa's Rusticl) has no double precision. Normal; another OpenCL driver (for example ROCm's) may have it. |
 
