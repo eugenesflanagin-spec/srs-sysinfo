@@ -773,8 +773,11 @@ static void ans_fields(const char *a, int *ok, char *code, size_t cn, char *msg,
 static const char *passing(const char *code)   /* the code as a lasting string, or NULL = not a passing reason */
 {
     static const char *const w[] = { "busy", "reset-wait", "asleep", "lact-running", "other-service", "no-agreement", "bad-limits",
-                                     "state-unwritable", "fan-staged" };   /* (3.0: fan-staged - the return first puts the card's own
-                                                                            fan back, which waits for an awake card and a clean table) */
+                                     "state-unwritable", "fan-staged", "nvml-unavailable" };
+    /* (3.0: fan-staged - the return first puts the card's own fan back, which waits for an awake card and a clean table.
+       RTM review L39: nvml-unavailable - NVML failing in bd_write's own read of an NVIDIA card is refused before anything is
+       written, and do_return already waits on the same state when its own read finds it; curve-shaped and wrong-card stay
+       spent) */
     size_t i;
     for (i = 0; code && i < sizeof w / sizeof w[0]; i++) if (!strcmp(code, w[i])) return w[i];
     return NULL;

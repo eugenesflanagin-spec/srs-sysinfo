@@ -186,6 +186,22 @@ for i in $(seq 1 60); do [ "$(nvget core_off)" = 0 ] && break; sleep 0.1; done; 
 ask '{"method":"status"}' >"$TMP/s.json"
 jsok "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True and "left out" in d["result"]["last_return"]["message"]' "  ... status: the return worked, the power limit left out (said)"
 
+echo "== RTM review L39: NVML fails once inside the return's own change (after its first read): the return waits and tries again"
+stop; fixture; rm -rf "$STATE"; mkdir -p "$STATE"; chmod 700 "$STATE"
+startu SRS_BURNERD_TEST_HEARTBEAT_MS=400 SRS_BURNERD_TEST_QUIET_MS=300 || exit 1
+rm -f "$TMP/hold.out"; $CL hold "$SOCK" "$TMP/hold.out" 0 "{\"method\":\"tuning_session_begin\",$IDN}" \
+    "{\"method\":\"gpu_apply_settings\",$IDN,\"sclk_offset_mhz\":100,\"memory_offset_mhz\":300,\"session\":\"@TOKEN@\"}" &
+HPID=$!
+for i in $(seq 1 60); do n=$(grep -c '"ok":true' "$TMP/hold.out" 2>/dev/null); [ "${n:-0}" -ge 2 ] && break; sleep 0.1; done
+[ "$(nvget core_off)" = 100 ] && [ "$(nvget mem_off)" = 300 ] && ok "the session's change is on the card ($(st))" || bad "L39 session change: $(st)"
+mark; nvset lookup_fail_after=2   # the return's own read and the change's first read find NVML; the change's card read for its plan does not (once)
+kill -9 "$HPID"; wait "$HPID" 2>/dev/null; HPID=
+for i in $(seq 1 100); do [ "$(nvget core_off)" = 0 ] && [ "$(nvget mem_off)" = 0 ] && break; sleep 0.1; done; sleep 0.3
+grep -q "GetHandleByPciBusId_v2 .* -> 999" "$NVLOG" && ok "  ... NVML answered an error once, inside the return's change" || { bad "  ... the scripted NVML error never came"; grep GetHandle "$NVLOG" | head; }
+[ "$(nvget core_off)" = 0 ] && [ "$(nvget mem_off)" = 0 ] && ok "  ... the return was tried again and put the start values back ($(st)) - before, that one error spent the return's one attempt" || bad "  ... L39 return: $(st)"
+ask '{"method":"status"}' >"$TMP/s.json"
+jsok "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' "  ... status: the return worked"
+
 if [ -n "$CLI" ]; then
 echo "== Go back to how it was (the command line) tries every step and undoes none"
 export HOME=$TMP/home XDG_CONFIG_HOME=$TMP/home/.config XDG_CACHE_HOME=$TMP/home/.cache XDG_DATA_HOME=$TMP/home/.local/share XDG_STATE_HOME=$TMP/home/.local/state

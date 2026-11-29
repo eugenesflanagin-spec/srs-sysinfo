@@ -29,6 +29,9 @@
  *   apply_fail = NAME,NAME        these changes ARE stored and still answer refuse_code (a driver that applies a value and
  *                                 reports an error: RTM review L62), once each - the name is taken off the list
  *   lost_after = N                after N changes every call answers GPU_IS_LOST (15): the card fell off the bus
+ *   lookup_fail_after = N         the handle lookup (nvmlDeviceGetHandleByPciBusId) after N more good ones answers
+ *                                 UNKNOWN (999) once - a passing NVML error, not a lost card - then the key is -1 again
+ *                                 (RTM review L39: NVML failing inside the return's own write, after its first read)
  *   nudge_core = N                a change of the core offset reads N MHz higher than asked (a driver that rounds)
  *   curve = flat | shaped | none  the NVAPI voltage/clock curve: every point offset alike, one point offset on its own
  *                                 (another program shaped it), or NVAPI not offered (its calls are missing)
@@ -95,7 +98,7 @@ typedef struct {
     int lock_min, lock_max;         /* -1 = none */
     int mem_locked;
     char refuse[200], ignore[200], apply_fail[200];
-    int refuse_code, lost_after, changes, nudge_core;
+    int refuse_code, lost_after, changes, nudge_core, lookup_fail_after;
     char curve[16];
     int curve_points;
     char drv[40];
@@ -123,6 +126,7 @@ static void defaults(void)
     S.lock_min = S.lock_max = -1;
     S.refuse_code = 3;
     S.lost_after = -1;
+    S.lookup_fail_after = -1;
     snprintf(S.curve, sizeof S.curve, "flat");
     S.curve_points = 12;
     snprintf(S.drv, sizeof S.drv, "999.99");
@@ -165,6 +169,7 @@ static void parse(const char *p)   /* (mu held) "key = value" lines of file p in
         UNUM("power_mw", S.power_mw); UNUM("power_min_mw", S.power_min_mw); UNUM("power_max_mw", S.power_max_mw);
         UNUM("power_default_mw", S.power_default_mw);
         NUM("max_graphics_mhz", S.max_graphics); NUM("refuse_code", S.refuse_code); NUM("lost_after", S.lost_after);
+        NUM("lookup_fail_after", S.lookup_fail_after);
         NUM("changes", S.changes); NUM("nudge_core", S.nudge_core); NUM("curve_points", S.curve_points);
         STR("refuse", S.refuse); STR("ignore", S.ignore); STR("apply_fail", S.apply_fail); STR("curve", S.curve); STR("driver_version", S.drv);
         NUM("post_after", S.post_after); NUM("post_kill", S.post_kill); STR("post_path", S.post_path); STR("post_text", S.post_text);
@@ -236,6 +241,7 @@ static void save(void)   /* (mu held) the state back, for the test to read */
     fprintf(f, "refuse_code = %d\nlost_after = %d\nchanges = %d\nnudge_core = %d\ncurve = %s\ncurve_points = %d\n", S.refuse_code, S.lost_after,
             S.changes, S.nudge_core, S.curve, S.curve_points);
     if (strcmp(S.drv, "999.99")) fprintf(f, "driver_version = %s\n", S.drv);
+    if (S.lookup_fail_after >= 0) fprintf(f, "lookup_fail_after = %d\n", S.lookup_fail_after);
     if (S.post_after >= 0) fprintf(f, "post_after = %d\npost_kill = %d\npost_path = %s\npost_text = %s\npost_append = %d\npost_sleep_ms = %d\n", S.post_after,
                                    S.post_kill, S.post_path, S.post_text, S.post_append, S.post_sleep_ms);
     fclose(f);
@@ -326,6 +332,11 @@ int nvmlDeviceGetHandleByPciBusId_v2(const char *pci, nvdev *d)
     if (C[1].present && norm_pci_eq(pci, C[1].pci)) k = 1;
     S_ = &C[k];
     rc = S.lost_after >= 0 && S.changes >= S.lost_after ? 15 : norm_pci_eq(pci, S.pci) ? 0 : 6;   /* NVML_ERROR_NOT_FOUND */
+    if (!rc && S.lookup_fail_after >= 0) {   /* (RTM review L39) one passing error after N good lookups */
+        if (S.lookup_fail_after == 0) rc = 999;
+        S.lookup_fail_after = S.lookup_fail_after == 0 ? -1 : S.lookup_fail_after - 1;
+        save();
+    }
     pthread_mutex_unlock(&mu);
     if (!rc) *d = &card[k];
     if (S.scripted) slog("nvmlDeviceGetHandleByPciBusId_v2 %s -> %d", pci, rc);
