@@ -46,6 +46,7 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
        a 3.0.0 `<release>` with real text, including the "Tested on one PC" paragraph;
      - `snap/snapcraft.yaml`: `grade: stable`, and its comments that say 2.99.x / "set at the 3.0 release"
        (near the top and at `grade:` / `adopt-info:`);
+     - the device lists: step 4 (the hwdata pin in `packaging/build-appimage.sh`);
      - `make guide` (about 30 s) for `docs/SRS-User-Guide.pdf` and `docs/html/SRS-User-Guide.html`, then
        `make check-guide`;
    - **decide** (re-paste from 3.0.0, or keep on purpose as an example):
