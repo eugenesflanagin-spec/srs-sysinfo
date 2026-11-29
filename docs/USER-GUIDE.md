@@ -3481,7 +3481,7 @@ checks before it sends anything, so most refusals come before a request is even 
 | *LACT controls this card's fan* (`lact-fan`) | LACT runs or is set to start: SRS never changes the fan then, also not with *Test anyway*. Change the fan in LACT, or see *If LACT or CoolerControl own the fan* below |
 | *SRS does not set this fan curve / zero RPM* (`fan-unsafe`) | It breaks one of SRS's fan rules (below), or zero RPM would be on with a stop temperature above 50 C or not known. Nothing was changed; the answer names the rule |
 | *The fan curve was not confirmed* (`not-confirmed`) | The typed full-speed temperature does not match the curve. Type the temperature where the curve reaches 100 % |
-| *A fan change did not finish* (`fan-staged`) | Fan curve points or zero-RPM values may wait in the driver; a commit would send them, so SRS commits no voltage or clock change (and changes no power limit) on this card. Use *Fans back to automatic* or *Go back to factory settings*. Also shown when the curve the driver shows is outside SRS's fan rules |
+| *A fan change did not finish* (`fan-staged`) | Fan curve points or zero-RPM values may wait in the driver; a commit would send them, so SRS commits no voltage or clock change (and changes no power limit) on this card. Use *Fans back to automatic* or *Go back to factory settings*; while LACT or CoolerControl controls the fan neither clears it, so quit that program first (or use its own reset). A tuning session's automatic return of a power limit alone still goes ahead. Also shown when the curve the driver shows is outside SRS's fan rules |
 | *Another change is still in progress* (`busy`) | Try again in a moment |
 | *Another tuning session is open on this card* (`session-active`) | Another SRS window (or a search) is changing this card; only it may change it now. Change it there, or close it. Right after a window crashed, wait until its start values are back (about 35 s; longer while the service cannot write them - at most 1 hour) |
 | *The tuning session is being given up* (`session-returning`) | A window stopped answering; the service is about to put its start values back (or waits until it can: LACT runs, the card sleeps, a GPU reset). Wait for it; `burner status` says what it waits for |
@@ -4467,7 +4467,10 @@ below. If a curve does not reach
 the card as asked, the service puts the card's own automatic fan control back; when even that is not possible (the
 card went to sleep or was reset in the middle), it puts the earlier points back where it can and **commits no
 voltage or clock change on that card, and changes no power limit** (`fan-staged`; raising or lowering: on some
-kernels a power-limit write may send the staged values too) until you use *Fans back to automatic* or *Go back to factory settings*. The service keeps
+kernels a power-limit write may send the staged values too) until you use *Fans back to automatic* or *Go back to factory settings* (while LACT or
+CoolerControl controls the fan neither clears it: quit that program first, or use its own reset). Only a tuning
+session's automatic return of a power limit alone is still written on such a card, because putting start values
+back must always work. The service keeps
 this mark in its own folder, so a restart of the service keeps it; a restart of the PC clears it (and the driver's
 staged values with it). When the service starts it also looks at each card's fan curve once (a card that is asleep then: at its first
 change, a fan change included): a curve outside SRS's fan rules marks the card the same way (the service cannot tell a curve another program set from points left
@@ -4497,7 +4500,10 @@ count.
 
 - **Go back to how it was and the tuning session's automatic return do not change the fan** - with one exception: on
   a card marked `fan-staged` (a fan change of SRS's that did not finish), the automatic return first puts the
-  card's own automatic fan back, because it could not commit anything otherwise. *Go back to factory settings*
+  card's own automatic fan back, because it could not commit anything otherwise. Putting start values back must
+  always work, so the automatic return is exempt from two refusals: a power-limit change alone while another
+  program's value outside SRS's limits is in the card's table, and a power limit alone on a card marked
+  `fan-staged` (a return that commits a voltage or clock value is still refused there). *Go back to factory settings*
   puts the card's own fan settings back too - **except while LACT or CoolerControl controls the fan** (running or
   set to start): SRS changes a fan only when neither does, so then it does not use the driver's own reset (which
   resets the fan as well). It sets the voltage offset and the core clock offset to 0, writes the factory power
@@ -5040,8 +5046,9 @@ under its real system service, how the firmware follows a curve between and beyo
 temperature on a real card, *limited by* on a loaded card, RDNA 3 cards' fan files, that a laptop's graphics card
 really falls asleep with the live strip on screen, and a real Steam starting a launch line. Also good to know: a
 curve LACT set that is outside SRS's fan rules marks the card `fan-staged` at every start of the GPU service, and
-while LACT runs *Fans back to automatic* is refused, so only *Go back to factory settings* clears it then (SRS
-rather refuses than sends a curve it cannot check).
+while LACT runs (or CoolerControl) neither *Fans back to automatic* nor *Go back to factory settings* clears it: the
+first is refused, and the second leaves the fan alone then and is refused on a marked card. Quit that program first,
+or reset the fan in it (SRS rather refuses than sends a curve it cannot check).
 
 ## 10. Options
 
