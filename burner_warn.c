@@ -287,7 +287,8 @@ void bw_unchecked_with(bw_list *l, const char *why)
                  "checked on your card as it is set now.", why);
 }
 
-int bw_factory(const gtune_gpu *g, int lact_running, bw_list *l)
+int bw_factory(const gtune_gpu *g, int lact_running, bw_list *l) { return bw_factory_fan(g, lact_running, 0, l); }
+int bw_factory_fan(const gtune_gpu *g, int lact_running, int keep_fan, bw_list *l)
 {
     bw_item *it;
     char p[80];
@@ -307,6 +308,16 @@ int bw_factory(const gtune_gpu *g, int lact_running, bw_list *l)
         snprintf(l->apply, sizeof l->apply, "Go back to factory settings");
         return 1;
     }
+    if (keep_fan) {   /* 3.0 RTM final fixes (p1-F7): the service resets line by line then, never with the driver's "r" */
+        const char *who = keep_fan == 1 ? "LACT" : "CoolerControl";
+        snprintf(it->body, sizeof it->body,
+                 "%s controls this card's fan, so SRS leaves the fan alone: the driver's own reset would reset the fan too. Instead "
+                 "SRS's GPU service sets the voltage offset and the core clock offset back to 0 and then sets %s. The memory clock "
+                 "(and on newer cards the lowest and highest core clock) stays as it is now - only the driver's own reset knows its "
+                 "factory value; %s or the driver's reset after quitting %s can put it back.\n\n"
+                 "This direction is safe. It is never undone by SRS. If LACT or another program set the card's values, it may "
+                 "put its own back at its next apply.", who, p, who, who);
+    } else
     snprintf(it->body, sizeof it->body,
              "SRS's GPU service asks the card's driver to put the voltage offset, the core clock offset, the memory clock and the "
              "card's own fan settings back to the driver's defaults, and then sets %s.\n\n"

@@ -323,6 +323,14 @@ S restore start --yes >"$TMP/c1b" 2>&1; rc=$?
 sent '"voltage_offset_mv" not in d and d.get("sclk_offset_mhz") == 300' "and the request has the clock, not the -121 mV"
 S restore stock </dev/null >"$TMP/c2" 2>&1; rc=$?
 [ $rc = 2 ] && grep -q "Go back to factory settings?" "$TMP/c2" && ok "restore stock without --yes: asks, not sent" || { bad "restore stock no yes: exit $rc"; cat "$TMP/c2"; }
+has "$TMP/c2" "card's own fan settings back to the driver's defaults" "  ... the driver's own reset, the card's fan settings included (no fan owner)"
+# 3.0 RTM final fixes (p1-F7, the service's rule): while CoolerControl (or LACT) controls the fan, the confirmation says the fan
+# and the memory clock are left as they are (the service resets line by line, no "r")
+mkdir -p "$R/sys/class/drm/card0/device/gpu_od/fan_ctrl" "$R/proc/4250"; printf 'coolercontrold\n' >"$R/proc/4250/comm"
+S restore stock </dev/null >"$TMP/c2f" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "CoolerControl controls this card's fan, so SRS leaves the fan alone" "$TMP/c2f" && grep -q "The memory clock" "$TMP/c2f" && ! grep -q "card's own fan settings back" "$TMP/c2f" \
+    && ok "  ... CoolerControl controls the fan: the confirmation says the fan and the memory clock stay as they are" || { bad "restore stock, fan owner: exit $rc"; cat "$TMP/c2f"; }
+rm -rf "$R/sys/class/drm/card0/device/gpu_od" "$R/proc/4250"
 S restore stock --yes >"$TMP/c3" 2>&1; rc=$?
 [ $rc = 0 ] && ok "restore stock --yes: done" || { bad "restore stock: exit $rc"; cat "$TMP/c3"; }
 sent 'd["method"] == "gpu_reset_defaults" and set(d) == {"method", "pci", "vendor_id", "device_id", "subsystem_vendor_id", "subsystem_device_id"}' "restore stock sends gpu_reset_defaults with the card's identity only"

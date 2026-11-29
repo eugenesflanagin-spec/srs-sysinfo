@@ -1462,7 +1462,7 @@ static void apply_held(bgui *G, bp_want *w, const char *title, const char *lead)
     snprintf(pci, sizeof pci, "%s", g->pci);
     if (!w->reset) bw_drop_equal_power(g, w);   /* every named OverDrive value is sent; only an equal power limit is not */
     if (!w->has_vo && !w->has_sclk && !w->has_mclk && !w->has_power && !w->has_nvmem && !w->has_lock && !w->unlock && !w->reset) return;
-    if (w->reset) bw_factory(g, G->st->lact.running, &l);
+    if (w->reset) bw_factory_fan(g, G->st->lact.running, gtune_reset_keeps_fan(G->st, G->idx), &l);
     else if (!bw_build(g, w, G->st->lact.running, &l)) return;
     if (!w->reset && G->prof_checked[0]) {   /* exactly a checked profile's values, nothing more and nothing moved since */
         int same = (w->has_vo ? w->vo_mv : GTN_NONE) == G->prof_v[0] && (w->has_sclk ? w->sclk_off_mhz : GTN_NONE) == G->prof_v[1] &&

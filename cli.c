@@ -2018,7 +2018,7 @@ static int burner_change(gtune_status *st, int idx, bp_want *w, int yes, char co
             return 0;
         }
     }
-    n = w->reset ? bw_factory(g, st->lact.running, &l) : bw_build(g, w, st->lact.running, &l);
+    n = w->reset ? bw_factory_fan(g, st->lact.running, gtune_reset_keeps_fan(st, idx), &l) : bw_build(g, w, st->lact.running, &l);
     if (!w->reset && g_change_checked) bw_checked(&l, g_change_checked);   /* burner profile apply of a checked profile */
     else if (!w->reset && g_unchecked_why[0]) bw_unchecked_with(&l, g_unchecked_why);
     w->past_suggested_cap = l.past_cap;

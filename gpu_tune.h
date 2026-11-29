@@ -365,6 +365,11 @@ int  gtune_fan_read(const gtune_status *st, int idx, gtune_fan *f);
 const char *gtune_test_root(void);
 /* may SRS change this card's fan now (as far as SRS can tell before asking the service)? 1 = yes; 0 = no, why says why */
 int  gtune_fan_can(const gtune_status *st, int idx, const gtune_fan *f, char *why, size_t n);
+/* 3.0 RTM final fixes (p1-F7, the service's rule): does "back to factory settings" leave this AMD card's fan alone, because
+   LACT (1) or CoolerControl (2) controls it? Then the service resets line by line - voltage and core clock offsets 0, the
+   factory power limit - and leaves the fan and the memory clock (an RDNA 3 card's core clock limits too) as they are.
+   0 = no (the driver's own reset "r", which resets the fan too), also for an NVIDIA card or one without fan files */
+int  gtune_reset_keeps_fan(const gtune_status *st, int idx);
 /* may SRS set a fan CURVE on it now, beyond gtune_fan_can (3.0 phase 10 triple check)? No while zero RPM is on with a stop
    temperature above 50 C or not known, nor while hwmon pwm1_enable is not automatic (RDNA 3: a fan program's fixed
    speed). 1 = yes; 0 = no, why */
