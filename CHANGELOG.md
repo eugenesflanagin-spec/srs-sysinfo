@@ -1566,7 +1566,9 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     It then runs `pkexec /usr/lib/srs/srs-burnerd --set-limit NAME=VALUE [--i-accept-the-risk]` once per changed limit
     (an argument list, no shell; srs-burnerd itself when the window runs as root), shows srs-burnerd's answer in plain
     words ("not changed: the administrator password was not given" when the prompt is closed) and reads the page
-    again. The window never writes the limits file and keeps no password. Greyed inside a Flatpak or Snap.
+    again. The window never writes the limits file and keeps no password. Greyed inside a Flatpak or Snap. In SRS's
+    tests (SRS_TESTING) it never runs the real pkexec, only the test's stand-in, as Switch them off...; a test root of
+    "/" is not taken as a made-up one (second Fable check L3).
   - A search that ends at SRS's undervolt floor or clock ceiling - the last value it may test passed, or the next was
     refused as below the floor / above the ceiling - now says so in its result: "it reached SRS's floor of -110 mV
     (the deepest undervolt SRS's GPU service writes), so it went no deeper", and that Limits and LACT... (or

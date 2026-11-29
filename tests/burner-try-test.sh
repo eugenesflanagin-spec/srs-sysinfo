@@ -725,6 +725,18 @@ EOF
     gui lim5
     export SRS_TEST_PKEXEC=$PK_KEEP
     has "$TMP/gui-lim5.log" "limits-button: 0" "F1: without srs-burnerd installed (and no test pkexec): Limits and LACT... is greyed"
+    # (second Fable check L3) srs-burnerd "installed" in the made-up root, no test pkexec: under SRS_TESTING the real pkexec
+    # is never run (as F4) - the window says none was found and sends nothing
+    mkdir -p "$R/usr/lib/srs"; printf '#!/bin/sh\nexit 99\n' >"$R/usr/lib/srs/srs-burnerd"; chmod 755 "$R/usr/lib/srs/srs-burnerd"
+    printf '%s\n' dump "click limits" "dialog-spin 1 800" "dialog-press Next" "dialog-press Change the limits" wait-dialog dialog "dialog-press Close" quit >"$TMP/script-lim6"
+    : >| "$PKL"; unset SRS_TEST_PKEXEC
+    gui lim6
+    export SRS_TEST_PKEXEC=$PK_KEEP
+    rm -rf "$R/usr/lib/srs"
+    L=$TMP/gui-lim6.log
+    has "$L" "limits-button: 1" "L3: srs-burnerd in the made-up root: Limits and LACT... can be pressed"
+    has "$L" "pkexec (polkit) is not installed" "L3: ... with SRS_TESTING and no test pkexec, the real pkexec is never run: none found, nothing changed"
+    [ ! -s "$PKL" ] && ! grep -q "^limits: run" "$L" && ok "L3: ... nothing was run" || bad "L3: a call: $(cat "$PKL"; grep '^limits: run' "$L")"
     defaults_cancel "$TMP/gui-lim1.log" "F1 lim1"; defaults_cancel "$TMP/gui-lim2.log" "F1 lim2"; defaults_cancel "$TMP/gui-lim3.log" "F1 lim3"
     nothing_sent "the F1 Limits and LACT runs"
     # (3.0, owner F4) the agreement names the programs that conflict with GPU tuning; their services go off only after I ACCEPT

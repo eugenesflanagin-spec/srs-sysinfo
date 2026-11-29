@@ -514,6 +514,7 @@ static int limits_pkexec_test(void)
 static const char *limits_pkexec(void)
 {
     if (limits_pkexec_test()) return getenv("SRS_TEST_PKEXEC");
+    if (getenv("SRS_TESTING")) return "";   /* (second Fable check L3, as F4: a test never runs the real pkexec - none found) */
     if (geteuid() == 0) return NULL;
     if (!access("/usr/bin/pkexec", X_OK)) return "/usr/bin/pkexec";
     if (!access("/bin/pkexec", X_OK)) return "/bin/pkexec";

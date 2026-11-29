@@ -48,7 +48,8 @@
 static const char *t_root(void)
 {
     const char *r = getenv("SRS_TEST_SYSFS_ROOT");
-    return r && r[0] == '/' && strlen(r) < 200 ? r : "";
+    /* (second Fable check L3) "/" is the real root, not a made-up one: as srs-burnerd's test build, it is refused */
+    return r && r[0] == '/' && r[1] && strlen(r) < 200 ? r : "";
 }
 
 static char *t_path(char *out, size_t n, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
