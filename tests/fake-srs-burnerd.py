@@ -46,10 +46,15 @@ SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 """
 import json
 import os
+import re
 import signal
 import socket
 import sys
 import threading
+
+# the version srs-burnerd of this source tree says it is (SRS_VERSION in srs.h), so the fake follows the release bump
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "srs.h")) as _h:
+    SRS_VERSION = re.search(r'^#define SRS_VERSION "([^"]+)"', _h.read(), re.M).group(1)
 
 CAPS = ["srs-burnerd-v1", "gpu-capabilities-v1", "gpu-telemetry-v1"]
 LIMITS = {"voltage_floor_mv": -110, "voltage_floor_source": "default", "suggested_floor_mv": -110,
@@ -233,7 +238,7 @@ def main():
                     threading.Event().wait(1.5)
             return {"ok": True, "result": {
                 "service": "something-else" if mode == "foreign" else "srs-burnerd",
-                "version": "2.99.0@CUT@" if mode == "hostile" else "2.98.0" if mode == "otherver" else "2.99.0", "build": "2.99.0",
+                "version": SRS_VERSION + "@CUT@" if mode == "hostile" else "2.98.0" if mode == "otherver" else SRS_VERSION, "build": SRS_VERSION,
                 "protocol_major": 2 if mode == "old" else 1, "protocol_minor": 2 if tuning else 0,
                 "capabilities": TUNE_CAPS if tuning else CAPS + ["nvidia-tuning-v1"] if mode == "nvhostile" else CAPS,
                 "mode": "@HOSTILE@" if mode == "hostile" else "tuning" if mode == "tuning" else "read-only",

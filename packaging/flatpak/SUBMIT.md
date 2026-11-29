@@ -2,8 +2,11 @@
 
 ## In plain words
 
-- **Working today:** every release run builds `srs-sysinfo-<version>-x86_64.flatpak` and attaches
-  it to the GitHub release. Anyone can install that one file with Flatpak. Nothing to submit.
+- **Set up, not run on GitHub yet:** every release run is meant to build
+  `srs-sysinfo-<version>-x86_64.flatpak` and attach it to the GitHub release (the `flatpak` and
+  `flatpak-release` jobs). Those jobs have never run on GitHub; `build-flatpak.sh` built the bundle
+  once on the owner's PC (2026-11-29) and `sysreport-search --version` ran in its sandbox. Anyone can
+  install that one file with Flatpak. Nothing to submit.
 - **Not done, and not automatic:** listing SRS on **Flathub**. Flathub is a separate catalog with
   its own review by people. Three things have to be settled by the owner first, and the first one
   cannot be solved by a tool:

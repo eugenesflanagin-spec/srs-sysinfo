@@ -9,7 +9,7 @@
  * Changes are per user only: nothing under /etc (or any system directory) is ever written, and
  * nothing needs root. Files are written atomically (temporary file, fsync, rename) with GKeyFile
  * keeping comments and translations; the first change to a file the user already had keeps a copy
- * "<name>.desktop.srs-bak" once. "Remove" moves a user entry to ~/.config/autostart/.srs-trash
+ * "<name>.desktop.srs-bak" once. "Remove" moves a user entry to $XDG_DATA_HOME/srs/autostart-removed
  * (restorable). Every change is recorded in $XDG_STATE_HOME/srs/autostart-undo.log so Undo works
  * across restarts.
  *
@@ -77,7 +77,8 @@ gboolean as_add(const char *name, const char *cmd, const char *icon, const char 
 gboolean as_can_undo(char **describe);
 gboolean as_undo(char **describe, char **err);
 
-/* removed entries in ~/.config/autostart/.srs-trash: file names; name gets the entry's Name */
+/* removed entries in $XDG_DATA_HOME/srs/autostart-removed (3.0; those of 2.7 and older in ~/.config/autostart/.srs-trash are moved
+ * there first): file names; name gets the entry's Name */
 GPtrArray *as_trash_list(void);    /* char* file names, free with g_ptr_array_unref */
 char *as_trash_name(const char *file);
 gboolean as_restore(const char *file, char **err);

@@ -6,6 +6,7 @@
 #endif
 #include "perf_autostart.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -36,7 +37,10 @@ static void set_err(char **err, const char *fmt, ...)
 }
 
 static char *user_dir(void) { return g_build_filename(g_get_user_config_dir(), "autostart", NULL); }
-static char *trash_dir(void) { return g_build_filename(g_get_user_config_dir(), "autostart", ".srs-trash", NULL); }
+/* removed entries (3.0): $XDG_DATA_HOME/srs/autostart-removed. Up to 2.7 they were kept in ~/.config/autostart/.srs-trash,
+ * where security scanners (an autostart check) took the files for suspicious autostart entries; migrate_trash() moves them */
+static char *trash_dir(void) { return g_build_filename(g_get_user_data_dir(), "srs", "autostart-removed", NULL); }
+static char *old_trash_dir(void) { return g_build_filename(g_get_user_config_dir(), "autostart", ".srs-trash", NULL); }
 static char *env_dir(void) { return g_build_filename(g_get_user_config_dir(), "plasma-workspace", "env", NULL); }
 static char *scripts_dir(void) { return g_build_filename(g_get_user_config_dir(), "autostart-scripts", NULL); }
 static char *state_file(const char *name) { return g_build_filename(g_get_user_state_dir(), "srs", name, NULL); }
@@ -228,6 +232,7 @@ gboolean as_can_undo(char **describe)
 }
 
 static gboolean run_systemctl(const char *const *args, char **out, char **err);
+static void migrate_trash(void);
 
 gboolean as_undo(char **describe, char **err)
 {
@@ -278,6 +283,7 @@ out:
     g_free(g);
     g_free(lf);
     g_key_file_free(kf);
+    migrate_trash();   /* undoing a Restore of SRS 2.7 or older put its entry back into the old .srs-trash: move it on */
     return ok;
 }
 
@@ -1076,10 +1082,126 @@ gboolean as_edit(const as_entry *e, const char *name, const char *cmd, int delay
 
 gboolean as_set_enabled(const as_entry *e, gboolean on, char **err) { return as_edit(e, NULL, NULL, -1, on ? 1 : 0, err); }
 
+/* ------------------------------------------------------------------ the old trash folder (up to 2.7) */
+
+/* move one regular file NAME from the folder ofd to the folder nfd under the same name (or NAME-N.desktop when that is
+ * taken); never follows a symbolic link. Returns the new name or NULL (the file then stays where it is). */
+static char *move_one(int ofd, int nfd, const char *name)
+{
+    struct stat st;
+    char *to = g_strdup(name);
+    if (fstatat(ofd, name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode)) { g_free(to); return NULL; }
+    for (int n = 1; fstatat(nfd, to, &st, AT_SYMLINK_NOFOLLOW) == 0 || errno != ENOENT; n++) {   /* the name is taken */
+        char *base = g_strndup(name, g_str_has_suffix(name, ".desktop") ? strlen(name) - 8 : strlen(name));
+        g_free(to);
+        if (n > 999) { g_free(base); return NULL; }
+        to = g_strdup_printf("%s-%d%s", base, n, g_str_has_suffix(name, ".desktop") ? ".desktop" : "");
+        g_free(base);
+    }
+    if (renameat(ofd, name, nfd, to) == 0) return to;
+    if (errno == EXDEV) {   /* another file system: copy (no link followed, never over a file), then remove the old one */
+        int in = openat(ofd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC), out = -1, good = 0;
+        if (in >= 0) out = openat(nfd, to, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (out >= 0) {
+            char buf[8192];
+            ssize_t r;
+            good = 1;
+            while ((r = read(in, buf, sizeof buf)) != 0) {
+                if (r < 0) { if (errno == EINTR) continue; good = 0; break; }
+                for (ssize_t off = 0; off < r;) {
+                    ssize_t w = write(out, buf + off, (size_t)(r - off));
+                    if (w < 0) { if (errno == EINTR) continue; good = 0; break; }
+                    off += w;
+                }
+                if (!good) break;
+            }
+            if (good && fsync(out) != 0) good = 0;
+            close(out);
+            if (!good) unlinkat(nfd, to, 0);
+        }
+        if (in >= 0) close(in);
+        if (good && unlinkat(ofd, name, 0) == 0) return to;
+        if (good) unlinkat(nfd, to, 0);   /* the old one could not be removed: keep it there, not two copies */
+    }
+    g_free(to);
+    return NULL;
+}
+
+/* the undo log names trash files by path: point the moved ones at their new place, so Undo still finds them */
+static void undo_log_follow(GHashTable *moved, const char *od, const char *nd)
+{
+    char *lf = state_file("autostart-undo.log"), *pre = g_strdup_printf("%s/", od);
+    GKeyFile *kf = g_key_file_new();
+    gsize ng = 0;
+    char **groups;
+    int changed = 0;
+    if (!g_key_file_load_from_file(kf, lf, G_KEY_FILE_KEEP_COMMENTS, NULL)) goto out;
+    groups = g_key_file_get_groups(kf, &ng);
+    for (gsize i = 0; i < ng; i++) {
+        gsize nk = 0;
+        char **keys = g_key_file_get_keys(kf, groups[i], &nk, NULL);
+        for (gsize k = 0; k < nk; k++) {
+            char *v;
+            const char *nn;
+            if (strncmp(keys[k], "file", 4)) continue;
+            v = g_key_file_get_string(kf, groups[i], keys[k], NULL);
+            if (v && g_str_has_prefix(v, pre) && (nn = g_hash_table_lookup(moved, v + strlen(pre)))) {
+                char *np = g_build_filename(nd, nn, NULL);
+                g_key_file_set_string(kf, groups[i], keys[k], np);
+                g_free(np);
+                changed = 1;
+            }
+            g_free(v);
+        }
+        g_strfreev(keys);
+    }
+    g_strfreev(groups);
+    if (changed) {
+        char *e = NULL;
+        save_kf(kf, lf, &e);
+        g_free(e);
+    }
+out:
+    g_key_file_free(kf);
+    g_free(lf);
+    g_free(pre);
+}
+
+/* before every use of the removed entries (a quick open that fails when there is no old folder): move the removed entries of SRS 2.7 and older from
+ * ~/.config/autostart/.srs-trash to the new folder, keeping their names; the old folder is removed only when it is empty
+ * (anything that is not a plain file, a symbolic link for example, stays and is never followed) */
+static void migrate_trash(void)
+{
+    char *od = old_trash_dir(), *nd = trash_dir();
+    int ofd = open(od, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC), nfd = -1;
+    DIR *d;
+    struct dirent *de;
+    GHashTable *moved;
+    if (ofd < 0) goto out;   /* none (the usual case), or a symbolic link: left alone */
+    if (g_mkdir_with_parents(nd, 0700) != 0 || (nfd = open(nd, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) < 0) { close(ofd); goto out; }
+    if (!(d = fdopendir(ofd))) { close(ofd); close(nfd); goto out; }
+    moved = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+    while ((de = readdir(d))) {
+        char *to;
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        if ((to = move_one(dirfd(d), nfd, de->d_name))) g_hash_table_insert(moved, g_strdup(de->d_name), to);
+    }
+    closedir(d);   /* closes ofd */
+    fsync(nfd);
+    close(nfd);
+    if (g_hash_table_size(moved)) undo_log_follow(moved, od, nd);
+    g_hash_table_unref(moved);
+    rmdir(od);   /* only when it is empty now; a symbolic link in its place is never removed (ENOTDIR) */
+out:
+    g_free(od);
+    g_free(nd);
+}
+
 gboolean as_remove(const as_entry *e, char **err)
 {
     gboolean ok;
     char *what;
+    migrate_trash();
     if (!e) { set_err(err, "No entry"); return FALSE; }
     if (e->source != AS_SRC_XDG_USER) return as_set_enabled(e, FALSE, err);
     what = g_strdup_printf("Remove \"%s\"", e->name);
@@ -1178,10 +1300,13 @@ gboolean as_add(const char *name, const char *cmd, const char *icon, const char 
 
 GPtrArray *as_trash_list(void)
 {
-    char *td = trash_dir();
+    char *td;
     GPtrArray *a = g_ptr_array_new_with_free_func(g_free);
-    GDir *d = g_dir_open(td, 0, NULL);
+    GDir *d;
     const char *f;
+    migrate_trash();
+    td = trash_dir();
+    d = g_dir_open(td, 0, NULL);
     while (d && (f = g_dir_read_name(d))) if (g_str_has_suffix(f, ".desktop")) g_ptr_array_add(a, g_strdup(f));
     if (d) g_dir_close(d);
     g_ptr_array_sort(a, (GCompareFunc)g_strcmp0);
@@ -1191,8 +1316,12 @@ GPtrArray *as_trash_list(void)
 
 char *as_trash_name(const char *file)
 {
-    char *td = trash_dir(), *p = g_build_filename(td, file, NULL), *n = NULL;
-    GKeyFile *kf = load_kf(p);
+    char *td, *p, *n = NULL;
+    GKeyFile *kf;
+    migrate_trash();
+    td = trash_dir();
+    p = g_build_filename(td, file, NULL);
+    kf = load_kf(p);
     if (kf) { n = g_key_file_get_locale_string(kf, DE, "Name", NULL, NULL); g_key_file_free(kf); }
     g_free(td);
     g_free(p);
@@ -1201,8 +1330,12 @@ char *as_trash_name(const char *file)
 
 gboolean as_restore(const char *file, char **err)
 {
-    char *td = trash_dir(), *ud = user_dir(), *from = g_build_filename(td, file, NULL), *orig = NULL, *to = NULL, *what, *nm;
-    GKeyFile *kf = load_kf(from);
+    char *td, *ud = user_dir(), *from, *orig = NULL, *to = NULL, *what, *nm;
+    GKeyFile *kf;
+    migrate_trash();
+    td = trash_dir();
+    from = g_build_filename(td, file, NULL);
+    kf = load_kf(from);
     gboolean ok = FALSE;
     if (!kf) { set_err(err, "Cannot read %s", from); goto out; }
     orig = g_key_file_get_string(kf, DE, "X-SRS-Removed-From", NULL);

@@ -26,9 +26,17 @@ BEGIN
     VK_ESCAPE,  IDCANCEL,    VIRTKEY
 END
 
+/* the version: SRS_VERSION in srs.h, passed in as numbers by the Makefile (RCDEFS) */
+#if !defined(SRS_RC_MAJ) || !defined(SRS_RC_MIN) || !defined(SRS_RC_PAT)
+#error "build srs.rc through the Makefile: it passes the version from srs.h (SRS_RC_MAJ, SRS_RC_MIN, SRS_RC_PAT)"
+#endif
+#define SRS_RC_STR2(x) #x
+#define SRS_RC_STR(x) SRS_RC_STR2(x)
+#define SRS_RC_VERSTR SRS_RC_STR(SRS_RC_MAJ.SRS_RC_MIN.SRS_RC_PAT)
+
 1 VERSIONINFO
-FILEVERSION     1,0,0,0
-PRODUCTVERSION  1,0,0,0
+FILEVERSION     SRS_RC_MAJ,SRS_RC_MIN,SRS_RC_PAT,0
+PRODUCTVERSION  SRS_RC_MAJ,SRS_RC_MIN,SRS_RC_PAT,0
 FILEOS          0x40004
 FILETYPE        0x1
 BEGIN
@@ -38,11 +46,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "Eugene Flanagin"
             VALUE "FileDescription",  "System Report Search"
-            VALUE "FileVersion",      "1.0"
+            VALUE "FileVersion",      SRS_RC_VERSTR
             VALUE "InternalName",     "SRS"
             VALUE "LegalCopyright",   "Copyright (C) 2026 Eugene Flanagin. GPL-3.0-or-later; independent, not affiliated with SIV; data from hwdata pci.ids/usb.ids"
             VALUE "ProductName",      "SRS - System Report Search"
-            VALUE "ProductVersion",   "1.0"
+            VALUE "ProductVersion",   SRS_RC_VERSTR
         END
     END
     BLOCK "VarFileInfo"

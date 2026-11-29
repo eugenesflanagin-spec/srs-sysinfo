@@ -613,8 +613,10 @@ parts of a new release. **Run as root** works from the AppImage too (the helper 
 to a private folder first, because the administrator account cannot look inside a running
 AppImage). The boot-time refresh (**Refresh root data at boot**) needs the distribution package.
 
-**Flatpak** (sandboxed; from **3.0.0** on, releases also have a `.flatpak` file - 2.7.0 has none, and
-there was no 2.7.1; put the release's version in place of `<version>`):
+**Flatpak** (sandboxed). The release workflow is set up to add a `.flatpak` file to every release
+from **3.0.0** on, but that part has **not run on GitHub yet**: if a release has no `.flatpak` file,
+it did not work that time (the other files are complete without it). 2.7.0 has none, and there was
+no 2.7.1. With the file (put the release's version in place of `<version>`):
 
     flatpak install --user ./srs-sysinfo-<version>-x86_64.flatpak
     flatpak run io.github.eugenesflanagin_spec.srs_sysinfo
@@ -639,7 +641,8 @@ SRS Burner's service). SRS says so itself: the Overview shows
 machine (QEMU / KVM)") and in saved reports, and Processor > Hypervisor lists which readings a
 virtual machine cannot give (sensors, SMART, memory modules, GPU details, power). SRS Burner is not
 blocked there: an emulated card has nothing to tune, a card passed through to the virtual machine
-is a real one (not tested). **Not tried yet:** SRS 3.0 as a Flatpak or a snap, and
+is a real one (not tested). **Not tried yet:** SRS 3.0 as a Flatpak or a snap in real use (the
+Flatpak was built once on my PC and only `--version` was started in it; the snap was not built here), and
 SRS in a real virtual machine; the notice was checked on made-up machines in the tests (and the
 2.7-based version of it in one real Flatpak sandbox).
 

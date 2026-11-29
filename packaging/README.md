@@ -33,49 +33,105 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
    notes are 100,000 characters or longer (GitHub takes at most about 125,000,
    and its release step runs last, after every build) and when the changelog
    heading still says `unreleased`.
-   **For 3.0.0 also** (places that name the development version 2.99.x or say
-   "unreleased" on purpose until then): remove the 2.99.x paragraph under the
-   CHANGELOG heading; re-paste the `--version` transcript and the JSON example in
-   `docs/CLI-REFERENCE.md` and the version line in `docs/SECTIONS/tools.md`
-   (they show 2.99.0); add the 3.0.0 `<release>` entry to the AppStream
-   metainfo; set the Flatpak manifest's source (tag and sum, now a placeholder)
-   and the snap's grade (`devel` now); keep the README's `.flatpak` promise only
-   if that workflow job has run once; decide on the older sample output that shows
-   V2.6.0 (the saved-report example in `docs/USER-GUIDE.md`, two in `docs/CLI-REFERENCE.md`, three
-   in `docs/SECTIONS/srs-items.md`, one in `docs/SECTIONS/tools.md`): re-paste it
-   from 3.0.0 or leave it on purpose as an example; then `make guide` for the PDF
-   and HTML. The man pages get the version and month at build time.
-4. **Commit and push** to `main`.
-5. **Push the tag:**
+   **For 3.0.0 also** - the files the version bump must change (from the release-prep dry run of
+   2026-11-29; afterwards `git grep -n '2\.99'` lists only what you chose to keep and the test data at the end):
+   - **must change before the tag:**
+     - `srs.h`: `SRS_VERSION "3.0.0"` (the tests read it from there: `tests/gpu-tune-test.sh` and
+       `tests/fake-srs-burnerd.py` follow by themselves, and so does `srs.rc`'s version through the Makefile);
+     - `CHANGELOG.md`: the heading's date (`## 3.0.0 - YYYY-MM-DD`) and remove the 2.99.x paragraph under it;
+     - `docs/CLI-REFERENCE.md`: re-paste the whole `--version` transcript (`### --version`, with this build's
+       gcc string) and, in the `gpu-tune status --json` example, the service's `version` and `build`;
+     - `docs/SECTIONS/tools.md`: the GPU Service row's `srs-burnerd 2.99.0 running` example;
+     - the AppStream metainfo (`packaging/appimage/io.github.eugenesflanagin_spec.srs_sysinfo.metainfo.xml`):
+       a 3.0.0 `<release>` with real text, including the "Tested on one PC" paragraph;
+     - `snap/snapcraft.yaml`: `grade: stable`, and its comments that say 2.99.x / "set at the 3.0 release"
+       (near the top and at `grade:` / `adopt-info:`);
+     - the device lists: step 4 (the hwdata pin in `packaging/build-appimage.sh`);
+     - `make guide` (about 30 s) for `docs/SRS-User-Guide.pdf` and `docs/html/SRS-User-Guide.html`, then
+       `make check-guide`;
+   - **decide** (re-paste from 3.0.0, or keep on purpose as an example):
+     - the sample output that shows V2.6.0: the saved-report title line in `docs/USER-GUIDE.md`, three in
+       `docs/SECTIONS/srs-items.md`, one in `docs/SECTIONS/tools.md` (`/usr/bin/sysreport-search, V2.6.0`),
+       and one in `docs/CLI-REFERENCE.md` (a 2.6.0 `gpu-burn` JSON result; the other 2.6.0 there is history);
+     - the `2.7.0` placeholders in `.github/ISSUE_TEMPLATE/bug_report.yml`, `hardware_wrong.yml` and
+       `packaging/appimage/SUBMIT.md`;
+     - `README.md`'s Flatpak paragraph: it says the `.flatpak` file is planned from 3.0.0 on but that the
+       workflow job has not run on GitHub yet - update it once a run (Run workflow, see below) made one;
+     - the "2.99.x / 3.0 development line" wording in this file (here and at the Flatpak build commands),
+       `packaging/flatpak/SUBMIT.md` (the snap `grade:` row), `packaging/snap/SETUP.md` and the comment at
+       the snap jobs in `.github/workflows/release.yml`;
+     - the committed `packaging/man/*` `.TH` lines (they say 2.99.0; every build stamps the real version and
+       month, so they may stay);
+   - **after the tag:** the Flatpak manifest's `sha256` (its address already names `v3.0.0`), and the AUR
+     files (step 9);
+   - **stays 2.99.0 on purpose:** test data only - `tests/burner_search_unit.c` (a made-up gpu-burn
+     result), `tests/burner-profile-test.sh` (a made-up result record) and `tests/burnerd_corpus/*.json`.
+4. **Refresh the device lists** (the PCI, USB and PnP names; every final release ships the newest
+   ones). The AppImage brings its own copies, pinned in `packaging/build-appimage.sh`; the
+   distribution packages, the Flatpak (GNOME runtime) and the snap (Ubuntu's `hwdata`) use the
+   system's, and every copy of SRS can fetch newer ones itself (**Update hardware lists**).
+   - find the newest hwdata tag and its commit (the `^{}` line is the commit the tag points to):
+     ```sh
+     git ls-remote --tags https://github.com/vcrhonek/hwdata | grep -v '\^{}' | sort -V -k2 | tail -1
+     git ls-remote https://github.com/vcrhonek/hwdata 'refs/tags/vX.Y^{}'
+     ```
+   - download the three lists from that commit into an empty folder and compute their sums yourself
+     (never copy a sum from anywhere else):
+     ```sh
+     C=<commit>; D=$(mktemp -d); cd "$D"
+     for f in pci.ids usb.ids pnp.ids; do
+       curl -fsSL -o $f https://raw.githubusercontent.com/vcrhonek/hwdata/$C/$f
+     done
+     sha256sum *.ids; grep -m1 Version pci.ids; grep -m1 Version usb.ids
+     ```
+   - in `packaging/build-appimage.sh` put the commit into `HWDATA=`, the three sums into `IDS=(...)`
+     and the tag into the comment above them;
+   - the in-app list check (read-only: each list's version and which copy is used):
+     `sysreport-search update-lists --list` on this PC; for the AppImage's own copies, after its
+     build (`build-all.sh`, or `build-appimage.sh` + `test-appimage.sh`),
+     `./srs-sysinfo-VER-x86_64.AppImage --appimage-extract 'usr/share/hwdata/*'` and
+     `grep -m1 Version squashfs-root/usr/share/hwdata/pci.ids squashfs-root/usr/share/hwdata/usb.ids`;
+   - the Windows images' copies (`dist/win/*.ids`, not part of the release) come from this PC's
+     hwdata package, or from the folder above: `make -B data HWDATA_DIR="$D"`;
+   - say it in the CHANGELOG ("device name lists updated to hwdata vX.Y").
+5. **Commit and push** to `main`.
+6. **Push the tag:**
    ```sh
    git tag v1.2.0
    git push origin v1.2.0
    ```
-6. **Watch it run:** on GitHub, open the **Actions** tab and click the
+7. **Watch it run:** on GitHub, open the **Actions** tab and click the
    "Release packages" run (or `gh run watch`). It takes about 10 to 15 minutes.
    If the tag does not match `SRS_VERSION`, it stops in the first step.
-7. **Check the release** on the **Releases** page: 5 packages, the
+8. **Check the release** on the **Releases** page: 5 packages, the
    `-linux-x86_64.tar.gz`, the `-x86_64.AppImage` and its `.AppImage.zsync`,
    `SRS-User-Guide.pdf` and `SHA256SUMS` (10 files).
    The release is only created if every build and every install test passed.
    A few minutes later the `flatpak-release` job adds two more files, `-x86_64.flatpak` and its
    `.flatpak.sha256` (12 files then; `SHA256SUMS` lists only the first 9). If the `flatpak` job
    failed, the release is complete without them and the run shows red.
-8. **Update the AUR package** (`~/aur/srs-sysinfo`; the workflow does not touch
+9. **Update the AUR package** (`~/aur/srs-sysinfo`; the workflow does not touch
    the AUR). `packaging/arch/PKGBUILD` is the CI copy of the AUR file: everything
    except `source=`, `pkgver` and the checksum must be the same. Since 3.0 that is
    more than a new `pkgver`:
    - copy the changed lines of `packaging/arch/PKGBUILD` into the AUR `PKGBUILD`:
-     the `license=` array (`'GPL-3.0-or-later' 'MIT' '0BSD' 'CC-BY-4.0'`), the
-     `optdepends` texts (polkit and the GPU service), `install=srs-sysinfo.install`
-     and the `package()` lines (all five man pages with their version stamp, `CREDITS.md`);
+     the `license=` array (`'GPL-3.0-or-later' 'GPL-3.0-only' 'MIT' '0BSD' 'CC-BY-4.0'`, the same as
+     the CI file; GPL-3.0-only is the GPU service srs-burnerd's three files), the whole `optdepends`
+     list (the CI file has the AUR's `libdrm`, `elksmart-comm-git` and the NVML words of `nvidia-utils`,
+     plus the newer polkit text and the GPU service), `install=srs-sysinfo.install`, the `check()`
+     line `make check-licence` and the `package()` lines (all five man pages with their version
+     stamp, `CREDITS.md`), with the comments above `license=` and in `package()`;
+     afterwards `diff <(sed '/^source=\|^sha256sums=\|^pkgver=/d' packaging/arch/PKGBUILD)
+     <(sed '/^source=\|^sha256sums=\|^pkgver=/d' ~/aur/srs-sysinfo/PKGBUILD)` shows only the CI
+     file's opening comment ("CI copy of the AUR PKGBUILD ...");
    - copy `packaging/arch/srs-sysinfo.install` into `~/aur/srs-sysinfo/` and
      `git add` it: without it, removing the package would leave the GPU service's
      socket switched on and its settings and NVIDIA drop-in behind;
    - set the new `pkgver` and `pkgrel=1`, run `updpkgsums`, then
      `makepkg --printsrcinfo > .SRCINFO`;
-   - before you push, check `.SRCINFO`: it must say `license = GPL-3.0-or-later`
-     and `install = srs-sysinfo.install`, and `git status` must list
+   - before you push, check `.SRCINFO`: it must say `license = GPL-3.0-or-later` and
+     `license = GPL-3.0-only` (and MIT, 0BSD, CC-BY-4.0), `optdepends = libdrm: ...` and
+     `install = srs-sysinfo.install`, and `git status` must list
      `srs-sysinfo.install` as tracked;
    - build it once (`makepkg -f`), then commit and push.
 
@@ -170,7 +226,8 @@ How it is made:
    The boot-time unit and the extra menu entries are left out; the man pages,
    the user guide (PDF + HTML), the icon, `srs-gui.desktop` and the AppStream
    file `appimage/io.github.eugenesflanagin_spec.srs_sysinfo.metainfo.xml` go in.
-2. `pci.ids`, `usb.ids` and `pnp.ids` from the hwdata project (pinned) go into
+2. `pci.ids`, `usb.ids` and `pnp.ids` from the hwdata project (pinned to hwdata v0.413 in
+   `build-appimage.sh`, refreshed at every release: step 4 above) go into
    `usr/share/hwdata`. SRS uses the system's own copy first and this one only
    when the system has none.
 3. **linuxdeploy** with **linuxdeploy-plugin-gtk** copies GTK 3 and every other

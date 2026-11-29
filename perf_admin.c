@@ -746,7 +746,7 @@ static void st_restore(startup *s)
     box = gtk_dialog_get_content_area(GTK_DIALOG(d));
     gtk_container_set_border_width(GTK_CONTAINER(box), 12);
     gtk_box_set_spacing(GTK_BOX(box), 6);
-    gtk_box_pack_start(GTK_BOX(box), mk_label("Entries you removed are kept in ~/.config/autostart/.srs-trash.", 0, "pv-dim"), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), mk_label("Entries you removed are kept in ~/.local/share/srs/autostart-removed.", 0, "pv-dim"), FALSE, FALSE, 0);
     lb = gtk_list_box_new();
     for (guint i = 0; i < tr->len; i++) {
         char *n = as_trash_name(tr->pdata[i]), *t = g_strdup_printf("%s  (%s)", n, (char *)tr->pdata[i]);

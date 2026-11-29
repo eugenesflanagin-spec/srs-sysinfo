@@ -937,6 +937,10 @@ static void child_setup(gpointer d)
     int fd = GPOINTER_TO_INT(d);
     setsid();   /* its own session: closing the window or its terminal does not end the search */
     if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); }
+#if !GLIB_CHECK_VERSION(2, 74, 0)   /* no G_SPAWN_STDIN_FROM_DEV_NULL before GLib 2.74 (the AppImage builds on Ubuntu 22.04): */
+    int nul = open("/dev/null", O_RDONLY | O_CLOEXEC);   /* never the terminal's stdin, whatever GLib's default */
+    if (nul >= 0) { dup2(nul, 0); close(nul); }
+#endif
 }
 static void child_done(GPid pid, gint status, gpointer d)
 {
@@ -1010,7 +1014,12 @@ static void on_start(GtkButton *b, gpointer d)
     if (S->o_step) { snprintf(a[4], sizeof a[4], "%d", c.step); argv[n++] = "--step"; argv[n++] = a[4]; }
     argv[n] = NULL;
     g_child.done = 0;
-    if (!g_spawn_async(NULL, (char **)argv, NULL, G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDIN_FROM_DEV_NULL, child_setup, GINT_TO_POINTER(out_fd), &g_child.pid, &err)) {
+#if GLIB_CHECK_VERSION(2, 74, 0)
+#define SEARCH_SPAWN_FLAGS (G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDIN_FROM_DEV_NULL)
+#else   /* GLib < 2.74: child_setup points stdin at /dev/null */
+#define SEARCH_SPAWN_FLAGS G_SPAWN_DO_NOT_REAP_CHILD
+#endif
+    if (!g_spawn_async(NULL, (char **)argv, NULL, SEARCH_SPAWN_FLAGS, child_setup, GINT_TO_POINTER(out_fd), &g_child.pid, &err)) {
         close(out_fd);
         snprintf(why, sizeof why, "its program could not be started: %s", err ? err->message : "?");
         not_started(S, why);   /* with the values the card is on, and how to put a Try a setting trial back */

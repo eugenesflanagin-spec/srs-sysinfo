@@ -77,13 +77,18 @@ $(DIST)/linux-aarch64/sysreport-search: $(CORE) plat_posix.c $(SECS) $(HDRS) $(S
 	@mkdir -p $(@D)
 	$(CCA64) $(BASE) $(LINUX) -s -o $@ $(CORE) plat_posix.c $(SECS) -lm -ldl
 
-$(DIST)/win/srs64.res.o: srs.rc srs.ico srs.manifest
-	@mkdir -p $(@D)
-	$(WINDRES64) srs.rc -O coff -o $@
+# the Windows images' version resource follows SRS_VERSION in srs.h (major, minor, patch as numbers; srs.rc makes the text)
+SRS_VER  := $(shell sed -n 's/^\#define SRS_VERSION "\([0-9.]*\)".*/\1/p' srs.h)
+RCVER    := $(subst ., ,$(SRS_VER))
+RCDEFS   := -DSRS_RC_MAJ=$(word 1,$(RCVER)) -DSRS_RC_MIN=$(word 2,$(RCVER)) -DSRS_RC_PAT=$(word 3,$(RCVER))
 
-$(DIST)/win/srs32.res.o: srs.rc srs.ico srs.manifest
+$(DIST)/win/srs64.res.o: srs.rc srs.h srs.ico srs.manifest
 	@mkdir -p $(@D)
-	$(WINDRES32) srs.rc -O coff -o $@
+	$(WINDRES64) $(RCDEFS) srs.rc -O coff -o $@
+
+$(DIST)/win/srs32.res.o: srs.rc srs.h srs.ico srs.manifest
+	@mkdir -p $(@D)
+	$(WINDRES32) $(RCDEFS) srs.rc -O coff -o $@
 
 $(DIST)/win/SRS64X.exe: $(WINSRC) $(HDRS) $(DIST)/win/srs64.res.o
 	$(MINGW64) $(BASE) -DSRS_NO_MAIN -o $@ $(WINSRC) $(DIST)/win/srs64.res.o $(PE64) $(WINLIBS)
@@ -112,9 +117,11 @@ $(DIST)/test/test_power: tests/test_power.c power_model.c power_db.c power_model
 	@mkdir -p $(@D)
 	$(CC) $(BASE) -D_DEFAULT_SOURCE $(shell pkg-config --cflags sqlite3) -o $@ tests/test_power.c power_model.c power_db.c $(shell pkg-config --libs sqlite3) -lm
 
-# ship the open data files beside the Windows images, the way SIV ships PCIDEVS.txt
+# ship the open data files beside the Windows images, the way SIV ships PCIDEVS.txt; from this PC's hwdata package,
+# or (release step 4 in packaging/README.md) from a folder with the newest hwdata lists: make -B data HWDATA_DIR=...
+HWDATA_DIR ?= /usr/share/hwdata
 data: $(DIST)/win/pci.ids $(DIST)/win/usb.ids
-$(DIST)/win/%.ids: /usr/share/hwdata/%.ids
+$(DIST)/win/%.ids: $(HWDATA_DIR)/%.ids
 	@mkdir -p $(@D)
 	cp $< $@
 
