@@ -2467,6 +2467,12 @@ int gtune_tool_press(GtkWidget *page, const char *what, char *why, size_t n)
 
 GtkWidget *gtune_tool_dialog(void) { return g_dlg; }
 
+int gtune_tool_busy(GtkWidget *page)
+{
+    bgui *G = page ? g_object_get_data(G_OBJECT(page), "bgui") : NULL;
+    return G && !G->dead && G->busy;
+}
+
 void gtune_tool_refresh(GtkWidget *page)
 {
     bgui *G = page ? g_object_get_data(G_OBJECT(page), "bgui") : NULL;

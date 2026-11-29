@@ -1108,6 +1108,19 @@ static void tick_req(GtkToggleButton *t, gpointer ok)
     g_list_free(c);
     gtk_widget_set_sensitive(GTK_WIDGET(ok), all);
 }
+/* (third Fable check L5) Apply through LACT refuses with the same plain reasons as SRS's GPU service: another user's
+   tuning session on the card, a pending automatic return ("returning": it would write old values over what LACT
+   takes), the wait after a GPU reset, and a change of Try a setting still running. 1 = refused (said) */
+static int lact_blocked(qgui *Q, const gtune_status *st, int idx)
+{
+    char w[700];
+    if (gtune_session_block(st, idx, w, sizeof w)) { say(Q, "Apply through LACT: nothing can be changed now: %s. Nothing was changed.", w); return 1; }
+    if (gtune_tool_busy(Q->tool)) {
+        say(Q, "Apply through LACT: a change on Try a setting is still running: wait until it is done. Nothing was changed.");
+        return 1;
+    }
+    return 0;
+}
 static void card_vals(const gtune_gpu *g, int cv[Q_N]) { cv[Q_VO] = g->vo_mv; cv[Q_SCLK] = g->sclk_off_mhz; cv[Q_MCLK] = g->mclk_max_mhz; cv[Q_POWER] = g->cap_w; }
 static const char *lv_words(char *b, size_t n, int v, const char *unit, int sign) { return fv(b, n, v == LA_NONE ? GTN_NONE : v, unit, sign); }
 static void on_lact_apply(GtkButton *b, gpointer d)
@@ -1131,6 +1144,7 @@ static void on_lact_apply(GtkButton *b, gpointer d)
     if (gtune_agreement_get(NULL, 0) != BURNER_AGREEMENT_VERSION) { say(Q, "Apply through LACT: accept the GPU tuning agreement first (Unlock GPU tuning...)."); return; }
     if (!Q->st->lact.running) { say(Q, "Apply through LACT: LACT is not running. Use Apply... (SRS's own path) instead."); return; }
     if (Q->following || gtr_running(NULL, NULL, 0)) { say(Q, "Apply through LACT: a search or test is running. Wait for it, or Stop it."); return; }
+    if (lact_blocked(Q, Q->st, Q->idx)) return;
     if (Q->st->lact.config_read && Q->st->lact.apply_timer == 0) {   /* (third Fable check L1) LACT 0.10.1 reverts at once then */
         say(Q, "Apply through LACT: LACT's confirmation timer is off (apply_settings_timer: 0), so LACT would put the old values back at once; "
                "set it in LACT's settings. Nothing was changed.");
@@ -1249,6 +1263,15 @@ static void on_lact_apply(GtkButton *b, gpointer d)
             free(cfg);
             return;
         }
+    }
+    {   /* (L5) once more right before the change, from a fresh read: the page's own status is held while its dialogs run */
+        gtune_status *fs = g_new0(gtune_status, 1);
+        int fi, blocked;
+        gtune_read(fs, 0);
+        fi = gtune_find_pci(fs, Q->pci);
+        blocked = lact_blocked(Q, fs, fi);
+        g_free(fs);
+        if (blocked) { la_free(&L); free(cfg); return; }
     }
     if (gtune_tool_end_session(Q->tool)) say(Q, "Try a setting's tuning session ended (the card keeps its values) so that LACT alone sets the card.");
     sent_us = g_get_monotonic_time();

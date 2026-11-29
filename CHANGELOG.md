@@ -1701,7 +1701,11 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     SRS's own change: after a refusal or no answer it sends nothing more (LACT's timer does it), and "There is an
     unconfirmed configuration change pending" (another program's change waits in LACT) refuses with "confirm or
     cancel it in LACT first" (L2). Every request to LACT runs in a worker thread with 5 s for a whole read, so the
-    window, the tray and the tuning session's heartbeat go on while LACT answers (L7).
+    window, the tray and the tuning session's heartbeat go on while LACT answers (L7). It refuses with the same plain
+    reasons as SRS's GPU service - another user's tuning session on the card, a pending automatic return (it would
+    write old values over what LACT takes), the wait after a GPU reset - and while a change of Try a setting still
+    runs, checked again from a fresh read right before the change (L5; `gtune_session_block`, shared with
+    `gtune_can_write`).
     LACT not reachable, not letting the user in (its `admin_group`), switching profiles by itself, another version,
     or an answer SRS does not expect: a plain message, nothing kept. SRS never writes LACT's settings file and never
     restarts lactd. **Tested only against a stand-in LACT** (`tests/fake-lactd.py`, made-up values) that follows LACT

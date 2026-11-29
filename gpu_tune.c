@@ -694,6 +694,25 @@ static void missing_words(const gtune_svc *sv, const gtune_gpu *g, char *out, si
         if (missing_for(sv, g, k) && o < n) o += (size_t)snprintf(out + o, n - o, "%s%s", o ? ", " : "", svc_needs[k].words);
 }
 
+int gtune_session_block(const gtune_status *st, int idx, char *why, size_t n)
+{
+    const gtune_svc *sv = &st->svc;
+    const gtune_gpu *g = idx >= 0 && idx < st->ngpu ? &st->gpu[idx] : NULL;
+    if (!g) return 0;
+    if (!strcmp(g->svc_session, "other"))
+        snprintf(why, n, "another user's tuning session is open on this card (an SRS window or a search of user id %d): only it may change the card now",
+                 sv->sess_owner == GTN_NONE ? -1 : sv->sess_owner);
+    else if (!strcmp(g->svc_session, "returning"))
+        snprintf(why, n, "SRS's GPU service is putting the start values of a tuning session whose window stopped answering back on this card "
+                         "(after the quiet wait - or later, while it cannot write them: LACT runs, the card sleeps, a GPU reset; at most "
+                         "1 hour); nothing else can be changed until then");
+    else if (g->svc_reset_wait_s > 0)
+        snprintf(why, n, "the GPU was just reset: SRS's GPU service changes nothing on this card until the kernel has reported no reset for "
+                         "15 s (%d s left)", g->svc_reset_wait_s);
+    else return 0;
+    return 1;
+}
+
 int gtune_can_write(const gtune_status *st, int idx, char *why, size_t n)
 {
     const gtune_svc *sv = &st->svc;
@@ -725,16 +744,7 @@ int gtune_can_write(const gtune_status *st, int idx, char *why, size_t n)
         snprintf(why, n, "SRS's GPU service cannot use NVIDIA's management library (NVML) for this card: %s", g->nv_why[0] ? g->nv_why : "it gave no reason");
     else if (gtune_is_nvidia(g) && !g->nv_writable) snprintf(why, n, "SRS's GPU service lists this NVIDIA card as read-only");
     else if (!gtune_is_nvidia(g) && g->od != 1) snprintf(why, n, "this card has no OverDrive table SRS can change");
-    else if (!strcmp(g->svc_session, "other"))
-        snprintf(why, n, "another user's tuning session is open on this card (an SRS window or a search of user id %d): only it may change the card now",
-                 sv->sess_owner == GTN_NONE ? -1 : sv->sess_owner);
-    else if (!strcmp(g->svc_session, "returning"))
-        snprintf(why, n, "SRS's GPU service is putting the start values of a tuning session whose window stopped answering back on this card "
-                         "(after the quiet wait - or later, while it cannot write them: LACT runs, the card sleeps, a GPU reset; at most "
-                         "1 hour); nothing else can be changed until then");
-    else if (g->svc_reset_wait_s > 0)
-        snprintf(why, n, "the GPU was just reset: SRS's GPU service changes nothing on this card until the kernel has reported no reset for "
-                         "15 s (%d s left)", g->svc_reset_wait_s);
+    else if (gtune_session_block(st, idx, why, n)) { /* (why is said) */ }
     else return 1;   /* the service may change this card, inside its limits (each change is still checked by the service);
                         a session of this user ("yours") may be this window's own: the window and the command line check that */
     return 0;

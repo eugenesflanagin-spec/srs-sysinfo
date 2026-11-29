@@ -553,6 +553,18 @@ has "$TMP/gui-limits.log" "SRS does not hand these values to LACT" "SRS's limits
 [ "$(grep -c 'SRS does not hand these values to LACT' "$TMP/gui-limits.log")" -ge 2 ] && ok "  ... nor a clock offset past the suggested cap" || bad "  ... the clock past the cap was not refused"
 [ "$(nreq)" = 0 ] && ok "  ... and LACT was not asked at all" || bad "  ... requests: $(cat "$TMP/lactd.log")"
 
+echo "== Apply through LACT refuses as SRS's GPU service does: the wait after a GPU reset (third Fable check L5)"
+lactd
+reset_ev() { printf 'change@/devices/pci0000:00/0000:00:01.1/%s/drm/card0|ACTION=change|DEVPATH=/devices/pci0000:00/0000:00:01.1/%s/drm/card0|SUBSYSTEM=drm|WEDGED=none|PID=4242|TASK=kwin_wayland|SEQNUM=%s\n' "$PCI" "$PCI" "$RANDOM" >>"$UEV"; }
+( for i in $(seq 1 75); do reset_ev; sleep 0.4; done ) & RPID=$!
+sleep 0.8
+printf '%s\n' "tick vo" "set vo -60" "click lact" sleep dump quit >"$TMP/script-reset"
+gui reset
+kill "$RPID" 2>/dev/null; wait "$RPID" 2>/dev/null
+has "$TMP/gui-reset.log" "Apply through LACT: nothing can be changed now: the GPU was just reset" "a GPU reset a moment ago: Apply through LACT waits too, with the service's own words"
+[ "$(nreq)" = 0 ] && ok "  ... LACT was not asked" || bad "  ... requests: $(cat "$TMP/lactd.log")"
+sleep 1.5
+
 lactd_stop
 printf '%s\n' "tick vo" "set vo -70" "click lact" sleep dump quit >"$TMP/script-gone"
 gui gone

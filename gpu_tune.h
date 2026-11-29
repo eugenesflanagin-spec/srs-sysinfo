@@ -174,6 +174,10 @@ int  gtune_find_pci(const gtune_status *st, const char *pci);
 /* could a setting be changed from here, as far as the service and the card go? 1 = yes; 0 = no, why says the first
    thing missing (the user's own agreement is checked separately: gtune_agreement_get) */
 int  gtune_can_write(const gtune_status *st, int idx, char *why, size_t n);
+/* (third Fable check L5) the card's tuning-session states in which nothing may change it, whoever asks (SRS's GPU
+   service or Apply through LACT): another user's session is open, the service is putting a session's start values back
+   ("returning"), the wait after a GPU reset. 1 = blocked (why: the same words as gtune_can_write), 0 = none of them */
+int  gtune_session_block(const gtune_status *st, int idx, char *why, size_t n);
 /* the page / "gpu-tune status" text: one card (idx) or every card (idx < 0) */
 void gtune_render(srs_out *o, const gtune_status *st, int idx);
 /* "gpu-tune status --json": one object per card */
