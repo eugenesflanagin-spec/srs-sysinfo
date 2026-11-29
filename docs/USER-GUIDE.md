@@ -3706,6 +3706,10 @@ limits file, or the defaults) and lets you change them. You need the administrat
 - The window never writes the limits file itself: it runs `srs-burnerd --set-limit` (when SRS itself runs as root,
   without pkexec). Inside a Flatpak or Snap the button is greyed (there is no administrator prompt there).
 
+![Limits and LACT... (the limits now and where they come from; a Default button for each number)](images/burner-limits.png)
+
+![Past a default: srs-burnerd's own warning, then the tick and the typed I ACCEPT (Cancel is the default)](images/burner-limits-warning.png)
+
 *In a terminal:* `pkexec /usr/lib/srs/srs-burnerd --set-limit voltage-floor=-130 --i-accept-the-risk` (also
 `sclk-ceiling=MHZ`, `allow-lact-override=1`, or `NAME=default`; see the table below).
 

@@ -582,7 +582,8 @@ EOF
     # pkexec - here a logging stand-in (tests/fake-pkexec.sh) that runs nothing
     agree_file
     PKL=$TMP/pkexec.log; : >| "$PKL"
-    printf '%s\n' dump "click limits" dialog "dialog-spin 0 -130" "dialog-press Next" dialog "dialog-tick 0" "dialog-type 0 i accept" \
+    printf '%s\n' dump "click limits" dialog "shot $SHOTS/burner-limits.png" "dialog-spin 0 -130" "dialog-press Next" dialog \
+        "shot $SHOTS/burner-limits-warning.png" "dialog-tick 0" "dialog-type 0 i accept" \
         "dialog-focus 0" "key Return" dialog "dialog-press Cancel" dump quit >"$TMP/script-lim1"
     SRS_TEST_PKEXEC=$HERE/fake-pkexec.sh FAKE_PKEXEC_LOG=$PKL gui lim1
     L=$TMP/gui-lim1.log
@@ -594,13 +595,13 @@ EOF
     has "$TMP/m3" "default: _Cancel" "F1: ... Cancel is the default"
     has "$TMP/m3" "text: Now (from " "F1: ... it shows the limits now and where they came from"
     has "$TMP/m3" "tick: _Allow testing while LACT runs (Test anyway)" "F1: ... with the LACT override as a tick box"
-    sect "$L" 6 >"$TMP/m6"
+    sect "$L" 7 >"$TMP/m6"
     has "$TMP/m6" "You are removing a safety limit" "F1: floor -130 mV (past the default): the strong warning"
     has "$TMP/m6" "MOVE THE UNDERVOLT FLOOR TO -130 mV?  (default -110 mV)" "F1: ... in srs-burnerd's own words (one text, bp_limit_warning)"
     has "$TMP/m6" "button: _Change the limits (greyed)" "F1: ... Change the limits is greyed until the words are typed"
     has "$TMP/m6" "default: _Cancel" "F1: ... and Cancel is the default"
     grep -q "^limits: Enter in the field - not yet (nothing cancelled)" "$L" && ok "F1: Enter with lower-case words: not yet, nothing cancelled" || bad "F1: Enter: $(grep '^limits:' "$L")"
-    sect "$L" 11 >"$TMP/m11"
+    sect "$L" 13 >"$TMP/m11"
     has "$TMP/m11" "Not yet: tick the box above and type I ACCEPT exactly (capital letters), then press Enter or Change the limits." "F1: ... and says what is missing"
     [ ! -s "$PKL" ] && ! grep -q "^limits: run" "$L" && ok "F1: loosening without the typed words (then Cancel): pkexec was never called" || bad "F1: pkexec was called: $(cat "$PKL")"
 
