@@ -1,12 +1,18 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* burnerd_api.c - srs-burnerd's answers (see burnerd_api.h).
  *
  * Based on Tux Burner's service (tux-burnerd, from PenguinBurner's daemon): its answer shape where the meaning is the
  * same ("ok", "result", "error", protocol_major, a list of capability words), ported to C for SRS. Tux Burner is
- * Copyright (C) 2026 Eugene Flanagin, a fork of PenguinBurner by jpietek; both GPL-3.0-or-later. Changes from it:
+ * Copyright (C) 2026 Eugene Flanagin, a fork of PenguinBurner by jpietek (Tux Burner: GPL-3.0-or-later;
+ * PenguinBurner's daemon: GPL-3.0-only). Changes from it:
  * cards named by PCI address (not an index), all cards in one answer, the limits reported by the service, a "code"
  * on refusals, a sleeping card is not read, the writes locked until the agreement is accepted (status says why).
  *
- * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-only (this file; the rest of SRS is
+ * GPL-3.0-or-later). This file is ported from PenguinBurner's daemon by way of Tux Burner, and PenguinBurner 0.8.3's
+ * daemon (its burnerd/Cargo.toml) says GPL-3.0-only, the strictest of its labels, so this file keeps that licence:
+ * GPL version 3 only, not "or any later version". It can become GPL-3.0-or-later like the rest of SRS if
+ * PenguinBurner's author confirms that licence for the daemon. */
 #include "burnerd_api.h"
 #include "burnerd_boot.h"
 #include "burnerd_nvidia.h"

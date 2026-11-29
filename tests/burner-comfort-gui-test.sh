@@ -152,6 +152,17 @@ gui() {
     leakcheck "after the window ($tag)"
 }
 sect() { awk -v n="$2" '/^> /{k++} k==n' "$1"; }
+# shotok TAG NAME...: right after the window TAG, its screenshots must be there (RTM review L52: one run of two missed
+# burner-fan-lact.png and the log that could say why was gone); when one is missing, say what the window logged
+shotok() {
+    local tag=$1 f; shift
+    for f in "$@"; do
+        [ -s "$SHOTS/$f.png" ] && continue
+        bad "screenshot $f.png missing right after the window '$tag'; its log said:"
+        grep -n "^shot\|^> shot" "$TMP/gui-$tag.log" 2>/dev/null | sed 's/^/        /'
+        tail -15 "$TMP/gui-$tag.log" 2>/dev/null | sed 's/^/        | /'
+    done
+}
 widthok() {
     local w m
     w=$(sed -n 's/^window width: \([0-9]*\) (smallest \([0-9]*\), natural [0-9]*)$/\1/p' "$1" | tail -1)
@@ -189,6 +200,7 @@ dump
 quit
 EOF
 gui try fan
+shotok fan burner-fan-curve burner-fan
 L=$TMP/gui-fan.log
 sect "$L" 1 >"$TMP/f1"; sect "$L" 3 >"$TMP/f2"; sect "$L" 5 >"$TMP/f3"; sect "$L" 7 >"$TMP/f4"; sect "$L" 13 >"$TMP/f5"; sect "$L" 16 >"$TMP/f6"; sect "$L" 24 >"$TMP/f7"; sect "$L" 11 >"$TMP/f5d"
 has "$TMP/f1" "fan: fan curve (hotspot): 25 C 15 %, 39 C 19 %, 56 C 60 %, 70 C 85 %, 80 C 100 %; fans may stop when cool: on (below 30 C); now 1840 RPM, 30 %" "the Fan section shows the card's curve, zero RPM and the fan now"
@@ -216,6 +228,7 @@ echo "== LACT or CoolerControl: the fan buttons are greyed, with the reason"
 mkcard; : >"$R/run/lactd.sock"; start
 printf 'dump\nshot-page %s/burner-fan-lact.png\nclick fan-curve\nquit\n' "$SHOTS" >"$TMP/script-lact"
 gui try lact
+shotok lact burner-fan-lact
 sect "$TMP/gui-lact.log" 1 >"$TMP/l1"; sect "$TMP/gui-lact.log" 3 >"$TMP/l2"
 has "$TMP/l1" "fan-buttons: curve=0 zero=0 auto=0" "LACT running: the three fan buttons are greyed"
 has "$TMP/l1" "fan-why: The fan buttons are greyed: LACT is running: LACT controls this card's fan" "  ... and the page says why"
@@ -269,6 +282,7 @@ KEPT="$XDG_DATA_HOME/srs/burner-samples/before (stock).csv"
     printf 'compare before (stock)\ndump\nexport %s/live.csv\nshot %s/burner-live.png\nexport %s/live.csv\nshow-tab search\ndump\nquit\n' "$TMP" "$SHOTS" "$TMP"
 } >"$TMP/script-live"
 gui live live
+shotok live burner-live-strip burner-live
 kill "$VPID" 2>/dev/null; wait "$VPID" 2>/dev/null
 L=$TMP/gui-live.log
 dumpn() { awk -v n="$2" '/^> dump/{k++; p=1; next} /^> /{p=0} p && k==n' "$1"; }
@@ -322,6 +336,7 @@ dialog-press cancel
 quit
 EOF
 gui prof launch
+shotok launch burner-launch
 has "$TMP/gui-launch.log" "sysreport-search burner profile apply 'Game 1' --until-exit --yes -- %command%" "the dialog shows the Steam line"
 has "$TMP/gui-launch.log" "sysreport-search burner profile apply 'Game 1' --until-exit --yes --" "  ... and the wrapper line"
 has "$TMP/gui-launch.log" "It never edits Steam's or any launcher's files" "  ... and says it edits nothing"
@@ -329,8 +344,8 @@ has "$TMP/gui-launch.log" "It never edits Steam's or any launcher's files" "  ..
 [ ! -e "$HOME/.steam" ] && [ ! -e "$HOME/.local/share/Steam" ] && ok "  ... and no Steam folder was made" || bad "a Steam folder appeared"
 
 kill "$XPID" 2>/dev/null; wait "$XPID" 2>/dev/null; XPID=
-n=0; for f in burner-fan-curve burner-fan burner-fan-lact burner-live burner-live-strip burner-launch; do [ -s "$SHOTS/$f.png" ] && n=$((n + 1)) || bad "screenshot $f.png missing"; done
-[ $n = 6 ] && ok "6 screenshots drawn"
+n=0; for f in burner-fan-curve burner-fan burner-fan-lact burner-live burner-live-strip burner-launch; do [ -s "$SHOTS/$f.png" ] && n=$((n + 1)); done
+[ $n = 6 ] && ok "6 screenshots drawn" || bad "$((6 - n)) of 6 screenshots missing (each is named above, with its window's log)"
 if command -v tesseract >/dev/null; then
     hn=$(cat /proc/sys/kernel/hostname)
     leak=$(for f in "$SHOTS"/*.png; do tesseract "$f" - 2>/dev/null | grep -qiw -- "$hn" && basename "$f"; done)

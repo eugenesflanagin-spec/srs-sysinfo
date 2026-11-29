@@ -67,4 +67,52 @@ if command -v desktop-file-validate >/dev/null; then
     [ $rc -eq 0 ] && echo "OK desktop-file-validate $(basename $f)${out:+ ($out)}" || { fail "desktop-file-validate $f"; echo "$out"; }
   done
 else echo "(desktop-file-validate not available)"; fi
+
+# RTM review L82: SRS's GPU service is in every package, is never switched on by installing, and removing the package
+# runs its hook (srs-burnerd --remove for a set-up service) without an error. Last, because it removes the package.
+echo "--- SRS's GPU service (srs-burnerd)"
+B=/usr/lib/srs/srs-burnerd
+[ -x $B ] && echo "OK installed: $B" || fail "missing $B"
+for u in srs-burnerd.socket srs-burnerd.service; do
+  f=$(ls /usr/lib/systemd/system/$u /lib/systemd/system/$u 2>/dev/null | head -1)
+  [ -n "$f" ] && echo "OK unit: $f" || fail "missing unit $u"
+done
+for m in man1/srs-gui.1 man1/sysreport-search.1 man1/srs-sysreport.1 man1/srs-root.1; do
+  ls /usr/share/man/$m* >/dev/null 2>&1 && zcat -f /usr/share/man/$m* 2>/dev/null | head -1 | grep -q "\"srs-sysinfo ${VER}\"" \
+    && echo "OK man page $m (srs-sysinfo ${VER})" || fail "man page $m missing or not stamped ${VER}"
+done
+ls /usr/share/man/man8/srs-burnerd.8* >/dev/null 2>&1 && echo "OK man page: $(ls /usr/share/man/man8/srs-burnerd.8*)" || fail "missing srs-burnerd.8"
+zcat -f /usr/share/man/man8/srs-burnerd.8* 2>/dev/null | head -1 | grep -q "\"srs-sysinfo ${VER}\"" && echo "OK srs-burnerd.8 says srs-sysinfo ${VER}" \
+  || fail "srs-burnerd.8 does not say srs-sysinfo ${VER}: $(zcat -f /usr/share/man/man8/srs-burnerd.8* 2>/dev/null | head -1)"
+run_cmd "srs-burnerd --version" $B --version
+$B --version 2>&1 | grep -q "^srs-burnerd (SRS) ${VER}," && echo "OK srs-burnerd version ${VER}" || fail "srs-burnerd --version is not ${VER}"
+run_cmd "srs-burnerd --help" $B --help
+# installing never switches it on: no enable link, no settings file
+links=$(find /etc/systemd/system -name 'srs-burnerd*' 2>/dev/null | tr '\n' ' ')
+[ -z "$links" ] && echo "OK not switched on by installing (no srs-burnerd link in /etc/systemd/system)" || fail "installing switched srs-burnerd on: $links"
+[ ! -e /etc/srs-burner ] && echo "OK no /etc/srs-burner after installing" || fail "/etc/srs-burner exists after installing"
+# a set-up service as --setup would leave it (made up: nothing is started here), then the removal
+mkdir -p /etc/srs-burner /etc/systemd/system/srs-burnerd.service.d /var/lib/srs-burnerd
+printf 'allowed_uids = 1000\nagreement = 1\n' >/etc/srs-burner/srs-burnerd.conf
+printf 'voltage_floor_mv = -130\n' >/etc/srs-burner/limits.conf
+printf '[Service]\nPrivateDevices=no\n' >/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf
+chmod 700 /var/lib/srs-burnerd; printf 'uid = 1000\n' >/var/lib/srs-burnerd/boot-profile
+if [ "$KIND" = arch ]; then pacman -R --noconfirm srs-sysinfo >/tmp/remove.log 2>&1; rc=$?
+elif [ "$KIND" = deb ]; then apt-get remove -y -q srs-sysinfo >/tmp/remove.log 2>&1; rc=$?
+elif command -v dnf >/dev/null; then dnf -y remove srs-sysinfo >/tmp/remove.log 2>&1; rc=$?
+else zypper -n remove srs-sysinfo >/tmp/remove.log 2>&1; rc=$?; fi
+echo "--- removing the package (exit $rc)"; grep -i "srs" /tmp/remove.log | head -20
+[ $rc -eq 0 ] && echo "OK removed with the distro package manager" || { fail "removing the package: exit $rc"; tail -20 /tmp/remove.log; }
+# (the package manager may not pass the hook's words through: the files decide, the words are only noted)
+grep -q "srs-burnerd --remove" /tmp/remove.log && echo "OK the hook said it runs srs-burnerd --remove" || echo "note: the hook's words are not in the package manager's output"
+[ ! -e /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf ] && echo "OK the NVIDIA drop-in is gone" || fail "the NVIDIA drop-in stayed"
+[ ! -e /etc/srs-burner/srs-burnerd.conf ] && [ ! -e /var/lib/srs-burnerd/boot-profile ] && echo "OK the settings file and the start-up profile are gone" || fail "the settings file or the start-up profile stayed"
+[ -f /etc/srs-burner/limits.conf ] && echo "OK the limits file stays" || fail "the limits file was removed"
+grep -q "kept: /etc/srs-burner" /tmp/remove.log && echo "OK the removal says the limits file stays" || echo "note: 'kept: /etc/srs-burner' is not in the package manager's output"
+[ ! -e /usr/lib/srs ] && echo "OK /usr/lib/srs is gone" || fail "/usr/lib/srs stayed: $(ls -A /usr/lib/srs 2>&1)"
+if [ "$KIND" = deb ]; then
+  apt-get purge -y -q srs-sysinfo >/tmp/purge.log 2>&1; rc=$?
+  [ $rc -eq 0 ] && [ ! -e /etc/srs-burner ] && [ ! -e /var/lib/srs-burnerd ] && echo "OK apt purge deleted /etc/srs-burner and /var/lib/srs-burnerd" \
+    || { fail "apt purge: exit $rc"; ls -la /etc/srs-burner /var/lib/srs-burnerd 2>&1; tail -10 /tmp/purge.log; }
+fi
 finish

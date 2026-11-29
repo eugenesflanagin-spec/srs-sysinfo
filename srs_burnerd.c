@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* srs_burnerd.c - srs-burnerd, SRS Burner's GPU service (SRS 3.0, design 2.4 - 2.9): the only part of SRS that
  * changes a graphics card's settings.
  *
@@ -44,12 +45,16 @@
  *
  * Based on Tux Burner's service (tux-burnerd, from PenguinBurner's daemon; its server.rs): the socket server's rules
  * (a world-connectable socket gated by the peer's user id, an empty list fails closed, a bounded request line), ported
- * to C for SRS. Tux Burner is Copyright (C) 2026 Eugene Flanagin, a fork of PenguinBurner by jpietek; both
- * GPL-3.0-or-later. Changes from it: written in C; the
+ * to C for SRS. Tux Burner is Copyright (C) 2026 Eugene Flanagin, a fork of PenguinBurner by jpietek (Tux Burner:
+ * GPL-3.0-or-later; PenguinBurner's daemon: GPL-3.0-only). Changes from it: written in C; the
  * allowed users are a settings file, not an environment variable; root is refused too while the list is empty; the
  * request line is at most 64 KB; the socket is made by systemd (srs-burnerd.socket).
  *
- * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-only (this file; the rest of SRS is
+ * GPL-3.0-or-later). This file is ported from PenguinBurner's daemon by way of Tux Burner, and PenguinBurner 0.8.3's
+ * daemon (its burnerd/Cargo.toml) says GPL-3.0-only, the strictest of its labels, so this file keeps that licence:
+ * GPL version 3 only, not "or any later version". It can become GPL-3.0-or-later like the rest of SRS if
+ * PenguinBurner's author confirms that licence for the daemon. */
 #define _GNU_SOURCE
 #define BURNER_AGREE_TEXT
 #include "burner_agree.h"

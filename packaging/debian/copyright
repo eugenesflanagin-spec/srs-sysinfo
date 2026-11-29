@@ -15,6 +15,23 @@ Files: debian/*
 Copyright: 2026 Eugene Flanagin <eflanagin@pm.me>
 License: GPL-3+
 
+Files: srs_burnerd.c burnerd_req.c burnerd_api.c
+Copyright: jpietek and the PenguinBurner contributors (PenguinBurner, https://github.com/jpietek/PenguinBurner);
+ 2026 Eugene Flanagin <eflanagin@pm.me> (Tux Burner, https://github.com/eugenesflanagin-spec/tux-burner, and the C port)
+License: GPL-3
+Comment: These three files of SRS's GPU service are ported to C from Tux Burner's service tux-burnerd
+ (burnerd/src/server.rs, api.rs and gpu_rpc.rs), which Tux Burner took over from PenguinBurner 0.8.3's
+ daemon, so they are a derived work of PenguinBurner too; their headers say so and CREDITS.md lists the
+ changes. PenguinBurner's own packaging (its debian/copyright "Files: *", PKGBUILD, RPM spec, AppStream
+ metainfo and pyproject.toml) names GPL-3.0-or-later for the whole project, the daemon included, but its
+ daemon's burnerd/Cargo.toml says GPL-3.0-only. SRS follows the strictest label: these three files are GPL
+ version 3 only (not "or any later version"), so the program srs-burnerd as a whole can be shared under GPL
+ version 3 only; the rest of SRS stays GPL-3+. They can become GPL-3+ if PenguinBurner's author confirms that
+ licence for the daemon (see CREDITS.md). The other files of the service
+ (burnerd_write.c, burner_plan.c, burnerd_session.c, burnerd_boot.c, burnerd_nvidia.c and the search
+ runner) follow parts that Tux Burner added itself and that PenguinBurner 0.8.3 does not have, or facts
+ only, and are under "Files: *".
+
 Files: gpu_top.c gpu_top.h gpu_top_amd.c gpu_top_nvml.c gpu_top_gui.c gpu_top_gui.h gpu_top_int.h gpu_top_metrics.inc
 Copyright: 2023 Umio Yasuno (amdgpu_top, libdrm_amdgpu_sys);
  2026 Eugene Flanagin <eflanagin@pm.me> (the C reimplementation)
@@ -94,6 +111,19 @@ License: 0BSD
  WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
  OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
  CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+License: GPL-3
+ This program is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, version 3 of the License.
+ .
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+ .
+ On Debian systems, the complete text of the GNU General Public
+ License version 3 can be found in "/usr/share/common-licenses/GPL-3".
 
 License: GPL-3+
  This program is free software: you can redistribute it and/or modify

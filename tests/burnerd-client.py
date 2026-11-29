@@ -55,8 +55,17 @@ def main():
         s = conn(sys.argv[2])
         buf = b""
         for line in sys.argv[3:]:
-            s.sendall(line.encode() + b"\n")
-            ans, buf = readline(s, buf)
+            # RTM review L53: the service may answer at the door (not allowed, not set up, bad settings) and hang up
+            # before the request is sent; sendall() then fails with EPIPE. Read the answer it already sent anyway (as
+            # "raw" mode and the real client, gpu_tune.c, do), or print CLOSED
+            try:
+                s.sendall(line.encode() + b"\n")
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            try:
+                ans, buf = readline(s, buf)
+            except (ConnectionResetError, BrokenPipeError):
+                ans = None
             print(ans.decode("utf-8", "replace") if ans is not None else "CLOSED", flush=True)
             if ans is None:
                 break

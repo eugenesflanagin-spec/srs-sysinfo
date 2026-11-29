@@ -151,6 +151,9 @@ has '^Virtual machine +no: this is the real PC' && ok "a sandbox on a real PC is
 has '^Sandbox +yes: Flatpak \(io\.github\.eugenesflanagin_spec\.srs_sysinfo\)$' && ok "Sandbox yes: Flatpak (app id from /.flatpak-info)" || bad "$(grep '^Sandbox' <<<"$OUT")"
 has '^What is limited inside the Flatpak sandbox$' && has '^  - Processes: ' && has '^  - Run as root \(srs-root\) is not available' && ok "the Flatpak list (processes, Run as root)" || bad "Flatpak limits list"
 has '^  - SRS Burner \(GPU Tuning\) shows the card.s values but changes nothing' && ok "the Flatpak list names SRS Burner: it changes nothing in the sandbox (3.0)" || bad "no SRS Burner line in the Flatpak list"
+has '^  - For everything, install the SRS package for your distribution\. The AppImage shows everything too' \
+    && has 'GPU tuning needs the package.s GPU service \(the AppImage has none\)$' && ! has 'or use the AppImage$' \
+    && ok "  ... and says GPU tuning needs the package, not the AppImage (RTM review L83)" || bad "the Flatpak list's last line: $(grep 'For everything' <<<"$OUT")"
 ! has 'What is limited in a virtual machine' && ok "no virtual machine list" || bad "VM list without a VM"
 page overview
 [ "$(sed -n 3p <<<"$OUT")" = "Running inside a Flatpak sandbox: parts of this PC are hidden from SRS - see what is limited (item [hypervisor])" ] \
@@ -173,6 +176,7 @@ snap snap-strict strict /snap/srs-sysinfo/x1/usr/bin/sysreport-search
 has '^Sandbox +yes: Snap \(srs-sysinfo\)$' && ok "strict snap: Sandbox yes: Snap (srs-sysinfo)" || bad "$(grep '^Sandbox' <<<"$OUT")"
 has '^What is limited inside the Snap sandbox$' && has 'snap connections srs-sysinfo' && ok "the Snap list (names snap connections)" || bad "Snap limits list"
 has '^  - SRS Burner \(GPU Tuning\) shows the card.s values but changes nothing' && ok "the Snap list names SRS Burner (3.0)" || bad "no SRS Burner line in the Snap list"
+has 'GPU tuning needs the package.s GPU service \(the AppImage has none\)$' && ok "  ... and says GPU tuning needs the package (RTM review L83)" || bad "the Snap list's last line: $(grep 'For everything' <<<"$OUT")"
 snap snap-classic classic /snap/srs-sysinfo/x1/usr/bin/sysreport-search
 has '^Sandbox +no: a snap with classic confinement \(srs-sysinfo\), which is not sandboxed$' && ok "classic snap: named, not a sandbox" || bad "$(grep '^Sandbox' <<<"$OUT")"
 ! has 'What is limited' && ok "classic snap: no limits list" || bad "limits list for a classic snap"

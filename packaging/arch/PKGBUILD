@@ -15,9 +15,11 @@ pkgrel=1
 pkgdesc="Linux system information viewer inspired by SIV64X (independent, not affiliated with SIV): GTK3 GUI, 558 report items, user guide, CPU and GPU burn-in, benchmarks"
 arch=('x86_64')
 url="https://github.com/eugenesflanagin-spec/srs-sysinfo"
-# SRS itself is GPL-3.0-or-later; MIT = the amdgpu_top-derived GPU view and IR Remote's parts, 0BSD = the
-# elksmart-comm protocol in IR Blaster, CC-BY-4.0 = the NREL ZIP-code rates and Ember CO2 data (see CREDITS.md)
-license=('GPL-3.0-or-later' 'MIT' '0BSD' 'CC-BY-4.0')
+# SRS itself is GPL-3.0-or-later; GPL-3.0-only = the three files of the GPU service srs-burnerd ported from
+# PenguinBurner's daemon (srs_burnerd.c, burnerd_req.c, burnerd_api.c); MIT = the amdgpu_top-derived GPU view and
+# IR Remote's parts, 0BSD = the elksmart-comm protocol in IR Blaster, CC-BY-4.0 = the NREL ZIP-code rates and Ember
+# CO2 data (see CREDITS.md)
+license=('GPL-3.0-or-later' 'GPL-3.0-only' 'MIT' '0BSD' 'CC-BY-4.0')
 depends=('bash' 'gtk3' 'glib2' 'glibc' 'pango' 'cairo' 'sqlite' 'hicolor-icon-theme' 'hwdata' 'systemd')
 optdepends=(
   'libayatana-appindicator: system tray icon (like the SIV Icon Tray)'
@@ -53,7 +55,7 @@ optdepends=(
   'nvidia-utils: CUDA back end of GPU Burnin and the GPU Compute comparison (NVIDIA driver library libcuda, loaded at run time; ZLUDA works instead on AMD)'
   'cuda: NVIDIA runtime compiler (libnvrtc) for SRS CUDA kernels, only a fallback since 2.3 (not needed with ZLUDA; may remove ZLUDA); can be installed later from Options'
 )
-install=srs-sysinfo.install   # switches SRS's GPU service off when the package is removed (never on)
+install=srs-sysinfo.install   # removing the package runs "srs-burnerd --remove" if the GPU service was set up (installing never switches it on)
 source=("$pkgname-$pkgver.tar.gz")
 sha256sums=('SKIP')   # set by build-arch.sh
 
@@ -73,7 +75,12 @@ package() {
   make CC=gcc DESTDIR="$pkgdir" SYSPREFIX=/usr install-system
   # srs-burnerd (the GPU service) and its units are installed, NOT enabled: only "pkexec /usr/lib/srs/srs-burnerd
   # --setup" switches it on, and its changes stay locked until --setup --accept-agreement=1
+  # all man pages, as the Debian and RPM packages ship them: srs-gui(1), sysreport-search(1), srs-sysreport(1),
+  # srs-root(1) and srs-burnerd(8), with the version and month stamped as there (packaging/lib-version.sh)
+  install -Dm644 -t "$pkgdir/usr/share/man/man1" packaging/man/*.1
   install -Dm644 packaging/man/srs-burnerd.8 "$pkgdir/usr/share/man/man8/srs-burnerd.8"
+  . packaging/lib-version.sh
+  stamp_man "$pkgver" "$(release_date "$pkgver" CHANGELOG.md)" "$pkgdir"/usr/share/man/man1/*.1 "$pkgdir/usr/share/man/man8/srs-burnerd.8"
   # the MIT and 0BSD notices of the third-party parts are in CREDITS.md
   install -Dm644 CREDITS.md "$pkgdir/usr/share/licenses/$pkgname/CREDITS.md"
 }

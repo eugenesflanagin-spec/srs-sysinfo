@@ -1105,14 +1105,24 @@ across boots (0600; see THE FAN).
 .I /run/srs-burnerd.sock
 the socket.
 .SH REMOVING SRS
-Removing the package switches the service off (Arch: the package's remove hook; Debian / Ubuntu: its prerm;
-Fedora / openSUSE: %systemd_preun) and removes the unit's NVIDIA drop-in
-.I /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf
-if there is one (and its folder when that is empty). The settings and limits files in
-.I /etc/srs-burner
-are not package files and stay; run
+Removing the package (not an update; Arch: the package's remove hook; Debian / Ubuntu: its prerm; Fedora / openSUSE:
+its %preun) runs
 .B srs-burnerd \-\-remove
-first to delete the settings, the start-up profile and the drop-in, or delete the folder by hand. A user's autostart entry
+when the service was set up: the service is switched off, the list of allowed users with the accepted agreement, the
+start-up profile and the unit's NVIDIA drop-in
+.I /etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf
+are deleted, and an open tuning session is warned about. A later install starts again from nothing: set up the
+service and accept the agreement again. Before that, the hook says when SRS changed a graphics card since the PC was
+started: the card keeps those values until the PC restarts, because nothing puts them back once SRS is gone. Two
+things stay, and the hook names them with the command to delete them: a limits file in
+.I /etc/srs-burner
+(the administrator's own choice) and the service's notes in
+.I /var/lib/srs-burnerd
+("how it was" per card, the fan notes).
+.B apt purge srs-sysinfo
+deletes both folders. The generic tarball has no hook: run
+.B srs-burnerd \-\-remove
+yourself before deleting its files. A user's autostart entry
 .I ~/.config/autostart/srs-burner-startup.desktop
 is that user's file: \fBsysreport-search burner startup off\fR removes it (it does nothing without the service).
 .SH EXIT STATUS
@@ -1152,9 +1162,13 @@ soname of its own, so no system library can be reached.
 The SRS User Guide, chapter "SRS Burner (GPU Tuning)", in
 .IR /usr/share/doc/srs-sysinfo/SRS-User-Guide.pdf .
 .SH COPYRIGHT
-SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
-Based on Tux Burner's service (Copyright (C) 2026 Eugene Flanagin, a fork of PenguinBurner by jpietek;
-both GPL-3.0-or-later): its socket rules, request rules and answer shape, its amdgpu write path (range
+SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later, except three files of this
+program (srs_burnerd.c, burnerd_req.c, burnerd_api.c), which are GPL-3.0-only: GPL version 3 only, not "or any
+later version", because they are ported from PenguinBurner's daemon, whose own label (its burnerd/Cargo.toml) says
+GPL-3.0-only. So srs-burnerd as a whole can be shared under GPL version 3 only. The three files can become
+GPL-3.0-or-later if PenguinBurner's author confirms that licence for the daemon.
+Based on Tux Burner's service (Copyright (C) 2026 Eugene Flanagin, GPL-3.0-or-later, a fork of PenguinBurner by
+jpietek): its socket rules, request rules and answer shape, its amdgpu write path (range
 check, floor, overvolt refusal, clock ceiling, commit and power-limit check, read-back), its LACT gate and
 its write order, ported to C for SRS, with the changes listed in CREDITS.md. The NVIDIA part (3.0, untested on
 real cards) is SRS's own C code based on facts from Tux Burner's gpu/backend.rs and gpu/nvapi.rs (which NVML calls
