@@ -139,8 +139,9 @@ limits in the same request, or use back to factory settings.
 it needs no commit, but on some kernels a power-limit write may also send the
 driver's staged values (Linux 7.4 sends only the committed ones; other kernels were not checked), and the service
 cannot tell a value another program staged from one the card already runs. The table and the fan files are read
-again right before the power-limit write. The service's own write-back of a power limit (after a commit, or a set
-back) is not blocked by it. A successful answer lists the other values the commit sent along
+again right before the power-limit write (a table that cannot be read right then counts as not usable: nothing is
+written). The service's own write-back of a power limit (after a commit, or a set back) is not blocked by it, and
+neither is a tuning session's automatic return (putting the start values back must always work). A successful answer lists the other values the commit sent along
 .RB ( also_committed ,
 and in its note).
 .B The OverDrive fan settings
@@ -197,7 +198,12 @@ A commit (c or r, also in a fan file) that was handed to the driver and then fai
 anyway: amdgpu uploads the table before the step whose error it can return, and the file shows the staged table
 either way. It is handled as committed: the start values' note is kept, the earlier values inside the limits are
 put back with a commit and read back, and the answer says the commit's result is not known (on a card that is
-asleep or cannot be read by then, nothing more is written and the answer says so).
+asleep or cannot be read by then, nothing more is written and the answer says so). A commit can also move the power
+limit (SMU 14): after the put-back the power limit is read again and, if it moved, the earlier one is written back;
+the answer says "put back" only when the power limit reads as before too, and otherwise names what it reads. For a
+tuning session's automatic return the values before are the session's trial values, so they are never put back: its
+commit is tried once more while the card still shows the start values staged, and if that fails too nothing more is
+written and the outcome says the start values may or may not have reached the card.
 If the driver refuses a power limit (it needs no commit), the service reads the power limit again: amdgpu sets
 the firmware's own limit before the step that can fail, so the limit may have moved anyway. If it moved, the
 earlier value is written back (through the same checks; it is the card's own earlier value, inside its range)
@@ -282,7 +288,9 @@ the card asleep, LACT running, another GPU tool, the agreement or the limits fil
 writable
 .RB ( state-unwritable ),
 NVIDIA's library (NVML) not answering for a moment
-.RB ( nvml-unavailable )
+.RB ( nvml-unavailable ;
+a one-off NVML error when a step looks the card up again is asked once more right away, so it does not leave a step of
+the return untried)
 \(em is not that attempt: the session waits for the next quiet wait and tries again, for at most
 .BR "1 hour" ,
 counted from when the return first fell due \(em also when it only waited for quiet because the kernel kept
@@ -543,8 +551,14 @@ curve without a range. (A curve LACT set that is outside the rules therefore mar
 service; while LACT runs gpu_reset_fan is refused, so only gpu_reset_defaults clears it then.)
 The fan is not part of a tuning session's start values or its automatic return, nor of the start-up profile \(em
 except that on a card marked by an unfinished change of SRS's the automatic return first writes "r" in fan_curve;
-"back to factory" (gpu_reset_defaults) puts the card's own fan settings back too. gpu_reset_fan works also when the
-curve file cannot be read as amdgpu prints it ("r" takes no numbers). The driver does not say whether the
+"back to factory" (gpu_reset_defaults) puts the card's own fan settings back too \(em except while LACT or
+CoolerControl controls the fan (running or set to start): then the driver's own reset ("r", which resets the fan too)
+is not used. The voltage offset and the core clock offset are set to 0 and committed, the factory power limit is
+written, the fan stays as that program set it, and the memory clock (and an RDNA 3 card's core clock limits) stay as
+they are, because only the driver's own reset knows their factory values; the answer says so. On a card marked
+fan-staged it is then refused (that commit would send the staged fan values). gpu_reset_fan works also when the
+curve file cannot be read as amdgpu prints it ("r" takes no numbers); a zero-RPM file that is there but cannot be read
+is not reset, and the answer names it (never "the card's own fan settings are back"). The driver does not say whether the
 card's firmware runs the curve or its own automatic control; the service does not claim either.
 .PP
 Not yet: tested on a made-up card only. SRS has never changed a real card's fan, and the real system service's write
@@ -605,7 +619,9 @@ merely open (or any process of that name) must not keep a card on tuned values. 
 .PP
 Power: NVML keeps milliwatts. The whole watts the service shows are rounded DOWN (the current limit, the highest and
 the default; the lowest is rounded up), and "never above factory" compares the watts asked times 1000 with NVML's
-exact default in milliwatts. Values that cannot be true are not believed: a power value below 1 W or above 99999 W, a
+exact default in milliwatts. A tuning session keeps its start power limit in milliwatts too (power_limit_mw in its
+record), so its automatic return writes it back exactly (250.5 W set with nvidia-smi comes back as 250.5 W, never as
+250 W called "put back"); a put-back after a failed change writes the earlier milliwatts as well. Values that cannot be true are not believed: a power value below 1 W or above 99999 W, a
 clock of 0 or above 100000 MHz, an offset range whose ends NVML did not fill in; an answer then says "not readable", never a made-up
 number.
 .PP
@@ -629,7 +645,8 @@ service's earlier one, or removed).
 .PP
 The two ways back try every step and undo none: back to factory (gpu_reset_defaults: remove the clock lock, remove
 a memory clock lock, both offsets 0, the default power limit, written as NVML's exact default in milliwatts, read
-again right before that step), and a change that only puts back the card's "how it was" values (the tuning
+again right before that step; if that read fails, no power limit is written and the answer says the step was
+left out), and a change that only puts back the card's "how it was" values (the tuning
 session's automatic return, and "Go back to how it was": the service recognises a request that only asks for its
 own start record of this boot). If a step fails the answer says "... did not fully work: ... Nothing is undone (each
 step that worked moves the card back)" and what NVML reads now. On back to factory, a lock reset that NVML answers
@@ -667,7 +684,9 @@ again.
 .PP
 A \-\-setup that does not keep the agreement writes the first form again (the capability is taken away). The file is
 written only when its content changes; then \-\-setup runs systemctl daemon-reload and systemctl try-restart
-srs-burnerd.service, so a running service gets it at once. Its temporary file is made in its own folder, and an
+srs-burnerd.service, so a running service gets it at once. If one of the two fails, \-\-setup prints a WARNING and
+notes it in the drop-in's folder (.srs-burnerd-reload-pending); the next \-\-setup then runs both again even though
+the file is already as it should be. Its temporary file is made in its own folder, and an
 existing srs-burnerd.service.d folder must be a real folder that belongs to root and that only root may write in. If
 the drop-in cannot be written or removed, \-\-setup prints a WARNING and goes on (exit status 0). \-\-remove
 removes it first; \-\-setup on a PC without an NVIDIA card removes it too, and so does removing the package (the
