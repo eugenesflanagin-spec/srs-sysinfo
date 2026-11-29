@@ -313,10 +313,11 @@ int bw_factory_fan(const gtune_gpu *g, int lact_running, int keep_fan, bw_list *
         snprintf(it->body, sizeof it->body,
                  "%s controls this card's fan, so SRS leaves the fan alone: the driver's own reset would reset the fan too. Instead "
                  "SRS's GPU service sets the voltage offset and the core clock offset back to 0 and then sets %s. The memory clock "
-                 "(and on newer cards the lowest and highest core clock) stays as it is now - only the driver's own reset knows its "
-                 "factory value; %s or the driver's reset after quitting %s can put it back.\n\n"
+                 "(and on RDNA 3 cards, the RX 7000 series, the lowest and highest core clock) stays as it is now - only the driver's "
+                 "own reset knows its factory value. To reset the fan and the memory clock too: quit %s (and turn its service off), "
+                 "then use Go back to factory settings again.\n\n"
                  "This direction is safe. It is never undone by SRS. If LACT or another program set the card's values, it may "
-                 "put its own back at its next apply.", who, p, who, who);
+                 "put its own back at its next apply.", who, p, who);
     } else
     snprintf(it->body, sizeof it->body,
              "SRS's GPU service asks the card's driver to put the voltage offset, the core clock offset, the memory clock and the "
