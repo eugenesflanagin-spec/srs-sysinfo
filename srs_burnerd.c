@@ -926,7 +926,8 @@ static int run_systemctl(const char *const *args) { return run_systemctl_q(args,
    its units off - "systemctl disable --now", one line per unit - and otherwise only says so. Tux Burner's files, profiles
    and units are kept (SRS imports its profiles); nothing of it is removed. LACT and CoolerControl are never switched off:
    SRS works alongside them. CoreCtrl has no service SRS can switch off: it is only named */
-static void tb_switch_off(int accepted)
+/* 1 = it already said that Tux Burner is still in the way after it was switched off (Fable check 2, M3) */
+static int tb_switch_off(int accepted)
 {
     static const char *const units[] = { "tux-burnerd.socket", "tux-burnerd.service" };
     static const char *const what[] = { "Tux Burner's GPU service socket", "Tux Burner's GPU service" };
@@ -936,7 +937,7 @@ static void tb_switch_off(int accepted)
     if (bc_corectrl_running(P.root) == 1)
         printf("Note: CoreCtrl's helper runs. srs-burnerd refuses every change while it runs: quit CoreCtrl first (it has no service "
                "SRS can switch off).\n");
-    if (!P.systemctl[0]) return;   /* (said by the set-up's own systemctl call below) */
+    if (!P.systemctl[0]) return 0;   /* (said by the set-up's own systemctl call below) */
     args[n++] = "disable"; args[n++] = "--now"; args[n++] = "--";
     for (k = 0; k < sizeof units / sizeof units[0]; k++) {
         const char *en[] = { "is-enabled", "--quiet", "--", units[k], NULL }, *ac[] = { "is-active", "--quiet", "--", units[k], NULL };
@@ -946,21 +947,33 @@ static void tb_switch_off(int accepted)
         any = 1;
     }
     args[n] = NULL;
-    if (!any) return;
+    if (!any) return 0;
     if (!accepted) {
         for (k = 0; k < 2; k++)
             if (on[k]) printf("Note: %s (%s) is enabled or running. SRS 3.0 replaces Tux Burner, and the two cannot run together: it is "
                               "switched off when you accept the GPU tuning agreement (--accept-agreement=%d), or with: sudo systemctl "
                               "disable --now %s. Its files are kept.\n", what[k], units[k], BD_AGREEMENT_VERSION, units[k]);
-        return;
+        return 0;
     }
     rc = run_systemctl(args);
+    if (!rc) {   /* (Fable check 2, M3) a second look: never "was switched off" and then "is running too" in a row */
+        char how[300];
+        int still = bc_tux_burner_still(P.root, how, sizeof how);
+        if (still) {
+            for (k = 0; k < 2; k++)
+                if (on[k]) printf("%s (%s) was told to switch off (systemctl disable --now %s), but Tux Burner %s: %s. srs-burnerd refuses "
+                                  "every change while it is there.%s\n", what[k], units[k], units[k], still == 2 ? "is not gone yet" : "still runs",
+                                  how, still == 1 ? " Quit it: sudo pkill -x tux-burnerd" : "");
+            return 1;
+        }
+    }
     for (k = 0; k < 2; k++) {
         if (!on[k]) continue;
         if (rc) fprintf(stderr, "srs-burnerd: %s (%s) could not be switched off (systemctl disable --now %s failed). srs-burnerd refuses "
                                 "every change while it runs: switch it off with sudo systemctl disable --now %s\n", what[k], units[k], units[k], units[k]);
         else printf("%s was switched off (systemctl disable --now %s): SRS 3.0 replaces it. Tux Burner's files are kept.\n", what[k], units[k]);
     }
+    return 0;
 }
 
 /* a file written whole into folder dir (a temporary file IN that folder, synced, then renamed over the old one: never
@@ -1261,8 +1274,7 @@ static int do_setup(const char *name, int accept)
     else if (agr != BD_AGREEMENT_VERSION) agr = 0;   /* an older (or unknown) version is not kept: it unlocks nothing */
     if (write_config(uids, n, agr)) return 1;
     nv_dropin_for(agr);
-    tb_switch_off(accept == BD_AGREEMENT_VERSION);
-    if (!stat(P.tb_socket, &st))
+    if (!tb_switch_off(accept == BD_AGREEMENT_VERSION) && !stat(P.tb_socket, &st))
         printf("Note: Tux Burner's service is running too (%s). Two GPU services must not change the same card, so "
                "srs-burnerd refuses every change while it runs. To stop it: sudo systemctl disable --now tux-burnerd.service\n", P.tb_socket);
     if (run_systemctl(sc_on)) {

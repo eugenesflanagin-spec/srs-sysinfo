@@ -1620,7 +1620,11 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     disable --now -- UNITS` (full paths, no shell; systemctl itself when SRS runs as root) and says per unit whether
     it is off. If the password is not given, the agreement is still saved and SRS says the programs still run and
     changes stay refused; the Try a setting page then shows an orange line with **Switch them off...**, which does
-    the same step on its own after a question. `srs-burnerd --setup --accept-agreement=1` switches an enabled or
+    the same step on its own after a question. Afterwards SRS looks again (second Fable check M3): when systemctl says
+    off but Tux Burner is still there - a `tux-burnerd` process started without its unit, or only its socket file
+    `/run/tux-burnerd.sock` left over -, it says so ("But Tux Burner still runs ..." / "... is not gone yet: its
+    socket file ... is left over ...", with what to do) instead of "switched off"; `--setup` too, never "was switched
+    off" and then "is running too" in a row. `srs-burnerd --setup --accept-agreement=1` switches an enabled or
     running `tux-burnerd.service` (and `tux-burnerd.socket`) off too, one line per unit ("Tux Burner's GPU service was
     switched off (systemctl disable --now tux-burnerd.service): SRS 3.0 replaces it. Tux Burner's files are kept.");
     without the agreement it only says so. Nothing is deleted or masked - Tux Burner's files and profiles stay, so

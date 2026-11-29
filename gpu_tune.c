@@ -3151,14 +3151,27 @@ int gtune_switch_off_result(const gtune_conflicts *c, int ran, int wait_status, 
                  "sudo systemctl disable --now %s.", c->units, c->nunit > 1 ? "are" : "is", c->units);
         return 2;
     }
+    int act[GTC_MAXUNIT], en[GTC_MAXUNIT], still = 0;
+    char how[300] = "";
     for (i = 0; i < c->nunit; i++) {
-        int act = conf_ask("is-active", c->unit[i]), en = conf_ask("is-enabled", c->unit[i]);
-        if (act == 0 && en == 0) conf_add(out, n, "%s: switched off (not running, does not start with the PC).\n", c->unit[i]);
-        else {
-            all = 0;
-            conf_add(out, n, "%s: NOT switched off (%s).\n", c->unit[i], act == 1 && en == 1 ? "it still runs and still starts with the PC" :
-                     act == 1 ? "it still runs" : en == 1 ? "it still starts with the PC" : "systemctl cannot say");
-        }
+        act[i] = conf_ask("is-active", c->unit[i]);
+        en[i] = conf_ask("is-enabled", c->unit[i]);
+        if (act[i] != 0 || en[i] != 0) all = 0;
+    }
+    /* (second Fable check M3) systemctl says off - but is Tux Burner still in SRS's way (what the GPU service refuses on: its
+       socket, a process)? A unit that is not there answers "off" too (tux-burnerd started by hand) */
+    if (all) still = bc_tux_burner_still(t_root(), how, sizeof how);
+    for (i = 0; i < c->nunit; i++) {
+        if (act[i] == 0 && en[i] == 0)
+            conf_add(out, n, still ? "%s: systemctl says it is off (not running, does not start with the PC).\n" :
+                     "%s: switched off (not running, does not start with the PC).\n", c->unit[i]);
+        else conf_add(out, n, "%s: NOT switched off (%s).\n", c->unit[i], act[i] == 1 && en[i] == 1 ? "it still runs and still starts with the PC" :
+                      act[i] == 1 ? "it still runs" : en[i] == 1 ? "it still starts with the PC" : "systemctl cannot say");
+    }
+    if (still) {
+        conf_add(out, n, "But Tux Burner %s: %s. SRS's GPU service refuses every change while it is there.%s", still == 2 ? "is not gone yet" :
+                 "still runs", how, still == 1 ? " Quit it (sudo pkill -x tux-burnerd), then press Switch them off... again." : "");
+        return 1;
     }
     if (!all) {
         char e[300] = "";

@@ -206,6 +206,20 @@ tty "I ACCEPT" agree; rc=$?
     [ "$(wc -l <"$TMP/pkexec.log")" = 1 ] && ! grep -qi "lact\|cooler" "$TMP/pkexec.log" &&
     ok "F4: LACT and CoolerControl run: each named in one line, never in the systemctl call" || { bad "F4 lact/cc: exit $rc"; cat "$TMP/tty.out" "$TMP/pkexec.log"; }
 lact_off; rm -rf "$R/proc/4343"; tux_off
+# (second Fable check M3) after the switch-off SRS looks again (bc_tux_burner_still): systemctl says off, but Tux Burner is
+# still in the way - a process named tux-burnerd with no unit (started by hand), or only its socket file left over
+mkdir -p "$R/proc/4545"; printf 'tux-burnerd\n' >"$R/proc/4545/comm"; no_agree_file; : >"$TMP/pkexec.log"
+tty "I ACCEPT" agree; rc=$?
+[ $rc = 0 ] && [ "$(wc -l <"$TMP/pkexec.log")" = 1 ] && grep -q "^- Tux Burner (its service runs: a process named tux-burnerd)" "$TMP/tty.out" &&
+    grep -q "But Tux Burner still runs: a process named tux-burnerd still runs (started by hand or by another unit, so systemctl did not stop it). SRS's GPU service refuses every change while it is there. Quit it (sudo pkill -x tux-burnerd)" "$TMP/tty.out" &&
+    ok "M3: a tux-burnerd process with no unit: after the one call SRS does not say it is off - it says it still runs, and what to do" || { bad "M3 process: exit $rc"; cat "$TMP/tty.out" "$TMP/pkexec.log"; }
+rm -rf "$R/proc/4545"; : >"$R/run/tux-burnerd.sock"; no_agree_file; : >"$TMP/pkexec.log"
+tty "I ACCEPT" agree; rc=$?
+[ $rc = 0 ] && [ "$(wc -l <"$TMP/pkexec.log")" = 1 ] &&
+    grep -q "But Tux Burner is not gone yet: its socket file /run/tux-burnerd.sock is left over, but no tux-burnerd process runs: the file goes at the next restart of the PC, or remove it: sudo rm /run/tux-burnerd.sock." "$TMP/tty.out" &&
+    ok "M3: only a leftover socket file: said so, with how it goes (the next restart, or sudo rm)" || { bad "M3 socket: exit $rc"; cat "$TMP/tty.out" "$TMP/pkexec.log"; }
+[ -e "$R/run/tux-burnerd.sock" ] && ok "M3: ... SRS removed nothing" || bad "M3: the socket file went"
+rm -f "$R/run/tux-burnerd.sock"
 # (owner F4 + F6) the CoolerControl line takes the service's answer (status "coolercontrol"; only the service can read
 # CoolerControl's settings): "controls" = SRS leaves that fan to CoolerControl, "reads-only" = it does not control this card's fan
 mkdir -p "$R/proc/4343"; printf 'coolercontrold\n' >"$R/proc/4343/comm"

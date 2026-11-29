@@ -989,7 +989,9 @@ is enabled or running, \-\-setup with \-\-accept\-agreement switches it off with
 .B "systemctl disable \-\-now"
 and prints one line per unit, for example "Tux Burner's GPU service was switched off (systemctl disable \-\-now
 tux\-burnerd.service): SRS 3.0 replaces it. Tux Burner's files are kept." Without \-\-accept\-agreement it only says
-so. Nothing of Tux Burner's is deleted or masked (its profiles stay readable for SRS's import), and LACT and
+so. Then it looks again: if a process named tux\-burnerd still runs (started without its unit) or only the
+socket file /run/tux\-burnerd.sock is left over, it says that instead ("... was told to switch off ..., but Tux
+Burner still runs" / "is not gone yet"), with what to do. Nothing of Tux Burner's is deleted or masked (its profiles stay readable for SRS's import), and LACT and
 CoolerControl are never switched off. If CoreCtrl's helper runs, it says so (CoreCtrl has no service to switch off).
 On a PC with an NVIDIA card (only there) it also
 writes the unit's NVIDIA drop-in, in the form the agreement calls for (see NVIDIA: the device files only, or with

@@ -160,6 +160,18 @@ FAKE_SYSTEMCTL_DIR=$TBD "$BIN" --setup --user "$(id -un)" --accept-agreement=1 >
     ok "F4: --setup --accept-agreement=1: Tux Burner's service enabled and running is switched off (one disable --now) and says so in one line" || { bad "F4 setup: exit $rc"; cat "$TMP/tb1" "$SCLOG"; }
 [ "$(tbfp)" = "$TBFP" ] && ok "F4: ... and every file of Tux Burner's (program, profiles, unit file) is still there, unchanged" || bad "F4: a Tux Burner file changed or went"
 ! grep -Eq " (mask|kill|reset-failed|lactd|coolercontrold)" "$SCLOG" && ok "F4: ... no other systemctl verb (no mask, no kill), and never LACT or CoolerControl" || { bad "F4 systemctl verbs"; cat "$SCLOG"; }
+# (second Fable check M3) switched off, but Tux Burner is still there: never "was switched off" and then "is running too"
+printf 'tux-burnerd.service\n' >"$TBD/enabled"; printf 'tux-burnerd.service\n' >"$TBD/active"; : >"$R/run/tux-burnerd.sock"; : >"$SCLOG"
+FAKE_SYSTEMCTL_DIR=$TBD "$BIN" --setup --user "$(id -un)" --accept-agreement=1 >"$TMP/tb1b" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "Tux Burner's GPU service (tux-burnerd.service) was told to switch off (systemctl disable --now tux-burnerd.service), but Tux Burner is not gone yet: its socket file /run/tux-burnerd.sock is left over, but no tux-burnerd process runs" "$TMP/tb1b" &&
+    ! grep -q "was switched off\|is running too" "$TMP/tb1b" && [ -e "$R/run/tux-burnerd.sock" ] &&
+    ok "M3: --setup, a leftover socket after the switch-off: said once, with how it goes; not \"was switched off\", not \"is running too\"" || { bad "M3 setup socket: exit $rc"; cat "$TMP/tb1b"; }
+rm -f "$R/run/tux-burnerd.sock"; printf 'tux-burnerd\n' >"$R/proc/4242/comm"
+printf 'tux-burnerd.service\n' >"$TBD/enabled"; printf 'tux-burnerd.service\n' >"$TBD/active"; : >"$SCLOG"
+FAKE_SYSTEMCTL_DIR=$TBD "$BIN" --setup --user "$(id -un)" --accept-agreement=1 >"$TMP/tb1c" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "but Tux Burner still runs: a process named tux-burnerd still runs (started by hand or by another unit, so systemctl did not stop it). srs-burnerd refuses every change while it is there. Quit it: sudo pkill -x tux-burnerd" "$TMP/tb1c" &&
+    ! grep -q "was switched off" "$TMP/tb1c" && ok "M3: --setup, a tux-burnerd process still running after the switch-off: said so, with what to do" || { bad "M3 setup process: exit $rc"; cat "$TMP/tb1c"; }
+rm -f "$R/proc/4242/comm"
 printf 'tux-burnerd.socket\ntux-burnerd.service\n' >"$TBD/enabled"; : >"$TBD/active"; : >"$SCLOG"
 FAKE_SYSTEMCTL_DIR=$TBD "$BIN" --setup --user "$(id -un)" --accept-agreement=1 >"$TMP/tb2" 2>&1
 grep -qx "fake-systemctl.sh disable --now -- tux-burnerd.socket tux-burnerd.service" "$SCLOG" &&

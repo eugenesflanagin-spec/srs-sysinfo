@@ -176,5 +176,9 @@ int bc_unit_there(const char *root, const char *unit);
    of it set up), 0 = none of these; how says which, in plain words. It only looks (lstat / stat): nothing of Tux Burner's is
    opened, changed or removed */
 int bc_tux_burner_found(const char *root, char *how, size_t n);
+/* (Fable check 2, M3) after its service was switched off: 1 = a process named tux-burnerd still runs (or its socket is there
+   and /proc cannot be read), 2 = only its socket file /run/tux-burnerd.sock is left over (no such process), 0 = neither;
+   how says it in plain words, with what to do. It only looks */
+int bc_tux_burner_still(const char *root, char *how, size_t n);
 
 #endif

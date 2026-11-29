@@ -895,6 +895,23 @@ int bc_unit_there(const char *root, const char *unit)
 
 /* SRS 3.0 replaces Tux Burner, and the two GPU services cannot run together. This only LOOKS whether Tux Burner is there
    (lstat / stat, the process names): no file of Tux Burner's is opened, changed or removed (SRS imports its profiles) */
+/* (Fable check 2, M3) the second look after Tux Burner's service was switched off: a process named tux-burnerd (1), or only
+   its socket file left over with no such process (2: the file goes at the next restart of the PC), or neither (0) */
+int bc_tux_burner_still(const char *root, char *how, size_t n)
+{
+    char p[500];
+    struct stat sb;
+    int proc = process_named(root, "tux-burnerd");
+    if (n) how[0] = 0;
+    if (proc == 1) { snprintf(how, n, "a process named tux-burnerd still runs (started by hand or by another unit, so systemctl did not stop it)"); return 1; }
+    snprintf(p, sizeof p, "%s/run/tux-burnerd.sock", root);
+    if (stat(p, &sb)) return 0;
+    if (proc < 0) { snprintf(how, n, "its socket /run/tux-burnerd.sock is still there"); return 1; }   /* (/proc unreadable: it may run) */
+    snprintf(how, n, "its socket file /run/tux-burnerd.sock is left over, but no tux-burnerd process runs: the file goes at the next "
+                     "restart of the PC, or remove it: sudo rm /run/tux-burnerd.sock");
+    return 2;
+}
+
 int bc_tux_burner_found(const char *root, char *how, size_t n)
 {
     char p[500];

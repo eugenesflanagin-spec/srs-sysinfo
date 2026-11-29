@@ -3372,6 +3372,12 @@ status`, `burner agree`, `burner apply`, `burner restore`, `burner plan`, `burne
      the normal administrator password prompt - and says per service whether it is off. CoreCtrl and GreenWithEnvy
      have no service SRS can switch off: quit them yourself. If the password is not given, the agreement stays
      saved, and SRS says plainly that the programs still run and that changes stay refused until they are off.
+   - **SRS looks again afterwards.** When systemctl says the service is off but Tux Burner is still there, SRS does
+     not say it is off: a `tux-burnerd` process that systemctl did not start (and so did not stop) - *Tux Burner
+     still runs ... Quit it (sudo pkill -x tux-burnerd)* -, or only its socket file `/run/tux-burnerd.sock` left
+     behind with no process - it goes at the next restart of the PC, or remove it with `sudo rm
+     /run/tux-burnerd.sock`. Until then SRS's GPU service still refuses every change. `srs-burnerd --setup
+     --accept-agreement=1` says the same.
    - **Their files are kept.** Only `disable --now`: nothing is deleted, and Tux Burner's profiles stay where
      *Import from Tux Burner...* reads them. To switch one on again: `sudo systemctl enable --now tux-burnerd.service`.
    - **Switch them off...** - while such a service is still enabled or running, the Try a setting page shows an
