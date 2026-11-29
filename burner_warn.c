@@ -153,11 +153,29 @@ static int nv_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_l
     return l->n;
 }
 
+int bw_startup_floor(const gtune_gpu *g)
+{
+    int s = lim(g->svc_suggest_floor_mv, BP_SUGGESTED_FLOOR_MV);
+    if (g->svc_suggest_floor_mv != GTN_NONE && g->svc_floor_mv != GTN_NONE && s < g->svc_floor_mv) s = g->svc_floor_mv;
+    if (g->svc_suggest_floor_mv != GTN_NONE && g->svc_floor_mv == GTN_NONE) s = BP_SUGGESTED_FLOOR_MV;   /* (no floor: no deeper word) */
+    return s;
+}
+
+int bw_startup_blocks(const gtune_gpu *g, const bp_want *w, const bw_item *it)
+{
+    if (it->typed[0]) return 1;
+    if (!it->tick[0]) return 0;
+    return !(!strcmp(it->key, "voltage") && w->has_vo && w->vo_mv >= bw_startup_floor(g));
+}
+
 int bw_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_list *l)
 {
     bw_item *it;
     char single[60] = "";
+    /* (3.0, "follow the moved floor": the service's suggested floor follows a floor the administrator moved deeper; the tick
+       of a value below -110 mV stays: a deeper value is still deeper than SRS suggests by default) */
     int sfloor = lim(g->svc_suggest_floor_mv, BP_SUGGESTED_FLOOR_MV);
+    if (sfloor < BP_SUGGESTED_FLOOR_MV) sfloor = BP_SUGGESTED_FLOOR_MV;
     int cap = lim(g->svc_suggest_cap_mhz, BP_SUGGESTED_CAP_MHZ);
     memset(l, 0, sizeof *l);
     if (gtune_is_nvidia(g)) return nv_build(g, w, lact_running, l);

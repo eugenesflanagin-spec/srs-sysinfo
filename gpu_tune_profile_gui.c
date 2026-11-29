@@ -680,8 +680,13 @@ static void on_start(GtkButton *b, gpointer d)
         if (p.v[BPV_POWER] != BPF_NONE) { ww.has_power = 1; ww.power_w = p.v[BPV_POWER]; }
         bw_build(&P->st->gpu[g], &ww, 0, &l);
         for (i = 0; i < l.n; i++)
-            if (l.it[i].typed[0] || l.it[i].tick[0]) { say(P, 1, "%s - a value past a rated limit cannot be a start-up value.", l.it[i].title); return; }
-        if (p.v[BPV_VO] != BPF_NONE && p.v[BPV_VO] < BP_SUGGESTED_FLOOR_MV) { say(P, 1, "A start-up profile's voltage offset is never deeper than %d mV.", BP_SUGGESTED_FLOOR_MV); return; }
+            if (bw_startup_blocks(&P->st->gpu[g], &ww, &l.it[i])) { say(P, 1, "%s - a value past a rated limit cannot be a start-up value.", l.it[i].title); return; }
+        /* (3.0, "follow the moved floor": the suggested floor SRS's GPU service reports, -110 mV unless the administrator
+           moved its floor deeper; the service checks it again) */
+        if (p.v[BPV_VO] != BPF_NONE && p.v[BPV_VO] < bw_startup_floor(&P->st->gpu[g])) {
+            say(P, 1, "A start-up profile's voltage offset is never deeper than %d mV (SRS's suggested floor).", bw_startup_floor(&P->st->gpu[g]));
+            return;
+        }
     }
     {   /* 3.0 phase 8 triple check: at start-up the values the profile does not name are the factory ones (the memory clock
            is not compared: SRS does not know the factory one). "Checked" must hold for them */

@@ -206,6 +206,8 @@ jsok "$TMP/c.json" 'd["result"]["gpus"][0]["tuning"] == "writable" and d["result
 "$BIN" --limits >"$TMP/li"; grep -q "voltage-floor *-130 mV *(file)" "$TMP/li" && grep -q "sclk-ceiling *+300 MHz *(file)" "$TMP/li" && ok "--limits shows both, from the file" || { bad "--limits"; cat "$TMP/li"; }
 ask '{"method":"gpu_capabilities","pci":"0000:03:00.0"}' >"$TMP/c.json"
 jsok "$TMP/c.json" 'd["result"]["gpus"][0]["limits"]["voltage_floor_mv"] == -130 and d["result"]["gpus"][0]["limits"]["voltage_floor_source"] == "file" and d["result"]["gpus"][0]["limits"]["sclk_ceiling_mhz"] == 300 and d["result"]["gpus"][0]["limits"]["sclk_suggested_cap_mhz"] == 300' "the running service uses the new file at once (the suggested cap follows a lower ceiling)"
+js "$TMP/c.json" 'd["result"]["gpus"][0]["limits"]["suggested_floor_mv"] == -130' && grep -q "suggested floor *-130 mV *(the floor)" "$TMP/li" &&
+    ok "3.0 follow the moved floor: the service reports the suggested floor -130 mV (the floor moved below -110), and --limits says so" || bad "suggested floor after -130: $(grep 'suggested floor' "$TMP/li")"
 for req in '{"method":"set_amd_vddgfx_floor","floor_mv":-200,"accept_risk":true}' '{"method":"set_amd_sclk_ceiling","ceiling_mhz":2000,"accept_risk":true}' '{"method":"set_limit","voltage-floor":-200}'; do
     ask "$req" >"$TMP/a.json"; js "$TMP/a.json" "d['ok'] is False and d['error'].startswith('unknown method')" || bad "a socket request changed a limit: $req"
 done

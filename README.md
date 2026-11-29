@@ -236,7 +236,9 @@ and a few more), so `sysreport-search --list` shows **560** in all.
     −110 mV unless the administrator moved the floor and you type the value), 60 s of GPU Burnin at every step,
     through `srs-burnerd` and all its checks; the first failure (wrong results, a GPU reset or ring timeout of the card, a hang,
     a crash of the test, the card disappearing) ends it, the card steps back to the last value that passed, the
-    suggestion (that value + 20 mV, never deeper than −110 mV) gets a 10-minute final check, and the card ends on
+    suggestion (that value + 20 mV, never deeper than −110 mV - or than the floor, when the administrator moved it
+    deeper: the suggestion and the start-up profile then follow it; the window then asks for the typed last value
+    past −110 mV) gets a 10-minute final check, and the card ends on
     the values it had when the search began. A live table, a plot, the result and a history; a step that never
     finished (a lock-up, also in the wait after a failure) is remembered per search, and the next search of that kind stops one step before it. **An undervolt search can crash the PC
     or the graphics driver: save your work first.** It never touches the power limit, the clocks or the fans.

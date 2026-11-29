@@ -91,6 +91,13 @@ int bs_eff_floor(int lowest, int factory)
 static int past(const bs_axis *a, int x, int b) { return ((long long)x - b) * a->dir > 0; }
 static int shallower(const bs_axis *a, int x, int b) { return past(a, b, x) ? x : b; }   /* the less deep of the two */
 
+/* the undervolt's default last value and typed-confirmation edge: the suggested floor, but never deeper than -110 mV (a
+   floor the administrator moved deeper moves the suggestion, not the default end: BS_DEEP_CONFIRM_MV) */
+static int deep_edge(const bs_cfg *c, const bs_bounds *b)
+{
+    return c->axis == BS_AX_VOLTAGE && b->suggest_floor != BS_NONE && b->suggest_floor < BS_DEEP_CONFIRM_MV ? BS_DEEP_CONFIRM_MV : b->suggest_floor;
+}
+
 int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
 {
     const bs_axis *a;
@@ -155,7 +162,7 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
        (the clock) plans to the service's ceiling and asks at the suggested cap while it runs (design 4.6). The power
        limit's "suggested floor" is the default last row (3.0 phase 8 triple check: the higher of the card's lowest limit
        and half of its factory limit); a lower --to needs no typed number (a lower limit is the safe direction) */
-    def = a->pause ? hard : a->judge == BSJ_TABLE ? tdef : shallower(a, hard, b->suggest_floor);
+    def = a->pause ? hard : a->judge == BSJ_TABLE ? tdef : shallower(a, hard, deep_edge(c, b));
     if (past(a, neutral, c->start)) {
         if (a->judge == BSJ_TABLE)
             snprintf(why, n, "the start must be %d %s or lower: the lower of the card's present power limit and its factory limit. This "
@@ -203,9 +210,9 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
         snprintf(why, n, "the last power limit must be 1 W or more");
         return -1;
     }
-    if (!a->pause && a->judge != BSJ_TABLE && past(a, c->stop, b->suggest_floor) && !deep_ok) {
+    if (!a->pause && a->judge != BSJ_TABLE && past(a, c->stop, deep_edge(c, b)) && !deep_ok) {
         snprintf(why, n, "%+d %s is past the suggested floor (%+d %s): a search that deep needs the value typed to confirm it", c->stop, a->unit,
-                 b->suggest_floor, a->unit);
+                 deep_edge(c, b), a->unit);
         return -1;
     }
     if (past(a, c->start, c->stop)) {

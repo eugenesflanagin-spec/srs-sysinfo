@@ -1587,6 +1587,15 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     a CoolerControl line ("running, does not control this card's fan (it only reads its temperature)" or "running,
     controls a graphics card's fan (device settings for amdgpu)"). LACT's rules are unchanged. SRS never changes
     CoolerControl or switches it off.
+  - **The undervolt search follows a moved floor** (the owner's decision). When the administrator moved SRS's floor
+    below −110 mV (`srs-burnerd --set-limit voltage-floor=MV`), the window's **Last value** now goes down to that
+    floor (before, it stopped at −110 mV and only the command line could go deeper); past −110 mV, **Start the
+    search** asks for the last value typed (as `--confirm to=MV`), and Enter in that field starts only when it is
+    right - otherwise it says what is missing and never cancels. The suggestion (still the deepest value that passed
+    plus the margin) and the start-up profile may then go down to that floor, never past it. SRS's GPU service works
+    this out from its own limits and reports it (`burner status`: *Deepest Suggested Voltage Offset*); a floor moved
+    back up turns a deeper start-up profile off at its next apply. With the default floor nothing changes: −110 mV.
+    Try a setting keeps its tick for a value deeper than −110 mV.
 
 ### Known limits and what was not tested
 

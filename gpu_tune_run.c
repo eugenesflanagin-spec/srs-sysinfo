@@ -2147,8 +2147,11 @@ int gtr_search(const gtr_opts *o)
     x->b.driver_lo = g->r_vo[0];
     x->b.driver_hi = g->r_vo[1];
     x->b.floor = g->svc_floor_mv != GTN_NONE ? g->svc_floor_mv : BP_DEFAULT_FLOOR_MV;
+    /* (3.0, "follow the moved floor") the service's own suggested floor: -110 mV, or the floor the administrator moved
+       deeper - never deeper than the floor it reports; without the service's word, -110 mV */
     x->b.suggest_floor = g->svc_suggest_floor_mv != GTN_NONE ? g->svc_suggest_floor_mv : BP_SUGGESTED_FLOOR_MV;
-    if (x->b.suggest_floor < BP_SUGGESTED_FLOOR_MV) x->b.suggest_floor = BP_SUGGESTED_FLOOR_MV;   /* a suggestion is never deeper than -110 mV */
+    if (x->b.suggest_floor < x->b.floor) x->b.suggest_floor = x->b.floor;
+    if (x->b.suggest_floor < BP_LOWEST_FLOOR_MV) x->b.suggest_floor = BP_LOWEST_FLOOR_MV;
     }
     x->b.now = ax_value(x->ax, g);
     x->mem_c = -1;

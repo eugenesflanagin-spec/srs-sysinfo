@@ -119,11 +119,17 @@ typedef struct {
 #define BS_BW_MIN_GAIN_PCT 0.5
 #define BS_VRAM_MIN_VALUES 3        /* the suggestion is one step below the best and never the start: fewer values cannot give one */
 
+/* (3.0) the undervolt search's default last value and the edge past which its last value needs the typed value (the
+   window's typed confirmation, the command line's --confirm to=MV): -110 mV, also when the administrator moved the floor
+   (and with it the suggested floor) deeper. A search goes past it only when asked to */
+#define BS_DEEP_CONFIRM_MV (-110)
+
 /* what the card, the service and earlier searches allow */
 typedef struct {
     int driver_lo, driver_hi;       /* the driver's own range (OD_RANGE) */
     int floor;                      /* SRS's GPU service's undervolt floor (its limits file; default -110 mV) */
-    int suggest_floor;              /* the deepest value SRS suggests (-110 mV) */
+    int suggest_floor;              /* the deepest value SRS suggests: -110 mV, or the administrator's floor when it was
+                                       moved deeper (3.0, "follow the moved floor"; srs-burnerd reports it) */
     int crash;                      /* a step that never finished in an earlier search (BS_NONE = none; BS_UNKNOWN = at a
                                        value SRS cannot read: no search until it is forgotten) */
     int now;                        /* the card's value now (BS_NONE = not known) */

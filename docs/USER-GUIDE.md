@@ -3249,7 +3249,9 @@ one or on every one of them (the Fan box and the live strip):
   **Apply** and confirm.
 - **Find a safe undervolt** (tab **Undervolt**, new in 3.0): SRS finds out for you how far the voltage can go down on *your* card -
   step by step, with a stress test at every step - and suggests a value with a safety margin. **This search can
-  crash the PC or the graphics driver: save your work first.**
+  crash the PC or the graphics driver: save your work first.** It stops at −110 mV unless the administrator moved
+  SRS's floor deeper; then the window searches further after you type the last value, and the suggestion follows
+  that floor.
 - **Find a safe overclock** (tab **Overclock**, new in 3.0): the same search upward on the clock offset. It
   changes only the clock - never the power limit, never the voltage - stops when the card gets slower instead of
   faster, and **pauses at +500 MHz** until you type a number. **It can crash the PC, and overclocking can void the
@@ -3547,7 +3549,7 @@ LACT's -121 mV - could not be written back). Your agreement first: `burner agree
 3. **Readings Right Now** - temperature, power draw, clock, voltage, fan, as they were when the page was read
    (press **Refresh** or F5 to read again; the page does not refresh by itself).
 4. **Limits** - with the GPU service running: the deepest undervolt it will write (its *floor*, -110 mV), the
-   deepest a search will suggest (-110 mV), the highest clock offset it will write (its *ceiling*, +1000 MHz)
+   deepest a search will suggest (-110 mV, or the floor when the administrator moved it deeper), the highest clock offset it will write (its *ceiling*, +1000 MHz)
    and the point past which a change needs your confirmation (+500 MHz). Always: the ranges the card's driver
    accepts. The driver's range is **not** a safe range: a card can freeze far inside it.
 5. **LACT's Saved Values** for this card, with anything the card is not at marked in orange.
@@ -3779,8 +3781,8 @@ safety margin and suggests that.
    the safety margin (20 mV), the final check (10 minutes) and the most minutes of full load (the whole search
    takes somewhat longer: pauses and waits come on top).
 2. Read the warning. Under **Options** you can change the seconds per step, the final check's minutes (0 = none:
-   the result then says *not checked*) and the first and last value. The page never offers a value past
-   **−110 mV**.
+   the result then says *not checked*) and the first and last value. The last value goes down to the GPU service's
+   floor: **−110 mV** unless the administrator moved it (see *Searching past −110 mV* below).
 3. Save your work, close other programs, tick **I have saved my work and closed other programs**, and press
    **Start the search...**. The warning comes once more; **Cancel** is the default (Enter cancels). **Start the
    search** starts it.
@@ -3933,9 +3935,36 @@ or `burner restore start` / `restore stock` - or another user); the GPU service 
 command line can test anyway with `--override-lact` when the administrator allows it); the values are outside the
 limits.
 
-*Deeper than −110 mV.* Only when the administrator moved the GPU service's floor (`srs-burnerd --set-limit
-voltage-floor=...`, with its strong warning) **and** you type the last value again on the command line:
-`burner search undervolt --to -130 --confirm to=-130`. The suggestion stays at −110 mV or shallower either way.
+<a id="searching-past-110-mv"></a>
+
+*Searching past −110 mV (the suggested floor).*
+
+*In plain words:* by default a search stops at −110 mV, and SRS suggests nothing deeper. Only when the
+administrator has moved the GPU service's floor deeper can you search further - and then you type the last value
+to confirm it. With the default floor nothing changes.
+
+- **What you need first:** the administrator moves the floor (`pkexec /usr/lib/srs/srs-burnerd --set-limit
+  voltage-floor=-150`, with its strong warning and `--i-accept-the-risk`). Until then the page offers nothing past
+  −110 mV.
+- **In the window:** set **Last value** deeper than −110 mV (it goes no further than the floor; a deeper number is
+  held at it). The numbers above Start then say that Start asks for the typed value. In the confirmation, type the
+  last value (for example `-150`): **Start the search** stays greyed until it matches exactly. **Enter** in that
+  field starts the search only when the value is right; otherwise it says what is missing ("Not yet: type -150
+  exactly ...") and never cancels. **Cancel** stays the default button.
+
+  ![Start the search with a last value past −110 mV: the floor was moved to −150 mV, and −150 is typed to confirm (made-up card)](images/burner-search-deep.png)
+
+- **On the command line:** `burner search undervolt --to -150 --confirm to=-150` (without `--confirm` it exits 2
+  and changes nothing).
+- **The suggestion and the start-up profile follow the moved floor.** The suggestion is still the deepest value
+  that passed plus the margin (20 mV), and now it may be deeper than −110 mV - never deeper than the floor. A
+  start-up profile may hold a voltage offset down to the floor, and nothing deeper. SRS's GPU service works this
+  out from its own limits and reports it (`burner status`: *Deepest Suggested Voltage Offset*). If the
+  administrator later moves the floor back up, a deeper start-up profile is turned off at its next apply, with the
+  reason.
+- **With the default floor** (−110 mV, or a stricter one) everything stays as before: no search past −110 mV, no
+  suggestion and no start-up value deeper than −110 mV.
+- *Try a setting* still asks for its tick ("below my suggested floor") for any value deeper than −110 mV.
 
 *Options (Find a safe undervolt).*
 
@@ -3944,7 +3973,7 @@ voltage-floor=...`, with its strong warning) **and** you type the last value aga
 | Seconds per step | 60 | GPU Burnin's load at every value. Longer is more careful and slower |
 | Final check (minutes) | 10 | The suggestion's final check (60 s load / 15 s pause). 0 = none: *not checked* |
 | First value | 0 mV | Where the search begins |
-| Last value | −110 mV | Where it ends at the latest (never past −110 mV on this page) |
+| Last value | −110 mV | Where it ends at the latest: down to the GPU service's floor; past −110 mV only with the value typed at Start ([Searching past −110 mV](#searching-past-110-mv)) |
 | Step, margin, temperature limit, back end | 10 mV, 20 mV, 95 °C (hotspot / junction), Vulkan | Command line only: `--step`, `--margin`, `--limit`, `--backend` |
 
 *From the command line:* `sysreport-search burner search undervolt --plan` shows the values and the limits and
@@ -4401,7 +4430,9 @@ The rules (the first is kept by SRS's window and command line, the rest by the s
 - **Only a checked profile** (the service cannot see how a value was found) whose *checked with* values match the
   card's values right after a start (see *Checked with* above), and **none past a rated limit**: no
   power limit above factory, no core clock offset above the suggested cap (+500 MHz), no voltage offset deeper than
-  −110 mV - so no typed confirmation is ever implied. The service tests the limits again at every apply.
+  the suggested floor (−110 mV, or the floor when the administrator moved it deeper: [Searching past −110
+  mV](#searching-past-110-mv)) - so no typed confirmation is ever implied. The service tests the limits again at
+  every apply.
 - **At login, SRS checks again**: `burner startup run` compares the profile's *checked with* values with the card
   as it is then; when they differ (or the profile's file is gone, or has other values than the start-up profile)
   it does not ask the service and says *skipped* with the reason.

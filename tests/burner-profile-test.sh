@@ -348,6 +348,41 @@ grep -qx "deep False below-suggested-floor" "$TMP/u1d" && ok "  ... and a voltag
 grep -qx "flag False bad-request" "$TMP/u1d" && grep -qx "name False bad-request" "$TMP/u1d" && grep -qx "novalue False bad-request" "$TMP/u1d" && grep -qx "applyfield False bad-request" "$TMP/u1d" \
     && ok "  ... no confirmation flag, a safe name, at least one value, apply names nothing (bad-request)" || { bad "svc field checks"; cat "$TMP/u1d"; }
 [ ! -e "$STATE/boot-profile" ] && ok "  ... nothing was kept" || bad "  ... a refused start-up profile was kept"
+# 3.0, "follow the moved floor": with the administrator's floor at -150 mV the service's suggested floor is -150 mV, so a
+# start-up profile may hold down to -150 mV and nothing deeper; back at the default floor, -110 mV again
+LIMF=$TMP/etc/limits.conf
+printf 'voltage_floor_mv = -150\n' >| "$LIMF"; chmod 644 "$LIMF"
+python3 -I - "$SOCK" <<'EOF2' >"$TMP/u1f" 2>&1
+import json, socket, sys
+def ask(req):
+    s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.sendall((json.dumps(req) + "\n").encode())
+    b = b""
+    while not b.endswith(b"\n"):
+        c = s.recv(65536)
+        if not c: break
+        b += c
+    return json.loads(b)
+ids = {"pci": "0000:0c:00.0", "vendor_id": "0x1002", "device_id": "0x7550", "subsystem_vendor_id": "0x1234", "subsystem_device_id": "0x5678"}
+c = ask({"method": "gpu_capabilities", "pci": "0000:0c:00.0"}); print("sfl", c["result"]["gpus"][0]["limits"]["suggested_floor_mv"])
+a = ask(dict(method="set_boot_profile", name="deep160", voltage_offset_mv=-160, **ids)); print("d160", a["ok"], a.get("code"))
+a = ask(dict(method="set_boot_profile", name="deep150", voltage_offset_mv=-150, **ids)); print("d150", a["ok"], a.get("code"))
+a = ask({"method": "clear_boot_profile"}); print("clear", a["ok"])
+EOF2
+grep -qx "sfl -150" "$TMP/u1f" && grep -qx "d160 False below-suggested-floor" "$TMP/u1f" && grep -qx "d150 True None" "$TMP/u1f" && grep -qx "clear True" "$TMP/u1f" &&
+    ok "floor moved to -150 mV: the service reports the suggested floor -150, keeps a start-up profile at -150 mV and refuses -160 mV" || { bad "moved floor start-up"; cat "$TMP/u1f"; }
+rm -f "$LIMF"
+python3 -I - "$SOCK" <<'EOF2' >"$TMP/u1g" 2>&1
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+s.sendall(b'{"method":"set_boot_profile","pci":"0000:0c:00.0","vendor_id":"0x1002","device_id":"0x7550","subsystem_vendor_id":"0x1234","subsystem_device_id":"0x5678","name":"deep120","voltage_offset_mv":-120}\n')
+b = b""
+while not b.endswith(b"\n"):
+    c = s.recv(65536)
+    if not c: break
+    b += c
+a = json.loads(b); print("d120", a["ok"], a.get("code"))
+EOF2
+grep -qx "d120 False below-suggested-floor" "$TMP/u1g" && [ ! -e "$STATE/boot-profile" ] && ok "  ... the floor back at its default: -120 mV is refused again (below-suggested-floor), nothing kept" || { bad "default floor again"; cat "$TMP/u1g"; ls "$STATE"; }
 S startup on "uv found" </dev/null >"$TMP/u2" 2>&1; rc=$?
 [ $rc = 2 ] && grep -q "USE A PROFILE AT START-UP" "$TMP/u2" && grep -q "Warranty" "$TMP/u2" && grep -q "How to undo" "$TMP/u2" && [ ! -e "$STATE/boot-profile" ] \
     && ok "on: the warning (damage, warranty, how to undo) and a question: no terminal, no --yes = nothing kept" || { bad "startup ask: exit $rc"; cat "$TMP/u2"; }

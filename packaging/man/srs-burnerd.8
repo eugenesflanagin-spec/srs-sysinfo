@@ -407,7 +407,8 @@ which SRS does from the user's desktop session after login (an autostart entry):
 starts, and at most once per boot, as an ordinary change through every check above, with no confirmation flag and no
 "test anyway".
 .B set_boot_profile
-refuses a voltage offset deeper than the suggested floor (\-110 mV) and every value that would need a confirmation
+refuses a voltage offset deeper than the suggested floor (\-110 mV, or the floor when the administrator moved it deeper)
+and every value that would need a confirmation
 flag (a power limit above factory, a clock offset above the suggested cap); the voltage offset is tested again at
 every apply. Guards: while LACT runs, or is set to
 start (a

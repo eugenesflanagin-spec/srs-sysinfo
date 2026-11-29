@@ -280,6 +280,18 @@ int main(void)
     b = B(-150, BS_NONE);
     c.stop = -150;
     CHECK(bs_suggest(&c, &b, 1, -150, &s, why, sizeof why) && s == -110, "a deeper search passed -150: the suggestion is capped at -110");
+    /* 3.0, "follow the moved floor": the service reports the suggested floor -150 with its floor -150 */
+    b = B(-150, BS_NONE); b.suggest_floor = -150;
+    bs_cfg_default(&c, BS_AX_VOLTAGE);
+    CHECK(!bs_check(&c, &b, 0, why, sizeof why) && c.stop == -110, "moved floor -150 (suggested floor -150): the default stop is still -110 mV");
+    bs_cfg_default(&c, BS_AX_VOLTAGE); c.stop = -120;
+    CHECK(bs_check(&c, &b, 0, why, sizeof why) && strstr(why, "typed") && strstr(why, "-110"), "... -120 without the typed value: refused (the edge stays -110)");
+    bs_cfg_default(&c, BS_AX_VOLTAGE); c.stop = -150;
+    CHECK(!bs_check(&c, &b, 1, why, sizeof why), "... -150 typed: allowed");
+    CHECK(bs_suggest(&c, &b, 1, -150, &s, why, sizeof why) && s == -130, "... -150 passed: the suggestion is -130 (margin kept, follows the floor)");
+    CHECK(bs_suggest(&c, &b, 1, -140, &s, why, sizeof why) && s == -120, "... -140 passed: -120 (deeper than -110)");
+    b.suggest_floor = -110;
+    CHECK(bs_suggest(&c, &b, 1, -140, &s, why, sizeof why) && s == -110, "the default suggested floor: -140 passed gives -110, as before");
     CHECK(!bs_suggest(&c, &b, 1, -10, &s, why, sizeof why) && strstr(why, "no undervolt"), "last good -10: the margin leaves nothing");
     CHECK(!bs_suggest(&c, &b, 0, 0, &s, why, sizeof why), "nothing passed: nothing suggested");
     c.margin = 30;

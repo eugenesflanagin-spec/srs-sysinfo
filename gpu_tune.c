@@ -993,7 +993,9 @@ static void render_card(srs_out *o, const gtune_status *st, int idx)
             so_kvf(o, "  Lowest Allowed Voltage Offset", C_VALUE, "%+d mV (the GPU service's floor%s)", g->svc_floor_mv,
                    !strcmp(g->svc_floor_source, "default") ? ", its default" : "");
             if (g->svc_suggest_floor_mv != GTN_NONE)
-                so_kvf(o, "  Deepest Suggested Voltage Offset", C_VALUE, "%+d mV (searches suggest nothing deeper)", g->svc_suggest_floor_mv);
+                so_kvf(o, "  Deepest Suggested Voltage Offset", C_VALUE, "%+d mV (searches suggest nothing deeper, and a start-up profile holds "
+                       "nothing deeper; %s)", g->svc_suggest_floor_mv, g->svc_suggest_floor_mv < BP_SUGGESTED_FLOOR_MV ?
+                       "it follows the floor the administrator moved below -110 mV" : "-110 mV unless the administrator moves the floor deeper");
             if (g->sclk_off_mhz != GTN_NONE && g->svc_ceiling_mhz != GTN_NONE)
                 so_kvf(o, "  Highest Allowed Core Clock Offset", C_VALUE, "%+d MHz (the GPU service's ceiling%s)", g->svc_ceiling_mhz,
                        !strcmp(g->svc_ceiling_source, "default") ? ", its default" : "");

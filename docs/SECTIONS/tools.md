@@ -1198,7 +1198,7 @@ moment the page was read (from the card's sensors; missing lines mean the card d
 | Line | Meaning |
 |---|---|
 | **Lowest Allowed Voltage Offset** | SRS Burner's *floor*: the deepest undervolt its service will ever write (default -110 mV; an administrator can move it with `srs-burnerd --set-limit`, past the default only with a strong warning). Shown when the GPU service runs and serves you; without it the line says "kept by SRS's GPU service (not known without it)" - SRS does not guess it |
-| **Deepest Suggested Voltage Offset** | The deepest undervolt a search will ever *suggest* (default -110 mV). Deeper values may still be tried by hand later, with a warning |
+| **Deepest Suggested Voltage Offset** | The deepest undervolt a search will *suggest*, and the deepest a start-up profile may hold (default -110 mV). It follows the floor when the administrator moved the floor deeper (3.0; the GPU service works it out from its limits); with the default floor it stays -110 mV. Deeper values may still be tried by hand later, with a warning |
 | **Highest Allowed Core Clock Offset** | The *ceiling*: the highest clock offset the service will ever write (default +1000 MHz) |
 | **Suggested Core Clock Offset Cap** | Past this (default +500 MHz) a change needs your typed confirmation; the service refuses a request that does not say you gave it |
 | **Driver Range, Voltage Offset / Core Clock Offset / Memory Clock / Power Limit** | The lowest and highest value the card's driver itself accepts, and for the power limit the factory setting. **This is what the driver accepts, not what is safe**: a card can hang far inside this range |

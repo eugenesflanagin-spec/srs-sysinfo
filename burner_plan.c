@@ -129,6 +129,10 @@ int bp_limits_parse(const char *text, bp_limits *L, char *why, size_t n)
     }
     /* the suggested cap is never above the ceiling */
     if (L->suggested_cap_mhz > L->ceiling_mhz) L->suggested_cap_mhz = L->ceiling_mhz;
+    /* (3.0, the owner's decision "follow the moved floor") the deepest suggestion and start-up value follow a floor the
+       administrator moved below its default: a search's suggestion (still with its safety margin) and a start-up profile may
+       then go down to that floor, never past it. With the default floor (or a stricter one) it stays -110 mV, as before */
+    if (L->floor_mv < L->suggested_floor_mv) L->suggested_floor_mv = L->floor_mv;
     return 0;
 }
 

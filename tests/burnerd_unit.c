@@ -242,6 +242,16 @@ static void plan_tests(void)
     checks++;
     if (bp_limits_parse("# c\n\nvoltage_floor_mv = -130\nsclk_ceiling_mhz=300\n", &L2, why, sizeof why) || L2.floor_mv != -130 || L2.ceiling_mhz != 300 ||
         L2.suggested_cap_mhz != 300 || strcmp(L2.floor_source, "file") || L2.allow_lact_override) { printf("  FAIL  limits file: %s\n", why); fails++; }
+    /* 3.0, "follow the moved floor": the suggested floor follows a floor moved deeper (-130 / -150), never a stricter one (-90) */
+    checks++;
+    if (L2.suggested_floor_mv != -130) { printf("  FAIL  the suggested floor follows the moved floor -130: %d\n", L2.suggested_floor_mv); fails++; }
+    checks++;
+    {
+        bp_limits L4;
+        if (bp_limits_parse("voltage_floor_mv = -150\n", &L4, why, sizeof why) || L4.suggested_floor_mv != -150) { printf("  FAIL  floor -150: suggested %d\n", L4.suggested_floor_mv); fails++; }
+        if (bp_limits_parse("voltage_floor_mv = -90\n", &L4, why, sizeof why) || L4.suggested_floor_mv != -110) { printf("  FAIL  floor -90: suggested %d (stays -110)\n", L4.suggested_floor_mv); fails++; }
+        if (bp_limits_parse("sclk_ceiling_mhz = 900\n", &L4, why, sizeof why) || L4.suggested_floor_mv != -110) { printf("  FAIL  default floor: suggested %d\n", L4.suggested_floor_mv); fails++; }
+    }
     checks++;
     {
         bp_limits L3;

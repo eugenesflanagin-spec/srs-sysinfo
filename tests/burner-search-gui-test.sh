@@ -564,6 +564,58 @@ has "$TMP/w3" "Suggested: memory clock 2608 MHz (checked by the final check)" " 
     && ok "  ... only the memory clock was written, in 30 MHz steps (2518 .. 2638, the final check at 2608, back to 2518)" || bad "writes: $(cut -f1,2 "$LOG" | paste -sd' ')"
 has "$TMP/w4" "in 40 MHz steps" "  ... a larger step (40 MHz) is taken by the field"
 widthok "$TMP/w3" "the VRAM page at 2518 MHz with its result"
+echo "== (3.0 follow the moved floor) the administrator's floor at -150 mV: the Last value goes to -150, past -110 the value is typed"
+LIMF=$TMP/etc/limits.conf
+printf 'voltage_floor_mv = -150\n' >| "$LIMF"; chmod 644 "$LIMF"
+printf -- '-150 exit 11\n' >| "$TMP/plan"
+cat >"$TMP/script-deep" <<EOF
+show
+refresh
+set seconds 1
+set final-seconds 2
+set start -130
+set to -170
+dump
+tick
+click start
+dialog
+dialog-press ok
+dialog-entry-enter
+dialog
+dialog-type -15
+dialog-press ok
+dialog-type -150
+shot $SHOTS/burner-search-deep.png
+dialog-press ok
+wait-step
+wait-end
+dump
+quit
+EOF
+gui deep
+L=$TMP/gui-deep.log
+sect "$L" 7 >"$TMP/d1"
+has "$TMP/d1" "Values: -130 mV to -150 mV in 10 mV steps (3 steps)" "moved floor: the Last value goes down to the floor, -150 mV (-170 is held at it)"
+has "$TMP/d1" "never deeper than -150 mV (the administrator's floor)" "  ... the suggestion follows the floor"
+has "$TMP/d1" "The last value is past -110 mV: Start asks you to type it (-150) to confirm." "  ... and the page says Start asks for the typed value"
+sect "$L" 10 >"$TMP/d2"
+has "$TMP/d2" "Type -150 to confirm:" "the Start dialog asks for -150 typed"
+has "$TMP/d2" "button: Cancel (default)" "  ... Cancel stays its default"
+sect "$L" 11 >"$TMP/d3"; has "$TMP/d3" "dialog-press: ok is greyed" "  ... Start the search is greyed until the value is typed"
+sect "$L" 13 >"$TMP/d4"
+grep -q "^start: Enter in the field - not yet (nothing cancelled)" "$L" && has "$TMP/d4" "Not yet: type -150 exactly" "  ... Enter in the field with nothing typed: not yet, never cancels" || bad "  ... Enter in the field: $(grep '^start:' "$L")"
+sect "$L" 15 >"$TMP/d5"; has "$TMP/d5" "dialog-press: ok is greyed" "  ... -15 is not -150: still greyed"
+RD=$XDG_STATE_HOME/srs/burner-runs
+DR=$(ls -t "$RD"/undervolt-*.json 2>/dev/null | grep -v '[.]start[.]' | head -1)
+[ -n "$DR" ] && python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["plan"]["stop"] == -150 and d["plan"]["floor"] == -150 and d["suggestion"] == -120 else 1)' "$DR" &&
+    ok "  ... -150 typed: the search ran to -150 (it failed there), the suggestion is -120 mV (deeper than -110: it follows the floor)" || { bad "deep search from the window: $DR"; [ -n "$DR" ] && head -c 800 "$DR"; tail -8 "$L"; }
+! grep -q "vo -1[6-9][0-9]" "$LOG" && ok "  ... nothing deeper than the floor was written" || bad "  ... a value past the floor"
+rm -f "$LIMF"
+printf '%s\n' show refresh "set to -150" dump quit >"$TMP/script-deep2"
+gui deep2
+sect "$TMP/gui-deep2.log" 4 >"$TMP/d6"
+has "$TMP/d6" "Values: 0 mV to -110 mV in 10 mV steps (12 steps)" "the floor back at its default: the Last value stops at -110 mV again"
+has "$TMP/d6" "never deeper than -110 mV." "  ... and so does the suggestion"
 echo "== RTM review M7 / M14: the window goes away while the Start dialog is up - Cancel, nothing started, no crash"
 # (as the tray's Quit SRS does it: the dialog is destroyed with its window. Freed memory is filled - MALLOC_PERTURB_ - and a
 #  GLib critical aborts, so a touch of the freed dialog shows)
@@ -580,8 +632,8 @@ leakcheck "after the window (gone)"
 kill "$XPID" 2>/dev/null; wait "$XPID" 2>/dev/null; XPID=   # (waited for: 3.0 triple check)
 n=0; for f in burner-overclock burner-overclock-pause burner-overclock-result burner-efficiency burner-efficiency-result burner-vram burner-vram-result; do [ -s "$SHOTS/$f.png" ] && n=$((n + 1)) || bad "screenshot $f.png missing"; done
 [ $n = 7 ] && ok "7 screenshots of the overclock, efficiency and VRAM pages drawn"
-n=0; for f in burner-search burner-search-warning burner-search-running burner-search-result burner-search-crash; do [ -s "$SHOTS/$f.png" ] && n=$((n + 1)) || bad "screenshot $f.png missing"; done
-[ $n = 5 ] && ok "5 screenshots drawn"
+n=0; for f in burner-search burner-search-warning burner-search-running burner-search-result burner-search-crash burner-search-deep; do [ -s "$SHOTS/$f.png" ] && n=$((n + 1)) || bad "screenshot $f.png missing"; done
+[ $n = 6 ] && ok "6 screenshots drawn"
 if command -v tesseract >/dev/null; then
     hn=$(cat /proc/sys/kernel/hostname)
     leak=$(for f in "$SHOTS"/*.png; do tesseract "$f" - 2>/dev/null | grep -qiw -- "$hn" && basename "$f"; done)

@@ -229,7 +229,8 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
   burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV]
                           [--final-check S] [--backend B] [--plan] [--yes] [--events]   | search stop | forget-crash
         Find a safe undervolt: the voltage offset step by step through SRS's GPU service, GPU Burnin at every
-        step, stop at the first failure, suggestion = deepest pass + 20 mV margin (never past -110 mV), final
+        step, stop at the first failure, suggestion = deepest pass + 20 mV margin (never past -110 mV, or past a
+        floor the administrator moved deeper), final
         check, the card ends on its start values. CAN CRASH THE PC OR THE DRIVER: save your work first
   burner search overclock [--start MHZ] [--step MHZ] [--to MHZ] [--margin MHZ] [--drop PCT] [...]
         Find a safe overclock: the core clock offset up in 25 MHz steps, ONLY the clock (never the power limit,

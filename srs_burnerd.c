@@ -1334,7 +1334,8 @@ static int do_limits(void)
     printf("  voltage-floor       %d mV      (%s) the deepest undervolt it writes\n", L.floor_mv, L.floor_source);
     printf("  sclk-ceiling        %+d MHz   (%s) the highest core clock offset it writes\n", L.ceiling_mhz, L.ceiling_source);
     printf("  suggested cap       %+d MHz   (fixed) above it a change needs a typed confirmation\n", L.suggested_cap_mhz);
-    printf("  suggested floor     %d mV      (fixed) the deepest undervolt a search suggests\n", L.suggested_floor_mv);
+    printf("  suggested floor     %d mV      (%s) the deepest undervolt a search suggests or a start-up profile holds\n", L.suggested_floor_mv,
+           L.suggested_floor_mv < BP_SUGGESTED_FLOOR_MV ? "the floor" : "fixed");
     printf("  allow-lact-override %d         (%s) whether \"test anyway\" while LACT runs is honoured\n", L.allow_lact_override,
            L.allow_lact_override ? "file" : "default");
     printf("  power limit         never above the card's own maximum (power1_cap_max); above the factory limit a\n"

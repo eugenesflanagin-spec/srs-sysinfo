@@ -62,7 +62,8 @@
 #define BP_DEFAULT_FLOOR_MV (-110)      /* owner's rule: never lower by default */
 #define BP_DEFAULT_CEILING_MHZ 1000
 #define BP_SUGGESTED_CAP_MHZ 500        /* above it a core clock write needs "past_suggested_cap": true */
-#define BP_SUGGESTED_FLOOR_MV (-110)    /* advice for search results (the runner), reported by the service */
+#define BP_SUGGESTED_FLOOR_MV (-110)    /* advice for search results (the runner), reported by the service; a floor moved below
+                                           it moves it too (bp_limits_parse); past it a search's last value needs the typed value */
 #define BP_LOWEST_FLOOR_MV (-500)       /* the limits file can never move the floor below this */
 #define BP_HIGHEST_CEILING_MHZ 5000     /* ... nor the ceiling above this */
 #define BP_MAX_WRITES 8

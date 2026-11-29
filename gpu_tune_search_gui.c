@@ -18,8 +18,9 @@
  * the page says which values the card is on now and how to put it back.
  *
  * Rules: the warning is shown before every search, Start needs "I have saved my work" ticked, the confirmation's
- * default button is Cancel (Enter cancels); the page offers no value past the suggested floor (-110 mV: a deeper
- * search needs the command line's typed --confirm, and the administrator's floor); it never offers a power limit.
+ * default button is Cancel (Enter cancels); the Last value goes no deeper than the administrator's floor (and the
+ * driver's range), and a Last value past -110 mV (BS_DEEP_CONFIRM_MV) needs the value typed in the Start dialog, as the
+ * command line's --confirm to=MV (3.0, "follow the moved floor"); it never offers a power limit.
  *
  * Tests (tests/burner-search-gui-test.sh): SRS_TEST_SEARCH_SCRIPT=FILE drives the page line by line and
  * SRS_TEST_SEARCH_LOG=FILE gets what it shows; only with SRS_TESTING=1, a made-up /sys (SRS_TEST_SYSFS_ROOT) and a test
@@ -181,12 +182,14 @@ static void nums_update(sgui *S)
     b.driver_lo = g->r_vo[0] == GTN_NONE ? BS_NONE : g->r_vo[0];
     b.driver_hi = g->r_vo[1] == GTN_NONE ? BS_NONE : g->r_vo[1];
     b.floor = g->svc_floor_mv != GTN_NONE ? g->svc_floor_mv : -110;
+    /* as the runner: the service's suggested floor (-110 mV, or the administrator's floor moved deeper), never past its floor */
     b.suggest_floor = g->svc_suggest_floor_mv != GTN_NONE ? g->svc_suggest_floor_mv : -110;
-    if (b.suggest_floor < -110) b.suggest_floor = -110;   /* as the runner: a suggestion is never deeper than -110 mV */
+    if (b.suggest_floor < b.floor) b.suggest_floor = b.floor;
     b.now = g->vo_mv;
     }
     b.crash = gtr_crash_get(S->pci, S->ax, &cv, NULL, 0, NULL) ? cv : BS_NONE;
-    ok = !bs_check(&c, &b, 0, why, sizeof why);
+    /* (deep_ok: a Last value past -110 mV is confirmed by the value typed in the Start dialog, on_start) */
+    ok = !bs_check(&c, &b, S->ax == BS_AX_VOLTAGE, why, sizeof why);
     n = ok ? bs_plan(&c, vals, BS_MAX_STEPS) : 0;
     if (ok && n > 0 && S->ax != BS_AX_VOLTAGE) {   /* 3.0 phase 8: the numbers of the overclock and the efficiency search */
         char fin[200], tl[160];
@@ -240,11 +243,17 @@ static void nums_update(sgui *S)
         if (c.final_s) snprintf(fin, sizeof fin, "%d minute%s of load at the suggestion, in 60 s load / 15 s pause cycles", (c.final_s + 59) / 60,
                                 (c.final_s + 59) / 60 == 1 ? "" : "s");
         else snprintf(fin, sizeof fin, "none - the result will say \"not checked\"");
+        char dp[400] = "", v5[24];
+        if (c.stop < BS_DEEP_CONFIRM_MV)
+            snprintf(dp, sizeof dp, "\nThe last value is past %d mV: Start asks you to type it (%d) to confirm. Values that deep crash the PC more "
+                     "often; SRS's GPU service writes them only because the administrator moved its floor (to %s).", BS_DEEP_CONFIRM_MV, c.stop,
+                     sv(S->ax, v5, sizeof v5, b.floor));
         snprintf(t, sizeof t, "Values: %s to %s in %d mV steps (%d steps), %d s of GPU Burnin each, stop at the first failure.\n"
-                 "Suggestion: the deepest value that passed, %d mV back toward factory - never deeper than %s.\n"
+                 "Suggestion: the deepest value that passed, %d mV back toward factory - never deeper than %s%s.%s\n"
                  "Final check: %s.\nAt most about %d minute%s of full GPU load; a step stops at the temperature limit, %s. "
                  "The card ends on the values it has now (%s).",
                  sv(S->ax, v1, sizeof v1, vals[0]), sv(S->ax, v2, sizeof v2, vals[n - 1]), c.step, n, c.seconds, c.margin, sv(S->ax, v3, sizeof v3, b.suggest_floor),
+                 b.suggest_floor < BS_DEEP_CONFIRM_MV ? " (the administrator's floor)" : "", dp,
                  fin, (n * c.seconds + c.final_s + 59) / 60, (n * c.seconds + c.final_s + 59) / 60 == 1 ? "" : "s", tl, sv(S->ax, v4, sizeof v4, g->vo_mv));
     } else snprintf(t, sizeof t, "This search cannot run with these numbers: %s.", why);
     gtk_label_set_text(GTK_LABEL(S->nums), t);
@@ -364,9 +373,10 @@ static void refresh(sgui *S)
         }
     } else
     if (S->ax == BS_AX_VOLTAGE && g && g->r_vo[0] != GTN_NONE && !S->following) {   /* the Last value never offers more than the service and the driver allow */
-        int deep = g->svc_floor_mv != GTN_NONE ? g->svc_floor_mv : -110, sfl = g->svc_suggest_floor_mv != GTN_NONE ? g->svc_suggest_floor_mv : -110;
+        /* (3.0, "follow the moved floor": down to the administrator's floor - before, never past the suggested -110 mV; a
+           Last value past -110 mV asks for the typed value at Start) */
+        int deep = g->svc_floor_mv != GTN_NONE ? g->svc_floor_mv : -110;
         if (g->r_vo[0] > deep) deep = g->r_vo[0];
-        if (sfl > deep) deep = sfl;
         if (deep > 0) deep = 0;
         gtk_spin_button_set_range(GTK_SPIN_BUTTON(S->o_to), deep, 0);
         gtk_spin_button_set_range(GTK_SPIN_BUTTON(S->o_start), deep, 0);
@@ -949,6 +959,29 @@ static void child_done(GPid pid, gint status, gpointer d)
     g_spawn_close_pid(pid);
 }
 
+/* (3.0, "follow the moved floor") a Last value past -110 mV: the Start dialog's OK works only with that value typed. Enter in
+   the field starts only when it is right; otherwise it says what is missing and never cancels (as Unlock GPU tuning, U1) */
+typedef struct { GtkWidget *d, *ok, *entry, *hint; int to; } deep_t;
+static void deep_typed(GtkEditable *e, gpointer p)
+{
+    deep_t *u = p;
+    int right = bs_typed_is(gtk_entry_get_text(GTK_ENTRY(u->entry)), u->to);
+    (void)e;
+    gtk_widget_set_sensitive(u->ok, right);
+    if (right) gtk_widget_hide(u->hint);   /* (what was missing is there now) */
+}
+static void deep_activate(GtkEntry *e, gpointer p)
+{
+    deep_t *u = p;
+    char t[300];
+    (void)e;
+    if (gtk_widget_is_sensitive(u->ok)) { gtk_dialog_response(GTK_DIALOG(u->d), GTK_RESPONSE_OK); return; }
+    snprintf(t, sizeof t, "Not yet: type %d exactly (the last value, with its minus sign), then press Enter or Start the search.", u->to);
+    gtk_label_set_text(GTK_LABEL(u->hint), t);
+    gtk_widget_show(u->hint);
+    if (g_slog) { fprintf(g_slog, "start: Enter in the field - not yet (nothing cancelled)\n"); fflush(g_slog); }
+}
+
 static void on_start(GtkButton *b, gpointer d)
 {
     sgui *S = d;
@@ -957,7 +990,8 @@ static void on_start(GtkButton *b, gpointer d)
     char run[64], *exe, a[12][32], dir[400], why[400];
     const char *argv[24];
     bs_cfg c;
-    int i, n = 0, out_fd;
+    deep_t du;
+    int i, n = 0, out_fd, deep;
     time_t now = time(NULL);
     struct tm tm;
     GError *err = NULL;
@@ -984,6 +1018,32 @@ static void on_start(GtkButton *b, gpointer d)
     }
     dpar(box, "", gtk_label_get_text(GTK_LABEL(S->nums)), 0);
     for (i = 0; (t = bs_warning_par(S->ax, i, &head)); i++) dpar(box, head, t, i == 0);
+    deep = S->ax == BS_AX_VOLTAGE && c.stop < BS_DEEP_CONFIRM_MV;
+    if (deep) {   /* the typed value, as the command line's --confirm to=MV */
+        char tx[700];
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        snprintf(tx, sizeof tx, "The last value, %+d mV, is deeper than %d mV, the deepest a search goes by default. Your administrator moved "
+                 "SRS's floor, so the GPU service writes it - but values this deep make the screen freeze, programs crash and the PC restart "
+                 "more often, and results can be silently wrong.", c.stop, BS_DEEP_CONFIRM_MV);
+        dpar(box, "Past the default floor.", tx, 1);
+        snprintf(tx, sizeof tx, "Type %d to confirm:", c.stop);
+        gtk_box_pack_start(GTK_BOX(row), lbl(tx, 0), FALSE, FALSE, 0);
+        du.d = dl;
+        du.to = c.stop;
+        du.ok = gtk_dialog_get_widget_for_response(GTK_DIALOG(dl), GTK_RESPONSE_OK);
+        du.entry = gtk_entry_new();
+        gtk_entry_set_width_chars(GTK_ENTRY(du.entry), 8);
+        gtk_entry_set_activates_default(GTK_ENTRY(du.entry), FALSE);   /* its own Enter: deep_activate */
+        gtk_box_pack_start(GTK_BOX(row), du.entry, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 6);
+        du.hint = lbl("", 1);
+        gtk_widget_set_no_show_all(du.hint, TRUE);
+        gtk_box_pack_start(GTK_BOX(box), du.hint, FALSE, FALSE, 0);
+        g_object_set_data(G_OBJECT(dl), "entry", du.entry);   /* (the test script's dialog-type) */
+        g_signal_connect(du.entry, "changed", G_CALLBACK(deep_typed), &du);
+        g_signal_connect(du.entry, "activate", G_CALLBACK(deep_activate), &du);
+        gtk_widget_set_sensitive(du.ok, FALSE);
+    }
     if (dlg_run(S, dl) != GTK_RESPONSE_OK) { if (g_slog) { fprintf(g_slog, "start: cancelled\n"); fflush(g_slog); } return; }
     /* our own program first: a search that cannot start must not end Try a setting's session before */
     if (!(exe = g_file_read_link("/proc/self/exe", NULL)) || g_str_has_suffix(exe, " (deleted)")) {
@@ -1012,6 +1072,7 @@ static void on_start(GtkButton *b, gpointer d)
     snprintf(a[2], sizeof a[2], "%d", c.seconds); argv[n++] = "--seconds"; argv[n++] = a[2];
     snprintf(a[3], sizeof a[3], "%d", c.final_s); argv[n++] = "--final-check"; argv[n++] = a[3];
     if (S->o_step) { snprintf(a[4], sizeof a[4], "%d", c.step); argv[n++] = "--step"; argv[n++] = a[4]; }
+    if (deep) { snprintf(a[5], sizeof a[5], "to=%d", c.stop); argv[n++] = "--confirm"; argv[n++] = a[5]; }   /* (the value was typed above) */
     argv[n] = NULL;
     g_child.done = 0;
 #if GLIB_CHECK_VERSION(2, 74, 0)
@@ -1171,6 +1232,11 @@ static gboolean script_tick(gpointer d)
         else gtk_entry_set_text(GTK_ENTRY(e), a1);
     } else if (!strcmp(cmd, "wait-pause")) g_swait = 3;
     else if (!strcmp(cmd, "dialog-enter")) { if (g_sdlg) gtk_window_activate_default(GTK_WINDOW(g_sdlg)); }
+    else if (!strcmp(cmd, "dialog-entry-enter")) {   /* (3.0) Enter in the dialog's typed field (its "activate", as the keyboard's Return) */
+        GtkWidget *e = g_sdlg ? g_object_get_data(G_OBJECT(g_sdlg), "entry") : NULL;
+        if (!e) fprintf(g_slog, "dialog-entry-enter: no dialog with a box to type in\n");
+        else gtk_widget_activate(e);
+    }
     else if (!strcmp(cmd, "wait-end")) g_swait = 1;
     else if (!strcmp(cmd, "wait-step")) g_swait = 2;
     else if (!strcmp(cmd, "wait-follow")) { g_swait = 4; g_swait_n = 0; }
@@ -1406,7 +1472,7 @@ GtkWidget *gtune_search_new(GtkWidget *tool, int axis)
                        "A larger step is coarser and quicker.");
     } else {
     S->o_start = sp(-100, 0, 10, 0, "The first value tested (0 = factory).");
-    S->o_to = sp(-110, 0, 10, -110, "The last value tested. Never past the suggested floor here (-110 mV); a deeper search needs the command line and the administrator's floor.");
+    S->o_to = sp(-110, 0, 10, -110, "The last value tested. Down to SRS's GPU service's floor (-110 mV unless the administrator moved it); past -110 mV, Start asks you to type the value.");
     }
     gtk_grid_attach(GTK_GRID(grid), lbl("Seconds per step", 0), 0, 0, 1, 1); gtk_grid_attach(GTK_GRID(grid), S->o_secs, 1, 0, 1, 1);
     gtk_grid_attach(GTK_GRID(grid), lbl("Final check (minutes)", 0), 0, 1, 1, 1); gtk_grid_attach(GTK_GRID(grid), S->o_final, 1, 1, 1, 1);

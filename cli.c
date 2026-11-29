@@ -160,7 +160,8 @@ static const char *HELP =
     "  burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV]\n"
     "                          [--final-check S] [--backend B] [--plan] [--yes] [--events]   | search stop | forget-crash\n"
     "        Find a safe undervolt: the voltage offset step by step through SRS's GPU service, GPU Burnin at every\n"
-    "        step, stop at the first failure, suggestion = deepest pass + 20 mV margin (never past -110 mV), final\n"
+    "        step, stop at the first failure, suggestion = deepest pass + 20 mV margin (never past -110 mV, or past a\n"
+    "        floor the administrator moved deeper), final\n"
     "        check, the card ends on its start values. CAN CRASH THE PC OR THE DRIVER: save your work first\n"
     "  burner search overclock [--start MHZ] [--step MHZ] [--to MHZ] [--margin MHZ] [--drop PCT] [...]\n"
     "        Find a safe overclock: the core clock offset up in 25 MHz steps, ONLY the clock (never the power limit,\n"
@@ -2569,7 +2570,8 @@ static int cmd_burner_search(int argc, char **argv)
         "                  when the floor allows it AND with --confirm to=MV (the same number typed)\n"
         "  --seconds N     the load per step, 1 to 3600 (default 60)\n"
         "  --margin MV     the suggestion is this much shallower than the deepest value that passed, 10 to 50\n"
-        "                  (default 20 mV); a suggestion is never deeper than -110 mV and never above 0 mV\n"
+        "                  (default 20 mV); a suggestion is never deeper than the suggested floor (-110 mV, or the\n"
+        "                  floor when the administrator moved it deeper) and never above 0 mV\n"
         "  --final-check S the final check at the suggestion: S seconds of load (default 600; 0 = none, the result\n"
         "                  is then \"not checked\"), in --final-load S (default 60) / --final-pause S (default 15) cycles;\n"
         "                  at most 7200 s and at most 60 load cycles (make each load longer for more)\n"
@@ -3880,14 +3882,15 @@ static int cmd_burner_startup(int argc, char **argv)
             prof_want(&p, &w);
             bw_build(g, &w, 0, &l);
             for (i = 0; i < l.n; i++)
-                if (l.it[i].typed[0] || l.it[i].tick[0]) {
+                if (bw_startup_blocks(g, &w, &l.it[i])) {
                     fprintf(stderr, "burner startup on: %s - a value past a rated limit (it needs a typed confirmation) cannot be a start-up value.\n"
                                     "Nothing was sent.\n", l.it[i].title);
                     free(st);
                     return 2;
                 }
-            if (p.v[BPV_VO] != BPF_NONE && p.v[BPV_VO] < BP_SUGGESTED_FLOOR_MV) {
-                fprintf(stderr, "burner startup on: a start-up profile's voltage offset is never deeper than %d mV. Nothing was sent.\n", BP_SUGGESTED_FLOOR_MV);
+            if (p.v[BPV_VO] != BPF_NONE && p.v[BPV_VO] < bw_startup_floor(g)) {   /* (3.0: the service's suggested floor; it checks again) */
+                fprintf(stderr, "burner startup on: a start-up profile's voltage offset is never deeper than %d mV (SRS's suggested floor). Nothing was sent.\n",
+                        bw_startup_floor(g));
                 free(st);
                 return 2;
             }

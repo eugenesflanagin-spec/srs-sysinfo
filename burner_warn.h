@@ -46,6 +46,12 @@ typedef struct {
    (past_cap, above_factory) are worked out for every named value. w is not changed. Returns how many there are
    (0 = w names nothing). Call bw_drop_equal_power first: the request may leave out a power limit the card has */
 int  bw_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_list *out);
+/* (3.0, "follow the moved floor") the deepest voltage offset a start-up profile may hold, as SRS's GPU service reported it:
+   its suggested floor (-110 mV, or the administrator's floor moved deeper), never past its floor; -110 mV without its word */
+int  bw_startup_floor(const gtune_gpu *g);
+/* does this item of bw_build keep a value from being a start-up value? A typed confirmation or a tick does - except the
+   voltage tick of a value below -110 mV that is not below bw_startup_floor (the administrator moved the floor) */
+int  bw_startup_blocks(const gtune_gpu *g, const bp_want *w, const bw_item *it);
 /* leave out a power limit equal to the card's present one (power1_cap is the firmware's own value, not a staged one;
    the service would write nothing for it). The only value a client may leave out */
 void bw_drop_equal_power(const gtune_gpu *g, bp_want *w);

@@ -250,6 +250,21 @@ fixture; start
 search "" --start -30 --to -50
 js "$REC" '"reached SRS" not in d["summary"]' && ok "  ... a search that ended before the floor says nothing about it" || bad "  ... F2 words before the floor: $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["summary"])' "$REC")"
 
+echo "== (3.0 follow the moved floor) the administrator's floor at -150 mV: a deeper search needs the typed value, the suggestion follows"
+fixture; printf 'voltage_floor_mv = -150\n' >| "$LIM"; chmod 644 "$LIM"; start
+search "" --start -130 --to -150 --step 10
+[ "$RC" = 2 ] && grep -q -- "--confirm to=-150" "$TMP/err.$N" && [ -z "$(writes)" ] && ok "--to -150 past -110 mV without --confirm to=-150: refused (exit 2), nothing written" || { bad "deep without confirm: exit $RC"; show; }
+search "-150 exit 11\n" --start -130 --to -150 --step 10 --confirm to=-150
+js "$REC" 'd["suggestion"] == -120 and d["plan"]["floor"] == -150 and d["plan"]["suggest_floor"] == -150 and d["last_good"] == -140' && [ "$RC" = 0 ] &&
+    ok "--confirm to=-150: -150 fails, -140 passed, the suggestion is -120 mV (20 mV margin, deeper than -110: it follows the floor)" || { bad "deep search: exit $RC"; python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["suggestion"], d["plan"], d["summary"])' "$REC"; show; }
+! grep -q "vo -1[6-9][0-9]\|vo -2" "$LOG" && ok "  ... nothing deeper than the floor (-150 mV) was ever written" || bad "  ... a value past the floor: $(writes)"
+search "" --start -150 --to -150 --step 10 --confirm to=-150 --final-check 0
+js "$REC" 'd["suggestion"] == -130' && ok "  ... -150 passes: the suggestion is -130 mV (the margin is kept, never the floor itself)" || { bad "suggestion at the floor"; python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["suggestion"], d["summary"])' "$REC"; }
+rm -f "$LIM"
+fixture; start
+search "" --start -100 --to -110 --step 10 --final-check 0
+js "$REC" 'd["suggestion"] == -90 and d["plan"]["suggest_floor"] == -110 and d["plan"]["stop"] == -110' && ok "the default floor again: the suggested floor is -110 mV, as before" || { bad "default floor"; show; }
+
 echo "== a write that failed after the service began to write keeps the marker (review 3); a refusal before any write does not"
 fixture; FAKE_SYSFS_FAULT=reject-commit start
 search ""

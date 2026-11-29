@@ -570,9 +570,11 @@ static void a_set(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                                      "and SRS never applies untested settings by itself when the PC starts. Nothing was kept");
         return;
     }
-    if (w.has_vo && w.vo_mv < BP_SUGGESTED_FLOOR_MV) {
+    /* (3.0, "follow the moved floor") the suggested floor of the service's own limits: -110 mV, or the administrator's floor
+       when it was moved deeper (bp_limits_parse) */
+    if (w.has_vo && w.vo_mv < g.limits.suggested_floor_mv) {
         snprintf(msg, sizeof msg, "a start-up profile's voltage offset is never deeper than the suggested floor (%d mV); %+d mV was asked. Nothing was kept",
-                 BP_SUGGESTED_FLOOR_MV, w.vo_mv);
+                 g.limits.suggested_floor_mv, w.vo_mv);
         bd_error(o, "below-suggested-floor", msg);
         return;
     }
@@ -695,7 +697,7 @@ static void a_apply(bd_ctx *ctx, bd_buf *o)
     bb_rec r;                       /* the record as it was when this apply began (nobody changes it while busy) */
     char msg[1200], code[40] = "", t[64], l[400];
     const char *boot = bs_boot_id();
-    int n, i, found = -1, ok, lact_now, reset_seen;
+    int n, i, found = -1, ok, lact_now, reset_seen, sfl;
     pthread_mutex_lock(&blk);
     if (busy) { pthread_mutex_unlock(&blk); bd_error(o, "busy", "the start-up profile is being applied right now"); return; }
     live();
@@ -745,12 +747,23 @@ static void a_apply(bd_ctx *ctx, bd_buf *o)
         return;
     }
     /* the record is root's own file, but its values are tested again as when it was chosen: never deeper than the
-       suggested floor, never a raised voltage (the planner tests the administrator's floor and the card's ranges) */
-    if (r.v[0] != BC_NONE && (r.v[0] < BP_SUGGESTED_FLOOR_MV || r.v[0] > 0)) {
+       suggested floor, never a raised voltage (the planner tests the administrator's floor and the card's ranges). The
+       suggested floor is that of the limits NOW (3.0, "follow the moved floor": a floor moved back up turns a deeper
+       profile off). Limits that cannot be used are not judged here: the write below refuses every change with them
+       (bad-limits, which passes: skipped, it stays on) */
+    {
+        bd_gates lg;
+        memset(&lg, 0, sizeof lg);
+        bp_limits_default(&lg.limits);
+        lg.limits_ok = 1;
+        if (ctx->gates) ctx->gates(&lg);
+        sfl = lg.limits_ok ? lg.limits.suggested_floor_mv : BP_LOWEST_FLOOR_MV;
+    }
+    if (r.v[0] != BC_NONE && (r.v[0] < sfl || r.v[0] > 0)) {
         pthread_mutex_lock(&blk);
         busy = 0;
         snprintf(R.done_boot, sizeof R.done_boot, "%s", boot);
-        snprintf(msg, sizeof msg, "its voltage offset (%+d mV) is not one a start-up profile may hold (0 to %d mV)", r.v[0], BP_SUGGESTED_FLOOR_MV);
+        snprintf(msg, sizeof msg, "its voltage offset (%+d mV) is not one a start-up profile may hold (0 to %d mV)", r.v[0], sfl);
         turn_off(msg, NULL);
         pthread_mutex_unlock(&blk);
         outcome(o, ctx->uid, "off", "below-suggested-floor", msg, NULL);
