@@ -1385,10 +1385,11 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     the program, so a game's own `-h 1080` or `--help` no longer prints SRS's usage and keeps the game from starting.
     When the game ends and SRS's GPU service answers that putting the card back failed, the line says `putting the card
     back FAILED (CODE): ...` and the way back (`burner restore start` / `restore stock`); before, it said the service
-    did not answer and would put the card back by itself (it does not try again). The tuning session's heartbeat and
+    did not answer and would put the card back by itself (it does not try again). The end of a session whose change did
+    not go through is reported too, without keeping the game waiting. The tuning session's heartbeat and
     end now reach the service whatever the last status read said: one slow status answer while a game loaded stopped
     every heartbeat, and the service then put the start values back in the middle of the game. The window's heartbeat
-    had the same coupling and is fixed too.
+    had the same coupling and is fixed too. Beginning a session still needs a running service.
   - Command line: `burner search stop` takes nothing after it (`stop --help` prints the help and stops nothing; any
     other word is a wrong option, exit 2). `burner apply`, `restore` and `profile apply` send nothing when the
     check before sending cannot be made (the card cannot be read again): exit 2. `burner restore start` that has to
@@ -1431,7 +1432,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     each name is first looked up as a file (LD_LIBRARY_PATH, /etc/ld.so.conf and its includes, the system folders;
     only an ELF of SRS's own kind) and loaded by that full path only when it is ZLUDA's. With an NVIDIA card the names
     load as before. Opening GPU Burnin or the GPU Compute comparison on such a PC only looks for the library; ZLUDA's
-    `libcuda` is loaded when CUDA is used. A refused NVIDIA `libcuda` is named with the reason. The CUDA toolkit is not
+    `libcuda` is loaded when CUDA is used. A refused NVIDIA `libcuda` is named with the reason, and a ZLUDA copy in a
+    later folder is found past an NVIDIA one. The CUDA toolkit is not
     offered on a PC without an NVIDIA graphics card (no question, "not offered" and why in the Options window,
     `cuda-toolkit --install` does not start, and the window says SRS does not ask about it there). Not tried on a real
     NVIDIA PC or with NVIDIA's real libraries.
@@ -1453,7 +1455,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     matches the card's own key (all four ids and the PCI address); a key left by an earlier card in the same slot is
     never used, and SRS says so. The texts no longer promise that LACT keeps its other settings beside the entry:
     LACT 0.10.1's source shows that a chosen profile's settings replace the main ones, so while the exported profile
-    is chosen LACT uses only the entry's values (not tried with a real LACT). The entry now copies the card's fan
+    is chosen LACT uses only the entry's values (not tried with a real LACT). The export is still refused when the card
+    has a value outside SRS's limits that the profile does not name, now with a reason that matches this. The entry now copies the card's fan
     settings from LACT's main settings unchanged (fan control on or off, mode, curve, zero-RPM values), so choosing the
     profile keeps the fan as it is; SRS never makes up fan values and never copies another card's. When LACT has none
     for the card, the entry has none, and SRS says that LACT then leaves the fan to the card. *Import from Tux Burner*
@@ -1469,8 +1472,9 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   - **The VRM page:** a sensor chip whose device has just gone no longer adds a garbage or repeated entry to "Not
     read" or to `board.not_read`. A chip on USB is not read, like one on an I2C bus, because reading it would send a
     request to that device (a power supply such as corsair-psu, whose "vrm temp" is its own regulator, not the board's
-    VRM); it is listed under *Not read* as "on USB - not read (detection only)". A power-supply driver found anywhere
-    else is shown after the board's sensors, marked *another device*.
+    VRM); it is listed under *Not read* as "on USB - not read (detection only)" (JSON: `board.not_read` with `why`
+    "on USB"). A power-supply driver found anywhere else is shown after the board's sensors, marked *another device*
+    (JSON `on_board: false`).
   - The GPU service's messages for an AMD card no longer print a value the card does not report as "-2147483648":
     "the card's file now shows ..." leaves such a value out (an RDNA 3 card has no core clock offset), a power limit
     that cannot be read after a commit is "not reported" (it was N W) - for example when the card falls asleep right
