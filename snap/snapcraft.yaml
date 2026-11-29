@@ -46,7 +46,7 @@ description: |
 
   SRS is inspired by SIV (System Information Viewer) by Ray Hinchliffe, RH Software. It is an
   independent project, not affiliated with SIV or its author, and contains no SIV code or data.
-license: GPL-3.0-or-later
+license: GPL-3.0-or-later AND MIT AND 0BSD AND CC-BY-4.0
 website: https://github.com/eugenesflanagin-spec/srs-sysinfo
 source-code: https://github.com/eugenesflanagin-spec/srs-sysinfo
 issues: https://github.com/eugenesflanagin-spec/srs-sysinfo/issues

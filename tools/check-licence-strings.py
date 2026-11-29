@@ -117,7 +117,10 @@ REQUIRED = [
     ("packaging/rpm/srs-sysinfo.spec", r"^License:\s+GPL-3\.0-or-later AND GPL-3\.0-only( AND |$)", "License: (GPL-3.0-or-later AND GPL-3.0-only ...)"),
     ("packaging/debian/copyright", r"^Files: \*\nCopyright: [^\n]*\nLicense: GPL-3\+$", "Files: * stanza"),
     ("packaging/debian/copyright", r"common-licenses/GPL-3\b", "path of the licence text"),
-    ("packaging/appimage/io.github.eugenesflanagin_spec.srs_sysinfo.metainfo.xml", r"<project_license>GPL-3\.0-or-later</project_license>", "project_license"),
+    # (3.0 release prep L3, the assistant's call queued for the owner: the AppImage, Flatpak and snap ship no srs-burnerd, so
+    # no GPL-3.0-only part, but they do ship the MIT, 0BSD and CC-BY-4.0 parts - the full expression of what they contain)
+    ("packaging/appimage/io.github.eugenesflanagin_spec.srs_sysinfo.metainfo.xml",
+     r"<project_license>GPL-3\.0-or-later AND MIT AND 0BSD AND CC-BY-4\.0</project_license>", "project_license"),
     ("sec_siv.c", r'"Licensed under"[^\n]*GPL-3\.0-or-later', "About text"),
     ("cli.c", r"--version[^\n]*" + SPDX, "--version text"),
     ("cli.c", r"GNU GPL v3", "risk notice of the load tests"),
@@ -131,7 +134,7 @@ REQUIRED = [
     ("packaging/INSTALL.txt.in", r"\(GPL-3\.0-or-later\)", "licence line of the tarball's INSTALL.txt"),
     # the store packaging (3.0, from the VM / sandbox notice branch): the snap's own licence field, and the Flatpak
     # puts the licence text where Flathub wants it (its metainfo is the AppImage's one above)
-    ("snap/snapcraft.yaml", r"^license: GPL-3\.0-or-later$", "license: of the snap"),
+    ("snap/snapcraft.yaml", r"^license: GPL-3\.0-or-later AND MIT AND 0BSD AND CC-BY-4\.0$", "license: of the snap"),
     ("packaging/flatpak/io.github.eugenesflanagin_spec.srs_sysinfo.yml",
      r'install -Dm644 LICENSE "\$\{FLATPAK_DEST\}/share/licenses/\$\{FLATPAK_ID\}/LICENSE"', "licence text in the Flatpak"),
     ("docs/CLI-REFERENCE.md", SPDX, "--version example"),
@@ -332,6 +335,9 @@ MUTATIONS = [
     ("About text without the licence", "sec_siv.c", _replace("(GPL-3.0-or-later)", ""), "missing"),
     ("old snap licence", "snap/snapcraft.yaml", _replace("license: GPL-3.0-or-later", "license: GPL-2.0-or-later"), "stale"),
     ("snap licence changed to another one", "snap/snapcraft.yaml", _replace("license: GPL-3.0-or-later", "license: MIT"), "missing"),
+    ("AppStream licence without the third-party parts", "packaging/appimage/io.github.eugenesflanagin_spec.srs_sysinfo.metainfo.xml",
+     _replace(" AND MIT AND 0BSD AND CC-BY-4.0</project_license>", "</project_license>"), "missing"),
+    ("snap licence without the third-party parts", "snap/snapcraft.yaml", _replace(" AND MIT AND 0BSD AND CC-BY-4.0", ""), "missing"),
     ("GPL v2 named in the Flatpak manifest", "packaging/flatpak/io.github.eugenesflanagin_spec.srs_sysinfo.yml",
      _append("# SRS is licensed under GPL-2.0-or-later"), "stale"),
     ("Flatpak without the licence text", "packaging/flatpak/io.github.eugenesflanagin_spec.srs_sysinfo.yml",
