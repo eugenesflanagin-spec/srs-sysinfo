@@ -33,7 +33,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     `srs-burnerd` as a whole can be shared under GPL version 3 only; the rest of SRS stays GPL-3.0-or-later. They can
     become GPL-3.0-or-later if PenguinBurner's author confirms that licence. The packages' licence fields read
     "GPL-3.0-or-later AND GPL-3.0-only AND MIT AND 0BSD AND CC-BY-4.0"; the AppImage, Flatpak and snap do not contain
-    `srs-burnerd` and stay GPL-3.0-or-later. `debian/copyright` has its own section for the three files (jpietek and
+    `srs-burnerd`, so they have no GPL-3.0-only part: their AppStream metainfo (`project_license`) and the snap's
+    `license:` read "GPL-3.0-or-later AND MIT AND 0BSD AND CC-BY-4.0" (the third-party parts they do ship). `debian/copyright` has its own section for the three files (jpietek and
     the PenguinBurner contributors, and Eugene Flanagin), and the tarball's `INSTALL.txt` names the three files too.
     CREDITS and the README also credit Dhrystone 2.1
     (R. P. Weicker) and Whetstone (H. J. Curnow and B. A. Wichmann).
@@ -696,6 +697,20 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
       process names) and tries a runs folder that cannot be written. `make test-asan` skips the lavapipe chain
       (`SRS_TEST_SKIP_LAVAPIPE=1`), so the two targets run it once. New test switches: `SRS_TEST_STEP_NOPIPE`,
       `SRS_TEST_CARD_UNREADABLE` (runner), `SRS_BURNERD_TEST_RETURN_PAUSE_MS` (the service's test build).
+  - **The kernel log, the quiet wait and the plan, checked once more** (every search).
+    - *After a failure*, when the reset watches are still not quiet after 5 minutes (a reset or ring timeout again and
+      again), nothing more is written - no step back, no final check ("not run ... - the suggestion is withdrawn") -
+      and **the suggestion is withdrawn** (no result record, exit 1, also with `--final-check 0`), as a reset SRS cannot
+      rule out in the final check withdraws it; the session's return puts the start values back.
+    - *The kernel log:* a GPU reset or ring timeout logged while a value is being set counts for that value's step (the
+      search's reader keeps one position from before the first change). Lines a reader lost - the search's own, or GPU
+      Burnin's watch in the step - give the step no verdict (`kernel-log-gap`). A line with no PCI address counts for
+      every card; with All GPUs every GPU's lines count; the host name and UUIDs are masked in the lines kept.
+    - *A step whose GPU Burnin set-up took more than half of it* has no verdict (`load-too-short`): make the steps longer.
+    - *`burner search`:* the search that runs is the plan shown before "Type yes" - the same card and values, else it
+      does not start (exit 2); a `--run-id` used before is refused (exit 2), so an older checked result cannot sit
+      beside a newer run; the step marker counts as written only when its folder was synced too (a folder that cannot
+      be synced ends the search without a verdict); a test-mode search needs a made-up /sys and a test socket.
   - For developers: `gpu_tune_run.c` (the runner), `burner_search.c` (the pure part: axes, plan, judge,
     suggestion, event lines, records; a memory-clock or core-clock axis is one more row of its axis table plus its
     own judge), `tjson.c` (the JSON reader, moved out of `gpu_tune.c`), `gpu_tune_search_gui.c` (the page);
@@ -703,7 +718,7 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     `tests/burner-search-gui-test.sh`); the search test is also run under ASan (`make test-asan`); the fuzz target
     also reads its input as a step result, an event line and a run record. Test switches (only with
     `SRS_TESTING=1`): `SRS_TEST_STEP_CMD`, `SRS_TEST_STEP_NO_PCI`, `SRS_TEST_SEARCH_QUIET_MS`,
-    `SRS_TEST_SEARCH_GRACE_S`, `SRS_TEST_STEP_STUCK_S`, `SRS_TEST_GONE_BEFORE`, `SRS_TEST_STEP_NOPIPE`, `SRS_TEST_CARD_UNREADABLE`, `SRS_TEST_KWATCH_TAIL_S`. Based on Tux Burner's AMD Auto-UV ladder (`auto_uv/amd_sweep.py`), rewritten in C
+    `SRS_TEST_SEARCH_GRACE_S`, `SRS_TEST_STEP_STUCK_S`, `SRS_TEST_GONE_BEFORE`, `SRS_TEST_STEP_NOPIPE`, `SRS_TEST_CARD_UNREADABLE`, `SRS_TEST_KWATCH_TAIL_S`, `SRS_TEST_SEARCH_QUIET_MAX_S`. Based on Tux Burner's AMD Auto-UV ladder (`auto_uv/amd_sweep.py`), rewritten in C
     (see CREDITS).
 - **Find a safe overclock and Find best efficiency (3.0) - at your own risk: the overclock search CAN CRASH THE
   PC OR THE GRAPHICS DRIVER, and overclocking can shorten a card's life and void its warranty. Save your work
@@ -1400,12 +1415,12 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     was tried in a real virtual machine** - please report what you see there.
 - **Flatpak and snap packaging (prepared, not in any store).** A Flatpak manifest (`packaging/flatpak/`, GNOME 51
   runtime, no extra modules) and `packaging/build-flatpak.sh`; the release workflow builds
-  `srs-sysinfo-VER-x86_64.flatpak` and adds it to the GitHub release. The sandbox's permissions and their reasons
+  `srs-sysinfo-VER-x86_64.flatpak` and adds it to the GitHub release (set up; those jobs have not run on GitHub yet). The sandbox's permissions and their reasons
   are in the manifest; what the sandbox hides is in the user guide (3.7). SRS is not on Flathub;
   `packaging/flatpak/SUBMIT.md` says what stands in the way (among others: Flathub does not take manifests
   written with AI help). A snap recipe, `snap/snapcraft.yaml` (core24, strict confinement, the gnome extension;
   interfaces hardware-observe, system-observe, mount-observe, network-observe, network, home, opengl, x11,
-  wayland, desktop; licence GPL-3.0-or-later; grade `devel` until 3.0.0). The workflow builds the snap; it
+  wayland, desktop; licence GPL-3.0-or-later AND MIT AND 0BSD AND CC-BY-4.0, as the metainfo; grade `devel` until 3.0.0). The workflow builds the snap; it
   uploads it to the Snap Store only for a version tag, only when the repository variable `SNAP_PUBLISH` is
   `true`, and only after a person approved the run (environment `snap-store`, which must exist with its required
   reviewer BEFORE the variable is set: GitHub would otherwise create it without one; `packaging/snap/SETUP.md`),
@@ -1417,7 +1432,7 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   yet:** the four new workflow jobs (`flatpak`, `flatpak-release`, `snap`, `snap-publish`) have not run on
   GitHub, the snap was written without snapcraft at hand, and the Flatpak manifest's source is a placeholder
   (the `v3.0.0` tag and a sum of zeros) that is set at the 3.0 release. `make check-licence` now also checks the
-  snap's `license:` line (GPL-3.0-or-later) and that the Flatpak installs
+  snap's `license:` line and the metainfo's `project_license` (the full expression above) and that the Flatpak installs
   the licence text, and its self-test tries six more mistakes in these files. The Flatpak and snap "What is limited"
   lists end: "For everything, install the SRS package for your distribution. The AppImage shows everything too, but GPU
   tuning needs the package's GPU service (the AppImage has none)".
@@ -1480,6 +1495,45 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   - The GPU reading of the tray title and of Stress & Burnin skips a card the kernel has powered down (reading it
     woke the card).
   - SRSDEF.ini is read and rewritten in whole lines of any length and replaced only when every read and write worked.
+  - **Startup Apps keeps its copies out of `~/.config/autostart`.** Removed entries are kept in
+    `~/.local/share/srs/autostart-removed` (2.7: `~/.config/autostart/.srs-trash`) and the originals of your own
+    autostart files, kept once before SRS first changes one, in `~/.local/share/srs/autostart-originals`
+    (2.7: `<name>.desktop.srs-bak` beside the entry), where security scanners (an autostart check) reported them as
+    suspicious autostart entries. Those of 2.7 and older move there by themselves the first time Startup Apps lists or
+    changes the entries: plain files only, names kept (a removed entry whose name is taken gets `NAME-1.desktop`; an
+    original whose name is taken stays where it is and is still used), no symbolic link followed, an autostart folder
+    that is a symbolic link left alone, the old trash folder removed only when empty. Undo, Restore Removed and Restore
+    Default keep working (the undo log follows the move; an Undo of a 2.7 Restore moves the entry on too).
+  - **`gpu-burn` number options must be one whole finite number.** `--seconds`, `--limit`, `--cool`, sizes and the
+    other number options of `gpu-burn`, `burn`, the benchmarks and `ir` exit 2 on `nan`, `inf` or `10x` (`--limit nan`
+    switched the temperature stop off, `--seconds nan` never ended); GPU Burnin refuses such a time or limit itself too,
+    and `burn --cool` below 0 exits 2.
+  - **GPU Burnin gives no verdict instead of a doubtful PASS.** A run whose own numbers passed ends without a verdict
+    (exit 13 with `--json`, `"end":"incomplete"`; else 1; NO VERDICT in the report and the history) when the matrix
+    load's set-up (opening the GPU, sizing the work) took more than half of `--seconds` ("only N s of the M s were
+    sustained load, under half - run it longer"; not on a software renderer), or when `--watch-kernel` lost kernel-log
+    lines (the log overran it, a read error, a line too long): "kernel log lines were lost - a GPU fault could have
+    been missed", and the JSON gains `kernel_records_lost`. Wrong results (11) and a reset (14) keep their codes.
+  - **`gpu-burn --watch-kernel` reads the kernel log more carefully.** A reset, ring timeout, Xid, hang or lost device
+    line with no PCI address counts for every card (it was taken for the card of the line before it; only follow-up
+    lines - a lost context, a reset's "succeeded" - still are); with All GPUs every GPU of the run counts (only the
+    first did); the host name and UUIDs are masked in the lines it keeps; records up to the kernel's 8 KiB are read
+    whole; a failed seek to the log's end opens no watch.
+  - **GPU Burnin's VRAM load:** the bandwidth probe judges the buffer size the driver gave (a shrunk 128 MiB probe no
+    longer counts as 256 MiB); Stop or the temperature limit during the first fill sends no more work; Vulkan opens the
+    listed device by its PCI address (a hot-plug cannot change which one); a failed wait for the GPU leaves the device
+    alone; the window's GPU Burnin closes its status file once.
+  - The AppImage builds again on Ubuntu 22.04's GLib 2.72 (the search window used a GLib 2.74 spawn flag; older GLib
+    gets the same /dev/null input through the window's own child set-up); no other GLib / GTK call newer than GLib 2.72
+    / GTK 3.24.33 is used.
+  - The Windows images' version resource follows SRS's version (it said 1.0). The CI copy of the Arch PKGBUILD has the
+    AUR file's optional dependencies `libdrm` and `elksmart-comm-git` and the NVML words of `nvidia-utils`;
+    packaging/README's AUR step gives the full licence list (with GPL-3.0-only) and its bump step lists every file the
+    3.0.0 bump changes. The GPU Tuning test and its fake service read the version from srs.h. The guide's example
+    values use a made-up login (`alex`, `/home/alex`).
+  - **Device name lists updated to hwdata v0.413** (the AppImage's own `pci.ids` 2026.10.31, `usb.ids` 2026.06.26,
+    `pnp.ids`); packaging/README has a release step that refreshes them before every release, and the Makefile's data
+    target takes `HWDATA_DIR` for the Windows copies.
   - Packages: the Arch package ships all man pages (srs-gui(1), sysreport-search(1), srs-sysreport(1), srs-root(1)
     beside srs-burnerd(8)), stamped with the version and month like the Debian and RPM ones. The release page gets its
     own release notes (`packaging/release-notes/v3.0.0.md`) instead of this whole changelog; the release workflow's
@@ -1510,8 +1564,12 @@ parts were **not tried on real hardware** and may have a bug or two; please repo
   temperature sensor stops answering (made-up sensors only).
 - **The fan on a real card:** when the firmware starts the fans again after zero RPM (its own start temperature, not
   shown by the driver), and the sixth fan curve point the firmware's table holds but the driver does not show.
-- **Sandboxes and virtual machines:** the 3.0 build was not built or run as a Flatpak or a snap, and not tried in a
-  real virtual machine or with a graphics card passed through to one.
+- **Sandboxes and virtual machines:** the 3.0 Flatpak was built once on the author's PC and only its `--version` was
+  started in the sandbox (it was not used), the snap was not built, and 3.0 was not tried in a real virtual machine
+  or with a graphics card passed through to one.
+- **Network tests on Wi-Fi, a VPN or a metered or mobile connection:** run on one wired Ethernet connection only.
+- **The 32-bit (i686) and ARM (aarch64) command-line builds** (from source): built and checked by the compiler only,
+  not run on such a machine.
 - Laptops, Intel CPUs, ARM, desktops other than KDE Plasma 6.
 
 
