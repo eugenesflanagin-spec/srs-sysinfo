@@ -2376,7 +2376,7 @@ installed and the install command for your Linux, and can run it.
 
 | Option | Meaning |
 |---|---|
-| `--check` | (default) The explanation; NVIDIA card found or not (without one: "Install: not offered", and why); the CUDA library (NVIDIA's, ZLUDA, none); NVRTC installed (version, file) or not; the install command and its size (or instructions); a red-flag warning when ZLUDA is in use; whether the GUI will ask |
+| `--check` | (default) The explanation; NVIDIA card found or not (only a card that uses NVIDIA's driver `nvidia` counts - one passed to a virtual machine on `vfio-pci`, or on `nouveau`, does not, as for GPU Burnin's CUDA; without one: "Install: not offered", and why); the CUDA library (NVIDIA's, ZLUDA, none); NVRTC installed (version, file) or not; the install command and its size (or instructions); a red-flag warning when ZLUDA is in use; whether the GUI will ask |
 | `--install` | Checks first (no install command for this Linux, pacman's database locked, no network, no `sudo` / `pkexec`), needs a terminal, shows the exact command and the full paths of the programs it uses, and runs it with `sudo` only after you type `yes` - with ZLUDA you must type `yes` twice. Then reports the result and looks for NVRTC again. Without an NVIDIA graphics card (3.0) it does not start (exit 1): SRS never uses NVIDIA's NVRTC there, and with ZLUDA, ZLUDA provides its own CUDA libraries |
 | `--ask-again` | Let the GUI ask again before the next CUDA run (`Ask CUDA Toolkit=1` in `~/.config/srs/SRSDEF.ini`) |
 | `--never-ask` | The GUI never asks, and `gpu-burn` / `gpu-compare` print no toolkit note (`Ask CUDA Toolkit=0`, the GUI's "Don't ask again") |

@@ -123,10 +123,24 @@ for be in cuda hip; do
         if [ $RC = 0 ] && no_abort && [ "$(count rtccompile)" -gt 0 ] && [ "$(count ptxload)" = 0 ] && [ "$(count blas)" -gt 0 ] && ! grep -q "failed" <<<"$OUT"; then ok "cuda compare, PTX refused: NVRTC fallback ran every row"
         else bad "cuda compare, PTX refused: rc=$RC $LOG $(grep -E 'failed|not available' <<<"$OUT" | head -3)"; fi
 
-        echo "== cuda, gpu-compare: the driver refuses the built-in PTX and there is no NVRTC"
-        run_cli STUB_PTX_FAIL=1 SRS_CUDA_RTC=/nonexistent/libnvrtc.so -- gpu-compare --backends cuda --seconds 0.1 --yes
+        echo "== cuda, gpu-compare: the driver refuses the built-in PTX and there is no NVRTC (a made-up PCI tree: with / without an NVIDIA card)"
+        mkdir -p "$TMP/pci-nv/0000:01:00.0" "$TMP/pci-none"; echo 0x10de >"$TMP/pci-nv/0000:01:00.0/vendor"; echo 0x030000 >"$TMP/pci-nv/0000:01:00.0/class"
+        ln -sfn ../../../bus/pci/drivers/nvidia "$TMP/pci-nv/0000:01:00.0/driver"
+        run_cli SRS_TESTING=1 SRS_PCI_SYSFS="$TMP/pci-nv" STUB_PTX_FAIL=1 SRS_CUDA_RTC=/nonexistent/libnvrtc.so -- gpu-compare --backends cuda --seconds 0.1 --yes
         if [ $RC = 0 ] && no_abort && grep -q "the CUDA driver refused the built-in kernels (stub error (error 218)) and libnvrtc is not installed: see Options > NVIDIA CUDA toolkit" <<<"$OUT" && [ "$(count blas)" = 0 ]
-        then ok "cuda compare, PTX refused + no NVRTC: not available with both reasons, library not run unchecked"; else bad "cuda compare, PTX refused + no NVRTC: rc=$RC $(grep -E 'not available|failed' <<<"$OUT" | head -3)"; fi
+        then ok "cuda compare, PTX refused + no NVRTC, an NVIDIA card: not available with both reasons and the toolkit named, library not run unchecked"; else bad "cuda compare, PTX refused + no NVRTC (NVIDIA card): rc=$RC $(grep -E 'not available|failed' <<<"$OUT" | head -3)"; fi
+        run_cli SRS_TESTING=1 SRS_PCI_SYSFS="$TMP/pci-none" STUB_PTX_FAIL=1 SRS_CUDA_RTC=/nonexistent/libnvrtc.so -- gpu-compare --backends cuda --seconds 0.1 --yes
+        if [ $RC = 0 ] && no_abort && grep -q "the CUDA driver refused the built-in kernels (stub error (error 218)): update the driver (NVIDIA's compiler is used only with an NVIDIA card)" <<<"$OUT" \
+            && ! grep -q "NVIDIA CUDA toolkit" <<<"$OUT" && [ "$(count blas)" = 0 ]
+        then ok "  ... no NVIDIA card (RTM final fixes F3 M7): says to update the driver, never sends you to the toolkit (not offered there)"; else bad "  ... no NVIDIA card: rc=$RC $(grep -E 'toolkit' <<<"$OUT" | head -3)"; fi
+        cp "$STUB" "$TMP/stubz.so"; printf 'ZLUDA_marker\0' >>"$TMP/stubz.so"   # (ZLUDA's marker inside; no "zluda" in the path)
+        run_cli SRS_TESTING=1 SRS_PCI_SYSFS="$TMP/pci-none" SRS_CUDA_LIB="$TMP/stubz.so" STUB_PTX_FAIL=1 SRS_CUDA_RTC=/nonexistent/libnvrtc.so -- gpu-compare --backends cuda --seconds 0.1 --yes
+        grep -q "refused the built-in kernels (stub error (error 218)): update ZLUDA (NVIDIA's compiler is used only with an NVIDIA card)" <<<"$OUT" && ! grep -q "NVIDIA CUDA toolkit" <<<"$OUT" \
+            && ok "  ... ZLUDA without an NVIDIA card: says to update ZLUDA" || bad "  ... ZLUDA: rc=$RC $(grep -E 'refused|toolkit' <<<"$OUT" | head -3)"
+        echo "== cuda: an event that cannot be made when the run opens (RTM final fixes p2-F23): the context is not leaked"
+        run_cli STUB_EVENT_FAIL_AFTER=1 -- gpu-burn --backend cuda --seconds 1 --yes
+        if no_abort && [ "$(count ctxcreate)" -ge 1 ] && [ "$(count ctxcreate)" = "$(count ctxdestroy)" ] && [ "$(count evcreate)" = "$(count evdestroy)" ]
+        then ok "cuda burn, the second event refused: every context made ($(count ctxcreate)) and every event made ($(count evcreate)) is destroyed again"; else bad "event fail: rc=$RC ctx $(count ctxcreate)/$(count ctxdestroy) ev $(count evcreate)/$(count evdestroy) $(tail -2 <<<"$OUT")"; fi
 
         echo "== cuda, gpu-compare: PTX refused and NVRTC rejects the kernels"
         run_cli STUB_PTX_FAIL=1 STUB_RTC_FAIL=1 -- gpu-compare --backends cuda --seconds 0.1 --yes

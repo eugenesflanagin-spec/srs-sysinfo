@@ -22,6 +22,8 @@
  *                                           result, as a GPU that computes wrongly (GPU Burnin must say FAIL)
  *                         STUB_LAUNCH_ERR_AFTER=n  from the n-th kernel launch on, the launch is refused (error 719), as a
  *                                           GPU runtime that breaks in the middle of a run
+ *                         STUB_EVENT_FAIL_AFTER=n  the event creations after the n-th fail (error 2, out of memory), as a
+ *                                           driver out of resources (3.0 RTM final fixes p2-F23: contexts counted)
  *                         STUB_LOG=file     write the launch counts here at exit
  * Built by the test as a shared object; nothing here is part of SRS itself. Written for SRS. */
 #define _GNU_SOURCE
@@ -38,6 +40,7 @@ typedef struct { int fp64; } stub_mod;
 typedef struct { int fp64, plain; } stub_prog;
 
 static long n_launch[8], n_blas, n_null, n_ptx, n_rtc, n_clbuild[2];
+static long n_ctx_new, n_ctx_del, n_ev_new, n_ev_del;   /* contexts and events made / destroyed (a leak shows as a difference) */
 static long n_rtc_w64, n_rtc_plain, n_cl_w64, n_cl_plain, n_cl_copy, n_cl_rw, n_evrec, n_evq, n_cl_profq;   /* 2.6: builds asked for 64-wide waves / of the plain text, clEnqueueCopyBuffer, read + write, event records / queries, kernels queued on the profiling queue */
 /* gemm_b: GPU Burnin's register-blocked kernel (hipRTC and OpenCL source, and the built-in PTX since 2.4) */
 static const char *const kname[6] = { "gemm_r", "fma_r", "copy_u4", "cmp_u32", "tick", "gemm_b" };
@@ -57,6 +60,7 @@ __attribute__((destructor)) static void stub_report(void)
     if (!f || !*f || !(o = fopen(f, "a"))) return;
     for (i = 0; i < 6; i++) fprintf(o, "launch %s %ld\n", kname[i], n_launch[i]);
     fprintf(o, "blas %ld\n", n_blas);
+    fprintf(o, "ctxcreate %ld\nctxdestroy %ld\nevcreate %ld\nevdestroy %ld\n", n_ctx_new, n_ctx_del, n_ev_new, n_ev_del);
     fprintf(o, "ptxload %ld\nrtccompile %ld\nclbuild32 %ld\nclbuild64 %ld\n", n_ptx, n_rtc, n_clbuild[0], n_clbuild[1]);
     fprintf(o, "rtcwave64 %ld\nrtcplain %ld\nclwave64 %ld\nclplain %ld\nclcopy %ld\nclrw %ld\nevrecord %ld\nevquery %ld\nprofq %ld\n", n_rtc_w64, n_rtc_plain, n_cl_w64, n_cl_plain, n_cl_copy, n_cl_rw, n_evrec, n_evq, n_cl_profq);
     fclose(o);
@@ -143,8 +147,8 @@ EXPORT int cuDriverGetVersion(int *v) { *v = 12040; return 0; }
 EXPORT int hipDriverGetVersion(int *v) { *v = 60300000; return 0; }
 EXPORT int hipRuntimeGetVersion(int *v) { *v = 60300000; return 0; }
 EXPORT int hipSetDevice(int d) { (void)d; return 0; }
-EXPORT int cuCtxCreate_v2(void **c, unsigned f, int d) { (void)f; (void)d; *c = malloc(8); return 0; }
-EXPORT int cuCtxDestroy_v2(void *c) { free(c); return 0; }
+EXPORT int cuCtxCreate_v2(void **c, unsigned f, int d) { (void)f; (void)d; *c = malloc(8); n_ctx_new++; return 0; }
+EXPORT int cuCtxDestroy_v2(void *c) { free(c); n_ctx_del++; return 0; }
 
 static int dmalloc(void **p, size_t n) { *p = calloc(1, n ? n : 1); return *p ? 0 : 2; }
 EXPORT int cuMemAlloc_v2(void **p, size_t n) { return dmalloc(p, n); }
@@ -308,7 +312,15 @@ EXPORT int hipModuleLaunchKernel(void *f, unsigned gx, unsigned gy, unsigned gz,
     return cuLaunchKernel(f, gx, gy, gz, bx, by, bz, sh, st, args, extra);
 }
 
-EXPORT int cuEventCreate(void **e, unsigned f) { (void)f; *e = malloc(8); return 0; }
+EXPORT int cuEventCreate(void **e, unsigned f)
+{
+    const char *a = getenv("STUB_EVENT_FAIL_AFTER");
+    (void)f;
+    if (a && *a && n_ev_new >= atol(a)) { *e = NULL; return 2; }
+    *e = malloc(8);
+    n_ev_new++;
+    return 0;
+}
 EXPORT int hipEventCreateWithFlags(void **e, unsigned f) { return cuEventCreate(e, f); }
 /* STUB_EV_BUSY=N: every event answers "not ready" (600) N times after it was recorded, as a GPU that is still working */
 static int g_ev_busy;
@@ -320,7 +332,7 @@ EXPORT int cuEventQuery(void *e) { (void)e; return ev_query(); }
 EXPORT int hipEventQuery(void *e) { (void)e; return ev_query(); }
 EXPORT int cuEventElapsedTime(float *ms, void *a, void *b) { (void)a; (void)b; *ms = (float)fake_ms(); return 0; }
 EXPORT int hipEventElapsedTime(float *ms, void *a, void *b) { return cuEventElapsedTime(ms, a, b); }
-EXPORT int cuEventDestroy_v2(void *e) { free(e); return 0; }
+EXPORT int cuEventDestroy_v2(void *e) { free(e); n_ev_del++; return 0; }
 EXPORT int hipEventDestroy(void *e) { free(e); return 0; }
 EXPORT const char *hipGetErrorString(int e) { (void)e; return "stub error"; }
 EXPORT int cuGetErrorString(int e, const char **s) { (void)e; *s = "stub error"; return 0; }

@@ -5502,7 +5502,8 @@ static void ctk_dialog(GtkWindow *parent)
                                                    : ctk_ask_get() ? "SRS asks about it once, the first time a CUDA test starts."
                                                    : "SRS does not ask about it (you chose \"Don't ask again\").", 0), FALSE, FALSE, 4);
         /* MNEMONIC-MENU: cuda-toolkit-dialog */
-        gtk_widget_set_sensitive(gtk_dialog_add_button(GTK_DIALOG(d), st.cu.zluda ? "_Install anyway..." : "_Install...", 1), !st.cu.nvrtc && !pl.manual && !ctk_not_offered(&st));
+        /* (F3 L16: "Install anyway..." only where installing is offered at all) */
+        gtk_widget_set_sensitive(gtk_dialog_add_button(GTK_DIALOG(d), st.cu.zluda && !ctk_not_offered(&st) ? "_Install anyway..." : "_Install...", 1), !st.cu.nvrtc && !pl.manual && !ctk_not_offered(&st));
         ask = gtk_dialog_add_button(GTK_DIALOG(d), "_Ask me again", 2);
         gtk_dialog_add_button(GTK_DIALOG(d), "_Close", GTK_RESPONSE_CLOSE);
         /* MNEMONIC-END */

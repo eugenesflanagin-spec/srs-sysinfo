@@ -3054,7 +3054,7 @@ installing it can break or remove ZLUDA.
 Compute comparison (CUDA ticked) - and only when it matters: there is an NVIDIA graphics card and
 NVRTC is not installed. **Without an NVIDIA card it is not offered at all (3.0):** SRS never uses
 NVIDIA's NVRTC there, and with ZLUDA, ZLUDA provides its own CUDA libraries - the Options window then
-says "not offered" and why, its Install button is greyed, and `cuda-toolkit --install` does not start. The question explains the above, shows what was
+says "not offered" and why, its button is greyed (labelled **Install...**, never "Install anyway..." there), and `cuda-toolkit --install` does not start. Only a card that uses NVIDIA's own driver counts as an NVIDIA card here and for GPU Burnin's CUDA (not one on `vfio-pci` for a virtual machine, or on `nouveau`). The question explains the above, shows what was
 found, the exact install command and its size, and has three buttons:
 
 - **Install...** - see "Installing" below. The question still counts as asked: if you then cancel,
