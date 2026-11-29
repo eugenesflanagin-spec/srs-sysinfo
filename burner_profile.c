@@ -32,6 +32,7 @@
    command line's) and an ISO 8859 locale would take bytes above 0x7f as letters */
 static int a_digit(int c) { return c >= '0' && c <= '9'; }
 static int a_alnum(int c) { return a_digit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+static int a_hex(int c) { return a_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
 static int a_lower(int c) { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c; }
 static int a_casecmp(const char *a, const char *b)
 {
@@ -118,21 +119,26 @@ static int whole_json(const char *text)
     return e && !*tj_ws(e);
 }
 
+/* "0000:03:00.0": a hex digit in every 'h' place, as burner_card.c bc_pci_ok (RTM Gemini p4 G1: sscanf's %x let
+   spaces, + and - signs and a 0x through, so "-001:-1:-1.0" was read as an address) */
 static int pci_ok(const char *s)
 {
-    unsigned a, b, c, d;
-    char x;
-    return strlen(s) == 12 && sscanf(s, "%4x:%2x:%2x.%1x%c", &a, &b, &c, &d, &x) == 4 && s[4] == ':' && s[7] == ':' && s[10] == '.';
+    static const char shape[] = "hhhh:hh:hh.h";
+    size_t i;
+    if (!s || strlen(s) != sizeof shape - 1) return 0;
+    for (i = 0; shape[i]; i++)
+        if (shape[i] == 'h' ? !a_hex((unsigned char)s[i]) : s[i] != shape[i]) return 0;
+    return 1;
 }
 
+/* "0x1002": 0x and exactly four hex digits (G1: strtoul let "0x+123", "0x  12" and "0x0x12" through) */
 static int hexid(const char *v, unsigned *out)
 {
-    char t[16], *e;
-    unsigned long u;
+    char t[16];
+    int i;
     if (!tj_text(v, t, sizeof t) || strncmp(t, "0x", 2) || strlen(t) != 6) return 0;
-    u = strtoul(t + 2, &e, 16);
-    if (*e || u > 0xffff) return 0;
-    *out = (unsigned)u;
+    for (i = 2; i < 6; i++) if (!a_hex((unsigned char)t[i])) return 0;
+    *out = (unsigned)strtoul(t + 2, NULL, 16);
     return 1;
 }
 
