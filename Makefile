@@ -318,10 +318,17 @@ test-comfort: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(
 # command line and the window's NVIDIA panel, against a scripted stand-in for NVML and NVAPI (tests/nvml_stub.c) on a made-up
 # NVIDIA card (tests/burnerd-nvidia-test.sh is also part of make test-burnerd; tests/burner-nvidia-gui-test.sh: Xvfb, a
 # private bus; SRS_SHOT_DIR=docs/images saves the guide's screenshots). No real NVIDIA library is ever loaded, no GPU load.
+# 3.0 RTM final fixes (F2 M3): the tests that keep NVIDIA's libraries from loading and the CUDA paths run here too, not only in
+# test-bench (which times real work): which CUDA library files may load (M12, made-up folders), GPU Top's NVML rules (L63 /
+# L64, the NVML stand-in), the CUDA toolkit check (made-up PCI tree, package managers faked, never run), GPU Burnin on the
+# fake GPU runtime (tests/gpu_stub.c: the CUDA refusal texts, no leaked context) and gpu-burn's JSON and --watch-kernel
+# (M27) on the fake HIP runtime - their lavapipe part skipped (SRS_TEST_SKIP_LAVAPIPE=1). No GPU, no real GPU library, no load.
+NVTESTS := tests/cuda-libs-test.sh tests/gpu-top-test.sh tests/cuda-toolkit-test.sh tests/gpu-stub-test.sh tests/gpu-burn-json-test.sh
 test-nvidia: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-nvidia-test.sh $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(NATIVE)/sysreport-search $(NATIVE)/srs-burnerd
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burnerd-nvidia-scenarios-test.sh $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(NATIVE)/sysreport-search
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burner-nvidia-gui-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
+	@for t in $(NVTESTS); do echo "== $$t"; SRS_TEST_SKIP_LAVAPIPE=1 SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) BURNERD_TEST_BIN=$(DIST)/test/srs-burnerd-test FAKE_SYSFS_SO=$(DIST)/test/fake-sysfs.so ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 $$t $(NATIVE)/sysreport-search || exit 1; done
 
 # SRS Burner's profiles and the start-up profile (3.0): the readers and writers alone (tests/burner_profile_unit.c, ASan +
 # UBSan), then "burner profile ..." and "burner startup ..." against srs-burnerd's TEST build on the made-up card
