@@ -120,6 +120,16 @@ typedef struct {
 } bp_plan;
 
 void bp_limits_default(bp_limits *L);
+/* (3.0, the owner's "Limits and LACT..." dialog) the three limits an administrator can move, as srs-burnerd --set-limit
+   names them */
+enum { BP_LIM_FLOOR, BP_LIM_CEILING, BP_LIM_LACT, BP_LIM_N };
+extern const char *const bp_limit_names[BP_LIM_N];   /* "voltage-floor", "sclk-ceiling", "allow-lact-override" */
+/* is this value past the limit's default (the floor below -110 mV, the ceiling above +1000 MHz, the LACT override on)? Only
+   such a change needs --i-accept-the-risk and the strong warning; a stricter value or the default does not */
+int bp_limit_loosens(int which, int value);
+/* the strong warning of moving a limit past its default: ONE text, printed by srs-burnerd --set-limit and shown by the
+   window's Limits and LACT... dialog (a heading line in capitals, then the risk, warranty and how to undo with program) */
+void bp_limit_warning(char *b, size_t n, int which, int value, const char *program);
 /* the limits file's text (lines "voltage_floor_mv = N", "sclk_ceiling_mhz = N", "allow_lact_override = 0|1", # comments). 0 = ok; -1 = a line
    that is not one of these, or a value out of bounds: why says which, and the service then refuses every write */
 int bp_limits_parse(const char *text, bp_limits *L, char *why, size_t n);

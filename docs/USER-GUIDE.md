@@ -3269,6 +3269,8 @@ one or on every one of them (the Fan box and the live strip):
   imported from Tux Burner - to apply again later (with the same warnings), to hand to LACT as a new file, or to use
   at start-up (off unless you choose it; only a checked profile), or to put into a game's launch options (SRS only shows
   the text).
+- **Limits and LACT...** (in the Limits box of Try a setting, new in 3.0): see SRS's safety limits and, with the
+  administrator password, move them or allow *Test anyway* while LACT runs (see *Limits and LACT...* below).
 - **Report**: what the card is set to right now, with its limits, SRS's own GPU service (`srs-burnerd`) and
   **LACT**, the program many people use for these settings. It only shows (new in 2.6).
 - **Expert pages** (new in 3.0, off until you turn them on in Options): **Power stages (VRM)** - detection only,
@@ -3678,6 +3680,34 @@ card ran at -121 mV set by LACT, which is below SRS's -110 mV floor; if a change
 card's OverDrive fan settings) and then the factory power limit; it is never undone - if part of it fails, the
 answer says what the card shows. If the service is stopped in the middle of a change, it finishes that change
 first.
+
+**Limits and LACT...** (new in 3.0)
+
+*In plain words:* SRS's GPU service has three safety settings that only an administrator may move. The button
+**Limits and LACT...** in the *Limits* box of *Try a setting* shows them, says where they come from (the service, its
+limits file, or the defaults) and lets you change them. You need the administrator password; SRS never stores it.
+
+| Limit | What it means | Default | Can be set to |
+|---|---|---|---|
+| **Undervolt floor** | The deepest voltage offset the service ever writes; a search never goes past it | -110 mV | -500 .. 0 mV (-500 mV is the hard stop) |
+| **Core clock ceiling** | The highest core clock offset the service ever writes | +1000 MHz | 0 .. +5000 MHz |
+| **Allow testing while LACT runs (Test anyway)** | Whether *Test anyway* may change a card while LACT controls it (LACT puts its own values back at its next apply) | off | on / off |
+
+*How it works:* change the values (each number has a **Default** button) and press **Next...**.
+- **Past a default** - a floor below -110 mV, a ceiling above +1000 MHz, or Test anyway switched on: SRS shows the
+  service's own strong warning for each one (the same text as `srs-burnerd --set-limit` prints), then asks you to tick
+  *I have read this and I accept the risk* and type **I ACCEPT** exactly, in capital letters. Enter in that field
+  works only when both are right; otherwise it says what is missing. Cancel is the default.
+- **Stricter, or back to the default:** a normal confirmation.
+- Then the system's own password prompt (pkexec) appears once for each changed limit. If you close it, the dialog
+  says "not changed: the administrator password was not given" and tries no further limits. The page reads the
+  limits again afterwards; the service uses them from its next request.
+- **Back to the defaults:** press **Default** for each number, untick Test anyway, then **Next...**.
+- The window never writes the limits file itself: it runs `srs-burnerd --set-limit` (when SRS itself runs as root,
+  without pkexec). Inside a Flatpak or Snap the button is greyed (there is no administrator prompt there).
+
+*In a terminal:* `pkexec /usr/lib/srs/srs-burnerd --set-limit voltage-floor=-130 --i-accept-the-risk` (also
+`sclk-ceiling=MHZ`, `allow-lact-override=1`, or `NAME=default`; see the table below).
 
 *Options* (administrator):
 

@@ -1335,6 +1335,58 @@ static int plan_limits(const gtune_status *st, const gtune_gpu *u, bp_limits *Lp
     return locked;
 }
 
+int gtune_limits_now(const gtune_status *st, int idx, bp_limits *L, char *why, size_t wn, const char **from)
+{
+    static gtune_gpu none;
+    return plan_limits(st, st && idx >= 0 && idx < st->ngpu ? &st->gpu[idx] : &none, L, why, wn, from);
+}
+
+int gtune_limit_argv(const char *pkexec, const char *program, int which, int value, int risk, char *spec, size_t sn,
+                     const char **argv, size_t max)
+{
+    size_t n = 0;
+    int dflt;
+    if (sn) spec[0] = 0;
+    if (max < 7 || sn < 40 || !program || program[0] != '/' || (pkexec && pkexec[0] != '/')) return -1;
+    if (which == BP_LIM_FLOOR) { if (value > 0 || value < BP_LOWEST_FLOOR_MV) return -1; dflt = value == BP_DEFAULT_FLOOR_MV; }
+    else if (which == BP_LIM_CEILING) { if (value < 0 || value > BP_HIGHEST_CEILING_MHZ) return -1; dflt = value == BP_DEFAULT_CEILING_MHZ; }
+    else if (which == BP_LIM_LACT) { if (value != 0 && value != 1) return -1; dflt = value == 0; }
+    else return -1;
+    if (bp_limit_loosens(which, value) && !risk) return -2;   /* the typed confirmation first: nothing is sent without it */
+    if (dflt) snprintf(spec, sn, "%s=default", bp_limit_names[which]);
+    else snprintf(spec, sn, "%s=%d", bp_limit_names[which], value);
+    if (pkexec) argv[n++] = pkexec;
+    argv[n++] = program;
+    argv[n++] = "--set-limit";
+    argv[n++] = spec;
+    if (bp_limit_loosens(which, value)) argv[n++] = "--i-accept-the-risk";
+    argv[n] = NULL;
+    return (int)n;
+}
+
+/* the last line of a text that is not blank ("" = none) */
+static void last_line(const char *t, char *b, size_t n)
+{
+    const char *e, *s;
+    if (n) b[0] = 0;
+    if (!t) return;
+    e = t + strlen(t);
+    while (e > t && isspace((unsigned char)e[-1])) e--;
+    for (s = e; s > t && s[-1] != '\n'; s--) { }
+    snprintf(b, n, "%.*s", (int)(e - s), s);
+}
+
+int gtune_limit_result(int exit, int via_pkexec, const char *out, const char *err, char *b, size_t n)
+{
+    char lo[600], le[600];
+    last_line(out, lo, sizeof lo);
+    last_line(err, le, sizeof le);
+    if (exit == 0) { snprintf(b, n, "changed: %s", lo[0] ? lo : "srs-burnerd said nothing more"); return 0; }
+    if (via_pkexec && (exit == 126 || exit == 127)) { snprintf(b, n, "not changed: the administrator password was not given"); return 1; }
+    if (exit < 0) { snprintf(b, n, "not changed: %s could not be started", via_pkexec ? "pkexec" : "srs-burnerd"); return 1; }
+    snprintf(b, n, "not changed (srs-burnerd ended with %d): %s", exit, le[0] ? le : lo[0] ? lo : "it gave no reason");
+    return 1;
+}
 
 static void plan_val(char *b, size_t n, int v, const char *unit, int sign) { val(b, n, v, unit, sign); }
 

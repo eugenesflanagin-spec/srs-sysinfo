@@ -38,15 +38,15 @@
 #include "gpu_tune_gui_dlg.h"
 #include "gpu_tune_run.h"
 #include "runenv.h"
+#include "perf_autostart.h"   /* srs_spawn_pumped (owner F1: the limit changes through pkexec) */
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 enum { R_VO, R_SCLK, R_MCLK, R_POWER, R_N };
-#define LIM_HINT "Changing a limit needs the administrator password and a strong warning: pkexec /usr/lib/srs/srs-burnerd --set-limit " \
-                 "(see the guide)."
 
 typedef struct {
     const char *key, *title, *plain, *unit;
@@ -62,6 +62,7 @@ typedef struct {
     GtkWidget *b_unlock, *b_show, *b_cancel, *b_apply, *b_start, *b_factory, *b_lact, *lact_why;
     GtkWidget *locked_lbl;     /* the locked view's text (inside a sandbox: why nothing can be changed, Unlock greyed) */
     GtkWidget *lim[7];
+    GtkWidget *b_limits;       /* (owner F1) Limits and LACT...: the administrator moves srs-burnerd's limits from the window */
     GtkWidget *sessl, *lactl;  /* 3.0 phase 5: the tuning session / reset watch / last return line; LACT's file changed (red) */
     GtkWidget *fan_lbl, *fan_why, *b_fan_curve, *b_fan_zero, *b_fan_auto;   /* 3.0: the fan */
     GtkWidget *nvl, *nvbox, *nv_lock_lbl, *b_nv_lock, *b_nv_unlock, *b_nv_curve, *fanbox;   /* 3.0: NVIDIA (untested on real cards) */
@@ -89,6 +90,8 @@ static FILE *g_tlog;          /* (tests) the script's log */
 
 static void refresh(bgui *G);
 static void on_apply(GtkButton *b, gpointer d);
+static void on_limits(GtkButton *b, gpointer d);
+static int limits_pkexec_test(void);
 static void session_keep(bgui *G);
 static gboolean hb_tick(gpointer d);
 
@@ -423,6 +426,218 @@ static void on_unlock(GtkButton *b, gpointer d)
     if (dlg_run(G, dl) == GTK_RESPONSE_OK) {
         if (gtune_agreement_set()) info(G, "Unlock GPU tuning", "The agreement could not be saved", "SRS could not write its settings file (SRSDEF.ini). GPU tuning stays locked.", NULL, 1);
     }
+    if (!G->dead) refresh(G);
+}
+
+/* ------------------------------------------------------------------ owner F1: Limits and LACT... */
+/* the administrator's limits of srs-burnerd from the window: the same srs-burnerd --set-limit NAME=VALUE (one call per changed
+   limit, an argv, never a shell) through pkexec - the administrator types the password in the system's own prompt; nothing
+   is cached and limits.conf is never written by the window. Past a default (bp_limit_loosens): the service's own strong
+   warning (bp_limit_warning, the one text) and the typed I ACCEPT (exact, Enter as in the agreement), then
+   --i-accept-the-risk; stricter or back to the default: a normal confirmation. Run as root, the window runs srs-burnerd
+   itself (same argv without pkexec). Tests: SRS_TESTING=1, a test root and SRS_TEST_PKEXEC (an absolute path) for pkexec */
+static int limits_pkexec_test(void)
+{
+    const char *t = getenv("SRS_TESTING"), *pk = getenv("SRS_TEST_PKEXEC");
+    return t && !strcmp(t, "1") && pk && pk[0] == '/' && gtd_test_hooks_ok(1);
+}
+/* the pkexec to use: NULL = none (the window runs as root); "" = none found */
+static const char *limits_pkexec(void)
+{
+    if (limits_pkexec_test()) return getenv("SRS_TEST_PKEXEC");
+    if (geteuid() == 0) return NULL;
+    if (!access("/usr/bin/pkexec", X_OK)) return "/usr/bin/pkexec";
+    if (!access("/bin/pkexec", X_OK)) return "/bin/pkexec";
+    return "";
+}
+
+typedef struct { GtkWidget *d, *ok, *tick, *entry, *hint; } limtype_t;
+static void limtype_check(GtkWidget *w, gpointer d)
+{
+    limtype_t *u = d;
+    (void)w;
+    gtk_widget_set_sensitive(u->ok, gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(u->tick)) &&
+                                    !strcmp(gtk_entry_get_text(GTK_ENTRY(u->entry)), BURNER_AGREEMENT_WORDS));
+}
+static void limtype_activate(GtkEntry *e, gpointer d)   /* Enter in the field: as in the agreement (U1) - never a cancel */
+{
+    limtype_t *u = d;
+    (void)e;
+    if (gtk_widget_is_sensitive(u->ok)) gtk_dialog_response(GTK_DIALOG(u->d), GTK_RESPONSE_OK);
+    else {
+        gtk_label_set_text(GTK_LABEL(u->hint), "Not yet: tick the box above and type " BURNER_AGREEMENT_WORDS " exactly (capital letters), "
+                                               "then press Enter or Change the limits.");
+        gtk_widget_show(u->hint);
+        if (g_tlog) { fprintf(g_tlog, "limits: Enter in the field - not yet (nothing cancelled)\n"); fflush(g_tlog); }
+    }
+}
+
+/* (dlg_run destroys the dialog when it ends: the values are kept as they change) */
+typedef struct { GtkSpinButton *spin; int dflt, *val; } limdef_t;
+static void lim_default(GtkButton *b, gpointer d) { limdef_t *x = d; (void)b; gtk_spin_button_set_value(x->spin, x->dflt); }
+static void lim_spun(GtkSpinButton *s, gpointer d) { limdef_t *x = d; *x->val = gtk_spin_button_get_value_as_int(s); }
+static void lim_ticked(GtkToggleButton *t, gpointer d) { *(int *)d = gtk_toggle_button_get_active(t) ? 1 : 0; }
+
+static GtkWidget *lim_row(GtkWidget *box, const char *title, int lo, int hi, int now, limdef_t *def, int dflt, int *val)
+{
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8), *sp = gtk_spin_button_new_with_range(lo, hi, 5), *b;
+    char t[40];
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(sp), now);
+    gtk_spin_button_set_numeric(GTK_SPIN_BUTTON(sp), TRUE);
+    gtk_box_pack_start(GTK_BOX(row), lbl(title, 0, 0), FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(row), sp, FALSE, FALSE, 0);
+    def->spin = GTK_SPIN_BUTTON(sp);
+    def->dflt = dflt;
+    def->val = val;
+    *val = now;
+    g_signal_connect(sp, "value-changed", G_CALLBACK(lim_spun), def);
+    snprintf(t, sizeof t, "_Default (%+d)", dflt);
+    b = gtk_button_new_with_mnemonic(t);
+    g_signal_connect(b, "clicked", G_CALLBACK(lim_default), def);
+    gtk_box_pack_start(GTK_BOX(row), b, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 4);
+    return sp;
+}
+
+static void on_limits(GtkButton *b, gpointer d)
+{
+    bgui *G = d;
+    GtkWidget *ok = NULL, *dl, *box, *tk;
+    bp_limits L;
+    limdef_t df, dc;
+    char why[400], t[1200], res[3000] = "";
+    const char *from = "the defaults", *pk, *prog;
+    int locked, want[BP_LIM_N], now[BP_LIM_N], changed = 0, loosen = 0, i, r, failed = 0, stop = 0;
+    GString *list;
+    (void)b;
+    if (!G->st || G->dead) return;
+    locked = gtune_limits_now(G->st, G->idx, &L, why, sizeof why, &from);
+    now[BP_LIM_FLOOR] = L.floor_mv; now[BP_LIM_CEILING] = L.ceiling_mhz; now[BP_LIM_LACT] = L.allow_lact_override ? 1 : 0;
+    dl = dlg_new(G, "Limits and LACT", "_Next...", &ok);
+    box = dlg_box(dl);
+    heading(box, "SRS's GPU service: its limits, and Test anyway while LACT runs", 0, 1);
+    if (locked) snprintf(t, sizeof t, "The limits cannot be used now: %s. Until that is put right, the service refuses every change. A limit "
+                                       "set here writes a new limits file (the others go back to their defaults).", why);
+    else snprintf(t, sizeof t, "Now (from %s): undervolt floor %d mV (%s), core clock ceiling %+d MHz (%s), Test anyway while LACT runs: %s.",
+                  from, L.floor_mv, L.floor_source, L.ceiling_mhz, L.ceiling_source, L.allow_lact_override ? "allowed" : "not allowed (default)");
+    add_text(box, t, 0);
+    snprintf(t, sizeof t, "The service never writes past these limits, and a search never goes past them. Defaults: floor %d mV, ceiling "
+                          "%+d MHz, Test anyway not allowed. Each change asks for the administrator password (the system's own prompt). "
+                          "Moving a limit past its default shows a strong warning first and asks you to type " BURNER_AGREEMENT_WORDS ".",
+             BP_DEFAULT_FLOOR_MV, BP_DEFAULT_CEILING_MHZ);
+    add_text(box, t, 0);
+    lim_row(box, "Undervolt floor (mV, the deepest voltage offset):", BP_LOWEST_FLOOR_MV, 0, L.floor_mv, &df, BP_DEFAULT_FLOOR_MV, &want[BP_LIM_FLOOR]);
+    lim_row(box, "Core clock ceiling (MHz, the highest clock offset):", 0, BP_HIGHEST_CEILING_MHZ, L.ceiling_mhz, &dc, BP_DEFAULT_CEILING_MHZ,
+            &want[BP_LIM_CEILING]);
+    tk = gtk_check_button_new_with_mnemonic("_Allow testing while LACT runs (Test anyway)");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(tk), L.allow_lact_override != 0);
+    want[BP_LIM_LACT] = L.allow_lact_override ? 1 : 0;
+    g_signal_connect(tk, "toggled", G_CALLBACK(lim_ticked), &want[BP_LIM_LACT]);
+    gtk_box_pack_start(GTK_BOX(box), tk, FALSE, FALSE, 4);
+    if (dlg_run(G, dl) != GTK_RESPONSE_OK || G->dead) { if (!G->dead) refresh(G); return; }   /* (dlg_run has destroyed it) */
+    list = g_string_new("");
+    /* a limits file that cannot be used: the floor is always sent (srs-burnerd then writes a new file; the other limits
+       go back to their defaults and are sent too when they differ from them) */
+    if (locked) { now[BP_LIM_FLOOR] = BP_DEFAULT_FLOOR_MV; now[BP_LIM_CEILING] = BP_DEFAULT_CEILING_MHZ; now[BP_LIM_LACT] = 0; changed = 1 << BP_LIM_FLOOR; }
+    for (i = 0; i < BP_LIM_N; i++) {
+        if (want[i] != now[i]) changed |= 1 << i;
+        if (!(changed & (1 << i))) continue;
+        if (bp_limit_loosens(i, want[i])) loosen = 1;
+        if (i == BP_LIM_LACT) g_string_append_printf(list, "- Test anyway while LACT runs: %s\n", want[i] ? "allowed" : "not allowed");
+        else g_string_append_printf(list, "- %s: %+d %s%s\n", i == BP_LIM_FLOOR ? "undervolt floor" : "core clock ceiling", want[i],
+                                    i == BP_LIM_FLOOR ? "mV" : "MHz", bp_limit_loosens(i, want[i]) ? " (past its default)" : "");
+    }
+    if (!changed) {
+        info(G, "Limits and LACT", "Nothing changed", "Every limit is as it was, so nothing was sent.", NULL, 0);
+        g_string_free(list, TRUE);
+        if (!G->dead) refresh(G);
+        return;
+    }
+    prog = G->st->svc.program;
+    if (loosen) {   /* past a default: the strong warning of srs-burnerd --set-limit itself, then the typed words */
+        limtype_t u;
+        GtkWidget *row;
+        dl = dlg_new(G, "Limits and LACT", "_Change the limits", &ok);
+        box = dlg_box_s(dl, 1);
+        heading(box, "You are removing a safety limit", 1, 1);
+        add_text(box, list->str, 0);
+        for (i = 0; i < BP_LIM_N; i++) if ((changed & (1 << i)) && bp_limit_loosens(i, want[i])) {
+            char w[1600];
+            GtkWidget *l;
+            bp_limit_warning(w, sizeof w, i, want[i], prog);
+            l = dlbl(w);
+            gtk_label_set_selectable(GTK_LABEL(l), TRUE);
+            gtk_widget_set_margin_top(l, 8);
+            gtk_box_pack_start(GTK_BOX(box), l, FALSE, FALSE, 0);
+        }
+        u.d = dl;
+        u.ok = ok;
+        u.tick = gtk_check_button_new_with_mnemonic("I have _read this and I accept the risk.");
+        u.entry = gtk_entry_new();
+        gtk_entry_set_width_chars(GTK_ENTRY(u.entry), 12);
+        gtk_entry_set_activates_default(GTK_ENTRY(u.entry), FALSE);   /* its own Enter: limtype_activate */
+        gtk_widget_set_margin_top(u.tick, 10);
+        gtk_box_pack_start(GTK_BOX(box), u.tick, FALSE, FALSE, 0);
+        row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        gtk_box_pack_start(GTK_BOX(row), lbl("Type " BURNER_AGREEMENT_WORDS " (in capital letters) to change the limits:", 0, 0), FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(row), u.entry, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 4);
+        u.hint = gtk_label_new("");
+        gtk_label_set_xalign(GTK_LABEL(u.hint), 0);
+        gtk_label_set_line_wrap(GTK_LABEL(u.hint), TRUE);
+        gtk_widget_set_no_show_all(u.hint, TRUE);
+        gtk_box_pack_start(GTK_BOX(box), u.hint, FALSE, FALSE, 0);
+        g_signal_connect(u.tick, "toggled", G_CALLBACK(limtype_check), &u);
+        g_signal_connect(u.entry, "changed", G_CALLBACK(limtype_check), &u);
+        g_signal_connect(u.entry, "activate", G_CALLBACK(limtype_activate), &u);
+        limtype_check(NULL, &u);
+        r = dlg_run(G, dl);
+    } else {        /* stricter, or back to the default: a normal confirmation */
+        dl = dlg_new(G, "Limits and LACT", "_Change the limits", &ok);
+        box = dlg_box(dl);
+        heading(box, "Change these limits?", 0, 1);
+        add_text(box, list->str, 0);
+        add_text(box, "None of them goes past its default. The system then asks for the administrator password.", 0);
+        r = dlg_run(G, dl);
+    }
+    g_string_free(list, TRUE);
+    if (r != GTK_RESPONSE_OK || G->dead) { if (!G->dead) refresh(G); return; }
+    pk = limits_pkexec();
+    if (pk && !*pk) {
+        info(G, "Limits and LACT", "Nothing changed", "pkexec (polkit) is not installed, so SRS cannot ask for the administrator password. In a "
+             "terminal: sudo /usr/lib/srs/srs-burnerd --set-limit NAME=VALUE", NULL, 1);
+        if (!G->dead) refresh(G);
+        return;
+    }
+    page_hold(G);   /* the password prompt takes a while: the page stays (and its heartbeat goes on) */
+    for (i = 0; i < BP_LIM_N; i++) {
+        const char *argv[8];
+        char spec[48], line[800], *so = NULL, *se = NULL;
+        int ws = -1, ex, n;
+        size_t l = strlen(res);
+        if (!(changed & (1 << i))) continue;
+        if (stop) { snprintf(res + l, sizeof res - l, "%s: not tried (the password was not given above)\n", bp_limit_names[i]); continue; }
+        n = gtune_limit_argv(pk, prog, i, want[i], 1, spec, sizeof spec, argv, 8);
+        if (n < 0) { snprintf(res + l, sizeof res - l, "%s: not sent (a value outside srs-burnerd's bounds)\n", bp_limit_names[i]); failed = 1; continue; }
+        if (g_tlog) {
+            int k;
+            fprintf(g_tlog, "limits: run");
+            for (k = 0; argv[k]; k++) fprintf(g_tlog, " %s", argv[k]);
+            fprintf(g_tlog, "\n");
+            fflush(g_tlog);
+        }
+        ex = srs_spawn_pumped((char **)argv, 0, &so, &se, &ws, NULL) ? (WIFEXITED(ws) ? WEXITSTATUS(ws) : 128) : -1;
+        if (gtune_limit_result(ex, pk != NULL, so, se, line, sizeof line)) failed = 1;
+        if (pk && (ex == 126 || ex == 127)) stop = 1;
+        snprintf(res + l, sizeof res - l, "%s: %s\n", spec, line);
+        g_free(so);
+        g_free(se);
+        if (G->dead) break;
+    }
+    if (g_tlog) { fprintf(g_tlog, "limits: result %s", res); fflush(g_tlog); }
+    if (!G->dead) info(G, "Limits and LACT", failed ? "Not every limit was changed" : "The limits were changed", res,
+                       "srs-burnerd uses new limits from its next request. To see them: sysreport-search burner status, or the Limits box.", failed);
+    page_release(G);
     if (!G->dead) refresh(G);
 }
 
@@ -1332,6 +1547,16 @@ static void refresh(bgui *G)
         gtk_widget_set_visible(G->lact_why, !lok && st->lact.running);
     }
     gtk_widget_set_sensitive(G->tune, !G->busy);
+    {   /* (owner F1) Limits and LACT...: not inside a sandbox (no pkexec there), not while a change runs, only with the service installed */
+        int lim_ok = !srs_runenv_no_root() && !G->busy && (st->svc.installed || limits_pkexec_test());
+        gtk_widget_set_sensitive(G->b_limits, lim_ok);
+        gtk_widget_set_tooltip_text(G->b_limits, lim_ok ? "Show srs-burnerd's limits and change them (administrator password; past a default: a "
+                                                          "strong warning and the typed I ACCEPT)" :
+                                    srs_runenv_no_root() ? "Not available here: this copy of SRS runs in a sandbox and cannot ask for the "
+                                                           "administrator password" :
+                                    G->busy ? "Wait until the change that runs now has ended" :
+                                              "SRS's GPU service (srs-burnerd) is not installed, so there are no limits to change");
+    }
     /* the limits box */
     if (g && gtune_is_nvidia(g)) {   /* (3.0) SRS's NVIDIA limits: new and conservative (design 4.8) */
         char x[200];
@@ -1350,7 +1575,7 @@ static void refresh(bgui *G)
         gtk_label_set_text(GTK_LABEL(G->lim[6]), "The NVIDIA limits are fixed in this version; a lower clock ceiling in the limits file "
                                                  "(srs-burnerd --set-limit sclk-ceiling=MHZ) makes the core clock limit stricter, never looser.");
     } else if (g && g->od == 1) {
-        gtk_label_set_text(GTK_LABEL(G->lim[6]), LIM_HINT);
+        gtk_label_set_text(GTK_LABEL(G->lim[6]), "");
         int floor = g->svc_floor_mv, sfl = g->svc_suggest_floor_mv, ceil = g->svc_ceiling_mhz, cap = g->svc_suggest_cap_mhz;
         char x[200];
         snprintf(x, sizeof x, floor != GTN_NONE ? "Lowest voltage offset (floor): %+d mV" : "Lowest voltage offset (floor): kept by the GPU service", floor);
@@ -1836,6 +2061,7 @@ static void tdump_page(bgui *G)
     if (gtk_widget_get_visible(G->sessl)) fprintf(g_tlog, "  session-line: %s\n", gtk_label_get_text(GTK_LABEL(G->sessl)));
     if (gtk_widget_get_visible(G->lactl)) fprintf(g_tlog, "  lact-changed: %s\n", gtk_label_get_text(GTK_LABEL(G->lactl)));
     for (i = 0; i < 6; i++) fprintf(g_tlog, "  limit: %s\n", gtk_label_get_text(GTK_LABEL(G->lim[i])));
+    fprintf(g_tlog, "  limits-button: %d\n", gtk_widget_get_sensitive(G->b_limits));
     if (gtk_widget_get_visible(G->nvl)) fprintf(g_tlog, "  nvidia-line: %s\n", gtk_label_get_text(GTK_LABEL(G->nvl)));
     if (gtk_widget_get_visible(G->nvbox))
         fprintf(g_tlog, "  nvidia: %s\n  nvidia-buttons: lock=%d unlock=%d curve=%d\n", gtk_label_get_text(GTK_LABEL(G->nv_lock_lbl)),
@@ -1901,6 +2127,7 @@ static gboolean script_tick(gpointer d)
     g_twait_profile = 0;
     if (!(l = g_tscript[g_tline])) { fprintf(g_tlog, "script: end\n"); fflush(g_tlog); exit(0); }
     if (!strncmp(l, "wait-file ", 10) && access(l + 10, F_OK)) return G_SOURCE_CONTINUE;   /* the test made a change of its own yet? */
+    if (!strcmp(l, "wait-dialog") && !g_dlg) return G_SOURCE_CONTINUE;   /* (owner F1) until a dialog is open (after a pkexec run) */
     {   /* 3.0 RTM final fixes (F2 L4 / L52): a screenshot of a window that has no size yet (1 x 1) waits for it, up to about
            6 s (20 ticks), instead of saying "nothing to draw" - a "shot" right after the first "dump" came too early once */
         static int shot_waits, settled;
@@ -1920,6 +2147,7 @@ static gboolean script_tick(gpointer d)
     else if (!strcmp(cmd, "dialog")) tdump_dialog();
     else if (!strcmp(cmd, "refresh")) refresh(G);
     else if (!strcmp(cmd, "wait-file")) fprintf(g_tlog, "wait-file: there\n");
+    else if (!strcmp(cmd, "wait-dialog")) fprintf(g_tlog, "wait-dialog: %s\n", gtk_window_get_title(GTK_WINDOW(g_dlg)));
     else if (!strcmp(cmd, "tool-refresh")) gtune_tool_refresh(G->page);   /* (M13) as the window's Refresh and an ended search ask */
     else if (!strcmp(cmd, "report")) {   /* the tab's report beside this page (gui_gtk.c draws it): its badge line */
         GtkWidget *st = gtk_widget_get_parent(G->page), *rp = st && GTK_IS_STACK(st) ? gtk_stack_get_child_by_name(GTK_STACK(st), "report") : NULL;
@@ -1939,7 +2167,7 @@ static gboolean script_tick(gpointer d)
         int i;
         for (i = 0; i < R_N; i++) if (!strcmp(a1, names[i])) gtk_spin_button_set_value(GTK_SPIN_BUTTON(G->row[i].spin), atof(a2));
     } else if (!strcmp(cmd, "click")) {
-        GtkWidget *b = !strcmp(a1, "unlock") ? G->b_unlock : !strcmp(a1, "show") ? G->b_show : !strcmp(a1, "cancel") ? G->b_cancel :
+        GtkWidget *b = !strcmp(a1, "unlock") ? G->b_unlock : !strcmp(a1, "limits") ? G->b_limits : !strcmp(a1, "show") ? G->b_show : !strcmp(a1, "cancel") ? G->b_cancel :
                        !strcmp(a1, "apply") ? G->b_apply : !strcmp(a1, "start") ? G->b_start : !strcmp(a1, "factory") ? G->b_factory :
                        !strcmp(a1, "lact") ? G->b_lact : !strcmp(a1, "fix-voltage") ? G->row[R_VO].fix :
                        !strcmp(a1, "include-voltage") ? G->row[R_VO].inc : !strcmp(a1, "include-clock") ? G->row[R_SCLK].inc :
@@ -2206,11 +2434,18 @@ GtkWidget *gtune_tool_new(void (*changed)(int modified, gpointer data), gpointer
         gtk_label_set_max_width_chars(GTK_LABEL(G->lim[i]), 30);
         gtk_box_pack_start(GTK_BOX(grid), G->lim[i], FALSE, FALSE, 0);
     }
-    G->lim[6] = lbl(LIM_HINT, 0, 1);
+    G->lim[6] = lbl("", 0, 1);
     cls(G->lim[6], "dim-label", 1);
     gtk_label_set_width_chars(GTK_LABEL(G->lim[6]), 30);
     gtk_label_set_max_width_chars(GTK_LABEL(G->lim[6]), 30);
     gtk_box_pack_start(GTK_BOX(grid), G->lim[6], FALSE, FALSE, 6);
+    /* (owner F1: "the gui needs to make it easier to override lact") the limits and Test anyway, moved from here with the
+       administrator password - the same srs-burnerd --set-limit, its strong warning and the typed I ACCEPT */
+    G->b_limits = btn("Limits and LACT...", "!burner-limits", "Show srs-burnerd's limits and change them: the undervolt floor, the core clock "
+                      "ceiling and whether \"Test anyway\" may be used while LACT runs. Needs the administrator password; moving a limit "
+                      "past its default shows a strong warning and asks you to type I ACCEPT first.", G_CALLBACK(on_limits), G);
+    gtk_widget_set_halign(G->b_limits, GTK_ALIGN_START);
+    gtk_box_pack_start(GTK_BOX(grid), G->b_limits, FALSE, FALSE, 0);
     gtk_container_add(GTK_CONTAINER(fr), grid);
     gtk_box_pack_start(GTK_BOX(h), fr, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(G->tune), h, FALSE, FALSE, 0);

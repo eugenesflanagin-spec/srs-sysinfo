@@ -1385,27 +1385,13 @@ static int do_set_limit(const char *spec, int risk)
     if (is_floor) floor_mv = dflt ? BP_DEFAULT_FLOOR_MV : (int)v;
     else if (is_lact) allow = dflt ? 0 : (int)v;
     else ceil_mhz = dflt ? BP_DEFAULT_CEILING_MHZ : (int)v;
-    loosen = is_floor ? floor_mv < BP_DEFAULT_FLOOR_MV : is_lact ? allow == 1 : ceil_mhz > BP_DEFAULT_CEILING_MHZ;
+    loosen = bp_limit_loosens(is_floor ? BP_LIM_FLOOR : is_lact ? BP_LIM_LACT : BP_LIM_CEILING, is_floor ? floor_mv : is_lact ? allow : ceil_mhz);
     if (loosen) {
-        if (is_lact)
-            printf("ALLOW \"TEST ANYWAY\" WHILE LACT RUNS?  (default: not allowed)\n"
-                   "With this, a request that says \"override_lact\": true may change a card while LACT controls it. LACT puts its\n"
-                   "own values back at its next apply; until then the card runs values LACT does not know about, and the two\n"
-                   "programs can fight over the card. The screen can freeze, the PC can restart, unsaved work can be lost.\n");
-        else if (is_floor)
-            printf("MOVE THE UNDERVOLT FLOOR TO %d mV?  (default %d mV)\n"
-                   "You are removing a safety limit. With too little voltage the card becomes unstable: the screen can freeze,\n"
-                   "programs and games can crash, the PC can restart, unsaved work can be lost and results can be silently\n"
-                   "wrong. A card that clocks higher at the same power limit runs its power stages and cables just as hard.\n",
-                   floor_mv, BP_DEFAULT_FLOOR_MV);
-        else
-            printf("MOVE THE CORE CLOCK CEILING TO %+d MHz?  (default %+d MHz)\n"
-                   "You are removing a safety limit. Clock offsets this high freeze and reset cards; the PC can restart and\n"
-                   "unsaved work can be lost. A higher clock draws more power and makes more heat.\n",
-                   ceil_mhz, BP_DEFAULT_CEILING_MHZ);
-        printf("Values beyond what the card is rated for can damage it. Warranty: running the card outside its factory\n"
-               "settings may not be covered. This is your decision and your responsibility.\n"
-               "To undo: pkexec %s --set-limit %s=default\n", BD_PROGRAM, nm);
+        /* (3.0: the warning is burner_plan.c's bp_limit_warning, the one text the window's Limits and LACT... dialog shows) */
+        char warn[1600];
+        bp_limit_warning(warn, sizeof warn, is_floor ? BP_LIM_FLOOR : is_lact ? BP_LIM_LACT : BP_LIM_CEILING,
+                         is_floor ? floor_mv : is_lact ? allow : ceil_mhz, BD_PROGRAM);
+        fputs(warn, stdout);
         if (!risk) {
             fprintf(stderr, "srs-burnerd: not changed. To confirm, run it again with --i-accept-the-risk\n");
             return 1;

@@ -75,6 +75,43 @@ int main(int argc, char **argv)
         if ((o = fopen(p, "w"))) { fputs("suspended\n", o); fclose(o); }
         CHECK(gtune_fan_read(&st, 0, &f) == 0 && f.asleep == 1 && f.curve_state == 0, "L42: the snapshot says awake, the card is asleep now: its fan files are not read (not woken)");
     }
+    {   /* owner F1, Limits and LACT...: the argv of each limit change (never a shell) and what a call did, in plain words */
+        const char *av[8];
+        char spec[48], res[400];
+        const char *pk = "/usr/bin/pkexec", *bd = "/usr/lib/srs/srs-burnerd";
+        int n;
+        n = gtune_limit_argv(pk, bd, BP_LIM_FLOOR, -130, 1, spec, sizeof spec, av, 8);
+        CHECK(n == 5 && !strcmp(av[0], pk) && !strcmp(av[1], bd) && !strcmp(av[2], "--set-limit") && !strcmp(av[3], "voltage-floor=-130") &&
+              !strcmp(av[4], "--i-accept-the-risk") && !av[5], "F1: floor -130 mV (past -110), typed words given: pkexec srs-burnerd --set-limit voltage-floor=-130 --i-accept-the-risk");
+        CHECK(gtune_limit_argv(pk, bd, BP_LIM_FLOOR, -130, 0, spec, sizeof spec, av, 8) == -2, "F1: ... without the typed words: nothing to send (-2)");
+        CHECK(gtune_limit_argv(pk, bd, BP_LIM_CEILING, 1200, 0, spec, sizeof spec, av, 8) == -2, "F1: ceiling +1200 MHz without the typed words: nothing to send");
+        CHECK(gtune_limit_argv(pk, bd, BP_LIM_LACT, 1, 0, spec, sizeof spec, av, 8) == -2, "F1: Test anyway allowed without the typed words: nothing to send");
+        n = gtune_limit_argv(pk, bd, BP_LIM_LACT, 1, 1, spec, sizeof spec, av, 8);
+        CHECK(n == 5 && !strcmp(av[3], "allow-lact-override=1") && !strcmp(av[4], "--i-accept-the-risk"), "F1: Test anyway allowed, typed: allow-lact-override=1 --i-accept-the-risk");
+        n = gtune_limit_argv(pk, bd, BP_LIM_CEILING, 800, 0, spec, sizeof spec, av, 8);
+        CHECK(n == 4 && !strcmp(av[3], "sclk-ceiling=800") && !av[4], "F1: ceiling +800 MHz (stricter): no typed words needed, no --i-accept-the-risk");
+        n = gtune_limit_argv(pk, bd, BP_LIM_CEILING, 800, 1, spec, sizeof spec, av, 8);
+        CHECK(n == 4 && !av[4], "F1: ... a stricter value never gets --i-accept-the-risk, even with the words");
+        n = gtune_limit_argv(pk, bd, BP_LIM_FLOOR, -110, 0, spec, sizeof spec, av, 8);
+        CHECK(n == 4 && !strcmp(av[3], "voltage-floor=default"), "F1: the default floor (-110 mV) is sent as voltage-floor=default");
+        n = gtune_limit_argv(pk, bd, BP_LIM_LACT, 0, 0, spec, sizeof spec, av, 8);
+        CHECK(n == 4 && !strcmp(av[3], "allow-lact-override=default"), "F1: Test anyway off is allow-lact-override=default");
+        n = gtune_limit_argv(NULL, bd, BP_LIM_FLOOR, -80, 0, spec, sizeof spec, av, 8);
+        CHECK(n == 3 && !strcmp(av[0], bd) && !strcmp(av[2], "voltage-floor=-80"), "F1: the window runs as root: srs-burnerd itself, the same words without pkexec");
+        CHECK(gtune_limit_argv(pk, bd, BP_LIM_FLOOR, -501, 1, spec, sizeof spec, av, 8) == -1 && gtune_limit_argv(pk, bd, BP_LIM_FLOOR, 5, 1, spec, sizeof spec, av, 8) == -1 &&
+              gtune_limit_argv(pk, bd, BP_LIM_CEILING, 5001, 1, spec, sizeof spec, av, 8) == -1 && gtune_limit_argv(pk, bd, BP_LIM_LACT, 2, 1, spec, sizeof spec, av, 8) == -1,
+              "F1: values outside srs-burnerd's bounds (-501 / +5 mV, 5001 MHz, override 2): refused");
+        CHECK(gtune_limit_argv(pk, "srs-burnerd", BP_LIM_FLOOR, -80, 0, spec, sizeof spec, av, 8) == -1 && gtune_limit_argv("pkexec", bd, BP_LIM_FLOOR, -80, 0, spec, sizeof spec, av, 8) == -1,
+              "F1: a program or pkexec that is not an absolute path: refused");
+        CHECK(gtune_limit_result(127, 1, "", "Error executing command as another user: Not authorized", res, sizeof res) == 1 &&
+              !strcmp(res, "not changed: the administrator password was not given"), "F1: pkexec 127 (prompt dismissed): \"not changed: the administrator password was not given\"");
+        CHECK(gtune_limit_result(126, 1, "", "", res, sizeof res) == 1 && !strcmp(res, "not changed: the administrator password was not given"), "F1: pkexec 126: the same");
+        CHECK(gtune_limit_result(127, 0, "", "x", res, sizeof res) == 1 && strstr(res, "srs-burnerd ended with 127"), "F1: 127 without pkexec (as root) is srs-burnerd's own exit");
+        CHECK(gtune_limit_result(0, 1, "MOVE THE UNDERVOLT FLOOR...\nsrs-burnerd's limits: voltage-floor -130 mV.\n", "", res, sizeof res) == 0 &&
+              !strcmp(res, "changed: srs-burnerd's limits: voltage-floor -130 mV."), "F1: success: srs-burnerd's own last line");
+        CHECK(gtune_limit_result(1, 1, "", "srs-burnerd: not changed. To confirm, run it again with --i-accept-the-risk\n", res, sizeof res) == 1 &&
+              strstr(res, "not changed (srs-burnerd ended with 1): srs-burnerd: not changed."), "F1: a refusal: srs-burnerd's words");
+    }
     printf(fails ? "gui_hooks_unit: %d FAILED\n" : "gui_hooks_unit: all passed\n", fails);
     return fails != 0;
 }

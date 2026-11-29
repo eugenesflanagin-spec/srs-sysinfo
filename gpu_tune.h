@@ -238,6 +238,20 @@ int  gtune_plan_check(const gtune_status *st, int idx, const bp_want *w, char *c
    factory, no clock offset above the suggested cap. A card that is asleep cannot be tested (its ranges are not read).
    0 = every value passed; 1 = refused (code, msg); 2 = the card is not there */
 int  gtune_export_check(const gtune_status *st, int idx, const bp_want *w, char *code, size_t cn, char *msg, size_t mn);
+/* (owner F1, "Limits and LACT...") the limits a change of card idx is checked with now, and where they came from (*from:
+   "SRS's GPU service", its limits file, or the defaults). 1 = no usable limits (why): every change is refused */
+int  gtune_limits_now(const gtune_status *st, int idx, bp_limits *L, char *why, size_t wn, const char **from);
+/* one limit change as srs-burnerd --set-limit takes it, as an argv (never a shell): [pkexec] program --set-limit NAME=VALUE
+   [--i-accept-the-risk] (pkexec NULL: the window runs as root, the program itself). which: BP_LIM_*; the value is
+   formatted here as a whole number (its default as NAME=default). A value past the limit's default (bp_limit_loosens)
+   needs risk = 1 (the typed confirmation was given) and gets --i-accept-the-risk; a stricter one never gets it.
+   argv needs 7 places; spec holds NAME=VALUE (40 bytes). Returns the number of words, -1 = a value outside srs-burnerd's
+   bounds or a program that is not an absolute path, -2 = loosening without the typed confirmation: nothing to send */
+int  gtune_limit_argv(const char *pkexec, const char *program, int which, int value, int risk, char *spec, size_t sn,
+                      const char **argv, size_t max);
+/* what one such call did, in plain words: exit is its exit status (WEXITSTATUS; -1 = it could not be started), via_pkexec
+   = it ran through pkexec (126 / 127 are then pkexec's: the password was not given), out / err its output. 0 = changed */
+int  gtune_limit_result(int exit, int via_pkexec, const char *out, const char *err, char *b, size_t n);
 /* LACT's settings file, read again now (read only): has it a profile named name? key: LACT's own spelling of the
    "gpus:" key want (bpf_lact_key of the profile: ids and PCI address; "" = it has none); *other (may be NULL): it has a
    key of another card at the same address (RTM review L74). 0 = no (also: no LACT file); 1 = yes; -1 = SRS cannot tell

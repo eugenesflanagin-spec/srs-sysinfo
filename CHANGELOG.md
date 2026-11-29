@@ -1557,6 +1557,16 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     ticked and I ACCEPT is typed exactly; otherwise it says "Not yet: tick the box above and type I ACCEPT exactly
     (capital letters), then press Enter or Unlock GPU tuning." and never cancels. The dialog says "Type I ACCEPT (in
     capital letters) to unlock:". The words must still match exactly; Cancel stays the default button.
+  - **New: Limits and LACT...** (the owner: "the gui needs to make it easier to override lact"). The Limits box of Try a
+    setting has a button in place of the hint: it shows srs-burnerd's undervolt floor, core clock ceiling and whether
+    Test anyway may be used while LACT runs, with where they come from, and changes them (each number with a Default
+    button). A limit past its default (a floor below -110 mV, a ceiling above +1000 MHz, Test anyway allowed) shows
+    srs-burnerd's own strong warning - one text now, shared by `--set-limit` and the window - and needs the tick and
+    I ACCEPT typed exactly (Enter as in the agreement); a stricter limit or the default needs a normal confirmation.
+    It then runs `pkexec /usr/lib/srs/srs-burnerd --set-limit NAME=VALUE [--i-accept-the-risk]` once per changed limit
+    (an argument list, no shell; srs-burnerd itself when the window runs as root), shows srs-burnerd's answer in plain
+    words ("not changed: the administrator password was not given" when the prompt is closed) and reads the page
+    again. The window never writes the limits file and keeps no password. Greyed inside a Flatpak or Snap.
 
 ### Known limits and what was not tested
 

@@ -578,6 +578,69 @@ EOF
     grep -q "^GPU Tuning Agreement=1, 20" "$XDG_CONFIG_HOME/srs/SRSDEF.ini" && ok "U1: ... and the agreement is stored" || bad "U1: agreement not stored after Enter"
     nothing_sent "the U1 unlock run"
 
+    # owner F1 ("the gui needs to make it easier to override lact"): Limits and LACT... runs srs-burnerd --set-limit through
+    # pkexec - here a logging stand-in (tests/fake-pkexec.sh) that runs nothing
+    agree_file
+    PKL=$TMP/pkexec.log; : >| "$PKL"
+    printf '%s\n' dump "click limits" dialog "dialog-spin 0 -130" "dialog-press Next" dialog "dialog-tick 0" "dialog-type 0 i accept" \
+        "dialog-focus 0" "key Return" dialog "dialog-press Cancel" dump quit >"$TMP/script-lim1"
+    SRS_TEST_PKEXEC=$HERE/fake-pkexec.sh FAKE_PKEXEC_LOG=$PKL gui lim1
+    L=$TMP/gui-lim1.log
+    sect "$L" 1 >"$TMP/m1"
+    has "$TMP/m1" "limits-button: 1" "F1: the Limits box has Limits and LACT... (with the test's pkexec)"
+    ! grep -q "Changing a limit needs the administrator password" "$TMP/m1" && ok "F1: ... in place of the old hint" || bad "F1: the old hint is still shown"
+    sect "$L" 3 >"$TMP/m3"
+    has "$TMP/m3" "dialog: Limits and LACT" "F1: Limits and LACT... opens its dialog"
+    has "$TMP/m3" "default: _Cancel" "F1: ... Cancel is the default"
+    has "$TMP/m3" "text: Now (from " "F1: ... it shows the limits now and where they came from"
+    has "$TMP/m3" "tick: _Allow testing while LACT runs (Test anyway)" "F1: ... with the LACT override as a tick box"
+    sect "$L" 6 >"$TMP/m6"
+    has "$TMP/m6" "You are removing a safety limit" "F1: floor -130 mV (past the default): the strong warning"
+    has "$TMP/m6" "MOVE THE UNDERVOLT FLOOR TO -130 mV?  (default -110 mV)" "F1: ... in srs-burnerd's own words (one text, bp_limit_warning)"
+    has "$TMP/m6" "button: _Change the limits (greyed)" "F1: ... Change the limits is greyed until the words are typed"
+    has "$TMP/m6" "default: _Cancel" "F1: ... and Cancel is the default"
+    grep -q "^limits: Enter in the field - not yet (nothing cancelled)" "$L" && ok "F1: Enter with lower-case words: not yet, nothing cancelled" || bad "F1: Enter: $(grep '^limits:' "$L")"
+    sect "$L" 11 >"$TMP/m11"
+    has "$TMP/m11" "Not yet: tick the box above and type I ACCEPT exactly (capital letters), then press Enter or Change the limits." "F1: ... and says what is missing"
+    [ ! -s "$PKL" ] && ! grep -q "^limits: run" "$L" && ok "F1: loosening without the typed words (then Cancel): pkexec was never called" || bad "F1: pkexec was called: $(cat "$PKL")"
+
+    printf '%s\n' "click limits" "dialog-spin 0 -130" "dialog-tick 0" "dialog-press Next" "dialog-tick 0" "dialog-type 0 I ACCEPT" \
+        "dialog-press Change the limits" wait-dialog dialog "dialog-press Close" dump quit >"$TMP/script-lim2"
+    : >| "$PKL"
+    SRS_TEST_PKEXEC=$HERE/fake-pkexec.sh FAKE_PKEXEC_LOG=$PKL gui lim2
+    L=$TMP/gui-lim2.log
+    [ "$(cat "$PKL")" = "/usr/lib/srs/srs-burnerd --set-limit voltage-floor=-130 --i-accept-the-risk
+/usr/lib/srs/srs-burnerd --set-limit allow-lact-override=1 --i-accept-the-risk" ] &&
+        ok "F1: floor -130 mV and Test anyway, I ACCEPT typed: two calls, pkexec srs-burnerd --set-limit NAME=VALUE --i-accept-the-risk each" || bad "F1: pkexec calls: $(cat "$PKL")"
+    sect "$L" 9 >"$TMP/n9"
+    has "$TMP/n9" "The limits were changed" "F1: ... the result says so"
+    has "$TMP/n9" "voltage-floor=-130: changed: srs-burnerd's limits (fake pkexec): voltage-floor=-130" "F1: ... with srs-burnerd's own line for each"
+
+    printf '%s\n' "click limits" "dialog-spin 1 800" "dialog-press Next" dialog "dialog-press Change the limits" wait-dialog dialog "dialog-press Close" quit >"$TMP/script-lim3"
+    : >| "$PKL"
+    SRS_TEST_PKEXEC=$HERE/fake-pkexec.sh FAKE_PKEXEC_LOG=$PKL FAKE_PKEXEC_EXIT=127 gui lim3
+    L=$TMP/gui-lim3.log
+    sect "$L" 4 >"$TMP/o4"
+    has "$TMP/o4" "Change these limits?" "F1: a stricter ceiling (+800 MHz): a normal confirmation"
+    ! grep -q "tick: I have _read this" "$TMP/o4" && ok "F1: ... no typed words for a stricter limit" || bad "F1: a stricter limit asked for the typed words"
+    [ "$(cat "$PKL")" = "/usr/lib/srs/srs-burnerd --set-limit sclk-ceiling=800" ] && ok "F1: ... one call, without --i-accept-the-risk" || bad "F1: pkexec calls: $(cat "$PKL")"
+    sect "$L" 7 >"$TMP/o7"
+    has "$TMP/o7" "sclk-ceiling=800: not changed: the administrator password was not given" "F1: pkexec cancelled (127): not changed: the administrator password was not given"
+
+    printf '%s\n' "click limits" "dialog-spin 0 -130" "dialog-press Default" "dialog-press Next" wait-dialog dialog "dialog-press Close" quit >"$TMP/script-lim4"
+    : >| "$PKL"
+    SRS_TEST_PKEXEC=$HERE/fake-pkexec.sh FAKE_PKEXEC_LOG=$PKL gui lim4
+    L=$TMP/gui-lim4.log
+    sect "$L" 6 >"$TMP/p6"
+    has "$TMP/p6" "Nothing changed" "F1: Default puts the floor back to -110 mV: nothing changed, nothing sent"
+    [ ! -s "$PKL" ] && ok "F1: ... pkexec was not called" || bad "F1: pkexec calls: $(cat "$PKL")"
+
+    printf '%s\n' dump quit >"$TMP/script-lim5"
+    gui lim5
+    has "$TMP/gui-lim5.log" "limits-button: 0" "F1: without srs-burnerd installed (and no test pkexec): Limits and LACT... is greyed"
+    defaults_cancel "$TMP/gui-lim1.log" "F1 lim1"; defaults_cancel "$TMP/gui-lim2.log" "F1 lim2"; defaults_cancel "$TMP/gui-lim3.log" "F1 lim3"
+    nothing_sent "the F1 Limits and LACT runs"
+
     agree_file
     cat >"$TMP/script-try" <<EOF
 dump

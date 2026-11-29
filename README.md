@@ -495,7 +495,10 @@ write may also send the staged values). It writes in a fixed
 order (every OverDrive value staged and committed; the driver's answer to the commit counts), reads every value
 back and puts the earlier values back if the card did not take a change (never a value outside its limits). While
 LACT runs it changes nothing, unless an administrator allowed "test anyway" (`--set-limit allow-lact-override=1`). The limits change only with `pkexec /usr/lib/srs/srs-burnerd --set-limit ...` (a strong
-warning and `--i-accept-the-risk` to move one past its default). Only the users set up this way may ask it (with
+warning and `--i-accept-the-risk` to move one past its default) - also from the window: **Limits and LACT...** in the
+Limits box of Try a setting (3.0) shows the floor, the ceiling and the LACT override with where they come from, and
+runs that same command through pkexec (the administrator password each time; past a default the same strong warning
+and the typed I ACCEPT first; the window never writes the limits file itself). Only the users set up this way may ask it (with
 nobody set up, nobody gets in, not even root). Without the service the SRS Burner tab reads the card by itself,
 as before. Details: `man 8 srs-burnerd` and the User Guide's SRS Burner chapter. **Tested only on made-up cards**
 (a stand-in for the amdgpu driver that records every write) and against Tux Burner's service on the same requests;

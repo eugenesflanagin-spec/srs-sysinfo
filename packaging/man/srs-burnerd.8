@@ -1014,6 +1014,14 @@ without it nothing is changed. The running service uses the new limits from its 
 With
 .BR \-\-set\-limit :
 confirm a limit past its default. SRS's window asks for the typed confirmation first.
+(3.0) SRS's window has the button Limits and LACT... on its Try a setting page: it shows the limits and where they
+come from, shows this program's own warning text for a limit past its default, asks for the typed I ACCEPT, and
+then runs
+.B pkexec /usr/lib/srs/srs-burnerd \-\-set\-limit
+.IB NAME = VALUE
+.RB [ \-\-i\-accept\-the\-risk ]
+once per changed limit (an argument list, no shell; without pkexec when the window itself runs as root). It never
+writes the limits file itself and keeps no password.
 .TP
 .B \-\-agreement
 Print the GPU tuning agreement.

@@ -26,6 +26,42 @@ void bp_limits_default(bp_limits *L)
     snprintf(L->ceiling_source, sizeof L->ceiling_source, "default");
 }
 
+const char *const bp_limit_names[BP_LIM_N] = { "voltage-floor", "sclk-ceiling", "allow-lact-override" };
+
+int bp_limit_loosens(int which, int value)
+{
+    return which == BP_LIM_FLOOR ? value < BP_DEFAULT_FLOOR_MV : which == BP_LIM_CEILING ? value > BP_DEFAULT_CEILING_MHZ :
+           which == BP_LIM_LACT ? value == 1 : 0;
+}
+
+/* (3.0: moved here from srs_burnerd.c's --set-limit, the words unchanged, so the window shows the same text) */
+void bp_limit_warning(char *b, size_t n, int which, int value, const char *program)
+{
+    size_t l;
+    if (!n) return;
+    b[0] = 0;
+    if (which == BP_LIM_LACT)
+        l = (size_t)snprintf(b, n, "ALLOW \"TEST ANYWAY\" WHILE LACT RUNS?  (default: not allowed)\n"
+                   "With this, a request that says \"override_lact\": true may change a card while LACT controls it. LACT puts its\n"
+                   "own values back at its next apply; until then the card runs values LACT does not know about, and the two\n"
+                   "programs can fight over the card. The screen can freeze, the PC can restart, unsaved work can be lost.\n");
+    else if (which == BP_LIM_FLOOR)
+        l = (size_t)snprintf(b, n, "MOVE THE UNDERVOLT FLOOR TO %d mV?  (default %d mV)\n"
+                   "You are removing a safety limit. With too little voltage the card becomes unstable: the screen can freeze,\n"
+                   "programs and games can crash, the PC can restart, unsaved work can be lost and results can be silently\n"
+                   "wrong. A card that clocks higher at the same power limit runs its power stages and cables just as hard.\n",
+                   value, BP_DEFAULT_FLOOR_MV);
+    else
+        l = (size_t)snprintf(b, n, "MOVE THE CORE CLOCK CEILING TO %+d MHz?  (default %+d MHz)\n"
+                   "You are removing a safety limit. Clock offsets this high freeze and reset cards; the PC can restart and\n"
+                   "unsaved work can be lost. A higher clock draws more power and makes more heat.\n",
+                   value, BP_DEFAULT_CEILING_MHZ);
+    if (l < n)
+        snprintf(b + l, n - l, "Values beyond what the card is rated for can damage it. Warranty: running the card outside its factory\n"
+                 "settings may not be covered. This is your decision and your responsibility.\n"
+                 "To undo: pkexec %s --set-limit %s=default\n", program, bp_limit_names[which >= 0 && which < BP_LIM_N ? which : 0]);
+}
+
 /* one whole number (an optional sign, digits, nothing else but blanks around it) */
 static int whole(const char *s, long *v)
 {
