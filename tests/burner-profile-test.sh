@@ -627,6 +627,13 @@ S startup on "uv again" --yes >/dev/null 2>&1
 grep -q "^applied_boot = 0123abcd-0000-4000-8000-0000000000$nb$" "$STATE/boot-profile" && ok "  ... cleared, the service restarted in that boot, chosen again: the guard still knows the apply" || { bad "L78 after a restart"; cat "$STATE/boot-profile"; }
 sleep 0.5; reset_ev "$PCI"
 waitstate off && ok "  ... and a GPU reset then turns it off (the owner's call 2026-11-28: kept across a restart of the service)" || { bad "L78: reset after a restart"; cat "$STATE/boot-profile"; }
+# the boot id (a UUID) of the applied-card note stays in the root-only state folder: never in the service's log, the
+# status answer, burner status or burner startup status (the owner's rule; RTM review L77 / L87 / L78)
+S startup status >"$TMP/l78s" 2>&1; S status >"$TMP/l78t" 2>&1; S status --json >"$TMP/l78j" 2>&1; S events --json >"$TMP/l78e" 2>&1
+python3 -I "$HERE/burnerd-client.py" ask "$SOCK" '{"method":"status"}' >"$TMP/l78a.json" 2>&1
+[ -s "$TMP/burnerd.log" ] && [ -s "$TMP/l78s" ] && [ -s "$TMP/l78t" ] && [ -s "$TMP/l78j" ] && grep -q '"ok":true' "$TMP/l78a.json" && grep -q "0123abcd-0000-4000-8000" "$STATE/applied-card" \
+    && ! grep -q "0123abcd-0000-4000-8000" "$TMP/burnerd.log" "$TMP/l78s" "$TMP/l78t" "$TMP/l78j" "$TMP/l78e" "$TMP/l78a.json" \
+    && ok "  ... no boot id in the service's log, the status answer, burner status (text and JSON), burner events or startup status" || { bad "L78: a boot id is shown"; grep -l "0123abcd-0000-4000-8000" "$TMP/burnerd.log" "$TMP/l78s" "$TMP/l78t" "$TMP/l78j" "$TMP/l78a.json"; }
 sleep 0.5
 S startup on "uv again" </dev/null >"$TMP/g4" 2>&1
 has "$TMP/g4" "TURNED the start-up profile \"uv again\" OFF: the kernel reported a reset" "turning it on again shows first why the service turned it off"
