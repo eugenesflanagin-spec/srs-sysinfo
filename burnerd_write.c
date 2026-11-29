@@ -1177,7 +1177,9 @@ out:
  * gpu_apply_fan_curve, gpu_apply_zero_rpm, gpu_reset_fan: the OverDrive fan files of an AMD card (burner_fan.h), with
  * every gate of the other changes (pre_write: agreement, limits, session, quiet wait, no other GPU service, the card by
  * address and ids) and, for the fan only and with NO override: never while LACT runs or is set to start (LACT owns the
- * fan then), never while CoolerControl runs or is set to start. A fan commit ("c" or "r" in a fan file) sends the
+ * fan then), never while CoolerControl runs or is set to start AND its settings control a graphics card's fan or cannot be
+ * read (bc_coolercontrol_fan reads them; owner F6 - a CoolerControl that only reads the card's temperature does not
+ * block the fan). A fan commit ("c" or "r" in a fan file) sends the
  * driver's WHOLE OverDrive table, so the table's other values must be inside SRS's limits (bp_carried; else
  * foreign-value) before the first write and right before every commit, and the fan files SRS does not write must not
  * change meanwhile. Only three files are ever opened for writing: fan_curve, fan_zero_rpm_enable and
