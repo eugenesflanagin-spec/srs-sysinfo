@@ -376,7 +376,7 @@ This group holds the items that SIV64X (System Information Viewer, by Ray Hinchl
 - `/etc/environment` - a second block with the system-wide settings from that file (comment lines skipped), in the same three columns.
 - Footer: "N process variables; values of names matching ... are masked".
 
-**Healthy / typical values.** You should see `HOME=/home/user`, `LANG=en_US.UTF-8`, `PATH=/usr/local/bin:/usr/bin...`, `XDG_CURRENT_DESKTOP=KDE`, `XDG_SESSION_TYPE=wayland`. The author's PC also has tuning variables such as `AMD_VULKAN_ICD=RADV` and `CC=aocc-clang`.
+**Healthy / typical values.** You should see `HOME=/home/alex` (your own login name), `LANG=en_US.UTF-8`, `PATH=/usr/local/bin:/usr/bin...`, `XDG_CURRENT_DESKTOP=KDE`, `XDG_SESSION_TYPE=wayland`. The author's PC also has tuning variables such as `AMD_VULKAN_ICD=RADV` and `CC=aocc-clang`.
 
 **Unusual values and what they suggest.** `PATH` missing `/usr/bin`: many commands will "not be found". A very long `PATH` with repeated folders: a shell start-up file adds the same folder every time it runs. `LD_PRELOAD` or `LD_LIBRARY_PATH` set globally: see [Known DLLs](#known-dlls). If SRS was started from a menu, it shows the desktop session's variables. Started from a terminal, it shows that shell's variables.
 
@@ -466,7 +466,7 @@ This group holds the items that SIV64X (System Information Viewer, by Ray Hinchl
 - Fixed ones: FONTS (`~/.local/share/fonts`), PROGRAMS (`~/.local/share/applications`), STARTUP (`~/.config/autostart`), TRASH, RECENT (`recently-used.xbel`), COMMON_PROGRAMS (`/usr/share/applications`), COMMON_STARTUP (`/etc/xdg/autostart`), COMMON_APPDATA (`/etc/xdg`), COMMON_FONTS (`/usr/share/fonts`), PROGRAM_FILES (`/usr/bin`), PROGRAM_FILES_OPT (`/opt`), SYSTEM (`/usr/lib`), TEMP (`$TMPDIR` or `/tmp`).
 - `XDG_DATA_DIRS`, `XDG_CONFIG_DIRS` - the system search lists.
 
-**Healthy / typical values.** Author's PC: every path ticked; RUNTIME is `/run/user/1000`. DOCUMENTS, DOWNLOAD, MUSIC, PICTURES and VIDEOS all point to `/home/user/`, and there is an extra PROJECTS folder.
+**Healthy / typical values.** Author's PC: every path ticked; RUNTIME is `/run/user/1000`. DOCUMENTS, DOWNLOAD, MUSIC, PICTURES and VIDEOS all point to `/home/alex/` (your home folder), and there is an extra PROJECTS folder.
 
 **Unusual values and what they suggest.** An empty box next to a user folder: `user-dirs.dirs` points to a folder that was deleted or renamed. Apps may save into your home folder instead. Run `xdg-user-dirs-update` or fix the file. No RUNTIME line: you are not in a proper login session (for example `su` without `-l`), so many desktop apps will fail.
 
@@ -1027,7 +1027,7 @@ Big Top's Performance tab: [User Guide 6.14.3](../USER-GUIDE.md#6143-processes).
 - Table per session: `SID` (session ID), `User Name`, `Type` (`wayland`, `x11`, `tty`, `unspecified`), `Class` (`user` = a real login, `greeter` = login screen, `manager` = the per-user service manager), `State` (`active`, `online`, `closing`), `Remote` (yes/no), `Remote Host`, `Service` (what created it: `sddm`, `sshd`, `login`, `systemd-user`), `TTY`.
 - `Remote desktop / remote login services` - "active-state / enabled-state" for `sshd`, `xrdp`, `gnome-remote-desktop`, `wayvnc`, `x11vnc`, `vncserver@:1`, and KDE's `krdp` user service. Active ones are shown in orange so you notice them.
 
-**Healthy / typical values.** Author's PC: session 1 `user wayland user active no - sddm-autologin tty3`, session 2 `user unspecified manager active no - systemd-user`. `sshd.service active / enabled`; all others `inactive / not-found`.
+**Healthy / typical values.** Author's PC (login name shown as `alex`): session 1 `alex wayland user active no - sddm-autologin tty3`, session 2 `alex unspecified manager active no - systemd-user`. `sshd.service active / enabled`; all others `inactive / not-found`.
 
 **Unusual values and what they suggest.** A session with `Remote yes` and a host you do not know: someone is logged in from another machine. Check it, and end it with `loginctl terminate-session <SID>` if needed. A remote-desktop service active that you never set up: turn it off.
 
@@ -1421,7 +1421,7 @@ Who is logged in right now, with each session's processes and a Disconnect butto
 - `Account policy (/etc/login.defs)` - `UID_MIN`, `UID_MAX`, `SYS_UID_MAX`, `GID_MIN`, `PASS_MAX_DAYS` / `PASS_MIN_DAYS` / `PASS_WARN_AGE` (password ageing), `ENCRYPT_METHOD` (password hash type), `UMASK` (default permissions for new files), `HOME_MODE`, `USERGROUPS_ENAB`.
 - Note: `/etc/shadow` (the password hashes) is never read.
 
-**Healthy / typical values.** Author's PC: `user 1000 1000 ... /home/user /bin/fish`, one test account, and 215 system accounts (`root`, `daemon`, `systemd-*`, `polkitd`, `sddm`...). Policy: `UID_MIN 1000`, `ENCRYPT_METHOD YESCRYPT`, `UMASK 022`, `HOME_MODE 0700`.
+**Healthy / typical values.** Author's PC (login name shown as `alex`): `alex 1000 1000 ... /home/alex /bin/fish`, one test account, and 215 system accounts (`root`, `daemon`, `systemd-*`, `polkitd`, `sddm`...). Policy: `UID_MIN 1000`, `ENCRYPT_METHOD YESCRYPT`, `UMASK 022`, `HOME_MODE 0700`.
 
 **Unusual values and what they suggest.** A human-range account you did not create: check where it came from (some packages create one). A system account with a real login shell (`/bin/bash` instead of `/usr/bin/nologin`) is a common hardening issue, but this table only shows shells for human accounts. `ENCRYPT_METHOD MD5` or `DES`: weak password hashing. Change it to `YESCRYPT` or `SHA512`.
 

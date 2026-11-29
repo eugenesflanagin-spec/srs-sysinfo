@@ -393,7 +393,7 @@ Then `/etc/hostname`, and from `hostnamectl`: StaticHostname, PrettyHostname, Ch
 laptop, vm...), Deployment and Location, when set.
 
 **Healthy / typical values.** On the author's PC: NetBIOS Name MYPC, no DNS domain, Full DNS Name
-MYPC, user `user`, legacy name `MYPC\user`, User ID 1000, Chassis desktop.
+MYPC, user `alex` (the login name; an example here), legacy name `MYPC\alex`, User ID 1000, Chassis desktop.
 
 **Unusual values and what they suggest.** `/etc/hostname` different from DNS Host Name: the name
 was changed without a reboot, or something (DHCP, a VM tool) set a temporary name. A host name
