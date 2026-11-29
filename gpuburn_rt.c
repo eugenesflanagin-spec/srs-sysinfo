@@ -192,8 +192,6 @@ static int cu_nvidia_gpu(void)
     return hit;
 }
 
-int gb_nvidia_card(void) { return cu_nvidia_gpu(); }
-
 /* an ELF file of this program's own kind (class, byte order, machine): the loader skips the others, for example a
    32-bit libcuda in /usr/lib32, which /etc/ld.so.conf can name before /usr/lib */
 static int elf_ours(const char *path)

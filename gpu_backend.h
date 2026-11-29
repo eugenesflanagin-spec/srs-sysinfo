@@ -119,9 +119,6 @@ typedef struct {
     char cuda_lib[256], nvrtc_lib[256];
 } gb_cuda_state;
 int gb_cuda_probe(gb_cuda_state *st, int recheck);
-/* 3.0 RTM final fixes: is there an NVIDIA graphics card bound to NVIDIA's driver "nvidia" (the rule for NVIDIA's CUDA
-   libraries, the CUDA toolkit and NVIDIA's Vulkan driver)? Tests: SRS_PCI_SYSFS with SRS_TESTING=1 */
-int gb_nvidia_card(void);
 
 /* the test mode is on: the caller asked for it (so) or SRS_GPU_SOFTWARE_ONLY=1 is set. Every open() checks this,
    so a test run can never start a real GPU runtime. The rule before the user's Yes: available() and gb_cuda_probe may

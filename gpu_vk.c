@@ -14,9 +14,10 @@
 #include <time.h>
 
 #ifdef __linux__
+#include <dirent.h>
 #include <dlfcn.h>
 #include <pthread.h>
-#include "gpu_backend.h"
+#include <unistd.h>
 
 #define VKX(F) \
     F(vki_Result, CreateInstance, (const vki_InstanceCreateInfo *, const void *, vki_Instance *)) \
@@ -93,6 +94,44 @@ double gvk_now(void)
     return t.tv_sec + t.tv_nsec * 1e-9;
 }
 
+/* an NVIDIA display controller bound to NVIDIA's driver "nvidia" (the same rule as gpuburn_rt.c's for CUDA; tests:
+   SRS_PCI_SYSFS with SRS_TESTING=1). Own copy: some builds of the command line have no CUDA back end */
+static int vk_nvidia_card(void)
+{
+    const char *t = getenv("SRS_TESTING"), *e = getenv("SRS_PCI_SYSFS");
+    const char *root = t && !strcmp(t, "1") && e && *e ? e : "/sys/bus/pci/devices";
+    DIR *d;
+    struct dirent *de;
+    int hit = 0;
+    if (!(d = opendir(root))) return 0;
+    while (!hit && (de = readdir(d))) {
+        char p[700], l[700], b[32];
+        const char *s;
+        FILE *f;
+        ssize_t k;
+        if (de->d_name[0] == '.') continue;
+        snprintf(p, sizeof p, "%s/%s/vendor", root, de->d_name);
+        if (!(f = fopen(p, "r"))) continue;
+        b[0] = 0;
+        if (!fgets(b, sizeof b, f)) b[0] = 0;
+        fclose(f);
+        if (strtoul(b, NULL, 16) != 0x10de) continue;
+        snprintf(p, sizeof p, "%s/%s/class", root, de->d_name);
+        if (!(f = fopen(p, "r"))) continue;
+        b[0] = 0;
+        if (!fgets(b, sizeof b, f)) b[0] = 0;
+        fclose(f);
+        if ((strtoul(b, NULL, 16) >> 16) != 0x03) continue;
+        snprintf(p, sizeof p, "%s/%s/driver", root, de->d_name);
+        if ((k = readlink(p, l, sizeof l - 1)) <= 0) continue;
+        l[k] = 0;
+        s = strrchr(l, '/');
+        if (!strcmp(s ? s + 1 : l, "nvidia")) hit = 1;
+    }
+    closedir(d);
+    return hit;
+}
+
 void gpu_quiet_layers(void)
 {
     if (!getenv("VK_LOADER_LAYERS_DISABLE")) setenv("VK_LOADER_LAYERS_DISABLE", "~implicit~", 0);
@@ -100,7 +139,7 @@ void gpu_quiet_layers(void)
        Vulkan driver (nvidia_icd.json of nvidia-utils), so SRS never maps NVIDIA's libraries there. Left alone when the
        user chose the drivers (any of the loader's driver variables is set). Loaders before 1.3.234 ignore the variable */
     if (!getenv("VK_LOADER_DRIVERS_DISABLE") && !getenv("VK_LOADER_DRIVERS_SELECT") && !getenv("VK_DRIVER_FILES") &&
-        !getenv("VK_ICD_FILENAMES") && !gb_nvidia_card())
+        !getenv("VK_ICD_FILENAMES") && !vk_nvidia_card())
         setenv("VK_LOADER_DRIVERS_DISABLE", "*nvidia*", 0);
     if (!getenv("DISABLE_MANGOHUD")) setenv("DISABLE_MANGOHUD", "1", 0);
 }
