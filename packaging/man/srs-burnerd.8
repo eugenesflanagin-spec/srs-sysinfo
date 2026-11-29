@@ -280,7 +280,9 @@ A refusal that passes by itself, with nothing written \(em busy, a GPU reset a m
 .RB ( reset-wait ),
 the card asleep, LACT running, another GPU tool, the agreement or the limits file not usable, the state folder not
 writable
-.RB ( state-unwritable )
+.RB ( state-unwritable ),
+NVIDIA's library (NVML) not answering for a moment
+.RB ( nvml-unavailable )
 \(em is not that attempt: the session waits for the next quiet wait and tries again, for at most
 .BR "1 hour" ,
 counted from when the return first fell due \(em also when it only waited for quiet because the kernel kept

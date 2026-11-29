@@ -1531,7 +1531,7 @@ service, a refusal) it runs on the card's present values, the reason is printed 
 was begun is ended at once. Everything this line prints goes to standard error, never to COMMAND's standard output.
 SIGINT, SIGTERM and SIGHUP sent to this program alone are passed on to COMMAND once; one the terminal sends to both
 (Ctrl-C) is not sent a second time. Everything after `--` belongs to COMMAND: a game's own `-h 1080` or `--help` is
-passed to it and never read as SRS's `--help` (3.0 RTM review). The heartbeat goes to the service every 5 s whatever an
+passed to it and never read as SRS's `--help` (3.0). The heartbeat goes to the service every 5 s whatever an
 earlier status answer said: one slow status answer while the game loads no longer stops it (before, the service then
 gave the session up and put the start values back in the middle of the game).
 
@@ -2264,7 +2264,7 @@ for hangs. It knows these lines: amdgpu's `ring ... timeout`, `GPU reset begin` 
 `VRAM is lost`, `device lost from bus`, `Failed to initialize parser`; NVIDIA's `NVRM: Xid` reports; and, best
 effort, i915's `GPU HANG` / `Resetting` and xe's `Engine reset`. A line that names another card's PCI address
 is not counted. A line that names no card (older kernels) cannot be ruled out and is counted. **`Failed to
-initialize parser` is listed (`parser-error`) but does not fail the run (3.0 RTM review):** it is a program that
+initialize parser` is listed (`parser-error`) but does not fail the run (3.0):** it is a program that
 keeps using the GPU context an *earlier* reset took away (amdgpu writes it at every try, with no card address), not
 a reset of this run - a program left open after a reset no longer fails every later run (and every step of a search). Each card's lines
 are counted without a cap (3.0), so a flood of another card's lines cannot hide this card's. SRS keeps only the
@@ -2803,5 +2803,5 @@ Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DD
 | `SRS_TEST_RUNENV_ROOT` | Test switch (the virtual machine / sandbox notice): a made-up `/` from which SRS reads `/proc/cpuinfo`, the DMI names, `/.flatpak-info`, the snap's `meta/snap.yaml`, a file `cpuid-hv` (the hypervisor's CPUID signature), `environ` (instead of the real environment) and `exe` (instead of `/proc/self/exe`). **Works only together with `SRS_TESTING=1`**; without it the switch is ignored, so a stray value in somebody's environment never makes SRS report a made-up machine (for tests: `tests/runenv-test.sh`, `tests/burner-try-test.sh`) |
 | `SRS_TEST_VRAM_WRONG=N` | Tests only (3.0): GPU Burnin's VRAM pattern load puts N (1 to 16) known wrong values (the inverse of the pattern there) into one part of the filled memory, once - the run must count exactly N and stop. With `SRS_TEST_VRAM_WRONG_PART=K` into part K (default: the part checked next), `SRS_TEST_VRAM_WRONG_WORD=W` from word W of that part (default 13; the others 1024 words apart), `SRS_TEST_VRAM_WRONG_PASS=P` once the part was read back P times (default: before its next read-back), or `closing` (just before the closing check). Honoured only with `SRS_TESTING=1` and on a software renderer (lavapipe), never on a GPU |
 | `SRS_TEST_VRAM_PART_KB=K` | Tests only (3.0): GPU Burnin's VRAM pattern load cuts its fill into parts of K KiB (a multiple of 16, at least 16), so a small fill has several parts. Honoured only with `SRS_TESTING=1` and on a software renderer (lavapipe), never on a GPU |
-| `SRS_TEST_KMSG`, `SRS_TEST_KWATCH_TAIL_S` | `gpu-burn --watch-kernel`: read this text file instead of `/dev/kmsg`, and watch this many seconds after the load instead of 5 (for tests). **Both work only together with `SRS_TESTING=1`** (`SRS_TEST_KWATCH_TAIL_S` since the 3.0 RTM review: a search's step test inherits the environment, and a stray value changed every step's watch) |
+| `SRS_TEST_KMSG`, `SRS_TEST_KWATCH_TAIL_S` | `gpu-burn --watch-kernel`: read this text file instead of `/dev/kmsg`, and watch this many seconds after the load instead of 5 (for tests). **Both work only together with `SRS_TESTING=1`** (`SRS_TEST_KWATCH_TAIL_S` since 3.0: a search's step test inherits the environment, and a stray value changed every step's watch) |
 | `SUDO_USER`, `PKEXEC_UID` | Used to find whose root-data cache to use when run as root |

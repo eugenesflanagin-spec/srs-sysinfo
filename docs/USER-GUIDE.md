@@ -3383,7 +3383,8 @@ not, SRS tells you **before** your first change and asks you to type NO RETURN.
   THE CARD** in the Report, in `burner status` and on the page. Then look at the card and use one of the ways back
   below.
 - **A reason that passes by itself does not use up that attempt.** If the service cannot write at that moment - the
-  card is asleep, the GPU was just reset, LACT is running, another change is in progress - it writes nothing and
+  card is asleep, the GPU was just reset, LACT is running, another change is in progress, NVIDIA's library (NVML)
+  does not answer for a moment - it writes nothing and
   **tries again after each quiet wait, for at most 1 hour** (then FAILED, as above). Meanwhile nothing else may
   change the card, and `burner status` says what the return waits for.
 - **No automatic return for this card?** Before the window's first change the service checks that it *could* put
