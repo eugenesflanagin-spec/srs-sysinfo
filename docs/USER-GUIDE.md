@@ -2963,7 +2963,9 @@ That matters because a GPU that is pushed too far often does not fail *inside* t
 that the GPU stopped answering, restarts it (a *GPU reset*), and the program that crashes is the desktop,
 while the test's own numbers look fine. With the watch on, such a reset fails the run. (A line *Failed to
 initialize parser* is only listed: it is a program still using what an earlier reset took away, not a reset of this
-run.) If the kernel log
+run.) With **All GPUs** a reset of any of the run's GPUs fails it. If the kernel wrote faster than SRS could read
+(the log *overran*), SRS says how many lines it lost - a reset among them would not have been seen. SRS masks the
+PC's name and anything that looks like a UUID in the kernel lines it keeps. If the kernel log
 cannot be read on your system, SRS says so instead of pretending that nothing happened (the JSON then has
 `"kernel_watch":"unreadable"` and the exit code is the test's own: treat such a run as not watched). A run
 that fails on the kernel log is also saved as FAIL in the report file and in Benchmark History. `--pci 0000:03:00.0`
@@ -3822,7 +3824,9 @@ the driver's range) ends the search like reaching its last value: the suggestion
 it (`kernel.dmesg_restrict = 0`; some distributions set it to 1). Otherwise the search says so at the start, and
 GPU resets are seen through the GPU service's reset watch and the test's own checks. A line *Failed to initialize
 parser* in the kernel log is shown but does not fail a step, a pause or the quiet wait: after a real GPU reset, a
-program you left open keeps writing it until you close it, and that is no new reset.
+program you left open keeps writing it until you close it, and that is no new reset. A reset or ring timeout that
+the kernel logs while a value is being set counts for that value's step. When SRS's reader lost lines of the
+kernel log during a step (the log overran it), the step gets no verdict: a reset may have been among them.
 
 *Another program changes the card during the search.* After each step SRS checks that the card's **other** values
 (the ones the search does not change) still read what they read at the start. When another program changed or
@@ -3831,7 +3835,9 @@ step back to the last value that passed: every commit sends the driver's whole t
 other program's value to the card too. The search's tuning session puts every start value back instead.
 
 *After a failure.* Nothing is written until both reset watches were quiet for 15 s (SRS waits at most 5 minutes;
-the GPU service never writes inside its own 15 s quiet wait). Then the card goes back to the
+the GPU service never writes inside its own 15 s quiet wait). When they are still not quiet after 5 minutes - the card
+keeps resetting or timing out - SRS writes nothing more: no step back and no final check (the result says the final
+check was not run), and the tuning session puts the start values back. Otherwise the card goes back to the
 **last value that passed**; the **suggestion** is that value plus the **20 mV** margin (toward factory), never
 deeper than **−110 mV** and never above 0 mV; the **final check** runs the suggestion for 10 minutes of load in 60 s
 load / 15 s pause cycles (the moment a card goes from load to idle is a known moment for hangs). Only after the final
