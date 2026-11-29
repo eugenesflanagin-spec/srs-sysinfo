@@ -14,7 +14,11 @@
 
 /* a number option (seconds, a temperature limit, a size): the whole text one finite number, else -1, which every range
    check of the options refuses. 3.0 Codex review run 3 F12: atof() took "nan" (every comparison with NaN is false, so
-   --limit nan turned the temperature stop off and --seconds nan never ended), "inf" and "10x" */
+   --limit nan turned the temperature stop off and --seconds nan never ended), "inf" and "10x". (The Windows build has
+   none of these commands: unused there) */
+#ifdef __GNUC__
+__attribute__((unused))
+#endif
 static double opt_num(const char *v)
 {
     char *e;
