@@ -2205,9 +2205,9 @@ int gtr_search(const gtr_opts *o)
                    "  its bandwidth probe (several short checked copies, the median); stop at the first wrong value or when the bandwidth\n"
                    "  stops rising\n", x->a->unit, x->c.seconds, o->backend);
         else
-        printf(" %s\n  per step: %d s of SRS GPU Burnin (%s), %s\n", x->a->unit, x->c.seconds, o->backend,
-               x->ax == BS_AX_POWER ? "every row runs (a failure ends the search with no suggestion)" :
-               x->ax == BS_AX_CLOCK ? "stop at the first failure or when the speed drops" : "stop at the first failure");
+            printf(" %s\n  per step: %d s of SRS GPU Burnin (%s), %s\n", x->a->unit, x->c.seconds, o->backend,
+                   x->ax == BS_AX_POWER ? "every row runs (a failure ends the search with no suggestion)" :
+                   x->ax == BS_AX_CLOCK ? "stop at the first failure or when the speed drops" : "stop at the first failure");
         if (x->ax == BS_AX_CLOCK) {
             printf("  speed rule: a step more than %d %% slower than the step before (or %d %% slower than the fastest so far) ends the search\n",
                    x->c.drop_pct, 2 * x->c.drop_pct);
@@ -2772,6 +2772,29 @@ int gtr_search(const gtr_opts *o)
         char b3[16];
         snprintf(summary + l, sizeof summary - l, "; partial suggestion %s (partial - not checked by the final check: the search did not finish; "
                  "%s value that passed %s %s)", vu(x, part), x->a->far_word, sval(b3, sizeof b3, last_good), x->a->unit);
+    }
+    /* owner F2 (a search from -90 mV that stopped at -110 mV looked broken): a search that reached SRS's own floor (the
+       undervolt) or ceiling (the clock) says so plainly, with the value and how an administrator moves it - whether that
+       step was refused as below-floor / above-ceiling or was the last value the search was allowed to test */
+    if ((x->ax == BS_AX_VOLTAGE || x->ax == BS_AX_CLOCK) && x->nrec && x->b.floor != BS_NONE) {
+        const st_rec *ls = NULL;
+        int k3, volt = x->ax == BS_AX_VOLTAGE, edge;
+        for (k3 = x->nrec; k3-- > 0 && !ls; ) if (!x->rec[k3].final) ls = &x->rec[k3];
+        /* the service's own edge only, not the driver's range (that is the card's, and no limit moves it) */
+        edge = volt ? x->b.floor >= x->b.driver_lo : x->b.floor <= x->b.driver_hi;
+        if (ls && edge && ((ls->verdict == BSV_LIMIT && !strncmp(ls->detail, volt ? "below-floor" : "above-ceiling", volt ? 11 : 13)) ||
+                           (ls->verdict == BSV_PASS && ls->value == x->b.floor))) {
+            size_t l = strlen(summary);
+            char b3[16];
+            int at = x->b.floor;
+            const char *fl = ls->verdict == BSV_LIMIT ? strstr(ls->detail, volt ? "undervolt floor (" : "clock ceiling (") : NULL;
+            if (fl) sscanf(strchr(fl, '(') + 1, "%d", &at);   /* the service's own value at that step (it may have moved meanwhile) */
+            snprintf(summary + l, sizeof summary - l, "; it reached SRS's %s of %s %s (the %s SRS's GPU service writes), so it went no %s. An "
+                     "administrator can move it with Limits and LACT... on the Try a setting page, or: pkexec /usr/lib/srs/srs-burnerd "
+                     "--set-limit %s (with its strong warning)", volt ? "floor" : "ceiling", sval(b3, sizeof b3, at), x->a->unit,
+                     volt ? "deepest undervolt" : "highest core clock offset", volt ? "deeper" : "higher",
+                     volt ? "voltage-floor=MV" : "sclk-ceiling=MHZ");
+        }
     }
     if (x->above_note[0] && (have_sug || x->nrec)) {   /* the card above factory: what the table's numbers are measured against */
         size_t l = strlen(summary);

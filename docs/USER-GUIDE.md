@@ -3846,6 +3846,13 @@ the service could not note the search's session on its disk (a restart of the se
 search's own folders (`~/.local/state/srs`, its `burner-runs`, `~/.local/share/srs/burner-results`) cannot take a
 file. The page then says *The search did not start* and why.
 
+*When the search reaches SRS's floor* (new in 3.0). A search never goes past SRS's undervolt floor (-110 mV unless
+the administrator moved it). When it gets there - the last value it may test passed, or the next one was refused as
+below the floor - the result says so plainly, for example *it reached SRS's floor of -110 mV (the deepest undervolt
+SRS's GPU service writes), so it went no deeper*. That is the end of the range, not a fault. An administrator can move
+the floor with **Limits and LACT...** on *Try a setting* (or `pkexec /usr/lib/srs/srs-burnerd --set-limit
+voltage-floor=MV`), with a strong warning first. Find a safe overclock says the same about SRS's clock ceiling.
+
 *A partial suggestion.* After **Stop** or the temperature limit, the result may show a **partial suggestion**: the
 deepest value that passed plus the 20 mV margin (never deeper than −110 mV), labelled *partial - not checked by the
 final check*. That is so also when you press Stop after the steps - in the wait after a failure or during the final
@@ -4053,6 +4060,7 @@ LACT.
 | *... (NOT checked)* | No final check ran (you set it to 0) |
 | *... It is ABOVE the suggested cap* | You confirmed going past +500 MHz at the pause; see above |
 | *ended at the suggested cap (going past it was not confirmed)* | The pause got no answer, or you ended it there |
+| *... it reached SRS's ceiling of +1000 MHz* | The search got to SRS's clock ceiling (new in 3.0): the end of the range, not a fault. An administrator moves it with **Limits and LACT...** |
 | *No suggestion: ... leaves no overclock to suggest* | The highest value that passed, minus the margin, is 0 or less |
 | *Partial suggestion* | The search was stopped or reached the temperature limit: PARTIAL, not checked |
 | *No suggestion* with a reason | The search ended without a verdict (same list as for the undervolt) |

@@ -1567,6 +1567,10 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     (an argument list, no shell; srs-burnerd itself when the window runs as root), shows srs-burnerd's answer in plain
     words ("not changed: the administrator password was not given" when the prompt is closed) and reads the page
     again. The window never writes the limits file and keeps no password. Greyed inside a Flatpak or Snap.
+  - A search that ends at SRS's undervolt floor or clock ceiling - the last value it may test passed, or the next was
+    refused as below the floor / above the ceiling - now says so in its result: "it reached SRS's floor of -110 mV
+    (the deepest undervolt SRS's GPU service writes), so it went no deeper", and that Limits and LACT... (or
+    `srs-burnerd --set-limit`) moves it. Before, a search that stopped at -110 mV looked broken.
 
 ### Known limits and what was not tested
 

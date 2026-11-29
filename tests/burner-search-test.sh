@@ -240,6 +240,15 @@ fixture; start
 search "-50 floor -55\n"
 expect "the administrator's floor moved to -55 mV during the search: -60 refused = the end of the search; -50 + 20 = -30 mV" 0 limit refused -30 True
 js "$REC" 'd["steps"][3]["verdict"] == "limit" and "below-floor" in d["steps"][3]["detail"]' && ok "  ... the step at -60 is shown as a limit (below-floor), not as a failure" || bad "  ... the refused step: $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["steps"][3])' "$REC")"
+js "$REC" '"it reached SRS\x27s floor of -55 mV (the deepest undervolt SRS\x27s GPU service writes), so it went no deeper" in d["summary"] and "Limits and LACT..." in d["summary"] and "--set-limit voltage-floor=MV" in d["summary"]' &&
+    ok "  ... (owner F2) the result says it reached SRS's floor of -55 mV, and how an administrator moves it" || bad "  ... F2 floor words: $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["summary"])' "$REC")"
+fixture; start
+search "" --start -90 --to -110
+js "$REC" 'd["ending"] == "completed" and any(t["value"] == -110 and t["verdict"] == "pass" for t in d["steps"]) and "it reached SRS\x27s floor of -110 mV" in d["summary"]' &&
+    ok "(owner F2) from -90 to -110 mV, every value passed: the result says it reached SRS's floor of -110 mV (not a broken page)" || bad "F2 at -110: $(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["ending"], d["summary"])' "$REC")"
+fixture; start
+search "" --start -30 --to -50
+js "$REC" '"reached SRS" not in d["summary"]' && ok "  ... a search that ended before the floor says nothing about it" || bad "  ... F2 words before the floor: $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["summary"])' "$REC")"
 
 echo "== a write that failed after the service began to write keeps the marker (review 3); a refusal before any write does not"
 fixture; FAKE_SYSFS_FAULT=reject-commit start
