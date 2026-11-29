@@ -2186,9 +2186,15 @@ static gboolean idle_click(gpointer b) { g_tclick = 0; gtk_button_clicked(GTK_BU
    else the main window; "shot-page" draws the whole Try a setting page, also the part scrolled out of view */
 static void shot(GtkWidget *w, const char *path)
 {
-    int wd = gtk_widget_get_allocated_width(w), ht = gtk_widget_get_allocated_height(w);
+    GtkWidget *top = gtk_widget_get_toplevel(w);
+    int wd, ht;
     cairo_surface_t *cs;
     cairo_t *cr;
+    /* (tests) a layout still pending - the tab's other pages are built and refreshed in the first second, while the script
+       already runs - is done first: gtk_widget_draw on a widget whose size is not given out yet is a GTK CRITICAL */
+    if (gtk_widget_is_toplevel(top) && GTK_IS_CONTAINER(top)) gtk_container_check_resize(GTK_CONTAINER(top));
+    wd = gtk_widget_get_allocated_width(w);
+    ht = gtk_widget_get_allocated_height(w);
     if (wd <= 1 || ht <= 1) { fprintf(g_tlog, "shot: nothing to draw\n"); return; }
     cs = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, wd, ht);
     cr = cairo_create(cs);
