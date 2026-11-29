@@ -49,6 +49,12 @@ errok '"asleep" in d["error"]' "the card goes to sleep after the first write: th
 sed -n '/POST-HOOK wrote/,$p' "$NVLOG" | tail -n +3 | grep -q "^nvmlDevice" && { bad "  ... NVML was asked about the sleeping card afterwards (it would wake it)"; sed -n '/POST-HOOK wrote/,$p' "$NVLOG" | head; } || ok "  ... and NVML is not asked about it again afterwards (the read-back would wake it)"
 js "$TMP/a.json" '"NOT put back" in d["error"] and "memory clock offset" in d["error"]' && ok "  ... the memory offset that stays is named as NOT put back (RTM review M15)" || { bad "  ... the step that stays is not said"; head -c 900 "$TMP/a.json"; echo; }
 printf 'active\n' >"$DRM/card1/device/power/runtime_status"
+# (triage #18) the card goes to sleep right after the LAST write: the read-back does not ask NVML either (that would wake it)
+nvstate; hook 1 "$R/sys/class/drm/card1/device/power/runtime_status" suspended
+mark; w gpu_apply_clock_offsets '"sclk_offset_mhz":50'
+sed -n '/POST-HOOK wrote/,$p' "$NVLOG" | tail -n +3 | grep -q "^nvmlDevice" && { bad "triage #18: NVML was asked about the card that fell asleep after the last write"; sed -n '/POST-HOOK wrote/,$p' "$NVLOG" | head; } \
+    || ok "triage #18: the card falls asleep right after the last write: the read-back does not ask NVML (the sleep state is checked right before it)"
+printf 'active\n' >"$DRM/card1/device/power/runtime_status"
 
 echo "== M6 l: a GPU reset (or lost events) reported during the change stops the next write"
 stop; fixture; startu || exit 1
@@ -186,21 +192,49 @@ for i in $(seq 1 60); do [ "$(nvget core_off)" = 0 ] && break; sleep 0.1; done; 
 ask '{"method":"status"}' >"$TMP/s.json"
 jsok "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True and "left out" in d["result"]["last_return"]["message"]' "  ... status: the return worked, the power limit left out (said)"
 
-echo "== RTM review L39: NVML fails once inside the return's own change (after its first read): the return waits and tries again"
-stop; fixture; rm -rf "$STATE"; mkdir -p "$STATE"; chmod 700 "$STATE"
+echo "== RTM fix p1-F21 / p2-F12: a start power limit of 250.5 W (set with nvidia-smi) comes back as 250.5 W"
+stop; fixture; nvset power_mw=250500; rm -rf "$STATE"; mkdir -p "$STATE"; chmod 700 "$STATE"
 startu SRS_BURNERD_TEST_HEARTBEAT_MS=400 SRS_BURNERD_TEST_QUIET_MS=300 || exit 1
 rm -f "$TMP/hold.out"; $CL hold "$SOCK" "$TMP/hold.out" 0 "{\"method\":\"tuning_session_begin\",$IDN}" \
-    "{\"method\":\"gpu_apply_settings\",$IDN,\"sclk_offset_mhz\":100,\"memory_offset_mhz\":300,\"session\":\"@TOKEN@\"}" &
+    "{\"method\":\"gpu_apply_power_limit\",$IDN,\"power_limit_w\":240,\"session\":\"@TOKEN@\"}" &
 HPID=$!
 for i in $(seq 1 60); do n=$(grep -c '"ok":true' "$TMP/hold.out" 2>/dev/null); [ "${n:-0}" -ge 2 ] && break; sleep 0.1; done
-[ "$(nvget core_off)" = 100 ] && [ "$(nvget mem_off)" = 300 ] && ok "the session's change is on the card ($(st))" || bad "L39 session change: $(st)"
-mark; nvset lookup_fail_after=2   # the return's own read and the change's first read find NVML; the change's card read for its plan does not (once)
-kill -9 "$HPID"; wait "$HPID" 2>/dev/null; HPID=
-for i in $(seq 1 100); do [ "$(nvget core_off)" = 0 ] && [ "$(nvget mem_off)" = 0 ] && break; sleep 0.1; done; sleep 0.3
-grep -q "GetHandleByPciBusId_v2 .* -> 999" "$NVLOG" && ok "  ... NVML answered an error once, inside the return's change" || { bad "  ... the scripted NVML error never came"; grep GetHandle "$NVLOG" | head; }
-[ "$(nvget core_off)" = 0 ] && [ "$(nvget mem_off)" = 0 ] && ok "  ... the return was tried again and put the start values back ($(st)) - before, that one error spent the return's one attempt" || bad "  ... L39 return: $(st)"
+[ "$(nvget power_mw)" = 240000 ] || bad "p1-F21 session change: $(st)"
+mark; kill -9 "$HPID"; wait "$HPID" 2>/dev/null; HPID=
+for i in $(seq 1 100); do [ "$(nvget power_mw)" != 240000 ] && break; sleep 0.1; done; sleep 0.3
 ask '{"method":"status"}' >"$TMP/s.json"
-jsok "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' "  ... status: the return worked"
+[ "$(nvget power_mw)" = 250500 ] && grep -q "nvmlDeviceSetPowerManagementLimit 250500" "$NVLOG" && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True and "250.500 W" in d["result"]["last_return"]["message"]' \
+    && ok "the return writes 250500 mW (not 250000) and its outcome says 250.500 W" || { bad "p1-F21: $(st) $(sets)"; cat "$TMP/s.json"; }
+
+echo "== RTM review L39 / RTM fix F2 M2, M5: NVML fails once at ANY handle lookup of the return: the return still puts the start values back"
+# l39 [N]   a session with +100 MHz core and +300 MHz memory whose client dies; with N, the stand-in answers the (N+1)-th handle
+# lookup after the mark with an error (once). Leaves the return's lookups in $TMP/l39.log
+l39() {
+    stop; fixture; rm -rf "$STATE"; mkdir -p "$STATE"; chmod 700 "$STATE"
+    startu SRS_BURNERD_TEST_HEARTBEAT_MS=400 SRS_BURNERD_TEST_QUIET_MS=300 || exit 1
+    rm -f "$TMP/hold.out"; $CL hold "$SOCK" "$TMP/hold.out" 0 "{\"method\":\"tuning_session_begin\",$IDN}" \
+        "{\"method\":\"gpu_apply_settings\",$IDN,\"sclk_offset_mhz\":100,\"memory_offset_mhz\":300,\"session\":\"@TOKEN@\"}" &
+    HPID=$!
+    for i in $(seq 1 60); do n=$(grep -c '"ok":true' "$TMP/hold.out" 2>/dev/null); [ "${n:-0}" -ge 2 ] && break; sleep 0.1; done
+    [ "$(nvget core_off)" = 100 ] && [ "$(nvget mem_off)" = 300 ] || bad "L39 session change: $(st)"
+    mark; [ -n "${1:-}" ] && nvset lookup_fail_after="$1"
+    kill -9 "$HPID"; wait "$HPID" 2>/dev/null; HPID=
+    for i in $(seq 1 100); do ask '{"method":"status"}' >"$TMP/s.json"; js "$TMP/s.json" 'd["result"]["session"] is None and d["result"]["last_return"] is not None' && break; sleep 0.1; done
+    grep GetHandleByPciBusId "$NVLOG" >"$TMP/l39.log"
+}
+l39
+LOOKUPS=$(grep -c . "$TMP/l39.log")
+[ "$(nvget core_off)" = 0 ] && [ "$(nvget mem_off)" = 0 ] && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$LOOKUPS" -ge 5 ] \
+    && ok "a clean return puts the start values back with $LOOKUPS handle lookups (at least 5: its own read, the change's reads, each step's own)" \
+    || { bad "clean L39 return: $(st), $LOOKUPS lookups"; cat "$TMP/s.json"; }
+failn=
+for N in $(seq 0 $((LOOKUPS - 1))); do
+    l39 "$N"
+    if ! grep -q "GetHandleByPciBusId_v2 .* -> 999" "$NVLOG" || [ "$(nvget core_off)" != 0 ] || [ "$(nvget mem_off)" != 0 ] || \
+       ! js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True'; then failn="$failn $N($(st))"; fi
+done
+[ -z "$failn" ] && ok "  ... the error at each of those $LOOKUPS lookups in turn (the return's reads AND each step's own lookup): the return waits or asks again, and the start values come back every time" \
+    || bad "  ... the start values stay after an error at lookup:$failn"
 
 if [ -n "$CLI" ]; then
 echo "== Go back to how it was (the command line) tries every step and undoes none"

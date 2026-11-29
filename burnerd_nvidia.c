@@ -244,7 +244,11 @@ static int power_now(bn_dev *dv, bn_op *op, int reset, char *err, size_t n)
 {
     long long mw = -1;
     if (bn_default_mw(dv, &mw)) {
-        if (reset) return 0;   /* the default read when the plan was made */
+        if (reset) {   /* (triage #42: not the default read when the plan was made - the step is left out and said) */
+            snprintf(err, n, "not written: the card's factory power limit cannot be read right now, so SRS does not write one (the other steps "
+                     "of back to factory settings go on)");
+            return -1;
+        }
         snprintf(err, n, "not written: the card's factory power limit cannot be read right now, so SRS cannot tell that %d W is not above it", op->a);
         return -1;
     }
@@ -270,7 +274,9 @@ static int one(const bd_ctx *ctx, const bc_dirs *d, bn_dev *dv, const char *pci,
     else if (bc_dirs_asleep(d)) { rc = EHOSTDOWN; L->asleep = 1; snprintf(err, sizeof err, "not written: the card is asleep or going to sleep (or its power state cannot be read)"); }
     else if (rw_quiet_left_ms(pci) > 0) { rc = ECANCELED; snprintf(err, sizeof err, "not written: a GPU reset (or a lost card) was reported for this card during the change"); }
     else if (L->recheck && other_tool_now(ctx->root, L->override_lact, err, sizeof err)) rc = EBUSY;
-    else if (!bn_same(dv, &lost, err, sizeof err)) { rc = ENODEV; if (lost) L->lost = 1; }
+    /* (RTM fix F2 M5: a one-off NVML error at the step's own lookup - nothing of the step written yet - is asked once more
+       right away, so that one passing error does not leave a step of the automatic return untried; never for a lost card) */
+    else if (!bn_same(dv, &lost, err, sizeof err) && (lost || !bn_same(dv, &lost, err, sizeof err))) { rc = ENODEV; if (lost) L->lost = 1; }
     else if (op.op == BN_OP_POWER && power_now(dv, &op, L->reset, err, sizeof err)) rc = ERANGE;
     else {
         reached = 1;
@@ -519,7 +525,7 @@ void bd_nv_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o, const bd_gates *g
     bd_puts(o, "]");
     after = before;
     /* (3.0 phase 11 triple check: a card found asleep is not read again through NVML - that would wake it) */
-    if (!dv || L.asleep || bn_reread(dv, &after)) { after = before; after_read = 0; if (plan.n && !failed) { failed = 1; snprintf(why, sizeof why, "the card cannot be read through NVML after the change"); } }
+    if (!dv || L.asleep || (bc_dirs_asleep(d) && (L.asleep = 1)) || bn_reread(dv, &after)) {   /* (triage #18: asleep checked right before the read) */ after = before; after_read = 0; if (plan.n && !failed) { failed = 1; snprintf(why, sizeof why, "the card cannot be read through NVML after the change"); } }
     {
         int a, b;
         after.nv_lock_min = after.nv_lock_max = BC_NONE;
@@ -579,7 +585,7 @@ void bd_nv_write(bd_ctx *ctx, const bd_request *rq, bd_buf *o, const bd_gates *g
                     bn_op_text(&plan.op[j], t, sizeof t);
                     tl += (size_t)snprintf(taken + tl, sizeof taken - tl, "%s%s", tl ? ", " : "", t);
                 }
-                if (dv && after_read && !L.asleep && !R.asleep && !bn_reread(dv, &fin)) { fin_read = 1; nv_mismatch(&back, &fin, &NL, left, sizeof left, NULL, 0); }
+                if (dv && after_read && !L.asleep && !R.asleep && !bc_dirs_asleep(d) && !bn_reread(dv, &fin)) { fin_read = 1; nv_mismatch(&back, &fin, &NL, left, sizeof left, NULL, 0); }
                 /* (3.0 phase 11 triple check: "another program" only where the card read something else than was written) */
                 l = (size_t)snprintf(msg, sizeof msg, "the card did not take the whole change: %s.%s", why, failed == 1 ? " Another program may be changing this card." : "");
                 if (refused_moved) {
