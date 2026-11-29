@@ -540,8 +540,10 @@ With no view option it runs `--tui` on a terminal and `--smi` otherwise.
 `--tui` and `--json` do not go together. **Sleeping cards are not opened:** a card that is asleep
 (runtime suspended, typically a laptop's second GPU) is skipped with "asleep (runtime suspended) - not
 read", so the command never wakes it. `--device N` alone on a sleeping card exits with 2 and says to
-add `--wake`; `--device N --wake` wakes it and reads it. An awake card that no program uses is also
+add `--wake`; `--device N --wake` wakes it and reads it. An awake AMD card that no program uses is also
 left free to fall asleep: values that would keep it awake are not read (the same rule as the window).
+An awake NVIDIA card is read through NVML at every update while GPU Top watches it, which can keep it
+from falling asleep; close GPU Top (or watch another card) to let it sleep.
 
 ```
 $ sysreport-search gpu-top --list

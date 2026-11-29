@@ -204,6 +204,15 @@ jsok "$TMP/s1.json" 'd["can_write"] is False and "not installed" in d["why_not"]
 jsok "$TMP/s1.json" 'd["live"] == {"edge_c": 27, "junction_c": 31, "power_w": 33, "clock_mhz": 63, "vddgfx_mv": 700, "fan_rpm": 589}' "JSON: live readings"
 jsok "$TMP/s1.json" '"tux_burner" not in d' "JSON: no tux_burner part any more"
 
+echo "== power limits with a fraction of a watt (3.0 RTM final fixes, triage #13): the range is never wider than the driver's"
+cp "$H/power1_cap_min" "$H/power1_cap_max" "$H/power1_cap_default" "$TMP/"
+printf '212400000\n' >"$H/power1_cap_min"; printf '374600000\n' >"$H/power1_cap_max"; printf '304600000\n' >"$H/power1_cap_default"
+T status --json >"$TMP/frac.json" 2>&1
+jsok "$TMP/frac.json" 'd["ranges"]["power_cap_w"] == [213, 374]' "212.4 .. 374.6 W reads as 213 .. 374 W (the lowest rounded up, the highest down)"
+T status >"$TMP/frac" 2>&1
+grep -Eq "Driver Range, Power Limit +213 \.\. 374 W \(factory setting 304 W\)" "$TMP/frac" && ok "  ... and the factory setting 304.6 W reads as 304 W (down: never above factory)" || bad "factory rounding: $(grep 'Driver Range, Power' "$TMP/frac")"
+cp "$TMP/power1_cap_min" "$TMP/power1_cap_max" "$TMP/power1_cap_default" "$H/"
+
 echo "== the other cards"
 T status --all >"$TMP/all" 2>&1
 has "$TMP/all" "NVIDIA cards are tuned only through SRS's GPU service" "NVIDIA: says so (tuned only through the GPU service)"; has "$TMP/all" "For tuning, SRS's window and command line never load NVML" "  ... for tuning the window and the command line never load NVML (the Big Top reads through it, said)"; has "$TMP/all" "UNTESTED" "NVIDIA: untested, said"
