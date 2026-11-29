@@ -40,8 +40,11 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
    (they show 2.99.0); add the 3.0.0 `<release>` entry to the AppStream
    metainfo; set the Flatpak manifest's source (tag and sum, now a placeholder)
    and the snap's grade (`devel` now); keep the README's `.flatpak` promise only
-   if that workflow job has run once; then `make guide` for the PDF and HTML.
-   The man pages get the version and month at build time.
+   if that workflow job has run once; decide on the older sample output that shows
+   V2.6.0 (the saved-report example in `docs/USER-GUIDE.md`, two in `docs/CLI-REFERENCE.md`, three
+   in `docs/SECTIONS/srs-items.md`, one in `docs/SECTIONS/tools.md`): re-paste it
+   from 3.0.0 or leave it on purpose as an example; then `make guide` for the PDF
+   and HTML. The man pages get the version and month at build time.
 4. **Commit and push** to `main`.
 5. **Push the tag:**
    ```sh
@@ -145,7 +148,7 @@ packaging/test-appimage.sh -s shots/ out/appimage/srs-sysinfo-1.2.0-x86_64.AppIm
 | `lib-version.sh` | Writes the version into the Debian changelog, spec and man pages |
 | `build-all.sh` | Runs all of the above on your PC |
 | `arch/PKGBUILD`, `arch/makepkg.conf` | Arch build (a copy of the AUR PKGBUILD that builds from the local source) with generic x86-64 flags |
-| `debian/`, `rpm/`, `man/` | Debian/Ubuntu and Fedora/openSUSE packaging, man pages |
+| `debian/`, `rpm/`, `man/` | Debian/Ubuntu and Fedora/openSUSE packaging, man pages (`debian/srs-sysinfo.prerm` and `.postrm`, `arch/srs-sysinfo.install` and the spec's `%preun` switch SRS's GPU service off when the package is removed; `apt purge` also deletes its folders) |
 | `release-notes/` | Release notes per tag |
 
 The generic tarball is the Ubuntu 24.04 package unpacked (the release workflow and
