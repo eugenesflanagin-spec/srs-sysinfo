@@ -104,6 +104,13 @@ typedef struct {
     int without_watch;              /* --without-service-watch: search although SRS's GPU service's reset watch does not
                                        listen (less safe, said plainly; the window never offers it; 3.0 triple check) */
     char run_id[64];                /* "" = made from the date (the window names its run so it can follow it) */
+    /* 3.0 Codex review run 3 F6: the plan the user confirmed is the plan that runs. A --plan run fills plan_pci (16 bytes)
+       and plan_sig when given: the card's PCI address, and a number made from that card, its values now and the values to
+       test. bind_sig (0 = none): the search does not start when its own plan gives another number (another card was
+       picked, or the card's values changed since the plan was shown) */
+    char *plan_pci;
+    unsigned long *plan_sig;
+    unsigned long bind_sig;
 } gtr_opts;
 
 void gtr_opts_default(gtr_opts *o, int axis);

@@ -717,6 +717,70 @@ grep -q "SRS's GPU service answers again: it put the start values back" "$TMP/ou
     ok "the service answers again at the last try: it put the start values back, confirmed, no marker left" || { bad "last try: exit $RC"; recf "$REC"; tail -6 "$TMP/out.back1"; }
 killsteps
 
+echo "== Codex review run 3"
+RT='3,1,1,-;amdgpu 0000:03:00.0: [drm] *ERROR* ring gfx_0.0.0 timeout, signaled seq=1, emitted seq=3'
+# F7: the made-up kernel log inside the made-up root, so the shim writes the line at the service's 2nd write (the commit
+# of -30 mV): it is in the log before the service answers, so before the step test starts - no timing margin
+fixture; : >| "$R/kmsg"; FAKE_SYSFS_CREATE="2:kmsg=$RT" start
+SRS_TEST_KMSG=$R/kmsg search ""
+expect "F7: a ring timeout logged while -30 mV was being SET counts for that step (the runner's cursor is from before the write)" 1 failure kernel-reset none False
+# F8: a kernel line too long for the runner's reader during the step at -30 mV: lost, so the step has no verdict
+fixture; start
+search "-30 kmsglong\n"
+expect "F8: a kernel line the reader had to drop during the step at -30 mV: no verdict (kernel-log-gap), nothing suggested" 1 no-verdict kernel-log-gap none False
+# F2: after the failure at -60 mV the kernel log keeps showing ring timeouts: no step back, no final check
+fixture; start
+SRS_TEST_SEARCH_QUIET_MAX_S=3 search "-60 kmsgflood 10\n"
+expect "F2: a failure at -60 mV, then ring timeouts every 0.4 s: the quiet wait is not quiet within its time (the suggestion stays, not checked)" 0 failure kernel-reset -30 False
+[ "$(writes | tr '|' '\n' | grep '^vo' | paste -sd' ')" = "vo -30 vo -40 vo -50 vo -60 vo 0" ] && js "$REC" '"not run (the reset watches were not quiet" in d["final_check"]' &&
+    grep -q "SRS writes nothing more: no step back and no final check" "$TMP/out.$N" &&
+    ok "  ... nothing written after the failure but the session's return (no step back to -50, no final check), and it says why" || { bad "  ... writes: $(writes)"; show; }
+killsteps
+# F20: the state folder takes a file but cannot be opened for its sync (mode 0300): the marker is not known to be on the disk
+fixture; start
+chmod 300 "$XDG_STATE_HOME/srs"
+search ""
+chmod 700 "$XDG_STATE_HOME/srs"
+expect "F20: the marker's folder cannot be synced: the search ends without a verdict before the first value is set" 1 no-verdict files-unwritable none False
+[ -z "$(writes | tr '|' '\n' | grep '^vo -')" ] && grep -q "step marker" "$TMP/out.$N" && [ ! -e "$MK" ] && ok "  ... no value was set, it says the step marker could not be written, no marker left" || { bad "  ... F20: $(writes)"; show; }
+# F23: a run name used before is refused before anything is opened
+fixture; start
+search ""
+nice -n 19 "$SRS" burner search undervolt --yes --run-id "t$N" --start -30 --to -40 --seconds 1 --final-check 0 >"$TMP/again.out" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "a search named t$N ran already" "$TMP/again.out" && js "$RES" 'd["checked"] is True' && [ "$(writes | tr '|' '\n' | grep -c '^vo')" = 8 ] &&
+    ok "F23: --run-id t$N again: refused (exit 2), the first run's result kept, nothing written" || { bad "F23: exit $rc"; cat "$TMP/again.out"; }
+# F14: a scripted step test (test mode) without a test socket: refused before the agreement and the service are looked at
+env -u SRS_BURNERD_SOCKET HOME="$TMP/noagree" XDG_CONFIG_HOME="$TMP/noagree/.config" nice -n 19 "$SRS" burner search undervolt --yes --events --run-id noso --start -30 --to -40 --seconds 1 >"$TMP/noso.out" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "test mode: a search runs only on a made-up /sys (SRS_TEST_SYSFS_ROOT) through a test socket" "$TMP/noso.out" &&
+    ok "F14: a scripted step test without a test socket: refused (exit 2)" || { bad "F14: exit $rc"; cat "$TMP/noso.out"; }
+# F6: the card's values change at the question: what runs must be what was shown and confirmed
+fixture; start
+python3 -I - "$SRS" "$D0/pp_od_clk_voltage" "$TMP/f6.out" <<'PYEOF'
+import os, pty, sys, time, select
+srs, od, out = sys.argv[1:4]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(srs, [srs, "burner", "search", "undervolt", "--run-id", "f6", "--start", "-30", "--to", "-40", "--seconds", "1", "--final-check", "0"])
+buf = b""; sent = 0; t0 = time.time()
+while time.time() - t0 < 60:
+    r, _, _ = select.select([fd], [], [], 0.3)
+    if r:
+        try: d = os.read(fd, 4096)
+        except OSError: break
+        if not d: break
+        buf += d
+    if not sent and b"Type yes" in buf:
+        t = open(od).read().replace("OD_VDDGFX_OFFSET:\n0mV", "OD_VDDGFX_OFFSET:\n-20mV")   # another program sets -20 mV meanwhile
+        open(od, "w").write(t)
+        os.write(fd, b"yes\n"); sent = 1
+_, st = os.waitpid(pid, 0)
+open(out, "wb").write(buf)
+sys.exit(os.WEXITSTATUS(st) if os.WIFEXITED(st) else 99)
+PYEOF
+rc=$?
+[ $rc = 2 ] && grep -q "changed since the plan above was shown" "$TMP/f6.out" && [ -z "$(writes)" ] &&
+    ok "F6: the card's voltage changed while the question waited: the search does not start (exit 2), nothing written" || { bad "F6: exit $rc, writes $(writes)"; tail -5 "$TMP/f6.out"; }
+
 echo "== ONE whole chain with the REAL step test (gpu-burn) on lavapipe: 3 steps of 2 s, 2 threads, nice 19"
 LVP=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
 if [ "${SRS_TEST_SKIP_LAVAPIPE:-0}" = 1 ]; then

@@ -2757,8 +2757,16 @@ static int cmd_burner_search(int argc, char **argv)
     if (o.plan_only) return gtr_search(&o) == 0 ? 0 : 2;
     if (!o.events) {   /* the plan first, so the warning names the numbers; then the warning, then the question */
         gtr_opts p = o;
+        char ppci[16] = "";
+        unsigned long sig = 0;
         p.plan_only = 1;
+        p.plan_pci = ppci;
+        p.plan_sig = &sig;
         if (gtr_search(&p)) return 2;
+        /* 3.0 Codex review run 3 F6: what was confirmed is what runs - the card the plan named (without --pci the search
+           picked it, and would pick again after the question), and the same plan (the card's values unchanged) */
+        if (!o.pci[0] && ppci[0]) snprintf(o.pci, sizeof o.pci, "%s", ppci);
+        o.bind_sig = sig;
     }
     burner_print_search_warning(o.events ? stderr : stdout, axis);   /* always (with --events on standard error: standard output is the event stream) */
     if (!yes) {
