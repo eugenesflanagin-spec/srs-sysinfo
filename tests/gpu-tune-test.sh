@@ -366,9 +366,11 @@ T status --pci nonsense >"$TMP/u3" 2>&1;  [ $? = 2 ] && ok "--pci with a wrong a
 T status --all --pci 0000:03:00.0 >"$TMP/u4" 2>&1; [ $? = 2 ] && ok "--all with --pci: exit 2" || bad "--all + --pci"
 for sub in auto-uv auto-oc efficiency export-lact; do
     T $sub --yes >"$TMP/u5" 2>&1; rc=$?
-    [ $rc = 2 ] && grep -q "not in this build" "$TMP/u5" || { bad "gpu-tune $sub: exit $rc"; continue; }
+    [ $rc = 2 ] && grep -q "is not a command of SRS" "$TMP/u5" || { bad "gpu-tune $sub: exit $rc"; continue; }
 done
-ok "auto-uv, auto-oc, efficiency, export-lact: not in this build, exit 2, nothing run (agree, apply, restore: tests/burner-try-test.sh; profiles: tests/burner-profile-test.sh)"
+ok "auto-uv, auto-oc, efficiency, export-lact: not a command, exit 2, nothing run (agree, apply, restore: tests/burner-try-test.sh; profiles: tests/burner-profile-test.sh)"
+grep -q "overclock | efficiency | vram" "$TMP/u5" && grep -q "'fan', 'live', 'csv', 'launch-options'" "$TMP/u5" && grep -q "'profile', 'startup', 'expert' and 'vrm'" "$TMP/u5" \
+    && ok "  ... the message lists every burner command (RTM review L67)" || { bad "old-command list"; cat "$TMP/u5"; }
 T export-lact >"$TMP/u6" 2>&1; grep -q "burner profile save-for-lact" "$TMP/u6" && ok "export-lact names its replacement (burner profile save-for-lact)" || bad "export-lact hint"
 T plan --yes >"$TMP/u5" 2>&1; [ $? = 2 ] && grep -q "unknown option '--yes'" "$TMP/u5" && ok "plan --yes: there is nothing to say yes to (exit 2)" || bad "plan --yes"
 T plan >"$TMP/u5" 2>&1; [ $? = 2 ] && grep -q "name a value" "$TMP/u5" && ok "plan without a value: exit 2" || bad "plan without a value"
