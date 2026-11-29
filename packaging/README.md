@@ -33,18 +33,38 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
    notes are 100,000 characters or longer (GitHub takes at most about 125,000,
    and its release step runs last, after every build) and when the changelog
    heading still says `unreleased`.
-   **For 3.0.0 also** (places that name the development version 2.99.x or say
-   "unreleased" on purpose until then): remove the 2.99.x paragraph under the
-   CHANGELOG heading; re-paste the `--version` transcript and the JSON example in
-   `docs/CLI-REFERENCE.md` and the version line in `docs/SECTIONS/tools.md`
-   (they show 2.99.0); add the 3.0.0 `<release>` entry to the AppStream
-   metainfo; set the Flatpak manifest's source (tag and sum, now a placeholder)
-   and the snap's grade (`devel` now); keep the README's `.flatpak` promise only
-   if that workflow job has run once; decide on the older sample output that shows
-   V2.6.0 (the saved-report example in `docs/USER-GUIDE.md`, two in `docs/CLI-REFERENCE.md`, three
-   in `docs/SECTIONS/srs-items.md`, one in `docs/SECTIONS/tools.md`): re-paste it
-   from 3.0.0 or leave it on purpose as an example; then `make guide` for the PDF
-   and HTML. The man pages get the version and month at build time.
+   **For 3.0.0 also** - the files the version bump must change (from the release-prep dry run of
+   2026-11-29; afterwards `git grep -n '2\.99'` lists only what you chose to keep and the test data at the end):
+   - **must change before the tag:**
+     - `srs.h`: `SRS_VERSION "3.0.0"` (the tests read it from there: `tests/gpu-tune-test.sh` and
+       `tests/fake-srs-burnerd.py` follow by themselves, and so does `srs.rc`'s version through the Makefile);
+     - `CHANGELOG.md`: the heading's date (`## 3.0.0 - YYYY-MM-DD`) and remove the 2.99.x paragraph under it;
+     - `docs/CLI-REFERENCE.md`: re-paste the whole `--version` transcript (`### --version`, with this build's
+       gcc string) and, in the `gpu-tune status --json` example, the service's `version` and `build`;
+     - `docs/SECTIONS/tools.md`: the GPU Service row's `srs-burnerd 2.99.0 running` example;
+     - the AppStream metainfo (`packaging/appimage/io.github.eugenesflanagin_spec.srs_sysinfo.metainfo.xml`):
+       a 3.0.0 `<release>` with real text, including the "Tested on one PC" paragraph;
+     - `snap/snapcraft.yaml`: `grade: stable`, and its comments that say 2.99.x / "set at the 3.0 release"
+       (near the top and at `grade:` / `adopt-info:`);
+     - `make guide` (about 30 s) for `docs/SRS-User-Guide.pdf` and `docs/html/SRS-User-Guide.html`, then
+       `make check-guide`;
+   - **decide** (re-paste from 3.0.0, or keep on purpose as an example):
+     - the sample output that shows V2.6.0: the saved-report title line in `docs/USER-GUIDE.md`, three in
+       `docs/SECTIONS/srs-items.md`, one in `docs/SECTIONS/tools.md` (`/usr/bin/sysreport-search, V2.6.0`),
+       and one in `docs/CLI-REFERENCE.md` (a 2.6.0 `gpu-burn` JSON result; the other 2.6.0 there is history);
+     - the `2.7.0` placeholders in `.github/ISSUE_TEMPLATE/bug_report.yml`, `hardware_wrong.yml` and
+       `packaging/appimage/SUBMIT.md`;
+     - `README.md`'s Flatpak paragraph: it says the `.flatpak` file is planned from 3.0.0 on but that the
+       workflow job has not run on GitHub yet - update it once a run (Run workflow, see below) made one;
+     - the "2.99.x / 3.0 development line" wording in this file (here and at the Flatpak build commands),
+       `packaging/flatpak/SUBMIT.md` (the snap `grade:` row), `packaging/snap/SETUP.md` and the comment at
+       the snap jobs in `.github/workflows/release.yml`;
+     - the committed `packaging/man/*` `.TH` lines (they say 2.99.0; every build stamps the real version and
+       month, so they may stay);
+   - **after the tag:** the Flatpak manifest's `sha256` (its address already names `v3.0.0`), and the AUR
+     files (step 8);
+   - **stays 2.99.0 on purpose:** test data only - `tests/burner_search_unit.c` (a made-up gpu-burn
+     result), `tests/burner-profile-test.sh` (a made-up result record) and `tests/burnerd_corpus/*.json`.
 4. **Commit and push** to `main`.
 5. **Push the tag:**
    ```sh
@@ -66,16 +86,21 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
    except `source=`, `pkgver` and the checksum must be the same. Since 3.0 that is
    more than a new `pkgver`:
    - copy the changed lines of `packaging/arch/PKGBUILD` into the AUR `PKGBUILD`:
-     the `license=` array (`'GPL-3.0-or-later' 'MIT' '0BSD' 'CC-BY-4.0'`), the
-     `optdepends` texts (polkit and the GPU service), `install=srs-sysinfo.install`
+     the `license=` array (`'GPL-3.0-or-later' 'GPL-3.0-only' 'MIT' '0BSD' 'CC-BY-4.0'`, the same as
+     the CI file; GPL-3.0-only is the GPU service srs-burnerd's three files), the whole `optdepends`
+     list (the CI file has the AUR's `libdrm`, `elksmart-comm-git` and the NVML words of `nvidia-utils`,
+     plus the newer polkit text and the GPU service), `install=srs-sysinfo.install`
      and the `package()` lines (all five man pages with their version stamp, `CREDITS.md`);
+     afterwards `diff <(sed '/^source=\|^sha256sums=\|^pkgver=/d' packaging/arch/PKGBUILD)
+     <(sed '/^source=\|^sha256sums=\|^pkgver=/d' ~/aur/srs-sysinfo/PKGBUILD)` shows only comments;
    - copy `packaging/arch/srs-sysinfo.install` into `~/aur/srs-sysinfo/` and
      `git add` it: without it, removing the package would leave the GPU service's
      socket switched on and its settings and NVIDIA drop-in behind;
    - set the new `pkgver` and `pkgrel=1`, run `updpkgsums`, then
      `makepkg --printsrcinfo > .SRCINFO`;
-   - before you push, check `.SRCINFO`: it must say `license = GPL-3.0-or-later`
-     and `install = srs-sysinfo.install`, and `git status` must list
+   - before you push, check `.SRCINFO`: it must say `license = GPL-3.0-or-later` and
+     `license = GPL-3.0-only` (and MIT, 0BSD, CC-BY-4.0), `optdepends = libdrm: ...` and
+     `install = srs-sysinfo.install`, and `git status` must list
      `srs-sysinfo.install` as tracked;
    - build it once (`makepkg -f`), then commit and push.
 
