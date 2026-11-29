@@ -46,7 +46,10 @@
  * does that; later ones work), commit-then-fails (a commit, or "r", IS made - the table reaches the card - and the
  * write still fails with EINVAL, as amdgpu does when the readjust after its upload fails: amdgpu_pm.c runs the commit,
  * then the power-state task, and returns that task's error), commit-then-fails-once (only the first commit does that;
- * later ones work), reject-write-N (the N-th write, counted from 1, fails with EINVAL and changes nothing).
+ * later ones work), reject-write-N (the N-th write, counted from 1, fails with EINVAL and changes nothing; may be named
+ * more than once), od-read-fails-on-N (the N-th read-open of a pp_od_clk_voltage, counted from 1, fails with EIO - logged
+ * as "(read)" with the result "read-fault EIO", every other read-open as "(read)" "read-ok" while this fault is set - as a
+ * table that cannot be read for a moment).
  * FAKE_SYSFS_DELAY_MS slows every write down (one-writer and SIGTERM tests).
  * FAKE_SYSFS_FOREIGN="N:COMMAND" is another program staging COMMAND (such as "vo -150" or "m 0 1450") in the card's
  * OverDrive table after the service's N-th write (0 = before its first), through the same driver rules; it is logged
@@ -572,7 +575,22 @@ static int hook_open(int dirfd, const char *rpath, int flags, int *handled)
     char full[1024];
     int i, fd, fan = 0;
     *handled = 0;
-    if (inside || !rpath || (flags & O_ACCMODE) == O_RDONLY) return 0;
+    if (inside || !rpath) return 0;
+    if ((flags & O_ACCMODE) == O_RDONLY) {   /* reads go to the plain files - except od-read-fails-on-N (RTM fix F1 L5) */
+        const char *f = getenv("FAKE_SYSFS_FAULT"), *at = f ? strstr(f, "od-read-fails-on-") : NULL;
+        static int reads;
+        const char *b2 = strrchr(rpath, '/');
+        if (!at || strcmp(b2 ? b2 + 1 : rpath, "pp_od_clk_voltage")) return 0;
+        pthread_mutex_lock(&lk);
+        reads++;
+        i = reads == atoi(at + 17);
+        pthread_mutex_unlock(&lk);
+        if (!i) { logline(rpath, "(read)", 6, "read-ok"); return 0; }
+        logline(rpath, "(read)", 6, "read-fault EIO");
+        *handled = 1;
+        errno = EIO;
+        return -1;
+    }
     if (rpath[0] != '/') {   /* relative to an open folder (openat), or to the current folder */
         char lk2[64], dir[900];
         ssize_t l;
@@ -684,9 +702,12 @@ ssize_t write(int fd, const void *buf, size_t n)
         if (d && atoi(d) > 0) { struct timespec ts = { atoi(d) / 1000, (long)(atoi(d) % 1000) * 1000000L }; nanosleep(&ts, NULL); }
     }
     if (!writes_done) foreign(path, tracked[k].kind, 0);
-    {   /* reject-write-N (3.0 phase 10 triple check): the service's N-th write (from 1) fails with EINVAL, nothing changed */
+    {   /* reject-write-N (3.0 phase 10 triple check): the service's N-th write (from 1) fails with EINVAL, nothing changed (the
+           fault may be named more than once: reject-write-2,reject-write-4) */
         const char *f = getenv("FAKE_SYSFS_FAULT"), *rw = f ? strstr(f, "reject-write-") : NULL;
-        if (rw && writes_done + 1 == atoi(rw + 13)) rc = EINVAL;
+        int hit = 0;
+        for (; rw && !hit; rw = strstr(rw + 13, "reject-write-")) if (writes_done + 1 == atoi(rw + 13)) hit = 1;
+        if (hit) rc = EINVAL;
         else rc = tracked[k].kind == 1 ? od_write(path, buf, n) : tracked[k].kind == 3 ? fan_write_file(path, buf, n) : cap_write(path, buf, n);
     }
     logline(path, buf, n, rc ? strerror(rc) : "ok");

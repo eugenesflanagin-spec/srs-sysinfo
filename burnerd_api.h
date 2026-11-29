@@ -56,7 +56,9 @@ typedef struct {
     int writes_started;             /* out: the first write of the plan was begun (a refusal before it changed nothing) */
     int fan_back;                   /* out: the automatic return first put the card's own automatic fan back ("r" in fan_curve, a
                                        commit that reached the card; RTM review L92) - said in the return's outcome; it does not
-                                       count as the plan's writes, so a passing refusal after it still waits and tries again */
+                                       count as the plan's writes, so a passing refusal after it still waits and tries again.
+                                       2 = that "r" was answered with an error after it was handed over (RTM fix F1 L3): it may
+                                       or may not have reached the card; then the attempt counts as spent (writes_started) */
     int writes_reached;             /* out: a write of the plan reached the driver (3.0 triple check: writes begun, but none
                                        reached it - a GPU reset or sleep right before the first one - changed nothing) */
     int unreached_err;              /* out: the errno that stopped the first write before the driver (ECANCELED a GPU reset,

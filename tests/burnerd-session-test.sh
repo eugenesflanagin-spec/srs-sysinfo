@@ -637,6 +637,51 @@ status; jsok "$TMP/s.json" 'd["result"]["session"]["state"] == "given-up" and d[
 waitfor 17 'd["result"]["session"] is None' && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && [ "$(vo)" = "-100mV" ] && [ "$(cap)" = 300000000 ] \
     && ok "after the quiet wait the start values are back (-100 mV; 300 W was the card's value when the session began)" || { bad "real-wait return: $(since)"; cat "$TMP/s.json"; }
 
+echo "== RTM fix F1 M2: the return's own commit is answered with an error (M29) - never the trial values committed again"
+fresh() { stop; fixture; conf; rm -rf "$STATE"; mkdir -p "$STATE"; chmod 700 "$STATE"; }
+fresh; start $FAST || exit 1
+begin; w gpu_apply_voltage_offset "\"voltage_offset_mv\":-60,\"session\":\"$TOK\""
+stop; mark; start $FAST FAKE_SYSFS_FAULT=commit-then-fails-once || exit 1   # (the return's commit is this service's first)
+waitfor 12 'd["result"]["session"] is None and d["result"]["last_return"] is not None'
+[ "$(since)" = "vo -100|c|c" ] && [ "$(vo)" = "-100mV" ] && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' \
+    && ok "the return's commit errors once: the start values, still staged, are committed once more (vo -100, c, c) - never vo -60 again; the card ends at -100 mV" \
+    || { bad "F1 M2 retry: $(since) vo $(vo)"; cat "$TMP/s.json"; }
+fresh; start $FAST || exit 1
+begin; w gpu_apply_voltage_offset "\"voltage_offset_mv\":-60,\"session\":\"$TOK\""
+stop; mark; start $FAST FAKE_SYSFS_FAULT=commit-then-fails || exit 1
+waitfor 12 'd["result"]["session"] is None and d["result"]["last_return"] is not None'
+[ "$(since)" = "vo -100|c|c" ] && ! since | grep -q "vo -60" \
+    && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is False and "NOT put back" in d["result"]["last_return"]["message"] and "trial values" in d["result"]["last_return"]["message"] and "may or may not have reached" in d["result"]["last_return"]["message"]' \
+    && ok "... and when the second commit errors too: nothing more is written (no vo -60), the outcome says the start values may or may not have reached the card" \
+    || { bad "F1 M2 twice: $(since)"; cat "$TMP/s.json"; }
+
+echo "== RTM fix F1 L4: the return of a power limit alone is exempt from the power-limit-alone refusal (M30 / L46)"
+fresh; start $FAST || exit 1; sleep 1.6   # (past the quiet wait after the service's start: the return runs at once)
+begin; w gpu_apply_power_limit "\"power_limit_w\":250,\"session\":\"$TOK\""
+sed -i 's/^0: 1375Mhz$/0: 1450Mhz/' "$D0/pp_od_clk_voltage"   # another program stages a lowest memory clock above the highest
+mark; ask "{\"method\":\"tuning_session_end\",\"session\":\"$TOK\",\"restore\":\"start\"}" >"$TMP/a.json"
+js "$TMP/a.json" 'd["ok"] is True' && [ "$(since)" = "290000000" ] && [ "$(cap)" = 290000000 ] \
+    && ok "a value outside SRS's limits staged meanwhile: the start power limit (290 W) is still put back (putting start values back must always work)" || { bad "F1 L4: $(since)"; cat "$TMP/a.json"; }
+
+echo "== RTM fix p1-F14: an end with restore=start while an admitted change is still on its way waits for it"
+fresh; start $FAST SRS_BURNERD_TEST_GATE_PAUSE_MS=1200 || exit 1; sleep 1.6
+begin
+ask "{\"method\":\"gpu_apply_voltage_offset\",$ID0,\"voltage_offset_mv\":-60,\"session\":\"$TOK\"}" >"$TMP/race.json" & RP=$!
+sleep 0.5; mark
+ask "{\"method\":\"tuning_session_end\",\"session\":\"$TOK\",\"restore\":\"start\"}" >"$TMP/a.json"; wait $RP
+waitfor 8 'd["result"]["session"] is None and d["result"]["last_return"] is not None'
+[ "$(vo)" = "-100mV" ] && js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True' && grep -q "vo -60" "$LOG" \
+    && ok "the change passed the session gate first (-60 mV written), the end waited for it and put -100 mV back - never 'already had the start values' with -60 left" \
+    || { bad "p1-F14: vo $(vo) writes $(writes)"; cat "$TMP/a.json" "$TMP/s.json"; }
+
+echo "== triage #4: a change that names the session must name the card the session began on (its ids too)"
+fresh; start $FAST || exit 1
+begin; printf '0x7551\n' >"$D0/device"; mark
+ask "{\"method\":\"gpu_apply_voltage_offset\",\"pci\":\"0000:03:00.0\",\"vendor_id\":\"0x1002\",\"device_id\":\"0x7551\",\"subsystem_vendor_id\":\"0x1eae\",\"subsystem_device_id\":\"0x8811\",\"voltage_offset_mv\":-60,\"session\":\"$TOK\"}" >"$TMP/a.json"
+js "$TMP/a.json" 'd["ok"] is False and d["code"] == "wrong-card" and "not the card this tuning session began on" in d["error"]' && [ -z "$(since)" ] \
+    && ok "another card model at the session's address (a client that read the new ids): refused (wrong-card), nothing written" || { bad "#4: $(since)"; cat "$TMP/a.json"; }
+printf '0x7550\n' >"$D0/device"
+
 echo "== safety"
 cat "$LOG" >>"$TMP/all-writes.log" 2>/dev/null
 grep -q BLOCKED "$TMP/all-writes.log" && bad "a write to a REAL /sys, /proc/sys or /dev path was attempted" || ok "no write ever went to a real /sys, /proc/sys or /dev path"

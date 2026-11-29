@@ -425,6 +425,19 @@ wrote "vo -100|c|374000000" "a commit that resets the power limit (SMU 14): the 
 fixture; start FAKE_SYSFS_FAULT=commit-resets-cap,reject-cap || exit 1
 w gpu_apply_voltage_offset '"voltage_offset_mv":-100'
 js "$TMP/a.json" "d['ok'] is False and 'writing it back failed' in d['error']" && ok "... and when that write-back fails: an error, never ignored (Tux Burner only logged it)" || { bad "failed cap write-back"; cat "$TMP/a.json"; }
+# RTM fix F1 M1: a commit that reached the card and was answered with an error (M29) AND moved the power limit (SMU 14): the
+# put-back must bring the power limit back too, and "put back" is said only when it reads as before
+fixture -50; printf '250000000\n' >"$H0/power1_cap"; start FAKE_SYSFS_FAULT=commit-then-fails-once,commit-resets-cap || exit 1
+w gpu_apply_voltage_offset '"voltage_offset_mv":-100'
+js "$TMP/a.json" "d['ok'] is False and 'The earlier values were put back (staged, committed and read back)' in d['error'] and 'SRS wrote the earlier 250 W back' in d['error']" \
+    && [ "$(writes)" = "vo -100|c|vo -50|c|250000000" ] && [ "$(cap)" = 250000000 ] && [ "$(cvo)" = "-50mV" ] \
+    && ok "RTM fix F1 M1: M29 commit error + the commit moved the power limit 250 -> 304 W: -50 mV put back AND 250 W written back (vo -100, c, vo -50, c, 250 W); said" || { bad "F1 M1: $(writes) cap $(cap)"; cat "$TMP/a.json"; }
+# RTM fix p1-F24: a voltage-only commit that moved the power limit, whose write-back fails: never "The earlier values were put back"
+fixture -100; printf '290000000\n' >"$H0/power1_cap"; start FAKE_SYSFS_FAULT=commit-resets-cap,reject-cap || exit 1
+w gpu_apply_voltage_offset '"voltage_offset_mv":-60'
+js "$TMP/a.json" "d['ok'] is False and 'The earlier values were put back' not in d['error'] and 'power limit was NOT put back' in d['error'] and 'runs at 304 W now' in d['error'] and 'Another program' not in d['error']" \
+    && [ "$(writes)" = "vo -60|c|290000000|vo -100|c|290000000" ] && [ "$(cvo)" = "-100mV" ] \
+    && ok "RTM fix p1-F24: -100 mV put back, but the power limit stays at 304 W (its write-back fails twice): 'NOT put back' named, never 'The earlier values were put back', no 'another program'" || { bad "p1-F24: $(writes) cap $(cap)"; cat "$TMP/a.json"; }
 fixture; start FAKE_SYSFS_FAULT=reject-commit || exit 1
 w gpu_reset_defaults
 js "$TMP/a.json" "d['ok'] is False and 'is not undone' in d['error'] and 'may or may not have reached the card' in d['error']" && [ "$(writes)" = "r" ] \
@@ -491,6 +504,21 @@ js "$TMP/a.json" "d['result']['also_committed'] == {'voltage_offset_mv': -50, 'm
 : >"$LOG"; w gpu_apply_power_limit '"power_limit_w":250'; wrote "250000000" "M30: nothing outside the limits in the table: a power limit alone (lowered from above factory, 374 -> 250 W) is written as before"
 : >"$LOG"; w gpu_apply_power_limit '"power_limit_w":260'
 js "$TMP/a.json" "d['ok'] is True and d['result']['also_committed'] == {}" && ok "... a power limit alone commits nothing: also_committed is empty" || { bad "also_committed power"; cat "$TMP/a.json"; }
+# RTM fix F1 L5 / p1-F11: the OverDrive table cannot be read for a moment (EIO) at ANY of the request's reads - a power limit
+# alone is then never written after that failed read (it fails closed, as the fan commit does since L90). Every read is
+# tried in turn, so the test does not depend on how many reads the service makes
+hit=0 badn=
+for N in $(seq 1 14); do
+    fixture -50; start FAKE_SYSFS_FAULT=od-read-fails-on-$N || exit 1
+    w gpu_apply_power_limit '"power_limit_w":250'
+    if grep -q "read-fault" "$LOG"; then
+        hit=$((hit + 1))
+        # the read right before a power1_cap write must have worked (the re-check right before it is the last read)
+        awk -F'\t' '$2 == "(read)" { last = $3 } $1 ~ /power1_cap$/ && last ~ /^read-fault/ { bad = 1 } END { exit !bad }' "$LOG" && badn="$badn $N"
+    fi
+done
+[ "$hit" -ge 3 ] && [ -z "$badn" ] && ok "RTM fix F1 L5: the table unreadable at each of the request's $hit reads in turn: never a power-limit write right after a failed read" \
+    || { bad "F1 L5: reads hit $hit, a power write after the failed read at:$badn"; cat "$TMP/a.json"; cat "$LOG"; }
 fixture -50; start FAKE_SYSFS_FOREIGN="1:vo -150" || exit 1
 w gpu_apply_clock_offsets '"sclk_offset_mhz":200'
 js "$TMP/a.json" "d['ok'] is False and d['code'] == 'foreign-value' and 'voltage offset -150 mV' in d['error'] and 'SRS did not commit' in d['error'] and 'on other lines, or in the fan settings, were left as they are' in d['error'] and 'replaced what another program' not in d['error']" \
