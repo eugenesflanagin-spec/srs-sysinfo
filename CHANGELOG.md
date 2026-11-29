@@ -1538,6 +1538,14 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     beside srs-burnerd(8)), stamped with the version and month like the Debian and RPM ones. The release page gets its
     own release notes (`packaging/release-notes/v3.0.0.md`) instead of this whole changelog; the release workflow's
     first step stops when the notes are 100,000 characters or longer or this heading still says "unreleased".
+  - Profiles and search results: a card's PCI address and its four PCI ids must be hex digits in every place. A file
+    with spaces, + or - signs or a second "0x" in them (for example "-001:-1:-1.0" or "0x+123") is now refused with
+    "the card's PCI address is missing or wrong" / "the card's four PCI ids are missing or wrong" instead of being
+    listed. Nothing reached the card before either (the service checks the address again).
+  - Import a search result: a name over 48 characters is refused ("a profile name has at most 48 characters")
+    instead of being saved cut short.
+  - srs-root: the small file it uses for the memory-controller (SMN) reads is made inside its root-only collecting
+    folder, so it is removed even when srs-root is stopped part-way; before, it was left in /tmp.
 
 ### Known limits and what was not tested
 
