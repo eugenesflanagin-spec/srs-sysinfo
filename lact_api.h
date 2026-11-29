@@ -59,10 +59,16 @@ int  la_config_with(const char *config, const int v[LA_N], char **out);
 /* the four values in a settings object (LA_NONE = not there) */
 void la_config_values(const char *config, int v[LA_N]);
 /* send the new settings (set_gpu_config). 0 = LACT applied them and waits *timer_s seconds for a confirmation (-1 = it
-   did not say); -1 = refused (why: LACT's own words); SRS then sent revert itself */
+   did not say; 0 = its timer is off: LACT 0.10.1 then puts them back at once, handler.rs sleep(0)); -1 = LACT refused
+   (why: LACT's own words, or "LACT has an unconfirmed change pending from another program ..."): nothing of SRS's waits
+   in LACT and nothing more was sent; -2 = no answer, or one SRS does not understand: not known whether LACT took it -
+   no revert sent (it could cancel another program's change), LACT's own timer puts it back if it did; -3 = LACT took it
+   but its answer is not a timer: SRS sent revert. (Third Fable check L2: revert only after LACT took SRS's change.)
+   Each call gives up after 5 s (la_read: 5 s for its four requests) */
 int  la_set(const char *id, const char *config, int *timer_s, char *why, size_t n);
-/* keep = 1: confirm (LACT keeps them); 0: revert (LACT puts the old ones back). 0 = done; 1 = there was nothing pending
-   (LACT's timer ran out first: the old values are back); -1 = failed (why) */
+/* keep = 1: confirm (LACT keeps them); 0: revert (LACT puts the old ones back). 0 = done (only then did LACT keep them);
+   1 = there was nothing pending ("No pending config changes": LACT's timer ran out first, the old values are back);
+   -1 = failed (why): the change still waits in LACT until its own timer puts the old values back */
 int  la_confirm(int keep, char *why, size_t n);
 /* "is LACT 0.10.x": the only versions SRS talks to */
 int  la_version_ok(const char *version);

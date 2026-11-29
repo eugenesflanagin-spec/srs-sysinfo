@@ -21,7 +21,7 @@
 #include <unistd.h>
 
 #define LA_MAX_REPLY (1024 * 1024)  /* one answer line: far more than a card's settings */
-#define LA_WAIT_MS 5000             /* per request */
+#define LA_WAIT_MS 5000             /* (third Fable check L7) for a whole read (four requests), a change or a confirmation */
 
 int la_version_ok(const char *v) { return v && !strncmp(v, "0.10.", 5) && v[5] >= '0' && v[5] <= '9'; }
 
@@ -55,15 +55,15 @@ static long long ms_now(void)
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-/* one request line, one answer line (malloc'd, without its newline). 0 = an answer; -1 = none (why) */
-static int la_call(const char *req, char **ans, char *why, size_t wn)
+/* one request line, one answer line (malloc'd, without its newline), by the time end (ms_now). 0 = an answer; -1 = none
+   (why) */
+static int la_call(const char *req, char **ans, long long end, char *why, size_t wn)
 {
     char path[108];
     struct sockaddr_un a;
     int fd;
     size_t len = 0, cap = 4096, rl = strlen(req), off = 0;
     char *b;
-    long long end;
     *ans = NULL;
     if (la_socket(path, sizeof path, why, wn)) return -1;
     if ((fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0)) < 0) { snprintf(why, wn, "no socket (%s)", strerror(errno)); return -1; }
@@ -79,7 +79,6 @@ static int la_call(const char *req, char **ans, char *why, size_t wn)
         else snprintf(why, wn, "LACT's service cannot be reached (%s: %s)", path, strerror(e));
         return -1;
     }
-    end = ms_now() + LA_WAIT_MS;
     while (off < rl + 1) {   /* the request and its newline */
         struct pollfd p = { fd, POLLOUT, 0 };
         ssize_t w;
@@ -179,9 +178,10 @@ int la_read(const char *id, la_card *c, char *why, size_t n)
     char *ans = NULL, req[300], jid[200], t[96];
     const char *d, *e;
     int i, found = 0;
+    long long end = ms_now() + LA_WAIT_MS;   /* (L7) one time limit for the whole read */
     memset(c, 0, sizeof *c);
     for (i = 0; i < LA_N; i++) c->v[i] = LA_NONE;
-    if (la_call("{\"command\":\"system_info\"}", &ans, why, n)) return -1;
+    if (la_call("{\"command\":\"system_info\"}", &ans, end, why, n)) return -1;
     if (!(d = la_data(ans, why, n)) || !tj_text(tj_key(d, "version"), c->version, sizeof c->version)) {
         if (d) snprintf(why, n, "LACT did not say its version");
         free(ans);
@@ -189,7 +189,7 @@ int la_read(const char *id, la_card *c, char *why, size_t n)
     }
     free(ans);
     if (!la_version_ok(c->version)) { snprintf(why, n, "this LACT version (%s) is not supported yet: SRS talks to LACT 0.10 only", c->version); return -1; }
-    if (la_call("{\"command\":\"list_devices\"}", &ans, why, n)) return -1;
+    if (la_call("{\"command\":\"list_devices\"}", &ans, end, why, n)) return -1;
     if (!(d = la_data(ans, why, n))) { free(ans); return -1; }
     for (i = 0; (e = tj_at(d, i)); i++)
         if (tj_text(tj_key(e, "id"), t, sizeof t) && !strcasecmp(t, id)) {
@@ -200,14 +200,14 @@ int la_read(const char *id, la_card *c, char *why, size_t n)
         }
     free(ans);
     if (!found) { snprintf(why, n, "LACT does not list this card (%s)", id); return -1; }
-    if (la_call("{\"command\":\"list_profiles\",\"args\":{\"include_state\":false}}", &ans, why, n)) return -1;
+    if (la_call("{\"command\":\"list_profiles\",\"args\":{\"include_state\":false}}", &ans, end, why, n)) return -1;
     if (!(d = la_data(ans, why, n))) { free(ans); return -1; }
     if (!tj_text(tj_key(d, "current_profile"), c->profile, sizeof c->profile)) c->profile[0] = 0;   /* null = LACT's main settings */
     c->auto_switch = tj_true(tj_key(d, "auto_switch"));
     free(ans);
     js(jid, sizeof jid, c->id);
     snprintf(req, sizeof req, "{\"command\":\"get_gpu_config\",\"args\":{\"id\":%s}}", jid);
-    if (la_call(req, &ans, why, n)) return -1;
+    if (la_call(req, &ans, end, why, n)) return -1;
     if (!(d = la_data(ans, why, n))) { free(ans); return -1; }
     d = tj_ws(d);
     if (*d != '{' || !(e = tj_skip(d, 0))) { snprintf(why, n, "LACT has no settings for this card yet (set it up in LACT once)"); free(ans); return -1; }
@@ -287,13 +287,21 @@ int la_confirm(int keep, char *why, size_t n)
        ("invalid type: string, expected internally tagged enum ConfirmCommand") */
     if (la_call(keep ? "{\"command\":\"confirm_pending_config\",\"args\":{\"command\":\"confirm\"}}"
                      : "{\"command\":\"confirm_pending_config\",\"args\":{\"command\":\"revert\"}}",
-                &ans, why, n)) return -1;
+                &ans, ms_now() + LA_WAIT_MS, why, n)) return -1;
     d = la_data(ans, w, sizeof w);
     if (d) rc = 0;
     else if (strcasestr(w, "No pending config changes")) { rc = 1; snprintf(why, n, "%s", w); }   /* the timer ran out first */
     else { rc = -1; snprintf(why, n, "%s", w); }
     free(ans);
     return rc;
+}
+
+/* is this answer LACT's error answer ({"status":"error", ...}): LACT refused, so nothing of SRS's waits in LACT */
+static int la_is_error(const char *ans)
+{
+    char st[16];
+    const char *e;
+    return ans && *tj_ws(ans) == '{' && (e = tj_skip(ans, 0)) && !*tj_ws(e) && tj_text(tj_key(ans, "status"), st, sizeof st) && !strcmp(st, "error");
 }
 
 int la_set(const char *id, const char *config, int *timer_s, char *why, size_t n)
@@ -307,19 +315,29 @@ int la_set(const char *id, const char *config, int *timer_s, char *why, size_t n
     rl = strlen(config) + strlen(jid) + 80;
     if (!(req = malloc(rl))) { snprintf(why, n, "out of memory"); return -1; }
     snprintf(req, rl, "{\"command\":\"set_gpu_config\",\"args\":{\"id\":%s,\"config\":%s}}", jid, config);
-    if (la_call(req, &ans, why, n)) {   /* no answer: LACT may have applied it - ask it to put the old values back */
+    if (la_call(req, &ans, ms_now() + LA_WAIT_MS, why, n)) {
+        /* (third Fable check L2) no answer: not known whether LACT took it. SRS sends no revert (a revert could cancel a
+           change of another program that waits in LACT); LACT's own timer puts it back if it took it */
         free(req);
-        la_confirm(0, w, sizeof w);
-        return -1;
+        return -2;
     }
     free(req);
-    if (!(d = la_data(ans, why, n))) { free(ans); la_confirm(0, w, sizeof w); return -1; }
+    if (!(d = la_data(ans, why, n))) {
+        int refused = la_is_error(ans);
+        free(ans);
+        if (!refused) return -2;   /* an answer SRS does not understand: as no answer (no revert) */
+        /* LACT refused: nothing of SRS's waits in LACT - no revert (L2). LACT refuses a change while another one waits for
+           ITS confirmation (handler.rs edit_gpu_config): that one is another program's, never SRS's */
+        if (strstr(why, "There is an unconfirmed configuration change pending"))
+            snprintf(why, n, "LACT has an unconfirmed change pending from another program; confirm or cancel it in LACT first");
+        return -1;
+    }
     if (tj_num(d, &t) && t >= 0 && t <= 3600) *timer_s = t;
-    else if (*tj_ws(d) != 'n') {   /* neither a number of seconds nor null: not the answer SRS expects */
+    else if (*tj_ws(d) != 'n') {   /* LACT took it ("ok"), but its answer is neither a number of seconds nor null: revert */
         snprintf(why, n, "LACT's answer to the change is not one SRS understands (%.120s)", d);
         free(ans);
         la_confirm(0, w, sizeof w);
-        return -1;
+        return -3;
     }
     free(ans);
     return 0;

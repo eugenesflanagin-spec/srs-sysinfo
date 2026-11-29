@@ -1685,9 +1685,19 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     Fable check H1: the first build sent the bare word `"confirm"`, which LACT 0.10.1's serde refuses - its
     ConfirmCommand is an internally tagged enum, an object - so LACT's timer put every change back; the stand-in LACT
     took the wrong shape, so the tests passed.) LACT's error words are read from its `description` and the innermost
-    `source` (L3), and an answer without its final newline or not one whole JSON object is an error, not an answer (L4). LACT is read once more right before the
-    change (a profile or settings changed while the dialog was open: nothing is sent), and afterwards LACT and the card are
-    read back and compared: the message says what they show, and plainly when it is not what was kept or put back.
+    `source` (L3), and an answer without its final newline or not one whole JSON object is an error, not an answer
+    (L4). LACT is read once more right before the change (a profile or settings changed while the dialog was open:
+    nothing is sent), and afterwards LACT and the card are read back and compared: the message says what they show,
+    and plainly when it is not what was kept or put back. "Kept" is said only when LACT answered the confirmation
+    with "ok"; after a confirmation or revert LACT did not take, SRS waits until LACT's own timer has certainly ended
+    (its seconds plus 2 s) and then lets the read-back say what happened ("Not kept: LACT put the old values back",
+    or "Kept") (third Fable check M1). LACT's confirmation timer is read from its settings file:
+    `apply_settings_timer: 0` refuses Apply through LACT before anything is sent (LACT 0.10.1 would put the values
+    back at once), and a 0 s answer from LACT is reported as not kept (L1). SRS sends revert only after LACT took
+    SRS's own change: after a refusal or no answer it sends nothing more (LACT's timer does it), and "There is an
+    unconfirmed configuration change pending" (another program's change waits in LACT) refuses with "confirm or
+    cancel it in LACT first" (L2). Every request to LACT runs in a worker thread with 5 s for a whole read, so the
+    window, the tray and the tuning session's heartbeat go on while LACT answers (L7).
     LACT not reachable, not letting the user in (its `admin_group`), switching profiles by itself, another version,
     or an answer SRS does not expect: a plain message, nothing kept. SRS never writes LACT's settings file and never
     restarts lactd. **Tested only against a stand-in LACT** (`tests/fake-lactd.py`, made-up values) that follows LACT

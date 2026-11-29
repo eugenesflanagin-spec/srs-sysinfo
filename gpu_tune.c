@@ -581,6 +581,11 @@ static void lact_parse(gtune_status *st, const char *text)
             if (!pass) {
                 if (depth == 1 && !strcmp(k, "current_profile") && *val && strcmp(val, "null") && strcmp(val, "~")) { L->has_profile = 1; snprintf(L->profile, sizeof L->profile, "%s", val); }
                 if (depth == 1 && !strcmp(k, "auto_switch_profiles") && !strcmp(val, "true")) L->auto_switch = 1;
+                if (depth == 1 && !strcmp(k, "apply_settings_timer")) {   /* (third Fable check L1) */
+                    char *e;
+                    long t = strtol(val, &e, 10);
+                    if (e != val && !*e && t >= 0 && t <= 86400) L->apply_timer = (int)t;
+                }
                 continue;
             }
             if (!*val) continue;
@@ -616,6 +621,7 @@ static void lact_read(gtune_status *st)
     size_t len = 0;
     int g;
     L->running = bc_lact_running(t_root());
+    L->apply_timer = -1;
     t_path(L->config, sizeof L->config, "/etc/lact/config.yaml");
     if ((t = t_slurp(L->config, 1024 * 1024, &len, NULL))) {
         L->config_read = 1;

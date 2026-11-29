@@ -148,6 +148,7 @@ typedef struct {
     int has_profile;
     char profile[64];               /* the active profile's name */
     int auto_switch;                /* LACT switches profiles by itself */
+    int apply_timer;                /* its apply_settings_timer in seconds (0 = LACT puts every change back at once), -1 = not in the file */
     /* the LACT fingerprint (design 4.7): before a change SRS keeps a copy of the file; changed = it differs from the copy
        made at SRS's last change of this boot (SRS never writes it: LACT, or somebody, changed it) */
     int changed;

@@ -95,6 +95,7 @@ struct qgui {
     int ended, have_sugg, sugg, checked, returned, res_ax, res_ri, res_value;
     char res_run[64];
     int dead, hold;
+    int lact_busy;                  /* a LACT request (or the wait for LACT's timer) runs: the test script waits */
 };
 
 static GtkWidget *g_qdlg;           /* the page's own dialog that is open now (tests read it) */
@@ -1017,6 +1018,77 @@ static void on_deep(GtkToggleButton *t, gpointer d)
 static void on_opt(GtkWidget *w, gpointer d) { qgui *Q = d; (void)w; if (!Q->setting) rows_check(Q); }
 
 /* ------------------------------------------------------------------ Apply through LACT (lact_api.c) */
+/* (third Fable check L7) every request to LACT runs in a worker thread while the window goes on (the tuning session's
+   heartbeat, the tray, redrawing): the page waits in a nested main loop, insensitive, and its memory is held */
+typedef struct {
+    int op;                         /* 0 la_read, 1 la_set, 2 la_confirm, 3 only wait */
+    const char *id, *cfg;
+    la_card *c;
+    int keep, timer, rc, wait_ms;
+    char why[1200];
+    GMainLoop *ml;
+} la_job;
+static gboolean la_job_end(gpointer p) { la_job *j = p; g_main_loop_quit(j->ml); return G_SOURCE_REMOVE; }
+static gpointer la_job_run(gpointer p)
+{
+    la_job *j = p;
+    j->why[0] = 0;
+    if (j->op == 0) j->rc = la_read(j->id, j->c, j->why, sizeof j->why);
+    else if (j->op == 1) j->rc = la_set(j->id, j->cfg, &j->timer, j->why, sizeof j->why);
+    else j->rc = la_confirm(j->keep, j->why, sizeof j->why);
+    g_idle_add(la_job_end, j);
+    return NULL;
+}
+static void lact_job(qgui *Q, la_job *j)
+{
+    GThread *t = NULL;
+    j->ml = g_main_loop_new(NULL, FALSE);
+    Q->hold++;
+    Q->lact_busy = 1;
+    if (!Q->dead) gtk_widget_set_sensitive(Q->page, FALSE);
+    if (j->op == 3) g_timeout_add(j->wait_ms, la_job_end, j);
+    else t = g_thread_new("srs-lact", la_job_run, j);
+    g_main_loop_run(j->ml);
+    if (t) g_thread_join(t);
+    g_main_loop_unref(j->ml);
+    Q->lact_busy = 0;
+    Q->hold--;
+    if (!Q->dead) gtk_widget_set_sensitive(Q->page, TRUE);
+}
+static int q_la_read(qgui *Q, const char *id, la_card *c, char *why, size_t n)
+{
+    la_job j = { .op = 0, .id = id, .c = c };
+    lact_job(Q, &j);
+    snprintf(why, n, "%s", j.why);
+    return j.rc;
+}
+static int q_la_set(qgui *Q, const char *id, const char *cfg, int *timer, char *why, size_t n)
+{
+    la_job j = { .op = 1, .id = id, .cfg = cfg };
+    lact_job(Q, &j);
+    *timer = j.timer;
+    snprintf(why, n, "%s", j.why);
+    return j.rc;
+}
+static int q_la_confirm(qgui *Q, int keep, char *why, size_t n)
+{
+    la_job j = { .op = 2, .keep = keep };
+    lact_job(Q, &j);
+    snprintf(why, n, "%s", j.why);
+    return j.rc;
+}
+/* (third Fable check M1) wait until LACT's own timer has certainly ended: its seconds from just before the change was
+   sent, plus a margin; the window goes on meanwhile */
+#define LA_MARGIN_MS 2000
+static void q_wait_timer(qgui *Q, int timer_s, gint64 sent_us)
+{
+    la_job j = { .op = 3 };
+    gint64 left = (gint64)timer_s * 1000 + LA_MARGIN_MS - (g_get_monotonic_time() - sent_us) / 1000;
+    j.wait_ms = left < 500 ? 500 : left > 3600 * 1000 ? 3600 * 1000 : (int)left;
+    say(Q, "SRS waits %d s for LACT's own timer to end, then reads LACT and the card back.", (j.wait_ms + 999) / 1000);
+    lact_job(Q, &j);
+}
+
 typedef struct { GtkWidget *d, *lbl; int left; guint t; } keep_t;
 static gboolean keep_tick(gpointer p)
 {
@@ -1036,12 +1108,14 @@ static void tick_req(GtkToggleButton *t, gpointer ok)
     g_list_free(c);
     gtk_widget_set_sensitive(GTK_WIDGET(ok), all);
 }
+static const char *lv_words(char *b, size_t n, int v, const char *unit, int sign) { return fv(b, n, v == LA_NONE ? GTN_NONE : v, unit, sign); }
 static void on_lact_apply(GtkButton *b, gpointer d)
 {
     qgui *Q = d;
     const gtune_gpu *g = gpu(Q);
-    int v[4], lv[LA_N], i, timer, ntick = 0, rc, kept;
-    char id[96], why[1200], code[32], t[1600], a[32], c[32];
+    int v[4], lv[LA_N], nv[LA_N], i, timer, ntick = 0, rc, confirmed = 0, asked_keep = -1, waited = 0, lact_timer;
+    gint64 sent_us;
+    char id[96], why[1200], code[32], t[1600], a[32], c[32], e[32], f[32];
     la_card L, L2;
     bp_want w;
     bw_list bl;
@@ -1054,6 +1128,12 @@ static void on_lact_apply(GtkButton *b, gpointer d)
     if (gtune_agreement_get(NULL, 0) != BURNER_AGREEMENT_VERSION) { say(Q, "Apply through LACT: accept the GPU tuning agreement first (Unlock GPU tuning...)."); return; }
     if (!Q->st->lact.running) { say(Q, "Apply through LACT: LACT is not running. Use Apply... (SRS's own path) instead."); return; }
     if (Q->following || gtr_running(NULL, NULL, 0)) { say(Q, "Apply through LACT: a search or test is running. Wait for it, or Stop it."); return; }
+    if (Q->st->lact.config_read && Q->st->lact.apply_timer == 0) {   /* (third Fable check L1) LACT 0.10.1 reverts at once then */
+        say(Q, "Apply through LACT: LACT's confirmation timer is off (apply_settings_timer: 0), so LACT would put the old values back at once; "
+               "set it in LACT's settings. Nothing was changed.");
+        return;
+    }
+    lact_timer = Q->st->lact.apply_timer;
     if (!plan_values(Q, v)) { say(Q, "Apply through LACT: no row is ticked. Tick \"change\" on the rows to apply."); return; }
     want_of(v, &w);
     /* SRS's own limits first, as for Save for LACT: the card's ranges, the floor and ceiling, no raised voltage, no power
@@ -1063,14 +1143,15 @@ static void on_lact_apply(GtkButton *b, gpointer d)
         return;
     }
     la_card_id(g->vendor_id, g->device_id, g->sub_vendor, g->sub_device, g->pci, id, sizeof id);
-    if (la_read(id, &L, why, sizeof why)) { say(Q, "Apply through LACT: %s. Nothing was changed.", why); return; }
+    if (q_la_read(Q, id, &L, why, sizeof why)) { la_free(&L); if (!Q->dead) say(Q, "Apply through LACT: %s. Nothing was changed.", why); return; }
+    if (Q->dead) { la_free(&L); return; }
     if (L.auto_switch) {
         say(Q, "Apply through LACT: LACT switches its profiles by itself (automatic switching is on), so SRS cannot tell which profile would keep "
                "the values. Turn it off in LACT first. Nothing was changed.");
         la_free(&L);
         return;
     }
-    for (i = 0; i < LA_N; i++) lv[i] = v[i] == GTN_NONE ? LA_NONE : v[i];
+    for (i = 0; i < LA_N; i++) { lv[i] = v[i] == GTN_NONE ? LA_NONE : v[i]; nv[i] = v[i] == GTN_NONE ? L.v[i] : v[i]; }
     if (la_config_with(L.config, lv, &cfg)) { say(Q, "Apply through LACT: LACT's settings for this card are not in a form SRS can change. Nothing was changed."); la_free(&L); return; }
     dl = dlg_new(Q, "Apply through LACT", "_Apply through LACT", &box);
     snprintf(t, sizeof t, "LACT %s keeps these values in %s for %s. LACT owns them afterwards: no conflict with LACT, no \"Test anyway\". "
@@ -1080,8 +1161,7 @@ static void on_lact_apply(GtkButton *b, gpointer d)
     dpar(box, "", t, 0);
     for (i = 0; i < Q_N; i++) {
         if (v[i] == GTN_NONE) continue;
-        snprintf(t, sizeof t, "%s: %s -> %s", words[i], fv(a, sizeof a, L.v[i] == LA_NONE ? GTN_NONE : L.v[i], units[i], i < 2),
-                 fv(c, sizeof c, v[i], units[i], i < 2));
+        snprintf(t, sizeof t, "%s: %s -> %s", words[i], lv_words(a, sizeof a, L.v[i], units[i], i < 2), fv(c, sizeof c, v[i], units[i], i < 2));
         dpar(box, "", t, 0);
     }
     bw_drop_equal_power(g, &w);
@@ -1113,7 +1193,9 @@ static void on_lact_apply(GtkButton *b, gpointer d)
     {   /* LACT once more, now: what is sent is exactly what was shown (another profile chosen, or LACT's settings changed while
            the dialog was open, would otherwise get the old profile's whole block, fan included) */
         la_card N;
-        if (la_read(id, &N, why, sizeof why)) { say(Q, "Apply through LACT: %s. Nothing was changed.", why); la_free(&L); free(cfg); return; }
+        rc = q_la_read(Q, id, &N, why, sizeof why);
+        if (Q->dead) { la_free(&N); la_free(&L); free(cfg); return; }
+        if (rc) { la_free(&N); say(Q, "Apply through LACT: %s. Nothing was changed.", why); la_free(&L); free(cfg); return; }
         rc = strcmp(N.profile, L.profile) || strcmp(N.config, L.config) || N.auto_switch;
         la_free(&N);
         if (rc) {
@@ -1125,20 +1207,31 @@ static void on_lact_apply(GtkButton *b, gpointer d)
         }
     }
     if (gtune_tool_end_session(Q->tool)) say(Q, "Try a setting's tuning session ended (the card keeps its values) so that LACT alone sets the card.");
-    if (la_set(L.id, cfg, &timer, why, sizeof why)) { say(Q, "Apply through LACT: %s. Nothing was kept (SRS asked LACT to put its old values back).", why); la_free(&L); free(cfg); return; }
+    sent_us = g_get_monotonic_time();
+    rc = q_la_set(Q, L.id, cfg, &timer, why, sizeof why);
     free(cfg);
-    kept = -1;
-    if (timer == 0) {   /* LACT's confirm timer is off: it keeps a change at once */
-        say(Q, "LACT took the values at once (its confirm timer, apply_settings_timer, is off): there was nothing to confirm.");
-        kept = 1;
-    } else {   /* Keep these settings? - confirmed ONLY by the click */
+    if (rc == -1) {   /* LACT refused: nothing of SRS's waits in LACT, nothing more is sent (L2) */
+        if (!Q->dead) say(Q, "Apply through LACT: %s. Nothing was changed.", why);
+        la_free(&L);
+        return;
+    }
+    if (timer < 0) timer = lact_timer >= 0 ? lact_timer : 5;   /* (not said: LACT's settings file, else LACT's own default, 5 s) */
+    if (rc == -2 || rc == -3) {   /* not known whether LACT took it: its own timer puts it back; the read-back tells */
+        if (!Q->dead) say(Q, "Apply through LACT: %s. %s", why, rc == -3 ? "SRS asked LACT to put its old values back." :
+                          "SRS sends nothing more: if LACT took the change, its own timer puts the old values back.");
+        if (!Q->dead) { q_wait_timer(Q, timer, sent_us); waited = 1; }
+    } else if (timer == 0) {   /* (L1) LACT 0.10.1 has no "kept at once": a 0 s timer puts the old values back at once */
+        if (!Q->dead) say(Q, "LACT's confirmation timer is off (apply_settings_timer: 0), so LACT put the old values back at once: nothing was "
+                             "kept. Set the timer (5 s or more) in LACT's settings.");
+        if (!Q->dead) { q_wait_timer(Q, 0, sent_us); waited = 1; }
+    } else if (!Q->dead) {   /* Keep these settings? - confirmed ONLY by the click, and kept only when LACT says so */
         keep_t k;
         GtkWidget *kb;
         int r;
         dl = dlg_new(Q, "Keep these settings?", "_Keep these settings", &box);
         dpar(box, "", "LACT applied the new values. Check the card (the screen, a game) and keep them only if all is well.", 0);
         k.d = dl;
-        k.left = timer > 1 ? timer - 1 : timer < 0 ? 5 : 1;   /* (a second before LACT's own timer, so the click never comes too late) */
+        k.left = timer > 1 ? timer - 1 : 1;   /* (a second before LACT's own timer, so the click never comes too late) */
         snprintf(t, sizeof t, "LACT puts the old values back in %d s unless you keep these.", k.left);
         k.lbl = lbl(t, 1);
         cls(k.lbl, "burner-orange", 1);
@@ -1151,45 +1244,55 @@ static void on_lact_apply(GtkButton *b, gpointer d)
         if (k.t) { g_source_remove(k.t); k.t = 0; }
         if (k.d) g_object_remove_weak_pointer(G_OBJECT(k.d), (gpointer *)&k.d);
         gtd_end(&dl);
-        if (r == GTK_RESPONSE_OK) {
-            kept = 1;
-            if ((rc = la_confirm(1, why, sizeof why)) == 1) say(Q, "LACT says nothing was waiting for a confirmation (%s).", why);
-            else if (rc < 0) say(Q, "LACT did not take the confirmation (%s).", why);
+        asked_keep = r == GTK_RESPONSE_OK;
+        rc = q_la_confirm(Q, asked_keep, why, sizeof why);   /* (also when the window went meanwhile: then revert) */
+        if (Q->dead) { la_free(&L); return; }
+        if (asked_keep) {
+            if (rc == 0) confirmed = 1;
+            else if (rc == 1) say(Q, "LACT did NOT keep them: its own timer had already put the old values back (LACT: %s).", why);
+            else { say(Q, "LACT did NOT confirm (%s): its timer puts the old values back.", why); q_wait_timer(Q, timer, sent_us); waited = 1; }
         } else {
-            kept = 0;
-            rc = la_confirm(0, why, sizeof why);
-            say(Q, "%s SRS asked LACT to put the old values back%s.", r == GTK_RESPONSE_DELETE_EVENT ? "Not kept in time." : "Not kept.",
-                rc < 0 ? " (LACT did not answer: its own timer does it)" : "");
+            say(Q, "%s SRS asked LACT to put the old values back.", r == GTK_RESPONSE_DELETE_EVENT ? "Not kept in time." : "Not kept.");
+            if (rc == 1) say(Q, "LACT's own timer had already put them back (LACT: %s).", why);
+            else if (rc < 0) { say(Q, "LACT did not take the request (%s): its own timer puts them back.", why); q_wait_timer(Q, timer, sent_us); waited = 1; }
         }
     }
-    /* read back: LACT and the card, compared with what was wanted - the sentence follows what they show, not what was sent */
-    if (!la_read(id, &L2, why, sizeof why)) {
-        int same_new = 1, same_old = 1;
-        for (i = 0; i < Q_N; i++) {
-            if (v[i] == GTN_NONE) continue;
-            if (L2.v[i] != v[i]) same_new = 0;
-            if (L2.v[i] != L.v[i]) same_old = 0;
-        }
-        snprintf(t, sizeof t, "LACT now: voltage offset %s, core clock offset %s, memory clock %s, power limit %s.",
-                 fv(a, sizeof a, L2.v[LA_VO] == LA_NONE ? GTN_NONE : L2.v[LA_VO], "mV", 1), fv(c, sizeof c, L2.v[LA_SCLK] == LA_NONE ? GTN_NONE : L2.v[LA_SCLK], "MHz", 1),
-                 fv(why, 32, L2.v[LA_MCLK] == LA_NONE ? GTN_NONE : L2.v[LA_MCLK], "MHz", 0), fv(why + 40, 32, L2.v[LA_POWER] == LA_NONE ? GTN_NONE : L2.v[LA_POWER], "W", 0));
-        say(Q, "%s", t);
-        if (kept == 1 && same_new) say(Q, "Kept: LACT keeps the new values%s%s%s.", L.profile[0] ? " in its profile \"" : " in its main settings", L.profile, L.profile[0] ? "\"" : "");
-        else if (kept == 1) say(Q, "LACT does NOT show the new values: they were not kept. Check LACT and the card.");
-        else if (same_old) say(Q, "LACT is back on its old values.");
-        else say(Q, "LACT shows neither its old values nor the new ones: check LACT and the card.");
+    if (Q->dead) { la_free(&L); return; }
+    (void)waited;
+    /* read back: LACT and the card - the outcome follows what they show, not what was sent or clicked */
+    rc = q_la_read(Q, id, &L2, why, sizeof why);
+    if (Q->dead) { la_free(&L2); la_free(&L); return; }
+    {
+        int same_new = 1, same_old = 1, now_new = 0;
+        if (!rc) {
+            for (i = 0; i < LA_N; i++) {
+                if (L2.v[i] != nv[i]) same_new = 0;
+                if (L2.v[i] != L.v[i]) same_old = 0;
+            }
+            say(Q, "LACT now: voltage offset %s, core clock offset %s, memory clock %s, power limit %s.", lv_words(a, sizeof a, L2.v[LA_VO], "mV", 1),
+                lv_words(c, sizeof c, L2.v[LA_SCLK], "MHz", 1), lv_words(e, sizeof e, L2.v[LA_MCLK], "MHz", 0), lv_words(f, sizeof f, L2.v[LA_POWER], "W", 0));
+            if (confirmed && same_new) { now_new = 1; say(Q, "Kept: LACT keeps the new values%s%s%s.", L.profile[0] ? " in its profile \"" : " in its main settings", L.profile, L.profile[0] ? "\"" : ""); }
+            else if (confirmed) say(Q, "LACT confirmed, but it does NOT show the new values: check LACT and the card.");
+            else if (same_old) say(Q, "Not kept: LACT put the old values back.");
+            else if (same_new) { now_new = 1; say(Q, "LACT still shows the new values although SRS did not keep them: check LACT (it may have kept them after all)."); }
+            else say(Q, "LACT shows neither its old values nor the new ones: check LACT and the card.");
+        } else say(Q, "SRS could not read LACT back (%s): check LACT and the card.", why);
         la_free(&L2);
-    } else say(Q, "SRS could not read LACT back (%s): check LACT and the card.", why);
-    refresh(Q);
-    if ((g = gpu(Q))) {
-        int cv[Q_N], diff = 0;
-        cv[Q_VO] = g->vo_mv; cv[Q_SCLK] = g->sclk_off_mhz; cv[Q_MCLK] = g->mclk_max_mhz; cv[Q_POWER] = g->cap_w;
-        for (i = 0; i < Q_N; i++) if (v[i] != GTN_NONE && cv[i] != (kept == 1 ? v[i] : L.v[i])) diff = 1;
-        say(Q, "The card now: voltage offset %s, core clock offset %s, memory clock %s, power limit %s.%s", fv(a, sizeof a, g->vo_mv, "mV", 1),
-            fv(c, sizeof c, g->sclk_off_mhz, "MHz", 1), fv(why, 32, g->mclk_max_mhz, "MHz", 0), fv(why + 40, 32, g->cap_w, "W", 0),
-            diff ? (kept == 1 ? " The card does NOT show the new values yet: check LACT." : " The card does NOT show LACT's old values: check LACT.") : "");
+        refresh(Q);
+        if ((g = gpu(Q))) {
+            int cv[Q_N], diff = 0;
+            cv[Q_VO] = g->vo_mv; cv[Q_SCLK] = g->sclk_off_mhz; cv[Q_MCLK] = g->mclk_max_mhz; cv[Q_POWER] = g->cap_w;
+            for (i = 0; i < Q_N; i++) {
+                int want = now_new ? nv[i] : L.v[i];
+                if (want != LA_NONE && cv[i] != GTN_NONE && cv[i] != want) diff = 1;
+            }
+            say(Q, "The card now: voltage offset %s, core clock offset %s, memory clock %s, power limit %s.%s", fv(a, sizeof a, g->vo_mv, "mV", 1),
+                fv(c, sizeof c, g->sclk_off_mhz, "MHz", 1), fv(e, sizeof e, g->mclk_max_mhz, "MHz", 0), fv(f, sizeof f, g->cap_w, "W", 0),
+                diff ? (now_new ? " The card does NOT show the new values yet: check LACT." : " The card does NOT show LACT's old values: check LACT.") : "");
+        }
     }
     la_free(&L);
+    (void)asked_keep;
 }
 
 /* ------------------------------------------------------------------ refresh */
@@ -1368,7 +1471,7 @@ static gboolean script_tick(gpointer d)
     char *l, cmd[32] = "", a1[200] = "", a2[200] = "";
     GtkWidget *dl = any_dialog();
     if (!g_qscript || Q->dead) return G_SOURCE_REMOVE;
-    if (g_qclick || !gtk_widget_get_mapped(Q->page)) return G_SOURCE_CONTINUE;
+    if (g_qclick || Q->lact_busy || !gtk_widget_get_mapped(Q->page)) return G_SOURCE_CONTINUE;
     if (g_qwait == 1 && Q->following) return G_SOURCE_CONTINUE;          /* wait-end */
     if (g_qwait == 2 && !dl) return G_SOURCE_CONTINUE;                   /* wait-dialog */
     if (g_qwait == 3 && dl) return G_SOURCE_CONTINUE;                    /* wait-no-dialog */

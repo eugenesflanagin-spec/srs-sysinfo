@@ -436,7 +436,7 @@ printf '%s\n' "tick vo" "set vo -70" "click lact" wait-dialog "dialog-press ok" 
 gui revert
 lact_clean revert
 has "$TMP/gui-revert.log" "output: Not kept. SRS asked LACT to put the old values back" "not kept: SRS reverts"
-has "$TMP/gui-revert.log" "output: LACT is back on its old values." "  ... and LACT reads back its old values"
+has "$TMP/gui-revert.log" "output: Not kept: LACT put the old values back." "  ... and LACT reads back its old values"
 has "$TMP/gui-revert.log" "output: The card now: voltage offset -40 mV" "  ... the card too"
 python3 -I - "$TMP/lactd.log" <<'PY' && ok "  ... lactd got revert, never confirm" || bad "  ... the sequence: $(cat "$TMP/lactd.log")"
 import json, sys
@@ -457,6 +457,65 @@ printf '%s\n' "tick vo" "set vo -70" "click lact" wait-dialog "dialog-press ok" 
 gui refused
 lact_clean refused
 has "$TMP/gui-refused.log" "LACT refused: Could not apply settings: made-up refusal" "LACT refuses: its own words, nothing kept"
+grep -q '"confirm_pending_config"' "$TMP/lactd.log" && bad "  ... SRS sent confirm or revert after LACT refused its change" || ok "  ... and no revert after a refused change (nothing of SRS's waits in LACT: third Fable check L2)"
+
+echo "== Apply through LACT: a confirmation or revert LACT refuses (third Fable check M1)"
+lactd --timer 3 --confirm-error
+printf '%s\n' "tick vo" "set vo -60" "click lact" wait-dialog "dialog-press ok" wait-dialog "dialog-press ok" wait-no-dialog sleep dump quit >"$TMP/script-noconf"
+gui noconf
+lact_clean noconf
+L=$TMP/gui-noconf.log
+has "$L" "output: LACT did NOT confirm (LACT refused: Could not confirm config): its timer puts the old values back." "Keep clicked, LACT refuses the confirmation: said plainly"
+has "$L" "output: SRS waits" "  ... SRS waits out LACT's own timer before it reads back"
+has "$L" "output: Not kept: LACT put the old values back." "  ... and the read-back says what really happened"
+hasnt "$L" "output: Kept:" "  ... never \"Kept\" after a refused confirmation"
+has "$L" "output: The card now: voltage offset -40 mV" "  ... the card is back on LACT's old value"
+hasnt "$L" "does NOT show" "  ... LACT and the card agree"
+grep -q '"timer": "reverted"' "$TMP/lactd.log" && ok "  ... (the stand-in's timer did put them back before the read-back)" || bad "  ... the stand-in's timer did not run: $(cat "$TMP/lactd.log")"
+lactd --timer 3 --confirm-error
+printf '%s\n' "tick vo" "set vo -60" "click lact" wait-dialog "dialog-press ok" wait-dialog "dialog-press cancel" wait-no-dialog sleep dump quit >"$TMP/script-norev"
+gui norev
+lact_clean norev
+L=$TMP/gui-norev.log
+has "$L" "output: LACT did not take the request (LACT refused: Could not confirm config): its own timer puts them back." "Put the old ones back, LACT refuses the revert: said plainly"
+has "$L" "output: Not kept: LACT put the old values back." "  ... after LACT's timer: the old values, from the read-back"
+hasnt "$L" "neither its old values nor the new ones" "  ... no false alarm"
+
+echo "== Apply through LACT: another program's change waits in LACT; no answer; a cut-off answer; LACT's timer off (L1, L2, L4)"
+lactd --pending
+printf '%s\n' "tick vo" "set vo -60" "click lact" wait-dialog "dialog-press ok" wait-no-dialog sleep dump quit >"$TMP/script-pending"
+gui pending
+lact_clean pending
+has "$TMP/gui-pending.log" "LACT has an unconfirmed change pending from another program; confirm or cancel it in LACT first" "another program's change waits in LACT: refused, plainly"
+grep -q '"confirm_pending_config"' "$TMP/lactd.log" && bad "  ... SRS confirmed or reverted another program's change" || ok "  ... and SRS never confirmed or reverted it"
+lactd --timer 2 --silent-set
+printf '%s\n' "tick vo" "set vo -60" "click lact" wait-dialog "dialog-press ok" wait-no-dialog sleep dump quit >"$TMP/script-silent"
+gui silent
+lact_clean silent
+L=$TMP/gui-silent.log
+has "$L" "LACT's service did not answer in time. SRS sends nothing more: if LACT took the change, its own timer puts the old values back." "no answer to the change: said plainly, nothing more sent"
+grep -q '"confirm_pending_config"' "$TMP/lactd.log" && bad "  ... SRS sent confirm or revert without knowing the change was its" || ok "  ... no confirm, no revert (L2)"
+has "$L" "output: Not kept: LACT put the old values back." "  ... the read-back after LACT's timer: the old values"
+lactd --cut list_profiles
+printf '%s\n' "tick vo" "set vo -60" "click lact" sleep dump quit >"$TMP/script-cut"
+gui cut
+has "$TMP/gui-cut.log" "LACT's answer was cut off" "an answer cut off before its newline is an error (third Fable check L4)"
+[ "$(nreq)" = 3 ] && ok "  ... and nothing was sent after it" || bad "  ... requests: $(cat "$TMP/lactd.log")"
+lactd --timer 0
+printf '%s\n' "tick vo" "set vo -60" "click lact" wait-dialog "dialog-press ok" wait-no-dialog sleep dump quit >"$TMP/script-zero"
+gui zero
+lact_clean zero
+L=$TMP/gui-zero.log
+has "$L" "LACT's confirmation timer is off (apply_settings_timer: 0), so LACT put the old values back at once" "LACT answers a 0 s timer: not kept, said plainly (L1)"
+has "$L" "output: Not kept: LACT put the old values back." "  ... and the read-back agrees"
+hasnt "$L" "dialog: Keep these settings?" "  ... no Keep question"
+sed -i 's/^apply_settings_timer: 5$/apply_settings_timer: 0/' "$R/etc/lact/config.yaml"
+lactd
+printf '%s\n' "tick vo" "set vo -60" "click lact" sleep dump quit >"$TMP/script-zerocfg"
+gui zerocfg
+has "$TMP/gui-zerocfg.log" "LACT's confirmation timer is off (apply_settings_timer: 0), so LACT would put the old values back at once; set it in LACT's settings" "LACT's settings say apply_settings_timer: 0: refused before anything is sent (L1)"
+[ "$(nreq)" = 0 ] && ok "  ... LACT was not asked at all" || bad "  ... requests: $(cat "$TMP/lactd.log")"
+sed -i 's/^apply_settings_timer: 0$/apply_settings_timer: 5/' "$R/etc/lact/config.yaml"
 
 lactd --version 0.11.0
 printf '%s\n' "tick vo" "set vo -70" "click lact" sleep dump quit >"$TMP/script-ver"
