@@ -20,8 +20,8 @@
  *                                   unlocked; without it the service only reads
  *   srs-burnerd --remove [--user N] switch it off again and remove its settings (or only take one user off the list)
  *   srs-burnerd --set-limit NAME=VALUE [--i-accept-the-risk]
- *                                   move a limit (voltage-floor in mV, sclk-ceiling in MHz, or NAME=default); loosening
- *                                   one past its default needs --i-accept-the-risk
+ *                                   move a limit (voltage-floor in mV, sclk-ceiling in MHz, allow-lact-override=0|1, or
+ *                                   NAME=default); loosening one past its default needs --i-accept-the-risk
  *   srs-burnerd --agreement | --limits | --paths | --version | --help
  *
  * Who may connect: the socket is mode 0666 and the real gate is the caller's user id from the kernel (SO_PEERCRED),
@@ -1301,7 +1301,7 @@ static int do_limits(void)
     return 0;
 }
 
-/* --set-limit voltage-floor=-130 | sclk-ceiling=1200 | NAME=default. Moving a limit past its default needs
+/* --set-limit voltage-floor=-130 | sclk-ceiling=1200 | allow-lact-override=1 | NAME=default. Moving a limit past its default needs
    --i-accept-the-risk (the window asks for the typed confirmation first, design 4.4); making it stricter does not */
 static int do_set_limit(const char *spec, int risk)
 {

@@ -33,6 +33,15 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
    notes are 100,000 characters or longer (GitHub takes at most about 125,000,
    and its release step runs last, after every build) and when the changelog
    heading still says `unreleased`.
+   **For 3.0.0 also** (places that name the development version 2.99.x or say
+   "unreleased" on purpose until then): remove the 2.99.x paragraph under the
+   CHANGELOG heading; re-paste the `--version` transcript and the JSON example in
+   `docs/CLI-REFERENCE.md` and the version line in `docs/SECTIONS/tools.md`
+   (they show 2.99.0); add the 3.0.0 `<release>` entry to the AppStream
+   metainfo; set the Flatpak manifest's source (tag and sum, now a placeholder)
+   and the snap's grade (`devel` now); keep the README's `.flatpak` promise only
+   if that workflow job has run once; then `make guide` for the PDF and HTML.
+   The man pages get the version and month at build time.
 4. **Commit and push** to `main`.
 5. **Push the tag:**
    ```sh

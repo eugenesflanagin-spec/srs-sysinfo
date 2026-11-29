@@ -135,8 +135,8 @@ while a value outside SRS's limits sits in the card's table \(em for example LAC
 floor \(em every voltage, clock or memory-clock change that does not set that value is refused; set it inside the
 limits in the same request, or use back to factory settings.
 .B A power-limit change alone is refused too
-.RB ( foreign-value ;
-the owner's decision of 2026-11-28): it needs no commit, but on some kernels a power-limit write may also send the
+.RB ( foreign-value ):
+it needs no commit, but on some kernels a power-limit write may also send the
 driver's staged values (Linux 7.4 sends only the committed ones; other kernels were not checked), and the service
 cannot tell a value another program staged from one the card already runs. The table and the fan files are read
 again right before the power-limit write. The service's own write-back of a power limit (after a commit, or a set
@@ -162,7 +162,7 @@ the change started cannot be told from the one the card runs (the driver shows o
 commit sends it along; close fan tools (LACT's fan control, for example) while changing a card's settings.
 While a card is marked fan-staged (see THE FAN), every voltage, clock or memory-clock change on it is refused, and
 so is every power-limit change, raising or lowering (on some kernels a power-limit write may send the staged
-table too; the owner's decision of 2026-11-28)
+table too)
 .RB ( fan-staged );
 "back to factory" still works and clears it. On a card marked because a fan change of SRS's did not finish, a
 tuning session's automatic return first writes "r" in fan_curve (the card's own automatic fan; logged; that commit
@@ -411,8 +411,7 @@ before its first write of a boot the service notes in
 that it changed a card, and when systemd stops it cleanly it notes the clean stop: a note of an EARLIER boot without
 a clean stop (a freeze, a hard reset, a power cut after SRS changed a card) SKIPS the start-up profile in this boot
 \(em once: it stays on, the record keeps the skip (skip_boot, so a restart of the service in that boot skips too),
-the answer and the record's last outcome say why, and the next boot that follows a clean one applies it again (the
-owner's decision of 2026-11-28; earlier 3.0 builds turned it off). It is turned OFF until its user turns it on again
+the answer and the record's last outcome say why, and the next boot that follows a clean one applies it again. It is turned OFF until its user turns it on again
 by a GPU reset (or a GPU that needs recovery) that the kernel reports for its card in a
 boot in which it was applied (see THE RESET WATCH; a reset the kernel does not report is not seen), and a start-up
 apply that began writing and never ended (the record's

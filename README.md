@@ -445,7 +445,7 @@ which runs the same read-only `srs-root` collector as root once at every boot, a
 and disk priority, and hands the files to you. SRS itself still runs as your user. Untick to
 disable it. By hand: `sudo systemctl enable --now srs-root@$USER.service` (or `disable`).
 
-**SRS's GPU service (`srs-burnerd`, 3.0 development builds).** SRS 3.0 brings its own GPU tuning, **SRS Burner**.
+**SRS's GPU service (`srs-burnerd`, 3.0).** SRS 3.0 brings its own GPU tuning, **SRS Burner**.
 Its root part is a small service, `srs-burnerd`, that the SRS Burner (GPU Tuning) tab and `sysreport-search burner` ask
 about the cards. It is the only part of SRS that ever changes a graphics card's settings, and it holds every
 safety limit: from 3.0 it changes an AMD card's **voltage offset, core clock offset, memory clock and
@@ -461,7 +461,7 @@ if it cannot, an error in its log and "Last Automatic Return: FAILED" in `burner
 alone). When its checks would refuse that return already, the window says so before the first change and asks you
 to type NO RETURN. It watches the kernel's own "card was reset" messages and changes nothing on a card for 15 s after a reset
 (`burner events` lists them). The searches (**Find a safe undervolt**, **Find a safe overclock**, **Find best
-efficiency**; `burner search ...`) use it too: one
+efficiency**, **Find best VRAM speed**; `burner search ...`) use it too: one
 tuning session for the whole search, every step a change through all its checks, the start values back at the end
 (or by the service itself if the search dies). Installing SRS never switches it on. To use it (one administrator password each):
 
@@ -490,7 +490,7 @@ never above the card's own maximum** and, above the factory limit, that you conf
 driver's commit sends its **whole** table of staged values, that **every other value in that table** is inside the
 same limits (so while LACT's -121 mV, below the floor, sits in a card's table, SRS changes no voltage or clock on it
 unless the same change sets the voltage inside the limits, and no power limit either: on some kernels a power-limit
-write may also send the staged values; owner's decision of 2026-11-28). It writes in a fixed
+write may also send the staged values). It writes in a fixed
 order (every OverDrive value staged and committed; the driver's answer to the commit counts), reads every value
 back and puts the earlier values back if the card did not take a change (never a value outside its limits). While
 LACT runs it changes nothing, unless an administrator allowed "test anyway" (`--set-limit allow-lact-override=1`). The limits change only with `pkexec /usr/lib/srs/srs-burnerd --set-limit ...` (a strong
@@ -541,6 +541,12 @@ you see.
     srs-gui burner apply [--voltage-offset MV] [--sclk-offset MHZ] [--mclk MHZ] [--power-limit W] [--confirm WHAT=VALUE]... [--yes]
                      try a setting through srs-burnerd: a warning for every change, the typed number past a rated limit
     srs-gui burner restore start|stock|lact [--yes]   go back to how it was / factory settings / LACT's settings
+    srs-gui burner search undervolt|overclock|efficiency|vram [...]   the searches (they can crash the PC; search --help)
+    srs-gui burner fan [status] | curve T:S,... | zero-rpm on|off | auto [--yes]   the card's fan (AMD), with SRS's fan rules
+    srs-gui burner live [--seconds N] [--csv FILE|-]  /  burner csv RUN   the live values; a search's steps as CSV (read only)
+    srs-gui burner profile list|show|save|import-result|apply|rename|tier|delete|save-for-lact|import-tux-burner ...
+                     named sets of values for one card; only apply changes the card (the same warnings as burner apply)
+    srs-gui burner startup status | on NAME [--yes] | off | run   a checked profile applied after every login (off by default)
     srs-gui burner vrm [--json]          Power stages (VRM), detection only: a large warning first, every time (expert pages)
     srs-gui burner expert [status|on|off] | clock-limits [--json] | power-details [--json] [--pci ADDR]   the expert GPU pages, read only
     srs-gui gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]
@@ -557,7 +563,8 @@ the user guide (`/usr/share/doc/srs-sysinfo/SRS-User-Guide.pdf`, menu entry **SR
 
 ## Safety
 
-Read-only by design: nothing is written to sysfs, devices or firmware. No i2c/SMBus/DDC access,
+Read-only except where said below: apart from SRS Burner's GPU service (`srs-burnerd`, at the end of this
+section) nothing is written to sysfs, devices or firmware. No I2C/SMBus/DDC access apart from the PMIC opt-in below,
 no hidraw, no SMU commands, no network traffic apart from `ping` to the default gateway in the
 Ping item, the Network Benchmark's internet speed test, which runs only after you say yes to
 its own question, and **Update hardware lists** (2.4), which downloads three name lists only when you
@@ -581,7 +588,7 @@ Tuning)** reads the card's files in `/sys`, asks SRS's GPU service `srs-burnerd`
 card itself (nor does `burner plan`). Its **Try a setting** page and `burner apply / restore` (3.0) send one change
 request to `srs-burnerd` only after your one-time agreement and the confirmed warning for that change (Cancel is
 the default everywhere); "Go back to LACT's settings" runs LACT's own command as you. `srs-burnerd` itself is the one
-part of SRS that changes a card's settings: AMD cards, and (untested) NVIDIA cards, only inside the driver's range and its own limits, only
+part of SRS that changes a card's settings (voltage offset, clocks, power limit, fan curve and zero RPM): AMD cards, and (untested) NVIDIA cards, only inside the driver's range and its own limits, only
 after the administrator accepted the agreement for it, never while LACT runs unless asked as a test. **IR Blaster**
 (2.5) sends infrared only when you press Send or Learn (the command line asks first); it writes only
 IR Remote's codes file, keeping a one-time `.before-srs` copy.
@@ -594,10 +601,10 @@ Arch, Debian 13, Ubuntu 24.04, Fedora 44 and openSUSE Tumbleweed, a generic tarb
 
 **AppImage** (one file, nothing to install, runs on distributions from about 2022 on, glibc 2.35+):
 
-    chmod +x srs-sysinfo-2.7.0-x86_64.AppImage
-    ./srs-sysinfo-2.7.0-x86_64.AppImage                  # the window
-    ./srs-sysinfo-2.7.0-x86_64.AppImage --version        # with arguments it is sysreport-search
-    ./srs-sysinfo-2.7.0-x86_64.AppImage srs-sysreport    # the full text report
+    chmod +x srs-sysinfo-<version>-x86_64.AppImage
+    ./srs-sysinfo-<version>-x86_64.AppImage                  # the window
+    ./srs-sysinfo-<version>-x86_64.AppImage --version        # with arguments it is sysreport-search
+    ./srs-sysinfo-<version>-x86_64.AppImage srs-sysreport    # the full text report
 
 It can update itself: AppImageUpdate (or a manager that uses it, such as AppImageLauncher) fetches only the changed
 parts of a new release. **Run as root** works from the AppImage too (the helper script is copied
@@ -630,7 +637,7 @@ SRS Burner's service). SRS says so itself: the Overview shows
 machine (QEMU / KVM)") and in saved reports, and Processor > Hypervisor lists which readings a
 virtual machine cannot give (sensors, SMART, memory modules, GPU details, power). SRS Burner is not
 blocked there: an emulated card has nothing to tune, a card passed through to the virtual machine
-is a real one (not tested). **Not tried yet:** the 3.0 development build as a Flatpak or a snap, and
+is a real one (not tested). **Not tried yet:** SRS 3.0 as a Flatpak or a snap, and
 SRS in a real virtual machine; the notice was checked on made-up machines in the tests (and the
 2.7-based version of it in one real Flatpak sandbox).
 

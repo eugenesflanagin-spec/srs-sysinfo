@@ -75,6 +75,11 @@ sysreport-search burner search vram [--pci ADDR] [--start MHZ] [--step MHZ] [--t
 sysreport-search burner search continue --confirm to=MHZ | --no                   (3.0)
 sysreport-search burner search stop | forget-crash [undervolt|overclock|efficiency|vram] [--pci ADDR] [--yes]           (3.0)
 sysreport-search burner history [--json]                                           (3.0)
+sysreport-search burner fan [status] | curve T:S,... [--confirm fan=C] | zero-rpm on|off [--stop C] | auto  [--pci ADDR] [--yes]   (3.0, AMD)
+sysreport-search burner live [--seconds N] [--interval-ms MS] [--csv FILE|-]  /  burner csv RUN [--out FILE]   (3.0, read only)
+sysreport-search burner launch-options NAME                                       (3.0; only prints the text)
+sysreport-search burner profile list | show NAME | save NAME ... | import-result RUN | apply NAME [...] | rename | tier | delete | save-for-lact NAME | import-tux-burner   (3.0)
+sysreport-search burner startup status | on NAME [--yes] | off | run            (3.0; off by default)
 sysreport-search burner expert [status | on | off] | clock-limits [--json] | power-details [--json] [--pci ADDR]   (3.0, read only)
 sysreport-search burner vrm [--json]                                               (3.0, detection only; prints its warning first)
 sysreport-search cuda-toolkit [--check|--install|--ask-again|--never-ask]
@@ -88,7 +93,7 @@ srs-root [--user NAME]
 srs-root --acpi-eval METHOD [ARG...]
 srs-root -h | --help
 /usr/lib/srs/srs-burnerd --setup [--user NAME] [--accept-agreement=1] | --remove [--user NAME]   (3.0; as root: pkexec)
-/usr/lib/srs/srs-burnerd --set-limit voltage-floor=MV|sclk-ceiling=MHZ|NAME=default [--i-accept-the-risk]   (as root: pkexec)
+/usr/lib/srs/srs-burnerd --set-limit voltage-floor=MV|sclk-ceiling=MHZ|allow-lact-override=0|1|NAME=default [--i-accept-the-risk]   (as root: pkexec)
 /usr/lib/srs/srs-burnerd --agreement | --limits | --paths | --version | --help
 srs-sysreport
 ```
@@ -828,7 +833,7 @@ Changes the values you name **through SRS's GPU service**, after the same warnin
 | `--wake` | **Not taken** (exit 2, nothing sent): SRS never wakes a card to change it. Reading a sleeping card can wake it, and the change would then reach a card that was asleep a moment ago. The same holds for `burner restore` and `burner profile apply`; the commands that only read the card (`burner status`, `burner plan`, `burner profile save`, `burner search forget-crash`) still take `--wake` |
 
 Before the first change since the PC started, **SRS's GPU service** notes the card's values as **how it was**
-(earlier 3.0 builds kept a file in your state folder, which is not used any more), for `burner restore start`. Before
+(kept by the service, not in your state folder), for `burner restore start`. Before
 every change SRS keeps a copy of LACT's settings file, if there is one (`~/.local/share/srs/lact-backups/`, only when
 it differs from the last copy: the *LACT fingerprint*; `burner status` shows a red line when the file changed after
 SRS's last change). A command opens **no tuning session** (it is not there afterwards to keep one open): while an SRS
@@ -1371,7 +1376,7 @@ past a rated limit, no agreement, no terminal, inside a sandbox).
 After a PC that went down without a clean stop of the service while SRS had changed a card in that boot, the service
 **skips** the start-up profile **once**, in the next boot (`run` prints `skipped: not applied in this start of the PC
 ...`, code `unclean-shutdown`; `status` says "This boot  SKIPPED once"): it **stays on**, and the next boot that
-follows a clean one applies it again (the owner's decision of 2026-11-28; earlier 3.0 builds turned it off). A profile
+follows a clean one applies it again. A profile
 that freezes the PC after every apply therefore freezes it every second start until you turn it off. The service
 turns the start-up profile **off** by itself (until `on` again): when the kernel reports a reset of the graphics card
 (or a card that needs recovery) in a boot in which it was applied, after a start-up apply that began and never ended,
@@ -2574,7 +2579,7 @@ Boot unit: `srs-root@NAME.service` runs `srs-root --user NAME` once per boot (Ni
 ```
 pkexec /usr/lib/srs/srs-burnerd --setup [--user NAME] [--accept-agreement=1]
 pkexec /usr/lib/srs/srs-burnerd --remove [--user NAME]
-pkexec /usr/lib/srs/srs-burnerd --set-limit voltage-floor=MV | sclk-ceiling=MHZ | NAME=default [--i-accept-the-risk]
+pkexec /usr/lib/srs/srs-burnerd --set-limit voltage-floor=MV | sclk-ceiling=MHZ | allow-lact-override=0|1 | NAME=default [--i-accept-the-risk]
 /usr/lib/srs/srs-burnerd --agreement | --limits | --paths | --version | --help
 ```
 
@@ -2652,7 +2657,7 @@ power never above the card's maximum, and `above_factory_power` above its factor
 driver's table inside the same limits, because the commit (`c`) sends the driver's whole staged table to the card
 (code `foreign-value`, also checked again right before the commit). So while a value outside SRS's limits sits in the
 card's table - for example LACT's -121 mV, below the -110 mV floor - every voltage, clock or memory-clock change that
-does not set that value is refused, and so is a power-limit change alone (`foreign-value`; the owner's decision of 2026-11-28: on some kernels a power-limit write may also send the driver's staged values - Linux 7.4 sends only the committed ones, other kernels were not checked - and SRS cannot tell a staged value from one the card already runs; checked again right before the power-limit write; the service's own write-back of a power limit is not blocked). The OverDrive fan settings
+does not set that value is refused, and so is a power-limit change alone (`foreign-value`: on some kernels a power-limit write may also send the driver's staged values - Linux 7.4 sends only the committed ones, other kernels were not checked - and SRS cannot tell a staged value from one the card already runs; checked again right before the power-limit write; the service's own write-back of a power limit is not blocked). The OverDrive fan settings
 (`gpu_od/fan_ctrl`: `fan_curve`, `fan_minimum_pwm`, the acoustic limits, the target temperature, zero RPM) are part
 of the same table and the commit sends them too; a voltage, clock or power change never sets them (only the three fan
 requests do), so it reads them at the start of a change and again right before every commit (afresh after `r`) and does not commit if one changed or cannot be read

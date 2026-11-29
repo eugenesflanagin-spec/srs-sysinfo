@@ -1,6 +1,7 @@
 # SRS System Information - User Guide
 
-Version 2.6.0. Package `srs-sysinfo`. Programs: `srs-gui`, `sysreport-search`, `srs-root`, `srs-sysreport`.
+Version 3.0.0. Package `srs-sysinfo`. Programs: `srs-gui`, `sysreport-search`, `srs-root`, `srs-sysreport`, and the GPU
+service `/usr/lib/srs/srs-burnerd`.
 
 SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Public License v3.0 or later
 (GPL-3.0-or-later).
@@ -92,8 +93,8 @@ It has all 538 of SIV 5.87's report items (560 in total with SRS's own extras):
   (Windows services -> systemd units, drivers -> kernel modules, registry -> `/etc` and `~/.config`,
   Windows Error Reporting -> `coredumpctl`).
 
-**SRS is read-only.** It never changes a setting, never writes to hardware or firmware, and makes
-no network traffic except one `ping` to your router when you open the Ping item (and, only when you
+**SRS only reads, with the exceptions below.** It does not change a setting or write to hardware or firmware
+except where this paragraph says so, and makes no network traffic except one `ping` to your router when you open the Ping item (and, only when you
 ask, the Network Benchmark's internet test and Update hardware lists). The places that change
 something are, since 2.4, ACPI method evaluation for experts ([9.22](#922-acpi-method-evaluation-experts)), which runs a BIOS method
 you type, only after a one-time warning; and, since 2.5, the task manager pages of The Big Top's
@@ -102,8 +103,8 @@ a program, turning startup apps off and on (never deleting anything for good), s
 stopping services, and disconnecting a session - each only when you click, and each asks first before it ends, stops or turns off anything.
 The Big Top's GPU tabs only read. SRS's window never writes to a graphics card itself. SRS 3.0 adds a small root
 service for GPU tuning, `srs-burnerd`: **the one part of SRS that changes hardware settings** - an AMD card's
-voltage offset, clocks and power limit, and (untested: no NVIDIA card was ever used) an NVIDIA card's clock offsets,
-power limit and clock lock, only inside the driver's range and its own limits, and only after the
+voltage offset, clocks, power limit, fan curve and zero RPM, and (untested: no NVIDIA card was ever used) an NVIDIA
+card's clock offsets, power limit and clock lock, only inside the driver's range and its own limits, and only after the
 "at your own risk" agreement is accepted. The SRS Burner tab's **Try a setting** page and `burner apply` ask it for
 a change only after you confirmed the warning for that change ([9.23](#923-srs-burner-gpu-tuning)). Installing
 SRS never switches the service on.
@@ -139,8 +140,10 @@ makepkg -si
 
 ### 3.2 Arch Linux - prebuilt package from the release
 
+Put the release's version in place of `<version>`:
+
 ```
-sudo pacman -U srs-sysinfo-2.6.0-1-x86_64.pkg.tar.zst
+sudo pacman -U srs-sysinfo-<version>-1-x86_64.pkg.tar.zst
 ```
 
 ### 3.3 Optional extras (recommended)
@@ -174,8 +177,8 @@ Each release has `srs-sysinfo-<version>-linux-x86_64.tar.gz`, built on an older 
 (Ubuntu 24.04) so it runs on most current ones (glibc 2.38 or newer, GTK 3).
 
 ```
-tar xzf srs-sysinfo-2.6.0-linux-x86_64.tar.gz
-cd srs-sysinfo-2.6.0-linux-x86_64
+tar xzf srs-sysinfo-<version>-linux-x86_64.tar.gz
+cd srs-sysinfo-<version>-linux-x86_64
 ./usr/bin/srs-gui                       # try it without installing
 sudo cp -r usr/bin usr/share /usr/local/     # install for all users
 ```
@@ -194,14 +197,14 @@ with GTK and everything else it needs inside. Nothing is installed; you just run
 built on Ubuntu 22.04, so it runs on distributions from about 2022 on (glibc 2.35 or newer).
 
 ```
-chmod +x srs-sysinfo-2.6.0-x86_64.AppImage
-./srs-sysinfo-2.6.0-x86_64.AppImage                   # the window
-./srs-sysinfo-2.6.0-x86_64.AppImage --version         # with arguments it is the command line
-./srs-sysinfo-2.6.0-x86_64.AppImage srs-sysreport     # the full system report
+chmod +x srs-sysinfo-<version>-x86_64.AppImage
+./srs-sysinfo-<version>-x86_64.AppImage                   # the window
+./srs-sysinfo-<version>-x86_64.AppImage --version         # with arguments it is the command line
+./srs-sysinfo-<version>-x86_64.AppImage srs-sysreport     # the full system report
 ```
 
 - **Command line:** every `sysreport-search` command works with the AppImage, for example
-  `./srs-sysinfo-2.6.0-x86_64.AppImage find smart`. A link named `sysreport-search` that points to
+  `./srs-sysinfo-<version>-x86_64.AppImage find smart`. A link named `sysreport-search` that points to
   the AppImage behaves like the real `sysreport-search`.
 - **Updates:** the AppImage knows where its updates are. AppImageUpdate (or an AppImage manager
   that uses it, such as AppImageLauncher) downloads only the parts that changed in the newest
@@ -218,7 +221,7 @@ chmod +x srs-sysinfo-2.6.0-x86_64.AppImage
 - **Licences:** the libraries inside the AppImage (GTK and the rest) come from Ubuntu 22.04
   packages. Their licence files are inside it in `usr/share/doc/<package>/copyright`, and
   `usr/share/doc/srs-sysinfo/BUNDLED-LIBRARIES.txt` lists which library came from which package
-  (see them with `./srs-sysinfo-2.6.0-x86_64.AppImage --appimage-extract`).
+  (see them with `./srs-sysinfo-<version>-x86_64.AppImage --appimage-extract`).
 
 ### 3.6 Build from source
 
@@ -294,8 +297,8 @@ What the sandbox lets SRS reach, and why:
 | GPU tests with ROCm / HIP, CUDA or OpenCL | Only the runtime's graphics drivers are there: Vulkan is expected to work (not tried yet) |
 | **SRS Burner (GPU Tuning)**: Try a setting and the searches (Find a safe undervolt, Find a safe overclock, Find best efficiency, Find best VRAM speed) change nothing | Every change goes through SRS's GPU service (`srs-burnerd`), a root service that runs outside the sandbox and is not in the Flatpak. The tab still shows the card's values and says why nothing can be changed; its buttons stay greyed |
 
-Not limited (compared item by item with a normal run on one PC, with the 2.7-based code; the 3.0
-development build has not been built or run as a Flatpak yet): processor, memory amounts,
+Not limited (compared item by item with a normal run on one PC, with the 2.7-based code; SRS 3.0
+has not been built or run as a Flatpak yet): processor, memory amounts,
 sensors and temperatures, PCI and USB devices, drives and volumes, graphics, network adapters.
 
 Your settings live in `~/.var/app/io.github.eugenesflanagin_spec.srs_sysinfo/config/srs` instead
@@ -1672,7 +1675,7 @@ sandbox can neither use it nor ask for the administrator password to set it up.
 **Tested on made-up machines only.** The notice was checked with made-up processor, DMI and sandbox
 files in the tests (67 checks, plus 27 for SRS Burner in a made-up Flatpak and virtual machine). Its
 first, 2.7-based version was also seen in one real Flatpak sandbox. **Not tried:** a real virtual
-machine, a real snap, and the 3.0 development build as a Flatpak. If SRS names your machine wrongly,
+machine, a real snap, and SRS 3.0 as a Flatpak. If SRS names your machine wrongly,
 please open an issue with the Hypervisor item (`sysreport-search '-save=[hypervisor]'`).
 
 **Options.** None: the notice cannot be switched off, it costs nothing (a few small files and one
@@ -1926,7 +1929,7 @@ what was tried; in short, not tried on real hardware so far:
   (Radeon RX 9070 XT) `gpu-tune status` was read and matched what LACT shows, and `gpu-burn --json
   --watch-kernel` passed one run; the watch has never seen a real GPU reset. NVIDIA,
   Intel, older AMD cards and laptops with two cards are untested.
-- SRS's GPU service `srs-burnerd` (3.0 development builds, [9.23](#923-srs-burner-gpu-tuning)): tested only as
+- SRS's GPU service `srs-burnerd` (3.0, [9.23](#923-srs-burner-gpu-tuning)): tested only as
   its test build, on made-up system files and a made-up amdgpu driver that records every write, with its socket
   in a scratch folder, as a normal user, and against Tux Burner's service on the same requests. It has not yet
   run as a real system service and has **never written to a real graphics card**. The same goes for SRS Burner's
@@ -3274,7 +3277,7 @@ status`, `burner agree`, `burner apply`, `burner restore`, `burner plan`, `burne
 | **Agreement** | The "GPU tuning is at your own risk" text. You accept it once for yourself (Unlock GPU tuning...), and an administrator accepts it once for the service |
 | **Staged change** | A value you set on a row but did not apply yet. Nothing is written until Apply |
 | **Rated limit** | Power: the factory power limit. Clock: the suggested cap (+500 MHz). Voltage: the undervolt floor. Past one, you type the new number to confirm |
-| **Floor / ceiling** | The deepest undervolt (**-110 mV**) and the highest clock offset (+1000 MHz) the service will ever write |
+| **Floor / ceiling** | The deepest undervolt (**-110 mV** unless an administrator moved it) and the highest clock offset (+1000 MHz unless moved) the service will write |
 | **Modified from stock** | The orange bar: the card's voltage offset, clock offset or power limit is not at the driver's default |
 | **LACT** | The usual Linux program for everyday GPU settings and fan curves |
 | **Fan curve** | The fan speed (%) the card's firmware gives at each hotspot temperature: a few points, with straight lines between them |
@@ -3556,8 +3559,8 @@ checks and writes. That way every safety limit lives in one place that no other 
    once. This writes you onto the service's list of allowed users, switches the service on and **shows the
    agreement**. The service now reads; its **changes stay locked**.
 3. Only if you want SRS to be able to change settings: read the agreement (`/usr/lib/srs/srs-burnerd
-   --agreement`), then accept it: `pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1`. A service set
-   up with an earlier 3.0 build stays read-only until you do this.
+   --agreement`), then accept it: `pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1`. Until you do this the service
+   only reads.
 4. Press **Refresh** on the SRS Burner (GPU Tuning) tab: the **GPU Service** line says *running (changes allowed, inside its
    limits)* or *running (changes locked: ...)*, and **Limits** shows the floor and ceiling.
 
@@ -3590,8 +3593,7 @@ nothing is written):
    meanwhile. **What this means for you:** while a value outside SRS's limits sits in the card's table - on my card,
    LACT's -121 mV, below the -110 mV floor - SRS refuses every voltage, clock or memory-clock change that does not
    set that value too. Set the voltage offset inside the limits in the same change, or use back to factory
-   settings. **A power-limit change alone is refused too** while such a value is there (the owner's decision of
-   2026-11-28): it needs no commit, but on some kernels a power-limit write may also send the driver's staged values
+   settings. **A power-limit change alone is refused too** while such a value is there: it needs no commit, but on some kernels a power-limit write may also send the driver's staged values
    to the card (Linux 7.4 sends only the committed ones; other kernels were not checked), and SRS cannot tell a value
    another program only staged from one the card already runs. So on a card where LACT keeps -121 mV, change the
    power limit in LACT, or bring the voltage inside SRS's limits first. A successful answer lists the other values
@@ -4226,8 +4228,8 @@ open an issue with what the page showed and which card it was.
   change a copy of LACT's settings file (`~/.local/share/srs/lact-backups/`, only when it differs from the last
   copy), and for the searches (*Find a safe undervolt*, *Find a safe overclock*, *Find best efficiency*, *Find best VRAM speed*) their run records, the marker and the lock in `~/.local/state/srs/` and its
   result records in `~/.local/share/srs/burner-results/`, and the chart's kept sample sets in
-  `~/.local/share/srs/burner-samples/` (a CSV you export goes where you choose). *How it was* and the tuning session are kept by the GPU service (`/var/lib/srs-burnerd`); the file
-  `~/.local/state/srs/burner-start-*.txt` of earlier 3.0 builds is not used any more.
+  `~/.local/share/srs/burner-samples/` (a CSV you export goes where you choose). *How it was* and the tuning session are kept by the GPU service (`/var/lib/srs-burnerd`); a
+  `~/.local/state/srs/burner-start-*.txt` file left by a development build of 3.0 is not used.
 - A value it cannot know is left empty ("not available", "kept by SRS's GPU service"), not guessed.
 
 **Options** (everything else is decided by the service and its administrator):
@@ -4320,8 +4322,7 @@ The rules (the first is kept by SRS's window and command line, the rest by the s
   ("This boot: SKIPPED once"). It **stays on**: the start after that applies it again when the one before it shut
   down cleanly. A start in which SRS changed no card does not count, however it ended. So a profile whose values
   freeze the PC after every apply freezes it **every second start** until you turn it off: if the PC froze, turn it
-  off (see *To undo*) unless you know the freeze had another cause. (The owner's decision of 2026-11-28; earlier 3.0
-  builds turned it off.)
+  off (see *To undo*) unless you know the freeze had another cause.
 - **Turned off by itself** - nothing is applied until you choose **Use at start-up...** again, and the Profiles page
   and `burner startup status` say why - when the kernel reports a reset of the graphics card (or a card that needs
   recovery) in a start of the PC in which the profile had been applied, when an earlier start-up apply began and
@@ -4925,7 +4926,7 @@ in `fw_version` and `ip_discovery` on other cards, a real patched kernel's debug
 root, real VRM sensors of board drivers, RDNA 3 and older cards, other boards and NVIDIA cards. If a page shows
 something odd, please open an issue with what it showed and which card and board it was.
 
-**Not in this build yet:** GPU Burnin's VRAM pattern load is not in the Stress & Burnin window yet (command line and the VRAM search only). (A fixed fan speed is not offered and
+**Not in 3.0:** GPU Burnin's VRAM pattern load is not in the Stress & Burnin window yet (command line and the VRAM search only). (A fixed fan speed is not offered and
 not planned: on RDNA 4 cards, the RX 9000 series, the driver takes no fixed speed, only a curve.)
 
 **Glossary for this page:** *agreement*, *autostart entry*, *badge (modified from stock)*, *bandwidth (video memory)*,

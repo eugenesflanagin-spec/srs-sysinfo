@@ -4368,8 +4368,9 @@ static int cmd_gpu_tune(int argc, char **argv)
     if (argc < 3 || !strcmp(argv[2], "--help") || !strcmp(argv[2], "-h")) { puts(usage); return argc < 3 ? 2 : 0; }
     for (i = 0; later[i]; i++)
         if (!strcmp(argv[2], later[i])) {
-            fprintf(stderr, "burner: '%s' is not in this build of SRS. 'burner status', 'plan', 'agree', 'apply', 'restore', 'events',\n"
-                            "        'search undervolt | overclock | efficiency', 'history', 'profile' and 'startup' are%s.\n", argv[2],
+            fprintf(stderr, "burner: '%s' is not a command of SRS. 'burner status', 'plan', 'agree', 'apply', 'restore', 'events', 'curve',\n"
+                            "        'search undervolt | overclock | efficiency | vram', 'history', 'fan', 'live', 'csv', 'launch-options',\n"
+                            "        'profile', 'startup', 'expert' and 'vrm' are%s (burner --help lists them).\n", argv[2],
                             !strcmp(argv[2], "export-lact") ? " (for LACT: burner profile save-for-lact NAME)" : !strcmp(argv[2], "auto-oc") ?
                             " (the overclock search: burner search overclock)" : !strcmp(argv[2], "efficiency") ? " (burner search efficiency)" :
                             !strcmp(argv[2], "auto-uv") ? " (burner search undervolt)" : "");
