@@ -6,7 +6,9 @@
  * The package manager, sudo and pkexec are only ever taken from /usr/bin, /usr/sbin, /bin or /sbin, by their full path,
  * never looked up in PATH (a program of the same name in the user's own folders could be anything). Only with
  * SRS_CTK_DRY_RUN=1, SRS_CTK_TOOL_DIRS (folders, colon-separated) replaces those four folders, so the tests can point at
- * fake tools that are never run. */
+ * fake tools that are never run.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef CUDA_TOOLKIT_H
 #define CUDA_TOOLKIT_H
 

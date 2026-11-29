@@ -3,7 +3,9 @@
  * Each test grows its work until one submission takes about 25 ms of GPU time, then repeats
  * submissions until the chosen time is used up; the result is all the work divided by all the GPU
  * time (Vulkan timestamps, or the host clock when the queue has none). Every submission's output
- * is checked against a value worked out here on the host. */
+ * is checked against a value worked out here on the host.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif

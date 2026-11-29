@@ -1,4 +1,5 @@
-/* plat_posix.c - Linux platform layer for the native CLI image. */
+/* plat_posix.c - Linux platform layer for the native CLI image.
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _POSIX_C_SOURCE 200809L
 #include "srs.h"
 

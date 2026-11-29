@@ -1,4 +1,5 @@
-/* cli.c - command-line front end; output matches the original Python tool. */
+/* cli.c - command-line front end; output matches the original Python tool.
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "srs.h"
 #include "lists.h"
 #include "mem_timings.h"

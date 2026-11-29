@@ -1,4 +1,5 @@
-/* burner.c - CPU Stress / CPU Burnin engine (see burner.h). */
+/* burner.c - CPU Stress / CPU Burnin engine (see burner.h).
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "burner.h"
 #include "bench_gpu.h"   /* gpu_busy(): the CPU burner does not start while a GPU burn-in / benchmark runs */

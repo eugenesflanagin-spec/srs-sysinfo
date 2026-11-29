@@ -6,7 +6,9 @@
  * Intel intrinsics; each vector path is compiled with a target attribute and picked at run time.
  * Every result is checked: matrix multiply and multiply-add exactly (the inputs are chosen so
  * every rounding is exact), the rest against reference values computed another way, and every
- * repeat of a timed loop must give the same bits as the first. */
+ * repeat of a timed loop must give the same bits as the first.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "bench_compute.h"
 #include "bench.h"

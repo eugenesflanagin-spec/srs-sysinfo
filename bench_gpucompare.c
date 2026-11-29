@@ -1,7 +1,9 @@
 /* bench_gpucompare.c - GPU Compute: Vulkan vs HIP vs CUDA vs OpenCL (see bench_gpucompare.h). Written for SRS.
  * Columns = installed back ends that have the chosen GPU (OpenCL: one per platform); rows = the same tests
  * with the same sizes. Per test: a warm-up, then work in pieces of about 25 ms until the chosen GPU time is
- * used up; every piece is checked (GEMM against the first result, the others against what was written). */
+ * used up; every piece is checked (GEMM against the first result, the others against what was written).
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif

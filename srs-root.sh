@@ -21,6 +21,8 @@
 # Exit codes: 0 done; 2 wrong arguments, not root, or no such user (nothing was changed); 3 --acpi-eval without the
 # acpi_call module; 4 another srs-root did not finish in time; 5 collected, but the cache could not be replaced (the
 # earlier data is unchanged).
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 set -u
 usage() {
   echo "usage: pkexec srs-root                              collect root-only data for the user who asks"

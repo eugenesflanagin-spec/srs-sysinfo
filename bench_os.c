@@ -12,7 +12,9 @@
  *    ~/.cache/srs that is removed on every path (and folders left by a killed run are removed
  *    the next time)
  *  - fork() is safe from the GTK GUI: the children only read, write, set their own affinity and
- *    _exit(); every child is waited for, also after Stop or an error */
+ *    _exit(); every child is waited for, also after Stop or an error
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "bench.h"
 #include "bench_os.h"

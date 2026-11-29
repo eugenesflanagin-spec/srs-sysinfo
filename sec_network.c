@@ -7,7 +7,9 @@
  * Sources: /sys/class/net, /proc/net, `ip -o addr/route/neigh`, nmcli, iw (no scans), bluetoothctl
  * (list/show/devices/info only), firewall-cmd (read-only queries), testparm, /var/cache/samba/browse.dat,
  * avahi-browse (cache dump only). Everything is local: no internet requests, no Wi-Fi/Bluetooth scans,
- * nothing is written. ([ping] belongs to the tools group.) */
+ * nothing is written. ([ping] belongs to the tools group.)
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "sec.h"
 

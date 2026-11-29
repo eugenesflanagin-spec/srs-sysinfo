@@ -7,7 +7,9 @@
  * /proc/fs/ntfs3, /proc/diskstats, /proc/mdstat, the udev database (/run/udev/data/b*),
  * hwmon (nvme, drivetemp), and the srs-root cache (smart-<dev>.txt, nvme-<dev>.txt).
  * Per-object views: volumes:<mount|dev>, fat:<..>, ntfs:<..>, smart:<dev>, smart-all:<dev>,
- * partitions:<disk>, drive-tree:<disk>, drives:<disk>. */
+ * partitions:<disk>, drive-tree:<disk>, drives:<disk>.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "sec.h"
 

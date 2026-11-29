@@ -2,7 +2,9 @@
  * Plain C, no GTK: numbers with their units (RPM, KB/MB/GB/TB, Hz..GHz, °C, %, V, W, s ...),
  * dates (YYYY-MM-DD, MM/DD/YYYY), times (HH:MM:SS), [123]-style bracketed numbers and 0x hex
  * sort by value; everything else sorts as text with numbers inside it compared as numbers
- * ("CPU-2" before "CPU-10"). Empty cells and "-" always sort last. */
+ * ("CPU-2" before "CPU-10"). Empty cells and "-" always sort last.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef TBLSORT_H
 #define TBLSORT_H
 

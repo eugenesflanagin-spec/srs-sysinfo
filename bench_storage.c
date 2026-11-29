@@ -9,7 +9,9 @@
  *    only when allowed; needs twice the test size free.
  *  - O_DIRECT (no page cache) where the file system allows it; otherwise buffered I/O with the cache
  *    dropped before reads, and the result says so.
- * Queue depth: Linux native AIO (io_submit), Q requests in flight per thread, T threads. */
+ * Queue depth: Linux native AIO (io_submit), Q requests in flight per thread, T threads.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "bench.h"
 #include "burner.h"

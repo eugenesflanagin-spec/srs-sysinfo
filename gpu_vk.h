@@ -5,7 +5,9 @@
  * build and no Vulkan package to run. The few Vulkan types used are declared here with a vki_
  * prefix, copied field for field from the Khronos Vulkan-Headers (vulkan_core.h, Apache-2.0 OR
  * MIT); building gpu_vk.c with -DGVK_LAYOUT_CHECK checks every one of them against the real
- * header when it is installed (tests/bench-gpu-test.sh does). */
+ * header when it is installed (tests/bench-gpu-test.sh does).
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef GPU_VK_H
 #define GPU_VK_H
 

@@ -15,7 +15,9 @@
  * with its own copy of the work) and every result is checked. The corpus comes from a fixed seed,
  * so two runs (and two PCs) do exactly the same work.
  * Linux only (threads pinned with sched_setaffinity, libraries with dlopen); the Windows build
- * gets stubs that say so. Written for SRS. */
+ * gets stubs that say so. Written for SRS.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef BENCH_WORK_H
 #define BENCH_WORK_H
 

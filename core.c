@@ -1,4 +1,5 @@
-/* core.c - portable core: .ids database, lookup chain, regex VM, report find, devices. */
+/* core.c - portable core: .ids database, lookup chain, regex VM, report find, devices.
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "srs.h"
 #ifdef SRS_HAVE_SECTIONS
 #include "lists.h"

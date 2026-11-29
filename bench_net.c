@@ -5,7 +5,9 @@
  * Loopback: sockets on 127.0.0.1 with threads on both ends; nothing leaves the computer.
  * Internet: libcurl is opened with dlopen, so SRS runs and builds without it (the option numbers
  * below are libcurl's stable ABI values; -DNET_CHECK_CURL_ABI checks them against curl.h).
- * Results never contain addresses: errors use curl_easy_strerror(), never curl's error buffer. */
+ * Results never contain addresses: errors use curl_easy_strerror(), never curl's error buffer.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "bench_net.h"
 #include "bench.h"

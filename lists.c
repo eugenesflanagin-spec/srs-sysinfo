@@ -5,7 +5,9 @@
  * copy only when it passes; the previous copy is kept as <name>.old.
  * Sources: The PCI ID Repository (pci-ids.ucw.cz, Martin Mares and contributors), the Linux USB ID list
  * (linux-usb.org, Stephen J. Gowdy), hwdata's pnp.ids (github.com/vcrhonek/hwdata). Each list carries its own licence
- * (pci.ids / usb.ids: GPL v2 or later, or 3-clause BSD; hwdata: GPL v2 or later). Internal to SRS. */
+ * (pci.ids / usb.ids: GPL v2 or later, or 3-clause BSD; hwdata: GPL v2 or later). Internal to SRS.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "srs.h"
 #include "lists.h"
 

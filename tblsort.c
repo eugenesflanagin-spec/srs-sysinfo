@@ -1,4 +1,5 @@
-/* tblsort.c - unit-aware ordering of table cells (see tblsort.h). */
+/* tblsort.c - unit-aware ordering of table cells (see tblsort.h).
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE   /* strverscmp */
 #endif

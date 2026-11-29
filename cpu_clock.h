@@ -1,5 +1,7 @@
 /* cpu_clock.h - the CPU's real base (reference) clock, for PCs run off the standard 100 MHz
- * (BCLK, or eCLK on AM5). See cpu_clock.c. */
+ * (BCLK, or eCLK on AM5). See cpu_clock.c.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef CPU_CLOCK_H
 #define CPU_CLOCK_H
 

@@ -16,7 +16,9 @@
  *  - files: create, stat and unlink of small files in a temporary folder under ~/.cache/srs
  *    (removed again on every path, also after Stop)
  * Core-to-core cache latency (bench_ipi) and memory latency (bench_latency) are separate tests.
- * Nothing is changed on the system: no root, no real-time priority, no timer-slack change. */
+ * Nothing is changed on the system: no root, no real-time priority, no timer-slack change.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef BENCH_OS_H
 #define BENCH_OS_H
 

@@ -2,7 +2,9 @@
  * Loader opened at run time; every core 1.0/1.1 entry point is taken straight from the loader's
  * exports with dlsym. One device, one queue, one command buffer, at most one submission in flight,
  * every wait bounded by a watchdog. A submission that does not finish in time leaves the device
- * "abandoned": nothing is destroyed or freed afterwards, because the GPU may still be using it. */
+ * "abandoned": nothing is destroyed or freed afterwards, because the GPU may still be using it.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif

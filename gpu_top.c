@@ -6,6 +6,9 @@
  * (sampling, idle handling, fdinfo arithmetic), same names. The gpu_metrics layouts come from the
  * kernel's kgd_pp_interface.h (MIT) via gpu_top_metrics.inc. NVIDIA: gpu_top_nvml.c; AMD ioctls:
  * gpu_top_amd.c.
+ *
+ * SRS's changes are Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Public License v3.0 or
+ * later (GPL-3.0-or-later).
  */
 #include "gpu_top_int.h"
 #include "lists.h"

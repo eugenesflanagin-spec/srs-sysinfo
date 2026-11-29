@@ -9,7 +9,9 @@
  * /sys/bus/acpi, /sys/bus/wmi, /sys/class/tpm, /sys/class/rtc, /proc/driver/rtc, lspci -mm.
  * Root-only data comes only from the srs-root cache: dmidecode.txt, spd.txt, acpi-tables/<SIG>,
  * iomem.txt. Nothing here writes sysfs, evaluates ACPI methods, opens /dev/mem, /dev/nvram,
- * /dev/port, /dev/tpm*, i2c devices or SMN registers. */
+ * /dev/port, /dev/tpm*, i2c devices or SMN registers.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "sec.h"
 #include "srs.h"   /* plat_test_path (tests on a made-up "/") */

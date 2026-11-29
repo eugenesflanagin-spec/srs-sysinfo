@@ -7,7 +7,9 @@
  * shows [overview] with SIV's button row; every SIV item (538, see sec.h / CHECKLIST.tsv) opens
  * as a panel with SIV's own sub-button row, and Menu lists them all.
  * Tool windows: Stress & Burnin (CPU / GPU), Benchmark, IPI Delay, Latency, Device ID Lookup, Find.
- * With command-line arguments the same binary runs the CLI ("SIV64X -save" style). */
+ * With command-line arguments the same binary runs the CLI ("SIV64X -save" style).
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef _DEFAULT_SOURCE
 #define _DEFAULT_SOURCE
 #endif

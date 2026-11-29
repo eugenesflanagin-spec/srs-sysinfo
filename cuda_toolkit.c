@@ -18,7 +18,9 @@
  * SRS_CTK_DRY_RUN=1 (with SRS_CTK_TOOL_DIRS = the folder of fake tools, read only in a dry run).
  * What runs as root: only a package manager, sudo and pkexec found in /usr/bin, /usr/sbin, /bin or /sbin, run by that full
  * path; PATH is never searched for them (a planted ~/.local/bin/pacman would otherwise run as root after the password).
- * Written for SRS. */
+ * Written for SRS.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif

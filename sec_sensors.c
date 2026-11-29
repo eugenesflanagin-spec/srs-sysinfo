@@ -5,7 +5,9 @@
  * Sources: every /sys/class/hwmon chip, /sys/class/powercap (RAPL), zenergy, /sys/class/power_supply,
  * /sys/class/thermal, /etc/sensors3.conf + /etc/sensors.d files (lm-sensors label/compute, read only),
  * /sys/bus/wmi, /sys/bus/acpi, modinfo aliases.
- * Strictly read-only: pwm / pwm_enable are only read; no i2c, hidraw, /dev/port or IPMI access. */
+ * Strictly read-only: pwm / pwm_enable are only read; no i2c, hidraw, /dev/port or IPMI access.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "sec.h"
 #include "srs.h"   /* plat_test_path (tests on a made-up "/") */

@@ -1,4 +1,5 @@
-/* bench.c - Dhrystone 2.1, SIV benchmark modes, IPI latency, memory latency (see bench.h). */
+/* bench.c - Dhrystone 2.1, SIV benchmark modes, IPI latency, memory latency (see bench.h).
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "bench.h"
 #include "burner.h"

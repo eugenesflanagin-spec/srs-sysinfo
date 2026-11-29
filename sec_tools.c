@@ -1,7 +1,9 @@
 /* sec_tools.c - SIV tools: [benchmark*] [ipi-*] [latency] [lookup] [ping] [reg-find] and the
  * srs-gui tools [id-lookup] [find] [all-dev] [burnin] [cpu-stress].
  * Benchmarks never run from -save: sections show the last saved result (bench.c caches it);
- * runs start only from the GUI Run buttons or the explicit CLI commands. */
+ * runs start only from the GUI Run buttons or the explicit CLI commands.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "sec.h"
 #include "lists.h"

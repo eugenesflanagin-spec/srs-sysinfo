@@ -20,7 +20,9 @@
  * has one. At the end of the run a bandwidth probe follows: GPU_BURN_PROBE_RUNS timed runs of short copies inside video
  * memory (the GPU benchmark's own copy, the last copy of each run compared with its source outside the timed part), the
  * median reported as the run's bandwidth (gpuburn_dev.bw). Graphics memory re-sends data that arrived wrong without an error, so memory
- * clocked too fast can show no wrong values and only get slower: SRS Burner's "Find best VRAM speed" judges both. */
+ * clocked too fast can show no wrong values and only get slower: SRS Burner's "Find best VRAM speed" judges both.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef BENCH_GPUBURN_H
 #define BENCH_GPUBURN_H
 

@@ -6,7 +6,9 @@
  * [pmb] [tzm] [cgb] [gpu] [stc].   ([cpu] xxb lives in sec_cpu.c.)
  * Sources: /proc/self (exe, maps, task, status, locks), SRSDEF.ini, hwdata *.ids headers,
  * readelf on our own image, /proc/sys, /sys/class/{dmi,block,hwmon,thermal,power_supply,drm}.
- * Read-only; no network, no driver, no i2c/hidraw. */
+ * Read-only; no network, no driver, no i2c/hidraw.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "sec.h"
 #include "lists.h"

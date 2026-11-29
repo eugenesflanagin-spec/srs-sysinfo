@@ -17,6 +17,9 @@
  * GRBM samples from <dir>/sys/.../srs-grbm.txt; nothing touches the real GPU then.
  * SRS_TEST_NVML_LIB=/abs/libnvml_stub.so loads that library instead of libnvidia-ml.so.1 (only together with
  * SRS_TEST_GPU_ROOT; with a test root and no stub NVML is not loaded at all).
+ *
+ * SRS's changes are Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Public License v3.0 or
+ * later (GPL-3.0-or-later).
  */
 #ifndef GPU_TOP_H
 #define GPU_TOP_H

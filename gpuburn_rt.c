@@ -12,7 +12,9 @@
  * If libcuda turns out to be ZLUDA (CUDA calls translated to an AMD GPU), the column says so. 3.0 RTM M12: on a PC
  * without an NVIDIA graphics card only ZLUDA's CUDA libraries are loaded, never NVIDIA's own (see cu_load below).
  * Not tested on real hardware by the author: the binding is checked with dlsym only. All calls for one
- * context must come from the thread that opened it. */
+ * context must come from the thread that opened it.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif

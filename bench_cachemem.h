@@ -3,7 +3,9 @@
  * Written independently from the published description of a cache & memory benchmark
  * (Read / Write / Copy bandwidth and Latency of Memory, L1, L2, L3), not from any other
  * program's code. Bandwidth tests run one pinned thread per logical CPU; Latency is a
- * single-thread random pointer chase on 2 MB (transparent huge) pages. */
+ * single-thread random pointer chase on 2 MB (transparent huge) pages.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef BENCH_CACHEMEM_H
 #define BENCH_CACHEMEM_H
 

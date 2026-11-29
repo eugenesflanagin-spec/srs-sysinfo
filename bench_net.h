@@ -19,7 +19,9 @@
  * speed and MTU and the IP version used - never a MAC address, an IP address (local or public),
  * a Wi-Fi network name (SSID), this computer's host name or a proxy URL. Interface names that
  * contain a MAC address ("enx001122334455", "wlx...") are shortened. Requests carry a plain
- * "srs-sysinfo" user agent, no cookies, no query extras. */
+ * "srs-sysinfo" user agent, no cookies, no query extras.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef BENCH_NET_H
 #define BENCH_NET_H
 

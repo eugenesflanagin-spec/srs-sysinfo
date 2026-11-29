@@ -5,7 +5,9 @@
  * Sources: /sys/bus/{pci,usb,hid,pnp,acpi,i2c,gpio}, /sys/class, udevadm info --export-db,
  * /proc/{ioports,iomem,interrupts,dma,tty/drivers}, hwdata pci.ids/usb.ids/pnp.ids via the shared
  * srs_db lookup (V:D:S:s:RR chain). Read-only: no /dev/i2c-*, /dev/hidraw*, /dev/port, /dev/mem,
- * no USB device opens, no PCI config space reads (full config only from the root cache). */
+ * no USB device opens, no PCI config space reads (full config only from the root cache).
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "sec.h"
 #include "srs.h"

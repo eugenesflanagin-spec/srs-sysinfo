@@ -1,6 +1,8 @@
 /* mem_timings.h - DDR5 memory timings (2.4): the AMD UMC registers that srs-root reads through ryzen_smu
  * (umc.txt in the root cache) and the SPD EEPROM of each module (JEDEC, EXPO and XMP 3.0 profiles).
- * Decoding only; nothing here touches hardware. Internal to SRS. */
+ * Decoding only; nothing here touches hardware. Internal to SRS.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef MEM_TIMINGS_H
 #define MEM_TIMINGS_H
 

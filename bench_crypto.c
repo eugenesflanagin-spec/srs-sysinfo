@@ -2,7 +2,9 @@
  * crypto instructions (AES-NI, SHA-NI on x86), one thread and all threads (see bench.h).
  * Written for SRS from the standards: FIPS 197 (AES) and FIPS 180-4 (SHA-256); the hardware
  * paths follow the instruction descriptions in the Intel 64 and IA-32 Architectures Software
- * Developer's Manual. Checked against the FIPS test vectors before every run. */
+ * Developer's Manual. Checked against the FIPS test vectors before every run.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "bench.h"
 #include "burner.h"

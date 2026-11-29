@@ -6,7 +6,9 @@
  *   gpuburn_rt.c   ROCm / HIP and NVIDIA CUDA              own kernels (hipRTC / NVRTC) + hipBLAS / cuBLAS
  *   gpuburn_cl.c   OpenCL (every platform is its own entry) own kernels + CLBlast when installed
  * One contract for all: a back end prepares one workload (prep), runs it any number of times (run),
- * and every run says how many results were WRONG; a wrong result is never turned into a speed. */
+ * and every run says how many results were WRONG; a wrong result is never turned into a speed.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef GPU_BACKEND_H
 #define GPU_BACKEND_H
 

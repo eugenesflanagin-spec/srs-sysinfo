@@ -6,7 +6,9 @@
  * Base clock: the invariant TSC runs at the nominal clock, and CPPC nominal_freq is that clock at a
  * 100 MHz base, so base = TSC x 100 / nominal_freq (measured once over 50 ms; same method as the
  * [cpu-clocks] page). SRS_BASE_CLOCK_MHZ overrides it (tests and fixtures: never mix a fake /sys
- * with this PC's TSC). Thread-safe: the Performance page samples on its own thread. */
+ * with this PC's TSC). Thread-safe: the Performance page samples on its own thread.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "cpu_clock.h"
 #include <math.h>

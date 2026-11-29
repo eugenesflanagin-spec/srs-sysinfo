@@ -2,7 +2,9 @@
  * One worker thread per GPU: it opens the GPU through the chosen back end (gpu_backend.h), runs a matrix
  * multiplication over and over in short pieces and counts results that differ from the first one. The
  * calling thread reads the sensors, applies the temperature limit, calls the live callback and handles Stop.
- * Everything a back end opens is closed by the worker that opened it. */
+ * Everything a back end opens is closed by the worker that opened it.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif

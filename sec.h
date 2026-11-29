@@ -15,7 +15,8 @@
  * Safety rules for producers: read-only. Never write sysfs, never open i2c/DDC or
  * hidraw, never run benchmarks/stress from a producer, never call sudo/pkexec
  * (root data comes from the srs-root helper's cache, see so_root_file()).
- */
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SEC_H
 #define SEC_H
 

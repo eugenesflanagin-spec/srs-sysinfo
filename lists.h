@@ -1,5 +1,7 @@
 /* lists.h - "Update hardware lists" (2.4): the user's own, newer copies of pci.ids, usb.ids and pnp.ids.
- * See lists.c. Internal to SRS. */
+ * See lists.c. Internal to SRS.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_LISTS_H
 #define SRS_LISTS_H
 

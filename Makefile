@@ -6,6 +6,8 @@
 #   make install    native CLI + native GTK GUI + Windows images under ~/.local
 #
 # Full paths for compilers: /opt/aocc/bin shadows bare gcc/clang on this box.
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 
 CC        := /usr/bin/gcc
 CC32      := /usr/bin/gcc -m32

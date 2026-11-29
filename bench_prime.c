@@ -1,6 +1,8 @@
 /* bench_prime.c - Prime sieve: counts the primes up to N with a segmented sieve of Eratosthenes
  * (odd numbers only, cache-sized segments), on one or more threads, and checks the count against
- * the known value of pi(N) (see bench.h). Written for SRS. */
+ * the known value of pi(N) (see bench.h). Written for SRS.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "bench.h"
 #include "burner.h"

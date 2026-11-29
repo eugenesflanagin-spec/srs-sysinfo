@@ -9,7 +9,9 @@
  *    it also works on 32-bit builds);
  *  - Newton iterations for 1/x and 1/sqrt(x).
  * The digits are checked against SHA-256 checksums of the true digits (computed once with mpmath
- * for the listed sizes), so a wrong result - from a bug or from unstable hardware - is reported. */
+ * for the listed sizes), so a wrong result - from a bug or from unstable hardware - is reported.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "bench.h"
 #include "burner.h"

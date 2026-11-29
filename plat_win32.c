@@ -1,6 +1,8 @@
 /* plat_win32.c - Win32 platform layer for SRS64X.exe / SRS32X.exe and the winelib ELF.
  * Under wine the Linux side is reachable through the Z: drive, so the same
- * image reads real hardware from sysfs; on Windows it uses SetupAPI. */
+ * image reads real hardware from sysfs; on Windows it uses SetupAPI.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <setupapi.h>

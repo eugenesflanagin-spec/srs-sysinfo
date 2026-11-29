@@ -3,7 +3,9 @@
  * feature (PCI Bus, USB Bus, ALL Dev, Lookup, Find, Data Files, About, Help).
  * Plain C + Win32 API (USER32/GDI32/comdlg32/shell32/RichEdit), no C++ runtime.
  * With command-line arguments the same image runs the CLI on the console,
- * the way "SIV64X -save | more" does. */
+ * the way "SIV64X -save | more" does.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <commdlg.h>

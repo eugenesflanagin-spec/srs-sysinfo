@@ -13,7 +13,9 @@
  *   SRS_TEST_IR_SYSFS=D  look for dongles in D instead of /sys/bus/usb/devices
  *   SRS_TEST_IR_RULES=D1:D2  look for the udev rule in these folders; SRS_TEST_IR_STREAM: the fake never stops
  *                        talking; SRS_TEST_IR_SHORT: the fake announces a longer learned code than it sends
- *   IRREMOTE_CONFIG=F    the codes file (like IR Remote); else $XDG_CONFIG_HOME/irremote/remotes.json */
+ *   IRREMOTE_CONFIG=F    the codes file (like IR Remote); else $XDG_CONFIG_HOME/irremote/remotes.json
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef IR_H
 #define IR_H
 

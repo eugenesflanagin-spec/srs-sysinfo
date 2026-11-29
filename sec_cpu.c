@@ -4,7 +4,9 @@
  * [turbo-boost] [amd-cpu] [amd-smu] [cpu-smu] [amd-pmt*] [amd-tel-*] [amd-thm-*] [amd-tmp]
  * [amd-fus] [cpu-oc-data] [cpu-tweak] [msrs] [msr-setup] [msrs-ibm] [cpu-export]
  * Sources: CPUID (inline), /proc/cpuinfo, /sys/devices/system/cpu, cpufreq/amd_pstate,
- * cpuidle, /sys/devices/system/node, k10temp/zenergy hwmon, /sys/kernel/ryzen_smu_drv (read). */
+ * cpuidle, /sys/devices/system/node, k10temp/zenergy hwmon, /sys/kernel/ryzen_smu_drv (read).
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "sec.h"
 #include "runenv.h"

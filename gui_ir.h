@@ -1,4 +1,5 @@
-/* gui_ir.h - the IR Blaster tab's Remotes view (srs-gui main window, USB & PCI devices page) */
+/* gui_ir.h - the IR Blaster tab's Remotes view (srs-gui main window, USB & PCI devices page)
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef GUI_IR_H
 #define GUI_IR_H
 

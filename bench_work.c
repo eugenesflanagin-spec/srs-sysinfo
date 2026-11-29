@@ -4,7 +4,9 @@
  * time; everything else is SRS's own code. Algorithms: xxHash64 follows Yann Collet's published
  * xxHash specification (BSD-2-Clause reference), CRC32 / CRC32C the IEEE 802.3 and Castagnoli
  * polynomials (slicing-by-8 as described by Intel's Kounavis and Berry), FNV-1a by Fowler, Noll
- * and Vo, Boyer-Moore-Horspool (Horspool 1980), multikey quicksort (Bentley and Sedgewick 1997). */
+ * and Vo, Boyer-Moore-Horspool (Horspool 1980), multikey quicksort (Bentley and Sedgewick 1997).
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "bench.h"
 #include "bench_work.h"

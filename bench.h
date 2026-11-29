@@ -3,7 +3,9 @@
  *  - IPI / core-to-core latency matrix (cache-line ping-pong between pinned threads)
  *  - memory latency by block size (dependent pointer chase)
  * Results are saved to ~/.cache/srs/bench-<name>.txt so -save and the GUI can show the
- * last run without re-running anything. */
+ * last run without re-running anything.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef BENCH_H
 #define BENCH_H
 

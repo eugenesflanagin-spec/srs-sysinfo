@@ -9,6 +9,9 @@
  *
  * Tests (SRS_TEST_GPU_ROOT): nothing is opened; the ioctl answers come from <device>/srs-amdgpu-info.txt
  * (written by `sysreport-search gpu-top --capture-info`) and GRBM samples from <device>/srs-grbm.txt.
+ *
+ * SRS's changes are Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Public License v3.0 or
+ * later (GPL-3.0-or-later).
  */
 #include "gpu_top_int.h"
 

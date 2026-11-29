@@ -10,7 +10,9 @@
  * AVX-512. FFT and the ray tracer are plain C. Every measurement runs on 1 thread and on N threads
  * (one pinned thread per logical CPU, each with its own copy of the work), and every result is
  * checked against reference values: a wrong-but-fast result is reported as wrong, not as a score.
- * Linux only (the Linux images build it). Written for SRS. */
+ * Linux only (the Linux images build it). Written for SRS.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef BENCH_COMPUTE_H
 #define BENCH_COMPUTE_H
 

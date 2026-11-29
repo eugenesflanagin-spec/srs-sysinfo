@@ -5,7 +5,8 @@
  * SRS32X.exe (mingw, system msvcrt.dll), and a winelib native ELF of the GUI.
  * Independent: behaviour taken from SIV's documented/observable features only (no SIV code);
  * data comes from hwdata pci.ids/usb.ids, sysfs, systemd-hwdb or SetupAPI.
- */
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef SRS_H
 #define SRS_H
 

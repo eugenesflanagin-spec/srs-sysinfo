@@ -7,7 +7,9 @@
  * jump to a named destination (Okular: file.pdf#dest, Evince / Papers: --named-dest=dest),
  * otherwise the HTML build in the default browser (file:///...html#dest).
  * Search order for the guide: $SRS_DOC_DIR, $APPDIR/usr/share/doc/srs-sysinfo (AppImage), /usr/share/doc/srs-sysinfo, <exe>/../share/doc/
- * srs-sysinfo, <exe>/docs, <exe>/../../docs (a build tree: dist/linux-x86_64/ -> docs/). */
+ * srs-sysinfo, <exe>/docs, <exe>/../../docs (a build tree: dist/linux-x86_64/ -> docs/).
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef _DEFAULT_SOURCE
 #define _DEFAULT_SOURCE
 #endif

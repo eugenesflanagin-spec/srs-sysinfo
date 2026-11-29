@@ -7,7 +7,9 @@
  * memory pools/paging/file cache, time/timers/zones, crash dumps (systemd-coredump),
  * code integrity (taint/lockdown/Secure Boot), boot mode, shared libraries (/proc/self/maps).
  * Read-only: sysfs/procfs reads and local query commands under `timeout 5` only.
- * Never reads /etc/shadow, keyrings or credential stores; masks secret-looking env values. */
+ * Never reads /etc/shadow, keyrings or credential stores; masks secret-looking env values.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "sec.h"
 

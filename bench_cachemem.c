@@ -4,7 +4,9 @@
  * GPL-2.0-or-later project, so its results match LSA's. Bandwidth: one pinned thread per logical CPU,
  * AVX-512 / AVX2 / SSE2 chosen at run time; RAM write on AMD with CLZERO. Latency: one thread, random
  * pointer chase (4 KB pages for caches, 2 MB pages over 8 x L3 for the RAM).
- * x86-64 only (vector and CLZERO code); other builds get a stub that says so. */
+ * x86-64 only (vector and CLZERO code); other builds get a stub that says so.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif

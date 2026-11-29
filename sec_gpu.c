@@ -11,7 +11,9 @@
  * tools (vulkaninfo --summary, glxinfo -B, clinfo, drm_info, wpctl, aplay, lsusb, lsblk).
  * Safety: never writes sysfs; never touches i2c/DDC (bus names only); no GPU load.
  * SMU-backed attributes that are not plain sensors (pp_features, pp_power_profile_mode,
- * gpu_od/...) are deliberately not read. gpu_metrics: only its 4-byte header is decoded. */
+ * gpu_od/...) are deliberately not read. gpu_metrics: only its 4-byte header is decoded.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "srs.h"
 #include "sec.h"

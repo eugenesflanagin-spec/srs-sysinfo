@@ -5,7 +5,9 @@
  * (Sam Demeulemeester, system/imc/x86/amd_zen.c); no code was copied. Checked on a Ryzen 7 7800X3D with DDR5-6000
  * EXPO (30-38-38-96, GDM on, 1T).
  * SPD layout: JEDEC JESD400-5 (DDR5 SPD), AMD EXPO and Intel XMP 3.0 blocks as described by ZenStates-Core and
- * i2c-tools' decode-dimms. Clock counts use the JEDEC rounding (time x 0.997 / tCK, rounded up). */
+ * i2c-tools' decode-dimms. Clock counts use the JEDEC rounding (time x 0.997 / tCK, rounded up).
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "mem_timings.h"
 
 #include <errno.h>

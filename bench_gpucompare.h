@@ -8,7 +8,9 @@
  * video-memory copy; upload and download over PCIe; kernel launch round trip. Every result is checked against
  * the same reference as GPU Burnin: a wrong result is shown as an error, never as a speed.
  * OpenCL: every platform is its own column ("OpenCL (ROCm)", "OpenCL (Rusticl)" ...); CUDA that turns out to be
- * ZLUDA is labelled "CUDA (ZLUDA)". Back ends that are not installed say "not installed" with a one-line hint. */
+ * ZLUDA is labelled "CUDA (ZLUDA)". Back ends that are not installed say "not installed" with a one-line hint.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef BENCH_GPUCOMPARE_H
 #define BENCH_GPUCOMPARE_H
 

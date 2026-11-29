@@ -13,7 +13,9 @@
  *
  * Safety: every submission is short (about 25 ms of GPU work), at most one is in flight, each is
  * waited for with a hard timeout, Stop is checked between submissions, and a lost or stuck GPU
- * ends the run cleanly (see bench_gpu.c). Linux only; elsewhere every call says "not available". */
+ * ends the run cleanly (see bench_gpu.c). Linux only; elsewhere every call says "not available".
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef BENCH_GPU_H
 #define BENCH_GPU_H
 

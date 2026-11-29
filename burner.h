@@ -3,7 +3,9 @@
  * the rating, "swap" mode keeps moving between the enabled CPUs. Each thread checks it
  * really runs where it was pinned (sched_getcpu + CPUID APIC ID vs /proc/cpuinfo).
  * A monitor samples /proc/stat, cpufreq, k10temp, Super-I/O hwmon and amdgpu.
- * Safety: nothing starts by itself; a temperature cutoff and a time cap end the run. */
+ * Safety: nothing starts by itself; a temperature cutoff and a time cap end the run.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef BURNER_H
 #define BURNER_H
 

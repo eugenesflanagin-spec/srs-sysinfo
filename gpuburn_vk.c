@@ -1,6 +1,8 @@
 /* gpuburn_vk.c - Vulkan back end of GPU Burnin and the GPU Compute comparison (see gpu_backend.h).
  * Own kernels only (the .comp files in shaders/gpu, SPIR-V in bench_gpu_spv.inc). Uses the shared Vulkan layer gpu_vk.c.
- * Errors are counted on the GPU: every GEMM result is compared with the first one by cmp.comp. */
+ * Errors are counted on the GPU: every GEMM result is compared with the first one by cmp.comp.
+ *
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif

@@ -1,4 +1,5 @@
-/* gpu_backend.c - names, hints and tables shared by the GPU compute back ends (see gpu_backend.h). */
+/* gpu_backend.c - names, hints and tables shared by the GPU compute back ends (see gpu_backend.h).
+ * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #include "gpu_backend.h"
 
 #include <stdio.h>
