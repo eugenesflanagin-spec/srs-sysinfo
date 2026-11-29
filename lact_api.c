@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
@@ -27,15 +28,27 @@ int la_version_ok(const char *v) { return v && !strncmp(v, "0.10.", 5) && v[5] >
 
 int la_socket(char *path, size_t n, char *why, size_t wn)
 {
-    const char *t = getenv("SRS_TESTING"), *s = getenv("SRS_TEST_LACTD_SOCKET");
-    if (t && !strcmp(t, "1")) {   /* a test never talks to the real LACT */
+    const char *t = getenv("SRS_TESTING"), *s = getenv("SRS_TEST_LACTD_SOCKET"), *r = getenv("SRS_TEST_SYSFS_ROOT");
+    /* (third Fable check L6) the test socket ONLY with SRS_TESTING=1 AND a made-up root; the real socket only when no
+       test setting is there at all: any other mix (SRS_TESTING=yes, a made-up root alone - which the card readers take
+       on their own -, a test socket alone) is refused, so a made-up card is never checked against the real LACT */
+    if (t && !strcmp(t, "1") && gtune_test_root()[0]) {   /* a test never talks to the real LACT */
         char *rs, *rr;
         int real;
-        if (!gtune_test_root()[0] || !s || s[0] != '/') {
+        if (!s || s[0] != '/') {
             snprintf(why, wn, "test mode: LACT's real socket is never used (no test socket named)");
             return -1;
         }
         rs = realpath(s, NULL);
+        if (!rs) {   /* (not there: its folder's real path and its name, so "/proc/self/root/run/lactd.sock" is caught too) */
+            const char *sl = strrchr(s, '/');
+            char dir[4096], *rd;
+            snprintf(dir, sizeof dir, "%.*s", (int)(sl - s), s);
+            if ((rd = realpath(dir[0] ? dir : "/", NULL))) {
+                if (asprintf(&rs, "%s/%s", strcmp(rd, "/") ? rd : "", sl + 1) < 0) rs = NULL;
+                free(rd);
+            }
+        }
         rr = realpath(LA_SOCKET, NULL);
         real = !strcmp(s, LA_SOCKET) || (rs && !strcmp(rs, LA_SOCKET)) || (rs && rr && !strcmp(rs, rr));
         free(rs);
@@ -44,8 +57,28 @@ int la_socket(char *path, size_t n, char *why, size_t wn)
         snprintf(path, n, "%s", s);
         return 0;
     }
+    if (t || (r && r[0]) || s) {
+        snprintf(why, wn, "test settings are set (SRS_TESTING, SRS_TEST_SYSFS_ROOT or SRS_TEST_LACTD_SOCKET), so LACT's real socket is not "
+                          "used: a test needs SRS_TESTING=1, a made-up root and a test socket");
+        return -1;
+    }
     snprintf(path, n, "%s", LA_SOCKET);
     return 0;
+}
+
+int la_socket_owner_ok(const char *path, char *why, size_t wn)
+{
+    struct stat sb;
+    if (lstat(path, &sb)) {
+        snprintf(why, wn, "LACT's service does not answer (%s: %s)", path, strerror(errno));
+        return 0;
+    }
+    if (!S_ISSOCK(sb.st_mode)) { snprintf(why, wn, "%s is not a socket, so it is not LACT's service: SRS does not talk to it", path); return 0; }
+    if (sb.st_uid != 0) {
+        snprintf(why, wn, "%s is not owned by root (its owner is user id %u), as LACT's own socket is: SRS does not talk to it", path, (unsigned)sb.st_uid);
+        return 0;
+    }
+    return 1;
 }
 
 static long long ms_now(void)
@@ -66,6 +99,7 @@ static int la_call(const char *req, char **ans, long long end, char *why, size_t
     char *b;
     *ans = NULL;
     if (la_socket(path, sizeof path, why, wn)) return -1;
+    if (!strcmp(path, LA_SOCKET) && !la_socket_owner_ok(path, why, wn)) return -1;   /* (L6) the real one: root's, as LACT's */
     if ((fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0)) < 0) { snprintf(why, wn, "no socket (%s)", strerror(errno)); return -1; }
     memset(&a, 0, sizeof a);
     a.sun_family = AF_UNIX;

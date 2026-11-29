@@ -21,9 +21,11 @@
  * (handler.rs edit_gpu_config); a reply SRS does not expect counts as a refusal, and SRS then sends revert.
  * SRS never writes LACT's settings file, never restarts lactd, never sends a fan setting.
  *
- * Tests: with SRS_TESTING=1 the real socket is NEVER used: only SRS_TEST_LACTD_SOCKET (an absolute path that is not the
- * real socket), and only with a made-up root (SRS_TEST_SYSFS_ROOT, as the other test seams). tests/fake-lactd.py
- * answers as LACT 0.10 does, with made-up values.
+ * Tests: with SRS_TESTING=1 and a made-up root (SRS_TEST_SYSFS_ROOT, as the other test seams) only SRS_TEST_LACTD_SOCKET
+ * (an absolute path that is not the real socket) is used; with any test setting in another mix nothing is used; the
+ * real socket only without any of them, and only when it is root's. tests/fake-lactd.py is a STRICT stand-in that reads
+ * every request as LACT 0.10.1's serde types do and answers as its source does, with made-up values; tests/lact_api_unit.c
+ * checks the socket rule, the owner check and the reader without a window.
  *
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #ifndef LACT_API_H
@@ -45,8 +47,12 @@ typedef struct {
     int v[LA_N];                    /* ... the four values SRS knows in it (LA_NONE = not in it) */
 } la_card;
 
-/* the socket SRS may talk to (path), or -1 (why): in a test only the test socket */
+/* the socket SRS may talk to (path), or -1 (why): the test socket SRS_TEST_LACTD_SOCKET only with SRS_TESTING=1 and a
+   made-up root (never the real socket in any spelling); the real socket only when none of SRS_TESTING,
+   SRS_TEST_SYSFS_ROOT and SRS_TEST_LACTD_SOCKET is set; any other mix is refused (third Fable check L6) */
 int  la_socket(char *path, size_t n, char *why, size_t wn);
+/* the real socket is used only when it is a socket owned by root, as LACT's own is. 1 = fine; 0 = not (why) */
+int  la_socket_owner_ok(const char *path, char *why, size_t wn);
 /* LACT's id of a card: "1002:7550-1234:5678-0000:0c:00.0" (hex in capitals, as LACT writes it) */
 void la_card_id(unsigned vid, unsigned did, unsigned svid, unsigned sdid, const char *pci, char *b, size_t n);
 /* read the card from LACT: the version (0.10.x only), the id, the profile, the settings. 0 = read; -1 = not (why: not

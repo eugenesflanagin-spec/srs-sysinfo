@@ -1716,7 +1716,10 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
   - Under the hood: `gtune_search_begin` starts a search page's own Start from another page; `gtune_tool_press` presses
     Try a setting's own buttons; `gtune_profiles_offer` opens the Profiles page's Save and Save for LACT dialogs for
     values that are not a profile yet; `lact_api.c` is the LACT client (its test seam: `SRS_TEST_LACTD_SOCKET`, only
-    with `SRS_TESTING=1` and a made-up root, never the real socket). Try a setting's test script shows its own page
+    with `SRS_TESTING=1` and a made-up root, never the real socket; third Fable check L6: any other mix of the test
+    settings - `SRS_TESTING` set to anything else, a made-up root or a test socket alone - uses neither socket, and
+    the real `/run/lactd.sock` only when it is a socket owned by root, as LACT's own is; `tests/lact_api_unit.c`, in
+    `make test-quick` and `test-burner-try`, checks every mix, the owner check and the reader without a window). Try a setting's test script shows its own page
     first (Quick tune is the tab's first page now). Tests: `tests/burner-quick-test.sh` (also in `make
     test-burner-try`; `make test-quick` alone): the page on the made-up card, each row's Test... and Find best...
     opening the right search page's Start with the right numbers, Preview sends nothing, the deep tick needs the typed

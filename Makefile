@@ -263,15 +263,23 @@ test-asan: $(CORE) plat_posix.c $(SECS) $(HDRS) $(SECHDRS) $(DIST)/test/srs-burn
 $(DIST)/test/gui-hooks-unit: tests/gui_hooks_unit.c gpu_tune_gui_dlg.h gpu_tune.c gpu_tune.h burner_card.c burner_card.h burner_fan.c burner_fan.h burner_plan.c burner_plan.h
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) $(LINUX) -I. $(shell pkg-config --cflags gtk+-3.0) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/gui_hooks_unit.c gpu_tune.c burner_card.c burner_fan.c burner_plan.c -lm -ldl
-test-burner-try: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIST)/test/gui-hooks-unit
+# (third Fable check L3, L4, L6) the LACT client without a window: the socket rule for every mix of the test settings (a
+# path is only decided, never the real socket connected), the owner check on scratch files, the answers from a scripted
+# server on a scratch socket (its own folder under /tmp, removed at its end)
+$(DIST)/test/lact-api-unit: tests/lact_api_unit.c lact_api.c lact_api.h tjson.c tjson.h
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) $(TESTSAN) -D_DEFAULT_SOURCE -I. -o $@ tests/lact_api_unit.c lact_api.c tjson.c -lm
+test-burner-try: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIST)/test/gui-hooks-unit $(DIST)/test/lact-api-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 tests/gui-hooks-test.sh $(DIST)/test/gui-hooks-unit
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/lact-api-unit
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) BURNERD_TEST_BIN=$(DIST)/test/srs-burnerd-test FAKE_SYSFS_SO=$(DIST)/test/fake-sysfs.so ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 tests/burner-try-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burner-quick-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 
 # (owner, after the RTM build) the Quick tune page alone (also part of test-burner-try): the page on the made-up card, each row's Test... and
 # Find best... through the search pages' own Start, Preview sends nothing, the deep tick, the LACT tick, Apply through Try a setting's
 # dialog, a one-click search to its end, and Apply through LACT against a stand-in lactd on a scratch socket (tests/fake-lactd.py)
-test-quick: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
+test-quick: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIST)/test/lact-api-unit
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/lact-api-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burner-quick-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 
 # SRS Burner's "Find a safe undervolt" (3.0 phase 6): the deciding part alone (tests/burner_search_unit.c), whole searches
