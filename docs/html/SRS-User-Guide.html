@@ -33,9 +33,10 @@ community. (SRS is an independent project, not affiliated with SIV or its author
 <section class="doc" id="user-guide">
 <h1 id="user-guide--srs-system-information---user-guide">SRS System Information -
 User Guide</h1>
-<p>Version 2.6.0. Package <code>srs-sysinfo</code>. Programs:
+<p>Version 3.0.0. Package <code>srs-sysinfo</code>. Programs:
 <code>srs-gui</code>, <code>sysreport-search</code>,
-<code>srs-root</code>, <code>srs-sysreport</code>.</p>
+<code>srs-root</code>, <code>srs-sysreport</code>, and the GPU service
+<code>/usr/lib/srs/srs-burnerd</code>.</p>
 <p>SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU
 General Public License v3.0 or later (GPL-3.0-or-later).</p>
 <p>I wanted a Linux version of SIV (System Information Viewer) for
@@ -156,8 +157,9 @@ kernel modules, registry -&gt; <code>/etc</code> and
 <code>~/.config</code>, Windows Error Reporting -&gt;
 <code>coredumpctl</code>).</li>
 </ul>
-<p><strong>SRS is read-only.</strong> It never changes a setting, never
-writes to hardware or firmware, and makes no network traffic except one
+<p><strong>SRS only reads, with the exceptions below.</strong> It does
+not change a setting or write to hardware or firmware except where this
+paragraph says so, and makes no network traffic except one
 <code>ping</code> to your router when you open the Ping item (and, only
 when you ask, the Network Benchmark's internet test and Update hardware
 lists). The places that change something are, since 2.4, ACPI method
@@ -173,13 +175,14 @@ before it ends, stops or turns off anything. The Big Top's GPU tabs only
 read. SRS's window never writes to a graphics card itself. SRS 3.0 adds
 a small root service for GPU tuning, <code>srs-burnerd</code>:
 <strong>the one part of SRS that changes hardware settings</strong> - an
-AMD card's voltage offset, clocks and power limit, and (untested: no
-NVIDIA card was ever used) an NVIDIA card's clock offsets, power limit
-and clock lock, only inside the driver's range and its own limits, and
-only after the "at your own risk" agreement is accepted. The SRS Burner
-tab's <strong>Try a setting</strong> page and <code>burner apply</code>
-ask it for a change only after you confirmed the warning for that change
-(<a href="#user-guide--923-srs-burner-gpu-tuning">9.23</a>). Installing SRS never
+AMD card's voltage offset, clocks, power limit, fan curve and zero RPM,
+and (untested: no NVIDIA card was ever used) an NVIDIA card's clock
+offsets, power limit and clock lock, only inside the driver's range and
+its own limits, and only after the "at your own risk" agreement is
+accepted. The SRS Burner tab's <strong>Try a setting</strong> page and
+<code>burner apply</code> ask it for a change only after you confirmed
+the warning for that change (<a
+href="#user-guide--923-srs-burner-gpu-tuning">9.23</a>). Installing SRS never
 switches the service on.</p>
 <h2 id="user-guide--2-who-it-is-for">2. Who it is for</h2>
 <ul>
@@ -209,7 +212,9 @@ cd srs-sysinfo
 makepkg -si</code></pre>
 <h3 id="user-guide--32-arch-linux---prebuilt-package-from-the-release">3.2 Arch
 Linux - prebuilt package from the release</h3>
-<pre><code>sudo pacman -U srs-sysinfo-2.6.0-1-x86_64.pkg.tar.zst</code></pre>
+<p>Put the release's version in place of
+<code>&lt;version&gt;</code>:</p>
+<pre><code>sudo pacman -U srs-sysinfo-&lt;version&gt;-1-x86_64.pkg.tar.zst</code></pre>
 <h3 id="user-guide--33-optional-extras-recommended">3.3 Optional extras
 (recommended)</h3>
 <p>SRS works on its own. These packages let it show more (Arch names;
@@ -318,8 +323,8 @@ distribution - generic tarball</h3>
 <code>srs-sysinfo-&lt;version&gt;-linux-x86_64.tar.gz</code>, built on
 an older distribution (Ubuntu 24.04) so it runs on most current ones
 (glibc 2.38 or newer, GTK 3).</p>
-<pre><code>tar xzf srs-sysinfo-2.6.0-linux-x86_64.tar.gz
-cd srs-sysinfo-2.6.0-linux-x86_64
+<pre><code>tar xzf srs-sysinfo-&lt;version&gt;-linux-x86_64.tar.gz
+cd srs-sysinfo-&lt;version&gt;-linux-x86_64
 ./usr/bin/srs-gui                       # try it without installing
 sudo cp -r usr/bin usr/share /usr/local/     # install for all users</code></pre>
 <p>The optional boot-time unit (see <a
@@ -341,16 +346,16 @@ program in one file, with GTK and everything else it needs inside.
 Nothing is installed; you just run the file. It is built on Ubuntu
 22.04, so it runs on distributions from about 2022 on (glibc 2.35 or
 newer).</p>
-<pre><code>chmod +x srs-sysinfo-2.6.0-x86_64.AppImage
-./srs-sysinfo-2.6.0-x86_64.AppImage                   # the window
-./srs-sysinfo-2.6.0-x86_64.AppImage --version         # with arguments it is the command line
-./srs-sysinfo-2.6.0-x86_64.AppImage srs-sysreport     # the full system report</code></pre>
+<pre><code>chmod +x srs-sysinfo-&lt;version&gt;-x86_64.AppImage
+./srs-sysinfo-&lt;version&gt;-x86_64.AppImage                   # the window
+./srs-sysinfo-&lt;version&gt;-x86_64.AppImage --version         # with arguments it is the command line
+./srs-sysinfo-&lt;version&gt;-x86_64.AppImage srs-sysreport     # the full system report</code></pre>
 <ul>
 <li><strong>Command line:</strong> every <code>sysreport-search</code>
 command works with the AppImage, for example
-<code>./srs-sysinfo-2.6.0-x86_64.AppImage find smart</code>. A link
-named <code>sysreport-search</code> that points to the AppImage behaves
-like the real <code>sysreport-search</code>.</li>
+<code>./srs-sysinfo-&lt;version&gt;-x86_64.AppImage find smart</code>. A
+link named <code>sysreport-search</code> that points to the AppImage
+behaves like the real <code>sysreport-search</code>.</li>
 <li><strong>Updates:</strong> the AppImage knows where its updates are.
 AppImageUpdate (or an AppImage manager that uses it, such as
 AppImageLauncher) downloads only the parts that changed in the newest
@@ -374,7 +379,7 @@ and the rest) come from Ubuntu 22.04 packages. Their licence files are
 inside it in <code>usr/share/doc/&lt;package&gt;/copyright</code>, and
 <code>usr/share/doc/srs-sysinfo/BUNDLED-LIBRARIES.txt</code> lists which
 library came from which package (see them with
-<code>./srs-sysinfo-2.6.0-x86_64.AppImage --appimage-extract</code>).</li>
+<code>./srs-sysinfo-&lt;version&gt;-x86_64.AppImage --appimage-extract</code>).</li>
 </ul>
 <h3 id="user-guide--36-build-from-source">3.6 Build from source</h3>
 <p>You need <code>gcc</code>, <code>make</code>, <code>pkg-config</code>
@@ -560,9 +565,9 @@ says why nothing can be changed; its buttons stay greyed</td>
 </tbody>
 </table>
 <p>Not limited (compared item by item with a normal run on one PC, with
-the 2.7-based code; the 3.0 development build has not been built or run
-as a Flatpak yet): processor, memory amounts, sensors and temperatures,
-PCI and USB devices, drives and volumes, graphics, network adapters.</p>
+the 2.7-based code; SRS 3.0 has not been built or run as a Flatpak yet):
+processor, memory amounts, sensors and temperatures, PCI and USB
+devices, drives and volumes, graphics, network adapters.</p>
 <p>Your settings live in
 <code>~/.var/app/io.github.eugenesflanagin_spec.srs_sysinfo/config/srs</code>
 instead of <code>~/.config/srs</code>, so the Flatpak and a normal
@@ -3263,8 +3268,8 @@ checked with made-up processor, DMI and sandbox files in the tests (67
 checks, plus 27 for SRS Burner in a made-up Flatpak and virtual
 machine). Its first, 2.7-based version was also seen in one real Flatpak
 sandbox. <strong>Not tried:</strong> a real virtual machine, a real
-snap, and the 3.0 development build as a Flatpak. If SRS names your
-machine wrongly, please open an issue with the Hypervisor item
+snap, and SRS 3.0 as a Flatpak. If SRS names your machine wrongly,
+please open an issue with the Hypervisor item
 (<code>sysreport-search '-save=[hypervisor]'</code>).</p>
 <p><strong>Options.</strong> None: the notice cannot be switched off, it
 costs nothing (a few small files and one processor instruction, read
@@ -3405,12 +3410,20 @@ window: <strong>Menu -&gt; About SRS</strong>, or the first tab of the
 software; you may use, study, change and share it under the GNU General
 Public License version 3 or any later version (GPL-3.0-or-later), and it
 comes without any warranty. That is the licence from SRS 3.0 on; SRS 2.7
-and earlier releases were GPL-2.0-or-later. The full text is in the file
-<code>LICENSE</code>; the credits for the work of others are in
-<code>CREDITS.md</code>. <strong>Help</strong> shows help text and the
-command-line qualifiers. Their buttons: Linux, DNS Names, Lookup (data
-files), USB Dev, About, Help; the Lookup panel adds Signature, SRS DLLs
-and ID Lookup. Reference: <a
+and earlier releases were GPL-2.0-or-later. Three files of SRS's GPU
+service <code>srs-burnerd</code> (<code>srs_burnerd.c</code>,
+<code>burnerd_req.c</code>, <code>burnerd_api.c</code>) are
+<strong>GPL-3.0-only</strong> - GPL version 3 only, not "or any later
+version" - because they are ported from PenguinBurner's daemon, whose
+own label (its <code>burnerd/Cargo.toml</code>) says GPL-3.0-only; so
+the program <code>srs-burnerd</code> as a whole can be shared under GPL
+version 3 only. They can become GPL-3.0-or-later like the rest of SRS if
+PenguinBurner's author confirms that licence for the daemon. The full
+text is in the file <code>LICENSE</code>; the credits for the work of
+others are in <code>CREDITS.md</code>. <strong>Help</strong> shows help
+text and the command-line qualifiers. Their buttons: Linux, DNS Names,
+Lookup (data files), USB Dev, About, Help; the Lookup panel adds
+Signature, SRS DLLs and ID Lookup. Reference: <a
 href="#sections-srs-items">srs-items.md</a>.</p>
 <h3 id="user-guide--710-every-other-item">7.10 Every other item</h3>
 <p>Every other item opens in a window with <strong>OK, Copy, Refresh,
@@ -3566,8 +3579,8 @@ runtime and made-up kernel log lines. On a real card (Radeon RX 9070 XT)
 <code>gpu-burn --json --watch-kernel</code> passed one run; the watch
 has never seen a real GPU reset. NVIDIA, Intel, older AMD cards and
 laptops with two cards are untested.</li>
-<li>SRS's GPU service <code>srs-burnerd</code> (3.0 development builds,
-<a href="#user-guide--923-srs-burner-gpu-tuning">9.23</a>): tested only as its test
+<li>SRS's GPU service <code>srs-burnerd</code> (3.0, <a
+href="#user-guide--923-srs-burner-gpu-tuning">9.23</a>): tested only as its test
 build, on made-up system files and a made-up amdgpu driver that records
 every write, with its socket in a scratch folder, as a normal user, and
 against Tux Burner's service on the same requests. It has not yet run as
@@ -3624,6 +3637,24 @@ please report what you see.</li>
 one-line hint (for example "install ROCm"); the others still run.</li>
 <li>If your CUDA library is really ZLUDA (CUDA calls translated to an
 AMD GPU), the column is labelled "CUDA (ZLUDA)".</li>
+<li><strong>Which CUDA libraries SRS loads (3.0).</strong> The CUDA back
+end uses three libraries: the driver library <code>libcuda</code>, the
+runtime compiler <code>libnvrtc</code> (only a fallback) and the matrix
+library <code>libcublas</code>. On a PC <strong>without an NVIDIA
+graphics card</strong> SRS never loads NVIDIA's own copies of them (they
+can be installed next to ZLUDA, for example by <code>nvidia-utils</code>
+or the CUDA toolkit): it first finds the file each name stands for and
+loads it, by its full path, only when it is ZLUDA's (a ZLUDA copy in a
+later folder is found past an NVIDIA one). NVIDIA's are then simply not
+used: CUDA shows "not loaded - no NVIDIA graphics card, and NVIDIA's own
+libcuda is used only for one (ZLUDA's on any PC); found: ...", or, when
+only NVIDIA's NVRTC or cuBLAS is in the way, that row says "no NVRTC" /
+"not available". Opening GPU Burnin or the GPU Compute comparison only
+<strong>looks</strong> for the files; ZLUDA's <code>libcuda</code> is
+loaded when CUDA is used (the device list after your Yes, a run,
+<code>gpu-burn --list</code>). With an NVIDIA card in the PC the
+libraries load as before. (This rule was tested with made-up libraries
+and a made-up PCI list; on a real NVIDIA PC it was not checked.)</li>
 <li>Every OpenCL driver is its own column, for example "OpenCL (ROCm)"
 and "OpenCL (Rusticl)" on the same GPU; CPU drivers (PoCL) are marked
 CPU.</li>
@@ -5021,8 +5052,18 @@ early, without a verdict.</p>
 free, or half of the video memory when the driver gives no free figure.
 On an integrated GPU (its "video memory" is the PC's RAM) at most 512
 MiB. On a software renderer 32 MiB. A driver that says nothing is free:
-the run does not start. The first fill goes to the GPU one part at a
-time, so the desktop is not held up by one long piece of work.</p>
+the run does not start. A graphics card with less than 512 MiB to fill
+(for example while a game holds nearly all of its memory): the run does
+not start either, because so small a fill can sit in the GPU's own cache
+and the memory chips would not be checked (3.0). From 512 MiB to 1 GiB
+it runs, but the result says plainly that <strong>only part of the video
+memory was tested</strong>, and how much (for example "PASS (only 700
+MiB)" and "700 MiB of 16304 MiB"); the same note is in Benchmark History
+and in the VRAM search's step results. If the driver refuses the
+bandwidth probe's 256 MiB buffer and only a smaller one fits, the report
+gives no bandwidth for the same reason (the verdict stands). The first
+fill goes to the GPU one part at a time, so the desktop is not held up
+by one long piece of work.</p>
 <p>Why the bandwidth matters: graphics memory re-sends data that arrived
 wrong without telling anybody, so memory clocked too fast can pass with
 0 wrong values and only get <strong>slower</strong>. Compare the
@@ -5079,6 +5120,13 @@ desktop can stutter. GPU Burnin then ends by itself when:</p>
 °C, 50-110; the hotspot / junction temperature when the card reports
 one, else the edge temperature; with the VRAM pattern load also the
 memory's own temperature, when the card reports one);</li>
+<li>a temperature sensor that could be read <strong>stops
+answering</strong> (4 reads in a row, about 1 second): the limit cannot
+work without it, so the run ends the same way as at the limit (3.0) -
+the result says "a temperature sensor stopped answering (the GPU was not
+reported too hot)", so you can tell the two apart. A sensor that cannot
+be read when the run starts (a card that is asleep can refuse at first)
+is still watched as soon as it answers;</li>
 <li>the driver reports <strong>any error</strong>, or the GPU
 <strong>stops answering</strong> (device lost);</li>
 <li>one piece of work takes <strong>more than 2 seconds</strong> (each
@@ -5091,11 +5139,16 @@ did not come back" and leaves the GPU alone; restart SRS (or the PC)
 before the next GPU test; until then the next GPU test, and CPU Burnin,
 say so ("a GPU call did not return earlier; restart SRS"). With
 <strong>All GPUs</strong>, a card that cannot start (for example it
-cannot do FP64) is marked <strong>COULD NOT START</strong> in the table
+cannot do FP64, or with the VRAM pattern load it has no free video
+memory to fill) is marked <strong>COULD NOT START</strong> in the table
 and the others go on; the verdict (PASS / FAIL) comes from the cards
 that ran, with a note saying how many could not start (if none could
 start, the run says that); a bigger matrix that does not fit in a small
-card's memory just keeps the size that worked.</p>
+card's memory just keeps the size that worked. <strong>Wrong results
+always win (3.0):</strong> a card that got a wrong result makes the
+whole run FAIL and stays FAIL in the table, also when another card (or
+the same one) ended the run first, for example at the temperature
+limit.</p>
 <p><strong>GPU Burnin never changes clocks, voltages or fans</strong> -
 it only reads them (only SRS's GPU service changes GPU settings, <a
 href="#user-guide--923-srs-burner-gpu-tuning">9.23</a>). GPU Burnin does not start
@@ -5123,9 +5176,11 @@ seconds after it. That matters because a GPU that is pushed too far
 often does not fail <em>inside</em> the test: the driver notices that
 the GPU stopped answering, restarts it (a <em>GPU reset</em>), and the
 program that crashes is the desktop, while the test's own numbers look
-fine. With the watch on, such a reset fails the run. If the kernel log
-cannot be read on your system, SRS says so instead of pretending that
-nothing happened (the JSON then has
+fine. With the watch on, such a reset fails the run. (A line <em>Failed
+to initialize parser</em> is only listed: it is a program still using
+what an earlier reset took away, not a reset of this run.) If the kernel
+log cannot be read on your system, SRS says so instead of pretending
+that nothing happened (the JSON then has
 <code>"kernel_watch":"unreadable"</code> and the exit code is the test's
 own: treat such a run as not watched). A run that fails on the kernel
 log is also saved as FAIL in the report file and in Benchmark History.
@@ -5258,7 +5313,10 @@ changes clocks, voltages or fans. The result is saved to
 <code>~/.cache/srs/bench-gpucompare.txt</code> and added to the <a
 href="#user-guide--910-benchmark-history">Benchmark History</a>. HIP, CUDA on NVIDIA
 and OpenCL were not run on real hardware by the author (CUDA through
-ZLUDA was, on one card) - see the note at the start of this chapter.</p>
+ZLUDA was, on one card) - see the note at the start of this chapter.
+Which CUDA libraries SRS loads, and when, is under "Things to know about
+the GPU tests" at the start of this chapter (3.0: on a PC without an
+NVIDIA card only ZLUDA's).</p>
 <h3 id="user-guide--920-the-nvidia-cuda-toolkit-optional">9.20 The NVIDIA CUDA
 toolkit (optional)</h3>
 <p><strong>In plain words:</strong> the NVIDIA CUDA toolkit is NVIDIA's
@@ -5275,7 +5333,11 @@ installing it can break or remove ZLUDA.</p>
 <p><strong>When SRS asks.</strong> The first time you press
 <strong>Run</strong> in GPU Burnin (back end CUDA) or the GPU Compute
 comparison (CUDA ticked) - and only when it matters: there is an NVIDIA
-card or a CUDA library (also ZLUDA) and NVRTC is not installed. The
+graphics card and NVRTC is not installed. <strong>Without an NVIDIA card
+it is not offered at all (3.0):</strong> SRS never uses NVIDIA's NVRTC
+there, and with ZLUDA, ZLUDA provides its own CUDA libraries - the
+Options window then says "not offered" and why, its Install button is
+greyed, and <code>cuda-toolkit --install</code> does not start. The
 question explains the above, shows what was found, the exact install
 command and its size, and has three buttons:</p>
 <ul>
@@ -5301,7 +5363,7 @@ or your Linux has no command), <strong>Ask me again</strong> (undoes
 "Don't ask again") and <strong>Close</strong>. After an install the
 window checks again at once; no restart is needed.</p>
 <p><img src="../images/cuda-toolkit.png"
-alt="Options -&gt; NVIDIA CUDA toolkit for GPU tests... on a PC with ZLUDA" /></p>
+alt="Options -&gt; NVIDIA CUDA toolkit for GPU tests... on a PC with ZLUDA and no NVIDIA card: not offered" /></p>
 <p><strong>Installing.</strong> Nothing is installed without your click,
 and SRS shows the exact command first:</p>
 <table>
@@ -5384,16 +5446,17 @@ no <code>sudo</code> or <code>pkexec</code> in a system folder to ask
 for the password. Afterwards it explains a cancelled password prompt, a
 refused one, or an error of the package manager (no internet, a locked
 database, a conflict with an installed package, a "no" answer).</p>
-<p><strong>ZLUDA (AMD cards).</strong> Installing NVIDIA's toolkit is
-<strong>not recommended</strong> with ZLUDA: on Arch the
-<code>cuda</code> package puts NVIDIA's own cuBLAS on the library path,
-where it can take the place of ZLUDA's (and NVIDIA's cuBLAS does not
-work on an AMD card), and anything that brings NVIDIA's driver libraries
-(<code>nvidia-utils</code>) removes ZLUDA, which conflicts with them.
-SRS's built-in CUDA tests already work with ZLUDA. If you still go on,
-SRS asks twice (Cancel is the default) and always uses a terminal
-window, so you can answer <strong>no</strong> if the package manager
-offers to remove ZLUDA.</p>
+<p><strong>ZLUDA (AMD cards).</strong> On a PC with only AMD cards SRS
+does not offer the toolkit (see above). On a PC with an NVIDIA card too,
+installing NVIDIA's toolkit is still <strong>not recommended</strong>
+with ZLUDA: on Arch the <code>cuda</code> package puts NVIDIA's own
+cuBLAS on the library path, where it can take the place of ZLUDA's (and
+NVIDIA's cuBLAS does not work on an AMD card), and anything that brings
+NVIDIA's driver libraries (<code>nvidia-utils</code>) removes ZLUDA,
+which conflicts with them. SRS's built-in CUDA tests already work with
+ZLUDA. If you still go on, SRS asks twice (Cancel is the default) and
+always uses a terminal window, so you can answer <strong>no</strong> if
+the package manager offers to remove ZLUDA.</p>
 <p><strong>Command line:</strong>
 <code>sysreport-search cuda-toolkit</code> shows the same explanation,
 state and command; <code>--install</code> runs it after you type
@@ -5680,8 +5743,9 @@ confirm</td>
 </tr>
 <tr>
 <td><strong>Floor / ceiling</strong></td>
-<td>The deepest undervolt (<strong>-110 mV</strong>) and the highest
-clock offset (+1000 MHz) the service will ever write</td>
+<td>The deepest undervolt (<strong>-110 mV</strong> unless an
+administrator moved it) and the highest clock offset (+1000 MHz unless
+moved) the service will write</td>
 </tr>
 <tr>
 <td><strong>Modified from stock</strong></td>
@@ -5869,7 +5933,12 @@ applies anything.</p></li>
 <strong>Apply</strong> the change goes to the GPU service, which checks
 it again, writes it and reads every value back. SRS shows what the card
 reads now, or - if the service said no - why, in plain words, with the
-service's own sentence under it. The page then reads the card again.</p>
+service's own sentence under it. The page then reads the card again.
+While one of the page's dialogs is open, the page does
+<strong>not</strong> read the card again - not even when a search ends
+or SRS's GPU service gave the window's tuning session up meanwhile; it
+does so once the dialog is closed. So a change you confirmed goes only
+to the card it was confirmed for, also on a PC with several cards.</p>
 <p><img src="../images/burner-refused.png"
 alt="A refusal, in plain words (here: LACT&#39;s undervolt below SRS&#39;s floor sits in the card&#39;s table)" /></p></li>
 </ol>
@@ -5919,10 +5988,11 @@ page. Then look at the card and use one of the ways back below.</p></li>
 <li><p><strong>A reason that passes by itself does not use up that
 attempt.</strong> If the service cannot write at that moment - the card
 is asleep, the GPU was just reset, LACT is running, another change is in
-progress - it writes nothing and <strong>tries again after each quiet
-wait, for at most 1 hour</strong> (then FAILED, as above). Meanwhile
-nothing else may change the card, and <code>burner status</code> says
-what the return waits for.</p></li>
+progress, NVIDIA's library (NVML) does not answer for a moment - it
+writes nothing and <strong>tries again after each quiet wait, for at
+most 1 hour</strong> (then FAILED, as above). Meanwhile nothing else may
+change the card, and <code>burner status</code> says what the return
+waits for.</p></li>
 <li><p><strong>No automatic return for this card?</strong> Before the
 window's first change the service checks that it <em>could</em> put the
 start values back. Sometimes it could not: the most common case is
@@ -6251,8 +6321,11 @@ confirms only its own item. Without a terminal and without those,
 nothing is sent (exit code 2, also when the service would refuse the
 change). Every value you name is sent, also one the card already shows;
 only an unchanged power limit is left out.
-<code>burner restore start | stock | lact</code> are the three ways
-back. Your agreement first: <code>burner agree</code>. Details: <a
+<code>burner restore start | stock | lact</code> are the three ways back
+(<code>restore start</code> ends with exit code 1, <em>Not fully
+back</em>, when a start value outside SRS's limits - such as LACT's -121
+mV - could not be written back). Your agreement first:
+<code>burner agree</code>. Details: <a
 href="#cli-reference--burner---srs-burner-gpu-tuning">CLI
 reference</a>.</p>
 <p><strong>The Report view</strong> shows, for every graphics card in
@@ -6382,8 +6455,7 @@ locked</strong>.</li>
 agreement (<code>/usr/lib/srs/srs-burnerd --agreement</code>), then
 accept it:
 <code>pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1</code>.
-A service set up with an earlier 3.0 build stays read-only until you do
-this.</li>
+Until you do this the service only reads.</li>
 <li>Press <strong>Refresh</strong> on the SRS Burner (GPU Tuning) tab:
 the <strong>GPU Service</strong> line says <em>running (changes allowed,
 inside its limits)</em> or <em>running (changes locked: ...)</em>, and
@@ -6435,23 +6507,23 @@ card, LACT's -121 mV, below the -110 mV floor - SRS refuses every
 voltage, clock or memory-clock change that does not set that value too.
 Set the voltage offset inside the limits in the same change, or use back
 to factory settings. <strong>A power-limit change alone is refused
-too</strong> while such a value is there (the owner's decision of
-2026-11-28): it needs no commit, but on some kernels a power-limit write
-may also send the driver's staged values to the card (Linux 7.4 sends
-only the committed ones; other kernels were not checked), and SRS cannot
-tell a value another program only staged from one the card already runs.
-So on a card where LACT keeps -121 mV, change the power limit in LACT,
-or bring the voltage inside SRS's limits first. A successful answer
-lists the other values that went along. <strong>The card's OverDrive fan
-settings</strong> (fan curve, minimum fan speed, zero RPM and the
-others) are part of the same table and go to the card with every commit
-too. SRS never changes them, so it reads them at the start of a change
-and again right before the commit; if another program changed one in
-between (or one cannot be read), SRS does not commit and names the
-setting with its old and new value. A fan setting another program
-changed <em>before</em> the change started cannot be told apart from the
-one the card runs (the driver only shows the staged values), so it would
-go along: close fan tools while you change a card's settings.</li>
+too</strong> while such a value is there: it needs no commit, but on
+some kernels a power-limit write may also send the driver's staged
+values to the card (Linux 7.4 sends only the committed ones; other
+kernels were not checked), and SRS cannot tell a value another program
+only staged from one the card already runs. So on a card where LACT
+keeps -121 mV, change the power limit in LACT, or bring the voltage
+inside SRS's limits first. A successful answer lists the other values
+that went along. <strong>The card's OverDrive fan settings</strong> (fan
+curve, minimum fan speed, zero RPM and the others) are part of the same
+table and go to the card with every commit too. SRS never changes them,
+so it reads them at the start of a change and again right before the
+commit; if another program changed one in between (or one cannot be
+read), SRS does not commit and names the setting with its old and new
+value. A fan setting another program changed <em>before</em> the change
+started cannot be told apart from the one the card runs (the driver only
+shows the staged values), so it would go along: close fan tools while
+you change a card's settings.</li>
 </ol>
 <p><em>How it writes.</em> One change at a time; the kernel's own
 commands in a fixed order - memory clock, core clock offset, voltage
@@ -6785,7 +6857,19 @@ passed.</p>
 allows it (<code>kernel.dmesg_restrict = 0</code>; some distributions
 set it to 1). Otherwise the search says so at the start, and GPU resets
 are seen through the GPU service's reset watch and the test's own
-checks.</p>
+checks. A line <em>Failed to initialize parser</em> in the kernel log is
+shown but does not fail a step, a pause or the quiet wait: after a real
+GPU reset, a program you left open keeps writing it until you close it,
+and that is no new reset.</p>
+<p><em>Another program changes the card during the search.</em> After
+each step SRS checks that the card's <strong>other</strong> values (the
+ones the search does not change) still read what they read at the start.
+When another program changed or <em>staged</em> one (set it without
+applying it yet), the step gets no verdict and the search ends. SRS then
+does <strong>not</strong> step back to the last value that passed: every
+commit sends the driver's whole table, so a step back would send the
+other program's value to the card too. The search's tuning session puts
+every start value back instead.</p>
 <p><em>After a failure.</em> Nothing is written until both reset watches
 were quiet for 15 s (SRS waits at most 5 minutes; the GPU service never
 writes inside its own 15 s quiet wait). Then the card goes back to the
@@ -7018,7 +7102,10 @@ MHz, so you can see how the card did up to there before you decide.</li>
 cap - with the suggestion from the values up to there and its final
 check. That is the normal, careful ending.</li>
 <li>While it waits, SRS keeps watching the card. A GPU reset during the
-wait counts as a failure of the value the card was waiting on.</li>
+wait counts as a failure of the value the card was waiting on. If SRS
+cannot read the card's folder for a moment during the wait, the search
+ends with <strong>no verdict</strong> (<em>SRS could not read the card's
+folder</em>) - not as if nobody had answered.</li>
 <li>On the command line the search asks on its own terminal - only when
 both its input and its output are the terminal it runs in the foreground
 of (with its output going to a file it prints the hint below instead).
@@ -7636,9 +7723,9 @@ records in <code>~/.local/share/srs/burner-results/</code>, and the
 chart's kept sample sets in
 <code>~/.local/share/srs/burner-samples/</code> (a CSV you export goes
 where you choose). <em>How it was</em> and the tuning session are kept
-by the GPU service (<code>/var/lib/srs-burnerd</code>); the file
-<code>~/.local/state/srs/burner-start-*.txt</code> of earlier 3.0 builds
-is not used any more.</li>
+by the GPU service (<code>/var/lib/srs-burnerd</code>); a
+<code>~/.local/state/srs/burner-start-*.txt</code> file left by a
+development build of 3.0 is not used.</li>
 <li>A value it cannot know is left empty ("not available", "kept by
 SRS's GPU service"), not guessed.</li>
 </ul>
@@ -7748,17 +7835,36 @@ clock offset above the suggested cap (+500 MHz) are refused</strong> - a
 file cannot carry a typed confirmation, and SRS never hands another
 program more power. A card that is asleep or not in this PC cannot be
 tested, so nothing is written; and while the card's table holds a value
-outside SRS's limits that the profile does not name (LACT would keep it
-beside the profile's own), nothing is written either. To use it: keep a
-copy of <code>/etc/lact/config.yaml</code>, add the lines under
-<code>profiles:</code> to it as the administrator, then choose the
-profile in LACT (the file's comments say the same). <strong>Not yet
-tried with a real LACT: keep the copy, and if LACT does not start or
-does not show the profile, put the copy back.</strong> SRS keeps a copy
-of LACT's file first, as before every change | | <strong>Use at
-start-up...</strong> / <strong>Stop using at start-up</strong> | The
-start-up profile, below | | <strong>Import from Tux Burner...</strong> |
-Reads Tux Burner's saved profiles
+outside SRS's limits that the profile does not name (SRS does not know
+whether the card keeps it beside the profile's own when LACT switches to
+it), nothing is written either. The entry is under this card's own key
+(its four ids and its PCI address); an entry LACT keeps for another card
+that was once in the same slot is never used (the dialog says so). Its
+comment says whether the profile passed SRS's final check and
+<strong>only together with which other values</strong> (<em>checked
+with</em>): with other values in LACT it is not checked. <strong>While
+that profile is chosen, LACT uses only these values for the
+card</strong> (in LACT 0.10.1 a profile's <code>gpus:</code> replaces
+the main one; not tried with a real LACT): your LACT fan curve, power
+limit and other settings are not taken over unless you add them to the
+entry. <strong>The fan settings of LACT's main settings for this
+card</strong> (<code>fan_control_enabled</code>,
+<code>fan_control_settings</code> with its mode and curve,
+<code>pmfw_options</code> with the zero-RPM values) <strong>are copied
+into the entry unchanged</strong>, so choosing the profile keeps the fan
+as it is; SRS never makes up fan values and does not check them. When
+LACT's main settings have none for this card, the entry has none, and
+the dialog and the file say that LACT then leaves the fan to the card
+(its own automatic fan curve). Another card's fan settings are never
+copied. To use it: keep a copy of <code>/etc/lact/config.yaml</code>,
+add the lines under <code>profiles:</code> to it as the administrator,
+then choose the profile in LACT (the file's comments say the same).
+<strong>Not yet tried with a real LACT: keep the copy, and if LACT does
+not start or does not show the profile, put the copy back.</strong> SRS
+keeps a copy of LACT's file first, as before every change | |
+<strong>Use at start-up...</strong> / <strong>Stop using at
+start-up</strong> | The start-up profile, below | | <strong>Import from
+Tux Burner...</strong> | Reads Tux Burner's saved profiles
 (<code>~/.config/TuxBurner/auto-uv-profiles/</code>, or the older
 <code>PenguinBurner</code> folder) and shows what it would import: each
 <strong>AMD</strong> profile becomes an SRS profile with its voltage
@@ -7771,7 +7877,10 @@ file names the model; one that does not is skipped too), and one with a
 raised voltage. A number with a fraction is cut toward 0, never to a
 deeper undervolt. NVIDIA curve profiles cannot be imported yet. Nothing
 in Tux Burner's folder changes; Tux Burner's own limits are shown, not
-taken over |</p>
+taken over. At most 200 files per folder are read (the first by name);
+the dialog says how many more were not read, a value below SRS's
+undervolt floor gets a note, and a profile that could not be saved is
+named with the reason |</p>
 <p><img src="../images/burner-profiles.png"
 alt="The Profiles page: a checked search result and a typed profile" /></p>
 <p><strong>Checked with.</strong> A search tests one value while the
@@ -7801,8 +7910,12 @@ why) when they differ - or when the profile's file is gone or has other
 values than the start-up profile the service keeps. A checked profile
 made by an earlier SRS 3.0 test build has no <em>checked with</em>
 values: it counts as not checked when applied, and it cannot be a
-start-up profile. These checks are made by SRS's window and command
-line; SRS's GPU service itself is unchanged.</p>
+start-up profile. A value its search could not read (empty in
+<em>checked with</em>) is not known either: while the card shows that
+value now, the profile counts as not checked; only a card that cannot
+show it now either (no such control) passes. These checks are made by
+SRS's window and command line; SRS's GPU service itself is
+unchanged.</p>
 <p><strong>Apply...</strong> opens Try a setting's own warning
 dialog:</p>
 <p><img src="../images/burner-profile-apply.png"
@@ -7868,8 +7981,7 @@ again when the one before it shut down cleanly. A start in which SRS
 changed no card does not count, however it ended. So a profile whose
 values freeze the PC after every apply freezes it <strong>every second
 start</strong> until you turn it off: if the PC froze, turn it off (see
-<em>To undo</em>) unless you know the freeze had another cause. (The
-owner's decision of 2026-11-28; earlier 3.0 builds turned it off.)</li>
+<em>To undo</em>) unless you know the freeze had another cause.</li>
 <li><strong>Turned off by itself</strong> - nothing is applied until you
 choose <strong>Use at start-up...</strong> again, and the Profiles page
 and <code>burner startup status</code> say why - when the kernel reports
@@ -7878,11 +7990,18 @@ of the PC in which the profile had been applied, when an earlier
 start-up apply began and never finished, when an apply failed or was
 refused for a reason that would not pass by itself (a value outside the
 limits now, a value another program left in the card's table), or when
-another card is at the profile's PCI address. Choosing <strong>Use at
-start-up...</strong> again shows first why it was turned off. Only
-resets the kernel reports, and the service sees, count: a screen that
-froze without such a report and was ended with a normal shutdown does
-<strong>not</strong> turn it off.</li>
+another card is at the profile's PCI address. After a failed apply the
+reason also says what became of the card (<em>the earlier values were
+put back</em>, <em>nothing was committed</em>, or <em>NOT put back</em>
+with what to do) and the service's log lists what was written and set
+back; <code>burner startup run</code> then exits 1. Choosing <strong>Use
+at start-up...</strong> again shows first why it was turned off. A reset
+later in a boot in which the profile was applied still turns it off when
+it was chosen again in that boot (a rename, Stop using / Use at
+start-up), also after a restart of the service in that boot (not after a
+restart of the PC). Only resets the kernel reports, and the service
+sees, count: a screen that froze without such a report and was ended
+with a normal shutdown does <strong>not</strong> turn it off.</li>
 <li><strong>While it is on</strong>, the service must be able to note in
 its own folder that it changes a card (that note is how a freeze is
 found at the next start). If it cannot (a full or read-only disk), it
@@ -8214,7 +8333,13 @@ in between; once it sleeps it is not read at all. Nothing is read while
 the tab is not on screen, or while the window is minimised where the
 desktop tells programs so (X11 does; Wayland does not tell a program
 that it is minimised). A reading that a sensor cannot mean (a broken
-value) is not shown.</li>
+value) is not shown. A card that cannot be read for a moment (for
+example during a GPU reset) shows <em>Now: the card cannot be read at
+the moment (PCI ...) - SRS tries again</em>; the strip keeps trying at
+the same pace and shows the values again once the card answers. A card
+that comes back at a <strong>different</strong> PCI address (on a PC
+with several cards) is not picked up by the open strip: close the SRS
+Burner tab and open it again.</li>
 <li><strong>Limited by</strong> is what the card's firmware reports in
 its metrics file: <strong>power</strong> (a power limit),
 <strong>current</strong>, <strong>temperature</strong> (also a hot power
@@ -8307,13 +8432,15 @@ agreement is missing, the service is not there - the game runs on the
 card's present values and the reason is printed on standard error (it
 lands in the game's log). Everything the line prints goes to standard
 error, so the game's own output stays its own. The game's own exit code
-is passed on. A signal sent to the line alone (Steam stopping the game)
-is passed on to the game; Ctrl-C in a terminal reaches the game once. A
-profile whose name starts with <code>-</code> or <code>.</code> cannot
-be used in a launch line (other unsafe characters cannot be in a profile
-name at all). From an AppImage the line starts the AppImage itself (only
-when SRS runs from inside that AppImage); a path that is not a plain
-word is put in single quotes, so a folder such as
+is passed on. Everything after <code>--</code> belongs to the game: its
+own options, even <code>-h</code> or <code>--help</code>, go to the game
+and never to SRS. A signal sent to the line alone (Steam stopping the
+game) is passed on to the game; Ctrl-C in a terminal reaches the game
+once. A profile whose name starts with <code>-</code> or <code>.</code>
+cannot be used in a launch line (other unsafe characters cannot be in a
+profile name at all). From an AppImage the line starts the AppImage
+itself (only when SRS runs from inside that AppImage); a path that is
+not a plain word is put in single quotes, so a folder such as
 <code>R&amp;D (x)</code> works - only a path with a single quote, a
 <code>%</code> or a control character is refused.</p>
 <p><em>Good to know (launch options).</em></p>
@@ -8334,6 +8461,12 @@ the card may still run the profile when the game ends: when the service
 runs again within 10 minutes it puts the card back after its quiet wait;
 later it does not. Check with <code>burner status</code>, and use
 <code>burner restore start</code> to put back how it was.</li>
+<li><strong>If the service answers that putting the card back
+failed</strong>, the line says <em>putting the card back FAILED</em>
+with the service's own words. The service does not try again then: the
+card may still run the profile, so put it back with
+<code>burner restore start</code> (how it was) or
+<code>burner restore stock</code> (factory settings).</li>
 </ul>
 <p>Command line: <code>burner launch-options NAME</code> prints the same
 text, and
@@ -8788,7 +8921,14 @@ chip, which SRS never does</td>
 <tr>
 <td><strong>Motherboard</strong></td>
 <td>The board's name, and its sensors labelled VRM (for example from the
-<code>asus-ec-sensors</code> driver), read only</td>
+<code>asus-ec-sensors</code> driver), read only. A sensor chip
+<strong>on USB</strong> is <strong>not read</strong> either - reading it
+would be a request to that device - and is listed under <em>Not
+read</em> as <em>on USB - not read (detection only)</em>; for example a
+power supply's (<code>corsair-psu</code> calls its own regulator's
+temperature "vrm temp": not the board's VRM). A power supply's driver
+found elsewhere would be shown after the board's sensors under <em>Not
+the motherboard's</em>, marked <em>another device</em></td>
 </tr>
 <tr>
 <td><strong>Not read</strong></td>
@@ -8975,11 +9115,11 @@ a real patched kernel's debug files, a list made by a real Run as root,
 real VRM sensors of board drivers, RDNA 3 and older cards, other boards
 and NVIDIA cards. If a page shows something odd, please open an issue
 with what it showed and which card and board it was.</p>
-<p><strong>Not in this build yet:</strong> GPU Burnin's VRAM pattern
-load is not in the Stress &amp; Burnin window yet (command line and the
-VRAM search only). (A fixed fan speed is not offered and not planned: on
-RDNA 4 cards, the RX 9000 series, the driver takes no fixed speed, only
-a curve.)</p>
+<p><strong>Not in 3.0:</strong> GPU Burnin's VRAM pattern load is not in
+the Stress &amp; Burnin window yet (command line and the VRAM search
+only). (A fixed fan speed is not offered and not planned: on RDNA 4
+cards, the RX 9000 series, the driver takes no fixed speed, only a
+curve.)</p>
 <p><strong>Glossary for this page:</strong> <em>agreement</em>,
 <em>autostart entry</em>, <em>badge (modified from stock)</em>,
 <em>bandwidth (video memory)</em>, <em>bandwidth probe</em>,
@@ -10010,9 +10150,10 @@ note that SRS changed a card in this boot (with the clean stop at
 shutdown) for its unclean-shutdown guard, the cards marked
 <code>fan-staged</code> in this boot, and each card's own fan curve as
 it showed right after <em>Fans back to automatic</em>.
-<code>srs-burnerd --remove</code> deletes the start-up profile and the
-note; the two fan records stay (they only make SRS more careful) until
-the folder is deleted.</td>
+<code>srs-burnerd --remove</code> (also run when the package is removed)
+deletes the start-up profile and the note; the two fan records stay
+(they only make SRS more careful) until the folder is deleted (<a
+href="#user-guide--19-uninstall">19</a>).</td>
 </tr>
 <tr>
 <td><code>/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf</code></td>
@@ -10687,8 +10828,9 @@ a ... sandbox"</td>
 <td>That is information, not an error: press <strong>What is
 limited</strong> (<a
 href="#user-guide--616-in-a-virtual-machine-or-a-sandbox">6.16</a>). In a sandbox,
-use the package for your distribution or the AppImage to see
-everything.</td>
+use the package for your distribution to see everything (the AppImage
+shows everything too, but GPU tuning in SRS Burner needs the package's
+GPU service).</td>
 </tr>
 <tr>
 <td>Flatpak or snap: pages are empty, Run as root is missing</td>
@@ -10896,15 +11038,30 @@ profile: <code>sysreport-search burner startup off</code> (or Stop using
 at start-up on the Profiles page);
 <code>sudo /usr/lib/srs/srs-burnerd --remove</code> also deletes what
 the GPU service kept.</li>
-<li><strong>Before uninstalling</strong>, if you set up the GPU service:
-<code>sudo /usr/lib/srs/srs-burnerd --remove</code> switches it off and
-deletes its settings, the start-up profile and, on a PC with an NVIDIA
-card, the unit's NVIDIA drop-in
+<li><strong>The GPU service</strong>, if you set it up: removing the
+package (Arch, Debian / Ubuntu, Fedora / openSUSE; not an update) runs
+<code>srs-burnerd --remove</code> for you. That switches the service off
+and deletes its list of allowed users with the accepted agreement, the
+start-up profile and, on a PC with an NVIDIA card, the unit's NVIDIA
+drop-in
 (<code>/etc/systemd/system/srs-burnerd.service.d/50-srs-nvidia.conf</code>).
-Removing the package (Arch, Debian / Ubuntu, Fedora / openSUSE) also
-removes that drop-in, but not the settings: if you removed the package
-first, delete the folder <code>/etc/srs-burner</code> by hand. With the
-generic tarball, delete the drop-in by hand too, then run
+If you install SRS again, you set the service up and accept the
+agreement again. Two things stay, and the removal says so: a limits file
+you set with <code>--set-limit</code> (in <code>/etc/srs-burner</code>)
+and the service's notes in <code>/var/lib/srs-burnerd</code> (how each
+card was before SRS's first change, fan notes). Delete them if you like:
+<code>sudo rm -r /etc/srs-burner /var/lib/srs-burnerd</code> (on Debian
+/ Ubuntu <code>sudo apt purge srs-sysinfo</code> does it).</li>
+<li><strong>The graphics card keeps SRS's values until the PC
+restarts.</strong> If SRS changed the card since the PC was started (a
+kept trial, a start-up profile), removing SRS does not put the card back
+- the removal says so. Restart the PC to get the card's factory settings
+(or LACT's) back.</li>
+<li><strong>Generic tarball:</strong> it has no removal step of its own.
+Run <code>sudo /usr/local/lib/srs/srs-burnerd --remove</code> (or the
+path you installed it to) before you delete the files, or delete
+<code>/etc/srs-burner</code>, <code>/var/lib/srs-burnerd</code> and the
+drop-in by hand, then run
 <code>sudo systemctl daemon-reload</code>.</li>
 <li><strong>Your data</strong> (optional). Look before you delete:
 <code>~/.local/share/srs/lact-backups/</code> holds the copies of LACT's
@@ -41290,6 +41447,11 @@ sysreport-search burner search vram [--pci ADDR] [--start MHZ] [--step MHZ] [--t
 sysreport-search burner search continue --confirm to=MHZ | --no                   (3.0)
 sysreport-search burner search stop | forget-crash [undervolt|overclock|efficiency|vram] [--pci ADDR] [--yes]           (3.0)
 sysreport-search burner history [--json]                                           (3.0)
+sysreport-search burner fan [status] | curve T:S,... [--confirm fan=C] | zero-rpm on|off [--stop C] | auto  [--pci ADDR] [--yes]   (3.0, AMD)
+sysreport-search burner live [--seconds N] [--interval-ms MS] [--csv FILE|-]  /  burner csv RUN [--out FILE]   (3.0, read only)
+sysreport-search burner launch-options NAME                                       (3.0; only prints the text)
+sysreport-search burner profile list | show NAME | save NAME ... | import-result RUN | apply NAME [...] | rename | tier | delete | save-for-lact NAME | import-tux-burner   (3.0)
+sysreport-search burner startup status | on NAME [--yes] | off | run            (3.0; off by default)
 sysreport-search burner expert [status | on | off] | clock-limits [--json] | power-details [--json] [--pci ADDR]   (3.0, read only)
 sysreport-search burner vrm [--json]                                               (3.0, detection only; prints its warning first)
 sysreport-search cuda-toolkit [--check|--install|--ask-again|--never-ask]
@@ -41303,7 +41465,7 @@ srs-root [--user NAME]
 srs-root --acpi-eval METHOD [ARG...]
 srs-root -h | --help
 /usr/lib/srs/srs-burnerd --setup [--user NAME] [--accept-agreement=1] | --remove [--user NAME]   (3.0; as root: pkexec)
-/usr/lib/srs/srs-burnerd --set-limit voltage-floor=MV|sclk-ceiling=MHZ|NAME=default [--i-accept-the-risk]   (as root: pkexec)
+/usr/lib/srs/srs-burnerd --set-limit voltage-floor=MV|sclk-ceiling=MHZ|allow-lact-override=0|1|NAME=default [--i-accept-the-risk]   (as root: pkexec)
 /usr/lib/srs/srs-burnerd --agreement | --limits | --paths | --version | --help
 srs-sysreport</code></pre>
 <hr />
@@ -41460,6 +41622,13 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
   burner launch-options NAME
         prints the launch line for a game (burner profile apply NAME --until-exit --yes -- %command%);
         never edits Steam&#39;s or a launcher&#39;s files
+  burner profile list | show NAME | save NAME ... | import-result RUN | apply NAME [...] | rename | tier | delete
+                 | save-for-lact NAME | import-tux-burner        (burner profile --help names every option)
+        named sets of values for one card; only apply changes the card (the same warnings as burner apply;
+        --until-exit -- COMMAND holds it while a game runs)
+  burner startup status | on NAME [--yes] | off | run
+        the start-up profile: ONE checked profile SRS&#39;s GPU service applies again after each start of the PC
+        (after you log in); off by default. burner startup off turns it off
   burner expert [status | on | off]   /   burner expert clock-limits [--json]
   burner expert power-details [--json] [--pci ADDR]
         the expert GPU pages, read only (off until &quot;burner expert on&quot;: the agreement again, I ACCEPT): the
@@ -41470,7 +41639,7 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
   cuda-toolkit [--check|--install|--ask-again|--never-ask]
         the optional NVIDIA CUDA toolkit (its runtime compiler, NVRTC): whether it is installed, what it
         is for, the install command for this distribution; --install runs that command after you type
-        yes (needs a terminal; warns and asks twice when ZLUDA is in use). SRS&#39;s CUDA tests are built
+        yes (needs a terminal; warns and asks twice when ZLUDA is in use; not offered without an NVIDIA card). SRS&#39;s CUDA tests are built
         in, so it is optional. --ask-again / --never-ask: whether the GUI may ask about it
   gpu-top [--list|--dump|--gpu-metrics|--drm-info|--pp-table|--process|--xdna|--smi|--tui] [-J] [--device N [--wake]]
           [--pc] [--interval MS] [-n COUNT]       (big-top is the same command)
@@ -42630,9 +42799,9 @@ commands that only read the card (<code>burner status</code>,
 </table>
 <p>Before the first change since the PC started, <strong>SRS's GPU
 service</strong> notes the card's values as <strong>how it was</strong>
-(earlier 3.0 builds kept a file in your state folder, which is not used
-any more), for <code>burner restore start</code>. Before every change
-SRS keeps a copy of LACT's settings file, if there is one
+(kept by the service, not in your state folder), for
+<code>burner restore start</code>. Before every change SRS keeps a copy
+of LACT's settings file, if there is one
 (<code>~/.local/share/srs/lact-backups/</code>, only when it differs
 from the last copy: the <em>LACT fingerprint</em>;
 <code>burner status</code> shows a red line when the file changed after
@@ -42644,7 +42813,9 @@ are refused with the reason (exit 2).</p>
 service refused or the change failed; 2 nothing was sent (a wrong
 option, no agreement, no terminal and no <code>--yes</code> /
 <code>--confirm</code>, cancelled, no GPU service, or the service would
-refuse the change: SRS checks first).</p>
+refuse the change: SRS checks first - and when that check cannot be
+made, because the card cannot be read again, nothing is sent
+either).</p>
 <p><strong>The refusals, in plain words</strong> (the service's code in
 brackets): another value in the card's table is outside SRS's limits,
 usually LACT's undervolt below the floor - set that value inside the
@@ -42727,7 +42898,9 @@ is sent, also one the card's file already shows (only an unchanged power
 limit is left out); before SRS's first change there is nothing to go
 back to (exit 0, it says so). A value outside SRS's limits - such as
 LACT's -121 mV below the -110 mV floor - is not written back; SRS says
-so and puts the others back</td>
+so and puts the others back, and then ends with <strong>exit 1</strong>
+and <em>Not fully back</em> (the card is not on how it was; the same for
+the NVIDIA start power limit above factory)</td>
 </tr>
 <tr>
 <td><code>burner restore stock</code> (or <code>factory</code>)</td>
@@ -43088,7 +43261,9 @@ stream; see below). The warning is printed on standard error</td>
 its session puts the start values back (the service waits for quiet
 first after a reset). Only a search that holds the lock is asked; the
 lock file's process id is cleared when a search ends, so an old id is
-never signalled</td>
+never signalled. <code>stop</code> takes nothing after it:
+<code>stop --help</code> prints the help and stops nothing, any other
+word is a wrong option (exit 2, nothing stopped)</td>
 </tr>
 <tr>
 <td><code>forget-crash</code></td>
@@ -43724,8 +43899,22 @@ before that, so it stays on)</td>
 LACT (<code>power_cap</code>, <code>max_memory_clock</code>,
 <code>gpu_clock_offsets: 0:</code>, <code>voltage_offset</code> - only
 the values the profile names, never a fan or performance-level setting),
-under the card's key as LACT's file has it (else
-<code>VVVV:DDDD-SSSS:ssss-PCI</code>). Default name
+under the card's key as LACT's file has it (only a key with this card's
+four ids and its address, any case; a key of another card at the same
+address is never used and is named in a note), else
+<code>VVVV:DDDD-SSSS:ssss-PCI</code>. The file's comment <em>Passed
+SRS's final check</em> says how it was checked and only together with
+which other values (<em>checked with</em>; no for a profile that does
+not say). While that profile is chosen, LACT uses only these values for
+the card (in LACT 0.10.1 a profile's <code>gpus:</code> replaces the
+main one; not tried with a real LACT): LACT's fan curve, power limit and
+other settings are not taken over unless added to the entry, except the
+fan: the fan settings of LACT's main settings for this card
+(<code>fan_control_enabled</code>, <code>fan_control_settings</code>,
+<code>pmfw_options</code>) are copied into the entry unchanged, so the
+fan stays as it is (SRS never makes up fan values); when there are none,
+the entry has none and LACT then leaves the fan to the card. The
+<code>Fan:</code> line says which. Default name
 <code>srs-&lt;profile&gt;-&lt;YYYYMMDD&gt;</code>;
 <code>--lact-name</code> 1 to 64 of <code>a-z A-Z 0-9 - _ .</code>
 (written in quotes, so <code>true</code> or <code>123</code> stays a
@@ -43741,9 +43930,10 @@ cannot be read or is not written the way LACT writes it (Windows line
 ends, tabs, flow style, several documents: SRS cannot tell its names),
 an existing file of that name. A card that is not in this PC: exit 2. A
 value outside SRS's limits that another program left in the card's
-table, and that the profile does not name, is refused too (LACT would
-keep it beside the profile's own): put it inside the limits first, or
-name it in the profile. A copy of LACT's file is kept first
+table, and that the profile does not name, is refused too (SRS does not
+know whether the card keeps it beside the profile's own when LACT
+switches to it): put it inside the limits first, or name it in the
+profile. A copy of LACT's file is kept first
 (<code>lact-backups</code>). <strong>SRS never writes LACT's file and
 never restarts LACT.</strong> To use it: keep a copy of
 <code>/etc/lact/config.yaml</code>, add the entry under
@@ -43769,8 +43959,10 @@ offset. A number with a fraction is cut toward 0 (−50.9 mV becomes −50,
 never deeper). <strong>Never checked</strong>; its power limit only in
 the note. NVIDIA curve profiles: "cannot be imported yet". A profile
 imported before is skipped. Tux Burner's limits files under
-<code>/etc/tux-burner/</code> are shown, not taken over. Nothing in Tux
-Burner's folders changes</td>
+<code>/etc/tux-burner/</code> are shown, not taken over. At most 200
+<code>.json</code> files per folder are read, the first by name; how
+many more were not read is said. Nothing in Tux Burner's folders
+changes</td>
 </tr>
 </tbody>
 </table>
@@ -43845,10 +44037,15 @@ another GPU tool; also while the agreement is not accepted, the limits
 file cannot be used or the service's state folder cannot be written - it
 then stays on and is skipped at every login until that is put right;
 <code>status</code> shows the last outcome), <code>off</code> (turned
-off, with why), <code>failed</code>, or that none is kept. If the
-service cannot be asked yet, does not answer in time or is busy, it asks
-again for about 30 s (this request is what starts the service after
-login)</td>
+off, with why), <code>failed</code> (with what became of the card:
+<em>the earlier values were put back</em>, <em>nothing was
+committed</em> or <em>NOT (fully) put back</em> and what to do;
+<code>status</code> shows the same, the service's log the writes), or
+that none is kept. Exit 1 after <code>failed</code> and after an
+<code>off</code> this run caused (refused, another card); 0 when it was
+off already. If the service cannot be asked yet, does not answer in time
+or is busy, it asks again for about 30 s (this request is what starts
+the service after login)</td>
 </tr>
 </tbody>
 </table>
@@ -43865,17 +44062,15 @@ the start-up profile <strong>once</strong>, in the next boot
 <code>skipped: not applied in this start of the PC ...</code>, code
 <code>unclean-shutdown</code>; <code>status</code> says "This boot
 SKIPPED once"): it <strong>stays on</strong>, and the next boot that
-follows a clean one applies it again (the owner's decision of
-2026-11-28; earlier 3.0 builds turned it off). A profile that freezes
-the PC after every apply therefore freezes it every second start until
-you turn it off. The service turns the start-up profile
-<strong>off</strong> by itself (until <code>on</code> again): when the
-kernel reports a reset of the graphics card (or a card that needs
-recovery) in a boot in which it was applied, after a start-up apply that
-began and never ended, after an apply that failed or was refused for a
-reason that would not pass by itself, and when another card is at its
-PCI address. While LACT runs or is set to start (a
-<code>lactd.service</code> link under
+follows a clean one applies it again. A profile that freezes the PC
+after every apply therefore freezes it every second start until you turn
+it off. The service turns the start-up profile <strong>off</strong> by
+itself (until <code>on</code> again): when the kernel reports a reset of
+the graphics card (or a card that needs recovery) in a boot in which it
+was applied, after a start-up apply that began and never ended, after an
+apply that failed or was refused for a reason that would not pass by
+itself, and when another card is at its PCI address. While LACT runs or
+is set to start (a <code>lactd.service</code> link under
 <code>/etc/systemd/system/*.wants/</code>) it is skipped, never applied
 with "test anyway". <strong>After a normal shutdown or restart it stays
 on</strong>, also when the screen was frozen and you ended it with a
@@ -44198,7 +44393,14 @@ values, the reason is printed on standard error, and a session that was
 begun is ended at once. Everything this line prints goes to standard
 error, never to COMMAND's standard output. SIGINT, SIGTERM and SIGHUP
 sent to this program alone are passed on to COMMAND once; one the
-terminal sends to both (Ctrl-C) is not sent a second time.</p>
+terminal sends to both (Ctrl-C) is not sent a second time. Everything
+after <code>--</code> belongs to COMMAND: a game's own
+<code>-h 1080</code> or <code>--help</code> is passed to it and never
+read as SRS's <code>--help</code> (3.0). The heartbeat goes to the
+service every 5 s whatever an earlier status answer said: one slow
+status answer while the game loads no longer stops it (before, the
+service then gave the session up and put the start values back in the
+middle of the game).</p>
 <p>Cases to know: a launcher that starts the real game and exits at once
 ends the session at once (the card goes back while the real game runs -
 put the line in front of the game's own program); a second game while
@@ -44210,7 +44412,14 @@ as running a little longer; if SRS's GPU service is gone while COMMAND
 runs, the card may still run the profile - when the service runs again
 within 10 minutes it puts the card back after its quiet wait, later it
 does not (check <code>burner status</code>, use
-<code>burner restore start</code>). <code>--confirm</code> and
+<code>burner restore start</code>). When the service
+<strong>answers</strong> that putting the card back failed, the line
+says <code>putting the card back FAILED (CODE): ...</code> with the
+service's own words and the way back (<code>burner restore start</code>
+or <code>burner restore stock</code>): the service does not try again
+then. The same is said when the profile was not applied but its session
+had begun (its end is reported too; the program is not kept waiting for
+an outcome then). <code>--confirm</code> and
 <code>--override-lact</code> are refused with <code>--until-exit</code>
 (a launch line is for a profile inside the rated limits, with LACT not
 running); a command after <code>--</code> without
@@ -44359,11 +44568,17 @@ November 2025 so that it no longer passes this traffic on, and
 separately confirmed; your file's date only suggests which firmware runs
 - on or after 2025-12-01 after the change, before 2025-11-19 before it,
 in between not known, an impossible date no verdict); the board (DMI)
-and its sensors labelled VRM (hwmon). A sensor chip on an I2C bus or on
-a graphics card is <strong>not read</strong> at all (listed by its
-driver's name). A card that is asleep gets only its name and ids:
-nothing more of it is read. The regulator controller is always <em>not
-known to SRS</em></td>
+and its sensors labelled VRM (hwmon); a sensor chip on USB (a power
+supply's such as <code>corsair-psu</code>, or another USB device's) is
+not read at all: listed under <em>Not read</em> as <em>on USB - not read
+(detection only)</em> (JSON: <code>board.not_read</code>,
+<code>why</code> "on USB"); a power supply's driver found elsewhere
+comes after the board's sensors under <em>Not the motherboard's</em>,
+marked <em>another device</em> (JSON: <code>on_board</code> false). A
+sensor chip on an I2C bus or on a graphics card is <strong>not
+read</strong> at all (listed by its driver's name). A card that is
+asleep gets only its name and ids: nothing more of it is read. The
+regulator controller is always <em>not known to SRS</em></td>
 </tr>
 <tr>
 <td><code>expert clock-limits</code></td>
@@ -45369,7 +45584,18 @@ memory budget);</li>
 of another kind: the same, but at most 512 MiB;</li>
 <li>a software renderer: a fixed 32 MiB of the PC's memory;</li>
 <li>a driver that says nothing is free: the run does not start (exit
-12).</li>
+12);</li>
+<li>a graphics card with less than 512 MiB to fill (for example a game
+holds nearly all of its memory), or whose driver gives fewer parts than
+that: the run does not start (exit 12) - a smaller fill can sit in the
+GPU's own cache (64 to 128 MB on current cards), so the memory chips
+would not be checked (3.0);</li>
+<li>a graphics card with 512 MiB to 1 GiB to fill: it runs, but only
+part of the video memory is tested - the JSON has
+<code>"partial_fill":true</code> (also per device, with its
+<code>fill_mb</code>), the report and the history line say how much, and
+<code>gpu-burn: note - only part of the video memory was tested: ...</code>
+is printed (3.0).</li>
 </ul>
 <p>The first fill is one GPU submission per part, so no single piece of
 work holds the desktop up. Then, in pieces of about 20 ms, each part is
@@ -45390,7 +45616,11 @@ of copies of a 256 MiB buffer inside video memory (4 MiB on a software
 renderer), and their median in GB/s. Only the copies are timed: the
 compare of each run's last copy with its source is a GPU submission of
 its own. A probe that cannot be prepared ends the run (exit 13), and a
-run can end a little before its planned seconds.</p>
+run can end a little before its planned seconds. When the driver refuses
+the 256 MiB buffer, smaller ones are tried; one below 256 MiB on a
+graphics card measures <strong>no bandwidth</strong>
+(<code>"bandwidth_gbs":null</code>; the report says the buffer could fit
+in the GPU's cache): the verdict of the patterns stands (3.0).</p>
 <p>Graphics memory re-sends data that arrived wrong without an error, so
 memory clocked too fast can pass with 0 wrong values and only get
 slower: compare the bandwidth between memory clocks (that is what
@@ -45436,7 +45666,9 @@ started it); no errors so far</td>
 <tr>
 <td>11</td>
 <td>FAIL: wrong results were found (with <code>--load vram</code>: wrong
-values read back from video memory)</td>
+values read back from video memory). Wrong results always win (3.0):
+also when another device (<code>--device all</code>) or the same one
+ended the run first, for example at the temperature limit</td>
 <td><code>fail</code></td>
 </tr>
 <tr>
@@ -45458,13 +45690,19 @@ bandwidth probe could not be prepared</td>
 <tr>
 <td>14</td>
 <td>A GPU reset or ring timeout appeared in the kernel log during the
-run (<code>--watch-kernel</code>), even if the numbers were right</td>
+run (<code>--watch-kernel</code>), even if the numbers were right (a
+<code>parser-error</code> line alone does not count)</td>
 <td><code>fail</code></td>
 </tr>
 <tr>
 <td>15</td>
-<td>Ended early at the temperature limit: a cooling limit,
-<strong>not</strong> a verdict about stability</td>
+<td>Ended early for temperature safety, <strong>not</strong> a verdict
+about stability. Two cases: the temperature limit was reached (a cooling
+limit), or (3.0) a temperature sensor that could be read stopped
+answering 4 times in a row, so the limit could no longer work - the GPU
+was not reported too hot; <code>reason</code> then begins "a temperature
+sensor stopped answering". The JSON <code>end</code> is
+<code>temperature-limit</code> in both</td>
 <td><code>ended-early</code></td>
 </tr>
 <tr>
@@ -45592,7 +45830,8 @@ only for exit 0</td>
 </tr>
 <tr>
 <td><code>kernel_events_other_cards</code></td>
-<td>Events about another graphics card (not counted)</td>
+<td>How many kernel-log lines were about another graphics card (each
+line of a reset counts; they do not fail this run)</td>
 </tr>
 <tr>
 <td><code>kernel_other</code></td>
@@ -45621,14 +45860,20 @@ lines: amdgpu's <code>ring ... timeout</code>,
 <code>GPU HANG</code> / <code>Resetting</code> and xe's
 <code>Engine reset</code>. A line that names another card's PCI address
 is not counted. A line that names no card (older kernels) cannot be
-ruled out and is counted. Each card's lines are counted without a cap
-(3.0), so a flood of another card's lines cannot hide this card's. SRS
-keeps only the newest lines; when all of this card's lines were pushed
-out by newer ones, the reason still names this card's first line (kept
-apart) and how many there were: "... - N kernel-log lines for this card
-(older lines no longer kept)". Without <code>--json</code> a reset is
-said on standard error ("FAIL - kernel log: ...") and the exit code is
-1.</p>
+ruled out and is counted.
+<strong><code>Failed to initialize parser</code> is listed
+(<code>parser-error</code>) but does not fail the run (3.0):</strong> it
+is a program that keeps using the GPU context an <em>earlier</em> reset
+took away (amdgpu writes it at every try, with no card address), not a
+reset of this run - a program left open after a reset no longer fails
+every later run (and every step of a search). Each card's lines are
+counted without a cap (3.0), so a flood of another card's lines cannot
+hide this card's. SRS keeps only the newest lines; when all of this
+card's lines were pushed out by newer ones, the reason still names this
+card's first line (kept apart) and how many there were: "... - N
+kernel-log lines for this card (older lines no longer kept)". Without
+<code>--json</code> a reset is said on standard error ("FAIL - kernel
+log: ...") and the exit code is 1.</p>
 <p>When the kernel log cannot be read (many distributions set
 <code>kernel.dmesg_restrict=1</code>), the run says so - "Kernel log not
 readable ...: only the test's own result is checked." - and the JSON has
@@ -45675,15 +45920,19 @@ FP32 / FP64 multiply-add chain, video memory copy, upload, download,
 kernel launch round trip) through every chosen back end that is
 installed, on the same GPU, and prints one table: <code>*</code> =
 fastest in the row, (N%) = that column compared with Vulkan. CUDA that
-is really ZLUDA is labelled "CUDA (ZLUDA)"; every OpenCL driver is its
-own column; a back end that is not installed shows "not installed" and a
-hint. It <strong>asks first</strong>; <code>--yes</code>
-(<code>-y</code>) starts at once; without a terminal and without
-<code>--yes</code> it does not start (exit code 2). HIP, CUDA and OpenCL
-start their runtimes only after that. Ctrl+C stops it. CUDA runs SRS's
-built-in kernels (PTX, since 2.3), so it needs no runtime compiler
-(NVRTC); the CUDA column's software line says so. When CUDA was used and
-NVRTC is missing, one note at the end gives the
+is really ZLUDA is labelled "CUDA (ZLUDA)" (3.0: on a PC without an
+NVIDIA graphics card only ZLUDA's <code>libcuda</code> /
+<code>libnvrtc</code> / <code>libcublas</code> are ever loaded, never
+NVIDIA's own; the same in <code>gpu-burn</code>, also for
+<code>--list</code> and the automatic back end choice); every OpenCL
+driver is its own column; a back end that is not installed shows "not
+installed" and a hint. It <strong>asks first</strong>;
+<code>--yes</code> (<code>-y</code>) starts at once; without a terminal
+and without <code>--yes</code> it does not start (exit code 2). HIP,
+CUDA and OpenCL start their runtimes only after that. Ctrl+C stops it.
+CUDA runs SRS's built-in kernels (PTX, since 2.3), so it needs no
+runtime compiler (NVRTC); the CUDA column's software line says so. When
+CUDA was used and NVRTC is missing, one note at the end gives the
 <code>cuda-toolkit</code> command and the menu path (not after "Don't
 ask again"). An OpenCL driver without FP64 shows its FP64 rows as "not
 available: this OpenCL driver has no FP64 (double precision)". When the
@@ -45765,10 +46014,11 @@ and can run it.</p>
 <tbody>
 <tr>
 <td><code>--check</code></td>
-<td>(default) The explanation; NVIDIA card found or not; the CUDA
-library (NVIDIA's, ZLUDA, none); NVRTC installed (version, file) or not;
-the install command and its size (or instructions); a red-flag warning
-when ZLUDA is in use; whether the GUI will ask</td>
+<td>(default) The explanation; NVIDIA card found or not (without one:
+"Install: not offered", and why); the CUDA library (NVIDIA's, ZLUDA,
+none); NVRTC installed (version, file) or not; the install command and
+its size (or instructions); a red-flag warning when ZLUDA is in use;
+whether the GUI will ask</td>
 </tr>
 <tr>
 <td><code>--install</code></td>
@@ -45777,7 +46027,9 @@ locked, no network, no <code>sudo</code> / <code>pkexec</code>), needs a
 terminal, shows the exact command and the full paths of the programs it
 uses, and runs it with <code>sudo</code> only after you type
 <code>yes</code> - with ZLUDA you must type <code>yes</code> twice. Then
-reports the result and looks for NVRTC again</td>
+reports the result and looks for NVRTC again. Without an NVIDIA graphics
+card (3.0) it does not start (exit 1): SRS never uses NVIDIA's NVRTC
+there, and with ZLUDA, ZLUDA provides its own CUDA libraries</td>
 </tr>
 <tr>
 <td><code>--ask-again</code></td>
@@ -46297,7 +46549,7 @@ id="cli-reference--srs-burnerd---srs-burners-gpu-service-30"><code>srs-burnerd</
 SRS Burner's GPU service (3.0)</h2>
 <pre><code>pkexec /usr/lib/srs/srs-burnerd --setup [--user NAME] [--accept-agreement=1]
 pkexec /usr/lib/srs/srs-burnerd --remove [--user NAME]
-pkexec /usr/lib/srs/srs-burnerd --set-limit voltage-floor=MV | sclk-ceiling=MHZ | NAME=default [--i-accept-the-risk]
+pkexec /usr/lib/srs/srs-burnerd --set-limit voltage-floor=MV | sclk-ceiling=MHZ | allow-lact-override=0|1 | NAME=default [--i-accept-the-risk]
 /usr/lib/srs/srs-burnerd --agreement | --limits | --paths | --version | --help</code></pre>
 <p>A small service that runs as root in the background and that the SRS
 Burner (GPU Tuning) tab and <code>burner status</code> ask about the
@@ -46376,7 +46628,12 @@ that record, so a later <code>--setup</code> does not write to the card
 by itself; with <code>--user</code> only that user's start-up profile -
 the running service drops it too: a start-up profile of a user who is no
 longer on the list is nobody's, it is removed at the next request and
-the other users can choose their own</td>
+the other users can choose their own. Removing the package (not an
+update) runs <code>--remove</code> too, when the service was set up: the
+list of allowed users and the accepted agreement are deleted, so after a
+reinstall <code>--setup</code> and the agreement are needed again; it
+says what stays (a limits file, the notes in
+<code>/var/lib/srs-burnerd</code>)</td>
 </tr>
 <tr>
 <td><code>--set-limit NAME=VALUE</code></td>
@@ -46683,54 +46940,53 @@ the commit). So while a value outside SRS's limits sits in the card's
 table - for example LACT's -121 mV, below the -110 mV floor - every
 voltage, clock or memory-clock change that does not set that value is
 refused, and so is a power-limit change alone
-(<code>foreign-value</code>; the owner's decision of 2026-11-28: on some
-kernels a power-limit write may also send the driver's staged values -
-Linux 7.4 sends only the committed ones, other kernels were not checked
-- and SRS cannot tell a staged value from one the card already runs;
-checked again right before the power-limit write; the service's own
-write-back of a power limit is not blocked). The OverDrive fan settings
-(<code>gpu_od/fan_ctrl</code>: <code>fan_curve</code>,
-<code>fan_minimum_pwm</code>, the acoustic limits, the target
-temperature, zero RPM) are part of the same table and the commit sends
-them too; a voltage, clock or power change never sets them (only the
-three fan requests do), so it reads them at the start of a change and
-again right before every commit (afresh after <code>r</code>) and does
-not commit if one changed or cannot be read (<code>foreign-value</code>,
-each file named with its old and new value). A fan value staged before
-the change started cannot be told from the committed one (the driver
-shows only its staged table). The writes follow the order memory clock,
-core clock, voltage, commit, power limit. The driver stages the first
-three and its file shows the staged table, so every named value is
-staged and committed, and a refused stage leaves the card as it was, and
-the staged lines are set back (staging only; a refused line too, since
-the driver assigns a memory clock before refusing it; exactly what the
-file showed before, also a value below the floor such as LACT's -121 mV,
-which is only staged, never committed). Only SRS's own lines are set
-back: a value another program staged on one of them meanwhile is
-replaced too (the answer says so), the other lines and the fan settings
-are left alone. A commit (<code>c</code> / <code>r</code>, also a fan
-commit) that reached the driver and then failed may have reached the
-card (amdgpu uploads the table before the step whose error it can
-return): it is handled as committed - the earlier values inside the
-limits are put back with a commit and read back, "how it was" is kept,
-the answer says the commit's result is not known. A refused power limit
-is read again, since amdgpu sets the firmware's own limit before the
-step that can fail: if it moved, the earlier value is written back
-(through the same checks) and the answer says what the card reads. An
-equal power limit is not written. Every value is read back (a power
-limit above factory may read up to one step lower: SMU 14 keeps it in
-whole percent of the firmware's own message limit, which the driver does
-not show, so the step is at most 1 % of the value read, plus a watt); a
-failure after the commit puts the earlier values back (never one outside
-the limits). <code>gpu_reset_defaults</code> is never undone. One change
-at a time (another waits up to 5 s, then <code>busy</code>); at SIGTERM
-a running change is finished first; SIGHUP is ignored (nothing to
-reload). The answer lists <code>writes</code> (each with its
-<code>result</code>), <code>before</code>, <code>after</code>,
-<code>changed</code> and <code>also_committed</code> (the other values
-of the driver's table the commit sent along, such as
-<code>mclk_min_mhz</code>; <code>{}</code> without a commit; the
-<code>note</code> names them too).
+(<code>foreign-value</code>: on some kernels a power-limit write may
+also send the driver's staged values - Linux 7.4 sends only the
+committed ones, other kernels were not checked - and SRS cannot tell a
+staged value from one the card already runs; checked again right before
+the power-limit write; the service's own write-back of a power limit is
+not blocked). The OverDrive fan settings (<code>gpu_od/fan_ctrl</code>:
+<code>fan_curve</code>, <code>fan_minimum_pwm</code>, the acoustic
+limits, the target temperature, zero RPM) are part of the same table and
+the commit sends them too; a voltage, clock or power change never sets
+them (only the three fan requests do), so it reads them at the start of
+a change and again right before every commit (afresh after
+<code>r</code>) and does not commit if one changed or cannot be read
+(<code>foreign-value</code>, each file named with its old and new
+value). A fan value staged before the change started cannot be told from
+the committed one (the driver shows only its staged table). The writes
+follow the order memory clock, core clock, voltage, commit, power limit.
+The driver stages the first three and its file shows the staged table,
+so every named value is staged and committed, and a refused stage leaves
+the card as it was, and the staged lines are set back (staging only; a
+refused line too, since the driver assigns a memory clock before
+refusing it; exactly what the file showed before, also a value below the
+floor such as LACT's -121 mV, which is only staged, never committed).
+Only SRS's own lines are set back: a value another program staged on one
+of them meanwhile is replaced too (the answer says so), the other lines
+and the fan settings are left alone. A commit (<code>c</code> /
+<code>r</code>, also a fan commit) that reached the driver and then
+failed may have reached the card (amdgpu uploads the table before the
+step whose error it can return): it is handled as committed - the
+earlier values inside the limits are put back with a commit and read
+back, "how it was" is kept, the answer says the commit's result is not
+known. A refused power limit is read again, since amdgpu sets the
+firmware's own limit before the step that can fail: if it moved, the
+earlier value is written back (through the same checks) and the answer
+says what the card reads. An equal power limit is not written. Every
+value is read back (a power limit above factory may read up to one step
+lower: SMU 14 keeps it in whole percent of the firmware's own message
+limit, which the driver does not show, so the step is at most 1 % of the
+value read, plus a watt); a failure after the commit puts the earlier
+values back (never one outside the limits).
+<code>gpu_reset_defaults</code> is never undone. One change at a time
+(another waits up to 5 s, then <code>busy</code>); at SIGTERM a running
+change is finished first; SIGHUP is ignored (nothing to reload). The
+answer lists <code>writes</code> (each with its <code>result</code>),
+<code>before</code>, <code>after</code>, <code>changed</code> and
+<code>also_committed</code> (the other values of the driver's table the
+commit sent along, such as <code>mclk_min_mhz</code>; <code>{}</code>
+without a commit; the <code>note</code> names them too).
 <code>sysreport-search burner plan --json</code> has the same
 <code>also_committed</code>.</p>
 <p><strong>NVIDIA (3.0, protocol 1.5; UNTESTED on real cards).</strong>
@@ -46966,7 +47222,23 @@ installed"; for tests)</td>
 <code>SRS_OPENCL_LIB</code></td>
 <td>GPU Burnin and the GPU Compute comparison: open this file instead of
 the ROCm / HIP, CUDA or OpenCL library (a name that does not exist =
-"not installed"; for tests)</td>
+"not installed"; for tests). A CUDA library named here is loaded as
+named, also on a PC without an NVIDIA card</td>
+</tr>
+<tr>
+<td><code>SRS_TEST_CUDA_DIRS</code></td>
+<td>Tests only (with <code>SRS_TESTING=1</code>): the only folders in
+which the CUDA back end looks for <code>libcuda</code> /
+<code>libnvrtc</code> / <code>libcublas</code> (colon-separated), with
+<code>SRS_PCI_SYSFS</code> as the PCI device list that says whether the
+PC has an NVIDIA card (3.0)</td>
+</tr>
+<tr>
+<td><code>SRS_TEST_CUDA_CONF</code></td>
+<td>Tests only (with <code>SRS_TESTING=1</code>): a made-up
+<code>ld.so.conf</code> that replaces <code>/etc/ld.so.conf</code> and
+the system folders in that lookup (<code>LD_LIBRARY_PATH</code> still
+comes first) (3.0)</td>
 </tr>
 <tr>
 <td><code>SRS_HIP_RTC</code>, <code>SRS_CUDA_RTC</code>,
@@ -47056,8 +47328,9 @@ build, a fake service, or a path that does not exist). 3.0: replaces
 script line by line (choose a profile, press buttons, type into and
 answer its dialogs, screenshots) and writes what the page and its
 dialogs show to the log. Honoured only together with
-<code>SRS_TESTING=1</code>, <code>SRS_TEST_SYSFS_ROOT</code> and
-<code>SRS_BURNERD_SOCKET</code></td>
+<code>SRS_TESTING=1</code>, an absolute <code>SRS_TEST_SYSFS_ROOT</code>
+and an absolute <code>SRS_BURNERD_SOCKET</code> that is not the real
+service's <code>/run/srs-burnerd.sock</code></td>
 </tr>
 <tr>
 <td><code>SRS_TEST_BURNER_SCRIPT</code>,
@@ -47066,9 +47339,30 @@ dialogs show to the log. Honoured only together with
 test script line by line (stage values, press buttons, type into and
 answer its dialogs, screenshots) and writes what the page and every
 dialog show (texts, buttons, the default button) to the log. Honoured
-only together with <code>SRS_TESTING=1</code>,
-<code>SRS_TEST_SYSFS_ROOT</code> and <code>SRS_BURNERD_SOCKET</code>, so
-never against the real card or service</td>
+only together with <code>SRS_TESTING=1</code>, an absolute
+<code>SRS_TEST_SYSFS_ROOT</code> (a relative one is ignored by the card
+readers) and an absolute <code>SRS_BURNERD_SOCKET</code> that is not the
+real service's <code>/run/srs-burnerd.sock</code>, so never against the
+real card or service</td>
+</tr>
+<tr>
+<td><code>SRS_TEST_SEARCH_SCRIPT</code>,
+<code>SRS_TEST_SEARCH_LOG</code></td>
+<td>Tests only (3.0): the SRS Burner tab's search pages (Find a safe
+undervolt, Find a safe overclock, Find best efficiency, Find best VRAM
+speed) run the test script line by line and write what the page and its
+dialogs show to the log. Honoured only together with
+<code>SRS_TESTING=1</code>, an absolute <code>SRS_TEST_SYSFS_ROOT</code>
+and an absolute <code>SRS_BURNERD_SOCKET</code> that is not the real
+service's</td>
+</tr>
+<tr>
+<td><code>SRS_TEST_LIVE_SCRIPT</code>,
+<code>SRS_TEST_LIVE_LOG</code></td>
+<td>Tests only (3.0): the SRS Burner tab's live strip runs the test
+script line by line and writes what it shows to the log. Honoured only
+together with <code>SRS_TESTING=1</code> and an absolute
+<code>SRS_TEST_SYSFS_ROOT</code></td>
 </tr>
 <tr>
 <td><code>PATH</code> (tests)</td>
@@ -47128,7 +47422,10 @@ software renderer (lavapipe), never on a GPU</td>
 <td><code>SRS_TEST_KMSG</code>, <code>SRS_TEST_KWATCH_TAIL_S</code></td>
 <td><code>gpu-burn --watch-kernel</code>: read this text file instead of
 <code>/dev/kmsg</code>, and watch this many seconds after the load
-instead of 5 (for tests)</td>
+instead of 5 (for tests). <strong>Both work only together with
+<code>SRS_TESTING=1</code></strong> (<code>SRS_TEST_KWATCH_TAIL_S</code>
+since 3.0: a search's step test inherits the environment, and a stray
+value changed every step's watch)</td>
 </tr>
 <tr>
 <td><code>SUDO_USER</code>, <code>PKEXEC_UID</code></td>
@@ -47532,7 +47829,10 @@ memory clock 1375 MHz, power limit 290 W), kept in the profile
 the card's voltage offset is lower, its clock offset or memory clock
 higher, or its power limit different when you apply the profile, that
 apply counts as <em>not checked</em>, and such a profile cannot be a
-start-up profile. <em>See: <a
+start-up profile. A value the search could not read (empty) counts as
+not known: while the card shows that value, the profile is <em>not
+checked</em>. A <em>Save for LACT</em> file says it passed only together
+with these values. <em>See: <a
 href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
@@ -47744,8 +48044,9 @@ href="#sections-tools">tools</a>.</em></li>
 set of developer tools for running programs on NVIDIA graphics cards.
 SRS can use one small part of it, NVRTC, as a fallback; since 2.3 it is
 optional, and with ZLUDA it is not recommended (it can break or remove
-ZLUDA). Install it later from Options &gt; NVIDIA CUDA toolkit for GPU
-tests... <em>See: <a
+ZLUDA). Without an NVIDIA graphics card SRS does not offer it (3.0).
+Install it later from Options &gt; NVIDIA CUDA toolkit for GPU tests...
+<em>See: <a
 href="#user-guide--920-the-nvidia-cuda-toolkit-optional">User Guide
 9.20</a>, <a href="#sections-tools">tools</a>.</em></li>
 <li><strong>Curve Optimizer</strong> - an AMD Ryzen BIOS setting that
@@ -49263,6 +49564,14 @@ href="#sections-srs-items">srs-items</a>.</em></li>
 <li><strong>Page cache</strong> - spare RAM the kernel uses to hold
 recently read or written file data. <em>See: <a
 href="#sections-linux-os">linux-os</a>.</em></li>
+<li><strong>Parser error (kernel log)</strong> - the amdgpu line
+<em>Failed to initialize parser -125!</em>: a program keeps using the
+GPU work context that an earlier GPU reset took away, and the driver
+refuses each try. It is no reset itself, so
+<code>gpu-burn --watch-kernel</code> and the searches only list it;
+closing that program stops it. <em>See: <a
+href="#cli-reference--gpu-burn---gpu-burnin">CLI reference</a>, <a
+href="#user-guide--918-gpu-burnin">User Guide 9.18</a>.</em></li>
 <li><strong>PARTUUID</strong> - The unique ID of a partition, stored in
 the partition table (not in the filesystem). <em>See: <a
 href="#sections-storage">storage</a>.</em></li>
@@ -50232,8 +50541,7 @@ shutting down - a freeze, a hard reset, a power cut. SRS's GPU service
 notes when it changed a card in a boot and when it was stopped cleanly;
 if a boot in which it changed a card ended without that clean stop, it
 skips the <em>start-up profile</em> in the next start (once; it stays on
-and is applied again after the next clean start - the owner's decision
-of 2026-11-28; earlier 3.0 builds turned it off). A PC that you could
+and is applied again after the next clean start). A PC that you could
 still shut down or restart normally - also with a short press of the
 power button - went down cleanly, however badly the screen looked.
 <em>See: <a href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
@@ -50519,8 +50827,9 @@ href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
 <li><strong>ZLUDA</strong> - A layer that lets programs written for
-NVIDIA CUDA run on AMD GPUs. <em>See: <a
-href="#sections-graphics">graphics</a>.</em></li>
+NVIDIA CUDA run on AMD GPUs. On a PC without an NVIDIA card SRS's CUDA
+back end loads only ZLUDA's CUDA libraries, never NVIDIA's own (3.0).
+<em>See: <a href="#sections-graphics">graphics</a>.</em></li>
 <li><strong>Zombie process</strong> - a program that has already ended,
 but whose parent has not yet collected its exit note, so it still has a
 line in the process list. It uses no CPU or memory and cannot be ended
