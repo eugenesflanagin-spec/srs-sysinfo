@@ -297,8 +297,9 @@ back as copies (nothing there is deleted).
 IR Blaster's codes, shared with the IR Remote app, and the one-time copy from before SRS first
 changed the file.
 .TP
-.I ~/.config/autostart/.srs-trash/, ~/.local/state/srs/autostart-undo.log
-entries removed in Startup Apps (Restore Removed brings them back) and its Undo history (the last 50
+.I ~/.local/share/srs/autostart\-removed/, ~/.local/state/srs/autostart\-undo.log
+entries removed in Startup Apps (Restore Removed brings them back; those of SRS 2.7 and older, in
+~/.config/autostart/.srs\-trash/, are moved there) and its Undo history (the last 50
 changes); the first change to an autostart file of yours keeps \fIname\fR.desktop.srs\-bak once.
 .TP
 .I ~/.local/state/srs/burner\-runs/, ~/.local/state/srs/burner\-step\-*.json, burner\-crash\-undervolt\-*.json, burner\-crash\-overclock\-*.json, burner\-crash\-efficiency\-*.json, burner\-crash\-vram\-*.json, burner\-search.lock

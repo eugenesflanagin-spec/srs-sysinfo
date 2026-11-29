@@ -1467,8 +1467,9 @@ are hidden or turned off; the filter box narrows the list.
   because KDE ignores the first. A command whose program cannot be found asks "Add this command
   anyway?".
 - **Remove** - the button's name says what it does for the selected entry: **Remove** for your own
-  entry (it moves to `~/.config/autostart/.srs-trash`, from where **Restore Removed...** brings it
-  back); **Disable for Me** for a system entry (a per-user copy turns it off for you only);
+  entry (it moves to `~/.local/share/srs/autostart-removed`, from where **Restore Removed...** brings it
+  back; 3.0: outside the autostart folder, so no security scanner takes it for an autostart entry. Entries
+  removed with SRS 2.7 or older, in `~/.config/autostart/.srs-trash`, are moved there by themselves); **Disable for Me** for a system entry (a per-user copy turns it off for you only);
   **Disable** for a systemd user service or a script.
 - **Properties...** (or double-click) - name, command, delay and **Start at login**. System entries
   are changed through your own copy.
@@ -5331,7 +5332,7 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 | `~/.config/autostart/srs-gui.desktop` | Only if "Start with the desktop" is on. |
 | `~/.config/autostart/*.desktop` with `X-SRS-Added` / `X-SRS-Override` | Startup entries you added in Startup Apps (or with the old Startup manager), and your per-user copies that turn a system entry off (same name as the system file) ([6.14.4](#6144-startup-apps)). |
 | `~/.config/srs/startup-backup/` | Only if you used SRS 2.2-2.4: what the old Startup manager moved out of the way or changed (`NAME.desktop.YYYYMMDD-HHMMSS`, `NAME.desktop.orig`). Startup Apps' **Restore Removed...** lists these and brings them back as copies; nothing there is deleted. |
-| `~/.config/autostart/.srs-trash/` | Entries removed in **Startup Apps** (2.5, [6.14.4](#6144-startup-apps)); **Restore Removed...** brings them back. |
+| `~/.local/share/srs/autostart-removed/` | Entries removed in **Startup Apps** ([6.14.4](#6144-startup-apps)); **Restore Removed...** brings them back. Up to 2.7 they were in `~/.config/autostart/.srs-trash/`; SRS 3.0 moves them here the first time Startup Apps lists or changes them, and removes the old folder when it is empty. |
 | `~/.config/autostart/<name>.desktop.srs-bak` | The original of an autostart file of yours, kept once the first time Startup Apps changed it. |
 | `~/.config/irremote/remotes.json`, `remotes.json.before-srs` | IR Blaster's codes, shared with the IR Remote app, and the one-time copy of that file from before SRS first changed it ([6.15](#615-ir-blaster)) (2.5). |
 | `~/.local/state/srs/autostart-undo.log` | Startup Apps' Undo history (the last 50 changes; it survives a restart). |

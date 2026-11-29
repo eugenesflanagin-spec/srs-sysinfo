@@ -5,7 +5,7 @@
 #
 #   tests/autostart-test.sh [SYSREPORT-SEARCH]      (the argument is accepted for make test-bench and not used)
 #
-# SAFETY: a throw-away HOME / XDG_CONFIG_HOME / XDG_STATE_HOME / XDG_CONFIG_DIRS (copies of tests/autostart_fixtures) and a private runtime folder (tests/private-runtime.sh);
+# SAFETY: a throw-away HOME / XDG_CONFIG_HOME / XDG_STATE_HOME / XDG_DATA_HOME / XDG_CONFIG_DIRS (copies of tests/autostart_fixtures) and a private runtime folder (tests/private-runtime.sh);
 # /etc/xdg/autostart is left out (SRS_TEST_AUTOSTART_NO_ETC=1); systemctl is tests/fake-systemctl.sh, which only logs
 # its arguments and keeps its "enabled" list in the throw-away folder. Nothing outside that folder is written.
 set -u
@@ -28,6 +28,7 @@ cp -r tests/autostart_fixtures/user/. "$XDG_CONFIG_HOME/"
 printf 'fake-agent.service\n' > "$TMP/fake/enabled"
 A=$TMP/ash
 U=$XDG_CONFIG_HOME/autostart
+TR=$XDG_DATA_HOME/srs/autostart-removed   # 3.0: removed entries (2.7 and older: $U/.srs-trash)
 fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
@@ -102,10 +103,10 @@ K2=$("$A" add 'Test Tool' 'true' 0 0)
 "$A" edit "$K" 'Renamed Tool' 'true --renamed' 0 || bad "edit"
 grep -qx 'Exec=true --renamed' "$F" && ! grep -q 'X-GNOME-Autostart-Delay' "$F" && grep -qx 'Name=Renamed Tool' "$F" && ok "edit: name, command, delay 0 unwraps" || bad "edit result"
 "$A" remove xdg:mine.desktop || bad "remove mine"
-[ ! -e "$U/mine.desktop" ] && [ -f "$U/.srs-trash/mine.desktop" ] && ok "remove moves to .srs-trash" || bad "remove -> trash"
+[ ! -e "$U/mine.desktop" ] && [ -f "$TR/mine.desktop" ] && ok "remove moves to ~/.local/share/srs/autostart-removed (3.0), not into the autostart folder" || bad "remove -> trash"
 has "$("$A" trash)" "mine.desktop|My Own App" "trash lists it"
 "$A" restore mine.desktop || bad "restore"
-[ -f "$U/mine.desktop" ] && [ ! -e "$U/.srs-trash/mine.desktop" ] && ok "restore puts it back" || bad "restore result"
+[ -f "$U/mine.desktop" ] && [ ! -e "$TR/mine.desktop" ] && ok "restore puts it back" || bad "restore result"
 grep -q 'X-SRS-Removed-From' "$U/mine.desktop" && bad "restore leaves the trash marker" || ok "restore drops the trash marker"
 grep -qx 'Exec=sh -c "sleep 3 && true --mine"' "$U/mine.desktop" && ok "restored content intact" || bad "restored content"
 "$A" remove xdg:plain.desktop || bad "remove system entry"
@@ -113,14 +114,53 @@ grep -qx 'Hidden=true' "$U/plain.desktop" && [ -f "$TMP/sys/autostart/plain.desk
 "$A" undo >/dev/null || bad "undo 1"
 [ ! -e "$U/plain.desktop" ] && ok "undo: override gone again" || bad "undo 1 result"
 "$A" undo >/dev/null || bad "undo 2"
-[ -f "$U/.srs-trash/mine.desktop" ] && [ ! -e "$U/mine.desktop" ] && ok "undo restore: back in the trash" || bad "undo 2 result"
+[ -f "$TR/mine.desktop" ] && [ ! -e "$U/mine.desktop" ] && ok "undo restore: back in the trash" || bad "undo 2 result"
 "$A" undo >/dev/null || bad "undo 3"
-[ -f "$U/mine.desktop" ] && [ ! -e "$U/.srs-trash/mine.desktop" ] && ok "undo remove: back in autostart" || bad "undo 3 result"
+[ -f "$U/mine.desktop" ] && [ ! -e "$TR/mine.desktop" ] && ok "undo remove: back in autostart" || bad "undo 3 result"
 "$A" undo >/dev/null || bad "undo 4"
 grep -qx 'Exec=sh -c "sleep 4 && true --tool"' "$F" && grep -qx 'Name=Test Tool' "$F" && ok "undo edit: old content back" || bad "undo 4 result"
 "$A" undo >/dev/null; "$A" undo >/dev/null || bad "undo 5/6"
 [ ! -e "$F" ] && ok "undo add: file gone" || bad "undo add"
 [ -s "$XDG_STATE_HOME/srs/autostart-undo.log" ] && ok "undo log on disk" || bad "undo log on disk"
+[ ! -e "$U/.srs-trash" ] && ok "nothing is kept in the autostart folder's .srs-trash any more" || bad "a .srs-trash in the autostart folder"
+
+echo "== removed entries of SRS 2.7 and older (~/.config/autostart/.srs-trash) move to the new folder"
+# what 2.7 left: a removed entry whose Remove is still in the undo log (its trash path the old one), a second entry, a
+# name the new folder already has, a symbolic link (to a file outside: never followed or moved) and a sub-folder
+OT=$U/.srs-trash
+"$A" remove xdg:mine.desktop >/dev/null || bad "remove mine (for the 2.7 trash)"
+mkdir -p "$OT" && mv "$TR/mine.desktop" "$OT/mine.desktop"
+sed -i "s|=$TR/mine.desktop\$|=$OT/mine.desktop|" "$XDG_STATE_HOME/srs/autostart-undo.log"
+grep -qF "=$OT/mine.desktop" "$XDG_STATE_HOME/srs/autostart-undo.log" && ok "(set-up) the undo log names the old trash path, as 2.7 wrote it" || bad "set-up: undo log"
+printf '[Desktop Entry]\nType=Application\nName=Old Removed\nExec=true --old-removed\nX-SRS-Removed-From=oldrem.desktop\n' >"$OT/oldrem.desktop"
+printf '[Desktop Entry]\nType=Application\nName=Twice Old\nExec=true --twice-old\n' >"$OT/twice.desktop"
+printf '[Desktop Entry]\nType=Application\nName=Twice New\nExec=true --twice-new\n' >"$TR/twice.desktop"
+printf 'outside, never to be moved\n' >"$TMP/outside.desktop"
+ln -s "$TMP/outside.desktop" "$OT/link.desktop"
+mkdir "$OT/sub"
+TL=$("$A" trash)
+[ -f "$TR/mine.desktop" ] && [ -f "$TR/oldrem.desktop" ] && [ ! -e "$OT/mine.desktop" ] && [ ! -e "$OT/oldrem.desktop" ] \
+    && ok "listing the removed entries moves the old ones to the new folder, names kept" || bad "migration: $(ls -A "$OT" "$TR" | tr '\n' ' ')"
+grep -qx 'Exec=true --twice-new' "$TR/twice.desktop" && grep -qx 'Exec=true --twice-old' "$TR/twice-1.desktop" \
+    && ok "a name the new folder already has: kept beside it as twice-1.desktop, nothing replaced" || bad "migration: name taken"
+[ -L "$OT/link.desktop" ] && [ ! -e "$TR/link.desktop" ] && [ "$(cat "$TMP/outside.desktop")" = "outside, never to be moved" ] \
+    && ok "a symbolic link stays where it is, its target untouched" || bad "migration: symbolic link"
+[ -d "$OT/sub" ] && ok "the old folder is kept while something is left in it" || bad "migration: old folder removed with things in it"
+has "$TL" "oldrem.desktop|Old Removed" "the moved entries are listed"
+has "$TL" "twice-1.desktop|Twice Old" "  ... also the renamed one"
+grep -qF "=$TR/mine.desktop" "$XDG_STATE_HOME/srs/autostart-undo.log" && ! grep -qF "=$OT/mine.desktop" "$XDG_STATE_HOME/srs/autostart-undo.log" \
+    && ok "the undo log follows the move" || bad "migration: undo log"
+"$A" undo >/dev/null || bad "undo of 2.7's remove"
+[ -f "$U/mine.desktop" ] && [ ! -e "$TR/mine.desktop" ] && ok "Undo of a Remove made before the move: the entry is back, no copy left in the removed entries" || bad "undo after migration"
+"$A" restore oldrem.desktop || bad "restore a moved entry"
+[ -f "$U/oldrem.desktop" ] && [ ! -e "$TR/oldrem.desktop" ] && ok "Restore works from the new folder" || bad "restore after migration"
+rm -f "$OT/link.desktop"; rmdir "$OT/sub"
+"$A" trash >/dev/null
+[ ! -e "$OT" ] && ok "the old folder is removed once it is empty" || bad "migration: empty old folder kept"
+mkdir -p "$TMP/elsewhere" && ln -s "$TMP/elsewhere" "$OT" && printf '[Desktop Entry]\nName=X\n' >"$TMP/elsewhere/x.desktop"
+"$A" trash >/dev/null
+[ -L "$OT" ] && [ -f "$TMP/elsewhere/x.desktop" ] && [ ! -e "$TR/x.desktop" ] && ok "an old folder that is a symbolic link is not followed" || bad "migration: old folder as a link"
+rm -f "$OT"
 
 echo "== systemd user units and Plasma scripts"
 "$A" disable systemd:fake-agent.service || bad "disable unit"
