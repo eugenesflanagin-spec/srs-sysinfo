@@ -12,6 +12,7 @@
 #include "burner.h"
 #include "gpuburn_vram.h"
 
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -773,6 +774,12 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
     time_t now = time(NULL);
     if (why && wn) why[0] = 0;
     if (burn_active() || burn_gpu_pid_set()) { if (why) snprintf(why, wn, "Stress & Burnin is running (or its GPU part is still ending); start the GPU Burnin when it has finished"); return -1; }
+    /* 3.0 Codex review run 3 F12: a time or a temperature limit that is no number (NaN, infinite) is refused - every
+       comparison with NaN is false, so the clamps below let it through: no temperature stop, a run that never ends */
+    if (!isfinite(c.seconds) || !isfinite(c.limit_c)) {
+        if (why) snprintf(why, wn, "the run's %s is not a number", !isfinite(c.seconds) ? "time" : "temperature limit");
+        return -1;
+    }
     if (c.seconds < 1) c.seconds = 1;
     if (c.seconds > 86400) c.seconds = 86400;
     if (c.limit_c < 40 || c.limit_c > 130) c.limit_c = 100;

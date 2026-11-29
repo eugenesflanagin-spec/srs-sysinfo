@@ -8622,8 +8622,11 @@ static void gbc_write(int done, int rc, const char *why)
     l.snap = g_gbc_snap;
     snprintf(tmp, sizeof tmp, "%s.tmp", g_gbc_live);
     if (!(f = fopen(tmp, "wb"))) return;
-    if (fwrite(&l, sizeof l, 1, f) == 1 && fclose(f) == 0) rename(tmp, g_gbc_live);   /* the reader never sees half a file */
-    else { fclose(f); unlink(tmp); }
+    {   /* closed once, whatever the write did (3.0 Codex review run 3 F24: a flush that failed in fclose was closed again) */
+        int wrote = fwrite(&l, sizeof l, 1, f) == 1, closed = fclose(f) == 0;
+        if (wrote && closed) rename(tmp, g_gbc_live);   /* the reader never sees half a file */
+        else unlink(tmp);
+    }
 }
 static void gbc_cb(const gpuburn_snap *sn, void *ud)
 {
@@ -8650,9 +8653,10 @@ static int gpu_burn_child_main(int argc, char **argv)
         else if (!strcmp(a, "--live")) g_gbc_live = v;
     }
     if (c.backend < GPUBURN_AUTO || c.backend >= GB_N) c.backend = GPUBURN_AUTO;
-    if (c.seconds < 1) c.seconds = 1;
-    if (c.seconds > 86400) c.seconds = 86400;
-    if (c.limit_c < 50 || c.limit_c > 120) c.limit_c = 100;
+    /* (3.0 Codex review run 3 F12: written so that a value that is no number - NaN - is replaced too) */
+    if (!(c.seconds >= 1)) c.seconds = 1;
+    if (!(c.seconds <= 86400)) c.seconds = 86400;
+    if (!(c.limit_c >= 50 && c.limit_c <= 120)) c.limit_c = 100;
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = gbc_sig;
     sigaction(SIGTERM, &sa, NULL);
