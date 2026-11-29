@@ -731,10 +731,17 @@ expect "F8: a kernel line the reader had to drop during the step at -30 mV: no v
 # F2: after the failure at -60 mV the kernel log keeps showing ring timeouts: no step back, no final check
 fixture; start
 SRS_TEST_SEARCH_QUIET_MAX_S=3 search "-60 kmsgflood 10\n"
-expect "F2: a failure at -60 mV, then ring timeouts every 0.4 s: the quiet wait is not quiet within its time (the suggestion stays, not checked)" 0 failure kernel-reset -30 False
-[ "$(writes | tr '|' '\n' | grep '^vo' | paste -sd' ')" = "vo -30 vo -40 vo -50 vo -60 vo 0" ] && js "$REC" '"not run (the reset watches were not quiet" in d["final_check"]' &&
-    grep -q "SRS writes nothing more: no step back and no final check" "$TMP/out.$N" &&
-    ok "  ... nothing written after the failure but the session's return (no step back to -50, no final check), and it says why" || { bad "  ... writes: $(writes)"; show; }
+# (3.0 RTM final fixes, the assistant's call queued for the owner: the suggestion is WITHDRAWN - no longer kept as "not checked")
+expect "F2: a failure at -60 mV, then ring timeouts every 0.4 s: not quiet within its time - the suggestion is withdrawn (exit 1)" 1 failure kernel-reset none False
+[ "$(writes | tr '|' '\n' | grep '^vo' | paste -sd' ')" = "vo -30 vo -40 vo -50 vo -60 vo 0" ] && js "$REC" '"not run (the reset watches were not quiet after the failure) - the suggestion is withdrawn" in d["final_check"] and "suggests nothing" in d["summary"]' &&
+    grep -q "SRS writes nothing more: no step back and no final check" "$TMP/out.$N" && grep -q "The suggestion -30 mV is withdrawn" "$TMP/out.$N" && [ ! -e "$RES" ] &&
+    ok "  ... nothing written after the failure but the session's return (no step back to -50, no final check), it says why, no result record" || { bad "  ... writes: $(writes)"; show; }
+killsteps
+# the same without a final check (--final-check 0): withdrawn too, not a suggestion "not asked for"
+fixture; start
+SRS_TEST_SEARCH_QUIET_MAX_S=3 search "-60 kmsgflood 10\n" --final-check 0
+expect "F2: the same with --final-check 0: the suggestion is withdrawn too (exit 1)" 1 failure kernel-reset none False
+[ ! -e "$RES" ] && grep -q "The suggestion -30 mV is withdrawn" "$TMP/out.$N" && ok "  ... no result record, it says why" || { bad "  ... --final-check 0: $(writes)"; show; }
 killsteps
 # F20: the state folder takes a file but cannot be opened for its sync (mode 0300): the marker is not known to be on the disk
 fixture; start

@@ -2558,8 +2558,17 @@ int gtr_search(const gtr_opts *o)
             snprintf(why, sizeof why, "the search ended without a verdict (%s), so it has no full suggestion", bs_failure_words(failure));
         else snprintf(why, sizeof why, "the search ended without a verdict (%s), so it suggests nothing", bs_failure_words(failure));
     }
-    if (have_sug && x->c.final_s > 0 && x->not_quiet) snprintf(final_result, sizeof final_result, "not run (the reset watches were not quiet after the failure)");
-    else if (have_sug && x->c.final_s > 0 && !g_stop && !x->sess_lost && !x->svc_gone && !x->other_changed && x->S.open && card_present(x)) {
+    if (have_sug && x->not_quiet) {
+        /* 3.0 RTM final fixes (Codex run 3 F2, the assistant's call queued for the owner): resets or ring timeouts again and
+           again for 5 minutes after the failure WITHDRAW the suggestion (as a reset SRS cannot rule out in the final check
+           does, design 7.r): no result record, exit 1 - also when no final check was asked for */
+        have_sug = 0;
+        snprintf(final_result, sizeof final_result, "not run (the reset watches were not quiet after the failure) - the suggestion is withdrawn");
+        snprintf(why, sizeof why, "the reset watches were still not quiet %d s after the failure (a GPU reset or ring timeout came again and again), so SRS "
+                 "cannot tell whether %s is stable and the search suggests nothing", x->quiet_max_s, vu(x, sug));
+        say(x, "The suggestion %s is withdrawn: the reset watches were still not quiet %d s after the failure, so SRS cannot tell whether it is stable.",
+            vu(x, sug), x->quiet_max_s);
+    } else if (have_sug && x->c.final_s > 0 && !g_stop && !x->sess_lost && !x->svc_gone && !x->other_changed && x->S.open && card_present(x)) {
         int done = 0, cyc = 0, total = (x->c.final_s + x->c.final_on_s - 1) / x->c.final_on_s, fresh = x->mark_v == BS_NONE, sr;
         snprintf(final_result, sizeof final_result, "not finished");
         if (mark(x, sug)) snprintf(final_result, sizeof final_result, "not run (the step marker could not be written)");
