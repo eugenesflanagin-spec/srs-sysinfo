@@ -657,7 +657,7 @@ real passed-through card.
 | `--json` (`-J`) | One JSON object for the card (with `--all`: a list of them) |
 | `--pci ADDR` | The card at this PCI address, as in `0000:03:00.0`. Default: the first card with tuning controls, else the first card |
 | `--all` | Every graphics card |
-| `--wake` | Also read a card that is asleep (a second card the kernel powered down to save energy), and ask the GPU service to read it too. Reading wakes it; without `--wake` such a card is only named |
+| `--wake` | Also read a card that is asleep (a second card the kernel powered down to save energy), and ask the GPU service to read it too. Reading wakes it; without `--wake` such a card is only named. With `--pci ADDR` only that card is woken (by SRS and by the service); without `--pci` (or with `--all`) every sleeping card is |
 
 Exit code 0: shown; 1: no graphics card found; 2: a wrong option, or `--pci` names no card.
 
@@ -760,7 +760,7 @@ warnings.
 | `--factory` | Back to factory settings (the driver's own reset `r`, `c`, then the factory power limit; NVIDIA: NVML's resets, offsets 0, the default power limit); takes no values |
 | `--override-lact` | As a request that says "test anyway" while LACT runs (without it, LACT running = refused) |
 | `--past-suggested-cap`, `--above-factory-power` | As a request whose user confirmed a clock offset past +500 MHz / a power limit above factory |
-| `--pci ADDR`, `--wake` | The card (default: the first with tuning controls); also read a sleeping card |
+| `--pci ADDR`, `--wake` | The card (default: the first with tuning controls); also read a sleeping card (with `--pci`, only that card is woken) |
 | `--json` | `{"nothing_written":true,"card":...,"pci":...,"lact_running":...,"service":...,"limits":{...,"from":...},"refused":null or {"code","error"},"writes":[{"file","text"}],"note":...}` |
 
 The limits come from the running service; without it from `/etc/srs-burner/limits.conf`; without that the

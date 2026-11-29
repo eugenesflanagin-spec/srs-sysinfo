@@ -213,9 +213,10 @@ static int is_asleep(const char *dev)
     return a;
 }
 
-static int cards_scan(const char *root, bc_card *out, int max, int wake, int deep);
-int bc_cards(const char *root, bc_card *out, int max, int wake) { return cards_scan(root, out, max, wake, 1); }
-int bc_cards_ids(const char *root, bc_card *out, int max) { return cards_scan(root, out, max, 0, 0); }
+static int cards_scan(const char *root, bc_card *out, int max, int wake, int deep, const char *wake_pci);
+int bc_cards(const char *root, bc_card *out, int max, int wake) { return cards_scan(root, out, max, wake, 1, NULL); }
+int bc_cards_wake(const char *root, bc_card *out, int max, int wake, const char *wake_pci) { return cards_scan(root, out, max, wake, 1, wake_pci); }
+int bc_cards_ids(const char *root, bc_card *out, int max) { return cards_scan(root, out, max, 0, 0, NULL); }
 int bc_card_asleep(const char *root, const char *card)
 {
     char dev[400];
@@ -229,7 +230,7 @@ int bc_card_asleep(const char *root, const char *card)
 int bc_find_card(const char *root, const char *pci, bc_card *out)
 {
     bc_card cards[BC_MAXGPU];
-    int n = cards_scan(root, cards, BC_MAXGPU, 0, 0), i;
+    int n = cards_scan(root, cards, BC_MAXGPU, 0, 0, NULL), i;
     for (i = 0; i < n; i++) if (!strcmp(cards[i].pci, pci)) { *out = cards[i]; return 0; }
     return -1;
 }
@@ -262,7 +263,7 @@ int bc_can_sleep(const char *root, const bc_card *c, int *ms)
     return !connected;
 }
 
-static int cards_scan(const char *root, bc_card *out, int max, int wake, int deep)
+static int cards_scan(const char *root, bc_card *out, int max, int wake, int deep, const char *wake_pci)
 {
     char dir[300], names[32][16], p[520], dev[400];
     DIR *d;
@@ -313,7 +314,8 @@ static int cards_scan(const char *root, bc_card *out, int max, int wake, int dee
         g->edge_c = g->junction_c = g->power_w = g->clock_mhz = g->vddgfx_mv = g->fan_rpm = -1;
         g->cap_uw = -1;
         bc_nv_clear(g);
-        g->asleep = !wake && is_asleep(dev);
+        /* (the ids and uevent above never wake a card) only the named card is woken when one is named */
+        g->asleep = !(wake && (!wake_pci || !wake_pci[0] || !strcasecmp(g->pci, wake_pci))) && is_asleep(dev);
         got++;
         if (g->asleep || !deep) continue;   /* reading its sensors or its OverDrive table would wake it */
         hwmon_read(g, dev);

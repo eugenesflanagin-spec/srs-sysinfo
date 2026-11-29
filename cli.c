@@ -1661,6 +1661,7 @@ static int cmd_burner_plan(int argc, char **argv)
         "  --past-suggested-cap  as a request whose user confirmed a clock offset above the suggested cap (+500 MHz)\n"
         "  --above-factory-power as a request whose user confirmed a power limit above the factory limit\n"
         "  --pci ADDR            the card (default: the first card with tuning controls); --wake also reads a sleeping card\n"
+        "                        (with --pci only that card is woken; without it every sleeping card)\n"
         "  --json                the plan as JSON\n"
         "It shows the writes SRS's GPU service (srs-burnerd) would make, in the service's own order (memory clock,\n"
         "core clock, voltage, commit, power limit last) and by the service's own checks, with the limits the service\n"
@@ -2171,7 +2172,7 @@ static gtune_status *burner_card(const burner_opts *o, int *idx, const char *cmd
 {
     gtune_status *st = calloc(1, sizeof *st);
     if (!st) return NULL;
-    gtune_read(st, o->wake);
+    gtune_read_pci(st, o->wake, o->pci);   /* --pci ADDR --wake wakes that card only */
     *idx = o->pci[0] ? gtune_find_pci(st, o->pci) : gtune_pick(st);
     if (*idx < 0) {
         fprintf(stderr, "burner %s: %s\n", cmd, o->pci[0] ? "no graphics card at that PCI address (see burner status --all)" :
@@ -4417,7 +4418,7 @@ static int cmd_gpu_tune(int argc, char **argv)
     }
     if (all && pci[0]) return usage_error("gpu-tune: --all and --pci do not go together");
     if (!(st = calloc(1, sizeof *st))) return 2;
-    gtune_read(st, wake);
+    gtune_read_pci(st, wake, pci);   /* --pci ADDR --wake wakes that card only; --wake alone (or --all) every sleeping card */
     if (!st->ngpu) {
         fprintf(stderr, "gpu-tune: %s\n", st->testmode ? "test mode without a made-up /sys - the real graphics card, SRS's GPU service and LACT are not read"
                                                          : "no graphics card found (nothing under /sys/class/drm with a PCI device)");

@@ -161,6 +161,8 @@ typedef struct {
 
 /* read everything (never writes; bounded waits). wake: also read a card that is asleep (this wakes it) */
 void gtune_read(gtune_status *st, int wake);
+/* 3.0 RTM final fixes (p1-F12 / p2-F15): wake applies to the card at PCI address wake_pci only (NULL or "" = every card) */
+void gtune_read_pci(gtune_status *st, int wake, const char *wake_pci);
 /* the card shown by default: the first one with tuning controls, else the first; -1 = no graphics card */
 int  gtune_pick(const gtune_status *st);
 int  gtune_find_pci(const gtune_status *st, const char *pci);
