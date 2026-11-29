@@ -1977,8 +1977,16 @@ what was tried; in short, not tried on real hardware so far:
   cuBLAS is in the way, that row says "no NVRTC" / "not available". Opening GPU Burnin or the GPU
   Compute comparison only **looks** for the files; ZLUDA's `libcuda` is loaded when CUDA is used
   (the device list after your Yes, a run, `gpu-burn --list`). With an NVIDIA card in the PC the
-  libraries load as before. (This rule was tested with made-up libraries and a made-up PCI list;
+  libraries load as before. Only a card that uses NVIDIA's own driver (`nvidia`) counts; one passed
+  to a virtual machine (`vfio-pci`) or on `nouveau` does not. (This rule was tested with made-up libraries and a made-up PCI list;
   on a real NVIDIA PC it was not checked.)
+- **NVIDIA's Vulkan and OpenCL drivers (3.0).** Without such an NVIDIA card SRS tells the Vulkan
+  loader to skip NVIDIA's Vulkan driver (`VK_LOADER_DRIVERS_DISABLE=*nvidia*`, for SRS and the programs
+  it starts; not when you set one of the loader's driver variables yourself), so a Vulkan run never
+  maps NVIDIA's libraries there. **Known limit:** the OpenCL loader is not filtered - on an AMD PC with
+  `nvidia-utils` installed (its `nvidia.icd`), an OpenCL run of GPU Burnin or the GPU Compute
+  comparison lets the OpenCL loader map NVIDIA's OpenCL library too (it finds no NVIDIA device and
+  is not used). Without `nvidia-utils` (the usual AMD set-up) nothing NVIDIA is there to load.
 - Every OpenCL driver is its own column, for example "OpenCL (ROCm)" and "OpenCL (Rusticl)" on the
   same GPU; CPU drivers (PoCL) are marked CPU.
 - Speeds are only comparable between alike SRS builds and the same GPU driver / runtime versions.

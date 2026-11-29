@@ -16,6 +16,7 @@
 #ifdef __linux__
 #include <dlfcn.h>
 #include <pthread.h>
+#include "gpu_backend.h"
 
 #define VKX(F) \
     F(vki_Result, CreateInstance, (const vki_InstanceCreateInfo *, const void *, vki_Instance *)) \
@@ -95,6 +96,12 @@ double gvk_now(void)
 void gpu_quiet_layers(void)
 {
     if (!getenv("VK_LOADER_LAYERS_DISABLE")) setenv("VK_LOADER_LAYERS_DISABLE", "~implicit~", 0);
+    /* 3.0 RTM final fixes (F1): on a PC without an NVIDIA card that uses NVIDIA's driver, the Vulkan loader skips NVIDIA's
+       Vulkan driver (nvidia_icd.json of nvidia-utils), so SRS never maps NVIDIA's libraries there. Left alone when the
+       user chose the drivers (any of the loader's driver variables is set). Loaders before 1.3.234 ignore the variable */
+    if (!getenv("VK_LOADER_DRIVERS_DISABLE") && !getenv("VK_LOADER_DRIVERS_SELECT") && !getenv("VK_DRIVER_FILES") &&
+        !getenv("VK_ICD_FILENAMES") && !gb_nvidia_card())
+        setenv("VK_LOADER_DRIVERS_DISABLE", "*nvidia*", 0);
     if (!getenv("DISABLE_MANGOHUD")) setenv("DISABLE_MANGOHUD", "1", 0);
 }
 

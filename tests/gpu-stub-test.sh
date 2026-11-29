@@ -57,6 +57,21 @@ run_cli() {
 count() { sed -n "s/^launch $1 //p;s/^$1 //p" <<<"$LOG" | head -1; }
 no_abort() { ! grep -q "NULL FUNCTION HANDLE\|core dumped\|Segmentation" <<<"$OUT" && [ "$RC" != 134 ] && [ "$RC" != 139 ]; }
 
+echo "== the Vulkan loader skips NVIDIA's Vulkan driver without an NVIDIA card (3.0 RTM final fixes F1; a stand-in libvulkan that only records)"
+# the stand-in's constructor writes what the loader would read (it has no vk* function, so SRS then says the loader is too
+# old): nothing real is loaded, no Vulkan driver at all
+printf '#include <stdio.h>\n#include <stdlib.h>\n__attribute__((constructor)) static void rec(void) { FILE *f = fopen(getenv("VKREC_OUT"), "w"); const char *v = getenv("VK_LOADER_DRIVERS_DISABLE"); if (f) { fprintf(f, "%%s\\n", v ? v : "(unset)"); fclose(f); } }\n' >"$TMP/vkrec.c"
+if gcc -O1 -shared -fPIC -o "$TMP/vkrec.so" "$TMP/vkrec.c" 2>"$TMP/vkrec.log"; then
+    mkdir -p "$TMP/vk-nv/0000:01:00.0" "$TMP/vk-none"; echo 0x10de >"$TMP/vk-nv/0000:01:00.0/vendor"; echo 0x030000 >"$TMP/vk-nv/0000:01:00.0/class"
+    ln -sfn ../../../bus/pci/drivers/nvidia "$TMP/vk-nv/0000:01:00.0/driver"
+    vkrec() { rm -f "$TMP/vkrec.out"; env -u VK_LOADER_DRIVERS_DISABLE -u VK_LOADER_DRIVERS_SELECT -u VK_DRIVER_FILES -u VK_ICD_FILENAMES SRS_TESTING=1 SRS_VULKAN_LIB="$TMP/vkrec.so" VKREC_OUT="$TMP/vkrec.out" \
+                    SRS_CUDA_LIB=/nonexistent SRS_HIP_LIB=/nonexistent SRS_OPENCL_LIB=/nonexistent "$@" timeout 30 "$BIN" gpu-burn --backend vulkan --list >/dev/null 2>&1; cat "$TMP/vkrec.out" 2>/dev/null; }
+    [ "$(vkrec SRS_PCI_SYSFS="$TMP/vk-none")" = "*nvidia*" ] && ok "no NVIDIA card: VK_LOADER_DRIVERS_DISABLE=*nvidia* before the loader is opened" || bad "no NVIDIA card: [$(vkrec SRS_PCI_SYSFS="$TMP/vk-none")]"
+    [ "$(vkrec SRS_PCI_SYSFS="$TMP/vk-nv")" = "(unset)" ] && ok "  ... an NVIDIA card on NVIDIA's driver: left alone" || bad "  ... NVIDIA card: [$(vkrec SRS_PCI_SYSFS="$TMP/vk-nv")]"
+    [ "$(vkrec SRS_PCI_SYSFS="$TMP/vk-none" VK_LOADER_DRIVERS_DISABLE='*radeon*')" = "*radeon*" ] && [ "$(vkrec SRS_PCI_SYSFS="$TMP/vk-none" VK_DRIVER_FILES=/nonexistent)" = "(unset)" ] \
+        && ok "  ... the user's own driver choice (VK_LOADER_DRIVERS_DISABLE, VK_DRIVER_FILES) is kept" || bad "  ... user's choice overridden"
+else bad "the stand-in libvulkan does not build: $(head -3 "$TMP/vkrec.log")"; fi
+
 echo "== the CUDA kernels built into SRS as PTX (gpu_kernels_ptx.inc), checked offline: no GPU, no ptxas needed"
 INC=$SRC/gpu_kernels_ptx.inc
 cat > "$TMP/ptxdump.c" <<'C'
