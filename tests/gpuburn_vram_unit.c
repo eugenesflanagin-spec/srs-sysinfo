@@ -22,6 +22,7 @@
 #include "burner.h"
 #include "gpuburn_vram.h"
 
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -73,6 +74,8 @@ static struct {
     size_t probe_max;             /* 3.0 RTM L57: the probe's prep refuses a buffer larger than this (0 = any) */
     int discrete;                 /* 3.0 RTM L57: the fake devices are graphics cards of their own (with 8 GiB) */
     int refuse_dev;               /* 3.0 RTM L56: this device's fill is refused (prep: GBP_UNSUPPORTED, as no free memory); -2 = all */
+    size_t probe_clamp;           /* Codex run 3 F18: the probe's prep GIVES at most this (as Vulkan's largest storage buffer; 0 = any) */
+    double prep_ms;               /* Codex run 3 F17: the first fill takes this long (wall time) */
 } F;
 struct gb_ctx {
     int dev, kind;
@@ -111,6 +114,7 @@ static int f_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double *
     c->kind = kind;
     if (kind == GK_VRAM && (F.refuse_dev == -2 || c->dev == F.refuse_dev)) return GBP_UNSUPPORTED;
     if (kind == GK_VRAM) {
+        if (F.prep_ms > 0) nap(F.prep_ms);
         for (i = 0; i < F.parts; i++) {
             c->m[i] = malloc(F.words * 4);
             c->seed[i] = gb_vram_first_seed(i, 0x5EED1234u);
@@ -124,7 +128,12 @@ static int f_prep(gb_ctx *c, int kind, int prec, int variant, size_t n, double *
         return GBP_OK;
     }
     if (kind == GK_PROBE && F.probe_max && n > F.probe_max) return GBP_ERROR;
-    if (kind == GK_PROBE) { *work = 2.0 * (4 << 20); *maxreps = (unsigned)F.probe_maxreps; return GBP_OK; }
+    if (kind == GK_PROBE) {   /* (the size asked for, or less with probe_clamp: work = 2 x the buffer it GAVE) */
+        size_t got = F.probe_clamp && n > F.probe_clamp ? F.probe_clamp : n;
+        *work = 2.0 * (double)got;
+        *maxreps = (unsigned)F.probe_maxreps;
+        return GBP_OK;
+    }
     return GBP_UNSUPPORTED;
 }
 static int f_run(gb_ctx *c, unsigned reps, double *secs, long *wrong)
@@ -199,6 +208,10 @@ static int scratch(char *root, size_t n)
 }
 static gpuburn_cb g_cb;   /* the live callback of the next go() (3.0 RTM L54: it changes the made-up sensor files mid-run) */
 static void *g_ud;
+static volatile int g_cancel;          /* Codex run 3 F17: Stop for the next go() (set before it starts) */
+static char g_vpci[GPUBURN_MAXDEV * 17];   /* Codex run 3 F16: what the kernel-log verdict was asked about */
+static int g_vcalls;
+static int verdict_rec(void *ud, int rc, const char *pci, char *msg, size_t n) { (void)ud; (void)rc; (void)msg; (void)n; snprintf(g_vpci, sizeof g_vpci, "%s", pci ? pci : "(null)"); g_vcalls++; return 0; }
 static int go(double seconds, int probe_reps, int all, gpuburn_result *res)
 {
     gpuburn_cfg c;
@@ -206,13 +219,14 @@ static int go(double seconds, int probe_reps, int all, gpuburn_result *res)
     gpuburn_cfg_default(&c);
     c.cb = g_cb; c.ud = g_ud;
     g_cb = NULL; g_ud = NULL;
+    c.verdict = verdict_rec;
     c.backend = GB_VULKAN;
     c.load = GPUBURN_LOAD_VRAM;
     c.seconds = seconds;
     c.probe_reps = probe_reps;
     if (all) c.device = GPUBURN_ALL;
     c.res = res;
-    return bench_gpuburn(&c, NULL, NULL, why, sizeof why);
+    return bench_gpuburn(&c, NULL, &g_cancel, why, sizeof why);
 }
 
 /* 3.0 RTM L54: at the 2nd tick the sensor file named by ud (path|new content) is replaced: removed when the content is
@@ -402,6 +416,48 @@ int main(int argc, char **argv)
             unsetenv("SRS_TEST_SYSFS_ROOT");
         } else CHECK(0, "a scratch folder for the made-up hwmon");
         rm_rf(root);
+    }
+
+    puts("== Codex review run 3");
+    reset(8, 0.5);
+    F.probe_clamp = (size_t)128 << 20;   /* 256 MiB asked, 128 MiB given without an error (Vulkan's largest storage buffer) */
+    rc = go(2, 0, 0, &res);
+    CHECK(rc == 0 && d->bw < 0 && d->probe_small && d->probe_mb == 128, "F18: the probe was GIVEN 128 MiB for 256 asked: no bandwidth (probe %d MiB, %.1f GB/s)", d->probe_mb, d->bw);
+    reset(8, 0.5);
+    rc = go(2, 0, 0, &res);
+    CHECK(rc == 0 && d->bw > 0 && d->probe_mb == 256, "  ... the full 256 MiB given: a bandwidth (%.1f GB/s, %d MiB)", d->bw, d->probe_mb);
+    reset(8, 0.5);
+    F.prep_ms = 700;
+    g_cancel = 1;   /* Stop before the first fill has ended */
+    rc = go(5, 0, 0, &res);
+    g_cancel = 0;
+    CHECK(rc == 1 && F.vram_calls == 0, "F17: Stop during the first fill: no part is read back after it (%d GPU pieces, rc %d)", F.vram_calls, rc);
+    reset(8, 0.5);
+    F.ndev = 2;
+    g_vcalls = 0;
+    rc = go(2, 0, 1, &res);
+    CHECK(g_vcalls == 1 && !strcmp(g_vpci, "0000:0c:00.0,0000:0d:00.0") && !strcmp(res.pcis, g_vpci),
+          "F16: All GPUs - the kernel-log verdict covers both devices (%s)", g_vpci);
+    reset(8, 0.5);
+    rc = go(2, 0, 0, &res);
+    CHECK(!strcmp(g_vpci, "0000:0c:00.0"), "  ... one GPU: that one (%s)", g_vpci);
+    {   /* F12: no number as the time or the temperature limit is refused (alarm: before the fix the run never ended) */
+        gpuburn_cfg c;
+        char why[300] = "";
+        gpuburn_cfg_default(&c);
+        c.backend = GB_VULKAN; c.load = GPUBURN_LOAD_VRAM;
+        reset(8, 0.5);
+        alarm(30);
+        c.seconds = NAN;
+        rc = bench_gpuburn(&c, NULL, NULL, why, sizeof why);
+        CHECK(rc == -1 && strstr(why, "time is not a number") && F.vram_calls == 0, "F12: --seconds NaN: refused, nothing ran (%s)", why);
+        c.seconds = 2; c.limit_c = NAN;
+        rc = bench_gpuburn(&c, NULL, NULL, why, sizeof why);
+        CHECK(rc == -1 && strstr(why, "temperature limit is not a number") && F.vram_calls == 0, "  ... --limit NaN: refused, nothing ran (%s)", why);
+        c.limit_c = INFINITY;
+        rc = bench_gpuburn(&c, NULL, NULL, why, sizeof why);
+        CHECK(rc == -1 && F.vram_calls == 0, "  ... an infinite limit: refused");
+        alarm(0);
     }
 
     puts("== the pattern (gpuburn_vram.h, the same as shaders/gpu/vram_pat.comp)");

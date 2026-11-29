@@ -34,8 +34,11 @@ struct kw {
                                                                             how many of them are such lines), and its first
                                                                             one (kept when newer lines push it out) */
     kw_event first_noaddr;       /* the first event that named no card (noaddr > 0) */
+    long lost;                   /* 3.0 Codex review run 3 F8: kernel lines the watch could not take (the log overran it, a
+                                    read error, a record or line too long): a reset may be among them */
     char other[KW_MAXOTHER][200];
     const char *otherp[KW_MAXOTHER];
+    char host[256];              /* this PC's host name ("" = none worth masking): masked in what is kept (F22) */
 };
 
 static double kw_now(void)
@@ -43,6 +46,32 @@ static double kw_now(void)
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
+/* 3.0 Codex review run 3 F22: what the watch keeps of a kernel line (its text, the program it names, a driver error line
+   not in the table) goes into gpu-burn's JSON and messages and a search's run log. The host name (as a whole word, any
+   case) and anything shaped like a UUID are masked with X there, as SRS's saved reports mask them */
+static int kw_an(char c) { return isalnum((unsigned char)c) != 0; }
+static void kw_mask(char *p, size_t n) { size_t i; for (i = 0; i < n && p[i]; i++) if (kw_an(p[i])) p[i] = 'X'; }
+static int kw_uuid_at(const char *s, size_t i, size_t l)
+{
+    static const int grp[] = { 8, 4, 4, 4, 12 };
+    size_t k = i;
+    int g, j;
+    if (i + 36 > l || (i && kw_an(s[i - 1]))) return 0;
+    for (g = 0; g < 5; g++) {
+        for (j = 0; j < grp[g]; j++, k++) if (!isxdigit((unsigned char)s[k])) return 0;
+        if (g < 4) { if (s[k] != '-') return 0; k++; }
+    }
+    return k >= l || !kw_an(s[k]);
+}
+static void kw_scrub(const kw *k, char *s)
+{
+    size_t i, l = strlen(s), hl = strlen(k->host);
+    for (i = 0; i < l; i++) {
+        if (kw_uuid_at(s, i, l)) { kw_mask(s + i, 36); i += 35; continue; }
+        if (hl && i + hl <= l && !strncasecmp(s + i, k->host, hl) && (i == 0 || !kw_an(s[i - 1])) && !kw_an(s[i + hl])) { kw_mask(s + i, hl); i += hl - 1; }
+    }
 }
 
 /* strstr without regard to case (the drivers write "MODE1 reset" and "GPU mode1 reset"). A needle that starts with a
@@ -192,6 +221,7 @@ static void take_line(kw *k, const char *raw)
         if (!strncasecmp(p, "information: process ", 21)) p += 21;
         while (*p && *p != ' ' && n + 1 < sizeof last->process) last->process[n++] = *p++;
         last->process[n] = 0;
+        kw_scrub(k, last->process);
         {   /* ... and on that card's first event when this was it */
             int i;
             kw_event *f = !last->pci[0] ? &k->first_noaddr : NULL;
@@ -204,6 +234,7 @@ static void take_line(kw *k, const char *raw)
     if (!kind) {
         if (k->nother < KW_MAXOTHER && (strstr(m, "amdgpu") || strstr(m, "NVRM") || strstr(m, "i915") || strstr(m, "[drm")) && strstr(m, "ERROR")) {
             snprintf(k->other[k->nother], sizeof k->other[0], "%.199s", m);
+            kw_scrub(k, k->other[k->nother]);
             k->otherp[k->nother] = k->other[k->nother];
             k->nother++;
         }
@@ -234,8 +265,12 @@ static void take_line(kw *k, const char *raw)
             return;
         }
     }
-    /* a line that names no card (a program's lost context after a reset) belongs to the card of the event just before it */
-    if (!pci[0] && last && last->pci[0] && kw_now() - k->t0 - last->t_s <= 10) snprintf(pci, sizeof pci, "%s", last->pci);
+    /* a line that names no card belongs to the card of the event just before it ONLY when it is a follow-up line of that
+       event: a program's lost context after a reset, or the reset's "succeeded". 3.0 Codex review run 3 F9: a ring timeout,
+       a reset, an Xid, a hang or a lost device with no address (older kernels print some of them so) is of no known card:
+       it counts for every card - it was taken for the card of the line before it, and another card's search passed */
+    if (!pci[0] && last && last->pci[0] && kw_now() - k->t0 - last->t_s <= 10 && (!strcmp(kind, "parser-error") || !strcmp(kind, "gpu-reset-done")))
+        snprintf(pci, sizeof pci, "%s", last->pci);
     if (k->nev >= KW_MAXEV) { memmove(k->ev, k->ev + 1, sizeof k->ev[0] * (KW_MAXEV - 1)); k->nev--; }   /* keep the newest */
     first = count(k, pci, !strcmp(kind, "parser-error"));
     e = &k->ev[k->nev++];
@@ -245,6 +280,7 @@ static void take_line(kw *k, const char *raw)
     snprintf(e->pci, sizeof e->pci, "%s", pci);
     snprintf(e->detail, sizeof e->detail, "%s", detail);
     snprintf(e->text, sizeof e->text, "%.199s", m);
+    kw_scrub(k, e->text);
     e->vram_lost = has(m, "VRAM is lost") != NULL;
     if (!strcmp(kind, "nvidia-xid") && (p = has(m, "name="))) {   /* NVIDIA names the program in the Xid line itself */
         size_t n = 0;
@@ -252,6 +288,7 @@ static void take_line(kw *k, const char *raw)
         while (*p && *p != ',' && *p != ' ' && n + 1 < sizeof e->process) e->process[n++] = *p++;
         e->process[n] = 0;
         if (!strcmp(e->process, "<unknown>")) e->process[0] = 0;
+        kw_scrub(k, e->process);
     }
     if (first) *first = *e;   /* this card's first event, kept apart from the newest ones */
 }
@@ -271,7 +308,14 @@ kw *kw_open(char *why, size_t wn)
     } else {
         k->fd = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         k->records = 1;
-        if (k->fd >= 0) lseek(k->fd, 0, SEEK_END);   /* only what the kernel writes from now on */
+        /* only what the kernel writes from now on (F8: checked - from the start of the log, every old reset would count) */
+        if (k->fd >= 0 && lseek(k->fd, 0, SEEK_END) < 0) {
+            int e = errno;
+            if (why) snprintf(why, wn, "Kernel log not readable (/dev/kmsg: cannot go to its end: %s): only the test's own result is checked.", strerror(e));
+            close(k->fd);
+            free(k);
+            return NULL;
+        }
     }
     if (k->fd < 0) {
         if (why) snprintf(why, wn, "Kernel log not readable (%s: %s): only the test's own result is checked.", t && *t ? t : "/dev/kmsg", strerror(errno));
@@ -279,20 +323,26 @@ kw *kw_open(char *why, size_t wn)
         return NULL;
     }
     k->t0 = kw_now();
+    if (gethostname(k->host, sizeof k->host)) k->host[0] = 0;
+    k->host[sizeof k->host - 1] = 0;
+    if (strlen(k->host) < 2 || !strcasecmp(k->host, "localhost")) k->host[0] = 0;   /* (as the reports' masking: never a short or a generic name) */
     return k;
 }
 
 int kw_poll(kw *k)
 {
-    char rec[4096];
+    char rec[8192 + 1];   /* (the kernel's longest record is 8 KiB; a smaller buffer gets EINVAL and loses the record) */
     ssize_t r;
     int guard = 4096;   /* a flood of kernel lines must not keep the caller here */
     if (!k) return 0;
     if (k->records) {
         while (guard-- > 0) {
             r = read(k->fd, rec, sizeof rec - 1);
-            if (r < 0 && errno == EPIPE) continue;   /* the log overran us: the next read gives the oldest line still there */
+            /* the log overran us: the next read gives the oldest line still there - the lines in between are lost (F8:
+               counted, so a step with lost lines cannot pass) */
+            if (r < 0 && errno == EPIPE) { k->lost++; continue; }
             if (r < 0 && errno == EINTR) continue;
+            if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK) { k->lost++; break; }   /* a read error: what it hid is lost */
             if (r <= 0) break;                       /* EAGAIN: nothing new */
             rec[r] = 0;
             rec[strcspn(rec, "\n")] = 0;             /* the lines after the first are the record's KEY=value pairs */
@@ -300,34 +350,43 @@ int kw_poll(kw *k)
         }
         return k->nev;
     }
-    while (guard-- > 0 && (r = read(k->fd, k->buf + k->len, sizeof k->buf - 1 - k->len)) > 0) {
+    while (guard-- > 0 && ((r = read(k->fd, k->buf + k->len, sizeof k->buf - 1 - k->len)) > 0 || (r < 0 && errno == EINTR))) {
+        if (r < 0) continue;
         char *nl, *s = k->buf;
         k->len += (size_t)r;
         k->buf[k->len] = 0;
         while ((nl = strchr(s, '\n'))) { *nl = 0; take_line(k, s); s = nl + 1; }
         k->len = strlen(s);
         memmove(k->buf, s, k->len + 1);
-        if (k->len >= sizeof k->buf - 1) k->len = 0;   /* one line longer than the buffer: drop it */
+        if (k->len >= sizeof k->buf - 1) { k->len = 0; k->lost++; }   /* one line longer than the buffer: dropped (lost, F8) */
     }
+    if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK) k->lost++;
     return k->nev;
 }
+
+long kw_lost(const kw *k) { return k ? k->lost : 0; }
 
 int kw_events(const kw *k, const kw_event **ev) { if (ev) *ev = k ? k->ev : NULL; return k ? k->nev : 0; }
 int kw_others(const kw *k, const char *const **lines) { if (lines) *lines = k ? k->otherp : NULL; return k ? k->nother : 0; }
 
-int kw_event_for(const kw_event *e, const char *pci)
-{
-    size_t n;
-    if (!pci || !pci[0] || !e->pci[0]) return 1;
-    n = strlen(e->pci);                      /* NVIDIA's address has no function number: compare what the line gives */
-    return !strncasecmp(e->pci, pci, n < strlen(pci) ? n : strlen(pci));
-}
-
-/* the same comparison as kw_event_for, on a counted address */
+/* an address against pci: one card, or several separated by commas (3.0 Codex review run 3 F16: All GPUs - every
+   card of the run counts, a line with no address once). NVIDIA's address has no function number: compare what both give */
 static int pci_match(const char *have, const char *pci)
 {
-    size_t n = strlen(have), m = strlen(pci);
-    return !strncasecmp(have, pci, n < m ? n : m);
+    size_t n = strlen(have);
+    while (pci && *pci) {
+        size_t m = strcspn(pci, ",");
+        if (m && !strncasecmp(have, pci, n < m ? n : m)) return 1;
+        pci += m;
+        if (*pci == ',') pci++;
+    }
+    return 0;
+}
+
+int kw_event_for(const kw_event *e, const char *pci)
+{
+    if (!pci || !pci[0] || !e->pci[0]) return 1;
+    return pci_match(e->pci, pci);
 }
 
 long kw_count_card(const kw *k, const char *pci)

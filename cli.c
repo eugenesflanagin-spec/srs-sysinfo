@@ -1287,6 +1287,9 @@ static int gpuburn_kernel_verdict(void *ud, int rc, const char *pci, char *msg, 
        lost GPU context from an earlier reset ("Failed to initialize parser") is listed, not this run's failure */
     x->kev = (int)kw_count_card_resets(x->k, pci);
     kw_summary(x->k, pci, x->ksum, sizeof x->ksum);
+    if (kw_lost(x->k) > 0)   /* (F8: said plainly; a search's own reader gives such a step no verdict) */
+        fprintf(stderr, "gpu-burn: note - %ld kernel-log line%s lost (the log overran the watch, or it could not be read): a GPU reset among "
+                        "them would not have been seen\n", kw_lost(x->k), kw_lost(x->k) == 1 ? "" : "s");
     if (x->kev) {
         fprintf(stderr, "gpu-burn: FAIL - %s\n", x->ksum);
         kw_print_card(stderr, x->k, pci);   /* (kmsg_watch.c: unit-tested) */
@@ -1368,10 +1371,11 @@ static void gbj_result(const gpuburn_cfg *c, const gpuburn_result *r, int code, 
     if (watch) {
         const kw_event *ev;
         const char *const *other;
-        int n = kw_events(k, &ev), no = kw_others(k, &other), first = 1, elsewhere = (int)(kw_count_all(k) - kw_count_card(k, r->pci));
+        const char *set = r->pcis[0] ? r->pcis : r->pci;   /* (All GPUs: every device of the run, F16) */
+        int n = kw_events(k, &ev), no = kw_others(k, &other), first = 1, elsewhere = (int)(kw_count_all(k) - kw_count_card(k, set));
         fputs(",\"kernel_events\":[", f);
         for (i = 0; i < n; i++) {
-            if (!kw_event_for(&ev[i], r->pci)) continue;   /* another card's trouble is not this run's (counted, uncapped, above) */
+            if (!kw_event_for(&ev[i], set)) continue;   /* another card's trouble is not this run's (counted, uncapped, above) */
             fprintf(f, "%s{\"t_s\":%.1f,\"kind\":\"%s\",\"pci\":", first ? "" : ",", ev[i].t_s, ev[i].kind);
             first = 0;
             if (ev[i].pci[0]) gbj_str(f, ev[i].pci); else fputs("null", f);
@@ -1382,7 +1386,8 @@ static void gbj_result(const gpuburn_cfg *c, const gpuburn_result *r, int code, 
             gbj_str(f, ev[i].text);
             fputc('}', f);
         }
-        fprintf(f, "],\"kernel_events_other_cards\":%d,\"kernel_other\":[", elsewhere);
+        /* (3.0 Codex review run 3 F8: kernel lines the watch lost - the log overran it, or it could not be read) */
+        fprintf(f, "],\"kernel_events_other_cards\":%d,\"kernel_records_lost\":%ld,\"kernel_other\":[", elsewhere, kw_lost(k));
         for (i = 0; i < no; i++) { if (i) fputc(',', f); gbj_str(f, other[i]); }
         fputc(']', f);
     }
@@ -1593,8 +1598,8 @@ static int cmd_gpu_burn(int argc, char **argv)
     if (jx.tty && !jx.nl) fputc('\n', stderr);
     if (jx.k && !jx.judged) {   /* nothing ran (not started): no wait, but what the log said so far still counts */
         kw_poll(jx.k);
-        jx.kev = (int)kw_count_card_resets(jx.k, res.pci);
-        kw_summary(jx.k, res.pci, jx.ksum, sizeof jx.ksum);
+        jx.kev = (int)kw_count_card_resets(jx.k, res.pcis[0] ? res.pcis : res.pci);
+        kw_summary(jx.k, res.pcis[0] ? res.pcis : res.pci, jx.ksum, sizeof jx.ksum);
         if (jx.kev) fprintf(stderr, "gpu-burn: FAIL - %s\n", jx.ksum);
     }
     kev = jx.kev;

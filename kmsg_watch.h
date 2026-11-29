@@ -39,6 +39,8 @@ int kw_poll(kw *k);
    (shown, not counted) */
 int kw_events(const kw *k, const kw_event **ev);
 int kw_others(const kw *k, const char *const **lines);
+/* pci, in every function below that takes one: one card's address, or several separated by commas (All GPUs: an event
+   of any of them counts, one with no address once; 3.0 Codex review run 3 F16) */
 /* 1 when the event is about this card, or cannot be told apart from it (a line with no address, or pci is "") */
 int kw_event_for(const kw_event *e, const char *pci);
 /* how many reset lines since the watch began were about this card (or named no card, or a card past the KW_MAXCARDS
@@ -66,6 +68,10 @@ void kw_summary(const kw *k, const char *pci, char *out, size_t n);
 /* the kept lines of this card, one per line ("  12.3 s  TEXT"); when all of them were pushed out by newer lines, its
    first one and how many lines it had in all ("older lines no longer kept"). Returns the lines printed */
 int kw_print_card(FILE *f, const kw *k, const char *pci);
+/* kernel lines the watch could not take since it began: the log overran it (the kernel wrote faster than it was read), a
+   read error, a record or line too long. A reset may be among them, so a watch with lost lines is not a clean one
+   (3.0 Codex review run 3 F8) */
+long kw_lost(const kw *k);
 void kw_close(kw *k);
 
 /* one kernel line -> its kind (NULL = not a GPU reset line). Pure; the pattern table lives here. */

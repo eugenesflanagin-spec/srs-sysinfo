@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 
 static int fails;
@@ -222,6 +223,14 @@ int main(void)
         bs_judge(&in, &o);
         CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "service-gone") && strstr(o.detail, "nothing can put the card back"),
               "the service stopped running: no verdict, and it says nothing can put the card back");
+        /* 3.0 Codex review run 3 F8: the runner's kernel-log reader lost lines: a pass has no verdict, a finding still fails */
+        memset(&in, 0, sizeof in); in.exit_code = 0; in.json = J("pass", 0, "completed", 0); in.kmsg_gap = "3 kernel-log lines lost";
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_NOVERDICT && !strcmp(o.failure, "kernel-log-gap") && strstr(o.detail, "3 kernel-log lines lost") &&
+              strstr(bs_failure_words("kernel-log-gap"), "may have been missed"), "F8: lost kernel-log lines during a step that passed: no verdict (kernel-log-gap)");
+        in.kmsg_events = 1;
+        bs_judge(&in, &o);
+        CHECK(o.verdict == BSV_FAIL && !strcmp(o.failure, "kernel-reset"), "  ... a reset the reader did see still fails it");
         /* 3.0 phase 6 review 3: a test stuck after SIGKILL is a failure, before every ending without a verdict */
         memset(&in, 0, sizeof in); in.exit_code = -1; in.stuck = 1; in.timed_out = 1; in.svc_other = 1; in.svc_unclear = 1; in.svc_restarted = 1; in.svc_gone = 1; in.stopped = 1;
         bs_judge(&in, &o);
@@ -428,6 +437,57 @@ int main(void)
             CHECK(kw_count_card_resets(k, "0000:0c:00.0") == 1 && kw_count_card_resets(k, "") == 2, "another card's ring timeout is that card's; every card: 2");
             kw_close(k);
         } else CHECK(0, "the parser log opens again");
+        /* 3.0 Codex review run 3 */
+        if ((f = fopen(path, "w"))) {   /* F9: card 0c's ring timeout, then one with NO address (an older kernel's) */
+            fprintf(f, "3,70,1,-;amdgpu 0000:0c:00.0: [drm] *ERROR* ring sdma0 timeout, signaled seq=1, emitted seq=3\n");
+            fprintf(f, "3,71,1,-;[drm:amdgpu_job_timedout [amdgpu]] *ERROR* ring gfx timeout, signaled seq=5, emitted seq=7\n");
+            fprintf(f, "3,72,1,-;[drm:amdgpu_cs_ioctl [amdgpu]] *ERROR* Failed to initialize parser -125!\n");
+            fclose(f);
+        }
+        k = kw_open(why, sizeof why);
+        if (k) {
+            kw_poll(k);
+            CHECK(kw_count_card_resets(k, "0000:03:00.0") == 1, "F9: a ring timeout with no address after another card's line counts for THIS card too");
+            CHECK(kw_count_card_resets(k, "0000:0c:00.0") == 2 && kw_count_card(k, "0000:0c:00.0") == 3, "  ... and for 0c (its own + the unknown one; the parser line is 0c's follow-up)");
+            CHECK(kw_count_card_resets(k, "0000:03:00.0,0000:0c:00.0") == 2, "F16: the set 03 + 0c: 2 resets (the one with no address counted once)");
+            kw_close(k);
+        } else CHECK(0, "the F9 log opens");
+        {   /* F22: the host name and a UUID in a kept line are masked (the name is this PC's; it is never printed) */
+            char host[256] = "";
+            if (!gethostname(host, sizeof host) && strlen(host) >= 2 && strcasecmp(host, "localhost") && (f = fopen(path, "w"))) {
+                const kw_event *ev;
+                const char *const *oth;
+                fprintf(f, "3,80,1,-;amdgpu 0000:03:00.0: [drm] *ERROR* ring gfx_0.0.0 timeout on %s, id 12345678-9abc-def0-1234-56789abcdef0\n", host);
+                fprintf(f, "3,81,1,-;amdgpu 0000:03:00.0: [drm] *ERROR* Process information: process game-%s pid 77 thread game pid 77\n", host);
+                fprintf(f, "3,82,1,-;amdgpu 0000:03:00.0: [drm] *ERROR* something else on %s\n", host);
+                fclose(f);
+                k = kw_open(why, sizeof why);
+                if (k) {
+                    int ne, no;
+                    kw_poll(k);
+                    ne = kw_events(k, &ev);
+                    no = kw_others(k, &oth);
+                    CHECK(ne == 1 && !strstr(ev[0].text, host) && !strstr(ev[0].text, "12345678-9abc") && strstr(ev[0].text, "ring gfx_0.0.0"),
+                          "F22: the event's text keeps the line, without the host name and the UUID");
+                    CHECK(ne == 1 && ev[0].process[0] && !strstr(ev[0].process, host) && !strncmp(ev[0].process, "game-", 5), "  ... the program it names: the host name masked");
+                    CHECK(no == 1 && !strstr(oth[0], host) && strstr(oth[0], "something else on"), "  ... a driver error line not in the table: the same");
+                    kw_close(k);
+                } else CHECK(0, "the F22 log opens");
+            } else printf("  skip  F22 (this PC's host name is too short or generic to be masked)\n");
+        }
+        if ((f = fopen(path, "w"))) {   /* F8: a line longer than the reader's buffer is dropped - and counted as lost */
+            int j;
+            fprintf(f, "3,90,1,-;amdgpu 0000:03:00.0: [drm] *ERROR* ");
+            for (j = 0; j < 9000; j++) fputc('x', f);
+            fprintf(f, "\n3,91,1,-;amdgpu 0000:03:00.0: [drm] fine\n");
+            fclose(f);
+        }
+        k = kw_open(why, sizeof why);
+        if (k) {
+            kw_poll(k);
+            CHECK(kw_lost(k) == 1, "F8: one line too long for the reader: counted as lost");
+            kw_close(k);
+        } else CHECK(0, "the F8 log opens");
         /* RTM review L84: the tail after the load is the test's only in a test (SRS_TESTING=1) */
         setenv("SRS_TEST_KWATCH_TAIL_S", "0.3", 1);
         CHECK(kw_tail_s() > 0.29 && kw_tail_s() < 0.31, "SRS_TESTING=1: the test's tail (0.3 s)");
