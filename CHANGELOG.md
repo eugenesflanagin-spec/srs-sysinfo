@@ -1619,7 +1619,8 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     GreenWithEnvy are only named: you quit them) with ONE `pkexec systemctl
     disable --now -- UNITS` (full paths, no shell; systemctl itself when SRS runs as root) and says per unit whether
     it is off. If the password is not given, the agreement is still saved and SRS says the programs still run and
-    changes stay refused; the Try a setting page then shows an orange line with **Switch them off...**, which does
+    changes stay refused; the Try a setting page then shows an orange line with **Switch them off...** (only once the
+    agreement is accepted: second Fable check L5), which does
     the same step on its own after a question. Afterwards SRS looks again (second Fable check M3): when systemctl says
     off but Tux Burner is still there - a `tux-burnerd` process started without its unit, or only its socket file
     `/run/tux-burnerd.sock` left over -, it says so ("But Tux Burner still runs ..." / "... is not gone yet: its

@@ -750,7 +750,7 @@ EOF
     gui f4
     L=$TMP/gui-f4.log
     sect "$L" 1 >"$TMP/f4a"
-    has "$TMP/f4a" "  conflicts: shown - Tux Burner is on this PC: SRS 3.0 replaces it" "F4: Tux Burner installed: the page shows the line and Switch them off..."
+    has "$TMP/f4a" "  conflicts: hidden" "F4 + L5: Tux Burner installed, the agreement not accepted yet: no Switch them off... on the page (Unlock GPU tuning... names it and switches it off after I ACCEPT)"
     sect "$L" 3 >"$TMP/f4b"
     has "$TMP/f4b" "text: Programs that conflict with GPU tuning" "F4: the agreement has the section"
     has "$TMP/f4b" "To tune your graphics card, SRS needs these programs switched off:" "F4: ... in plain words"

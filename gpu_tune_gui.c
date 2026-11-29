@@ -427,6 +427,7 @@ static void on_conflicts_off(GtkButton *b, gpointer d)
     char t[2400];
     GtkWidget *ok = NULL, *dl;
     (void)b;
+    if (!gtune_agreement_get(NULL, 0)) { if (!G->dead) refresh(G); return; }   /* (L5: only after the agreement; the button is hidden before) */
     gtune_conflicts_read(G->st, &c);
     if (!c.nunit) { if (!G->dead) refresh(G); return; }
     dl = dlg_new(G, "Switch them off", "_Switch them off", &ok);
@@ -1493,17 +1494,22 @@ static void refresh(bgui *G)
     else snprintf(b, sizeof b, "LACT: not running");
     gtk_label_set_text(GTK_LABEL(G->lact), b);
     cls(G->lact, "burner-orange", st->lact.running);
-    {   /* 3.0, owner F4: a program that conflicts with SRS's GPU service, and a service of it SRS can switch off */
+    {   /* 3.0, owner F4: a program that conflicts with SRS's GPU service, and a service of it SRS can switch off - only once
+           the agreement is accepted (second Fable check L5: the words say "after I ACCEPT"; Unlock GPU tuning... names them
+           before that, and switches them off after I ACCEPT). While locked, systemctl is not asked either */
         gtune_conflicts c;
-        gtune_conflicts_read(st, &c);
-        if (c.nunit && !srs_runenv_get()->sandbox) {
-            char *t = g_strdup_printf("Tux Burner is on this PC: SRS 3.0 replaces it, and SRS's GPU service refuses every change while "
-                                      "its service runs. Switch them off... switches it off (systemctl disable --now %s); its files and "
-                                      "profiles are kept.", c.units);
-            gtk_label_set_text(GTK_LABEL(G->confl_lbl), t);
-            g_free(t);
+        int show = 0;
+        if (gtune_agreement_get(NULL, 0) && !srs_runenv_get()->sandbox) {
+            gtune_conflicts_read(st, &c);
+            if ((show = c.nunit > 0)) {
+                char *t = g_strdup_printf("Tux Burner is on this PC: SRS 3.0 replaces it, and SRS's GPU service refuses every change while "
+                                          "its service runs. Switch them off... switches it off (systemctl disable --now %s); its files and "
+                                          "profiles are kept.", c.units);
+                gtk_label_set_text(GTK_LABEL(G->confl_lbl), t);
+                g_free(t);
+            }
         }
-        gtk_widget_set_visible(G->confl_box, c.nunit && !srs_runenv_get()->sandbox);
+        gtk_widget_set_visible(G->confl_box, show);
     }
 
     agreed = gtune_agreement_get(date, sizeof date);

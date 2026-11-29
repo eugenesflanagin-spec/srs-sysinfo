@@ -3380,8 +3380,10 @@ status`, `burner agree`, `burner apply`, `burner restore`, `burner plan`, `burne
      --accept-agreement=1` says the same.
    - **Their files are kept.** Only `disable --now`: nothing is deleted, and Tux Burner's profiles stay where
      *Import from Tux Burner...* reads them. To switch one on again: `sudo systemctl enable --now tux-burnerd.service`.
-   - **Switch them off...** - while such a service is still enabled or running, the Try a setting page shows an
-     orange line with this button. It does the same one step on its own, after a question (Cancel is the default).
+   - **Switch them off...** - once GPU tuning is unlocked, while such a service is still enabled or running, the Try a
+     setting page shows an orange line with this button. It does the same one step on its own, after a question
+     (Cancel is the default). Before the agreement is accepted the line is not shown: Unlock GPU tuning... names the
+     programs and switches them off after I ACCEPT.
    - **LACT and CoolerControl are not switched off:** SRS works alongside them, and the dialog only names them
      when they run. While LACT runs, SRS changes nothing on a card unless an administrator allows *Test anyway*
      (**Limits and LACT...**); *Save for LACT...* hands your values to LACT as a profile. CoolerControl also drives
