@@ -502,9 +502,16 @@ section that sets any key (a channel such as fan1) for a uid that
 names as a graphics card (amdgpu, radeon, nvidia, geforce, quadro, gpu, nouveau, i915, intel arc \(em any case) or does
 not list at all controls a graphics card's fan. CoolerControl's settings do not say which card a uid is, so one such
 setting blocks the fan of every card. A missing file, a link, a file other users may change, one larger than 1 MiB
-or one the reader does not take (multi-line strings, for example) counts as controlling ("SRS could not read
+or one the reader does not take (multi-line strings, a setting right under a bare
+.I [device\-settings]
+header, or a file with no
+.I [devices]
+section \(em an empty or cut-off one, for example) counts as controlling ("SRS could not read
 CoolerControl's settings ..."). A CoolerControl that only drives other devices and reads the card's temperature
 does not block the fan. Nothing of CoolerControl is changed; no network, no API.
+SRS reads CoolerControl's saved settings file, not the running program: a hand edit of the file while CoolerControl
+runs is seen only after CoolerControl saves it (change the fan in CoolerControl's own window, which saves at once, or
+restart CoolerControl after a hand edit).
 .B status
 reports it as
 .B coolercontrol

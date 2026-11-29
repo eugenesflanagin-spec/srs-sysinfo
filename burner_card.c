@@ -571,7 +571,7 @@ int bc_cc_parse(const char *text, size_t len, char *gpus, size_t gn, char *why, 
     const char *s = text, *end = text + len, *ln = text;
     cc_ent *e = calloc(CC_MAX_DEV, sizeof *e), *cur = NULL;
     char k[3][CC_KEY_MAX], str[96];
-    int ne = 0, sect = 0, np, isstr, i, found = 0, rc = 0, top = 1;
+    int ne = 0, sect = 0, np, isstr, i, found = 0, rc = 0, top = 1, devices = 0;
     size_t gl = 0;
     if (gn) gpus[0] = 0;
     if (wn) why[0] = 0;
@@ -598,7 +598,7 @@ int bc_cc_parse(const char *text, size_t len, char *gpus, size_t gn, char *why, 
             sect = 0;
             cur = NULL;
             top = 0;
-            if (!arr && np == 1 && !strcmp(k[0], "devices")) sect = 1;
+            if (!arr && np == 1 && !strcmp(k[0], "devices")) sect = devices = 1;
             else if (np == 1 && !strcmp(k[0], "device-settings")) sect = 3;   /* the bare header: in every real file (M1) */
             else if (np >= 2 && !strcmp(k[0], "device-settings")) {   /* a device's settings (a deeper section is a channel's) */
                 sect = 2;
@@ -633,6 +633,9 @@ int bc_cc_parse(const char *text, size_t len, char *gpus, size_t gn, char *why, 
         found = 1;
         if (gn && !strstr(gpus, nm) && gl < gn) gl += (size_t)snprintf(gpus + gl, gn - gl, "%s%s", gl ? ", " : "", nm);
     }
+    /* (Fable check 2, M2) every file CoolerControl writes has its [devices] list: without one (an empty or cut-off file, read
+       while CoolerControl writes it) "it sets no graphics card's fan" cannot be told - unknown, the block stays */
+    if (!found && !devices) { snprintf(why, wn, "no [devices] section (an empty or cut-off file?)"); rc = -1; goto out; }
     rc = found;
 out:
 #undef CC_FAIL

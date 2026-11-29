@@ -815,7 +815,8 @@ int main(void)
     }
     {   /* 3.0 RTM (owner F6): CoolerControl's config.toml reader (bc_cc_parse) */
         static const struct { const char *t; int want; const char *names, *why; } C[] = {
-            { "", 0, "", "" },
+            { "", -1, "", "no [devices] section" },   /* (Fable check 2, M2: an empty or cut-off file is unknown, not reads-only) */
+            { "[legacy690]\n\n[device-settings]\n", -1, "", "no [devices] section" },
             { "# only a comment\n[devices]\n\"g1\" = \"amdgpu\"\n[[profiles]]\ntemp_source = { temp_name = \"temp2\", device_uid = \"g1\" }\n", 0, "", "" },
             { "[devices]\n\"g1\" = \"amdgpu\"\n[device-settings.\"g1\"]\nfan1 = { profile_uid = \"x\" }\n", 1, "amdgpu", "" },
             { "[device-settings.g1]\nfan1 = { speed_fixed = 40 }\n[devices]\ng1 = \"AMDGPU\"\n", 1, "AMDGPU", "" },   /* (the order does not matter; any case) */

@@ -4568,10 +4568,13 @@ an NVIDIA or Radeon name, or a device it does not list). CoolerControl's setting
 is, so with more than one graphics card such a setting keeps SRS off the fans of **all** of them. When the settings
 cannot be read (no file, no permission, a newer layout SRS's small reader does not take - also a channel setting
 written right under a bare `[device-settings]` heading or as `device-settings....` at the top of the file, which
-CoolerControl itself does not write), SRS cannot tell, so it leaves the fan alone and says "SRS could not read CoolerControl's settings (...)" with the reason. SRS never switches
+CoolerControl itself does not write, or a file with no `[devices]` list, such as an empty or cut-off one), SRS cannot
+tell, so it leaves the fan alone and says "SRS could not read CoolerControl's settings (...)" with the reason. SRS never switches
 CoolerControl off and never changes its settings - CoolerControl also runs your case fans. `burner status` shows a
 **CoolerControl** line: "running, does not control this card's fan (it only reads its temperature)" or "running,
-controls a graphics card's fan (device settings for amdgpu)".
+controls a graphics card's fan (device settings for amdgpu)". SRS reads CoolerControl's **saved settings file**, not
+the running program, so a hand edit of the file while CoolerControl runs is seen only after CoolerControl saves it:
+change the card's fan in CoolerControl's own window (it saves at once), or restart CoolerControl after a hand edit.
 
 ![The Fan box on Try a setting (made-up card)](images/burner-fan.png)
 

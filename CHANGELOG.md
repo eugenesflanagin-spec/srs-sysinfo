@@ -1594,7 +1594,9 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     link, changeable by other users, a layout the reader does not take) keep the old block and say "SRS could not
     read CoolerControl's settings (...)". A channel setting written another valid way (a key right under a bare
     `[device-settings]` heading, or `device-settings....` at the top of the file; second Fable check M1) is "unknown"
-    too, never "reads-only". The same rule for every fan change, the check right before its commit and
+    too, never "reads-only", and so is a file with no `[devices]` section (an empty or cut-off file; M2). SRS reads
+    CoolerControl's saved file, not the running program: a hand edit while CoolerControl runs is seen only after
+    CoolerControl saves it (guide, srs-burnerd(8)). The same rule for every fan change, the check right before its commit and
     *Go back to factory settings*. `status` reports it (`coolercontrol`: none / reads-only / controls / unknown), and
     the window and the command line follow only that answer: they never relax it on their side. `burner status` has
     a CoolerControl line ("running, does not control this card's fan (it only reads its temperature)" or "running,
