@@ -1,0 +1,602 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# data/explain/firmware.txt - SRS's explanations of firmware (ACPI, UEFI, BIOS), PCI / PCIe and IOMMU log lines ("Problems and errors", SRS 3.1). Format: explain.h.
+# Each entry's message text was checked against the source named in its sources (Linux tag v6.12, systemd tag v257,
+# unless the entry names another tag).
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+
+id: acpi-bios-error-exists
+match: ^ACPI BIOS Error \(bug\): Failure creating named object \[([^]]*)\], AE_ALREADY_EXISTS
+parts: symbol=1
+source: kernel
+level: harmless
+sample: ACPI BIOS Error (bug): Failure creating named object [\_SB.PCI0.GPP0.SWUS], AE_ALREADY_EXISTS (20240827/dswload2-326)
+checked: yes
+plain: The PC's firmware (BIOS / UEFI) describes the same part ({symbol}) twice; Linux keeps the first one and skips the
+  second.
+matters: Almost always harmless: a mistake in the board maker's firmware tables, printed on many PCs at every start.
+  It only matters if a device of the board (a port, a sensor, a fan control, sleep) does not work; then a BIOS update
+  is the place to look.
+detail: The firmware describes the board to the operating system in ACPI tables. Many boards ship extra tables (for
+  example for a graphics card or a USB4 port) that define an object which is already defined elsewhere.
+  AE_ALREADY_EXISTS is the ACPI code's name for "this name is already taken". The kernel labels it "BIOS Error (bug)"
+  because the mistake is in the firmware, not in Linux. It often comes with an "Aborting method ... due to previous
+  error" line. The numbers at the end are the ACPI code's version and the place in it that noticed.
+do: Nothing, if everything on the board works.
+do: If something does not work (sleep, a port, a sensor), update the BIOS from the board maker's site; newer
+  firmware often fixes these tables.
+word: ACPI = the standard way the firmware describes the board and its power controls to the operating system.
+word: firmware = the BIOS / UEFI built into the motherboard.
+word: AE_ALREADY_EXISTS = the ACPI code's name for "an object with this name already exists".
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/acpi/acpica/uterror.c - acpi_ut_prefixed_namespace_error(): prints "Failure creating named object" for AE_ALREADY_EXISTS
+sources: https://github.com/torvalds/linux/blob/v6.12/include/acpi/platform/aclinux.h - the "ACPI BIOS Error (bug): " prefix (KERN_ERR)
+
+id: acpi-error-aborting-method
+match: ^ACPI Error: Aborting method (\\[A-Za-z0-9_.]+) due to previous error \((AE_[A-Z_]+)\)
+parts: method=1, status=2
+source: kernel
+level: worth-a-look
+sample: ACPI Error: Aborting method \_SB.PCI0.GPP0.SWUS.SWDS._DSM due to previous error (AE_NOT_FOUND) (20240827/psparse-529)
+sample: ACPI Error: Aborting method \_SB.PCI0.SBRG.EC0._Q66 due to previous error (AE_AML_OPERAND_TYPE) (20240827/psparse-529)
+checked: yes
+plain: A small program in the PC's firmware ({method}) failed part-way, so Linux stopped running it.
+matters: Worth a look only if something does not work. The error before this line (often an "ACPI BIOS Error") is the
+  cause; this line says which firmware routine it stopped. Many PCs print it at every start with no visible effect.
+  If the routine belongs to something you use (a key, the battery, sleep, a fan), that feature may not work.
+detail: ACPI tables contain small programs ("methods") that the operating system runs to control the board: _DSM
+  (extra device functions), _Qxx (events from a laptop's embedded controller, such as a hotkey), _PSx (power on/off a
+  device), _OSC and others. When a method hits an error ({status}), the ACPI code stops it and prints this line. The
+  last part of the method's name says what it was for.
+do: Nothing, if everything on the board works.
+do: Look at the line just before it: that is the real error, and SRS explains it too.
+do: If a board feature does not work, update the BIOS from the board maker's site.
+word: method = a small program inside the firmware's ACPI tables.
+word: _DSM = a "device specific method": extra functions a driver can ask the firmware for.
+word: _Qxx = a laptop event handler (for example a hotkey or the lid), run by the embedded controller.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/acpi/acpica/psparse.c - acpi_ps_parse_aml(): passes "Aborting method" to ACPI_ERROR_METHOD
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/acpi/acpica/uterror.c - acpi_ut_method_error(): prints " due to previous error (%s)" after the method's name
+
+id: acpi-warning-opregion-conflict
+match: ^ACPI Warning: (SystemIO|SystemMemory) range 0x[0-9A-Fa-f]+-0x[0-9A-Fa-f]+ conflicts with OpRegion 0x[0-9A-Fa-f]+-0x[0-9A-Fa-f]+ \(([^)]*)\)
+parts: space=1, region=2
+source: kernel
+level: worth-a-look
+sample: ACPI Warning: SystemIO range 0x0000000000000B00-0x0000000000000B08 conflicts with OpRegion 0x0000000000000B00-0x0000000000000B0F (\GSA1.SMBI) (20240827/utaddress-204)
+sample: ACPI Warning: SystemMemory range 0x00000000FED40000-0x00000000FED40FFF conflicts with OpRegion 0x00000000FED40000-0x00000000FED4087F (\_SB.PCI0.LPCB.TPM) (20240827/utaddress-204)
+checked: yes
+plain: A Linux driver wanted to use a piece of hardware that the firmware also uses ({region}), so Linux did not let
+  the driver have it.
+matters: Worth a look if a sensor or similar reading is missing: the driver that asked (often a sensor chip driver
+  such as nct6775 or it87, or an SMBus driver) usually does not load. Nothing is damaged; the warning protects the
+  firmware's own use of the hardware.
+detail: The firmware's ACPI tables mark address ranges ("OpRegions") that the firmware's own code reads and writes.
+  When a driver asks for an overlapping range ({space}), Linux warns, prints "ACPI: OSL: Resource conflict; ACPI
+  support missing from driver?" and by default refuses the driver (the setting acpi_enforce_resources=strict). Two
+  programs using the same chip at once could read wrong values or confuse it.
+do: Note which readings are missing (fan speeds, voltages) on SRS's Sensors page.
+do: Update the kernel: newer sensor drivers know how to share the chip with the firmware on many boards (for
+  example through the board maker's WMI interface).
+do: Some guides suggest the kernel option acpi_enforce_resources=lax; it lets both use the chip and can give wrong
+  readings or odd behaviour (it changes how Linux protects firmware hardware; ask before you change boot options).
+word: OpRegion = an address range the firmware's ACPI code uses to talk to hardware.
+word: SystemIO = the old x86 I/O port addresses; SystemMemory = memory-mapped hardware addresses.
+word: SMBus = a small bus on the board for sensors and memory-module information.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/acpi/acpica/utaddress.c - acpi_ut_check_address_range(): prints "%s range 0x%8.8X%8.8X-0x%8.8X%8.8X conflicts with OpRegion 0x%8.8X%8.8X-0x%8.8X%8.8X (%s)"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/acpi/osl.c - acpi_check_resource_conflict(): strict by default ("acpi_enforce_resources=" setup)
+
+id: acpi-osl-resource-conflict
+match: ^ACPI: OSL: Resource conflict(; ACPI support missing from driver\?|: System may be unstable or behave erratically)
+source: kernel
+level: worth-a-look
+sample: ACPI: OSL: Resource conflict; ACPI support missing from driver?
+sample: ACPI: OSL: Resource conflict: System may be unstable or behave erratically
+checked: yes
+plain: A driver asked for hardware that the firmware also uses; this line follows the "conflicts with OpRegion"
+  warning.
+matters: Worth a look if a sensor or similar reading is missing. "ACPI support missing from driver?" means the driver
+  was refused (the default) and usually did not load. "System may be unstable" appears only when the boot option
+  acpi_enforce_resources=lax is set: then the driver was let in anyway and both can use the chip at once.
+detail: Linux checks every hardware range a driver asks for against the ranges the firmware's ACPI code uses. On a
+  clash it prints the ACPI warning with both ranges, then this line. With the default setting (strict) the driver gets
+  an error; with "lax" it gets the range and Linux warns that the two may get in each other's way; with "no" there is
+  no check at all.
+do: Look at the "ACPI Warning: ... conflicts with OpRegion" line just before it: it names the range.
+do: Note which readings are missing on SRS's Sensors page, and update the kernel (newer sensor drivers often avoid the
+  clash).
+do: If you set acpi_enforce_resources=lax and see odd sensor values or odd behaviour, remove it again (it changes how
+  Linux protects firmware hardware; ask before you change boot options).
+word: OSL = the part of Linux that connects the ACPI code to the rest of the kernel.
+word: acpi_enforce_resources = the boot option that decides what happens on such a clash: strict, lax or no.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/acpi/osl.c - acpi_check_resource_conflict(): prints "Resource conflict; ACPI support missing from driver?" and "Resource conflict: System may be unstable or behave erratically" after "ACPI: OSL: "
+sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/kernel-parameters.txt - the "acpi_enforce_resources=" boot option
+
+id: acpi-bios-warning-fadt
+match: ^ACPI BIOS Warning \(bug\): (Optional FADT field [A-Za-z0-9]+ has valid (Length but zero Address|Address but zero Length)|32/64X length mismatch in FADT/[A-Za-z0-9]+: [0-9]+/[0-9]+)
+source: kernel
+level: harmless
+sample: ACPI BIOS Warning (bug): Optional FADT field Pm2ControlBlock has valid Length but zero Address: 0x0000000000000000/0x1 (20240827/tbfadt-615)
+sample: ACPI BIOS Warning (bug): Optional FADT field Gpe1Block has valid Address but zero Length: 0x0000000000000820/0x0 (20240827/tbfadt-615)
+sample: ACPI BIOS Warning (bug): 32/64X length mismatch in FADT/Gpe0Block: 128/64 (20240827/tbfadt-564)
+checked: yes
+plain: A small mistake in the firmware's main hardware table (the FADT); Linux notices it and works around it.
+matters: Harmless: printed at every start on many PCs (often AMD boards). Linux ignores the half-filled field or uses
+  the other copy of the value. Nothing needs doing.
+detail: The FADT tells the operating system where the board's basic power-management registers are. Some fields come
+  in two copies (an old 32-bit one and a newer 64-bit one) or with a separate length. "valid Length but zero Address"
+  means a field has a size but no place; "length mismatch" means the two copies disagree. Linux checks both and picks
+  the usable one.
+do: Nothing. A BIOS update may make it go away, but that is not needed for this line alone.
+word: FADT = Fixed ACPI Description Table: the firmware's table of basic power-management registers.
+word: ACPI = the standard way the firmware describes the board and its power controls to the operating system.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/acpi/acpica/tbfadt.c - acpi_tb_convert_fadt(): prints "Optional FADT field %s has valid %s but zero %s: " and "32/64X length mismatch in FADT/%s: %u/%u"
+sources: https://github.com/torvalds/linux/blob/v6.12/include/acpi/platform/aclinux.h - the "ACPI BIOS Warning (bug): " prefix (KERN_WARNING)
+
+id: acpi-error-no-handler-region
+match: ^ACPI Error: (No handler for Region \[([^]]*)\] \([^)]*\) \[([A-Za-z_]+)\]|Region ([A-Za-z_]+) \(ID=[0-9]+\) has no handler)
+source: kernel
+level: worth-a-look
+sample: ACPI Error: No handler for Region [ECOR] (00000000b3c1d2e4) [EmbeddedControl] (20240827/evregion-130)
+sample: ACPI Error: Region EmbeddedControl (ID=3) has no handler (20240827/exfldio-261)
+checked: yes
+plain: The firmware's code tried to reach a piece of hardware (such as a laptop's embedded controller) before Linux had
+  a driver for it, so that step failed.
+matters: Worth a look if a board or laptop feature does not work (battery, fans, hotkeys, brightness). At start-up,
+  before the drivers are ready, it is often harmless. An "Aborting method" line usually follows.
+detail: The firmware's ACPI code reaches hardware through "regions" of different kinds: EmbeddedControl (a laptop's
+  helper chip), SystemCMOS, GenericSerialBus, GeneralPurposeIo and others. Linux has to install a handler for each
+  kind. If the firmware uses a region before its handler exists, or one Linux does not support, the access fails with
+  this error and the firmware routine stops.
+do: Check whether the feature works after start-up is complete; if yes, nothing to do.
+do: Update the kernel and the BIOS; both fix these timing and support gaps over time.
+word: region = an address range the firmware's ACPI code uses to talk to one kind of hardware.
+word: handler = the part of Linux that carries out the firmware's reads and writes for one kind of region.
+word: embedded controller = a small helper chip (mostly in laptops) for the battery, fans, lid and keys.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/acpi/acpica/evregion.c - acpi_ev_address_space_dispatch(): prints "No handler for Region [%4.4s] (%p) [%s]"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/acpi/acpica/exfldio.c - acpi_ex_access_region(): prints "Region %s (ID=%u) has no handler"
+
+id: acpi-dsm-failed
+match: ^ACPI: ([^ ]+): failed to evaluate _DSM [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}( rev:[0-9]+ func:[0-9]+)? \((0x[0-9a-f]+)\)
+parts: path=1, code=3
+source: kernel
+level: worth-a-look
+sample: ACPI: \_SB_.PCI0.GP17.XHC0: failed to evaluate _DSM bf0212f2-788f-c64d-a5b3-1f738e285ade rev:0 func:0 (0x1001)
+sample: ACPI: \_SB_.PCI0.GPP0.PEGP: failed to evaluate _DSM 4f248f40-d5e2-499f-834c-27758ea1cd3f (0x3003)
+checked: yes
+plain: A driver asked the firmware for an extra function of the device {path}, and the firmware's routine failed.
+matters: Worth a look only if that device misbehaves. Usually the driver carries on without the extra function and
+  nothing visible changes; often an "ACPI Error" line just before it shows the firmware mistake behind it.
+detail: _DSM ("device specific method") is a firmware routine a driver can call for extra settings: power control
+  of a graphics card or USB port, sleep details and so on. The long number names the set of functions, {code} is the
+  ACPI code's error number (0x1001 is a general error, 0x3xxx are errors inside the firmware code). If the routine is
+  simply missing, Linux prints nothing; this line means it exists but failed.
+do: Nothing, if the device named works.
+do: Look at the ACPI lines just before it for the real cause.
+do: If the device misbehaves, update the BIOS from the board maker's site.
+word: _DSM = a "device specific method": extra functions a driver can ask the firmware for.
+word: firmware = the BIOS / UEFI built into the motherboard.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/acpi/utils.c - acpi_evaluate_dsm(): prints "failed to evaluate _DSM %pUb rev:%lld func:%lld (0x%x)" (not for AE_NOT_FOUND)
+sources: https://github.com/torvalds/linux/blob/v6.6/drivers/acpi/utils.c - older kernels: "failed to evaluate _DSM %pUb (0x%x)"
+
+id: acpi-osc-no-support
+match: ^acpi (PNP0A0[38]:[0-9a-f]+): _OSC: (not requesting control; )?platform does not support \[([^]]*)\]
+parts: bridge=1, features=3
+source: kernel
+level: harmless
+sample: acpi PNP0A08:00: _OSC: platform does not support [SHPCHotplug LTR DPC]
+sample: acpi PNP0A08:00: _OSC: not requesting control; platform does not support [PCIeCapability]
+checked: yes
+plain: The firmware says which PCI Express features it lets Linux manage; these ({features}) are not offered on this
+  board.
+matters: Harmless: an information line printed at every start. Most desktop boards do not offer every feature, and
+  the PC works normally without them.
+detail: At start-up Linux asks the firmware (through _OSC on the PCI root bridge {bridge}) for control of PCIe
+  features such as hot-plug (SHPCHotplug, PCIeHotplug), error reporting (AER), power-event signals (PME), latency
+  reporting (LTR) and downstream port containment (DPC). Features the firmware does not support are listed here.
+  "not requesting control" means Linux then leaves all of them to the firmware.
+do: Nothing.
+word: _OSC = the firmware routine through which the operating system and the firmware agree who controls which
+  features.
+word: AER = Advanced Error Reporting: PCIe devices report link errors to the operating system.
+word: PCI root bridge = where the CPU's PCIe lanes start (PNP0A08 is its ACPI name).
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/acpi/pci_root.c - acpi_pci_osc_control_set(): "platform does not support" and "not requesting control; platform does not support"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/acpi/pci_root.c - decode_osc_bits(): prints "_OSC: %s [%s]"
+
+id: bios-tsc-adjust
+match: ^\[Firmware Bug\]: TSC ADJUST( differs: CPU[0-9]+ -?[0-9]+ --> -?[0-9]+\. Restoring|: CPU[0-9]+: -?[0-9]+ force to 0| differs within socket\(s\), fixing all errors)
+source: kernel
+level: harmless
+sample: [Firmware Bug]: TSC ADJUST: CPU0: -2183925 force to 0
+sample: [Firmware Bug]: TSC ADJUST differs: CPU3 0 --> -51327. Restoring
+sample: [Firmware Bug]: TSC ADJUST differs within socket(s), fixing all errors
+checked: yes
+plain: The firmware changed the CPU's time counter setting; Linux noticed and set it back.
+matters: Harmless: Linux corrects it at once and the clock keeps working. Some boards do this at every start or after
+  waking from sleep.
+detail: The TSC is a fast counter in each CPU core that Linux uses for time. TSC_ADJUST is a register that shifts it.
+  Firmware should leave it at 0 (or the same on all cores). When it is not, Linux puts it back: "force to 0" at start,
+  "Restoring" when it changed later (for example after sleep). If the cores still disagree, separate clocksource lines
+  would follow.
+do: Nothing.
+do: If later lines say the TSC is unstable, a BIOS update is the place to look.
+word: TSC = Time Stamp Counter: a fast counter inside the CPU used for timekeeping.
+sources: https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/tsc_sync.c - tsc_sanitize_first_cpu() and tsc_verify_tsc_adjust(): print "TSC ADJUST: CPU%u: %lld force to 0" and "TSC ADJUST differs: CPU%u %lld --> %lld. Restoring"
+sources: https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/tsc_sync.c - tsc_store_and_check_tsc_adjust(): prints "TSC ADJUST differs within socket(s), fixing all errors"
+
+id: bios-tsc-deadline-errata
+match: ^\[Firmware Bug\]: TSC_DEADLINE disabled due to Errata; please update microcode to version: (0x[0-9a-f]+)
+parts: rev=1
+source: kernel
+level: worth-a-look
+sample: [Firmware Bug]: TSC_DEADLINE disabled due to Errata; please update microcode to version: 0xb2 (or later)
+checked: yes
+plain: The Intel CPU's microcode is older than needed, so Linux turned off one of its timer modes; microcode {rev} or
+  newer fixes it.
+matters: Worth a look: the PC works, with a slightly slower timer. The same old microcode also lacks later security
+  and stability fixes, so updating it is a good idea.
+detail: Microcode is the CPU's own small firmware. Some Intel CPUs have a known bug (an erratum) in the
+  "TSC deadline" timer that newer microcode fixes. When Linux sees an older version, it falls back to another timer
+  mode. Microcode comes from the BIOS and, on Linux, from the intel-ucode package loaded at start.
+do: Install your distribution's Intel microcode package (often intel-ucode) and make sure the boot loader loads it.
+do: Update the BIOS from the board maker's site; it also brings newer microcode.
+word: microcode = a small firmware inside the CPU that can be updated at every start.
+word: erratum = a known bug in a chip, listed by its maker.
+sources: https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/apic/apic.c - apic_validate_deadline_timer(): prints "TSC_DEADLINE disabled due to Errata; " and "please update microcode to version: 0x%x (or later)"
+sources: https://docs.kernel.org/arch/x86/microcode.html - The Linux microcode loader
+
+id: bios-vmx-disabled
+match: ^x86/cpu: VMX \((outside|inside) TXT\) disabled by BIOS
+source: kernel
+level: worth-a-look
+sample: x86/cpu: VMX (outside TXT) disabled by BIOS
+sample: x86/cpu: VMX (inside TXT) disabled by BIOS
+checked: yes
+plain: The Intel CPU's virtualization feature (VT-x) is switched off in the BIOS.
+matters: Worth a look only if you use virtual machines (VirtualBox, QEMU/KVM, GNOME Boxes, Android emulators): they
+  will not start or will be very slow. Otherwise it changes nothing.
+detail: VMX is Intel's name for hardware support for virtual machines. The BIOS decides at start whether it is
+  allowed and then locks the setting. Linux reads that setting, prints this line when it is off and hides the
+  feature, so KVM cannot use it. TXT is Intel's trusted-boot mode; "outside TXT" is the normal case.
+do: Nothing, if you do not use virtual machines.
+do: To use them, switch on "Intel Virtualization Technology" (or "VT-x") in the BIOS setup, then restart.
+word: VMX / VT-x = Intel's hardware support for virtual machines.
+word: KVM = Linux's built-in virtual machine support.
+sources: https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/cpu/feat_ctl.c - init_ia32_feat_ctl(): prints "VMX (%s TXT) disabled by BIOS" with the "x86/cpu: " prefix
+
+id: pci-bar-no-space
+match: ^[a-z0-9_-]+ ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): ([A-Za-z][A-Za-z0-9 ]* \[io  [^]]*\]: (can't assign; no space|failed to assign)|BAR [0-9]+: (no space for|failed to assign) \[io  )
+parts: pci=1
+source: kernel
+level: harmless
+sample: pci 0000:00:1c.0: bridge window [io  size 0x1000]: can't assign; no space
+sample: pci 0000:00:1c.0: bridge window [io  size 0x1000]: failed to assign
+sample: pci 0000:00:1c.4: BAR 13: no space for [io  size 0x1000]
+sample: pci 0000:00:1c.4: BAR 13: failed to assign [io  size 0x1000]
+checked: yes
+plain: At start-up Linux could not find room for an old-style "io" address range of the PCI device {pci}.
+matters: Harmless: the io address space is tiny, and modern devices hardly use it. This is almost always a spare range
+  for a slot or port with nothing plugged in, printed on many healthy PCs. If the device named does not work, its own
+  driver prints errors too.
+detail: Every PCI device gets address ranges ("BARs"); bridges and ports get "windows" to pass ranges on to devices
+  behind them. The firmware assigns them first; Linux checks and fills in what is missing. The io space has only 64 KB
+  in total, so ports that ask for an io window "just in case" often get none. Linux prints "can't assign; no space"
+  (older kernels: "BAR 13: no space for"), tries the firmware's old address and then prints "failed to assign".
+do: Nothing, if all your devices work.
+do: If a device is missing, look at SRS's PCI Bus page for it and at its driver's messages.
+device: pci {pci}
+word: BAR = Base Address Register: an address range a PCI device answers on.
+word: bridge window = the address ranges a PCI bridge or port passes on to the devices behind it.
+word: io = the old, small kind of PCI address space (mem is the modern one).
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/pci/setup-res.c - pci_assign_resource(): prints "%s %pR: can't assign; no space" and "%s %pR: failed to assign"
+sources: https://github.com/torvalds/linux/blob/v6.6/drivers/pci/setup-res.c - older kernels: "BAR %d: no space for %pR" and "BAR %d: failed to assign %pR"
+sources: https://github.com/torvalds/linux/blob/v6.12/lib/vsprintf.c - resource_string(): prints the kind as "io  " or "mem " and "size " for an unassigned range
+
+id: pci-bar-mem-no-space
+match: ^[a-z0-9_-]+ ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): ([A-Za-z][A-Za-z0-9 ]* \[mem [^]]*\]: (can't assign; no space|failed to assign)|BAR [0-9]+: (no space for|failed to assign) \[mem )
+parts: pci=1
+source: kernel
+level: worth-a-look
+sample: pci 0000:03:00.0: BAR 0 [mem size 0x800000000 64bit pref]: can't assign; no space
+sample: pci 0000:00:1c.0: bridge window [mem size 0x00200000 64bit pref]: failed to assign
+sample: pci 0000:03:00.0: BAR 0: no space for [mem size 0x800000000 64bit pref]
+sample: pci 0000:03:00.0: BAR 0: failed to assign [mem size 0x800000000 64bit pref]
+checked: yes
+plain: At start-up Linux could not find room for a memory address range of the PCI device {pci}.
+matters: Worth a look: if {pci} is a bridge window of an empty slot or port and every device works, it is harmless.
+  If it is a BAR of a real device (often a graphics card's large range), that device may not work or may run with less
+  memory access; its driver then prints errors too.
+detail: Every PCI device gets address ranges ("BARs"); bridges and ports get "windows" to pass ranges on to devices
+  behind them. When the memory address space below the limit the firmware set up is full, Linux prints "can't assign;
+  no space" (older kernels: "BAR 0: no space for"), tries the firmware's old address and then prints "failed to
+  assign". The bracket shows the size; "64bit pref" ranges can only go high in memory when the BIOS allows it.
+do: Check on SRS's PCI Bus page that the device named works and has a driver.
+do: If a graphics card or another device is affected, switch on "Above 4G Decoding" (and, if wanted, "Re-Size BAR")
+  in the BIOS setup, then restart.
+do: Update the BIOS; newer versions often give PCI devices more room.
+device: pci {pci}
+word: BAR = Base Address Register: an address range a PCI device answers on.
+word: bridge window = the address ranges a PCI bridge or port passes on to the devices behind it.
+word: Above 4G Decoding = a BIOS setting that lets PCI devices use addresses above 4 GB.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/pci/setup-res.c - pci_assign_resource(): prints "%s %pR: can't assign; no space" and "%s %pR: failed to assign"
+sources: https://github.com/torvalds/linux/blob/v6.6/drivers/pci/setup-res.c - older kernels: "BAR %d: no space for %pR" and "BAR %d: failed to assign %pR"
+sources: https://github.com/torvalds/linux/blob/v6.12/lib/vsprintf.c - resource_string(): prints the kind as "io  " or "mem " and "size " for an unassigned range
+
+id: pci-power-inaccessible
+match: ^[a-z0-9_-]+ ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): Unable to change power state from ([A-Za-z0-9]+) to ([A-Za-z0-9]+), device inaccessible
+parts: pci=1, from=2, to=3
+source: kernel
+level: fix-soon
+sample: pci 0000:04:00.0: Unable to change power state from D3cold to D0, device inaccessible
+sample: xhci_hcd 0000:0b:00.3: Unable to change power state from D3hot to D0, device inaccessible
+checked: yes
+plain: The PCI device {pci} did not answer when Linux tried to wake it ({from} to {to}); it has dropped off the bus.
+matters: Fix soon: the device (and what it does: USB ports, a drive, network, the graphics card) stops working until
+  a restart. It often happens on waking from sleep or after the device was powered down to save energy.
+detail: PCI devices have power states: D0 is fully on, D3hot is off but still answering, D3cold is completely
+  without power. To use a device again Linux brings it back to D0. When the device's registers read back as all
+  ones, it is not reachable at all, and Linux marks it D3cold. Common causes: power saving that the board or device
+  does not handle well, firmware bugs, a loose card or cable, and less often a failing device.
+do: Restart the PC; note whether it happens after sleep, after idle or at random.
+do: Update the BIOS and the kernel; many wake-up problems are fixed there.
+do: Reseat the card or drive if it is a plug-in card (with the PC off and unplugged).
+do: If it happens after idle, power saving for that device can be switched off with a kernel option such as
+  pcie_port_pm=off (it changes power use; ask before you change boot options).
+device: pci {pci}
+word: D0 / D3hot / D3cold = PCI power states: on / off but reachable / fully without power.
+word: PCI device = a card or chip on the PCI Express bus: graphics, NVMe, USB, network.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pci.c - pci_set_low_power_state() (and pci_power_up() for D0): print "Unable to change power state from %s to %s, device inaccessible"
+sources: https://docs.kernel.org/power/pci.html - PCI device power management
+
+id: pci-power-refused
+match: ^[a-z0-9_-]+ ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): Refused to change power state from ([A-Za-z0-9]+) to ([A-Za-z0-9]+)
+parts: pci=1, from=2, to=3
+source: kernel
+level: worth-a-look
+sample: nvme 0000:01:00.0: Refused to change power state from D3hot to D0
+checked: yes
+plain: The PCI device {pci} answered but stayed in power state {from} when Linux asked for {to}.
+matters: Worth a look: if the device keeps working, it caught up a moment later. If it stops working after this line
+  (often on waking from sleep), the device or the board's power handling has a problem.
+detail: Linux writes the new power state into the device and reads it back. "Refused" means the device is
+  reachable but still reports its old state. Linux carries on; the device's driver may then fail to use it.
+do: Check whether the device named still works (SRS's PCI Bus page shows it and its driver).
+do: Update the BIOS, the device's firmware (for an NVMe drive or a card) and the kernel.
+do: If it comes with errors from the device's driver after sleep, note it and look for the same report from others
+  with this device.
+device: pci {pci}
+word: D0 / D3hot / D3cold = PCI power states: on / off but reachable / fully without power.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pci.c - pci_set_low_power_state() (and pci_set_full_power_state() for D0): print "Refused to change power state from %s to %s"
+
+id: pci-bandwidth-limited
+match: ^[a-z0-9_-]+ ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): [0-9]+\.[0-9]{3} Gb/s available PCIe bandwidth, limited by ([0-9.]+ GT/s PCIe x[0-9]+) link at ([^ ]+) \(capable of [0-9.]+ Gb/s with ([0-9.]+ GT/s PCIe x[0-9]+) link\)
+parts: pci=1, now=2, at=3, max=4
+source: kernel
+level: worth-a-look
+sample: pci 0000:03:00.0: 31.504 Gb/s available PCIe bandwidth, limited by 8.0 GT/s PCIe x4 link at 0000:00:1c.4 (capable of 63.012 Gb/s with 16.0 GT/s PCIe x4 link)
+sample: pci 0000:0a:00.0: 2.000 Gb/s available PCIe bandwidth, limited by 2.5 GT/s PCIe x1 link at 0000:00:1c.0 (capable of 7.876 Gb/s with 8.0 GT/s PCIe x1 link)
+checked: yes
+plain: The PCI device {pci} can do more ({max}) than the link it sits on gives it ({now}, limited at {at}).
+matters: Often fine: many slots are wired slower or narrower than the card (chipset slots, a PCIe 4.0 card in a 3.0
+  slot), and some devices start in a slow mode to save power. Worth a look if the device is slower than it should be,
+  or if a graphics card or fast SSD shows far fewer lanes (x1, x4) than its slot has: it may be in the wrong slot, not
+  seated well, or on a riser cable.
+detail: PCIe links have a speed (2.5 to 64 GT/s per lane, by generation) and a width (x1 to x16 lanes). At start Linux
+  compares what the device can do with what the slowest link on the way to the CPU gives it, and prints this line
+  only when the device is held back. "at" names the PCI address of the link that limits it.
+do: Look up in the board's manual how many lanes and which PCIe generation the slot has.
+do: If it is slower than the slot should give, turn the PC off, unplug it and reseat the card; avoid riser cables
+  for a test.
+do: Check the BIOS setting for the slot's PCIe speed (Auto is normal).
+device: pci {pci}
+word: GT/s = billion transfers per second: the speed of one PCIe lane (8.0 = PCIe 3.0, 16.0 = PCIe 4.0, 32.0 = PCIe 5.0).
+word: x4, x16 = the number of lanes of a PCIe link; more lanes, more bandwidth.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pci.c - __pcie_print_link_status(): prints "%u.%03u Gb/s available PCIe bandwidth, limited by %s x%d link at %s (capable of %u.%03u Gb/s with %s x%d link)"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/pci/probe.c - pcie_report_downtraining(): prints it at start-up only when the device is held back
+
+id: aer-correctable
+match: ^[a-z0-9_-]+ ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): (AER: (Multiple )?Correct(ed|able) [Ee]rror (received: |messages? received(, first one)? from )|(AER: )?PCIe Bus Error: severity=Correct(ed|able)(,|$| \())
+parts: pci=1
+source: kernel
+level: worth-a-look
+sample: pcieport 0000:00:01.2: AER: Correctable error message received from 0000:02:00.0
+sample: pcieport 0000:00:01.2: AER: Multiple Correctable error message received from 0000:02:00.0
+sample: pcieport 0000:00:1c.5: AER: Corrected error received: 0000:00:1c.5
+sample: pcieport 0000:00:01.2: AER: Correctable Error message received from 0000:02:00.0
+sample: pcieport 0000:00:01.2: AER: Multiple Correctable Error messages received, first one from 0000:02:00.0
+sample: pcieport 0000:00:1c.5: PCIe Bus Error: severity=Corrected, type=Physical Layer, (Receiver ID)
+sample: nvme 0000:02:00.0: PCIe Bus Error: severity=Correctable, type=Data Link Layer, (Transmitter ID)
+sample: pcieport 0000:00:01.2: PCIe Bus Error: severity=Correctable
+sample: pcieport 0000:00:01.2: AER: PCIe Bus Error: severity=Correctable, type=Inaccessible, (Unregistered Agent ID)
+sample: pcieport 0000:00:01.2: AER: PCIe Bus Error: severity=Correctable (Inaccessible)
+checked: yes
+plain: A PCI Express link had a small transfer error that the hardware fixed by itself ({pci} reported it).
+matters: Worth a look if it repeats: one now and then is normal and no data was lost. Many per minute mean a weak
+  link: the log fills up, the device can get slower, and a link that bad can later drop the device. Common causes are
+  the slot or riser cable, power saving on the link (ASPM), the BIOS, and a device that does not get on with the board.
+detail: PCIe checks every transfer; a bad one is sent again automatically. AER (Advanced Error Reporting) tells the
+  operating system about it. The "received from" line comes from the port (usually a "pcieport") and names the device
+  that saw the error; the "PCIe Bus Error" line then gives the type: Physical Layer (signal problems, such as RxErr)
+  or Data Link Layer (BadTLP, BadDLLP, Timeout). The lines after it list the exact error bits.
+do: If it happens a few times a day, nothing needs doing.
+do: If it floods, note which device it is (SRS's PCI Bus page) and reseat that card or SSD with the PC off; avoid riser
+  cables for a test.
+do: Update the BIOS; look for a PCIe speed setting for that slot (one generation lower often stops it).
+do: Turning off PCIe link power saving with the kernel option pcie_aspm=off often stops it (it changes power use;
+  ask before you change boot options). Hiding the messages with pci=noaer hides real errors too.
+device: pci {pci}
+word: AER = Advanced Error Reporting: PCIe devices report link errors to the operating system.
+word: correctable = fixed by the hardware itself (sent again); no data lost.
+word: ASPM = Active State Power Management: PCIe links save power when idle.
+word: pcieport = the Linux driver for the PCIe ports (where a device's link starts).
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pcie/aer.c - aer_print_port_info() and aer_print_error(): print "%s%s error message received from %04x:%02x:%02x.%d" and "PCIe Bus Error: severity=%s, type=%s, (%s)" with "Correctable"
+sources: https://github.com/torvalds/linux/blob/v6.6/drivers/pci/pcie/aer.c - older kernels: "%s%s error received: %04x:%02x:%02x.%d" with "Corrected"
+sources: https://github.com/torvalds/linux/blob/v7.3/drivers/pci/pcie/aer.c - newer kernels: "%s%s Error message%s from %04x:%02x:%02x.%d%s" and "%s Bus Error: severity=%s"
+sources: https://docs.kernel.org/PCI/pcieaer-howto.html - The PCI Express Advanced Error Reporting Driver Guide
+
+id: aer-uncorrectable
+match: ^[a-z0-9_-]+ ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): (AER: (Multiple )?Uncorrect(ed|able) \((Non-Fatal|Fatal)\) [Ee]rror (received: |messages? received(, first one)? from )|(AER: )?PCIe Bus Error: severity=Uncorrect(ed|able) \((Non-Fatal|Fatal)\))
+parts: pci=1
+source: kernel
+level: fix-soon
+sample: pcieport 0000:00:01.1: AER: Uncorrectable (Non-Fatal) error message received from 0000:01:00.0
+sample: pcieport 0000:00:01.1: AER: Multiple Uncorrectable (Fatal) error message received from 0000:01:00.0
+sample: pcieport 0000:00:01.1: AER: Uncorrected (Fatal) error received: 0000:01:00.0
+sample: pcieport 0000:00:01.1: AER: Uncorrectable (Non-Fatal) Error message received from 0000:01:00.0
+sample: pcieport 0000:00:01.1: AER: Multiple Uncorrectable (Non-Fatal) Error messages received, first one from 0000:01:00.0
+sample: nvme 0000:01:00.0: PCIe Bus Error: severity=Uncorrectable (Non-Fatal), type=Transaction Layer, (Requester ID)
+sample: pcieport 0000:00:01.1: PCIe Bus Error: severity=Uncorrected (Fatal), type=Transaction Layer, (Receiver ID)
+sample: pcieport 0000:00:01.1: AER: PCIe Bus Error: severity=Uncorrectable (Fatal), type=Inaccessible, (Unregistered Agent ID)
+checked: yes
+plain: A PCI Express transfer failed and the hardware could not fix it ({pci} reported it); Linux tries to recover the
+  device.
+matters: Fix soon: the request that failed is lost, and the device's driver has to recover it. "Non-Fatal" means the
+  link still works; "Fatal" means the link had to be reset, and the device (a drive, network, graphics card) may stop
+  working until a restart. Repeated errors point to a slot, riser, power-saving, firmware or device problem.
+detail: AER (Advanced Error Reporting) reports PCIe errors to the operating system. Uncorrectable errors cannot be
+  fixed by sending again. Linux tells the device's driver, which may reset the device, and then prints whether the
+  recovery worked ("device recovery successful" or "failed"). The lines after this one list the exact error bits,
+  for example CmpltTO (a reply never came), UnsupReq (an unsupported request) or MalfTLP (a broken packet).
+do: Note which device it is (SRS's PCI Bus page) and whether it still works.
+do: Back up your data if the device is a drive.
+do: With the PC off and unplugged, reseat that card or SSD; avoid riser cables for a test.
+do: Update the BIOS and the device's firmware; check for a PCIe speed setting for that slot (one generation lower can
+  help).
+do: If it keeps happening with the same device in another slot, the device itself may be failing.
+device: pci {pci}
+word: AER = Advanced Error Reporting: PCIe devices report link errors to the operating system.
+word: uncorrectable = the hardware could not fix the error by itself; Non-Fatal keeps the link, Fatal needs a reset.
+word: pcieport = the Linux driver for the PCIe ports (where a device's link starts).
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pcie/aer.c - aer_print_port_info() and aer_print_error(): print "%s%s error message received from %04x:%02x:%02x.%d" and "PCIe Bus Error: severity=%s, type=%s, (%s)" with "Uncorrectable (Non-Fatal)" or "Uncorrectable (Fatal)"
+sources: https://github.com/torvalds/linux/blob/v6.6/drivers/pci/pcie/aer.c - older kernels: "%s%s error received: %04x:%02x:%02x.%d" with "Uncorrected (Non-Fatal)"
+sources: https://github.com/torvalds/linux/blob/v7.3/drivers/pci/pcie/aer.c - newer kernels: "%s%s Error message%s from %04x:%02x:%02x.%d%s" and "%s Bus Error: severity=%s"
+sources: https://docs.kernel.org/PCI/pcieaer-howto.html - The PCI Express Advanced Error Reporting Driver Guide
+
+id: aer-error-detail
+match: ^[a-z0-9_-]+ ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): {3,}(device \[[0-9a-f]{4}:[0-9a-f]{4}\] error status/mask=[0-9a-f]{8}/[0-9a-f]{8}|\[ ?[0-9]{1,2}\] [A-Za-z]+)
+parts: pci=1
+source: kernel
+level: worth-a-look
+sample: pcieport 0000:00:1c.5:   device [8086:a33c] error status/mask=00000001/00002000
+sample: pcieport 0000:00:1c.5:    [ 0] RxErr                  (First)
+sample: nvme 0000:02:00.0:    [ 7] BadDLLP
+sample: nvme 0000:01:00.0:    [14] CmpltTO                (First)
+sample: pcieport 0000:00:01.2:   [ 0] RxErr             | Receiver ID | Physical Layer
+checked: yes
+plain: Details of a PCI Express error reported by {pci}: which device it was and which kind of error.
+matters: Worth a look together with the "PCIe Bus Error" line just before it: that line says whether the error was
+  corrected (usually fine unless it floods) or uncorrectable (fix soon). These lines add the details.
+detail: "device [vvvv:dddd]" is the maker and model number of the device, and "status/mask" are its error registers
+  in hex. Each line with a number in brackets is one error bit: RxErr (the receiver saw a bad signal), BadTLP and
+  BadDLLP (a damaged packet), Rollover and Timeout (packets had to be sent again), CmpltTO (a reply never came),
+  UnsupReq (a request the device does not support), MalfTLP (a malformed packet), ECRC (a checksum error), ACSViol
+  (a blocked access). "(First)" marks the error that came first. Newer kernels also print who saw it and on which
+  layer.
+do: Read the "PCIe Bus Error" line before it to know how serious it is; SRS explains that line too.
+do: Note the device numbers: SRS's PCI Bus page shows which card or chip that is.
+device: pci {pci}
+word: AER = Advanced Error Reporting: PCIe devices report link errors to the operating system.
+word: TLP / DLLP = the two kinds of PCIe packets: data and link control.
+word: RxErr = receiver error: the signal on the link was bad, often a slot, riser or power-saving issue.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pcie/aer.c - aer_print_error(): prints "  device [%04x:%04x] error status/mask=%08x/%08x"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pcie/aer.c - __aer_print_error(): prints "   [%2d] %-22s%s" with names such as "RxErr", "BadTLP", "BadDLLP", "CmpltTO", "UnsupReq"
+sources: https://github.com/torvalds/linux/blob/v7.3/drivers/pci/pcie/aer.c - newer kernels: "  [%2d] %-17s | %-11s | %-17s%s"
+
+id: aer-recovery-failed
+match: ^[a-z0-9_-]+ ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): AER: (device recovery failed|can't recover \((no error_detected callback|state transition [0-9]+ -> [0-9]+ invalid)\))
+parts: pci=1
+source: kernel
+level: fix-soon
+sample: pcieport 0000:00:01.1: AER: device recovery failed
+sample: snd_hda_intel 0000:03:00.1: AER: can't recover (no error_detected callback)
+sample: nvme 0000:01:00.0: AER: can't recover (state transition 3 -> 1 invalid)
+checked: yes
+plain: After an uncorrectable PCI Express error, Linux could not bring {pci} (or the devices behind it) back to work.
+matters: Fix soon: the device stays unusable until a restart, and anything you were doing with it (a file on that
+  drive, a game on that graphics card) may have failed. "no error_detected callback" means the device's driver does
+  not support this recovery.
+detail: When AER reports an uncorrectable error, Linux asks every driver on that link whether it can recover. If one
+  cannot ("can't recover"), or the reset of the link does not help, Linux prints "device recovery failed" for the port
+  and leaves the device(s) disconnected. The cause is the error before it, not the recovery.
+do: Save your work and restart the PC.
+do: Look at the "Uncorrectable" error lines before it: they name the device and the kind of error.
+do: Back up your data if a drive is involved; then follow the steps for the uncorrectable error (reseat, firmware,
+  BIOS).
+device: pci {pci}
+word: AER = Advanced Error Reporting: PCIe devices report link errors to the operating system.
+word: callback = a function a driver offers so Linux can ask it to take part in a recovery.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pcie/err.c - pcie_do_recovery() and report_error_detected(): print "device recovery failed" and "can't recover (no error_detected callback)" after "AER: "
+
+id: iommu-amd-io-page-fault
+match: ^([a-z0-9_-]+ ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): )?AMD-Vi: Event logged \[IO_PAGE_FAULT (device=([0-9a-f:.]+) )?domain=0x[0-9a-f]+ address=0x[0-9a-f]+ flags=0x[0-9a-f]+\]
+parts: pci=2, other=4
+source: kernel
+level: worth-a-look
+sample: amdgpu 0000:03:00.0: AMD-Vi: Event logged [IO_PAGE_FAULT domain=0x000c address=0x7fd7a000 flags=0x0020]
+sample: AMD-Vi: Event logged [IO_PAGE_FAULT device=0000:05:00.0 domain=0x0000 address=0xfffdf800 flags=0x0000]
+checked: yes
+plain: A device tried to read or write memory it was not allowed to, and the AMD IOMMU blocked it.
+matters: Worth a look: a few at start-up (before the device's driver is ready) are common and harmless. Many of
+  them, or ones when something stops working (a frozen screen, a network or drive dropping), point to a driver or
+  firmware bug, or a device that misbehaves.
+detail: The IOMMU sits between devices and memory and only lets each device reach the memory its driver gave it
+  ("domain"). An IO page fault means a device used an address outside that ("address"), so the access was blocked.
+  "flags" says whether it was a read or a write. On older kernels, or when the device has no driver, the device's
+  PCI address is inside the brackets (device=...).
+do: Note which device it is (SRS's PCI Bus page) and whether it still works.
+do: Update the kernel and the BIOS; many such faults are fixed by driver or firmware updates.
+do: If a device stops working with many of these, try the kernel option iommu=pt (it changes how the IOMMU protects
+  memory; ask before you change boot options).
+device: pci {pci}
+word: IOMMU = the memory guard for devices: it controls which memory each device may read and write.
+word: AMD-Vi = AMD's IOMMU.
+word: DMA = devices reading and writing memory directly, without the CPU.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/iommu/amd/iommu.c - amd_iommu_report_page_fault(): prints "Event logged [IO_PAGE_FAULT domain=0x%04x address=0x%llx flags=0x%04x]" and "Event logged [IO_PAGE_FAULT device=%04x:%02x:%02x.%x domain=0x%04x address=0x%llx flags=0x%04x]"
+sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/arch/x86/iommu.rst - x86 IOMMU support: how faults are reported
+
+id: iommu-amd-completion-wait
+match: ^AMD-Vi: (IOMMU [0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]: )?Completion-Wait loop timed out
+source: kernel
+level: fix-soon
+sample: AMD-Vi: Completion-Wait loop timed out
+sample: AMD-Vi: IOMMU 0000:00:00.2: Completion-Wait loop timed out
+checked: yes
+plain: The AMD IOMMU stopped answering Linux's commands in time.
+matters: Fix soon: while the IOMMU does not answer, devices behind it can freeze, and the PC can hang or need a
+  restart. It is often a firmware (BIOS) or kernel problem, sometimes triggered by heavy load on a device.
+detail: Linux sends commands (such as "forget old address translations") to the IOMMU and waits for it to confirm
+  each batch. When the confirmation does not come within the time limit, Linux prints this line (as an alert) and
+  carries on. Newer kernels name the IOMMU's PCI address.
+do: Save your work; restart if devices stop responding.
+do: Update the BIOS and the kernel.
+do: If it repeats, try the kernel option iommu=pt, or turn the IOMMU off in the BIOS for a test (it changes how
+  devices are protected and breaks device pass-through to virtual machines; ask before you change boot options).
+word: IOMMU = the memory guard for devices: it controls which memory each device may read and write.
+word: AMD-Vi = AMD's IOMMU.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/iommu/amd/iommu.c - wait_on_sem(): prints "Completion-Wait loop timed out" (pr_alert)
+sources: https://github.com/torvalds/linux/blob/v7.0/drivers/iommu/amd/iommu.c - newer kernels: "IOMMU %04x:%02x:%02x.%01x: Completion-Wait loop timed out"
+
+id: iommu-dmar-fault
+match: ^DMAR: \[(DMA Read|DMA Write) (NO_PASID|PASID 0x[0-9a-f]+)\] Request device \[([0-9a-f]{4}:)?([0-9a-f]{2}:[0-9a-f]{2}\.[0-7])\] fault addr 0x[0-9a-f]+ \[fault reason 0x[0-9a-f]{2}\] (.*)
+parts: kind=1, dev=4, reason=5
+source: kernel
+level: worth-a-look
+sample: DMAR: [DMA Read NO_PASID] Request device [00:02.0] fault addr 0xfb400000 [fault reason 0x06] PTE Read access is not set
+sample: DMAR: [DMA Write PASID 0x2] Request device [00:14.3] fault addr 0x8a000 [fault reason 0x05] PTE Write access is not set
+sample: DMAR: [DMA Read NO_PASID] Request device [0000:3a:00.0] fault addr 0xfffff000 [fault reason 0x02] Present bit in context entry is clear
+checked: yes
+plain: A device ({dev}) tried a memory access ({kind}) that the Intel IOMMU blocked: {reason}.
+matters: Worth a look: a few at start-up, or from a device you do not use, are often harmless. Many of them, or ones
+  when a device stops working (graphics, Wi-Fi, a drive), point to a driver or firmware bug, or a misbehaving device.
+detail: Intel's IOMMU (VT-d, shown as DMAR) checks every memory access of a device against the table its driver set
+  up. When an access is not allowed, it logs a fault: "DRHD: handling fault status reg" comes first, then this line
+  with the device's PCI address, the memory address and the reason ("PTE Read access is not set" = no read right
+  for that address). The device's access is blocked; the device may then fail.
+do: Note which device it is (SRS's PCI Bus page) and whether it still works.
+do: Update the kernel and the BIOS.
+do: If a device stops working with many of these, try the kernel option iommu=pt (it changes how the IOMMU protects
+  memory; ask before you change boot options).
+device: pci 0000:{dev}
+word: IOMMU = the memory guard for devices: it controls which memory each device may read and write.
+word: DMAR / VT-d = Intel's IOMMU (DMA remapping).
+word: PASID = an ID for a program's address space when a device works for several programs.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/iommu/intel/dmar.c - dmar_fault_do_one(): prints "[%s NO_PASID] Request device [%02x:%02x.%d] fault addr 0x%llx [fault reason 0x%02x] %s" after "DMAR: "
+sources: https://github.com/torvalds/linux/blob/v7.2/drivers/iommu/intel/dmar.c - newer kernels: "Request device [%04x:%02x:%02x.%d] fault addr"
