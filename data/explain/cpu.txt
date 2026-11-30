@@ -1,0 +1,695 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# data/explain/cpu.txt - SRS's explanations of processor, memory, temperature, machine-check and kernel-core log lines ("Problems and errors", SRS 3.1). Format: explain.h.
+# Each entry's message text was checked against the source named in its sources (Linux tag v6.12, systemd tag v257,
+# unless the entry names another tag).
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+
+id: mce-events-logged
+match: ^mce: \[Hardware Error\]: Machine check events logged$
+source: kernel
+level: worth-a-look
+sample: mce: [Hardware Error]: Machine check events logged
+checked: yes
+plain: The processor reported one or more hardware errors that it found (and usually fixed) by itself.
+matters: Worth a look: once in a long while it can be a one-off; again and again, something in the CPU, the memory or
+  their settings is not fully stable. On a tuned PC, an overclock or undervolt that is a little too far is one common
+  cause.
+detail: Modern processors check their own caches, buses and memory traffic. When a check finds an error, it is stored
+  in a "machine check bank" and Linux collects it. This line only says that new records were stored; the lines with
+  "[Hardware Error]" just before or after it say which part of the CPU it was and whether it was corrected. A
+  corrected error did no harm by itself, but many of them are a warning sign.
+do: Look for the "[Hardware Error]" lines around it; they say which bank and whether the error was corrected.
+do: Note when it happens (under load, at idle, after waking from sleep) and how often.
+do: If you changed CPU or memory settings (Curve Optimizer, PBO, EXPO / XMP, voltages, base clock), go back to the
+  defaults for a while and see if the errors stop.
+do: Install rasdaemon to keep and decode these records (ras-mc-ctl --errors shows them, read only).
+do: Update the BIOS; newer firmware often fixes stability problems.
+word: machine check = the processor's own hardware error reporting.
+word: bank = one of the processor's error-report slots; each covers one part (a cache, the memory controller, ...).
+word: corrected error = an error the hardware found and fixed by itself, with no data lost.
+sources: https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/cpu/mce/core.c - mce_notify_irq(): prints "Machine check events logged" (KERN_INFO, at most 2 a minute)
+sources: https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/cpu/mce/internal.h - the "mce: " prefix
+sources: https://github.com/torvalds/linux/blob/v6.12/include/linux/printk.h - the "[Hardware Error]: " prefix (HW_ERR)
+sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/RAS/main.rst - kernel docs: "Correctable Error (CE)" and "Uncorrected Error (UE)"
+
+id: mce-record
+match: ^mce: \[Hardware Error\]: (CPU ([0-9]+): Machine Check: [0-9a-f]+ Bank ([0-9]+): [0-9a-f]+|RIP |TSC [0-9a-f]+|PROCESSOR [0-9]+:[0-9a-f]+ TIME|Run the above through 'mcelog --ascii')
+source: kernel
+level: worth-a-look
+sample: mce: [Hardware Error]: CPU 3: Machine Check: 0 Bank 5: bea0000000000108
+sample: mce: [Hardware Error]: RIP 10:<ffffffff81234567> {intel_idle+0x7a/0xb0}
+sample: mce: [Hardware Error]: TSC 1a2b3c4d5e6f ADDR 3fe4a1c0 MISC 86000000000
+sample: mce: [Hardware Error]: PROCESSOR 0:a60f12 TIME 1764500000 SOCKET 0 APIC 6 microcode a601209
+sample: mce: [Hardware Error]: Run the above through 'mcelog --ascii'
+checked: yes
+plain: A raw hardware-error record from the processor, printed as numbers because no decoder explained it.
+matters: Worth a look: the CPU found an error in itself or in the memory traffic. One record now and then can be a
+  one-off; many records, or crashes at the same time, point to a stability problem. An overclock or undervolt (CPU or
+  memory) that is a little too far is one common cause on a tuned PC.
+detail: The first line names the CPU number, the bank (which part of the processor) and the raw status value. The
+  RIP, TSC, ADDR and PROCESSOR lines that follow give where the CPU was, the time, the memory address (if known)
+  and the processor model. On Intel PCs the kernel asks you to decode the record with mcelog; on AMD PCs the
+  edac_mce_amd module normally decodes it into readable "[Hardware Error]" lines instead.
+do: Note the bank number and how often it happens; the same bank again and again matters more than a single record.
+do: If you changed CPU or memory settings (Curve Optimizer, PBO, EXPO / XMP, voltages), try the defaults for a while.
+do: Decode the record: rasdaemon (AMD and Intel) or mcelog --ascii (Intel) read it for you.
+do: Update the BIOS; newer firmware and CPU microcode fix some of these.
+word: machine check = the processor's own hardware error reporting.
+word: bank = one of the processor's error-report slots; each covers one part (a cache, the memory controller, ...).
+word: RIP = the address of the code the CPU was running.
+sources: https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/cpu/mce/core.c - __print_mce() and print_mce(): print "CPU %d: Machine Check%s: %Lx Bank %d: %016Lx", "PROCESSOR %u:%x TIME %llu SOCKET %u APIC %x microcode %x" and "Run the above through 'mcelog --ascii'"
+sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/RAS/error-decoding.rst - kernel docs: "Error decoding on AMD systems should be done using the rasdaemon tool"
+
+id: mce-uncorrected
+match: ^(mce: )?\[Hardware Error\]: (System Fatal error\.|Uncorrected, software (restartable|containable) error\.|CPU [0-9]+: Machine Check Exception: |Machine check: )
+source: kernel
+level: serious
+sample: [Hardware Error]: Uncorrected, software restartable error.
+sample: [Hardware Error]: Uncorrected, software containable error.
+sample: [Hardware Error]: System Fatal error.
+sample: mce: [Hardware Error]: CPU 7: Machine Check Exception: 5 Bank 1: bc800800060c0859
+sample: mce: [Hardware Error]: Machine check: Processor context corrupt
+checked: yes
+plain: The processor found a hardware error it could not correct.
+matters: Serious: data in use at that moment may be wrong. A "System Fatal" error or a "Machine check:" line usually
+  ends in a kernel panic (the PC stops or restarts); an uncorrected but restartable error may cost only one program.
+  Possible causes are unstable CPU or memory settings (overclock, undervolt, EXPO / XMP), overheating, a power
+  problem, or a failing CPU, memory module or board. On a tuned PC, settings are the first thing to test.
+detail: "Uncorrected" means the hardware detected an error and could not repair it. "Software restartable" means the
+  kernel may be able to stop only the affected program; "software containable" means the error was kept away from
+  other data; "System Fatal" (PCC, processor context corrupt) means the CPU's own state is no longer trustworthy and
+  Linux has to stop. "Machine Check Exception" and "Machine check:" are printed on the way to such a stop.
+do: Save your work and restart; read the lines around this one in the previous boot's log (journalctl -b -1 -k).
+do: Go back to default CPU and memory settings in the BIOS (no PBO / Curve Optimizer, no EXPO / XMP) and see if it
+  returns.
+do: Check temperatures and cooling, and test the memory (MemTest86+ from a USB stick).
+do: Update the BIOS. If it keeps happening at default settings, the CPU, memory or board may be faulty; ask the maker
+  or the shop.
+word: uncorrected error = an error the hardware found but could not fix.
+word: PCC = processor context corrupt: the CPU itself can no longer continue safely.
+word: kernel panic = Linux stops completely because it can no longer run safely.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/edac/mce_amd.c - decode_error_status(): returns "System Fatal error.", "Uncorrected, software restartable error." and "Uncorrected, software containable error."
+sources: https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/cpu/mce/core.c - __print_mce() and mce_panic(): print "CPU %d: Machine Check%s: %Lx Bank %d: %016Lx" (with " Exception") and "Machine check: %s"
+sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/RAS/main.rst - kernel docs: "Uncorrected Error (UE)" and "Fatal Error"
+
+id: mce-amd-corrected
+match: ^\[Hardware Error\]: (Corrected|Deferred) error, no action required\.$
+parts: kind=1
+source: kernel
+level: worth-a-look
+sample: [Hardware Error]: Corrected error, no action required.
+sample: [Hardware Error]: Deferred error, no action required.
+checked: yes
+plain: The AMD processor found a hardware error ({kind}) and dealt with it without stopping the system.
+matters: Worth a look: a corrected error did no harm by itself. A deferred error means some data was found bad and
+  marked, so it is not used silently; a program that later uses it may be stopped. A single one now and then is
+  usually nothing. Many of them, the same bank again and again, or errors together with crashes point to a
+  stability problem. On a tuned PC, a Curve Optimizer undervolt, PBO or a
+  memory overclock (EXPO, tighter timings) that is a little too far is one common cause.
+detail: This is the first line of an AMD machine-check report decoded by the edac_mce_amd module. "Corrected" means
+  the hardware fixed it. "Deferred" means the hardware found bad data but did not use it yet (it is marked so it is
+  not used silently). The lines that follow say which CPU and which unit (bank) it was, for example a cache, the
+  load-store unit or the memory controller (Unified Memory Controller = the RAM).
+do: Read the next "[Hardware Error]" lines: the CPU number and the unit name tell you where it happened.
+do: Note how often it happens and under which load.
+do: If you changed CPU or memory settings, go back to the defaults (or a milder Curve Optimizer / memory setting) and
+  see if the errors stop.
+do: Install rasdaemon to keep a count over time (ras-mc-ctl --errors, read only).
+do: If errors in the Unified Memory Controller repeat, test the memory (MemTest86+ from a USB stick).
+word: corrected error = an error the hardware found and fixed by itself.
+word: deferred error = bad data found and marked, to be dealt with when something uses it.
+word: Curve Optimizer = AMD's per-core undervolt setting in the BIOS.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/edac/mce_amd.c - decode_error_status() / amd_decode_mce(): prints "Corrected error, no action required." or "Deferred error, no action required." (KERN_EMERG)
+sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/RAS/error-decoding.rst - kernel docs: "Error decoding on AMD systems should be done using the rasdaemon tool"
+
+id: mce-amd-detail
+match: ^\[Hardware Error\]: (CPU:([0-9]+) \([0-9a-f]+:[0-9a-f]+:[0-9a-f]+\) MC([0-9]+)_STATUS\[|Error Addr: 0x|PPIN: 0x|IPID: 0x|TSC: [0-9]+|.+ Ext\. Error Code: [0-9]+|cache level: |internal: |MC[0-6] Error|Bank [0-9]+ is reserved\.)
+source: kernel
+level: worth-a-look
+sample: [Hardware Error]: CPU:3 (19:61:2) MC5_STATUS[-|CE|MiscV|AddrV|-|-|SyndV|-|-|-]: 0x9c2040000000011b
+sample: [Hardware Error]: Error Addr: 0x00000000356c41c0
+sample: [Hardware Error]: PPIN: 0x02b8b0c1a2d3e4f5
+sample: [Hardware Error]: IPID: 0x000500b000000000, Syndrome: 0x000000000000005a
+sample: [Hardware Error]: TSC: 123456789012
+sample: [Hardware Error]: Execution Unit Ext. Error Code: 0
+sample: [Hardware Error]: cache level: L3/GEN, tx: GEN, mem-tx: RD
+sample: [Hardware Error]: internal: HWA
+sample: [Hardware Error]: MC4 Error (node 0): DRAM ECC error detected on the NB.
+sample: [Hardware Error]: Bank 12 is reserved.
+checked: yes
+plain: One detail line of an AMD processor hardware-error report: where in the CPU it happened.
+matters: Worth a look together with the first line of the report ("Corrected error" or "Uncorrected ..."): that line
+  says how bad it was. These lines say where; they matter when the same CPU or unit shows up again and again.
+detail: The CPU:n (family:model:stepping) MCn_STATUS line names the CPU number, the bank and the status flags: CE =
+  corrected, UE = uncorrected, Over = more errors happened than could be stored, AddrV = an address is known, PCC =
+  the CPU state is corrupt. The "Ext. Error Code" line names the unit (for example Load Store Unit, L2 Cache,
+  Execution Unit, Unified Memory Controller = the RAM side), and "Error Addr" the memory address, when known. Errors
+  pinned to one CPU number can mean that core's settings (for example its Curve Optimizer value) are too tight.
+do: Write down the CPU number and the unit name; compare them across several reports.
+do: If one core keeps showing up, give that core a milder Curve Optimizer value (or go back to defaults) and test
+  again.
+do: If it is the Unified Memory Controller, test the memory (MemTest86+) and try the memory at default speed.
+do: Install rasdaemon to keep and decode these records (ras-mc-ctl --errors, read only).
+word: bank = one of the processor's error-report slots; each covers one unit.
+word: CE / UE = corrected error / uncorrected error.
+word: Unified Memory Controller = the part of an AMD CPU that talks to the RAM.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/edac/mce_amd.c - amd_decode_mce() and decode_smca_error(): print "CPU:%d (%x:%x:%x) MC%d_STATUS[%s|%s|%s|%s|%s", "Error Addr: 0x%016llx", "%s Ext. Error Code: %d" and "Bank %d is reserved."
+sources: https://github.com/torvalds/linux/blob/v6.12/include/linux/printk.h - the "[Hardware Error]: " prefix (HW_ERR)
+
+id: edac-corrected-memory-error
+match: ^EDAC MC([0-9]+): ([0-9]+) CE .*page:0x[0-9a-f]+ offset:0x[0-9a-f]+ grain:[0-9]+ syndrome:0x
+parts: mc=1, count=2
+source: kernel
+level: worth-a-look
+sample: EDAC MC0: 1 CE on mc#0csrow#2channel#1 (csrow:2 channel:1 page:0x1a2b3 offset:0x340 grain:64 syndrome:0x5a)
+sample: EDAC MC0: 3 CE Cannot decode normalized address on unknown memory (page:0x0 offset:0x0 grain:64 syndrome:0x0)
+checked: yes
+plain: The ECC memory found and fixed {count} memory error(s), reported by memory controller {mc}.
+matters: Worth a look: ECC fixed it, so no data was harmed. A few now and then can happen; a steady stream, or many
+  on the same memory module, means a module, its slot or the memory settings are not fully reliable. A memory
+  overclock (EXPO / XMP, tighter timings, higher voltage) is one possible cause.
+detail: Only PCs with ECC memory print this. The memory stores extra check bits; when a read does not match them, the
+  controller repairs the data and EDAC counts it. The text after "CE" names the memory module (a label like
+  DIMM_A1 or a position like csrow / channel) when it is known; "page" and "offset" are the address; "syndrome" is
+  the check code that points to the wrong bit.
+do: Note which module (label, csrow / channel) it names and how often it happens.
+do: Install rasdaemon and watch the count over time (ras-mc-ctl --error-count, read only).
+do: If you overclocked the memory, try the default speed and timings.
+do: If one module keeps collecting errors, reseat it or move it to another slot, and plan to replace it if
+  they continue.
+word: ECC = error-correcting memory: it stores extra bits so it can fix single-bit mistakes.
+word: CE = corrected error.
+word: EDAC = the kernel's error detection and correction reporting (for memory and caches).
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/edac/edac_mc.c - edac_ce_error(): prints "%d CE %s%son %s (%s page:0x%lx offset:0x%lx grain:%ld syndrome:0x%lx%s%s)" (KERN_WARNING)
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/edac/edac_mc.h - edac_mc_printk(): the "EDAC MC%d: " prefix
+sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/RAS/main.rst - kernel docs: "Correctable Error (CE)" and ECC memory
+
+id: edac-uncorrected-memory-error
+match: ^EDAC MC([0-9]+): ([0-9]+) UE .*page:0x[0-9a-f]+ offset:0x[0-9a-f]+ grain:[0-9]+
+parts: mc=1, count=2
+source: kernel
+level: serious
+sample: EDAC MC0: 1 UE on mc#0csrow#0channel#0 (csrow:0 channel:0 page:0x2c4d1 offset:0x80 grain:64)
+checked: yes
+plain: The memory had an error that ECC could not fix ({count}, memory controller {mc}).
+matters: Serious: data read from memory was wrong and could not be repaired. A program or Linux itself may crash, and
+  data written at that time may be damaged. Possible causes are a failing memory module, a bad slot or contact, or
+  memory settings that are not stable (overclock, EXPO / XMP).
+detail: Only PCs with ECC memory print this. An uncorrected error (UE) means more bits were wrong than the check code
+  can repair. The text after "UE" names the module (label or csrow / channel) when known. Linux may stop the program
+  that used the memory, or panic if the edac_mc_panic_on_ue setting is on.
+do: Save your work and restart.
+do: Go back to default memory settings in the BIOS (no EXPO / XMP) if you changed them.
+do: Test the memory (MemTest86+ from a USB stick), one module at a time if errors show.
+do: Reseat or replace the module that the line names; check the backups of anything written around that time.
+word: ECC = error-correcting memory: it stores extra bits so it can fix single-bit mistakes.
+word: UE = uncorrected error: more went wrong than ECC can repair.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/edac/edac_mc.c - edac_ue_error(): prints "%d UE %s%son %s (%s page:0x%lx offset:0x%lx grain:%ld%s%s)" (KERN_WARNING)
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/edac/edac_mc.h - edac_mc_printk(): the "EDAC MC%d: " prefix
+sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/RAS/main.rst - kernel docs: "Uncorrected Error (UE)"
+
+id: thermal-cpu-throttled
+match: ^CPU([0-9]+): (Core|Package) temperature is above threshold, cpu clock is throttled \(total events = ([0-9]+)\)
+parts: cpu=1, what=2, events=3
+source: kernel
+level: worth-a-look
+sample: CPU3: Core temperature is above threshold, cpu clock is throttled (total events = 12)
+sample: CPU0: Package temperature is above threshold, cpu clock is throttled (total events = 457)
+checked: yes
+plain: The Intel processor got too hot ({what}, CPU {cpu}) and slowed itself down to cool off.
+matters: Worth a look: the CPU protects itself, so no harm is done, but it runs slower while it is throttled. Often,
+  or at light load, it points to cooling trouble: dust, a fan or pump not running right, old thermal paste, a cooler
+  not seated well, or settings (voltage, power limits) that make too much heat.
+detail: Intel CPUs raise a thermal interrupt when a core ("Core") or the whole chip ("Package") passes its temperature
+  limit; the CPU then lowers its clock. Linux counts these events ({events} so far) and prints this line when the
+  throttling goes on. A matching "temperature/speed normal" line follows when it cools down. AMD processors do not
+  print this line.
+do: Watch the CPU temperature (the Sensors page or The Big Top) while you do what caused it.
+do: Clean dust from the cooler and the case fans; check that every fan (and an AIO pump) runs.
+do: If you raised voltages or power limits, or turned off limits in the BIOS, try the defaults.
+do: Renew the thermal paste or reseat the cooler if temperatures stay high at light load.
+word: throttling = the CPU lowers its speed to cut heat.
+word: package = the whole processor chip, as opposed to one core.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/thermal/intel/therm_throt.c - throttle_active_work(): prints "CPU%d: %s temperature is above threshold, cpu clock is throttled (total events = %lu)" (KERN_WARNING)
+
+id: thermal-cpu-normal
+match: ^CPU([0-9]+): (Core|Package) temperature/speed normal \(total events = ([0-9]+)\)
+parts: cpu=1, what=2
+source: kernel
+level: harmless
+sample: CPU3: Core temperature/speed normal (total events = 12)
+sample: CPU0: Package temperature/speed normal (total events = 457)
+checked: yes
+plain: The Intel processor ({what}, CPU {cpu}) cooled down and runs at full speed again.
+matters: Harmless: this is the all-clear after a "temperature is above threshold" line. That earlier line is the one to
+  look at if it happens often.
+detail: Linux prints this when a CPU that was being throttled for heat is back under its limit. The event count is the
+  total number of heat events since start-up.
+do: Nothing for this line; if the "above threshold" lines are frequent, check the cooling.
+word: throttling = the CPU lowers its speed to cut heat.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/thermal/intel/therm_throt.c - throttle_active_work(): prints "CPU%d: %s temperature/speed normal (total events = %lu)" (KERN_INFO)
+
+id: thermal-critical-shutdown
+match: ^(thermal (thermal_zone[0-9]+): (.+): critical temperature reached|reboot: HARDWARE PROTECTION shutdown \(Temperature too high\))$
+parts: zone=2, type=3
+source: kernel
+level: serious
+sample: thermal thermal_zone0: acpitz: critical temperature reached
+sample: reboot: HARDWARE PROTECTION shutdown (Temperature too high)
+checked: yes
+plain: A temperature sensor passed its critical limit, so Linux shut the PC down (or restarted it) to protect
+  the hardware.
+matters: Serious: the PC turned itself off to avoid heat damage, and unsaved work is lost. It will happen again until
+  the cause is found: cooling failure (a fan, pump or heatsink), blocked air flow, or a sensor or firmware giving a
+  wrong reading.
+detail: Thermal zones are temperature sensors that the firmware (ACPI) or a driver describes, each with trip points.
+  When a zone passes its "critical" trip point, the kernel prints the zone and its type, then starts an emergency
+  shutdown ("HARDWARE PROTECTION shutdown" with the reason "Temperature too high").
+do: Let the PC cool down, then check that every fan and pump runs and that the cooler is seated well.
+do: Look at the temperatures after start-up (the Sensors page); compare the zone named here with the others.
+do: Clean dust from the heatsinks and filters; make sure the case has air flow.
+do: If temperatures look normal and it still happens, update the BIOS; a firmware or sensor fault is possible.
+word: thermal zone = a temperature sensor with limits (trip points) that Linux watches.
+word: trip point = a temperature at which something happens: a fan speeds up, or at "critical" the PC shuts down.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/thermal/thermal_core.c - thermal_zone_device_halt(): prints "%s: critical temperature reached" and passes "Temperature too high"
+sources: https://github.com/torvalds/linux/blob/v6.12/kernel/reboot.c - __hw_protection_shutdown(): prints "HARDWARE PROTECTION shutdown (%s)" (with pr_fmt "reboot: ")
+
+id: kernel-cpu-lockup
+match: ^watchdog: (BUG: soft lockup - CPU#([0-9]+) stuck for [0-9]+s! \[(.+):[0-9]+\]|Watchdog detected hard LOCKUP on cpu ([0-9]+))
+source: kernel
+level: fix-soon
+sample: watchdog: BUG: soft lockup - CPU#5 stuck for 26s! [kworker/5:2:4321]
+sample: watchdog: Watchdog detected hard LOCKUP on cpu 3
+checked: yes
+plain: One CPU core was stuck inside the kernel and could not run anything else for many seconds.
+matters: Fix soon: the PC may freeze, stutter or hang while it lasts, and a hard lockup often ends in a forced restart.
+  The usual cause is a kernel or driver bug (the stack trace after the line names the code); unstable CPU settings
+  (overclock, undervolt) or firmware problems are other possible causes.
+detail: A soft lockup means a CPU ran kernel code for more than about 20 seconds without letting other tasks run; the
+  name in brackets is the task that was running. A hard lockup means the CPU did not even take timer interrupts for
+  several seconds. The watchdog prints the line and a stack trace; by default the system keeps going (unless
+  softlockup_panic or hardlockup_panic is set).
+do: Read the stack trace lines after it: the first function names usually point to the driver or subsystem.
+do: Note what was running (a game, a build, a VM, a USB device being plugged in).
+do: Update the kernel; such bugs are often fixed in newer versions.
+do: If you changed CPU settings (Curve Optimizer, PBO, base clock), try the defaults to rule them out.
+word: soft lockup = a CPU stuck in kernel code, still taking interrupts.
+word: hard lockup = a CPU stuck with interrupts off: it does not answer at all.
+word: stack trace = the list of functions that were running, printed for debugging.
+sources: https://github.com/torvalds/linux/blob/v6.12/kernel/watchdog.c - watchdog_timer_fn() and watchdog_hardlockup_check(): print "BUG: soft lockup - CPU#%d stuck for %us! [%s:%d]" and "Watchdog detected hard LOCKUP on cpu %d" (pr_fmt "watchdog: ")
+sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/lockup-watchdogs.rst - kernel docs: "A 'softlockup' is defined as a bug that causes the kernel to loop in"
+
+id: kernel-hung-task
+match: ^INFO: task (.+):([0-9]+) blocked for more than ([0-9]+) seconds\.$
+parts: task=1, pid=2, secs=3
+source: kernel
+level: worth-a-look
+sample: INFO: task kworker/u64:3:1234 blocked for more than 122 seconds.
+sample: INFO: task btrfs-transaction:567 blocked for more than 245 seconds.
+checked: yes
+plain: The task "{task}" waited more than {secs} seconds for something (usually a disk or a driver) without moving on.
+matters: Worth a look: it can be a slow or stuck drive, a network share that went away, or a driver that hangs. Once,
+  during a very heavy disk job, it can just be slowness; often, or with freezes, something is stuck. Programs that
+  touch the same drive may hang too.
+detail: The hung-task checker looks for tasks in "uninterruptible sleep" (D state: waiting for I/O or a lock) that did
+  not run for longer than hung_task_timeout_secs (often 120 seconds). It prints the task's name and process ID, the
+  kernel version, and a stack trace that shows what it was waiting for. It does not stop the task.
+do: Read the stack trace after it: names like btrfs, ext4, nfs, nvme, usb_storage or a driver name show what it waited
+  for.
+do: Check the drives: the Drives page, or smartctl -a /dev/sdX or /dev/nvme0 (read only).
+do: If a network share or a USB drive went away at that time, reconnect it or unmount it.
+do: Update the kernel if it keeps happening with the same driver in the trace.
+word: D state = a task waiting for the hardware (disk I/O) or a kernel lock; it cannot be interrupted.
+word: hung task = a task stuck in D state for too long.
+sources: https://github.com/torvalds/linux/blob/v6.12/kernel/hung_task.c - check_hung_task(): prints "INFO: task %s:%d blocked for more than %ld seconds." (KERN_ERR)
+sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/sysctl/kernel.rst - kernel docs: hung_task_timeout_secs, "When a task in D state did not get scheduled"
+
+id: kernel-hung-task-footnote
+match: ^"echo 0 > /proc/sys/kernel/hung_task_timeout_secs" disables this message\.$
+source: kernel
+level: harmless
+sample: "echo 0 > /proc/sys/kernel/hung_task_timeout_secs" disables this message.
+checked: yes
+plain: A footnote of a "task blocked for more than N seconds" report: it says how to switch those reports off.
+matters: Harmless by itself: the line just before it ("INFO: task ... blocked") is the one that matters.
+detail: The hung-task checker prints this after every report. Switching the reports off hides the warning but does not
+  fix whatever was stuck.
+do: Look at the "INFO: task ... blocked for more than" line above it instead.
+word: hung task = a task stuck waiting (D state) for too long.
+sources: https://github.com/torvalds/linux/blob/v6.12/kernel/hung_task.c - check_hung_task(): prints "echo 0 > /proc/sys/kernel/hung_task_timeout_secs" followed by " disables this message."
+
+id: kernel-rcu-stall
+match: ^rcu: INFO: (rcu_[a-z_]+) (detected stalls on CPUs/tasks:|self-detected stall on CPU|detected expedited stalls on CPUs/tasks: )
+source: kernel
+level: fix-soon
+sample: rcu: INFO: rcu_preempt detected stalls on CPUs/tasks:
+sample: rcu: INFO: rcu_preempt self-detected stall on CPU
+sample: rcu: INFO: rcu_sched detected expedited stalls on CPUs/tasks: { 6-... } 21 jiffies s: 1234 root: 0x1/.
+checked: yes
+plain: One or more CPU cores did not check in with the kernel for a long time (an "RCU stall"), so parts of the system
+  were held up.
+matters: Fix soon: the PC may freeze or stutter, and stalls often come with other errors. The usual cause is a kernel
+  or driver bug, or a CPU kept busy with interrupts off; a CPU that is far too busy with real-time work is another.
+  Hardware faults are a less likely cause.
+detail: RCU is a kernel mechanism that waits until every CPU has passed a quiet point. When a CPU (or a task) does not
+  pass one for about 21 seconds or more, RCU prints this warning with the CPU numbers and stack traces. "self-detected"
+  means the stuck CPU noticed it itself. The stack traces after the line usually point to the code that was running.
+do: Read the stack trace lines after it for a driver or subsystem name.
+do: Note what was running at the time (a VM, a game, a heavy build, a device being plugged in).
+do: Update the kernel; if a driver is named, update that driver (or the firmware of its device).
+do: If you changed CPU settings (Curve Optimizer, PBO, base clock), try the defaults to rule them out.
+word: RCU = read-copy-update, a way the kernel shares data between CPUs without locks.
+word: stall = a CPU that did not reach a quiet point in time.
+sources: https://github.com/torvalds/linux/blob/v6.12/kernel/rcu/tree_stall.h - print_other_cpu_stall() and print_cpu_stall(): print "INFO: %s detected stalls on CPUs/tasks:" and "INFO: %s self-detected stall on CPU"
+sources: https://github.com/torvalds/linux/blob/v6.12/kernel/rcu/tree_exp.h - synchronize_rcu_expedited_stall(): prints "INFO: %s detected expedited stalls on CPUs/tasks: {"
+sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/RCU/stallwarn.rst - kernel docs on stall warnings: "A hardware failure.  This is quite unlikely"
+
+id: kernel-interrupt-slow
+match: ^(hrtimer: interrupt took [0-9]+ ns|perf: interrupt took too long \([0-9]+ > [0-9]+\), lowering kernel\.perf_event_max_sample_rate to [0-9]+|INFO: NMI handler \((.+)\) took too long to run: [0-9.]+ msecs)$
+source: kernel
+level: harmless
+sample: hrtimer: interrupt took 123456 ns
+sample: perf: interrupt took too long (2503 > 2500), lowering kernel.perf_event_max_sample_rate to 79800
+sample: INFO: NMI handler (perf_event_nmi_handler) took too long to run: 1.234 msecs
+checked: yes
+plain: A timer or profiling interrupt took longer than expected once; the kernel noted it and adjusted.
+matters: Harmless: common at start-up, under heavy load, in virtual machines, or while profiling tools run. The kernel
+  copes by itself (for perf it lowers its sampling rate). It only matters as a hint if you also see stutter or
+  freezes, together with other errors.
+detail: "hrtimer: interrupt took" is printed once per boot when the high-resolution timer interrupt ran late. The perf
+  line means the performance-counter interrupt used too much CPU time, so the kernel lowered the
+  kernel.perf_event_max_sample_rate setting. The NMI line names a non-maskable-interrupt handler (usually the perf
+  one) that ran long.
+do: Nothing needed.
+do: If the PC also stutters, look for other errors around the same time.
+word: interrupt = a signal that makes the CPU stop and handle an event right away.
+word: perf = the kernel's performance counters, used by profilers and some monitoring tools.
+word: NMI = non-maskable interrupt: an interrupt that cannot be blocked.
+sources: https://github.com/torvalds/linux/blob/v6.12/kernel/time/hrtimer.c - hrtimer_interrupt(): prints "hrtimer: interrupt took %llu ns" (once)
+sources: https://github.com/torvalds/linux/blob/v6.12/kernel/events/core.c - perf_duration_warn(): prints "perf: interrupt took too long (%lld > %lld), lowering" and "kernel.perf_event_max_sample_rate to %d" (KERN_INFO)
+sources: https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/nmi.c - nmi_check_duration(): prints "INFO: NMI handler (%ps) took too long to run: %lld.%03d msecs" (KERN_INFO)
+
+id: tsc-unstable
+match: ^(clocksource: timekeeping watchdog on CPU[0-9]+: Marking clocksource '([^']+)' as unstable because the skew is too large:|tsc: Marking TSC unstable due to (clocksource watchdog|check_tsc_sync_source failed|TSCs unsynchronized))$
+source: kernel
+level: worth-a-look
+sample: clocksource: timekeeping watchdog on CPU5: Marking clocksource 'tsc' as unstable because the skew is too large:
+sample: tsc: Marking TSC unstable due to clocksource watchdog
+sample: tsc: Marking TSC unstable due to check_tsc_sync_source failed
+sample: tsc: Marking TSC unstable due to TSCs unsynchronized
+checked: yes
+plain: The processor's fast clock (TSC) did not agree with a second clock, so Linux stopped trusting it and
+  switched to a slower one.
+matters: Worth a look: the PC keeps working, but time-keeping now uses a slower clock (often hpet), which can cost
+  some speed in games and timing-heavy programs. Possible causes are firmware (BIOS) settings or bugs, a changed base
+  clock (BCLK / eCLK), an unstable overclock, or a busy virtual machine host.
+detail: Linux keeps time with the TSC, a counter inside every CPU core. A watchdog compares it with another clock (hpet
+  or acpi_pm); when the two drift apart too much, or the cores' TSCs do not match each other, the TSC is marked
+  unstable. The clocksource lines that follow show the measured skew and which clock is now used. A later line
+  "Switched to clocksource ..." names the new clock.
+do: See which clock is used now: cat /sys/devices/system/clocksource/clocksource0/current_clocksource (read only).
+do: If you changed the base clock or overclocking settings in the BIOS, try the defaults and see if it returns.
+do: Update the BIOS; TSC problems are often fixed in firmware.
+do: Only if you are sure the TSC is fine, the tsc= boot options can change this check (it changes how the kernel keeps
+  time; ask before you change boot options).
+word: TSC = time stamp counter: a fast clock inside each CPU core.
+word: clocksource = the clock Linux uses to keep time.
+word: hpet = a slower clock chip on the board, used as a fallback.
+sources: https://github.com/torvalds/linux/blob/v6.12/kernel/time/clocksource.c - clocksource_watchdog(): prints "timekeeping watchdog on CPU%d: Marking clocksource '%s' as unstable because the skew is too large:" (pr_fmt KBUILD_MODNAME, printed as clocksource: )
+sources: https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/tsc.c - tsc_cs_mark_unstable() and mark_tsc_unstable(): print "Marking TSC unstable due to clocksource watchdog" and "Marking TSC unstable due to %s" (KERN_INFO, pr_fmt KBUILD_MODNAME, printed as tsc: )
+sources: https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/tsc_sync.c - tsc_sync_mark_tsc_unstable(): passes "check_tsc_sync_source failed"
+
+id: x86-segfault
+match: ^(.+)\[([0-9]+)\]: segfault at [0-9a-f]+ ip [0-9a-f]+ sp [0-9a-f]+ error [0-9a-f]+
+parts: prog=1, pid=2
+source: kernel
+level: worth-a-look
+sample: Web Content[4242]: segfault at 0 ip 00007f3a12345678 sp 00007ffd87654321 error 4 in libxul.so[7f3a10000000+5a00000] likely on CPU 5 (core 5, socket 0)
+sample: cc1plus[777]: segfault at 7ffd8 ip 0000555512345678 sp 00007ffd87654321 error 6 in cc1plus[555512000000+2000000] likely on CPU 12 (core 4, socket 0)
+checked: yes
+plain: The program "{prog}" crashed: it tried to use memory it was not allowed to use, so Linux stopped it.
+matters: Worth a look: unsaved work in that program is lost. One crash of one program is usually a bug in that program.
+  Crashes of many different programs, especially during heavy builds or games, and often "on CPU" the same core,
+  point to unstable hardware settings: an undervolt (Curve Optimizer) or overclock of the CPU or memory is one common
+  cause on a tuned PC.
+detail: "segfault at" is the address the program tried to use, "ip" the code it was running, "error" what kind of
+  access failed (for example 4 = a read from user space, 6 = a write). "in" names the program file or library where
+  it happened. "likely on CPU N (core N, ...)" was added so that a faulty or unstable core can be spotted: the
+  same core again and again is a hint.
+do: Reopen the program; if it keeps crashing the same way, update it or report the bug to its makers.
+do: Compare several of these lines: different programs on the same CPU or core point to the hardware or its settings.
+do: If you use Curve Optimizer, PBO or a memory overclock, try milder values (or the defaults) for the core it names.
+do: See the crash details with coredumpctl list and coredumpctl info (read only).
+word: segfault = segmentation fault: a program touched memory it may not use.
+word: core = one physical core of the CPU; "CPU N" is one of its threads.
+word: Curve Optimizer = AMD's per-core undervolt setting in the BIOS.
+sources: https://github.com/torvalds/linux/blob/v6.12/arch/x86/mm/fault.c - show_signal_msg(): prints "%s%s[%d]: segfault at %lx ip %px sp %px error %lx" and " likely on CPU %d (core %d, socket %d)" (KERN_INFO); its comment: "This can help identify faulty hardware."
+sources: https://man7.org/linux/man-pages/man1/coredumpctl.1.html - coredumpctl(1)
+
+id: x86-trap-gpf
+match: ^traps: (.+)\[([0-9]+)\] (general protection fault|trap divide error) ip:[0-9a-f]+ sp:[0-9a-f]+ error:[0-9a-f]+
+parts: prog=1, pid=2, what=3
+source: kernel
+level: worth-a-look
+sample: traps: steamwebhelper[3456] general protection fault ip:7f1234567890 sp:7ffc12345678 error:0 in libcef.so[7f1230000000+8000000]
+sample: traps: python3[999] trap divide error ip:5612345678ab sp:7ffe87654321 error:0 in python3.12[561234500000+2b0000]
+checked: yes
+plain: The program "{prog}" crashed with a "{what}", so Linux stopped it.
+matters: Worth a look: unsaved work in that program is lost. One crash of one program is usually a bug in it. Many
+  different programs crashing like this points to unstable hardware settings (a CPU undervolt or overclock, or a
+  memory overclock) as one possible cause.
+detail: A general protection fault means the program did something the CPU forbids, most often using a broken memory
+  address. "divide error" means it divided by zero. "ip" is where in the program it happened and "in" names the file
+  or library. The program is ended with a signal (SIGSEGV or SIGFPE); its crash dump may be kept by systemd-coredump.
+do: Reopen the program; if it keeps crashing the same way, update it or report the bug to its makers.
+do: See the crash details with coredumpctl list and coredumpctl info (read only).
+do: If many different programs crash, try default CPU and memory settings in the BIOS for a while.
+word: general protection fault = the CPU refused an instruction or address the program is not allowed to use.
+word: signal = how Linux tells (or ends) a program; SIGSEGV is the crash signal.
+sources: https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/traps.c - show_signal(), do_trap() and gp_user_force_sig_segv(): print "%s[%d] %s%s ip:%lx sp:%lx error:%lx" with "general protection fault" or "trap " "divide error" (KERN_INFO, pr_fmt KBUILD_MODNAME, printed as traps: )
+sources: https://man7.org/linux/man-pages/man1/coredumpctl.1.html - coredumpctl(1)
+
+id: x86-trap-invalid-opcode
+match: ^traps: (.+)\[([0-9]+)\] trap invalid opcode ip:[0-9a-f]+ sp:[0-9a-f]+ error:[0-9a-f]+
+parts: prog=1, pid=2
+source: kernel
+level: worth-a-look
+sample: traps: rustc[2468] trap invalid opcode ip:7f0a1b2c3d4e sp:7ffd11223344 error:0 in librustc_driver.so[7f0a10000000+4000000]
+checked: yes
+plain: The program "{prog}" tried to run a processor instruction that this CPU does not have (or a broken one), so it
+  was stopped.
+matters: Worth a look: the program cannot run as it is. The most common cause is a program built for a newer or
+  different CPU (for example with -march settings or AVX-512 that this CPU lacks); a program that stops on purpose
+  with an "illegal instruction" trap is another. Rarely, unstable CPU settings can turn good code into bad.
+detail: "invalid opcode" means the CPU did not recognise the instruction at "ip". The "in" part names the program file
+  or library. Linux ends the program with SIGILL ("Illegal instruction"). Programs compiled with CPU-specific
+  optimisation only run on processors that have those instructions.
+do: Check whether the program (or a package you built yourself) was compiled for a different CPU; rebuild it with
+  generic or matching -march flags.
+do: Update the program or report the crash to its makers.
+do: See the crash details with coredumpctl info (read only).
+word: opcode = the code of one processor instruction.
+word: SIGILL = the signal for an illegal (unknown) instruction.
+word: -march = the compiler setting that picks which CPU's instructions a program may use.
+sources: https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/traps.c - handle_invalid_op() via do_error_trap() and show_signal(): print "%s[%d] %s%s ip:%lx sp:%lx error:%lx" with "trap " and "invalid opcode" (KERN_INFO, pr_fmt KBUILD_MODNAME, printed as traps: )
+
+id: kernel-oops
+match: ^(BUG: kernel NULL pointer dereference, address: [0-9a-f]+|BUG: unable to handle page fault for address: [0-9a-f]+|kernel BUG at (.+):[0-9]+!|Oops: (.+: )?[0-9a-f]{4} \[#[0-9]+\]|general protection fault, .+: [0-9a-f]{4} \[#[0-9]+\]|invalid opcode: [0-9a-f]{4} \[#[0-9]+\])
+source: kernel
+level: fix-soon
+sample: BUG: kernel NULL pointer dereference, address: 0000000000000008
+sample: BUG: unable to handle page fault for address: ffffb3c2c0a5f000
+sample: kernel BUG at mm/slub.c:456!
+sample: Oops: Oops: 0002 [#1] PREEMPT SMP NOPTI
+sample: Oops: general protection fault, probably for non-canonical address 0xdead000000000122: 0000 [#1] PREEMPT SMP NOPTI
+sample: Oops: 0000 [#1] PREEMPT SMP NOPTI
+sample: general protection fault, probably for non-canonical address 0xdead000000000122: 0000 [#1] PREEMPT SMP NOPTI
+sample: invalid opcode: 0000 [#1] PREEMPT SMP NOPTI
+checked: yes
+plain: The kernel itself hit an error (an "Oops") and stopped the task that was running.
+matters: Fix soon: after an Oops the system may keep running, but it is no longer fully reliable; a driver may stop
+  working, and things can hang or crash later. Save your work and restart. The usual cause is a kernel or driver bug;
+  unstable CPU or memory settings (overclock, undervolt, EXPO / XMP) or faulty memory are other possible causes.
+detail: "NULL pointer dereference" and "unable to handle page fault" mean kernel code used a bad address. "kernel BUG
+  at file:line" means a self-check in the kernel failed. "Oops: ..." is the header of the report, with the error
+  code and a count [#1]; newer kernels put "Oops: " in front of every such header (older ones, such as 6.6, do
+  not). The lines that follow (RIP, Call Trace, Modules linked in) say which code and which driver was involved.
+  The kernel is "tainted" afterwards (D).
+do: Save your work and restart.
+do: Read the RIP and Call Trace lines after it (journalctl -b -1 -k for the previous boot): a module name in
+  brackets, like [amdgpu], points to the driver.
+do: Update the kernel and, if a driver is named, that driver; report repeat crashes to your distribution with the
+  full log.
+do: If it happens in different places, try default CPU and memory settings and test the memory (MemTest86+).
+word: Oops = the kernel's report of an error in its own code; the task is stopped but the system may keep going.
+word: NULL pointer = an empty address (zero) that code used by mistake.
+word: tainted = a flag that says the kernel ran into something that makes later bug reports less reliable.
+sources: https://github.com/torvalds/linux/blob/v6.12/arch/x86/mm/fault.c - show_fault_oops(): prints "BUG: kernel NULL pointer dereference, address: %px" and "BUG: unable to handle page fault for address: %px" (KERN_ALERT)
+sources: https://github.com/torvalds/linux/blob/v6.12/lib/bug.c - __report_bug(): prints "kernel BUG at %s:%u!" (KERN_CRIT)
+sources: https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/dumpstack.c - __die_header(): prints "Oops: %s: %04lx [#%d]"
+sources: https://github.com/torvalds/linux/blob/v6.6/arch/x86/kernel/dumpstack.c - __die_header() in an older kernel (6.6): prints "%s: %04lx [#%d]%s%s%s%s%s" (no Oops: in front)
+sources: https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/traps.c - exc_general_protection(): "probably for non-canonical address" and handle_invalid_op() "invalid opcode"
+
+id: kernel-panic
+match: ^Kernel panic - not syncing: (.+)$
+parts: reason=1
+source: kernel
+level: serious
+sample: Kernel panic - not syncing: Fatal exception
+sample: Kernel panic - not syncing: Attempted to kill init! exitcode=0x0000000b
+sample: Kernel panic - not syncing: Fatal machine check
+checked: yes
+plain: Linux stopped completely because it could not go on safely ({reason}).
+matters: Serious: everything stopped and unsaved work was lost; the PC froze or restarted. If it happens again, find
+  the cause: the lines before this one usually say what went wrong (an Oops, a machine check, a missing root drive).
+detail: A kernel panic is the last step after an error the kernel cannot recover from. The reason names it: "Fatal
+  exception" follows an Oops, "Fatal machine check" a hardware error, "Attempted to kill init" means the first
+  program of the system died. These lines are often missing from the journal because the PC stopped before saving
+  them; a photo of the screen, pstore (/sys/fs/pstore) or the previous boot's log may have them.
+do: Read the previous boot's kernel log (journalctl -b -1 -k) for the lines before the panic.
+do: Note what you were doing; check if it repeats.
+do: If a machine check or memory errors come before it, try default CPU and memory settings and test the memory.
+do: Update the kernel and the BIOS; report repeat panics to your distribution with the full log.
+word: kernel panic = Linux stops completely because it can no longer run safely.
+word: pstore = a small store where the kernel can save its last messages across a restart.
+sources: https://github.com/torvalds/linux/blob/v6.12/kernel/panic.c - panic(): prints "Kernel panic - not syncing: %s" (KERN_EMERG)
+sources: https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/dumpstack.c - oops_end(): panics with "Fatal exception"
+
+id: kernel-warning
+match: ^WARNING: CPU: ([0-9]+) PID: ([0-9]+) at (.+)$
+parts: cpu=1, pid=2, where=3
+source: kernel
+level: worth-a-look
+sample: WARNING: CPU: 6 PID: 1234 at drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:635 amdgpu_irq_put+0x9a/0xb0 [amdgpu]
+sample: WARNING: CPU: 0 PID: 1 at kernel_init_freeable+0x123/0x456
+checked: yes
+plain: Kernel code noticed something that should not happen and printed a warning with a stack trace; it kept running.
+matters: Worth a look: a warning is a self-check that failed. Often it is a known driver quirk with no visible effect;
+  it matters if the named driver's device misbehaves or if the warning comes with crashes. The place it names
+  ({where}) shows which driver or part of the kernel it is.
+detail: WARN_ON checks in the kernel print "WARNING: CPU: n PID: n at file:line function", then the modules loaded,
+  the registers and a call trace, between "cut here" and "end trace" lines. The kernel is marked tainted (W) but
+  keeps going. A module name in brackets, like [amdgpu], names the driver.
+do: Note the file and the driver name in the line; check whether that device works.
+do: Update the kernel; many warnings are fixed in newer versions.
+do: If it repeats and something does not work, report it to your distribution or the driver's makers with the full
+  trace (journalctl -b -k, read only).
+word: WARN_ON = a check in kernel code that prints a warning when something unexpected happens.
+word: stack trace = the list of functions that were running, printed for debugging.
+word: tainted = a flag that says the kernel ran into something that makes later bug reports less reliable.
+sources: https://github.com/torvalds/linux/blob/v6.12/kernel/panic.c - __warn(): prints "WARNING: CPU: %d PID: %d at %s:%d %pS" or "WARNING: CPU: %d PID: %d at %pS" (KERN_WARNING)
+sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/tainted-kernels.rst - kernel docs on taint flags
+
+id: x86-split-lock
+match: ^x86/split lock detection: #(AC|DB): (.+)/([0-9]+) took a (split_lock|bus_lock) trap at address: 0x[0-9a-f]+$
+parts: prog=2, pid=3
+source: kernel
+level: worth-a-look
+sample: x86/split lock detection: #AC: Game.exe/12345 took a split_lock trap at address: 0x140123456
+sample: x86/split lock detection: #DB: wine64-preload/6789 took a bus_lock trap at address: 0x7ffe1234
+checked: yes
+plain: The program "{prog}" used a slow kind of memory lock that holds up the whole processor; Linux warned and
+  slowed that program down on purpose.
+matters: Worth a look if that program (often a Windows game under Wine / Proton) runs badly: by default the kernel
+  makes such a program wait a little each time, which can cause stutter. It is not a hardware fault and does no harm
+  to other data.
+detail: A split lock is an atomic memory operation that crosses two cache lines; the CPU has to lock the memory bus
+  for it, which slows every core. Newer Intel CPUs can catch this (#AC) or report it afterwards (#DB). With the
+  default split_lock_detect=warn, Linux prints this once per program and, with the kernel.split_lock_mitigate setting
+  on, makes the program sleep briefly to discourage it.
+do: Nothing, if the program runs well.
+do: Update the program, Wine or Proton; some versions avoid split locks.
+do: If a game stutters, the kernel.split_lock_mitigate setting (sysctl) can be set to 0 so the program is not slowed
+  (it changes a kernel setting; ask before you change it).
+word: split lock = one atomic memory operation that spans two cache lines.
+word: cache line = the 64-byte block the CPU moves between memory and its caches.
+sources: https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/cpu/intel.c - split_lock_warn() and handle_bus_lock(): print "#AC: %s/%d took a split_lock trap at address: 0x%lx" and "#DB: %s/%d took a bus_lock trap at address: 0x%lx" (pr_fmt "x86/split lock detection: ")
+sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/arch/x86/buslock.rst - kernel docs: "A split lock is any atomic operation whose operand crosses two cache lines."
+
+id: mem-page-allocation-failure
+match: ^(.+): page allocation failure: order:([0-9]+), mode:0x
+parts: prog=1, order=2
+source: kernel
+level: worth-a-look
+sample: Xwayland: page allocation failure: order:4, mode:0x40dc0(GFP_KERNEL|__GFP_COMP|__GFP_ZERO), nodemask=(null),cpuset=/,mems_allowed=0
+sample: kworker/u64:3: page allocation failure: order:0, mode:0xa20(GFP_ATOMIC), nodemask=(null),cpuset=/,mems_allowed=0
+checked: yes
+plain: The kernel could not find a free block of memory of the size it needed for "{prog}" (order {order}).
+matters: Worth a look: what needed the memory may have failed (a driver, a network packet, a program's request).
+  Once, when memory is very full, it is not a fault. Often, it means memory is short or badly fragmented; large
+  orders fail more easily.
+detail: "order" is the size of the block: order 0 is one 4 KiB page, order 4 is 16 pages in a row. "mode" lists the
+  kind of request (GFP flags); GFP_ATOMIC requests cannot wait for memory to be freed, so they fail more easily. A
+  memory report and a stack trace follow, showing which code asked.
+do: Look at memory use (the Memory page or The Big Top) when it happens.
+do: Add swap (a swap file or zram) if the PC has little or none.
+do: If the trace names a driver and it keeps happening, update the kernel.
+word: page = the kernel's unit of memory, 4 KiB.
+word: order = the size of a block of pages, as a power of two (order 3 = 8 pages).
+word: fragmentation = free memory split into many small pieces, so a big block in a row is hard to find.
+sources: https://github.com/torvalds/linux/blob/v6.12/mm/page_alloc.c - warn_alloc() and __alloc_pages_slowpath(): print "%s: %pV, mode:%#x(%pGg), nodemask=%*pbl" with "page allocation failure: order:%u" (KERN_WARNING)
+sources: https://docs.kernel.org/admin-guide/mm/concepts.html - Memory management concepts
+
+id: oom-invoked
+match: ^(.+) invoked oom-killer: gfp_mask=0x[0-9a-f]+\(.*\), order=[0-9]+, oom_score_adj=-?[0-9]+$
+parts: prog=1
+source: kernel
+level: worth-a-look
+sample: firefox invoked oom-killer: gfp_mask=0x140cca(GFP_HIGHUSER_MOVABLE|__GFP_COMP), order=0, oom_score_adj=0
+sample: Isolated Web Co invoked oom-killer: gfp_mask=0x140dca(GFP_HIGHUSER_MOVABLE|__GFP_COMP|__GFP_ZERO), order=0, oom_score_adj=167
+checked: yes
+plain: Memory ran out while "{prog}" asked for more, so the kernel started its OOM killer to free some.
+matters: Worth a look: a program is about to be closed to free memory. The program named here is the one that asked;
+  the one that gets closed is named in the "Killed process" line that follows, and that line has its own
+  explanation.
+detail: This is the first line of an out-of-memory report. It is followed by a memory summary, a table of tasks with
+  their memory use, the chosen victim ("oom-kill:constraint=...") and "Out of memory: Killed process ...". "order" is
+  the size asked for and oom_score_adj the asking program's priority for being killed.
+do: Look for the "Killed process" line after it to see which program was closed.
+do: Look at memory use on the Memory page or in The Big Top while you do what caused it.
+do: Add swap (a swap file or zram), close memory-hungry programs, or add RAM.
+word: OOM killer = the kernel's last resort when memory is full: it ends one program.
+word: oom_score_adj = a per-program number that makes it more (higher) or less (lower) likely to be killed.
+sources: https://github.com/torvalds/linux/blob/v6.12/mm/oom_kill.c - dump_header(): prints "%s invoked oom-killer: gfp_mask=%#x(%pGg), order=%d, oom_score_adj=%hd" (KERN_WARNING)
+sources: https://docs.kernel.org/admin-guide/mm/concepts.html - Memory management concepts: the OOM killer
+
+id: oom-reaper-reaped
+match: ^oom_reaper: reaped process ([0-9]+) \((.*)\), now anon-rss:[0-9]+kB
+parts: prog=2
+source: kernel
+level: harmless
+sample: oom_reaper: reaped process 4242 (firefox), now anon-rss:0kB, file-rss:0kB, shmem-rss:1024kB
+checked: yes
+plain: After the out-of-memory kill, the kernel freed the memory of "{prog}" right away.
+matters: Harmless by itself: it is the clean-up step after an "Out of memory: Killed process" line. That earlier line is
+  the one that matters.
+detail: The OOM reaper frees the killed program's memory without waiting for it to finish exiting, so the system
+  recovers faster. The numbers show what is left (usually close to zero).
+do: Nothing for this line; see the "Killed process" line before it.
+word: OOM reaper = the kernel helper that frees a killed program's memory quickly.
+sources: https://github.com/torvalds/linux/blob/v6.12/mm/oom_kill.c - oom_reap_task_mm(): prints "oom_reaper: reaped process %d (%s), now anon-rss:%lukB, file-rss:%lukB, shmem-rss:%lukB" (KERN_INFO)
+
+id: mem-hardware-memory-failure
+match: ^Memory failure: 0x[0-9a-f]+: (recovery action for (.+): (Ignored|Failed|Delayed|Recovered)|Sending SIGBUS to (.+):[0-9]+ due to hardware memory corruption)
+parts: result=3
+source: kernel
+level: serious
+sample: Memory failure: 0x2c4d1: recovery action for clean LRU page: Recovered
+sample: Memory failure: 0x2c4d1: recovery action for dirty LRU page: Failed
+sample: Memory failure: 0x2c4d1: Sending SIGBUS to qemu-system-x86:4321 due to hardware memory corruption
+checked: yes
+plain: The hardware reported a memory page as corrupted, and Linux took that page out of use.
+matters: Serious: a piece of RAM held bad data. Linux isolates the page so it is not used again, and a program that
+  used it may be stopped (SIGBUS). It can be a one-off, but it can also mean a failing memory module or unstable
+  memory settings (overclock, EXPO / XMP).
+detail: This follows an uncorrected memory error reported by the CPU (a machine check) or the firmware. The number is
+  the page frame. "recovery action for ... page" says what kind of page it was and whether Linux could isolate it:
+  Recovered (done), Delayed, Ignored or Failed. "Sending SIGBUS" means a program that used the page was stopped.
+do: Save your work and restart when you can.
+do: Go back to default memory settings in the BIOS if you changed them.
+do: Test the memory (MemTest86+ from a USB stick); install rasdaemon to keep a record of memory errors.
+do: If it repeats at default settings, plan to replace the failing module.
+word: page frame = one 4 KiB piece of physical memory, by number.
+word: SIGBUS = the signal that ends a program which touched bad memory.
+sources: https://github.com/torvalds/linux/blob/v6.12/mm/memory-failure.c - action_result() and kill_proc(): print "%#lx: recovery action for %s: %s" and "%#lx: Sending SIGBUS to %s:%d due to hardware memory corruption" (KERN_ERR, pr_fmt "Memory failure: ")
