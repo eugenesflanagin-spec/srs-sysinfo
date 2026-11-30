@@ -24,7 +24,7 @@ I wanted a Linux version of SIV (System Information Viewer) for myself, so I bui
 
 Other pages:
 
-- [SECTIONS/README.md](SECTIONS/README.md) - **Section Reference**: every one of the 560 items,
+- [SECTIONS/README.md](SECTIONS/README.md) - **Section Reference**: every one of the 561 items,
   field by field, what each value means, what is normal and what is not. Start here to *learn*.
 - [CLI-REFERENCE.md](CLI-REFERENCE.md) - every command-line command and option.
 - [GLOSSARY.md](GLOSSARY.md) - every technical word, in plain English.
@@ -84,7 +84,7 @@ It also has tools:
 Its main window puts everything in one place: an **Overview** that answers "Is my PC OK?", and
 one page per topic (processor, memory, sensors ...). For SIV users, the **classic view** looks and
 behaves like SIV, the long-running Windows tool, so they feel at home.
-It has all 538 of SIV 5.87's report items (560 in total with SRS's own extras):
+It has all 538 of SIV 5.87's report items (561 in total with SRS's own extras):
 
 - **364** show real Linux data.
 - **136** are hardware most PCs do not have (Itanium, IPMI, RAID cards...). On a normal PC they
@@ -535,7 +535,7 @@ The window follows your desktop's light or dark theme (see **Options -> Theme** 
 ### 6.1 The pages and the items on them
 
 Every page groups the items of one topic. "Item" is SRS's word for one table of information, such
-as **Sensor status** or **SMART drives**; there are 560 of them.
+as **Sensor status** or **SMART drives**; there are 561 of them.
 
 | Page | What it covers | Tabs |
 |---|---|---|
@@ -1691,6 +1691,94 @@ processor instruction, read once at start) and it changes nothing on the PC.
 not say so. Windows Subsystem for Linux 2 is a Hyper-V virtual machine and is named as that.
 
 [Section Reference](SECTIONS/processors.md#hypervisor).
+
+### 6.17 Problems and errors (3.1)
+
+**In plain words.** Linux writes down every problem it notices: a USB device that did not answer, a drive that was
+slow, a program closed because memory ran out, a service that failed. Those lines are in the *kernel log* and the
+*system journal*, written for programmers. The **Problems and errors** tab (Operating system page, second tab) lists
+this start-up's warnings and errors and explains each one in plain words: what it means, whether it matters, what you
+can do, which device it is about, the words used and where the explanation comes from. You can also paste any log line
+- from a forum post, another PC, a photo of a screen you typed out - and SRS explains it.
+
+Nothing is changed and nothing is sent anywhere. The explanations come from a list that is part of SRS. A line SRS does
+not know yet is marked **Unknown**, and says so.
+
+![Problems and errors: the list on the left, the explanation on the right](images/problems-page.png)
+
+**The page, from the top.**
+
+| Part | What it does |
+|---|---|
+| **Period** | *This start-up* (the default), *The start-up before*, *The last 24 hours*, *The last 7 days*. The last three need a journal kept on disk (many distributions keep one; when there is none, SRS says so). |
+| **From** | *Kernel and services* (the default), *Kernel only* (drivers and hardware), *Services only* (the system's background programs). |
+| **Hide known harmless lines** | On by default. Lines SRS knows are harmless (many PCs print them at every start) are left out; the count beside it says how many. |
+| **Read the logs again** | Reads the logs again (read only). |
+| **What the PC says** (left) | One row per problem: **Level**, **Count** (repeats are grouped: "3" means the same line three times), **Line**, **First** and **Last** time, **From** (kernel, or the service's name). The most serious lines come first; lines SRS does not know come last. |
+| **What it means** (right) | The chosen line explained, always in the same order: *In plain words*, *Does it matter?*, *Detail*, *What you can do* (safest first), *Which device is it?*, *Words used*, *Sources*. |
+| **Open device page** | Opens SRS's own page for the device the line names: the USB tree for a USB port, the PCI devices for a graphics card, the drives for an NVMe drive, the volumes for a partition. Greyed when the line names no device. |
+| **Copy for a bug report** | Copies the line, how often it was seen and its explanation, **with identifiers removed** (host name, serial numbers, MAC and IP addresses, your user name) - ready for a forum post or a bug report. "Copied - identifiers removed" confirms it. |
+| **Explain a line** | Paste one line or many (up to 200) and press **Explain**. They are added at the top of the list as *pasted*; choose one to see its explanation. Prefixes such as `[    3.141592]`, `Nov 28 10:00:00 MYPC kernel:` or a `/dev/kmsg` header are understood and removed. **Clear pasted lines** removes them again. |
+
+![Explain a line: the owner's boot line pasted](images/problems-explain-line.png)
+
+**The levels.**
+
+| Level | Means |
+|---|---|
+| **Harmless** | Printed on many PCs, nothing is wrong. Hidden unless you untick *Hide known harmless lines*. |
+| **Worth a look** | Usually harmless, but if something does not work, this line is likely the reason. |
+| **Fix soon** | Something is not working as it should; it can get worse. |
+| **Serious** | Data or hardware is at risk. Only used where that is really so. |
+| **Unknown** | SRS does not know this line yet. The log's own level is shown with it: *Unknown (error)*, *Unknown (warning)*. |
+
+**An example: the line `usb 1-2: device descriptor read/64, error -71`.** In plain words: a USB device did not answer
+properly when the PC tried to start it, on bus 1, port 2. Does it matter? Worth a look: harmless if all your USB
+devices work (the PC usually tries again), and the reason if one does not show up. Detail: the PC first asks a new
+device for its "device descriptor" (a short ID record); error -71 (EPROTO) means the answer was garbled or late, which
+the kernel's USB documentation says normally points to the device, its cable, the port or power. What you can do:
+another port (one on the back of the PC), another cable, no hub (or a powered hub). Which device: what is on bus 1,
+port 2 now. Sources: the kernel's USB hub code and its USB error-code documentation.
+
+**Where the lines come from.** All read only:
+
+- Kernel lines of this start-up: the kernel log (`/dev/kmsg`), read as your user. On some systems only root may read
+  it (`kernel.dmesg_restrict=1`); then SRS uses the copy that *Run as root* saved (`~/.cache/srs/root/dmesg.txt`) if it
+  was saved after this start-up - that copy has no levels, so only lines SRS knows and lines that look like problems
+  are shown - and otherwise the journal's copy of the kernel log.
+- Service lines, and kernel lines of earlier periods: `journalctl -o json --priority=warning` (warnings and worse, at
+  most 20,000 entries), run with a fixed argument list. On a system without systemd's journal, kernel lines only.
+- Information lines (not warnings) are left out unless SRS knows them as a real problem.
+
+**The explanations.** A list that ships with SRS (`data/explain/` in the source, one file per area), each entry with a
+sample line that the tests check, and with its sources. In 3.1 the list starts small; every entry is marked whether a
+second reviewer has checked it against its sources yet ("This explanation has not been checked against its sources by
+a second reviewer yet" is shown until then). A wrong explanation is worse than none, so an entry goes in only with a
+source.
+
+**Suggest an explanation.** For an Unknown line, use **Copy for a bug report** and open an issue on SRS's GitHub page
+with the **Suggest an explanation** form: the log line, what it means in your words, and a link to where that is
+written (kernel documentation, a man page, the driver's source). To try an entry yourself first: write it in the
+format of `data/explain/` into a folder and run `sysreport-search explain --data FOLDER --line "the line"`.
+
+**From a terminal.** `sysreport-search explain` prints the same list; `sysreport-search explain --line "<the line>"`
+explains one line (or `--line -` for lines from standard input); `--json` for scripts. Like a saved report, its output
+has identifiers removed unless `--no-redact` is given. See the [CLI reference](CLI-REFERENCE.md#explain---problems-and-errors-31).
+
+**Privacy.** On screen the lines are shown as they are (it is your PC). Everything that leaves the page - Copy for a
+bug report, the Report tab's Copy and Save Report, the command line - removes identifiers by default.
+
+**Words used on this page.**
+
+- **Kernel log** - the Linux kernel's own diary of hardware and driver events (`dmesg`, `/dev/kmsg`).
+- **System journal** - systemd's log of the whole system: the kernel and every service (`journalctl`).
+- **Start-up (boot)** - one run of the PC from switching on to switching off; the logs are counted per start-up.
+- **Priority (level)** - how bad the log itself says a line is: emergency, alert, critical, error, warning, notice,
+  info, debug.
+- **Service** - a program systemd runs in the background (a "unit").
+- **Redaction (identifiers removed)** - host name, serials, MAC and IP addresses and the user name replaced by X.
+
+[Section Reference](SECTIONS/linux-os.md#problems-and-errors).
 
 ## 7. The panels and their buttons
 
@@ -5583,7 +5671,7 @@ In the classic view:
 - **Menu -> Save Report...** (or **Ctrl+S**) saves SIV's default set of items as text.
   Default file name: `srs-report.txt` while **Options -> Redact identifiers in saved reports** is on
   (the default since 3.0), `srs-<hostname>.txt` when you untick it.
-- **Menu -> Save All Items...** saves every one of the 560 items. Default name: `srs-report-all.txt`
+- **Menu -> Save All Items...** saves every one of the 561 items. Default name: `srs-report-all.txt`
   (`srs-<hostname>-all.txt` with Redact off).
   On the author's PC this is about 52,000 lines and takes about 12 seconds.
 
@@ -5790,7 +5878,7 @@ The Section Reference has "Healthy / typical values" and "Unusual values" for ev
 
 ## 16. Known limits and differences from SIV
 
-- **Two views, same data.** The main window and the classic view show the same 560 items with the
+- **Two views, same data.** The main window and the classic view show the same 561 items with the
   same text. The classic panels' extra buttons (for example Features, ARP, PnP Dev) are items in
   their own right: in the main window find them under **All N items** on the page, or with the
   search box. **Open in window** shows any tab as the classic panel with its button row.

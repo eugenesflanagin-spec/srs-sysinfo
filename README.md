@@ -39,8 +39,8 @@ Every one of SIV64X 5.87's **538 report items** has a counterpart in SRS
 as "not present" on a typical PC (Itanium, Xeon PIRs, RAID cards, IPMI, ...) and **38**
 Windows-only items, most of which show their Linux equivalent instead (services -> systemd,
 drivers -> kernel modules, registry find -> `/etc` and `~/.config`, WER -> coredumpctl, ...).
-SRS adds 22 items of its own (its benchmarks and their history, Stress & Burnin, SRS Burner (GPU Tuning), Find, ID Lookup, IR Blaster
-and a few more), so `sysreport-search --list` shows **560** in all.
+SRS adds 23 items of its own (its benchmarks and their history, Stress & Burnin, SRS Burner (GPU Tuning), Find, ID Lookup, IR Blaster,
+Problems and errors and a few more), so `sysreport-search --list` shows **561** in all.
 
 | Program | What |
 |---|---|
@@ -584,6 +584,8 @@ you see.
     srs-gui gpu-compare [--backends vulkan,hip,cuda,opencl] [--seconds S] [--device N] [--yes]
     srs-gui cuda-toolkit [--check|--install|--ask-again|--never-ask]   the optional NVIDIA CUDA toolkit
     srs-gui update-lists [--list] [--yes]   newest pci.ids / usb.ids / pnp.ids into ~/.local/share/srs/lists
+    srs-gui explain [--prev-boot|--since 24h|7d] [--all] [--json]   (3.1) the PC's warnings and errors, explained in plain words
+    srs-gui explain --line "<a log line>"   explain one line from any PC (read only; identifiers removed unless --no-redact)
     srs-gui gpu-top [--list|--dump|--gpu-metrics|--smi|--tui|--process|...] [-J] [--device N [--wake]] [--pc]   The Big Top's GPU view (also big-top; GRBM only with --pc, sleeping GPUs only with --wake)
     srs-gui --tray                         start with only the tray icons (SRS's own and / or the live meters)
     srs-gui work [--threads N] [--seconds S] [--only GROUPS] [--libs zlib,zstd,lz4,xz] [--single] [--yes]

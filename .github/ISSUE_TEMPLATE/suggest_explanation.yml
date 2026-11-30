@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# .github/ISSUE_TEMPLATE/suggest_explanation.yml - suggest an entry for Problems and errors (SRS 3.1).
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+name: Suggest an explanation (Problems and errors)
+description: A log line SRS does not know yet ("Unknown"), or an explanation that is wrong - with what it means and where that is written.
+labels: [explain]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you! SRS explains log lines from a list that ships with it (`data/explain/` in the source).
+        **A wrong explanation is worse than none**, so every entry needs a source anyone can check:
+        the kernel's documentation (docs.kernel.org), a man page, the driver's source code, or an
+        upstream bug report. A forum post alone is not enough.
+
+        **Copy the line with identifiers removed:** in SRS, choose the line on Operating system ->
+        Problems and errors and press **Copy for a bug report**, or run
+        `sysreport-search explain --line "<the line>"` (both remove the host name, serial numbers,
+        MAC and IP addresses and your user name). Check the text before you post it.
+  - type: textarea
+    id: line
+    attributes:
+      label: The log line
+      description: One line (or a few lines of the same problem), as SRS or the log shows it, identifiers removed.
+      placeholder: "usb 1-2: device descriptor read/64, error -71"
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: meaning
+    attributes:
+      label: What it means
+      description: |
+        In plain words: what happened, does it matter (harmless / worth a look / fix soon / serious), and what
+        a user can do about it, safest first. If SRS already explains it and the explanation is wrong, say
+        which part and why.
+    validations:
+      required: true
+  - type: textarea
+    id: sources
+    attributes:
+      label: The source link(s)
+      description: Where the meaning is written - one link per line (docs.kernel.org, a man page, the driver's source at a tagged version, an upstream bug).
+      placeholder: "https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/hub.c"
+    validations:
+      required: true
+  - type: textarea
+    id: entry
+    attributes:
+      label: An entry, if you wrote one (optional)
+      description: |
+        In the format of `data/explain/*.txt` (see explain.h in the source). You can try it first:
+        save it in a folder as `mine.txt` and run `sysreport-search explain --data FOLDER --line "the line"`.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: SRS version
+      description: Output of `sysreport-search --version` (first line is enough).
+      placeholder: sysreport-search 3.1.0 (...)

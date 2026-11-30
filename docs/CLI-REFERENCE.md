@@ -21,7 +21,7 @@ SRS has four programs:
 So `srs-gui -save` and `sysreport-search -save` do the same thing.
 
 > **Note:** `sysreport-search --help` lists every command, including `-save`, `--list`, `burn`,
-> `bench`, `ipi`, `latency`, `pi`, `crypto`, `prime`, `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`, `gpu-tune` (also `burner`), `cuda-toolkit`, `gpu-top` (also `big-top`), `ir` and `update-lists`.
+> `bench`, `ipi`, `latency`, `pi`, `crypto`, `prime`, `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu-burn`, `gpu-compare`, `gpu-tune` (also `burner`), `cuda-toolkit`, `gpu-top` (also `big-top`), `ir`, `update-lists` and `explain`.
 
 > **zsh users:** quote anything with square brackets: `sysreport-search '-save=[cpuid]'`.
 > Without quotes zsh treats `[...]` as a file pattern and says "no matches found".
@@ -84,6 +84,8 @@ sysreport-search burner expert [status | on | off] | clock-limits [--json] | pow
 sysreport-search burner vrm [--json]                                               (3.0, detection only; prints its warning first)
 sysreport-search cuda-toolkit [--check|--install|--ask-again|--never-ask]
 sysreport-search update-lists [--list] [--yes]
+sysreport-search explain [--boot|--prev-boot|--since 24h|7d] [--kernel|--services] [--all] [--json]   (3.1, read only)
+sysreport-search explain --line TEXT [--line TEXT ...] [--json] | --entries [--json] [--data DIR]
 sysreport-search ir [--status|--list|--send REMOTE BUTTON|--send-code HEX|--learn [--save REMOTE BUTTON]|--probe|--reset|--export FILE|--import FILE] [--repeat N] [--dry-run] [--yes]
 sysreport-search gpu-top|big-top [--list|--dump|--gpu-metrics|--drm-info|--pp-table|--process|--xdna|--smi|--tui] [-J] [--device N [--wake]] [--pc] [--interval MS] [-n COUNT]
 
@@ -108,7 +110,7 @@ Prints the usage text: every command, `-save`, `--list`, `guide`, the load comma
 `srs-gui` start options. Exit code 0.
 
 ```
-usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists} ...
+usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...
 
 SIV-style search for the native system report (srs-sysreport).
 
@@ -2435,6 +2437,71 @@ same under **Options -> NVIDIA CUDA toolkit for GPU tests...** (User Guide 9.20)
 Exit code 0: shown, or installed and NVRTC found; 1: not started (with the reason) or the install
 failed; 2: not confirmed, no terminal, or a bad option.
 
+### `explain` - Problems and errors (3.1)
+
+**In plain words.** The PC's warnings and errors, each explained in plain words; or explain any log line you give it.
+Read only: nothing is changed and nothing is sent anywhere. The same as the window's Operating system -> Problems and
+errors tab ([User Guide 6.17](USER-GUIDE.md#617-problems-and-errors-31)).
+
+```
+sysreport-search explain [--boot | --prev-boot | --since 24h|7d] [--kernel | --services] [--all] [--json]
+sysreport-search explain --line TEXT [--line TEXT ...] [--json]      (--line - reads up to 200 lines from standard input)
+sysreport-search explain --entries [--json]
+```
+
+| Option | Meaning | Default |
+|---|---|---|
+| (none) / `--boot` | This start-up's warnings and errors | this start-up |
+| `--prev-boot` | The start-up before (needs a journal kept on disk) | |
+| `--since 24h`, `--since 7d` | The last 24 hours / 7 days | |
+| `--kernel`, `--services` | Kernel lines only / service lines only | both |
+| `--all` | Also the lines SRS knows to be harmless (otherwise hidden and counted) | off |
+| `--line TEXT` | Explain this line (repeat for more); `-` reads lines from standard input. Prefixes such as `[  3.14]`, `Nov 28 10:00:00 MYPC kernel:` or a `/dev/kmsg` header are removed first | |
+| `--entries` | List the explanations SRS has (id, level, where the line is printed, source-checked, a sample) | |
+| `--data DIR` | Use the entries in `DIR/*.txt` instead of the built-in list (to try a new entry before you suggest it) | |
+| `--json` | JSON for scripts (`"format": "srs-explain"`, `"srs-explain-lines"` or `"srs-explain-entries"`) | |
+| `--no-redact` | Keep identifiers. Without it the output removes them like a saved report: host name, serials, MAC and IP addresses, the user's name | redacted |
+
+Where the lines come from: kernel lines of this start-up from `/dev/kmsg` (as your user; where only root may read it,
+srs-root's saved `dmesg.txt` if it was saved after this start-up, else the journal's copy); service lines and earlier
+periods from `journalctl -o json --priority=warning -n 20000` with `-b 0`, `-b -1`, `--since=-24h` or `--since=-7d`,
+run with a fixed argument list (no shell). Repeats are grouped; information lines are left out unless SRS knows them as
+a real problem.
+
+```
+$ sysreport-search explain
+Problems and errors - this start-up, kernel and services
+Read from: the kernel log (/dev/kmsg); the system journal (journalctl)
+Identifiers removed (host name, serials, MAC and IP addresses, your user name); --no-redact keeps them.
+1 line known to be harmless hidden (--all shows them).
+
+Level             Count  First            Last             From             Line
+Worth a look          3  Nov 24 16:00:02  Nov 24 16:00:02  kernel           usb 1-2: device descriptor read/64, error -71
+Unknown (warning)     1  Nov 24 16:00:09  Nov 24 16:00:09  kernel           made-up driver: link to XXX.XXX.X.XX lost
+
+Explain one: sysreport-search explain --line "<the line>"
+```
+
+```
+$ sysreport-search explain --line "usb 1-2: device descriptor read/64, error -71"
+usb 1-2: device descriptor read/64, error -71
+  Explained: Worth a look [usb-descriptor-read-eproto]
+
+  In plain words
+    A USB device did not answer properly when the PC tried to start it (USB port 1-2).
+
+  Does it matter? Worth a look
+    Harmless if all your USB devices work: the PC usually tries again and the second try works. ...
+  ...
+  What you can do
+    1. If every device works, you can leave it. It often appears once at start-up while devices wake up.
+    2. Plug the device into another USB port, ideally one on the back of the PC (those are on the board itself).
+  ...
+```
+
+Exit status: 0 the list was read, or at least one `--line` was explained; 3 no line given with `--line` was explained
+(SRS does not know them yet); 1 no log could be read, or the `--data` folder does not load; 2 usage error.
+
 ### `update-lists` - newer hardware name lists (2.4)
 
 ```
@@ -2809,8 +2876,9 @@ Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DD
 
 | Code | Meaning |
 |---|---|
-| 0 | Success; `find` found matches; `burn` passed |
+| 0 | Success; `find` found matches; `burn` passed; `explain` read the logs or explained a line |
 | 1 | `find` found no matches; lookup or benchmark failed; `burn` failed; `gpu-top` found no GPU or could not open one; `gpu-tune status` found no graphics card; `burner plan` would be refused; `burner apply` / `restore`: the GPU service refused or the change failed; `burner agree`: other words typed |
+| 3 | `explain --line`: no line was explained (SRS does not know them yet) |
 | 2 | Usage error (missing or unknown argument, bad value); `find` found no report folder; `burn` had nothing to run; a benchmark was not started (answered No, or no terminal and no `--yes`); `burner apply` / `restore` sent nothing (no agreement, no terminal and no `--yes` / `--confirm`, cancelled, no GPU service, the service would refuse it, LACT names no profile for `restore lact`); `burner agree` without a terminal |
 | 130 | `burn` stopped with Ctrl+C |
 | 10-15 | `gpu-burn --json` only: 10 stopped, 11 FAIL (compute errors, or wrong values read back from video memory), 12 could not start, 13 ended early (with `--load vram` also a run too short to read every part back), 14 a GPU reset in the kernel log (`--watch-kernel`), 15 the temperature limit - see [`gpu-burn`](#gpu-burn---gpu-burnin) |

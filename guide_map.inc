@@ -369,6 +369,7 @@
 { "present", "sections-processors--processor-features-present" },
 { "prime-sieve", "sections-tools--prime-sieve" },
 { "priv", "sections-linux-os--privileges" },
+{ "problems", "sections-linux-os--problems-and-errors" },
 { "processes", "sections-linux-os--processes" },
 { "processor", "sections-processors--processor" },
 { "processors", "sections-processors--processors" },

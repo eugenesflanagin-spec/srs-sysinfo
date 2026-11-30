@@ -55,6 +55,7 @@ This group holds the items that SIV64X (System Information Viewer, by Ray Hinchl
 - [Power policy](#power-policy) `power-policy`
 - [Power scheme](#power-scheme) `power-scheme`
 - [Privileges](#privileges) `priv`
+- [Problems and errors](#problems-and-errors) `problems`
 - [Processes](#processes) `processes`
 - [Product IDs](#product-ids) `product-ids`
 - [Product keys](#product-keys) `products`
@@ -938,6 +939,27 @@ This group holds the items that SIV64X (System Information Viewer, by Ray Hinchl
 **Where Linux gets it.** `/proc/self/status` (`CapEff`, `CapPrm`, `CapInh`, `CapBnd`, `CapAmb`, `NoNewPrivs`, `Seccomp`); `getuid()` and friends.
 
 **Background.** Capabilities let a program do one root-only thing without full root. For example, `CAP_NET_BIND_SERVICE` lets a web server use port 80.
+
+---
+## Problems and errors
+`problems` - Linux data
+
+**In plain words.** This start-up's warnings and errors from the kernel log and the system journal, each explained in plain words (SRS 3.1). In the main window it is the second tab of the Operating system page, with filters, a box to explain any pasted line, and buttons to open the device's page and to copy a line for a bug report; see [User Guide 6.17](../USER-GUIDE.md#617-problems-and-errors-31). This item is the same list as text: its Report tab, Copy and Save Report.
+
+**What you see.**
+- `Kernel lines` / `Service lines` - where the lines were read from: the kernel log (`/dev/kmsg`), srs-root's saved copy (`dmesg.txt`), or the journal's copy; the system journal (`journalctl`).
+- `Note` - what could not be read and why, in plain words (for example "The kernel log can only be read as root on this PC").
+- `Hidden` - how many lines SRS knows to be harmless were left out.
+- The list: `Level` (Harmless, Worth a look, Fix soon, Serious, or `Unknown (error)` / `Unknown (warning)` for lines SRS does not know yet), `Count` (repeats grouped), `First` and `Last` time, `From` (kernel or the service), `Line`.
+- Under the list, each explained line once with its explanation: *In plain words*, *Does it matter?*, *Detail*, *What you can do*, *Which device is it?*, *Words used*, *Sources*, and a note while the entry has not been checked against its sources by a second reviewer.
+
+**Healthy / typical values.** A few lines are normal on most PCs: an ACPI "BIOS Error (bug)" (hidden as harmless), a USB device that needed a second try at start-up. Nothing of level Serious.
+
+**Unusual values and what they suggest.** Serious or Fix soon lines (drive timeouts, file-system checksum errors, GPU ring timeouts, the out-of-memory killer): read their explanation. Many unknown lines from one driver: that driver (or its hardware) is unhappy; the lines around them in `journalctl -b` say more.
+
+**Where Linux gets it.** `/dev/kmsg` (read as the user; with `kernel.dmesg_restrict=1` only root may, then srs-root's `~/.cache/srs/root/dmesg.txt` when it was saved after this start-up, else the journal); `journalctl -o json --priority=warning -b 0` (read only, a fixed argument list). The explanations: SRS's own list (`data/explain/` in the source). A saved report removes identifiers (also IP addresses and the user's name) unless `--no-redact`.
+
+**Background.** The command `sysreport-search explain` prints the same list (other periods with `--prev-boot` / `--since 24h|7d`) and `sysreport-search explain --line "<the line>"` explains one line from any PC. See the [CLI reference](../CLI-REFERENCE.md#explain---problems-and-errors-31).
 
 ---
 ## Processes  

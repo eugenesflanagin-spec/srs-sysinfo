@@ -66,7 +66,7 @@ Software's product, used here only to say what SRS is modelled on.</p>
 <p>Other pages:</p>
 <ul>
 <li><a href="#sections-readme">SECTIONS/README.md</a> -
-<strong>Section Reference</strong>: every one of the 560 items, field by
+<strong>Section Reference</strong>: every one of the 561 items, field by
 field, what each value means, what is normal and what is not. Start here
 to <em>learn</em>.</li>
 <li><a href="#cli-reference">CLI-REFERENCE.md</a> - every command-line
@@ -145,7 +145,7 @@ service (<a href="#user-guide--923-srs-burner-gpu-tuning">9.23</a>).</li>
 topic (processor, memory, sensors ...). For SIV users, the
 <strong>classic view</strong> looks and behaves like SIV, the
 long-running Windows tool, so they feel at home. It has all 538 of SIV
-5.87's report items (560 in total with SRS's own extras):</p>
+5.87's report items (561 in total with SRS's own extras):</p>
 <ul>
 <li><strong>364</strong> show real Linux data.</li>
 <li><strong>136</strong> are hardware most PCs do not have (Itanium,
@@ -988,7 +988,7 @@ href="#user-guide--10-options">10</a>).</p>
 on them</h3>
 <p>Every page groups the items of one topic. "Item" is SRS's word for
 one table of information, such as <strong>Sensor status</strong> or
-<strong>SMART drives</strong>; there are 560 of them.</p>
+<strong>SMART drives</strong>; there are 561 of them.</p>
 <table>
 <thead>
 <tr>
@@ -3288,6 +3288,208 @@ once at start) and it changes nothing on the PC.</p>
 systemd-nspawn). SRS runs in them but does not say so. Windows Subsystem
 for Linux 2 is a Hyper-V virtual machine and is named as that.</p>
 <p><a href="#sections-processors--hypervisor">Section
+Reference</a>.</p>
+<h3 id="user-guide--617-problems-and-errors-31">6.17 Problems and errors (3.1)</h3>
+<p><strong>In plain words.</strong> Linux writes down every problem it
+notices: a USB device that did not answer, a drive that was slow, a
+program closed because memory ran out, a service that failed. Those
+lines are in the <em>kernel log</em> and the <em>system journal</em>,
+written for programmers. The <strong>Problems and errors</strong> tab
+(Operating system page, second tab) lists this start-up's warnings and
+errors and explains each one in plain words: what it means, whether it
+matters, what you can do, which device it is about, the words used and
+where the explanation comes from. You can also paste any log line</p>
+<ul>
+<li>from a forum post, another PC, a photo of a screen you typed out -
+and SRS explains it.</li>
+</ul>
+<p>Nothing is changed and nothing is sent anywhere. The explanations
+come from a list that is part of SRS. A line SRS does not know yet is
+marked <strong>Unknown</strong>, and says so.</p>
+<p><img src="../images/problems-page.png"
+alt="Problems and errors: the list on the left, the explanation on the right" /></p>
+<p><strong>The page, from the top.</strong></p>
+<table>
+<thead>
+<tr>
+<th>Part</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Period</strong></td>
+<td><em>This start-up</em> (the default), <em>The start-up before</em>,
+<em>The last 24 hours</em>, <em>The last 7 days</em>. The last three
+need a journal kept on disk (many distributions keep one; when there is
+none, SRS says so).</td>
+</tr>
+<tr>
+<td><strong>From</strong></td>
+<td><em>Kernel and services</em> (the default), <em>Kernel only</em>
+(drivers and hardware), <em>Services only</em> (the system's background
+programs).</td>
+</tr>
+<tr>
+<td><strong>Hide known harmless lines</strong></td>
+<td>On by default. Lines SRS knows are harmless (many PCs print them at
+every start) are left out; the count beside it says how many.</td>
+</tr>
+<tr>
+<td><strong>Read the logs again</strong></td>
+<td>Reads the logs again (read only).</td>
+</tr>
+<tr>
+<td><strong>What the PC says</strong> (left)</td>
+<td>One row per problem: <strong>Level</strong>, <strong>Count</strong>
+(repeats are grouped: "3" means the same line three times),
+<strong>Line</strong>, <strong>First</strong> and <strong>Last</strong>
+time, <strong>From</strong> (kernel, or the service's name). The most
+serious lines come first; lines SRS does not know come last.</td>
+</tr>
+<tr>
+<td><strong>What it means</strong> (right)</td>
+<td>The chosen line explained, always in the same order: <em>In plain
+words</em>, <em>Does it matter?</em>, <em>Detail</em>, <em>What you can
+do</em> (safest first), <em>Which device is it?</em>, <em>Words
+used</em>, <em>Sources</em>.</td>
+</tr>
+<tr>
+<td><strong>Open device page</strong></td>
+<td>Opens SRS's own page for the device the line names: the USB tree for
+a USB port, the PCI devices for a graphics card, the drives for an NVMe
+drive, the volumes for a partition. Greyed when the line names no
+device.</td>
+</tr>
+<tr>
+<td><strong>Copy for a bug report</strong></td>
+<td>Copies the line, how often it was seen and its explanation,
+<strong>with identifiers removed</strong> (host name, serial numbers,
+MAC and IP addresses, your user name) - ready for a forum post or a bug
+report. "Copied - identifiers removed" confirms it.</td>
+</tr>
+<tr>
+<td><strong>Explain a line</strong></td>
+<td>Paste one line or many (up to 200) and press
+<strong>Explain</strong>. They are added at the top of the list as
+<em>pasted</em>; choose one to see its explanation. Prefixes such as
+<code>[    3.141592]</code>, <code>Nov 28 10:00:00 MYPC kernel:</code>
+or a <code>/dev/kmsg</code> header are understood and removed.
+<strong>Clear pasted lines</strong> removes them again.</td>
+</tr>
+</tbody>
+</table>
+<p><img src="../images/problems-explain-line.png"
+alt="Explain a line: the owner&#39;s boot line pasted" /></p>
+<p><strong>The levels.</strong></p>
+<table>
+<thead>
+<tr>
+<th>Level</th>
+<th>Means</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Harmless</strong></td>
+<td>Printed on many PCs, nothing is wrong. Hidden unless you untick
+<em>Hide known harmless lines</em>.</td>
+</tr>
+<tr>
+<td><strong>Worth a look</strong></td>
+<td>Usually harmless, but if something does not work, this line is
+likely the reason.</td>
+</tr>
+<tr>
+<td><strong>Fix soon</strong></td>
+<td>Something is not working as it should; it can get worse.</td>
+</tr>
+<tr>
+<td><strong>Serious</strong></td>
+<td>Data or hardware is at risk. Only used where that is really so.</td>
+</tr>
+<tr>
+<td><strong>Unknown</strong></td>
+<td>SRS does not know this line yet. The log's own level is shown with
+it: <em>Unknown (error)</em>, <em>Unknown (warning)</em>.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>An example: the line
+<code>usb 1-2: device descriptor read/64, error -71</code>.</strong> In
+plain words: a USB device did not answer properly when the PC tried to
+start it, on bus 1, port 2. Does it matter? Worth a look: harmless if
+all your USB devices work (the PC usually tries again), and the reason
+if one does not show up. Detail: the PC first asks a new device for its
+"device descriptor" (a short ID record); error -71 (EPROTO) means the
+answer was garbled or late, which the kernel's USB documentation says
+normally points to the device, its cable, the port or power. What you
+can do: another port (one on the back of the PC), another cable, no hub
+(or a powered hub). Which device: what is on bus 1, port 2 now. Sources:
+the kernel's USB hub code and its USB error-code documentation.</p>
+<p><strong>Where the lines come from.</strong> All read only:</p>
+<ul>
+<li>Kernel lines of this start-up: the kernel log
+(<code>/dev/kmsg</code>), read as your user. On some systems only root
+may read it (<code>kernel.dmesg_restrict=1</code>); then SRS uses the
+copy that <em>Run as root</em> saved
+(<code>~/.cache/srs/root/dmesg.txt</code>) if it was saved after this
+start-up - that copy has no levels, so only lines SRS knows and lines
+that look like problems are shown - and otherwise the journal's copy of
+the kernel log.</li>
+<li>Service lines, and kernel lines of earlier periods:
+<code>journalctl -o json --priority=warning</code> (warnings and worse,
+at most 20,000 entries), run with a fixed argument list. On a system
+without systemd's journal, kernel lines only.</li>
+<li>Information lines (not warnings) are left out unless SRS knows them
+as a real problem.</li>
+</ul>
+<p><strong>The explanations.</strong> A list that ships with SRS
+(<code>data/explain/</code> in the source, one file per area), each
+entry with a sample line that the tests check, and with its sources. In
+3.1 the list starts small; every entry is marked whether a second
+reviewer has checked it against its sources yet ("This explanation has
+not been checked against its sources by a second reviewer yet" is shown
+until then). A wrong explanation is worse than none, so an entry goes in
+only with a source.</p>
+<p><strong>Suggest an explanation.</strong> For an Unknown line, use
+<strong>Copy for a bug report</strong> and open an issue on SRS's GitHub
+page with the <strong>Suggest an explanation</strong> form: the log
+line, what it means in your words, and a link to where that is written
+(kernel documentation, a man page, the driver's source). To try an entry
+yourself first: write it in the format of <code>data/explain/</code>
+into a folder and run
+<code>sysreport-search explain --data FOLDER --line "the line"</code>.</p>
+<p><strong>From a terminal.</strong>
+<code>sysreport-search explain</code> prints the same list;
+<code>sysreport-search explain --line "&lt;the line&gt;"</code> explains
+one line (or <code>--line -</code> for lines from standard input);
+<code>--json</code> for scripts. Like a saved report, its output has
+identifiers removed unless <code>--no-redact</code> is given. See the <a
+href="#cli-reference--explain---problems-and-errors-31">CLI
+reference</a>.</p>
+<p><strong>Privacy.</strong> On screen the lines are shown as they are
+(it is your PC). Everything that leaves the page - Copy for a bug
+report, the Report tab's Copy and Save Report, the command line -
+removes identifiers by default.</p>
+<p><strong>Words used on this page.</strong></p>
+<ul>
+<li><strong>Kernel log</strong> - the Linux kernel's own diary of
+hardware and driver events (<code>dmesg</code>,
+<code>/dev/kmsg</code>).</li>
+<li><strong>System journal</strong> - systemd's log of the whole system:
+the kernel and every service (<code>journalctl</code>).</li>
+<li><strong>Start-up (boot)</strong> - one run of the PC from switching
+on to switching off; the logs are counted per start-up.</li>
+<li><strong>Priority (level)</strong> - how bad the log itself says a
+line is: emergency, alert, critical, error, warning, notice, info,
+debug.</li>
+<li><strong>Service</strong> - a program systemd runs in the background
+(a "unit").</li>
+<li><strong>Redaction (identifiers removed)</strong> - host name,
+serials, MAC and IP addresses and the user name replaced by X.</li>
+</ul>
+<p><a href="#sections-linux-os--problems-and-errors">Section
 Reference</a>.</p>
 <h2 id="user-guide--7-the-panels-and-their-buttons">7. The panels and their
 buttons</h2>
@@ -10698,7 +10900,7 @@ Default file name: <code>srs-report.txt</code> while <strong>Options
 since 3.0), <code>srs-&lt;hostname&gt;.txt</code> when you untick
 it.</li>
 <li><strong>Menu -&gt; Save All Items...</strong> saves every one of the
-560 items. Default name: <code>srs-report-all.txt</code>
+561 items. Default name: <code>srs-report-all.txt</code>
 (<code>srs-&lt;hostname&gt;-all.txt</code> with Redact off). On the
 author's PC this is about 52,000 lines and takes about 12 seconds.</li>
 </ul>
@@ -11423,7 +11625,7 @@ href="#sections-readme">SECTIONS/README.md</a>.</p>
 differences from SIV</h2>
 <ul>
 <li><strong>Two views, same data.</strong> The main window and the
-classic view show the same 560 items with the same text. The classic
+classic view show the same 561 items with the same text. The classic
 panels' extra buttons (for example Features, ARP, PnP Dev) are items in
 their own right: in the main window find them under <strong>All N
 items</strong> on the page, or with the search box. <strong>Open in
@@ -11920,7 +12122,7 @@ affiliated with SIV or its author.) SIV is the work of Ray Hinchliffe,
 RH Software (rh-software.com).</p>
 <h2 id="sections-readme--how-to-use-this-reference">How to use this reference</h2>
 <p>This reference explains <strong>every item SRS can show</strong> -
-all 560 of them - one by one. For each item it says, in this order:</p>
+all 561 of them - one by one. For each item it says, in this order:</p>
 <ol type="1">
 <li><strong>In plain words</strong> - what it is, in one to three short
 sentences.</li>
@@ -26226,6 +26428,8 @@ overrides</a> <code>fmo-sts</code></li>
 <li><a href="#sections-linux-os--power-scheme">Power scheme</a>
 <code>power-scheme</code></li>
 <li><a href="#sections-linux-os--privileges">Privileges</a> <code>priv</code></li>
+<li><a href="#sections-linux-os--problems-and-errors">Problems and errors</a>
+<code>problems</code></li>
 <li><a href="#sections-linux-os--processes">Processes</a> <code>processes</code></li>
 <li><a href="#sections-linux-os--product-ids">Product IDs</a> <code>product-ids</code></li>
 <li><a href="#sections-linux-os--product-keys">Product keys</a> <code>products</code></li>
@@ -27912,6 +28116,63 @@ working.</p>
 <p><strong>Background.</strong> Capabilities let a program do one
 root-only thing without full root. For example,
 <code>CAP_NET_BIND_SERVICE</code> lets a web server use port 80.</p>
+<hr />
+<h2 id="sections-linux-os--problems-and-errors">Problems and errors</h2>
+<p><code>problems</code> - Linux data</p>
+<p><strong>In plain words.</strong> This start-up's warnings and errors
+from the kernel log and the system journal, each explained in plain
+words (SRS 3.1). In the main window it is the second tab of the
+Operating system page, with filters, a box to explain any pasted line,
+and buttons to open the device's page and to copy a line for a bug
+report; see <a href="#user-guide--617-problems-and-errors-31">User
+Guide 6.17</a>. This item is the same list as text: its Report tab, Copy
+and Save Report.</p>
+<p><strong>What you see.</strong></p>
+<ul>
+<li><code>Kernel lines</code> / <code>Service lines</code> - where the
+lines were read from: the kernel log (<code>/dev/kmsg</code>),
+srs-root's saved copy (<code>dmesg.txt</code>), or the journal's copy;
+the system journal (<code>journalctl</code>).</li>
+<li><code>Note</code> - what could not be read and why, in plain words
+(for example "The kernel log can only be read as root on this PC").</li>
+<li><code>Hidden</code> - how many lines SRS knows to be harmless were
+left out.</li>
+<li>The list: <code>Level</code> (Harmless, Worth a look, Fix soon,
+Serious, or <code>Unknown (error)</code> /
+<code>Unknown (warning)</code> for lines SRS does not know yet),
+<code>Count</code> (repeats grouped), <code>First</code> and
+<code>Last</code> time, <code>From</code> (kernel or the service),
+<code>Line</code>.</li>
+<li>Under the list, each explained line once with its explanation:
+<em>In plain words</em>, <em>Does it matter?</em>, <em>Detail</em>,
+<em>What you can do</em>, <em>Which device is it?</em>, <em>Words
+used</em>, <em>Sources</em>, and a note while the entry has not been
+checked against its sources by a second reviewer.</li>
+</ul>
+<p><strong>Healthy / typical values.</strong> A few lines are normal on
+most PCs: an ACPI "BIOS Error (bug)" (hidden as harmless), a USB device
+that needed a second try at start-up. Nothing of level Serious.</p>
+<p><strong>Unusual values and what they suggest.</strong> Serious or Fix
+soon lines (drive timeouts, file-system checksum errors, GPU ring
+timeouts, the out-of-memory killer): read their explanation. Many
+unknown lines from one driver: that driver (or its hardware) is unhappy;
+the lines around them in <code>journalctl -b</code> say more.</p>
+<p><strong>Where Linux gets it.</strong> <code>/dev/kmsg</code> (read as
+the user; with <code>kernel.dmesg_restrict=1</code> only root may, then
+srs-root's <code>~/.cache/srs/root/dmesg.txt</code> when it was saved
+after this start-up, else the journal);
+<code>journalctl -o json --priority=warning -b 0</code> (read only, a
+fixed argument list). The explanations: SRS's own list
+(<code>data/explain/</code> in the source). A saved report removes
+identifiers (also IP addresses and the user's name) unless
+<code>--no-redact</code>.</p>
+<p><strong>Background.</strong> The command
+<code>sysreport-search explain</code> prints the same list (other
+periods with <code>--prev-boot</code> / <code>--since 24h|7d</code>) and
+<code>sysreport-search explain --line "&lt;the line&gt;"</code> explains
+one line from any PC. See the <a
+href="#cli-reference--explain---problems-and-errors-31">CLI
+reference</a>.</p>
 <hr />
 <h2 id="sections-linux-os--processes">Processes</h2>
 <p><code>processes</code> - Linux data</p>
@@ -42205,8 +42466,8 @@ every command, including <code>-save</code>, <code>--list</code>,
 <code>net</code>, <code>gpu</code>, <code>gpu-burn</code>,
 <code>gpu-compare</code>, <code>gpu-tune</code> (also
 <code>burner</code>), <code>cuda-toolkit</code>, <code>gpu-top</code>
-(also <code>big-top</code>), <code>ir</code> and
-<code>update-lists</code>.</p>
+(also <code>big-top</code>), <code>ir</code>, <code>update-lists</code>
+and <code>explain</code>.</p>
 </blockquote>
 <blockquote>
 <p><strong>zsh users:</strong> quote anything with square brackets:
@@ -42275,6 +42536,8 @@ sysreport-search burner expert [status | on | off] | clock-limits [--json] | pow
 sysreport-search burner vrm [--json]                                               (3.0, detection only; prints its warning first)
 sysreport-search cuda-toolkit [--check|--install|--ask-again|--never-ask]
 sysreport-search update-lists [--list] [--yes]
+sysreport-search explain [--boot|--prev-boot|--since 24h|7d] [--kernel|--services] [--all] [--json]   (3.1, read only)
+sysreport-search explain --line TEXT [--line TEXT ...] [--json] | --entries [--json] [--data DIR]
 sysreport-search ir [--status|--list|--send REMOTE BUTTON|--send-code HEX|--learn [--save REMOTE BUTTON]|--probe|--reset|--export FILE|--import FILE] [--repeat N] [--dry-run] [--yes]
 sysreport-search gpu-top|big-top [--list|--dump|--gpu-metrics|--drm-info|--pp-table|--process|--xdna|--smi|--tui] [-J] [--device N [--wake]] [--pc] [--interval MS] [-n COUNT]
 
@@ -42294,7 +42557,7 @@ read-only)</h2>
 <p>Prints the usage text: every command, <code>-save</code>,
 <code>--list</code>, <code>guide</code>, the load commands and the
 <code>srs-gui</code> start options. Exit code 0.</p>
-<pre><code>usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists} ...
+<pre><code>usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...
 
 SIV-style search for the native system report (srs-sysreport).
 
@@ -47018,6 +47281,125 @@ toolkit for GPU tests...</strong> (User Guide 9.20).</p>
 <p>Exit code 0: shown, or installed and NVRTC found; 1: not started
 (with the reason) or the install failed; 2: not confirmed, no terminal,
 or a bad option.</p>
+<h3 id="cli-reference--explain---problems-and-errors-31"><code>explain</code> -
+Problems and errors (3.1)</h3>
+<p><strong>In plain words.</strong> The PC's warnings and errors, each
+explained in plain words; or explain any log line you give it. Read
+only: nothing is changed and nothing is sent anywhere. The same as the
+window's Operating system -&gt; Problems and errors tab (<a
+href="#user-guide--617-problems-and-errors-31">User Guide
+6.17</a>).</p>
+<pre><code>sysreport-search explain [--boot | --prev-boot | --since 24h|7d] [--kernel | --services] [--all] [--json]
+sysreport-search explain --line TEXT [--line TEXT ...] [--json]      (--line - reads up to 200 lines from standard input)
+sysreport-search explain --entries [--json]</code></pre>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Meaning</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>(none) / <code>--boot</code></td>
+<td>This start-up's warnings and errors</td>
+<td>this start-up</td>
+</tr>
+<tr>
+<td><code>--prev-boot</code></td>
+<td>The start-up before (needs a journal kept on disk)</td>
+<td></td>
+</tr>
+<tr>
+<td><code>--since 24h</code>, <code>--since 7d</code></td>
+<td>The last 24 hours / 7 days</td>
+<td></td>
+</tr>
+<tr>
+<td><code>--kernel</code>, <code>--services</code></td>
+<td>Kernel lines only / service lines only</td>
+<td>both</td>
+</tr>
+<tr>
+<td><code>--all</code></td>
+<td>Also the lines SRS knows to be harmless (otherwise hidden and
+counted)</td>
+<td>off</td>
+</tr>
+<tr>
+<td><code>--line TEXT</code></td>
+<td>Explain this line (repeat for more); <code>-</code> reads lines from
+standard input. Prefixes such as <code>[  3.14]</code>,
+<code>Nov 28 10:00:00 MYPC kernel:</code> or a <code>/dev/kmsg</code>
+header are removed first</td>
+<td></td>
+</tr>
+<tr>
+<td><code>--entries</code></td>
+<td>List the explanations SRS has (id, level, where the line is printed,
+source-checked, a sample)</td>
+<td></td>
+</tr>
+<tr>
+<td><code>--data DIR</code></td>
+<td>Use the entries in <code>DIR/*.txt</code> instead of the built-in
+list (to try a new entry before you suggest it)</td>
+<td></td>
+</tr>
+<tr>
+<td><code>--json</code></td>
+<td>JSON for scripts (<code>"format": "srs-explain"</code>,
+<code>"srs-explain-lines"</code> or
+<code>"srs-explain-entries"</code>)</td>
+<td></td>
+</tr>
+<tr>
+<td><code>--no-redact</code></td>
+<td>Keep identifiers. Without it the output removes them like a saved
+report: host name, serials, MAC and IP addresses, the user's name</td>
+<td>redacted</td>
+</tr>
+</tbody>
+</table>
+<p>Where the lines come from: kernel lines of this start-up from
+<code>/dev/kmsg</code> (as your user; where only root may read it,
+srs-root's saved <code>dmesg.txt</code> if it was saved after this
+start-up, else the journal's copy); service lines and earlier periods
+from <code>journalctl -o json --priority=warning -n 20000</code> with
+<code>-b 0</code>, <code>-b -1</code>, <code>--since=-24h</code> or
+<code>--since=-7d</code>, run with a fixed argument list (no shell).
+Repeats are grouped; information lines are left out unless SRS knows
+them as a real problem.</p>
+<pre><code>$ sysreport-search explain
+Problems and errors - this start-up, kernel and services
+Read from: the kernel log (/dev/kmsg); the system journal (journalctl)
+Identifiers removed (host name, serials, MAC and IP addresses, your user name); --no-redact keeps them.
+1 line known to be harmless hidden (--all shows them).
+
+Level             Count  First            Last             From             Line
+Worth a look          3  Nov 24 16:00:02  Nov 24 16:00:02  kernel           usb 1-2: device descriptor read/64, error -71
+Unknown (warning)     1  Nov 24 16:00:09  Nov 24 16:00:09  kernel           made-up driver: link to XXX.XXX.X.XX lost
+
+Explain one: sysreport-search explain --line &quot;&lt;the line&gt;&quot;</code></pre>
+<pre><code>$ sysreport-search explain --line &quot;usb 1-2: device descriptor read/64, error -71&quot;
+usb 1-2: device descriptor read/64, error -71
+  Explained: Worth a look [usb-descriptor-read-eproto]
+
+  In plain words
+    A USB device did not answer properly when the PC tried to start it (USB port 1-2).
+
+  Does it matter? Worth a look
+    Harmless if all your USB devices work: the PC usually tries again and the second try works. ...
+  ...
+  What you can do
+    1. If every device works, you can leave it. It often appears once at start-up while devices wake up.
+    2. Plug the device into another USB port, ideally one on the back of the PC (those are on the board itself).
+  ...</code></pre>
+<p>Exit status: 0 the list was read, or at least one <code>--line</code>
+was explained; 3 no line given with <code>--line</code> was explained
+(SRS does not know them yet); 1 no log could be read, or the
+<code>--data</code> folder does not load; 2 usage error.</p>
 <h3
 id="cli-reference--update-lists---newer-hardware-name-lists-24"><code>update-lists</code>
 - newer hardware name lists (2.4)</h3>
@@ -48112,8 +48494,8 @@ Search it with: sysreport-search find PATTERN   (or: sysreport-search id VVVV:DD
 <tbody>
 <tr>
 <td>0</td>
-<td>Success; <code>find</code> found matches; <code>burn</code>
-passed</td>
+<td>Success; <code>find</code> found matches; <code>burn</code> passed;
+<code>explain</code> read the logs or explained a line</td>
 </tr>
 <tr>
 <td>1</td>
@@ -48123,6 +48505,11 @@ open one; <code>gpu-tune status</code> found no graphics card;
 <code>burner plan</code> would be refused; <code>burner apply</code> /
 <code>restore</code>: the GPU service refused or the change failed;
 <code>burner agree</code>: other words typed</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>explain --line</code>: no line was explained (SRS does not
+know them yet)</td>
 </tr>
 <tr>
 <td>2</td>
@@ -49277,6 +49664,12 @@ href="#sections-graphics">graphics</a>.</em></li>
 </ul>
 <h2 id="glossary--e">E</h2>
 <ul>
+<li><strong>EPROTO (error -71)</strong> - Linux's "protocol error". In a
+USB line (<code>device descriptor read/64, error -71</code>) it means
+the device's answer was garbled or late, which normally points to the
+device, its cable, the port or power. <em>See: <a
+href="#user-guide--617-problems-and-errors-31">User Guide
+6.17</a>.</em></li>
 <li><strong>E-core</strong> - Efficiency core, a small, low-power core
 on hybrid CPUs such as Intel 12th generation and newer. <em>See: <a
 href="#sections-tools">tools</a>.</em></li>
@@ -50005,6 +50398,11 @@ systems only root may read it (<code>kernel.dmesg_restrict=1</code>).
 <em>See: <a href="#cli-reference--gpu-burn---gpu-burnin">CLI
 reference</a>, <a href="#user-guide--918-gpu-burnin">User Guide
 9.18</a>.</em></li>
+<li><strong>Kernel log priority (level)</strong> - how bad the log
+itself says a line is, from 0 to 7: emergency, alert, critical, error,
+warning, notice, info, debug. Problems and errors shows warnings and
+worse. <em>See: <a href="#user-guide--617-problems-and-errors-31">User
+Guide 6.17</a>.</em></li>
 <li><strong>kernel-log-gap</strong> - the failure word of an SRS Burner
 search step during which a reader of the <em>kernel log</em> lost lines
 (the log overran it, a read error, a line too long): SRS's own reader,
@@ -50549,6 +50947,11 @@ href="#user-guide--920-the-nvidia-cuda-toolkit-optional">User Guide
 </ul>
 <h2 id="glossary--o">O</h2>
 <ul>
+<li><strong>OOM killer (out of memory)</strong> - the kernel's last
+resort when RAM and swap are full: it ends one program to keep the rest
+running, and writes "Out of memory: Killed process" in the kernel log.
+<em>See: <a href="#user-guide--617-problems-and-errors-31">User Guide
+6.17</a>.</em></li>
 <li><strong>O_DIRECT</strong> - opening a file so reads and writes go
 straight to the drive, past Linux's page cache in RAM; benchmarks use it
 so they measure the drive, not the RAM. <em>See: <a
@@ -50597,6 +51000,16 @@ href="#sections-tools--srs-burner-gpu-tuning">tools</a>.</em></li>
 </ul>
 <h2 id="glossary--p">P</h2>
 <ul>
+<li><strong>Problems and errors</strong> - the Operating system page's
+tab (SRS 3.1) that lists the PC's warnings and errors from the kernel
+log and the system journal and explains each one in plain words: what it
+means, whether it matters (Harmless, Worth a look, Fix soon, Serious),
+what you can do, which device, words used and sources. Lines SRS does
+not know are marked Unknown. <em>See: <a
+href="#user-guide--617-problems-and-errors-31">User Guide 6.17</a>, <a
+href="#sections-linux-os--problems-and-errors">linux-os</a>, <a
+href="#cli-reference--explain---problems-and-errors-31">CLI
+reference</a>.</em></li>
 <li><strong>P-core</strong> - Performance core, a big, fast core on a
 hybrid CPU. <em>See: <a href="#sections-tools">tools</a>.</em></li>
 <li><strong>Page fault</strong> - what happens the first time a program
@@ -51073,6 +51486,12 @@ part of SRS. <em>See: <a href="#sections-processors">processors</a>,
 </ul>
 <h2 id="glossary--s">S</h2>
 <ul>
+<li><strong>System journal</strong> - systemd's log of the whole system:
+the kernel's lines and every service's, read with
+<code>journalctl</code>. Kept on disk on many distributions (then
+earlier start-ups can be read), only in memory on others. <em>See: <a
+href="#user-guide--617-problems-and-errors-31">User Guide
+6.17</a>.</em></li>
 <li><strong>SAE (Simultaneous Authentication of Equals)</strong> - the
 WPA3 password handshake, safer than WPA2's. <em>See: <a
 href="#sections-network">network</a>.</em></li>

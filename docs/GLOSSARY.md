@@ -193,6 +193,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 
 ## E
 
+- **EPROTO (error -71)** - Linux's "protocol error". In a USB line (`device descriptor read/64, error -71`) it means the device's answer was garbled or late, which normally points to the device, its cable, the port or power. *See: [User Guide 6.17](USER-GUIDE.md#617-problems-and-errors-31).*
 - **E-core** - Efficiency core, a small, low-power core on hybrid CPUs such as Intel 12th generation and newer. *See: [tools](SECTIONS/tools.md).*
 - **E820** - the firmware memory map that lists which physical address ranges are RAM or reserved. *See: [machine](SECTIONS/machine.md).*
 - **e820 map** - the memory map the PC firmware hands to the operating system at boot, marking RAM, reserved and ACPI ranges. *See: [buses-2](SECTIONS/buses-2.md).*
@@ -359,6 +360,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 - **k10temp** - the Linux driver that reads AMD CPU temperature sensors (Tctl, Tccd). *See: [processors](SECTIONS/processors.md).*
 - **Kernel (GPU)** - a small program that runs on the GPU, many copies at once (not the Linux kernel). *See: [tools](SECTIONS/tools.md).*
 - **Kernel log** - the Linux kernel's own diary (shown by `dmesg`; the file `/dev/kmsg`). Drivers write there when hardware misbehaves, for example when a GPU is reset. On some systems only root may read it (`kernel.dmesg_restrict=1`). *See: [CLI reference](CLI-REFERENCE.md#gpu-burn---gpu-burnin), [User Guide 9.18](USER-GUIDE.md#918-gpu-burnin).*
+- **Kernel log priority (level)** - how bad the log itself says a line is, from 0 to 7: emergency, alert, critical, error, warning, notice, info, debug. Problems and errors shows warnings and worse. *See: [User Guide 6.17](USER-GUIDE.md#617-problems-and-errors-31).*
 - **kernel-log-gap** - the failure word of an SRS Burner search step during which a reader of the *kernel log* lost lines (the log overran it, a read error, a line too long): SRS's own reader, or GPU Burnin's own watch (3.0). A GPU reset among the lost lines would not have been seen, so the step has no verdict ("the kernel log overran or could not be read, so a GPU reset may have been missed (no verdict)"). A plain `gpu-burn --watch-kernel` run that would have passed ends without a verdict the same way (exit 13). *See: [User Guide 9.23](USER-GUIDE.md#923-srs-burner-gpu-tuning), [CLI reference](CLI-REFERENCE.md).*
 - **Kernel module** - a loadable piece of the kernel, usually a driver; the Linux counterpart of a Windows driver. *See: [linux-os](SECTIONS/linux-os.md), [srs-items](SECTIONS/srs-items.md).*
 - **Kicker firmware** - a variant of an AMD GPU firmware file (`smu_14_0_3_kicker.bin`) that the amdgpu driver loads instead of the plain one for a few device and revision pairs. It did not get the November 2025 change that is reported to have closed the path to the regulator chips in `smu_14_0_3.bin`, so the VRM page gives such a card no closed / open verdict. *See: [User Guide 9.23](USER-GUIDE.md#923-srs-burner-gpu-tuning).*
@@ -484,6 +486,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 
 ## O
 
+- **OOM killer (out of memory)** - the kernel's last resort when RAM and swap are full: it ends one program to keep the rest running, and writes "Out of memory: Killed process" in the kernel log. *See: [User Guide 6.17](USER-GUIDE.md#617-problems-and-errors-31).*
 - **O_DIRECT** - opening a file so reads and writes go straight to the drive, past Linux's page cache in RAM; benchmarks use it so they measure the drive, not the RAM. *See: [tools](SECTIONS/tools.md).*
 - **OD_RANGE** - the part of amdgpu's OverDrive table that lists the lowest and highest value the driver accepts for each setting. It says what the driver takes, not what is safe. *See: [tools](SECTIONS/tools.md#srs-burner-gpu-tuning), [User Guide 9.23](USER-GUIDE.md#923-srs-burner-gpu-tuning).*
 - **ODT, ProcODT (on-die termination)** - a resistance a chip switches on at its own pins so signals on the memory bus do not bounce back; ProcODT is the processor's. Set by the BIOS, in ohms. *See: [machine](SECTIONS/machine.md).*
@@ -498,6 +501,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 
 ## P
 
+- **Problems and errors** - the Operating system page's tab (SRS 3.1) that lists the PC's warnings and errors from the kernel log and the system journal and explains each one in plain words: what it means, whether it matters (Harmless, Worth a look, Fix soon, Serious), what you can do, which device, words used and sources. Lines SRS does not know are marked Unknown. *See: [User Guide 6.17](USER-GUIDE.md#617-problems-and-errors-31), [linux-os](SECTIONS/linux-os.md#problems-and-errors), [CLI reference](CLI-REFERENCE.md#explain---problems-and-errors-31).*
 - **P-core** - Performance core, a big, fast core on a hybrid CPU. *See: [tools](SECTIONS/tools.md).*
 - **Page fault** - what happens the first time a program touches a page of memory the kernel has not set up yet: the kernel stops the program for a moment and supplies the page. *See: [tools](SECTIONS/tools.md).*
 - **Partial fill (VRAM pattern)** - a run of GPU Burnin's *VRAM pattern* load on a graphics card that had only 512 MiB to 1 GiB of video memory to fill: it runs, and the result says plainly that only part of the video memory was tested and how much (report, history line, JSON `partial_fill`). Below 512 MiB it does not start. *See: [tools](SECTIONS/tools.md#srs-burner-gpu-tuning), [User Guide 9.23](USER-GUIDE.md#923-srs-burner-gpu-tuning).*
@@ -611,6 +615,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 
 ## S
 
+- **System journal** - systemd's log of the whole system: the kernel's lines and every service's, read with `journalctl`. Kept on disk on many distributions (then earlier start-ups can be read), only in memory on others. *See: [User Guide 6.17](USER-GUIDE.md#617-problems-and-errors-31).*
 - **SAE (Simultaneous Authentication of Equals)** - the WPA3 password handshake, safer than WPA2's. *See: [network](SECTIONS/network.md).*
 - **Safety margin** - how far a search's suggestion stays back from the deepest value that passed (20 mV toward factory by default for the undervolt; 50 MHz below the highest value that passed for the overclock; one step below the step with the best bandwidth for the VRAM search), because a value right at the edge may fail in another program or on a warmer day. *See: [tools](SECTIONS/tools.md#srs-burner-gpu-tuning), [User Guide 9.23](USER-GUIDE.md#923-srs-burner-gpu-tuning).*
 - **Samba** - the Linux implementation of Windows file and printer sharing (SMB). *See: [network](SECTIONS/network.md).*

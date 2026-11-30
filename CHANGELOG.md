@@ -4,6 +4,43 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
+## 3.1.0 - unreleased
+
+Development version 3.0.99 until the release.
+
+- **New: Problems and errors** (Operating system page, second tab). This PC's warnings and errors from the kernel log
+  and the system journal, each explained in plain words, in the same order every time: what it means, does it matter
+  (Harmless, Worth a look, Fix soon, Serious), the detail, what you can do (safest first), which device it is, the
+  words used and the sources. Lines SRS does not know yet are marked Unknown and say so. Read only: nothing is changed
+  and nothing is sent anywhere.
+  - The page: Period (this start-up, the start-up before, the last 24 hours, the last 7 days), From (kernel and
+    services, kernel only, services only), Hide known harmless lines (on, with the count), repeats grouped with their
+    count and first / last time, the most serious first. On the right the explanation, Open device page (SRS's USB
+    tree, PCI, drive or volume page for the device the line names) and Copy for a bug report (always without
+    identifiers). Below, **Explain a line**: paste up to 200 lines from any PC.
+  - From a terminal: `sysreport-search explain` (the list; `--prev-boot`, `--since 24h|7d`, `--kernel`, `--services`,
+    `--all`, `--json`) and `sysreport-search explain --line "<the line>"` (or `--line -` for standard input);
+    `--entries` lists the explanations, `--data DIR` tries new ones. Exit 0 / 3 (no line explained) / 1 / 2.
+  - The report item `[problems]` (the page's Report tab, Copy, Save Report).
+  - Where the lines come from: `/dev/kmsg` as your user; where only root may read it, srs-root's saved `dmesg.txt`
+    when it was saved after this start-up (it has no levels: only known lines and lines that look like problems are
+    shown), else the journal's copy; `journalctl -o json --priority=warning` with a fixed argument list (no
+    libsystemd, no shell). Information lines are left out unless SRS knows them as a real problem.
+  - Identifiers removed by default everywhere the text leaves the page (Copy for a bug report, the command line, a
+    saved report): SRS's redaction plus IP addresses and the user's name; `--no-redact` keeps them. On screen the lines
+    are shown as they are.
+  - The explanations are a list in `data/explain/` (compiled in), each entry with a regular expression, sample lines
+    the tests check, a level and its sources. 3.1 starts with 10 entries (more follow before the release), each
+    message text checked against Linux v6.12 or systemd v257 and marked "not yet source-checked" until a second
+    review: USB device descriptor read error -71 (EPROTO), USB device not accepting an address, USB port
+    over-current, USB disconnect, NVMe I/O timeout, Btrfs checksum failure, the out-of-memory killer, ACPI "BIOS
+    Error (bug): Could not resolve symbol", amdgpu ring timeout, a systemd unit that failed.
+  - A new issue form, **Suggest an explanation**: the log line, what it means, the source link.
+  - For developers: `make check-explain` (in the release workflow): every entry loads with SRS's own strict loader,
+    every regex compiles, every sample matches its own entry and no other; `make test-explain` (the loader, matcher,
+    readers, grouping, the page under Xvfb, all on made-up logs; never this PC's logs, checked under strace),
+    `make fuzz-explain` (libFuzzer).
+
 ## 3.0.0 - 2026-11-30
 
 - **New licence: GPL-3.0-or-later.** From 3.0 on, SRS is licensed under the GNU General Public License
