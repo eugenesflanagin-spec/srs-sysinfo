@@ -4095,7 +4095,7 @@ The search changes **only the voltage offset**: never the power limit (it never 
 *No verdict* (the search ends and nothing is marked bad; nothing is suggested, except a labelled *partial
 suggestion* after Stop or the temperature limit, see below): the temperature limit (95 °C by
 default, measured at the card's **hotspot (junction)** when the card has that sensor, else at its edge: that is a
-cooling limit, not a sign of a bad value), **Stop**, a test that could not start or did not run as asked, the GPU
+cooling limit, not a sign of a bad value; 3.1: you can set it, see *The temperature limit* below), **Stop**, a test that could not start or did not run as asked, the GPU
 service ending the session, **a GPU reset of another card** (a second graphics card's trouble says nothing about
 this card) or, on a PC with two or more graphics cards, one SRS cannot pin on this card (the service's list of recent
 resets was full, it gave back fewer resets than it had counted, or it did not answer), and the GPU service restarting
@@ -4132,6 +4132,21 @@ below the floor - the result says so plainly, for example *it reached SRS's floo
 SRS's GPU service writes), so it went no deeper*. That is the end of the range, not a fault. An administrator can move
 the floor with **Limits and LACT...** on *Try a setting* (or `pkexec /usr/lib/srs/srs-burnerd --set-limit
 voltage-floor=MV`), with a strong warning first. Find a safe overclock says the same about SRS's clock ceiling.
+
+*The temperature limit (3.1).* **In plain words:** GPU Burnin ends a step when the card gets this hot. It is 95 °C
+unless you change it, and that is right for most cards - but many AMD cards are built to run their hotspot well above
+95 °C (their own *critical* point is often 105-115 °C), so on such a card every search could stop at the limit without a
+verdict. **Where:** *Temperature limit (°C)* under **Options** on each search page and in Quick tune's *Durations*:
+one setting for all of them, remembered for you (SRSDEF.ini, `Search Temperature Limit`). **The range:** 70 °C up to the
+card's own critical temperature of the sensor GPU Burnin watches (hotspot / junction, else edge; the driver's
+`tempN_crit` file) **minus 5 °C**, at most 110 °C; a card that reports no critical temperature allows at most 100 °C.
+The line beside the box says the range and the card's critical point. **Above 100 °C** a dialog explains the risk -
+the card is near its own throttle and critical point, and SRS only stops at the value you set - and you type the value
+to confirm it (OK stays greyed until then; Cancel puts the box back). **The memory:** the VRAM speed search also watches
+the memory's own sensor; above 100 °C its limit follows the same rule against the memory's own critical temperature (for
+example a memory critical at 106 °C gives 101 °C), and the plan says so. **From a terminal:** `--limit C`, above 100 °C
+with `--accept-high-limit`; `--plan` shows the card's critical temperatures and both limits. **Example (made-up card):**
+hotspot critical 112 °C, memory critical 106 °C: the box goes up to 107 °C; at 105 °C the memory's limit is 101 °C.
 
 *A partial suggestion.* After **Stop** or the temperature limit, the result may show a **partial suggestion**: the
 deepest value that passed plus the 20 mV margin (never deeper than −110 mV, or than the floor when the administrator
@@ -4267,7 +4282,8 @@ to confirm it. With the default floor nothing changes.
 | Final check (minutes) | 10 | The suggestion's final check (60 s load / 15 s pause). 0 = none: *not checked* |
 | First value | 0 mV | Where the search begins |
 | Last value | −110 mV | Where it ends at the latest: down to the GPU service's floor; past −110 mV only with the value typed at Start ([Searching past −110 mV](#searching-past-110-mv)) |
-| Step, margin, temperature limit, back end | 10 mV, 20 mV, 95 °C (hotspot / junction), Vulkan | Command line only: `--step`, `--margin`, `--limit`, `--backend` |
+| Step, margin, back end | 10 mV, 20 mV, Vulkan | Command line only: `--step`, `--margin`, `--backend` |
+| Temperature limit | 95 °C (hotspot / junction) | Options > Temperature limit (3.1; shared with every search and Quick tune, remembered); `--limit` |
 
 *From the command line:* `sysreport-search burner search undervolt --plan` shows the values and the limits and
 changes nothing (it makes no file or folder, and it also works while a search runs). `burner search undervolt`
@@ -4413,7 +4429,8 @@ is open, and says which search runs when it is another kind.
 | Final check (minutes) | 10 | The suggestion's final check. 0 = none: *not checked* |
 | First value | the card's offset now, or 0 MHz | Where the search begins (never below 0) |
 | Last value | the clock ceiling (+1000 MHz) | Where it ends at the latest - and the number you type at the pause |
-| Step, margin, speed drop, temperature limit, back end | 25 MHz, 50 MHz, 2 %, 95 °C, Vulkan | Command line only: `--step` (10 to 100), `--margin` (25 to 200), `--drop` (1 to 10), `--limit`, `--backend` |
+| Step, margin, speed drop, back end | 25 MHz, 50 MHz, 2 %, Vulkan | Command line only: `--step` (10 to 100), `--margin` (25 to 200), `--drop` (1 to 10), `--backend` |
+| Temperature limit | 95 °C | Options > Temperature limit (3.1, shared); `--limit` |
 
 *From the command line:* `sysreport-search burner search overclock --plan` shows the values, the pause and the
 number to type, and changes nothing. `burner search overclock` prints the warning and asks you to type yes.

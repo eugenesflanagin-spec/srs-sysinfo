@@ -1075,7 +1075,8 @@ are removed at a search's start. The run record is written when the session open
 | `--final-check S` | The final check's seconds of load at the suggestion (default 600; 0 = none, "not checked"). At most 7200 s and at most 60 load cycles: when it would need more, make each load longer (`--final-load`) |
 | `--final-load S` / `--final-pause S` | Its cycles (default 60 / 15; load 1 to 3600 s, pause 0 to 600 s) |
 | `--backend B` | GPU Burnin's back end: vulkan (default), hip, cuda, opencl |
-| `--limit C` | The temperature limit, 50 to 100 °C (default 95): the hotspot (junction) when the card has that sensor, else the edge |
+| `--limit C` | The temperature limit, 50 to 100 °C (default 95): the hotspot (junction) when the card has that sensor, else the edge. 3.1: 101 up to the card's own critical temperature minus 5 °C (at most 110) with `--accept-high-limit`; without a critical temperature at most 100. The window's *Temperature limit* box is the same setting |
+| `--accept-high-limit` | (3.1) Allow a `--limit` above 100 °C: the card is near its own throttle and critical point there, and SRS only stops at the value you set. The memory sensor's limit is capped the same way at the memory's own critical temperature minus 5 °C, and `--plan` says so |
 | `--override-lact` | While LACT runs: test anyway (only when the administrator allows it) |
 | `--without-service-watch` | Search although SRS's GPU service's reset watch does not listen (`burner events` shows it). **Less safe**: the service cannot wait for quiet after a GPU reset before it writes or puts the card back, and the search sees resets only in the kernel log and the test's own checks; it says so at the start. Without this option such a search does not start (exit 2). The window never offers it |
 | `--plan` | Show the values and limits; change nothing (no file or folder is made; it also works while a search runs) |
@@ -1128,6 +1129,7 @@ Find a safe undervolt on Made-Up Radeon RX Test (PCI 0000:0c:00.0)
   values (12): 0, -10, -20, -30, -40, -50, -60, -70, -80, -90, -100, -110 mV
   per step: 60 s of SRS GPU Burnin (vulkan), stop at the first failure
   temperature limit: hotspot (junction) 95 C (a temperature stop ends the search without a verdict)
+  the card's own critical temperature: hotspot (junction) 112 C, so the limit can be set up to 107 C (above 100 C with --accept-high-limit)
   the deepest value SRS's GPU service writes: -110 mV; suggestions never past -110 mV
   suggestion: the deepest value that passed, 20 mV back toward factory
   final check: 600 s of load at the suggestion, in 60 s load / 15 s pause cycles
@@ -2193,6 +2195,7 @@ voltages or fans.** It never burns a software renderer such as llvmpipe as a GPU
 | `--load L` | `compute` (default): the matrix multiplications. `vram` (3.0): **VRAM pattern (checked)**, see below. Vulkan only (`--backend vulkan` or `auto`; another back end is refused, exit 2); `--fp64` does not go with it |
 | `--probe-reps N` | Only with `--load vram` (3.0): the copies in each timed run of the bandwidth probe, 1-256 (default: worked out from the first copy). `burner search vram` passes the count of its first step that passed to every later step, so every step's probe is the same. With the compute load it is refused (exit 2) |
 | `--limit C` | Stop at this GPU temperature in °C, 50-100 (default 100; hotspot / junction when the card reports it, else edge; with `--load vram` also the memory's own sensor when the card has one); 101-110 only with `--accept-high-limit` (2.4; before 2.4 the range was 50-120). `--limit-c` is the same |
+| `--mem-limit C` | (3.1) `--load vram`: stop at this memory temperature instead of `--limit`, 50 to the `--limit`. SRS Burner's VRAM search sets it to the memory's own critical temperature minus 5 °C when that is below its limit |
 | `--accept-high-limit` | Allow a `--limit` of 101-110 °C (above 100 °C many GPUs are already at or near their own maximum; you accept that risk) |
 | `--list` | List the devices of each installed back end (or only `--backend`'s) and exit. This starts each runtime but runs no work |
 | `--pci ADDR` | The GPU at this PCI address (as in `0000:03:00.0`) instead of a device number; not together with `--device` (2.6) |

@@ -7536,16 +7536,17 @@ nothing is suggested, except a labelled <em>partial suggestion</em>
 after Stop or the temperature limit, see below): the temperature limit
 (95 °C by default, measured at the card's <strong>hotspot
 (junction)</strong> when the card has that sensor, else at its edge:
-that is a cooling limit, not a sign of a bad value),
-<strong>Stop</strong>, a test that could not start or did not run as
-asked, the GPU service ending the session, <strong>a GPU reset of
-another card</strong> (a second graphics card's trouble says nothing
-about this card) or, on a PC with two or more graphics cards, one SRS
-cannot pin on this card (the service's list of recent resets was full,
-it gave back fewer resets than it had counted, or it did not answer),
-and the GPU service restarting or stopping during the step. If the card
-reports no temperature at all, the page says so: the limit then cannot
-stop a step, so watch the card yourself.</p>
+that is a cooling limit, not a sign of a bad value; 3.1: you can set it,
+see <em>The temperature limit</em> below), <strong>Stop</strong>, a test
+that could not start or did not run as asked, the GPU service ending the
+session, <strong>a GPU reset of another card</strong> (a second graphics
+card's trouble says nothing about this card) or, on a PC with two or
+more graphics cards, one SRS cannot pin on this card (the service's list
+of recent resets was full, it gave back fewer resets than it had
+counted, or it did not answer), and the GPU service restarting or
+stopping during the step. If the card reports no temperature at all, the
+page says so: the limit then cannot stop a step, so watch the card
+yourself.</p>
 <p><em>A pass is checked once more</em> (new in 3.0). A value counts as
 passed only when, after its test ended, the GPU service still answers
 that the search's session is open, its reset watch could be read, and
@@ -7592,6 +7593,34 @@ with <strong>Limits and LACT...</strong> on <em>Try a setting</em> (or
 <code>pkexec /usr/lib/srs/srs-burnerd --set-limit voltage-floor=MV</code>),
 with a strong warning first. Find a safe overclock says the same about
 SRS's clock ceiling.</p>
+<p><em>The temperature limit (3.1).</em> <strong>In plain
+words:</strong> GPU Burnin ends a step when the card gets this hot. It
+is 95 °C unless you change it, and that is right for most cards - but
+many AMD cards are built to run their hotspot well above 95 °C (their
+own <em>critical</em> point is often 105-115 °C), so on such a card
+every search could stop at the limit without a verdict.
+<strong>Where:</strong> <em>Temperature limit (°C)</em> under
+<strong>Options</strong> on each search page and in Quick tune's
+<em>Durations</em>: one setting for all of them, remembered for you
+(SRSDEF.ini, <code>Search Temperature Limit</code>). <strong>The
+range:</strong> 70 °C up to the card's own critical temperature of the
+sensor GPU Burnin watches (hotspot / junction, else edge; the driver's
+<code>tempN_crit</code> file) <strong>minus 5 °C</strong>, at most 110
+°C; a card that reports no critical temperature allows at most 100 °C.
+The line beside the box says the range and the card's critical point.
+<strong>Above 100 °C</strong> a dialog explains the risk - the card is
+near its own throttle and critical point, and SRS only stops at the
+value you set - and you type the value to confirm it (OK stays greyed
+until then; Cancel puts the box back). <strong>The memory:</strong> the
+VRAM speed search also watches the memory's own sensor; above 100 °C its
+limit follows the same rule against the memory's own critical
+temperature (for example a memory critical at 106 °C gives 101 °C), and
+the plan says so. <strong>From a terminal:</strong>
+<code>--limit C</code>, above 100 °C with
+<code>--accept-high-limit</code>; <code>--plan</code> shows the card's
+critical temperatures and both limits. <strong>Example (made-up
+card):</strong> hotspot critical 112 °C, memory critical 106 °C: the box
+goes up to 107 °C; at 105 °C the memory's limit is 101 °C.</p>
 <p><em>A partial suggestion.</em> After <strong>Stop</strong> or the
 temperature limit, the result may show a <strong>partial
 suggestion</strong>: the deepest value that passed plus the 20 mV margin
@@ -7817,10 +7846,16 @@ slower</td>
 href="#user-guide--searching-past-110-mv">Searching past −110 mV</a>)</td>
 </tr>
 <tr>
-<td>Step, margin, temperature limit, back end</td>
-<td>10 mV, 20 mV, 95 °C (hotspot / junction), Vulkan</td>
+<td>Step, margin, back end</td>
+<td>10 mV, 20 mV, Vulkan</td>
 <td>Command line only: <code>--step</code>, <code>--margin</code>,
-<code>--limit</code>, <code>--backend</code></td>
+<code>--backend</code></td>
+</tr>
+<tr>
+<td>Temperature limit</td>
+<td>95 °C (hotspot / junction)</td>
+<td>Options &gt; Temperature limit (3.1; shared with every search and
+Quick tune, remembered); <code>--limit</code></td>
 </tr>
 </tbody>
 </table>
@@ -8089,11 +8124,17 @@ which search runs when it is another kind.</p>
 pause</td>
 </tr>
 <tr>
-<td>Step, margin, speed drop, temperature limit, back end</td>
-<td>25 MHz, 50 MHz, 2 %, 95 °C, Vulkan</td>
+<td>Step, margin, speed drop, back end</td>
+<td>25 MHz, 50 MHz, 2 %, Vulkan</td>
 <td>Command line only: <code>--step</code> (10 to 100),
 <code>--margin</code> (25 to 200), <code>--drop</code> (1 to 10),
-<code>--limit</code>, <code>--backend</code></td>
+<code>--backend</code></td>
+</tr>
+<tr>
+<td>Temperature limit</td>
+<td>95 °C</td>
+<td>Options &gt; Temperature limit (3.1, shared);
+<code>--limit</code></td>
 </tr>
 </tbody>
 </table>
@@ -16707,8 +16748,9 @@ extra lines:</p>
 <td>The two clock counters' ratio: the CPU's average clock against its
 nominal clock since the counters began (1.000 = at the nominal clock,
 above 1 = boosting). Where SRS reads the nominal clock (ACPI CPPC
-<code>nominal_freq</code>), an <strong>average clock</strong> line in
-MHz follows; SRS never guesses a clock.</td>
+<code>nominal_freq</code>, taken at the measured base clock on a BCLK /
+eCLK PC), an <strong>average clock</strong> line in MHz follows; SRS
+never guesses a clock.</td>
 </tr>
 <tr>
 <td><code>CORE_ENERGY_STAT</code>, <code>PKG_ENERGY_STAT</code></td>
@@ -44423,7 +44465,19 @@ s)</td>
 <tr>
 <td><code>--limit C</code></td>
 <td>The temperature limit, 50 to 100 °C (default 95): the hotspot
-(junction) when the card has that sensor, else the edge</td>
+(junction) when the card has that sensor, else the edge. 3.1: 101 up to
+the card's own critical temperature minus 5 °C (at most 110) with
+<code>--accept-high-limit</code>; without a critical temperature at most
+100. The window's <em>Temperature limit</em> box is the same
+setting</td>
+</tr>
+<tr>
+<td><code>--accept-high-limit</code></td>
+<td>(3.1) Allow a <code>--limit</code> above 100 °C: the card is near
+its own throttle and critical point there, and SRS only stops at the
+value you set. The memory sensor's limit is capped the same way at the
+memory's own critical temperature minus 5 °C, and <code>--plan</code>
+says so</td>
 </tr>
 <tr>
 <td><code>--override-lact</code></td>
@@ -44555,6 +44609,7 @@ Find a safe undervolt on Made-Up Radeon RX Test (PCI 0000:0c:00.0)
   values (12): 0, -10, -20, -30, -40, -50, -60, -70, -80, -90, -100, -110 mV
   per step: 60 s of SRS GPU Burnin (vulkan), stop at the first failure
   temperature limit: hotspot (junction) 95 C (a temperature stop ends the search without a verdict)
+  the card&#39;s own critical temperature: hotspot (junction) 112 C, so the limit can be set up to 107 C (above 100 C with --accept-high-limit)
   the deepest value SRS&#39;s GPU service writes: -110 mV; suggestions never past -110 mV
   suggestion: the deepest value that passed, 20 mV back toward factory
   final check: 600 s of load at the suggestion, in 60 s load / 15 s pause cycles
@@ -46766,6 +46821,13 @@ junction when the card reports it, else edge; with
 <code>--load vram</code> also the memory's own sensor when the card has
 one); 101-110 only with <code>--accept-high-limit</code> (2.4; before
 2.4 the range was 50-120). <code>--limit-c</code> is the same</td>
+</tr>
+<tr>
+<td><code>--mem-limit C</code></td>
+<td>(3.1) <code>--load vram</code>: stop at this memory temperature
+instead of <code>--limit</code>, 50 to the <code>--limit</code>. SRS
+Burner's VRAM search sets it to the memory's own critical temperature
+minus 5 °C when that is below its limit</td>
 </tr>
 <tr>
 <td><code>--accept-high-limit</code></td>
@@ -50257,10 +50319,21 @@ another one (for example an encrypted volume on a partition). <em>See:
 <li><strong>Host bridge</strong> - The PCI device that connects the CPU
 to the PCI bus (class 0600). <em>See: <a
 href="#sections-buses-1">buses-1</a>.</em></li>
-<li><strong>Hotspot temperature</strong> - the hottest point measured on
-a GPU chip; AMD calls it junction temperature. Usually 10-20 °C above
-the edge temperature. GPU Burnin's temperature limit (and so a search's
-95 °C step limit) compares it when the card has that sensor, else the
+<li><strong>Critical temperature (GPU)</strong> - the temperature the
+graphics driver reports as the card's own critical point (hwmon
+<code>tempN_crit</code>, per sensor: edge, junction, mem). The card
+protects itself near it; SRS's searches never set their limit closer
+than 5 °C to it (3.1). <em>See: <a
+href="#user-guide--923-srs-burner-gpu-tuning">User Guide
+9.23</a>.</em></li>
+<li><strong>Hotspot (junction) temperature</strong> - the hottest point
+measured on a GPU chip; AMD's driver labels it <em>junction</em>.
+Usually 10-20 °C above the edge temperature, and many AMD cards are
+built to run it above 95 °C: the driver's <code>tempN_crit</code> file
+gives the card's own <em>critical</em> point (often 105-115 °C). GPU
+Burnin's temperature limit (and so a search's step limit, 95 °C unless
+you set it - 3.1: up to that critical point minus 5 °C, above 100 °C
+typed to confirm) compares it when the card has that sensor, else the
 edge temperature. <em>See: <a href="#sections-tools">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
@@ -52003,12 +52076,15 @@ core die. <em>See: <a
 href="#sections-processors">processors</a>.</em></li>
 <li><strong>Temperature limit (GPU Burnin)</strong> - the temperature at
 which GPU Burnin ends a run by itself (100 °C by default, 95 °C in a
-search step; the hotspot when the card has that sensor, and with the
-VRAM load also the memory's own sensor). A sensor that could be read and
-then stops answering for about a second ends the run the same way (exit
-15, "a temperature sensor stopped answering"). It is a cooling limit,
-not a stability verdict: in a search it gives <em>no verdict</em>.
-<em>See: <a href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
+search step - 3.1: the search pages' and Quick tune's shared
+<em>Temperature limit</em>, 70 °C up to the card's own critical
+temperature minus 5 °C; the hotspot when the card has that sensor, and
+with the VRAM load also the memory's own sensor). A sensor that could be
+read and then stops answering for about a second ends the run the same
+way (exit 15, "a temperature sensor stopped answering"). It is a cooling
+limit, not a stability verdict: in a search it gives <em>no
+verdict</em>. <em>See: <a
+href="#sections-tools--srs-burner-gpu-tuning">tools</a>, <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
 <li><strong>Test anyway (LACT)</strong> - a change SRS's GPU service
