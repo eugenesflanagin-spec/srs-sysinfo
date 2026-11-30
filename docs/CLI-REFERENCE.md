@@ -1642,8 +1642,9 @@ How much a real card's bandwidth readings spread at one memory clock is not meas
 Built and tested with made-up files, srs-burnerd's test build on a made-up amdgpu driver that records every write,
 and a fake service (`agree`, `apply` and `restore` also on a pseudo-terminal against a stand-in service that records
 every request). On the author's real card (Radeon RX 9070 XT, with LACT) `gpu-tune status` was read and showed the
-same settings as LACT. srs-burnerd has not yet run as a real system service, and `apply` / `restore` have never
-changed a real card; other AMD generations, NVIDIA, Intel and laptops with two cards may show something odd.
+same settings as LACT, and one manual change made in the window's Try a setting (LACT running, Test anyway) was set
+correctly - the author checked the value in LACT. Apart from that one change, srs-burnerd has not been used on a real
+PC, and the command line's `apply` / `restore` have never changed a real card; other AMD generations, NVIDIA, Intel and laptops with two cards may show something odd.
 
 `burner fan`, `burner live`, `burner csv` and `burner launch-options` (with `profile apply --until-exit`) were tested
 on the made-up card only: a made-up RX 9070 XT whose fan files behave like the real driver's and record every write

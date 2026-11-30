@@ -249,7 +249,7 @@ S profile save-for-lact "uv found" --lact-name stale-key --yes >"$TMP/x7" 2>&1; 
 ! grep -v '^#' "$LX/stale-key.yaml" | grep -q 'fan_control\|mode: static' && grep -q "^Fan: LACT's main settings have none for this card" "$TMP/x7" \
     && ok "  ... the other card's fan settings are not copied; this card's entry has none, and that is said (the owner's decision 2026-11-28)" || { bad "  ... fan of another card"; cat "$LX/stale-key.yaml"; }
 # the owner's decision of 2026-11-28: the fan block of LACT's main settings for this card is copied unchanged
-printf 'version: 7\ndaemon:\n  log_level: info\ngpus:\n  1002:7550-1234:5678-%s:\n    fan_control_enabled: true\n    fan_control_settings:\n      mode: curve\n      static_speed: 1.0\n      temperature_key: junction\n      interval_ms: 500\n      curve:\n        25: 0.15\n        56: 0.6\n        80: 1.0\n      spindown_delay_ms: 4000\n      change_threshold: 2\n    pmfw_options:\n      acoustic_target: 1989\n      minimum_pwm: 15\n      zero_rpm: true\n      zero_rpm_threshold: 30\n    power_cap: 374.0\n    voltage_offset: -125\nprofiles:\n  Game:\n    gpus: {}\n' "$PCI" >"$R/etc/lact/config.yaml"
+printf 'version: 7\ndaemon:\n  log_level: info\ngpus:\n  1002:7550-1234:5678-%s:\n    fan_control_enabled: true\n    fan_control_settings:\n      mode: curve\n      static_speed: 1.0\n      temperature_key: junction\n      interval_ms: 750\n      curve:\n        30: 0.2\n        60: 0.55\n        85: 1.0\n      spindown_delay_ms: 3500\n      change_threshold: 3\n    pmfw_options:\n      acoustic_target: 1800\n      minimum_pwm: 20\n      zero_rpm: true\n      zero_rpm_threshold: 40\n    power_cap: 374.0\n    voltage_offset: -130\nprofiles:\n  Game:\n    gpus: {}\n' "$PCI" >"$R/etc/lact/config.yaml"
 S profile save-for-lact "uv found" --lact-name with-fan --yes >"$TMP/x8" 2>&1; rc=$?
 python3 -I - "$LX/with-fan.yaml" "$R/etc/lact/config.yaml" <<'PYEOF' && [ $rc = 0 ] && grep -q "^Fan: the fan settings of LACT's main settings for this card (fan_control_enabled, fan_control_settings, pmfw_options) are" "$TMP/x8" \
     && ok "LACT's main settings have a fan block for this card: copied unchanged into the entry (curve, mode, zero-RPM), nothing else of LACT's, and said" || { bad "lact fan copy: exit $rc"; cat "$TMP/x8"; }
@@ -950,7 +950,7 @@ S profile save-for-lact "uv again" --lact-name foreign --yes >"$TMP/L2" 2>&1; rc
 [ $rc = 1 ] && grep -q "SRS does not write these values into a LACT entry (foreign-value)" "$TMP/L2" && grep -q "SRS does not know whether the card keeps that value beside the profile's own when LACT switches to it" "$TMP/L2" && [ ! -e "$LX/foreign.yaml" ] \
     && ok "a value outside SRS's limits that the profile does not name sits in the card's table: refused too (foreign-value), with the way out" || { bad "export with a foreign value: exit $rc"; cat "$TMP/L2"; }
 fixture 0 0 1250 304; lact_cfg
-for n in true null 123; do
+for n in true null 456; do
     S profile save-for-lact "uv again" --lact-name $n --yes >/dev/null 2>&1; rc=$?
     [ $rc = 0 ] && grep -q "^  '$n':\$" "$LX/$n.yaml" || bad "LACT name $n: exit $rc"
 done

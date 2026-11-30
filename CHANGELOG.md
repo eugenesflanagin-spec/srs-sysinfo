@@ -1779,9 +1779,12 @@ SRS 3.0 was built and tested on one PC (Ryzen 7 7800X3D, Radeon RX 9070 XT, ASUS
 parts were **not tried on real hardware** and may have a bug or two; please report what you see
 ([GitHub issues](https://github.com/eugenesflanagin-spec/srs-sysinfo/issues)):
 
-- **Every change SRS Burner makes** (voltage, clocks, memory clock, power limit, fan, profiles, the start-up profile,
-  the searches): made-up cards only (a made-up amdgpu driver that behaves like the kernel's and records every write).
-  No value was ever written to a real card while 3.0 was built and tested.
+- **Every change SRS Burner makes, apart from one manual change** (voltage, clocks, memory clock, power limit, fan,
+  profiles, the start-up profile, the searches, Apply through LACT): made-up cards only (a made-up amdgpu driver that
+  behaves like the kernel's and records every write). On the author's RX 9070 XT (owner's report, 2026-11-29), one
+  manual change with Try a setting (LACT running, Test anyway) was set correctly, and the author checked the value in
+  LACT; GPU Compute ran on that card on all 5 back ends. The searches, the start-up profile, the fan controls, Apply
+  through LACT and NVIDIA cards were not tried on a real card.
 - **AMD cards other than the RX 9070 series** (RDNA 4). RDNA 3 cards (RX 7000) were not tried on a real card either;
   SRS Burner does not change older AMD cards or Intel cards.
 - **NVIDIA cards and NVIDIA's libraries:** untested on any real card or real NVIDIA PC. NVIDIA's real `libnvidia-ml`,
@@ -1790,9 +1793,14 @@ parts were **not tried on real hardware** and may have a bug or two; please repo
   system folders) was tried on made-up folders only: if SRS no longer finds ZLUDA on your PC, please report it.
 - **OpenCL on an AMD PC with nvidia-utils installed:** an OpenCL run lets the OpenCL loader map NVIDIA's OpenCL
   library (`nvidia.icd`); SRS's Vulkan runs skip NVIDIA's Vulkan driver there. Not tested on such a PC.
-- **The GPU service as a running systemd service** on a real PC, LACT and CoolerControl in real use, a real LACT
+- **The GPU service on a real PC** beyond that one manual change, LACT and CoolerControl in real use, a real LACT
   importing an entry SRS saved for it (what LACT does with it was read in LACT 0.10.1's source, not tried), and
   installing or removing the packages on a real system (the removal steps ran as copies on made-up folders).
+- **Four new parts of the last round, never run against the real programs:** the reader of CoolerControl's settings
+  against a running CoolerControl 5.x (it was only checked on made-up files and on two real saved files of
+  CoolerControl 5.1.2), **Switch them off** against a real systemctl, pkexec and Tux Burner (stand-ins only), the
+  password prompt of **Limits and LACT...** against a real pkexec (a stand-in only), and **Apply through LACT...**
+  against a real LACT (only a stand-in that follows LACT 0.10.1's source).
 - **GPU Burnin's new checks on a real card:** the VRAM load's 512 MiB floor and its "only part tested" note (also the
   check after the driver gave less memory than asked, which was only read, not run), and the stop when a real card's
   temperature sensor stops answering (made-up sensors only).

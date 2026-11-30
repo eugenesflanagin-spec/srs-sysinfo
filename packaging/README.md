@@ -65,7 +65,7 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
      - the committed `packaging/man/*` `.TH` lines (they say 2.99.0; every build stamps the real version and
        month, so they may stay);
    - **after the tag:** the Flatpak manifest's `sha256` (its address already names `v3.0.0`), and the AUR
-     files (step 9);
+     files (step 10);
    - **stays 2.99.0 on purpose:** test data only - `tests/burner_search_unit.c` (a made-up gpu-burn
      result), `tests/burner-profile-test.sh` (a made-up result record) and `tests/burnerd_corpus/*.json`.
 4. **Refresh the device lists** (the PCI, USB and PnP names; every final release ships the newest
@@ -97,45 +97,50 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
      hwdata package, or from the folder above: `make -B data HWDATA_DIR="$D"`;
    - say it in the CHANGELOG ("device name lists updated to hwdata vX.Y").
 5. **Commit and push** to `main`.
-6. **Push the tag:**
+6. **Run the workflow once without a tag** and wait for green: on GitHub, **Actions** tab, "Release
+   packages", **Run workflow** on the branch you just pushed (or `gh workflow run release.yml --ref main`
+   and `gh run watch`; see [Test run without a release](#test-run-without-a-release)). Every job must
+   pass, the `flatpak` and `snap` jobs included. The snap has never been built anywhere (snapcraft is not
+   on the build PC), so this run is its first build. Do not tag until the run is green.
+7. **Push the tag:**
    ```sh
    git tag v1.2.0
    git push origin v1.2.0
    ```
-7. **Watch it run:** on GitHub, open the **Actions** tab and click the
+8. **Watch it run:** on GitHub, open the **Actions** tab and click the
    "Release packages" run (or `gh run watch`). It takes about 10 to 15 minutes.
    If the tag does not match `SRS_VERSION`, it stops in the first step.
-8. **Check the release** on the **Releases** page: 5 packages, the
+9. **Check the release** on the **Releases** page: 5 packages, the
    `-linux-x86_64.tar.gz`, the `-x86_64.AppImage` and its `.AppImage.zsync`,
    `SRS-User-Guide.pdf` and `SHA256SUMS` (10 files).
    The release is only created if every build and every install test passed.
    A few minutes later the `flatpak-release` job adds two more files, `-x86_64.flatpak` and its
    `.flatpak.sha256` (12 files then; `SHA256SUMS` lists only the first 9). If the `flatpak` job
    failed, the release is complete without them and the run shows red.
-9. **Update the AUR package** (`~/aur/srs-sysinfo`; the workflow does not touch
-   the AUR). `packaging/arch/PKGBUILD` is the CI copy of the AUR file: everything
-   except `source=`, `pkgver` and the checksum must be the same. Since 3.0 that is
-   more than a new `pkgver`:
-   - copy the changed lines of `packaging/arch/PKGBUILD` into the AUR `PKGBUILD`:
-     the `license=` array (`'GPL-3.0-or-later' 'GPL-3.0-only' 'MIT' '0BSD' 'CC-BY-4.0'`, the same as
-     the CI file; GPL-3.0-only is the GPU service srs-burnerd's three files), the whole `optdepends`
-     list (the CI file has the AUR's `libdrm`, `elksmart-comm-git` and the NVML words of `nvidia-utils`,
-     plus the newer polkit text and the GPU service), `install=srs-sysinfo.install`, the `check()`
-     line `make check-licence` and the `package()` lines (all five man pages with their version
-     stamp, `CREDITS.md`), with the comments above `license=` and in `package()`;
-     afterwards `diff <(sed '/^source=\|^sha256sums=\|^pkgver=/d' packaging/arch/PKGBUILD)
-     <(sed '/^source=\|^sha256sums=\|^pkgver=/d' ~/aur/srs-sysinfo/PKGBUILD)` shows only the CI
-     file's opening comment ("CI copy of the AUR PKGBUILD ...");
-   - copy `packaging/arch/srs-sysinfo.install` into `~/aur/srs-sysinfo/` and
-     `git add` it: without it, removing the package would leave the GPU service's
-     socket switched on and its settings and NVIDIA drop-in behind;
-   - set the new `pkgver` and `pkgrel=1`, run `updpkgsums`, then
-     `makepkg --printsrcinfo > .SRCINFO`;
-   - before you push, check `.SRCINFO`: it must say `license = GPL-3.0-or-later` and
-     `license = GPL-3.0-only` (and MIT, 0BSD, CC-BY-4.0), `optdepends = libdrm: ...` and
-     `install = srs-sysinfo.install`, and `git status` must list
-     `srs-sysinfo.install` as tracked;
-   - build it once (`makepkg -f`), then commit and push.
+10. **Update the AUR package** (`~/aur/srs-sysinfo`; the workflow does not touch
+    the AUR). `packaging/arch/PKGBUILD` is the CI copy of the AUR file: everything
+    except `source=`, `pkgver` and the checksum must be the same. Since 3.0 that is
+    more than a new `pkgver`:
+    - copy the changed lines of `packaging/arch/PKGBUILD` into the AUR `PKGBUILD`:
+      the `license=` array (`'GPL-3.0-or-later' 'GPL-3.0-only' 'MIT' '0BSD' 'CC-BY-4.0'`, the same as
+      the CI file; GPL-3.0-only is the GPU service srs-burnerd's three files), the whole `optdepends`
+      list (the CI file has the AUR's `libdrm`, `elksmart-comm-git` and the NVML words of `nvidia-utils`,
+      plus the newer polkit text and the GPU service), `install=srs-sysinfo.install`, the `check()`
+      line `make check-licence` and the `package()` lines (all five man pages with their version
+      stamp, `CREDITS.md`), with the comments above `license=` and in `package()`;
+      afterwards `diff <(sed '/^source=\|^sha256sums=\|^pkgver=/d' packaging/arch/PKGBUILD)
+      <(sed '/^source=\|^sha256sums=\|^pkgver=/d' ~/aur/srs-sysinfo/PKGBUILD)` shows only the CI
+      file's opening comment ("CI copy of the AUR PKGBUILD ...");
+    - copy `packaging/arch/srs-sysinfo.install` into `~/aur/srs-sysinfo/` and
+      `git add` it: without it, removing the package would leave the GPU service's
+      socket switched on and its settings and NVIDIA drop-in behind;
+    - set the new `pkgver` and `pkgrel=1`, run `updpkgsums`, then
+      `makepkg --printsrcinfo > .SRCINFO`;
+    - before you push, check `.SRCINFO`: it must say `license = GPL-3.0-or-later` and
+      `license = GPL-3.0-only` (and MIT, 0BSD, CC-BY-4.0), `optdepends = libdrm: ...` and
+      `install = srs-sysinfo.install`, and `git status` must list
+      `srs-sysinfo.install` as tracked;
+    - build it once (`makepkg -f`), then commit and push.
 
 ## Test run without a release
 
@@ -334,7 +339,8 @@ a sandbox SRS Burner shows the card's values and changes nothing (`build-flatpak
   is its first test.
 
 **The workflow's four store jobs have not run yet either.** They were checked for YAML syntax
-only. Try them with "Run workflow" on a branch before the next tag.
+only. Try them with "Run workflow" on a branch before the next tag (step 6 of
+[Making a release](#making-a-release)).
 
 ## Troubleshooting
 

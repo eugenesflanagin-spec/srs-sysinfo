@@ -1354,8 +1354,10 @@ Burner's service instead; SRS Burner replaces it.
 
 Tested on one real card only: this page was built and tested with made-up system files, a test build of the
 GPU service (on a made-up amdgpu driver that records every write) and a fake service; on the author's Radeon
-RX 9070 XT (with LACT) its status was read and showed the same settings as LACT. The GPU service itself has not
-yet run as a real system service and has never written to a real card. The fan, the live strip, *limited by*,
+RX 9070 XT (with LACT) its status was read and showed the same settings as LACT, and one manual change with Try a
+setting (LACT running, Test anyway) was set correctly - the author checked the value in LACT; GPU Compute ran on that
+card on all 5 back ends. Apart from that one change, the GPU service has not been used on a real PC: the searches,
+the start-up profile, the fan controls, Apply through LACT and NVIDIA cards were not tried on a real card. The fan, the live strip, *limited by*,
 the chart, the CSV and the launch options were tested on a made-up card only; no real card's fan has been changed by
 SRS. Other AMD generations, NVIDIA, Intel and laptops with two graphics cards may show something odd; please report it.
 NVIDIA cards: tested only against a stand-in library for NVML and NVAPI - no NVIDIA card was ever used; if you try it

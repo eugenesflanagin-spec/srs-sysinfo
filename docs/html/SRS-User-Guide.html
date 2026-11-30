@@ -3595,12 +3595,19 @@ laptops with two cards are untested.</li>
 href="#user-guide--923-srs-burner-gpu-tuning">9.23</a>): tested only as its test
 build, on made-up system files and a made-up amdgpu driver that records
 every write, with its socket in a scratch folder, as a normal user, and
-against Tux Burner's service on the same requests. It has not yet run as
-a real system service and has <strong>never written to a real graphics
-card</strong>. The same goes for SRS Burner's <strong>Try a
-setting</strong> page and <code>burner agree / apply / restore</code>
-(3.0): tested on a made-up card, against a stand-in service that records
-every request and the service's test build, never on a real card.</li>
+against Tux Burner's service on the same requests. SRS Burner's
+<strong>Try a setting</strong> page and
+<code>burner agree / apply / restore</code> (3.0) were tested the same
+way, on a made-up card, against a stand-in service that records every
+request and the service's test build. <strong>On a real card only
+once:</strong> on the author's Radeon RX 9070 XT (LACT running, <em>Test
+anyway</em>), one manual change with <strong>Try a setting</strong> was
+set correctly, and the author checked the value in LACT; GPU Compute ran
+on that card on all 5 back ends. Apart from that one change, the GPU
+service has <strong>not been used on a real PC</strong>: the searches,
+the start-up profile, the fan controls, <em>Apply through LACT</em> and
+NVIDIA cards were <strong>not tried on a real graphics
+card</strong>.</li>
 <li>SRS Burner's <strong>Find a safe undervolt</strong>
 (<code>burner search undervolt</code>, 3.0): tested only on a made-up
 card, with a stand-in for GPU Burnin and one short run of the real GPU
@@ -9870,15 +9877,19 @@ block (SMU)</em>, <em>firmware file date</em>, <em>I2C / SMBus</em>,
 <em>kicker firmware</em>, <em>patched kernel</em>, <em>power-management
 firmware (PMFW)</em>, <em>regulator controller</em>, <em>VRM</em> - see
 the <a href="#glossary">Glossary</a>.</p>
-<p><strong>Tested on made-up cards and one real card read-only.</strong>
-I built and tested this page and the service with made-up system files,
-a made-up amdgpu driver that behaves like the real one and records every
-write, a test build of the GPU service, Tux Burner's service as a
-reference, and a stand-in for odd answers. On my own card (Radeon RX
-9070 XT, with LACT) <code>gpu-tune status</code> was read and showed the
-same settings as LACT. The GPU service has not yet run as a real system
-service on any PC and <strong>has never written to a real card</strong>:
-the first real change is a check I still have to do. The tuning session
+<p><strong>Tested on made-up cards, and on one real card (read, and one
+manual change).</strong> I built and tested this page and the service
+with made-up system files, a made-up amdgpu driver that behaves like the
+real one and records every write, a test build of the GPU service, Tux
+Burner's service as a reference, and a stand-in for odd answers. On my
+own card (Radeon RX 9070 XT, with LACT) <code>gpu-tune status</code> was
+read and showed the same settings as LACT, and <strong>one manual
+change</strong> with <strong>Try a setting</strong> (LACT running,
+<em>Test anyway</em>) was set correctly - I checked the value in LACT.
+GPU Compute ran on that card on all 5 back ends. Apart from that one
+change, the GPU service has not been used on a real PC: <strong>the
+searches, the start-up profile, the fan controls, Apply through LACT and
+NVIDIA cards were not tried on a real card</strong>. The tuning session
 and the automatic return were tested with killed windows and clients
 (<code>kill -9</code>), made-up kernel reset messages and the real 20 s
 / 15 s waits - on the made-up card only; that the kernel's reset
@@ -38996,15 +39007,18 @@ SRS Burner replaces it.</p>
 made-up system files, a test build of the GPU service (on a made-up
 amdgpu driver that records every write) and a fake service; on the
 author's Radeon RX 9070 XT (with LACT) its status was read and showed
-the same settings as LACT. The GPU service itself has not yet run as a
-real system service and has never written to a real card. The fan, the
-live strip, <em>limited by</em>, the chart, the CSV and the launch
-options were tested on a made-up card only; no real card's fan has been
-changed by SRS. Other AMD generations, NVIDIA, Intel and laptops with
-two graphics cards may show something odd; please report it. NVIDIA
-cards: tested only against a stand-in library for NVML and NVAPI - no
-NVIDIA card was ever used; if you try it on one, please report what you
-see.</p>
+the same settings as LACT, and one manual change with Try a setting
+(LACT running, Test anyway) was set correctly - the author checked the
+value in LACT; GPU Compute ran on that card on all 5 back ends. Apart
+from that one change, the GPU service has not been used on a real PC:
+the searches, the start-up profile, the fan controls, Apply through LACT
+and NVIDIA cards were not tried on a real card. The fan, the live strip,
+<em>limited by</em>, the chart, the CSV and the launch options were
+tested on a made-up card only; no real card's fan has been changed by
+SRS. Other AMD generations, NVIDIA, Intel and laptops with two graphics
+cards may show something odd; please report it. NVIDIA cards: tested
+only against a stand-in library for NVML and NVAPI - no NVIDIA card was
+ever used; if you try it on one, please report what you see.</p>
 <hr />
 <h2 id="sections-tools--gpu-compute-vulkan-vs-hip-vs-cuda-vs-opencl">GPU Compute: Vulkan
 vs HIP vs CUDA vs OpenCL</h2>
@@ -45385,10 +45399,13 @@ made-up amdgpu driver that records every write, and a fake service
 a pseudo-terminal against a stand-in service that records every
 request). On the author's real card (Radeon RX 9070 XT, with LACT)
 <code>gpu-tune status</code> was read and showed the same settings as
-LACT. srs-burnerd has not yet run as a real system service, and
-<code>apply</code> / <code>restore</code> have never changed a real
-card; other AMD generations, NVIDIA, Intel and laptops with two cards
-may show something odd.</p>
+LACT, and one manual change made in the window's Try a setting (LACT
+running, Test anyway) was set correctly - the author checked the value
+in LACT. Apart from that one change, srs-burnerd has not been used on a
+real PC, and the command line's <code>apply</code> /
+<code>restore</code> have never changed a real card; other AMD
+generations, NVIDIA, Intel and laptops with two cards may show something
+odd.</p>
 <p><code>burner fan</code>, <code>burner live</code>,
 <code>burner csv</code> and <code>burner launch-options</code> (with
 <code>profile apply --until-exit</code>) were tested on the made-up card

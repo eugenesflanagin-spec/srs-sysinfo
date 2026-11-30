@@ -208,13 +208,13 @@ int main(void)
                 "version: 7\ndaemon:\n  log_level: info\ngpus:\n"
                 "  1002:744C-1234:5678-0000:0c:00.0:\n    fan_control_enabled: true\n    fan_control_settings:\n      mode: static\n      static_speed: 0.9\n"
                 "  1002:7550-1234:5678-0000:0c:00.0:\n    fan_control_enabled: true\n    fan_control_settings:\n      mode: curve\n      temperature_key: junction\n"
-                "      curve:\n        25: 0.15\n        80: 1.0\n      spindown_delay_ms: 4000\n    pmfw_options:\n      minimum_pwm: 15\n      zero_rpm: true\n"
-                "      zero_rpm_threshold: 30\n    power_cap: 374.0\n    voltage_offset: -125\n    custom_power_profile_mode_hueristics:\n    - - 0\n      - 1\n"
+                "      curve:\n        30: 0.2\n        85: 1.0\n      spindown_delay_ms: 3500\n    pmfw_options:\n      minimum_pwm: 20\n      zero_rpm: true\n"
+                "      zero_rpm_threshold: 40\n    power_cap: 374.0\n    voltage_offset: -130\n    custom_power_profile_mode_hueristics:\n    - - 0\n      - 1\n"
                 "profiles:\n  Game:\n    gpus:\n      1002:7550-1234:5678-0000:0c:00.0:\n        fan_control_enabled: false\n";
             static const char want[] =
                 "        fan_control_enabled: true\n        fan_control_settings:\n          mode: curve\n          temperature_key: junction\n          curve:\n"
-                "            25: 0.15\n            80: 1.0\n          spindown_delay_ms: 4000\n        pmfw_options:\n          minimum_pwm: 15\n          zero_rpm: true\n"
-                "          zero_rpm_threshold: 30\n";
+                "            30: 0.2\n            85: 1.0\n          spindown_delay_ms: 3500\n        pmfw_options:\n          minimum_pwm: 20\n          zero_rpm: true\n"
+                "          zero_rpm_threshold: 40\n";
             char fan[4000], fr[8192];
             CHECK(bpf_lact_fan_block(y3, "1002:7550-1234:5678-0000:0C:00.0", fan, sizeof fan) == 1 && !strcmp(fan, want),
                   "the fan block of THIS card's entry in the main settings: fan_control_enabled, fan_control_settings (curve, mode), pmfw_options (zero-RPM), exactly as found");
@@ -227,7 +227,7 @@ int main(void)
             CHECK(bpf_lact_fan_block(y3, "1002:7550-1234:5678-0000:0c:00.0", fan, sizeof fan) == 1 && !bpf_from_result(result, "cw", &p, why, sizeof why) &&
                   !bpf_lact_fragment(&p, "srs-fan", "1002:7550-1234:5678-0000:0c:00.0", fan, "now", fr, sizeof fr) &&
                   strstr(fr, "      1002:7550-1234:5678-0000:0c:00.0:\n        fan_control_enabled: true\n        fan_control_settings:\n          mode: curve\n") &&
-                  strstr(fr, "          zero_rpm_threshold: 30\n        voltage_offset: -60\n") && strstr(fr, "copied\n# unchanged from LACT's main settings") &&
+                  strstr(fr, "          zero_rpm_threshold: 40\n        voltage_offset: -60\n") && strstr(fr, "copied\n# unchanged from LACT's main settings") &&
                   bpf_lact_has(fr, "srs-fan", NULL, NULL, 0, NULL) == 1, "  ... the entry: the fan block first, then the profile's values; its comment says so; read back");
             CHECK(!bpf_lact_fragment(&p, "srs-fan", "1002:7550-1234:5678-0000:0c:00.0", NULL, "now", fr, sizeof fr) && strstr(fr, "have no fan settings for this card") &&
                   !strstr(strstr(fr, "\nprofiles:\n"), "fan_control"), "  ... without one: no fan line, and the comment says LACT then leaves the fan to the card");
@@ -271,8 +271,8 @@ int main(void)
           "no fan or performance-level setting in the entry (its comment says LACT then leaves the fan to the card)");
     CHECK(bpf_lact_fragment(&p, "bad name", key, NULL, "x", buf, sizeof buf) == -1 && bpf_lact_fragment(&p, "-x", key, NULL, "x", buf, sizeof buf) == -1, "bad LACT names refused");
     CHECK(bpf_lact_fragment(&p, "ok", "a\"b", NULL, "x", buf, sizeof buf) == -1, "a key with a quote refused");
-    CHECK(!bpf_lact_fragment(&p, "true", key, NULL, "x", buf, sizeof buf) && strstr(buf, "\n  'true':\n") && !bpf_lact_fragment(&p, "123", key, NULL, "x", buf, sizeof buf) &&
-          strstr(buf, "\n  '123':\n") && !bpf_lact_fragment(&p, "null", key, NULL, "x", buf, sizeof buf) && strstr(buf, "\n  'null':\n"),
+    CHECK(!bpf_lact_fragment(&p, "true", key, NULL, "x", buf, sizeof buf) && strstr(buf, "\n  'true':\n") && !bpf_lact_fragment(&p, "456", key, NULL, "x", buf, sizeof buf) &&
+          strstr(buf, "\n  '456':\n") && !bpf_lact_fragment(&p, "null", key, NULL, "x", buf, sizeof buf) && strstr(buf, "\n  'null':\n"),
           "names YAML would read as true, a number or null are written in quotes (text for LACT)");
     CHECK(!strstr(buf, "allow these values") && strstr(buf, "SRS tested these values") && strstr(buf, "Not yet tried with a real LACT"),
           "the file's comment says what was tested, and that a real LACT was not tried");

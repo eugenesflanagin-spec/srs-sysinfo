@@ -1938,10 +1938,13 @@ what was tried; in short, not tried on real hardware so far:
   Intel, older AMD cards and laptops with two cards are untested.
 - SRS's GPU service `srs-burnerd` (3.0, [9.23](#923-srs-burner-gpu-tuning)): tested only as
   its test build, on made-up system files and a made-up amdgpu driver that records every write, with its socket
-  in a scratch folder, as a normal user, and against Tux Burner's service on the same requests. It has not yet
-  run as a real system service and has **never written to a real graphics card**. The same goes for SRS Burner's
-  **Try a setting** page and `burner agree / apply / restore` (3.0): tested on a made-up card, against a
-  stand-in service that records every request and the service's test build, never on a real card.
+  in a scratch folder, as a normal user, and against Tux Burner's service on the same requests. SRS Burner's
+  **Try a setting** page and `burner agree / apply / restore` (3.0) were tested the same way, on a made-up card,
+  against a stand-in service that records every request and the service's test build. **On a real card only once:**
+  on the author's Radeon RX 9070 XT (LACT running, *Test anyway*), one manual change with **Try a setting** was set
+  correctly, and the author checked the value in LACT; GPU Compute ran on that card on all 5 back ends. Apart from
+  that one change, the GPU service has **not been used on a real PC**: the searches, the start-up profile, the fan
+  controls, *Apply through LACT* and NVIDIA cards were **not tried on a real graphics card**.
 - SRS Burner's **Find a safe undervolt** (`burner search undervolt`, 3.0): tested only on a made-up card, with a
   stand-in for GPU Burnin and one short run of the real GPU Burnin on a software renderer; it has **never searched
   a real graphics card**.
@@ -5312,12 +5315,14 @@ RPM*; for the expert pages also *debugfs*, *expert GPU pages*, *firmware block (
 *kicker firmware*, *patched kernel*, *power-management firmware (PMFW)*, *regulator controller*, *VRM* - see the
 [Glossary](GLOSSARY.md).
 
-**Tested on made-up cards and one real card read-only.** I built and tested this page and the service with
+**Tested on made-up cards, and on one real card (read, and one manual change).** I built and tested this page and the service with
 made-up system files, a made-up amdgpu driver that behaves like the real one and records every write, a test
 build of the GPU service, Tux Burner's service as a reference, and a stand-in for odd answers. On my own card
-(Radeon RX 9070 XT, with LACT) `gpu-tune status` was read and showed the same settings as LACT. The GPU service
-has not yet run as a real system service on any PC and **has never written to a real card**: the first real
-change is a check I still have to do. The tuning session and the automatic return were tested with killed windows
+(Radeon RX 9070 XT, with LACT) `gpu-tune status` was read and showed the same settings as LACT, and **one manual
+change** with **Try a setting** (LACT running, *Test anyway*) was set correctly - I checked the value in LACT. GPU
+Compute ran on that card on all 5 back ends. Apart from that one change, the GPU service has not been used on a
+real PC: **the searches, the start-up profile, the fan controls, Apply through LACT and NVIDIA cards were not tried
+on a real card**. The tuning session and the automatic return were tested with killed windows
 and clients (`kill -9`), made-up kernel reset messages and the real 20 s / 15 s waits - on the made-up card only;
 that the kernel's reset messages reach the service on a real PC is still to be checked. **Find a safe undervolt**
 was tested the same way: a stand-in for GPU Burnin ended every step in every way listed above (and each search gave

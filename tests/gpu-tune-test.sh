@@ -67,7 +67,7 @@ mkcard() {   # mkcard N VENDOR DEVICE DRIVER PCI
     printf '%s\n' "$2" >"$d/vendor"; printf '%s\n' "$3" >"$d/device"; printf '0x1eae\n' >"$d/subsystem_vendor"; printf '0x8811\n' >"$d/subsystem_device"
     printf '0xc0\n' >"$d/revision"; printf 'DRIVER=%s\nPCI_SLOT_NAME=%s\n' "$4" "$5" >"$d/uevent"; printf 'active\n' >"$d/power/runtime_status"
 }
-OD='OD_SCLK_OFFSET:\n300Mhz\nOD_MCLK:\n0: 676Mhz\n1: 1375MHz\nOD_RANGE:\nSCLK_OFFSET:    -500Mhz       1000Mhz\nMCLK:      97Mhz       1500Mhz\nVDDGFX_OFFSET:    -200mv          0mv\nOD_VDDGFX_OFFSET:\n-110mV\n'
+OD='OD_SCLK_OFFSET:\n220Mhz\nOD_MCLK:\n0: 600Mhz\n1: 1350MHz\nOD_RANGE:\nSCLK_OFFSET:    -500Mhz       1000Mhz\nMCLK:      97Mhz       1500Mhz\nVDDGFX_OFFSET:    -200mv          0mv\nOD_VDDGFX_OFFSET:\n-95mV\n'
 mkcard 0 0x1002 0x7550 amdgpu 0000:03:00.0
 printf "$OD" >"$DRM/card0/device/pp_od_clk_voltage"
 H=$DRM/card0/device/hwmon/hwmon4
@@ -102,23 +102,23 @@ gpus:
     power_cap: 304.0
     performance_level: manual
     max_memory_clock: 1258
-    voltage_offset: -125
+    voltage_offset: -130
 profiles:
   quiet:
     gpus:
       1002:7550-1EAE:8811-0000:03:00.0:
         power_cap: 250.0
         voltage_offset: -60
-  '123':
+  '456':
     gpus:
       1002:7550-1EAE:8811-0000:03:00.0:
         fan_control_enabled: true
         power_cap: 374.0
         performance_level: manual
-        max_memory_clock: 1375
-        voltage_offset: -110
+        max_memory_clock: 1350
+        voltage_offset: -95
         gpu_clock_offsets:
-          0: 300
+          0: 220
   empty:
     gpus: {}
 $1
@@ -167,7 +167,7 @@ env -u SRS_TEST_SYSFS_ROOT -u SRS_BURNERD_SOCKET SRS_TEST_PRIVATE_BUS=1 "$BIN" g
 if locale -a 2>/dev/null | grep -qi '^de_DE\.utf-\?8$'; then
     lact_on; lact_cfg "current_profile: null"
     LC_ALL=de_DE.UTF-8 "$BIN" gpu-tune status --json >"$TMP/loc.json" 2>&1
-    jsok "$TMP/loc.json" 'd["lact"]["active_values"]["power_cap_w"] == 304 and d["now"]["voltage_offset_mv"] == -110' "numbers read the same under a comma-decimal locale"
+    jsok "$TMP/loc.json" 'd["lact"]["active_values"]["power_cap_w"] == 304 and d["now"]["voltage_offset_mv"] == -95' "numbers read the same under a comma-decimal locale"
     lact_off; rm -f "$R/etc/lact/config.yaml"
 fi
 env -u SRS_TESTING SRS_BURNERD_SOCKET=$SOCK "$BIN" gpu-tune status --json >"$TMP/g3.json" 2>&1
@@ -180,9 +180,9 @@ T status >"$TMP/s1" 2>&1; rc=$?
 [ $rc = 0 ] && ok "status exits 0" || bad "status exit $rc"
 has "$TMP/s1" "Made-Up Radeon RX Test" "the card's name from amdgpu.ids"
 has "$TMP/s1" "card0, PCI 0000:03:00.0, driver amdgpu" "card, PCI address, driver"
-grep -Eq "Voltage Offset +-110 mV" "$TMP/s1" && ok "voltage offset -110 mV" || bad "voltage offset"
-grep -Eq "Core Clock Offset +\+300 MHz" "$TMP/s1" && ok "core clock offset +300 MHz" || bad "core clock offset"
-grep -Eq "Memory Clock \(Highest\) +1375 MHz" "$TMP/s1" && ok "highest memory clock 1375 MHz" || bad "memory clock"
+grep -Eq "Voltage Offset +-95 mV" "$TMP/s1" && ok "voltage offset -95 mV" || bad "voltage offset"
+grep -Eq "Core Clock Offset +\+220 MHz" "$TMP/s1" && ok "core clock offset +220 MHz" || bad "core clock offset"
+grep -Eq "Memory Clock \(Highest\) +1350 MHz" "$TMP/s1" && ok "highest memory clock 1350 MHz" || bad "memory clock"
 grep -Eq "Power Limit +374 W" "$TMP/s1" && ok "power limit 374 W" || bad "power limit"
 grep -Eq "Driver Range, Voltage Offset +-200 \.\. 0 mV" "$TMP/s1" && ok "driver range, voltage" || bad "driver range voltage"
 grep -Eq "Driver Range, Core Clock Offset +-500 \.\. \+1000 MHz" "$TMP/s1" && ok "driver range, core clock" || bad "driver range clock"
@@ -198,7 +198,7 @@ hasnt "$TMP/s1" "card9" "a framebuffer with no PCI device is not a card"
 hasnt "$TMP/s1" "Tux Burner" "Tux Burner is not named any more"
 T status --json >"$TMP/s1.json" 2>&1
 jsok "$TMP/s1.json" 'd["gpu"]["pci"] == "0000:03:00.0" and d["gpu"]["driver"] == "amdgpu" and d["gpu"]["vendor"] == "amd" and d["gpu"]["overdrive"] == "offsets" and d["gpu"]["backend"] is None' "JSON: the card"
-jsok "$TMP/s1.json" 'd["now"] == {"voltage_offset_mv": -110, "sclk_offset_mhz": 300, "sclk_max_mhz": None, "mclk_max_mhz": 1375, "power_cap_w": 374}' "JSON: now"
+jsok "$TMP/s1.json" 'd["now"] == {"voltage_offset_mv": -95, "sclk_offset_mhz": 220, "sclk_max_mhz": None, "mclk_max_mhz": 1350, "power_cap_w": 374}' "JSON: now"
 jsok "$TMP/s1.json" 'd["ranges"]["voltage_offset_mv"] == [-200, 0] and d["ranges"]["sclk_offset_mhz"] == [-500, 1000] and d["ranges"]["power_cap_w"] == [212, 374] and d["ranges"]["mclk_mhz"] == [97, 1500]' "JSON: ranges"
 jsok "$TMP/s1.json" 'd["limits"] == {"voltage_floor_mv": None, "voltage_floor_source": None, "suggest_floor_mv": None, "sclk_ceiling_mhz": None, "sclk_ceiling_source": None, "sclk_suggested_cap_mhz": None}' "JSON: limits without the service are null, not guessed"
 jsok "$TMP/s1.json" 'd["service"]["installed"] is False and d["service"]["state"] == "not-running" and d["service"]["version"] is None and d["service"]["program"] == "/usr/lib/srs/srs-burnerd"' "JSON: service absent"
@@ -306,7 +306,7 @@ if real; then
     grep -Eq "Deepest Suggested Voltage Offset +-110 mV" "$TMP/s3" && ok "the suggested floor from the service" || bad "suggested floor"
     grep -Eq "Highest Allowed Core Clock Offset +\+1000 MHz" "$TMP/s3" && grep -Eq "Suggested Core Clock Offset Cap +\+500 MHz" "$TMP/s3" && ok "the clock ceiling and suggested cap" || bad "clock limits"
     has "$TMP/s3" "not accepted yet: Unlock GPU tuning... on the SRS Burner tab, or sysreport-search burner agree" "says how this user unlocks the controls (3.0 phase 4)"
-    has "$TMP/s3" "MODIFIED FROM STOCK: voltage -110 mV, clock +300 MHz, power 374 W (factory 304 W)" "the Modified From Stock line (design 4.5)"
+    has "$TMP/s3" "MODIFIED FROM STOCK: voltage -95 mV, clock +220 MHz, power 374 W (factory 304 W)" "the Modified From Stock line (design 4.5)"
     has "$TMP/s3" "--accept-agreement=1" "says how changes are unlocked"
     hasnt "$TMP/s3" "The GPU service is from SRS" "same SRS version: no version warning"
     T status --json >"$TMP/s3.json" 2>&1
@@ -358,7 +358,7 @@ fake silent || exit 1
 t0=$(date +%s.%N)
 T status --json >"$TMP/si.json" 2>&1
 t1=$(date +%s.%N)
-jsok "$TMP/si.json" 'd["service"]["state"] == "no-answer" and "did not answer" in d["service"]["message"] and d["now"]["voltage_offset_mv"] == -110' "a service that never answers: no-answer, the card's values still shown"
+jsok "$TMP/si.json" 'd["service"]["state"] == "no-answer" and "did not answer" in d["service"]["message"] and d["now"]["voltage_offset_mv"] == -95' "a service that never answers: no-answer, the card's values still shown"
 python3 -I -c "import sys; sys.exit(0 if $t1 - $t0 < 3 else 1)" && ok "and SRS does not wait long ($(python3 -I -c "print(round($t1 - $t0, 1))") s)" || bad "waited too long for a silent service"
 fake garbage || exit 1
 T status --json >"$TMP/ga.json" 2>&1
@@ -366,16 +366,16 @@ jsok "$TMP/ga.json" 'd["service"]["state"] == "no-answer"' "an answer that is no
 svc_stop
 
 echo "== LACT"
-lact_on; lact_cfg "current_profile: '123'"
+lact_on; lact_cfg "current_profile: '456'"
 T status >"$TMP/l1" 2>&1
-grep -Eq 'LACT +running, active profile "123"' "$TMP/l1" && ok "LACT running, active profile named" || bad "LACT line: $(grep LACT "$TMP/l1" | head -1)"
-grep -Eq 'Set By +LACT profile "123" \(the card is at LACT'"'"'s saved values\)' "$TMP/l1" && ok "set by LACT profile 123" || bad "Set By line"
+grep -Eq 'LACT +running, active profile "456"' "$TMP/l1" && ok "LACT running, active profile named" || bad "LACT line: $(grep LACT "$TMP/l1" | head -1)"
+grep -Eq 'Set By +LACT profile "456" \(the card is at LACT'"'"'s saved values\)' "$TMP/l1" && ok "set by LACT profile 456" || bad "Set By line"
 has "$TMP/l1" "LACT is running and owns this card's settings. SRS will not change LACT's saved settings." "the LACT line"
-has "$TMP/l1" 'LACT'"'"'s Saved Values (profile "123")' "LACT's saved values are shown"
+has "$TMP/l1" 'LACT'"'"'s Saved Values (profile "456")' "LACT's saved values are shown"
 T status --json >"$TMP/l1.json" 2>&1
-jsok "$TMP/l1.json" 'd["lact"]["running"] is True and d["lact"]["active_profile"] == "123" and d["lact"]["active_values"] == {"voltage_offset_mv": -110, "sclk_offset_mhz": 300, "mclk_max_mhz": 1375, "power_cap_w": 374} and d["lact"]["matches_card"] is True' "JSON: active profile values, matches the card"
+jsok "$TMP/l1.json" 'd["lact"]["running"] is True and d["lact"]["active_profile"] == "456" and d["lact"]["active_values"] == {"voltage_offset_mv": -95, "sclk_offset_mhz": 220, "mclk_max_mhz": 1350, "power_cap_w": 374} and d["lact"]["matches_card"] is True' "JSON: active profile values, matches the card"
 jsok "$TMP/l1.json" 'd["lact"]["config_sha256"] == "'"$(sha256sum "$R/etc/lact/config.yaml" | cut -d' ' -f1)"'"' "JSON: the settings file's SHA-256"
-sed -i 's/^-110mV$/-90mV/' "$DRM/card0/device/pp_od_clk_voltage"
+sed -i 's/^-95mV$/-90mV/' "$DRM/card0/device/pp_od_clk_voltage"
 T status >"$TMP/l2" 2>&1
 has "$TMP/l2" "The card is not at these values right now" "the card differs from LACT's saved values: said in orange"
 T status --json >"$TMP/l2.json" 2>&1
@@ -386,7 +386,7 @@ T status --json >"$TMP/l3.json" 2>&1
 jsok "$TMP/l3.json" 'd["lact"]["active_profile"] == "quiet" and d["lact"]["active_values"] == {"voltage_offset_mv": -60, "sclk_offset_mhz": None, "mclk_max_mhz": None, "power_cap_w": 250} and d["lact"]["matches_card"] is False' "an unquoted profile name; only its own values"
 lact_cfg "current_profile: null"
 T status --json >"$TMP/l4.json" 2>&1
-jsok "$TMP/l4.json" 'd["lact"]["active_profile"] is None and d["lact"]["active_values"]["voltage_offset_mv"] == -125 and d["lact"]["active_values"]["power_cap_w"] == 304' "no profile selected: the base settings"
+jsok "$TMP/l4.json" 'd["lact"]["active_profile"] is None and d["lact"]["active_values"]["voltage_offset_mv"] == -130 and d["lact"]["active_values"]["power_cap_w"] == 304' "no profile selected: the base settings"
 lact_cfg "current_profile: empty"
 T status --json >"$TMP/l5.json" 2>&1
 jsok "$TMP/l5.json" 'd["lact"]["active_profile"] == "empty" and d["lact"]["active_values"] is None and d["lact"]["matches_card"] is None' "a profile with nothing for this card: the base values are not shown as if in force"
@@ -517,7 +517,7 @@ if [ -n "$GUI" ] && [ -x "$GUI" ] && command -v Xvfb >/dev/null; then
     echo "== GUI: the GPU Tuning tab (Xvfb, private bus)"
     case "${DBUS_SESSION_BUS_ADDRESS:-}" in *"$TMP"*|*nonexistent*|*/srs-bus-rt.*|unix:path=/tmp/dbus-*|unix:abstract=*) ok "the session bus is a private one" ;; *) echo "  note  bus address: ${DBUS_SESSION_BUS_ADDRESS:-unset}" ;; esac
     mkdir -p "$XDG_CONFIG_HOME/srs"
-    lact_on; lact_cfg "current_profile: '123'"
+    lact_on; lact_cfg "current_profile: '456'"
     if real; then svc_words="srs-burnerd $VER running (changes locked: the agreement is not accepted, TEST BUILD)"; else fake amd || exit 1; svc_words="srs-burnerd $VER running (read-only)"; fi
     # its own free display (-displayfd; 3.0 triple check: no longer a random fixed number that could be taken)
     Xvfb -displayfd 3 -screen 0 1500x1100x24 -nolisten tcp 3>"$TMP/xvfb.fd" >"$TMP/xvfb.log" 2>&1 & XPID=$!

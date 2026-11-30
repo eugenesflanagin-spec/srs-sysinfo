@@ -83,8 +83,8 @@ fixture() {   # fixture VO SCLK MCLK POWER_W   the made-up card (RDNA 4 table; p
     printf '# List of AMDGPU IDs\n1.0.0\n7550,\tC0,\tMade-Up Radeon RX Test\n' >"$R/usr/share/libdrm/amdgpu.ids"
     mkdir -p "$R/proc/sys/kernel/random"; printf 'made-up-boot-id-1\n' >"$R/proc/sys/kernel/random/boot_id"
 }
-lact_on() {   # lact_on [PROFILE]: LACT "running" (its socket file and a process), its saved profile PROFILE (default '123', in force)
-    local pf=${1:-"'123'"} cur=${2-}
+lact_on() {   # lact_on [PROFILE]: LACT "running" (its socket file and a process), its saved profile PROFILE (default '456', in force)
+    local pf=${1:-"'456'"} cur=${2-}
     [ $# -lt 2 ] && cur=$pf
     mkdir -p "$R/proc/4242" "$R/etc/lact"; printf 'lactd\n' >"$R/proc/4242/comm"; : >"$R/run/lactd.sock"
     printf 'version: 5\ndaemon:\n  log_level: info\ngpus:\n  1002:7550-1234:5678-%s:\n    power_cap: 304.0\nprofiles:\n  %s:\n    gpus:\n      1002:7550-1234:5678-%s:\n        power_cap: 374.0\n        voltage_offset: -121\ncurrent_profile: %s\n' "$PCI" "$pf" "$PCI" "$cur" >"$R/etc/lact/config.yaml"
@@ -422,11 +422,11 @@ S restore lact --yes >"$TMP/c4" 2>&1; rc=$?
 [ $rc = 2 ] && grep -q "LACT is not running" "$TMP/c4" && ok "restore lact without LACT: exit 2" || { bad "restore lact no LACT: exit $rc"; cat "$TMP/c4"; }
 lact_on
 S restore lact --yes >"$TMP/c5" 2>&1; rc=$?
-[ $rc = 0 ] && grep -qxF "fake lact: [cli] [profile] [set] [--] [123]" "$TMP/lact-run.log" && ok "restore lact: LACT's own command (the stand-in on PATH) with its active profile, after --: cli profile set -- 123" || { bad "restore lact: exit $rc"; cat "$TMP/c5" "$TMP/lact-run.log"; }
+[ $rc = 0 ] && grep -qxF "fake lact: [cli] [profile] [set] [--] [456]" "$TMP/lact-run.log" && ok "restore lact: LACT's own command (the stand-in on PATH) with its active profile, after --: cli profile set -- 456" || { bad "restore lact: exit $rc"; cat "$TMP/c5" "$TMP/lact-run.log"; }
 lact_on "'-x'"
 S restore lact --yes >"$TMP/c5b" 2>&1; rc=$?
 [ $rc = 0 ] && grep -qxF "fake lact: [cli] [profile] [set] [--] [-x]" "$TMP/lact-run.log" && ok "a profile named -x: passed after --, so it stays a name" || { bad "restore lact -x: exit $rc"; cat "$TMP/c5b" "$TMP/lact-run.log"; }
-lact_on "'123'" null
+lact_on "'456'" null
 cp "$TMP/lact-run.log" "$TMP/lact-run.keep"
 S restore lact --yes >"$TMP/c5c" 2>&1; rc=$?
 [ $rc = 2 ] && grep -q "LACT has no profile selected" "$TMP/c5c" && grep -q "does not guess one" "$TMP/c5c" && cmp -s "$TMP/lact-run.log" "$TMP/lact-run.keep" && ok "LACT with no profile in force (current_profile: null): refused, says why, LACT's command not run (no \"default\" guessed)" || { bad "restore lact, no profile: exit $rc"; cat "$TMP/c5c" "$TMP/lact-run.log"; }
@@ -1095,7 +1095,7 @@ EOF
     has "$TMP/l1" "row voltage: ok=1 sensitive=1 range=-110..0 now -121 mV (outside SRS's limits) staged=0" "-121 mV: shown as it is, outside SRS's limits, nothing staged"
     has "$TMP/l1" "below SRS's floor (-110 mV), set by another program" "with the reason"
     has "$TMP/l1" "row power: ok=1 sensitive=1 range=212..374 now 374 W staged=0" "374 W: the slider's top, nothing above it"
-    has "$TMP/l1" "LACT: running, profile \"123\"" "LACT's line"
+    has "$TMP/l1" "LACT: running, profile \"456\"" "LACT's line"
     has "$TMP/l1" "(set by LACT)" "the badge says LACT set it"
     has "$TMP/l1" "lact=shown" "Go back to LACT's settings is shown while LACT runs"
     sect "$L" 5 >"$TMP/l2"; has "$TMP/l2" "Nothing would change" "Show what would change for the current values: nothing (4-OWNER step 2)"
@@ -1108,14 +1108,14 @@ EOF
     has "$TMP/l3" "button: _Apply 300 W (greyed)" "so Apply cannot be pressed"
     sect "$L" 12 >"$TMP/l4"; has "$TMP/l4" "Go back to LACT's settings?" "LACT: asks first"; has "$TMP/l4" "default: _Cancel" "default Cancel"
     sect "$L" 14 >"$TMP/l5"; has "$TMP/l5" "LACT applied its settings again" "LACT's command ran"
-    grep -qxF "fake lact: [cli] [profile] [set] [--] [123]" "$TMP/lact-run.log" && ok "the stand-in LACT command got: cli profile set -- 123" || bad "lact stand-in not run"
+    grep -qxF "fake lact: [cli] [profile] [set] [--] [456]" "$TMP/lact-run.log" && ok "the stand-in LACT command got: cli profile set -- 456" || bad "lact stand-in not run"
     sect "$L" 17 >"$TMP/l7"
     has "$TMP/l7" "row voltage: ok=1 sensitive=1 range=-110..0 now -121 mV (outside SRS's limits) staged=1 value=-110 include=x" "-121 mV on the card: \"Stage -110 mV (nearest allowed)\" stages the floor"
     sect "$L" 19 >"$TMP/l7b"
     has "$TMP/l7b" "row voltage: ok=1 sensitive=1 range=-110..0 now -121 mV (outside SRS's limits) staged=0 value=-110 include=-" "unticking Apply this value there: no change for the row again"
     nothing_sent "the LACT run"
     defaults_cancel "$L" "lact"
-    lact_on "'123'" null
+    lact_on "'456'" null
     printf 'dump\nclick lact\nquit\n' >"$TMP/script-lactnp"
     cp "$TMP/lact-run.log" "$TMP/lact-run.keep"
     gui lactnp

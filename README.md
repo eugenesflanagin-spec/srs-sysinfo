@@ -226,7 +226,9 @@ and a few more), so `sysreport-search --list` shows **560** in all.
     **Test...** (one value under load, then back) and **Find best...** (the matching search, one click and one
     confirmation, with the reason and its fix next to the button when it cannot start), Preview, Apply..., Stress
     test the plan..., profiles, Export to LACT... and **Apply through LACT...** (LACT keeps the values; SRS
-    confirms only on your click; tested only against a stand-in that follows LACT 0.10.1's source). It uses the pages below, so every warning
+    confirms only on your click; tested only against a stand-in that follows LACT 0.10.1's source). With the power
+    row not ticked, Apply through LACT keeps LACT's own power limit, even above factory; before LACT raises the card's
+    power above factory, it asks with its own tick (**I know LACT raises the power limit above factory**). It uses the pages below, so every warning
     stays. **Try a setting** - after a one-time agreement (GPU tuning is at your own risk), one staged
     row per setting, **Show what would change**, and **Apply...** with a warning for every change (what can be
     damaged, warranty, your responsibility, how to undo), the typed number above the factory power limit and above
@@ -356,8 +358,11 @@ start-up profile then). **Apply...** puts a profile on Try a setting,
     card, `gpu-tune status` was read once and `gpu-burn --json --watch-kernel` passed one run on the RX 9070 XT,
     but the watch has never seen a real GPU reset; the status matched what LACT shows, and a real Tux Burner
     service was not asked. SRS Burner's **Try a setting** (3.0) - the agreement, the warnings, Apply,
-    the go-back buttons, `burner apply / restore` - was tested only on a made-up card, against a stand-in service
-    and `srs-burnerd`'s test build; it has **never changed a real card** yet, so other cards may show bugs. **Find a
+    the go-back buttons, `burner apply / restore` - was tested on a made-up card, against a stand-in service
+    and `srs-burnerd`'s test build, and **once on a real card**: on my RX 9070 XT (LACT running, **Test anyway**), one
+    manual change was set correctly, and I checked the value in LACT; GPU Compute ran on that card on all 5 back
+    ends. The searches, the start-up profile, the fan controls, Apply through LACT and NVIDIA cards were not tried on
+    a real card, and other cards may show bugs. **Find a
     safe undervolt** (3.0) was tested only on a made-up card with a scripted stand-in for GPU Burnin (every way a step
     can fail) and one short run of the real GPU Burnin on lavapipe (a CPU renderer); it has **never searched a real
     card** yet. **Find a safe overclock**, **Find best efficiency** and **Find best VRAM speed** (3.0) were tested the
@@ -523,7 +528,8 @@ and the typed I ACCEPT first; the window never writes the limits file itself). O
 nobody set up, nobody gets in, not even root). Without the service the SRS Burner tab reads the card by itself,
 as before. Details: `man 8 srs-burnerd` and the User Guide's SRS Burner chapter. **Tested only on made-up cards**
 (a stand-in for the amdgpu driver that records every write) and against Tux Burner's service on the same requests;
-it has not yet run as a real systemd service or written to a real card, so the first real use may show bugs -
+on a real card it has made only one manual change (Try a setting on the author's RX 9070 XT, LACT running, Test
+anyway: set correctly, checked in LACT), so the first real use of everything else may show bugs -
 please report what you see, and which card it was. **NVIDIA cards (3.0):** the service also changes an NVIDIA card's
 clock offsets, power limit (never above factory) and clock lock through NVML, and reads its curve. On a PC with an
 NVIDIA card (only there) `--setup` adds a drop-in to the service's unit,
