@@ -1,0 +1,672 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# data/explain/graphics.txt - SRS's explanations of graphics log lines ("Problems and errors", SRS 3.1). Format: explain.h.
+# Each entry's message text was checked against the source named in its sources (Linux tag v6.12, systemd tag v257,
+# unless the entry names another tag).
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+
+id: amdgpu-ring-soft-recovered
+match: ^(amdgpu ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): amdgpu: |\[drm:[a-z0-9_.]+ \[amdgpu\]\] \*ERROR\* )ring ([a-z0-9_.]+) timeout, but soft recovered$
+parts: pci=2, ring=3
+source: kernel
+level: worth-a-look
+sample: amdgpu 0000:03:00.0: amdgpu: ring gfx_0.0.0 timeout, but soft recovered
+sample: [drm:amdgpu_job_timedout [amdgpu]] *ERROR* ring gfx timeout, but soft recovered
+checked: yes
+plain: A job on the AMD graphics card's work queue {ring} took too long, but the driver freed the queue without a
+  full reset.
+matters: Worth a look: one program's graphics work was stopped, so that program (often a game) may have frozen for a
+  moment, drawn something wrong or crashed. Once is not a worry; if it repeats, the same causes as a full GPU hang apply.
+detail: The driver sends work to the GPU through queues called rings (gfx for graphics, comp for compute, sdma for
+  copies). Each job has a time limit. When a job runs past it, the driver first tries a "soft recovery": it ends only
+  that one job. This line means the soft recovery worked, so no full GPU reset was needed. The line after it often
+  names the program.
+do: Note which program was running; the next line ("Process information") usually names it.
+do: If you changed GPU clocks, voltage or power limits (LACT, CoreCtrl, SRS Burner), go back to the factory settings
+  and see if it stops.
+do: Update the kernel and Mesa (the graphics drivers) when your distribution offers it.
+device: pci {pci} gpu-info
+word: ring = one of the GPU's work queues.
+word: soft recovery = ending just the stuck job instead of resetting the whole graphics card.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/amdgpu_job.c - amdgpu_job_timedout(): prints "ring %s timeout, but soft recovered"
+sources: https://github.com/torvalds/linux/blob/v6.6/drivers/gpu/drm/amd/amdgpu/amdgpu_job.c - older kernels: the same text through DRM_ERROR "ring %s timeout, but soft recovered"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/amdgpu.h - defines dev_fmt as "amdgpu: " (the prefix after the device name)
+
+id: amdgpu-process-info
+match: ^(amdgpu ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): amdgpu: |\[drm:[a-z0-9_.]+ \[amdgpu\]\] \*ERROR\* )(Process information: process|[[:space:]]*(in|for) process) (.*) pid ([0-9]+) thread (.*) pid ([0-9]+)\)?$
+parts: pci=2, prog=5, pid=6
+source: kernel
+level: worth-a-look
+sample: amdgpu 0000:03:00.0: amdgpu: Process information: process steam pid 4242 thread steam:cs0 pid 4250
+sample: [drm:amdgpu_job_timedout [amdgpu]] *ERROR* Process information: process steam pid 4242 thread steam:cs0 pid 4250
+sample: amdgpu 0000:03:00.0: amdgpu:  in process RenderThread pid 5151 thread RenderThread:cs0 pid 5160)
+sample: amdgpu 0000:03:00.0: amdgpu:  for process glxgears pid 777 thread glxgears:cs0 pid 780)
+checked: yes
+plain: This line names the program that was using the AMD graphics card when the error just before it happened:
+  "{prog}" (process ID {pid}).
+matters: Worth a look: it tells you which program to watch. It is printed only together with a GPU timeout or a GPU
+  page fault, so read it with the line before it.
+detail: After a GPU job timeout ("Process information") or a GPU memory fault ("in process" / "for process") the
+  driver looks up which program owned the work and prints its name and process ID, then the name and ID of the thread
+  that sent it. The program is often a game, a browser or the desktop itself. A program named here is not always at
+  fault: a driver bug or an unstable overclock can make any program's work fail.
+do: See whether the problem only happens with this program; if so, update it or report it to its makers.
+do: If many different programs are named over time, look at the GPU settings first (clocks, voltage, power limits).
+do: Update the kernel and Mesa when your distribution offers it.
+device: pci {pci} gpu-info
+word: process ID = the number Linux gives each running program.
+word: thread = one line of work inside a program.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/amdgpu_job.c - amdgpu_job_timedout(): prints "Process information: process %s pid %d thread %s pid %d"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/gmc_v10_0.c - gmc_v10_0_process_interrupt(): prints " in process %s pid %d thread %s pid %d"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/gmc_v9_0.c - gmc_v9_0_process_interrupt(): prints " for process %s pid %d thread %s pid %d)"
+sources: https://github.com/torvalds/linux/blob/v6.6/drivers/gpu/drm/amd/amdgpu/amdgpu_job.c - older kernels: DRM_ERROR "Process information: process %s pid %d thread %s pid %d"
+
+id: amdgpu-gpu-reset-failed
+match: ^(amdgpu ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): amdgpu: |\[drm:[a-z0-9_.]+ \[amdgpu\]\] \*ERROR\* )(GPU Recovery Failed: -?[0-9]+|GPU reset\([0-9]+\) failed|GPU reset end with ret = -[0-9]+)$
+parts: pci=2
+source: kernel
+level: fix-soon
+sample: amdgpu 0000:03:00.0: amdgpu: GPU Recovery Failed: -110
+sample: [drm:amdgpu_job_timedout [amdgpu]] *ERROR* GPU Recovery Failed: -110
+sample: amdgpu 0000:03:00.0: amdgpu: GPU reset(3) failed
+sample: amdgpu 0000:03:00.0: amdgpu: GPU reset end with ret = -110
+checked: yes
+plain: The AMD graphics card hung and the driver could not bring it back with a reset.
+matters: Fix soon: until the PC is restarted the graphics card may not work at all (a frozen or black screen, programs
+  that use the GPU fail). If it happens again, the cause of the hang needs to be found.
+detail: When the GPU stops answering, the driver resets it (the lines before this one say why). These lines mean that
+  reset did not work. The number is a Linux error code; -110 is ETIMEDOUT (the card did not answer in time). The
+  number in "GPU reset(3)" counts the resets since the PC started. Common causes of the hang are clocks or voltage
+  set past what the card can do, driver bugs, overheating and power delivery problems.
+do: Restart the PC (save your work first if you still can).
+do: If you changed GPU clocks, voltage or power limits (LACT, CoreCtrl, SRS Burner), go back to the factory settings.
+do: Update the kernel, Mesa and the linux-firmware package when your distribution offers it.
+do: Check the GPU's temperature and that its power cables are pushed in fully.
+device: pci {pci} gpu-info
+word: GPU reset = the driver restarts the graphics card to recover from a hang.
+word: ETIMEDOUT (-110) = no answer before the time limit.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/amdgpu_job.c - amdgpu_job_timedout(): prints "GPU Recovery Failed: %d"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/amdgpu_device.c - amdgpu_device_gpu_recover(): prints "GPU reset(%d) failed" and "GPU reset end with ret = %d"
+sources: https://github.com/torvalds/linux/blob/v6.6/drivers/gpu/drm/amd/amdgpu/amdgpu_job.c - older kernels: DRM_ERROR "GPU Recovery Failed: %d"
+sources: https://docs.kernel.org/gpu/amdgpu/module-parameters.html - amdgpu's gpu_recovery and lockup_timeout settings
+
+id: amdgpu-gpu-reset-succeeded
+match: ^amdgpu ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): amdgpu: GPU reset(\(([0-9]+)\) succeeded!| succeeded, trying to resume)$
+parts: pci=1, count=3
+source: kernel
+level: worth-a-look
+sample: amdgpu 0000:03:00.0: amdgpu: GPU reset(2) succeeded!
+sample: amdgpu 0000:03:00.0: amdgpu: GPU reset succeeded, trying to resume
+checked: yes
+plain: The AMD graphics card had hung and the driver restarted it successfully.
+matters: Worth a look: the reset worked, but something made the GPU hang first. Programs that used the GPU at that
+  moment may have crashed or need a restart. Once in a long while is not a worry; repeated resets are.
+detail: The driver resets the graphics card after a job timeout or another serious GPU error. "succeeded, trying to
+  resume" is printed in the middle of the reset, "GPU reset(N) succeeded!" at the end; N counts the resets since the
+  PC started. The lines before it say what hung (a ring timeout) and often which program was running.
+do: Look at the lines just before it to see what hung and which program was running.
+do: Restart programs that froze or show wrong colours or garbage on screen.
+do: If you changed GPU clocks, voltage or power limits, go back to the factory settings and see if it stops.
+do: Update the kernel and Mesa when your distribution offers it.
+device: pci {pci} gpu-info
+word: GPU reset = the driver restarts the graphics card to recover from a hang.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/amdgpu_device.c - amdgpu_device_gpu_recover(): prints "GPU reset(%d) succeeded!"; amdgpu_do_asic_reset(): prints "GPU reset succeeded, trying to resume"
+
+id: amdgpu-vram-lost
+match: ^\[drm\] VRAM is lost due to GPU reset!$
+source: kernel
+level: worth-a-look
+sample: [drm] VRAM is lost due to GPU reset!
+checked: yes
+plain: The graphics card's own memory was wiped by a GPU reset.
+matters: Worth a look: the reset itself may have worked, but programs that had pictures or data in the graphics
+  memory lose them. Games and some desktops crash or show garbage and need a restart.
+detail: Some kinds of GPU reset clear the card's memory (VRAM). The driver checks after the reset, and if the memory
+  is gone it prints this line and tells programs that their GPU data is no longer valid. Programs that handle this
+  rebuild their data; many simply quit. The real problem is the hang that caused the reset, named in earlier lines.
+do: Restart the programs that use the GPU; log out and in again if the desktop looks wrong.
+do: Look at the lines before it for what hung, and see the advice for GPU timeouts.
+word: VRAM = the graphics card's own memory.
+word: GPU reset = the driver restarts the graphics card to recover from a hang.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/amdgpu_device.c - amdgpu_do_asic_reset(): prints "VRAM is lost due to GPU reset!" (DRM_INFO, so the line starts with [drm])
+sources: https://github.com/torvalds/linux/blob/v6.12/include/drm/drm_print.h - DRM_INFO(): _DRM_PRINTK puts the [drm] prefix in front
+
+id: amdgpu-vm-page-fault
+match: ^amdgpu ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): amdgpu: \[([a-z0-9]+)\]( retry| no-retry)? page fault \(src_id:[0-9]+ ring:[0-9]+ vmid:[0-9]+ pasid:[0-9]+
+parts: pci=1, hub=2
+source: kernel
+level: worth-a-look
+sample: amdgpu 0000:03:00.0: amdgpu: [gfxhub] page fault (src_id:0 ring:24 vmid:3 pasid:32772)
+sample: amdgpu 0000:03:00.0: amdgpu: [gfxhub0] no-retry page fault (src_id:0 ring:24 vmid:8 pasid:32771)
+sample: amdgpu 0000:03:00.0: amdgpu: [mmhub0] retry page fault (src_id:0 ring:0 vmid:8 pasid:32771)
+sample: amdgpu 0000:03:00.0: amdgpu: [gfxhub] page fault (src_id:0 ring:24 vmid:3 pasid:32772, for process steam pid 4242 thread steam:cs0 pid 4250)
+checked: yes
+plain: Work on the AMD graphics card tried to use a memory address that it was not given (a GPU page fault).
+matters: Worth a look: usually one program's GPU work is broken by it (a game crashes, or a video or window shows
+  garbage). It is mostly a bug in a program, in Mesa or in the driver; often a GPU timeout and reset follow.
+detail: Each program gets its own view of the graphics memory, like the CPU's virtual memory. This line means a job
+  used an address outside that view. {hub} is the part of the GPU that noticed: gfxhub for graphics and compute,
+  mmhub for video, copies and display. vmid and pasid identify the program's memory view. The following lines name
+  the program, the address and the status bits. Older kernels print the program on this same line.
+do: Note the program named on the next line; see if the problem follows that program.
+do: Update the program, Mesa and the kernel when updates are offered.
+do: If many programs are hit, go back to the factory GPU clock and voltage settings.
+device: pci {pci} gpu-info
+word: page fault = an access to a memory address that is not mapped for that program.
+word: gfxhub / mmhub = the parts of the GPU that translate memory addresses for graphics work and for other work.
+word: pasid = the number of a program's own GPU memory view.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/gmc_v10_0.c - gmc_v10_0_process_interrupt(): prints "[%s] page fault (src_id:%u ring:%u vmid:%u pasid:%u)"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/gmc_v9_0.c - gmc_v9_0_process_interrupt(): prints "[%s] %s page fault (src_id:%u ring:%u vmid:%u pasid:%u)" with "retry" or "no-retry"
+sources: https://github.com/torvalds/linux/blob/v6.6/drivers/gpu/drm/amd/amdgpu/gmc_v10_0.c - older kernels: "[%s] page fault (src_id:%u ring:%u vmid:%u pasid:%u, for process %s pid %d thread %s pid %d)"
+
+id: amdgpu-vm-fault-detail
+match: ^amdgpu ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): amdgpu: ([[:space:]]*in page starting at address 0x[0-9a-f]+ from (IH )?client|(GC|MM)?VM_L2_PROTECTION_FAULT_STATUS:0x[0-9A-F]+$|([[:space:]]|[\]x09)*(Faulty UTCL2 client ID|MORE_FAULTS|WALKER_ERROR|PERMISSION_FAULTS|MAPPING_ERROR|RW): )
+parts: pci=1
+source: kernel
+level: worth-a-look
+sample: amdgpu 0000:03:00.0: amdgpu:   in page starting at address 0x0000800102a00000 from client 10
+sample: amdgpu 0000:03:00.0: amdgpu:   in page starting at address 0x00007fff00000000 from IH client 0x1b (UTCL2)
+sample: amdgpu 0000:03:00.0: amdgpu: GCVM_L2_PROTECTION_FAULT_STATUS:0x00800932
+sample: amdgpu 0000:03:00.0: amdgpu: MMVM_L2_PROTECTION_FAULT_STATUS:0x00000000
+sample: amdgpu 0000:03:00.0: amdgpu: VM_L2_PROTECTION_FAULT_STATUS:0x00301031
+sample: amdgpu 0000:03:00.0: amdgpu:   Faulty UTCL2 client ID: CPC (0x4)
+sample: amdgpu 0000:03:00.0: amdgpu: \x09 Faulty UTCL2 client ID: CPC (0x4)
+sample: amdgpu 0000:03:00.0: amdgpu:   MORE_FAULTS: 0x0
+sample: amdgpu 0000:03:00.0: amdgpu:   WALKER_ERROR: 0x1
+sample: amdgpu 0000:03:00.0: amdgpu:   PERMISSION_FAULTS: 0x3
+sample: amdgpu 0000:03:00.0: amdgpu:   MAPPING_ERROR: 0x1
+sample: amdgpu 0000:03:00.0: amdgpu:   RW: 0x0
+checked: yes
+plain: These lines are the details of an AMD GPU page fault: the address, the part of the GPU that made the access
+  and the reason bits.
+matters: Worth a look together with the "page fault" line before them; on their own they add detail for a bug
+  report, not a separate problem.
+detail: After a GPU page fault the driver prints the address that was used ("in page starting at address"), which
+  unit of the GPU made the access (the client, such as CPC for compute or a texture unit) and the fault status
+  register. The field lines start with a tab, which the kernel log (/dev/kmsg) shows as \x09. MAPPING_ERROR means nothing was mapped at that address, PERMISSION_FAULTS that the access was not allowed
+  (for example a write to read-only memory), WALKER_ERROR that the address tables themselves were wrong, RW whether
+  it was a read (0) or a write (1), MORE_FAULTS that more faults came after it.
+do: Keep these lines with the "page fault" line if you report the problem to the program's or Mesa's makers.
+do: Otherwise follow the advice for the page fault line before them.
+device: pci {pci} gpu-info
+word: client = the unit inside the GPU that made the memory access.
+word: status register = a value that holds the reason bits for the fault.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/gmc_v10_0.c - gmc_v10_0_process_interrupt(): prints "  in page starting at address 0x%016llx from client 0x%x (%s)"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/gmc_v9_0.c - gmc_v9_0_process_interrupt(): prints "VM_L2_PROTECTION_FAULT_STATUS:0x%08X" and "  in page starting at address 0x%016llx from IH client 0x%x (%s)"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/gfxhub_v2_1.c - gfxhub_v2_1_print_l2_protection_fault_status(): prints "GCVM_L2_PROTECTION_FAULT_STATUS:0x%08X" and "\t Faulty UTCL2 client ID: %s (0x%x)"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/mmhub_v3_0.c - prints "MMVM_L2_PROTECTION_FAULT_STATUS:0x%08X" and "\t MAPPING_ERROR: 0x%lx"
+
+id: amdgpu-init-failed
+match: ^(amdgpu ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): amdgpu: |\[drm:[a-z0-9_.]+ \[amdgpu\]\] \*ERROR\* )(Fatal error during GPU init|amdgpu_device_ip_init failed|(early_init|sw_init|hw_init) of IP block <([a-z0-9_]+)> failed -?[0-9]+)$
+parts: pci=2
+source: kernel
+level: fix-soon
+sample: amdgpu 0000:03:00.0: amdgpu: Fatal error during GPU init
+sample: amdgpu 0000:03:00.0: amdgpu: amdgpu_device_ip_init failed
+sample: [drm:amdgpu_device_ip_init [amdgpu]] *ERROR* hw_init of IP block <psp> failed -22
+sample: [drm:amdgpu_device_ip_init [amdgpu]] *ERROR* sw_init of IP block <gfx_v11_0> failed -2
+sample: [drm:amdgpu_device_ip_early_init [amdgpu]] *ERROR* early_init of IP block <smu> failed -2
+checked: yes
+plain: The AMD graphics driver could not start the graphics card.
+matters: Fix soon: without the driver the card gives only a basic picture (or none), with no 3D acceleration, low
+  resolution or no second screen. Common causes are missing or too old firmware files and a kernel too old for a new
+  card.
+detail: The driver starts the card in parts ("IP blocks": psp is the security processor that loads firmware, smu the
+  power manager, gfx the graphics engine, dm the display). The line names the part that failed and a Linux error
+  code: -2 (ENOENT) usually means a firmware file was not found, -22 (EINVAL) a firmware or setting the card did not
+  accept, -110 (ETIMEDOUT) a part that did not answer. "Fatal error during GPU init" is the summary that follows.
+do: Look a few lines earlier for "Direct firmware load ... failed" or a firmware file name.
+do: Update the linux-firmware package and the kernel; new cards need recent versions of both.
+do: If you set amdgpu options on the kernel command line (it changes how the driver starts; ask before you change boot
+  options), remove them and try again.
+device: pci {pci} gpu-info
+word: IP block = one part of the graphics chip that the driver starts on its own.
+word: firmware = small programs the driver loads into the graphics card at start.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/amdgpu_kms.c - amdgpu_driver_load_kms(): prints "Fatal error during GPU init"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/amdgpu_device.c - amdgpu_device_init(): "amdgpu_device_ip_init failed"; amdgpu_device_ip_init() and others: "hw_init of IP block <%s> failed %d", "sw_init of IP block <%s> failed %d", "early_init of IP block <%s> failed %d"
+sources: https://docs.kernel.org/gpu/amdgpu/index.html - the amdgpu driver documentation
+
+id: amdgpu-ip-resume-failed
+match: ^(amdgpu ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): amdgpu: |\[drm:[a-z0-9_.]+ \[amdgpu\]\] \*ERROR\* )(amdgpu_device_ip_resume failed \(-?[0-9]+\)\.|(suspend|resume) of IP block <([a-z0-9_]+)> failed -?[0-9]+)$
+parts: pci=2
+source: kernel
+level: fix-soon
+sample: amdgpu 0000:03:00.0: amdgpu: amdgpu_device_ip_resume failed (-62).
+sample: [drm:amdgpu_device_ip_suspend_phase2 [amdgpu]] *ERROR* suspend of IP block <smu> failed -62
+sample: [drm:amdgpu_device_ip_resume_phase2 [amdgpu]] *ERROR* resume of IP block <gfx_v10_0> failed -110
+sample: amdgpu 0000:03:00.0: amdgpu: resume of IP block <dm> failed -22
+checked: yes
+plain: The AMD graphics card did not go to sleep or did not wake up properly (after suspend, or during a GPU reset).
+matters: Fix soon: after a failed resume the screen often stays black or frozen and the PC needs a restart. If it
+  happens with every suspend, sleep is not safe to use on this PC until it is fixed.
+detail: On suspend the driver stops each part of the card ("IP block") and on resume starts them again; a GPU reset
+  does the same. The line names the part that failed and a Linux error code: -62 (ETIME) and -110 (ETIMEDOUT) mean the
+  part did not answer in time. The power manager (smu) and the graphics engine (gfx) are the parts most often named.
+do: Restart the PC if the screen stays black (save work first if you can).
+do: Update the kernel, Mesa and linux-firmware when your distribution offers it.
+do: Update the motherboard BIOS; sleep problems are sometimes fixed there.
+do: If you changed GPU clocks, voltage or power limits, go back to the factory settings and test suspend again.
+device: pci {pci} gpu-info
+word: suspend = sleep: the PC keeps its memory powered and switches most parts off.
+word: IP block = one part of the graphics chip that the driver starts and stops on its own.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/amdgpu_device.c - amdgpu_device_resume(): "amdgpu_device_ip_resume failed (%d)."; amdgpu_device_ip_suspend_phase1/2() and amdgpu_device_ip_resume_phase1/2(): "suspend of IP block <%s> failed %d", "resume of IP block <%s> failed %d"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/sienna_cichlid.c - the same "resume of IP block <%s> failed %d" through dev_err during a reset
+
+id: amdgpu-psp-load-failed
+match: ^amdgpu ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): amdgpu: (PSP load [A-Za-z_ ]+ failed!|PSP firmware loading failed|PSP resume failed|PSP create ring failed!)$
+parts: pci=1
+source: kernel
+level: fix-soon
+sample: amdgpu 0000:03:00.0: amdgpu: PSP load sos failed!
+sample: amdgpu 0000:03:00.0: amdgpu: PSP firmware loading failed
+sample: amdgpu 0000:03:00.0: amdgpu: PSP resume failed
+sample: amdgpu 0000:03:00.0: amdgpu: PSP create ring failed!
+checked: yes
+plain: The AMD graphics card's security processor (PSP) could not load its firmware, so the card cannot fully start.
+matters: Fix soon: the PSP loads the firmware of the rest of the card; when it fails the driver usually gives up and
+  the card works only with a basic picture, or not at all until a restart.
+detail: Modern AMD graphics cards have a small security processor, the PSP, that checks and loads firmware for the
+  other parts (graphics, video, power management). "PSP load X failed" names which firmware piece it refused or could
+  not load; "PSP resume failed" is the same on waking from sleep. Mismatched or damaged firmware files, a kernel too
+  old for the card, and a card left in a bad state by an earlier hang are common causes.
+do: Restart the PC fully (power off, wait a few seconds, power on) so the card starts from a clean state.
+do: Update the linux-firmware package and the kernel; reinstall linux-firmware if the files may be damaged.
+do: Look for "Direct firmware load" lines just before it, which name a missing file.
+device: pci {pci} gpu-info
+word: PSP = Platform Security Processor, the small processor in the GPU that loads firmware.
+word: firmware = small programs the driver loads into the graphics card at start.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/amdgpu_psp.c - psp_hw_start(): "PSP load sos failed!" and "PSP create ring failed!"; psp_hw_init(): "PSP firmware loading failed"; psp_resume(): "PSP resume failed"
+
+id: amdgpu-smu-not-responding
+match: ^amdgpu ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): amdgpu: (SMU: I'm not done with your previous command: |SMU: I'm very busy for your command: |SMU: response:0x[0-9A-F]+ for index:|SMU is in hanged state, failed to send smu message!)
+parts: pci=1
+source: kernel
+level: fix-soon
+sample: amdgpu 0000:03:00.0: amdgpu: SMU: I'm not done with your previous command: SMN_C2PMSG_66:0x0000000E SMN_C2PMSG_82:0x00000000
+sample: amdgpu 0000:03:00.0: amdgpu: SMU: I'm very busy for your command: index:18 param:0x00000000 message:GetEnabledSmuFeatures
+sample: amdgpu 0000:03:00.0: amdgpu: SMU: response:0xFFFFFFFF for index:18 param:0x00000005 message:GetSmuVersion?
+sample: amdgpu 0000:03:00.0: amdgpu: SMU is in hanged state, failed to send smu message!
+checked: yes
+plain: The AMD graphics card's power manager (SMU) did not answer the driver.
+matters: Fix soon: while the SMU does not answer, clock speeds, fan control and power limits stop changing, and a GPU
+  hang or a failed reset often goes with it. A response of 0xFFFFFFFF usually means the whole card stopped answering.
+detail: The SMU is a small processor on the card that controls clocks, voltages, fans and power. The driver sends it
+  numbered messages and waits for a reply. "not done with your previous command" and "very busy" mean it was still on
+  an older message; "SMU is in hanged state" means an earlier message never got a reply, so the driver stops sending.
+  It often follows a GPU hang, an unstable overclock or undervolt, or a tool that changes power settings very often.
+do: Restart the PC if the fans, clocks or screen behave oddly afterwards.
+do: If you use LACT, CoreCtrl or similar tools, go back to the default power profile and see if it stops.
+do: Update the kernel and linux-firmware when your distribution offers it.
+device: pci {pci} gpu-info
+word: SMU = System Management Unit, the GPU's own power manager.
+word: undervolt = running the chip at a lower voltage than the factory setting.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/pm/swsmu/smu_cmn.c - __smu_cmn_reg_print_error(): "SMU: I'm not done with your previous command: SMN_C2PMSG_66:0x%08X SMN_C2PMSG_82:0x%08X", "SMU: I'm very busy for your command: index:%d param:0x%08X message:%s", "SMU: response:0x%08X for index:%d param:0x%08X message:%s?"; smu_cmn_send_msg_without_waiting() and others: "SMU is in hanged state, failed to send smu message!"
+
+id: amdgpu-smu-if-version
+match: ^amdgpu ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): amdgpu: (SMU driver if version not matched$|smu driver if version = 0x[0-9a-f]+, smu fw if version = 0x[0-9a-f]+, )
+parts: pci=1
+source: kernel
+level: harmless
+sample: amdgpu 0000:03:00.0: amdgpu: SMU driver if version not matched
+sample: amdgpu 0000:03:00.0: amdgpu: smu driver if version = 0x0000003d, smu fw if version = 0x00000040, smu fw program = 0, smu fw version = 0x00504800 (80.72.0)
+checked: yes
+plain: The AMD driver and the card's power-manager firmware use slightly different versions of their shared
+  interface.
+matters: Harmless: the driver's own code says this mismatch is not critical because the firmware is designed to be
+  backward compatible, and the driver carries on normally. It is printed on many healthy PCs.
+detail: The driver and the SMU firmware (from the linux-firmware package) each have an interface version number.
+  They often differ by a little when the kernel and the firmware package come from different months. The driver
+  prints both numbers and goes on.
+do: Nothing needs doing. Updating the kernel and linux-firmware together usually makes the numbers match.
+device: pci {pci} gpu-info
+word: SMU = System Management Unit, the GPU's own power manager.
+word: interface version = the version of the message list the driver and the firmware use to talk.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/pm/swsmu/smu13/smu_v13_0.c - smu_v13_0_check_fw_version(): prints "smu driver if version = 0x%08x, smu fw if version = 0x%08x, " and "SMU driver if version not matched" (KERN_INFO), with the comment that the mismatch is not critical
+
+id: amdgpu-overdrive-enabled
+match: ^amdgpu: Overdrive is enabled, please disable it before reporting any bugs unrelated to overdrive\.$
+source: kernel
+level: harmless
+sample: amdgpu: Overdrive is enabled, please disable it before reporting any bugs unrelated to overdrive.
+checked: yes
+plain: AMD GPU overclocking controls (Overdrive) are switched on by a kernel option; the kernel notes it.
+matters: Harmless on its own: it is a notice, printed at every start while the option is set (for example for LACT
+  or CoreCtrl). It matters only when reporting a bug: settings outside the factory range can cause GPU hangs.
+detail: The amdgpu option ppfeaturemask can switch on Overdrive, which lets tools change clocks and voltages. Since
+  kernel 6.13 the driver then prints this notice and marks the kernel as "tainted" (flag S, out of spec), so bug
+  reports show that the hardware may have been run outside its factory settings. Nothing is changed by the notice
+  itself.
+do: Nothing needs doing if you use Overdrive on purpose.
+do: Before you report a GPU bug, set the clocks and voltages back to the factory values and reproduce it.
+do: To stop the notice, remove the ppfeaturemask option from the kernel command line (it changes the GPU features;
+  ask before you change boot options).
+word: Overdrive = AMD's name for user control of GPU clocks, voltages and power.
+word: ppfeaturemask = an amdgpu option that picks which power features are on.
+word: tainted = a mark in the kernel that something unusual was used, shown in bug reports.
+sources: https://github.com/torvalds/linux/blob/v6.13/drivers/gpu/drm/amd/amdgpu/amdgpu_drv.c - amdgpu_init(): pr_crit "Overdrive is enabled, please disable it before " "reporting any bugs unrelated to overdrive."
+sources: https://github.com/torvalds/linux/blob/v6.13/drivers/gpu/drm/amd/amdgpu/amdgpu.h - defines pr_fmt as "amdgpu: "
+sources: https://docs.kernel.org/admin-guide/tainted-kernels.html - Tainted kernels: what the taint flags mean
+
+id: drm-commit-timeout
+match: ^(([a-z0-9_-]+) ([^ ]+): \[drm\] \*ERROR\* |\[drm:[a-z0-9_.]+ \[[a-z0-9_]+\]\] \*ERROR\* )\[(CRTC|CONNECTOR|PLANE):[0-9]+:([^]]*)\] (flip_done|commit wait|cleanup_done|hw_done or flip_done) timed out$
+parts: driver=2, pci=3, what=6
+source: kernel
+level: worth-a-look
+sample: amdgpu 0000:03:00.0: [drm] *ERROR* [CRTC:82:crtc-0] flip_done timed out
+sample: i915 0000:00:02.0: [drm] *ERROR* [CRTC:51:pipe A] commit wait timed out
+sample: i915 0000:00:02.0: [drm] *ERROR* [CONNECTOR:95:DP-1] commit wait timed out
+sample: amdgpu 0000:03:00.0: [drm] *ERROR* [PLANE:73:plane-7] commit wait timed out
+sample: nouveau 0000:01:00.0: [drm] *ERROR* [CRTC:57:head-0] cleanup_done timed out
+sample: virtio_gpu virtio0: [drm] *ERROR* [CRTC:35:crtc-0] flip_done timed out
+sample: [drm:drm_atomic_helper_wait_for_flip_done [drm_kms_helper]] *ERROR* [CRTC:47:crtc-0] flip_done timed out
+sample: [drm:amdgpu_dm_atomic_check [amdgpu]] *ERROR* [CRTC:82:crtc-0] hw_done or flip_done timed out
+checked: yes
+plain: A screen update did not finish within 10 seconds: the picture on a monitor was stuck while the graphics driver
+  waited.
+matters: Worth a look: the screen may have frozen for about 10 seconds or gone black. Once at start-up or after
+  sleep it can pass; if it repeats, it usually goes with a GPU hang, a display driver bug or a cable or monitor
+  problem.
+detail: The kernel changes what a monitor shows through "commits": a new picture, a new mode, a moved cursor. After a
+  commit the driver waits for the hardware to confirm it ({what}). CRTC is the part of the graphics card that drives
+  one screen, CONNECTOR is the port and PLANE a picture layer. When the confirmation does not come in 10 seconds the
+  kernel prints this and carries on. Older kernels print the same text after a "[drm:function]" prefix.
+do: Look at the lines around it for GPU hangs or resets (ring timeout, GPU HANG, channel killed).
+do: Try another cable or port on the graphics card, and leave out adapters or docks to test.
+do: Update the kernel and Mesa when your distribution offers it.
+device: pci {pci} gpu-info
+word: CRTC = the part of the graphics card that sends the picture to one screen.
+word: commit = one change to what the screens show.
+word: flip = switching the screen to the next finished picture.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/drm_atomic_helper.c - drm_atomic_helper_wait_for_flip_done(): "[CRTC:%d:%s] flip_done timed out"; drm_atomic_helper_wait_for_dependencies(): "[CRTC:%d:%s] commit wait timed out", "[CONNECTOR:%d:%s] commit wait timed out", "[PLANE:%d:%s] commit wait timed out"; stall_checks(): "[CRTC:%d:%s] cleanup_done timed out"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm.c - do_aquire_global_lock(): DRM_ERROR "[CRTC:%d:%s] hw_done or flip_done timed out"
+sources: https://github.com/torvalds/linux/blob/v5.15/drivers/gpu/drm/drm_atomic_helper.c - older kernels: DRM_ERROR "[CRTC:%d:%s] flip_done timed out"
+sources: https://github.com/torvalds/linux/blob/v6.12/include/drm/drm_print.h - drm_err() adds "*ERROR* " after the "[drm] " prefix
+
+id: drm-vblank-wait-timeout
+match: ^(\[CRTC:[0-9]+:[^]]*\] vblank wait timed out|([a-z0-9_-]+) ([^ ]+): \[drm\] vblank wait timed out on crtc [0-9]+)$
+parts: pci=3
+source: kernel
+level: worth-a-look
+sample: [CRTC:82:crtc-0] vblank wait timed out
+sample: amdgpu 0000:03:00.0: [drm] vblank wait timed out on crtc 0
+checked: yes
+plain: The graphics driver waited for a screen refresh (vblank) that did not come within a tenth of a second.
+matters: Worth a look: a short stutter or a black flash is the usual result. Once while a monitor is switched on,
+  off or changes mode it is not a worry; repeated, it points at a display driver bug or a GPU that has stopped.
+detail: Each screen refresh ends with a "vertical blank" signal. The kernel sometimes waits for one before it goes
+  on. When none arrives in 100 milliseconds, it prints this as a kernel warning (WARN) with a call trace below it.
+  The call trace helps developers; it does not mean the kernel crashed.
+do: Note when it happens (monitor wake-up, mode change, game start).
+do: Update the kernel and Mesa when your distribution offers it.
+do: Try another cable or port if it happens when a monitor wakes up.
+device: pci {pci} gpu-info
+word: vblank = the short pause after each screen refresh.
+word: call trace = the list of kernel functions that led to the warning, for developers.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/drm_atomic_helper.c - drm_atomic_helper_wait_for_vblanks(): WARN "[CRTC:%d:%s] vblank wait timed out"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/drm_vblank.c - drm_wait_one_vblank(): drm_WARN "vblank wait timed out on crtc %i"
+sources: https://github.com/torvalds/linux/blob/v6.12/include/drm/drm_print.h - drm_WARN() adds "%s %s: [drm] " (driver and device name)
+
+id: drm-no-crtc-or-sizes
+match: ^([a-z0-9_-]+) ([^ ]+): \[drm\] Cannot find any crtc or sizes$
+parts: driver=1, pci=2
+source: kernel
+level: harmless
+sample: amdgpu 0000:03:00.0: [drm] Cannot find any crtc or sizes
+sample: nouveau 0000:01:00.0: [drm] Cannot find any crtc or sizes
+checked: yes
+plain: The graphics driver found no connected screen to put the text console on, so it waits.
+matters: Harmless: it is printed when a graphics card has no monitor connected or detected yet (a second card, a
+  card used only for computing, or a monitor that is still asleep). The console is set up later when a screen shows up.
+detail: At start the kernel makes a simple text console (fbdev) on each graphics card. To do so it needs a screen
+  and its size. With none, it prints this line (as information) and tries again when a monitor is plugged in. The
+  desktop itself does not need this console.
+do: Nothing needs doing if your screens work.
+do: If a connected monitor stays black, check its cable and input setting.
+device: pci {pci} gpu-info
+word: fbdev = the kernel's simple frame buffer used for the text console.
+word: crtc = the part of the graphics card that sends the picture to one screen.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/drm_fb_helper.c - __drm_fb_helper_find_sizes(): drm_info "Cannot find any crtc or sizes"
+
+id: i915-gpu-hang
+match: ^i915 ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): \[drm\] GPU HANG: ecode [0-9]+:[0-9a-f]+:[0-9a-f]+(, in (.+) \[([0-9]+)\])?$
+parts: pci=1, prog=3, pid=4
+source: kernel
+level: worth-a-look
+sample: i915 0000:00:02.0: [drm] GPU HANG: ecode 12:1:85dffffb, in gnome-shell [1234]
+sample: i915 0000:00:02.0: [drm] GPU HANG: ecode 9:0:00000000
+checked: yes
+plain: The Intel graphics stopped answering and the driver is resetting it.
+matters: Worth a look: the program named (if any) may have frozen, crashed or drawn garbage. Once in a while is not a
+  worry; frequent hangs point at a bug in a program, in Mesa or in the driver.
+detail: When work on the Intel GPU does not finish in time, the i915 driver saves a crash dump, prints this line and
+  resets the GPU. "ecode" is a short code built from the graphics generation, the engines that hung and the state of
+  the hung engine; "in NAME [PID]" is the first program whose work was running. The crash dump can be read from
+  /sys/class/drm/cardN/error until the next restart, for a bug report.
+do: Note the program named, and whether the hang follows that program.
+do: Update the program, Mesa and the kernel when your distribution offers it.
+do: For a bug report, save the crash dump (sudo cat /sys/class/drm/card0/error, read only) before restarting.
+device: pci {pci} gpu-info
+word: GPU hang = the graphics chip stopped finishing its work.
+word: crash dump = a saved copy of the GPU's state at the time of the hang.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/i915_gpu_error.c - error_msg(): "GPU HANG: ecode %d:%x:%08x" and ", in %s [%d]"; i915_error_state_store(): prints it with drm_info
+sources: https://docs.kernel.org/gpu/i915.html - the i915 driver documentation
+
+id: i915-resetting-chip
+match: ^i915 ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): \[drm\] (GT[0-9]+: )?Resetting chip for (.+)$
+parts: pci=1, reason=3
+source: kernel
+level: worth-a-look
+sample: i915 0000:00:02.0: [drm] GT0: Resetting chip for stopped heartbeat on rcs0
+sample: i915 0000:00:02.0: [drm] Resetting chip for stopped heartbeat on rcs0
+checked: yes
+plain: The Intel graphics driver is resetting the graphics chip because it stopped answering ({reason}).
+matters: Worth a look: the picture may freeze for a moment and programs using the GPU can crash. Rare resets are
+  survivable; frequent ones point at a driver, Mesa or program bug.
+detail: The i915 driver checks each GPU engine with a regular "heartbeat". When one stops answering, it resets the
+  engine or, as here, the whole chip. rcs0 is the render (3D) engine, bcs0 the copy engine, vcs0 and vecs0 the video
+  engines. GT0 is the first graphics tile; newer kernels add it to the line. A "GPU HANG" line usually comes just
+  before.
+do: Look for the "GPU HANG" line before it, which can name the program.
+do: Update the kernel and Mesa when your distribution offers it.
+device: pci {pci} gpu-info
+word: heartbeat = a small regular job the driver uses to check that the GPU still works.
+word: rcs0 = the Intel GPU's render (3D) engine.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_reset.c - intel_gt_reset(): gt_notice "Resetting chip for %s"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/intel_gt_print.h - gt_notice() adds "GT%u: "
+sources: https://github.com/torvalds/linux/blob/v6.1/drivers/gpu/drm/i915/gt/intel_reset.c - older kernels: drm_notice "Resetting chip for %s" without the GT number
+
+id: i915-fifo-underrun
+match: ^i915 ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): \[drm\] \*ERROR\* (CPU pipe ([A-Z]) FIFO underrun(: [a-z,]*)?|PCH transcoder ([A-Z]) FIFO underrun)$
+parts: pci=1
+source: kernel
+level: worth-a-look
+sample: i915 0000:00:02.0: [drm] *ERROR* CPU pipe A FIFO underrun
+sample: i915 0000:00:02.0: [drm] *ERROR* CPU pipe B FIFO underrun: soft,transcoder,
+sample: i915 0000:00:02.0: [drm] *ERROR* PCH transcoder A FIFO underrun
+checked: yes
+plain: The Intel display hardware ran out of picture data for a moment while drawing the screen.
+matters: Worth a look: usually a single flicker or nothing visible at all, often while a mode is set at start-up or
+  wake-up; the driver reports it once and then stops reporting. If the screen flickers or tears often, this is why.
+detail: The display engine reads the picture from memory into a small buffer (a FIFO) and sends it to the screen.
+  An underrun means the buffer was empty when the screen needed the next pixels, because memory could not deliver in
+  time (memory too busy, power-saving settings, or wrong display timing in the driver). Pipe A, B, C are the display
+  pipes, one per screen.
+do: If you see no flicker, you can leave it.
+do: Update the kernel when your distribution offers it; underrun fixes are frequent.
+do: If one monitor flickers, try another cable or a lower refresh rate for that monitor.
+device: pci {pci} gpu-info
+word: FIFO = a small first-in, first-out buffer.
+word: pipe = the part of the Intel display engine that drives one screen.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_fifo_underrun.c - intel_cpu_fifo_underrun_irq_handler(): "CPU pipe %c FIFO underrun" and "CPU pipe %c FIFO underrun: %s%s%s%s"; intel_pch_fifo_underrun_irq_handler(): "PCH transcoder %c FIFO underrun"
+
+id: i915-dmc-firmware-missing
+match: ^i915 ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): \[drm\] Failed to (load|parse) DMC firmware ([^ ]+) \((-?[0-9]+|-?E[A-Z]+)\)\. Disabling runtime power management\.$
+parts: pci=1, file=3
+source: kernel
+level: worth-a-look
+sample: i915 0000:00:02.0: [drm] Failed to load DMC firmware i915/adlp_dmc.bin (-ENOENT). Disabling runtime power management.
+sample: i915 0000:00:02.0: [drm] Failed to parse DMC firmware i915/tgl_dmc_ver2_12.bin (-22). Disabling runtime power management.
+checked: yes
+plain: The Intel graphics driver could not load its display firmware ({file}), so it turns off some power saving.
+matters: Worth a look: the screen works, but the graphics use more power (shorter battery life on a laptop) and some
+  display power-saving states are off. It is usually fixed by installing or updating the firmware package.
+detail: DMC is a small firmware for the display engine that lets it save power when the screen is idle. The driver
+  looks for the file in /lib/firmware. -ENOENT (or -2) means the file was not found; other codes mean the file was
+  found but not usable. Without it, the driver disables runtime power management of the GPU.
+do: Install or update the linux-firmware package (on some distributions the Intel files are a separate package).
+do: Rebuild the initramfs if your distribution needs it after a firmware change, then restart.
+device: pci {pci} gpu-info
+word: DMC = Display Microcontroller, firmware for the Intel display engine.
+word: runtime power management = switching parts of the GPU off while they are not used.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/display/intel_dmc.c - dmc_load_work_fn(): drm_notice "Failed to load DMC firmware %s (%pe). Disabling runtime power management." and "Failed to parse DMC firmware %s (%pe). Disabling runtime power management."
+
+id: i915-uc-firmware-failed
+match: ^i915 ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): \[drm\] \*ERROR\* GT[0-9]+: (([A-Za-z]+) firmware ([^ ]+): fetch failed|Failed to load ([A-Za-z]+) firmware ([^ ]+)|GuC initialization failed) (-?[0-9]+|-?E[A-Z]+)$
+parts: pci=1
+source: kernel
+level: worth-a-look
+sample: i915 0000:00:02.0: [drm] *ERROR* GT0: GuC firmware i915/adlp_guc_70.bin: fetch failed -ENOENT
+sample: i915 0000:00:02.0: [drm] *ERROR* GT0: Failed to load HuC firmware i915/tgl_huc.bin -110
+sample: i915 0000:00:02.0: [drm] *ERROR* GT0: GuC initialization failed -EIO
+checked: yes
+plain: The Intel graphics driver could not load or start the GPU's microcontroller firmware (GuC, HuC or GSC).
+matters: Worth a look: on most Intel graphics the screen still works, but hardware video encoding or decoding and some
+  power features can be missing. On the newest Intel GPUs, which need the GuC, graphics acceleration may not work.
+detail: The GuC schedules work and manages power, the HuC helps with video, the GSC handles security functions. Their
+  firmware files come from the linux-firmware package. "fetch failed" means the file could not be read (-ENOENT: not
+  found); "Failed to load" means the chip did not accept or start it (-110: no answer in time).
+do: Install or update the linux-firmware package, then restart.
+do: If you set i915 options such as enable_guc on the kernel command line (it changes how the driver starts; ask before
+  you change boot options), remove them and try again.
+device: pci {pci} gpu-info
+word: GuC = the Intel GPU's scheduling and power microcontroller.
+word: HuC = the Intel GPU's video helper microcontroller.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/uc/intel_uc_fw.c - intel_uc_fw_fetch(): "%s firmware %s: fetch failed %pe"; intel_uc_fw_mark_load_failed(): "Failed to load %s firmware %s %pe"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/i915/gt/uc/intel_uc.c - __uc_init_hw(): "GuC initialization failed %pe"
+
+id: nouveau-channel-killed
+match: ^nouveau ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): (.+): (job timeout, )?channel [0-9]+ killed!$
+parts: pci=1, prog=2
+source: kernel
+level: fix-soon
+sample: nouveau 0000:01:00.0: Xorg[1234]: channel 2 killed!
+sample: nouveau 0000:01:00.0: firefox[5678]: job timeout, channel 3 killed!
+checked: yes
+plain: The nouveau driver (open-source NVIDIA driver) stopped a program's GPU work queue after an error: {prog}.
+matters: Fix soon if it repeats: that program can no longer draw with the GPU, so it freezes, crashes or shows a
+  black window. If it is the desktop (Xorg, gnome-shell, kwin), the whole screen can freeze.
+detail: Each program that uses the GPU gets one or more channels (work queues). When the GPU reports a fault or a job
+  runs out of time ("job timeout"), nouveau kills that program's channel. The name in brackets is the program and its
+  process ID. Lines just before it (fifo fault, SCHED_ERROR) usually say what went wrong.
+do: Restart the program named; log out and in again if the desktop froze.
+do: Update the kernel and Mesa when your distribution offers it; nouveau improves often.
+do: If your NVIDIA card is supported by NVIDIA's own driver and you need stable 3D, consider using that driver.
+device: pci {pci} gpu-info
+word: nouveau = the open-source driver for NVIDIA graphics cards.
+word: channel = one program's work queue on the GPU.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nouveau_chan.c - nouveau_channel_killed(): "channel %d killed!"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nouveau_exec.c - nouveau_exec_job_timeout(): "job timeout, channel %d killed!"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nouveau_drv.h - NV_PRINTK adds the client's name: "%s: "
+
+id: nouveau-fifo-sched-error
+match: ^nouveau ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): fifo: SCHED_ERROR ([0-9a-f]{2})( \[([A-Z_]*)\])?$
+parts: pci=1, code=2
+source: kernel
+level: fix-soon
+sample: nouveau 0000:01:00.0: fifo: SCHED_ERROR 0a [CTXSW_TIMEOUT]
+sample: nouveau 0000:01:00.0: fifo: SCHED_ERROR 0a
+checked: yes
+plain: The NVIDIA card's work scheduler (nouveau driver) reported an error, code {code}; a GPU engine is probably
+  stuck.
+matters: Fix soon if it repeats: the graphics may freeze, programs using the GPU may be stopped, and the desktop can
+  hang until a restart.
+detail: The GPU's scheduler switches between programs' work. Code 0a, CTXSW_TIMEOUT, means a switch from one program's
+  work to the next did not finish in time, so an engine is stuck. Newer cards print only the number. nouveau then
+  tries to recover by stopping the work involved; channel-killed lines often follow.
+do: Restart the programs that froze, or the PC if the desktop is stuck.
+do: Update the kernel, Mesa and linux-firmware when your distribution offers it.
+do: If your NVIDIA card is supported by NVIDIA's own driver and you need stable 3D, consider using that driver.
+device: pci {pci} gpu-info
+word: scheduler = the part of the GPU that decides which program's work runs.
+word: CTXSW = context switch: changing from one program's GPU work to another's.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/fifo/gf100.c - gf100_fifo_intr_sched(): "SCHED_ERROR %02x [%s]" with the name "CTXSW_TIMEOUT"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/nouveau/nvkm/engine/fifo/tu102.c - tu102_fifo_intr_sched(): "SCHED_ERROR %02x"
+
+id: nvidia-xid
+match: ^NVRM: Xid \(PCI:([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2})[^)]*\): ([0-9]+), pid=
+parts: pci=1, xid=2
+source: kernel
+level: worth-a-look
+sample: NVRM: Xid (PCI:0000:01:00): 13, pid=4242, name=game.exe, Graphics Exception: ESR 0x404600=0x80000002
+sample: NVRM: Xid (PCI:0000:01:00): 79, pid='<unknown>', name=<unknown>, GPU has fallen off the bus.
+checked: yes
+plain: NVIDIA's own driver reported a GPU error, Xid {xid}, on the card at {pci}.
+matters: Worth a look: what it means depends on the number. Some Xids come from one program's bug and only stop that
+  program; others (such as 79, the card fell off the bus) mean the card stopped answering. If the same Xid repeats,
+  look it up in NVIDIA's Xid list.
+detail: An Xid is NVIDIA's numbered error report from its kernel module. The line gives the card's PCI bus address,
+  the Xid number, the program's process ID and name (if known) and a short text. NVIDIA's documentation lists, for
+  example, 13 (graphics engine exception, often a program bug or an unstable overclock), 31 (GPU memory page fault,
+  usually a program or driver bug) and 79 (GPU has fallen off the bus: the card stopped answering, from power, heat,
+  the slot or the card).
+do: Look up the number in NVIDIA's Xid error list (link below).
+do: Note the program named; see if the error follows that program.
+do: If you overclocked the card, go back to the factory settings; for 79, check the power cables and temperatures.
+do: Update the NVIDIA driver when your distribution offers it.
+word: Xid = NVIDIA's numbered GPU error report.
+word: PCI address = where the card sits on the PCI Express bus (domain:bus:slot).
+sources: https://github.com/NVIDIA/open-gpu-kernel-modules/blob/560.35.03/src/nvidia/src/kernel/gpu/rc/kernel_rc.c - krcReportXid_IMPL(): "NVRM: Xid (PCI:%04x:%02x:%02x): %d, pid=%s, name=%s, %s"
+sources: https://docs.nvidia.com/deploy/xid-errors/index.html - NVIDIA: Xid errors, the meaning of each number
+
+id: nvidia-fallen-off-bus
+match: ^NVRM: ((GPU|The NVIDIA GPU) ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7])(: GPU has fallen off the bus\.|([\]x0a|[[:space:]])+NVRM: \(PCI ID: [0-9a-f]{4}:[0-9a-f]{4}\) installed in this system has([\]x0a|[[:space:]])+NVRM: fallen off the bus)|fallen off the bus and is not responding to commands\.)
+parts: pci=3
+source: kernel
+level: fix-soon
+sample: NVRM: GPU 0000:01:00.0: GPU has fallen off the bus.
+sample: NVRM: fallen off the bus and is not responding to commands.
+sample: NVRM: The NVIDIA GPU 0000:01:00.0\x0aNVRM: (PCI ID: 10de:2684) installed in this system has\x0aNVRM: fallen off the bus and is not responding to commands.
+sample: NVRM: The NVIDIA GPU 0000:01:00.0 NVRM: (PCI ID: 10de:2684) installed in this system has NVRM: fallen off the bus and is not responding to commands.
+checked: yes
+plain: The NVIDIA graphics card stopped answering on the PCI Express bus; NVIDIA's driver can no longer use it.
+matters: Fix soon: the card is gone until the PC is restarted, so the screen, games and GPU programs stop. If it
+  happens again, look at power, heat and the card's seating; it can also be a failing card.
+detail: The driver read the card's ID registers and got back nothing but ones (all bits set), which is what the bus
+  returns when a device does not answer. Common causes are a power drop (power supply, a loose PCIe power cable or a
+  riser), overheating, an unstable overclock, PCIe power saving, or a fault in the card or slot. NVIDIA lists this as
+  Xid 79.
+do: Save what you can and restart the PC.
+do: Check that the card's power cables are pushed in fully and that the card sits firmly in its slot (PC switched off).
+do: Check the card's temperatures and go back to the factory clock settings if you overclocked.
+do: If it keeps happening, test the card in another PC or slot, or with another power supply.
+device: pci {pci} gpu-info
+word: PCI Express bus = the connection between the graphics card and the motherboard.
+word: fallen off the bus = the device stopped answering on that connection.
+sources: https://github.com/NVIDIA/open-gpu-kernel-modules/blob/560.35.03/src/nvidia/arch/nvalloc/unix/src/osinit.c - prints "GPU has fallen off the bus." through NV_DEV_PRINTF
+sources: https://github.com/NVIDIA/open-gpu-kernel-modules/blob/560.35.03/src/nvidia/arch/nvalloc/unix/src/osapi.c - one message of three lines: "NVRM: The NVIDIA GPU %04x:%02x:%02x.%x", "NVRM: (PCI ID: %04x:%04x) installed in this system has", "NVRM: fallen off the bus and is not responding to commands."
+sources: https://github.com/NVIDIA/open-gpu-kernel-modules/blob/560.35.03/kernel-open/common/inc/os-interface.h - NV_DEV_PRINTF adds "NVRM: GPU " and the PCI address
+
+id: nvidia-api-mismatch
+match: ^NVRM: (API mismatch: the client has the version ([0-9.]+), but|this kernel module has the version ([0-9.]+)\. +Please)
+parts: client=2, module=3
+source: kernel
+level: fix-soon
+sample: NVRM: API mismatch: the client has the version 560.35.03, but
+sample: NVRM: this kernel module has the version 560.28.03.  Please
+sample: NVRM: API mismatch: the client has the version 560.35.03, but\x0aNVRM: this kernel module has the version 560.28.03.  Please\x0aNVRM: make sure that this kernel module and all NVIDIA driver\x0aNVRM: components have the same version.
+checked: yes
+plain: The NVIDIA programs and the NVIDIA kernel module that is loaded are different versions, so they refuse to work
+  together.
+matters: Fix soon: 3D, CUDA and video acceleration on the NVIDIA card do not work until the versions match. It almost
+  always happens after the NVIDIA driver was updated but the PC was not restarted yet.
+detail: NVIDIA's driver has a kernel module and user programs (libraries, nvidia-smi, the X driver). They must be the
+  same version. The line gives the version of the program that asked (the client) and, on the next line, the version
+  of the kernel module that is running (the four lines are one message; the kernel log shows the line breaks as
+  \x0a). After an update the new programs are installed at once, but the old module
+  stays loaded until a restart.
+do: Restart the PC.
+do: If it remains after a restart, make sure the kernel module was rebuilt for your kernel (for example with DKMS)
+  and that the driver packages all have the same version.
+word: kernel module = the part of the driver that runs inside the Linux kernel.
+word: DKMS = the tool that rebuilds driver modules for each installed kernel.
+sources: https://github.com/NVIDIA/open-gpu-kernel-modules/blob/560.35.03/src/nvidia/arch/nvalloc/unix/src/osapi.c - prints "NVRM: API mismatch: the client has the version %s, but" and "NVRM: this kernel module has the version %s.  Please"
