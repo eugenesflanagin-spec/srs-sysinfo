@@ -1192,6 +1192,15 @@ static void on_lact_apply(GtkButton *b, gpointer d)
     lact_timer = Q->st->lact.apply_timer;
     if (!plan_values(Q, v)) { say(Q, "Apply through LACT: no row is ticked. Tick \"change\" on the rows to apply."); return; }
     want_of(v, &w);
+    /* (owner, "Keep LACT's own power") SRS never RAISES a power limit above factory: a ticked power row goes at most to the
+       factory limit - also when that is lower than LACT's own value; unticked, LACT's own power limit stays as LACT has it */
+    if (v[Q_POWER] != GTN_NONE && g->cap_default_w != GTN_NONE && v[Q_POWER] > g->cap_default_w) {
+        char lw[80] = "power limit";
+        if (g->lact_have && g->lact_cap_w != GTN_NONE) snprintf(lw, sizeof lw, "%d W", g->lact_cap_w);
+        say(Q, "Apply through LACT: SRS only sets a power limit up to the factory %d W (the power row says %d W); leave the power row unticked "
+               "to keep LACT's own %s. Nothing was changed.", g->cap_default_w, v[Q_POWER], lw);
+        return;
+    }
     /* SRS's own limits first, as for Save for LACT: the card's ranges, the floor and ceiling, no raised voltage, no power
        above factory, no clock offset above the suggested cap */
     if (gtune_export_check(Q->st, Q->idx, &w, code, sizeof code, why, sizeof why)) {
@@ -1211,17 +1220,20 @@ static void on_lact_apply(GtkButton *b, gpointer d)
     card_vals(g, cv);
     {   /* (third Fable check M2, the owner's default) set_gpu_config makes LACT apply its WHOLE block again (handler.rs:
            the new config, all of it), so ALL FOUR values LACT would apply - the ticked rows' new ones and LACT's own for
-           the others - must be inside SRS's limits (the floor and ceiling, no power above factory, ...), or nothing is sent */
+           the others - must be inside SRS's limits (the floor and ceiling, ...), or nothing is sent. The owner's decision
+           ("Keep LACT's own power"): LACT's own power limit, when the power row is not ticked, is LACT's setting re-applied,
+           not SRS raising it, so it is kept as it is (also above factory) and not checked; the voltage offset, core clock
+           offset and memory clock (the crash-risk values) are checked, LACT's own ones too */
         int all[4], k, bad = -1;
         bp_want mw;
-        for (k = 0; k < Q_N; k++) all[k] = nv[k] == LA_NONE ? GTN_NONE : nv[k];
+        for (k = 0; k < Q_N; k++) all[k] = nv[k] == LA_NONE || (k == Q_POWER && v[k] == GTN_NONE) ? GTN_NONE : nv[k];
         want_of(all, &mw);
         if (gtune_export_check(Q->st, Q->idx, &mw, code, sizeof code, why, sizeof why)) {
             for (k = 0; k < Q_N && bad < 0; k++) {   /* which of LACT's own values (the ticked ones passed above) */
                 int one[4];
                 bp_want ow;
                 char c2[32], w2[1200];
-                if (v[k] != GTN_NONE || L.v[k] == LA_NONE) continue;
+                if (v[k] != GTN_NONE || L.v[k] == LA_NONE || k == Q_POWER) continue;
                 memcpy(one, v, sizeof one);
                 one[k] = L.v[k];
                 want_of(one, &ow);
@@ -1240,7 +1252,9 @@ static void on_lact_apply(GtkButton *b, gpointer d)
     dl = dlg_new(Q, "Apply through LACT", "_Apply through LACT", &box);
     snprintf(t, sizeof t, "LACT %s keeps these values in %s for %s. LACT owns them afterwards: no conflict with LACT, no \"Test anyway\". "
              "SRS changes only the ticked fields in LACT's settings; the fan and every other setting of LACT stay as they are. LACT then "
-             "applies all four values below to the card again, also the ones you did not tick.", L.version,
+             "applies all four values below to the card again, also the ones you did not tick. LACT's own voltage offset, core clock offset "
+             "and memory clock must be inside SRS's limits too; LACT's own power limit stays as LACT has it (SRS sets one only up to "
+             "factory, when you tick the power row).", L.version,
              L.profile[0] ? (snprintf(why, sizeof why, "its profile \"%s\" (the one in force)", L.profile), why) : "its main settings (no profile chosen)",
              L.name[0] ? L.name : g->name);
     dpar(box, "", t, 0);
@@ -1249,6 +1263,9 @@ static void on_lact_apply(GtkButton *b, gpointer d)
         if (nv[i] != LA_NONE && cv[i] != GTN_NONE && cv[i] != nv[i]) snprintf(mark, sizeof mark, " (the card has %s now)", fv(e, sizeof e, cv[i], units[i], i < 2));
         if (v[i] != GTN_NONE)
             snprintf(t, sizeof t, "%s: %s -> %s%s", words[i], lv_words(a, sizeof a, L.v[i], units[i], i < 2), fv(c, sizeof c, v[i], units[i], i < 2), mark);
+        else if (i == Q_POWER && L.v[i] != LA_NONE && g->cap_default_w != GTN_NONE && L.v[i] > g->cap_default_w)
+            snprintf(t, sizeof t, "%s: %s (unchanged: LACT's own setting, above the factory %d W; SRS does not change it)%s", words[i],
+                     lv_words(a, sizeof a, L.v[i], units[i], 0), g->cap_default_w, mark);
         else if (L.v[i] != LA_NONE)
             snprintf(t, sizeof t, "%s: %s -> %s (unchanged, LACT re-applies it)%s", words[i], lv_words(a, sizeof a, L.v[i], units[i], i < 2),
                      lv_words(c, sizeof c, L.v[i], units[i], i < 2), mark);
@@ -1258,7 +1275,8 @@ static void on_lact_apply(GtkButton *b, gpointer d)
     {   /* the same warnings as Apply... for what changes on the card: the ticked rows, and LACT's own values where the card
            differs from them now */
         int k, ch[4];
-        for (k = 0; k < Q_N; k++) ch[k] = v[k] != GTN_NONE ? v[k] : L.v[k] != LA_NONE && cv[k] != GTN_NONE && cv[k] != L.v[k] ? L.v[k] : GTN_NONE;
+        for (k = 0; k < Q_N; k++) ch[k] = v[k] != GTN_NONE ? v[k] : k != Q_POWER && L.v[k] != LA_NONE && cv[k] != GTN_NONE && cv[k] != L.v[k] ? L.v[k] : GTN_NONE;
+        /* (LACT's own power limit, unticked: LACT's setting, not SRS's change - no SRS warning for it) */
         want_of(ch, &w);
     }
     bw_drop_equal_power(g, &w);

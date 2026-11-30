@@ -147,7 +147,9 @@ row's value). It is a front end: Apply... uses Try a setting's own Apply dialog,
 pages' own Start dialog, and the profile and LACT file buttons the Profiles page's dialogs, so the warnings, typed
 numbers and limits are theirs; its \(lqTest anyway while LACT runs\(rq tick counts for one run, as on the search
 pages. \fBApply through LACT...\fR (while LACT 0.10 runs) hands the ticked rows to LACT's own service: LACT applies
-all four values again (the unticked ones as LACT has them), SRS refuses when any of the four is outside its limits,
+all four values again (the unticked ones as LACT has them), SRS refuses when the voltage offset, core clock offset
+or memory clock is outside its limits (LACT's own power limit, unticked, is kept as LACT has it; a ticked one goes
+at most to factory),
 and LACT keeps them only after \fBKeep these settings\fR and LACT's \(lqok\(rq; tested only against a stand-in that
 follows LACT 0.10.1's source.
 .PP

@@ -3392,9 +3392,15 @@ it applies its settings. So there are three ways to work with it:
   no clock offset above the suggested cap (a value past them is refused before LACT is asked). **LACT applies all
   four values to the card again** - the ticked ones with their new values, the others as LACT has them - so the
   dialog shows **all four**, LACT's value now and the new one ("Voltage offset: −40 mV -> −60 mV", "Power limit:
-  290 W -> 290 W (unchanged, LACT re-applies it)", with "the card has X now" where the card differs), and SRS
-  refuses, sending nothing, when any of the four - also one of LACT's own that you did not tick - is outside its
-  limits ("LACT would apply its own voltage offset again (−150 mV, a row you did not tick) ..."). The dialog also
+  290 W -> 290 W (unchanged, LACT re-applies it)", with "the card has X now" where the card differs). SRS refuses,
+  sending nothing, when the voltage offset, core clock offset or memory clock - also one of LACT's own that you did
+  not tick - is outside its limits ("LACT would apply its own voltage offset again (−150 mV, a row you did not tick)
+  ..."): those are the values that can crash the PC. **LACT's own power limit is kept as LACT has it** when the
+  power row is not ticked, even above factory - it is LACT's setting re-applied, not SRS raising it - and the power
+  line says so ("Power limit: 374 W (unchanged: LACT's own setting, above the factory 304 W; SRS does not change
+  it)"). When you tick the power row, SRS sets it at most to the factory limit, also when that is below LACT's own
+  value ("SRS only sets a power limit up to the factory 304 W; leave the power row unticked to keep LACT's own
+  374 W"). Save for LACT (the file export) keeps its own rule: no power limit above factory in the file. The dialog also
   names the LACT profile they go into (the one LACT has in force, or its main settings) and shows the same warnings
   as Apply. After you confirm, LACT applies them and starts its own timer: SRS asks **"Keep these settings?"** with
   the seconds left, and keeps them **only when you click Keep these settings and LACT answers "ok"**. *Put the old

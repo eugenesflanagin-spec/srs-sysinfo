@@ -484,16 +484,33 @@ gui m2vo
 lact_clean m2vo
 has "$TMP/gui-m2vo.log" "LACT would apply its own voltage offset again (-150 mV, a row you did not tick), and SRS does not hand that to LACT" "LACT's own -150 mV (unticked) past SRS's floor: refused, naming the value"
 grep -q '"set_gpu_config"' "$TMP/lactd.log" && bad "  ... SRS sent the change anyway" || ok "  ... nothing was sent"
-lactd --power 350
-printf '%s\n' "tick vo" "set vo -60" "click lact" sleep dump quit >"$TMP/script-m2pw"
+echo "== Apply through LACT keeps LACT's own power limit above factory when the power row is not ticked (owner: \"Keep LACT's own power\")"
+lactd --power 374 --timer 30
+sed -i 's/power_cap: 290.0/power_cap: 374.0/' "$R/etc/lact/config.yaml"
+printf '%s\n' "tick vo" "set vo -60" "click lact" wait-dialog dialog "dialog-press ok" wait-dialog "dialog-press ok" wait-no-dialog sleep dump quit >"$TMP/script-m2pw"
 gui m2pw
 lact_clean m2pw
-has "$TMP/gui-m2pw.log" "LACT would apply its own power limit again (350 W, a row you did not tick)" "LACT's own 350 W (unticked) above factory: refused, naming the value"
-grep -q '"set_gpu_config"' "$TMP/lactd.log" && bad "  ... SRS sent the change anyway" || ok "  ... nothing was sent"
-lactd --power 350
+L=$TMP/gui-m2pw.log
+has "$L" "Power limit: 374 W (unchanged: LACT's own setting, above the factory 304 W; SRS does not change it)" "LACT's own 374 W (factory 304 W), power row not ticked: accepted, said plainly on the power line"
+has "$L" "LACT's own voltage offset, core clock offset and memory clock must be inside SRS's limits too" "  ... and the dialog says the other three are still checked"
+hasnt "$L" "LACT would apply its own power limit again" "  ... not refused"
+has "$L" "output: Kept: LACT keeps the new values" "  ... the voltage change is kept"
+python3 -I - "$TMP/lactd.log" <<'PY' && ok "  ... set_gpu_config carried the new voltage and LACT's own 374 W unchanged" || bad "  ... the request: $(grep set_gpu_config "$TMP/lactd.log")"
+import json, sys
+new = [json.loads(l)["request"]["args"]["config"] for l in open(sys.argv[1]) if '"set_gpu_config"' in l][0]
+assert new["voltage_offset"] == -60 and new["power_cap"] == 374.0, new
+PY
+od -40 100; printf '290000000\n' >"$H0/power1_cap"   # (the made-up card as before: the stand-in wrote what LACT kept)
+lactd --power 374
+printf '%s\n' "tick vo" "set vo -60" "tick power" "set power 350" "click lact" sleep dump quit >"$TMP/script-m2p350"
+gui m2p350
+has "$TMP/gui-m2p350.log" "Apply through LACT: SRS only sets a power limit up to the factory 304 W (the power row says 350 W); leave the power row unticked to keep LACT's own 374 W." "power row ticked at 350 W (below LACT's 374 W, above factory): refused, plainly"
+[ "$(nreq)" = 0 ] && ok "  ... nothing sent, LACT not asked" || bad "  ... requests: $(cat "$TMP/lactd.log")"
+lactd --power 374
 printf '%s\n' "tick vo" "set vo -60" "tick power" "set power 300" "click lact" wait-dialog dialog "dialog-press cancel" wait-no-dialog sleep dump quit >"$TMP/script-m2ok"
 gui m2ok
-has "$TMP/gui-m2ok.log" "Power limit: 350 W -> 300 W" "  ... ticked with a value inside the limits: the dialog opens (LACT's 350 W -> 300 W)"
+has "$TMP/gui-m2ok.log" "Power limit: 374 W -> 300 W" "  ... power row ticked at 300 W (at most factory): the dialog opens (LACT's 374 W -> 300 W)"
+sed -i 's/power_cap: 374.0/power_cap: 290.0/' "$R/etc/lact/config.yaml"
 has "$TMP/gui-m2ok.log" "Apply through LACT: cancelled. Nothing was changed." "  ... (cancelled: nothing sent)"
 
 echo "== Apply through LACT: a confirmation or revert LACT refuses (third Fable check M1)"
@@ -563,8 +580,8 @@ has "$TMP/gui-ver.log" "this LACT version (0.11.0) is not supported yet" "anothe
 lactd
 printf '%s\n' "tick power" "set power 350" "click lact" sleep "tick power" "tick sclk" "set sclk 600" "click lact" sleep dump quit >"$TMP/script-limits"
 gui limits
-has "$TMP/gui-limits.log" "SRS does not hand these values to LACT" "SRS's limits first: a power limit above factory is not handed to LACT"
-[ "$(grep -c 'SRS does not hand these values to LACT' "$TMP/gui-limits.log")" -ge 2 ] && ok "  ... nor a clock offset past the suggested cap" || bad "  ... the clock past the cap was not refused"
+has "$TMP/gui-limits.log" "SRS only sets a power limit up to the factory 304 W" "SRS's limits first: a power limit above factory is not handed to LACT"
+has "$TMP/gui-limits.log" "SRS does not hand these values to LACT" "  ... nor a clock offset past the suggested cap"
 [ "$(nreq)" = 0 ] && ok "  ... and LACT was not asked at all" || bad "  ... requests: $(cat "$TMP/lactd.log")"
 
 echo "== Apply through LACT refuses as SRS's GPU service does: the wait after a GPU reset (third Fable check L5)"

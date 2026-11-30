@@ -5957,33 +5957,43 @@ again</strong> - the ticked ones with their new values, the others as
 LACT has them - so the dialog shows <strong>all four</strong>, LACT's
 value now and the new one ("Voltage offset: −40 mV -&gt; −60 mV", "Power
 limit: 290 W -&gt; 290 W (unchanged, LACT re-applies it)", with "the
-card has X now" where the card differs), and SRS refuses, sending
-nothing, when any of the four - also one of LACT's own that you did not
-tick - is outside its limits ("LACT would apply its own voltage offset
-again (−150 mV, a row you did not tick) ..."). The dialog also names the
-LACT profile they go into (the one LACT has in force, or its main
-settings) and shows the same warnings as Apply. After you confirm, LACT
-applies them and starts its own timer: SRS asks <strong>"Keep these
-settings?"</strong> with the seconds left, and keeps them <strong>only
-when you click Keep these settings and LACT answers "ok"</strong>.
-<em>Put the old ones back</em>, closing the dialog or letting the time
-run out puts LACT's old values back. If LACT does not take the
-confirmation (or the revert), SRS says so, waits until LACT's own timer
-has ended and then says what LACT really shows. Just before LACT is
-asked, SRS reads LACT once more: if its profile or settings changed
-while the dialog was open, nothing is sent. Afterwards SRS reads LACT
-and the card again, shows both, and says plainly when they do not show
-the values you kept (or LACT's old ones after Put the old ones back).
-SRS changes only these four fields in LACT's settings; the fan and all
-other LACT settings stay exactly as they were, and SRS never writes
-LACT's settings file or restarts LACT. If LACT cannot be reached, does
-not let you in (LACT allows the users of its <code>admin_group</code>),
-switches profiles by itself, is not version 0.10, has its confirmation
-timer off (<code>apply_settings_timer: 0</code>), or has an unconfirmed
-change of another program waiting, SRS says so and changes nothing; it
-also waits, as SRS's own changes do, while another user's tuning session
-is open, after a GPU reset and while SRS's GPU service puts a session's
-start values back. <strong>Apply through LACT was tested only against a
+card has X now" where the card differs). SRS refuses, sending nothing,
+when the voltage offset, core clock offset or memory clock - also one of
+LACT's own that you did not tick - is outside its limits ("LACT would
+apply its own voltage offset again (−150 mV, a row you did not tick)
+..."): those are the values that can crash the PC. <strong>LACT's own
+power limit is kept as LACT has it</strong> when the power row is not
+ticked, even above factory - it is LACT's setting re-applied, not SRS
+raising it - and the power line says so ("Power limit: 374 W (unchanged:
+LACT's own setting, above the factory 304 W; SRS does not change it)").
+When you tick the power row, SRS sets it at most to the factory limit,
+also when that is below LACT's own value ("SRS only sets a power limit
+up to the factory 304 W; leave the power row unticked to keep LACT's own
+374 W"). Save for LACT (the file export) keeps its own rule: no power
+limit above factory in the file. The dialog also names the LACT profile
+they go into (the one LACT has in force, or its main settings) and shows
+the same warnings as Apply. After you confirm, LACT applies them and
+starts its own timer: SRS asks <strong>"Keep these settings?"</strong>
+with the seconds left, and keeps them <strong>only when you click Keep
+these settings and LACT answers "ok"</strong>. <em>Put the old ones
+back</em>, closing the dialog or letting the time run out puts LACT's
+old values back. If LACT does not take the confirmation (or the revert),
+SRS says so, waits until LACT's own timer has ended and then says what
+LACT really shows. Just before LACT is asked, SRS reads LACT once more:
+if its profile or settings changed while the dialog was open, nothing is
+sent. Afterwards SRS reads LACT and the card again, shows both, and says
+plainly when they do not show the values you kept (or LACT's old ones
+after Put the old ones back). SRS changes only these four fields in
+LACT's settings; the fan and all other LACT settings stay exactly as
+they were, and SRS never writes LACT's settings file or restarts LACT.
+If LACT cannot be reached, does not let you in (LACT allows the users of
+its <code>admin_group</code>), switches profiles by itself, is not
+version 0.10, has its confirmation timer off
+(<code>apply_settings_timer: 0</code>), or has an unconfirmed change of
+another program waiting, SRS says so and changes nothing; it also waits,
+as SRS's own changes do, while another user's tuning session is open,
+after a GPU reset and while SRS's GPU service puts a session's start
+values back. <strong>Apply through LACT was tested only against a
 stand-in that follows LACT 0.10.1's source</strong> (it reads every
 request the way LACT's own types do), not yet against a real LACT: the
 first real use is yours, with LACT's own revert timer as the
@@ -38048,8 +38058,9 @@ speed and power limit, with <strong>Test...</strong> and <strong>Find
 best...</strong> - and uses the other pages for every change, test and
 search (the same warnings and limits); <strong>Apply through
 LACT...</strong> hands the plan to LACT, which keeps it (LACT applies
-all four values again, so SRS checks all four; confirmed only on your
-click; tested only against a stand-in that follows LACT 0.10.1's
+all four values again, so SRS checks the voltage, clock and memory clock
+among them and keeps LACT's own power limit as it is; confirmed only on
+your click; tested only against a stand-in that follows LACT 0.10.1's
 source). Its <strong>Find a safe undervolt</strong> page (3.0;
 <code>sysreport-search burner search undervolt</code>) tests one voltage
 offset after another with GPU Burnin through that service and suggests
@@ -48508,13 +48519,15 @@ service, so LACT keeps them: no conflict with LACT and no <em>Test
 anyway</em>. SRS checks them against its own limits first, shows LACT's
 value now and the new one for all four values (LACT applies all four to
 the card again, the unticked ones as LACT has them, so SRS refuses when
-any of them is outside its limits), and keeps them only when you click
-<em>Keep these settings</em> and LACT answers "ok" - otherwise LACT puts
-its old values back by its own timer, and SRS reads LACT back after it
-to say what happened. It changes only the voltage offset, core clock
-offset, highest memory clock and power limit in LACT's settings; LACT's
-fan and other settings stay. LACT 0.10 only; tested only against a
-stand-in that follows LACT 0.10.1's source. <em>See: <a
+the voltage offset, core clock offset or memory clock is outside its
+limits; LACT's own power limit is kept as it is, even above factory, and
+a ticked power row goes at most to factory), and keeps them only when
+you click <em>Keep these settings</em> and LACT answers "ok" - otherwise
+LACT puts its old values back by its own timer, and SRS reads LACT back
+after it to say what happened. It changes only the voltage offset, core
+clock offset, highest memory clock and power limit in LACT's settings;
+LACT's fan and other settings stay. LACT 0.10 only; tested only against
+a stand-in that follows LACT 0.10.1's source. <em>See: <a
 href="#user-guide--923-srs-burner-gpu-tuning">User Guide
 9.23</a>.</em></li>
 <li><strong>ARP (Address Resolution Protocol)</strong> - how an IPv4
