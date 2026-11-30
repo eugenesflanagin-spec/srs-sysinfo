@@ -1436,7 +1436,7 @@ static int cmd_gpu_burn(int argc, char **argv)
     static const char usage[] =
         "usage: sysreport-search gpu-burn [--seconds N] [--backend vulkan|hip|cuda|opencl|auto] [--device N|all | --pci ADDR]\n"
         "                                 [--fp32|--fp64] [--load compute|vram] [--probe-reps N] [--limit C]\n"
-        "                                 [--accept-high-limit] [--list] [--yes] [--json] [--json-live] [--watch-kernel]\n"
+        "                                 [--accept-high-limit] [--mem-limit C] [--list] [--yes] [--json] [--json-live] [--watch-kernel]\n"
         "  --seconds N   how long, 1..86400 (default 60)\n"
         "  --backend B   vulkan, hip (ROCm), cuda, opencl or auto (default: Vulkan when it has a GPU)\n"
         "  --device N    the device number of that back end (see --list), or all (default: the first)\n"
@@ -1453,6 +1453,8 @@ static int cmd_gpu_burn(int argc, char **argv)
         "                hotspot / junction when the card reports it, else edge; --load vram: the memory's\n"
         "                own sensor too); up to 110 with\n"
         "  --accept-high-limit  (above 100 C many GPUs are already at or near their own maximum)\n"
+        "  --mem-limit C --load vram: stop at this memory temperature instead of --limit, 50..--limit (3.1;\n"
+        "                SRS Burner's VRAM search sets it to the memory's own critical temperature minus 5 C)\n"
         "  --list        list the devices of each installed back end and exit (starts each runtime;\n"
         "                runs no work on a GPU)\n"
         "  --yes         start without asking\n"
@@ -1484,12 +1486,13 @@ static int cmd_gpu_burn(int argc, char **argv)
     for (i = 2; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
         int need = !strcmp(a, "--seconds") || !strcmp(a, "--backend") || !strcmp(a, "--device") || !strcmp(a, "--limit") ||
-                   !strcmp(a, "--limit-c") || !strcmp(a, "--pci") || !strcmp(a, "--load") || !strcmp(a, "--probe-reps");
+                   !strcmp(a, "--limit-c") || !strcmp(a, "--pci") || !strcmp(a, "--load") || !strcmp(a, "--probe-reps") || !strcmp(a, "--mem-limit");
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) { puts(usage); help_risk(); return 0; }
         if (need && !v) { fprintf(stderr, "gpu-burn: %s needs a value\n", a); return 2; }
         if (need) i++;
         if (!strcmp(a, "--seconds")) c.seconds = opt_num(v);
         else if (!strcmp(a, "--limit") || !strcmp(a, "--limit-c")) c.limit_c = opt_num(v);
+        else if (!strcmp(a, "--mem-limit")) c.mem_limit_c = opt_num(v);
         else if (!strcmp(a, "--fp32")) c.prec = GP_FP32;
         else if (!strcmp(a, "--fp64")) c.prec = GP_FP64;
         else if (!strcmp(a, "--load")) {   /* 3.0: the VRAM pattern load */
@@ -1527,6 +1530,8 @@ static int cmd_gpu_burn(int argc, char **argv)
     }
     if (c.seconds < 1 || c.seconds > 86400) return usage_error("gpu-burn: --seconds must be 1..86400");
     if (!limit_ok("gpu-burn", c.limit_c, hot)) return 2;
+    if (c.mem_limit_c != 0 && !(c.mem_limit_c >= 50 && c.mem_limit_c <= c.limit_c))
+        return usage_error("gpu-burn: --mem-limit must be 50 .. the --limit (C)");
     if (c.device_pci[0] && dev_set) return usage_error("gpu-burn: --pci and --device do not go together (both name the GPU)");
     if (json && list) return usage_error("gpu-burn: --json and --list do not go together");
     if (json && !yes) return usage_error("gpu-burn: --json runs with no question, so it needs --yes (that counts as agreeing)");
@@ -2540,7 +2545,7 @@ static int cmd_burner_search(int argc, char **argv)
     static const char usage[] =
         "usage: sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N]\n"
         "                                     [--margin MV] [--final-check S] [--final-load S] [--final-pause S]\n"
-        "                                     [--backend B] [--limit C] [--override-lact] [--confirm to=MV]\n"
+        "                                     [--backend B] [--limit C [--accept-high-limit]] [--override-lact] [--confirm to=MV]\n"
         "                                     [--without-service-watch] [--plan] [--yes] [--events]\n"
         "       sysreport-search burner search overclock [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--drop PCT]\n"
         "                                     [--margin MHZ] [--seconds N] [the final-check and other options above]\n"
@@ -2600,7 +2605,11 @@ static int cmd_burner_search(int argc, char **argv)
         "                  at most 7200 s and at most 60 load cycles (make each load longer for more)\n"
         "  --backend B     GPU Burnin's back end: vulkan (default), hip, cuda or opencl\n"
         "  --limit C       stop at this GPU temperature, 50 to 100 (default 95 C; the hotspot / junction when the card\n"
-        "                  has that sensor, else the edge; a temperature stop ends the search without a verdict)\n"
+        "                  has that sensor, else the edge; a temperature stop ends the search without a verdict).\n"
+        "                  3.1: 101 up to the card's own critical temperature minus 5 C (at most 110) with\n"
+        "  --accept-high-limit  (above 100 C the card is near its own throttle and critical point, and SRS only stops\n"
+        "                  at the value you set). The memory sensor's limit is capped the same way at the memory's own\n"
+        "                  critical temperature minus 5 C; --plan shows the card's critical temperatures and both limits\n"
         "  --override-lact while LACT runs: test anyway (only when the administrator allows it)\n"
         "  --without-service-watch  search although SRS's GPU service's reset watch does not listen (LESS SAFE: the\n"
         "                  service cannot wait for quiet after a GPU reset; without it the search does not start)\n"
@@ -2755,7 +2764,7 @@ static int cmd_burner_search(int argc, char **argv)
         else if (!strcmp(a, "--final-check")) { if (!plan_int(a, v, 0, 7200, &o.c.final_s)) return 2; }
         else if (!strcmp(a, "--final-load")) { if (!plan_int(a, v, 1, 3600, &o.c.final_on_s)) return 2; }
         else if (!strcmp(a, "--final-pause")) { if (!plan_int(a, v, 0, 600, &o.c.final_off_s)) return 2; }
-        else if (!strcmp(a, "--limit")) { if (!plan_int(a, v, 50, 100, &o.limit_c)) return 2; }
+        else if (!strcmp(a, "--limit")) { if (!plan_int(a, v, 50, 110, &o.limit_c)) return 2; }   /* 3.1: above 100 see gtr_search */
         else if (!strcmp(a, "--backend")) {
             if (strcmp(v, "vulkan") && strcmp(v, "hip") && strcmp(v, "cuda") && strcmp(v, "opencl")) { fprintf(stderr, "burner search: --backend vulkan, hip, cuda or opencl\n"); return 2; }
             snprintf(o.backend, sizeof o.backend, "%s", v);
@@ -2771,6 +2780,7 @@ static int cmd_burner_search(int argc, char **argv)
         else if (!strcmp(a, "--confirm")) { if (strncmp(v, "to=", 3) || confirm[0]) { fprintf(stderr, "burner search: --confirm to=MV (once), the last value typed again\n"); return 2; } snprintf(confirm, sizeof confirm, "%s", v + 3); }
         else if (!strcmp(a, "--run-id")) { snprintf(o.run_id, sizeof o.run_id, "%s", v); }
         else if (!strcmp(a, "--override-lact")) o.override_lact = 1;
+        else if (!strcmp(a, "--accept-high-limit")) o.accept_high = 1;
         else if (!strcmp(a, "--without-service-watch")) o.without_watch = 1;
         else if (!strcmp(a, "--plan")) o.plan_only = 1;
         else if (!strcmp(a, "--yes") || !strcmp(a, "-y")) yes = 1;

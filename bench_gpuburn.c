@@ -906,10 +906,12 @@ static int gpuburn_run(const gpuburn_cfg *cfg, srs_out *o, volatile int *cancel,
                          sn.junction_c >= 0 ? "hotspot (junction)" : "edge", hot, c.limit_c);
                 w_note(k, GBS_ABORTED, "%s", m);
                 abort_run(run, GBE_TEMP, m);
-            } else if (c.load == GPUBURN_LOAD_VRAM && sn.mem_c >= 0 && sn.mem_c >= c.limit_c) {
-                /* 3.0 phase 9 triple check: the VRAM load is aimed at the memory chips, so their own sensor stops it too */
+            } else if (c.load == GPUBURN_LOAD_VRAM && sn.mem_c >= 0 && sn.mem_c >= (c.mem_limit_c > 0 ? c.mem_limit_c : c.limit_c)) {
+                /* 3.0 phase 9 triple check: the VRAM load is aimed at the memory chips, so their own sensor stops it too (3.1: at
+                   --mem-limit when given) */
                 char m[200];
-                snprintf(m, sizeof m, "the GPU's memory temperature reached %.0f °C (limit %.0f °C); ended to protect it", sn.mem_c, c.limit_c);
+                snprintf(m, sizeof m, "the GPU's memory temperature reached %.0f °C (limit %.0f °C); ended to protect it", sn.mem_c,
+                         c.mem_limit_c > 0 ? c.mem_limit_c : c.limit_c);
                 w_note(k, GBS_ABORTED, "%s", m);
                 abort_run(run, GBE_TEMP, m);
             } else if (!atomic_load(&run->stop) && gpu_hw_lost(k->hw, c.load == GPUBURN_LOAD_VRAM)) {

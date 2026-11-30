@@ -96,7 +96,9 @@ typedef struct {
     bs_cfg c;
     char pci[16];                   /* "" = the default card */
     char backend[16];               /* the step test's back end: vulkan (default), hip, cuda, opencl */
-    int limit_c;                    /* the step test's temperature limit */
+    int limit_c;                    /* the step test's temperature limit (BS_DEF_LIMIT_C; 50..100, above 100 only with
+                                       accept_high and at most gtr_limit_max of the card: 3.1) */
+    int accept_high;                /* 3.1: a limit above 100 C was confirmed (--accept-high-limit, or the window's typed value) */
     int override_lact;              /* "test anyway" while LACT runs (only when the administrator allows it) */
     int deep_ok;                    /* the user typed the last value of a search past the suggested floor */
     int events;                     /* JSON event lines on standard output instead of plain text */

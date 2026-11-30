@@ -71,6 +71,8 @@ typedef struct {
     int r_sclk_abs[2];                                /* RDNA 3: the range of the highest core clock */
     int cap_w, cap_min_w, cap_max_w, cap_default_w;   /* power limit (hwmon) */
     double edge_c, junction_c, power_w, clock_mhz, vddgfx_mv, fan_rpm;   /* live; -1 = not available */
+    int edge_crit_c, junction_crit_c, mem_crit_c;     /* 3.1: the card's own critical temperatures (hwmon tempN_crit of the
+                                                         sensor labelled edge / junction / mem), -1 = none or not believable */
     /* srs-burnerd's view of this card (its gpu_capabilities answer) */
     int svc;                        /* the service lists this card */
     int svc_floor_mv, svc_suggest_floor_mv;           /* the lowest voltage offset it will write; the deepest it suggests */
@@ -102,6 +104,21 @@ typedef struct {
     int lact_vo, lact_sclk, lact_mclk_max, lact_cap_w;
     int lact_matches;               /* 1 the card is at these values, 0 it is not, -1 nothing to compare */
 } gtune_gpu;
+
+/* 3.1: the searches' temperature limit as the window remembers it (SRSDEF.ini "Search Temperature Limit"; default
+   BS_DEF_LIMIT_C, 50..110) - shared by the four search pages and Quick tune. set: 0 = saved */
+int  gtune_search_limit_get(void);
+int  gtune_search_limit_set(int c);
+/* 3.1 (the owner's request): the highest temperature limit a search may use on this card: the card's own critical
+   temperature (hwmon tempN_crit) of the sensor GPU Burnin watches (the hotspot / junction, else the edge) minus 5 C, at
+   most 110 C (GPU Burnin's own highest); 100 C when the card reports no critical temperature or it gives less. *crit
+   (may be NULL): that critical temperature (-1 = none); *sensor: "hotspot (junction)" / "edge" */
+#define GTR_HIGH_LIMIT_MAX 110
+#define GTR_CRIT_MARGIN 5
+int  gtr_limit_max(const gtune_gpu *g, int *crit, const char **sensor);   /* (gpu_tune_run.c) */
+/* the memory sensor's limit for a search at limit: the same rule against the memory's own critical temperature - above
+   100 C it is capped at the memory's critical temperature minus 5 (never below 100); otherwise the limit itself */
+int  gtr_mem_limit(const gtune_gpu *g, int limit);
 
 typedef struct {
     int installed;                  /* the service's program is on this system */

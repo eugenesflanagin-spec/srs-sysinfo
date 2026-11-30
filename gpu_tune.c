@@ -7,6 +7,7 @@
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "gpu_tune.h"
+#include "burner_search.h"   /* BS_DEF_LIMIT_C (3.1: the searches' remembered temperature limit) */
 #include "burner_expert.h"
 #include "bench.h"
 #define BURNER_AGREE_TEXT
@@ -493,6 +494,33 @@ static void card_name(gtune_gpu *g)
     }
 }
 
+/* 3.1: the card's own critical temperatures, from its hwmon tempN_label / tempN_crit (millidegrees). Read here, on the user
+   side only (burner_card.c is also srs-burnerd's, which does not need them), and not for a card that is asleep. A value
+   outside 40 .. 150 C is not believed (-1) */
+static void crit_read(gtune_gpu *g, const char *hwmon)
+{
+    int i;
+    g->edge_crit_c = g->junction_crit_c = g->mem_crit_c = -1;
+    if (g->asleep || !hwmon[0] || strchr(hwmon, '/') || strchr(g->card, '/')) return;
+    for (i = 1; i <= 6; i++) {
+        char p[700], lb[32] = "", v[32] = "";
+        FILE *f;
+        long long mc;
+        int *dst;
+        snprintf(p, sizeof p, "%s/sys/class/drm/%s/device/hwmon/%s/temp%d_label", t_root(), g->card, hwmon, i);
+        if (!(f = fopen(p, "r"))) continue;
+        if (!fgets(lb, sizeof lb, f)) lb[0] = 0;
+        fclose(f);
+        lb[strcspn(lb, "\n")] = 0;
+        dst = !strcmp(lb, "edge") ? &g->edge_crit_c : !strcmp(lb, "junction") ? &g->junction_crit_c : !strcmp(lb, "mem") ? &g->mem_crit_c : NULL;
+        if (!dst) continue;
+        snprintf(p, sizeof p, "%s/sys/class/drm/%s/device/hwmon/%s/temp%d_crit", t_root(), g->card, hwmon, i);
+        if (!(f = fopen(p, "r"))) continue;
+        if (fgets(v, sizeof v, f) && sscanf(v, "%lld", &mc) == 1 && mc >= 40000 && mc <= 150000) *dst = (int)(mc / 1000);
+        fclose(f);
+    }
+}
+
 static void cards_read(gtune_status *st, int wake, const char *wake_pci)
 {
     bc_card c[GTN_MAXGPU];
@@ -517,6 +545,7 @@ static void cards_read(gtune_status *st, int wake, const char *wake_pci)
         g->cap_w = c[i].cap_w; g->cap_min_w = c[i].cap_min_w; g->cap_max_w = c[i].cap_max_w; g->cap_default_w = c[i].cap_default_w;
         g->edge_c = c[i].edge_c; g->junction_c = c[i].junction_c; g->power_w = c[i].power_w;
         g->clock_mhz = c[i].clock_mhz; g->vddgfx_mv = c[i].vddgfx_mv; g->fan_rpm = c[i].fan_rpm;
+        crit_read(g, c[i].hwmon);
         g->svc_floor_mv = g->svc_suggest_floor_mv = g->svc_ceiling_mhz = g->svc_suggest_cap_mhz = GTN_NONE;
         g->lact_vo = g->lact_sclk = g->lact_mclk_max = g->lact_cap_w = GTN_NONE;
         g->lact_matches = -1;
@@ -1767,6 +1796,44 @@ static int ver_get(const char *key, char *date, size_t n)
     free(l);
     fclose(f);
     return v;
+}
+
+/* 3.1 (the owner's request): the searches' temperature limit, shared by the four search pages and Quick tune and
+   remembered for the user: SRSDEF.ini [SRSDEF] "Search Temperature Limit = C". Missing or not a whole number 50..110:
+   the default (BS_DEF_LIMIT_C). A value above 100 is only ever saved after the window's typed confirmation; the runner
+   checks it against the card again (gtr_search). */
+#define SEARCH_LIMIT_KEY "Search Temperature Limit"
+int gtune_search_limit_get(void)
+{
+    char path[1100], *l = NULL;
+    size_t cap = 0;
+    FILE *f;
+    int in = 0, v = BS_DEF_LIMIT_C;
+    if (!(f = fopen(ini_path(path, sizeof path), "r"))) return v;
+    while (getline(&l, &cap, f) >= 0) {
+        char *k = l;
+        const char *val;
+        l[strcspn(l, "\r\n")] = 0;
+        while (*k == ' ' || *k == '\t') k++;
+        if (*k == '[') { in = !strncmp(k, "[SRSDEF]", 8); continue; }
+        if (in && (val = key_line(k, SEARCH_LIMIT_KEY))) {
+            char *e;
+            long n = strtol(val, &e, 10);
+            while (*e == ' ') e++;
+            v = e != val && !*e && n >= 50 && n <= 110 ? (int)n : BS_DEF_LIMIT_C;
+        }
+    }
+    free(l);
+    fclose(f);
+    return v;
+}
+static int ini_write(const char *key, const char *value);
+int gtune_search_limit_set(int c)
+{
+    char b[16];
+    if (c < 50 || c > 110) return -1;
+    snprintf(b, sizeof b, "%d", c);
+    return ini_write(SEARCH_LIMIT_KEY, b);
 }
 
 /* "GPU Tuning Agreement = <version>, <date>": read as strictly as the expert key (RTM review L36: "1x, z" or "1.9" counted

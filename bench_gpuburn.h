@@ -114,6 +114,8 @@ typedef struct {
     int prec;                        /* GP_FP32 (default) or GP_FP64 */
     double seconds;                  /* default 60; 1 .. 86400 */
     double limit_c;                  /* stop at this GPU temperature; default 100 */
+    double mem_limit_c;              /* 3.1: --load vram stops at this memory temperature (0 = limit_c; SRS Burner's VRAM search
+                                        caps it at the memory's own critical temperature minus 5 C) */
     int software_only;               /* tests: refuse anything that is not a software renderer. Without it a CPU / software
                                         device (llvmpipe, PoCL) is never burned: "All GPUs" and the default skip it */
     int n_max;                       /* largest matrix side (default 4096; tests use 64) */

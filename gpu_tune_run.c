@@ -566,6 +566,7 @@ typedef struct {
                                         every later step (gpu-burn --probe-reps), so every step's probe is the same */
     int vram_sent;                   /* a memory clock was sent (the first one may not be above the card's present one) */
     int mem_c;                       /* the card's memory temperature at the start (C; -1 = it reports none) */
+    int mem_limit;                   /* 3.1: the memory sensor's limit for the step test (gtr_mem_limit) */
     /* 3.0 Codex review run 3 F7 / F8: the search's own kernel-log cursor, taken before the first write: the reset lines and
        the lost lines judged so far. A step, a pause and the quiet wait judge everything after it (also what came while a
        value was being set or the step test was starting), and only then move it on */
@@ -1033,6 +1034,8 @@ static int step_argv(gtr_ctx *x, int seconds, char **av, char buf[][64])
     A("--seconds"); A("%d", seconds);
     A("--backend"); A("%s", x->o->backend);
     A("--limit"); A("%d", x->o->limit_c);
+    if (x->o->limit_c > 100) A("--accept-high-limit");   /* 3.1: checked against the card's own critical point before the search began */
+    if (x->mem_limit > 0 && x->mem_limit != x->o->limit_c) { A("--mem-limit"); A("%d", x->mem_limit); }
     if (x->ax == BS_AX_VRAM) { A("--load"); A("vram"); }   /* 3.0 phase 9: GPU Burnin's checked VRAM pattern load and its bandwidth probe */
     if (x->ax == BS_AX_VRAM && x->probe_reps > 0) { A("--probe-reps"); A("%d", x->probe_reps); }   /* (triple check: the same probe in every step) */
     if (!(testing() && getenv("SRS_TEST_STEP_NO_PCI") && !strcmp(getenv("SRS_TEST_STEP_NO_PCI"), "1"))) { A("--pci"); A("%s", x->pci); }
@@ -1968,6 +1971,26 @@ static int refuse(const char *why) { fprintf(stderr, "burner search: not started
 /* which temperature GPU Burnin's limit compares: the hotspot (junction) when the card has that sensor, else the edge;
    with neither, the limit cannot stop a step (said plainly) */
 static const char *temp_words(const gtune_gpu *g) { return g->junction_c >= 0 ? "hotspot (junction)" : g->edge_c >= 0 ? "edge" : "none"; }
+int gtr_limit_max(const gtune_gpu *g, int *crit, const char **sensor)
+{
+    int c = g->junction_c >= 0 || (g->edge_c < 0 && g->junction_crit_c > 0) ? g->junction_crit_c : g->edge_crit_c, m;
+    if (sensor) *sensor = g->junction_c >= 0 || (g->edge_c < 0 && g->junction_crit_c > 0) ? "hotspot (junction)" : "edge";
+    if (crit) *crit = c > 0 ? c : -1;
+    if (c <= 0) return 100;
+    m = c - GTR_CRIT_MARGIN;
+    if (m > GTR_HIGH_LIMIT_MAX) m = GTR_HIGH_LIMIT_MAX;
+    return m < 100 ? 100 : m;
+}
+
+int gtr_mem_limit(const gtune_gpu *g, int limit)
+{
+    int m;
+    if (limit <= 100 || g->mem_crit_c <= 0) return limit;
+    m = g->mem_crit_c - GTR_CRIT_MARGIN;
+    if (m < 100) m = 100;
+    return m < limit ? m : limit;
+}
+
 static const char *temp_limit(const gtune_gpu *g, int limit, char *b, size_t n)
 {
     if (g->junction_c >= 0 || g->edge_c >= 0) snprintf(b, n, "%s %d C", temp_words(g), limit);
@@ -2081,6 +2104,22 @@ int gtr_search(const gtr_opts *o)
     snprintf(x->name, sizeof x->name, "%s", g->name);
     if (gtune_is_nvidia(g))   /* (3.0, design question 6: no NVIDIA searches in 3.0) */
         BAIL("the searches are planned for NVIDIA cards in a later version (SRS's NVIDIA support is untested on real cards); use Try a setting");
+    {   /* 3.1: the temperature limit - 50..100 C as before; above 100 C only when confirmed, and at most the card's own critical
+           temperature of the watched sensor minus 5 C (110 C at most) */
+        int crit, mx = gtr_limit_max(g, &crit, NULL);
+        if (o->limit_c < 50 || o->limit_c > GTR_HIGH_LIMIT_MAX) BAIL("the temperature limit must be 50 .. 100 C (above 100 C see --accept-high-limit)");
+        if (o->limit_c > 100 && !o->accept_high)
+            BAIL("a temperature limit over 100 C needs --accept-high-limit: above 100 C the card is near its own throttle and critical "
+                 "point, and SRS only stops a step at the value you set");
+        if (o->limit_c > mx) {
+            if (crit > 0) snprintf(why, sizeof why, "a temperature limit of %d C is too high for this card: its own critical temperature is %d C, so "
+                                   "SRS allows at most %d C (the critical point minus %d C)", o->limit_c, crit, mx, GTR_CRIT_MARGIN);
+            else snprintf(why, sizeof why, "a temperature limit of %d C is too high for this card: it reports no critical temperature, so SRS "
+                          "allows at most 100 C", o->limit_c);
+            BAIL(why);
+        }
+        x->mem_limit = gtr_mem_limit(g, o->limit_c);
+    }
     if (!gtune_can_write(x->st, x->idx, why, sizeof why)) BAIL(why);
     if (x->ax == BS_AX_VOLTAGE && (g->od != 1 || g->r_vo[0] == GTN_NONE || g->vo_mv == GTN_NONE)) BAIL("this card's driver shows no voltage offset SRS can change");
     if (x->ax == BS_AX_CLOCK && (g->od != 1 || g->r_sclk[0] == GTN_NONE || g->r_sclk[1] == GTN_NONE || g->sclk_off_mhz == GTN_NONE))
@@ -2204,6 +2243,8 @@ int gtr_search(const gtr_opts *o)
         for (k2 = 0; k2 < 10; k2++) h = (h ^ (unsigned)nums[k2]) * 16777619ul;
         for (k2 = 0; k2 < GTV_N; k2++) h = (h ^ (unsigned)x->start_v[k2]) * 16777619ul;
         for (k2 = 0; k2 < x->nval; k2++) h = (h ^ (unsigned)x->vals[k2]) * 16777619ul;
+        h = (h ^ (unsigned)o->limit_c) * 16777619ul;   /* 3.1: and the temperature limits */
+        h = (h ^ (unsigned)x->mem_limit) * 16777619ul;
         if (!h) h = 1;
         if (o->plan_only) {
             if (o->plan_pci) snprintf(o->plan_pci, 16, "%s", x->pci);
@@ -2253,6 +2294,18 @@ int gtr_search(const gtr_opts *o)
         }
         if (x->above_note[0]) printf("  NOTE: %s\n", x->above_note);
         printf("  temperature limit: %s (a temperature stop ends the search without a verdict)\n", temp_limit(g, o->limit_c, why, sizeof why));
+        {   /* 3.1: the card's own critical points, where it reports them */
+            int crit;
+            const char *sn;
+            int mx = gtr_limit_max(g, &crit, &sn);
+            if (crit > 0) printf("  the card's own critical temperature: %s %d C, so the limit can be set up to %d C (above 100 C with --accept-high-limit)\n",
+                                 sn, crit, mx);
+            if (g->mem_crit_c > 0 && x->mem_limit != o->limit_c)
+                printf("  memory temperature limit: %d C - the memory's own critical temperature is %d C, so its limit is %d C below that, lower "
+                       "than the %d C set for the %s\n", x->mem_limit, g->mem_crit_c, GTR_CRIT_MARGIN, o->limit_c, sn);
+            else if (g->mem_crit_c > 0 && o->limit_c > 100)
+                printf("  memory temperature limit: %d C (the memory's own critical temperature: %d C)\n", x->mem_limit, g->mem_crit_c);
+        }
         if (x->ax == BS_AX_CLOCK) printf("  the highest value SRS's GPU service writes: %+d MHz (its clock ceiling, or the driver's range)\n",
                                          x->b.floor > x->b.driver_hi ? x->b.driver_hi : x->b.floor);
         else if (x->ax == BS_AX_POWER) printf("  the card's lowest power limit: %d W\n", x->b.floor);
@@ -2371,10 +2424,10 @@ int gtr_search(const gtr_opts *o)
         if (f) { for (i = 0; i < x->nval; i++) fprintf(f, "%s%d", i ? "," : "", x->vals[i]); }
         vl = jb_close(&j);
         emit(x, "search_start", ",\"kind\":\"%s\",\"card\":\"%s\",\"name\":%s,\"values\":[%s],\"total\":%d,\"seconds\":%d,\"start\":%d,\"stop\":%d,\"step\":%d,"
-             "\"margin\":%d,\"final_s\":%d%s,\"kernel_watch\":%s,\"service_watch\":%s,\"now\":%d,\"limit_c\":%d,\"limit_temperature\":%s", x->a->id, x->pci,
+             "\"margin\":%d,\"final_s\":%d%s,\"kernel_watch\":%s,\"service_watch\":%s,\"now\":%d,\"limit_c\":%d,\"mem_limit_c\":%d,\"limit_temperature\":%s", x->a->id, x->pci,
              jq(q, sizeof q, x->name), vl ? vl : "", x->nval, x->c.seconds, x->c.start, x->c.stop, x->c.step, x->c.margin, x->c.final_s,
              oi(oc, sizeof oc, "crash", x->b.crash), x->k ? "\"on\"" : "\"off\"", x->svc_listen ? "true" : "false", x->b.now, o->limit_c,
-             jq(qt, sizeof qt, temp_words(g)));
+             x->mem_limit, jq(qt, sizeof qt, temp_words(g)));
         free(vl);
     }
     {
