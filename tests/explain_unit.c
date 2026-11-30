@@ -134,7 +134,7 @@ static void builtin_cases(const ex_set *b)
     }
     if (k >= 0) {
         const ex_entry *e = &b->e[k];
-        CHECK(e->level == EX_LOOK && !e->checked && e->nsources >= 2, "the owner's entry: Worth a look, not yet checked, sources");
+        CHECK(e->level == EX_LOOK && e->checked && e->nsources >= 2, "the owner's entry: Worth a look, source-checked, sources");
         ex_fill(e, parts, e->plain, buf, sizeof buf);
         CHECK(strstr(buf, "USB port 1-2") != NULL, "its plain words name the port: %s", buf);
         CHECK(strstr(e->detail, "EPROTO") && strstr(e->detail, "cable") && strstr(e->detail, "power"), "its detail: EPROTO, cable, power");
@@ -252,7 +252,7 @@ static void devices(const ex_set *b)
     CHECK(k >= 0 && ex_device_of(&b->e[k], parts, &d) && !strcmp(d.now, "Now: MADE-UP DISK") && !strcmp(d.item, "volumes"), "a partition's disk model: '%s'", d.now);
     k = ex_match(b, "[drm:amdgpu_job_timedout [amdgpu]] *ERROR* ring gfx timeout, signaled seq=1, emitted seq=3", EX_FROM_KERNEL, parts);
     CHECK(k >= 0 && !ex_device_of(&b->e[k], parts, &d), "an amdgpu line without a PCI address names no device");
-    k = ex_match(b, "amdgpu 0000:03:00.0: ring gfx_0.0.0 timeout, signaled seq=1, emitted seq=3", EX_FROM_KERNEL, parts);
+    k = ex_match(b, "amdgpu 0000:03:00.0: amdgpu: ring gfx_0.0.0 timeout, signaled seq=1, emitted seq=3", EX_FROM_KERNEL, parts);
     CHECK(k >= 0 && ex_device_of(&b->e[k], parts, &d) && !strcmp(d.item, "gpu-info") && !strcmp(d.now, "Not present right now."), "a PCI device that is not there");
     {   /* a name from a log line never leaves the made-up /sys */
         ex_entry e = b->e[idx(b, "usb-descriptor-read-eproto")];

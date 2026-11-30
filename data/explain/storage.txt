@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # data/explain/storage.txt - SRS's explanations of drive and file-system log lines ("Problems and errors", SRS 3.1).
-# Format: explain.h. Each entry's message text was checked against the Linux source named in its sources (tag v6.12).
+# Format: explain.h. Each entry's message text was checked against the Linux source named in its sources (tag v6.12,
+# unless the entry names another tag).
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 
@@ -11,14 +12,17 @@ source: kernel
 level: fix-soon
 sample: nvme nvme0: I/O tag 87 (1057) opcode 0x2 (Read) QID 5 timeout, aborting req_op:READ(0) size:4096
 sample: nvme nvme1: I/O tag 12 (300c) opcode 0x1 (Write) QID 2 timeout, reset controller
+sample: nvme nvme0: I/O 87 (Read) QID 5 timeout, aborting
 sample: nvme nvme0: I/O 87 QID 5 timeout, aborting
-checked: no
+checked: yes
 plain: The NVMe drive {ctrl} did not finish a read or write in time, so Linux had to cancel it ({action}).
 matters: Fix soon if it happens more than once: programs can freeze while the drive does not answer, and a drive that
   keeps timing out can drop off completely. Once, after waking from sleep, it can be a passing glitch.
 detail: Linux gives every request to an NVMe drive a time limit (30 seconds by default). "I/O tag 87" is the request,
-  "QID 5" the queue it was in, "opcode" says if it was a read or a write. "aborting" means Linux cancels that one
-  request; "reset controller" means it restarts the whole drive to get it answering again. Common causes: the drive's
+  "QID 5" the queue it was in, "opcode" says if it was a read or a write. "aborting" means Linux asks the drive to
+  cancel that one request; "reset controller" means the request was already aborted once and still did not come
+  back (or it was on the drive's admin queue, QID 0), so Linux restarts the whole drive to get it answering again.
+  Older kernels print a shorter form of the same line ("I/O 87 QID 5 timeout, aborting"). Common causes: the drive's
   power saving (it does not wake up in time), its firmware, heat, a loose drive or adapter, and a failing drive.
 do: Note when it happens (after sleep, under load, at random): that points to the cause.
 do: Look at the drive's health (SMART) on SRS's Storage page: errors, temperature, "media errors", spare space.
@@ -31,8 +35,10 @@ word: NVMe = the fast way SSDs on the M.2 slot (and PCIe cards) talk to the PC.
 word: I/O = input/output: a read or a write.
 word: QID = the number of the request queue; NVMe drives have several.
 word: controller reset = Linux restarts the drive's own controller to get it answering again.
-sources: https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/pci.c - prints "I/O tag %d (%04x) opcode %#x (%s) QID %d timeout, aborting" and "..., reset controller"
-sources: https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/core.c - the 30 s I/O time limit (io_timeout) and the power-saving limit default_ps_max_latency_us
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/pci.c - nvme_timeout(): prints "QID %d timeout, aborting req_op:%s(%u) size:%u" and "QID %d timeout, reset controller"
+sources: https://github.com/torvalds/linux/blob/v6.6/drivers/nvme/host/pci.c - nvme_timeout() in Linux 6.6: prints "I/O %d (%s) QID %d timeout, aborting"
+sources: https://github.com/torvalds/linux/blob/v5.15/drivers/nvme/host/pci.c - nvme_timeout() in Linux 5.15: prints "I/O %d QID %d timeout, aborting"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/core.c - the 30 s I/O time limit "timeout in seconds for I/O" (io_timeout) and the power-saving limit default_ps_max_latency_us
 
 id: btrfs-csum-failed
 match: ^BTRFS warning \(device ([a-z0-9_-]+)[^)]*\): csum failed root -?[0-9]+ ino [0-9]+ off [0-9]+
@@ -40,18 +46,21 @@ parts: dev=1
 source: kernel
 level: serious
 sample: BTRFS warning (device nvme0n1p2): csum failed root 5 ino 2611 off 4096 csum 0x8941f998 expected csum 0x1b4e5ad3 mirror 1
-sample: BTRFS warning (device sda1): csum failed root 257 ino 12 off 1310720 logical 5230592 csum 0x00000000 expected csum 0x5a7b3c11 mirror 1
-checked: no
+sample: BTRFS warning (device sda1): csum failed root -9 ino 257 off 1310720 logical 5230592 csum 0x00000000 expected csum 0x5a7b3c11 mirror 1
+checked: yes
 plain: Btrfs read some data from {dev} that is not what it wrote: the check value (checksum) does not match.
 matters: Serious: the file named by "ino" (in the subvolume "root") has damaged data on the disk, or the data was
-  damaged on the way (RAM, cable, controller). Btrfs did not hand the wrong data to the program; with a second copy
-  (RAID1, DUP) it repairs it from there.
+  damaged on the way (RAM, cable, controller). Btrfs does not hand the wrong data to the program: with a second copy
+  (RAID1, DUP) it reads that one and repairs the bad copy; without one, the program gets a read error.
 detail: Btrfs stores a checksum for every block of data. When a block is read back and its checksum does not match,
   it prints this line: "root" is the subvolume, "ino" the file's inode number, "off" the place in the file, and
-  "mirror" which copy was read. Faulty RAM is a common cause on desktop PCs, besides a failing drive or cable.
+  "mirror" which copy was read. A line with "root -9 ... logical" comes from a balance or other move of data (the
+  data relocation tree) and names the disk address instead. Faulty RAM is a common cause on desktop PCs, besides a
+  failing drive or cable.
 do: Back up what you need first; do not keep writing to the file system until you know the cause.
 do: Run a scrub (btrfs scrub start on the mount point) to find every damaged block; it repairs what has a good copy.
-do: Find the file: "btrfs inspect-internal inode-resolve INO /mount/point" gives its name (as root, read only).
+do: Find the file: "btrfs inspect-internal inode-resolve INO PATH" gives its name, where PATH is where the subvolume
+  named by "root" is mounted (as root, read only).
 do: Test the RAM (for example with memtest86+) if errors appear on more than one drive or come back after a repair.
 do: Look at the drive's health (SMART) on SRS's Storage page.
 device: block {dev}
@@ -59,6 +68,7 @@ word: checksum = a short number computed from the data; if the data changes, the
 word: scrub = Btrfs reads all data and metadata and checks every checksum.
 word: inode (ino) = the file's number inside the file system.
 word: mirror = which copy was read; 1 is the first.
-sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/inode.c - prints "csum failed root %lld ino %llu off %llu ..."
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/inode.c - btrfs_print_data_csum_error(): prints "csum failed root %llu ino %llu off %llu csum " and, for the data relocation tree, print_data_reloc_error() "csum failed root %lld ino %llu off %llu logical %llu csum "
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/messages.c - _btrfs_printk(): the prefix "%sBTRFS %s (device %s%s): %pV" (the second %s is an optional state, such as ' state EA')
 sources: https://btrfs.readthedocs.io/en/latest/Checksumming.html - Btrfs checksumming: what is checked and when
 sources: https://btrfs.readthedocs.io/en/latest/Scrub.html - Btrfs scrub: finding and repairing checksum errors

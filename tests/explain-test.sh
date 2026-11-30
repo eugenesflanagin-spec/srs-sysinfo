@@ -159,7 +159,7 @@ awk '/^  [A-Z]/ { print }' "$TMP/out" | sed 's/^  //' >"$TMP/heads"
 printf '%s\n' "Explained: Worth a look [usb-descriptor-read-eproto]" "In plain words" "Does it matter? Worth a look" "Detail" "What you can do" "Which device is it?" "Words used" "Sources" >"$TMP/heads.want"
 cmp -s "$TMP/heads" "$TMP/heads.want" && ok "the design's order: plain words, matters, detail, options, device, words, sources" || bad "order: $(tr '\n' '|' <"$TMP/heads")"
 grep -q 'EPROTO' "$TMP/out" && grep -q 'cable' "$TMP/out" && grep -q 'USB bus 1, port 2. No working device there right now.' "$TMP/out" && ok "EPROTO, cable, the port" || bad "owner line text"
-grep -q 'not been checked against its sources' "$TMP/out" && ok "says the entry is not source-checked yet" || bad "no checked note"
+! grep -q 'not been checked against its sources' "$TMP/out" && ok "a source-checked entry has no 'not checked' note" || bad "checked note on a checked entry"
 for form in "[    3.141592] usb 1-2: device descriptor read/64, error -71" "Nov 28 10:00:00 MYPC kernel: usb 1-2: device descriptor read/64, error -71" "<3>usb 1-2: device descriptor read/64, error -71"; do
     rc=$(run --line "$form"); [ "$rc" = 0 ] && grep -q 'usb-descriptor-read-eproto' "$TMP/out" || bad "form not explained: $form"
 done
@@ -180,7 +180,8 @@ EOF
 
 echo "== --entries and --data"
 rc=$(run --entries)
-[ "$rc" = 0 ] && grep -q '^usb-descriptor-read-eproto' "$TMP/out" && grep -q '^10 explanations' "$TMP/out" && ok "--entries lists the 10 entries" || bad "--entries: $(tail -1 "$TMP/out")"
+N=$(cat "$HERE"/../data/explain/*.txt | grep -c '^id: ')
+[ "$rc" = 0 ] && grep -q '^usb-descriptor-read-eproto' "$TMP/out" && grep -q "^$N explanations" "$TMP/out" && [ "$(grep -c '^[a-z0-9-]* ' "$TMP/out")" -ge "$N" ] && ok "--entries lists the $N entries of data/explain" || bad "--entries ($N): $(tail -1 "$TMP/out")"
 D=$TMP/data; mkdir -p "$D"
 cat >"$D/mine.txt" <<'EOF'
 id: made-up-widget
@@ -198,6 +199,7 @@ sources: https://example.org/widget - a made-up source
 EOF
 rc=$(run --data "$D" --line "widget 7: jammed")
 [ "$rc" = 0 ] && grep -q 'Widget 7 is jammed\.' "$TMP/out" && ok "--data: a new entry tried before it is sent in" || bad "--data rc $rc"
+grep -q 'This explanation has not been checked against its sources yet\.' "$TMP/out" && ok "an entry with checked: no says it is not source-checked yet" || bad "no 'not checked' note for checked: no"
 printf 'id: bad\nmatch: ^a\\d\n' >"$D/mine.txt"
 rc=$(run --data "$D" --line "x")
 [ "$rc" = 1 ] && grep -q 'mine.txt:2: match: a backslash before a letter or digit' "$TMP/err" && ok "--data with a broken entry: file:line and why, exit 1" || bad "--data broken rc $rc: $(cat "$TMP/err")"

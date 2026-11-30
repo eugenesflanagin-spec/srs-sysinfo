@@ -15,7 +15,8 @@
  *     source: kernel                           kernel | journal | any - where the line is printed
  *     level: worth-a-look                      harmless | worth-a-look | fix-soon | serious
  *     sample: usb 1-2: device descriptor ...   one or more real-shaped lines the entry must match (tests)
- *     checked: no                              yes after a source check (Fable) of this entry, else no
+ *     checked: yes                             yes once its message text and explanation were checked against the
+ *                                              source it names (each release's review checks them again), else no
  *     plain: ...                               then the explanation, in this order and no other:
  *     matters: ...                               plain, matters, detail, do (one per option, safest first),
  *     detail: ...                                device (optional), word (one per word), sources (one per source)

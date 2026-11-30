@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # data/explain/usb.txt - SRS's explanations of USB log lines ("Problems and errors", SRS 3.1). Format: explain.h.
-# Each entry's message text was checked against the Linux source named in its sources (tag v6.12).
+# Each entry's message text was checked against the Linux source named in its sources (tag v6.12, unless the entry
+# names another tag).
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 
@@ -11,7 +12,8 @@ source: kernel
 level: worth-a-look
 sample: usb 1-2: device descriptor read/64, error -71
 sample: usb 3-1.4: device descriptor read/8, error -71
-checked: no
+sample: usb 2-1: device descriptor read/all, error -71
+checked: yes
 plain: A USB device did not answer properly when the PC tried to start it (USB port {port}).
 matters: Harmless if all your USB devices work: the PC usually tries again and the second try works. If a device
   does not show up or keeps dropping out, this line is the reason.
@@ -31,7 +33,7 @@ device: usb-port {port}
 word: device descriptor = the short ID record a USB device sends first: its maker, its product number and its type.
 word: EPROTO (-71) = "protocol error": the USB reply was garbled, incomplete or late.
 word: bus and port = where the device is plugged in; "1-2" is bus 1, port 2.
-sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/hub.c - the kernel's USB hub code that prints "device descriptor read/64, error %d"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/hub.c - hub_port_init(): prints "device descriptor read/64, error %d", "device descriptor read/8, error %d" and "device descriptor read/all, error %d"
 sources: https://docs.kernel.org/driver-api/usb/error-codes.html - USB error codes: -EPROTO, and why such errors normally mean hardware, cables or firmware
 sources: https://man7.org/linux/man-pages/man3/errno.3.html - errno(3): EPROTO is error number 71 on Linux
 
@@ -42,7 +44,7 @@ source: kernel
 level: worth-a-look
 sample: usb 1-2: device not accepting address 5, error -71
 sample: usb 2-3: device not accepting address 12, error -110
-checked: no
+checked: yes
 plain: A USB device did not take the address the PC gave it, so it could not be started (USB port {port}).
 matters: Worth a look if a device is missing or does not work; if every device works, it was a passing hiccup at
   start-up or when a device was plugged in.
@@ -58,7 +60,7 @@ device: usb-port {port}
 word: address = the number the PC gives each USB device when it starts it.
 word: EPROTO (-71) = a garbled or missing USB reply.
 word: ETIMEDOUT (-110) = no answer before the time limit.
-sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/hub.c - prints "device not accepting address %d, error %d"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/hub.c - hub_port_init(): prints "device not accepting address %d, error %d" after several tries
 sources: https://docs.kernel.org/driver-api/usb/error-codes.html - USB error codes: -EPROTO and -ETIMEDOUT
 sources: https://man7.org/linux/man-pages/man3/errno.3.html - errno(3): the error numbers
 
@@ -68,22 +70,26 @@ parts: bus=1, port=2
 source: kernel
 level: fix-soon
 sample: usb usb1-port2: over-current condition
-checked: no
-plain: A USB port was switched off because something on it drew more current than the port allows (bus {bus}, port {port}).
-matters: Fix soon: the port protects itself (and the PC) by cutting the power. A device on that port, its cable, or a
-  short circuit in the port itself (bent pins, debris, a damaged front-panel cable) draws too much.
-detail: Each USB port can give a limited current. When the port's protection sees more, the hub reports an
-  "over-current condition" and the kernel turns the port off. "usb1-port2" is bus 1, port 2 of its hub. The line can
-  repeat when the port is turned on again and the cause is still there.
+checked: yes
+plain: A USB port reported that something on it draws more current than the port allows (bus {bus}, port {port}), and it
+  still did after Linux switched its power back on.
+matters: Fix soon: the port's protection cuts the power to protect itself and the PC. A device on that port, its cable,
+  or a short in the port itself (bent pins, dirt, a damaged front-panel cable) may draw too much. On a few boards the
+  port reports this without a real fault, but that is hard to tell from here.
+detail: Each USB port can give a limited current. When its protection trips, the port reports an over-current change;
+  Linux clears it, waits a moment to let it cool down, turns the port's power on again and reads the port again. This
+  line means the port still reports over-current after that. "usb1-port2" is port 2 of the root hub of bus 1 (a port
+  on the PC itself). The line can come back each time the port is powered and the cause is still there.
 do: Unplug what is on that port and look at the port for bent pins or dirt (with the PC switched off).
-do: Try the device on another port. If the message follows the device, the device or its cable is at fault.
+do: Try the device on another port. If the message follows the device, the device or its cable is the likely cause.
 do: If the port is on the front of the case and nothing is plugged in, the front-panel cable inside the PC may be
   damaged or badly seated; check it with the PC unplugged, or leave that port unused.
 do: Use a powered hub for devices that need more current than a PC port gives.
 device: usb-port {bus}-{port}
-word: over-current = more current than the port is made for; the port switches off to protect itself.
-word: hub = the part that has the ports; the PC's own USB ports are on "root hubs".
-sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/hub.c - prints "over-current condition" for a port
+word: over-current = more current than the port is made for; the port switches its power off to protect itself.
+word: root hub = the PC's own USB ports on each USB controller (bus).
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/hub.c - port_event(): after "over-current change #%u" it powers the port again (hub_power_on) and prints "over-current condition" if the port still reports it
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/port.c - usb_hub_create_port_device(): port devices are named "%s-port%d" (usb1-port2)
 
 id: usb-disconnect
 match: ^usb ([0-9]+-[0-9.]+): USB disconnect, device number [0-9]+$
@@ -91,7 +97,7 @@ parts: port=1
 source: kernel
 level: harmless
 sample: usb 1-4: USB disconnect, device number 7
-checked: no
+checked: yes
 plain: A USB device was unplugged, or went away (USB port {port}).
 matters: Harmless when you unplugged it. If you did not, and it happens often, the device or cable is losing contact
   or power - see the lines around it.
@@ -102,4 +108,4 @@ do: If it disconnects by itself, try another port and another cable, and check t
   power supply).
 device: usb-port {port}
 word: device number = the address the PC gave the device while it was connected.
-sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/hub.c - prints "USB disconnect, device number %d"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/hub.c - usb_disconnect(): prints "USB disconnect, device number %d" (information level)

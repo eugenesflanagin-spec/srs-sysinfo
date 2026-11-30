@@ -558,7 +558,7 @@ void ex_explain(const ex_set *set, int k, char parts[][64], const ex_device *dev
     }
     emit(ctx, EX_K_HEAD, 0, "Sources");
     for (i = 0; i < e->nsources; i++) emit(ctx, EX_K_SOURCE, i + 1, e->sources[i]);
-    if (!e->checked) emit(ctx, EX_K_NOTE, 0, "This explanation has not been checked against its sources by a second reviewer yet.");
+    if (!e->checked) emit(ctx, EX_K_NOTE, 0, "This explanation has not been checked against its sources yet.");
 }
 
 /* ====================================================================== which device */
