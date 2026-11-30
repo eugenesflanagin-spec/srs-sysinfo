@@ -109,3 +109,524 @@ do: If it disconnects by itself, try another port and another cable, and check t
 device: usb-port {port}
 word: device number = the address the PC gave the device while it was connected.
 sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/hub.c - usb_disconnect(): prints "USB disconnect, device number %d" (information level)
+
+id: usb-descriptor-read-other-error
+match: ^usb ([0-9]+-[0-9.]+): device descriptor read/((64|8|all), error -(110|62|32|75|84)|all, error -(90|61))$
+parts: port=1
+source: kernel
+level: worth-a-look
+sample: usb 1-2: device descriptor read/64, error -110
+sample: usb 3-1.4: device descriptor read/8, error -32
+sample: usb 2-1: device descriptor read/all, error -62
+sample: usb 1-3: device descriptor read/64, error -75
+sample: usb 1-3: device descriptor read/8, error -84
+sample: usb 1-3: device descriptor read/all, error -90
+sample: usb 1-3: device descriptor read/all, error -61
+checked: yes
+plain: A USB device did not give its ID record when the PC tried to start it (USB port {port}).
+matters: Harmless if all your USB devices work: the PC tries again, and a later try often works. If a device does
+  not show up or keeps dropping out, this line is the reason.
+detail: When a device is plugged in (or the PC starts), Linux first asks it for its "device descriptor", a short
+  record that says what it is. "read/64" and "read/8" are the first, short reads; "read/all" is the full record.
+  The error number says what went wrong: -110 is ETIMEDOUT (no answer in time), -62 is ETIME (no reply packet),
+  -32 is EPIPE (the device refused the request, a "stall"), -75 is EOVERFLOW (it sent more than was asked), -84
+  is EILSEQ (a garbled reply). On "read/all", -90 (EMSGSIZE) means the record came back too short and -61
+  (ENODATA) means the device sent the wrong kind of record. The kernel's USB documentation says -84 and -75
+  normally point to hardware: a bad device (or its firmware) or cable; it also notes that -62, -32 and -84 can
+  simply mean the device was being unplugged. Power and the port itself are other common causes. "{port}" is the
+  bus and port: 1-2 is bus 1, port 2; a dot means a port on a hub (3-1.4).
+do: If every device works, you can leave it. It often appears once at start-up while devices wake up.
+do: Unplug the device, wait a few seconds and plug it in again.
+do: Plug it into another USB port, ideally one on the back of the PC, and try another cable.
+do: Take the device off any hub or front-panel port; use a hub with its own power supply for devices that need
+  a lot of power.
+do: If the same port gives this with every device, the port may be faulty; use another one.
+device: usb-port {port}
+word: device descriptor = the short ID record a USB device sends first: its maker, its product number and its type.
+word: ETIMEDOUT (-110) = no answer before the time limit.
+word: EPIPE (-32) = the device refused the request (a "stall").
+word: EMSGSIZE (-90) = the reply was shorter than the record should be.
+word: bus and port = where the device is plugged in; "1-2" is bus 1, port 2.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/hub.c - hub_port_init(): prints
+  "device descriptor read/64, error %d" and "device descriptor read/all, error %d"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/message.c - usb_get_device_descriptor() and
+  usb_get_descriptor(): where -EMSGSIZE ("ret = -EMSGSIZE;") and -ENODATA ("result = -ENODATA;") come from
+sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/driver-api/usb/error-codes.rst - USB error codes:
+  "indicate hardware problems such as bad devices (including firmware)"
+sources: https://man7.org/linux/man-pages/man3/errno.3.html - errno(3): the error numbers
+
+id: usb-not-accepting-address-other
+match: ^usb ([0-9]+-[0-9.]+): device not accepting address [0-9]+, error -(62|22|32|84)$
+parts: port=1, errno=2
+source: kernel
+level: worth-a-look
+sample: usb 1-2: device not accepting address 5, error -62
+sample: usb 3-1.4: device not accepting address 9, error -22
+sample: usb 1-6: device not accepting address 4, error -32
+sample: usb 1-6: device not accepting address 4, error -84
+checked: yes
+plain: A USB device did not take the address the PC gave it, so it could not be started (USB port {port}).
+matters: Worth a look if a device is missing or does not work; if every device works, it was a passing hiccup at
+  start-up or when a device was plugged in.
+detail: Every USB device gets a number (an "address") from the PC before it can be used. This line means the
+  device did not confirm its new address. Error -{errno}: -62 is ETIME (the USB controller gave up waiting for the
+  device; common on USB 3 controllers), -22 is EINVAL (the controller refused the step), -32 is EPIPE (the device
+  refused) and -84 is EILSEQ (a garbled reply). Like other start-up errors, these usually point to the device, the
+  cable, the port or power.
+do: Unplug the device, wait a few seconds and plug it in again.
+do: Use another USB port, ideally one on the back of the PC, and another cable.
+do: Take the device off any hub or front-panel port; use a powered hub for devices that need more power.
+do: If it happens with every device on one port, avoid that port: it may be faulty.
+device: usb-port {port}
+word: address = the number the PC gives each USB device when it starts it.
+word: ETIME (-62) = the USB controller waited for the device and gave up.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/hub.c - hub_port_init(): prints
+  "device not accepting address %d, error %d"
+sources: https://docs.kernel.org/driver-api/usb/error-codes.html - USB error codes: -ETIME, -EPIPE, -EILSEQ
+sources: https://man7.org/linux/man-pages/man3/errno.3.html - errno(3): the error numbers
+
+id: usb-unable-to-enumerate
+match: ^usb (usb[0-9]+|[0-9]+-[0-9.]+)-port([0-9]+): unable to enumerate USB device$
+parts: hub=1, port=2
+source: kernel
+level: worth-a-look
+sample: usb usb1-port3: unable to enumerate USB device
+sample: usb 1-2-port4: unable to enumerate USB device
+checked: yes
+plain: Linux gave up starting a USB device on port {port} of hub {hub}, after several tries.
+matters: Worth a look if a device you plugged in does not work. If nothing is plugged into that port, a loose or
+  damaged port (or a front-panel cable inside the case) can make the PC think something was plugged in.
+detail: This is the last line after a device failed to start: the lines before it (device descriptor read,
+  device not accepting address) say which step failed. The kernel tries several times, with a power cycle of the
+  port half-way, and then gives up and turns the port off until something is plugged in again. "usb1-port3" is
+  port 3 of the PC's own hub on bus 1; "1-2-port4" is port 4 of a hub that is itself plugged into bus 1, port 2.
+do: Unplug the device, wait a few seconds and plug it in again.
+do: Try another port (one on the back of the PC) and another cable.
+do: If nothing is plugged in there, check that port for bent pins or dirt with the PC switched off, or leave
+  it unused.
+do: Try the device on another PC: if it fails there too, the device itself may be faulty.
+word: enumerate = the steps that start a USB device: give it an address and read what it is.
+word: hub = the part that has the ports; the PC's own USB ports are on "root hubs".
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/hub.c - hub_port_connect(): prints
+  "unable to enumerate USB device"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/port.c - usb_hub_create_port_device(): names the
+  port "%s-port%d"
+
+id: usb-cannot-enable-cable
+match: ^usb (usb[0-9]+|[0-9]+-[0-9.]+)-port([0-9]+): Cannot enable\. Maybe the USB cable is bad\?$
+parts: hub=1, port=2
+source: kernel
+level: worth-a-look
+sample: usb usb2-port1: Cannot enable. Maybe the USB cable is bad?
+sample: usb 3-1-port2: Cannot enable. Maybe the USB cable is bad?
+checked: yes
+plain: The PC could not switch on the connection to the device on port {port} of hub {hub}.
+matters: Worth a look if a device on that port does not work. The kernel's own guess is the cable, and that is
+  often right, but the device, the port or power can cause it too.
+detail: Before a device is started, its port is reset so the two sides can agree on a speed. The kernel retried
+  that reset several times (for USB 3 also a deeper "warm" reset) and the port never came up. The device then
+  usually fails to start ("unable to enumerate USB device").
+do: Try another cable first, short and good quality, then another port.
+do: Take the device off any hub or front-panel port.
+do: If it happens on one port with every device, that port may be faulty; use another one.
+word: port reset = the first step when a device is plugged in: the port and device agree on a speed.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/hub.c - hub_port_reset(): prints
+  "Cannot enable. Maybe the USB cable is bad?"
+
+id: usb-attempt-power-cycle
+match: ^usb (usb[0-9]+|[0-9]+-[0-9.]+)-port([0-9]+): attempt power cycle$
+parts: hub=1, port=2
+source: kernel
+level: worth-a-look
+sample: usb usb1-port4: attempt power cycle
+sample: usb 1-2-port1: attempt power cycle
+checked: yes
+plain: A device on port {port} of hub {hub} failed to start, so the PC switched the port's power off and on to try again.
+matters: Harmless if the device works after it. Worth a look if it keeps coming back, or the device stays missing.
+detail: This is an information line, but it is only printed after start-up attempts have already failed (look
+  for "device descriptor read" or "device not accepting address" just before it). Half-way through its tries the
+  kernel cuts the port's power for a moment, which often wakes a stuck device.
+do: If the device works, nothing to do.
+do: If it does not, unplug it and plug it into another port, ideally on the back of the PC, with another cable.
+do: For devices that draw a lot of power, use a hub with its own power supply.
+word: power cycle = switching the power off and on again.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/hub.c - hub_port_connect(): prints
+  "attempt power cycle"
+
+id: usb-disabled-by-hub-emi
+match: ^usb (usb[0-9]+|[0-9]+-[0-9.]+)-port([0-9]+): disabled by hub \(EMI\?\), re-enabling\.\.\.$
+parts: hub=1, port=2
+source: kernel
+level: worth-a-look
+sample: usb usb1-port5: disabled by hub (EMI?), re-enabling...
+sample: usb 1-1-port3: disabled by hub (EMI?), re-enabling...
+checked: yes
+plain: Port {port} of hub {hub} switched itself off while a device was working on it; the PC switched it on again.
+matters: Harmless if it happened once. Worth a look if it repeats or the device stops working: the device is
+  dropping its connection.
+detail: The hub turned the port off without being asked. The kernel's note in the source says electrical
+  interference ("EMI") sometimes makes badly shielded devices drop like this, so the kernel turns the port on
+  again and restarts the device. A loose plug, a poor cable, or a device that resets itself can do the same.
+do: If it happened once and everything works, you can leave it.
+do: Try another cable (a shielded one) and another port.
+do: Keep the cable away from power supplies, motors and other cables that carry a lot of current.
+do: Take the device off any front-panel port or unpowered hub.
+word: EMI = electromagnetic interference: electrical noise from nearby wires or devices.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/hub.c - port_event(): prints
+  "disabled by hub (EMI?), re-enabling..."
+
+id: usb-hub-port-over-current
+match: ^usb ([0-9]+-[0-9.]+)-port([0-9]+): over-current condition$
+parts: hub=1, port=2
+source: kernel
+level: fix-soon
+sample: usb 1-2-port3: over-current condition
+sample: usb 3-1.4-port2: over-current condition
+checked: yes
+plain: A port on a USB hub was switched off because something on it drew more current than it allows (port {port}
+  of the hub at {hub}).
+matters: Fix soon: the hub protects itself by cutting the power. A device on that port, its cable, or a fault in
+  the hub draws too much.
+detail: Each port can give a limited current. When the hub's protection sees more, it reports an "over-current
+  condition" and the port is turned off. "1-2-port3" is port 3 of a hub (or a monitor or dock with ports) that is
+  itself plugged into bus 1, port 2. The line can repeat while the cause is still there.
+do: Unplug what is on that port of the hub and try it on another port. If the message follows the device, the
+  device or its cable is at fault.
+do: Use a hub with its own power supply, or plug its power supply in if it has one.
+do: If the hub reports this with nothing plugged in, the hub itself may be faulty; stop using it.
+device: usb-port {hub}.{port}
+word: over-current = more current than the port is made for; the port switches off to protect itself.
+word: hub = a box (or a monitor or dock) that gives more USB ports.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/hub.c - port_event(): prints
+  "over-current condition"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/port.c - usb_hub_create_port_device(): names the
+  port "%s-port%d"
+
+id: usb-hub-over-current
+match: ^hub ([0-9]+-[0-9.]+):[0-9]+\.[0-9]+: over-current condition$
+parts: hub=1
+source: kernel
+level: fix-soon
+sample: hub 1-0:1.0: over-current condition
+sample: hub 3-1:1.0: over-current condition
+checked: yes
+plain: A whole USB hub reported that it draws more current than allowed (hub {hub}).
+matters: Fix soon: the hub (or the group of ports it feeds) is overloaded or has a short circuit, and its ports
+  may be switched off.
+detail: Some hubs watch the current for all their ports together. This line comes from the hub as a whole, not
+  from one port. "1-0" is the PC's own hub on bus 1 (its root hub); "3-1" is a hub plugged into bus 3, port 1.
+  The ":1.0" at the end names the hub's interface and can be ignored.
+do: Unplug devices from that hub one at a time to find the one that causes it.
+do: Use a hub with its own power supply for devices that draw a lot of power.
+do: If it is the PC's own hub and nothing is plugged in, look at the ports (front panel too) for bent pins or
+  debris with the PC switched off.
+word: over-current = more current than the hub is made for.
+word: root hub = the PC's own USB ports on one controller; written as bus number then 0, like 1-0.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/hub.c - hub_event(): prints
+  "over-current condition"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/message.c - usb_set_configuration(): names the
+  interface "%d-%s:%d.%d"
+
+id: usb-hub-failed-enable-device
+match: ^usb ([0-9]+-[0-9.]+): hub failed to enable device, error (-?[0-9]+)$
+parts: port=1, errno=2
+source: kernel
+level: worth-a-look
+sample: usb 1-2: hub failed to enable device, error -71
+checked: yes
+plain: The USB controller could not prepare a newly plugged-in device (USB port {port}, error {errno}).
+matters: Worth a look if a device does not show up; the PC usually tries again, and if the device then works this
+  was a passing hiccup.
+detail: Before the PC reads what a device is, the USB controller sets up its own record for it. That failed. With
+  USB 3 controllers (xHCI) the line before it is often "Device not responding to setup context.". Error -71 is
+  EPROTO (garbled reply), -62 is ETIME (no answer in time). Causes are the same as other start-up errors: the
+  device, the cable, the port or power.
+do: Unplug the device, wait a few seconds and plug it in again.
+do: Try another port, ideally on the back of the PC, and another cable.
+do: Take it off any hub or front-panel port.
+device: usb-port {port}
+word: USB controller = the chip in the PC that runs the USB ports.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/hub.c - hub_port_init(): prints
+  "hub failed to enable device, error %d"
+
+id: usb-not-responding-setup
+match: ^usb ([0-9]+-[0-9.]+): Device not responding to setup (address|context)\.$
+parts: port=1, step=2
+source: kernel
+level: worth-a-look
+sample: usb 1-2: Device not responding to setup address.
+sample: usb 3-1.4: Device not responding to setup context.
+checked: yes
+plain: A USB device did not answer the USB 3 controller while it was being started (USB port {port}).
+matters: Worth a look if the device does not work. If every device works, it was a passing hiccup and the next
+  try worked.
+detail: USB 3 controllers (xHCI) start a device in steps; "setup {step}" is the step that got no answer (the
+  controller saw a transaction error). The kernel clears the controller's record for the device and the hub code
+  tries again. If it keeps failing you also see "device not accepting address" or "unable to enumerate USB device".
+do: Unplug the device, wait a few seconds and plug it in again.
+do: Try another port and another cable.
+do: Take the device off any hub or front-panel port; use a powered hub for devices that need more power.
+device: usb-port {port}
+word: xHCI = the standard design of USB 3 controllers; it also runs the USB 2 ports on most PCs.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/host/xhci.c - xhci_setup_device(): prints
+  "Device not responding to setup %s."
+
+id: usb-reset-device
+match: ^usb ([0-9]+-[0-9.]+): reset (low-speed|full-speed|high-speed|SuperSpeed( Plus)?( Gen [12]x[12])?) USB device number [0-9]+ using [a-z0-9_-]+$
+parts: port=1, speed=2
+source: kernel
+level: harmless
+sample: usb 1-2: reset high-speed USB device number 3 using xhci_hcd
+sample: usb 1-4: reset full-speed USB device number 5 using xhci_hcd
+sample: usb 1-4: reset low-speed USB device number 6 using xhci_hcd
+sample: usb 2-1: reset SuperSpeed USB device number 2 using xhci_hcd
+sample: usb 2-3: reset SuperSpeed Plus Gen 2x1 USB device number 4 using xhci_hcd
+checked: yes
+plain: The PC restarted the connection to a USB device ({speed}, USB port {port}).
+matters: Harmless by itself: it is an information line that healthy PCs print after sleep or when a driver or
+  program resets a device, so SRS hides it with the harmless lines. If it repeats many times for the same port, or a
+  device freezes, the device keeps stopping and its driver keeps restarting it: then look at the lines around it.
+detail: This is an information line. A reset happens for good reasons (waking from sleep, a driver starting the
+  device, a program asking for it) and as error recovery: drivers for USB drives, for example, reset the device
+  when a command gets no answer. Repeated resets of a drive or a device that freezes point to a problem with
+  the device, cable, port or power. Look at the lines just before the resets for the reason.
+do: If it shows only once or twice, nothing to do.
+do: If it repeats, try another port (on the back of the PC) and another cable.
+do: For USB drives, use a port on the back of the PC or a powered hub, and back up the drive if it keeps resetting.
+do: Look in SRS's USB item for the device on port {port} to see what it is.
+device: usb-port {port} usb-tree
+word: reset = the PC restarts the connection to the device without unplugging it.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/hub.c - hub_port_init(): prints
+  "%s %s USB device number %d using %s" and "%s SuperSpeed%s%s USB device number %d using %s"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/common/common.c - usb_speed_string(): the speed
+  words "high-speed" and "full-speed"
+
+id: usb-config-read-failed
+match: ^usb ([0-9]+-[0-9.]+): unable to read config index [0-9]+ descriptor/(start: -?[0-9]+|all)$
+parts: port=1
+source: kernel
+level: worth-a-look
+sample: usb 1-2: unable to read config index 0 descriptor/start: -71
+sample: usb 1-2: unable to read config index 0 descriptor/all
+checked: yes
+plain: A USB device was found but did not send the description of how it works (USB port {port}).
+matters: Worth a look if the device does not work. It got further than an address, so the device answers, but its
+  replies fail.
+detail: After a device has an address, the PC reads its "configuration": which functions it has (sound, storage,
+  keyboard...). "descriptor/start" is the first short read and the number is the error (-71 garbled reply, -110
+  no answer in time, -32 refused); "descriptor/all" is the full read. Usually "can't read configurations" follows.
+  Causes are the device, its firmware, the cable, the port or power.
+do: Unplug the device, wait a few seconds and plug it in again.
+do: Try another port and another cable; avoid hubs and front-panel ports.
+do: Try the device on another PC: if it fails there too, the device may be faulty.
+device: usb-port {port}
+word: configuration = the record that says which functions a USB device has and how to use them.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/config.c - usb_get_configuration(): prints
+  "unable to read config index %d " and "descriptor/%s: %d"
+
+id: usb-config-interface-numbers
+match: ^usb ([0-9]+-[0-9.]+): config [0-9]+ has (an invalid interface number: [0-9]+ but max is [0-9]+|[0-9]+ interfaces?, different from the descriptor's value: [0-9]+|no interface number [0-9]+)$
+parts: port=1
+source: kernel
+level: harmless
+sample: usb 1-2: config 1 has an invalid interface number: 2 but max is 1
+sample: usb 1-2: config 1 has 2 interfaces, different from the descriptor's value: 3
+sample: usb 1-2: config 1 has 1 interface, different from the descriptor's value: 2
+sample: usb 1-2: config 1 has no interface number 1
+checked: yes
+plain: A USB device's self-description counts its functions wrongly; Linux noticed and corrected it (USB port {port}).
+matters: Harmless: this is sloppy device firmware, common on cheap devices, and the kernel works around it. Only if
+  the device also does not work is it worth looking further.
+detail: A USB device describes its functions as numbered "interfaces". These notices say the numbers or the count
+  in that description do not add up. The kernel uses what it actually found and carries on.
+do: Nothing, if the device works.
+do: If the device does not work, check for a firmware update from its maker.
+device: usb-port {port}
+word: interface = one function of a USB device, for example the microphone part of a headset.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/config.c - usb_parse_configuration(): prints
+  "interface number: %d but max is %d" and "the descriptor's value: %d"
+
+id: usb-not-enough-bandwidth
+match: ^usb ([0-9]+-[0-9.]+): Not enough (bandwidth|host controller resources) for new device state\.$
+parts: port=1, what=2
+source: kernel
+level: worth-a-look
+sample: usb 1-2: Not enough bandwidth for new device state.
+sample: usb 1-2: Not enough host controller resources for new device state.
+checked: yes
+plain: The USB controller had no room left for a device's data (not enough {what}; USB port {port}).
+matters: Worth a look if a device (often a webcam, audio interface or capture device) does not start or stops
+  working; others on the same controller keep working.
+detail: A USB 3 controller (xHCI) must reserve time and internal slots for every data channel. Webcams and audio
+  devices reserve a lot. When the controller has no {what} left, it refuses the new setting and the device (or
+  one of its functions) cannot start. All ports on one controller share this, including ports on hubs.
+do: Unplug devices you do not need from the same group of ports, then plug the device in again.
+do: Plug the device into a port on another USB controller (often the other side of the PC, or a port on a
+  different USB generation); SRS's USB item shows which bus each port is on.
+do: Lower the webcam's resolution or frame rate in the program that uses it.
+device: usb-port {port} usb-tree
+word: bandwidth = how much data the controller can move in a given time, shared by all its devices.
+word: xHCI = the standard design of USB 3 controllers.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/host/xhci.c - xhci_configure_endpoint_result():
+  prints "Not enough bandwidth for new device state." and "Not enough host controller resources for new device state."
+
+id: usb-xhci-host-dead
+match: ^xhci_hcd ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): xHCI host controller not responding, assume dead$
+parts: pci=1
+source: kernel
+level: fix-soon
+sample: xhci_hcd 0000:0e:00.3: xHCI host controller not responding, assume dead
+checked: yes
+plain: A whole USB controller stopped answering, and Linux gave it up (PCI device {pci}).
+matters: Fix soon: every device on that controller (keyboard, mouse, drives...) is gone until the PC restarts or
+  the controller is reset. A USB drive that was writing at that moment can lose the data being written.
+detail: The kernel found that the controller no longer answers (its registers read as all ones, or a command timed
+  out), marked it dead, ended all its transfers and disconnected its devices. "HC died; cleaning up" follows.
+  Causes include power-saving problems, controller firmware, a device that crashes the controller, or a fault on
+  the board or add-in card.
+do: Restart the PC to get the ports back; check USB drives that were in use.
+do: Note what you were doing (sleep, plugging something in, a busy drive): that is the best hint.
+do: Update the BIOS/UEFI and, for an add-in USB card, its firmware.
+do: If one device always triggers it, plug that device into another controller or a powered hub.
+device: pci {pci} pci-bus
+word: USB controller = the chip that runs a group of USB ports; a PC usually has several.
+word: xHCI = the standard design of USB 3 controllers.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/host/xhci-ring.c - xhci_hc_died(): prints
+  "xHCI host controller not responding, assume dead"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/host/xhci-pci.c - the driver's name: "xhci_hcd"
+
+id: usb-hc-died
+match: ^([a-z_-]+) ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): HC died; cleaning up$
+parts: driver=1, pci=2
+source: kernel
+level: fix-soon
+sample: xhci_hcd 0000:0e:00.3: HC died; cleaning up
+sample: ehci-pci 0000:00:1d.0: HC died; cleaning up
+checked: yes
+plain: A USB controller has stopped working and Linux is disconnecting its devices (PCI device {pci}).
+matters: Fix soon: every USB device on that controller is gone until the PC restarts. A drive that was writing can
+  lose the data being written.
+detail: The USB core prints this when a controller driver ({driver}) reports that its hardware has died. The
+  lines just before it say why (for xHCI: "xHCI host controller not responding, assume dead").
+do: Restart the PC to get the ports back; check USB drives that were in use.
+do: Look at the lines just before it for the cause.
+do: Update the BIOS/UEFI and, for an add-in USB card, its firmware.
+device: pci {pci} pci-bus
+word: HC = host controller, the chip that runs a group of USB ports.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/hcd.c - usb_hc_died(): prints
+  "HC died; cleaning up"
+
+id: usb-xhci-host-error
+match: ^xhci_hcd ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): WARNING: Host (System|Controller) Error$
+parts: pci=1, kind=2
+source: kernel
+level: fix-soon
+sample: xhci_hcd 0000:0e:00.3: WARNING: Host System Error
+sample: xhci_hcd 0000:0e:00.3: WARNING: Host Controller Error
+checked: yes
+plain: A USB 3 controller reported a serious internal error (Host {kind} Error, PCI device {pci}).
+matters: Fix soon: the controller has hit an error it cannot recover from by itself; after a Host System Error the
+  kernel stops it, so its USB devices stop working.
+detail: The controller sets these flags itself. "Host System Error" usually means a problem talking to the rest
+  of the PC (for example a memory access the system refused, which can involve the IOMMU or power saving).
+  "Host Controller Error" is an internal fault of the controller.
+do: Restart the PC to get the ports back.
+do: Note what was happening (sleep, a device plugged in, heavy use).
+do: Update the BIOS/UEFI and, for an add-in USB card, its firmware.
+do: If it repeats, use ports on another controller for important devices.
+device: pci {pci} pci-bus
+word: IOMMU = the part of the PC that controls which memory a device may use.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/host/xhci-ring.c - xhci_irq(): prints
+  "WARNING: Host System Error" and "WARNING: Host Controller Error"
+
+id: usb-xhci-trb-not-in-td
+match: ^xhci_hcd ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): ERROR Transfer event TRB DMA ptr not part of current TD ep_index [0-9]+ comp_code [0-9]+$
+parts: pci=1
+source: kernel
+level: worth-a-look
+sample: xhci_hcd 0000:0e:00.3: ERROR Transfer event TRB DMA ptr not part of current TD ep_index 2 comp_code 13
+checked: yes
+plain: The USB 3 controller reported a finished transfer that Linux was not expecting (PCI device {pci}).
+matters: Worth a look if a USB device stops working or freezes around the same time; a single line with everything
+  working can be left.
+detail: The controller and the kernel keep a shared list of transfers. The controller reported a result for an
+  entry that does not belong to the transfer the kernel was waiting for, so the two have lost track of each
+  other. The kernel gives up on that event, and the device on that channel can stall until it is reset or
+  plugged in again. Controller firmware quirks and some devices are known to cause it.
+do: If a device stopped working, unplug it and plug it in again.
+do: Try that device on a port of another USB controller.
+do: Update the BIOS/UEFI (it often carries the USB controller's firmware) and the kernel.
+device: pci {pci} pci-bus
+word: TRB / TD = the controller's records for one piece of a transfer and for a whole transfer.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/host/xhci-ring.c - handle_tx_event(): prints
+  "ERROR Transfer event TRB DMA ptr not part of current TD ep_index %d comp_code %u"
+
+id: usb-usbfs-did-not-claim
+match: ^usb ([0-9]+-[0-9.]+): usbfs: process [0-9]+ \((.*)\) did not claim interface [0-9]+ before use$
+parts: port=1, program=2
+source: kernel
+level: harmless
+sample: usb 1-2: usbfs: process 1234 (lsusb) did not claim interface 0 before use
+checked: yes
+plain: A program ({program}) used a USB device directly without asking for it first; Linux handed it over anyway.
+matters: Harmless: a small mistake in the program, not a fault in the device. The kernel claims the interface for
+  the program and carries on.
+detail: Programs that talk to USB devices directly (through usbfs, often with libusb) should first "claim" the
+  part of the device they use. This one did not, so the kernel did it for the program and printed this warning.
+do: Nothing to do.
+do: If the program does not work with the device, check for an update of the program.
+device: usb-port {port}
+word: usbfs = the way programs talk to USB devices directly, without a kernel driver.
+word: claim = take a part of a USB device for one program, so no other program or driver uses it at the same time.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/devio.c - checkintf(): prints
+  "usbfs: process %d (%s) did not claim " and "interface %u before use"
+
+id: usb-hid-cant-add
+match: ^usbhid ([0-9]+-[0-9.]+):[0-9]+\.[0-9]+: can't add hid device: (-?[0-9]+)$
+parts: port=1, errno=2
+source: kernel
+level: worth-a-look
+sample: usbhid 1-2:1.0: can't add hid device: -71
+checked: yes
+plain: A keyboard, mouse, game controller or similar USB device could not be set up (USB port {port}, error {errno}).
+matters: Worth a look if one of your input devices (or a device with buttons, like a headset or UPS) does not work.
+  Devices with several parts often have one part that fails like this while the rest works.
+detail: The USB HID driver reads a description of the device's keys, buttons and controls. That failed. -71
+  (EPROTO) and -110 (ETIMEDOUT) usually point to the device, cable, port or power; -32 (EPIPE) means the device
+  refused the request.
+do: If all your input devices work, you can leave it.
+do: Unplug the device and plug it in again; try another port and another cable.
+do: Take it off any hub or front-panel port.
+do: Check for a firmware update for the device.
+device: usb-port {port}
+word: HID = human interface device: keyboards, mice, game controllers and other devices with buttons.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/hid/usbhid/hid-core.c - usbhid_probe(): prints
+  "can't add hid device: %d"
+
+id: usb-uas-abort
+match: ^[a-z]+ [0-9]+:[0-9]+:[0-9]+:[0-9]+: (\[[a-z]+\] )?tag#[0-9]+ uas_eh_abort_handler 0 uas-tag [0-9]+ inflight:
+source: kernel
+level: worth-a-look
+sample: sd 2:0:0:0: [sdb] tag#13 uas_eh_abort_handler 0 uas-tag 2 inflight: CMD IN
+sample: sd 2:0:0:0: tag#4 uas_eh_abort_handler 0 uas-tag 1 inflight: CMD
+checked: yes
+plain: A USB drive did not finish a command in time, so Linux cancelled it.
+matters: Worth a look: a one-off can happen when a drive wakes up, but repeated aborts mean the drive, its USB
+  adapter, the cable or power is not keeping up, and copies can stall or fail.
+detail: Fast USB drives and adapters use UAS ("USB Attached SCSI"). When a command takes too long, the disk layer
+  asks the UAS driver to abort it; this line lists the command and what was still in flight ("CMD", "IN", "OUT").
+  A device reset ("reset SuperSpeed USB device") often follows. Some USB-to-SATA/NVMe adapters are known to have
+  problems with UAS; the kernel has a list of quirks for them.
+do: Check that your files on the drive are fine and back up what matters.
+do: Plug the drive into a port on the back of the PC, with a short cable; use the drive's own power supply if it
+  has one.
+do: Read the drive's health with smartctl -a /dev/sdX, where sdX is the name in brackets on the line, like sdb
+  (some USB adapters need -d sat).
+do: If it keeps happening with one adapter, ask about a UAS quirk for it (it changes how the drive is driven, so
+  ask before you change boot options).
+word: UAS = USB Attached SCSI, the faster way of talking to USB drives.
+word: abort = cancel a command that did not finish in time.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/storage/uas.c - uas_log_cmd_state(), called from
+  uas_eh_abort_handler(): prints "%s %d uas-tag %d inflight:"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/scsi/scsi_logging.c - sdev_format_header(): the "[%s] "
+  disk name and "tag#%d " in front

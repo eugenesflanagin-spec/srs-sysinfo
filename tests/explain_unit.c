@@ -142,7 +142,8 @@ static void builtin_cases(const ex_set *b)
     ex_clean("Nov 28 10:00:00 MYPC systemd[1]: example-backup.service: Failed with result 'exit-code'.", msg, sizeof msg, &org);
     CHECK(org == EX_FROM_JOURNAL && ex_match(b, msg, org, parts) == idx(b, "systemd-unit-failed") && !strcmp(parts[0], "example-backup.service"),
           "a service's line from syslog: '%s' origin %d", msg, org);
-    CHECK(ex_match(b, "usb 1-2: device descriptor read/64, error -110", EX_FROM_KERNEL, NULL) == -1, "another error number is not the -71 entry");
+    CHECK(ex_match(b, "usb 1-2: device descriptor read/64, error -110", EX_FROM_KERNEL, NULL) == idx(b, "usb-descriptor-read-other-error") && idx(b, "usb-descriptor-read-other-error") != k,
+          "another error number is not the -71 entry but the entry for the other error numbers");
     CHECK(ex_match(b, "usb 1-2: device descriptor read/64, error -71", EX_FROM_JOURNAL, NULL) == -1, "a kernel entry does not explain a service's line");
     ex_clean("6,1,2,-;   ", msg, sizeof msg, NULL);
     CHECK(msg[0] == 0, "an empty kmsg record is empty");
