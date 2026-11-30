@@ -300,7 +300,7 @@ jobs:
       - name: Install flatpak and flatpak-builder
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -q --no-install-recommends flatpak flatpak-builder appstream-compose
+          sudo apt-get install -y -q --no-install-recommends flatpak flatpak-builder appstream-compose elfutils  # elfutils: eu-strip, which flatpak-builder needs (only recommended)
           # flatpak-builder's sandbox (bubblewrap) needs unprivileged user namespaces, which Ubuntu 24.04
           # restricts by default; this is a throw-away machine
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
