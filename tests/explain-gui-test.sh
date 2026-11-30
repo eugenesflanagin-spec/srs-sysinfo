@@ -135,6 +135,18 @@ grep -q '^row=Worth a look|1|-|-|pasted|usb 1-2: device descriptor read/64, erro
 sect "$D" explanation | grep -q 'EPROTO' && sect "$D" explanation | sed -n 2p | grep -qx 'Explained: Worth a look' && ok "the first pasted line explained (EPROTO)" || bad "pasted explanation"
 grep -q 'clear_button=1' "$D" && ok "Clear pasted lines can be pressed" || bad "clear button"
 
+echo "== the page reads nothing until it is shown (the Operating system page open on General Info, under strace)"
+if command -v strace >/dev/null; then
+    env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_EXPLAIN_KMSG="$K" SRS_TEST_EXPLAIN_JOURNAL="$J" SRS_TEST_TAB_DUMP="$TMP/dump-other" \
+        timeout 120 nice -n 19 strace -f -qq -o "$TMP/strace-other" -e trace=%file "$GUI" --gui-new --gui-open=windows >"$TMP/gui-other.out" 2>&1
+    grep -q '^item=windows' "$TMP/dump-other" 2>/dev/null && ok "the window opened on General Info (its tab dump)" || bad "no General Info dump: $(tail -3 "$TMP/gui-other.out")"
+    ! grep -qF -- "$K" "$TMP/strace-other" && ! grep -qF -- "$J" "$TMP/strace-other" && ok "  ... the made-up logs were never opened" || bad "  ... the logs were read with the page not shown"
+    # the positive control: the same window opened on Problems and errors does open them
+    env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_EXPLAIN_KMSG="$K" SRS_TEST_EXPLAIN_JOURNAL="$J" SRS_TEST_EXPLAIN_GUI_DUMP="$TMP/dump-pc" \
+        timeout 120 nice -n 19 strace -f -qq -o "$TMP/strace-pc" -e trace=%file "$GUI" --gui-new --gui-open=problems >"$TMP/gui-pc.out" 2>&1
+    grep -qF -- "$K" "$TMP/strace-pc" && grep -qF -- "$J" "$TMP/strace-pc" && ok "  ... positive control: opened on Problems and errors, they are read" || bad "  ... positive control: not read on the page itself"
+else ok "skip strace (not installed)"; fi
+
 echo "== screenshots (made-up data), OCR"
 for f in problems-page problems-explain-line; do [ -s "$SHOTS/$f.png" ] && ok "$f.png drawn" || bad "$f.png missing"; done
 if command -v tesseract >/dev/null; then

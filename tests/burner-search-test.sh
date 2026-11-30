@@ -148,13 +148,14 @@ nice -n 19 "$SRS" burner search undervolt --plan >"$TMP/p.out" 2>&1
 grep -q "values (12): 0, -10, -20, -30, -40, -50, -60, -70, -80, -90, -100, -110 mV" "$TMP/p.out" && grep -q "deepest value SRS's GPU service writes: -110 mV; suggestions never past -110 mV" "$TMP/p.out" && ok "defaults: 0 to -110 mV in 10 mV steps (the service's floor, never past the suggested floor)" || { bad "default plan"; cat "$TMP/p.out"; }
 
 echo "== 3.1: the temperature limit up to the card's own critical temperature minus 5 C (made-up hwmon crit files)"
-temps() {   # temps [CRIT]   made-up edge / junction / mem sensors; with CRIT=1 their critical temperatures 100 / 112 / 106 C
+temps() {   # temps [CRIT [JUNCTION MEM]]   made-up edge / junction / mem sensors; with CRIT=1 critical 100 / 112 / 106 C (or as given)
     printf 'edge\n' >"$H0/temp1_label"; printf '50000\n' >"$H0/temp1_input"
     printf 'junction\n' >"$H0/temp2_label"; printf '60000\n' >"$H0/temp2_input"
     printf 'mem\n' >"$H0/temp3_label"; printf '55000\n' >"$H0/temp3_input"
-    if [ "${1:-}" = 1 ]; then printf '100000\n' >"$H0/temp1_crit"; printf '112000\n' >"$H0/temp2_crit"; printf '106000\n' >"$H0/temp3_crit"; fi
+    if [ "${1:-}" = 1 ]; then printf '100000\n' >"$H0/temp1_crit"; printf '%s000\n' "${2:-112}" >"$H0/temp2_crit"; printf '%s000\n' "${3:-106}" >"$H0/temp3_crit"; fi
 }
 tplan() { nice -n 19 "$SRS" burner search undervolt --plan --start -30 --to -80 "$@" >"$TMP/tl.out" 2>&1; TRC=$?; }
+vplan() { nice -n 19 "$SRS" burner search vram --plan "$@" >"$TMP/tl.out" 2>&1; TRC=$?; }
 fixture; temps 1
 tplan
 [ $TRC = 0 ] && grep -q "temperature limit: hotspot (junction) 95 C" "$TMP/tl.out" \
@@ -163,13 +164,25 @@ tplan
 tplan --limit 105
 [ $TRC = 2 ] && grep -q "needs --accept-high-limit" "$TMP/tl.out" && ok "--limit 105 without --accept-high-limit: refused (exit 2)" || { bad "105 without accept: rc $TRC"; cat "$TMP/tl.out"; }
 tplan --limit 105 --accept-high-limit
-[ $TRC = 0 ] && grep -q "temperature limit: hotspot (junction) 105 C" "$TMP/tl.out" \
-    && grep -q "memory temperature limit: 101 C - the memory's own critical temperature is 106 C, so its limit is 5 C below that, lower than the 105 C set for the hotspot (junction)" "$TMP/tl.out" \
-    && ok "--limit 105 --accept-high-limit: taken; the memory capped at 101 C and the plan says so" || { bad "105 accepted"; cat "$TMP/tl.out"; }
+[ $TRC = 0 ] && grep -q "temperature limit: hotspot (junction) 105 C" "$TMP/tl.out" && ! grep -q "memory temperature limit" "$TMP/tl.out" \
+    && ok "--limit 105 --accept-high-limit: taken; no memory line (GPU Burnin watches the memory only in the VRAM search)" || { bad "105 accepted"; cat "$TMP/tl.out"; }
+vplan --limit 105 --accept-high-limit
+[ $TRC = 0 ] && grep -q "memory temperature limit: 101 C - the memory's own critical temperature is 106 C, so its limit is 5 C below that, lower than the 105 C set for the hotspot (junction)" "$TMP/tl.out" \
+    && ok "the VRAM search at 105 C: the memory capped at 101 C and the plan says so" || { bad "vram 105"; cat "$TMP/tl.out"; }
 tplan --limit 108 --accept-high-limit
 [ $TRC = 2 ] && grep -q "too high for this card: its own critical temperature is 112 C, so SRS allows at most 107 C" "$TMP/tl.out" && ok "--limit 108: refused, past the critical point minus 5 C" || { bad "108: rc $TRC"; cat "$TMP/tl.out"; }
 tplan --limit 111 --accept-high-limit
 [ $TRC = 2 ] && ok "--limit 111: refused (GPU Burnin's own highest is 110)" || bad "111: rc $TRC"
+fixture; temps 1 103 103
+tplan
+grep -q "the card's own critical temperature: hotspot (junction) 103 C, less than 5 C above 100 C, so the limit stays at most 100 C" "$TMP/tl.out" \
+    && ok "a critical 103 C: at most 100 C, said so" || { bad "crit 103"; cat "$TMP/tl.out"; }
+tplan --limit 101 --accept-high-limit
+[ $TRC = 2 ] && grep -q "SRS allows at most 100 C" "$TMP/tl.out" && ok "  ... and 101 C is refused" || { bad "crit 103, 101: rc $TRC"; cat "$TMP/tl.out"; }
+fixture; temps 1 112 103
+vplan --limit 105 --accept-high-limit
+[ $TRC = 0 ] && grep -q "memory temperature limit: 100 C - the memory's own critical temperature is 103 C, less than 5 C above 100 C, so its limit stays at 100 C" "$TMP/tl.out" \
+    && ok "a memory critical at 103 C: its limit stays at 100 C, said so" || { bad "mem crit 103"; cat "$TMP/tl.out"; }
 fixture; temps
 tplan --limit 101 --accept-high-limit
 [ $TRC = 2 ] && grep -q "reports no critical temperature, so SRS allows at most 100 C" "$TMP/tl.out" && ok "no crit files: at most 100 C" || { bad "no crit: rc $TRC"; cat "$TMP/tl.out"; }
@@ -178,10 +191,10 @@ tplan --limit 100
 printf '300000\n' >"$H0/temp2_crit"
 tplan --limit 101 --accept-high-limit
 [ $TRC = 2 ] && grep -q "no critical temperature" "$TMP/tl.out" && ok "an unbelievable crit (300 C) counts as none" || { bad "300 C crit: rc $TRC"; cat "$TMP/tl.out"; }
-echo "== 3.1: a search at 105 C gives the step test --limit 105 --accept-high-limit --mem-limit 101"
+echo "== 3.1: a search at 105 C gives the step test --limit 105 --accept-high-limit"
 fixture; temps 1; start
 search "" --limit 105 --accept-high-limit
-grep -q -- "--limit 105 --accept-high-limit --mem-limit 101 --pci 0000:03:00.0" "$TMP/step.log" && ok "  ... the step test's arguments" || bad "  ... step args: $(head -1 "$TMP/step.log")"
+grep -q -- "--limit 105 --accept-high-limit --pci 0000:03:00.0" "$TMP/step.log" && ok "  ... the step test's arguments (no --mem-limit outside the VRAM search)" || bad "  ... step args: $(head -1 "$TMP/step.log")"
 [ "$RC" = 0 ] && ok "  ... the search ran to its end" || { bad "  ... search rc $RC"; show; }
 "$SRS" gpu-burn --limit 95 --mem-limit 99 --yes >"$TMP/gb.out" 2>&1; r=$?
 [ $r = 2 ] && grep -q -- "--mem-limit must be 50 .. the --limit" "$TMP/gb.out" && ok "gpu-burn --mem-limit above --limit: usage error, nothing started" || { bad "gpu-burn mem-limit rc $r"; cat "$TMP/gb.out"; }

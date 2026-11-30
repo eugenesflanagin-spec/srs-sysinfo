@@ -116,8 +116,9 @@ int  gtune_search_limit_set(int c);
 #define GTR_HIGH_LIMIT_MAX 110
 #define GTR_CRIT_MARGIN 5
 int  gtr_limit_max(const gtune_gpu *g, int *crit, const char **sensor);   /* (gpu_tune_run.c) */
-/* the memory sensor's limit for a search at limit: the same rule against the memory's own critical temperature - above
-   100 C it is capped at the memory's critical temperature minus 5 (never below 100); otherwise the limit itself */
+/* the memory sensor's limit for a search at limit (the VRAM speed search: GPU Burnin watches the memory's own sensor only
+   with its VRAM load): the same rule against the memory's own critical temperature - above 100 C it is capped at the
+   memory's critical temperature minus 5 (never below 100); otherwise the limit itself */
 int  gtr_mem_limit(const gtune_gpu *g, int limit);
 
 typedef struct {

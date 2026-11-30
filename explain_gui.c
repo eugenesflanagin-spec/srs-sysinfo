@@ -2,6 +2,8 @@
 /* explain_gui.c - the "Problems and errors" page (SRS 3.1); see explain_gui.h. The same one-screen pattern as Quick tune:
  * what the PC says on the left, what it means and what to do on the right, one action per row.
  *
+ * The logs are read (in a worker thread) when the page is first shown, never when the tab is only built.
+ *
  * Tests (SRS_TESTING=1, made-up logs only - see explain.h): SRS_TEST_EXPLAIN_GUI_DUMP=FILE writes the page's state once
  * the logs are read (after SRS_TEST_EXPLAIN_SELECT=N picks row N, SRS_TEST_EXPLAIN_PASTE=TEXT is explained through the box,
  * SRS_TEST_EXPLAIN_PRESS=copy,device presses those buttons), SRS_TEST_EXPLAIN_SHOT=FILE.png saves a picture of the window,
@@ -32,6 +34,7 @@ typedef struct {
     char copytext[16384];         /* what Copy for a bug report put on the clipboard (tests read it) */
     void (*open_item)(const char *id);
     int tested;                   /* the test's steps ran once */
+    int started;                  /* the logs were read once (on the page's first showing) */
     char opened[64];
 } egui;
 
@@ -230,6 +233,16 @@ static void reread(egui *G)
     g_thread_unref(t);
 }
 static void on_filter(GtkWidget *w, gpointer d) { (void)w; reread(d); }
+/* the first read when the page is first shown (the tab may be built at the window's start without being looked at:
+   then nothing is read) */
+static void on_first_map(GtkWidget *w, gpointer d)
+{
+    egui *G = d;
+    (void)w;
+    if (G->started || G->dead) return;
+    G->started = 1;
+    reread(G);
+}
 
 /* ---------------------------------------------------------------- the actions (right, one per row) */
 static void on_device(GtkButton *b, gpointer d)
@@ -591,6 +604,7 @@ GtkWidget *explain_page_new(void (*open_item)(const char *id))
     g_signal_connect(G->reread, "clicked", G_CALLBACK(on_filter), G);
     g_signal_connect(v, "destroy", G_CALLBACK(on_destroy), G);
     show_expl(G, -1);
-    reread(G);
+    gtk_label_set_text(GTK_LABEL(G->status), "The logs are read when this page is shown.");
+    g_signal_connect(v, "map", G_CALLBACK(on_first_map), G);
     return v;
 }

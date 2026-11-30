@@ -47,8 +47,9 @@ Development version 3.0.99 until the release.
   (Options) and in Quick tune (Durations), one setting for all, remembered for you (SRSDEF.ini `Search Temperature
   Limit`); the default stays 95 °C for everyone. Range: 70 °C up to the card's own critical temperature of the watched
   sensor (hwmon `tempN_crit`: hotspot / junction, else edge) minus 5 °C, at most 110 °C; 100 °C at most when the card
-  reports none. Above 100 °C a warning and the value typed to confirm it. The memory sensor follows the same rule against
-  its own critical temperature (for example memory critical 106 °C -> 101 °C), and the plan says so.
+  reports none. Above 100 °C a warning and the value typed to confirm it. In the VRAM speed search, where GPU Burnin
+  also watches the memory's own sensor, the memory follows the same rule against its own critical temperature (for
+  example memory critical 106 °C -> 101 °C; never below 100 °C), and the plan says so.
   - Command line: `burner search ... --limit C` 50..100 as before, 101..(critical - 5) with `--accept-high-limit`;
     `--plan` shows the card's critical temperatures and both limits; refusals say why (exit 2). GPU Burnin gets
     `--mem-limit C` (the memory's own limit with `--load vram`).

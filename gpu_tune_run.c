@@ -2118,7 +2118,8 @@ int gtr_search(const gtr_opts *o)
                           "allows at most 100 C", o->limit_c);
             BAIL(why);
         }
-        x->mem_limit = gtr_mem_limit(g, o->limit_c);
+        /* (GPU Burnin watches the memory's own sensor only with its VRAM load: the VRAM speed search) */
+        x->mem_limit = x->ax == BS_AX_VRAM ? gtr_mem_limit(g, o->limit_c) : o->limit_c;
     }
     if (!gtune_can_write(x->st, x->idx, why, sizeof why)) BAIL(why);
     if (x->ax == BS_AX_VOLTAGE && (g->od != 1 || g->r_vo[0] == GTN_NONE || g->vo_mv == GTN_NONE)) BAIL("this card's driver shows no voltage offset SRS can change");
@@ -2298,12 +2299,19 @@ int gtr_search(const gtr_opts *o)
             int crit;
             const char *sn;
             int mx = gtr_limit_max(g, &crit, &sn);
-            if (crit > 0) printf("  the card's own critical temperature: %s %d C, so the limit can be set up to %d C (above 100 C with --accept-high-limit)\n",
-                                 sn, crit, mx);
-            if (g->mem_crit_c > 0 && x->mem_limit != o->limit_c)
-                printf("  memory temperature limit: %d C - the memory's own critical temperature is %d C, so its limit is %d C below that, lower "
-                       "than the %d C set for the %s\n", x->mem_limit, g->mem_crit_c, GTR_CRIT_MARGIN, o->limit_c, sn);
-            else if (g->mem_crit_c > 0 && o->limit_c > 100)
+            if (crit > 0 && mx > 100)
+                printf("  the card's own critical temperature: %s %d C, so the limit can be set up to %d C (above 100 C with --accept-high-limit)\n",
+                       sn, crit, mx);
+            else if (crit > 0)
+                printf("  the card's own critical temperature: %s %d C, less than %d C above 100 C, so the limit stays at most 100 C\n", sn, crit, GTR_CRIT_MARGIN);
+            if (x->ax == BS_AX_VRAM && g->mem_crit_c > 0 && x->mem_limit != o->limit_c) {
+                if (x->mem_limit == g->mem_crit_c - GTR_CRIT_MARGIN)
+                    printf("  memory temperature limit: %d C - the memory's own critical temperature is %d C, so its limit is %d C below that, lower "
+                           "than the %d C set for the %s\n", x->mem_limit, g->mem_crit_c, GTR_CRIT_MARGIN, o->limit_c, sn);
+                else
+                    printf("  memory temperature limit: %d C - the memory's own critical temperature is %d C, less than %d C above 100 C, so its "
+                           "limit stays at 100 C, lower than the %d C set for the %s\n", x->mem_limit, g->mem_crit_c, GTR_CRIT_MARGIN, o->limit_c, sn);
+            } else if (x->ax == BS_AX_VRAM && g->mem_crit_c > 0 && o->limit_c > 100)
                 printf("  memory temperature limit: %d C (the memory's own critical temperature: %d C)\n", x->mem_limit, g->mem_crit_c);
         }
         if (x->ax == BS_AX_CLOCK) printf("  the highest value SRS's GPU service writes: %+d MHz (its clock ceiling, or the driver's range)\n",

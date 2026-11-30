@@ -1445,12 +1445,11 @@ static void s_cpu_tweak(srs_out *o)
    - CORE_ENERGY_STAT / PKG_ENERGY_STAT: joules, in units of 1/2^ESU J where ESU = RAPL_PWR_UNIT bits 12:8, the counter
      being bits 31:0 (Linux drivers/powercap/intel_rapl_common.c, v6.12: ENERGY_UNIT_MASK 0x1F00, ENERGY_UNIT_OFFSET 8,
      ENERGY_STATUS_MASK 0xffffffff; intel_rapl_msr.c's rapl_msr_priv_amd reads MSR_AMD_RAPL_POWER_UNIT 0xc0010299 and
-     MSR_AMD_PKG_ENERGY_STATUS 0xc001029b with them; AMD's PPR for family 19h calls the field ESU, RAPL_PWR_UNIT[12:8]) -
-     a 32-bit counter, so it wraps;
+     MSR_AMD_PKG_ENERGY_STATUS 0xc001029b with them) - a 32-bit counter, so it wraps;
    - PSTATE_CURRENT_LIMIT (MSRC001_0061): PstateMaxVal bits 6:4 (as tools/power/cpupower/utils/helpers/amd.c, v6.12,
      reads it: (val >> 4) & 0x7) and CurPstateLimit bits 2:0; PSTATE_CONTROL (MSRC001_0062) PstateCmd bits 2:0;
-     PSTATE_STATUS (MSRC001_0063) CurPstate bits 2:0 - the bit positions of these three from AMD's PPR / BKDG (the
-     kernel does not decode them);
+     PSTATE_STATUS (MSRC001_0063) CurPstate bits 2:0 - these three bit positions are not decoded by the kernel and were NOT
+     checked against AMD's PPR here (to be checked);
    - CPPC_CAP1 / CPPC_REQUEST: the byte fields as arch/x86/include/asm/msr-index.h (v6.12) defines them and
      drivers/cpufreq/amd-pstate.c uses them: CAP1 lowest [7:0], lowest non-linear [15:8], nominal [23:16], highest
      [31:24]; REQ max [7:0], min [15:8], desired [23:16], energy-performance preference [31:24];

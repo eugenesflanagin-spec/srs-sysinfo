@@ -549,7 +549,7 @@ as **Sensor status** or **SMART drives**; there are 561 of them.
 | **Sensors** | Temperatures, fans, voltages, power | Sensor status, Hardware status, Cooling status (fans), Power status |
 | **Power & Cost** | How much power the PC uses, what it costs, history (estimates; see [6.11](#611-power--cost)) | Now, History, Sessions, Price, Setup, Alarms, Sources |
 | **USB & PCI devices** | Every device in or plugged into the PC | ALL Devices, PCI bus, USB bus, USB tree, HID bus, Thunderbolt, IR Blaster ([6.15](#615-ir-blaster)) |
-| **Operating system** | Linux itself | General Info (SIV's "Windows" panel; the classic **Linux** button), Drivers, Processes, Startup programs, Installed software, Environment, Users |
+| **Operating system** | Linux itself | General Info (SIV's "Windows" panel; the classic **Linux** button), Problems and errors (3.1, [6.17](#617-problems-and-errors-31)), Drivers, Processes, Startup programs, Installed software, Environment, Users |
 | **Benchmarks & Stress** | Measure or load the CPU, memory, drives, network and GPU | CPU Benchmarks, Cache & Memory, Storage, OS Latency, CPU Compute, Everyday Work, Network, GPU Benchmark, GPU Burnin, GPU Compute comparison, SRS Pi, Crypto, Prime Sieve, CPU IPI Delay, Memory Latency, Benchmark History (the last results) |
 | **Tools** | Look-ups, reports and SRS's own items; buttons for The Big Top ([6.13](#613-the-big-top-live-pc-and-gpu-activity)), Device ID Lookup, Find and more | About SRS, Help |
 
@@ -4144,7 +4144,7 @@ The line beside the box says the range and the card's critical point. **Above 10
 the card is near its own throttle and critical point, and SRS only stops at the value you set - and you type the value
 to confirm it (OK stays greyed until then; Cancel puts the box back). **The memory:** the VRAM speed search also watches
 the memory's own sensor; above 100 °C its limit follows the same rule against the memory's own critical temperature (for
-example a memory critical at 106 °C gives 101 °C), and the plan says so. **From a terminal:** `--limit C`, above 100 °C
+example a memory critical at 106 °C gives 101 °C; never below 100 °C), and the plan says so. **From a terminal:** `--limit C`, above 100 °C
 with `--accept-high-limit`; `--plan` shows the card's critical temperatures and both limits. **Example (made-up card):**
 hotspot critical 112 °C, memory critical 106 °C: the box goes up to 107 °C; at 105 °C the memory's limit is 101 °C.
 

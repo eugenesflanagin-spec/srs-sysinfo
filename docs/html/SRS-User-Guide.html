@@ -1061,8 +1061,9 @@ Blaster (<a href="#user-guide--615-ir-blaster">6.15</a>)</td>
 <td><strong>Operating system</strong></td>
 <td>Linux itself</td>
 <td>General Info (SIV's "Windows" panel; the classic
-<strong>Linux</strong> button), Drivers, Processes, Startup programs,
-Installed software, Environment, Users</td>
+<strong>Linux</strong> button), Problems and errors (3.1, <a
+href="#user-guide--617-problems-and-errors-31">6.17</a>), Drivers, Processes,
+Startup programs, Installed software, Environment, Users</td>
 </tr>
 <tr>
 <td><strong>Benchmarks &amp; Stress</strong></td>
@@ -7614,8 +7615,8 @@ value you set - and you type the value to confirm it (OK stays greyed
 until then; Cancel puts the box back). <strong>The memory:</strong> the
 VRAM speed search also watches the memory's own sensor; above 100 °C its
 limit follows the same rule against the memory's own critical
-temperature (for example a memory critical at 106 °C gives 101 °C), and
-the plan says so. <strong>From a terminal:</strong>
+temperature (for example a memory critical at 106 °C gives 101 °C; never
+below 100 °C), and the plan says so. <strong>From a terminal:</strong>
 <code>--limit C</code>, above 100 °C with
 <code>--accept-high-limit</code>; <code>--plan</code> shows the card's
 critical temperatures and both limits. <strong>Example (made-up
@@ -16792,8 +16793,9 @@ their flags and fields are decoded in <a href="#sections-processors--msr-setup">
 Setup</a>. Where the field positions come from: Linux's
 <code>msr-index.h</code> (CPPC), <code>intel_rapl_common.c</code> (the
 energy unit and the 32-bit counter), cpupower's <code>amd.c</code>
-(PstateMaxVal) and AMD's processor programming reference for the other
-P-state fields.</p>
+(PstateMaxVal); the other P-state fields (current P-state, P-state asked
+for, current limit: bits 2:0) follow AMD's register layout but have not
+yet been checked against AMD's processor programming reference.</p>
 <p>Under the tables, <strong>What the registers are</strong> explains
 each one in plain English (2.4), and a note points at <a
 href="#sections-processors--msr-setup">MSR Setup</a> for the decoded values.</p>
@@ -26429,12 +26431,12 @@ href="#glossary">Glossary</a></p>
 <p><strong>Where to find these items (SRS 2.0).</strong> In the main
 window they are on the <strong>Operating system</strong> page (Alt+-).
 Its first tab is <strong>General Info</strong> (SIV's "Windows" panel;
-the classic <strong>Linux</strong> button), then Drivers, Processes,
-Startup programs, Installed software, Environment and Users; <strong>All
-N items</strong> lists the rest. You can also type an item's name or id
-into the search box (Ctrl+F). The rest of this introduction describes
-the classic view (Menu -&gt; Classic View), with its Menu and panel
-buttons.</p>
+the classic <strong>Linux</strong> button), then <strong>Problems and
+errors</strong> (3.1), Drivers, Processes, Startup programs, Installed
+software, Environment and Users; <strong>All N items</strong> lists the
+rest. You can also type an item's name or id into the search box
+(Ctrl+F). The rest of this introduction describes the classic view (Menu
+-&gt; Classic View), with its Menu and panel buttons.</p>
 <p>This group holds the items that SIV64X (System Information Viewer, by
 Ray Hinchliffe, RH Software) files under "Windows": the operating system
 itself, its services, drivers, users, memory, time, fonts, languages and
@@ -44475,9 +44477,10 @@ setting</td>
 <td><code>--accept-high-limit</code></td>
 <td>(3.1) Allow a <code>--limit</code> above 100 °C: the card is near
 its own throttle and critical point there, and SRS only stops at the
-value you set. The memory sensor's limit is capped the same way at the
-memory's own critical temperature minus 5 °C, and <code>--plan</code>
-says so</td>
+value you set. In the VRAM search (GPU Burnin watches the memory's own
+sensor only with its VRAM load) the memory's limit is capped the same
+way at the memory's own critical temperature minus 5 °C (never below 100
+°C), and <code>--plan</code> says so</td>
 </tr>
 <tr>
 <td><code>--override-lact</code></td>

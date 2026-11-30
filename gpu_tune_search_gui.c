@@ -1012,7 +1012,8 @@ int gtune_search_limit_confirm(GtkWidget *page, int value)
              "never goes past the card's own critical temperature minus 5 C. The card's own protection stays on.", value);
     dpar(box, "At your own risk.", t, 1);
     dpar(box, "Where it applies.", "Every search (Undervolt, Overclock, Efficiency, VRAM speed) and Quick tune's Test... and Find best...; it is "
-         "remembered for you. The memory's own sensor gets the same rule against its own critical temperature.", 0);
+         "remembered for you. The VRAM speed search also watches the memory's own sensor: its limit follows the same rule against "
+         "the memory's own critical temperature.", 0);
     row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     snprintf(t, sizeof t, "Type %d to confirm:", value);
     gtk_box_pack_start(GTK_BOX(row), lbl(t, 0), FALSE, FALSE, 0);

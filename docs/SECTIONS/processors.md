@@ -874,7 +874,8 @@ separators (`n/a` stays `n/a`), and the registers people read as numbers get ext
 Registers made of bit fields (APIC_BASE, EFER, HWCR, PSTATE_DEF_n, CPPC_ENABLE, HW_PSTATE_STATUS) are shown in decimal
 for completeness; their flags and fields are decoded in [MSR Setup](#msr-setup). Where the field positions come from:
 Linux's `msr-index.h` (CPPC), `intel_rapl_common.c` (the energy unit and the 32-bit counter), cpupower's `amd.c`
-(PstateMaxVal) and AMD's processor programming reference for the other P-state fields.
+(PstateMaxVal); the other P-state fields (current P-state, P-state asked for, current limit: bits 2:0) follow AMD's
+register layout but have not yet been checked against AMD's processor programming reference.
 
 Under the tables, **What the registers are** explains each one in plain English (2.4), and a note
 points at [MSR Setup](#msr-setup) for the decoded values.
