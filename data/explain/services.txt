@@ -1,0 +1,613 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# data/explain/services.txt - SRS's explanations of systemd, journald, coredump, udev and security (AppArmor, SELinux,
+# audit) log lines ("Problems and errors", SRS 3.1). Format: explain.h.
+# Each entry's message text was checked against the source named in its sources (Linux tag v6.12, systemd tag v257,
+# unless the entry names another tag).
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+
+id: systemd-start-failed
+match: ^(Failed to start|Timed out starting) ([^:]+)\.$
+parts: what=2
+source: journal
+level: worth-a-look
+sample: Failed to start Example Backup Service.
+sample: Timed out starting example-sync.service.
+checked: yes
+plain: systemd could not start "{what}".
+matters: Worth a look if you use what it does; many PCs have a service that fails and that nobody needs. If it is part
+  of the desktop, the network or a drive, fix it soon.
+detail: systemd prints this when a start job ends badly. "{what}" is the unit's description (the friendly name from
+  its file), or its name when it has no description, so it may not end in ".service". "Failed to start" means the
+  program ended with an error or crashed; "Timed out starting" means it did not finish starting in time. The lines
+  just before this one in the journal usually say why.
+do: List what failed with its real unit name: systemctl --failed (read only).
+do: Then read that unit's messages: journalctl -b -u NAME (read only), with NAME from the list.
+do: If you do not need it, it can be switched off - but find out what it does first.
+word: unit = something systemd manages: a service, a mount, a timer, a socket, a device.
+word: description = the friendly name of a unit, from the Description= line of its file.
+sources: https://github.com/systemd/systemd/blob/v257/src/core/job.c - job_done_message_format(): prints "Failed to start %s." and "Timed out starting %s."
+sources: https://github.com/systemd/systemd/blob/v257/src/core/unit.c - unit_status_string(): returns the unit's id, its description, or both
+sources: https://man7.org/linux/man-pages/man1/systemctl.1.html - systemctl(1): systemctl --failed and systemctl status
+
+id: systemd-dependency-failed
+match: ^Dependency failed for (.+)\.$
+parts: what=1
+source: journal
+level: worth-a-look
+sample: Dependency failed for Example Data Mount.
+sample: Dependency failed for /mnt/data.
+checked: yes
+plain: "{what}" was not started because something it needs failed first.
+matters: Worth a look: the real problem is the other unit, named in a "Failed to start", "Timed out" or "Failed to
+  mount" line just before this one. Fix that one and this goes away.
+detail: Units can say they need other units (Requires= or BindsTo=, and fstab mounts need their drive). When a needed
+  unit fails, systemd cancels the ones that depend on it and prints this line (a warning) for each of them. A missing
+  or renamed drive in /etc/fstab is a common cause: the drive's device times out, its mount fails and everything
+  that needs the mount gets this line.
+do: Look at the lines just before this one for the unit that failed first.
+do: List failed units: systemctl --failed (read only).
+do: If it is about a drive in /etc/fstab, check that the drive is connected and its UUID is still right (lsblk -f,
+  read only). Back up /etc/fstab before you change it.
+word: dependency = another unit this one needs before it can start.
+word: fstab = /etc/fstab, the list of drives and partitions to mount at start-up.
+sources: https://github.com/systemd/systemd/blob/v257/src/core/job.c - job_done_message_format(): prints "Dependency failed for %s."
+sources: https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html - systemd.unit(5): Requires=, BindsTo= and how failures spread
+
+id: systemd-device-timeout
+match: ^(Timed out waiting for device .+\.|[^ ]+\.device: Job [^ ]+\.device/start timed out\.)$
+source: journal
+level: worth-a-look
+sample: Timed out waiting for device /dev/disk/by-uuid/1234-ABCD.
+sample: dev-disk-by\x2duuid-1234\x2dABCD.device: Job dev-disk-by\x2duuid-1234\x2dABCD.device/start timed out.
+checked: yes
+plain: systemd waited for a drive or other device that never showed up.
+matters: Worth a look: something that needs this device (most often a mount in /etc/fstab) will fail too, and a
+  missing drive in /etc/fstab can stop the start-up in emergency mode. Harmless if the device is one you unplugged on
+  purpose and nothing needs it.
+detail: Mounts and swap wait for their device (by default up to 90 seconds). If the device does not appear in time, the
+  wait (a "job") ends with a timeout. The name says which device: /dev/disk/by-uuid/... is a partition named by its
+  UUID; in the second form the same path is written as a unit name, with "-" for "/" and "\x2d" for a real "-".
+do: Check whether the drive is connected and seen: lsblk -f (read only), and compare its UUID with /etc/fstab.
+do: If the drive was removed or reformatted (new UUID), fix or remove its line in /etc/fstab - back up the file first.
+do: For a drive that is not always there, the fstab option nofail lets the PC start without it.
+word: UUID = the ID of a partition, used in /etc/fstab to name it.
+word: job = a task systemd is doing for a unit, such as "start".
+word: nofail = an fstab option: do not fail the start-up when this drive is missing.
+sources: https://github.com/systemd/systemd/blob/v257/src/core/device.c - device vtable: prints "Timed out waiting for device %s."
+sources: https://github.com/systemd/systemd/blob/v257/src/core/job.c - job_dispatch_timer(): prints "Job %s/%s timed out."
+sources: https://www.freedesktop.org/software/systemd/man/latest/systemd.mount.html - systemd.mount(5): nofail and x-systemd.device-timeout=
+
+id: systemd-mount-failed
+match: ^(Failed to mount|Timed out mounting|Failed to activate swap|Timed out activating swap) (.+)\.$
+parts: what=2
+source: journal
+level: worth-a-look
+sample: Failed to mount /mnt/data.
+sample: Timed out mounting /mnt/backup.
+sample: Failed to activate swap /swapfile.
+sample: Timed out activating swap /dev/disk/by-uuid/0a1b2c3d-1111-2222-3333-444455556666.
+checked: yes
+plain: systemd could not mount (or switch on as swap) "{what}".
+matters: Worth a look: files on that drive or partition are not available, and programs that use them may fail. If it
+  is the root, home or swap of the PC, fix it soon.
+detail: Mounts usually come from /etc/fstab. The mount itself is done by the mount program; its own error (wrong file
+  system type, a damaged file system, a missing drive, a wrong option) is in the lines just before this one, often as
+  a "Mount process exited" line with a status number.
+do: Read the lines before it: journalctl -b -u NAME.mount (read only), with NAME from systemctl --failed.
+do: Check that the drive is there and its UUID and type match /etc/fstab: lsblk -f (read only).
+do: If the file system is damaged, check it from a live USB, unmounted; back up first.
+word: mount = attach a partition's file system to a folder so its files can be used.
+word: swap = disk space (a partition or a file) used as extra memory.
+sources: https://github.com/systemd/systemd/blob/v257/src/core/mount.c - mount vtable: prints "Failed to mount %s." and "Timed out mounting %s."
+sources: https://github.com/systemd/systemd/blob/v257/src/core/swap.c - swap vtable: prints "Failed to activate swap %s." and "Timed out activating swap %s."
+sources: https://man7.org/linux/man-pages/man5/fstab.5.html - fstab(5)
+
+id: systemd-process-exit-code
+match: ^([^ ]+): (Main|Control|Mount|Swap|Condition check) process exited, code=exited, status=([0-9]+)/([^ ]+)$
+parts: unit=1, status=3, name=4
+source: journal
+level: worth-a-look
+sample: example-backup.service: Main process exited, code=exited, status=1/FAILURE
+sample: example-sync.service: Control process exited, code=exited, status=203/EXEC
+sample: mnt-data.mount: Mount process exited, code=exited, status=32/n/a
+sample: swapfile.swap: Swap process exited, code=exited, status=255/EXCEPTION
+sample: example-check.service: Condition check process exited, code=exited, status=2/INVALIDARGUMENT
+checked: yes
+plain: A program run for "{unit}" ended with an error (exit status {status}, {name}).
+matters: Worth a look if the service matters to you; a "Failed with result 'exit-code'" line usually follows.
+  The program normally says what went wrong in its own lines just before this one.
+detail: Every program ends with an exit status: 0 is success, anything else an error. "Main" is the service's own
+  program, "Control" a helper run before or after it (ExecStartPre=, ExecStop= ...), "Mount" or "Swap" the mount or
+  swapon program. The word after the number is systemd's name for it: FAILURE (1) is a general error; 203/EXEC means
+  the program could not be run at all (missing or not executable); numbers from 200 up are systemd's own setup steps; "n/a" means
+  the number has no standard name (for mount, 32 means the mount failed).
+do: Read the unit's own messages: journalctl -b -u {unit} (read only).
+do: See its state: systemctl status {unit} (read only).
+do: For 203/EXEC check that the program named in the unit file exists.
+word: exit status = the number a program ends with; 0 means it worked.
+sources: https://github.com/systemd/systemd/blob/v257/src/core/unit.c - unit_log_process_exit(): prints "%s exited, code=%s, status=%i/%s%s" (NOTICE when code=exited)
+sources: https://github.com/systemd/systemd/blob/v257/src/core/service.c - service_sigchld_event(): "Main process", "Control process" and "Condition check process"
+sources: https://github.com/systemd/systemd/blob/v257/src/shared/exit-status.c - the status names: "FAILURE", "EXEC", "INVALIDARGUMENT"
+sources: https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html - systemd.exec(5): Process exit codes
+
+id: systemd-process-killed
+match: ^([^ ]+): (Main|Control|Mount|Swap|Condition check) process exited, code=(killed|dumped), status=([0-9]+)/([^ ]+)$
+parts: unit=1, how=3, signal=5
+source: journal
+level: worth-a-look
+sample: example-app.service: Main process exited, code=dumped, status=11/SEGV
+sample: example-sync.service: Main process exited, code=killed, status=9/KILL
+sample: example-helper.service: Control process exited, code=killed, status=6/ABRT
+sample: mnt-data.mount: Mount process exited, code=killed, status=15/TERM
+sample: swapfile.swap: Swap process exited, code=killed, status=9/KILL
+sample: example-check.service: Condition check process exited, code=killed, status=6/ABRT
+checked: yes
+plain: A program run for "{unit}" was ended by a signal ({signal}) instead of finishing by itself.
+matters: Worth a look: "dumped" or SEGV / ABRT / BUS / ILL mean the program crashed. KILL often means the out-of-memory
+  killer or a stop that timed out. If it keeps happening, the service is unreliable.
+detail: A signal is a message that ends a program. code=dumped means it crashed and a crash file (core dump) was made;
+  code=killed means it was ended without one. Common signals: SEGV (it used memory it may not - a bug, or
+  sometimes faulty RAM or an unstable overclock), ABRT (it stopped itself after finding an error), KILL (forced end,
+  by the kernel or by systemd), TERM (asked to stop). Lines from systemd-coredump nearby show where it crashed.
+do: Read the unit's messages: journalctl -b -u {unit} (read only).
+do: For crashes, list the crash records: coredumpctl list (read only).
+do: Update the program; if many different programs crash with SEGV, test the RAM and undo any overclock.
+word: signal = a message from the system to a program; some end it.
+word: core dump = a copy of a crashed program's memory, kept for finding the bug.
+sources: https://github.com/systemd/systemd/blob/v257/src/core/unit.c - unit_log_process_exit(): prints "%s exited, code=%s, status=%i/%s%s" (WARNING when killed or dumped)
+sources: https://github.com/systemd/systemd/blob/v257/src/basic/process-util.c - sigchld_code_table: "killed" and "dumped"
+sources: https://man7.org/linux/man-pages/man7/signal.7.html - signal(7): what each signal means
+
+id: systemd-start-limit-hit
+match: ^([^ ]+): Start request repeated too quickly\.$
+parts: unit=1
+source: journal
+level: worth-a-look
+sample: example-sync.service: Start request repeated too quickly.
+checked: yes
+plain: "{unit}" was asked to start too many times in a short time, so systemd refuses to start it for now.
+matters: Worth a look if you need it: the unit stays stopped until you start it again. Most often it crashed right
+  after starting and was restarted again and again; the earlier lines show why.
+detail: systemd limits how often a unit may start (by default 5 times in 10 seconds: StartLimitBurst= and
+  StartLimitIntervalSec=). A service that crashes right after it starts and has Restart= set hits this limit quickly;
+  so can a script or timer that starts it very often.
+  The unit is then marked failed with result 'start-limit-hit'.
+do: Find the first error: journalctl -b -u {unit} (read only).
+do: After fixing the cause, start it again; systemctl reset-failed {unit} clears the counter.
+word: start limit = how many starts systemd allows in a time window.
+sources: https://github.com/systemd/systemd/blob/v257/src/core/unit.c - unit_test_start_limit(): prints "Start request repeated too quickly."
+sources: https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html - systemd.unit(5): StartLimitIntervalSec= and StartLimitBurst=
+
+id: systemd-start-timeout
+match: ^([^ ]+\.service): ([a-z-]+) operation timed out\. ([A-Za-z ]+)\.$
+parts: unit=1, step=2
+source: journal
+level: worth-a-look
+sample: example-sync.service: start operation timed out. Terminating.
+sample: example-db.service: start-pre operation timed out. Killing.
+checked: yes
+plain: "{unit}" took too long to start ({step}), so systemd is stopping it.
+matters: Worth a look: the service will be marked failed ('timeout'). Things it waits for (the network, a drive, a
+  server) are a common reason; so is a program that hangs.
+detail: Each service has a start time limit (TimeoutStartSec=, 90 seconds by default). "start-pre", "start" and
+  "start-post" are the steps: ExecStartPre=, the main program, ExecStartPost=. The last word says what systemd does
+  next: Terminating (asks it to stop), Killing (forces it), Aborting (forces a crash file).
+do: See what it was doing: journalctl -b -u {unit} (read only).
+do: Check what it needs: is the network up, is the drive there?
+do: If it is just slow on this PC, the timeout can be raised in a drop-in file (systemctl edit {unit}).
+word: timeout = a time limit; when it runs out, systemd acts.
+sources: https://github.com/systemd/systemd/blob/v257/src/core/service.c - service_dispatch_timer(): prints "%s operation timed out. Terminating." and "%s operation timed out. Killing."
+sources: https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html - systemd.service(5): TimeoutStartSec=
+
+id: systemd-stop-timeout
+match: ^([^ ]+): (Stopping timed out( \(2\))?|State '[a-z-]+' timed out)\. (Terminating|Aborting|Killing|Skipping SIGKILL)\.
+parts: unit=1
+source: journal
+level: worth-a-look
+sample: example-sync.service: State 'stop-sigterm' timed out. Killing.
+sample: example-db.service: Stopping timed out. Terminating.
+sample: example.socket: Stopping timed out (2). Killing.
+sample: example-db.service: State 'stop-sigterm' timed out. Aborting.
+sample: example-sync.service: State 'stop-watchdog' timed out. Skipping SIGKILL.
+checked: yes
+plain: "{unit}" did not stop when asked, so systemd forced it.
+matters: Worth a look: this is what makes shutdown or restart hang ("A stop job is running ..."). Unsaved data of that
+  program may be lost. Harmless once; if it happens at every shutdown, the service needs fixing.
+detail: To stop a service systemd first sends SIGTERM (please stop) and waits (TimeoutStopSec=, 90 seconds by
+  default). "stop-sigterm" is that wait. When it runs out, systemd sends SIGKILL ("Killing"), which a program cannot
+  ignore. "Aborting" sends a signal that also makes a crash file.
+do: See what it was doing: journalctl -b -1 -u {unit} for the last shutdown (read only).
+do: Update the program; some are known to be slow to stop.
+do: The time limit can be lowered in a drop-in file (systemctl edit {unit}), at the cost of less time to save data.
+word: SIGTERM = the polite "please stop" signal.
+word: SIGKILL = the forced stop; the program cannot catch it.
+sources: https://github.com/systemd/systemd/blob/v257/src/core/service.c - service_dispatch_timer(): prints "State 'stop-sigterm' timed out. Killing." and "Stopping timed out. Terminating."
+sources: https://github.com/systemd/systemd/blob/v257/src/core/socket.c - socket_dispatch_timer(): prints "Stopping timed out (2). Killing."
+sources: https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html - systemd.service(5): TimeoutStopSec=
+
+id: systemd-sigkill-ignored
+match: ^([^ ]+): (Processes|Mount process) still around after (final )?SIGKILL\.
+parts: unit=1
+source: journal
+level: worth-a-look
+sample: example-sync.service: Processes still around after SIGKILL. Ignoring.
+sample: example-sync.service: Processes still around after final SIGKILL. Entering failed mode.
+sample: mnt-nas.mount: Mount process still around after SIGKILL. Ignoring.
+checked: yes
+plain: Programs of "{unit}" could not be ended, even by force.
+matters: Worth a look, and worth fixing soon if it repeats: a program that ignores SIGKILL is stuck inside the kernel, often waiting for a
+  drive, a network share or a driver that does not answer. Shutdown can hang because of it.
+detail: SIGKILL cannot be caught, so a process that survives it is in "uninterruptible sleep" (state D): it waits for
+  the kernel to finish an operation, often disk or network file system input/output. systemd gives up and moves on.
+  Kernel lines about the drive, the network share (NFS, SMB) or "task blocked for more than 120 seconds" nearby show
+  what it waited for.
+do: Look for drive or network errors at the same time in the kernel log (journalctl -k -b, read only).
+do: If it is a network share, check the server and the network; the mount option soft or a timeout can help.
+do: If it is a local drive, check its health: smartctl -a /dev/sdX (read only).
+word: uninterruptible sleep (D) = a process waiting inside the kernel that no signal can end.
+sources: https://github.com/systemd/systemd/blob/v257/src/core/service.c - service_dispatch_timer(): prints "Processes still around after SIGKILL. Ignoring." and "Processes still around after final SIGKILL. Entering failed mode."
+sources: https://github.com/systemd/systemd/blob/v257/src/core/mount.c - mount_dispatch_timer(): prints "Mount process still around after SIGKILL. Ignoring."
+
+id: systemd-exec-not-found
+match: ^([^ ]+): (Unable to locate executable '([^']+)'|Failed to locate executable ([^ :]+)): (.+)$
+parts: unit=1, error=5
+source: journal
+level: worth-a-look
+sample: example-app.service: Unable to locate executable '/usr/bin/example-app': No such file or directory
+sample: example-app.service: Failed to locate executable /usr/bin/example-app: No such file or directory
+checked: yes
+plain: The program that "{unit}" should run is not there ({error}).
+matters: Worth a look: the service cannot start. Often a program was removed or moved while its service file stayed
+  behind, or the file has a typo.
+detail: Before starting a service, systemd looks up the program named in ExecStart= (or another Exec line). If it is
+  not found, the service fails with status 203/EXEC. The first form is printed by systemd 256 and newer, the second
+  by older versions (255 and before).
+do: See which file it expects: systemctl cat {unit} (read only).
+do: Check whether the package that owned the program is still installed.
+do: If the service is left over from a removed program, it can be disabled - but check what it was first.
+word: ExecStart= = the line of a service file that names the program to run.
+sources: https://github.com/systemd/systemd/blob/v257/src/core/exec-invoke.c - exec_invoke(): prints "Unable to locate executable '%s': %m"
+sources: https://github.com/systemd/systemd/blob/v256/src/core/exec-invoke.c - exec_invoke() (systemd 256): already prints "Unable to locate executable '%s': %m"
+sources: https://github.com/systemd/systemd/blob/v255/src/core/exec-invoke.c - exec_invoke() (systemd 255): prints "Failed to locate executable %s: %m"
+
+id: systemd-exec-step-failed
+match: ^([^ ]+): Failed at step ([A-Z_]+) spawning ([^ :]+): (.+)$
+parts: unit=1, step=2, prog=3, error=4
+source: journal
+level: worth-a-look
+sample: example-app.service: Failed at step EXEC spawning /usr/bin/example-app: No such file or directory
+checked: yes
+plain: systemd could not start the program {prog} for "{unit}": the step {step} failed ({error}).
+matters: Worth a look: the service does not start. The step name points to the setting that is wrong.
+detail: Before a program runs, systemd prepares it step by step: switch user (USER, GROUP), change folder (CHDIR),
+  create its folders (STATE_DIRECTORY ...), set up sandboxing (NAMESPACE), then run it (EXEC). The step that failed
+  and the system error after it say what went wrong: EXEC with "No such file or directory" is a missing program, USER
+  a user name that does not exist, NAMESPACE often a folder in a sandbox setting that does not exist.
+do: See the unit's settings: systemctl cat {unit} (read only).
+do: Read its other lines: journalctl -b -u {unit} (read only).
+do: Compare the step with the matching setting (User=, WorkingDirectory=, ReadWritePaths= ...) and fix the file or
+  the missing user or folder.
+word: step = one stage of preparing a program before systemd runs it.
+sources: https://github.com/systemd/systemd/blob/v257/src/core/executor.c - run(): prints "Failed at step %s spawning %s: %m"
+sources: https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html - systemd.exec(5): Process exit codes (the step names)
+
+id: systemd-unit-bad-config
+match: ^([^ ]+): (Unit configuration has fatal error, unit will not be started\.|Service .*\. Refusing\.)$
+parts: unit=1
+source: journal
+level: worth-a-look
+sample: example-app.service: Unit configuration has fatal error, unit will not be started.
+sample: example-app.service: Service has more than one ExecStart= setting, which is only allowed for Type=oneshot services. Refusing.
+checked: yes
+plain: The file of "{unit}" has a mistake that systemd cannot work around, so it will not start it.
+matters: Worth a look if you use this unit: it cannot start until its file is fixed. Lines just before it name the
+  file, the line and the setting.
+detail: systemd reads each unit file when it loads it. Most mistakes are only warned about and skipped; some make
+  the unit unusable, for example a service with no ExecStart= or with several ExecStart= lines when only one is
+  allowed. Such a unit is not started at all.
+do: See the file and any drop-ins: systemctl cat {unit} (read only).
+do: Check it: systemd-analyze verify {unit} (read only).
+do: Fix the file (copies you made yourself are in /etc/systemd/system); then run systemctl daemon-reload.
+word: unit file = the text file that describes a service, mount, timer and so on.
+word: drop-in = an extra file that changes some settings of a unit file.
+sources: https://github.com/systemd/systemd/blob/v257/src/core/load-fragment.c - unit_load_fragment(): prints "Unit configuration has fatal error, unit will not be started."
+sources: https://github.com/systemd/systemd/blob/v257/src/core/service.c - service_verify(): prints "Service has more than one ExecStart= setting, which is only allowed for Type=oneshot services. Refusing."
+sources: https://www.freedesktop.org/software/systemd/man/latest/systemd-analyze.html - systemd-analyze(1): verify
+
+id: systemd-unknown-key
+match: ^(/[^:]+):([0-9]+): Unknown key (name )?'([^']+)'( in section (\[[^]]*\]|'[^']*'))?, ignoring\.$
+parts: file=1, line=2, key=4
+source: journal
+level: worth-a-look
+sample: /usr/lib/systemd/system/example.service:12: Unknown key 'ProtectHostnameX' in section [Service], ignoring.
+sample: /etc/systemd/system/example.service:7: Unknown key name 'Restrat' in section 'Service', ignoring.
+sample: /etc/systemd/example.conf:3: Unknown key 'OldSetting', ignoring.
+checked: yes
+plain: The file {file} has a setting "{key}" (line {line}) that this systemd does not know; it is skipped.
+matters: Usually harmless in a file that came with a program: often the setting is for a newer or older systemd.
+  Worth a look if it is a file you wrote: the setting does nothing, probably because of a typo.
+detail: systemd reads unit and configuration files line by line. A key (the name before "=") it does not know is
+  skipped with this warning and the rest of the file is used. systemd 256 and newer print "Unknown key ... in section [X]";
+  older versions (255 and before) print "Unknown key name ... in section 'X'".
+do: Nothing, if the file came with a package and everything works.
+do: If you wrote the file, check the spelling against the man page of the unit type (systemd.service and so on).
+do: Check a unit: systemd-analyze verify NAME (read only).
+word: key = the name of a setting, before the "=".
+word: section = a part of the file that starts with a name in square brackets, like [Service].
+sources: https://github.com/systemd/systemd/blob/v257/src/shared/conf-parser.c - next_assignment(): prints "Unknown key '%s'%s%s%s, ignoring." with " in section ["
+sources: https://github.com/systemd/systemd/blob/v257/src/basic/log.c - log_syntax_internal(): prefixes the file and line, "%s:%u: %s"
+sources: https://github.com/systemd/systemd/blob/v256/src/shared/conf-parser.c - next_assignment() (systemd 256): already prints "Unknown key '%s'%s%s%s, ignoring."
+sources: https://github.com/systemd/systemd/blob/v255/src/shared/conf-parser.c - next_assignment() (systemd 255): prints "Unknown key name '%s' in section '%s', ignoring."
+
+id: systemd-config-permissions
+match: ^Configuration file (.+) is marked (executable\. Please remove executable permission bits|world-inaccessible\. This has no effect as configuration data is accessible via APIs without restrictions)\. Proceeding anyway\.$
+parts: file=1
+source: journal
+level: harmless
+sample: Configuration file /etc/systemd/system/example.service is marked executable. Please remove executable permission bits. Proceeding anyway.
+sample: Configuration file /etc/systemd/system/example.service is marked world-inaccessible. This has no effect as configuration data is accessible via APIs without restrictions. Proceeding anyway.
+checked: yes
+plain: The file {file} has unusual permissions; systemd reads it anyway.
+matters: Harmless: the file is used as normal. It is a tidiness warning, often for a file that was copied or made by
+  hand.
+detail: Unit and configuration files are text, so they should not be marked as programs (executable), and hiding
+  them from other users (world-inaccessible) does nothing, because their settings can be read through systemd anyway.
+  systemd warns and carries on.
+do: Nothing needed.
+do: To silence the "executable" warning: sudo chmod 644 {file} (the usual: read/write for root, read for others).
+  For "world-inaccessible" the same command makes the file readable by everyone, which systemd says is fine here.
+word: permissions = who may read, change or run a file.
+sources: https://github.com/systemd/systemd/blob/v257/src/basic/fs-util.c - stat_warn_permissions(): prints "Configuration file %s is marked executable. Please remove executable permission bits. Proceeding anyway."
+sources: https://github.com/systemd/systemd/blob/v257/src/basic/fs-util.c - stat_warn_permissions(): prints "Configuration file %s is marked world-inaccessible. This has no effect as configuration data is accessible via APIs without restrictions. Proceeding anyway."
+
+id: systemd-fsck-failed
+match: ^fsck failed with exit status ([0-9]+)\.$
+parts: status=1
+source: journal
+level: fix-soon
+sample: fsck failed with exit status 4.
+checked: yes
+plain: The file system check at start-up ended with an error (status {status}).
+matters: Fix soon: with status 4 the file system on that partition may still have errors, so back up its important
+  files. Other statuses mean the check itself could not run or was stopped; then the file system was not checked.
+detail: systemd-fsck runs fsck on each file system before it is mounted. The status is a sum of flags: 1 = errors were
+  fixed (alone it is not reported here), 2 = the PC should be restarted, 4 = errors were left uncorrected, 8 = fsck
+  itself failed to run, 16 = usage error, 32 = cancelled. With 2 on the root file system systemd restarts the PC;
+  with 4 the start-up of that file system fails; for the others systemd-fsck notes "Ignoring error." and goes on.
+  The fsck lines just before it name the partition.
+do: Back up important files from that partition first.
+do: Find which partition it was: journalctl -b -u 'systemd-fsck*' (read only).
+do: Check the drive's health: smartctl -a /dev/sdX (read only).
+do: Run the check again from a live USB with the partition unmounted (back up first).
+word: fsck = file system check: a tool that finds and repairs file system errors.
+word: file system = the way files are stored on a partition (ext4, btrfs, FAT ...).
+sources: https://github.com/systemd/systemd/blob/v257/src/fsck/fsck.c - run(): prints "fsck failed with exit status %i."
+sources: https://man7.org/linux/man-pages/man8/fsck.8.html - fsck(8): exit codes 1, 2, 4, 8
+
+id: coredump-process-crashed
+match: ^Process ([0-9]+) \((.*)\) of user ([0-9]+) (dumped core\.|terminated abnormally without generating a coredump\.)
+parts: pid=1, prog=2, uid=3
+source: journal
+level: worth-a-look
+sample: Process 4242 (example-app) of user 1000 dumped core.
+sample: Process 4243 (example-tool) of user 1000 terminated abnormally without generating a coredump.
+checked: yes
+plain: The program "{prog}" crashed (process {pid}, user ID {uid}).
+matters: Worth a look: the program closed unexpectedly and unsaved work in it may be lost. Once is usually a bug in
+  that program; many different programs crashing often is a sign of unstable hardware or settings.
+detail: When a program crashes, the kernel hands it to systemd-coredump, which saves a copy of its memory (a core
+  dump) and prints this line, usually followed by a stack trace: the chain of functions where it crashed. "without
+  generating a coredump" means no copy was saved, for example because core dumps are switched off or limited.
+do: See the crash list and details: coredumpctl list, then coredumpctl info {pid} (read only).
+do: Update the program; report the crash to its makers with the stack trace.
+do: If many different programs crash, test the RAM and go back to stock clocks and voltages.
+word: core dump = a copy of a crashed program's memory, kept for finding the bug.
+word: stack trace = the list of functions the program was in when it crashed.
+sources: https://github.com/systemd/systemd/blob/v257/src/coredump/coredump.c - submit_coredump(): builds the line from "Process ", ") of user ", " dumped core." and " terminated abnormally without generating a coredump." (LOG_CRIT)
+sources: https://www.freedesktop.org/software/systemd/man/latest/coredumpctl.html - coredumpctl(1)
+
+id: journald-file-corrupted
+match: ^File (/[^ ]+\.journal) corrupted or uncleanly shut down, renaming and replacing\.$
+parts: file=1
+source: journal
+level: worth-a-look
+sample: File /var/log/journal/0123456789abcdef0123456789abcdef/system.journal corrupted or uncleanly shut down, renaming and replacing.
+checked: yes
+plain: A log file was not closed properly last time, so the journal set it aside and started a new one.
+matters: Worth a look: the log itself is fine (the old file is kept, renamed to end in "~"), but most often it means the
+  PC was not shut down cleanly - a crash, a freeze, a hard reset or a power cut. If you did not cause one, look at the end
+  of the previous start's log.
+detail: journald keeps its logs in .journal files. If a file is still marked "in use" or damaged when it is opened,
+  journald renames it (adding "~") and writes to a fresh file. Older entries stay readable from the renamed file.
+do: See how the previous start ended: journalctl -b -1 -e (read only).
+do: If crashes or freezes repeat, look for GPU, memory or power problems in that log.
+do: To check the files: journalctl --verify (read only).
+word: journal = systemd's log store.
+word: unclean shutdown = the PC stopped without closing files (crash, reset button, power cut).
+sources: https://github.com/systemd/systemd/blob/v257/src/shared/journal-file-util.c - journal_file_open_reliably(): prints "File %s corrupted or uncleanly shut down, renaming and replacing."
+sources: https://www.freedesktop.org/software/systemd/man/latest/systemd-journald.service.html - systemd-journald.service(8)
+
+id: journald-missed-kmsg
+match: ^Missed ([0-9]+) kernel messages$
+parts: count=1
+source: journal
+level: harmless
+sample: Missed 37 kernel messages
+checked: yes
+plain: {count} kernel log lines went by too fast for the journal to save them.
+matters: Harmless in itself: the PC is fine, but those lines are missing from the saved log. It usually happens when
+  something floods the kernel log; the lines around it often show what.
+detail: The kernel keeps its messages in a ring buffer of fixed size. journald copies them out; when many come at
+  once (or journald is busy), older ones are overwritten before they are copied, and journald notes how many it
+  missed. They may still be in dmesg if the buffer has not wrapped again.
+do: Nothing, if it is rare.
+do: If it repeats, look for the message that floods the log (the same line many times).
+word: ring buffer = a fixed-size store where new lines overwrite the oldest.
+sources: https://github.com/systemd/systemd/blob/v257/src/journal/journald-kmsg.c - dev_kmsg_record(): prints "Missed %" with " kernel messages"
+
+id: udev-worker-slow
+match: ^(([^ ]+): )?Worker \[[0-9]+\] processing SEQNUM=[0-9]+ (is taking a long time|killed)$
+parts: dev=2, what=3
+source: journal
+level: worth-a-look
+sample: sda: Worker [612] processing SEQNUM=4321 is taking a long time
+sample: card1: Worker [615] processing SEQNUM=4330 killed
+sample: Worker [616] processing SEQNUM=4331 is taking a long time
+checked: yes
+plain: Setting up a device took udev too long ({what}).
+matters: Worth a look if a device does not work or start-up is slow; the device may be only partly set up. A slow
+  helper program in a udev rule, or a driver that hangs, are common causes.
+detail: udev runs a worker for each device event (plugged in, found at start-up) to apply its rules. After a while
+  (a third of the event timeout) it warns that the worker "is taking a long time"; at the timeout (180 seconds by default)
+  it ends the worker ("killed"). The name before the colon is the device.
+do: Look at the lines around it for the device and the rule or program involved.
+do: Look for kernel errors for that device at the same time (journalctl -k -b, read only).
+do: If you added your own udev rules (in /etc/udev/rules.d), check whether one runs a slow program.
+word: udev = the service that sets up devices: names, permissions, and programs to run when they appear.
+word: SEQNUM = the number of the device event.
+sources: https://github.com/systemd/systemd/blob/v257/src/udev/udev-manager.c - on_event_timeout_warning(): prints " is taking a long time"
+sources: https://github.com/systemd/systemd/blob/v257/src/udev/udev-manager.c - on_event_timeout(): prints "] processing SEQNUM=%" and " killed"
+sources: https://www.freedesktop.org/software/systemd/man/latest/systemd-udevd.service.html - systemd-udevd(8): event timeout
+
+id: udev-program-failed
+match: ^(([^ ]+): )?Process '([^']+)' failed with exit code ([0-9]+)\.$
+parts: dev=2, prog=3, code=4
+source: journal
+level: worth-a-look
+sample: sdb1: Process '/usr/bin/example-helper --probe' failed with exit code 1.
+sample: Process '/usr/lib/udev/example-tool' failed with exit code 2.
+checked: yes
+plain: A program that a udev rule runs for a device ended with an error (exit code {code}).
+matters: Worth a look if that device does not work fully (a setting, a name or a permission may be missing). Often
+  harmless: some helper programs exit with an error for devices they do not handle.
+detail: udev rules can run programs when a device appears (RUN= or PROGRAM= lines). The full command is in the
+  quotes; the name before the colon, when there is one, is the device.
+do: Find the rule that runs it: grep the program name in /usr/lib/udev/rules.d and /etc/udev/rules.d (read only).
+do: If it is from a package, update that package; if it is your own rule, test the command by hand.
+word: udev rule = a line in a .rules file that tells udev what to do for a device.
+sources: https://github.com/systemd/systemd/blob/v257/src/udev/udev-spawn.c - on_spawn_sigchld(): prints "Process '%s' failed with exit code %i."
+sources: https://www.freedesktop.org/software/systemd/man/latest/udev.html - udev(7): RUN= and PROGRAM=
+
+id: udev-rules-line-ignored
+match: ^(([^ ]+): )?(/[^ :]+\.rules):([0-9]+) (Unknown (user|group) '[^']*', ignoring|Invalid key/value pair, ignoring)\.$
+parts: file=3, line=4
+source: journal
+level: harmless
+sample: /usr/lib/udev/rules.d/50-udev-default.rules:42 Unknown group 'sgx', ignoring.
+sample: /etc/udev/rules.d/99-example.rules:3 Invalid key/value pair, ignoring.
+sample: renderD128: /usr/lib/udev/rules.d/50-udev-default.rules:60 Unknown user 'example', ignoring.
+checked: yes
+plain: A line in the udev rules file {file} (line {line}) is skipped.
+matters: Harmless if your devices work: often a rule names a group or user that this distribution does not have.
+  It matters if the rule was meant for a device you use and that device has the wrong permissions or name.
+detail: udev reads its rules files at start-up. "Unknown group" or "Unknown user" means the rule wants to give a
+  device to a group or user that does not exist on this PC, so that part is skipped. "Invalid key/value pair" means
+  the line could not be read at all (a typo or a missing quote).
+do: Nothing, if everything works.
+do: For your own rules in /etc/udev/rules.d, fix the line; test it with udevadm verify (read only).
+do: For a missing group a program needs, its package's install notes usually say to create it.
+word: udev rule = a line in a .rules file that tells udev what to do for a device.
+sources: https://github.com/systemd/systemd/blob/v257/src/udev/udev-rules.c - log_unknown_owner(): prints "Unknown %s '%s', ignoring."
+sources: https://github.com/systemd/systemd/blob/v257/src/udev/udev-rules.c - rule_add_line(): prints "Invalid key/value pair, ignoring." after the "%s:%u " file and line
+sources: https://www.freedesktop.org/software/systemd/man/latest/udev.html - udev(7): rules files
+
+id: apparmor-denied
+match: ^(audit: type=1400 audit\([0-9]+\.[0-9]+:[0-9]+\): |AVC )apparmor="(DENIED|KILLED)" operation="([^"]+)".* (profile|label)="([^"]*)"
+parts: op=3, profile=5
+source: any
+level: worth-a-look
+sample: audit: type=1400 audit(1732970000.123:456): apparmor="DENIED" operation="open" class="file" profile="example-app" name="/etc/example.conf" pid=4242 comm="example-app" requested_mask="r" denied_mask="r" fsuid=1000 ouid=0
+sample: AVC apparmor="DENIED" operation="capable" class="cap" profile="example-app" pid=4242 comm="example-app" capability=12  capname="net_admin"
+sample: audit: type=1400 audit(1732970000.150:458): apparmor="DENIED" operation="open" class="file" label="example-app//&unconfined" name="/etc/example.conf" pid=4242 comm="example-app" requested_mask="r" denied_mask="r" fsuid=1000 ouid=0
+sample: audit: type=1400 audit(1732970000.200:460): apparmor="KILLED" operation="exec" class="file" profile="example-app" name="/usr/bin/example-tool" pid=4250 comm="example-app" requested_mask="x" denied_mask="x" fsuid=1000 ouid=0
+checked: yes
+plain: AppArmor blocked the program under the rules "{profile}" from doing something ({op}).
+matters: Worth a look if a program does not work right (cannot open a file, connect, or start a helper): this is
+  often why. Many denials are expected and harmless - the rules block things the program does not need.
+detail: AppArmor gives some programs a profile: a list of what they may do. When the program tries something else,
+  the kernel blocks it and logs this line. operation is what it tried (open, exec, connect, capable ...), name the
+  file, comm the program, requested_mask / denied_mask the access (r read, w write, x run ...). "KILLED" means the
+  profile is set to end the program on a denial. The line comes from the kernel's audit system ("AVC" is how the
+  journal shows the same record).
+do: Note the program, the operation and the file named in the line.
+do: If a program fails because of it, update its package (the profile may already be fixed) or report it to your
+  distribution.
+do: Tools such as aa-logprof (from apparmor-utils) can suggest a rule; change profiles only if you know why.
+word: AppArmor = a Linux security module that limits what listed programs may do.
+word: profile = the AppArmor rule set for one program.
+word: audit = the kernel's security log.
+sources: https://github.com/torvalds/linux/blob/v6.12/security/apparmor/audit.c - audit_pre(): prints "apparmor=" with the type "DENIED" or "KILLED" and " operation="
+sources: https://github.com/torvalds/linux/blob/v6.12/kernel/audit.c - audit_log_start(): "audit(%llu.%03lu:%u): "; kauditd_printk_skb(): "type=%d %s" (KERN_NOTICE, when no audit daemon takes it)
+sources: https://github.com/systemd/systemd/blob/v257/src/journal/journald-audit.c - process_audit_string(): the journal's MESSAGE is the type name (AVC for 1400), a space and the record ("_AUDIT_TYPE_NAME=")
+sources: https://docs.kernel.org/admin-guide/LSM/apparmor.html - AppArmor in the kernel documentation
+
+id: apparmor-allowed
+match: ^(audit: type=1400 audit\([0-9]+\.[0-9]+:[0-9]+\): |AVC )apparmor="ALLOWED" operation="([^"]+)"
+parts: op=2
+source: any
+level: harmless
+sample: audit: type=1400 audit(1732970000.300:470): apparmor="ALLOWED" operation="open" class="file" profile="example-app" name="/home/alex/notes.txt" pid=4242 comm="example-app" requested_mask="r" denied_mask="r" fsuid=1000 ouid=1000
+sample: AVC apparmor="ALLOWED" operation="connect" class="file" profile="example-app" name="/run/example.sock" pid=4242 comm="example-app" requested_mask="wr" denied_mask="wr" fsuid=1000 ouid=0
+checked: yes
+plain: AppArmor noted something a program did ({op}) that its rules would block, but let it happen.
+matters: Harmless: nothing was blocked. The profile is in "complain" mode, which only logs, so the rules can be
+  tested or learned.
+detail: An AppArmor profile in complain mode lets every action through and logs the ones that break its rules as
+  "ALLOWED". The fields are the same as for a denial: operation, name (the file), comm (the program) and the access.
+do: Nothing needed.
+do: If you are writing a profile, these lines are what aa-logprof reads to suggest rules.
+word: complain mode = an AppArmor mode that logs rule breaks but does not block them.
+sources: https://github.com/torvalds/linux/blob/v6.12/security/apparmor/audit.c - aa_audit(): COMPLAIN_MODE gives the type "ALLOWED", printed by audit_pre() as "apparmor="
+sources: https://docs.kernel.org/admin-guide/LSM/apparmor.html - AppArmor in the kernel documentation
+
+id: selinux-avc-denied
+match: ^(audit: type=1400 audit\([0-9]+\.[0-9]+:[0-9]+\): |AVC )avc:  denied  \{ ([^}]*) \} for .* tclass=([a-z0-9_]+) permissive=([01])
+parts: perms=2, tclass=3, permissive=4
+source: any
+level: worth-a-look
+sample: audit: type=1400 audit(1732970000.400:480): avc:  denied  { read write } for  pid=4242 comm="example-app" name="data" dev="sda1" ino=12345 scontext=system_u:system_r:httpd_t:s0 tcontext=unconfined_u:object_r:user_home_t:s0 tclass=dir permissive=0
+sample: AVC avc:  denied  { name_connect } for  pid=4242 comm="example-app" dest=8080 scontext=system_u:system_r:httpd_t:s0 tcontext=system_u:object_r:http_cache_port_t:s0 tclass=tcp_socket permissive=1
+checked: yes
+plain: SELinux refused a program the access "{perms}" to a {tclass} (permissive={permissive}).
+matters: Worth a look if a program does not work right: this is often why. permissive=1 means it was only logged, not
+  blocked (SELinux in permissive mode); permissive=0 means it was really blocked.
+detail: SELinux labels every program (scontext) and every file, port or other object (tcontext), and a policy says
+  which label may do what. Anything not allowed is denied and logged by the kernel's access vector cache (avc): the
+  access in the braces (read, write, name_connect ...), the program (comm, pid), the object (name, dev, ino) and its
+  type (tclass). A file with the wrong label is a common cause, for example after moving it instead of copying it.
+do: Note the program, the access and the object named in the line.
+do: On Fedora and RHEL: ausearch -m avc -ts recent and sealert -a /var/log/audit/audit.log explain it (read only).
+do: For wrong labels, restorecon -v PATH resets a file's label to the policy's default (it changes labels only).
+word: SELinux = a Linux security module that controls access by labels and a policy.
+word: avc = access vector cache: the part of SELinux that checks and logs each access.
+word: permissive = SELinux mode that logs denials without blocking them.
+sources: https://github.com/torvalds/linux/blob/v6.12/security/selinux/avc.c - avc_audit_pre_callback(): prints "avc:  %s " with "denied", then " } for "; avc_audit_post_callback(): " tclass=%s" and " permissive=%u"
+sources: https://github.com/torvalds/linux/blob/v6.12/security/lsm_audit.c - common_lsm_audit(): logs the record as type AUDIT_AVC (1400) and dump_common_audit_data() adds " pid=%d comm="
+sources: https://github.com/torvalds/linux/blob/v6.12/kernel/audit.c - audit_log_start(): "audit(%llu.%03lu:%u): "; kauditd_printk_skb(): "type=%d %s"
+
+id: audit-records-lost
+match: ^audit: (backlog limit exceeded|kauditd hold queue overflow|rate limit exceeded|audit_lost=[0-9]+ audit_rate_limit=[0-9]+ audit_backlog_limit=[0-9]+|audit_backlog=[0-9]+ > audit_backlog_limit=[0-9]+)$
+source: kernel
+level: harmless
+sample: audit: backlog limit exceeded
+sample: audit: kauditd hold queue overflow
+sample: audit: rate limit exceeded
+sample: audit: audit_lost=12 audit_rate_limit=0 audit_backlog_limit=64
+sample: audit: audit_backlog=65 > audit_backlog_limit=64
+checked: yes
+plain: The kernel's security log (audit) had more records than it could keep, so some were dropped.
+matters: Harmless for the PC itself: nothing is broken, only some audit records are missing. It matters on a system
+  that must keep a full security log, and it can be a sign that something is flooding the log (often many AppArmor
+  or SELinux denials).
+detail: The kernel queues audit records for the audit daemon (auditd). When no daemon reads them, or they come too
+  fast, the queue (the backlog, with a limit) fills and records are dropped; audit_lost counts how many so far. With
+  the default setting the kernel only prints these lines; it can also be set to stop the PC on lost records, which
+  desktop systems do not use.
+do: Nothing needed on a normal desktop.
+do: Look for many repeated audit or denial lines just before it: they show what floods the log.
+do: If you run auditd and need every record, its backlog_limit setting (audit rules -b) can be raised.
+word: audit = the kernel's security log.
+word: backlog = the queue of audit records waiting to be read.
+sources: https://github.com/torvalds/linux/blob/v6.12/kernel/audit.c - audit_log_lost() / audit_panic(): prints the reason ("backlog limit exceeded", "kauditd hold queue overflow", "rate limit exceeded") and "audit_lost=%u audit_rate_limit=%u audit_backlog_limit=%u"
+sources: https://github.com/torvalds/linux/blob/v6.12/kernel/audit.c - audit_log_start(): prints "audit_backlog=%d > audit_backlog_limit=%d"
