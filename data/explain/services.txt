@@ -104,7 +104,7 @@ sources: https://github.com/systemd/systemd/blob/v257/src/core/swap.c - swap vta
 sources: https://man7.org/linux/man-pages/man5/fstab.5.html - fstab(5)
 
 id: systemd-process-exit-code
-match: ^([^ ]+): (Main|Control|Mount|Swap|Condition check) process exited, code=exited, status=([0-9]+)/([^ ]+)$
+match: ^([-A-Za-z0-9:_.@\]+): (Main|Control|Mount|Swap|Condition check) process exited, code=exited, status=([0-9]+)/([^ ]+)$
 parts: unit=1, status=3, name=4
 source: journal
 level: worth-a-look
@@ -132,7 +132,7 @@ sources: https://github.com/systemd/systemd/blob/v257/src/shared/exit-status.c -
 sources: https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html - systemd.exec(5): Process exit codes
 
 id: systemd-process-killed
-match: ^([^ ]+): (Main|Control|Mount|Swap|Condition check) process exited, code=(killed|dumped), status=([0-9]+)/([^ ]+)$
+match: ^([-A-Za-z0-9:_.@\]+): (Main|Control|Mount|Swap|Condition check) process exited, code=(killed|dumped), status=([0-9]+)/([^ ]+)$
 parts: unit=1, how=3, signal=5
 source: journal
 level: worth-a-look
@@ -160,7 +160,7 @@ sources: https://github.com/systemd/systemd/blob/v257/src/basic/process-util.c -
 sources: https://man7.org/linux/man-pages/man7/signal.7.html - signal(7): what each signal means
 
 id: systemd-start-limit-hit
-match: ^([^ ]+): Start request repeated too quickly\.$
+match: ^([-A-Za-z0-9:_.@\]+): Start request repeated too quickly\.$
 parts: unit=1
 source: journal
 level: worth-a-look
@@ -180,7 +180,7 @@ sources: https://github.com/systemd/systemd/blob/v257/src/core/unit.c - unit_tes
 sources: https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html - systemd.unit(5): StartLimitIntervalSec= and StartLimitBurst=
 
 id: systemd-start-timeout
-match: ^([^ ]+\.service): ([a-z-]+) operation timed out\. ([A-Za-z ]+)\.$
+match: ^([-A-Za-z0-9:_.@\]+\.service): ([a-z-]+) operation timed out\. ([A-Za-z ]+)\.$
 parts: unit=1, step=2
 source: journal
 level: worth-a-look
@@ -201,7 +201,7 @@ sources: https://github.com/systemd/systemd/blob/v257/src/core/service.c - servi
 sources: https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html - systemd.service(5): TimeoutStartSec=
 
 id: systemd-stop-timeout
-match: ^([^ ]+): (Stopping timed out( \(2\))?|State '[a-z-]+' timed out)\. (Terminating|Aborting|Killing|Skipping SIGKILL)\.
+match: ^([-A-Za-z0-9:_.@\]+): (Stopping timed out( \(2\))?|State '[a-z-]+' timed out)\. (Terminating|Aborting|Killing|Skipping SIGKILL)\.
 parts: unit=1
 source: journal
 level: worth-a-look
@@ -250,7 +250,7 @@ sources: https://github.com/systemd/systemd/blob/v257/src/core/service.c - servi
 sources: https://github.com/systemd/systemd/blob/v257/src/core/mount.c - mount_dispatch_timer(): prints "Mount process still around after SIGKILL. Ignoring."
 
 id: systemd-exec-not-found
-match: ^([^ ]+): (Unable to locate executable '([^']+)'|Failed to locate executable ([^ :]+)): (.+)$
+match: ^([-A-Za-z0-9:_.@\]+): (Unable to locate executable '([^']+)'|Failed to locate executable ([^ :]+)): (.+)$
 parts: unit=1, error=5
 source: journal
 level: worth-a-look
@@ -272,7 +272,7 @@ sources: https://github.com/systemd/systemd/blob/v256/src/core/exec-invoke.c - e
 sources: https://github.com/systemd/systemd/blob/v255/src/core/exec-invoke.c - exec_invoke() (systemd 255): prints "Failed to locate executable %s: %m"
 
 id: systemd-exec-step-failed
-match: ^([^ ]+): Failed at step ([A-Z_]+) spawning ([^ :]+): (.+)$
+match: ^([-A-Za-z0-9:_.@\]+): Failed at step ([A-Z_]+) spawning ([^ :]+): (.+)$
 parts: unit=1, step=2, prog=3, error=4
 source: journal
 level: worth-a-look
@@ -293,7 +293,7 @@ sources: https://github.com/systemd/systemd/blob/v257/src/core/executor.c - run(
 sources: https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html - systemd.exec(5): Process exit codes (the step names)
 
 id: systemd-unit-bad-config
-match: ^([^ ]+): (Unit configuration has fatal error, unit will not be started\.|Service .*\. Refusing\.)$
+match: ^([-A-Za-z0-9:_.@\]+): (Unit configuration has fatal error, unit will not be started\.|Service .*\. Refusing\.)$
 parts: unit=1
 source: journal
 level: worth-a-look
@@ -341,7 +341,7 @@ sources: https://github.com/systemd/systemd/blob/v256/src/shared/conf-parser.c -
 sources: https://github.com/systemd/systemd/blob/v255/src/shared/conf-parser.c - next_assignment() (systemd 255): prints "Unknown key name '%s' in section '%s', ignoring."
 
 id: systemd-config-permissions
-match: ^Configuration file (.+) is marked (executable\. Please remove executable permission bits|world-inaccessible\. This has no effect as configuration data is accessible via APIs without restrictions)\. Proceeding anyway\.$
+match: ^Configuration file (/[-A-Za-z0-9_.@+/\]+) is marked (executable\. Please remove executable permission bits|world-inaccessible\. This has no effect as configuration data is accessible via APIs without restrictions)\. Proceeding anyway\.$
 parts: file=1
 source: journal
 level: harmless

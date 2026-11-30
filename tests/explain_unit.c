@@ -145,6 +145,12 @@ static void builtin_cases(const ex_set *b)
     CHECK(ex_match(b, "usb 1-2: device descriptor read/64, error -110", EX_FROM_KERNEL, NULL) == idx(b, "usb-descriptor-read-other-error") && idx(b, "usb-descriptor-read-other-error") != k,
           "another error number is not the -71 entry but the entry for the other error numbers");
     CHECK(ex_match(b, "usb 1-2: device descriptor read/64, error -71", EX_FROM_JOURNAL, NULL) == -1, "a kernel entry does not explain a service's line");
+    /* parts that go into a command in "What you can do" (journalctl -u {unit}, chmod {file}) take only the characters
+       of a unit name or a path: a pasted line cannot put shell characters into them */
+    CHECK(ex_match(b, "a$(id)b.service: Failed with result 'exit-code'.", EX_FROM_JOURNAL, NULL) == -1
+          && ex_match(b, "x`id`.service: Main process exited, code=exited, status=1/FAILURE", EX_FROM_JOURNAL, NULL) == -1
+          && ex_match(b, "Configuration file /etc/x;id is marked executable. Please remove executable permission bits. Proceeding anyway.", EX_FROM_JOURNAL, NULL) == -1,
+          "a unit name or a file with shell characters is not matched (its part would go into a command)");
     ex_clean("6,1,2,-;   ", msg, sizeof msg, NULL);
     CHECK(msg[0] == 0, "an empty kmsg record is empty");
     {
