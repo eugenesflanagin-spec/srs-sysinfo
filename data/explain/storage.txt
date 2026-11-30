@@ -72,3 +72,601 @@ sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/inode.c - btrfs_p
 sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/messages.c - _btrfs_printk(): the prefix "%sBTRFS %s (device %s%s): %pV" (the second %s is an optional state, such as ' state EA')
 sources: https://btrfs.readthedocs.io/en/latest/Checksumming.html - Btrfs checksumming: what is checked and when
 sources: https://btrfs.readthedocs.io/en/latest/Scrub.html - Btrfs scrub: finding and repairing checksum errors
+
+id: nvme-timeout-polled
+match: ^nvme (nvme[0-9]+): I/O tag [0-9]+ \([0-9a-f]+\) QID ([0-9]+) timeout, completion polled
+parts: ctrl=1, qid=2
+source: kernel
+level: worth-a-look
+sample: nvme nvme0: I/O tag 512 (1200) QID 3 timeout, completion polled
+checked: yes
+plain: The NVMe drive {ctrl} had finished a request, but Linux was not told: the "done" signal (an interrupt) went
+  missing. Linux found the finished request when it looked itself.
+matters: Worth a look if it repeats: nothing was lost, but each time a program waited up to 30 seconds. Missed
+  interrupts point to the drive's firmware, the PCIe power saving or the interrupt setup, not to worn-out flash.
+detail: When a request takes longer than the time limit, Linux first checks the drive's answer queue itself
+  ("polls" it). If the answer is already there, the request was done and only the interrupt that should have
+  announced it was lost. "QID {qid}" is the queue. Linux carries on without resetting the drive.
+do: Note when it happens (after sleep, under load, at random); once in a while is not a problem.
+do: Look for a newer firmware for the drive from its maker, and a newer BIOS for the board.
+do: Look at the drive's health (SMART) on SRS's Storage page, or with smartctl -a /dev/{ctrl}.
+do: If it keeps happening, the PCIe power saving may be involved; the kernel options pcie_aspm=off or
+  nvme_core.default_ps_max_latency_us=0 turn parts of it off (they change power use; ask before you change boot options).
+device: nvme {ctrl}
+word: interrupt = the signal a device sends to say "I am done"; without it Linux does not look until a timer runs out.
+word: QID = the number of the request queue; NVMe drives have several.
+word: polling = Linux looks at the drive's answers itself instead of waiting for a signal.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/pci.c - nvme_timeout(): prints "QID %d timeout, completion polled"
+
+id: nvme-controller-down
+match: ^nvme (nvme[0-9]+): controller is down; will reset: CSTS=0x([0-9a-f]+), PCI_STATUS
+parts: ctrl=1, csts=2
+source: kernel
+level: fix-soon
+sample: nvme nvme0: controller is down; will reset: CSTS=0xffffffff, PCI_STATUS=0xffff
+sample: nvme nvme1: controller is down; will reset: CSTS=0x3, PCI_STATUS=0x10
+sample: nvme nvme0: controller is down; will reset: CSTS=0xffffffff, PCI_STATUS read failed (134)
+checked: yes
+plain: The NVMe drive {ctrl} stopped working (its controller reports a fatal error or cannot be reached), so Linux
+  restarts it.
+matters: Fix soon: while the drive is down, programs that read or write it freeze, and if the restart fails the drive
+  drops off until the next start-up. If it is the system drive, the PC can hang.
+detail: CSTS is the drive's status register. CSTS=0x{csts}: "ffffffff" means the PC got no answer at all - the drive
+  fell off the PCIe bus (often a deep power-saving state it did not wake from, a loose drive or adapter, or a power
+  problem). Other values mean the drive itself reported a fatal error. PCI_STATUS is read to help see what died.
+  Linux then resets the controller; watch for the lines after it to see whether that worked.
+do: Note when it happens (after sleep, when idle, under load or heat).
+do: Look at the drive's health (SMART) on SRS's Storage page: errors, temperature, "media errors", spare space.
+do: Back up important data from this drive.
+do: Look for a newer firmware for the drive and a newer BIOS for the board.
+do: Check the drive's seating, any adapter or enclosure, and its cooling (with the PC switched off).
+do: If it happens after sleep or when idle, the drive's power saving may be the cause; the kernel option
+  nvme_core.default_ps_max_latency_us=0 turns its deepest states off (it changes power use; ask before you change boot options).
+device: nvme {ctrl}
+word: controller = the small computer inside the SSD that runs it.
+word: CSTS = the drive's "controller status" register; all ones (ffffffff) means no answer at all.
+word: PCIe = the fast connection between the drive and the board.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/pci.c - nvme_warn_reset(): prints "controller is down; will reset: CSTS=0x%x, PCI_STATUS=0x%hx"
+
+id: nvme-power-saving-hint
+match: ^nvme (nvme[0-9]+): (Does your device have a faulty power saving mode enabled\?|Try "nvme_core\.default_ps_max_latency_us=0 pcie_aspm=off pcie_port_pm=off" and report a bug)
+parts: ctrl=1
+source: kernel
+level: fix-soon
+sample: nvme nvme0: Does your device have a faulty power saving mode enabled?
+sample: nvme nvme0: Try "nvme_core.default_ps_max_latency_us=0 pcie_aspm=off pcie_port_pm=off" and report a bug
+checked: yes
+plain: Linux's hint after the NVMe drive {ctrl} stopped answering completely: the drive's (or the PCIe link's) power
+  saving may have put it to sleep so deeply that it did not wake up.
+matters: Fix soon: these two lines only appear right after "controller is down" with no answer at all from the drive.
+  The drive was gone for a moment; if it happens again it can freeze the PC or drop the drive.
+detail: Linux prints these hints only when the drive's status reads as all ones, which means nothing answered on the
+  PCIe bus. Some SSDs and boards have power-saving bugs, and the kernel suggests three boot options: the first stops
+  the SSD's deepest power states, the other two stop PCIe link and port power saving. A loose drive or a power problem
+  can look the same.
+do: Note when it happens (after sleep, after idle time) and look at the lines just before it.
+do: Look for a newer firmware for the drive and a newer BIOS for the board.
+do: Back up important data from this drive.
+do: Try the first suggested option on its own: nvme_core.default_ps_max_latency_us=0 (it changes power use; ask
+  before you change boot options). Add pcie_aspm=off only if that does not help.
+do: If it still happens, check the drive's seating and power, and report it to the kernel's NVMe developers as the line asks.
+device: nvme {ctrl}
+word: APST = the SSD's automatic power saving: it switches itself into deeper sleep states when idle.
+word: ASPM = PCIe link power saving.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/pci.c - nvme_warn_reset(): prints "Does your device have a faulty power saving mode enabled?" and "nvme_core.default_ps_max_latency_us=0 pcie_aspm=off pcie_port_pm=off"
+sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/kernel-parameters.txt - boot options: "pcie_aspm=" (PCIe link power saving)
+
+id: nvme-reset-failed
+match: ^nvme (nvme[0-9]+): Disabling device after reset failure: (-?[0-9]+)
+parts: ctrl=1, err=2
+source: kernel
+level: serious
+sample: nvme nvme0: Disabling device after reset failure: -19
+sample: nvme nvme1: Disabling device after reset failure: -4
+checked: yes
+plain: Linux tried to restart the NVMe drive {ctrl} and failed, so it switched the drive off. It is gone until the
+  next start-up.
+matters: Serious: everything on that drive is unreachable now; files that were being written may be lost and its file
+  systems can turn read-only or fail. If it is the system drive, the PC will hang or crash.
+detail: This comes after a failed reset (see the lines before it, often "controller is down" or a timeout). Error
+  {err} is the reason: -19 (ENODEV) means the drive no longer answers at all. Linux marks the drive dead and removes it.
+do: Save your work on other drives now, then restart the PC; the drive usually comes back after a full power-off.
+do: Back up the data on this drive as soon as it is back.
+do: Look at the drive's health (SMART) on SRS's Storage page: errors, temperature, "media errors", spare space.
+do: Look for a newer drive firmware and BIOS; check the drive's seating, adapter and cooling.
+do: If it happens after sleep or when idle, see the power-saving hint lines; if it keeps happening, the drive may be failing.
+device: nvme {ctrl}
+word: reset = Linux restarts the drive's controller to get it working again.
+word: ENODEV (-19) = "no such device": the drive does not answer any more.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/pci.c - nvme_reset_work(): prints "Disabling device after reset failure: %d"
+sources: https://man7.org/linux/man-pages/man3/errno.3.html - errno(3): the error numbers
+
+id: nvme-media-error
+match: ^(nvme[0-9]+n[0-9]+): [A-Za-z /]+\(0x[0-9a-f]+\) @ LBA ([0-9]+), [0-9]+ blocks, [^(]+ \(sct 0x2 / sc 0x([0-9a-f]+)\)
+parts: dev=1, lba=2, sc=3
+source: kernel
+level: serious
+sample: nvme0n1: Read(0x2) @ LBA 123456, 8 blocks, Unrecovered Read Error (sct 0x2 / sc 0x81) DNR
+sample: nvme1n1: Write(0x1) @ LBA 98304, 256 blocks, Write Fault (sct 0x2 / sc 0x80)
+sample: nvme0n1: I/O Cmd(0x2) @ LBA 123456, 8 blocks, I/O Error (sct 0x2 / sc 0x81) DNR
+checked: yes
+plain: The NVMe drive {dev} could not read or write some of its storage (a media error) at block {lba}.
+matters: Serious: the data at that place could not be read back (or written), so a file or a part of the file system
+  there may be damaged. One bad spot can stay alone; more of them can mean the flash is wearing out.
+detail: "sct 0x2" is the NVMe group "media and data integrity errors": the drive itself says the storage failed.
+  "sc 0x{sc}" is the exact error: 0x81 "Unrecovered Read Error" (data unreadable), 0x80 "Write Fault", others are
+  check failures. "LBA" is the block number on the drive, "blocks" how many. "DNR" means "do not retry": the drive says
+  trying again will not help. Some kernels print only "I/O Cmd" and "I/O Error" instead of the names.
+do: Back up what you need from this drive now.
+do: Look at the drive's health (SMART) on SRS's Storage page, or with smartctl -a /dev/{dev}: "Media and Data
+  Integrity Errors", "Percentage Used" and spare space.
+do: Find which file is affected: the file system's own check tools (for Btrfs a scrub) list damaged files.
+do: If the count of media errors grows, plan to replace the drive; contact the maker if it is under warranty.
+device: block {dev}
+word: LBA = logical block address: the number of a block on the drive.
+word: media error = the drive's storage cells could not give back (or take) the data.
+word: DNR = "do not retry": the drive says the same request will fail again.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/core.c - nvme_log_error(): prints "%s: %s(0x%x) @ LBA %llu, %u blocks, %s (sct 0x%x / sc 0x%x) %s%s"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/constants.c - nvme_get_error_status_str(): the names "Unrecovered Read Error" and "Write Fault"
+
+id: nvme-io-cmd-error
+match: ^(nvme[0-9]+n[0-9]+): [A-Za-z /]+\(0x[0-9a-f]+\) @ LBA ([0-9]+), [0-9]+ blocks, ([^(]+) \(sct 0x[013] / sc 0x[0-9a-f]+\)
+parts: dev=1, lba=2, status=3
+source: kernel
+level: fix-soon
+sample: nvme0n1: Write(0x1) @ LBA 2048, 32 blocks, Internal Error (sct 0x0 / sc 0x6) DNR
+sample: nvme0n1: Dataset Management(0x9) @ LBA 0, 0 blocks, Invalid Field in Command (sct 0x0 / sc 0x2) DNR
+sample: nvme1n1: I/O Cmd(0x2) @ LBA 4096, 8 blocks, I/O Error (sct 0x0 / sc 0x4)
+checked: yes
+plain: The NVMe drive {dev} refused or failed a read, write or other command near block {lba} ({status}).
+matters: Fix soon if it is a read or write: the program got an error and that data was not read or saved. If it is
+  only a "Dataset Management" (trim) or "Write Zeroes" command that the drive does not support, it is a compatibility
+  quirk and your data is safe.
+detail: Linux prints the command (Read, Write, Flush, Dataset Management = trim, Write Zeroes), the block number, how
+  many blocks, and the drive's answer. "sct" is the answer's group: 0x0 general errors (for example "Internal Error",
+  "Invalid Field in Command"), 0x1 command-specific, 0x3 path errors. "DNR" means "do not retry". Media errors
+  (sct 0x2) have their own entry. Some kernels print only "I/O Cmd" and "I/O Error" instead of the names.
+do: Note which command failed and how often.
+do: Look at the drive's health (SMART) on SRS's Storage page, or with smartctl -a /dev/{dev}.
+do: Look for a newer firmware for the drive from its maker.
+do: If writes or reads fail again and again, back up your data and check the drive's seating and cooling.
+device: block {dev}
+word: LBA = logical block address: the number of a block on the drive.
+word: trim (Dataset Management) = telling the SSD which blocks are no longer used.
+word: DNR = "do not retry": the drive says the same request will fail again.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/core.c - nvme_log_error(): prints "%s: %s(0x%x) @ LBA %llu, %u blocks, %s (sct 0x%x / sc 0x%x) %s%s"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/constants.c - the answer names, for example "Invalid Field in Command" and "Internal Error"
+
+id: nvme-missing-subnqn
+match: ^nvme (nvme[0-9]+): missing or invalid SUBNQN field\.
+parts: ctrl=1
+source: kernel
+level: harmless
+sample: nvme nvme0: missing or invalid SUBNQN field.
+checked: yes
+plain: The NVMe drive {ctrl} did not fill in an ID field (its "subsystem name") that newer drives should have, so Linux
+  made one up.
+matters: Harmless: it is a small slip in the drive's firmware. The name only matters for drives shared over a
+  network or between controllers, not for a drive inside a PC.
+detail: NVMe 1.2.1 and later drives should report a "subsystem NVMe qualified name" (SUBNQN). When it is empty or
+  broken, Linux prints this warning and builds a name from the drive's maker, model and serial number instead. The
+  drive works normally.
+do: Nothing needed. A newer drive firmware may fill the field in.
+device: nvme {ctrl}
+word: SUBNQN = the drive's long unique name used by NVMe for sharing and multipath.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/core.c - nvme_init_subnqn(): prints "missing or invalid SUBNQN field."
+
+id: ata-exception
+match: ^(ata[0-9]+)(\.[0-9]+)?: exception Emask 0x([0-9a-f]+) SAct 0x[0-9a-f]+ SErr 0x([0-9a-f]+) action 0x[0-9a-f]+
+parts: port=1, emask=3, serr=4
+source: kernel
+level: fix-soon
+sample: ata3.00: exception Emask 0x0 SAct 0x40000 SErr 0x0 action 0x0
+sample: ata3: exception Emask 0x10 SAct 0x0 SErr 0x4050000 action 0xe frozen
+sample: ata1.00: exception Emask 0x0 SAct 0x0 SErr 0x0 action 0x6 frozen t4
+checked: yes
+plain: A SATA drive or its connection on port {port} had an error, and Linux started its error handling for it.
+matters: Fix soon if it repeats: reads or writes failed or hung, and Linux may have to reset the link. A single one
+  after plugging a drive in or waking from sleep can be a passing glitch.
+detail: This is the first line of an ATA error report; the lines after it say more (failed command, status, error).
+  "Emask 0x{emask}" is Linux's error class, as bits: 0x1 the drive reported an error, 0x2 the drive answered out of
+  order (HSM), 0x4 timeout, 0x8 media error, 0x10 the SATA link (cable, connector, power), 0x20 the controller's bus.
+  0x0 means the error belongs to single commands: the "res" line after it gives their class. "SErr 0x{serr}" are
+  the link's error bits, "SAct" the queued commands, "action" what Linux will do (0x6 or 0xe include a link reset).
+  "frozen" means the port was stopped until the reset; "t4", "t3" and so on mean error handling had to run again
+  (Linux counts down from 5 tries). "ata3.00" is port 3, device 0.
+do: Note when it happens and read the lines that follow it: the error type points to the cause.
+do: Look at the drive's health (SMART) on SRS's Storage page: reallocated and pending sectors, CRC errors.
+do: With the PC switched off, reseat or replace the SATA cable and try another SATA port or power connector.
+do: If errors keep coming, back up your data from this drive.
+word: Emask = Linux's error mask: what kind of error it was.
+word: SErr = the SATA link's own error register.
+word: link reset = Linux restarts the connection to the drive.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/ata/libata-eh.c - ata_eh_link_report(): prints "exception Emask 0x%x "
+
+id: ata-error-detail
+match: ^(ata[0-9]+)(\.[0-9]+)?: (failed command: [A-Za-z0-9 ()/-]+|cmd [0-9a-f]{2}/[0-9a-f]{2}:|status: \{ [A-Za-z ]+\}|SError: \{ [A-Za-z0-9 ]+\}|irq_stat 0x[0-9a-f]+)|^[[:space:]]*res [0-9a-f]{2}/[0-9a-f]{2}:[0-9a-f:/]+ Emask 0x[0-9a-f]+ \(
+source: kernel
+level: worth-a-look
+sample: ata3.00: failed command: READ FPDMA QUEUED
+sample: ata3.00: cmd 60/08:90:00:a8:3c/00:00:12:00:00/40 tag 18 ncq dma 4096 in
+sample: res 41/40:00:08:a8:3c/00:00:12:00:00/40 Emask 0x409 (media error) <F>
+sample: ata3.00: status: { DRDY ERR }
+sample: ata3: SError: { PHYRdyChg CommWake DevExch }
+sample: ata3.00: irq_stat 0x40000008
+sample: ata3: irq_stat 0x00400040, connection status changed
+checked: yes
+plain: A detail line of an ATA (SATA) error report: which command failed and what the drive or link said.
+matters: Worth a look: on its own it says nothing new. Read it together with the "exception" line above it and the
+  "error" line after it, which say how bad it is.
+detail: "failed command" names the command (READ or WRITE FPDMA QUEUED = a normal queued read or write, FLUSH CACHE =
+  saving the drive's cache, "unknown" on kernels without verbose errors). The "cmd" and "res" lines are the raw
+  command and result; "(media error)", "(timeout)", "(ATA bus error)" or "(device error)" at the end of "res" is the
+  short summary. "status" DRDY ERR means the drive was ready and reported an error; Busy means it did not answer.
+  "SError" lists link problems: BadCRC, 10B8B, Dispar and UnrecovData point to signal errors (cable, connector),
+  PHYRdyChg, CommWake and DevExch to the link going down and up (power, hot-plug, loose cable). "irq_stat" is the
+  controller's raw interrupt status.
+do: Read the "exception" and "error" lines that belong to the same report.
+do: If SError shows BadCRC or 10B8B, or "res" ends in "(ATA bus error)", replace the SATA cable first.
+do: If "res" ends in "(media error)", look at the drive's health (SMART) on SRS's Storage page and back up the drive.
+word: FPDMA QUEUED = NCQ, the normal way SATA drives take several reads and writes at once.
+word: SError = the SATA link's error register; its flags say what went wrong on the cable.
+word: CRC = a check value; a CRC error means data was garbled on the way.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/ata/libata-eh.c - ata_eh_link_report(): prints "failed command: %s", "DRDY " and "Emask 0x%x (%s)%s"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/ata/libahci.c - ahci_error_intr(): adds "irq_stat 0x%08x" and "connection status changed"
+
+id: ata-error-unc
+match: ^(ata[0-9]+\.[0-9]+): error: \{ (ICRC )?UNC
+parts: dev=1
+source: kernel
+level: serious
+sample: ata3.00: error: { UNC }
+sample: ata2.00: error: { ICRC UNC ABRT }
+checked: yes
+plain: The SATA drive {dev} could not read some of its data: UNC means "uncorrectable", the data at that spot is
+  unreadable.
+matters: Serious: the file or file-system part stored there may be damaged, and a hard drive or SSD that has unreadable
+  sectors can get more of them.
+detail: UNC is the drive's own answer: it tried to read a sector, even with its error correction, and failed. The
+  drive usually marks the sector as "pending"; it is replaced (reallocated) when it is written again. Linux passes the
+  error on as an I/O error (see the "I/O error, dev" and "Medium Error" lines).
+do: Back up what you need from this drive now.
+do: Look at the drive's health (SMART) on SRS's Storage page, or with smartctl -a /dev/sdX: reallocated, pending and
+  offline-uncorrectable sectors.
+do: Run the drive's own long self-test (for example from the Disks app); it does not change your data.
+do: If the number of bad sectors grows, plan to replace the drive.
+word: UNC = uncorrectable: the drive could not read the data even with its error correction.
+word: sector = the smallest piece a drive reads or writes (512 or 4096 bytes).
+word: reallocated sector = a bad sector the drive has swapped for a spare one.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/ata/libata-eh.c - ata_eh_link_report(): prints the error flags line with "UNC "
+
+id: ata-error-icrc
+match: ^(ata[0-9]+\.[0-9]+): error: \{ ICRC (AMNF )?(IDNF )?(ABRT )?\}
+parts: dev=1
+source: kernel
+level: fix-soon
+sample: ata3.00: error: { ICRC ABRT }
+sample: ata4.00: error: { ICRC }
+sample: ata4.00: error: { ICRC IDNF }
+sample: ata4.00: error: { ICRC AMNF }
+checked: yes
+plain: Data on its way between the PC and the SATA drive {dev} arrived garbled (an interface CRC error).
+matters: Fix soon: the drive is usually fine, but the connection is not - most often the SATA cable or connector.
+  Linux retries, but repeated errors slow the drive down and can make reads and writes fail.
+detail: ICRC means the drive got a transfer whose check value did not match, so it refused the command (ABRT often
+  comes with it). The drive counts these in SMART as "UDMA CRC Error Count". A worn or kinked cable, a loose plug, a
+  bad port, or electrical noise are the usual causes.
+do: With the PC switched off, reseat the SATA cable at both ends, or replace it with a good one.
+do: Try another SATA port on the board.
+do: Look at the drive's SMART value "UDMA CRC Error Count" on SRS's Storage page: if it stops growing after a cable
+  change, that was the cause.
+word: CRC = a check value; a CRC error means data was garbled on the way.
+word: ICRC = "interface CRC": the error happened on the cable, not in the drive's storage.
+word: ABRT = the drive aborted the command.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/ata/libata-eh.c - ata_eh_link_report(): prints the error flags line with "ICRC "
+
+id: ata-error-other
+match: ^(ata[0-9]+\.[0-9]+): error: \{ (AMNF )?(IDNF )?(ABRT )?\}
+parts: dev=1
+source: kernel
+level: worth-a-look
+sample: ata1.00: error: { ABRT }
+sample: ata1.00: error: { IDNF }
+sample: ata1.00: error: { AMNF }
+checked: yes
+plain: The SATA drive {dev} refused or could not do a command (ABRT = aborted, IDNF = sector not found).
+matters: Usually fine for ABRT alone: often the drive does not support an optional command Linux tried, and Linux
+  goes on without it. Worth a look if it comes with failed reads or writes, or with IDNF, which can mean a
+  drive problem.
+detail: ABRT means the drive aborted the command: it does not support it, a setting is not allowed, or (with other
+  errors) it could not finish it. IDNF means the drive could not find the requested sector (wrong address, or a
+  drive fault). AMNF ("address mark not found") is an old error mostly seen on very old drives. See the
+  "failed command" line of the same report to know which command it was.
+do: If everything works and only ABRT appears at start-up, you can leave it.
+do: Look at the "failed command" line just before it: an aborted READ or WRITE matters more than a settings command.
+do: Look at the drive's health (SMART) on SRS's Storage page if it repeats or comes with IDNF.
+word: ABRT = the drive aborted the command.
+word: IDNF = "ID not found": the drive could not find the sector it was asked for.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/ata/libata-eh.c - ata_eh_link_report(): prints the error flags line with "ABRT " and "IDNF "
+
+id: ata-resetting-link
+match: ^(ata[0-9]+)(\.[0-9]+)?: (hard|soft) resetting link$
+parts: port=1
+source: kernel
+level: worth-a-look
+sample: ata3: hard resetting link
+sample: ata2.01: soft resetting link
+checked: yes
+plain: Linux is restarting the connection to the SATA drive on port {port}, usually to recover from an error.
+matters: Worth a look if it comes after error lines or repeats: something made the drive or its link stop answering.
+  After plugging a drive in (hot-plug) it is normal.
+detail: Linux resets a SATA link after an error it cannot otherwise clear, or when a device is plugged in. A
+  "hard" reset restarts the SATA link (COMRESET); a "soft" reset only restarts the drive's command handling. The
+  lines that follow say whether the link came back ("SATA link up") and which speed it uses.
+do: Look at the lines before it: the "exception" report says why Linux reset the link.
+do: If it repeats, reseat or replace the SATA cable and power connector (PC switched off) and try another port.
+do: Look at the drive's health (SMART) on SRS's Storage page.
+word: link = the SATA connection between the board and the drive.
+word: COMRESET = the SATA signal that restarts the link.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/ata/libata-eh.c - ata_eh_reset(): prints "%s resetting link"
+
+id: ata-limit-link-speed
+match: ^(ata[0-9]+)(\.[0-9]+)?: limiting SATA link speed to ([0-9.]+ Gbps)
+parts: port=1, speed=3
+source: kernel
+level: worth-a-look
+sample: ata3: limiting SATA link speed to 3.0 Gbps
+sample: ata5.01: limiting SATA link speed to 1.5 Gbps
+checked: yes
+plain: After repeated errors, Linux slowed the SATA link on port {port} down to {speed} to make it more reliable.
+matters: Worth a look: the drive keeps working, but slower, and the errors before this line had a cause - most often
+  the cable or connector.
+detail: When a SATA link keeps failing, Linux steps its speed down (6.0 to 3.0 to 1.5 Gbps) because a slower link
+  copes better with a poor connection. The line is printed by Linux's error handling, after the errors above it.
+do: Look at the error lines before it to see what failed.
+do: With the PC switched off, reseat or replace the SATA cable and try another port.
+do: Look at the drive's SMART value "UDMA CRC Error Count" on SRS's Storage page.
+word: Gbps = gigabits per second: the link speed. SATA runs at 1.5, 3.0 or 6.0 Gbps.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/ata/libata-sata.c - sata_down_spd_limit(): prints "limiting SATA link speed to %s"
+
+id: ata-reset-failed
+match: ^(ata[0-9]+)(\.[0-9]+)?: reset failed, giving up$
+parts: port=1
+source: kernel
+level: fix-soon
+sample: ata3: reset failed, giving up
+sample: ata3.01: reset failed, giving up
+checked: yes
+plain: Linux gave up on the SATA link on port {port}: every reset failed, so the drive there cannot be used.
+matters: Fix soon: the drive is not usable until it comes back (re-plug or restart); files on it cannot be read or
+  saved, and if it holds the system the PC can stop working.
+detail: Linux resets a SATA link several times (waiting longer each time) when the drive stops answering. When the
+  last try fails too, it prints this and stops; the drive stays unusable until it is plugged in again or the PC
+  restarts. Common causes are a loose or bad cable, a power connector, a power problem, or a failing drive.
+  "ata3.01" is port 3, link 1 of a port multiplier.
+do: Save your work and restart the PC; switch it off fully if the drive does not come back.
+do: With the PC switched off, reseat the drive's SATA and power cables; try another cable, port and power connector.
+do: When the drive is back, look at its health (SMART) on SRS's Storage page and back up its data.
+word: link reset = Linux restarts the connection to the drive.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/ata/libata-eh.c - ata_eh_recover(): prints "reset failed, giving up"
+
+id: scsi-cmd-failed
+match: ^sd [0-9]+:[0-9]+:[0-9]+:[0-9]+: \[(sd[a-z]+)\] tag#[0-9]+ FAILED Result: hostbyte=([A-Z_]+|0x[0-9a-f]+) driverbyte=
+parts: dev=1, host=2
+source: kernel
+level: worth-a-look
+sample: sd 2:0:0:0: [sdb] tag#5 FAILED Result: hostbyte=DID_OK driverbyte=DRIVER_OK cmd_age=0s
+sample: sd 6:0:0:0: [sdc] tag#0 FAILED Result: hostbyte=DID_NO_CONNECT driverbyte=DRIVER_OK cmd_age=12s
+sample: sd 4:0:0:0: [sdd] tag#3 FAILED Result: hostbyte=0x07 driverbyte=DRIVER_OK cmd_age=30s
+checked: yes
+plain: A read, write or other command to the drive {dev} failed ({host}).
+matters: Worth a look: right after you unplug a USB drive it is expected. Otherwise the lines after it (Sense Key,
+  "I/O error, dev") say what went wrong, and repeated failures need attention.
+detail: SATA, USB and SAS drives all go through Linux's SCSI layer, which prints this line when a command ends with an
+  error. "hostbyte" is what the controller or USB bridge said: DID_OK means the command reached the drive and the drive
+  reported the error (see the "Sense Key" line), DID_NO_CONNECT or DID_BAD_TARGET means the drive is gone (unplugged,
+  dropped off), DID_TIME_OUT means no answer in time, DID_ERROR or DID_SOFT_ERROR a controller or bridge problem.
+  "cmd_age" is how long the command had been waiting.
+do: If you had just unplugged or switched off the drive, you can leave it.
+do: Read the next lines (Sense Key, Add. Sense, I/O error): they say what failed.
+do: Look at the drive's health (SMART) on SRS's Storage page.
+do: For a USB drive, try another port and cable, and a powered hub for drives that need more power.
+device: block {dev}
+word: SCSI layer = the part of Linux that handles SATA, USB and SAS drives.
+word: hostbyte = the controller's (or USB bridge's) result for the command.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/scsi/scsi_logging.c - scsi_print_result(): prints "Result: " and "hostbyte=%s "
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/scsi/constants.c - the hostbyte names "DID_OK", "DID_NO_CONNECT"
+
+id: scsi-medium-error
+match: ^sd [0-9]+:[0-9]+:[0-9]+:[0-9]+: \[(sd[a-z]+)\] (tag#[0-9]+ )?(Sense Key : Medium Error|Add\. Sense: Unrecovered read error)
+parts: dev=1
+source: kernel
+level: serious
+sample: sd 2:0:0:0: [sdb] tag#5 Sense Key : Medium Error [current]
+sample: sd 2:0:0:0: [sdb] tag#5 Add. Sense: Unrecovered read error - auto reallocate failed
+sample: sd 0:0:0:0: [sda] Add. Sense: Unrecovered read error
+checked: yes
+plain: The drive {dev} reported that it could not read (or write) some of its storage (a medium error).
+matters: Serious: the file or file-system part stored there may be damaged, and a drive with unreadable sectors can
+  get more of them.
+detail: "Sense Key" and "Add. Sense" are the drive's own error report. "Medium Error" with "Unrecovered read error"
+  means the storage itself failed at that spot, even after the drive's error correction. "auto reallocate failed"
+  means the drive could not swap the sector for a spare yet; that usually happens when the sector is written again.
+  The "I/O error, dev" line next to it gives the sector number.
+do: Back up what you need from this drive now.
+do: Look at the drive's health (SMART) on SRS's Storage page, or with smartctl -a /dev/{dev}: reallocated, pending
+  and uncorrectable sectors.
+do: Run the drive's own long self-test (for example from the Disks app); it does not change your data.
+do: If bad sectors keep appearing, plan to replace the drive.
+device: block {dev}
+word: sense data = the drive's detailed answer when a command fails.
+word: medium = the drive's storage itself (platters or flash).
+word: sector = the smallest piece a drive reads or writes (512 or 4096 bytes).
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/scsi/scsi_logging.c - scsi_format_sense_hdr() and scsi_format_extd_sense(): print "Sense Key : " and "Add. Sense: %s"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/scsi/constants.c - the sense key name "Medium Error"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/scsi/sense_codes.h - the text "Unrecovered read error"
+
+id: sd-cache-info
+match: ^sd [0-9]+:[0-9]+:[0-9]+:[0-9]+: \[(sd[a-z]+)\] (No Caching mode page found|Assuming drive cache: write through|Cache data unavailable)$
+parts: dev=1
+source: kernel
+level: harmless
+sample: sd 6:0:0:0: [sdc] No Caching mode page found
+sample: sd 6:0:0:0: [sdc] Assuming drive cache: write through
+sample: sd 6:0:0:0: [sdc] Cache data unavailable
+checked: yes
+plain: The drive {dev} did not say whether it has a write cache, so Linux assumes the safe setting ("write through").
+matters: Harmless: many USB sticks, card readers and USB adapters do not answer this question. Linux then plays it
+  safe, and the drive works normally.
+detail: When a drive is attached, Linux asks for its "Caching mode page" to learn whether it holds writes in a cache.
+  Simple USB devices often do not have that page. "Write through" means Linux treats every write as going straight
+  to the storage, which is the careful choice. "Write through" can also follow "Asking for cache data failed"; that
+  line is not part of this entry, and any real drive fault shows up in other lines.
+do: Nothing needed. As always with USB drives, use "safely remove" or eject before unplugging.
+device: block {dev}
+word: write cache = fast memory in the drive that holds writes before they reach the storage.
+word: write through = writes go straight to the storage, not held in a cache.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/scsi/sd.c - sd_read_cache_type(): prints "No Caching mode page found", "Assuming drive cache: write through" and "Cache data unavailable"
+
+id: blk-io-error
+match: ^I/O error, dev ([a-z0-9_-]+), sector ([0-9]+) op 0x[0-9a-f]+:\(([A-Z_]+)\)
+parts: dev=1, sector=2, op=3
+source: kernel
+level: fix-soon
+sample: I/O error, dev sdb, sector 2048 op 0x0:(READ) flags 0x80700 phys_seg 1 prio class 0
+sample: I/O error, dev nvme0n1, sector 976773120 op 0x1:(WRITE) flags 0x8800 phys_seg 32 prio class 2
+checked: yes
+plain: A {op} on the drive {dev} failed at sector {sector}; the program that asked got an error.
+matters: Fix soon: data was not read or not saved. Right after a USB drive was unplugged it can be expected;
+  otherwise the drive, its cable or its controller has a problem.
+detail: The block layer prints this when a request ends with a plain I/O error. "op" is the kind of request (READ,
+  WRITE, FLUSH, DISCARD = trim), "sector" where it was (in 512-byte units), "flags" and "phys_seg" are details of
+  the request. The lines just before it, from the drive's driver (ata, sd, nvme, usb), say why it failed.
+do: Read the drive's lines just before it to see the cause.
+do: Look at the drive's health (SMART) on SRS's Storage page, or with smartctl -a /dev/{dev}.
+do: For a USB drive, try another port and cable; for a SATA drive, reseat or replace the cable (PC switched off).
+do: If errors repeat, back up your data from this drive.
+device: block {dev}
+word: block layer = the part of Linux between file systems and drive drivers.
+word: sector = a 512-byte unit used to count positions on a drive.
+sources: https://github.com/torvalds/linux/blob/v6.12/block/blk-mq.c - blk_print_req_error(): prints "%s error, dev %s, sector %llu op 0x%x:(%s) flags 0x%x "
+sources: https://github.com/torvalds/linux/blob/v6.12/block/blk-core.c - blk_errors[]: the name "I/O" for a plain I/O error
+
+id: blk-medium-error
+match: ^critical medium error, dev ([a-z0-9_-]+), sector ([0-9]+) op 0x[0-9a-f]+:\(([A-Z_]+)\)
+parts: dev=1, sector=2, op=3
+source: kernel
+level: serious
+sample: critical medium error, dev sda, sector 123456789 op 0x0:(READ) flags 0x0 phys_seg 1 prio class 0
+checked: yes
+plain: The drive {dev} could not {op} sector {sector} because its storage failed there (a medium error).
+matters: Serious: the data at that spot could not be read (or written), so a file or file-system part may be damaged,
+  and a drive with bad sectors can get more of them.
+detail: The block layer prints this when the drive reported a media problem (for example the SCSI "Medium Error" or
+  an NVMe media error), not a cable or timeout problem. The drive's own lines just before it give more detail.
+do: Back up what you need from this drive now.
+do: Look at the drive's health (SMART) on SRS's Storage page, or with smartctl -a /dev/{dev}: reallocated, pending
+  and uncorrectable sectors, or for NVMe "Media and Data Integrity Errors".
+do: Run the drive's own long self-test if it has one, and plan to replace the drive if bad sectors keep appearing.
+device: block {dev}
+word: medium = the drive's storage itself (platters or flash).
+word: sector = a 512-byte unit used to count positions on a drive.
+sources: https://github.com/torvalds/linux/blob/v6.12/block/blk-mq.c - blk_print_req_error(): prints "%s error, dev %s, sector %llu op 0x%x:(%s) flags 0x%x "
+sources: https://github.com/torvalds/linux/blob/v6.12/block/blk-core.c - blk_errors[]: the name "critical medium"
+
+id: blk-timeout-error
+match: ^timeout error, dev ([a-z0-9_-]+), sector ([0-9]+) op 0x[0-9a-f]+:\(([A-Z_]+)\)
+parts: dev=1, sector=2, op=3
+source: kernel
+level: fix-soon
+sample: timeout error, dev sdc, sector 4096 op 0x1:(WRITE) flags 0x4000 phys_seg 16 prio class 2
+checked: yes
+plain: A {op} on the drive {dev} (sector {sector}) got no answer in time and was given up.
+matters: Fix soon: the program got an error and the data was not read or saved, and a drive that stops answering can
+  drop off completely.
+detail: The block layer prints this when a request ends because the drive did not answer before its time limit
+  (usually 30 seconds). Common causes: a drive that hangs or is failing, its power saving, a USB bridge or cable, or
+  the controller. The driver's lines just before it (timeouts, resets) say more.
+do: Note when it happens (after sleep, under load) and read the lines just before it.
+do: Look at the drive's health (SMART) on SRS's Storage page.
+do: Check the drive's cable, port and power; for USB drives try another port and a powered hub.
+do: If it repeats, back up your data from this drive.
+device: block {dev}
+word: timeout = no answer before the time limit.
+sources: https://github.com/torvalds/linux/blob/v6.12/block/blk-mq.c - blk_print_req_error(): prints "%s error, dev %s, sector %llu op 0x%x:(%s) flags 0x%x "
+sources: https://github.com/torvalds/linux/blob/v6.12/block/blk-core.c - blk_errors[]: the name "timeout"
+
+id: blk-buffer-read-error
+match: ^Buffer I/O error on dev ([a-z0-9_-]+), logical block ([0-9]+), async page read
+parts: dev=1, block=2
+source: kernel
+level: fix-soon
+sample: Buffer I/O error on dev sdb1, logical block 0, async page read
+sample: Buffer I/O error on dev nvme0n1p3, logical block 1048576, async page read
+checked: yes
+plain: Linux could not read block {block} of {dev}; the read failed in the drive or on the way.
+matters: Fix soon: the data there could not be read. Right after a USB drive or memory card was pulled out it is
+  expected; otherwise it is a sign of a drive, card or connection problem.
+detail: This comes from Linux's page cache when a read of whole blocks fails, often while a disk tool or the desktop
+  reads the start of a drive (partition table, file-system label). "logical block" is counted in the device's block
+  size, not in sectors. The drive's own lines and the "I/O error, dev" line before it say why.
+do: If the device had just been removed, you can leave it.
+do: Read the drive's lines just before it to see the cause.
+do: Look at the drive's health (SMART) on SRS's Storage page; for a memory card or USB stick, copy off your data and
+  try another reader or port.
+device: block {dev}
+word: page cache = the memory where Linux keeps file and disk data it has read.
+word: logical block = a numbered piece of the device, counted in its block size.
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/buffer.c - buffer_io_error(): prints "Buffer I/O error on dev %pg, logical block %llu%s" with ", async page read"
+
+id: blk-buffer-lost-write
+match: ^Buffer I/O error on dev ([a-z0-9_-]+), logical block ([0-9]+), lost (async|sync) page write
+parts: dev=1, block=2
+source: kernel
+level: serious
+sample: Buffer I/O error on dev sdb1, logical block 524288, lost async page write
+sample: Buffer I/O error on dev mmcblk0p1, logical block 1024, lost sync page write
+checked: yes
+plain: Data that should have been saved to {dev} (block {block}) could not be written and was lost.
+matters: Serious: the file or file-system part written there is now incomplete or damaged, especially if the device
+  was pulled out without "safely remove". The file system may need a check.
+detail: Linux writes cached data out to the drive later ("async") or right away ("sync"). This line means the drive
+  refused or did not get the write - it was gone, failing, read-only, or the connection broke. The data in memory was
+  dropped and the file system marks the error.
+do: If you pulled the device out too early: plug it back in, let the file system be checked (from a live USB or
+  another PC, unmounted for system drives), and copy your files again.
+do: Back up what you can from the device, then check it: SMART on SRS's Storage page for drives; for cards and
+  sticks, try another reader or port.
+do: Always use "safely remove" or eject before unplugging USB drives and cards.
+device: block {dev}
+word: async write = data is kept in memory first and written to the drive a little later.
+word: logical block = a numbered piece of the device, counted in its block size.
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/buffer.c - buffer_io_error(): prints "Buffer I/O error on dev %pg, logical block %llu%s" with ", lost async page write" and ", lost sync page write"
+
+id: md-disk-failure
+match: ^md/raid(1|10)?:(md[a-z0-9_]+): Disk failure on ([a-z0-9_-]+), disabling device\.
+parts: array=2, dev=3
+source: kernel
+level: fix-soon
+sample: md/raid1:md0: Disk failure on sdb1, disabling device.
+sample: md/raid10:md127: Disk failure on nvme1n1p2, disabling device.
+sample: md/raid:md1: Disk failure on sdc1, disabling device.
+checked: yes
+plain: The software RAID {array} took the drive {dev} out of use after errors; the array keeps running on the other
+  drives.
+matters: Fix soon: your data is still there, but the array has less (or no) spare copy now. If another drive fails
+  before this one is replaced, data can be lost.
+detail: Linux's software RAID (md) marks a member drive as faulty when reads or writes to it fail and cannot be
+  fixed from the other copies. The next part of the same message says how many drives are still working. The drive's
+  own error lines before it say what went wrong.
+do: Look at the array: cat /proc/mdstat, or mdadm --detail /dev/{array} (read only).
+do: Back up important data now, while the array still works.
+do: Look at the failed drive's health (SMART) on SRS's Storage page, and check its cable and power.
+do: Replace the drive (or fix the cable) and add it back to the array as the mdadm documentation describes.
+device: block {dev}
+word: RAID = several drives used together so that the data survives one drive failing.
+word: md = Linux's software RAID ("multiple devices").
+word: degraded = the array runs without its full set of drives.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/md/raid1.c - raid1_error(): prints "md/raid1:%s: Disk failure on %pg, disabling device."
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/md/raid10.c - raid10_error(): prints "md/raid10:%s: Disk failure on %pg, disabling device."
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/md/raid5.c - raid5_error(): prints "md/raid:%s: Disk failure on %pg, disabling device."
