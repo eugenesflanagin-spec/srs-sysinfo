@@ -400,7 +400,7 @@ reads those things once, as root, and saves them as text files in your own folde
 
 `srs-root` is read-only. It runs: `dmidecode`, `decode-dimms`, `smartctl -x` and
 `nvme smart-log` for each disk, copies of `/sys/firmware/acpi/tables`, `lspci -vvvnnxxx`, copies
-of `/proc/ioports` and `/proc/iomem`, `dmesg`, `smbstatus` (if Samba is installed) and reads of a
+of `/proc/ioports` and `/proc/iomem`, `dmesg` (also `dmesg -r`, with each line's level, 3.1), `smbstatus` (if Samba is installed) and reads of a
 fixed list of AMD and architectural MSRs through `/dev/cpu/N/msr` (it loads the `msr` kernel module
 for that). Since 2.4 it also reads the items in [5.4](#54-what-srs-root-reads-since-24-and-the-opt-ins).
 
@@ -1743,9 +1743,10 @@ port 2 now. Sources: the kernel's USB hub code and its USB error-code documentat
 **Where the lines come from.** All read only:
 
 - Kernel lines of this start-up: the kernel log (`/dev/kmsg`), read as your user. On some systems only root may read
-  it (`kernel.dmesg_restrict=1`); then SRS uses the copy that *Run as root* saved (`~/.cache/srs/root/dmesg.txt`) if it
-  was saved after this start-up - that copy has no levels, so only lines SRS knows and lines that look like problems
-  are shown - and otherwise the journal's copy of the kernel log.
+  it (`kernel.dmesg_restrict=1`); then SRS uses the copy that *Run as root* saved if it was saved after this start-up:
+  `~/.cache/srs/root/dmesg-raw.txt` (since 3.1, every line with its level, so it is filtered like `/dev/kmsg`), or in a
+  cache from an older SRS `dmesg.txt` - that copy has no levels, so only lines SRS knows and lines that look like
+  problems are shown - and otherwise the journal's copy of the kernel log.
 - Service lines, and kernel lines of earlier periods: `journalctl -o json --priority=warning` (warnings and worse, at
   most 20,000 entries), run with a fixed argument list. On a system without systemd's journal, kernel lines only.
 - Information lines (not warnings) are left out unless SRS knows them as a real problem.
@@ -5689,7 +5690,7 @@ In the classic view:
   Default file name: `srs-report.txt` while **Options -> Redact identifiers in saved reports** is on
   (the default since 3.0), `srs-<hostname>.txt` when you untick it.
 - **Menu -> Save All Items...** saves every one of the 561 items. Default name: `srs-report-all.txt`
-  (`srs-<hostname>-all.txt` with Redact off).
+  (`srs-<hostname>-all.txt` with Redact off). Since 3.1 every item includes **Problems and errors** (`[problems]`): this start-up's warnings and errors from the kernel log and the journal, with their explanations. Redacted like the rest (the default), and in this item also IP addresses and your user name.
   On the author's PC this is about 52,000 lines and takes about 12 seconds.
 
 The same from the command line ([CLI-REFERENCE.md](CLI-REFERENCE.md)):
@@ -5778,7 +5779,7 @@ See [CLI-REFERENCE.md](CLI-REFERENCE.md).
 | `~/.config/plasma-workspace/env/disabled/`, `~/.config/autostart-scripts/disabled/` | Plasma login scripts and autostart scripts turned off in Startup Apps (moved, never deleted). |
 | `~/.config/srs/lineups/*.srslineup` | Your own tab lineups ([6.7](#67-arranging-the-tabs-and-lineups)), the same format as Export lineup. |
 | `~/.cache/srs/empty-items.txt` | The items that had nothing to show on this PC at the last check (hidden from the tabs and lists). Made only by Options -> **Check now** or **Check daily** ([10](#10-options)); delete it to show those items again. |
-| `~/.cache/srs/root/` | Root-only data from `srs-root` (`dmidecode.txt`, `spd.txt`, `smart-*.txt`, `nvme-*.txt`, `acpi-tables/`, `pci-all.txt`, `ioports.txt`, `iomem.txt`, `dmesg.txt`, `msrs.txt`, `collected.txt`; since 2.4 `umc.txt`, `intel-imc.txt`, `aod.bin` / `aod.txt`, `rapl.txt`, `ebda.txt` / `ebda.bin`, `vbios-<pci>.bin`, `gpio.txt`, `efi-systab.txt`, `esrt.txt`, and since 3.0 `dri-debugfs.txt`, with the opt-ins `pmic-*.txt` and `ec.bin`, and the ACPI evaluation log `acpi-calls.txt`; see [5.4](#54-what-srs-root-reads-since-24-and-the-opt-ins)). |
+| `~/.cache/srs/root/` | Root-only data from `srs-root` (`dmidecode.txt`, `spd.txt`, `smart-*.txt`, `nvme-*.txt`, `acpi-tables/`, `pci-all.txt`, `ioports.txt`, `iomem.txt`, `dmesg.txt`, `dmesg-raw.txt` (3.1, with levels), `msrs.txt`, `collected.txt`; since 2.4 `umc.txt`, `intel-imc.txt`, `aod.bin` / `aod.txt`, `rapl.txt`, `ebda.txt` / `ebda.bin`, `vbios-<pci>.bin`, `gpio.txt`, `efi-systab.txt`, `esrt.txt`, and since 3.0 `dri-debugfs.txt`, with the opt-ins `pmic-*.txt` and `ec.bin`, and the ACPI evaluation log `acpi-calls.txt`; see [5.4](#54-what-srs-root-reads-since-24-and-the-opt-ins)). |
 | `~/.local/share/srs/lists/` | `pci.ids`, `usb.ids`, `pnp.ids` downloaded by Update hardware lists, and the previous copies as `.old` ([9.21](#921-update-hardware-lists)). SRS uses each only while it is newer than the system's. |
 | `~/.cache/srs/gpu-load.log` | Output of the last GPU Load command (Burnin / Stress). |
 | `~/.cache/srs/burnin-YYYYMMDD-HHMMSS.txt` | The summary of each finished Burnin / Stress run (one file per run). |
@@ -5966,6 +5967,8 @@ publicly:
 - The **kernel command line**, which contains your root file system's UUID (General Info and
   Speculation Control; the classic Linux panel).
 - The **boot ID**, machine ID and your PC's host name.
+- **Log lines** (3.1, the item Problems and errors, also in `-save=[all]`): host names, serials, MAC and IP addresses
+  and your user name in the kernel's and services' messages.
 
 **Redacted by default (3.0).** A saved report masks these identifiers unless you ask otherwise:
 

@@ -732,8 +732,9 @@ without root.</p>
 <code>nvme smart-log</code> for each disk, copies of
 <code>/sys/firmware/acpi/tables</code>, <code>lspci -vvvnnxxx</code>,
 copies of <code>/proc/ioports</code> and <code>/proc/iomem</code>,
-<code>dmesg</code>, <code>smbstatus</code> (if Samba is installed) and
-reads of a fixed list of AMD and architectural MSRs through
+<code>dmesg</code> (also <code>dmesg -r</code>, with each line's level,
+3.1), <code>smbstatus</code> (if Samba is installed) and reads of a
+fixed list of AMD and architectural MSRs through
 <code>/dev/cpu/N/msr</code> (it loads the <code>msr</code> kernel module
 for that). Since 2.4 it also reads the items in <a
 href="#user-guide--54-what-srs-root-reads-since-24-and-the-opt-ins">5.4</a>.</p>
@@ -3433,11 +3434,12 @@ the kernel's USB hub code and its USB error-code documentation.</p>
 <li>Kernel lines of this start-up: the kernel log
 (<code>/dev/kmsg</code>), read as your user. On some systems only root
 may read it (<code>kernel.dmesg_restrict=1</code>); then SRS uses the
-copy that <em>Run as root</em> saved
-(<code>~/.cache/srs/root/dmesg.txt</code>) if it was saved after this
-start-up - that copy has no levels, so only lines SRS knows and lines
-that look like problems are shown - and otherwise the journal's copy of
-the kernel log.</li>
+copy that <em>Run as root</em> saved if it was saved after this
+start-up: <code>~/.cache/srs/root/dmesg-raw.txt</code> (since 3.1, every
+line with its level, so it is filtered like <code>/dev/kmsg</code>), or
+in a cache from an older SRS <code>dmesg.txt</code> - that copy has no
+levels, so only lines SRS knows and lines that look like problems are
+shown - and otherwise the journal's copy of the kernel log.</li>
 <li>Service lines, and kernel lines of earlier periods:
 <code>journalctl -o json --priority=warning</code> (warnings and worse,
 at most 20,000 entries), run with a fixed argument list. On a system
@@ -10943,8 +10945,13 @@ since 3.0), <code>srs-&lt;hostname&gt;.txt</code> when you untick
 it.</li>
 <li><strong>Menu -&gt; Save All Items...</strong> saves every one of the
 561 items. Default name: <code>srs-report-all.txt</code>
-(<code>srs-&lt;hostname&gt;-all.txt</code> with Redact off). On the
-author's PC this is about 52,000 lines and takes about 12 seconds.</li>
+(<code>srs-&lt;hostname&gt;-all.txt</code> with Redact off). Since 3.1
+every item includes <strong>Problems and errors</strong>
+(<code>[problems]</code>): this start-up's warnings and errors from the
+kernel log and the journal, with their explanations. Redacted like the
+rest (the default), and in this item also IP addresses and your user
+name. On the author's PC this is about 52,000 lines and takes about 12
+seconds.</li>
 </ul>
 <p>The same from the command line (<a
 href="#cli-reference">CLI-REFERENCE.md</a>):</p>
@@ -11192,15 +11199,15 @@ href="#user-guide--10-options">10</a>); delete it to show those items again.</td
 <code>smart-*.txt</code>, <code>nvme-*.txt</code>,
 <code>acpi-tables/</code>, <code>pci-all.txt</code>,
 <code>ioports.txt</code>, <code>iomem.txt</code>,
-<code>dmesg.txt</code>, <code>msrs.txt</code>,
-<code>collected.txt</code>; since 2.4 <code>umc.txt</code>,
-<code>intel-imc.txt</code>, <code>aod.bin</code> / <code>aod.txt</code>,
-<code>rapl.txt</code>, <code>ebda.txt</code> / <code>ebda.bin</code>,
-<code>vbios-&lt;pci&gt;.bin</code>, <code>gpio.txt</code>,
-<code>efi-systab.txt</code>, <code>esrt.txt</code>, and since 3.0
-<code>dri-debugfs.txt</code>, with the opt-ins <code>pmic-*.txt</code>
-and <code>ec.bin</code>, and the ACPI evaluation log
-<code>acpi-calls.txt</code>; see <a
+<code>dmesg.txt</code>, <code>dmesg-raw.txt</code> (3.1, with levels),
+<code>msrs.txt</code>, <code>collected.txt</code>; since 2.4
+<code>umc.txt</code>, <code>intel-imc.txt</code>, <code>aod.bin</code> /
+<code>aod.txt</code>, <code>rapl.txt</code>, <code>ebda.txt</code> /
+<code>ebda.bin</code>, <code>vbios-&lt;pci&gt;.bin</code>,
+<code>gpio.txt</code>, <code>efi-systab.txt</code>,
+<code>esrt.txt</code>, and since 3.0 <code>dri-debugfs.txt</code>, with
+the opt-ins <code>pmic-*.txt</code> and <code>ec.bin</code>, and the
+ACPI evaluation log <code>acpi-calls.txt</code>; see <a
 href="#user-guide--54-what-srs-root-reads-since-24-and-the-opt-ins">5.4</a>).</td>
 </tr>
 <tr>
@@ -11778,6 +11785,9 @@ file system's UUID (General Info and Speculation Control; the classic
 Linux panel).</li>
 <li>The <strong>boot ID</strong>, machine ID and your PC's host
 name.</li>
+<li><strong>Log lines</strong> (3.1, the item Problems and errors, also
+in <code>-save=[all]</code>): host names, serials, MAC and IP addresses
+and your user name in the kernel's and services' messages.</li>
 </ul>
 <p><strong>Redacted by default (3.0).</strong> A saved report masks
 these identifiers unless you ask otherwise:</p>
@@ -28239,8 +28249,9 @@ and Save Report.</p>
 <ul>
 <li><code>Kernel lines</code> / <code>Service lines</code> - where the
 lines were read from: the kernel log (<code>/dev/kmsg</code>),
-srs-root's saved copy (<code>dmesg.txt</code>), or the journal's copy;
-the system journal (<code>journalctl</code>).</li>
+srs-root's saved copy (<code>dmesg-raw.txt</code> with levels since 3.1,
+or <code>dmesg.txt</code> without them in an older cache), or the
+journal's copy; the system journal (<code>journalctl</code>).</li>
 <li><code>Note</code> - what could not be read and why, in plain words
 (for example "The kernel log can only be read as root on this PC").</li>
 <li><code>Hidden</code> - how many lines SRS knows to be harmless were
@@ -28267,8 +28278,9 @@ unknown lines from one driver: that driver (or its hardware) is unhappy;
 the lines around them in <code>journalctl -b</code> say more.</p>
 <p><strong>Where Linux gets it.</strong> <code>/dev/kmsg</code> (read as
 the user; with <code>kernel.dmesg_restrict=1</code> only root may, then
-srs-root's <code>~/.cache/srs/root/dmesg.txt</code> when it was saved
-after this start-up, else the journal);
+srs-root's <code>~/.cache/srs/root/dmesg-raw.txt</code> (with levels;
+<code>dmesg.txt</code> in an older cache) when it was saved after this
+start-up, else the journal);
 <code>journalctl -o json --priority=warning -b 0</code> (read only, a
 fixed argument list). The explanations: SRS's own list
 (<code>data/explain/</code> in the source). A saved report removes
@@ -41869,7 +41881,8 @@ writes a read-only cache; items never run as root.</li>
 <p><strong>Healthy / typical values.</strong> On the author's PC the
 cache has about 24 files, all from the same run:
 <code>dmidecode.txt</code>, <code>dmesg.txt</code>,
-<code>msrs.txt</code>, <code>pci-all.txt</code>, <code>spd.txt</code>,
+<code>dmesg-raw.txt</code> (3.1), <code>msrs.txt</code>,
+<code>pci-all.txt</code>, <code>spd.txt</code>,
 <code>smart-&lt;drive&gt;.txt</code>, NVMe details and more. Tiny
 <code>smart-*.txt</code> files (55 bytes) belong to drives that report
 no SMART data, such as card readers.</p>
@@ -42934,8 +42947,10 @@ reports (SIV syntax)</h3>
 </tr>
 <tr>
 <td><code>-save=[all]</code></td>
-<td>Every item (about 52,000 lines and 12 seconds on the author's
-PC).</td>
+<td>Every item (about 52,000 lines and 12 seconds on the author's PC).
+Since 3.1 this includes <code>[problems]</code>, this start-up's
+warnings and errors with their explanations; redacted by default like
+the rest, and there also IP addresses and your user name.</td>
 </tr>
 <tr>
 <td><code>-save=...=STDOUT</code></td>
@@ -47493,10 +47508,11 @@ report: host name, serials, MAC and IP addresses, the user's name</td>
 </table>
 <p>Where the lines come from: kernel lines of this start-up from
 <code>/dev/kmsg</code> (as your user; where only root may read it,
-srs-root's saved <code>dmesg.txt</code> if it was saved after this
-start-up, else the journal's copy); service lines and earlier periods
-from <code>journalctl -o json --priority=warning -n 20000</code> with
-<code>-b 0</code>, <code>-b -1</code>, <code>--since=-24h</code> or
+srs-root's saved <code>dmesg-raw.txt</code> - with levels, 3.1 - or an
+older cache's <code>dmesg.txt</code> without them, if it was saved after
+this start-up, else the journal's copy); service lines and earlier
+periods from <code>journalctl -o json --priority=warning -n 20000</code>
+with <code>-b 0</code>, <code>-b -1</code>, <code>--since=-24h</code> or
 <code>--since=-7d</code>, run with a fixed argument list (no shell).
 Repeats are grouped; information lines are left out unless SRS knows
 them as a real problem.</p>

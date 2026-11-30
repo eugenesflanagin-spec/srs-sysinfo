@@ -346,7 +346,7 @@ What each item shows: [Section Reference](SECTIONS/README.md).
 | `-save=FILE` | Default items, to FILE. |
 | `-save=[id1][id2]` | Chosen items, to the screen. |
 | `-save=[id1][id2]=FILE` | Chosen items, to FILE. |
-| `-save=[all]` | Every item (about 52,000 lines and 12 seconds on the author's PC). |
+| `-save=[all]` | Every item (about 52,000 lines and 12 seconds on the author's PC). Since 3.1 this includes `[problems]`, this start-up's warnings and errors with their explanations; redacted by default like the rest, and there also IP addresses and your user name. |
 | `-save=...=STDOUT` | The file name `STDOUT` means the screen. |
 
 - `-SAVE` works too (case does not matter), as in SIV.
@@ -2466,7 +2466,7 @@ sysreport-search explain --entries [--json]
 | `--no-redact` | Keep identifiers. Without it the output removes them like a saved report: host name, serials, MAC and IP addresses, the user's name | redacted |
 
 Where the lines come from: kernel lines of this start-up from `/dev/kmsg` (as your user; where only root may read it,
-srs-root's saved `dmesg.txt` if it was saved after this start-up, else the journal's copy); service lines and earlier
+srs-root's saved `dmesg-raw.txt` - with levels, 3.1 - or an older cache's `dmesg.txt` without them, if it was saved after this start-up, else the journal's copy); service lines and earlier
 periods from `journalctl -o json --priority=warning -n 20000` with `-b 0`, `-b -1`, `--since=-24h` or `--since=-7d`,
 run with a fixed argument list (no shell). Repeats are grouped; information lines are left out unless SRS knows them as
 a real problem.

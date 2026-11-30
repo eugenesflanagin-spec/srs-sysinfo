@@ -939,25 +939,29 @@ static int read_kmsg(const ex_set *set, ex_report *r, gindex *gi, long long boot
     return !*denied;
 }
 
-/* srs-root's cached dmesg.txt (plain "dmesg": "[  12.345] message", no levels). 1 = read, 0 none, -1 from an earlier start-up */
-static int read_rootcache(const ex_set *set, ex_report *r, gindex *gi, long long boot_s, int all)
+/* does the text have kernel log levels: lines that start "<N>" (dmesg -r / --raw) */
+static int has_levels(const char *t)
 {
-    char path[1200];
-    const char *t = getenv("SRS_TEST_EXPLAIN_ROOT"), *h = getenv("HOME");
-    struct stat st;
-    char *txt, *p;
-    if (testing()) { if (!t || t[0] != '/') return 0; snprintf(path, sizeof path, "%s/dmesg.txt", t); }
-    else if (h) snprintf(path, sizeof path, "%s/.cache/srs/root/dmesg.txt", h);
-    else return 0;
-    if (stat(path, &st)) return 0;
-    if ((long long)st.st_mtime < boot_s) return -1;
-    if (!(txt = slurp(path, 1 << 24))) return 0;
+    const char *p = t;
+    while (p && *p) {
+        if (*p == '<' && isdigit((unsigned char)p[1])) return 1;
+        p = strchr(p, '\n');
+        if (p) p++;
+    }
+    return 0;
+}
+
+/* one cached copy of the kernel log, its lines into the report: "<N>[  12.345] message" (dmesg -r, with levels) or
+   "[  12.345] message" (plain dmesg, no levels: prio -1) */
+static void rootcache_lines(const ex_set *set, ex_report *r, gindex *gi, char *txt, long long boot_s, int all)
+{
+    char *p;
     for (p = txt; p && *p;) {
         char *nl = strchr(p, '\n'), msg[EX_MAXLINE];
         double ts = 0;
         int prio = -1;
         if (nl) *nl = 0;
-        if (*p == '<' && isdigit((unsigned char)p[1])) prio = atoi(p + 1) & 7;   /* dmesg -r keeps the level */
+        if (*p == '<' && isdigit((unsigned char)p[1])) prio = atoi(p + 1) & 7;   /* the level (facility bits dropped) */
         {
             const char *b = strchr(p, '[');
             if (b && b - p < 6) ts = atof(b + 1);
@@ -966,8 +970,33 @@ static int read_rootcache(const ex_set *set, ex_report *r, gindex *gi, long long
         if (msg[0]) add_line(set, r, gi, msg, EX_FROM_KERNEL, prio, boot_s + (long long)ts, "kernel", all);
         p = nl ? nl + 1 : NULL;
     }
-    free(txt);
-    return 1;
+}
+
+/* srs-root's cached copies of the kernel log, read only when saved after this start-up (their file time): since 3.1
+   dmesg-raw.txt ("dmesg -r": every line with its level), else - a cache from before 3.1, or a dmesg without -r - the plain
+   dmesg.txt (no levels). 2 = read with levels, 1 = read without, 0 none, -1 only from an earlier start-up */
+static int read_rootcache(const ex_set *set, ex_report *r, gindex *gi, long long boot_s, int all)
+{
+    char dir[1100], path[1200];
+    const char *t = getenv("SRS_TEST_EXPLAIN_ROOT"), *h = getenv("HOME");
+    static const char *const files[2] = { "dmesg-raw.txt", "dmesg.txt" };
+    struct stat st;
+    int i, stale = 0;
+    if (testing()) { if (!t || t[0] != '/') return 0; snprintf(dir, sizeof dir, "%s", t); }
+    else if (h) snprintf(dir, sizeof dir, "%s/.cache/srs/root", h);
+    else return 0;
+    for (i = 0; i < 2; i++) {
+        char *txt;
+        snprintf(path, sizeof path, "%s/%s", dir, files[i]);
+        if (stat(path, &st)) continue;
+        if ((long long)st.st_mtime < boot_s) { stale = 1; continue; }
+        if (!(txt = slurp(path, 1 << 24))) continue;
+        if (i == 0 && !has_levels(txt)) { free(txt); continue; }   /* (a dmesg that did not know -r: its error text) */
+        rootcache_lines(set, r, gi, txt, boot_s, all);
+        free(txt);
+        return i == 0 ? 2 : 1;
+    }
+    return stale ? -1 : 0;
 }
 
 /* journalctl -o json with a fixed argument list (no shell), its lines read as they come, at most 20000 entries and 64 MB,
@@ -1065,7 +1094,10 @@ void ex_collect(const ex_set *set, int period, int which, int all, ex_report *r)
     if (which != EX_W_SERVICES && period == EX_P_BOOT) {
         int denied = 0, rc;
         if (read_kmsg(set, r, &gi, boot_s, all, &denied)) { got_kernel = 1; snprintf(r->kernel_src, sizeof r->kernel_src, "the kernel log (/dev/kmsg)"); }
-        else if ((rc = read_rootcache(set, r, &gi, boot_s, all)) == 1) {
+        else if ((rc = read_rootcache(set, r, &gi, boot_s, all)) == 2) {
+            got_kernel = 1;
+            snprintf(r->kernel_src, sizeof r->kernel_src, "srs-root's saved copy of the kernel log, with levels (dmesg-raw.txt)");
+        } else if (rc == 1) {
             got_kernel = 1;
             snprintf(r->kernel_src, sizeof r->kernel_src, "srs-root's saved copy of the kernel log (dmesg.txt; it has no levels, so only known lines and lines that look like problems are shown)");
         } else if (rc < 0) note(r, "srs-root's saved copy of the kernel log is from an earlier start-up (Menu > Run as root saves it again).");

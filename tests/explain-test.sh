@@ -122,10 +122,25 @@ touch -d @1764000500 "$R/dmesg.txt"
 rc=$(SRS_TEST_EXPLAIN_KMSG=denied SRS_TEST_EXPLAIN_ROOT=$R run)
 grep -q "srs-root's saved copy of the kernel log" "$TMP/out" && grep -q 'usb 1-2' "$TMP/out" && grep -q '^Unknown (no level) .*firmware load failed' "$TMP/out" && ! grep -q 'all good' "$TMP/out" \
     && ok "kmsg not allowed: srs-root's dmesg.txt (no levels: known lines and problem-looking lines only)" || bad "root cache: $(cat "$TMP/out")"
-touch -d @1763990000 "$R/dmesg.txt"
+# 3.1: srs-root also saves "dmesg -r" (dmesg-raw.txt, every line with its level); the made-up cache has both files
+printf '<3>[    2.000000] usb 1-2: device descriptor read/64, error -71\n<6>[    3.000000] made-up thing: firmware load failed\n<4>[    4.000000] made-up driver: odd reply\n<30>[    5.000000] made-up-daemon: started\n' >"$R/dmesg-raw.txt"
+touch -d @1764000500 "$R/dmesg-raw.txt"
+rc=$(SRS_TEST_EXPLAIN_KMSG=denied SRS_TEST_EXPLAIN_ROOT=$R run)
+grep -q "^Read from: srs-root's saved copy of the kernel log, with levels (dmesg-raw.txt)" "$TMP/out" && grep -q '^Worth a look .*usb 1-2' "$TMP/out" \
+    && grep -q '^Unknown (warning) .*made-up driver: odd reply' "$TMP/out" && ! grep -q 'firmware load failed\|made-up-daemon' "$TMP/out" \
+    && ok "dmesg-raw.txt: used first, with levels (an info line that only looks like a problem is left out now)" || bad "raw cache: $(cat "$TMP/out")"
+printf 'dmesg: invalid option -- '"'"'r'"'"'\n' >"$R/dmesg-raw.txt"; touch -d @1764000500 "$R/dmesg-raw.txt"
+rc=$(SRS_TEST_EXPLAIN_KMSG=denied SRS_TEST_EXPLAIN_ROOT=$R run)
+grep -q "(dmesg.txt; it has no levels" "$TMP/out" && grep -q '^Unknown (no level) .*firmware load failed' "$TMP/out" \
+    && ok "a dmesg-raw.txt without levels (a dmesg that has no -r): dmesg.txt as before" || bad "raw without levels: $(grep '^Read' "$TMP/out")"
+rm -f "$R/dmesg-raw.txt"
+rc=$(SRS_TEST_EXPLAIN_KMSG=denied SRS_TEST_EXPLAIN_ROOT=$R run)
+grep -q "(dmesg.txt; it has no levels" "$TMP/out" && ok "a cache from before 3.1 (dmesg.txt only) still loads" || bad "old cache: $(grep '^Read' "$TMP/out")"
+printf '<3>[    2.000000] usb 1-2: device descriptor read/64, error -71\n' >"$R/dmesg-raw.txt"
+touch -d @1763990000 "$R/dmesg.txt" "$R/dmesg-raw.txt"
 rc=$(SRS_TEST_EXPLAIN_KMSG=denied SRS_TEST_EXPLAIN_ROOT=$R SRS_TEST_EXPLAIN_JOURNAL=$J run)
 grep -q 'is from an earlier start-up' "$TMP/out" && grep -q 'kernel.dmesg_restrict=1' "$TMP/out" && grep -q "the system journal's copy of the kernel log" "$TMP/out" \
-    && ok "a saved copy from an earlier start-up is not used; the journal's copy is" || bad "stale root cache: $(grep -i 'note\|read' "$TMP/out")"
+    && ok "saved copies (both formats) from an earlier start-up are not used; the journal's copy is" || bad "stale root cache: $(grep -i 'note\|read' "$TMP/out")"
 
 echo "== the journal through a stand-in journalctl program"
 FJ=$TMP/fake-journalctl
@@ -197,6 +212,7 @@ ok "bad options: exit 2"
 "$BIN" explain --help | grep -q '^usage: sysreport-search explain' && ok "--help" || bad "--help"
 
 echo "== the report item [problems]"
+"$BIN" --list 2>/dev/null | grep -q '^problems ' && ok "[problems] is in the item list, so -save=[all] (every listed item) includes it" || bad "problems not in --list"
 SRS_TEST_EXPLAIN_KMSG=$K SRS_TEST_EXPLAIN_JOURNAL=$J "$BIN" '-save=[problems]=STDOUT' >"$TMP/rep" 2>/dev/null
 grep -q '^\[problems\]  \[windows\]' "$TMP/rep" && grep -q 'Problems and errors - this start-up' "$TMP/rep" && grep -q 'In plain words' "$TMP/rep" && grep -q 'Does it matter? Serious' "$TMP/rep" \
     && ok "saved report: the list and each explained line's explanation" || bad "report item: $(head -12 "$TMP/rep")"

@@ -21,10 +21,12 @@ Development version 3.0.99 until the release.
   - From a terminal: `sysreport-search explain` (the list; `--prev-boot`, `--since 24h|7d`, `--kernel`, `--services`,
     `--all`, `--json`) and `sysreport-search explain --line "<the line>"` (or `--line -` for standard input);
     `--entries` lists the explanations, `--data DIR` tries new ones. Exit 0 / 3 (no line explained) / 1 / 2.
-  - The report item `[problems]` (the page's Report tab, Copy, Save Report).
-  - Where the lines come from: `/dev/kmsg` as your user; where only root may read it, srs-root's saved `dmesg.txt`
-    when it was saved after this start-up (it has no levels: only known lines and lines that look like problems are
-    shown), else the journal's copy; `journalctl -o json --priority=warning` with a fixed argument list (no
+  - The report item `[problems]` (the page's Report tab, Copy, Save Report). `-save=[all]` and Save All Items include it
+    (the owner's decision), redacted by default like the rest of a report and there also IP addresses and the user's name.
+  - Where the lines come from: `/dev/kmsg` as your user; where only root may read it, srs-root's saved copy when it was
+    saved after this start-up - srs-root now also saves `dmesg -r` as `dmesg-raw.txt`, with each line's level, which is
+    used first (the owner's decision); a cache from an older SRS has only `dmesg.txt` without levels (then only known
+    lines and lines that look like problems are shown) - else the journal's copy; `journalctl -o json --priority=warning` with a fixed argument list (no
     libsystemd, no shell). Information lines are left out unless SRS knows them as a real problem.
   - Identifiers removed by default everywhere the text leaves the page (Copy for a bug report, the command line, a
     saved report): SRS's redaction plus IP addresses and the user's name; `--no-redact` keeps them. On screen the lines

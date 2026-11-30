@@ -999,7 +999,7 @@ helper's cache instead, which is how SRS gets root-only data.
 - One line per cache file: name, size and date. Or `empty - Needs root: Menu > Run as root (srs-root)`.
 
 **Healthy / typical values.** On the author's PC the cache has about 24 files, all from the same
-run: `dmidecode.txt`, `dmesg.txt`, `msrs.txt`, `pci-all.txt`, `spd.txt`, `smart-<drive>.txt`, NVMe
+run: `dmidecode.txt`, `dmesg.txt`, `dmesg-raw.txt` (3.1), `msrs.txt`, `pci-all.txt`, `spd.txt`, `smart-<drive>.txt`, NVMe
 details and more. Tiny `smart-*.txt` files (55 bytes) belong to drives that report no SMART data,
 such as card readers.
 

@@ -182,6 +182,9 @@ for d in /sys/firmware/efi/esrt/entries/entry*; do
 done > esrt.txt
 [ -s esrt.txt ] || rm -f esrt.txt
 dmesg > dmesg.txt 2>&1
+# 3.1: the same with each line's level ("<4>[  12.3] ..."), for Problems and errors; a dmesg without -r leaves its error
+# text there, and SRS then uses dmesg.txt as before
+dmesg -r > dmesg-raw.txt 2>&1
 command -v smbstatus >/dev/null && smbstatus > smbstatus.txt 2>&1
 # MSRs (AMD family 17h+ and architectural): read-only via /dev/cpu/N/msr
 modprobe msr 2>/dev/null

@@ -947,7 +947,7 @@ This group holds the items that SIV64X (System Information Viewer, by Ray Hinchl
 **In plain words.** This start-up's warnings and errors from the kernel log and the system journal, each explained in plain words (SRS 3.1). In the main window it is the second tab of the Operating system page, with filters, a box to explain any pasted line, and buttons to open the device's page and to copy a line for a bug report; see [User Guide 6.17](../USER-GUIDE.md#617-problems-and-errors-31). This item is the same list as text: its Report tab, Copy and Save Report.
 
 **What you see.**
-- `Kernel lines` / `Service lines` - where the lines were read from: the kernel log (`/dev/kmsg`), srs-root's saved copy (`dmesg.txt`), or the journal's copy; the system journal (`journalctl`).
+- `Kernel lines` / `Service lines` - where the lines were read from: the kernel log (`/dev/kmsg`), srs-root's saved copy (`dmesg-raw.txt` with levels since 3.1, or `dmesg.txt` without them in an older cache), or the journal's copy; the system journal (`journalctl`).
 - `Note` - what could not be read and why, in plain words (for example "The kernel log can only be read as root on this PC").
 - `Hidden` - how many lines SRS knows to be harmless were left out.
 - The list: `Level` (Harmless, Worth a look, Fix soon, Serious, or `Unknown (error)` / `Unknown (warning)` for lines SRS does not know yet), `Count` (repeats grouped), `First` and `Last` time, `From` (kernel or the service), `Line`.
@@ -957,7 +957,7 @@ This group holds the items that SIV64X (System Information Viewer, by Ray Hinchl
 
 **Unusual values and what they suggest.** Serious or Fix soon lines (drive timeouts, file-system checksum errors, GPU ring timeouts, the out-of-memory killer): read their explanation. Many unknown lines from one driver: that driver (or its hardware) is unhappy; the lines around them in `journalctl -b` say more.
 
-**Where Linux gets it.** `/dev/kmsg` (read as the user; with `kernel.dmesg_restrict=1` only root may, then srs-root's `~/.cache/srs/root/dmesg.txt` when it was saved after this start-up, else the journal); `journalctl -o json --priority=warning -b 0` (read only, a fixed argument list). The explanations: SRS's own list (`data/explain/` in the source). A saved report removes identifiers (also IP addresses and the user's name) unless `--no-redact`.
+**Where Linux gets it.** `/dev/kmsg` (read as the user; with `kernel.dmesg_restrict=1` only root may, then srs-root's `~/.cache/srs/root/dmesg-raw.txt` (with levels; `dmesg.txt` in an older cache) when it was saved after this start-up, else the journal); `journalctl -o json --priority=warning -b 0` (read only, a fixed argument list). The explanations: SRS's own list (`data/explain/` in the source). A saved report removes identifiers (also IP addresses and the user's name) unless `--no-redact`.
 
 **Background.** The command `sysreport-search explain` prints the same list (other periods with `--prev-boot` / `--since 24h|7d`) and `sysreport-search explain --line "<the line>"` explains one line from any PC. See the [CLI reference](../CLI-REFERENCE.md#explain---problems-and-errors-31).
 

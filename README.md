@@ -551,7 +551,8 @@ you see.
     srs-gui -save                          SIV's default item set to the console
     srs-gui -save=FILE                     ... to a file
     srs-gui '-save=[cpuid][sensors]=FILE'  chosen items (SIV syntax); [all] = every item
-    srs-gui '-save=[all]=FILE'             every item, serials / UUIDs / MACs / host name masked (the default)
+    srs-gui '-save=[all]=FILE'             every item, serials / UUIDs / MACs / host name masked (the default);
+                                           3.1: includes [problems] (log lines, IP addresses and user name masked too)
     srs-gui '-save=[all]=FILE' --no-redact every item, identifiers kept
     srs-gui --list                         every item: id, category, bucket, group, title
     srs-gui guide ITEM [--print]           open the user guide at ITEM's section

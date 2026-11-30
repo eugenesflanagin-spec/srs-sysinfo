@@ -29,7 +29,8 @@
  * backslash before a letter or digit (POSIX has no \d or \w: glibc reads "\d" as a plain "d") is an error, with the
  * file and the line.
  *
- * READ-ONLY. The readers open /dev/kmsg for reading, read srs-root's cached dmesg.txt and run journalctl with a fixed
+ * READ-ONLY. The readers open /dev/kmsg for reading, read srs-root's cached dmesg-raw.txt (with levels, 3.1) or
+ * dmesg.txt (older caches, no levels) and run journalctl with a fixed
  * argument list (no shell); nothing is ever written, cleared or changed. With SRS_TESTING=1 they read made-up files
  * only (SRS_TEST_EXPLAIN_KMSG, SRS_TEST_EXPLAIN_JOURNAL, SRS_TEST_EXPLAIN_ROOT, SRS_TEST_EXPLAIN_SYS) and never this
  * PC's logs: no /dev/kmsg, no journalctl, no real root cache.

@@ -184,5 +184,9 @@ else
 fi
 
 srs_rt_check || fail=1   # the real runtime folder of SRS was not touched
+echo "== 3.1: the kernel log is saved twice, plain and with its levels"
+grep -qx 'dmesg > dmesg.txt 2>&1' "$SCRIPT" && grep -qx 'dmesg -r > dmesg-raw.txt 2>&1' "$SCRIPT" \
+    && [ "$(grep -n '^dmesg -r > dmesg-raw.txt' "$SCRIPT" | cut -d: -f1)" -lt "$(grep -n '^date > collected.txt' "$SCRIPT" | cut -d: -f1)" ] \
+    && ok "srs-root.sh writes dmesg.txt and dmesg-raw.txt (dmesg -r), before collected.txt" || bad "dmesg-raw.txt line missing or after collected.txt"
 [ $fail = 0 ] && echo "ALL OK" || echo "SOME FAILED"
 exit $fail
