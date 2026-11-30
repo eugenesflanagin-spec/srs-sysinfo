@@ -32,11 +32,20 @@ Development version 3.0.99 until the release.
     saved report): SRS's redaction plus IP addresses and the user's name; `--no-redact` keeps them. On screen the lines
     are shown as they are.
   - The explanations are a list in `data/explain/` (compiled in), each entry with a regular expression, sample lines
-    the tests check, a level and its sources. 3.1 starts with 10 entries (more follow before the release), each
-    message text checked against Linux v6.12 or systemd v257 and marked "not yet source-checked" until a second
-    review: USB device descriptor read error -71 (EPROTO), USB device not accepting an address, USB port
-    over-current, USB disconnect, NVMe I/O timeout, Btrfs checksum failure, the out-of-memory killer, ACPI "BIOS
-    Error (bug): Could not resolve symbol", amdgpu ring timeout, a systemd unit that failed.
+    the tests check, a level and its sources. **210 entries** in nine area files: USB (enumeration errors, over-current,
+    xHCI host controller errors, resets, HID and UAS), drives (NVMe timeouts, resets and media errors, SATA / libata
+    errors and link resets, SCSI sense data, block-layer I/O errors, md RAID), file systems (Btrfs, ext4 / jbd2, XFS,
+    FAT / exFAT, NTFS3), graphics (amdgpu ring timeouts, GPU resets, page faults, PSP / SMU; DRM commit timeouts;
+    i915; nouveau; NVIDIA's Xid and "fallen off the bus"), firmware and PCIe (ACPI BIOS errors and warnings - most of
+    them harmless -, AER, BARs, power states, link bandwidth, IOMMU faults), processor and memory (machine checks,
+    EDAC, thermal throttling, lockups and stalls, segfaults and traps, oops / panic / WARNING, split locks, OOM),
+    devices (firmware loading, module taint / signature / version errors, Bluetooth, Wi-Fi, Ethernet watchdog,
+    HD Audio), services (systemd unit, job and process results, timeouts, unit file problems, coredumps, journald,
+    udev, AppArmor / SELinux denials, audit). Every entry's message text was found in the source it names (Linux
+    v6.12 or systemd v257; older or newer tags where the wording changed, cited too) and its sources line quotes that
+    text; all are marked source-checked (`checked: yes`). The ten starter entries were corrected on the way: the
+    amdgpu ring timeout now matches v6.12's "amdgpu 0000:03:00.0: amdgpu: ring ..." form, and the USB over-current,
+    NVMe timeout, Btrfs checksum and systemd unit-failed texts follow their source more closely.
   - **MSRs: a second table, "Values in decimal (and units)"** (the owner's request): under the hex table, the same
   registers and CPUs as plain numbers with thousands separators; MPERF / APERF as counts plus their ratio (and the average
   clock in MHz where SRS reads the nominal clock); the energy counters also in joules from `RAPL_PWR_UNIT`'s energy unit,

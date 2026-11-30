@@ -1751,11 +1751,15 @@ port 2 now. Sources: the kernel's USB hub code and its USB error-code documentat
   most 20,000 entries), run with a fixed argument list. On a system without systemd's journal, kernel lines only.
 - Information lines (not warnings) are left out unless SRS knows them as a real problem.
 
-**The explanations.** A list that ships with SRS (`data/explain/` in the source, one file per area), each entry with a
-sample line that the tests check, and with its sources. In 3.1 the list starts small; every entry is marked whether a
-second reviewer has checked it against its sources yet ("This explanation has not been checked against its sources by
-a second reviewer yet" is shown until then). A wrong explanation is worse than none, so an entry goes in only with a
-source.
+**The explanations.** A list that ships with SRS (`data/explain/` in the source, one file per area), each entry with
+sample lines that the tests check, and with its sources. SRS 3.1 knows 210 kinds of lines: USB, drives (NVMe, SATA,
+SCSI, the block layer, RAID), file systems (Btrfs, ext4, XFS, FAT / exFAT, NTFS3), graphics (amdgpu, i915, nouveau,
+NVIDIA), firmware and PCIe (ACPI, AER, the IOMMU), processor and memory (machine checks, temperature, lockups,
+crashes, out of memory), devices (firmware files, kernel modules, Bluetooth, Wi-Fi, Ethernet, audio) and services
+(systemd, the journal, udev, AppArmor / SELinux). Each entry's message text was looked up in the Linux or systemd source
+it names, and the source is linked so you can check it; an entry that has not been checked that way says so ("This
+explanation has not been checked against its sources yet"). A wrong explanation is worse than none, so an entry goes
+in only with a source.
 
 **Suggest an explanation.** For an Unknown line, use **Copy for a bug report** and open an issue on SRS's GitHub page
 with the **Suggest an explanation** form: the log line, what it means in your words, and a link to where that is

@@ -951,7 +951,7 @@ This group holds the items that SIV64X (System Information Viewer, by Ray Hinchl
 - `Note` - what could not be read and why, in plain words (for example "The kernel log can only be read as root on this PC").
 - `Hidden` - how many lines SRS knows to be harmless were left out.
 - The list: `Level` (Harmless, Worth a look, Fix soon, Serious, or `Unknown (error)` / `Unknown (warning)` for lines SRS does not know yet), `Count` (repeats grouped), `First` and `Last` time, `From` (kernel or the service), `Line`.
-- Under the list, each explained line once with its explanation: *In plain words*, *Does it matter?*, *Detail*, *What you can do*, *Which device is it?*, *Words used*, *Sources*, and a note while the entry has not been checked against its sources by a second reviewer.
+- Under the list, each explained line once with its explanation: *In plain words*, *Does it matter?*, *Detail*, *What you can do*, *Which device is it?*, *Words used*, *Sources*, and a note while the entry has not been checked against its sources.
 
 **Healthy / typical values.** A few lines are normal on most PCs: an ACPI "BIOS Error (bug)" (hidden as harmless), a USB device that needed a second try at start-up. Nothing of level Serious.
 
