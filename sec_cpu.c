@@ -1436,6 +1436,208 @@ static void s_cpu_tweak(srs_out *o)
     so_note(o, "srs-gui shows these; changing them is left to tuned / cpupower / LACT.");
 }
 
+/* SRS 3.1 (the owner's request): the MSRs item's second table, "Values in decimal (and units)": the same registers and
+   CPUs as the hex table above it, every value in decimal (thousands separators), and the fields people read as numbers:
+   - MPERF / APERF: counts; APERF / MPERF is the average clock against the clock MPERF counts at (the kernel's
+     arch/x86/kernel/cpu/aperfmperf.c, v6.12: "BusyMHz = delta_APERF / delta_MPERF * freq_base"); a clock in MHz only
+     where SRS reads the nominal clock (ACPI CPPC nominal_freq), never a made-up one;
+   - CORE_ENERGY_STAT / PKG_ENERGY_STAT: joules, in units of 1/2^ESU J where ESU = RAPL_PWR_UNIT bits 12:8, the counter
+     being bits 31:0 (Linux drivers/powercap/intel_rapl_common.c, v6.12: ENERGY_UNIT_MASK 0x1F00, ENERGY_UNIT_OFFSET 8,
+     ENERGY_STATUS_MASK 0xffffffff; intel_rapl_msr.c's rapl_msr_priv_amd reads MSR_AMD_RAPL_POWER_UNIT 0xc0010299 and
+     MSR_AMD_PKG_ENERGY_STATUS 0xc001029b with them; AMD's PPR for family 19h calls the field ESU, RAPL_PWR_UNIT[12:8]) -
+     a 32-bit counter, so it wraps;
+   - PSTATE_CURRENT_LIMIT (MSRC001_0061): PstateMaxVal bits 6:4 (as tools/power/cpupower/utils/helpers/amd.c, v6.12,
+     reads it: (val >> 4) & 0x7) and CurPstateLimit bits 2:0; PSTATE_CONTROL (MSRC001_0062) PstateCmd bits 2:0;
+     PSTATE_STATUS (MSRC001_0063) CurPstate bits 2:0 - the bit positions of these three from AMD's PPR / BKDG (the
+     kernel does not decode them);
+   - CPPC_CAP1 / CPPC_REQUEST: the byte fields as arch/x86/include/asm/msr-index.h (v6.12) defines them and
+     drivers/cpufreq/amd-pstate.c uses them: CAP1 lowest [7:0], lowest non-linear [15:8], nominal [23:16], highest
+     [31:24]; REQ max [7:0], min [15:8], desired [23:16], energy-performance preference [31:24];
+   - the bit-field registers (APIC_BASE, EFER, HWCR, PSTATE_DEF_n, CPPC_ENABLE, HW_PSTATE_STATUS): decimal too, with a
+     note that MSR Setup decodes their fields.
+   Read from the same srs-root cache (msrs.txt); "n/a" stays n/a. Nothing is ever written to an MSR. */
+#define MD_ROWS 32
+#define MD_CPUS 256
+#define MD_LINES (MD_ROWS * 6)
+typedef struct { char name[40]; char val[MD_CPUS][24]; } mdrow;
+
+static void md_sep(unsigned long long v, char *b, size_t n)   /* 1234567 -> "1,234,567" */
+{
+    char d[32], *p = b;
+    int l, i;
+    snprintf(d, sizeof d, "%llu", v);
+    l = (int)strlen(d);
+    for (i = 0; i < l && (size_t)(p - b) + 2 < n; i++) {
+        if (i && (l - i) % 3 == 0) *p++ = ',';
+        *p++ = d[i];
+    }
+    *p = 0;
+}
+
+static void md_sepf(double v, int dec, char *b, size_t n)   /* 4660.34 -> "4,660.34" */
+{
+    char f[16] = "", w[40];
+    double ip;
+    if (!(v >= 0) || v > 1e18) { snprintf(b, n, "?"); return; }
+    ip = floor(v);
+    if (dec > 0) {
+        double s = pow(10, dec);
+        long long fr = llround((v - ip) * s);
+        if (fr >= (long long)s) { ip += 1; fr = 0; }
+        snprintf(f, sizeof f, ".%0*lld", dec, fr);
+    } else ip = floor(v + 0.5);
+    md_sep((unsigned long long)ip, w, sizeof w);
+    snprintf(b, n, "%s%s", w, f);
+}
+
+/* one line of the table: the label, then each CPU's cell padded to its column */
+static void md_line(srs_out *o, const char *label, char cells[][48], int ncpu, const int *w)
+{
+    static char line[16384];
+    size_t l;
+    int c;
+    snprintf(line, sizeof line, "%-34s", label);
+    for (c = 0; c < ncpu; c++) {
+        l = strlen(line);
+        if (l + (size_t)w[c] + 2 >= sizeof line) break;
+        snprintf(line + l, sizeof line - l, " %-*s", w[c], cells[c]);
+    }
+    l = strlen(line);
+    while (l && line[l - 1] == ' ') line[--l] = 0;
+    so_m(o, C_BLACK, line);
+    so_par(o);
+}
+
+static int md_hex(const mdrow *r, int cpu, unsigned long long *out)
+{
+    if (!r || !r->val[cpu][0] || !strcmp(r->val[cpu], "n/a")) return 0;
+    *out = strtoull(r->val[cpu], NULL, 16);
+    return 1;
+}
+
+static void msr_decimal(srs_out *o, const char *text)
+{
+    static mdrow rows[MD_ROWS];
+    static char all[MD_LINES][MD_CPUS][48];
+    static char lab[MD_LINES][40];
+    char hdr[MD_CPUS][16], *t, *save = NULL, *line;
+    int nrow = 0, ncpu = 0, w[MD_CPUS], r, c, nl = 0, l;
+    const mdrow *pu = NULL, *ap = NULL, *mp = NULL;
+    double nominal = 0;
+    if (!text || !(t = strdup(text))) return;
+    line = strtok_r(t, "\n", &save);
+    if (line) {   /* header: "MSR Name CPU-0 CPU-1 ..." */
+        char *k, *s2 = NULL;
+        int i = 0;
+        for (k = strtok_r(line, " ", &s2); k; k = strtok_r(NULL, " ", &s2), i++)
+            if (i >= 2 && ncpu < MD_CPUS) snprintf(hdr[ncpu++], sizeof hdr[0], "%s", k);
+    }
+    while ((line = strtok_r(NULL, "\n", &save)) && nrow < MD_ROWS) {
+        char *k, *s2 = NULL;
+        int i = 0;
+        memset(&rows[nrow], 0, sizeof rows[nrow]);
+        for (k = strtok_r(line, " ", &s2); k; k = strtok_r(NULL, " ", &s2), i++) {
+            if (i == 1) snprintf(rows[nrow].name, sizeof rows[nrow].name, "%s", k);
+            else if (i >= 2 && i - 2 < ncpu) snprintf(rows[nrow].val[i - 2], sizeof rows[nrow].val[0], "%s", k);
+        }
+        if (rows[nrow].name[0]) nrow++;
+    }
+    free(t);
+    if (!nrow || !ncpu) return;
+    for (r = 0; r < nrow; r++) {
+        if (!strcmp(rows[r].name, "RAPL_PWR_UNIT")) pu = &rows[r];
+        if (!strcmp(rows[r].name, "APERF")) ap = &rows[r];
+        if (!strcmp(rows[r].name, "MPERF")) mp = &rows[r];
+    }
+    {   /* the nominal clock MPERF counts at, where SRS reads it (ACPI CPPC nominal_freq, MHz); tests give a made-up one */
+        char b[32];
+        const char *tm = getenv("SRS_TEST_MSR_NOMINAL_MHZ"), *ts = getenv("SRS_TESTING");
+        if (ts && !strcmp(ts, "1")) nominal = tm ? atof(tm) : 0;
+        else if (rd_str("/sys/devices/system/cpu/cpu0/acpi_cppc/nominal_freq", b, sizeof b)) nominal = atof(b);
+    }
+#define MD_NEWLINE(name) do { snprintf(lab[nl], sizeof lab[0], "%s", name); for (c = 0; c < ncpu; c++) snprintf(all[nl][c], 48, "n/a"); } while (0)
+#define MD_FIELD(label, shift, mask, fmt) do { MD_NEWLINE(label); \
+        for (c = 0; c < ncpu; c++) { if (md_hex(x, c, &v)) snprintf(all[nl][c], 48, fmt, (v >> (shift)) & (mask)); } \
+        nl++; } while (0)
+    for (r = 0; r < nrow && nl + 6 < MD_LINES; r++) {
+        const mdrow *x = &rows[r];
+        unsigned long long v, u;
+        int energy = !strcmp(x->name, "CORE_ENERGY_STAT") || !strcmp(x->name, "PKG_ENERGY_STAT");
+        MD_NEWLINE(x->name);
+        for (c = 0; c < ncpu; c++)
+            if (md_hex(x, c, &v)) {
+                char d[40];
+                md_sep(v, d, sizeof d);
+                if (energy && md_hex(pu, c, &u)) {
+                    char j[40];
+                    md_sepf((double)(v & 0xffffffffULL) / (double)(1ULL << ((u >> 8) & 0x1f)), 2, j, sizeof j);
+                    snprintf(all[nl][c], 48, "%s (%s J)", d, j);
+                } else snprintf(all[nl][c], 48, "%s", d);
+            }
+        nl++;
+        if (x == ap && mp) {   /* the ratio (and the clock where the nominal clock is known) */
+            unsigned long long a, m;
+            MD_NEWLINE("  APERF / MPERF");
+            for (c = 0; c < ncpu; c++) if (md_hex(ap, c, &a) && md_hex(mp, c, &m) && m) snprintf(all[nl][c], 48, "%.3f", (double)a / (double)m);
+            nl++;
+            if (nominal > 0) {
+                MD_NEWLINE("  average clock");
+                for (c = 0; c < ncpu; c++)
+                    if (md_hex(ap, c, &a) && md_hex(mp, c, &m) && m) {
+                        char d[40];
+                        md_sepf(nominal * (double)a / (double)m, 0, d, sizeof d);
+                        snprintf(all[nl][c], 48, "%s MHz", d);
+                    }
+                nl++;
+            }
+        }
+        if (!strcmp(x->name, "PSTATE_CURRENT_LIMIT")) {
+            MD_FIELD("  highest P-state number allowed", 4, 0x7ULL, "P%llu");
+            MD_FIELD("  current limit", 0, 0x7ULL, "P%llu");
+        } else if (!strcmp(x->name, "PSTATE_CONTROL")) MD_FIELD("  P-state asked for", 0, 0x7ULL, "P%llu");
+        else if (!strcmp(x->name, "PSTATE_STATUS")) MD_FIELD("  current P-state", 0, 0x7ULL, "P%llu");
+        else if (!strcmp(x->name, "CPPC_CAP1")) {
+            MD_FIELD("  highest perf", 24, 0xffULL, "%llu");
+            MD_FIELD("  nominal perf", 16, 0xffULL, "%llu");
+            MD_FIELD("  lowest non-linear perf", 8, 0xffULL, "%llu");
+            MD_FIELD("  lowest perf", 0, 0xffULL, "%llu");
+        } else if (!strcmp(x->name, "CPPC_REQUEST")) {
+            MD_FIELD("  max perf", 0, 0xffULL, "%llu");
+            MD_FIELD("  min perf", 8, 0xffULL, "%llu");
+            MD_FIELD("  desired perf", 16, 0xffULL, "%llu");
+            MD_FIELD("  energy preference (EPP)", 24, 0xffULL, "%llu");
+        } else if (!strcmp(x->name, "RAPL_PWR_UNIT")) MD_FIELD("  energy unit", 8, 0x1fULL, "1/2^%llu J");
+    }
+#undef MD_FIELD
+#undef MD_NEWLINE
+    so_par(o);
+    so_head(o, "Values in decimal (and units)");
+    so_note(o, "The same registers and CPUs as above, as plain numbers: counters and energy are easier to read in decimal, with units where they have one.");
+    for (c = 0; c < ncpu; c++) w[c] = (int)strlen(hdr[c]);
+    for (l = 0; l < nl; l++) for (c = 0; c < ncpu; c++) if ((int)strlen(all[l][c]) > w[c]) w[c] = (int)strlen(all[l][c]);
+    {
+        static char cells[MD_CPUS][48];
+        for (c = 0; c < ncpu; c++) snprintf(cells[c], sizeof cells[0], "%s", hdr[c]);
+        md_line(o, "Register", cells, ncpu, w);
+    }
+    for (l = 0; l < nl; l++) md_line(o, lab[l], all[l], ncpu, w);
+    so_par(o);
+    so_note(o, "MPERF and APERF count since the CPU started: APERF / MPERF is the average clock against the nominal clock over that time "
+               "(two readings a moment apart give the clock now: Sensors, The Big Top).");
+    if (nominal > 0) {
+        char d[40], b[200];
+        md_sepf(nominal, 0, d, sizeof d);
+        snprintf(b, sizeof b, "Average clock = APERF / MPERF x the nominal clock %s MHz (ACPI CPPC nominal_freq).", d);
+        so_note(o, b);
+    }
+    so_note(o, "CORE_ENERGY_STAT and PKG_ENERGY_STAT are 32-bit counters in units of 1/2^N J (N = RAPL_PWR_UNIT bits 12:8): they wrap to 0 "
+               "after 2^32 units (65,536 J with 1/2^16 J), so one reading is the energy since the last wrap, not since start-up. "
+               "MSR Setup turns two readings into watts.");
+    so_note(o, "P-states: P0 is the fastest, a higher number is slower. CPPC perf values are on the CPU's own 0-255 scale.");
+    so_note(o, "Registers made of bit fields (APIC_BASE, EFER, HWCR, PSTATE_DEF_n, CPPC_ENABLE, HW_PSTATE_STATUS) are shown in decimal "
+               "for completeness; their flags and fields are decoded in MSR Setup (msr-setup).");
+}
+
 static void s_msrs(srs_out *o)
 {
     static const int tabs[] = { 200 };
@@ -1459,7 +1661,7 @@ static void s_msrs(srs_out *o)
         };
         char *t;
         size_t k;
-        if (rd_all(cache, &t) >= 0) { so_lines(o, C_BLACK, t); free(t); }
+        if (rd_all(cache, &t) >= 0) { so_lines(o, C_BLACK, t); msr_decimal(o, t); free(t); }   /* 3.1: the decimal table under the hex one */
         so_par(o);
         so_head(o, "What the registers are");
         for (k = 0; k < sizeof what / sizeof what[0]; k++) so_kv(o, what[k][0], C_GRAY, what[k][1]);

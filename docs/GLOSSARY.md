@@ -12,6 +12,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 
 ## A
 
+- **APERF / MPERF** - two clock counters of every CPU: MPERF counts at the fixed nominal rate, APERF at the rate the CPU really runs. Their ratio is the average clock against the nominal clock (above 1 = boosting); two readings a moment apart give the clock now. *See: [processors](SECTIONS/processors.md#msrs).*
 - **ABI (Application Binary Interface)** - the low-level rules a program and the kernel (or libraries) agree on so compiled code can work together. *See: [srs-items](SECTIONS/srs-items.md).*
 - **ACPI (Advanced Configuration and Power Interface)** - Advanced Configuration and Power Interface; the firmware tables and code that describe the board's devices, power states and interrupts to the operating system. *See: [buses-1](SECTIONS/buses-1.md), [buses-2](SECTIONS/buses-2.md), [linux-os](SECTIONS/linux-os.md), [machine](SECTIONS/machine.md), [sensors](SECTIONS/sensors.md).*
 - **acpi_call** - a third-party kernel module that lets root run (evaluate) one ACPI method and read its result through `/proc/acpi/call`. SRS's ACPI method evaluation uses it. *See: [machine](SECTIONS/machine.md), [User Guide 9.22](USER-GUIDE.md#922-acpi-method-evaluation-experts).*
@@ -121,6 +122,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 - **Congestion control** - the method TCP uses to guess how fast it can send without overloading the path. *See: [network](SECTIONS/network.md), [srs-items](SECTIONS/srs-items.md).*
 - **Context switch** - the kernel stopping one task on a CPU and starting another; the OS Latency benchmark times it with two threads or programs passing a byte back and forth through a pipe. *See: [tools](SECTIONS/tools.md).*
 - **Core dump** - a snapshot of a crashed program's memory, saved for debugging. *See: [linux-os](SECTIONS/linux-os.md).*
+- **CPPC perf values** - the numbers in the CPPC registers: highest, nominal, lowest non-linear and lowest performance (`CPPC_CAP1`), and the max, min, desired performance and energy preference (EPP) the OS asks for (`CPPC_REQUEST`), each on the CPU's own 0-255 scale. The MSRs item shows them in decimal (3.1). *See: [processors](SECTIONS/processors.md#msrs).*
 - **CPPC** - Collaborative Processor Performance Control; an ACPI standard where the CPU offers a smooth scale of performance levels and the OS sets a target range. *See: [processors](SECTIONS/processors.md).*
 - **CPU affinity** - a rule that ties a thread to one or more chosen CPUs, so the scheduler does not move it elsewhere. *See: [tools](SECTIONS/tools.md).*
 - **cpufreq** - the Linux subsystem that sets CPU clock speed, made of a driver (talks to hardware) and a governor (picks the speed). *See: [processors](SECTIONS/processors.md).*
@@ -582,6 +584,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 - **RADV** - Mesa's Vulkan driver for AMD GPUs. *See: [graphics](SECTIONS/graphics.md).*
 - **RAID** - Redundant Array of Independent Disks: joining disks for speed (raid0), safety (raid1 mirrors) or both. *See: [storage](SECTIONS/storage.md).*
 - **Rank** - a set of memory chips on a stick that is accessed together; sticks are single- or dual-rank. *See: [machine](SECTIONS/machine.md).*
+- **RAPL energy unit** - the size of one step of the CPU's energy counters, from `RAPL_PWR_UNIT` bits 12:8 as 1/2^N joule (usually 1/2^16 J, about 15.3 microjoules). The counters are 32 bits, so they wrap to 0 after 2^32 steps. *See: [processors](SECTIONS/processors.md#msrs).*
 - **RAPL (Running Average Power Limit)** - A CPU feature that counts energy used; Linux exposes it under /sys/class/powercap, named intel-rapl even on AMD. *See: [processors](SECTIONS/processors.md), [sensors](SECTIONS/sensors.md).*
 - **Rated limit** - the point past which SRS Burner asks you to type the new number: for the power limit the card's factory power limit, for the core clock the suggested cap (+500 MHz), for the voltage the undervolt floor. *See: [tools](SECTIONS/tools.md#srs-burner-gpu-tuning), [User Guide 9.23](USER-GUIDE.md#923-srs-burner-gpu-tuning).*
 - **Raw value** - A SMART attribute's actual counter (sectors, hours, degrees); its format is up to the maker. *See: [storage](SECTIONS/storage.md).*

@@ -35,7 +35,14 @@ Development version 3.0.99 until the release.
     review: USB device descriptor read error -71 (EPROTO), USB device not accepting an address, USB port
     over-current, USB disconnect, NVMe I/O timeout, Btrfs checksum failure, the out-of-memory killer, ACPI "BIOS
     Error (bug): Could not resolve symbol", amdgpu ring timeout, a systemd unit that failed.
-  - A new issue form, **Suggest an explanation**: the log line, what it means, the source link.
+  - **MSRs: a second table, "Values in decimal (and units)"** (the owner's request): under the hex table, the same
+  registers and CPUs as plain numbers with thousands separators; MPERF / APERF as counts plus their ratio (and the average
+  clock in MHz where SRS reads the nominal clock); the energy counters also in joules from `RAPL_PWR_UNIT`'s energy unit,
+  with the 32-bit wrap explained; the P-state numbers of `PSTATE_STATUS`, `PSTATE_CONTROL` and `PSTATE_CURRENT_LIMIT`;
+  the byte fields of `CPPC_CAP1` and `CPPC_REQUEST`; `n/a` kept. In the window, Copy and saved reports alike; a report's
+  redaction is unchanged (the item holds no identifier). Tested on a made-up cache (tests/msr-decimal-test.sh, make
+  test-reports).
+- A new issue form, **Suggest an explanation**: the log line, what it means, the source link.
   - For developers: `make check-explain` (in the release workflow): every entry loads with SRS's own strict loader,
     every regex compiles, every sample matches its own entry and no other; `make test-explain` (the loader, matcher,
     readers, grouping, the page under Xvfb, all on made-up logs; never this PC's logs, checked under strace),

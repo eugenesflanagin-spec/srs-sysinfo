@@ -16688,7 +16688,71 @@ request (min/max/EPP).</td>
 </tr>
 </tbody>
 </table>
-<p>Under the table, <strong>What the registers are</strong> explains
+<p><strong>Values in decimal (and units)</strong> (3.1, under the hex
+table). In plain words: the same registers and CPUs again, as plain
+numbers - counters and energy are much easier to read that way. Every
+value is shown in decimal with thousands separators (<code>n/a</code>
+stays <code>n/a</code>), and the registers people read as numbers get
+extra lines:</p>
+<table>
+<thead>
+<tr>
+<th>Line</th>
+<th>What it shows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>APERF / MPERF</code></td>
+<td>The two clock counters' ratio: the CPU's average clock against its
+nominal clock since the counters began (1.000 = at the nominal clock,
+above 1 = boosting). Where SRS reads the nominal clock (ACPI CPPC
+<code>nominal_freq</code>), an <strong>average clock</strong> line in
+MHz follows; SRS never guesses a clock.</td>
+</tr>
+<tr>
+<td><code>CORE_ENERGY_STAT</code>, <code>PKG_ENERGY_STAT</code></td>
+<td>The energy counters also in <strong>joules</strong>, using the
+energy unit of <code>RAPL_PWR_UNIT</code> (bits 12:8, 1/2^N J; usually
+1/2^16 J = 15.3 uJ). They are 32-bit counters that wrap to 0 after 2^32
+units (65,536 J with 1/2^16 J), so one reading is the energy since the
+last wrap; MSR Setup turns two readings into watts.</td>
+</tr>
+<tr>
+<td><code>current P-state</code>, <code>P-state asked for</code>,
+<code>highest P-state number allowed</code>,
+<code>current limit</code></td>
+<td>The P-state numbers in <code>PSTATE_STATUS</code>,
+<code>PSTATE_CONTROL</code> and <code>PSTATE_CURRENT_LIMIT</code> (P0 is
+the fastest).</td>
+</tr>
+<tr>
+<td><code>highest</code>, <code>nominal</code>,
+<code>lowest non-linear</code>, <code>lowest perf</code></td>
+<td>The four byte fields of <code>CPPC_CAP1</code>, on the CPU's own
+0-255 performance scale.</td>
+</tr>
+<tr>
+<td><code>max</code>, <code>min</code>, <code>desired perf</code>,
+<code>energy preference (EPP)</code></td>
+<td>The four byte fields of <code>CPPC_REQUEST</code>: what the OS asks
+for (EPP 0 = performance ... 255 = power saving).</td>
+</tr>
+<tr>
+<td><code>energy unit</code></td>
+<td><code>RAPL_PWR_UNIT</code>'s energy-status unit as 1/2^N J.</td>
+</tr>
+</tbody>
+</table>
+<p>Registers made of bit fields (APIC_BASE, EFER, HWCR, PSTATE_DEF_n,
+CPPC_ENABLE, HW_PSTATE_STATUS) are shown in decimal for completeness;
+their flags and fields are decoded in <a href="#sections-processors--msr-setup">MSR
+Setup</a>. Where the field positions come from: Linux's
+<code>msr-index.h</code> (CPPC), <code>intel_rapl_common.c</code> (the
+energy unit and the 32-bit counter), cpupower's <code>amd.c</code>
+(PstateMaxVal) and AMD's processor programming reference for the other
+P-state fields.</p>
+<p>Under the tables, <strong>What the registers are</strong> explains
 each one in plain English (2.4), and a note points at <a
 href="#sections-processors--msr-setup">MSR Setup</a> for the decoded values.</p>
 <p><strong>Healthy / typical values.</strong> On the author's PC most
@@ -48819,6 +48883,11 @@ href="#user-guide--611-power--cost">User Guide 6.11</a>.</em></li>
 </ul>
 <h2 id="glossary--a">A</h2>
 <ul>
+<li><strong>APERF / MPERF</strong> - two clock counters of every CPU:
+MPERF counts at the fixed nominal rate, APERF at the rate the CPU really
+runs. Their ratio is the average clock against the nominal clock (above
+1 = boosting); two readings a moment apart give the clock now. <em>See:
+<a href="#sections-processors--msrs">processors</a>.</em></li>
 <li><strong>ABI (Application Binary Interface)</strong> - the low-level
 rules a program and the kernel (or libraries) agree on so compiled code
 can work together. <em>See: <a
@@ -49407,6 +49476,13 @@ threads or programs passing a byte back and forth through a pipe.
 <li><strong>Core dump</strong> - a snapshot of a crashed program's
 memory, saved for debugging. <em>See: <a
 href="#sections-linux-os">linux-os</a>.</em></li>
+<li><strong>CPPC perf values</strong> - the numbers in the CPPC
+registers: highest, nominal, lowest non-linear and lowest performance
+(<code>CPPC_CAP1</code>), and the max, min, desired performance and
+energy preference (EPP) the OS asks for (<code>CPPC_REQUEST</code>),
+each on the CPU's own 0-255 scale. The MSRs item shows them in decimal
+(3.1). <em>See: <a
+href="#sections-processors--msrs">processors</a>.</em></li>
 <li><strong>CPPC</strong> - Collaborative Processor Performance Control;
 an ACPI standard where the CPU offers a smooth scale of performance
 levels and the OS sets a target range. <em>See: <a
@@ -51340,6 +51416,11 @@ joining disks for speed (raid0), safety (raid1 mirrors) or both.
 <li><strong>Rank</strong> - a set of memory chips on a stick that is
 accessed together; sticks are single- or dual-rank. <em>See: <a
 href="#sections-machine">machine</a>.</em></li>
+<li><strong>RAPL energy unit</strong> - the size of one step of the
+CPU's energy counters, from <code>RAPL_PWR_UNIT</code> bits 12:8 as
+1/2^N joule (usually 1/2^16 J, about 15.3 microjoules). The counters are
+32 bits, so they wrap to 0 after 2^32 steps. <em>See: <a
+href="#sections-processors--msrs">processors</a>.</em></li>
 <li><strong>RAPL (Running Average Power Limit)</strong> - A CPU feature
 that counts energy used; Linux exposes it under /sys/class/powercap,
 named intel-rapl even on AMD. <em>See: <a

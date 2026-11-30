@@ -858,7 +858,25 @@ and one column per CPU with the 64-bit value in hex (`n/a` if unreadable). The r
 | RAPL_PWR_UNIT | Units for the energy counters. |
 | CORE_ENERGY_STAT / PKG_ENERGY_STAT | Raw energy counters for the core and the whole package. |
 
-Under the table, **What the registers are** explains each one in plain English (2.4), and a note
+**Values in decimal (and units)** (3.1, under the hex table). In plain words: the same registers and CPUs again, as
+plain numbers - counters and energy are much easier to read that way. Every value is shown in decimal with thousands
+separators (`n/a` stays `n/a`), and the registers people read as numbers get extra lines:
+
+| Line | What it shows |
+|---|---|
+| `APERF / MPERF` | The two clock counters' ratio: the CPU's average clock against its nominal clock since the counters began (1.000 = at the nominal clock, above 1 = boosting). Where SRS reads the nominal clock (ACPI CPPC `nominal_freq`), an **average clock** line in MHz follows; SRS never guesses a clock. |
+| `CORE_ENERGY_STAT`, `PKG_ENERGY_STAT` | The energy counters also in **joules**, using the energy unit of `RAPL_PWR_UNIT` (bits 12:8, 1/2^N J; usually 1/2^16 J = 15.3 uJ). They are 32-bit counters that wrap to 0 after 2^32 units (65,536 J with 1/2^16 J), so one reading is the energy since the last wrap; MSR Setup turns two readings into watts. |
+| `current P-state`, `P-state asked for`, `highest P-state number allowed`, `current limit` | The P-state numbers in `PSTATE_STATUS`, `PSTATE_CONTROL` and `PSTATE_CURRENT_LIMIT` (P0 is the fastest). |
+| `highest`, `nominal`, `lowest non-linear`, `lowest perf` | The four byte fields of `CPPC_CAP1`, on the CPU's own 0-255 performance scale. |
+| `max`, `min`, `desired perf`, `energy preference (EPP)` | The four byte fields of `CPPC_REQUEST`: what the OS asks for (EPP 0 = performance ... 255 = power saving). |
+| `energy unit` | `RAPL_PWR_UNIT`'s energy-status unit as 1/2^N J. |
+
+Registers made of bit fields (APIC_BASE, EFER, HWCR, PSTATE_DEF_n, CPPC_ENABLE, HW_PSTATE_STATUS) are shown in decimal
+for completeness; their flags and fields are decoded in [MSR Setup](#msr-setup). Where the field positions come from:
+Linux's `msr-index.h` (CPPC), `intel_rapl_common.c` (the energy unit and the 32-bit counter), cpupower's `amd.c`
+(PstateMaxVal) and AMD's processor programming reference for the other P-state fields.
+
+Under the tables, **What the registers are** explains each one in plain English (2.4), and a note
 points at [MSR Setup](#msr-setup) for the decoded values.
 
 **Healthy / typical values.** On the author's PC most registers are identical on every CPU (EFER

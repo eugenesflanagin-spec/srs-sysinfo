@@ -473,10 +473,12 @@ check-licence:
 # saved system reports (3.0): redacted by default, --no-redact keeps the identifiers, the header says so, the window's
 # Options > Redact on by default also over an older SRSDEF.ini (tests/redact-test.sh: read-only items, a made-up CMOS
 # image, this PC's identifiers compared inside a throw-away folder and never printed), and the virtual machine / sandbox
-# notice of a saved report on made-up machines (tests/runenv-test.sh, RTM review L83). No GPU, no service, no load.
+# notice of a saved report on made-up machines (tests/runenv-test.sh, RTM review L83). 3.1: the MSRs item's decimal table from a
+# made-up srs-root cache, its redaction unchanged (tests/msr-decimal-test.sh). No GPU, no service, no load.
 test-reports: native
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/redact-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/runenv-test.sh $(NATIVE)/sysreport-search
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/msr-decimal-test.sh $(NATIVE)/sysreport-search
 .PHONY: test-reports
 
 # the packaging scripts that can run here: the package removal hooks of SRS's GPU service (Arch install hook, Debian
