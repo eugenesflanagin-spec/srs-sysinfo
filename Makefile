@@ -248,7 +248,7 @@ test-bench: $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/tes
 # UBSan: a command-line build only, made-up data only (2.6.0: a read after free() did not show in the normal build).
 # The lavapipe chain of tests/burner-search-test.sh is skipped here (SRS_TEST_SKIP_LAVAPIPE=1): it runs once, in
 # make test-search, so the two targets together load the CPU renderer for at most 3 steps of 2 s
-ASANTESTS := tests/gpu-tune-test.sh tests/burner-try-test.sh tests/burner-search-test.sh tests/burner-profile-test.sh tests/burner-find-test.sh tests/burner-vram-test.sh tests/burner-fan-test.sh tests/burner-expert-test.sh
+ASANTESTS := tests/gpu-tune-test.sh tests/burner-try-test.sh tests/burner-search-test.sh tests/burner-profile-test.sh tests/burner-find-test.sh tests/burner-vram-test.sh tests/burner-fan-test.sh tests/burner-expert-test.sh tests/explain-test.sh
 test-asan: $(CORE) plat_posix.c $(SECS) $(HDRS) $(SECHDRS) $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 	@mkdir -p $(DIST)/asan
 	$(CC) $(WFLAGS) -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer $(LINUX) $(CPPFLAGS) -o $(DIST)/asan/sysreport-search $(CORE) plat_posix.c $(SECS) -lm -ldl
@@ -388,7 +388,9 @@ test-expert: native $(DIST)/test/burner-expert-unit
 # explain-data writes it). check-explain: the .inc is what the files make, and every entry loads with SRS's own loader
 # (POSIX regexes through regcomp, the strict format, every sample matches its own entry and no other). test-explain: the
 # loader's refusals, the matcher (the owner's boot line in every form), the log readers' parsers and grouping on made-up
-# kmsg / journal text, the device lookup on a made-up /sys, the extra masking; the fuzz seeds replayed with mutations
+# kmsg / journal text, the device lookup on a made-up /sys, the extra masking; the fuzz seeds replayed with mutations; then
+# "sysreport-search explain" and the report item [problems] on made-up logs (tests/explain-test.sh, also in test-asan: never
+# this PC's kernel log, journal or root cache - checked under strace)
 EXPLAINLIB := explain.c tjson.c
 EXPLAINHDR := explain.h explain_data.inc tjson.h
 explain-data:
@@ -405,6 +407,7 @@ check-explain: $(DIST)/test/explain-unit
 test-explain: native $(DIST)/test/explain-unit $(DIST)/test/explain-fuzz-replay
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/explain-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/explain-fuzz-replay --mutate 20000 tests/explain_corpus/*
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 tests/explain-test.sh $(NATIVE)/sysreport-search
 # fuzz the matcher and the readers with libFuzzer (needs clang): one thread, FUZZ_SECONDS (default 60), on a copy of the seeds
 fuzz-explain: tests/explain_fuzz.c $(EXPLAINLIB) $(EXPLAINHDR)
 	@mkdir -p $(DIST)/fuzz-explain/corpus

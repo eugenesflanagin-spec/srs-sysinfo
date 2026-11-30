@@ -527,6 +527,40 @@ void ex_fill(const ex_entry *e, char parts[][64], const char *text, char *out, s
     out[o] = 0;
 }
 
+/* ====================================================================== the explanation */
+void ex_explain(const ex_set *set, int k, char parts[][64], const ex_device *dev, ex_emit_fn emit, void *ctx)
+{
+    const ex_entry *e;
+    char b[4000];
+    int i;
+    if (!set || k < 0 || k >= set->n) return;
+    e = &set->e[k];
+    emit(ctx, EX_K_HEAD, 0, "In plain words");
+    ex_fill(e, parts, e->plain, b, sizeof b);
+    emit(ctx, EX_K_TEXT, 0, b);
+    snprintf(b, sizeof b, "Does it matter? %s", ex_level_word(e->level));
+    emit(ctx, EX_K_HEAD, 0, b);
+    ex_fill(e, parts, e->matters, b, sizeof b);
+    emit(ctx, EX_K_TEXT, 0, b);
+    emit(ctx, EX_K_HEAD, 0, "Detail");
+    ex_fill(e, parts, e->detail, b, sizeof b);
+    emit(ctx, EX_K_TEXT, 0, b);
+    emit(ctx, EX_K_HEAD, 0, "What you can do");
+    for (i = 0; i < e->ntodo; i++) { ex_fill(e, parts, e->todo[i], b, sizeof b); emit(ctx, EX_K_ITEM, i + 1, b); }
+    if (dev && dev->kind[0]) {
+        emit(ctx, EX_K_HEAD, 0, "Which device is it?");
+        snprintf(b, sizeof b, "%s. %s", dev->what, dev->now);
+        emit(ctx, EX_K_TEXT, 0, b);
+    }
+    if (e->nwords) {
+        emit(ctx, EX_K_HEAD, 0, "Words used");
+        for (i = 0; i < e->nwords; i++) emit(ctx, EX_K_WORD, i + 1, e->words[i]);
+    }
+    emit(ctx, EX_K_HEAD, 0, "Sources");
+    for (i = 0; i < e->nsources; i++) emit(ctx, EX_K_SOURCE, i + 1, e->sources[i]);
+    if (!e->checked) emit(ctx, EX_K_NOTE, 0, "This explanation has not been checked against its sources by a second reviewer yet.");
+}
+
 /* ====================================================================== which device */
 static const char *sysroot(void)
 {
@@ -940,7 +974,7 @@ static int read_rootcache(const ex_set *set, ex_report *r, gindex *gi, long long
    60 s. 1 = ran, 0 = not there (no journalctl), -1 = it failed (exit status not 0 and no lines; *rc = its status) */
 static int read_journal(const ex_set *set, ex_report *r, gindex *gi, int period, int which, int kernel_too, int all, int *rc)
 {
-    const char *argv[16];
+    const char *argv[16], *prog = "journalctl";
     int a = 0, pfd[2], st = 0, lines = 0;
     pid_t pid;
     char *buf;
@@ -961,6 +995,9 @@ static int read_journal(const ex_set *set, ex_report *r, gindex *gi, int period,
             int i;
             if (f) { for (i = 0; argv[i]; i++) fprintf(f, "%s%s", i ? " " : "", argv[i]); fputc('\n', f); fclose(f); }
         }
+        /* SRS_TEST_EXPLAIN_JOURNALCTL=/abs/path: a stand-in program run the way journalctl is (the pipe, the line reader,
+           the time limit, the exit status), never the real one */
+        if ((prog = getenv("SRS_TEST_EXPLAIN_JOURNALCTL")) && prog[0] == '/') goto run;
         if (!t) return 0;
         if (!strcmp(t, "fail")) { *rc = 1; return -1; }
         if (!(txt = slurp(t, 1 << 24))) return 0;
@@ -968,6 +1005,7 @@ static int read_journal(const ex_set *set, ex_report *r, gindex *gi, int period,
         free(txt);
         return 1;
     }
+run:
     if (pipe2(pfd, O_CLOEXEC)) return 0;
     pid = fork();
     if (pid < 0) { close(pfd[0]); close(pfd[1]); return 0; }
@@ -975,7 +1013,7 @@ static int read_journal(const ex_set *set, ex_report *r, gindex *gi, int period,
         int dn = open("/dev/null", O_RDWR);
         dup2(pfd[1], 1);
         if (dn >= 0) { dup2(dn, 0); dup2(dn, 2); }
-        execvp("journalctl", (char *const *)argv);
+        execvp(prog, (char *const *)argv);
         _exit(127);
     }
     close(pfd[1]);
@@ -1035,6 +1073,7 @@ void ex_collect(const ex_set *set, int period, int which, int all, ex_report *r)
     }
     jr = read_journal(set, r, &gi, period, which, !got_kernel, all, &jrc);
     if (jr == 1) snprintf(r->journal_src, sizeof r->journal_src, "the system journal (journalctl)");
+    else if (jr == 0 && testing()) note(r, "Test mode: no made-up journal given, so none was read.");
     else if (jr == 0) note(r, "No system journal here (no journalctl, or not a systemd system): kernel lines only.");
     else if (period == EX_P_PREV) note(r, "The start-up before is not kept on this PC (the journal is not saved to disk).");
     else note(r, "journalctl could not read the journal.");

@@ -37,7 +37,7 @@ static double opt_num(const char *v)
 #endif
 
 static const char *USAGE =
-    "usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists} ...\n";
+    "usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...\n";
 
 static const char *HELP =
     "SIV-style search for the native system report (srs-sysreport).\n"
@@ -215,6 +215,11 @@ static const char *HELP =
     "     --probe|--reset|--export FILE|--import FILE [--replace]] [--dry-run] [--yes]\n"
     "        IR Blaster: ELK Smart / OCRUSTAR USB infrared dongles - learn and send remote-control codes, kept in IR\n"
     "        Remote's remotes.json (shared with that app); --send and --learn ask first, --yes starts at once\n"
+    "  explain [--boot|--prev-boot|--since 24h|7d] [--kernel|--services] [--all] [--json]\n"
+    "  explain --line TEXT [--line TEXT ...] [--json]      (--line - reads lines from standard input)\n"
+    "        Problems and errors (3.1): the PC's warnings and errors from the kernel log and the journal, repeats\n"
+    "        grouped, each explained in plain words or marked unknown; --line explains one line from any PC;\n"
+    "        --entries lists the explanations. Read only; identifiers removed unless --no-redact\n"
     "  update-lists [--list] [--yes]\n"
     "        download fresh pci.ids, usb.ids and pnp.ids from their official sources into\n"
     "        ~/.local/share/srs/lists (no root); SRS then uses the newer of these and the system's copies.\n"
@@ -5450,6 +5455,286 @@ static int cmd_gpu_top(int argc, char **argv)
     }
     return rc;
 }
+
+/* ---- explain (SRS 3.1, "Problems and errors"): the PC's warnings and errors, explained; or explain given lines ----
+   Read only. Its output is redacted by default (log lines carry host names, serials, addresses and the user's name),
+   like a saved report: --no-redact keeps them. Exit: 0 = done (a list) or at least one line explained; 3 = only lines
+   SRS does not know yet; 1 = no log could be read / the --data list does not load; 2 = usage. */
+#include "explain.h"
+
+static const char *const ex_usage =
+    "usage: sysreport-search explain [--boot | --prev-boot | --since 24h|7d] [--kernel | --services] [--all] [--json]\n"
+    "       sysreport-search explain --line TEXT [--line TEXT ...] [--json]     (--line - reads lines from standard input)\n"
+    "       sysreport-search explain --entries [--json]\n"
+    "  The PC's warnings and errors (the kernel log and the system journal), repeats grouped, each one marked as\n"
+    "  explained (with its level) or unknown; --line explains one line (from this PC or any other) in plain words:\n"
+    "  what it means, does it matter, detail, what you can do, which device, words used and sources.\n"
+    "  --boot (default) this start-up, --prev-boot the one before, --since 24h / 7d; --kernel or --services only;\n"
+    "  --all also shows lines known to be harmless; --entries lists the explanations SRS has; --data DIR uses the\n"
+    "  entries in DIR/*.txt instead of the built-in list (to try a new entry). Read only. Identifiers are removed\n"
+    "  (host name, serials, MAC and IP addresses, your user name) unless --no-redact is given.\n"
+    "  Exit status: 0 done / a line explained, 3 no line explained, 1 nothing could be read, 2 usage.";
+
+static void ex_red(char *s)   /* SRS's redaction and this page's extra masking, when redacting */
+{
+    char *r;
+    if (!srs_redact || !s) return;
+    if ((r = srs_redact_text(s))) { snprintf(s, strlen(s) + 1, "%s", r); free(r); }
+    ex_redact_more(s);
+}
+
+static const char *ex_when(long long t, char *b, size_t n)
+{
+    time_t tt = (time_t)t;
+    struct tm tm;
+    if (!t || !localtime_r(&tt, &tm)) { snprintf(b, n, "-"); return b; }
+    strftime(b, n, "%b %d %H:%M:%S", &tm);
+    return b;
+}
+
+/* a paragraph wrapped at 100 columns: first line after lead, the rest under indent */
+static void ex_wrap(const char *lead, const char *indent, const char *t)
+{
+    size_t col = strlen(lead), il = strlen(indent);
+    int fresh = 1;   /* at the start of a line: no space before the word */
+    fputs(lead, stdout);
+    while (*t == ' ') t++;
+    while (*t) {
+        size_t w = strcspn(t, " ");
+        if (!fresh && col + 1 + w > 100) { printf("\n%s", indent); col = il; fresh = 1; }
+        if (!fresh) { putchar(' '); col++; }
+        fwrite(t, 1, w, stdout);
+        col += w;
+        fresh = 0;
+        t += w;
+        while (*t == ' ') t++;
+    }
+    putchar('\n');
+}
+
+static void ex_cli_emit(void *ctx, int kind, int n, const char *text)
+{
+    char b[4000], lead[16];
+    (void)ctx;
+    snprintf(b, sizeof b, "%s", text);
+    if (kind != EX_K_SOURCE && kind != EX_K_HEAD) ex_red(b);
+    switch (kind) {
+    case EX_K_HEAD: printf("\n  %s\n", b); break;
+    case EX_K_ITEM: snprintf(lead, sizeof lead, "    %d. ", n); ex_wrap(lead, "       ", b); break;
+    case EX_K_WORD: case EX_K_SOURCE: ex_wrap("    - ", "      ", b); break;
+    case EX_K_NOTE: putchar('\n'); strncat(b, ")", sizeof b - strlen(b) - 1); ex_wrap("  (", "   ", b); break;
+    default: ex_wrap("    ", "    ", b); break;
+    }
+}
+
+static void ex_json_entry(const ex_set *set, int k, char parts[][64], const ex_device *dev)
+{
+    const ex_entry *e = &set->e[k];
+    char b[4000];
+    int i;
+    printf("{\"id\":"); srs_json_str(stdout, e->id);
+    printf(",\"level\":\"%s\",\"level_words\":", ex_level_key(e->level)); srs_json_str(stdout, ex_level_word(e->level));
+    printf(",\"checked\":%s", e->checked ? "true" : "false");
+    ex_fill(e, parts, e->plain, b, sizeof b); ex_red(b); printf(",\"plain\":"); srs_json_str(stdout, b);
+    ex_fill(e, parts, e->matters, b, sizeof b); ex_red(b); printf(",\"matters\":"); srs_json_str(stdout, b);
+    ex_fill(e, parts, e->detail, b, sizeof b); ex_red(b); printf(",\"detail\":"); srs_json_str(stdout, b);
+    printf(",\"do\":[");
+    for (i = 0; i < e->ntodo; i++) { ex_fill(e, parts, e->todo[i], b, sizeof b); ex_red(b); printf("%s", i ? "," : ""); srs_json_str(stdout, b); }
+    printf("],\"device\":");
+    if (dev && dev->kind[0]) {
+        char w[200], nw[200];
+        snprintf(w, sizeof w, "%s", dev->what); ex_red(w);
+        snprintf(nw, sizeof nw, "%s", dev->now); ex_red(nw);
+        printf("{\"kind\":"); srs_json_str(stdout, dev->kind);
+        printf(",\"item\":"); srs_json_str(stdout, dev->item);
+        printf(",\"what\":"); srs_json_str(stdout, w);
+        printf(",\"now\":"); srs_json_str(stdout, nw);
+        printf("}");
+    } else printf("null");
+    printf(",\"words\":[");
+    for (i = 0; i < e->nwords; i++) {
+        const char *eq = strstr(e->words[i], " = ");
+        snprintf(b, sizeof b, "%.*s", (int)(eq - e->words[i]), e->words[i]);
+        printf("%s{\"term\":", i ? "," : ""); srs_json_str(stdout, b);
+        printf(",\"meaning\":"); srs_json_str(stdout, eq + 3); printf("}");
+    }
+    printf("],\"sources\":[");
+    for (i = 0; i < e->nsources; i++) { printf("%s", i ? "," : ""); srs_json_str(stdout, e->sources[i]); }
+    printf("]}");
+}
+
+/* one line: text and JSON. 1 = explained */
+static int ex_cli_line(const ex_set *set, const char *line, int json, int nth)
+{
+    char msg[EX_MAXLINE], parts[EX_MAXPARTS][64], shown[EX_MAXLINE + 8];
+    int org, k;
+    ex_device dev;
+    ex_clean(line, msg, sizeof msg, &org);
+    k = msg[0] ? ex_match(set, msg, org, parts) : -1;
+    if (k >= 0 && !ex_device_of(&set->e[k], parts, &dev)) memset(&dev, 0, sizeof dev);
+    snprintf(shown, sizeof shown, "%s", msg);
+    ex_red(shown);
+    if (json) {
+        printf("%s{\"message\":", nth ? "," : "");
+        srs_json_str(stdout, shown);
+        printf(",\"explained\":%s,\"entry\":", k >= 0 ? "true" : "false");
+        if (k >= 0) ex_json_entry(set, k, parts, &dev); else printf("null");
+        printf("}");
+    } else {
+        printf("%s%s\n", nth ? "\n----------------------------------------\n" : "", shown[0] ? shown : "(an empty line)");
+        if (k >= 0) {
+            printf("  Explained: %s [%s]\n", ex_level_word(set->e[k].level), set->e[k].id);
+            ex_explain(set, k, parts, &dev, ex_cli_emit, NULL);
+        } else
+            printf("  SRS does not know this line yet. To suggest an explanation, open an issue with the \"Suggest an\n"
+                   "  explanation\" form at https://github.com/eugenesflanagin-spec/srs-sysinfo/issues (copy the line from\n"
+                   "  here: identifiers are already removed).\n");
+    }
+    return k >= 0;
+}
+
+static int cmd_explain(int argc, char **argv)
+{
+    int i, json = 0, all = 0, period = EX_P_BOOT, which = EX_W_BOTH, entries = 0, nperiod = 0, nwhich = 0;
+    const char *data = NULL;
+    char **lines = NULL;
+    int nlines = 0, rc = 0;
+    ex_set own = { 0 };
+    const ex_set *set;
+    char err[400];
+    for (i = 2; i < argc; i++) {
+        const char *a = argv[i];
+        if (!strcmp(a, "-h") || !strcmp(a, "--help")) { puts(ex_usage); free(lines); return 0; }
+        else if (!strcmp(a, "--json") || !strcmp(a, "-J")) json = 1;
+        else if (!strcmp(a, "--all")) all = 1;
+        else if (!strcmp(a, "--entries")) entries = 1;
+        else if (!strcmp(a, "--boot")) { period = EX_P_BOOT; nperiod++; }
+        else if (!strcmp(a, "--prev-boot")) { period = EX_P_PREV; nperiod++; }
+        else if (!strcmp(a, "--since") && i + 1 < argc) {
+            const char *v = argv[++i];
+            if (!strcmp(v, "24h")) period = EX_P_24H;
+            else if (!strcmp(v, "7d")) period = EX_P_7D;
+            else { fprintf(stderr, "explain: --since takes 24h or 7d\n%s\n", ex_usage); free(lines); return 2; }
+            nperiod++;
+        }
+        else if (!strcmp(a, "--kernel")) { which = EX_W_KERNEL; nwhich++; }
+        else if (!strcmp(a, "--services")) { which = EX_W_SERVICES; nwhich++; }
+        else if (!strcmp(a, "--data") && i + 1 < argc) data = argv[++i];
+        else if (!strcmp(a, "--line") && i + 1 < argc) {
+            char **x = realloc(lines, sizeof *lines * (size_t)(nlines + 1));
+            if (!x) { free(lines); return 1; }
+            lines = x;
+            lines[nlines++] = argv[++i];
+        } else { fprintf(stderr, "explain: unknown or incomplete option '%s'\n%s\n", a, ex_usage); free(lines); return 2; }
+    }
+    if (nperiod > 1 || nwhich > 1 || (entries && (nlines || nperiod || nwhich || all)) || (nlines && (nperiod || nwhich || all))) {
+        fprintf(stderr, "explain: these options do not go together\n%s\n", ex_usage);
+        free(lines);
+        return 2;
+    }
+    if (data) {
+        if (ex_load_dir(&own, data, err, sizeof err)) { fprintf(stderr, "explain: %s\n", err); ex_free(&own); free(lines); return 1; }
+        if (ex_check(&own, NULL, 0)) {
+            char out[4000];
+            ex_check(&own, out, sizeof out);
+            fprintf(stderr, "explain: the entries in %s do not pass the list's checks:\n%s", data, out);
+        }
+        set = &own;
+    } else if (!(set = ex_builtin(err, sizeof err))) { fprintf(stderr, "explain: the built-in list does not load: %s\n", err); free(lines); return 1; }
+
+    if (entries) {
+        if (json) printf("{\"format\":\"srs-explain-entries\",\"version\":1,\"entries\":[");
+        for (i = 0; i < set->n; i++) {
+            const ex_entry *e = &set->e[i];
+            if (json) {
+                printf("%s{\"id\":", i ? "," : ""); srs_json_str(stdout, e->id);
+                printf(",\"level\":\"%s\",\"source\":\"%s\",\"checked\":%s,\"file\":", ex_level_key(e->level),
+                       e->source == EX_FROM_KERNEL ? "kernel" : e->source == EX_FROM_JOURNAL ? "journal" : "any", e->checked ? "true" : "false");
+                srs_json_str(stdout, e->file);
+                printf(",\"sample\":"); srs_json_str(stdout, e->samples[0]); printf("}");
+            } else printf("%-30s %-13s %-8s %-4s %s\n", e->id, ex_level_word(e->level), e->source == EX_FROM_KERNEL ? "kernel" : e->source == EX_FROM_JOURNAL ? "journal" : "any",
+                          e->checked ? "yes" : "no", e->samples[0]);
+        }
+        if (json) printf("]}\n"); else printf("%d explanations (columns: id, level, where the line is printed, source-checked, sample)\n", set->n);
+        ex_free(&own);
+        return 0;
+    }
+
+    if (nlines) {
+        int explained = 0, n = 0;
+        if (json) printf("{\"format\":\"srs-explain-lines\",\"version\":1,\"redacted\":%s,\"lines\":[", srs_redact ? "true" : "false");
+        else if (srs_redact) printf("(Identifiers removed: host name, serials, MAC and IP addresses, your user name. --no-redact keeps them.)\n\n");
+        for (i = 0; i < nlines; i++) {
+            if (!strcmp(lines[i], "-")) {   /* up to 200 lines from standard input */
+                char b[8192];
+                while (n < 200 && fgets(b, sizeof b, stdin)) {
+                    if (strspn(b, " \t\r\n") == strlen(b)) continue;
+                    explained += ex_cli_line(set, b, json, n++);
+                }
+            } else explained += ex_cli_line(set, lines[i], json, n++);
+        }
+        if (json) printf("],\"explained\":%d,\"unknown\":%d}\n", explained, n - explained);
+        free(lines);
+        ex_free(&own);
+        return explained ? 0 : 3;
+    }
+
+    {
+        ex_report r;
+        char when1[40], when2[40];
+        ex_collect(set, period, which, all, &r);
+        if (json) {
+            printf("{\"format\":\"srs-explain\",\"version\":1,\"period\":\"%s\",\"which\":\"%s\",\"redacted\":%s,\"read_from\":{\"kernel\":",
+                   period == EX_P_BOOT ? "boot" : period == EX_P_PREV ? "prev-boot" : period == EX_P_24H ? "24h" : "7d",
+                   which == EX_W_KERNEL ? "kernel" : which == EX_W_SERVICES ? "services" : "both", srs_redact ? "true" : "false");
+            if (r.kernel_src[0]) srs_json_str(stdout, r.kernel_src); else printf("null");
+            printf(",\"journal\":");
+            if (r.journal_src[0]) srs_json_str(stdout, r.journal_src); else printf("null");
+            printf("},\"note\":"); srs_json_str(stdout, r.note);
+            printf(",\"lines_read\":%d,\"hidden_harmless\":%d,\"groups\":[", r.lines, r.hidden_harmless);
+            for (i = 0; i < r.n; i++) {
+                const ex_group *g = &r.g[i];
+                char m[EX_MAXLINE], u[64];
+                snprintf(m, sizeof m, "%s", g->msg); ex_red(m);
+                snprintf(u, sizeof u, "%s", g->unit); ex_red(u);
+                printf("%s{\"level\":\"%s\",\"entry\":", i ? "," : "", g->entry >= 0 ? ex_level_key(set->e[g->entry].level) : "unknown");
+                if (g->entry >= 0) srs_json_str(stdout, set->e[g->entry].id); else printf("null");
+                printf(",\"priority\":\"%s\",\"count\":%d,\"first\":%lld,\"last\":%lld,\"origin\":\"%s\",\"unit\":", ex_prio_word(g->prio), g->count, g->first, g->last,
+                       g->origin == EX_FROM_KERNEL ? "kernel" : "service");
+                srs_json_str(stdout, u);
+                printf(",\"line\":"); srs_json_str(stdout, m); printf("}");
+            }
+            printf("]}\n");
+        } else {
+            printf("Problems and errors - %s, %s\n", ex_period_word(period), which == EX_W_KERNEL ? "kernel only" : which == EX_W_SERVICES ? "services only" : "kernel and services");
+            printf("Read from: %s%s%s\n", r.kernel_src[0] ? r.kernel_src : "", r.kernel_src[0] && r.journal_src[0] ? "; " : "",
+                   r.journal_src[0] ? r.journal_src : r.kernel_src[0] ? "" : "nothing");
+            if (r.note[0]) printf("Note: %s\n", r.note);
+            if (srs_redact) printf("Identifiers removed (host name, serials, MAC and IP addresses, your user name); --no-redact keeps them.\n");
+            if (r.hidden_harmless) printf("%d line%s known to be harmless hidden (--all shows them).\n", r.hidden_harmless, r.hidden_harmless == 1 ? "" : "s");
+            printf("\n");
+            if (!r.n) printf("No warnings or errors found.\n");
+            else {
+                printf("%-17s %5s  %-15s  %-15s  %-16s %s\n", "Level", "Count", "First", "Last", "From", "Line");
+                for (i = 0; i < r.n; i++) {
+                    const ex_group *g = &r.g[i];
+                    char m[EX_MAXLINE], u[64], lv[40];
+                    snprintf(m, sizeof m, "%s", g->msg); ex_red(m);
+                    snprintf(u, sizeof u, "%s", g->unit); ex_red(u);
+                    if (g->entry >= 0) snprintf(lv, sizeof lv, "%s", ex_level_word(set->e[g->entry].level));
+                    else snprintf(lv, sizeof lv, "Unknown (%s)", ex_prio_word(g->prio));
+                    printf("%-17s %5d  %-15s  %-15s  %-16.16s %s\n", lv, g->count, ex_when(g->first, when1, sizeof when1), ex_when(g->last, when2, sizeof when2), u, m);
+                }
+                printf("\nExplain one: sysreport-search explain --line \"<the line>\"\n");
+            }
+        }
+        rc = !r.kernel_src[0] && !r.journal_src[0] ? 1 : 0;
+        ex_report_free(&r);
+    }
+    free(lines);
+    ex_free(&own);
+    return rc;
+}
 #endif
 
 int srs_cli_main(int argc, char **argv)
@@ -5549,6 +5834,10 @@ int srs_cli_main(int argc, char **argv)
     if (!strcmp(cmd, "gpu-top") || !strcmp(cmd, "big-top")) return cmd_gpu_top(argc, argv);   /* big-top: the window's name since 2.5 */
     if (!strcmp(cmd, "ir")) return cmd_ir(argc, argv);
     if (!strcmp(cmd, "update-lists")) return cmd_update_lists(argc, argv);
+    if (!strcmp(cmd, "explain")) {   /* 3.1: Problems and errors; redacted unless --no-redact, like a saved report */
+        srs_redact = redact_opt != 0;
+        return cmd_explain(argc, argv);
+    }
     if (!strcmp(cmd, "intel-imc-dump")) return mt_intel_dump(stdout);   /* srs-root only (root): Intel memory timings, read-only */
 #endif
     if (!strcmp(cmd, "guide")) {

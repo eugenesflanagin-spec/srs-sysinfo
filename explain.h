@@ -91,12 +91,21 @@ const char *ex_level_word(int level);    /* "Harmless", "Worth a look", "Fix soo
 const char *ex_level_key(int level);     /* "harmless", "worth-a-look", "fix-soon", "serious" */
 const char *ex_prio_word(int prio);      /* syslog priority 0-7: "emergency" ... "debug"; -1 "no level" */
 
-/* ---- which device ---- */
 typedef struct {
     char kind[16], value[64], item[32];   /* "usb-port", "1-2", "usb-tree" */
     char what[160];                       /* "USB bus 1, port 2" */
     char now[200];                        /* "Now: Logitech USB Receiver (046d:c52b)" or "No working device there right now." */
 } ex_device;
+
+/* ---- the explanation, in the design's order ---- */
+enum { EX_K_HEAD, EX_K_TEXT, EX_K_ITEM, EX_K_WORD, EX_K_SOURCE, EX_K_NOTE };
+/* kind: a heading ("In plain words", "Does it matter? Worth a look", "Detail", "What you can do", "Which device is it?",
+   "Words used", "Sources"), a paragraph, an option (n = 1, 2, ...), a word ("term = meaning"), a source, a note */
+typedef void (*ex_emit_fn)(void *ctx, int kind, int n, const char *text);
+/* entry k of set with its parts filled in; dev (may be NULL) = its device looked up, shown under "Which device is it?" */
+void ex_explain(const ex_set *set, int k, char parts[][64], const ex_device *dev, ex_emit_fn emit, void *ctx);
+
+/* ---- which device ---- */
 /* the entry's device line with its parts filled in, looked up in /sys (read only); 0 = the entry names no device */
 int ex_device_of(const ex_entry *e, char parts[][64], ex_device *d);
 

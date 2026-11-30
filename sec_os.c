@@ -12,6 +12,7 @@
  * SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later. */
 #define _GNU_SOURCE
 #include "sec.h"
+#include "explain.h"
 
 #include <ctype.h>
 #include <gnu/libc-version.h>
@@ -3337,6 +3338,96 @@ static void s_rst_srv(srs_out *o)
 /* ======================================================================
  * table (CHECKLIST.tsv group "os")
  * ====================================================================== */
+/* ---- Problems and errors (SRS 3.1): this start-up's warnings and errors, explained (explain.c; read only). The
+   window's page (explain_gui.c) shows the same with filters and an "Explain a line" box; this is its Report tab, Copy
+   and Save Report. A saved report masks identifiers (srs_redact) and, here, also IP addresses and the user's name. */
+static int pr_color(const ex_set *set, const ex_group *g)
+{
+    static const int c[EX_NLEVEL] = { C_GREEN, C_TEAL, C_ORANGE, C_RED };
+    return g->entry >= 0 ? c[set->e[g->entry].level] : C_GRAY;
+}
+
+typedef struct { srs_out *o; } pr_ctx;
+static void pr_emit(void *ctx, int kind, int n, const char *text)
+{
+    srs_out *o = ((pr_ctx *)ctx)->o;
+    char b[4000];
+    if (kind == EX_K_ITEM) snprintf(b, sizeof b, "%d. %s", n, text);
+    else snprintf(b, sizeof b, "%s%s", kind == EX_K_WORD || kind == EX_K_SOURCE ? "- " : "", text);
+    if (srs_redact && kind != EX_K_SOURCE && kind != EX_K_HEAD) ex_redact_more(b);
+    if (kind == EX_K_HEAD) { so_b(o, C_VALUE, b); so_par(o); }
+    else { so_t(o, kind == EX_K_NOTE ? C_GRAY : C_DEF, b); so_par(o); }
+}
+
+static void s_problems(srs_out *o)
+{
+    static const int tabs[] = { 130, 180, 320, 460, 580 };
+    char err[400], t1[40], t2[40];
+    const ex_set *set = ex_builtin(err, sizeof err);
+    ex_report r;
+    int i, j;
+    if (!set) { so_err(o, err); return; }
+    ex_collect(set, EX_P_BOOT, EX_W_BOTH, 0, &r);
+    so_head(o, "Problems and errors - this start-up");
+    so_tabs(o, tabs, 1);
+    if (!r.kernel_src[0] && !r.journal_src[0]) so_kv(o, "Read from", C_ORANGE, "nothing could be read");
+    if (r.kernel_src[0]) so_kv(o, "Kernel lines", C_PURPLE, r.kernel_src);
+    if (r.journal_src[0]) so_kv(o, "Service lines", C_PURPLE, r.journal_src);
+    if (r.note[0]) so_kv(o, "Note", C_ORANGE, r.note);
+    if (r.hidden_harmless) so_kvf(o, "Hidden", C_GRAY, "%d line%s known to be harmless", r.hidden_harmless, r.hidden_harmless == 1 ? "" : "s");
+    so_par(o);
+    if (!r.n) { so_t(o, C_GREEN, "No warnings or errors found."); so_par(o); ex_report_free(&r); return; }
+    so_tabs(o, tabs, 5);
+    {
+        static const char *const h[6] = { "Level", "Count", "First", "Last", "From", "Line" };
+        static const int hc[6] = { C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL, C_LABEL };
+        so_row(o, 6, h, hc);
+    }
+    for (i = 0; i < r.n; i++) {
+        const ex_group *g = &r.g[i];
+        char cnt[16], lv[40], m[EX_MAXLINE], u[64];
+        const char *cells[6];
+        int col[6], c = pr_color(set, g);
+        time_t a = (time_t)g->first, b = (time_t)g->last;
+        struct tm tm;
+        snprintf(cnt, sizeof cnt, "%d", g->count);
+        if (g->entry >= 0) snprintf(lv, sizeof lv, "%s", ex_level_word(set->e[g->entry].level));
+        else snprintf(lv, sizeof lv, "Unknown (%s)", ex_prio_word(g->prio));
+        snprintf(t1, sizeof t1, "-");
+        snprintf(t2, sizeof t2, "-");
+        if (g->first && localtime_r(&a, &tm)) strftime(t1, sizeof t1, "%b %d %H:%M:%S", &tm);
+        if (g->last && localtime_r(&b, &tm)) strftime(t2, sizeof t2, "%b %d %H:%M:%S", &tm);
+        snprintf(m, sizeof m, "%s", g->msg);
+        snprintf(u, sizeof u, "%s", g->unit);
+        if (srs_redact) { ex_redact_more(m); ex_redact_more(u); }
+        cells[0] = lv; cells[1] = cnt; cells[2] = t1; cells[3] = t2; cells[4] = u; cells[5] = m;
+        col[0] = c; col[1] = C_VALUE; col[2] = col[3] = C_GRAY; col[4] = C_PURPLE; col[5] = g->entry >= 0 ? C_VALUE : C_DEF;
+        so_row(o, 6, cells, col);
+    }
+    for (i = 0; i < r.n; i++) {   /* each explained line once (the first of each entry): the explanation */
+        const ex_group *g = &r.g[i];
+        char parts[EX_MAXPARTS][64], msg[EX_MAXLINE];
+        ex_device dev;
+        pr_ctx cx = { o };
+        int seen = 0;
+        if (g->entry < 0) continue;
+        for (j = 0; j < i; j++) if (r.g[j].entry == g->entry) seen = 1;
+        if (seen || ex_match(set, g->msg, g->origin, parts) != g->entry) continue;
+        if (!ex_device_of(&set->e[g->entry], parts, &dev)) memset(&dev, 0, sizeof dev);
+        snprintf(msg, sizeof msg, "%s", g->msg);
+        if (srs_redact) ex_redact_more(msg);
+        so_par(o);
+        so_t(o, pr_color(set, g), ex_level_word(set->e[g->entry].level));
+        so_t(o, C_DEF, ": ");
+        so_m(o, C_VALUE, msg);
+        so_par(o);
+        ex_explain(set, g->entry, parts, &dev, pr_emit, &cx);
+    }
+    so_par(o);
+    so_note(o, "Explain any other line: the window's Problems and errors page, or sysreport-search explain --line \"<the line>\".");
+    ex_report_free(&r);
+}
+
 const srs_item sec_os[] = {
     { "acs-srv", "windows", "ASUS control service", B_ABSENT, 0, "systemctl list-units (no such service)", s_acs_srv, 0, "os" },
     { "boot-mode", "windows", "Boot mode options", B_LINUX, 0, "/proc/cmdline; systemctl get-default; /sys/firmware/efi", s_boot_mode, 0, "os" },
@@ -3382,6 +3473,7 @@ const srs_item sec_os[] = {
     { "power-policy", "windows", "Power policy", B_LINUX, 0, "cpupower frequency-info; /sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference; powerprofilesctl", s_power_policy, 0, "os" },
     { "power-scheme", "windows", "Power scheme", B_LINUX, 0, "powerprofilesctl; tuned-adm active", s_power_scheme, 0, "os" },
     { "priv", "windows", "Privileges", B_LINUX, 0, "/proc/self/status; capsh --print", s_priv, 0, "os" },
+    { "problems", "windows", "Problems and errors", B_LINUX, 0, "/dev/kmsg (read only), else srs-root's dmesg.txt; journalctl -o json --priority=warning (read only); the explanation list data/explain", s_problems, 0, "os" },
     { "processes", "windows", "Processes", B_LINUX, 0, "/proc", s_processes, 0, "os" },
     { "product-ids", "windows", "Product IDs", B_WINONLY, 0, "none; nearest /etc/machine-id", s_product_ids, 0, "os" },
     { "products", "windows", "Product keys", B_WINONLY, 0, "none", NULL, 0, "os" },
