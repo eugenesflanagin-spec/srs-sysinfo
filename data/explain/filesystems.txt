@@ -1,0 +1,657 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# data/explain/filesystems.txt - SRS's explanations of file-system log lines ("Problems and errors", SRS 3.1). Format: explain.h.
+# Each entry's message text was checked against the source named in its sources (Linux tag v6.12, systemd tag v257,
+# unless the entry names another tag).
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+
+id: btrfs-dev-errs
+match: ^BTRFS (error|info) \(device ([a-z0-9_-]+)[^)]*\): bdev (<missing disk>|[^ ]+) errs: wr ([0-9]+), rd ([0-9]+), flush ([0-9]+), corrupt ([0-9]+), gen ([0-9]+)
+parts: dev=2, disk=3, wr=4, rd=5, flush=6, corrupt=7, gen=8
+source: kernel
+level: fix-soon
+sample: BTRFS error (device nvme0n1p2): bdev /dev/nvme0n1p2 errs: wr 0, rd 0, flush 0, corrupt 3, gen 0
+sample: BTRFS info (device sda1): bdev /dev/sda1 errs: wr 12, rd 4, flush 0, corrupt 0, gen 0
+sample: BTRFS error (device dm-0 state EA): bdev /dev/mapper/root errs: wr 1, rd 0, flush 0, corrupt 0, gen 0
+sample: BTRFS error (device sda1): bdev <missing disk> errs: wr 0, rd 0, flush 0, corrupt 0, gen 1
+checked: yes
+plain: Btrfs keeps a count of the errors it has seen on the drive {disk}. This line shows those totals: write errors
+  {wr}, read errors {rd}, flush errors {flush}, damaged blocks {corrupt} and out-of-date blocks {gen}.
+matters: Fix soon if the numbers keep going up: the drive, its cable or the RAM is causing errors, and data can be lost.
+  Worth a look only if the line comes once at mount time ("BTRFS info") with the same numbers as before: then the
+  counts are old errors that were never reset.
+detail: Btrfs prints this as an error each time one of the counters goes up, and once as info when it mounts a file
+  system whose counters are not all zero. The counters are kept on the disk and only go back to 0 when someone resets
+  them. wr, rd and flush are failed writes, reads and cache flushes (often the drive, the cable or the power); corrupt
+  counts blocks whose checksum did not match (drive, cable or RAM); gen counts blocks that were older than expected
+  (writes that never reached the disk). In a file system with several drives, {disk} is the one with the errors;
+  "<missing disk>" means that drive is not there any more (unplugged or failed).
+do: Note which counter grows and when (at boot, under load, after a crash).
+do: Show the counters as root, read only: btrfs device stats /mount/point
+do: Look at the drive's health (SMART) on SRS's Storage page: reallocated sectors, CRC (cable) errors, media errors.
+do: If corrupt grows, run a scrub (btrfs scrub start /mount/point) to find damaged files; test the RAM if more than
+  one drive shows it.
+do: Once the cause is fixed, the counters can be reset with "btrfs device stats -z /mount/point" so new errors stand
+  out (this only clears the counts, not any damage).
+device: block {dev}
+word: flush = asking the drive to write out its own cache so the data is really on the disk.
+word: generation (gen) = the number of the change set a block belongs to; a too-old one means a write was lost.
+word: checksum = a short number computed from the data; if the data changes, the number does not match.
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/volumes.c - btrfs_dev_stat_inc_and_print() and btrfs_dev_stat_print_on_load(): print "bdev %s errs: wr %u, rd %u, flush %u, corrupt %u, gen %u"
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/messages.c - _btrfs_printk(): the prefix "%sBTRFS %s (device %s%s): %pV"
+sources: https://btrfs.readthedocs.io/en/latest/btrfs-device.html - btrfs device: the stats command and what each counter means
+
+id: btrfs-transid-failed
+match: ^BTRFS error \(device ([a-z0-9_-]+)[^)]*\): parent transid verify failed on (logical )?[0-9]+ (mirror [0-9]+ )?wanted ([0-9]+) found ([0-9]+)
+parts: dev=1, wanted=4, found=5
+source: kernel
+level: serious
+sample: BTRFS error (device nvme0n1p2): parent transid verify failed on logical 30736384 mirror 1 wanted 48213 found 48190
+sample: BTRFS error (device sda1): parent transid verify failed on 30736384 wanted 9 found 7
+checked: yes
+plain: Btrfs read a block of its own bookkeeping (metadata) from {dev} and found an older version than it expected:
+  it wanted change number {wanted} but found {found}.
+matters: Serious: a write that Btrfs counted as done never reached the disk, so part of the file system's structure is
+  out of date. With a second copy of the metadata Btrfs may still read a good one; without it, files or folders can
+  be unreadable and the file system may not mount.
+detail: Every metadata block carries the number of the change set (transaction) that wrote it, and the block above it
+  records which number to expect. "wanted" is the expected number, "found" the one on the disk; "mirror" is the copy
+  that was read. Common causes: a power cut or crash on a drive (or USB enclosure) that does not honour cache flushes,
+  a drive that drops writes, or a failing drive. Newer kernels add "logical" and "mirror" to the line.
+do: Back up what you can now, and do not keep writing to the file system until you know the cause.
+do: Look at the drive's health (SMART) on SRS's Storage page, and note whether there was a power cut or crash.
+do: If it is a USB drive, try another port or enclosure; some USB bridges lose writes on a power cut.
+do: If the file system no longer mounts, ask for help (Btrfs mailing list or your distribution's forum) before you run
+  any repair: "btrfs check" without options only reads; --repair can make things worse.
+device: block {dev}
+word: metadata = the file system's own bookkeeping: folders, file names, where each file's data is.
+word: transaction (transid) = one batch of changes that Btrfs writes to the disk together, numbered upwards.
+word: mirror = which copy was read; 1 is the first.
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/disk-io.c - btrfs_buffer_uptodate() and btrfs_validate_extent_buffer(): print "parent transid verify failed on logical %llu mirror %u wanted %llu found %llu"
+sources: https://github.com/torvalds/linux/blob/v5.15/fs/btrfs/disk-io.c - older kernels (tag v5.15): print "parent transid verify failed on %llu wanted %llu found %llu"
+sources: https://btrfs.readthedocs.io/en/latest/btrfs-check.html - btrfs check: read-only by default, warnings about --repair
+
+id: btrfs-tree-block-bad
+match: ^BTRFS (error|warning) \(device ([a-z0-9_-]+)[^)]*\): ((checksum|level) verify failed on |bad tree block start, )
+parts: dev=2
+source: kernel
+level: serious
+sample: BTRFS warning (device nvme0n1p2): checksum verify failed on logical 30736384 mirror 1 wanted 0x8941f998 found 0x1b4e5ad3 level 0
+sample: BTRFS error (device sda1): level verify failed on logical 30736384 mirror 2 wanted 1 found 0
+sample: BTRFS error (device dm-0): bad tree block start, mirror 1 want 30736384 have 0
+checked: yes
+plain: Btrfs read a block of its own bookkeeping (metadata) from {dev}, and the block failed a check: its checksum,
+  its level in the tree or its address is wrong.
+matters: Serious: the block on the disk is damaged or is not the block it should be. If the file system keeps a second
+  copy of its metadata (DUP or RAID1), Btrfs tries that copy and may repair the bad one; without a good copy, files or
+  folders can become unreadable.
+detail: Btrfs keeps its metadata in trees of blocks. Each block has a checksum, its level in the tree and its own
+  address written in it, and Btrfs checks all three when it reads the block. "mirror" says which copy was read,
+  "wanted" and "found" (or "want" and "have") what was expected and what was on the disk. "have 0" or a found
+  checksum of all zeros can mean the block was never written or was wiped. Causes: a failing drive, a cable or
+  enclosure problem, writes lost in a power cut, or faulty RAM.
+do: Back up what you can now; do not keep writing to the file system until you know the cause.
+do: Look at the drive's health (SMART) on SRS's Storage page.
+do: Run a scrub (btrfs scrub start /mount/point): it checks every block and repairs what has a good copy.
+do: Test the RAM (for example with memtest86+) if errors show up on more than one drive.
+do: If the file system no longer mounts, ask for help before any repair; "btrfs check" without options only reads.
+device: block {dev}
+word: metadata = the file system's own bookkeeping: folders, file names, where each file's data is.
+word: checksum = a short number computed from the data; if the data changes, the number does not match.
+word: DUP = Btrfs keeps two copies of the metadata on the same drive.
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/disk-io.c - btrfs_validate_extent_buffer(): prints "checksum verify failed on logical %llu mirror %u wanted ", "level verify failed on logical %llu mirror %u wanted %u found %u" and "bad tree block start, mirror %u want %llu have %llu"
+sources: https://btrfs.readthedocs.io/en/latest/Scrub.html - Btrfs scrub: finding and repairing checksum errors
+
+id: btrfs-repaired
+match: ^BTRFS (info|error) \(device ([a-z0-9_-]+)[^)]*\): (read error corrected: ino [0-9]+ off [0-9]+|fixed up error at logical [0-9]+ on )
+parts: dev=2
+source: kernel
+level: worth-a-look
+sample: BTRFS info (device nvme0n1p2): read error corrected: ino 2611 off 4096 (dev /dev/nvme0n1p2 sector 1052672)
+sample: BTRFS error (device sda1): fixed up error at logical 1351876608 on dev /dev/sdb1 physical 1083441152
+sample: BTRFS error (device sda1): fixed up error at logical 1351876608 on mirror 2
+checked: yes
+plain: Btrfs found a bad copy of some data on the Btrfs file system {dev} and repaired it from a good copy.
+matters: Worth a look: nothing was lost this time, but a block on the drive was bad. If it happens again and again, the
+  drive, its cable or the RAM may be failing.
+detail: With two copies of the data or metadata (RAID1, DUP and so on), Btrfs reads the other copy when one fails its
+  check and writes the good data back over the bad one. "read error corrected" is printed when this happens during
+  normal reading ("ino" is the file's inode number, "off" the place in the file); "fixed up error at logical" is
+  printed by a scrub. The drive that held the bad copy is the one after "dev" in the line (or the copy number after
+  "mirror"); with several drives it can differ from {dev}. Btrfs also counts the error in that drive's error counters.
+do: Note how often it happens and on which drive.
+do: Look at the drive's health (SMART) on SRS's Storage page.
+do: Show the error counters, read only: btrfs device stats /mount/point
+do: Run a scrub (btrfs scrub start /mount/point) to check everything else on the file system.
+device: block {dev}
+word: scrub = Btrfs reads all data and metadata and checks every checksum.
+word: inode (ino) = the file's number inside the file system.
+word: logical address = a place inside the Btrfs file system, before it is mapped to a place on a drive.
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/bio.c - btrfs_repair_io_failure(): prints "read error corrected: ino %llu off %llu (dev %s sector %llu)"
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/scrub.c - scrub_stripe_report_errors(): prints "fixed up error at logical %llu on dev %s physical %llu" and "fixed up error at logical %llu on mirror %u"
+sources: https://btrfs.readthedocs.io/en/latest/Scrub.html - Btrfs scrub: finding and repairing checksum errors
+
+id: btrfs-unfixable
+match: ^BTRFS error \(device ([a-z0-9_-]+)[^)]*\): unable to fixup \(regular\) error at logical [0-9]+ on
+parts: dev=1
+source: kernel
+level: serious
+sample: BTRFS error (device sda1): unable to fixup (regular) error at logical 1351876608 on dev /dev/sda1 physical 1083441152
+sample: BTRFS error (device nvme0n1p2): unable to fixup (regular) error at logical 1351876608 on mirror 1
+checked: yes
+plain: A scrub of the Btrfs file system {dev} found a damaged block and could not repair it, because there was no
+  good copy.
+matters: Serious: the data in that block is lost or wrong. A file (or part of the file system's bookkeeping) using it
+  will give read errors until it is restored from a backup.
+detail: A scrub reads every block and checks it. When a block is bad and there is no second copy (or the other copy is
+  bad too), it prints this line. "logical" is the place inside the file system, "dev" and "physical" (or "mirror")
+  where the bad copy is; with several drives, that drive can differ from {dev}. The checksum-error lines next to it
+  usually name the file ("ino", "root").
+do: Back up what you need first.
+do: Find the damaged files: the "csum failed" or "checksum error" lines around this one name the inode and subvolume;
+  "btrfs inspect-internal logical-resolve LOGICAL /mount/point" (as root, read only) gives the file names.
+do: Restore those files from a backup, or delete them, then run the scrub again.
+do: Look at the drive's health (SMART) on SRS's Storage page, and test the RAM if it happens on more than one drive.
+device: block {dev}
+word: scrub = Btrfs reads all data and metadata and checks every checksum.
+word: logical address = a place inside the Btrfs file system, before it is mapped to a place on a drive.
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/scrub.c - scrub_stripe_report_errors(): prints "unable to fixup (regular) error at logical %llu on dev %s physical %llu" and "unable to fixup (regular) error at logical %llu on mirror %u"
+sources: https://btrfs.readthedocs.io/en/latest/Scrub.html - Btrfs scrub: what a scrub can and cannot repair
+
+id: btrfs-fs-error
+match: ^BTRFS(: error| info) \(device ([a-z0-9_-]+)[^)]*\)( in [A-Za-z0-9_]+:[0-9]+: errno=-?[0-9]+|: forced readonly$)
+parts: dev=2
+source: kernel
+level: serious
+sample: BTRFS: error (device sda1 state A) in __btrfs_free_extent:3211: errno=-5 IO failure
+sample: BTRFS: error (device nvme0n1p2 state A) in btrfs_run_delayed_refs:2215: errno=-28 No space left
+sample: BTRFS info (device sda1 state EA): forced readonly
+checked: yes
+plain: Btrfs hit an error it cannot work around on {dev}; it then normally stops all writes and switches the file
+  system to read-only.
+matters: Serious: changes that were not yet written are lost, programs can no longer save files there, and if it is the
+  system drive the PC will soon misbehave. The error itself can be a drive or cable fault, a full disk, or damage.
+detail: "in FUNCTION:LINE" is the place in the Btrfs code, "errno" the error: -5 "IO failure" is a read or write that
+  the drive did not do, -28 "No space left" a full file system, -117 "Filesystem corrupted" damage that Btrfs found.
+  "state" letters: E = error, A = a change set (transaction) was aborted. "forced readonly" follows the error line
+  once the file system is read-only (an error while the file system is still being mounted only makes the mount
+  fail). The lines just before it usually show the cause.
+do: Save your work elsewhere (another drive or USB stick); do not reboot in a hurry if you still have unsaved work.
+do: Read the lines just before this one in SRS's list: they usually show the real cause (I/O errors, csum failed, no
+  space).
+do: Look at the drive's health (SMART) on SRS's Storage page.
+do: For errno=-28: free space after a reboot, and see "btrfs filesystem usage /mount/point" (read only).
+do: If it no longer mounts after a reboot, ask for help before any repair; "btrfs check" without options only reads.
+device: block {dev}
+word: read-only = files can be read but not changed or saved.
+word: errno = the error number Linux uses (5 = I/O error, 28 = no space left).
+word: transaction = one batch of changes that Btrfs writes to the disk together.
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/messages.c - __btrfs_handle_fs_error(): prints "BTRFS: error (device %s%s) in %s:%d: errno=%d %s" and then "forced readonly"
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/messages.c - btrfs_state_to_string(): the state letters after " state " ('E', 'A', ...)
+
+id: btrfs-transaction-aborted
+match: ^BTRFS(:| error \(device [a-z0-9_-]+[^)]*\):) Transaction aborted \(error (-?[0-9]+)\)
+parts: err=2
+source: kernel
+level: serious
+sample: BTRFS: Transaction aborted (error -28)
+sample: BTRFS error (device sda1 state A): Transaction aborted (error -5)
+checked: yes
+plain: Btrfs had to throw away a batch of changes it was writing (a transaction), because of error {err}.
+matters: Serious: the changes in that batch are lost and the file system switches to read-only right after. A
+  "BTRFS: error ... forced readonly" line usually follows.
+detail: Btrfs writes changes in batches. When something goes wrong in the middle of one, it aborts the batch so that
+  the file system on the disk stays consistent. The error is a Linux error number: -5 is an I/O error (drive, cable),
+  -28 no space left, -117 damage found, -12 out of memory. For some errors the kernel also prints a "cut here" stack
+  trace; that is for developers.
+do: Save your work elsewhere (another drive or USB stick).
+do: Read the lines just before it in SRS's list: I/O errors, checksum errors or "no space" lines show the cause.
+do: Look at the drive's health (SMART) on SRS's Storage page.
+do: For error -28: after a reboot free some space and look at "btrfs filesystem usage /mount/point" (read only).
+word: transaction = one batch of changes that Btrfs writes to the disk together.
+word: abort = stop and throw away, so that nothing half-done is written.
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/transaction.h - btrfs_abort_transaction(): prints "BTRFS: Transaction aborted (error %d)" (with a stack trace) or "Transaction aborted (error %d)"
+
+id: btrfs-info
+match: ^BTRFS( info \(device [a-z0-9_-]+[^)]*\): (first mount of filesystem |using free-space-tree$|enabling ssd optimizations$|using [a-z0-9]+ \([^)]*\) checksum algorithm$|scrub: started on devid [0-9]+$|scrub: finished on devid [0-9]+ with status: 0$)|: device (fsid|label) .* devid [0-9]+ transid [0-9]+ .* scanned by )
+source: kernel
+level: harmless
+sample: BTRFS info (device nvme0n1p2): first mount of filesystem 12345678-1234-1234-1234-123456789abc
+sample: BTRFS info (device nvme0n1p2): using free-space-tree
+sample: BTRFS info (device nvme0n1p2): enabling ssd optimizations
+sample: BTRFS info (device nvme0n1p2): using crc32c (crc32c-intel) checksum algorithm
+sample: BTRFS info (device sda1): scrub: started on devid 1
+sample: BTRFS info (device sda1): scrub: finished on devid 1 with status: 0
+sample: BTRFS: device fsid 12345678-1234-1234-1234-123456789abc devid 1 transid 48213 /dev/nvme0n1p2 (259:2) scanned by mount (512)
+sample: BTRFS: device label data devid 1 transid 913 /dev/sda1 (8:1) scanned by (udev-worker) (402)
+checked: yes
+plain: Normal Btrfs messages: a Btrfs drive was found or mounted, which features it uses, or a scrub started or
+  finished without errors.
+matters: Harmless: these lines are printed on every healthy PC that uses Btrfs.
+detail: "device fsid ... scanned by" means a program (udev or mount) found a Btrfs drive; "transid" is the number of its
+  last saved batch of changes. "first mount of filesystem" starts every mount. "free-space-tree", "ssd optimizations"
+  and the checksum algorithm are features in use. A scrub that ends with "finished ... with status: 0" ran to the end;
+  look at "btrfs scrub status /mount/point" for what it found.
+do: Nothing to do.
+word: scrub = Btrfs reads all data and metadata and checks every checksum.
+word: devid = the number of a drive inside a Btrfs file system (1 for the first).
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/volumes.c - device_list_add(): prints "BTRFS: device fsid %pU devid %llu transid %llu %s (%d:%d) scanned by %s (%d)"
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/disk-io.c - open_ctree(): prints "first mount of filesystem %pU"; btrfs_init_csum_hash(): "using %s (%s) checksum algorithm"
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/super.c - btrfs_check_options(): prints "using free-space-tree"; btrfs_emit_options(): "enabling ssd optimizations"
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/scrub.c - btrfs_scrub_dev(): prints "scrub: started on devid %llu" and "scrub: %s on devid %llu with status: %d"
+
+id: ext4-error
+match: ^EXT4-fs error \(device ([^)]+)\)(:| in) ([A-Za-z0-9_]+):([0-9]+):
+parts: dev=1, func=3
+source: kernel
+level: serious
+sample: EXT4-fs error (device nvme0n1p2): ext4_find_entry:1680: inode #2: comm systemd: reading directory lblock 0
+sample: EXT4-fs error (device sda1): ext4_journal_check_start:84: comm kworker/u64:2: Detected aborted journal
+sample: EXT4-fs error (device dm-0) in ext4_reserve_inode_write:5741: IO failure
+checked: yes
+plain: The ext4 file system on {dev} found damage or could not read or write what it needed (in {func}).
+matters: Serious: files or folders can be unreadable or wrong, and depending on its settings Linux may switch the file
+  system to read-only right after (look for "Remounting filesystem read-only").
+detail: "{func}:NUMBER" is the place in the ext4 code that found the problem. "inode #N" is the file or folder
+  involved (#2 is the top folder), "comm" the program that was running, and the text at the end says what was wrong.
+  "IO failure" or "Detected aborted journal" point to the drive (or its cable) failing to read or write; texts like
+  "bad extent", "deleted inode referenced" or "checksum" point to damage in the file system. What ext4 does next
+  (carry on, read-only, or stop the PC) is set by the errors= mount option.
+do: Save your work elsewhere (another drive or USB stick) and back up what you need.
+do: Read the lines around it in SRS's list: I/O errors from the drive (ata, nvme, sd) point to the hardware.
+do: Look at the drive's health (SMART) on SRS's Storage page.
+do: Check and repair the file system with e2fsck from a live USB, with it unmounted, after you have a backup
+  (e2fsck -f /dev/DEVICE).
+device: block {dev}
+word: inode = the file's number inside the file system.
+word: journal = ext4's log of changes, so the file system stays consistent after a crash.
+word: e2fsck = the tool that checks and repairs ext2/3/4 file systems (it must run on an unmounted file system).
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/ext4/super.c - __ext4_error(), __ext4_error_inode(), __ext4_error_file(): print "EXT4-fs error (device %s): %s:%d: " ...; __ext4_std_error(): "EXT4-fs error (device %s) in %s:%d: %s"
+sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/ext4.rst - ext4 mount options, among them "errors=remount-ro"
+
+id: ext4-remount-ro
+match: ^EXT4-fs \(([^)]+)\): Remounting filesystem read-only$
+parts: dev=1
+source: kernel
+level: serious
+sample: EXT4-fs (sda1): Remounting filesystem read-only
+checked: yes
+plain: After an error, Linux switched the ext4 file system on {dev} to read-only to protect it.
+matters: Serious: programs can no longer save anything there, and changes not yet written are lost. If it is the
+  system drive, the PC will soon misbehave.
+detail: ext4 does this after an "EXT4-fs error" line when the file system is set to errors=remount-ro (the usual
+  setting for the system drive). The error line just before it says what went wrong. Newer kernels do this by
+  blocking all further changes; the file system takes changes again only after it is unmounted (or after a reboot).
+do: Save your work elsewhere (another drive or USB stick).
+do: Read the "EXT4-fs error" line just before it, and any drive errors (ata, nvme, sd) around it.
+do: Look at the drive's health (SMART) on SRS's Storage page.
+do: Back up, then check the file system with e2fsck from a live USB, with it unmounted (e2fsck -f /dev/DEVICE).
+device: block {dev}
+word: read-only = files can be read but not changed or saved.
+word: e2fsck = the tool that checks and repairs ext2/3/4 file systems (it must run on an unmounted file system).
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/ext4/super.c - ext4_handle_error(): prints "Remounting filesystem read-only"
+sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/ext4.rst - ext4 mount options: "errors=remount-ro"
+
+id: ext4-has-errors
+match: ^EXT4-fs \(([^)]+)\): (warning: mounting fs with errors, running e2fsck is recommended|error count since last fsck: [0-9]+|(initial|last) error at time [0-9]+: )
+parts: dev=1
+source: kernel
+level: fix-soon
+sample: EXT4-fs (sda1): warning: mounting fs with errors, running e2fsck is recommended
+sample: EXT4-fs (nvme0n1p2): error count since last fsck: 3
+sample: EXT4-fs (nvme0n1p2): initial error at time 1764300000: ext4_find_entry:1680: inode 2
+sample: EXT4-fs (nvme0n1p2): last error at time 1764310000: ext4_journal_check_start:84
+checked: yes
+plain: The ext4 file system on {dev} has errors recorded in it that no check (e2fsck) has cleared yet.
+matters: Fix soon: ext4 found a problem earlier (in this boot or a past one) and marked the file system as having
+  errors. It keeps working, but the damage can grow until e2fsck has checked and repaired it.
+detail: When ext4 hits an error it writes that into the file system itself, with the time, the place in the code and
+  the file (inode) or block. At mount it warns "mounting fs with errors", and about once a day it repeats the count
+  and the first and last error. The "time" is in seconds since 1970 (the date command can turn it into a date:
+  date -d @NUMBER).
+do: Back up what you need first.
+do: Look for "EXT4-fs error" lines and drive errors in SRS's list to see what went wrong.
+do: Look at the drive's health (SMART) on SRS's Storage page.
+do: Check and repair it with e2fsck with the file system unmounted: from a live USB for the system drive
+  (e2fsck -f /dev/DEVICE). Many distributions also run it at boot when the file system is marked like this.
+device: block {dev}
+word: e2fsck = the tool that checks and repairs ext2/3/4 file systems (it must run on an unmounted file system).
+word: inode = the file's number inside the file system.
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/ext4/super.c - ext4_setup_super(): prints "warning: mounting fs with errors, "; print_daily_error_info(): "error count since last fsck: %u", "EXT4-fs (%s): initial error at time %llu: %.*s:%d"
+
+id: ext4-write-io-error
+match: ^EXT4-fs warning \(device ([^)]+)\): ext4_end_bio:[0-9]+: I/O error (-?[0-9]+) writing to inode ([0-9]+)
+parts: dev=1, err=2, inode=3
+source: kernel
+level: serious
+sample: EXT4-fs warning (device sdb1): ext4_end_bio:342: I/O error 10 writing to inode 1314 starting block 524576)
+checked: yes
+plain: Writing a file (inode {inode}) to {dev} failed: the drive reported an error.
+matters: Serious: the data the program saved did not reach the disk, so that file is incomplete or old. More failed
+  writes usually follow if the drive or its connection is failing.
+detail: ext4 hands file data to the drive in blocks. When the drive (or the USB bridge, cable or controller) answers a
+  write with an error, ext4 prints this line: "I/O error {err}" is the block layer's status (10 is a general I/O
+  error), "inode" the file's number, "starting block" where on the file system it was going. Lines from the drive's
+  driver (ata, nvme, sd, usb) just before it show the cause.
+do: Save your work to another drive, and back up what you need from this one.
+do: Read the drive lines just before it in SRS's list (ata, nvme, sd, usb resets or timeouts).
+do: Look at the drive's health (SMART) on SRS's Storage page.
+do: If it is a USB drive, try another port, cable or enclosure; avoid unplugging it without ejecting first.
+device: block {dev}
+word: inode = the file's number inside the file system.
+word: I/O = input/output: a read or a write.
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/ext4/page-io.c - ext4_end_bio(): prints "I/O error %d writing to inode %lu "
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/ext4/super.c - __ext4_warning(): the prefix "EXT4-fs warning (device %s): %s:%d: %pV"
+
+id: ext4-delalloc-failed
+match: ^EXT4-fs \(([^)]+)\): (Delayed block allocation failed for inode [0-9]+ at logical offset [0-9]+ with max blocks [0-9]+ with error [0-9]+|This should not happen!! Data will be lost)
+parts: dev=1
+source: kernel
+level: serious
+sample: EXT4-fs (sda1): Delayed block allocation failed for inode 1314 at logical offset 2048 with max blocks 64 with error 28
+sample: EXT4-fs (sda1): This should not happen!! Data will be lost
+checked: yes
+plain: ext4 on {dev} could not find room on the disk for data a program had already saved, so that data is lost.
+matters: Serious: the file named by "inode" is missing the data that was being written. Error 28 means the file system
+  ran out of space; error 5 or 117 point to a drive problem or damage.
+detail: ext4 decides where file data goes only when it writes it out (delayed allocation). If that fails later, it
+  cannot tell the program any more, so it prints these two lines and drops the data. "error 28" = no space left,
+  "error 122" = disk quota exceeded, "error 5" = I/O error, "error 117" = file system damage.
+do: Save your work elsewhere.
+do: For error 28: free space on that file system (SRS's Storage page shows how full it is).
+do: For other errors: look at drive errors around it in SRS's list and the drive's health (SMART) on the Storage page.
+do: If damage is the cause, back up and check the file system with e2fsck, unmounted (from a live USB for the system
+  drive).
+device: block {dev}
+word: delayed allocation = ext4 picks the place on the disk only when it writes the data, not when the program saves it.
+word: inode = the file's number inside the file system.
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/ext4/inode.c - mpage_map_and_submit_extent(): prints "Delayed block allocation failed for " and "This should not happen!! Data will "
+
+id: ext4-mount-info
+match: ^EXT4-fs \(([^)]+)\): (mounted filesystem |re-mounted |recovery complete$|orphan cleanup on readonly fs$)
+parts: dev=1
+source: kernel
+level: harmless
+sample: EXT4-fs (nvme0n1p2): mounted filesystem 12345678-1234-1234-1234-123456789abc r/w with ordered data mode. Quota mode: none.
+sample: EXT4-fs (nvme0n1p2): re-mounted 12345678-1234-1234-1234-123456789abc r/w. Quota mode: none.
+sample: EXT4-fs (sda1): recovery complete
+sample: EXT4-fs (nvme0n1p2): orphan cleanup on readonly fs
+checked: yes
+plain: Normal ext4 messages: the file system on {dev} was mounted or re-mounted, or ext4 finished tidying up after the
+  last shutdown.
+matters: Harmless: these lines are printed on every healthy PC that uses ext4.
+detail: "mounted filesystem ... r/w with ordered data mode" names the file system's ID, whether it can be written and
+  how the journal is used. "recovery complete" means ext4 replayed its journal after an unclean shutdown, which is
+  what the journal is for. "orphan cleanup" removes files that were deleted while still open when the PC stopped;
+  "on readonly fs" is normal for the system drive, which is first mounted read-only at boot.
+do: Nothing to do.
+device: block {dev}
+word: journal = ext4's log of changes, so the file system stays consistent after a crash.
+word: orphan = a file that was deleted while a program still had it open.
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/ext4/super.c - ext4_fill_super(): prints "mounted filesystem %pU %s with%s. "; __ext4_fill_super(): "recovery complete"; ext4_reconfigure(): "re-mounted %pU %s. Quota mode: %s."
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/ext4/orphan.c - ext4_orphan_cleanup(): prints "orphan cleanup on readonly fs"
+
+id: jbd2-flush-io-errors
+match: ^JBD2: Detected IO errors while flushing file data on ([a-z0-9!_]+(-[0-9]+)?)-[0-9]+$
+parts: dev=1
+source: kernel
+level: serious
+sample: JBD2: Detected IO errors while flushing file data on sda1-8
+sample: JBD2: Detected IO errors while flushing file data on dm-0-8
+checked: yes
+plain: While saving a batch of changes, writing file data to {dev} failed: the drive reported errors.
+matters: Serious: data of files written just before this did not reach the disk, so those files can be incomplete. The
+  drive or its connection may be failing.
+detail: JBD2 is the journal behind ext4. Before it records a batch of changes it writes the files' data out; this line
+  means some of those writes failed. The name ends in "-8": that is the journal's own inode number, the device is the
+  part before it. The drive's lines (ata, nvme, sd, usb) just before it show the cause.
+do: Save your work to another drive, and back up what you need from this one.
+do: Read the drive lines around it in SRS's list.
+do: Look at the drive's health (SMART) on SRS's Storage page.
+do: If it is a USB drive, try another port, cable or enclosure.
+device: block {dev}
+word: journal = ext4's log of changes, so the file system stays consistent after a crash.
+word: JBD2 = the journaling layer that ext4 uses.
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/jbd2/commit.c - jbd2_journal_commit_transaction(): prints "JBD2: Detected IO errors while flushing file data "
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/jbd2/journal.c - jbd2_journal_init_inode(): the name "%pg-%lu" (device, then the journal's inode)
+
+id: jbd2-journal-aborted
+match: ^(Aborting journal on device|JBD2: I/O error when updating journal superblock for|JBD2: previous I/O error detected for journal superblock update for) ([a-z0-9!_]+(-[0-9]+)?)-[0-9]+\.$
+parts: dev=2
+source: kernel
+level: serious
+sample: Aborting journal on device sda1-8.
+sample: Aborting journal on device dm-0-8.
+sample: JBD2: I/O error when updating journal superblock for nvme0n1p2-8.
+sample: JBD2: previous I/O error detected for journal superblock update for sda1-8.
+checked: yes
+plain: The journal of the ext4 file system on {dev} hit an error and was stopped; the file system will stop taking
+  changes.
+matters: Serious: after this, ext4 reports errors (often "Detected aborted journal") and usually switches to read-only.
+  Changes that were not yet written are lost. A write error on the drive is the most common cause.
+detail: JBD2 is the journal behind ext4. When it cannot write (an I/O error on the drive, often shown by the journal
+  superblock lines) or ext4 finds serious damage, it aborts the journal so that nothing half-done reaches the disk.
+  The name ends in "-8": that is the journal's own inode number, the device is the part before it.
+do: Save your work to another drive.
+do: Read the drive lines (ata, nvme, sd, usb) and EXT4-fs lines around it in SRS's list.
+do: Look at the drive's health (SMART) on SRS's Storage page.
+do: Back up, then check the file system with e2fsck from a live USB, with it unmounted (e2fsck -f /dev/DEVICE).
+device: block {dev}
+word: journal = ext4's log of changes, so the file system stays consistent after a crash.
+word: superblock = the block at the start that describes the whole file system (or here, the journal).
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/jbd2/journal.c - jbd2_journal_abort(): prints "Aborting journal on device %s."; jbd2_write_superblock(): "JBD2: I/O error when updating journal superblock for %s." and "JBD2: previous I/O error detected "
+
+id: xfs-metadata-corruption
+match: ^XFS \(([^)]+)\): (Metadata (corruption|CRC error) detected at |(Corruption detected\. )?Unmount and run xfs_repair$)
+parts: dev=1
+source: kernel
+level: serious
+sample: XFS (sda1): Metadata corruption detected at xfs_dinode_verify+0xa0/0x7e0 [xfs], inode 0x2c0a3e dinode
+sample: XFS (nvme0n1p3): Metadata CRC error detected at xfs_agf_read_verify+0xcd/0x100 [xfs], xfs_agf block 0x1
+sample: XFS (sda1): Unmount and run xfs_repair
+sample: XFS (sda1): Corruption detected. Unmount and run xfs_repair
+checked: yes
+plain: XFS read a block of its own bookkeeping (metadata) from {dev} and found it damaged.
+matters: Serious: files or folders that use that block can be unreadable, and XFS may shut the file system down to stop
+  the damage spreading.
+detail: XFS checks every metadata block when it reads it. "corruption" means a value in it makes no sense, "CRC error"
+  that its checksum does not match (the block changed on the disk or on the way). The function after "detected at"
+  is the check that failed, then comes the kind of block (inode, xfs_agf, ...) and where it is. XFS often prints the
+  first bytes of the block next; those are for developers. Causes: a failing drive or cable, lost writes after a
+  power cut, faulty RAM.
+do: Back up what you can now.
+do: Look at the drive's health (SMART) on SRS's Storage page, and at drive errors around it in SRS's list.
+do: Check the file system unmounted (from a live USB for the system drive): "xfs_repair -n /dev/DEVICE" only reports;
+  run xfs_repair without -n after you have a backup.
+do: Test the RAM if the problem comes back after a repair or shows on more than one drive.
+device: block {dev}
+word: metadata = the file system's own bookkeeping: folders, file names, where each file's data is.
+word: CRC = a checksum: a short number computed from the data that shows if it changed.
+word: xfs_repair = the tool that checks and repairs XFS (it must run on an unmounted file system).
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/xfs/xfs_error.c - xfs_buf_verifier_error(): prints "Metadata %s detected at %pS, %s block 0x%llx %s" and "Unmount and run xfs_repair"; xfs_corruption_error(): "Corruption detected. Unmount and run xfs_repair"
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/xfs/xfs_message.c - __xfs_printk(): the prefix "%sXFS (%s): %pV"
+
+id: xfs-shutdown
+match: ^XFS \(([^)]+)\): ([A-Za-z /-]+ \(0x[0-9a-f]+\) detected at .*Shutting down filesystem|Filesystem has been shut down due to log error|Please unmount the filesystem and rectify the problem\(s\)|log I/O error -?[0-9]+$)
+parts: dev=1
+source: kernel
+level: serious
+sample: XFS (sda1): Metadata I/O Error (0x1) detected at xfs_trans_read_buf_map+0x1f3/0x2f0 [xfs] (fs/xfs/xfs_trans_buf.c:296).  Shutting down filesystem.
+sample: XFS (nvme0n1p3): Filesystem has been shut down due to log error (0x2).
+sample: XFS (sda1): Please unmount the filesystem and rectify the problem(s)
+sample: XFS (sda1): Please unmount the filesystem and rectify the problem(s).
+sample: XFS (dm-0): log I/O error -5
+checked: yes
+plain: XFS shut down the file system on {dev} after a serious error: nothing can be read from or written to it any more
+  until it is unmounted.
+matters: Serious: programs using it get errors, changes not yet written are lost, and if it is the system drive the PC
+  will soon stop working properly.
+detail: The reason is in the line: "Metadata I/O Error" or "log I/O error" means the drive did not complete a read or
+  write (-5 is an I/O error); "Log I/O Error" or "shut down due to log error" a write to XFS's journal (log) failed;
+  "Corruption of on-disk metadata" or "of in-memory data" means XFS found damage; "Block device removal" means the
+  drive went away (unplugged, or dropped off the bus). The function and source line after "detected at" are for
+  developers.
+do: Save your work to another drive.
+do: Read the drive lines (ata, nvme, sd, usb) around it in SRS's list.
+do: Look at the drive's health (SMART) on SRS's Storage page.
+do: Unmount it (or reboot); mounting it again replays the log. If that fails, check it unmounted with
+  "xfs_repair -n /dev/DEVICE" (reports only) and repair after you have a backup.
+device: block {dev}
+word: log = XFS's journal of changes, so the file system stays consistent after a crash.
+word: shutdown = XFS stops all access to the file system to protect it.
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/xfs/xfs_fsops.c - xfs_do_force_shutdown(): prints ") detected at %pS (%s:%d).  Shutting down filesystem." and "Please unmount the filesystem and rectify the problem(s)"
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/xfs/xfs_log.c - xlog_force_shutdown(): prints "Filesystem has been shut down due to log error (0x%x)."; xlog_ioend_work(): "log I/O error %d"
+sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/xfs.rst - XFS administration: mount options and error handling
+
+id: xfs-mount-info
+match: ^XFS \(([^)]+)\): (Mounting V[0-9]+ Filesystem [0-9a-f-]+$|Ending clean mount$|Starting recovery \(logdev: [^)]*\)$)
+parts: dev=1
+source: kernel
+level: harmless
+sample: XFS (nvme0n1p3): Mounting V5 Filesystem 12345678-1234-1234-1234-123456789abc
+sample: XFS (nvme0n1p3): Ending clean mount
+sample: XFS (sda1): Starting recovery (logdev: internal)
+checked: yes
+plain: Normal XFS messages: the file system on {dev} was mounted, and if needed its log was replayed after the last
+  shutdown.
+matters: Harmless: these lines are printed on every healthy PC that uses XFS.
+detail: "Mounting V5 Filesystem" names the format version and the file system's ID. "Ending clean mount" means it was
+  unmounted properly last time. "Starting recovery" means XFS replays its log after an
+  unclean shutdown (a crash or power cut), which is what the log is for; "internal" means the log is on the same
+  drive.
+do: Nothing to do.
+device: block {dev}
+word: log = XFS's journal of changes, so the file system stays consistent after a crash.
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/xfs/xfs_log.c - xfs_log_mount(): prints "Mounting V%d Filesystem %pU"; xfs_log_mount_finish(): "Ending clean mount"
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/xfs/xfs_log_recover.c - xlog_recover(): prints "Starting recovery (logdev: %s)"
+
+id: fat-not-unmounted
+match: ^(exFAT|FAT)-fs \(([^)]+)\): Volume was not properly unmounted\. Some data may be corrupt\. Please run fsck\.
+parts: dev=2
+source: kernel
+level: worth-a-look
+sample: FAT-fs (nvme0n1p1): Volume was not properly unmounted. Some data may be corrupt. Please run fsck.
+sample: exFAT-fs (sdb1): Volume was not properly unmounted. Some data may be corrupt. Please run fsck.
+checked: yes
+plain: The FAT or exFAT drive {dev} was not closed properly the last time it was used, so its "in use" mark is still
+  set.
+matters: Worth a look: usually nothing is damaged, but files that were being written when it was last removed or the
+  PC stopped can be incomplete. Very common on the EFI boot partition after a crash, and on USB sticks and SD cards
+  pulled out without ejecting.
+detail: FAT and exFAT keep a "dirty" flag that is set while the drive is mounted and cleared on a clean unmount. If it
+  is still set at mount, Linux prints this line (the FAT driver then leaves the flag set until a check clears it).
+  Windows, cameras and the PC's firmware can also leave it set.
+do: Eject (unmount) the drive before you unplug it from now on.
+do: If it is a USB stick or SD card: copy off what you need, unmount it, then check it with fsck.vfat or fsck.exfat
+  (for example fsck.vfat -n /dev/DEVICE only reports), or let Windows check it.
+do: If it is the EFI partition (often nvme0n1p1 or sda1, mounted at /boot or /boot/efi): check it from a live USB,
+  unmounted, after a backup of its files.
+device: block {dev}
+word: FAT / exFAT = simple file systems used on USB sticks, SD cards and the EFI boot partition.
+word: EFI partition = the small FAT partition the PC's firmware starts the boot loader from.
+word: fsck = file system check: a tool that checks and repairs a file system (on an unmounted drive).
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/fat/inode.c - fat_set_state(): prints "Volume was not properly " and "unmounted. Some data may be corrupt. "
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/exfat/super.c - exfat_read_boot_sector(): prints "Volume was not properly unmounted. Some data may be corrupt. Please run fsck."
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/fat/fat.h - the prefix FAT_PRINTK_PREFIX "%sFAT-fs (%s): "
+
+id: fat-error
+match: ^(exFAT|FAT)-fs \(([^)]+)\): (error, |Filesystem has been set read-only$)
+parts: dev=2
+source: kernel
+level: fix-soon
+sample: FAT-fs (sdb1): error, invalid access to FAT (entry 0x00001234)
+sample: exFAT-fs (sdc1): error, invalid cluster chain (i_pos 2, last_clus 0x00000005 is EOF)
+sample: FAT-fs (sdb1): Filesystem has been set read-only
+sample: exFAT-fs (sdc1): Filesystem has been set read-only
+checked: yes
+plain: The FAT or exFAT file system on {dev} is damaged: Linux found a broken entry in it, and may have made it
+  read-only to protect it.
+matters: Fix soon: files on it can be unreadable or wrong, and writing more to it can spread the damage. Common after a
+  USB stick or SD card was pulled out while it was being written, or when the stick itself is failing.
+detail: The text after "error," says what was wrong: "invalid access to FAT" or "invalid cluster chain" means the table
+  that links a file's pieces points to a wrong place; "corrupted directory" or "corrupted file size" a broken folder
+  entry. With the mount option errors=remount-ro (the usual default) the file system is then switched to read-only.
+do: Copy off the files you need now.
+do: Unmount it and check it with fsck.vfat or fsck.exfat (with -n it only reports), or let Windows check it.
+do: If it keeps happening on the same stick or card, it may be failing; replace it.
+device: block {dev}
+word: FAT = the table that links the pieces (clusters) of each file; also the name of the file system.
+word: cluster = a small block of space on the drive; a file is a chain of clusters.
+word: read-only = files can be read but not changed or saved.
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/fat/misc.c - __fat_fs_error(): prints "error, %pV" and "Filesystem has been set read-only"
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/exfat/misc.c - __exfat_fs_error(): prints "error, %pV" and "Filesystem has been set read-only"
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/exfat/exfat_fs.h - exfat_err(): the prefix "exFAT-fs (%s): "
+
+id: fat-codepage-missing
+match: ^FAT-fs \(([^)]+)\): (codepage cp[0-9]+|IO charset [^ ]+) not found$
+parts: dev=1, what=2
+source: kernel
+level: fix-soon
+sample: FAT-fs (sdb1): codepage cp437 not found
+sample: FAT-fs (nvme0n1p1): IO charset iso8859-1 not found
+checked: yes
+plain: Linux could not open the FAT drive {dev}, because the language table it needs ({what}) could not be loaded.
+matters: Fix soon: the drive does not mount at all until this is fixed. If it is the EFI boot partition, updates of the
+  boot loader or kernel can fail too.
+detail: FAT stores short file names in an old code page and needs a small kernel module (nls_cp437, nls_iso8859-1 and
+  so on) to read them. The most common cause is a kernel update without a reboot: the modules of the running kernel
+  were removed, so new ones cannot be loaded. Less often the module is not built or a wrong codepage= or iocharset=
+  mount option is set.
+do: If the kernel was updated since the last boot, reboot; that usually fixes it.
+do: Check the mount options in /etc/fstab for codepage= or iocharset= values that do not exist.
+do: Check that the module exists for the running kernel: modinfo nls_cp437 (read only).
+device: block {dev}
+word: code page = a table that maps bytes to letters, used by FAT for short file names.
+word: kernel module = a part of the kernel that is loaded only when needed.
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/fat/inode.c - fat_fill_super(): prints "codepage %s not found" and "IO charset %s not found"
+sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/filesystems/vfat.rst - VFAT mount options "codepage=###" and iocharset
+
+id: ntfs3-volume-dirty
+match: ^ntfs3[(:] ?([a-z0-9_-]+)\)?: volume is dirty and "force" flag is not set!
+parts: dev=1
+source: kernel
+level: worth-a-look
+sample: ntfs3(sdb1): volume is dirty and "force" flag is not set!
+sample: ntfs3: sdb1: volume is dirty and "force" flag is not set!
+checked: yes
+plain: Linux would not open the NTFS (Windows) drive {dev} for writing, because the drive is marked "dirty": it was
+  not closed properly last time, or an error was found on it.
+matters: Worth a look: the message itself breaks nothing, but Linux cannot write to the drive until the mark is
+  cleared. Common causes: Windows Fast Startup or hibernation, Windows or Linux stopping without a clean shutdown,
+  the drive unplugged without ejecting it, or damage that Windows or Linux found on it earlier.
+detail: NTFS has a "dirty" flag. Windows sets it while the drive is in use and when it finds an error; the Linux ntfs3
+  driver also sets it while it writes and when it finds damage, and clears it on a clean unmount. While it is set,
+  ntfs3 refuses a read-write mount unless the "force" option is given, which is not recommended: writing to a drive
+  that is still open elsewhere or damaged can make things worse. Kernels before 6.12 print the line as
+  "ntfs3: DEVICE:".
+do: To read your files now, mount it read-only (the ro option); that is safe.
+do: If Windows is on this PC: start it and shut it down fully (hold Shift while you click Shut down), or turn off
+  Fast Startup in Windows.
+do: Let Windows check the drive (chkdsk) to clear the mark, then eject it properly.
+do: From now on, eject (unmount) the drive before you unplug it.
+device: block {dev}
+word: NTFS = the file system Windows uses.
+word: Fast Startup = a Windows setting that hibernates instead of fully shutting down, leaving drives marked in use.
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/ntfs3/super.c - ntfs_fill_super(): prints "volume is dirty and " ...; ntfs_printk(): the prefix "%c%cntfs3(%s): %pV"
+sources: https://github.com/torvalds/linux/blob/v6.11/fs/ntfs3/super.c - older kernels (tag v6.11): the prefix "%c%cntfs3: %s: %pV"
+sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/filesystems/ntfs3.rst - ntfs3 mount options: "Forces the driver to mount partitions even if volume is marked dirty."
+
+id: fs-timestamps-2038
+match: ^([a-z0-9_]+) filesystem being (mounted|remounted) at (.+) supports timestamps until ([0-9]+-[0-9]+-[0-9]+) \(0x[0-9a-f]+\)
+parts: fstype=1, path=3, until=4
+source: kernel
+level: harmless
+sample: xfs filesystem being mounted at /mnt/old supports timestamps until 2038-01-19 (0x7fffffff)
+sample: ext4 filesystem being remounted at /boot supports timestamps until 2038-01-19 (0x7fffffff)
+checked: yes
+plain: The {fstype} file system at {path} can only store file dates up to {until}.
+matters: Harmless today: everything works now. It only matters for a drive that will still be in use after {until};
+  file dates later than that cannot be stored on it.
+detail: Older formats keep file times in 32 bits, which run out in January 2038. Linux warns once per mount when that
+  date is less than about 30 years away. Newer formats do not have this limit: XFS with "bigtime" (the default since
+  xfsprogs 5.15) and ext4 with 256-byte inodes (the default for most sizes).
+do: Nothing to do now.
+do: When you next reformat this drive, use a current mkfs; or for XFS, xfs_admin -O bigtime=1 (unmounted, back up
+  first) adds the newer date format.
+word: timestamp = the date and time stored with each file (created, changed, opened).
+sources: https://github.com/torvalds/linux/blob/v6.12/fs/namespace.c - mnt_warn_timestamp_expiry(): prints "%s filesystem being %s at %s supports timestamps until %ptTd (0x%llx)"
