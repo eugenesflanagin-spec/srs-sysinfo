@@ -32,6 +32,7 @@
 #include "gpu_top_gui.h"
 #include "gpu_tune_gui.h"
 #include "gpu_tune_quick_gui.h"
+#include "explain_gui.h"
 #include "burner_search.h"
 #include "gui_ir.h"
 #include "ir.h"
@@ -6107,7 +6108,7 @@ static const catdef g_cats[CAT_N] = {
       { "all-dev", "pci-bus", "usb-bus", "usb-tree", "hid-bus", "thunder", "ir-blaster", NULL } },
     { "os", "Operating system", "distributor-logo-symbolic|applications-system-symbolic",
       "Linux itself: distribution, kernel, drivers, running programs and services.",
-      { "windows", "drivers", "processes", "startup", "software", "environment", "users", NULL } },
+      { "windows", "problems", "drivers", "processes", "startup", "software", "environment", "users", NULL } },
     { "bench", "Benchmarks & Stress", "power-profile-performance-symbolic|utilities-system-monitor-symbolic",
       "Measure the processor and memory, or load the CPU to test cooling and stability. "
       "Nothing runs until you press Run or Start in the tool's window.",
@@ -7326,7 +7327,7 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
     gtk_widget_set_tooltip_text(src, s);
     gtk_box_pack_start(GTK_BOX(bar), src, TRUE, TRUE, 4);
     tb = bar;   /* the buttons follow on the same row; their texts shorten in a narrow window (tool_btn) */
-    /* MNEMONIC-MENU: benchmarks-page, tools-page, item-tab, quick-tune (the tab bar shares the window with the launchers; Reset view has
+    /* MNEMONIC-MENU: benchmarks-page, tools-page, item-tab, quick-tune, problems-page (the tab bar shares the window with the launchers; Reset view has
        no Alt+letter: there are not enough letters, and sorting is done with the mouse) */
     if (it && it->needs_root && !so_root_file("collected.txt"))
         tb_add(tb, tool_btn(t, "dialog-password-symbolic", "Needs root data...", "!root",
@@ -7353,7 +7354,7 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
         tb_add(tb, tool_btn(t, NULL, "_Zero", "!zero", "Start the minimum and maximum columns again from now"));
         tb_add(tb, tool_btn(t, NULL, "_Hide unused", "!hide", "Hide or show sensors that read nothing (press again to show them)"));
     }   /* MNEMONIC-END */
-    /* MNEMONIC-MENU: benchmarks-page, tools-page, item-tab, quick-tune */
+    /* MNEMONIC-MENU: benchmarks-page, tools-page, item-tab, quick-tune, problems-page */
     t->reset_btn = tool_btn(t, "view-sort-ascending-symbolic", "Reset view", "!resetview",
                             "Put the tables back in the item's own order. Click a column heading to sort by it: "
                             "first click smallest or A first (\u25B2), second click largest or Z first (\u25BC).");
@@ -7424,6 +7425,18 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
             gtk_box_pack_start(GTK_BOX(page), xrow, FALSE, FALSE, 0);
             gtk_box_pack_start(GTK_BOX(page), st, TRUE, TRUE, 0);
             gtk_box_pack_start(GTK_BOX(page), gtune_live_new(), FALSE, FALSE, 0);   /* 3.0: the live strip under every page (read only) */
+        } else if (!strcmp(id, "problems")) {   /* 3.1: Problems and errors - the list and its explanations (shown first) and the report */
+            GtkWidget *st = gtk_stack_new(), *ss = gtk_stack_switcher_new();
+            gtk_stack_set_homogeneous(GTK_STACK(st), FALSE);
+            gtk_stack_add_titled(GTK_STACK(st), explain_page_new(open_item), "problems", "Problems");
+            gtk_stack_add_titled(GTK_STACK(st), sw, "report", "Report");
+            gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(ss), GTK_STACK(st));
+            gtk_widget_set_tooltip_text(ss, "Problems (where the tab opens): the PC's warnings and errors with filters, each explained in plain words, "
+                                            "and a box to explain any line. Report: the Problems and errors item as text, read-only (what Copy and "
+                                            "Save Report give; a saved report removes identifiers).");
+            gtk_box_pack_start(GTK_BOX(bar), ss, FALSE, FALSE, 0);
+            gtk_box_reorder_child(GTK_BOX(bar), ss, 1);
+            gtk_box_pack_start(GTK_BOX(page), st, TRUE, TRUE, 0);
         } else if (!strcmp(id, "startup")) {   /* Startup: the report (read-only, shown first) and the manager (switches, Undo, Add) */
             GtkWidget *st = gtk_stack_new(), *ss = gtk_stack_switcher_new();
             gtk_stack_set_homogeneous(GTK_STACK(st), FALSE);

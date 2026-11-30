@@ -92,7 +92,7 @@ static void lu_builtin(lineup *l, int which)
         { "board", { "machine", "firmware", NULL } }, { "graphics", { "graphics", "monitors", "audio", NULL } },
         { "storage", { "drives", "volumes", "smart", NULL } }, { "network", { "adapters", "ip-address", "wi-fi", NULL } },
         { "sensors", { "sensors", "cooling", NULL } }, { "devices", { "all-dev", "usb-tree", NULL } },
-        { "os", { "windows", "startup", "software", NULL } }, { "bench", { "benchmark", NULL } }, { "tools", { "about", "help", NULL } },
+        { "os", { "windows", "problems", "startup", "software", NULL } }, { "bench", { "benchmark", NULL } }, { "tools", { "about", "help", NULL } },
         { NULL, { NULL } } };
     int c, k;
     lu_clear(l);
@@ -367,6 +367,7 @@ static int scan_empty_main(void)
            not reach the network, whether the user started it or the daily check did */
         if (!strcmp(s->id, "ping") || (s->group && !strcmp(s->group, "network"))) continue;
         if (!strcmp(s->id, "ir-blaster")) continue;   /* plugged in and out: its tab stays, greyed while there is no dongle */
+        if (!strcmp(s->id, "problems")) continue;     /* 3.1: a PC with no problems still has the page (its Explain a line box) */
         if (s->needs_root && !so_root_file("collected.txt")) continue;   /* empty only for want of root data: keep it (and its Run as root button) */
         e.first = g_string_new(NULL);
         memset(&o, 0, sizeof o);

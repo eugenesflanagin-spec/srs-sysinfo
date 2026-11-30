@@ -106,8 +106,8 @@ GTKLIBS  := $(shell pkg-config --libs gtk+-3.0 sqlite3)
 POWER    := power.c power_src.c power_model.c power_db.c power_rates.c
 POWERHDR := power.h power_src.h power_model.h power_db.h power_rates.h power_rates_data.inc
 # the GTK GUI's own extra sources (main window: sortable tables, tab lineups, startup manager)
-GUIX     := tblsort.c gui_ir.c gpu_top_gui.c gpu_tune_gui.c gpu_tune_search_gui.c gpu_tune_profile_gui.c gpu_tune_quick_gui.c lact_api.c gpu_tune_live_gui.c gpu_tune_expert_gui.c perf_data.c perf_view.c perf_admin.c perf_tray.c perf_sni.c perf_autostart.c perf_procs.c
-GUIXHDRS := tblsort.h gui_tabs.inc gui_ir.h gpu_top_gui.h gpu_tune_gui.h gpu_tune_gui_dlg.h gpu_tune_quick_gui.h lact_api.h perf_data.h perf_view.h perf_admin.h perf_tray.h perf_sni.h perf_autostart.h perf_procs.h
+GUIX     := tblsort.c gui_ir.c gpu_top_gui.c gpu_tune_gui.c gpu_tune_search_gui.c gpu_tune_profile_gui.c gpu_tune_quick_gui.c lact_api.c gpu_tune_live_gui.c gpu_tune_expert_gui.c perf_data.c perf_view.c perf_admin.c perf_tray.c perf_sni.c perf_autostart.c perf_procs.c explain_gui.c
+GUIXHDRS := tblsort.h gui_tabs.inc gui_ir.h gpu_top_gui.h gpu_tune_gui.h gpu_tune_gui_dlg.h gpu_tune_quick_gui.h lact_api.h perf_data.h perf_view.h perf_admin.h perf_tray.h perf_sni.h perf_autostart.h perf_procs.h explain_gui.h
 $(DIST)/linux-x86_64/srs-gui: gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(HDRS) $(SECHDRS) $(GUIXHDRS) $(POWERHDR)
 	@mkdir -p $(@D)
 	$(CC) $(BASE) $(LINUX) -Wno-deprecated-declarations -DSRS_NO_MAIN $(GTKFLAGS) -s -o $@ gui_gtk.c $(GUIX) plat_posix.c $(POWER) $(CORE) $(SECS) $(GTKLIBS) -lm -ldl
@@ -390,7 +390,8 @@ test-expert: native $(DIST)/test/burner-expert-unit
 # loader's refusals, the matcher (the owner's boot line in every form), the log readers' parsers and grouping on made-up
 # kmsg / journal text, the device lookup on a made-up /sys, the extra masking; the fuzz seeds replayed with mutations; then
 # "sysreport-search explain" and the report item [problems] on made-up logs (tests/explain-test.sh, also in test-asan: never
-# this PC's kernel log, journal or root cache - checked under strace)
+# this PC's kernel log, journal or root cache - checked under strace), and the window's page under Xvfb on a private bus
+# (tests/explain-gui-test.sh; SRS_SHOT_DIR=docs/images saves the guide's screenshots, made-up logs only, OCR-checked)
 EXPLAINLIB := explain.c tjson.c
 EXPLAINHDR := explain.h explain_data.inc tjson.h
 explain-data:
@@ -408,6 +409,7 @@ test-explain: native $(DIST)/test/explain-unit $(DIST)/test/explain-fuzz-replay
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/explain-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/explain-fuzz-replay --mutate 20000 tests/explain_corpus/*
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 tests/explain-test.sh $(NATIVE)/sysreport-search
+	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/explain-gui-test.sh $(NATIVE)/srs-gui
 # fuzz the matcher and the readers with libFuzzer (needs clang): one thread, FUZZ_SECONDS (default 60), on a copy of the seeds
 fuzz-explain: tests/explain_fuzz.c $(EXPLAINLIB) $(EXPLAINHDR)
 	@mkdir -p $(DIST)/fuzz-explain/corpus
