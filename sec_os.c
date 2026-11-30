@@ -3406,7 +3406,7 @@ static void s_problems(srs_out *o)
     }
     for (i = 0; i < r.n; i++) {   /* each explained line once (the first of each entry): the explanation */
         const ex_group *g = &r.g[i];
-        char parts[EX_MAXPARTS][64], msg[EX_MAXLINE];
+        char parts[EX_MAXPARTS][EX_PARTLEN], msg[EX_MAXLINE];
         ex_device dev;
         pr_ctx cx = { o };
         int seen = 0;

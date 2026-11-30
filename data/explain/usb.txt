@@ -540,11 +540,12 @@ sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/host/xhci-ring
   "WARNING: Host System Error" and "WARNING: Host Controller Error"
 
 id: usb-xhci-trb-not-in-td
-match: ^xhci_hcd ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): ERROR Transfer event TRB DMA ptr not part of current TD ep_index [0-9]+ comp_code [0-9]+$
+match: ^xhci_hcd ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): (ERROR Transfer event TRB DMA ptr not part of current TD ep_index [0-9]+ comp_code [0-9]+|Event dma 0x[0-9a-f]+ for ep [0-9]+ status [0-9]+ not part of TD at [0-9a-f]+ - [0-9a-f]+)$
 parts: pci=1
 source: kernel
 level: worth-a-look
 sample: xhci_hcd 0000:0e:00.3: ERROR Transfer event TRB DMA ptr not part of current TD ep_index 2 comp_code 13
+sample: xhci_hcd 0000:0e:00.3: Event dma 0x00000000ffe0b230 for ep 2 status 13 not part of TD at 00000000ffe0b200 - 00000000ffe0b220
 checked: yes
 plain: The USB 3 controller reported a finished transfer that Linux was not expecting (PCI device {pci}).
 matters: Worth a look if a USB device stops working or freezes around the same time; a single line with everything
@@ -560,6 +561,7 @@ device: pci {pci} pci-bus
 word: TRB / TD = the controller's records for one piece of a transfer and for a whole transfer.
 sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/host/xhci-ring.c - handle_tx_event(): prints
   "ERROR Transfer event TRB DMA ptr not part of current TD ep_index %d comp_code %u"
+sources: https://github.com/torvalds/linux/blob/v7.3/drivers/usb/host/xhci-ring.c - handle_tx_event() in Linux 7.3: prints "Event dma %pad for ep %d status %d not part of TD at %016llx - %016llx" instead
 
 id: usb-usbfs-did-not-claim
 match: ^usb ([0-9]+-[0-9.]+): usbfs: process [0-9]+ \((.*)\) did not claim interface [0-9]+ before use$

@@ -69,6 +69,11 @@ static void loader_errors(void)
         { "id: a\nmatch: (x\nsource: kernel\nlevel: harmless\nsample: x\nchecked: no\nplain: p\nmatters: m\ndetail: d\ndo: t\nsources: https://example.org - x\n", "does not compile" },
         { "id: a\nmatch: x\nsource: kernel\nlevel: harmless\nsample: x\nchecked: no\nplain: {port}\nmatters: m\ndetail: d\ndo: t\nsources: https://example.org - x\n", "{port} is not one of its parts" },
         { "id: a\nmatch: x\nparts: port=3\nsource: kernel\nlevel: harmless\nsample: x\nchecked: no\nplain: p\nmatters: m\ndetail: d\ndo: t\nsources: https://example.org - x\n", "names group 3" },
+        { "id: a\nmatch: (x)|(y)\nparts: port=1/3\nsource: kernel\nlevel: harmless\nsample: x\nchecked: no\nplain: p\nmatters: m\ndetail: d\ndo: t\nsources: https://example.org - x\n", "names group 3" },
+        { "id: a\nmatch: x\nparts: port=0\n", "name=N" },
+        { "id: a\nmatch: x\nparts: port=20\n", "name=N" },
+        { "id: a\nmatch: x\nparts: port=1/\n", "name=N" },
+        { "id: a\nmatch: x\nparts: port=1/2/3/4/5\n", "name=N" },
         { "id: a\nmatch: x\nsource: kernel\nlevel: harmless\nsample: x\nchecked: no\nplain: p\nmatters: m\ndetail: d\ndo: t\nsources: ftp://x - y\n", "sources:" },
         { "id: a\nmatch: x\nsource: kernel\nlevel: harmless\nsample: x\nchecked: no\nplain: p\nmatters: m\ndetail: d\ndo: t\nword: nothing\n", "word:" },
         { "id: a\nmatch: x\nsource: kernel\nlevel: harmless\nsample: x\nchecked: no\nplain: p\nmatters: m\ndetail: d\ndo: t\ndevice: floppy {x}\nsources: https://example.org - x\n", "device kind 'floppy'" },
@@ -94,7 +99,7 @@ static void loader_errors(void)
             "id: made-up-two\nmatch: jammed\nsource: kernel\nlevel: harmless\nsample: gadget jammed\nchecked: yes\nplain: p\nmatters: m\ndetail: d\ndo: t\n"
             "sources: https://example.org/b - b\n";
         ex_set s = { 0 };
-        char err[400] = "", out[2000], parts[EX_MAXPARTS][64], buf[200];
+        char err[400] = "", out[2000], parts[EX_MAXPARTS][EX_PARTLEN], buf[200];
         int rc = ex_load_text(&s, "good.txt", good, err, sizeof err), k;
         CHECK(rc == 0 && s.n == 2, "the good file loads: %d %s", rc, err);
         if (!rc) {
@@ -110,6 +115,32 @@ static void loader_errors(void)
         }
         ex_free(&s);
     }
+    {   /* a part with one group per form of the line: the group that took part is used */
+        const char *two =
+            "id: made-up-forms\nmatch: ^(widget ([0-9]+) jammed|jammed: widget ([0-9]+))$\nparts: n=2/3\nsource: any\nlevel: fix-soon\n"
+            "sample: widget 3 jammed\nsample: jammed: widget 4\nchecked: no\nplain: Widget {n}.\nmatters: m\ndetail: d\ndo: t\n"
+            "sources: https://example.org/a - a\n";
+        ex_set s = { 0 };
+        char err[400] = "", parts[EX_MAXPARTS][EX_PARTLEN];
+        int rc = ex_load_text(&s, "forms.txt", two, err, sizeof err);
+        CHECK(rc == 0 && s.e[0].partgroup[0][0] == 2 && s.e[0].partgroup[0][1] == 3 && s.e[0].partgroup[0][2] == 0, "n=2/3 loads as two groups: %d %s", rc, err);
+        CHECK(!rc && ex_match(&s, "widget 3 jammed", EX_FROM_ANY, parts) == 0 && !strcmp(parts[0], "3"), "the first form fills n from group 2: '%s'", parts[0]);
+        CHECK(!rc && ex_match(&s, "jammed: widget 4", EX_FROM_ANY, parts) == 0 && !strcmp(parts[0], "4"), "the second form fills n from group 3: '%s'", parts[0]);
+        ex_free(&s);
+    }
+    {   /* "make check-explain" refuses a part (text from a log line) in a command that changes something */
+        const char *risky =
+            "id: made-up-risky\nmatch: ^file (/[a-z/]+) is odd$\nparts: file=1\nsource: any\nlevel: harmless\nsample: file /etc/x is odd\nchecked: no\n"
+            "plain: p\nmatters: m\ndetail: d\ndo: Fix it: sudo chmod 644 {file}.\ndo: Look at it: ls -l {file} (read only).\n"
+            "do: Or run systemctl edit followed by the unit's name.\nsources: https://example.org/a - a\n";
+        ex_set s = { 0 };
+        char err[400] = "", out[2000];
+        int rc = ex_load_text(&s, "risky.txt", risky, err, sizeof err);
+        CHECK(rc == 0 && ex_check(&s, out, sizeof out) == 2 && strstr(out, "do: line 1 puts a part into a command that changes something ('sudo ')")
+              && strstr(out, "('chmod ')") && !strstr(out, "line 2") && !strstr(out, "line 3"),
+              "sudo chmod {file} is refused; a read-only command with a part and a changing command without one are not: %s", out);
+        ex_free(&s);
+    }
 }
 
 static void builtin_cases(const ex_set *b)
@@ -123,7 +154,7 @@ static void builtin_cases(const ex_set *b)
         "<3>[    3.141592] usb 1-2: device descriptor read/64, error -71\r\n",                   /* dmesg -r, a pasted line end */
     };
     size_t i;
-    char msg[EX_MAXLINE], parts[EX_MAXPARTS][64], buf[400];
+    char msg[EX_MAXLINE], parts[EX_MAXPARTS][EX_PARTLEN], buf[400];
     int org, k = idx(b, "usb-descriptor-read-eproto");
     CHECK(k >= 0, "the owner's entry is in the list");
     for (i = 0; i < sizeof forms / sizeof forms[0]; i++) {
@@ -145,12 +176,67 @@ static void builtin_cases(const ex_set *b)
     CHECK(ex_match(b, "usb 1-2: device descriptor read/64, error -110", EX_FROM_KERNEL, NULL) == idx(b, "usb-descriptor-read-other-error") && idx(b, "usb-descriptor-read-other-error") != k,
           "another error number is not the -71 entry but the entry for the other error numbers");
     CHECK(ex_match(b, "usb 1-2: device descriptor read/64, error -71", EX_FROM_JOURNAL, NULL) == -1, "a kernel entry does not explain a service's line");
-    /* parts that go into a command in "What you can do" (journalctl -u {unit}, chmod {file}) take only the characters
-       of a unit name or a path: a pasted line cannot put shell characters into them */
+    /* parts that go into a command in "What you can do" (journalctl -u '{unit}') take only the characters of a unit
+       name: a pasted line cannot put shell characters into them. ({file} of the permissions line no longer goes into a
+       command at all; its class stays narrow.) */
     CHECK(ex_match(b, "a$(id)b.service: Failed with result 'exit-code'.", EX_FROM_JOURNAL, NULL) == -1
           && ex_match(b, "x`id`.service: Main process exited, code=exited, status=1/FAILURE", EX_FROM_JOURNAL, NULL) == -1
           && ex_match(b, "Configuration file /etc/x;id is marked executable. Please remove executable permission bits. Proceeding anyway.", EX_FROM_JOURNAL, NULL) == -1,
           "a unit name or a file with shell characters is not matched (its part would go into a command)");
+    {   /* a long unit name (systemd allows 255 bytes) goes into the command whole, quoted, so the shell keeps \x2d */
+        static const char fsck[] = "systemd-fsck@dev-disk-by\\x2duuid-0a1b2c3d\\x2d1111\\x2d2222\\x2d3333\\x2d444455556666.service";
+        char line[EX_MAXLINE], cmd[600], want[400];
+        int m, t, hit = 0;
+        snprintf(line, sizeof line, "%s: Main process exited, code=exited, status=1/FAILURE", fsck);
+        m = ex_match(b, line, EX_FROM_JOURNAL, parts);
+        CHECK(m == idx(b, "systemd-process-exit-code") && !strcmp(parts[0], fsck) && strlen(parts[0]) > 63 && strchr(parts[0], '\\'),
+              "a long escaped unit name is kept whole (%zu bytes): '%s'", strlen(parts[0]), parts[0]);
+        snprintf(want, sizeof want, "journalctl -b -u '%s' (read only)", fsck);
+        for (t = 0; m >= 0 && t < b->e[m].ntodo; t++) { ex_fill(&b->e[m], parts, b->e[m].todo[t], cmd, sizeof cmd); if (strstr(cmd, want)) hit = 1; }
+        CHECK(hit, "its command names the whole unit, in single quotes: %s", want);
+        /* longer than any unit name (a forged line): the part stays empty and shows as '?', never a shortened name */
+        {
+            char lng[400];
+            memset(lng, 'a', 300);
+            memcpy(lng + 300, ".service", 9);
+            snprintf(line, sizeof line, "%s: Main process exited, code=exited, status=1/FAILURE", lng);
+            m = ex_match(b, line, EX_FROM_JOURNAL, parts);
+            CHECK(m == idx(b, "systemd-process-exit-code") && parts[0][0] == 0, "a 308-byte unit name is not cut (part '%.20s')", parts[0]);
+            for (t = 0, hit = 0; m >= 0 && t < b->e[m].ntodo; t++) {
+                ex_fill(&b->e[m], parts, b->e[m].todo[t], cmd, sizeof cmd);
+                if (strstr(cmd, "journalctl -b -u '?' ") && !strstr(cmd, "aaaa")) hit = 1;
+            }
+            CHECK(hit, "its command shows '?', not a shortened name");
+        }
+    }
+    {   /* a name that starts with '-' (the root mount) is not read as an option */
+        char cmd[400];
+        int m = ex_match(b, "-.mount: Failed with result 'exit-code'.", EX_FROM_JOURNAL, parts), t, st = 0, jc = 0;
+        CHECK(m == idx(b, "systemd-unit-failed") && !strcmp(parts[0], "-.mount"), "-.mount is matched as a unit ('%s')", parts[0]);
+        for (t = 0; m >= 0 && t < b->e[m].ntodo; t++) {
+            ex_fill(&b->e[m], parts, b->e[m].todo[t], cmd, sizeof cmd);
+            st |= strstr(cmd, "systemctl status -- '-.mount'") != NULL;
+            jc |= strstr(cmd, "journalctl -b -u '-.mount'") != NULL;
+        }
+        CHECK(st && jc, "after -- and in quotes: systemctl status -- '-.mount', journalctl -b -u '-.mount'");
+    }
+    {   /* the permissions line: no command with the file's path, a-x in words, "nothing needed" for world-inaccessible */
+        int k2 = idx(b, "systemd-config-permissions"), t, file = 0, ax = 0, none = 0;
+        for (t = 0; k2 >= 0 && t < b->e[k2].ntodo; t++) {
+            file |= strstr(b->e[k2].todo[t], "{file}") != NULL || strstr(b->e[k2].todo[t], "644") != NULL;
+            ax |= strstr(b->e[k2].todo[t], "chmod a-x followed by the file's path") != NULL;
+            none |= strstr(b->e[k2].todo[t], "Nothing needed for \"world-inaccessible\"") != NULL;
+        }
+        CHECK(k2 >= 0 && !file && ax && none && strstr(b->e[k2].detail, "WireGuard"), "systemd-config-permissions: no {file} or 644 in a command, a-x, nothing needed, keys stay private");
+    }
+    /* newer kernels' wording (the owner runs Linux 7.x) */
+    CHECK(ex_match(b, "amdgpu 0000:03:00.0: ring gfx_0.0.0 timeout, signaled seq=1, emitted seq=3", EX_FROM_KERNEL, parts) == idx(b, "amdgpu-ring-timeout")
+          && !strcmp(parts[0], "0000:03:00.0") && !strcmp(parts[1], "gfx_0.0.0"), "Linux 7.x amdgpu line without the second 'amdgpu:': pci '%s' ring '%s'", parts[0], parts[1]);
+    CHECK(ex_match(b, "WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:635 at amdgpu_irq_put+0x9a/0xb0 [amdgpu], CPU#6: kworker/6:1/1234", EX_FROM_KERNEL, parts) == idx(b, "kernel-warning")
+          && !strcmp(parts[0], "6") && !strcmp(parts[1], "1234") && !strncmp(parts[2], "drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:635 at ", 47), "Linux 7.x WARNING line: cpu %s pid %s where '%s'", parts[0], parts[1], parts[2]);
+    CHECK(ex_match(b, "NVRM: Xid (PCI:0000:01:00): 79, pid='<unknown>', name=<unknown>, GPU has fallen off the bus.", EX_FROM_KERNEL, NULL) == idx(b, "nvidia-fallen-off-bus")
+          && ex_match(b, "NVRM: Xid (PCI:0000:01:00): 7, pid=1, name=x, y", EX_FROM_KERNEL, NULL) == idx(b, "nvidia-xid")
+          && ex_match(b, "NVRM: Xid (PCI:0000:01:00): 790, pid=1, name=x, y", EX_FROM_KERNEL, NULL) == idx(b, "nvidia-xid"), "Xid 79 is 'fallen off the bus'; 7 and 790 stay Xid");
     ex_clean("6,1,2,-;   ", msg, sizeof msg, NULL);
     CHECK(msg[0] == 0, "an empty kmsg record is empty");
     {
@@ -235,7 +321,7 @@ static void mkfile(const char *dir, const char *rel, const char *text)
 
 static void devices(const ex_set *b)
 {
-    char tmpl[] = "/tmp/srs-explain-unit.XXXXXX", parts[EX_MAXPARTS][64], msg[200];
+    char tmpl[] = "/tmp/srs-explain-unit.XXXXXX", parts[EX_MAXPARTS][EX_PARTLEN], msg[200];
     char *dir = mkdtemp(tmpl);
     ex_device d;
     int k;
@@ -263,9 +349,9 @@ static void devices(const ex_set *b)
     CHECK(k >= 0 && ex_device_of(&b->e[k], parts, &d) && !strcmp(d.item, "gpu-info") && !strcmp(d.now, "Not present right now."), "a PCI device that is not there");
     {   /* a name from a log line never leaves the made-up /sys */
         ex_entry e = b->e[idx(b, "usb-descriptor-read-eproto")];
-        char p2[EX_MAXPARTS][64];
+        char p2[EX_MAXPARTS][EX_PARTLEN];
         memset(p2, 0, sizeof p2);
-        snprintf(p2[0], 64, "../../etc");
+        snprintf(p2[0], EX_PARTLEN, "../../etc");
         CHECK(ex_device_of(&e, p2, &d) && !strcmp(d.now, "Not looked up (an unusual name)."), "'..' in a device name is not looked up");
     }
     {

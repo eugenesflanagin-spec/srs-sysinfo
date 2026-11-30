@@ -96,7 +96,7 @@ static void show_expl(egui *G, int i)
 {
     GtkTextBuffer *b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(G->expl));
     GtkTextIter it;
-    char msg[EX_MAXLINE], parts[EX_MAXPARTS][64], head[EX_MAXLINE + 100];
+    char msg[EX_MAXLINE], parts[EX_MAXPARTS][EX_PARTLEN], head[EX_MAXLINE + 100];
     const char *line;
     int org = EX_FROM_ANY, k = -1;
     ex_device dev;

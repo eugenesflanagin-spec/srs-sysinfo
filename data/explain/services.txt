@@ -7,12 +7,13 @@
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
 
 id: systemd-start-failed
-match: ^(Failed to start|Timed out starting) ([^:]+)\.$
+match: ^(Failed to start|Timed out starting) (.+)\.$
 parts: what=2
 source: journal
 level: worth-a-look
 sample: Failed to start Example Backup Service.
 sample: Timed out starting example-sync.service.
+sample: Failed to start LSB: Example web server.
 checked: yes
 plain: systemd could not start "{what}".
 matters: Worth a look if you use what it does; many PCs have a service that fails and that nobody needs. If it is part
@@ -122,8 +123,8 @@ detail: Every program ends with an exit status: 0 is success, anything else an e
   swapon program. The word after the number is systemd's name for it: FAILURE (1) is a general error; 203/EXEC means
   the program could not be run at all (missing or not executable); numbers from 200 up are systemd's own setup steps; "n/a" means
   the number has no standard name (for mount, 32 means the mount failed).
-do: Read the unit's own messages: journalctl -b -u {unit} (read only).
-do: See its state: systemctl status {unit} (read only).
+do: Read the unit's own messages: journalctl -b -u '{unit}' (read only).
+do: See its state: systemctl status -- '{unit}' (read only).
 do: For 203/EXEC check that the program named in the unit file exists.
 word: exit status = the number a program ends with; 0 means it worked.
 sources: https://github.com/systemd/systemd/blob/v257/src/core/unit.c - unit_log_process_exit(): prints "%s exited, code=%s, status=%i/%s%s" (NOTICE when code=exited)
@@ -150,7 +151,7 @@ detail: A signal is a message that ends a program. code=dumped means it crashed 
   code=killed means it was ended without one. Common signals: SEGV (it used memory it may not - a bug, or
   sometimes faulty RAM or an unstable overclock), ABRT (it stopped itself after finding an error), KILL (forced end,
   by the kernel or by systemd), TERM (asked to stop). Lines from systemd-coredump nearby show where it crashed.
-do: Read the unit's messages: journalctl -b -u {unit} (read only).
+do: Read the unit's messages: journalctl -b -u '{unit}' (read only).
 do: For crashes, list the crash records: coredumpctl list (read only).
 do: Update the program; if many different programs crash with SEGV, test the RAM and undo any overclock.
 word: signal = a message from the system to a program; some end it.
@@ -173,8 +174,8 @@ detail: systemd limits how often a unit may start (by default 5 times in 10 seco
   StartLimitIntervalSec=). A service that crashes right after it starts and has Restart= set hits this limit quickly;
   so can a script or timer that starts it very often.
   The unit is then marked failed with result 'start-limit-hit'.
-do: Find the first error: journalctl -b -u {unit} (read only).
-do: After fixing the cause, start it again; systemctl reset-failed {unit} clears the counter.
+do: Find the first error: journalctl -b -u '{unit}' (read only).
+do: After fixing the cause, start it again; systemctl reset-failed followed by the unit's name clears the counter.
 word: start limit = how many starts systemd allows in a time window.
 sources: https://github.com/systemd/systemd/blob/v257/src/core/unit.c - unit_test_start_limit(): prints "Start request repeated too quickly."
 sources: https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html - systemd.unit(5): StartLimitIntervalSec= and StartLimitBurst=
@@ -193,9 +194,10 @@ matters: Worth a look: the service will be marked failed ('timeout'). Things it 
 detail: Each service has a start time limit (TimeoutStartSec=, 90 seconds by default). "start-pre", "start" and
   "start-post" are the steps: ExecStartPre=, the main program, ExecStartPost=. The last word says what systemd does
   next: Terminating (asks it to stop), Killing (forces it), Aborting (forces a crash file).
-do: See what it was doing: journalctl -b -u {unit} (read only).
+do: See what it was doing: journalctl -b -u '{unit}' (read only).
 do: Check what it needs: is the network up, is the drive there?
-do: If it is just slow on this PC, the timeout can be raised in a drop-in file (systemctl edit {unit}).
+do: If it is just slow on this PC, the timeout can be raised in a drop-in file (systemctl edit followed by the
+  unit's name).
 word: timeout = a time limit; when it runs out, systemd acts.
 sources: https://github.com/systemd/systemd/blob/v257/src/core/service.c - service_dispatch_timer(): prints "%s operation timed out. Terminating." and "%s operation timed out. Killing."
 sources: https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html - systemd.service(5): TimeoutStartSec=
@@ -217,9 +219,10 @@ matters: Worth a look: this is what makes shutdown or restart hang ("A stop job 
 detail: To stop a service systemd first sends SIGTERM (please stop) and waits (TimeoutStopSec=, 90 seconds by
   default). "stop-sigterm" is that wait. When it runs out, systemd sends SIGKILL ("Killing"), which a program cannot
   ignore. "Aborting" sends a signal that also makes a crash file.
-do: See what it was doing: journalctl -b -1 -u {unit} for the last shutdown (read only).
+do: See what it was doing: journalctl -b -1 -u '{unit}' for the last shutdown (read only).
 do: Update the program; some are known to be slow to stop.
-do: The time limit can be lowered in a drop-in file (systemctl edit {unit}), at the cost of less time to save data.
+do: The time limit can be lowered in a drop-in file (systemctl edit followed by the unit's name), at the cost of less
+  time to save data.
 word: SIGTERM = the polite "please stop" signal.
 word: SIGKILL = the forced stop; the program cannot catch it.
 sources: https://github.com/systemd/systemd/blob/v257/src/core/service.c - service_dispatch_timer(): prints "State 'stop-sigterm' timed out. Killing." and "Stopping timed out. Terminating."
@@ -263,7 +266,7 @@ matters: Worth a look: the service cannot start. Often a program was removed or 
 detail: Before starting a service, systemd looks up the program named in ExecStart= (or another Exec line). If it is
   not found, the service fails with status 203/EXEC. The first form is printed by systemd 256 and newer, the second
   by older versions (255 and before).
-do: See which file it expects: systemctl cat {unit} (read only).
+do: See which file it expects: systemctl cat -- '{unit}' (read only).
 do: Check whether the package that owned the program is still installed.
 do: If the service is left over from a removed program, it can be disabled - but check what it was first.
 word: ExecStart= = the line of a service file that names the program to run.
@@ -284,8 +287,8 @@ detail: Before a program runs, systemd prepares it step by step: switch user (US
   create its folders (STATE_DIRECTORY ...), set up sandboxing (NAMESPACE), then run it (EXEC). The step that failed
   and the system error after it say what went wrong: EXEC with "No such file or directory" is a missing program, USER
   a user name that does not exist, NAMESPACE often a folder in a sandbox setting that does not exist.
-do: See the unit's settings: systemctl cat {unit} (read only).
-do: Read its other lines: journalctl -b -u {unit} (read only).
+do: See the unit's settings: systemctl cat -- '{unit}' (read only).
+do: Read its other lines: journalctl -b -u '{unit}' (read only).
 do: Compare the step with the matching setting (User=, WorkingDirectory=, ReadWritePaths= ...) and fix the file or
   the missing user or folder.
 word: step = one stage of preparing a program before systemd runs it.
@@ -306,8 +309,8 @@ matters: Worth a look if you use this unit: it cannot start until its file is fi
 detail: systemd reads each unit file when it loads it. Most mistakes are only warned about and skipped; some make
   the unit unusable, for example a service with no ExecStart= or with several ExecStart= lines when only one is
   allowed. Such a unit is not started at all.
-do: See the file and any drop-ins: systemctl cat {unit} (read only).
-do: Check it: systemd-analyze verify {unit} (read only).
+do: See the file and any drop-ins: systemctl cat -- '{unit}' (read only).
+do: Check it: systemd-analyze verify -- '{unit}' (read only).
 do: Fix the file (copies you made yourself are in /etc/systemd/system); then run systemctl daemon-reload.
 word: unit file = the text file that describes a service, mount, timer and so on.
 word: drop-in = an extra file that changes some settings of a unit file.
@@ -351,15 +354,22 @@ checked: yes
 plain: The file {file} has unusual permissions; systemd reads it anyway.
 matters: Harmless: the file is used as normal. It is a tidiness warning, often for a file that was copied or made by
   hand.
-detail: Unit and configuration files are text, so they should not be marked as programs (executable), and hiding
-  them from other users (world-inaccessible) does nothing, because their settings can be read through systemd anyway.
-  systemd warns and carries on.
-do: Nothing needed.
-do: To silence the "executable" warning: sudo chmod 644 {file} (the usual: read/write for root, read for others).
-  For "world-inaccessible" the same command makes the file readable by everyone, which systemd says is fine here.
+detail: Unit and configuration files are text, so they should not be marked as programs (executable). systemd checks
+  every configuration file it reads this way, also those of systemd-networkd and other systemd programs. The
+  "world-inaccessible" line comes only from systemd itself (process 1) about its own unit and configuration files,
+  whose settings can be read through systemd anyway, so hiding them from other users does nothing. systemd warns and
+  carries on. Some configuration files must stay private: a systemd-networkd .netdev file with a WireGuard private
+  key, for example, should be readable only by root and the systemd-network group (mode 0640).
+do: Nothing needed for "world-inaccessible": leave the file as it is, and never make a file that holds a password or a
+  key readable by everyone.
+do: To silence the "executable" warning, remove only the execute bits: sudo chmod a-x followed by the file's path
+  (a-x never lets more people read the file). Check first that the path is the systemd file you expect.
 word: permissions = who may read, change or run a file.
+word: a-x = chmod's way of saying "take away the execute bit for everyone"; read and write access stay as they are.
 sources: https://github.com/systemd/systemd/blob/v257/src/basic/fs-util.c - stat_warn_permissions(): prints "Configuration file %s is marked executable. Please remove executable permission bits. Proceeding anyway."
-sources: https://github.com/systemd/systemd/blob/v257/src/basic/fs-util.c - stat_warn_permissions(): prints "Configuration file %s is marked world-inaccessible. This has no effect as configuration data is accessible via APIs without restrictions. Proceeding anyway."
+sources: https://github.com/systemd/systemd/blob/v257/src/basic/fs-util.c - stat_warn_permissions(): prints "Configuration file %s is marked world-inaccessible. This has no effect as configuration data is accessible via APIs without restrictions. Proceeding anyway." only when "getpid_cached() == 1"
+sources: https://github.com/systemd/systemd/blob/v257/src/shared/conf-parser.c - config_parse(): calls "(void) stat_warn_permissions(filename, &st);" for every file it reads
+sources: https://github.com/systemd/systemd/blob/v257/man/systemd.netdev.xml - systemd.netdev(5): a file with a key should be owned by "root:systemd-network" with a "0640" file mode
 
 id: systemd-fsck-failed
 match: ^fsck failed with exit status ([0-9]+)\.$

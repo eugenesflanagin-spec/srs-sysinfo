@@ -5537,7 +5537,7 @@ static void ex_cli_emit(void *ctx, int kind, int n, const char *text)
     }
 }
 
-static void ex_json_entry(const ex_set *set, int k, char parts[][64], const ex_device *dev)
+static void ex_json_entry(const ex_set *set, int k, char parts[][EX_PARTLEN], const ex_device *dev)
 {
     const ex_entry *e = &set->e[k];
     char b[4000];
@@ -5576,7 +5576,7 @@ static void ex_json_entry(const ex_set *set, int k, char parts[][64], const ex_d
 /* one line: text and JSON. 1 = explained */
 static int ex_cli_line(const ex_set *set, const char *line, int json, int nth)
 {
-    char msg[EX_MAXLINE], parts[EX_MAXPARTS][64], shown[EX_MAXLINE + 8];
+    char msg[EX_MAXLINE], parts[EX_MAXPARTS][EX_PARTLEN], shown[EX_MAXLINE + 8];
     int org, k;
     ex_device dev;
     ex_clean(line, msg, sizeof msg, &org);

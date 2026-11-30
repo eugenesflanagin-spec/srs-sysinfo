@@ -46,6 +46,22 @@ Development version 3.0.99 until the release.
     text; all are marked source-checked (`checked: yes`). The ten starter entries were corrected on the way: the
     amdgpu ring timeout now matches v6.12's "amdgpu 0000:03:00.0: amdgpu: ring ..." form, and the USB over-current,
     NVMe timeout, Btrfs checksum and systemd unit-failed texts follow their source more closely.
+  - After the independent review, the explanations also match the wording of newer kernels (checked against Linux
+    7.3; the cited 6.12 wording still matches too): amdgpu device lines without the second "amdgpu:" (Linux 7.0 and
+    newer; ring timeouts, resets, page faults, PSP and SMU), " Process ..." lines, "GPU reset(N) failed with error",
+    "VRAM is lost" with the card's address, the new SMU "No response / I'm very busy ... msg_reg" and "bus error"
+    lines; Btrfs scrub lines with "scrub: " and "Transaction N aborted (-EIO)"; jbd2 with the error number; the new
+    WARNING and hard-lockup formats; hung tasks "blocked in I/O wait"; the TSC "frequency skew" lines; xHCI's "Event
+    dma ... not part of TD". Also: NVIDIA's Xid 79 line counts as "fallen off the bus" (Fix soon), NVMe multipath
+    path names (nvme0c1n1) are recognised (the commands name the drive, nvme0n1), and a systemd description with a
+    colon ("LSB: ...") matches.
+  - Commands in "What you can do" are safe to paste: unit names are quoted, with `--` in front where the command
+    allows it (`journalctl -b -u 'NAME'`, `systemctl status -- 'NAME'`), so names with `\x2d` and the root mount
+    `-.mount` work; long names (systemd allows 255 bytes) are kept whole, and a part too long even for that shows as
+    `?`, never shortened. No suggested command that changes something holds text from a log line any more (any local
+    user can write to the journal): the config-file permission advice is "chmod a-x" in words, never `chmod 644`, and
+    says to keep key files (a WireGuard .netdev) private; "systemctl edit", "reset-failed" and "modprobe" name the
+    unit or module in words.
   - **MSRs: a second table, "Values in decimal (and units)"** (the owner's request): under the hex table, the same
   registers and CPUs as plain numbers with thousands separators; MPERF / APERF as counts plus their ratio (and the average
   clock in MHz where SRS reads the nominal clock); the energy counters also in joules from `RAPL_PWR_UNIT`'s energy unit,
@@ -71,7 +87,8 @@ Development version 3.0.99 until the release.
     (tests/burner-quick-test.sh).
 - A new issue form, **Suggest an explanation**: the log line, what it means, the source link.
   - For developers: `make check-explain` (in the release workflow): every entry loads with SRS's own strict loader,
-    every regex compiles, every sample matches its own entry and no other; `make test-explain` (the loader, matcher,
+    every regex compiles, every sample matches its own entry and no other, no `do:` line puts a part (text from the
+    log line) into a command that changes something; `make test-explain` (the loader, matcher,
     readers, grouping, the page under Xvfb, all on made-up logs; never this PC's logs, checked under strace),
     `make fuzz-explain` (libFuzzer).
 

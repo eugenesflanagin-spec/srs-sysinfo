@@ -56,7 +56,10 @@ detail: Btrfs stores a checksum for every block of data. When a block is read ba
   it prints this line: "root" is the subvolume, "ino" the file's inode number, "off" the place in the file, and
   "mirror" which copy was read. A line with "root -9 ... logical" comes from a balance or other move of data (the
   data relocation tree) and names the disk address instead. Faulty RAM is a common cause on desktop PCs, besides a
-  failing drive or cable.
+  failing drive or cable. One cause leaves the disk fine: on kernels before 6.15, a program that changes its data while
+  Linux writes it with direct I/O (O_DIRECT, used by some virtual machine disk settings and databases) can make Btrfs
+  store a checksum that does not match what was written; such a file then gives this line on every read. Linux 6.15
+  and newer write those files through the page cache instead, so this no longer happens.
 do: Back up what you need first; do not keep writing to the file system until you know the cause.
 do: Run a scrub (btrfs scrub start on the mount point) to find every damaged block; it repairs what has a good copy.
 do: Find the file: "btrfs inspect-internal inode-resolve INO PATH" gives its name, where PATH is where the subvolume
@@ -72,6 +75,7 @@ sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/inode.c - btrfs_p
 sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/messages.c - _btrfs_printk(): the prefix "%sBTRFS %s (device %s%s): %pV" (the second %s is an optional state, such as ' state EA')
 sources: https://btrfs.readthedocs.io/en/latest/Checksumming.html - Btrfs checksumming: what is checked and when
 sources: https://btrfs.readthedocs.io/en/latest/Scrub.html - Btrfs scrub: finding and repairing checksum errors
+sources: https://github.com/torvalds/linux/blob/v6.15/fs/btrfs/direct-io.c - btrfs_direct_write(): "applications can write" to the buffer during a direct write, "storing a checksum that doesn't match the" data written, so files with checksums fall back to buffered writes "To be extra safe and avoid false data checksum mismatch"
 
 id: nvme-timeout-polled
 match: ^nvme (nvme[0-9]+): I/O tag [0-9]+ \([0-9a-f]+\) QID ([0-9]+) timeout, completion polled
@@ -182,13 +186,14 @@ sources: https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/pci.c - 
 sources: https://man7.org/linux/man-pages/man3/errno.3.html - errno(3): the error numbers
 
 id: nvme-media-error
-match: ^(nvme[0-9]+n[0-9]+): [A-Za-z /]+\(0x[0-9a-f]+\) @ LBA ([0-9]+), [0-9]+ blocks, [^(]+ \(sct 0x2 / sc 0x([0-9a-f]+)\)
-parts: dev=1, lba=2, sc=3
+match: ^((nvme[0-9]+)(c[0-9]+)?(n[0-9]+)): [A-Za-z /]+\(0x[0-9a-f]+\) @ LBA ([0-9]+), [0-9]+ blocks, [^(]+ \(sct 0x2 / sc 0x([0-9a-f]+)\)
+parts: dev=1, subsys=2, ns=4, lba=5, sc=6
 source: kernel
 level: serious
 sample: nvme0n1: Read(0x2) @ LBA 123456, 8 blocks, Unrecovered Read Error (sct 0x2 / sc 0x81) DNR
 sample: nvme1n1: Write(0x1) @ LBA 98304, 256 blocks, Write Fault (sct 0x2 / sc 0x80)
 sample: nvme0n1: I/O Cmd(0x2) @ LBA 123456, 8 blocks, I/O Error (sct 0x2 / sc 0x81) DNR
+sample: nvme0c1n1: Read(0x2) @ LBA 123456, 8 blocks, Unrecovered Read Error (sct 0x2 / sc 0x81) DNR
 checked: yes
 plain: The NVMe drive {dev} could not read or write some of its storage (a media error) at block {lba}.
 matters: Serious: the data at that place could not be read back (or written), so a file or a part of the file system
@@ -198,25 +203,28 @@ detail: "sct 0x2" is the NVMe group "media and data integrity errors": the drive
   check failures. "LBA" is the block number on the drive, "blocks" how many. "DNR" means "do not retry": the drive says
   trying again will not help. Some kernels print only "I/O Cmd" and "I/O Error" instead of the names.
 do: Back up what you need from this drive now.
-do: Look at the drive's health (SMART) on SRS's Storage page, or with smartctl -a /dev/{dev}: "Media and Data
+do: Look at the drive's health (SMART) on SRS's Storage page, or with smartctl -a /dev/{subsys}{ns}: "Media and Data
   Integrity Errors", "Percentage Used" and spare space.
 do: Find which file is affected: the file system's own check tools (for Btrfs a scrub) list damaged files.
 do: If the count of media errors grows, plan to replace the drive; contact the maker if it is under warranty.
-device: block {dev}
+device: block {subsys}{ns}
 word: LBA = logical block address: the number of a block on the drive.
 word: media error = the drive's storage cells could not give back (or take) the data.
 word: DNR = "do not retry": the drive says the same request will fail again.
+word: nvme0c1n1 = with NVMe multipath, one path to the drive nvme0n1 (it has no /dev entry of its own).
 sources: https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/core.c - nvme_log_error(): prints "%s: %s(0x%x) @ LBA %llu, %u blocks, %s (sct 0x%x / sc 0x%x) %s%s"
 sources: https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/constants.c - nvme_get_error_status_str(): the names "Unrecovered Read Error" and "Write Fault"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/core.c - nvme_alloc_ns(): names a path "nvme%dc%dn%d" (hidden) and the drive "nvme%dn%d"
 
 id: nvme-io-cmd-error
-match: ^(nvme[0-9]+n[0-9]+): [A-Za-z /]+\(0x[0-9a-f]+\) @ LBA ([0-9]+), [0-9]+ blocks, ([^(]+) \(sct 0x[013] / sc 0x[0-9a-f]+\)
-parts: dev=1, lba=2, status=3
+match: ^((nvme[0-9]+)(c[0-9]+)?(n[0-9]+)): [A-Za-z /]+\(0x[0-9a-f]+\) @ LBA ([0-9]+), [0-9]+ blocks, ([^(]+) \(sct 0x[013] / sc 0x[0-9a-f]+\)
+parts: dev=1, subsys=2, ns=4, lba=5, status=6
 source: kernel
 level: fix-soon
 sample: nvme0n1: Write(0x1) @ LBA 2048, 32 blocks, Internal Error (sct 0x0 / sc 0x6) DNR
 sample: nvme0n1: Dataset Management(0x9) @ LBA 0, 0 blocks, Invalid Field in Command (sct 0x0 / sc 0x2) DNR
 sample: nvme1n1: I/O Cmd(0x2) @ LBA 4096, 8 blocks, I/O Error (sct 0x0 / sc 0x4)
+sample: nvme0c1n1: Write(0x1) @ LBA 2048, 32 blocks, Internal Error (sct 0x0 / sc 0x6) DNR
 checked: yes
 plain: The NVMe drive {dev} refused or failed a read, write or other command near block {lba} ({status}).
 matters: Fix soon if it is a read or write: the program got an error and that data was not read or saved. If it is
@@ -227,15 +235,17 @@ detail: Linux prints the command (Read, Write, Flush, Dataset Management = trim,
   "Invalid Field in Command"), 0x1 command-specific, 0x3 path errors. "DNR" means "do not retry". Media errors
   (sct 0x2) have their own entry. Some kernels print only "I/O Cmd" and "I/O Error" instead of the names.
 do: Note which command failed and how often.
-do: Look at the drive's health (SMART) on SRS's Storage page, or with smartctl -a /dev/{dev}.
+do: Look at the drive's health (SMART) on SRS's Storage page, or with smartctl -a /dev/{subsys}{ns}.
 do: Look for a newer firmware for the drive from its maker.
 do: If writes or reads fail again and again, back up your data and check the drive's seating and cooling.
-device: block {dev}
+device: block {subsys}{ns}
 word: LBA = logical block address: the number of a block on the drive.
 word: trim (Dataset Management) = telling the SSD which blocks are no longer used.
 word: DNR = "do not retry": the drive says the same request will fail again.
+word: nvme0c1n1 = with NVMe multipath, one path to the drive nvme0n1 (it has no /dev entry of its own).
 sources: https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/core.c - nvme_log_error(): prints "%s: %s(0x%x) @ LBA %llu, %u blocks, %s (sct 0x%x / sc 0x%x) %s%s"
 sources: https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/constants.c - the answer names, for example "Invalid Field in Command" and "Internal Error"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/core.c - nvme_alloc_ns(): names a path "nvme%dc%dn%d" (hidden) and the drive "nvme%dn%d"
 
 id: nvme-missing-subnqn
 match: ^nvme (nvme[0-9]+): missing or invalid SUBNQN field\.
@@ -537,11 +547,15 @@ sample: I/O error, dev sdb, sector 2048 op 0x0:(READ) flags 0x80700 phys_seg 1 p
 sample: I/O error, dev nvme0n1, sector 976773120 op 0x1:(WRITE) flags 0x8800 phys_seg 32 prio class 2
 checked: yes
 plain: A {op} on the drive {dev} failed at sector {sector}; the program that asked got an error.
-matters: Fix soon: data was not read or not saved. Right after a USB drive was unplugged it can be expected;
-  otherwise the drive, its cable or its controller has a problem.
+matters: Fix soon: data was not read or not saved. Right after a USB drive was unplugged it can be expected; for a
+  floppy drive (fd0) it can mean only that no disk is in it (see Detail); otherwise the drive, its cable or its
+  controller has a problem.
 detail: The block layer prints this when a request ends with a plain I/O error. "op" is the kind of request (READ,
   WRITE, FLUSH, DISCARD = trim), "sector" where it was (in 512-byte units), "flags" and "phys_seg" are details of
-  the request. The lines just before it, from the drive's driver (ata, sd, nvme, usb), say why it failed.
+  the request. The lines just before it, from the drive's driver (ata, sd, nvme, usb), say why it failed. It is printed
+  for every failed read or write, whatever the reason. A floppy drive (fd0) is a special case: a program that opens it
+  without waiting (a non-blocking open) skips the check for a disk, and the floppy driver ends every transfer that
+  fails, also one with no disk in the drive, as a plain I/O error.
 do: Read the drive's lines just before it to see the cause.
 do: Look at the drive's health (SMART) on SRS's Storage page, or with smartctl -a /dev/{dev}.
 do: For a USB drive, try another port and cable; for a SATA drive, reseat or replace the cable (PC switched off).
@@ -551,6 +565,7 @@ word: block layer = the part of Linux between file systems and drive drivers.
 word: sector = a 512-byte unit used to count positions on a drive.
 sources: https://github.com/torvalds/linux/blob/v6.12/block/blk-mq.c - blk_print_req_error(): prints "%s error, dev %s, sector %llu op 0x%x:(%s) flags 0x%x "
 sources: https://github.com/torvalds/linux/blob/v6.12/block/blk-core.c - blk_errors[]: the name "I/O" for a plain I/O error
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/block/floppy.c - floppy_open(): the disk check runs only "if (!(mode & BLK_OPEN_NDELAY)) {"; request_done(): a failed transfer ends with "floppy_end_request(req, BLK_STS_IOERR);"
 
 id: blk-medium-error
 match: ^critical medium error, dev ([a-z0-9_-]+), sector ([0-9]+) op 0x[0-9a-f]+:\(([A-Z_]+)\)

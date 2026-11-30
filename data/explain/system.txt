@@ -59,13 +59,14 @@ sources: https://github.com/torvalds/linux/blob/v6.12/include/acpi/platform/acli
 sources: https://github.com/torvalds/linux/blob/v6.12/drivers/acpi/acpica/acutils.h - ACPI_MSG_SUFFIX: the ending " (%8.8X/%s-%u)" (ACPICA version / module-line)
 
 id: amdgpu-ring-timeout
-match: ^(amdgpu ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): amdgpu: |\[drm:amdgpu_job_timedout( \[amdgpu\])?\] \*ERROR\* )ring ([a-z0-9_.]+) timeout, signaled seq=[0-9]+, emitted seq=[0-9]+
-parts: pci=2, ring=4
+match: ^(amdgpu ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): (amdgpu: )?|\[drm:amdgpu_job_timedout( \[amdgpu\])?\] \*ERROR\* )ring ([a-z0-9_.]+) timeout, signaled seq=[0-9]+, emitted seq=[0-9]+
+parts: pci=2, ring=5
 source: kernel
 level: fix-soon
 sample: amdgpu 0000:03:00.0: amdgpu: ring gfx_0.0.0 timeout, signaled seq=123456, emitted seq=123458
 sample: [drm:amdgpu_job_timedout [amdgpu]] *ERROR* ring sdma0 timeout, signaled seq=88, emitted seq=90
 sample: [drm:amdgpu_job_timedout] *ERROR* ring comp_1.0.0 timeout, signaled seq=5, emitted seq=6
+sample: amdgpu 0000:03:00.0: ring gfx_0.0.0 timeout, signaled seq=123456, emitted seq=123458
 checked: yes
 plain: The AMD graphics card stopped answering on one of its work queues ({ring}); the driver tries to reset it.
 matters: Fix soon if it repeats: the screen may freeze for a moment, programs that use the GPU (often the game or
@@ -74,9 +75,10 @@ matters: Fix soon if it repeats: the screen may freeze for a moment, programs th
 detail: The driver sends work to the GPU through "rings" (queues): gfx for graphics, comp for compute, sdma for
   copies, vcn for video. Each job has a time limit (the lockup_timeout setting). "emitted" is the last job sent,
   "signaled" the last one finished; when they stay apart past the limit, the driver reports a timeout and starts its
-  recovery (a reset of the GPU). The next line usually names the program ("Process information: process ..."), and
-  the lines after it say whether the reset worked. Kernels up to about 6.6 print the same line as
-  "[drm:amdgpu_job_timedout [amdgpu]] *ERROR* ring ... timeout".
+  recovery (a reset of the GPU). The next line usually names the program ("Process information: process ...", on newer kernels " Process ..."),
+  and the lines after it say whether the reset worked. Kernels up to about 6.6 print the same line as
+  "[drm:amdgpu_job_timedout [amdgpu]] *ERROR* ring ... timeout"; Linux 7.0 and newer print it without the second
+  "amdgpu:" ("amdgpu 0000:03:00.0: ring ... timeout").
 do: If you changed GPU clocks, voltage or power (SRS Burner, LACT, CoreCtrl), go back to the factory settings and
   see if it stops.
 do: Note which program was running; the lines that follow often name the process.
@@ -91,6 +93,7 @@ sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu
 sources: https://github.com/torvalds/linux/blob/v6.6/drivers/gpu/drm/amd/amdgpu/amdgpu_job.c - amdgpu_job_timedout() in Linux 6.6: DRM_ERROR prints "ring %s timeout, signaled seq=%u, emitted seq=%u"
 sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/drm_print.c - __drm_err() and __drm_dev_vprintk(): DRM_ERROR without a device prints [drm:FUNCTION [module]] *ERROR* (format ":%ps]%s%s %pV", prefix "*ERROR*")
 sources: https://docs.kernel.org/gpu/amdgpu/module-parameters.html - amdgpu's lockup_timeout and gpu_recovery settings
+sources: https://github.com/torvalds/linux/blob/v7.3/drivers/gpu/drm/amd/amdgpu/amdgpu.h - Linux 7.0 and newer define only pr_fmt "amdgpu: " and no dev_fmt, so a device line has no second amdgpu: after the PCI address
 
 id: systemd-unit-failed
 match: ^([-A-Za-z0-9:_.@\]+\.(service|socket|mount|automount|timer|swap|path|scope)): Failed with result '([a-z-]+)'\.$
@@ -109,8 +112,8 @@ detail: systemd starts and watches the services of the system. When one ends bad
   (it failed too often in a short time, so systemd stopped trying), 'oom-kill' (it was ended because memory ran out),
   and a few more. The
   lines just before it in the journal usually say what went wrong.
-do: See the service's own messages: journalctl -b -u {unit} (read only).
-do: See its state: systemctl status {unit} (read only).
+do: See the service's own messages: journalctl -b -u '{unit}' (read only).
+do: See its state: systemctl status -- '{unit}' (read only).
 do: If you do not need it, it can be switched off - but find out what it does first.
 word: service = a program that systemd runs in the background (also mounts, timers, sockets).
 word: systemd = the program that starts and manages the system's services.

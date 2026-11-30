@@ -103,13 +103,14 @@ sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/disk-io.c - btrfs
 sources: https://btrfs.readthedocs.io/en/latest/Scrub.html - Btrfs scrub: finding and repairing checksum errors
 
 id: btrfs-repaired
-match: ^BTRFS (info|error) \(device ([a-z0-9_-]+)[^)]*\): (read error corrected: ino [0-9]+ off [0-9]+|fixed up error at logical [0-9]+ on )
+match: ^BTRFS (info|error) \(device ([a-z0-9_-]+)[^)]*\): (read error corrected: ino [0-9]+ off [0-9]+|(scrub: )?fixed up error at logical [0-9]+ on )
 parts: dev=2
 source: kernel
 level: worth-a-look
 sample: BTRFS info (device nvme0n1p2): read error corrected: ino 2611 off 4096 (dev /dev/nvme0n1p2 sector 1052672)
 sample: BTRFS error (device sda1): fixed up error at logical 1351876608 on dev /dev/sdb1 physical 1083441152
 sample: BTRFS error (device sda1): fixed up error at logical 1351876608 on mirror 2
+sample: BTRFS error (device sda1): scrub: fixed up error at logical 1351876608 on dev /dev/sdb1 physical 1083441152
 checked: yes
 plain: Btrfs found a bad copy of some data on the Btrfs file system {dev} and repaired it from a good copy.
 matters: Worth a look: nothing was lost this time, but a block on the drive was bad. If it happens again and again, the
@@ -130,14 +131,17 @@ word: logical address = a place inside the Btrfs file system, before it is mappe
 sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/bio.c - btrfs_repair_io_failure(): prints "read error corrected: ino %llu off %llu (dev %s sector %llu)"
 sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/scrub.c - scrub_stripe_report_errors(): prints "fixed up error at logical %llu on dev %s physical %llu" and "fixed up error at logical %llu on mirror %u"
 sources: https://btrfs.readthedocs.io/en/latest/Scrub.html - Btrfs scrub: finding and repairing checksum errors
+sources: https://github.com/torvalds/linux/blob/v7.3/fs/btrfs/scrub.c - scrub_stripe_report_errors() in Linux 7.3: "scrub: fixed up error at logical %llu on dev %s physical %llu" and "scrub: fixed up error at logical %llu on mirror %u"
 
 id: btrfs-unfixable
-match: ^BTRFS error \(device ([a-z0-9_-]+)[^)]*\): unable to fixup \(regular\) error at logical [0-9]+ on
+match: ^BTRFS error \(device ([a-z0-9_-]+)[^)]*\): (scrub: )?unable to fixup \(regular\) error at logical [0-9]+ on
 parts: dev=1
 source: kernel
 level: serious
 sample: BTRFS error (device sda1): unable to fixup (regular) error at logical 1351876608 on dev /dev/sda1 physical 1083441152
 sample: BTRFS error (device nvme0n1p2): unable to fixup (regular) error at logical 1351876608 on mirror 1
+sample: BTRFS error (device sda1): scrub: unable to fixup (regular) error at logical 1351876608 on dev /dev/sda1 physical 1083441152
+sample: BTRFS error (device nvme0n1p2): scrub: unable to fixup (regular) error at logical 1351876608 on mirror 1
 checked: yes
 plain: A scrub of the Btrfs file system {dev} found a damaged block and could not repair it, because there was no
   good copy.
@@ -157,6 +161,7 @@ word: scrub = Btrfs reads all data and metadata and checks every checksum.
 word: logical address = a place inside the Btrfs file system, before it is mapped to a place on a drive.
 sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/scrub.c - scrub_stripe_report_errors(): prints "unable to fixup (regular) error at logical %llu on dev %s physical %llu" and "unable to fixup (regular) error at logical %llu on mirror %u"
 sources: https://btrfs.readthedocs.io/en/latest/Scrub.html - Btrfs scrub: what a scrub can and cannot repair
+sources: https://github.com/torvalds/linux/blob/v7.3/fs/btrfs/scrub.c - scrub_stripe_report_errors() in Linux 7.3: the same lines with "scrub: " in front, "scrub: unable to fixup (regular) error at logical %llu on dev %s physical %llu"
 
 id: btrfs-fs-error
 match: ^BTRFS(: error| info) \(device ([a-z0-9_-]+)[^)]*\)( in [A-Za-z0-9_]+:[0-9]+: errno=-?[0-9]+|: forced readonly$)
@@ -190,19 +195,22 @@ sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/messages.c - __bt
 sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/messages.c - btrfs_state_to_string(): the state letters after " state " ('E', 'A', ...)
 
 id: btrfs-transaction-aborted
-match: ^BTRFS(:| error \(device [a-z0-9_-]+[^)]*\):) Transaction aborted \(error (-?[0-9]+)\)
-parts: err=2
+match: ^BTRFS(:| error \(device [a-z0-9_-]+[^)]*\):) (Transaction aborted \(error (-?[0-9]+)\)|Transaction [0-9]+ aborted \((-?[0-9]+|-E[A-Z0-9]+)\))
+parts: err=3/4
 source: kernel
 level: serious
 sample: BTRFS: Transaction aborted (error -28)
 sample: BTRFS error (device sda1 state A): Transaction aborted (error -5)
+sample: BTRFS error (device sda1 state A): Transaction 4711 aborted (-EIO)
+sample: BTRFS error (device nvme0n1p2): Transaction 98123 aborted (-28)
 checked: yes
 plain: Btrfs had to throw away a batch of changes it was writing (a transaction), because of error {err}.
 matters: Serious: the changes in that batch are lost and the file system switches to read-only right after. A
   "BTRFS: error ... forced readonly" line usually follows.
 detail: Btrfs writes changes in batches. When something goes wrong in the middle of one, it aborts the batch so that
-  the file system on the disk stays consistent. The error is a Linux error number: -5 is an I/O error (drive, cable),
-  -28 no space left, -117 damage found, -12 out of memory. For some errors the kernel also prints a "cut here" stack
+  the file system on the disk stays consistent. The error is a Linux error number or its name: -5 (EIO) is an I/O error
+  (drive, cable), -28 (ENOSPC) no space left, -117 (EUCLEAN) damage found, -12 (ENOMEM) out of memory. Linux 7.x also
+  prints the batch's number ("Transaction 4711 aborted"). For some errors the kernel also prints a "cut here" stack
   trace; that is for developers.
 do: Save your work elsewhere (another drive or USB stick).
 do: Read the lines just before it in SRS's list: I/O errors, checksum errors or "no space" lines show the cause.
@@ -211,9 +219,10 @@ do: For error -28: after a reboot free some space and look at "btrfs filesystem 
 word: transaction = one batch of changes that Btrfs writes to the disk together.
 word: abort = stop and throw away, so that nothing half-done is written.
 sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/transaction.h - btrfs_abort_transaction(): prints "BTRFS: Transaction aborted (error %d)" (with a stack trace) or "Transaction aborted (error %d)"
+sources: https://github.com/torvalds/linux/blob/v7.3/fs/btrfs/transaction.c - __btrfs_abort_transaction() in Linux 7.3: prints "Transaction %llu aborted (%pe)" (the error by name, such as -EIO, when the kernel has the names built in)
 
 id: btrfs-info
-match: ^BTRFS( info \(device [a-z0-9_-]+[^)]*\): (first mount of filesystem |using free-space-tree$|enabling ssd optimizations$|using [a-z0-9]+ \([^)]*\) checksum algorithm$|scrub: started on devid [0-9]+$|scrub: finished on devid [0-9]+ with status: 0$)|: device (fsid|label) .* devid [0-9]+ transid [0-9]+ .* scanned by )
+match: ^BTRFS( info \(device [a-z0-9_-]+[^)]*\): (first mount of filesystem |using free-space-tree$|enabling free space tree$|enabling ssd optimizations$|using [a-z0-9]+( \([^)]*\))? checksum algorithm$|scrub: started on devid [0-9]+$|scrub: finished on devid [0-9]+ with status: 0$)|: device (fsid|label) .* devid [0-9]+ transid [0-9]+ .* scanned by )
 source: kernel
 level: harmless
 sample: BTRFS info (device nvme0n1p2): first mount of filesystem 12345678-1234-1234-1234-123456789abc
@@ -224,6 +233,8 @@ sample: BTRFS info (device sda1): scrub: started on devid 1
 sample: BTRFS info (device sda1): scrub: finished on devid 1 with status: 0
 sample: BTRFS: device fsid 12345678-1234-1234-1234-123456789abc devid 1 transid 48213 /dev/nvme0n1p2 (259:2) scanned by mount (512)
 sample: BTRFS: device label data devid 1 transid 913 /dev/sda1 (8:1) scanned by (udev-worker) (402)
+sample: BTRFS info (device nvme0n1p2): using crc32c checksum algorithm
+sample: BTRFS info (device nvme0n1p2): enabling free space tree
 checked: yes
 plain: Normal Btrfs messages: a Btrfs drive was found or mounted, which features it uses, or a scrub started or
   finished without errors.
@@ -239,6 +250,8 @@ sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/volumes.c - devic
 sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/disk-io.c - open_ctree(): prints "first mount of filesystem %pU"; btrfs_init_csum_hash(): "using %s (%s) checksum algorithm"
 sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/super.c - btrfs_check_options(): prints "using free-space-tree"; btrfs_emit_options(): "enabling ssd optimizations"
 sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/scrub.c - btrfs_scrub_dev(): prints "scrub: started on devid %llu" and "scrub: %s on devid %llu with status: %d"
+sources: https://github.com/torvalds/linux/blob/v7.3/fs/btrfs/disk-io.c - btrfs_init_csum_hash() in Linux 7.3: prints "using %s checksum algorithm" (no driver name)
+sources: https://github.com/torvalds/linux/blob/v7.3/fs/btrfs/super.c - btrfs_emit_options() in Linux 7.3: prints "enabling free space tree" (the older using free-space-tree line is gone)
 
 id: ext4-error
 match: ^EXT4-fs error \(device ([^)]+)\)(:| in) ([A-Za-z0-9_]+):([0-9]+):
@@ -392,12 +405,13 @@ sources: https://github.com/torvalds/linux/blob/v6.12/fs/ext4/super.c - ext4_fil
 sources: https://github.com/torvalds/linux/blob/v6.12/fs/ext4/orphan.c - ext4_orphan_cleanup(): prints "orphan cleanup on readonly fs"
 
 id: jbd2-flush-io-errors
-match: ^JBD2: Detected IO errors while flushing file data on ([a-z0-9!_]+(-[0-9]+)?)-[0-9]+$
-parts: dev=1
+match: ^JBD2: Detected IO errors (-?[0-9]+ )?while flushing file data on ([a-z0-9!_]+(-[0-9]+)?)-[0-9]+$
+parts: dev=2
 source: kernel
 level: serious
 sample: JBD2: Detected IO errors while flushing file data on sda1-8
 sample: JBD2: Detected IO errors while flushing file data on dm-0-8
+sample: JBD2: Detected IO errors -5 while flushing file data on sda1-8
 checked: yes
 plain: While saving a batch of changes, writing file data to {dev} failed: the drive reported errors.
 matters: Serious: data of files written just before this did not reach the disk, so those files can be incomplete. The
@@ -414,6 +428,7 @@ word: journal = ext4's log of changes, so the file system stays consistent after
 word: JBD2 = the journaling layer that ext4 uses.
 sources: https://github.com/torvalds/linux/blob/v6.12/fs/jbd2/commit.c - jbd2_journal_commit_transaction(): prints "JBD2: Detected IO errors while flushing file data "
 sources: https://github.com/torvalds/linux/blob/v6.12/fs/jbd2/journal.c - jbd2_journal_init_inode(): the name "%pg-%lu" (device, then the journal's inode)
+sources: https://github.com/torvalds/linux/blob/v7.3/fs/jbd2/commit.c - jbd2_journal_commit_transaction() in Linux 7.3: prints "JBD2: Detected IO errors %d while flushing file data on %s" (with the error number)
 
 id: jbd2-journal-aborted
 match: ^(Aborting journal on device|JBD2: I/O error when updating journal superblock for|JBD2: previous I/O error detected for journal superblock update for) ([a-z0-9!_]+(-[0-9]+)?)-[0-9]+\.$

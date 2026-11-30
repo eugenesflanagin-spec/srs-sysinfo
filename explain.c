@@ -161,11 +161,14 @@ static int entry_finish(ex_entry *e, const char *file, char *err, size_t en)
         ferr(err, en, file, e->line, "entry '%s': the match does not compile: %s", e->id, m);
         return -1;
     }
-    for (i = 0; i < e->nparts; i++)
-        if ((size_t)e->partgroup[i] > ((regex_t *)e->re)->re_nsub) {
-            ferr(err, en, file, e->line, "entry '%s': part '%s' names group %d, the match has %zu", e->id, e->partname[i], e->partgroup[i], ((regex_t *)e->re)->re_nsub);
-            return -1;
-        }
+    for (i = 0; i < e->nparts; i++) {
+        int a;
+        for (a = 0; a < EX_PARTALT && e->partgroup[i][a]; a++)
+            if ((size_t)e->partgroup[i][a] > ((regex_t *)e->re)->re_nsub) {
+                ferr(err, en, file, e->line, "entry '%s': part '%s' names group %d, the match has %zu", e->id, e->partname[i], e->partgroup[i][a], ((regex_t *)e->re)->re_nsub);
+                return -1;
+            }
+    }
     if (e->device) {   /* KIND VALUE [ITEM] */
         char kind[32] = "";
         sscanf(e->device, "%31s", kind);
@@ -281,15 +284,26 @@ int ex_load_text(ex_set *set, const char *file, const char *text, char *err, siz
                 char *s = val, *tok, *save = NULL;
                 if (e->nparts) { ferr(err, en, file, lno, "a second 'parts:' line"); free(val); goto bad; }
                 for (tok = strtok_r(s, " ,", &save); tok; tok = strtok_r(NULL, " ,", &save)) {
-                    char *eq = strchr(tok, '=');
-                    int g, j;
-                    if (!eq || eq == tok || eq - tok >= 16 || (g = atoi(eq + 1)) < 1 || g > 9 || e->nparts >= EX_MAXPARTS) {
-                        ferr(err, en, file, lno, "parts: 'name=N' with N 1-9, at most %d", EX_MAXPARTS); free(val); goto bad;
+                    char *eq = strchr(tok, '='), *g;
+                    int j, a = 0, okg = eq && eq != tok && eq - tok < 16 && e->nparts < EX_MAXPARTS;
+                    /* name=N or name=N/M/...: one group per form of the line, each 1-EX_MAXGROUP */
+                    for (g = eq ? eq + 1 : NULL; okg; g++) {
+                        char *end;
+                        long n = strtol(g, &end, 10);
+                        if (end == g || n < 1 || n > EX_MAXGROUP || a >= EX_PARTALT || (*end && *end != '/')) { okg = 0; break; }
+                        e->partgroup[e->nparts][a++] = (int)n;
+                        if (!*end) break;
+                        g = end;
+                    }
+                    if (!okg) {
+                        ferr(err, en, file, lno, "parts: 'name=N' (or name=N/M for two forms) with N 1-%d, at most %d parts and %d groups each",
+                             EX_MAXGROUP, EX_MAXPARTS, EX_PARTALT);
+                        free(val); goto bad;
                     }
                     *eq = 0;
                     for (j = 0; tok[j]; j++) if (!islower((unsigned char)tok[j])) { ferr(err, en, file, lno, "parts: a name is a-z only"); free(val); goto bad; }
                     snprintf(e->partname[e->nparts], sizeof e->partname[0], "%s", tok);
-                    e->partgroup[e->nparts++] = g;
+                    e->nparts++;
                 }
                 free(val);
                 break;
@@ -412,6 +426,18 @@ int ex_check(const ex_set *set, char *out, size_t on)
         }
         for (k = 0; k < e->nsources; k++)
             if (!strstr(e->sources[k], " - ")) REPORT("%s:%d: %s: source %d needs ' - ' and what it is\n", e->file, e->line, e->id, k + 1);
+        for (k = 0; k < e->ntodo; k++) {   /* a part (text from a log line) only in commands that read */
+            static const char *const change[] = { "sudo ", "chmod ", "chown ", "rm ", "mv ", "dd ", "tee ", "modprobe ", "insmod ", "rmmod ",
+                "mount ", "umount ", "mkfs", "fsck", "kill ", "systemctl edit", "systemctl reset-failed", "systemctl start", "systemctl stop",
+                "systemctl restart", "systemctl enable", "systemctl disable", "systemctl mask", "systemctl kill", "ethtool -", "echo ", NULL };
+            int c;
+            if (!strchr(e->todo[k], '{')) continue;
+            for (c = 0; change[c]; c++) {
+                const char *h = e->todo[k];
+                while ((h = strstr(h, change[c])) && h > e->todo[k] && (isalnum((unsigned char)h[-1]) || h[-1] == '-' || h[-1] == '_')) h++;   /* a word, not "form " */
+                if (h) REPORT("%s:%d: %s: do: line %d puts a part into a command that changes something ('%s')\n", e->file, e->line, e->id, k + 1, change[c]);
+            }
+        }
     }
 #undef REPORT
     return bad;
@@ -481,30 +507,34 @@ void ex_clean(const char *line, char *out, size_t n, int *origin)
     if (origin) *origin = org;
 }
 
-int ex_match(const ex_set *set, const char *msg, int origin, char parts[][64])
+int ex_match(const ex_set *set, const char *msg, int origin, char parts[][EX_PARTLEN])
 {
     int i;
-    regmatch_t pm[10];
+    regmatch_t pm[EX_MAXGROUP + 1];
     if (!set || !msg) return -1;
     for (i = 0; i < set->n; i++) {
         const ex_entry *e = &set->e[i];
         if (origin != EX_FROM_ANY && e->source != EX_FROM_ANY && e->source != origin) continue;
-        if (regexec(e->re, msg, 10, pm, 0)) continue;
+        if (regexec(e->re, msg, EX_MAXGROUP + 1, pm, 0)) continue;
         if (parts) {
-            int k;
+            int k, a;
             for (k = 0; k < EX_MAXPARTS; k++) parts[k][0] = 0;
-            for (k = 0; k < e->nparts; k++) {
-                regmatch_t *m = &pm[e->partgroup[k]];
-                if (m->rm_so >= 0 && m->rm_eo >= m->rm_so)
-                    snprintf(parts[k], 64, "%.*s", (int)(m->rm_eo - m->rm_so), msg + m->rm_so);
-            }
+            for (k = 0; k < e->nparts; k++)
+                for (a = 0; a < EX_PARTALT && e->partgroup[k][a]; a++) {   /* the first of its groups that took part */
+                    regmatch_t *m = &pm[e->partgroup[k][a]];
+                    if (m->rm_so < 0 || m->rm_eo < m->rm_so) continue;
+                    /* a part too long to keep whole stays empty ("?"): never a shortened name, which would be another one */
+                    if (m->rm_eo - m->rm_so < EX_PARTLEN)
+                        snprintf(parts[k], EX_PARTLEN, "%.*s", (int)(m->rm_eo - m->rm_so), msg + m->rm_so);
+                    break;
+                }
         }
         return i;
     }
     return -1;
 }
 
-void ex_fill(const ex_entry *e, char parts[][64], const char *text, char *out, size_t n)
+void ex_fill(const ex_entry *e, char parts[][EX_PARTLEN], const char *text, char *out, size_t n)
 {
     size_t o = 0;
     const char *p = text ? text : "";
@@ -528,7 +558,7 @@ void ex_fill(const ex_entry *e, char parts[][64], const char *text, char *out, s
 }
 
 /* ====================================================================== the explanation */
-void ex_explain(const ex_set *set, int k, char parts[][64], const ex_device *dev, ex_emit_fn emit, void *ctx)
+void ex_explain(const ex_set *set, int k, char parts[][EX_PARTLEN], const ex_device *dev, ex_emit_fn emit, void *ctx)
 {
     const ex_entry *e;
     char b[4000];
@@ -604,7 +634,7 @@ static int safe_value(const char *v)
     return 1;
 }
 
-int ex_device_of(const ex_entry *e, char parts[][64], ex_device *d)
+int ex_device_of(const ex_entry *e, char parts[][EX_PARTLEN], ex_device *d)
 {
     char line[200], a[100] = "", b[100] = "", c[20] = "", x[20] = "";
     memset(d, 0, sizeof *d);

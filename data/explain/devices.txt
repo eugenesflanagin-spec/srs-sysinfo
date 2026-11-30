@@ -95,7 +95,7 @@ detail: A module uses functions ("symbols") from the kernel and from other modul
 do: Restart once after a kernel update; DKMS often rebuilds modules on the next start or install.
 do: Check the add-on driver's build state: dkms status (if you use DKMS).
 do: Reinstall or update the package that provides {module}, so it is built for the kernel you run (uname -r).
-do: Load it with modprobe {module} (not insmod), so the modules it needs are loaded first.
+do: Load it with modprobe followed by the module's name (not insmod), so the modules it needs are loaded first.
 word: symbol = a named function or value inside the kernel that modules can use.
 word: DKMS = a tool that rebuilds add-on drivers for each kernel you install.
 sources: https://github.com/torvalds/linux/blob/v6.12/kernel/module/main.c - simplify_symbols(): prints ": Unknown symbol %s (err %d)"

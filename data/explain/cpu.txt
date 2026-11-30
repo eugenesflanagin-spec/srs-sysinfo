@@ -276,11 +276,12 @@ sources: https://github.com/torvalds/linux/blob/v6.12/drivers/thermal/thermal_co
 sources: https://github.com/torvalds/linux/blob/v6.12/kernel/reboot.c - __hw_protection_shutdown(): prints "HARDWARE PROTECTION shutdown (%s)" (with pr_fmt "reboot: ")
 
 id: kernel-cpu-lockup
-match: ^watchdog: (BUG: soft lockup - CPU#([0-9]+) stuck for [0-9]+s! \[(.+):[0-9]+\]|Watchdog detected hard LOCKUP on cpu ([0-9]+))
+match: ^watchdog: (BUG: soft lockup - CPU#([0-9]+) stuck for [0-9]+s! \[(.+):[0-9]+\]|(CPU[0-9]+: )?Watchdog detected hard LOCKUP on cpu ([0-9]+))
 source: kernel
 level: fix-soon
 sample: watchdog: BUG: soft lockup - CPU#5 stuck for 26s! [kworker/5:2:4321]
 sample: watchdog: Watchdog detected hard LOCKUP on cpu 3
+sample: watchdog: CPU2: Watchdog detected hard LOCKUP on cpu 3
 checked: yes
 plain: One CPU core was stuck inside the kernel and could not run anything else for many seconds.
 matters: Fix soon: the PC may freeze, stutter or hang while it lasts, and a hard lockup often ends in a forced restart.
@@ -299,14 +300,16 @@ word: hard lockup = a CPU stuck with interrupts off: it does not answer at all.
 word: stack trace = the list of functions that were running, printed for debugging.
 sources: https://github.com/torvalds/linux/blob/v6.12/kernel/watchdog.c - watchdog_timer_fn() and watchdog_hardlockup_check(): print "BUG: soft lockup - CPU#%d stuck for %us! [%s:%d]" and "Watchdog detected hard LOCKUP on cpu %d" (pr_fmt "watchdog: ")
 sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/lockup-watchdogs.rst - kernel docs: "A 'softlockup' is defined as a bug that causes the kernel to loop in"
+sources: https://github.com/torvalds/linux/blob/v7.3/kernel/watchdog.c - watchdog_hardlockup_check() in Linux 7.3: prints "CPU%u: Watchdog detected hard LOCKUP on cpu %u" (the CPU that noticed it, then the stuck one)
 
 id: kernel-hung-task
-match: ^INFO: task (.+):([0-9]+) blocked for more than ([0-9]+) seconds\.$
-parts: task=1, pid=2, secs=3
+match: ^INFO: task (.+):([0-9]+) blocked( in I/O wait)? for more than ([0-9]+) seconds\.$
+parts: task=1, pid=2, secs=4
 source: kernel
 level: worth-a-look
 sample: INFO: task kworker/u64:3:1234 blocked for more than 122 seconds.
 sample: INFO: task btrfs-transaction:567 blocked for more than 245 seconds.
+sample: INFO: task kworker/u64:3:1234 blocked in I/O wait for more than 122 seconds.
 checked: yes
 plain: The task "{task}" waited more than {secs} seconds for something (usually a disk or a driver) without moving on.
 matters: Worth a look: it can be a slow or stuck drive, a network share that went away, or a driver that hangs. Once,
@@ -324,6 +327,7 @@ word: D state = a task waiting for the hardware (disk I/O) or a kernel lock; it 
 word: hung task = a task stuck in D state for too long.
 sources: https://github.com/torvalds/linux/blob/v6.12/kernel/hung_task.c - check_hung_task(): prints "INFO: task %s:%d blocked for more than %ld seconds." (KERN_ERR)
 sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/sysctl/kernel.rst - kernel docs: hung_task_timeout_secs, "When a task in D state did not get scheduled"
+sources: https://github.com/torvalds/linux/blob/v7.3/kernel/hung_task.c - hung_task_info() in Linux 7.3: prints "INFO: task %s:%d blocked%s for more than %ld seconds." with " in I/O wait" when the task waits for a drive
 
 id: kernel-hung-task-footnote
 match: ^"echo 0 > /proc/sys/kernel/hung_task_timeout_secs" disables this message\.$
@@ -391,13 +395,15 @@ sources: https://github.com/torvalds/linux/blob/v6.12/kernel/events/core.c - per
 sources: https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/nmi.c - nmi_check_duration(): prints "INFO: NMI handler (%ps) took too long to run: %lld.%03d msecs" (KERN_INFO)
 
 id: tsc-unstable
-match: ^(clocksource: timekeeping watchdog on CPU[0-9]+: Marking clocksource '([^']+)' as unstable because the skew is too large:|tsc: Marking TSC unstable due to (clocksource watchdog|check_tsc_sync_source failed|TSCs unsynchronized))$
+match: ^(clocksource: timekeeping watchdog on CPU[0-9]+: Marking clocksource '([^']+)' as unstable because the skew is too large:|tsc: Marking TSC unstable due to (clocksource watchdog|check_tsc_sync_source failed|TSCs unsynchronized)|clocksource: Marking clocksource [^ ]+ unstable due to (frequency|inter CPU) skew)$
 source: kernel
 level: worth-a-look
 sample: clocksource: timekeeping watchdog on CPU5: Marking clocksource 'tsc' as unstable because the skew is too large:
 sample: tsc: Marking TSC unstable due to clocksource watchdog
 sample: tsc: Marking TSC unstable due to check_tsc_sync_source failed
 sample: tsc: Marking TSC unstable due to TSCs unsynchronized
+sample: clocksource: Marking clocksource tsc unstable due to frequency skew
+sample: clocksource: Marking clocksource tsc unstable due to inter CPU skew
 checked: yes
 plain: The processor's fast clock (TSC) did not agree with a second clock, so Linux stopped trusting it and
   switched to a slower one.
@@ -406,7 +412,8 @@ matters: Worth a look: the PC keeps working, but time-keeping now uses a slower 
   clock (BCLK / eCLK), an unstable overclock, or a busy virtual machine host.
 detail: Linux keeps time with the TSC, a counter inside every CPU core. A watchdog compares it with another clock (hpet
   or acpi_pm); when the two drift apart too much, or the cores' TSCs do not match each other, the TSC is marked
-  unstable. The clocksource lines that follow show the measured skew and which clock is now used. A later line
+  unstable (Linux 7.x words it "Marking clocksource tsc unstable due to frequency skew", or "inter CPU skew" when the
+  cores disagree). The clocksource lines that follow show the measured skew and which clock is now used. A later line
   "Switched to clocksource ..." names the new clock.
 do: See which clock is used now: cat /sys/devices/system/clocksource/clocksource0/current_clocksource (read only).
 do: If you changed the base clock or overclocking settings in the BIOS, try the defaults and see if it returns.
@@ -419,6 +426,7 @@ word: hpet = a slower clock chip on the board, used as a fallback.
 sources: https://github.com/torvalds/linux/blob/v6.12/kernel/time/clocksource.c - clocksource_watchdog(): prints "timekeeping watchdog on CPU%d: Marking clocksource '%s' as unstable because the skew is too large:" (pr_fmt KBUILD_MODNAME, printed as clocksource: )
 sources: https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/tsc.c - tsc_cs_mark_unstable() and mark_tsc_unstable(): print "Marking TSC unstable due to clocksource watchdog" and "Marking TSC unstable due to %s" (KERN_INFO, pr_fmt KBUILD_MODNAME, printed as tsc: )
 sources: https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/tsc_sync.c - tsc_sync_mark_tsc_unstable(): passes "check_tsc_sync_source failed"
+sources: https://github.com/torvalds/linux/blob/v7.3/kernel/time/clocksource.c - watchdog_print_freq_skew() and watchdog_print_remote_skew() in Linux 7.3: print "Marking clocksource %s unstable due to frequency skew" and "Marking clocksource %s unstable due to inter CPU skew"
 
 id: x86-segfault
 match: ^(.+)\[([0-9]+)\]: segfault at [0-9a-f]+ ip [0-9a-f]+ sp [0-9a-f]+ error [0-9a-f]+
@@ -557,18 +565,21 @@ sources: https://github.com/torvalds/linux/blob/v6.12/kernel/panic.c - panic(): 
 sources: https://github.com/torvalds/linux/blob/v6.12/arch/x86/kernel/dumpstack.c - oops_end(): panics with "Fatal exception"
 
 id: kernel-warning
-match: ^WARNING: CPU: ([0-9]+) PID: ([0-9]+) at (.+)$
-parts: cpu=1, pid=2, where=3
+match: ^WARNING: (CPU: ([0-9]+) PID: ([0-9]+) at (.+)|((.+:[0-9]+ )?at .+), CPU#([0-9]+): .+/([0-9]+))$
+parts: cpu=2/7, pid=3/8, where=4/5
 source: kernel
 level: worth-a-look
 sample: WARNING: CPU: 6 PID: 1234 at drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:635 amdgpu_irq_put+0x9a/0xb0 [amdgpu]
 sample: WARNING: CPU: 0 PID: 1 at kernel_init_freeable+0x123/0x456
+sample: WARNING: drivers/gpu/drm/amd/amdgpu/amdgpu_irq.c:635 at amdgpu_irq_put+0x9a/0xb0 [amdgpu], CPU#6: kworker/6:1/1234
+sample: WARNING: at kernel_init_freeable+0x123/0x456, CPU#0: swapper/0/1
 checked: yes
 plain: Kernel code noticed something that should not happen and printed a warning with a stack trace; it kept running.
 matters: Worth a look: a warning is a self-check that failed. Often it is a known driver quirk with no visible effect;
   it matters if the named driver's device misbehaves or if the warning comes with crashes. The place it names
   ({where}) shows which driver or part of the kernel it is.
-detail: WARN_ON checks in the kernel print "WARNING: CPU: n PID: n at file:line function", then the modules loaded,
+detail: WARN_ON checks in the kernel print "WARNING: CPU: n PID: n at file:line function" (Linux 7.x: "WARNING:
+  file:line at function, CPU#n: program/PID"), then the modules loaded,
   the registers and a call trace, between "cut here" and "end trace" lines. The kernel is marked tainted (W) but
   keeps going. A module name in brackets, like [amdgpu], names the driver.
 do: Note the file and the driver name in the line; check whether that device works.
@@ -580,6 +591,7 @@ word: stack trace = the list of functions that were running, printed for debuggi
 word: tainted = a flag that says the kernel ran into something that makes later bug reports less reliable.
 sources: https://github.com/torvalds/linux/blob/v6.12/kernel/panic.c - __warn(): prints "WARNING: CPU: %d PID: %d at %s:%d %pS" or "WARNING: CPU: %d PID: %d at %pS" (KERN_WARNING)
 sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/tainted-kernels.rst - kernel docs on taint flags
+sources: https://github.com/torvalds/linux/blob/v7.3/kernel/panic.c - __warn() in Linux 7.3: prints "WARNING: %s:%d at %pS, CPU#%d: %s/%d" or "WARNING: at %pS, CPU#%d: %s/%d"
 
 id: x86-split-lock
 match: ^x86/split lock detection: #(AC|DB): (.+)/([0-9]+) took a (split_lock|bus_lock) trap at address: 0x[0-9a-f]+$

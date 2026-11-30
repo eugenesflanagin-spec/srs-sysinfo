@@ -33,7 +33,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     static const ex_set *b;
-    char *buf, msg[EX_MAXLINE], parts[EX_MAXPARTS][64], fill[2000], err[400];
+    char *buf, msg[EX_MAXLINE], parts[EX_MAXPARTS][EX_PARTLEN], fill[2000], err[400];
     const char *p[4];
     size_t len[4], at = 0;
     int i, k, org;
@@ -56,7 +56,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         if (k >= b->n) abort();
         if (k >= 0) {
             ex_device d;
-            for (i = 0; i < EX_MAXPARTS; i++) if (strlen(parts[i]) >= 64) abort();
+            for (i = 0; i < EX_MAXPARTS; i++) if (strlen(parts[i]) >= EX_PARTLEN) abort();
             ex_fill(&b->e[k], parts, b->e[k].detail, fill, sizeof fill);
             if (strlen(fill) >= sizeof fill) abort();
             if (ex_device_of(&b->e[k], parts, &d) && (strstr(d.value, "/") && strcmp(d.now, "Not looked up (an unusual name)."))) abort();

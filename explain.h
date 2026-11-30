@@ -11,7 +11,9 @@
  *
  *     id: usb-descriptor-read-eproto            first line of every entry: a-z, 0-9 and '-'
  *     match: ^usb ([0-9]+-[0-9.]+): device ...  POSIX extended regex (regcomp), searched in the message part of a line
- *     parts: port=1                            optional: names for the regex's ( ) groups, used as {port} below
+ *     parts: port=1                            optional: names for the regex's ( ) groups (1-19), used as {port} below;
+ *                                              a line with two forms names one group per form, port=1/4: the first
+ *                                              group that took part in the match is used
  *     source: kernel                           kernel | journal | any - where the line is printed
  *     level: worth-a-look                      harmless | worth-a-look | fix-soon | serious
  *     sample: usb 1-2: device descriptor ...   one or more real-shaped lines the entry must match (tests)
@@ -46,6 +48,11 @@ enum { EX_HARMLESS, EX_LOOK, EX_SOON, EX_SERIOUS, EX_NLEVEL };
 enum { EX_FROM_ANY, EX_FROM_KERNEL, EX_FROM_JOURNAL };   /* an entry's source; a line's origin is KERNEL or JOURNAL (or ANY: pasted) */
 
 #define EX_MAXPARTS 8
+#define EX_MAXGROUP 19           /* a part names a regex group 1-19 */
+#define EX_PARTALT 4             /* a part may name up to this many groups, one per form of the line (port=1/4) */
+#define EX_PARTLEN 256           /* a part's text with its end: a systemd unit name is at most 255 bytes. A part that is
+                                    longer is left empty (shown as "?"), never cut: a cut name would name another unit
+                                    or file in a command */
 #define EX_MAXLINE 1024          /* a log line's message is matched up to this many bytes */
 
 typedef struct {
@@ -53,7 +60,7 @@ typedef struct {
     char **todo, **words, **sources, **samples;   /* NULL-ended lists */
     int ntodo, nwords, nsources, nsamples;
     char partname[EX_MAXPARTS][16];
-    int partgroup[EX_MAXPARTS], nparts;
+    int partgroup[EX_MAXPARTS][EX_PARTALT], nparts;   /* groups of each part, 0 after the last */
     int source, level, checked;
     char file[64];
     int line;                    /* where the entry starts (file:line in messages) */
@@ -74,7 +81,8 @@ const ex_set *ex_builtin(char *err, size_t en);
 int ex_load_dir(ex_set *set, const char *dir, char *err, size_t en);
 void ex_free(ex_set *set);
 /* the checks of "make check-explain" on a loaded set: every sample matches its own entry and no other entry; ids
-   unique; every source a link. Writes one line per problem to out (may be NULL); returns the number of problems */
+   unique; every source a link; no do: line puts a part into a command that changes something (sudo, chmod, modprobe,
+   systemctl edit ...: parts come from log lines, which any local user can write to the journal). Writes one line per problem to out (may be NULL); returns the number of problems */
 int ex_check(const ex_set *set, char *out, size_t on);
 
 /* ---- matching ---- */
@@ -84,10 +92,11 @@ int ex_check(const ex_set *set, char *out, size_t on);
    EX_FROM_JOURNAL for another program's name, else EX_FROM_ANY. Writes at most n - 1 bytes (EX_MAXLINE is plenty) */
 void ex_clean(const char *line, char *out, size_t n, int *origin);
 /* the entry that explains msg (a cleaned message), or -1. origin EX_FROM_ANY matches entries of every source.
-   parts (may be NULL, EX_MAXPARTS x 64 bytes): the named parts' texts, in the entry's part order */
-int ex_match(const ex_set *set, const char *msg, int origin, char parts[][64]);
+   parts (may be NULL, EX_MAXPARTS x EX_PARTLEN bytes): the named parts' texts, in the entry's part order ("" for a part
+   whose groups did not take part in the match, or that is longer than EX_PARTLEN - 1 bytes) */
+int ex_match(const ex_set *set, const char *msg, int origin, char parts[][EX_PARTLEN]);
 /* text with {name} put in from parts (unknown names stay as they are), into out */
-void ex_fill(const ex_entry *e, char parts[][64], const char *text, char *out, size_t n);
+void ex_fill(const ex_entry *e, char parts[][EX_PARTLEN], const char *text, char *out, size_t n);
 
 const char *ex_level_word(int level);    /* "Harmless", "Worth a look", "Fix soon", "Serious" */
 const char *ex_level_key(int level);     /* "harmless", "worth-a-look", "fix-soon", "serious" */
@@ -105,11 +114,11 @@ enum { EX_K_HEAD, EX_K_TEXT, EX_K_ITEM, EX_K_WORD, EX_K_SOURCE, EX_K_NOTE };
    "Words used", "Sources"), a paragraph, an option (n = 1, 2, ...), a word ("term = meaning"), a source, a note */
 typedef void (*ex_emit_fn)(void *ctx, int kind, int n, const char *text);
 /* entry k of set with its parts filled in; dev (may be NULL) = its device looked up, shown under "Which device is it?" */
-void ex_explain(const ex_set *set, int k, char parts[][64], const ex_device *dev, ex_emit_fn emit, void *ctx);
+void ex_explain(const ex_set *set, int k, char parts[][EX_PARTLEN], const ex_device *dev, ex_emit_fn emit, void *ctx);
 
 /* ---- which device ---- */
 /* the entry's device line with its parts filled in, looked up in /sys (read only); 0 = the entry names no device */
-int ex_device_of(const ex_entry *e, char parts[][64], ex_device *d);
+int ex_device_of(const ex_entry *e, char parts[][EX_PARTLEN], ex_device *d);
 
 /* ---- the logs ---- */
 enum { EX_P_BOOT, EX_P_PREV, EX_P_24H, EX_P_7D, EX_NPERIOD };
