@@ -1116,13 +1116,14 @@ static int q_la_confirm(qgui *Q, int keep, char *why, size_t n)
     snprintf(why, n, "%s", j.why);
     return j.rc;
 }
-/* (third Fable check M1) wait until LACT's own timer has certainly ended: its seconds from just before the change was
-   sent, plus a margin; the window goes on meanwhile */
+/* (third Fable check M1) wait until LACT's own timer has certainly ended: its seconds from base_us, plus a margin; the
+   window goes on meanwhile. base_us: when SRS's change came back from LACT (fourth Fable check L1: LACT starts its timer
+   only after its apply has ended, at the latest then), or from just before the send when LACT answered at once */
 #define LA_MARGIN_MS 2000
-static void q_wait_timer(qgui *Q, int timer_s, gint64 sent_us)
+static void q_wait_timer(qgui *Q, int timer_s, gint64 base_us)
 {
     la_job j = { .op = 3 };
-    gint64 left = (gint64)timer_s * 1000 + LA_MARGIN_MS - (g_get_monotonic_time() - sent_us) / 1000;
+    gint64 left = (gint64)timer_s * 1000 + LA_MARGIN_MS - (g_get_monotonic_time() - base_us) / 1000;
     j.wait_ms = left < 500 ? 500 : left > 3600 * 1000 ? 3600 * 1000 : (int)left;
     say(Q, "SRS waits %d s for LACT's own timer to end, then reads LACT and the card back.", (j.wait_ms + 999) / 1000);
     lact_job(Q, &j);
@@ -1167,13 +1168,14 @@ static void on_lact_apply(GtkButton *b, gpointer d)
     qgui *Q = d;
     const gtune_gpu *g = gpu(Q);
     int v[4], lv[LA_N], nv[LA_N], i, timer, ntick = 0, rc, confirmed = 0, asked_keep = -1, waited = 0, lact_timer;
-    gint64 sent_us;
+    int pw_card, pw_differs, pw_tick, pw_ok;
+    gint64 sent_us, back_us;
     char id[96], why[1200], code[32], t[1600], a[32], c[32], e[32], f[32];
     la_card L, L2;
     bp_want w;
     bw_list bl;
     char *cfg = NULL;
-    GtkWidget *dl, *box, *tb, *ok;
+    GtkWidget *dl, *box, *tb, *ok, *pwck = NULL;
     static const char *const words[Q_N] = { "Voltage offset", "Core clock offset", "Memory clock (highest)", "Power limit" };
     static const char *const lwords[Q_N] = { "voltage offset", "core clock offset", "memory clock (highest)", "power limit" };
     static const char *const units[Q_N] = { "mV", "MHz", "MHz", "W" };
@@ -1258,12 +1260,25 @@ static void on_lact_apply(GtkButton *b, gpointer d)
              L.profile[0] ? (snprintf(why, sizeof why, "its profile \"%s\" (the one in force)", L.profile), why) : "its main settings (no profile chosen)",
              L.name[0] ? L.name : g->name);
     dpar(box, "", t, 0);
+    /* (fourth Fable check M1) the power row unticked, LACT's own power limit is not the card's now: LACT sets the CARD to
+       it. Said plainly on the power line; when that raises the card above factory, one more tick (never pre-ticked, one
+       dialog only); LACT's revert puts LACT's old block back, which has the same power limit, so the card's earlier
+       power does not come back by it (said after the read-back) */
+    pw_card = cv[Q_POWER];
+    pw_differs = v[Q_POWER] == GTN_NONE && L.v[Q_POWER] != LA_NONE && pw_card != GTN_NONE && pw_card != L.v[Q_POWER];
+    pw_tick = pw_differs && L.v[Q_POWER] > pw_card && (g->cap_default_w == GTN_NONE || L.v[Q_POWER] > g->cap_default_w);
     for (i = 0; i < Q_N; i++) {   /* (M2) all four, current -> new; a mark where the card differs now */
         char mark[80] = "";
         if (nv[i] != LA_NONE && cv[i] != GTN_NONE && cv[i] != nv[i]) snprintf(mark, sizeof mark, " (the card has %s now)", fv(e, sizeof e, cv[i], units[i], i < 2));
         if (v[i] != GTN_NONE)
             snprintf(t, sizeof t, "%s: %s -> %s%s", words[i], lv_words(a, sizeof a, L.v[i], units[i], i < 2), fv(c, sizeof c, v[i], units[i], i < 2), mark);
-        else if (i == Q_POWER && L.v[i] != LA_NONE && g->cap_default_w != GTN_NONE && L.v[i] > g->cap_default_w)
+        else if (i == Q_POWER && pw_differs) {
+            char fw[60];
+            if (g->cap_default_w != GTN_NONE) snprintf(fw, sizeof fw, "factory %d W", g->cap_default_w);
+            else snprintf(fw, sizeof fw, "the card does not report its factory limit");
+            snprintf(t, sizeof t, "%s: LACT will set the power limit to %d W (the card has %d W now; %s). This is LACT's own setting, not SRS's.",
+                     words[i], L.v[i], pw_card, fw);
+        } else if (i == Q_POWER && L.v[i] != LA_NONE && g->cap_default_w != GTN_NONE && L.v[i] > g->cap_default_w)
             snprintf(t, sizeof t, "%s: %s (unchanged: LACT's own setting, above the factory %d W; SRS does not change it)%s", words[i],
                      lv_words(a, sizeof a, L.v[i], units[i], 0), g->cap_default_w, mark);
         else if (L.v[i] != LA_NONE)
@@ -1276,13 +1291,14 @@ static void on_lact_apply(GtkButton *b, gpointer d)
            differs from them now */
         int k, ch[4];
         for (k = 0; k < Q_N; k++) ch[k] = v[k] != GTN_NONE ? v[k] : k != Q_POWER && L.v[k] != LA_NONE && cv[k] != GTN_NONE && cv[k] != L.v[k] ? L.v[k] : GTN_NONE;
-        /* (LACT's own power limit, unticked: LACT's setting, not SRS's change - no SRS warning for it) */
+        /* (LACT's own power limit, unticked: LACT's setting, not SRS's change - not SRS's power warning; when it raises the
+           card above factory, its own tick below: fourth Fable check M1) */
         want_of(ch, &w);
     }
     bw_drop_equal_power(g, &w);
+    tb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);   /* every tick of this dialog: OK only when all are ticked (tick_req) */
+    ok = g_object_get_data(G_OBJECT(dl), "ok");
     if (bw_build(g, &w, 0, &bl)) {   /* the same warnings as Apply..., each with its own tick */
-        tb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-        ok = g_object_get_data(G_OBJECT(dl), "ok");
         for (i = 0; i < bl.n; i++) {
             const bw_item *it = &bl.it[i];
             char *body = g_strdup(it->body);
@@ -1298,13 +1314,40 @@ static void on_lact_apply(GtkButton *b, gpointer d)
                 ntick++;
             }
         }
-        gtk_box_pack_start(GTK_BOX(box), tb, FALSE, FALSE, 4);
-        if (ntick) gtk_widget_set_sensitive(ok, FALSE);
     }
+    if (pw_tick) {   /* (fourth Fable check M1) LACT raises the card above factory: its own tick */
+        char fw[80] = "", sub[240];
+        if (g->cap_default_w != GTN_NONE)
+            snprintf(fw, sizeof fw, ", %d W above the factory %d W", L.v[Q_POWER] - g->cap_default_w, g->cap_default_w);
+        snprintf(sub, sizeof sub, "(the card has %d W now; LACT's own setting is %d W%s)", pw_card, L.v[Q_POWER], fw);
+        dpar(box, "LACT raises the card's power limit above factory", sub, 1);
+        snprintf(t, sizeof t, "LACT applies its whole settings block again, so it also sets the card's power limit from %d W to its own %d W. SRS does "
+                 "not set this value, but this click makes LACT do it now. The card will be allowed to draw more power and will run hotter: "
+                 "this can overheat or damage the graphics card, its power cables and connectors, and the power supply.\n\n"
+                 "\"Put the old ones back\" asks LACT to put its old values back, and they have %d W too: the card does not go back to "
+                 "%d W by it. To keep %d W, cancel here and tick the power row (at most the factory limit), or change the power limit in LACT first.",
+                 pw_card, L.v[Q_POWER], L.v[Q_POWER], pw_card, pw_card);
+        dpar(box, "", t, 0);
+        pwck = gtk_check_button_new_with_label("I know LACT raises the power limit above factory");
+        aname(pwck, "I know LACT raises the power limit above factory");
+        gtk_box_pack_start(GTK_BOX(tb), pwck, FALSE, FALSE, 0);
+        g_signal_connect(pwck, "toggled", G_CALLBACK(tick_req), ok);
+        ntick++;
+    }
+    gtk_box_pack_start(GTK_BOX(box), tb, FALSE, FALSE, 4);
+    if (ntick) gtk_widget_set_sensitive(ok, FALSE);
     dpar(box, "", "LACT applies them at once and puts its old values back by itself after a few seconds unless you keep them: SRS then asks "
                   "\"Keep these settings?\" and keeps them only when you click Keep.", 0);
-    if (dlg_run(Q, &dl) != GTK_RESPONSE_OK) { gtd_end(&dl); say(Q, "Apply through LACT: cancelled. Nothing was changed."); la_free(&L); free(cfg); return; }
+    rc = dlg_run(Q, &dl);
+    pw_ok = !pw_tick || (dl && pwck && ticked(pwck));   /* (read while the dialog is there; never taken from an earlier dialog) */
+    if (rc != GTK_RESPONSE_OK) { gtd_end(&dl); say(Q, "Apply through LACT: cancelled. Nothing was changed."); la_free(&L); free(cfg); return; }
     gtd_end(&dl);
+    if (!pw_ok) {
+        say(Q, "Apply through LACT: the box \"I know LACT raises the power limit above factory\" was not ticked. Nothing was changed.");
+        la_free(&L);
+        free(cfg);
+        return;
+    }
     {   /* LACT once more, now: what is sent is exactly what was shown (another profile chosen, or LACT's settings changed while
            the dialog was open, would otherwise get the old profile's whole block, fan included) */
         la_card N;
@@ -1326,13 +1369,27 @@ static void on_lact_apply(GtkButton *b, gpointer d)
         int fi, blocked;
         gtune_read(fs, 0);
         fi = gtune_find_pci(fs, Q->pci);
+        if (fi < 0) {   /* (fourth Fable check L4) the card is not in the fresh reading (asleep, removed): nothing goes */
+            g_free(fs);
+            say(Q, "Apply through LACT: SRS does not find the card in its reading now (asleep or removed?). Nothing was changed.");
+            la_free(&L);
+            free(cfg);
+            return;
+        }
         blocked = lact_blocked(Q, fs, fi);
+        /* (fourth Fable check M1) the dialog's power line and its tick were for the card's power limit then */
+        if (!blocked && v[Q_POWER] == GTN_NONE && L.v[Q_POWER] != LA_NONE && fs->gpu[fi].cap_w != pw_card) {
+            say(Q, "Apply through LACT: the card's power limit changed while the dialog was open (%s now, %s in the dialog). Nothing was changed: "
+                   "press Apply through LACT... again to see the values now.", fv(a, sizeof a, fs->gpu[fi].cap_w, "W", 0), fv(c, sizeof c, pw_card, "W", 0));
+            blocked = 1;
+        }
         g_free(fs);
         if (blocked) { la_free(&L); free(cfg); return; }
     }
     if (gtune_tool_end_session(Q->tool)) say(Q, "Try a setting's tuning session ended (the card keeps its values) so that LACT alone sets the card.");
     sent_us = g_get_monotonic_time();
     rc = q_la_set(Q, L.id, cfg, &timer, why, sizeof why);
+    back_us = g_get_monotonic_time();   /* (fourth Fable check L1) LACT's timer starts when its apply ends: at the latest now */
     free(cfg);
     if (rc == -1) {   /* LACT refused: nothing of SRS's waits in LACT, nothing more is sent (L2) */
         if (!Q->dead) say(Q, "Apply through LACT: %s. Nothing was changed.", why);
@@ -1344,7 +1401,7 @@ static void on_lact_apply(GtkButton *b, gpointer d)
         if (!Q->dead) say(Q, "Apply through LACT: %s. %s", why, rc == -3 ? "SRS asked LACT to put its old values back." :
                           "SRS sends nothing more: if LACT took the change, its own timer puts the old values back.");
         /* (no answer: LACT's timer may have started only when its apply ended, after SRS gave up - counted from now) */
-        if (!Q->dead) { q_wait_timer(Q, timer, rc == -2 ? g_get_monotonic_time() : sent_us); waited = 1; }
+        if (!Q->dead) { q_wait_timer(Q, timer, rc == -2 ? back_us : sent_us); waited = 1; }
     } else if (timer == 0) {   /* (L1) LACT 0.10.1 has no "kept at once": a 0 s timer puts the old values back at once */
         if (!Q->dead) say(Q, "LACT's confirmation timer is off (apply_settings_timer: 0), so LACT put the old values back at once: nothing was "
                              "kept. Set the timer (5 s or more) in LACT's settings.");
@@ -1375,11 +1432,11 @@ static void on_lact_apply(GtkButton *b, gpointer d)
         if (asked_keep) {
             if (rc == 0) confirmed = 1;
             else if (rc == 1) say(Q, "LACT did NOT keep them: its own timer had already put the old values back (LACT: %s).", why);
-            else { say(Q, "LACT did NOT confirm (%s): its timer puts the old values back.", why); q_wait_timer(Q, timer, sent_us); waited = 1; }
+            else { say(Q, "LACT did NOT confirm (%s): its timer puts the old values back.", why); q_wait_timer(Q, timer, back_us); waited = 1; }
         } else {
             say(Q, "%s SRS asked LACT to put the old values back.", r == GTK_RESPONSE_DELETE_EVENT ? "Not kept in time." : "Not kept.");
             if (rc == 1) say(Q, "LACT's own timer had already put them back (LACT: %s).", why);
-            else if (rc < 0) { say(Q, "LACT did not take the request (%s): its own timer puts them back.", why); q_wait_timer(Q, timer, sent_us); waited = 1; }
+            else if (rc < 0) { say(Q, "LACT did not take the request (%s): its own timer puts them back.", why); q_wait_timer(Q, timer, back_us); waited = 1; }
         }
     }
     if (Q->dead) { la_free(&L); return; }
@@ -1414,6 +1471,13 @@ static void on_lact_apply(GtkButton *b, gpointer d)
             say(Q, "The card now: voltage offset %s, core clock offset %s, memory clock %s, power limit %s.%s", fv(a, sizeof a, g->vo_mv, "mV", 1),
                 fv(c, sizeof c, g->sclk_off_mhz, "MHz", 1), fv(e, sizeof e, g->mclk_max_mhz, "MHz", 0), fv(f, sizeof f, g->cap_w, "W", 0),
                 diff ? (now_new ? " The card does NOT show the new values yet: check LACT." : " The card does NOT show LACT's old values: check LACT.") : "");
+            /* (fourth Fable check M1) LACT set the card's power limit to its own: LACT's old values have it too, so it stays */
+            if (pw_differs && g->cap_w != GTN_NONE && g->cap_w != pw_card) {
+                if (now_new) say(Q, "The card's power limit went from %d W to %d W: LACT's own setting.", pw_card, g->cap_w);
+                else say(Q, "The card's power limit is now %d W, not the %d W it had before: LACT's old values have the same power limit as its new ones, "
+                            "so putting them back does not bring %d W back. To set it back: tick the power row and Apply (at most the factory limit), "
+                            "or Go back to factory settings.", g->cap_w, pw_card, pw_card);
+            }
         }
     }
     la_free(&L);

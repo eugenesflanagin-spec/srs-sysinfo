@@ -149,7 +149,8 @@ numbers and limits are theirs; its \(lqTest anyway while LACT runs\(rq tick coun
 pages. \fBApply through LACT...\fR (while LACT 0.10 runs) hands the ticked rows to LACT's own service: LACT applies
 all four values again (the unticked ones as LACT has them), SRS refuses when the voltage offset, core clock offset
 or memory clock is outside its limits (LACT's own power limit, unticked, is kept as LACT has it; a ticked one goes
-at most to factory),
+at most to factory; when LACT's own value would raise the card above factory, the dialog says so and needs the
+tick \(lqI know LACT raises the power limit above factory\(rq),
 and LACT keeps them only after \fBKeep these settings\fR and LACT's \(lqok\(rq; tested only against a stand-in that
 follows LACT 0.10.1's source.
 .PP

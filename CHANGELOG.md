@@ -1691,7 +1691,32 @@ release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
     LACT's setting re-applied, not SRS raising it - and the power line says "374 W (unchanged: LACT's own setting,
     above the factory 304 W; SRS does not change it)"; a ticked power row is still at most the factory limit, also
     below LACT's own ("SRS only sets a power limit up to the factory 304 W; leave the power row unticked to keep
-    LACT's own 374 W"). Save for LACT (the file export) keeps its rule. Then it asks LACT's own daemon over its socket (LACT 0.10.x only: `system_info`,
+    LACT's own 374 W"). Save for LACT (the file export) keeps its rule. (Fourth Fable check M1, the coordinator's
+    default under the owner's rule "never more power without an explicit choice") When the power row is not ticked
+    and the card's power limit is not LACT's value just now (set with Try a setting, or after Go back to factory
+    settings), the click makes LACT set the CARD to its own value: the power line says so ("Power limit: LACT will
+    set the power limit to 374 W (the card has 290 W now; factory 304 W). This is LACT's own setting, not SRS's."),
+    and when that raises the card above factory (LACT's value above factory and above the card's), the dialog has a
+    warning and a tick of its own, "I know LACT raises the power limit above factory" - Apply through LACT stays
+    greyed until it is ticked, it is never ticked for you and counts for that one dialog only (it is read again
+    before anything is sent). LACT's revert puts its old values back, which have the same power limit, so after
+    *Put the old ones back* SRS says plainly where the card is left ("The card's power limit is now 374 W, not the
+    290 W it had before ..."); after Keep it says "The card's power limit went from 290 W to 374 W: LACT's own
+    setting." When the card already has LACT's value (the owner's PC today), nothing changes: no tick, "unchanged".
+    A LACT value lower than the card's is said on the line, with no tick. If the card's power limit changes while the
+    dialog is open, nothing is sent. Fourth Fable check L1: after a refused confirmation or revert, the wait for
+    LACT's own timer counts from when LACT answered the change (LACT starts its timer only after its apply), not from
+    before the send. L4: the second look at SRS's GPU service right before the change refuses when the card is not in
+    the fresh reading (asleep or removed) instead of letting it through. L6: tests/burner-quick-test.sh's check that
+    the one-click run got --override-lact is a real check now (the service's log shows its changes made while LACT
+    runs, override_lact); new tests against srs-burnerd's test build for Apply through LACT's refusals while another
+    user's tuning session is open, while an automatic return is pending (session records written as the service
+    writes them) and while a change of Try a setting is on its way (the service pauses after its checks), and for
+    Save into LACT... refusing a result that no longer fits its row (SRS's floor moved) with nothing sent to LACT;
+    the M1 cases (card 290 W / LACT 374 W / factory 304 W: the line, Apply greyed until the tick, the tick asked again
+    in the next dialog, the revert's sentence; card = LACT 374 W: no tick, "unchanged"; card 300 W / LACT 280 W: the
+    line, no tick). The guide's Working with LACT says "refuses" (not "waits") for the service-state reasons.
+    Then it asks LACT's own daemon over its socket (LACT 0.10.x only: `system_info`,
     `list_devices`, `list_profiles`, `get_gpu_config`, then `set_gpu_config` with the card's whole settings and only
     `voltage_offset`, `gpu_clock_offsets` "0", `max_memory_clock` and `power_cap` changed - the fan block and every
     other field byte for byte). LACT applies them and waits for a confirmation: SRS asks **Keep these settings?** with

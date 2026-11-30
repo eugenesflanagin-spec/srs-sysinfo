@@ -3398,7 +3398,17 @@ it applies its settings. So there are three ways to work with it:
   ..."): those are the values that can crash the PC. **LACT's own power limit is kept as LACT has it** when the
   power row is not ticked, even above factory - it is LACT's setting re-applied, not SRS raising it - and the power
   line says so ("Power limit: 374 W (unchanged: LACT's own setting, above the factory 304 W; SRS does not change
-  it)"). When you tick the power row, SRS sets it at most to the factory limit, also when that is below LACT's own
+  it)"). **When the card's power limit is not LACT's value just now** (you changed it with Try a setting, or went
+  back to factory settings), the click makes LACT set the card to its own value, and the power line says it plainly:
+  "Power limit: LACT will set the power limit to 374 W (the card has 290 W now; factory 304 W). This is LACT's own
+  setting, not SRS's." When that **raises the card above factory**, the dialog has one more tick, **"I know LACT
+  raises the power limit above factory"**: Apply through LACT stays greyed until you tick it, it is never ticked for
+  you, and it counts for that one dialog only. *Put the old ones back* cannot bring the card's earlier power limit
+  back in that case: LACT's old values have the same power limit as its new ones, so LACT's revert leaves the card
+  at LACT's value, and SRS says so afterwards ("The card's power limit is now 374 W, not the 290 W it had before
+  ..."). To keep the card's lower value, cancel and tick the power row (at most factory), or change the power limit
+  in LACT first. When LACT's value is lower than the card's, the line says so too, with no extra tick. If the card's
+  power limit changes while the dialog is open, nothing is sent. When you tick the power row, SRS sets it at most to the factory limit, also when that is below LACT's own
   value ("SRS only sets a power limit up to the factory 304 W; leave the power row unticked to keep LACT's own
   374 W"). Save for LACT (the file export) keeps its own rule: no power limit above factory in the file. The dialog also
   names the LACT profile they go into (the one LACT has in force, or its main settings) and shows the same warnings
@@ -3413,8 +3423,9 @@ it applies its settings. So there are three ways to work with it:
   settings file or restarts LACT. If LACT cannot be reached, does not let you in (LACT allows the users of its
   `admin_group`), switches profiles by itself, is not version 0.10, has its confirmation timer off
   (`apply_settings_timer: 0`), or has an unconfirmed change of another program waiting, SRS says so and changes
-  nothing; it also waits, as SRS's own changes do, while another user's tuning session is open, after a GPU reset
-  and while SRS's GPU service puts a session's start values back. **Apply through LACT was tested only against a
+  nothing; it also refuses, as SRS's own changes do, while another user's tuning session is open, after a GPU reset,
+  while SRS's GPU service puts a session's start values back, while a change of Try a setting is still on its way,
+  and when the card is no longer in SRS's reading (asleep or removed). **Apply through LACT was tested only against a
   stand-in that follows LACT 0.10.1's source** (it reads every request the way LACT's own types do), not yet
   against a real LACT: the first real use is yours, with LACT's own revert timer as the backup.
 - **Export to LACT...**: a new file of SRS's own with a LACT profile of the ticked rows, to add to LACT yourself (see

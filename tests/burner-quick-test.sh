@@ -10,7 +10,8 @@
 # (the same warnings and typed confirmations); a reason with its fix button next to a search that cannot start; and
 # "Apply through LACT" against a STAND-IN lactd on a scratch socket (tests/fake-lactd.py, made-up values): the change,
 # then confirm only after the click, revert when not kept, a refused change, LACT not reachable, another LACT version,
-# SRS's limits first. SRS_SHOT_DIR=docs/images also saves the guide's screenshot (made-up card only).
+# SRS's limits first, LACT's own power limit set on the card (its own tick above factory), SRS's GPU service's refusals
+# (a GPU reset, another user's session, a pending automatic return, Try a setting busy). SRS_SHOT_DIR=docs/images also saves the guide's screenshot (made-up card only).
 #
 #   tests/burner-quick-test.sh SYSREPORT-SEARCH SRS-GUI SRS-BURNERD-TEST-BUILD FAKE-SYSFS.SO
 #
@@ -247,7 +248,9 @@ one_click() {
     : >"$LOG"; : >"$TMP/step.log"; printf -- '-80 exit 11\n' >| "$TMP/plan"
     od -40 100
     export SRS_TEST_QUICK_FINAL_S=2
-    if [ "${2:-}" = lact ]; then printf '%s\n' "tick saved" "tick lact" "set step 1" "click find-vo" wait-dialog dialog "dialog-press ok" wait-run dump wait-end dump quit >"$TMP/script-$1"
+    # (lact: then SRS's floor moves to -45 mV - floor_watch - and Save into LACT... must refuse the -50 mV: fourth Fable check L6 / L8)
+    if [ "${2:-}" = lact ]; then printf '%s\n' "tick saved" "tick lact" "set step 1" "click find-vo" wait-dialog dialog "dialog-press ok" wait-run dump wait-end dump \
+        sleep sleep sleep sleep refresh "click lactsave" sleep sleep dump quit >"$TMP/script-$1"
     else printf '%s\n' "tick saved" "set step 1" "click find-vo" wait-dialog dialog "dialog-press ok" wait-run dump wait-end dump "click use" sleep dump quit >"$TMP/script-$1"; fi
     gui "$1"
     unset SRS_TEST_QUICK_FINAL_S
@@ -329,9 +332,30 @@ grep -q "history rows: 1$" "$TMP/gui-shist.log" && grep -q "history first: sugge
 echo "== the one-click path with LACT running and the administrator allowing Test anyway"
 lact_on; limits 'allow_lact_override = 1
 '
+lactd   # (the stand-in LACT: Save into LACT... below must not ask it anything)
+n0=$(wc -l <"$TMP/daemon.log")
+# (once the search has said its result: SRS's floor moves to -45 mV, so its -50 mV no longer fits the voltage row)
+( for i in $(seq 1 1200); do grep -q "Find a safe undervolt suggests -50 mV" "$TMP/gui-onelact.log" 2>/dev/null && break; sleep 0.1; done
+  limits 'allow_lact_override = 1
+voltage_floor_mv = -45
+' ) & FWPID=$!
 one_click onelact lact
+kill "$FWPID" 2>/dev/null; wait "$FWPID" 2>/dev/null
+limits 'allow_lact_override = 1
+'
 has "$TMP/o1" "lact tick: shown, not ticked" "onelact: \"Test anyway while LACT runs\" counts for this one run: unticked once it started (third Fable check M3)"
-ok "onelact: the run got --override-lact from the search page's own Start (the runner refuses to start while LACT runs without it, and this one ran to its end)"
+# (fourth Fable check L6: a real check) the service changed the card for this run as "test anyway" (override_lact) - the
+# runner sends that only with --override-lact, and the run without the LACT tick above never does
+tail -n +"$((n0 + 1))" "$TMP/daemon.log" | grep -q "while LACT runs (override_lact)" && ! head -n "$n0" "$TMP/daemon.log" | grep -q "(override_lact)" \
+    && ok "onelact: the run got --override-lact from the search page's own Start: the service's log shows its changes made while LACT runs (override_lact), none before" \
+    || { bad "onelact: no change made with override_lact in the service's log"; tail -n +"$((n0 + 1))" "$TMP/daemon.log" | tail -8; }
+blk "$TMP/gui-onelact.log" dump 3 >"$TMP/o3"
+has "$TMP/gui-onelact.log" "output: -50 mV is outside what the plan allows for this row now." "Save into LACT... with a value that no longer fits its row (SRS's floor moved to -45 mV): refused (third Fable check L8; its test: fourth Fable check L6)"
+has "$TMP/gui-onelact.log" "output: Save into LACT: nothing was sent (the value could not be put into the plan)." "  ... said plainly"
+hasnt "$TMP/gui-onelact.log" "dialog: Apply through LACT" "  ... no Apply through LACT dialog"
+hasnt "$TMP/gui-onelact.log" "Apply through LACT:" "  ... and Apply through LACT did not start"
+[ "$(nreq)" = 0 ] && ok "  ... LACT was not asked anything" || bad "  ... requests to LACT: $(cat "$TMP/lactd.log")"
+lactd_stop
 printf '%s\n' "tick saved" "tick lact" "click find-vo" wait-dialog "dialog-press cancel" wait-no-dialog sleep dump quit >"$TMP/script-lactcancel"
 gui lactcancel
 has "$TMP/gui-lactcancel.log" "lact tick: shown, not ticked" "  ... and after a cancelled Start too: never remembered"
@@ -485,21 +509,79 @@ lact_clean m2vo
 has "$TMP/gui-m2vo.log" "LACT would apply its own voltage offset again (-150 mV, a row you did not tick), and SRS does not hand that to LACT" "LACT's own -150 mV (unticked) past SRS's floor: refused, naming the value"
 grep -q '"set_gpu_config"' "$TMP/lactd.log" && bad "  ... SRS sent the change anyway" || ok "  ... nothing was sent"
 echo "== Apply through LACT keeps LACT's own power limit above factory when the power row is not ticked (owner: \"Keep LACT's own power\")"
+cap() { cat "$H0/power1_cap"; }
+# (fourth Fable check M1) the card at 290 W, LACT's own 374 W (factory 304 W), the power row not ticked: LACT sets the CARD to
+# 374 W - said on the power line, and its own tick before Apply is possible
 lactd --power 374 --timer 30
 sed -i 's/power_cap: 290.0/power_cap: 374.0/' "$R/etc/lact/config.yaml"
-printf '%s\n' "tick vo" "set vo -60" "click lact" wait-dialog dialog "dialog-press ok" wait-dialog "dialog-press ok" wait-no-dialog sleep dump quit >"$TMP/script-m2pw"
+printf '%s\n' "tick vo" "set vo -60" "click lact" wait-dialog dialog "dialog-press ok" "dialog-tick 0" dialog "dialog-press ok" wait-dialog "dialog-press ok" wait-no-dialog sleep dump quit >"$TMP/script-m2pw"
 gui m2pw
 lact_clean m2pw
 L=$TMP/gui-m2pw.log
-has "$L" "Power limit: 374 W (unchanged: LACT's own setting, above the factory 304 W; SRS does not change it)" "LACT's own 374 W (factory 304 W), power row not ticked: accepted, said plainly on the power line"
-has "$L" "LACT's own voltage offset, core clock offset and memory clock must be inside SRS's limits too" "  ... and the dialog says the other three are still checked"
+blk "$L" dialog 1 >"$TMP/d1"
+has "$TMP/d1" "Power limit: LACT will set the power limit to 374 W (the card has 290 W now; factory 304 W). This is LACT's own setting, not SRS's." "card 290 W, LACT's own 374 W (factory 304 W), power row not ticked: the power line says that LACT sets the card to 374 W"
+has "$TMP/d1" "LACT raises the card's power limit above factory" "  ... a warning of its own"
+has "$TMP/d1" "tick: I know LACT raises the power limit above factory [ ]" "  ... and its tick, not ticked"
+has "$TMP/d1" "button: _Apply through LACT (greyed)" "  ... Apply through LACT is greyed until it is ticked"
+has "$L" "dialog-press: ok is greyed" "  ... (pressing it does nothing)"
+has "$TMP/d1" "LACT's own voltage offset, core clock offset and memory clock must be inside SRS's limits too" "  ... and the dialog says the other three are still checked"
+blk "$L" dialog 2 >"$TMP/d2"
+has "$TMP/d2" "tick: I know LACT raises the power limit above factory [x]" "  ... ticked"
+hasnt "$TMP/d2" "button: _Apply through LACT (greyed)" "  ... then Apply through LACT can be pressed"
 hasnt "$L" "LACT would apply its own power limit again" "  ... not refused"
 has "$L" "output: Kept: LACT keeps the new values" "  ... the voltage change is kept"
+has "$L" "output: The card's power limit went from 290 W to 374 W: LACT's own setting." "  ... and the output says the card's power limit went from 290 W to 374 W"
+[ "$(cap)" = 374000000 ] && ok "  ... (the card is at 374 W: the stand-in applied LACT's whole block)" || bad "  ... the card's power limit: $(cap)"
 python3 -I - "$TMP/lactd.log" <<'PY' && ok "  ... set_gpu_config carried the new voltage and LACT's own 374 W unchanged" || bad "  ... the request: $(grep set_gpu_config "$TMP/lactd.log")"
 import json, sys
 new = [json.loads(l)["request"]["args"]["config"] for l in open(sys.argv[1]) if '"set_gpu_config"' in l][0]
 assert new["voltage_offset"] == -60 and new["power_cap"] == 374.0, new
 PY
+# the tick counts for one dialog only: LACT refuses the change (the card stays 290 W), and the next dialog asks again
+od -40 100; printf '290000000\n' >"$H0/power1_cap"
+lactd --power 374 --refuse-set
+printf '%s\n' "tick vo" "set vo -60" "click lact" wait-dialog "dialog-tick 0" "dialog-press ok" wait-no-dialog sleep "click lact" wait-dialog dialog "dialog-press ok" "dialog-press cancel" wait-no-dialog sleep dump quit >"$TMP/script-m2once"
+gui m2once
+L=$TMP/gui-m2once.log
+has "$L" "LACT refused: Could not apply settings: made-up refusal" "the tick for one use: the first Apply through LACT (ticked) is refused by LACT"
+blk "$L" dialog 1 >"$TMP/d1"
+has "$TMP/d1" "tick: I know LACT raises the power limit above factory [ ]" "  ... the next dialog asks again: not ticked"
+has "$TMP/d1" "button: _Apply through LACT (greyed)" "  ... Apply through LACT greyed again"
+has "$L" "output: Apply through LACT: cancelled. Nothing was changed." "  ... (cancelled)"
+[ "$(cap)" = 290000000 ] && ok "  ... the card stays at 290 W" || bad "  ... the card's power limit: $(cap)"
+# Put the old ones back: LACT's revert puts LACT's old values back, which have 374 W too - said plainly
+lactd --power 374 --timer 30
+printf '%s\n' "tick vo" "set vo -60" "click lact" wait-dialog "dialog-tick 0" "dialog-press ok" wait-dialog "dialog-press cancel" wait-no-dialog sleep dump quit >"$TMP/script-m2rev"
+gui m2rev
+lact_clean m2rev
+L=$TMP/gui-m2rev.log
+has "$L" "output: Not kept: LACT put the old values back." "Put the old ones back: LACT puts its old values back"
+has "$L" "output: The card's power limit is now 374 W, not the 290 W it had before: LACT's old values have the same power limit as its new ones, so putting them back does not bring 290 W back." "  ... and the output says plainly that the card is left at 374 W, not its earlier 290 W"
+[ "$(cap)" = 374000000 ] && ok "  ... (the card is at 374 W)" || bad "  ... the card's power limit: $(cap)"
+# the card already at LACT's 374 W (the owner's PC): nothing changes - no tick, "unchanged"
+od -40 100; printf '374000000\n' >"$H0/power1_cap"
+lactd --power 374 --timer 30
+printf '%s\n' "tick vo" "set vo -60" "click lact" wait-dialog dialog "dialog-press ok" wait-dialog "dialog-press ok" wait-no-dialog sleep dump quit >"$TMP/script-m2same"
+gui m2same
+lact_clean m2same
+L=$TMP/gui-m2same.log
+has "$L" "Power limit: 374 W (unchanged: LACT's own setting, above the factory 304 W; SRS does not change it)" "card 374 W = LACT's own 374 W (factory 304 W): the power line says unchanged"
+hasnt "$L" "I know LACT raises the power limit above factory" "  ... no extra tick"
+hasnt "$L" "dialog-press: ok is greyed" "  ... Apply through LACT can be pressed at once"
+has "$L" "output: Kept: LACT keeps the new values" "  ... the voltage change is kept"
+hasnt "$L" "The card's power limit went from" "  ... the card's power limit did not change"
+# LACT's own value LOWER than the card's (card 300 W, LACT 280 W): said on the power line, no tick
+od -40 100; printf '300000000\n' >"$H0/power1_cap"
+sed -i 's/power_cap: 374.0/power_cap: 280.0/' "$R/etc/lact/config.yaml"
+lactd --power 280 --timer 30
+printf '%s\n' "tick vo" "set vo -60" "click lact" wait-dialog dialog "dialog-press cancel" wait-no-dialog sleep dump quit >"$TMP/script-m2low"
+gui m2low
+L=$TMP/gui-m2low.log
+has "$L" "Power limit: LACT will set the power limit to 280 W (the card has 300 W now; factory 304 W). This is LACT's own setting, not SRS's." "card 300 W, LACT's own 280 W (lowering): the power line says that LACT sets the card to 280 W"
+hasnt "$L" "I know LACT raises the power limit above factory" "  ... no extra tick"
+hasnt "$L" "button: _Apply through LACT (greyed)" "  ... Apply through LACT is not greyed"
+grep -q '"set_gpu_config"' "$TMP/lactd.log" && bad "  ... (cancelled, yet sent)" || ok "  ... (cancelled: nothing sent)"
+sed -i 's/power_cap: 280.0/power_cap: 374.0/' "$R/etc/lact/config.yaml"
 od -40 100; printf '290000000\n' >"$H0/power1_cap"   # (the made-up card as before: the stand-in wrote what LACT kept)
 lactd --power 374
 printf '%s\n' "tick vo" "set vo -60" "tick power" "set power 350" "click lact" sleep dump quit >"$TMP/script-m2p350"
@@ -595,6 +677,58 @@ kill "$RPID" 2>/dev/null; wait "$RPID" 2>/dev/null
 has "$TMP/gui-reset.log" "Apply through LACT: nothing can be changed now: the GPU was just reset" "a GPU reset a moment ago: Apply through LACT waits too, with the service's own words"
 [ "$(nreq)" = 0 ] && ok "  ... LACT was not asked" || bad "  ... requests: $(cat "$TMP/lactd.log")"
 sleep 1.5
+
+echo "== Apply through LACT refuses as SRS's GPU service does: another user's session, a pending automatic return, Try a setting busy (fourth Fable check L6)"
+# srs-burnerd's test build started again (as at the top, ENV=VALUE ... added), on a tuning session record written here as
+# the service writes it (tests/burnerd-session-test.sh): the made-up boot, card and ids, the last heartbeat now
+dstop() { kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; DPID=; }   # (it keeps an open session's record on disk)
+dstart() {
+    dstop
+    rm -f "$SOCK"
+    env SRS_BURNERD_TEST_HEARTBEAT_MS=8000 SRS_BURNERD_TEST_QUIET_MS=1000 "$@" LD_PRELOAD="$SHIM" FAKE_SYSFS_LOG="$LOG" "$BIN" >"$TMP/daemon2.log" 2>&1 & DPID=$!
+    for i in $(seq 1 100); do [ -S "$SOCK" ] && grep -q ready "$TMP/daemon2.log" && break; sleep 0.05; done
+    [ -S "$SOCK" ] && grep -q ready "$TMP/daemon2.log" || { bad "the service did not start again"; cat "$TMP/daemon2.log"; exit 1; }
+    sleep 1.1
+}
+srec() {   # srec UID [LINES]: the record of a session on the made-up card (its start value: the card's 290 W)
+    printf 'boot = 22222222-3333-4444-5555-666666666666\ntoken = 0123456789abcdef0123456789abcdef\nuid = %s\npci = %s\nids = 1002:7550:1234:5678\npower_limit_w = 290\nheartbeat_boottime_ms = %s\n%s' \
+        "$1" "$PCI" "$(awk '{printf "%d", $1 * 1000}' /proc/uptime)" "${2:-}" >|"$STATE/session"
+    chmod 600 "$STATE/session"
+}
+od -40 100; printf '290000000\n' >"$H0/power1_cap"
+lactd
+dstop; srec "$((ME + 1))"
+dstart SRS_BURNERD_TEST_HEARTBEAT_MS=60000
+printf '%s\n' "tick vo" "set vo -60" "click lact" sleep dump quit >"$TMP/script-other"
+gui other
+has "$TMP/gui-other.log" "Apply through LACT: nothing can be changed now: another user's tuning session is open on this card (an SRS window or a search of user id $((ME + 1)))" "another user's tuning session on the card: refused, with the service's own words"
+[ "$(nreq)" = 0 ] && ok "  ... LACT was not asked" || bad "  ... requests: $(cat "$TMP/lactd.log")"
+lactd
+dstop; : >"$LOG"
+srec "$((ME + 1))" "given_up = 1
+due_since_boottime_ms = $(awk '{printf "%d", $1 * 1000}' /proc/uptime)
+"
+dstart SRS_BURNERD_TEST_QUIET_MS=60000
+printf '%s\n' "tick vo" "set vo -60" "click lact" sleep dump quit >"$TMP/script-returning"
+gui returning
+has "$TMP/gui-returning.log" "Apply through LACT: nothing can be changed now: SRS's GPU service is putting the start values of a tuning session whose window stopped answering back on this card" "an automatic return pending on the card: refused, with the service's own words"
+[ "$(nreq)" = 0 ] && ok "  ... LACT was not asked" || bad "  ... requests: $(cat "$TMP/lactd.log")"
+[ ! -s "$LOG" ] && ok "  ... and the return wrote nothing meanwhile (it waits)" || bad "  ... the service wrote: $(cut -f2 "$LOG" | paste -sd' ')"
+dstop; rm -f "$STATE/session"
+# Try a setting's change still on its way (the service pauses after its checks): Apply through LACT waits for it
+limits 'allow_lact_override = 1
+'
+lactd
+dstart SRS_BURNERD_TEST_GATE_PAUSE_MS=4000
+printf '%s\n' "tick vo" "set vo -60" "click apply" wait-dialog "dialog-tick 0" "dialog-press ok" wait-no-dialog "click lact" sleep dump quit >"$TMP/script-trybusy"
+gui trybusy
+has "$TMP/gui-trybusy.log" "> click lact" "(Try a setting's Apply, \"Test anyway\" ticked, sent; then Apply through LACT clicked at once)"
+has "$TMP/gui-trybusy.log" "Apply through LACT: a change on Try a setting is still running: wait until it is done. Nothing was changed." "a change of Try a setting still on its way: refused, plainly"
+[ "$(nreq)" = 0 ] && ok "  ... LACT was not asked" || bad "  ... requests: $(cat "$TMP/lactd.log")"
+dstop; rm -f "$STATE/session"
+limits ''
+od -40 100; printf '290000000\n' >"$H0/power1_cap"
+dstart
 
 lactd_stop
 printf '%s\n' "tick vo" "set vo -70" "click lact" sleep dump quit >"$TMP/script-gone"
