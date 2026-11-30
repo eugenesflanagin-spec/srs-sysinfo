@@ -59,6 +59,9 @@ jobs:
       - name: Licence strings (make check-licence)
         run: make check-licence
 
+      - name: Explanation list of Problems and errors (make check-explain)
+        run: make check-explain
+
       - name: Make the source tarball (git archive)
         env:
           VER: ${{ steps.ver.outputs.version }}

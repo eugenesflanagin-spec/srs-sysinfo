@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# data/explain/system.txt - SRS's explanations of memory, firmware (ACPI), graphics and service log lines ("Problems
+# and errors", SRS 3.1). Format: explain.h. Each entry's message text was checked against the source named in its
+# sources (Linux tag v6.12, systemd tag v257).
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+
+id: oom-killed-process
+match: ^(Memory cgroup out of memory|Out of memory)( \([a-z_]+\))?: Killed process [0-9]+ \(([^)]*)\)
+parts: prog=3
+source: kernel
+level: worth-a-look
+sample: Out of memory: Killed process 4242 (firefox) total-vm:9876543kB, anon-rss:4567890kB, file-rss:0kB, shmem-rss:1024kB, UID:1000 pgtables:12345kB oom_score_adj:100
+sample: Memory cgroup out of memory: Killed process 777 (cc1plus) total-vm:2048000kB, anon-rss:1900000kB, file-rss:0kB, shmem-rss:0kB, UID:1000 pgtables:4000kB oom_score_adj:0
+checked: no
+plain: The PC ran out of memory, so Linux closed the program "{prog}" to free some.
+matters: Worth a look: that program was ended without warning and unsaved work in it is lost. Once, under a very heavy
+  job, it is expected; often, it means the PC needs more memory or swap, or a program uses far too much.
+detail: When the memory (RAM and swap) is full and nothing more can be freed, the kernel's "OOM killer" picks one
+  program and ends it, so the rest of the system keeps running. It picks the program that frees the most memory,
+  adjusted by its oom_score_adj. "Memory cgroup out of memory" means a limit set for a group of programs (a container
+  or a systemd service) was reached, not the whole PC's memory. anon-rss is the memory the program itself was using.
+do: Reopen the program; save often in it until you know the cause.
+do: Look at memory use on the Memory page or in The Big Top while you do what caused it.
+do: Add swap (a swap file or zram) if the PC has none or very little.
+do: Close memory-hungry programs (many browser tabs, big builds with many jobs) or add RAM.
+word: OOM = out of memory.
+word: OOM killer = the kernel's last resort when memory is full: it ends one program.
+word: swap = disk space (or compressed RAM, zram) used as extra memory.
+word: cgroup = a group of programs with its own limits (used by containers and systemd services).
+sources: https://github.com/torvalds/linux/blob/v6.12/mm/oom_kill.c - prints "%s: Killed process %d (%s) total-vm:..." with "Out of memory" or "Memory cgroup out of memory"
+sources: https://docs.kernel.org/admin-guide/mm/concepts.html - Memory management concepts: the OOM killer
+
+id: acpi-bios-error-symbol
+match: ^ACPI BIOS Error \(bug\): Could not resolve symbol \[([^]]*)\], AE_NOT_FOUND
+parts: symbol=1
+source: kernel
+level: harmless
+sample: ACPI BIOS Error (bug): Could not resolve symbol [\_SB.PCI0.GPP2.SWUS], AE_NOT_FOUND (20240827/dswload2-162)
+checked: no
+plain: The PC's firmware (BIOS / UEFI) refers to a part that does not exist ({symbol}); Linux skips it.
+matters: Almost always harmless: a mistake in the board maker's firmware tables, printed on many PCs at every start.
+  It only matters if a device of the board (a port, a sensor, a fan control, sleep) does not work; then a BIOS update
+  is the place to look.
+detail: The firmware describes the board to the operating system in ACPI tables. "Could not resolve symbol" means a
+  table names an object ({symbol}) that no table defines (AE_NOT_FOUND). The kernel labels it "BIOS Error (bug)"
+  because the mistake is in the firmware, not in Linux. The numbers at the end are the ACPI code's version and the
+  place in it that noticed.
+do: Nothing, if everything on the board works.
+do: If something does not work (sleep, a port, a sensor), update the BIOS from the board maker's site; newer
+  firmware often fixes these tables.
+word: ACPI = the standard way the firmware describes the board and its power controls to the operating system.
+word: firmware = the BIOS / UEFI built into the motherboard.
+word: AE_NOT_FOUND = the ACPI code's name for "no such object".
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/acpi/acpica/uterror.c - prints "Could not resolve symbol [%s], %s" after the "ACPI BIOS Error (bug): " prefix
+sources: https://github.com/torvalds/linux/blob/v6.12/include/acpi/platform/aclinux.h - the "ACPI BIOS Error (bug): " prefix (KERN_ERR)
+
+id: amdgpu-ring-timeout
+match: ^(amdgpu ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): )?(\[drm:[a-z_]+ \[amdgpu\]\] \*ERROR\* )?ring ([a-z0-9_.]+) timeout, signaled seq=[0-9]+, emitted seq=[0-9]+
+parts: pci=2, ring=4
+source: kernel
+level: fix-soon
+sample: amdgpu 0000:03:00.0: ring gfx_0.0.0 timeout, signaled seq=123456, emitted seq=123458
+sample: [drm:amdgpu_job_timedout [amdgpu]] *ERROR* ring sdma0 timeout, signaled seq=88, emitted seq=90
+checked: no
+plain: The AMD graphics card stopped answering on one of its work queues ({ring}); the driver tries to reset it.
+matters: Fix soon if it repeats: the screen may freeze for a moment, programs that use the GPU (often the game or
+  the desktop) can crash, and a reset can fail and need a restart. A GPU that is overclocked or undervolted too far is a
+  common cause; so are driver bugs and some programs.
+detail: The driver sends work to the GPU through "rings" (queues): gfx for graphics, comp for compute, sdma for
+  copies, vcn for video. Each job has a time limit (the lockup_timeout setting). "emitted" is the last job sent,
+  "signaled" the last one finished; when they stay apart past the limit, the driver reports a timeout and starts its
+  recovery (a reset of the GPU). The lines after it say whether the reset worked.
+do: If you changed GPU clocks, voltage or power (SRS Burner, LACT, CoreCtrl), go back to the factory settings and
+  see if it stops.
+do: Note which program was running; the lines that follow often name the process.
+do: Update the kernel and Mesa (the graphics drivers) when your distribution offers it.
+do: Check the GPU's temperature and the power cables of the card.
+device: pci {pci} gpu-info
+word: ring = one of the GPU's work queues.
+word: timeout = the job did not finish within the time limit.
+word: GPU reset = the driver restarts the graphics card to recover.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/amd/amdgpu/amdgpu_job.c - prints "ring %s timeout, signaled seq=%u, emitted seq=%u"
+sources: https://docs.kernel.org/gpu/amdgpu/module-parameters.html - amdgpu's lockup_timeout and gpu_recovery settings
+
+id: systemd-unit-failed
+match: ^([^ ]+\.(service|socket|mount|timer|swap|path|target|scope)): Failed with result '([a-z-]+)'\.$
+parts: unit=1, result=3
+source: journal
+level: worth-a-look
+sample: example-backup.service: Failed with result 'exit-code'.
+sample: home-media.mount: Failed with result 'timeout'.
+checked: no
+plain: The system service "{unit}" stopped with a problem ({result}).
+matters: Worth a look if you use what this service does; many PCs have a failed service that nobody needs. If it is
+  part of the desktop, the network or a drive, fix it soon.
+detail: systemd starts and watches the services of the system. When one ends badly it prints this line with the
+  reason: 'exit-code' (the program ended with an error), 'signal' (it crashed or was killed), 'timeout' (it took too
+  long), 'core-dump' (it crashed and left a crash file), 'resources' (it could not be started), and a few more. The
+  lines just before it in the journal usually say what went wrong.
+do: See the service's own messages: journalctl -b -u {unit} (read only).
+do: See its state: systemctl status {unit} (read only).
+do: If you do not need it, it can be switched off - but find out what it does first.
+word: service = a program that systemd runs in the background (also mounts, timers, sockets).
+word: systemd = the program that starts and manages the system's services.
+sources: https://github.com/systemd/systemd/blob/v257/src/core/unit.c - prints "Failed with result '%s'." after the unit's name
+sources: https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html - systemd.service(5): the results such as exit-code, signal, timeout and core-dump
+sources: https://man7.org/linux/man-pages/man1/journalctl.1.html - journalctl(1)

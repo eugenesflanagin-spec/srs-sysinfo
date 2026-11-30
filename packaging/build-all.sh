@@ -38,6 +38,8 @@ if [ -z "$TARBALL" ]; then
 fi
 echo "===== licence strings (make check-licence, working tree)"
 make -C "$ROOT" --no-print-directory check-licence
+echo "===== explanation list (make check-explain, working tree)"
+make -C "$ROOT" --no-print-directory check-explain
 
 DISTROS=("$@"); [ ${#DISTROS[@]} -eq 0 ] && DISTROS=("${ALL_DISTROS[@]}")
 for d in "${DISTROS[@]}"; do known_distro "$d"; done

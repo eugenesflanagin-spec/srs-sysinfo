@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# data/explain/usb.txt - SRS's explanations of USB log lines ("Problems and errors", SRS 3.1). Format: explain.h.
+# Each entry's message text was checked against the Linux source named in its sources (tag v6.12).
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+
+id: usb-descriptor-read-eproto
+match: ^usb ([0-9]+-[0-9.]+): device descriptor read/(64|8|all), error -71$
+parts: port=1
+source: kernel
+level: worth-a-look
+sample: usb 1-2: device descriptor read/64, error -71
+sample: usb 3-1.4: device descriptor read/8, error -71
+checked: no
+plain: A USB device did not answer properly when the PC tried to start it (USB port {port}).
+matters: Harmless if all your USB devices work: the PC usually tries again and the second try works. If a device
+  does not show up or keeps dropping out, this line is the reason.
+detail: When a USB device is plugged in (or the PC starts), Linux first asks it for its "device descriptor", a short
+  record that says what the device is. "read/64" or "read/8" is how many bytes were asked for. Error -71 is EPROTO,
+  a "protocol error": the reply was garbled or did not come in time. The USB controller usually cannot tell which of
+  these it was. The kernel's USB documentation says errors like this normally point to hardware: the device itself
+  (or its firmware), the cable, the port, or not enough power. "{port}" is the bus and port number: bus 1, port 2 is
+  written 1-2; a dot means a port on a hub (3-1.4 = bus 3, port 1, then port 4 of the hub there).
+do: If every device works, you can leave it. It often appears once at start-up while devices wake up.
+do: Plug the device into another USB port, ideally one on the back of the PC (those are on the board itself).
+do: Try another cable; short, good cables matter most for fast devices and for USB 3.
+do: If the device is behind a hub or a front-panel port, try it without the hub. For devices that draw a lot of power
+  (drives, some headsets), use a hub with its own power supply.
+do: If the same port gives this with every device, the port or its controller may be faulty; use another port.
+device: usb-port {port}
+word: device descriptor = the short ID record a USB device sends first: its maker, its product number and its type.
+word: EPROTO (-71) = "protocol error": the USB reply was garbled, incomplete or late.
+word: bus and port = where the device is plugged in; "1-2" is bus 1, port 2.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/hub.c - the kernel's USB hub code that prints "device descriptor read/64, error %d"
+sources: https://docs.kernel.org/driver-api/usb/error-codes.html - USB error codes: -EPROTO, and why such errors normally mean hardware, cables or firmware
+sources: https://man7.org/linux/man-pages/man3/errno.3.html - errno(3): EPROTO is error number 71 on Linux
+
+id: usb-not-accepting-address
+match: ^usb ([0-9]+-[0-9.]+): device not accepting address [0-9]+, error -(71|110)$
+parts: port=1, errno=2
+source: kernel
+level: worth-a-look
+sample: usb 1-2: device not accepting address 5, error -71
+sample: usb 2-3: device not accepting address 12, error -110
+checked: no
+plain: A USB device did not take the address the PC gave it, so it could not be started (USB port {port}).
+matters: Worth a look if a device is missing or does not work; if every device works, it was a passing hiccup at
+  start-up or when a device was plugged in.
+detail: Every USB device gets a number (an "address") from the PC before it can be used. This line means the device
+  did not confirm its new address. Error -{errno}: -71 is EPROTO (the reply was garbled or missing) and -110 is
+  ETIMEDOUT (no answer in time). Both usually point to the device, the cable, the port or power, the same causes as a
+  failed "device descriptor read".
+do: Unplug the device, wait a few seconds and plug it in again.
+do: Use another USB port, ideally one on the back of the PC, and another cable.
+do: Take the device off any hub or front-panel port; use a powered hub for devices that need more power.
+do: If it happens with every device on one port, avoid that port: it may be faulty.
+device: usb-port {port}
+word: address = the number the PC gives each USB device when it starts it.
+word: EPROTO (-71) = a garbled or missing USB reply.
+word: ETIMEDOUT (-110) = no answer before the time limit.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/hub.c - prints "device not accepting address %d, error %d"
+sources: https://docs.kernel.org/driver-api/usb/error-codes.html - USB error codes: -EPROTO and -ETIMEDOUT
+sources: https://man7.org/linux/man-pages/man3/errno.3.html - errno(3): the error numbers
+
+id: usb-port-over-current
+match: ^usb usb([0-9]+)-port([0-9]+): over-current condition$
+parts: bus=1, port=2
+source: kernel
+level: fix-soon
+sample: usb usb1-port2: over-current condition
+checked: no
+plain: A USB port was switched off because something on it drew more current than the port allows (bus {bus}, port {port}).
+matters: Fix soon: the port protects itself (and the PC) by cutting the power. A device on that port, its cable, or a
+  short circuit in the port itself (bent pins, debris, a damaged front-panel cable) draws too much.
+detail: Each USB port can give a limited current. When the port's protection sees more, the hub reports an
+  "over-current condition" and the kernel turns the port off. "usb1-port2" is bus 1, port 2 of its hub. The line can
+  repeat when the port is turned on again and the cause is still there.
+do: Unplug what is on that port and look at the port for bent pins or dirt (with the PC switched off).
+do: Try the device on another port. If the message follows the device, the device or its cable is at fault.
+do: If the port is on the front of the case and nothing is plugged in, the front-panel cable inside the PC may be
+  damaged or badly seated; check it with the PC unplugged, or leave that port unused.
+do: Use a powered hub for devices that need more current than a PC port gives.
+device: usb-port {bus}-{port}
+word: over-current = more current than the port is made for; the port switches off to protect itself.
+word: hub = the part that has the ports; the PC's own USB ports are on "root hubs".
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/hub.c - prints "over-current condition" for a port
+
+id: usb-disconnect
+match: ^usb ([0-9]+-[0-9.]+): USB disconnect, device number [0-9]+$
+parts: port=1
+source: kernel
+level: harmless
+sample: usb 1-4: USB disconnect, device number 7
+checked: no
+plain: A USB device was unplugged, or went away (USB port {port}).
+matters: Harmless when you unplugged it. If you did not, and it happens often, the device or cable is losing contact
+  or power - see the lines around it.
+detail: The kernel notes every USB device that goes away; "device number" is the address it had. It is an
+  information line, not an error. A device that resets itself (some phones, controllers and drives do) also shows it.
+do: Nothing, if you unplugged the device.
+do: If it disconnects by itself, try another port and another cable, and check the device's own power (battery,
+  power supply).
+device: usb-port {port}
+word: device number = the address the PC gave the device while it was connected.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/usb/core/hub.c - prints "USB disconnect, device number %d"
