@@ -97,13 +97,13 @@ warnings**. A dash is allowed in the last part of a Flatpak id, and only there.
 - **`flathub.json`** in this folder: `only-arches: x86_64` (SRS's GUI is built for x86-64 only).
 
 **Set at the 3.0 release.** There was no 2.7.1 release: the sandbox notice and this packaging
-came into the 3.0 line instead (merged 2026-11-25). Two things are placeholders until 3.0.0 is
-tagged:
+came into the 3.0 line instead (merged 2026-11-25). One thing is a placeholder until the `v3.0.0`
+tag exists, and one was set with the 3.0.0 version:
 
 | Where | What to change at the release |
 |---|---|
 | `io.github.eugenesflanagin_spec.srs_sysinfo.yml`, `sources:` | `url:` already names the `v3.0.0` tag; `sha256:` is 64 zeros until that tarball exists: put in its sum (`curl -sL <url> \| sha256sum`). Until then a direct `flatpak-builder` call fails on the sum; the release bundle is not affected (`build-flatpak.sh` swaps in the tag's own source and its sum) |
-| `snap/snapcraft.yaml`, `grade:` | `devel` on the 3.0 development line (the store then takes it for the edge and beta channels only); `stable` at the 3.0.0 release. The version comes from `srs.h` by itself (2.99.x now, 3.0.0 then). The `license:` line already says `GPL-3.0-or-later`, like `LICENSE` and the metainfo |
+| `snap/snapcraft.yaml`, `grade:` | `stable` since 3.0.0 (set with the version; the 3.0 development builds before it had `devel`, which the store takes for the edge and beta channels only). The version comes from `srs.h` by itself. The `license:` line already says `GPL-3.0-or-later`, like `LICENSE` and the metainfo |
 
 ## 4. Permissions (finish-args) and why
 
@@ -132,8 +132,9 @@ as a sandbox escape), `--filesystem=host`, the system bus, and `--own-name=org.k
 
 Measured on 2026-11-24 by saving every item (`-save=[all]`) once outside and once inside the
 sandbox on the same PC: 560 items; 58 came out more than 40 % shorter inside. That was the 2.7
-code; the 3.0 development build has **not** been built or run as a Flatpak yet (the SRS Burner
-row below comes from the code and a made-up sandbox in the tests).
+code; 3.0 was built once as a Flatpak on that PC and only its `--version` was started in the
+sandbox, it was not used (the SRS Burner row below comes from the code and a made-up sandbox in the
+tests).
 
 | Limited | Why |
 |---|---|

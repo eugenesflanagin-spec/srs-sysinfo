@@ -10716,7 +10716,8 @@ Redact</strong>) keeps them.</p>
 <p>File layout: a header line with program, version, host, date and the
 item list (a redacted report has a second line that says what was
 removed and how to keep it), then each item starting with a line
-<code>[id]  [category]</code>:</p>
+<code>[id]  [category]</code>. An example, saved by an older version
+(SRS 2.6.0, before reports were redacted by default):</p>
 <pre><code>srs-gui - System Report Search V2.6.0 MYPC 2026-10-26 08:18:54  [[cache][sensors]]
 
 [cache]  [hardware]
@@ -38226,7 +38227,7 @@ same line is in the GPU Information item and on the Try a setting page
 <td><strong>GPU Service</strong></td>
 <td>SRS's GPU service (<code>srs-burnerd</code>): <em>not installed</em>
 / <em>installed, not set up (or not running)</em> / <em>srs-burnerd
-2.99.0 running (changes allowed, inside its limits)</em> / <em>...
+3.0.0 running (changes allowed, inside its limits)</em> / <em>...
 (changes locked: the agreement is not accepted)</em> / <em>... (changes
 locked: its limits file cannot be used)</em> / <em>running, but it does
 not serve this user</em> / <em>running, but not set up for any user</em>
@@ -39504,10 +39505,10 @@ never downloads (SIV's WEB UPD / Latest are not reproduced): Update
 hardware lists is the one way, and only when you ask. The SRS Kernel
 Driver row says <code>none</code>: SRS loads no kernel driver of its
 own, and root-only data comes from srs-root.</p>
-<p><strong>Healthy / typical values.</strong> On the author's PC:
-pci.ids Version 2026.10.01 (42452 records), usb.ids Version 2026.06.26
-(25615), pnp.ids 63479 bytes, oui.txt 6321491 bytes. SRS Program
-<code>/usr/bin/sysreport-search</code>, V2.6.0.</p>
+<p><strong>Healthy / typical values.</strong> On the author's PC (an
+example from SRS 2.6.0): pci.ids Version 2026.10.01 (42452 records),
+usb.ids Version 2026.06.26 (25615), pnp.ids 63479 bytes, oui.txt 6321491
+bytes. SRS Program <code>/usr/bin/sysreport-search</code>, V2.6.0.</p>
 <p><strong>Unusual values and what they suggest.</strong></p>
 <ul>
 <li><code>not found</code>: the hwdata package is missing. Install
@@ -40174,7 +40175,8 @@ arguments).</td>
 </tr>
 <tr>
 <td>Version</td>
-<td>Program version, e.g. <code>V2.6.0</code>.</td>
+<td>Program version, e.g. <code>V2.6.0</code> (an older version, as an
+example).</td>
 <td>Quote this in bug reports.</td>
 </tr>
 <tr>
@@ -40242,12 +40244,12 @@ GitHub page.</td>
 </tr>
 </tbody>
 </table>
-<p><strong>Healthy / typical values.</strong> On the author's PC:
-<code>V2.6.0</code>, built with gcc 16.2.1 and glibc, image
-<code>/usr/bin/sysreport-search (1.38MB)</code>, Linux 7.3.0 x86_64 on
-an ASUS TUF GAMING X870-PRO WIFI7 W NEO (BIOS 1805), AMD Ryzen 7
-7800X3D. pci.ids version 2026.10.01, usb.ids 2026.06.26. pnp.ids has no
-version header, so only its file date is shown.</p>
+<p><strong>Healthy / typical values.</strong> On the author's PC (an
+example from SRS 2.6.0): <code>V2.6.0</code>, built with gcc 16.2.1 and
+glibc, image <code>/usr/bin/sysreport-search (1.38MB)</code>, Linux
+7.3.0 x86_64 on an ASUS TUF GAMING X870-PRO WIFI7 W NEO (BIOS 1805), AMD
+Ryzen 7 7800X3D. pci.ids version 2026.10.01, usb.ids 2026.06.26. pnp.ids
+has no version header, so only its file date is shown.</p>
 <p><strong>Unusual values and what they suggest.</strong></p>
 <ul>
 <li>A database line says <code>not found</code>: the hwdata package is
@@ -41665,8 +41667,9 @@ program file was made, and when your settings were last saved.</p>
 <p><strong>What you see.</strong> Columns Version, Image Date (program
 file date) and Settings Last Written (SRSDEF.ini date, <code>-</code> if
 none). A note: SRS keeps no usage counter.</p>
-<p><strong>Healthy / typical values.</strong> On the author's PC:
-<code>V2.6.0</code>, image 2026-11-23, settings 2026-11-23.</p>
+<p><strong>Healthy / typical values.</strong> On the author's PC (an
+example from SRS 2.6.0): <code>V2.6.0</code>, image 2026-11-23, settings
+2026-11-23.</p>
 <p><strong>Where Linux gets it.</strong> File modification times of the
 program and SRSDEF.ini.</p>
 <hr />
@@ -42485,7 +42488,7 @@ window runs it in a child process to find the items that have nothing to
 show on this PC, only on Options &gt; Check now or Check daily; it never
 runs the network items or Ping.</p>
 <h3 id="cli-reference----version"><code>--version</code></h3>
-<pre><code>sysreport-search 2.99.0 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
+<pre><code>sysreport-search 3.0.0 (ELF x86-64, gcc 16.2.1 20261122, glibc (system C runtime))
 Inspired by SIV64X (System Information Viewer) by Ray Hinchliffe, RH Software (rh-software.com),
 built to improve on it; free for the Linux and open-source community.
 Independent project, not affiliated with SIV or its author.
@@ -43118,7 +43121,7 @@ class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--c
 <span id="cli-reference--cb16-7"><a href="#cli-reference--cb16-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;limits&quot;</span><span class="fu">:{</span><span class="dt">&quot;voltage_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span><span class="dt">&quot;voltage_floor_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;suggest_floor_mv&quot;</span><span class="fu">:</span><span class="dv">-110</span><span class="fu">,</span></span>
 <span id="cli-reference--cb16-8"><a href="#cli-reference--cb16-8" aria-hidden="true" tabindex="-1"></a>           <span class="dt">&quot;sclk_ceiling_mhz&quot;</span><span class="fu">:</span><span class="dv">1000</span><span class="fu">,</span><span class="dt">&quot;sclk_ceiling_source&quot;</span><span class="fu">:</span><span class="st">&quot;default&quot;</span><span class="fu">,</span><span class="dt">&quot;sclk_suggested_cap_mhz&quot;</span><span class="fu">:</span><span class="dv">500</span><span class="fu">},</span></span>
 <span id="cli-reference--cb16-9"><a href="#cli-reference--cb16-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;nvidia&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span></span>
-<span id="cli-reference--cb16-10"><a href="#cli-reference--cb16-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;service&quot;</span><span class="fu">:{</span><span class="dt">&quot;installed&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;program&quot;</span><span class="fu">:</span><span class="st">&quot;/usr/lib/srs/srs-burnerd&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;running&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;2.99.0&quot;</span><span class="fu">,</span><span class="dt">&quot;build&quot;</span><span class="fu">:</span><span class="st">&quot;2.99.0&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb16-10"><a href="#cli-reference--cb16-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;service&quot;</span><span class="fu">:{</span><span class="dt">&quot;installed&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;program&quot;</span><span class="fu">:</span><span class="st">&quot;/usr/lib/srs/srs-burnerd&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;running&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;3.0.0&quot;</span><span class="fu">,</span><span class="dt">&quot;build&quot;</span><span class="fu">:</span><span class="st">&quot;3.0.0&quot;</span><span class="fu">,</span></span>
 <span id="cli-reference--cb16-11"><a href="#cli-reference--cb16-11" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;mode&quot;</span><span class="fu">:</span><span class="st">&quot;read-only&quot;</span><span class="fu">,</span><span class="dt">&quot;protocol&quot;</span><span class="fu">:</span><span class="st">&quot;1.2&quot;</span><span class="fu">,</span><span class="dt">&quot;message&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;code&quot;</span><span class="fu">:</span><span class="kw">null</span><span class="fu">,</span><span class="dt">&quot;test_build&quot;</span><span class="fu">:</span><span class="kw">false</span><span class="fu">,</span><span class="dt">&quot;serves_this_card&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span></span>
 <span id="cli-reference--cb16-12"><a href="#cli-reference--cb16-12" aria-hidden="true" tabindex="-1"></a>            <span class="dt">&quot;missing_capabilities&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">},</span></span>
 <span id="cli-reference--cb16-13"><a href="#cli-reference--cb16-13" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;lact&quot;</span><span class="fu">:{</span><span class="dt">&quot;running&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;active_profile&quot;</span><span class="fu">:</span><span class="st">&quot;123&quot;</span><span class="fu">,</span></span>
@@ -46640,8 +46643,8 @@ sensor stopped answering". The JSON <code>end</code> is
 (the kernel events are in the JSON all the same); a reset together with
 anything else gives 14. A process killed by a signal it cannot catch has
 no exit code of its own: treat that as a crash of the test.</p>
-<p>The result object (one line; shown wrapped here, with example
-values):</p>
+<p>The result object (one line; shown wrapped here, with example values
+from an older version, SRS 2.6.0):</p>
 <div class="sourceCode" id="cli-reference--cb57"><pre
 class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb57-1"><a href="#cli-reference--cb57-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;tool&quot;</span><span class="fu">:</span><span class="st">&quot;srs gpu-burn&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;2.6.0&quot;</span><span class="fu">,</span><span class="dt">&quot;result&quot;</span><span class="fu">:</span><span class="st">&quot;fail&quot;</span><span class="fu">,</span><span class="dt">&quot;exit&quot;</span><span class="fu">:</span><span class="dv">14</span><span class="fu">,</span></span>
 <span id="cli-reference--cb57-2"><a href="#cli-reference--cb57-2" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reason&quot;</span><span class="fu">:</span><span class="st">&quot;kernel log: the GPU stopped answering, ring timeout (gfx_0.0.0, in kwin_wayland), then GPU reset (MODE1, video memory wiped)&quot;</span><span class="fu">,</span></span>

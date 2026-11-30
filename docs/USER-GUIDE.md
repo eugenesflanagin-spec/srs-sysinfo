@@ -5602,7 +5602,7 @@ Saved reports are redacted by default (3.0): identifiers are masked as in
 
 File layout: a header line with program, version, host, date and the item list (a redacted report has
 a second line that says what was removed and how to keep it), then each item starting with a line
-`[id]  [category]`:
+`[id]  [category]`. An example, saved by an older version (SRS 2.6.0, before reports were redacted by default):
 
 ```
 srs-gui - System Report Search V2.6.0 MYPC 2026-10-26 08:18:54  [[cache][sensors]]

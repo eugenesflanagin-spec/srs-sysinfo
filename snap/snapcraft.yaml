@@ -53,10 +53,10 @@ issues: https://github.com/eugenesflanagin-spec/srs-sysinfo/issues
 icon: srs.png
 
 base: core24            # Ubuntu 24.04 userland
-# SET AT THE 3.0 RELEASE: "devel" on the 3.0 development line (2.99.x), so the store takes it for
-# the edge and beta channels only; "stable" when 3.0.0 is tagged
-grade: devel
-adopt-info: srs         # the version comes from srs.h (see override-pull below): 2.99.x now, 3.0.0 at the release
+# "stable" since the 3.0.0 release (the 3.0 development builds before it had "devel", which the
+# store takes for the edge and beta channels only)
+grade: stable
+adopt-info: srs         # the version comes from srs.h (see override-pull below): 3.0.0
 platforms:
   amd64:
 

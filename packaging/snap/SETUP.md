@@ -10,9 +10,9 @@
   the run** in the `snap-store` environment. Without the variable the job is skipped; nothing is
   uploaded. So nothing happens in the store until you have done steps 1 to 4 below.
 - It uploads to the **edge** channel only (fixed in the workflow), never to stable by itself.
-  Moving a revision to stable is one command you type when you have tried it (step 4). On the
-  3.0 development line the snap's `grade` is `devel`, so the store would not take it for stable
-  or candidate at all; it becomes `stable` at the 3.0.0 release.
+  Moving a revision to stable is one command you type when you have tried it (step 4). Since
+  3.0.0 the snap's `grade` is `stable`, so the store takes it for every channel (the 3.0
+  development builds before it had `devel`, which the store takes for edge and beta only).
 - **Not tested yet.** The recipe was written and syntax-checked on a PC without snapcraft. The
   first real build is the workflow's. Run it once without a release (step 0) and expect to fix
   small things.

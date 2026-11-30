@@ -35,8 +35,9 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
    notes are 100,000 characters or longer (GitHub takes at most about 125,000,
    and its release step runs last, after every build) and when the changelog
    heading still says `unreleased`.
-   **For 3.0.0 also** - the files the version bump must change (from the release-prep dry run of
-   2026-11-29; afterwards `git grep -n '2\.99'` lists only what you chose to keep and the test data at the end):
+   **For 3.0.0 also** (done on 2026-11-30, in the 3.0.0 version commit; kept as the list for the next
+   such bump) - the files the version bump had to change (from the release-prep dry run of 2026-11-29;
+   afterwards `git grep -n '2\.99'` lists only this list and the test data at the end):
    - **must change before the tag:**
      - `srs.h`: `SRS_VERSION "3.0.0"` (the tests read it from there: `tests/gpu-tune-test.sh` and
        `tests/fake-srs-burnerd.py` follow by themselves, and so does `srs.rc`'s version through the Makefile);
@@ -62,8 +63,8 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
      - the "2.99.x / 3.0 development line" wording in this file (here and at the Flatpak build commands),
        `packaging/flatpak/SUBMIT.md` (the snap `grade:` row), `packaging/snap/SETUP.md` and the comment at
        the snap jobs in `.github/workflows/release.yml`;
-     - the committed `packaging/man/*` `.TH` lines (they say 2.99.0; every build stamps the real version and
-       month, so they may stay);
+     - the committed `packaging/man/*` `.TH` lines (they said 2.99.0; now 3.0.0 / November 2026, and every
+       build stamps the real version and month anyway);
    - **after the tag:** the Flatpak manifest's `sha256` (its address already names `v3.0.0`), and the AUR
      files (step 10);
    - **stays 2.99.0 on purpose:** test data only - `tests/burner_search_unit.c` (a made-up gpu-burn
@@ -310,7 +311,7 @@ Four jobs at the end of the workflow handle them. They never hold back the relea
 about 1 GB, are installed for your user from Flathub the first time):
 
 ```sh
-VER=$(packaging/release-info.sh version)                                 # 2.99.x on the 3.0 development line
+VER=$(packaging/release-info.sh version)                                 # the version in srs.h (3.0.0)
 git archive --format=tar.gz --prefix=srs-sysinfo-$VER/ -o /tmp/srs-sysinfo-$VER.tar.gz HEAD
 packaging/build-flatpak.sh /tmp/srs-sysinfo-$VER.tar.gz out/flatpak     # out/flatpak: new, empty, or from an earlier run
 flatpak install --user out/flatpak/srs-sysinfo-$VER-x86_64.flatpak      # the version is the tarball's
@@ -318,12 +319,12 @@ flatpak run io.github.eugenesflanagin_spec.srs_sysinfo
 ```
 
 The manifest in the repository names a *released* tarball (address and sha256), which is what
-Flathub would build. On the 3.0 development line that is a placeholder, **set at the 3.0
-release**: the address of the `v3.0.0` tag and a sum of 64 zeros (there was no 2.7.1 release; the
-sandbox notice and this packaging came into 3.0). `build-flatpak.sh` builds a copy whose source is
-the tarball you give it; a tag cannot contain the sha256 of its own tarball. After the release, put
-the tag's sum in `sha256:` (`curl -sL <url> | sha256sum`), or leave it: only a direct
-`flatpak-builder` call uses it. The snap's `grade:` is `devel` until then (`stable` at 3.0.0).
+Flathub would build. Until the `v3.0.0` tag exists that is a placeholder: the address of the
+`v3.0.0` tag and a sum of 64 zeros (there was no 2.7.1 release; the sandbox notice and this packaging
+came into 3.0). `build-flatpak.sh` builds a copy whose source is the tarball you give it; a tag
+cannot contain the sha256 of its own tarball. After the release, put the tag's sum in `sha256:`
+(`curl -sL <url> | sha256sum`), or leave it: only a direct `flatpak-builder` call uses it. The
+snap's `grade:` is `stable` since 3.0.0 (the development builds before it had `devel`).
 
 Neither the Flatpak nor the snap contains SRS's GPU service (`srs-burnerd`, a root service): inside
 a sandbox SRS Burner shows the card's values and changes nothing (`build-flatpak.sh` fails if

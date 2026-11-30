@@ -4,10 +4,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
-## 3.0.0 - unreleased
-
-Until 3.0.0 is released, builds from this branch call themselves **2.99.x**: development builds of 3.0, not a
-release (the number sorts below 3.0.0 for pacman, dpkg and rpm).
+## 3.0.0 - 2026-11-30
 
 - **New licence: GPL-3.0-or-later.** From 3.0 on, SRS is licensed under the GNU General Public License
   version 3 or (at your option) any later version. Why: SRS 3.0 brings in the GPU tuning of Tux Burner, and

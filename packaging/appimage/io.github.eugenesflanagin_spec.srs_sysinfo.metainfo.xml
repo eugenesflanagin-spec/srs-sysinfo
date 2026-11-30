@@ -82,6 +82,26 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="3.0.0" date="2026-11-30">
+      <description>
+        <p>SRS Burner: the GPU Tuning tab becomes GPU tuning for AMD cards (and, untested, NVIDIA cards):
+        Quick tune, tests and searches for the voltage offset, clock offset, memory clock and power limit,
+        fan curves, profiles and an export for LACT. It is off until you switch it on, and every change is
+        at your own risk: a wrong value can freeze or restart the PC, and too much power or too little
+        cooling can permanently damage the card. Changes need SRS's GPU service, which is only in the
+        distribution packages; the AppImage, Flatpak and snap do not contain it and only show the cards.</p>
+        <p>Also: saved reports leave out the host name, serial numbers, MAC addresses and other
+        identifiers by default; SRS says when it runs in a virtual machine or a sandbox; GPU Burnin fails a
+        run on any wrong value and stops when a temperature sensor stops answering. New licence:
+        GPL-3.0-or-later.</p>
+        <p>Tested on one PC (Ryzen 7 7800X3D, Radeon RX 9070 XT): SRS Burner ran against a made-up
+        graphics card, and changed a real card only once - one manual change with Try a setting on that
+        RX 9070 XT (LACT running) was set correctly and checked in LACT, and GPU Compute ran on that card
+        on all 5 back ends. The searches, the start-up profile, the fan controls, Apply through LACT,
+        NVIDIA cards, other AMD cards, laptops and other desktops were not tried - please report what you
+        see.</p>
+      </description>
+    </release>
     <release version="2.7.0" date="2026-11-24">
       <description>
         <p>Text size: all of SRS's text, from 50 % to 300 %, with Ctrl + Plus / Minus / 0, Ctrl + mouse wheel or

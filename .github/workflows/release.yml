@@ -379,7 +379,7 @@ jobs:
   #     person has approved the run (the "snap-store" environment must have a required reviewer;
   #     packaging/snap/SETUP.md). Without the variable the job is skipped. The channel is always
   #     "edge" (written here, no variable changes it); promoting a revision to stable is done by
-  #     hand (snapcraft release). On the 3.0 development line the snap's grade is "devel" as well.
+  #     hand (snapcraft release). Since 3.0.0 the snap's grade is "stable" (the development builds had "devel").
   #     The store login is an environment secret and is given to the upload step alone.
   snap-publish:
     if: github.event_name == 'push' && github.ref_type == 'tag' && vars.SNAP_PUBLISH == 'true'

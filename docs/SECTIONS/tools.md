@@ -1175,7 +1175,7 @@ again. It does not refresh by itself, so that it never keeps a graphics card awa
 |---|---|
 | **Card** | The kernel's name for the card (`card0`), its PCI address and its driver |
 | **Modified From Stock** | (3.0) *MODIFIED FROM STOCK: voltage -110 mV, clock +300 MHz, power 374 W (factory 304 W)*, in orange, whenever the card's voltage offset, core clock offset or power limit differs from the driver's defaults - whoever set it; *(set by LACT)* when LACT's saved values are on the card. *no - factory settings* otherwise. Read from the card, so it is right after a crash; it cannot be switched off. The factory memory clock is not known to SRS, so it is not judged. The same line is in the GPU Information item and on the Try a setting page (an orange bar, and an orange dot on the tab) |
-| **GPU Service** | SRS's GPU service (`srs-burnerd`): *not installed* / *installed, not set up (or not running)* / *srs-burnerd 2.99.0 running (changes allowed, inside its limits)* / *... (changes locked: the agreement is not accepted)* / *... (changes locked: its limits file cannot be used)* / *running, but it does not serve this user* / *running, but not set up for any user* / a version this SRS cannot use |
+| **GPU Service** | SRS's GPU service (`srs-burnerd`): *not installed* / *installed, not set up (or not running)* / *srs-burnerd 3.0.0 running (changes allowed, inside its limits)* / *... (changes locked: the agreement is not accepted)* / *... (changes locked: its limits file cannot be used)* / *running, but it does not serve this user* / *running, but not set up for any user* / a version this SRS cannot use |
 | **LACT** | Running or not; when it runs and a profile is selected, the profile's name |
 | **Settings Back End** | *SRS's GPU service (srs-burnerd), AMD OverDrive* when the service knows this AMD card (with *, changes locked* while its changes are locked); *SRS's GPU service (srs-burnerd), NVIDIA NVML* when the service read this NVIDIA card through NVML (untested on real cards). Missing otherwise |
 | **NVIDIA Support** | (NVIDIA cards only, orange) *UNTESTED - no NVIDIA card was ever used to build or test it (only a stand-in library). Please report what you see* |
@@ -1647,7 +1647,7 @@ downloads (SIV's WEB UPD / Latest are not reproduced): Update hardware lists is 
 you ask. The SRS Kernel Driver
 row says `none`: SRS loads no kernel driver of its own, and root-only data comes from srs-root.
 
-**Healthy / typical values.** On the author's PC: pci.ids Version 2026.10.01 (42452 records),
+**Healthy / typical values.** On the author's PC (an example from SRS 2.6.0): pci.ids Version 2026.10.01 (42452 records),
 usb.ids Version 2026.06.26 (25615), pnp.ids 63479 bytes, oui.txt 6321491 bytes. SRS Program
 `/usr/bin/sysreport-search`, V2.6.0.
 
