@@ -58,8 +58,8 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
        and one in `docs/CLI-REFERENCE.md` (a 2.6.0 `gpu-burn` JSON result; the other 2.6.0 there is history);
      - the `2.7.0` placeholders in `.github/ISSUE_TEMPLATE/bug_report.yml`, `hardware_wrong.yml` and
        `packaging/appimage/SUBMIT.md`;
-     - `README.md`'s Flatpak paragraph: it says the `.flatpak` file is planned from 3.0.0 on but that the
-       workflow job has not run on GitHub yet - update it once a run (Run workflow, see below) made one;
+     - `README.md`'s Flatpak paragraph (done 2026-11-30: the 3.0.0 release has its `.flatpak` file; the
+       first test run failed on a missing `eu-strip` and the workflow now installs elfutils);
      - the "2.99.x / 3.0 development line" wording in this file (here and at the Flatpak build commands),
        `packaging/flatpak/SUBMIT.md` (the snap `grade:` row), `packaging/snap/SETUP.md` and the comment at
        the snap jobs in `.github/workflows/release.yml`;

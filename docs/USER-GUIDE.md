@@ -258,10 +258,10 @@ Flatpak, but the sandbox hides parts of the PC, so **SRS shows less than the pac
 distribution or the AppImage**. Pick it when you want a sandboxed install, not when you want
 everything.
 
-From 3.0.0 on, the release workflow is set up to add `srs-sysinfo-<version>-x86_64.flatpak` to each
-release, but that part has not run on GitHub yet: if a release has no `.flatpak` file, it did not
-work that time. 2.7.0 has none, and there was no 2.7.1. With the file (put the release's version in
-place of `<version>`):
+From 3.0.0 on, every release has `srs-sysinfo-<version>-x86_64.flatpak` (and its `.sha256`), built
+by the release workflow from the tag's own source; if a later release has none, that build did not
+work that time. 2.7.0 and earlier have none. With the file (put the release's version in place of
+`<version>`):
 
 ```
 flatpak install --user ./srs-sysinfo-<version>-x86_64.flatpak

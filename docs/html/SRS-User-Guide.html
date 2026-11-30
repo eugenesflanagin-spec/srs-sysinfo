@@ -438,11 +438,11 @@ installs on any distribution that has Flatpak, but the sandbox hides
 parts of the PC, so <strong>SRS shows less than the package for your
 distribution or the AppImage</strong>. Pick it when you want a sandboxed
 install, not when you want everything.</p>
-<p>From 3.0.0 on, the release workflow is set up to add
-<code>srs-sysinfo-&lt;version&gt;-x86_64.flatpak</code> to each release,
-but that part has not run on GitHub yet: if a release has no
-<code>.flatpak</code> file, it did not work that time. 2.7.0 has none,
-and there was no 2.7.1. With the file (put the release's version in
+<p>From 3.0.0 on, every release has
+<code>srs-sysinfo-&lt;version&gt;-x86_64.flatpak</code> (and its
+<code>.sha256</code>), built by the release workflow from the tag's own
+source; if a later release has none, that build did not work that time.
+2.7.0 and earlier have none. With the file (put the release's version in
 place of <code>&lt;version&gt;</code>):</p>
 <pre><code>flatpak install --user ./srs-sysinfo-&lt;version&gt;-x86_64.flatpak
 flatpak run io.github.eugenesflanagin_spec.srs_sysinfo

@@ -643,10 +643,10 @@ parts of a new release. **Run as root** works from the AppImage too (the helper 
 to a private folder first, because the administrator account cannot look inside a running
 AppImage). The boot-time refresh (**Refresh root data at boot**) needs the distribution package.
 
-**Flatpak** (sandboxed). The release workflow is set up to add a `.flatpak` file to every release
-from **3.0.0** on, but that part has **not run on GitHub yet**: if a release has no `.flatpak` file,
-it did not work that time (the other files are complete without it). 2.7.0 has none, and there was
-no 2.7.1. With the file (put the release's version in place of `<version>`):
+**Flatpak** (sandboxed). Every release from **3.0.0** on has a `.flatpak` file (and its `.sha256`),
+built by the release workflow from the tag's own source; if a later release has none, that build did not
+work that time (the other files are complete without it). 2.7.0 and earlier have none. With the file
+(put the release's version in place of `<version>`):
 
     flatpak install --user ./srs-sysinfo-<version>-x86_64.flatpak
     flatpak run io.github.eugenesflanagin_spec.srs_sysinfo
