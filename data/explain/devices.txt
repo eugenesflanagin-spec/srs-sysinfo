@@ -1,0 +1,642 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# data/explain/devices.txt - SRS's explanations of device and driver log lines ("Problems and errors", SRS 3.1). Format: explain.h.
+# Each entry's message text was checked against the source named in its sources (Linux tag v6.12, systemd tag v257,
+# unless the entry names another tag).
+#
+# SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
+
+id: fw-direct-load-failed
+match: ^([A-Za-z0-9_.-]+) ([^ ]+): Direct firmware load for ([^ ]+) failed with error (-?[0-9]+)$
+parts: driver=1, dev=2, file=3, error=4
+source: kernel
+level: worth-a-look
+sample: iwlwifi 0000:00:14.3: Direct firmware load for iwlwifi-so-a0-gf-a0-90.ucode failed with error -2
+sample: bluetooth hci0: Direct firmware load for rtl_bt/rtl8761bu_config.bin failed with error -2
+sample: platform regulatory.0: Direct firmware load for regulatory.db failed with error -2
+checked: yes
+plain: A driver ({driver}) asked for the firmware file {file} and the kernel could not load it (error {error}).
+matters: Often harmless: many drivers ask for the newest file first and then take an older one that is there, and
+  some files are optional. Worth a look if the device ({dev}) does not work, or works with missing features.
+detail: Firmware is a small program that a device (Wi-Fi card, Bluetooth chip, graphics card) needs from the PC each
+  time it starts. The kernel looks for the file in /lib/firmware (and a few other folders). Error -2 is ENOENT: the
+  file is not there. Wi-Fi drivers such as iwlwifi try several versions from newest to oldest, so a line or two like
+  this followed by a working device is normal. "platform regulatory.0" asking for regulatory.db is the Wi-Fi
+  country-rules file from the wireless-regdb package. A later line from the same driver says whether it gave up.
+do: If the device works, you can leave it.
+do: Look at the next lines from the same driver: if it loaded another version, nothing is wrong.
+do: If the device does not work, update the firmware package (on Arch: linux-firmware, or wireless-regdb for
+  regulatory.db) and restart the PC.
+do: Check that the file exists: ls /lib/firmware/ followed by the folder in the file name (files may end in .zst or .xz).
+do: A very new device may need a newer firmware package or kernel than your distribution has yet.
+word: firmware = a small program a device needs; the PC sends it to the device each time the device starts.
+word: ENOENT (-2) = "no such file": the firmware file is not on the disk.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/base/firmware_loader/main.c - _request_firmware(): prints "Direct firmware load for %s failed with error %d"
+sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/driver-api/firmware/fw_search_path.rst - the folders the kernel looks in: "The following search paths are used to look for firmware on your"
+
+id: module-sig-missing
+match: ^([A-Za-z0-9_-]+): module verification failed: signature and/or required key missing - tainting kernel$
+parts: module=1
+source: kernel
+level: harmless
+sample: nvidia: module verification failed: signature and/or required key missing - tainting kernel
+checked: yes
+plain: The driver module {module} has no signature the kernel can check, so the kernel marks itself as "tainted".
+matters: Harmless when {module} is a driver you installed yourself (NVIDIA, VirtualBox, ZFS, DKMS drivers): those are
+  usually not signed with your kernel's key. The driver still loads and works. Worth a look only if you do not know
+  where {module} comes from.
+detail: Many kernels can check a digital signature on each driver module. This kernel allows unsigned modules but
+  notes it: it sets the "E" taint flag, which tells kernel developers that an unsigned module was loaded. The line is
+  printed only once per start, for the first such module. It does not change how the PC works.
+do: Nothing to do if you installed {module} yourself.
+do: See where it comes from: modinfo {module} (the "filename" line shows the file; pacman -Qo with that path shows
+  the package on Arch).
+do: If you want signed modules (for Secure Boot), sign the DKMS modules with your own key; your distribution's
+  Secure Boot guide shows how.
+word: module = a driver file the kernel loads while running (.ko file).
+word: tainted = a flag the kernel sets after something it cannot vouch for; bug reports from a tainted kernel get less help.
+sources: https://github.com/torvalds/linux/blob/v6.12/kernel/module/main.c - module_augment_kernel_taints(): prints "module verification failed: signature"
+sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/tainted-kernels.rst - the taint flags: "if an unsigned module has been loaded in a kernel supporting"
+sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/module-signing.rst - module signing: "modules that are unsigned are permitted, but the kernel will"
+
+id: module-out-of-tree
+match: ^([A-Za-z0-9_-]+): loading out-of-tree module taints kernel\.$
+parts: module=1
+source: kernel
+level: harmless
+sample: zfs: loading out-of-tree module taints kernel.
+checked: yes
+plain: The driver module {module} was not built as part of the kernel itself, so the kernel marks itself as "tainted".
+matters: Harmless when {module} is a driver you installed on purpose (DKMS drivers, NVIDIA, VirtualBox, ZFS and other
+  add-on drivers). The driver loads and works normally.
+detail: Drivers that come from outside the kernel's own source are "out-of-tree". The kernel sets the "O" taint flag
+  so that kernel developers know such code is running when they read a crash report. The line is printed once per
+  start, for the first such module.
+do: Nothing to do if you installed {module} yourself.
+do: If you do not know it: modinfo {module} shows its file; pacman -Qo with that path shows the package on Arch.
+word: out-of-tree = built outside the kernel's own source, for example by DKMS.
+word: tainted = a flag the kernel sets after something it cannot vouch for.
+sources: https://github.com/torvalds/linux/blob/v6.12/kernel/module/main.c - module_augment_kernel_taints(): prints ": loading out-of-tree module taints kernel."
+sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/tainted-kernels.rst - the taint flags: "Externally-built ('out-of-tree') module was loaded"
+
+id: module-unknown-symbol
+match: ^([A-Za-z0-9_-]+): Unknown symbol ([A-Za-z0-9_.]+) \(err (-?[0-9]+)\)$
+parts: module=1, symbol=2, error=3
+source: kernel
+level: worth-a-look
+sample: v4l2loopback: Unknown symbol video_ioctl2 (err -2)
+checked: yes
+plain: The driver module {module} could not be loaded because it needs {symbol}, which the running kernel does not offer.
+matters: Worth a look if the device or feature that needs {module} does not work. Harmless if you do not use it
+  (some modules are tried automatically).
+detail: A module uses functions ("symbols") from the kernel and from other modules. If one is missing, loading stops.
+  Usual causes: the module was built for another kernel version (often after a kernel update, before DKMS rebuilt
+  it), a module it depends on is not loaded, or the kernel was built without the feature. Error -2 (ENOENT) means the
+  symbol was not found at all.
+do: Restart once after a kernel update; DKMS often rebuilds modules on the next start or install.
+do: Check the add-on driver's build state: dkms status (if you use DKMS).
+do: Reinstall or update the package that provides {module}, so it is built for the kernel you run (uname -r).
+do: Load it with modprobe {module} (not insmod), so the modules it needs are loaded first.
+word: symbol = a named function or value inside the kernel that modules can use.
+word: DKMS = a tool that rebuilds add-on drivers for each kernel you install.
+sources: https://github.com/torvalds/linux/blob/v6.12/kernel/module/main.c - simplify_symbols(): prints ": Unknown symbol %s (err %d)"
+
+id: module-symbol-version
+match: ^([A-Za-z0-9_-]+): disagrees about version of symbol ([A-Za-z0-9_.]+)$
+parts: module=1, symbol=2
+source: kernel
+level: worth-a-look
+sample: v4l2loopback: disagrees about version of symbol video_devdata
+checked: yes
+plain: The driver module {module} was built for a different kernel build: its idea of {symbol} does not match this
+  kernel's.
+matters: Worth a look if the device or feature that needs {module} does not work: the module is not loaded. Harmless
+  if you do not use it.
+detail: Kernels can store a checksum for each function a module uses. If the module was built against other kernel
+  headers or settings, the checksums differ and the kernel refuses the module, to avoid crashes. This usually means
+  an add-on driver was built for another kernel (often a leftover from before a kernel update).
+do: Restart once after a kernel update so DKMS can finish rebuilding.
+do: Check the build state: dkms status, and make sure the headers package for your running kernel is installed.
+do: Reinstall or update the package that provides {module}.
+word: symbol = a named function or value inside the kernel that modules can use.
+word: kernel headers = the files needed to build drivers for one exact kernel.
+sources: https://github.com/torvalds/linux/blob/v6.12/kernel/module/version.c - check_version(): prints ": disagrees about version of symbol %s"
+
+id: module-vermagic
+match: ^([A-Za-z0-9_-]+): version magic '([^']*)' should be '([^']*)'$
+parts: module=1, built=2, running=3
+source: kernel
+level: worth-a-look
+sample: nvidia: version magic '6.11.9-arch1-1 SMP preempt mod_unload ' should be '6.12.1-arch1-1 SMP preempt mod_unload '
+checked: yes
+plain: The driver module {module} was built for another kernel ({built}) and was not loaded into this one ({running}).
+matters: Worth a look if the device or feature that needs {module} does not work - for example no picture from the
+  NVIDIA driver after a kernel update. Harmless if it is an old module you no longer use.
+detail: Every module carries a "version magic" text: the kernel version and key build settings it was made for. If it
+  does not match the running kernel, loading stops. This nearly always means the module was not rebuilt after a
+  kernel update, or an old copy of it is still in the module folder.
+do: Restart once after a kernel update; DKMS may still have been rebuilding.
+do: Check the build state: dkms status, and make sure the headers package for your running kernel is installed.
+do: Reinstall the package that provides {module} (on Arch, the -dkms package, or the one built for your kernel).
+do: If an old copy is left behind, modinfo {module} shows which file is used.
+word: version magic = a text in each module saying which kernel it was built for.
+word: DKMS = a tool that rebuilds add-on drivers for each kernel you install.
+sources: https://github.com/torvalds/linux/blob/v6.12/kernel/module/main.c - check_modinfo(): prints ": version magic '%s' should be '%s'"
+
+id: module-sig-rejected
+match: ^Loading of (unsigned module|module with unsupported crypto|module with unavailable key) is rejected$
+parts: reason=1
+source: kernel
+level: worth-a-look
+sample: Loading of unsigned module is rejected
+sample: Loading of module with unsupported crypto is rejected
+sample: Loading of module with unavailable key is rejected
+checked: yes
+plain: The kernel refused a driver module because it only accepts signed modules ({reason}).
+matters: Worth a look if a device or add-on driver does not work: this is usually the reason. The kernel is doing what
+  it is set to do.
+detail: This kernel is set to require valid signatures (the setting module.sig_enforce or a kernel built that way).
+  "unsigned module" means it has no signature; "unavailable key" means it is signed with a key the kernel does not
+  trust; "unsupported crypto" means a signature type the kernel cannot check. The line does not name the module; the
+  program that loaded it (modprobe, systemd-modules-load) usually prints the name.
+do: Find which module it was: look at the lines just after this one, or run journalctl -b -u systemd-modules-load.
+do: Sign the module with a key the kernel trusts (your distribution's Secure Boot guide shows how for DKMS drivers).
+do: Use a signed driver package if your distribution has one.
+word: signature = a digital stamp that proves who built the module and that it was not changed.
+sources: https://github.com/torvalds/linux/blob/v6.12/kernel/module/signing.c - module_sig_check(): prints "Loading of %s is rejected" with "unsigned module", "module with unavailable key"
+sources: https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/module-signing.rst - module signing: "will be loaded.  All other modules will generate an error."
+
+id: module-lockdown-unsigned
+match: ^Lockdown: ([^:]+): unsigned module loading is restricted; see man kernel_lockdown\.7$
+parts: program=1
+source: kernel
+level: worth-a-look
+sample: Lockdown: modprobe: unsigned module loading is restricted; see man kernel_lockdown.7
+checked: yes
+plain: The kernel is in "lockdown" (usually because Secure Boot is on) and stopped {program} from loading an unsigned
+  driver module.
+matters: Worth a look if a device or add-on driver (NVIDIA, VirtualBox, a DKMS driver) does not work: it was not loaded.
+detail: With Secure Boot, many kernels switch on lockdown. Then only modules signed with a trusted key can load.
+  Add-on drivers built on your own PC are usually unsigned, so they are refused. {program} is the program that tried.
+do: Check whether Secure Boot is on: mokutil --sb-state.
+do: Sign the add-on modules with your own key and enrol it (your distribution's Secure Boot guide shows how).
+do: Use a signed driver package if your distribution has one.
+do: Turning Secure Boot off in the firmware settings also lets the module load (it changes your PC's security; ask
+  before you change it).
+word: lockdown = a kernel mode that blocks ways to change the running kernel, such as unsigned drivers.
+word: Secure Boot = a firmware feature that only starts signed boot loaders and kernels.
+sources: https://github.com/torvalds/linux/blob/v6.12/security/lockdown/lockdown.c - lockdown_is_locked_down(): prints "is restricted; see man kernel_lockdown.7"
+sources: https://github.com/torvalds/linux/blob/v6.12/security/security.c - lockdown_reasons: "unsigned module loading"
+sources: https://man7.org/linux/man-pages/man7/kernel_lockdown.7.html - kernel_lockdown(7): what lockdown blocks
+
+id: bt-cmd-tx-timeout
+match: ^Bluetooth: (hci[0-9]+): command (0x[0-9a-f]{4} )?tx timeout$
+parts: hci=1
+source: kernel
+level: worth-a-look
+sample: Bluetooth: hci0: command 0x0c03 tx timeout
+sample: Bluetooth: hci0: command tx timeout
+checked: yes
+plain: The Bluetooth adapter ({hci}) did not answer a command from the PC in time.
+matters: Harmless if Bluetooth works (it can happen once while the adapter starts or wakes up). Worth a look if
+  Bluetooth is missing, cannot find devices, or stops working.
+detail: The PC talks to the Bluetooth chip with numbered commands (0x0c03 is "reset"). The kernel waits a few seconds
+  for each reply; this line means none came. Usual causes: the adapter's firmware did not load or crashed, the
+  adapter was still waking from sleep, or (for USB adapters) power saving or a loose connection. Lines such as
+  "Opcode ... failed: -110" often follow.
+do: Turn Bluetooth off and on again, or restart the PC.
+do: Look for firmware lines from the same adapter (journalctl -b -k, search for hci0 and firmware).
+do: Update the firmware package (linux-firmware) and the kernel.
+do: For a USB dongle, try another USB port, ideally one on the back of the PC, without a hub.
+word: hci0 = the first Bluetooth adapter the kernel found.
+word: HCI command = a numbered instruction the PC sends to the Bluetooth chip.
+sources: https://github.com/torvalds/linux/blob/v6.12/net/bluetooth/hci_core.c - hci_cmd_timeout(): prints "command 0x%4.4x tx timeout" or "command tx timeout"
+sources: https://github.com/torvalds/linux/blob/v6.12/net/bluetooth/lib.c - bt_err(): adds the prefix "Bluetooth: "
+
+id: bt-opcode-failed
+match: ^Bluetooth: (hci[0-9]+): Opcode 0x([ 0-9a-f]{4}) failed: (-?[0-9]+)$
+parts: hci=1, opcode=2, error=3
+source: kernel
+level: worth-a-look
+sample: Bluetooth: hci0: Opcode 0x0c03 failed: -110
+sample: Bluetooth: hci0: Opcode 0x c03 failed: -110
+checked: yes
+plain: A command to the Bluetooth adapter ({hci}) failed with error {error}.
+matters: Harmless if Bluetooth works. Worth a look if Bluetooth does not start or keeps failing; -110 (no answer in
+  time) right after start-up is the most common form.
+detail: The kernel sent command 0x{opcode} to the Bluetooth chip and got no good reply. -110 is ETIMEDOUT (no answer),
+  -16 is EBUSY. Older kernels print the number with spaces instead of leading zeros (0x c03 = 0x0c03). The usual
+  causes are the same as for "command tx timeout": firmware not loaded or crashed, the adapter still asleep, or a USB
+  connection problem.
+do: Turn Bluetooth off and on again, or restart the PC.
+do: Update linux-firmware and the kernel.
+do: For a USB dongle, try another port without a hub.
+do: If it started after a kernel update, try the previous kernel (LTS) to see whether it is a new bug.
+word: opcode = the number of a Bluetooth command.
+word: ETIMEDOUT (-110) = no answer before the time limit.
+sources: https://github.com/torvalds/linux/blob/v6.12/net/bluetooth/hci_sync.c - __hci_cmd_sync_status_sk(): prints "Opcode 0x%4.4x failed: %ld"
+sources: https://github.com/torvalds/linux/blob/v6.6/net/bluetooth/hci_sync.c - older wording (v6.6): "Opcode 0x%4x failed: %ld"
+
+id: bt-msft-malformed
+match: ^Bluetooth: (hci[0-9]+): Malformed MSFT vendor event: 0x[0-9a-f]{2}$
+parts: hci=1
+source: kernel
+level: harmless
+sample: Bluetooth: hci0: Malformed MSFT vendor event: 0x01
+checked: yes
+plain: The Bluetooth adapter ({hci}) sent a vendor message that was too short, and the kernel ignored it.
+matters: Harmless: the kernel drops the bad message and Bluetooth keeps working. It is common with some Intel and
+  Realtek adapters.
+detail: Some Bluetooth chips support Microsoft's extra commands (MSFT extension), used to watch for nearby devices
+  while the PC sleeps less. When one of these event messages is shorter than expected, the kernel logs it and
+  skips it.
+do: Nothing, if Bluetooth works.
+do: If Bluetooth has problems, updating linux-firmware and the kernel is the first step.
+word: vendor event = a message format a chip maker adds on top of the Bluetooth standard.
+sources: https://github.com/torvalds/linux/blob/v6.12/net/bluetooth/msft.c - msft_skb_pull(): prints "Malformed MSFT vendor event: 0x%02x"
+
+id: bt-quirk-not-supported
+match: ^Bluetooth: (hci[0-9]+): HCI (Delete Stored Link Key|Read Default Erroneous Data Reporting|Read Transmit Power Level|Enhanced Setup Synchronous Connection|LE Set Random Private Address Timeout) command is advertised, but not supported\.$
+parts: hci=1, command=2
+source: kernel
+level: harmless
+sample: Bluetooth: hci0: HCI Delete Stored Link Key command is advertised, but not supported.
+sample: Bluetooth: hci0: HCI Read Default Erroneous Data Reporting command is advertised, but not supported.
+sample: Bluetooth: hci0: HCI Read Transmit Power Level command is advertised, but not supported.
+sample: Bluetooth: hci0: HCI Enhanced Setup Synchronous Connection command is advertised, but not supported.
+sample: Bluetooth: hci0: HCI LE Set Random Private Address Timeout command is advertised, but not supported.
+checked: yes
+plain: The Bluetooth adapter ({hci}) claims to support the "{command}" command but does not, so the kernel will not use it.
+matters: Harmless: the driver knows about this chip's quirk and works around it. Bluetooth works normally.
+detail: Bluetooth chips report which commands they support. Some report a command they do not really handle. The
+  driver for such a chip marks it as "broken", and at start-up the kernel prints this note and avoids that command.
+do: Nothing to do.
+word: quirk = a known oddity of one chip that the driver works around.
+sources: https://github.com/torvalds/linux/blob/v6.12/net/bluetooth/hci_sync.c - hci_broken_table, printed by hci_dev_setup_sync(): "HCI Enhanced Setup Synchronous Connection command is" and "advertised, but not supported."
+
+id: bt-intel-fw-failed
+match: ^Bluetooth: (hci[0-9]+): Failed to load Intel firmware file ([^ ]+) \((-?[0-9]+)\)$
+parts: hci=1, file=2, error=3
+source: kernel
+level: fix-soon
+sample: Bluetooth: hci0: Failed to load Intel firmware file intel/ibt-0040-0041.sfi (-2)
+checked: yes
+plain: The Intel Bluetooth adapter ({hci}) could not get its firmware file {file} (error {error}), so it is not set up.
+matters: Fix soon if you use Bluetooth: without this file the adapter does not work.
+detail: Intel Bluetooth chips start in a small boot mode and need a firmware file from the PC each time. Error -2
+  (ENOENT) means the file is not on the disk: the firmware package is missing or too old for this chip.
+do: Update the firmware package (on Arch: linux-firmware; some distributions split it, for example
+  linux-firmware-intel) and restart.
+do: Check that the file is there: ls /lib/firmware/intel/ (it may end in .zst or .xz).
+do: A very new adapter may need a newer kernel and linux-firmware than your distribution has yet.
+word: firmware = a small program the chip needs from the PC each time it starts.
+word: ENOENT (-2) = "no such file".
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/bluetooth/btintel.c - btintel_download_fw(), btintel_prepare_fw_download_tlv(): print "Failed to load Intel firmware file %s (%d)"
+
+id: bt-rtl-fw-not-found
+match: ^Bluetooth: (hci[0-9]+): RTL: (firmware file|mandatory config file) ([^ ]+) not found$
+parts: hci=1, kind=2, file=3
+source: kernel
+level: fix-soon
+sample: Bluetooth: hci0: RTL: firmware file rtl_bt/rtl8761bu_fw not found
+sample: Bluetooth: hci0: RTL: mandatory config file rtl_bt/rtl8723bs_config not found
+checked: yes
+plain: The Realtek Bluetooth adapter ({hci}) could not get its {kind} ({file}), so it is not set up.
+matters: Fix soon if you use Bluetooth: without the file the adapter does not work (or works badly).
+detail: Realtek Bluetooth chips need a firmware file, and some also a config file, from the PC each time they start.
+  The kernel looks for {file}.bin in /lib/firmware (the log shows the name without .bin). A "Direct firmware load"
+  line just before usually names the exact file.
+do: Update the firmware package (on Arch: linux-firmware; some distributions split it, for example
+  linux-firmware-realtek) and restart.
+do: Check that the file is there: ls /lib/firmware/rtl_bt/ (it may end in .zst or .xz).
+do: Some cheap USB dongles need a newer kernel or firmware than your distribution has yet.
+word: firmware = a small program the chip needs from the PC each time it starts.
+word: config file = a small settings file some Realtek chips need next to the firmware.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/bluetooth/btrtl.c - btrtl_initialize(): prints "firmware file %s not found" and "mandatory config file %s not found"
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/bluetooth/btrtl.h - rtl_dev_err(): adds "RTL: "
+
+id: iwlwifi-sw-error
+match: ^iwlwifi ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): Microcode SW error detected\. +Restarting 0x[0-9A-F]+\.$
+parts: pci=1
+source: kernel
+level: worth-a-look
+sample: iwlwifi 0000:00:14.3: Microcode SW error detected. Restarting 0x0.
+sample: iwlwifi 0000:03:00.0: Microcode SW error detected.  Restarting 0x2000000.
+checked: yes
+plain: The firmware inside the Intel Wi-Fi card crashed, and the driver is restarting it.
+matters: Worth a look: once in a while is usually survivable (Wi-Fi drops for a few seconds and comes back). If it
+  repeats, Wi-Fi keeps dropping or does not come back.
+detail: The Wi-Fi card runs its own program ("microcode" or firmware). This line means that program hit an internal
+  error. The driver then writes a long dump (lines with register values) and restarts the card. Common causes are
+  firmware bugs, often fixed in newer linux-firmware or kernel releases, and sometimes power-saving features.
+do: If it happened once and Wi-Fi works, note it and move on.
+do: Update linux-firmware and the kernel, then restart.
+do: If it keeps happening, look at the dump lines that follow (journalctl -b -k, search for iwlwifi) and search for the
+  error name they show, with your card model.
+do: As a test, turning Wi-Fi power saving off in NetworkManager can help (it uses a little more power).
+device: pci {pci}
+word: microcode / firmware = the small program running inside the Wi-Fi card.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/pcie/rx.c - iwl_pcie_irq_msix_handler(): prints "Microcode SW error detected. Restarting 0x%X."
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/pcie/rx.c - iwl_pcie_irq_handler() (older cards): "Microcode SW error detected. " then " Restarting 0x%X."
+
+id: iwlwifi-no-firmware
+match: ^iwlwifi ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): no suitable firmware found!$
+parts: pci=1
+source: kernel
+level: fix-soon
+sample: iwlwifi 0000:00:14.3: no suitable firmware found!
+checked: yes
+plain: The Intel Wi-Fi card has no firmware file it can use, so Wi-Fi does not work.
+matters: Fix soon if you use this card: without firmware it cannot start.
+detail: The driver tried every firmware version it supports (newest first; each miss is a "Direct firmware load ...
+  failed" line) and found none. The next lines name the file it needs ("minimum version required" or "... is
+  required"). Usual causes: the firmware package is missing or too old for this card, or the kernel is too old for
+  the firmware installed.
+do: Update the firmware package (on Arch: linux-firmware; some distributions split it, for example
+  linux-firmware-intel) and the kernel, then restart.
+do: Read the next lines to see which file name it wants, and check it with ls /lib/firmware/ | grep iwlwifi.
+do: Brand-new cards may need a newer kernel than your distribution ships.
+device: pci {pci}
+word: firmware = the program the Wi-Fi card needs from the PC each time it starts.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/net/wireless/intel/iwlwifi/iwl-drv.c - iwl_request_firmware(): prints "no suitable firmware found!"
+
+id: wifi-deauth-local-leaving
+match: ^([A-Za-z0-9_.-]+): deauthenticating from ([0-9a-f]{2}:){5}[0-9a-f]{2} by local choice \(Reason: 3=DEAUTH_LEAVING\)$
+parts: iface=1
+source: kernel
+level: harmless
+sample: wlan0: deauthenticating from 00:11:22:33:44:55 by local choice (Reason: 3=DEAUTH_LEAVING)
+checked: yes
+plain: This PC ({iface}) left the Wi-Fi network on purpose.
+matters: Harmless: it happens when you disconnect, switch networks, turn Wi-Fi off, or the PC goes to sleep or shuts down.
+detail: "Local choice" means this PC decided to leave, not the router. Reason 3 (DEAUTH_LEAVING) is the normal "I am
+  leaving" code. The address is the router's (access point's) Wi-Fi address.
+do: Nothing to do.
+word: deauthenticate = leave a Wi-Fi network (the opposite of logging on to it).
+word: access point (AP) = the router or Wi-Fi box the PC connects to.
+sources: https://github.com/torvalds/linux/blob/v6.12/net/mac80211/mlme.c - ieee80211_mgd_deauth(): prints "deauthenticating from %pM by local choice (Reason: %u=%s)"
+
+id: wifi-deauthenticated-by-ap
+match: ^([A-Za-z0-9_.-]+): deauthenticated from ([0-9a-f]{2}:){5}[0-9a-f]{2}( while associating)? \(Reason: ([0-9]+)=([^)]*)\)$
+parts: iface=1, reason=4, why=5
+source: kernel
+level: worth-a-look
+sample: wlp4s0: deauthenticated from 00:11:22:33:44:55 (Reason: 7=CLASS3_FRAME_FROM_NONASSOC_STA)
+sample: wlan0: deauthenticated from 00:11:22:33:44:55 while associating (Reason: 15=4WAY_HANDSHAKE_TIMEOUT)
+checked: yes
+plain: The router (access point) disconnected this PC ({iface}) from Wi-Fi. Its reason: {reason} = {why}.
+matters: Worth a look if Wi-Fi drops often. A single one after the router restarted or moved you to another band is
+  normal.
+detail: The router sent a "deauthentication" message. The reason code says why: 15 (4WAY_HANDSHAKE_TIMEOUT) while
+  connecting often means a wrong password or an encryption mismatch; 4 or 7 often mean the router forgot this PC
+  (after a router restart or a long idle time); 2 means the router no longer accepted the login. NetworkManager
+  usually reconnects on its own.
+do: If it happens rarely and Wi-Fi comes back, leave it.
+do: For 15 (handshake timeout): check the Wi-Fi password, and the router's security mode (WPA2/WPA3).
+do: If it repeats: restart the router, update its firmware, and update linux-firmware and the kernel on the PC.
+do: Mixed WPA2/WPA3 or "band steering" settings on the router can cause drops with some cards; try WPA2 only as a test.
+word: deauthentication = a Wi-Fi message that ends the connection.
+word: access point (AP) = the router or Wi-Fi box the PC connects to.
+sources: https://github.com/torvalds/linux/blob/v6.12/net/mac80211/mlme.c - ieee80211_rx_mgmt_deauth(): prints "deauthenticated from %pM (Reason: %u=%s)" or "deauthenticated from %pM while associating (Reason: %u=%s)"
+
+id: wifi-connection-lost
+match: ^([A-Za-z0-9_.-]+): Connection to AP ([0-9a-f]{2}:){5}[0-9a-f]{2} lost$
+parts: iface=1
+source: kernel
+level: worth-a-look
+sample: wlan0: Connection to AP 00:11:22:33:44:55 lost
+checked: yes
+plain: This PC ({iface}) lost its Wi-Fi connection: the router (access point) stopped answering.
+matters: Worth a look if it happens often. Once now and then (router restart, moving away, interference) is normal;
+  the PC reconnects by itself.
+detail: The Wi-Fi card listens for the router's regular "beacon" signals. When several are missed and a test message
+  gets no answer, the kernel decides the connection is gone. Usual causes: weak signal or interference, the router
+  restarting or overloaded, or power-saving problems in the Wi-Fi card or its firmware.
+do: Note when it happens (distance, time of day, microwave in use, many devices).
+do: Move closer or try the other band (5 GHz is faster, 2.4 GHz reaches further).
+do: Update the router's firmware, and linux-firmware and the kernel on the PC.
+do: As a test, turn Wi-Fi power saving off in NetworkManager (it uses a little more power).
+word: beacon = a short signal the router sends many times a second to say it is there.
+word: access point (AP) = the router or Wi-Fi box the PC connects to.
+sources: https://github.com/torvalds/linux/blob/v6.12/net/mac80211/mlme.c - ieee80211_beacon_connection_loss_work(): prints "Connection to AP %pM lost"
+
+id: wifi-auth-timeout
+match: ^([A-Za-z0-9_.-]+): (authentication|association) with ([0-9a-f]{2}:){5}[0-9a-f]{2} timed out$
+parts: iface=1, step=2
+source: kernel
+level: worth-a-look
+sample: wlan0: authentication with 00:11:22:33:44:55 timed out
+sample: wlp4s0: association with 00:11:22:33:44:55 timed out
+checked: yes
+plain: This PC ({iface}) tried to join a Wi-Fi network, but the router did not answer the {step} step in time.
+matters: Harmless if a later try worked (you are connected). Worth a look if the PC cannot connect or needs many tries.
+detail: Joining Wi-Fi has steps: authentication (saying hello), association (joining) and then the password handshake.
+  The kernel tries each a few times. "Timed out" means no answer came: often weak signal, a busy channel, the
+  router being far away, or the router refusing quietly (for example a full client list or MAC filtering).
+do: If you are connected now, nothing to do.
+do: Move closer to the router, or try the other band (2.4 GHz reaches further).
+do: Restart the router; check it does not limit the number of devices or filter by address.
+do: Update linux-firmware and the kernel if it happens with every router.
+word: authentication / association = the first two steps of joining a Wi-Fi network.
+sources: https://github.com/torvalds/linux/blob/v6.12/net/mac80211/mlme.c - ieee80211_auth(), ieee80211_do_assoc(): print "authentication with %pM timed out" and "association with %pM timed out"
+
+id: wifi-regdb-failed
+match: ^cfg80211: (failed to load regulatory\.db|loaded regulatory\.db is malformed or signature is missing/invalid)$
+parts: what=1
+source: kernel
+level: harmless
+sample: cfg80211: failed to load regulatory.db
+sample: cfg80211: loaded regulatory.db is malformed or signature is missing/invalid
+checked: yes
+plain: The Wi-Fi system could not use the file of country rules (regulatory.db), so it uses safe "world" rules.
+matters: Harmless on most PCs (it is an information line, printed even on PCs without Wi-Fi, so SRS hides it with
+  the harmless lines). It is the reason if 5 GHz networks are missing, some channels do not work, or the connection
+  is slow because the card limits itself.
+detail: regulatory.db lists which Wi-Fi channels and power levels each country allows. It comes from the
+  wireless-regdb package. Without it (or if it is damaged or its signature is not accepted), the kernel falls back to
+  strict world-wide rules, which can hide some 5 GHz channels. A "Direct firmware load for regulatory.db" line
+  usually comes just before.
+do: If Wi-Fi works fully, you can leave it.
+do: Install or reinstall the wireless-regdb package, then restart.
+do: Check that /lib/firmware/regulatory.db and regulatory.db.p7s exist.
+do: Set your country, for example with iw reg set followed by your country code (two letters), or in NetworkManager.
+word: regulatory domain = the Wi-Fi rules of a country: allowed channels and transmit power.
+sources: https://github.com/torvalds/linux/blob/v6.12/net/wireless/reg.c - regdb_fw_cb(): prints "failed to load regulatory.db" or "loaded regulatory.db is malformed or signature is missing/invalid"
+
+id: net-tx-timeout
+match: ^(([a-z0-9_]+) ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]) [^ :]+[^:]*: NETDEV WATCHDOG: CPU: [0-9]+: |NETDEV WATCHDOG: [^ ]+ \([^)]*\): )transmit queue [0-9]+ timed out [0-9]+ ms$
+parts: pci=3
+source: kernel
+level: fix-soon
+sample: r8169 0000:04:00.0 enp4s0: NETDEV WATCHDOG: CPU: 3: transmit queue 0 timed out 5312 ms
+sample: NETDEV WATCHDOG: enp4s0 (r8169): transmit queue 0 timed out 5312 ms
+checked: yes
+plain: A network card stopped sending data for several seconds, so the kernel told its driver to reset it.
+matters: Fix soon: the network stalls while this happens, and on some cards it repeats or the card stays dead until a
+  restart.
+detail: The kernel's network "watchdog" checks that data handed to the card actually goes out. When nothing has left a
+  send queue for too long (the ms value), it prints this line and calls the driver's reset. Kernels 6.7 and
+  older print the interface and driver in brackets instead, and add a kernel warning dump. Common causes: power
+  saving on the PCIe link (ASPM, a known issue with some Realtek cards), driver or firmware bugs, or a bad cable or
+  switch port.
+do: Note how often it happens. Once after resume from sleep may be all.
+do: Update the kernel (and BIOS); several drivers have fixes for this.
+do: Try another cable and another switch or router port.
+do: For Realtek r8169 cards, see whether an "ASPM disabled on Tx timeout" line follows; the driver turns power saving
+  off by itself after the first hang.
+do: Boot options such as pcie_aspm=off can stop it on affected PCs (it changes power saving for all PCIe devices;
+  ask before you change boot options).
+device: pci {pci}
+word: watchdog = a timer that notices when something stops making progress.
+word: transmit queue = the list of data waiting to be sent by the network card.
+word: ASPM = PCIe link power saving; some network cards do not wake up from it properly.
+sources: https://github.com/torvalds/linux/blob/v6.12/net/sched/sch_generic.c - dev_watchdog(): prints "NETDEV WATCHDOG: CPU: %d: transmit queue %u timed out %u ms"
+sources: https://github.com/torvalds/linux/blob/v6.7/net/sched/sch_generic.c - older wording (v6.7 and before): "NETDEV WATCHDOG: %s (%s): transmit queue %u timed out %u ms"
+sources: https://github.com/torvalds/linux/blob/v6.12/net/core/dev.c - __netdev_printk(): the prefix (driver, address, interface) "%s %s %s%s: %pV"
+
+id: r8169-poll-timeout
+match: ^r8169 ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]) [^ :]+[^:]*: (rtl_[a-z0-9_]+) == [01] \(loop: [0-9]+, delay: [0-9]+\)\.$
+parts: pci=1, cond=2
+source: kernel
+level: worth-a-look
+sample: r8169 0000:04:00.0 enp4s0: rtl_rxtx_empty_cond == 0 (loop: 42, delay: 100).
+sample: r8169 0000:04:00.0 enp4s0: rtl_chipcmd_cond == 1 (loop: 100, delay: 100).
+checked: yes
+plain: The Realtek network card did not reach the state its driver was waiting for ({cond}).
+matters: Harmless if it is rare and the network works. Worth a look if the wired network stalls or drops, especially
+  together with "NETDEV WATCHDOG" lines.
+detail: The r8169 driver often waits for the card to finish something (empty its queues, finish a reset, answer a
+  register read) and checks a number of times ("loop") with a pause between ("delay", in microseconds). This line
+  means the card never got there. It is common around suspend, resume and link changes, and with PCIe power-saving
+  problems on these cards.
+do: If the network works, note it.
+do: Update the kernel and the BIOS.
+do: If the network stalls, look for "NETDEV WATCHDOG" and "ASPM" lines near it (journalctl -b -k, search for r8169).
+device: pci {pci}
+word: register = a small memory cell in the card that the driver reads or writes to control it.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/net/ethernet/realtek/r8169_main.c - rtl_loop_wait(): prints "%s == %d (loop: %d, delay: %lu)."
+
+id: igc-pcie-link-lost
+match: ^igc ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]) [^ :]+[^:]*: PCIe link lost, device now detached$
+parts: pci=1
+source: kernel
+level: fix-soon
+sample: igc 0000:06:00.0 enp6s0: PCIe link lost, device now detached
+checked: yes
+plain: The Intel 2.5 Gb network card (igc driver) stopped answering the PC, so the driver gave it up.
+matters: Fix soon: the wired network stays down until the PC restarts, and it may happen again.
+detail: The driver read the card and got only all-ones back, which means the card no longer answers on the PCIe
+  connection. It then detaches the card. This is a known problem of some Intel I225-V and I226-V cards, often linked
+  to PCIe power saving (ASPM) or Energy Efficient Ethernet, and fixed or eased by newer BIOS and card firmware.
+do: Restart the PC to get the network back.
+do: Update the BIOS (board makers ship new I225/I226 firmware with it) and the kernel.
+do: As a test, turn Energy Efficient Ethernet off (sudo ethtool --set-eee followed by the interface name and eee off;
+  it lasts until restart).
+do: Boot options such as pcie_aspm=off can help (it changes power saving for all PCIe devices; ask before you change
+  boot options).
+device: pci {pci}
+word: PCIe link = the connection between the card and the PC's chipset or processor.
+word: Energy Efficient Ethernet (EEE) = a power-saving mode on the cable; some cards and switches handle it badly.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/net/ethernet/intel/igc/igc_main.c - igc_rd32(): prints "PCIe link lost, device now detached"
+
+id: e1000e-hw-unit-hang
+match: ^e1000e ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]) [^ :]+[^:]*: Detected Hardware Unit Hang:
+parts: pci=1
+source: kernel
+level: fix-soon
+sample: e1000e 0000:00:1f.6 eno1: Detected Hardware Unit Hang:
+checked: yes
+plain: The Intel wired network card (e1000e driver) stopped sending data, and the driver will reset it.
+matters: Fix soon if it repeats: the network stalls for a few seconds each time. A single one is usually recovered.
+detail: The driver noticed data waiting to be sent that the card did not process in time. It prints this line with a
+  list of the card's counters (TDH, TDT and so on, on the next lines), then resets the card. With this driver it is
+  often linked to offloading work to the card (TSO/GSO) or to power saving.
+do: If it happened once, note it.
+do: Update the kernel and the BIOS.
+do: As a test, turn segmentation offload off: sudo ethtool -K followed by the interface name and tso off gso off
+  (it lasts until restart and uses a little more CPU).
+do: Try another cable or switch port.
+device: pci {pci}
+word: TSO / GSO = letting the network card split large data into packets, to save CPU time.
+sources: https://github.com/torvalds/linux/blob/v6.12/drivers/net/ethernet/intel/e1000e/netdev.c - e1000_print_hw_hang(): prints "Detected Hardware Unit Hang:"
+
+id: hda-response-polling
+match: ^snd_hda_intel ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): azx_get_response timeout, switching to polling mode: last cmd=0x[0-9a-f]{8}$
+parts: pci=1
+source: kernel
+level: worth-a-look
+sample: snd_hda_intel 0000:00:1f.3: azx_get_response timeout, switching to polling mode: last cmd=0x20270503
+checked: yes
+plain: The sound chip did not answer the driver in time, so the driver switched to a slower way of reading its answers.
+matters: Harmless if sound works. Worth a look if sound is missing, crackles, or stops after sleep.
+detail: The sound controller passes the driver's commands to the audio chips ("codecs") and should signal each
+  answer with an interrupt. When an answer does not arrive, the driver starts checking for it itself ("polling"),
+  which still works but costs a little CPU time. It often happens once at start-up or resume, or on graphics-card
+  HDMI sound while the screen is off.
+do: If sound works, leave it.
+do: Update the kernel and the BIOS.
+do: If sound fails after sleep, test whether it also fails after a fresh start.
+device: pci {pci}
+word: codec = the audio chip that turns digital sound into analogue (and back).
+word: polling = the driver checks for an answer itself instead of waiting for a signal.
+sources: https://github.com/torvalds/linux/blob/v6.12/sound/pci/hda/hda_controller.c - azx_rirb_get_response(): prints "azx_get_response timeout, switching to polling mode: last cmd=0x%08x"
+
+id: hda-response-single-cmd
+match: ^snd_hda_intel ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): azx_get_response timeout, switching to single_cmd mode: last cmd=0x[0-9a-f]{8}$
+parts: pci=1
+source: kernel
+level: fix-soon
+sample: snd_hda_intel 0000:00:1f.3: azx_get_response timeout, switching to single_cmd mode: last cmd=0x20270503
+checked: yes
+plain: The sound chip kept not answering, so the driver switched to its last-resort, one-command-at-a-time mode.
+matters: Fix soon if sound does not work right: in this mode some features (jack detection, HDMI sound) often fail.
+detail: The driver first tried polling, then other fallbacks. This line means all of them failed and it now sends
+  commands one by one in "single_cmd" mode. Usual causes: a sound chip that hangs after resume, a BIOS or firmware
+  problem, or a driver bug for this board.
+do: Restart the PC and see whether sound works again.
+do: Update the kernel and the BIOS.
+do: Search for your board or laptop model with the line's text: some need a driver option (model= or probe_mask=);
+  it changes driver settings, so ask before you change it.
+device: pci {pci}
+word: codec = the audio chip that turns digital sound into analogue (and back).
+sources: https://github.com/torvalds/linux/blob/v6.12/sound/pci/hda/hda_controller.c - azx_rirb_get_response(): prints "azx_get_response timeout, switching to single_cmd mode: last cmd=0x%08x"
+
+id: hda-codec-probe-error
+match: ^snd_hda_intel ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): Codec #([0-9]+) probe error; disabling it\.\.\.$
+parts: pci=1, codec=2
+source: kernel
+level: worth-a-look
+sample: snd_hda_intel 0000:00:1f.3: Codec #2 probe error; disabling it...
+checked: yes
+plain: The sound controller listed an audio chip at slot {codec}, but the driver could not set it up, so it skips it.
+matters: Harmless if all your sound outputs work (often the BIOS lists a slot that is empty). Worth a look if an output
+  is missing, for example HDMI sound or the headphone jack.
+detail: When the controller starts, it reports which slots have an audio chip ("codec"). The driver then asks each one
+  who it is. If a slot does not answer, the driver leaves it out. The kernel's own comment says some BIOSes report
+  slots that do not exist.
+do: Check that every output you use is listed (pactl list short sinks, or the sound settings).
+do: If one is missing, update the kernel and the BIOS.
+do: If HDMI sound is missing, check that the monitor or TV is on and connected when the PC starts.
+device: pci {pci}
+word: codec = the audio chip that turns digital sound into analogue (and back).
+sources: https://github.com/torvalds/linux/blob/v6.12/sound/pci/hda/hda_controller.c - azx_probe_codecs(): prints "Codec #%d probe error; disabling it..."
+
+id: hda-no-codecs
+match: ^snd_hda_intel ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]): no codecs found!$
+parts: pci=1
+source: kernel
+level: worth-a-look
+sample: snd_hda_intel 0000:01:00.1: no codecs found!
+checked: yes
+plain: A sound controller found no audio chips behind it, so it has no outputs.
+matters: Harmless when it is the HDMI sound part of a graphics card with no screen (or a screen without speakers)
+  connected. Worth a look if it is your main sound card and you have no sound.
+detail: Every HD Audio controller reports which audio chips ("codecs") are attached. Graphics cards have their own
+  controller for HDMI and DisplayPort sound; with no screen attached it can report none. On a main board sound
+  controller it can mean the onboard audio is off in the BIOS, or a hardware or BIOS problem.
+do: Check which device it is: lspci -s followed by the address shown (graphics card or main board).
+do: For a graphics card: connect the screen and restart, if you want sound over HDMI.
+do: For the main board: check that onboard audio (HD Audio) is enabled in the BIOS, and update the BIOS.
+device: pci {pci}
+word: codec = the audio chip that turns digital sound into analogue (and back).
+word: HD Audio = Intel's standard for sound controllers; used by almost all PCs.
+sources: https://github.com/torvalds/linux/blob/v6.12/sound/pci/hda/hda_intel.c - azx_first_init(): prints "no codecs found!"
