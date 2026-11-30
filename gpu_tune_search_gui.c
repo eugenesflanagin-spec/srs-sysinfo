@@ -54,6 +54,8 @@ enum { HC_STARTED, HC_CARD, HC_RANGE, HC_RESULT, HC_N };
 
 typedef struct {
     GtkWidget *page, *card, *nums, *crash, *b_forget, *o_secs, *o_final, *o_start, *o_to, *o_step, *saved, *b_start, *b_stop, *b_hist;
+    GtkWidget *o_limit, *o_limit_note;   /* 3.1: the temperature limit (shared by the four pages and Quick tune) and its range */
+    int limit_asking;                    /* its typed confirmation is open or waiting */
     int ax;                         /* BS_AX_*: which search this page is (3.0 phase 8: one page per search, the same code) */
     const bs_axis *A;
     int ranged;                     /* the First / Last value boxes got the card's own range and defaults once */
@@ -201,8 +203,8 @@ static void nums_update(sgui *S)
     if (ok && n > 0 && S->ax != BS_AX_VOLTAGE) {   /* 3.0 phase 8: the numbers of the overclock and the efficiency search */
         char fin[200], tl[160];
         int mins = (n * c.seconds + c.final_s + 59) / 60;
-        if (g->junction_c >= 0 || g->edge_c >= 0) snprintf(tl, sizeof tl, "%s %d C", g->junction_c >= 0 ? "hotspot (junction)" : "edge", BS_DEF_LIMIT_C);
-        else snprintf(tl, sizeof tl, "%d C - but this card reports no temperature, so the limit cannot stop a step", BS_DEF_LIMIT_C);
+        if (g->junction_c >= 0 || g->edge_c >= 0) snprintf(tl, sizeof tl, "%s %d C", g->junction_c >= 0 ? "hotspot (junction)" : "edge", gtune_search_limit_get());
+        else snprintf(tl, sizeof tl, "%d C - but this card reports no temperature, so the limit cannot stop a step", gtune_search_limit_get());
         if (c.final_s) snprintf(fin, sizeof fin, "%d minute%s of load at the suggestion, in 60 s load / 15 s pause cycles", (c.final_s + 59) / 60,
                                 (c.final_s + 59) / 60 == 1 ? "" : "s");
         else snprintf(fin, sizeof fin, "none - the result will say \"not checked\"");
@@ -245,8 +247,8 @@ static void nums_update(sgui *S)
     } else
     if (ok && n > 0) {
         char fin[200], tl[160];
-        if (g->junction_c >= 0 || g->edge_c >= 0) snprintf(tl, sizeof tl, "%s %d C", g->junction_c >= 0 ? "hotspot (junction)" : "edge", BS_DEF_LIMIT_C);
-        else snprintf(tl, sizeof tl, "%d C - but this card reports no temperature, so the limit cannot stop a step", BS_DEF_LIMIT_C);
+        if (g->junction_c >= 0 || g->edge_c >= 0) snprintf(tl, sizeof tl, "%s %d C", g->junction_c >= 0 ? "hotspot (junction)" : "edge", gtune_search_limit_get());
+        else snprintf(tl, sizeof tl, "%d C - but this card reports no temperature, so the limit cannot stop a step", gtune_search_limit_get());
         if (c.final_s) snprintf(fin, sizeof fin, "%d minute%s of load at the suggestion, in 60 s load / 15 s pause cycles", (c.final_s + 59) / 60,
                                 (c.final_s + 59) / 60 == 1 ? "" : "s");
         else snprintf(fin, sizeof fin, "none - the result will say \"not checked\"");
@@ -295,6 +297,25 @@ static void hist_fill(sgui *S)
 /* ------------------------------------------------------------------ the card and the note */
 static int run_axis(const char *run);
 static void follow(sgui *S, const char *run);
+/* 3.1: the temperature limit box: 70 .. the highest for this card (gtr_limit_max: its critical temperature minus 5 C, at most
+   110; 100 without one), set to the remembered value (never past this card's highest) without asking anything */
+static void limit_box(sgui *S, const gtune_gpu *g)
+{
+    int crit = -1, mx = 100, v = gtune_search_limit_get();
+    const char *sn = "hotspot (junction)";
+    char t[400];
+    if (!S->o_limit) return;
+    if (g) mx = gtr_limit_max(g, &crit, &sn);
+    if (v > mx) v = mx;
+    S->limit_asking++;   /* (setting the box is not a choice: no question) */
+    gtk_spin_button_set_range(GTK_SPIN_BUTTON(S->o_limit), 70, mx);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(S->o_limit), v);
+    S->limit_asking--;
+    if (crit > 0) snprintf(t, sizeof t, "70 to %d C: this card's own critical %s temperature is %d C. Above 100 C you type the value to confirm it.", mx, sn, crit);
+    else snprintf(t, sizeof t, "70 to 100 C (this card reports no critical temperature)");
+    gtk_label_set_text(GTK_LABEL(S->o_limit_note), t);
+}
+
 static void refresh(sgui *S)
 {
     gtune_status *st = g_new0(gtune_status, 1);
@@ -308,6 +329,7 @@ static void refresh(sgui *S)
     if (S->idx < 0) S->idx = gtune_pick(st);
     g = S->idx >= 0 ? &st->gpu[S->idx] : NULL;
     if (g) snprintf(S->pci, sizeof S->pci, "%s", g->pci);
+    limit_box(S, g);
     if (g) { char v[24]; snprintf(t, sizeof t, "%s  (%s, PCI %s)  -  %s now %s", g->name, g->card, g->pci, S->A->what,
                                    sv(S->ax, v, sizeof v, S->ax == BS_AX_CLOCK ? g->sclk_off_mhz : S->ax == BS_AX_POWER ? g->cap_w :
                                                           S->ax == BS_AX_VRAM ? g->mclk_max_mhz : g->vo_mv)); }
@@ -961,6 +983,81 @@ static void pause_ask(sgui *S)
         if (g_slog) { fprintf(g_slog, "pause: end here\n"); fflush(g_slog); }
     } else if (g_slog) { fprintf(g_slog, "pause: decide later\n"); fflush(g_slog); }
 }
+/* ------------------------------------------------------------------ 3.1: the temperature limit above 100 C
+   (the owner's request: his card's own critical point is far above SRS's 95 C default). Above 100 C the value is typed to
+   confirm it, as gpu-burn's --accept-high-limit; only then is it remembered (SRSDEF.ini). Cancel puts the box back. */
+static void limit_typed(GtkEditable *e, gpointer d)
+{
+    GtkWidget *dl = d, *ok = gtk_dialog_get_widget_for_response(GTK_DIALOG(dl), GTK_RESPONSE_OK);
+    gtk_widget_set_sensitive(ok, bs_typed_is(gtk_entry_get_text(GTK_ENTRY(e)), GPOINTER_TO_INT(g_object_get_data(G_OBJECT(dl), "to"))));
+}
+int gtune_search_limit_confirm(GtkWidget *page, int value)
+{
+    sgui *S = page ? g_object_get_data(G_OBJECT(page), "sgui") : NULL;
+    GtkWidget *dl, *box, *row, *e;
+    char t[900];
+    int r;
+    if (!S || S->dead || g_sdlg) return 0;
+    if (value <= 100) return 1;
+    dl = dlg_new(S, "Temperature limit above 100 C", "Use this limit", &box);
+    {
+        char *mk = g_markup_printf_escaped("<big><b>A temperature limit of %d C</b></big>", value);
+        GtkWidget *l = lbl(NULL, 1);
+        gtk_label_set_markup(GTK_LABEL(l), mk);
+        g_free(mk);
+        gtk_box_pack_start(GTK_BOX(box), l, FALSE, FALSE, 4);
+    }
+    snprintf(t, sizeof t, "Above 100 C the card is near its own throttle and critical point: it slows itself down, and with weak cooling, "
+             "old thermal paste or an overclock a fault becomes more likely. SRS stops a step only at the value you set here (%d C) - it "
+             "never goes past the card's own critical temperature minus 5 C. The card's own protection stays on.", value);
+    dpar(box, "At your own risk.", t, 1);
+    dpar(box, "Where it applies.", "Every search (Undervolt, Overclock, Efficiency, VRAM speed) and Quick tune's Test... and Find best...; it is "
+         "remembered for you. The memory's own sensor gets the same rule against its own critical temperature.", 0);
+    row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    snprintf(t, sizeof t, "Type %d to confirm:", value);
+    gtk_box_pack_start(GTK_BOX(row), lbl(t, 0), FALSE, FALSE, 0);
+    e = gtk_entry_new();
+    gtk_entry_set_width_chars(GTK_ENTRY(e), 8);
+    {
+        AtkObject *a = gtk_widget_get_accessible(e);
+        if (a) atk_object_set_name(a, "Type the temperature limit to confirm it");
+    }
+    gtk_box_pack_start(GTK_BOX(row), e, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), row, FALSE, FALSE, 6);
+    g_object_set_data(G_OBJECT(dl), "entry", e);
+    g_object_set_data(G_OBJECT(dl), "to", GINT_TO_POINTER(value));
+    g_signal_connect(e, "changed", G_CALLBACK(limit_typed), dl);
+    gtk_widget_set_sensitive(gtk_dialog_get_widget_for_response(GTK_DIALOG(dl), GTK_RESPONSE_OK), FALSE);
+    r = gtd_run(&dl, &S->hold, &g_sdlg);
+    gtd_end(&dl);
+    if (g_slog) { fprintf(g_slog, "limit: %d %s\n", value, r == GTK_RESPONSE_OK ? "confirmed" : "not confirmed"); fflush(g_slog); }
+    return r == GTK_RESPONSE_OK;
+}
+
+static gboolean limit_idle(gpointer d)
+{
+    sgui *S = d;
+    int v, keep = gtune_search_limit_get();
+    if (S->dead) return G_SOURCE_REMOVE;
+    v = (int)gtk_spin_button_get_value(GTK_SPIN_BUTTON(S->o_limit));
+    if (v != keep && (v <= 100 || gtune_search_limit_confirm(S->page, v)) && !S->dead) {
+        if (gtune_search_limit_set(v)) gtk_label_set_text(GTK_LABEL(S->status), "The temperature limit could not be saved (SRSDEF.ini).");
+    }
+    if (!S->dead) {
+        S->limit_asking = 0;
+        refresh(S);   /* (the box shows what is remembered now; the plan text with it) */
+    }
+    return G_SOURCE_REMOVE;
+}
+static void on_limit(GtkSpinButton *s, gpointer d)
+{
+    sgui *S = d;
+    (void)s;
+    if (S->limit_asking) return;
+    S->limit_asking = 1;
+    g_idle_add(limit_idle, S);
+}
+
 static gboolean pause_idle(gpointer d) { sgui *S = d; if (!S->dead && S->paused && S->following) pause_ask(S); return G_SOURCE_REMOVE; }
 static void on_pause(GtkButton *b, gpointer d) { (void)b; pause_ask(d); }
 
@@ -1012,7 +1109,7 @@ static void on_start(GtkButton *b, gpointer d)
     GtkWidget *dl, *box;
     const char *head, *t;
     char run[64], *exe, a[12][32], dir[400], why[400];
-    const char *argv[24];
+    const char *argv[32];   /* (3.1: the limit and its confirmation too) */
     bs_cfg c;
     deep_t du;
     int i, n = 0, out_fd, deep, ov;
@@ -1102,6 +1199,20 @@ static void on_start(GtkButton *b, gpointer d)
     snprintf(a[2], sizeof a[2], "%d", c.seconds); argv[n++] = "--seconds"; argv[n++] = a[2];
     snprintf(a[3], sizeof a[3], "%d", c.final_s); argv[n++] = "--final-check"; argv[n++] = a[3];
     if (S->o_step) { snprintf(a[4], sizeof a[4], "%d", c.step); argv[n++] = "--step"; argv[n++] = a[4]; }
+    {   /* 3.1: the remembered temperature limit (above 100 C it was typed to confirm it; the runner checks it against the card) */
+        static char lim[16];
+        int lc = gtune_search_limit_get();
+        if (S->o_limit) {   /* (never past this card's own highest: a value remembered for another card is lowered to it) */
+            double lo = 0, hi = 0;
+            gtk_spin_button_get_range(GTK_SPIN_BUTTON(S->o_limit), &lo, &hi);
+            if (hi >= 70 && lc > (int)hi) lc = (int)hi;
+        }
+        if (lc != BS_DEF_LIMIT_C) {
+            snprintf(lim, sizeof lim, "%d", lc);
+            argv[n++] = "--limit"; argv[n++] = lim;
+            if (lc > 100) argv[n++] = "--accept-high-limit";
+        }
+    }
     if (deep) { snprintf(a[5], sizeof a[5], "to=%d", c.stop); argv[n++] = "--confirm"; argv[n++] = a[5]; }   /* (the value was typed above) */
     if (ov) argv[n++] = "--override-lact";   /* (owner F7: the tick; the runner and the service check it again) */
     argv[n] = NULL;
@@ -1165,6 +1276,12 @@ static void tdump(sgui *S)
     int rows = 0;
     fprintf(g_slog, "card: %s\n", gtk_label_get_text(GTK_LABEL(S->card)));
     fprintf(g_slog, "numbers: %s\n", gtk_label_get_text(GTK_LABEL(S->nums)));
+    if (S->o_limit) {   /* 3.1 */
+        double lo = 0, hi = 0;
+        gtk_spin_button_get_range(GTK_SPIN_BUTTON(S->o_limit), &lo, &hi);
+        fprintf(g_slog, "limit: box %d, remembered %d, range %.0f..%.0f, note: %s\n", (int)gtk_spin_button_get_value(GTK_SPIN_BUTTON(S->o_limit)),
+                gtune_search_limit_get(), lo, hi, gtk_label_get_text(GTK_LABEL(S->o_limit_note)));
+    }
     fprintf(g_slog, "why: %s\n", gtk_widget_get_visible(S->why) ? gtk_label_get_text(GTK_LABEL(S->why)) : "");
     fprintf(g_slog, "crash: %s\n", gtk_widget_get_visible(S->crash) ? gtk_label_get_text(GTK_LABEL(S->crash)) : "");
     fprintf(g_slog, "status: %s\n", gtk_label_get_text(GTK_LABEL(S->status)));
@@ -1250,7 +1367,7 @@ static gboolean script_tick(gpointer d)
     else if (!strcmp(cmd, "refresh")) refresh(S);
     else if (!strcmp(cmd, "set")) {
         GtkWidget *w = !strcmp(a1, "seconds") ? S->o_secs : !strcmp(a1, "final") ? S->o_final : !strcmp(a1, "start") ? S->o_start : !strcmp(a1, "to") ? S->o_to :
-                       !strcmp(a1, "step") ? S->o_step : NULL;
+                       !strcmp(a1, "step") ? S->o_step : !strcmp(a1, "limit") ? S->o_limit : NULL;
         if (!strcmp(a1, "final-seconds")) { S->final_s_override = atoi(a2); nums_update(S); }
         else if (w) gtk_spin_button_set_value(GTK_SPIN_BUTTON(w), atof(a2));
         else fprintf(g_slog, "set: no such option %s\n", a1);
@@ -1532,8 +1649,21 @@ GtkWidget *gtune_search_new(GtkWidget *tool, int axis)
         gtk_grid_attach(GTK_GRID(grid), S->o_step, 1, 4, 1, 1);
         g_signal_connect(S->o_step, "value-changed", G_CALLBACK(on_opt), S);
     }
+    S->o_limit = sp(70, 100, 1, BS_DEF_LIMIT_C, "GPU Burnin stops a step when the card reaches this temperature (the hotspot / junction when it "
+                    "reports one, else the edge). The same limit for every search and Quick tune, remembered for you. Above 100 C you type "
+                    "the value to confirm it; never above the card's own critical temperature minus 5 C.");
+    {
+        AtkObject *a = gtk_widget_get_accessible(S->o_limit);
+        if (a) atk_object_set_name(a, "Temperature limit in degrees C");
+    }
+    S->o_limit_note = lbl("", 1);
+    cls(S->o_limit_note, "dim-label", 1);
+    gtk_grid_attach(GTK_GRID(grid), lbl("Temperature limit (\u00b0C)", 0), 0, 5, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), S->o_limit, 1, 5, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), S->o_limit_note, 2, 5, 1, 1);
     gtk_container_add(GTK_CONTAINER(ex), grid);
     gtk_box_pack_start(GTK_BOX(v), ex, FALSE, FALSE, 0);
+    g_signal_connect(S->o_limit, "value-changed", G_CALLBACK(on_limit), S);
     g_signal_connect(S->o_secs, "value-changed", G_CALLBACK(on_opt), S);
     g_signal_connect(S->o_final, "value-changed", G_CALLBACK(on_opt), S);
     g_signal_connect(S->o_start, "value-changed", G_CALLBACK(on_opt), S);

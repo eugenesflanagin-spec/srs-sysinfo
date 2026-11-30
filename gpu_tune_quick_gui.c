@@ -71,6 +71,8 @@ struct qgui {
     GtkWidget *blk_note, *blk_fix;  /* what keeps every test and search from starting now, and its one fix */
     int blk_fx;
     GtkWidget *d_stress, *d_step, *d_final;
+    GtkWidget *d_limit, *d_limit_unit;  /* 3.1: the searches' shared temperature limit (gtune_search_limit_get) */
+    int limit_asking;
     GtkWidget *b_preview, *b_apply, *b_stress, *b_save, *b_export, *b_lact, *b_load, *b_start, *b_factory, *plan_note;
     GtkWidget *runbox, *prog, *prog2, *b_stop;
     GtkWidget *resbox, *res, *b_use, *b_applynow, *b_lactsave, *b_saveprof;
@@ -1485,6 +1487,42 @@ static void on_lact_apply(GtkButton *b, gpointer d)
 }
 
 /* ------------------------------------------------------------------ refresh */
+/* 3.1: the temperature limit row: 70 .. the card's highest (gtr_limit_max), set to the remembered value without asking */
+static void limit_row(qgui *Q, const gtune_gpu *g)
+{
+    int crit = -1, mx = 100, v = gtune_search_limit_get();
+    char t[160];
+    if (!Q->d_limit) return;
+    if (g) mx = gtr_limit_max(g, &crit, NULL);
+    if (v > mx) v = mx;
+    Q->limit_asking++;
+    gtk_spin_button_set_range(GTK_SPIN_BUTTON(Q->d_limit), 70, mx);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(Q->d_limit), v);
+    Q->limit_asking--;
+    snprintf(t, sizeof t, "\u00b0C, 70 to %d (Test..., Find best...)", mx);
+    gtk_label_set_text(GTK_LABEL(Q->d_limit_unit), t);
+}
+static gboolean limit_idle(gpointer d)
+{
+    qgui *Q = d;
+    int v;
+    if (Q->dead) return G_SOURCE_REMOVE;
+    v = spinv(Q->d_limit);
+    if (v != gtune_search_limit_get() && (v <= 100 || gtune_search_limit_confirm(Q->search[0], v)) && !Q->dead) {
+        if (gtune_search_limit_set(v)) say(Q, "The temperature limit could not be saved (SRSDEF.ini).");
+    }
+    if (!Q->dead) { Q->limit_asking = 0; limit_row(Q, gpu(Q)); }
+    return G_SOURCE_REMOVE;
+}
+static void on_limit(GtkSpinButton *s, gpointer d)
+{
+    qgui *Q = d;
+    (void)s;
+    if (Q->limit_asking || Q->setting) return;
+    Q->limit_asking = 1;
+    g_idle_add(limit_idle, Q);
+}
+
 static void refresh(qgui *Q)
 {
     gtune_status *st;
@@ -1501,6 +1539,7 @@ static void refresh(qgui *Q)
     g = gpu(Q);
     if (g) snprintf(Q->pci, sizeof Q->pci, "%s", g->pci);
     card_now(Q);
+    limit_row(Q, g);
     gtk_widget_set_visible(Q->l_amd, g && gtune_is_nvidia(g));
     for (i = 0; i < Q_N; i++) row_range(Q, &Q->row[i]);
     /* the deep tick: only when the administrator moved the floor past -110 mV */
@@ -1588,6 +1627,11 @@ static void tdump(qgui *Q)
     fprintf(g_qlog, "lact tick: %s\n", gtk_widget_get_visible(Q->lact_box) ? (ticked(Q->lact) ? "shown, ticked" : "shown, not ticked") : "hidden");
     fprintf(g_qlog, "saved: [%s]\n", ticked(Q->saved) ? "x" : " ");
     fprintf(g_qlog, "durations: stress %d s, step %d s, final %d min\n", spinv(Q->d_stress), spinv(Q->d_step), spinv(Q->d_final));
+    {   /* 3.1 */
+        double lo = 0, hi = 0;
+        gtk_spin_button_get_range(GTK_SPIN_BUTTON(Q->d_limit), &lo, &hi);
+        fprintf(g_qlog, "limit: box %d, remembered %d, range %.0f..%.0f\n", spinv(Q->d_limit), gtune_search_limit_get(), lo, hi);
+    }
     fprintf(g_qlog, "apply through lact: %s\n", gtk_widget_get_visible(Q->b_lact) ? "shown" : "hidden");
     fprintf(g_qlog, "progress: %s%s\n", Q->following ? "running: " : "", gtk_label_get_text(GTK_LABEL(Q->prog)));
     fprintf(g_qlog, "result: %s%s\n", gtk_widget_get_visible(Q->resbox) ? gtk_label_get_text(GTK_LABEL(Q->res)) : "",
@@ -1980,6 +2024,21 @@ GtkWidget *gtune_quick_new(GtkWidget *tool, GtkWidget *const search[4], GtkWidge
     Q->d_step = dur(grid, 1, "Search", "s per step (Find best...)", 1, 600, 10, BS_DEF_SECONDS, "How long a search loads the card at every value.", Q);
     Q->d_final = dur(grid, 2, "Final check", "min at the suggestion (0 = none)", 0, 60, 1, BS_DEF_FINAL_S / 60,
                      "The final check at a search's suggestion, in minutes of load.", Q);
+    {   /* 3.1: the temperature limit, the same one the search pages use (remembered; above 100 C typed to confirm) */
+        GtkWidget *l = lbl("Temperature limit", 0);
+        Q->d_limit = gtk_spin_button_new_with_range(70, 100, 1);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(Q->d_limit), BS_DEF_LIMIT_C);
+        gtk_widget_set_tooltip_text(Q->d_limit, "GPU Burnin stops a test or a search step when the card reaches this temperature. The same limit as "
+                                    "the search pages, remembered for you; above 100 C you type the value to confirm it; never above the card's own "
+                                    "critical temperature minus 5 C.");
+        gtk_label_set_mnemonic_widget(GTK_LABEL(l), Q->d_limit);
+        aname(Q->d_limit, "Temperature limit in degrees C");
+        Q->d_limit_unit = lbl("\u00b0C (Test..., Find best...)", 0);
+        gtk_grid_attach(GTK_GRID(grid), l, 0, 3, 1, 1);
+        gtk_grid_attach(GTK_GRID(grid), Q->d_limit, 1, 3, 1, 1);
+        gtk_grid_attach(GTK_GRID(grid), Q->d_limit_unit, 2, 3, 1, 1);
+        g_signal_connect(Q->d_limit, "value-changed", G_CALLBACK(on_limit), Q);
+    }
     gtk_box_pack_start(GTK_BOX(right), frame("Durations", grid), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(h), frame("Your plan", right), TRUE, TRUE, 0);
 

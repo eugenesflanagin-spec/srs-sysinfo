@@ -164,6 +164,7 @@ has "$TMP/p1" "row power: 290 (212 .. 374)" "the power row: up to the card's max
 has "$TMP/p1" "Tick \"I have saved my work and closed other programs\" first. [fix: Tick \"I have saved my work\"]" "a search that cannot start says why, with its fix next to it (the button says which box it ticks)"
 has "$TMP/p1" "lact tick: hidden" "no LACT: no LACT tick"
 has "$TMP/p1" "durations: stress 60 s, step 60 s, final 10 min" "the durations: the search pages' defaults"
+has "$TMP/p1" "limit: box 95, remembered 95, range 70..100" "3.1: the temperature limit row: 95 C, 70 to 100 C (the made-up card reports no critical temperature)"
 widthok "$TMP/p1" "the Quick tune page"
 blk "$L" dialog 1 >"$TMP/p2"
 has "$TMP/p2" "dialog: Preview (nothing is written)" "Preview: its own dialog"

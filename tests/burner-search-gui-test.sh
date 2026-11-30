@@ -670,11 +670,49 @@ grep -q "^  button: Start the search" "$L" && grep -q "^destroy-window: the wind
 grep -q "^start: [0-9a-z]" "$L" && ! grep -q "^start: cancelled" "$L" && bad "  ... a search was started" || ok "  ... no search was started"
 srs_glib_check "$TMP/gui-gone.out" "gone (G_DEBUG=fatal-criticals)" || fail=1
 leakcheck "after the window (gone)"
+echo "== 3.1: the temperature limit box - the card's range, a typed confirmation above 100 C, remembered (made-up crit files)"
+printf '112000\n' >"$H0/temp1_crit"   # the made-up card's edge sensor: critical at 112 C, so up to 107 C
+cat >"$TMP/script-limit" <<EOF
+show
+dump
+set limit 99
+dump
+set limit 105
+dialog
+dialog-press ok
+dialog-type 105
+dialog-press ok
+dump
+set limit 107
+dialog-press cancel
+dump
+quit
+EOF
+gui limit
+L=$TMP/gui-limit.log
+sect "$L" 2 | grep -q '^limit: box 95, remembered 95, range 70\.\.107, note: 70 to 107 C: this card.s own critical edge temperature is 112 C\.' \
+    && ok "the box: 95 C (the default), 70 to 107 C - the card's own critical 112 C minus 5" || bad "first limit line: $(sect "$L" 2 | grep '^limit:')"
+sect "$L" 4 | grep -q '^limit: box 99, remembered 99' && ok "99 C: taken without a question, remembered" || bad "99: $(sect "$L" 4 | grep '^limit:')"
+sect "$L" 6 | grep -q 'Type 105 to confirm' && sect "$L" 6 | grep -q 'At your own risk' && ok "105 C: the typed confirmation, with its warning" || bad "105 dialog: $(sect "$L" 6 | head -8)"
+sect "$L" 7 | grep -q 'ok is greyed' && ok "  ... its OK is greyed until the value is typed" || bad "  ... ok not greyed: $(sect "$L" 7)"
+grep -q '^limit: 105 confirmed' "$L" && sect "$L" 10 | grep -q '^limit: box 105, remembered 105' && ok "  ... typed 105: confirmed and remembered" || bad "  ... 105 not taken: $(sect "$L" 10 | grep '^limit:')"
+grep -q '^limit: 107 not confirmed' "$L" && sect "$L" 13 | grep -q '^limit: box 105, remembered 105' && ok "107 C cancelled: the box goes back to 105 C" || bad "cancel 107: $(sect "$L" 13 | grep '^limit:')"
+grep -Eq '^Search Temperature Limit ?= ?105$' "$XDG_CONFIG_HOME/srs/SRSDEF.ini" && ok "SRSDEF.ini: Search Temperature Limit = 105" || bad "ini: $(grep -i 'temperature limit' "$XDG_CONFIG_HOME/srs/SRSDEF.ini")"
+printf 'show\ndump\nquit\n' >"$TMP/script-limit2"
+SRS_TEST_SEARCH_PAGE=overclock gui limit2
+grep -q '^limit: box 105, remembered 105, range 70\.\.107' "$TMP/gui-limit2.log" && ok "a new window, another search page: 105 C remembered (one setting for all)" || bad "remembered: $(grep '^limit:' "$TMP/gui-limit2.log")"
+grep -q 'hotspot (junction) 105 C\|edge 105 C' "$TMP/gui-limit2.log" && ok "  ... and the page's plan text names 105 C" || bad "  ... plan text: $(grep -o '[a-z()]* [0-9]* C' "$TMP/gui-limit2.log" | head -3)"
+rm -f "$H0/temp1_crit"
+SRS_TEST_SEARCH_PAGE=overclock gui limit2
+grep -q '^limit: box 100, remembered 105, range 70\.\.100, note: 70 to 100 C (this card reports no critical temperature)' "$TMP/gui-limit2.log" \
+    && ok "no critical temperature: 70 to 100 C, the remembered 105 C shown as 100 C" || bad "no crit: $(grep '^limit:' "$TMP/gui-limit2.log")"
+printf '[SRSDEF]\nTheme=Light\nGPU Tuning Agreement=1, 2026-11-25\n[Tabs]\nLineup=Expert\n' >| "$XDG_CONFIG_HOME/srs/SRSDEF.ini"
 kill "$XPID" 2>/dev/null; wait "$XPID" 2>/dev/null; XPID=   # (waited for: 3.0 triple check)
 n=0; for f in burner-overclock burner-overclock-pause burner-overclock-result burner-efficiency burner-efficiency-result burner-vram burner-vram-result; do [ -s "$SHOTS/$f.png" ] && n=$((n + 1)) || bad "screenshot $f.png missing"; done
 [ $n = 7 ] && ok "7 screenshots of the overclock, efficiency and VRAM pages drawn"
 n=0; for f in burner-search burner-search-warning burner-search-running burner-search-result burner-search-crash burner-search-deep; do [ -s "$SHOTS/$f.png" ] && n=$((n + 1)) || bad "screenshot $f.png missing"; done
 [ $n = 6 ] && ok "6 screenshots drawn"
+
 if command -v tesseract >/dev/null; then
     hn=$(cat /proc/sys/kernel/hostname)
     leak=$(for f in "$SHOTS"/*.png; do tesseract "$f" - 2>/dev/null | grep -qiw -- "$hn" && basename "$f"; done)

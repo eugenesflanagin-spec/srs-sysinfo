@@ -59,7 +59,10 @@ GtkWidget *gtune_profiles_dialog(void);
 
 /* the tab's "Find a safe undervolt" page (3.0 phase 6, gpu_tune_search_gui.c): it runs the search runner as its own
    process and follows its event log; tool = the Try a setting page beside it (its session ends before a search) */
-GtkWidget *gtune_search_new(GtkWidget *tool, int axis);   /* axis: burner_search.h BS_AX_* - one page per search (3.0 phase 8) */
+GtkWidget *gtune_search_new(GtkWidget *tool, int axis);
+/* 3.1: a temperature limit above 100 C, typed to confirm it (the search pages and Quick tune; page = a search page).
+   1 = confirmed (or not above 100), 0 = not */
+int gtune_search_limit_confirm(GtkWidget *page, int value);   /* axis: burner_search.h BS_AX_* - one page per search (3.0 phase 8) */
 /* (owner, Quick tune) start the search of this page with these numbers, as if typed in its boxes: start, to (the last
    value), seconds per step, final check in seconds; saved = the caller's own "I have saved my work" was ticked; lact =
    "Test anyway while LACT runs" was ticked there (used only where the page itself offers it); tag (NULL = none): a word in
