@@ -103,7 +103,7 @@ sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/disk-io.c - btrfs
 sources: https://btrfs.readthedocs.io/en/latest/Scrub.html - Btrfs scrub: finding and repairing checksum errors
 
 id: btrfs-repaired
-match: ^BTRFS (info|error) \(device ([a-z0-9_-]+)[^)]*\): (read error corrected: ino [0-9]+ off [0-9]+|(scrub: )?fixed up error at logical [0-9]+ on )
+match: ^BTRFS (info|error) \(device ([a-z0-9_-]+)[^)]*\): (read error corrected: (root [0-9]+ )?ino [0-9]+ off [0-9]+|(scrub: )?fixed up error at logical [0-9]+ on )
 parts: dev=2
 source: kernel
 level: worth-a-look
@@ -111,6 +111,7 @@ sample: BTRFS info (device nvme0n1p2): read error corrected: ino 2611 off 4096 (
 sample: BTRFS error (device sda1): fixed up error at logical 1351876608 on dev /dev/sdb1 physical 1083441152
 sample: BTRFS error (device sda1): fixed up error at logical 1351876608 on mirror 2
 sample: BTRFS error (device sda1): scrub: fixed up error at logical 1351876608 on dev /dev/sdb1 physical 1083441152
+sample: BTRFS info (device nvme0n1p2): read error corrected: root 5 ino 2611 off 4096 (dev /dev/nvme0n1p2 sector 1052672)
 checked: yes
 plain: Btrfs found a bad copy of some data on the Btrfs file system {dev} and repaired it from a good copy.
 matters: Worth a look: nothing was lost this time, but a block on the drive was bad. If it happens again and again, the
@@ -132,6 +133,7 @@ sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/bio.c - btrfs_rep
 sources: https://github.com/torvalds/linux/blob/v6.12/fs/btrfs/scrub.c - scrub_stripe_report_errors(): prints "fixed up error at logical %llu on dev %s physical %llu" and "fixed up error at logical %llu on mirror %u"
 sources: https://btrfs.readthedocs.io/en/latest/Scrub.html - Btrfs scrub: finding and repairing checksum errors
 sources: https://github.com/torvalds/linux/blob/v7.3/fs/btrfs/scrub.c - scrub_stripe_report_errors() in Linux 7.3: "scrub: fixed up error at logical %llu on dev %s physical %llu" and "scrub: fixed up error at logical %llu on mirror %u"
+sources: https://github.com/torvalds/linux/blob/v7.4-rc5/fs/btrfs/bio.c - btrfs_repair_bbio_failure() in Linux 7.4-rc5: prints "read error corrected: root %llu ino %llu off %llu (dev %s sector %llu)" (the subvolume first)
 
 id: btrfs-unfixable
 match: ^BTRFS error \(device ([a-z0-9_-]+)[^)]*\): (scrub: )?unable to fixup \(regular\) error at logical [0-9]+ on

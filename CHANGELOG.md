@@ -50,7 +50,8 @@ Development version 3.0.99 until the release.
     7.3; the cited 6.12 wording still matches too): amdgpu device lines without the second "amdgpu:" (Linux 7.0 and
     newer; ring timeouts, resets, page faults, PSP and SMU), " Process ..." lines, "GPU reset(N) failed with error",
     "VRAM is lost" with the card's address, the new SMU "No response / I'm very busy ... msg_reg" and "bus error"
-    lines; Btrfs scrub lines with "scrub: " and "Transaction N aborted (-EIO)"; jbd2 with the error number; the new
+    lines; Btrfs scrub lines with "scrub: ", "Transaction N aborted (-EIO)" and (7.4) "read error corrected: root N ino
+    ..."; jbd2 with the error number; the new
     WARNING and hard-lockup formats; hung tasks "blocked in I/O wait"; the TSC "frequency skew" lines; xHCI's "Event
     dma ... not part of TD". Also: NVIDIA's Xid 79 line counts as "fallen off the bus" (Fix soon), NVMe multipath
     path names (nvme0c1n1) are recognised (the commands name the drive, nvme0n1), and a systemd description with a
