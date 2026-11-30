@@ -402,10 +402,16 @@ $(DIST)/test/explain-unit: tests/explain_unit.c $(EXPLAINLIB) $(EXPLAINHDR)
 $(DIST)/test/explain-fuzz-replay: tests/explain_fuzz.c $(EXPLAINLIB) $(EXPLAINHDR)
 	@mkdir -p $(@D)
 	$(CC) $(WFLAGS) $(TESTSAN) -D_DEFAULT_SOURCE -I. -DEX_FUZZ_REPLAY -o $@ tests/explain_fuzz.c $(EXPLAINLIB) -lm
-check-explain: $(DIST)/test/explain-unit
+# (check-explain runs in the release workflow too: its own build without sanitizers, so it needs only gcc and python3;
+# make test-explain runs the same checks under ASan + UBSan)
+$(DIST)/test/explain-check: tests/explain_unit.c $(EXPLAINLIB) $(EXPLAINHDR)
+	@mkdir -p $(@D)
+	$(CC) $(WFLAGS) -O1 -D_DEFAULT_SOURCE -I. -o $@ tests/explain_unit.c $(EXPLAINLIB) -lm
+check-explain: $(DIST)/test/explain-check
 	python3 tools/gen_explain.py --check
-	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/explain-unit --check data/explain
+	$(DIST)/test/explain-check --check data/explain
 test-explain: native $(DIST)/test/explain-unit $(DIST)/test/explain-fuzz-replay
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/explain-unit --check data/explain
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/explain-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/explain-fuzz-replay --mutate 20000 tests/explain_corpus/*
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) ASAN_OPTIONS=verify_asan_link_order=0:detect_leaks=0 tests/explain-test.sh $(NATIVE)/sysreport-search

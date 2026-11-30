@@ -864,7 +864,7 @@ separators (`n/a` stays `n/a`), and the registers people read as numbers get ext
 
 | Line | What it shows |
 |---|---|
-| `APERF / MPERF` | The two clock counters' ratio: the CPU's average clock against its nominal clock since the counters began (1.000 = at the nominal clock, above 1 = boosting). Where SRS reads the nominal clock (ACPI CPPC `nominal_freq`), an **average clock** line in MHz follows; SRS never guesses a clock. |
+| `APERF / MPERF` | The two clock counters' ratio: the CPU's average clock against its nominal clock since the counters began (1.000 = at the nominal clock, above 1 = boosting). Where SRS reads the nominal clock (ACPI CPPC `nominal_freq`, taken at the measured base clock on a BCLK / eCLK PC), an **average clock** line in MHz follows; SRS never guesses a clock. |
 | `CORE_ENERGY_STAT`, `PKG_ENERGY_STAT` | The energy counters also in **joules**, using the energy unit of `RAPL_PWR_UNIT` (bits 12:8, 1/2^N J; usually 1/2^16 J = 15.3 uJ). They are 32-bit counters that wrap to 0 after 2^32 units (65,536 J with 1/2^16 J), so one reading is the energy since the last wrap; MSR Setup turns two readings into watts. |
 | `current P-state`, `P-state asked for`, `highest P-state number allowed`, `current limit` | The P-state numbers in `PSTATE_STATUS`, `PSTATE_CONTROL` and `PSTATE_CURRENT_LIMIT` (P0 is the fastest). |
 | `highest`, `nominal`, `lowest non-linear`, `lowest perf` | The four byte fields of `CPPC_CAP1`, on the CPU's own 0-255 performance scale. |

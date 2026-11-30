@@ -1440,7 +1440,8 @@ static void s_cpu_tweak(srs_out *o)
    CPUs as the hex table above it, every value in decimal (thousands separators), and the fields people read as numbers:
    - MPERF / APERF: counts; APERF / MPERF is the average clock against the clock MPERF counts at (the kernel's
      arch/x86/kernel/cpu/aperfmperf.c, v6.12: "BusyMHz = delta_APERF / delta_MPERF * freq_base"); a clock in MHz only
-     where SRS reads the nominal clock (ACPI CPPC nominal_freq), never a made-up one;
+     where SRS reads the nominal clock (ACPI CPPC nominal_freq, which the kernel works out at a 100 MHz base clock, times
+     cpu_clock_ratio() for the measured BCLK / eCLK - MPERF counts at the TSC rate, which includes it), never a made-up one;
    - CORE_ENERGY_STAT / PKG_ENERGY_STAT: joules, in units of 1/2^ESU J where ESU = RAPL_PWR_UNIT bits 12:8, the counter
      being bits 31:0 (Linux drivers/powercap/intel_rapl_common.c, v6.12: ENERGY_UNIT_MASK 0x1F00, ENERGY_UNIT_OFFSET 8,
      ENERGY_STATUS_MASK 0xffffffff; intel_rapl_msr.c's rapl_msr_priv_amd reads MSR_AMD_RAPL_POWER_UNIT 0xc0010299 and
@@ -1553,7 +1554,8 @@ static void msr_decimal(srs_out *o, const char *text)
         char b[32];
         const char *tm = getenv("SRS_TEST_MSR_NOMINAL_MHZ"), *ts = getenv("SRS_TESTING");
         if (ts && !strcmp(ts, "1")) nominal = tm ? atof(tm) : 0;
-        else if (rd_str("/sys/devices/system/cpu/cpu0/acpi_cppc/nominal_freq", b, sizeof b)) nominal = atof(b);
+        else if (rd_str("/sys/devices/system/cpu/cpu0/acpi_cppc/nominal_freq", b, sizeof b))
+            nominal = atof(b) * cpu_clock_ratio();   /* nominal_freq is worked out at a 100 MHz base clock: at the measured one (BCLK / eCLK) */
     }
 #define MD_NEWLINE(name) do { snprintf(lab[nl], sizeof lab[0], "%s", name); for (c = 0; c < ncpu; c++) snprintf(all[nl][c], 48, "n/a"); } while (0)
 #define MD_FIELD(label, shift, mask, fmt) do { MD_NEWLINE(label); \
@@ -1627,7 +1629,7 @@ static void msr_decimal(srs_out *o, const char *text)
     if (nominal > 0) {
         char d[40], b[200];
         md_sepf(nominal, 0, d, sizeof d);
-        snprintf(b, sizeof b, "Average clock = APERF / MPERF x the nominal clock %s MHz (ACPI CPPC nominal_freq).", d);
+        snprintf(b, sizeof b, "Average clock = APERF / MPERF x the nominal clock %s MHz (ACPI CPPC nominal_freq, at the measured base clock).", d);
         so_note(o, b);
     }
     so_note(o, "CORE_ENERGY_STAT and PKG_ENERGY_STAT are 32-bit counters in units of 1/2^N J (N = RAPL_PWR_UNIT bits 12:8): they wrap to 0 "
