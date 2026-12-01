@@ -7520,7 +7520,23 @@ GPU reset a moment ago, the service waits its 15 s of quiet first,
 because it never writes to a card during that wait.) The search runs as
 its own program, so you can close the window and open it again: the page
 finds the search and follows it again. While it runs, <em>Try a
-setting</em> is locked and says why.</p>
+setting</em> is locked and says why. While a search runs, the page's
+header names the value the card <strong>started at</strong> and the one
+the search has it on <strong>now</strong> (for example <em>voltage
+offset: started at −110 mV, now −130 mV (final check)</em>); after the
+search it reads the card again (<em>voltage offset now ...</em>).
+<em>Quick tune</em> says the same while its run goes on: its card values
+are those <em>read before this run began</em>, and its rows say <em>at
+the start</em> instead of <em>now</em> until the run ends.</p>
+<p><strong>The final check takes a while</strong> (10 minutes of load by
+default, about 12 minutes with its pauses), and the page shows how far
+it is: the line on top says, for example, <em>Final check at −130 mV:
+load 4 of 10 - 3 passed - about 9 min left</em>, and between two loads
+<em>load 3 of 10 passed (3 passed so far) - pause 15 s, load 4 of 10
+next</em>; the running row says <em>final check: load 4 of 10: 20 s of
+60</em>. Its length is the <strong>Final check (minutes)</strong> box
+under <strong>Options</strong> (0 = none: the result then says <em>not
+checked</em>).</p>
 <p><img src="../images/burner-search-running.png"
 alt="A search running" /></p></li>
 <li><p>The result: <strong>Suggested: −30 mV (checked by the final
@@ -7677,9 +7693,18 @@ has passed, and when the GPU service ended the search's session (or
 stopped running: then there is none at all) before the final check could
 pass. It is not the search's suggestion: the search did not finish, so
 no value was proven to be the limit, and SRS's profiles do not take it.
-Use it only with care; a whole search is safer. If you set the final
-check to 0, there is no final check to wait for: Stop after the failing
-step still gives the suggestion, marked <em>not checked</em>.</p>
+Use it only with care; a whole search is safer. When you stop the final
+check itself, the result says how far it got - for example <em>the final
+check did not finish: 5 of its 10 loads at −180 mV passed before you
+stopped it (the whole check takes about 14 min; its length: Options,
+Final check (minutes))</em> - and, as SRS keeps no search result for a
+partial suggestion (<strong>Import a search result...</strong> cannot
+take it), how to use it anyway: <em>Try a setting</em>, set the value,
+<strong>Apply</strong>, then <strong>Save current values as...</strong>
+on the <strong>Profiles</strong> page (a profile that is <em>not
+checked</em>). If you set the final check to 0, there is no final check
+to wait for: Stop after the failing step still gives the suggestion,
+marked <em>not checked</em>.</p>
 <p><em>When SRS's GPU service stops running</em> during a search (it
 crashed or was stopped), the search notices within about 15 s, gives GPU
 Burnin up to 15 s more to end, and so ends within about 30 s. It asks
@@ -44828,7 +44853,10 @@ folder <code>~/.local/state/srs</code>, its <code>burner-runs</code>, or
 the session opens). One search at a time.</p>
 <p>The event lines (<code>--events</code>, and always in
 <code>~/.local/state/srs/burner-runs/RUN.jsonl</code>):
-<code>search_start</code> (values, card, limits, kernel_watch),
+<code>search_start</code> (values, card, limits, kernel_watch;
+<code>now</code>: the card's value of the searched setting at the start;
+3.1.0: <code>final_load_s</code> and <code>final_pause_s</code>, one
+load of the final check and the pause after it),
 <code>step_start</code>, <code>sample</code> (step_t_s, gflops, errors,
 hot_c, power_w, clock_mhz), <code>step_result</code> (verdict pass /
 fail / none / limit, failure, detail, seconds, gflops, errors, hot_c,
@@ -44838,24 +44866,27 @@ power_w), <code>quiet_wait</code>, <code>step_back</code>,
 when the service stopped running), <code>search_end</code> (ending
 completed / failure / limit / no-verdict / not-started, failure,
 last_good, suggestion, partial_suggestion, checked, returned,
-service_gone, text, start_value, end_value; a search that did not start
-has no <code>returned</code>: it changed nothing).
-<code>step_back</code> has <code>ok</code> and, when it failed,
-<code>detail</code>. Every line has <code>event</code>, <code>t_s</code>
-(seconds since the start) and <code>run</code>. Failure words:
-compute-errors, kernel-reset, service-reset, no-answer, device-lost,
-runtime-error, timeout, crash, card-gone, temperature-limit, stopped,
-not-started, setup-error, session-ended, refused, apply-failed,
-other-card-reset, unknown-card-reset, service-restarted, kernel-log-gap,
-service-gone, stuck, session-unconfirmed, card-unreadable,
-files-unwritable, load-too-short; for the overclock and the efficiency
-search also speed-drop, no-speed, no-power, power-implausible; for the
-VRAM search also vram-errors, memory-errors, bandwidth-flat,
-bandwidth-fell, no-bandwidth, probe-changed, vram-incomplete,
-memory-counters-unclear (its <code>step_result</code> lines carry
-<code>bandwidth_gbs</code>, <code>probe_mb</code> and
-<code>probe_reps</code>, its <code>sample</code> lines
-<code>bandwidth_gbs</code>).</p>
+service_gone, text, start_value, end_value; 3.1.0:
+<code>final_passed</code> and <code>final_total</code>, the final
+check's loads that passed and the planned loads, when it began - after a
+Stop during it the run record's <code>final_check</code> and summary
+also say <em>N of M loads passed</em>; a search that did not start has
+no <code>returned</code>: it changed nothing). <code>step_back</code>
+has <code>ok</code> and, when it failed, <code>detail</code>. Every line
+has <code>event</code>, <code>t_s</code> (seconds since the start) and
+<code>run</code>. Failure words: compute-errors, kernel-reset,
+service-reset, no-answer, device-lost, runtime-error, timeout, crash,
+card-gone, temperature-limit, stopped, not-started, setup-error,
+session-ended, refused, apply-failed, other-card-reset,
+unknown-card-reset, service-restarted, kernel-log-gap, service-gone,
+stuck, session-unconfirmed, card-unreadable, files-unwritable,
+load-too-short; for the overclock and the efficiency search also
+speed-drop, no-speed, no-power, power-implausible; for the VRAM search
+also vram-errors, memory-errors, bandwidth-flat, bandwidth-fell,
+no-bandwidth, probe-changed, vram-incomplete, memory-counters-unclear
+(its <code>step_result</code> lines carry <code>bandwidth_gbs</code>,
+<code>probe_mb</code> and <code>probe_reps</code>, its
+<code>sample</code> lines <code>bandwidth_gbs</code>).</p>
 <p>A search is confirmed back on its start values when the session's
 return worked and the card reads them: each value is compared only when
 it was readable at the start, and the search's own value must read back
