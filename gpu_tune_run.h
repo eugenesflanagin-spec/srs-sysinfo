@@ -160,6 +160,14 @@ int  gtr_pause_outcome(const char *run, double wait_s, int *confirmed, char *tex
 /* the folders (made when missing, mode 0700) */
 const char *gtr_runs_dir(char *b, size_t n);
 const char *gtr_results_dir(char *b, size_t n);
+/* 3.1.0 (the owner's hands-on test, 2026-12-01): is value v of axis on the card at pci known to have crashed it - a run
+   record of the last 24 hours (not skip_run) that failed at a value as deep / as high in a way that shows instability (a
+   GPU reset, a hang, wrong results: bs_failure_unstable), or a step that never finished (the crash note)? 1 = yes, why
+   says which, with the time. The power limit: never. A search never puts such a start value back at its end: it puts
+   its own checked suggestion, the last value SRS checked on the card, or factory settings instead (and says so) */
+int  gtr_value_crashed(const char *pci, int axis, int v, const char *skip_run, char *why, size_t n);
+/* ... any of the card's present voltage offset, core clock offset and memory clock (the warning before a search) */
+int  gtr_card_crashed(const char *pci, int vo_mv, int sclk_mhz, int mclk_mhz, char *why, size_t n);   /* (GTN_NONE = not read) */
 /* the history: the newest run records first. Returns the count */
 int  gtr_history_list(bs_record *out, int max);
 /* "burner history" as text or JSON (a list of the records' summaries). 0 = shown */

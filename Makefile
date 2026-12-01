@@ -301,12 +301,14 @@ test-search: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(D
 # suggested cap and its typed number, Stop / a reset / a killed search during the pause, only the clock offset written;
 # the efficiency table, never a power limit above the card's present or factory limit; results as profiles; 3.1.0:
 # tests/burner-power-above-test.sh - the owner's card at 374 W of factory 304 W: a typed start above factory, the flag,
-# never above the present limit, a suggestion only below factory, a Quick tune Test of one power limit). NO GPU load
+# never above the present limit, a suggestion only below factory, a Quick tune Test of one power limit; and
+# tests/burner-safe-return-test.sh - a search never puts back start values that crashed the card). NO GPU load
 # of any kind: the step test is a stand-in that loads nothing. The two pages are in tests/burner-search-gui-test.sh.
 test-find: native $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so $(DIST)/test/burner-search-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=1 $(DIST)/test/burner-search-unit
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burner-find-test.sh $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burner-power-above-test.sh $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
+	ASAN_OPTIONS=verify_asan_link_order=0:abort_on_error=1:detect_leaks=0 tests/burner-safe-return-test.sh $(NATIVE)/sysreport-search $(DIST)/test/srs-burnerd-test $(DIST)/test/fake-sysfs.so
 
 # SRS Burner's "Find best VRAM speed" (3.0): whole searches by the runner against srs-burnerd's TEST build on the made-up
 # card, with the scripted step test reporting scripted bandwidths (tests/burner-vram-test.sh: no wrong values but a FALLING

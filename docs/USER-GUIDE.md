@@ -4219,6 +4219,32 @@ marked *NOT checked*. At the end the tuning session puts the
 card back on **the values it had when the search began**. If SRS itself dies during a search, the GPU service does
 that by itself after its quiet wait.
 
+*Start values that crashed the card are never put back* (new in 3.1.0, found by the owner's hands-on test: a stress
+test at −150 mV ended in a GPU reset, the search put −150 mV back, the next search began there, found and checked
+−140 mV - and at its end put −150 mV back again, and the card crashed a third time). At the end of every search (and
+of Quick tune's *Test...* and *Stress test the plan...*) SRS first asks: did one of the start values crash this card -
+in this run, or in a run of the last 24 hours (a GPU reset, a hang, the GPU no longer answering, wrong results, at a
+value as deep or as high), or is a step that never finished noted there? If so it does **not** put that value back.
+Instead, in this order:
+
+1. this search's own suggestion, when it **passed its final check** just now (−140 mV in the owner's case);
+2. else **the last value SRS checked** on this card for that setting (a search result whose final check passed, from
+   any earlier search, and that never crashed the card since);
+3. else **factory settings** (*Go back to factory settings*).
+
+The other start values stay as they were. The search says it plainly, in its window, on the command line and in its
+record, for example: *The start values were NOT put back: −150 mV crashed the card at 12:17 (GPU reset in the kernel
+log; run undervolt-plan-...). So SRS put back −140 mV, the value this search just checked, and the other start values
+as they were.*
+
+*Before the first step* a search on a card that sits on such a value warns you, in the plan and in the Start dialog:
+*CAUTION: the card is on a value that crashed it: −150 mV crashed the card at 12:17 ... Set a safe value first?* -
+Cancel, then *Try a setting* or *Go back to factory settings*. If you start anyway, that value is not put back at the
+end. *Try a setting* itself stays free: you can set any value within SRS's limits by hand (with its warnings and
+typed numbers) - only the **automatic** put-back of a search avoids a value that crashed the card. (When SRS itself
+dies during a search, SRS's GPU service still puts the start values back by itself, as before: it does not read the
+search's records.)
+
 *A step that never finished.* Before every step SRS writes a small note to disk (the *marker*). It stays until the
 card is confirmed off that value: the step passed, or after a failure the card went back to a value that passed, or
 the search's end put the start values back. So if the PC locks up or restarts during the step - or in the wait after

@@ -1213,6 +1213,16 @@ static void on_start(GtkButton *b, gpointer d)
     dpar(box, "", gtk_label_get_text(GTK_LABEL(S->nums)), 0);
     for (i = 0; (t = bs_warning_par(S->ax, i, &head)); i++) dpar(box, head, t, i == 0);
     if (ov) dpar(box, "LACT is running.", "This search is a test while LACT runs (Test anyway): LACT puts its own values back at its next apply.", 1);
+    if (S->idx >= 0) {   /* 3.1.0 (the owner's hands-on test): the card is on a value that crashed it recently */
+        const gtune_gpu *cg = &S->st->gpu[S->idx];
+        char cw[500], ct[800];
+        if (gtr_card_crashed(cg->pci, cg->vo_mv, cg->sclk_off_mhz, cg->mclk_max_mhz, cw, sizeof cw)) {
+            snprintf(ct, sizeof ct, "%s. Set a safe value first? (Cancel, then Try a setting or Go back to factory settings.) If you start anyway, "
+                     "SRS will NOT put that value back at the end: it puts this search's checked suggestion, the last value SRS checked on this "
+                     "card, or factory settings back instead.", cw);
+            dpar(box, "The card is on a value that crashed it.", ct, 1);
+        }
+    }
     deep = S->ax == BS_AX_VOLTAGE && c.stop < BS_DEEP_CONFIRM_MV;
     /* 3.1.0: a first power limit above factory (the tick; a card above factory only) is typed to confirm it, as Try a setting
        asks for a power limit above factory, with the same words */

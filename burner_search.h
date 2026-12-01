@@ -363,7 +363,16 @@ typedef struct {
     char ending[24], failure[24], summary[1024];
     int past_cap;                   /* the run went past the suggested limit (the number was typed at its pause) */
     int last_value;                 /* the last value of the plan (BS_NONE = not given): the range burner history shows */
+    int first_fail;                 /* 3.1.0: the value of the step that failed (BS_NONE = none) */
 } bs_record;
 int bs_record_parse(const char *text, bs_record *r);   /* 1 = read */
+
+/* 3.1.0 (the owner's hands-on test, 2026-12-01: a search put back start values that had crashed the card minutes before,
+   and the card crashed again). Is this failure one that shows the card is NOT stable at that value - a GPU reset, a hang,
+   a lost card, a crash of the test, wrong results? (Not a speed or bandwidth rule, not a "no verdict" ending) */
+int bs_failure_unstable(const char *failure);
+/* is v on axis as deep / as high as a value bad that failed that way (the voltage offset: v <= bad; the core clock offset
+   and the memory clock: v >= bad)? The power limit: never (a lower or equal limit does not make a card unstable) */
+int bs_value_unsafe(int axis, int v, int bad);
 
 #endif

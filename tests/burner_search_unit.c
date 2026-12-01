@@ -632,6 +632,24 @@ int main(void)
         }
         CHECK(strstr(bs_failure_words("speed-drop"), "useful point") && strstr(bs_failure_words("no-speed"), "no verdict"), "the new failure words");
     }
+    puts("== 3.1.0: values that crashed the card (never put back automatically)");
+    {
+        bs_record r;
+        CHECK(bs_failure_unstable("kernel-reset") && bs_failure_unstable("compute-errors") && bs_failure_unstable("no-answer") && bs_failure_unstable("card-gone"),
+              "a GPU reset, wrong results, a GPU that stopped answering, a lost card: unstable");
+        CHECK(!bs_failure_unstable("speed-drop") && !bs_failure_unstable("stopped") && !bs_failure_unstable("temperature-limit") && !bs_failure_unstable("") &&
+              !bs_failure_unstable(NULL) && !bs_failure_unstable("bandwidth-flat"), "a speed rule, Stop, the temperature limit, no failure: not unstable");
+        CHECK(bs_value_unsafe(BS_AX_VOLTAGE, -150, -150) && bs_value_unsafe(BS_AX_VOLTAGE, -160, -150) && !bs_value_unsafe(BS_AX_VOLTAGE, -140, -150),
+              "the voltage offset: -150 and -160 mV are as deep as a crash at -150 mV, -140 mV is not");
+        CHECK(bs_value_unsafe(BS_AX_CLOCK, 400, 400) && bs_value_unsafe(BS_AX_CLOCK, 425, 400) && !bs_value_unsafe(BS_AX_CLOCK, 375, 400) &&
+              bs_value_unsafe(BS_AX_VRAM, 1400, 1375) && !bs_value_unsafe(BS_AX_VRAM, 1350, 1375), "the clocks: as high or higher is unsafe");
+        CHECK(!bs_value_unsafe(BS_AX_POWER, 300, 300) && !bs_value_unsafe(BS_AX_VOLTAGE, BS_NONE, -150) && !bs_value_unsafe(BS_AX_VOLTAGE, -150, BS_NONE),
+              "the power limit, or a value not known: never");
+        CHECK(bs_record_parse("{\"format\":\"srs-burner-run\",\"run\":\"undervolt-plan-x\",\"kind\":\"undervolt\",\"first_fail\":-150,\"failure\":\"kernel-reset\"}", &r) &&
+              r.first_fail == -150 && !strcmp(r.failure, "kernel-reset"), "a run record's first failing value is read back");
+        CHECK(bs_record_parse("{\"format\":\"srs-burner-run\",\"run\":\"x\",\"kind\":\"undervolt\",\"first_fail\":null}", &r) && r.first_fail == BS_NONE,
+              "  ... and none when it is null");
+    }
     puts("== Find best efficiency: only lower power limits, the table's suggestion (3.0 phase 8)");
     {
         bs_row r[6] = { { 290, 100, 290 }, { 274, 99, 272 }, { 258, 97, 250 }, { 242, 93, 230 }, { 226, 88, 214 }, { 212, 80, 200 } };

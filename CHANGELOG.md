@@ -119,6 +119,30 @@ SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affi
 
 ### Fixed
 
+- **Fixed: a search put back start values that had just crashed the card - and the card crashed again.** (The owner's
+  hands-on test of 3.1.0-0.1 on 2026-12-01, SRS's GPU service journal: a Quick tune stress test at −150 mV ended in a
+  GPU reset at 12:17, and the search's end put its start values - −150 mV, +400 MHz - back at 12:17:42; the next
+  undervolt search began from −150 mV, went −150, −160, −170 mV (a GPU reset), stepped back, suggested −140 mV and
+  checked it - and its end put −150 mV back again at 12:22:33; the card crashed a third time at 12:24.) The cause: the
+  end of every search asked SRS's GPU service for the session's start values, whatever they were
+  (gpu_tune_run.c, the end of gtr_search). Now a search first checks whether a start value crashed the card - in this
+  run, or in a run of the last 24 hours on this card (a GPU reset, a hang, the GPU no longer answering, wrong results,
+  at a value as deep or as high), or a step that never finished is noted there - and then puts back, in this order:
+  this search's own suggestion that just passed its final check, else the last value SRS checked on this card for that
+  setting, else factory settings. The other start values stay as they were. It says plainly what it put back and why
+  ("The start values were NOT put back: −150 mV crashed the card at 12:17 (GPU reset in the kernel log; run ...). So
+  SRS put back −140 mV, the value this search just checked"), in the window, the command line and the run record.
+  - **Before the first step**, a search on a card that sits on such a value warns: "CAUTION: the card is on a value
+    that crashed it: ... Set a safe value first?" - in `--plan`, at the start and in the page's Start dialog.
+  - Try a setting stays free to set any value within SRS's limits by hand; only the automatic put-back changes.
+  - Tests: tests/burner-safe-return-test.sh replays the owner's sequence on a made-up card (an earlier checked −100 mV;
+    a stress test at −150 mV with a GPU reset: −100 mV put back, not −150 mV; a search from −150 mV with a reset at
+    −170 mV and −140 mV checked: −140 mV put back, the warning before the first step; nothing checked known: factory
+    settings; a start value that never crashed: put back as before) - it fails on the code before this fix
+    (fb70da0: the card is left on −150 mV each time); tests/burner_search_unit.c.
+- **Fixed: Quick tune's Test... of one power limit could never run** ("there is no lower power limit to compare
+  with": a table of one row was refused). It now runs one row and measures it (speed, power drawn, work per watt), and
+  suggests nothing, as a test should.
 - **Fixed: Find best VRAM speed could start BELOW the card's current VRAM speed, and that change could freeze the PC.**
   (Found by the owner's hands-on test of 3.0.99 on 2026-12-01: the card was at 1375 MHz, the search was started from
   1259 MHz, so its very first change LOWERED the memory clock - and the whole PC froze; the graphics card's display
@@ -158,6 +182,10 @@ SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affi
 
 ### Known limits and what was not tested
 
+- **Not changed (decision for the owner): when SRS itself dies during a search**, SRS's GPU service still puts the
+  session's start values back by itself after its quiet wait - it does not read the search's records, so it cannot
+  tell that a start value crashed the card. The search's own end (the normal case, and both of the owner's crashes)
+  avoids such values.
 - **Known risk - any live VRAM speed change:** on the owner's RX 9070 XT a single live change of the memory clock (with
   LACT running and a -115 mV / +450 MHz setting) froze the PC; SRS cannot tell beforehand which cards or which changes
   do that. The fix above keeps a search from ever lowering the memory clock and warns before every change, but every

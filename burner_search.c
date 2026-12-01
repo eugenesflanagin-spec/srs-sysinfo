@@ -907,7 +907,25 @@ int bs_record_parse(const char *t, bs_record *r)
         r->last_value = BS_NONE;
         for (i = 0; i < BS_MAX_STEPS && (e = tj_at(vs, i)); i++) if (tj_num(e, &x)) r->last_value = x;
     }
+    if (!tj_num(tj_key(t, "first_fail"), &r->first_fail)) r->first_fail = BS_NONE;   /* (3.1.0) */
     return r->run[0] != 0;
+}
+
+int bs_failure_unstable(const char *f)
+{
+    static const char *const k[] = { "compute-errors", "kernel-reset", "service-reset", "no-answer", "device-lost", "runtime-error",
+                                     "timeout", "crash", "card-gone", "stuck", "vram-errors", "memory-errors", NULL };
+    int i;
+    for (i = 0; f && k[i]; i++) if (!strcmp(f, k[i])) return 1;
+    return 0;
+}
+
+int bs_value_unsafe(int axis, int v, int bad)
+{
+    if (v == BS_NONE || bad == BS_NONE || v == BS_UNKNOWN || bad == BS_UNKNOWN) return 0;
+    if (axis == BS_AX_VOLTAGE) return v <= bad;
+    if (axis == BS_AX_CLOCK || axis == BS_AX_VRAM) return v >= bad;
+    return 0;
 }
 
 /* ---------------------------------------------------------------- the warning before a search (window and command line) */
