@@ -944,7 +944,7 @@ This group holds the items that SIV64X (System Information Viewer, by Ray Hinchl
 ## Problems and errors
 `problems` - Linux data
 
-**In plain words.** This start-up's warnings and errors from the kernel log and the system journal, each explained in plain words (SRS 3.1). In the main window it is the second tab of the Operating system page, with filters, a box to explain any pasted line, and buttons to open the device's page and to copy a line for a bug report; see [User Guide 6.17](../USER-GUIDE.md#617-problems-and-errors-31). This item is the same list as text: its Report tab, Copy and Save Report.
+**In plain words.** This start-up's warnings and errors from the kernel log and the system journal, each explained in plain words (SRS 3.1). In the main window it is the second tab of the Operating system page, with filters, a box to explain any pasted line, and buttons to open the device's page and to copy a line for a bug report (Menu -> Explain an Error... opens it with the cursor in the box); see [User Guide 6.17](../USER-GUIDE.md#617-problems-and-errors-31). This item is the same list as text: its Report tab, Copy and Save Report.
 
 **What you see.**
 - `Kernel lines` / `Service lines` - where the lines were read from: the kernel log (`/dev/kmsg`), srs-root's saved copy (`dmesg-raw.txt` with levels since 3.1, or `dmesg.txt` without them in an older cache), or the journal's copy; the system journal (`journalctl`).

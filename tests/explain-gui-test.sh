@@ -147,6 +147,43 @@ if command -v strace >/dev/null; then
     grep -qF -- "$K" "$TMP/strace-pc" && grep -qF -- "$J" "$TMP/strace-pc" && ok "  ... positive control: opened on Problems and errors, they are read" || bad "  ... positive control: not read on the page itself"
 else ok "skip strace (not installed)"; fi
 
+echo "== Explain an Error... from the menus: Problems and errors opens on its page, the keyboard in the Explain a line box"
+# menu TAG MENU WINDOW-ARGS...: the window on General Info (or the classic view), then SRS_TEST_EXPLAIN_MENU builds that
+# menu with its own builder and activates its entry (the entry's own handler); the page's dump says what is shown
+menu() {
+    local tag=$1 m=$2; shift 2
+    env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_EXPLAIN_KMSG="$K" SRS_TEST_EXPLAIN_JOURNAL="$J" SRS_TEST_EXPLAIN_SYS="$S" \
+        SRS_TEST_EXPLAIN_GUI_DUMP="$TMP/dump-$tag" ${m:+SRS_TEST_EXPLAIN_MENU=$m} timeout 120 nice -n 19 "$GUI" "$@" >"$TMP/gui-$tag.out" 2>&1 & GPID=$!
+    wait "$GPID"; GRC=$?; GPID=
+    [ "$GRC" = 0 ] || bad "$tag: the window ended with $GRC ($(grep SRS-TEST "$TMP/gui-$tag.out" | tail -2))"
+    [ -s "$TMP/dump-$tag" ] || bad "$tag: no dump of the page"
+    srs_glib_check "$TMP/gui-$tag.out" "$tag" || fail=1
+}
+# where TAG WHAT: the page shown and the keyboard in the box
+where() {
+    grep -qx 'shown=problems' "$TMP/dump-$1" && grep -qx 'focus=Lines to explain' "$TMP/dump-$1" \
+        && ok "$2: the Problems page is shown, the keyboard is in the Explain a line box" || bad "$2: $(grep -E '^(shown|focus)=' "$TMP/dump-$1" | tr '\n' ' ')"
+}
+menu mhead header --gui-new --gui-open=windows
+grep -qxF 'SRS-TEST: explain menu header: label=E_xplain an Error... underline=1 accessible=Explain an Error...' "$TMP/gui-mhead.out" \
+    && ok "the window's menu: \"E_xplain an Error...\" (Alt+X), accessible name \"Explain an Error...\"" || bad "header entry: $(grep 'label=' "$TMP/gui-mhead.out")"
+grep -qxF 'SRS-TEST: explain menu header: now page=Operating system tab=problems' "$TMP/gui-mhead.out" && ok "  ... it goes from General Info to Operating system > Problems and errors" || bad "  ... $(grep 'now page' "$TMP/gui-mhead.out")"
+where mhead "  ... the window's menu"
+menu mclassic classic --gui-classic
+grep -qxF 'SRS-TEST: explain menu classic: label=Explain an Error (_Kernel and Service Logs)... underline=1 accessible=Explain an Error (Kernel and Service Logs)...' "$TMP/gui-mclassic.out" \
+    && ok "the Classic Menu (also the tray's SRS Menu): \"Explain an Error (_Kernel and Service Logs)...\" (Alt+K)" || bad "classic entry: $(grep 'label=' "$TMP/gui-mclassic.out")"
+grep -qxF 'SRS-TEST: explain menu classic: now page=Operating system tab=problems' "$TMP/gui-mclassic.out" && ok "  ... from the classic view it opens the main window on the page (the box is only there)" || bad "  ... $(grep 'now page' "$TMP/gui-mclassic.out")"
+where mclassic "  ... the Classic Menu"
+menu mtray tray --gui-new --gui-open=windows
+grep -qxF 'SRS-TEST: explain menu tray: label=Explain an Error... underline=0 accessible=Explain an Error...' "$TMP/gui-mtray.out" \
+    && ok "the tray icon's menu: \"Explain an Error...\" (no Alt+letters there, like its other entries)" || bad "tray entry: $(grep 'label=' "$TMP/gui-mtray.out")"
+where mtray "  ... the tray icon's menu"
+menu mreport header,report --gui-new --gui-open=windows
+grep -qxF 'SRS-TEST: explain menu: before: tab problems on report' "$TMP/gui-mreport.out" && ok "with the tab already open on its Report ..." || bad "report first: $(grep 'before' "$TMP/gui-mreport.out")"
+where mreport "  ... the entry still shows the Problems page"
+menu mopen "" --gui-new --gui-open=explain
+where mopen "srs-gui --gui-open=explain (the desktop launcher's Explain an Error action)"
+
 echo "== the Report reads the logs in a worker thread, never on the window's main thread (strace: who opened, who started journalctl)"
 # strace -f prefixes every line with the thread id; the main thread's id is the process id (the first line, execve). The
 # made-up kmsg file must be opened, and the journalctl stand-in started, by another thread. Report tab (new window) and

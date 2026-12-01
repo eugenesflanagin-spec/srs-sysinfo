@@ -8,7 +8,7 @@ Icon=srs
 Terminal=false
 Categories=System;Monitor;
 Keywords=SIV;system;information;hardware;sensors;PCI;USB;CPU;SMART;report;
-Actions=Sensors;Processors;Burnin;Benchmark;CacheMemory;Storage;OsLatency;Compute;Work;Network;GpuBench;GpuCompare;Pi;Lookup;Find;Classic;
+Actions=Sensors;Processors;Burnin;Benchmark;CacheMemory;Storage;OsLatency;Compute;Work;Network;GpuBench;GpuCompare;Pi;Lookup;Find;Explain;Classic;
 
 [Desktop Action Sensors]
 Name=Sensors
@@ -69,6 +69,10 @@ Exec=srs-gui --gui-open=idlookup
 [Desktop Action Find]
 Name=Find in System Report
 Exec=srs-gui --gui-open=find
+
+[Desktop Action Explain]
+Name=Explain an Error
+Exec=srs-gui --gui-open=explain
 
 [Desktop Action Classic]
 Name=Classic View (SIV-style windows)

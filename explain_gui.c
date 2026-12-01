@@ -343,6 +343,24 @@ static void on_destroy(GtkWidget *w, gpointer d)
     if (!G->loading) g_free(G);   /* else the reading job frees it when it ends */
 }
 
+/* ---------------------------------------------------------------- the menus' "Explain an error..." */
+static gboolean focus_idle(gpointer d)   /* once more after the window is up (a window being presented may move the focus) */
+{
+    GtkWidget *w = d;
+    if (gtk_widget_get_toplevel(w) && gtk_widget_is_toplevel(gtk_widget_get_toplevel(w))) gtk_widget_grab_focus(w);
+    g_object_unref(w);
+    return G_SOURCE_REMOVE;
+}
+void explain_page_focus_line(GtkWidget *page)
+{
+    egui *G = page ? g_object_get_data(G_OBJECT(page), "egui") : NULL;
+    GtkWidget *p = page ? gtk_widget_get_parent(page) : NULL;
+    if (!G || !G->paste) return;   /* (no explanation list: the page shows why, there is no box) */
+    if (GTK_IS_STACK(p)) gtk_stack_set_visible_child(GTK_STACK(p), page);
+    gtk_widget_grab_focus(G->paste);
+    g_idle_add(focus_idle, g_object_ref(G->paste));
+}
+
 /* ---------------------------------------------------------------- tests */
 static void dump_widget(GtkWidget *w, gpointer d)
 {
@@ -399,6 +417,13 @@ static void test_steps(egui *G)
         fprintf(f, "row=%s|%s|%s|%s|%s|%s\n", c[0], c[1], c[2], c[3], c[4], c[5]);
         for (int i = 0; i < 6; i++) g_free(c[i]);
     } while (gtk_tree_model_iter_next(m, &it));
+    {   /* which of the tab's pages is shown, and where the keyboard is (the menus' "Explain an error...") */
+        GtkWidget *p = gtk_widget_get_parent(G->page), *top = gtk_widget_get_toplevel(G->page), *fw;
+        AtkObject *ao;
+        fw = GTK_IS_WINDOW(top) ? gtk_window_get_focus(GTK_WINDOW(top)) : NULL;
+        fprintf(f, "shown=%s\nfocus=%s\n", GTK_IS_STACK(p) && gtk_stack_get_visible_child_name(GTK_STACK(p)) ? gtk_stack_get_visible_child_name(GTK_STACK(p)) : "(no stack)",
+                !fw ? "(none)" : (ao = gtk_widget_get_accessible(fw)) && atk_object_get_name(ao) ? atk_object_get_name(ao) : "(no name)");
+    }
     fprintf(f, "device_button=%d copy_button=%d clear_button=%d opened=%s\n", gtk_widget_get_sensitive(G->devbtn), gtk_widget_get_sensitive(G->copybtn),
             gtk_widget_get_sensitive(G->clear), G->opened);
     {

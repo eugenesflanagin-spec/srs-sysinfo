@@ -664,7 +664,7 @@ System / Monitor):</p>
 Processors, Stress &amp; Burnin, Benchmark, Cache &amp; Memory, Storage,
 OS latency, CPU compute, Everyday work, Network, GPU Benchmark, GPU
 compute comparison, SRS Pi, Device ID Lookup, Find in System Report,
-Classic View (16 in all).</td>
+Explain an Error (3.1), Classic View (17 in all).</td>
 </tr>
 <tr>
 <td><strong>SRS Stress &amp; Burnin</strong></td>
@@ -1407,6 +1407,12 @@ href="#user-guide--5-root-only-data-srs-root">5</a>).</td>
 <strong>Device ID Lookup...</strong> (Ctrl+L)</td>
 <td>The tools of <a href="#user-guide--96-find-search-a-full-system-report">9.6</a>
 and <a href="#user-guide--95-device-id-lookup">9.5</a>.</td>
+</tr>
+<tr>
+<td><strong>Explain an Error...</strong> (3.1)</td>
+<td>Opens Operating system &gt; Problems and errors with the cursor in
+its <strong>Explain a line</strong> box: paste a log line and press
+Explain (<a href="#user-guide--617-problems-and-errors-31">6.17</a>).</td>
 </tr>
 <tr>
 <td><strong>Classic View</strong></td>
@@ -3308,6 +3314,15 @@ and SRS explains it.</li>
 <p>Nothing is changed and nothing is sent anywhere. The explanations
 come from a list that is part of SRS. A line SRS does not know yet is
 marked <strong>Unknown</strong>, and says so.</p>
+<p><strong>To explain one line straight away:</strong> <strong>Menu
+-&gt; Explain an Error...</strong> (Alt+X in the menu), the tray icon's
+menu, the classic view's Menu (<strong>Explain an Error (Kernel and
+Service Logs)...</strong>), the <strong>Explain an Error</strong> action
+of SRS's entry in the desktop's application menu, or
+<code>srs-gui --gui-open=explain</code>. Each opens this tab on its
+Problems page with the cursor in the <strong>Explain a line</strong>
+box: paste and press <strong>Explain</strong> (Alt+X). From the classic
+view it opens the main window, as the box is only there.</p>
 <p><img src="../images/problems-page.png"
 alt="Problems and errors: the list on the left, the explanation on the right" /></p>
 <p><strong>The page, from the top.</strong></p>
@@ -3669,10 +3684,12 @@ Pi..., Crypto Benchmark..., Prime Sieve..., Cache &amp; Memory...,
 Storage Benchmark..., OS Latency..., CPU Compute..., Everyday Work...,
 Network Benchmark..., GPU Benchmark... and GPU Comparison...; then
 <strong>Device ID Lookup...</strong>, <strong>Find in
-Report...</strong>, and <strong>Classic view</strong> (from the main
-window) or <strong>Open the new main window</strong> (when SRS started
-in the classic view). Every entry has its own underlined letter (Alt +
-letter).</p>
+Report...</strong>, <strong>Explain an Error (Kernel and Service
+Logs)...</strong> (3.1: opens the new main window on Problems and
+errors, <a href="#user-guide--617-problems-and-errors-31">6.17</a>), and
+<strong>Classic view</strong> (from the main window) or <strong>Open the
+new main window</strong> (when SRS started in the classic view). Every
+entry has its own underlined letter (Alt + letter).</p>
 <p><img src="../images/classic-menu.png" alt="The classic Menu" /></p>
 <p><em>The classic Menu, opened with the Menu button on the classic main
 window.</em></p>
@@ -10482,10 +10499,12 @@ and load, updated every 2 seconds.</li>
 <li><strong>Middle-click:</strong> show / hide SRS.</li>
 <li><strong>Tray menu:</strong> Show SRS / Hide to Tray, Sensors,
 Processors, Stress &amp; Burnin (CPU / GPU)..., Benchmark..., Find...,
-<strong>SRS Menu</strong> (the full menu), <strong>Quit SRS</strong>
-(called Exit before 2.5). Quit SRS really ends SRS (it asks first while
-a stress test or benchmark runs). Sensors and Processors open their page
-in the main window (or their panel in the classic view).</li>
+Explain an Error... (3.1, <a
+href="#user-guide--617-problems-and-errors-31">6.17</a>), <strong>SRS Menu</strong>
+(the full menu), <strong>Quit SRS</strong> (called Exit before 2.5).
+Quit SRS really ends SRS (it asks first while a stress test or benchmark
+runs). Sensors and Processors open their page in the main window (or
+their panel in the classic view).</li>
 <li><code>srs-gui --gui-tray</code> (or, since 2.5,
 <code>srs-gui --tray</code>) starts hidden in the tray.</li>
 <li>Hide to Tray also hides The Big Top (<a
@@ -28255,7 +28274,8 @@ from the kernel log and the system journal, each explained in plain
 words (SRS 3.1). In the main window it is the second tab of the
 Operating system page, with filters, a box to explain any pasted line,
 and buttons to open the device's page and to copy a line for a bug
-report; see <a href="#user-guide--617-problems-and-errors-31">User
+report (Menu -&gt; Explain an Error... opens it with the cursor in the
+box); see <a href="#user-guide--617-problems-and-errors-31">User
 Guide 6.17</a>. This item is the same list as text: its Report tab, Copy
 and Save Report.</p>
 <p><strong>What you see.</strong></p>
@@ -42880,7 +42900,7 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         count the primes up to the limit, checked against the known count (default 1e9, all threads);
         asks first, --yes starts at once
 
-srs-gui only: --gui-open=ITEM[,ITEM|stressburn|burnin|stress|bench|ipi|latency|pi|crypto|prime|cachemem|storagebench|oslatency|compute|work|netbench|gpubench|gpuburn|gpucompare|gputune|gputune-vrm|cudatoolkit|loadterms|sensors|idlookup|find]
+srs-gui only: --gui-open=ITEM[,ITEM|stressburn|burnin|stress|bench|ipi|latency|pi|crypto|prime|cachemem|storagebench|oslatency|compute|work|netbench|gpubench|gpuburn|gpucompare|gputune|gputune-vrm|cudatoolkit|loadterms|sensors|idlookup|find|explain]
         open those panels / tools at start (also SRS_OPEN=...), --gui-tray start in the tray
         --gui-classic start in the classic SIV-style main window, --gui-new in the new one
         --gui-open=power-cost the Power &amp; Cost page; --power-recorder record its history with no window</code></pre>
@@ -47634,7 +47654,11 @@ on).</td>
 <td><code>--gui-open=WHAT[,WHAT...]</code></td>
 <td>Also open these panels or tools at start. In the main window an item
 opens on its page (for example <code>sensors</code> on the Sensors
-page); in the classic view it opens as its own panel.</td>
+page); in the classic view it opens as its own panel.
+<code>explain</code> (3.1): Operating system &gt; Problems and errors
+with the keyboard in its <strong>Explain a line</strong> box (the main
+window, also from the classic view), like the menus' <strong>Explain an
+Error...</strong>.</td>
 </tr>
 <tr>
 <td><code>--gui-tray</code></td>

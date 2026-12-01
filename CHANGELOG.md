@@ -18,6 +18,12 @@ Development version 3.0.99 until the release.
     count and first / last time, the most serious first. On the right the explanation, Open device page (SRS's USB
     tree, PCI, drive or volume page for the device the line names) and Copy for a bug report (always without
     identifiers). Below, **Explain a line**: paste up to 200 lines from any PC.
+  - **Explain an Error...** (design 2.3) opens the tab on its Problems page with the cursor in the Explain a line box:
+    in the window's Menu (Alt+X), the tray icon's menu, the classic Menu ("Explain an Error (Kernel and Service
+    Logs)...", Alt+K; from the classic view it opens the main window, where the box is), the desktop entry's new
+    action **Explain an Error** and `srs-gui --gui-open=explain` (CLI reference and man page). Tested under Xvfb: each
+    menu's own entry and handler, its label, Alt+letter and accessible name, the page shown and the keyboard focus,
+    also when the tab was open on its Report (tests/explain-gui-test.sh).
   - From a terminal: `sysreport-search explain` (the list; `--prev-boot`, `--since 24h|7d`, `--kernel`, `--services`,
     `--all`, `--json`) and `sysreport-search explain --line "<the line>"` (or `--line -` for standard input);
     `--entries` lists the explanations, `--data DIR` tries new ones. Exit 0 / 3 (no line explained) / 1 / 2.

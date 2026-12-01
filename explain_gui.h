@@ -13,5 +13,8 @@
 
 /* the page. open_item = the main window's "show this item's page" (Open device page uses it) */
 GtkWidget *explain_page_new(void (*open_item)(const char *id));
+/* 3.1 (design 2.3, the menus' "Explain an error..."): PAGE (explain_page_new's widget, shown in its tab) - its stack
+   shows it, and the keyboard goes to the Explain a line box */
+void explain_page_focus_line(GtkWidget *page);
 
 #endif

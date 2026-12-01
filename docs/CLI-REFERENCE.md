@@ -295,7 +295,7 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         count the primes up to the limit, checked against the known count (default 1e9, all threads);
         asks first, --yes starts at once
 
-srs-gui only: --gui-open=ITEM[,ITEM|stressburn|burnin|stress|bench|ipi|latency|pi|crypto|prime|cachemem|storagebench|oslatency|compute|work|netbench|gpubench|gpuburn|gpucompare|gputune|gputune-vrm|cudatoolkit|loadterms|sensors|idlookup|find]
+srs-gui only: --gui-open=ITEM[,ITEM|stressburn|burnin|stress|bench|ipi|latency|pi|crypto|prime|cachemem|storagebench|oslatency|compute|work|netbench|gpubench|gpuburn|gpucompare|gputune|gputune-vrm|cudatoolkit|loadterms|sensors|idlookup|find|explain]
         open those panels / tools at start (also SRS_OPEN=...), --gui-tray start in the tray
         --gui-classic start in the classic SIV-style main window, --gui-new in the new one
         --gui-open=power-cost the Power & Cost page; --power-recorder record its history with no window
@@ -2540,7 +2540,7 @@ Every `cachemem`, `storage`, `os-latency`, `compute`, `work`, `net`, `gpu`, `gpu
 | Option | What it does |
 |---|---|
 | (none) | Open the main window (the window with the sidebar, or the classic one when **Options -> Start in classic view** is on). |
-| `--gui-open=WHAT[,WHAT...]` | Also open these panels or tools at start. In the main window an item opens on its page (for example `sensors` on the Sensors page); in the classic view it opens as its own panel. |
+| `--gui-open=WHAT[,WHAT...]` | Also open these panels or tools at start. In the main window an item opens on its page (for example `sensors` on the Sensors page); in the classic view it opens as its own panel. `explain` (3.1): Operating system > Problems and errors with the keyboard in its **Explain a line** box (the main window, also from the classic view), like the menus' **Explain an Error...**. |
 | `--gui-tray` | Start hidden in the system tray (used by the autostart entry). |
 | `--tray` | The same as `--gui-tray` (2.5): start with only the tray icons - SRS's own and / or the live tray meters (User Guide 11.1). |
 | `--gui-classic` | Start in the classic view: SIV's main window with its button row, every item in its own panel (as in SRS 1.1). |

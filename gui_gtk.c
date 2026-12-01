@@ -205,6 +205,7 @@ static swin *g_classic;   /* the classic main window when it was opened from the
 static int g_home_open;   /* the new main window exists */
 
 static void open_item(const char *id);   /* new main window: show the item's page, else a classic panel */
+static void open_explain(void);          /* 3.1: Explain an error... - Problems and errors, the Explain a line box */
 static void open_expert_vrm(void);   /* 3.0: the expert VRM page in the tab open_item raised */
 static void home_open(int as_main);
 static void home_refresh_data(void);
@@ -1338,6 +1339,7 @@ static void on_menu_tool(GtkMenuItem *mi, gpointer data)
     else if (!strcmp(t, "guide")) open_guide(NULL);
     else if (!strcmp(t, "idlookup")) open_tool(W_IDLOOKUP, 0);
     else if (!strcmp(t, "find")) open_tool(W_FIND, 0);
+    else if (!strcmp(t, "explain")) open_explain();   /* 3.1 */
     else if (!strcmp(t, "save")) save_dialog(0);
     else if (!strcmp(t, "saveall")) save_dialog(1);
     else if (!strcmp(t, "root")) run_root();
@@ -1384,7 +1386,7 @@ static void build_menu(GtkWidget *menu)
         { NULL, NULL } };
     static const struct { const char *label, *tool; } tools[] = {
         { "Device _ID Lookup...", "idlookup" }, { "_Find in Report...", "find" }, { "The Big Top (Live GPU and System Activit_y)...", "gputop" },
-        { NULL, NULL } };
+        { "Explain an Error (_Kernel and Service Logs)...", "explain" }, { NULL, NULL } };
     int g, i, n = srs_section_count();
     {
         GtkWidget *sub = gtk_menu_new();
@@ -4992,6 +4994,7 @@ static void on_tray_open(GtkMenuItem *mi, gpointer d)
     else if (!strcmp(t, "stressburn")) open_tool(W_BURN, 3);
     else if (!strcmp(t, "bench")) open_tool(W_BENCH, BK_BENCH);
     else if (!strcmp(t, "find")) open_tool(W_FIND, 0);
+    else if (!strcmp(t, "explain")) open_explain();   /* 3.1 */
     else if (!strcmp(t, "gputune")) open_item("gpu-tuning");
     else open_item(t);
 }
@@ -5003,16 +5006,17 @@ static void on_tray_bigtop(GtkMenuItem *mi, gpointer d)
     gpu_top_window_open_page(g_main ? GTK_WINDOW(g_main->win) : NULL, GPU_TOP_PAGE_PERFORMANCE);
 }
 
-static void tray_build_menu(void)
+/* the tray icon's menu (showitem: its Show / Hide entry) */
+static GtkWidget *tray_menu_new(GtkWidget **showitem)
 {
     static const struct { const char *label, *target; } quick[] = {
         { "Sensors", "sensors" }, { "Processors", "processors" }, { "Stress & Burnin (CPU / GPU)...", "stressburn" },
-        { "Benchmark...", "bench" }, { "Find...", "find" }, { NULL, NULL } };
+        { "Benchmark...", "bench" }, { "Find...", "find" }, { "Explain an Error...", "explain" }, { NULL, NULL } };
     GtkWidget *m = gtk_menu_new(), *it, *sub;
     int i;
-    g_tray.showitem = gtk_menu_item_new_with_label(g_tray.hidden ? "Show SRS" : "Hide to Tray");
-    g_signal_connect(g_tray.showitem, "activate", G_CALLBACK(on_tray_toggle), NULL);
-    gtk_menu_shell_append(GTK_MENU_SHELL(m), g_tray.showitem);
+    *showitem = gtk_menu_item_new_with_label(g_tray.hidden ? "Show SRS" : "Hide to Tray");
+    g_signal_connect(*showitem, "activate", G_CALLBACK(on_tray_toggle), NULL);
+    gtk_menu_shell_append(GTK_MENU_SHELL(m), *showitem);
     it = gtk_menu_item_new_with_label("The Big Top (Task Manager)");   /* the same words as the meter icons' menu */
     g_signal_connect(it, "activate", G_CALLBACK(on_tray_bigtop), NULL);
     gtk_menu_shell_append(GTK_MENU_SHELL(m), it);
@@ -5033,6 +5037,12 @@ static void tray_build_menu(void)
     g_signal_connect(it, "activate", G_CALLBACK(on_tray_exit), NULL);
     gtk_menu_shell_append(GTK_MENU_SHELL(m), it);
     gtk_widget_show_all(m);
+    return m;
+}
+
+static void tray_build_menu(void)
+{
+    GtkWidget *m = tray_menu_new(&g_tray.showitem);
     g_tray.menu(g_tray.ind, GTK_MENU(m));
     if (g_tray.target) g_tray.target(g_tray.ind, g_tray.showitem);   /* middle click = show / hide */
 }
@@ -7596,6 +7606,22 @@ static void open_expert_vrm(void)
     gtune_expert_go_in(g_home ? g_home->w->win : NULL, "vrm");
 }
 
+/* 3.1 (design 2.3): Explain an Error... (the menu, the Classic Menu, the tray, --gui-open=explain): Operating system >
+   Problems and errors on its Problems page, the keyboard in the Explain a line box. The box is only in the main window:
+   from the classic view that window is opened first */
+static void open_explain(void)
+{
+    swin *t;
+    int cat;
+    if (!g_home) home_open(0);
+    if (!g_home) return;
+    cat = cat_of_id("problems");
+    home_go(cat);
+    t = tab_add(cat, "problems", 1);
+    gtk_window_present(GTK_WINDOW(g_home->w->win));
+    if (t && t->stack) explain_page_focus_line(gtk_stack_get_child_by_name(GTK_STACK(t->stack), "problems"));
+}
+
 static void on_go_cat(GtkButton *b, gpointer d) { (void)b; home_go(GPOINTER_TO_INT(d)); }
 
 static void on_launch(GtkButton *b, gpointer d)
@@ -7616,6 +7642,7 @@ static void on_launch(GtkButton *b, gpointer d)
     else if (bench_tool_sub(t) >= 0) open_tool(W_BENCH, bench_tool_sub(t));
     else if (!strcmp(t, "idlookup")) open_tool(W_IDLOOKUP, 0);
     else if (!strcmp(t, "find")) open_tool(W_FIND, 0);
+    else if (!strcmp(t, "explain")) open_explain();   /* 3.1 */
     else if (!strcmp(t, "save")) save_dialog(0);
     else if (!strcmp(t, "saveall")) save_dialog(1);
     else if (!strcmp(t, "root")) run_root();
@@ -8268,10 +8295,10 @@ static GtkWidget *hmenu_add(GtkWidget *m, const char *label, const char *act, gu
     return it;
 }
 
-static void on_menu_btn(GtkButton *b, gpointer d)
+/* the main window's menu (the button at the top right, Ctrl+M) */
+static GtkWidget *header_menu_new(void)
 {
     GtkWidget *m = gtk_menu_new(), *sub, *it;
-    (void)d;
     /* MNEMONIC-MENU: header-menu */
     hmenu_add(m, "Save _Report...", "save", GDK_KEY_s, GDK_CONTROL_MASK);
     hmenu_add(m, "Save _All Items...", "saveall", 0, 0);
@@ -8290,6 +8317,7 @@ static void on_menu_btn(GtkButton *b, gpointer d)
     gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
     hmenu_add(m, "_Find in System Report...", "find", GDK_KEY_f, GDK_CONTROL_MASK | GDK_SHIFT_MASK);
     hmenu_add(m, "Device _ID Lookup...", "idlookup", GDK_KEY_l, GDK_CONTROL_MASK);
+    hmenu_add(m, "E_xplain an Error...", "explain", 0, 0);   /* 3.1: Problems and errors, the Explain a line box */
     gtk_menu_shell_append(GTK_MENU_SHELL(m), gtk_separator_menu_item_new());
     hmenu_add(m, "Classic _View (SIV-style windows)", "classic", 0, 0);
     sub = gtk_menu_new();
@@ -8303,6 +8331,13 @@ static void on_menu_btn(GtkButton *b, gpointer d)
     hmenu_add(m, "_Quit", "quit", GDK_KEY_q, GDK_CONTROL_MASK);
     /* MNEMONIC-END */
     gtk_widget_show_all(m);
+    return m;
+}
+
+static void on_menu_btn(GtkButton *b, gpointer d)
+{
+    GtkWidget *m = header_menu_new();
+    (void)d;
     gtk_menu_popup_at_widget(GTK_MENU(m), GTK_WIDGET(b), GDK_GRAVITY_SOUTH_EAST, GDK_GRAVITY_NORTH_EAST, NULL);
 }
 
@@ -8698,6 +8733,46 @@ static void pr_test_dump(void)
     fclose(f);
     exit(0);
 }
+/* tests (SRS_TESTING=1, SRS_TEST_EXPLAIN_MENU=header|classic|tray[,report]): that menu as its own builder makes it, its
+   "Explain an Error..." entry activated (gtk_menu_item_activate: the entry's own handler); ",report" opens Problems and
+   errors on its Report first. Standard error gets the entry's label and accessible name and where the window is then;
+   the page's own dump (SRS_TEST_EXPLAIN_GUI_DUMP, explain_gui.c) says which page is shown and where the keyboard is */
+static gboolean explain_menu_test(gpointer d)
+{
+    const char *m = getenv("SRS_TEST_EXPLAIN_MENU");
+    GtkWidget *menu, *found = NULL, *dummy = NULL;
+    GList *l, *kids;
+    AtkObject *ao;
+    swin *t;
+    if (!d && strstr(m, ",report") && g_home) {   /* first: the tab open on its Report */
+        t = tab_add(cat_of_id("problems"), "problems", 0);   /* built unselected: its Problems page is never mapped (read) here */
+        if (t && t->stack) gtk_stack_set_visible_child_name(GTK_STACK(t->stack), "report");
+        home_go(cat_of_id("problems"));
+        t = tab_add(cat_of_id("problems"), "problems", 1);   /* now shown, on its Report */
+        fprintf(stderr, "SRS-TEST: explain menu: before: tab %s on %s\n", t ? t->id : "-", t && t->stack ? gtk_stack_get_visible_child_name(GTK_STACK(t->stack)) : "-");
+        g_timeout_add(800, explain_menu_test, GINT_TO_POINTER(1));
+        return G_SOURCE_REMOVE;
+    }
+    if (!strncmp(m, "header", 6)) menu = header_menu_new();
+    else if (!strncmp(m, "classic", 7)) { menu = gtk_menu_new(); build_menu(menu); gtk_widget_show_all(menu); }
+    else if (!strncmp(m, "tray", 4)) menu = tray_menu_new(&dummy);
+    else { fprintf(stderr, "SRS-TEST: explain menu: unknown menu %s\n", m); exit(4); }
+    g_object_ref_sink(menu);
+    kids = gtk_container_get_children(GTK_CONTAINER(menu));
+    for (l = kids; l; l = l->next)
+        if (GTK_IS_MENU_ITEM(l->data) && gtk_menu_item_get_label(l->data) && strstr(gtk_menu_item_get_label(l->data), "plain an Error")) found = l->data;
+    g_list_free(kids);
+    if (!found) { fprintf(stderr, "SRS-TEST: explain menu %s: no Explain an Error entry\n", m); exit(4); }
+    ao = gtk_widget_get_accessible(found);
+    fprintf(stderr, "SRS-TEST: explain menu %s: label=%s underline=%d accessible=%s\n", m, gtk_menu_item_get_label(GTK_MENU_ITEM(found)),
+            gtk_menu_item_get_use_underline(GTK_MENU_ITEM(found)), ao && atk_object_get_name(ao) ? atk_object_get_name(ao) : "(none)");
+    gtk_menu_item_activate(GTK_MENU_ITEM(found));
+    t = g_home ? home_cur_tab() : NULL;
+    fprintf(stderr, "SRS-TEST: explain menu %s: now page=%s tab=%s\n", m, g_home ? g_cats[g_home->cur].title : "(no main window)", t ? t->id : "-");
+    gtk_widget_destroy(menu);
+    g_object_unref(menu);
+    return G_SOURCE_REMOVE;
+}
 static gboolean align_dump(gpointer d)
 {
     FILE *f = fopen(getenv("SRS_TEST_ALIGN_DUMP"), "w");
@@ -8855,6 +8930,8 @@ int main(int argc, char **argv)
     }
     if (getenv("SRS_TEST_ALIGN_DUMP")) g_timeout_add(1500, align_dump, NULL);   /* tests: column alignment */
     if (getenv("SRS_TEST_TAB_DUMP")) g_timeout_add(2500, tab_dump, NULL);       /* tests: the tab opened with --gui-open */
+    if (getenv("SRS_TEST_EXPLAIN_MENU") && getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1"))
+        g_timeout_add(1500, explain_menu_test, NULL);                            /* tests: the menus' Explain an Error... */
     autop = getenv("SRS_OPEN");   /* comma-separated items or tool names to open at start */
     {
         int i;
@@ -8880,6 +8957,7 @@ int main(int argc, char **argv)
             else if (bench_tool_sub(t) >= 0) open_tool(W_BENCH, bench_tool_sub(t));
             else if (!strcmp(t, "idlookup")) open_tool(W_IDLOOKUP, 0);
             else if (!strcmp(t, "find")) open_tool(W_FIND, 0);
+            else if (!strcmp(t, "explain")) open_explain();   /* 3.1: Problems and errors, the Explain a line box */
             else if (!strcmp(t, "menu")) popup_menu(g_main->win);
             else if (!strcmp(t, "cudatoolkit")) g_idle_add(ctk_open_idle, GINT_TO_POINTER(0));   /* Options > NVIDIA CUDA toolkit */
             else if (!strcmp(t, "cudaask")) g_idle_add(ctk_open_idle, GINT_TO_POINTER(1));       /* the question before a CUDA run */

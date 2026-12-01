@@ -356,7 +356,7 @@ Open your application menu. SRS installs four entries (category System / Monitor
 
 | Menu entry | Opens |
 |---|---|
-| **SRS System Information** | The main window. Right-click it in the menu for shortcuts: Sensors, Processors, Stress & Burnin, Benchmark, Cache & Memory, Storage, OS latency, CPU compute, Everyday work, Network, GPU Benchmark, GPU compute comparison, SRS Pi, Device ID Lookup, Find in System Report, Classic View (16 in all). |
+| **SRS System Information** | The main window. Right-click it in the menu for shortcuts: Sensors, Processors, Stress & Burnin, Benchmark, Cache & Memory, Storage, OS latency, CPU compute, Everyday work, Network, GPU Benchmark, GPU compute comparison, SRS Pi, Device ID Lookup, Find in System Report, Explain an Error (3.1), Classic View (17 in all). |
 | **SRS Stress & Burnin** | The Stress & Burnin tab (CPU and GPU load; nothing starts until you press Start). |
 | **SRS Benchmark** | The Benchmark, IPI Delay and Latency windows (nothing runs until you press Run). |
 | **SRS Full System Report** | A terminal that writes a full text report folder (see [13.3](#133-full-system-report-srs-sysreport)). |
@@ -715,6 +715,7 @@ To search a full text report on disk, use **Find in System Report** (**Ctrl+Shif
 | **Options** | See [10](#10-options). |
 | **Run as root (srs-root)...** | Collect the root-only data ([5](#5-root-only-data-srs-root)). |
 | **Find in System Report...** (Ctrl+Shift+F) / **Device ID Lookup...** (Ctrl+L) | The tools of [9.6](#96-find-search-a-full-system-report) and [9.5](#95-device-id-lookup). |
+| **Explain an Error...** (3.1) | Opens Operating system > Problems and errors with the cursor in its **Explain a line** box: paste a log line and press Explain ([6.17](#617-problems-and-errors-31)). |
 | **Classic View** | Opens the classic main window ([6.6](#66-classic-view-the-siv-style-windows)). |
 | **Classic Menu** | The full menu of the classic view: every item by group and every tool ([8](#8-the-menu)). Items open as classic panels. |
 | **User Guide** (F1) / **About SRS** | This guide; version, build and data files. |
@@ -1704,6 +1705,12 @@ can do, which device it is about, the words used and where the explanation comes
 Nothing is changed and nothing is sent anywhere. The explanations come from a list that is part of SRS. A line SRS does
 not know yet is marked **Unknown**, and says so.
 
+**To explain one line straight away:** **Menu -> Explain an Error...** (Alt+X in the menu), the tray icon's menu, the
+classic view's Menu (**Explain an Error (Kernel and Service Logs)...**), the **Explain an Error** action of SRS's entry in
+the desktop's application menu, or `srs-gui --gui-open=explain`. Each opens this tab on its Problems page with the cursor
+in the **Explain a line** box: paste and press **Explain** (Alt+X). From the classic view it opens the main window, as
+the box is only there.
+
 ![Problems and errors: the list on the left, the explanation on the right](images/problems-page.png)
 
 **The page, from the top.**
@@ -1930,7 +1937,8 @@ Classic Menu** in the main window. It has:
    Latency..., SRS Pi..., Crypto Benchmark..., Prime Sieve..., Cache & Memory..., Storage
    Benchmark..., OS Latency..., CPU Compute..., Everyday Work..., Network Benchmark..., GPU
    Benchmark... and GPU Comparison...; then **Device ID Lookup...**, **Find in
-   Report...**, and **Classic view** (from the main window) or **Open the new main window** (when SRS
+   Report...**, **Explain an Error (Kernel and Service Logs)...** (3.1: opens the new main window on Problems and errors,
+   [6.17](#617-problems-and-errors-31)), and **Classic view** (from the main window) or **Open the new main window** (when SRS
    started in the classic view). Every entry has its own underlined letter (Alt + letter).
 
    ![The classic Menu](images/classic-menu.png)
@@ -5536,7 +5544,7 @@ KDE Plasma, XFCE, and GNOME with the AppIndicator extension).
 - **Tooltip:** CPU temperature and load, GPU temperature and load, updated every 2 seconds.
 - **Middle-click:** show / hide SRS.
 - **Tray menu:** Show SRS / Hide to Tray, Sensors, Processors, Stress & Burnin (CPU / GPU)...,
-  Benchmark..., Find..., **SRS Menu** (the full menu), **Quit SRS** (called Exit before 2.5).
+  Benchmark..., Find..., Explain an Error... (3.1, [6.17](#617-problems-and-errors-31)), **SRS Menu** (the full menu), **Quit SRS** (called Exit before 2.5).
   Quit SRS really ends SRS (it asks first while a stress test or benchmark runs). Sensors and
   Processors open their page in the main window (or their panel in the classic view).
 - `srs-gui --gui-tray` (or, since 2.5, `srs-gui --tray`) starts hidden in the tray.
