@@ -745,6 +745,27 @@ gui gone
 has "$TMP/gui-gone.log" "LACT's service does not answer" "LACT not reachable: a plain message, nothing changed"
 lact_off
 
+echo "== 3.1.0 (the owner's hands-on test, 2026-12-01): the owner's card's own tables - the VRAM row searches from 1375 MHz up"
+# OD_MCLK 0: 500 / 1: 1375 MHz, OD_RANGE MCLK 97 .. 1500 MHz, pp_dpm_mclk's top level 1258 MHz: before anything is typed,
+# the row shows the card's 1375 MHz and its line says the search goes from 1375 to 1500 MHz (never from 1258 or 1259)
+dstop; rm -f "$STATE/session"
+printf 'OD_SCLK_OFFSET:\n100Mhz\nOD_MCLK:\n0: 500Mhz\n1: 1375MHz\nOD_RANGE:\nSCLK_OFFSET:    -500Mhz       1000Mhz\nMCLK:      97Mhz       1500Mhz\nVDDGFX_OFFSET:    -200mv          0mv\nOD_VDDGFX_OFFSET:\n-40mV\n' >"$D0/pp_od_clk_voltage"
+rm -f "$D0/pp_od_clk_voltage.committed"
+printf '0: 96Mhz \n1: 456Mhz *\n2: 772Mhz \n3: 875Mhz \n4: 1124Mhz \n5: 1258Mhz \n' >"$D0/pp_dpm_mclk"
+dstart
+printf '%s\n' dump "tick saved" dump quit >"$TMP/script-owner"
+gui owner
+blk "$TMP/gui-owner.log" dump 1 >"$TMP/o1"
+has "$TMP/o1" "now: Memory clock (highest): 1375 MHz" "the owner's card: the card now shows 1375 MHz (OD_MCLK 1:), not pp_dpm_mclk's 1258"
+has "$TMP/o1" "row mclk: 1375 (500 .. 1500)" "  ... the VRAM row: 1375 MHz in the box, 500 .. 1500 MHz"
+blk "$TMP/gui-owner.log" dump 2 >"$TMP/o2"
+has "$TMP/o2" "Find best: 1375 MHz to 1500 MHz" "  ... its line before Start: Find best: 1375 MHz to 1500 MHz"
+hasnt "$TMP/o2" "1259" "  ... 1259 appears nowhere"
+rm -f "$D0/pp_dpm_mclk"
+dstop; rm -f "$STATE/session"
+od -40 100
+dstart
+
 kill "$XPID" 2>/dev/null; wait "$XPID" 2>/dev/null; XPID=
 [ -s "$SHOTS/burner-quick.png" ] && ok "the screenshot burner-quick.png was drawn" || bad "screenshot burner-quick.png missing"
 if command -v tesseract >/dev/null && [ -s "$SHOTS/burner-quick.png" ]; then

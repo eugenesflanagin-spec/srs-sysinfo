@@ -214,6 +214,8 @@ below() { mwrites | tr ' ' '\n' | awk 'NF && $1 < 1375' | paste -sd' '; }   # me
 owner_card; start
 nice -n 19 "$SRS" burner search vram --plan --step 50 >"$TMP/p.out" 2>&1; rc=$?
 [ $rc = 0 ] && grep -q "values (3): 1375, 1425, 1475 MHz" "$TMP/p.out" && grep -q "starts at the value the card has now (1375 MHz)" "$TMP/p.out" && [ -z "$(writes)" ] \
+    && grep -q "from 1375 MHz up to 1475 MHz: only up, never below 1375 MHz" "$TMP/p.out" && grep -q "the first change is one step up, to 1425 MHz" "$TMP/p.out" \
+    && grep -q "CAUTION: changing the VRAM speed can freeze the whole PC on some cards" "$TMP/p.out" && grep -q "save your work first" "$TMP/p.out" \
     && ok "--plan --step 50 on this card: 1375 (the card as it is), 1425, 1475 MHz - from the card's 1375 MHz up (1500 is less than a whole step above 1475)" || { bad "owner card --plan --step 50: exit $rc"; cat "$TMP/p.out"; }
 nice -n 19 "$SRS" burner search vram --plan --start 1259 >"$TMP/p.out" 2>&1; rc=$?
 [ $rc = 2 ] && grep -q "below the memory clock the card has now (1375 MHz)" "$TMP/p.out" && [ -z "$(writes)" ] \
@@ -483,6 +485,8 @@ PF=$XDG_CONFIG_HOME/srs/gpu-profiles/vram-1425.json
 fixture; start
 P profile apply "vram 1425" --yes </dev/null >"$TMP/a1" 2>&1; rc=$?
 [ $rc = 0 ] && [ "$(mclk)" = "1425MHz" ] && [ "$(mwrites)" = "1425" ] && ! grep -q 'power1_cap' "$LOG" && ok "  ... applied: only m 1 1425 was written (a memory clock within the driver's range needs no typed number)" || { bad "  ... apply: exit $rc, writes $(writes)"; tail -5 "$TMP/a1"; }
+grep -q "Changing the VRAM speed can freeze the whole PC on some cards - save your work first" "$TMP/a1" \
+    && ok "  ... 3.1.0: the apply's warning says first that changing the VRAM speed can freeze the whole PC (save your work first)" || { bad "  ... apply warning"; head -30 "$TMP/a1"; }
 P restore stock --yes >/dev/null 2>&1
 edit() { python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); exec(sys.argv[3]); json.dump(d, open(sys.argv[2],"w"))' "$TMP/resv.json" "$RESULTS/$1.json" "$2"; }
 edit v-start 'd["values"]={"mclk_max_mhz":1375}'

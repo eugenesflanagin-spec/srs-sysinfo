@@ -1953,7 +1953,8 @@ GtkWidget *gtune_quick_new(GtkWidget *tool, GtkWidget *const search[4], GtkWidge
         snprintf(an, sizeof an, "Test the %s value", titles[i]);
         aname(r->b_test, an);
         r->b_find = qbtn("Find best...", "Start the matching search from this value: Find a safe undervolt, Find a safe overclock, Find best VRAM speed or "
-                         "Find best efficiency, with the durations below. One confirmation, then it runs.", G_CALLBACK(on_find), r);
+                         "Find best efficiency, with the durations below (the VRAM speed search always starts at the card's memory clock now and "
+                         "only goes up; the line under the row shows it). One confirmation, then it runs.", G_CALLBACK(on_find), r);
         snprintf(an, sizeof an, "Find the best %s", titles[i]);
         aname(r->b_find, an);
         r->range = lbl("", 0);

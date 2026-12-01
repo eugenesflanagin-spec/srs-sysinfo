@@ -1063,6 +1063,9 @@ int main(void)
               strstr(bs_failure_words("no-bandwidth"), "no verdict"), "the new failure words");
         for (i = 0; (t = bs_warning_par(BS_AX_VRAM, i, &head)); i++) if (strstr(t, "ONLY the memory clock") && strstr(t, "never raises the power limit")) oc = 1;
         CHECK(i >= 6 && oc, "the warning before the search: its own paragraphs, \"ONLY the memory clock\", never the power limit");
+        for (oc = 0, i = 0; (t = bs_warning_par(BS_AX_VRAM, i, &head)); i++)
+            if (strstr(t, "Changing the VRAM speed can freeze the whole PC on some cards") && strstr(t, "only goes up") && strstr(t, "Save your work")) oc = 1;
+        CHECK(oc, "3.1.0: the VRAM warning says plainly that changing the VRAM speed can freeze the whole PC, that it only goes up, and to save work first");
 #undef VJ
 #undef PJ
 #undef FULL

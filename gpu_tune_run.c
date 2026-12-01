@@ -974,6 +974,18 @@ static int set_value(gtr_ctx *x, int v, char *code, size_t cn, char *msg, size_t
                 snprintf(msg, mn, "the search's first memory clock is the one the card had when it began, never another");
                 return -1;
             }
+            /* (as before a write: no step after Stop, and none without the search's session) */
+            if (g_stop) {
+                snprintf(code, cn, "stopped");
+                snprintf(msg, mn, "stopped before the value was sent");
+                return -1;
+            }
+            if (!x->S.open || x->sess_lost) {
+                snprintf(code, cn, "session-ended");
+                snprintf(msg, mn, "SRS's GPU service ended the search's tuning session, so nothing more is sent");
+                x->sess_lost = 1;
+                return -1;
+            }
             x->vram_sent = 1;
             x->cur = v;
             code[0] = 0;
@@ -2486,6 +2498,9 @@ int gtr_search(const gtr_opts *o)
     if ((rc = gtune_session_begin_up(x->st, x->idx, &x->S, o->override_lact, 0, x->ax == BS_AX_VRAM))) {
         snprintf(why, sizeof why, "SRS's GPU service did not open a tuning session: %s%s%s", x->S.msg, x->S.code[0] ? " (" : "", x->S.code);
         if (x->S.code[0]) strncat(why, ")", sizeof why - strlen(why) - 1);
+        if (x->ax == BS_AX_VRAM && strstr(x->S.msg, "memory_clock_up_only"))   /* 3.1.0: an older service still runs after the upgrade */
+            strncat(why, ". The GPU service that runs now is older than this SRS (it does not know the VRAM search's \"memory clock up only\" "
+                    "session yet): restart it once - sudo systemctl restart srs-burnerd.service - or restart the PC", sizeof why - strlen(why) - 1);
         emit(x, "search_end", ",\"ending\":\"not-started\",\"failure\":\"\",\"checked\":false,\"text\":%s", jq(q, sizeof q, why));
         kw_close(x->k);
         NOFILES("%s", why);

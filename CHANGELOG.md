@@ -144,12 +144,17 @@ SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affi
     with that warning.
   - An earlier search's note of a step BELOW the card's memory clock now (the frozen 1259 MHz step) is refused with its
     own words: forget it first (**Forget this step...**, `burner search forget-crash vram`).
+  - After upgrading from 3.0, restart SRS's GPU service once (`sudo systemctl restart srs-burnerd.service`) or the PC:
+    an older service still running does not know the "memory clock up only" field, so Find best VRAM speed does not
+    start and says exactly that (nothing is changed).
   - Tests: the owner's card's exact tables (OD_MCLK 500 / 1375 MHz, range 97 .. 1500 MHz, `pp_dpm_mclk` top 1258 MHz):
     `--start 1259` refused with nothing written, a 50 MHz search writes 1425 first and nothing below 1375 MHz, the
     service refuses 1259 / 1350 MHz and the factory reset in an up-only session (tests/burner-vram-test.sh); Quick
-    tune with 1201 MHz in the box and the page's box both still start at the card's 1258 MHz
-    (tests/burner-quick-test.sh, tests/burner-search-gui-test.sh). The 3.0 test that pinned "a start below the card's
-    own value is sent like any other" now expects the refusal. All of them fail on 3.0.99's code.
+    tune with 1201 MHz in the box and the page's box both still start at the card's 1258 MHz, and Quick tune on the
+    owner's tables shows "Find best: 1375 MHz to 1500 MHz" before anything is typed (tests/burner-quick-test.sh,
+    tests/burner-search-gui-test.sh); the plain warning in the plan, the search warning and the apply dialog. The 3.0
+    test that pinned "a start below the card's own value is sent like any other" now expects the refusal. The new
+    checks fail on the code before this fix (the 3.1.0 candidate 76dd5d8).
 
 ### Known limits and what was not tested
 
