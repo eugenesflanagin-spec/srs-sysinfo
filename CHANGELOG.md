@@ -82,7 +82,9 @@ Development version 3.0.99 until the release.
   registers and CPUs as plain numbers with thousands separators; MPERF / APERF as counts plus their ratio (and the average
   clock in MHz where SRS reads the nominal clock); the energy counters also in joules from `RAPL_PWR_UNIT`'s energy unit,
   with the 32-bit wrap explained; the P-state numbers of `PSTATE_STATUS`, `PSTATE_CONTROL` and `PSTATE_CURRENT_LIMIT`;
-  the byte fields of `CPPC_CAP1` and `CPPC_REQUEST`; `n/a` kept. In the window, Copy and saved reports alike; a report's
+  the byte fields of `CPPC_CAP1` and `CPPC_REQUEST`; `n/a` kept. The P-state fields' bit positions (PstateMaxVal 6:4,
+  CurPstateLimit 2:0, PstateCmd 2:0, CurPstate 2:0) were checked against AMD's PPR for Family 19h Model 61h (document
+  56713) and the Family 15h BKDG (42301): unchanged, now cited in the section reference. In the window, Copy and saved reports alike; a report's
   redaction is unchanged (the item holds no identifier). Tested on a made-up cache (tests/msr-decimal-test.sh, make
   test-reports).
 - **SRS Burner: the searches' temperature limit can be set** (the owner's request: the searches kept stopping at the

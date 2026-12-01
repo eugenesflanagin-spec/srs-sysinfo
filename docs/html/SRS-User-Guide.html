@@ -16809,7 +16809,11 @@ last wrap; MSR Setup turns two readings into watts.</td>
 <code>current limit</code></td>
 <td>The P-state numbers in <code>PSTATE_STATUS</code>,
 <code>PSTATE_CONTROL</code> and <code>PSTATE_CURRENT_LIMIT</code> (P0 is
-the fastest).</td>
+the fastest; boost clocks above P0 are not counted). <em>Current
+P-state</em>: the one in effect now. <em>P-state asked for</em>: the
+last one asked for, before any limit. <em>Highest P-state number
+allowed</em>: the slowest one the CPU may use. <em>Current limit</em>:
+the fastest one it may use right now.</td>
 </tr>
 <tr>
 <td><code>highest</code>, <code>nominal</code>,
@@ -16834,10 +16838,15 @@ CPPC_ENABLE, HW_PSTATE_STATUS) are shown in decimal for completeness;
 their flags and fields are decoded in <a href="#sections-processors--msr-setup">MSR
 Setup</a>. Where the field positions come from: Linux's
 <code>msr-index.h</code> (CPPC), <code>intel_rapl_common.c</code> (the
-energy unit and the 32-bit counter), cpupower's <code>amd.c</code>
-(PstateMaxVal); the other P-state fields (current P-state, P-state asked
-for, current limit: bits 2:0) follow AMD's register layout but have not
-yet been checked against AMD's processor programming reference.</p>
+energy unit and the 32-bit counter); the P-state fields from AMD's
+<em>Processor Programming Reference (PPR) for AMD Family 19h Model 61h,
+Revision B1</em> (document 56713, Rev 3.05, MSRC001_0061 PstateMaxVal
+bits 6:4 and CurPstateLimit bits 2:0, MSRC001_0062 PstateCmd bits 2:0,
+MSRC001_0063 CurPstate bits 2:0), the same in AMD's Family 15h BKDG
+(42301); Linux's cpupower <code>amd.c</code> and
+<code>acpi-cpufreq.c</code> read the same bits. SRS was checked against
+these two documents; other AMD families use the same register numbers
+but their own documents were not compared.</p>
 <p>Under the tables, <strong>What the registers are</strong> explains
 each one in plain English (2.4), and a note points at <a
 href="#sections-processors--msr-setup">MSR Setup</a> for the decoded values.</p>

@@ -1446,10 +1446,14 @@ static void s_cpu_tweak(srs_out *o)
      being bits 31:0 (Linux drivers/powercap/intel_rapl_common.c, v6.12: ENERGY_UNIT_MASK 0x1F00, ENERGY_UNIT_OFFSET 8,
      ENERGY_STATUS_MASK 0xffffffff; intel_rapl_msr.c's rapl_msr_priv_amd reads MSR_AMD_RAPL_POWER_UNIT 0xc0010299 and
      MSR_AMD_PKG_ENERGY_STATUS 0xc001029b with them) - a 32-bit counter, so it wraps;
-   - PSTATE_CURRENT_LIMIT (MSRC001_0061): PstateMaxVal bits 6:4 (as tools/power/cpupower/utils/helpers/amd.c, v6.12,
-     reads it: (val >> 4) & 0x7) and CurPstateLimit bits 2:0; PSTATE_CONTROL (MSRC001_0062) PstateCmd bits 2:0;
-     PSTATE_STATUS (MSRC001_0063) CurPstate bits 2:0 - these three bit positions are not decoded by the kernel and were NOT
-     checked against AMD's PPR here (to be checked);
+   - PSTATE_CURRENT_LIMIT (MSRC001_0061): PstateMaxVal bits 6:4 and CurPstateLimit bits 2:0; PSTATE_CONTROL
+     (MSRC001_0062) PstateCmd bits 2:0; PSTATE_STATUS (MSRC001_0063) CurPstate bits 2:0. Checked against AMD's own
+     register definitions: PPR for AMD Family 19h Model 61h, Revision B1 (Zen 4 desktop; document 56713 Rev 3.05, Mar 8
+     2023, pp. 208-209: Core::X86::Msr::PStateCurLim / PStateCtl / PStateStat) and the BKDG for AMD Family 15h Models
+     00h-0Fh (42301 Rev 3.14, pp. 568-569) give the same four fields; the other families' PPRs were not fetched. All four
+     are non-boosted P-state numbers, 0 = P0. Linux reads the same bits: tools/power/cpupower/utils/helpers/amd.c (v6.12)
+     psmax = (val >> 4) & 0x7 from 0xc0010061; drivers/cpufreq/acpi-cpufreq.c (v6.12) masks MSR_AMD_PERF_CTL (0xc0010062)
+     with AMD_MSR_RANGE 0x7;
    - CPPC_CAP1 / CPPC_REQUEST: the byte fields as arch/x86/include/asm/msr-index.h (v6.12) defines them and
      drivers/cpufreq/amd-pstate.c uses them: CAP1 lowest [7:0], lowest non-linear [15:8], nominal [23:16], highest
      [31:24]; REQ max [7:0], min [15:8], desired [23:16], energy-performance preference [31:24];

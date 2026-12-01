@@ -866,16 +866,19 @@ separators (`n/a` stays `n/a`), and the registers people read as numbers get ext
 |---|---|
 | `APERF / MPERF` | The two clock counters' ratio: the CPU's average clock against its nominal clock since the counters began (1.000 = at the nominal clock, above 1 = boosting). Where SRS reads the nominal clock (ACPI CPPC `nominal_freq`, taken at the measured base clock on a BCLK / eCLK PC), an **average clock** line in MHz follows; SRS never guesses a clock. |
 | `CORE_ENERGY_STAT`, `PKG_ENERGY_STAT` | The energy counters also in **joules**, using the energy unit of `RAPL_PWR_UNIT` (bits 12:8, 1/2^N J; usually 1/2^16 J = 15.3 uJ). They are 32-bit counters that wrap to 0 after 2^32 units (65,536 J with 1/2^16 J), so one reading is the energy since the last wrap; MSR Setup turns two readings into watts. |
-| `current P-state`, `P-state asked for`, `highest P-state number allowed`, `current limit` | The P-state numbers in `PSTATE_STATUS`, `PSTATE_CONTROL` and `PSTATE_CURRENT_LIMIT` (P0 is the fastest). |
+| `current P-state`, `P-state asked for`, `highest P-state number allowed`, `current limit` | The P-state numbers in `PSTATE_STATUS`, `PSTATE_CONTROL` and `PSTATE_CURRENT_LIMIT` (P0 is the fastest; boost clocks above P0 are not counted). *Current P-state*: the one in effect now. *P-state asked for*: the last one asked for, before any limit. *Highest P-state number allowed*: the slowest one the CPU may use. *Current limit*: the fastest one it may use right now. |
 | `highest`, `nominal`, `lowest non-linear`, `lowest perf` | The four byte fields of `CPPC_CAP1`, on the CPU's own 0-255 performance scale. |
 | `max`, `min`, `desired perf`, `energy preference (EPP)` | The four byte fields of `CPPC_REQUEST`: what the OS asks for (EPP 0 = performance ... 255 = power saving). |
 | `energy unit` | `RAPL_PWR_UNIT`'s energy-status unit as 1/2^N J. |
 
 Registers made of bit fields (APIC_BASE, EFER, HWCR, PSTATE_DEF_n, CPPC_ENABLE, HW_PSTATE_STATUS) are shown in decimal
 for completeness; their flags and fields are decoded in [MSR Setup](#msr-setup). Where the field positions come from:
-Linux's `msr-index.h` (CPPC), `intel_rapl_common.c` (the energy unit and the 32-bit counter), cpupower's `amd.c`
-(PstateMaxVal); the other P-state fields (current P-state, P-state asked for, current limit: bits 2:0) follow AMD's
-register layout but have not yet been checked against AMD's processor programming reference.
+Linux's `msr-index.h` (CPPC), `intel_rapl_common.c` (the energy unit and the 32-bit counter); the P-state fields from
+AMD's *Processor Programming Reference (PPR) for AMD Family 19h Model 61h, Revision B1* (document 56713, Rev 3.05,
+MSRC001_0061 PstateMaxVal bits 6:4 and CurPstateLimit bits 2:0, MSRC001_0062 PstateCmd bits 2:0, MSRC001_0063 CurPstate
+bits 2:0), the same in AMD's Family 15h BKDG (42301); Linux's cpupower `amd.c` and `acpi-cpufreq.c` read the same bits.
+SRS was checked against these two documents; other AMD families use the same register numbers but their own
+documents were not compared.
 
 Under the tables, **What the registers are** explains each one in plain English (2.4), and a note
 points at [MSR Setup](#msr-setup) for the decoded values.
