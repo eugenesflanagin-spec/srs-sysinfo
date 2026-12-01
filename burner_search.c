@@ -24,7 +24,8 @@ const bs_axis bs_axes[BS_AX_N] = {
        lowest limit (bs_check works it out); no margin (a table, not a failure search) */
     { "efficiency", "Find best efficiency", "power_limit_w", "power limit", "W", 0, -1, 0, 5, 200, 0, 0, 0, 0, BSJ_TABLE,
       0, 2000, "lowest", "the card's lowest power limit" },
-    /* the highest memory clock (3.0 phase 9): UP in 25 MHz steps from the clock the card has now, to the driver's highest
+    /* the highest memory clock (3.0 phase 9): UP in 25 MHz steps from the clock the card has now (3.1.0: always from it,
+       never from below it), to the driver's highest
        (design 4.6); no margin of its own - the suggestion is ONE STEP below the step with the best bandwidth */
     { "vram", "Find best VRAM speed", "mclk_max_mhz", "memory clock", "MHz", 0, 1, 25, 5, 100, 0, 0, 0, 0, BSJ_BANDWIDTH,
       0, 5000, "highest", "the driver's highest memory clock" },
@@ -174,11 +175,21 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
         snprintf(why, n, "the start (%d %s) is below the card's lowest memory clock that SRS's GPU service writes (%d %s)", c->start, a->unit, b->driver_lo, a->unit);
         return -1;
     }
+    /* 3.1.0 (the owner's hands-on test, 2026-12-01): never a start BELOW the memory clock the card has now either. A
+       start of 1259 MHz on a card at 1375 MHz made the search's first write LOWER the memory clock, and that one change
+       froze the PC (the display engine waits on the memory's retraining). The search only goes up from the card's
+       memory clock now: its first step measures the card as it is, without a write (gpu_tune_run.c set_value) */
+    if (a->judge == BSJ_BANDWIDTH && c->start < b->now) {
+        snprintf(why, n, "the start (%d %s) is below the memory clock the card has now (%d %s): Find best VRAM speed starts at the card's "
+                 "memory clock now and only goes up - it never lowers it (changing the memory clock while the screen is on can freeze "
+                 "the whole PC on some cards, and lowering it gains nothing here)", c->start, a->unit, b->now, a->unit);
+        return -1;
+    }
     /* 3.0 phase 9 triple check: never a start ABOVE the memory clock the card has now - the first write would be a jump
        without steps, and a first bandwidth measured past the useful point would be the clean reference every later step
        is compared with */
     if (a->judge == BSJ_BANDWIDTH && c->start > b->now) {
-        snprintf(why, n, "the start (%d %s) is above the memory clock the card has now (%d %s): this search starts at or below it, so its "
+        snprintf(why, n, "the start (%d %s) is above the memory clock the card has now (%d %s): this search starts at it, so its "
                  "first step is never a jump and its first bandwidth is a clean reference", c->start, a->unit, b->now, a->unit);
         return -1;
     }
@@ -242,6 +253,14 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
     if (b->crash != BS_NONE) {   /* a step that never finished: stop one step before it */
         int before = b->crash - a->dir * c->step;
         if (past(a, c->stop, before)) c->stop = before;
+        if (a->judge == BSJ_BANDWIDTH && past(a, c->start, b->crash)) {   /* 3.1.0: a note BELOW the card's memory clock now */
+            snprintf(why, n, "an earlier search's step at %s %s - below the memory clock the card has now - never finished (the PC locked up "
+                     "or restarted, the search was killed, or it ended without the card confirmed back on its start values). This search "
+                     "only goes up from %d %s, but SRS cannot tell what made that step fail. Forget that step first (it was not proven safe): "
+                     "Forget this step... on the page, or burner search forget-crash vram", bs_val(c->axis, b->crash, v1, sizeof v1), a->unit,
+                     c->start, a->unit);
+            return -1;
+        }
         if (!past(a, b->crash, c->start) || past(a, c->start, c->stop)) {
             snprintf(why, n, "an earlier search's step at %s %s never finished (the PC locked up or restarted, the search was killed, or it "
                      "ended without the card confirmed back on its start values), and this search would reach it. Forget that step first "
@@ -252,7 +271,7 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
            never suggest anything */
         if (a->judge == BSJ_BANDWIDTH && ((long long)c->stop - c->start) * a->dir / c->step + 1 < BS_VRAM_MIN_VALUES) {
             snprintf(why, n, "an earlier search's step at %s %s never finished, so this search stops one step below it - which leaves fewer "
-                     "than %d values, and no suggestion could come of them. Forget that step first (it was not proven safe), or start lower",
+                     "than %d values, and no suggestion could come of them. Forget that step first (it was not proven safe), or use a smaller step (--step)",
                      bs_val(c->axis, b->crash, v1, sizeof v1), a->unit, BS_VRAM_MIN_VALUES);
             return -1;
         }
@@ -953,7 +972,9 @@ static const struct { const char *head, *text; } warn_vram[] = {
       "It raises the card's memory clock step by step until the video memory returns a wrong value, stops getting faster, or "
       "the card stops working correctly, so it will usually reach that point. When it does, the screen can freeze, flicker "
       "or show coloured blocks, the graphics driver can reset, programs and games can crash, the PC can restart or lock up, "
-      "and unsaved work can be lost. Save your work and close other programs before you start." },
+      "and unsaved work can be lost. Changing the VRAM speed can freeze the whole PC on some cards even at a speed the memory "
+      "handles, because the card retrains its memory while the screen is on: every change, the first one too. The search "
+      "starts at the card's memory clock now and only goes up. Save your work and close other programs before you start." },
     { "Silent errors.",
       "Video memory clocked too fast can give wrong data without any error message: wrong results in programs, broken "
       "pictures, damaged files that a program writes. Graphics memory re-sends data that arrived wrong, which hides the "

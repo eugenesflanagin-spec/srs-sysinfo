@@ -22,8 +22,9 @@
  *     checks its data on the wire and silently re-sends what arrived wrong (EDC), so memory clocked too fast often
  *     shows NO wrong values - it just gets slower. A step that passes with no wrong values but whose bandwidth is not
  *     higher than the best step before it FAILS ("bandwidth-flat" / "bandwidth-fell"): the memory stopped getting
- *     faster. The search starts at the memory clock the card has now (SRS cannot read the factory value), only goes
- *     up, never past the driver's highest, and suggests ONE STEP below the step with the best bandwidth - never the
+ *     faster. The search starts at the memory clock the card has now (SRS cannot read the factory value) - 3.1.0:
+ *     always there, never below it (bs_check refuses another start; the first step measures the card as it is, with no
+ *     write) - only goes up, never past the driver's highest, and suggests ONE STEP below the step with the best bandwidth - never the
  *     start itself. It changes only the memory clock: never the power limit, the voltage or the core clock.
  *
  * The search rules kept here (owner's rules, never loosened):

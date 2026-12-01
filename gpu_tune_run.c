@@ -564,7 +564,7 @@ typedef struct {
     bs_ras rast;                     /* ... across the whole search (3.0 phase 9 triple check: the last good sum) */
     int probe_reps;                  /* the probe's copies per timed run of the first step that passed (0 = none yet): passed to
                                         every later step (gpu-burn --probe-reps), so every step's probe is the same */
-    int vram_sent;                   /* a memory clock was sent (the first one may not be above the card's present one) */
+    int vram_sent;                   /* the first step's memory clock was taken: the card's present one, with no write (3.1.0) */
     int mem_c;                       /* the card's memory temperature at the start (C; -1 = it reports none) */
     int mem_limit;                   /* 3.1: the memory sensor's limit for the step test (gtr_mem_limit) */
     /* 3.0 Codex review run 3 F7 / F8: the search's own kernel-log cursor, taken before the first write: the reset lines and
@@ -909,7 +909,7 @@ static int refused_before_write(const char *c)
     static const char *const k[] = { "below-floor", "out-of-range", "above-ceiling", "reset-wait", "busy", "stopped", "no-service",
                                       "lact-running", "other-service", "no-card", "wrong-card", "state-unwritable", "foreign-value",
                                       "asleep", "no-session", "session-returning", "session-active", "no-agreement", "bad-limits",
-                                      "not-allowed", "session-ended" };
+                                      "not-allowed", "session-ended", "below-start" };
     size_t i;
     for (i = 0; i < sizeof k / sizeof k[0]; i++) if (!strcmp(c, k[i])) return 1;
     return 0;
@@ -956,19 +956,30 @@ static int set_value(gtr_ctx *x, int v, char *code, size_t cn, char *msg, size_t
         /* 3.0 phase 9: the highest memory clock only, never below the search's start and never outside the driver's
            range (the service checks the range and the card's lowest memory clock again). Never the power limit, the
            voltage or the core clock */
-        if (x->c.start == BS_NONE || v < x->c.start || v < x->b.driver_lo || v > x->b.driver_hi) {
+        /* 3.1.0 (the owner's hands-on test, 2026-12-01): and never below the memory clock the card had when the search
+           began - 3.0.99 sent 1259 MHz to a card at 1375 MHz as its first step, and that change froze the PC */
+        if (x->c.start == BS_NONE || x->b.now == BS_NONE || v < x->c.start || v < x->b.now || v < x->b.driver_lo || v > x->b.driver_hi) {
             snprintf(code, cn, "out-of-search");
-            snprintf(msg, mn, "the search does not send a memory clock below its start or outside the driver's range");
+            snprintf(msg, mn, "the search does not send a memory clock below its start, below the card's memory clock when it began, or "
+                     "outside the driver's range");
             return -1;
         }
-        /* 3.0 phase 9 triple check: the FIRST memory clock sent is never above the card's present one (bs_check refuses such
-           a start already; this is the second line) */
-        if (!x->vram_sent && (x->b.now == BS_NONE || v > x->b.now)) {
-            snprintf(code, cn, "out-of-search");
-            snprintf(msg, mn, "the search's first memory clock is never above the one the card had when it began");
-            return -1;
+        /* 3.0 phase 9 triple check: the FIRST value is never above the card's present one (bs_check refuses such a start
+           already; this is the second line). 3.1.0: it IS the card's present one, and it is not written - the first step
+           measures the card as it is (every change of the memory clock is a risk of its own: the card retrains its memory
+           while the screen is on), so the first write of a search is always a step UP */
+        if (!x->vram_sent) {
+            if (v != x->b.now) {
+                snprintf(code, cn, "out-of-search");
+                snprintf(msg, mn, "the search's first memory clock is the one the card had when it began, never another");
+                return -1;
+            }
+            x->vram_sent = 1;
+            x->cur = v;
+            code[0] = 0;
+            msg[0] = 0;
+            return 0;
         }
-        x->vram_sent = 1;
         w.has_mclk = 1;
         w.mclk_max_mhz = v;
     } else if (x->ax == BS_AX_VOLTAGE) {
@@ -2287,6 +2298,12 @@ int gtr_search(const gtr_opts *o)
                    "  voltage or the core clock, and not the memory timings. It starts at the value the card has now (%d MHz): SRS cannot\n"
                    "  read the factory memory clock - if another program raised it, go back to factory settings first\n",
                    x->b.driver_lo, x->b.driver_hi, g->mclk_max_mhz);
+            /* 3.1.0 (the owner's hands-on test): the start in plain numbers, and the risk of every change of the memory clock */
+            printf("  from %d MHz up to %d MHz: only up, never below %d MHz. The first step measures the card as it is (nothing\n"
+                   "  written); the first change is one step up, to %d MHz\n", x->c.start, x->vals[x->nval - 1], x->b.now,
+                   x->nval > 1 ? x->vals[1] : x->c.start);
+            printf("  CAUTION: changing the VRAM speed can freeze the whole PC on some cards, even at a value the memory handles (the\n"
+                   "  card retrains its memory while the screen is on) - save your work first\n");
             printf("  memory error counters: %s\n", x->ras ? "read before and after every step (the driver's ras/umc_err_count); a rise ends the search"
                                                             : "this card's driver offers none (most desktop cards have none)");
             printf("  memory temperature: %s\n", x->mem_c >= 0 ? "the card reports one; GPU Burnin stops a step at the temperature limit on it too"
@@ -2464,7 +2481,9 @@ int gtr_search(const gtr_opts *o)
                             "the card reports none, so only the hotspot (or edge) is watched");
     }
     /* the session: SRS's GPU service notes the start values and returns to them if this runner dies */
-    if ((rc = gtune_session_begin(x->st, x->idx, &x->S, o->override_lact, 0))) {
+    /* 3.1.0: Find best VRAM speed's session is "memory clock up only" - srs-burnerd itself refuses any highest memory clock
+       below the session's start (and going back to factory settings) for its whole life: the second line behind set_value */
+    if ((rc = gtune_session_begin_up(x->st, x->idx, &x->S, o->override_lact, 0, x->ax == BS_AX_VRAM))) {
         snprintf(why, sizeof why, "SRS's GPU service did not open a tuning session: %s%s%s", x->S.msg, x->S.code[0] ? " (" : "", x->S.code);
         if (x->S.code[0]) strncat(why, ")", sizeof why - strlen(why) - 1);
         emit(x, "search_end", ",\"ending\":\"not-started\",\"failure\":\"\",\"checked\":false,\"text\":%s", jq(q, sizeof q, why));

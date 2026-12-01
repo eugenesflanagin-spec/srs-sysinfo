@@ -382,11 +382,14 @@ static int row_plan(qgui *Q, qrow *r, int test, int *start, int *to, char *why, 
             }
             return 0;
         }
-        *start = v > g->mclk_max_mhz ? g->mclk_max_mhz : v;
+        /* 3.1.0 (the owner's hands-on test, 2026-12-01): Find best VRAM speed always starts at the card's memory clock now
+           and only goes up, whatever the box says - 3.0.99 started from a lower value in the box (1259 MHz on a card at 1375
+           MHz), its first write lowered the memory clock, and the PC froze. The row's note shows "from .. to" before Start */
+        *start = g->mclk_max_mhz;
         *to = r->hi;
         if (*to < *start + (BS_VRAM_MIN_VALUES - 1) * step) {
-            snprintf(why, n, "From %d MHz to the driver's highest memory clock (%d MHz) there is no room for a search (%d steps of %d MHz). Start "
-                     "from a lower value.", *start, *to, BS_VRAM_MIN_VALUES, step);
+            snprintf(why, n, "From the card's memory clock now (%d MHz) to the driver's highest (%d MHz) there is no room for a search (%d steps of "
+                     "%d MHz). The search only goes up from the card's memory clock now.", *start, *to, BS_VRAM_MIN_VALUES, step);
             return -1;
         }
         return 0;

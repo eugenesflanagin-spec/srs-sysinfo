@@ -44,6 +44,7 @@ fail=0
 ok()  { printf '  ok    %s\n' "$*"; }
 bad() { printf '  FAIL  %s\n' "$*"; fail=1; }
 has() { grep -qF -- "$2" "$1" && ok "$3" || { bad "$3 (no '$2')"; sed 's/^/        /' "$1" | head -40; }; }
+hasnt() { grep -qF -- "$2" "$1" && { bad "$3 ('$2' is there)"; sed 's/^/        /' "$1" | head -30; } || ok "$3"; }
 
 # ---------------------------------------------------------------- leak watch: the real desktop's helpers and mounts
 ME=$(id -u)
@@ -478,6 +479,8 @@ dump
 shot $SHOTS/burner-vram-result.png
 set start 1400
 dump
+set start 1201
+dump
 quit
 EOF
 SRS_TEST_SEARCH_PAGE=vram gui vram
@@ -500,8 +503,13 @@ has "$TMP/v4" "status: The search has ended. The card is back on the values it h
 widthok "$TMP/v4" "the VRAM page with its result (the long ENDS HERE row)"
 sect "$L" 16 >"$TMP/v5"
 has "$TMP/v5" "Memory clocks: 1258 MHz to" "the First memory clock field cannot go above the card's present 1258 MHz (1400 typed: still 1258)"
-[ "$(cut -f2 "$LOG" | grep '^m 1 ' | cut -d' ' -f3 | paste -sd' ')" = "1258 1283 1308 1333 1308 1283 1258" ] && ! cut -f2 "$LOG" | grep -qvE '^(m 1 [0-9]+|c)$' && ! grep -q 'power1_cap\|BLOCKED' "$LOG" \
-    && ok "only the memory clock was written (1258 .. 1333, back to 1308, the final check at 1283, back to 1258); no power limit, voltage or core clock" || bad "writes: $(cut -f1,2 "$LOG" | paste -sd' ')"
+# 3.1.0 (the owner's hands-on test, 2026-12-01): nor below it - 3.0.99 searched from a lower value in this box, its first
+# write lowered the memory clock and the PC froze
+sect "$L" 18 >"$TMP/v6"
+has "$TMP/v6" "Memory clocks: 1258 MHz to" "  ... nor below it (1201 typed: still 1258 - the search only goes up from the card's memory clock now)"
+hasnt "$TMP/v6" "Memory clocks: 1201" "  ... 1201 MHz never becomes the first memory clock"
+[ "$(cut -f2 "$LOG" | grep '^m 1 ' | cut -d' ' -f3 | paste -sd' ')" = "1283 1308 1333 1308 1283 1258" ] && ! cut -f2 "$LOG" | grep -qvE '^(m 1 [0-9]+|c)$' && ! grep -q 'power1_cap\|BLOCKED' "$LOG" \
+    && ok "only the memory clock was written (the step at 1258 measured the card as it was, nothing written; 1283 .. 1333, back to 1308, the final check at 1283, back to 1258); no power limit, voltage or core clock" || bad "writes: $(cut -f1,2 "$LOG" | paste -sd' ')"
 
 
 echo "== triple check: a search started from the command line while the page is open; another search's page; two windows; a kill during the pause"
@@ -601,8 +609,8 @@ has "$TMP/w2" "step: 30 (lowest 30, highest 100)" "  ... 25 typed: the field sta
 has "$TMP/w2" "Memory clocks: 2518 MHz to 2638 MHz in 30 MHz steps (5 steps)" "  ... the numbers: 2518 .. 2638 MHz in 30 MHz steps, so the search CAN start"
 grep -q "^start: on" "$TMP/w2t" && ok "  ... with the tick, Start is not greyed" || { bad "  ... Start greyed at 2518 MHz"; grep "^why\|^start" "$TMP/w2t"; }
 has "$TMP/w3" "Suggested: memory clock 2608 MHz (checked by the final check)" "  ... a whole search from the page: 2608 MHz suggested, one step below the best (2638)"
-[ "$(cut -f2 "$LOG" | grep '^m 1 ' | cut -d' ' -f3 | paste -sd' ')" = "2518 2548 2578 2608 2638 2608 2518" ] && ! cut -f2 "$LOG" | grep -qvE '^(m 1 [0-9]+|c)$' && ! grep -q 'power1_cap\|BLOCKED' "$LOG" \
-    && ok "  ... only the memory clock was written, in 30 MHz steps (2518 .. 2638, the final check at 2608, back to 2518)" || bad "writes: $(cut -f1,2 "$LOG" | paste -sd' ')"
+[ "$(cut -f2 "$LOG" | grep '^m 1 ' | cut -d' ' -f3 | paste -sd' ')" = "2548 2578 2608 2638 2608 2518" ] && ! cut -f2 "$LOG" | grep -qvE '^(m 1 [0-9]+|c)$' && ! grep -q 'power1_cap\|BLOCKED' "$LOG" \
+    && ok "  ... only the memory clock was written, in 30 MHz steps (2518 measured as the card was, nothing written; 2548 .. 2638, the final check at 2608, back to 2518)" || bad "writes: $(cut -f1,2 "$LOG" | paste -sd' ')"
 has "$TMP/w4" "in 40 MHz steps" "  ... a larger step (40 MHz) is taken by the field"
 widthok "$TMP/w3" "the VRAM page at 2518 MHz with its result"
 echo "== (3.0 follow the moved floor) the administrator's floor at -150 mV: the Last value goes to -150, past -110 the value is typed"

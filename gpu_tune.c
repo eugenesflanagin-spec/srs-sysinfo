@@ -2528,15 +2528,20 @@ static int sess_ask(const gtune_status *st, gtune_session *s, const char *req, i
 
 int gtune_session_begin(const gtune_status *st, int idx, gtune_session *s, int override_lact, int accept_no_return)
 {
+    return gtune_session_begin_up(st, idx, s, override_lact, accept_no_return, 0);
+}
+
+int gtune_session_begin_up(const gtune_status *st, int idx, gtune_session *s, int override_lact, int accept_no_return, int mclk_up_only)
+{
     const gtune_gpu *g = idx >= 0 && idx < st->ngpu ? &st->gpu[idx] : NULL;
-    char req[400], *line;
+    char req[440], *line;
     int rc;
     memset(s, 0, sizeof *s);
     if (!g) { snprintf(s->code, sizeof s->code, "no-card"); snprintf(s->msg, sizeof s->msg, "no graphics card"); return 2; }
     snprintf(req, sizeof req, "{\"method\":\"tuning_session_begin\",\"pci\":\"%s\",\"vendor_id\":\"0x%04x\",\"device_id\":\"0x%04x\","
-             "\"subsystem_vendor_id\":\"0x%04x\",\"subsystem_device_id\":\"0x%04x\"%s%s}\n", g->pci, g->vendor_id & 0xffff, g->device_id & 0xffff,
+             "\"subsystem_vendor_id\":\"0x%04x\",\"subsystem_device_id\":\"0x%04x\"%s%s%s}\n", g->pci, g->vendor_id & 0xffff, g->device_id & 0xffff,
              g->sub_vendor & 0xffff, g->sub_device & 0xffff, override_lact ? ",\"override_lact\":true" : "",
-             accept_no_return ? ",\"accept_no_return\":true" : "");
+             accept_no_return ? ",\"accept_no_return\":true" : "", mclk_up_only ? ",\"memory_clock_up_only\":true" : "");
     if ((rc = sess_ask(st, s, req, BD_WRITE_WAIT_MS, &line, 1))) return rc;
     js_text(js_key(js_key(line, "result"), "session"), s->token, sizeof s->token);
     js_text(js_key(js_key(line, "result"), "id"), s->sid, sizeof s->sid);   /* the public id (an older service: none) */

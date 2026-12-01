@@ -277,7 +277,9 @@ Problems and errors and a few more), so `sysreport-search --list` shows **561** 
     the voltage or the core clock**, and not the memory timings. Graphics memory clocked too fast often shows no
     wrong value - it re-sends data and gets slower - so a step whose bandwidth is not more than 0.5 % higher than
     the best step before it (or a quarter of the memory clock's rise, if more) ends the search too; the suggestion is
-    one step below the step with the best bandwidth. It never starts above the memory clock the card has now. **It can
+    one step below the step with the best bandwidth. It starts exactly at the memory clock the card has now - never
+    above it, and (3.1.0) never below it: its first step measures the card as it is, and its first change is one step
+    up. *Changing the VRAM speed can freeze the whole PC on some cards - save your work first.* **It can
     crash the PC or the graphics driver, memory clocked too fast can give wrong data silently, and overclocking
     the memory can shorten a card's life and void its warranty.** **New in 3.1: the searches' temperature limit**
     (a *Temperature limit (°C)* box on the four search pages and in Quick tune; `--limit C`): 95 °C by default, from

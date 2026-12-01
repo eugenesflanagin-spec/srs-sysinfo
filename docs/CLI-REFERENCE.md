@@ -1265,9 +1265,18 @@ bandwidth is not judged there).
 **It changes only the highest memory clock** (`mclk_max_mhz`, the driver's OD_MCLK "1:" line), inside the driver's
 range: never the power limit, the voltage or the core clock, and not the memory timings (Linux offers no control for
 them). It starts at the memory clock the card has now: SRS cannot read the factory memory clock, so if another
-program raised it, go back to factory settings first. A start **above** the card's present memory clock is refused
-("the start (N MHz) is above the memory clock the card has now (M MHz): this search starts at or below it, so its first
-step is never a jump and its first bandwidth is a clean reference"); a start below it is allowed. A card that does not
+program raised it, go back to factory settings first. **It always starts at the card's present memory clock and only
+goes up (3.1.0).** A start **above** it is refused ("the start (N MHz) is above the memory clock the card has now (M
+MHz): this search starts at it, so its first step is never a jump and its first bandwidth is a clean reference"), and
+so is a start **below** it ("the start (N MHz) is below the memory clock the card has now (M MHz): Find best VRAM speed
+starts at the card's memory clock now and only goes up - it never lowers it ..."; exit 2, nothing written). 3.0
+allowed a lower start and sent it as its first step: on the owner's RX 9070 XT that one change (1375 -> 1259 MHz)
+froze the PC. The first step measures the card as it is **without a write**, so the first change is always one step
+up; the plan says so ("from 1375 MHz up to 1475 MHz: only up, never below 1375 MHz. The first step measures the card
+as it is (nothing written); the first change is one step up, to 1425 MHz") followed by "CAUTION: changing the VRAM
+speed can freeze the whole PC on some cards ... save your work first". The search's tuning session is begun "memory
+clock up only" (`"memory_clock_up_only": true`), so SRS's GPU service itself refuses any lower memory clock, and going
+back to factory settings, until the search ends (`below-start`). A card that does not
 show its present memory clock is never searched, also with `--start`. Like every search it does not start while LACT
 runs ("LACT is running and controls this card ..."; `--override-lact` when the administrator allows it), or while
 another program left a value outside SRS's limits in the card's table (for example LACT's −121 mV, below the −110 mV
@@ -1278,7 +1287,7 @@ Vulkan (the VRAM pattern load is built for Vulkan only).
 
 | Option | Default | What |
 |---|---|---|
-| `--start MHZ` | the card's present highest memory clock | Not below the card's lowest memory clock (OD_MCLK "0:") or the driver's range, and not above the card's present memory clock |
+| `--start MHZ` | the card's present highest memory clock | Must be the card's present memory clock (3.1.0): a lower or a higher start is refused. Also not below the card's lowest memory clock (OD_MCLK "0:") or the driver's range |
 | `--to MHZ` | the driver's highest memory clock | Higher is refused |
 | `--step MHZ` | 25; above a start of 2500 MHz 1 % of the start rounded up to 5 MHz (30 at 2518 MHz) | 5 to 100, and at least 1 % of the start (twice the 0.5 % a step must gain): at 1375 MHz at least 14 MHz, at 2518 MHz at least 26 MHz; the message names the smallest step. The default is the smallest step that works, rounded up to 5 MHz, so a card above 2500 MHz can start a search without `--step`; `--step 0` is refused ("--step 0 is not a step; leave --step out for the search's default step"). The step is also the margin: the suggestion is one step below the best |
 | `--limit C` | 95 | As for the undervolt. With the VRAM load GPU Burnin also watches the memory's own sensor when the card has one; a step that reaches the limit ends the search without a verdict |
@@ -1286,7 +1295,10 @@ Vulkan (the VRAM pattern load is built for Vulkan only).
 
 At least three values are needed (the start, the suggestion and the best): fewer are refused. A step that never
 finished that would leave fewer than three is refused too ("... Forget that step first (it was not proven safe), or
-start lower"). `vram-errors` = wrong values read back from video memory (GPU Burnin's exit 11, or errors with exit 0).
+use a smaller step (--step)"), and so is a note of a step below the card's memory clock now (3.1.0: "... below the
+memory clock the card has now - never finished ... Forget that step first"). With `--step 50` on a card at 1375 MHz
+whose driver allows 1500 MHz the values are 1375, 1425 and 1475 MHz: 1500 MHz is less than a whole step above 1475
+MHz and is not tested. `vram-errors` = wrong values read back from video memory (GPU Burnin's exit 11, or errors with exit 0).
 `memory-errors` = the card's memory error counters rose (only on cards whose driver offers them: amdgpu's
 `ras/umc_err_count`; most desktop cards have none, and the plan says so; only the VRAM search reads them). They are compared across the **whole**
 search against the last good reading: a rise during a step or between two steps fails it. `memory-counters-unclear`

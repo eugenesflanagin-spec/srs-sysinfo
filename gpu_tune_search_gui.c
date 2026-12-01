@@ -156,7 +156,7 @@ static void nums_update(sgui *S)
 {
     bs_cfg c;
     bs_bounds b;
-    char t[1400], v1[24], v2[24], v3[24], v4[24], why[600];
+    char t[2000], v1[24], v2[24], v3[24], v4[24], why[600];
     int vals[BS_MAX_STEPS], n, cv, ok;
     const gtune_gpu *g = S->idx >= 0 ? &S->st->gpu[S->idx] : NULL;
     if (!g) { gtk_label_set_text(GTK_LABEL(S->nums), "No graphics card found."); gtk_widget_set_sensitive(S->b_start, FALSE); return; }
@@ -214,7 +214,9 @@ static void nums_update(sgui *S)
                      "the bandwidth is not more than 0.5 %% higher than at the best step before (the memory re-sends what arrived wrong instead "
                      "of getting faster).\nSuggestion: one step (%d MHz) below the step with the best bandwidth - never the start itself. Only the memory "
                      "clock is changed: never the power limit, the voltage or the core clock, and not the memory timings. It starts at the "
-                     "value the card has now: SRS cannot read the factory memory clock.\nFinal check: %s.\nAt most about %d minute%s of full "
+                     "value the card has now and only goes up: the first step measures the card as it is (nothing changed), the first change "
+                     "is one step up. SRS cannot read the factory memory clock.\nChanging the VRAM speed can freeze the whole PC on some "
+                     "cards - save your work first.\nFinal check: %s.\nAt most about %d minute%s of full "
                      "load; a step stops at the temperature limit, %s. The card ends on the values it has now (%s).",
                      sv(S->ax, v1, sizeof v1, vals[0]), sv(S->ax, v2, sizeof v2, vals[n - 1]), c.step, n, c.seconds, c.step, fin, mins,
                      mins == 1 ? "" : "s", tl, sv(S->ax, v4, sizeof v4, g->mclk_max_mhz));
@@ -409,11 +411,17 @@ static void refresh(sgui *S)
         if (g->mclk_min_mhz != GTN_NONE && g->mclk_min_mhz > lo) lo = g->mclk_min_mhz;
         if (lo > hi) lo = hi;
         gtk_spin_button_set_range(GTK_SPIN_BUTTON(S->o_to), lo, hi);
-        /* 3.0 phase 9 triple check: the first memory clock never above the one the card has now (the runner refuses it too) */
-        gtk_spin_button_set_range(GTK_SPIN_BUTTON(S->o_start), lo, g->mclk_max_mhz >= lo && g->mclk_max_mhz <= hi ? g->mclk_max_mhz : lo);
+        /* 3.0 phase 9 triple check: the first memory clock never above the one the card has now (the runner refuses it too).
+           3.1.0 (the owner's hands-on test, 2026-12-01): never below it either - the box IS the card's memory clock now, every
+           time the page is refreshed (a value kept from earlier, or one that slipped lower, never becomes the start) */
+        {
+            int now = g->mclk_max_mhz >= lo && g->mclk_max_mhz <= hi ? g->mclk_max_mhz : lo;
+            gtk_spin_button_set_range(GTK_SPIN_BUTTON(S->o_start), now, now);
+            gtk_spin_button_set_value(GTK_SPIN_BUTTON(S->o_start), now);
+            gtk_widget_set_sensitive(S->o_start, FALSE);
+        }
         if (!S->ranged) {
             S->ranged = 1;
-            gtk_spin_button_set_value(GTK_SPIN_BUTTON(S->o_start), g->mclk_max_mhz >= lo && g->mclk_max_mhz <= hi ? g->mclk_max_mhz : lo);
             gtk_spin_button_set_value(GTK_SPIN_BUTTON(S->o_to), hi);
         }
     } else
@@ -1625,7 +1633,8 @@ GtkWidget *gtune_search_new(GtkWidget *tool, int axis)
         S->o_start = sp(1, 2000, 5, 1, "The first (highest) power limit tested: never above the limit the card has now, never above its factory limit.");
         S->o_to = sp(1, 2000, 5, 1, "The last (lowest) power limit tested: not below the card's own lowest power limit.");
     } else if (S->ax == BS_AX_VRAM) {
-        S->o_start = sp(1, 5000, 25, 1, "The first memory clock tested: the one the card has now, or lower - never higher. SRS cannot read the "
+        S->o_start = sp(1, 5000, 25, 1, "The first memory clock tested: always the one the card has now (the search only goes up from it, and that first step "
+                                        "is measured without a change). SRS cannot read the "
                                         "factory memory clock; if another program raised it, go back to factory settings first.");
         S->o_to = sp(1, 5000, 25, 1, "The last memory clock the search may reach: at most the driver's highest.");
         /* (3.0: a step field - on a card above 2500 MHz the 25 MHz default is below the 1 % a step needs) */

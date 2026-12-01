@@ -182,6 +182,7 @@ printf '%s\n' "tick saved" "set vo -50" "click test-vo" wait-dialog dialog "dial
     "set mclk 1308" "click test-mclk" wait-dialog dialog "dialog-press cancel" wait-no-dialog \
     "click find-mclk" wait-dialog dialog "dialog-press cancel" wait-no-dialog \
     "set power 280" "click find-power" wait-dialog dialog "dialog-press cancel" wait-no-dialog \
+    "set mclk 1201" dump "click find-mclk" wait-dialog dialog "dialog-press cancel" wait-no-dialog \
     "set power 300" "click test-power" sleep dump quit >"$TMP/script-rows"
 gui rows
 L=$TMP/gui-rows.log
@@ -203,6 +204,13 @@ blk "$L" dialog 6 >"$TMP/r6"
 has "$TMP/r6" "dialog: Find best efficiency" "Find best power: Find best efficiency"
 has "$TMP/r6" "Power limits: 280 W down to 215 W" "  ... from the row's value down to about half of factory (the card's lowest here)"
 has "$L" "Tests and searches of the power limit run only at or below 290 W" "Test... of more power than now / factory: refused next to the row, with why"
+# 3.1.0 (the owner's hands-on test, 2026-12-01): a memory clock BELOW the card's in the box never becomes the start of
+# Find best VRAM speed (3.0.99 searched from it, and its first write lowered the memory clock and froze the PC)
+blk "$L" dump 1 >"$TMP/r7d"
+has "$TMP/r7d" "Find best: 1258 MHz to 1500 MHz" "Find best... of the memory clock with 1201 MHz in the box: the row says it searches from the card's 1258 MHz up to 1500 MHz"
+blk "$L" dialog 7 >"$TMP/r7"
+has "$TMP/r7" "Memory clocks: 1258 MHz to 1483 MHz in 25 MHz steps" "  ... and the search page's Start dialog shows the same: from the card's 1258 MHz, never from 1201 MHz"
+hasnt "$TMP/r7" "1201 MHz" "  ... 1201 MHz appears nowhere in it"
 [ ! -s "$TMP/step.log" ] && ok "no step test ran" || bad "a step ran: $(cat "$TMP/step.log")"
 [ ! -s "$LOG" ] && ok "  ... and nothing was written" || bad "  ... writes: $(cut -f2 "$LOG" | paste -sd' ')"
 

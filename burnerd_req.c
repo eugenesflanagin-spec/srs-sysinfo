@@ -148,7 +148,7 @@ static const struct { int id; const char *name; const char *fields[16]; const ch
     { BDM_APPLY_SETTINGS, "gpu_apply_settings", { ID_FIELDS, "voltage_offset_mv", "sclk_offset_mhz", "mclk_max_mhz", "power_limit_w",
                                                    "memory_offset_mhz", "override_lact", "past_suggested_cap", "above_factory_power", "session", NULL }, NULL },
     { BDM_RESET_DEFAULTS, "gpu_reset_defaults", { ID_FIELDS, "override_lact", "session", NULL }, NULL },
-    { BDM_SESSION_BEGIN, "tuning_session_begin", { ID_FIELDS, "override_lact", "accept_no_return", NULL }, NULL },
+    { BDM_SESSION_BEGIN, "tuning_session_begin", { ID_FIELDS, "override_lact", "accept_no_return", "memory_clock_up_only", NULL }, NULL },
     { BDM_SESSION_HEARTBEAT, "tuning_session_heartbeat", { "session", NULL }, "session" },
     { BDM_SESSION_END, "tuning_session_end", { "session", "restore", NULL }, "session" },
     { BDM_BOOT_SET, "set_boot_profile", { ID_FIELDS, "name", "voltage_offset_mv", "sclk_offset_mhz", "mclk_max_mhz", "power_limit_w", NULL }, "name" },
@@ -293,6 +293,9 @@ int bd_parse(const char *line, size_t len, bd_request *rq, char *err, size_t err
         } else if (!strcmp(x->key, "accept_no_return")) {
             if (x->type != JV_TRUE && x->type != JV_FALSE) FAIL("the field accept_no_return must be true or false");
             rq->accept_no_return = x->type == JV_TRUE;
+        } else if (!strcmp(x->key, "memory_clock_up_only")) {   /* (3.1.0) */
+            if (x->type != JV_TRUE && x->type != JV_FALSE) FAIL("the field memory_clock_up_only must be true or false");
+            rq->mclk_up_only = x->type == JV_TRUE;
         } else if (!strcmp(x->key, "voltage_offset_mv")) {
             if (!int_field(x, -2000, 2000, &rq->want.vo_mv)) FAIL("the field voltage_offset_mv must be a whole number of mV (-2000 .. 2000)");
             rq->want.has_vo = 1;

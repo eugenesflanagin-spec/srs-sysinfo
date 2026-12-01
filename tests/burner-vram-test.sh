@@ -193,19 +193,69 @@ nice -n 19 "$SRS" burner search vram --plan --step 25 >"$TMP/p.out" 2>&1; [ $? =
 nice -n 19 "$SRS" burner search vram --plan --step 26 --to 2622 >"$TMP/p.out" 2>&1; [ $? = 0 ] && grep -q "values (5): 2518, 2544, 2570, 2596, 2622 MHz" "$TMP/p.out" && ok "  ... --step 26 typed: taken (--step keeps working)" || { bad "step 26 at 2518"; cat "$TMP/p.out"; }
 search vram "" --to 2638
 expect "a whole search from 2518 MHz with the default step: 2518 .. 2638 MHz, every step faster, suggested 2608 MHz, checked" 0 completed "" 2608 True
-[ "$(mwrites)" = "2518 2548 2578 2608 2638 2608 2518" ] && ok "  ... 2518, 2548, 2578, 2608, 2638, the suggestion, then the session's return (2518)" || bad "  ... memory clock writes: $(mwrites)"
+[ "$(mwrites)" = "2548 2578 2608 2638 2608 2518" ] && ok "  ... (2518 measured as the card was, nothing written) 2548, 2578, 2608, 2638, the suggestion, then the session's return (2518)" || bad "  ... memory clock writes: $(mwrites)"
 if ! grep -q 'power1_cap' "$LOG" && ! writes | tr '|' '\n' | grep -qvE '^(m 1 [0-9]+|c)$'; then ok "  ... only the memory clock was written"; else bad "  ... something else was written: $(writes)"; fi
 js "$REC" 'd["plan"]["step"] == 30 and d["plan"]["values"] == [2518,2548,2578,2608,2638]' && js "$RES" 'd["values"] == {"mclk_max_mhz": 2608} and d["checked_by"]["step"] == 30 and d["start_mclk_mhz"] == 2518 and d["best_mhz"] == 2638' \
     && ok "  ... the records: step 30 MHz; the result 2608 MHz, one step below the best (2638)" || { bad "  ... records at 2518"; cat "$REC" | head -c 600; }
 nice -n 19 "$SRS" burner profile import-result "f$N" --name "vram 2608" --yes >"$TMP/i2518" 2>&1; rc=$?
 [ $rc = 0 ] && js "$XDG_CONFIG_HOME/srs/gpu-profiles/vram-2608.json" 'd["values"] == {"mclk_max_mhz": 2608} and d["checked"] is True and "one step (30 MHz) below the best bandwidth" in d["checked_by"]' \
     && ok "  ... the result imports as a profile of only 2608 MHz, checked (the one-step-below-the-best rule with a 30 MHz step)" || { bad "  ... import at 2518: exit $rc"; cat "$TMP/i2518"; }
+
+echo "== 3.1.0 (the owner's hands-on test, 2026-12-01): this card's own tables - the search only goes UP from the memory clock the card has now"
+# The owner's RX 9070 XT read after the hang: OD_MCLK "0: 500Mhz" / "1: 1375MHz", OD_RANGE MCLK 97 .. 1500 MHz, and
+# pp_dpm_mclk's top state 1258 MHz. 3.0.99 took a start of 1259 MHz from the window, so its FIRST write LOWERED the memory
+# clock (m 1 1259) and the PC froze. Never a start or a write below 1375 MHz; with a 50 MHz step the first write is 1425.
+owner_card() {
+    fixture 1375
+    sed -i 's/^0: 97Mhz$/0: 500Mhz/' "$D0/pp_od_clk_voltage"
+    printf '0: 96Mhz \n1: 456Mhz *\n2: 772Mhz \n3: 875Mhz \n4: 1124Mhz \n5: 1258Mhz \n' >"$D0/pp_dpm_mclk"
+}
+below() { mwrites | tr ' ' '\n' | awk 'NF && $1 < 1375' | paste -sd' '; }   # memory clocks written below the card's 1375 MHz
+owner_card; start
+nice -n 19 "$SRS" burner search vram --plan --step 50 >"$TMP/p.out" 2>&1; rc=$?
+[ $rc = 0 ] && grep -q "values (3): 1375, 1425, 1475 MHz" "$TMP/p.out" && grep -q "starts at the value the card has now (1375 MHz)" "$TMP/p.out" && [ -z "$(writes)" ] \
+    && ok "--plan --step 50 on this card: 1375 (the card as it is), 1425, 1475 MHz - from the card's 1375 MHz up (1500 is less than a whole step above 1475)" || { bad "owner card --plan --step 50: exit $rc"; cat "$TMP/p.out"; }
+nice -n 19 "$SRS" burner search vram --plan --start 1259 >"$TMP/p.out" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "below the memory clock the card has now (1375 MHz)" "$TMP/p.out" && [ -z "$(writes)" ] \
+    && ok "--start 1259 (the start of the run that froze the PC): refused - the search never starts below the card's 1375 MHz" || { bad "owner card --start 1259: exit $rc"; cat "$TMP/p.out"; }
+nice -n 19 "$SRS" burner search vram --start 1259 --yes $Q >"$TMP/p.out" 2>&1; rc=$?
+[ $rc = 2 ] && [ -z "$(writes)" ] && ok "  ... a search started with --start 1259: refused, nothing written (3.0.99 wrote m 1 1259 here)" || { bad "owner card search --start 1259: exit $rc, writes: $(writes)"; cat "$TMP/p.out"; }
+search vram "1375 bw 600\n1425 bw 650\n1475 bw 700\n" --step 50
+expect "a whole search with a 50 MHz step: every step faster, suggested 1425 MHz (one step below 1475), checked" 0 completed "" 1425 True
+[ "$(mwrites | cut -d' ' -f1)" = 1425 ] && ok "  ... the FIRST memory clock written is 1425 MHz, above the card's 1375 MHz (the step at 1375 measures the card as it is, nothing written)" || bad "  ... first memory clock written: '$(mwrites | cut -d' ' -f1)' (all: $(mwrites))"
+[ -z "$(below)" ] && ok "  ... no memory clock below 1375 MHz was ever written" || bad "  ... written below 1375 MHz: $(below) (all: $(mwrites))"
+[ "$(mwrites)" = "1425 1475 1425 1375" ] && ok "  ... 1425, 1475, the suggestion, then the session's return to 1375" || bad "  ... memory clock writes: $(mwrites)"
+vram_only
+[ "$(mclk)" = "1375MHz" ] && ok "  ... the card reads 1375 MHz again" || bad "  ... the card reads $(mclk)"
+# the second line: srs-burnerd itself refuses a memory clock below the start in a session begun "memory clock up only"
+# (the search's own sessions are), and writes nothing; a higher one passes; the return puts the start back
+owner_card; start
+IDS='"pci":"0000:03:00.0","vendor_id":"0x1002","device_id":"0x7550","subsystem_vendor_id":"0x1eae","subsystem_device_id":"0x8811"'
+rm -f "$TMP/hold.out"
+python3 -I "$HERE/burnerd-client.py" hold "$SOCK" "$TMP/hold.out" 0 "{\"method\":\"tuning_session_begin\",$IDS,\"memory_clock_up_only\":true}" \
+    "{\"method\":\"gpu_apply_settings\",$IDS,\"mclk_max_mhz\":1259,\"session\":\"@TOKEN@\"}" \
+    "{\"method\":\"gpu_apply_memory_clock\",$IDS,\"mclk_max_mhz\":1350,\"session\":\"@TOKEN@\"}" \
+    "{\"method\":\"gpu_reset_defaults\",$IDS,\"session\":\"@TOKEN@\"}" \
+    "{\"method\":\"gpu_apply_settings\",$IDS,\"mclk_max_mhz\":1425,\"session\":\"@TOKEN@\"}" \
+    "{\"method\":\"tuning_session_end\",\"session\":\"@TOKEN@\",\"restore\":\"start\"}" &
+HPID=$!
+for i in $(seq 1 100); do [ "$(cat "$TMP/hold.out" 2>/dev/null | wc -l)" -ge 6 ] && break; sleep 0.1; done
+kill -9 "$HPID" 2>/dev/null; wait "$HPID" 2>/dev/null; HPID=
+sed -n 1p "$TMP/hold.out" >"$TMP/h1.json"; sed -n 2p "$TMP/hold.out" >"$TMP/h2.json"; sed -n 3p "$TMP/hold.out" >"$TMP/h3.json"
+sed -n 4p "$TMP/hold.out" >"$TMP/h4.json"; sed -n 5p "$TMP/hold.out" >"$TMP/h5.json"; sed -n 6p "$TMP/hold.out" >"$TMP/h6.json"
+js "$TMP/h1.json" 'd["ok"] is True and d["result"]["memory_clock_up_only"] is True' && ok "srs-burnerd: a session begun \"memory clock up only\" (as a VRAM search begins its own)" || { bad "session begin up-only"; cat "$TMP/hold.out"; }
+js "$TMP/h2.json" 'd["ok"] is False and d["code"] == "below-start" and "1375 MHz" in d["error"]' && js "$TMP/h3.json" 'd["ok"] is False and d["code"] == "below-start"' \
+    && ok "  ... 1259 MHz (gpu_apply_settings) and 1350 MHz (gpu_apply_memory_clock), below the session's start 1375 MHz: refused (below-start)" || { bad "  ... below-start refusals"; cat "$TMP/hold.out"; }
+js "$TMP/h4.json" 'd["ok"] is False and d["code"] == "below-start"' && ok "  ... going back to factory settings (which can lower the memory clock): refused in that session too" || { bad "  ... reset in an up-only session"; cat "$TMP/h4.json"; }
+js "$TMP/h5.json" 'd["ok"] is True' && js "$TMP/h6.json" 'd["ok"] is True' && ok "  ... 1425 MHz passes; the session's end puts the start back" || { bad "  ... 1425 / end"; cat "$TMP/hold.out"; }
+waitfree || bad "  ... the session did not end"   # (the end may put the start back after the service's quiet wait)
+[ -z "$(below)" ] && [ "$(mwrites)" = "1425 1375" ] && ok "  ... the made-up driver's record: 1425, then 1375 - nothing below the start ever reached the card" || bad "  ... memory clock writes: $(mwrites) | all: $(writes)"
 fixture; start
 
 echo "== every step faster than the one before: the suggestion is one step below the best (the last), checked"
 search vram ""
 expect "1375 .. 1500 MHz, the bandwidth rising at every step: suggested 1475 MHz, checked" 0 completed "" 1475 True
-[ "$(mwrites)" = "1375 1400 1425 1450 1475 1500 1475 1375" ] && ok "  ... every value went through SRS's GPU service in order, then the suggestion, then the session's return (1375)" || bad "  ... memory clock writes: $(mwrites)"
+[ "$(mwrites)" = "1400 1425 1450 1475 1500 1475 1375" ] && ok "  ... the first step (1375) measured the card as it was, nothing written; every other value went through SRS's GPU service in order, then the suggestion, then the session's return (1375)" || bad "  ... memory clock writes: $(mwrites)"
 vram_only
 grep -q -- "--load vram" "$TMP/step.log" && [ "$(grep -c -- '--load vram' "$TMP/step.log")" = "$(wc -l < "$TMP/step.log")" ] && ok "  ... every step and every final-check load ran GPU Burnin's VRAM pattern load (--load vram)" || { bad "  ... step arguments"; cat "$TMP/step.log"; }
 head -1 "$TMP/step.log" | grep -qv -- "--probe-reps" && [ "$(grep -c -- '--probe-reps 64' "$TMP/step.log")" = "$(( $(wc -l < "$TMP/step.log") - 1 ))" ] \
@@ -226,7 +276,7 @@ search vram "1375 bw 600\n1400 bw 612\n1425 bw 625\n1450 bw 610\n"
 expect "1450 MHz: 0 wrong values, but 610 GB/s after 625: a FAILURE (bandwidth-fell); suggested 1400 MHz (one step below the best, 1425), checked" 0 failure bandwidth-fell 1400 True
 js "$REC" 'd["last_good"] == 1425 and d["first_fail"] == 1450 and d["steps"][3]["verdict"] == "fail" and d["steps"][3]["errors"] == 0 and "625.0" in d["steps"][3]["detail"] and "610.0" in d["steps"][3]["detail"] and "no wrong values" in d["steps"][3]["detail"]' \
     && ok "  ... the step is recorded as FAILED for its bandwidth with no wrong values, with both numbers" || { bad "  ... the falling step"; cat "$REC"; }
-[ "$(mwrites)" = "1375 1400 1425 1450 1425 1400 1375" ] && ok "  ... no higher value was tried; stepped back to 1425, final check at 1400, back to 1375" || bad "  ... memory clock writes: $(mwrites)"
+[ "$(mwrites)" = "1400 1425 1450 1425 1400 1375" ] && ok "  ... no higher value was tried; stepped back to 1425, final check at 1400, back to 1375" || bad "  ... memory clock writes: $(mwrites)"
 vram_only
 grep -q "the bandwidth fell" "$TMP/out.$N" && ok "  ... the text says the bandwidth fell" || { bad "  ... text"; show; }
 fixture; start
@@ -242,7 +292,7 @@ echo "== 3.0 phase 9 triple check: a rise inside the noise is not faster (recipe
 fixture; start
 search vram "1375 bw 600\n1400 bw 600.3\n1425 bw 600.5\n"
 expect "600.3 GB/s after 600 at 1400 MHz (+0.05 %): bandwidth-flat, nothing suggested (one step below 1375 is not above the start)" 1 failure bandwidth-flat none False
-[ "$(mwrites)" = "1375 1400 1375" ] && ok "  ... 1425 MHz was never sent; back to 1375" || bad "  ... memory clock writes: $(mwrites)"
+[ "$(mwrites)" = "1400 1375" ] && ok "  ... 1425 MHz was never sent; back to 1375" || bad "  ... memory clock writes: $(mwrites)"
 js "$REC" '"+0.05 %" in d["steps"][1]["detail"] and "+0.50 %" in d["steps"][1]["detail"]' && ok "  ... the step says the rise (+0.05 %) and the rise needed (+0.50 %)" || { bad "  ... detail"; cat "$REC"; }
 fixture; start
 search vram "1375 bw 600\n1400 bw 612\n1425 bw 614\n"
@@ -352,11 +402,13 @@ expect "a GPU reset of ANOTHER card: no verdict for this one (other-card-reset)"
 fixture 1450; start
 search vram ""
 expect "a card already at 1450 MHz: the search starts there (1450, 1475, 1500), suggested 1475" 0 completed "" 1475 True
-[ "$(mwrites)" = "1450 1475 1500 1475 1450" ] && [ "$(mclk)" = "1450MHz" ] && ok "  ... and ends there (1450 MHz)" || bad "  ... memory clock writes: $(mwrites), card $(mclk)"
+[ "$(mwrites)" = "1475 1500 1475 1450" ] && [ "$(mclk)" = "1450MHz" ] && ok "  ... (1450 measured as the card was, nothing written) and ends there (1450 MHz)" || bad "  ... memory clock writes: $(mwrites), card $(mclk)"
 fixture; start
-search vram "" --start 1300 --to 1400 --step 50
-expect "--start 1300 --step 50 (below the present clock, within the range): 1300, 1350, 1400; suggested 1350" 0 completed "" 1350 True
-[ "$(mwrites)" = "1300 1350 1400 1350 1375" ] && ok "  ... the start below the card's own value was sent like any other, and the card went back to 1375" || bad "  ... memory clock writes: $(mwrites)"
+# 3.1.0 (the owner's hands-on test): 3.0 took a start below the card's memory clock and sent it as its first step - the
+# change that froze the owner's PC. Now refused before anything is written
+nice -n 19 "$SRS" burner search vram --start 1300 --to 1400 --step 50 --yes $Q >"$TMP/p.out" 2>&1; rc=$?
+[ $rc = 2 ] && grep -q "below the memory clock the card has now (1375 MHz)" "$TMP/p.out" && [ -z "$(writes)" ] \
+    && ok "--start 1300 (below the card's present 1375 MHz): refused, nothing written - the search never lowers the memory clock" || { bad "--start 1300: exit $rc, writes $(writes)"; cat "$TMP/p.out"; }
 
 echo "== 3.0 phase 9 triple check: the card gone before a step - the withdrawn step is not the best any more (safety L7)"
 fixture; start
@@ -408,8 +460,9 @@ js "$ST/burner-step-0000-03-00.0.json" 'd["axis"] == "vram" and d["value"] == 14
 waitfree && [ "$(mclk)" = "1375MHz" ] && ok "  ... SRS's GPU service put the card back on 1375 MHz by itself" || bad "  ... the card reads $(mclk)"
 nice -n 19 "$SRS" burner search vram --plan >"$TMP/p.out" 2>&1
 grep -q "step at 1425 MHz never finished" "$TMP/p.out" && grep -q "stops one step below it" "$TMP/p.out" && grep -q "Forget that step first" "$TMP/p.out" && ok "  ... the next VRAM search would stop BELOW 1425 MHz - only two values: refused until the step is forgotten" || { bad "  ... plan after the kill"; cat "$TMP/p.out"; }
-nice -n 19 "$SRS" burner search vram --plan --start 1325 >"$TMP/p.out" 2>&1
-grep -q "values (4): 1325, 1350, 1375, 1400 MHz" "$TMP/p.out" && grep -q "a step at 1425 MHz never finished" "$TMP/p.out" && grep -q "stops below it" "$TMP/p.out" && ok "  ... from a lower start it plans up to one step below it (1400 MHz)" || { bad "  ... plan from 1325"; cat "$TMP/p.out"; }
+nice -n 19 "$SRS" burner search vram --plan --start 1325 >"$TMP/p.out" 2>&1; rc=$?
+# 3.1.0: a lower start no longer works around the note (3.0 planned 1325 .. 1400 MHz here): the search only goes up from the card's 1375 MHz
+[ $rc = 2 ] && grep -q "below the memory clock the card has now (1375 MHz)" "$TMP/p.out" && ok "  ... a lower start (1325 MHz) does not get around it: refused (3.1.0: the search never starts below the card's memory clock)" || { bad "  ... plan from 1325: exit $rc"; cat "$TMP/p.out"; }
 nice -n 19 "$SRS" burner search undervolt --plan >"$TMP/p2.out" 2>&1
 ! grep -q "never finished" "$TMP/p2.out" && ok "  ... an undervolt search is not stopped by the VRAM search's step (it is that search's note)" || { bad "  ... undervolt plan"; cat "$TMP/p2.out"; }
 nice -n 19 "$SRS" burner status >"$TMP/st.out" 2>&1

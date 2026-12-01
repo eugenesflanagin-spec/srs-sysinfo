@@ -861,14 +861,33 @@ int main(void)
             bs_cfg_default(&c, BS_AX_VRAM); c.step = 26;
             CHECK(!bs_check(&c, &b3, 0, why, sizeof why) && c.step == 26, "  ... 26 MHz typed (1.03 %): allowed (--step keeps working)");
             bs_cfg_default(&c, BS_AX_VRAM); c.start = 2400;
-            CHECK(!bs_check(&c, &b3, 0, why, sizeof why) && c.step == 25, "  ... a start of 2400 MHz on that card: the default step follows the start (25 MHz)");
+            CHECK(bs_check(&c, &b3, 0, why, sizeof why) && strstr(why, "below the memory clock the card has now (2518 MHz)"),
+                  "  ... a start of 2400 MHz on that card (below its 2518 MHz): refused (3.1.0: the search only goes up from the card's value)");
         }
         bs_cfg_default(&c, BS_AX_VRAM); c.stop = 1600;
         CHECK(bs_check(&c, &b, 0, why, sizeof why), "a last value above the driver's highest (1600 MHz): refused");
         bs_cfg_default(&c, BS_AX_VRAM); c.start = 90;
         CHECK(bs_check(&c, &b, 0, why, sizeof why) && strstr(why, "lowest memory clock"), "a start below the card's lowest memory clock: refused");
         bs_cfg_default(&c, BS_AX_VRAM); c.start = 1300;
-        CHECK(!bs_check(&c, &b, 0, why, sizeof why) && c.start == 1300, "  ... a start below the present value (1300 MHz) is allowed (within the range)");
+        CHECK(bs_check(&c, &b, 0, why, sizeof why) && strstr(why, "below the memory clock the card has now (1375 MHz)") && strstr(why, "only goes up"),
+              "3.1.0: a start below the present value (1300 MHz, within the range) is refused - 3.0 allowed it and sent it as its first step");
+        {   /* 3.1.0, the owner's hands-on test (2026-12-01): the owner's RX 9070 XT - OD_MCLK 0: 500 / 1: 1375 MHz, OD_RANGE MCLK
+               97 .. 1500 MHz (pp_dpm_mclk's top level 1258 MHz is never a bound). 3.0.99 started at 1259 MHz; its first write
+               lowered the memory clock and the PC froze */
+            bs_bounds bo = { 500, 1500, 1500, 1500, BS_NONE, 1375, BS_NONE };
+            int vo[BS_MAX_STEPS], no;
+            bs_cfg_default(&c, BS_AX_VRAM); c.start = 1259;
+            CHECK(bs_check(&c, &bo, 0, why, sizeof why) && strstr(why, "the start (1259 MHz) is below the memory clock the card has now (1375 MHz)"),
+                  "the owner's card: a start of 1259 MHz (the run that froze the PC) is refused");
+            bs_cfg_default(&c, BS_AX_VRAM); c.step = 50;
+            CHECK(!bs_check(&c, &bo, 0, why, sizeof why) && c.start == 1375 && c.stop == 1500, "  ... with a 50 MHz step it starts at the card's 1375 MHz");
+            no = bs_plan(&c, vo, BS_MAX_STEPS);
+            CHECK(no == 3 && vo[0] == 1375 && vo[1] == 1425 && vo[2] == 1475, "  ... 1375 (the card as it is), 1425, 1475 MHz: nothing below 1375");
+            bo.crash = 1259;
+            bs_cfg_default(&c, BS_AX_VRAM);
+            CHECK(bs_check(&c, &bo, 0, why, sizeof why) && strstr(why, "below the memory clock the card has now") && strstr(why, "Forget that step first"),
+                  "  ... the frozen step's note (1259 MHz, below the card's 1375): refused with its own words - forget it first");
+        }
         {
             bs_bounds bn = b;
             bn.now = BS_NONE;

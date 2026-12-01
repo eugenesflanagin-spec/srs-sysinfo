@@ -198,7 +198,10 @@ int bw_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_list *l)
         if (g->mclk_max_mhz == w->mclk_max_mhz) snprintf(it->sub, sizeof it->sub, "(highest memory clock %d MHz; %s)", w->mclk_max_mhz, AGAIN);
         else if (g->mclk_max_mhz != GTN_NONE) snprintf(it->sub, sizeof it->sub, "(highest memory clock %d MHz; now %d MHz)", w->mclk_max_mhz, g->mclk_max_mhz);
         else snprintf(it->sub, sizeof it->sub, "(highest memory clock %d MHz)", w->mclk_max_mhz);
+        /* 3.1.0 (the owner's hands-on test, 2026-12-01): the risk of ANY live change of the memory clock, plain words first */
         snprintf(it->body, sizeof it->body,
+                 "- Changing the VRAM speed can freeze the whole PC on some cards - save your work first. Any change, up or down, "
+                 "makes the card retrain its memory while the screen is on, and on some cards that alone locks the PC up.\n"
                  "- What can go wrong: video memory that runs too fast often shows no error at all - it gets SLOWER, because it "
                  "re-sends data it got wrong. It can also show wrong colours or dots on the screen (artefacts), crash programs "
                  "and games, freeze the screen or restart the PC, and unsaved work can be lost.\n"

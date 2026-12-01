@@ -32,8 +32,8 @@ enum { BDM_NONE, BDM_STATUS, BDM_GPU_CAPABILITIES, BDM_GPU_TELEMETRY,
        BDM_APPLY_POWER,             /* gpu_apply_power_limit      power_limit_w */
        BDM_APPLY_SETTINGS,          /* gpu_apply_settings         any of the four, written together in the design's order */
        BDM_RESET_DEFAULTS,          /* gpu_reset_defaults         back to factory settings */
-       BDM_SESSION_BEGIN,           /* tuning_session_begin       the card (pci + ids) [override_lact] [accept_no_return]: its start
-                                                                 values are remembered */
+       BDM_SESSION_BEGIN,           /* tuning_session_begin       the card (pci + ids) [override_lact] [accept_no_return]
+                                                                 [memory_clock_up_only]: its start values are remembered */
        BDM_SESSION_HEARTBEAT,       /* tuning_session_heartbeat   session: "the client is still there" */
        BDM_SESSION_END,             /* tuning_session_end         session, restore "start" | "keep" */
        /* the start-up profile (3.0; burnerd_boot.c): kept by the service, applied only when its user's desktop session asks */
@@ -73,6 +73,9 @@ typedef struct {
     int restore;                    /* tuning_session_end: BD_RESTORE_START or BD_RESTORE_KEEP */
     int accept_no_return;           /* tuning_session_begin: the user confirmed (typed) that this session may have no
                                        automatic return (its start values could not be put back through the checks) */
+    int mclk_up_only;               /* tuning_session_begin (3.1.0): "memory_clock_up_only": true - for the whole session the
+                                       service refuses a highest memory clock below the session's start value and going
+                                       back to factory settings ("below-start"; Find best VRAM speed's own sessions) */
     long since_boot_s;              /* gpu_reset_events: only events since this many seconds after the PC started (0 = all) */
     int has_name;                   /* set_boot_profile: "name", the profile's name (shown only; never a file name) */
     char name[BD_BOOT_NAME_MAX + 1];

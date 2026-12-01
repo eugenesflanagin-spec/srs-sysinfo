@@ -328,6 +328,10 @@ typedef struct {
                                        service still knows it and its automatic return (0: it would be forgotten) */
 } gtune_session;
 int  gtune_session_begin(const gtune_status *st, int idx, gtune_session *s, int override_lact, int accept_no_return);
+/* 3.1.0: the same, and mclk_up_only = 1 asks the service to refuse, for the whole session, every highest memory clock below
+   the session's start value and every "back to factory settings" (Find best VRAM speed's own sessions: the search only
+   ever goes up; the owner's hands-on test, 2026-12-01). An older service refuses the field (bad-request) */
+int  gtune_session_begin_up(const gtune_status *st, int idx, gtune_session *s, int override_lact, int accept_no_return, int mclk_up_only);
 int  gtune_session_heartbeat(const gtune_status *st, gtune_session *s);
 int  gtune_session_end(const gtune_status *st, gtune_session *s, int restore_start);
 /* after an end whose return is pending (s->pending), or a session the service ended itself: wait at most wait_s for the

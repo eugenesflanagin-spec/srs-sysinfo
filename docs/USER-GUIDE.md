@@ -3430,7 +3430,8 @@ see what the card runs now. On the **right** is **your plan**: one row for each 
 
 - type a value and tick **change** to make it part of the plan (like Tux Burner's *[set]*);
 - press **Test...** to try just that value under load, for the *Stress test* time, and then go back;
-- press **Find best...** to let SRS search for the best value, starting from the value in the box.
+- press **Find best...** to let SRS search for the best value, starting from the value in the box (the VRAM speed
+  row always starts from the card's memory clock **now** and only goes up - see below).
 
 Nothing changes on the card until you press a button **and** confirm its dialog. Quick tune is a front for the other
 views: Apply uses Try a setting's Apply dialog, Test and Find best use the search views' own Start dialog, and the
@@ -3453,7 +3454,10 @@ exactly the same.** The *Test anyway while LACT runs* tick counts for one test o
 - **Find best...** starts the matching search with sensible defaults: it starts at the value in the box and goes to
   the far end SRS allows - the voltage down to −110 mV (or the administrator's deeper floor once you ticked *Allow
   values past the suggested floor*), the clock up to the suggested cap (+500 MHz), the memory clock up to the driver's
-  highest, the power limit down to about half of factory. The search view's own Start dialog shows the warning; one
+  highest, the power limit down to about half of factory. **The VRAM speed row is the exception (3.1.0):** its search
+  always starts at the memory clock the card has **now**, whatever the box says, and only goes up - the line under the
+  row shows it before you press anything ("Find best: 1375 MHz to 1500 MHz"). *Changing the VRAM speed can freeze the
+  whole PC on some cards - save your work first.* The search view's own Start dialog shows the warning; one
   confirmation and it runs. The voltage row uses *Find a safe undervolt*, the clock row *Find a safe overclock*, the
   memory row *Find best VRAM speed*, the power row *Find best efficiency*.
 - **Test...** runs the same search with one value only (no final check): the card gets that value, GPU Burnin loads
@@ -4540,7 +4544,15 @@ moment. Like every search result, it keeps the other values the card had during 
 *In plain words:* your graphics card's memory (VRAM) can often run a little faster than it does out of the box, and
 faster memory makes many games and programs faster. This page raises the card's **highest memory clock** step by
 step and finds the step where the memory is fastest - and it watches for the moment the memory stops getting
-faster, because that is where it starts to go wrong.
+faster, because that is where it starts to go wrong. It always starts at the memory clock the card has **now** and
+only goes **up**: it never lowers the memory clock.
+
+> **Changing the VRAM speed can freeze the whole PC on some cards - save your work first.** Every change of the memory
+> clock - up or down, even to a speed the memory handles - makes the card retrain its memory while the screen is on,
+> and on some cards (an RX 9070 XT in the owner's test) that alone locks the PC up. So the first step of the search
+> measures the card **as it is, without any change**; the first change is one step up. (3.0.99 could start below the
+> card's memory clock when a lower value was in the box: its first change lowered the memory clock and froze the PC.
+> Fixed in 3.1.0.)
 
 *Why it needs two tests.* Graphics memory checks the data on the wire between the chip and the memory, and when
 something arrives wrong it simply **sends it again - without any error message**. Memory clocked too fast therefore
@@ -4592,9 +4604,13 @@ has no way to change them). Every value goes through SRS's GPU service and all i
    rounded up to 5 MHz: 30 MHz at 2518 MHz; the **Step** field under *Options* can make them larger, never smaller
    than that). SRS cannot read the card's factory memory
    clock: if another program (LACT) raised it, go back to factory settings first, so the search starts there. The
-   first memory clock can be set lower, but never higher than the one the card has now: the first step is never a
-   jump, and its bandwidth is a clean reference for every later step. A card whose driver does not show its present
-   memory clock is not searched.
+   first memory clock is **always the one the card has now** (3.1.0: the box shows it and cannot be changed): never
+   lower, because the search only goes up, and never higher, so the first step is never a jump and its bandwidth is a
+   clean reference for every later step. That first step changes nothing on the card. The numbers say it before you
+   start: for example, on a card at 1375 MHz whose driver allows up to 1500 MHz, with a 50 MHz step, *Memory clocks:
+   1375 MHz to 1475 MHz in 50 MHz steps* - 1375 MHz as the card is, then 1425 and 1475 MHz (1500 MHz is less than a
+   whole step above 1475 MHz, so it is not tested; with 25 MHz steps the search reaches 1500 MHz). A card whose driver
+   does not show its present memory clock is not searched.
 
    *If it does not start:* the same reasons as for the undervolt (*When a search does not start*, above). The most
    common ones: LACT runs (a search while LACT runs needs *Test anyway while LACT runs* ticked, which the page offers
@@ -4631,7 +4647,9 @@ SRS's GPU service puts them back if SRS dies, and after a hard restart the card 
 LACT's). A step that never finished is kept for the VRAM search, and the next VRAM search stops one step below it
 (**Forget this step...** or `burner search forget-crash vram`). The suggestion needs at least three memory clocks
 (the start, the suggestion and the best), so a card already near the driver's highest is refused; so is a search that
-such a note would leave with fewer than three ("Forget that step first ... or start lower"). If the card disappears
+such a note would leave with fewer than three ("Forget that step first ... or use a smaller step"). *After the 3.0.99
+freeze:* the note of the step that froze the PC (for example 1259 MHz, below the card's 1375 MHz) stays until you
+forget it - **Forget this step...** on the page, or `burner search forget-crash vram`. If the card disappears
 before a step, the step before it is withdrawn and is no longer named as the best bandwidth.
 
 *Options (Find best VRAM speed).*
@@ -4640,7 +4658,7 @@ before a step, the step before it is withdrawn and is no longer named as the bes
 |---|---|---|
 | Seconds per step | 60 | The VRAM pattern test in every step (the bandwidth probe is its last fifth, at most 5 s) |
 | Final check (minutes) | 10 | The suggestion's final check (the VRAM pattern test). 0 = none: *not checked* |
-| First memory clock | the memory clock the card has now | Not below the card's lowest memory clock, never above the one the card has now |
+| First memory clock | the memory clock the card has now | Always the one the card has now (3.1.0): never below it, never above it. The box shows it and cannot be changed; `--start` on the command line must be that value |
 | Last memory clock | the driver's highest | Never higher |
 | Step (MHz) | 25 MHz; above 2500 MHz 1 % of the first memory clock, rounded up to 5 MHz (30 MHz at 2518 MHz) | 5 to 100, never below that default on the page: the smallest step whose bandwidth rise can be told from the probe's noise (it follows the First memory clock). On the command line `--step` takes any step of at least 1 % of the first memory clock (26 MHz at 2518 MHz). The step is also the margin: the suggestion is one step below the best |
 | Temperature limit | 95 °C | Command line only: `--limit`. It watches the hotspot (or edge) and, when the card reports one, the memory's own temperature: a step that reaches it ends the search without a verdict. The plan says whether the card reports a memory temperature |

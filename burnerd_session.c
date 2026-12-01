@@ -48,6 +48,8 @@ typedef struct {
     int override_lact;              /* begun while LACT ran, with "test anyway" that root allows: the return uses it too */
     int no_return;                  /* begun although the return could not run then (the user typed the confirmation) */
     char no_return_why[400];
+    int mclk_up_only;               /* 3.1.0: begun "memory clock up only" (Find best VRAM speed): bs_write_gate refuses a highest
+                                       memory clock below start.mclk and going back to factory settings ("below-start") */
     long long due_since_ms, next_try_ms;   /* RETURN_DUE: when the return first fell due; not before next_try_ms */
     int tries;                      /* returns refused for a passing reason (nothing written), so far */
     int postponed;                  /* the return fell due but waited for quiet (a reset, or the service had just started) */
@@ -263,6 +265,7 @@ typedef struct {
     long long hb_boot_ms;           /* heartbeat_boottime_ms: the last heartbeat, CLOCK_BOOTTIME */
     int have_hb;
     int override_lact, no_return;
+    int mclk_up_only;               /* mclk_up_only = 1 (3.1.0; an older record has none) */
     int given_up;                   /* the session had been given up (its client gone) when this was written: its return was due */
     long long due_boot_ms;          /* due_since_boottime_ms: when its return first fell due (CLOCK_BOOTTIME), 0 = not yet */
     char pub[BS_PUB_LEN + 1];       /* id: its public id ("" = a record of an older service) */
@@ -284,8 +287,10 @@ static int rec_parse(char *buf, rec *r, char *why, size_t wn)
         if (line[0] == '#' || !line[0]) continue;
         if (sscanf(line, "%23s = %79s", k, val) != 2) { snprintf(why, wn, "a line is not \"name = value\""); return -1; }
         if (!strcmp(k, "boot")) snprintf(r->boot, sizeof r->boot, "%s", val);
-        else if (!strcmp(k, "returning") || !strcmp(k, "override_lact") || !strcmp(k, "no_return") || !strcmp(k, "given_up")) {
-            if (yes_line(val, k[0] == 'r' ? &r->returning : k[0] == 'o' ? &r->override_lact : k[0] == 'g' ? &r->given_up : &r->no_return)) {
+        else if (!strcmp(k, "returning") || !strcmp(k, "override_lact") || !strcmp(k, "no_return") || !strcmp(k, "given_up") ||
+                 !strcmp(k, "mclk_up_only")) {
+            if (yes_line(val, k[0] == 'r' ? &r->returning : k[0] == 'o' ? &r->override_lact : k[0] == 'g' ? &r->given_up :
+                              k[0] == 'm' ? &r->mclk_up_only : &r->no_return)) {
                 snprintf(why, wn, "the line %.23s is not 1", k);
                 return -1;
             }
@@ -397,6 +402,7 @@ static int session_save(int returning)
     if (S.state != BS_ACTIVE && S.due_since_boot_ms > 0) ADD("due_since_boottime_ms = %lld\n", S.due_since_boot_ms);
     if (S.override_lact) ADD("override_lact = 1\n");
     if (S.no_return) ADD("no_return = 1\n");
+    if (S.mclk_up_only) ADD("mclk_up_only = 1\n");
     if (returning) ADD("returning = 1\n");
 #undef ADD
     if (l >= sizeof body || put_file(path, body, l)) {
@@ -522,6 +528,7 @@ void bs_load(void)
         S.start = r.v;
         S.override_lact = r.override_lact;
         S.no_return = r.no_return;
+        S.mclk_up_only = r.mclk_up_only;
         if (S.no_return) snprintf(S.no_return_why, sizeof S.no_return_why, "begun without an automatic return (the user confirmed it)");
         S.begun_ms = S.last_hb_ms = S.gone_ms = S.next_try_ms = mono_ms();
         S.hb_boot_ms = S.saved_hb_boot_ms = r.hb_boot_ms;
@@ -578,6 +585,7 @@ void bs_load(void)
     S.start = r.v;
     S.override_lact = r.override_lact;
     S.no_return = r.no_return;
+    S.mclk_up_only = r.mclk_up_only;
     if (S.no_return) snprintf(S.no_return_why, sizeof S.no_return_why, "begun without an automatic return (the user confirmed it)");
     S.begun_ms = S.last_hb_ms = mono_ms();
     S.hb_boot_ms = S.saved_hb_boot_ms = r.hb_boot_ms;   /* not refreshed here: only a heartbeat of its client moves it */
@@ -732,6 +740,25 @@ int bs_write_gate(const bd_ctx *ctx, const bd_request *rq, const char **code, ch
             *code = "wrong-card";
             snprintf(msg, n, "the card at PCI %s is not the card this tuning session began on (its ids differ); nothing was changed. End the session "
                      "and begin a new one", S.pci);
+            rc = -1;
+        }
+        /* 3.1.0 (the owner's hands-on test, 2026-12-01): a session begun "memory clock up only" (Find best VRAM speed) never
+           lowers the memory clock - a search's first write of 1259 MHz on a card at 1375 MHz froze the PC. Nothing below the
+           session's start, and no "back to factory settings" (which can lower it too); the session's own return (internal)
+           puts the start back exactly and is not gated here */
+        else if (S.mclk_up_only && rq->want.has_mclk && (S.start.mclk == BC_NONE || rq->want.mclk_max_mhz < S.start.mclk)) {
+            *code = "below-start";
+            if (S.start.mclk == BC_NONE)
+                snprintf(msg, n, "this tuning session only raises the memory clock, and its start value is not known; nothing was changed");
+            else
+                snprintf(msg, n, "this tuning session only raises the memory clock: %d MHz is below its start, %d MHz (changing the memory clock "
+                         "can freeze the PC on some cards, and lowering it is never part of a search). Nothing was changed",
+                         rq->want.mclk_max_mhz, S.start.mclk);
+            rc = -1;
+        } else if (S.mclk_up_only && rq->method == BDM_RESET_DEFAULTS) {
+            *code = "below-start";
+            snprintf(msg, n, "this tuning session only raises the memory clock: going back to factory settings could lower it below its start "
+                     "(%d MHz). Nothing was changed; end the session with its start values instead", S.start.mclk);
             rc = -1;
         }
         else heartbeat_now();   /* a change that names the session counts as its heartbeat */
@@ -1251,6 +1278,7 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     S.vid = g->vendor_id; S.did = g->device_id; S.svid = g->sub_vendor; S.sdid = g->sub_device;
     S.start = sv;
     S.override_lact = override;
+    S.mclk_up_only = rq->mclk_up_only;
     S.no_return = rc != 0;
     if (rc) snprintf(S.no_return_why, sizeof S.no_return_why, "%s", rwhy);
     S.begun_ms = S.last_hb_ms = mono_ms();
@@ -1268,9 +1296,9 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     bd_jstr(o, S.card);
     vjson(o, "start", &S.start);
     bd_putf(o, ",\"heartbeat_every_s\":%d,\"heartbeat_timeout_s\":%d,\"quiet_wait_s\":%d,\"lact_running\":%s,\"override_lact\":%s,"
-               "\"kept_on_disk\":%s,\"auto_return\":%s,\"auto_return_why\":",
+               "\"memory_clock_up_only\":%s,\"kept_on_disk\":%s,\"auto_return\":%s,\"auto_return_why\":",
             BS_HEARTBEAT_EVERY_MS / 1000, C.hb_ms / 1000, C.quiet_ms / 1000, lact ? "true" : "false", override ? "true" : "false",
-            kept ? "true" : "false", S.no_return ? "false" : "true");
+            S.mclk_up_only ? "true" : "false", kept ? "true" : "false", S.no_return ? "false" : "true");
     if (S.no_return) bd_jstr(o, S.no_return_why);
     else bd_puts(o, "null");
     bd_puts(o, ",\"note\":");
@@ -1287,8 +1315,9 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
                  : ", never while LACT runs", dur(C.giveup_ms, du, sizeof du));
     bd_jstr(o, msg);
     bd_puts(o, "}}\n");
-    snprintf(ctx->log, sizeof ctx->log, "user %u: tuning session begun on %s (PCI %s)%s%s; start values (the driver's table): %s", ctx->uid, S.card, S.pci,
-             override ? " with \"test anyway\" (LACT runs)" : "", S.no_return ? ", WITHOUT an automatic return (confirmed)" : "", st);
+    snprintf(ctx->log, sizeof ctx->log, "user %u: tuning session begun on %s (PCI %s)%s%s%s; start values (the driver's table): %s", ctx->uid, S.card, S.pci,
+             override ? " with \"test anyway\" (LACT runs)" : "", S.no_return ? ", WITHOUT an automatic return (confirmed)" : "",
+             S.mclk_up_only ? ", memory clock up only" : "", st);
 out:
     pthread_mutex_unlock(&slk);
     bd_write_unlock();

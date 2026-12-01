@@ -858,7 +858,12 @@ no curve write (gpu_apply_vf_offsets is an unknown method).
 Tuning session requests:
 .B tuning_session_begin
 (the card's
-.BR pci " and four ids, optional " override_lact " and " accept_no_return ;
+.BR pci " and four ids, optional " override_lact ", " accept_no_return " and (3.1.0) " memory_clock_up_only :
+true = for the whole session a highest memory clock below the session's start value, and
+.BR gpu_reset_defaults ,
+are refused with
+.B below-start
+and nothing is written (Find best VRAM speed's sessions; an added field, protocol 1.5 unchanged; an older service refuses it as an unknown field);
 the answer has the session's name, its public id
 .RB ( id ),
 its start values, the heartbeat time, the quiet wait,
@@ -882,7 +887,9 @@ New refusal codes:
 .B reset-wait
 (a reset a moment ago),
 .B no-auto-return
-(the session's automatic return could not pass the checks; see above) and
+(the session's automatic return could not pass the checks; see above),
+.B below-start
+(3.1.0: a lower memory clock, or factory settings, in a "memory clock up only" session) and
 .B state-unwritable
 (the return's note could not be written to the state folder: nothing written).
 .PP

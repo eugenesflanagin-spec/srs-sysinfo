@@ -117,7 +117,46 @@ SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affi
 - Device name lists: hwdata v0.413 is still the newest release (checked on 2026-12-01), so the AppImage's pinned
   copies are unchanged.
 
+### Fixed
+
+- **Fixed: Find best VRAM speed could start BELOW the card's current VRAM speed, and that change could freeze the PC.**
+  (Found by the owner's hands-on test of 3.0.99 on 2026-12-01: the card was at 1375 MHz, the search was started from
+  1259 MHz, so its very first change LOWERED the memory clock - and the whole PC froze; the graphics card's display
+  engine stopped answering while the memory was being retrained.) Where the 1259 came from: the run's own record shows
+  the window handed the search a start of 1259 MHz, while the card read 1375 MHz; SRS never takes the start from the
+  driver's clock levels (`pp_dpm_mclk`, top level 1258 MHz). Both the Quick tune *VRAM speed* box ("Find best...
+  starts from the value in the box") and the page's *First memory clock* box took any value at or BELOW the card's,
+  and 3.0 sent it as the first step. Now:
+  - the search **always starts at the card's memory clock now** (OverDrive `OD_MCLK 1:`) and only goes up. Quick tune's
+    VRAM row ignores its box for *Find best...* and its line says "Find best: 1375 MHz to 1500 MHz" before you press
+    anything; the page's *First memory clock* box shows the card's value and cannot be changed; `burner search vram
+    --start` below it is refused (exit 2, nothing written);
+  - the **first step measures the card as it is, with no write**, so the first change is always one step UP (on that
+    card with a 50 MHz step: 1425, then 1475 MHz; 1500 MHz is less than a whole step above 1475 MHz and is not
+    tested);
+  - **a second line in SRS's GPU service:** a VRAM search's tuning session is begun "memory clock up only"
+    (`tuning_session_begin` `"memory_clock_up_only": true`), and `srs-burnerd` then refuses every highest memory clock
+    below the session's start, and going back to factory settings, with `below-start` - nothing is written;
+  - **a plain warning before any VRAM change**: "Changing the VRAM speed can freeze the whole PC on some cards - save
+    your work first" - in the VRAM search's warning, its plan (`--plan` and the Start dialog: "from 1375 MHz up to
+    1475 MHz ... the first change is one step up, to 1425 MHz", then "CAUTION: ..."), and Try a setting's memory clock
+    dialog (also Quick tune's Apply and a profile's Apply). *Try a setting* can still set a lower memory clock by hand,
+    with that warning.
+  - An earlier search's note of a step BELOW the card's memory clock now (the frozen 1259 MHz step) is refused with its
+    own words: forget it first (**Forget this step...**, `burner search forget-crash vram`).
+  - Tests: the owner's card's exact tables (OD_MCLK 500 / 1375 MHz, range 97 .. 1500 MHz, `pp_dpm_mclk` top 1258 MHz):
+    `--start 1259` refused with nothing written, a 50 MHz search writes 1425 first and nothing below 1375 MHz, the
+    service refuses 1259 / 1350 MHz and the factory reset in an up-only session (tests/burner-vram-test.sh); Quick
+    tune with 1201 MHz in the box and the page's box both still start at the card's 1258 MHz
+    (tests/burner-quick-test.sh, tests/burner-search-gui-test.sh). The 3.0 test that pinned "a start below the card's
+    own value is sent like any other" now expects the refusal. All of them fail on 3.0.99's code.
+
 ### Known limits and what was not tested
+
+- **Known risk - any live VRAM speed change:** on the owner's RX 9070 XT a single live change of the memory clock (with
+  LACT running and a -115 mV / +450 MHz setting) froze the PC; SRS cannot tell beforehand which cards or which changes
+  do that. The fix above keeps a search from ever lowering the memory clock and warns before every change, but every
+  step UP is still such a change. The fixed search was tested only on made-up cards, not yet on the owner's card.
 
 - **Not yet tried by the owner on the real PC** (only in the automatic tests, under Xvfb and on made-up logs and
   made-up `/sys` files): the Problems and errors page on this PC's real kernel log and journal, the Explain an
