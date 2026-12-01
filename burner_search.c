@@ -881,6 +881,7 @@ int bs_event_parse(const char *line, bs_event *e)
     e->returned = tj_true(tj_key(line, "returned"));
     e->start_value = num_or(tj_key(line, "start_value"), BS_NONE);
     e->end_value = num_or(tj_key(line, "end_value"), BS_NONE);
+    if (e->kind == BSE_START && e->start_value == BS_NONE) e->start_value = num_or(tj_key(line, "now"), BS_NONE);   /* (3.1.0: the page's header) */
     e->final_load_s = num_or(tj_key(line, "final_load_s"), 0);
     e->final_pause_s = num_or(tj_key(line, "final_pause_s"), 0);
     e->final_passed = num_or(tj_key(line, "final_passed"), 0);

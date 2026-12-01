@@ -92,6 +92,8 @@ struct qgui {
     guint timer, tick_t;
     int total, index, value, seconds, final_s, passes, fails, final_on, hot, power;
     int fc_on, fc_off, fc_pass, fc_pausing;   /* 3.1.0 (owner): the final check's load / pause, its loads that passed, its pause */
+    int live_read;                  /* 3.1.0 (owner: a header said the start value was "now"): the card's values were read
+                                       while the run goes on (refresh); 0 = they are still those read before it began */
     double step_t;
     time_t began;
     /* its end */
@@ -221,7 +223,8 @@ static void card_now(qgui *Q)
         gtk_label_set_text(GTK_LABEL(Q->l_card), st && st->testmode ? "Test mode: the real graphics card is not read" : "No graphics card found");
         return;
     }
-    snprintf(t, sizeof t, "%s  (%s, PCI %s)", g->name, g->card, g->pci);
+    snprintf(t, sizeof t, "%s  (%s, PCI %s)%s", g->name, g->card, g->pci, Q->following && !Q->live_read ?
+             "  -  the values below were read before this run began (it changes them; SRS reads them again at its end)" : "");
     gtk_label_set_text(GTK_LABEL(Q->l_card), t);
     snprintf(t, sizeof t, "Voltage offset: %s", fv(a, sizeof a, g->vo_mv, "mV", 1));
     gtk_label_set_text(GTK_LABEL(Q->l_vo), t);
@@ -317,8 +320,8 @@ static void row_range(qgui *Q, qrow *r)
         /* the card's value the first time (and Load current values); afterwards what the user typed stays */
         if (!r->filled || v < r->lo || v > r->hi) gtk_spin_button_set_value(GTK_SPIN_BUTTON(r->spin), r->now < r->lo ? r->lo : r->now > r->hi ? r->hi : r->now);
         r->filled = 1;
-        snprintf(t, sizeof t, "%s to %s, now %s.  ", fv(a, sizeof a, r->lo, r->unit, r->sign), fv(b, sizeof b, r->hi, r->unit, r->sign),
-                 fv(c, sizeof c, r->now, r->unit, r->sign));
+        snprintf(t, sizeof t, "%s to %s, %s %s.  ", fv(a, sizeof a, r->lo, r->unit, r->sign), fv(b, sizeof b, r->hi, r->unit, r->sign),
+                 Q->following && !Q->live_read ? "at the start" : "now", fv(c, sizeof c, r->now, r->unit, r->sign));
     } else snprintf(t, sizeof t, "SRS cannot change this on this card");
     Q->setting--;
     gtk_label_set_text(GTK_LABEL(r->range), t);
@@ -708,6 +711,12 @@ static void follow(qgui *Q, int ax, int ri, int kind, const char *run)
     Q->total = Q->index = Q->passes = Q->fails = Q->final_on = Q->hot = 0;
     Q->final_s = kind == 0 ? spinv(Q->d_final) * 60 : 0;
     Q->following = 1;
+    Q->live_read = 0;   /* 3.1.0: the card's values shown are from before the run: said so (the header and the rows) */
+    card_now(Q);
+    {
+        int i;
+        for (i = 0; i < Q_N; i++) row_range(Q, &Q->row[i]);
+    }
     Q->began = time(NULL);
     gtk_widget_set_visible(Q->resbox, FALSE);
     gtk_widget_set_visible(Q->runbox, TRUE);
@@ -1574,6 +1583,7 @@ static void refresh(qgui *Q)
     if (Q->idx < 0) Q->idx = gtune_pick(st);
     g = gpu(Q);
     if (g) snprintf(Q->pci, sizeof Q->pci, "%s", g->pci);
+    Q->live_read = 1;   /* (read just now: "now" is true, also while a run goes on) */
     card_now(Q);
     limit_row(Q, g);
     gtk_widget_set_visible(Q->l_amd, g && gtune_is_nvidia(g));

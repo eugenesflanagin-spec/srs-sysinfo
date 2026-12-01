@@ -267,6 +267,8 @@ one_click() {
     has "$L" "dialog: Find a safe undervolt" "$1: one click opens the search's own Start dialog"
     blk "$L" dump 1 >"$TMP/o1"
     has "$TMP/o1" "progress: running:" "$1: while it runs, the progress line"
+    has "$TMP/o1" "the values below were read before this run began" "$1: while it runs, the card's values are named as read before it (never a stale \"now\": 3.1.0)"
+    hasnt "$TMP/o2" "read before this run began" "$1:   ... after the end they are read again"
     blk "$L" dump 2 >"$TMP/o2"
     has "$TMP/o2" "Find a safe undervolt suggests -50 mV" "$1: at the end, the result in one sentence (-70 passed, -80 failed: -50 mV)"
     has "$TMP/o2" "[use: on]" "$1:   ... with Use in plan"

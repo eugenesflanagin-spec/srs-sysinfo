@@ -1127,7 +1127,7 @@ forget it), or a folder of the search's files cannot take a file - the state fol
 time.
 
 The event lines (`--events`, and always in `~/.local/state/srs/burner-runs/RUN.jsonl`): `search_start` (values,
-card, limits, kernel_watch; 3.1.0: `final_load_s` and
+card, limits, kernel_watch; `now`: the card's value of the searched setting at the start; 3.1.0: `final_load_s` and
 `final_pause_s`, one load of the final check and the pause after it), `step_start`, `sample` (step_t_s, gflops, errors, hot_c, power_w, clock_mhz), `step_result`
 (verdict pass / fail / none / limit, failure, detail, seconds, gflops, errors, hot_c, power_w), `quiet_wait`, `step_back`,
 `final_check`, `final_result`, `note` (text), `session_end` (ok, pending; `service_gone` when the service stopped

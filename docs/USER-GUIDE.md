@@ -4090,7 +4090,11 @@ safety margin and suggests that.
    when the search began. (SRS does not wait itself: if the GPU service saw a GPU reset a moment ago, the service
    waits its 15 s of quiet first, because it never writes to a card during that wait.) The search runs as its own
    program, so you can close the window and open it again: the page finds the search and follows it again. While
-   it runs, *Try a setting* is locked and says why.
+   it runs, *Try a setting* is locked and says why. While a search runs, the page's header names the value the card
+   **started at** and the one the search has it on **now** (for example *voltage offset: started at −110 mV, now
+   −130 mV (final check)*); after the search it reads the card again (*voltage offset now ...*). *Quick tune* says
+   the same while its run goes on: its card values are those *read before this run began*, and its rows say *at the
+   start* instead of *now* until the run ends.
 
    **The final check takes a while** (10 minutes of load by default, about 12 minutes with its pauses), and the
    page shows how far it is: the line on top says, for example, *Final check at −130 mV: load 4 of 10 - 3 passed -

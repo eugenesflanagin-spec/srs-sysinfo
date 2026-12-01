@@ -1130,9 +1130,11 @@ int main(void)
         bs_final_progress(b, sizeof b, "-130 mV", 4, 10, 3, 0, 0, 20, 0);
         CHECK(!strcmp(b, "Final check at -130 mV: load 4 of 10 - 3 passed."), "  ... an older runner's log (no load length): no time left is said");
         CHECK(bs_event_parse("{\"event\":\"search_start\",\"run\":\"u1\",\"now\":-110,\"final_s\":600,\"final_load_s\":60,\"final_pause_s\":15}", &e) &&
-              e.final_load_s == 60 && e.final_pause_s == 15, "search_start: the final check's load / pause are read");
-        CHECK(bs_event_parse("{\"event\":\"search_start\",\"run\":\"u1\",\"final_s\":600}", &e) && e.final_load_s == 0 && e.final_pause_s == 0,
-              "  ... an older runner's search_start: none of them");
+              e.start_value == -110 && e.final_load_s == 60 && e.final_pause_s == 15, "search_start: the card's value at the start (\"now\") and the final check's load / pause are read");
+        CHECK(bs_event_parse("{\"event\":\"search_start\",\"run\":\"u1\",\"final_s\":600}", &e) && e.start_value == BS_NONE && e.final_load_s == 0 && e.final_pause_s == 0,
+              "  ... an older runner's search_start: none of them (not 0 mV)");
+        CHECK(bs_event_parse("{\"event\":\"step_start\",\"run\":\"u1\",\"now\":-110,\"value\":-120}", &e) && e.start_value == BS_NONE,
+              "  ... \"now\" is read only from search_start");
         CHECK(bs_event_parse("{\"event\":\"search_end\",\"run\":\"u1\",\"ending\":\"no-verdict\",\"failure\":\"stopped\",\"partial_suggestion\":-130,\"final_passed\":5,\"final_total\":10}", &e) &&
               e.final_passed == 5 && e.final_total == 10 && e.have_partial && e.partial == -130, "search_end: the final check's passed / planned loads are read");
     }

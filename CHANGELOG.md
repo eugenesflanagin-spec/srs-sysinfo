@@ -155,6 +155,15 @@ SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affi
   an older log without the load length; the new fields), tests/burner-search-test.sh (Stop in the pause after load 1
   of 4: record, summary, events), tests/burner-search-gui-test.sh (a followed final check: the status, the rows, the
   pause, the result after Stop).
+- **Fixed: the search page's header said the start value was the card's value now.** During the final check at
+  −130 mV the header still read "voltage offset now -110 mV" (the value read before the search began). While a search
+  runs, the header of every search page (undervolt, overclock, efficiency, VRAM speed - one builder) now names both:
+  "voltage offset: started at -110 mV, now -130 mV (final check)" (also "(step 3 of 6)", "(stepped back)"), from the
+  search's own events (`search_start`'s `now`); after the search it reads the card again ("... now ..."). Quick tune,
+  which shows the card's values read before its run, says so while a run goes on ("the values below were read before
+  this run began") and its rows say "at the start" instead of "now" until it reads the card again. Tests:
+  tests/burner-search-gui-test.sh (during the run: start and now, no stale "now"; after the end: read again),
+  tests/burner-quick-test.sh (during Find best voltage: the values named as read before the run; after it: read again).
 - **Fixed: a search put back start values that had just crashed the card - and the card crashed again.** (The owner's
   hands-on test of 3.1.0-0.1 on 2026-12-01, SRS's GPU service journal: a Quick tune stress test at −150 mV ended in a
   GPU reset at 12:17, and the search's end put its start values - −150 mV, +400 MHz - back at 12:17:42; the next

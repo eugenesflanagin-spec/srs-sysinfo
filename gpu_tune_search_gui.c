@@ -81,7 +81,10 @@ typedef struct {
     char ended_run[64];             /* the run this page followed to its end (the lock is held a moment longer) */
     char seen_run[64];              /* the running search the page has shown (followed, or named as another one) */
     int total, value, seconds, final_s_override;
-    /* 3.1.0 (the owner's hands-on test): the final check shows its whole progress (fc_*: load i of N, passed, time left) */
+    /* 3.1.0 (the owner's hands-on test): while a search runs, the header names the value it STARTED from and the one it has
+       the card on now (hd_*: from the search's own events - "voltage offset now -110 mV" stayed on the start value during
+       a final check at -130 mV), and the final check shows its whole progress (fc_*: load i of N, passed, time left) */
+    int hd_have, hd_start, hd_now, hd_mode, hd_index, hd_total;   /* hd_mode: 0 a step, 1 the final check, 2 stepped back */
     int in_final, fc_on, fc_off, fc_index, fc_total, fc_pass;
     /* (3.0 RTM, owner F7) why Start is greyed must always show: blocked = the page's orange line names a reason (refresh);
        nums_update never turns Start on past it. While LACT runs and the administrator allows tests, the page offers
@@ -397,6 +400,26 @@ static void limit_box(sgui *S, const gtune_gpu *g)
     gtk_label_set_text(GTK_LABEL(S->o_limit_note), t);
 }
 
+/* the page's header: the card, and its value of this page's setting - read from the card while no search runs; while
+   one runs, the value it started from and the one the search has the card on now (3.1.0, one builder for both) */
+static void card_head(sgui *S, const gtune_gpu *g)
+{
+    char t[900], v[24], v2[24], now[120] = "";
+    if (!g) return;
+    if (S->following && S->hd_have) {
+        if (S->hd_now == BS_NONE) snprintf(now, sizeof now, " (the search runs)");
+        else if (S->hd_mode == 1) snprintf(now, sizeof now, ", now %s (final check)", sv(S->ax, v2, sizeof v2, S->hd_now));
+        else if (S->hd_mode == 2) snprintf(now, sizeof now, ", now %s (stepped back)", sv(S->ax, v2, sizeof v2, S->hd_now));
+        else snprintf(now, sizeof now, ", now %s (step %d of %d)", sv(S->ax, v2, sizeof v2, S->hd_now), S->hd_index, S->hd_total);
+        snprintf(t, sizeof t, "%s  (%s, PCI %s)  -  %s: started at %s%s", g->name, g->card, g->pci, S->A->what,
+                 S->hd_start == BS_NONE ? "(not known)" : sv(S->ax, v, sizeof v, S->hd_start), now);
+    } else snprintf(t, sizeof t, "%s  (%s, PCI %s)  -  %s now %s", g->name, g->card, g->pci, S->A->what,
+                    sv(S->ax, v, sizeof v, S->ax == BS_AX_CLOCK ? g->sclk_off_mhz : S->ax == BS_AX_POWER ? g->cap_w :
+                                           S->ax == BS_AX_VRAM ? g->mclk_max_mhz : g->vo_mv));
+    gtk_label_set_text(GTK_LABEL(S->card), t);
+}
+static void card_head_now(sgui *S) { card_head(S, S->st && S->idx >= 0 && S->idx < S->st->ngpu ? &S->st->gpu[S->idx] : NULL); }
+
 static void refresh(sgui *S)
 {
     gtune_status *st = g_new0(gtune_status, 1);
@@ -411,11 +434,11 @@ static void refresh(sgui *S)
     g = S->idx >= 0 ? &st->gpu[S->idx] : NULL;
     if (g) snprintf(S->pci, sizeof S->pci, "%s", g->pci);
     limit_box(S, g);
-    if (g) { char v[24]; snprintf(t, sizeof t, "%s  (%s, PCI %s)  -  %s now %s", g->name, g->card, g->pci, S->A->what,
-                                   sv(S->ax, v, sizeof v, S->ax == BS_AX_CLOCK ? g->sclk_off_mhz : S->ax == BS_AX_POWER ? g->cap_w :
-                                                          S->ax == BS_AX_VRAM ? g->mclk_max_mhz : g->vo_mv)); }
-    else snprintf(t, sizeof t, "%s", st->testmode ? "Test mode: the real graphics card is not read" : "No graphics card found");
-    gtk_label_set_text(GTK_LABEL(S->card), t);
+    if (g) card_head(S, g);
+    else {
+        snprintf(t, sizeof t, "%s", st->testmode ? "Test mode: the real graphics card is not read" : "No graphics card found");
+        gtk_label_set_text(GTK_LABEL(S->card), t);
+    }
     if (g && gtr_crash_get(g->pci, S->ax, &cv, when, sizeof when, &ended)) {
         char cvt[24];
         const char *side = S->A->dir < 0 ? "above" : "below";
@@ -616,9 +639,13 @@ static void on_event(sgui *S, const bs_event *e)
         S->npt = 0;
         S->nhill = 0;
         S->total = e->total;
+        S->hd_have = 1;   /* (3.1.0) the header: the value the search started from */
+        S->hd_start = e->start_value;
+        S->hd_now = BS_NONE;
         S->in_final = S->fc_index = S->fc_total = S->fc_pass = 0;
         S->fc_on = e->final_load_s > 0 ? e->final_load_s : 0;   /* (0: an older runner's log - no time left is said) */
         S->fc_off = e->final_pause_s > 0 ? e->final_pause_s : 0;
+        card_head_now(S);
         snprintf(t, sizeof t, "Search started: %d values, %d s each.", e->total, e->seconds);
         gtk_label_set_text(GTK_LABEL(S->status), t);
         gtk_label_set_text(GTK_LABEL(S->result), "");
@@ -629,6 +656,11 @@ static void on_event(sgui *S, const bs_event *e)
         S->value = e->value;
         S->seconds = e->seconds;
         S->in_final = e->kind == BSE_FINAL;
+        S->hd_now = e->value;
+        S->hd_mode = S->in_final;
+        S->hd_index = e->index;
+        S->hd_total = e->total;
+        card_head_now(S);
         if (S->in_final) {
             char res[80];
             S->fc_index = e->index;
@@ -691,7 +723,12 @@ static void on_event(sgui *S, const bs_event *e)
         gtk_label_set_text(GTK_LABEL(S->status), t);
         break;
     case BSE_BACK:
-        if (e->ok) snprintf(t, sizeof t, "Stepped back to %s, the last value that passed.", sv(S->ax, v, sizeof v, e->value));
+        if (e->ok) {
+            snprintf(t, sizeof t, "Stepped back to %s, the last value that passed.", sv(S->ax, v, sizeof v, e->value));
+            S->hd_now = e->value;   /* (3.1.0: the header follows the card) */
+            S->hd_mode = 2;
+            card_head_now(S);
+        }
         else if (e->skipped)   /* (RTM review L85: on purpose, not a failure) */
             snprintf(t, sizeof t, "No step back to %s: another program changed or staged another of the card's values, and a step back would "
                      "send it to the card too. The search's tuning session puts every start value back at the end.", sv(S->ax, v, sizeof v, e->value));
