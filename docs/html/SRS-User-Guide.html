@@ -7748,11 +7748,13 @@ ended in a GPU reset, the search put −150 mV back, the next search began
 there, found and checked −140 mV - and at its end put −150 mV back
 again, and the card crashed a third time). At the end of every search
 (and of Quick tune's <em>Test...</em> and <em>Stress test the
-plan...</em>) SRS first asks: did one of the start values crash this
-card - in this run, or in a run of the last 24 hours (a GPU reset, a
-hang, the GPU no longer answering, wrong results, at a value as deep or
-as high), or is a step that never finished noted there? If so it does
-<strong>not</strong> put that value back. Instead, in this order:</p>
+plan...</em>) SRS first asks: did the start voltage offset or core clock
+offset crash this card (the memory clock is put back as before: a VRAM
+search never lowers it) - in this run, or in a run of the last 24 hours
+(a GPU reset, a hang, the GPU no longer answering, wrong results, at a
+value as deep or as high), or is a step that never finished noted there?
+If so it does <strong>not</strong> put that value back. Instead, in this
+order:</p>
 <ol type="1">
 <li>this search's own suggestion, when it <strong>passed its final
 check</strong> just now (−140 mV in the owner's case);</li>
@@ -7781,12 +7783,16 @@ value warns you, in the plan and in the Start dialog: <em>CAUTION: the
 card is on a value that crashed it: −150 mV crashed the card at 12:17
 ... Set a safe value first?</em> - Cancel, then <em>Try a setting</em>
 or <em>Go back to factory settings</em>. If you start anyway, that value
-is not put back at the end. <em>Try a setting</em> itself stays free:
-you can set any value within SRS's limits by hand (with its warnings and
-typed numbers) - only the <strong>automatic</strong> put-back of a
-search avoids a value that crashed the card. (When SRS itself dies
-during a search, SRS's GPU service still puts the start values back by
-itself, as before: it does not read the search's records.)</p>
+is not put back at the end - except a memory clock: the warning names it
+too, but it is put back as it was (a search never lowers the memory
+clock by itself, as lowering it is the change that can freeze the PC),
+so set a lower one yourself first. <em>Try a setting</em> itself stays
+free: you can set any value within SRS's limits by hand (with its
+warnings and typed numbers) - only the <strong>automatic</strong>
+put-back of a search avoids a value that crashed the card. (When SRS
+itself dies during a search, SRS's GPU service still puts the start
+values back by itself, as before: it does not read the search's
+records.)</p>
 <p><em>A step that never finished.</em> Before every step SRS writes a
 small note to disk (the <em>marker</em>). It stays until the card is
 confirmed off that value: the step passed, or after a failure the card
@@ -44580,55 +44586,58 @@ gets the final check; then the session ends with
 search began (if the service answers that the return is pending - a
 reset a moment ago, or it has just started - the search waits for its
 outcome). <strong>3.1.0: start values that crashed the card are never
-put back.</strong> Before the return the search checks each start value
-(voltage offset, core clock offset, memory clock) against this run's own
-failures, the run records of the last 24 hours on this card (a failure
-that shows instability - a GPU reset, a hang, the GPU no longer
-answering, wrong results - at a value as deep or as high) and the note
-of a step that never finished. If one of them crashed the card it is
-replaced, in this order, by this search's suggestion that passed its
-final check just now, else the last value SRS checked on this card for
-that setting (a search result whose final check passed, not a Quick tune
-test, that did not crash the card since, and whose
-<code>other_values_during_search</code> are the other values the card
-keeps now), else factory settings (<code>gpu_reset_defaults</code>) -
-also when the service refuses the chosen values; only when it refuses
-the factory reset too does the session's <code>restore start</code> put
-the start values back, and the text says so loudly. The other start
-values stay as they were. That is sent in the search's own session
-(after the service's quiet wait following a reset), the session ends
-keeping it, and the text, the <code>session_end</code> event
-(<code>"safe_return":true</code>), the <code>search_end</code> event
-(<code>safe_return</code>, <code>safe_text</code>) and the run record's
-summary (first) say what and why: <em>The start values were NOT put
-back: -150 mV crashed the card at 12:17 (GPU reset in the kernel log;
-run undervolt-plan-...). So SRS put back -140 mV, the value this search
-just checked, and the other start values as they were.</em> "Back on its
-start values" then means back on those values. A search that begins on
-such a value says so first (<code>--plan</code>, the start text and the
-window's Start dialog: <em>CAUTION: the card is on a value that crashed
-it: ... Set a safe value first?</em>). <code>burner apply</code> / Try a
-setting are not limited by it. When the search itself dies, SRS's GPU
-service still puts the plain start values back (it does not read the
-records). <strong>Stop</strong> does not wait for quiet itself: the step
-is ended at once, there is no step back and no final check, and the
-session's <code>restore start</code> puts the start values back (the
-service waits its own 15 s of quiet first after a reset). Before every
-step a marker is written to disk (<code>fsync</code>); it is removed
-only when the card is confirmed off that value (the step passed, the
-step back worked, or the start values are confirmed back). A value the
-service refuses before it writes anything (a limit,
-<code>reset-wait</code>, <code>busy</code>, LACT, another service, the
-wrong card, its state folder, another program's staged value, or a
-request never sent) removes the marker; any other failure of the write
-(<code>write-failed</code>, <code>read-back</code>, no answer, an
-unknown code) keeps it, and so does a card gone between two steps (the
-marker then names the value set last). Once the suggestion is set after
-a step back that did not work, the marker names the suggestion. A search
-that ends without the card confirmed back says so in the marker
-(<code>"ended":"stopped"</code> or <code>"unconfirmed"</code>), so its
-note says that the search was stopped or ended - not that the PC locked
-up. A step that never finished is kept per card and per search in
+put back.</strong> Before the return the search checks the start voltage
+offset and core clock offset (not the memory clock: a VRAM search starts
+at the card's own memory clock and never lowers it, so its start value
+is put back as before) against this run's own failures, the run records
+of the last 24 hours on this card (a failure that shows instability - a
+GPU reset, a hang, the GPU no longer answering, wrong results - at a
+value as deep or as high) and the note of a step that never finished. If
+one of them crashed the card it is replaced, in this order, by this
+search's suggestion that passed its final check just now, else the last
+value SRS checked on this card for that setting (a search result whose
+final check passed, not a Quick tune test, that did not crash the card
+since, and whose <code>other_values_during_search</code> are the other
+values the card keeps now), else factory settings
+(<code>gpu_reset_defaults</code>) - also when the service refuses the
+chosen values; only when it refuses the factory reset too does the
+session's <code>restore start</code> put the start values back, and the
+text says so loudly. The other start values stay as they were. That is
+sent in the search's own session (after the service's quiet wait
+following a reset), the session ends keeping it, and the text, the
+<code>session_end</code> event (<code>"safe_return":true</code>), the
+<code>search_end</code> event (<code>safe_return</code>,
+<code>safe_text</code>) and the run record's summary (first) say what
+and why: <em>The start values were NOT put back: -150 mV crashed the
+card at 12:17 (GPU reset in the kernel log; run undervolt-plan-...). So
+SRS put back -140 mV, the value this search just checked, and the other
+start values as they were.</em> "Back on its start values" then means
+back on those values. A search that begins on such a value says so first
+(<code>--plan</code>, the start text and the window's Start dialog:
+<em>CAUTION: the card is on a value that crashed it: ... Set a safe
+value first?</em>; for a memory clock it adds that the memory clock is
+put back as it was). <code>burner apply</code> / Try a setting are not
+limited by it. When the search itself dies, SRS's GPU service still puts
+the plain start values back (it does not read the records).
+<strong>Stop</strong> does not wait for quiet itself: the step is ended
+at once, there is no step back and no final check, and the session's
+<code>restore start</code> puts the start values back (the service waits
+its own 15 s of quiet first after a reset). Before every step a marker
+is written to disk (<code>fsync</code>); it is removed only when the
+card is confirmed off that value (the step passed, the step back worked,
+or the start values are confirmed back). A value the service refuses
+before it writes anything (a limit, <code>reset-wait</code>,
+<code>busy</code>, LACT, another service, the wrong card, its state
+folder, another program's staged value, or a request never sent) removes
+the marker; any other failure of the write (<code>write-failed</code>,
+<code>read-back</code>, no answer, an unknown code) keeps it, and so
+does a card gone between two steps (the marker then names the value set
+last). Once the suggestion is set after a step back that did not work,
+the marker names the suggestion. A search that ends without the card
+confirmed back says so in the marker (<code>"ended":"stopped"</code> or
+<code>"unconfirmed"</code>), so its note says that the search was
+stopped or ended - not that the PC locked up. A step that never finished
+is kept per card and per search in
 <code>~/.local/state/srs/burner-crash-KIND-*.json</code>, and every
 later search of the same kind stops one step before it (above it for the
 undervolt and efficiency, below it for the overclock); a marker or note
