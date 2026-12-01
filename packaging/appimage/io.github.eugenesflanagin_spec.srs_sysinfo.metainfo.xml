@@ -82,6 +82,22 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="3.1.0" date="2026-12-01">
+      <description>
+        <p>Problems and errors: a new tab on the Operating system page shows this PC's warnings and errors from
+        the kernel log and the system journal, each explained in plain words - what it means, whether it
+        matters, what you can do (safest first), which device it is and the sources - from a list of 211
+        explanations checked against the Linux and systemd source. Explain an Error... (in the menus, the tray
+        and the desktop entry) explains lines pasted from any PC. Read only: nothing is changed and nothing is
+        sent anywhere; copied text leaves out identifiers by default.</p>
+        <p>Also: the GPU searches' temperature limit can be set (95 C by default, above 100 C only after a typed
+        confirmation, never above the card's own critical temperature minus 5 C), and the MSRs item has a
+        second table with the values in decimal and units.</p>
+        <p>Tested on one PC (Ryzen 7 7800X3D, Radeon RX 9070 XT) with automatic tests on made-up logs and files;
+        the new parts were not yet tried on that PC's real logs, and other hardware (Intel, NVIDIA, Wi-Fi,
+        laptops, ARM) was not tried - please report what you see.</p>
+      </description>
+    </release>
     <release version="3.0.0" date="2026-11-30">
       <description>
         <p>SRS Burner: the GPU Tuning tab becomes GPU tuning for AMD cards (and, untested, NVIDIA cards):

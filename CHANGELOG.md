@@ -4,9 +4,7 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
-## 3.1.0 - unreleased
-
-Development version 3.0.99 until the release.
+## 3.1.0 - 2026-12-01
 
 - **New: Problems and errors** (Operating system page, second tab). This PC's warnings and errors from the kernel log
   and the system journal, each explained in plain words, in the same order every time: what it means, does it matter
@@ -67,6 +65,9 @@ Development version 3.0.99 until the release.
     dma ... not part of TD". Also: NVIDIA's Xid 79 line counts as "fallen off the bus" (Fix soon), NVMe multipath
     path names (nvme0c1n1) are recognised (the commands name the drive, nvme0n1), and a systemd description with a
     colon ("LSB: ...") matches.
+    Two details were checked in the source and added in plain words: before Linux 6.15 a program that changes its
+    data during a direct-I/O write could make Btrfs store a checksum that does not match (a false "csum failed" on
+    every read; 6.15 and newer prevent it), and an empty floppy drive gives a plain block-layer I/O error.
   - Commands in "What you can do" are safe to paste: unit names are quoted, with `--` in front where the command
     allows it (`journalctl -b -u 'NAME'`, `systemctl status -- 'NAME'`), so names with `\x2d` and the root mount
     `-.mount` work; long names (systemd allows 255 bytes) are kept whole, and a part too long even for that shows as
@@ -79,7 +80,7 @@ Development version 3.0.99 until the release.
     may change such a file and systemd uses it - for a system unit, a program run as root. The advice is the same safe
     kind: look at the file first (read only), then `sudo chmod o-w` followed by the file's path, in words; no command
     holds the path from the log line.
-  - **MSRs: a second table, "Values in decimal (and units)"** (the owner's request): under the hex table, the same
+- **MSRs: a second table, "Values in decimal (and units)"** (the owner's request): under the hex table, the same
   registers and CPUs as plain numbers with thousands separators; MPERF / APERF as counts plus their ratio (and the average
   clock in MHz where SRS reads the nominal clock); the energy counters also in joules from `RAPL_PWR_UNIT`'s energy unit,
   with the 32-bit wrap explained; the P-state numbers of `PSTATE_STATUS`, `PSTATE_CONTROL` and `PSTATE_CURRENT_LIMIT`;
@@ -110,6 +111,29 @@ Development version 3.0.99 until the release.
     log line) into a command that changes something; `make test-explain` (the loader, matcher,
     readers, grouping, the page under Xvfb, all on made-up logs; never this PC's logs, checked under strace),
     `make fuzz-explain` (libFuzzer).
+  - The package tests (`packaging/test.sh`, `test-appimage.sh`, `build-flatpak.sh`) now also check that the built-in
+    explanations work in each installed package, AppImage and Flatpak: `sysreport-search explain --entries` loads
+    all of them and `sysreport-search explain --line` explains a sample line from `data/explain/`.
+- Device name lists: hwdata v0.413 is still the newest release (checked on 2026-12-01), so the AppImage's pinned
+  copies are unchanged.
+
+### Known limits and what was not tested
+
+- **Not yet tried by the owner on the real PC** (only in the automatic tests, under Xvfb and on made-up logs and
+  made-up `/sys` files): the Problems and errors page on this PC's real kernel log and journal, the Explain an
+  Error... entries (window Menu, classic Menu, tray, desktop action), the searches' temperature limit above 100 °C
+  with its typed confirmation, and the MSRs item's decimal table on a real srs-root cache.
+- The explanations were checked against Linux v6.12, 7.3 and 7.4-rc5 and systemd v257 (older or newer tags where
+  cited); older kernels, other systemd versions and NVIDIA drivers other than 560.35.03 were not checked, so some
+  lines may show as Unknown there. USB network adapters' "NETDEV WATCHDOG" lines stay Unknown (the patterns need a
+  PCI address), and the amdgpu `[drm] VRAM is lost` form names no device.
+- The MSR P-state bit positions were checked against AMD's documents for Family 19h Model 61h and Family 15h
+  Models 00h-0Fh only.
+- Menu > Save All Items... still reads every item, `[problems]` included, on the window's main loop (only the
+  Report tab and the panels read it in a worker thread).
+- Tested on one PC (Ryzen 7 7800X3D, Radeon RX 9070 XT, KDE Plasma 6 Wayland), as for 3.0: Intel CPUs, NVIDIA
+  cards, CUDA on NVIDIA hardware, Wi-Fi, laptops, ARM and other desktops were not tried. The snap is built only by
+  the GitHub workflow (no snapcraft on the build PC).
 
 ## 3.0.0 - 2026-11-30
 

@@ -11,7 +11,8 @@ below). They are extras: the release does not wait for them, and `build-all.sh` 
 
 Every package is built in a fresh Docker container of its distro, then
 installed with that distro's own package manager in a second fresh container
-and checked by `test.sh` (programs start, version is right, user guide is
+and checked by `test.sh` (programs start, version is right, the built-in explanations of Problems and errors load and
+explain a sample line (3.1), user guide is
 installed, menu entries are valid, the GPU service `srs-burnerd` is installed but
 not switched on, and removing the package runs its hook without an error). The AppImage is built in an Ubuntu 22.04
 container and started in fresh Debian 12 and Fedora 44 containers (see
@@ -69,6 +70,14 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
      files (step 10);
    - **stays 2.99.0 on purpose:** test data only - `tests/burner_search_unit.c` (a made-up gpu-burn
      result), `tests/burner-profile-test.sh` (a made-up result record) and `tests/burnerd_corpus/*.json`.
+
+   **For 3.1.0** (2026-12-01, in the 3.1.0 version commit) the same list applied, from 3.0.99: `srs.h`; the CHANGELOG
+   heading (and its "Development version 3.0.99" line removed); the `--version` transcript, the saved-report title and
+   the `gpu-tune status --json` service version in `docs/CLI-REFERENCE.md`; the GPU Service row in
+   `docs/SECTIONS/tools.md`; the guide's "Version" line; a 3.1.0 `<release>` in the metainfo; the `packaging/man/*`
+   `.TH` lines; the issue forms' placeholders; the snap's `adopt-info` comment; `make guide`. hwdata v0.413 was still the
+   newest tag (step 4: nothing to refresh). Afterwards `git grep -n '3\.0\.99'` finds only this paragraph. The Flatpak manifest still
+   names the v3.0.0 tarball and its real sum until the v3.1.0 tag exists (after the tag: its url and sha256).
 4. **Refresh the device lists** (the PCI, USB and PnP names; every final release ships the newest
    ones). The AppImage brings its own copies, pinned in `packaging/build-appimage.sh`; the
    distribution packages, the Flatpak (GNOME runtime) and the snap (Ubuntu's `hwdata`) use the
@@ -198,6 +207,7 @@ packaging/test-appimage.sh -s shots/ out/appimage/srs-sysinfo-1.2.0-x86_64.AppIm
 | `build-arch.sh`, `build-deb.sh`, `build-rpm.sh` | The build steps that run inside that container |
 | `test-in-container.sh` | Installs a package in a fresh container and runs `test.sh` |
 | `test.sh`, `test-common.sh` | The install checks |
+| `explain-expect.sh` | What the package tests expect of the built-in explanations (3.1): the entry count and a sample line, counted from `data/explain` |
 | `make-tarball.sh`, `INSTALL.txt.in` | The generic Linux tarball and its INSTALL.txt |
 | `build-appimage.sh` | The AppImage and its `.zsync` (Ubuntu 22.04 container, pinned tools) |
 | `test-appimage.sh` | Starts the AppImage in fresh containers of other distros (CLI + window under Xvfb) |
@@ -302,7 +312,7 @@ Four jobs at the end of the workflow handle them. They never hold back the relea
 
 | Job | When | What it does |
 |---|---|---|
-| `flatpak` | every run | `build-flatpak.sh`: builds the manifest from this run's source tarball, starts `sysreport-search --version` inside the sandbox, checks the files, makes `srs-sysinfo-VER-x86_64.flatpak` |
+| `flatpak` | every run | `build-flatpak.sh`: builds the manifest from this run's source tarball, starts `sysreport-search --version` and (3.1) `explain` inside the sandbox, checks the files, makes `srs-sysinfo-VER-x86_64.flatpak` |
 | `flatpak-release` | version tags, after `release` | `gh release upload`: adds the bundle and its `.sha256` to the GitHub release |
 | `snap` | every run | `snapcore/action-build`: builds `snap/snapcraft.yaml` with snapcraft; the `.snap` is the run's `snap` artifact |
 | `snap-publish` | version tags, after `release`, **only** with the repository variable `SNAP_PUBLISH` = `true` and after a person approved the run (environment `snap-store`) | uploads the snap to the Snap Store's **edge** channel (fixed in the workflow, no variable changes it); stable is a manual `snapcraft release`. Otherwise the job is skipped |
@@ -311,7 +321,7 @@ Four jobs at the end of the workflow handle them. They never hold back the relea
 about 1 GB, are installed for your user from Flathub the first time):
 
 ```sh
-VER=$(packaging/release-info.sh version)                                 # the version in srs.h (3.0.0)
+VER=$(packaging/release-info.sh version)                                 # the version in srs.h (3.1.0)
 git archive --format=tar.gz --prefix=srs-sysinfo-$VER/ -o /tmp/srs-sysinfo-$VER.tar.gz HEAD
 packaging/build-flatpak.sh /tmp/srs-sysinfo-$VER.tar.gz out/flatpak     # out/flatpak: new, empty, or from an earlier run
 flatpak install --user out/flatpak/srs-sysinfo-$VER-x86_64.flatpak      # the version is the tarball's
