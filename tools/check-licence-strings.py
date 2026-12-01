@@ -80,6 +80,7 @@ ALLOW = [(f, EARLIER, "says that SRS 2.7 and earlier releases were GPL-2.0-or-la
     ("CREDITS.md", r"s-tui|stress by Amos Waterland", "licence of s-tui / stress (ideas only, no code copied)"),
     ("CREDITS.md", r"memtest86\+|ryzen_smu", "licence of memtest86+ (facts only) / the ryzen_smu driver (not shipped)"),
     ("CREDITS.md", r"Linux kernel's amdgpu driver", "licence of the Linux kernel (facts only: file formats and message wording, no code copied)"),
+    ("CREDITS.md", r"The Linux kernel source \(|NVIDIA's open GPU kernel modules", "licence of the Linux kernel / NVIDIA's open kernel modules (3.1: read for the explanations' message texts; facts only, no code copied)"),
     ("CREDITS.md", r"QTuxTimings|TuxTimings", "licence of the TuxTimings kernel module (facts only, never loaded or shipped by SRS)"),
     ("CREDITS.md", r"Linux System Audit|\bLSA\b", "Cache & Memory engine from LSA, the author's own GPL-2.0-or-later project"),
     ("CHANGELOG.md", r"Linux System Audit|\bLSA\b", "Cache & Memory engine from LSA, in the 3.0 entry"),

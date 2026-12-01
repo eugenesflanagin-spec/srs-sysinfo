@@ -242,6 +242,21 @@ The benchmarks are SRS's own code, written from published sources.
 | Everyday Work | xxHash64: the xxHash design by Yann Collet (BSD-2-Clause reference, <https://github.com/Cyan4973/xxHash>), written for SRS from the published specification and checked against its known values; CRC32 (IEEE 802.3, polynomial 0xEDB88320) and CRC32C (Castagnoli, 0x82F63B78), slicing-by-8 after M. Kounavis and F. Berry (Intel); FNV-1a (G. Fowler, L. C. Noll, K.-P. Vo); Boyer-Moore-Horspool (R. N. Horspool, 1980); multikey quicksort (J. Bentley and R. Sedgewick, 1997); LSD radix sort (textbook) | published methods; all code written for SRS, none copied |
 | OS Latency | Linux and POSIX interfaces as documented in the Linux man-pages project (<https://man7.org/linux/man-pages/>) and the kernel documentation (<https://docs.kernel.org/>: sched_ext, transparent huge pages, clock sources); pipe ping-pong timing of context switches, a widely published method | public documentation; no code copied |
 
+## Problems and errors: the explanations (3.1)
+
+The explanations in `data/explain/` (what a log line means, does it matter, what you can do) and the MSRs item's
+decimal table are SRS's own words and code (GPL-3.0-or-later). Each entry's message text was looked up in the source
+that prints it, and the entry's `sources:` lines name that file and quote the few words of the message it matches
+(facts only; no code of these projects is in SRS).
+
+| Source | Used for | Licence / terms |
+|---|---|---|
+| The Linux kernel source (<https://github.com/torvalds/linux>, tags v6.12, v7.3 and v7.4-rc5, and older or newer tags where an entry names them) and its documentation (<https://docs.kernel.org/>) | the kernel's message texts (USB, NVMe, SATA / SCSI, block layer, Btrfs, ext4 / jbd2, XFS, FAT, NTFS3, amdgpu, i915, nouveau, ACPI, PCIe AER, IOMMU, machine checks, EDAC, thermal, lockups, OOM, modules, Bluetooth, Wi-Fi, Ethernet, HD Audio) and what they mean | GPL-2.0 (source); the documentation's own licences |
+| systemd (<https://github.com/systemd/systemd>, tag v257, and <https://www.freedesktop.org/software/systemd/man/>) | the systemd, journald, udev, coredump and unit-file message texts and the man pages they point to | LGPL-2.1-or-later (source); the man pages' own terms |
+| NVIDIA's open GPU kernel modules (<https://github.com/NVIDIA/open-gpu-kernel-modules>, 560.35.03) and NVIDIA's Xid error documentation (<https://docs.nvidia.com/deploy/xid-errors/>) | the "NVRM: Xid" and "fallen off the bus" lines | MIT / GPL-2.0 (source); NVIDIA's documentation terms |
+| The Linux man-pages project (<https://man7.org/linux/man-pages/>) and the Btrfs documentation (<https://btrfs.readthedocs.io/>) | error numbers, chmod and other commands named in "What you can do", Btrfs terms | the pages' own licences |
+| AMD, *Processor Programming Reference (PPR) for AMD Family 19h Model 61h, Revision B1 Processors* (document 56713, rev. 3.05) and *BIOS and Kernel Developer's Guide for AMD Family 15h Models 00h-0Fh* (42301, rev. 3.14) | the bit positions of the P-state fields in the MSRs item's decimal table (PstateMaxVal, CurPstateLimit, PstateCmd, CurPstate) | AMD's published documents (facts only) |
+
 ## Licence texts of the third-party parts
 
 The parts of SRS that follow or port other projects keep those projects' notices. The rest of SRS is

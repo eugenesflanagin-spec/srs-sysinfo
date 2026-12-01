@@ -81,6 +81,14 @@ Problems and errors and a few more), so `sysreport-search --list` shows **561** 
     **Manage** next to it opens The Big Top's **Startup Apps** (below), since 2.5 the one startup
     manager in SRS. The 2.2 Startup manager is gone; Startup Apps has its Restore Default, and its
     Restore Removed brings back the copies the old manager saved.
+  - **Problems and errors** (3.1, Operating system page; `sysreport-search explain`): this PC's warnings and
+    errors from the kernel log and the system journal, each explained in plain words - what it means, does it
+    matter (Harmless, Worth a look, Fix soon, Serious), the detail, what you can do (safest first), which device it
+    is and the sources - from a list of 211 explanations checked against the Linux and systemd source. Repeats are
+    grouped, the most serious come first, lines SRS does not know yet are marked Unknown. **Explain a line** (also
+    **Menu -> Explain an Error...**, the tray menu, the classic Menu and the desktop entry's action) explains up to
+    200 pasted lines from any PC. Read only: nothing is changed and nothing is sent anywhere; Copy for a bug report
+    and the command line remove identifiers by default.
   - **The Big Top** (2.5; the button between the search box and the menu, Ctrl+G, the Tools page,
     or Classic Menu -> The Big Top (Live GPU and System Activity)...): a live window for the whole PC and
     each graphics card.
@@ -271,7 +279,10 @@ Problems and errors and a few more), so `sysreport-search --list` shows **561** 
     the best step before it (or a quarter of the memory clock's rise, if more) ends the search too; the suggestion is
     one step below the step with the best bandwidth. It never starts above the memory clock the card has now. **It can
     crash the PC or the graphics driver, memory clocked too fast can give wrong data silently, and overclocking
-    the memory can shorten a card's life and void its warranty.** Tested on a made-up card with a stand-in for
+    the memory can shorten a card's life and void its warranty.** **New in 3.1: the searches' temperature limit**
+    (a *Temperature limit (°C)* box on the four search pages and in Quick tune; `--limit C`): 95 °C by default, from
+    70 °C up to the card's own critical temperature minus 5 °C (at most 110 °C; 100 °C when the card reports none);
+    above 100 °C only after a warning and the typed value (`--accept-high-limit`). Tested on a made-up card with a stand-in for
     GPU Burnin, and the VRAM pattern load on a software renderer and through a fake back end only; it has never
     searched a real card.
     **At your own risk:** a raised power limit can overheat or damage the card, its power cables and connectors and
@@ -371,7 +382,9 @@ on lavapipe (32 MiB of the PC's memory: two clean runs, and one with three wrong
 found), before its latest changes; the stop at the first wrong value, the closing check and the fill one part at a
 time ran only through a fake back end in the PC's memory; none has touched a real card yet. The **expert pages** (3.0) were
 tested on made-up system files only (a made-up card, board, firmware files, debug folder and Run as root list); what
-a real driver, a real patched kernel and real board sensors show is still to be checked. Also not tried for real (3.0): a real NVIDIA PC and NVIDIA's real `libnvidia-ml`, `libcuda`, `libnvrtc` and `libcublas` (only made-up stand-ins; how SRS finds ZLUDA's CUDA library was tried on made-up folders only - please report it if SRS no longer finds ZLUDA), the CUDA toolkit offer on a PC with an NVIDIA card, a real LACT importing an entry SRS saved for it, GPU Burnin's new checks on a real card (the VRAM load's 512 MiB floor and "only part tested" note, the stop when a temperature sensor stops answering), and installing or removing the packages on a real system (the removal steps ran as copies on made-up folders); the full list is in the release notes and the [CHANGELOG](CHANGELOG.md) (Known limits). The 2.6 GPU Compute comparison speed-ups were measured on that one RX 9070 XT (one
+a real driver, a real patched kernel and real board sensors show is still to be checked. Also not tried for real (3.0): a real NVIDIA PC and NVIDIA's real `libnvidia-ml`, `libcuda`, `libnvrtc` and `libcublas` (only made-up stand-ins; how SRS finds ZLUDA's CUDA library was tried on made-up folders only - please report it if SRS no longer finds ZLUDA), the CUDA toolkit offer on a PC with an NVIDIA card, a real LACT importing an entry SRS saved for it, GPU Burnin's new checks on a real card (the VRAM load's 512 MiB floor and "only part tested" note, the stop when a temperature sensor stops answering), and installing or removing the packages on a real system (the removal steps ran as copies on made-up folders); the full list is in the release notes and the [CHANGELOG](CHANGELOG.md) (Known limits). New in 3.1 and not yet tried by
+me on the real PC (automatic tests only, on made-up logs and files): the Problems and errors page on this PC's real
+logs, the Explain an Error... entries, the searches' temperature limit above 100 °C and the MSRs item's decimal table. The 2.6 GPU Compute comparison speed-ups were measured on that one RX 9070 XT (one
     10 s run before and one after, numbers above and in EVIDENCE.md); other GPUs were not measured. GPU Burnin ends by itself on a
     driver error, a GPU that stops answering, a piece of work that takes far too long, or a
     temperature at the limit (default 100 °C); it never changes clocks, voltages or fans.
@@ -448,7 +461,9 @@ Changes apply at once to every open window and are saved as `Theme=` in `~/.conf
 SMBIOS serials/UUID, DIMM SPD, SMART, ACPI tables, MSRs and full PCI config space need root, and
 (2.4) the AMD memory controller registers (Memory Timings, through the ryzen_smu driver), the GPU's
 VBIOS image (the driver's copy), GPIO pin states, RAPL power, the EBDA and the UEFI System Table /
-ESRT details.
+ESRT details. (3.1) The MSRs item shows the registers twice: in hex, and in a second table **Values in decimal
+(and units)** - counts with thousands separators, the MPERF / APERF ratio and average clock, the energy counters in
+joules, the P-state numbers and the CPPC byte fields.
 Either use **Menu -> Run as root** (one `pkexec` prompt; the results are cached in
 `~/.cache/srs/root` and every panel shows them from then on), or run the CLI with `sudo`
 (`sudo sysreport-search -save`): as root it uses the invoking user's cache, or collects one
@@ -720,6 +735,7 @@ window page has two entries with the same Alt+letter.
 | `tests/private-runtime.sh` | sourced by every test that starts an SRS program (3.0): a private runtime folder for each test, and a check that the real `/run/user/UID/srs` was not touched |
 | `bench_gpucompare.c` | GPU Compute comparison: Vulkan vs HIP vs CUDA vs OpenCL on the same GPU |
 | `runenv.c` | where SRS is running: in a virtual machine (hypervisor flag, CPUID signature, DMI name) and / or a Flatpak or Snap sandbox, with the plain-words notice and the lists of what is limited |
+| `explain.c`, `explain.h`, `explain_gui.c`, `data/explain/*.txt`, `explain_data.inc`, `tools/gen_explain.py` | Problems and errors (3.1): the explanation list (one text file per area, compiled in as `explain_data.inc` by `make explain-data`), its strict loader and matcher, the kernel log and journal readers (read only), `sysreport-search explain`, the report item `[problems]` and the page; tests: `make check-explain`, `make test-explain` (`tests/explain_unit.c`, `tests/explain-test.sh`, `tests/explain-gui-test.sh`, made-up logs only) |
 | `kmsg_watch.c` | `gpu-burn --watch-kernel`: reads the kernel log for GPU resets during a run (read only; the pattern table for amdgpu, NVIDIA Xid, i915 / xe) |
 | `gpu_tune.c` | SRS Burner (GPU Tuning), the window's and command line's part (it never writes to a card): the card's OverDrive settings from `/sys` (through `burner_card.c`), two read requests to srs-burnerd's socket and the one change request (`gtune_send`, after the confirmed warnings), the window's tuning session (`gtune_session_*`, 3.0) and `gpu_reset_events`, the user's agreement, the "Modified from stock" badge, "how it was" (from the service), LACT's state, saved values and the LACT fingerprint; `burner status / plan / agree / apply / restore / events` |
 | `burner_profile.c`, `gpu_tune_profile_gui.c` | SRS Burner's profiles (3.0): the profile files, a search result or a Tux Burner profile made into one, LACT's names and the new LACT file of Save for LACT, the start-up profile's autostart entry (no GTK, fuzzed); the tab's Profiles page; `burner profile ...`, `burner startup ...` |

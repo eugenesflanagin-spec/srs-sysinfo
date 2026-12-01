@@ -1,6 +1,6 @@
 # SRS System Information - User Guide
 
-Version 3.0.0. Package `srs-sysinfo`. Programs: `srs-gui`, `sysreport-search`, `srs-root`, `srs-sysreport`, and the GPU
+Version 3.1.0. Package `srs-sysinfo`. Programs: `srs-gui`, `sysreport-search`, `srs-root`, `srs-sysreport`, and the GPU
 service `/usr/lib/srs/srs-burnerd`.
 
 SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under the GNU General Public License v3.0 or later
@@ -402,7 +402,9 @@ reads those things once, as root, and saves them as text files in your own folde
 `nvme smart-log` for each disk, copies of `/sys/firmware/acpi/tables`, `lspci -vvvnnxxx`, copies
 of `/proc/ioports` and `/proc/iomem`, `dmesg` (also `dmesg -r`, with each line's level, 3.1), `smbstatus` (if Samba is installed) and reads of a
 fixed list of AMD and architectural MSRs through `/dev/cpu/N/msr` (it loads the `msr` kernel module
-for that). Since 2.4 it also reads the items in [5.4](#54-what-srs-root-reads-since-24-and-the-opt-ins).
+for that). The MSRs item shows them in hex and (3.1) again in a second table, **Values in decimal (and units)**: plain
+numbers with thousands separators, the MPERF / APERF ratio and average clock, the energy counters in joules, the
+P-state numbers and the CPPC byte fields (details in the section reference, Processors). Since 2.4 it also reads the items in [5.4](#54-what-srs-root-reads-since-24-and-the-opt-ins).
 
 Since 2.6 it collects everything in a folder of its own that only root can enter, and only when the
 collection is complete does it hand the folder to you; the last step, putting it in place of
