@@ -58,7 +58,9 @@
  * confirmed pass, Stop, the quiet wait, the step back, the final check - and differ only in this:
  *   - ONE value each, and set_value sends no other: the overclock the core clock offset (never the power limit, never
  *     the voltage), efficiency the power limit and only one at or below BOTH the limit the card had and its factory
- *     limit. No search sets "above_factory_power"; SRS never raises the power limit and never suggests more power;
+ *     limit (3.1.0: or, typed to confirm it, from a start above factory up to the limit the card had - only then, and
+ *     only for a row above factory, is "above_factory_power" sent; no other search sets it). A search never raises the
+ *     power limit above the one the card had, and SRS never suggests more power than factory;
  *   - the overclock also fails a step that passes but is slower than the step before (burner_search.h BSJ_SPEED_DROP:
  *     "speed-drop"), and such a step - like a pass - counts only when the session and the value are confirmed;
  *   - the overclock PAUSES before the first value above the suggested cap (+500 MHz; never higher, whatever the service

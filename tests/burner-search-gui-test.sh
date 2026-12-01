@@ -459,6 +459,75 @@ has "$TMP/e3" "status: The search has ended. The card is back on the values it h
 ! cut -f2 "$LOG" | grep -qE '^(vo|s|m|c|r)( |$)' && [ "$(grep power1_cap "$LOG" | cut -f2 | awk '{ printf "%d ", $1 / 1000000 }')" = "286 268 250 232 214 250 304 " ] && ! grep -q BLOCKED "$LOG" \
     && ok "only the power limit was written, never above 304 W; no OverDrive line" || bad "writes: $(cut -f1,2 "$LOG" | paste -sd' ')"
 
+echo "== 3.1.0: the card ABOVE factory (374 W of 304 W): by default from 304 W; the tick starts at 374 W, typed to confirm it"
+printf '374000000\n' >| "$H0/power1_cap"
+: >"$LOG"; printf '374 speed 100 370\n342 speed 99 280\n310 speed 97 300\n278 speed 93 275\n246 speed 88 260\n214 speed 80 214\n' >| "$TMP/plan"
+cat >"$TMP/script-effa" <<EOF
+show
+dump
+tick-above
+dump
+set seconds 1
+set final-seconds 2
+tick
+click start
+dialog
+dialog-press ok
+dialog-type 370
+dialog-press ok
+dialog-type 374
+shot $SHOTS/burner-efficiency-above.png
+dialog-press ok
+wait-end
+dump
+quit
+EOF
+SRS_TEST_SEARCH_PAGE=efficiency gui effa
+L=$TMP/gui-effa.log
+sect "$L" 2 >"$TMP/a1"
+has "$TMP/a1" "above tick: shown, not ticked" "the card at 374 W: the tick \"Start at your present limit\" is shown, NOT ticked"
+has "$TMP/a1" "above label: Start at your present limit, 374 W (above the factory 304 W) - Start asks you to type 374" "  ... its words name both numbers"
+has "$TMP/a1" "first power limit: 304 (box 212 .. 304)" "  ... by default the First power limit is the factory 304 W, and the box goes no higher"
+has "$TMP/a1" "Power limits: 304 W down to 214 W" "  ... and the plan starts at 304 W (as before)"
+sect "$L" 4 >"$TMP/a2"
+has "$TMP/a2" "above tick: shown, ticked" "ticked:"
+has "$TMP/a2" "first power limit: 374 (box 212 .. 374)" "  ... the First power limit is 374 W, the box goes up to the present limit (never higher)"
+has "$TMP/a2" "It starts ABOVE the factory limit (304 W), at most at the limit the card has now (374 W)" "  ... the plan says it starts above factory"
+has "$TMP/a2" "Start asks you to type 374 to confirm it" "  ... and that Start asks for the typed number"
+has "$TMP/a2" "SRS never suggests more power than factory" "  ... and that only a value below factory is suggested"
+sect "$L" 9 >"$TMP/a3"
+has "$TMP/a3" "Above the factory power limit." "the Start dialog: the above-factory warning"
+has "$TMP/a3" "power cables and connectors, and the power supply" "  ... the same damage words as Try a setting (cables, connectors, power supply)"
+has "$TMP/a3" "Warranty: damage from running above the factory limit may not be covered." "  ... warranty"
+has "$TMP/a3" "This is your decision and your responsibility." "  ... your responsibility"
+has "$TMP/a3" "To undo: at the end the search puts the card back on the values it had (374 W)" "  ... how to undo"
+has "$TMP/a3" "Type 374 to confirm:" "  ... and the typed number"
+[ "$(grep -c 'dialog-press: ok is greyed' "$L")" = 2 ] && ok "Start is greyed until the number is typed: nothing typed, then 370 - both greyed" || bad "  ... greyed count: $(grep -c 'dialog-press: ok is greyed' "$L")"
+has "$L" "--start 374 --to 212" "the search's command line: from 374 W"
+has "$L" "--confirm start=374" "  ... with the typed number (--confirm start=374)"
+sect "$L" 17 >"$TMP/a4"
+has "$TMP/a4" "Suggested: power limit 278 W (checked by the final check)" "the result: 278 W, below factory (342 W did more work per watt, but it is above factory)"
+! cut -f2 "$LOG" | grep -qE '^(vo|s|m|c|r)( |$)' && [ "$(grep power1_cap "$LOG" | cut -f2 | awk '{ printf "%d ", $1 / 1000000 }')" = "342 310 278 246 214 278 374 " ] && ! grep -q BLOCKED "$LOG" \
+    && ok "only the power limit was written: 342 and 310 above factory (the service writes them only with above_factory_power), never above 374 W, back to 374 W" || bad "writes: $(cut -f1,2 "$LOG" | paste -sd' ')"
+printf '304000000\n' >| "$H0/power1_cap"
+echo "== 3.1.0: the card on a value that crashed it recently - the Start dialog says so first (and Cancel changes nothing)"
+cv=$(vo); cv=${cv%mV}
+printf '{"format":"srs-burner-run","format_version":1,"run":"undervolt-plan-20261201-121612-w9","kind":"undervolt","started":"2026-12-01T12:16:16-0500","card":{"pci":"%s"},"plan":{"start":%s,"stop":%s,"values":[%s]},"first_fail":%s,"failure":"kernel-reset","ending":"failure","summary":"made up for the test"}\n' \
+    "$PCI" "$cv" "$cv" "$cv" "$cv" >| "$XDG_STATE_HOME/srs/burner-runs/undervolt-plan-20261201-121612-w9.json"
+: >"$LOG"
+printf '0 exit 14\n' >| "$TMP/plan"
+printf '%s\n' show tick "click start" dialog "dialog-press cancel" "set seconds 1" "set final-seconds 2" "click start" "dialog-press ok" wait-end dump quit >| "$TMP/script-crashw"
+SRS_TEST_SEARCH_PAGE=undervolt gui crashw
+L=$TMP/gui-crashw.log
+sect "$L" 4 >"$TMP/cw1"
+has "$TMP/cw1" "The card is on a value that crashed it." "the Start dialog: the card is on $cv mV, which crashed it (a GPU reset, run undervolt-plan-...-w9)"
+has "$TMP/cw1" "crashed the card at" "  ... with the time"
+has "$TMP/cw1" "Set a safe value first?" "  ... and asks to set a safe value first"
+has "$TMP/cw1" "SRS will NOT put that value back at the end" "  ... and says that value is not put back at the end"
+sect "$L" 11 >"$TMP/cw2"
+has "$TMP/cw2" "status: The search has ended. The start values were NOT put back: $cv mV" "started anyway, a GPU reset at $cv mV: the page says the start values were NOT put back, and why"
+hasnt "$TMP/cw2" "The card is back on the values it had when the search began" "  ... and never that the card is back on the values it had"
+rm -f "$XDG_STATE_HOME/srs/burner-runs/undervolt-plan-20261201-121612-w9.json"
 
 echo "== Find best VRAM speed: its page, its run and its bandwidth curve (3.0)"
 : >"$LOG"; printf '1258 bw 600\n1283 bw 612\n1308 bw 625\n1333 bw 610\n' >| "$TMP/plan"
@@ -716,8 +785,8 @@ grep -q '^limit: box 100, remembered 105, range 70\.\.100, note: 70 to 100 C (th
     && ok "no critical temperature: 70 to 100 C, the remembered 105 C shown as 100 C" || bad "no crit: $(grep '^limit:' "$TMP/gui-limit2.log")"
 printf '[SRSDEF]\nTheme=Light\nGPU Tuning Agreement=1, 2026-11-25\n[Tabs]\nLineup=Expert\n' >| "$XDG_CONFIG_HOME/srs/SRSDEF.ini"
 kill "$XPID" 2>/dev/null; wait "$XPID" 2>/dev/null; XPID=   # (waited for: 3.0 triple check)
-n=0; for f in burner-overclock burner-overclock-pause burner-overclock-result burner-efficiency burner-efficiency-result burner-vram burner-vram-result; do [ -s "$SHOTS/$f.png" ] && n=$((n + 1)) || bad "screenshot $f.png missing"; done
-[ $n = 7 ] && ok "7 screenshots of the overclock, efficiency and VRAM pages drawn"
+n=0; for f in burner-overclock burner-overclock-pause burner-overclock-result burner-efficiency burner-efficiency-result burner-efficiency-above burner-vram burner-vram-result; do [ -s "$SHOTS/$f.png" ] && n=$((n + 1)) || bad "screenshot $f.png missing"; done
+[ $n = 8 ] && ok "8 screenshots of the overclock, efficiency and VRAM pages drawn"
 n=0; for f in burner-search burner-search-warning burner-search-running burner-search-result burner-search-crash burner-search-deep; do [ -s "$SHOTS/$f.png" ] && n=$((n + 1)) || bad "screenshot $f.png missing"; done
 [ $n = 6 ] && ok "6 screenshots drawn"
 

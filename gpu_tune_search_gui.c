@@ -20,7 +20,9 @@
  * Rules: the warning is shown before every search, Start needs "I have saved my work" ticked, the confirmation's
  * default button is Cancel (Enter cancels); the Last value goes no deeper than the administrator's floor (and the
  * driver's range), and a Last value past -110 mV (BS_DEEP_CONFIRM_MV) needs the value typed in the Start dialog, as the
- * command line's --confirm to=MV (3.0, "follow the moved floor"); it never offers a power limit.
+ * command line's --confirm to=MV (3.0, "follow the moved floor"); it never offers a power limit. 3.1.0: the efficiency
+ * page's First power limit above factory (a card above factory only, the tick "Start at your present limit") needs the
+ * number typed in the Start dialog too (--confirm start=W).
  *
  * Tests (tests/burner-search-gui-test.sh): SRS_TEST_SEARCH_SCRIPT=FILE drives the page line by line and
  * SRS_TEST_SEARCH_LOG=FILE gets what it shows; only with SRS_TESTING=1, a made-up /sys (SRS_TEST_SYSFS_ROOT) and a test
@@ -281,6 +283,15 @@ static void nums_update(sgui *S)
                      "a step stops at the temperature limit, %s. The card ends on the values it has now (%s).",
                      sv(S->ax, v1, sizeof v1, vals[0]), sv(S->ax, v2, sizeof v2, vals[n - 1]), c.step, n, c.seconds, c.drop_pct, 2 * c.drop_pct, pz, c.margin,
                      fin, mins, mins == 1 ? "" : "s", tl, sv(S->ax, v4, sizeof v4, g->sclk_off_mhz));
+        } else if (c.one_row && n == 1) {   /* 3.1.0: a Quick tune Test of one power limit */
+            char ab[300] = "";
+            if (c.start > g->cap_default_w)
+                snprintf(ab, sizeof ab, " It is ABOVE the factory limit (%d W), at most the limit the card has now (%d W): Start asks you to type %d to "
+                         "confirm it.", g->cap_default_w, g->cap_w, c.start);
+            snprintf(t, sizeof t, "Test of one power limit: %s, %d s of GPU Burnin. It is measured (speed, power drawn, work per watt); a Test "
+                     "suggests nothing.%s\nAt most about %d minute%s of full GPU load; it stops at the temperature limit, %s. The card ends on "
+                     "the values it has now (%s).", sv(S->ax, v1, sizeof v1, vals[0]), c.seconds, ab, mins, mins == 1 ? "" : "s", tl,
+                     sv(S->ax, v4, sizeof v4, g->cap_w));
         } else if (c.start > b.origin) {   /* 3.1.0: the tick's start above factory (typed at Start) */
             snprintf(t, sizeof t, "Power limits: %s down to %s in %d W steps (%d rows), %d s of GPU Burnin each; every row runs. It starts ABOVE "
                      "the factory limit (%d W), at most at the limit the card has now (%d W): the rows above %d W run the card above factory, and "

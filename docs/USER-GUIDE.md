@@ -4497,9 +4497,11 @@ This page finds the power limit where your card does **the most work per watt** 
 speed. It tries a few **lower** power limits, measures the speed and the power the card really draws at each, and
 shows you the table.
 
-**This search only lowers the power limit.** Every value it tests is at or below **both** the power limit your
-card has now **and** its factory power limit - never higher than either. SRS **never suggests more power**. It
-changes nothing else: not the voltage, not the clocks, not the fans.
+**This search only lowers the power limit.** By default every value it tests is at or below **both** the power
+limit your card has now **and** its factory power limit. It never goes above the limit the card has now, and SRS
+**never suggests more power than factory**. It changes nothing else: not the voltage, not the clocks, not the fans.
+(3.1.0: on a card whose limit now is *above* factory you can choose to start there - see *Start at your present
+limit* below.)
 
 > **It is still a long full-load test.** Every row loads the card fully with GPU Burnin (heat, fan noise, high
 > power draw); save your work first. A lower power limit makes a card slower, not less stable - but if the card is
@@ -4537,13 +4539,41 @@ changes nothing else: not the voltage, not the clocks, not the fans.
 | *No suggestion: a row failed ...* | A row found wrong results or a reset. Lowering power does not cause that: the card is not stable as it is set now. Check its voltage and clock offsets |
 | *No suggestion: ... a table that is not whole* | Stopped, ended without a verdict, or ended at a limit of SRS's GPU service. A half table gives no suggestion, not even a partial one |
 
-*A card whose power limit is above factory* (another program raised it, for example 374 W of a factory 304 W): the
-table starts at the **factory** limit, not at the higher one, and the share of full speed is measured against the
-factory row (304 W), not against the 374 W the card ran at - so a suggestion that keeps 90 % can keep less than 90 %
-of what the card did before. The plan, the start message, the page and the result say so in one line. At the end
-the tuning session puts the card back on its start values - here the higher limit it had. That is a write above the
-factory limit, made by SRS's GPU service as the normal return, never a value the search chose; the limit may then
-read up to one percent step lower. To avoid it, set the limit to factory before the search.
+*A card whose power limit is above factory* (another program raised it, for example LACT set 374 W on a card whose
+factory limit is 304 W): by default the table starts at the **factory** limit, not at the higher one, and the share
+of full speed is measured against the factory row (304 W), not against the 374 W the card ran at - so a suggestion
+that keeps 90 % can keep less than 90 % of what the card did before. The plan, the start message, the page and the
+result say so in one line. At the end the tuning session puts the card back on its start values - here the higher
+limit it had. That is a write above the factory limit, made by SRS's GPU service as the normal return, never a value
+the search chose; the limit may then read up to one percent step lower. To avoid it, set the limit to factory before
+the search.
+
+*Start at your present limit* (new in 3.1.0, the owner's request: "I wish I could test over 304"). On such a card the
+page shows a tick: **Start at your present limit, 374 W (above the factory 304 W) - Start asks you to type 374**.
+It is never ticked by itself, and it is only there when the card's limit now is above factory.
+
+1. Tick it. The *First power limit* (in Options) moves to 374 W; you can also type any value between factory and
+   374 W there. It never goes above the limit the card has now (a search never raises it), and never above the
+   card's own maximum.
+2. The plan says plainly that it starts **above the factory limit** and that Start asks for the number.
+3. **Start the search...** shows the same warning as a power limit above factory in *Try a setting* - it can
+   overheat or damage the card, its power cables and connectors, and the power supply; warranty; your decision and
+   your responsibility; how it is undone - and **Start the search stays greyed until you type the first power limit**
+   (374).
+4. The table then runs from 374 W **down**, one row after another. The rows above 304 W are sent with SRS's
+   "above factory" confirmation (SRS's GPU service refuses them without it). The first row (374 W) is the reference
+   for the speed, so "keeps 90 %" means 90 % of the speed at 374 W.
+5. **Only a row below the factory limit is suggested.** A row above factory can show the best work per watt in the
+   table - you can see it there - but SRS never suggests more power than factory; set such a value yourself with
+   *Try a setting* (it asks for the typed number too).
+6. At the end the card is back on its start values (374 W, read back up to one percent step lower).
+
+![Start at your present limit: the typed number in the Start dialog](images/burner-efficiency-above.png)
+
+Quick tune's power row does the same: **Find best...** or **Test...** with a value above factory (at most the limit
+the card has now) opens this page's Start dialog, which asks for the number typed. **Test...** of one power limit
+(new in 3.1.0: before, a test of one power limit could never run) measures that one row - speed, power drawn, work
+per watt - and suggests nothing.
 
 *If it goes wrong:* as for the undervolt (see *Find a safe undervolt* above) - the search ends on the start values,
 SRS's GPU service puts them back if SRS dies, and after a hard restart the card starts at factory settings (or
@@ -4555,12 +4585,15 @@ LACT's).
 |---|---|---|
 | Seconds per step | 60 | GPU Burnin's load in every row |
 | Final check (minutes) | 10 | The suggestion's final check. 0 = none: *not checked* |
-| First power limit | the lower of the limit now and the factory limit | Never higher than that |
+| First power limit | the lower of the limit now and the factory limit | Never higher than that - except with the tick *Start at your present limit* (3.1.0, a card above factory only): up to the limit the card has now, typed to confirm it at Start |
 | Last power limit | the higher of the card's lowest power limit and half of its factory limit | Never lower than the card's lowest limit, never below 1 W (`--to` on the command line can go lower than half) |
 | Step, share of speed to keep | a fifth of the way; 90 % | Command line only: `--step` (5 to 200 W), `--keep` (50 to 100) |
 
 *From the command line:* `sysreport-search burner search efficiency --plan`, then `burner search efficiency`. It
 prints the table at the end. A card that reports no power draw is not searched (work per watt cannot be measured).
+A start above factory (3.1.0, a card above factory only): `burner search efficiency --start 374 --confirm start=374`
+- the same number typed twice; without `--confirm` it is refused and says so; never above the limit the card has
+now.
 
 *Results as profiles.* Both searches keep a result like the undervolt's. **Import a search result...** on the
 Profiles page (`burner profile import-result RUN`) makes a profile that sets **only the value the search found** -

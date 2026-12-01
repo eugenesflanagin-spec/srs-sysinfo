@@ -984,7 +984,9 @@ static const struct { const char *head, *text; } warn_oc[] = {
 static const struct { const char *head, *text; } warn_eff[] = {
     { "This search only LOWERS the power limit.",
       "It tests a few power limits at or below both the limit the card has now and its factory limit, and never a higher "
-      "one. SRS never suggests more power. A lower power limit makes the card slower, not less stable." },
+      "one - except, on a card whose limit now is above factory, when you chose to start there and typed the number (3.1.0): "
+      "then from that start down, never above the limit the card has now. SRS never suggests more power than factory. A "
+      "lower power limit makes the card slower, not less stable." },
     { "Full load for a long time.",
       "Every row loads the card fully with GPU Burnin: high power draw, heat and fan noise for the whole search. A weak "
       "power supply or poor cooling can make the PC shut down. Save your work and close other programs before you start." },

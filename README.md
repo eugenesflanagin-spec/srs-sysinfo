@@ -268,7 +268,9 @@ Problems and errors and a few more), so `sysreport-search --list` shows **561** 
     Find best efficiency** (tab *Efficiency*; `burner search efficiency`) - a table of a few **lower** power
     limits with the speed, the watts drawn and the work per watt at each; SRS suggests the best one that keeps
     90 % of the speed. It **only lowers** the power limit: never above the limit the card has, never above its
-    factory limit (a start limit above factory is only put back at the end, by the tuning session's return). Both
+    factory limit (a start limit above factory is only put back at the end, by the tuning session's return) - 3.1.0:
+    on a card whose limit now is above factory you may start there (a tick, the number typed to confirm it; only a
+    row below factory is ever suggested). Both
     were tested on a made-up card only, with a stand-in for GPU Burnin; neither has searched a real card yet. Also
     still to be checked on a real card: the power draw it reports under load, and how it behaves at and above
     +500 MHz. **New in 3.0: Find best VRAM speed** (tab *VRAM speed*; `burner search vram`) - the highest memory

@@ -105,6 +105,24 @@ SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affi
   - Tests: made-up hwmon with and without critical files (tests/burner-search-test.sh), the page's range, the typed
     confirmation, Cancel and the remembered value (tests/burner-search-gui-test.sh), Quick tune's row
     (tests/burner-quick-test.sh).
+- **SRS Burner: Find best efficiency can start above factory** (the owner's request after his hands-on test: "I wish I
+  could test over 304", RX 9070 XT at 374 W - LACT's - with a factory limit of 304 W and a maximum of 374 W). On a
+  card whose power limit NOW is above its factory limit, a tick on the Efficiency page - **Start at your present
+  limit, 374 W (above the factory 304 W) - Start asks you to type 374** - lets the table start there (or at any First
+  power limit between factory and the limit now, in Options). Never above the limit the card has now (a search never
+  raises it) and never above the card's maximum. The Start dialog shows the same warning as a power limit above factory
+  in Try a setting (damage to the card, its cables and connectors and the power supply; warranty; your responsibility;
+  how it is undone) and Start stays greyed until the first power limit is typed. The table still only goes down; every
+  row above factory is sent with "above_factory_power"; the first row is the speed reference; **only a row below the
+  factory limit is suggested** (a more efficient row above factory is shown in the table, never suggested). The
+  default is unchanged: the table starts at the factory limit.
+  - Command line: `burner search efficiency --start W --confirm start=W` (the same number typed twice; a start above
+    factory without it is refused and says how; `--confirm start=` without `--start`, or with another number, is
+    refused). The plan says plainly that it starts above factory; the run record has `start_above_factory_confirmed`.
+  - Quick tune's power row: **Find best...** and **Test...** take a value up to the limit the card has now; above
+    factory the Start dialog asks for the typed number.
+  - Tests: tests/burner-power-above-test.sh (the owner's card numbers: 212 / 304 / 374 W at 374 W), the page under
+    Xvfb (tests/burner-search-gui-test.sh), Quick tune (tests/burner-quick-test.sh), tests/burner_search_unit.c.
 - A new issue form, **Suggest an explanation**: the log line, what it means, the source link.
   - For developers: `make check-explain` (in the release workflow): every entry loads with SRS's own strict loader,
     every regex compiles, every sample matches its own entry and no other, no `do:` line puts a part (text from the

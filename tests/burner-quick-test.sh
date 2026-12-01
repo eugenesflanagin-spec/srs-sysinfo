@@ -308,6 +308,31 @@ blk "$L" dump 3 >"$TMP/t3"
 has "$TMP/t3" "row vo: -50 (-110 .. 0) change [x]" "  ... and puts it into the plan, ticked"
 [ "$(vo)" = "-40mV" ] && ok "the card is back on -40 mV" || bad "the card is on $(vo)"
 
+echo "== 3.1.0 (the owner's hands-on test): the card at 374 W, factory 304 W - the power row's Test... and Find best... above factory, typed"
+: >"$LOG"; : >"$TMP/step.log"; printf '340 speed 100 330\n' >| "$TMP/plan"
+od -40 100; printf '374000000\n' >"$H0/power1_cap"; printf '330000000\n' >"$H0/power1_average"   # (a power draw: work per watt)
+printf '%s\n' "tick saved" "set power 374" "click find-power" wait-dialog dialog "dialog-press cancel" wait-no-dialog \
+    "set power 380" dump "set power 340" "click test-power" wait-dialog dialog "dialog-press ok" "dialog-type 340" "dialog-press ok" wait-run wait-end dump quit >"$TMP/script-pabove"
+gui pabove
+L=$TMP/gui-pabove.log
+blk "$L" dialog 1 >"$TMP/pa1"
+has "$TMP/pa1" "dialog: Find best efficiency" "Find best... of the power row at 374 W: Find best efficiency's own Start dialog (before 3.1.0: refused next to the row)"
+has "$TMP/pa1" "Power limits: 374 W down to" "  ... from 374 W down"
+has "$TMP/pa1" "Above the factory power limit." "  ... the above-factory warning"
+has "$TMP/pa1" "Type 374 to confirm:" "  ... and the typed number"
+blk "$L" dump 1 >"$TMP/pa2"
+has "$TMP/pa2" "row power: 374 (212 .. 374)" "the power row cannot go above the card's maximum (380 typed: 374)"
+blk "$L" dialog 2 >"$TMP/pa3"
+has "$TMP/pa3" "Test of one power limit: 340 W" "Test... of 340 W: the Start dialog says it is a Test of one power limit"
+has "$TMP/pa3" "Type 340 to confirm:" "  ... and asks for 340 typed"
+has "$L" "dialog-press: ok is greyed" "  ... Start is greyed until it is typed"
+blk "$L" dump 2 >"$TMP/pa4"
+has "$TMP/pa4" "result: Test of 340 W: passed. The card is back on the values it had before." "  ... typed: the Test of ONE power limit ran (before 3.1.0 it never could) and passed, the card back"
+[ "$(grep power1_cap "$LOG" | cut -f2 | awk '{ printf "%d ", $1 / 1000000 }')" = "340 374 " ] && ! grep -q BLOCKED "$LOG" \
+    && ok "  ... written: 340 W (above factory: the service writes it only with above_factory_power), then back to 374 W" || bad "  ... writes: $(cut -f1,2 "$LOG" | paste -sd' ')"
+[ "$(cut -d' ' -f1 "$TMP/step.log" | paste -sd' ')" = "340" ] && ok "  ... one step at 340 W, no final check" || bad "  ... steps: $(cut -d' ' -f1 "$TMP/step.log" | paste -sd' ')"
+printf '290000000\n' >"$H0/power1_cap"; rm -f "$H0/power1_average"
+
 echo "== (owner) a Test... is never offered as a search result or a profile"
 tr=$(ls "$XDG_DATA_HOME/srs/burner-results" 2>/dev/null | grep -- '^undervolt-test-' | head -1)
 [ -n "$tr" ] && ok "the runner keeps a test's result record ($tr)" || bad "no test result record: $(ls "$XDG_DATA_HOME/srs/burner-results" 2>&1)"

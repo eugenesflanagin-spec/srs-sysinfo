@@ -70,7 +70,7 @@ sysreport-search burner events [--pci ADDR] [--json]                            
 sysreport-search burner curve [--pci ADDR] [--json]                                (3.0, NVIDIA, read only, untested)
 sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--confirm to=MV] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
 sysreport-search burner search overclock [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--margin MHZ] [--drop PCT] [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
-sysreport-search burner search efficiency [--pci ADDR] [--start W] [--step W] [--to W] [--keep PCT] [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
+sysreport-search burner search efficiency [--pci ADDR] [--start W [--confirm start=W]] [--step W] [--to W] [--keep PCT] [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]   (3.0; --confirm start=W 3.1.0)
 sysreport-search burner search vram [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend vulkan] [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
 sysreport-search burner search continue --confirm to=MHZ | --no                   (3.0)
 sysreport-search burner search stop | forget-crash [undervolt|overclock|efficiency|vram] [--pci ADDR] [--yes]           (3.0)
@@ -238,9 +238,10 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         Find a safe overclock: the core clock offset up in 25 MHz steps, ONLY the clock (never the power limit,
         never the voltage); ends at the first failure or when a step is slower than the one before; PAUSES at
         the suggested cap (+500 MHz) until its last value is typed then (search continue). CAN CRASH THE PC
-  burner search efficiency [--start W] [--step W] [--to W] [--keep PCT] [...]
+  burner search efficiency [--start W [--confirm start=W]] [--step W] [--to W] [--keep PCT] [...]
         Find best efficiency: a table of LOWER power limits (never above the limit now or the factory limit),
-        the best work per watt that keeps 90 % of the speed; SRS never suggests more power
+        the best work per watt that keeps 90 % of the speed; SRS never suggests more power. 3.1.0: on a card
+        whose limit now is above factory, a start above factory (at most the limit now) with --confirm start=W
   burner search vram [--start MHZ] [--step MHZ] [--to MHZ] [...]
         Find best VRAM speed: the highest memory clock up in 25 MHz steps (1 % of the start above 2500 MHz),
         ONLY the memory clock; GPU Burnin's checked VRAM pattern load and a bandwidth probe at every step;
@@ -583,7 +584,7 @@ sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [
 sysreport-search burner search overclock [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--margin MHZ] [--drop PCT]
                                          [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend B]
                                          [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]
-sysreport-search burner search efficiency [--pci ADDR] [--start W] [--step W] [--to W] [--keep PCT]
+sysreport-search burner search efficiency [--pci ADDR] [--start W [--confirm start=W]] [--step W] [--to W] [--keep PCT]
                                          [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend B]
                                          [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]
 sysreport-search burner search vram [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ]
@@ -1231,12 +1232,30 @@ GPU Burnin at each, measures the speed and the power the card draws, and suggest
 work per watt** while keeping 90 % of the first row's speed.
 
 **It only lowers the power limit.** Every value is at or below both the limit the card has now and its factory
-limit. SRS never suggests more power. Nothing else is changed. No typed number is needed; `--confirm` and
-`--margin` are refused (exit 2).
+limit. SRS never suggests more power. Nothing else is changed. No typed number is needed; `--margin` is refused
+(exit 2), and so is `--confirm` except `--confirm start=W` (3.1.0, below).
+
+**3.1.0 - a start above factory** (the owner's request: "I wish I could test over 304"). On a card whose power limit
+NOW is above its factory limit (LACT set 374 W on a card with a factory 304 W, for example), `--start W` may be
+above factory - at most the limit the card has now, never above the card's maximum - when the same number is typed
+again: `--confirm start=W`. Without it the start is refused and the message says how (exit 2); `--confirm start=`
+without `--start`, or with another number, is refused too. Above factory the card draws more power and runs hotter:
+this can overheat or damage the graphics card, its power cables and connectors, and the power supply; warranty may not
+cover it; it is your decision and your responsibility. The search still only goes down from its start; every row
+above factory is sent with `above_factory_power` (SRS's GPU service refuses it otherwise); the first row is the
+speed reference; **only a row below the factory limit is suggested**. The plan says so ("no value above 374 W, the
+start you typed to confirm it ..."); the run record's plan has `start_above_factory_confirmed: true`. A card at or
+below factory: a start above the limit now is refused as before.
+
+```
+sysreport-search burner search efficiency --plan --start 374 --confirm start=374
+sysreport-search burner search efficiency --start 374 --confirm start=374
+```
 
 | Option | Default | What |
 |---|---|---|
-| `--start W` | the lower of the limit now and the factory limit | A higher value is refused |
+| `--start W` | the lower of the limit now and the factory limit | A higher value is refused - 3.1.0: except, on a card above factory, up to the limit now with `--confirm start=W` |
+| `--confirm start=W` | - | 3.1.0: the `--start` value typed again, for a start above the factory limit |
 | `--to W` | the higher of the card's lowest power limit and half of its factory limit | Lower than that only down to the card's lowest power limit; never below 1 W |
 | `--step W` | a fifth of the way to the last row (about six rows) | 5 to 200 |
 | `--keep PCT` | 90 | 50 to 100: the share of the first row's speed a suggestion must keep |
