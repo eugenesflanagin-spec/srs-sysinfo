@@ -876,7 +876,9 @@ for completeness; their flags and fields are decoded in [MSR Setup](#msr-setup).
 Linux's `msr-index.h` (CPPC), `intel_rapl_common.c` (the energy unit and the 32-bit counter); the P-state fields from
 AMD's *Processor Programming Reference (PPR) for AMD Family 19h Model 61h, Revision B1* (document 56713, Rev 3.05,
 MSRC001_0061 PstateMaxVal bits 6:4 and CurPstateLimit bits 2:0, MSRC001_0062 PstateCmd bits 2:0, MSRC001_0063 CurPstate
-bits 2:0), the same in AMD's Family 15h BKDG (42301); Linux's cpupower `amd.c` and `acpi-cpufreq.c` read the same bits.
+bits 2:0), the same in AMD's Family 15h BKDG (42301). Linux decodes only some of them: cpupower's `amd.c` reads
+PstateMaxVal (bits 6:4) and `acpi-cpufreq.c` masks the P-state number in MSRC001_0062 with 0x7; CurPstateLimit and
+CurPstate are not decoded there.
 SRS was checked against these two documents; other AMD families use the same register numbers but their own
 documents were not compared.
 

@@ -1451,7 +1451,7 @@ static void s_cpu_tweak(srs_out *o)
      register definitions: PPR for AMD Family 19h Model 61h, Revision B1 (Zen 4 desktop; document 56713 Rev 3.05, Mar 8
      2023, pp. 208-209: Core::X86::Msr::PStateCurLim / PStateCtl / PStateStat) and the BKDG for AMD Family 15h Models
      00h-0Fh (42301 Rev 3.14, pp. 568-569) give the same four fields; the other families' PPRs were not fetched. All four
-     are non-boosted P-state numbers, 0 = P0. Linux reads the same bits: tools/power/cpupower/utils/helpers/amd.c (v6.12)
+     are non-boosted P-state numbers, 0 = P0. Linux decodes two of them: tools/power/cpupower/utils/helpers/amd.c (v6.12)
      psmax = (val >> 4) & 0x7 from 0xc0010061; drivers/cpufreq/acpi-cpufreq.c (v6.12) masks MSR_AMD_PERF_CTL (0xc0010062)
      with AMD_MSR_RANGE 0x7;
    - CPPC_CAP1 / CPPC_REQUEST: the byte fields as arch/x86/include/asm/msr-index.h (v6.12) defines them and
