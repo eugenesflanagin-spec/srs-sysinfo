@@ -4248,8 +4248,12 @@ Cancel, then *Try a setting* or *Go back to factory settings*. If you start anyw
 end - except a memory clock: the warning names it too, but it is put back as it was (a search never lowers the
 memory clock by itself, as lowering it is the change that can freeze the PC), so set a lower one yourself first. *Try a setting* itself stays free: you can set any value within SRS's limits by hand (with its warnings and
 typed numbers) - only the **automatic** put-back of a search avoids a value that crashed the card. (When SRS itself
-dies during a search, SRS's GPU service still puts the start values back by itself, as before: it does not read the
-search's records.)
+dies during a search - a GPU reset often takes the desktop and SRS with it - SRS's GPU service puts the start values back
+by itself after its quiet wait. New in 3.1.0, it too never puts back a voltage offset or core clock offset that crashed
+the card: it remembers, for 24 hours, the values a card had when the kernel reported a GPU reset of it during a tuning
+session, and puts such an offset back at 0 mV / 0 MHz (factory) instead, the other start values as they were - and says
+so in *burner status* and the system journal. It does not read the search's records, so it knows only the resets the
+kernel reports while it runs, and no value SRS checked.)
 
 *A step that never finished.* Before every step SRS writes a small note to disk (the *marker*). It stays until the
 card is confirmed off that value: the step passed, or after a failure the card went back to a value that passed, or

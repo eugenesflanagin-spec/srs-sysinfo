@@ -58,6 +58,14 @@ typedef struct {
     char pub[BS_PUB_LEN + 1];       /* a public id of this session (not secret, unlike the token): in "last_return", so a
                                        client can tell its own return's outcome from another session's (3.0 triple check) */
     long long due_since_boot_ms;    /* due_since_ms on CLOCK_BOOTTIME, kept on disk (0 = not due yet) */
+    /* 3.1.0 (the owner's hands-on test, 2026-12-01): what the session has put on the card (cur: the values of its last change
+       that reached the driver, the start values before any), and the reset events of the card already looked at (seen_boot_s,
+       CLOCK_BOOTTIME s): a GPU reset of the card while the session is open counts against cur (crash_note). asked: the
+       client asked for the start values (tuning_session_end restore start): its return puts them back exactly, as before -
+       the client has already avoided values that crashed the card itself (gpu_tune_run.c safe_return) */
+    bs_values cur, prev;
+    double seen_boot_s;
+    int asked;
 } bs_session;
 
 static struct {
@@ -132,6 +140,92 @@ static void vtext(const bs_values *v, char *b, size_t n)
         else l += (size_t)snprintf(b + l, n - l, "%sno core clock lock of SRS", l ? ", " : "");
     }
     if (!l) snprintf(b, n, "no values known");
+}
+
+/* ------------------------------------------------------------------ 3.1.0: values that crashed the card */
+/* The owner's hands-on test (2026-12-01): a search put back start values that had crashed the card. The search's own end
+   avoids them now (gpu_tune_run.c safe_return), but when its client dies - and a GPU reset often takes the desktop and
+   SRS with it - the service's automatic return put the plain start values back. So the service keeps, for 24 h and in
+   memory only, the values a card had when the kernel reported a GPU reset of it during a tuning session (AMD: the
+   voltage offset and the core clock offset; the memory clock is put back as it was, as a search never lowers it, and the
+   power limit is not judged). The blame goes to the values the session had changed from its start values (the memory
+   clock and the power limit count as changed values too: a reset during a VRAM or efficiency search never blames the
+   offsets it left alone); when nothing was changed, to both offsets. What the service cannot see: a hang the kernel
+   sends no device event for, anything before the service started, and a value that crashed the card outside a session
+   or before a restart of the service (the client's own records cover more: run records of the last 24 h, its markers) */
+#define BS_CRASH_MAX 16
+#define BS_CRASH_KEEP_MS (24LL * 3600 * 1000)
+static struct { long long mono_ms; time_t wall; char pci[16]; unsigned vid, did, svid, sdid; int vo, sclk, own; char tok[BD_TOKEN_LEN + 1]; } crashes[BS_CRASH_MAX];
+static int ncrash;
+
+/* a reset of S's card while S had cur on it (slk held) */
+static void crash_add(void)
+{
+    int dvo = S.cur.vo != S.start.vo, dsc = S.cur.sclk != S.start.sclk, any = dvo || dsc || S.cur.mclk != S.start.mclk || S.cur.cap_w != S.start.cap_w;
+    int vo = dvo || !any ? S.cur.vo : BC_NONE, sclk = dsc || !any ? S.cur.sclk : BC_NONE, i;
+    long long now = mono_ms();
+    char vt[200];
+    vtext(&S.cur, vt, sizeof vt);
+    if (vo == BC_NONE && sclk == BC_NONE) {
+        slog(4, "a GPU reset of the card at PCI %s during the tuning session of user id %u, while the card had %s: only its memory clock or power "
+                "limit was changed, so neither offset is blamed (the memory clock is put back as it was)", S.pci, S.uid, vt);
+        return;
+    }
+    for (i = 0; i < ncrash; i++) if (now - crashes[i].mono_ms > BS_CRASH_KEEP_MS) { crashes[i--] = crashes[--ncrash]; }
+    if (ncrash == BS_CRASH_MAX) { memmove(&crashes[0], &crashes[1], (BS_CRASH_MAX - 1) * sizeof crashes[0]); ncrash--; }
+    i = ncrash++;
+    memset(&crashes[i], 0, sizeof crashes[i]);
+    crashes[i].mono_ms = now;
+    crashes[i].wall = time(NULL);
+    snprintf(crashes[i].pci, sizeof crashes[i].pci, "%s", S.pci);
+    crashes[i].vid = S.vid; crashes[i].did = S.did; crashes[i].svid = S.svid; crashes[i].sdid = S.sdid;
+    crashes[i].vo = vo;
+    crashes[i].sclk = sclk;
+    snprintf(crashes[i].tok, sizeof crashes[i].tok, "%s", S.token);
+    slog(4, "a GPU reset of the card at PCI %s during the tuning session of user id %u, while the card had %s: noted for 24 h - an automatic "
+            "return never puts back a %s as %s as that", S.pci, S.uid, vt,
+         vo != BC_NONE && sclk != BC_NONE ? "voltage offset or core clock offset" : vo != BC_NONE ? "voltage offset" : "core clock offset",
+         vo != BC_NONE && sclk != BC_NONE ? "deep / high" : vo != BC_NONE ? "deep" : "high");
+}
+
+/* the card's reset events since the last look (slk held; S open, AMD): a GPU reset (recovered or wedged) of S's card counts
+   against S.cur. Not "events-lost" (it names no card) and not "card-removed" */
+static void crash_note(void)
+{
+    rw_event ev[RW_MAXEV];
+    int n, i, hit = 0;
+    double last = S.seen_boot_s;
+    if (S.state == BS_NONE || S.start.nvidia) return;
+    n = rw_events(ev, RW_MAXEV, S.pci, 0);
+    for (i = 0; i < n; i++) {
+        if (ev[i].boot_s <= S.seen_boot_s) continue;
+        if (ev[i].boot_s > last) last = ev[i].boot_s;
+        if (!strcmp(ev[i].pci, S.pci) && (!strcmp(ev[i].kind, "gpu-reset") || !strcmp(ev[i].kind, "gpu-wedged"))) hit = 1;
+    }
+    S.seen_boot_s = last;
+    if (hit) crash_add();
+}
+
+/* would the automatic return put back a start offset that crashed s's card (as deep for the voltage offset, as high for the
+   core clock offset; an offset of 0 - factory - is never replaced)? why: when and in which session. 1 = yes */
+static int crash_hit(const bs_session *s, int vo, int v, char *why, size_t n)
+{
+    int i;
+    long long now = mono_ms();
+    if (v == BC_NONE || v == 0 || s->start.nvidia) return 0;
+    for (i = ncrash - 1; i >= 0; i--) {
+        int c = vo ? crashes[i].vo : crashes[i].sclk;
+        struct tm tm;
+        char hm[16] = "?";
+        if (c == BC_NONE || now - crashes[i].mono_ms > BS_CRASH_KEEP_MS || strcmp(crashes[i].pci, s->pci) || crashes[i].vid != s->vid ||
+            crashes[i].did != s->did || crashes[i].svid != s->svid || crashes[i].sdid != s->sdid) continue;
+        if (vo ? v > c : v < c) continue;
+        if (localtime_r(&crashes[i].wall, &tm)) strftime(hm, sizeof hm, "%H:%M:%S", &tm);
+        snprintf(why, n, "the kernel reported a GPU reset of this card at %s while it had %+d %s, %s", hm, c, vo ? "mV" : "MHz",
+                 !strcmp(crashes[i].tok, s->token) ? "in this session" : "in an earlier session");
+        return 1;
+    }
+    return 0;
 }
 
 static void vjson(bd_buf *o, const char *key, const bs_values *v)
@@ -526,6 +620,8 @@ void bs_load(void)
         snprintf(S.card, sizeof S.card, "%s", r.card);
         S.vid = r.vid; S.did = r.did; S.svid = r.svid; S.sdid = r.sdid;
         S.start = r.v;
+        S.cur = S.prev = r.v;   /* (3.1.0: what the session had on the card before the restart is not known - nor its resets) */
+        S.seen_boot_s = boot_ms() / 1000.0;
         S.override_lact = r.override_lact;
         S.no_return = r.no_return;
         S.mclk_up_only = r.mclk_up_only;
@@ -583,6 +679,8 @@ void bs_load(void)
     snprintf(S.card, sizeof S.card, "%s", r.card);
     S.vid = r.vid; S.did = r.did; S.svid = r.svid; S.sdid = r.sdid;
     S.start = r.v;
+    S.cur = S.prev = r.v;   /* (3.1.0: what the session had on the card before the restart is not known - nor its resets) */
+    S.seen_boot_s = boot_ms() / 1000.0;
     S.override_lact = r.override_lact;
     S.no_return = r.no_return;
     S.mclk_up_only = r.mclk_up_only;
@@ -761,7 +859,22 @@ int bs_write_gate(const bd_ctx *ctx, const bd_request *rq, const char **code, ch
                      "(%d MHz). Nothing was changed; end the session with its start values instead", S.start.mclk);
             rc = -1;
         }
-        else heartbeat_now();   /* a change that names the session counts as its heartbeat */
+        else {
+            heartbeat_now();   /* a change that names the session counts as its heartbeat */
+            /* 3.1.0: a reset since the last change counts against what the card had then; from now on the change's values
+               (a reset DURING the change counts against them; bs_write_seen takes them back when nothing reached the driver) */
+            crash_note();
+            S.prev = S.cur;
+            if (rq->method == BDM_RESET_DEFAULTS) {
+                if (S.cur.vo != BC_NONE) S.cur.vo = 0;
+                if (S.cur.sclk != BC_NONE) S.cur.sclk = 0;
+            } else {
+                if (rq->want.has_vo) S.cur.vo = rq->want.vo_mv;
+                if (rq->want.has_sclk) S.cur.sclk = rq->want.sclk_off_mhz;
+                if (rq->want.has_mclk) S.cur.mclk = rq->want.mclk_max_mhz;
+                if (rq->want.has_power) S.cur.cap_w = rq->want.power_w;
+            }
+        }
     } else if (rq->has_session || !strcmp(rq->pci, S.pci)) {
         if (S.state != BS_ACTIVE && !strcmp(rq->pci, S.pci)) { *code = "session-returning"; returning_words(msg, n); }
         else {
@@ -782,7 +895,10 @@ void bs_write_seen(const bd_ctx *ctx, const bd_request *rq)
 {
     if (ctx->internal || !rq->has_session) return;
     pthread_mutex_lock(&slk);
-    if (S.state == BS_ACTIVE && !strcmp(rq->session, S.token) && (ctx->uid == S.uid || ctx->uid == 0) && !strcmp(rq->pci, S.pci)) heartbeat_now();
+    if (S.state == BS_ACTIVE && !strcmp(rq->session, S.token) && (ctx->uid == S.uid || ctx->uid == 0) && !strcmp(rq->pci, S.pci)) {
+        heartbeat_now();
+        if (!ctx->writes_reached) S.cur = S.prev;   /* (3.1.0: nothing of it reached the driver: the card has what it had) */
+    }
     pthread_mutex_unlock(&slk);
 }
 
@@ -926,8 +1042,8 @@ static int do_return(const bs_session *s, char *out, size_t on, const char **cod
     bd_ctx ctx;
     bd_buf o = { 0 };
     bs_values now;
-    char vt[200], st[200], code[32] = "", msg[1300], tok[BD_TOKEN_LEN + 1], pw_left[260] = "";
-    int n, i, ok = 0, diff = 0;
+    char vt[200], st[200], code[32] = "", msg[1300], tok[BD_TOKEN_LEN + 1], pw_left[260] = "", repl[700] = "", w1[200], w2[200];
+    int n, i, ok = 0, diff = 0, tvo = s->start.vo, tsclk = s->start.sclk;
     static const char *const left = " The card was left as it is";
     static const char *const fan_first = "the card's own automatic fan was put back first (\"r\" in its fan curve: a commit of the driver's "
                                          "table, which reached the card); then ";
@@ -950,6 +1066,31 @@ static int do_return(const bs_session *s, char *out, size_t on, const char **cod
     n = bc_cards(C.root, cards, BC_MAXGPU, 0);   /* never woken */
     for (i = 0; i < n; i++) if (!strcmp(cards[i].pci, s->pci)) g = &cards[i];
     vtext(&s->start, st, sizeof st);
+    /* 3.1.0 (the owner's hands-on test): an automatic return (its client gone) never puts back a start offset that crashed
+       the card - as deep / as high as one the card had at a GPU reset the kernel reported during a session of the last 24 h
+       (crash_add). It is put back at 0 (factory) instead; the other start values as they were (the memory clock too: a
+       search never lowers it). The service knows no checked value of the client's. A return the client asked for puts the
+       start values back exactly (the client has already avoided crashed values itself) */
+    if (!s->asked) {
+        int bv, bs;
+        pthread_mutex_lock(&slk);
+        bv = crash_hit(s, 1, s->start.vo, w1, sizeof w1);
+        bs = crash_hit(s, 0, s->start.sclk, w2, sizeof w2);
+        pthread_mutex_unlock(&slk);
+        if (bv) tvo = 0;
+        if (bs) tsclk = 0;
+        if (bv || bs) {
+            size_t l = 0;
+            l += (size_t)snprintf(repl + l, sizeof repl - l, "; but NOT ");
+            if (bv && l < sizeof repl) l += (size_t)snprintf(repl + l, sizeof repl - l, "the voltage offset %+d mV (%s)", s->start.vo, w1);
+            if (bs && l < sizeof repl) l += (size_t)snprintf(repl + l, sizeof repl - l, "%sthe core clock offset %+d MHz (%s)", bv ? ", nor " : "", s->start.sclk, w2);
+            if (l < sizeof repl)
+                snprintf(repl + l, sizeof repl - l, ": SRS's GPU service put %s back instead, the other start values as they were (it knows no "
+                         "value the client checked; set a safe one with Try a setting)", bv && bs ? "0 mV and 0 MHz (factory)" : bv ? "0 mV (factory)" : "0 MHz (factory)");
+            slog(4, "tuning session of user id %u on the card at PCI %s: its automatic return does not put back a start value that crashed the card -%s",
+                 s->uid, s->pci, repl + 5);
+        }
+    }
 #define FAILR(c, ...) do { char _m[700]; snprintf(_m, sizeof _m, __VA_ARGS__); snprintf(out, on, "the start values (%s) were NOT put back: %s.%s", st, _m, left); \
                            *code_out = c; return -1; } while (0)
 #define WAITR(c, ...) do { snprintf(out, on, __VA_ARGS__); *code_out = c; return 1; } while (0)
@@ -967,8 +1108,8 @@ static int do_return(const bs_session *s, char *out, size_t on, const char **cod
         if ((start) != (cur)) { rq.want.has = 1; rq.want.field = (start); diff = 1; } } } while (0)
     D(s->start.mclk, now.mclk, has_mclk, mclk_max_mhz, "memory clock");
     D(s->start.nvmem, now.nvmem, has_nvmem, nvmem_off_mhz, "memory clock offset");
-    D(s->start.sclk, now.sclk, has_sclk, sclk_off_mhz, "core clock offset");
-    D(s->start.vo, now.vo, has_vo, vo_mv, "voltage offset");
+    D(tsclk, now.sclk, has_sclk, sclk_off_mhz, "core clock offset");
+    D(tvo, now.vo, has_vo, vo_mv, "voltage offset");
     D(s->start.cap_w, now.cap_w, has_power, power_w, "power limit");
 #undef D
     /* RTM fix p1-F21 / p2-F12 (NVIDIA): the start power limit exactly, in milliwatts - 250.5 W set by nvidia-smi is put back
@@ -997,7 +1138,7 @@ static int do_return(const bs_session *s, char *out, size_t on, const char **cod
                  "a power limit above factory on an NVIDIA card", s->start.cap_w, g->cap_default_w);
         diff = rq.want.has_sclk || rq.want.has_nvmem || rq.want.has_lock || rq.want.unlock;
     }
-    if (!diff) { snprintf(out, on, "the card already had the start values (%s); nothing was written%s", st, pw_left); return 0; }
+    if (!diff) { snprintf(out, on, "the card already had the start values (%s); nothing was written%s%s", st, pw_left, repl); return 0; }
     rq.method = BDM_APPLY_SETTINGS;
     snprintf(rq.pci, sizeof rq.pci, "%s", s->pci);
     rq.has_pci = 1;
@@ -1041,7 +1182,7 @@ static int do_return(const bs_session *s, char *out, size_t on, const char **cod
         *code_out = code[0] ? (!strcmp(code, "lact-running") ? "lact-running" : !strcmp(code, "foreign-value") ? "foreign-value" : "return-failed") : "return-failed";
         return -1;
     }
-    snprintf(out, on, "%sthe start values were put back: %s (the card read %s before)%s", ctx.fan_back == 2 ? fan_first_unknown : ctx.fan_back ? fan_first : "", st, vt, pw_left);
+    snprintf(out, on, "%sthe start values were put back: %s (the card read %s before)%s%s", ctx.fan_back == 2 ? fan_first_unknown : ctx.fan_back ? fan_first : "", st, vt, pw_left, repl);
     return 0;
 #undef FAILR
 #undef WAITR
@@ -1114,6 +1255,7 @@ static void *session_main(void *arg)
         bs_session copy;
         pthread_mutex_lock(&slk);
         if (S.state == BS_ACTIVE && now - S.last_hb_ms > C.hb_ms) {
+            crash_note();   /* (3.1.0: a reset before the client went silent - often what took it down - counts; one after it does not) */
             S.state = BS_ORPHANED;
             S.gone_ms = now;
             snprintf(S.why_return, sizeof S.why_return, "its client sent no heartbeat for %d s", C.hb_ms / 1000);
@@ -1277,6 +1419,8 @@ static void a_begin(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     snprintf(S.card, sizeof S.card, "%s", g->card);
     S.vid = g->vendor_id; S.did = g->device_id; S.svid = g->sub_vendor; S.sdid = g->sub_device;
     S.start = sv;
+    S.cur = S.prev = sv;                  /* (3.1.0: crash_note) */
+    S.seen_boot_s = boot_ms() / 1000.0;   /* (only resets from now on count against the session) */
     S.override_lact = override;
     S.mclk_up_only = rq->mclk_up_only;
     S.no_return = rc != 0;
@@ -1359,6 +1503,7 @@ static void a_end(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
     int rc, unspent = 0;
     pthread_mutex_lock(&slk);
     if (mine(ctx, rq, o)) { pthread_mutex_unlock(&slk); return; }
+    crash_note();   /* (3.1.0: kept for 24 h, for a later session whose client dies) */
     if (rq->restore == BD_RESTORE_KEEP) {
         char pci[16];
         snprintf(pci, sizeof pci, "%s", S.pci);
@@ -1372,6 +1517,7 @@ static void a_end(bd_ctx *ctx, const bd_request *rq, bd_buf *o)
         return;
     }
     snprintf(S.why_return, sizeof S.why_return, "its client asked for the start values");
+    S.asked = 1;
     wait = rw_quiet_left_ms(S.pci);
     if (svc_start_ms + C.quiet_ms - now > wait) wait = svc_start_ms + C.quiet_ms - now;
     if (wait > 0) {   /* a reset was reported a moment ago (or the service has just started): the return waits for quiet */

@@ -161,6 +161,22 @@ SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affi
     this fix put a VRAM search's higher suggestion back instead and wrote the voltage and core clock lines - caught by
     tests/burner-vram-test.sh, which now checks the words and that nothing but the memory clock is written).
   - Try a setting stays free to set any value within SRS's limits by hand; only the automatic put-back changes.
+  - **And when SRS itself dies** (a GPU reset often takes the desktop and SRS with it), **SRS's GPU service's own
+    automatic return** no longer puts back a start voltage offset or core clock offset that crashed the card: it notes
+    the values a card had when the kernel reported a GPU reset of it during a tuning session (blamed on the values the
+    session had changed from its start - the memory clock and the power limit count as changed values too, so a reset
+    during a VRAM or efficiency search never blames the offsets; when nothing was changed, on both offsets), keeps them
+    for 24 hours, and at an automatic return (no heartbeat from its client) puts a start offset as deep / as high as
+    such a value back at 0 (factory) instead, the other start values as they were (the memory clock too). It says so
+    in its outcome (`last_return` in `status`) and in the journal ("its automatic return does not put back a start
+    value that crashed the card - NOT the voltage offset -150 mV (the kernel reported a GPU reset of this card at
+    12:17:27 while it had -150 mV, in an earlier session) ..."). A return the client asks for (`tuning_session_end`
+    with `restore start`) puts the start values back exactly, as before: the client has already avoided crashed
+    values itself. No new request or answer field (burnerd_session.c crash_note / crash_hit / do_return). Tests:
+    tests/burnerd-session-test.sh (a reset on the start values, the client killed: both offsets 0, memory clock and
+    power limit untouched; a reset at a deeper value: the start values back; a later session begun on a value that
+    crashed the card in an earlier one: 0 mV; a VRAM session's reset: only the memory clock back, no offset line;
+    the client asking: the start values exactly) - the first and third fail on 0212276.
   - Quick tune's result line says what was put back instead once, after its own sentence. (The first version of this
     fix broke the line: a dangling `else` after the new lines in gpu_tune_quick_gui.c run_end overwrote every result
     without such a text with "... found no suggestion: ...", so "Find a safe undervolt suggests -50 mV" and "Test of
@@ -214,10 +230,11 @@ SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affi
 
 ### Known limits and what was not tested
 
-- **Not changed (decision for the owner): when SRS itself dies during a search**, SRS's GPU service still puts the
-  session's start values back by itself after its quiet wait - it does not read the search's records, so it cannot
-  tell that a start value crashed the card. The search's own end (the normal case, and both of the owner's crashes)
-  avoids such values.
+- **What SRS's GPU service sees for its own return (above):** only GPU resets the kernel reports as device events
+  (a hang it sends none for is not seen), only during a tuning session, and only since the service started - its
+  memory of them is kept 24 hours and is not written to disk (a restart of the service forgets it). It knows no value
+  the window or a search checked, so a crashed offset goes back to 0 (factory). The window's and the search's own end
+  reads the run records and markers of the last 24 hours and knows more.
 - **Known risk - any live VRAM speed change:** on the owner's RX 9070 XT a single live change of the memory clock (with
   LACT running and a -115 mV / +450 MHz setting) froze the PC; SRS cannot tell beforehand which cards or which changes
   do that. The fix above keeps a search from ever lowering the memory clock and warns before every change, but every

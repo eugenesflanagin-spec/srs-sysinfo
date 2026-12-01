@@ -690,6 +690,65 @@ js "$TMP/a.json" 'd["ok"] is False and d["code"] == "wrong-card" and "not the ca
     && ok "another card model at the session's address (a client that read the new ids): refused (wrong-card), nothing written" || { bad "#4: $(since)"; cat "$TMP/a.json"; }
 printf '0x7550\n' >"$D0/device"
 
+echo "== 3.1.0: the automatic return never puts back a start offset that crashed the card (the owner's hands-on test, 2026-12-01)"
+# (a GPU reset often takes the desktop and SRS with it: then the service's own return is the one that runs. Before 3.1.0
+# it put the plain start values back - also the ones that had just crashed the card)
+stok() { sed -n 's/^token = //p' "$STATE/session"; }
+gone_return() {   # gone_return: kill the client, wait for the automatic return's outcome (status in $TMP/s.json)
+    mark; kill_client
+    waitfor 10 'd["result"]["session"] is None and d["result"]["last_return"] is not None' || { bad "no outcome of the automatic return"; cat "$TMP/s.json"; }
+}
+fresh; start $FAST || exit 1
+sleep 1.6
+hold 0.3
+reset_ev; sleep 1.7   # a GPU reset while the card has the session's start values (as the owner's plan stress test at -150 mV)
+gone_return
+js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True and "but NOT the voltage offset -100 mV (the kernel reported a GPU reset of this card at" in d["result"]["last_return"]["message"] and "nor the core clock offset +300 MHz" in d["result"]["last_return"]["message"] and "0 mV and 0 MHz (factory)" in d["result"]["last_return"]["message"]' \
+    && [ "$(vo)" = "0mV" ] && [ "$(sclk)" = "0Mhz" ] && [ "$(cap)" = 290000000 ] \
+    && ok "a reset on the start values (-100 mV, +300 MHz), then the client died: both offsets back to 0 (factory), NOT the values that crashed the card; 290 W as it was" \
+    || { bad "reset on the start values: the card is on $(vo) / $(sclk) / $(cap) (writes $(since))"; head -c 1500 "$TMP/s.json"; echo; }
+! since | tr '|' '\n' | grep -qE '^m |^[0-9]+$' && ok "... the memory clock and the power limit were not written (as they were)" || bad "... writes: $(since)"
+grep -q "<4>srs-burnerd: a GPU reset of the card at PCI 0000:03:00.0 during the tuning session of user id $ME, while the card had voltage offset -100 mV, core clock offset +300 MHz" "$TMP/daemon.log" \
+    && grep -q "<4>srs-burnerd: tuning session of user id $ME on the card at PCI 0000:03:00.0: its automatic return does not put back a start value that crashed the card" "$TMP/daemon.log" \
+    && ok "... the journal says it plainly: the reset and the values the card had, then what the return did not put back" || { bad "... journal"; tail -6 "$TMP/daemon.log"; }
+
+fresh; start $FAST || exit 1
+sleep 1.6
+hold 0.3 "{\"method\":\"gpu_apply_settings\",$ID0,\"voltage_offset_mv\":-110,\"session\":\"@TOKEN@\"}"
+reset_ev; sleep 1.7   # a reset at -110 mV, deeper than the start (-100 mV): the step crashed, not the start
+gone_return
+js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True and "NOT" not in d["result"]["last_return"]["message"]' && [ "$(vo)" = "-100mV" ] && [ "$(sclk)" = "300Mhz" ] \
+    && ok "a reset at -110 mV (deeper than the start, -100 mV): the start values come back as before (-100 mV, +300 MHz)" || { bad "reset at a deeper value: $(vo) / $(sclk)"; head -c 1500 "$TMP/s.json"; echo; }
+# ... and the next session that begins ON -110 mV: its client dies with no reset at all - -110 mV crashed the card in the
+# earlier session, so it is not put back (the owner's second crash: the next search began on the value that crashed)
+w gpu_apply_voltage_offset '"voltage_offset_mv":-110'
+hold 0.3 "{\"method\":\"gpu_apply_settings\",$ID0,\"sclk_offset_mhz\":350,\"session\":\"@TOKEN@\"}"
+gone_return
+js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True and "but NOT the voltage offset -110 mV" in d["result"]["last_return"]["message"] and "in an earlier session" in d["result"]["last_return"]["message"] and "core clock offset +" not in d["result"]["last_return"]["message"].split("but NOT")[1]' \
+    && [ "$(vo)" = "0mV" ] && [ "$(sclk)" = "300Mhz" ] \
+    && ok "a later session begun on -110 mV (it crashed the card in the earlier session), its client dead: 0 mV, not -110 mV; the core clock offset back to +300 MHz (never blamed)" \
+    || { bad "crashed in an earlier session: $(vo) / $(sclk)"; head -c 1500 "$TMP/s.json"; echo; }
+
+fresh; start $FAST || exit 1
+sleep 1.6
+HOLD_BEGIN='"memory_clock_up_only":true' hold 0.3 "{\"method\":\"gpu_apply_settings\",$ID0,\"mclk_max_mhz\":1450,\"session\":\"@TOKEN@\"}"
+reset_ev; sleep 1.7   # a reset at 1450 MHz in a VRAM search's session (memory clock up only)
+gone_return
+js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True and "NOT" not in d["result"]["last_return"]["message"]' && [ "$(vo)" = "-100mV" ] && [ "$(sclk)" = "300Mhz" ] \
+    && ! since | tr '|' '\n' | grep -qE '^(vo|s) ' && since | tr '|' '\n' | grep -q '^m 1 1375' \
+    && ok "a reset at 1450 MHz in a VRAM search's session: the memory clock back to 1375 MHz as it was, no voltage or core clock line written (the offsets were not changed: never blamed)" \
+    || { bad "VRAM session: $(vo) / $(sclk), writes $(since)"; head -c 1500 "$TMP/s.json"; echo; }
+
+fresh; start $FAST || exit 1
+sleep 1.6
+hold 0.3
+reset_ev; sleep 1.7
+mark
+ask "{\"method\":\"tuning_session_end\",\"session\":\"$(stok)\",\"restore\":\"start\"}" >"$TMP/a.json"
+kill_client
+jsok "$TMP/a.json" 'd["ok"] is True and "NOT" not in d["result"]["note"]' "a reset on the start values, then the client ASKED for the start values: put back exactly, as before (the client avoids crashed values itself)"
+[ "$(vo)" = "-100mV" ] && [ "$(sclk)" = "300Mhz" ] && ok "... -100 mV, +300 MHz" || bad "... the card is on $(vo) / $(sclk)"
+
 echo "== safety"
 cat "$LOG" >>"$TMP/all-writes.log" 2>/dev/null
 grep -q BLOCKED "$TMP/all-writes.log" && bad "a write to a REAL /sys, /proc/sys or /dev path was attempted" || ok "no write ever went to a real /sys, /proc/sys or /dev path"

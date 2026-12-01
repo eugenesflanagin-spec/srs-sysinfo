@@ -283,6 +283,22 @@ sends along, a sleeping card is not woken, and the LACT gate \(em with "test any
 was begun with it, else without (nobody is there to confirm it). Only the two typed confirmations are implied: these
 are values the card had at the start.
 .PP
+.B 3.1.0: a start offset that crashed the card is not put back.
+While a session is open the service notes every GPU reset the kernel reports for its card (a "gpu-reset" or
+"gpu-wedged" device event; not lost events, not a removed card) against the values the session had on the card then
+(the values of its last change that reached the driver). The blame goes to the values the session changed from its
+start values \(em the memory clock and the power limit count as changed values too, so a reset during a VRAM or
+efficiency search never blames the offsets \(em and to both offsets when nothing was changed. These values are kept for
+.B 24 hours,
+in memory only (a restart of the service forgets them). An automatic return (no heartbeat, or a session given up
+before a restart) then puts a start voltage offset as deep as, or a start core clock offset as high as, such a value
+back at 0 (factory) instead; the other start values as they were (the memory clock too: a search never lowers it).
+The outcome (\fBstatus\fR, \fBlast_return\fR) and the journal (priority 4) say what was not put back and why. A
+return the program asks for
+.RB ( tuning_session_end " with " start )
+puts the start values back exactly: SRS's window and searches avoid such values themselves. AMD only; an NVIDIA
+card's return is unchanged.
+.PP
 A refusal that passes by itself, with nothing written \(em busy, a GPU reset a moment ago
 .RB ( reset-wait ),
 the card asleep, LACT running, another GPU tool, the agreement or the limits file not usable, the state folder not

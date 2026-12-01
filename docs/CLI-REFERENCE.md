@@ -1064,7 +1064,12 @@ the other start values as they were.* "Back on its start values" then means back
 begins on such a value says so first (`--plan`, the start text and the window's Start dialog: *CAUTION: the card is
 on a value that crashed it: ... Set a safe value first?*; for a memory clock it adds that the memory clock is put back
 as it was). `burner apply` / Try a setting are not limited by it.
-When the search itself dies, SRS's GPU service still puts the plain start values back (it does not read the records).
+When the search itself dies, SRS's GPU service puts the start values back by itself after its quiet wait - 3.1.0: except
+a start voltage offset or core clock offset as deep / as high as one the card had when the kernel reported a GPU reset
+of it during a tuning session of the last 24 hours (blamed on the values that session had changed; when none, on both
+offsets): that one goes back to 0 (factory), and the outcome (`status`, `last_return`) and the journal say so. The
+service does not read the search's records: it sees only the resets the kernel reports as device events, since it
+started (see srs-burnerd(8)).
 **Stop** does not wait for quiet itself: the step is ended at once, there is no
 step back and no final check, and the session's `restore start` puts the start values back (the service waits its
 own 15 s of quiet first after a reset). Before every step a marker is written to disk (`fsync`); it is removed only
