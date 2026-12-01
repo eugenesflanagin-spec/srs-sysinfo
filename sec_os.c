@@ -3359,15 +3359,13 @@ static void pr_emit(void *ctx, int kind, int n, const char *text)
     else { so_t(o, kind == EX_K_NOTE ? C_GRAY : C_DEF, b); so_par(o); }
 }
 
-static void s_problems(srs_out *o)
+/* the report of one reading (r: read by s_problems itself, or by the window's worker thread) */
+static void pr_render(srs_out *o, const ex_set *set, const ex_report *rp)
 {
     static const int tabs[] = { 130, 180, 320, 460, 580 };
-    char err[400], t1[40], t2[40];
-    const ex_set *set = ex_builtin(err, sizeof err);
-    ex_report r;
+    const ex_report r = *rp;   /* a shallow copy for the field reads below; the groups stay where they are */
+    char t1[40], t2[40];
     int i, j;
-    if (!set) { so_err(o, err); return; }
-    ex_collect(set, EX_P_BOOT, EX_W_BOTH, 0, &r);
     so_head(o, "Problems and errors - this start-up");
     so_tabs(o, tabs, 1);
     if (!r.kernel_src[0] && !r.journal_src[0]) so_kv(o, "Read from", C_ORANGE, "nothing could be read");
@@ -3376,7 +3374,7 @@ static void s_problems(srs_out *o)
     if (r.note[0]) so_kv(o, "Note", C_ORANGE, r.note);
     if (r.hidden_harmless) so_kvf(o, "Hidden", C_GRAY, "%d line%s known to be harmless", r.hidden_harmless, r.hidden_harmless == 1 ? "" : "s");
     so_par(o);
-    if (!r.n) { so_t(o, C_GREEN, "No warnings or errors found."); so_par(o); ex_report_free(&r); return; }
+    if (!r.n) { so_t(o, C_GREEN, "No warnings or errors found."); so_par(o); return; }
     so_tabs(o, tabs, 5);
     {
         static const char *const h[6] = { "Level", "Count", "First", "Last", "From", "Line" };
@@ -3425,7 +3423,34 @@ static void s_problems(srs_out *o)
     }
     so_par(o);
     so_note(o, "Explain any other line: the window's Problems and errors page, or sysreport-search explain --line \"<the line>\".");
-    ex_report_free(&r);
+}
+
+/* SRS 3.1: the window never reads the logs on its GTK main loop. It sets this hook; when s_problems draws into the
+   window (o->gui) it takes the report from the hook: one read in a worker thread (owned by the window, not freed here),
+   or NULL while that reading runs - then "Reading the logs..." is shown and the window draws the item again when the
+   reading ends. Without the hook (the command line, -save, a saved report, Find's own worker thread) it reads here. */
+const ex_report *(*srs_problems_async)(void);
+
+static void s_problems(srs_out *o)
+{
+    char err[400];
+    const ex_set *set = ex_builtin(err, sizeof err);   /* loaded on the calling thread, before any worker reads */
+    const ex_report *rp;
+    ex_report own;
+    if (!set) { so_err(o, err); return; }
+    if (o->gui && srs_problems_async) {
+        if (!(rp = srs_problems_async())) {
+            so_head(o, "Problems and errors - this start-up");
+            so_t(o, C_GRAY, "Reading the kernel log and the journal (read only)...");
+            so_par(o);
+            return;
+        }
+        pr_render(o, set, rp);
+        return;
+    }
+    ex_collect(set, EX_P_BOOT, EX_W_BOTH, 0, &own);
+    pr_render(o, set, &own);
+    ex_report_free(&own);
 }
 
 const srs_item sec_os[] = {

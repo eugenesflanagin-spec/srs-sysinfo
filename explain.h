@@ -147,6 +147,11 @@ typedef struct {
 /* read the period's warnings and errors (read only), group repeats, match them. all = keep harmless lines too */
 void ex_collect(const ex_set *set, int period, int which, int all, ex_report *r);
 void ex_report_free(ex_report *r);
+/* the report item [problems] (sec_os.c) in the window: the window sets this so the item never reads the logs on the GTK
+   main loop. It returns this start-up's report (both sources, harmless hidden) read in a worker thread - owned by the
+   window - or NULL after starting such a reading (the item shows "Reading ..." and is drawn again when it ends).
+   Only called on the window's main thread, only when the item draws into the window. NULL (the default) = read there */
+extern const ex_report *(*srs_problems_async)(void);
 /* the same from given text (tests, fuzz): kmsg records ("prio,seq,usec,flags;message" lines) and journalctl -o json
    lines; boot_s = the start-up's wall-clock second. Either text may be NULL */
 void ex_collect_text(const ex_set *set, const char *kmsg, const char *journal, long long boot_s, int which, int all, ex_report *r);

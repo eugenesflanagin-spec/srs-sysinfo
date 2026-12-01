@@ -3446,6 +3446,12 @@ at most 20,000 entries), run with a fixed argument list. On a system
 without systemd's journal, kernel lines only.</li>
 <li>Information lines (not warnings) are left out unless SRS knows them
 as a real problem.</li>
+<li>The window reads the logs in the background, so it never stops
+answering while <code>journalctl</code> works: the page says <em>Reading
+the logs...</em>, and its <strong>Report</strong> tab (also an <em>Open
+in window</em> panel) says <em>Reading the kernel log and the journal
+(read only)...</em> until the lines are in. <strong>Copy</strong>
+pressed meanwhile copies the report once it is complete.</li>
 </ul>
 <p><strong>The explanations.</strong> A list that ships with SRS
 (<code>data/explain/</code> in the source, one file per area), each
@@ -28263,6 +28269,10 @@ journal's copy; the system journal (<code>journalctl</code>).</li>
 (for example "The kernel log can only be read as root on this PC").</li>
 <li><code>Hidden</code> - how many lines SRS knows to be harmless were
 left out.</li>
+<li><code>Reading the kernel log and the journal (read only)...</code> -
+in the window, for a moment: the logs are read in the background (the
+window keeps answering), then the report is drawn. Copy pressed
+meanwhile copies the complete report when it is in.</li>
 <li>The list: <code>Level</code> (Harmless, Worth a look, Fix soon,
 Serious, or <code>Unknown (error)</code> /
 <code>Unknown (warning)</code> for lines SRS does not know yet),

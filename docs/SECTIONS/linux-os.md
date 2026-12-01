@@ -950,6 +950,7 @@ This group holds the items that SIV64X (System Information Viewer, by Ray Hinchl
 - `Kernel lines` / `Service lines` - where the lines were read from: the kernel log (`/dev/kmsg`), srs-root's saved copy (`dmesg-raw.txt` with levels since 3.1, or `dmesg.txt` without them in an older cache), or the journal's copy; the system journal (`journalctl`).
 - `Note` - what could not be read and why, in plain words (for example "The kernel log can only be read as root on this PC").
 - `Hidden` - how many lines SRS knows to be harmless were left out.
+- `Reading the kernel log and the journal (read only)...` - in the window, for a moment: the logs are read in the background (the window keeps answering), then the report is drawn. Copy pressed meanwhile copies the complete report when it is in.
 - The list: `Level` (Harmless, Worth a look, Fix soon, Serious, or `Unknown (error)` / `Unknown (warning)` for lines SRS does not know yet), `Count` (repeats grouped), `First` and `Last` time, `From` (kernel or the service), `Line`.
 - Under the list, each explained line once with its explanation: *In plain words*, *Does it matter?*, *Detail*, *What you can do*, *Which device is it?*, *Words used*, *Sources*, and a note while the entry has not been checked against its sources.
 

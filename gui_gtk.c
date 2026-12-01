@@ -33,6 +33,7 @@
 #include "gpu_tune_gui.h"
 #include "gpu_tune_quick_gui.h"
 #include "explain_gui.h"
+#include "explain.h"
 #include "burner_search.h"
 #include "gui_ir.h"
 #include "ir.h"
@@ -194,6 +195,8 @@ typedef struct swin {
     guint hot_id;   /* Stress & Burnin: the pending "over 100 °C?" check (2.4) */
     GtkWidget *tool;   /* 3.0: the SRS Burner tab's Try a setting page (gpu_tune_gui.c) */
     int modded;        /* 3.0: the card is "Modified from stock": an orange dot on the tab's label */
+    int copy_wait;     /* 3.1: Copy was pressed while Problems and errors' report was still being read: copy when it ends */
+    GtkWidget *stack;  /* 3.1: the Problems and errors tab's two pages (Problems, Report) */
 } swin;
 
 static GPtrArray *g_wins;
@@ -1781,6 +1784,62 @@ static void render(swin *w)
 }
 
 static gboolean live_tick(gpointer data) { render(data); return G_SOURCE_CONTINUE; }
+
+/* ---- 3.1: Problems and errors' report (its Report tab, a classic panel, Copy): the logs are read in a worker thread,
+   never on the main loop (journalctl may take seconds). The item (sec_os.c) asks srs_problems_async(): while a reading
+   runs it shows "Reading ..."; when the reading ends every window with the item is drawn again from its result, and a
+   Copy pressed meanwhile is done then. The Problems page itself has its own reading (explain_gui.c: its own filters). */
+static struct { ex_report rep; int have, running, fresh; } g_pr;
+typedef struct { const ex_set *set; ex_report rep; } prjob;
+static int pr_is(const swin *w) { return w->kind == W_SECTION && !strcmp(w->id, "problems"); }
+static int pr_waiting(const swin *w) { return pr_is(w) && g_pr.running; }
+static void pr_test_dump(void);
+static gboolean pr_done(gpointer d)
+{
+    prjob *j = d;
+    guint i;
+    if (g_pr.have) ex_report_free(&g_pr.rep);
+    g_pr.rep = j->rep;
+    g_pr.have = 1;
+    g_pr.running = 0;
+    g_free(j);
+    g_pr.fresh = 1;   /* the renders below take this result; any later one (Refresh, a new panel) reads again */
+    for (i = 0; i < g_wins->len; i++) {
+        swin *x = g_ptr_array_index(g_wins, i);
+        if (!pr_is(x) || (x->embedded && !x->rendered && !x->copy_wait)) continue;   /* a Report not looked at yet: drawn when shown */
+        render(x);
+        x->rendered = 1;
+        if (x->commit_id) { g_source_remove(x->commit_id); commit_idle(x); }
+        if (x->copy_wait) { x->copy_wait = 0; copy_all(x); }
+    }
+    g_pr.fresh = 0;
+    if (getenv("SRS_TEST_PROBLEMS_REPORT")) pr_test_dump();
+    return G_SOURCE_REMOVE;
+}
+static gpointer pr_run(gpointer d)
+{
+    prjob *j = d;
+    ex_collect(j->set, EX_P_BOOT, EX_W_BOTH, 0, &j->rep);   /* the item's own choice: this start-up, both, harmless hidden */
+    g_idle_add(pr_done, j);
+    return NULL;
+}
+static const ex_report *pr_async(void)
+{
+    prjob *j;
+    GThread *th;
+    if (g_pr.fresh) return &g_pr.rep;
+    if (g_pr.running) return NULL;
+    j = g_new0(prjob, 1);
+    if (!(j->set = ex_builtin(NULL, 0))) { g_free(j); return NULL; }   /* (s_problems loaded it on this thread already) */
+    g_pr.running = 1;
+    if (!(th = g_thread_try_new("srs-problems", pr_run, j, NULL))) {
+        snprintf(j->rep.note, sizeof j->rep.note, "The logs could not be read: no worker thread could be started.");
+        g_idle_add(pr_done, j);
+        return NULL;
+    }
+    g_thread_unref(th);
+    return NULL;
+}
 
 /* (Re)start a live panel's refresh timer at the chosen rate. */
 static void live_start(swin *w)
@@ -6967,6 +7026,18 @@ static void on_tab_destroy(GtkWidget *p, gpointer d)
     g_ptr_array_remove(g_wins, t);
     g_free(t);
 }
+/* Copy on a tab not drawn yet (Startup shows its manager first, Problems and errors its page): draw it, then copy -
+   3.1: Problems and errors' report is copied when its logs are in (they are read in a worker thread) */
+static void tab_copy(swin *t)
+{
+    if (!t->rendered) {
+        render(t);
+        t->rendered = 1;
+        if (t->commit_id) { g_source_remove(t->commit_id); commit_idle(t); }
+    }
+    if (pr_waiting(t)) t->copy_wait = 1;
+    else copy_all(t);
+}
 static void on_tab_btn(GtkButton *b, gpointer d)
 {
     swin *t = d;
@@ -6974,12 +7045,7 @@ static void on_tab_btn(GtkButton *b, gpointer d)
     if (!strcmp(tg, "!pop")) open_section(t->id);
     else if (!strcmp(tg, "!root")) run_root();
     else if (!strcmp(tg, "!resetview")) tbl_reset(t);
-    else if (!strcmp(tg, "!copy") && !t->rendered) {   /* not drawn yet (Startup shows its manager first) */
-        render(t);
-        t->rendered = 1;
-        if (t->commit_id) { g_source_remove(t->commit_id); commit_idle(t); }
-        copy_all(t);
-    }
+    else if (!strcmp(tg, "!copy") && (!t->rendered || pr_waiting(t))) tab_copy(t);   /* not drawn yet (Startup shows its manager first) */
     else do_target(t, tg);
 }
 static void on_tab_live(GObject *sw, GParamSpec *ps, gpointer d)
@@ -7430,6 +7496,7 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
             gtk_stack_set_homogeneous(GTK_STACK(st), FALSE);
             gtk_stack_add_titled(GTK_STACK(st), explain_page_new(open_item), "problems", "Problems");
             gtk_stack_add_titled(GTK_STACK(st), sw, "report", "Report");
+            t->stack = st;
             gtk_stack_switcher_set_stack(GTK_STACK_SWITCHER(ss), GTK_STACK(st));
             gtk_widget_set_tooltip_text(ss, "Problems (where the tab opens): the PC's warnings and errors with filters, each explained in plain words, "
                                             "and a box to explain any line. Report: the Problems and errors item as text, read-only (what Copy and "
@@ -7462,6 +7529,8 @@ static swin *tab_add_at(int cat, const char *id, int select, int temp, int pos)
 
     t->temp = temp;
     gtk_widget_show_all(page);
+    if (t->stack && getenv("SRS_TEST_PROBLEMS_REPORT") && getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1"))
+        gtk_stack_set_visible_child_name(GTK_STACK(t->stack), "report");   /* tests: Problems and errors opens on its Report */
     i = gtk_notebook_insert_page(nb, page, NULL, pos);
     tab_label_new(t);
     if (t->tool) { render(t); t->rendered = 1; }   /* SRS Burner opens on Try a setting: its report (Copy, the badge line) is drawn at once */
@@ -8183,7 +8252,7 @@ static void on_hmenu(GtkMenuItem *mi, gpointer d)
     const char *t = d;
     swin *tab = home_cur_tab();
     (void)mi;
-    if (!strcmp(t, "copy")) { if (tab) copy_all(tab); }
+    if (!strcmp(t, "copy")) { if (tab && pr_is(tab)) tab_copy(tab); else if (tab) copy_all(tab); }
     else if (!strcmp(t, "quit")) { if (g_main && srs_quit_ok()) gtk_widget_destroy(g_main->win); }
     else if (!strcmp(t, "about")) open_item("about");
     else if (!strcmp(t, "guide")) open_guide(tab);
@@ -8607,6 +8676,28 @@ static gboolean tab_dump(gpointer d)
     exit(0);
     return G_SOURCE_REMOVE;
 }
+/* tests (SRS_TESTING=1, SRS_TEST_PROBLEMS_REPORT=FILE): Problems and errors' Report once its worker's reading is in -
+   the text of every window with the item - then SRS ends */
+static void pr_test_dump(void)
+{
+    const char *t = getenv("SRS_TESTING");
+    FILE *f;
+    guint i;
+    if (!t || strcmp(t, "1") || !(f = fopen(getenv("SRS_TEST_PROBLEMS_REPORT"), "w"))) return;
+    for (i = 0; i < g_wins->len; i++) {
+        swin *x = g_ptr_array_index(g_wins, i);
+        GtkTextIter a, e;
+        char *txt;
+        if (!pr_is(x) || !x->buf || !x->rendered) continue;
+        gtk_text_buffer_get_bounds(x->buf, &a, &e);
+        txt = gtk_text_buffer_get_text(x->buf, &a, &e, FALSE);
+        fprintf(f, "---report %s\n%s\n", x->embedded ? "tab" : "panel", txt);
+        g_free(txt);
+    }
+    fprintf(f, "---end\n");
+    fclose(f);
+    exit(0);
+}
 static gboolean align_dump(gpointer d)
 {
     FILE *f = fopen(getenv("SRS_TEST_ALIGN_DUMP"), "w");
@@ -8726,6 +8817,7 @@ int main(int argc, char **argv)
         return 0;
     }
     gethostname(g_host, sizeof g_host);
+    srs_problems_async = pr_async;   /* 3.1: Problems and errors' report reads its logs in a worker thread */
     /* GTK_THEME (e.g. adw-gtk3-dark) would override the in-app theme choice: remember it for
        "Follow desktop", then let the Theme option drive Adwaita light / dark for this process */
     if (getenv("GTK_THEME")) snprintf(g_env_theme, sizeof g_env_theme, "%s", getenv("GTK_THEME"));

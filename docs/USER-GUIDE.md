@@ -1750,6 +1750,9 @@ port 2 now. Sources: the kernel's USB hub code and its USB error-code documentat
 - Service lines, and kernel lines of earlier periods: `journalctl -o json --priority=warning` (warnings and worse, at
   most 20,000 entries), run with a fixed argument list. On a system without systemd's journal, kernel lines only.
 - Information lines (not warnings) are left out unless SRS knows them as a real problem.
+- The window reads the logs in the background, so it never stops answering while `journalctl` works: the page says
+  *Reading the logs...*, and its **Report** tab (also an *Open in window* panel) says *Reading the kernel log and the
+  journal (read only)...* until the lines are in. **Copy** pressed meanwhile copies the report once it is complete.
 
 **The explanations.** A list that ships with SRS (`data/explain/` in the source, one file per area), each entry with
 sample lines that the tests check, and with its sources. SRS 3.1 knows 210 kinds of lines: USB, drives (NVMe, SATA,

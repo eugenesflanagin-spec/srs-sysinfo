@@ -147,6 +147,41 @@ if command -v strace >/dev/null; then
     grep -qF -- "$K" "$TMP/strace-pc" && grep -qF -- "$J" "$TMP/strace-pc" && ok "  ... positive control: opened on Problems and errors, they are read" || bad "  ... positive control: not read on the page itself"
 else ok "skip strace (not installed)"; fi
 
+echo "== the Report reads the logs in a worker thread, never on the window's main thread (strace: who opened, who started journalctl)"
+# strace -f prefixes every line with the thread id; the main thread's id is the process id (the first line, execve). The
+# made-up kmsg file must be opened, and the journalctl stand-in started, by another thread. Report tab (new window) and
+# classic panel; SRS_TEST_PROBLEMS_REPORT writes the item's text once the worker's reading is in, then SRS ends.
+FJ=$TMP/fake-journalctl
+printf '#!/bin/sh\ncat "%s"\n' "$J" >"$FJ"; chmod +x "$FJ"
+# offmain TAG: the trace $TMP/strace-TAG and the dump $TMP/report-TAG
+offmain() {
+    local t=$TMP/strace-$1 main ktids child forker
+    [ -s "$t" ] || { bad "$1: strace wrote nothing (the check would prove nothing)"; return; }
+    main=$(awk 'NR == 1 { print $1; exit }' "$t")
+    ktids=$(grep -F "\"$K\"" "$t" | grep -E 'open(at2?)?\(' | grep -v ENOENT | awk '{ print $1 }' | sort -u | paste -sd' ')
+    child=$(grep -F "execve(\"$FJ\"" "$t" | awk '{ print $1; exit }')
+    forker=
+    [ -n "$child" ] && forker=$(grep -E '(clone3?|v?fork)\(|resumed>' "$t" | grep -E "= $child( |\$)" | awk '{ print $1; exit }')
+    if [ -n "$ktids" ] && ! printf ' %s' "$ktids" | grep -qw -- "$main"; then ok "$1: the made-up kmsg was opened by thread(s) $ktids, not the main thread $main"
+    else bad "$1: kmsg opened by '$ktids' (main thread $main)"; fi
+    if [ -n "$forker" ] && [ "$forker" != "$main" ]; then ok "$1: journalctl (the stand-in) was started by thread $forker, not the main thread"
+    else bad "$1: journalctl started by '$forker' (child '$child', main thread $main)"; fi
+    [ -s "$TMP/report-$1" ] && grep -qx -- "---report $2" "$TMP/report-$1" || { bad "$1: no dump of the item's $2 (the reading never ended, or the item was not drawn)"; return; }
+    sect "$TMP/report-$1" "report $2" | grep -q 'nvme nvme0: I/O tag 87' && sect "$TMP/report-$1" "report $2" | grep -q 'example-backup.service' \
+        && ok "$1: the report holds the made-up kernel and service lines (positive control: the worker's reading is shown)" || bad "$1: report text: $(head -c 300 "$TMP/report-$1")"
+    sect "$TMP/report-$1" "report $2" | grep -q 'Reading the kernel log' && bad "$1: the placeholder is still shown" || ok "$1: the placeholder was replaced by the report"
+}
+if command -v strace >/dev/null; then
+    env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_EXPLAIN_KMSG="$K" SRS_TEST_EXPLAIN_JOURNALCTL="$FJ" SRS_TEST_PROBLEMS_REPORT="$TMP/report-tab" \
+        timeout 120 nice -n 19 strace -f -qq -o "$TMP/strace-tab" -e trace=%file,%process "$GUI" --gui-new --gui-open=problems >"$TMP/gui-rtab.out" 2>&1
+    srs_glib_check "$TMP/gui-rtab.out" "report tab" || fail=1
+    offmain tab tab
+    env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_EXPLAIN_KMSG="$K" SRS_TEST_EXPLAIN_JOURNALCTL="$FJ" SRS_TEST_PROBLEMS_REPORT="$TMP/report-panel" \
+        timeout 120 nice -n 19 strace -f -qq -o "$TMP/strace-panel" -e trace=%file,%process "$GUI" --gui-classic --gui-open=problems >"$TMP/gui-rpanel.out" 2>&1
+    srs_glib_check "$TMP/gui-rpanel.out" "classic panel" || fail=1
+    offmain panel panel
+else ok "skip strace (not installed)"; fi
+
 echo "== screenshots (made-up data), OCR"
 for f in problems-page problems-explain-line; do [ -s "$SHOTS/$f.png" ] && ok "$f.png drawn" || bad "$f.png missing"; done
 if command -v tesseract >/dev/null; then
