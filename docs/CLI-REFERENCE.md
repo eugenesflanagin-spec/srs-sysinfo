@@ -1057,7 +1057,11 @@ check passed, not a Quick tune test, that did not crash the card since, and whos
 other values the card keeps now), else factory settings (`gpu_reset_defaults`; a VRAM search, whose session only
 raises the memory clock, puts the crashed offset alone at 0 instead) - also when the service refuses the
 chosen values; only when it refuses the factory reset too does the session's `restore start` put the start values
-back, and the text says so loudly. The other start values stay as they were. That is sent in the search's own session (after the service's quiet wait
+back, and the text says so loudly. An offset of 0 (factory) is never judged a crashed start value: there is
+nothing safer, so it is put back as it is and the CAUTION below is not shown for it. When every value chosen instead
+is the start value itself (an overclock search from +450 MHz that ends at the cap suggests and checks +450 MHz, while
+an older run crashed the card at +50 MHz), nothing is replaced: the plain `restore start`, no `safe_return`, nothing
+extra said. The other start values stay as they were. That is sent in the search's own session (after the service's quiet wait
 following a reset), the session ends keeping it, and the text, the `session_end` event (`"safe_return":true`), the
 `search_end` event (`safe_return`, `safe_text`) and the run record's summary (first) say what and why: *The start values were NOT put back: -150 mV crashed the card at 12:17 (GPU
 reset in the kernel log; run undervolt-plan-...). So SRS put back -140 mV, the value this search just checked, and

@@ -4240,6 +4240,10 @@ Instead, in this order:
 An offset of 0 is factory: when the card crashed at 0 mV or 0 MHz there is nothing safer to put there, so it is put
 back as it is (and no search asks you to set a safer value first).
 
+And when the value chosen in 1 or 2 is the start value itself (for example an overclock search that began at
++450 MHz, stopped at the cap and checked +450 MHz, while an older run crashed the card at +50 MHz), nothing is
+replaced: the search simply puts its start values back, as before, and says nothing extra.
+
 The other start values stay as they were. Only if SRS's GPU service takes neither does the search's tuning session
 put the start values back after all, as before 3.1.0 - and the search says so in capitals: set a safe value yourself
 NOW. The window's result line never says "back on the values it had" then: it shows what was put back and why. The search says it plainly, in its window, on the command line and in its
