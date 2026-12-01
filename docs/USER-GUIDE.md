@@ -1762,7 +1762,7 @@ port 2 now. Sources: the kernel's USB hub code and its USB error-code documentat
   journal (read only)...* until the lines are in. **Copy** pressed meanwhile copies the report once it is complete.
 
 **The explanations.** A list that ships with SRS (`data/explain/` in the source, one file per area), each entry with
-sample lines that the tests check, and with its sources. SRS 3.1 knows 210 kinds of lines: USB, drives (NVMe, SATA,
+sample lines that the tests check, and with its sources. SRS 3.1 knows 211 kinds of lines: USB, drives (NVMe, SATA,
 SCSI, the block layer, RAID), file systems (Btrfs, ext4, XFS, FAT / exFAT, NTFS3), graphics (amdgpu, i915, nouveau,
 NVIDIA), firmware and PCIe (ACPI, AER, the IOMMU), processor and memory (machine checks, temperature, lockups,
 crashes, out of memory), devices (firmware files, kernel modules, Bluetooth, Wi-Fi, Ethernet, audio) and services

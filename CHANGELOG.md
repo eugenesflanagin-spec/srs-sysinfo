@@ -42,7 +42,7 @@ Development version 3.0.99 until the release.
     saved report): SRS's redaction plus IP addresses and the user's name; `--no-redact` keeps them. On screen the lines
     are shown as they are.
   - The explanations are a list in `data/explain/` (compiled in), each entry with a regular expression, sample lines
-    the tests check, a level and its sources. **210 entries** in nine area files: USB (enumeration errors, over-current,
+    the tests check, a level and its sources. **211 entries** in nine area files: USB (enumeration errors, over-current,
     xHCI host controller errors, resets, HID and UAS), drives (NVMe timeouts, resets and media errors, SATA / libata
     errors and link resets, SCSI sense data, block-layer I/O errors, md RAID), file systems (Btrfs, ext4 / jbd2, XFS,
     FAT / exFAT, NTFS3), graphics (amdgpu ring timeouts, GPU resets, page faults, PSP / SMU; DRM commit timeouts;
@@ -73,6 +73,11 @@ Development version 3.0.99 until the release.
     user can write to the journal): the config-file permission advice is "chmod a-x" in words, never `chmod 644`, and
     says to keep key files (a WireGuard .netdev) private; "systemctl edit", "reset-failed" and "modprobe" name the
     unit or module in words.
+  - New entry `systemd-config-world-writable` (Fix soon): systemd's "Configuration file ... is marked
+    world-writable" line (systemd v255-v258, any systemd program, not only PID 1), which showed as Unknown. Any user
+    may change such a file and systemd uses it - for a system unit, a program run as root. The advice is the same safe
+    kind: look at the file first (read only), then `sudo chmod o-w` followed by the file's path, in words; no command
+    holds the path from the log line.
   - **MSRs: a second table, "Values in decimal (and units)"** (the owner's request): under the hex table, the same
   registers and CPUs as plain numbers with thousands separators; MPERF / APERF as counts plus their ratio (and the average
   clock in MHz where SRS reads the nominal clock); the energy counters also in joules from `RAPL_PWR_UNIT`'s energy unit,
