@@ -395,8 +395,8 @@ a real driver, a real patched kernel and real board sensors show is still to be 
 
 Like SIV's Icon Tray, SRS shows a tray icon (needs `libayatana-appindicator`; KDE Plasma, XFCE,
 GNOME with the AppIndicator extension) with a live CPU / GPU temperature and load tooltip and a
-menu (Show / Hide to Tray, Sensors, Processors, Stress & Burnin, Benchmark, Find, the SRS
-Menu, Exit; middle-click toggles). The first time the close button only hides SRS to the tray, a
+menu (Show / Hide to Tray, Sensors, Processors, Stress & Burnin, Benchmark, Find, Explain an Error
+(3.1), the SRS Menu, Exit; middle-click toggles). The first time the close button only hides SRS to the tray, a
 notice says how to quit. **Menu -> Options** sets: tray icon, Close button hides to
 tray, Minimize hides to tray (X11/XWayland), Start hidden in tray, and Start with the desktop
 (autostart into the tray). `srs-gui --gui-tray` (or `--tray`, 2.5) starts hidden. The tray menu and the
@@ -587,6 +587,7 @@ you see.
     srs-gui update-lists [--list] [--yes]   newest pci.ids / usb.ids / pnp.ids into ~/.local/share/srs/lists
     srs-gui explain [--prev-boot|--since 24h|7d] [--all] [--json]   (3.1) the PC's warnings and errors, explained in plain words
     srs-gui explain --line "<a log line>"   explain one line from any PC (read only; identifiers removed unless --no-redact)
+    srs-gui --gui-open=explain             (3.1) the window's Problems and errors, cursor in Explain a line (also Menu -> Explain an Error...)
     srs-gui gpu-top [--list|--dump|--gpu-metrics|--smi|--tui|--process|...] [-J] [--device N [--wake]] [--pc]   The Big Top's GPU view (also big-top; GRBM only with --pc, sleeping GPUs only with --wake)
     srs-gui --tray                         start with only the tray icons (SRS's own and / or the live meters)
     srs-gui work [--threads N] [--seconds S] [--only GROUPS] [--libs zlib,zstd,lz4,xz] [--single] [--yes]

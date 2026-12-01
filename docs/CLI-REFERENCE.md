@@ -2581,6 +2581,7 @@ or one of these tool names:
 | `gputop` | The Big Top window (2.5), on its Performance tab |
 | `traysettings` | The Task Manager Settings (update speeds, start page, CPU units, tray meters, summon shortcut) (2.5) |
 | `find` | Find |
+| `explain` | (3.1) Operating system > **Problems and errors** on its Problems page, the cursor in its **Explain a line** box (the main window, also from the classic view) - like Menu -> **Explain an Error...** |
 | `menu` | Pops up the Menu |
 | `power-cost` | Shows the Power & Cost page (the item `power` is the expert Power status tab on Sensors) |
 
@@ -2590,7 +2591,7 @@ The environment variable `SRS_OPEN=sensors,burnin` does the same.
 The menu entries use: `--gui-open=stressburn` (SRS Stress & Burnin),
 `--gui-open=bench,ipi,latency` (SRS Benchmark), and the jump-list actions `sensors`, `processors`,
 `burnin`, `stress`, `bench`, `cachemem`, `storagebench`, `oslatency`, `compute`, `work`,
-`netbench`, `gpubench`, `gpuburn`, `gpucompare`, `pi`, `idlookup`, `find`, and **Classic View** (`--gui-classic`).
+`netbench`, `gpubench`, `gpuburn`, `gpucompare`, `pi`, `idlookup`, `find`, `explain` (3.1), and **Classic View** (`--gui-classic`).
 
 ---
 
