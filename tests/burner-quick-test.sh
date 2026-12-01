@@ -791,6 +791,35 @@ dstop; rm -f "$STATE/session"
 od -40 100
 dstart
 
+echo "== 3.1.0: a start value that crashed the card - the result sentence says what was put back instead (once)"
+# (the first safe-return code, e0c8068: a dangling else after the new safe-text lines overwrote every result that had no
+# safe text with "... found no suggestion", and a Test's sentence would have carried the safe text twice)
+# a. Find best voltage from -40 mV: a GPU reset at the very first step (-40 mV, the card's own start value): nothing
+#    checked with these other values that is shallower -> factory settings, said once after the sentence
+: >"$LOG"; : >"$TMP/step.log"; printf -- '-40 exit 14\n' >| "$TMP/plan"
+od -40 100
+printf '%s\n' "tick saved" "set step 1" "click find-vo" wait-dialog "dialog-press ok" wait-run wait-end dump quit >"$TMP/script-safe1"
+gui safe1
+blk "$TMP/gui-safe1.log" dump 1 >"$TMP/sf1"
+has "$TMP/sf1" "result: Find a safe undervolt found no suggestion: " "a. a reset at the start value: the search's own sentence first"
+has "$TMP/sf1" "The start values were NOT put back: -40 mV crashed the card in this run" "  ... then what crashed the card"
+[ "$(grep '^result: ' "$TMP/sf1" | grep -o 'The start values were NOT put back' | wc -l)" = 1 ] && ok "  ... said once" || bad "  ... said $(grep '^result: ' "$TMP/sf1" | grep -o 'The start values were NOT put back' | wc -l) times"
+hasnt "$TMP/sf1" "The card is back on the values it had before" "  ... never \"back on the values it had before\""
+[ "$(vo)" != "-40mV" ] && ok "  ... and the card is not left on -40 mV (now $(vo))" || bad "  ... the card is on $(vo)"
+# b. Test... of -50 mV on a card that sits on -50 mV: a GPU reset - the Test's sentence carries the safe text, once
+: >"$LOG"; : >"$TMP/step.log"; printf -- '-50 exit 14\n' >| "$TMP/plan"
+od -50 100
+printf '%s\n' "tick saved" "set stress 5" "set vo -50" "click test-vo" wait-dialog "dialog-press ok" wait-run wait-end dump quit >"$TMP/script-safe2"
+gui safe2
+blk "$TMP/gui-safe2.log" dump 1 >"$TMP/sf2"
+has "$TMP/sf2" "result: Test of -50 mV: FAILED. The start values were NOT put back: -50 mV crashed the card in this run" "b. Test... of the card's own -50 mV with a reset: FAILED, and what was not put back"
+[ "$(grep '^result: ' "$TMP/sf2" | grep -o 'The start values were NOT put back' | wc -l)" = 1 ] && ok "  ... said once (not twice)" || bad "  ... said $(grep '^result: ' "$TMP/sf2" | grep -o 'The start values were NOT put back' | wc -l) times"
+[ "$(vo)" != "-50mV" ] && ok "  ... and the card is not left on -50 mV (now $(vo))" || bad "  ... the card is on $(vo)"
+: >| "$TMP/plan"
+dstop; rm -f "$STATE/session"
+od -40 100
+dstart
+
 kill "$XPID" 2>/dev/null; wait "$XPID" 2>/dev/null; XPID=
 [ -s "$SHOTS/burner-quick.png" ] && ok "the screenshot burner-quick.png was drawn" || bad "screenshot burner-quick.png missing"
 if command -v tesseract >/dev/null && [ -s "$SHOTS/burner-quick.png" ]; then

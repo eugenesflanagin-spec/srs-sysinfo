@@ -161,6 +161,12 @@ SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affi
     this fix put a VRAM search's higher suggestion back instead and wrote the voltage and core clock lines - caught by
     tests/burner-vram-test.sh, which now checks the words and that nothing but the memory clock is written).
   - Try a setting stays free to set any value within SRS's limits by hand; only the automatic put-back changes.
+  - Quick tune's result line says what was put back instead once, after its own sentence. (The first version of this
+    fix broke the line: a dangling `else` after the new lines in gpu_tune_quick_gui.c run_end overwrote every result
+    without such a text with "... found no suggestion: ...", so "Find a safe undervolt suggests -50 mV" and "Test of
+    -50 mV: passed" were never shown - caught by tests/burner-quick-test.sh; a search's summary also begins with the
+    text, so it would have been said twice. tests/burner-quick-test.sh now checks both: a search and a Test... whose
+    start value crashed the card, the words said once.)
   - Tests: tests/burner-safe-return-test.sh replays the owner's sequence on a made-up card (an earlier checked −100 mV;
     a stress test at −150 mV with a GPU reset: −100 mV put back, not −150 mV; a search from −150 mV with a reset at
     −170 mV and −140 mV checked: −140 mV put back, the warning before the first step; nothing checked known: factory

@@ -570,6 +570,15 @@ static void run_end(qgui *Q, const bs_event *e)
 {
     const bs_axis *A = &bs_axes[Q->ax];
     char t[1400], a[32];
+    /* the runner's summary (e->text) begins with the safe text when a start value had crashed the card (3.1.0, so no
+       reader cuts it): left out here, as the sentence below says it once, at its end */
+    const char *tx = e->text[0] ? e->text : e->ending;
+    size_t sl = strlen(e->safe_text);
+    if (sl && !strncmp(tx, e->safe_text, sl)) {
+        tx += sl;
+        while (*tx == ' ') tx++;
+        if (!*tx) tx = e->ending;
+    }
     Q->ended = 1;
     Q->have_sugg = e->have_suggestion;
     Q->sugg = e->suggestion;
@@ -580,7 +589,7 @@ static void run_end(qgui *Q, const bs_event *e)
     Q->res_value = Q->kind == 1 && Q->ax != BS_AX_VRAM ? Q->value : e->suggestion;
     snprintf(Q->res_run, sizeof Q->res_run, "%s", Q->run);
     if (Q->kind == 1 && Q->ax == BS_AX_VRAM)   /* (several memory clocks: the search's own words) */
-        snprintf(t, sizeof t, "Memory clock test up to %s: %s%s", fv(a, sizeof a, Q->value, A->unit, A->sign), e->text[0] ? e->text : e->ending,
+        snprintf(t, sizeof t, "Memory clock test up to %s: %s%s", fv(a, sizeof a, Q->value, A->unit, A->sign), tx,
                  e->returned && !e->safe_text[0] ? " The card is back on the values it had before." : "");
     else if (Q->kind == 1 || Q->kind == 2)
         snprintf(t, sizeof t, "%s %s: %s.%s%s", Q->kind == 2 ? "The plan's stress test at" : "Test of", fv(a, sizeof a, Q->value, A->unit, A->sign),
@@ -591,11 +600,13 @@ static void run_end(qgui *Q, const bs_event *e)
         snprintf(t, sizeof t, "%s suggests %s (%s).%s", A->title, fv(a, sizeof a, e->suggestion, A->unit, A->sign),
                  e->checked ? "it passed the final check" : "NOT checked: no final check passed",
                  e->safe_text[0] ? "" : e->returned ? " The card is back on the values it had before." : "");
-    if (e->safe_text[0]) {   /* 3.1.0: a start value had crashed the card - what was put back instead, said in full */
+    else snprintf(t, sizeof t, "%s found no suggestion: %s", A->title, tx);
+    /* 3.1.0: a start value had crashed the card - what was put back instead, said in full (after the sentence above; a
+       Test's / stress test's sentence already carries it) */
+    if (e->safe_text[0] && !(Q->kind == 1 && Q->ax != BS_AX_VRAM) && Q->kind != 2) {
         size_t l = strlen(t);
         snprintf(t + l, sizeof t - l, " %s", e->safe_text);
     }
-    else snprintf(t, sizeof t, "%s found no suggestion: %s", A->title, e->text[0] ? e->text : e->ending);
     gtk_label_set_text(GTK_LABEL(Q->res), t);
     cls(Q->res, "burner-orange", Q->fails > 0 || (!e->have_suggestion && Q->kind == 0) || !e->returned || e->safe_text[0]);
     say(Q, "%s", t);
