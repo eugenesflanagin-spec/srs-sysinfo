@@ -396,9 +396,17 @@ static int row_plan(qgui *Q, qrow *r, int test, int *start, int *to, char *why, 
     default:
         origin = g->cap_w == GTN_NONE || g->cap_default_w == GTN_NONE ? GTN_NONE : g->cap_w < g->cap_default_w ? g->cap_w : g->cap_default_w;
         if (origin == GTN_NONE) { snprintf(why, n, "The card does not report its power limit and its factory limit."); return -1; }
-        if (v > origin) {
-            snprintf(why, n, "Tests and searches of the power limit run only at or below %d W (the lower of the limit now and factory): SRS never tests "
-                     "more power. Type %d W or less.", origin, origin);
+        /* 3.1.0 (the owner's hands-on test): a card whose limit now is ABOVE factory (374 W of 304 W) may be tested and searched
+           from above factory too - never above the limit it has now; the search page's Start dialog asks for the number typed */
+        if (v > origin && !(g->cap_w > g->cap_default_w && v <= g->cap_w && (g->cap_max_w == GTN_NONE || v <= g->cap_max_w))) {
+            if (g->cap_w > g->cap_default_w)
+                snprintf(why, n, "Tests and searches of the power limit run only at or below the limit the card has now, %d W: they never raise "
+                         "it. Type %d W or less (above the factory %d W the Start dialog asks you to type the number). To run the card "
+                         "higher, use Apply... (it asks you to type the number too).", g->cap_w, g->cap_w, g->cap_default_w);
+            else
+                snprintf(why, n, "Tests and searches of the power limit run only at or below %d W (the lower of the limit now and factory): they "
+                         "never raise the power limit. Type %d W or less. To run the card higher, use Apply... (above the factory %d W it asks "
+                         "you to type the number).", origin, origin, g->cap_default_w);
             return -1;
         }
         if (test) { *start = *to = v; return 0; }

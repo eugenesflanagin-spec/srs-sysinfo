@@ -2549,8 +2549,8 @@ static int cmd_burner_search(int argc, char **argv)
         "                                     [--without-service-watch] [--plan] [--yes] [--events]\n"
         "       sysreport-search burner search overclock [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--drop PCT]\n"
         "                                     [--margin MHZ] [--seconds N] [the final-check and other options above]\n"
-        "       sysreport-search burner search efficiency [--pci ADDR] [--start W] [--step W] [--to W] [--keep PCT]\n"
-        "                                     [--seconds N] [the final-check and other options above]\n"
+        "       sysreport-search burner search efficiency [--pci ADDR] [--start W [--confirm start=W]] [--step W] [--to W]\n"
+        "                                     [--keep PCT] [--seconds N] [the final-check and other options above]\n"
         "       sysreport-search burner search vram [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--seconds N]\n"
         "                                     [the final-check and other options above; --backend vulkan only]\n"
         "       sysreport-search burner search continue --confirm to=MHZ | --no\n"
@@ -2578,6 +2578,12 @@ static int cmd_burner_search(int argc, char **argv)
         "power limit (--to; --step 5 to 200 W, default a fifth of the way). Every row runs; SRS measures the speed and\n"
         "the power draw and suggests the row that did the most work per watt while keeping 90 % of the first row's\n"
         "speed (--keep 50 to 100). SRS never suggests more power. A failure in a row ends the search with no suggestion.\n"
+        "3.1.0: when the card's limit NOW is above its factory limit (another program, LACT for example, raised it), the\n"
+        "table may start above factory - at most at the limit the card has now, never above the card's own maximum -\n"
+        "with --start W and the same number typed again: --confirm start=W. Above factory the card draws more power\n"
+        "and runs hotter: this can overheat or damage the graphics card, its power cables and connectors, and the power\n"
+        "supply; warranty may not cover it; it is your decision and your responsibility. The search still only goes\n"
+        "down from its start, the first row is the reference for the speed, and only a row below factory is suggested.\n"
         "\n"
         "Find best VRAM speed: the same search upward on the highest memory clock, in 25 MHz steps (--step 5 to 100;\n"
         "on a card above 2500 MHz the default is 1 % of the start rounded up to 5 MHz, and a step below 1 % is refused)\n"
@@ -2771,12 +2777,20 @@ static int cmd_burner_search(int argc, char **argv)
             if (strcmp(v, "vulkan") && strcmp(v, "hip") && strcmp(v, "cuda") && strcmp(v, "opencl")) { fprintf(stderr, "burner search: --backend vulkan, hip, cuda or opencl\n"); return 2; }
             snprintf(o.backend, sizeof o.backend, "%s", v);
         }
+        else if (!strcmp(a, "--confirm") && axis == BS_AX_POWER) {
+            /* 3.1.0: the start above the factory power limit, typed again (only start=W: the search only lowers) */
+            if (strncmp(v, "start=", 6) || confirm[0]) {
+                fprintf(stderr, "burner search efficiency: --confirm start=W (once), the --start value typed again - for a start above the factory\n"
+                                "power limit (the search only lowers the power limit; nothing else is typed)\n");
+                return 2;
+            }
+            snprintf(confirm, sizeof confirm, "%s", v + 6);
+        }
         else if (!strcmp(a, "--confirm") && axis != BS_AX_VOLTAGE) {
             /* 3.0 phase 8: nothing given before the search answers the overclock's pause at the suggested cap */
             fprintf(stderr, axis == BS_AX_CLOCK ? "burner search overclock: --confirm is not taken here. The search pauses at the suggested cap (+500 MHz) and asks\n"
                             "then; answer it on its terminal, or with: sysreport-search burner search continue --confirm to=MHZ\n" :
-                            axis == BS_AX_VRAM ? "burner search vram: --confirm is not taken (the memory clock stays within the driver's range and asks for no typed number)\n" :
-                            "burner search efficiency: --confirm is not taken (this search only lowers the power limit and asks for no typed number)\n");
+                            "burner search vram: --confirm is not taken (the memory clock stays within the driver's range and asks for no typed number)\n");
             return 2;
         }
         else if (!strcmp(a, "--confirm")) { if (strncmp(v, "to=", 3) || confirm[0]) { fprintf(stderr, "burner search: --confirm to=MV (once), the last value typed again\n"); return 2; } snprintf(confirm, sizeof confirm, "%s", v + 3); }
@@ -2789,7 +2803,16 @@ static int cmd_burner_search(int argc, char **argv)
         else if (!strcmp(a, "--events")) o.events = 1;
         else { fprintf(stderr, "burner search: unknown option '%s'\n%s\n", a, usage); return 2; }
     }
-    if (confirm[0]) {   /* the typed number: only the last value itself confirms it */
+    if (confirm[0] && axis == BS_AX_POWER) {   /* 3.1.0: the typed start: only the --start value itself confirms it */
+        char want[24];
+        snprintf(want, sizeof want, "%d", o.c.start);
+        if (o.c.start == BS_NONE || strcmp(confirm, want)) {
+            fprintf(stderr, "burner search efficiency: --confirm start=%s does not match --start %s; nothing was changed\n", confirm,
+                    o.c.start == BS_NONE ? "(none: give the start explicitly)" : want);
+            return 2;
+        }
+        o.c.above_ok = 1;
+    } else if (confirm[0]) {   /* the typed number: only the last value itself confirms it */
         char want[24];
         snprintf(want, sizeof want, "%d", o.c.stop);
         if (o.c.stop == BS_NONE || (strcmp(confirm, want) && !(confirm[0] == '+' && !strcmp(confirm + 1, want)))) {

@@ -84,6 +84,11 @@ typedef struct {
        "Test anyway while LACT runs" (lact_offer) and Start needs it ticked; the search then gets --override-lact */
     int blocked, lact_offer;
     GtkWidget *lact_box, *lact_note, *lact_tick;
+    /* 3.1.0 (the owner's hands-on test), the efficiency page: a card whose power limit now is ABOVE its factory limit may
+       start its table at that present limit - the tick (above_offer: shown only then) moves the First power limit there
+       and lets the box go up to it; Start then asks for the start value typed, and the search gets --confirm start=W */
+    int above_offer;
+    GtkWidget *above_box, *above_note, *above_tick;
     GtkTreeIter cur;
     int have_cur;
     /* the plot */
@@ -139,6 +144,50 @@ static void cfg_from_page(sgui *S, bs_cfg *c)
     c->start = spin(S->o_start);
     c->stop = spin(S->o_to);
     if (S->o_step) c->step = spin(S->o_step);   /* the VRAM page's step (its lowest = the smallest that can show a rise) */
+    if (S->ax == BS_AX_POWER) {   /* 3.1.0: the tick's start above factory (Start asks for the typed number before it counts:
+                                     on_start); a Quick tune Test is one row */
+        c->above_ok = S->above_offer && S->above_tick && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->above_tick));
+        c->one_row = !strcmp(S->run_tag, "test");
+    }
+}
+/* 3.1.0: the efficiency page's First / Last power limit boxes - from the card's lowest limit to the lower of its limit now and
+   its factory limit, or, with the tick (a card above factory only), up to its limit now. moved: the tick was just clicked
+   (the First power limit goes to the new top) */
+static void on_above(GtkToggleButton *t, gpointer d);
+static void power_boxes(sgui *S, const gtune_gpu *g, int moved)
+{
+    int top, hi, on;
+    char t[700];
+    if (!g || g->cap_w == GTN_NONE || g->cap_min_w == GTN_NONE || g->cap_default_w == GTN_NONE) return;
+    top = g->cap_w < g->cap_default_w ? g->cap_w : g->cap_default_w;   /* never above the limit now, never above factory */
+    if (top < g->cap_min_w) top = g->cap_min_w;
+    S->above_offer = g->cap_w > g->cap_default_w && g->cap_max_w != GTN_NONE && g->cap_w <= g->cap_max_w;
+    if (!S->above_offer && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->above_tick))) {   /* (the card went back to factory) */
+        g_signal_handlers_block_by_func(S->above_tick, G_CALLBACK(on_above), S);
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S->above_tick), FALSE);
+        g_signal_handlers_unblock_by_func(S->above_tick, G_CALLBACK(on_above), S);
+    }
+    on = S->above_offer && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->above_tick));
+    hi = on ? g->cap_w : top;
+    gtk_spin_button_set_range(GTK_SPIN_BUTTON(S->o_to), g->cap_min_w, hi);
+    gtk_spin_button_set_range(GTK_SPIN_BUTTON(S->o_start), g->cap_min_w, hi);   /* (a value above it is pulled down to it) */
+    if (!S->ranged) {
+        S->ranged = 1;
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(S->o_start), hi);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(S->o_to), g->cap_min_w);
+    } else if (moved) gtk_spin_button_set_value(GTK_SPIN_BUTTON(S->o_start), hi);
+    if (S->above_offer) {
+        char lb[200];
+        snprintf(lb, sizeof lb, "Start at your present limit, %d W (above the factory %d W) - Start asks you to type %d", g->cap_w, g->cap_default_w, g->cap_w);
+        gtk_button_set_label(GTK_BUTTON(S->above_tick), lb);
+        snprintf(t, sizeof t, "The card's power limit now (%d W) is above its factory limit (%d W): another program (LACT, for example) raised it. By "
+                 "default this search starts at the factory %d W. With the tick it starts at %d W instead (or at any First power limit between, "
+                 "in Options) and goes down from there; the rows above %d W run the card above factory, so Start asks you to type the first "
+                 "power limit to confirm it. SRS still suggests only a power limit below factory.", g->cap_w, g->cap_default_w, g->cap_default_w,
+                 g->cap_w, g->cap_default_w);
+        gtk_label_set_text(GTK_LABEL(S->above_note), t);
+    }
+    gtk_widget_set_visible(S->above_box, S->above_offer && !S->following);
 }
 /* the VRAM page's step: never below the smallest step that can show a rise at the first memory clock (bs_vram_def_step:
    25 MHz, or 1 % of it rounded up to 5 MHz above 2500 MHz); the value follows the lowest up, never down */
@@ -232,6 +281,15 @@ static void nums_update(sgui *S)
                      "a step stops at the temperature limit, %s. The card ends on the values it has now (%s).",
                      sv(S->ax, v1, sizeof v1, vals[0]), sv(S->ax, v2, sizeof v2, vals[n - 1]), c.step, n, c.seconds, c.drop_pct, 2 * c.drop_pct, pz, c.margin,
                      fin, mins, mins == 1 ? "" : "s", tl, sv(S->ax, v4, sizeof v4, g->sclk_off_mhz));
+        } else if (c.start > b.origin) {   /* 3.1.0: the tick's start above factory (typed at Start) */
+            snprintf(t, sizeof t, "Power limits: %s down to %s in %d W steps (%d rows), %d s of GPU Burnin each; every row runs. It starts ABOVE "
+                     "the factory limit (%d W), at most at the limit the card has now (%d W): the rows above %d W run the card above factory, and "
+                     "Start asks you to type %d to confirm it. It only goes down from there.\nSuggestion: the row below the factory limit that "
+                     "does the most work per watt while keeping %d %% of the first row's speed (%d W). SRS never suggests more power than "
+                     "factory.\nFinal check: %s.\nAt most about %d minute%s of full GPU load; a row stops at the temperature limit, %s. The card "
+                     "ends on the values it has now (%s).",
+                     sv(S->ax, v1, sizeof v1, vals[0]), sv(S->ax, v2, sizeof v2, vals[n - 1]), c.step, n, c.seconds, g->cap_default_w, g->cap_w,
+                     g->cap_default_w, c.start, c.share_pct, c.start, fin, mins, mins == 1 ? "" : "s", tl, sv(S->ax, v4, sizeof v4, g->cap_w));
         } else {
             char ab[500] = "";
             if (g->cap_w > g->cap_default_w)   /* (as the runner says it: 3.0 phase 8 triple check) */
@@ -272,6 +330,14 @@ static void nums_update(sgui *S)
                                          (!S->lact_offer || gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->lact_tick))));
 }
 static void on_opt(GtkWidget *w, gpointer d) { (void)w; nums_update(d); }
+static void on_above(GtkToggleButton *t, gpointer d)
+{
+    sgui *S = d;
+    (void)t;
+    if (S->following) return;
+    power_boxes(S, S->idx >= 0 ? &S->st->gpu[S->idx] : NULL, 1);
+    nums_update(S);
+}
 
 /* ------------------------------------------------------------------ history */
 static void hist_fill(sgui *S)
@@ -385,6 +451,7 @@ static void refresh(sgui *S)
         }
         gtk_widget_set_visible(S->lact_box, S->lact_offer);
     }
+    if (S->above_box && !(g && S->ax == BS_AX_POWER && !S->following)) gtk_widget_set_visible(S->above_box, FALSE);
     if (g && S->ax == BS_AX_CLOCK && g->r_sclk[1] != GTN_NONE && !S->following) {   /* 0 .. the service's ceiling (the pause asks at the cap) */
         int hi = g->svc_ceiling_mhz != GTN_NONE ? g->svc_ceiling_mhz : 1000;
         if (g->r_sclk[1] < hi) hi = g->r_sclk[1];
@@ -397,15 +464,7 @@ static void refresh(sgui *S)
             gtk_spin_button_set_value(GTK_SPIN_BUTTON(S->o_to), hi);
         }
     } else if (g && S->ax == BS_AX_POWER && g->cap_w != GTN_NONE && g->cap_min_w != GTN_NONE && g->cap_default_w != GTN_NONE && !S->following) {
-        int top = g->cap_w < g->cap_default_w ? g->cap_w : g->cap_default_w;   /* never above the limit now, never above factory */
-        if (top < g->cap_min_w) top = g->cap_min_w;
-        gtk_spin_button_set_range(GTK_SPIN_BUTTON(S->o_to), g->cap_min_w, top);
-        gtk_spin_button_set_range(GTK_SPIN_BUTTON(S->o_start), g->cap_min_w, top);
-        if (!S->ranged) {
-            S->ranged = 1;
-            gtk_spin_button_set_value(GTK_SPIN_BUTTON(S->o_start), top);
-            gtk_spin_button_set_value(GTK_SPIN_BUTTON(S->o_to), g->cap_min_w);
-        }
+        power_boxes(S, g, 0);   /* (never above the limit now; above factory only with the tick, typed at Start) */
     } else if (g && S->ax == BS_AX_VRAM && g->r_mclk[0] != GTN_NONE && g->r_mclk[1] != GTN_NONE && g->mclk_max_mhz != GTN_NONE && !S->following) {
         int lo = g->r_mclk[0], hi = g->r_mclk[1];   /* the driver's range; the start from the card's present memory clock */
         if (g->mclk_min_mhz != GTN_NONE && g->mclk_min_mhz > lo) lo = g->mclk_min_mhz;
@@ -1091,7 +1150,7 @@ static void child_done(GPid pid, gint status, gpointer d)
 
 /* (3.0, "follow the moved floor") a Last value past -110 mV: the Start dialog's OK works only with that value typed. Enter in
    the field starts only when it is right; otherwise it says what is missing and never cancels (as Unlock GPU tuning, U1) */
-typedef struct { GtkWidget *d, *ok, *entry, *hint; int to; } deep_t;
+typedef struct { GtkWidget *d, *ok, *entry, *hint; int to; const char *what; } deep_t;   /* (3.1.0: what = which value is typed) */
 static void deep_typed(GtkEditable *e, gpointer p)
 {
     deep_t *u = p;
@@ -1106,7 +1165,7 @@ static void deep_activate(GtkEntry *e, gpointer p)
     char t[300];
     (void)e;
     if (gtk_widget_is_sensitive(u->ok)) { gtk_dialog_response(GTK_DIALOG(u->d), GTK_RESPONSE_OK); return; }
-    snprintf(t, sizeof t, "Not yet: type %d exactly (the last value, with its minus sign), then press Enter or Start the search.", u->to);
+    snprintf(t, sizeof t, "Not yet: type %d exactly (%s), then press Enter or Start the search.", u->to, u->what);
     gtk_label_set_text(GTK_LABEL(u->hint), t);
     gtk_widget_show(u->hint);
     if (g_slog) { fprintf(g_slog, "start: Enter in the field - not yet (nothing cancelled)\n"); fflush(g_slog); }
@@ -1121,7 +1180,7 @@ static void on_start(GtkButton *b, gpointer d)
     const char *argv[32];   /* (3.1: the limit and its confirmation too) */
     bs_cfg c;
     deep_t du;
-    int i, n = 0, out_fd, deep, ov;
+    int i, n = 0, out_fd, deep, above, ov;
     time_t now = time(NULL);
     struct tm tm;
     GError *err = NULL;
@@ -1155,17 +1214,32 @@ static void on_start(GtkButton *b, gpointer d)
     for (i = 0; (t = bs_warning_par(S->ax, i, &head)); i++) dpar(box, head, t, i == 0);
     if (ov) dpar(box, "LACT is running.", "This search is a test while LACT runs (Test anyway): LACT puts its own values back at its next apply.", 1);
     deep = S->ax == BS_AX_VOLTAGE && c.stop < BS_DEEP_CONFIRM_MV;
-    if (deep) {   /* the typed value, as the command line's --confirm to=MV */
-        char tx[700];
+    /* 3.1.0: a first power limit above factory (the tick; a card above factory only) is typed to confirm it, as Try a setting
+       asks for a power limit above factory, with the same words */
+    above = S->ax == BS_AX_POWER && c.above_ok && S->idx >= 0 && S->st->gpu[S->idx].cap_default_w != GTN_NONE &&
+            c.start > S->st->gpu[S->idx].cap_default_w;
+    if (deep || above) {   /* the typed value, as the command line's --confirm to=MV (--confirm start=W) */
+        char tx[1600];
         GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-        snprintf(tx, sizeof tx, "The last value, %+d mV, is deeper than %d mV, the deepest a search goes by default. Your administrator moved "
-                 "SRS's floor, so the GPU service writes it - but values this deep make the screen freeze, programs crash and the PC restart "
-                 "more often, and results can be silently wrong.", c.stop, BS_DEEP_CONFIRM_MV);
-        dpar(box, "Past the default floor.", tx, 1);
-        snprintf(tx, sizeof tx, "Type %d to confirm:", c.stop);
+        if (above) {
+            const gtune_gpu *g = &S->st->gpu[S->idx];
+            snprintf(tx, sizeof tx, "The first power limit, %d W, is above the card's factory limit (%d W): the rows above %d W run the card above "
+                     "factory (it has %d W now; the search never goes above that, and only goes down from its start).\n%s\n- To undo: at the "
+                     "end the search puts the card back on the values it had (%d W); Go back to factory settings on the Try a setting page "
+                     "sets the factory %d W. SRS suggests only a power limit below factory.", c.start, g->cap_default_w, g->cap_default_w,
+                     g->cap_w, bw_above_factory_risk(), g->cap_w, g->cap_default_w);
+            dpar(box, "Above the factory power limit.", tx, 1);
+        } else {
+            snprintf(tx, sizeof tx, "The last value, %+d mV, is deeper than %d mV, the deepest a search goes by default. Your administrator moved "
+                     "SRS's floor, so the GPU service writes it - but values this deep make the screen freeze, programs crash and the PC restart "
+                     "more often, and results can be silently wrong.", c.stop, BS_DEEP_CONFIRM_MV);
+            dpar(box, "Past the default floor.", tx, 1);
+        }
+        snprintf(tx, sizeof tx, "Type %d to confirm:", above ? c.start : c.stop);
         gtk_box_pack_start(GTK_BOX(row), lbl(tx, 0), FALSE, FALSE, 0);
         du.d = dl;
-        du.to = c.stop;
+        du.to = above ? c.start : c.stop;
+        du.what = above ? "the first power limit" : "the last value, with its minus sign";
         du.ok = gtk_dialog_get_widget_for_response(GTK_DIALOG(dl), GTK_RESPONSE_OK);
         du.entry = gtk_entry_new();
         gtk_entry_set_width_chars(GTK_ENTRY(du.entry), 8);
@@ -1223,6 +1297,7 @@ static void on_start(GtkButton *b, gpointer d)
         }
     }
     if (deep) { snprintf(a[5], sizeof a[5], "to=%d", c.stop); argv[n++] = "--confirm"; argv[n++] = a[5]; }   /* (the value was typed above) */
+    if (above) { snprintf(a[6], sizeof a[6], "start=%d", c.start); argv[n++] = "--confirm"; argv[n++] = a[6]; }   /* (3.1.0: typed above) */
     if (ov) argv[n++] = "--override-lact";   /* (owner F7: the tick; the runner and the service check it again) */
     argv[n] = NULL;
     if (g_slog) {   /* (tests) */
@@ -1303,6 +1378,15 @@ static void tdump(sgui *S)
     fprintf(g_slog, "lact tick: %s\n", !gtk_widget_get_visible(S->lact_box) ? "hidden" :
             gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->lact_tick)) ? "shown, ticked" : "shown, not ticked");
     if (gtk_widget_get_visible(S->lact_box)) fprintf(g_slog, "lact note: %s\n", gtk_label_get_text(GTK_LABEL(S->lact_note)));
+    if (S->ax == BS_AX_POWER) {   /* 3.1.0 */
+        double lo = 0, hi = 0;
+        gtk_spin_button_get_range(GTK_SPIN_BUTTON(S->o_start), &lo, &hi);
+        fprintf(g_slog, "above tick: %s\n", !gtk_widget_get_visible(S->above_box) ? "hidden" :
+                gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->above_tick)) ? "shown, ticked" : "shown, not ticked");
+        if (gtk_widget_get_visible(S->above_box)) fprintf(g_slog, "above label: %s\nabove note: %s\n", gtk_button_get_label(GTK_BUTTON(S->above_tick)),
+                                                          gtk_label_get_text(GTK_LABEL(S->above_note)));
+        fprintf(g_slog, "first power limit: %d (box %d .. %d)\n", spin(S->o_start), (int)lo, (int)hi);
+    }
     fprintf(g_slog, "start: %s, stop: %s\n", gtk_widget_get_sensitive(S->b_start) ? "on" : "greyed", gtk_widget_get_sensitive(S->b_stop) ? "on" : "greyed");
     for (more = gtk_tree_model_get_iter_first(GTK_TREE_MODEL(S->steps), &it); more; more = gtk_tree_model_iter_next(GTK_TREE_MODEL(S->steps), &it)) {
         char *c[SC_N];
@@ -1384,6 +1468,10 @@ static gboolean script_tick(gpointer d)
     else if (!strcmp(cmd, "tick-lact")) {   /* (owner F7) "Test anyway while LACT runs", as a click: only when it is shown */
         if (!gtk_widget_get_visible(S->lact_box)) fprintf(g_slog, "tick-lact: the box is hidden\n");
         else gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S->lact_tick), !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->lact_tick)));
+    }
+    else if (!strcmp(cmd, "tick-above")) {   /* 3.1.0: "Start at your present limit", as a click: only when it is shown */
+        if (!S->above_box || !gtk_widget_get_visible(S->above_box)) fprintf(g_slog, "tick-above: the box is hidden\n");
+        else gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S->above_tick), !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->above_tick)));
     }
     else if (!strcmp(cmd, "click")) {
         GtkWidget *b = !strcmp(a1, "start") ? S->b_start : !strcmp(a1, "stop") ? S->b_stop : !strcmp(a1, "forget") ? S->b_forget : !strcmp(a1, "history") ? S->b_hist :
@@ -1594,6 +1682,17 @@ GtkWidget *gtune_search_new(GtkWidget *tool, int axis)
     gtk_box_pack_start(GTK_BOX(v), l, FALSE, FALSE, 0);
     S->nums = lbl("", 1);
     gtk_box_pack_start(GTK_BOX(v), S->nums, FALSE, FALSE, 0);
+    /* 3.1.0: the efficiency page's choice to start above factory (shown only for a card whose limit now is above it) */
+    S->above_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    S->above_note = lbl("", 1);
+    cls(S->above_note, "burner-orange", 1);
+    S->above_tick = gtk_check_button_new_with_label("Start at your present limit (above factory)");
+    gtk_widget_set_tooltip_text(S->above_tick, "Only for a card whose power limit now is above its factory limit. The table then starts at that "
+                                "limit and goes down; Start asks you to type the first power limit to confirm it. Never above the limit the card has now.");
+    g_signal_connect(S->above_tick, "toggled", G_CALLBACK(on_above), S);
+    gtk_box_pack_start(GTK_BOX(S->above_box), S->above_note, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(S->above_box), S->above_tick, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(v), S->above_box, FALSE, FALSE, 0);
     S->crash = lbl("", 1);
     cls(S->crash, "burner-red", 1);
     gtk_box_pack_start(GTK_BOX(v), S->crash, FALSE, FALSE, 0);
@@ -1630,7 +1729,8 @@ GtkWidget *gtune_search_new(GtkWidget *tool, int axis)
         S->o_to = sp(0, 1000, 25, 1000, "The last value the search may reach: at most the clock ceiling of SRS's GPU service. The search pauses at "
                                         "the suggested cap (+500 MHz) and goes past it only when you type this number then.");
     } else if (S->ax == BS_AX_POWER) {
-        S->o_start = sp(1, 2000, 5, 1, "The first (highest) power limit tested: never above the limit the card has now, never above its factory limit.");
+        S->o_start = sp(1, 2000, 5, 1, "The first (highest) power limit tested: never above the limit the card has now, and never above its factory "
+                                       "limit unless you tick \"Start at your present limit\" (a card above factory only; Start then asks you to type it).");
         S->o_to = sp(1, 2000, 5, 1, "The last (lowest) power limit tested: not below the card's own lowest power limit.");
     } else if (S->ax == BS_AX_VRAM) {
         S->o_start = sp(1, 5000, 25, 1, "The first memory clock tested: always the one the card has now (the search only goes up from it, and that first step "
@@ -1750,6 +1850,8 @@ GtkWidget *gtune_search_new(GtkWidget *tool, int axis)
     gtk_widget_set_no_show_all(S->why, TRUE);
     gtk_widget_set_no_show_all(S->lact_box, TRUE);
     gtk_widget_set_visible(S->lact_box, FALSE);
+    gtk_widget_set_no_show_all(S->above_box, TRUE);   /* (power_boxes shows it when the card is above factory) */
+    gtk_widget_set_visible(S->above_box, FALSE);
     gtk_widget_set_no_show_all(S->runbox, TRUE);
     gtk_widget_set_visible(S->runbox, FALSE);
     gtk_widget_set_no_show_all(S->b_pause, TRUE);
@@ -1827,9 +1929,21 @@ int gtune_search_begin(GtkWidget *page, int start, int to, int seconds, int fina
 static int search_begin(sgui *S, int start, int to, int seconds, int final_s, int lact, const char *tag, char *run, size_t rn,
                         char *why, size_t wn, int *ltp, int *wasp)
 {
-    int was, lt = 0;
+    int was, lt = 0, at = 0;
+    /* (3.1.0: the tag first - a Quick tune Test of one power limit is a table of one row, and the page's own check must know) */
+    snprintf(S->run_tag, sizeof S->run_tag, "%s", tag && *tag ? tag : "");
+    /* 3.1.0: Quick tune's power row above factory (a card above factory: at most its limit now) - the page's own tick, for
+       this one Start; its Start dialog asks for the typed number */
+    if (S->ax == BS_AX_POWER && S->above_offer && S->idx >= 0 && S->st->gpu[S->idx].cap_default_w != GTN_NONE &&
+        start > S->st->gpu[S->idx].cap_default_w && !gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->above_tick))) {
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S->above_tick), TRUE);
+        at = 1;
+    }
     if (box_set(S->o_secs, seconds, "seconds per step", why, wn) || box_set(S->o_start, start, "first value", why, wn) ||
-        box_set(S->o_to, to, "last value", why, wn)) return -1;
+        box_set(S->o_to, to, "last value", why, wn)) {
+        if (at) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S->above_tick), FALSE);
+        return -1;
+    }
     if (final_s % 60 && gtd_test_hooks_ok(1)) S->final_s_override = final_s;   /* (tests: seconds, as the page's own test script sets them) */
     else { S->final_s_override = -1; if (box_set(S->o_final, final_s / 60, "final check (minutes)", why, wn)) return -1; }
     was = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->saved));
@@ -1848,9 +1962,9 @@ static int search_begin(sgui *S, int start, int to, int seconds, int final_s, in
         else snprintf(why, wn, "%s", gtk_label_get_text(GTK_LABEL(S->nums)));
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S->saved), was);
         if (lt) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S->lact_tick), FALSE);
+        if (at) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S->above_tick), FALSE);
         return -1;
     }
-    snprintf(S->run_tag, sizeof S->run_tag, "%s", tag && *tag ? tag : "");
     on_start(NULL, S);   /* the page's own Start: its dialog (the warning, the typed value), its argv, its follow */
     if (S->dead) {   /* (third Fable check L9) the window went under the Start dialog (the tray's Quit): its widgets are gone */
         snprintf(why, wn, "the window was closed");
@@ -1859,6 +1973,8 @@ static int search_begin(sgui *S, int start, int to, int seconds, int final_s, in
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S->saved), was);
     if (lt && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->lact_tick)))   /* (cancelled: never remembered) */
         gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S->lact_tick), FALSE);
+    if (at && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(S->above_tick)))   /* (3.1.0: for this one Start, never remembered) */
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(S->above_tick), FALSE);
     if (S->following) { snprintf(run, rn, "%s", S->run); return 0; }
     if (gtk_widget_get_visible(S->why) && *gtk_label_get_text(GTK_LABEL(S->why))) { snprintf(why, wn, "%s", gtk_label_get_text(GTK_LABEL(S->why))); return -1; }
     snprintf(why, wn, "cancelled in the Start dialog: nothing was changed");

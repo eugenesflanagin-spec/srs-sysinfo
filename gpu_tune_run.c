@@ -554,7 +554,8 @@ typedef struct {
     int tdiscard;                    /* the line was longer than tline: it is not the number, whatever its end says */
     char pausep[512], ansp[512], decp[512];   /* the pause's own file (while it waits), the confirmation and the decline it reads */
     char eff_note[300];              /* "Find best efficiency": the suggestion in numbers, for the summary */
-    char above_note[500];            /* the efficiency search on a card above factory: what the start limit means (said plainly) */
+    char above_note[700];            /* the efficiency search on a card above factory: what the start limit means (said plainly) */
+    int above_start;                 /* 3.1.0: the efficiency search starts above factory (the start typed to confirm it) */
     /* 3.0 phase 9, "Find best VRAM speed" */
     double best_bw;                  /* the best bandwidth of the steps that passed (GB/s; 0 = none yet) */
     int best_bw_v;                   /* ... at this memory clock (BS_NONE = none yet) */
@@ -909,7 +910,7 @@ static int refused_before_write(const char *c)
     static const char *const k[] = { "below-floor", "out-of-range", "above-ceiling", "reset-wait", "busy", "stopped", "no-service",
                                       "lact-running", "other-service", "no-card", "wrong-card", "state-unwritable", "foreign-value",
                                       "asleep", "no-session", "session-returning", "session-active", "no-agreement", "bad-limits",
-                                      "not-allowed", "session-ended", "below-start" };
+                                      "not-allowed", "session-ended", "below-start", "needs-confirmation" };
     size_t i;
     for (i = 0; i < sizeof k / sizeof k[0]; i++) if (!strcmp(c, k[i])) return 1;
     return 0;
@@ -933,8 +934,10 @@ static int set_value(gtr_ctx *x, int v, char *code, size_t cn, char *msg, size_t
        the core clock offset only - never the power limit, never the voltage - and a value above the suggested cap only
        after the user typed the number at this search's pause (the service refuses it without the flag anyway). The
        efficiency search sends the power limit only, and never one above its origin (the lower of the limit the card had
-       and its factory limit): "above_factory_power" is never set by a search (3.0 phase 8, the owner's rule: SRS never
-       raises the power limit and never suggests more power) */
+       and its factory limit) - 3.1.0: or, when the user typed a start above factory (bs_cfg.above_ok, checked against the
+       card's present limit by bs_check), never one above that start. Only then, and only for a value above factory, is
+       "above_factory_power" set; no other search sets it (3.0 phase 8, the owner's rule: a search never raises the
+       power limit above the one the card had, and SRS never suggests more power than factory) */
     if (x->ax == BS_AX_CLOCK) {
         if (v < 0 || x->cap == BS_NONE || (v > x->cap && !x->past_ok)) {
             snprintf(code, cn, "needs-confirmation");
@@ -945,13 +948,19 @@ static int set_value(gtr_ctx *x, int v, char *code, size_t cn, char *msg, size_t
         w.sclk_off_mhz = v;
         w.past_suggested_cap = v > x->cap;
     } else if (x->ax == BS_AX_POWER) {
-        if (x->b.origin == BS_NONE || v > x->b.origin || v < 1) {
+        int top = x->b.origin;
+        if (x->c.above_ok && x->c.start != BS_NONE && x->b.origin != BS_NONE && x->c.start > x->b.origin && x->b.now != BS_NONE &&
+            x->c.start <= x->b.now && (x->max_w == BS_NONE || x->c.start <= x->max_w))
+            top = x->c.start;   /* (3.1.0: the start above factory the user typed - never above the card's limit at its start) */
+        if (x->b.origin == BS_NONE || top == BS_NONE || v > top || v < 1) {
             snprintf(code, cn, "above-start");
-            snprintf(msg, mn, "the search does not send a power limit above the lower of the card's limit at its start and its factory limit");
+            snprintf(msg, mn, "the search does not send a power limit above its start (the lower of the card's limit at its start and its "
+                     "factory limit, or a start above factory that was typed to confirm it)");
             return -1;
         }
         w.has_power = 1;
         w.power_w = v;
+        w.above_factory_power = x->factory_w != BS_NONE && v > x->factory_w;   /* (only after the typed start: top above) */
     } else if (x->ax == BS_AX_VRAM) {
         /* 3.0 phase 9: the highest memory clock only, never below the search's start and never outside the driver's
            range (the service checks the range and the card's lowest memory clock again). Never the power limit, the
@@ -1175,7 +1184,11 @@ static int confirm_step(gtr_ctx *x, int v, char *why, size_t n)
     }
     free(now);
     if (vo == GTN_NONE) { snprintf(why, n, "the card's %s could not be read after the step", x->a->what); return 0; }
-    if (vo != v) { snprintf(why, n, "the card read %s after the step, not the tested %s", vu(x, vo), vu(x, v)); return 0; }
+    /* (3.1.0: above the factory limit the card keeps the power limit in whole percent steps - 340 W reads 337 W) */
+    if (vo != v && !(x->ax == BS_AX_POWER && bp_power_ok(v, vo, x->factory_w, x->max_w))) {
+        snprintf(why, n, "the card read %s after the step, not the tested %s", vu(x, vo), vu(x, v));
+        return 0;
+    }
     return 1;
 }
 
@@ -1882,7 +1895,8 @@ static int write_records(gtr_ctx *x, const char *started, const char *ending, co
                 x->c.final_s, x->c.final_on_s, x->c.final_off_s, x->o->backend, x->o->limit_c, x->b.floor, x->b.suggest_floor);
         if (x->b.crash == BS_NONE) fputs("null", f); else fprintf(f, "%d", x->b.crash);
         if (x->ax == BS_AX_CLOCK) fprintf(f, ",\"suggested_cap\":%d,\"drop_percent\":%d", x->cap, x->c.drop_pct);
-        if (x->ax == BS_AX_POWER) fprintf(f, ",\"origin\":%d,\"factory_power_w\":%d,\"keeps_percent\":%d", x->b.origin, x->factory_w, x->c.share_pct);
+        if (x->ax == BS_AX_POWER) fprintf(f, ",\"origin\":%d,\"factory_power_w\":%d,\"keeps_percent\":%d,\"start_above_factory_confirmed\":%s,\"one_row\":%s",
+                                          x->b.origin, x->factory_w, x->c.share_pct, x->above_start ? "true" : "false", x->c.one_row ? "true" : "false");
         if (x->ax == BS_AX_VRAM) fprintf(f, ",\"load\":\"vram\",\"noise_percent\":%d,\"min_gain_percent\":%.1f,\"memory_error_counters\":%s,\"memory_temperature\":%s",
                                          BS_BW_NOISE_PCT, BS_BW_MIN_GAIN_PCT, x->ras ? "true" : "false", x->mem_c >= 0 ? "true" : "false");
         fputs(",\"values\":[", f);
@@ -2055,6 +2069,10 @@ int gtr_search(const gtr_opts *o)
     x->o = o;
     x->c = o->c;
     x->c.past_ok = 0;   /* (3.0 phase 8 triple check: only this search's own pause sets it, never a caller) */
+    /* 3.1.0: the typed start above factory counts for the power limit only; a table of one row only for a Quick tune Test
+       (the window's own run name, AXIS-test-DATE) */
+    if (o->c.axis != BS_AX_POWER) x->c.above_ok = x->c.one_row = 0;
+    else x->c.one_row = gtr_run_is_test(o->run_id) == 1;
     x->a = &bs_axes[o->c.axis];
     x->ax = o->c.axis;
     x->cap = x->factory_w = x->max_w = BS_NONE;
@@ -2255,6 +2273,16 @@ int gtr_search(const gtr_opts *o)
         if (crash_merged(x->pci, o->c.axis, o->plan_only ? !running : 1, &v, when, sizeof when, NULL)) x->b.crash = v;
     }
     if (bs_check(&x->c, &x->b, o->deep_ok, why, sizeof why)) BAIL(why);
+    if (x->ax == BS_AX_POWER && x->b.origin != BS_NONE && x->c.start > x->b.origin) {
+        /* 3.1.0: the typed start above factory (bs_check allowed it: at most the card's present limit). What it means, said
+           plainly (plan, start, summary) */
+        x->above_start = 1;
+        snprintf(x->above_note, sizeof x->above_note, "You typed %d W to start ABOVE the card's factory power limit (%d W); the card's limit now "
+                 "is %d W. The rows above %d W run the card above factory: it draws more power and runs hotter (cables, connectors, power "
+                 "supply - your responsibility). The share of full speed is measured against %d W. SRS still suggests only a power limit "
+                 "below factory. At the end SRS's GPU service puts %d W back (it may read up to one percent step lower).", x->c.start,
+                 x->factory_w, g->cap_w, x->factory_w, x->c.start, g->cap_w);
+    }
     x->nval = bs_plan(&x->c, x->vals, BS_MAX_STEPS);
     if (x->nval <= 0) BAIL("there is no value to test");
     {   /* the plan as a number (F6): the card, its values now, the values to test and the limits (FNV-1a) */
@@ -2299,9 +2327,15 @@ int gtr_search(const gtr_opts *o)
                        "  %d minutes and ends at the cap without it. --yes does not answer this question\n", x->cap, x->vals[x->nval - 1], (x->pause_s + 59) / 60);
             printf("  only the core clock offset is changed: never the power limit, never the voltage\n");
         }
-        if (x->ax == BS_AX_POWER)
+        if (x->ax == BS_AX_POWER && x->above_start)
+            printf("  only the power limit is changed, and only DOWN: no value above %d W, the start you typed to confirm it (the\n"
+                   "  limit now is %d W, the factory limit %d W); rows above %d W are sent with \"above factory\". Only a value\n"
+                   "  below the factory limit is suggested\n", x->c.start, g->cap_w, g->cap_default_w, g->cap_default_w);
+        else if (x->ax == BS_AX_POWER)
             printf("  only the power limit is changed, and only DOWN: no value above %d W (the lower of the limit now, %d W, and the factory\n"
                    "  limit, %d W) is tested or suggested\n", x->b.origin, g->cap_w, g->cap_default_w);
+        if (x->ax == BS_AX_POWER && x->c.one_row)
+            printf("  one power limit only (a Quick tune Test): it is measured, and nothing is suggested\n");
         if (x->ax == BS_AX_VRAM) {
             ras_find(x);
             printf("  bandwidth rule: a step with no wrong values whose bandwidth is not clearly higher than the best step before it\n"
@@ -2638,9 +2672,21 @@ int gtr_search(const gtr_opts *o)
         if (!strcmp(ending, "completed")) {
             static bs_row rows[BS_MAX_STEPS];
             int nr = 0, k, idx = -1;
+            /* (3.1.0: a table that starts above factory keeps its first row as the reference - the speed and the work per
+               watt are measured against it - but only rows below the factory limit can be suggested: SRS never suggests
+               more power than factory) */
             for (k = 0; k < x->nrec && nr < BS_MAX_STEPS; k++)
-                if (!x->rec[k].final && x->rec[k].verdict == BSV_PASS) { rows[nr].value = x->rec[k].value; rows[nr].gflops = x->rec[k].gflops; rows[nr].watts = x->rec[k].watts; nr++; }
+                if (!x->rec[k].final && x->rec[k].verdict == BSV_PASS && (!nr || x->rec[k].value < x->b.origin)) {
+                    rows[nr].value = x->rec[k].value; rows[nr].gflops = x->rec[k].gflops; rows[nr].watts = x->rec[k].watts; nr++;
+                }
             have_sug = bs_table_suggest(rows, nr, x->c.share_pct, &idx, why, sizeof why);
+            if (x->c.one_row) {   /* (3.1.0: a Quick tune Test of one power limit: a measurement, never a suggestion) */
+                have_sug = 0;
+                snprintf(why, sizeof why, "a Test of one power limit: it was measured, and a Test suggests nothing");
+            } else if (!have_sug && x->above_start) {
+                size_t l = strlen(why);
+                snprintf(why + l, sizeof why - l, " (only rows below the factory limit, %d W, can be suggested; the rows above it are in the table)", x->factory_w);
+            }
             if (have_sug && (rows[idx].value >= x->b.origin || rows[idx].value >= x->b.now)) { have_sug = 0; snprintf(why, sizeof why, "the best row is not below the card's power limit"); }
             if (have_sug) {
                 sug = rows[idx].value;

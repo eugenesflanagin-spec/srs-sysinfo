@@ -49,6 +49,10 @@ int  bw_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_list *o
 /* (3.0, "follow the moved floor") the deepest voltage offset a start-up profile may hold, as SRS's GPU service reported it:
    its suggested floor (-110 mV, or the administrator's floor moved deeper), never past its floor; -110 mV without its word */
 int  bw_startup_floor(const gtune_gpu *g);
+/* 3.1.0: the words about a power limit above the factory limit (heat, cables and connectors, the power supply, warranty,
+   your responsibility), one "- " line each: the one text Try a setting's Apply and the efficiency search's typed start
+   above factory both show */
+const char *bw_above_factory_risk(void);
 /* does this item of bw_build keep a value from being a start-up value? A typed confirmation or a tick does - except the
    voltage tick of a value below -110 mV that is not below bw_startup_floor (the administrator moved the floor) */
 int  bw_startup_blocks(const gtune_gpu *g, const bp_want *w, const bw_item *it);

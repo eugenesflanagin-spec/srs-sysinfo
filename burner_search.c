@@ -20,8 +20,9 @@ const bs_axis bs_axes[BS_AX_N] = {
     /* the core clock offset: up in 25 MHz steps, the suggestion 50 MHz lower (design 4.6); it pauses at the suggested cap */
     { "overclock", "Find a safe overclock", "sclk_offset_mhz", "core clock offset", "MHz", 1, 1, 25, 10, 100, 50, 25, 200, 0, BSJ_SPEED_DROP,
       1, 5000, "highest", "its clock ceiling" },
-    /* the power limit: DOWN only, from the lower of the present and the factory limit; step 0 = a sixth row at the card's
-       lowest limit (bs_check works it out); no margin (a table, not a failure search) */
+    /* the power limit: DOWN only, from the lower of the present and the factory limit (3.1.0: or, typed to confirm, from
+       a start above factory up to the present limit); step 0 = a sixth row at the card's lowest limit (bs_check works it
+       out); no margin (a table, not a failure search) */
     { "efficiency", "Find best efficiency", "power_limit_w", "power limit", "W", 0, -1, 0, 5, 200, 0, 0, 0, 0, BSJ_TABLE,
       0, 2000, "lowest", "the card's lowest power limit" },
     /* the highest memory clock (3.0 phase 9): UP in 25 MHz steps from the clock the card has now (3.1.0: always from it,
@@ -164,8 +165,21 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
        limit's "suggested floor" is the default last row (3.0 phase 8 triple check: the higher of the card's lowest limit
        and half of its factory limit); a lower --to needs no typed number (a lower limit is the safe direction) */
     def = a->pause ? hard : a->judge == BSJ_TABLE ? tdef : shallower(a, hard, deep_edge(c, b));
-    if (past(a, neutral, c->start)) {
-        if (a->judge == BSJ_TABLE)
+    /* 3.1.0 (the owner's hands-on test, 2026-12-01): a card whose present power limit is ABOVE its factory limit (374 W of
+       304 W) may have its table start above factory - never above the limit it has now (the search never raises it),
+       never above the driver's highest - when the user typed the start value (above_ok). Without the typed number, or
+       on a card at or below factory, the start is at most the lower of the two, as before */
+    if (past(a, neutral, c->start) && !(a->judge == BSJ_TABLE && c->above_ok && b->now != BS_NONE && c->start <= b->now &&
+                                         c->start <= b->driver_hi)) {
+        if (a->judge == BSJ_TABLE && b->now != BS_NONE && b->now > neutral && c->start <= b->now && c->start <= b->driver_hi)
+            snprintf(why, n, "the start (%d %s) is above the card's factory power limit (%d %s). A start above factory - at most the card's "
+                     "present limit, %d %s - must be typed to confirm it (the window's Start dialog asks for it; on the command line: "
+                     "--confirm start=%d). Without it the start is %d %s or lower. This search never raises the power limit",
+                     c->start, a->unit, neutral, a->unit, b->now, a->unit, c->start, neutral, a->unit);
+        else if (a->judge == BSJ_TABLE && b->now != BS_NONE && b->now > neutral)
+            snprintf(why, n, "the start must be %d %s or lower: the power limit the card has now (a start above the factory limit, %d %s, "
+                     "is typed to confirm it). This search never raises the power limit", b->now, a->unit, neutral, a->unit);
+        else if (a->judge == BSJ_TABLE)
             snprintf(why, n, "the start must be %d %s or lower: the lower of the card's present power limit and its factory limit. This "
                      "search never raises the power limit", neutral, a->unit);
         else snprintf(why, n, "the start must be %d %s or %s", a->neutral, a->unit, a->dir < 0 ? "lower" : "higher");
@@ -240,7 +254,8 @@ int bs_check(bs_cfg *c, const bs_bounds *b, int deep_ok, char *why, size_t n)
                  BS_VRAM_MIN_VALUES, hard, a->unit);
         return -1;
     }
-    if (a->judge == BSJ_TABLE && ((long long)c->stop - c->start) * a->dir < c->step) {
+    /* (3.1.0: a Quick tune Test of one power limit is a table of one row: it measures, and suggests nothing) */
+    if (a->judge == BSJ_TABLE && ((long long)c->stop - c->start) * a->dir < c->step && !(c->one_row && c->stop == c->start)) {
         snprintf(why, n, "there is no lower power limit to compare with: the start (%d %s) is less than one step (%d %s) above the last value "
                  "(%d %s; the card's lowest power limit is %d %s)", c->start, a->unit, c->step, a->unit, c->stop, a->unit, hard, a->unit);
         return -1;

@@ -15,7 +15,12 @@
  *     at or BELOW the lower of the card's present power limit and its factory limit (bs_bounds.origin) - the search
  *     never raises the power limit - every row runs, and the suggestion is the row that did the most work per watt
  *     while keeping share_pct (default 90 %) of the first row's speed (bs_table_suggest). A failure in a row means
- *     the card is not stable as it is: nothing is suggested.
+ *     the card is not stable as it is: nothing is suggested. 3.1.0 (the owner's hands-on test): when the card's
+ *     present limit is ABOVE its factory limit, the table may start above factory - at most at the present limit,
+ *     never above the driver's highest - but only when the user typed the start value to confirm it (bs_cfg.above_ok:
+ *     the window's Start dialog, the command line's --confirm start=W). It still only goes DOWN from its start, and
+ *     the suggestion is still a row below factory. A Quick tune Test of one power limit is a table of one row
+ *     (bs_cfg.one_row): it measures, and suggests nothing.
  *   - the highest memory clock ("Find best VRAM speed", phase 9), BSJ_BANDWIDTH: each step runs GPU Burnin's checked VRAM
  *     pattern load (every value read back from video memory is compared: one wrong value fails the step, like the
  *     other checked loads) followed by a bandwidth probe (several short checked copies, the median). Graphics memory
@@ -104,6 +109,11 @@ typedef struct {
     int share_pct;                  /* BSJ_TABLE: the share of the first row's speed a suggestion must keep (50 .. 100, default 90) */
     int past_ok;                    /* a pausing axis: the user typed the last value at the pause of THIS search, so values
                                        (and a suggestion) past the suggested limit are allowed. Set by the runner only */
+    int above_ok;                   /* 3.1.0, the power limit: the user typed the start value, so a start above the factory
+                                       limit (up to the card's present limit, bs_bounds.now) is allowed. Set only by the
+                                       caller that took the typed number (--confirm start=W, the window's Start dialog) */
+    int one_row;                    /* 3.1.0, the power limit: a Quick tune Test of one value - a table of one row (start ==
+                                       stop) is allowed; it measures that row and suggests nothing */
 } bs_cfg;
 #define BS_DEF_DROP_PCT 2
 #define BS_DEF_SHARE_PCT 90
@@ -135,7 +145,8 @@ typedef struct {
                                        value SRS cannot read: no search until it is forgotten) */
     int now;                        /* the card's value now (BS_NONE = not known) */
     int origin;                     /* the power limit: the lower of the card's present limit and its factory limit - no
-                                       value above it is ever tested or suggested. BS_NONE on the other axes (their
+                                       value above it is ever suggested, nor tested unless the user typed a start above
+                                       factory (bs_cfg.above_ok: then up to now, the present limit). BS_NONE on the other axes (their
                                        neutral value is fixed). For the clock, floor is the service's clock ceiling and
                                        suggest_floor the suggested cap; for the power limit both are the driver's lowest;
                                        for the memory clock both are the driver's highest, and driver_lo is the higher of

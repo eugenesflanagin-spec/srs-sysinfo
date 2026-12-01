@@ -165,6 +165,17 @@ static int nv_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_l
     return l->n;
 }
 
+const char *bw_above_factory_risk(void)
+{
+    return "- This can overheat or damage the graphics card, its power cables and connectors, and the power supply. A "
+           "PCIe 8-pin (6+2) cable is rated for 150 W, the slot for 75 W, a 12V-2x6 cable for 600 W: a card with two "
+           "8-pin plugs has 2 x 150 + 75 = 375 W in all. Count the cables on your card. Each plug should have its own "
+           "cable from the power supply, fully pushed in.\n"
+           "- Warranty: damage from running above the factory limit may not be covered.\n"
+           "- This is your decision and your responsibility. SRS cannot know what your cables, power supply and "
+           "cooling can take.";
+}
+
 int bw_startup_floor(const gtune_gpu *g)
 {
     int s = lim(g->svc_suggest_floor_mv, BP_SUGGESTED_FLOOR_MV);
@@ -269,17 +280,10 @@ int bw_build(const gtune_gpu *g, const bp_want *w, int lact_running, bw_list *l)
         else if (fac != GTN_NONE) snprintf(it->sub, sizeof it->sub, "(factory %d W; now not reported)", fac);   /* (RTM review L35) */
         if (raise)
             snprintf(it->body, sizeof it->body,
-                     "The card will be allowed to draw more power and will run hotter.\n"
-                     "- This can overheat or damage the graphics card, its power cables and connectors, and the power supply. A "
-                     "PCIe 8-pin (6+2) cable is rated for 150 W, the slot for 75 W, a 12V-2x6 cable for 600 W: a card with two "
-                     "8-pin plugs has 2 x 150 + 75 = 375 W in all. Count the cables on your card. Each plug should have its own "
-                     "cable from the power supply, fully pushed in.\n"
-                     "- Warranty: damage from running above the factory limit may not be covered.\n"
-                     "- This is your decision and your responsibility. SRS cannot know what your cables, power supply and "
-                     "cooling can take.\n"
+                     "The card will be allowed to draw more power and will run hotter.\n%s\n"
                      "- To undo: \"Go back to factory settings\" on this tab, or sysreport-search burner restore stock, or switch "
                      "the PC fully off and on (the card then starts at factory settings, unless another program such as LACT "
-                     "applies its own; a start-up profile never holds a power limit above factory).\n\n%s", cmax);
+                     "applies its own; a start-up profile never holds a power limit above factory).\n\n%s", bw_above_factory_risk(), cmax);
         else
             snprintf(it->body, sizeof it->body,
                      "The card will be slower and cooler. This direction is safe.%s\n\n"
