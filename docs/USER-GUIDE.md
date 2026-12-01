@@ -4092,6 +4092,12 @@ safety margin and suggests that.
    program, so you can close the window and open it again: the page finds the search and follows it again. While
    it runs, *Try a setting* is locked and says why.
 
+   **The final check takes a while** (10 minutes of load by default, about 12 minutes with its pauses), and the
+   page shows how far it is: the line on top says, for example, *Final check at −130 mV: load 4 of 10 - 3 passed -
+   about 9 min left*, and between two loads *load 3 of 10 passed (3 passed so far) - pause 15 s, load 4 of 10 next*;
+   the running row says *final check: load 4 of 10: 20 s of 60*. Its length is the **Final check (minutes)** box under
+   **Options** (0 = none: the result then says *not checked*).
+
    ![A search running](images/burner-search-running.png)
 
 5. The result: **Suggested: −30 mV (checked by the final check)**, the deepest value that passed, and that the card
@@ -4176,7 +4182,12 @@ moved it deeper), labelled *partial - not checked by the
 final check*. That is so also when you press Stop after the steps - in the wait after a failure or during the final
 check - before the final check has passed, and when the GPU service ended the search's session (or stopped
 running: then there is none at all) before the final check could pass. It is not the search's suggestion: the search did not finish, so no value was proven to be the
-limit, and SRS's profiles do not take it. Use it only with care; a whole search is safer. If you set the final
+limit, and SRS's profiles do not take it. Use it only with care; a whole search is safer. When you stop the final
+check itself, the result says how far it got - for example *the final check did not finish: 5 of its 10 loads at
+−180 mV passed before you stopped it (the whole check takes about 14 min; its length: Options, Final check
+(minutes))* - and, as SRS keeps no search result for a partial suggestion (**Import a search result...** cannot take
+it), how to use it anyway: *Try a setting*, set the value, **Apply**, then **Save current values as...** on the
+**Profiles** page (a profile that is *not checked*). If you set the final
 check to 0, there is no final check to wait for: Stop after the failing step still gives the suggestion, marked *not
 checked*.
 

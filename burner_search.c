@@ -353,6 +353,32 @@ double bs_bw_need_pct(int best_mhz, int mhz)
     return p;
 }
 
+void bs_final_progress(char *b, size_t n, const char *val, int index, int total, int passed, int load_s, int pause_s,
+                       double in_load_s, int pausing)
+{
+    char left[48] = "", pass[40] = "";
+    if (!b || !n) return;
+    if (index < 1) index = 1;
+    if (total < index) total = index;
+    if (passed < 0) passed = 0;
+    if (pause_s < 0) pause_s = 0;
+    if (load_s > 0) {   /* (an estimate: each load takes about 5 s more than its seconds, to start and to end GPU Burnin) */
+        double t, per = load_s + 5.0;
+        if (pausing) t = (index < total ? pause_s : 0) + (total - index) * per + (total - index > 0 ? total - index - 1 : 0) * (double)pause_s;
+        else t = (in_load_s >= 0 && in_load_s < per ? per - in_load_s : 0) + (total - index) * (per + pause_s);
+        if (t >= 60) snprintf(left, sizeof left, " - about %d min left", (int)((t + 59) / 60));
+        else if (t > 0) snprintf(left, sizeof left, " - less than a minute left");
+    }
+    if (pausing && index >= total) snprintf(b, n, "Final check at %s: all %d loads passed.", val ? val : "?", total);
+    else if (pausing)
+        snprintf(b, n, "Final check at %s: load %d of %d passed (%d passed so far) - pause %d s, load %d of %d next%s.", val ? val : "?", index,
+                 total, passed, pause_s, index + 1, total, left);
+    else {
+        if (passed > 0) snprintf(pass, sizeof pass, " - %d passed", passed);
+        snprintf(b, n, "Final check at %s: load %d of %d%s%s.", val ? val : "?", index, total, pass, left);
+    }
+}
+
 const char *bs_failure_words(const char *f)
 {
     static const struct { const char *k, *w; } t[] = {
@@ -855,6 +881,10 @@ int bs_event_parse(const char *line, bs_event *e)
     e->returned = tj_true(tj_key(line, "returned"));
     e->start_value = num_or(tj_key(line, "start_value"), BS_NONE);
     e->end_value = num_or(tj_key(line, "end_value"), BS_NONE);
+    e->final_load_s = num_or(tj_key(line, "final_load_s"), 0);
+    e->final_pause_s = num_or(tj_key(line, "final_pause_s"), 0);
+    e->final_passed = num_or(tj_key(line, "final_passed"), 0);
+    e->final_total = num_or(tj_key(line, "final_total"), 0);
     tj_text(tj_key(line, "run"), e->run, sizeof e->run);
     tj_text(tj_key(line, "card"), e->card, sizeof e->card);
     tj_text(tj_key(line, "ending"), e->ending, sizeof e->ending);

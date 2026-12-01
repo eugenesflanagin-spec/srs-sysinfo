@@ -578,6 +578,8 @@ typedef struct {
     long k_seen, k_lost_seen;
     int quiet_max_s;                 /* the quiet wait after a failure waits at most this long (300 s; a test's own) */
     int not_quiet;                   /* F2: the reset watches were not quiet within it: nothing more is written */
+    int fc_total, fc_pass;           /* 3.1.0 (owner): the final check's planned loads and those that passed (0/0 = it never
+                                        began) - said in the summary and search_end, so a Stop after some passes says how many */
 } gtr_ctx;
 
 /* (3.0 phase 9: every axis named, so a new one can never fall through to the voltage offset) */
@@ -2510,9 +2512,9 @@ int gtr_search(const gtr_opts *o)
         if (f) { for (i = 0; i < x->nval; i++) fprintf(f, "%s%d", i ? "," : "", x->vals[i]); }
         vl = jb_close(&j);
         emit(x, "search_start", ",\"kind\":\"%s\",\"card\":\"%s\",\"name\":%s,\"values\":[%s],\"total\":%d,\"seconds\":%d,\"start\":%d,\"stop\":%d,\"step\":%d,"
-             "\"margin\":%d,\"final_s\":%d%s,\"kernel_watch\":%s,\"service_watch\":%s,\"now\":%d,\"limit_c\":%d,\"mem_limit_c\":%d,\"limit_temperature\":%s", x->a->id, x->pci,
+             "\"margin\":%d,\"final_s\":%d,\"final_load_s\":%d,\"final_pause_s\":%d%s,\"kernel_watch\":%s,\"service_watch\":%s,\"now\":%d,\"limit_c\":%d,\"mem_limit_c\":%d,\"limit_temperature\":%s", x->a->id, x->pci,
              jq(q, sizeof q, x->name), vl ? vl : "", x->nval, x->c.seconds, x->c.start, x->c.stop, x->c.step, x->c.margin, x->c.final_s,
-             oi(oc, sizeof oc, "crash", x->b.crash), x->k ? "\"on\"" : "\"off\"", x->svc_listen ? "true" : "false", x->b.now, o->limit_c,
+             x->c.final_on_s, x->c.final_off_s, oi(oc, sizeof oc, "crash", x->b.crash), x->k ? "\"on\"" : "\"off\"", x->svc_listen ? "true" : "false", x->b.now, o->limit_c,
              x->mem_limit, jq(qt, sizeof qt, temp_words(g)));
         free(vl);
     }
@@ -2746,6 +2748,7 @@ int gtr_search(const gtr_opts *o)
     } else if (have_sug && x->c.final_s > 0 && !g_stop && !x->sess_lost && !x->svc_gone && !x->other_changed && x->S.open && card_present(x)) {
         int done = 0, cyc = 0, total = (x->c.final_s + x->c.final_on_s - 1) / x->c.final_on_s, fresh = x->mark_v == BS_NONE, sr;
         snprintf(final_result, sizeof final_result, "not finished");
+        x->fc_total = total;
         if (mark(x, sug)) snprintf(final_result, sizeof final_result, "not run (the step marker could not be written)");
         else if ((sr = set_value(x, sug, code, sizeof code, msg, sizeof msg, 120))) {
             snprintf(final_result, sizeof final_result, "could not set the suggestion (%s)", code);
@@ -2759,6 +2762,7 @@ int gtr_search(const gtr_opts *o)
                 run_step(x, sug, on, ++cyc, total, 1, s);
                 x->nrec++;
                 if (s->verdict != BSV_PASS) break;
+                x->fc_pass++;
                 done += on;
                 if (done < x->c.final_s && x->c.final_off_s > 0) {   /* the pause: the clocks change, a known moment for hangs */
                     bs_step_out out;
@@ -2804,7 +2808,8 @@ int gtr_search(const gtr_opts *o)
                 if (reset) quiet_wait(x, "after a GPU reset nothing is written until the reset watches were quiet", x->quiet_max_s);
             } else {
                 if (lf && lf->verdict == BSV_PASS) unmark(x);   /* stopped between two loads */
-                snprintf(final_result, sizeof final_result, "not finished after %d s (%s)", done, lf ? bs_failure_words(lf->failure) : "stopped");
+                snprintf(final_result, sizeof final_result, "not finished after %d s: %d of %d loads passed (%s)", done, x->fc_pass, x->fc_total,
+                         lf ? bs_failure_words(lf->failure) : "stopped");
             }
         }
     } else if (have_sug && x->c.final_s <= 0) snprintf(final_result, sizeof final_result, "none (not asked for)");
@@ -2828,9 +2833,11 @@ int gtr_search(const gtr_opts *o)
             have_part = 1;
             part = sug;
             have_sug = 0;
-            snprintf(why, sizeof why, "the search %s before the final check of %s passed, so it suggests nothing",
+            char fp[80] = "";   /* 3.1.0 (owner: stopped twice after passing loads, thinking it ran forever): how far it got */
+            if (x->fc_total > 0) snprintf(fp, sizeof fp, " (%d of its %d loads passed)", x->fc_pass, x->fc_total);
+            snprintf(why, sizeof why, "the search %s before the final check of %s passed%s, so it suggests nothing",
                      temp ? "reached the temperature limit" : stop ? "was stopped" : x->svc_gone ? "lost SRS's GPU service" :
-                     "lost its tuning session", vu(x, sug));
+                     "lost its tuning session", vu(x, sug), fp);
             /* the steps' own ending stays when they found a failure; otherwise the search ended without a verdict */
             if (strcmp(ending, "failure")) { ending = "no-verdict"; failure = temp ? "temperature-limit" : stop ? "stopped" : x->svc_gone ? "service-gone" : "session-ended"; }
         }
@@ -3021,19 +3028,20 @@ int gtr_search(const gtr_opts *o)
     if (wr & GTR_REC_FAILED) say(x, "Warning: the run record %s could not be written, so burner history does not show this search", x->recp);
     if (have_sug && (wr & GTR_RES_FAILED)) say(x, "Warning: the result record %s could not be written: the suggestion is not kept for SRS's profiles", x->resp);
     {
-        char o1[40], o2[40], o3[40], o4[40], o5[48], sq[4400] = "";
+        char o1[40], o2[40], o3[40], o4[40], o5[48], sq[4400] = "", fq[64] = "";
+        if (x->fc_total > 0) snprintf(fq, sizeof fq, ",\"final_passed\":%d,\"final_total\":%d", x->fc_pass, x->fc_total);   /* (3.1.0) */
         if (x->safe_text[0]) {   /* (3.1.0: its own field, so a reader never has to find it in the summary) */
             char q2[4200];
             snprintf(sq, sizeof sq, ",\"safe_return\":%s,\"safe_text\":%s", x->safe_done ? "true" : "false", jq(q2, sizeof q2, x->safe_text));
         }
-        emit(x, "search_end", ",\"ending\":\"%s\",\"failure\":\"%s\"%s%s%s,\"checked\":%s,\"returned\":%s,\"service_gone\":%s,\"card_session\":\"%s\",\"text\":%s%s%s%s%s",
+        emit(x, "search_end", ",\"ending\":\"%s\",\"failure\":\"%s\"%s%s%s,\"checked\":%s,\"returned\":%s,\"service_gone\":%s,\"card_session\":\"%s\",\"text\":%s%s%s%s%s%s",
              ending, failure,
              oi(o1, sizeof o1, "last_good", have_good ? last_good : BS_NONE), oi(o2, sizeof o2, "suggestion", have_sug ? sug : BS_NONE),
              oi(o5, sizeof o5, "partial_suggestion", have_part ? part : BS_NONE), checked ? "true" : "false", returned ? "true" : "false",
              x->svc_gone ? "true" : "false", x->svc_gone ? "none" : sess_word,
              jq(q, sizeof q, summary), oi(o3, sizeof o3, "start_value", x->start_v[ax_gtv(x->ax)] == GTN_NONE ? BS_NONE : x->start_v[ax_gtv(x->ax)]),
              oi(o4, sizeof o4, "end_value", end_v[ax_gtv(x->ax)] == GTN_NONE ? BS_NONE : end_v[ax_gtv(x->ax)]),
-             x->past_ok ? ",\"past_cap\":true" : "", sq);
+             x->past_ok ? ",\"past_cap\":true" : "", sq, fq);
     }
     if (!o->events) {
         printf("\nResult: %s\n", summary);

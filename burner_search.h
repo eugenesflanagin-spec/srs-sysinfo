@@ -256,6 +256,14 @@ double bs_bw_need_pct(int best_mhz, int mhz);
 void bs_judge(const bs_step_in *in, bs_step_out *out);
 /* the label of a failure word, for tables ("wrong results", "GPU reset", ...) */
 const char *bs_failure_words(const char *failure);
+/* 3.1.0 (the owner stopped a final check twice, thinking it ran forever: the row showed only "56 s of 60", which began
+   again with every load): the final check's whole progress in one line. val: the value, as shown ("-130 mV"); index:
+   the load running (or, pausing, the one that just passed), 1 .. total; passed: loads that passed so far; load_s /
+   pause_s: one load and the pause after it (load_s 0 = not known: an older runner's log - no time left is said);
+   in_load_s: seconds into the running load; pausing: the pause after load index. "about N min left" counts ~5 s of
+   start-up per load, as the runner takes it. */
+void bs_final_progress(char *b, size_t n, const char *val, int index, int total, int passed, int load_s, int pause_s,
+                       double in_load_s, int pausing);
 
 /* SRS's GPU service's reset watch, read twice (3.0 triple check: these decisions of the runner, unit-tested). Did the
    service restart between the two reads? Another start id (when both reads have one), or a reset count or an event
@@ -353,6 +361,9 @@ typedef struct {
     int safe_return;                /* search_end (3.1.0): a start value had crashed the card, so other values were put
                                        back (safe_text says which and why; "returned" means back on THOSE values) */
     char safe_text[1024];
+    int final_load_s, final_pause_s;   /* search_start (3.1.0): one load of the final check and the pause after it (0 = not
+                                          given: an older runner's log - the window then shows no time left) */
+    int final_passed, final_total;     /* search_end (3.1.0): loads of the final check that passed / planned (0/0 = none ran) */
 } bs_event;
 /* one line -> e. 1 = an event SRS knows; 0 = not one (broken, too long, unknown) */
 int bs_event_parse(const char *line, bs_event *e);

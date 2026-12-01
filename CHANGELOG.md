@@ -137,6 +137,24 @@ SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affi
 
 ### Fixed
 
+- **Fixed: the final check looked endless, so it was stopped after its loads had passed.** (The owner's hands-on test
+  of 3.1.0 on 2026-12-01: two undervolt searches, 15:30 and 16:40, were stopped during the final check - after 5 of
+  its 10 loads at −180 mV had passed, and after 1 at −130 mV - so both ended without a suggestion.) The final check is
+  10 loads of 60 s with a 15 s pause after each (about 12.5 minutes), but the running row showed only "running: 56 s
+  of 60", which began again with every load, and "load 1 of 10" sat small in the line on top. Now the line on top
+  shows the whole check: "Final check at -130 mV: load 4 of 10 - 3 passed - about 9 min left. Its length: Options,
+  Final check (minutes).", and between two loads "load 3 of 10 passed (3 passed so far) - pause 15 s, load 4 of 10
+  next"; each row names its load ("final check: load 4 of 10: 20 s of 60", "final check: load 3 of 10 passed"); the
+  plan names the Options box. After a Stop during the final check the result says how far it got ("3 of its 10 loads
+  at -20 mV passed before you stopped it", how long the whole check takes) and - as before - that the value is only a
+  partial suggestion: SRS writes no search result for it, so Import a search result... cannot take it (the safety rule
+  stays); the text names how to use it anyway (Try a setting, Apply, then Save current values as..., not checked).
+  The runner says it too: the run record's `final_check` ("not finished after 300 s: 5 of 10 loads passed"), the
+  summary ("(5 of its 10 loads passed)"), `search_start` gets `final_load_s` / `final_pause_s` and `search_end`
+  `final_passed` / `final_total`. Tests: tests/burner_search_unit.c (the progress line: running, pause, the last load,
+  an older log without the load length; the new fields), tests/burner-search-test.sh (Stop in the pause after load 1
+  of 4: record, summary, events), tests/burner-search-gui-test.sh (a followed final check: the status, the rows, the
+  pause, the result after Stop).
 - **Fixed: a search put back start values that had just crashed the card - and the card crashed again.** (The owner's
   hands-on test of 3.1.0-0.1 on 2026-12-01, SRS's GPU service journal: a Quick tune stress test at −150 mV ended in a
   GPU reset at 12:17, and the search's end put its start values - −150 mV, +400 MHz - back at 12:17:42; the next

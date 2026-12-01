@@ -313,6 +313,60 @@ sect "$TMP/gui-fake2.log" 3 >"$TMP/f3"
 has "$TMP/f3" "status: The search did not start (nothing was changed by it): SRS's GPU service did not open a tuning session: a made-up refusal (busy). The card is on: voltage offset 0 mV" "a search that did not start: said so, with the values the card is on (never \"NOT confirmed back\")"
 grep -q "NOT confirmed" "$TMP/f3" && bad "... it claims the card is not confirmed back" || ok "... no false \"card NOT confirmed back\""
 
+echo "== 3.1.0 (owner): the final check shows its whole progress"
+# the owner stopped a final check twice after its loads had passed (it looked endless: the row's "56 s of 60" began again
+# with every load)
+python3 -I - "$TMP/fakefc" "$TMP/fakefc.end" "$TMP/fakefp" "$TMP/fakefp.end" <<'PY'
+import json, sys
+def L(**k):
+    k.setdefault("t_s", 1.0)
+    return json.dumps(k) + "\n"
+def head(run):
+    t = L(event="search_start", run=run, kind="undervolt", card="0000:0c:00.0", values=[-30, -40], total=2, seconds=1, now=-10,
+          final_s=600, final_load_s=60, final_pause_s=15)
+    for i, v in ((1, -30), (2, -40)):
+        t += L(event="step_start", run=run, value=v, index=i, total=2, seconds=1)
+        t += L(event="step_result", run=run, value=v, index=i, total=2, verdict="pass", failure="", detail="", seconds=1, gflops=100.0)
+    for i in (1, 2, 3):
+        t += L(event="final_check", run=run, value=-20, index=i, total=10, seconds=60)
+        t += L(event="final_result", run=run, value=-20, index=i, total=10, verdict="pass", failure="", detail="", seconds=65, gflops=100.0)
+    return t
+def end(run):
+    return (L(event="final_result", run=run, value=-20, index=4, total=10, verdict="none", failure="stopped", detail="stopped before the step was finished", seconds=20)
+            + L(event="session_end", run=run, ok=True, pending=False, text="")
+            + L(event="search_end", run=run, ending="no-verdict", failure="stopped", last_good=-40, partial_suggestion=-20, checked=False,
+                returned=True, service_gone=False, card_session="none", final_passed=3, final_total=10, start_value=-10, end_value=-10,
+                text="no suggestion: the search was stopped before the final check of -20 mV passed (3 of its 10 loads passed), so it suggests nothing"))
+open(sys.argv[1], "w").write(head("fakefc") + L(event="final_check", run="fakefc", value=-20, index=4, total=10, seconds=60)
+    + L(event="sample", run="fakefc", value=-20, step_t_s=20.0, gflops=100.0, errors=0, hot_c=70, power_w=300))
+open(sys.argv[2], "w").write(end("fakefc"))
+open(sys.argv[3], "w").write(head("fakefp"))
+open(sys.argv[4], "w").write(L(event="final_check", run="fakefp", value=-20, index=4, total=10, seconds=60) + end("fakefp"))
+PY
+printf 'show\nwait-step\n#\n#\ndump\nwait-end\ndump\nquit\n' >"$TMP/script-fakefc"
+holder fakefc "$TMP/fakefc" "load 4 of 10" "$TMP/fakefc.end"
+gui fakefc
+wait "$HPID" 2>/dev/null; HPID=
+sect "$TMP/gui-fakefc.log" 3 >"$TMP/fc1"
+has "$TMP/fc1" "status: Final check at -20 mV: load 4 of 10 - 3 passed - about 9 min left. Its length: Options, Final check (minutes)." \
+    "during the final check the status line shows its whole progress: load 4 of 10, 3 passed, about 9 min left, where its length is set"
+has "$TMP/fc1" "row: -20 mV | final check: load 4 of 10: 20 s of 60" "  ... the running row names the load, not only its seconds"
+has "$TMP/fc1" "row: -20 mV | final check: load 3 of 10 passed" "  ... each finished load's row says which load passed"
+sect "$TMP/gui-fakefc.log" 5 >"$TMP/fc2"
+has "$TMP/fc2" "No suggestion - the final check did not finish: 3 of its 10 loads at -20 mV passed before you stopped it (the whole check takes about 14 min; its length: Options, Final check (minutes))." \
+    "Stop during the final check: the result says how many loads passed, how long the whole check takes and where its length is set"
+has "$TMP/fc2" "Partial suggestion: -20 mV - PARTIAL, not checked by the whole final check" "  ... the value is a partial suggestion, said so"
+has "$TMP/fc2" "Import a search result... on the Profiles page cannot take it. To use it anyway: Try a setting, set -20 mV, Apply - then Save current values as..." \
+    "  ... it is no search result (Import cannot take it: the safety rule holds) - and how to use it anyway"
+widthok "$TMP/fc2" "the page with the final check's partial result"
+printf 'show\nwait-step\n#\n#\ndump\nwait-end\nquit\n' >"$TMP/script-fakefp"
+holder fakefp "$TMP/fakefp" "pause 15 s" "$TMP/fakefp.end"
+gui fakefp
+wait "$HPID" 2>/dev/null; HPID=
+sect "$TMP/gui-fakefp.log" 3 >"$TMP/fp1"
+has "$TMP/fp1" "status: Final check at -20 mV: load 3 of 10 passed (3 passed so far) - pause 15 s, load 4 of 10 next - about 10 min left." \
+    "in the pause between two loads: what passed, the pause, the next load and the time left"
+
 echo "== the note of a step that never finished, and Forget"
 mkdir -p "$XDG_STATE_HOME/srs"
 printf '{"format":"srs-burner-crash","axis":"undervolt","card":"%s","value":-70,"started":"2026-11-25T09:00:00+0000"}\n' "$PCI" >| "$XDG_STATE_HOME/srs/burner-crash-undervolt-0000-0c-00.0.json"

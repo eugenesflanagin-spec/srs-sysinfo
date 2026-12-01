@@ -786,7 +786,11 @@ for c in "kmsg|a ring timeout of this card in the pause" "restart|SRS's GPU serv
     case "$act" in
         kmsg) js "$REC" 'd["steps"][-1]["failure"] == "kernel-reset" and "during the pause" in d["steps"][-1]["detail"] and "FAILED" in d["final_check"] and d["suggestion"] is None' ;;
         restart|loadrestart) js "$REC" 'd["steps"][-1]["failure"] == "service-restarted" and "withdrawn" in d["final_check"] and d["suggestion"] is None and d["partial_suggestion"] is None' ;;
-        stop) js "$REC" 'd["suggestion"] is None and d["partial_suggestion"] == -20 and d["card_returned"] is True' && [ ! -e "$MK" ] ;;
+        stop) js "$REC" 'd["suggestion"] is None and d["partial_suggestion"] == -20 and d["card_returned"] is True' && [ ! -e "$MK" ] &&
+              # 3.1.0 (owner): how far the final check got - in the record, the summary and the events
+              js "$REC" '"1 of 4 loads passed" in d["final_check"] and "(1 of its 4 loads passed)" in d["summary"]' &&
+              grep -q '"event":"search_start".*"final_load_s":1,"final_pause_s":6' "$RUNS/fp$act.jsonl" &&
+              grep -q '"event":"search_end".*"final_passed":1,"final_total":4' "$RUNS/fp$act.jsonl" ;;
     esac && [ "$RC" = 1 ] && waitfree && [ "$(vo)" = "0mV" ] && ok "$what: as the rules say (exit 1), the card back at 0 mV" || { bad "$what: exit $RC, $(vo)"; recf "$REC"; }
 done
 

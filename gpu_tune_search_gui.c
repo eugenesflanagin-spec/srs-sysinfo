@@ -81,6 +81,8 @@ typedef struct {
     char ended_run[64];             /* the run this page followed to its end (the lock is held a moment longer) */
     char seen_run[64];              /* the running search the page has shown (followed, or named as another one) */
     int total, value, seconds, final_s_override;
+    /* 3.1.0 (the owner's hands-on test): the final check shows its whole progress (fc_*: load i of N, passed, time left) */
+    int in_final, fc_on, fc_off, fc_index, fc_total, fc_pass;
     /* (3.0 RTM, owner F7) why Start is greyed must always show: blocked = the page's orange line names a reason (refresh);
        nums_update never turns Start on past it. While LACT runs and the administrator allows tests, the page offers
        "Test anyway while LACT runs" (lact_offer) and Start needs it ticked; the search then gets --override-lact */
@@ -256,7 +258,7 @@ static void nums_update(sgui *S)
         int mins = (n * c.seconds + c.final_s + 59) / 60;
         if (g->junction_c >= 0 || g->edge_c >= 0) snprintf(tl, sizeof tl, "%s %d C", g->junction_c >= 0 ? "hotspot (junction)" : "edge", gtune_search_limit_get());
         else snprintf(tl, sizeof tl, "%d C - but this card reports no temperature, so the limit cannot stop a step", gtune_search_limit_get());
-        if (c.final_s) snprintf(fin, sizeof fin, "%d minute%s of load at the suggestion, in 60 s load / 15 s pause cycles", (c.final_s + 59) / 60,
+        if (c.final_s) snprintf(fin, sizeof fin, "%d minute%s of load at the suggestion, in 60 s load / 15 s pause cycles (Options: Final check (minutes))", (c.final_s + 59) / 60,
                                 (c.final_s + 59) / 60 == 1 ? "" : "s");
         else snprintf(fin, sizeof fin, "none - the result will say \"not checked\"");
         if (S->ax == BS_AX_VRAM)
@@ -320,7 +322,7 @@ static void nums_update(sgui *S)
         char fin[200], tl[160];
         if (g->junction_c >= 0 || g->edge_c >= 0) snprintf(tl, sizeof tl, "%s %d C", g->junction_c >= 0 ? "hotspot (junction)" : "edge", gtune_search_limit_get());
         else snprintf(tl, sizeof tl, "%d C - but this card reports no temperature, so the limit cannot stop a step", gtune_search_limit_get());
-        if (c.final_s) snprintf(fin, sizeof fin, "%d minute%s of load at the suggestion, in 60 s load / 15 s pause cycles", (c.final_s + 59) / 60,
+        if (c.final_s) snprintf(fin, sizeof fin, "%d minute%s of load at the suggestion, in 60 s load / 15 s pause cycles (Options: Final check (minutes))", (c.final_s + 59) / 60,
                                 (c.final_s + 59) / 60 == 1 ? "" : "s");
         else snprintf(fin, sizeof fin, "none - the result will say \"not checked\"");
         char dp[400] = "", v5[24];
@@ -591,10 +593,22 @@ static void not_started(sgui *S, const char *why)
     S->trial_kept = 0;
 }
 
+/* 3.1.0 (owner): the final check's whole progress on the status line - load i of N, how many passed, the pause, about how
+   long it still takes - and where its length is set (it looked endless: the row's "56 s of 60" began again every load) */
+static void fc_status(sgui *S, double in_load_s, int pausing)
+{
+    char t[500], v[24];
+    size_t l;
+    bs_final_progress(t, sizeof t, sv(S->ax, v, sizeof v, S->value), S->fc_index, S->fc_total, S->fc_pass, S->fc_on, S->fc_off, in_load_s, pausing);
+    l = strlen(t);
+    if (!(pausing && S->fc_index >= S->fc_total)) snprintf(t + l, sizeof t - l, " Its length: Options, Final check (minutes).");
+    gtk_label_set_text(GTK_LABEL(S->status), t);
+}
+
 static gboolean pause_idle(gpointer d);
 static void on_event(sgui *S, const bs_event *e)
 {
-    char t[900], v[24], v2[24];
+    char t[1600], v[24], v2[24];
     switch (e->kind) {
     case BSE_START:
         gtk_list_store_clear(S->steps);
@@ -602,6 +616,9 @@ static void on_event(sgui *S, const bs_event *e)
         S->npt = 0;
         S->nhill = 0;
         S->total = e->total;
+        S->in_final = S->fc_index = S->fc_total = S->fc_pass = 0;
+        S->fc_on = e->final_load_s > 0 ? e->final_load_s : 0;   /* (0: an older runner's log - no time left is said) */
+        S->fc_off = e->final_pause_s > 0 ? e->final_pause_s : 0;
         snprintf(t, sizeof t, "Search started: %d values, %d s each.", e->total, e->seconds);
         gtk_label_set_text(GTK_LABEL(S->status), t);
         gtk_label_set_text(GTK_LABEL(S->result), "");
@@ -611,24 +628,41 @@ static void on_event(sgui *S, const bs_event *e)
         S->have_cur = 1;
         S->value = e->value;
         S->seconds = e->seconds;
-        row_text(S, e, e->kind == BSE_FINAL ? "final check: running" : "running");
+        S->in_final = e->kind == BSE_FINAL;
+        if (S->in_final) {
+            char res[80];
+            S->fc_index = e->index;
+            S->fc_total = e->total;
+            snprintf(res, sizeof res, "final check: load %d of %d running", e->index, e->total);
+            row_text(S, e, res);
+            gtk_list_store_set(S->steps, &S->cur, SC_SECONDS, "", -1);
+            fc_status(S, 0, 0);
+            break;
+        }
+        row_text(S, e, "running");
         gtk_list_store_set(S->steps, &S->cur, SC_SECONDS, "", -1);
-        if (e->kind == BSE_FINAL) snprintf(t, sizeof t, "Final check at %s: load %d of %d (%d s)", sv(S->ax, v, sizeof v, e->value), e->index, e->total, e->seconds);
-        else snprintf(t, sizeof t, "Step %d of %d: %s", e->index, e->total, sv(S->ax, v, sizeof v, e->value));
+        snprintf(t, sizeof t, "Step %d of %d: %s", e->index, e->total, sv(S->ax, v, sizeof v, e->value));
         gtk_label_set_text(GTK_LABEL(S->status), t);
         break;
     case BSE_SAMPLE:
         if (S->npt < SG_MAXPT) { S->pt_t[S->npt] = e->t_s; S->pt_g[S->npt] = S->ax == BS_AX_VRAM ? e->bw : e->gflops; S->pt_v[S->npt] = e->value; S->npt++; }
         if (S->have_cur) {
-            char res[40];
-            snprintf(res, sizeof res, "running: %.0f s of %d", e->step_t_s < 0 ? 0 : e->step_t_s, S->seconds);
+            char res[80];
+            if (S->in_final) {   /* 3.1.0: which load, not only its seconds (they begin again with every load) */
+                snprintf(res, sizeof res, "final check: load %d of %d: %.0f s of %d", S->fc_index, S->fc_total, e->step_t_s < 0 ? 0 : e->step_t_s, S->seconds);
+                fc_status(S, e->step_t_s, 0);
+            } else snprintf(res, sizeof res, "running: %.0f s of %d", e->step_t_s < 0 ? 0 : e->step_t_s, S->seconds);
             row_text(S, e, res);
         }
         gtk_widget_queue_draw(S->plot);
         break;
     case BSE_RESULT: case BSE_FINAL_RESULT: {
-        char res[200];
-        snprintf(res, sizeof res, "%s%s", e->kind == BSE_FINAL_RESULT ? "final check: " : "",
+        char res[200], fpre[64] = "";
+        if (e->kind == BSE_FINAL_RESULT) {   /* 3.1.0: which load of the final check (a failure in the pause after one has no index) */
+            if (e->index > 0) snprintf(fpre, sizeof fpre, "final check: load %d of %d%s", e->index, e->total, e->verdict == BSV_PASS ? " " : ": ");
+            else snprintf(fpre, sizeof fpre, "final check, the pause after load %d: ", S->fc_index);
+        }
+        snprintf(res, sizeof res, "%s%s", fpre,
                  e->verdict == BSV_PASS ? "passed" : e->verdict == BSV_LIMIT ? "refused (a limit)" : e->verdict == BSV_FAIL ? bs_failure_words(e->failure) : bs_failure_words(e->failure));
         if (e->verdict == BSV_FAIL && (!strcmp(e->failure, "speed-drop") || !strcmp(e->failure, "bandwidth-flat") || !strcmp(e->failure, "bandwidth-fell")))
             snprintf(res, sizeof res, "ENDS HERE: %s", bs_failure_words(e->failure));
@@ -638,6 +672,12 @@ static void on_event(sgui *S, const bs_event *e)
             snprintf(res, sizeof res, "passed: %.3f GFLOPS/W", e->gflops / e->watts);   /* (the draw is in the Power column: the
                                                                                            row stays narrow enough for Speed) */
         if (S->have_cur) row_text(S, e, res);
+        if (e->kind == BSE_FINAL_RESULT && e->verdict == BSV_PASS && e->index > 0) {   /* 3.1.0: the pause, and what comes next */
+            S->fc_pass++;
+            S->fc_index = e->index;
+            if (e->total > 0) S->fc_total = e->total;
+            fc_status(S, -1, 1);
+        }
         if (S->ax == BS_AX_VRAM && e->kind == BSE_RESULT && e->bw > 0 && S->nhill < BS_MAX_STEPS) {   /* the hill: one point per step */
             S->hill_v[S->nhill] = e->value;
             S->hill_bw[S->nhill] = e->bw;
@@ -725,7 +765,25 @@ static void on_event(sgui *S, const bs_event *e)
                      "setting, voltage offset %s, Apply.", sv(S->ax, v, sizeof v, e->suggestion),
                      e->checked ? "checked by the final check" : "NOT checked", sv(S->ax, v2, sizeof v2, e->last_good),
                      e->checked ? "" : " (only when checked)", sv(S->ax, v, sizeof v, e->suggestion));
-        else if (e->have_partial)
+        else if (e->have_partial && e->final_total > 0) {
+            /* 3.1.0 (the owner stopped a final check twice after its loads had passed): how far the final check got, that
+               a partial suggestion is no search result (Import a search result... cannot take it: the safety rule), how
+               to use it anyway, and where the final check's length is set */
+            char how[80], dur[80] = "", v3[24];
+            int per = S->fc_on > 0 ? S->fc_on + 5 : 0;
+            if (!strcmp(e->failure, "stopped")) snprintf(how, sizeof how, "you stopped it");
+            else if (!strcmp(e->failure, "temperature-limit")) snprintf(how, sizeof how, "it reached the temperature limit");
+            else snprintf(how, sizeof how, "it ended without a verdict (%s)", bs_failure_words(e->failure));
+            if (per) snprintf(dur, sizeof dur, "the whole check takes about %d min; ",
+                              (e->final_total * per + (e->final_total - 1) * S->fc_off + 59) / 60);
+            snprintf(t, sizeof t, "No suggestion - the final check did not finish: %d of its %d loads at %s passed before %s (%sits length: Options, "
+                     "Final check (minutes)).\nPartial suggestion: %s - PARTIAL, not checked by the whole final check (%s value that passed: %s). "
+                     "SRS keeps no search result for a partial suggestion, so Import a search result... on the Profiles page cannot take it. To "
+                     "use it anyway: Try a setting, set %s, Apply - then Save current values as... on the Profiles page (not checked). A whole "
+                     "search, with its final check to the end, is safer.", e->final_passed, e->final_total, sv(S->ax, v3, sizeof v3, e->partial),
+                     how, dur, sv(S->ax, v, sizeof v, e->partial), S->A->far_word, sv(S->ax, v2, sizeof v2, e->last_good),
+                     sv(S->ax, v3, sizeof v3, e->partial));
+        } else if (e->have_partial)
             snprintf(t, sizeof t, "No suggestion - the search did not finish. Partial suggestion: %s - PARTIAL, not checked by the final check "
                      "(%s value that passed: %s). Use it only with care; a whole search (or a final check) is safer.",
                      sv(S->ax, v, sizeof v, e->partial), S->A->far_word, sv(S->ax, v2, sizeof v2, e->last_good));

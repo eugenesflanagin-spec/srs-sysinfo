@@ -1127,11 +1127,14 @@ forget it), or a folder of the search's files cannot take a file - the state fol
 time.
 
 The event lines (`--events`, and always in `~/.local/state/srs/burner-runs/RUN.jsonl`): `search_start` (values,
-card, limits, kernel_watch), `step_start`, `sample` (step_t_s, gflops, errors, hot_c, power_w, clock_mhz), `step_result`
+card, limits, kernel_watch; 3.1.0: `final_load_s` and
+`final_pause_s`, one load of the final check and the pause after it), `step_start`, `sample` (step_t_s, gflops, errors, hot_c, power_w, clock_mhz), `step_result`
 (verdict pass / fail / none / limit, failure, detail, seconds, gflops, errors, hot_c, power_w), `quiet_wait`, `step_back`,
 `final_check`, `final_result`, `note` (text), `session_end` (ok, pending; `service_gone` when the service stopped
 running), `search_end` (ending completed / failure / limit / no-verdict / not-started, failure, last_good, suggestion,
-partial_suggestion, checked, returned, service_gone, text, start_value, end_value; a search that did not start has no `returned`:
+partial_suggestion, checked, returned, service_gone, text, start_value, end_value; 3.1.0: `final_passed` and
+`final_total`, the final check's loads that passed and the planned loads, when it began - after a Stop during it
+the run record's `final_check` and summary also say *N of M loads passed*; a search that did not start has no `returned`:
 it changed nothing). `step_back` has `ok` and, when it failed, `detail`. Every line has `event`, `t_s`
 (seconds since the start) and `run`. Failure words: compute-errors, kernel-reset, service-reset, no-answer,
 device-lost, runtime-error, timeout, crash, card-gone, temperature-limit, stopped, not-started, setup-error,

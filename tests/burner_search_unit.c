@@ -1113,6 +1113,29 @@ int main(void)
 #undef PJ
 #undef FULL
     }
+    {   /* 3.1.0 (the owner stopped a final check twice, thinking it ran forever): its whole progress, the new event fields */
+        char b[400];
+        bs_event e;
+        bs_final_progress(b, sizeof b, "-130 mV", 4, 10, 3, 60, 15, 20, 0);
+        CHECK(!strcmp(b, "Final check at -130 mV: load 4 of 10 - 3 passed - about 9 min left."), "final check, load 4 of 10 running at 20 s: 3 passed, about 9 min left (45 + 6 x 80 s)");
+        bs_final_progress(b, sizeof b, "-130 mV", 1, 10, 0, 60, 15, 0, 0);
+        CHECK(!strcmp(b, "Final check at -130 mV: load 1 of 10 - about 14 min left."), "  ... load 1 of 10 just begun: no \"passed\", about 14 min (65 + 9 x 80 s)");
+        bs_final_progress(b, sizeof b, "-130 mV", 3, 10, 3, 60, 15, -1, 1);
+        CHECK(!strcmp(b, "Final check at -130 mV: load 3 of 10 passed (3 passed so far) - pause 15 s, load 4 of 10 next - about 10 min left."),
+              "  ... the pause after load 3: what passed, the pause, the next load, about 10 min (15 + 7 x 65 + 6 x 15 s)");
+        bs_final_progress(b, sizeof b, "-130 mV", 10, 10, 10, 60, 15, -1, 1);
+        CHECK(!strcmp(b, "Final check at -130 mV: all 10 loads passed."), "  ... after the last load: all passed, never \"next\"");
+        bs_final_progress(b, sizeof b, "-130 mV", 10, 10, 9, 60, 15, 50, 0);
+        CHECK(!strcmp(b, "Final check at -130 mV: load 10 of 10 - 9 passed - less than a minute left."), "  ... the last load near its end: less than a minute");
+        bs_final_progress(b, sizeof b, "-130 mV", 4, 10, 3, 0, 0, 20, 0);
+        CHECK(!strcmp(b, "Final check at -130 mV: load 4 of 10 - 3 passed."), "  ... an older runner's log (no load length): no time left is said");
+        CHECK(bs_event_parse("{\"event\":\"search_start\",\"run\":\"u1\",\"now\":-110,\"final_s\":600,\"final_load_s\":60,\"final_pause_s\":15}", &e) &&
+              e.final_load_s == 60 && e.final_pause_s == 15, "search_start: the final check's load / pause are read");
+        CHECK(bs_event_parse("{\"event\":\"search_start\",\"run\":\"u1\",\"final_s\":600}", &e) && e.final_load_s == 0 && e.final_pause_s == 0,
+              "  ... an older runner's search_start: none of them");
+        CHECK(bs_event_parse("{\"event\":\"search_end\",\"run\":\"u1\",\"ending\":\"no-verdict\",\"failure\":\"stopped\",\"partial_suggestion\":-130,\"final_passed\":5,\"final_total\":10}", &e) &&
+              e.final_passed == 5 && e.final_total == 10 && e.have_partial && e.partial == -130, "search_end: the final check's passed / planned loads are read");
+    }
     printf(fails ? "burner_search_unit: %d FAILED\n" : "burner_search_unit: all ok\n", fails);
     return fails != 0;
 }

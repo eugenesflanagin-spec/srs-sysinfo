@@ -91,6 +91,7 @@ struct qgui {
     long off;
     guint timer, tick_t;
     int total, index, value, seconds, final_s, passes, fails, final_on, hot, power;
+    int fc_on, fc_off, fc_pass, fc_pausing;   /* 3.1.0 (owner): the final check's load / pause, its loads that passed, its pause */
     double step_t;
     time_t began;
     /* its end */
@@ -559,8 +560,13 @@ static void progress_text(qgui *Q)
         if (Q->hot > 0) snprintf(hot, sizeof hot, " Hottest: %d C.", Q->hot);
         snprintf(t, sizeof t, "Step %d of %d: %s - about %ld min %02ld s left. Passed so far: %d, failed: %d.%s",
                  Q->index, Q->total, fv(a, sizeof a, Q->value, A->unit, A->sign), left / 60, left % 60, Q->passes, Q->fails, hot);
-        if (Q->final_on) snprintf(t, sizeof t, "Final check at %s: load %d of %d. Passed so far: %d, failed: %d.", fv(a, sizeof a, Q->value, A->unit, A->sign),
-                                  Q->index, Q->total, Q->passes, Q->fails);
+        if (Q->final_on) {   /* 3.1.0 (owner: it looked endless): the search page's own line - passed, the pause, the time left */
+            size_t l;
+            bs_final_progress(t, sizeof t, fv(a, sizeof a, Q->value, A->unit, A->sign), Q->index, Q->total, Q->fc_pass, Q->fc_on, Q->fc_off,
+                              Q->fc_pausing ? -1 : Q->step_t, Q->fc_pausing);
+            l = strlen(t);
+            if (!(Q->fc_pausing && Q->index >= Q->total)) snprintf(t + l, sizeof t - l, " Its length: Durations, Final check.");
+        }
     } else snprintf(t, sizeof t, "%s: starting...", Q->kind == 1 ? "Test" : Q->kind == 2 ? "Stress test of the plan" : A->title);
     gtk_label_set_text(GTK_LABEL(Q->prog), t);
 }
@@ -623,12 +629,14 @@ static void run_end(qgui *Q, const bs_event *e)
 static void on_event(qgui *Q, const bs_event *e)
 {
     switch (e->kind) {
-    case BSE_START: Q->total = e->total; Q->passes = Q->fails = 0; Q->index = 0; break;
+    case BSE_START: Q->total = e->total; Q->passes = Q->fails = 0; Q->index = 0;
+        Q->fc_on = e->final_load_s > 0 ? e->final_load_s : 0; Q->fc_off = e->final_pause_s > 0 ? e->final_pause_s : 0; Q->fc_pass = Q->fc_pausing = 0; break;
     case BSE_STEP: Q->final_on = 0; Q->index = e->index; Q->total = e->total; Q->value = e->value; Q->seconds = e->seconds; Q->step_t = 0; break;
-    case BSE_FINAL: Q->final_on = 1; Q->index = e->index; Q->total = e->total; Q->value = e->value; Q->seconds = e->seconds; Q->step_t = 0; break;
+    case BSE_FINAL: Q->final_on = 1; Q->fc_pausing = 0; Q->index = e->index; Q->total = e->total; Q->value = e->value; Q->seconds = e->seconds; Q->step_t = 0; break;
     case BSE_SAMPLE: Q->step_t = e->step_t_s; if (e->hot_c != BS_NONE && e->hot_c > Q->hot) Q->hot = e->hot_c; break;
     case BSE_RESULT: case BSE_FINAL_RESULT:
         if (e->verdict == BSV_PASS) Q->passes++; else if (e->verdict == BSV_FAIL) Q->fails++;
+        if (e->kind == BSE_FINAL_RESULT && e->verdict == BSV_PASS && e->index > 0) { Q->fc_pass++; Q->fc_pausing = 1; }
         if (e->hot_c != BS_NONE && e->hot_c > Q->hot) Q->hot = e->hot_c;
         break;
     case BSE_END: run_end(Q, e); break;
