@@ -581,17 +581,23 @@ static void run_end(qgui *Q, const bs_event *e)
     snprintf(Q->res_run, sizeof Q->res_run, "%s", Q->run);
     if (Q->kind == 1 && Q->ax == BS_AX_VRAM)   /* (several memory clocks: the search's own words) */
         snprintf(t, sizeof t, "Memory clock test up to %s: %s%s", fv(a, sizeof a, Q->value, A->unit, A->sign), e->text[0] ? e->text : e->ending,
-                 e->returned ? " The card is back on the values it had before." : "");
+                 e->returned && !e->safe_text[0] ? " The card is back on the values it had before." : "");
     else if (Q->kind == 1 || Q->kind == 2)
-        snprintf(t, sizeof t, "%s %s: %s.%s", Q->kind == 2 ? "The plan's stress test at" : "Test of", fv(a, sizeof a, Q->value, A->unit, A->sign),
-                 Q->fails ? "FAILED" : Q->passes ? "passed" : "no verdict", e->returned ? " The card is back on the values it had before." :
+        snprintf(t, sizeof t, "%s %s: %s.%s%s", Q->kind == 2 ? "The plan's stress test at" : "Test of", fv(a, sizeof a, Q->value, A->unit, A->sign),
+                 Q->fails ? "FAILED" : Q->passes ? "passed" : "no verdict", e->safe_text[0] ? " " : "",
+                 e->safe_text[0] ? e->safe_text : e->returned ? " The card is back on the values it had before." :
                  " SRS could not confirm that the card is back on the values it had before: check the card now.");
     else if (e->have_suggestion)
         snprintf(t, sizeof t, "%s suggests %s (%s).%s", A->title, fv(a, sizeof a, e->suggestion, A->unit, A->sign),
-                 e->checked ? "it passed the final check" : "NOT checked: no final check passed", e->returned ? " The card is back on the values it had before." : "");
+                 e->checked ? "it passed the final check" : "NOT checked: no final check passed",
+                 e->safe_text[0] ? "" : e->returned ? " The card is back on the values it had before." : "");
+    if (e->safe_text[0]) {   /* 3.1.0: a start value had crashed the card - what was put back instead, said in full */
+        size_t l = strlen(t);
+        snprintf(t + l, sizeof t - l, " %s", e->safe_text);
+    }
     else snprintf(t, sizeof t, "%s found no suggestion: %s", A->title, e->text[0] ? e->text : e->ending);
     gtk_label_set_text(GTK_LABEL(Q->res), t);
-    cls(Q->res, "burner-orange", Q->fails > 0 || (!e->have_suggestion && Q->kind == 0) || !e->returned);
+    cls(Q->res, "burner-orange", Q->fails > 0 || (!e->have_suggestion && Q->kind == 0) || !e->returned || e->safe_text[0]);
     say(Q, "%s", t);
     {   /* the result buttons: a value to use (a test that passed, a search's suggestion) */
         int have = (Q->kind == 1 && Q->ax != BS_AX_VRAM && Q->passes && !Q->fails) || ((Q->kind == 0 || Q->ax == BS_AX_VRAM) && Q->kind != 2 && e->have_suggestion);

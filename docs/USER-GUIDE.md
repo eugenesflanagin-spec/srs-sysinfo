@@ -4229,10 +4229,14 @@ Instead, in this order:
 
 1. this search's own suggestion, when it **passed its final check** just now (−140 mV in the owner's case);
 2. else **the last value SRS checked** on this card for that setting (a search result whose final check passed, from
-   any earlier search, and that never crashed the card since);
-3. else **factory settings** (*Go back to factory settings*).
+   any earlier search, that never crashed the card since, and that was checked **with the same other values** the
+   card would keep now - as a checked profile holds only for those);
+3. else **factory settings** (*Go back to factory settings*) - also when SRS's GPU service does not take the values
+   chosen in 1 or 2 (for example below a floor the administrator moved meanwhile).
 
-The other start values stay as they were. The search says it plainly, in its window, on the command line and in its
+The other start values stay as they were. Only if SRS's GPU service takes neither does the search's tuning session
+put the start values back after all, as before 3.1.0 - and the search says so in capitals: set a safe value yourself
+NOW. The window's result line never says "back on the values it had" then: it shows what was put back and why. The search says it plainly, in its window, on the command line and in its
 record, for example: *The start values were NOT put back: −150 mV crashed the card at 12:17 (GPU reset in the kernel
 log; run undervolt-plan-...). So SRS put back −140 mV, the value this search just checked, and the other start values
 as they were.*

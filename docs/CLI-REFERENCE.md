@@ -1051,10 +1051,12 @@ failures, the run records of the last 24 hours on this card (a failure that show
 the GPU no longer answering, wrong results - at a value as deep or as high) and the note of a step that never
 finished. If one of them crashed the card it is replaced, in this order, by this search's suggestion that passed its
 final check just now, else the last value SRS checked on this card for that setting (a search result whose final
-check passed, not a Quick tune test, that did not crash the card since), else factory settings (`gpu_reset_defaults`);
-the other start values stay as they were. That is sent in the search's own session (after the service's quiet wait
-following a reset), the session ends keeping it, and the text, the `session_end` event (`"safe_return":true`) and the
-run record's summary say what and why: *The start values were NOT put back: -150 mV crashed the card at 12:17 (GPU
+check passed, not a Quick tune test, that did not crash the card since, and whose `other_values_during_search` are the
+other values the card keeps now), else factory settings (`gpu_reset_defaults`) - also when the service refuses the
+chosen values; only when it refuses the factory reset too does the session's `restore start` put the start values
+back, and the text says so loudly. The other start values stay as they were. That is sent in the search's own session (after the service's quiet wait
+following a reset), the session ends keeping it, and the text, the `session_end` event (`"safe_return":true`), the
+`search_end` event (`safe_return`, `safe_text`) and the run record's summary (first) say what and why: *The start values were NOT put back: -150 mV crashed the card at 12:17 (GPU
 reset in the kernel log; run undervolt-plan-...). So SRS put back -140 mV, the value this search just checked, and
 the other start values as they were.* "Back on its start values" then means back on those values. A search that
 begins on such a value says so first (`--plan`, the start text and the window's Start dialog: *CAUTION: the card is

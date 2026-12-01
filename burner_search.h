@@ -350,6 +350,9 @@ typedef struct {
     double watts;                   /* step_result: the mean power draw during the step (-1 = not given) */
     int past_cap;                   /* search_end: the suggestion lies past the suggested limit (confirmed at the pause) */
     double bw;                      /* step_result / sample: the VRAM load's bandwidth (GB/s; -1 = not given) */
+    int safe_return;                /* search_end (3.1.0): a start value had crashed the card, so other values were put
+                                       back (safe_text says which and why; "returned" means back on THOSE values) */
+    char safe_text[1024];
 } bs_event;
 /* one line -> e. 1 = an event SRS knows; 0 = not one (broken, too long, unknown) */
 int bs_event_parse(const char *line, bs_event *e);

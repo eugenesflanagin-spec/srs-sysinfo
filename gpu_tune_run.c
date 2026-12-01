@@ -2846,7 +2846,9 @@ int gtr_search(const gtr_opts *o)
         say(x, "%s", x->safe_text);
         if (er && strcmp(x->S.code, "no-session")) say(x, "SRS's GPU service did not end the session cleanly (%s: %s)", x->S.code, x->S.msg);
     } else if (x->S.open && !x->sess_lost && !x->svc_gone) {
-        int er = gtune_session_end(x->st, &x->S, 1), oc = 1;
+        int er, oc = 1;
+        if (x->safe_text[0]) say(x, "%s", x->safe_text);   /* (3.1.0: nothing safer was taken - said loudly) */
+        er = gtune_session_end(x->st, &x->S, 1);
         char om[1600] = "";
         if (er && !strcmp(x->S.code, "no-service")) x->svc_gone = 1;   /* nobody there to put the card back: said below */
         if (!er && x->S.pending) {   /* a reset a moment ago, or the service has just started: it returns by itself after its quiet wait */
@@ -2979,9 +2981,10 @@ int gtr_search(const gtr_opts *o)
                      volt ? "voltage-floor=MV" : "sclk-ceiling=MHZ");
         }
     }
-    if (x->safe_done) {   /* 3.1.0: the start values had crashed the card: what was put back instead */
-        size_t l = strlen(summary);
-        snprintf(summary + l, sizeof summary - l, "; %s", x->safe_text);
+    if (x->safe_text[0]) {   /* 3.1.0: the start values had crashed the card: what was put back instead - FIRST, so no reader cuts it */
+        char tmp[sizeof summary];
+        snprintf(tmp, sizeof tmp, "%s %s", x->safe_text, summary);
+        snprintf(summary, sizeof summary, "%s", tmp);
     }
     if (x->above_note[0] && (have_sug || x->nrec)) {   /* the card above factory: what the table's numbers are measured against */
         size_t l = strlen(summary);
@@ -3015,15 +3018,19 @@ int gtr_search(const gtr_opts *o)
     if (wr & GTR_REC_FAILED) say(x, "Warning: the run record %s could not be written, so burner history does not show this search", x->recp);
     if (have_sug && (wr & GTR_RES_FAILED)) say(x, "Warning: the result record %s could not be written: the suggestion is not kept for SRS's profiles", x->resp);
     {
-        char o1[40], o2[40], o3[40], o4[40], o5[48];
-        emit(x, "search_end", ",\"ending\":\"%s\",\"failure\":\"%s\"%s%s%s,\"checked\":%s,\"returned\":%s,\"service_gone\":%s,\"card_session\":\"%s\",\"text\":%s%s%s%s",
+        char o1[40], o2[40], o3[40], o4[40], o5[48], sq[4400] = "";
+        if (x->safe_text[0]) {   /* (3.1.0: its own field, so a reader never has to find it in the summary) */
+            char q2[4200];
+            snprintf(sq, sizeof sq, ",\"safe_return\":%s,\"safe_text\":%s", x->safe_done ? "true" : "false", jq(q2, sizeof q2, x->safe_text));
+        }
+        emit(x, "search_end", ",\"ending\":\"%s\",\"failure\":\"%s\"%s%s%s,\"checked\":%s,\"returned\":%s,\"service_gone\":%s,\"card_session\":\"%s\",\"text\":%s%s%s%s%s",
              ending, failure,
              oi(o1, sizeof o1, "last_good", have_good ? last_good : BS_NONE), oi(o2, sizeof o2, "suggestion", have_sug ? sug : BS_NONE),
              oi(o5, sizeof o5, "partial_suggestion", have_part ? part : BS_NONE), checked ? "true" : "false", returned ? "true" : "false",
              x->svc_gone ? "true" : "false", x->svc_gone ? "none" : sess_word,
              jq(q, sizeof q, summary), oi(o3, sizeof o3, "start_value", x->start_v[ax_gtv(x->ax)] == GTN_NONE ? BS_NONE : x->start_v[ax_gtv(x->ax)]),
              oi(o4, sizeof o4, "end_value", end_v[ax_gtv(x->ax)] == GTN_NONE ? BS_NONE : end_v[ax_gtv(x->ax)]),
-             x->past_ok ? ",\"past_cap\":true" : "");
+             x->past_ok ? ",\"past_cap\":true" : "", sq);
     }
     if (!o->events) {
         printf("\nResult: %s\n", summary);
@@ -3169,9 +3176,23 @@ int gtr_card_crashed(const char *pci, int vo_mv, int sclk_mhz, int mclk_mhz, cha
     return 0;
 }
 
-/* the newest CHECKED search result on this card for axis (not a Quick tune test) whose value did not crash the card:
+/* the newest CHECKED search result on this card for axis (not a Quick tune test) whose value did not crash the card, and
+   that was checked WITH the other values now (sv: the voltage offset, core clock offset and memory clock it would be
+   put back with must be those of its "other_values_during_search", as a checked profile holds only for them):
    1 = *v, from (the run, as words) */
-static int last_checked(const char *pci, int axis, const char *skip_run, int *v, char *from, size_t fn)
+static int other_values_match(const char *t, int axis, const int sv[GTV_N])
+{
+    static const int gv[3] = { GTV_VO, GTV_SCLK, GTV_MCLK }, ax[3] = { BS_AX_VOLTAGE, BS_AX_CLOCK, BS_AX_VRAM };
+    const char *ov = tj_key(t, "other_values_during_search");
+    int k, x;
+    if (!ov) return 0;
+    for (k = 0; k < 3; k++) {
+        if (ax[k] == axis || sv[gv[k]] == GTN_NONE) continue;
+        if (!tj_num(tj_key(ov, axis_gtv_key(ax[k])), &x) || x != sv[gv[k]]) return 0;
+    }
+    return 1;
+}
+static int last_checked(const char *pci, int axis, const char *skip_run, const int sv[GTV_N], int *v, char *from, size_t fn)
 {
     char d[400], p[700];
     DIR *dd;
@@ -3195,7 +3216,7 @@ static int last_checked(const char *pci, int axis, const char *skip_run, int *v,
         tj_text(tj_key(t, "run"), run, sizeof run);
         tj_text(tj_key(tj_key(t, "card"), "pci"), cp, sizeof cp);
         if (bs_axis_find(kind) == axis && !strcmp(cp, pci) && run[0] && !gtr_run_is_test(run) && (!skip_run || strcmp(run, skip_run)) &&
-            tj_true(tj_key(t, "checked")) && tj_num(tj_key(tj_key(t, "values"), axis_gtv_key(axis)), &x) &&
+            tj_true(tj_key(t, "checked")) && tj_num(tj_key(tj_key(t, "values"), axis_gtv_key(axis)), &x) && other_values_match(t, axis, sv) &&
             !gtr_value_crashed(pci, axis, x, NULL, w2, sizeof w2)) {
             struct tm tm;
             char hm[32] = "?";
@@ -3231,20 +3252,41 @@ static int any_crash(const gtr_ctx *x, int axis, int v, char *why, size_t n)
     return own_crash(x, axis, v, why, n) || gtr_value_crashed(x->pci, axis, v, x->run, why, n);
 }
 
-/* 3.1.0: the search's end. 0 = the start values are not known to have crashed the card (the session's own return puts
-   them back, as before). 1 = they are: SRS sends safer values in the search's session instead (sug: this search's
-   suggestion that passed its final check, or BS_NONE), and x->safe_* say what and how it went */
+/* 3.1.0: the search's end. 0 = the start values are not known to have crashed the card, or every safer write was refused
+   (x->safe_text then says so): the session's own return puts the start values back, as before. 1 = they had crashed it,
+   and SRS put safer values on the card in the search's session (sug: this search's suggestion that passed its final
+   check, or BS_NONE): the chosen values, else factory settings. x->safe_* say what and why */
+static int safe_send(gtr_ctx *x, const bp_want *w0, char *code, size_t cn, char *msg, size_t mn)
+{
+    bp_want w = *w0;
+    gtune_result r;
+    double t0 = mono_s();
+    int rc = -1;
+    /* sent in the search's session, after the service's quiet wait following a GPU reset (reset-wait: tried again for up
+       to 2 minutes) - also after Stop: this is the return, not a step */
+    for (;;) {
+        int pc;
+        if (!x->S.open || x->sess_lost) { snprintf(code, cn, "session-ended"); snprintf(msg, mn, "the search's tuning session has ended"); return -1; }
+        pc = gtune_plan_check(x->st, x->idx, &w, code, cn, msg, mn);
+        if (pc == 1 && strcmp(code, "lact-running")) return -1;
+        code[0] = msg[0] = 0;
+        rc = gtune_send(x->st, x->idx, &w, x->S.token, &r);
+        if (!rc) return 0;
+        snprintf(code, cn, "%s", r.code);
+        snprintf(msg, mn, "%s", r.error);
+        if ((strcmp(r.code, "reset-wait") && strcmp(r.code, "busy")) || mono_s() - t0 > 120 || x->svc_gone) return -1;
+        heartbeat(x);
+        nap_ms(1000);
+    }
+}
 static int safe_return(gtr_ctx *x, int sug)
 {
     static const int gv[3] = { GTV_VO, GTV_SCLK, GTV_MCLK }, ax[3] = { BS_AX_VOLTAGE, BS_AX_CLOCK, BS_AX_VRAM };
     static const char *const un[GTV_N] = { "mV", "MHz", "MHz", "W" };
-    char why[3][500], from[3][300], t[2000], w2[500], vb[16];
-    int bad[3] = { 0, 0, 0 }, k, any = 0, tv[GTV_N], factory = 0, rc = -1;
+    char why[3][500], from[3][300], t[2000], w2[500], vb[16], code[32] = "", msg[600] = "", code2[32] = "", msg2[600] = "";
+    int bad[3] = { 0, 0, 0 }, k, any = 0, tv[GTV_N], factory = 0, sent = -1, f;
     size_t o = 0;
     bp_want w;
-    gtune_result r;
-    char code[32] = "", msg[600] = "";
-    double t0;
     for (k = 0; k < 3; k++) {
         int v = x->start_v[gv[k]];
         why[k][0] = from[k][0] = 0;
@@ -3256,70 +3298,72 @@ static int safe_return(gtr_ctx *x, int sug)
     for (k = 0; k < 3; k++) {
         int v2;
         if (!bad[k]) continue;
-        /* (the search's own suggestion has just passed its final check: it counts over older records - but never one as
-           deep / as high as a value that crashed the card in this run) */
+        /* (the search's own suggestion has just passed its final check WITH the other start values on the card: it counts
+           over older records - but never one as deep / as high as a value that crashed the card in this run) */
         if (ax[k] == x->ax && sug != BS_NONE && !own_crash(x, ax[k], sug, w2, sizeof w2)) {
             tv[gv[k]] = sug;
             snprintf(from[k], sizeof from[k], "the value this search just checked");
-        } else if (last_checked(x->pci, ax[k], x->run, &v2, from[k], sizeof from[k]) && !any_crash(x, ax[k], v2, w2, sizeof w2)) tv[gv[k]] = v2;
+        } else if (last_checked(x->pci, ax[k], x->run, x->start_v, &v2, from[k], sizeof from[k]) && !any_crash(x, ax[k], v2, w2, sizeof w2)) tv[gv[k]] = v2;
         else factory = 1;
     }
     memset(&w, 0, sizeof w);
-    if (factory) w.reset = 1;
-    else {
+    w.override_lact = x->o->override_lact;
+    if (!factory) {
         if (tv[GTV_VO] != GTN_NONE) { w.has_vo = 1; w.vo_mv = tv[GTV_VO]; }
         if (tv[GTV_SCLK] != GTN_NONE) { w.has_sclk = 1; w.sclk_off_mhz = tv[GTV_SCLK]; }
         if (tv[GTV_MCLK] != GTN_NONE) { w.has_mclk = 1; w.mclk_max_mhz = tv[GTV_MCLK]; }
         if (tv[GTV_POWER] != GTN_NONE) { w.has_power = 1; w.power_w = tv[GTV_POWER]; }
         /* the card's own start values (as the service's own return: design 7.z item 5); only the crashed one is replaced */
         w.past_suggested_cap = w.above_factory_power = 1;
+        sent = safe_send(x, &w, code, sizeof code, msg, sizeof msg);
     }
-    w.override_lact = x->o->override_lact;
-    /* sent in the search's session, after the service's quiet wait following a GPU reset (reset-wait: tried again for up
-       to 2 minutes) - also after Stop: this is the return, not a step */
-    for (t0 = mono_s();;) {
-        int pc;
-        if (!x->S.open || x->sess_lost) { snprintf(code, sizeof code, "session-ended"); snprintf(msg, sizeof msg, "the search's tuning session has ended"); break; }
-        pc = gtune_plan_check(x->st, x->idx, &w, code, sizeof code, msg, sizeof msg);
-        if (pc == 1 && strcmp(code, "lact-running")) break;
-        code[0] = msg[0] = 0;
-        rc = gtune_send(x->st, x->idx, &w, x->S.token, &r);
-        if (!rc) break;
-        snprintf(code, sizeof code, "%s", r.code);
-        snprintf(msg, sizeof msg, "%s", r.error);
-        if ((strcmp(r.code, "reset-wait") && strcmp(r.code, "busy")) || mono_s() - t0 > 120 || x->svc_gone) break;
-        heartbeat(x);
-        nap_ms(1000);
-    }
-    x->safe_done = 1;
-    x->safe_ok = rc == 0;
-    x->safe_factory = factory;
-    memcpy(x->safe_v, tv, sizeof tv);
-    if (factory) {   /* (the factory values SRS knows: offsets 0, the factory power limit; the memory clock as the driver sets it) */
-        int f;
-        for (f = 0; f < GTV_N; f++) x->safe_v[f] = GTN_NONE;
-        x->safe_v[GTV_VO] = x->start_v[GTV_VO] == GTN_NONE ? GTN_NONE : 0;
-        x->safe_v[GTV_SCLK] = x->start_v[GTV_SCLK] == GTN_NONE ? GTN_NONE : 0;
-        x->safe_v[GTV_POWER] = x->factory_w == BS_NONE ? GTN_NONE : x->factory_w;
+    if (sent) {   /* no checked value, or SRS's GPU service did not take it: factory settings (Go back to factory settings) */
+        bp_want fw;
+        memset(&fw, 0, sizeof fw);
+        fw.reset = 1;
+        fw.override_lact = x->o->override_lact;
+        if (!factory) { snprintf(code2, sizeof code2, "%s", code); snprintf(msg2, sizeof msg2, "%s", msg); }
+        sent = safe_send(x, &fw, code, sizeof code, msg, sizeof msg);
+        factory = 1;
     }
     o += (size_t)snprintf(t + o, sizeof t - o, "The start values were NOT put back: ");
     for (k = 0, any = 0; k < 3; k++) if (bad[k] && o < sizeof t) o += (size_t)snprintf(t + o, sizeof t - o, "%s%s", any++ ? "; " : "", why[k]);
+    if (o < sizeof t && code2[0])
+        o += (size_t)snprintf(t + o, sizeof t - o, ". SRS's GPU service did not take the values chosen instead (%s: %s)", code2, msg2);
     if (o < sizeof t) {
-        if (factory)
+        if (factory && !code2[0])
             o += (size_t)snprintf(t + o, sizeof t - o, ". SRS knows no checked value to use instead, so it %s the card to its factory settings (Go back to factory settings)",
-                                  x->safe_ok ? "put" : "tried to put");
+                                  !sent ? "put" : "tried to put");
+        else if (factory)
+            o += (size_t)snprintf(t + o, sizeof t - o, ", so SRS %s the card to its factory settings (Go back to factory settings)", !sent ? "put" : "tried to put");
         else {
-            o += (size_t)snprintf(t + o, sizeof t - o, ". So SRS %s ", x->safe_ok ? "put back" : "tried to put back");
+            o += (size_t)snprintf(t + o, sizeof t - o, ". So SRS put back ");
             for (k = 0; k < 3 && o < sizeof t; k++)
                 if (bad[k]) o += (size_t)snprintf(t + o, sizeof t - o, "%s %s, %s, ", bs_val(ax[k], tv[gv[k]], vb, sizeof vb), un[gv[k]], from[k]);
             if (o < sizeof t) o += (size_t)snprintf(t + o, sizeof t - o, "and the other start values as they were");
         }
     }
-    if (o < sizeof t && !x->safe_ok)
-        o += (size_t)snprintf(t + o, sizeof t - o, " - but SRS's GPU service did not take it (%s: %s). The card keeps the values it has now: check it "
-                              "(burner status) and set a safe value yourself (Try a setting, Go back to factory settings)", code[0] ? code : "no answer", msg);
+    if (sent) {   /* nothing safer was taken: the session's own return (the start values), said loudly - as before 3.1.0 */
+        if (o < sizeof t)
+            o += (size_t)snprintf(t + o, sizeof t - o, " - but SRS's GPU service did not take that either (%s: %s). So the search's tuning session "
+                                  "puts the START VALUES back after all, the values that crashed the card: set a safe value yourself NOW (Try a "
+                                  "setting, Go back to factory settings)", code[0] ? code : "no answer", msg);
+        if (o < sizeof t) snprintf(t + o, sizeof t - o, ".");
+        snprintf(x->safe_text, sizeof x->safe_text, "%s", t);
+        return 0;
+    }
     if (o < sizeof t) snprintf(t + o, sizeof t - o, ".");
     snprintf(x->safe_text, sizeof x->safe_text, "%s", t);
+    x->safe_done = 1;
+    x->safe_ok = 1;
+    x->safe_factory = factory;
+    memcpy(x->safe_v, tv, sizeof tv);
+    if (factory) {   /* (the factory values SRS knows: offsets 0, the factory power limit; the memory clock as the driver sets it) */
+        for (f = 0; f < GTV_N; f++) x->safe_v[f] = GTN_NONE;
+        x->safe_v[GTV_VO] = x->start_v[GTV_VO] == GTN_NONE ? GTN_NONE : 0;
+        x->safe_v[GTV_SCLK] = x->start_v[GTV_SCLK] == GTN_NONE ? GTN_NONE : 0;
+        x->safe_v[GTV_POWER] = x->factory_w == BS_NONE ? GTN_NONE : x->factory_w;
+    }
     return 1;
 }
 

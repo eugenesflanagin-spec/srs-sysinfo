@@ -724,7 +724,12 @@ static void on_event(sgui *S, const bs_event *e)
             snprintf(t, sizeof t, "No suggestion: %s", w);
         }
         gtk_label_set_text(GTK_LABEL(S->result), t);
-        if (e->returned) {
+        if (e->safe_text[0]) {   /* 3.1.0: a start value had crashed the card: what was put back instead, never "back as it was" */
+            snprintf(t, sizeof t, "The search has ended. %s%s", e->safe_text, e->safe_return && !e->returned ?
+                     " The card does not read those values yet: check it (Report, or sysreport-search burner status)." : "");
+            gtk_label_set_text(GTK_LABEL(S->status), t);
+            cls(S->status, "burner-orange", 1);
+        } else if (e->returned) {
             gtk_label_set_text(GTK_LABEL(S->status), "The search has ended. The card is back on the values it had when the search began.");
             cls(S->status, "burner-orange", 0);
         } else if (e->service_gone || !strcmp(e->failure, "service-gone")) {

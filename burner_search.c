@@ -847,6 +847,8 @@ int bs_event_parse(const char *line, bs_event *e)
     tj_text(tj_key(line, "failure"), e->failure, sizeof e->failure);
     tj_text(tj_key(line, "detail"), e->detail, sizeof e->detail);
     tj_text(tj_key(line, "text"), e->text, sizeof e->text);
+    e->safe_return = tj_true(tj_key(line, "safe_return"));   /* (3.1.0) */
+    tj_text(tj_key(line, "safe_text"), e->safe_text, sizeof e->safe_text);
     if (tj_num(tj_key(line, "suggestion"), &e->suggestion)) e->have_suggestion = 1; else e->suggestion = BS_NONE;
     if (tj_num(tj_key(line, "last_good"), &e->last_good)) e->have_good = 1; else e->last_good = BS_NONE;
     e->checked = tj_true(tj_key(line, "checked"));

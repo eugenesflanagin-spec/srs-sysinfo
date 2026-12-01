@@ -129,7 +129,11 @@ SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affi
   run, or in a run of the last 24 hours on this card (a GPU reset, a hang, the GPU no longer answering, wrong results,
   at a value as deep or as high), or a step that never finished is noted there - and then puts back, in this order:
   this search's own suggestion that just passed its final check, else the last value SRS checked on this card for that
-  setting, else factory settings. The other start values stay as they were. It says plainly what it put back and why
+  setting (only one checked with the same other values the card keeps now), else factory settings - also when the
+  service does not take the chosen values; only when it takes neither does the session put the start values back,
+  said loudly. The other start values stay as they were. The search_end event carries it in its own fields
+  (`safe_return`, `safe_text`), so Quick tune and the search pages show what was put back instead of "back on the
+  values it had". It says plainly what it put back and why
   ("The start values were NOT put back: −150 mV crashed the card at 12:17 (GPU reset in the kernel log; run ...). So
   SRS put back −140 mV, the value this search just checked"), in the window, the command line and the run record.
   - **Before the first step**, a search on a card that sits on such a value warns: "CAUTION: the card is on a value

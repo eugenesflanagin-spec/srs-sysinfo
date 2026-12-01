@@ -190,6 +190,27 @@ grep -q "The start values were NOT put back: -150 mV crashed the card at [0-9:]*
 [ "$(grep -v $'\tforeign' "$LOG" | cut -f2 | grep '^vo ' | tail -1)" = "vo -140" ] && ok "  ... the last voltage written is -140 mV (never -150 mV after the crash)" || bad "  ... vo writes: $(grep -v $'\tforeign' "$LOG" | cut -f2 | grep '^vo ' | paste -sd' ')"
 noblock
 
+grep -q '"event":"search_end".*"safe_return":true,"safe_text":"The start values were NOT put back' "$RUNS/f$N.jsonl" \
+    && ok "  ... the search_end event carries it in its own fields (safe_return, safe_text): the window shows it, never \"back as it was\"" || bad "  ... search_end event: $(grep search_end "$RUNS/f$N.jsonl" | cut -c1-300)"
+
+echo "== C2. SRS's GPU service does not take the value chosen instead (the administrator moved the floor to -90 mV meanwhile): factory settings"
+byhand -150
+# (the step writes voltage_floor_mv = -90 into the service's limits file and fails with wrong results: -150 mV crashed
+# it in this run; the last checked value, -100 mV, is now below the floor, so the service refuses it)
+search undervolt "-150 floorfail -90\n" --run-id undervolt-plan-20261201-122000-w1 --start -150 --to -150 --confirm to=-150
+[ "$(vo)" = "0mV" ] && [ "$(sclk)" = "0Mhz" ] && ok "the chosen -100 mV was refused (below the moved floor): the card ends on factory settings, not on -150 mV" || { bad "C2: the card is on $(vo) / $(sclk)"; show; }
+grep -q "SRS's GPU service did not take the values chosen instead (below-floor" "$TMP/out.$N" && grep -q "so SRS put the card to its factory settings" "$TMP/out.$N" \
+    && ok "  ... and it says so: the chosen values refused (below-floor), so factory settings" || { bad "  ... the words"; show; }
+printf 'voltage_floor_mv = -500\n' >| "$LIM"
+noblock
+
+echo "== C3. a checked value counts only with the other values it was checked with (here +400 MHz; the card now has +0 MHz)"
+byhand -150
+search undervolt "-150 exit 14\n" --run-id undervolt-plan-20261201-122200-w1 --start -150 --to -150 --confirm to=-150
+[ "$(vo)" = "0mV" ] && grep -q "SRS knows no checked value to use instead" "$TMP/out.$N" \
+    && ok "the checked -100 mV and -140 mV were checked with +400 MHz, not +0 MHz: not used - factory settings instead" || { bad "C3: the card is on $(vo)"; show; }
+noblock
+
 echo "== D. no checked value known: the stress test that crashes ends in factory settings"
 find "$RESULTS" -maxdepth 1 -name '*.json' -delete
 byhand -150
