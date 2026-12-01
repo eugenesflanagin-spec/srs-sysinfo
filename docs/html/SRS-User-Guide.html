@@ -7742,6 +7742,51 @@ checked</em>. At the end the tuning session puts the card back on
 <strong>the values it had when the search began</strong>. If SRS itself
 dies during a search, the GPU service does that by itself after its
 quiet wait.</p>
+<p><em>Start values that crashed the card are never put back</em> (new
+in 3.1.0, found by the owner's hands-on test: a stress test at −150 mV
+ended in a GPU reset, the search put −150 mV back, the next search began
+there, found and checked −140 mV - and at its end put −150 mV back
+again, and the card crashed a third time). At the end of every search
+(and of Quick tune's <em>Test...</em> and <em>Stress test the
+plan...</em>) SRS first asks: did one of the start values crash this
+card - in this run, or in a run of the last 24 hours (a GPU reset, a
+hang, the GPU no longer answering, wrong results, at a value as deep or
+as high), or is a step that never finished noted there? If so it does
+<strong>not</strong> put that value back. Instead, in this order:</p>
+<ol type="1">
+<li>this search's own suggestion, when it <strong>passed its final
+check</strong> just now (−140 mV in the owner's case);</li>
+<li>else <strong>the last value SRS checked</strong> on this card for
+that setting (a search result whose final check passed, from any earlier
+search, that never crashed the card since, and that was checked
+<strong>with the same other values</strong> the card would keep now - as
+a checked profile holds only for those);</li>
+<li>else <strong>factory settings</strong> (<em>Go back to factory
+settings</em>) - also when SRS's GPU service does not take the values
+chosen in 1 or 2 (for example below a floor the administrator moved
+meanwhile).</li>
+</ol>
+<p>The other start values stay as they were. Only if SRS's GPU service
+takes neither does the search's tuning session put the start values back
+after all, as before 3.1.0 - and the search says so in capitals: set a
+safe value yourself NOW. The window's result line never says "back on
+the values it had" then: it shows what was put back and why. The search
+says it plainly, in its window, on the command line and in its record,
+for example: <em>The start values were NOT put back: −150 mV crashed the
+card at 12:17 (GPU reset in the kernel log; run undervolt-plan-...). So
+SRS put back −140 mV, the value this search just checked, and the other
+start values as they were.</em></p>
+<p><em>Before the first step</em> a search on a card that sits on such a
+value warns you, in the plan and in the Start dialog: <em>CAUTION: the
+card is on a value that crashed it: −150 mV crashed the card at 12:17
+... Set a safe value first?</em> - Cancel, then <em>Try a setting</em>
+or <em>Go back to factory settings</em>. If you start anyway, that value
+is not put back at the end. <em>Try a setting</em> itself stays free:
+you can set any value within SRS's limits by hand (with its warnings and
+typed numbers) - only the <strong>automatic</strong> put-back of a
+search avoids a value that crashed the card. (When SRS itself dies
+during a search, SRS's GPU service still puts the start values back by
+itself, as before: it does not read the search's records.)</p>
 <p><em>A step that never finished.</em> Before every step SRS writes a
 small note to disk (the <em>marker</em>). It stays until the card is
 confirmed off that value: the step passed, or after a failure the card
@@ -8201,11 +8246,14 @@ the power limit where your card does <strong>the most work per
 watt</strong> while still keeping most of its speed. It tries a few
 <strong>lower</strong> power limits, measures the speed and the power
 the card really draws at each, and shows you the table.</p>
-<p><strong>This search only lowers the power limit.</strong> Every value
-it tests is at or below <strong>both</strong> the power limit your card
-has now <strong>and</strong> its factory power limit - never higher than
-either. SRS <strong>never suggests more power</strong>. It changes
-nothing else: not the voltage, not the clocks, not the fans.</p>
+<p><strong>This search only lowers the power limit.</strong> By default
+every value it tests is at or below <strong>both</strong> the power
+limit your card has now <strong>and</strong> its factory power limit. It
+never goes above the limit the card has now, and SRS <strong>never
+suggests more power than factory</strong>. It changes nothing else: not
+the voltage, not the clocks, not the fans. (3.1.0: on a card whose limit
+now is <em>above</em> factory you can choose to start there - see
+<em>Start at your present limit</em> below.)</p>
 <blockquote>
 <p><strong>It is still a long full-load test.</strong> Every row loads
 the card fully with GPU Burnin (heat, fan noise, high power draw); save
@@ -8282,17 +8330,57 @@ service. A half table gives no suggestion, not even a partial one</td>
 </tbody>
 </table>
 <p><em>A card whose power limit is above factory</em> (another program
-raised it, for example 374 W of a factory 304 W): the table starts at
-the <strong>factory</strong> limit, not at the higher one, and the share
-of full speed is measured against the factory row (304 W), not against
-the 374 W the card ran at - so a suggestion that keeps 90 % can keep
-less than 90 % of what the card did before. The plan, the start message,
-the page and the result say so in one line. At the end the tuning
-session puts the card back on its start values - here the higher limit
-it had. That is a write above the factory limit, made by SRS's GPU
-service as the normal return, never a value the search chose; the limit
-may then read up to one percent step lower. To avoid it, set the limit
-to factory before the search.</p>
+raised it, for example LACT set 374 W on a card whose factory limit is
+304 W): by default the table starts at the <strong>factory</strong>
+limit, not at the higher one, and the share of full speed is measured
+against the factory row (304 W), not against the 374 W the card ran at -
+so a suggestion that keeps 90 % can keep less than 90 % of what the card
+did before. The plan, the start message, the page and the result say so
+in one line. At the end the tuning session puts the card back on its
+start values - here the higher limit it had. That is a write above the
+factory limit, made by SRS's GPU service as the normal return, never a
+value the search chose; the limit may then read up to one percent step
+lower. To avoid it, set the limit to factory before the search.</p>
+<p><em>Start at your present limit</em> (new in 3.1.0, the owner's
+request: "I wish I could test over 304"). On such a card the page shows
+a tick: <strong>Start at your present limit, 374 W (above the factory
+304 W) - Start asks you to type 374</strong>. It is never ticked by
+itself, and it is only there when the card's limit now is above
+factory.</p>
+<ol type="1">
+<li>Tick it. The <em>First power limit</em> (in Options) moves to 374 W;
+you can also type any value between factory and 374 W there. It never
+goes above the limit the card has now (a search never raises it), and
+never above the card's own maximum.</li>
+<li>The plan says plainly that it starts <strong>above the factory
+limit</strong> and that Start asks for the number.</li>
+<li><strong>Start the search...</strong> shows the same warning as a
+power limit above factory in <em>Try a setting</em> - it can overheat or
+damage the card, its power cables and connectors, and the power supply;
+warranty; your decision and your responsibility; how it is undone - and
+<strong>Start the search stays greyed until you type the first power
+limit</strong> (374).</li>
+<li>The table then runs from 374 W <strong>down</strong>, one row after
+another. The rows above 304 W are sent with SRS's "above factory"
+confirmation (SRS's GPU service refuses them without it). The first row
+(374 W) is the reference for the speed, so "keeps 90 %" means 90 % of
+the speed at 374 W.</li>
+<li><strong>Only a row below the factory limit is suggested.</strong> A
+row above factory can show the best work per watt in the table - you can
+see it there - but SRS never suggests more power than factory; set such
+a value yourself with <em>Try a setting</em> (it asks for the typed
+number too).</li>
+<li>At the end the card is back on its start values (374 W, read back up
+to one percent step lower).</li>
+</ol>
+<p><img src="../images/burner-efficiency-above.png"
+alt="Start at your present limit: the typed number in the Start dialog" /></p>
+<p>Quick tune's power row does the same: <strong>Find best...</strong>
+or <strong>Test...</strong> with a value above factory (at most the
+limit the card has now) opens this page's Start dialog, which asks for
+the number typed. <strong>Test...</strong> of one power limit (new in
+3.1.0: before, a test of one power limit could never run) measures that
+one row - speed, power drawn, work per watt - and suggests nothing.</p>
 <p><em>If it goes wrong:</em> as for the undervolt (see <em>Find a safe
 undervolt</em> above) - the search ends on the start values, SRS's GPU
 service puts them back if SRS dies, and after a hard restart the card
@@ -8320,7 +8408,9 @@ starts at factory settings (or LACT's).</p>
 <tr>
 <td>First power limit</td>
 <td>the lower of the limit now and the factory limit</td>
-<td>Never higher than that</td>
+<td>Never higher than that - except with the tick <em>Start at your
+present limit</em> (3.1.0, a card above factory only): up to the limit
+the card has now, typed to confirm it at Start</td>
 </tr>
 <tr>
 <td>Last power limit</td>
@@ -8341,7 +8431,12 @@ limit</td>
 <code>sysreport-search burner search efficiency --plan</code>, then
 <code>burner search efficiency</code>. It prints the table at the end. A
 card that reports no power draw is not searched (work per watt cannot be
-measured).</p>
+measured). A start above factory (3.1.0, a card above factory only):
+<code>burner search efficiency --start 374 --confirm start=374</code></p>
+<ul>
+<li>the same number typed twice; without <code>--confirm</code> it is
+refused and says so; never above the limit the card has now.</li>
+</ul>
 <p><em>Results as profiles.</em> Both searches keep a result like the
 undervolt's. <strong>Import a search result...</strong> on the Profiles
 page (<code>burner profile import-result RUN</code>) makes a profile
@@ -42729,7 +42824,7 @@ sysreport-search burner events [--pci ADDR] [--json]                            
 sysreport-search burner curve [--pci ADDR] [--json]                                (3.0, NVIDIA, read only, untested)
 sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [--to MV] [--seconds N] [--margin MV] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--confirm to=MV] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
 sysreport-search burner search overclock [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--margin MHZ] [--drop PCT] [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
-sysreport-search burner search efficiency [--pci ADDR] [--start W] [--step W] [--to W] [--keep PCT] [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
+sysreport-search burner search efficiency [--pci ADDR] [--start W [--confirm start=W]] [--step W] [--to W] [--keep PCT] [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend B] [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]   (3.0; --confirm start=W 3.1.0)
 sysreport-search burner search vram [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend vulkan] [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]   (3.0)
 sysreport-search burner search continue --confirm to=MHZ | --no                   (3.0)
 sysreport-search burner search stop | forget-crash [undervolt|overclock|efficiency|vram] [--pci ADDR] [--yes]           (3.0)
@@ -42892,9 +42987,10 @@ Benchmarks and Stress (load the CPU, the drive, the network or the GPU; run only
         Find a safe overclock: the core clock offset up in 25 MHz steps, ONLY the clock (never the power limit,
         never the voltage); ends at the first failure or when a step is slower than the one before; PAUSES at
         the suggested cap (+500 MHz) until its last value is typed then (search continue). CAN CRASH THE PC
-  burner search efficiency [--start W] [--step W] [--to W] [--keep PCT] [...]
+  burner search efficiency [--start W [--confirm start=W]] [--step W] [--to W] [--keep PCT] [...]
         Find best efficiency: a table of LOWER power limits (never above the limit now or the factory limit),
-        the best work per watt that keeps 90 % of the speed; SRS never suggests more power
+        the best work per watt that keeps 90 % of the speed; SRS never suggests more power. 3.1.0: on a card
+        whose limit now is above factory, a start above factory (at most the limit now) with --confirm start=W
   burner search vram [--start MHZ] [--step MHZ] [--to MHZ] [...]
         Find best VRAM speed: the highest memory clock up in 25 MHz steps (1 % of the start above 2500 MHz),
         ONLY the memory clock; GPU Burnin&#39;s checked VRAM pattern load and a bandwidth probe at every step;
@@ -43441,7 +43537,7 @@ sysreport-search burner search undervolt [--pci ADDR] [--start MV] [--step MV] [
 sysreport-search burner search overclock [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ] [--margin MHZ] [--drop PCT]
                                          [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend B]
                                          [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]
-sysreport-search burner search efficiency [--pci ADDR] [--start W] [--step W] [--to W] [--keep PCT]
+sysreport-search burner search efficiency [--pci ADDR] [--start W [--confirm start=W]] [--step W] [--to W] [--keep PCT]
                                          [--seconds N] [--final-check S] [--final-load S] [--final-pause S] [--backend B]
                                          [--limit C] [--override-lact] [--without-service-watch] [--plan] [--yes] [--events]
 sysreport-search burner search vram [--pci ADDR] [--start MHZ] [--step MHZ] [--to MHZ]
@@ -44483,7 +44579,38 @@ gets the final check; then the session ends with
 <code>restore start</code>: the card ends on the values it had when the
 search began (if the service answers that the return is pending - a
 reset a moment ago, or it has just started - the search waits for its
-outcome). <strong>Stop</strong> does not wait for quiet itself: the step
+outcome). <strong>3.1.0: start values that crashed the card are never
+put back.</strong> Before the return the search checks each start value
+(voltage offset, core clock offset, memory clock) against this run's own
+failures, the run records of the last 24 hours on this card (a failure
+that shows instability - a GPU reset, a hang, the GPU no longer
+answering, wrong results - at a value as deep or as high) and the note
+of a step that never finished. If one of them crashed the card it is
+replaced, in this order, by this search's suggestion that passed its
+final check just now, else the last value SRS checked on this card for
+that setting (a search result whose final check passed, not a Quick tune
+test, that did not crash the card since, and whose
+<code>other_values_during_search</code> are the other values the card
+keeps now), else factory settings (<code>gpu_reset_defaults</code>) -
+also when the service refuses the chosen values; only when it refuses
+the factory reset too does the session's <code>restore start</code> put
+the start values back, and the text says so loudly. The other start
+values stay as they were. That is sent in the search's own session
+(after the service's quiet wait following a reset), the session ends
+keeping it, and the text, the <code>session_end</code> event
+(<code>"safe_return":true</code>), the <code>search_end</code> event
+(<code>safe_return</code>, <code>safe_text</code>) and the run record's
+summary (first) say what and why: <em>The start values were NOT put
+back: -150 mV crashed the card at 12:17 (GPU reset in the kernel log;
+run undervolt-plan-...). So SRS put back -140 mV, the value this search
+just checked, and the other start values as they were.</em> "Back on its
+start values" then means back on those values. A search that begins on
+such a value says so first (<code>--plan</code>, the start text and the
+window's Start dialog: <em>CAUTION: the card is on a value that crashed
+it: ... Set a safe value first?</em>). <code>burner apply</code> / Try a
+setting are not limited by it. When the search itself dies, SRS's GPU
+service still puts the plain start values back (it does not read the
+records). <strong>Stop</strong> does not wait for quiet itself: the step
 is ended at once, there is no step back and no final check, and the
 session's <code>restore start</code> puts the start values back (the
 service waits its own 15 s of quiet first after a reset). Before every
@@ -44865,8 +44992,31 @@ while keeping 90 % of the first row's speed.</p>
 <p><strong>It only lowers the power limit.</strong> Every value is at or
 below both the limit the card has now and its factory limit. SRS never
 suggests more power. Nothing else is changed. No typed number is needed;
-<code>--confirm</code> and <code>--margin</code> are refused (exit
-2).</p>
+<code>--margin</code> is refused (exit 2), and so is
+<code>--confirm</code> except <code>--confirm start=W</code> (3.1.0,
+below).</p>
+<p><strong>3.1.0 - a start above factory</strong> (the owner's request:
+"I wish I could test over 304"). On a card whose power limit NOW is
+above its factory limit (LACT set 374 W on a card with a factory 304 W,
+for example), <code>--start W</code> may be above factory - at most the
+limit the card has now, never above the card's maximum - when the same
+number is typed again: <code>--confirm start=W</code>. Without it the
+start is refused and the message says how (exit 2);
+<code>--confirm start=</code> without <code>--start</code>, or with
+another number, is refused too. Above factory the card draws more power
+and runs hotter: this can overheat or damage the graphics card, its
+power cables and connectors, and the power supply; warranty may not
+cover it; it is your decision and your responsibility. The search still
+only goes down from its start; every row above factory is sent with
+<code>above_factory_power</code> (SRS's GPU service refuses it
+otherwise); the first row is the speed reference; <strong>only a row
+below the factory limit is suggested</strong>. The plan says so ("no
+value above 374 W, the start you typed to confirm it ..."); the run
+record's plan has <code>start_above_factory_confirmed: true</code>. A
+card at or below factory: a start above the limit now is refused as
+before.</p>
+<pre><code>sysreport-search burner search efficiency --plan --start 374 --confirm start=374
+sysreport-search burner search efficiency --start 374 --confirm start=374</code></pre>
 <table>
 <thead>
 <tr>
@@ -44879,7 +45029,14 @@ suggests more power. Nothing else is changed. No typed number is needed;
 <tr>
 <td><code>--start W</code></td>
 <td>the lower of the limit now and the factory limit</td>
-<td>A higher value is refused</td>
+<td>A higher value is refused - 3.1.0: except, on a card above factory,
+up to the limit now with <code>--confirm start=W</code></td>
+</tr>
+<tr>
+<td><code>--confirm start=W</code></td>
+<td>-</td>
+<td>3.1.0: the <code>--start</code> value typed again, for a start above
+the factory limit</td>
 </tr>
 <tr>
 <td><code>--to W</code></td>
@@ -47160,19 +47317,19 @@ anything else gives 14. A process killed by a signal it cannot catch has
 no exit code of its own: treat that as a crash of the test.</p>
 <p>The result object (one line; shown wrapped here, with example values
 from an older version, SRS 2.6.0):</p>
-<div class="sourceCode" id="cli-reference--cb57"><pre
-class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb57-1"><a href="#cli-reference--cb57-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;tool&quot;</span><span class="fu">:</span><span class="st">&quot;srs gpu-burn&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;2.6.0&quot;</span><span class="fu">,</span><span class="dt">&quot;result&quot;</span><span class="fu">:</span><span class="st">&quot;fail&quot;</span><span class="fu">,</span><span class="dt">&quot;exit&quot;</span><span class="fu">:</span><span class="dv">14</span><span class="fu">,</span></span>
-<span id="cli-reference--cb57-2"><a href="#cli-reference--cb57-2" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reason&quot;</span><span class="fu">:</span><span class="st">&quot;kernel log: the GPU stopped answering, ring timeout (gfx_0.0.0, in kwin_wayland), then GPU reset (MODE1, video memory wiped)&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb57-3"><a href="#cli-reference--cb57-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;end&quot;</span><span class="fu">:</span><span class="st">&quot;completed&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;vulkan&quot;</span><span class="fu">,</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb57-4"><a href="#cli-reference--cb57-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;seconds&quot;</span><span class="fu">:</span><span class="fl">61.3</span><span class="fu">,</span><span class="dt">&quot;planned_seconds&quot;</span><span class="fu">:</span><span class="dv">60</span><span class="fu">,</span><span class="dt">&quot;precision&quot;</span><span class="fu">:</span><span class="st">&quot;fp32&quot;</span><span class="fu">,</span><span class="dt">&quot;limit_c&quot;</span><span class="fu">:</span><span class="dv">100</span><span class="fu">,</span></span>
-<span id="cli-reference--cb57-5"><a href="#cli-reference--cb57-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span></span>
-<span id="cli-reference--cb57-6"><a href="#cli-reference--cb57-6" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span></span>
-<span id="cli-reference--cb57-7"><a href="#cli-reference--cb57-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;devices&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;done&quot;</span><span class="fu">,</span><span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span><span class="dt">&quot;matrix&quot;</span><span class="fu">:</span><span class="dv">4096</span><span class="fu">,</span></span>
-<span id="cli-reference--cb57-8"><a href="#cli-reference--cb57-8" aria-hidden="true" tabindex="-1"></a>             <span class="dt">&quot;temperature_limit_active&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span><span class="dt">&quot;note&quot;</span><span class="fu">:</span><span class="st">&quot;&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cli-reference--cb57-9"><a href="#cli-reference--cb57-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_watch&quot;</span><span class="fu">:</span><span class="st">&quot;on&quot;</span><span class="fu">,</span></span>
-<span id="cli-reference--cb57-10"><a href="#cli-reference--cb57-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.1</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;ring-timeout&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;gfx_0.0.0&quot;</span><span class="fu">,</span><span class="dt">&quot;process&quot;</span><span class="fu">:</span><span class="st">&quot;kwin_wayland&quot;</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">,</span></span>
-<span id="cli-reference--cb57-11"><a href="#cli-reference--cb57-11" aria-hidden="true" tabindex="-1"></a>                  <span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.9</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;gpu-reset&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;MODE1&quot;</span><span class="fu">,</span><span class="dt">&quot;vram_lost&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
-<span id="cli-reference--cb57-12"><a href="#cli-reference--cb57-12" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events_other_cards&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_records_lost&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_other&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">}</span></span></code></pre></div>
+<div class="sourceCode" id="cli-reference--cb58"><pre
+class="sourceCode json"><code class="sourceCode json"><span id="cli-reference--cb58-1"><a href="#cli-reference--cb58-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span><span class="dt">&quot;tool&quot;</span><span class="fu">:</span><span class="st">&quot;srs gpu-burn&quot;</span><span class="fu">,</span><span class="dt">&quot;version&quot;</span><span class="fu">:</span><span class="st">&quot;2.6.0&quot;</span><span class="fu">,</span><span class="dt">&quot;result&quot;</span><span class="fu">:</span><span class="st">&quot;fail&quot;</span><span class="fu">,</span><span class="dt">&quot;exit&quot;</span><span class="fu">:</span><span class="dv">14</span><span class="fu">,</span></span>
+<span id="cli-reference--cb58-2"><a href="#cli-reference--cb58-2" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;reason&quot;</span><span class="fu">:</span><span class="st">&quot;kernel log: the GPU stopped answering, ring timeout (gfx_0.0.0, in kwin_wayland), then GPU reset (MODE1, video memory wiped)&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb58-3"><a href="#cli-reference--cb58-3" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;end&quot;</span><span class="fu">:</span><span class="st">&quot;completed&quot;</span><span class="fu">,</span><span class="dt">&quot;backend&quot;</span><span class="fu">:</span><span class="st">&quot;vulkan&quot;</span><span class="fu">,</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb58-4"><a href="#cli-reference--cb58-4" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;seconds&quot;</span><span class="fu">:</span><span class="fl">61.3</span><span class="fu">,</span><span class="dt">&quot;planned_seconds&quot;</span><span class="fu">:</span><span class="dv">60</span><span class="fu">,</span><span class="dt">&quot;precision&quot;</span><span class="fu">:</span><span class="st">&quot;fp32&quot;</span><span class="fu">,</span><span class="dt">&quot;limit_c&quot;</span><span class="fu">:</span><span class="dv">100</span><span class="fu">,</span></span>
+<span id="cli-reference--cb58-5"><a href="#cli-reference--cb58-5" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span></span>
+<span id="cli-reference--cb58-6"><a href="#cli-reference--cb58-6" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span></span>
+<span id="cli-reference--cb58-7"><a href="#cli-reference--cb58-7" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;devices&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;device&quot;</span><span class="fu">:</span><span class="st">&quot;&lt;GPU name&gt;&quot;</span><span class="fu">,</span><span class="dt">&quot;state&quot;</span><span class="fu">:</span><span class="st">&quot;done&quot;</span><span class="fu">,</span><span class="dt">&quot;iterations&quot;</span><span class="fu">:</span><span class="dv">18234</span><span class="fu">,</span><span class="dt">&quot;errors&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;gflops_avg&quot;</span><span class="fu">:</span><span class="fl">2710.4</span><span class="fu">,</span><span class="dt">&quot;matrix&quot;</span><span class="fu">:</span><span class="dv">4096</span><span class="fu">,</span></span>
+<span id="cli-reference--cb58-8"><a href="#cli-reference--cb58-8" aria-hidden="true" tabindex="-1"></a>             <span class="dt">&quot;temperature_limit_active&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;max&quot;</span><span class="fu">:{</span><span class="dt">&quot;edge_c&quot;</span><span class="fu">:</span><span class="dv">64</span><span class="fu">,</span><span class="dt">&quot;junction_c&quot;</span><span class="fu">:</span><span class="dv">83</span><span class="fu">,</span><span class="dt">&quot;power_w&quot;</span><span class="fu">:</span><span class="dv">338</span><span class="fu">,</span><span class="dt">&quot;clock_mhz&quot;</span><span class="fu">:</span><span class="dv">3140</span><span class="fu">},</span><span class="dt">&quot;note&quot;</span><span class="fu">:</span><span class="st">&quot;&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cli-reference--cb58-9"><a href="#cli-reference--cb58-9" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_watch&quot;</span><span class="fu">:</span><span class="st">&quot;on&quot;</span><span class="fu">,</span></span>
+<span id="cli-reference--cb58-10"><a href="#cli-reference--cb58-10" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events&quot;</span><span class="fu">:</span><span class="ot">[</span><span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.1</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;ring-timeout&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;gfx_0.0.0&quot;</span><span class="fu">,</span><span class="dt">&quot;process&quot;</span><span class="fu">:</span><span class="st">&quot;kwin_wayland&quot;</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">,</span></span>
+<span id="cli-reference--cb58-11"><a href="#cli-reference--cb58-11" aria-hidden="true" tabindex="-1"></a>                  <span class="fu">{</span><span class="dt">&quot;t_s&quot;</span><span class="fu">:</span><span class="fl">41.9</span><span class="fu">,</span><span class="dt">&quot;kind&quot;</span><span class="fu">:</span><span class="st">&quot;gpu-reset&quot;</span><span class="fu">,</span><span class="dt">&quot;pci&quot;</span><span class="fu">:</span><span class="st">&quot;0000:03:00.0&quot;</span><span class="fu">,</span><span class="dt">&quot;detail&quot;</span><span class="fu">:</span><span class="st">&quot;MODE1&quot;</span><span class="fu">,</span><span class="dt">&quot;vram_lost&quot;</span><span class="fu">:</span><span class="kw">true</span><span class="fu">,</span><span class="dt">&quot;text&quot;</span><span class="fu">:</span><span class="st">&quot;...&quot;</span><span class="fu">}</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cli-reference--cb58-12"><a href="#cli-reference--cb58-12" aria-hidden="true" tabindex="-1"></a> <span class="dt">&quot;kernel_events_other_cards&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_records_lost&quot;</span><span class="fu">:</span><span class="dv">0</span><span class="fu">,</span><span class="dt">&quot;kernel_other&quot;</span><span class="fu">:</span><span class="ot">[]</span><span class="fu">}</span></span></code></pre></div>
 <table>
 <thead>
 <tr>
