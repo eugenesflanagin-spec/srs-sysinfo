@@ -177,6 +177,23 @@ SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affi
     power limit untouched; a reset at a deeper value: the start values back; a later session begun on a value that
     crashed the card in an earlier one: 0 mV; a VRAM session's reset: only the memory clock back, no offset line;
     the client asking: the start values exactly) - the first and third fail on 0212276.
+  - An offset of 0 (factory) is never judged a crashed start value: there is nothing safer, so it is put back as it
+    is and no search asks to set a safer value first. (Gate run 4 caught the first version saying "+0 mV crashed the
+    card ... so it put the card to its factory settings" - the same value - and that record then made a later VRAM
+    search's own return fall back loudly.) A VRAM search whose start voltage or core clock offset crashed the card puts
+    that offset at 0 instead of "back to factory settings", which its memory-clock-up-only session refuses (it could
+    lower the memory clock); the memory clock and power limit as they were. Tests: tests/burner-safe-return-test.sh
+    (F: a crash at 0 mV; G: a VRAM search begun on a crashed -150 mV), tests/burner-search-gui-test.sh (the Start
+    dialog's case on -50 mV, a 0 mV case; each case's own run records removed after it).
+  - When the value chosen instead is the start value itself (an overclock search from +450 MHz that ends at the cap
+    suggests +450 MHz and checks it, while an older run crashed the card at +50 MHz), nothing is replaced: the plain
+    return, nothing said, no extra writes (the first version wrote every start value again and said "NOT put back").
+    Test: tests/burner-safe-return-test.sh H. tests/burner-find-test.sh sets the crash records of its earlier cases
+    aside before the pause cases (each case begins on a card with no such history, as written) and puts them back
+    before the history check.
+  - The tests' check that the real /run/user/UID/srs was not touched (tests/private-runtime.sh) no longer fails when
+    only bench.lock came or went while the user's own installed SRS runs (its search takes the lock for each step):
+    gate run 4 ran while the owner's SRS searched on the real card. Any other change still fails.
   - Quick tune's result line says what was put back instead once, after its own sentence. (The first version of this
     fix broke the line: a dangling `else` after the new lines in gpu_tune_quick_gui.c run_end overwrote every result
     without such a text with "... found no suggestion: ...", so "Find a safe undervolt suggests -50 mV" and "Test of

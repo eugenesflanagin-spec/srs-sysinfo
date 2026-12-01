@@ -224,6 +224,46 @@ fixture -60 0; start
 search undervolt "-80 exit 14\n" --start -60 --to -90 --confirm to=-90
 [ "$(vo)" = "-60mV" ] && ! grep -q "NOT put back" "$TMP/out.$N" && ok "a search from -60 mV that crashes at -80 mV: the card back on -60 mV (its start), nothing else said" || { bad "E: $(vo)"; show; }
 
+echo "== F. an offset of 0 (factory) that crashed the card: nothing safer - put back as it is, never \"+0 mV crashed ... factory settings\""
+# (gate run 4 of 3.1.0: a crash AT 0 mV was said as "+0 mV crashed the card ... so it put the card to its factory settings" -
+# the same value - and its record blocked a later VRAM search's own return)
+fixture 0 0; start
+search undervolt "0 exit 14\n" --start 0 --to -30
+[ "$(vo)" = "0mV" ] && ! grep -q "NOT put back" "$TMP/out.$N" && ! grep -q "+0 mV" "$TMP/out.$N" && ! grep -q "CAUTION" "$TMP/out.$N" \
+    && ok "a GPU reset at 0 mV, the start: the card back on 0 mV, nothing \"NOT put back\", no \"+0 mV\"" || { bad "F: $(vo)"; show; }
+SRSB search undervolt --plan --start 0 --to -30 >"$TMP/p.out" 2>&1
+! grep -q "CAUTION" "$TMP/p.out" && ok "  ... and the next plan from 0 mV does not ask to set a safer value first (there is none)" || { bad "  ... CAUTION for 0 mV"; cat "$TMP/p.out"; }
+noblock
+
+echo "== G. a VRAM search that begins on a voltage offset that crashed the card: that offset goes to 0, the memory clock back as it was"
+# (its session only raises the memory clock, so SRS's GPU service refuses "back to factory settings" there - before, the
+# return then fell back loudly to the crashed start values)
+fixture 0 0; start
+byhand -150
+search undervolt "-150 exit 14\n" --run-id undervolt-plan-20261201-123000-w1 --start -150 --to -150 --confirm to=-150
+byhand -150
+: >"$LOG"
+search vram "1375 bw 600\n1400 bw 612\n1425 bw 625\n1450 bw 610\n"
+grep -q "CAUTION: the card is on a value that crashed it: -150 mV" "$TMP/out.$N" && ok "the VRAM search warns first: the card is on -150 mV, which crashed it" || { bad "G: no warning"; show; }
+[ "$(vo)" = "0mV" ] && grep -q "The start values were NOT put back: -150 mV crashed the card" "$TMP/out.$N" && ! grep -q "START VALUES back after all" "$TMP/out.$N" \
+    && ok "  ... at its end -150 mV is NOT put back: 0 mV (factory) instead, said plainly - not the loud fall-back to the start values" || { bad "  ... the card is on $(vo)"; show; }
+mc=$(sed -n '/^OD_MCLK:/{n;n;p}' "$(od)" | sed 's/^1: //')
+[ "$mc" = "1375MHz" ] && ! grep -v $'\tforeign' "$LOG" | cut -f2 | grep -qx 'r' && ok "  ... the memory clock back on 1375 MHz as it was, no \"back to factory settings\" sent" || bad "  ... memory clock $mc, writes $(writes)"
+noblock
+
+echo "== H. the value chosen instead IS the start value: nothing replaced, nothing said, no extra writes"
+# (gate run 4: an overclock search from +450 MHz that ends at the cap suggests +450 MHz and checks it; an older run had
+# crashed the card at +50 MHz. The "safer" value was the start itself - the first version wrote every start value again)
+fixture 0 450; start
+printf '{"format":"srs-burner-run","format_version":1,"run":"overclock-20261201-120000-w1","kind":"overclock","started":"2026-12-01T12:00:00-0500","card":{"pci":"0000:03:00.0"},"plan":{"start":0,"stop":50,"values":[0,25,50]},"first_fail":50,"failure":"kernel-reset","ending":"failure","summary":"made up for the test"}\n' >| "$RUNS/overclock-20261201-120000-w1.json"
+: >"$LOG"
+search overclock "450 speed 100\n475 speed 101\n500 speed 102\n" --to 500
+[ "$(sclk)" = "450Mhz" ] && [ "$(vo)" = "0mV" ] && ! grep -q "NOT put back" "$TMP/out.$N" && [ "$(swrites)" = "450 475 500 450" ] && ! grep -v $'\tforeign' "$LOG" | cut -f2 | grep -q '^vo ' \
+    && ok "a search from +450 MHz (an older crash at +50 MHz) that checks +450 MHz: the card stays on +450 MHz, nothing \"NOT put back\", no voltage line, clock writes 450 475 500 450" \
+    || { bad "H: $(sclk) / $(vo), writes $(writes)"; show; }
+rm -f "$RUNS/overclock-20261201-120000-w1.json"
+noblock
+
 echo
 [ $fail = 0 ] && echo "burner-safe-return-test: ALL OK" || echo "burner-safe-return-test: FAILED"
 exit $fail

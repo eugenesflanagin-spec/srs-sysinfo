@@ -4233,7 +4233,12 @@ Instead, in this order:
    any earlier search, that never crashed the card since, and that was checked **with the same other values** the
    card would keep now - as a checked profile holds only for those);
 3. else **factory settings** (*Go back to factory settings*) - also when SRS's GPU service does not take the values
-   chosen in 1 or 2 (for example below a floor the administrator moved meanwhile).
+   chosen in 1 or 2 (for example below a floor the administrator moved meanwhile). A *Find best VRAM speed* search
+   puts only the crashed offset at 0 (factory) instead, the memory clock and power limit as they were: its session
+   never goes back to factory settings, which could lower the memory clock.
+
+An offset of 0 is factory: when the card crashed at 0 mV or 0 MHz there is nothing safer to put there, so it is put
+back as it is (and no search asks you to set a safer value first).
 
 The other start values stay as they were. Only if SRS's GPU service takes neither does the search's tuning session
 put the start values back after all, as before 3.1.0 - and the search says so in capitals: set a safe value yourself

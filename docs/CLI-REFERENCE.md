@@ -1054,7 +1054,8 @@ the GPU no longer answering, wrong results - at a value as deep or as high) and 
 finished. If one of them crashed the card it is replaced, in this order, by this search's suggestion that passed its
 final check just now, else the last value SRS checked on this card for that setting (a search result whose final
 check passed, not a Quick tune test, that did not crash the card since, and whose `other_values_during_search` are the
-other values the card keeps now), else factory settings (`gpu_reset_defaults`) - also when the service refuses the
+other values the card keeps now), else factory settings (`gpu_reset_defaults`; a VRAM search, whose session only
+raises the memory clock, puts the crashed offset alone at 0 instead) - also when the service refuses the
 chosen values; only when it refuses the factory reset too does the session's `restore start` put the start values
 back, and the text says so loudly. The other start values stay as they were. That is sent in the search's own session (after the service's quiet wait
 following a reset), the session ends keeping it, and the text, the `session_end` event (`"safe_return":true`), the

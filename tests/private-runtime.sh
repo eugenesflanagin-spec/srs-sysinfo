@@ -15,7 +15,8 @@
 #   - before anything runs: a read-only fingerprint of the real /run/user/UID/srs (the folder's change time and its
 #     listing); srs_rt_check compares it at the end. A change is a FAILURE, unless a lock file in it names a process that
 #     is still running and is not a program of this source tree or of the test's scratch folder (the user's own SRS
-#     window running a benchmark at that moment: then it is said, not failed). Nothing in the real folder is ever
+#     window running a benchmark at that moment: then it is said, not failed) - or only its bench.lock came or went
+#     while such a program of the user's runs (its search takes the lock for each step). Nothing in the real folder is ever
 #     written, removed or locked by this file.
 #
 # SRS is Copyright (C) 2026 by Eugene Flanagin. Licensed under GPL-3.0-or-later.
@@ -53,6 +54,20 @@ srs_rt_check() {
             printf '  ok    the real %s changed, but its lock names the running process %s (%s), not this test: the user'"'"'s own SRS\n' "$srs_rt_real" "$pid" "$exe"
             return 0 ;; esac
     done
+    # (3.1.0 gate run 4: the user's own SRS ran a search on the real card during the gates - its GPU Burnin step takes
+    # bench.lock and lets it go, every minute, so the lock can be gone again at this check. That is said, not failed,
+    # only when nothing else in the folder changed AND a SRS program that is not of this source tree or the test's
+    # scratch folder is running: a test's own program never matches)
+    if [ "$(printf '%s\n' "$SRS_RT_BEFORE" | tail -n +2 | grep -v '^bench\.lock ')" = "$(printf '%s\n' "$now" | tail -n +2 | grep -v '^bench\.lock ')" ]; then
+        for l in /proc/[0-9]*/exe; do
+            exe=$(readlink "$l" 2>/dev/null) || continue
+            case "$exe" in */srs-gui|*/sysreport-search|*/srs-sysreport) ;; *) continue ;; esac
+            case "$exe" in "$srs_rt_src"/*|"$srs_rt_tmp"/*|*/.claude/worktrees/*) continue ;; esac
+            pid=${l#/proc/}; pid=${pid%/exe}
+            printf '  ok    the real %s: only its bench.lock came or went, while the user'"'"'s own SRS runs (%s, %s), not this test\n' "$srs_rt_real" "$pid" "$exe"
+            return 0
+        done
+    fi
     printf '  FAIL  the real %s was changed during the test:\n' "$srs_rt_real"
     diff <(printf '%s\n' "$SRS_RT_BEFORE") <(printf '%s\n' "$now") | sed 's/^/        /'
     return 1

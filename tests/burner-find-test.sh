@@ -247,6 +247,29 @@ nice -n 19 "$SRS" burner search overclock --plan >"$TMP/p.out" 2>&1
 grep -q "values (5): 0, +25, +50, +75, +100 MHz" "$TMP/p.out" && ! grep -q PAUSE "$TMP/p.out" && ok "the administrator's ceiling at +100 MHz: the search plans no further" || { bad "ceiling 100"; cat "$TMP/p.out"; }
 rm -f "$LIM"
 
+# 3.1.0 (gate run 4): a search never puts back a start value as high as one that crashed the card in a run of the last
+# 24 hours - and the cases above crashed the made-up card at +50 MHz (a GPU reset) and +100 MHz (wrong results). The
+# cases below each begin on a card with no such history (as the cases were written): those run records are set aside
+# here and before the terminal's cases, and put back before the history check
+aside_crashes() {
+    mkdir -p "$TMP/crash-records-aside"
+    python3 -I - "$RUNS" "$TMP/crash-records-aside" <<'PYEOF'
+import json, os, sys
+unstable = {"compute-errors", "kernel-reset", "service-reset", "no-answer", "device-lost", "runtime-error", "timeout", "crash",
+            "card-gone", "stuck", "vram-errors", "memory-errors"}
+src, dst = sys.argv[1], sys.argv[2]
+for f in sorted(os.listdir(src)):
+    if not f.endswith(".json"):
+        continue
+    try:
+        d = json.load(open(os.path.join(src, f)))
+    except Exception:
+        continue
+    if d.get("failure") in unstable:
+        os.rename(os.path.join(src, f), os.path.join(dst, f))
+PYEOF
+}
+aside_crashes
 echo "== THE PAUSE at the suggested cap (+500 MHz): no value above it without the number typed THEN"
 fixture 450; start
 # an answer written BEFORE the search (or before its pause) never counts
@@ -400,6 +423,7 @@ nice -n 19 "$SRS" burner search overclock --plan --start 0 --to 600 >"$TMP/p.out
 grep -q "a step at +300 MHz never finished" "$TMP/p.out" && ok "  ... the overclock search still sees its step at +300 MHz" || { bad "  ... lost"; cat "$TMP/p.out"; }
 nice -n 19 "$SRS" burner search forget-crash --yes >/dev/null 2>&1; rm -f "$ST/burner-step-0000-03-00.0.json"
 
+aside_crashes
 echo "== the pause answered on the search's own terminal (the typed number; the heartbeat goes on while it waits)"
 fixture 450; start
 N=$((N + 1)); : >| "$TMP/plan"; : >| "$TMP/step.log"
@@ -738,6 +762,7 @@ join
 [ "$(cap)" = 290 ] && ok "  ... after Stop the card is back on 290 W" || bad "  ... the card reads $(cap) W"
 
 echo "== triple check: burner history - the range in each search's unit, to its last planned row, in a column as wide as its longest"
+mv "$TMP/crash-records-aside"/*.json "$RUNS"/ 2>/dev/null   # (the set-aside records back: the history lists every search)
 nice -n 19 "$SRS" burner history >"$TMP/h.out" 2>&1
 grep -qE '\+450 \.\. \+600 MHz' "$TMP/h.out" && grep -qE '290 \.\. 215 W' "$TMP/h.out" && ! grep -qE '290 \.\. 212 W' "$TMP/h.out" && grep -qE '\-10 \.\. -30 mV' "$TMP/h.out" \
     && ok "the ranges: +450 .. +600 MHz, 290 .. 215 W (the last row, not the plan's stop 212), -10 .. -30 mV" || { bad "history ranges"; head -12 "$TMP/h.out"; }

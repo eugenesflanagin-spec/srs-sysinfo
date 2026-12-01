@@ -3173,7 +3173,8 @@ int gtr_card_crashed(const char *pci, int vo_mv, int sclk_mhz, int mclk_mhz, cha
     int i;
     if (n) why[0] = 0;
     for (i = 0; i < 3; i++) {   /* (the offsets first: they are the ones never put back) */
-        if (v[i] == GTN_NONE) continue;
+        /* (an offset of 0 is factory: nothing safer to set first, and it is put back as it is - 3.1.0 gate run 4) */
+        if (v[i] == GTN_NONE || (ax[i] != BS_AX_VRAM && v[i] == 0)) continue;
         if (gtr_value_crashed(pci, ax[i], v[i], NULL, why, n)) return ax[i] == BS_AX_VRAM ? 2 : 1;
     }
     return 0;
@@ -3296,7 +3297,9 @@ static int safe_return(gtr_ctx *x, int sug)
     for (k = 0; k < 3; k++) {
         int v = x->start_v[gv[k]];
         why[k][0] = from[k][0] = 0;
-        if (v == GTN_NONE || ax[k] == BS_AX_VRAM) continue;
+        /* (nor an offset of 0: that is factory - there is nothing safer to put back, and "factory settings instead" would
+           be the same value; gate run 4 of 3.1.0 caught "+0 mV crashed the card ... put the card to its factory settings") */
+        if (v == GTN_NONE || ax[k] == BS_AX_VRAM || v == 0) continue;
         if (any_crash(x, ax[k], v, why[k], sizeof why[k])) bad[k] = any = 1;
     }
     if (!any) return 0;
@@ -3310,7 +3313,20 @@ static int safe_return(gtr_ctx *x, int sug)
             tv[gv[k]] = sug;
             snprintf(from[k], sizeof from[k], "the value this search just checked");
         } else if (last_checked(x->pci, ax[k], x->run, x->start_v, &v2, from[k], sizeof from[k]) && !any_crash(x, ax[k], v2, w2, sizeof w2)) tv[gv[k]] = v2;
-        else factory = 1;
+        else if (x->ax == BS_AX_VRAM) {   /* (a VRAM search's session only raises the memory clock: SRS's GPU service refuses
+                                              "back to factory settings" there (below-start), as it could lower the memory
+                                              clock. So the crashed offset alone goes to 0 (factory), the rest as it was) */
+            tv[gv[k]] = 0;
+            snprintf(from[k], sizeof from[k], "factory (SRS knows no checked value to use instead; the memory clock and the power limit as they were)");
+        } else factory = 1;
+    }
+    /* (3.1.0 gate run 4: the value chosen instead can be the start value itself - an overclock search from +450 MHz
+       that ends at the cap suggests +450 MHz, checked just now with the other start values, while an older run crashed
+       the card at +50 MHz. Then nothing is replaced: the session's own return, as before, with nothing to say) */
+    if (!factory) {
+        int same = 1;
+        for (k = 0; k < 3; k++) if (bad[k] && tv[gv[k]] != x->start_v[gv[k]]) same = 0;
+        if (same) return 0;
     }
     memset(&w, 0, sizeof w);
     w.override_lact = x->o->override_lact;

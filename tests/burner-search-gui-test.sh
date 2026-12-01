@@ -511,11 +511,15 @@ has "$TMP/a4" "Suggested: power limit 278 W (checked by the final check)" "the r
     && ok "only the power limit was written: 342 and 310 above factory (the service writes them only with above_factory_power), never above 374 W, back to 374 W" || bad "writes: $(cut -f1,2 "$LOG" | paste -sd' ')"
 printf '304000000\n' >| "$H0/power1_cap"
 echo "== 3.1.0: the card on a value that crashed it recently - the Start dialog says so first (and Cancel changes nothing)"
+# (on -50 mV: an offset of 0 is factory, with nothing safer to set - that edge case below. The case's own run records are
+# removed after it, so its crash does not reach the later cases: gate run 4 of 3.1.0)
+ls "$XDG_STATE_HOME/srs/burner-runs" >| "$TMP/runs-before" 2>/dev/null
+sed -i '/^OD_VDDGFX_OFFSET:/{n;s/.*/-50mV/}' "$D0/pp_od_clk_voltage"; rm -f "$D0/pp_od_clk_voltage.committed"
 cv=$(vo); cv=${cv%mV}
 printf '{"format":"srs-burner-run","format_version":1,"run":"undervolt-plan-20261201-121612-w9","kind":"undervolt","started":"2026-12-01T12:16:16-0500","card":{"pci":"%s"},"plan":{"start":%s,"stop":%s,"values":[%s]},"first_fail":%s,"failure":"kernel-reset","ending":"failure","summary":"made up for the test"}\n' \
     "$PCI" "$cv" "$cv" "$cv" "$cv" >| "$XDG_STATE_HOME/srs/burner-runs/undervolt-plan-20261201-121612-w9.json"
 : >"$LOG"
-printf '0 exit 14\n' >| "$TMP/plan"
+printf -- '-50 exit 14\n' >| "$TMP/plan"
 printf '%s\n' show tick "click start" dialog "dialog-press cancel" "set seconds 1" "set final-seconds 2" "click start" "dialog-press ok" wait-end dump quit >| "$TMP/script-crashw"
 SRS_TEST_SEARCH_PAGE=undervolt gui crashw
 L=$TMP/gui-crashw.log
@@ -527,7 +531,24 @@ has "$TMP/cw1" "SRS will NOT put that value back at the end" "  ... and says tha
 sect "$L" 11 >"$TMP/cw2"
 has "$TMP/cw2" "status: The search has ended. The start values were NOT put back: $cv mV" "started anyway, a GPU reset at $cv mV: the page says the start values were NOT put back, and why"
 hasnt "$TMP/cw2" "The card is back on the values it had when the search began" "  ... and never that the card is back on the values it had"
-rm -f "$XDG_STATE_HOME/srs/burner-runs/undervolt-plan-20261201-121612-w9.json"
+[ "$(vo)" != "${cv}mV" ] && ok "  ... and the card is not left on $cv mV (now $(vo))" || bad "  ... the card is on $(vo)"
+echo "== 3.1.0: a crash AT 0 mV (factory): nothing safer to set - no \"set a safe value first\", and 0 mV is put back as it is"
+sed -i '/^OD_VDDGFX_OFFSET:/{n;s/.*/0mV/}' "$D0/pp_od_clk_voltage"; rm -f "$D0/pp_od_clk_voltage.committed"
+printf '{"format":"srs-burner-run","format_version":1,"run":"undervolt-plan-20261201-121612-w9","kind":"undervolt","started":"2026-12-01T12:16:16-0500","card":{"pci":"%s"},"plan":{"start":0,"stop":0,"values":[0]},"first_fail":0,"failure":"kernel-reset","ending":"failure","summary":"made up for the test"}\n' \
+    "$PCI" >| "$XDG_STATE_HOME/srs/burner-runs/undervolt-plan-20261201-121612-w9.json"
+: >"$LOG"
+printf '0 exit 14\n' >| "$TMP/plan"
+printf '%s\n' show tick "set seconds 1" "set final-seconds 2" "click start" dialog "dialog-press ok" wait-end dump quit >| "$TMP/script-crash0"
+SRS_TEST_SEARCH_PAGE=undervolt gui crash0
+L=$TMP/gui-crash0.log
+hasnt "$L" "The card is on a value that crashed it." "a crash at 0 mV before: the Start dialog does not ask to set a safer value first (0 mV is factory: there is none)"
+hasnt "$L" "+0 mV" "  ... \"+0 mV\" appears nowhere"
+has "$L" "status: The search has ended. The card is back on the values it had when the search began." "a GPU reset at 0 mV again: 0 mV is put back as it is (nothing \"NOT put back\", no \"factory settings instead\" - the same value)"
+hasnt "$L" "NOT put back" "  ... never \"NOT put back\""
+[ "$(vo)" = "0mV" ] && ok "  ... the card on 0 mV" || bad "  ... the card is on $(vo)"
+# (both cases' own run records and the made-up one go: their crashes must not reach the later cases)
+ls "$XDG_STATE_HOME/srs/burner-runs" | grep -vxF -f "$TMP/runs-before" | while read -r f; do rm -f "$XDG_STATE_HOME/srs/burner-runs/$f"; done
+sed -i '/^OD_VDDGFX_OFFSET:/{n;s/.*/0mV/}' "$D0/pp_od_clk_voltage"; rm -f "$D0/pp_od_clk_voltage.committed"
 
 echo "== Find best VRAM speed: its page, its run and its bandwidth curve (3.0)"
 : >"$LOG"; printf '1258 bw 600\n1283 bw 612\n1308 bw 625\n1333 bw 610\n' >| "$TMP/plan"
