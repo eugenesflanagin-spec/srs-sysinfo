@@ -7790,9 +7790,16 @@ so set a lower one yourself first. <em>Try a setting</em> itself stays
 free: you can set any value within SRS's limits by hand (with its
 warnings and typed numbers) - only the <strong>automatic</strong>
 put-back of a search avoids a value that crashed the card. (When SRS
-itself dies during a search, SRS's GPU service still puts the start
-values back by itself, as before: it does not read the search's
-records.)</p>
+itself dies during a search - a GPU reset often takes the desktop and
+SRS with it - SRS's GPU service puts the start values back by itself
+after its quiet wait. New in 3.1.0, it too never puts back a voltage
+offset or core clock offset that crashed the card: it remembers, for 24
+hours, the values a card had when the kernel reported a GPU reset of it
+during a tuning session, and puts such an offset back at 0 mV / 0 MHz
+(factory) instead, the other start values as they were - and says so in
+<em>burner status</em> and the system journal. It does not read the
+search's records, so it knows only the resets the kernel reports while
+it runs, and no value SRS checked.)</p>
 <p><em>A step that never finished.</em> Before every step SRS writes a
 small note to disk (the <em>marker</em>). It stays until the card is
 confirmed off that value: the step passed, or after a failure the card
@@ -44617,27 +44624,34 @@ back on those values. A search that begins on such a value says so first
 <em>CAUTION: the card is on a value that crashed it: ... Set a safe
 value first?</em>; for a memory clock it adds that the memory clock is
 put back as it was). <code>burner apply</code> / Try a setting are not
-limited by it. When the search itself dies, SRS's GPU service still puts
-the plain start values back (it does not read the records).
-<strong>Stop</strong> does not wait for quiet itself: the step is ended
-at once, there is no step back and no final check, and the session's
-<code>restore start</code> puts the start values back (the service waits
-its own 15 s of quiet first after a reset). Before every step a marker
-is written to disk (<code>fsync</code>); it is removed only when the
-card is confirmed off that value (the step passed, the step back worked,
-or the start values are confirmed back). A value the service refuses
-before it writes anything (a limit, <code>reset-wait</code>,
-<code>busy</code>, LACT, another service, the wrong card, its state
-folder, another program's staged value, or a request never sent) removes
-the marker; any other failure of the write (<code>write-failed</code>,
-<code>read-back</code>, no answer, an unknown code) keeps it, and so
-does a card gone between two steps (the marker then names the value set
-last). Once the suggestion is set after a step back that did not work,
-the marker names the suggestion. A search that ends without the card
-confirmed back says so in the marker (<code>"ended":"stopped"</code> or
-<code>"unconfirmed"</code>), so its note says that the search was
-stopped or ended - not that the PC locked up. A step that never finished
-is kept per card and per search in
+limited by it. When the search itself dies, SRS's GPU service puts the
+start values back by itself after its quiet wait - 3.1.0: except a start
+voltage offset or core clock offset as deep / as high as one the card
+had when the kernel reported a GPU reset of it during a tuning session
+of the last 24 hours (blamed on the values that session had changed;
+when none, on both offsets): that one goes back to 0 (factory), and the
+outcome (<code>status</code>, <code>last_return</code>) and the journal
+say so. The service does not read the search's records: it sees only the
+resets the kernel reports as device events, since it started (see
+srs-burnerd(8)). <strong>Stop</strong> does not wait for quiet itself:
+the step is ended at once, there is no step back and no final check, and
+the session's <code>restore start</code> puts the start values back (the
+service waits its own 15 s of quiet first after a reset). Before every
+step a marker is written to disk (<code>fsync</code>); it is removed
+only when the card is confirmed off that value (the step passed, the
+step back worked, or the start values are confirmed back). A value the
+service refuses before it writes anything (a limit,
+<code>reset-wait</code>, <code>busy</code>, LACT, another service, the
+wrong card, its state folder, another program's staged value, or a
+request never sent) removes the marker; any other failure of the write
+(<code>write-failed</code>, <code>read-back</code>, no answer, an
+unknown code) keeps it, and so does a card gone between two steps (the
+marker then names the value set last). Once the suggestion is set after
+a step back that did not work, the marker names the suggestion. A search
+that ends without the card confirmed back says so in the marker
+(<code>"ended":"stopped"</code> or <code>"unconfirmed"</code>), so its
+note says that the search was stopped or ended - not that the PC locked
+up. A step that never finished is kept per card and per search in
 <code>~/.local/state/srs/burner-crash-KIND-*.json</code>, and every
 later search of the same kind stops one step before it (above it for the
 undervolt and efficiency, below it for the overclock); a marker or note
