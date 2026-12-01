@@ -21,12 +21,15 @@ if [ "${1:-}" != --inside ]; then
   IMAGES=("$@"); [ ${#IMAGES[@]} -eq 0 ] && IMAGES=(debian:12 fedora:44)
   SHOTMOUNT=()
   if [ -n "$SHOTS" ]; then mkdir -p "$SHOTS"; SHOTMOUNT=(-v "$(readlink -f "$SHOTS"):/shots"); fi
+  # 3.1: the explanations the AppImage must know (entry count and a sample line, from this source's data/explain)
+  . "$PKG/explain-expect.sh"; explain_expect "$PKG/../data/explain"
   fail=0
   for img in "${IMAGES[@]}"; do
     echo "### AppImage test in a fresh $img"
     docker pull -q "$img" >/dev/null
     tag=${img//[:\/]/-}
     if docker run --rm --name "srs-pkg-aitest-${tag//./}-$$" --hostname MYPC \
+         -e EXPLAIN_N="$EXPLAIN_N" -e EXPLAIN_ID="$EXPLAIN_ID" -e EXPLAIN_LINE="$EXPLAIN_LINE" \
          -v "$AI:/in/srs.AppImage:ro" -v "$PKG:/pkg:ro" "${SHOTMOUNT[@]}" \
          "$img" bash /pkg/test-appimage.sh --inside "$VER" "$tag" "$(id -u):$(id -g)"; then
       echo "PASS: $img"
@@ -60,6 +63,8 @@ case " ${ID:-} ${ID_LIKE:-} " in
 esac
 echo "glibc: $(ldd --version | head -1)"
 useradd -m tester
+# for the user part: what the explanations check expects (one value per line)
+printf '%s\n' "${EXPLAIN_N:-}" "${EXPLAIN_ID:-}" "${EXPLAIN_LINE:-}" >/tmp/explain-expect; chmod 644 /tmp/explain-expect
 cp /in/srs.AppImage /home/tester/srs.AppImage && chown tester: /home/tester/srs.AppImage && chmod 755 /home/tester/srs.AppImage
 
 cat >/tmp/as-user.sh <<'EOF'
@@ -80,6 +85,18 @@ echo "ID lookup: OK"
 ln -s srs.AppImage sysreport-search
 ./sysreport-search --version 2>/dev/null | head -1 | grep -q "^sysreport-search $VER " || fail "sysreport-search symlink"
 echo "symlink sysreport-search: OK"
+# 3.1: the built-in explanations (compiled in, so the AppImage's own place does not matter): every entry loads, and a
+# real sample line from data/explain is explained
+{ IFS= read -r EN; IFS= read -r EID; IFS= read -r ELINE; } </tmp/explain-expect
+[ -n "$EN" ] && [ -n "$EID" ] && [ -n "$ELINE" ] || fail "no expected explanations given (EXPLAIN_N / _ID / _LINE)"
+out=$(./srs.AppImage sysreport-search explain --entries 2>&1) || fail "explain --entries: $(printf '%s\n' "$out" | tail -1)"
+n=$(printf '%s\n' "$out" | sed -nE 's/^([0-9]+) explanations \(.*/\1/p' | tail -1)
+[ "$n" = "$EN" ] || fail "explain --entries: '$n' explanations, data/explain has $EN"
+echo "explain --entries: $n explanations: OK"
+out=$(./srs.AppImage sysreport-search explain --line "$ELINE" 2>&1) || fail "explain --line '$ELINE': exit $?"
+grep -q "^  Explained: .*\[$EID\]\$" <<<"$out" && ! grep -q 'does not know this line' <<<"$out" \
+  || { printf '%s\n' "$out" | head -8; fail "explain --line '$ELINE' is not explained as $EID"; }
+echo "explain --line '$ELINE': $(grep -m1 '^  Explained: ' <<<"$out" | sed 's/^ *//'): OK"
 
 Xvfb :99 -screen 0 1600x1000x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
 xpid=$!

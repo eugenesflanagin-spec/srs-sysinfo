@@ -77,6 +77,26 @@ for f in bin/srs-gui bin/sysreport-search bin/srs-sysreport "share/applications/
          share/srs-sysinfo/power-zip-rates.tsv share/licenses/srs-sysinfo/LICENSE; do
   [ -e "$F/$f" ] || { echo "FAIL: $f is missing in the app" >&2; exit 1; }
 done
+# 3.1: the built-in explanations (compiled in, no data folder): inside the sandbox every entry loads, and a real
+# sample line from the tarball's data/explain is explained
+. "$PKG/explain-expect.sh"
+mkdir -p "$WORK/src"; tar -xzf "$TARBALL" -C "$WORK/src" --wildcards '*/data/explain/*.txt'
+explain_expect "$(ls -d "$WORK"/src/*/data/explain | head -1)"
+[ -n "$EXPLAIN_N" ] || { echo "FAIL: the source tarball has no data/explain/usb.txt" >&2; exit 1; }
+set +e
+ex=$(cd "$WORK" && flatpak-builder --run "$WORK/build" "$WORK/$ID.yml" sysreport-search explain --entries 2>&1); rc=$?
+set -e
+n=$(printf '%s\n' "$ex" | sed -nE 's/^([0-9]+) explanations \(.*/\1/p' | tail -1)
+[ $rc = 0 ] && [ "$n" = "$EXPLAIN_N" ] || { echo "FAIL: explain --entries in the sandbox: exit $rc, '$n' explanations, data/explain has $EXPLAIN_N" >&2; exit 1; }
+echo "explain --entries: $n explanations"
+set +e
+ex=$(cd "$WORK" && flatpak-builder --run "$WORK/build" "$WORK/$ID.yml" sysreport-search explain --line "$EXPLAIN_LINE" 2>&1); rc=$?
+set -e
+if [ $rc = 0 ] && grep -q "^  Explained: .*\[$EXPLAIN_ID\]\$" <<<"$ex" && ! grep -q 'does not know this line' <<<"$ex"; then
+  echo "explain --line '$EXPLAIN_LINE': $(grep -m1 '^  Explained: ' <<<"$ex" | sed 's/^ *//')"
+else
+  printf '%s\n' "$ex" | head -8; echo "FAIL: explain --line '$EXPLAIN_LINE' in the sandbox (exit $rc) is not explained as $EXPLAIN_ID" >&2; exit 1
+fi
 grep -q "<id>$ID</id>" "$F/share/metainfo/$ID.metainfo.xml" && grep -q "desktop-id\">$ID.desktop<" "$F/share/metainfo/$ID.metainfo.xml" \
   || { echo "FAIL: the metainfo does not name $ID and $ID.desktop" >&2; exit 1; }
 grep -q "^Icon=$ID\$" "$F/share/applications/$ID.desktop" || { echo "FAIL: the menu entry's icon is not $ID" >&2; exit 1; }

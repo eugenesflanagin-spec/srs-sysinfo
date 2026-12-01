@@ -14,6 +14,24 @@ sysreport-search --version 2>&1 | head -1 | grep -q "^sysreport-search ${VER} " 
 run_cmd "srs-gui --help" srs-gui --help
 run_cmd "srs-gui --version" srs-gui --version
 ls -lL /usr/share/hwdata/pci.ids /usr/share/hwdata/usb.ids 2>&1
+
+# 3.1: the explanations of Problems and errors are compiled in (no data folder is installed): the installed program
+# loads every entry and explains a real sample line from data/explain (EXPLAIN_N / _ID / _LINE: test-in-container.sh)
+echo "--- the built-in explanations (Problems and errors)"
+out=$(sysreport-search explain --entries 2>&1); rc=$?
+n=$(printf '%s\n' "$out" | sed -nE 's/^([0-9]+) explanations \(.*/\1/p' | tail -1)
+if [ $rc -ne 0 ] || [ -z "$n" ]; then fail "explain --entries: exit $rc: $(printf '%s\n' "$out" | tail -1)"
+elif [ -z "${EXPLAIN_N:-}" ]; then fail "explain --entries: $n explanations, but no expected count was given (EXPLAIN_N)"
+elif [ "$n" != "$EXPLAIN_N" ]; then fail "explain --entries: $n explanations, data/explain has $EXPLAIN_N"
+else echo "OK explain --entries: $n explanations (data/explain has $EXPLAIN_N)"; fi
+if [ -z "${EXPLAIN_LINE:-}" ] || [ -z "${EXPLAIN_ID:-}" ]; then fail "no sample line given (EXPLAIN_LINE / EXPLAIN_ID)"
+else
+  out=$(sysreport-search explain --line "$EXPLAIN_LINE" 2>&1); rc=$?
+  if [ $rc -eq 0 ] && grep -q "^  Explained: .*\[$EXPLAIN_ID\]\$" <<<"$out" && ! grep -q 'does not know this line' <<<"$out"; then
+    echo "OK explain --line '$EXPLAIN_LINE': $(grep -m1 '^  Explained: ' <<<"$out" | sed 's/^ *//')"
+    echo "   in plain words: $(grep -A1 '^  In plain words' <<<"$out" | tail -1 | sed 's/^ *//')"
+  else fail "explain --line '$EXPLAIN_LINE' (exit $rc) is not explained as $EXPLAIN_ID"; printf '%s\n' "$out" | head -8; fi
+fi
 [ -s /usr/share/srs-sysinfo/power-zip-rates.tsv ] && echo "OK power-zip-rates.tsv" || fail "missing /usr/share/srs-sysinfo/power-zip-rates.tsv"
 
 echo "--- benchmark commands (help only, and the not-started path; nothing is measured)"
