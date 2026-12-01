@@ -1231,11 +1231,14 @@ static void on_start(GtkButton *b, gpointer d)
     if (ov) dpar(box, "LACT is running.", "This search is a test while LACT runs (Test anyway): LACT puts its own values back at its next apply.", 1);
     if (S->idx >= 0) {   /* 3.1.0 (the owner's hands-on test): the card is on a value that crashed it recently */
         const gtune_gpu *cg = &S->st->gpu[S->idx];
-        char cw[500], ct[800];
-        if (gtr_card_crashed(cg->pci, cg->vo_mv, cg->sclk_off_mhz, cg->mclk_max_mhz, cw, sizeof cw)) {
-            snprintf(ct, sizeof ct, "%s. Set a safe value first? (Cancel, then Try a setting or Go back to factory settings.) If you start anyway, "
-                     "SRS will NOT put that value back at the end: it puts this search's checked suggestion, the last value SRS checked on this "
-                     "card, or factory settings back instead.", cw);
+        char cw[500], ct[900];
+        int cc = gtr_card_crashed(cg->pci, cg->vo_mv, cg->sclk_off_mhz, cg->mclk_max_mhz, cw, sizeof cw);
+        if (cc) {
+            snprintf(ct, sizeof ct, "%s. Set a safe value first? (Cancel, then Try a setting or Go back to factory settings.) If you start anyway, %s", cw,
+                     cc == 1 ? "SRS will NOT put that value back at the end: it puts this search's checked suggestion, the last value SRS checked on "
+                               "this card, or factory settings back instead." :
+                               "SRS puts this memory clock back at the end as it was: a search never lowers the memory clock by itself (lowering "
+                               "it is the change that can freeze the PC).");
             dpar(box, "The card is on a value that crashed it.", ct, 1);
         }
     }

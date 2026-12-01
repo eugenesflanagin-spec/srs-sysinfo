@@ -4222,7 +4222,8 @@ that by itself after its quiet wait.
 *Start values that crashed the card are never put back* (new in 3.1.0, found by the owner's hands-on test: a stress
 test at −150 mV ended in a GPU reset, the search put −150 mV back, the next search began there, found and checked
 −140 mV - and at its end put −150 mV back again, and the card crashed a third time). At the end of every search (and
-of Quick tune's *Test...* and *Stress test the plan...*) SRS first asks: did one of the start values crash this card -
+of Quick tune's *Test...* and *Stress test the plan...*) SRS first asks: did the start voltage offset or core clock
+offset crash this card (the memory clock is put back as before: a VRAM search never lowers it) -
 in this run, or in a run of the last 24 hours (a GPU reset, a hang, the GPU no longer answering, wrong results, at a
 value as deep or as high), or is a step that never finished noted there? If so it does **not** put that value back.
 Instead, in this order:
@@ -4244,7 +4245,8 @@ as they were.*
 *Before the first step* a search on a card that sits on such a value warns you, in the plan and in the Start dialog:
 *CAUTION: the card is on a value that crashed it: −150 mV crashed the card at 12:17 ... Set a safe value first?* -
 Cancel, then *Try a setting* or *Go back to factory settings*. If you start anyway, that value is not put back at the
-end. *Try a setting* itself stays free: you can set any value within SRS's limits by hand (with its warnings and
+end - except a memory clock: the warning names it too, but it is put back as it was (a search never lowers the
+memory clock by itself, as lowering it is the change that can freeze the PC), so set a lower one yourself first. *Try a setting* itself stays free: you can set any value within SRS's limits by hand (with its warnings and
 typed numbers) - only the **automatic** put-back of a search avoids a value that crashed the card. (When SRS itself
 dies during a search, SRS's GPU service still puts the start values back by itself, as before: it does not read the
 search's records.)

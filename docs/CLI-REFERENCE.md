@@ -1047,7 +1047,8 @@ RTM final fixes: it was kept, not checked), and the session's `restore start` pu
 above 0 mV) gets the final check; then the session ends with `restore start`: the card ends on the values it had when
 the search began (if the service answers that the return is pending - a reset a moment ago, or it has just started -
 the search waits for its outcome). **3.1.0: start values that crashed the card are never put back.** Before the
-return the search checks each start value (voltage offset, core clock offset, memory clock) against this run's own
+return the search checks the start voltage offset and core clock offset (not the memory clock: a VRAM search starts
+at the card's own memory clock and never lowers it, so its start value is put back as before) against this run's own
 failures, the run records of the last 24 hours on this card (a failure that shows instability - a GPU reset, a hang,
 the GPU no longer answering, wrong results - at a value as deep or as high) and the note of a step that never
 finished. If one of them crashed the card it is replaced, in this order, by this search's suggestion that passed its
@@ -1061,7 +1062,8 @@ following a reset), the session ends keeping it, and the text, the `session_end`
 reset in the kernel log; run undervolt-plan-...). So SRS put back -140 mV, the value this search just checked, and
 the other start values as they were.* "Back on its start values" then means back on those values. A search that
 begins on such a value says so first (`--plan`, the start text and the window's Start dialog: *CAUTION: the card is
-on a value that crashed it: ... Set a safe value first?*). `burner apply` / Try a setting are not limited by it.
+on a value that crashed it: ... Set a safe value first?*; for a memory clock it adds that the memory clock is put back
+as it was). `burner apply` / Try a setting are not limited by it.
 When the search itself dies, SRS's GPU service still puts the plain start values back (it does not read the records).
 **Stop** does not wait for quiet itself: the step is ended at once, there is no
 step back and no final check, and the session's `restore start` puts the start values back (the service waits its

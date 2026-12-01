@@ -559,7 +559,7 @@ typedef struct {
     /* 3.1.0: the start values had crashed the card (in this run or a recent one): what was put back instead (safe_return) */
     int safe_done, safe_ok, safe_factory, safe_v[GTV_N];
     char safe_text[2000];
-    char crash_warn[700];            /* 3.1.0: the card began on a value that crashed it recently (said before the first step) */
+    char crash_warn[800];            /* 3.1.0: the card began on a value that crashed it recently (said before the first step) */
     /* 3.0 phase 9, "Find best VRAM speed" */
     double best_bw;                  /* the best bandwidth of the steps that passed (GB/s; 0 = none yet) */
     int best_bw_v;                   /* ... at this memory clock (BS_NONE = none yet) */
@@ -2288,11 +2288,14 @@ int gtr_search(const gtr_opts *o)
                  "below factory. At the end SRS's GPU service puts %d W back (it may read up to one percent step lower).", x->c.start,
                  x->factory_w, g->cap_w, x->factory_w, x->c.start, g->cap_w);
     }
-    {   /* 3.1.0: the card is on a value that crashed it recently - said before the first step (it is never put back at the end) */
+    {   /* 3.1.0: the card is on a value that crashed it recently - said before the first step (an offset is never put back at
+           the end; a memory clock is, as it was) */
         char cw[500];
-        if (gtr_card_crashed(x->pci, g->vo_mv, g->sclk_off_mhz, g->mclk_max_mhz, cw, sizeof cw))
+        int cc = gtr_card_crashed(x->pci, g->vo_mv, g->sclk_off_mhz, g->mclk_max_mhz, cw, sizeof cw);
+        if (cc)
             snprintf(x->crash_warn, sizeof x->crash_warn, "CAUTION: the card is on a value that crashed it: %s. Set a safe value first (Try a "
-                     "setting, or Go back to factory settings)? At the end SRS will NOT put that value back.", cw);
+                     "setting, or Go back to factory settings)? %s", cw, cc == 1 ? "At the end SRS will NOT put that value back." :
+                     "At the end SRS puts this memory clock back as it was (a search never lowers the memory clock by itself).");
     }
     x->nval = bs_plan(&x->c, x->vals, BS_MAX_STEPS);
     if (x->nval <= 0) BAIL("there is no value to test");
@@ -3169,9 +3172,9 @@ int gtr_card_crashed(const char *pci, int vo_mv, int sclk_mhz, int mclk_mhz, cha
     const int v[3] = { vo_mv, sclk_mhz, mclk_mhz };
     int i;
     if (n) why[0] = 0;
-    for (i = 0; i < 3; i++) {
+    for (i = 0; i < 3; i++) {   /* (the offsets first: they are the ones never put back) */
         if (v[i] == GTN_NONE) continue;
-        if (gtr_value_crashed(pci, ax[i], v[i], NULL, why, n)) return 1;
+        if (gtr_value_crashed(pci, ax[i], v[i], NULL, why, n)) return ax[i] == BS_AX_VRAM ? 2 : 1;
     }
     return 0;
 }
@@ -3287,10 +3290,13 @@ static int safe_return(gtr_ctx *x, int sug)
     int bad[3] = { 0, 0, 0 }, k, any = 0, tv[GTV_N], factory = 0, sent = -1, f;
     size_t o = 0;
     bp_want w;
+    /* (the voltage offset and the core clock offset. Not the memory clock: a VRAM search starts at the card's own memory
+       clock and never writes a lower one - lowering it is the change that froze the owner's PC - so its start value is
+       put back as before; the warning before the first step names a memory clock that crashed the card too) */
     for (k = 0; k < 3; k++) {
         int v = x->start_v[gv[k]];
         why[k][0] = from[k][0] = 0;
-        if (v == GTN_NONE) continue;
+        if (v == GTN_NONE || ax[k] == BS_AX_VRAM) continue;
         if (any_crash(x, ax[k], v, why[k], sizeof why[k])) bad[k] = any = 1;
     }
     if (!any) return 0;

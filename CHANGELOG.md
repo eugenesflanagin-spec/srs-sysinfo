@@ -143,7 +143,8 @@ SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affi
   undervolt search began from −150 mV, went −150, −160, −170 mV (a GPU reset), stepped back, suggested −140 mV and
   checked it - and its end put −150 mV back again at 12:22:33; the card crashed a third time at 12:24.) The cause: the
   end of every search asked SRS's GPU service for the session's start values, whatever they were
-  (gpu_tune_run.c, the end of gtr_search). Now a search first checks whether a start value crashed the card - in this
+  (gpu_tune_run.c, the end of gtr_search). Now a search first checks whether a start voltage offset or core clock
+  offset crashed the card (not the memory clock: a VRAM search never lowers it) - in this
   run, or in a run of the last 24 hours on this card (a GPU reset, a hang, the GPU no longer answering, wrong results,
   at a value as deep or as high), or a step that never finished is noted there - and then puts back, in this order:
   this search's own suggestion that just passed its final check, else the last value SRS checked on this card for that
@@ -155,7 +156,10 @@ SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affi
   ("The start values were NOT put back: −150 mV crashed the card at 12:17 (GPU reset in the kernel log; run ...). So
   SRS put back −140 mV, the value this search just checked"), in the window, the command line and the run record.
   - **Before the first step**, a search on a card that sits on such a value warns: "CAUTION: the card is on a value
-    that crashed it: ... Set a safe value first?" - in `--plan`, at the start and in the page's Start dialog.
+    that crashed it: ... Set a safe value first?" - in `--plan`, at the start and in the page's Start dialog. A memory
+    clock that crashed the card is named there too, with the words that it is put back as it was (the first version of
+    this fix put a VRAM search's higher suggestion back instead and wrote the voltage and core clock lines - caught by
+    tests/burner-vram-test.sh, which now checks the words and that nothing but the memory clock is written).
   - Try a setting stays free to set any value within SRS's limits by hand; only the automatic put-back changes.
   - Tests: tests/burner-safe-return-test.sh replays the owner's sequence on a made-up card (an earlier checked −100 mV;
     a stress test at −150 mV with a GPU reset: −100 mV put back, not −150 mV; a search from −150 mV with a reset at

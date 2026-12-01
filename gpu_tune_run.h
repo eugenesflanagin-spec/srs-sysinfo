@@ -168,7 +168,9 @@ const char *gtr_results_dir(char *b, size_t n);
    says which, with the time. The power limit: never. A search never puts such a start value back at its end: it puts
    its own checked suggestion, the last value SRS checked on the card, or factory settings instead (and says so) */
 int  gtr_value_crashed(const char *pci, int axis, int v, const char *skip_run, char *why, size_t n);
-/* ... any of the card's present voltage offset, core clock offset and memory clock (the warning before a search) */
+/* ... any of the card's present voltage offset, core clock offset and memory clock (the warning before a search):
+   0 = none; 1 = the voltage offset or the core clock offset (never put back at the end); 2 = only the memory clock (put
+   back at the end as it was: a search never lowers it - lowering it is the change that froze the owner's PC) */
 int  gtr_card_crashed(const char *pci, int vo_mv, int sclk_mhz, int mclk_mhz, char *why, size_t n);   /* (GTN_NONE = not read) */
 /* the history: the newest run records first. Returns the count */
 int  gtr_history_list(bs_record *out, int max);

@@ -497,8 +497,8 @@ to type NO RETURN. It watches the kernel's own "card was reset" messages and cha
 (`burner events` lists them). The searches (**Find a safe undervolt**, **Find a safe overclock**, **Find best
 efficiency**, **Find best VRAM speed**; `burner search ...`) use it too: one
 tuning session for the whole search, every step a change through all its checks, the start values back at the end
-(or by the service itself if the search dies) - 3.1.0: never a start value that crashed the card; then the value the
-search just checked, the last value SRS checked on the card, or factory settings, said plainly. Installing SRS never switches it on. To use it (one administrator password each):
+(or by the service itself if the search dies) - 3.1.0: never a start voltage or core clock offset that crashed the
+card (the memory clock is put back as it was: a search never lowers it); then the value the search just checked, the last value SRS checked on the card, or factory settings, said plainly. Installing SRS never switches it on. To use it (one administrator password each):
 
     pkexec /usr/lib/srs/srs-burnerd --setup                       lets you ask it (reading only) and switches it on
     pkexec /usr/lib/srs/srs-burnerd --setup --accept-agreement=1  accepts the GPU tuning agreement: unlocks changes

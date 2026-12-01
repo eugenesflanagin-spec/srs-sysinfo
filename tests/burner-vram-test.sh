@@ -405,6 +405,13 @@ fixture 1450; start
 search vram ""
 expect "a card already at 1450 MHz: the search starts there (1450, 1475, 1500), suggested 1475" 0 completed "" 1475 True
 [ "$(mwrites)" = "1475 1500 1475 1450" ] && [ "$(mclk)" = "1450MHz" ] && ok "  ... (1450 measured as the card was, nothing written) and ends there (1450 MHz)" || bad "  ... memory clock writes: $(mwrites), card $(mclk)"
+# 3.1.0 (the safe return): 1450 MHz crashed the card in an earlier case of this test (a GPU reset, a ring timeout), yet
+# the memory clock is put back as it was - the search never lowers it (a factory reset would) and writes nothing else;
+# the warning before the first step names it and says so (the first safe-return code, 035fe5d .. 87e777d, put the
+# suggestion 1475 MHz back - higher than the crashed start - and wrote vo 0 / s 0)
+grep -q "CAUTION: the card is on a value that crashed it: 1450 MHz" "$TMP/out.$N" && grep -q "At the end SRS puts this memory clock back as it was" "$TMP/out.$N" && ! grep -q "NOT put back" "$TMP/out.$N" \
+    && ok "  ... 1450 MHz crashed the card earlier: warned first, and put back as it was (the memory clock is never lowered by the return)" || { bad "  ... the safe-return words for a memory clock"; grep -E "CAUTION|put back" "$TMP/out.$N" | sed 's/^/        /'; }
+! grep -v $'\tforeign' "$LOG" | cut -f2 | grep -qE '^(vo|s) ' && ok "  ... and no voltage or core clock line was written at its end" || bad "  ... a voltage or core clock line: $(grep -v $'\tforeign' "$LOG" | cut -f2 | grep -E '^(vo|s) ' | head -3)"
 fixture; start
 # 3.1.0 (the owner's hands-on test): 3.0 took a start below the card's memory clock and sent it as its first step - the
 # change that froze the owner's PC. Now refused before anything is written
