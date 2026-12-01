@@ -219,6 +219,22 @@ if command -v strace >/dev/null; then
     offmain panel panel
 else ok "skip strace (not installed)"; fi
 
+echo "== Copy pressed while the Report is still reading: the finished report is copied, not \"Reading ...\""
+# a stand-in journalctl that takes 2 s; SRS_TEST_PROBLEMS_COPY presses the real Copy button 0.3 s into the reading
+FJS=$TMP/slow-journalctl
+printf '#!/bin/sh\nsleep 2\ncat "%s"\n' "$J" >"$FJS"; chmod +x "$FJS"
+for w in tab panel; do
+    [ $w = tab ] && wa=--gui-new || wa=--gui-classic
+    env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_EXPLAIN_KMSG="$K" SRS_TEST_EXPLAIN_JOURNALCTL="$FJS" SRS_TEST_PROBLEMS_REPORT="$TMP/copy-$w" \
+        SRS_TEST_PROBLEMS_COPY=1 timeout 120 nice -n 19 "$GUI" $wa --gui-open=problems >"$TMP/gui-copy-$w.out" 2>&1
+    srs_glib_check "$TMP/gui-copy-$w.out" "copy $w" || fail=1
+    grep -qx "SRS-TEST: problems copy pressed ($w, button found) while reading=1" "$TMP/gui-copy-$w.out" && ok "$w: Copy pressed while the reading ran" || bad "$w: $(grep 'copy pressed' "$TMP/gui-copy-$w.out")"
+    c=$(sect "$TMP/copy-$w" copy)
+    if printf '%s' "$c" | grep -q 'nvme nvme0: I/O tag 87' && printf '%s' "$c" | grep -q 'example-backup.service' && ! printf '%s' "$c" | grep -q 'Reading the kernel log'; then
+        ok "$w: the clipboard holds the finished report (the made-up lines), not the placeholder"
+    else bad "$w: clipboard: $(printf '%s' "$c" | head -c 300)"; fi
+done
+
 echo "== screenshots (made-up data), OCR"
 for f in problems-page problems-explain-line; do [ -s "$SHOTS/$f.png" ] && ok "$f.png drawn" || bad "$f.png missing"; done
 if command -v tesseract >/dev/null; then

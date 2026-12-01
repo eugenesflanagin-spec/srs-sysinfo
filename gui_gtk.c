@@ -1818,6 +1818,28 @@ static gboolean pr_done(gpointer d)
     if (getenv("SRS_TEST_PROBLEMS_REPORT")) pr_test_dump();
     return G_SOURCE_REMOVE;
 }
+/* tests (SRS_TESTING=1, SRS_TEST_PROBLEMS_COPY=1): while the reading runs, press the Copy button (target "!copy") of every
+   window with the item - the real button, so its own handler decides what happens */
+static void pr_find_copy(GtkWidget *w, gpointer d)
+{
+    const char *t = GTK_IS_BUTTON(w) ? g_object_get_data(G_OBJECT(w), "target") : NULL;
+    if (t && !strcmp(t, "!copy") && !*(GtkWidget **)d) *(GtkWidget **)d = w;
+    if (GTK_IS_CONTAINER(w)) gtk_container_forall(GTK_CONTAINER(w), pr_find_copy, d);
+}
+static gboolean pr_test_copy(gpointer d)
+{
+    guint i;
+    (void)d;
+    for (i = 0; i < g_wins->len; i++) {
+        swin *x = g_ptr_array_index(g_wins, i);
+        GtkWidget *b = NULL;
+        if (!pr_is(x)) continue;
+        pr_find_copy(x->embedded ? x->page : x->win, &b);
+        fprintf(stderr, "SRS-TEST: problems copy pressed (%s, button %s) while reading=%d\n", x->embedded ? "tab" : "panel", b ? "found" : "missing", g_pr.running);
+        if (b) gtk_button_clicked(GTK_BUTTON(b));
+    }
+    return G_SOURCE_REMOVE;
+}
 static gpointer pr_run(gpointer d)
 {
     prjob *j = d;
@@ -1840,6 +1862,7 @@ static const ex_report *pr_async(void)
         return NULL;
     }
     g_thread_unref(th);
+    if (getenv("SRS_TEST_PROBLEMS_COPY") && getenv("SRS_TESTING") && !strcmp(getenv("SRS_TESTING"), "1")) g_timeout_add(300, pr_test_copy, NULL);
     return NULL;
 }
 
@@ -4871,7 +4894,7 @@ static void do_target(swin *w, const char *t)
     if (!t) return;
     if (t[0] != '!') { open_section(t); return; }
     if (!strcmp(t, "!close")) gtk_widget_destroy(w->win);
-    else if (!strcmp(t, "!copy")) copy_all(w);
+    else if (!strcmp(t, "!copy")) { if (pr_waiting(w)) w->copy_wait = 1; else copy_all(w); }   /* 3.1: a panel of Problems and errors still reading */
     else if (!strcmp(t, "!guide")) open_guide(w);
     else if (!strcmp(t, "!refresh")) { if (w->kind == W_SECTION) render(w); if (w->tool) gtune_tool_refresh(w->tool); }
     else if (!strcmp(t, "!menu")) popup_menu(w->win);
@@ -8728,6 +8751,11 @@ static void pr_test_dump(void)
         txt = gtk_text_buffer_get_text(x->buf, &a, &e, FALSE);
         fprintf(f, "---report %s\n%s\n", x->embedded ? "tab" : "panel", txt);
         g_free(txt);
+    }
+    if (getenv("SRS_TEST_PROBLEMS_COPY")) {   /* what Copy put on the clipboard (this process owns it) */
+        char *c = gtk_clipboard_wait_for_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD));
+        fprintf(f, "---copy\n%s\n", c ? c : "(empty)");
+        g_free(c);
     }
     fprintf(f, "---end\n");
     fclose(f);

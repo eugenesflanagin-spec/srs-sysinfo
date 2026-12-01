@@ -31,8 +31,9 @@ Development version 3.0.99 until the release.
     (the owner's decision), redacted by default like the rest of a report and there also IP addresses and the user's name.
     In the window its Report tab (and an *Open in window* panel) reads the logs in a worker thread, like the page
     itself, so showing the report never makes the window wait for `journalctl`: "Reading the kernel log and the journal (read only)..." until
-    the lines are in; Copy pressed meanwhile copies the finished report. Tested under strace: the kernel log is opened,
-    and `journalctl` started, by another thread than the window's main thread (tests/explain-gui-test.sh).
+    the lines are in; Copy pressed meanwhile (the tab's, the panel's, Menu -> Copy This Tab) copies the finished report.
+    Tested under strace: the kernel log is opened, and `journalctl` started, by another thread than the window's main
+    thread; and Copy pressed during a slow reading copies the report, not "Reading ..." (tests/explain-gui-test.sh).
   - Where the lines come from: `/dev/kmsg` as your user; where only root may read it, srs-root's saved copy when it was
     saved after this start-up - srs-root now also saves `dmesg -r` as `dmesg-raw.txt`, with each line's level, which is
     used first (the owner's decision); a cache from an older SRS has only `dmesg.txt` without levels (then only known
