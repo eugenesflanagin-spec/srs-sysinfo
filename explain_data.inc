@@ -4027,7 +4027,7 @@
     "  failing drive or cable. One cause leaves the disk fine: on kernels before 6.15, a program that changes its data while\n"
     "  Linux writes it with direct I/O (O_DIRECT, used by some virtual machine disk settings and databases) can make Btrfs\n"
     "  store a checksum that does not match what was written; such a file then gives this line on every read. Linux 6.15\n"
-    "  and newer write those files through the page cache instead, so this no longer happens.\n"
+    "  and newer prevent this.\n"
     "do: Back up what you need first; do not keep writing to the file system until you know the cause.\n"
     "do: Run a scrub (btrfs scrub start on the mount point) to find every damaged block; it repairs what has a good copy.\n"
     "do: Find the file: \"btrfs inspect-internal inode-resolve INO PATH\" gives its name, where PATH is where the subvolume\n"
