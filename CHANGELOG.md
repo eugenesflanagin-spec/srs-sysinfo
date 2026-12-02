@@ -310,8 +310,10 @@ SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affi
   being reached (the owner's searches on the 3.1 test builds ran with a 105 °C limit, but the card never got hotter
   than 98 °C) and its typed confirmation on the release build, Find best efficiency (and Quick tune's power row)
   starting above factory (the owner's one efficiency search on the 3.1 test build began at the factory 304 W), and
-  the MSRs item's decimal table on a real srs-root cache. The Burner fixes of this release were tested on made-up
-  cards only (the owner's searches on the 3.1 test builds found the problems).
+  the MSRs item's decimal table on a real srs-root cache. The Burner changes made after the 3.1 test build
+  3.1.0-0.1 (the final check's progress and Stop text, the header, the safe return, Quick tune's Test of one power
+  limit, Find best efficiency above factory) were tested on made-up cards only (the owner's searches on the 3.1 test
+  builds found the problems).
 - The explanations were checked against Linux v6.12, 7.3 and 7.4-rc5 and systemd v257 (older or newer tags where
   cited); older kernels, other systemd versions and NVIDIA drivers other than 560.35.03 were not checked, so some
   lines may show as Unknown there. USB network adapters' "NETDEV WATCHDOG" lines stay Unknown (the patterns need a
