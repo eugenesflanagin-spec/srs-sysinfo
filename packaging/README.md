@@ -76,8 +76,8 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
    the `gpu-tune status --json` service version in `docs/CLI-REFERENCE.md`; the GPU Service row in
    `docs/SECTIONS/tools.md`; the guide's "Version" line; a 3.1.0 `<release>` in the metainfo; the `packaging/man/*`
    `.TH` lines; the issue forms' placeholders; the snap's `adopt-info` comment; `make guide`. hwdata v0.413 was still the
-   newest tag (step 4: nothing to refresh). Afterwards `git grep -n '3\.0\.99'` finds only this paragraph. The Flatpak manifest still
-   names the v3.0.0 tarball and its real sum until the v3.1.0 tag exists (after the tag: its url and sha256).
+   newest tag (step 4: nothing to refresh). Afterwards `git grep -n '3\.0\.99'` finds only this paragraph. After the
+   v3.1.0 tag (2026-12-02) the Flatpak manifest names the v3.1.0 tarball and its sum, and the AUR files are at 3.1.0-1.
 4. **Refresh the device lists** (the PCI, USB and PnP names; every final release ships the newest
    ones). The AppImage brings its own copies, pinned in `packaging/build-appimage.sh`; the
    distribution packages, the Flatpak (GNOME runtime) and the snap (Ubuntu's `hwdata`) use the
