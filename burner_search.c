@@ -366,7 +366,7 @@ void bs_final_progress(char *b, size_t n, const char *val, int index, int total,
         double t, per = load_s + 5.0;
         if (pausing) t = (index < total ? pause_s : 0) + (total - index) * per + (total - index > 0 ? total - index - 1 : 0) * (double)pause_s;
         else t = (in_load_s >= 0 && in_load_s < per ? per - in_load_s : 0) + (total - index) * (per + pause_s);
-        if (t >= 60) snprintf(left, sizeof left, " - about %d min left", (int)((t + 59) / 60));
+        if (t >= 60) snprintf(left, sizeof left, " - about %d min left", (int)((t + 30) / 60));   /* (the nearest minute) */
         else if (t > 0) snprintf(left, sizeof left, " - less than a minute left");
     }
     if (pausing && index >= total) snprintf(b, n, "Final check at %s: all %d loads passed.", val ? val : "?", total);
@@ -886,6 +886,7 @@ int bs_event_parse(const char *line, bs_event *e)
     e->final_pause_s = num_or(tj_key(line, "final_pause_s"), 0);
     e->final_passed = num_or(tj_key(line, "final_passed"), 0);
     e->final_total = num_or(tj_key(line, "final_total"), 0);
+    tj_text(tj_key(line, "final_check_end"), e->final_end, sizeof e->final_end);   /* (3.1.0) */
     tj_text(tj_key(line, "run"), e->run, sizeof e->run);
     tj_text(tj_key(line, "card"), e->card, sizeof e->card);
     tj_text(tj_key(line, "ending"), e->ending, sizeof e->ending);

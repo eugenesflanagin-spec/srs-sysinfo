@@ -790,9 +790,34 @@ for c in "kmsg|a ring timeout of this card in the pause" "restart|SRS's GPU serv
               # 3.1.0 (owner): how far the final check got - in the record, the summary and the events
               js "$REC" '"1 of 4 loads passed" in d["final_check"] and "(1 of its 4 loads passed)" in d["summary"]' &&
               grep -q '"event":"search_start".*"final_load_s":1,"final_pause_s":6' "$RUNS/fp$act.jsonl" &&
-              grep -q '"event":"search_end".*"final_passed":1,"final_total":4' "$RUNS/fp$act.jsonl" ;;
+              grep -q '"event":"search_end".*"final_passed":1,"final_total":4' "$RUNS/fp$act.jsonl" &&
+              # 3.1.0 (review of 0031b1d): the steps ended on a failing value (-50 mV), so ending / failure stay the step's
+              # (the safe return and the suggestion depend on them); why the final check ended is its own field - in the
+              # event and the record - and its line names the Stop, not the last load's "passed"
+              js "$REC" 'd["ending"] == "failure" and d["failure"] == "compute-errors" and d["final_check_end"] == "stopped"' &&
+              js "$REC" 'd["final_check"] == "not finished after 1 s: 1 of 4 loads passed (stopped (no verdict))"' &&
+              grep -q '"event":"search_end","t_s":[0-9.]*,"run":"fpstop","ending":"failure","failure":"compute-errors".*"final_check_end":"stopped"' "$RUNS/fp$act.jsonl" &&
+              grep -q '^Final check: not finished after 1 s: 1 of 4 loads passed (stopped (no verdict))$' "$TMP/out.fp$act" ;;
     esac && [ "$RC" = 1 ] && waitfree && [ "$(vo)" = "0mV" ] && ok "$what: as the rules say (exit 1), the card back at 0 mV" || { bad "$what: exit $RC, $(vo)"; recf "$REC"; }
 done
+
+echo "== 3.1.0 (review of 0031b1d): the temperature limit during the final check, after the steps ended on a failing value"
+# -50 mV fails (wrong results); the final check of the suggestion -20 mV reaches the temperature limit (exit 15) in its
+# first load. ending / failure stay the failing step's; final_check_end names the temperature limit (event and record)
+fixture; start
+search "-50 exit 11\n-20 exit 15\n" --to -50
+js "$REC" 'd["ending"] == "failure" and d["failure"] == "compute-errors" and d["final_check_end"] == "temperature-limit" and d["suggestion"] is None and d["partial_suggestion"] == -20' &&
+    python3 -I -c 'import json,sys
+e = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+s = [x for x in e if x["event"] == "search_end"]
+sys.exit(0 if len(s) == 1 and s[0]["ending"] == "failure" and s[0]["failure"] == "compute-errors" and s[0]["final_check_end"] == "temperature-limit" else 1)' "$RUNS/t$N.jsonl" &&
+    [ "$RC" = 1 ] && [ "$(vo)" = "0mV" ] &&
+    ok "the temperature limit in the final check after a failing step: ending failure (compute-errors) kept, final_check_end temperature-limit (record and event), partial -20 mV, exit 1, back at 0 mV" ||
+    { bad "temperature limit in the final check: exit $RC, $(vo)"; recf "$REC"; show; }
+fixture; start
+search "" --final-check 0
+js "$REC" 'd["final_check_end"] == "" and d["ending"] == "completed"' && ! grep -q 'final_check_end' "$RUNS/t$N.jsonl" &&
+    ok "  ... a search whose final check did not end early (none asked for): final_check_end empty in the record, not in the event" || { bad "final_check_end without a final check"; recf "$REC"; }
 
 echo "== SRS's GPU service gone during a step, then running again before the search's last try (tests table 3)"
 fixture; start

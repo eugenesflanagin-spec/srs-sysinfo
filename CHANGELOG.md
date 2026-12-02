@@ -140,7 +140,8 @@ SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affi
 - **Fixed: the final check looked endless, so it was stopped after its loads had passed.** (The owner's hands-on test
   of 3.1.0 on 2026-12-01: two undervolt searches, 15:30 and 16:40, were stopped during the final check - after 5 of
   its 10 loads at −180 mV had passed, and after 1 at −130 mV - so both ended without a suggestion.) The final check is
-  10 loads of 60 s with a 15 s pause after each (about 12.5 minutes), but the running row showed only "running: 56 s
+  10 loads of 60 s with a 15 s pause between two loads (with a few seconds to start and end each load, about 13
+  minutes; the owner's runs: 65 s per load), but the running row showed only "running: 56 s
   of 60", which began again with every load, and "load 1 of 10" sat small in the line on top. Now the line on top
   shows the whole check: "Final check at -130 mV: load 4 of 10 - 3 passed - about 9 min left. Its length: Options,
   Final check (minutes).", and between two loads "load 3 of 10 passed (3 passed so far) - pause 15 s, load 4 of 10
@@ -155,6 +156,25 @@ SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affi
   an older log without the load length; the new fields), tests/burner-search-test.sh (Stop in the pause after load 1
   of 4: record, summary, events), tests/burner-search-gui-test.sh (a followed final check: the status, the rows, the
   pause, the result after Stop).
+- **Fixed: Stop during the final check, after the steps had ended on a value that failed, was not named as a Stop.**
+  (Review of the release build.) The usual undervolt / overclock path: a step fails, the search steps back, the
+  suggestion gets its final check - and you press Stop during it. The runner then keeps the steps' own ending
+  ("failure") and the failing step's reason (wrong results, a GPU reset ...), as the safe return and the suggestion
+  depend on them, and the search page read only that reason: "3 of its 10 loads at -20 mV passed before it ended
+  without a verdict (wrong results)" instead of "before you stopped it" (the same for the temperature limit). Now
+  why the final check ended has its own field, `final_check_end` (stopped, temperature-limit, service-gone,
+  session-ended), in `search_end` and in the run record; the page reads it (an older runner's log: as before), and
+  `ending` / `failure` mean what they meant. Also the run record's and the terminal's `final_check` line after a
+  Stop in the pause between two loads said "1 of 4 loads passed (passed)" - the last load's word; it now says why
+  it ended ("(stopped (no verdict))"). The time the final check takes is now said one way: the whole check "about 13
+  min" on the page (it said 14), "about N min left" rounded to the nearest minute (it rounded up: "about 14 min left"
+  at its start, now 13), about 13 minutes in the User Guide and the release notes (they said 12 and 12.5). Tests:
+  tests/burner-search-gui-test.sh (Stop and the temperature limit during the final check after a failing step: the
+  result names them, never the step's failure - both fail on the code before), tests/burner-search-test.sh (the
+  record, the event and the `final_check` line after Stop in the pause, with ending / failure unchanged; the
+  temperature limit in the final check after a failing step; no `final_check_end` without a final check),
+  tests/burner_search_unit.c (the new field read apart from ending / failure, an older log without it; the time
+  left rounded to the nearest minute).
 - **Fixed: the search page's header said the start value was the card's value now.** During the final check at
   −130 mV the header still read "voltage offset now -110 mV" (the value read before the search began). While a search
   runs, the header of every search page (undervolt, overclock, efficiency, VRAM speed - one builder) now names both:
@@ -287,7 +307,11 @@ SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affi
 - **Not yet tried by the owner on the real PC** (only in the automatic tests, under Xvfb and on made-up logs and
   made-up `/sys` files): the Problems and errors page on this PC's real kernel log and journal, the Explain an
   Error... entries (window Menu, classic Menu, tray, desktop action), the searches' temperature limit above 100 °C
-  with its typed confirmation, and the MSRs item's decimal table on a real srs-root cache.
+  being reached (the owner's searches on the 3.1 test builds ran with a 105 °C limit, but the card never got hotter
+  than 98 °C) and its typed confirmation on the release build, Find best efficiency (and Quick tune's power row)
+  starting above factory (the owner's one efficiency search on the 3.1 test build began at the factory 304 W), and
+  the MSRs item's decimal table on a real srs-root cache. The Burner fixes of this release were tested on made-up
+  cards only (the owner's searches on the 3.1 test builds found the problems).
 - The explanations were checked against Linux v6.12, 7.3 and 7.4-rc5 and systemd v257 (older or newer tags where
   cited); older kernels, other systemd versions and NVIDIA drivers other than 560.35.03 were not checked, so some
   lines may show as Unknown there. USB network adapters' "NETDEV WATCHDOG" lines stay Unknown (the patterns need a

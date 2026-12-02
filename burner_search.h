@@ -261,7 +261,8 @@ const char *bs_failure_words(const char *failure);
    the load running (or, pausing, the one that just passed), 1 .. total; passed: loads that passed so far; load_s /
    pause_s: one load and the pause after it (load_s 0 = not known: an older runner's log - no time left is said);
    in_load_s: seconds into the running load; pausing: the pause after load index. "about N min left" counts ~5 s of
-   start-up per load, as the runner takes it. */
+   start-up per load, as the runner takes it, rounded to the nearest minute (the default check: 10 x 65 s + 9 x 15 s,
+   about 13 min - as the search page's result and the guide say). */
 void bs_final_progress(char *b, size_t n, const char *val, int index, int total, int passed, int load_s, int pause_s,
                        double in_load_s, int pausing);
 
@@ -365,6 +366,10 @@ typedef struct {
     int final_load_s, final_pause_s;   /* search_start (3.1.0): one load of the final check and the pause after it (0 = not
                                           given: an older runner's log - the window then shows no time left) */
     int final_passed, final_total;     /* search_end (3.1.0): loads of the final check that passed / planned (0/0 = none ran) */
+    char final_end[24];                /* search_end (3.1.0): why the final check asked for did not pass - stopped,
+                                          temperature-limit, service-gone, session-ended ("" = not given: it passed, failed or
+                                          was not asked for, or an older runner's log). Not "failure": after steps that ended
+                                          on a failing value, ending stays "failure" with that step's reason */
 } bs_event;
 /* one line -> e. 1 = an event SRS knows; 0 = not one (broken, too long, unknown) */
 int bs_event_parse(const char *line, bs_event *e);

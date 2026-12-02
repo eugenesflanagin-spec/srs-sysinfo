@@ -808,11 +808,15 @@ static void on_event(sgui *S, const bs_event *e)
                to use it anyway, and where the final check's length is set */
             char how[80], dur[80] = "", v3[24];
             int per = S->fc_on > 0 ? S->fc_on + 5 : 0;
-            if (!strcmp(e->failure, "stopped")) snprintf(how, sizeof how, "you stopped it");
-            else if (!strcmp(e->failure, "temperature-limit")) snprintf(how, sizeof how, "it reached the temperature limit");
-            else snprintf(how, sizeof how, "it ended without a verdict (%s)", bs_failure_words(e->failure));
-            if (per) snprintf(dur, sizeof dur, "the whole check takes about %d min; ",
-                              (e->final_total * per + (e->final_total - 1) * S->fc_off + 59) / 60);
+            /* why the final check ended: its own field (review of 0031b1d: after steps that ended on a failing value the
+               runner keeps "failure" = that step's reason, so a Stop read "ended without a verdict (wrong results)");
+               an older runner's log has only "failure" */
+            const char *fe = e->final_end[0] ? e->final_end : e->failure;
+            if (!strcmp(fe, "stopped")) snprintf(how, sizeof how, "you stopped it");
+            else if (!strcmp(fe, "temperature-limit")) snprintf(how, sizeof how, "it reached the temperature limit");
+            else snprintf(how, sizeof how, "it ended without a verdict (%s)", bs_failure_words(fe));
+            if (per) snprintf(dur, sizeof dur, "the whole check takes about %d min; ",   /* (the nearest minute, as the time left) */
+                              (e->final_total * per + (e->final_total - 1) * S->fc_off + 30) / 60);
             snprintf(t, sizeof t, "No suggestion - the final check did not finish: %d of its %d loads at %s passed before %s (%sits length: Options, "
                      "Final check (minutes)).\nPartial suggestion: %s - PARTIAL, not checked by the whole final check (%s value that passed: %s). "
                      "SRS keeps no search result for a partial suggestion, so Import a search result... on the Profiles page cannot take it. To "

@@ -1134,7 +1134,11 @@ card, limits, kernel_watch; `now`: the card's value of the searched setting at t
 running), `search_end` (ending completed / failure / limit / no-verdict / not-started, failure, last_good, suggestion,
 partial_suggestion, checked, returned, service_gone, text, start_value, end_value; 3.1.0: `final_passed` and
 `final_total`, the final check's loads that passed and the planned loads, when it began - after a Stop during it
-the run record's `final_check` and summary also say *N of M loads passed*; a search that did not start has no `returned`:
+the run record's `final_check` and summary also say *N of M loads passed*; and `final_check_end` (also in the run
+record, empty there otherwise): why the final check that was asked for did not pass - `stopped`, `temperature-limit`,
+`service-gone` or `session-ended`. When the steps ended on a failing value, `ending` stays `failure` with that step's
+failure word (the safe return and the suggestion depend on them), so `final_check_end` is the one to read for a Stop
+during the final check; a search that did not start has no `returned`:
 it changed nothing). `step_back` has `ok` and, when it failed, `detail`. Every line has `event`, `t_s`
 (seconds since the start) and `run`. Failure words: compute-errors, kernel-reset, service-reset, no-answer,
 device-lost, runtime-error, timeout, crash, card-gone, temperature-limit, stopped, not-started, setup-error,

@@ -355,7 +355,7 @@ has "$TMP/fc1" "row: -20 mV | final check: load 3 of 10 passed" "  ... each fini
 has "$TMP/fc1" "voltage offset: started at -10 mV, now -20 mV (final check)" "the header names the start value and the value the search has the card on now (never the start value as \"now\")"
 hasnt "$TMP/fc1" "voltage offset now -10 mV" "  ... no stale \"now\" (the start value) during the run"
 sect "$TMP/gui-fakefc.log" 5 >"$TMP/fc2"
-has "$TMP/fc2" "No suggestion - the final check did not finish: 3 of its 10 loads at -20 mV passed before you stopped it (the whole check takes about 14 min; its length: Options, Final check (minutes))." \
+has "$TMP/fc2" "No suggestion - the final check did not finish: 3 of its 10 loads at -20 mV passed before you stopped it (the whole check takes about 13 min; its length: Options, Final check (minutes))." \
     "Stop during the final check: the result says how many loads passed, how long the whole check takes and where its length is set"
 has "$TMP/fc2" "Partial suggestion: -20 mV - PARTIAL, not checked by the whole final check" "  ... the value is a partial suggestion, said so"
 has "$TMP/fc2" "Import a search result... on the Profiles page cannot take it. To use it anyway: Try a setting, set -20 mV, Apply - then Save current values as..." \
@@ -367,8 +367,55 @@ holder fakefp "$TMP/fakefp" "pause 15 s" "$TMP/fakefp.end"
 gui fakefp
 wait "$HPID" 2>/dev/null; HPID=
 sect "$TMP/gui-fakefp.log" 3 >"$TMP/fp1"
-has "$TMP/fp1" "status: Final check at -20 mV: load 3 of 10 passed (3 passed so far) - pause 15 s, load 4 of 10 next - about 10 min left." \
+has "$TMP/fp1" "status: Final check at -20 mV: load 3 of 10 passed (3 passed so far) - pause 15 s, load 4 of 10 next - about 9 min left." \
     "in the pause between two loads: what passed, the pause, the next load and the time left"
+
+echo "== 3.1.0 (review): Stop - or the temperature limit - during the final check after the steps ended on a FAILING value"
+# the usual undervolt / overclock path: the steps end on a failing value, the suggestion gets its final check, and the
+# user presses Stop during it. The runner then keeps ending "failure" and the failing step's reason (the safe return and
+# the suggestion depend on them) and names why the final check ended in its own field, final_check_end. The result must
+# say "you stopped it" - never "it ended without a verdict (wrong results)", the failing STEP's reason
+python3 -I - "$TMP/fakefx" "$TMP/fakefx.end" "$TMP/fakeft" "$TMP/fakeft.end" <<'PY'
+import json, sys
+def L(**k):
+    k.setdefault("t_s", 1.0)
+    return json.dumps(k) + "\n"
+def head(run):
+    t = L(event="search_start", run=run, kind="undervolt", card="0000:0c:00.0", values=[-30, -40, -50], total=3, seconds=1, now=-10,
+          final_s=600, final_load_s=60, final_pause_s=15)
+    for i, v, vd, f in ((1, -30, "pass", ""), (2, -40, "pass", ""), (3, -50, "fail", "compute-errors")):
+        t += L(event="step_start", run=run, value=v, index=i, total=3, seconds=1)
+        t += L(event="step_result", run=run, value=v, index=i, total=3, verdict=vd, failure=f, detail="3 wrong results" if f else "", seconds=1, gflops=100.0)
+    t += L(event="step_back", run=run, value=-40, ok=True, detail="")
+    for i in (1, 2, 3):
+        t += L(event="final_check", run=run, value=-20, index=i, total=10, seconds=60)
+        t += L(event="final_result", run=run, value=-20, index=i, total=10, verdict="pass", failure="", detail="", seconds=65, gflops=100.0)
+    return t + L(event="final_check", run=run, value=-20, index=4, total=10, seconds=60)
+def end(run, why, words):
+    # (the runner's own search_end of this case - tests/burner-search-test.sh "Stop in the pause", plan -50 exit 11)
+    return (L(event="final_result", run=run, value=-20, index=4, total=10, verdict="none", failure=why, detail=words, seconds=20)
+            + L(event="session_end", run=run, ok=True, pending=False, text="")
+            + L(event="search_end", run=run, ending="failure", failure="compute-errors", final_check_end=why, last_good=-40, partial_suggestion=-20,
+                checked=False, returned=True, service_gone=False, card_session="none", final_passed=3, final_total=10, start_value=-10, end_value=-10,
+                text="no suggestion: the search was stopped before the final check of -20 mV passed (3 of its 10 loads passed), so it suggests nothing; "
+                     "partial suggestion -20 mV (partial - not checked by the final check: the search did not finish; deepest value that passed -40 mV)"))
+open(sys.argv[1], "w").write(head("fakefx"))
+open(sys.argv[2], "w").write(end("fakefx", "stopped", "stopped before the step was finished"))
+open(sys.argv[3], "w").write(head("fakeft"))
+open(sys.argv[4], "w").write(end("fakeft", "temperature-limit", "the temperature limit was reached"))
+PY
+for c in "fakefx|you stopped it|Stop" "fakeft|it reached the temperature limit|the temperature limit"; do
+    IFS='|' read -r tag how what <<<"$c"
+    printf 'show\nwait-step\n#\n#\ndump\nwait-end\ndump\nquit\n' >"$TMP/script-$tag"
+    holder "$tag" "$TMP/$tag" "load 4 of 10" "$TMP/$tag.end"
+    gui "$tag"
+    wait "$HPID" 2>/dev/null; HPID=
+    sect "$TMP/gui-$tag.log" 5 >"$TMP/$tag.r"
+    has "$TMP/$tag.r" "No suggestion - the final check did not finish: 3 of its 10 loads at -20 mV passed before $how (" \
+        "$what during the final check after the steps ended on a failing value: the result says \"$how\""
+    hasnt "$TMP/$tag.r" "ended without a verdict (wrong results)" "  ... never the failing step's reason as the reason the final check ended"
+    has "$TMP/$tag.r" "Partial suggestion: -20 mV - PARTIAL, not checked by the whole final check" "  ... the value is still only a partial suggestion"
+done
 
 echo "== the note of a step that never finished, and Forget"
 mkdir -p "$XDG_STATE_HOME/srs"
