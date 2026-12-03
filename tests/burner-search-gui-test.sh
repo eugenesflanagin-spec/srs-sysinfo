@@ -373,41 +373,50 @@ has "$TMP/fp1" "status: Final check at -20 mV: load 3 of 10 passed (3 passed so 
 echo "== 3.1.1 (review F4 of 3.1.0): the header never shows the run before while the next one begins"
 # the header's start value / value now / final check mode of a run stayed after it ended: the next run's page showed
 # "started at -10 mV, now -20 mV (final check)" of the run before until the new run's first event came in
-python3 -I - "$TMP/fakeh1" "$TMP/fakeh2more" "$TMP/fakeh2" <<'PY'
+python3 -I - "$TMP/fakeh1" "$TMP/fakeh1.end" "$TMP/fakeh2" "$TMP/fakeh2more" <<'PY'
 import json, sys
 def L(**k):
     k.setdefault("t_s", 1.0)
     return json.dumps(k) + "\n"
-def run(name, now, step, fin):
+def head(name, now, step, fin):
     t = L(event="search_start", run=name, kind="undervolt", card="0000:0c:00.0", values=[step], total=1, seconds=1, now=now,
           final_s=60, final_load_s=60, final_pause_s=15)
     t += L(event="step_start", run=name, value=step, index=1, total=1, seconds=1)
     t += L(event="step_result", run=name, value=step, index=1, total=1, verdict="pass", failure="", detail="", seconds=1, gflops=100.0)
     t += L(event="final_check", run=name, value=fin, index=1, total=1, seconds=60)
-    t += L(event="final_result", run=name, value=fin, index=1, total=1, verdict="pass", failure="", detail="", seconds=65, gflops=100.0)
+    return t
+def end(name, now, step, fin):
+    t = L(event="final_result", run=name, value=fin, index=1, total=1, verdict="pass", failure="", detail="", seconds=65, gflops=100.0)
     t += L(event="session_end", run=name, ok=True, pending=False, text="")
     t += L(event="search_end", run=name, ending="limit", failure="", last_good=step, suggestion=fin, checked=True, returned=True,
            service_gone=False, card_session="none", final_passed=1, final_total=1, start_value=now, end_value=now, text="suggested %d mV" % fin)
     return t
-open(sys.argv[1], "w").write(run("fakeh1", -10, -30, -20))
-open(sys.argv[2], "w").write(run("fakeh2", -50, -60, -55))
+open(sys.argv[1], "w").write(head("fakeh1", -10, -30, -20))
+open(sys.argv[2], "w").write(end("fakeh1", -10, -30, -20))
 open(sys.argv[3], "w").write("")
+open(sys.argv[4], "w").write(head("undervolt-fakeh2", -50, -60, -55) + end("undervolt-fakeh2", -50, -60, -55))
 PY
-printf 'show\nwait-follow\nwait-end\ndump\nwait-follow\nrefresh\ndump h2\nwait-end\ndump\nquit\n' >"$TMP/script-fakeh1"
-ln -sf "$TMP/gui-fakeh1.log" "$TMP/gui-fakeh2.log"   # (holder watches gui-RUN.log: both runs, one window)
-holder fakeh1 "$TMP/fakeh1" "> wait-end"
+# run 1 is followed into its final check, then ends; run 2 begins with an empty event log (as a runner does before its
+# first event; its name says its kind, so the page follows it at once), the page is redrawn (refresh) and dumped - only
+# then does run 2 write its events
+printf 'show\nwait-follow\nwait-step\ndump r1\nwait-end\ndump\nwait-follow\nrefresh\ndump h2\nwait-end\ndump\nquit\n' >"$TMP/script-fakeh1"
+ln -sf "$TMP/gui-fakeh1.log" "$TMP/gui-undervolt-fakeh2.log"   # (holder watches gui-RUN.log: both runs, one window)
+holder fakeh1 "$TMP/fakeh1" "> dump r1" "$TMP/fakeh1.end"
 H1=$HPID
-( wait "$H1" 2>/dev/null; while kill -0 "$H1" 2>/dev/null; do sleep 0.1; done
-  holder fakeh2 "$TMP/fakeh2" "> dump h2" "$TMP/fakeh2more"; wait "$HPID" ) & H2=$!
+( while kill -0 "$H1" 2>/dev/null; do sleep 0.1; done
+  holder undervolt-fakeh2 "$TMP/fakeh2" "> dump h2" "$TMP/fakeh2more"; wait "$HPID" ) & H2=$!
 gui fakeh1
 wait "$H1" "$H2" 2>/dev/null; HPID=
-sect "$TMP/gui-fakeh1.log" 4 >"$TMP/h1"
-grep "^card:" "$TMP/h1" | grep -q "voltage offset now " && ok "after the first run the header reads the card (\"now\")" || bad "header after run 1: $(grep '^card:' "$TMP/h1")"
-sect "$TMP/gui-fakeh1.log" 7 >"$TMP/h2"
-hasnt "$TMP/h2" "started at -10 mV" "while the next run begins, the header never names the run before's start value"
+sect "$TMP/gui-fakeh1.log" 4 >"$TMP/h0"
+has "$TMP/h0" "voltage offset: started at -10 mV, now -20 mV (final check)" "run 1 in its final check: the header names its start value and the value now"
+sect "$TMP/gui-fakeh1.log" 6 >"$TMP/h1"
+grep "^card:" "$TMP/h1" | grep -q "voltage offset now " && ok "  ... after it ended the header reads the card (\"now\")" || bad "header after run 1: $(grep '^card:' "$TMP/h1")"
+sect "$TMP/gui-fakeh1.log" 9 >"$TMP/h2"
+grep -q "^status: Starting the search" "$TMP/h2" && ok "run 2 has begun (followed, no event yet) when the page is redrawn" || bad "run 2 not followed yet: $(grep '^status:' "$TMP/h2")"
+hasnt "$TMP/h2" "started at -10 mV" "  ... the header never names the run before's start value"
 hasnt "$TMP/h2" "now -20 mV (final check)" "  ... nor its final check"
 grep "^card:" "$TMP/h2" | grep -q "voltage offset now " && ok "  ... it reads the card until the new run's first event" || bad "  ... header: $(grep '^card:' "$TMP/h2")"
-sect "$TMP/gui-fakeh1.log" 9 >"$TMP/h3"
+sect "$TMP/gui-fakeh1.log" 11 >"$TMP/h3"
 grep -q "Suggested: -55 mV" "$TMP/h3" && ok "  ... and the page followed the second run to its own result" || { bad "  ... the second run: $(grep '^result\|^status' "$TMP/h3")"; }
 
 echo "== 3.1.0 (review): Stop - or the temperature limit - during the final check after the steps ended on a FAILING value"
