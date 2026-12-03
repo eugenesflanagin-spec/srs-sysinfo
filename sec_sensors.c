@@ -1452,10 +1452,13 @@ static void s_synthetic(srs_out *o)
                     }
                 break;
             }
+        /* 3.1.1 (owner): a row for a chip this PC does not have said nothing at all in Raw and Computed - the stock
+           /etc/sensors3.conf is mostly such rows (lm78, w83..., it87 ...), so the whole table looked broken */
+        if (col == C_GRAY) snprintf(raw, sizeof raw, "chip not present");
         snprintf(f, sizeof f, "%s , %s", s->a, s->b);
         {
             const char *cells[] = { s->src, match, s->feat, f, raw, comp };
-            int cols[] = { C_GRAY, col == C_VALUE ? C_TEAL : C_GRAY, col, col, C_VALUE, C_BLACK };
+            int cols[] = { C_GRAY, col == C_VALUE ? C_TEAL : C_GRAY, col, col, col == C_VALUE ? C_VALUE : C_GRAY, C_BLACK };
             so_row(o, 6, cells, cols);
         }
         any++;
@@ -1465,7 +1468,8 @@ static void s_synthetic(srs_out *o)
     so_t(o, C_VALUE, b);
     for (j = 0; j < nc; j++) { so_t(o, C_PURPLE, " "); so_t(o, C_PURPLE, cs[j].cname); }
     so_par(o);
-    so_note(o, "Greyed rows apply to chips not present on this system. Add your own in /etc/sensors.d/<name>.conf.");
+    so_note(o, "Greyed rows (\"chip not present\") apply to chips this system does not have - the stock /etc/sensors3.conf lists many old "
+               "chips; that is normal. Add your own in /etc/sensors.d/<name>.conf.");
     so_board_footer(o);
     free_chips(cs, nc);
     pthread_mutex_unlock(&g_mx);

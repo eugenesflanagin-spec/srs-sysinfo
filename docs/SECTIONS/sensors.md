@@ -840,15 +840,16 @@ present, shows the raw and computed value side by side.
 | Chip match | The chip pattern from the `chip` line (`...` if there are more), or the real chip name if it matches one in your PC |
 | Feature | The reading it applies to (`in6`) |
 | Formula (read, write) | The two formulas; `@` is the raw value |
-| Raw | The raw reading (only for present chips) |
+| Raw | The raw reading; "chip not present" (greyed) when no chip in this PC matches the row (3.1.1; it was empty) |
 | Computed | The result, or `n/a` if the formula could not be worked out |
 
 - A summary: number of compute statements and the list of chips present.
-- A note: greyed rows are for chips not in this PC. Add your own in `/etc/sensors.d/<name>.conf`.
+- A note: greyed rows ("chip not present") are for chips not in this PC - the stock `/etc/sensors3.conf` lists many old
+  chips, so that is normal. Add your own in `/etc/sensors.d/<name>.conf`.
 
 **Healthy / typical values.** On the author's PC: 19 compute statements from the stock
-`/etc/sensors3.conf`, all for other chips (pc87365, w83627thf, nct6106, f71808e ...), so all rows are greyed
-and Raw / Computed are empty.
+`/etc/sensors3.conf`, all for other chips (pc87365, w83627thf, nct6106, f71808e ...), so all rows are greyed,
+Raw says "chip not present" and Computed is empty.
 
 **Unusual values and what they suggest.** Your own line shows greyed: the `chip` pattern does not match.
 Use the full names from the summary line or from [Sensor formula setup](#sensor-formula-setup).
