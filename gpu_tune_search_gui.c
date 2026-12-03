@@ -815,8 +815,12 @@ static void on_event(sgui *S, const bs_event *e)
             if (!strcmp(fe, "stopped")) snprintf(how, sizeof how, "you stopped it");
             else if (!strcmp(fe, "temperature-limit")) snprintf(how, sizeof how, "it reached the temperature limit");
             else snprintf(how, sizeof how, "it ended without a verdict (%s)", bs_failure_words(fe));
-            if (per) snprintf(dur, sizeof dur, "the whole check takes about %d min; ",   /* (the nearest minute, as the time left) */
-                              (e->final_total * per + (e->final_total - 1) * S->fc_off + 30) / 60);
+            if (per) {   /* (the nearest minute, as the time left; 3.1.1: under a minute said so - a final check of a few seconds,
+                            set on the command line, read "about 0 min") */
+                int all_s = e->final_total * per + (e->final_total - 1) * S->fc_off;
+                if (all_s < 30) snprintf(dur, sizeof dur, "the whole check takes under a minute; ");
+                else snprintf(dur, sizeof dur, "the whole check takes about %d min; ", (all_s + 30) / 60);
+            }
             snprintf(t, sizeof t, "No suggestion - the final check did not finish: %d of its %d loads at %s passed before %s (%sits length: Options, "
                      "Final check (minutes)).\nPartial suggestion: %s - PARTIAL, not checked by the whole final check (%s value that passed: %s). "
                      "SRS keeps no search result for a partial suggestion, so Import a search result... on the Profiles page cannot take it. To "
@@ -870,6 +874,17 @@ static void on_event(sgui *S, const bs_event *e)
     }
 }
 
+/* 3.1.1 (review F4 of 3.1.0): the header's values of a run (hd_*) and the final check's progress (fc_*) belong to that run
+   only. Before, they stayed after it ended: the next search's header showed "started at -110 mV, now -130 mV (final
+   check)" of the run before until its first event came in */
+static void hd_clear(sgui *S)
+{
+    S->hd_have = 0;
+    S->hd_start = S->hd_now = BS_NONE;
+    S->hd_mode = S->hd_index = S->hd_total = 0;
+    S->in_final = S->fc_index = S->fc_total = S->fc_pass = 0;
+}
+
 static void follow_stop(sgui *S)
 {
     if (g_slog) { fprintf(g_slog, "follow: stopped (%s, ended %d, gone polls %d)\n", S->run, S->ended, S->gone_polls); fflush(g_slog); }   /* (tests) */
@@ -878,6 +893,7 @@ static void follow_stop(sgui *S)
     S->paused = 0;
     gtk_widget_set_visible(S->b_pause, FALSE);
     S->following = 0;
+    hd_clear(S);   /* (3.1.1: the header reads the card again, never the run that ended) */
     if (S->timer) { g_source_remove(S->timer); S->timer = 0; }
     gtk_widget_set_sensitive(S->b_stop, FALSE);
     hist_fill(S);
@@ -953,6 +969,8 @@ static void follow(sgui *S, const char *run)
     S->ended = 0;
     S->gone_polls = 0;
     S->following = 1;
+    hd_clear(S);       /* (3.1.1) nothing of the run before: the header reads the card until this run's start event */
+    card_head_now(S);
     gtk_widget_set_visible(S->runbox, TRUE);
     gtk_widget_set_sensitive(S->b_start, FALSE);
     gtk_widget_set_sensitive(S->b_stop, TRUE);
