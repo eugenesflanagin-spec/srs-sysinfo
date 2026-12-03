@@ -739,6 +739,28 @@ js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True and "NOT" not in d["r
     && ok "a reset at 1450 MHz in a VRAM search's session: the memory clock back to 1375 MHz as it was, no voltage or core clock line written (the offsets were not changed: never blamed)" \
     || { bad "VRAM session: $(vo) / $(sclk), writes $(since)"; head -c 1500 "$TMP/s.json"; echo; }
 
+# 3.1.1 (review F3 of 3.1.0): a reset while nothing was changed blamed both offsets as they were - also a 0. The record
+# then said "+0 MHz", and for 24 h every positive core clock offset counted as "as high as" it: a later session begun on
+# +300 MHz whose client died got +300 MHz back as 0 MHz, "crashed at +0 MHz". An offset of 0 is factory: never noted
+fresh; start $FAST || exit 1
+sleep 1.6
+w gpu_apply_settings '"sclk_offset_mhz":0'
+hold 0.3
+reset_ev; sleep 1.7   # a reset on the start values -100 mV, +0 MHz (nothing changed: both offsets would be blamed)
+gone_return
+js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True and "but NOT the voltage offset -100 mV" in d["result"]["last_return"]["message"] and "core clock offset" not in d["result"]["last_return"]["message"].split("but NOT")[1]' \
+    && [ "$(vo)" = "0mV" ] && [ "$(sclk)" = "0Mhz" ] \
+    && ok "a reset on -100 mV, +0 MHz: the voltage offset back at 0 mV (it crashed the card), the core clock offset +0 MHz is never named as crashed" \
+    || { bad "reset on -100 mV / +0 MHz: $(vo) / $(sclk)"; head -c 1500 "$TMP/s.json"; echo; }
+grep -q "<4>srs-burnerd: a GPU reset of the card at PCI 0000:03:00.0 during the tuning session of user id $ME, while the card had voltage offset -100 mV, core clock offset +0 MHz.*noted for 24 h - an automatic return never puts back a voltage offset as deep as that" "$TMP/daemon.log" \
+    && ok "... the journal: only the voltage offset is noted, not the core clock offset of 0" || { bad "... journal"; tail -4 "$TMP/daemon.log"; }
+w gpu_apply_settings '"sclk_offset_mhz":300,"voltage_offset_mv":-50'
+hold 0.3
+gone_return   # a later session begun on -50 mV, +300 MHz; its client dies, no reset at all
+js "$TMP/s.json" 'd["result"]["last_return"]["ok"] is True and "NOT" not in d["result"]["last_return"]["message"]' && [ "$(vo)" = "-50mV" ] && [ "$(sclk)" = "300Mhz" ] \
+    && ok "... a later session begun on -50 mV, +300 MHz, its client dead: both put back as they were - +300 MHz is not \"as high as\" a crash at +0 MHz" \
+    || { bad "... after a crash noted at +0 MHz: $(vo) / $(sclk)"; head -c 1500 "$TMP/s.json"; echo; }
+
 fresh; start $FAST || exit 1
 sleep 1.6
 hold 0.3

@@ -4255,7 +4255,9 @@ Instead, in this order:
    never goes back to factory settings, which could lower the memory clock.
 
 An offset of 0 is factory: when the card crashed at 0 mV or 0 MHz there is nothing safer to put there, so it is put
-back as it is (and no search asks you to set a safer value first).
+back as it is (and no search asks you to set a safer value first). Since 3.1.1 a crash at 0 mV or 0 MHz also blames no
+other value: before, a step at +0 MHz that crashed the card made every overclock "as high as" it for 24 hours, and a
+reset with the core clock at +0 MHz made SRS's GPU service put any later core clock offset back at 0.
 
 And when the value chosen in 1 or 2 is the start value itself (for example an overclock search that began at
 +450 MHz, stopped at the cap and checked +450 MHz, while an older run crashed the card at +50 MHz), nothing is
@@ -4277,8 +4279,8 @@ typed numbers) - only the **automatic** put-back of a search avoids a value that
 dies during a search - a GPU reset often takes the desktop and SRS with it - SRS's GPU service puts the start values back
 by itself after its quiet wait. New in 3.1.0, it too never puts back a voltage offset or core clock offset that crashed
 the card: it remembers, for 24 hours, the values a card had when the kernel reported a GPU reset of it during a tuning
-session, and puts such an offset back at 0 mV / 0 MHz (factory) instead, the other start values as they were - and says
-so in *burner status* and the system journal. It does not read the search's records, so it knows only the resets the
+session (never an offset of 0, which is factory: 3.1.1), and puts such an offset back at 0 mV / 0 MHz (factory)
+instead, the other start values as they were - and says so in *burner status* and the system journal. It does not read the search's records, so it knows only the resets the
 kernel reports while it runs, and no value SRS checked.)
 
 *A step that never finished.* Before every step SRS writes a small note to disk (the *marker*). It stays until the

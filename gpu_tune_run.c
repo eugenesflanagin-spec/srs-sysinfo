@@ -3148,7 +3148,10 @@ int gtr_value_crashed(const char *pci, int axis, int v, const char *skip_run, ch
     if (!pci || !*pci || axis < 0 || axis >= BS_AX_N || axis == BS_AX_POWER || v == BS_NONE) return 0;
     /* (the note of a step that never finished; a marker no running search holds too - but never the running search's own
        marker: called from inside a search (skip_run), its marker is the step it is on) */
-    if (crash_merged(pci, axis, skip_run ? 0 : !gtr_running(NULL, NULL, 0), &cv, when, sizeof when, NULL) && (cv == BS_UNKNOWN || bs_value_unsafe(axis, v, cv))) {
+    /* (3.1.1, review F3 of 3.1.0: a crash at an offset of 0 - factory - blames no offset: a step at +0 MHz that crashed the
+       card made every positive core clock offset "as high as" it for 24 h. The VRAM search's memory clock is no offset) */
+    if (crash_merged(pci, axis, skip_run ? 0 : !gtr_running(NULL, NULL, 0), &cv, when, sizeof when, NULL) && (cv == BS_UNKNOWN || bs_value_unsafe(axis, v, cv)) &&
+        !(cv == 0 && axis != BS_AX_VRAM)) {
         if (cv == BS_UNKNOWN) snprintf(why, n, "a step of an earlier %s never finished at a value SRS cannot read", bs_axes[axis].title);
         else snprintf(why, n, "%s %s is as %s as %s %s, where a step of an earlier search never finished (began %s)", bs_val(axis, v, vb, sizeof vb),
                       bs_axes[axis].unit, axis == BS_AX_VOLTAGE ? "deep" : "high", bs_val(axis, cv, vb2, sizeof vb2), bs_axes[axis].unit, when);
@@ -3168,7 +3171,8 @@ int gtr_value_crashed(const char *pci, int axis, int v, const char *skip_run, ch
         if (stat(p, &st) || !S_ISREG(st.st_mode) || now - st.st_mtime > GTR_UNSAFE_RECENT_S || st.st_mtime - now > 300) continue;
         if (!(t = slurp(p, 1 << 20))) continue;
         if (bs_record_parse(t, &r) && strcmp(r.card, pci) == 0 && bs_axis_find(r.kind) == axis && (!skip_run || strcmp(r.run, skip_run)) &&
-            r.first_fail != BS_NONE && bs_failure_unstable(r.failure) && bs_value_unsafe(axis, v, r.first_fail) && st.st_mtime >= best_t) {
+            r.first_fail != BS_NONE && !(r.first_fail == 0 && axis != BS_AX_VRAM) && bs_failure_unstable(r.failure) && bs_value_unsafe(axis, v, r.first_fail) &&
+            st.st_mtime >= best_t) {
             struct tm tm;
             char hm[16] = "?";
             if (localtime_r(&st.st_mtime, &tm)) strftime(hm, sizeof hm, "%H:%M", &tm);
@@ -3264,7 +3268,8 @@ static int own_crash(const gtr_ctx *x, int axis, int v, char *why, size_t n)
     char vb[16], vb2[16];
     if (axis != x->ax || v == BS_NONE) return 0;
     for (i = 0; i < x->nrec; i++)
-        if (x->rec[i].verdict == BSV_FAIL && bs_failure_unstable(x->rec[i].failure) && bs_value_unsafe(axis, v, x->rec[i].value)) {
+        if (x->rec[i].verdict == BSV_FAIL && bs_failure_unstable(x->rec[i].failure) && bs_value_unsafe(axis, v, x->rec[i].value) &&
+            !(x->rec[i].value == 0 && axis != BS_AX_VRAM)) {   /* (3.1.1: a crash at an offset of 0 blames no offset) */
             if (x->rec[i].value == v) snprintf(why, n, "%s %s crashed the card in this run (%s)", bs_val(axis, v, vb, sizeof vb), x->a->unit, bs_failure_words(x->rec[i].failure));
             else snprintf(why, n, "%s %s is as %s as %s %s, which crashed the card in this run (%s)", bs_val(axis, v, vb, sizeof vb), x->a->unit,
                           axis == BS_AX_VOLTAGE ? "deep" : "high", bs_val(axis, x->rec[i].value, vb2, sizeof vb2), x->a->unit, bs_failure_words(x->rec[i].failure));

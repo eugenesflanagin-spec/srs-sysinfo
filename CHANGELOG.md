@@ -18,6 +18,18 @@ SRS Burner change below was tested on made-up cards only.
   the 3.1 test. Test: tests/burner-safe-return-test.sh (B and C: no memory clock line; G: the raised memory clock is
   still written back).
 
+- **SRS Burner, a crash at an offset of 0 blamed every other offset** (review F3). When the kernel reported a GPU
+  reset during a tuning session in which nothing had been changed yet, SRS's GPU service noted both offsets the card
+  had - also an offset of 0, factory. For 24 hours every positive core clock offset (or every undervolt, after a note at
+  0 mV) then counted as "as high / as deep as" that 0: a later session begun on +300 MHz whose client died got its core
+  clock offset put back at 0 MHz, "crashed at +0 MHz". The same in the search's own records: a step at +0 MHz that
+  crashed the card made every overclock a crashed value (the start CAUTION, the safe return). An offset of 0 is factory
+  and now blames nothing, as 3.1.0 already said for start values; a VRAM search's memory clock is unchanged by this.
+  Tests: tests/burnerd-session-test.sh (a reset on -100 mV / +0 MHz notes only the voltage offset; a later session on
+  -50 mV / +300 MHz is put back as it was - the old build put +300 MHz back at 0), tests/burner-safe-return-test.sh I
+  (no CAUTION for +400 MHz after a crash at +0 MHz; section G now puts the earlier results aside, as it tests the
+  "no checked value known" path).
+
 ## 3.1.0 - 2026-12-01
 
 - **New: Problems and errors** (Operating system page, second tab). This PC's warnings and errors from the kernel log

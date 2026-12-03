@@ -1057,7 +1057,7 @@ check passed, not a Quick tune test, that did not crash the card since, and whos
 other values the card keeps now), else factory settings (`gpu_reset_defaults`; a VRAM search, whose session only
 raises the memory clock, puts the crashed offset alone at 0 instead) - also when the service refuses the
 chosen values; only when it refuses the factory reset too does the session's `restore start` put the start values
-back, and the text says so loudly. An offset of 0 (factory) is never judged a crashed start value: there is
+back, and the text says so loudly. An offset of 0 (factory) is never judged a crashed start value, and (3.1.1) a crash AT an offset of 0 blames no other value - neither in the run records nor in SRS's GPU service's own 24-hour memory: there is
 nothing safer, so it is put back as it is and the CAUTION below is not shown for it. When every value chosen instead
 is the start value itself (an overclock search from +450 MHz that ends at the cap suggests and checks +450 MHz, while
 an older run crashed the card at +50 MHz), nothing is replaced: the plain `restore start`, no `safe_return`, nothing

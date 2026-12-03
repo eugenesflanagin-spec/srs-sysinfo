@@ -162,13 +162,21 @@ static int ncrash;
 static void crash_add(void)
 {
     int dvo = S.cur.vo != S.start.vo, dsc = S.cur.sclk != S.start.sclk, any = dvo || dsc || S.cur.mclk != S.start.mclk || S.cur.cap_w != S.start.cap_w;
-    int vo = dvo || !any ? S.cur.vo : BC_NONE, sclk = dsc || !any ? S.cur.sclk : BC_NONE, i;
+    /* 3.1.1 (review F3 of 3.1.0): an offset of 0 is factory and is never blamed (crash_hit never judges a start offset of
+       0 either). Before, a reset while nothing was changed blamed both offsets as they were - also a 0: the record then
+       said "+0 MHz", and for 24 h every positive core clock offset (or every undervolt, for a 0 mV record) counted as "as
+       high / as deep as" it, so the automatic return put such start offsets back at 0 */
+    int vo = (dvo || !any) && S.cur.vo != 0 ? S.cur.vo : BC_NONE, sclk = (dsc || !any) && S.cur.sclk != 0 ? S.cur.sclk : BC_NONE, i;
     long long now = mono_ms();
     char vt[200];
     vtext(&S.cur, vt, sizeof vt);
     if (vo == BC_NONE && sclk == BC_NONE) {
-        slog(4, "a GPU reset of the card at PCI %s during the tuning session of user id %u, while the card had %s: only its memory clock or power "
-                "limit was changed, so neither offset is blamed (the memory clock is put back as it was)", S.pci, S.uid, vt);
+        if (dvo || dsc || !any)
+            slog(4, "a GPU reset of the card at PCI %s during the tuning session of user id %u, while the card had %s: the offsets it could blame "
+                    "are 0 (factory), so neither offset is blamed", S.pci, S.uid, vt);
+        else
+            slog(4, "a GPU reset of the card at PCI %s during the tuning session of user id %u, while the card had %s: only its memory clock or power "
+                    "limit was changed, so neither offset is blamed (the memory clock is put back as it was)", S.pci, S.uid, vt);
         return;
     }
     for (i = 0; i < ncrash; i++) if (now - crashes[i].mono_ms > BS_CRASH_KEEP_MS) { crashes[i--] = crashes[--ncrash]; }
@@ -207,7 +215,8 @@ static void crash_note(void)
 }
 
 /* would the automatic return put back a start offset that crashed s's card (as deep for the voltage offset, as high for the
-   core clock offset; an offset of 0 - factory - is never replaced)? why: when and in which session. 1 = yes */
+   core clock offset; an offset of 0 - factory - is never replaced, and a noted 0 never blames anything: 3.1.1)? why: when and
+   in which session. 1 = yes */
 static int crash_hit(const bs_session *s, int vo, int v, char *why, size_t n)
 {
     int i;
@@ -217,7 +226,7 @@ static int crash_hit(const bs_session *s, int vo, int v, char *why, size_t n)
         int c = vo ? crashes[i].vo : crashes[i].sclk;
         struct tm tm;
         char hm[16] = "?";
-        if (c == BC_NONE || now - crashes[i].mono_ms > BS_CRASH_KEEP_MS || strcmp(crashes[i].pci, s->pci) || crashes[i].vid != s->vid ||
+        if (c == BC_NONE || c == 0 || now - crashes[i].mono_ms > BS_CRASH_KEEP_MS || strcmp(crashes[i].pci, s->pci) || crashes[i].vid != s->vid ||
             crashes[i].did != s->did || crashes[i].svid != s->svid || crashes[i].sdid != s->sdid) continue;
         if (vo ? v > c : v < c) continue;
         if (localtime_r(&crashes[i].wall, &tm)) strftime(hm, sizeof hm, "%H:%M:%S", &tm);

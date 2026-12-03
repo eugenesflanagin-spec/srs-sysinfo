@@ -14,6 +14,7 @@
 #   D. with no checked value known, a stress test at -150 mV that crashes ends in factory settings, not -150 mV;
 #   E. a start value that never crashed the card is put back as before.
 # 3.1.1 (review F2 of 3.1.0): the safe return writes the memory clock only when the search changed it (B, C, G).
+#   I. (3.1.1, review F3) a crash at an offset of 0 (factory) blames no offset.
 #
 #   tests/burner-safe-return-test.sh SYSREPORT-SEARCH SRS-BURNERD-TEST-BUILD FAKE-SYSFS.SO
 #
@@ -249,7 +250,11 @@ byhand -150
 search undervolt "-150 exit 14\n" --run-id undervolt-plan-20261201-123000-w1 --start -150 --to -150 --confirm to=-150
 byhand -150
 : >"$LOG"
+# (no checked value known: the earlier sections' results are put aside. 3.1.1: before, a crash at 0 mV in F made every
+# checked undervolt "as deep as" it, which hid them; a crash at an offset of 0 now blames nothing - review F3)
+mv "$RESULTS" "$RESULTS.aside"
 search vram "1375 bw 600\n1400 bw 612\n1425 bw 625\n1450 bw 610\n"
+rm -rf "$RESULTS"; mv "$RESULTS.aside" "$RESULTS"
 grep -q "CAUTION: the card is on a value that crashed it: -150 mV" "$TMP/out.$N" && ok "the VRAM search warns first: the card is on -150 mV, which crashed it" || { bad "G: no warning"; show; }
 [ "$(vo)" = "0mV" ] && grep -q "The start values were NOT put back: -150 mV crashed the card" "$TMP/out.$N" && ! grep -q "START VALUES back after all" "$TMP/out.$N" \
     && ok "  ... at its end -150 mV is NOT put back: 0 mV (factory) instead, said plainly - not the loud fall-back to the start values" || { bad "  ... the card is on $(vo)"; show; }
@@ -269,6 +274,16 @@ search overclock "450 speed 100\n475 speed 101\n500 speed 102\n" --to 500
     && ok "a search from +450 MHz (an older crash at +50 MHz) that checks +450 MHz: the card stays on +450 MHz, nothing \"NOT put back\", no voltage line, clock writes 450 475 500 450" \
     || { bad "H: $(sclk) / $(vo), writes $(writes)"; show; }
 rm -f "$RUNS/overclock-20261201-120000-w1.json"
+noblock
+
+echo "== I. a crash at an offset of 0 (factory) blames no offset (3.1.1, review F3 of 3.1.0)"
+# (an overclock search's first step is +0 MHz; when that step crashed the card, every positive core clock offset counted as
+# "as high as +0 MHz" for 24 h: a card on +400 MHz got the CAUTION, and a safe return would not put +400 MHz back)
+fixture 0 400; start
+printf '{"format":"srs-burner-run","format_version":1,"run":"overclock-20261201-130000-w1","kind":"overclock","started":"2026-12-01T13:00:00-0500","card":{"pci":"0000:03:00.0"},"plan":{"start":0,"stop":50,"values":[0,25,50]},"first_fail":0,"failure":"kernel-reset","ending":"failure","summary":"made up for the test"}\n' >| "$RUNS/overclock-20261201-130000-w1.json"
+SRSB search undervolt --plan --start -10 --to -20 >"$TMP/p0.out" 2>&1
+! grep -q "CAUTION" "$TMP/p0.out" && ok "a card on +400 MHz after a crash at +0 MHz: no CAUTION - the factory offset blames nothing" || { bad "I: $(grep CAUTION "$TMP/p0.out")"; }
+rm -f "$RUNS/overclock-20261201-130000-w1.json"
 noblock
 
 echo
