@@ -3119,7 +3119,10 @@ an update (or a rollback) of that runtime.
   so these rows compare the back ends fairly.
 - **Vendor library** rows: the maker's tuned library - hipBLAS for ROCm, cuBLAS for CUDA, CLBlast
   for OpenCL. Vulkan has none, so it says "not available". These rows show what real programs
-  that use the libraries can get.
+  that use the libraries can get. The matrices are 1024 x 1024: enough to compare the back ends,
+  but too small to keep a big card busy, so these rows - FP16 most of all, which can use the card's
+  matrix units - come out well below the card's rated peak; a note under the table says so (3.1.1).
+  That is the small size, not a fault.
 - **Multiply-add chain**, **video memory copy**, **upload / download** and **kernel launch round
   trip** (lower is better) work as in the [GPU Benchmark](#917-gpu-benchmark).
 - **how it ran** (a line under the table, new in 2.6): shown when a back end's kernels were built,
@@ -3127,7 +3130,8 @@ an update (or a rollback) of that runtime.
   threads in groups called *waves*. The Vulkan driver builds its programs for 64 threads per wave,
   AMD's own compiler (ROCm / HIP and ROCm's OpenCL) for 32 unless it is asked, and on Radeon RX 7000
   and 9000 cards 32 uses only half of the card's arithmetic unit in these tests. So SRS asks for 64
-  there too, and the line says "FP32 own kernels built for 64-wide waves". On OpenCL (Rusticl) the
+  there too, and the line says "FP32 own kernels built for 64-wide waves ... (set SRS_GPU_WAVE=32 to use the
+  compiler's default, 32-wide waves, instead)". On OpenCL (Rusticl) the
   line says that the run is timed on the host (Rusticl's own timing makes it wait after every
   command, which halved some rows) and that upload and download are copied by the GPU from a buffer
   in system memory, as in the Vulkan test, because Rusticl's plain read and write calls copy on the

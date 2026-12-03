@@ -104,9 +104,11 @@ static inline void gk_tune_note(char *b, size_t n, int t32, int t64, const char 
 {
     size_t l;
     b[0] = 0;
-    if (t32 & GKT_W64) snprintf(b, n, "FP32 own kernels built for 64-wide waves, as the Vulkan driver builds its shaders (SRS_GPU_WAVE=32: the compiler's default)");
+    /* (3.1.1, owner: "(SRS_GPU_WAVE=32: the compiler's default)" read as if the kernels had been built that way) */
+    if (t32 & GKT_W64) snprintf(b, n, "FP32 own kernels built for 64-wide waves, as the Vulkan driver builds its shaders (set SRS_GPU_WAVE=32 to "
+                                      "use the compiler's default, 32-wide waves, instead)");
     else if (t32 & GKT_NO_W64) snprintf(b, n, "the compiler refused the option for 64-wide waves; FP32 own kernels use its default wave width");
-    else if (t32 && !gk_want_wave64()) snprintf(b, n, "FP32 own kernels built for the compiler's default wave width (SRS_GPU_WAVE=32)");
+    else if (t32 && !gk_want_wave64()) snprintf(b, n, "FP32 own kernels built for the compiler's default wave width, 32-wide (because SRS_GPU_WAVE=32 is set)");
     if ((t32 | t64) & GKT_NO_HINTS) {
         l = strlen(b);
         snprintf(b + l, n - l, "%sthe compiler refused the tuned kernel text%s; the plain text was built instead", l ? "; " : "",

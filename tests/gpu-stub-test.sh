@@ -270,6 +270,11 @@ echo "== hip, gpu-compare: FP32 own kernels are built for 64-wide waves (the opt
 run_cli "${HIPENV[@]}" -- gpu-compare --backends hip --seconds 0.1 --yes
 if [ $RC = 0 ] && no_abort && [ "$(count rtccompile)" = 2 ] && [ "$(count rtcwave64)" = 1 ] && [ "$(count rtcplain)" = 0 ] && grep -q "how it ran *FP32 own kernels built for 64-wide waves" <<<"$OUT"
 then ok "hip compare: the FP32 module asked for 64-wide waves, the FP64 module did not, the column says so"; else bad "hip wave64: rc=$RC $LOG $(grep 'how it ran' <<<"$OUT")"; fi
+# 3.1.1 (owner): the line says how to switch back, the right way round; a note says why the library rows stay below peak
+grep -q "how it ran *FP32 own kernels built for 64-wide waves, as the Vulkan driver builds its shaders (set SRS_GPU_WAVE=32 to use the compiler's default, 32-wide waves, instead)" <<<"$OUT" \
+    && ok "  ... \"set SRS_GPU_WAVE=32 to use the compiler's default, 32-wide waves, instead\" (3.1.1)" || bad "  ... wave words: $(grep 'how it ran' <<<"$OUT")"
+tr '\n' ' ' <<<"$OUT" | tr -s ' ' | grep -q "Matrix multiply uses 1024 x 1024 matrices: enough to compare the back ends, but too small to keep a big graphics card busy" \
+    && ok "  ... the note on the matrix size under the table (3.1.1)" || bad "  ... no matrix size note: $(grep -i 'matri' <<<"$OUT" | head -3)"
 echo "== hip, gpu-compare: the option and the hinted text are tried independently; every row still runs"
 # the four tries of the FP32 module: hinted + option, plain + option, hinted, plain; FP64: hinted, plain
 run_cli "${HIPENV[@]}" STUB_RTC_NO_WAVE64=1 -- gpu-compare --backends hip --seconds 0.1 --yes
@@ -289,7 +294,7 @@ if [ $RC = 0 ] && no_abort && [ "$(count rtccompile)" = 6 ] && [ "$(count rtcwav
 then ok "hip compare, both refused: the fourth try (plain text, no option) is the build before 2.6"; else bad "hip both refused: rc=$RC $LOG $(grep -E 'how it ran|failed' <<<"$OUT" | head -3)"; fi
 echo "== hip, gpu-compare: SRS_GPU_WAVE=32 keeps the compiler's default"
 run_cli "${HIPENV[@]}" SRS_GPU_WAVE=32 -- gpu-compare --backends hip --seconds 0.1 --yes
-if [ $RC = 0 ] && [ "$(count rtcwave64)" = 0 ] && [ "$(count rtcplain)" = 0 ] && grep -q "how it ran *FP32 own kernels built for the compiler's default wave width (SRS_GPU_WAVE=32)" <<<"$OUT"
+if [ $RC = 0 ] && [ "$(count rtcwave64)" = 0 ] && [ "$(count rtcplain)" = 0 ] && grep -q "how it ran *FP32 own kernels built for the compiler's default wave width, 32-wide (because SRS_GPU_WAVE=32 is set)" <<<"$OUT"
 then ok "hip compare, SRS_GPU_WAVE=32: no option, the column says so"; else bad "hip SRS_GPU_WAVE=32: rc=$RC $LOG $(grep 'how it ran' <<<"$OUT")"; fi
 echo "== hip, gpu-burn: GPU Burnin's module is not built for 64-wide waves (unchanged)"
 run_cli "${HIPENV[@]}" -- gpu-burn --backend hip --seconds 1 --yes

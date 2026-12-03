@@ -312,6 +312,15 @@ static void cmp_render(srs_out *o, void *ctx)
     so_note(o, "* = fastest in the row. (%) = that column's speed compared with Vulkan (above 100% = faster than Vulkan; for the launch round trip, "
                "above 100% = quicker). Own kernel = SRS's plain kernel, the same work on every back end; vendor library = hipBLAS, cuBLAS or CLBlast. "
                "Every result is checked; a wrong one is shown as an error.");
+    /* 3.1.1 (owner, from a report of 2026-12-03): the FP16 vendor library rows at 1024 x 1024 were far below the card's
+       matrix-unit (WMMA) peak and looked like a fault. The size stays (the comparison's own kernels need it): it is said */
+    {
+        char sz[400];
+        snprintf(sz, sizeof sz, "Matrix multiply uses %.0f x %.0f matrices: enough to compare the back ends, but too small to keep a big "
+                 "graphics card busy. So the vendor library rows - FP16 most of all, which can use the card's matrix units - come out well "
+                 "below the card's rated peak. That is the small size, not a fault.", x->gemm_n, x->gemm_n);
+        so_note(o, sz);
+    }
     so_note(o, "Compare results only between alike SRS builds and the same GPU driver and runtime versions: an update of either can change them. "
                "1 GB = 1,000,000,000 bytes; GFLOPS = billions of floating-point operations per second (a multiply-add counts as 2).");
     so_board_footer(o);

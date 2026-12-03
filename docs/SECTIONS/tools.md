@@ -1392,7 +1392,9 @@ ZLUDA translating CUDA calls to an AMD GPU - and one column per OpenCL driver, s
 marked CPU. A back end that is not installed shows "not installed" with a one-line hint. Below:
 each column's device and driver / runtime version, whether a vendor library was found, a **how it
 ran** line when a back end's kernels were built or its transfers made in a special way (see
-below), the sizes and the **Build** line.
+below), the sizes and the **Build** line. A note (3.1.1) says that the 1024 x 1024 matrices are too small
+to keep a big card busy, so the vendor library rows - FP16 most of all, which can use the card's matrix
+units - stay well below the card's rated peak: the size, not a fault.
 
 **The same work, compiled and timed fairly (2.6).** The work, its size and every check are the same
 on every back end. Four things differ between the runtimes, and SRS evens them out for this
