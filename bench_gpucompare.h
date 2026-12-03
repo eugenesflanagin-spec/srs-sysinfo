@@ -57,5 +57,7 @@ const char *gpucmp_stage(void);      /* "ROCm / HIP: FP32 matrix multiply, libra
    receives the table. 0 ok, 1 stopped, 2 a result was wrong (shown), -1 not started (why says why),
    -2 a GPU failed during the run (table so far shown) */
 int  bench_gpucompare(const gpucmp_cfg *c, gpucmp_result *r, srs_out *o, volatile int *cancel, char *why, size_t wn);
+/* 3.1.1: 1 = an OpenCL column whose platform version names a ".dbg" build of the runtime (runtime: gb_info.runtime) */
+int  gpucmp_dbg_runtime(int backend, const char *runtime);
 
 #endif

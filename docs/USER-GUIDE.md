@@ -3123,6 +3123,10 @@ an update (or a rollback) of that runtime.
   but too small to keep a big card busy, so these rows - FP16 most of all, which can use the card's
   matrix units - come out well below the card's rated peak; a note under the table says so (3.1.1).
   That is the small size, not a fault.
+- **"this OpenCL runtime is built with extra checks"** (3.1.1): shown under an OpenCL column whose
+  platform version contains ".dbg", such as Arch's ROCm OpenCL ("OpenCL 2.1 AMD-APP.dbg (3686.0)").
+  ROCm adds ".dbg" when its runtime was built with its extra checks switched on, as Arch's normal
+  package is. Builds without them may be a little faster; SRS has not measured how much.
 - **Multiply-add chain**, **video memory copy**, **upload / download** and **kernel launch round
   trip** (lower is better) work as in the [GPU Benchmark](#917-gpu-benchmark).
 - **how it ran** (a line under the table, new in 2.6): shown when a back end's kernels were built,

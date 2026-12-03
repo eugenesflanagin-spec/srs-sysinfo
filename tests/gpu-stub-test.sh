@@ -327,6 +327,13 @@ run_cli "${CLENV[@]}" "$AMDP" STUB_CL_FP64=1 -- gpu-compare --backends opencl --
 if [ $RC = 0 ] && no_abort && [ "$(count clwave64)" = 1 ] && [ "$(count clplain)" = 0 ] && [ "$(count clbuild64)" = 1 ] && [ "$(count clcopy)" = 0 ] \
     && grep -q "^Test *OpenCL (ROCm)" <<<"$OUT" && grep -q "how it ran *FP32 own kernels built for 64-wide waves" <<<"$OUT"
 then ok "opencl ROCm: the FP32 program asked for 64-wide waves, the FP64 one did not, transfers stay read / write"; else bad "opencl ROCm wave64: rc=$RC $LOG $(grep 'how it ran' <<<"$OUT")"; fi
+grep -q "extra checks" <<<"$OUT" && bad "  ... the .dbg note shown for a platform version without .dbg" || ok "  ... no \".dbg\" note for the version \"OpenCL 3.0 stub\" (3.1.1)"
+# 3.1.1 (owner): Arch's ROCm OpenCL reports "OpenCL 2.1 AMD-APP.dbg (3686.0)" - a runtime built with extra checks; the
+# report says so in one line, without claiming a measured difference
+run_cli "${CLENV[@]}" "$AMDP" "STUB_CL_PLATFORM_VERSION=OpenCL 2.1 AMD-APP.dbg (3686.0)" -- gpu-compare --backends opencl --seconds 0.1 --yes
+tr '\n' ' ' <<<"$OUT" | tr -s ' ' | grep -q "note this OpenCL runtime is built with extra checks (\".dbg\" in its version; Arch's normal ROCm OpenCL package is built this way); builds without them may be a little faster" \
+    && grep -q "OpenCL 2.1 AMD-APP.dbg (3686.0)" <<<"$OUT" \
+    && ok "opencl ROCm, platform version \"OpenCL 2.1 AMD-APP.dbg (3686.0)\": the one-line note on the .dbg build (3.1.1)" || bad "  .dbg note: rc=$RC $(grep -A1 'software' <<<"$OUT" | head -4)"
 run_cli "${CLENV[@]}" "$AMDP" STUB_CL_NO_WAVE64=1 -- gpu-compare --backends opencl --seconds 0.1 --yes
 if [ $RC = 0 ] && no_abort && [ "$(count clbuild32)" = 3 ] && [ "$(count clwave64)" = 2 ] && [ "$(count clplain)" = 1 ] && ! grep -q "failed\|WRONG" <<<"$OUT" \
     && grep -q "how it ran *the compiler refused the option for 64-wide waves; FP32 own kernels use its default wave width \[the first refusal: the OpenCL kernel did not build (OpenCL error -43" <<<"$OUT" \

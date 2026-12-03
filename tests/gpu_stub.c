@@ -441,9 +441,10 @@ EXPORT int clGetPlatformIDs(unsigned n, void **p, unsigned *np) { if (np) *np = 
 EXPORT int clGetPlatformInfo(void *p, unsigned w, size_t n, void *v, size_t *r)
 {
     (void)p;
-    {   /* STUB_CL_PLATFORM: the platform name (e.g. "rusticl", "AMD Accelerated Parallel Processing") - it decides the column label */
-        const char *pn = getenv("STUB_CL_PLATFORM");
-        return put_str(w == 0x0902 ? (pn && *pn ? pn : "SRS stub OpenCL") : w == 0x0901 ? "OpenCL 3.0 stub" : "SRS test", n, v, r);
+    {   /* STUB_CL_PLATFORM: the platform name (e.g. "rusticl", "AMD Accelerated Parallel Processing") - it decides the column label;
+           STUB_CL_PLATFORM_VERSION (3.1.1): its version text, e.g. "OpenCL 2.1 AMD-APP.dbg (3686.0)" as Arch's ROCm OpenCL says */
+        const char *pn = getenv("STUB_CL_PLATFORM"), *pv = getenv("STUB_CL_PLATFORM_VERSION");
+        return put_str(w == 0x0902 ? (pn && *pn ? pn : "SRS stub OpenCL") : w == 0x0901 ? (pv && *pv ? pv : "OpenCL 3.0 stub") : "SRS test", n, v, r);
     }
 }
 EXPORT int clGetDeviceIDs(void *p, uint64_t t, unsigned n, void **d, unsigned *nd) { (void)p; (void)t; if (nd) *nd = 1; if (d && n) d[0] = &g_dev; return 0; }

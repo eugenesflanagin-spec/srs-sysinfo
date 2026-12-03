@@ -296,6 +296,9 @@ static void cmp_render(srs_out *o, void *ctx)
         so_kvf(o, k->info.label, C_VALUE, "%s (%s)", k->info.device, k->info.kind);
         so_kvf(o, "  software", C_GRAY, "%s%s", k->info.runtime, k->info.has_lib ? "" : "; no vendor GEMM library");
         if (k->tune[0]) so_kv(o, "  how it ran", C_GRAY, k->tune);
+        if (gpucmp_dbg_runtime(k->info.backend, k->info.runtime))   /* 3.1.1 (owner): Arch's ROCm OpenCL says "AMD-APP.dbg (3686.0)" */
+            so_kv(o, "  note", C_GRAY, "this OpenCL runtime is built with extra checks (\".dbg\" in its version; Arch's normal ROCm OpenCL "
+                                      "package is built this way); builds without them may be a little faster");
         if (k->aborted[0]) so_kv(o, "  ended early", C_RED, k->aborted);
         for (row = 0; row < GC_N; row++) {
             int r2, again = 0;
@@ -324,6 +327,18 @@ static void cmp_render(srs_out *o, void *ctx)
     so_note(o, "Compare results only between alike SRS builds and the same GPU driver and runtime versions: an update of either can change them. "
                "1 GB = 1,000,000,000 bytes; GFLOPS = billions of floating-point operations per second (a multiply-add counts as 2).");
     so_board_footer(o);
+}
+
+/* 3.1.1 (owner): an OpenCL platform whose version names a ".dbg" build - ROCm's runtime adds ".dbg" to "AMD-APP" when it
+   was built without NDEBUG (its extra checks and asserts on; rocclr/utils/versions.hpp), as Arch's package is. Only the
+   platform's own version counts (the runtime text is "PLATFORM VERSION; driver ..."), never the driver's. 1 = say so */
+int gpucmp_dbg_runtime(int backend, const char *runtime)
+{
+    const char *d, *end;
+    if (backend != GB_OPENCL || !runtime) return 0;
+    end = strstr(runtime, "; driver");
+    d = strstr(runtime, ".dbg");
+    return d && (!end || d < end);
 }
 
 int bench_gpucompare(const gpucmp_cfg *cfg, gpucmp_result *res, srs_out *o, volatile int *cancel, char *why, size_t wn)
