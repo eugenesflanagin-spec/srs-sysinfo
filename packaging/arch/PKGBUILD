@@ -12,7 +12,7 @@
 pkgname=srs-sysinfo
 pkgver=1.1.0   # set by build-arch.sh
 pkgrel=1
-pkgdesc="Linux system information viewer inspired by SIV64X (independent, not affiliated with SIV): GTK3 GUI, 558 report items, user guide, CPU and GPU burn-in, benchmarks"
+pkgdesc="Linux system information viewer inspired by SIV64X (independent, not affiliated with SIV): GTK3 GUI, 561 report items, user guide, CPU and GPU burn-in, benchmarks"
 arch=('x86_64')
 url="https://github.com/eugenesflanagin-spec/srs-sysinfo"
 # SRS itself is GPL-3.0-or-later; GPL-3.0-only = the three files of the GPU service srs-burnerd ported from

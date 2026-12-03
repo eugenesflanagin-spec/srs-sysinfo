@@ -487,10 +487,17 @@ check-licence:
 # notice of a saved report on made-up machines (tests/runenv-test.sh, RTM review L83). 3.1: the MSRs item's decimal table from a
 # made-up srs-root cache, its redaction unchanged (tests/msr-decimal-test.sh). No GPU, no service, no load.
 test-reports: native
+	tests/item-count-check.sh $(NATIVE)/sysreport-search
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/redact-test.sh $(NATIVE)/sysreport-search $(NATIVE)/srs-gui
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/runenv-test.sh $(NATIVE)/sysreport-search
 	SRS_BURNERD_SOCKET=$(NO_BD_SOCKET) tests/msr-decimal-test.sh $(NATIVE)/sysreport-search
 .PHONY: test-reports
+
+# 3.1.1 (review F8 of 3.1.0): the item count the docs and the package descriptions name is the one sysreport-search --list
+# gives (also run by make test-reports). Reads only --list and the repository's text files
+check-items: $(NATIVE)/sysreport-search
+	tests/item-count-check.sh $(NATIVE)/sysreport-search
+.PHONY: check-items
 
 # the packaging scripts that can run here: the package removal hooks of SRS's GPU service (Arch install hook, Debian
 # prerm / postrm, RPM %preun), run as copies with every system path moved into a scratch folder and the service's TEST

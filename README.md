@@ -777,6 +777,7 @@ window page has two entries with the same Alt+letter.
 | `tests/bench-gpu-test.sh` | GPU Benchmarks on lavapipe only (software Vulkan; refuses any real GPU), ASan + UBSan, Vulkan layouts, shaders, Stop, CLI |
 | `tests/bench-work-test.sh` | Everyday Work known answers, round trips, "not installed" path, Stop, CLI (ASan + UBSan) |
 | `tests/bench-os-test.sh` | OS Latency engine and CLI test (tiny runs, throw-away HOME; `make test-bench` runs all bench tests) |
+| `tests/item-count-check.sh` | `make check-items` (also in `make test-reports`, 3.1.1): the number of items the docs and the package descriptions name is the one `sysreport-search --list` gives |
 | `gui_gtk.c` | the GTK GUI; `core.c` / `cli.c` the lookup / find engine and CLI |
 | `mem_timings.c` | Memory Timings (2.4): AMD UMC, PM table, AOD and SPD decoding, Intel memory controller reading (experimental) |
 | `lists.c` | Update hardware lists (2.4): download, checks, and the newer-copy choice for `pci.ids` / `usb.ids` / `pnp.ids` |
