@@ -3304,6 +3304,17 @@ static int safe_send(gtr_ctx *x, const bp_want *w0, char *code, size_t cn, char 
         nap_ms(1000);
     }
 }
+/* the card's highest memory clock as it reads now (GTN_NONE = it cannot be read) */
+static int mclk_now(const gtr_ctx *x)
+{
+    gtune_status *now = calloc(1, sizeof *now);
+    int j, m = GTN_NONE;
+    if (!now) return GTN_NONE;
+    gtune_read(now, 0);
+    if ((j = gtune_find_pci(now, x->pci)) >= 0) m = now->gpu[j].mclk_max_mhz;
+    free(now);
+    return m;
+}
 static int safe_return(gtr_ctx *x, int sug)
 {
     static const int gv[3] = { GTV_VO, GTV_SCLK, GTV_MCLK }, ax[3] = { BS_AX_VOLTAGE, BS_AX_CLOCK, BS_AX_VRAM };
@@ -3354,7 +3365,15 @@ static int safe_return(gtr_ctx *x, int sug)
     if (!factory) {
         if (tv[GTV_VO] != GTN_NONE) { w.has_vo = 1; w.vo_mv = tv[GTV_VO]; }
         if (tv[GTV_SCLK] != GTN_NONE) { w.has_sclk = 1; w.sclk_off_mhz = tv[GTV_SCLK]; }
-        if (tv[GTV_MCLK] != GTN_NONE) { w.has_mclk = 1; w.mclk_max_mhz = tv[GTV_MCLK]; }
+        /* 3.1.1 (review F2 of 3.1.0): the memory clock only when the card reads another one now - a VRAM search raised
+           it - as the service's own return does (burnerd_session.c do_return). Before, every safe return wrote the start
+           memory clock again ("m 1 1375" after an undervolt search that never touched it): every memory clock write is a
+           risk of its own (set_value), and a staged memory clock the search never changed has no business in the commit.
+           A memory clock SRS cannot read now is written back only after a VRAM search (it may still be on a step) */
+        if (tv[GTV_MCLK] != GTN_NONE) {
+            int m = mclk_now(x);
+            if (m == GTN_NONE ? x->ax == BS_AX_VRAM : m != tv[GTV_MCLK]) { w.has_mclk = 1; w.mclk_max_mhz = tv[GTV_MCLK]; }
+        }
         if (tv[GTV_POWER] != GTN_NONE) { w.has_power = 1; w.power_w = tv[GTV_POWER]; }
         /* the card's own start values (as the service's own return: design 7.z item 5); only the crashed one is replaced */
         w.past_suggested_cap = w.above_factory_power = 1;

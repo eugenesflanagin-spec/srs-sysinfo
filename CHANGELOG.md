@@ -4,6 +4,20 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
+## 3.1.1 - unreleased
+
+Fixes from the independent review of 3.1.0 and the owner's notes. Nothing was tried on a real graphics card: every
+SRS Burner change below was tested on made-up cards only.
+
+- **SRS Burner, the safe return wrote the memory clock again** (review F2). When a search's start values had crashed
+  the card and SRS put safer values back, it also sent the card's start memory clock again ("m 1 1375" after an
+  undervolt search that never touched the memory clock). It is now sent only when the card reads another memory clock
+  - a VRAM search that raised it - as SRS's GPU service does for its own return. Every memory clock write is a small
+  risk of its own (the card retrains its memory), so SRS makes none it does not need. A memory clock that crashed the
+  card is still put back as it was, never lowered by SRS on its own: lowering it is the change that froze the PC in
+  the 3.1 test. Test: tests/burner-safe-return-test.sh (B and C: no memory clock line; G: the raised memory clock is
+  still written back).
+
 ## 3.1.0 - 2026-12-01
 
 - **New: Problems and errors** (Operating system page, second tab). This PC's warnings and errors from the kernel log

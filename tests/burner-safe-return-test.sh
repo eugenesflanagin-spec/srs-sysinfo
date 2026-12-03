@@ -13,6 +13,7 @@
 #      it just checked), not -150 mV; the core clock offset (+400 MHz) stays as it was;
 #   D. with no checked value known, a stress test at -150 mV that crashes ends in factory settings, not -150 mV;
 #   E. a start value that never crashed the card is put back as before.
+# 3.1.1 (review F2 of 3.1.0): the safe return writes the memory clock only when the search changed it (B, C, G).
 #
 #   tests/burner-safe-return-test.sh SYSREPORT-SEARCH SRS-BURNERD-TEST-BUILD FAKE-SYSFS.SO
 #
@@ -167,6 +168,7 @@ expect "0 to -130 mV, wrong results at -130: suggested -100 mV, checked" 0 failu
 
 echo "== B. the plan's stress test at -150 mV ends in a GPU reset: -150 mV is NOT put back"
 byhand -150
+: >"$LOG"
 search undervolt "-150 exit 14\n" --run-id "$PLANRUN" --start -150 --to -150 --confirm to=-150
 REC=$RUNS/$PLANRUN.json
 js "$REC" 'd["failure"] == "kernel-reset" and d["first_fail"] == -150' && ok "the stress test at -150 mV failed with a GPU reset (as the owner's at 12:17)" || { bad "B: not a reset"; [ -f "$REC" ] && cat "$REC"; show; }
@@ -174,6 +176,8 @@ js "$REC" 'd["failure"] == "kernel-reset" and d["first_fail"] == -150' && ok "th
 grep -q "The start values were NOT put back: -150 mV crashed the card in this run (GPU reset in the kernel log). So SRS put back -100 mV, the last value SRS checked on this card (run f1" "$TMP/out.$N" \
     && ok "  ... and it says so plainly: what crashed, what was put back and where that value comes from" || { bad "  ... the words"; show; }
 js "$REC" 'd["card_returned"] is True and "NOT put back: -150 mV crashed the card" in d["summary"]' && ok "  ... the run record: returned (to the safe values), the reason in its summary" || { bad "  ... run record"; cat "$REC"; }
+# 3.1.1 (review F2 of 3.1.0): the safe return wrote the start memory clock again ("m 1 1375") though the search never changed it
+! writes | tr '|' '\n' | grep -q '^m ' && ok "  ... the memory clock was not written: the search never changed it (3.1.1)" || bad "  ... memory clock written: $(writes)"
 noblock
 
 echo "== C. a search that begins on -150 mV: warned first; at its end -140 mV (its own checked value), not -150 mV"
@@ -181,6 +185,7 @@ byhand -150
 SRSB search undervolt --plan --start -150 --to -170 --confirm to=-170 >"$TMP/p.out" 2>&1
 grep -q "CAUTION: the card is on a value that crashed it: -150 mV crashed the card at [0-9][0-9]:[0-9][0-9] (GPU reset in the kernel log; run $PLANRUN). Set a safe value first" "$TMP/p.out" \
     && ok "the plan warns before the first step: the card is on -150 mV, which crashed it (with the time and the run)" || { bad "C: no warning in the plan"; cat "$TMP/p.out"; }
+: >"$LOG"
 search undervolt "-170 exit 14\n" --start -150 --to -170 --confirm to=-170
 expect "-150, -160 pass, -170 a GPU reset: suggested -140 mV, checked" 0 failure kernel-reset -140 True
 grep -q "CAUTION: the card is on a value that crashed it" "$TMP/out.$N" && ok "  ... the search says it at its start too" || { bad "  ... no warning at the start"; show; }
@@ -188,6 +193,7 @@ grep -q "CAUTION: the card is on a value that crashed it" "$TMP/out.$N" && ok " 
 grep -q "The start values were NOT put back: -150 mV crashed the card at [0-9:]* (GPU reset in the kernel log; run $PLANRUN). So SRS put back -140 mV, the value this search just checked" "$TMP/out.$N" \
     && ok "  ... said plainly: -150 mV crashed the card at that time, so -140 mV, the value the search just checked" || { bad "  ... the words"; show; }
 [ "$(grep -v $'\tforeign' "$LOG" | cut -f2 | grep '^vo ' | tail -1)" = "vo -140" ] && ok "  ... the last voltage written is -140 mV (never -150 mV after the crash)" || bad "  ... vo writes: $(grep -v $'\tforeign' "$LOG" | cut -f2 | grep '^vo ' | paste -sd' ')"
+! writes | tr '|' '\n' | grep -q '^m ' && ok "  ... the memory clock was not written: the search never changed it (3.1.1)" || bad "  ... memory clock written: $(writes)"
 noblock
 
 grep -q '"event":"search_end".*"safe_return":true,"safe_text":"The start values were NOT put back' "$RUNS/f$N.jsonl" \
@@ -249,6 +255,7 @@ grep -q "CAUTION: the card is on a value that crashed it: -150 mV" "$TMP/out.$N"
     && ok "  ... at its end -150 mV is NOT put back: 0 mV (factory) instead, said plainly - not the loud fall-back to the start values" || { bad "  ... the card is on $(vo)"; show; }
 mc=$(sed -n '/^OD_MCLK:/{n;n;p}' "$(od)" | sed 's/^1: //')
 [ "$mc" = "1375MHz" ] && ! grep -v $'\tforeign' "$LOG" | cut -f2 | grep -qx 'r' && ok "  ... the memory clock back on 1375 MHz as it was, no \"back to factory settings\" sent" || bad "  ... memory clock $mc, writes $(writes)"
+writes | tr '|' '\n' | grep -qx 'm 1 1375' && ok "  ... the memory clock the search raised is written back (m 1 1375): the safe return still returns it (3.1.1)" || bad "  ... no memory clock written back: $(writes)"
 noblock
 
 echo "== H. the value chosen instead IS the start value: nothing replaced, nothing said, no extra writes"

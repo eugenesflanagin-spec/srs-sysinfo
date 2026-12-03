@@ -4261,7 +4261,7 @@ And when the value chosen in 1 or 2 is the start value itself (for example an ov
 +450 MHz, stopped at the cap and checked +450 MHz, while an older run crashed the card at +50 MHz), nothing is
 replaced: the search simply puts its start values back, as before, and says nothing extra.
 
-The other start values stay as they were. Only if SRS's GPU service takes neither does the search's tuning session
+The other start values stay as they were. (3.1.1: a memory clock the search never changed is not written again - only a VRAM search, which raised it, sends the start memory clock back. Every memory clock write is a small risk of its own, so SRS makes none it does not need.) Only if SRS's GPU service takes neither does the search's tuning session
 put the start values back after all, as before 3.1.0 - and the search says so in capitals: set a safe value yourself
 NOW. The window's result line never says "back on the values it had" then: it shows what was put back and why. The search says it plainly, in its window, on the command line and in its
 record, for example: *The start values were NOT put back: −150 mV crashed the card at 12:17 (GPU reset in the kernel
