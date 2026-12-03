@@ -13,7 +13,7 @@
 #include <stddef.h>
 #include <stdio.h>
 
-#define SRS_VERSION "3.1.0"
+#define SRS_VERSION "3.1.1"
 
 /* qsort/bsearch callbacks: winelib links wine's msvcrt, whose callbacks are ms_abi */
 #ifdef _WIN32

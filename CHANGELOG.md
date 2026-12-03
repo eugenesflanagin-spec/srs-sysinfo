@@ -4,10 +4,11 @@ SRS is a Linux system information viewer inspired by SIV64X (System Information 
 and shared freely with the Linux and open-source community.
 SIV is by Ray Hinchliffe, RH Software (https://rh-software.com); SRS is not affiliated with RH Software.
 
-## 3.1.1 - unreleased
+## 3.1.1 - 2026-12-03
 
-Fixes from the independent review of 3.1.0 and the owner's notes. Nothing was tried on a real graphics card: every
-SRS Burner change below was tested on made-up cards only.
+Fixes from the independent review of 3.1.0 (F2, F3, F4, F8 and one note on the fix round) and the owner's notes.
+Nothing was tried on a real graphics card: the SRS Burner fixes were tested on made-up cards only, the GPU Compute
+changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner search was run for this version.
 
 - **SRS Burner, the safe return wrote the memory clock again** (review F2). When a search's start values had crashed
   the card and SRS put safer values back, it also sent the card's start memory clock again ("m 1 1375" after an
@@ -17,7 +18,6 @@ SRS Burner change below was tested on made-up cards only.
   card is still put back as it was, never lowered by SRS on its own: lowering it is the change that froze the PC in
   the 3.1 test. Test: tests/burner-safe-return-test.sh (B and C: no memory clock line; G: the raised memory clock is
   still written back).
-
 - **SRS Burner, a crash at an offset of 0 blamed every other offset** (review F3). When the kernel reported a GPU
   reset during a tuning session in which nothing had been changed yet, SRS's GPU service noted both offsets the card
   had - also an offset of 0, factory. For 24 hours every positive core clock offset (or every undervolt, after a note at
@@ -29,6 +29,38 @@ SRS Burner change below was tested on made-up cards only.
   -50 mV / +300 MHz is put back as it was - the old build put +300 MHz back at 0), tests/burner-safe-return-test.sh I
   (no CAUTION for +400 MHz after a crash at +0 MHz; section G now puts the earlier results aside, as it tests the
   "no checked value known" path).
+- **SRS Burner, the search page's header could show the run before** (review F4). The header's "started at -110 mV,
+  now -130 mV (final check)" belonged to a run but stayed after it ended: when the next search began, anything that
+  redrew the page before that search's first event showed the old run's values. The page now forgets them when a run
+  ends and when the next one begins, and reads the card until the new run's start. Test:
+  tests/burner-search-gui-test.sh (two runs one after the other in one window; the 3.1.0 window showed "started at
+  -10 mV, now -20 mV (final check)" of run 1 while run 2 began).
+- **SRS Burner, "about 0 min"** (review of the 3.1.0 fix round). A final check of a few seconds - only possible from the
+  command line - made the search page say "the whole check takes about 0 min"; it now says "under a minute".
+- **Sensors > Synthetic sensors setup: rows for chips this PC does not have now say "chip not present"** in Raw
+  (greyed) instead of leaving Raw and Computed empty, and the note says that the stock /etc/sensors3.conf lists many old
+  chips, so that is normal (the owner asked whether an all-empty table was normal; it is).
+- **GPU Compute comparison, the "how it ran" line read backwards.** It said "FP32 own kernels built for 64-wide
+  waves ... (SRS_GPU_WAVE=32: the compiler's default)", which looked as if the kernels had been built the compiler's
+  way. It now says "... (set SRS_GPU_WAVE=32 to use the compiler's default, 32-wide waves, instead)", and with
+  SRS_GPU_WAVE=32 set: "built for the compiler's default wave width, 32-wide (because SRS_GPU_WAVE=32 is set)".
+  Test: tests/gpu-stub-test.sh (a fake GPU runtime; no GPU).
+- **GPU Compute comparison: a note on the vendor library rows.** At 1024 x 1024 the FP16 vendor library rows come
+  out far below the card's matrix-unit peak, which looked like a fault. A note under the table now says that these
+  matrices are too small to keep a big card busy, so the library rows (FP16 most of all) stay well below the rated
+  peak. The size itself is unchanged (not run again for this change).
+- **GPU Compute comparison: a note on ROCm OpenCL "debug" builds** (the owner's question). Arch's ROCm OpenCL
+  (rocm-opencl-runtime 10.2-1) reports its version as "OpenCL 2.1 AMD-APP.dbg (3686.0)". ROCm adds ".dbg" when the
+  runtime was built without NDEBUG - its extra checks and asserts switched on (rocclr/utils/versions.hpp) - not
+  necessarily without optimisation. Under an OpenCL column whose platform version contains ".dbg" a note line now
+  says: "this OpenCL runtime is built with extra checks (".dbg" in its version; Arch's normal ROCm OpenCL package is
+  built this way); builds without them may be a little faster". No speed difference was measured. Test:
+  tests/gpu-stub-test.sh (a fake OpenCL platform with that version text, and one without it; no GPU).
+- **One item count everywhere** (review F8). The docs and the package descriptions said 558, 560 and 561 items at
+  the same time; SRS has 561 (`sysreport-search --list`: 387 for Linux, 136 that this PC does not have, 38 for
+  Windows only). All now say 561, and the new `make check-items` (also part of `make test-reports`) compares every
+  such mention with the program's own `--list`, so the number can no longer drift. Older CHANGELOG entries and release
+  notes keep their own version's count; the Flatpak submission notes keep their dated measurement (560 items, 2.7).
 
 ## 3.1.0 - 2026-12-01
 
