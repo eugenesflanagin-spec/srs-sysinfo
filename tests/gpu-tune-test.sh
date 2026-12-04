@@ -542,7 +542,7 @@ if [ -n "$GUI" ] && [ -x "$GUI" ] && command -v Xvfb >/dev/null; then
         if [ ! -s "$TMP/gui-$th.txt" ]; then bad "$th: the tab did not open"; tail -5 "$TMP/gui-$th.log"; continue; fi
         has "$TMP/gui-$th.txt" "page=Benchmarks & Stress" "$th: it is on the Benchmarks & Stress page"
         has "$TMP/gui-$th.txt" "tab=SRS Burner (GPU Tuning)" "$th: the tab is called SRS Burner (GPU Tuning)"
-        has "$TMP/gui-$th.txt" "after=Core Cycler" "$th: placed after Stress & Burnin and the Core Cycler (3.2: the Core Cycler sits between them)"
+        has "$TMP/gui-$th.txt" "after=Stress & Burnin" "$th: placed right after Stress & Burnin"
         has "$TMP/gui-$th.txt" "Made-Up Radeon RX Test" "$th: shows the card"
         has "$TMP/gui-$th.txt" "$svc_words" "$th: shows the GPU service's state"
         has "$TMP/gui-$th.txt" "the GPU service's floor" "$th: shows the service's limits"
@@ -564,7 +564,7 @@ if [ -n "$GUI" ] && [ -x "$GUI" ] && command -v Xvfb >/dev/null; then
     srs_glib_check "$TMP/gui-absent.log" "the window (no GPU service)" || fail=1
     has "$TMP/gui-absent.txt" "SRS's GPU service (srs-burnerd) is not on this system." "no GPU service: the tab says so (as in 2.6/2.7, reading works)"
     has "$TMP/gui-absent.txt" "Voltage Offset" "and still shows the card's values"
-    has "$TMP/gui-absent.txt" "after=Core Cycler" "the Basic lineup has the tab too, after Stress & Burnin and the Core Cycler"
+    has "$TMP/gui-absent.txt" "after=Stress & Burnin" "the Basic lineup has the tab too, right after Stress & Burnin"
     # the columns line up (tests/columns-test.py reads the x position of every cell)
     fake amd || exit 1
     env -u WAYLAND_DISPLAY -u GTK_THEME GDK_BACKEND=x11 DISPLAY=$d SRS_TEST_ALIGN_DUMP="$TMP/align.tsv" SRS_TEST_ALIGN_IDS=gpu-tuning \

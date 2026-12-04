@@ -16,6 +16,7 @@
 #include "cycler.h"
 #include "cpu_loads.h"
 #include "cpu_topo.h"
+#include "gpu_tune_gui.h"   /* tests: gtune_search_begin (the gate on SRS Burner's searches) */
 #include "sec.h"
 
 #include <stdio.h>
@@ -476,6 +477,46 @@ static void count_starts(GtkWidget *w, gpointer d)
     }
     if (GTK_IS_CONTAINER(w)) gtk_container_forall(GTK_CONTAINER(w), count_starts, d);
 }
+/* tests: a widget under w - the stack child named name, or the button with that test target */
+static GtkWidget *find_under(GtkWidget *w, const char *stack_child, const char *target)
+{
+    GList *l, *k;
+    GtkWidget *r = NULL;
+    if (!w) return NULL;
+    if (stack_child && GTK_IS_STACK(w) && (r = gtk_stack_get_child_by_name(GTK_STACK(w), stack_child))) return r;
+    if (target && GTK_IS_BUTTON(w) && g_object_get_data(G_OBJECT(w), "target") && !strcmp(g_object_get_data(G_OBJECT(w), "target"), target)) return w;
+    if (!GTK_IS_CONTAINER(w)) return NULL;
+    l = gtk_container_get_children(GTK_CONTAINER(w));
+    for (k = l; k && !r; k = k->next) r = find_under(k->data, stack_child, target);
+    g_list_free(l);
+    return r;
+}
+static void find_label(GtkWidget *w, gpointer d)
+{
+    const char **hit = d;
+    if (*hit) return;
+    if (GTK_IS_LABEL(w) && gtk_widget_get_visible(w) && g_str_has_prefix(gtk_label_get_text(GTK_LABEL(w)), "Not started - the Core Cycler")) *hit = gtk_label_get_text(GTK_LABEL(w));
+    if (GTK_IS_CONTAINER(w)) gtk_container_forall(GTK_CONTAINER(w), find_label, d);
+}
+/* tests: SRS Burner's Find / Test while a run goes - Quick tune's way in (gtune_search_begin) and the search page's Start */
+static void gpu_gate(void)
+{
+    GtkNotebook *nb = NULL;
+    GtkWidget *me = nb_page(&nb), *sp = NULL, *b;
+    int i;
+    char run[64], why[300];
+    const char *said = NULL;
+    for (i = 0; nb && i < gtk_notebook_get_n_pages(nb) && !sp; i++) {
+        GtkWidget *pg = gtk_notebook_get_nth_page(nb, i);
+        if (pg != me && g_str_has_prefix(tab_name(nb, pg), "SRS Burner")) sp = find_under(pg, "search", NULL);
+    }
+    if (!sp) { fprintf(g_tlog, "gpu-gate: no SRS Burner search page\n"); return; }
+    fprintf(g_tlog, "gpu-gate: quick tune: rc=%d, %s\n", gtune_search_begin(sp, 0, 0, 1, 0, 1, 0, "test", run, sizeof run, why, sizeof why), why);
+    if (!(b = find_under(sp, NULL, "!search-start"))) { fprintf(g_tlog, "gpu-gate: no Start button\n"); return; }
+    gtk_button_clicked(GTK_BUTTON(b));
+    find_label(sp, &said);
+    fprintf(g_tlog, "gpu-gate: search Start: %s\n", said ? said : "(no Core Cycler line)");
+}
 static void tdump(void)
 {
     GtkNotebook *nb = NULL;
@@ -589,7 +630,8 @@ static gboolean script_tick(gpointer d)
         else if (!gtk_widget_is_visible(bt[i])) fprintf(g_tlog, "press %s: hidden\n", a1);
         else if (!gtk_widget_is_sensitive(bt[i])) fprintf(g_tlog, "press %s: greyed\n", a1);
         else { gtk_button_clicked(GTK_BUTTON(bt[i])); fprintf(g_tlog, "press %s: pressed\n", a1); }
-    } else if (!strcmp(cmd, "close-tab")) {   /* the tab closed as Ctrl+W, its x and the tab menu's Close do: its page destroyed */
+    } else if (!strcmp(cmd, "gpu-gate")) gpu_gate();
+    else if (!strcmp(cmd, "close-tab")) {   /* the tab closed as Ctrl+W, its x and the tab menu's Close do: its page destroyed */
         GtkNotebook *nb = NULL;
         GtkWidget *pg = nb_page(&nb);
         fprintf(g_tlog, "close-tab: %s\n", pg ? "closed" : "no notebook");

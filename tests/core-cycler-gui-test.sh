@@ -4,8 +4,9 @@
 # 2 cores x 2 threads (core 0 = CPUs 0,2; core 1 = CPUs 1,3), 1 s per load (SRS_TEST_CYCLER_SECS; longer only where a
 # run must still be going when the test acts), core 0 and the Integer load only (SRS_TEST_CYCLER_AUTOSTART=1), an empty
 # made-up kernel log (SRS_TEST_CYCLER_KMSG) and a 4 s wait for late errors (a made-up check_interval).
-#   - the tab: "Core Cycler" right after "Stress & Burnin" on Benchmarks & Stress, its controls, the columns, the CO column
-#     "unknown - shown from 3.3"; while a run goes, Start is greyed and so is every other tab's Start / Run; Skip the wait;
+#   - the tab: "Core Cycler" right after "SRS Burner" (which stays right after "Stress & Burnin") on Benchmarks & Stress, its controls, the columns, the CO column
+#     "unknown - shown from 3.3"; while a run goes, Start is greyed and so is every other tab's Start / Run, and SRS Burner's
+#     searches (Quick tune's Test / Find, the search page's Start) do not start; Skip the wait;
 #     row 0 reaches Pass; the verdict; Copy report; the window at most 1600 pixels wide at its smallest
 #   - Stop after 1 s: the window keeps answering ("Stopping..."), row 0 is kept (not tested, "stopped before the end of its
 #     turn"), the record says stopped, and the tab opened again shows no crash banner
@@ -105,12 +106,12 @@ width_ok() {   # FILE WHAT
 rec_state() { sed -n 's/.*"state":"\([a-z]*\)".*/\1/p' "$REC" 2>/dev/null | head -1; }
 
 echo "== a run: core 0, Integer, 1 s; Skip the wait; Copy report"
-printf '%s\n' "wait-running 15" dump "wait-result 0 Pass 20" "pause 700" dump "press skip" "wait-idle 20" "pause 1500" dump "press copy" dump quit >|"$TMP/script-pass"
+printf '%s\n' "wait-running 15" dump gpu-gate "wait-result 0 Pass 20" "pause 700" dump "press skip" "wait-idle 20" "pause 1500" dump "press copy" dump quit >|"$TMP/script-pass"
 gui pass SRS_TEST_CYCLER_AUTOSTART=1
 L=$TMP/gui-pass.log
 sect "$L" 1 >"$TMP/p1"
 has "$TMP/p1" "tab: Core Cycler" "the tab is called Core Cycler"
-has "$TMP/p1" "before: Stress & Burnin" "  ... right after Stress & Burnin"
+has "$TMP/p1" "before: SRS Burner" "  ... right after SRS Burner (which stays right after Stress & Burnin)"
 has "$TMP/p1" "in view: 1" "  ... and --gui-open=core-cycler shows it"
 has "$TMP/p1" "2 cores, 4 threads" "the CPU line names the made-up cores"
 has "$TMP/p1" "time 0: Quick (~" "Quick shows its time"
@@ -128,13 +129,15 @@ grep -qE "^others: [1-9][0-9]* start buttons, 0 can be pressed" "$TMP/p1" && ok 
 width_ok "$TMP/p1" "during the run"
 tw=$(sed -n 's/^tab width: smallest \([0-9]*\), natural [0-9]*$/\1/p' "$TMP/p1" | tail -1)
 [ -n "$tw" ] && [ "$tw" -le 1000 ] && ok "  ... the tab itself needs only $tw pixels (it does not set the window's width)" || bad "  ... the tab's smallest width '$tw'"
+has "$L" "gpu-gate: quick tune: rc=-1, the Core Cycler is running; wait for it or press Stop on its tab" "SRS Burner's Quick tune Test / Find does not start during the run"
+has "$L" "gpu-gate: search Start: Not started - the Core Cycler is running; wait for it or press Stop on its tab." "  ... nor the search page's Start (it says why)"
 grep -q "wait-result 0 Pass 20: yes" "$L" && ok "row 0 reached Pass ($(grep 'wait-result 0 Pass' "$L"))" || bad "row 0 never showed Pass: $(grep 'wait-result' "$L")"
-sect "$L" 2 >"$TMP/p2"
+sect "$L" 3 >"$TMP/p2"
 has "$TMP/p2" "skip=1" "while it waits for late errors: Skip the wait can be pressed"
 has "$TMP/p2" "Waiting" "  ... and the status says it waits"
 has "$L" "press skip: pressed" "  ... Skip the wait pressed"
 grep -q "wait-idle 20: yes" "$L" && ok "the run ended" || bad "the run did not end"
-sect "$L" 4 >"$TMP/p4"
+sect "$L" 5 >"$TMP/p4"
 has "$TMP/p4" "row 0: 0 | 0,2 | unknown - shown from 3.3 | Pass |" "the finished table: row 0 Pass"
 has "$TMP/p4" "status: Finished: 0 of 1 core failed." "the status: finished, 0 of 1 core failed"
 has "$TMP/p4" "Summary saved to" "  ... and where the summary was saved"
@@ -146,7 +149,7 @@ grep -qE "^others: [1-9][0-9]* start buttons, [1-9][0-9]* can be pressed" "$TMP/
 width_ok "$TMP/p4" "after the run"
 [ "$(rec_state)" = done ] && ok "the run record says done" || bad "the run record: $(cat "$REC" 2>/dev/null | head -c 300)"
 ls "$XDG_CACHE_HOME"/srs/core-cycler-*.txt >/dev/null 2>&1 && ok "a summary file in ~/.cache/srs" || bad "no summary file"
-sect "$L" 6 >"$TMP/p6"
+sect "$L" 7 >"$TMP/p6"
 grep -qE "^copied: [1-9][0-9]* bytes \(with the verdict\)" "$TMP/p6" && ok "Copy report copied the report ($(grep '^copied:' "$TMP/p6"))" || bad "Copy report: $(grep '^copied:' "$TMP/p6")"
 
 echo "== Stop after 1 s: the window keeps answering, row 0 is kept, the record says stopped"
