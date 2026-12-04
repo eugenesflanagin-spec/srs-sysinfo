@@ -63,14 +63,30 @@ typedef struct {
     char status[200];           /* one line: what is going on */
     int round;                  /* Overnight: the round, from 1 */
     int stopped;                /* 1 = ended by Stop (results are partial) */
-    int late_skipped;           /* 1 = the wait for late errors was skipped or cut short */
+    int late_skipped;           /* 1 = the full wait for late errors did not happen (skipped, Stop, Overnight) */
+    char end_why[120];          /* why the run ended itself early ("" = Stop or a normal end), e.g. the record not written */
+    int rec_kind;               /* cc_record_get only: CC_REC_* */
 } cc_status;
 
+/* what a run record says (cc_status.rec_kind from cc_record_get) */
+enum {
+    CC_REC_NONE,
+    CC_REC_DONE,                /* finished */
+    CC_REC_STOPPED,             /* Stop, or ended itself early (end_why) */
+    CC_REC_LIVE,                /* "running" and its owner is alive (this or another SRS window holds the run lock): not a crash */
+    CC_REC_CRASH,               /* "running" from another boot (the PC restarted): the running core is "not stable at its CO" */
+    CC_REC_ABORTED              /* "running", same boot, owner gone: SRS stopped without Stop; Resume tests that core again */
+};
+
 /* 0 = started; -1 + a plain sentence in why: another SRS load runs (Stress & Burnin, a GPU test), a run is already
-   going, custom minutes not 1 to 120, no load or core to run, or the run record cannot be written */
+   going (here, or "in another SRS window": one run per PC, held by a lock file in the state folder), custom minutes not
+   1 to 120, no load or core to run, or the run record cannot be written. A before-step record write that fails later
+   ends the run as stopped (end_why), so a crash is never tied to the wrong core. */
 int cc_start(const cc_cfg *c, char *why, size_t n);
-/* continue the run whose record says it was still running (a crash): finished rows kept, the crashed core FAIL
-   "crash", on with the next core. -1 + why when there is nothing to resume or another load runs */
+/* continue the run whose record says it was still running: finished rows kept; after a crash of the PC (CC_REC_CRASH)
+   the running core is FAIL "crash" and the run goes on with the next core; after SRS ended without Stop on the same
+   boot (CC_REC_ABORTED) that core is tested again. -1 + why when there is nothing to resume, the run is still going in
+   another SRS window, or another load runs */
 int cc_resume(char *why, size_t n);
 void cc_stop(void);             /* waits until the workers have stopped; the record says "stopped" */
 void cc_skip_late_wait(void);   /* end the wait for late errors (after at least 1 s, so the last report completes) */
@@ -78,7 +94,8 @@ int cc_tick(cc_status *st);     /* copies the status; 1 while running */
 int cc_active(void);            /* 1 while a run is going (other SRS loads can refuse to start) */
 
 /* the run record (~/.local/state/srs/core-cycler-run.json, $XDG_STATE_HOME/srs when set): 1 = there is one (st / cfg
-   filled when not NULL; crashed = 1 when it still says "running", i.e. SRS or the PC went down during a step) */
+   filled when not NULL; st->rec_kind says which kind, st->status says it in a sentence). crashed = 1 for a real crash or
+   abnormal end (CC_REC_CRASH, CC_REC_ABORTED); 0 for a run still going (CC_REC_LIVE), a finished or a stopped one */
 int cc_record_get(cc_status *st, cc_cfg *cfg, int *crashed);
 void cc_record_clear(void);
 

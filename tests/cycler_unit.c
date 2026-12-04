@@ -783,7 +783,7 @@ static void t_cc_mce_late(void)
     cc_status st;
     char why[200] = "";
     double t0;
-    int wrote = 0;
+    int wrote = 0, on_disk = 0;
     puts("== t_cc_mce_late");
     cc_tree(0);
     cfg_of(&c, L(CL_INT) | L(CL_FP), CC_T_ONE, 2, 0, 1);
@@ -794,9 +794,14 @@ static void t_cc_mce_late(void)
             klog(HDR BLK(2, "Load Store Unit"));   /* CPU 2 = the second thread of core 0, which already passed */
             wrote = 1;
         }
+        if (!on_disk && st.row[0].state == CC_FAIL) {   /* M7: the late FAIL is in the record while the run still goes */
+            cc_status rs;
+            if (cc_record_get(&rs, NULL, NULL) == 1 && rs.row[0].state == CC_FAIL && rs.row[0].late) on_disk = 1;
+        }
         nap(0.1);
     }
     CHECK(wrote, "the error was written while core 1 ran");
+    CHECK(on_disk, "the late FAIL was written to the run record before the run ended");
     CHECK(st.nrows == 2 && st.row[0].state == CC_FAIL && !strcmp(st.row[0].why, "error reported after its turn") && st.row[0].late == 1 &&
           st.row[0].mce == 1, "row 0 FAIL, error reported after its turn, late");
     CHECK(st.row[1].state == CC_PASS && st.row[1].mce == 0, "row 1 PASS");
@@ -819,38 +824,201 @@ static void t_cc_shared(void)
     cc_untree();
 }
 
-static void t_cc_record_crash(void)
+/* a child process starts a run and goes down during core 0's integer load (no Stop, no final record) */
+static int crash_child(const cc_cfg *c)
+{
+    int status = 0;
+    pid_t pid;
+    fflush(stdout);
+    pid = fork();
+    if (pid == 0) {
+        cc_status cs;
+        char w[200];
+        if (cc_start(c, w, sizeof w)) _exit(3);
+        cc_tick(&cs);
+        nap(0.3);
+        _exit(0);
+    }
+    waitpid(pid, &status, 0);
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+/* the record's boot_id made another one: as after a restart of the PC */
+static void other_boot(void)
+{
+    char path[300], *t, *p;
+    FILE *f;
+    snprintf(path, sizeof path, "%s/state/srs/core-cycler-run.json", root);
+    t = slurp(path);
+    p = t ? strstr(t, "\"boot_id\":\"") : NULL;
+    if (p) {
+        p += 11;
+        while (*p && *p != '"') { *p = *p == '-' ? '-' : '0'; p++; }
+        f = fopen(path, "w");
+        if (f) { fputs(t, f); fclose(f); }
+    }
+    free(t);
+}
+
+/* case 3: SRS ended without Stop, same boot, lock free -> abnormal end; Resume tests that core again */
+static void t_cc_record_aborted(void)
 {
     cc_cfg c, rc;
     cc_status st;
     char why[200] = "";
-    int crashed = -1, status = 0;
-    pid_t pid;
+    int crashed = -1;
+    puts("== t_cc_record_aborted");
+    cc_tree(0);
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 2, 0, 1);
+    CHECK(crash_child(&c), "the child started a run and went down");
+    CHECK(cc_record_get(&st, &rc, &crashed) == 1 && crashed == 1 && st.rec_kind == CC_REC_ABORTED, "same boot, lock free: abnormal end");
+    CHECK(st.cur_core == 0 && st.cur_load == CL_INT && rc.ncores == 2 && rc.loads == L(CL_INT), "on core 0, Integer; cfg kept");
+    CHECK(strstr(st.status, "SRS stopped without Stop") && !strstr(st.status, "not stable"), "wording: SRS stopped without Stop, not \"not stable\"");
+    CHECK(cc_resume(why, sizeof why) == 0, "resume starts");
+    CHECK(run_to_end(&st, 15), "ends");
+    CHECK(st.nrows == 2 && st.row[0].state == CC_PASS && st.row[1].state == CC_PASS, "core 0 tested again (not failed \"crash\"), core 1 too");
+    CHECK(cc_record_get(&st, NULL, &crashed) == 1 && crashed == 0 && st.rec_kind == CC_REC_DONE, "record now done");
+    CHECK(cc_resume(why, sizeof why) == -1, "nothing left to resume");
+    cc_untree();
+}
+
+/* case 2: the record comes from another boot -> a crash of the PC; the running core FAILs "crash" */
+static void t_cc_record_crash(void)
+{
+    cc_cfg c;
+    cc_status st;
+    char why[200] = "";
+    int crashed = -1;
     puts("== t_cc_record_crash");
     cc_tree(0);
     cfg_of(&c, L(CL_INT), CC_T_ONE, 2, 0, 1);
-    fflush(stdout);
-    pid = fork();
-    if (pid == 0) {   /* the "PC" that goes down during core 0's integer load */
-        cc_status cs;
-        char w[200];
-        if (cc_start(&c, w, sizeof w)) _exit(3);
-        cc_tick(&cs);
-        nap(0.2);
-        _exit(0);
-    }
-    waitpid(pid, &status, 0);
-    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0, "the child started a run and went down");
-    CHECK(cc_record_get(&st, &rc, &crashed) == 1 && crashed == 1, "the record says it was still running (a crash)");
-    CHECK(st.cur_core == 0 && st.cur_load == CL_INT && rc.ncores == 2 && rc.loads == L(CL_INT), "crashed on core 0, Integer; cfg kept");
-    CHECK(strstr(st.status, "core 0") && strstr(st.status, "Integer"), "status names core 0 and Integer");
+    CHECK(crash_child(&c), "the child started a run and went down");
+    other_boot();
+    CHECK(cc_record_get(&st, NULL, &crashed) == 1 && crashed == 1 && st.rec_kind == CC_REC_CRASH, "another boot_id: a crash");
+    CHECK(st.cur_core == 0 && strstr(st.status, "core 0") && strstr(st.status, "Integer") && strstr(st.status, "not stable at its CO"),
+          "wording names core 0, Integer: not stable at its CO");
     CHECK(cc_resume(why, sizeof why) == 0, "resume starts");
     CHECK(run_to_end(&st, 15), "ends");
     CHECK(st.nrows == 2 && st.row[0].state == CC_FAIL && !strcmp(st.row[0].why, "crash") && st.row[0].failed_load == CL_INT,
           "row 0 FAIL crash, Integer");
     CHECK(st.row[1].state == CC_PASS, "core 1 ran and passed");
     CHECK(cc_record_get(&st, NULL, &crashed) == 1 && crashed == 0, "record now done");
-    CHECK(cc_resume(why, sizeof why) == -1, "nothing left to resume");
+    cc_untree();
+}
+
+/* case 1: a run going in another process (it holds the lock) -> not a crash, and no second run */
+static void t_cc_live_other(void)
+{
+    cc_cfg c;
+    cc_status st;
+    char why[200] = "", b = 0;
+    int crashed = -1, up[2], down[2], status = 0;
+    pid_t pid;
+    puts("== t_cc_live_other");
+    cc_tree(0);
+    put("300", "/sys/devices/system/machinecheck/machinecheck0/check_interval");   /* the child's run then waits, idle */
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 1, 0, 0);
+    if (pipe(up) || pipe(down)) { CHECK(0, "pipes"); cc_untree(); return; }
+    fflush(stdout);
+    pid = fork();
+    if (pid == 0) {
+        char w[200], x = 1;
+        int ok = cc_start(&c, w, sizeof w) == 0;
+        if (write(up[1], &x, 1) != 1 || read(down[0], &x, 1) != 1) { /* parent gone */ }
+        cc_stop();
+        _exit(ok ? 0 : 3);
+    }
+    CHECK(read(up[0], &b, 1) == 1, "the other process started its run");
+    CHECK(cc_record_get(&st, NULL, &crashed) == 1 && crashed == 0 && st.rec_kind == CC_REC_LIVE &&
+          strstr(st.status, "A Core Cycler run is going in another SRS window"), "record: going in another SRS window, not a crash");
+    why[0] = 0;
+    CHECK(cc_start(&c, why, sizeof why) == -1 && strstr(why, "another SRS window"), "cc_start refuses a second run");
+    why[0] = 0;
+    CHECK(cc_resume(why, sizeof why) == -1 && strstr(why, "another SRS window"), "cc_resume refuses too");
+    b = 1;
+    if (write(down[1], &b, 1) != 1) { /* child gone */ }
+    waitpid(pid, &status, 0);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0, "the other run stopped");
+    CHECK(cc_record_get(&st, NULL, &crashed) == 1 && crashed == 0 && st.rec_kind == CC_REC_STOPPED, "then the record says stopped");
+    close(up[0]); close(up[1]); close(down[0]); close(down[1]);
+    cc_untree();
+}
+
+/* I2: a before-step record that cannot be written ends the run (stopped), the next load never starts */
+static void t_cc_record_unwritable(void)
+{
+    cc_cfg c;
+    cc_status st;
+    char why[200] = "", dir[300];
+    double t0;
+    int locked = 0;
+    puts("== t_cc_record_unwritable");
+    if (geteuid() == 0) { printf("  skip  (root can write a read-only folder)\n"); return; }
+    cc_tree(0);
+    snprintf(dir, sizeof dir, "%s/state/srs", root);
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 2, 0, 1);
+    CHECK(cc_start(&c, why, sizeof why) == 0, "starts");
+    t0 = mono();
+    while (cc_tick(&st) && mono() - t0 < 15) {
+        if (!locked && st.cur_core == 0 && st.row[0].state == CC_RUN) { chmod(dir, 0500); locked = 1; }
+        nap(0.05);
+    }
+    chmod(dir, 0700);
+    CHECK(locked && !st.running && st.stopped, "the run ended by itself as stopped");
+    CHECK(strstr(st.end_why, "the run record could not be written, so a crash could not be tied to the right core") &&
+          strstr(st.status, "could not be written"), "plain reason given");
+    CHECK(st.row[0].state == CC_PASS && st.row[1].state == CC_WAIT && st.row[1].top_mhz == 0, "core 0 passed; core 1's load never started");
+    cc_untree();
+}
+
+/* M3: a wrong result found just before Stop fails the core (also in an Overnight round after a Pass) */
+static void t_cc_fault_at_stop(void)
+{
+    cc_cfg c;
+    cc_status st;
+    char why[200] = "";
+    double t0;
+    int round2 = 0;
+    puts("== t_cc_fault_at_stop");
+    cc_tree(0);
+    setenv("SRS_TEST_CYCLER_FAULT_AT_STOP", "1", 1);
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 1, 0, 0);
+    CHECK(cc_start(&c, why, sizeof why) == 0, "starts");
+    nap(0.3);
+    cc_stop();
+    cc_tick(&st);
+    CHECK(st.stopped && st.row[0].state == CC_FAIL && !strcmp(st.row[0].why, "wrong result"), "Stop: the cut-short pass's wrong result fails core 0");
+    c.preset = CC_OVERNIGHT;
+    CHECK(cc_start(&c, why, sizeof why) == 0, "Overnight starts");
+    t0 = mono();
+    while (cc_tick(&st) && mono() - t0 < 10) {
+        if (st.round == 2 && st.row[0].state == CC_RUN) { round2 = 1; break; }
+        nap(0.1);
+    }
+    nap(0.2);
+    cc_stop();
+    cc_tick(&st);
+    CHECK(round2 && st.row[0].state == CC_FAIL && !strcmp(st.row[0].why, "wrong result"),
+          "Overnight round 2: the fresh FAIL is kept, not round 1's Pass");
+    unsetenv("SRS_TEST_CYCLER_FAULT_AT_STOP");
+    cc_untree();
+}
+
+/* M5: Resume after a part that could not read the kernel log stays "not checked" */
+static void t_cc_resume_unchecked(void)
+{
+    cc_cfg c;
+    cc_status st;
+    char why[200] = "";
+    puts("== t_cc_resume_unchecked");
+    cc_tree(0);
+    setenv("SRS_TEST_CYCLER_KMSG", "/nonexistent", 1);
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 2, 0, 1);
+    CHECK(crash_child(&c), "the first part (log not readable) went down");
+    setenv("SRS_TEST_CYCLER_KMSG", kmsg, 1);   /* readable again for the second part */
+    CHECK(cc_resume(why, sizeof why) == 0, "resume starts");
+    CHECK(run_to_end(&st, 15), "ends");
+    CHECK(st.errors_checked == 0 && strstr(st.errors_why, "not checked"), "still not checked, with the first part's reason");
     cc_untree();
 }
 
@@ -957,6 +1125,7 @@ static void t_cc_overnight(void)
     cc_stop();
     cc_tick(&st);
     CHECK(st.stopped && st.row[0].state == CC_PASS, "Stop in round 2 keeps round 1's Pass");
+    CHECK(st.late_skipped, "the late-error caveat is set (no full wait after Overnight)");
     cc_untree();
 }
 
@@ -1037,7 +1206,12 @@ int main(void)
     t_cc_mce_during();
     t_cc_mce_late();
     t_cc_shared();
+    t_cc_record_aborted();
     t_cc_record_crash();
+    t_cc_live_other();
+    t_cc_record_unwritable();
+    t_cc_fault_at_stop();
+    t_cc_resume_unchecked();
     t_cc_stop_not_crash();
     t_cc_errors_unchecked();
     t_cc_threads_cycle();
