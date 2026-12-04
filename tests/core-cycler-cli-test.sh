@@ -66,6 +66,14 @@ sleep 2; kill -INT $P; wait $P; rc=$?
 grep -q '"state":"stopped"' "$XDG_STATE_HOME/srs/core-cycler-run.json" && ok "record says stopped" || bad "record: $(cat "$XDG_STATE_HOME/srs/core-cycler-run.json")"
 want 2 "nothing to resume" -- --resume
 
+echo "== a failed core is not hidden by Ctrl+C"
+SRS_TEST_CYCLER_FAULT=int SRS_TEST_CYCLER_SECS=6 "$BIN" cycle --cores 0,1 --loads int --skip-late-wait </dev/null >"$TMP/o5" 2>&1 &
+P=$!
+for _ in $(seq 1 40); do grep -q "^Core 1 " "$TMP/o5" && break; sleep 0.5; done
+kill -INT $P; wait $P; rc=$?
+[ $rc = 1 ] && ok "FAIL on core 0 + SIGINT during core 1 -> 1" || bad "rc=$rc: $(cat "$TMP/o5")"
+want 2 "threads" -- --resume --threads one
+
 echo "== killed run: abort, then crash"
 SRS_TEST_CYCLER_SECS=30 "$BIN" cycle --cores 0 --loads int --skip-late-wait </dev/null >"$TMP/o2" 2>&1 &
 P=$!

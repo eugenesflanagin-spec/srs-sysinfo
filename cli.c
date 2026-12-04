@@ -37,7 +37,7 @@ static double opt_num(const char *v)
 #endif
 
 static const char *USAGE =
-    "usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...\n";
+    "usage: sysreport-search [-h] [--version] {id,find,devices,-save,--list,burn,cycle,bench,ipi,latency,pi,crypto,prime,cachemem,storage,os-latency,compute,work,net,gpu,gpu-burn,gpu-compare,gpu-tune,burner,cuda-toolkit,gpu-top,big-top,ir,update-lists,explain} ...\n";
 
 static const char *HELP =
     "SIV-style search for the native system report (srs-sysreport).\n"
@@ -636,20 +636,18 @@ static int cycle_go(int resume, const cc_status *old, const cc_cfg *want, const 
     const cc_cfg *c = resume ? rec : want;
     int last_core = -2, last_load = -2, last_step = -2, last_phase = -2, by_signal = 0, running, i;
     if (resume) {
-        printf("%s\nResuming.\n", old->status);
+        signal(SIGPIPE, SIG_IGN); signal(SIGINT, on_int); signal(SIGTERM, on_int); signal(SIGHUP, on_int);   /* before the run exists */
         if (cc_resume(why, sizeof why)) { fprintf(stderr, "cycle: not started - %s\n", why); return 2; }
+        printf("%s\nResuming.\n", old->status);
     } else {
         if (old) printf("Note: %s\n      Starting a new run replaces that record; \"sysreport-search cycle --resume\" continues it instead.\n", old->status);
+        signal(SIGPIPE, SIG_IGN); signal(SIGINT, on_int); signal(SIGTERM, on_int); signal(SIGHUP, on_int);
         if (cc_start(want, why, sizeof why)) { fprintf(stderr, "cycle: not started - %s\n", why); return 2; }
     }
-    signal(SIGPIPE, SIG_IGN);
-    signal(SIGINT, on_int);
-    signal(SIGTERM, on_int);
-    signal(SIGHUP, on_int);
     fprintf(stderr, "%s\n", g_risk);
     for (;;) {
         running = cc_tick(&st);
-        if (g_int && !by_signal) { by_signal = 1; cc_stop(); running = cc_tick(&st); }   /* never from the handler */
+        if (g_int && running && !by_signal) { by_signal = 1; cc_stop(); running = cc_tick(&st); }   /* never from the handler */
         if (running && (st.cur_core != last_core || st.cur_load != last_load || st.cur_thread_step != last_step || st.phase != last_phase)) {
             cycle_line(&st, c, all, nall);
             last_core = st.cur_core; last_load = st.cur_load; last_step = st.cur_thread_step; last_phase = st.phase;
@@ -666,9 +664,8 @@ static int cycle_go(int resume, const cc_status *old, const cc_cfg *want, const 
     if (st.end_why[0]) printf("The run ended early: %s\n", st.end_why);
     if (cc_save_summary(&st, c, path, sizeof path) == 0) printf("Summary saved to %s\n", path);
     fflush(stdout);
-    if (by_signal) return 130;
-    for (i = 0; i < st.nrows; i++) if (st.row[i].state == CC_FAIL) return 1;
-    return st.stopped || st.end_why[0] ? 130 : 0;
+    for (i = 0; i < st.nrows; i++) if (st.row[i].state == CC_FAIL) return 1;   /* a failed core is never hidden by a stop */
+    return by_signal || st.stopped || st.end_why[0] ? 130 : 0;
 }
 
 static int cmd_cycle(int argc, char **argv)
@@ -677,7 +674,7 @@ static int cmd_cycle(int argc, char **argv)
     cc_status old;
     ct_core all[CT_MAX_CORES];
     char why[300], who[100], what[300];
-    int i, j, nall, resume = 0, skip = 0, yes = 0, rc, have, crashed = 0, preset_set = 0, minutes = 0, pid = 0;
+    int i, j, nall, resume = 0, skip = 0, yes = 0, rc, have, crashed = 0, preset_set = 0, minutes = 0, pid = 0, threads_set = 0;
     unsigned loads = 0;
     const char *cores = NULL, *loadlist = NULL;
     cc_cfg_default(&c);
@@ -724,7 +721,7 @@ static int cmd_cycle(int argc, char **argv)
             else if (!strcmp(v, "both")) c.threads = CC_T_BOTH;
             else if (!strcmp(v, "cycle")) c.threads = CC_T_CYCLE;
             else return cycle_usage("--threads must be one, both or cycle");
-            i++;
+            threads_set = 1; i++;
         }
         else if (!strcmp(a, "--loads") && v) { loadlist = v; i++; }
         else if (!strcmp(a, "--cores") && v) { cores = v; i++; }
@@ -733,8 +730,8 @@ static int cmd_cycle(int argc, char **argv)
     }
     if (minutes && preset_set) return cycle_usage("use either --preset or --minutes, not both");
     if (minutes) { c.preset = CC_CUSTOM; c.minutes = minutes; }
-    if (resume && (minutes || preset_set || loadlist || cores))
-        return cycle_usage("--resume continues the run as it was set up; it takes no --preset, --minutes, --loads or --cores");
+    if (resume && (minutes || preset_set || threads_set || loadlist || cores))
+        return cycle_usage("--resume continues the run as it was set up; it takes no --preset, --minutes, --threads, --loads or --cores");
     if (loadlist) {
         char tmp[200], *t, *sv = NULL;
         snprintf(tmp, sizeof tmp, "%s", loadlist);
