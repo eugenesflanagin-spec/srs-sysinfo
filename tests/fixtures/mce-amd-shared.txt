@@ -17,3 +17,15 @@ mce: [Hardware Error]: Machine check events logged
 [Hardware Error]: IPID: 0x000300b020049600, Syndrome: 0x000000001a000224
 [Hardware Error]: Decode Unit Ext. Error Code: 1
 [Hardware Error]: cache level: RESV, tx: INSN, mem-tx: IRD
+mce: [Hardware Error]: Machine check events logged
+[Hardware Error]: Corrected error, no action required.
+[Hardware Error]: CPU:7 (19:61:2) MC22_STATUS[-|CE|MiscV|-|-|-|-|-|-|-]: 0x9c20000000000002
+[Hardware Error]: IPID: 0x0000002e00100000
+[Hardware Error]: Coherent Station Ext. Error Code: 2
+[Hardware Error]: cache level: RESV, tx: GEN, mem-tx: RESV
+mce: [Hardware Error]: Machine check events logged
+[Hardware Error]: Corrected error, no action required.
+[Hardware Error]: CPU:1 (19:61:2) MC23_STATUS[-|CE|MiscV|-|-|-|-|-|-|-]: 0x9c20000000000003
+[Hardware Error]: IPID: 0x0000002e00110000
+[Hardware Error]: Power, Interrupts, etc. Ext. Error Code: 3
+[Hardware Error]: cache level: RESV, tx: GEN, mem-tx: RESV

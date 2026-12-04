@@ -9,8 +9,9 @@ typedef struct {
     int cpu;            /* the CPU number the report names (-1 = none) */
     int bank;           /* machine-check bank (MCn), -1 = none */
     int corrected;      /* 1 = corrected, 0 = uncorrected / deferred */
-    int shared;         /* 1 = the block names L3 Cache / Unified Memory Controller / Data Fabric / Coherent Slave:
-                           shared by several cores, so not one core's fault */
+    int shared;         /* 0 only for a per-core unit (Load Store, Instruction Fetch, L2, Decode, Execution, Floating Point);
+                           1 for everything else (L3, memory controller, Coherent Station, PIE, unknown, no unit) and for a
+                           report that could not be tied to a CPU (cpu -1): not one core's fault */
     char what[64];      /* the unit named by the extended error code, e.g. "Decode Unit" ("" = none) */
     long long t_us;     /* kernel time of the block's first line in microseconds (0 = plain text, no time) */
 } mce_event;
@@ -23,6 +24,8 @@ typedef struct mce_watch mce_watch;
 mce_watch *mce_open(char *why, size_t n);
 /* The reports completed since the last call (a block is complete at the next block's start or after 1 s of quiet). */
 int mce_poll(mce_watch *w, mce_event *ev, int max);
+/* Ends the open block now and returns what is left (at most max): call it before mce_close, or the last report is lost. */
+int mce_flush(mce_watch *w, mce_event *ev, int max);
 void mce_close(mce_watch *w);
 /* The same from text: raw /dev/kmsg records ("6,1234,5678,-;...") or plain lines; lines starting "#" are ignored.
    Everything in the text is complete. Returns the events stored in ev (at most max). */

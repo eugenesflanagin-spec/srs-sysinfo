@@ -20,102 +20,159 @@
 #define MW_QUEUE 128
 #define MW_QUIET_US 1000000LL
 
-/* the block being read, and where finished events go */
+/* the block being read, and where finished events go.
+ * Block start = the decoder's own class line (Corrected / Uncorrected / Deferred), which the kernel prints just before the
+ * CPU line in the same work item. The "Machine check events logged" header comes from mce_log() at the time of the error,
+ * long before the decode lines (a burst gives several headers first, and a header can land inside an earlier block), so it
+ * is only a hint: "one more error was logged". A hint that no block ever matches (the error was never decoded) becomes an
+ * event with cpu -1 at flush time, so "errors were logged but could not be tied to a core" is not read as 0 errors. */
 typedef struct {
     int open;            /* a block has started */
-    int has_cpu;         /* its CPU:/MC_STATUS line was seen */
-    int seen_class;      /* a "Corrected"/"Uncorrected" line was seen */
+    int has_cpu;         /* its CPU line was seen */
+    int seen_class;      /* a class line was seen (it says corrected or not) */
+    int hints;           /* headers not yet matched by a block */
     mce_event cur;
     mce_event *out;
     int n, max;
 } mw_parser;
+
+/* Only these AMD SMCA units belong to one core. Everything else (L3 Cache, Unified Memory Controller, Coherent Station,
+   "Power, Interrupts, etc.", PSP, SMU, NBIO, PCIe, GMI, Die to Die, "Bank N is reserved", unknown units, no unit at all)
+   is shared: not tied to a core, so it must never be counted against the CPU that happened to poll the bank.
+   Names are the kernel's smca_long_names (drivers/edac/mce_amd.c). */
+static int mw_core_unit(const char *what)
+{
+    static const char *const core[] = { "Load Store Unit", "Instruction Fetch Unit", "L2 Cache", "Decode Unit",
+                                        "Execution Unit", "Floating Point Unit" };
+    size_t i;
+    for (i = 0; i < sizeof core / sizeof *core; i++)
+        if (!strcmp(what, core[i])) return 1;
+    return 0;
+}
 
 static void mw_begin(mw_parser *p, long long t_us)
 {
     memset(&p->cur, 0, sizeof p->cur);
     p->cur.cpu = -1;
     p->cur.bank = -1;
-    p->cur.corrected = 1;
+    p->cur.corrected = 0;   /* nothing says it was corrected: not assumed */
     p->cur.t_us = t_us;
     p->open = 1;
     p->has_cpu = 0;
     p->seen_class = 0;
+    if (p->hints > 0) p->hints--;
+}
+
+static void mw_emit(mw_parser *p, const mce_event *e)
+{
+    if (p->n < p->max) p->out[p->n++] = *e;
 }
 
 static void mw_finish(mw_parser *p)
 {
-    if (p->open && p->has_cpu && p->n < p->max) p->out[p->n++] = p->cur;
+    if (p->open) {
+        mce_event e = p->cur;
+        e.shared = !p->has_cpu || !mw_core_unit(e.what);
+        mw_emit(p, &e);
+    }
     p->open = 0;
     p->has_cpu = 0;
     p->seen_class = 0;
 }
 
-static int mw_shared(const char *what)
+/* everything still waiting is complete: the open block, and each header no block matched (cpu -1, shared) */
+static void mw_flush(mw_parser *p)
 {
-    return strstr(what, "L3 Cache") || strstr(what, "Unified Memory Controller") || strstr(what, "Data Fabric") ||
-           strstr(what, "Coherent Slave");
+    mw_finish(p);
+    while (p->hints > 0) {
+        mce_event e;
+        memset(&e, 0, sizeof e);
+        e.cpu = -1;
+        e.bank = -1;
+        e.shared = 1;
+        mw_emit(p, &e);
+        p->hints--;
+    }
 }
 
-/* one message (no kernel prefix) */
-static void mw_line(mw_parser *p, const char *m, long long t_us)
+/* 1 = a line of a machine-check report (the quiet timer counts only these) */
+static int mw_line(mw_parser *p, const char *m, long long t_us)
 {
     const char *s;
     while (*m == ' ' || *m == '\t') m++;
-    if (!*m || *m == '#') return;
+    if (!*m || *m == '#') return 0;
+    if (!strstr(m, "[Hardware Error]")) return 0;
     if (strstr(m, "Machine check events logged")) {
+        p->hints++;   /* a hint only: never ends or starts a block */
+        return 1;
+    }
+    if (strstr(m, "Corrected error") || strstr(m, "Uncorrected") || strstr(m, "Deferred error")) {
         mw_finish(p);
         mw_begin(p, t_us);
-        return;
-    }
-    if (!strstr(m, "[Hardware Error]")) return;
-    if (strstr(m, "Corrected error") || strstr(m, "Uncorrected") || strstr(m, "Deferred error")) {
-        /* a header without the "events logged" line before it (older kernels), or one after a finished CPU line */
-        if (!p->open || p->has_cpu) {
-            mw_finish(p);
-            mw_begin(p, t_us);
-        }
         p->cur.corrected = strstr(m, "Corrected error") != NULL;
         p->seen_class = 1;
-        return;
+        return 1;
     }
-    if (!p->open) return;
-    if ((s = strstr(m, "CPU:")) && isdigit((unsigned char)s[4]) && strstr(s, "_STATUS[")) {
+    if ((s = strstr(m, "CPU:")) && isdigit((unsigned char)s[4]) && strstr(s, "_STATUS[")) {   /* the decoded form */
         const char *b = strstr(s, " MC");
-        int cpu = atoi(s + 4);
-        int bank = b && isdigit((unsigned char)b[3]) ? atoi(b + 3) : -1;
-        if (p->has_cpu) {   /* a second CPU line in one block: it is a block of its own */
-            mce_event keep = p->cur;
-            int cls = p->seen_class;
+        if (p->has_cpu) {   /* a second CPU line in one block: a block of its own */
+            int corr = p->cur.corrected, cls = p->seen_class;
             mw_finish(p);
             mw_begin(p, t_us);
-            p->cur.corrected = keep.corrected;
+            p->cur.corrected = corr;
             p->seen_class = cls;
+        } else if (!p->open) {
+            mw_begin(p, t_us);
         }
-        p->cur.cpu = cpu;
-        p->cur.bank = bank;
+        p->cur.cpu = atoi(s + 4);
+        p->cur.bank = b && isdigit((unsigned char)b[3]) ? atoi(b + 3) : -1;
         p->has_cpu = 1;
-        if (!p->seen_class) {   /* no header line: the status flags say */
+        if (!p->seen_class) {   /* no class line: the status flags say */
             if (strstr(s, "|UE|")) p->cur.corrected = 0;
             else if (strstr(s, "|CE|")) p->cur.corrected = 1;
         }
-        return;
+        return 1;
     }
+    if ((s = strstr(m, "CPU ")) && isdigit((unsigned char)s[4]) && (s = strstr(s, ": Machine Check"))) {
+        /* the kernel's undecoded form (Intel, or AMD without edac_mce_amd):
+           "[Hardware Error]: CPU %d: Machine Check%s: %Lx Bank %d: %016Lx". It has no class line and no unit name, so the
+           unit is unknown (shared) and "corrected" comes from the status word: bit 61 (UC) set = not corrected; an
+           unreadable status = not corrected (an unknown error is never counted as harmless) */
+        const char *c = strstr(m, "CPU ");
+        const char *bk = strstr(s, " Bank ");
+        const char *last;
+        int uc = 1;
+        if (p->open) mw_finish(p);
+        mw_begin(p, t_us);
+        p->cur.cpu = atoi(c + 4);
+        p->cur.bank = bk && isdigit((unsigned char)bk[6]) ? atoi(bk + 6) : -1;
+        p->has_cpu = 1;
+        if (bk && (last = strchr(bk + 6, ':'))) {
+            unsigned long long st;
+            char *end;
+            st = strtoull(last + 1, &end, 16);
+            if (end != last + 1) uc = !strstr(s, "Exception") ? (int)((st >> 61) & 1) : 1;
+        }
+        p->cur.corrected = !uc;
+        return 1;
+    }
+    if (!p->open) return 1;
     if ((s = strstr(m, " Ext. Error Code")) && p->has_cpu && !p->cur.what[0]) {
         const char *a = strstr(m, "]: ");
         a = a ? a + 3 : m;
         snprintf(p->cur.what, sizeof p->cur.what, "%.*s", (int)(s - a), a);
-        p->cur.shared = mw_shared(p->cur.what);
     }
+    return 1;
 }
 
-/* one line of the log: a /dev/kmsg record or plain text */
-static void mw_feed(mw_parser *p, const char *line)
+/* one line of the log: a /dev/kmsg record or plain text; 1 = a machine-check line */
+static int mw_feed(mw_parser *p, const char *line)
 {
     char msg[512];
     long long t = 0;
     int prio;
-    if (ex_kmsg_line(line, msg, sizeof msg, &prio, &t)) mw_line(p, msg, t);
-    else mw_line(p, line, 0);
+    if (ex_kmsg_line(line, msg, sizeof msg, &prio, &t)) return mw_line(p, msg, t);
+    return mw_line(p, line, 0);
 }
 
 int mce_parse_text(const char *text, mce_event *ev, int max)
@@ -134,7 +191,7 @@ int mce_parse_text(const char *text, mce_event *ev, int max)
         mw_feed(&p, line);
         q += l + (nl ? 1 : 0);
     }
-    mw_finish(&p);
+    mw_flush(&p);
     return p.n;
 }
 
@@ -147,7 +204,7 @@ struct mce_watch {
     char buf[1024];         /* the partial line (test file) */
     size_t bl;
     int skip;               /* the current over-long line is being dropped */
-    long long last_us;      /* monotonic time of the last line of the open block */
+    long long last_us;      /* monotonic time of the last machine-check line (other log lines do not count) */
 };
 
 static long long mw_now(void)
@@ -198,16 +255,16 @@ mce_watch *mce_open(char *why, size_t n)
     return w;
 }
 
+static int mw_drain(mce_watch *w, mce_event *ev, int max);
+
 static void mw_take(mce_watch *w, const char *line)
 {
-    mw_feed(&w->p, line);
+    if (mw_feed(&w->p, line)) w->last_us = mw_now();
     w->nq = w->p.n;
-    w->last_us = mw_now();
 }
 
 int mce_poll(mce_watch *w, mce_event *ev, int max)
 {
-    int n;
     if (!w || !ev || max <= 0) return 0;
     for (;;) {
         char raw[8300];
@@ -241,10 +298,24 @@ int mce_poll(mce_watch *w, mce_event *ev, int max)
         }
         if (w->p.n >= MW_QUEUE - 1) break;
     }
-    if (w->p.open && w->p.has_cpu && mw_now() - w->last_us >= MW_QUIET_US) {   /* 1 s of quiet ends the block */
-        mw_finish(&w->p);
+    if ((w->p.open || w->p.hints) && mw_now() - w->last_us >= MW_QUIET_US) {   /* 1 s without a report line ends it */
+        mw_flush(&w->p);
         w->nq = w->p.n;
     }
+    return mw_drain(w, ev, max);
+}
+
+int mce_flush(mce_watch *w, mce_event *ev, int max)
+{
+    if (!w || !ev || max <= 0) return 0;
+    mw_flush(&w->p);
+    w->nq = w->p.n;
+    return mw_drain(w, ev, max);
+}
+
+static int mw_drain(mce_watch *w, mce_event *ev, int max)
+{
+    int n;
     n = w->nq < max ? w->nq : max;
     memcpy(ev, w->q, (size_t)n * sizeof *ev);
     memmove(w->q, w->q + n, (size_t)(w->nq - n) * sizeof *ev);

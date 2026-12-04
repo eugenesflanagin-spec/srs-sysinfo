@@ -248,12 +248,110 @@ static void t_mce_shared(void)
     int n;
     puts("== t_mce_shared");
     n = t ? mce_parse_text(t, ev, 8) : 0;
-    CHECK(n == 3, "3 events");
+    CHECK(n == 5, "5 events");
     CHECK(ev[0].cpu == 5 && ev[0].bank == 16 && ev[0].shared == 1 && ev[0].corrected == 1 && !strcmp(ev[0].what, "Unified Memory Controller"),
           "UMC block is shared");
     CHECK(ev[1].shared == 1 && !strcmp(ev[1].what, "L3 Cache"), "L3 block is shared");
     CHECK(ev[2].corrected == 0 && ev[2].shared == 0 && ev[2].cpu == 4, "uncorrected block: not corrected, CPU 4");
+    CHECK(ev[3].shared == 1 && !strcmp(ev[3].what, "Coherent Station") && ev[3].cpu == 7, "Coherent Station block is shared");
+    CHECK(ev[4].shared == 1 && !strcmp(ev[4].what, "Power, Interrupts, etc."), "PIE block is shared");
     free(t);
+}
+
+#define HDR "mce: [Hardware Error]: Machine check events logged\n"
+#define BLK(cpu, unit) \
+    "[Hardware Error]: Corrected error, no action required.\n" \
+    "[Hardware Error]: CPU:" #cpu " (19:61:2) MC3_STATUS[-|CE|MiscV|-|-|-|SyndV|-|-|-]: 0x9820000000010150\n" \
+    "[Hardware Error]: IPID: 0x000300b020069600\n" \
+    "[Hardware Error]: " unit " Ext. Error Code: 1\n"
+
+static void t_mce_allowlist(void)
+{
+    mce_event ev[8];
+    puts("== t_mce_allowlist");
+    CHECK(mce_parse_text(HDR BLK(1, "Load Store Unit"), ev, 8) == 1 && ev[0].shared == 0, "Load Store Unit = per core");
+    CHECK(mce_parse_text(HDR BLK(1, "Floating Point Unit"), ev, 8) == 1 && ev[0].shared == 0, "Floating Point Unit = per core");
+    CHECK(mce_parse_text(HDR BLK(1, "Parameter Block"), ev, 8) == 1 && ev[0].shared == 1, "unknown unit = shared");
+    CHECK(mce_parse_text(HDR "[Hardware Error]: Corrected error, no action required.\n"
+                         "[Hardware Error]: CPU:4 (19:61:2) MC9_STATUS[-|CE|-|-|-|-|-|-|-|-]: 0x9820000000000000\n"
+                         "[Hardware Error]: Bank 9 is reserved.\n", ev, 8) == 1 && ev[0].shared == 1 && ev[0].what[0] == 0,
+          "no unit line (reserved bank) = shared");
+}
+
+static void t_mce_burst(void)
+{
+    mce_event ev[8];
+    int n;
+    puts("== t_mce_burst");
+    /* headers come early; one lands inside block A's decode lines: A must keep its Ext line */
+    n = mce_parse_text(HDR HDR
+        "[Hardware Error]: Corrected error, no action required.\n"
+        "[Hardware Error]: CPU:1 (19:61:2) MC3_STATUS[-|CE|MiscV|-|-|-|SyndV|-|-|-]: 0x9820000000010150\n"
+        HDR
+        "[Hardware Error]: Unified Memory Controller Ext. Error Code: 0\n"
+        BLK(2, "Decode Unit")
+        BLK(5, "L2 Cache"), ev, 8);
+    CHECK(n == 3, "3 headers, 3 blocks = 3 events (no spare)");
+    CHECK(n == 3 && ev[0].cpu == 1 && !strcmp(ev[0].what, "Unified Memory Controller") && ev[0].shared == 1,
+          "block A keeps the Ext line that came after a header");
+    CHECK(n == 3 && ev[1].cpu == 2 && ev[1].shared == 0 && ev[2].cpu == 5 && !strcmp(ev[2].what, "L2 Cache"), "B and C intact");
+}
+
+static void t_mce_undecoded(void)
+{
+    mce_event ev[8];
+    int n;
+    puts("== t_mce_undecoded");
+    n = mce_parse_text(HDR "[Hardware Error]: CPU 4: Machine Check: 0 Bank 3: 9820000000010150\n", ev, 8);
+    CHECK(n == 1 && ev[0].cpu == 4 && ev[0].bank == 3 && ev[0].corrected == 1 && ev[0].shared == 1,
+          "default format: CPU 4, bank 3, corrected (UC bit clear), shared (unit unknown)");
+    n = mce_parse_text(HDR "[Hardware Error]: CPU 6: Machine Check Exception: 4 Bank 5: be00000000800400\n", ev, 8);
+    CHECK(n == 1 && ev[0].cpu == 6 && ev[0].corrected == 0, "exception with UC bit = not corrected");
+    n = mce_parse_text(HDR, ev, 8);
+    CHECK(n == 1 && ev[0].cpu == -1 && ev[0].shared == 1, "header with nothing after it = cpu -1, shared");
+    n = mce_parse_text(HDR HDR BLK(3, "Decode Unit"), ev, 8);
+    CHECK(n == 2 && ev[0].cpu == 3 && ev[1].cpu == -1, "2 headers, 1 decoded block: the other is cpu -1");
+}
+
+static void t_mce_busy_log(void)
+{
+    char path[160], why[200];
+    mce_event ev[4];
+    mce_watch *w;
+    FILE *f;
+    struct timespec ts = { 0, 600000000 };
+    int i;
+    puts("== t_mce_busy_log");
+    snprintf(path, sizeof path, "/tmp/srs-cycler-busy-%d.log", (int)getpid());
+    f = fopen(path, "w");
+    fclose(f);
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_CYCLER_KMSG", path, 1);
+    w = mce_open(why, sizeof why);
+    CHECK(w != NULL, "opens");
+    if (w) {
+        f = fopen(path, "a");
+        fputs(HDR BLK(3, "Decode Unit"), f);
+        fclose(f);
+        mce_poll(w, ev, 4);
+        for (i = 0; i < 3; i++) {   /* unrelated lines keep coming for 1.8 s */
+            nanosleep(&ts, NULL);
+            f = fopen(path, "a");
+            fputs("usb 1-1: noise\n", f);
+            fclose(f);
+        }
+        CHECK(mce_poll(w, ev, 4) == 1 && ev[0].cpu == 3, "completes 1 s after its own last line, noise or not");
+        f = fopen(path, "a");
+        fputs(HDR BLK(2, "Decode Unit"), f);
+        fclose(f);
+        CHECK(mce_poll(w, ev, 4) == 0, "fresh block pending");
+        CHECK(mce_flush(w, ev, 4) == 1 && ev[0].cpu == 2, "flush returns the open block");
+        CHECK(mce_flush(w, ev, 4) == 0, "and only once");
+        mce_close(w);
+    }
+    unsetenv("SRS_TEST_CYCLER_KMSG");
+    unsetenv("SRS_TESTING");
+    unlink(path);
 }
 
 static void t_mce_kmsg_records(void)
@@ -330,8 +428,12 @@ int main(void)
     t_mce_zen4();
     t_mce_shared();
     t_mce_kmsg_records();
+    t_mce_allowlist();
+    t_mce_burst();
+    t_mce_undecoded();
     t_mce_eperm();
     t_mce_follow();
+    t_mce_busy_log();
     printf("\n%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }
