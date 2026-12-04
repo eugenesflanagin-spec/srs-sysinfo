@@ -288,7 +288,8 @@ While a session is open the service notes every GPU reset the kernel reports for
 "gpu-wedged" device event; not lost events, not a removed card) against the values the session had on the card then
 (the values of its last change that reached the driver). The blame goes to the values the session changed from its
 start values \(em the memory clock and the power limit count as changed values too, so a reset during a VRAM or
-efficiency search never blames the offsets \(em and to both offsets when nothing was changed. These values are kept for
+efficiency search never blames the offsets \(em and to both offsets when nothing was changed. 3.1.1: an offset of 0 (factory) is
+never noted and never counts against another offset. These values are kept for
 .B 24 hours,
 in memory only (a restart of the service forgets them). An automatic return (no heartbeat, or a session given up
 before a restart) then puts a start voltage offset as deep as, or a start core clock offset as high as, such a value

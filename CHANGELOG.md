@@ -48,13 +48,14 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
 - **GPU Compute comparison: a note on the vendor library rows.** At 1024 x 1024 the FP16 vendor library rows come
   out far below the card's matrix-unit peak, which looked like a fault. A note under the table now says that these
   matrices are too small to keep a big card busy, so the library rows (FP16 most of all) stay well below the rated
-  peak. The size itself is unchanged (not run again for this change).
+  peak. The size itself is unchanged (not run again for this change). The note is shown only when a column has a vendor
+  library (release check; test: tests/gpu-stub-test.sh, OpenCL without CLBlast).
 - **GPU Compute comparison: a note on ROCm OpenCL "debug" builds** (the owner's question). Arch's ROCm OpenCL
   (rocm-opencl-runtime 10.2-1) reports its version as "OpenCL 2.1 AMD-APP.dbg (3686.0)". ROCm adds ".dbg" when the
   runtime was built without NDEBUG - its extra checks and asserts switched on (rocclr/utils/versions.hpp) - not
   necessarily without optimisation. Under an OpenCL column whose platform version contains ".dbg" a note line now
-  says: "this OpenCL runtime is built with extra checks (".dbg" in its version; Arch's normal ROCm OpenCL package is
-  built this way); builds without them may be a little faster". No speed difference was measured. Test:
+  says: "this OpenCL runtime is built with extra checks (".dbg" in its version; Arch's normal ROCm OpenCL package, for
+  one, is built this way); builds without them may be a little faster (not measured)". No speed difference was measured. Test:
   tests/gpu-stub-test.sh (a fake OpenCL platform with that version text, and one without it; no GPU).
 - **The window could not be made narrower than 1672 pixels with stock GTK 3 and the tabs in a side list** (the
   owner's limit is 1600). With GTK 3 as most distributions ship it (Arch's gtk3 1:3.24.52-2.1 replaced gtk3-classic on
@@ -74,6 +75,13 @@ changes with a made-up GPU runtime; no GPU benchmark, GPU load or SRS Burner sea
   Windows only). All now say 561, and the new `make check-items` (also part of `make test-reports`) compares every
   such mention with the program's own `--list`, so the number can no longer drift. Older CHANGELOG entries and release
   notes keep their own version's count; the Flatpak submission notes keep their dated measurement (560 items, 2.7).
+- **Tests: another package's broken menu file no longer fails the window checks.** The window tests fail on any GLib /
+  GTK warning in SRS's standard error. A broken .desktop file of another installed package made libcloudproviders
+  (loaded by GTK 3) print "Error loading .desktop file at ..." and failed them, though SRS had done nothing wrong. That
+  one line is now allowed - except for a menu file whose path contains "srs" (tests/private-bus.sh).
+- **Paperwork (release check):** the srs-burnerd(8) man page now says that an offset of 0 is never noted in the 24-hour
+  crash record (F3); the release notes, guide and CLI reference say the start memory clock is sent back only when the
+  card reads another one than at the start (F2); the ".dbg" note line says "(not measured)".
 
 ## 3.1.0 - 2026-12-01
 

@@ -1061,7 +1061,7 @@ back, and the text says so loudly. An offset of 0 (factory) is never judged a cr
 nothing safer, so it is put back as it is and the CAUTION below is not shown for it. When every value chosen instead
 is the start value itself (an overclock search from +450 MHz that ends at the cap suggests and checks +450 MHz, while
 an older run crashed the card at +50 MHz), nothing is replaced: the plain `restore start`, no `safe_return`, nothing
-extra said. The other start values stay as they were; 3.1.1: a memory clock the search never changed is not written again (only after a VRAM search that raised it is the start memory clock sent back). That is sent in the search's own session (after the service's quiet wait
+extra said. The other start values stay as they were; 3.1.1: a memory clock the search never changed is not written again (the start memory clock is sent back only when the card reads another one than at the start, i.e. after a VRAM search raised it). That is sent in the search's own session (after the service's quiet wait
 following a reset), the session ends keeping it, and the text, the `session_end` event (`"safe_return":true`), the
 `search_end` event (`safe_return`, `safe_text`) and the run record's summary (first) say what and why: *The start values were NOT put back: -150 mV crashed the card at 12:17 (GPU
 reset in the kernel log; run undervolt-plan-...). So SRS put back -140 mV, the value this search just checked, and

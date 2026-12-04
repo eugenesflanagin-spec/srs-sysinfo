@@ -298,7 +298,7 @@ static void cmp_render(srs_out *o, void *ctx)
         if (k->tune[0]) so_kv(o, "  how it ran", C_GRAY, k->tune);
         if (gpucmp_dbg_runtime(k->info.backend, k->info.runtime))   /* 3.1.1 (owner): Arch's ROCm OpenCL says "AMD-APP.dbg (3686.0)" */
             so_kv(o, "  note", C_GRAY, "this OpenCL runtime is built with extra checks (\".dbg\" in its version; Arch's normal ROCm OpenCL "
-                                      "package is built this way); builds without them may be a little faster");
+                                      "package, for one, is built this way); builds without them may be a little faster (not measured)");
         if (k->aborted[0]) so_kv(o, "  ended early", C_RED, k->aborted);
         for (row = 0; row < GC_N; row++) {
             int r2, again = 0;
@@ -317,12 +317,14 @@ static void cmp_render(srs_out *o, void *ctx)
                "Every result is checked; a wrong one is shown as an error.");
     /* 3.1.1 (owner, from a report of 2026-12-03): the FP16 vendor library rows at 1024 x 1024 were far below the card's
        matrix-unit (WMMA) peak and looked like a fault. The size stays (the comparison's own kernels need it): it is said */
-    {
+    {   /* 3.1.1 (release check N4): only when a shown column has a vendor library - else there are no library rows to explain */
         char sz[400];
-        snprintf(sz, sizeof sz, "Matrix multiply uses %.0f x %.0f matrices: enough to compare the back ends, but too small to keep a big "
+        int any_lib = 0;
+        for (c = 0; c < r->ncol; c++) if (r->col[c].shown && r->col[c].info.has_lib) any_lib = 1;
+        if (any_lib) snprintf(sz, sizeof sz, "Matrix multiply uses %.0f x %.0f matrices: enough to compare the back ends, but too small to keep a big "
                  "graphics card busy. So the vendor library rows - FP16 most of all, which can use the card's matrix units - come out well "
                  "below the card's rated peak. That is the small size, not a fault.", x->gemm_n, x->gemm_n);
-        so_note(o, sz);
+        if (any_lib) so_note(o, sz);
     }
     so_note(o, "Compare results only between alike SRS builds and the same GPU driver and runtime versions: an update of either can change them. "
                "1 GB = 1,000,000,000 bytes; GFLOPS = billions of floating-point operations per second (a multiply-add counts as 2).");

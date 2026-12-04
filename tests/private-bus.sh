@@ -87,14 +87,15 @@ fi
 # 3.0 phase 12 triple check: srs_glib_check FILE WHAT - a window's standard error must hold no GLib / GTK "CRITICAL" or
 # "WARNING" line (a use-after-free at every close of the SRS Burner tab showed only there, and the tests had not looked).
 # One line is known and allowed: libayatana-appindicator's own notice that it is deprecated (printed by the library when
-# SRS loads it for the tray, not by SRS). 3.1.1: also allowed - GLib's own "Error loading .desktop file at ..." when ANOTHER
-# package installed a broken menu file on the test machine (seen 12-03: vpacman's "Path[$e]" key, gw2taco's stray heredoc
-# line); GLib prints it while it lists the installed apps, so it says nothing about SRS. Prints ok / FAIL; returns 1 on a hit.
+# SRS loads it for the tray, not by SRS). 3.1.1: also allowed - "Error loading .desktop file at ..." for a broken menu file
+# of ANOTHER package on the test machine (printed by libcloudproviders, which GTK 3 loads, while it lists the installed apps;
+# it says nothing about SRS). A menu file whose path contains "srs" is never excused. Prints ok / FAIL; returns 1 on a hit.
 srs_glib_check() {
     local f=$1 what=$2 hits
     [ -f "$f" ] || { printf '  FAIL  %s: no standard error file %s\n' "$what" "$f"; return 1; }
     hits=$(grep -E '(CRITICAL|WARNING) \*\*' "$f" | grep -vE 'libayatana-appindicator-WARNING \*\*: [0-9:.]+: libayatana-appindicator is deprecated\. Please use libayatana-appindicator-glib in newly written code\.$' \
-        | grep -vE '^\*\* \([^)]*\): WARNING \*\*: [0-9:.]+: Error loading \.desktop file at /[^ ]+\.desktop: ')
+        | grep -vE '^\*\* \([^)]*\): WARNING \*\*: [0-9:.]+: Error loading \.desktop file at /[^ ]+\.desktop: ' ; \
+        grep -E '(CRITICAL|WARNING) \*\*' "$f" | grep -E 'Error loading \.desktop file at /[^ ]*srs[^ ]*\.desktop: ')
     if [ -n "$hits" ]; then printf '  FAIL  %s: GLib / GTK CRITICAL or WARNING in the window'"'"'s standard error:\n' "$what"; printf '%s\n' "$hits" | head -6 | sed 's/^/        /'; return 1; fi
     printf '  ok    %s: no GLib / GTK CRITICAL or WARNING in the window'"'"'s standard error\n' "$what"
 }

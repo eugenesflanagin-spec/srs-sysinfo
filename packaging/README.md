@@ -327,7 +327,7 @@ Four jobs at the end of the workflow handle them. They never hold back the relea
 about 1 GB, are installed for your user from Flathub the first time):
 
 ```sh
-VER=$(packaging/release-info.sh version)                                 # the version in srs.h (3.1.0)
+VER=$(packaging/release-info.sh version)                                 # the version in srs.h (3.1.1)
 git archive --format=tar.gz --prefix=srs-sysinfo-$VER/ -o /tmp/srs-sysinfo-$VER.tar.gz HEAD
 packaging/build-flatpak.sh /tmp/srs-sysinfo-$VER.tar.gz out/flatpak     # out/flatpak: new, empty, or from an earlier run
 flatpak install --user out/flatpak/srs-sysinfo-$VER-x86_64.flatpak      # the version is the tarball's
