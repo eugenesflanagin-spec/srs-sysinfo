@@ -7,6 +7,7 @@
 #include "srs.h"           /* plat_test_path (tests on a made-up "/") */
 #include "bench.h"           /* sha256_hex, crypto_have_shani: the SHA-256 load */
 #include "bench_compute.h"   /* cp_burn_*: the Matrix multiply load */
+#include "cpu_loads.h"       /* cl_sha_pass, cl_sqrt_pass, SHA_BLOCK: the checked SHA-256 and square-root loads */
 
 #include <errno.h>
 #include <fcntl.h>
@@ -163,51 +164,7 @@ const char *const burn_wl_id[BURN_NWL] = { "whetstone", "matmul", "sha256", "sqr
 const char *const burn_wl_name[BURN_NWL] = { "Whetstone", "Matrix multiply", "SHA-256", "Square root" };
 const char *const burn_wl_unit[BURN_NWL] = { "MWIPS", "GFLOPS", "MB/s", "M/s" };
 
-/* ----------------------------------------------------------------------
- * the checked loads. Each runs for about a quarter of a second (or until the run flag changes) and
- * returns the work done; wrong results are added to *bad.
- * ---------------------------------------------------------------------- */
-#define SHA_BLOCK 65536
-#define SQRT_N 4096
-
-/* SHA-256 of the same 64 KB block over and over (the CPU's SHA instructions when it has them);
-   every digest must equal the first one */
-static double sha_pass(const unsigned char *blk, const char *want, volatile int *run, long *bad, double *secs)
-{
-    double t0 = now_s(), t;
-    long n = 0;
-    char hex[65];
-    do {
-        sha256_hex(blk, SHA_BLOCK, hex);
-        if (memcmp(hex, want, 64)) (*bad)++;
-        n++;
-        t = now_s();
-    } while (*run == 1 && t - t0 < 0.25);
-    *secs = t - t0;
-    return (double)n * SHA_BLOCK;
-}
-
-/* square roots of perfect squares: sqrt is exact in IEEE double for these, so every result must be
-   the whole number it started from */
-static double sqrt_pass(volatile int *run, long *bad, double *secs, long seed)
-{
-    static __thread double sq[SQRT_N];
-    double t0 = now_s(), t;
-    long n = 0, k, base = 1 + (seed & 0xFFFFF);
-    for (k = 0; k < SQRT_N; k++) sq[k] = (double)(base + k) * (double)(base + k);
-    do {
-        long wrong = 0;
-        __asm__ __volatile__("" ::: "memory");   /* the inputs never change: make every pass really compute */
-        for (k = 0; k < SQRT_N; k++)
-            if (sqrt(sq[k]) != (double)(base + k)) wrong++;
-        *bad += wrong;
-        n += SQRT_N;
-        t = now_s();
-    } while (*run == 1 && t - t0 < 0.25);
-    *secs = t - t0;
-    return (double)n;
-}
-
+/* the checked SHA-256 and square-root loads live in cpu_loads.c (shared with the Core Cycler) */
 static worker g_w[BURN_MAXCPU];
 static int g_nw;
 static burn_cfg g_cfg;
@@ -258,8 +215,8 @@ static void *worker_main(void *arg)
             r = secs > 0 ? fl / secs / 1e9 : 0;   /* GFLOPS */
             break;
         }
-        case BURN_WL_SHA256: r = sha_pass(blk, want, &w->run, &bad, &secs); r = secs > 0 ? r / secs / 1e6 : 0; break;   /* MB/s */
-        case BURN_WL_SQRT: r = sqrt_pass(&w->run, &bad, &secs, w->idx * 7919L + w->st.passes); r = secs > 0 ? r / secs / 1e6 : 0; break;
+        case BURN_WL_SHA256: r = cl_sha_pass(blk, want, &w->run, &bad, &secs); r = secs > 0 ? r / secs / 1e6 : 0; break;   /* MB/s */
+        case BURN_WL_SQRT: r = cl_sqrt_pass(&w->run, &bad, &secs, w->idx * 7919L + w->st.passes); r = secs > 0 ? r / secs / 1e6 : 0; break;
         default: r = whetstone_mwips(2000, &secs);
         }
         bad_total += bad;

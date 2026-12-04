@@ -8,6 +8,8 @@
 #define _GNU_SOURCE
 #include "cpu_topo.h"
 #include "mce_watch.h"
+#include "cpu_loads.h"
+#include "bench_compute.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -419,6 +421,93 @@ static void t_mce_follow(void)
     free(t);
 }
 
+
+/* ---- checked loads (cpu_loads): the only real CPU work in this file, a pass or two of ~0.25 s each ---- */
+static double mono(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec + ts.tv_nsec / 1e9;
+}
+
+static void t_load_int_known(void)
+{
+    /* reference: an independent Python version of the same chain (splitmix64 fill of 8192 words from the seed,
+       then x = seed ^ 0x243F6A8885A308D3; per word: x ^= w; x ^= x << 13; x ^= x >> 7; x ^= x << 17; x *= 0x2545F4914F6CDD1D) */
+    printf("checked loads\n");
+    CHECK(cl_int_checksum(1) == 0xac9fcfeacb97bf03ULL, "integer load: seed 1 checksum matches the reference value");
+    CHECK(cl_int_checksum(1) != cl_int_checksum(2), "integer load: another seed gives another checksum");
+}
+
+static void t_load_each_clean(void)
+{
+    int l;
+    for (l = 0; l < CL_N; l++) {
+        cl_state *s;
+        volatile int run = 1;
+        long bad = 0;
+        double t;
+        char m[96];
+        if (l == CL_STEPS) continue;   /* its own timing test below */
+        snprintf(m, sizeof m, "%s load: 2 passes, no wrong results", cl_id[l]);
+        if (!cl_available(l)) { printf("  skip  %s load (not on this CPU)\n", cl_id[l]); continue; }
+        s = cl_new(l, 1);
+        CHECK(s != NULL, "load state allocated");
+        if (!s) continue;
+        t = cl_pass(s, &run, &bad);
+        t += cl_pass(s, &run, &bad);
+        CHECK(bad == 0 && t > 0.3 && t < 1.5, m);
+        cl_free(s);
+    }
+}
+
+static void t_load_fault(void)
+{
+    cl_state *s;
+    volatile int run = 1;
+    long bad = 0;
+    if (!cl_available(CL_AVX2)) { printf("  skip  fault hook (no AVX2)\n"); return; }
+    setenv("SRS_TESTING", "1", 1);
+    setenv("SRS_TEST_CYCLER_FAULT", "avx2", 1);
+    s = cl_new(CL_AVX2, 1);
+    cl_pass(s, &run, &bad);
+    CHECK(bad == 1, "fault hook: the next AVX2 pass reports exactly 1 bad result");
+    cl_free(s);
+    {   /* another load is untouched */
+        cl_state *t = cl_new(CL_SHA, 1);
+        long b2 = 0;
+        cl_pass(t, &run, &b2);
+        CHECK(b2 == 0, "fault hook: other loads are not affected");
+        cl_free(t);
+    }
+    unsetenv("SRS_TEST_CYCLER_FAULT");
+    unsetenv("SRS_TESTING");
+}
+
+static void t_load_isa_force(void)
+{
+    void *w = cp_burn_new_isa(CP_ISA_SSE2);
+    CHECK(w != NULL && !strcmp(cp_burn_isa(w), "SSE2"), "cp_burn_new_isa(SSE2) gives a burner");
+    cp_burn_free(w);
+    w = cp_burn_new_isa(CP_NISA + 5);
+    CHECK(w == NULL, "an unsupported ISA gives NULL");
+    w = cp_burn_new();
+    CHECK(w != NULL, "cp_burn_new() still works (best path)");
+    cp_burn_free(w);
+}
+
+static void t_load_steps_time(void)
+{
+    cl_state *s = cl_new(CL_STEPS, 1);
+    volatile int run = 1;
+    long bad = 0;
+    double t0 = mono(), r, el;
+    r = cl_pass(s, &run, &bad);
+    el = mono() - t0;
+    CHECK(r > 0.65 && r < 0.85 && el > 0.65 && el < 0.85 && bad == 0, "Idle-to-load steps: one pass is a 0.25 s burst and 0.5 s idle");
+    cl_free(s);
+}
+
 int main(void)
 {
     t_topo_7800x3d();
@@ -434,6 +523,11 @@ int main(void)
     t_mce_eperm();
     t_mce_follow();
     t_mce_busy_log();
+    t_load_int_known();
+    t_load_each_clean();
+    t_load_fault();
+    t_load_isa_force();
+    t_load_steps_time();
     printf("\n%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

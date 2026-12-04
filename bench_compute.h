@@ -86,6 +86,7 @@ const cp_result *cp_last(void);          /* result of the last bench_compute() i
    cp_burn_step runs one checked 288 x 288 double-precision multiply with the best code path and
    returns the floating-point operations done; wrong result elements are added to *bad. */
 void *cp_burn_new(void);
+void *cp_burn_new_isa(int isa);   /* the same on one chosen code path (CP_ISA_C .. CP_ISA_AVX512); NULL when this CPU lacks it */
 double cp_burn_step(void *w, long *bad);
 const char *cp_burn_isa(const void *w);   /* "AVX-512", "AVX2 + FMA", ... */
 void cp_burn_free(void *w);

@@ -1232,14 +1232,15 @@ void cp_burn_free(void *p)
     free(w);
 }
 
-void *cp_burn_new(void)
+void *cp_burn_new_isa(int isa)
 {
-    cp_burner *w = calloc(1, sizeof *w);
+    cp_burner *w;
     size_t i, j, k, nn;
     int *ai, *bi;
-    if (!w) return NULL;
+    if (isa <= CP_ISA_AUTO || isa >= CP_NISA || !cp_isa_ok(isa)) return NULL;
+    if (!(w = calloc(1, sizeof *w))) return NULL;
     w->n = GEMM_N;
-    w->isa = cp_isa_best();
+    w->isa = isa;
     nn = (size_t)w->n * w->n;
     w->a = xalloc(nn * sizeof(double));
     w->b = xalloc(nn * sizeof(double));
@@ -1264,6 +1265,8 @@ void *cp_burn_new(void)
     free(bi);
     return w;
 }
+
+void *cp_burn_new(void) { return cp_burn_new_isa(cp_isa_best()); }
 
 /* one multiply and its check; returns the floating-point operations done (2 n^3) and adds the
    wrong elements to *bad */
