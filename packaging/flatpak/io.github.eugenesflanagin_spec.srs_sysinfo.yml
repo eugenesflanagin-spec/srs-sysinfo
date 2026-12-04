@@ -82,13 +82,13 @@ modules:
       - rm "${FLATPAK_DEST}/share/applications/srs-burnin.desktop" "${FLATPAK_DEST}/share/applications/srs-benchmark.desktop"
         "${FLATPAK_DEST}/share/applications/srs-sysreport.desktop" "${FLATPAK_DEST}/share/applications/srs-user-guide.desktop"
     sources:
-      # The v3.1.0 tag's source tarball and its sum (set 2026-12-02 after the release, from
+      # The v3.1.1 tag's source tarball and its sum (set 2026-12-04 after the release, from
       # curl -sL <url> | sha256sum, checked twice). For a later release: put in its tag and sum;
       # the release bundle does not need it (packaging/build-flatpak.sh puts the tag's own source
       # tarball and its sum in here).
       - type: archive
-        url: https://github.com/eugenesflanagin-spec/srs-sysinfo/archive/refs/tags/v3.1.0.tar.gz
-        sha256: e680b06dbe880839ccbeea0e9277458b1b01f38e0eac3a64e3a444f43cda1a5b
+        url: https://github.com/eugenesflanagin-spec/srs-sysinfo/archive/refs/tags/v3.1.1.tar.gz
+        sha256: c55db50a6805863d47455e1f1693f32972ed8f945333353aecb503d26fa6f2e9
         # Only Flathub reads this (flatpak-external-data-checker): when GitHub has a newer release,
         # it opens a pull request in the app's Flathub repository with the new url and sha256.
         # That is how an app on Flathub follows new releases by itself.

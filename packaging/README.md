@@ -82,8 +82,8 @@ container and started in fresh Debian 12 and Fedora 44 containers (see
    **For 3.1.1** (2026-12-03, in the 3.1.1 version commit) the same list applied, from 3.1.0: `srs.h`; the CHANGELOG
    heading (`3.1.1 - 2026-12-03`); the three places in `docs/CLI-REFERENCE.md`; the GPU Service row; the guide's
    "Version" line; a 3.1.1 `<release>` in the metainfo; the `.TH` lines; the issue forms; the snap comment; `make guide`.
-   hwdata v0.413 is still the newest tag (2026-12-03). The Flatpak manifest still names the v3.1.0 tarball and its sum
-   until the v3.1.1 tag exists (then its url and sha256, as after 3.1.0).
+   hwdata v0.413 is still the newest tag (2026-12-03). After the v3.1.1 tag (2026-12-04) the Flatpak
+   manifest names the v3.1.1 tarball and its sum, and the AUR files are at 3.1.1-1.
 4. **Refresh the device lists** (the PCI, USB and PnP names; every final release ships the newest
    ones). The AppImage brings its own copies, pinned in `packaging/build-appimage.sh`; the
    distribution packages, the Flatpak (GNOME runtime) and the snap (Ubuntu's `hwdata`) use the
