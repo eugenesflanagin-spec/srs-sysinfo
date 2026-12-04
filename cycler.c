@@ -176,15 +176,27 @@ static const char *lock_path(char *b, size_t n, int mk)
     return b;
 }
 
+/* this boot's identity: /proc/sys/kernel/random/boot_id, else "btime:<s>" (boot time from /proc/stat), "" = cannot tell.
+   Test hook (SRS_TESTING=1): SRS_TEST_CYCLER_BOOT=none (neither readable) or btime (boot_id not readable) */
 static void boot_id(char *b, size_t n)
 {
-    FILE *f = fopen("/proc/sys/kernel/random/boot_id", "r");
+    const char *h = testing() ? getenv("SRS_TEST_CYCLER_BOOT") : NULL;
+    char line[128];
+    FILE *f;
     b[0] = 0;
-    if (f) {
+    if (h && !strcmp(h, "none")) return;
+    if (!(h && !strcmp(h, "btime")) && (f = fopen("/proc/sys/kernel/random/boot_id", "r"))) {
         if (!fgets(b, (int)n, f)) b[0] = 0;
         fclose(f);
+        b[strcspn(b, "\n")] = 0;
+        if (b[0]) return;
     }
-    b[strcspn(b, "\n")] = 0;
+    if (!(f = fopen("/proc/stat", "r"))) return;
+    while (fgets(line, sizeof line, f)) {
+        long long t;
+        if (sscanf(line, "btime %lld", &t) == 1 && t > 0) { snprintf(b, n, "btime:%lld", t); break; }
+    }
+    fclose(f);
 }
 
 /* the run lock: an fd holding flock(LOCK_EX), or -1 (errno EWOULDBLOCK: another process holds it) */
@@ -204,16 +216,16 @@ static int lock_take(void)
     return -1;
 }
 
-/* 1 = a live run holds the lock (another process, or this one through its own descriptor) */
-static int lock_busy(void)
+/* a shared hold on the run lock for reading the record: fd >= 0 = held (no run can start meanwhile), -1 and *busy = 1 =
+   a live run holds it (another process, or this one through its own descriptor), -1 and *busy = 0 = no lock file */
+static int lock_share(int *busy)
 {
     char p[600];
-    int fd = open(lock_path(p, sizeof p, 0), O_RDONLY | O_CLOEXEC | O_NOFOLLOW), busy = 0;
-    if (fd < 0) return 0;
-    if (flock(fd, LOCK_SH | LOCK_NB)) busy = errno == EWOULDBLOCK;
-    else flock(fd, LOCK_UN);
-    close(fd);
-    return busy;
+    int fd = open(lock_path(p, sizeof p, 0), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    *busy = 0;
+    if (fd < 0) return -1;
+    if (flock(fd, LOCK_SH | LOCK_NB)) { *busy = errno == EWOULDBLOCK; close(fd); return -1; }
+    return fd;
 }
 
 /* a whole file to a new name, synced, renamed over the old one, the folder synced (gpu_tune_run.c write_synced: a reader
@@ -257,15 +269,14 @@ static void j_str(FILE *f, const char *s)
     fputc('"', f);
 }
 
-/* the record from a copy of the status (built without the lock held by the caller) */
-static int record_write(const cc_status *st, const cc_cfg *c, const char *state, char *err, size_t en)
+/* the record's text (malloc'd, NULL = out of memory) from a copy of the status */
+static char *record_body(const cc_status *st, const cc_cfg *c, const char *state)
 {
-    char path[600], *buf = NULL;
+    char *buf = NULL, boot[64];
     size_t len = 0;
     FILE *f = open_memstream(&buf, &len);
-    int i, rc;
-    if (!f) { if (err) snprintf(err, en, "out of memory"); return -1; }
-    char boot[64];
+    int i;
+    if (!f) return NULL;
     boot_id(boot, sizeof boot);
     fprintf(f, "{\"srs_core_cycler\":1,\"state\":");
     j_str(f, state);
@@ -284,13 +295,21 @@ static int record_write(const cc_status *st, const cc_cfg *c, const char *state,
     for (i = 0; i < st->nrows; i++) {
         const cc_row *r = &st->row[i];
         fprintf(f, "%s\n{\"core\":%d,\"state\":%d,\"failed_load\":%d,\"failed_after_ms\":%d,\"mce\":%d,\"top_mhz\":%d,\"max_temp_c\":%d,"
-                   "\"late\":%d,\"why\":", i ? "," : "", r->core, r->state, r->failed_load,
-                r->failed_after_s < 0 ? -1 : (int)(r->failed_after_s * 1000 + 0.5), r->mce, r->top_mhz, r->max_temp_c, r->late);
+                   "\"late\":%d,\"aborts\":%d,\"why\":", i ? "," : "", r->core, r->state, r->failed_load,
+                r->failed_after_s < 0 ? -1 : (int)(r->failed_after_s * 1000 + 0.5), r->mce, r->top_mhz, r->max_temp_c, r->late, r->aborts);
         j_str(f, r->why);
         fputc('}', f);
     }
     fprintf(f, "]}\n");
-    if (fclose(f) || !buf) { free(buf); if (err) snprintf(err, en, "out of memory"); return -1; }
+    if (fclose(f) || !buf) { free(buf); return NULL; }
+    return buf;
+}
+
+static int record_write(const cc_status *st, const cc_cfg *c, const char *state, char *err, size_t en)
+{
+    char path[600], *buf = record_body(st, c, state);
+    int rc;
+    if (!buf) { if (err) snprintf(err, en, "out of memory"); return -1; }
     rc = write_synced(record_path(path, sizeof path, 1), buf);
     if (rc == -1 && err) snprintf(err, en, "%s", strerror(errno));   /* -2: in place, so no "not written" */
     free(buf);
@@ -316,40 +335,100 @@ static int record_now(const char *state)
     return rc;
 }
 
+/* a record write that matters failed: end the run (as stopped) with the plain reason, so a crash is never tied to a
+   core the record does not name */
+static void record_fail_end(void)
+{
+    pthread_mutex_lock(&g_mu);
+    if (!g.st.end_why[0])
+        snprintf(g.st.end_why, sizeof g.st.end_why, "the run record could not be written, so a crash could not be tied to the right core");
+    pthread_mutex_unlock(&g_mu);
+    __atomic_store_n(&g.stop, 1, __ATOMIC_RELEASE);
+}
+
+/* the final record could not be written the usual way (new file + rename): the old one still says "running" and would
+   read as a crash at the next start. Rewrite it in place (works in a read-only folder), else remove it (works on a full
+   disk); else say so. 0 = the old record no longer says "running" */
+static int record_fallback(const char *state)
+{
+    static cc_status snap;   /* controller thread only */
+    char path[600], *buf;
+    int fd, ok = 0, e = 0;
+    pthread_mutex_lock(&g_mu);
+    snap = g.st;
+    pthread_mutex_unlock(&g_mu);
+    record_path(path, sizeof path, 0);
+    if ((buf = record_body(&snap, &g.cfg, state)) && (fd = open(path, O_WRONLY | O_TRUNC | O_CLOEXEC | O_NOFOLLOW)) >= 0) {
+        size_t l = strlen(buf), o = 0;
+        ok = 1;
+        while (o < l) {
+            ssize_t w = write(fd, buf + o, l - o);
+            if (w <= 0) { if (w < 0 && errno == EINTR) continue; ok = 0; break; }
+            o += (size_t)w;
+        }
+        if (ok && fsync(fd)) ok = 0;
+        close(fd);
+    }
+    free(buf);
+    if (ok) return 0;
+    if (!unlink(path) || errno == ENOENT) return 0;
+    e = errno;
+    pthread_mutex_lock(&g_mu);
+    snprintf(g.st.end_why, sizeof g.st.end_why, "the run record could not be written, and the old one could not be cleared either "
+             "(%s): it may wrongly read as a crash at the next start", strerror(e));
+    pthread_mutex_unlock(&g_mu);
+    return -1;
+}
+
 static int jnum(const char *obj, const char *key, int dflt)
 {
     int v;
     return tj_num(tj_key(obj, key), &v) ? v : dflt;
 }
 
-/* the record as it is on the disk: 1 = there is one. kind = CC_REC_*, phase = the phase it was written in */
-static int record_read(cc_status *st, cc_cfg *cfg, int *kind, int *phase)
+static char *slurp_record(void)
 {
-    char path[600], state[32], rboot[64], boot[64], *buf;
-    const char *rows, *cores;
+    char path[600], *buf;
     struct stat sb;
     FILE *f;
     size_t n;
-    int i, k = CC_REC_DONE, own;
     record_path(path, sizeof path, 0);
-    if (stat(path, &sb) || sb.st_size <= 0 || sb.st_size > (1 << 20) || !(f = fopen(path, "r"))) return 0;
+    if (stat(path, &sb) || sb.st_size <= 0 || sb.st_size > (1 << 20) || !(f = fopen(path, "r"))) return NULL;
     buf = malloc((size_t)sb.st_size + 1);
     n = buf ? fread(buf, 1, (size_t)sb.st_size, f) : 0;
     fclose(f);
-    if (!buf) return 0;
-    buf[n] = 0;
-    if (!tj_text(tj_key(buf, "state"), state, sizeof state)) { free(buf); return 0; }
+    if (buf) buf[n] = 0;
+    return buf;
+}
+
+/* the record as it is on the disk: 1 = there is one. kind = CC_REC_*, phase = the phase it was written in.
+   run_locked = the caller holds the run lock itself (cc_resume); otherwise the record is read under a shared hold on it,
+   so no run can start between "nobody holds the lock" and the reading */
+static int record_read(cc_status *st, cc_cfg *cfg, int *kind, int *phase, int run_locked)
+{
+    char state[32], rboot[64], boot[64], *buf;
+    const char *rows, *cores;
+    int i, k = CC_REC_DONE, own, live = 0, sfd = -1;
     pthread_mutex_lock(&g_mu);
     own = g.have_lock;
     pthread_mutex_unlock(&g_mu);
+    if (!run_locked) {
+        if (own) live = 1;
+        else sfd = lock_share(&live);
+    }
+    buf = slurp_record();
+    if (sfd >= 0) { flock(sfd, LOCK_UN); close(sfd); }
+    if (!buf) return 0;
+    if (!tj_text(tj_key(buf, "state"), state, sizeof state)) { free(buf); return 0; }
     if (!strcmp(state, "stopped")) k = CC_REC_STOPPED;
     else if (!strcmp(state, "running")) {
         rboot[0] = 0;
         tj_text(tj_key(buf, "boot_id"), rboot, sizeof rboot);
         boot_id(boot, sizeof boot);
-        if (own || lock_busy()) k = CC_REC_LIVE;                           /* its owner is alive: not a crash */
-        else if (!rboot[0] || !boot[0] || strcmp(rboot, boot)) k = CC_REC_CRASH;   /* the PC restarted (or cannot tell) */
-        else k = CC_REC_ABORTED;                                            /* same boot, owner gone: SRS ended without Stop */
+        if (live) k = CC_REC_LIVE;                                  /* its owner is alive: not a crash */
+        else if (!rboot[0] || !boot[0]) k = CC_REC_UNSURE;          /* cannot tell whether the PC restarted */
+        else if (strcmp(rboot, boot)) k = CC_REC_CRASH;             /* the PC restarted */
+        else k = CC_REC_ABORTED;                                    /* same boot, owner gone: SRS ended without Stop */
     }
     if (kind) *kind = k;
     if (phase) *phase = jnum(buf, "phase", 0);
@@ -399,6 +478,7 @@ static int record_read(cc_status *st, cc_cfg *cfg, int *kind, int *phase)
             w->top_mhz = jnum(r, "top_mhz", 0);
             w->max_temp_c = jnum(r, "max_temp_c", -1);
             w->late = jnum(r, "late", 0);
+            w->aborts = jnum(r, "aborts", 0);
             tj_text(tj_key(r, "why"), w->why, sizeof w->why);
         }
         st->nrows = i;
@@ -418,11 +498,18 @@ static int record_read(cc_status *st, cc_cfg *cfg, int *kind, int *phase)
             break;
         case CC_REC_ABORTED:
             if (st->cur_core >= 0)
-                snprintf(st->status, sizeof st->status, "The last Core Cycler run ended while core %d was running %s: SRS stopped without "
-                         "Stop (the PC did not restart). Resume tests that core again.", st->cur_core, load_name(st->cur_load));
+                snprintf(st->status, sizeof st->status, "SRS stopped without Stop while core %d was running %s (the PC did not restart). "
+                         "If you did not close SRS, that core may be unstable.", st->cur_core, load_name(st->cur_load));
             else
                 snprintf(st->status, sizeof st->status, "The last Core Cycler run ended early: SRS stopped without Stop (the PC did not "
                          "restart).");
+            break;
+        case CC_REC_UNSURE:
+            if (st->cur_core >= 0)
+                snprintf(st->status, sizeof st->status, "The last Core Cycler run ended while core %d was running %s; SRS cannot tell "
+                         "whether the PC restarted. Resume tests that core again.", st->cur_core, load_name(st->cur_load));
+            else
+                snprintf(st->status, sizeof st->status, "The last Core Cycler run ended early; SRS cannot tell whether the PC restarted.");
             break;
         default:
             snprintf(st->status, sizeof st->status, "The last Core Cycler run %s%s%s.", k == CC_REC_STOPPED ? "was stopped" : "finished",
@@ -436,8 +523,8 @@ static int record_read(cc_status *st, cc_cfg *cfg, int *kind, int *phase)
 int cc_record_get(cc_status *st, cc_cfg *cfg, int *crashed)
 {
     int k = CC_REC_NONE;
-    if (!record_read(st, cfg, &k, NULL)) return 0;
-    if (crashed) *crashed = k == CC_REC_CRASH || k == CC_REC_ABORTED;
+    if (!record_read(st, cfg, &k, NULL, 0)) return 0;
+    if (crashed) *crashed = k == CC_REC_CRASH || k == CC_REC_ABORTED || k == CC_REC_UNSURE;
     return 1;
 }
 
@@ -561,7 +648,7 @@ static int poll_mce(int flush)
 /* while running: a verdict an error changed goes to the disk at once (a late FAIL must survive a crash in the wait) */
 static void poll_mce_rec(void)
 {
-    if (poll_mce(0)) record_now("running");
+    if (poll_mce(0) && record_now("running") < 0) record_fail_end();   /* a late FAIL must never come back as a Pass */
 }
 
 /* ======================================================================
@@ -658,10 +745,7 @@ static int run_step(int ri, int ts, const int *cpus, int ncpu, int load)
     set_status_step(ri, ts, load, g.step_s);
     pthread_mutex_unlock(&g_mu);
     if (record_now("running") < 0) {   /* on the disk before the load begins, or the load does not begin */
-        pthread_mutex_lock(&g_mu);
-        snprintf(g.st.end_why, sizeof g.st.end_why, "the run record could not be written, so a crash could not be tied to the right core");
-        pthread_mutex_unlock(&g_mu);
-        __atomic_store_n(&g.stop, 1, __ATOMIC_RELEASE);
+        record_fail_end();
         return 2;
     }
     pthread_mutex_lock(&g_mu);
@@ -813,7 +897,10 @@ static void late_wait(void)
     g.st.step_left_s = 0;
     g.st.late_left_s = end - t0;
     pthread_mutex_unlock(&g_mu);
-    record_now("running");
+    if (record_now("running") < 0) {   /* the disk would keep naming the last core during an idle wait */
+        record_fail_end();
+        return;
+    }
     while ((t = now_s()) < end && !stopping()) {
         if (__atomic_load_n(&g.skip, __ATOMIC_ACQUIRE)) {
             double e2 = t0 + 1.0 > t ? t0 + 1.0 : t;   /* at least 1 s, so a report being written completes */
@@ -858,7 +945,11 @@ static void finish(void)
         snprintf(g.st.status, sizeof g.st.status, "%s: %d of %d core%s failed.", stopped ? "Stopped" : "Finished", nfail, g.st.nrows,
                  g.st.nrows == 1 ? "" : "s");
     pthread_mutex_unlock(&g_mu);
-    record_now(stopped ? "stopped" : "done");
+    if (record_now(stopped ? "stopped" : "done") < 0 && record_fallback(stopped ? "stopped" : "done") < 0) {
+        pthread_mutex_lock(&g_mu);   /* a read-only file system: nothing more SRS can do; say so */
+        snprintf(g.st.status, sizeof g.st.status, "Stopped: %s.", g.st.end_why);
+        pthread_mutex_unlock(&g_mu);
+    }
     pthread_mutex_lock(&g_mu);
     if (g.have_lock) { close(g.lock_fd); g.have_lock = 0; g.lock_fd = -1; }   /* after the final record */
     g.st.running = 0;   /* last: cc_tick then joins this thread, so the record is final when cc_tick returns 0 */
@@ -973,11 +1064,11 @@ static int others_running(char *why, size_t n)
 /* g_mu held; g.st rows, g.order, g.start_row are set: take the run lock, open the kernel log, write the first record,
    start the controller. old_unchecked / old_why (Resume): the earlier part of the run could not read the kernel log, so
    the run as a whole stays "not checked" */
-static int begin(char *why, size_t n, int old_unchecked, const char *old_why)
+static int begin(char *why, size_t n, int old_unchecked, const char *old_why, int fd)
 {
     char err[160], mwhy[160] = "";
     static cc_status snap;   /* caller thread only */
-    int fd = lock_take();
+    if (fd < 0) fd = lock_take();
     if (fd < 0) {
         if (errno == EWOULDBLOCK) snprintf(why, n, LIVE_WHY);
         else snprintf(why, n, "The run record cannot be written (%s), so a crash could not be told apart from a finished run.", strerror(errno));
@@ -1053,7 +1144,7 @@ int cc_start(const cc_cfg *c, char *why, size_t n)
     }
     g.st.round = 1;
     g.start_row = 0;
-    i = begin(why, n, 0, NULL);
+    i = begin(why, n, 0, NULL, -1);
     pthread_mutex_unlock(&g_mu);
     return i;
 }
@@ -1062,13 +1153,19 @@ int cc_resume(char *why, size_t n)
 {
     static cc_status rs;   /* caller thread only */
     cc_cfg rc;
-    int kind = CC_REC_NONE, phase = 0, i, k, run_row = -1;
-    if (!record_read(&rs, &rc, &kind, &phase) || (kind != CC_REC_CRASH && kind != CC_REC_ABORTED && kind != CC_REC_LIVE)) {
-        snprintf(why, n, "There is no interrupted Core Cycler run to resume.");
+    int kind = CC_REC_NONE, phase = 0, i, k, run_row = -1, fd;
+    if (others_running(why, n)) return -1;
+    if ((fd = lock_take()) < 0) {   /* the run lock first, then the record under it: nothing can change in between */
+        if (errno == EWOULDBLOCK) snprintf(why, n, LIVE_WHY);
+        else snprintf(why, n, "The run record cannot be written (%s), so a crash could not be told apart from a finished run.", strerror(errno));
         return -1;
     }
-    if (kind == CC_REC_LIVE) { snprintf(why, n, LIVE_WHY); return -1; }
-    if (others_running(why, n) || prepare(&rc, why, n)) return -1;
+    if (!record_read(&rs, &rc, &kind, &phase, 1) || (kind != CC_REC_CRASH && kind != CC_REC_ABORTED && kind != CC_REC_UNSURE)) {
+        snprintf(why, n, "There is no interrupted Core Cycler run to resume.");
+        close(fd);
+        return -1;
+    }
+    if (prepare(&rc, why, n)) { close(fd); return -1; }
     pthread_mutex_lock(&g_mu);
     g.st = rs;
     g.st.running = 0;
@@ -1081,13 +1178,16 @@ int cc_resume(char *why, size_t n)
     if (run_row >= 0 && kind == CC_REC_CRASH) {   /* the PC went down: that core is not stable */
         set_fail(&g.st.row[run_row], rs.cur_load, -1, "crash");
         g.start_row = run_row + 1;
-    } else if (run_row >= 0) {   /* SRS ended without Stop on the same boot: not the core's fault, test it again */
+    } else if (run_row >= 0 && ++g.st.row[run_row].aborts >= 2) {   /* SRS itself went down twice on this core */
+        set_fail(&g.st.row[run_row], rs.cur_load, -1, "SRS itself stopped twice while this core was tested");
+        g.start_row = run_row + 1;
+    } else if (run_row >= 0) {   /* SRS ended without Stop once (or the boot cannot be told): test that core again */
         g.st.row[run_row].state = CC_WAIT;
         g.st.row[run_row].why[0] = 0;
         g.start_row = run_row;
     } else   /* no core running: before the first load (run the rest) or in the late-error wait (only finish) */
         g.start_row = phase == 1 ? g.st.nrows : 0;
-    i = begin(why, n, !rs.errors_checked, rs.errors_why);
+    i = begin(why, n, !rs.errors_checked, rs.errors_why, fd);
     pthread_mutex_unlock(&g_mu);
     return i;
 }

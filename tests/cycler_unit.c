@@ -944,30 +944,122 @@ static void t_cc_live_other(void)
     cc_untree();
 }
 
-/* I2: a before-step record that cannot be written ends the run (stopped), the next load never starts */
-static void t_cc_record_unwritable(void)
+/* I2: a record that cannot be written ends the run (stopped), the next load never starts, and what is left ON THE DISK
+   never names a core that was not running. how: 1 = folder read-only (the old record is rewritten in place as
+   "stopped"); 2 = folder and record read-only (cannot be cleared: end_why says so); 3 = the new-file name blocked and the
+   record read-only, folder writable (the old record is removed); 4 = like 1 with one core: the late-wait record fails */
+static void unwritable_case(int how)
 {
     cc_cfg c;
-    cc_status st;
-    char why[200] = "", dir[300];
+    cc_status st, rs;
+    char why[200] = "", dir[300], rec[340], blk[360], m[160];
     double t0;
-    int locked = 0;
-    puts("== t_cc_record_unwritable");
-    if (geteuid() == 0) { printf("  skip  (root can write a read-only folder)\n"); return; }
+    int done = 0, crashed = -1, got;
     cc_tree(0);
     snprintf(dir, sizeof dir, "%s/state/srs", root);
-    cfg_of(&c, L(CL_INT), CC_T_ONE, 2, 0, 1);
+    snprintf(rec, sizeof rec, "%s/core-cycler-run.json", dir);
+    snprintf(blk, sizeof blk, "%s.new", rec);
+    cfg_of(&c, L(CL_INT), CC_T_ONE, how == 4 ? 1 : 2, 0, 1);
     CHECK(cc_start(&c, why, sizeof why) == 0, "starts");
     t0 = mono();
     while (cc_tick(&st) && mono() - t0 < 15) {
-        if (!locked && st.cur_core == 0 && st.row[0].state == CC_RUN) { chmod(dir, 0500); locked = 1; }
+        if (!done && st.cur_core == 0 && st.row[0].state == CC_RUN) {
+            if (how == 2 || how == 3) chmod(rec, 0400);
+            if (how == 3) mkdir(blk, 0700);
+            else chmod(dir, 0500);
+            done = 1;
+        }
         nap(0.05);
     }
+    snprintf(m, sizeof m, "case %d: the run ended by itself as stopped, with the plain reason", how);
+    CHECK(done && !st.running && st.stopped && strstr(st.end_why, "the run record could not be written") &&
+          (how == 2 || strstr(st.end_why, "so a crash could not be tied to the right core")), m);
+    snprintf(m, sizeof m, "case %d: core 0 passed; nothing ran after it", how);
+    CHECK(st.row[0].state == CC_PASS && (how == 4 || (st.row[1].state == CC_WAIT && st.row[1].top_mhz == 0)), m);
+    got = cc_record_get(&rs, NULL, &crashed);   /* what is on the disk, still under the fault */
+    if (how == 1 || how == 4) {
+        snprintf(m, sizeof m, "case %d: on the disk: rewritten in place as stopped (not a crash), with the reason", how);
+        CHECK(got == 1 && rs.rec_kind == CC_REC_STOPPED && crashed == 0 && strstr(rs.end_why, "could not be written"), m);
+    } else if (how == 2) {
+        CHECK(strstr(st.end_why, "the old one could not be cleared either") && strstr(st.end_why, "may wrongly read as a crash"),
+              "case 2: end_why says the old record could not be cleared (a read-only file system)");
+        CHECK(got == 1 && strstr(st.status, "could not be cleared"), "case 2: the status says so too (the old record is still there)");
+    } else
+        CHECK(got == 0, "case 3: on the disk: the old record was removed (no crash prompt naming core 0)");
     chmod(dir, 0700);
-    CHECK(locked && !st.running && st.stopped, "the run ended by itself as stopped");
-    CHECK(strstr(st.end_why, "the run record could not be written, so a crash could not be tied to the right core") &&
-          strstr(st.status, "could not be written"), "plain reason given");
-    CHECK(st.row[0].state == CC_PASS && st.row[1].state == CC_WAIT && st.row[1].top_mhz == 0, "core 0 passed; core 1's load never started");
+    chmod(rec, 0600);
+    rmdir(blk);
+    cc_untree();
+}
+
+static void t_cc_record_unwritable(void)
+{
+    int how;
+    puts("== t_cc_record_unwritable");
+    if (geteuid() == 0) { printf("  skip  (root can write a read-only folder)\n"); return; }
+    for (how = 1; how <= 4; how++) unwritable_case(how);
+}
+
+/* (b) the boot cannot be identified: not a crash wording, Resume tests the core again; btime stands in for boot_id */
+static void t_cc_boot_unknown(void)
+{
+    cc_cfg c;
+    cc_status st;
+    char why[200] = "", path[300], *t;
+    int crashed = -1;
+    puts("== t_cc_boot_unknown");
+    cc_tree(0);
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 2, 0, 1);
+    setenv("SRS_TEST_CYCLER_BOOT", "none", 1);
+    CHECK(crash_child(&c), "the child (no boot identity) went down");
+    CHECK(cc_record_get(&st, NULL, &crashed) == 1 && crashed == 1 && st.rec_kind == CC_REC_UNSURE &&
+          strstr(st.status, "cannot tell whether the PC restarted") && !strstr(st.status, "not stable"), "no boot identity: \"cannot tell\", not a crash");
+    CHECK(cc_resume(why, sizeof why) == 0 && run_to_end(&st, 15), "resume runs to the end");
+    CHECK(st.row[0].state == CC_PASS && st.row[1].state == CC_PASS, "core 0 tested again, not failed \"crash\"");
+    setenv("SRS_TEST_CYCLER_BOOT", "btime", 1);
+    CHECK(crash_child(&c), "the child (boot_id not readable) went down");
+    snprintf(path, sizeof path, "%s/state/srs/core-cycler-run.json", root);
+    t = slurp(path);
+    CHECK(t && strstr(t, "\"boot_id\":\"btime:"), "the record carries btime from /proc/stat instead");
+    free(t);
+    CHECK(cc_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == CC_REC_ABORTED, "same btime: an abnormal end on the same boot");
+    unsetenv("SRS_TEST_CYCLER_BOOT");
+    cc_record_clear();
+    cc_untree();
+}
+
+/* (c) SRS itself going down twice on the same core fails that core; Resume then moves on */
+static void t_cc_abort_twice(void)
+{
+    cc_cfg c;
+    cc_status st;
+    char why[200] = "";
+    int crashed = -1, status = 0;
+    pid_t pid;
+    puts("== t_cc_abort_twice");
+    cc_tree(0);
+    cfg_of(&c, L(CL_INT), CC_T_ONE, 2, 0, 1);
+    CHECK(crash_child(&c), "first: SRS went down during core 0");
+    CHECK(cc_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == CC_REC_ABORTED &&
+          strstr(st.status, "SRS stopped without Stop while core 0 was running Integer (the PC did not restart). If you did not close SRS, "
+                            "that core may be unstable."), "wording names core 0 and Integer, \"may be unstable\"");
+    fflush(stdout);
+    pid = fork();
+    if (pid == 0) {   /* Resume, and SRS goes down again on core 0 */
+        cc_status cs;
+        char w[200];
+        if (cc_resume(w, sizeof w)) _exit(3);
+        cc_tick(&cs);
+        nap(0.3);
+        _exit(0);
+    }
+    waitpid(pid, &status, 0);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0, "second: the resumed run went down on core 0 too");
+    CHECK(cc_record_get(&st, NULL, &crashed) == 1 && st.rec_kind == CC_REC_ABORTED && st.row[0].aborts == 1, "the record counts 1 abort on core 0");
+    CHECK(cc_resume(why, sizeof why) == 0 && run_to_end(&st, 15), "resume runs to the end");
+    CHECK(st.row[0].state == CC_FAIL && !strcmp(st.row[0].why, "SRS itself stopped twice while this core was tested") &&
+          st.row[0].failed_load == CL_INT, "core 0 FAIL: SRS itself stopped twice while this core was tested");
+    CHECK(st.row[1].state == CC_PASS, "the run moved on: core 1 PASS");
     cc_untree();
 }
 
@@ -1210,6 +1302,8 @@ int main(void)
     t_cc_record_crash();
     t_cc_live_other();
     t_cc_record_unwritable();
+    t_cc_boot_unknown();
+    t_cc_abort_twice();
     t_cc_fault_at_stop();
     t_cc_resume_unchecked();
     t_cc_stop_not_crash();

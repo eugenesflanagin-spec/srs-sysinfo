@@ -45,6 +45,7 @@ typedef struct {
     int top_mhz;                /* highest scaling_cur_freq of the loaded CPUs seen during its turns, 0 = none */
     int max_temp_c;             /* highest k10temp Tctl / Tccd during its turns, -1 = not readable */
     int late;                   /* 1 = failed by an error reported after its turn */
+    int aborts;                 /* times SRS itself went down (same boot) while this core ran; the 2nd = FAIL */
 } cc_row;
 
 typedef struct {
@@ -64,7 +65,7 @@ typedef struct {
     int round;                  /* Overnight: the round, from 1 */
     int stopped;                /* 1 = ended by Stop (results are partial) */
     int late_skipped;           /* 1 = the full wait for late errors did not happen (skipped, Stop, Overnight) */
-    char end_why[120];          /* why the run ended itself early ("" = Stop or a normal end), e.g. the record not written */
+    char end_why[180];          /* why the run ended itself early ("" = Stop or a normal end), e.g. the record not written */
     int rec_kind;               /* cc_record_get only: CC_REC_* */
 } cc_status;
 
@@ -75,7 +76,10 @@ enum {
     CC_REC_STOPPED,             /* Stop, or ended itself early (end_why) */
     CC_REC_LIVE,                /* "running" and its owner is alive (this or another SRS window holds the run lock): not a crash */
     CC_REC_CRASH,               /* "running" from another boot (the PC restarted): the running core is "not stable at its CO" */
-    CC_REC_ABORTED              /* "running", same boot, owner gone: SRS stopped without Stop; Resume tests that core again */
+    CC_REC_ABORTED,             /* "running", same boot, owner gone: SRS stopped without Stop; Resume tests that core again
+                                   (a second time on the same core: that core FAILs "SRS itself stopped twice ...") */
+    CC_REC_UNSURE               /* "running", owner gone, the boot cannot be identified (no boot_id, no btime): handled as
+                                   ABORTED, with "cannot tell whether the PC restarted" */
 };
 
 /* 0 = started; -1 + a plain sentence in why: another SRS load runs (Stress & Burnin, a GPU test), a run is already
@@ -95,7 +99,7 @@ int cc_active(void);            /* 1 while a run is going (other SRS loads can r
 
 /* the run record (~/.local/state/srs/core-cycler-run.json, $XDG_STATE_HOME/srs when set): 1 = there is one (st / cfg
    filled when not NULL; st->rec_kind says which kind, st->status says it in a sentence). crashed = 1 for a real crash or
-   abnormal end (CC_REC_CRASH, CC_REC_ABORTED); 0 for a run still going (CC_REC_LIVE), a finished or a stopped one */
+   abnormal end (CC_REC_CRASH, CC_REC_ABORTED, CC_REC_UNSURE); 0 for a run still going (CC_REC_LIVE), a finished or a stopped one */
 int cc_record_get(cc_status *st, cc_cfg *cfg, int *crashed);
 void cc_record_clear(void);
 
